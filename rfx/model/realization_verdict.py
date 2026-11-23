@@ -280,7 +280,7 @@ def admit_sheet_sizes(sim, conductors, legacy_findings, conformal):
     if table_wide(table.rows) and not traced_mesh:
         return []
     if traced_mesh:
-        pec_sheets = any(sheet is not None for _, _, sheet, _, _ in conductors.assembly_entries)
+        pec_sheets = any(sheet is not None for _, _, sheet, _, _, _ in conductors.assembly_entries)
         impedance_sheets = judge_impedance_sheets and any(
             tc.surface_impedance_f0 is not None and isinstance(tc.shape, Box)
             for tc in sim._thin_conductors)

@@ -72,7 +72,7 @@ def _refuse_front_pec(sim, root, port, layout):
     allowed_edges = [np.zeros(root.grid.shape, bool) for _ in range(3)]
     pin = stamp_coax_pin(root.grid, port, layout)
     pin_edges = realized_pec_edge_masks(pin, periodic=root.periodic)
-    for key, cells, sheet, wire, shape in root.assembly_entries:
+    for key, cells, sheet, wire, shape, faces in root.assembly_entries:
         if any(key == id(ref.entry) for ref in port.terminates):
             owned = realized_pec_edge_masks(cells, sheets=() if sheet is None else (sheet,),
                 wires=() if wire is None else (wire,), periodic=root.periodic)
