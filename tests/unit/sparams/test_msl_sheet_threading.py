@@ -266,18 +266,13 @@ def test_o2_rs_to_zero_matches_pec_sheet():
     would zero, and at sigma_sheet*dt/eps >> 1 the exponential update
     drives those edges to ~0 like PEC does.
 
-    Measured on the change commit (settled num_periods=12 runs):
-    max|S_f0 - S_pec| = 3.07e-6 (complex), max||S_f0|-|S_pec|| = 1.40e-6,
-    max||S11|| deviation = 6.00e-7; the 1e-4 gate is ~30x the measured
-    envelope and ~450x below the smallest sheet-physics signal in this
-    module (the 4.5e-4 O3 monotonicity margin at float32 |S|~1 scale).
-    (Sibling unit-level pin: test_g3b_tiny_rs0_matches_pec_resonance,
-    1e-4 relative on a cavity resonance.) Against sheet-FREE the same
-    settled comparison measures 2.4e-2 — three orders larger — so this
-    limit cannot pass by the sheet silently not being applied.
+    Reuses the passivity test's settled PEC, tiny-Rs and sheet-free runs
+    with 16 CPML layers and reference planes 116 cells from the feed.
+    The complex-difference bar remains 1e-4; the sheet-free comparison
+    checks that the sheet was applied.
     """
-    r_pec, _ = _settled("pec")
-    r_tiny, _ = _settled("rs_tiny")
+    r_pec, _ = _settled("pec", cpml_layers=16, feed_face_cells=116)
+    r_tiny, _ = _settled("rs_tiny", cpml_layers=16, feed_face_cells=116)
     s_pec = np.asarray(r_pec.S)
     s_tiny = np.asarray(r_tiny.S)
     assert np.all(np.isfinite(s_pec)) and np.all(np.isfinite(s_tiny))
@@ -287,7 +282,7 @@ def test_o2_rs_to_zero_matches_pec_sheet():
           f"(mag {dev_mag:.3e})")
     print("[O2] |S11| pec:", np.abs(s_pec[0, 0]).round(5))
     print("[O2] |S11| f0 :", np.abs(s_tiny[0, 0]).round(5))
-    s_off = np.asarray(_settled("off")[0].S)
+    s_off = np.asarray(_settled("off", cpml_layers=16, feed_face_cells=116)[0].S)
     rel_off = float(np.abs(s_tiny - s_off).max() / np.abs(s_off).max())
     print(f"[O2] control: max rel |S_f0 - S_off| = {rel_off:.3e}")
     assert rel_off > 1e-3, "tiny-Rs sheet is indistinguishable from NO sheet"
@@ -304,38 +299,20 @@ def test_o3_loss_monotonic_dispersion_static_passive():
     decreasing; the f0 realization's dispersion pinned to the PEC
     realization's; every sheet-on S passive.
 
-    Measured 2026-09-27 on the current tree (issue 1292; settled runs, 3.0-4.5 GHz
-    gate band, VESSL CPU, JAX 0.6.2):
+    The settled runs use 16 CPML layers and reference planes 116 cells from
+    the feed because the port's V·I* reading near the feed reads more power
+    than the field carries (known_limitations entry tracked by #2270).
+    The rs_tiny, rs1 and rs5 mean |S21| readings on this fixture are recorded
+    in test_o3_mean_s21_drift_lock; no readings from the original fixture
+    describe this board. Rs25 is also checked for passivity, while the
+    ladder's sign is checked only over Rs0 = 1e-6, 1 and 5 ohm/sq.
+    Absorption is non-monotonic over the full resistance range, so the
+    ladder checks a sign rather than a fixed step size.
 
-        mean|S21|: off 0.999608 | Rs 1e-6 0.999207 | Rs 1 0.996432 |
-                   Rs 5 0.996240 | Rs 25 0.998650
-        absorbed 1-|S11|^2-|S21|^2: 1.8e-4 | 1.9e-4 | 5.8e-3 | 6.5e-3 |
-                   1.8e-3
-
-    (At the change commit these read 0.997046 / 0.998284 / 0.994244 / 0.992916 /
-    0.996560; the tree before #1213, cd237692, reads 1.000100 / 0.999843 / 0.997062
-    / 0.996813 / 0.999193.)
-
-    The ladder is gated on the LOW-Rs branch {1e-6, 1, 5} only: sheet
-    absorption is NON-monotonic in Rs0 over the full range — a shunt
-    resistive sheet dissipates maximally at an intermediate Rs (the
-    Salisbury-screen shape: Rs->0 is a lossless PEC reflector, Rs->inf is
-    transparent), and Rs0=25 measured PAST the peak (absorbed 2.1e-3 <
-    Rs5's 9.7e-3). Rs25 is still run here for the passivity witness and
-    to keep that measured peak documented; gating it into a monotonic
-    chain would be wrong physics, not a tolerance issue. The peak itself sits
-    between 2 and 3 ohm/sq on every tree measured (7.8e-3 absorbed at both on the
-    current tree), so across the 1 -> 5 step the loss is near its maximum and the
-    |S21| step is small: 2.78e-3 (1e-6 -> 1) and 1.92e-4 (1 -> 5) on the current
-    tree. The ladder is therefore gated as a sign
-    (test_o3_loss_ladder_strictly_decreasing) and its values as a drift lock
-    (test_o3_mean_s21_drift_lock), not as a fixed step size.
-
-    Dispersion gate — this thru fixture has no in-band resonance (any
-    half-wave feature of the 12 mm board sits far above the 5 GHz
-    quasi-TEM ceiling of dx=80um), so 'resonance-position motion' is
-    measured on the extracted dispersion of the FIXED footprint pair
-    instead: the beta-implied equivalent frequency shift
+    Dispersion gate — the fixture builds a 26.732 mm board:
+    8 mm + 2 * (116 - 29) * (254 um / 3) + 2 * 2 mm.
+    The comparison uses the extracted dispersion of the FIXED footprint pair:
+    the beta-implied equivalent frequency shift
     |f * (beta_f0(1e-6) - beta_pec)/beta_pec| must stay under 50 MHz per
     gate bin — the same 'the realization did not move the structure'
     claim the #677 cavity gate makes (its measured envelope was
@@ -386,26 +363,15 @@ def test_o3_loss_monotonic_dispersion_static_passive():
 
 @pytest.mark.slow
 def test_o3_loss_ladder_strictly_decreasing():
-    """O3's loss ladder (see test_o3_loss_monotonic_dispersion_static_passive):
-    in-band mean |S21| strictly decreasing over Rs0 = 1e-6, 1, 5 ohm/sq.
-    Reuses the memoized settled runs.
+    """In-band mean |S21| strictly decreases over Rs0 = 1e-6, 1, 5 ohm/sq.
 
-    RE-DERIVED 2026-09-27 (issue 1292): the fixed "drop > 2e-4 per step" threshold is
-    removed and the sign kept. On a whole-cell ladder of this board (plate 254 um above
-    the trace, 34 x 15 cells at h/3, held on whole cells at h/6 and h/9) the 1 -> 5 drop
-    converges to about 1.1e-4 on the trees before and after #1213 (1.172e-4 and
-    1.120e-4 at h/9; 2.322e-4 and 1.733e-4 at h/3), so the old bar was about twice the
-    converged physics. The absorbed power peaks at 2-3 ohm/sq, so "more Rs, more loss"
-    is not a law across 1 -> 5 and a step size is not the invariant.
-
-    The sign holds here because this fixture's loss peak lies above sqrt(1 x 5) = 2.24
-    ohm/sq (a parabola in ln Rs0 through 1, 2, 3 and 5 ohm/sq puts it at 2.4 ohm/sq), so
-    the 5 ohm/sq sheet absorbs more of the in-band power than the 1 ohm/sq one (0.0065
-    against 0.0058 on the current tree). That is a property of this fixture, not a law;
-    the values themselves are held by test_o3_mean_s21_drift_lock.
+    Reuses the passivity test and drift lock's memoized settled runs with
+    16 CPML layers and reference planes 116 cells from the feed. The values
+    are held by test_o3_mean_s21_drift_lock. The sign condition has no
+    minimum step size; absorption need not be monotonic at larger Rs0.
     """
     ladder = ["rs_tiny", "rs1", "rs5"]
-    s21 = {t: float(np.mean(np.abs(np.asarray(_settled(t)[0].S)[1, 0, GATE]))) for t in ladder}
+    s21 = {t: float(np.mean(np.abs(np.asarray(_settled(t, cpml_layers=16, feed_face_cells=116)[0].S)[1, 0, GATE]))) for t in ladder}
     for a, b in zip(ladder, ladder[1:]):
         assert s21[a] > s21[b], (
             f"in-band |S21| not decreasing from Rs0[{a}] to Rs0[{b}]: "
@@ -431,14 +397,11 @@ def test_o3_mean_s21_drift_lock(record_property):
     The largest distance from a reading to its midpoint is 2.682209014892578e-7
     for rs5; the tolerance remains 4e-7.
 
-    Tolerance: 4e-7, carried over from the previous pin, not re-derived. It was the
-    largest difference measured between runs of this fixture on one tree (1d10ee45,
-    2026-09-27) across run conditions, rounded up to one significant figure: CPU at 8 and
-    4 threads and with XLA's CPU ISA capped at AVX2 gave the same values to 4e-10;
-    OPENBLAS_CORETYPE=Haswell moved them by up to 3.2e-8; a CPU pytest run of this file by
-    up to 8.7e-8 (Rs0 = 1e-6). Two GPU runs, both on an RTX 2070 SUPER (JAX 0.6.2, CUDA
-    12), differ from the CPU values by up to 3.66e-7 (Rs0 = 5): a GPU-versus-CPU offset;
-    the two GPU runs agree with each other to 5.5e-8.
+    Tolerance: 4e-7. The measured Mac arm64 / x86 Linux half-spread on
+    this fixture is at most 2.68e-7 (rs5), from the two platform readings
+    listed above, taken at 49366e8c and checked in REVIEW-4.md, section 4 (Pins).
+    The rs1 run's settling check does not pass at 5 GHz; the lock averages
+    3.2-4.4 GHz only.
 
     Every value is recorded as soon as it is read and all are judged afterwards, so one
     run shows the whole ladder on the machine that ran it.

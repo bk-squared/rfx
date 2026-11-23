@@ -115,10 +115,10 @@ msl_y_clearance: +2 realization warning; snap="declared" fixture: RO4350B substr
 guards_probe_in_cpml: +1 absorber_overlap error; Source at z = 22.5 mm lies outside the interior [0, 20.99] mm (in the padded absorber): a point outside the interior now refuses on both grids (NOTE §2 graded item, applied to uniform too).
 guards_lossless_q: +1 realization warning; Alumina box 5–15 mm on 0.4 mm cells: all six faces at half-cell ties go to the lower node, so the box sits 0.2 mm (0.5 cell) low on every axis; extent exact.
 guards_box_alumina: +1 realization warning; Alumina box 5–15 mm on 0.4 mm cells: all six faces at half-cell ties go to the lower node, so the box sits 0.2 mm (0.5 cell) low on every axis; extent exact.
-guards_msl_sheet_probe: +2 realization warning; Substrate y +1.6 % (dielectric); strip sheet centroid +0.31 cell in y (+40 µm).
+guards_msl_sheet_probe: +1 realization warning; strip sheet centroid +0.31 cell in y (+40 µm); the continued substrate has no realization row.
 guards_under_resolved_dielectric: +1 realization warning; Dielectric box at half-cell ties: centroid −0.5 cell (−1 mm) on every axis, extent exact.
-ntff_pec_overlap: +1 realization error; PEC box z 10–40 mm on 2.998 mm cells solved 11 cells against 10.0 (+9.9 %).
-ntff_pec_overlap_full: +1 realization error; PEC box z 10–40 mm on 2.998 mm cells solved 11 cells against 10.0 (+9.9 %).
+ntff_pec_overlap: +1 realization error; PEC box z 10–40 mm on 2.998 mm cells solved 11 cells against 10.66 (+3.1 %), with the continued high end at the wall.
+ntff_pec_overlap_full: +1 realization error; PEC box z 10–40 mm on 2.998 mm cells solved 11 cells against 10.66 (+3.1 %), with the continued high end at the wall.
 pec_face_short_of_wall: +1 realization warning; PEC volume z 10.16 mm solved 10 cells (−1.6 %); snap="declared" fixture.
 wire_port_dead_extent: +1 realization error; Wire port drawn 1.5 mm (3 cells) solved 2 cells (−33 %).
 conformal_fine_dx: 2 port_aperture_snap warnings → 1 error; WR-90 aperture 10.16 mm on 1 mm cells solved 10.00 mm (−1.6 %); the existing port_aperture_snap text is kept (bar B3) and is now a strict refusal; one finding per port instead of one per axis.
