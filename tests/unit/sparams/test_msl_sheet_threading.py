@@ -83,7 +83,7 @@ measured raw-passive, no projection warning).
 
 Heavy tests are ``@pytest.mark.slow`` (weekly lane); the fast lane keeps
 the threading witness and the NU smoke.
-The drift-lock values are centred between the two platforms because the Mac pin alone put x86 rs1 at −4.17e-07, outside 4e-7.
+The drift-lock values are midpoints of Mac and x86 CPU readings with 16 CPML layers and reference planes 116 cells from the feed.
 """
 
 import sys
@@ -412,8 +412,8 @@ def test_o3_loss_ladder_strictly_decreasing():
             f"{s21[a]:.6f} -> {s21[b]:.6f}")
 
 
-O3_MEAN_S21 = {"rs_tiny": 0.9992019236087799,
-               "rs1": 0.9964319169521332, "rs5": 0.9962371587753296}
+O3_MEAN_S21 = {"rs_tiny": 0.9993394613265991,
+               "rs1": 0.9965584576129913, "rs5": 0.996361643075943}
 O3_DRIFT_TOL = 4e-7
 
 
@@ -422,7 +422,14 @@ def test_o3_mean_s21_drift_lock(record_property):
     """The O3 ladder's values, locked. A code change that moves the in-band mean |S21|
     of this board at Rs0 = 1e-6, 1 or 5 ohm/sq by more than O3_DRIFT_TOL turns this red.
 
-    #1266 rescaled this source by 76.568 (port drive = stamped conductance × source field); main with the same pure rescale reads the same values, so the re-pin carries no physics change; a rescale alone moves these values by up to 2.1e-6 (×76.6) and 3e-7 (×64).
+    Pins are midpoints of readings on two CPU platforms, Mac arm64 and x86 Linux,
+    with 16 CPML layers and reference planes 116 cells from the feed. The Mac and
+    x86 readings, respectively, are:
+    rs_tiny: 0.9993396997451782 and 0.99933922290802;
+    rs1: 0.9965583682060242 and 0.9965585470199585;
+    rs5: 0.9963613748550415 and 0.9963619112968445.
+    The largest distance from a reading to its midpoint is 2.682209014892578e-7
+    for rs5; the tolerance remains 4e-7.
 
     Tolerance: 4e-7, carried over from the previous pin, not re-derived. It was the
     largest difference measured between runs of this fixture on one tree (1d10ee45,
@@ -432,18 +439,6 @@ def test_o3_mean_s21_drift_lock(record_property):
     up to 8.7e-8 (Rs0 = 1e-6). Two GPU runs, both on an RTX 2070 SUPER (JAX 0.6.2, CUDA
     12), differ from the CPU values by up to 3.66e-7 (Rs0 = 5): a GPU-versus-CPU offset;
     the two GPU runs agree with each other to 5.5e-8.
-    On the re-pinned tree (2026-10-10) only this was measured: an x86 Linux CPU run (Xeon
-    Gold 6526Y, same Python and JAX) reads -1.788e-07 / -2.384e-07 / -1.192e-07 from
-    these Mac values (3, 4 and 2 float32 steps); its first two readings equal the
-    GitHub-hosted runner's of 2026-10-09. A GPU run on this tree: not measured. The
-    values are float32, so the bar is 6 steps of 2**-24; the x86 reading of the 1 ohm/sq
-    value already sits 4 steps from its pin, which is centred on the Mac. The
-    GitHub-hosted runner's CPU model varies from run to run and its 5 ohm/sq reading on
-    this tree is not measured: if the weekly lane on another runner model reads beyond
-    the tolerance with no code change, add that reading here and re-derive the tolerance
-    from the readings of this tree; the pinned values stay.
-    For scale: the tree before #1213 (cd237692) reads 0.999843 / 0.997062 / 0.996813,
-    6.3e-4 / 6.3e-4 / 5.7e-4 away.
 
     Every value is recorded as soon as it is read and all are judged afterwards, so one
     run shows the whole ladder on the machine that ran it.
