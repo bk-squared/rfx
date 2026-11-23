@@ -661,7 +661,7 @@
   {
    "code": "realization",
    "disposition": "intended",
-   "reason": "centroid only; the strip width the notch depends on is solved within 1 %. x: realized 262 cells (0.033274 m), declared 261.417322835 cells (0.0332 m).",
+   "reason": "centroid only; the strip width the notch depends on is solved within 1 %. y: realized 4.7 cells (0.0005969 m), declared 4.72440944882 cells (0.0006 m), centroid shift -0.362 cell; in x the strip continues to the wall, drawn and realized alike.",
    "ref": "validation/tmtt_paper/msl_stub_notch_tuning.py:247-269",
    "rows": 1,
    "variant": "validation/tmtt_paper/msl_stub_notch_tuning.py::build_sim::f_target"
