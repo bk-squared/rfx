@@ -399,7 +399,7 @@ def test_o3_mean_s21_drift_lock(record_property):
 
     Tolerance: 4e-7. The measured Mac arm64 / x86 Linux half-spread on
     this fixture is at most 2.68e-7 (rs5), from the two platform readings
-    listed above, taken at 49366e8c and checked in REVIEW-4.md, section 4 (Pins).
+    listed above.
     The rs1 run's settling check does not pass at 5 GHz; the lock averages
     3.2-4.4 GHz only.
 
