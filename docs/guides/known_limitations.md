@@ -659,7 +659,7 @@ the line more air below the top absorber, or keep the default 16 layers.
 
 ### A microstrip port's voltage-current reading near its feed reads more power than the field carries.
 
-Tracker: none — accepted limitation (test: tests/unit/sparams/test_msl_sheet_threading.py::test_o3_loss_monotonic_dispersion_static_passive reads its planes 116 cells from the feed)
+Tracker: #2270
 
 On a microstrip line that continues behind its port into the absorber, the S-matrix that
 `compute_msl_s_matrix(...)` forms from the port's voltage and current reads up to 2.0×10⁻³ of
@@ -668,8 +668,7 @@ when the reference plane is about 2.5 mm from the feed. The Poynting power throu
 agrees with a line that ends at the port to within 5.6×10⁻⁵, so the field is right and the excess
 is in the reading. The excess falls with the distance from the feed: at 5 GHz on a 0.6 mm line on a
 254 µm substrate (εr 3.66, dx 84.7 µm) it is 2.0×10⁻³ at 2.5 mm, 0.9×10⁻³ at 4.9 mm and
-0.14×10⁻³ at 9.8 mm. openEMS, reading voltage and current the same way on the same line, shows the
-same order near the feed (3.2×10⁻³ at 2.5 mm). In a result this is about 0.009 dB in |S21| and an
+0.14×10⁻³ at 9.8 mm. In a result this is about 0.009 dB in |S21| and an
 |S11| floor near −27 dB only within about 3 mm of the feed. Place the reference plane farther from the
 feed (`n_probe_offset`) when a passivity check at the 10⁻³ level matters.
 
