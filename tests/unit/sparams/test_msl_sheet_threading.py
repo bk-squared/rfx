@@ -135,36 +135,45 @@ def _sigma_bulk_for_rs0(rs0, f0=SHEET_F0):
     return float(np.pi * f0 * MU_0 / rs0 ** 2)
 
 
-def build_msl_thru(sheet=None, dz_profile=None):
+def build_msl_thru(sheet=None, dz_profile=None, *, cpml_layers=8, feed_face_cells=None):
     """Two-port MSL thru.  ``sheet``: None | ("f0", sigma_bulk) | ("pec",).
 
     ``dz_profile`` switches the z axis to the non-uniform lane (the domain
     z extent is then ``sum(dz_profile)``).
+    ``cpml_layers`` sets the absorber thickness. ``feed_face_cells`` moves
+    both feeds outward from the default 29-cell reference-plane distance,
+    preserving the sheet and reference-plane separation, with two-cell probe
+    spacing. None retains the automatically resolved probes and original board.
     Declared snapping accepts the trace y +8.656% and PEC witness x/y −2.069%/−5.052% offsets for sheet threading.
     """
+    delta = 0.0 if feed_face_cells is None else (feed_face_cells - 29) * DX
+    line_length = L_LINE + 2 * delta
+    lx = line_length + 2 * PORT_MARGIN
+    probe_kwargs = {} if feed_face_cells is None else {
+        "n_probe_offset": feed_face_cells, "n_probe_spacing": 2}
     if dz_profile is None:
         sim = Simulation(snap="declared",
-            freq_max=F_MAX, domain=(LX, LY, LZ), dx=DX, cpml_layers=8,
+            freq_max=F_MAX, domain=(lx, LY, LZ), dx=DX, cpml_layers=cpml_layers,
             boundary=BoundarySpec(x="cpml", y="cpml",
                                   z=Boundary(lo="pec", hi="cpml")),
         )
     else:
         lz = float(np.sum(dz_profile))
         sim = Simulation(snap="declared",
-            freq_max=F_MAX, domain=(LX, LY, lz), dx=DX,
-            dz_profile=list(dz_profile), cpml_layers=8,
+            freq_max=F_MAX, domain=(lx, LY, lz), dx=DX,
+            dz_profile=list(dz_profile), cpml_layers=cpml_layers,
             boundary=BoundarySpec(x="cpml", y="cpml",
                                   z=Boundary(lo="pec", hi="cpml")),
         )
     sim.add_material("ro4350b", eps_r=EPS_R)
-    sim.add(Box((0.0, 0.0, 0.0), (LX, LY, H_SUB)), material="ro4350b")
+    sim.add(Box((0.0, 0.0, 0.0), (lx, LY, H_SUB)), material="ro4350b")
     y_c = LY / 2.0
     sim.add(Box((0.0, y_c - W_TRACE / 2, H_SUB),
-                (LX, y_c + W_TRACE / 2, H_SUB)), material="pec")
+                (lx, y_c + W_TRACE / 2, H_SUB)), material="pec")
     assert dz_profile is not None or [(int(spec.normal_axis), int(spec.plane) - sim.realized_geometry().domain[2].padding[0]) for spec in sim.realized_geometry().sheets] == [(2, 3)], "The realized foil sheet must occupy z node 3 on the uniform board"
     if sheet is not None:
-        box = Box((SHEET_X[0], y_c - SHEET_HALF_W, SHEET_Z),
-                  (SHEET_X[1], y_c + SHEET_HALF_W, SHEET_Z))
+        box = Box((SHEET_X[0] + delta, y_c - SHEET_HALF_W, SHEET_Z),
+                  (SHEET_X[1] + delta, y_c + SHEET_HALF_W, SHEET_Z))
         with warnings.catch_warnings():
             warnings.simplefilter("ignore")
             if sheet[0] == "f0":
@@ -172,9 +181,9 @@ def build_msl_thru(sheet=None, dz_profile=None):
                                        surface_impedance_f0=SHEET_F0)
             else:
                 sim.add_thin_conductor(box, sigma_bulk=5.8e7)
-    for x, d in ((PORT_MARGIN, "+x"), (PORT_MARGIN + L_LINE, "-x")):
+    for x, d in ((PORT_MARGIN, "+x"), (PORT_MARGIN + line_length, "-x")):
         sim.add_msl_port(position=(x, y_c, 0.0), width=W_TRACE,
-                         height=H_SUB, direction=d, impedance=50.0)
+                         height=H_SUB, direction=d, impedance=50.0, **probe_kwargs)
     return sim
 
 
@@ -191,12 +200,14 @@ _SHEETS = {
 }
 
 
-def _settled(tag):
+def _settled(tag, *, cpml_layers=8, feed_face_cells=None):
     """Full-settle run (num_periods=12, the integration fixture's setting),
-    memoized per sheet config. Captured warnings are re-printed verbatim
+    memoized per (tag, cpml_layers, feed_face_cells). Captured warnings are re-printed verbatim
     (preflight-quoting rule) and returned for assertions."""
-    if tag not in _CACHE:
-        sim = build_msl_thru(sheet=_SHEETS[tag])
+    key = (tag, cpml_layers, feed_face_cells)
+    if key not in _CACHE:
+        sim = build_msl_thru(sheet=_SHEETS[tag], cpml_layers=cpml_layers,
+                             feed_face_cells=feed_face_cells)
         with warnings.catch_warnings(record=True) as caught:
             warnings.simplefilter("always")
             result = sim.compute_msl_s_matrix(freqs=FREQS, num_periods=12.0)
@@ -205,8 +216,8 @@ def _settled(tag):
         for m in msgs:
             print(f"[msl-sheet {tag}]  {m}")
         print(f"[msl-sheet {tag}] settling_db = {np.asarray(result.settling_db)}")
-        _CACHE[tag] = (result, msgs)
-    return _CACHE[tag]
+        _CACHE[key] = (result, msgs)
+    return _CACHE[key]
 
 
 
@@ -342,7 +353,7 @@ def test_o3_loss_monotonic_dispersion_static_passive():
     ladder = ["rs_tiny", "rs1", "rs5"]
     s21 = {}
     for tag in ladder + ["rs25"]:
-        r, msgs = _settled(tag)
+        r, msgs = _settled(tag, cpml_layers=16, feed_face_cells=116)
         S = np.asarray(r.S)
         assert np.all(np.isfinite(S)), f"{tag}: non-finite S"
         s21[tag] = float(np.mean(np.abs(S[1, 0, GATE])))
@@ -358,11 +369,11 @@ def test_o3_loss_monotonic_dispersion_static_passive():
               f"{np.real(np.asarray(r.beta))[GATE].round(2)}")
         assert sv_max <= 1.0 + 1e-3, (
             f"{tag}: returned S non-passive (sigma_max {sv_max:.4f})")
-    off_s21 = float(np.mean(np.abs(np.asarray(_settled('off')[0].S)[1, 0, GATE])))
+    off_s21 = float(np.mean(np.abs(np.asarray(_settled('off', cpml_layers=16, feed_face_cells=116)[0].S)[1, 0, GATE])))
     print(f"[O3] mean|S21|(gate): off={off_s21:.6f} " +
           " ".join(f"{t}={s21[t]:.6f}" for t in ladder + ["rs25"]))
-    beta_f0 = np.real(np.asarray(_settled("rs_tiny")[0].beta))
-    beta_pec = np.real(np.asarray(_settled("pec")[0].beta))
+    beta_f0 = np.real(np.asarray(_settled("rs_tiny", cpml_layers=16, feed_face_cells=116)[0].beta))
+    beta_pec = np.real(np.asarray(_settled("pec", cpml_layers=16, feed_face_cells=116)[0].beta))
     df = np.abs(FREQS * (beta_f0 - beta_pec) / beta_pec)
     worst = float(df[GATE].max())
     print(f"[O3] f0-vs-PEC beta-implied shift: gate-band max "
@@ -440,7 +451,7 @@ def test_o3_mean_s21_drift_lock(record_property):
     """
     got = {}
     for tag, want in O3_MEAN_S21.items():
-        got[tag] = float(np.mean(np.abs(np.asarray(line_s(_settled(tag)[0]))[1, 0, GATE])))
+        got[tag] = float(np.mean(np.abs(np.asarray(line_s(_settled(tag, cpml_layers=16, feed_face_cells=116)[0]))[1, 0, GATE])))
         record_property(f"o3_mean_s21_{tag}", got[tag])
         print(f"[O3 drift] {tag}: mean|S21|(gate) = {got[tag]!r} (locked {want!r}, "
               f"diff {got[tag] - want:+.3e}, tol {O3_DRIFT_TOL:.1e})", file=sys.stderr)
