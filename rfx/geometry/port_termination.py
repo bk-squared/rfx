@@ -63,7 +63,7 @@ def resolve_msl_terminates(sim, value, *, port):
         return ()
     raise ValueError(
         f"{port}: terminates= is not accepted for MSL ports: a microstrip line "
-        "continues through every absorbing face it reaches (#1512). "
+        "continues through every absorbing face it reaches. "
         "To end the line at the port, start its strip at the port node.")
 
 
