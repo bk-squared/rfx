@@ -143,7 +143,7 @@ def test_registration_refusal(value, monkeypatch):
     assert kind is ValueError
     assert message == (
         "add_msl_port at (0.004, 0.004, 0): terminates= is not accepted for MSL ports: "
-        "a microstrip line continues through every absorbing face it reaches (#1512). "
+        "a microstrip line continues through every absorbing face it reaches. "
         "To end the line at the port, start its strip at the port node.")
     assert len(sim._msl_ports) == 1
 
