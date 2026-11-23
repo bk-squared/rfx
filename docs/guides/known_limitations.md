@@ -657,21 +657,6 @@ early or a coarse mesh. That advice does not fit this case: these records ring
 down to −86 to −95 dB, and a finer mesh makes the excess slightly larger. Give
 the line more air below the top absorber, or keep the default 16 layers.
 
-### A microstrip port's voltage-current reading near its feed reads more power than the field carries.
-
-Tracker: #2270
-
-On a microstrip line that continues behind its port into the absorber, the S-matrix that
-`compute_msl_s_matrix(...)` forms from the port's voltage and current reads up to 2.0×10⁻³ of
-the incident power more than a passive line can return (largest singular value squared minus 1)
-when the reference plane is about 2.5 mm from the feed. The Poynting power through the port faces
-agrees with a line that ends at the port to within 5.6×10⁻⁵, so the field is right and the excess
-is in the reading. The excess falls with the distance from the feed: at 5 GHz on a 0.6 mm line on a
-254 µm substrate (εr 3.66, dx 84.7 µm) it is 2.0×10⁻³ at 2.5 mm, 0.9×10⁻³ at 4.9 mm and
-0.14×10⁻³ at 9.8 mm. In a result this is about 0.009 dB in |S21| and an
-|S11| floor near −27 dB only within about 3 mm of the feed. Place the reference plane farther from the
-feed (`n_probe_offset`) when a passivity check at the 10⁻³ level matters.
-
 ### The fitted microstrip propagation constant differs from the Hammerstad–Jensen closed form, and the difference is not attributed.
 
 Tracker: none — accepted limitation (diagnostic, does not enter the result: tests/unit/sparams/test_msl_fitted_beta_does_not_enter_s.py::test_s_is_bit_identical_when_the_fitted_beta_is_wrong)
@@ -711,6 +696,9 @@ Workaround on lines like this one: place the first probe plane 12 mm or more fro
 This is one line's evidence (record kept with the project); a clearance rule or default waits for a sweep over several lines.
 On a one-stub line, moving only the probes changes `|S21|` by up to 0.47 dB on the null's upper shoulder (1.28 dB on a 45 mm feed) and the null depth by 2.8–3.4 dB; at bins where S stays passive no message reports it.
 The automatic first-probe offset is at least five substrate heights (4 mm at h = 0.8 mm), inside the zone above.
+A line that continues behind its port into the absorber shows the same reading error near its feed: on a 0.6 mm line on a 254 µm substrate (εr 3.66, dx 84.7 µm), the largest singular value of S squared exceeds 1 by 2.0×10⁻³ at 5 GHz with the first probe plane 2.5 mm from the feed, 0.9×10⁻³ at 4.9 mm and 0.14×10⁻³ at 9.8 mm (0.51×10⁻³, 0.30×10⁻³ and 0.11×10⁻³ at 2.3 GHz).
+On that line the V·I* reading exceeds the Poynting power at both port faces, by more at the face where power leaves than at the face where it enters, and that difference is the excess.
+In a result it is at most about 0.009 dB in |S21| (10·log10(1 + 2.0×10⁻³)); the same workaround applies.
 
 ### On a matched microstrip line, the MSL port's |S11| and |S21| move with where its probes sit.
 
