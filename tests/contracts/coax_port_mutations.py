@@ -154,5 +154,66 @@ raise SystemExit(pytest.main(['tests/contracts/test_coax_port_s.py', '-q', '-o',
         assert ('AssertionError' if mutation in ('bprime', 'wave_b') else 'NoneType') in result.stdout
 
 
+METAL_CASES = {
+    'M-a': ('check_isolation', 'test_staging_preserves_prepared_input', '''
+from rfx.model.realization_report import preview_coax_port
+import rfx.model.coax_metal as metal
+metal.coax_port_metal = lambda sim, root: preview_coax_port(sim, root, 'run_uniform')
+'''),
+    'M-b': ('check_seam', 'test_metal_matches_run_seam', '''
+context._CampaignStaticsContext.metal = lambda self: self.realized()
+'''),
+    'M-e': ('check_cached', 'test_metal_cached_and_preflight_idempotent', '''
+rewrite(context._CampaignStaticsContext, 'metal', "if getattr(self, '_metal_built', False):", 'if False:')
+'''),
+    'M-f': ('check_product_identity', 'test_no_coax_returns_product', '''
+from rfx.model.coax_metal import CoaxMetal
+original = context._CampaignStaticsContext.metal
+def build_every_model(self):
+    if self.sim._coaxial_ports:
+        return original(self)
+    root = self.realized()
+    return CoaxMetal(root.lane, root.grid, root.periodic, root.edges, root.pec_mask, (), ())
+context._CampaignStaticsContext.metal = build_every_model
+'''),
+    'M-j': ('check_refusal_fallback', 'test_base_refusal_returns_product', '''
+rewrite(context._CampaignStaticsContext, 'metal', 'RfxRefusal', 'RfxUnsupported')
+'''),
+}
+
+
+def run_metal_mutation(case, mode):
+    check, selection, defect = METAL_CASES[case]
+    script = '''
+import inspect
+import textwrap
+import pytest
+import rfx.preflight.realization as context
+import tests.contracts.test_coax_preflight_bore as contract
+def rewrite(owner, name, old, new):
+    fn = getattr(owner, name)
+    source = textwrap.dedent(inspect.getsource(fn))
+    assert old in source, (name, old)
+    scope = dict(fn.__globals__)
+    exec(compile(source.replace(old, new), inspect.getsourcefile(fn), 'exec'), scope)
+    setattr(owner, name, scope[name])
+'''
+    script += f'contract.{check} = lambda *args: None\n' if mode == 'check_off' else defect
+    script += f"\nraise SystemExit(pytest.main(['tests/contracts/test_coax_preflight_bore.py', '-q', '-o', 'addopts=', '--tb=short', '-k', {selection!r}]))\n"
+    result = subprocess.run([sys.executable, '-c', script], capture_output=True, text=True,
+                            env=dict(os.environ, PYTEST_ADDOPTS=''))
+    print(f'{case} {mode}: exit={result.returncode}\n{result.stdout}\n{result.stderr}',
+          file=sys.stderr)
+    expected = 0 if mode == 'check_off' else 1
+    assert result.returncode == expected
+    assert ('passed' if expected == 0 else selection) in result.stdout
+
+
+@pytest.mark.parametrize('case', METAL_CASES)
+@pytest.mark.parametrize('mode', ['check_off', 'defect_restored'])
+def test_metal_mutation(case, mode):
+    run_metal_mutation(case, mode)
+
+
 if __name__ == "__main__":
     raise SystemExit(pytest.main([__file__, "-q", "-s", "-o", "addopts="]))

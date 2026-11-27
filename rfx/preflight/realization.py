@@ -369,6 +369,8 @@ class _CampaignStaticsContext:
         self.spacings = None
         self.periodic = (False, False, False)
         self._realized = None
+        self._metal = None
+        self._metal_built = False
         self._entries = None
         self.omitted_pec_products: list[str] = []
         self.assembly_error: str | None = None
@@ -459,6 +461,25 @@ class _CampaignStaticsContext:
         if strict and self._assembly_exception is not None:
             raise self._assembly_exception
         return self._realized
+
+    def metal(self):
+        if getattr(self, '_metal_built', False):
+            return self._metal
+        from rfx.errors import RfxRefusal
+        from rfx.model.coax_metal import coax_port_metal
+        root = self.realized()
+        metal = root
+        if (self.sim._coaxial_ports and self.lane == "uniform" and root is not None
+                and not any(stage.stage == 'coax stamp' for stage in root.provenance)
+                and not any(is_tracer(array) for array in
+                            jax.tree_util.tree_leaves((root.pec_cells, root.pec_edges)))):
+            try:
+                metal = coax_port_metal(self.sim, root)
+            except RfxRefusal:
+                metal = root
+        self._metal = metal
+        self._metal_built = True
+        return metal
 
     def bind_realization(self):
         """Keep record assembly failures in the diagnostic assembly channel."""

@@ -241,6 +241,13 @@ def coax_declared_conductors(sim, grid):
         pec_wires=wires, geometry_masks=masks, assembly_entries=entries)
 
 
+def coax_metal_union(root, cells, edges):
+    if root.pec_edges is not None:
+        edges = tuple(np.asarray(e) | np.asarray(m) for e, m in zip(edges, root.pec_edges))
+    cells = cells if root.pec_cells is None else np.asarray(root.pec_cells) | cells
+    return cells, edges
+
+
 def coax_kernel_conductors(sim, grid, materials, cells, edges, entities, *, root=None,
                            skip_preflight=False, sheet_findings=None):
     """Own the stamp and union AFTER the calculator's existing port operations.
@@ -251,9 +258,7 @@ def coax_kernel_conductors(sim, grid, materials, cells, edges, entities, *, root
     """
     if root is None:
         root = realized_conductors(sim, grid, assembly=(materials, None, None, None))
-    if root.pec_edges is not None:
-        edges = tuple(np.asarray(e) | np.asarray(m) for e, m in zip(edges, root.pec_edges))
-    cells = cells if root.pec_cells is None else np.asarray(root.pec_cells) | cells
+    cells, edges = coax_metal_union(root, cells, edges)
     root = replace(root, materials=materials, pec_cells=cells, pec_edges=edges,
         stamped_entities=tuple(entities), provenance=root.provenance + (
             ConductorStage(tuple(e.entity_id for e in entities), 'coax stamp'),))
