@@ -595,12 +595,15 @@ and `result.sigma_max_excess` carries the per-bin amount. A passive structure
 cannot do that: read it as a record that ended before ring-down or a mesh too
 coarse for the geometry (`settling_db`, `reliable`), or as an absorber too close
 above the line (next entry), not as gain.
-`enforce_passivity=True` returns the projected matrix instead. On a reflecting fixture
-a test checks the raw S: the microstrip chain battery holds its maximum column power at
-or below 1.02 on the open-stub notch on the 25 µm mesh the claims rest on, in
-`tests/oracle/test_msl_chain_battery.py`. Read the current fixture for the
-measured notch and thru values. Coarser meshes are
-reported, not tested.
+`enforce_passivity=True` returns the projected matrix instead. On a reflecting
+fixture the raw S is what the record keeps: on settled 40-period records the
+microstrip chain battery's open-stub notch reaches a maximum column power of
+1.0012, 1.0022 and 1.0028 on 100, 50 and 25 µm cells
+(`ladder.notch.max_column_power` in `tests/fixtures/msl_chain_battery/fixture.json`),
+inside its 1.02 bar. Why the excess grows as the mesh refines is not
+established. No CI test judges the 50 and 25 µm values; the 100 µm drift lock
+(`tests/locks/test_msl_chain_battery_drift.py`) holds that mesh's live column
+power at or below 1.02.
 
 ### A microstrip S-matrix exceeds unit column power when the absorber above the line is close and thin.
 
@@ -685,30 +688,31 @@ this condition carries one shared text (`rfx.preflight.msl.MSL_PROBE_CLEARANCE_E
 Settled in #726 (closed): the guard and preflight used to contradict each other
 about this, and a measurement decided it.
 
-### Microstrip `Z0` and `beta` at the lowest bins change by tens of percent with parts of the board far from the probes, while S does not.
+### Microstrip `Z0` and `beta` at 0.50–0.81 GHz change by up to 2.1 % with parts of the board far from the probes, while S does not.
 
 Tracker: #3065
 
 `compute_msl_s_matrix(...)` fits each port's `Z0` and `beta` from the voltages at its probes, which span `(n_probes - 1) * n_probe_spacing` cells.
 At bins where the line's phase across that span (`beta` times its length) is small, the fitted values change when parts of the board far from the probes change.
-The cause is not isolated. Two identical builds give bit-identical values, so it is not run noise.
+On three of these layouts, measured with float64 runs beside them, float32 rounding in the running DFT sums made part of these changes; the sums are now compensated. At 0.50–0.81 GHz the change still reaches 2.1 % and its cause is not isolated. Two identical builds give bit-identical values, so it is not run noise.
 One board was measured: εr 3.66, h 254 µm, strip declared 600 µm and solved 651.9 µm (cells of h/3), 5 probes 2 cells apart (0.677 mm), 0.5–5 GHz in 30 bins.
-Every number in this entry is from float32 runs, rfx's default precision.
+Every number in this entry but the last paragraph's is from float32 runs, rfx's default precision.
 Only the feed's distance from the domain's x faces (3.6 to 65.6 cells) and the CPML depth (8, 16 and 32 layers) changed. Each of the other 23 layouts was compared bin by bin with the 47.6-cell layout of the same depth (4.53–5 GHz is marked unreliable on those reference layouts and was not compared):
 
 | phase across the probes | bins | largest change in `Z0` | largest change in `beta` |
 |---|---|---|---|
-| 0.012–0.020 rad | 0.50–0.81 GHz | 63 % | 38 % |
-| 0.024–0.043 rad | 0.97–1.74 GHz | 5.4 % | 4.3 % |
-| 0.047–0.107 rad | 1.90–4.38 GHz | 1.4 % | 1.4 % |
+| 0.012–0.020 rad | 0.50–0.81 GHz | 2.1 % | 2.0 % |
+| 0.024–0.043 rad | 0.97–1.74 GHz | 0.88 % | 0.81 % |
+| 0.047–0.107 rad | 1.90–4.38 GHz | 0.93 % | 0.94 % |
 
-At 0.50 GHz the returned `Z0` ran from 43.0 to 69.9 Ω on this one line.
-The 63 %, the 38 % and the 69.9 Ω sit where the `beta` scan stopped at its ±35 % limit, which its warning names (0.50 GHz, on 2 of the 26 layouts). On ports that warning did not name, the change still reached 25 % in `Z0` at 0.50 GHz, and 18 % in `Z0` and 22 % in `beta` at 0.81 GHz.
-`probe_clearance` was `satisfied` on every layout and `reliable` was True at 0.50–1.74 GHz on every layout, so neither marks these bins.
-Neither fitted value enters S: across these layouts no S entry changed by more than 5.0e-4 at any bin.
-The `Z0` warning fired on 3 of the 26 layouts, at 0.50 GHz. It now points to `fit_span_phase` and `fit_amplification` and no longer advises a finer mesh: with the probe counts fixed in cells, a finer mesh shortens the span and the phase across it.
-Do not quote `Z0` or `beta` from a bin where the phase across the probes is below about 0.045 rad, where the change exceeded 2 % on this board.
+At 0.50 GHz the returned `Z0` ran from 44.2 to 45.1 Ω on this one line.
+`probe_clearance` was `satisfied` on every layout and `reliable` was True at 0.50–0.81 GHz on every layout, so neither marks these bins.
+Neither fitted value enters S: across these layouts no S entry changed by more than 4.9e-4 at any bin.
+Neither the `Z0` warning nor the `beta` scan's ±35 % warning fired on any of the 26 layouts. The `Z0` warning points to `fit_span_phase` and `fit_amplification` and does not advise a finer mesh: with the probe counts fixed in cells, a finer mesh shortens the span and the phase across it.
+Do not quote `Z0` or `beta` from a bin where the phase across the probes is below about 0.016 rad: at 0.012 rad (0.50 GHz) the change exceeded 2 % on this board, and at 0.016 rad it did not.
 That edge comes from one board on one mesh; no layout with a longer probe span was measured.
+
+In float64 runs of two of these layouts (feed-to-face 3.6 and 6.6 cells, 16 CPML layers) with 17 probes, the part of the returned `beta` that changed with the layout fell with distance from the driven port's feed. Fitted per bin at 1.43–4.22 GHz over probe windows centred 11–19 h from the feed (h the substrate height), it is under 1 % from 8.3 h from the feed to the first of 5 probes 2 cells apart (9.7 h to their centre). That distance lies below the measured windows and is an extrapolation of the fitted fall. At 1 read bin the difference did not fall with distance, and it is left out. The distance is not shown to carry to 8 CPML layers: on an 8-layer layout the table's 0.94 % (2.52 GHz, probes centred 11.0 h from the feed), carried toward the feed with the fall fitted on the 16-layer layouts, reaches 1 % with the probes centred about 10.7 h from the feed, against about 9.9 h on 16 and 32 layers by the same step. The feed and the board end behind it were not separated, and a part common to all layouts is not seen. This concerns the returned `beta` only: S does not use it. It is not a clearance rule for the field launched at the feed.
 
 ### On a straight microstrip, the MSL port's |S21| exceeds 0 dB near 10–12 GHz and depends on where the first probe sits: the port misreads power within about 10 mm of its plane.
 
@@ -864,9 +868,28 @@ measurement.
 Until it is fixed, take the reference plane at the measuring plane, or correct |S| by the line's α yourself. The fix
 moves S with the complex propagation constant α + jβ for every port kind.
 
+### Port voltage, current and modal DFTs are still plain complex64 running sums
+
+Tracker: #3035
+
+The coax, lumped, wire, waveguide and Floquet port DFTs, the reference-plane V and I, the drive references, the
+ringdown emulation's V and I, the far-field block sums and the adjoint design-region sums add one complex64 term per
+step without compensation. The sum's error grows faster than the record: on a synthetic four-channel record it reaches
+4.0e-6 of the spectrum's peak at 36 500 steps and 5.4e-5 at 146 000 steps. DFT planes, flux monitors, point-probe DFTs
+and the replay of kept records are compensated and stay near float32 resolution. Port spectra formed after the run by
+replaying recorded port time series (`rfx/measurement/modal.py`, `rfx/probes/sparam_driver.py`) go through that replay
+and are compensated too; the running port sums listed above are not. The coax port S11 that `run()`
+returns is formed from these port sums. What to do: on records beyond about 30 000 steps, do not compare a port
+quantity with another route at 1e-5 or tighter, and check a passive |S| read just above 1 with a power balance before
+reading it as physics. The entry stays until the last site is fixed.
+
 ## Ring-down completion and the early stop
 
 Ring-down completion (extrapolating the time signal past the end of the run from fitted decaying poles; cf. the CST AR filter).
+
+The echo-delay bound does not cover a return whose path exceeds the domain diagonal, such as a meander, a slow-wave structure or several bounces.
+On dispersive media the echo bound covers the phase index; the group delay near a resonance can exceed it: below a Lorentz pole at 8 GHz (eps_inf 4, κ = ω0², δ = 0.1·ω0) read over 2–4 GHz the group index at 4 GHz is 2.479 against the bound's 2.307, and below a pole at 9 GHz with ω0/δ = 57 (eps_inf 2, mu_r 1.5) over 0–12 GHz it reaches 47.9 at 8.78 GHz against 6.74.
+The settling verdict reads the S entry's record-end error: a channel's tail share can exceed 1e-2 at a band-edge bin while the S error stays below it (shorted line at 38 ns, 13.49 GHz: 1.07e-2 against 0.0048).
 
 ### A completed forward ring-down value can have a failed lazy report without warning.
 
