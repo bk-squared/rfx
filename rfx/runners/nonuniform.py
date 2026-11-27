@@ -1167,7 +1167,6 @@ def run_nonuniform_path(sim, *, diagnostics=(), n_steps, compute_s_params=None, 
     conductors, geometry_record = at_kernel(sim, conductors, lane=lane, pec_edges=pec_edge_masks, sheet_operator=sheet_ctx)
     pec_edge_masks = conductors.pec_edges
     sheet_ctx = conductors.sheet_operator
-    del materials, materials_drive, _drawn_eps_r, ports
     _shared_run_kwargs = dict(
         field_dtype=field_dtype,
         design_box=design_box,
@@ -1207,6 +1206,7 @@ def run_nonuniform_path(sim, *, diagnostics=(), n_steps, compute_s_params=None, 
         freqs=declared_read_bins(sim, None if sp_freqs is None else jnp.asarray(sp_freqs, jnp.float32), waveguide_ports=waveguide_port_cfgs),
         debye=debye_spec, lorentz=lorentz_spec, smoothing=subpixel_smoothing,
         waveguide_ports=waveguide_port_cfgs)
+    del materials, materials_drive, _drawn_eps_r, ports
     if stop_fn is not None:
         # the chunked loop of the progress route (energy stop
         # off, min_steps past the end) with the caller's stop check.
