@@ -559,9 +559,14 @@ def _forward_from_materials(
         realization_options=(subpixel_smoothing, _conformal))
     from rfx.measurement.echo_bound import runner_echo_bound
     from rfx.measurement.read_bins import declared_read_bins
-    echo_bound = runner_echo_bound(self, grid, materials, freqs=declared_read_bins(self, _s11_freqs_arr, waveguide_ports=waveguide_ports),
-        debye=debye_spec, lorentz=lorentz_spec, smoothing=subpixel_smoothing,
-        waveguide_ports=waveguide_ports, design_box=design_box)
+    echo_bound = None
+    if design_box is not None:
+        b = design_box.bounds
+    if design_box is None or tuple(jnp.shape(design_box.eps_r)) == tuple(
+            b[2 * d + 1] - b[2 * d] for d in range(3)):
+        echo_bound = runner_echo_bound(self, grid, materials, freqs=declared_read_bins(self, _s11_freqs_arr, waveguide_ports=waveguide_ports),
+            debye=debye_spec, lorentz=lorentz_spec, smoothing=subpixel_smoothing,
+            waveguide_ports=waveguide_ports, design_box=design_box)
     del materials, _drawn_materials, _
     result = prepared_step.advance(stepping_product, _run,
         grid,
