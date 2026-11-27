@@ -91,13 +91,8 @@ def deferred_coax_sources(*, spec, magnetic_sources, materials):
     return list(spec.electric_sources)
 
 
-def assemble_coax_port(sim, grid, materials, root, sources, mag_sources, *, n_steps,
-                       occupancy=None):
-    """Cut the user bore, stamp line and protruding pin, and queue the TEM pair."""
-    if not sim._coaxial_ports:
-        return materials, root, occupancy
+def coax_port_stage(sim, grid, materials, root, *, n_steps):
     from rfx.boundaries.pec import realized_pec_edge_masks
-    from rfx.model.conductors import coax_kernel_conductors
     port = sim._coaxial_ports[0]
     pads = tuple(getattr(grid, f'pad_{a}_{s}') for a in 'xyz' for s in ('lo', 'hi'))
     layout = coax_port_layout(grid, port, absorber_pads=pads, ntff=sim._ntff)
@@ -112,7 +107,6 @@ def assemble_coax_port(sim, grid, materials, root, sources, mag_sources, *, n_st
     root = clear_coax_bore(root, bore, layout, edge_bore=edge_bore)
     layout, line = build_coax_port_line(grid, materials, port, absorber_pads=pads,
         ntff=sim._ntff, n_steps=n_steps)
-    root = replace(root, coax_bore_release=replace(root.coax_bore_release, z_tem_ohm=line.ends[0].z_tem_ohm))
     pin = stamp_coax_pin(grid, port, layout)
     if pin.any():
         from rfx.model.coax import StampedEntity
@@ -125,6 +119,18 @@ def assemble_coax_port(sim, grid, materials, root, sources, mag_sources, *, n_st
             (0., port.pin_radius), (0., port.pin_radius)))
     cells = line.pec_cells | pin
     edges = realized_pec_edge_masks(cells, periodic=root.periodic)
+    return root, layout, line, bore, edge_bore, cells, edges
+
+
+def assemble_coax_port(sim, grid, materials, root, sources, mag_sources, *, n_steps,
+                       occupancy=None):
+    """Cut the user bore, stamp line and protruding pin, and queue the TEM pair."""
+    if not sim._coaxial_ports:
+        return materials, root, occupancy
+    from rfx.model.conductors import coax_kernel_conductors
+    root, layout, line, bore, edge_bore, cells, edges = coax_port_stage(
+        sim, grid, materials, root, n_steps=n_steps)
+    root = replace(root, coax_bore_release=replace(root.coax_bore_release, z_tem_ohm=line.ends[0].z_tem_ohm))
     released = np.argwhere(bore | cells)
     root = replace(root, released_cells=np.unique(np.concatenate((root.released_cells, released)), axis=0))
     root = coax_kernel_conductors(sim, grid, line.materials, cells, edges,
