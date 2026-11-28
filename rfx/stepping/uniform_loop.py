@@ -1165,13 +1165,6 @@ def run_until_decay(
         mag_sources=mag_sources, tfsf=tfsf, waveguide_ports=waveguide_ports, dx=dx,
         periodic=_setup.periodic, side_step=(lambda c, xs, inv: jax.lax.scan(lambda cc, x: step_fn(
             cc, x, inv), c, xs)[0], lambda n: one_step_xs(n, src_waveforms, mag_src_waveforms), _inv_args))
-    from rfx.model.materials import kernel_context
-    _step_ctx = kernel_context(_step_ctx)
-    _setup.ctx_kwargs["materials"] = _step_ctx.materials
-    materials = materials._replace(
-        sigma_lumped=None, eps_r_lumped=None, components=None, edge_keep=None, sigma_film=None)
-    if advisory is not None and advisory["lossy"] is not None:
-        materials = materials._replace(sigma=None)
     stop_rule = energy_stop
     if use_flux_stop:
         stop_rule = make_field_decay_stop(
@@ -1181,6 +1174,13 @@ def run_until_decay(
             env_checks=flux_env_checks, n_end=n_end, sources=sources,
             echo_bound=echo_bound, debye=debye, lorentz=lorentz,
             mag_sources=mag_sources, tfsf=tfsf, waveguide_ports=waveguide_ports)
+    from rfx.model.materials import kernel_context
+    _step_ctx = kernel_context(_step_ctx)
+    _setup.ctx_kwargs["materials"] = _step_ctx.materials
+    materials = materials._replace(
+        sigma_lumped=None, eps_r_lumped=None, components=None, edge_keep=None, sigma_film=None)
+    if advisory is not None and advisory["lossy"] is not None:
+        materials = materials._replace(sigma=None)
     decayed_fired = False  # did the energy criterion fire (vs silently cap-hit)?
     probe_chunks = []
     actual_steps = 0

@@ -454,10 +454,6 @@ def run_nonuniform_until_decay(
         rows=True, max_steps=max_steps, sources=sources, tfsf=tfsf, absorbing=bool(absorbing),
         waveguide_ports=waveguide_ports, side_step=(lambda c, xs, inv: _stop_side_step(c, xs, inv)[0],
                                                     lambda n: one_step_xs(n, src_waveforms), inv_args))
-    materials = materials._replace(
-        sigma_lumped=None, eps_r_lumped=None, components=None, edge_keep=None, sigma_film=None)
-    if advisory is not None and advisory["lossy"] is not None:
-        materials = materials._replace(sigma=None)
     stop_rule = energy_stop
     if use_flux_stop:
         stop_rule = make_field_decay_stop(
@@ -467,6 +463,10 @@ def run_nonuniform_until_decay(
             env_checks=flux_env_checks, n_end=n_end, sources=sources,
             echo_bound=echo_bound, debye=debye, lorentz=lorentz,
             tfsf=tfsf, waveguide_ports=waveguide_ports)
+    materials = materials._replace(
+        sigma_lumped=None, eps_r_lumped=None, components=None, edge_keep=None, sigma_film=None)
+    if advisory is not None and advisory["lossy"] is not None:
+        materials = materials._replace(sigma=None)
     decayed_fired = False  # did the energy criterion fire (vs cap-hit)?
     ys_chunks = []
     steps_done = 0
