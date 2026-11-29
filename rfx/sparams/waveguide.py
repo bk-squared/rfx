@@ -415,7 +415,7 @@ def compute_waveguide_s_matrix(
             # below calls and preflight_sparameters(calculator=
             # "waveguide") calls; the grid and configs this lane already
             # built are passed in so no second mode solve is paid for.
-            import warnings as _wg_warnings_nu
+            from rfx.preflight import _live as _wg_warnings_nu
             self._preflight_waveguide_setup(
                 _wg_warnings_nu, freqs=freqs, num_periods=num_periods,
                 grid=_nu_grid, cfgs=_nu_cfgs,
@@ -517,7 +517,7 @@ def compute_waveguide_s_matrix(
     # item 2). The same shared hook the non-uniform lane above and
     # preflight_sparameters(calculator="waveguide") call, given this
     # lane's already-built grid, configs and step count.
-    import warnings as _wg_warnings
+    from rfx.preflight import _live as _wg_warnings
     self._preflight_waveguide_setup(
         _wg_warnings, freqs=freqs, num_periods=num_periods,
         grid=grid, cfgs=raw_cfgs, n_steps=int(n_steps),
