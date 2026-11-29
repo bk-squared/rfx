@@ -57,16 +57,20 @@ def uniform_materials_run(sim):
 
 @pytest.mark.parametrize("lane", ("forward", "run_s_params", "topology", "mixed_materials_forward",
                                   "lumped_wire_s_matrix_scan", "uniform_materials_run"))
-def test_cpml_domain_admitted_on_every_pass(lane, monkeypatch):
-    """A different S record length forces the public drive scan."""
+def test_cpml_domain_admitted_on_every_pass(lane, monkeypatch, capsys):
+    """Each solve judges once and one public call displays the information once."""
     import rfx.model.realization_verdict as verdict
 
-    findings = []
+    tables = []
+    batches = []
     judge = verdict.judge_realization
 
     def observed_judge(*args, **kwargs):
         result = judge(*args, **kwargs)
-        findings.extend(result)
+        table = args[0]
+        if not any(table is previous for previous in tables):
+            tables.append(table)
+        batches.append(result)
         return result
 
     monkeypatch.setattr(verdict, "judge_realization", observed_judge)
@@ -106,12 +110,27 @@ def test_cpml_domain_admitted_on_every_pass(lane, monkeypatch):
             else:
                 result = uniform_materials_run(sim)
                 assert result.time_series.shape == (2, 1)
-    domain_findings = [f for f in findings if "realization domain" in str(f)]
-    assert len(domain_findings) == 1
-    assert domain_findings[0].severity == "info"
+    domain_batches = [[f for f in batch if "realization domain" in str(f)]
+                      for batch in batches]
+    domain_tables = [[f for f in table.findings if "realization domain" in str(f)]
+                     for table in tables if any(row.family == "domain" and row.status == "evaluated"
+                                               for row in table.rows)]
+    assert domain_tables
+    assert len([batch for batch in domain_batches if batch]) == len(domain_tables)
+    for items in [*domain_tables, *(batch for batch in domain_batches if batch)]:
+        assert len(items) == 1
+        assert items[0].severity == "info"
+        assert str(items[0]) == str(domain_tables[0][0])
     declared = np.asarray(sim._declared_mesh["_domain"])
     spacing = float(sim._build_grid().dx)
     realized = np.ceil(declared / spacing) * spacing
     for axis, drawn, built in zip("xyz", declared, realized):
-        assert f"{axis}: declared {drawn:.12g} m, realized {built:.12g} m" in domain_findings[0]
+        for items in domain_tables:
+            assert f"{axis}: declared {drawn:.12g} m, realized {built:.12g} m" in items[0]
     assert [str(w.message) for w in caught if "realization domain" in str(w.message)] == []
+    captured = capsys.readouterr()
+    if lane in ("run_s_params", "topology", "lumped_wire_s_matrix_scan"):
+        displayed = [line for line in (captured.out + captured.err).splitlines()
+                     if "realization domain" in line]
+        assert len(displayed) == 1
+        assert str(domain_tables[0][0]) in displayed[0]
