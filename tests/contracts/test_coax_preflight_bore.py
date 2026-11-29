@@ -2,6 +2,7 @@
 import copy
 from dataclasses import FrozenInstanceError, replace
 import sys
+from types import SimpleNamespace
 import warnings
 
 import jax
@@ -27,20 +28,24 @@ def check_seam(metal, root):
         assert actual.tobytes() == expected.tobytes(), axis
 
 
+def edges_at_read(ctx):
+    return SimpleNamespace(edges=tuple(np.array(edge, copy=True) for edge in ctx.metal().edges))
+
+
 @pytest.mark.parametrize('builder', [a1, short_scene], ids=['a1', 'short_scene'])
 @pytest.mark.parametrize('route', ['standalone', 'lent'])
 def test_metal_matches_run_seam(monkeypatch, builder, route):
     sim = builder()
     seen = []
     if route == 'standalone':
-        seen.append(sim._campaign_ctx().metal())
+        seen.append(edges_at_read(sim._campaign_ctx()))
     else:
         original = Simulation._validate_simulation_config
 
         def capture(reader):
             ctx = reader._campaign_ctx()
             assert ctx._assembly_lent
-            seen.append(ctx.metal())
+            seen.append(edges_at_read(ctx))
             return original(reader)
 
         monkeypatch.setattr(Simulation, '_validate_simulation_config', capture)
