@@ -235,3 +235,82 @@ def test_probe_source_end_uses_probe_count_when_port_channels_are_present(monkey
                              sparam_time_records=(PortTimeRecord('port:0:mode:0', 'lumped', ('V',), np.ones((200, 1))),))
     assert sim._settling_source_end(result) == 10
     assert selected == sim._probes
+
+
+def _passing_port_witness(monkeypatch):
+    from rfx.sparams import _tail_witness
+
+    port_db = float(20.0 * np.log10(1.0 / 999.0))
+    detail = {
+        'status': 'pass',
+        'db': port_db,
+        'share_per_bin': np.array([1.0 / 999.0]),
+        'error_per_bin': np.array([0.0]),
+        'worst_freq_hz': 0.1,
+        'reason': '',
+        'route': 's_channels',
+    }
+    monkeypatch.setattr(_tail_witness, 'port_record_witness', lambda *args, **kwargs: (port_db, detail))
+    return port_db
+
+
+def _s_port_forward_result(*, time_series, settling_probe_info):
+    from rfx.sparams._record_selection import SReadPorts
+
+    return ForwardResult(
+        time_series=time_series,
+        dt=1.0,
+        freqs=np.array([0.1]),
+        settling_freq_max=0.2,
+        settling_source_end_index=0,
+        settling_probe_source_end_index=0,
+        settling_probe_info=settling_probe_info,
+        s_params=np.zeros((1, 1, 1), dtype=np.complex128),
+        sparam_time_records=(PortTimeRecord('synthetic-port', 'lumped', ('V',), np.ones((1000, 1))),),
+        sparam_read_ids=SReadPorts(('synthetic-port',)),
+    )
+
+
+def test_default_none_probe_info_includes_failing_probe_with_passing_s_port(monkeypatch):
+    """Default settling_probe_info=None selects all probe columns and combines their verdict."""
+    from rfx.probes import settling as probes_settling
+
+    _passing_port_witness(monkeypatch)
+    seen_probe_info = []
+
+    def failing_probe(time_series, probe_info=None, **kwargs):
+        seen_probe_info.append(probe_info)
+        return 0.0, {
+            'status': 'fail',
+            'db': 0.0,
+            'share_per_bin': np.array([1.0]),
+            'error_per_bin': np.array([0.0]),
+            'worst_freq_hz': 0.1,
+            'reason': 'tail above bound',
+            'route': 'probe_records',
+        }
+
+    monkeypatch.setattr(probes_settling, 'probe_record_settling_witness', failing_probe)
+    result = _s_port_forward_result(time_series=np.ones((1000, 1)), settling_probe_info=None)
+    witness = result.settling_witness
+    assert seen_probe_info == [None]
+    assert witness['status'] == 'fail'
+    assert result.settling_db == 0.0
+    np.testing.assert_array_equal(witness['share_per_bin'], np.array([1.0]))
+
+
+def test_empty_tuple_probe_info_still_excludes_probe_with_passing_s_port(monkeypatch):
+    """An explicit empty tuple excludes probes even when time_series is present."""
+    port_db = _passing_port_witness(monkeypatch)
+    result = _s_port_forward_result(time_series=np.ones((1000, 1)), settling_probe_info=())
+    assert result.settling_witness['status'] == 'pass'
+    assert result.settling_db == pytest.approx(port_db)
+
+
+def test_default_none_probe_info_without_time_series_keeps_passing_s_port(monkeypatch):
+    """Default settling_probe_info=None with no probe time_series leaves S-port pass intact."""
+    port_db = _passing_port_witness(monkeypatch)
+    result = _s_port_forward_result(time_series=None, settling_probe_info=None)
+    assert result.settling_witness['status'] == 'pass'
+    assert result.settling_db == pytest.approx(port_db)
+
