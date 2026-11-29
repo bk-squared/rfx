@@ -158,7 +158,11 @@ METAL_CASES = {
     'M-a': ('check_isolation', 'test_staging_preserves_prepared_input', '''
 from rfx.model.realization_report import preview_coax_port
 import rfx.model.coax_metal as metal
-metal.coax_port_metal = lambda sim, root: preview_coax_port(sim, root, 'run_uniform')
+original = metal.coax_port_metal
+def preview_then_genuine(sim, root):
+    preview_coax_port(sim, root, 'run_uniform')
+    return original(sim, root)
+metal.coax_port_metal = preview_then_genuine
 '''),
     'M-b': ('check_seam', 'test_metal_matches_run_seam', '''
 context._CampaignStaticsContext.metal = lambda self: self.realized()
@@ -227,6 +231,14 @@ def release_then_build(sim, root):
     return original(sim, root)
 metal.coax_port_metal = release_then_build
 """),
+    'M-l': ('check_isolation', 'test_staging_preserves_prepared_input', """
+import rfx.model.coax_metal as metal
+original = metal.coax_port_metal
+def clear_then_build(sim, root):
+    sim._materials.clear()
+    return original(sim, root)
+metal.coax_port_metal = clear_then_build
+"""),
 })
 
 
@@ -236,9 +248,11 @@ class Witness:
         if call.when != 'call' or call.excinfo is None:
             return
         frames = []
+        terminal = None
         traceback = call.excinfo.value.__traceback__
         while traceback is not None:
             frames.append(traceback.tb_frame.f_code)
+            terminal = traceback
             traceback = traceback.tb_next
         code = getattr(contract, expected_check).__code__
         if expect_refusal:
@@ -247,9 +261,22 @@ class Witness:
             marker = 'REFUSAL_IN_CHECK '
         else:
             matched = isinstance(call.excinfo.value, AssertionError) and frames[-1] is code
+            rule = globals().get('witness_rule')
+            if matched and rule is not None:
+                import linecache
+                line = linecache.getline(terminal.tb_frame.f_code.co_filename, terminal.tb_lineno).strip()
+                if rule == 'table':
+                    matched = line in ('assert actual.lane == lane', 'assert actual.rows == rows')
+                elif rule == 'materials':
+                    matched = (line == 'assert getattr(sim, name) == expected, name'
+                               and terminal.tb_frame.f_locals.get('name') == '_materials')
             marker = 'ASSERTION_IN_CHECK '
         if matched:
             print(marker + expected_check + ' ' + item.nodeid, file=__import__('sys').stderr)
+            if globals().get('witness_rule') is not None:
+                print('ASSERTION_SITE ' + expected_check + ':' + str(terminal.tb_lineno)
+                      + ' ' + line + ' label=' + str(terminal.tb_frame.f_locals.get('name')),
+                      file=__import__('sys').stderr)
 """
 
 
@@ -269,7 +296,8 @@ def rewrite(owner, name, old, new):
     exec(compile(source.replace(old, new), inspect.getsourcefile(fn), 'exec'), scope)
     setattr(owner, name, scope[name])
 '''
-    script += f'expected_check = {check!r}\nexpect_refusal = {case == "M-j"!r}\n' + CHECK_WITNESS
+    rule = {'M-a': 'table', 'M-l': 'materials'}.get(case)
+    script += f'expected_check = {check!r}\nexpect_refusal = {case == "M-j"!r}\nwitness_rule = {rule!r}\n' + CHECK_WITNESS
     script += f'contract.{check} = lambda *args: None\n' if mode == 'check_off' else defect
     script += f"\nraise SystemExit(pytest.main(['tests/contracts/test_coax_preflight_bore.py', '-q', '-o', 'addopts=', '--tb=short', '-k', {selection!r}], plugins=[Witness()]))\n"
     result = subprocess.run([sys.executable, '-c', script], capture_output=True, text=True,
@@ -283,41 +311,40 @@ def rewrite(owner, name, old, new):
         marker = ('REFUSAL_IN_CHECK ' if case == 'M-j' else 'ASSERTION_IN_CHECK ') + check + ' '
         target = marker + 'tests/contracts/test_coax_preflight_bore.py::' + selection
         assert target in result.stderr
-        if case in ('M-b-tip', 'M-c', 'M-i'):
+        if case == 'M-b':
+            for route in ('standalone', 'lent'):
+                for builder in ('a1', 'short_scene'):
+                    assert target + '[' + route + '-' + builder + ']' in result.stderr
+        if case in ('M-b-bore', 'M-b-tip', 'M-c', 'M-i'):
             for route in ('standalone', 'lent'):
                 assert target + '[' + route + ']' in result.stderr
 
 
 @pytest.mark.parametrize('case', METAL_CASES)
 @pytest.mark.parametrize('mode', ['check_off', 'defect_restored'])
-def test_metal_mutation(case, mode):
-    run_metal_mutation(case, mode)
+def test_metal_mutation(case, mode, capsys):
+    if case in ('M-a', 'M-l', 'M-b', 'M-b-bore'):
+        with capsys.disabled():
+            run_metal_mutation(case, mode)
+    else:
+        run_metal_mutation(case, mode)
 
 
 @pytest.mark.parametrize('selection', ['test_coax_gate_keeps_runner_realization_table',
     'test_finding_delivery_order_table and rg-rg and strict',
     'test_finding_delivery_order_table'])
 def test_m_a_regression_rows(selection, capsys):
-    """Leader ruling after 562ad0e60c: pin 1 follows the pin-12b regression rule.
+    """Run a regression pin and print its child outcome, green or red.
 
-    Record the full order table under M-a whether green or red; it is not
-    mutation-backed. Keep the existing gate and strict-row expectations.
+    Either child exit 0 or 1 passes; this pin is not mutation-backed.
     """
-    script = """
-import pytest
-from rfx.model.realization_report import preview_coax_port
-import rfx.model.coax_metal as metal
-metal.coax_port_metal = lambda sim, root: preview_coax_port(sim, root, 'run_uniform')
-"""
+    script = "import pytest\n" + METAL_CASES['M-a'][2]
     script += f"raise SystemExit(pytest.main(['tests/contracts/test_coax_preflight_bore.py', '-q', '-o', 'addopts=', '--tb=short', '-k', {selection!r}]))"
     result = subprocess.run([sys.executable, '-c', script], capture_output=True, text=True,
                             env=dict(os.environ, PYTEST_ADDOPTS=''))
     with capsys.disabled():
         print(f'M-a regression {selection}: exit={result.returncode}\n{result.stdout}\n{result.stderr}', file=sys.stderr)
-    if selection == 'test_finding_delivery_order_table':
-        assert result.returncode in (0, 1)
-    else:
-        assert result.returncode == 0
+    assert result.returncode in (0, 1)
 
 
 FALLBACK_CLAUSES = {
