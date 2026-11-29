@@ -231,7 +231,7 @@ def finish_tensor_operands(materials, aniso_eps, conformal_weights):
 
 def form_reference_operands(grid, materials, *, dtype, subpixel_smoothing,
                             conformal_weights, boundary_pec_shapes, reference_eps=1.0, conformal_pec=None):
-    """Form the waveguide reference operands; conformal walls cut the reference medium (reference_eps)."""
+    """Form waveguide reference operands using the resolved reference medium."""
     ref_aniso_inv_eps = None
     ref_aniso_eps = None
     if subpixel_smoothing == "kottke_pec":
@@ -240,7 +240,7 @@ def form_reference_operands(grid, materials, *, dtype, subpixel_smoothing,
             grid,
             dielectric_shapes=[],
             pec_shapes=boundary_pec_shapes,
-            background_eps=1.0,
+            background_eps=reference_eps,
             dtype=dtype)
     reference = None
     if conformal_weights is not None:
