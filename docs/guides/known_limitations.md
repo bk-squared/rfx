@@ -855,11 +855,12 @@ transverse dimension, so its TM cutoffs are too low. Its TM edge conversion can
 also return effectively zero fields at 2 by 2 cells. The numerical TE edge
 derivative is twice the value consistent with its Neumann matrix, distorting
 the normalized wall-row fields. Refining the mesh reduces the cutoff error,
-but does not make the present wall placement second order.
+but does not make the present wall placement second order. On a 2 m square,
+the first TM cutoffs at 2, 4 and 8 cells per side are 67.48, 83.41 and
+93.74 MHz, against the continuum TM11 cutoff of 105.99 MHz.
 
 For an actually uniform vacuum guide, omitting both cross-section arrays uses
-the separate analytic solver. That is not a substitute for a requested material
-cross-section. Simulation waveguide-port builders use separate code and are
+the separate analytic solver. Simulation waveguide-port builders use separate code and are
 not covered by this numerical-solver limitation. See the tracker for the
 synthetic cutoff/profile reproduction and the planned continuum checks.
 
