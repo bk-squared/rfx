@@ -144,6 +144,16 @@ def _uniform_reference_or_none(reference: np.ndarray) -> float | None:
     return None
 
 
+def _normalize_layout(layout: str) -> str:
+    """Normalize a Touchstone multi-port layout name or alias to canonical form."""
+    lower = layout.lower()
+    if lower in ("legacy-rfx", "legacy", "column-major"):
+        return "legacy-rfx"
+    if lower in ("standard", "touchstone", "row-major"):
+        return "standard"
+    raise ValueError("layout must be 'legacy-rfx' or 'standard'")
+
+
 def _pair_indices(n_ports: int, *, layout: str,
                   two_port_order: str) -> list[tuple[int, int]]:
     """Return ``(receiver, driven)`` order for one frequency block."""
@@ -162,11 +172,10 @@ def _pair_indices(n_ports: int, *, layout: str,
             "two_port_order must be '21_12' or '12_21' for 2-port data"
         )
 
-    if layout in ("legacy-rfx", "legacy", "column-major"):
+    canonical = _normalize_layout(layout)
+    if canonical == "legacy-rfx":
         return [(i, j) for j in range(n_ports) for i in range(n_ports)]
-    if layout in ("standard", "touchstone", "row-major"):
-        return [(i, j) for i in range(n_ports) for j in range(n_ports)]
-    raise ValueError("layout must be 'legacy-rfx' or 'standard'")
+    return [(i, j) for i in range(n_ports) for j in range(n_ports)]
 
 
 def _format_frequency_block(
@@ -287,7 +296,7 @@ def write_touchstone(
         )
     if layout is None:
         layout = "standard"
-    layout = layout.lower()
+    layout = _normalize_layout(layout)
     fmt = fmt.upper()
     matrix_format = matrix_format.capitalize()
     two_port_order = two_port_order.upper()
@@ -613,7 +622,10 @@ def read_touchstone_full(filepath: str | Path, *,
         marked = [c.split(":", 1)[1].strip().lower() for c in comments
                   if c.lower().startswith("rfx layout:")]
         if marked:
-            resolved_layout = "legacy-rfx" if marked[-1] == "legacy-rfx" else "standard"
+            try:
+                resolved_layout = _normalize_layout(marked[-1])
+            except ValueError:
+                resolved_layout = "standard"
         else:
             legacy_export = (
                 version == "1.0" and n_ports >= 3
@@ -621,7 +633,7 @@ def read_touchstone_full(filepath: str | Path, *,
             )
             resolved_layout = "legacy-rfx" if legacy_export else "standard"
     else:
-        resolved_layout = layout.lower()
+        resolved_layout = _normalize_layout(layout)
 
     if reference_values is None:
         reference = np.full(n_ports, z0, dtype=float)

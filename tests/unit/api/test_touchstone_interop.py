@@ -374,3 +374,58 @@ def test_network_quality_metrics_detects_nonreciprocal_or_active_network():
     active_quality = network_quality_metrics(active)
     assert active_quality["is_passive"] is False
     assert active_quality["passivity_excess"] == pytest.approx(0.21)
+
+
+@pytest.mark.parametrize(
+    ("alias", "expected_canonical"),
+    [
+        ("legacy", "legacy-rfx"),
+        ("column-major", "legacy-rfx"),
+        ("touchstone", "standard"),
+        ("row-major", "standard"),
+    ],
+)
+def test_write_touchstone_layout_aliases_roundtrip_as_canonical(
+    tmp_path: Path, alias: str, expected_canonical: str,
+):
+    """Layout aliases write canonical markers and round-trip asymmetric 3-port S-matrices."""
+    s_params = np.zeros((3, 3, 1), dtype=np.complex128)
+    s_params[0, 1, 0] = 1.0 + 0.0j
+    assert not np.array_equal(s_params, s_params.swapaxes(0, 1))
+    freqs = np.array([2.0e9])
+    path = tmp_path / f"alias_{alias}.s3p"
+
+    write_touchstone(path, s_params, freqs, layout=alias)
+
+    assert f"! rfx layout: {expected_canonical}\n" in path.read_text()
+    data = read_touchstone_full(path, layout="auto")
+    assert data.layout == expected_canonical
+    np.testing.assert_allclose(data.s_params, s_params)
+
+    s_read, f_read, z0 = read_touchstone(path)
+    np.testing.assert_allclose(s_read, s_params)
+    np.testing.assert_allclose(f_read, freqs)
+    assert z0 == 50.0
+
+
+@pytest.mark.parametrize("marker", ["legacy", "column-major"])
+def test_read_touchstone_honors_handcrafted_legacy_layout_alias_markers(
+    tmp_path: Path, marker: str,
+):
+    """Files already marked with legacy or column-major layout aliases decode as legacy-rfx."""
+    path = tmp_path / f"handcrafted_{marker}.s3p"
+    path.write_text("\n".join([
+        "! rfx Touchstone export",
+        f"! rfx layout: {marker}",
+        "# GHz S RI R 50",
+        "2.0  0 0  0 0  0 0  1 0  0 0  0 0  0 0  0 0  0 0",
+    ]))
+
+    data = read_touchstone_full(path, layout="auto")
+    assert data.layout == "legacy-rfx"
+    assert data.s_params[0, 1, 0] == pytest.approx(1.0 + 0.0j)
+    assert data.s_params[1, 0, 0] == pytest.approx(0.0 + 0.0j)
+
+    s_read, _, _ = read_touchstone(path)
+    assert s_read[0, 1, 0] == pytest.approx(1.0 + 0.0j)
+    assert s_read[1, 0, 0] == pytest.approx(0.0 + 0.0j)
