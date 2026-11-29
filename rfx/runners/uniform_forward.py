@@ -41,6 +41,7 @@ def _forward_from_materials(
     diagnostics=(),
     n_steps: int,
     conductors=None,
+    _setup_inputs=None,
     tfsf_angle_override=None,
     checkpoint: bool = True,
     gradient: str = "autodiff",
@@ -141,6 +142,9 @@ def _forward_from_materials(
         setup_wire_port,
         _wire_port_cells,
     )
+
+    if _setup_inputs is not None:
+        materials = _setup_inputs.pop()
 
     rlc_metas = None
     if self._lumped_rlc:
@@ -553,9 +557,20 @@ def _forward_from_materials(
     conductors, pec_edge_masks_local, sheet_impedance = _conductors.forward_kernel_inputs(
         self, conductors, lane or "fwd_uniform", pec_edge_masks_local, sheet_impedance,
         realization_options=(subpixel_smoothing, _conformal))
+    from rfx.measurement.echo_bound import runner_echo_bound
+    from rfx.measurement.read_bins import declared_read_bins
+    echo_bound = None
+    if design_box is not None:
+        b = design_box.bounds
+    if design_box is None or tuple(jnp.shape(design_box.eps_r)) == tuple(
+            b[2 * d + 1] - b[2 * d] for d in range(3)):
+        echo_bound = runner_echo_bound(self, grid, materials, freqs=declared_read_bins(self, _s11_freqs_arr, waveguide_ports=waveguide_ports),
+            debye=debye_spec, lorentz=lorentz_spec, smoothing=subpixel_smoothing,
+            waveguide_ports=waveguide_ports, design_box=design_box)
+    del materials, _drawn_materials, _
     result = prepared_step.advance(stepping_product, _run,
         grid,
-        materials,
+        None,
         n_steps,
         boundary=self._boundary,
         cpml_axes=cpml_axes_run,
@@ -595,12 +610,6 @@ def _forward_from_materials(
         design_occupancy=design_occupancy,
         field_dtype=self._resolve_field_dtype(),
     )
-
-    from rfx.measurement.echo_bound import runner_echo_bound
-    from rfx.measurement.read_bins import declared_read_bins
-    echo_bound = runner_echo_bound(self, grid, materials, freqs=declared_read_bins(self, _s11_freqs_arr, waveguide_ports=waveguide_ports),
-        debye=debye_spec, lorentz=lorentz_spec, smoothing=subpixel_smoothing,
-        waveguide_ports=waveguide_ports, design_box=design_box)
 
     from rfx.measurement import reconstruct_oblique_physical
     from rfx.sources.tfsf import is_tfsf_2d
