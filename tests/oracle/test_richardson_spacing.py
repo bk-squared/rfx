@@ -118,7 +118,6 @@ def test_invalid_inputs_do_not_escape_through_fallbacks(values, spacings, guess)
 def test_nonmonotone_data_uses_upper_endpoint_and_its_limit():
     """Oscillatory data pins the bounded fit, not a convergence assertion."""
     extrapolated, order = richardson_extrapolation([1.0, 2.0, 1.0], [4.0, 2.0, 1.0])
-    print(f"NONMONOTONE_RETURN limit={extrapolated!r} order={order!r}")
     assert order == 10.0
     assert extrapolated == pytest.approx(1022 / 1023, rel=0.0, abs=1e-12)
 
