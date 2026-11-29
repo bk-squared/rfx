@@ -67,7 +67,10 @@ def richardson_extrapolation(
     where h = dx and f = metric.  Dimensionless spacing ratios bracket
     *p* within the supported interval [0.5, 10], starting from the initial
     guess.  Ratios outside that interval select its nearest endpoint.
-    With only two values the *expected_order* is used directly.
+    Non-monotone samples select order 10 and the corresponding finest-pair
+    extrapolation; that clipped fit does not establish convergence. Nonfinite
+    selected data or guess, and nonpositive spacing, return (nan, nan).
+    With only two finite values the *expected_order* is used directly.
     """
     values = np.asarray(values, dtype=np.float64)
     dx_values = np.asarray(dx_values, dtype=np.float64)
@@ -79,6 +82,11 @@ def richardson_extrapolation(
     order_idx = np.argsort(dx_values)[::-1]
     h = dx_values[order_idx]
     f = values[order_idx]
+
+    if (not np.all(np.isfinite(h[-3:]))
+            or not np.all(np.isfinite(f[-3:]))
+            or not np.isfinite(expected_order) or h[-1] <= 0):
+        return float("nan"), float("nan")
 
     if len(f) >= 3:
         h1, h2, h3 = h[-3], h[-2], h[-1]
@@ -93,9 +101,7 @@ def richardson_extrapolation(
         ratio = diff32 / diff21
         lower_order, upper_order = 0.5, 10.0
         p = float(np.clip(expected_order, lower_order, upper_order))
-        if np.isnan(ratio):
-            p = float("nan")
-        elif h1 > h2 > h3 > 0:
+        if h1 > h2 > h3:
             log21 = np.log(h2 / h1)
             log32 = np.log(h3 / h2)
 
