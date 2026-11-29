@@ -142,3 +142,28 @@ def test_profiled_uniform_paths_are_not_reachable(path):
     if path == "subgridded":
         with pytest.raises(NotImplementedError, match="refinement.*non-uniform"):
             execute(sim, path, "run")
+
+
+@pytest.mark.parametrize("path", ("uniform", "graded", "distributed_v2", "distributed_nu", "subgridded"))
+def test_early_wall_admission_is_retained_without_domain_warning(path):
+    """An already judged wall keeps its early warning on every solve path."""
+    sim = scene(path, "pec", False, snap="declared")
+    if path == "subgridded":
+        sim = Simulation(1e9, (.0103, .010, .010), dx=.001,
+                         boundary="pec", cpml_layers=0, snap="declared")
+        sim.add_refinement(z_range=(.002, .008), ratio=2, validation="research")
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        report = sim.preflight(check_ntff=False, check_resolution=False)
+        result = execute(sim, path, "run")
+    assert any(f.code == "wall_axis_off_node" and f.loc == "x" for f in report)
+    assert not [f for f in report if f.loc == "domain"]
+    table = result.realized_geometry.realization_table
+    assert "x" in table.early_domain_axes
+    row = table.row("domain").axes[0]
+    assert row.declared_span_m == pytest.approx(.0103)
+    assert row.realized_span_m == pytest.approx(.010)
+    assert row.miss_percent == pytest.approx(-300 / 103)
+    assert any(f.code == "wall_axis_off_node" and f.loc == "x" for f in table.findings)
+    assert not [f for f in table.findings if f.loc == "domain"]
+    assert not [w for w in caught if getattr(w.message, "loc", None) == "domain"]
