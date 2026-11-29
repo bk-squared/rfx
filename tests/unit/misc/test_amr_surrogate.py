@@ -76,6 +76,29 @@ class TestExportTrainingData:
             with pytest.raises(ValueError, match="Unsupported format"):
                 export_training_data(sr, output_path=Path(tmpdir) / "x.h5", format="hdf5")
 
+    def test_export_training_data_normalizes_returned_npz_path(self, tmp_path):
+        """Paths without .npz return the actual .npz file written on disk, including dotted stems."""
+        sr = parametric_sweep(
+            _make_sim,
+            param_name="eps_r",
+            param_values=[2.0],
+            n_steps=10,
+            run_kwargs={"compute_s_params": False},
+        )
+
+        for stem in ("synthetic-training", "synthetic.v1"):
+            requested = tmp_path / stem
+            expected = tmp_path / f"{stem}.npz"
+            returned = export_training_data(sr, output_path=requested)
+
+            assert returned == expected
+            assert returned.exists()
+            assert not requested.exists()
+            with np.load(str(returned), allow_pickle=True) as data:
+                assert "inputs" in data
+                assert "outputs" in data
+                assert "param_name" in data
+
 
 class TestExportGeometrySDF:
     """Tests for export_geometry_sdf."""
