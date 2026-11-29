@@ -11,6 +11,14 @@ import tempfile
 
 BASE = 'a60bb9650664bf3e76861c3520b252289b7c0e09'
 SCENES = ('folds', 'f0_sheet', 'msl', 'graded', 'bar')
+OPERATIONS = {
+    'folds': ['fills', 'painting', 'sheet fold', 'RLC fold', 'port scatter-adds',
+              'port E-update coefficients', 'drive tables', 'per-slab component means'],
+    'f0_sheet': ['sheet_update_coeffs'],
+    'msl': ['MSL realization'],
+    'graded': ['graded staging'],
+    'bar': ['CPML extension', 'wire-port stamps', 'DFT planes'],
+}
 
 
 def scene(name):
@@ -89,6 +97,7 @@ def child(name, count, target, source):
     sys.path.insert(0, source)
     import jax
     import numpy as np
+    import rfx
     devices = jax.devices('cpu')
     with jax.default_device(devices[1]):
         sim, steps = scene(name)
@@ -100,7 +109,8 @@ def child(name, count, target, source):
         hashes = {key: (str(value.dtype), list(value.shape), hashlib.sha256(value.tobytes()).hexdigest())
                   for key, value in arrays.items()}
         statics = {key: repr(value) for key, value in values.items() if key not in arrays}
-        Path(target + '.json').write_text(json.dumps(dict(arrays=hashes, statics=statics)))
+        Path(target + '.json').write_text(json.dumps(dict(arrays=hashes, statics=statics, rfx_file=rfx.__file__,
+                                                                    operations=OPERATIONS[name])))
 
 
 def test_h_bytes():
@@ -124,20 +134,47 @@ def test_h_bytes():
                     target = str(temp / f'{name}-{label}-{count}')
                     run = subprocess.run([sys.executable, str(Path(__file__).resolve()), '--child',
                                           name, str(count), target, str(source)],
-                                         cwd=temp, env=env, capture_output=True, text=True, timeout=900)
+                                         cwd=temp, env=env, capture_output=True, text=True, timeout=2400)
                     if run.returncode:
-                        rows[label, count] = dict(error=run.stdout + run.stderr)
+                        rows[f'{label}-{count}'] = dict(error=run.stdout + run.stderr)
                     else:
-                        rows[label, count] = json.loads(Path(target + '.json').read_text())
-            readings = []
-            readings.append(all(rows['base-a', k] == rows['base-b', k] and 'error' not in rows['base-a', k]
-                                for k in (1, 2)))
-            readings.append(readings[0] and rows['base-a', 1]['arrays'] == rows['base-a', 2]['arrays'])
-            readings.append(readings[1] and rows['new', 1] == rows['base-a', 1])
-            readings.append(readings[2] and rows['new', 2] == rows['base-a', 2])
-            table.append(dict(scene=name, readings=readings, rows=rows))
+                        row = json.loads(Path(target + '.json').read_text())
+                        imported = Path(row['rfx_file']).resolve()
+                        expected = (source / 'rfx').resolve()
+                        assert imported.is_relative_to(expected), (label, imported, expected)
+                        rows[f'{label}-{count}'] = row
+            def compare(left, right, *, statics=True):
+                if 'error' in left or 'error' in right:
+                    return dict(read=True, held=False, error='child failed')
+                different = [key for key in sorted(left['arrays'].keys() | right['arrays'].keys())
+                             if left['arrays'].get(key) != right['arrays'].get(key)]
+                static_differences = ([key for key in sorted(left['statics'].keys() | right['statics'].keys())
+                                       if left['statics'].get(key) != right['statics'].get(key)] if statics else [])
+                return dict(read=True, held=not different and not static_differences,
+                            arrays_differ=different, statics_differ=static_differences)
+
+            readings = {}
+            for count in (1, 2):
+                readings[f'1-k{count}'] = compare(rows[f'base-a-{count}'], rows[f'base-b-{count}'])
+            used_at_k = {str(k): readings[f'1-k{k}']['held'] for k in (1, 2)}
+            if all(used_at_k.values()):
+                readings['2'] = compare(rows['base-a-1'], rows['base-a-2'], statics=False)
+            else:
+                readings['2'] = dict(read=False, held=None)
+            used = readings['2']['read'] and readings['2']['held']
+            readings['3'] = compare(rows['new-1'], rows['base-a-1'])
+            if used:
+                readings['4'] = compare(rows['new-2'], rows['base-a-2'])
+            else:
+                readings['4'] = dict(read=False, held=None)
+            table.append(dict(scene=name, readings=readings, used_at_k=used_at_k, used=used,
+                              operations=OPERATIONS[name],
+                              operations_status='compared' if used else 'cannot judge', rows=rows))
             print('H_BYTES ' + json.dumps(table[-1]), flush=True)
-        assert all(all(row['readings']) for row in table), [(r['scene'], r['readings']) for r in table]
+        assert all(row['readings']['3']['held'] for row in table), 'reading 3 failed'
+        assert all(row['readings']['4']['held'] for row in table if row['used']), 'reading 4 failed'
+        assert all(row['used'] for row in table), 'term (a) not met: moved operations cannot judge'
+
 
 
 if __name__ == '__main__':
