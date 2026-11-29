@@ -549,40 +549,63 @@ memory per step, about 0.21 GB at 74 000 steps (from that slope, an estimate). I
 grows by 12.2 kB per step; the cause of that growth is not known. What to do: nothing for
 records that fit; the fix is planned.
 
-### On an open device end, the coax calculators' S11 changes with the line length by up to 4.9e-3.
+### On an open device end, `compute_coaxial_line_reflection`'s S11 changes with the line length by up to 4.9e-3.
 
 Tracker: #2975
 
-`compute_coaxial_line_reflection`, `compute_coaxial_two_port` and `compute_coax_msl_transition`
-drive their line with a one-sided TEM plane source and read S11 from probe planes between the
-source and the device. When the device end is open to the domain, as an open line end or an
-antenna is, the returned S11 depends on the length of line between the probes and the source, also
-where a model of the source's near field puts it below 1e-6 at the probes. Doubling that length
-changed S11 by as much as 1.5e-3 to 3.0e-3 (the largest per mesh and band) on a coax of radii
-1 mm / 6 mm (three meshes, 0.45-4.5 GHz) and 4.4e-3 to 4.9e-3 on an SMA-size coax of radii
-0.635 / 2.055 mm (two meshes, 1-18 GHz), both filled with eps_r 2.1. With the device end shorted,
-the same lengths changed S11 by at most 8.4e-6 on nine of these mesh and band cases.
+`compute_coaxial_line_reflection` drives its line with a one-sided TEM plane source and reads S11
+from probe planes between the source and the device. With `termination="open"` the returned S11
+changes when the line, and the domain with it, is lengthened behind the probes. On lines long
+enough that the source's modelled contribution to the fitted S11 is below 1e-6, doubling the
+source's distance from the probes changed S11 by as much as 1.5e-3 to 3.0e-3 (the largest value of
+each case) on a coax of radii 1 mm / 6 mm (three meshes, 0.45-4.5 and 1.5-4.5 GHz) and by 4.4e-3 to
+4.9e-3 on an SMA-size coax of radii 0.635 / 2.055 mm (two meshes, 1-18 and 1.8-18 GHz), both filled
+with eps_r 2.1. That is up to 0.04 dB on |S11| near 1. The largest values sit at the top of each
+band; below 0.6 of the band's top frequency, where the calculator's default bins stop, they are
+6.4e-4 to 1.9e-3 and 9.3e-4 to 1.4e-3. The change does not fall as the mesh is refined (on the
+1 mm / 6 mm line it rises by up to 1.4 times over three meshes) and does not shrink as the source
+moves farther away. With `termination="short"` the same doubling changed S11 by at most 2.1e-6 on
+all ten cases. With `termination="matched"`, which leaves the line open behind its resistor, it
+was 2.8e-5 to 2.5e-4 across the bins of the one case measured.
 
-Four changes of the 1 mm / 6 mm line, on one mesh and 39 bins at 1.5-4.5 GHz, locate it:
-- The feed end closed by a shielded section and a PEC cap, as the `run()` coax port closes it:
-  the change stays, at a median 0.66 of the open-fed line's.
-- The device end closed by a shield (the shell and fill continue past a matched resistor to a PEC
-  cap): the change falls to 2e-9 to 5e-7, below the shorted line's.
-- A box 40 mm or 92 mm wide instead of 24 mm: the open line's S11 moves by at most 1.3e-3 of the
+These runs placed the probes with `probe_start_cells` and `probe_spacing_cells` from a layout rule
+that is not in this release (on the 1 mm / 6 mm line the first probe 25 cells from the device end,
+against the default 8) and read bins up to the band's top; the default placement was not measured.
+
+Four changes of one case (the 1 mm / 6 mm line on 1 mm cells, 39 bins at 1.5-4.5 GHz) were built
+in a test copy of the calculator, since the calculator refuses added geometry:
+- The feed end closed by a shielded section and a PEC cap, as the `run()` coax port closes it: the
+  change stays, at a median 0.66 of the uncapped line's, but its shape changes: 0.06 to 1.8 times
+  the uncapped value per bin, and 0.06 to 0.16 times above 4.2 GHz, where the uncapped line has
+  its largest value.
+- The matched end closed by a shield (the shell and fill continue past the resistor to a PEC cap):
+  the change falls to 2e-9 to 5e-7, below the shorted line's.
+- A box 40 mm or 92 mm wide instead of 24 mm: the open line's S11 moves by at most 0.13 % of the
   change, so the box width has no effect.
-- A PEC ground plane at the device plane, ending 1 mm short of the absorbing layers, as a
-  connector on a board: the change stays at 0.32 to 0.70 of the open line's (median 0.61), at
-  most 9.26e-4 and under 1e-3 at every bin.
+- A PEC ground plane at the device plane, ending 1 mm short of the absorbing layers, with the
+  absorber 4 mm below it: the change stays at 0.32 to 0.70 of the open line's (median 0.61), at
+  most 9.26e-4 and under 1e-3 at every bin; its largest value is at the band's top bin and still
+  rising there.
 
-The change therefore enters by the open device end, not by the calculators' open feed end.
-Whether it passes through the 1 mm slot between the ground plane's rim and the absorbers or arises
-at the opening itself is not decided. On a 40 mm open-ended line the S11 of
+On this case the change therefore enters at the open device end, not at the calculator's open
+feed end; the other lines were not tested this way. Whether it passes through the 1 mm slot
+between the ground plane's rim and the absorbers or arises at the opening itself is not decided.
+On the SMA-size line's finest mesh one open line's |S11| reaches 1.0003, so at least 3.2e-4 of
+that line's change is an extraction or normalization error; how much of the rest is of that kind
+is not known. A radiating device such as an antenna was not measured.
+
+On a 40 mm open-ended SMA-size line in a 12 x 12 mm box with 0.5 mm cells, the S11 of
 `compute_coaxial_line_reflection` differs from the `run()` coax port's by 1.5e-4 to 2.7e-4 at
-4-6 GHz, and shorting the device removes 89-96 % of it. Whether the `run()`/`forward()` coax
-port's S11 changes with the line length on an open end was not measured.
+4-6 GHz, and shorting the device removes 89-96 % of it. The two models differ in the feed-end cap
+and in the source's distance from the probes, and which of them causes the difference is not
+decided. Whether the `run()`/`forward()` coax port's S11 changes with the line length on an open
+end was not measured.
 
-Only `compute_coaxial_line_reflection` was measured. The two-port and coax→microstrip calculators
-build their lines with the same builder and stamps and were read only.
+What to do: on an open or matched end, take the calculator's S11 as uncertain by the change above,
+and see its size on your case by solving two domain lengths along the line and comparing S11 at the
+frequencies you read. A shorted end is not affected at this level. `compute_coaxial_two_port` and
+`compute_coax_msl_transition` (deprecated) build their lines with the same builder and stamps and
+were read only.
 
 ### The record-tail witness can report a record settled while a slow mode above `freq_max` holds the tail.
 
