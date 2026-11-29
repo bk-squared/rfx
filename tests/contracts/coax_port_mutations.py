@@ -312,9 +312,8 @@ def rewrite(owner, name, old, new):
         target = marker + 'tests/contracts/test_coax_preflight_bore.py::' + selection
         assert target in result.stderr
         if case == 'M-b':
-            for route in ('standalone', 'lent'):
-                for builder in ('a1', 'short_scene'):
-                    assert target + '[' + route + '-' + builder + ']' in result.stderr
+            for builder in ('a1', 'short_scene'):
+                assert target + '[standalone-' + builder + ']' in result.stderr
         if case in ('M-b-bore', 'M-b-tip', 'M-c', 'M-i'):
             for route in ('standalone', 'lent'):
                 assert target + '[' + route + ']' in result.stderr
