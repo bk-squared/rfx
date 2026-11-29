@@ -1,12 +1,23 @@
 # MSL S references, power, and replay
 
-`compute_msl_s_matrix` returns power-wave S at each port's first voltage
-probe plane. With the measured voltage V, inward-oriented current I, and
-positive real analytic reference R for each port, its wave definitions are
+`compute_msl_s_matrix` forms power-wave S at each port's first voltage probe
+plane (`probe 0`) and shifts the returned `S` to each port's declared feed
+plane. With the measured voltage V, inward-oriented current I, and positive
+real analytic reference R for each port, the probe-0 wave definitions are
 
     a = (V + R I) / (2 sqrt(R))
     b = (V - R I) / (2 sqrt(R))
-    B = S A
+    B = S_probe0 A
+
+After solving `B = S_probe0 A`, each entry is shifted from probe 0 to the
+declared feed planes by
+
+    S_feed[i, j, f] = D_i(f) * S_probe0[i, j, f] * D_j(f)
+    D_p(f) = exp(-j * beta_p(f) * L_p)
+
+where `L_p` is the realized feed-to-probe-0 distance and `beta_p(f)` is the
+closed-form Hammerstad–Jensen + Kirschning–Jansen propagation constant (the
+fitted diagnostic `result.beta` does not enter `S`).
 
 `result.reference_impedances` contains these R values in `port_names` order.
 They are each port's declared `add_msl_port(impedance=...)` (default 50 Ω).
@@ -68,21 +79,30 @@ voltage S first.
 
 ## Saved records
 
-`raw_3probe_dump_path` produces `rfx.msl_nprobe_dump` v4, with power-wave
-metadata and `s_reference_impedances_ohm`. V/I remain measured phasors;
-`production_smatrix` is the unprojected result. Its assembly marker
-distinguishes the full multi-drive solve from the legacy single-ratio
-fallback. A fallback includes returning waves at receiving ports and is
-not a substitute for a well-conditioned multi-drive solve.
+`raw_3probe_dump_path` produces `rfx.msl_nprobe_dump` v5, with power-wave
+metadata, `s_reference_impedances_ohm` (line references),
+`declared_reference_impedances_ohm`, and `feed_plane_shift`
+(`reference_plane_offsets_m` and `shift_beta_rad_per_m`). `raw_v` and
+`raw_i1` remain measured phasors at the probe planes; `production_smatrix` is
+the unprojected result referred to the declared feed planes at
+`s_reference_impedances_ohm` (`result.S`, or `result.S_raw` when
+`enforce_passivity=True` clips, is `production_smatrix` referred to
+`declared_reference_impedances_ohm`). Its assembly marker distinguishes the
+full multi-drive solve from the legacy single-ratio fallback. A fallback
+includes returning waves at receiving ports and is not a substitute for a
+well-conditioned multi-drive solve.
 
 `rfx.validation.load_port_vi_dump_npz` and
-`replay_smatrix_from_port_vi_dump` replay v4 in the power basis and v3 in
-its historical voltage basis. Replay is at the recorded probe planes;
-no feed-plane translation or current sign change is inferred. A v3 record
-without actual S references is rejected: source/load resistance and fitted
-Z0 are insufficient substitutes. Such records need a separately verified
-historical reconstruction. `scripts/diagnostics/replay_port_vi_dump.py`
-provides the same replay as a command-line comparison.
+`replay_smatrix_from_port_vi_dump` replay v5 in the power basis to the
+declared feed planes by applying the dump's recorded `feed_plane_shift`; a v5
+record whose `feed_plane_shift` metadata is missing or does not match its V/I
+records is refused. Legacy v4 (power basis) and v3 (historical voltage basis)
+records replay at their recorded probe-0 planes; no feed-plane translation or
+current sign change is inferred for them. A v3 record without actual S
+references is rejected: source/load resistance and fitted Z0 are insufficient
+substitutes. Such records need a separately verified historical
+reconstruction. `scripts/diagnostics/replay_port_vi_dump.py` provides the
+same replay as a command-line comparison.
 
 The normalization regressions use independently prescribed passive,
 reciprocal two-port waves with unequal references through the public
