@@ -294,6 +294,7 @@ class _PreflightMixin:
         _port_realized_edges,
         _port_pec_mask,
     )
+    from rfx.preflight.ports import _check_coax_declared_short
     from rfx.preflight.waveguide import (
         _port_transverse_spans,
         _check_waveguide_port_aperture_snap,

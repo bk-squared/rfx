@@ -242,6 +242,7 @@ def coax_declared_conductors(sim, grid):
 
 
 def coax_metal_union(root, cells, edges):
+    """Union the staged coax cells and edges with the realized root metal."""
     if root.pec_edges is not None:
         edges = tuple(np.asarray(e) | np.asarray(m) for e, m in zip(edges, root.pec_edges))
     cells = cells if root.pec_cells is None else np.asarray(root.pec_cells) | cells
