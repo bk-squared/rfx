@@ -350,6 +350,9 @@ def _scalar_eigenmodes_to_vector(
         Ey_profile ~ +d(psi)/dy
         Ez_profile ~ +d(psi)/dz
 
+    TM boundary gradients use central differences with zero exterior samples,
+    matching the scalar Dirichlet problem. Singleton-axis derivatives are zero.
+
     Then H_t for forward propagation: hy = -ez, hz = ey (same as analytical).
 
     Returns list of (ey, ez, hy, hz, kc_squared) tuples.
@@ -384,13 +387,13 @@ def _scalar_eigenmodes_to_vector(
 
             dpsi_dy[1:-1, :] = (psi[2:, :] - psi[:-2, :]) / (2 * dy)
             if ny > 1:
-                dpsi_dy[0, :] = (psi[1, :] - psi[0, :]) / dy
-                dpsi_dy[-1, :] = (psi[-1, :] - psi[-2, :]) / dy
+                dpsi_dy[0, :] = psi[1, :] / (2 * dy)
+                dpsi_dy[-1, :] = -psi[-2, :] / (2 * dy)
 
             dpsi_dz[:, 1:-1] = (psi[:, 2:] - psi[:, :-2]) / (2 * dz)
             if nz > 1:
-                dpsi_dz[:, 0] = (psi[:, 1] - psi[:, 0]) / dz
-                dpsi_dz[:, -1] = (psi[:, -1] - psi[:, -2]) / dz
+                dpsi_dz[:, 0] = psi[:, 1] / (2 * dz)
+                dpsi_dz[:, -1] = -psi[:, -2] / (2 * dz)
 
             ey = dpsi_dy
             ez = dpsi_dz
