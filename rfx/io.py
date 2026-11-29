@@ -158,7 +158,11 @@ def _pair_indices(n_ports: int, *, layout: str,
     try:
         layout = _TOUCHSTONE_LAYOUTS[layout.lower()]
     except KeyError as exc:
-        raise ValueError("layout must be 'legacy-rfx' or 'standard'") from exc
+        raise ValueError(
+            "layout must be one of "
+            + ", ".join(repr(name) for name in _TOUCHSTONE_LAYOUTS)
+            + "; readers also accept 'auto'"
+        ) from exc
     order = two_port_order.upper()
 
     if n_ports == 1:
@@ -269,6 +273,9 @@ def write_touchstone(
         Touchstone 2.0 matrix format.  Only ``"Full"`` is supported.
     two_port_order : "21_12" or "12_21"
         Explicit 2-port data order for standard Touchstone 2.0 files.
+        Touchstone 1.0 requires ``"21_12"`` (alias ``"S21_S12"``).
+        The reverse order (alias ``"S12_S21"``) requires version 2.0,
+        whose metadata records that order for readers.
     information : dict, list, tuple, or None
         Optional Touchstone 2.0 information block.  Dicts are written as
         sorted ``"key value"`` lines; sequences are written verbatim.
@@ -309,6 +316,11 @@ def write_touchstone(
     matrix_format = matrix_format.capitalize()
     two_port_order = two_port_order.upper()
     _pair_indices(n_ports, layout=layout, two_port_order=two_port_order)
+    if n_ports == 2 and version == "1.0" and two_port_order not in ("21_12", "S21_S12"):
+        raise ValueError(
+            "Touchstone 1.0 two-port order must be '21_12' or 'S21_S12'; "
+            "use version='2.0' for '12_21' or 'S12_S21'"
+        )
     if matrix_format != "Full":
         raise ValueError("Only Touchstone matrix_format='Full' is supported")
     info_lines = _information_lines(information)
@@ -628,7 +640,7 @@ def read_touchstone_full(filepath: str | Path, *,
 
     freqs = np.array(freqs_list)
 
-    if layout == "auto":
+    if layout.lower() == "auto":
         marked = [c.split(":", 1)[1].strip().lower() for c in comments
                   if c.lower().startswith("rfx layout:")]
         if marked:

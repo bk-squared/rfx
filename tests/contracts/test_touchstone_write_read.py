@@ -125,3 +125,59 @@ def test_invalid_comment_sequence_precedes_open(tmp_path):
     with pytest.raises(TypeError):
         write_touchstone(path, np.zeros((2, 2, 1)), np.array([1e9]), comments=1)
     assert path.read_bytes() == sentinel
+
+
+@pytest.mark.parametrize("version,order", (
+    ("1.0", "21_12"), ("1.0", "S21_S12"),
+    ("2.0", "21_12"), ("2.0", "S21_S12"),
+    ("2.0", "12_21"), ("2.0", "S12_S21"),
+))
+def test_two_port_order_round_trip(tmp_path, version, order):
+    """Every supported version/order pair retains nonsymmetric port entries."""
+    expected = np.array([[[1, 2], [3, 4]], [[5, 6], [7, 8]]], complex) / 16
+    expected += 1j * np.array([[[8, 7], [6, 5]], [[4, 3], [2, 1]]]) / 32
+    path = tmp_path / "ordered.s2p"
+    write_touchstone(path, expected, np.array([1e9, 2e9]),
+                     version=version, two_port_order=order)
+    np.testing.assert_array_equal(read_touchstone(path)[0], expected)
+
+
+@pytest.mark.parametrize("order", ("12_21", "S12_S21"))
+@pytest.mark.parametrize("n_freqs", (0, 1))
+@pytest.mark.parametrize("existing", (False, True))
+def test_v1_reverse_two_port_order_is_refused_before_open(tmp_path, order, n_freqs, existing):
+    """V1 cannot describe reverse two-port order, even in an empty export."""
+    path = tmp_path / "reverse.s2p"
+    sentinel = b"existing network must survive\n"
+    if existing:
+        path.write_bytes(sentinel)
+    with pytest.raises(ValueError, match="Touchstone 1.0 two-port order"):
+        write_touchstone(path, np.zeros((2, 2, n_freqs), complex),
+                         np.full(n_freqs, 1e9), version="1.0", two_port_order=order)
+    if existing:
+        assert path.read_bytes() == sentinel
+    else:
+        assert not path.exists()
+
+
+@pytest.mark.parametrize("layout", LAYOUTS)
+@pytest.mark.parametrize("auto", ("auto", "AUTO", "AuTo"))
+def test_auto_layout_is_case_insensitive(tmp_path, layout, auto):
+    """Auto case variants recognize the same literal column/row alias header."""
+    expected = np.arange(9, dtype=float).reshape(3, 3, 1) / 16
+    path = tmp_path / "auto.s3p"
+    write_touchstone(path, expected, np.array([1e9]), layout=layout)
+    data = read_touchstone_full(path, layout=auto)
+    np.testing.assert_array_equal(data.s_params, expected)
+    assert data.layout == ("legacy-rfx" if layout in LAYOUTS[:3] else "standard")
+
+
+@pytest.mark.parametrize("n_ports", (1, 2))
+def test_invalid_explicit_reader_layout_lists_accepted_names(tmp_path, n_ports):
+    """Explicit layout validation applies at small port counts as well."""
+    path = tmp_path / f"invalid.s{n_ports}p"
+    write_touchstone(path, np.zeros((n_ports, n_ports, 1)), np.array([1e9]))
+    with pytest.raises(ValueError, match="layout must") as error:
+        read_touchstone_full(path, layout="invalid")
+    for name in (*LAYOUTS, "auto"):
+        assert repr(name) in str(error.value)
