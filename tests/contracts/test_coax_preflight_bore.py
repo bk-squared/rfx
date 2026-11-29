@@ -73,6 +73,7 @@ def check_isolation(metal, sim, root, before, containers, mappings, tables, tabl
 
 def test_staging_preserves_prepared_input():
     sim = a1()
+    sim.add_material("pin7_dielectric", eps_r=2.2)
     prepared = PreparedSolve(sim)
     root = prepared.realized()
     ctx = sim._campaign_ctx()
