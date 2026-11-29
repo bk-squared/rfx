@@ -560,20 +560,24 @@ enough that the source's modelled contribution to the fitted S11 is below 1e-6, 
 source's distance from the probes changed S11 by as much as 1.5e-3 to 3.0e-3 (the largest value of
 each case) on a coax of radii 1 mm / 6 mm (three meshes, 0.45-4.5 and 1.5-4.5 GHz) and by 4.4e-3 to
 4.9e-3 on an SMA-size coax of radii 0.635 / 2.055 mm (two meshes, 1-18 and 1.8-18 GHz), both filled
-with eps_r 2.1. That is up to 0.04 dB on |S11| near 1. The largest values sit at the top of each
-band; below 0.6 of the band's top frequency, where the calculator's default bins stop, they are
-6.4e-4 to 1.9e-3 and 9.3e-4 to 1.4e-3. The change does not fall as the mesh is refined (on the
+with eps_r 2.1. That is up to 0.04 dB on |S11| near 1. In nine of the ten cases the largest value
+sits at or near the top of the band; below 0.6 of the band's top frequency, where the calculator's
+default bins stop, the largest values are 6.4e-4 to 1.9e-3 and 9.3e-4 to 1.4e-3. The change does not fall as the mesh is refined (on the
 1 mm / 6 mm line it rises by up to 1.4 times over three meshes) and does not shrink as the source
 moves farther away. With `termination="short"` the same doubling changed S11 by at most 2.1e-6 on
 all ten cases. With `termination="matched"`, which leaves the line open behind its resistor, it
-was 2.8e-5 to 2.5e-4 across the bins of the one case measured.
+was 2.8e-5 to 2.5e-4 across the bins of the one case measured (the 1 mm / 6 mm line on 1 mm
+cells, 1.5-4.5 GHz).
 
 These runs placed the probes with `probe_start_cells` and `probe_spacing_cells` from a layout rule
-that is not in this release (on the 1 mm / 6 mm line the first probe 25 cells from the device end,
-against the default 8) and read bins up to the band's top; the default placement was not measured.
+that is not in this release (the first probe 25 to 97 cells, 24 to 33 mm, from the device end on
+the 1 mm / 6 mm line and 110 or 195 cells on the SMA-size line, spaced 4 to 16 cells, against the
+defaults of 8 and 4 cells) and read bins up to the band's top; the default placement was not
+measured.
 
-Four changes of one case (the 1 mm / 6 mm line on 1 mm cells, 39 bins at 1.5-4.5 GHz) were built
-in a test copy of the calculator, since the calculator refuses added geometry:
+Four changes of one case (the 1 mm / 6 mm line on 1 mm cells, 39 bins at 1.5-4.5 GHz) were run.
+The box width ran on the calculator itself; the other three were built in a test copy of it, since
+the calculator refuses added geometry:
 - The feed end closed by a shielded section and a PEC cap, as the `run()` coax port closes it: the
   change stays, at a median 0.66 of the uncapped line's, but its shape changes: 0.06 to 1.8 times
   the uncapped value per bin, and 0.06 to 0.16 times above 4.2 GHz, where the uncapped line has
@@ -590,9 +594,9 @@ in a test copy of the calculator, since the calculator refuses added geometry:
 On this case the change therefore enters at the open device end, not at the calculator's open
 feed end; the other lines were not tested this way. Whether it passes through the 1 mm slot
 between the ground plane's rim and the absorbers or arises at the opening itself is not decided.
-On the SMA-size line's finest mesh one open line's |S11| reaches 1.0003, so at least 3.2e-4 of
-that line's change is an extraction or normalization error; how much of the rest is of that kind
-is not known. A radiating device such as an antenna was not measured.
+On the SMA-size line's finest mesh one open line per band reaches |S11| = 1.0003 at one bin near
+3.6-3.8 GHz, so at least 3.2e-4 of that line's change there is an extraction or normalization
+error; how much of the rest is of that kind is not known. A radiating device such as an antenna was not measured.
 
 On a 40 mm open-ended SMA-size line in a 12 x 12 mm box with 0.5 mm cells, the S11 of
 `compute_coaxial_line_reflection` differs from the `run()` coax port's by 1.5e-4 to 2.7e-4 at
@@ -602,8 +606,8 @@ decided. Whether the `run()`/`forward()` coax port's S11 changes with the line l
 end was not measured.
 
 What to do: on an open or matched end, take the calculator's S11 as uncertain by the change above,
-and see its size on your case by solving two domain lengths along the line and comparing S11 at the
-frequencies you read. A shorted end is not affected at this level. `compute_coaxial_two_port` and
+and see its size on your case by running the calculator at two domain lengths along the line and
+comparing S11 at the frequencies you read. A shorted end is not affected at this level. `compute_coaxial_two_port` and
 `compute_coax_msl_transition` (deprecated) build their lines with the same builder and stamps and
 were read only.
 
