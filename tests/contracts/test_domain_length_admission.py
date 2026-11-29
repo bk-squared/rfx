@@ -47,15 +47,13 @@ def execute(sim, path, entry):
 
 
 @pytest.mark.parametrize("path,profiled", PATHS)
-@pytest.mark.parametrize("kind", ("cpml", "pec", "periodic"))
+@pytest.mark.parametrize("kind", ("cpml", "pec", "pmc", "periodic"))
 @pytest.mark.parametrize("entry", ("run", "forward"))
 def test_domain_admission_by_boundary_and_profile(path, profiled, kind, entry, monkeypatch):
-    """An 11 mm profile or ceil span cannot silently replace 10.3 mm.
+    """Unprofiled absorbers report rounding; existing wall/profile checks remain.
 
-    Walls round to 10 mm instead; both independent differences exceed 1 %.
-    An unprofiled periodic x needs a dividing spacing. Distributed paths
-    refuse periodic boundaries before preparation; invalid geometry is
-    refused before an unsupported forward refinement can be reached.
+    Eleven versus10.3mm misses by700/103percent. Walls round to10mm;
+    an explicit unprofiled periodic x requires dividing spacing earlier.
     """
     from rfx.model import realization_verdict as verdict
 
@@ -68,11 +66,25 @@ def test_domain_admission_by_boundary_and_profile(path, profiled, kind, entry, m
 
     monkeypatch.setattr(verdict, "judge_realization", observe)
     sim = scene(path, kind, profiled)
+    if kind == "cpml" and not profiled:
+        if path == "subgridded":
+            with pytest.raises((ValueError, NotImplementedError), match="CPML|refinement"):
+                execute(sim, path, entry)
+            return
+        with warnings.catch_warnings(record=True):
+            warnings.simplefilter("always")
+            result = execute(sim, path, entry)
+        table = result.realized_geometry.realization_table
+        findings = [f for f in table.findings if f.loc == "domain"]
+        assert len(findings) == 1
+        assert findings[0].severity == "info"
+        assert table.row("domain").axes[0].miss_percent == pytest.approx(700 / 103)
+        return
     if kind == "periodic" and path.startswith("distributed"):
         pattern = "periodic / Bloch boundaries are not supported"
     elif kind == "periodic" and not profiled:
         pattern = "common dx dividing"
-    elif kind == "pec" and not profiled:
+    elif kind in ("pec", "pmc") and not profiled:
         pattern = "wall axis 'x'"
     else:
         pattern = "realization domain"
@@ -89,12 +101,15 @@ def test_domain_admission_by_boundary_and_profile(path, profiled, kind, entry, m
 
 
 @pytest.mark.parametrize("axis", "xyz")
-def test_absorber_preflight_and_declared_warning(axis):
-    """Standalone diagnostics and accepted declarations share the domain row."""
-    sim = scene("uniform", "cpml", False, axis=axis)
+@pytest.mark.parametrize("snap", ("strict", "declared"))
+def test_absorber_preflight_information_once(axis, snap):
+    """Rounding is one information item, including repeated admission."""
+    sim = scene("uniform", "cpml", False, axis=axis, snap=snap)
     report = sim.preflight(check_ntff=False, check_resolution=False)
-    assert any(f.loc == "domain" and f.severity == "error" for f in report)
-    sim = scene("uniform", "cpml", False, snap="declared", axis=axis)
+    findings = [f for f in report if f.loc == "domain"]
+    assert len(findings) == 1
+    assert findings[0].severity == "info"
+    assert f"{axis}: declared 0.0103 m, realized 0.011 m (11 cells" in findings[0]
     with warnings.catch_warnings(record=True) as caught:
         warnings.simplefilter("always")
         result = execute(sim, "uniform", "run")
@@ -103,8 +118,38 @@ def test_absorber_preflight_and_declared_warning(axis):
     assert row.realized_span_m == pytest.approx(.011)
     assert row.miss_percent == pytest.approx(700 / 103)
     assert table.early_domain_axes == set()
-    assert any(f.loc == "domain" and f.severity == "warning" for f in table.findings)
-    assert any(getattr(w.message, "loc", None) == "domain" for w in caught)
+    findings = [f for f in table.findings if f.loc == "domain"]
+    assert len(findings) == 1
+    assert findings[0].severity == "info"
+    assert len([w for w in caught if getattr(w.message, "loc", None) == "domain"]) == 1
+
+
+@pytest.mark.parametrize("entry", ("preflight", "run", "forward"))
+@pytest.mark.parametrize("snap", ("strict", "declared"))
+@pytest.mark.parametrize("kind", ("normal", "bloch", "methodB"))
+def test_solved_period_refused_with_lengths_cells_and_remedy(entry, snap, kind):
+    """Actual TF/SF wrapping owns the period despite nominal CPML faces."""
+    sim = Simulation(30e9, (.024, .0183, .0143), dx=.001,
+                     cpml_layers=4, snap=snap)
+    sim.add_tfsf_source(f0=15e9, bandwidth=.15, margin=3,
+                        angle_deg=20 if kind != "normal" else 0,
+                        method="methodB" if kind == "methodB" else "bloch")
+    if entry == "preflight":
+        report = sim.preflight(check_ntff=False, check_resolution=False)
+        errors = [f for f in report if f.loc == "domain" and f.severity == "error"]
+        assert len(errors) == 1
+        message = str(errors[0])
+    else:
+        with pytest.raises(ValueError, match="realization domain") as error:
+            execute(sim, "uniform", entry)
+        message = str(error.value)
+    assert "declared 14.3 cells (0.0143 m)" in message
+    assert "realized 15 cells (0.015 m)" in message
+    assert "whole number of cells" in message
+    assert "spacing profile" in message
+    if kind != "methodB":
+        assert "declared 18.3 cells (0.0183 m)" in message
+        assert "realized 19 cells (0.019 m)" in message
 
 
 @pytest.mark.parametrize("path,profiled", PATHS)
@@ -167,3 +212,56 @@ def test_early_wall_admission_is_retained_without_domain_warning(path):
     assert any(f.code == "wall_axis_off_node" and f.loc == "x" for f in table.findings)
     assert not [f for f in table.findings if f.loc == "domain"]
     assert not [w for w in caught if getattr(w.message, "loc", None) == "domain"]
+
+
+@pytest.mark.parametrize("lane", ("forward", "run_s_params", "topology", "mixed_materials_forward",
+                                  "lumped_wire_s_matrix_scan", "uniform_materials_run"))
+def test_absorber_information_on_materials_and_scan_paths(lane, monkeypatch):
+    """Every admission hand-off reports the same independent domain miss."""
+    from tests.contracts.test_realization_domain_every_pass import (
+        mixed_materials_forward, uniform_materials_run,
+    )
+    from rfx.model import realization_verdict as verdict
+    from rfx.topology import TopologyDesignRegion, topology_optimize
+    import jax.numpy as jnp
+    import sys
+
+    tables = []
+    judge = verdict.judge_realization
+
+    def observe(table, snap):
+        tables.append(table)
+        return judge(table, snap)
+
+    monkeypatch.setattr(verdict, "judge_realization", observe)
+    monkeypatch.setitem(sys.modules, "optax", None)
+    sim = Simulation(5e9, (.0103,) * 3, dx=.001, cpml_layers=2)
+    sim.add_port((.003, .005, .005), "ez")
+    sim.add_probe((.007, .005, .005), "ez")
+    with jax.default_device(jax.devices("cpu")[0]), warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        if lane == "forward":
+            result = sim.forward(n_steps=2, checkpoint=False)
+        elif lane == "run_s_params":
+            result = sim.run(compute_s_params=True, s_param_freqs=[2.5e9],
+                             n_steps=2, s_param_n_steps=3)
+        elif lane == "topology":
+            region = TopologyDesignRegion(corner_lo=(.006,) * 3, corner_hi=(.009,) * 3,
+                                          material_bg="air", material_fg="fr4")
+            result = topology_optimize(sim, region, lambda run: -jnp.sum(run.time_series ** 2),
+                                       n_iterations=1, beta_schedule=[(0, 1.)], verbose=False)
+        elif lane == "mixed_materials_forward":
+            result = mixed_materials_forward(sim)
+        elif lane == "lumped_wire_s_matrix_scan":
+            from rfx.probes.sparam_driver import compute_lumped_wire_s_matrix_via_scan
+            result = compute_lumped_wire_s_matrix_via_scan(sim, [2.5e9], n_steps=2)
+        else:
+            result = uniform_materials_run(sim)
+    assert result is not None
+    judged = {id(table): table for table in tables if "domain" in table.judged}
+    assert judged
+    for table in judged.values():
+        findings = [f for f in table.findings if f.loc == "domain"]
+        assert len(findings) == 1
+        assert findings[0].severity == "info"
+        assert [a.miss_percent for a in table.row("domain").axes] == pytest.approx([700 / 103] * 3)

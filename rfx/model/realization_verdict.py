@@ -102,6 +102,22 @@ def judge_realization(table, snap):
         if row.family == "domain":
             centroid = False
             axes = tuple(a for a in axes if a.axis not in table.early_domain_axes)
+            absorbing = tuple(a for a in axes
+                if table.domain_axis_kinds.get(a.axis) == "absorber"
+                and a.axis not in table.profiled_domain_axes)
+            rounded = tuple(a for a in absorbing
+                if a.miss_percent is not None and abs(a.miss_percent) > 1.)
+            if rounded:
+                detail = "; ".join(
+                    f"{a.axis}: declared {a.declared_span_m:.12g} m, "
+                    f"realized {a.realized_span_m:.12g} m "
+                    f"({a.realized_span_m/a.cell_size_m:.12g} cells, "
+                    f"{a.miss_percent:+.12g} %)" for a in rounded)
+                findings.append(PreflightIssue(
+                    f"realization domain (domain): absorbing-axis grid rounding; {detail}.",
+                    severity="info", code="realization", loc="domain",
+                    source="judge_realization", **table_subjects(table, (owner,), axes=rounded)))
+            axes = tuple(a for a in axes if a not in absorbing)
         if row.volume_miss_percent is not None or row.open_area_m2 is not None:
             centroid = False
         if row.integral_comparison is not None:
@@ -169,6 +185,15 @@ def judge_realization(table, snap):
                     "its dz_profile replaces the automatic z mesh.")
             elif "z" in bad_axes:
                 remedy = _merged_plane_remedy(table, row) or remedy
+        periodic_mismatch = row.family == "domain" and any(
+            table.domain_axis_kinds.get(a.axis) == "periodic"
+            and a.axis not in table.profiled_domain_axes
+            and a.miss_percent is not None and abs(a.miss_percent) > 1. for a in axes)
+        if periodic_mismatch:
+            severity = "error"
+            remedy = ("A periodic or Bloch length is the solved period; use a length "
+                      "that is a whole number of cells, or supply a spacing profile "
+                      "whose sum equals the declared length.")
         for a in axes:
             if a.declared_intervals_m:
                 detail += (f"; {a.axis} periodic union declared {a.declared_intervals_m} m, "
@@ -240,6 +265,14 @@ def admit_table(sim, conductors, *, options=None, finished=False, legacy_finding
             deliver_findings(table, findings)
         return
     smoothing, conformal = options or (False, False)
+    from rfx.boundaries.depths import grid_face_depths
+    from rfx.boundaries.tfsf import run_periodic_flags
+    from rfx.grid import axis_kinds
+    table.domain_axis_kinds.update(axis_kinds(grid_face_depths(conductors.grid)))
+    table.domain_axis_kinds.update({axis: "periodic" for axis, periodic
+        in zip("xyz", run_periodic_flags(sim)) if periodic})
+    table.profiled_domain_axes.update(axis for axis in "xyz"
+        if getattr(sim, f"_d{axis}_profile") is not None)
     table.early_domain_axes.update(quantities(conductors.grid).get("early_domain_axes", ()))
     if sim._dz_profile is not None:
         table.early_domain_axes.add("z")
