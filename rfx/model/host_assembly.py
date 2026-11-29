@@ -4,14 +4,17 @@ from contextvars import ContextVar, copy_context
 from copy import copy
 from dataclasses import fields, is_dataclass
 from functools import wraps
+from typing import Any, cast
 
 import jax
 import numpy as np
 
 from rfx.backend import host_cpu_device
 
+_RestoreStack = list[tuple[Any, str, Any]]
+
 _DECISION = ContextVar('rfx_host_assembly', default=None)
-_RESTORE = ContextVar('rfx_host_assembly_restore', default=None)
+_RESTORE: ContextVar[_RestoreStack | None] = ContextVar('rfx_host_assembly_restore', default=None)
 PRODUCT_FIELDS = ('materials', 'pec_cells', 'pec_edges', 'assembly', 'sheets',
                   'wires', 'sheet_impedance', 'geometry_masks')
 EXCLUDED = {'grid', 'kernel_context', 'realization_table', '_realization_tables',
@@ -27,7 +30,7 @@ def entry_scope(function):
             try:
                 return function(*args, **kwargs)
             finally:
-                for sim, name, original in reversed(_RESTORE.get()):
+                for sim, name, original in reversed(cast(_RestoreStack, _RESTORE.get())):
                     setattr(sim, name, original)
                 _RESTORE.reset(token)
         return copy_context().run(execute)
@@ -63,9 +66,9 @@ def walk(value, array, memo=None):
             result = (type(value)(*children) if hasattr(value, '_fields') else
                       tuple(children) if isinstance(value, tuple) else children)
     elif isinstance(value, dict):
-        children = {k: walk(v, array, memo) for k, v in value.items()}
-        if any(children[k] is not v for k, v in value.items()):
-            result = children
+        mapped = {k: walk(v, array, memo) for k, v in value.items()}
+        if any(mapped[k] is not v for k, v in value.items()):
+            result = mapped
     memo[key] = result
     return result
 
@@ -73,8 +76,14 @@ def walk(value, array, memo=None):
 def material_host_device(devices, *inputs):
     """Share concreteness and backend admission without the graded warning policy."""
     from rfx.stepping.slab_setup import _custom_rules_evaluate_concretely
-    leaves = []
-    walk(inputs, lambda a: leaves.append(a) or a)
+    leaves: list[Any] = []
+
+    def collect(a):
+        """Record each array and return the same object without substitution."""
+        leaves.append(a)
+        return a
+
+    walk(inputs, collect)
     if (any(d.process_index != jax.process_index() for d in devices)
             or any(isinstance(a, jax.Array) and not isinstance(a, jax.core.Tracer)
                    and not a.is_fully_addressable for a in leaves)):
@@ -127,7 +136,7 @@ def admit(sim, devices, *, enabled=True, overrides=()):
     if changes and restore is None:
         return sim, overrides
     for name, value in changes:
-        restore.append((sim, name, vars(sim)[name]))
+        cast(_RestoreStack, restore).append((sim, name, vars(sim)[name]))
         setattr(sim, name, value)
     _DECISION.set(host)
     return sim, moved

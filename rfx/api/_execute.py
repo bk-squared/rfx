@@ -12,7 +12,7 @@ LEAF mixin module — it must NEVER do ``from rfx.api import ...`` or
 ``rfx.*`` / stdlib / jax / numpy.
 """
 from __future__ import annotations
-from rfx.model.host_assembly import entry_scope as host_assembly_scope, admit as admit_host_assembly
+from rfx.model import admit_host_assembly, host_assembly_scope
 
 from rfx.errors import AccuracyWarning, ConfigurationWarning, RfxUnsupported
 
