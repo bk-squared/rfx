@@ -167,7 +167,7 @@ def _validate_cfg_port_inside_pec(self, _w, dx: float) -> None:
                                   component, idx):
                 if e.name not in names:
                     names.append(e.name)
-        if hasattr(realized, "stamped"):
+        if realized is not None and hasattr(realized, "stamped"):
             names.extend(owner for owner in realized.owners(component, idx) if owner not in names)
         return names or ["unknown"]
 
@@ -179,7 +179,7 @@ def _validate_cfg_port_inside_pec(self, _w, dx: float) -> None:
             _component_is_dead(e.edges(ctx.periodic, shape), "e" + "xyz"[c],
                                tuple(v + d for v, d in zip(idx, (di, dj, dk))))
             for c, di, dj, dk in offsets))
-        if hasattr(realized, "stamped"):
+        if realized is not None and hasattr(realized, "stamped"):
             stamped = tuple(dict.fromkeys(owner for c, di, dj, dk in offsets
                 for owner in realized.owners("e" + "xyz"[c],
                     tuple(v + d for v, d in zip(idx, (di, dj, dk))))))

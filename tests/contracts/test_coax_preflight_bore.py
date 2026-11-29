@@ -284,7 +284,7 @@ def check_delivery(observed, expected):
     (('rg', 'run'), ('W', 'W'), ('E', 'E')),
 ], ids=['preflight-rg', 'rg-rg', 'run-rg', 'rg-run'])
 def test_finding_delivery_order_table(monkeypatch, fixture, code, snap, order, declared, strict):
-    """Pin 1/12b: JA-B at 0114987fb9, rfx/records/20261124-coax-junction-audit/jab/{rows.jsonl,compare.txt}."""
+    """A coax with an off-grid PEC box or sheet preserves finding delivery order."""
     from rfx.errors import RfxRefusal
 
     sim = a1()
@@ -333,7 +333,7 @@ def test_finding_delivery_order_table(monkeypatch, fixture, code, snap, order, d
 
 @pytest.mark.parametrize('route', ['standalone', 'lent'])
 def test_bore_probe_is_live(monkeypatch, route):
-    """Pin 2: JA-B jab/rows.jsonl at rfx/records/20261124-coax-junction-audit, base 0114987fb9: port_in_pec warning, geometry[0]/probe[0]."""
+    """A probe in the bore cleared through a PEC plate remains live."""
     sim = a1()
     port = sim._coaxial_ports[0]
     sim.add_probe(tuple(v + d for v, d in zip(port.position, (3e-3, 0., -1e-3))), component='ex')
@@ -347,7 +347,7 @@ def check_bore_report(report):
 
 @pytest.mark.parametrize('route', ['standalone', 'lent'])
 def test_tip_probe_names_stamp(monkeypatch, route):
-    """Pin 3: JA-B jab/rows.jsonl at rfx/records/20261124-coax-junction-audit, base 0114987fb9: no port_in_pec item."""
+    """A probe on the pin tip is frozen and names the coaxial port as its owner."""
     sim = a1()
     sim.add_probe(sim._coaxial_ports[0].position, component='ez')
     report = preflight_route(monkeypatch, sim, route)
@@ -380,7 +380,7 @@ def check_tip_report(report):
 
 
 def test_lumped_preflight_keeps_product():
-    """Pin 4: JA-B jab/rows.jsonl at rfx/records/20261124-coax-junction-audit, base 0114987fb9: returns port_in_pec/pec_box_one_cell warnings."""
+    """A lumped port beside a coax keeps the port-in-PEC and one-cell warnings."""
     sim = a1()
     port = sim._coaxial_ports[0]
     sim.add_port(tuple(v + d for v, d in zip(port.position, (-10e-3, -10e-3, -1e-3))),
@@ -402,7 +402,7 @@ def check_lumped_report(fault, report):
 
 
 def test_declared_short_is_info():
-    """Pin 5: JA-B jab/rows.jsonl at rfx/records/20261124-coax-junction-audit, base 0114987fb9: three warnings, no errors or infos."""
+    """A declared pin-to-shell disc short adds one info item to three warnings."""
     check_short_report(short_scene().preflight())
 
 
@@ -418,7 +418,7 @@ def check_short_report(report):
 
 
 def test_named_pin_contact_is_not_short():
-    """Pin 13: JA-B jab/rows.jsonl at rfx/records/20261124-coax-junction-audit, base 0114987fb9: no_sources/thin_absorber warnings, no short."""
+    """A named load touching only the pin reports no declared short."""
     from rfx.geometry.port_termination import resolve_terminates
     sim = scene()
     contact = Box((.0055, .0055, .001), (.0065, .0065, .002))
@@ -437,7 +437,7 @@ def check_pin_contact_report(report):
 @pytest.mark.parametrize('transform', ['make_jaxpr', 'grad'])
 @pytest.mark.parametrize('coax', [False, True], ids=['no-coax', 'coax'])
 def test_traced_graded_preflight_preserves_base_context(transform, coax):
-    """Base 0114987fb9: assembly_error None and these four report rows on both traces."""
+    """Traced graded models with or without coax keep assembly error clear and four warnings."""
     observed = []
 
     def objective(profile):
