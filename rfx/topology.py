@@ -296,8 +296,10 @@ class TopologyResult:
         Objective value at each iteration.
     beta_history : list of float
         Projection sharpness at each iteration.
-    final_result : object
-        Simulation result from the last iteration.
+    final_result : object or None
+        ``None`` when returned by ``topology_optimize``. Simulation results
+        remain inside the differentiated objective and are not retained;
+        no additional forward simulation is run for the final design.
     """
     density: jnp.ndarray
     density_projected: jnp.ndarray
@@ -386,6 +388,9 @@ def topology_optimize(
     -------
     TopologyResult
         Contains final density, permittivity, loss history, and beta history.
+        ``final_result`` is ``None``: the simulation result is used only
+        inside the differentiated objective, which returns a scalar loss.
+        No additional forward simulation is run for the final design.
     The reported binarization is zero for binary density and one for uniformly half-filled density."""
     dtype = jnp.promote_types(resolve_field_dtype(sim._precision) or jnp.float32, jnp.float32)
     sim._require_uniform_mesh("topology_optimize")
