@@ -57,10 +57,15 @@ def renormalize_power_waves(S, z_from, z_to):
             raise ValueError(
                 f"renormalize_power_waves: z_from and z_to must be ({n},), "
                 f"got {zf.shape} and {zt.shape}")
+        if jnp.iscomplexobj(zf) or jnp.iscomplexobj(zt):
+            raise ValueError(
+                "renormalize_power_waves: z_from and z_to must be real "
+                f"impedances, got dtypes {zf.dtype} and {zt.dtype}")
         m, k = np.arange(n), np.arange(0)
     else:
         for name, z in (("z_from", zf), ("z_to", zt)):
-            if (z.shape != (n,) or not np.all(np.isfinite(z))
+            if (z.shape != (n,) or np.iscomplexobj(z)
+                    or not np.all(np.isfinite(z))
                     or not np.all(z > 0)):
                 raise ValueError(
                     f"renormalize_power_waves: {name} must be {n} finite "
@@ -107,11 +112,14 @@ def renormalize_power_waves(S, z_from, z_to):
 
 
 def _concrete(z):
-    """``z`` as a float64 NumPy array, or ``None`` when it is traced."""
+    """``z`` as a concrete NumPy array (float64 when real), or ``None`` when traced."""
     try:
-        return np.asarray(z, dtype=np.float64)
+        raw = np.asarray(z)
     except jax.errors.TracerArrayConversionError:
         return None
+    if np.iscomplexobj(raw):
+        return raw
+    return np.asarray(raw, dtype=np.float64)
 
 
 def warn_line_reference_mismatch(extractor, ports, *, rel_tol=0.05):

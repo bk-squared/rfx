@@ -120,7 +120,7 @@ def build_settling_witness(result, *, bins, dt, freq_max, probe_info,
         source_end_index=source_end, dt=dt, freqs=bins, freq_max=freq_max)
     field_reads = field_outputs_read(result)
     probe_detail = {**probe_detail, 'reads': field_reads}
-    if probe_info:
+    if probe_info or (probe_info is None and probe_detail.get("status") != "absent"):
         db = probe_db
         rows.append(probe_detail)
     elif field_reads:
