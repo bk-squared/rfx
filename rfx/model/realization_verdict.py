@@ -227,8 +227,7 @@ def legacy_table_ready(ctx):
 
 def admit_table(sim, conductors, *, options=None, finished=False, legacy_findings=None, deliver=True):
     """Judge only available rows, without moving any solver preparation stage."""
-    from rfx.grid import axis_kinds
-    from rfx.boundaries.features import grid_face_depths
+    from rfx.model.realization_integrals import quantities
     table = conductors.realization_table
     if table is None:
         return
@@ -241,9 +240,7 @@ def admit_table(sim, conductors, *, options=None, finished=False, legacy_finding
             deliver_findings(table, findings)
         return
     smoothing, conformal = options or (False, False)
-    kinds = axis_kinds(grid_face_depths(conductors.grid))
-    table.early_domain_axes.update(axis for axis, kind in kinds.items()
-        if getattr(sim, f"_d{axis}_profile") is None)
+    table.early_domain_axes.update(quantities(conductors.grid).get("early_domain_axes", ()))
     if sim._dz_profile is not None:
         table.early_domain_axes.add("z")
     if not finished:

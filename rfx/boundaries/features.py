@@ -181,10 +181,12 @@ def judge_wall_axes(sim, grid, *, boundary_depths=None):
     warnings are emitted once per axis/declared/solved/dx tuple on this sim.
     """
     from rfx.grid import axis_kinds, realized_cells
+    from rfx.model.realization_integrals import quantities
     depths = grid_face_depths(grid) if boundary_depths is None else boundary_depths
     messages = []
     findings = []
     sim._realization_early_outcomes = {}
+    judged_axes = quantities(grid, create=True)["early_domain_axes"] = set()
     for index, (axis, kind) in enumerate(axis_kinds(depths).items()):
         if kind != "wall" or (axis == "z" and sim._mode.startswith("2d")):
             continue
@@ -208,6 +210,7 @@ def judge_wall_axes(sim, grid, *, boundary_depths=None):
             cell = float(host_cells(grid, axis)[span.start])
             solved = n * cell
         rel = solved / length - 1
+        judged_axes.add(axis)
         if not legacy_mismatch(rel, .01):
             continue
         nearest_n = realized_cells(length, cell, "wall")
