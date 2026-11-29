@@ -171,7 +171,14 @@ def test_other_product_fallbacks(monkeypatch, case):
             ctx._realized = sim._coax_geometry[1]
             assert any(stage.stage == 'coax stamp' for stage in ctx._realized.provenance)
     monkeypatch.setattr('rfx.model.coax_metal.coax_port_metal', reject_stage)
-    assert ctx.metal() is ctx.realized()
+    fault = None
+    metal = None
+    try:
+        metal = ctx.metal()
+    except Exception as exc:
+        fault = exc
+    assert fault is None, repr(fault)
+    assert metal is ctx.realized()
 
 
 @pytest.mark.parametrize('array', ['cell', 'edge'])
