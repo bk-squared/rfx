@@ -19,9 +19,11 @@ SCENES = (*INFO_SCENES, "no_info", "unknown_severity")
 def scene(name):
     """Copy the realized-edges cube; put a DC footprint on its PEC face.
 
-    The sheet is from test_preflight_reads_realized_edges.py:75. The DC
-    declaration copies test_dc_film_cell_centre_footprint.py:17 with a Box
-    on z=0, exercising the face branch rather than its interior footprint.
+    The sheet is the one of test_preflight_reads_realized_edges.py's
+    test_sheet_plane_reported_is_the_plane_zeroed_and_its_normal_edge_lives.
+    The DC declaration copies test_dc_film_cell_centre_footprint.py's
+    _realized with a Box on z=0, exercising the face branch rather than its
+    interior footprint.
     """
     sim = Simulation(freq_max=10e9, domain=(.01, .01, .01), dx=.001,
                      boundary="pec", snap="declared")
@@ -41,7 +43,7 @@ def identity(issue):
 
 
 def capture_scene(name, monkeypatch):
-    """Capture only run's warnings and observe its delivery flags before the gate."""
+    """Capture only run's warnings; its delivery flags are read after run() returns."""
     sim = scene(name)
     if name == "unknown_severity":
         implementation = sim._preflight_impl
