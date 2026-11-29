@@ -233,3 +233,69 @@ def test_D5_refusal_context(kind, mode, nu, lower, monkeypatch):
     if lower:
         assert f'lower mode {lower}' in message
     print('D5_CONTEXT', message)
+
+
+@pytest.mark.parametrize('mode', [(4, 0), (0, 4)], ids=['TE40', 'TE04'])
+def test_te_higher_mode_orthogonalization_is_linear_in_mode_order(mode, monkeypatch):
+    """TE(m,0) and TE(0,n) lower-mode orthogonalization calls the builder O(m) times and matches Gram-Schmidt."""
+    u = np.full(16, 0.002, dtype=np.float64)
+    v = np.full(12, 0.0015, dtype=np.float64)
+    if mode[1] > 0:
+        u, v = v, u
+    a, b = float(u.sum()), float(v.sum())
+    dA = u[:, None] * v[None, :]
+    dA[-1, -1] = 0.0
+    dA[0, -1] = 0.0
+    dropped = dA <= 0.0
+
+    calls = []
+    original = wm._discrete_te_mode_profiles
+
+    def counting_builder(*args, **kwargs):
+        calls.append((args[2], args[3], kwargs.get('_orthogonalize', True)))
+        return original(*args, **kwargs)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(wm, '_discrete_te_mode_profiles', counting_builder)
+        top_ey, top_ez, top_hy, top_hz, _ = wm._discrete_te_mode_profiles(
+            a, b, mode[0], mode[1], u, v, aperture_dA=dA,
+        )
+
+    order = max(mode)
+    assert len(calls) == order, f'expected {order} builder calls for TE{mode[0]}{mode[1]}, got {len(calls)}: {calls}'
+
+    seq_modes = [(k, 0) for k in range(1, order + 1)] if mode[1] == 0 else [(0, k) for k in range(1, order + 1)]
+    built = [
+        original(a, b, m, n, u, v, aperture_dA=dA, _orthogonalize=True)[:4]
+        for m, n in seq_modes
+    ]
+
+    reference = []
+    for m, n in seq_modes:
+        rey, rez, rhy, rhz, _ = original(a, b, m, n, u, v, aperture_dA=dA, _orthogonalize=False)
+        if reference:
+            rey, rez, rhy, rhz = wm._orthonormalize_profile_arrays(rey, rez, rhy, rhz, dA, reference)
+            rey = np.where(dropped, 0.0, rey)
+            rez = np.where(dropped, 0.0, rez)
+            rhy = np.where(dropped, 0.0, rhy)
+            rhz = np.where(dropped, 0.0, rhz)
+        reference.append((rey, rez, rhy, rhz))
+
+    for (ey, ez, hy, hz), (rey, rez, rhy, rhz) in zip(built, reference):
+        assert float(np.sum((ey ** 2 + ez ** 2) * dA)) == pytest.approx(1.0, abs=1e-12)
+        for arr in (ey, ez, hy, hz):
+            assert np.all(arr[dropped] == 0.0)
+        np.testing.assert_allclose(ey, rey, atol=1e-13, rtol=0.0)
+        np.testing.assert_allclose(ez, rez, atol=1e-13, rtol=0.0)
+        np.testing.assert_allclose(hy, rhy, atol=1e-13, rtol=0.0)
+        np.testing.assert_allclose(hz, rhz, atol=1e-13, rtol=0.0)
+
+    np.testing.assert_allclose(top_ey, reference[-1][0], atol=1e-13, rtol=0.0)
+    np.testing.assert_allclose(top_ez, reference[-1][1], atol=1e-13, rtol=0.0)
+    np.testing.assert_allclose(top_hy, reference[-1][2], atol=1e-13, rtol=0.0)
+    np.testing.assert_allclose(top_hz, reference[-1][3], atol=1e-13, rtol=0.0)
+
+    for i in range(len(built)):
+        for j in range(i + 1, len(built)):
+            overlap = abs(float(np.sum((built[i][0] * built[j][0] + built[i][1] * built[j][1]) * dA)))
+            assert overlap < 1e-12, f'modes {seq_modes[i]} and {seq_modes[j]} overlap {overlap}'
