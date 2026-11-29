@@ -9,7 +9,6 @@ import sys
 import tarfile
 import tempfile
 
-BASE = 'e93169ccd97d71e5dcf0affb35926e0be9d44037'
 SCENES = ('folds', 'f0_sheet', 'msl', 'graded', 'bar')
 OPERATIONS = {
     'folds': ['fills', 'painting', 'sheet fold', 'RLC fold', 'port scatter-adds',
@@ -116,12 +115,17 @@ def child(name, count, target, source):
 def test_h_bytes():
     """Read repeatability, cross-k, one-device preservation, then two-device preservation."""
     root = Path(__file__).resolve().parents[3]
+    base_identity = os.environ['RFX_COMPARISON_BASE']
+    assert len(base_identity) == 40 and all(c in '0123456789abcdef' for c in base_identity)
+    resolved = subprocess.check_output(['git', 'rev-parse', '--verify', base_identity + '^{commit}'], cwd=root, text=True).strip()
+    assert resolved == base_identity
+    print('COMPARISON_BASE ' + base_identity, flush=True)
     env = dict(os.environ, JAX_PLATFORMS='cpu', XLA_FLAGS='--xla_force_host_platform_device_count=3')
     with tempfile.TemporaryDirectory() as temporary:
         temp = Path(temporary)
         archive = temp / 'base.tar'
         with archive.open('wb') as stream:
-            subprocess.run(['git', 'archive', BASE, 'rfx'], stdout=stream, check=True, cwd=root)
+            subprocess.run(['git', 'archive', base_identity, 'rfx'], stdout=stream, check=True, cwd=root)
         base = temp / 'base'
         base.mkdir()
         with tarfile.open(archive) as stream:
@@ -173,7 +177,7 @@ def test_h_bytes():
             print('H_BYTES ' + json.dumps(table[-1]), flush=True)
         assert all(row['readings']['3']['held'] for row in table), 'reading 3 failed'
         assert all(row['readings']['4']['held'] for row in table if row['used']), 'reading 4 failed'
-        assert all(row['used'] for row in table), 'term (a) not met: moved operations cannot judge'
+        assert all(row['used'] for row in table), 'moved operations cannot be judged'
 
 
 

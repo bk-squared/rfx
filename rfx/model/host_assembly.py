@@ -11,7 +11,7 @@ import numpy as np
 
 from rfx.backend import host_cpu_device
 
-_RestoreStack = list[tuple[Any, str, Any]]
+_RestoreStack = list[tuple[Any, str, Any, Any]]
 
 _DECISION = ContextVar('rfx_host_assembly', default=None)
 _RESTORE: ContextVar[_RestoreStack | None] = ContextVar('rfx_host_assembly_restore', default=None)
@@ -30,8 +30,9 @@ def entry_scope(function):
             try:
                 return function(*args, **kwargs)
             finally:
-                for sim, name, original in reversed(cast(_RestoreStack, _RESTORE.get())):
-                    setattr(sim, name, original)
+                for sim, name, original, temporary in reversed(cast(_RestoreStack, _RESTORE.get())):
+                    if getattr(sim, name, None) is temporary:
+                        setattr(sim, name, original)
                 _RESTORE.reset(token)
         return copy_context().run(execute)
     return invoke
@@ -104,7 +105,7 @@ def admit(sim, devices, *, enabled=True, overrides=()):
     from rfx.core.jax_utils import _REGION
     from rfx.stepping.slab import forward_sharding
     _DECISION.set(None)
-    devices = tuple(devices or ())
+    devices = tuple(() if devices is None else devices)
     if (not enabled or len(devices) < 2 or _REGION.get() is not None
             or _staged_by_an_outer_trace()):
         return sim, overrides
@@ -136,7 +137,7 @@ def admit(sim, devices, *, enabled=True, overrides=()):
     if changes and restore is None:
         return sim, overrides
     for name, value in changes:
-        cast(_RestoreStack, restore).append((sim, name, vars(sim)[name]))
+        cast(_RestoreStack, restore).append((sim, name, vars(sim)[name], value))
         setattr(sim, name, value)
     _DECISION.set(host)
     return sim, moved

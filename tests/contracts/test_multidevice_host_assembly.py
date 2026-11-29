@@ -38,12 +38,13 @@ def array_leaves(value, ancestors=()):
         yield from array_leaves(item, ancestors)
 
 
-def pin(committed_declaration=False, *, graded_override=False):
+def pin(committed_declaration=False, *, graded_override=False, numpy_devices=False):
     """Count from sharding metadata; retain only weak entry references and scalars."""
     from tests.contracts.test_multidevice_setup_boundary import scene, call_sim
     devices = jax.devices('cpu')
     host, mesh = devices[0], devices[1:3]
-    marks, exits, override_checks = [], [], []
+    marks, exits, override_checks, moved_overrides = [], [], [], []
+    override_consumers = {}
     with jax.default_device(devices[1]):
         sim = scene('lumped_port', 'graded' if graded_override else 'uniform')
         from rfx import Box
@@ -78,7 +79,7 @@ def pin(committed_declaration=False, *, graded_override=False):
                     whole.extend((str(d), a.shape, str(a.dtype))
                                  for d in sharding.device_set if d in mesh)
             marks.append((name, whole))
-            assert not whole, ('B1-prime', name, whole)
+            assert not whole, ('whole-grid-on-mesh', name, whole)
 
         def observe(frame, event, arg):
             """Observe production boundaries without retaining frame or array objects."""
@@ -86,6 +87,13 @@ def pin(committed_declaration=False, *, graded_override=False):
             name = frame.f_code.co_name
             if not module.startswith('rfx.'):
                 return
+            if graded_override and event == 'return' and name == 'move' and frame.f_locals.get('a') is caller_override and arg is not caller_override:
+                moved_overrides.append(id(arg))
+            if graded_override and event == 'call' and name in ('_auto_preflight', 'execute_from_materials'):
+                override = (frame.f_locals['tfsf_material_overrides'][0] if name == '_auto_preflight'
+                            else frame.f_locals['eps_override'])
+                assert override.committed and override.sharding.device_set == {host}
+                override_consumers[name] = id(override)
             if graded_override and event == 'call' and name == 'solve_conductors':
                 ancestor = frame.f_back
                 while ancestor is not None:
@@ -100,12 +108,14 @@ def pin(committed_declaration=False, *, graded_override=False):
                     raise AssertionError('graded solve caller was not observed')
             if event == 'call' and name in ('commit_product', 'prepare_uniform', 'place',
                                              'run_nonuniform_distributed_pec',
-                                             'recorded_sharded_call'):
+                                             'recorded_sharded_call', 'execute_from_materials'):
                 mark(name + '.entry')
+            if event == 'return' and name == 'fold' and module == 'rfx.stepping.slab_lumped':
+                mark('fold.exit')
             if event == 'return' and name in ('solve_conductors', 'kernel_conductors',
                                                'sheet_context', 'prepare_uniform',
                                                'sheet_update_coeffs', 'stage_forward_materials',
-                                               'finish_measurement'):
+                                               'finish_measurement', 'lumped_port_stage', 'stamp_lumped_sigma'):
                 mark(name + '.exit')
                 if name == 'solve_conductors' and arg is not None:
                     exits.extend((a.shape, bool(a.committed and a.sharding.device_set == {host}))
@@ -113,13 +123,16 @@ def pin(committed_declaration=False, *, graded_override=False):
                                  for a in array_leaves(getattr(arg, field)) if a.size >= cells)
                     assert exits and all(ok for _, ok in exits), ('host-commit', exits)
         mark('run_entry')
+        selected_devices = np.asarray(mesh, dtype=object) if numpy_devices else mesh
         sys.setprofile(observe)
         try:
-            result = (call_sim(sim, 'forward', mesh, eps_override=caller_override) if graded_override
-                      else call_sim(sim, 'run', mesh))
+            result = (call_sim(sim, 'forward', selected_devices, eps_override=caller_override) if graded_override
+                      else call_sim(sim, 'run', selected_devices))
             jax.block_until_ready(result)
             if graded_override:
                 assert override_checks == [True]
+                assert len(moved_overrides) == 1, moved_overrides
+                assert override_consumers == dict.fromkeys(('_auto_preflight', 'execute_from_materials'), moved_overrides[0]), override_consumers
                 assert caller_override is original_override
                 assert not caller_override.committed
                 assert caller_override.sharding.device_set == {devices[1]}
@@ -130,11 +143,19 @@ def pin(committed_declaration=False, *, graded_override=False):
                 assert sim._pf_campaign_ctx is None
         finally:
             sys.setprofile(None)
-    staging = 'run_nonuniform_distributed_pec.entry' if graded_override else 'prepare_uniform.entry'
-    assert any(name == staging for name, _ in marks), marks
-    if graded_override:
-        assert any(name == 'recorded_sharded_call.entry' for name, _ in marks), marks
-    assert all(not whole for _, whole in marks), ('B1-prime', marks)
+    required = {'run_entry', 'commit_product.entry', 'solve_conductors.exit',
+                'kernel_conductors.exit', 'sheet_context.exit', 'place.entry',
+                'finish_measurement.exit',
+                'recorded_sharded_call.entry', 'lumped_port_stage.exit',
+                'stamp_lumped_sigma.exit', 'fold.exit'}
+    required.update({'execute_from_materials.entry', 'run_nonuniform_distributed_pec.entry', 'stage_forward_materials.exit'}
+                    if graded_override else {'prepare_uniform.entry', 'prepare_uniform.exit'})
+    if any(tc.surface_impedance_f0 is not None for tc in sim._thin_conductors):
+        required.add('sheet_update_coeffs.exit')
+    observed = {name for name, _ in marks}
+    assert required <= observed, ('missing-setup-marks', sorted(required - observed), sorted(observed))
+    print('SETUP_MARKS', sorted(observed), flush=True)
+    assert all(not whole for _, whole in marks), ('whole-grid-on-mesh', marks)
     assert exits and all(ok for _, ok in exits), ('host-commit', exits)
 
 
@@ -147,6 +168,7 @@ def test_host_assembly(committed_declaration):
     child = subprocess.run([sys.executable, '-c', code], env=env,
                            cwd=Path(__file__).resolve().parents[2],
                            capture_output=True, text=True, timeout=240)
+    print(child.stdout, flush=True)
     assert child.returncode == 0, child.stdout + child.stderr
 
 
@@ -222,4 +244,106 @@ def test_graded_uncommitted_override():
     child = subprocess.run([sys.executable, '-c', code], env=env,
                            cwd=Path(__file__).resolve().parents[2],
                            capture_output=True, text=True, timeout=240)
+    print(child.stdout, flush=True)
+    assert child.returncode == 0, child.stdout + child.stderr
+
+
+@pytest.mark.parametrize('raises', [False, True])
+def test_entry_preserves_replacement_assignment(raises):
+    """Waveform replacement of a moved declaration survives success and failure."""
+    from dataclasses import replace
+    from tests.contracts.test_multidevice_setup_boundary import scene, call_sim
+    sim = scene('lumped_port', 'uniform')
+    devices = jax.devices('cpu')[:2]
+    caller = jax.device_put(np.ones(sim._build_grid().shape, np.float32), devices[1])
+    sim.add_material('caller', eps_r=caller)
+    original = sim._materials
+    replacement = dict(original)
+    pulse = sim._ports[0].waveform
+    called = []
+
+    def waveform(t):
+        assert sim._materials is not original
+        sim._materials = replacement
+        sim._host_assembly_test_state = 'replacement'
+        called.append(True)
+        if raises:
+            raise RuntimeError('waveform failure')
+        return pulse(t)
+
+    sim._ports[0] = replace(sim._ports[0], waveform=waveform)
+    if raises:
+        with pytest.raises(RuntimeError, match='waveform failure'):
+            call_sim(sim, 'run', devices)
+    else:
+        call_sim(sim, 'run', devices)
+    assert called
+    assert sim._materials is replacement
+    assert original['caller'].eps_r is caller
+    assert caller.sharding.device_set == {devices[1]}
+    assert sim._host_assembly_test_state == 'replacement'
+
+
+def test_numpy_device_sequence():
+    """A NumPy sequence of devices follows the same multi-device admission."""
+    env = dict(os.environ, JAX_PLATFORMS='cpu',
+               XLA_FLAGS='--xla_force_host_platform_device_count=3', PYTHONDONTWRITEBYTECODE='1')
+    child = subprocess.run([sys.executable, '-c',
+                            'from tests.contracts.test_multidevice_host_assembly import pin; pin(numpy_devices=True)'],
+                           env=env, cwd=Path(__file__).resolve().parents[2],
+                           capture_output=True, text=True, timeout=240)
+    print(child.stdout, flush=True)
+    assert child.returncode == 0, child.stdout + child.stderr
+
+
+def waveform_closure_gradient(monkeypatch):
+    """Eager differentiation of a captured waveform keeps the original gradient."""
+    from contextlib import contextmanager
+    import importlib
+    from rfx.model import host_assembly
+    from tests.contracts.test_multidevice_setup_boundary import scene, call_sim
+    execution = importlib.import_module('rfx.api._execute')
+    devices = jax.devices('cpu')
+    admission = execution.admit_host_assembly
+    placement = host_assembly.solve_placement
+    decisions = []
+
+    @contextmanager
+    def observe():
+        with placement() as host:
+            decisions.append(None if host is None else str(host))
+            yield host
+
+    def objective(amplitude):
+        sim = scene('epsilon_box', 'uniform', amplitude=amplitude)
+        return jnp.sum(call_sim(sim, 'forward', devices[1:3]).time_series)
+
+    monkeypatch.setattr(host_assembly, 'solve_placement', observe)
+    with jax.default_device(devices[1]):
+        monkeypatch.setattr(execution, 'admit_host_assembly',
+                            lambda sim, devices, **kwargs: admission(sim, devices, **dict(kwargs, enabled=False)))
+        old = np.asarray(jax.grad(objective)(jnp.float32(1.)))
+        old_decisions = list(decisions)
+        decisions.clear()
+        monkeypatch.setattr(execution, 'admit_host_assembly', admission)
+        new = np.asarray(jax.grad(objective)(jnp.float32(1.)))
+    print('WAVEFORM_GRADIENT', dict(old=old.tolist(), new=new.tolist(),
+                                     old_admission=old_decisions, host_admission=decisions), flush=True)
+    assert old_decisions == [None]
+    assert len(devices) == 3
+    assert decisions == [str(devices[0])]
+    assert (new.dtype, new.shape, new.tobytes()) == (old.dtype, old.shape, old.tobytes())
+
+
+
+def test_waveform_closure_gradient_matches_without_host_admission():
+    """Compare captured-waveform gradients on a mesh excluding the host CPU."""
+    env = dict(os.environ, JAX_PLATFORMS='cpu',
+               XLA_FLAGS='--xla_force_host_platform_device_count=3', PYTHONDONTWRITEBYTECODE='1')
+    code = ('import pytest; from tests.contracts.test_multidevice_host_assembly import waveform_closure_gradient; '
+            'm = pytest.MonkeyPatch(); waveform_closure_gradient(m); m.undo()')
+    child = subprocess.run([sys.executable, '-c', code], env=env,
+                           cwd=Path(__file__).resolve().parents[2],
+                           capture_output=True, text=True, timeout=240)
+    print(child.stdout, flush=True)
     assert child.returncode == 0, child.stdout + child.stderr

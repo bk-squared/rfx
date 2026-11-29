@@ -1468,6 +1468,7 @@ class _ExecuteMixin:
         _line_stub_scope = _line_stub_admit(self, port_s11_freqs)
 
         self, (eps_override, sigma_override, mu_r_override, pec_mask_override, pec_occupancy_override, design_eps_override, design_sigma_override, design_occupancy_override, rlc_values_override) = admit_host_assembly(self, jax.devices() if distributed and devices is None else devices, enabled=distributed, overrides=(eps_override, sigma_override, mu_r_override, pec_mask_override, pec_occupancy_override, design_eps_override, design_sigma_override, design_occupancy_override, rlc_values_override))
+        _call_args.update(eps_override=eps_override, sigma_override=sigma_override, mu_r_override=mu_r_override, pec_mask_override=pec_mask_override, pec_occupancy_override=pec_occupancy_override, design_eps_override=design_eps_override, design_sigma_override=design_sigma_override, design_occupancy_override=design_occupancy_override, rlc_values_override=rlc_values_override)
         _solve_assembly = self._auto_preflight(skip=skip_preflight, context="forward", prepare=True, distributed=distributed, conformal=bool(self._boundary_spec.conformal_faces()), tfsf_material_overrides=(eps_override, sigma_override, mu_r_override), realization_options=(subpixel_smoothing, bool(self._boundary_spec.conformal_faces())))
 
         # ---- (2,4) stencil fence: reject order=4 on unsupported lanes ----
