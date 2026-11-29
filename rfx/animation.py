@@ -34,6 +34,24 @@ def _animation_frame_times(result, component: str, interval: int):
     return times_s[::interval] if interval > 1 else times_s
 
 
+def _select_animation_writer(filename: str, fps: int):
+    """Choose FFMpegWriter when available for .mp4, otherwise fall back to PillowWriter (.gif)."""
+    from matplotlib.animation import PillowWriter
+
+    lower = filename.lower()
+    if lower.endswith(".mp4"):
+        try:
+            from matplotlib.animation import FFMpegWriter
+            if FFMpegWriter.isAvailable():
+                return filename, FFMpegWriter(fps=fps), True
+        except ImportError:
+            pass
+        return filename[:-4] + ".gif", PillowWriter(fps=fps), False
+    if lower.endswith(".gif"):
+        return filename, PillowWriter(fps=fps), False
+    return filename + ".gif", PillowWriter(fps=fps), False
+
+
 def save_field_animation(
     result: Result | SimResult | dict[str, ArrayLike],
     filename: str,
@@ -203,23 +221,16 @@ def save_field_animation(
     )
 
     filename = str(filename)
-    lower = filename.lower()
-
-    if lower.endswith(".mp4"):
+    filename, writer, is_mp4 = _select_animation_writer(filename, fps)
+    try:
         try:
-            from matplotlib.animation import FFMpegWriter
-            writer = FFMpegWriter(fps=fps)
-        except ImportError:
+            anim.save(filename, writer=writer, dpi=dpi)
+        except FileNotFoundError:
+            if not is_mp4:
+                raise
             filename = filename[:-4] + ".gif"
-            writer = PillowWriter(fps=fps)
-    elif lower.endswith(".gif"):
-        writer = PillowWriter(fps=fps)
-    else:
-        if not lower.endswith(".gif"):
-            filename = filename + ".gif"
-        writer = PillowWriter(fps=fps)
-
-    anim.save(filename, writer=writer, dpi=dpi)
-    plt.close(fig)
+            anim.save(filename, writer=PillowWriter(fps=fps), dpi=dpi)
+    finally:
+        plt.close(fig)
 
     return filename
