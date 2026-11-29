@@ -169,3 +169,15 @@ def test_caller_declarations_restored_on_entry_exit(raises):
         execute()
     assert sim._materials is originals and sim._materials['caller'].eps_r is caller
     assert sim._host_assembly_test_state == 'written'
+
+
+
+def test_traced_admission_does_not_read_addressability():
+    """Traced inputs retain the existing traced-input exclusion reason."""
+    from rfx.model.host_assembly import material_host_device
+
+    def probe(value):
+        assert material_host_device(jax.devices('cpu')[:2], value) == (None, 'traced inputs')
+        return value
+
+    jax.make_jaxpr(probe)(np.float32(1.))

@@ -76,7 +76,8 @@ def material_host_device(devices, *inputs):
     leaves = []
     walk(inputs, lambda a: leaves.append(a) or a)
     if (any(d.process_index != jax.process_index() for d in devices)
-            or any(isinstance(a, jax.Array) and not a.is_fully_addressable for a in leaves)):
+            or any(isinstance(a, jax.Array) and not isinstance(a, jax.core.Tracer)
+                   and not a.is_fully_addressable for a in leaves)):
         return None, 'multi-process'
     if any(isinstance(a, jax.core.Tracer) for a in leaves):
         return None, 'traced inputs'
