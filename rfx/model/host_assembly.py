@@ -77,7 +77,7 @@ def admit(sim, devices, *, enabled=True, overrides=()):
     from rfx.core.jax_utils import _REGION
     from rfx.stepping.slab import forward_sharding
     _DECISION.set(None)
-    devices = tuple(jax.devices() if devices is None and enabled else devices or ())
+    devices = tuple(devices or ())
     if (not enabled or len(devices) < 2 or _REGION.get() is not None
             or _staged_by_an_outer_trace()):
         return sim, overrides

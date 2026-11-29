@@ -112,3 +112,21 @@ def test_host_assembly(committed_declaration):
                            cwd=Path(__file__).resolve().parents[2],
                            capture_output=True, text=True, timeout=240)
     assert child.returncode == 0, child.stdout + child.stderr
+
+
+
+def test_plain_run_does_not_open_host_assembly(monkeypatch):
+    """A plain run stays single-device even when several CPU devices are available."""
+    from rfx.model import conductors, host_assembly
+    from tests.contracts.test_multidevice_setup_boundary import scene
+    assert len(jax.devices('cpu')) >= 2
+    original = conductors.solve_conductors
+    decisions = []
+
+    def observe(*args, **kwargs):
+        decisions.append(host_assembly._DECISION.get())
+        return original(*args, **kwargs)
+
+    monkeypatch.setattr(conductors, 'solve_conductors', observe)
+    scene('lumped_port', 'uniform').run(n_steps=32, skip_preflight=True, compute_s_params=False)
+    assert decisions == [None]
