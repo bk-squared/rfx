@@ -844,6 +844,25 @@ not fall with record length: it is the a/45 mesh. Measured on an empty WR-90 at 
 (f/fc 1.07–1.20) on 2026-10-28; record kept with the project.
 Give `n_steps` explicitly when the band starts below 1.2 fc.
 
+### Numerical waveguide TM cutoffs use a guide one cell too large, and TM/TE wall-row fields are wrong
+
+Tracker: #3144
+
+When `solve_waveguide_modes` receives `eps_cross` or `mu_cross`, its numerical
+TM scalar problem places the Dirichlet wall beyond the physical guide edge by
+half a cell at each side. The effective guide is one cell wider in each
+transverse dimension, so its TM cutoffs are too low. Its TM edge conversion can
+also return effectively zero fields at 2 by 2 cells. The numerical TE edge
+derivative is twice the value consistent with its Neumann matrix, distorting
+the normalized wall-row fields. Refining the mesh reduces the cutoff error,
+but does not make the present wall placement second order.
+
+For an actually uniform vacuum guide, omitting both cross-section arrays uses
+the separate analytic solver. That is not a substitute for a requested material
+cross-section. Simulation waveguide-port builders use separate code and are
+not covered by this numerical-solver limitation. See the tracker for the
+synthetic cutoff/profile reproduction and the planned continuum checks.
+
 ### When two modes of a waveguide cross-section share a cutoff (for example TE10 and TE01 on a square guide, or TE20 and TE01 on a guide twice as wide as it is high), `rfx.eigenmode.solve_waveguide_modes` returns that pair in an arbitrary basis chosen by the eigensolver, which can differ between machines.
 
 Tracker: #2725
