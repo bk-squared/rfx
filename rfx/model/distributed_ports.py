@@ -121,8 +121,14 @@ def assemble(sim, grid, materials, conductors, cells, sheets, wires, *,
             material_drive.append(None)
     if (ports_present or sim._msl_ports) and not overridden:
         from rfx.model.materials import with_components
-        final_drive_model = with_components(materials, grid, periodic=(False,) * 3,
-            debye_spec=debye_spec, lorentz_spec=lorentz_spec, field_dtype=field_dtype)
+        from rfx.model.host_assembly import _DECISION
+        if _DECISION.get() is not None:
+            final_drive_model = sc.dispersive_drive_model(
+                materials, debye_spec, lorentz_spec, grid,
+                in_program=in_program, field_dtype=field_dtype)
+        else:
+            final_drive_model = with_components(materials, grid, periodic=(False,) * 3,
+                debye_spec=debye_spec, lorentz_spec=lorentz_spec, field_dtype=field_dtype)
     else:
         final_drive_model = materials
     sources = [SourceSpec(int(i), int(j), int(k), component, jnp.asarray(waveform))

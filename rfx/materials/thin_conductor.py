@@ -634,8 +634,10 @@ def build_sheet_impedance_ctx(sheet_specs, pec_edge_masks=None,
             # interact, so there the sum is only an assignment.  Summed in
             # the original spec order so the float result is unchanged.
             sigma_sheet = sigma_sheet + sp.sigma_sheet
+    from rfx.model.host_assembly import _DECISION
+    empty_cells = jnp.zeros_like(sigma_sheet, dtype=bool) if _DECISION.get() is not None else None
     mask_ex, mask_ey, mask_ez = realized_pec_edge_masks(
-        None, sheets=sheets, periodic=periodic)
+        empty_cells, sheets=sheets, periodic=periodic)
     if pec_edge_masks is not None:
         pex, pey, pez = pec_edge_masks
         mask_ex = mask_ex & ~pex
@@ -675,7 +677,9 @@ def sheet_end_row_masks(specs, sheets, edge_masks, periodic):
         return tuple(marked)
     for sp, sheet in zip(specs, sheets, strict=True):
         a = int(sp.normal_axis)
-        own = realized_pec_edge_masks(None, sheets=[sheet], periodic=periodic)
+        from rfx.model.host_assembly import _DECISION
+        empty_cells = jnp.zeros_like(sp.sigma_sheet, dtype=bool) if _DECISION.get() is not None else None
+        own = realized_pec_edge_masks(empty_cells, sheets=[sheet], periodic=periodic)
         for c in range(3):
             if c == a:
                 continue

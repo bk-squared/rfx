@@ -526,7 +526,8 @@ def build_setup(grid, materials, layout, mesh, n_steps, sources, probes, *,
     from rfx.measurement.projector import plan_tables
     from rfx.core.drives import drive_layout
     from rfx.stepping.slab_sheets import cut_sheets
-    sheet_impedance, sheet_coeffs = cut_sheets(sheet_impedance, sheet_coeffs, layout, mesh)
+    if sheet_impedance is None or sheet_impedance.sigma_sheet.shape[0] == layout.nx:
+        sheet_impedance, sheet_coeffs = cut_sheets(sheet_impedance, sheet_coeffs, layout, mesh)
     # Pole masks/parameters can be traced even when the cell arrays are fixed.
     pole_inputs = (None if debye is None else debye[0], None if lorentz is None else lorentz[0])
     device, reason = _material_host_device(materials, occupancy, pole_inputs, mesh=mesh)

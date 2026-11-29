@@ -165,10 +165,16 @@ def prepare_uniform(grid, materials, pec_edges, sources, probes, layout, mesh,
         _, materials, pec_edges = owned
         owned.clear()
         del owned
-    sheet_coeffs = (None if sheet_impedance is None else
-                    sheet_update_coeffs(sheet_impedance.sigma_sheet, materials, grid.dt))
-    sheet_impedance, sheet_coeffs = cut_sheets(
-        sheet_impedance, sheet_coeffs, layout, mesh, uniform=True)
+    from rfx.model.host_assembly import _DECISION
+    if _DECISION.get() is not None:
+        from rfx.stepping.slab_sheets import prepare_sheets
+        sheet_impedance, sheet_coeffs = prepare_sheets(
+            sheet_impedance, materials, grid.dt, layout, mesh, uniform=True)
+    else:
+        sheet_coeffs = (None if sheet_impedance is None else
+                        sheet_update_coeffs(sheet_impedance.sigma_sheet, materials, grid.dt))
+        sheet_impedance, sheet_coeffs = cut_sheets(
+            sheet_impedance, sheet_coeffs, layout, mesh, uniform=True)
 
     sharding = NamedSharding(mesh, P('x'))
     replicated = NamedSharding(mesh, P())

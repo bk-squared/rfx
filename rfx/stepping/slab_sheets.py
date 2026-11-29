@@ -27,3 +27,31 @@ def cut_sheets(context, coefficients, layout, mesh, *, uniform=False):
         values[field.name] = value
     coefficients = jax.tree.map(lambda a: cut(a, layout, 'eps_r', mesh=mesh), coefficients)
     return replace(context, **values), coefficients
+
+
+def prepare_sheets(context, materials, dt, layout, mesh, *, uniform=False):
+    """Form coefficients eagerly on cut device slabs, preserving every fill.
+
+    Interior ghosts read their real global row. Alignment and physical rows
+    of all four coefficient arrays keep the old eps_r cut's unit fill.
+    Edge/end masks retain cut_sheets' existing owned/ghost suppression.
+    """
+    if context is None:
+        return None, None
+    from rfx.core.yee import MaterialArrays
+    from rfx.materials.thin_conductor import sheet_update_coeffs
+    from rfx.stepping.slab_view import device_rows
+    from jax.sharding import NamedSharding, PartitionSpec as P
+    context, _ = cut_sheets(context, None, layout, mesh, uniform=uniform)
+    eps = cut(materials.eps_r, layout, 'eps_r', mesh=mesh)
+    sigma = cut(materials.sigma, layout, 'sigma', mesh=mesh)
+    eps, sigma, sheet = device_rows((eps, sigma, context.sigma_sheet), mesh, unpack=True)
+    coefficients = jax.vmap(lambda e, s, film: sheet_update_coeffs(
+        film, MaterialArrays(e, s, None), dt))(eps, sigma, sheet)
+    coefficients = device_rows(coefficients, mesh, unpack=False)
+    rows = (jnp.arange(layout.n_devices)[:, None] * layout.nx_per_rank
+            + jnp.arange(layout.nx_local)[None, :] - layout.ghost_width)
+    real = jax.device_put(((rows >= 0) & (rows < layout.nx)).reshape(-1, 1, 1),
+                          NamedSharding(mesh, P('x')))
+    coefficients = jax.tree.map(lambda a: jnp.where(real, a, 1), coefficients)
+    return context, coefficients

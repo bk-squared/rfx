@@ -124,6 +124,11 @@ def source_table(samples, kind=None, *, native="raw", coefficient=None, volume=1
     if kind == "field" or (kind is None and native == "raw"):
         return samples
     cb = coefficient() if callable(coefficient) else coefficient
+    from rfx.model.host_assembly import _DECISION
+    if _DECISION.get() is not None:
+        target = jax.config.jax_default_device or jax.local_devices()[0]
+        cb = jax.device_put(cb, target)
+        samples = jax.device_put(samples, target)
     if native == "cb_over_dv":
         return (1.0 / volume) * (cb * samples)
     if kind == "current":
