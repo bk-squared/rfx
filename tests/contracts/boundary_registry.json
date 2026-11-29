@@ -143,6 +143,11 @@
   ],
   "sites": [
     {
+      "file": "rfx/antenna.py",
+      "function": "antenna_bandwidth",
+      "kind": "roll/diff"
+    },
+    {
       "file": "rfx/api/_mesh.py",
       "function": "_MeshMixin._resolve_conductor_z",
       "kind": "roll/diff"

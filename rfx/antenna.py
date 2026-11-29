@@ -259,7 +259,9 @@ def antenna_bandwidth(
 ) -> BandwidthResult:
     """Impedance bandwidth where |S11| < *threshold_db*.
 
-    Finds the widest contiguous frequency range below the threshold.
+    Finds the widest contiguous frequency range below the threshold,
+    comparing widths after linearly interpolating each range's edges.
+    Equal interpolated widths select the first range in input order.
 
     Parameters
     ----------
@@ -292,43 +294,35 @@ def antenna_bandwidth(
             freq_hi=float("nan"),
         )
 
-    best_start, best_len = 0, 0
-    cur_start, cur_len = 0, 0
-    for i, b in enumerate(below):
-        if b:
-            if cur_len == 0:
-                cur_start = i
-            cur_len += 1
-            if cur_len > best_len:
-                best_start = cur_start
-                best_len = cur_len
+    indices = np.flatnonzero(below)
+    runs = np.split(indices, np.flatnonzero(np.diff(indices) > 1) + 1)
+    bands = []
+    for run in runs:
+        lo_idx, hi_idx = run[0], run[-1]
+
+        if lo_idx > 0:
+            f0, f1 = freqs[lo_idx - 1], freqs[lo_idx]
+            d0, d1 = s11_db[lo_idx - 1], s11_db[lo_idx]
+            if d1 != d0:
+                freq_lo = f0 + (threshold_db - d0) * (f1 - f0) / (d1 - d0)
+            else:
+                freq_lo = f0
         else:
-            cur_len = 0
+            freq_lo = freqs[lo_idx]
 
-    lo_idx = best_start
-    hi_idx = best_start + best_len - 1
-
-    if lo_idx > 0:
-        f0, f1 = freqs[lo_idx - 1], freqs[lo_idx]
-        d0, d1 = s11_db[lo_idx - 1], s11_db[lo_idx]
-        if d1 != d0:
-            freq_lo = f0 + (threshold_db - d0) * (f1 - f0) / (d1 - d0)
+        if hi_idx < len(freqs) - 1:
+            f0, f1 = freqs[hi_idx], freqs[hi_idx + 1]
+            d0, d1 = s11_db[hi_idx], s11_db[hi_idx + 1]
+            if d1 != d0:
+                freq_hi = f0 + (threshold_db - d0) * (f1 - f0) / (d1 - d0)
+            else:
+                freq_hi = f1
         else:
-            freq_lo = f0
-    else:
-        freq_lo = freqs[lo_idx]
+            freq_hi = freqs[hi_idx]
 
-    if hi_idx < len(freqs) - 1:
-        f0, f1 = freqs[hi_idx], freqs[hi_idx + 1]
-        d0, d1 = s11_db[hi_idx], s11_db[hi_idx + 1]
-        if d1 != d0:
-            freq_hi = f0 + (threshold_db - d0) * (f1 - f0) / (d1 - d0)
-        else:
-            freq_hi = f1
-    else:
-        freq_hi = freqs[hi_idx]
+        bands.append((freq_hi - freq_lo, freq_lo, freq_hi))
 
-    bw = freq_hi - freq_lo
+    bw, freq_lo, freq_hi = max(bands, key=lambda band: band[0])
     fc = (freq_lo + freq_hi) / 2.0
     fbw = bw / fc if fc > 0 else 0.0
 
