@@ -11,6 +11,7 @@ import numpy as np
 from rfx.backend import host_cpu_device
 
 _DECISION = ContextVar('rfx_host_assembly', default=None)
+_RESTORE = ContextVar('rfx_host_assembly_restore', default=None)
 PRODUCT_FIELDS = ('materials', 'pec_cells', 'pec_edges', 'assembly', 'sheets',
                   'wires', 'sheet_impedance', 'geometry_masks')
 EXCLUDED = {'grid', 'kernel_context', 'realization_table', '_realization_tables',
@@ -21,7 +22,15 @@ def entry_scope(function):
     """Restore the caller's assembly decision on every execution exit."""
     @wraps(function)
     def invoke(*args, **kwargs):
-        return copy_context().run(function, *args, **kwargs)
+        def execute():
+            token = _RESTORE.set([])
+            try:
+                return function(*args, **kwargs)
+            finally:
+                for sim, name, original in reversed(_RESTORE.get()):
+                    setattr(sim, name, original)
+                _RESTORE.reset(token)
+        return copy_context().run(execute)
     return invoke
 
 
@@ -37,18 +46,26 @@ def walk(value, array, memo=None):
     if isinstance(value, (jax.Array, jax.core.Tracer, np.ndarray)):
         result = array(value)
     elif is_dataclass(value) and not isinstance(value, type):
-        result = copy(value)
-        memo[key] = result
+        changes = {}
         for field in fields(value):
             if field.name not in EXCLUDED and not field.name.startswith('_prepared_'):
-                object.__setattr__(result, field.name, walk(getattr(value, field.name), array, memo))
-    elif isinstance(value, tuple):
+                original = getattr(value, field.name)
+                child = walk(original, array, memo)
+                if child is not original:
+                    changes[field.name] = child
+        if changes:
+            result = copy(value)
+            for name, child in changes.items():
+                object.__setattr__(result, name, child)
+    elif isinstance(value, (tuple, list)):
         children = [walk(v, array, memo) for v in value]
-        result = type(value)(*children) if hasattr(value, '_fields') else tuple(children)
-    elif isinstance(value, list):
-        result = [walk(v, array, memo) for v in value]
+        if any(child is not original for child, original in zip(children, value)):
+            result = (type(value)(*children) if hasattr(value, '_fields') else
+                      tuple(children) if isinstance(value, tuple) else children)
     elif isinstance(value, dict):
-        result = {k: walk(v, array, memo) for k, v in value.items()}
+        children = {k: walk(v, array, memo) for k, v in value.items()}
+        if any(children[k] is not v for k, v in value.items()):
+            result = children
     memo[key] = result
     return result
 
@@ -72,7 +89,7 @@ def material_host_device(devices, *inputs):
 
 
 def admit(sim, devices, *, enabled=True, overrides=()):
-    """Choose host ownership at the entry and copy admitted concrete declarations."""
+    """Temporarily substitute only declarations whose committed arrays must move."""
     from rfx.api._dispatch import _staged_by_an_outer_trace
     from rfx.core.jax_utils import _REGION
     from rfx.stepping.slab import forward_sharding
@@ -103,10 +120,16 @@ def admit(sim, devices, *, enabled=True, overrides=()):
         moved = walk(overrides, lambda a: move(a, sim._uses_nonuniform_mesh))
     except (ValueError, RuntimeError):
         return sim, overrides
-    admitted = copy(sim)
-    vars(admitted).update(declaration)
+    changes = [(name, value) for name, value in declaration.items()
+               if value is not vars(sim)[name]]
+    restore = _RESTORE.get()
+    if changes and restore is None:
+        return sim, overrides
+    for name, value in changes:
+        restore.append((sim, name, vars(sim)[name]))
+        setattr(sim, name, value)
     _DECISION.set(host)
-    return admitted, moved
+    return sim, moved
 
 
 @contextmanager

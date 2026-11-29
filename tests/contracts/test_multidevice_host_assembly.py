@@ -52,6 +52,8 @@ def pin(committed_declaration=False):
             sim.add_material('caller', eps_r=jax.device_put(
                 np.full(sim._build_grid().shape, 2., np.float32), devices[1]))
             sim.add(Box((.008, .003, .003), (.018, .009, .009)), material='caller')
+        original_materials = sim._materials
+        caller_array = sim._materials['caller'].eps_r if committed_declaration else None
         grid = sim._build_grid()
         cells = int(grid.nx) * int(grid.ny) * int(grid.nz)
         entry = [weakref.ref(a) for a in jax.live_arrays()]
@@ -95,6 +97,11 @@ def pin(committed_declaration=False):
         try:
             result = call_sim(sim, 'run', mesh)
             jax.block_until_ready(result)
+            if committed_declaration:
+                assert sim._materials is original_materials
+                assert sim._materials['caller'].eps_r is caller_array
+                assert caller_array.sharding.device_set == {devices[1]}
+                assert sim._pf_campaign_ctx is None
         finally:
             sys.setprofile(None)
     assert any(name == 'prepare_uniform.entry' for name, _ in marks), marks
@@ -130,3 +137,35 @@ def test_plain_run_does_not_open_host_assembly(monkeypatch):
     monkeypatch.setattr(conductors, 'solve_conductors', observe)
     scene('lumped_port', 'uniform').run(n_steps=32, skip_preflight=True, compute_s_params=False)
     assert decisions == [None]
+
+
+@pytest.mark.parametrize('raises', [False, True])
+def test_caller_declarations_restored_on_entry_exit(raises):
+    """Temporary host declarations restore exact originals on success and failure."""
+    from rfx.model.host_assembly import admit, entry_scope
+    from tests.contracts.test_multidevice_setup_boundary import scene
+    sim = scene('lumped_port', 'uniform')
+    devices = jax.devices('cpu')[:2]
+    caller = jax.device_put(np.ones(sim._build_grid().shape, np.float32), devices[1])
+    sim.add_material('caller', eps_r=caller)
+    originals = sim._materials
+    unchanged = sim._ports
+
+    @entry_scope
+    def execute():
+        admitted, overrides = admit(sim, devices)
+        assert admitted is sim and overrides == ()
+        assert sim._ports is unchanged
+        assert sim._materials['caller'].eps_r is not caller
+        assert sim._materials['caller'].eps_r.sharding.device_set == {devices[0]}
+        sim._host_assembly_test_state = 'written'
+        if raises:
+            raise RuntimeError('entry failure')
+
+    if raises:
+        with pytest.raises(RuntimeError, match='entry failure'):
+            execute()
+    else:
+        execute()
+    assert sim._materials is originals and sim._materials['caller'].eps_r is caller
+    assert sim._host_assembly_test_state == 'written'
