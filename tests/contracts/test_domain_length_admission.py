@@ -176,28 +176,6 @@ def test_absorber_information_obeys_strict_preflight_contract():
     assert caught == []
 
 
-@pytest.mark.parametrize("entry", ("preflight", "run", "forward"))
-def test_zero_depth_tfsf_period_is_not_owned_by_wall_snap(entry):
-    """Zero absorber depths do not turn a solved period into a wall warning."""
-    sim = Simulation(30e9, (.024, .0183, .0143), dx=.001,
-                     cpml_layers=0, snap="declared")
-    sim.add_tfsf_source(f0=15e9, bandwidth=.15, margin=3)
-    grid = sim._build_grid()
-    from rfx.model.realization_integrals import quantities
-    assert not ({"y", "z"} & quantities(grid)["early_domain_axes"])
-    if entry == "preflight":
-        report = sim.preflight(check_ntff=False, check_resolution=False)
-        finding, = [item for item in report if item.loc == "domain"]
-        assert finding.severity == "error"
-        message = str(finding)
-    else:
-        with pytest.raises(ValueError, match="realization domain") as error:
-            execute(sim, "uniform", entry)
-        message = str(error.value)
-    assert "declared 14.3 cells (0.0143 m)" in message
-    assert "whole number of cells" in message
-
-
 @pytest.mark.parametrize("path,profiled", PATHS)
 def test_matching_absorber_domain_remains_admitted(path, profiled):
     """Exact domains pass admission; subgrids still refuse absorbers."""

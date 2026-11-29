@@ -182,17 +182,15 @@ def judge_wall_axes(sim, grid, *, boundary_depths=None):
     """
     from rfx.grid import axis_kinds, realized_cells
     from rfx.model.realization_integrals import quantities
-    from rfx.boundaries.tfsf import run_periodic_flags
     depths = grid_face_depths(grid) if boundary_depths is None else boundary_depths
     messages = []
     findings = []
     sim._realization_early_outcomes = {}
     judged_axes = quantities(grid, create=True)["early_domain_axes"] = set()
-    solved_periodic = dict(zip("xyz", run_periodic_flags(sim)))
     for index, (axis, kind) in enumerate(axis_kinds(depths).items()):
         if kind != "wall" or (axis == "z" and sim._mode.startswith("2d")):
             continue
-        if axis in getattr(grid, "periodic_axes", "") or solved_periodic[axis]:
+        if axis in getattr(grid, "periodic_axes", ""):
             continue
         if getattr(sim, f"_d{axis}_profile") is not None:
             continue

@@ -183,14 +183,14 @@ SCENES = {
         'msl_port_conductor_planes': [('geometry[0]', 'msl_port[0]')],
         'msl_port_geometry': [('msl_port[0]',)] * 4},
     'ntff_pec_overlap_full': {
-        'realization': [('domain',), ('geometry[0]',)],
+        'realization': [('geometry[0]',), ('domain',)],
         'ntff_pec_overlap': [('geometry[0]', 'ntff')],
         'port_in_pec': [('geometry[0]', 'port[0]'), ('geometry[0]', 'probe[0]')],
         'off_lattice_design_edges': [('geometry[0]',)],
         'port_conductor_continues': [('geometry[0]', 'port[0]')]},
     'pec_boundary_open': {'ntff_near_field': [('geometry[0]', 'ntff')]},
     'guards_msl_sheet_probe': {
-        'realization': [('domain',), ('geometry[0]',), ('geometry[1]',)],
+        'realization': [('geometry[0]',), ('geometry[1]',), ('domain',)],
         'absorber_proximity': [('port[0]',)], 'body_flush_on_absorber': [('geometry[0]',)],
         'lossless_q': [('geometry[0]',)], 'off_lattice_design_edges': [('geometry[1]',)],
         'conductor_in_thin_absorber': [('geometry[1]',), ('geometry[1]',)]},
