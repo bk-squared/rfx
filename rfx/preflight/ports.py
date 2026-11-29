@@ -426,10 +426,15 @@ def _validate_cfg_port_inside_pec(self, _w, dx: float) -> None:
 
 
 def _check_coax_declared_short(self):
-    """Report each named entry touching both coax pin and shell once as info."""
+    """Report named pin-to-shell contacts on models with a usable coax context."""
     import warnings
 
-    metal = self._campaign_ctx().metal()
+    if not self._coaxial_ports:
+        return
+    ctx = self._campaign_ctx()
+    if ctx.error is not None:
+        return
+    metal = ctx.metal()
     for name in getattr(metal, 'declared_shorts', ()):
         warnings.warn(PreflightWarning(
             f"coaxial_port[0]: the pin touches {name}, named in terminates=; "

@@ -231,6 +231,29 @@ metal.coax_port_metal = release_then_build
 })
 
 
+CHECK_WITNESS = """
+class Witness:
+    def pytest_runtest_makereport(self, item, call):
+        if call.when != 'call' or call.excinfo is None:
+            return
+        frames = []
+        traceback = call.excinfo.value.__traceback__
+        while traceback is not None:
+            frames.append(traceback.tb_frame.f_code)
+            traceback = traceback.tb_next
+        code = getattr(contract, expected_check).__code__
+        if expect_refusal:
+            from rfx.errors import RfxRefusal
+            matched = isinstance(call.excinfo.value, RfxRefusal) and code in frames
+            marker = 'REFUSAL_IN_CHECK '
+        else:
+            matched = isinstance(call.excinfo.value, AssertionError) and frames[-1] is code
+            marker = 'ASSERTION_IN_CHECK '
+        if matched:
+            print(marker + expected_check + ' ' + item.nodeid, file=__import__('sys').stderr)
+"""
+
+
 def run_metal_mutation(case, mode):
     check, selection, defect = METAL_CASES[case]
     script = '''
@@ -239,14 +262,6 @@ import textwrap
 import pytest
 import rfx.preflight.realization as context
 import tests.contracts.test_coax_preflight_bore as contract
-class Witness:
-    def pytest_runtest_makereport(self, item, call):
-        if call.when == 'call' and call.excinfo is not None:
-            frames = [entry.name for entry in call.excinfo.traceback]
-            if call.excinfo.errisinstance(AssertionError) and item.originalname in frames:
-                print('ASSERTION_IN_PIN ' + item.nodeid, file=__import__('sys').stderr)
-            if call.excinfo.errisinstance(__import__('rfx.errors', fromlist=['RfxRefusal']).RfxRefusal):
-                print('REFUSAL_IN_PIN ' + item.nodeid, file=__import__('sys').stderr)
 def rewrite(owner, name, old, new):
     fn = getattr(owner, name)
     source = textwrap.dedent(inspect.getsource(fn))
@@ -255,6 +270,7 @@ def rewrite(owner, name, old, new):
     exec(compile(source.replace(old, new), inspect.getsourcefile(fn), 'exec'), scope)
     setattr(owner, name, scope[name])
 '''
+    script += f'expected_check = {check!r}\nexpect_refusal = {case == "M-j"!r}\n' + CHECK_WITNESS
     script += f'contract.{check} = lambda *args: None\n' if mode == 'check_off' else defect
     script += f"\nraise SystemExit(pytest.main(['tests/contracts/test_coax_preflight_bore.py', '-q', '-o', 'addopts=', '--tb=short', '-k', {selection!r}], plugins=[Witness()]))\n"
     result = subprocess.run([sys.executable, '-c', script], capture_output=True, text=True,
@@ -265,8 +281,12 @@ def rewrite(owner, name, old, new):
     assert result.returncode == expected
     assert ('passed' if expected == 0 else selection) in result.stdout
     if expected:
-        marker = 'REFUSAL_IN_PIN ' if case == 'M-j' else 'ASSERTION_IN_PIN '
-        assert marker + 'tests/contracts/test_coax_preflight_bore.py::' + selection in result.stderr
+        marker = ('REFUSAL_IN_CHECK ' if case == 'M-j' else 'ASSERTION_IN_CHECK ') + check + ' '
+        target = marker + 'tests/contracts/test_coax_preflight_bore.py::' + selection
+        assert target in result.stderr
+        if case in ('M-b-tip', 'M-c', 'M-i'):
+            for route in ('standalone', 'lent'):
+                assert target + '[' + route + ']' in result.stderr
 
 
 @pytest.mark.parametrize('case', METAL_CASES)
@@ -292,14 +312,14 @@ metal.coax_port_metal = lambda sim, root: preview_coax_port(sim, root, 'run_unif
 
 
 FALLBACK_CLAUSES = {
-    'no-coax': ('self.sim._coaxial_ports and ', 'test_no_coax_returns_product'),
-    'nonuniform': ('self.lane == "uniform" and ', 'test_other_product_fallbacks[nonuniform]'),
-    'none': (' and root is not None', 'test_other_product_fallbacks[none]'),
+    'no-coax': ('self.sim._coaxial_ports and ', 'test_no_coax_returns_product', 'check_product_identity'),
+    'nonuniform': ('self.lane == "uniform" and ', 'test_other_product_fallbacks[nonuniform]', 'check_fallback'),
+    'none': (' and root is not None', 'test_other_product_fallbacks[none]', 'check_fallback'),
     'stamped': ("and not any(stage.stage == 'coax stamp' for stage in root.provenance)",
-                'test_other_product_fallbacks[stamped]'),
-    'traced': ("and not any(is_tracer(array) for array in\n                            jax.tree_util.tree_leaves((root.pec_cells, root.pec_edges)))",
-               'test_traced_arrays_return_product[grad-cell]'),
-    'refusal': ('except RfxRefusal:', 'test_base_refusal_returns_product'),
+                'test_other_product_fallbacks[stamped]', 'check_fallback'),
+    'traced': ("and not any(is_tracer(array) for array in\n                        jax.tree_util.tree_leaves((root.pec_cells, root.pec_edges)))",
+               'test_traced_arrays_return_product[grad-cell]', 'check_fallback'),
+    'refusal': ('except RfxRefusal:', 'test_base_refusal_returns_product', 'check_refusal_fallback'),
 }
 
 
@@ -308,20 +328,17 @@ def test_fallback_clause_mutation(clause):
     import inspect
     import textwrap
     from rfx.preflight.realization import _CampaignStaticsContext
-    old, selection = FALLBACK_CLAUSES[clause]
+    old, selection, check = FALLBACK_CLAUSES[clause]
     source = textwrap.dedent(inspect.getsource(_CampaignStaticsContext.metal))
     assert old in source
     new = 'except ():' if clause == 'refusal' else ''
     script = f"""
 import pytest
 import rfx.preflight.realization as context
-class Witness:
-    def pytest_runtest_makereport(self, item, call):
-        if call.when == 'call' and call.excinfo is not None:
-            frames = [entry.name for entry in call.excinfo.traceback]
-            expected = __import__('rfx.errors', fromlist=['RfxRefusal']).RfxRefusal if {clause!r} == 'refusal' else AssertionError
-            if call.excinfo.errisinstance(expected) and item.originalname in frames:
-                print('FALLBACK_IN_PIN ' + item.nodeid, file=__import__('sys').stderr)
+import tests.contracts.test_coax_preflight_bore as contract
+expected_check = {check!r}
+expect_refusal = {clause == 'refusal'!r}
+{CHECK_WITNESS}
 scope = dict(context._CampaignStaticsContext.metal.__globals__)
 exec({source.replace(old, new)!r}, scope)
 context._CampaignStaticsContext.metal = scope['metal']
@@ -332,7 +349,8 @@ raise SystemExit(pytest.main(['tests/contracts/test_coax_preflight_bore.py::{sel
     print(f'fallback {clause}: exit={result.returncode}\n{result.stdout}\n{result.stderr}', file=sys.stderr)
     assert result.returncode == 1
     assert selection in result.stdout
-    assert 'FALLBACK_IN_PIN tests/contracts/test_coax_preflight_bore.py::' + selection in result.stderr
+    marker = ('REFUSAL_IN_CHECK ' if clause == 'refusal' else 'ASSERTION_IN_CHECK ') + check + ' '
+    assert marker + 'tests/contracts/test_coax_preflight_bore.py::' + selection in result.stderr
 
 
 if __name__ == "__main__":

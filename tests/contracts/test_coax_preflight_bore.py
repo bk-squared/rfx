@@ -49,7 +49,8 @@ def test_metal_matches_run_seam(monkeypatch, builder, route):
     check_seam(seen[0], sim._coax_geometry[1])
 
 
-def check_isolation(sim, root, before, containers, mappings, tables, table_rows, record, record_before):
+def check_isolation(metal, sim, root, before, containers, mappings, tables, table_rows, record, record_before):
+    assert isinstance(metal, CoaxMetal)
     assert vars(sim).keys() == before.keys()
     for name, expected in before.items():
         assert getattr(sim, name) is expected, name
@@ -88,8 +89,8 @@ def test_staging_preserves_prepared_input():
     cells = np.asarray(root.pec_cells).copy()
     edges = tuple(edge.copy() for edge in root.edges)
     materials = tuple(np.asarray(value).copy() for value in jax.tree.leaves(root.materials))
-    assert isinstance(ctx.metal(), CoaxMetal)
-    check_isolation(sim, root, before, containers, mappings, tables, table_rows, record, record_before)
+    metal = ctx.metal()
+    check_isolation(metal, sim, root, before, containers, mappings, tables, table_rows, record, record_before)
     assert prepared.take() is root
     assert root.coax_bore_release is None
     np.testing.assert_array_equal(root.pec_cells, cells)
@@ -112,7 +113,14 @@ def test_metal_cached_and_preflight_idempotent():
     assert reports[0] == reports[1]
 
 
-def check_product_identity(metal, root):
+def check_product_identity(ctx, root):
+    fault = None
+    metal = None
+    try:
+        metal = ctx.metal()
+    except Exception as exc:
+        fault = exc
+    assert fault is None, repr(fault)
     assert metal is root
 
 
@@ -125,7 +133,7 @@ def test_no_coax_returns_product(monkeypatch):
     sim._coaxial_ports.clear()
     ctx = sim._campaign_ctx()
     monkeypatch.setattr("rfx.model.coax_metal.coax_port_metal", reject_stage)
-    check_product_identity(ctx.metal(), ctx.realized())
+    check_product_identity(ctx, ctx.realized())
 
 
 def test_metal_refuses_product_reads():
@@ -139,8 +147,8 @@ def test_metal_refuses_product_reads():
         metal.lane = 'other'
 
 
-def check_refusal_fallback(metal, root):
-    assert metal is root
+def check_refusal_fallback(ctx, root):
+    assert ctx.metal() is root
 
 
 def test_base_refusal_returns_product(monkeypatch):
@@ -152,7 +160,7 @@ def test_base_refusal_returns_product(monkeypatch):
         raise RfxRefusal('coax stage refusal')
 
     monkeypatch.setattr('rfx.model.coax_port.coax_port_stage', refuse)
-    check_refusal_fallback(ctx.metal(), root)
+    check_refusal_fallback(ctx, root)
 
 
 @pytest.mark.parametrize('case', ['nonuniform', 'none', 'stamped'])
@@ -171,6 +179,11 @@ def test_other_product_fallbacks(monkeypatch, case):
             ctx._realized = sim._coax_geometry[1]
             assert any(stage.stage == 'coax stamp' for stage in ctx._realized.provenance)
     monkeypatch.setattr('rfx.model.coax_metal.coax_port_metal', reject_stage)
+    check_fallback(ctx)
+
+
+def check_fallback(ctx):
+    root = ctx.realized()
     fault = None
     metal = None
     try:
@@ -178,7 +191,7 @@ def test_other_product_fallbacks(monkeypatch, case):
     except Exception as exc:
         fault = exc
     assert fault is None, repr(fault)
-    assert metal is ctx.realized()
+    assert metal is root
 
 
 @pytest.mark.parametrize('array', ['cell', 'edge'])
@@ -196,7 +209,7 @@ def test_traced_arrays_return_product(monkeypatch, array, transform):
         assert isinstance(traced, jax.core.Tracer)
         ctx._realized = replace(root, **({'pec_cells': traced} if array == 'cell'
             else {'pec_edges': (traced, *root.edges[1:])}))
-        assert ctx.metal() is ctx.realized()
+        check_fallback(ctx)
         return value * value
 
     value = jnp.ones(2) if transform == 'vmap' else jnp.asarray(1.)
@@ -355,7 +368,7 @@ def check_tip_report(report):
     items = [item for item in report if item.code == 'port_in_pec' and 'probe[0]' in item.subjects]
     assert len(items) == 1
     assert items[0].severity == 'warning'
-    assert items[0].subjects == ('coaxial_port[0]', 'probe[0]')
+    assert items[0].subjects == ('probe[0]', 'coaxial_port[0]')
     assert "['coaxial_port[0]']" in str(items[0])
     assert 'unknown' not in str(items[0])
 
@@ -413,3 +426,40 @@ def check_pin_contact_report(report):
     assert not [item for item in report if item.code == 'coax_declared_short']
     assert [(item.code, item.severity) for item in report] == [
         ('no_sources', 'warning'), ('thin_absorber', 'warning')]
+
+
+@pytest.mark.parametrize('transform', ['make_jaxpr', 'grad'])
+@pytest.mark.parametrize('coax', [False, True], ids=['no-coax', 'coax'])
+def test_traced_graded_preflight_preserves_base_context(transform, coax):
+    """Base 0114987fb9: assembly_error None and these four report rows on both traces."""
+    observed = []
+
+    def objective(profile):
+        sim = Simulation(freq_max=10e9, domain=(.012,) * 3, dx=.001, boundary='pec',
+                         dz_profile=profile, dt=.2*.001/299792458., dt_min_cell=.0005)
+        if coax:
+            sim.add_coaxial_port((.006, .006, .002), face='top')
+        report = sim.preflight()
+        ctx = sim._campaign_ctx()
+        observed.append((ctx.error, ctx.assembly_error,
+                         [(item.code, item.severity, str(item)) for item in report]))
+        return jnp.sum(profile * profile)
+
+    getattr(jax, transform)(objective)(jnp.full(12, .001))
+    assert len(observed) == 1
+    check_traced_preflight(*observed[0])
+
+
+def check_traced_preflight(error, assembly_error, report):
+    assert error == 'traced-mesh'
+    assert assembly_error is None
+    assert report == [
+        ('not_judged_traced', 'warning',
+         'not judged: _validate_mesh_quality reads a traced input (Simulation(dz_profile))'),
+        ('no_sources', 'warning',
+         'No sources, ports, TFSF, or waveguide/Floquet/MSL ports configured. Simulation will produce zero fields.'),
+        ('not_judged_traced', 'warning',
+         'not judged: _validate_cfg_multiband_grading reads a traced input (Simulation(dz_profile))'),
+        ('not_judged_traced', 'warning',
+         'not judged: _validate_cfg_graded_box_rasterization reads a traced input (Simulation(dz_profile))'),
+    ]
