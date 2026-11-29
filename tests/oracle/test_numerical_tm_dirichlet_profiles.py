@@ -183,9 +183,10 @@ def test_relative_tie_orders_family_then_identified_indices():
 
 
 def test_analytic_control_remains_continuum():
-    """The no-array path keeps its continuum vacuum cutoff."""
+    """The no-array path keeps its cutoff with rfx's vacuum constants."""
+    analytic_speed = 1.0 / np.sqrt(8.8541878128e-12 * 1.25663706212e-6)
     for cells in MESHES:
         modes, _ = _solve(2.0, 1.0, cells, "analytic")
         tm = next(mode for mode in modes if mode.mode_type == "TM")
-        np.testing.assert_allclose(tm.f_cutoff, LIGHT_SPEED / 2 * np.sqrt(1.25),
+        np.testing.assert_allclose(tm.f_cutoff, analytic_speed / 2 * np.sqrt(1.25),
                                    rtol=1e-14)
