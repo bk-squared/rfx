@@ -1206,6 +1206,7 @@ def run_nonuniform_path(sim, *, diagnostics=(), n_steps, compute_s_params=None, 
         freqs=declared_read_bins(sim, None if sp_freqs is None else jnp.asarray(sp_freqs, jnp.float32), waveguide_ports=waveguide_port_cfgs),
         debye=debye_spec, lorentz=lorentz_spec, smoothing=subpixel_smoothing,
         waveguide_ports=waveguide_port_cfgs)
+    del materials, materials_drive, _drawn_eps_r, ports
     if stop_fn is not None:
         # the chunked loop of the progress route (energy stop
         # off, min_steps past the end) with the caller's stop check.
@@ -1230,7 +1231,7 @@ def run_nonuniform_path(sim, *, diagnostics=(), n_steps, compute_s_params=None, 
             return stop_fn(steps_done, partial)
 
         r = prepared_step.advance(stepping_product, run_nonuniform_until_decay,
-            grid, materials,
+            grid, None,
             decay_by=0.0,
             echo_bound=echo_bound,
             check_interval=int(stop_interval),
@@ -1255,7 +1256,7 @@ def run_nonuniform_path(sim, *, diagnostics=(), n_steps, compute_s_params=None, 
         # (forward-only host loop — mirrors uniform run_until_decay's
         # treatment of the grad-tape flag).
         r = prepared_step.advance(stepping_product, run_nonuniform_until_decay,
-            grid, materials,
+            grid, None,
             decay_by=until_decay,
             echo_bound=echo_bound,
             n_end=n_end,
@@ -1280,7 +1281,7 @@ def run_nonuniform_path(sim, *, diagnostics=(), n_steps, compute_s_params=None, 
         from rfx.progress import validate_report_every
         _re = validate_report_every(report_every, n_steps=n_steps)
         r = prepared_step.advance(stepping_product, run_nonuniform_until_decay,
-            grid, materials,
+            grid, None,
             decay_by=0.0,
             check_interval=_re,
             min_steps=n_steps + 1,
@@ -1300,7 +1301,7 @@ def run_nonuniform_path(sim, *, diagnostics=(), n_steps, compute_s_params=None, 
                 "(the chunked loop is forward-only).",
                 ConfigurationWarning, stacklevel=user_stacklevel())
         r = prepared_step.advance(stepping_product, run_nonuniform,
-            grid, materials, n_steps,
+            grid, None, n_steps,
             checkpoint=checkpoint,
             checkpoint_every=checkpoint_every,
             n_warmup=n_warmup,
