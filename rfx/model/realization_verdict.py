@@ -410,7 +410,8 @@ def deliver_findings(table, findings):
         finding._realization_delivered = True
         if finding.severity == "error":
             errors.append(str(finding))
-        else:
+        elif not (finding.severity == "info" and finding.code == "realization"
+                  and finding.loc == "domain"):
             warnings.warn(PreflightWarning(str(finding), code=finding.code,
                 severity=finding.severity, loc=finding.loc, source=finding.source,
                 **retained_subjects(finding)),

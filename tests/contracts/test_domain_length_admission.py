@@ -121,7 +121,7 @@ def test_absorber_preflight_information_once(axis, snap):
     findings = [f for f in table.findings if f.loc == "domain"]
     assert len(findings) == 1
     assert findings[0].severity == "info"
-    assert len([w for w in caught if getattr(w.message, "loc", None) == "domain"]) == 1
+    assert [w for w in caught if getattr(w.message, "loc", None) == "domain"] == []
 
 
 @pytest.mark.parametrize("entry", ("preflight", "run", "forward"))
