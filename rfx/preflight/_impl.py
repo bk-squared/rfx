@@ -300,7 +300,7 @@ def run_preflight_gate(issues, context: str, stacklevel: int = 3) -> None:
         return
     import warnings
     errors = [i for i in issues if getattr(i, "severity", "warning") == "error"]
-    warns = [i for i in issues if getattr(i, "severity", "warning") != "error"]
+    warns = issues.warnings
     if warns:
         body = "\n  - ".join(warns)
         warnings.warn(
