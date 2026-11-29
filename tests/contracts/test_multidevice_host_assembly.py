@@ -38,25 +38,29 @@ def array_leaves(value, ancestors=()):
         yield from array_leaves(item, ancestors)
 
 
-def pin(committed_declaration=False, *, graded_override=False, numpy_devices=False):
+def pin(committed_declaration=False, *, graded_override=False, numpy_devices=False, frequency_sheet=False, graded=False):
     """Count from sharding metadata; retain only weak entry references and scalars."""
     from tests.contracts.test_multidevice_setup_boundary import scene, call_sim
     devices = jax.devices('cpu')
     host, mesh = devices[0], devices[1:3]
     marks, exits, override_checks, moved_overrides = [], [], [], []
     override_consumers = {}
+    coefficient_marks = set()
+    expected_sheets = {}
+    weighted_pairs = []
     with jax.default_device(devices[1]):
-        sim = scene('lumped_port', 'graded' if graded_override else 'uniform')
+        sim = scene('lumped_port', 'graded' if graded_override or graded else 'uniform')
         from rfx import Box
         sim.add_thin_conductor(Box((.012, .003, .003), (.012, .009, .009)),
-                               sigma_bulk=1000., thickness=1e-5)
+                               sigma_bulk=1000., thickness=1e-5,
+                               **({'surface_impedance_f0': 5e9} if frequency_sheet else {}))
         if committed_declaration:
             sim.add_material('caller', eps_r=jax.device_put(
                 np.full(sim._build_grid().shape, 2., np.float32), devices[1]))
             sim.add(Box((.008, .003, .003), (.018, .009, .009)), material='caller')
         original_materials = sim._materials
         caller_array = sim._materials['caller'].eps_r if committed_declaration else None
-        grid = sim._build_nonuniform_grid() if graded_override else sim._build_grid()
+        grid = sim._build_nonuniform_grid() if graded_override or graded else sim._build_grid()
         caller_override = jnp.full(grid.shape, 2., dtype=jnp.float32) if graded_override else None
         original_override = caller_override
         if graded_override:
@@ -87,6 +91,124 @@ def pin(committed_declaration=False, *, graded_override=False, numpy_devices=Fal
             name = frame.f_code.co_name
             if not module.startswith('rfx.'):
                 return
+            if event == 'call' and module == 'rfx.stepping.slab_sheets' and name == 'prepare_sheets':
+                ctx = frame.f_locals['context']
+                if ctx is not None:
+                    layout = frame.f_locals['layout']
+                    indices = (np.arange(2)[:, None] * ((grid.nx + 1) // 2)
+                               + np.arange((grid.nx + 1) // 2 + 2)[None, :] - 1)
+                    inside = (indices >= 0) & (indices < grid.nx)
+                    for key, value, fill in (
+                            ('eps_r', frame.f_locals['materials'].eps_r, 1),
+                            ('sigma', frame.f_locals['materials'].sigma, 0),
+                            ('sigma_sheet', ctx.sigma_sheet, 0)):
+                        expected_sheets[key] = np.where(inside[:, :, None, None],
+                            np.asarray(value)[np.clip(indices, 0, grid.nx - 1)], fill)
+                    expected_sheets['inside'] = inside
+            if event == 'return' and module == 'rfx.core.yee' and name == '_cell_component_e_materials' and not graded_override:
+                material = frame.f_locals['materials']
+                cell = tuple(frame.f_locals['cell'])
+                axis = ('ex', 'ey', 'ez').index(frame.f_locals['component'])
+                transverse = [a for a in range(3) if a != axis]
+                indices = []
+                for first, second in ((0, 0), (1, 0), (0, 1), (1, 1)):
+                    index = list(cell)
+                    index[transverse[0]] = max(0, index[transverse[0]] - first)
+                    index[transverse[1]] = max(0, index[transverse[1]] - second)
+                    indices.append(tuple(index))
+                expected = []
+                for value, stamps in ((material.eps_r, material.eps_r_lumped),
+                                      (material.sigma, material.sigma_lumped)):
+                    parts = (None,) * 3 if stamps is None else stamps
+                    cells_at_edge = []
+                    for index in indices:
+                        total = None
+                        for part in parts:
+                            if part is not None:
+                                scalar = np.asarray(part)[index]
+                                total = scalar if total is None else total + scalar
+                        scalar = np.asarray(value)[index]
+                        cells_at_edge.append(scalar if total is None else scalar - total)
+                    v = cells_at_edge
+                    if graded:
+                        fractions = []
+                        for transverse_axis in transverse:
+                            widths = np.asarray(grid.cells(transverse_axis), dtype=np.asarray(value).dtype)
+                            index = cell[transverse_axis]
+                            hi = widths[index]
+                            lo = widths[max(index - 1, 0)]
+                            fractions.append(hi / (lo + hi))
+                        upper = v[1] + (v[0] - v[1]) * fractions[0]
+                        lower = v[3] + (v[2] - v[3]) * fractions[0]
+                        mean = lower + (upper - lower) * fractions[1]
+                    else:
+                        mean = ((v[0] + v[1]) + (v[2] + v[3])) * np.float32(.25)
+                    if parts[axis] is not None:
+                        mean = mean + np.asarray(parts[axis])[cell]
+                    expected.append(mean)
+                film = material.sigma_film
+                if film is not None and film[axis] is not None:
+                    expected[1] = expected[1] + np.asarray(film[axis])[cell]
+                for value, scalar in zip(arg, expected):
+                    assert np.asarray(value).tobytes() == np.asarray(scalar).tobytes()
+                coefficient_marks.add('independent-four-cell-operands')
+            if event == 'call' and module == 'rfx.core.yee' and name == '_cell_component_e_materials':
+                assert frame.f_locals['device'] == devices[1]
+                coefficient_marks.add('cell-gather')
+            if event == 'call' and module == 'rfx.core.yee' and name == '_edge_mean_pair':
+                values = (frame.f_locals['lo'], frame.f_locals['hi'])
+                parent = frame.f_back
+                owner = parent.f_back if parent is not None else None
+                if (parent is not None and parent.f_code.co_name == 'mean4'
+                        and owner is not None and owner.f_code.co_name == '_cell_component_e_materials'):
+                    assert owner.f_locals['device'] == devices[1]
+                    assert all(getattr(a, 'ndim', None) == 0 and a.sharding.device_set == {devices[1]} for a in values)
+                    weighted_pairs.append(tuple(float(np.asarray(a)) for a in values))
+                    coefficient_marks.add('device-four-cell-mean')
+                    coefficient_marks.add('device-weighted-pair')
+            if event == 'call' and module == 'rfx.core.yee' and name == '_edge_mean_four':
+                values = frame.f_locals['values']
+                if 'cell-gather' in coefficient_marks and all(getattr(a, 'ndim', None) == 0 for a in values):
+                    assert all(a.sharding.device_set == {devices[1]} for a in values)
+                    coefficient_marks.add('device-four-cell-mean')
+            if event == 'call' and module == 'rfx.materials.thin_conductor' and name == '_sheet_coeffs_si':
+                for key in ('eps_r', 'sigma', 'sigma_sheet'):
+                    value = frame.f_locals[key]
+                    while isinstance(value, jax.core.Tracer):
+                        value = value.val
+                    assert value.sharding.device_set == set(mesh), (key, value.sharding)
+                    expected = expected_sheets[key]
+                    if key == 'sigma_sheet':
+                        actual = np.asarray(value)
+                        assert (np.array_equal(actual, expected)
+                                or np.array_equal(actual, np.float32(.5) * expected))
+                    else:
+                        np.testing.assert_array_equal(np.asarray(value), expected)
+                coefficient_marks.add('device-sheet-arithmetic')
+            if event == 'return' and module == 'rfx.stepping.slab_sheets' and name == 'prepare_sheets' and arg[0] is not None:
+                layout = frame.f_locals['layout']
+                for a in jax.tree.leaves(arg[1]):
+                    assert a.shape == (2 * layout.nx_local, grid.ny, grid.nz)
+                    assert a.sharding.device_set == set(mesh)
+                expected = {name: np.asarray(value) for name, value in expected_sheets.items()}
+                reference = []
+                for weight in (1., .5):
+                    e = jax.device_put(expected['eps_r'], jax.sharding.NamedSharding(
+                        jax.sharding.Mesh(np.asarray(mesh), ('x',)), jax.sharding.PartitionSpec('x')))
+                    s = jax.device_put(expected['sigma'], e.sharding)
+                    film = jax.device_put(expected['sigma_sheet'], e.sharding)
+                    eps = e * 8.8541878128e-12
+                    total = s + weight * film
+                    x = total * grid.dt / eps
+                    a = jnp.exp(-x)
+                    b = jnp.where(total > 0, -jnp.expm1(-x) / jnp.where(total > 0, total, 1.), grid.dt / eps)
+                    for value in (a, b):
+                        reference.append(np.where(expected['inside'][:, :, None, None], np.asarray(value), 1).reshape(
+                            2 * layout.nx_local, grid.ny, grid.nz))
+                for actual, wanted in zip(jax.tree.leaves(arg[1]), reference):
+                    np.testing.assert_array_equal(np.asarray(actual), wanted)
+                coefficient_marks.add('device-sheet-result')
+                coefficient_marks.add('independent-sheet-coefficients')
             if graded_override and event == 'return' and name == 'move' and frame.f_locals.get('a') is caller_override and arg is not caller_override:
                 moved_overrides.append(id(arg))
             if graded_override and event == 'call' and name in ('_auto_preflight', 'execute_from_materials'):
@@ -149,18 +271,29 @@ def pin(committed_declaration=False, *, graded_override=False, numpy_devices=Fal
                 'recorded_sharded_call.entry', 'lumped_port_stage.exit',
                 'stamp_lumped_sigma.exit', 'fold.exit'}
     required.update({'execute_from_materials.entry', 'run_nonuniform_distributed_pec.entry', 'stage_forward_materials.exit'}
-                    if graded_override else {'prepare_uniform.entry', 'prepare_uniform.exit'})
+                    if graded_override or graded else {'prepare_uniform.entry', 'prepare_uniform.exit'})
     if any(tc.surface_impedance_f0 is not None for tc in sim._thin_conductors):
         required.add('sheet_update_coeffs.exit')
     observed = {name for name, _ in marks}
     assert required <= observed, ('missing-setup-marks', sorted(required - observed), sorted(observed))
+    if not graded_override:
+        assert {'cell-gather', 'device-four-cell-mean'} <= coefficient_marks, coefficient_marks
+    if graded and not graded_override:
+        assert len(weighted_pairs) >= 6, weighted_pairs
+        assert 'device-weighted-pair' in coefficient_marks
+    if not graded_override:
+        assert 'independent-four-cell-operands' in coefficient_marks
+    if frequency_sheet:
+        assert {'device-sheet-arithmetic', 'device-sheet-result'} <= coefficient_marks, coefficient_marks
+    print('WEIGHTED_PAIR_OPERANDS', weighted_pairs, flush=True)
+    print('COEFFICIENT_MARKS', sorted(coefficient_marks), flush=True)
     print('SETUP_MARKS', sorted(observed), flush=True)
     assert all(not whole for _, whole in marks), ('whole-grid-on-mesh', marks)
     assert exits and all(ok for _, ok in exits), ('host-commit', exits)
 
 
 @pytest.mark.parametrize('committed_declaration', [False, True])
-def test_host_assembly(committed_declaration):
+def test_host_assembly(committed_declaration, capsys):
     env = dict(os.environ, JAX_PLATFORMS='cpu',
                XLA_FLAGS='--xla_force_host_platform_device_count=3', PYTHONDONTWRITEBYTECODE='1')
     code = ('from tests.contracts.test_multidevice_host_assembly import pin; '
@@ -168,7 +301,8 @@ def test_host_assembly(committed_declaration):
     child = subprocess.run([sys.executable, '-c', code], env=env,
                            cwd=Path(__file__).resolve().parents[2],
                            capture_output=True, text=True, timeout=240)
-    print(child.stdout, flush=True)
+    with capsys.disabled():
+        print(child.stdout, flush=True)
     assert child.returncode == 0, child.stdout + child.stderr
 
 
@@ -235,7 +369,7 @@ def test_traced_admission_does_not_read_addressability():
 
 
 
-def test_graded_uncommitted_override():
+def test_graded_uncommitted_override(capsys):
     """Graded admission commits its local override and preserves the caller's array."""
     env = dict(os.environ, JAX_PLATFORMS='cpu',
                XLA_FLAGS='--xla_force_host_platform_device_count=3', PYTHONDONTWRITEBYTECODE='1')
@@ -244,7 +378,8 @@ def test_graded_uncommitted_override():
     child = subprocess.run([sys.executable, '-c', code], env=env,
                            cwd=Path(__file__).resolve().parents[2],
                            capture_output=True, text=True, timeout=240)
-    print(child.stdout, flush=True)
+    with capsys.disabled():
+        print(child.stdout, flush=True)
     assert child.returncode == 0, child.stdout + child.stderr
 
 
@@ -284,7 +419,7 @@ def test_entry_preserves_replacement_assignment(raises):
     assert sim._host_assembly_test_state == 'replacement'
 
 
-def test_numpy_device_sequence():
+def test_numpy_device_sequence(capsys):
     """A NumPy sequence of devices follows the same multi-device admission."""
     env = dict(os.environ, JAX_PLATFORMS='cpu',
                XLA_FLAGS='--xla_force_host_platform_device_count=3', PYTHONDONTWRITEBYTECODE='1')
@@ -292,7 +427,8 @@ def test_numpy_device_sequence():
                             'from tests.contracts.test_multidevice_host_assembly import pin; pin(numpy_devices=True)'],
                            env=env, cwd=Path(__file__).resolve().parents[2],
                            capture_output=True, text=True, timeout=240)
-    print(child.stdout, flush=True)
+    with capsys.disabled():
+        print(child.stdout, flush=True)
     assert child.returncode == 0, child.stdout + child.stderr
 
 
@@ -336,7 +472,7 @@ def waveform_closure_gradient(monkeypatch):
 
 
 
-def test_waveform_closure_gradient_matches_without_host_admission():
+def test_waveform_closure_gradient_matches_without_host_admission(capsys):
     """Compare captured-waveform gradients on a mesh excluding the host CPU."""
     env = dict(os.environ, JAX_PLATFORMS='cpu',
                XLA_FLAGS='--xla_force_host_platform_device_count=3', PYTHONDONTWRITEBYTECODE='1')
@@ -345,5 +481,143 @@ def test_waveform_closure_gradient_matches_without_host_admission():
     child = subprocess.run([sys.executable, '-c', code], env=env,
                            cwd=Path(__file__).resolve().parents[2],
                            capture_output=True, text=True, timeout=240)
-    print(child.stdout, flush=True)
+    with capsys.disabled():
+        print(child.stdout, flush=True)
+    assert child.returncode == 0, child.stdout + child.stderr
+
+
+@pytest.mark.parametrize('graded', [False, True])
+def test_sheet_coefficients_on_devices_after_cut(graded, capsys):
+    """Both slab paths calculate sheet coefficients on the host-excluding mesh."""
+    env = dict(os.environ, JAX_PLATFORMS='cpu',
+               XLA_FLAGS='--xla_force_host_platform_device_count=3', PYTHONDONTWRITEBYTECODE='1')
+    child = subprocess.run([sys.executable, '-c',
+        'from tests.contracts.test_multidevice_host_assembly import pin; '
+        f'pin(frequency_sheet=True, graded={graded!r})'], env=env,
+        cwd=Path(__file__).resolve().parents[2], capture_output=True, text=True, timeout=240)
+    with capsys.disabled():
+        print(child.stdout, flush=True)
+    assert child.returncode == 0, child.stdout + child.stderr
+
+
+def test_registered_pytree_tracer_excludes_host_assembly():
+    """A registered non-dataclass input exposes its tracer to admission."""
+    from rfx.model.host_assembly import material_host_device
+
+    @jax.tree_util.register_pytree_node_class
+    class Input:
+        def __init__(self, value):
+            self.value = value
+
+        def tree_flatten(self):
+            return (self.value,), None
+
+        @classmethod
+        def tree_unflatten(cls, metadata, children):
+            return cls(*children)
+
+    def probe(value):
+        assert material_host_device(jax.devices('cpu')[:2], Input(value)) == (None, 'traced inputs')
+        return value
+
+    jax.make_jaxpr(probe)(np.float32(1.))
+
+
+def test_reachable_container_subclasses_preserve_semantics():
+    """Moved material declarations retain list/dict subtype state and aliases."""
+    from rfx.model.host_assembly import admit, entry_scope
+    from tests.contracts.test_multidevice_setup_boundary import scene
+
+    class Mapping(dict):
+        pass
+
+    class Sequence(list):
+        pass
+
+    sim = scene('lumped_port', 'uniform')
+    devices = jax.devices('cpu')[:2]
+    caller = jax.device_put(np.ones(sim._build_grid().shape, np.float32), devices[1])
+    sim.add_material('caller', eps_r=caller)
+    sim._materials = Mapping(sim._materials)
+    sim._materials.label = 'material-map'
+    sim._ports = Sequence(sim._ports)
+    sim._ports.label = 'port-list'
+    sim._extra_inputs = Sequence([sim._materials, caller, caller])
+    sim._extra_inputs.label = 'input-list'
+    original = sim._extra_inputs
+    from rfx.sources.wire_radius import _RadiusContours
+    sim._radius_inputs = _RadiusContours((caller, None, None), ((2, (6, 6, 6)),), True)
+    original_radius = sim._radius_inputs
+
+    @entry_scope
+    def execute():
+        admit(sim, devices)
+        assert type(sim._materials) is Mapping and sim._materials.label == 'material-map'
+        assert type(sim._extra_inputs) is Sequence and sim._extra_inputs.label == 'input-list'
+        assert sim._extra_inputs[0] is sim._materials
+        assert sim._extra_inputs[1] is sim._extra_inputs[2]
+        assert sim._extra_inputs[1].sharding.device_set == {devices[0]}
+        assert sim._ports.label == 'port-list'
+        assert type(sim._radius_inputs) is _RadiusContours
+        assert sim._radius_inputs.edges == ((2, (6, 6, 6)),)
+        assert sim._radius_inputs.cleared is True
+        assert sim._radius_inputs[0] is sim._extra_inputs[1]
+
+    execute()
+    assert sim._extra_inputs is original
+    assert sim._radius_inputs is original_radius
+    assert original[1] is caller and caller.sharding.device_set == {devices[1]}
+
+
+def committed_waveform():
+    """A captured committed operand preserves forward values and derivatives."""
+    from contextlib import contextmanager
+    from unittest.mock import patch
+    from rfx.model import host_assembly
+    import importlib
+    from tests.contracts.test_multidevice_setup_boundary import scene, call_sim
+    execution = importlib.import_module('rfx.api._execute')
+    admission = execution.admit_host_assembly
+    devices = jax.devices('cpu')
+    amplitude = jax.device_put(np.float32(1.), devices[2])
+    decisions = []
+    placement = host_assembly.solve_placement
+
+    @contextmanager
+    def observe():
+        with placement() as host:
+            decisions.append(None if host is None else str(host))
+            yield host
+
+    def objective(value):
+        sim = scene('epsilon_box', 'uniform', amplitude=value)
+        return jnp.sum(call_sim(sim, 'forward', devices[1:3]).time_series)
+
+    with jax.default_device(devices[1]), patch.object(host_assembly, 'solve_placement', observe):
+        with patch.object(execution, 'admit_host_assembly',
+                          lambda sim, devices, **kw: admission(sim, devices, **dict(kw, enabled=False))):
+            old_concrete = objective(amplitude)
+            old = jax.value_and_grad(objective)(amplitude)
+        new_concrete = objective(amplitude)
+        new = jax.value_and_grad(objective)(amplitude)
+    for a, b in zip((*old, old_concrete), (*new, new_concrete)):
+        a, b = np.asarray(a), np.asarray(b)
+        assert (a.dtype, a.shape, a.tobytes()) == (b.dtype, b.shape, b.tobytes())
+    assert amplitude.committed and amplitude.sharding.device_set == {devices[2]}
+
+    assert decisions == [None, None, str(devices[0]), str(devices[0])], decisions
+    print('COMMITTED_WAVEFORM', dict(decisions=decisions,
+        old_value=float(np.asarray(old_concrete)), new_value=float(np.asarray(new_concrete)),
+        old_gradient=float(np.asarray(old[1])), new_gradient=float(np.asarray(new[1]))), flush=True)
+
+
+def test_committed_waveform_closure(capsys):
+    """Exercise a captured committed waveform array on a host-excluding mesh."""
+    env = dict(os.environ, JAX_PLATFORMS='cpu',
+               XLA_FLAGS='--xla_force_host_platform_device_count=3', PYTHONDONTWRITEBYTECODE='1')
+    child = subprocess.run([sys.executable, '-c',
+        'from tests.contracts.test_multidevice_host_assembly import committed_waveform; committed_waveform()'],
+        env=env, cwd=Path(__file__).resolve().parents[2], capture_output=True, text=True, timeout=240)
+    with capsys.disabled():
+        print(child.stdout, flush=True)
     assert child.returncode == 0, child.stdout + child.stderr

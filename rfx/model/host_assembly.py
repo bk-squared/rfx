@@ -39,7 +39,7 @@ def entry_scope(function):
 
 
 def walk(value, array, memo=None):
-    """Rebuild explicit containers once per identity, excluding ownership metadata."""
+    """Rebuild changed containers and registered pytrees, preserving their types."""
     if memo is None:
         memo = {}
     key = id(value)
@@ -61,15 +61,26 @@ def walk(value, array, memo=None):
             result = copy(value)
             for name, child in changes.items():
                 object.__setattr__(result, name, child)
+    elif (type(value) not in (tuple, list, dict)
+          and (len((flat := jax.tree.flatten(value))[0]) != 1 or flat[0][0] is not value)):
+        leaves, tree = flat
+        children = [walk(leaf, array, memo) for leaf in leaves]
+        if any(child is not leaf for child, leaf in zip(children, leaves)):
+            result = tree.unflatten(children)
     elif isinstance(value, (tuple, list)):
         children = [walk(v, array, memo) for v in value]
         if any(child is not original for child, original in zip(children, value)):
-            result = (type(value)(*children) if hasattr(value, '_fields') else
-                      tuple(children) if isinstance(value, tuple) else children)
+            if isinstance(value, list):
+                result = copy(value)
+                list.__setitem__(result, slice(None), children)
+            else:
+                result = type(value)(*children) if hasattr(value, '_fields') else type(value)(children)
     elif isinstance(value, dict):
         mapped = {k: walk(v, array, memo) for k, v in value.items()}
         if any(mapped[k] is not v for k, v in value.items()):
-            result = mapped
+            result = copy(value)
+            for name, child in mapped.items():
+                dict.__setitem__(result, name, child)
     memo[key] = result
     return result
 
@@ -145,7 +156,7 @@ def admit(sim, devices, *, enabled=True, overrides=()):
 
 @contextmanager
 def solve_placement():
-    """Only the conductor solve consumes the entry's host decision."""
+    """Confine the host default-device scope to the conductor solve."""
     host = _DECISION.get()
     if host is None:
         yield None
