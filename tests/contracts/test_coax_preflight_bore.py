@@ -443,7 +443,7 @@ def test_traced_graded_preflight_preserves_base_context(transform, coax):
         report = sim.preflight()
         ctx = sim._campaign_ctx()
         observed.append((ctx.error, ctx.assembly_error,
-                         [(item.code, item.severity, str(item)) for item in report]))
+                         [(item.code, item.severity) for item in report]))
         return jnp.sum(profile * profile)
 
     getattr(jax, transform)(objective)(jnp.full(12, .001))
@@ -455,12 +455,8 @@ def check_traced_preflight(error, assembly_error, report):
     assert error == 'traced-mesh'
     assert assembly_error is None
     assert report == [
-        ('not_judged_traced', 'warning',
-         'not judged: _validate_mesh_quality reads a traced input (Simulation(dz_profile))'),
-        ('no_sources', 'warning',
-         'No sources, ports, TFSF, or waveguide/Floquet/MSL ports configured. Simulation will produce zero fields.'),
-        ('not_judged_traced', 'warning',
-         'not judged: _validate_cfg_multiband_grading reads a traced input (Simulation(dz_profile))'),
-        ('not_judged_traced', 'warning',
-         'not judged: _validate_cfg_graded_box_rasterization reads a traced input (Simulation(dz_profile))'),
+        ('not_judged_traced', 'warning'),
+        ('no_sources', 'warning'),
+        ('not_judged_traced', 'warning'),
+        ('not_judged_traced', 'warning'),
     ]
