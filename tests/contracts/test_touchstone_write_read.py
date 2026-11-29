@@ -5,7 +5,10 @@ import sys
 import numpy as np
 import pytest
 
-from rfx.io import read_touchstone, write_touchstone
+from rfx.io import read_touchstone, read_touchstone_full, write_touchstone
+
+
+LAYOUTS = ("legacy-rfx", "legacy", "column-major", "standard", "touchstone", "row-major")
 
 
 @pytest.mark.parametrize("layout", ["legacy", "column-major"])
@@ -35,3 +38,90 @@ def test_invalid_format_preserves_destination(tmp_path):
     print(f"invalid_fmt original_bytes={len(sentinel)} remaining_bytes={len(actual)} "
           f"unchanged={actual == sentinel}", file=sys.stderr)
     assert actual == sentinel
+
+
+@pytest.mark.parametrize("layout", LAYOUTS)
+@pytest.mark.parametrize("n_ports", (2, 3, 4))
+@pytest.mark.parametrize("version", ("1.0", "2.0"))
+def test_every_layout_round_trip(tmp_path, layout, n_ports, version):
+    """Each accepted name preserves independent receiver and driven indices."""
+    values = np.arange(n_ports * n_ports * 2).reshape(n_ports, n_ports, 2)
+    expected = values / 16 + 1j * (values + 100) / 32
+    path = tmp_path / f"network.s{n_ports}p"
+    write_touchstone(path, expected, np.array([1e9, 2e9]), layout=layout, version=version)
+    assert f"! rfx layout: {layout}\n" in path.read_text()
+    np.testing.assert_array_equal(read_touchstone(path)[0], expected)
+    data = read_touchstone_full(path)
+    np.testing.assert_array_equal(data.s_params, expected)
+    assert data.layout == ("legacy-rfx" if layout in LAYOUTS[:3] else "standard")
+
+
+@pytest.mark.parametrize("layout", LAYOUTS)
+@pytest.mark.parametrize("n_ports", (2, 3, 4))
+@pytest.mark.parametrize("version", ("1.0", "2.0"))
+def test_historical_alias_header_without_writer(tmp_path, layout, n_ports, version):
+    """Literal alias headers remain readable independently of today's writer."""
+    expected = np.arange(n_ports * n_ports).reshape(n_ports, n_ports, 1) + 1j
+    indices = ([(i, j) for j in range(n_ports) for i in range(n_ports)]
+               if n_ports == 2 or layout in LAYOUTS[:3]
+               else [(i, j) for i in range(n_ports) for j in range(n_ports)])
+    tokens = ["1"]
+    for i, j in indices:
+        tokens.extend((str(expected[i, j, 0].real), str(expected[i, j, 0].imag)))
+    metadata = (f"[Version] 2.0\n[Number of Ports] {n_ports}\n"
+                "[Number of Frequencies] 1\n" if version == "2.0" else "")
+    path = tmp_path / f"historical.s{n_ports}p"
+    path.write_text(f"! rfx layout: {layout}\n{metadata}# GHz S RI R 50\n"
+                    + ("[Network Data]\n" if version == "2.0" else "")
+                    + " ".join(tokens) + "\n"
+                    + ("[End]\n" if version == "2.0" else ""))
+    np.testing.assert_array_equal(read_touchstone(path)[0], expected)
+
+
+@pytest.mark.parametrize("n_freqs", (0, 1))
+@pytest.mark.parametrize("existing", (False, True))
+@pytest.mark.parametrize("kwargs,match", (
+    ({"fmt": "invalid"}, "Unknown format"),
+    ({"layout": "invalid"}, "layout must"),
+    ({"two_port_order": "invalid"}, "two_port_order must"),
+    ({"matrix_format": "Lower"}, "matrix_format"),
+    ({"version": "3.0"}, "version must"),
+    ({"freq_unit": "invalid"}, "freq_unit must"),
+    ({"port_z0": [50]}, "one value per port"),
+    ({"port_z0": [50, np.nan]}, "finite"),
+    ({"information": ["information requires v2"]}, "information blocks require"),
+))
+def test_refused_arguments_never_open_destination(tmp_path, n_freqs, existing, kwargs, match):
+    """Validation covers empty exports as well as populated existing files."""
+    path = tmp_path / "destination.s2p"
+    sentinel = b"original bytes must survive\n"
+    if existing:
+        path.write_bytes(sentinel)
+    with pytest.raises(ValueError, match=match):
+        write_touchstone(path, np.zeros((2, 2, n_freqs), dtype=complex),
+                         np.full(n_freqs, 1e9), **kwargs)
+    if existing:
+        assert path.read_bytes() == sentinel
+    else:
+        assert not path.exists()
+
+
+@pytest.mark.parametrize("n_ports", (1, 3, 4))
+def test_layout_validation_precedes_open_for_other_port_counts(tmp_path, n_ports):
+    """A layout name is checked even without a frequency block to format."""
+    path = tmp_path / f"destination.s{n_ports}p"
+    sentinel = b"untouched\n"
+    path.write_bytes(sentinel)
+    with pytest.raises(ValueError, match="layout must"):
+        write_touchstone(path, np.zeros((n_ports, n_ports, 0)), np.array([]), layout="invalid")
+    assert path.read_bytes() == sentinel
+
+
+def test_invalid_comment_sequence_precedes_open(tmp_path):
+    """A non-iterable comments argument must not truncate an existing file."""
+    path = tmp_path / "comments.s2p"
+    sentinel = b"untouched\n"
+    path.write_bytes(sentinel)
+    with pytest.raises(TypeError):
+        write_touchstone(path, np.zeros((2, 2, 1)), np.array([1e9]), comments=1)
+    assert path.read_bytes() == sentinel

@@ -45,6 +45,14 @@ import numpy as np
 from rfx.measurement.phasors import exp_j
 
 _MAX_PAIRS_PER_LINE = 4
+_TOUCHSTONE_LAYOUTS = {
+    "legacy-rfx": "legacy-rfx",
+    "legacy": "legacy-rfx",
+    "column-major": "legacy-rfx",
+    "standard": "standard",
+    "touchstone": "standard",
+    "row-major": "standard",
+}
 
 
 @dataclass(frozen=True)
@@ -147,7 +155,10 @@ def _uniform_reference_or_none(reference: np.ndarray) -> float | None:
 def _pair_indices(n_ports: int, *, layout: str,
                   two_port_order: str) -> list[tuple[int, int]]:
     """Return ``(receiver, driven)`` order for one frequency block."""
-    layout = layout.lower()
+    try:
+        layout = _TOUCHSTONE_LAYOUTS[layout.lower()]
+    except KeyError as exc:
+        raise ValueError("layout must be 'legacy-rfx' or 'standard'") from exc
     order = two_port_order.upper()
 
     if n_ports == 1:
@@ -162,11 +173,9 @@ def _pair_indices(n_ports: int, *, layout: str,
             "two_port_order must be '21_12' or '12_21' for 2-port data"
         )
 
-    if layout in ("legacy-rfx", "legacy", "column-major"):
+    if layout == "legacy-rfx":
         return [(i, j) for j in range(n_ports) for i in range(n_ports)]
-    if layout in ("standard", "touchstone", "row-major"):
-        return [(i, j) for i in range(n_ports) for j in range(n_ports)]
-    raise ValueError("layout must be 'legacy-rfx' or 'standard'")
+    return [(i, j) for i in range(n_ports) for j in range(n_ports)]
 
 
 def _format_frequency_block(
@@ -227,6 +236,10 @@ def write_touchstone(
 ) -> None:
     """Write S-parameters to a Touchstone file.
 
+    Argument validation finishes before the destination is opened. A refused
+    argument leaves an existing file unchanged and does not create a new one.
+    I/O failures during a valid write do not have an atomic-write guarantee.
+
     Parameters
     ----------
     filepath : str or Path
@@ -246,7 +259,9 @@ def write_touchstone(
         Touchstone 1.0 and 2.0 output.
         The legacy rfx layout is column-major for all port counts.  The
         standard layout is row-major for 3+ ports.  Two-port standard order is
-        controlled by ``two_port_order``.
+        controlled by ``two_port_order``. ``"legacy"`` and ``"column-major"``
+        alias ``"legacy-rfx"``; ``"touchstone"`` and ``"row-major"`` alias
+        ``"standard"``. The supplied name is retained in the file header.
     port_z0 : array-like or None
         Optional per-port reference impedances.  Requires ``version="2.0"``
         when non-uniform.
@@ -289,11 +304,15 @@ def write_touchstone(
         layout = "standard"
     layout = layout.lower()
     fmt = fmt.upper()
+    if fmt not in ("RI", "MA", "DB"):
+        raise ValueError(f"Unknown format: {fmt!r}")
     matrix_format = matrix_format.capitalize()
     two_port_order = two_port_order.upper()
+    _pair_indices(n_ports, layout=layout, two_port_order=two_port_order)
     if matrix_format != "Full":
         raise ValueError("Only Touchstone matrix_format='Full' is supported")
     info_lines = _information_lines(information)
+    comment_lines = [f"! {line}\n" for line in comments] if comments else []
     if info_lines and version != "2.0":
         raise ValueError("Touchstone information blocks require version='2.0'")
 
@@ -312,9 +331,7 @@ def write_touchstone(
         f.write("! rfx Touchstone export\n")
         f.write(f"! rfx layout: {layout}\n")
         f.write(f"! {n_ports}-port, {n_freqs} frequencies\n")
-        if comments:
-            for c in comments:
-                f.write(f"! {c}\n")
+        f.writelines(comment_lines)
 
         if version == "2.0":
             f.write("[Version] 2.0\n")
@@ -375,8 +392,9 @@ def read_touchstone(filepath: str | Path, *, layout: str = "auto") -> tuple[np.n
     ----------
     filepath : str or Path
     layout : str
-        Auto-detect old unmarked rfx v1 exports; otherwise use standard order.
-        An explicit layout overrides detection.
+        Auto-detect the export's layout header, including accepted aliases,
+        or old unmarked rfx v1 exports; otherwise use standard order. An
+        explicit layout overrides detection.
 
     Returns
     -------
@@ -407,8 +425,9 @@ def read_touchstone_full(filepath: str | Path, *,
     - Full matrix data only
 
     ``layout="auto"`` detects legacy column-major order for unmarked rfx
-    v1 exports with 3+ ports. Marked exports and external files use standard
-    order. Two-port and v2 files are unaffected; explicit layouts override.
+    v1 exports with 3+ ports. Marked exports use the header's accepted layout
+    name, including aliases; other files use standard order. Two-port order
+    remains controlled by its metadata; explicit layouts override detection.
 
     A file without an option line is read as RI data, while an option line
     without a format token means MA.
@@ -613,7 +632,7 @@ def read_touchstone_full(filepath: str | Path, *,
         marked = [c.split(":", 1)[1].strip().lower() for c in comments
                   if c.lower().startswith("rfx layout:")]
         if marked:
-            resolved_layout = "legacy-rfx" if marked[-1] == "legacy-rfx" else "standard"
+            resolved_layout = _TOUCHSTONE_LAYOUTS.get(marked[-1], "standard")
         else:
             legacy_export = (
                 version == "1.0" and n_ports >= 3
