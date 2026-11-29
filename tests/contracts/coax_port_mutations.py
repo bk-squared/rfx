@@ -183,7 +183,6 @@ rewrite(context._CampaignStaticsContext, 'metal', 'RfxRefusal', 'RfxUnsupported'
 
 
 METAL_CASES.update({
-    'M-a-order': ('check_delivery', 'test_finding_delivery_order_table', METAL_CASES['M-a'][2]),
     'M-b-bore': ('check_bore_report', 'test_bore_probe_is_live', METAL_CASES['M-b'][2]),
     'M-b-tip': ('check_tip_report', 'test_tip_probe_names_stamp', METAL_CASES['M-b'][2]),
     'M-c': ('check_tip_report', 'test_tip_probe_names_stamp', """
@@ -296,8 +295,14 @@ def test_metal_mutation(case, mode):
 
 
 @pytest.mark.parametrize('selection', ['test_coax_gate_keeps_runner_realization_table',
-    'test_finding_delivery_order_table and rg-rg and strict'])
-def test_m_a_regression_rows(selection):
+    'test_finding_delivery_order_table and rg-rg and strict',
+    'test_finding_delivery_order_table'])
+def test_m_a_regression_rows(selection, capsys):
+    """Leader ruling after 562ad0e60c: pin 1 follows the pin-12b regression rule.
+
+    Record the full order table under M-a whether green or red; it is not
+    mutation-backed. Keep the existing gate and strict-row expectations.
+    """
     script = """
 import pytest
 from rfx.model.realization_report import preview_coax_port
@@ -307,8 +312,12 @@ metal.coax_port_metal = lambda sim, root: preview_coax_port(sim, root, 'run_unif
     script += f"raise SystemExit(pytest.main(['tests/contracts/test_coax_preflight_bore.py', '-q', '-o', 'addopts=', '--tb=short', '-k', {selection!r}]))"
     result = subprocess.run([sys.executable, '-c', script], capture_output=True, text=True,
                             env=dict(os.environ, PYTEST_ADDOPTS=''))
-    print(f'M-a regression {selection}: exit={result.returncode}\n{result.stdout}\n{result.stderr}', file=sys.stderr)
-    assert result.returncode == 0
+    with capsys.disabled():
+        print(f'M-a regression {selection}: exit={result.returncode}\n{result.stdout}\n{result.stderr}', file=sys.stderr)
+    if selection == 'test_finding_delivery_order_table':
+        assert result.returncode in (0, 1)
+    else:
+        assert result.returncode == 0
 
 
 FALLBACK_CLAUSES = {
