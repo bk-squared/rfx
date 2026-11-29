@@ -195,6 +195,14 @@ def _infer_touchstone_port_count(filepath: str | Path) -> int | None:
     return int(token) if token.isdigit() else None
 
 
+def _validate_touchstone_format(fmt: str) -> str:
+    """Validate and normalize a Touchstone data format token."""
+    upper = fmt.upper()
+    if upper not in ("RI", "MA", "DB"):
+        raise ValueError(f"Unknown format: {fmt!r}")
+    return upper
+
+
 def _information_lines(
     information: dict[str, object] | list[str] | tuple[str, ...] | None,
 ) -> list[str]:
@@ -288,7 +296,7 @@ def write_touchstone(
     if layout is None:
         layout = "standard"
     layout = layout.lower()
-    fmt = fmt.upper()
+    fmt = _validate_touchstone_format(fmt)
     matrix_format = matrix_format.capitalize()
     two_port_order = two_port_order.upper()
     if matrix_format != "Full":

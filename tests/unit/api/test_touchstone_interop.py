@@ -374,3 +374,25 @@ def test_network_quality_metrics_detects_nonreciprocal_or_active_network():
     active_quality = network_quality_metrics(active)
     assert active_quality["is_passive"] is False
     assert active_quality["passivity_excess"] == pytest.approx(0.21)
+
+
+def test_write_touchstone_rejects_invalid_fmt_without_truncating_existing_file(
+    tmp_path: Path,
+):
+    """Invalid fmt fails before opening the target file, leaving existing contents intact."""
+    sentinel = "! sentinel content that must survive invalid fmt\n"
+    existing = tmp_path / "existing.s1p"
+    existing.write_text(sentinel)
+    s_params = np.zeros((1, 1, 1), dtype=np.complex128)
+    freqs = np.array([1e9])
+
+    with pytest.raises(ValueError, match="Unknown format"):
+        write_touchstone(existing, s_params, freqs, fmt="INVALID")
+
+    assert existing.read_text() == sentinel
+
+    missing = tmp_path / "never_created.s1p"
+    with pytest.raises(ValueError, match="Unknown format"):
+        write_touchstone(missing, s_params, freqs, fmt="INVALID")
+
+    assert not missing.exists()
