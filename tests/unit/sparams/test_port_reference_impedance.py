@@ -399,3 +399,43 @@ def test_coax_two_port_fill_only_scale_reads_the_stamped_fill(monkeypatch):
     res = run(jnp.asarray(np.where(fill, 1.21, 1.0)))
     z_line = z_tem / 1.1
     np.testing.assert_allclose(res.line_impedances, [z_line, z_line], rtol=FLOAT32_LINE_IMPEDANCE_RTOL)
+
+
+@pytest.mark.parametrize("bad", [
+    np.array([50.0 + 10.0j]),
+    np.array([50.0 + 0.0j]),
+    [50.0 + 10.0j],
+])
+@pytest.mark.parametrize("which", ["z_from", "z_to"])
+def test_renormalize_power_waves_rejects_complex_concrete_references(bad, which):
+    """Complex reference impedances must raise ValueError without ComplexWarning."""
+    import warnings
+
+    s = np.array([[[0.2 + 0.1j]]], dtype=np.complex128)
+    z_from = bad if which == "z_from" else np.array([50.0])
+    z_to = bad if which == "z_to" else np.array([50.0])
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        with pytest.raises(ValueError, match="real"):
+            renormalize_power_waves(s, z_from, z_to)
+    assert not [w for w in caught if issubclass(w.category, np.exceptions.ComplexWarning)]
+
+
+@pytest.mark.parametrize("which", ["z_from", "z_to"])
+def test_renormalize_power_waves_rejects_complex_traced_references(which):
+    """Traced complex reference impedances must raise ValueError without ComplexWarning."""
+    import warnings
+
+    s = jnp.array([[[0.2 + 0.1j]]], dtype=jnp.complex64)
+
+    def call(z_bad):
+        z_from = z_bad if which == "z_from" else jnp.array([50.0])
+        z_to = z_bad if which == "z_to" else jnp.array([50.0])
+        return renormalize_power_waves(s, z_from, z_to)
+
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        with pytest.raises(ValueError, match="real"):
+            jax.jit(call)(jnp.array([50.0 + 10.0j]))
+    assert not [w for w in caught if issubclass(w.category, np.exceptions.ComplexWarning)]
+
