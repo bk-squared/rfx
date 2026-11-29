@@ -2,6 +2,7 @@
 import copy
 from dataclasses import FrozenInstanceError, replace
 import sys
+import warnings
 
 import jax
 import jax.numpy as jnp
@@ -10,6 +11,7 @@ import pytest
 
 from rfx import Simulation
 from rfx.errors import RfxRefusal
+from rfx.geometry.csg import Box
 from rfx.model.coax_metal import CoaxMetal
 from rfx.model.conductors import PreparedSolve
 from tests.contracts.test_coax_junction_advisory import a1
@@ -47,7 +49,7 @@ def test_metal_matches_run_seam(monkeypatch, builder, route):
     check_seam(seen[0], sim._coax_geometry[1])
 
 
-def check_isolation(sim, root, before, containers, tables, table_rows, record, record_before):
+def check_isolation(sim, root, before, containers, mappings, tables, table_rows, record, record_before):
     assert vars(sim).keys() == before.keys()
     for name, expected in before.items():
         assert getattr(sim, name) is expected, name
@@ -55,6 +57,8 @@ def check_isolation(sim, root, before, containers, tables, table_rows, record, r
         actual = getattr(sim, name)
         assert len(actual) == len(expected), name
         assert all(a is b for a, b in zip(actual, expected)), name
+    for name, expected in mappings.items():
+        assert getattr(sim, name) == expected, name
     assert root._realization_tables is tables
     assert len(tables) == len(table_rows)
     for actual, (expected, lane, rows, findings) in zip(tables, table_rows):
@@ -74,6 +78,8 @@ def test_staging_preserves_prepared_input():
     ctx._realized = root
     before = vars(sim).copy()
     containers = {name: tuple(value) for name, value in before.items() if isinstance(value, list)}
+    mappings = {name: value.copy() for name, value in before.items() if isinstance(value, dict)}
+    assert mappings and sim._materials
     tables = root._realization_tables
     table_rows = tuple((table, table.lane, table.rows, list(table.findings)) for table in tables)
     record = root._realization_record
@@ -82,8 +88,8 @@ def test_staging_preserves_prepared_input():
     cells = np.asarray(root.pec_cells).copy()
     edges = tuple(edge.copy() for edge in root.edges)
     materials = tuple(np.asarray(value).copy() for value in jax.tree.leaves(root.materials))
-    ctx.metal()
-    check_isolation(sim, root, before, containers, tables, table_rows, record, record_before)
+    assert isinstance(ctx.metal(), CoaxMetal)
+    check_isolation(sim, root, before, containers, mappings, tables, table_rows, record, record_before)
     assert prepared.take() is root
     assert root.coax_bore_release is None
     np.testing.assert_array_equal(root.pec_cells, cells)
@@ -101,17 +107,24 @@ def test_metal_cached_and_preflight_idempotent():
     sim = a1()
     ctx = sim._campaign_ctx()
     check_cached(ctx.metal(), ctx.metal())
-    assert sim.preflight() == sim.preflight()
+    reports = [[(item.code, item.severity, str(item)) for item in sim.preflight()]
+               for _ in range(2)]
+    assert reports[0] == reports[1]
 
 
 def check_product_identity(metal, root):
     assert metal is root
 
 
-def test_no_coax_returns_product():
+def reject_stage(*args, **kwargs):
+    raise AssertionError("fallback reached coax_port_metal")
+
+
+def test_no_coax_returns_product(monkeypatch):
     sim = scene()
     sim._coaxial_ports.clear()
     ctx = sim._campaign_ctx()
+    monkeypatch.setattr("rfx.model.coax_metal.coax_port_metal", reject_stage)
     check_product_identity(ctx.metal(), ctx.realized())
 
 
@@ -157,19 +170,23 @@ def test_other_product_fallbacks(monkeypatch, case):
             sim.run(n_steps=1, compute_s_params=False)
             ctx._realized = sim._coax_geometry[1]
             assert any(stage.stage == 'coax stamp' for stage in ctx._realized.provenance)
+    monkeypatch.setattr('rfx.model.coax_metal.coax_port_metal', reject_stage)
     assert ctx.metal() is ctx.realized()
 
 
 @pytest.mark.parametrize('array', ['cell', 'edge'])
 @pytest.mark.parametrize('transform', ['grad', 'vmap', 'jit'])
-def test_traced_arrays_return_product(array, transform):
+def test_traced_arrays_return_product(monkeypatch, array, transform):
     sim = a1()
     original = sim._campaign_ctx()
     root = original.realized()
 
+    monkeypatch.setattr('rfx.model.coax_metal.coax_port_metal', reject_stage)
+
     def read(value):
         ctx = copy.copy(original)
-        traced = jnp.full(root.grid.shape, value > 0)
+        traced = jnp.full(root.grid.shape, value)
+        assert isinstance(traced, jax.core.Tracer)
         ctx._realized = replace(root, **({'pec_cells': traced} if array == 'cell'
             else {'pec_edges': (traced, *root.edges[1:])}))
         assert ctx.metal() is ctx.realized()
@@ -201,8 +218,191 @@ def test_same_commit_fields_bit_identical():
         assert left.tobytes() == right.tobytes()
 
 
-def test_coax_metal_mutation_table():
-    from tests.contracts.coax_port_mutations import METAL_CASES, run_metal_mutation
-    for case in METAL_CASES:
-        for mode in ('check_off', 'defect_restored'):
-            run_metal_mutation(case, mode)
+
+def test_coax_gate_keeps_runner_realization_table(monkeypatch):
+    sim = a1()
+    reports = []
+    original = sim._run_preflight_gate
+
+    def gate(report, **kwargs):
+        reports.append(report)
+        return original(report, **kwargs)
+
+    monkeypatch.setattr(sim, "_run_preflight_gate", gate)
+    result = sim.run(n_steps=1, compute_s_params=False)
+    assert len(reports) == 1
+    assert reports[0].realization_table is result.realized_geometry.realization_table
+
+
+
+
+def check_preflight_delivery(report, products, fixture, snap):
+    assert not {'assembly_refusal', 'campaign_statics_unavailable'} & {item.code for item in report}
+    assert products and all(product is not None for product in products)
+    if fixture == 'box' and snap == 'strict':
+        errors = [item for item in report if item.code == 'realization' and item.severity == 'error']
+        assert len(errors) == 1
+        assert 'geometry[1] (volume): x extent miss +0.6 cells (+11.1111111111 %)' in str(errors[0])
+
+
+def check_delivery(observed, expected):
+    assert observed == expected
+
+
+@pytest.mark.parametrize('fixture,code', [('box', 'realization'), ('sheet', 'sheet_effective_size')])
+@pytest.mark.parametrize('snap', ['declared', 'strict'])
+@pytest.mark.parametrize('order,declared,strict', [
+    (('preflight', 'rg'), ('Pw', 'R'), ('Pe', 'R')),
+    (('rg', 'rg'), ('W', 'R'), ('E', 'E')),
+    (('run', 'rg'), ('W', 'R'), ('E', 'E')),
+    (('rg', 'run'), ('W', 'W'), ('E', 'E')),
+], ids=['preflight-rg', 'rg-rg', 'run-rg', 'rg-run'])
+def test_finding_delivery_order_table(monkeypatch, fixture, code, snap, order, declared, strict):
+    """Pin 1/12b: JA-B at 0114987fb9, rfx/records/20261124-coax-junction-audit/jab/{rows.jsonl,compare.txt}."""
+    from rfx.errors import RfxRefusal
+
+    sim = a1()
+    sim._snap = snap
+    if fixture == 'box':
+        sim.add(Box((.0103, .0103, .0203), (.0157, .0157, .0251)), material="pec")
+    else:
+        sim.add(Box((.0103, .0103, .0300), (.0157, .0157, .0300)), material="pec")
+    products = []
+    from rfx.preflight.realization import _CampaignStaticsContext
+    original = _CampaignStaticsContext.realized
+
+    def capture(ctx, *args, **kwargs):
+        product = original(ctx, *args, **kwargs)
+        products.append(product)
+        return product
+
+    monkeypatch.setattr(_CampaignStaticsContext, 'realized', capture)
+    observed = []
+    for operation in order:
+        report_items = []
+        raised = False
+        with warnings.catch_warnings(record=True) as caught:
+            warnings.simplefilter('always')
+            try:
+                if operation == 'preflight':
+                    report = sim.preflight()
+                    report_items = [(issue.code, issue.severity) for issue in report if issue.code == code]
+                    check_preflight_delivery(report, products, fixture, snap)
+                elif operation == 'rg':
+                    sim.realized_geometry()
+                else:
+                    sim.run(n_steps=1, compute_s_params=False)
+            except RfxRefusal:
+                raised = True
+        count = sum(getattr(item.message, 'code', None) == code for item in caught)
+        observed.append((raised, count, report_items))
+    outcomes = {
+        'W': (False, 1, []), 'R': (False, 0, []), 'E': (True, 0, []),
+        'Pw': (False, 0, [(code, 'warning')]),
+        'Pe': (False, 0, [(code, 'error')]),
+    }
+    expected = declared if snap == 'declared' else strict
+    check_delivery(observed, [outcomes[value] for value in expected])
+
+
+@pytest.mark.parametrize('route', ['standalone', 'lent'])
+def test_bore_probe_is_live(monkeypatch, route):
+    """Pin 2: JA-B jab/rows.jsonl at rfx/records/20261124-coax-junction-audit, base 0114987fb9: port_in_pec warning, geometry[0]/probe[0]."""
+    sim = a1()
+    port = sim._coaxial_ports[0]
+    sim.add_probe(tuple(v + d for v, d in zip(port.position, (3e-3, 0., -1e-3))), component='ex')
+    report = preflight_route(monkeypatch, sim, route)
+    check_bore_report(report)
+
+
+def check_bore_report(report):
+    assert not [item for item in report if item.code == 'port_in_pec' and 'probe[0]' in item.subjects]
+
+
+@pytest.mark.parametrize('route', ['standalone', 'lent'])
+def test_tip_probe_names_stamp(monkeypatch, route):
+    """Pin 3: JA-B jab/rows.jsonl at rfx/records/20261124-coax-junction-audit, base 0114987fb9: no port_in_pec item."""
+    sim = a1()
+    sim.add_probe(sim._coaxial_ports[0].position, component='ez')
+    report = preflight_route(monkeypatch, sim, route)
+    check_tip_report(report)
+
+
+def preflight_route(monkeypatch, sim, route):
+    if route == 'standalone':
+        return sim.preflight()
+    reports = []
+    original = sim._run_preflight_gate
+
+    def gate(report, **kwargs):
+        reports.append(report)
+        return original(report, **kwargs)
+
+    monkeypatch.setattr(sim, '_run_preflight_gate', gate)
+    sim.run(n_steps=1, compute_s_params=False)
+    assert len(reports) == 1
+    return reports[0]
+
+
+def check_tip_report(report):
+    items = [item for item in report if item.code == 'port_in_pec' and 'probe[0]' in item.subjects]
+    assert len(items) == 1
+    assert items[0].severity == 'warning'
+    assert items[0].subjects == ('coaxial_port[0]', 'probe[0]')
+    assert "['coaxial_port[0]']" in str(items[0])
+    assert 'unknown' not in str(items[0])
+
+
+def test_lumped_preflight_keeps_product():
+    """Pin 4: JA-B jab/rows.jsonl at rfx/records/20261124-coax-junction-audit, base 0114987fb9: returns port_in_pec/pec_box_one_cell warnings."""
+    sim = a1()
+    port = sim._coaxial_ports[0]
+    sim.add_port(tuple(v + d for v, d in zip(port.position, (-10e-3, -10e-3, -1e-3))),
+                 component='ex', impedance=50.)
+    fault = None
+    report = []
+    try:
+        report = sim.preflight()
+    except Exception as exc:
+        fault = exc
+    check_lumped_report(fault, report)
+
+
+def check_lumped_report(fault, report):
+    assert fault is None, repr(fault)
+    assert [(item.code, item.severity) for item in report] == [
+        ('port_in_pec', 'warning'), ('pec_box_one_cell', 'warning')]
+    assert report[0].subjects == ('geometry[0]', 'port[0]')
+
+
+def test_declared_short_is_info():
+    """Pin 5: JA-B jab/rows.jsonl at rfx/records/20261124-coax-junction-audit, base 0114987fb9: three warnings, no errors or infos."""
+    check_short_report(short_scene().preflight())
+
+
+def check_short_report(report):
+    assert [item.code for item in report if item.severity == 'error'] == []
+    assert [item.code for item in report if item.severity == 'warning'] == [
+        'no_sources', 'pec_box_one_cell', 'thin_absorber']
+    infos = [item for item in report if item.severity == 'info']
+    assert [(item.code, item.severity, item.subjects, str(item)) for item in infos] == [
+        ('coax_declared_short', 'info', ('geometry[0]', 'coaxial_port[0]'),
+         'coaxial_port[0]: the pin touches geometry[0], named in terminates=; '
+         'this is a declared short at the reference plane.')]
+
+
+def test_named_pin_contact_is_not_short():
+    """Pin 13: JA-B jab/rows.jsonl at rfx/records/20261124-coax-junction-audit, base 0114987fb9: no_sources/thin_absorber warnings, no short."""
+    from rfx.geometry.port_termination import resolve_terminates
+    sim = scene()
+    contact = Box((.0055, .0055, .001), (.0065, .0065, .002))
+    sim.add(contact, material='pec')
+    sim._coaxial_ports[0] = sim._coaxial_ports[0]._replace(pin_length=.001,
+        terminates=resolve_terminates(sim, contact, port='test contact'))
+    check_pin_contact_report(sim.preflight())
+
+
+def check_pin_contact_report(report):
+    assert not [item for item in report if item.code == 'coax_declared_short']
+    assert [(item.code, item.severity) for item in report] == [
+        ('no_sources', 'warning'), ('thin_absorber', 'warning')]

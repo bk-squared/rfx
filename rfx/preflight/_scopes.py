@@ -66,6 +66,7 @@ CODE_SCOPE = {
     'port_evanescent': 'object',
     'port_freqs_below_cutoff': 'object',
     'port_in_pec': 'object',
+    'coax_declared_short': 'object',
     'port_source_below_cutoff': 'object',
     'precision_float64_without_x64': 'model',
     'precision_nonuniform_lane_unsupported': 'model',

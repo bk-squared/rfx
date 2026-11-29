@@ -92,6 +92,7 @@ def deferred_coax_sources(*, spec, magnetic_sources, materials):
 
 
 def coax_port_stage(sim, grid, materials, root, *, n_steps):
+    """Build the shared bore, line and pin masks without delivering a product."""
     from rfx.boundaries.pec import realized_pec_edge_masks
     port = sim._coaxial_ports[0]
     pads = tuple(getattr(grid, f'pad_{a}_{s}') for a in 'xyz' for s in ('lo', 'hi'))

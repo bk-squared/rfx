@@ -8,6 +8,7 @@ from rfx.preflight.realization import _RealizedPEC, _component_is_dead
 
 @dataclass(frozen=True)
 class CoaxMetal:
+    """Frozen host metal predicates and stamped owners, without product state."""
     lane: str
     grid: object
     periodic: tuple
@@ -18,6 +19,7 @@ class CoaxMetal:
 
     @property
     def empty(self):
+        """Return whether every realized electric edge is live."""
         return not any(np.any(edge) for edge in self.edges)
 
     wall_planes = _RealizedPEC.wall_planes
@@ -26,11 +28,13 @@ class CoaxMetal:
     component_is_dead = _RealizedPEC.component_is_dead
 
     def owners(self, component, idx):
+        """Return stamped owners whose edges freeze the requested component."""
         return tuple(dict.fromkeys(owner for owner, edges in self.stamped
                                    if _component_is_dead(edges, component, idx)))
 
 
 def coax_port_metal(sim, root):
+    """Build coax metal and declared pin-to-shell shorts without writing sim or root."""
     from rfx.boundaries.pec import realized_pec_edge_masks
     from rfx.model.coax_port import coax_port_stage, radial_mask, stamp_coax_pin
     from rfx.model.conductors import coax_metal_union

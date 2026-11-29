@@ -182,6 +182,55 @@ rewrite(context._CampaignStaticsContext, 'metal', 'RfxRefusal', 'RfxUnsupported'
 }
 
 
+METAL_CASES.update({
+    'M-a-order': ('check_delivery', 'test_finding_delivery_order_table', METAL_CASES['M-a'][2]),
+    'M-b-bore': ('check_bore_report', 'test_bore_probe_is_live', METAL_CASES['M-b'][2]),
+    'M-b-tip': ('check_tip_report', 'test_tip_probe_names_stamp', METAL_CASES['M-b'][2]),
+    'M-c': ('check_tip_report', 'test_tip_probe_names_stamp', """
+import rfx.preflight.ports as ports
+rewrite(ports, '_validate_cfg_port_inside_pec',
+        'names.extend(owner for owner in realized.owners(component, idx) if owner not in names)', 'pass')
+from rfx import Simulation
+Simulation._validate_cfg_port_inside_pec = ports._validate_cfg_port_inside_pec
+"""),
+    'M-d': ('check_short_report', 'test_declared_short_is_info', """
+import rfx.preflight.ports as ports
+from rfx import Simulation
+rewrite(ports, '_check_coax_declared_short', 'severity="info"', 'severity="warning"')
+Simulation._check_coax_declared_short = ports._check_coax_declared_short
+"""),
+    'M-g': ('check_lumped_report', 'test_lumped_preflight_keeps_product', """
+import rfx.realized_geometry as geometry
+import importlib
+geometry = importlib.import_module('rfx.realized_geometry')
+rewrite(geometry, 'realized_geometry', 'assembled = preview_port_stages(sim, assembled)',
+        'assembled = preview_port_stages(sim, __import__("dataclasses").replace(assembled, pec_edges=ctx.metal().edges))')
+import rfx.api as api
+api._realized_geometry_fn = geometry.realized_geometry
+"""),
+    'M-h': ('check_pin_contact_report', 'test_named_pin_contact_is_not_short', """
+import rfx.model.coax_metal as metal
+rewrite(metal, 'coax_port_metal',
+        'and any(np.any(e & s) for e, s in zip(owned, shell_edges))', '')
+"""),
+    'M-i': ('check_tip_report', 'test_tip_probe_names_stamp', """
+import rfx.preflight.ports as ports
+rewrite(ports, '_validate_cfg_port_inside_pec', 'return (*owned, *stamped)', 'return owned')
+from rfx import Simulation
+Simulation._validate_cfg_port_inside_pec = ports._validate_cfg_port_inside_pec
+"""),
+    'M-k': ('check_isolation', 'test_staging_preserves_prepared_input', """
+import rfx.model.coax_metal as metal
+from rfx.model.conductors import release_declaration_caches
+original = metal.coax_port_metal
+def release_then_build(sim, root):
+    release_declaration_caches(sim)
+    return original(sim, root)
+metal.coax_port_metal = release_then_build
+"""),
+})
+
+
 def run_metal_mutation(case, mode):
     check, selection, defect = METAL_CASES[case]
     script = '''
@@ -190,6 +239,14 @@ import textwrap
 import pytest
 import rfx.preflight.realization as context
 import tests.contracts.test_coax_preflight_bore as contract
+class Witness:
+    def pytest_runtest_makereport(self, item, call):
+        if call.when == 'call' and call.excinfo is not None:
+            frames = [entry.name for entry in call.excinfo.traceback]
+            if call.excinfo.errisinstance(AssertionError) and item.originalname in frames:
+                print('ASSERTION_IN_PIN ' + item.nodeid, file=__import__('sys').stderr)
+            if call.excinfo.errisinstance(__import__('rfx.errors', fromlist=['RfxRefusal']).RfxRefusal):
+                print('REFUSAL_IN_PIN ' + item.nodeid, file=__import__('sys').stderr)
 def rewrite(owner, name, old, new):
     fn = getattr(owner, name)
     source = textwrap.dedent(inspect.getsource(fn))
@@ -199,7 +256,7 @@ def rewrite(owner, name, old, new):
     setattr(owner, name, scope[name])
 '''
     script += f'contract.{check} = lambda *args: None\n' if mode == 'check_off' else defect
-    script += f"\nraise SystemExit(pytest.main(['tests/contracts/test_coax_preflight_bore.py', '-q', '-o', 'addopts=', '--tb=short', '-k', {selection!r}]))\n"
+    script += f"\nraise SystemExit(pytest.main(['tests/contracts/test_coax_preflight_bore.py', '-q', '-o', 'addopts=', '--tb=short', '-k', {selection!r}], plugins=[Witness()]))\n"
     result = subprocess.run([sys.executable, '-c', script], capture_output=True, text=True,
                             env=dict(os.environ, PYTEST_ADDOPTS=''))
     print(f'{case} {mode}: exit={result.returncode}\n{result.stdout}\n{result.stderr}',
@@ -207,12 +264,67 @@ def rewrite(owner, name, old, new):
     expected = 0 if mode == 'check_off' else 1
     assert result.returncode == expected
     assert ('passed' if expected == 0 else selection) in result.stdout
+    if expected:
+        marker = 'REFUSAL_IN_PIN ' if case == 'M-j' else 'ASSERTION_IN_PIN '
+        assert marker + 'tests/contracts/test_coax_preflight_bore.py::' + selection in result.stderr
 
 
 @pytest.mark.parametrize('case', METAL_CASES)
 @pytest.mark.parametrize('mode', ['check_off', 'defect_restored'])
 def test_metal_mutation(case, mode):
     run_metal_mutation(case, mode)
+
+
+@pytest.mark.parametrize('selection', ['test_coax_gate_keeps_runner_realization_table',
+    'test_finding_delivery_order_table and rg-rg and strict'])
+def test_m_a_regression_rows(selection):
+    script = """
+import pytest
+from rfx.model.realization_report import preview_coax_port
+import rfx.model.coax_metal as metal
+metal.coax_port_metal = lambda sim, root: preview_coax_port(sim, root, 'run_uniform')
+"""
+    script += f"raise SystemExit(pytest.main(['tests/contracts/test_coax_preflight_bore.py', '-q', '-o', 'addopts=', '--tb=short', '-k', {selection!r}]))"
+    result = subprocess.run([sys.executable, '-c', script], capture_output=True, text=True,
+                            env=dict(os.environ, PYTEST_ADDOPTS=''))
+    print(f'M-a regression {selection}: exit={result.returncode}\n{result.stdout}\n{result.stderr}', file=sys.stderr)
+    assert result.returncode == 0
+
+
+FALLBACK_CLAUSES = {
+    'no-coax': ('self.sim._coaxial_ports and ', 'test_no_coax_returns_product'),
+    'nonuniform': ('self.lane == "uniform" and ', 'test_other_product_fallbacks[nonuniform]'),
+    'none': (' and root is not None', 'test_other_product_fallbacks[none]'),
+    'stamped': ("and not any(stage.stage == 'coax stamp' for stage in root.provenance)",
+                'test_other_product_fallbacks[stamped]'),
+    'traced': ("and not any(is_tracer(array) for array in\n                            jax.tree_util.tree_leaves((root.pec_cells, root.pec_edges)))",
+               'test_traced_arrays_return_product[grad-cell]'),
+    'refusal': ('except RfxRefusal:', 'test_base_refusal_returns_product'),
+}
+
+
+@pytest.mark.parametrize('clause', FALLBACK_CLAUSES)
+def test_fallback_clause_mutation(clause):
+    import inspect
+    import textwrap
+    from rfx.preflight.realization import _CampaignStaticsContext
+    old, selection = FALLBACK_CLAUSES[clause]
+    source = textwrap.dedent(inspect.getsource(_CampaignStaticsContext.metal))
+    assert old in source
+    new = 'except RfxUnsupported:' if clause == 'refusal' else ''
+    script = f"""
+import pytest
+import rfx.preflight.realization as context
+scope = dict(context._CampaignStaticsContext.metal.__globals__)
+exec({source.replace(old, new)!r}, scope)
+context._CampaignStaticsContext.metal = scope['metal']
+raise SystemExit(pytest.main(['tests/contracts/test_coax_preflight_bore.py::{selection}', '-q', '-o', 'addopts=', '--tb=short']))
+"""
+    result = subprocess.run([sys.executable, '-c', script], capture_output=True, text=True,
+                            env=dict(os.environ, PYTEST_ADDOPTS=''))
+    print(f'fallback {clause}: exit={result.returncode}\n{result.stdout}\n{result.stderr}', file=sys.stderr)
+    assert result.returncode == 1
+    assert selection in result.stdout
 
 
 if __name__ == "__main__":

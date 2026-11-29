@@ -463,6 +463,12 @@ class _CampaignStaticsContext:
         return self._realized
 
     def metal(self):
+        """Build metal once per context without writing the simulation or root.
+
+        Return the product for no coax port, a nonuniform lane, no root,
+        an existing coax stamp, traced cell or edge arrays, or RfxRefusal
+        from the stage. Catch only RfxRefusal; other exceptions propagate.
+        """
         if getattr(self, '_metal_built', False):
             return self._metal
         from rfx.errors import RfxRefusal
