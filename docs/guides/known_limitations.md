@@ -20,6 +20,20 @@ and leaves this page.
 Nothing here is a substitute for the repo's standing rule: a warning's absence is
 not an accuracy guarantee, and a preflight pass is not a convergence study.
 
+## Per-port waveguide references with Kottke smoothing
+
+Tracker: #3125
+
+With `normalize='flux'`, `port_reference_sims` and
+`subpixel_smoothing='kottke_pec'`, a reference dielectric different from the
+shared port reference medium previously used that shared inverse-permittivity
+tensor silently. The reference update therefore represented the wrong medium.
+Such references now raise before stepping, including a dielectric away from the
+port cross section. Use smoothing off, or omit `port_reference_sims` to use the
+homogeneous default reference matched to the device ports. The homogeneous
+filled-reference Kottke correction is tracked separately in #3123. This refusal
+does not establish propagated S accuracy for filled guides.
+
 ## General constraints
 
 ### The settling check's partial SVD can cost more than full SVD when it falls back
