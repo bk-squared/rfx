@@ -38,7 +38,8 @@ def growing_poles(model: RingdownModel, record_s: float, unit_tol: float):
 GROWING_POLE_RULE = (
     "The symmetric resolution edge is |Re(s) dt| = log1p(unit_tol)/D; "
     "unresolved poles of either sign never set H and use the same tail bound as "
-    "kept non-static growing poles: their tail share S_k through "
+    "kept non-static growing poles, with numerator 2 for Re(s) dt < 0: "
+    "their tail share S_k through "
     "twice the judge horizon H (bar 1e-2); H is the larger of the record length "
     "and the hundredfold decay horizon of significant resolved decaying poles. "
     "The band condition (1 + unit_tol)^(2H/D) <= 2 must hold. The count is "
@@ -68,8 +69,9 @@ def judge_growing_poles(model, n_record, freqs, denominator, *, unit_tol=1e-6,
 
     ``H`` is at least the record length and covers a hundredfold decay of
     every significant resolved decaying pole. Unresolved poles of either sign
-    receive the same bound as growing poles. ``denominator (nf, C)`` is the
-    caller's plain DFT magnitude (``(nf,)`` for a one-channel record);
+    receive the same bound as growing poles, with numerator 2 for Re(s) dt < 0.
+    ``denominator (nf, C)`` is the caller's plain DFT magnitude (``(nf,)``
+    for a one-channel record);
     infinity marks an inactive channel. ``horizon_denominator`` defaults to
     that denominator; supply the unmasked values to preserve the model's
     decay horizon when excluding individual entries from the tail bound.
@@ -139,7 +141,7 @@ def judge_growing_poles(model, n_record, freqs, denominator, *, unit_tol=1e-6,
         z = s[None, :] * model.dt - 2j * np.pi * freqs[:, None] * model.dt
         log_divisor = np.maximum(rate, 0)[None, :] + np.log(np.abs(
             -np.expm1(np.where(rate[None, :] > 0, -z, z))))
-        log_amp = (np.logaddexp(0., 2.0 * H * rate) + np.log(model.dt)
+        log_amp = (np.logaddexp(0., 2.0 * H * np.maximum(rate, 0)) + np.log(model.dt)
                    + (n_record - model.n_ref) * rate)[:, None]
         log_values = (log_amp[None, :, :] + np.log(np.abs(c))[None, :, :]
                       - log_divisor[:, :, None] - np.log(denominator[:, None, :]))
