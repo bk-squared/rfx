@@ -12,7 +12,7 @@ from rfx.topology import TopologyDesignRegion, topology_optimize
 
 
 def scene():
-    sim = Simulation(freq_max=5e9, domain=(0.015, 0.015, 0.015), dx=0.003,
+    sim = Simulation(freq_max=5e9, domain=(0.015, 0.015, 0.015),
                      boundary="cpml", cpml_layers=8)
     sim.add_port((0.005, 0.0075, 0.0075), "ez")
     sim.add_probe((0.01, 0.0075, 0.0075), "ez")

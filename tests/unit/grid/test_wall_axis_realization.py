@@ -241,9 +241,7 @@ def test_graded_declared_full_aperture_refuses(entry, monkeypatch):
     monkeypatch.setattr(jax.lax, 'scan', unexpected_step)
     sim = Simulation(12e9, (.05, .02286, .01016), dx=.002, cpml_layers=8,
                      boundary='cpml',
-                     dx_profile=np.array([.002]*8 + [.0019, .0021]*4 + [.002]*9),
-                     dy_profile=np.full(12, .02286 / 12),
-                     dz_profile=np.full(6, .01016 / 6))
+                     dx_profile=np.array([.002]*8 + [.0019, .0021]*4 + [.002]*9))
     freqs = np.array([10e9])
     for position, direction in ((.01, '+x'), (.04, '-x')):
         sim.add_waveguide_port(position, direction=direction, mode=(1, 0),
