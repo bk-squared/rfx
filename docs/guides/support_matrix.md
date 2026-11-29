@@ -193,6 +193,13 @@ and PEC shapes also refuse the value.
 
 ## Refused inputs
 
+Per-port waveguide reference simulations with `subpixel_smoothing='kottke_pec'`
+are refused before stepping when a reference dielectric outside PEC differs
+from the shared port reference medium (Tracker: #3125). Use smoothing off or
+the homogeneous default reference by omitting `port_reference_sims`.
+The contract is pinned in `test_waveguide_reference_tensor_admission.py`.
+
+
 rfx refuses an input it would not solve, before the first time step, so a model
 it cannot solve does not come back as a wrong number. This section lists every
 such refusal. Defects that are not refused are in

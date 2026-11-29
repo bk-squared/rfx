@@ -478,6 +478,20 @@ def compute_waveguide_s_matrix(
     )
 
 
+    if subpixel_smoothing == "kottke_pec":
+        for index, reference in enumerate(ref_materials_per_port or ()):
+            different_medium = np.asarray(reference.eps_r) != float(reference_medium.eps_r)
+            if ref_pec_masks[index] is not None:
+                different_medium &= ~np.asarray(ref_pec_masks[index], dtype=bool)
+            if np.any(different_medium):
+                raise NotImplementedError(
+                    f"port_reference_sims[{index}] with subpixel_smoothing='kottke_pec' "
+                    "contains a reference material not represented by the shared "
+                    "reference tensor (#3125). Use a homogeneous filled default "
+                    "reference (omit port_reference_sims), or turn smoothing off "
+                    "with subpixel_smoothing=False."
+                )
+
     # Unify source waveform across all ports so that the S-matrix
     # extraction uses identical excitation.  Different source spectra
     # (from mismatched f0/bandwidth) cause S11 ≠ S22 artifacts in the
