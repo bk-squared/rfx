@@ -31,7 +31,7 @@ def bounds(model, denominator, selected, horizon):
     s, c = model.s[selected], model.c[selected]
     rate = s.real*DT
     z = (s[None, :] - 2j*np.pi*BINS[:, None])*DT
-    return ((1+np.exp(2*horizon*rate))[None, :, None]*DT
+    return ((1+np.exp(2*horizon*np.maximum(rate, 0)))[None, :, None]*DT
             * np.exp((N-model.n_ref)*rate)[None, :, None]*np.abs(c)[None, :, :]
             / np.abs(-np.expm1(z))[:, :, None]/denominator[:, None, :])
 
@@ -157,3 +157,68 @@ def test_m3_completion_omits_unresolved_tail(monkeypatch, rate):
         assert int(status) == rj.STATUS_OK and int(count) == 4
         np.testing.assert_array_equal(mask, [1, 2, 1, 2])
         np.testing.assert_allclose(actual, expected, rtol=1e-9)
+
+
+def negative_rate_model():
+    return rd.RingdownModel(
+        s=np.array([-5e-7 + .75j*np.pi]),
+        c=np.array([[.0077*np.exp(-.025)]]), n_ref=50_000, dt=1.,
+        freq_max=.5, guard=None, factors=(), D=1, rank=1,
+        n_window=50_000, n_decimated=50_000, n_growing_discarded=0,
+        n_invalid=0, n_guard_dropped=0, singular_values=np.ones(1))
+
+
+def test_negative_rate_unresolved_pole_bound_covers_two_sample_tail():
+    model = negative_rate_model()
+    n_record, frequency = 100_000, .125
+    result = rd.judge_growing_poles(model, n_record, [frequency], [1.])
+    samples = np.arange(n_record, n_record + 2)
+    exact = abs(np.sum(model.c[0, 0]
+                       * np.exp(model.s[0]*(samples-model.n_ref)
+                                - 2j*np.pi*frequency*samples)))
+    expected = (2*np.exp(-.025)*abs(model.c[0, 0])
+                / abs(1 - np.exp(-5e-7 + .5j*np.pi)))
+    assert result.share_per_bin[0] >= exact > 1e-2
+    np.testing.assert_allclose(result.share_per_bin, [expected], rtol=1e-10)
+    assert result.status == 'refused' and not result.ok
+
+
+@pytest.mark.parametrize('rate', [-1.5e-4, 1.5e-4])
+@pytest.mark.parametrize('phase_horizon', [1, 2, 3, 8, 64])
+def test_unresolved_pole_bound_covers_every_finite_horizon(rate, phase_horizon):
+    n_record, frequency = 2000, .125
+    model = replace(negative_rate_model(),
+                    s=np.array([rate + 1j*(2*np.pi*frequency + np.pi/phase_horizon)]),
+                    c=np.array([[.0077]]), n_ref=1000,
+                    n_window=1000, n_decimated=1000)
+    result = rd.judge_growing_poles(
+        model, n_record, [frequency], [1.], unit_tol=np.expm1(.65/4000))
+    samples = np.arange(n_record, n_record + 2*n_record)
+    tails = np.abs(np.cumsum(model.c[0, 0]
+                            * np.exp(model.s[0]*(samples-model.n_ref)
+                                     - 2j*np.pi*frequency*samples)))
+    assert result.horizon_steps == n_record
+    assert result.band_factor < 2
+    assert np.all(result.share_per_bin[0] >= tails)
+
+
+def test_static_exemption_preserves_negative_unresolved_pole_bound():
+    model = negative_rate_model()
+    baseline = rd.judge_growing_poles(model, 100_000, [.125], [1.])
+    model = replace(model, s=np.append(model.s, 1e-8),
+                    c=np.vstack([model.c, [[1.]]]), rank=2)
+    result = rd.judge_growing_poles(model, 100_000, [.125], [1.])
+    assert result.n_exempt == 1 and result.n_kept_growing == 0
+    np.testing.assert_allclose(result.share_per_bin, baseline.share_per_bin, rtol=1e-10)
+    expected = 2*.0077*np.exp(-.05)/abs(1 - np.exp(-5e-7 + .5j*np.pi))
+    np.testing.assert_allclose(result.share_per_bin, [expected], rtol=1e-10)
+    assert result.status == 'refused'
+
+
+def test_zero_divisor_with_negative_unresolved_pole_cannot_judge():
+    model = negative_rate_model()
+    model = replace(model, s=np.append(model.s, .25j*np.pi),
+                    c=np.vstack([model.c, [[1.]]]), rank=2)
+    result = rd.judge_growing_poles(model, 100_000, [.125], [1.])
+    assert result.status == 'cannot judge' and not result.ok
+    assert result.reason == 'non-finite pole tail bound from zero divisor or denominator'
