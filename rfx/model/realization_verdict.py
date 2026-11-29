@@ -207,6 +207,7 @@ def judge_realization(table, snap):
             severity=severity, code=("port_aperture_snap" if row.label.startswith("waveguide_port[") else "realization"),
             loc=row.label, source="judge_realization",
             **table_subjects(table, (owner,), axes=row.axes))
+        setattr(finding, "_realization_periodic_mismatch", periodic_mismatch)
         setattr(finding, "_realization_axes", tuple(a.axis for a in axes
             if a.miss_percent is not None and abs(a.miss_percent) > 1.) +
             tuple("xyz"[a] for a, m in node_misses if m.refused))

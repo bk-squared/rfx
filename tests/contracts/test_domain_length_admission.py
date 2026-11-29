@@ -154,6 +154,29 @@ def test_solved_period_refused_with_lengths_cells_and_remedy(entry, snap, kind):
         assert "realized 19 cells (0.019 m)" in message
 
 
+@pytest.mark.parametrize("period_refusal", (False, True))
+@pytest.mark.parametrize("code", ("realization", "sheet_effective_size"))
+def test_realization_gate_hint_keeps_declared_unless_a_period_is_refused(code, period_refusal):
+    """Edge/sheet errors retain declared advice; a mixed period error vetoes it."""
+    from rfx.preflight._common import PreflightIssue
+    from rfx.preflight._impl import run_preflight_gate
+
+    issues = [PreflightIssue("edge or sheet size mismatch", severity="error", code=code,
+                             loc="Box[0]", source="judge_realization")]
+    if period_refusal:
+        sim = Simulation(30e9, (.024, .0183, .0143), dx=.001, cpml_layers=4)
+        sim.add_tfsf_source(f0=15e9, bandwidth=.15, margin=3)
+        report = sim.preflight(check_ntff=False, check_resolution=False)
+        period, = [i for i in report if i.severity == "error" and i.loc == "domain"]
+        issues.append(period)
+    with pytest.raises(ValueError) as error:
+        run_preflight_gate(issues, "hint contract")
+    message = str(error.value)
+    assert "skip_preflight=True does not bypass a realization refusal" in message
+    assert ('snap="declared"' in message) is (not period_refusal)
+    assert "apply the remedy in the message" in message
+
+
 def test_absorber_information_obeys_strict_preflight_contract():
     """Strict lists every finding; non-strict retains information silently."""
     sim = scene("uniform", "cpml", False)
