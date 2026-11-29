@@ -119,7 +119,9 @@ def compute_waveguide_s_matrix(
     Parameters
     ----------
     skip_preflight : bool
-        Skip advisories only when True; realization refusals still apply. Default False.
+        When True, skip the preflight advisories and print no information item of
+        the setup audits; the setup audits' warnings and errors and the realization
+        refusals still apply. Default False.
     num_periods : float
         Length of the FDTD run (in source-period multiples) used to
         derive ``n_steps`` when ``n_steps`` is not given. The
