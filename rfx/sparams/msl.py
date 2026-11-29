@@ -363,9 +363,10 @@ def compute_msl_s_matrix(
         simulation-derived N-probe voltage/current phasors used by the
         extractor, together with the production power-wave S-matrix, so the
         de-embedding can be independently checked without rerunning
-        FDTD. The dump schema is ``rfx.msl_nprobe_dump`` v4: it explicitly
-        records the power-wave convention and actual reference impedances.
-        Legacy v3 records use voltage waves. ``raw_v`` has shape
+        FDTD. The dump schema is ``rfx.msl_nprobe_dump`` v5: it explicitly
+        records the power-wave convention, actual reference impedances, and
+        ``feed_plane_shift`` metadata. Legacy v4 (power waves) and v3
+        (voltage waves) records stay at the recorded probe planes. ``raw_v`` has shape
         ``(n_driven, n_ports, n_probes_max, n_freqs)``.
         ``scripts/diagnostics/replay_msl_3probe_dump.py`` is SUPERSEDED
         for modern dumps (it expects the retired 3-probe/single-ratio
