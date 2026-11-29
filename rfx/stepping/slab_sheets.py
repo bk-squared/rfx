@@ -30,24 +30,31 @@ def cut_sheets(context, coefficients, layout, mesh, *, uniform=False):
 
 
 def prepare_sheets(context, materials, dt, layout, mesh, *, uniform=False):
-    """Form coefficients eagerly on cut device slabs, preserving every fill.
+    """Form coefficients from the step's cut material carrier on its devices.
 
     Interior ghosts read their real global row. Alignment and physical rows
     of all four coefficient arrays keep the old eps_r cut's unit fill.
     Edge/end masks retain cut_sheets' existing owned/ghost suppression.
+    Wrapped input carriers lose their extra low row through product_rows;
+    every material field retains the step's declared neutral fill.
     """
     if context is None:
         return None, None
-    from rfx.core.yee import MaterialArrays
     from rfx.materials.thin_conductor import sheet_update_coeffs
-    from rfx.stepping.slab_view import device_rows
+    from rfx.stepping.slab import material_kind
+    from rfx.stepping.slab_view import device_rows, product_rows
     from jax.sharding import NamedSharding, PartitionSpec as P
     context, _ = cut_sheets(context, None, layout, mesh, uniform=uniform)
-    eps = cut(materials.eps_r, layout, 'eps_r', mesh=mesh)
-    sigma = cut(materials.sigma, layout, 'sigma', mesh=mesh)
-    eps, sigma, sheet = device_rows((eps, sigma, context.sigma_sheet), mesh, unpack=True)
-    coefficients = jax.vmap(lambda e, s, film: sheet_update_coeffs(
-        film, MaterialArrays(e, s, None), dt))(eps, sigma, sheet)
+    if materials.eps_r.ndim == 4:
+        materials = jax.tree_util.tree_map_with_path(
+            lambda path, a: product_rows(a, layout, mesh, material_kind(path))
+            if a.ndim else a, materials)
+    materials = jax.tree.map(
+        lambda a: device_rows(a, mesh, unpack=True) if a.ndim else a, materials)
+    axes = jax.tree.map(lambda a: 0 if a.ndim else None, materials)
+    sheet = device_rows(context.sigma_sheet, mesh, unpack=True)
+    coefficients = jax.vmap(lambda cells, film: sheet_update_coeffs(
+        film, cells, dt), in_axes=(axes, 0))(materials, sheet)
     coefficients = device_rows(coefficients, mesh, unpack=False)
     rows = (jnp.arange(layout.n_devices)[:, None] * layout.nx_per_rank
             + jnp.arange(layout.nx_local)[None, :] - layout.ghost_width)

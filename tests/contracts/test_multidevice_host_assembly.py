@@ -91,20 +91,33 @@ def pin(committed_declaration=False, *, graded_override=False, numpy_devices=Fal
             name = frame.f_code.co_name
             if not module.startswith('rfx.'):
                 return
+            if event == 'call' and frequency_sheet and (
+                    module == 'rfx.stepping.slab_wrap_uniform' and name == 'prepare_uniform'
+                    or module == 'rfx.model.electric_metrics' and name == 'stage_forward_materials'):
+                material = frame.f_locals['materials']
+                if isinstance(material, list):
+                    material = material[1]
+                indices = (np.arange(2)[:, None] * ((grid.nx + 1) // 2)
+                           + np.arange((grid.nx + 1) // 2 + 2)[None, :] - 1)
+                inside = (indices >= 0) & (indices < grid.nx)
+                for key, value, fill in (
+                        ('eps_r', material.eps_r, 1),
+                        ('sigma', material.sigma, 0)):
+                    expected_sheets[key] = np.where(inside[:, :, None, None],
+                        np.asarray(value)[np.clip(indices, 0, grid.nx - 1)], fill)
+                expected_sheets['inside'] = inside
             if event == 'call' and module == 'rfx.stepping.slab_sheets' and name == 'prepare_sheets':
                 ctx = frame.f_locals['context']
                 if ctx is not None:
-                    layout = frame.f_locals['layout']
+                    parent = frame.f_back
+                    carrier = parent.f_locals['sharded_materials' if graded else 'cells']
+                    assert frame.f_locals['materials'] is carrier
+                    assert 'sigma_film' in carrier._fields
                     indices = (np.arange(2)[:, None] * ((grid.nx + 1) // 2)
                                + np.arange((grid.nx + 1) // 2 + 2)[None, :] - 1)
-                    inside = (indices >= 0) & (indices < grid.nx)
-                    for key, value, fill in (
-                            ('eps_r', frame.f_locals['materials'].eps_r, 1),
-                            ('sigma', frame.f_locals['materials'].sigma, 0),
-                            ('sigma_sheet', ctx.sigma_sheet, 0)):
-                        expected_sheets[key] = np.where(inside[:, :, None, None],
-                            np.asarray(value)[np.clip(indices, 0, grid.nx - 1)], fill)
-                    expected_sheets['inside'] = inside
+                    expected_sheets['sigma_sheet'] = np.where(
+                        expected_sheets['inside'][:, :, None, None],
+                        np.asarray(ctx.sigma_sheet)[np.clip(indices, 0, grid.nx - 1)], 0)
             if event == 'return' and module == 'rfx.core.yee' and name == '_cell_component_e_materials' and not graded_override:
                 material = frame.f_locals['materials']
                 cell = tuple(frame.f_locals['cell'])

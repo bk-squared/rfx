@@ -226,13 +226,8 @@ def execute_from_materials(
     from rfx.stepping import prepared as prepared_step
     from rfx.materials.thin_conductor import sheet_update_coeffs
     from rfx.model.host_assembly import _DECISION
-    if _DECISION.get() is not None:
-        from rfx.stepping.slab_sheets import prepare_sheets
-        sheet_impedance, sheet_coeffs = prepare_sheets(
-            sheet_impedance, materials, grid.dt, sharded_grid.layout, mesh)
-    else:
-        sheet_coeffs = (None if sheet_impedance is None else
-                        sheet_update_coeffs(sheet_impedance.sigma_sheet, materials, grid.dt))
+    sheet_coeffs = (None if sheet_impedance is None or _DECISION.get() is not None else
+                    sheet_update_coeffs(sheet_impedance.sigma_sheet, materials, grid.dt))
     prepared_step.release_dense(stepping_product)
     del conductors
     from rfx.stepping.slab_lumped import metadata
@@ -250,6 +245,10 @@ def execute_from_materials(
     from rfx.model.electric_metrics import stage_forward_materials
     sharded_grid = sharded_grid.select_step(debye_spec, lorentz_spec, self._boundary_spec, ports=bool(port_specs or self._msl_ports))
     sharded_materials = stage_forward_materials(materials, sharded_grid.layout, mesh, uniform=sharded_grid.step_kind == 'wrapped')
+    if _DECISION.get() is not None:
+        from rfx.stepping.slab_sheets import prepare_sheets
+        sheet_impedance, sheet_coeffs = prepare_sheets(
+            sheet_impedance, sharded_materials, grid.dt, sharded_grid.layout, mesh)
     from rfx.measurement.echo_bound import sharded_echo_bound
     from rfx.measurement.read_bins import declared_read_bins
     echo_bound = sharded_echo_bound(self, grid, sharded_materials, sharded_grid, mesh,
