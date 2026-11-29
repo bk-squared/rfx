@@ -113,3 +113,76 @@ def test_the_two_foils_realize_as_sheets_and_leave_the_substrate_whole(simple_si
     i, j = grid.shape[0] // 2, grid.shape[1] // 2
     k_gnd = node_index(grid, 2, 0.001)
     assert float(np.asarray(mats.eps_r)[i, j, k_gnd]) == pytest.approx(4.4)
+
+
+def test_plot_geometry_3d_mpl_renders_all_box_entries(simple_sim):
+    """Matplotlib 3D geometry plot renders a Poly3DCollection for every Box entry."""
+    import matplotlib.pyplot as plt
+
+    fig = plot_geometry_3d(
+        simple_sim, show_domain=False, show_ports=False, backend="matplotlib",
+    )
+    try:
+        assert len(fig.axes[0].collections) == len(simple_sim._geometry)
+    finally:
+        plt.close(fig)
+
+
+def test_plot_geometry_3d_mpl_2d_fallback_renders_all_box_entries(
+    simple_sim, monkeypatch,
+):
+    """Matplotlib 2D multi-view fallback renders a rectangle patch for every Box entry."""
+    import matplotlib.pyplot as plt
+
+    monkeypatch.setattr("rfx.visualize3d._mpl3d", lambda: None)
+    fig = plot_geometry_3d(
+        simple_sim, show_domain=False, show_ports=False, backend="matplotlib",
+    )
+    try:
+        assert len(fig.axes) == 3
+        for ax in fig.axes:
+            assert len(ax.patches) == len(simple_sim._geometry)
+    finally:
+        plt.close(fig)
+
+
+def test_plot_geometry_3d_pyvista_renders_all_box_entries(simple_sim, monkeypatch):
+    """PyVista geometry plot adds a box mesh with scaled corner bounds for every Box entry."""
+    class _FakePlotter:
+        def __init__(self, off_screen=True):
+            self.off_screen = off_screen
+            self.meshes = []
+
+        def add_mesh(self, mesh, **kwargs):
+            self.meshes.append((mesh, kwargs))
+
+        def add_axes(self):
+            return None
+
+        def set_background(self, color):
+            self.background = color
+
+        def add_title(self, title):
+            self.title = title
+
+    class _FakePyVista:
+        Plotter = _FakePlotter
+
+        @staticmethod
+        def Box(bounds):
+            return ("box", list(bounds))
+
+        @staticmethod
+        def Line(p0, p1):
+            return ("line", list(p0), list(p1))
+
+    monkeypatch.setattr("rfx.visualize3d._pyvista", lambda required=False: _FakePyVista)
+    pl = plot_geometry_3d(
+        simple_sim, show_domain=False, show_ports=False, backend="pyvista",
+    )
+    assert len(pl.meshes) == len(simple_sim._geometry)
+    for (mesh_kind, bounds), entry in zip((m for m, _ in pl.meshes), simple_sim._geometry):
+        assert mesh_kind == "box"
+        lo, hi = entry.shape.corner_lo, entry.shape.corner_hi
+        expected = [lo[0] * 1e3, hi[0] * 1e3, lo[1] * 1e3, hi[1] * 1e3, lo[2] * 1e3, hi[2] * 1e3]
+        assert bounds == pytest.approx(expected)
