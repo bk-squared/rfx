@@ -278,6 +278,7 @@ def test_device_selection_is_not_spatial_placement():
 
 
 PLACEMENT_ALLOWLIST = {
+    ('model/materials.py', 'e_update_coefficient_at', 'cell_component_e_materials(raw, cell, component, periodic, high_wall=unpadded_high_walls(model_grid), cell_sizes=electric_cell_sizes(model_grid), device=jax.config.jax_default_device or jax.local_devices()[0])'): (1, 'Gathered cell scalars placed on the default device before the port and source drive coefficient is formed, so its divisions keep the device arithmetic; no whole-grid array is placed.'),
     ('runners/_distributed_common.py', 'init_cpml_slabs', "jnp.zeros((n_devices * shape[0], *shape[1:]), jnp.float32, device=NamedSharding(mesh, P('x')))"): (1, 'Single-device field-order CPML state placed per rank (#952).'),
     ('runners/distributed_nu.py', 'shard_cpml_state_x_slab', 'shard_stacked(value, shd)'): (1, 'Merge rank into field-order x for the shared CPML kernel (#952).'),
     ('runners/_distributed_ntff.py', 'initial', "jax.device_put(jnp.zeros((self.n_devices, self.capacity), self.dtype), NamedSharding(self.mesh, P('x')))"): (1, 'NTFF observer buffer; source/observer packing is step 3c.'),
