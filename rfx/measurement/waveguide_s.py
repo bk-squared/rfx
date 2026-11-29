@@ -756,13 +756,16 @@ def extract_waveguide_s_matrix_flux(
     output, where interior ``Box(material='pec')`` walls are NOT yet in
     eps/sigma (they are folded from a pec-mask by ``compute_waveguide_s_matrix``
     before this call). For a STRAIGHT guide the device PEC walls also bound the
-    vacuum reference (walls come from ``pec_axes``), so a single vacuum
+    homogeneous reference (walls come from ``pec_axes``), so a single matched
     ``ref_materials`` yields the correct guided incident power P_inc. For a
     JUNCTION (T/branch, walls in ``materials`` with ``cpml_axes`` open), a vacuum
     reference radiates into free space and P_inc is mis-powered (all |S| inflate
     hard, non-passive). Passing ``ref_materials_per_port[i]`` = a matched STRAIGHT
     guide for driven arm ``i`` (its walls extended through, no junction) moves
     P_inc toward the true single-mode guided incident power.
+
+    Each reference retains the declared guide medium, which need not be
+    vacuum. Without per-port materials, every drive uses ``ref_materials``.
 
     NOT passive-by-construction (verified, compact 3-port T-junction):
     the per-port straight-guide reference is NECESSARY but NOT SUFFICIENT — it
@@ -869,7 +872,6 @@ def extract_waveguide_s_matrix_flux(
             _reset_cfg(cfg, drive_enabled=(idx == drive_idx))
             for idx, cfg in enumerate(template_cfgs)
         ]
-        # Per-port matched-straight-guide reference for junctions (else vacuum).
         ref_mat_drive = (
             ref_materials_per_port[drive_idx]
             if ref_materials_per_port is not None else ref_materials
@@ -1072,6 +1074,10 @@ def extract_waveguide_s_params_normalized(
     Modal records preserve their precision and widen for field storage.
     Spectra and S promote the record and frequency dtypes.
 
+    The reference retains the homogeneous port medium and excludes device
+    interfaces. Device ``aniso_eps`` does not enter that reference; its
+    reference-specific tensor is supplied separately.
+
     PEC realization: interior ``Box(material='pec')`` walls
     reach this lane as the realized edge masks ``pec_edge_masks``
     (``rfx.boundaries.pec.realized_pec_edge_masks``), applied per step by
@@ -1177,10 +1183,6 @@ def extract_waveguide_s_params_normalized(
         pec_axes=pec_axes,
         periodic=periodic,
     )
-    # ``aniso_eps`` is per-component smoothed permittivity for the device
-    # geometry. The reference run is vacuum and has no ε interfaces, so
-    # it always passes aniso_eps=None — the two-run cancellation only
-    # benefits if the smoothed ε is applied to the device run.
 
     settling_runs: list[float] = []
     for drive_idx in range(n_ports):
