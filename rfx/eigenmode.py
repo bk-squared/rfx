@@ -228,12 +228,10 @@ def _build_laplacian_2d_dirichlet(ny: int, nz: int, dy: float, dz: float,
 
     Solves: -div(1/eps * grad(Ez)) = kc^2 * Ez  with Ez=0 on boundary.
 
-    The boundary nodes are interior grid points adjacent to the PEC walls.
-    Since the waveguide cross-section grid represents the interior (PEC walls
-    are at the edges), Dirichlet means the field is zero outside the grid.
-    We implement this by keeping the standard 5-point stencil and treating
-    out-of-bound neighbors as zero (which is the default — they simply
-    don't appear in the stencil).
+    Samples lie at cell centres, with the PEC wall halfway to the ghost
+    centre. An odd ghost reflection enforces zero field at that wall:
+    each missing face contributes 2/(eps_cell*d_axis**2) to the diagonal.
+    Interior faces retain the harmonic inverse-permittivity coefficient.
     """
     N = ny * nz
 
@@ -262,7 +260,7 @@ def _build_laplacian_2d_dirichlet(ny: int, nz: int, dy: float, dz: float,
                     eps_face = 1.0 / eps[i, j]
                 else:
                     eps_face = 1.0
-                diag_val += eps_face / (dy * dy)
+                diag_val += 2.0 * eps_face / (dy * dy)
 
             if i < ny - 1:
                 if eps is not None:
@@ -279,7 +277,7 @@ def _build_laplacian_2d_dirichlet(ny: int, nz: int, dy: float, dz: float,
                     eps_face = 1.0 / eps[i, j]
                 else:
                     eps_face = 1.0
-                diag_val += eps_face / (dy * dy)
+                diag_val += 2.0 * eps_face / (dy * dy)
 
             if j > 0:
                 if eps is not None:
@@ -296,7 +294,7 @@ def _build_laplacian_2d_dirichlet(ny: int, nz: int, dy: float, dz: float,
                     eps_face = 1.0 / eps[i, j]
                 else:
                     eps_face = 1.0
-                diag_val += eps_face / (dz * dz)
+                diag_val += 2.0 * eps_face / (dz * dz)
 
             if j < nz - 1:
                 if eps is not None:
@@ -313,7 +311,7 @@ def _build_laplacian_2d_dirichlet(ny: int, nz: int, dy: float, dz: float,
                     eps_face = 1.0 / eps[i, j]
                 else:
                     eps_face = 1.0
-                diag_val += eps_face / (dz * dz)
+                diag_val += 2.0 * eps_face / (dz * dz)
 
             rows.append(k)
             cols.append(k)
@@ -350,8 +348,8 @@ def _scalar_eigenmodes_to_vector(
         Ey_profile ~ +d(psi)/dy
         Ez_profile ~ +d(psi)/dz
 
-    TM boundary gradients use central differences with zero exterior samples,
-    matching the scalar Dirichlet problem. Singleton-axis derivatives are zero.
+    Boundary gradients use centred differences with odd TM and even TE ghost
+    reflections at the physical wall. Singleton-axis derivatives are zero.
 
     Then H_t for forward propagation: hy = -ez, hz = ey (same as analytical).
 
@@ -370,13 +368,13 @@ def _scalar_eigenmodes_to_vector(
 
             dpsi_dy[1:-1, :] = (psi[2:, :] - psi[:-2, :]) / (2 * dy)
             if ny > 1:
-                dpsi_dy[0, :] = (psi[1, :] - psi[0, :]) / dy
-                dpsi_dy[-1, :] = (psi[-1, :] - psi[-2, :]) / dy
+                dpsi_dy[0, :] = (psi[1, :] - psi[0, :]) / (2 * dy)
+                dpsi_dy[-1, :] = (psi[-1, :] - psi[-2, :]) / (2 * dy)
 
             dpsi_dz[:, 1:-1] = (psi[:, 2:] - psi[:, :-2]) / (2 * dz)
             if nz > 1:
-                dpsi_dz[:, 0] = (psi[:, 1] - psi[:, 0]) / dz
-                dpsi_dz[:, -1] = (psi[:, -1] - psi[:, -2]) / dz
+                dpsi_dz[:, 0] = (psi[:, 1] - psi[:, 0]) / (2 * dz)
+                dpsi_dz[:, -1] = (psi[:, -1] - psi[:, -2]) / (2 * dz)
 
             ey = -dpsi_dz
             ez = dpsi_dy
@@ -387,13 +385,13 @@ def _scalar_eigenmodes_to_vector(
 
             dpsi_dy[1:-1, :] = (psi[2:, :] - psi[:-2, :]) / (2 * dy)
             if ny > 1:
-                dpsi_dy[0, :] = psi[1, :] / (2 * dy)
-                dpsi_dy[-1, :] = -psi[-2, :] / (2 * dy)
+                dpsi_dy[0, :] = (psi[1, :] + psi[0, :]) / (2 * dy)
+                dpsi_dy[-1, :] = -(psi[-2, :] + psi[-1, :]) / (2 * dy)
 
             dpsi_dz[:, 1:-1] = (psi[:, 2:] - psi[:, :-2]) / (2 * dz)
             if nz > 1:
-                dpsi_dz[:, 0] = psi[:, 1] / (2 * dz)
-                dpsi_dz[:, -1] = -psi[:, -2] / (2 * dz)
+                dpsi_dz[:, 0] = (psi[:, 1] + psi[:, 0]) / (2 * dz)
+                dpsi_dz[:, -1] = -(psi[:, -2] + psi[:, -1]) / (2 * dz)
 
             ey = dpsi_dy
             ez = dpsi_dz
@@ -530,8 +528,32 @@ def _numerical_modes(a: float, b: float, dx: float,
                     mode_indices=m_n,
                 ))
 
-    all_modes.sort(key=lambda m: m.f_cutoff)
-    return all_modes[:n_modes]
+    return _order_numerical_modes(all_modes)[:n_modes]
+
+
+def _order_numerical_modes(modes: list[WaveguideMode]) -> list[WaveguideMode]:
+    """Order cutoff ties by family and identified indices before truncation.
+
+    Each group is anchored at its smallest kc^2; members differ from that
+    anchor by at most 1e-9 of it. TE precedes TM, then indices ascend.
+    """
+    by_cutoff = sorted(modes, key=lambda mode: mode.f_cutoff)
+    ordered = []
+    start = 0
+    while start < len(by_cutoff):
+        anchor_squared = by_cutoff[start].f_cutoff**2
+        end = start + 1
+        while end < len(by_cutoff):
+            relative_gap = (by_cutoff[end].f_cutoff**2 - anchor_squared) / anchor_squared
+            if relative_gap > 1e-9:
+                break
+            end += 1
+        ordered.extend(sorted(
+            by_cutoff[start:end],
+            key=lambda mode: (mode.mode_type != "TE", mode.mode_indices),
+        ))
+        start = end
+    return ordered
 
 
 def _identify_mode_indices(kc_sq: float, a: float, b: float,
@@ -591,6 +613,10 @@ def solve_waveguide_modes(
     -------
     modes : list[WaveguideMode]
         The ``n_modes`` lowest-cutoff eigenmodes, sorted by cutoff frequency.
+        On the numerical path, kc^2 values within relative 1e-9 of the
+        smallest value in each tie group are ordered TE before TM, then
+        by identified mode indices, before selecting ``n_modes``.
+        The eigensolver's basis within a degenerate family remains arbitrary.
     """
     freqs = np.asarray(freqs, dtype=np.float64)
 
