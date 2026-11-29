@@ -21,6 +21,9 @@ def restore_module_sinks(monkeypatch):
         old = f'from rfx.preflight import _live as {alias}\n'
         assert source.count(old) == 1
         source = source.replace(old, f'import warnings as {alias}\n')
+        bound = f'{alias}.for_call(skip_info=skip_preflight)'
+        assert source.count(bound) == 1
+        source = source.replace(bound, alias)
     namespace = dict(original.__globals__)
     exec(compile(source, original.__code__.co_filename, 'exec'), namespace)
     changed = namespace[original.__name__]
@@ -49,3 +52,19 @@ def test_m2_predicate_counts_info(monkeypatch, name):
     with pytest.raises(AssertionError, match='C3: info'):
         check_site(name, captured, 'near_cutoff')
     print(f'MUTATION m2 row={name} check_site C3 red', file=sys.stderr)
+
+
+@pytest.mark.parametrize('name', WAVEGUIDE_ROWS)
+@pytest.mark.parametrize('scene', ('mirror', 'near_cutoff'))
+def test_m3_sink_drops_non_info(monkeypatch, name, scene):
+    from rfx.preflight import _live
+
+    def drop_non_info(message, category=None, stacklevel=1, source=None):
+        if getattr(message, 'severity', None) == 'info':
+            print(f'  [PREFLIGHT] {message}')
+
+    monkeypatch.setattr(_live, 'warn', drop_non_info)
+    captured = capture_waveguide(name, scene, monkeypatch)
+    with pytest.raises(AssertionError, match='Cwarn: warned audit codes differ'):
+        check_site(name, captured, scene)
+    print(f'MUTATION m3 row={name} scene={scene} check_site Cwarn red', file=sys.stderr)

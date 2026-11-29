@@ -417,7 +417,7 @@ def compute_waveguide_s_matrix(
             # built are passed in so no second mode solve is paid for.
             from rfx.preflight import _live as _wg_warnings_nu
             self._preflight_waveguide_setup(
-                _wg_warnings_nu, freqs=freqs, num_periods=num_periods,
+                _wg_warnings_nu.for_call(skip_info=skip_preflight), freqs=freqs, num_periods=num_periods,
                 grid=_nu_grid, cfgs=_nu_cfgs,
                 n_steps=int(n_steps) if n_steps else None,
             )
@@ -519,7 +519,7 @@ def compute_waveguide_s_matrix(
     # lane's already-built grid, configs and step count.
     from rfx.preflight import _live as _wg_warnings
     self._preflight_waveguide_setup(
-        _wg_warnings, freqs=freqs, num_periods=num_periods,
+        _wg_warnings.for_call(skip_info=skip_preflight), freqs=freqs, num_periods=num_periods,
         grid=grid, cfgs=raw_cfgs, n_steps=int(n_steps),
     )
 
