@@ -9,7 +9,7 @@ import sys
 import tarfile
 import tempfile
 
-BASE = 'a60bb9650664bf3e76861c3520b252289b7c0e09'
+BASE = 'e93169ccd97d71e5dcf0affb35926e0be9d44037'
 SCENES = ('folds', 'f0_sheet', 'msl', 'graded', 'bar')
 OPERATIONS = {
     'folds': ['fills', 'painting', 'sheet fold', 'RLC fold', 'port scatter-adds',
