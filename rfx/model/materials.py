@@ -780,10 +780,10 @@ def e_update_coefficient_at(materials, cell, component, dt,
     from rfx.model.host_assembly import _DECISION
     gathered = None
     if _DECISION.get() is not None and tensor_operand_at(materials, cell, component) is None:
-        from rfx.core.yee import _cell_component_e_materials
+        from rfx.core.yee import cell_component_e_materials
         raw = c.cells_view if isinstance(c, ComponentMaterials) else materials
         model_grid = c.grid if isinstance(c, EdgePoles) else grid
-        gathered = _cell_component_e_materials(
+        gathered = cell_component_e_materials(
             raw, cell, component, periodic,
             high_wall=unpadded_high_walls(model_grid),
             cell_sizes=electric_cell_sizes(model_grid),

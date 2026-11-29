@@ -763,7 +763,7 @@ _E_COMPONENT_AXIS = {"ex": 0, "ey": 1, "ez": 2}
 
 
 def cell_component_e_materials(materials, cell, component,
-                               periodic=(False, False, False), *, high_wall: tuple[bool, bool, bool], cell_sizes=None):
+                               periodic=(False, False, False), *, high_wall: tuple[bool, bool, bool], cell_sizes=None, device=None):
     """``(eps_r, sigma)`` the E update uses for ONE component at ONE cell.
 
     :func:`component_e_materials` restricted to a single node, by indexing the
@@ -784,17 +784,9 @@ def cell_component_e_materials(materials, cell, component,
     a cell-centred Cb on a material step transverse to the injected component
     is off by the ratio of the two permittivities (measured: 0.556x the
     declared current on an eps 1|9 step).
-    """
-    return _cell_component_e_materials(materials, cell, component, periodic,
-                                      high_wall=high_wall, cell_sizes=cell_sizes)
 
-
-def _cell_component_e_materials(materials, cell, component, periodic, *,
-                                high_wall, cell_sizes=None, device=None):
-    """Gather only scalar cells before optional device-local edge arithmetic.
-
-    Device placement precedes stamp subtraction, four-cell means and films.
-    The public reader leaves placement unchanged.
+    With device=None placement is unchanged; with a device every gathered cell
+    scalar is placed there before any arithmetic.
     """
     axis = _E_COMPONENT_AXIS[str(component).lower()]
     t1, t2 = [a for a in range(3) if a != axis]

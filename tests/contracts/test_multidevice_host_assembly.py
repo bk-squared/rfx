@@ -118,7 +118,8 @@ def pin(committed_declaration=False, *, graded_override=False, numpy_devices=Fal
                     expected_sheets['sigma_sheet'] = np.where(
                         expected_sheets['inside'][:, :, None, None],
                         np.asarray(ctx.sigma_sheet)[np.clip(indices, 0, grid.nx - 1)], 0)
-            if event == 'return' and module == 'rfx.core.yee' and name == '_cell_component_e_materials' and not graded_override:
+            if (event == 'return' and module == 'rfx.core.yee' and name == 'cell_component_e_materials'
+                    and frame.f_locals['device'] is not None and not graded_override):
                 material = frame.f_locals['materials']
                 cell = tuple(frame.f_locals['cell'])
                 axis = ('ex', 'ey', 'ez').index(frame.f_locals['component'])
@@ -165,7 +166,8 @@ def pin(committed_declaration=False, *, graded_override=False, numpy_devices=Fal
                 for value, scalar in zip(arg, expected):
                     assert np.asarray(value).tobytes() == np.asarray(scalar).tobytes()
                 coefficient_marks.add('independent-four-cell-operands')
-            if event == 'call' and module == 'rfx.core.yee' and name == '_cell_component_e_materials':
+            if (event == 'call' and module == 'rfx.core.yee' and name == 'cell_component_e_materials'
+                    and frame.f_locals['device'] is not None):
                 assert frame.f_locals['device'] == devices[1]
                 coefficient_marks.add('cell-gather')
             if event == 'call' and module == 'rfx.core.yee' and name == '_edge_mean_pair':
@@ -173,7 +175,8 @@ def pin(committed_declaration=False, *, graded_override=False, numpy_devices=Fal
                 parent = frame.f_back
                 owner = parent.f_back if parent is not None else None
                 if (parent is not None and parent.f_code.co_name == 'mean4'
-                        and owner is not None and owner.f_code.co_name == '_cell_component_e_materials'):
+                        and owner is not None and owner.f_code.co_name == 'cell_component_e_materials'
+                        and owner.f_locals['device'] is not None):
                     assert owner.f_locals['device'] == devices[1]
                     assert all(getattr(a, 'ndim', None) == 0 and a.sharding.device_set == {devices[1]} for a in values)
                     weighted_pairs.append(tuple(float(np.asarray(a)) for a in values))
@@ -181,7 +184,13 @@ def pin(committed_declaration=False, *, graded_override=False, numpy_devices=Fal
                     coefficient_marks.add('device-weighted-pair')
             if event == 'call' and module == 'rfx.core.yee' and name == '_edge_mean_four':
                 values = frame.f_locals['values']
-                if 'cell-gather' in coefficient_marks and all(getattr(a, 'ndim', None) == 0 for a in values):
+                parent = frame.f_back
+                owner = parent.f_back if parent is not None else None
+                if ('cell-gather' in coefficient_marks and parent is not None
+                        and parent.f_code.co_name == 'mean4'
+                        and owner is not None and owner.f_code.co_name == 'cell_component_e_materials'
+                        and owner.f_locals['device'] is not None
+                        and all(getattr(a, 'ndim', None) == 0 for a in values)):
                     assert all(a.sharding.device_set == {devices[1]} for a in values)
                     coefficient_marks.add('device-four-cell-mean')
             if event == 'call' and module == 'rfx.materials.thin_conductor' and name == '_sheet_coeffs_si':
