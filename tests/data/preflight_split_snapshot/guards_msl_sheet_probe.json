@@ -196,10 +196,26 @@
         ],
         "severity": "warning",
         "source": "judge_realization"
+      },
+      {
+        "code": "realization",
+        "loc": "domain",
+        "numbers": [
+          0.005,
+          0.00508,
+          40.0,
+          1.6,
+          0.001254,
+          0.00127,
+          10.0,
+          1.27591706539
+        ],
+        "severity": "info",
+        "source": "judge_realization"
       }
     ],
     "n_errors": 0,
-    "n_issues": 9,
+    "n_issues": 10,
     "ok": true
   }
 }

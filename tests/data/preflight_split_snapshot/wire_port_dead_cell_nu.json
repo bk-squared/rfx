@@ -209,10 +209,22 @@
         ],
         "severity": "warning",
         "source": "judge_realization"
+      },
+      {
+        "code": "realization",
+        "loc": "domain",
+        "numbers": [
+          0.003,
+          0.003048,
+          36.0,
+          1.6
+        ],
+        "severity": "info",
+        "source": "judge_realization"
       }
     ],
     "n_errors": 0,
-    "n_issues": 10,
+    "n_issues": 11,
     "ok": true
   }
 }

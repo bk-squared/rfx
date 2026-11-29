@@ -29,7 +29,11 @@ def scene(boundary=None, *, dx=.001, graded=False, mode="3d"):
     kwargs = {} if boundary is None else {"boundary": boundary}
     if graded:
         kwargs["dz_profile"] = np.full(16, .001)
-    return Simulation(freq_max=12e9, domain=(.024, .016, .016 if mode == "3d" else .001),
+    transverse_length = .016
+    if dx is None and boundary == BoundarySpec.uniform("cpml"):
+        transverse_length = 13 * (299792458.0 / 12e9 / 20.0)
+    return Simulation(freq_max=12e9,
+                      domain=(.024, transverse_length, transverse_length if mode == "3d" else .001),
                       dx=dx, cpml_layers=6, mode=mode, **kwargs)
 
 
