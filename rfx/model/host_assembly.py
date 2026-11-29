@@ -21,20 +21,26 @@ EXCLUDED = {'grid', 'kernel_context', 'realization_table', '_realization_tables'
             '_realization_record'}
 
 
+@contextmanager
+def execution_context():
+    """Isolate execution state and restore only declarations still substituted."""
+    context = copy_context()
+    restore: _RestoreStack = []
+    context.run(_RESTORE.set, restore)
+    try:
+        yield context
+    finally:
+        for sim, name, original, temporary in reversed(restore):
+            if getattr(sim, name, None) is temporary:
+                setattr(sim, name, original)
+
+
 def entry_scope(function):
     """Restore the caller's assembly decision on every execution exit."""
     @wraps(function)
     def invoke(*args, **kwargs):
-        def execute():
-            token = _RESTORE.set([])
-            try:
-                return function(*args, **kwargs)
-            finally:
-                for sim, name, original, temporary in reversed(cast(_RestoreStack, _RESTORE.get())):
-                    if getattr(sim, name, None) is temporary:
-                        setattr(sim, name, original)
-                _RESTORE.reset(token)
-        return copy_context().run(execute)
+        with execution_context() as context:
+            return context.run(function, *args, **kwargs)
     return invoke
 
 
@@ -114,10 +120,11 @@ def admit(sim, devices, *, enabled=True, overrides=()):
     """Admit host operands and temporarily substitute only moved declarations."""
     from rfx.api._dispatch import _staged_by_an_outer_trace
     from rfx.core.jax_utils import _REGION
-    from rfx.stepping.slab import forward_sharding
+    from rfx.stepping.slab import forward_sharding, place
     _DECISION.set(None)
     devices = tuple(() if devices is None else devices)
-    if (not enabled or len(devices) < 2 or _REGION.get() is not None
+    if (not enabled or len(devices) < 2 or sim._precision != 'float32'
+            or _REGION.get() is not None
             or _staged_by_an_outer_trace()):
         return sim, overrides
     if sim._uses_nonuniform_mesh and any((sharding := forward_sharding(a)) is not None and tuple(sharding.spec)[:1] == ('x',) for a in overrides if a is not None):
@@ -134,7 +141,7 @@ def admit(sim, devices, *, enabled=True, overrides=()):
                 and a.sharding.device_set != {host}):
             if not a.is_fully_addressable or len(a.sharding.device_set) != 1:
                 raise ValueError('whole-grid host placement is unavailable')
-            return jax.device_put(a, host)
+            return place(a, host)
         return a
 
     try:
@@ -167,13 +174,14 @@ def solve_placement():
 
 def commit_product(root, host):
     """Commit whole-grid fields in place, preserving aliases and the table's root."""
+    from rfx.stepping.slab import place
     if host is None:
         return root
     minimum = int(root.grid.nx) * int(root.grid.ny) * int(root.grid.nz)
     memo = {id(root): root}
 
     def commit(a):
-        return jax.device_put(a, host) if isinstance(a, jax.Array) and a.size >= minimum else a
+        return place(a, host) if isinstance(a, jax.Array) and a.size >= minimum else a
 
     for name in PRODUCT_FIELDS:
         object.__setattr__(root, name, walk(getattr(root, name), commit, memo))

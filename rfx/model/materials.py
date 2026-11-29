@@ -615,6 +615,7 @@ class EdgePoles:
     field_dtype: object = field(kw_only=True)
 
     def at(self, cell, dt):
+        from rfx.stepping.slab import place
         lo = tuple(max(int(i) - 1, 0) for i in cell)
         window = tuple(slice(a, int(i) + 1) for a, i in zip(lo, cell))
         local = (slice(None),) + tuple(int(i) - a for a, i in zip(lo, cell))
@@ -636,7 +637,7 @@ class EdgePoles:
             local_masks = [m if m is None else m[window] for m in masks]
             if _DECISION.get() is not None:
                 target = jax.config.jax_default_device or jax.local_devices()[0]
-                local_masks = jax.tree.map(lambda a: jax.device_put(a, target), local_masks)
+                local_masks = jax.tree.map(lambda a: place(a, target), local_masks)
             cut = (poles, local_masks)
             widths = electric_cell_sizes(self.grid)
             widths = None if widths is None else tuple(
@@ -778,6 +779,7 @@ def e_update_coefficient_at(materials, cell, component, dt,
     c = getattr(materials, "components", None)
     axis = {"ex": 0, "ey": 1, "ez": 2}[str(component).lower()]
     from rfx.model.host_assembly import _DECISION
+    from rfx.stepping.slab import place
     gathered = None
     if _DECISION.get() is not None and tensor_operand_at(materials, cell, component) is None:
         from rfx.core.yee import cell_component_e_materials
@@ -793,7 +795,7 @@ def e_update_coefficient_at(materials, cell, component, dt,
         terms = c.at(cell, dt)
         from rfx.model.host_assembly import _DECISION
         if _DECISION.get() is not None:
-            terms = jax.tree.map(lambda a: jax.device_put(a, eps.sharding), terms)
+            terms = jax.tree.map(lambda a: place(a, eps.sharding), terms)
         if terms[0] is not None or terms[1] is not None:
             return _ade_cb(eps, sigma, dt, axis, *terms)
         return _plain_drive_cb(eps, sigma, dt, host)
@@ -819,7 +821,7 @@ def e_update_coefficient_at(materials, cell, component, dt,
         from rfx.model.host_assembly import _DECISION
         if _DECISION.get() is not None:
             dt_terms, lt_terms = jax.tree.map(
-                lambda a: jax.device_put(a, eps.sharding), (dt_terms, lt_terms))
+                lambda a: place(a, eps.sharding), (dt_terms, lt_terms))
         return _ade_cb(eps, sigma, dt, axis, dt_terms, lt_terms)
     return _plain_drive_cb(eps, sigma, dt, host and operand is None)
 
