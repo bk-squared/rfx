@@ -225,3 +225,50 @@ class TestErrors:
 
         with pytest.raises(ValueError, match="result must be"):
             save_field_animation("not_a_result", str(tmp_path / "fail.gif"))
+
+
+class TestMp4Fallback:
+
+    def test_mp4_falls_back_to_gif_when_ffmpeg_unavailable(
+        self, fake_snapshots_2d, tmp_path, monkeypatch,
+    ):
+        """Requesting .mp4 without ffmpeg falls back to a valid .gif file."""
+        from rfx.animation import save_field_animation
+
+        monkeypatch.setitem(
+            matplotlib.rcParams,
+            "animation.ffmpeg_path",
+            str(tmp_path / "missing-ffmpeg"),
+        )
+        out = str(tmp_path / "out.mp4")
+        result_path = save_field_animation(fake_snapshots_2d, out)
+
+        assert result_path.endswith(".gif")
+        assert result_path == str(tmp_path / "out.gif")
+        assert os.path.exists(result_path)
+        assert os.path.getsize(result_path) > 100
+        with open(result_path, "rb") as fh:
+            assert fh.read(4) == b"GIF8"
+        assert not (tmp_path / "out.mp4").exists()
+
+    def test_mp4_falls_back_to_gif_on_save_file_not_found(
+        self, fake_snapshots_2d, tmp_path, monkeypatch,
+    ):
+        """If FFMpegWriter reports available but spawning fails with FileNotFoundError, fall back to .gif."""
+        from matplotlib.animation import FFMpegWriter
+        from rfx.animation import save_field_animation
+
+        monkeypatch.setitem(
+            matplotlib.rcParams,
+            "animation.ffmpeg_path",
+            str(tmp_path / "missing-ffmpeg"),
+        )
+        monkeypatch.setattr(FFMpegWriter, "isAvailable", classmethod(lambda cls: True))
+        out = str(tmp_path / "runtime_missing.mp4")
+        result_path = save_field_animation(fake_snapshots_2d, out)
+
+        assert result_path == str(tmp_path / "runtime_missing.gif")
+        assert os.path.exists(result_path)
+        assert os.path.getsize(result_path) > 100
+        with open(result_path, "rb") as fh:
+            assert fh.read(4) == b"GIF8"
