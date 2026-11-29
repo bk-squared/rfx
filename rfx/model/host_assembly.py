@@ -90,7 +90,7 @@ def material_host_device(devices, *inputs):
 
 
 def admit(sim, devices, *, enabled=True, overrides=()):
-    """Temporarily substitute only declarations whose committed arrays must move."""
+    """Admit host operands and temporarily substitute only moved declarations."""
     from rfx.api._dispatch import _staged_by_an_outer_trace
     from rfx.core.jax_utils import _REGION
     from rfx.stepping.slab import forward_sharding
@@ -108,8 +108,8 @@ def admit(sim, devices, *, enabled=True, overrides=()):
     minimum = int(grid.nx) * int(grid.ny) * int(grid.nz)
 
     def move(a, override=False):
-        if (isinstance(a, jax.Array) and a.committed
-                and (a.size >= minimum or override)
+        if (isinstance(a, jax.Array)
+                and (override or a.committed and a.size >= minimum)
                 and a.sharding.device_set != {host}):
             if not a.is_fully_addressable or len(a.sharding.device_set) != 1:
                 raise ValueError('whole-grid host placement is unavailable')

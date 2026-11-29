@@ -7,6 +7,7 @@ import sys
 import weakref
 
 import jax
+import jax.numpy as jnp
 import numpy as np
 import pytest
 
@@ -37,14 +38,14 @@ def array_leaves(value, ancestors=()):
         yield from array_leaves(item, ancestors)
 
 
-def pin(committed_declaration=False):
+def pin(committed_declaration=False, *, graded_override=False):
     """Count from sharding metadata; retain only weak entry references and scalars."""
     from tests.contracts.test_multidevice_setup_boundary import scene, call_sim
     devices = jax.devices('cpu')
     host, mesh = devices[0], devices[1:3]
-    marks, exits = [], []
+    marks, exits, override_checks = [], [], []
     with jax.default_device(devices[1]):
-        sim = scene('lumped_port', 'uniform')
+        sim = scene('lumped_port', 'graded' if graded_override else 'uniform')
         from rfx import Box
         sim.add_thin_conductor(Box((.012, .003, .003), (.012, .009, .009)),
                                sigma_bulk=1000., thickness=1e-5)
@@ -54,7 +55,12 @@ def pin(committed_declaration=False):
             sim.add(Box((.008, .003, .003), (.018, .009, .009)), material='caller')
         original_materials = sim._materials
         caller_array = sim._materials['caller'].eps_r if committed_declaration else None
-        grid = sim._build_grid()
+        grid = sim._build_nonuniform_grid() if graded_override else sim._build_grid()
+        caller_override = jnp.full(grid.shape, 2., dtype=jnp.float32) if graded_override else None
+        original_override = caller_override
+        if graded_override:
+            assert not caller_override.committed
+            assert caller_override.sharding.device_set == {devices[1]}
         cells = int(grid.nx) * int(grid.ny) * int(grid.nz)
         entry = [weakref.ref(a) for a in jax.live_arrays()]
 
@@ -80,12 +86,26 @@ def pin(committed_declaration=False):
             name = frame.f_code.co_name
             if not module.startswith('rfx.'):
                 return
+            if graded_override and event == 'call' and name == 'solve_conductors':
+                ancestor = frame.f_back
+                while ancestor is not None:
+                    if ancestor.f_globals.get('__name__') == 'rfx.runners._distributed_nu_execute':
+                        override = ancestor.f_locals['eps_override']
+                        assert override.committed and override.sharding.device_set == {host}, (
+                            'override-host-commit', override.committed, override.sharding)
+                        override_checks.append(True)
+                        break
+                    ancestor = ancestor.f_back
+                else:
+                    raise AssertionError('graded solve caller was not observed')
             if event == 'call' and name in ('commit_product', 'prepare_uniform', 'place',
+                                             'run_nonuniform_distributed_pec',
                                              'recorded_sharded_call'):
                 mark(name + '.entry')
             if event == 'return' and name in ('solve_conductors', 'kernel_conductors',
                                                'sheet_context', 'prepare_uniform',
-                                               'sheet_update_coeffs'):
+                                               'sheet_update_coeffs', 'stage_forward_materials',
+                                               'finish_measurement'):
                 mark(name + '.exit')
                 if name == 'solve_conductors' and arg is not None:
                     exits.extend((a.shape, bool(a.committed and a.sharding.device_set == {host}))
@@ -95,8 +115,14 @@ def pin(committed_declaration=False):
         mark('run_entry')
         sys.setprofile(observe)
         try:
-            result = call_sim(sim, 'run', mesh)
+            result = (call_sim(sim, 'forward', mesh, eps_override=caller_override) if graded_override
+                      else call_sim(sim, 'run', mesh))
             jax.block_until_ready(result)
+            if graded_override:
+                assert override_checks == [True]
+                assert caller_override is original_override
+                assert not caller_override.committed
+                assert caller_override.sharding.device_set == {devices[1]}
             if committed_declaration:
                 assert sim._materials is original_materials
                 assert sim._materials['caller'].eps_r is caller_array
@@ -104,7 +130,10 @@ def pin(committed_declaration=False):
                 assert sim._pf_campaign_ctx is None
         finally:
             sys.setprofile(None)
-    assert any(name == 'prepare_uniform.entry' for name, _ in marks), marks
+    staging = 'run_nonuniform_distributed_pec.entry' if graded_override else 'prepare_uniform.entry'
+    assert any(name == staging for name, _ in marks), marks
+    if graded_override:
+        assert any(name == 'recorded_sharded_call.entry' for name, _ in marks), marks
     assert all(not whole for _, whole in marks), ('B1-prime', marks)
     assert exits and all(ok for _, ok in exits), ('host-commit', exits)
 
@@ -181,3 +210,16 @@ def test_traced_admission_does_not_read_addressability():
         return value
 
     jax.make_jaxpr(probe)(np.float32(1.))
+
+
+
+def test_graded_uncommitted_override():
+    """Graded admission commits its local override and preserves the caller's array."""
+    env = dict(os.environ, JAX_PLATFORMS='cpu',
+               XLA_FLAGS='--xla_force_host_platform_device_count=3', PYTHONDONTWRITEBYTECODE='1')
+    code = ('from tests.contracts.test_multidevice_host_assembly import pin; '
+            'pin(graded_override=True)')
+    child = subprocess.run([sys.executable, '-c', code], env=env,
+                           cwd=Path(__file__).resolve().parents[2],
+                           capture_output=True, text=True, timeout=240)
+    assert child.returncode == 0, child.stdout + child.stderr
