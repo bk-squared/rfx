@@ -12,6 +12,7 @@ LEAF mixin module — it must NEVER do ``from rfx.api import ...`` or
 ``rfx.*`` / stdlib / jax / numpy.
 """
 from __future__ import annotations
+from rfx.model.host_assembly import entry_scope as host_assembly_scope, admit as admit_host_assembly
 
 from rfx.errors import AccuracyWarning, ConfigurationWarning, RfxUnsupported
 
@@ -986,6 +987,7 @@ class _ExecuteMixin:
         )
 
     @_declaration_setup_at_trace_time
+    @host_assembly_scope
     def forward(
         self,
         *,
@@ -1465,6 +1467,7 @@ class _ExecuteMixin:
             self._validate_forward_sparameter_request()
         _line_stub_scope = _line_stub_admit(self, port_s11_freqs)
 
+        self, (eps_override, sigma_override, mu_r_override, pec_mask_override, pec_occupancy_override, design_eps_override, design_sigma_override, design_occupancy_override, rlc_values_override) = admit_host_assembly(self, devices, enabled=distributed, overrides=(eps_override, sigma_override, mu_r_override, pec_mask_override, pec_occupancy_override, design_eps_override, design_sigma_override, design_occupancy_override, rlc_values_override))
         _solve_assembly = self._auto_preflight(skip=skip_preflight, context="forward", prepare=True, distributed=distributed, conformal=bool(self._boundary_spec.conformal_faces()), tfsf_material_overrides=(eps_override, sigma_override, mu_r_override), realization_options=(subpixel_smoothing, bool(self._boundary_spec.conformal_faces())))
 
         # ---- (2,4) stencil fence: reject order=4 on unsupported lanes ----

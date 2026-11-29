@@ -1,0 +1,135 @@
+"""Execution-local admission and alias-preserving host material ownership."""
+from contextlib import contextmanager
+from contextvars import ContextVar, copy_context
+from copy import copy
+from dataclasses import fields, is_dataclass
+from functools import wraps
+
+import jax
+import numpy as np
+
+from rfx.backend import host_cpu_device
+
+_DECISION = ContextVar('rfx_host_assembly', default=None)
+PRODUCT_FIELDS = ('materials', 'pec_cells', 'pec_edges', 'assembly', 'sheets',
+                  'wires', 'sheet_impedance', 'geometry_masks')
+EXCLUDED = {'grid', 'kernel_context', 'realization_table', '_realization_tables',
+            '_realization_record'}
+
+
+def entry_scope(function):
+    """Restore the caller's assembly decision on every execution exit."""
+    @wraps(function)
+    def invoke(*args, **kwargs):
+        return copy_context().run(function, *args, **kwargs)
+    return invoke
+
+
+def walk(value, array, memo=None):
+    """Rebuild explicit containers once per identity, excluding ownership metadata."""
+    if memo is None:
+        memo = {}
+    key = id(value)
+    if key in memo:
+        return memo[key]
+    result = value
+    memo[key] = value
+    if isinstance(value, (jax.Array, jax.core.Tracer, np.ndarray)):
+        result = array(value)
+    elif is_dataclass(value) and not isinstance(value, type):
+        result = copy(value)
+        memo[key] = result
+        for field in fields(value):
+            if field.name not in EXCLUDED and not field.name.startswith('_prepared_'):
+                object.__setattr__(result, field.name, walk(getattr(value, field.name), array, memo))
+    elif isinstance(value, tuple):
+        children = [walk(v, array, memo) for v in value]
+        result = type(value)(*children) if hasattr(value, '_fields') else tuple(children)
+    elif isinstance(value, list):
+        result = [walk(v, array, memo) for v in value]
+    elif isinstance(value, dict):
+        result = {k: walk(v, array, memo) for k, v in value.items()}
+    memo[key] = result
+    return result
+
+
+def material_host_device(devices, *inputs):
+    """Share concreteness and backend admission without the graded warning policy."""
+    from rfx.stepping.slab_setup import _custom_rules_evaluate_concretely
+    leaves = []
+    walk(inputs, lambda a: leaves.append(a) or a)
+    if (len({d.process_index for d in devices}) > 1
+            or any(isinstance(a, jax.Array) and not a.is_fully_addressable for a in leaves)):
+        return None, 'multi-process'
+    if any(isinstance(a, jax.core.Tracer) for a in leaves):
+        return None, 'traced inputs'
+    if not _custom_rules_evaluate_concretely():
+        return None, 'batching transform'
+    try:
+        return host_cpu_device(), None
+    except RuntimeError:
+        return None, 'no CPU backend'
+
+
+def admit(sim, devices, *, enabled=True, overrides=()):
+    """Choose host ownership at the entry and copy admitted concrete declarations."""
+    from rfx.api._dispatch import _staged_by_an_outer_trace
+    from rfx.core.jax_utils import _REGION
+    from rfx.stepping.slab import forward_sharding
+    _DECISION.set(None)
+    devices = tuple(jax.devices() if devices is None and enabled else devices or ())
+    if (not enabled or len(devices) < 2 or _REGION.get() is not None
+            or _staged_by_an_outer_trace()):
+        return sim, overrides
+    if sim._uses_nonuniform_mesh and any((sharding := forward_sharding(a)) is not None and tuple(sharding.spec)[:1] == ('x',) for a in overrides if a is not None):
+        return sim, overrides
+    host, reason = material_host_device(devices, vars(sim), overrides)
+    if reason is not None:
+        return sim, overrides
+    grid = sim._build_nonuniform_grid() if sim._uses_nonuniform_mesh else sim._build_grid()
+    minimum = int(grid.nx) * int(grid.ny) * int(grid.nz)
+
+    def move(a, override=False):
+        if (isinstance(a, jax.Array) and a.committed
+                and (a.size >= minimum or override)
+                and a.sharding.device_set != {host}):
+            if not a.is_fully_addressable or len(a.sharding.device_set) != 1:
+                raise ValueError('whole-grid host placement is unavailable')
+            return jax.device_put(a, host)
+        return a
+
+    try:
+        declaration = walk(vars(sim), move)
+        moved = walk(overrides, lambda a: move(a, sim._uses_nonuniform_mesh))
+    except (ValueError, RuntimeError):
+        return sim, overrides
+    admitted = copy(sim)
+    vars(admitted).update(declaration)
+    _DECISION.set(host)
+    return admitted, moved
+
+
+@contextmanager
+def solve_placement():
+    """Only the conductor solve consumes the entry's host decision."""
+    host = _DECISION.get()
+    if host is None:
+        yield None
+    else:
+        with jax.default_device(host):
+            yield host
+
+
+def commit_product(root, host):
+    """Commit whole-grid fields in place, preserving aliases and the table's root."""
+    if host is None:
+        return root
+    minimum = int(root.grid.nx) * int(root.grid.ny) * int(root.grid.nz)
+    memo = {id(root): root}
+
+    def commit(a):
+        return jax.device_put(a, host) if isinstance(a, jax.Array) and a.size >= minimum else a
+
+    for name in PRODUCT_FIELDS:
+        object.__setattr__(root, name, walk(getattr(root, name), commit, memo))
+    return root

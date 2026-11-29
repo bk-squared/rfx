@@ -1,5 +1,6 @@
 """Run dispatch and setup after public admission."""
 from __future__ import annotations
+from rfx.model.host_assembly import entry_scope as host_assembly_scope, admit as admit_host_assembly
 
 import functools
 
@@ -19,6 +20,7 @@ from rfx.stepping import steps_for_periods
 
 
 @_declaration_setup_at_trace_time(run=True)
+@host_assembly_scope
 def run_after_admission(
     self,
     *,
@@ -86,6 +88,7 @@ def run_after_admission(
     )
     _line_stub_scope = _line_stub_admit(self, s_param_freqs)
 
+    self, _ = admit_host_assembly(self, devices)
     _distributed_run = devices is not None and len(devices) > 1
     _solve_assembly = self._auto_preflight(skip=skip_preflight, context="run", check_ntff="advisory", prepare=True, distributed=_distributed_run, conformal=bool(conformal_pec), realization_options=(subpixel_smoothing, bool(conformal_pec)))
     _diagnostics = _solve_assembly.diagnostics

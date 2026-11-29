@@ -1,0 +1,114 @@
+"""Host assembly owns every whole-grid setup array outside the CPU mesh."""
+from dataclasses import fields, is_dataclass
+import os
+from pathlib import Path
+import subprocess
+import sys
+import weakref
+
+import jax
+import numpy as np
+import pytest
+
+pytestmark = pytest.mark.distributed
+PRODUCT_FIELDS = ('materials', 'pec_cells', 'pec_edges', 'assembly', 'sheets',
+                  'wires', 'sheet_impedance', 'geometry_masks')
+
+
+def array_leaves(value, ancestors=()):
+    """Inspect concrete containers without entering prepared ownership links."""
+    if isinstance(value, jax.Array):
+        yield value
+        return
+    if id(value) in ancestors:
+        return
+    ancestors = (*ancestors, id(value))
+    if is_dataclass(value) and not isinstance(value, type):
+        items = (getattr(value, f.name) for f in fields(value)
+                 if f.name not in ('grid', 'kernel_context', 'realization_table')
+                 and not f.name.startswith('_'))
+    elif isinstance(value, dict):
+        items = value.values()
+    elif isinstance(value, (tuple, list)):
+        items = value
+    else:
+        return
+    for item in items:
+        yield from array_leaves(item, ancestors)
+
+
+def pin(committed_declaration=False):
+    """Count from sharding metadata; retain only weak entry references and scalars."""
+    from tests.contracts.test_multidevice_setup_boundary import scene, call_sim
+    devices = jax.devices('cpu')
+    host, mesh = devices[0], devices[1:3]
+    marks, exits = [], []
+    with jax.default_device(devices[1]):
+        sim = scene('lumped_port', 'uniform')
+        from rfx import Box
+        sim.add_thin_conductor(Box((.012, .003, .003), (.012, .009, .009)),
+                               sigma_bulk=1000., thickness=1e-5)
+        if committed_declaration:
+            sim.add_material('caller', eps_r=jax.device_put(
+                np.full(sim._build_grid().shape, 2., np.float32), devices[1]))
+            sim.add(Box((.008, .003, .003), (.018, .009, .009)), material='caller')
+        grid = sim._build_grid()
+        cells = int(grid.nx) * int(grid.ny) * int(grid.nz)
+        entry = [weakref.ref(a) for a in jax.live_arrays()]
+
+        def mark(name):
+            """Count split spatial shards and every element of replicated arrays."""
+            whole = []
+            for a in jax.live_arrays():
+                if any(a is ref() for ref in entry):
+                    continue
+                sharding = a.sharding
+                split = not sharding.is_fully_replicated and len(sharding.device_set) > 1
+                shape = sharding.shard_shape(a.shape)
+                count = int(np.prod(shape[-3:] if split and len(shape) >= 3 else shape))
+                if count >= cells:
+                    whole.extend((str(d), a.shape, str(a.dtype))
+                                 for d in sharding.device_set if d in mesh)
+            marks.append((name, whole))
+            assert not whole, ('B1-prime', name, whole)
+
+        def observe(frame, event, arg):
+            """Observe production boundaries without retaining frame or array objects."""
+            module = frame.f_globals.get('__name__', '')
+            name = frame.f_code.co_name
+            if not module.startswith('rfx.'):
+                return
+            if event == 'call' and name in ('commit_product', 'prepare_uniform', 'place',
+                                             'recorded_sharded_call'):
+                mark(name + '.entry')
+            if event == 'return' and name in ('solve_conductors', 'kernel_conductors',
+                                               'sheet_context', 'prepare_uniform',
+                                               'sheet_update_coeffs'):
+                mark(name + '.exit')
+                if name == 'solve_conductors' and arg is not None:
+                    exits.extend((a.shape, bool(a.committed and a.sharding.device_set == {host}))
+                                 for field in PRODUCT_FIELDS
+                                 for a in array_leaves(getattr(arg, field)) if a.size >= cells)
+                    assert exits and all(ok for _, ok in exits), ('host-commit', exits)
+        mark('run_entry')
+        sys.setprofile(observe)
+        try:
+            result = call_sim(sim, 'run', mesh)
+            jax.block_until_ready(result)
+        finally:
+            sys.setprofile(None)
+    assert any(name == 'prepare_uniform.entry' for name, _ in marks), marks
+    assert all(not whole for _, whole in marks), ('B1-prime', marks)
+    assert exits and all(ok for _, ok in exits), ('host-commit', exits)
+
+
+@pytest.mark.parametrize('committed_declaration', [False, True])
+def test_host_assembly(committed_declaration):
+    env = dict(os.environ, JAX_PLATFORMS='cpu',
+               XLA_FLAGS='--xla_force_host_platform_device_count=3', PYTHONDONTWRITEBYTECODE='1')
+    code = ('from tests.contracts.test_multidevice_host_assembly import pin; '
+            f'pin({committed_declaration!r})')
+    child = subprocess.run([sys.executable, '-c', code], env=env,
+                           cwd=Path(__file__).resolve().parents[2],
+                           capture_output=True, text=True, timeout=240)
+    assert child.returncode == 0, child.stdout + child.stderr

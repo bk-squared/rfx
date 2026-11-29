@@ -1,5 +1,6 @@
 """Shared graded distributed assembly, staging and forward packaging."""
 from __future__ import annotations
+from rfx.model.host_assembly import entry_scope as host_assembly_scope, admit as admit_host_assembly
 from rfx._warning_origin import user_stacklevel
 from rfx.errors import ConfigurationWarning
 import math
@@ -23,6 +24,7 @@ def _require_wrapped_records(records, step_kind):
             f"Graded multi-device {names} require the wrapped step; PMC is not supported")
 
 
+@host_assembly_scope
 def execute_from_materials(
     self,
     *, lane: str = "fwd_distributed_nu", subpixel_smoothing=False,
@@ -118,6 +120,7 @@ def execute_from_materials(
                     f"{d!r} is not in jax.devices() "
                     f"(available={len(available)} devices)."
                 )
+    self, (eps_override, sigma_override, pec_mask_override, pec_occupancy_override) = admit_host_assembly(self, devices, overrides=(eps_override, sigma_override, pec_mask_override, pec_occupancy_override))
     n_devices = len(devices)
 
     # ---- Build the NU grid up front for preflight metrics ----
