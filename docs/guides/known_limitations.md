@@ -549,24 +549,40 @@ memory per step, about 0.21 GB at 74 000 steps (from that slope, an estimate). I
 grows by 12.2 kB per step; the cause of that growth is not known. What to do: nothing for
 records that fit; the fix is planned.
 
-### On a radiating device, the coax calculators' S11 includes coupling from their open feed end.
+### On an open device end, the coax calculators' S11 changes with the line length by up to 4.9e-3.
 
 Tracker: #2975
 
 `compute_coaxial_line_reflection`, `compute_coaxial_two_port` and `compute_coax_msl_transition`
-end each coax line just past its matched feed sheet and leave the line open behind it.
-When the device at the far end radiates, as an open line end or an antenna does, the open
-feed end couples to it through the device's surroundings, and S11 includes that coupling.
+drive their line with a one-sided TEM plane source and read S11 from probe planes between the
+source and the device. When the device end is open to the domain, as an open line end or an
+antenna is, the returned S11 depends on the length of line between the probes and the source, also
+where a model of the source's near field puts it below 1e-6 at the probes. Doubling that length
+changed S11 by as much as 1.5e-3 to 3.0e-3 (the largest per mesh and band) on a coax of radii
+1 mm / 6 mm (three meshes, 0.45-4.5 GHz) and 4.4e-3 to 4.9e-3 on an SMA-size coax of radii
+0.635 / 2.055 mm (two meshes, 1-18 GHz), both filled with eps_r 2.1. With the device end shorted,
+the same lengths changed S11 by at most 8.4e-6 on nine of these mesh and band cases.
 
-On a 40 mm open-ended line in a 12 x 12 mm box with 0.5 mm cells, the S11 of
-`compute_coaxial_line_reflection` differs by 1.5e-4 to 2.7e-4 at 4-6 GHz from the
-`run()`/`forward()` coax port, whose feed end is capped. With the device shorted, 89-96 % of
-that difference goes away. The calculator does not accept user geometry, so the shorted case
-was measured on a `run()` model that reproduces the calculator bit for bit.
+Four changes of the 1 mm / 6 mm line, on one mesh and 39 bins at 1.5-4.5 GHz, locate it:
+- The feed end closed by a shielded section and a PEC cap, as the `run()` coax port closes it:
+  the change stays, at a median 0.66 of the open-fed line's.
+- The device end closed by a shield (the shell and fill continue past a matched resistor to a PEC
+  cap): the change falls to 2e-9 to 5e-7, below the shorted line's.
+- A box 40 mm or 92 mm wide instead of 24 mm: the open line's S11 moves by at most 1.3e-3 of the
+  change, so the box width has no effect.
+- A PEC ground plane at the device plane, ending 1 mm short of the absorbing layers, as a
+  connector on a board: the change stays at 0.32 to 0.70 of the open line's (median 0.61), at
+  most 9.26e-4 and under 1e-3 at every bin.
 
-Only `compute_coaxial_line_reflection` was measured. The two-port and coax→microstrip
-calculators have the same open feed end and were not measured. They refuse an extra flux
-monitor that reaches the open side of a feed.
+The change therefore enters by the open device end, not by the calculators' open feed end.
+Whether it passes through the 1 mm slot between the ground plane's rim and the absorbers or arises
+at the opening itself is not decided. On a 40 mm open-ended line the S11 of
+`compute_coaxial_line_reflection` differs from the `run()` coax port's by 1.5e-4 to 2.7e-4 at
+4-6 GHz, and shorting the device removes 89-96 % of it. Whether the `run()`/`forward()` coax
+port's S11 changes with the line length on an open end was not measured.
+
+Only `compute_coaxial_line_reflection` was measured. The two-port and coax→microstrip calculators
+build their lines with the same builder and stamps and were read only.
 
 ### The record-tail witness can report a record settled while a slow mode above `freq_max` holds the tail.
 
