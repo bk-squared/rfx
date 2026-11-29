@@ -19,7 +19,7 @@ def scene(name):
     from rfx import Simulation, Box, GaussianPulse, DebyePole, LorentzPole
     pulse = GaussianPulse(f0=5e9, bandwidth=.8)
     if name == 'bar':
-        sim = Simulation(freq_max=10e9, domain=(1.008, .048, .176), dx=.001,
+        sim = Simulation(freq_max=10e9, domain=(1.007, .047, .175), dx=.001,
                          boundary='cpml', cpml_layers=8, snap='declared')
         grid = sim._build_grid()
         assert grid.shape == (1024, 64, 192), grid.shape
