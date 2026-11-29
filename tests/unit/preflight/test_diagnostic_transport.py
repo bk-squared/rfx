@@ -420,11 +420,13 @@ def test_research_subgrid_result_keeps_its_report(topology, monkeypatch):
     record = Diagnostic('transport.marker', 'info', 'fixture', 'report retained', {})
     report = PreflightReport([PreflightIssue(record)])
     monkeypatch.setattr(sim, '_preflight_impl', lambda **kwargs: report)
-    with pytest.warns(UserWarning):
+    with pytest.warns(UserWarning) as caught:
         result = sim.run(
             n_steps=2,
             compute_s_params=False,
         )
+    assert not any('preflight found' in str(w.message) for w in caught)
+    assert not any(record.message in str(w.message) for w in caught)
     assert result.diagnostics == (record,)
     assert result.time_series.shape[0] == 2
 
