@@ -311,20 +311,28 @@ def test_fallback_clause_mutation(clause):
     old, selection = FALLBACK_CLAUSES[clause]
     source = textwrap.dedent(inspect.getsource(_CampaignStaticsContext.metal))
     assert old in source
-    new = 'except RfxUnsupported:' if clause == 'refusal' else ''
+    new = 'except ():' if clause == 'refusal' else ''
     script = f"""
 import pytest
 import rfx.preflight.realization as context
+class Witness:
+    def pytest_runtest_makereport(self, item, call):
+        if call.when == 'call' and call.excinfo is not None:
+            frames = [entry.name for entry in call.excinfo.traceback]
+            expected = __import__('rfx.errors', fromlist=['RfxRefusal']).RfxRefusal if {clause!r} == 'refusal' else AssertionError
+            if call.excinfo.errisinstance(expected) and item.originalname in frames:
+                print('FALLBACK_IN_PIN ' + item.nodeid, file=__import__('sys').stderr)
 scope = dict(context._CampaignStaticsContext.metal.__globals__)
 exec({source.replace(old, new)!r}, scope)
 context._CampaignStaticsContext.metal = scope['metal']
-raise SystemExit(pytest.main(['tests/contracts/test_coax_preflight_bore.py::{selection}', '-q', '-o', 'addopts=', '--tb=short']))
+raise SystemExit(pytest.main(['tests/contracts/test_coax_preflight_bore.py::{selection}', '-q', '-o', 'addopts=', '--tb=short'], plugins=[Witness()]))
 """
     result = subprocess.run([sys.executable, '-c', script], capture_output=True, text=True,
                             env=dict(os.environ, PYTEST_ADDOPTS=''))
     print(f'fallback {clause}: exit={result.returncode}\n{result.stdout}\n{result.stderr}', file=sys.stderr)
     assert result.returncode == 1
     assert selection in result.stdout
+    assert 'FALLBACK_IN_PIN tests/contracts/test_coax_preflight_bore.py::' + selection in result.stderr
 
 
 if __name__ == "__main__":
