@@ -58,7 +58,7 @@ def material_host_device(devices, *inputs):
     from rfx.stepping.slab_setup import _custom_rules_evaluate_concretely
     leaves = []
     walk(inputs, lambda a: leaves.append(a) or a)
-    if (len({d.process_index for d in devices}) > 1
+    if (any(d.process_index != jax.process_index() for d in devices)
             or any(isinstance(a, jax.Array) and not a.is_fully_addressable for a in leaves)):
         return None, 'multi-process'
     if any(isinstance(a, jax.core.Tracer) for a in leaves):
