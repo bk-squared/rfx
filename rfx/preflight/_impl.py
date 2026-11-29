@@ -317,9 +317,8 @@ def run_preflight_gate(issues, context: str, stacklevel: int = 3) -> None:
         hint = ("pass skip_preflight=True to bypass" if not realized_refusals else
                 ("skip_preflight=True bypasses only the non-realization errors; "
                  if realized_refusals < len(errors) else "") +
-                "skip_preflight=True does not bypass a realization refusal: "
-                'use Simulation(..., snap="declared") to report it as a warning, '
-                "or apply the remedy in the message")
+                "skip_preflight=True does not bypass a realization refusal; "
+                "apply the remedy in the message")
 
         raise diagnostic_refusal(
             RfxRefusal(

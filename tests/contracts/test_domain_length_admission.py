@@ -52,7 +52,7 @@ def execute(sim, path, entry):
 def test_domain_admission_by_boundary_and_profile(path, profiled, kind, entry, monkeypatch):
     """Unprofiled absorbers report rounding; existing wall/profile checks remain.
 
-    Eleven versus10.3mm misses by700/103percent. Walls round to10mm;
+    Eleven versus 10.3 mm misses by 700/103 percent. Walls round to 10 mm;
     an explicit unprofiled periodic x requires dividing spacing earlier.
     """
     from rfx.model import realization_verdict as verdict
@@ -146,10 +146,56 @@ def test_solved_period_refused_with_lengths_cells_and_remedy(entry, snap, kind):
     assert "declared 14.3 cells (0.0143 m)" in message
     assert "realized 15 cells (0.015 m)" in message
     assert "whole number of cells" in message
-    assert "spacing profile" in message
+    assert "spacing profile" not in message
+    if entry != "preflight":
+        assert 'snap="declared"' not in message
     if kind != "methodB":
         assert "declared 18.3 cells (0.0183 m)" in message
         assert "realized 19 cells (0.019 m)" in message
+
+
+def test_absorber_information_obeys_strict_preflight_contract():
+    """Strict lists every finding; non-strict retains information silently."""
+    sim = scene("uniform", "cpml", False)
+    sim.add_port((.004, .004, .004), "ez")
+    sim.add_probe((.007, .004, .004), "ez")
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        report = sim.preflight(check_ntff=False, check_resolution=False)
+    finding, = [item for item in report if item.loc == "domain"]
+    assert finding.severity == "info"
+    assert caught == []
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        with pytest.raises(ValueError, match="preflight \\(strict\\) found") as error:
+            sim.preflight(strict=True, check_ntff=False, check_resolution=False)
+    assert str(finding) in str(error.value)
+    assert "declared 0.0103 m, realized 0.011 m (11 cells" in str(error.value)
+    info, = [item for item in error.value.diagnostics if item.subject == "domain"]
+    assert info.severity == "info"
+    assert caught == []
+
+
+@pytest.mark.parametrize("entry", ("preflight", "run", "forward"))
+def test_zero_depth_tfsf_period_is_not_owned_by_wall_snap(entry):
+    """Zero absorber depths do not turn a solved period into a wall warning."""
+    sim = Simulation(30e9, (.024, .0183, .0143), dx=.001,
+                     cpml_layers=0, snap="declared")
+    sim.add_tfsf_source(f0=15e9, bandwidth=.15, margin=3)
+    grid = sim._build_grid()
+    from rfx.model.realization_integrals import quantities
+    assert not ({"y", "z"} & quantities(grid)["early_domain_axes"])
+    if entry == "preflight":
+        report = sim.preflight(check_ntff=False, check_resolution=False)
+        finding, = [item for item in report if item.loc == "domain"]
+        assert finding.severity == "error"
+        message = str(finding)
+    else:
+        with pytest.raises(ValueError, match="realization domain") as error:
+            execute(sim, "uniform", entry)
+        message = str(error.value)
+    assert "declared 14.3 cells (0.0143 m)" in message
+    assert "whole number of cells" in message
 
 
 @pytest.mark.parametrize("path,profiled", PATHS)

@@ -192,8 +192,7 @@ def judge_realization(table, snap):
         if periodic_mismatch:
             severity = "error"
             remedy = ("A periodic or Bloch length is the solved period; use a length "
-                      "that is a whole number of cells, or supply a spacing profile "
-                      "whose sum equals the declared length.")
+                      "that is a whole number of cells.")
         for a in axes:
             if a.declared_intervals_m:
                 detail += (f"; {a.axis} periodic union declared {a.declared_intervals_m} m, "
@@ -395,6 +394,12 @@ def admit_sheet_sizes(sim, conductors, legacy_findings, conformal):
     return legacy
 
 
+def is_domain_information(finding):
+    """Absorbing-domain rounding is retained without a Python warning."""
+    return (finding.severity == "info" and finding.code == "realization"
+            and finding.loc == "domain")
+
+
 def deliver_findings(table, findings):
     """Deliver newly formed findings once, before any stepping call."""
     import warnings
@@ -410,8 +415,7 @@ def deliver_findings(table, findings):
         finding._realization_delivered = True
         if finding.severity == "error":
             errors.append(str(finding))
-        elif not (finding.severity == "info" and finding.code == "realization"
-                  and finding.loc == "domain"):
+        elif not is_domain_information(finding):
             warnings.warn(PreflightWarning(str(finding), code=finding.code,
                 severity=finding.severity, loc=finding.loc, source=finding.source,
                 **retained_subjects(finding)),

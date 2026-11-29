@@ -3124,7 +3124,28 @@
           "n_cells": 912
         }
       },
-      "preflight": []
+      "preflight": [
+        {
+          "code": "realization",
+          "loc": "domain",
+          "numbers": [
+            0.1,
+            0.102429089817,
+            41.0,
+            2.42908981667,
+            0.1,
+            0.102429089817,
+            41.0,
+            2.42908981667,
+            0.1,
+            0.102429089817,
+            41.0,
+            2.42908981667
+          ],
+          "severity": "info",
+          "source": "judge_realization"
+        }
+      ]
     },
     "examples/tutorials/resonance_harminv.py::build_cavity::default": {
       "fidelity": {
@@ -10042,6 +10063,18 @@
           ],
           "severity": "warning",
           "source": "_validate_cfg_pec_faces_with_finite_pec"
+        },
+        {
+          "code": "realization",
+          "loc": "domain",
+          "numbers": [
+            0.001254,
+            0.00127,
+            10.0,
+            1.27591706539
+          ],
+          "severity": "info",
+          "source": "judge_realization"
         },
         {
           "code": "realization",
