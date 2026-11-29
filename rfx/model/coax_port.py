@@ -92,7 +92,22 @@ def deferred_coax_sources(*, spec, magnetic_sources, materials):
 
 
 def coax_port_stage(sim, grid, materials, root, *, n_steps):
-    """Build the shared bore, line and pin masks without delivering a product."""
+    """Build the shared coax stage without delivering a product.
+
+    Return ``(root, layout, line, bore, edge_bore, cells, edges)``:
+    root is the bore-cleared realized conductor product; layout holds the
+    line, source and measurement indices; line holds the coax materials,
+    conductors and drive; bore is the cleared cell mask; edge_bore holds
+    the three cleared edge masks; cells is the line-and-pin PEC cell mask;
+    edges holds that stamp's three realized PEC edge masks.
+
+    Raise RfxUnsupported for insufficient absorber clearance or line length,
+    an NTFF box that does not contain the shell/reference/pin, traced materials,
+    dispersive or Kerr material, mu_r != 1, sigma_film, surface_impedance_f0
+    or a lumped RLC stamp inside the bore, user PEC in front of the reference
+    plane not admitted by terminates=, or a pin tip within one cell of a
+    z absorber. Other exceptions propagate.
+    """
     from rfx.boundaries.pec import realized_pec_edge_masks
     port = sim._coaxial_ports[0]
     pads = tuple(getattr(grid, f'pad_{a}_{s}') for a in 'xyz' for s in ('lo', 'hi'))
