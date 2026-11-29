@@ -110,7 +110,8 @@ def test_cpml_domain_admitted_on_every_pass(lane, monkeypatch):
     assert len(domain_findings) == 1
     assert domain_findings[0].severity == "info"
     declared = np.asarray(sim._declared_mesh["_domain"])
-    realized = np.ceil(declared / sim._dx) * sim._dx
+    spacing = float(sim._build_grid().dx)
+    realized = np.ceil(declared / spacing) * spacing
     for axis, drawn, built in zip("xyz", declared, realized):
         assert f"{axis}: declared {drawn:.12g} m, realized {built:.12g} m" in domain_findings[0]
     assert [str(w.message) for w in caught if "realization domain" in str(w.message)] == []
