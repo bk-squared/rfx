@@ -1,0 +1,68 @@
+{
+  "preflight": {
+    "issues": [
+      {
+        "code": "coax_declared_short",
+        "loc": null,
+        "numbers": [
+          0.0,
+          0.0
+        ],
+        "severity": "info",
+        "source": "_check_coax_declared_short"
+      },
+      {
+        "code": "no_sources",
+        "loc": null,
+        "numbers": [],
+        "severity": "warning",
+        "source": "_validate_cfg_no_sources"
+      },
+      {
+        "code": "pec_box_one_cell",
+        "loc": null,
+        "numbers": [
+          1.0,
+          20260906.0,
+          0.0,
+          1.5,
+          2.0,
+          1.5,
+          2.0,
+          1.0
+        ],
+        "severity": "warning",
+        "source": "_validate_cfg_pec_realization"
+      },
+      {
+        "code": "thin_absorber",
+        "loc": "x_lo, x_hi, y_lo, y_hi, z_lo, z_hi",
+        "numbers": [
+          4.0,
+          4.0,
+          4.0,
+          4.0,
+          4.0,
+          4.0,
+          1.0,
+          4.0,
+          -20.0,
+          2.0,
+          -23.0,
+          10.0,
+          -17.0,
+          30.0,
+          -6.0,
+          1.0,
+          8.0,
+          16.0
+        ],
+        "severity": "warning",
+        "source": "_validate_cfg_thin_absorber"
+      }
+    ],
+    "n_errors": 0,
+    "n_issues": 4,
+    "ok": true
+  }
+}

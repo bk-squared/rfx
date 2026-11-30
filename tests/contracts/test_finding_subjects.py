@@ -74,9 +74,9 @@ def test_code_completeness():
     found = {code for _, _, code in sites} - OUTSIDE_GENERAL.keys()
     assert found <= CODE_SCOPE.keys(), sorted(found - CODE_SCOPE.keys())
     assert CODE_SCOPE.keys() <= found, sorted(CODE_SCOPE.keys() - found)
-    assert len(CODE_SCOPE) == 103
+    assert len(CODE_SCOPE) == 104
     assert {scope: list(CODE_SCOPE.values()).count(scope) for scope in set(CODE_SCOPE.values())} == {
-        'object': 73, 'place': 2, 'model': 26, 'mixed': 2}
+        'object': 74, 'place': 2, 'model': 26, 'mixed': 2}
 
 
 def check_report(sim, report, *, unavailable_labels=None):
@@ -120,6 +120,9 @@ def check_report(sim, report, *, unavailable_labels=None):
 
 
 SCENES = {
+    'coax_declared_short': {
+        'coax_declared_short': [('geometry[0]', 'coaxial_port[0]')],
+        'pec_box_one_cell': [('geometry[0]',)]},
     'absorber_probe_outside': {'absorber_overlap': [('probe[0]',)],
                                'absorber_point_refused': [('probe[0]',)],
                                'absorber_proximity': [('port[0]',)]},
