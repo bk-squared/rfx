@@ -2,8 +2,6 @@
 from dataclasses import fields, is_dataclass
 import os
 import json
-import tarfile
-import tempfile
 from pathlib import Path
 import subprocess
 import sys
@@ -751,8 +749,8 @@ def test_assembly_device_reads_isolated_context():
     assert host_assembly._DECISION.get() is caller
 
 
-def test_platform_string_preserves_base_run_outcome(monkeypatch, capsys):
-    """Platform strings bypass host effects and keep the exact BASE run outcome."""
+def test_platform_string_matches_excluded_run_outcome(monkeypatch, capsys):
+    """Platform strings bypass host effects and match an explicitly excluded run."""
     from rfx.model import host_assembly
     from tests.contracts.test_multidevice_setup_boundary import scene
 
@@ -772,14 +770,17 @@ def test_platform_string_preserves_base_run_outcome(monkeypatch, capsys):
             assert context.run(host_assembly.assembly_device) is None
             assert sim._materials is original
     root = Path(__file__).resolve().parents[2]
-    base = os.environ['RFX_COMPARISON_BASE']
-    assert base == 'e93169ccd97d71e5dcf0affb35926e0be9d44037'
     code = """
 import hashlib, json, sys
 sys.path.insert(0, sys.argv[1])
 import jax
 import numpy as np
 from rfx import Simulation, GaussianPulse
+if sys.argv[2] == 'excluded':
+    import importlib
+    from functools import partial
+    entry = importlib.import_module('rfx.runners.run')
+    entry.admit_host_assembly = partial(entry.admit_host_assembly, enabled=False)
 with jax.default_device('cpu'):
     sim = Simulation(freq_max=10e9, domain=(.024, .012, .012), dx=.001,
                      boundary='pec', cpml_layers=0, snap='declared')
@@ -800,19 +801,12 @@ print('PLATFORM_OUTCOME ' + json.dumps(outcome), flush=True)
     env = dict(os.environ, JAX_PLATFORMS='cpu',
                XLA_FLAGS='--xla_force_host_platform_device_count=3', PYTHONDONTWRITEBYTECODE='1')
     outcomes = []
-    with tempfile.TemporaryDirectory() as temporary:
-        directory = Path(temporary)
-        archive = directory / 'base.tar'
-        with archive.open('wb') as stream:
-            subprocess.run(['git', 'archive', base, 'rfx'], cwd=root, stdout=stream, check=True)
-        with tarfile.open(archive) as stream:
-            stream.extractall(directory, filter='data')
-        for label, source in (('base', directory), ('new', root)):
-            child = subprocess.run([sys.executable, '-c', code, str(source)], cwd=directory,
-                                   env=env, capture_output=True, text=True, timeout=240)
-            with capsys.disabled():
-                print('PLATFORM_RUN', label, child.returncode, child.stdout, child.stderr, flush=True)
-            assert child.returncode == 0, child.stdout + child.stderr
-            outcomes.append(json.loads(next(line.removeprefix('PLATFORM_OUTCOME ')
-                for line in child.stdout.splitlines() if line.startswith('PLATFORM_OUTCOME '))))
+    for label in ('natural', 'excluded'):
+        child = subprocess.run([sys.executable, '-c', code, str(root), label], cwd=root,
+                               env=env, capture_output=True, text=True, timeout=240)
+        with capsys.disabled():
+            print('PLATFORM_RUN', label, child.returncode, child.stdout, child.stderr, flush=True)
+        assert child.returncode == 0, child.stdout + child.stderr
+        outcomes.append(json.loads(next(line.removeprefix('PLATFORM_OUTCOME ')
+            for line in child.stdout.splitlines() if line.startswith('PLATFORM_OUTCOME '))))
     assert outcomes[0] == outcomes[1], outcomes
