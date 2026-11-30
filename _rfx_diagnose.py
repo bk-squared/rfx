@@ -1,4 +1,7 @@
-"""Start the environment checker even when the simulator cannot import."""
+"""Start the environment checker even when the simulator cannot import.
+
+The import-failure report mirrors the header and summary format in rfx.diagnostics.
+"""
 
 from __future__ import annotations
 
