@@ -1,10 +1,8 @@
 """Measure returned Kottke PEC slab S against the independent TE10 slab."""
 
 import gc
-import hashlib
 import json
 import math
-from pathlib import Path
 import sys
 import time
 
@@ -127,8 +125,8 @@ def _measure_slab(order, layers, duration, expected):
           settling_db=result.settling_db, settling_witness=witness,
           witnessed=witnessed, column_power=np.sum(np.abs(s)**2, axis=0),
           sigma_max=np.linalg.svd(np.moveaxis(s, -1, 0), compute_uv=False)[:, 0])
-    assert np.isfinite(s).all(), "Non-finite public returned S; stop"
-    assert not np.all(actual[0] == 0), "Exactly zero dielectric reflection; report to core"
+    assert np.isfinite(s).all(), "Non-finite public returned S"
+    assert not np.all(actual[0] == 0), "Exactly zero dielectric reflection"
     observed = {"order": order, "duration_s": duration,
                 "magnitude": actual, "error_db": error_db,
                 "witnessed": witnessed}
@@ -147,16 +145,17 @@ def _assert_witnessed_magnitude(observed):
 
 @pytest.mark.slow
 def test_kottke_default_reference_dielectric_slab_coverage():
-    """Retain the accepted three-mesh and three-record weekly coverage."""
+    """Compare three meshes and three record lengths with the TE10 slab."""
     expected = _expected()
     _emit("design", freqs_hz=FREQS, expected_magnitude=expected,
-          durations_s=DURATIONS, meshes=MESHES,
-          instrument_sha256=hashlib.sha256(Path(__file__).read_bytes()).hexdigest())
+          durations_s=DURATIONS, meshes=MESHES)
     observed = [_measure_slab(order, layers, duration, expected)
                 for order, layers in MESHES for duration in DURATIONS]
     _emit("complete-curves", observations=observed)
     final = [row for row in observed if row["duration_s"] == DURATIONS[-1]]
     _assert_witnessed_magnitude(final)
+    errors = np.abs(np.stack([row["error_db"] for row in final]))
+    assert (np.diff(errors, axis=0) < 0).all(), "S11 and S21 magnitude errors must fall with refinement"
 
 
 def test_kottke_default_reference_coarse_slab():

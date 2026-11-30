@@ -9,7 +9,7 @@ from rfx.stepping import uniform_loop
 
 
 class _StepReached(BaseException):
-    """Stop an admitted control at its first uniform runner without stepping."""
+    """Signal that a control reached its prescribed boundary before stepping."""
 
 
 def _guide(eps_r=1, *, local=False):
@@ -49,25 +49,42 @@ def test_kottke_unrepresented_reference_refused_before_step(monkeypatch, route, 
     message = str(raised.value)
     for expected in (f"port_reference_sims[{index}]", "kottke_pec", "#3125",
                      "eps_r=[4.0]", "port medium eps_r=1", "each reference port section",
+                     "matched straight reference guide", "not a validated remedy",
                      "homogeneous straight guide", "omit port_reference_sims",
                      "not a junction remedy", "subpixel_smoothing=False"):
         assert expected in message
 
 
-@pytest.mark.parametrize("device_eps,reference_eps,smoothing", [
-    (1, 1, "kottke_pec"),
-    (4, 4, "kottke_pec"),
-    (1, 4, False),
-])
-def test_matching_medium_and_smoothing_off_remain_admitted(
-    monkeypatch, device_eps, reference_eps, smoothing,
-):
+def _stop_after_setup(monkeypatch):
+    """Run the real setup checks, then stop before any field step."""
+    build_setup = uniform_loop._build_step_setup
+
+    def checked_setup(*args, **kwargs):
+        build_setup(*args, **kwargs)
+        raise _StepReached
+
+    monkeypatch.setattr(uniform_loop, "_build_step_setup", checked_setup)
+
+
+@pytest.mark.parametrize("device_eps", [1, 4])
+def test_matching_medium_completes_runner_setup(monkeypatch, device_eps):
     device = _guide(device_eps)
-    references = [_guide(reference_eps), _guide(reference_eps)]
+    references = [_guide(device_eps), _guide(device_eps)]
+    _stop_after_setup(monkeypatch)
+    with pytest.raises(_StepReached):
+        device.compute_waveguide_s_matrix(
+            n_steps=2, normalize="flux", subpixel_smoothing="kottke_pec",
+            port_reference_sims=references,
+        )
+
+
+def test_smoothing_off_bypasses_kottke_guard_before_section_checks(monkeypatch):
+    device = _guide()
+    references = [_guide(4), _guide(4)]
     monkeypatch.setattr(uniform_loop, "run", _stop_before_step)
     with pytest.raises(_StepReached):
         device.compute_waveguide_s_matrix(
-            n_steps=2, normalize="flux", subpixel_smoothing=smoothing,
+            n_steps=2, normalize="flux", subpixel_smoothing=False,
             port_reference_sims=references,
         )
 
@@ -108,3 +125,15 @@ def test_three_port_local_reference_refused_before_step(monkeypatch, route, inde
     for expected in (f"port_reference_sims[{index}]", "eps_r=[4.0]",
                      "port medium eps_r=1", "#3125"):
         assert expected in message
+
+
+@pytest.mark.parametrize("route", ["compute_waveguide_s_matrix", "compute_s_matrix"])
+def test_three_port_matching_medium_completes_runner_setup(monkeypatch, route):
+    device = _three_port_guide()
+    references = [_three_port_guide() for _ in range(3)]
+    _stop_after_setup(monkeypatch)
+    with pytest.raises(_StepReached):
+        getattr(device, route)(
+            n_steps=2, normalize="flux", subpixel_smoothing="kottke_pec",
+            port_reference_sims=references,
+        )
