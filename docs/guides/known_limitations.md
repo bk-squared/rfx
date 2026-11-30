@@ -457,6 +457,21 @@ memory. What to do: call `clear_inspection_cache()` after inspecting a model you
 
 ## Ports and extraction
 
+### The port-matrix passivity check tests each input column separately
+
+Tracker: #3167
+
+`validate_port_smatrix(..., check_passivity=True)` computes
+`sum_i |S_ij|^2` for each driven port and frequency and compares it with
+`passivity_limit + passivity_tol`. It does not check every simultaneous
+combination of input waves. For the symmetric two-port matrix whose entries
+are all 0.6, each column power is 0.72, so the default check passes, while the
+largest singular value is 1.2 (equal-phase input has a power gain of 1.44).
+A passing check therefore does not establish that a power-normalized S matrix
+is passive. Assess multi-port passivity using the largest singular value of
+the raw, power-normalized S matrix at each frequency. Amplitude rescaling for
+a reciprocity comparison is not a passivity measurement.
+
 ### The staircased coax line can be 40–44 ohm for a drawn 48.6-ohm line.
 
 Tracker: #1958
