@@ -22,6 +22,20 @@ not an accuracy guarantee, and a preflight pass is not a convergence study.
 
 ## General constraints
 
+### The settling check's partial SVD can cost more than full SVD when it falls back
+
+Tracker: #3135
+
+The partial SVD is attempted even on records where that attempt does not save work.
+If certification is unresolved, a full SVD follows, so both attempts count toward
+the settling check's time. On the synthetic noise grid, 454 of 600 calls fell back;
+their combined time was 3.14 times full SVD alone, with per-cell ratios from 1.39
+to 6.30, against the design's model of at most 2. On the five solver records,
+the partial path took 0.057 to 0.32 of full SVD's time. Budget for the fallback
+cost on noisy records; a rule for skipping an unprofitable partial attempt is
+reserved for design after the 12-07 tag. Direct public `matrix_pencil` calls
+retain full SVD. The numerical comparisons passed; cost is reported separately.
+
 ### Traced full-tensor CPU builds on older jaxlib issue pieces serially
 
 Tracker: #2095
