@@ -121,8 +121,8 @@ def assemble(sim, grid, materials, conductors, cells, sheets, wires, *,
             material_drive.append(None)
     if (ports_present or sim._msl_ports) and not overridden:
         from rfx.model.materials import with_components
-        from rfx.model.host_assembly import _DECISION
-        if _DECISION.get() is not None:
+        from rfx.model.host_assembly import assembly_device
+        if assembly_device() is not None:
             final_drive_model = sc.dispersive_drive_model(
                 materials, debye_spec, lorentz_spec, grid,
                 in_program=in_program, field_dtype=field_dtype)

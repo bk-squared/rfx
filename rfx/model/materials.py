@@ -633,9 +633,9 @@ class EdgePoles:
             poles = [replace(p, delta=p.delta[window], kappa=p.kappa[window],
                              centres=tuple(a[w] for a, w in zip(p.centres, window)))
                      if isinstance(p, SampledPoleMap) else p for p in poles]
-            from rfx.model.host_assembly import _DECISION, coefficient_device
+            from rfx.model.host_assembly import assembly_device, coefficient_device
             local_masks = [m if m is None else m[window] for m in masks]
-            if _DECISION.get() is not None:
+            if assembly_device() is not None:
                 target = coefficient_device()
                 local_masks = jax.tree.map(lambda a: place(a, target), local_masks)
             cut = (poles, local_masks)
@@ -778,10 +778,10 @@ def e_update_coefficient_at(materials, cell, component, dt,
     """
     c = getattr(materials, "components", None)
     axis = {"ex": 0, "ey": 1, "ez": 2}[str(component).lower()]
-    from rfx.model.host_assembly import _DECISION, coefficient_device
+    from rfx.model.host_assembly import assembly_device, coefficient_device
     from rfx.stepping.slab import place
     gathered = None
-    if _DECISION.get() is not None and tensor_operand_at(materials, cell, component) is None:
+    if assembly_device() is not None and tensor_operand_at(materials, cell, component) is None:
         from rfx.core.yee import cell_component_e_materials
         raw = c.cells_view if isinstance(c, ComponentMaterials) else materials
         model_grid = c.grid if isinstance(c, EdgePoles) else grid
@@ -793,8 +793,8 @@ def e_update_coefficient_at(materials, cell, component, dt,
     if isinstance(c, EdgePoles):
         eps, sigma = gathered if gathered is not None else e_update_material_at(materials, cell, component, periodic, grid=grid)
         terms = c.at(cell, dt)
-        from rfx.model.host_assembly import _DECISION
-        if _DECISION.get() is not None:
+        from rfx.model.host_assembly import assembly_device
+        if assembly_device() is not None:
             terms = jax.tree.map(lambda a: place(a, eps.sharding), terms)
         if terms[0] is not None or terms[1] is not None:
             return _ade_cb(eps, sigma, dt, axis, *terms)
@@ -818,8 +818,8 @@ def e_update_coefficient_at(materials, cell, component, dt,
             dt_terms = (alpha[pole_cell], tuple(b[pole_cell] for b in beta))
         if c.lorentz is not None:
             lt_terms = jax.tree.map(lambda value: value[pole_cell], c.lorentz.coefficients)
-        from rfx.model.host_assembly import _DECISION
-        if _DECISION.get() is not None:
+        from rfx.model.host_assembly import assembly_device
+        if assembly_device() is not None:
             dt_terms, lt_terms = jax.tree.map(
                 lambda a: place(a, eps.sharding), (dt_terms, lt_terms))
         return _ade_cb(eps, sigma, dt, axis, dt_terms, lt_terms)

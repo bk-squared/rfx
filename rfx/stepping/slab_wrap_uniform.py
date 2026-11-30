@@ -165,8 +165,8 @@ def prepare_uniform(grid, materials, pec_edges, sources, probes, layout, mesh,
         _, materials, pec_edges = owned
         owned.clear()
         del owned
-    from rfx.model.host_assembly import _DECISION
-    if _DECISION.get() is None:
+    from rfx.model.host_assembly import assembly_device
+    if assembly_device() is None:
         sheet_coeffs = (None if sheet_impedance is None else
                         sheet_update_coeffs(sheet_impedance.sigma_sheet, materials, grid.dt))
         sheet_impedance, sheet_coeffs = cut_sheets(
@@ -179,7 +179,7 @@ def prepare_uniform(grid, materials, pec_edges, sources, probes, layout, mesh,
         lambda a: a if np.ndim(a) == 0 else cut(a, layout,
             name if name in ('eps_r', 'sigma', 'mu_r') else 'lumped', mesh=mesh),
         value) for name, value in zip(cells._fields, cells)})
-    if _DECISION.get() is not None:
+    if assembly_device() is not None:
         from rfx.stepping.slab_sheets import prepare_sheets
         sheet_impedance, sheet_coeffs = prepare_sheets(
             sheet_impedance, cells, grid.dt, layout, mesh, uniform=True)

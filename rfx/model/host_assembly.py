@@ -21,6 +21,11 @@ EXCLUDED = {'grid', 'kernel_context', 'realization_table', '_realization_tables'
             '_realization_record'}
 
 
+def assembly_device():
+    """Return the admitted host device or None for the current context."""
+    return _DECISION.get()
+
+
 def coefficient_device():
     """Select the configured Device or first local Device, refusing platform strings."""
     device = jax.config.jax_default_device

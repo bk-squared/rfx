@@ -716,3 +716,23 @@ def test_coefficient_device_names_platform_string_refusal(monkeypatch):
     assert str(caught.value) == (
         "coefficient_device() requires a Device or None for jax_default_device; "
         "got platform string 'cpu'.")
+
+
+def test_assembly_device_reads_isolated_context():
+    """Read exact context-local identities without changing the caller's decision."""
+    from contextvars import Context
+    from rfx.model import host_assembly
+
+    caller = host_assembly._DECISION.get()
+    marker = object()
+    context = Context()
+    assert context.run(host_assembly.assembly_device) is None
+    token = context.run(host_assembly._DECISION.set, marker)
+    try:
+        assert context.run(host_assembly.assembly_device) is marker
+        assert Context().run(host_assembly.assembly_device) is None
+        assert host_assembly._DECISION.get() is caller
+    finally:
+        context.run(host_assembly._DECISION.reset, token)
+    assert context.run(host_assembly.assembly_device) is None
+    assert host_assembly._DECISION.get() is caller

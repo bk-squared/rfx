@@ -225,8 +225,8 @@ def execute_from_materials(
         compute_s_params=compute_s_params)
     from rfx.stepping import prepared as prepared_step
     from rfx.materials.thin_conductor import sheet_update_coeffs
-    from rfx.model.host_assembly import _DECISION
-    sheet_coeffs = (None if sheet_impedance is None or _DECISION.get() is not None else
+    from rfx.model.host_assembly import assembly_device
+    sheet_coeffs = (None if sheet_impedance is None or assembly_device() is not None else
                     sheet_update_coeffs(sheet_impedance.sigma_sheet, materials, grid.dt))
     prepared_step.release_dense(stepping_product)
     del conductors
@@ -245,7 +245,7 @@ def execute_from_materials(
     from rfx.model.electric_metrics import stage_forward_materials
     sharded_grid = sharded_grid.select_step(debye_spec, lorentz_spec, self._boundary_spec, ports=bool(port_specs or self._msl_ports))
     sharded_materials = stage_forward_materials(materials, sharded_grid.layout, mesh, uniform=sharded_grid.step_kind == 'wrapped')
-    if _DECISION.get() is not None:
+    if assembly_device() is not None:
         from rfx.stepping.slab_sheets import prepare_sheets
         sheet_impedance, sheet_coeffs = prepare_sheets(
             sheet_impedance, sharded_materials, grid.dt, sharded_grid.layout, mesh)
