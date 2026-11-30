@@ -325,10 +325,13 @@ def _admit_waveguide_reference_tensor(
                 f"port_reference_sims[{index}] with subpixel_smoothing='kottke_pec' "
                 f"contains eps_r={found_eps!r} outside PEC, but the shared reference "
                 f"tensor represents port medium eps_r={port_eps:g} (#3125). "
-                "Use subpixel_smoothing=False only when each reference port section "
-                "matches its device port medium. For a homogeneous straight guide "
-                "with that same port medium, omit port_reference_sims to use its "
-                "homogeneous default reference; this is not a junction remedy."
+                "Use a matched straight reference guide in each device port medium. "
+                "For a homogeneous straight guide with that same port medium, "
+                "omit port_reference_sims to use its homogeneous default reference; "
+                "this is not a junction remedy. subpixel_smoothing=False requires "
+                "each reference port section to match its device port medium and "
+                "is not a validated remedy: the measured smoothing-off comparison "
+                "was non-passive with an undetermined settling witness."
             )
 
 
