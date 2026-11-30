@@ -1,6 +1,9 @@
 """Host assembly owns every whole-grid setup array outside the CPU mesh."""
 from dataclasses import fields, is_dataclass
 import os
+import json
+import tarfile
+import tempfile
 from pathlib import Path
 import subprocess
 import sys
@@ -99,6 +102,7 @@ def pin(committed_declaration=False, *, graded_override=False, numpy_devices=Fal
                         if isinstance(a, jax.Array):
                             assert a.size <= 8
                             assert a.sharding.device_set == {devices[1]}
+                    mark('device-window-realization')
                     coefficient_marks.add('device-window-realization')
             if event == 'call' and frequency_sheet and (
                     module == 'rfx.stepping.slab_wrap_uniform' and name == 'prepare_uniform'
@@ -310,6 +314,7 @@ def pin(committed_declaration=False, *, graded_override=False, numpy_devices=Fal
     if not graded_override and not graded:
         assert {'cell-gather', 'device-four-cell-mean'} <= coefficient_marks, coefficient_marks
     if graded and not graded_override:
+        assert 'device-window-realization' in observed
         assert 'device-window-realization' in coefficient_marks
     if not graded_override and not graded:
         assert 'independent-four-cell-operands' in coefficient_marks
@@ -744,3 +749,70 @@ def test_assembly_device_reads_isolated_context():
         context.run(host_assembly._DECISION.reset, token)
     assert context.run(host_assembly.assembly_device) is None
     assert host_assembly._DECISION.get() is caller
+
+
+def test_platform_string_preserves_base_run_outcome(monkeypatch, capsys):
+    """Platform strings bypass host effects and keep the exact BASE run outcome."""
+    from rfx.model import host_assembly
+    from tests.contracts.test_multidevice_setup_boundary import scene
+
+    sim = scene('lumped_port', 'uniform')
+    devices = jax.devices('cpu')[1:3]
+    original = sim._materials
+
+    def forbidden(*args, **kwargs):
+        pytest.fail('platform string reached host effects')
+
+    with monkeypatch.context() as patch:
+        patch.setattr(host_assembly, 'host_cpu_device', forbidden)
+        patch.setattr(sim, '_build_grid', forbidden)
+        with jax.default_device('cpu'), host_assembly.execution_context() as context:
+            admitted, overrides = context.run(host_assembly.admit, sim, devices)
+            assert admitted is sim and overrides == ()
+            assert context.run(host_assembly.assembly_device) is None
+            assert sim._materials is original
+    root = Path(__file__).resolve().parents[2]
+    base = os.environ['RFX_COMPARISON_BASE']
+    assert base == 'e93169ccd97d71e5dcf0affb35926e0be9d44037'
+    code = """
+import hashlib, json, sys
+sys.path.insert(0, sys.argv[1])
+import jax
+import numpy as np
+from rfx import Simulation, GaussianPulse
+with jax.default_device('cpu'):
+    sim = Simulation(freq_max=10e9, domain=(.024, .012, .012), dx=.001,
+                     boundary='pec', cpml_layers=0, snap='declared')
+    sim.add_port((.006, .006, .006), 'ez', impedance=50.,
+                 waveform=GaussianPulse(f0=5e9, bandwidth=.8))
+    sim.add_probe((.013, .005, .007), 'ez')
+    try:
+        result = sim.run(n_steps=2, devices=jax.devices('cpu')[1:3],
+                         skip_preflight=True, compute_s_params=False)
+    except Exception as error:
+        outcome = dict(error=type(error).__name__, message=str(error))
+    else:
+        value = np.asarray(result.time_series)
+        outcome = dict(dtype=str(value.dtype), shape=value.shape,
+                       sha256=hashlib.sha256(value.tobytes()).hexdigest())
+print('PLATFORM_OUTCOME ' + json.dumps(outcome), flush=True)
+"""
+    env = dict(os.environ, JAX_PLATFORMS='cpu',
+               XLA_FLAGS='--xla_force_host_platform_device_count=3', PYTHONDONTWRITEBYTECODE='1')
+    outcomes = []
+    with tempfile.TemporaryDirectory() as temporary:
+        directory = Path(temporary)
+        archive = directory / 'base.tar'
+        with archive.open('wb') as stream:
+            subprocess.run(['git', 'archive', base, 'rfx'], cwd=root, stdout=stream, check=True)
+        with tarfile.open(archive) as stream:
+            stream.extractall(directory, filter='data')
+        for label, source in (('base', directory), ('new', root)):
+            child = subprocess.run([sys.executable, '-c', code, str(source)], cwd=directory,
+                                   env=env, capture_output=True, text=True, timeout=240)
+            with capsys.disabled():
+                print('PLATFORM_RUN', label, child.returncode, child.stdout, child.stderr, flush=True)
+            assert child.returncode == 0, child.stdout + child.stderr
+            outcomes.append(json.loads(next(line.removeprefix('PLATFORM_OUTCOME ')
+                for line in child.stdout.splitlines() if line.startswith('PLATFORM_OUTCOME '))))
+    assert outcomes[0] == outcomes[1], outcomes

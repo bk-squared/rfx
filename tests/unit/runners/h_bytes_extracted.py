@@ -210,13 +210,17 @@ def test_h_bytes():
                 readings['4'] = compare(rows['new-2'], rows['base-a-2'])
             else:
                 readings['4'] = dict(read=False, held=None)
+            if name in ('pole_port', 'graded_stamped_edge'):
+                readings['same-request-new-k2-vs-base-k2'] = compare(rows['new-2'], rows['base-a-2'])
             table.append(dict(scene=name, readings=readings, used_at_k=used_at_k, used=used,
                               operations=OPERATIONS[name],
                               operations_status='compared' if used else 'cannot judge', rows=rows))
             print('H_BYTES ' + json.dumps(table[-1]), flush=True)
         assert all(row['readings']['3']['held'] for row in table), 'reading 3 failed'
         assert all(row['readings']['4']['held'] for row in table if row['used']), 'reading 4 failed'
-        assert all(row['used'] for row in table), 'moved operations cannot be judged'
+        assert all(row['used'] for row in table if row['scene'] in SCENES[:5]), 'moved operations cannot be judged'
+        assert all(row['readings']['same-request-new-k2-vs-base-k2']['held']
+                   for row in table if row['scene'] in SCENES[5:]), 'added-case same-request reading failed'
 
 
 

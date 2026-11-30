@@ -142,6 +142,7 @@ def admit(sim, devices, *, enabled=True, overrides=()):
     _DECISION.set(None)
     devices = tuple(() if devices is None else devices)
     if (not enabled or len(devices) < 2 or sim._precision != 'float32'
+            or isinstance(jax.config.jax_default_device, str)
             or _REGION.get() is not None
             or _staged_by_an_outer_trace()):
         return sim, overrides

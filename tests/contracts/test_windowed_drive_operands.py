@@ -22,7 +22,8 @@ def identical(actual, expected):
 
 
 @pytest.mark.parametrize('case', ['uniform_edge', 'graded_stamped_edge',
-                                 'inside_debye', 'inside_lorentz', 'mixed_edge'])
+                                 'inside_debye', 'inside_lorentz', 'mixed_edge',
+                                 'low_x', 'high_x', 'low_y', 'high_y', 'low_z', 'high_z'])
 def test_windowed_operands_and_cb(case, monkeypatch, capsys):
     """Compare the admitted drive's actual realization to the uncut reference."""
     devices = jax.devices('cpu')
@@ -48,6 +49,11 @@ def test_windowed_operands_and_cb(case, monkeypatch, capsys):
     grid = sim._build_nonuniform_grid() if graded else sim._build_grid()
     from rfx._internal._grid_metric import field_index
     cell = field_index(grid, position, 'ez')
+    boundary = case.startswith(('low_', 'high_'))
+    if boundary:
+        axis = 'xyz'.index(case[-1])
+        cell = tuple((0 if case.startswith('low_') else grid.shape[a] - 1)
+                     if a == axis else i for a, i in enumerate(cell))
     original_realize = model.with_components
     original_window = windows.WindowedDrive.at
     original_builder = windows.windowed_drive_model
@@ -93,7 +99,7 @@ def test_windowed_operands_and_cb(case, monkeypatch, capsys):
 
     monkeypatch.setattr(windows.WindowedDrive, 'at', at)
     monkeypatch.setattr(windows, 'windowed_drive_model', builder)
-    if graded:
+    if graded and not boundary:
         with jax.default_device(devices[1]):
             sim.run(n_steps=2, devices=devices[:2], skip_preflight=True, compute_s_params=False)
     else:
@@ -105,9 +111,46 @@ def test_windowed_operands_and_cb(case, monkeypatch, capsys):
         carrier = original_builder(raw, grid, db, lr, field_dtype=jnp.float32)
         carrier.components.at(carrier, cell)
     assert captured, 'windowed operand bytes were not compared to whole-grid realization'
-    if graded:
+    if graded and not boundary:
         assert admitted and all(d is not None for d in admitted)
     assert any(c == tuple(cell) for c, *_ in captured)
     assert all(all(n <= 2 for n in shape) for _, shape, *_ in captured)
     with capsys.disabled():
         print('WINDOW_OPERANDS', case, captured, flush=True)
+
+
+@pytest.mark.parametrize('field', ['eps_r', 'sigma_lumped', 'debye_spec'])
+def test_window_refuses_uncuttable_named_leaf(field, monkeypatch):
+    """Unknown spatial arrays are refused by path before any whole-leaf placement."""
+    from types import SimpleNamespace
+    from rfx.core.yee import MaterialArrays
+    from rfx.stepping import slab
+
+    grid = SimpleNamespace(shape=(5, 4, 3))
+    raw = MaterialArrays(*(jnp.ones(grid.shape) for _ in range(3)))
+    invalid = jnp.ones((5, 4, 4))
+    spec = None
+    if field == 'eps_r':
+        raw = raw._replace(eps_r=invalid)
+        path = '.eps_r'
+    elif field == 'sigma_lumped':
+        raw = raw._replace(sigma_lumped=(None, invalid, None))
+        path = '.sigma_lumped[1]'
+    else:
+        spec = ([DebyePole(1., 1e-11)], [invalid])
+        path = '.debye_spec[1][0]'
+    placed = []
+    original = slab.place
+
+    def place(value, target):
+        placed.append(getattr(value, 'shape', None))
+        assert value is not invalid
+        return original(value, target)
+
+    monkeypatch.setattr(slab, 'place', place)
+    with pytest.raises(ValueError) as caught:
+        windows.WindowedDrive(grid, spec, None, jnp.float32).at(raw, (2, 2, 1))
+    assert path in str(caught.value)
+    assert 'cannot safely cut' in str(caught.value)
+    assert all(shape == () or all(n <= 2 for n in shape) for shape in placed)
+    print('WINDOW_NAMED_REFUSAL', field, str(caught.value), flush=True)

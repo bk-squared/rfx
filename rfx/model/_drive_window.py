@@ -16,11 +16,12 @@ class DriveWindow:
     def widths(self, values):
         """Slice metrics after their full-grid constant-axis classification."""
         from rfx.model.host_assembly import coefficient_device
+        from rfx.stepping.slab import place
         def cut(d, w):
             if d is None:
                 return None
             local = d[w]
-            return jax.device_put(local, coefficient_device()) if isinstance(local, jax.Array) else local
+            return place(local, coefficient_device()) if isinstance(local, jax.Array) else local
         return tuple(cut(d, w) for d, w in zip(values, self.window))
 
 
@@ -36,6 +37,7 @@ class WindowedDrive:
     def at(self, materials, cell):
         """Call the actual component realization on all backward stencil cells."""
         from rfx.model.host_assembly import coefficient_device
+        from rfx.stepping.slab import place
         from rfx.model.materials import with_components
         from rfx.geometry.rasterize_grid import unpadded_high_walls
 
@@ -44,22 +46,29 @@ class WindowedDrive:
         local = tuple(int(i) - a for a, i in zip(lo, cell))
         target = coefficient_device()
 
-        def cut(value):
-            if getattr(value, 'shape', None) == tuple(self.grid.shape):
+        def cut(path, value):
+            shape = getattr(value, 'shape', None)
+            if shape == tuple(self.grid.shape):
                 value = value[window]
-            return jax.device_put(value, target) if hasattr(value, 'dtype') else value
+            elif shape is not None and shape != ():
+                raise ValueError(
+                    f"WindowedDrive cannot safely cut {jax.tree_util.keystr(path)} "
+                    f"with shape {shape}; expected scalar or grid shape {tuple(self.grid.shape)}")
+            return place(value, target) if hasattr(value, 'dtype') else value
 
-        def spec(value):
-            return None if value is None else jax.tree.map(cut, value)
+        def spec(value, name):
+            return None if value is None else jax.tree_util.tree_map_with_path(
+                lambda path, leaf: cut((jax.tree_util.GetAttrKey(name), *path), leaf), value)
 
         view = DriveWindow(window, window[0].stop == self.grid.shape[0],
                            {'pole_sets_judged': True})
         walls = tuple(wall and w.stop == n for wall, w, n in
                       zip(unpadded_high_walls(self.grid), window, self.grid.shape))
-        cells = jax.tree.map(cut, materials._replace(components=None))
+        cells = jax.tree_util.tree_map_with_path(cut, materials._replace(components=None))
         with jax.default_device(target):
             realized = with_components(cells, self.grid, periodic=(False,) * 3,
-                debye_spec=spec(self.debye_spec), lorentz_spec=spec(self.lorentz_spec),
+                debye_spec=spec(self.debye_spec, 'debye_spec'),
+                lorentz_spec=spec(self.lorentz_spec, 'lorentz_spec'),
                 view=view, high_wall=walls, field_dtype=self.field_dtype)
         return realized, local
 
