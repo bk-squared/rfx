@@ -324,7 +324,8 @@ def _admit_waveguide_reference_tensor(
             raise RfxUnsupported(
                 f"port_reference_sims[{index}] with subpixel_smoothing='kottke_pec' "
                 f"contains eps_r={found_eps!r} outside PEC, but the shared reference "
-                f"tensor represents port medium eps_r={port_eps:g} (#3125). "
+                f"tensor represents port medium eps_r={port_eps:g}. "
+                "Per-port reference dielectrics outside that shared medium are unsupported. "
                 "Use a matched straight reference guide in each device port medium. "
                 "For a homogeneous straight guide with that same port medium, "
                 "omit port_reference_sims to use its homogeneous default reference; "
