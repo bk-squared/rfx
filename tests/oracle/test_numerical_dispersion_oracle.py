@@ -33,7 +33,7 @@ def _yee_kx(f0, dt, dx):
 
 def _measure_vp_over_c(dx):
     """Measure v_p/c from the incident plane-wave phase slope; return (measured, yee)."""
-    dom = (0.60, 0.12, 0.006)
+    dom = (0.60, 0.12, 2 * dx if dx == DX_15_CELLS_PER_WAVELENGTH_M else 0.006)
     grid = Grid(freq_max=10e9, domain=dom, dx=dx, cpml_layers=10)
     dt = grid.dt
     xprobes = np.arange(0.10, 0.40, dx * 4)

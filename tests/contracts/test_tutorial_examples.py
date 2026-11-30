@@ -179,7 +179,9 @@ def test_rcs_scattering_tutorial_runs():
     """The sphere run subtracts its empty reference and reports backscatter."""
     output = _run_tutorial("rcs_scattering.py")
 
-    assert "[PREFLIGHT] All checks passed" in output
+    assert output.count(
+        "[PREFLIGHT] realization domain (domain): absorbing-axis grid rounding;"
+    ) == 1
     assert "TFSF plane-wave setup ready: True" in output
     assert "Incident-reference subtraction enabled: True" in output
     assert "Deep-null limitation:" in output

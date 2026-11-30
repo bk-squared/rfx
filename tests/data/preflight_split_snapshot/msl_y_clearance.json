@@ -242,10 +242,22 @@
         ],
         "severity": "warning",
         "source": "judge_realization"
+      },
+      {
+        "code": "realization",
+        "loc": "domain",
+        "numbers": [
+          0.00108,
+          0.00112,
+          14.0,
+          3.7037037037
+        ],
+        "severity": "info",
+        "source": "judge_realization"
       }
     ],
     "n_errors": 0,
-    "n_issues": 11,
+    "n_issues": 12,
     "ok": true
   },
   "preflight_sparameters": {

@@ -133,10 +133,30 @@
         ],
         "severity": "error",
         "source": "judge_realization"
+      },
+      {
+        "code": "realization",
+        "loc": "domain",
+        "numbers": [
+          0.04,
+          0.041972,
+          14.0,
+          4.93,
+          0.04,
+          0.041972,
+          14.0,
+          4.93,
+          0.04,
+          0.041972,
+          14.0,
+          4.93
+        ],
+        "severity": "info",
+        "source": "judge_realization"
       }
     ],
     "n_errors": 1,
-    "n_issues": 7,
+    "n_issues": 8,
     "ok": false
   }
 }

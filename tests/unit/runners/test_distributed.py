@@ -610,7 +610,9 @@ class TestDistributedLorentz:
 @requires_multidevice
 class TestDistributedSources:
     def scene(self, closed_box):
-        sim = Simulation(freq_max=5e9, domain=(.13, .04, .04), boundary="cpml")
+        transverse_length = .04 if closed_box else 14 * (299792458.0 / 5e9 / 20.0)
+        sim = Simulation(freq_max=5e9, domain=(.13, transverse_length, transverse_length),
+                         boundary="cpml")
         sim.add_tfsf_source(f0=2.5e9, bandwidth=.5, closed_box=closed_box)
         sim.add_probe(position=(.065, .02, .02), component="ez")
         return sim

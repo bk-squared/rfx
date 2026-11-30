@@ -191,7 +191,7 @@ def test_tfsf_oblique_incidence_through_api():
     The extra 83 steps supply 2 tau (f0 5 GHz, bw 0.2, dt 7.63 ps) for the Bloch pulse's 5 tau peak."""
     sim = Simulation(
         freq_max=5e9,
-        domain=(0.12, 0.12, 0.006),
+        domain=(0.12, 0.12, 2 * 0.004),
         boundary="cpml",
         cpml_layers=8,
         dx=0.004,

@@ -163,6 +163,8 @@ def build(row, lane, *, graded=False, dt=None, precision=None):
     if row == ('_tfsf', 'plane_wave'):
         kwargs['boundary'] = 'cpml'
     nu = lane in ('run_nonuniform', 'run_distributed_nu', 'fwd_nonuniform', 'fwd_distributed_nu') or graded
+    if row == ('_tfsf', 'plane_wave') and lane in ('run_uniform', 'fwd_uniform') and not nu:
+        kwargs['domain'] = point(10.3, 8, 7)
     from rfx.boundaries.spec import normalize_boundary
     spec = normalize_boundary(kwargs['boundary'])
     kwargs['domain'] = tuple(

@@ -102,6 +102,22 @@ def judge_realization(table, snap):
         if row.family == "domain":
             centroid = False
             axes = tuple(a for a in axes if a.axis not in table.early_domain_axes)
+            absorbing = tuple(a for a in axes
+                if table.domain_axis_kinds.get(a.axis) == "absorber"
+                and a.axis not in table.profiled_domain_axes)
+            rounded = tuple(a for a in absorbing
+                if a.miss_percent is not None and abs(a.miss_percent) > 1.)
+            if rounded:
+                detail = "; ".join(
+                    f"{a.axis}: declared {a.declared_span_m:.12g} m, "
+                    f"realized {a.realized_span_m:.12g} m "
+                    f"({a.realized_span_m/a.cell_size_m:.12g} cells, "
+                    f"{a.miss_percent:+.12g} %)" for a in rounded)
+                findings.append(PreflightIssue(
+                    f"realization domain (domain): absorbing-axis grid rounding; {detail}.",
+                    severity="info", code="realization", loc="domain",
+                    source="judge_realization", **table_subjects(table, (owner,), axes=rounded)))
+            axes = tuple(a for a in axes if a not in absorbing)
         if row.volume_miss_percent is not None or row.open_area_m2 is not None:
             centroid = False
         if row.integral_comparison is not None:
@@ -169,6 +185,14 @@ def judge_realization(table, snap):
                     "its dz_profile replaces the automatic z mesh.")
             elif "z" in bad_axes:
                 remedy = _merged_plane_remedy(table, row) or remedy
+        periodic_mismatch = row.family == "domain" and any(
+            table.domain_axis_kinds.get(a.axis) == "periodic"
+            and a.axis not in table.profiled_domain_axes
+            and a.miss_percent is not None and abs(a.miss_percent) > 1. for a in axes)
+        if periodic_mismatch:
+            severity = "error"
+            remedy = ("A periodic or Bloch length is the solved period; use a length "
+                      "that is a whole number of cells.")
         for a in axes:
             if a.declared_intervals_m:
                 detail += (f"; {a.axis} periodic union declared {a.declared_intervals_m} m, "
@@ -183,6 +207,7 @@ def judge_realization(table, snap):
             severity=severity, code=("port_aperture_snap" if row.label.startswith("waveguide_port[") else "realization"),
             loc=row.label, source="judge_realization",
             **table_subjects(table, (owner,), axes=row.axes))
+        setattr(finding, "_realization_periodic_mismatch", periodic_mismatch)
         setattr(finding, "_realization_axes", tuple(a.axis for a in axes
             if a.miss_percent is not None and abs(a.miss_percent) > 1.) +
             tuple("xyz"[a] for a, m in node_misses if m.refused))
@@ -227,8 +252,7 @@ def legacy_table_ready(ctx):
 
 def admit_table(sim, conductors, *, options=None, finished=False, legacy_findings=None, deliver=True):
     """Judge only available rows, without moving any solver preparation stage."""
-    from rfx.grid import axis_kinds
-    from rfx.boundaries.features import grid_face_depths
+    from rfx.model.realization_integrals import quantities
     table = conductors.realization_table
     if table is None:
         return
@@ -241,9 +265,15 @@ def admit_table(sim, conductors, *, options=None, finished=False, legacy_finding
             deliver_findings(table, findings)
         return
     smoothing, conformal = options or (False, False)
-    kinds = axis_kinds(grid_face_depths(conductors.grid))
-    table.early_domain_axes.update(axis for axis, kind in kinds.items()
-        if getattr(sim, f"_d{axis}_profile") is None)
+    from rfx.boundaries.depths import grid_face_depths
+    from rfx.boundaries.tfsf import run_periodic_flags
+    from rfx.grid import axis_kinds
+    table.domain_axis_kinds.update(axis_kinds(grid_face_depths(conductors.grid)))
+    table.domain_axis_kinds.update({axis: "periodic" for axis, periodic
+        in zip("xyz", run_periodic_flags(sim)) if periodic})
+    table.profiled_domain_axes.update(axis for axis in "xyz"
+        if getattr(sim, f"_d{axis}_profile") is not None)
+    table.early_domain_axes.update(quantities(conductors.grid).get("early_domain_axes", ()))
     if sim._dz_profile is not None:
         table.early_domain_axes.add("z")
     if not finished:
@@ -365,6 +395,12 @@ def admit_sheet_sizes(sim, conductors, legacy_findings, conformal):
     return legacy
 
 
+def is_domain_information(finding):
+    """Absorbing-domain rounding is retained without a Python warning."""
+    return (finding.severity == "info" and finding.code == "realization"
+            and finding.loc == "domain")
+
+
 def deliver_findings(table, findings):
     """Deliver newly formed findings once, before any stepping call."""
     import warnings
@@ -380,7 +416,7 @@ def deliver_findings(table, findings):
         finding._realization_delivered = True
         if finding.severity == "error":
             errors.append(str(finding))
-        else:
+        elif not is_domain_information(finding):
             warnings.warn(PreflightWarning(str(finding), code=finding.code,
                 severity=finding.severity, loc=finding.loc, source=finding.source,
                 **retained_subjects(finding)),

@@ -1334,10 +1334,24 @@
    ],
    "code": "realization",
    "disposition": "intended",
-   "reason": "centroid only; the strip width the notch depends on is solved within 1 %. x: realized 262 cells (0.033274 m), declared 261.417322835 cells (0.0332 m).",
+   "reason": "centroid only; the strip width the notch depends on is solved within 1 %. x: realized 262 cells (0.033274 m), declared 261.417322835 cells (0.0332 m). The additional domain information item reports declared against realized length on an absorbing axis without a spacing profile; this is expected by design.",
    "ref": "validation/tmtt_paper/msl_stub_notch_tuning.py:247-269",
-   "rows": 2,
+   "rows": 3,
    "variant": "validation/tmtt_paper/msl_stub_notch_tuning.py::build_sim::f_target"
+  },
+  {
+   "anchor": [
+    [
+     "def build_preflight_model() -> Simulation:",
+     "return sim"
+    ]
+   ],
+   "code": "realization",
+   "disposition": "intended",
+   "reason": "The domain information item reports declared against realized length on absorbing axes without spacing profiles. This grid-rounding information is expected by design; the scattering geometry and its numerical expectations are unchanged.",
+   "ref": "examples/tutorials/rcs_scattering.py:62-81",
+   "rows": 1,
+   "variant": "examples/tutorials/rcs_scattering.py::build_preflight_model::default"
   }
  ]
 }
