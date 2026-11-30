@@ -7,6 +7,7 @@ import numpy as np
 import pytest
 
 from rfx import solve_waveguide_modes
+from rfx.core.yee import EPS_0, MU_0
 from rfx.eigenmode import _identify_mode_indices, _order_numerical_modes, WaveguideMode
 
 
@@ -180,11 +181,17 @@ def test_relative_tie_orders_family_then_identified_indices():
     assert [(item.mode_type, item.mode_indices) for item in ordered] == [
         ("TE", (0, 2)), ("TE", (2, 0)), ("TM", (1, 1)), ("TE", (0, 1)),
     ]
+    anchored = [mode(1.0, "TM", (1, 1)), mode(1 + 8e-10, "TE", (2, 0)),
+                mode(1 + 1.6e-9, "TE", (0, 1))]
+    assert [(item.mode_type, item.mode_indices)
+            for item in _order_numerical_modes(anchored)] == [
+        ("TE", (2, 0)), ("TM", (1, 1)), ("TE", (0, 1)),
+    ]
 
 
 def test_analytic_control_remains_continuum():
     """The no-array path keeps its cutoff with rfx's vacuum constants."""
-    analytic_speed = 1.0 / np.sqrt(8.8541878128e-12 * 1.25663706212e-6)
+    analytic_speed = 1.0 / np.sqrt(EPS_0 * MU_0)
     for cells in MESHES:
         modes, _ = _solve(2.0, 1.0, cells, "analytic")
         tm = next(mode for mode in modes if mode.mode_type == "TM")
