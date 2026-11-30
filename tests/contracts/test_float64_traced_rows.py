@@ -162,7 +162,7 @@ def oblique_bloch_cpml_run(*, n_steps=2):
             observed.append((frame.f_locals['field_dtype'], value))
 
     with jax.enable_x64(False):
-        sim = Simulation(freq_max=5e9, domain=(.12, .12, .006), dx=.004,
+        sim = Simulation(freq_max=5e9, domain=(.12, .12, .008), dx=.004,
                          boundary='cpml', cpml_layers=4, precision='float32')
         sim.add_tfsf_source(f0=5e9, bandwidth=.2, margin=3,
                             polarization='ez', angle_deg=30.)

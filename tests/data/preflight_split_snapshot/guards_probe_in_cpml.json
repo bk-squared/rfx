@@ -26,10 +26,30 @@
         ],
         "severity": "warning",
         "source": "_validate_cfg_absorber_placement"
+      },
+      {
+        "code": "realization",
+        "loc": "domain",
+        "numbers": [
+          0.02,
+          0.02098547206,
+          14.0,
+          4.9273603,
+          0.02,
+          0.02098547206,
+          14.0,
+          4.9273603,
+          0.02,
+          0.02098547206,
+          14.0,
+          4.9273603
+        ],
+        "severity": "info",
+        "source": "judge_realization"
       }
     ],
     "n_errors": 0,
-    "n_issues": 2,
+    "n_issues": 3,
     "ok": true
   }
 }

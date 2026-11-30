@@ -756,7 +756,8 @@ def test_floquet_broadside_vs_tfsf():
 
     sim_tfsf = Simulation(
         freq_max=freq_max,
-        domain=(Lx, Ly, Lz),
+        domain=(Lx, 11 * (299792458.0 / freq_max / 20.0),
+                41 * (299792458.0 / freq_max / 20.0)),
         boundary="cpml",
         cpml_layers=8,
     )

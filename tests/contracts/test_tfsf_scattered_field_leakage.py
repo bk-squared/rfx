@@ -26,8 +26,9 @@ def _record(kind, entry, layers, records):
     """A spurious transverse absorber diffracts at the edge before reaching the interior."""
     key = entry, layers
     if key not in records:
-        sim = Simulation(freq_max=30e9, domain=(.0243, .0187, .0141),
-                         dx=.001, cpml_layers=layers)
+        domain = ((.0243, .019, .015) if kind in ("normal", "bloch") else
+                  (.0243, .0187, .015) if kind == "methodB" else (.0243, .0187, .0141))
+        sim = Simulation(freq_max=30e9, domain=domain, dx=.001, cpml_layers=layers)
         sim.add_tfsf_source(
             f0=15e9, bandwidth=.15, margin=3,
             angle_deg=20 if kind in ("bloch", "methodB") else 0,
