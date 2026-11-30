@@ -36,7 +36,7 @@ dependencies = [
 [project.scripts]
 rfx = "rfx.cli:main"
 rfx-dashboard = "rfx.dashboard.cli:main"
-rfx-diagnose = "rfx.diagnostics:main"
+rfx-diagnose = "_rfx_diagnose:main"
 
 [project.optional-dependencies]
 optimization = ["optax>=0.1.7"]
@@ -62,6 +62,9 @@ Homepage = "https://remilab.ai/rfx/"
 Repository = "https://github.com/bk-squared/rfx"
 Documentation = "https://remilab.ai/rfx/"
 Changelog = "https://github.com/bk-squared/rfx/blob/main/CHANGELOG.md"
+
+[tool.setuptools]
+py-modules = ["_rfx_diagnose"]
 
 [tool.setuptools.packages.find]
 include = ["rfx*"]
