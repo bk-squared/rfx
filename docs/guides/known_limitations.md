@@ -896,6 +896,24 @@ not fall with record length: it is the a/45 mesh. Measured on an empty WR-90 at 
 (f/fc 1.07–1.20) on 2026-10-28; record kept with the project.
 Give `n_steps` explicitly when the band starts below 1.2 fc.
 
+### Numerical filled-guide propagation constants disagree with the returned cutoff
+
+Tracker: #3151
+
+With a material cross-section, `solve_waveguide_modes` can return a real
+propagation constant below its own reported cutoff. For a synthetic 2 m by 1 m
+guide filled with eps_r=4 on a 32 by 16 mesh, the returned cutoff is 37.459 MHz,
+but beta at 30 MHz is real 0.9823 m^-1; the TE10 closed form is imaginary
+0.9413i m^-1. At 50 and 80 MHz the returned beta is 1.9432 and 3.2602 m^-1,
+against 1.3875 and 2.9627 m^-1. The numerical material operator already adjusts
+the cutoff for the fill, while beta applies the medium to the frequency term
+without applying it to the cutoff term. Do not use that returned beta as a
+filled-guide propagation reference. These numbers diagnose the standalone
+numerical API, not a time-domain S measurement or a material accuracy verdict;
+the no-array analytic route and Simulation port builders are separate paths.
+The homogeneous closed form is available for this case. See #3151 for the exact
+public input; heterogeneous material weighting is not judged by it.
+
 ### When two modes of a waveguide cross-section share a cutoff (for example TE10 and TE01 on a square guide, or TE20 and TE01 on a guide twice as wide as it is high), `rfx.eigenmode.solve_waveguide_modes` returns that pair in an arbitrary basis chosen by the eigensolver, which can differ between machines.
 
 Tracker: #2725
