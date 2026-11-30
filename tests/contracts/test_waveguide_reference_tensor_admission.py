@@ -47,12 +47,14 @@ def test_kottke_unrepresented_reference_refused_before_step(monkeypatch, route, 
             port_reference_sims=references,
         )
     message = str(raised.value)
-    for expected in (f"port_reference_sims[{index}]", "kottke_pec", "#3125",
+    for expected in (f"port_reference_sims[{index}]", "kottke_pec",
+                     "Per-port reference dielectrics outside that shared medium are unsupported.",
                      "eps_r=[4.0]", "port medium eps_r=1", "each reference port section",
                      "matched straight reference guide", "not a validated remedy",
                      "homogeneous straight guide", "omit port_reference_sims",
                      "not a junction remedy", "subpixel_smoothing=False"):
         assert expected in message
+    assert "#3125" not in message
 
 
 def _stop_after_setup(monkeypatch):
@@ -123,8 +125,10 @@ def test_three_port_local_reference_refused_before_step(monkeypatch, route, inde
         )
     message = str(raised.value)
     for expected in (f"port_reference_sims[{index}]", "eps_r=[4.0]",
-                     "port medium eps_r=1", "#3125"):
+                     "port medium eps_r=1",
+                     "Per-port reference dielectrics outside that shared medium are unsupported."):
         assert expected in message
+    assert "#3125" not in message
 
 
 @pytest.mark.parametrize("route", ["compute_waveguide_s_matrix", "compute_s_matrix"])
