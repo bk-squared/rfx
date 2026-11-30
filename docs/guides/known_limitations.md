@@ -25,14 +25,21 @@ not an accuracy guarantee, and a preflight pass is not a convergence study.
 Tracker: #3125
 
 With `normalize='flux'`, `port_reference_sims` and
-`subpixel_smoothing='kottke_pec'`, a reference dielectric different from the
-shared port reference medium previously used that shared inverse-permittivity
-tensor silently. The reference update therefore represented the wrong medium.
-Such references now raise before stepping, including a dielectric away from the
-port cross section. Use smoothing off, or omit `port_reference_sims` to use the
-homogeneous default reference matched to the device ports. The homogeneous
-filled-reference Kottke correction is tracked separately in #3123. This refusal
-does not establish propagated S accuracy for filled guides.
+`subpixel_smoothing='kottke_pec'`, all ports share the reference tensor built
+from the device's port medium. A local `eps_r=4` dielectric only in the supplied
+reference simulations was silently treated as vacuum on a vacuum device:
+at 8 GHz the calculator returned `S11=0`, `|S21|=1.000004`, the vacuum-reference
+result. A uniformly filled reference with a different port-section medium
+already refused at runner setup.
+
+A reference dielectric outside PEC that differs from the shared port medium
+now raises `RfxUnsupported` before stepping, naming its index, found `eps_r`
+and port-medium `eps_r`. Smoothing off is an alternative only when each
+reference port section matches its device port medium. For a homogeneous
+straight guide in that same medium, omit `port_reference_sims` to use the
+homogeneous default reference; that is not a remedy for a junction between
+media. The [homogeneous filled-reference tensor correction](https://github.com/bk-squared/rfx/issues/3123)
+is separate. Arbitrary per-reference dielectric tensors remain unsupported.
 
 ## General constraints
 
