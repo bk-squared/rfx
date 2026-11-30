@@ -20,6 +20,29 @@ and leaves this page.
 Nothing here is a substitute for the repo's standing rule: a warning's absence is
 not an accuracy guarantee, and a preflight pass is not a convergence study.
 
+## Per-port waveguide references with Kottke smoothing
+
+Tracker: #3125
+
+With `normalize='flux'`, `port_reference_sims` and
+`subpixel_smoothing='kottke_pec'`, all ports share the reference tensor built
+from the device's port medium. A local `eps_r=4` dielectric only in the supplied
+reference simulations was silently treated as vacuum on a vacuum device:
+at 8 GHz the calculator returned `S11=0`, `|S21|=1.000004`, the vacuum-reference
+result. A uniformly filled reference with a different port-section medium
+already refused at runner setup.
+
+A reference dielectric outside PEC that differs from the shared port medium
+now raises `RfxUnsupported` before stepping, naming its index, found `eps_r`
+and port-medium `eps_r`. Use a matched straight reference guide in each device
+port medium. For a homogeneous straight guide in that same medium, omit
+`port_reference_sims` to use the homogeneous default reference; that is not a
+remedy for a junction between media. Smoothing off requires each reference
+port section to match its device port medium and is not a validated remedy:
+the measured comparison was non-passive with an undetermined settling witness.
+The [homogeneous filled-reference tensor correction](https://github.com/bk-squared/rfx/issues/3123)
+is separate. Arbitrary per-reference dielectric tensors remain unsupported.
+
 ## General constraints
 
 ### The settling check's partial SVD can cost more than full SVD when it falls back

@@ -198,6 +198,16 @@ it cannot solve does not come back as a wrong number. This section lists every
 such refusal. Defects that are not refused are in
 [known limitations](known_limitations.md).
 
+Per-port waveguide reference simulations with `subpixel_smoothing='kottke_pec'`
+are refused before stepping when a reference dielectric outside PEC differs
+from the shared port reference medium (Tracker: #3125). The exception names
+both permittivities. Use matched straight reference guides in the device port
+media. Omitting `port_reference_sims` is an alternative only for a homogeneous
+straight guide in the same medium, not a general junction. Smoothing off
+requires matching reference/device port sections and is not a validated remedy:
+the measured comparison was non-passive with an undetermined settling witness.
+The contract is pinned in `test_waveguide_reference_tensor_admission.py`.
+
 ### Refused by solver path
 
 A model runs on one of these solver paths: `run()` or `forward()` on a uniform
