@@ -91,6 +91,15 @@ def pin(committed_declaration=False, *, graded_override=False, numpy_devices=Fal
             name = frame.f_code.co_name
             if not module.startswith('rfx.'):
                 return
+            if event == 'call' and module == 'rfx.model.materials' and name == 'with_components':
+                from rfx.model._drive_window import DriveWindow
+                if isinstance(frame.f_locals['view'], DriveWindow):
+                    material = frame.f_locals['materials']
+                    for a in jax.tree.leaves(material):
+                        if isinstance(a, jax.Array):
+                            assert a.size <= 8
+                            assert a.sharding.device_set == {devices[1]}
+                    coefficient_marks.add('device-window-realization')
             if event == 'call' and frequency_sheet and (
                     module == 'rfx.stepping.slab_wrap_uniform' and name == 'prepare_uniform'
                     or module == 'rfx.model.electric_metrics' and name == 'stage_forward_materials'):
@@ -298,12 +307,11 @@ def pin(committed_declaration=False, *, graded_override=False, numpy_devices=Fal
         required.add('sheet_update_coeffs.exit')
     observed = {name for name, _ in marks}
     assert required <= observed, ('missing-setup-marks', sorted(required - observed), sorted(observed))
-    if not graded_override:
+    if not graded_override and not graded:
         assert {'cell-gather', 'device-four-cell-mean'} <= coefficient_marks, coefficient_marks
     if graded and not graded_override:
-        assert len(weighted_pairs) >= 6, weighted_pairs
-        assert 'device-weighted-pair' in coefficient_marks
-    if not graded_override:
+        assert 'device-window-realization' in coefficient_marks
+    if not graded_override and not graded:
         assert 'independent-four-cell-operands' in coefficient_marks
     if frequency_sheet:
         assert {'device-sheet-arithmetic', 'device-sheet-result'} <= coefficient_marks, coefficient_marks

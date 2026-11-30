@@ -123,9 +123,9 @@ def assemble(sim, grid, materials, conductors, cells, sheets, wires, *,
         from rfx.model.materials import with_components
         from rfx.model.host_assembly import assembly_device
         if assembly_device() is not None:
-            final_drive_model = sc.dispersive_drive_model(
-                materials, debye_spec, lorentz_spec, grid,
-                in_program=in_program, field_dtype=field_dtype)
+            from rfx.model._drive_window import windowed_drive_model
+            final_drive_model = windowed_drive_model(
+                materials, grid, debye_spec, lorentz_spec, field_dtype=field_dtype)
         else:
             final_drive_model = with_components(materials, grid, periodic=(False,) * 3,
                 debye_spec=debye_spec, lorentz_spec=lorentz_spec, field_dtype=field_dtype)

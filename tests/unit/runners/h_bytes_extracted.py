@@ -9,7 +9,7 @@ import sys
 import tarfile
 import tempfile
 
-SCENES = ('folds', 'f0_sheet', 'msl', 'graded', 'bar')
+SCENES = ('folds', 'f0_sheet', 'msl', 'graded', 'bar', 'pole_port', 'graded_stamped_edge')
 OPERATIONS = {
     'folds': ['fills', 'painting', 'sheet fold', 'RLC fold', 'port scatter-adds',
               'port E-update coefficients', 'drive tables', 'per-slab component means'],
@@ -17,6 +17,8 @@ OPERATIONS = {
     'msl': ['MSL realization'],
     'graded': ['graded staging'],
     'bar': ['CPML extension', 'wire-port stamps', 'DFT planes'],
+    'pole_port': ['graded port drive inside Debye and Lorentz material'],
+    'graded_stamped_edge': ['graded stamped-edge drive beside dielectric box'],
 }
 
 
@@ -34,7 +36,7 @@ def scene(name):
         sim.add_probe((.504, .024, .088), 'ez')
         sim.add_dft_plane_probe(axis='x', coordinate=.504, freqs=np.array([5e9]))
         return sim, 200
-    extra = {'dx_profile': np.array([.001] * 7 + [.0009, .0011] * 5 + [.001] * 7)} if name == 'graded' else {}
+    extra = {'dx_profile': np.array([.001] * 7 + [.0009, .0011] * 5 + [.001] * 7)} if name in ('graded', 'pole_port', 'graded_stamped_edge') else {}
     sim = Simulation(freq_max=10e9, domain=(.024, .012, .012), dx=.001,
                      boundary='pec', cpml_layers=0, snap='declared', **extra)
     if name == 'msl':
@@ -44,15 +46,19 @@ def scene(name):
         sim.add_msl_port(position=(.002, .006, 0.), width=.002, height=.001,
                          direction='+x', impedance=50., waveform=pulse)
     else:
-        sim.add_port((.006, .006, .006), 'ez', impedance=50., waveform=pulse)
-        if name in ('folds', 'graded'):
+        position = ((.010, .006, .006) if name == 'pole_port' else
+                    (.008, .006, .006) if name == 'graded_stamped_edge' else (.006, .006, .006))
+        sim.add_port(position, 'ez', impedance=50., waveform=pulse)
+        if name in ('folds', 'graded', 'pole_port', 'graded_stamped_edge'):
             poles = {}
-            if name == 'folds':
+            if name in ('folds', 'pole_port'):
                 omega = 2 * np.pi * 8e9
                 poles = dict(debye_poles=[DebyePole(delta_eps=1., tau=1e-11)],
                              lorentz_poles=[LorentzPole(omega_0=omega, delta=2*np.pi*1e9, kappa=omega**2)])
             sim.add_material('dielectric', eps_r=3., **poles)
             sim.add(Box((.008, .003, .003), (.018, .009, .009)), material='dielectric')
+        if name == 'graded_stamped_edge':
+            sim.add_lumped_rlc(position, 'ez', R=113., C=2.3e-14, topology='parallel')
         if name in ('folds', 'f0_sheet'):
             sim.add_thin_conductor(Box((.012, .003, .003), (.012, .009, .009)),
                                    sigma_bulk=1000., thickness=1e-5,
@@ -100,8 +106,41 @@ def child(name, count, target, source):
     devices = jax.devices('cpu')
     with jax.default_device(devices[1]):
         sim, steps = scene(name)
-        result = sim.run(n_steps=steps, compute_s_params=False, skip_preflight=True,
-                         devices=devices[1:3] if count == 2 else devices[1:2])
+        inclusion = []
+
+        def observe(frame, event, value):
+            if (event != 'return' or frame.f_code.co_name != 'assemble_cells'
+                    or frame.f_globals.get('__name__') != 'rfx.model.materials' or value is None):
+                return
+            from rfx._internal._grid_metric import field_index
+            grid = frame.f_locals['grid']
+            cell = tuple(field_index(grid, sim._ports[0].position, 'ez'))
+            window = tuple(slice(max(0, i - 1), i + 1) for i in cell)
+            material, debye, lorentz = value[:3]
+            masks = {}
+            for family, spec in (('debye', debye), ('lorentz', lorentz)):
+                if spec is None:
+                    masks[family] = []
+                    continue
+                poles, occupied = spec
+                occupied = occupied if isinstance(occupied, (tuple, list)) else [occupied] * len(poles)
+                masks[family] = [(np.ones(grid.shape, bool) if m is None else np.asarray(m))[window].tolist()
+                                 for m in occupied]
+            inclusion.append(dict(cell=cell, shape=grid.shape,
+                widths=[np.asarray(grid.cells(a)).tolist() for a in range(3)],
+                epsilon_cell=float(np.asarray(material.eps_r)[cell]),
+                epsilon_window=np.asarray(material.eps_r)[window].tolist(), masks=masks))
+
+        previous_profile = sys.getprofile()
+        if name in ('pole_port', 'graded_stamped_edge'):
+            sys.setprofile(observe)
+        try:
+            result = sim.run(n_steps=steps, compute_s_params=False, skip_preflight=True,
+                             devices=devices[1:3] if count == 2 else devices[1:2])
+        finally:
+            sys.setprofile(previous_profile)
+        if name in ('pole_port', 'graded_stamped_edge'):
+            assert inclusion, 'material inclusion was not observed'
         values = dict(leaves(result))
         arrays = {key: value for key, value in values.items() if isinstance(value, np.ndarray)}
         np.savez(target + '.npz', **arrays)
@@ -109,7 +148,7 @@ def child(name, count, target, source):
                   for key, value in arrays.items()}
         statics = {key: repr(value) for key, value in values.items() if key not in arrays}
         Path(target + '.json').write_text(json.dumps(dict(arrays=hashes, statics=statics, rfx_file=rfx.__file__,
-                                                                    operations=OPERATIONS[name])))
+                                                                    operations=OPERATIONS[name], inclusion=inclusion)))
 
 
 def test_h_bytes():
