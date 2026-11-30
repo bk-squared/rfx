@@ -46,6 +46,8 @@ sheet_congruence_off_lattice: declared 2.4 mm, solved 2.0 mm; δ 0.2 mm, L 2.2 m
 stack_snapped_patch: declared 5.3 mm, solved 5.0 mm; δ 0.3 mm, L 2.3 mm (warning: snap="declared" fixture).
 wire_port_dead_cell_nu: declared 0.254 mm, solved 0.2262 mm; δ 27.8 µm, L 0.254 mm (warning: snap="declared" fixture).
 
+SNAPSHOT CHANGE, 2026-11-29. coax_declared_short adds one info item for the named pin-to-shell disc contact.
+
 Structured snapshot policy
 --------------------------
 Pin report codes, locations, counts, severity, source and emission order.
@@ -1301,7 +1303,11 @@ def _waveguide_refplane_in_slab_sim():
     return _build()
 
 
+from tests.contracts.test_coax_port_s import short_scene
+
+
 _FIXTURES = (
+    ("coax_declared_short", short_scene, {}, None),
     ("pec_short_advisory", _pec_short_advisory_sim, {}, None),
     ("coax_msl_instrument", _coax_msl_instrument_sim, {}, "msl"),
     ("congruence_off_lattice",
