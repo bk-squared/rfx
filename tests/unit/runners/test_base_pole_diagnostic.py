@@ -311,6 +311,16 @@ def comparison(a, b, coordinate=None):
     return result, delta
 
 
+def json_scalar(value):
+    """Convert NumPy scalars to JSON-native scalars; refuse every other type."""
+    import numpy as np
+    if isinstance(value, np.generic):
+        native = value.item()
+        if type(native) in (str, int, float, bool, type(None)):
+            return native
+    raise TypeError(f'Object of type {type(value).__name__} is not JSON serializable')
+
+
 def analyze(folder, rows):
     """Compare final arrays, all completed fields, drives and consumed ADE operands."""
     import numpy as np
@@ -425,7 +435,7 @@ def analyze(folder, rows):
     report['mapping'] = dict(layout=layout, owner=owner, local_port_cell=local_cell,
         static_order=static_order, field_coordinates=coords, port_record=rows[0]['port_record'], plane=rows[0]['plane'])
     np.savez_compressed(folder / 'differences.npz', **deltas)
-    (folder / 'comparisons.json').write_text(json.dumps(report, indent=2, allow_nan=False))
+    (folder / 'comparisons.json').write_text(json.dumps(report, indent=2, allow_nan=False, default=json_scalar))
     return report
 
 
