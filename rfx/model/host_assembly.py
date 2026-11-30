@@ -21,6 +21,16 @@ EXCLUDED = {'grid', 'kernel_context', 'realization_table', '_realization_tables'
             '_realization_record'}
 
 
+def coefficient_device():
+    """Select the configured Device or first local Device, refusing platform strings."""
+    device = jax.config.jax_default_device
+    if isinstance(device, str):
+        raise ValueError(
+            "coefficient_device() requires a Device or None for jax_default_device; "
+            f"got platform string {device!r}.")
+    return device or jax.local_devices()[0]
+
+
 @contextmanager
 def execution_context():
     """Isolate execution state and restore only declarations still substituted."""
@@ -101,7 +111,10 @@ def material_host_device(devices, *inputs):
         leaves.append(a)
         return a
 
-    walk(inputs, collect)
+    try:
+        walk(inputs, collect)
+    except (TypeError, ValueError):
+        return None, 'unsupported container'
     if (any(d.process_index != jax.process_index() for d in devices)
             or any(isinstance(a, jax.Array) and not isinstance(a, jax.core.Tracer)
                    and not a.is_fully_addressable for a in leaves)):

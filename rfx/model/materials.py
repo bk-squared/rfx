@@ -633,10 +633,10 @@ class EdgePoles:
             poles = [replace(p, delta=p.delta[window], kappa=p.kappa[window],
                              centres=tuple(a[w] for a, w in zip(p.centres, window)))
                      if isinstance(p, SampledPoleMap) else p for p in poles]
-            from rfx.model.host_assembly import _DECISION
+            from rfx.model.host_assembly import _DECISION, coefficient_device
             local_masks = [m if m is None else m[window] for m in masks]
             if _DECISION.get() is not None:
-                target = jax.config.jax_default_device or jax.local_devices()[0]
+                target = coefficient_device()
                 local_masks = jax.tree.map(lambda a: place(a, target), local_masks)
             cut = (poles, local_masks)
             widths = electric_cell_sizes(self.grid)
@@ -778,7 +778,7 @@ def e_update_coefficient_at(materials, cell, component, dt,
     """
     c = getattr(materials, "components", None)
     axis = {"ex": 0, "ey": 1, "ez": 2}[str(component).lower()]
-    from rfx.model.host_assembly import _DECISION
+    from rfx.model.host_assembly import _DECISION, coefficient_device
     from rfx.stepping.slab import place
     gathered = None
     if _DECISION.get() is not None and tensor_operand_at(materials, cell, component) is None:
@@ -789,7 +789,7 @@ def e_update_coefficient_at(materials, cell, component, dt,
             raw, cell, component, periodic,
             high_wall=unpadded_high_walls(model_grid),
             cell_sizes=electric_cell_sizes(model_grid),
-            device=jax.config.jax_default_device or jax.local_devices()[0])
+            device=coefficient_device())
     if isinstance(c, EdgePoles):
         eps, sigma = gathered if gathered is not None else e_update_material_at(materials, cell, component, periodic, grid=grid)
         terms = c.at(cell, dt)

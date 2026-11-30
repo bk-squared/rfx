@@ -124,10 +124,10 @@ def source_table(samples, kind=None, *, native="raw", coefficient=None, volume=1
     if kind == "field" or (kind is None and native == "raw"):
         return samples
     cb = coefficient() if callable(coefficient) else coefficient
-    from rfx.model.host_assembly import _DECISION
+    from rfx.model.host_assembly import _DECISION, coefficient_device
     from rfx.stepping.slab import place
     if _DECISION.get() is not None:
-        target = jax.config.jax_default_device or jax.local_devices()[0]
+        target = coefficient_device()
         cb = place(cb, target)
         samples = place(samples, target)
     if native == "cb_over_dv":

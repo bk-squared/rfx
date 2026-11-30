@@ -643,3 +643,76 @@ def test_committed_waveform_closure(capsys):
     with capsys.disabled():
         print(child.stdout, flush=True)
     assert child.returncode == 0, child.stdout + child.stderr
+
+
+def test_unorderable_dict_subclass_leaves_host_admission_closed(monkeypatch):
+    """Unsupported dictionary keys leave declarations and overrides untouched."""
+    from collections import defaultdict
+    from rfx.model import host_assembly
+    from tests.contracts.test_multidevice_setup_boundary import scene
+
+    sim = scene('lumped_port', 'uniform')
+    devices = jax.devices('cpu')[:2]
+    assert len(devices) == 2
+    first, second, override = object(), object(), object()
+    factory = lambda: None
+    inputs = defaultdict(factory, {0: first, 'metadata': second})
+    sim._extra_inputs = inputs
+    materials = sim._materials
+
+    def forbidden(*args, **kwargs):
+        pytest.fail('unsupported container reached host placement or grid construction')
+
+    monkeypatch.setattr(host_assembly, 'host_cpu_device', forbidden)
+    monkeypatch.setattr(sim, '_build_grid', forbidden)
+    assert host_assembly.material_host_device(devices, inputs) == (None, 'unsupported container')
+
+    @host_assembly.entry_scope
+    def execute():
+        admitted, moved = host_assembly.admit(sim, devices, overrides=(override,))
+        assert admitted is sim and moved[0] is override
+        assert host_assembly._DECISION.get() is None
+        assert sim._materials is materials and sim._extra_inputs is inputs
+
+    execute()
+    assert list(inputs) == [0, 'metadata']
+    assert inputs[0] is first and inputs['metadata'] is second
+    assert inputs.default_factory is factory
+
+
+def test_coefficient_device_uses_first_local_without_configured_device(monkeypatch):
+    """The fallback returns the first independently supplied local object."""
+    from rfx.model.host_assembly import coefficient_device
+    devices = [object(), object()]
+    monkeypatch.setattr(jax, 'local_devices', lambda: devices)
+    with jax.default_device(None):
+        assert coefficient_device() is devices[0]
+
+
+def test_coefficient_device_preserves_configured_device(monkeypatch):
+    """An explicit Device is returned without asking for fallback devices."""
+    from rfx.model.host_assembly import coefficient_device
+    device = jax.devices('cpu')[1]
+
+    def forbidden():
+        pytest.fail('configured Device queried fallback devices')
+
+    monkeypatch.setattr(jax, 'local_devices', forbidden)
+    with jax.default_device(device):
+        assert coefficient_device() is device
+
+
+def test_coefficient_device_names_platform_string_refusal(monkeypatch):
+    """A configured platform name raises the named error before device lookup."""
+    from rfx.model.host_assembly import coefficient_device
+
+    def forbidden():
+        pytest.fail('platform string queried fallback devices')
+
+    monkeypatch.setattr(jax, 'local_devices', forbidden)
+    with jax.default_device('cpu'):
+        with pytest.raises(ValueError) as caught:
+            coefficient_device()
+    assert str(caught.value) == (
+        "coefficient_device() requires a Device or None for jax_default_device; "
+        "got platform string 'cpu'.")
