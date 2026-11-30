@@ -2,6 +2,7 @@
 
 import warnings
 
+from rfx.errors import RfxWarning
 from rfx.preflight import _common
 
 
@@ -9,7 +10,12 @@ def warn(message, category=None, stacklevel=1, source=None):
     """Print info once; forward other messages with their category and source."""
     if (not hasattr(message, "severity") or _common.is_preflight_warning(message)
             or message.severity == "error"):
-        warnings.warn(message, category, stacklevel=stacklevel + 1, source=source)
+        if not isinstance(message, Warning):
+            category = UserWarning if category is None else category
+            if not (isinstance(category, type) and issubclass(category, Warning)):
+                raise TypeError(f"category must be a Warning subclass, not '{type(category).__name__}'")
+            message = category(message)
+        warnings.warn(message, RfxWarning, stacklevel=stacklevel + 1, source=source)
     elif message.severity == "info":
         print(f"  [PREFLIGHT] {message}")
 
