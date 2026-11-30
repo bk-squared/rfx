@@ -88,7 +88,7 @@ def test_project_scripts_resolve_to_callables():
     assert scripts == {
         "rfx": "rfx.cli:main",
         "rfx-dashboard": "rfx.dashboard.cli:main",
-        "rfx-diagnose": "rfx.diagnostics:main",
+        "rfx-diagnose": "_rfx_diagnose:main",
     }
     for target in scripts.values():
         module, name = target.split(":")

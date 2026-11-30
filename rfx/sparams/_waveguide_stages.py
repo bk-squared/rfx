@@ -304,6 +304,38 @@ def _prepare_waveguide_configs(
     return has_multimode, raw_cfgs, reference_medium
 
 
+def _admit_waveguide_reference_tensor(
+    RfxUnsupported, ref_materials_per_port, ref_pec_masks,
+    reference_medium, subpixel_smoothing,
+):
+    """Refuse reference dielectrics absent from the shared Kottke tensor."""
+    if subpixel_smoothing != "kottke_pec":
+        return
+    import numpy as np
+
+    port_eps = float(reference_medium.eps_r)
+    for index, reference in enumerate(ref_materials_per_port or ()):
+        reference_eps = np.asarray(reference.eps_r)
+        different_medium = reference_eps != port_eps
+        if ref_pec_masks[index] is not None:
+            different_medium &= ~np.asarray(ref_pec_masks[index], dtype=bool)
+        if np.any(different_medium):
+            found_eps = np.unique(reference_eps[different_medium]).tolist()
+            raise RfxUnsupported(
+                f"port_reference_sims[{index}] with subpixel_smoothing='kottke_pec' "
+                f"contains eps_r={found_eps!r} outside PEC, but the shared reference "
+                f"tensor represents port medium eps_r={port_eps:g}. "
+                "Per-port reference dielectrics outside that shared medium are unsupported. "
+                "Use a matched straight reference guide in each device port medium. "
+                "For a homogeneous straight guide with that same port medium, "
+                "omit port_reference_sims to use its homogeneous default reference; "
+                "this is not a junction remedy. subpixel_smoothing=False requires "
+                "each reference port section to match its device port medium and "
+                "is not a validated remedy: the measured smoothing-off comparison "
+                "was non-passive with an undetermined settling witness."
+            )
+
+
 def _extract_waveguide_multimode(
     _homogeneous_reference_materials, _wg_pec_edge_masks, aniso_eps, aniso_inv_eps, conformal_weights, debye, entries,
     extract_multimode_s_matrix, extract_multimode_s_matrix_flux, grid, lorentz, materials, n_steps, normalize,

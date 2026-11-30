@@ -74,9 +74,9 @@ def test_code_completeness():
     found = {code for _, _, code in sites} - OUTSIDE_GENERAL.keys()
     assert found <= CODE_SCOPE.keys(), sorted(found - CODE_SCOPE.keys())
     assert CODE_SCOPE.keys() <= found, sorted(CODE_SCOPE.keys() - found)
-    assert len(CODE_SCOPE) == 103
+    assert len(CODE_SCOPE) == 104
     assert {scope: list(CODE_SCOPE.values()).count(scope) for scope in set(CODE_SCOPE.values())} == {
-        'object': 73, 'place': 2, 'model': 26, 'mixed': 2}
+        'object': 74, 'place': 2, 'model': 26, 'mixed': 2}
 
 
 def check_report(sim, report, *, unavailable_labels=None):
@@ -120,10 +120,14 @@ def check_report(sim, report, *, unavailable_labels=None):
 
 
 SCENES = {
+    'coax_declared_short': {
+        'coax_declared_short': [('geometry[0]', 'coaxial_port[0]')],
+        'pec_box_one_cell': [('geometry[0]',)]},
     'absorber_probe_outside': {'absorber_overlap': [('probe[0]',)],
                                'absorber_point_refused': [('probe[0]',)],
                                'absorber_proximity': [('port[0]',)]},
-    'absorber_probe_proximity': {'absorber_proximity': [('probe[0]',), ('port[0]',)]},
+    'absorber_probe_proximity': {'absorber_proximity': [('probe[0]',), ('port[0]',)],
+                                 'realization': [('domain',)]},
     'dispersive_pole_at_face': {'dispersive_pole_at_absorber_face': [('geometry[0]',)]},
     'geometry_in_cpml': {'geometry_in_absorber': [('geometry[0]',)], 'lossless_q': [('geometry[0]',)]},
     'guards_box_alumina': {'lossless_q': [('geometry[0]',)], 'realization': [('geometry[0]',)]},
@@ -143,7 +147,7 @@ SCENES = {
     'absorber_budget_over_axis': {},
     'floquet_nonuniform_automesh': {},
     'subgrid_unsupported_feature': {},
-    'ad_memory_sane': {},
+    'ad_memory_sane': {'realization': [('domain',)]},
     'pec_zero_cells': {'pec_zero_cells': [('geometry[0]',)]},
     'pec_realization_refused': {'pec_realization_refused': [('geometry[0]',)]},
     'pec_box_subcell': {'mesh_resolution': [('geometry[0]',)], 'pec_box_subcell': [('geometry[0]',)]},
@@ -182,14 +186,14 @@ SCENES = {
         'msl_port_conductor_planes': [('geometry[0]', 'msl_port[0]')],
         'msl_port_geometry': [('msl_port[0]',)] * 4},
     'ntff_pec_overlap_full': {
-        'realization': [('geometry[0]',)],
+        'realization': [('geometry[0]',), ('domain',)],
         'ntff_pec_overlap': [('geometry[0]', 'ntff')],
         'port_in_pec': [('geometry[0]', 'port[0]'), ('geometry[0]', 'probe[0]')],
         'off_lattice_design_edges': [('geometry[0]',)],
         'port_conductor_continues': [('geometry[0]', 'port[0]')]},
     'pec_boundary_open': {'ntff_near_field': [('geometry[0]', 'ntff')]},
     'guards_msl_sheet_probe': {
-        'realization': [('geometry[0]',), ('geometry[1]',)],
+        'realization': [('geometry[0]',), ('geometry[1]',), ('domain',)],
         'absorber_proximity': [('port[0]',)], 'body_flush_on_absorber': [('geometry[0]',)],
         'lossless_q': [('geometry[0]',)], 'off_lattice_design_edges': [('geometry[1]',)],
         'conductor_in_thin_absorber': [('geometry[1]',), ('geometry[1]',)]},

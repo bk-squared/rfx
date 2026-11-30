@@ -1,4 +1,11 @@
-"""Whole-grid setup ownership at each one-device time loop."""
+"""Whole-grid setup ownership at each one-device time loop.
+
+The census sees only jax arrays whose trailing shape is the realized grid shape,
+counting distinct whole-grid buffer slots. Host arrays and other shapes are unseen.
+No pad plan applies at this shape on CPU; padded runs are not covered.
+Uniform counts exclude three whole-grid H update coefficients.
+The decay rows' four entries come from the 40-step cap.
+"""
 
 import os
 from pathlib import Path
@@ -9,6 +16,16 @@ import pytest
 
 
 PATHS = ('bar', 'decay', 'graded', 'graded_decay', 'forward', 'graded_forward', 's', 'rlc')
+W_ALIVE = {
+    'bar': (13,),
+    'decay': (4, 9, 9, 9),
+    'graded': (13,),
+    'graded_decay': (15, 20, 20, 20),
+    'forward': (13,),
+    'graded_forward': (13,),
+    's': (16, 16),
+    'rlc': (19,),
+}
 
 
 def cpu_environment(root=None):
@@ -100,6 +117,7 @@ def observe(path):
     import rfx.stepping.graded_loop as graded
     import rfx.model.conductors as products
     observations = []
+    alive_counts = []
     kept = {}
     shape = (64, 32, 40)
     original_advance = prepared.advance
@@ -175,12 +193,15 @@ def observe(path):
             gc.collect()
             assert all(ref() is not None for ref in kept.values()), (path, 'kept array died')
             expected = set().union(*(buffers(ref()) for ref in kept.values())) - pointers
-            outside = set().union(*(buffers(a) for a in jax.live_arrays())) - pointers
+            live = set().union(*(buffers(a) for a in jax.live_arrays()))
+            assert pointers <= live, (path, label, 'arguments not live', pointers - live)
+            outside = live - pointers
             assert outside == expected, (path, label, 'outside', sorted(outside),
                                          'expected', sorted(expected), 'kept', tuple(kept), 'arrays',
                                          [(str(a.dtype), a.shape, int(a.unsafe_buffer_pointer()))
                                           for a in jax.live_arrays() if buffers(a) & outside])
             observations.append((label, len(pointers), len(outside), tuple(kept)))
+            alive_counts.append(len(live))
             return original(body, init, xs, length=length, **kwargs)
         return scan
 
@@ -219,6 +240,10 @@ def observe(path):
     jax.block_until_ready(result if path == 's' else result.time_series)
     assert observations, (path, 'no time loop observed')
     print('PIN', path, observations, flush=True)
+    print('CENSUS', path, 'W_alive', tuple(alive_counts),
+          'W_arg', tuple(row[1] for row in observations), flush=True)
+    assert tuple(alive_counts) == W_ALIVE[path], (
+        path, 'W_alive', tuple(alive_counts), 'expected', W_ALIVE[path])
 
 
 if __name__ == '__main__':

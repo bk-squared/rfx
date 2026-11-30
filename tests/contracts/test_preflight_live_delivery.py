@@ -449,6 +449,7 @@ CENSUS_ALLOWANCES = (
     ('rfx/preflight/mesh.py', '_check_numerical_dispersion', 1, 'mesh checks collected by _impl.py:85'),
     ('rfx/preflight/mesh.py', '_validate_thin_metal_on_nu_mesh', 1, 'mesh checks collected by _impl.py:85'),
     ('rfx/preflight/msl.py', '_check_msl_port_geometry', 17, 'MSL checks collected by _impl.py:85'),
+    ('rfx/preflight/ports.py', '_check_coax_declared_short', 1, 'coax declared-short check; findings go through the single delivery'),
     ('rfx/preflight/realization.py', '_CampaignStaticsContext._emit_assembly_warnings', 1, 'deferred assembly replay remains inside _impl.py:85 collection'),
     ('rfx/preflight/ntff.py', '_validate_ntff_inverse_design', 2, 'NTFF checks collected by _impl.py:85'),
     ('rfx/preflight/ntff.py', '_validate_ntff_small_ground_plane', 1, 'NTFF checks collected by _impl.py:85'),

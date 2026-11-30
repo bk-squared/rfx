@@ -76,6 +76,8 @@ class RealizationTable:
     deferred: set = field(default_factory=set, repr=False, compare=False)
     delivered: set = field(default_factory=set, repr=False, compare=False)
     early_domain_axes: set = field(default_factory=set, repr=False, compare=False)
+    domain_axis_kinds: dict = field(default_factory=dict, repr=False, compare=False)
+    profiled_domain_axes: set = field(default_factory=set, repr=False, compare=False)
     report_only: bool = field(default=False, repr=False, compare=False)
     not_evaluated_reason: str | None = field(default=None, repr=False, compare=False)
     active_axes: tuple = field(default=("x", "y", "z"), repr=False, compare=False)

@@ -20,7 +20,44 @@ and leaves this page.
 Nothing here is a substitute for the repo's standing rule: a warning's absence is
 not an accuracy guarantee, and a preflight pass is not a convergence study.
 
+## Per-port waveguide references with Kottke smoothing
+
+Tracker: #3125
+
+With `normalize='flux'`, `port_reference_sims` and
+`subpixel_smoothing='kottke_pec'`, all ports share the reference tensor built
+from the device's port medium. A local `eps_r=4` dielectric only in the supplied
+reference simulations was silently treated as vacuum on a vacuum device:
+at 8 GHz the calculator returned `S11=0`, `|S21|=1.000004`, the vacuum-reference
+result. A uniformly filled reference with a different port-section medium
+already refused at runner setup.
+
+A reference dielectric outside PEC that differs from the shared port medium
+now raises `RfxUnsupported` before stepping, naming its index, found `eps_r`
+and port-medium `eps_r`. Use a matched straight reference guide in each device
+port medium. For a homogeneous straight guide in that same medium, omit
+`port_reference_sims` to use the homogeneous default reference; that is not a
+remedy for a junction between media. Smoothing off requires each reference
+port section to match its device port medium and is not a validated remedy:
+the measured comparison was non-passive with an undetermined settling witness.
+The [homogeneous filled-reference tensor correction](https://github.com/bk-squared/rfx/issues/3123)
+is separate. Arbitrary per-reference dielectric tensors remain unsupported.
+
 ## General constraints
+
+### The settling check's partial SVD can cost more than full SVD when it falls back
+
+Tracker: #3135
+
+The partial SVD is attempted even on records where that attempt does not save work.
+If certification is unresolved, a full SVD follows, so both attempts count toward
+the settling check's time. On the synthetic noise grid, 454 of 600 calls fell back;
+their combined time was 3.14 times full SVD alone, with per-cell ratios from 1.39
+to 6.30, against the design's model of at most 2. On the five solver records,
+the partial path took 0.057 to 0.32 of full SVD's time. Budget for the fallback
+cost on noisy records; a rule for skipping an unprofitable partial attempt is
+reserved for design after the 12-07 tag. Direct public `matrix_pencil` calls
+retain full SVD. The numerical comparisons passed; cost is reported separately.
 
 ### Traced full-tensor CPU builds on older jaxlib issue pieces serially
 
@@ -948,9 +985,16 @@ reading it as physics. The entry stays until the last site is fixed.
 
 Ring-down completion (extrapolating the time signal past the end of the run from fitted decaying poles; cf. the CST AR filter).
 
+The settling verdict reads the S entry's record-end error: a channel's tail share can exceed 1e-2 at a band-edge bin while the S error stays below it (shorted line at 38 ns, 13.49 GHz: 1.07e-2 against 0.0048).
+
+### A return slower than the echo-delay bound can still arrive after the record ends.
+
+A settling pass or a completion needs 2.05 longest round trips in its identification window, the round trip bounded from the realized domain diagonal, the largest phase index and a waveguide port's group factor; a return outside that bound can still arrive after the record ends and be missed.
 The echo-delay bound does not cover a return whose path exceeds the domain diagonal, such as a meander, a slow-wave structure or several bounces.
 On dispersive media the echo bound covers the phase index; the group delay near a resonance can exceed it: below a Lorentz pole at 8 GHz (eps_inf 4, κ = ω0², δ = 0.1·ω0) read over 2–4 GHz the group index at 4 GHz is 2.479 against the bound's 2.307, and below a pole at 9 GHz with ω0/δ = 57 (eps_inf 2, mu_r 1.5) over 0–12 GHz it reaches 47.9 at 8.78 GHz against 6.74.
-The settling verdict reads the S entry's record-end error: a channel's tail share can exceed 1e-2 at a band-edge bin while the S error stays below it (shorted line at 38 ns, 13.49 GHz: 1.07e-2 against 0.0048).
+What to do: on such a structure, compare the result with the same run at twice the record length; that comparison does not depend on the pole fit.
+
+Tracker: #2846
 
 ### A completed forward ring-down value can have a failed lazy report without warning.
 

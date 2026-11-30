@@ -314,12 +314,14 @@ def run_preflight_gate(issues, context: str, stacklevel: int = 3) -> None:
         from rfx._diagnostic_transport import diagnostic_refusal
         realized_refusals = sum(getattr(i, "source", None) == "judge_realization"
                           or getattr(i, "code", None) == "sheet_effective_size" for i in errors)
+        period_refusal = any(getattr(i, "_realization_periodic_mismatch", False) for i in errors)
         hint = ("pass skip_preflight=True to bypass" if not realized_refusals else
                 ("skip_preflight=True bypasses only the non-realization errors; "
                  if realized_refusals < len(errors) else "") +
-                "skip_preflight=True does not bypass a realization refusal: "
-                'use Simulation(..., snap="declared") to report it as a warning, '
-                "or apply the remedy in the message")
+                "skip_preflight=True does not bypass a realization refusal; " +
+                ("apply the remedy in the message" if period_refusal else
+                   'use Simulation(..., snap="declared") to accept the realized geometry '
+                   "or apply the remedy in the message"))
 
         raise diagnostic_refusal(
             RfxRefusal(

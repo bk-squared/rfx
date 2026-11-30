@@ -84,7 +84,7 @@ def _capture(call, monkeypatch, *, attr: str = "compute_smoothed_eps",
 
     ``stop_after`` is 1 for the Stage-1 site, which smooths once, and 2 for
     the Stage-2 ``kottke_pec`` site, which builds a device tensor and then a
-    vacuum reference tensor. Returns ``{"calls": [...], "stopped": bool}``;
+    reference-medium tensor. Returns ``{"calls": [...], "stopped": bool}``;
     each call carries its positional ``args``, its ``kwargs`` and its ``out``.
     """
     from rfx.geometry import smoothing as _smoothing
@@ -278,13 +278,13 @@ def test_the_kottke_pec_route_carries_the_dielectric_into_the_pad(
     lane handed vacuum down the whole pad on this route.
 
     Two calls are captured because the site makes two: the device tensor, and
-    then a vacuum reference tensor that passes ``dielectric_shapes=[]`` and by
-    construction cannot carry a facet. What is asserted is the array rather
+    then a reference-medium tensor that passes ``dielectric_shapes=[]`` and by
+    construction excludes device facets. What is asserted is the array rather
     than the shape list -- ``1/4`` in the pad is the same statement about the
     solver's input that the Stage-1 tests make with ``4.0``, and it does not
     re-test ``smoothed_shape_pairs`` against its own convention.
-    The reference run is vacuum because device minus reference would otherwise cancel the slab
-    instead of the guide.
+    This fixture's ports are in air, so its reference medium is vacuum; a
+    filled guide instead retains the homogeneous medium at its port section.
     """
     sim = _guide(with_slab=True)
     captured = _capture(

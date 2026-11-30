@@ -89,6 +89,11 @@ the first unless you pass `probe_idx=`, and returns a list of
   assumes a `GaussianPulse` with fractional bandwidth 0.8 centred in
   `freq_range`; it does not look at your source, so a longer pulse is fitted
   while it is still driving.
+  The window starts at `ceil(source_decay_time / dt)` and must contain at
+  least 20 samples before centering or resampling. Zero selects the whole
+  record and still requires 20 samples. An insufficient record raises
+  `ValueError`, also through the deprecated probe alias and through
+  `quick_convergence(metric="resonance")`, where it propagates unchanged.
 - **The band.** `freq_range` defaults to the range the run stored (a tenth of
   `freq_max` to `freq_max`). Modes up to 10 % outside it can be reported, and
   modes with Q below 1 are dropped.
@@ -171,7 +176,8 @@ deprecated aliases in the `rfx.harminv` module (see [Upgrading to 2.0](/rfx/star
 | No `freq_range` and none stored on the result | `ValueError` | Pass `freq_range=(f_min, f_max)`. |
 | `find_resonances(bandpass=True)` | ignored, with a `DeprecationWarning` | Nothing: the band-pass fallback was removed because it reported modes the record did not hold. |
 | `matrix_pencil(decimate=...)` other than `"auto"` or `False` | `ValueError` | One of the two. |
-| `source_decay_time` beyond the end of the record | no error: `find_resonances` fits the last 20 samples | Keep the skip shorter than the record, `n_steps × result.dt`. |
+| Fewer than 20 samples from `ceil(source_decay_time / dt)`, including beyond-end requests, short records and empty records | `ValueError` naming `matrix_pencil_from_probe`, the post-decay count, required 20, record length and `dt` | A longer record or an earlier decay time. |
+| Negative `source_decay_time` | `ValueError` | A nonnegative decay time. |
 | `matrix_pencil` on fewer than ten samples | no error: an empty list | A longer signal. |
 
 The fit runs in NumPy on a finished record, so it has no gradient. To

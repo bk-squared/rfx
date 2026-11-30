@@ -477,6 +477,10 @@ def compute_waveguide_s_matrix(
         n_steps, normalize, pec_mask_wg, ref_materials_per_port, ref_pec_masks, self,
     )
 
+    _waveguide_stages._admit_waveguide_reference_tensor(
+        RfxUnsupported, ref_materials_per_port, ref_pec_masks,
+        reference_medium, subpixel_smoothing,
+    )
 
     # Unify source waveform across all ports so that the S-matrix
     # extraction uses identical excitation.  Different source spectra
