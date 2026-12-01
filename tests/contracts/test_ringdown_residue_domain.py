@@ -805,7 +805,7 @@ def test_callback_preserves_pole_failure_and_base_memory_refusal(monkeypatch):
     from rfx.ringdown import _jax as rj
     from tests._x64_compat import enable_x64
 
-    y = np.ones((4096, 1), complex)
+    y = np.ones((4096, 1), float)
     monkeypatch.setattr(rd, '_pencil', Mock(side_effect=ValueError('pole extraction failed')))
 
     def identify_window(window):
