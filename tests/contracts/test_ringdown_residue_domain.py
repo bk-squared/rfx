@@ -483,7 +483,7 @@ def test_host_memory_sum_and_preallocation_order(monkeypatch):
     decimate = Mock(wraps=original_decimate)
     calls = _real_spy(monkeypatch)
     monkeypatch.setattr(rd, '_decimate', decimate)
-    needed = sum(value for name, value in expected.items() if name != 'diagnostic_rows')
+    needed = primitive
     monkeypatch.setattr(rd, 'IDENTIFY_MEMORY_BOUND_BYTES', needed-1)
     with pytest.raises(rd.IdentificationMemoryRefused) as caught:
         rd._fit_host_residue_domain(y, PRIMARY, DT, factors=factors, n_ref=9)
@@ -497,21 +497,49 @@ def test_host_memory_sum_and_preallocation_order(monkeypatch):
     assert decimate.call_count == 1
 
 
-def test_identification_precheck_precedes_filter_and_pencil(monkeypatch):
+@pytest.mark.parametrize('svd,partial_fits,checks', [
+    ('full', True, 1), ('partial', False, 2), ('partial', True, 0),
+])
+@pytest.mark.parametrize('factors,nd', [((), 4096), ((5,), 800), ((5, 5), 140)])
+def test_base_pre_pencil_check_order(monkeypatch, svd, partial_fits, checks, factors, nd):
+    """Normalization, planning, filtering and full-SVD checks keep base order."""
+    from importlib import import_module
+
     n = 4096
     y = np.exp(np.arange(n)[:, None]*DT*PRIMARY) @ RESIDUES[:, None]
-    monkeypatch.setattr(rd, '_identification_plan', lambda *args: ((5,), 800))
-    old_stage1 = 1.87*16*(3*536*264+536*264+2*264*264+4*264**2)
-    monkeypatch.setattr(rd, 'IDENTIFY_MEMORY_BOUND_BYTES', old_stage1+1)
-    decimate = Mock(side_effect=AssertionError('filter allocated before precheck'))
-    pencil = Mock(side_effect=AssertionError('pencil allocated before precheck'))
+    events = []
+    original_check = rd._check_identification_memory
+    pencil_module = import_module(rd._pencil.__module__)
+    monkeypatch.setattr(pencil_module, '_partial_fits', lambda *args: partial_fits)
+
+    def planner(*args):
+        events.append('plan')
+        return factors, nd
+
+    def decimate(window, actual_factors):
+        assert window.dtype == np.complex128 and actual_factors == factors
+        events.append('filter')
+        return np.zeros((nd, 1), complex)
+
+    def check(n_win, shape, **kwargs):
+        events.append(('check', kwargs.get('r')))
+        assert n_win == n and shape == (nd, 1)
+        assert not kwargs.get('factors')
+        return original_check(n_win, shape, **kwargs)
+
+    def pencil(window, *args, **kwargs):
+        events.append('pencil')
+        assert kwargs == ({} if svd == 'full' or not partial_fits
+                          else {'svd': 'partial', 'n_win': n})
+        return np.exp(PRIMARY*DT*(np.prod(factors) if factors else 1)), 2, [], 0, np.ones(2)
+
+    monkeypatch.setattr(rd, '_identification_plan', planner)
     monkeypatch.setattr(rd, '_decimate', decimate)
+    monkeypatch.setattr(rd, '_check_identification_memory', check)
     monkeypatch.setattr(rd, '_pencil', pencil)
-    with pytest.raises(rd.IdentificationMemoryRefused) as caught:
-        rd.identify(y, DT, 0, n, freq_max=10.)
-    assert caught.value.stage == 1
-    decimate.assert_not_called()
-    pencil.assert_not_called()
+    rd._extract_identification(y, DT, 0, n, freq_max=10., guard=.9,
+                               sv_rel=1e-6, unit_tol=1e-6, svd=svd)
+    assert events == ['plan'] + (['filter'] if factors else []) + [('check', None)]*checks + ['pencil']
 
 
 @pytest.mark.parametrize('frequency,decay,amplitude', [(137.3, -.01, 1000.), (19., -.01, 1.),
@@ -559,3 +587,256 @@ def test_small_finite_gain_keeps_a_representable_real_qr_fit(monkeypatch):
     np.testing.assert_allclose(result.coefficients, expected, rtol=1e-10, atol=1e-12)
     assert observed.call_count == 1 and observed.call_args.args[0] is retained
     assert observed.call_args.args[2] == 5*DT
+
+
+def _independent_memory_block(length, width):
+    """Count balanced rows directly, without the production block planner."""
+    target_rows = max(1, 2**20//(16*width))
+    blocks = min((length+target_rows-1)//target_rows, max(1, length//width))
+    return (length+blocks-1)//blocks
+
+
+def _independent_retained_fit_storage(n, nd, channels, rank, capacity, factors, itemsize):
+    """Report visible storage separately from the retained-QR refusal law."""
+    block = _independent_memory_block(nd, rank+channels)
+    primitive = 1.71*16*5*(block*(rank+channels)+(rank+channels)**2)
+    parts = dict(
+        original=16*n*channels,
+        real=n*channels*itemsize if itemsize < 16 else 0,
+        retained=nd*channels*itemsize,
+        pencil=(8+16)*capacity+2*16*rank+8*(2*channels+3*rank),
+        primitive=primitive,
+        masks=n*channels+nd*channels+rank+rank*channels,
+        norms=3*8*rank,
+        gain=9*16*rank+4*8*rank+5*rank,
+        gain_stages=sum((3*8+3*16)*(20*q+1) for q in factors),
+        coefficients=4*16*rank*channels,
+        rank_rows=3*16*block*rank+2*8*block*rank+3*8*block,
+        rank_qr=16*((block+rank)*rank+2*rank**2)+8*rank,
+        filter_arrays=0, filter_taps=0)
+    length = n
+    for q in factors:
+        full_output = (length+21*q-1)//q+1
+        parts['filter_arrays'] += channels*itemsize*(length+full_output)
+        parts['filter_taps'] += 8*(20*q+1)+itemsize*(2*(20*q+1)+3*(21*q+1))
+        length = (length+q-1)//q-20
+    assert length == nd
+    return parts
+
+
+@pytest.mark.parametrize('n,factors', [
+    (300, ()), (1750, (10,)), (3000, (6,)), (4096, (5,)),
+    (6144, (5, 5)), (57200, (2,)), (60000, (6,)), (74650, (10,)),
+])
+@pytest.mark.parametrize('channels', [1, 2, 8, 72])
+@pytest.mark.parametrize('itemsize', [8, 16])
+def test_base_stage1_and_actual_rank_retained_stage2_bytes(monkeypatch, n, factors, channels, itemsize):
+    """Pin base stage1 bytes and actual-rank QR bytes independently.
+
+    Balanced blocks can make retained stage2 exceed the old pre-run bound.
+    No inequality between that bound and actual-rank stage2 is required.
+    """
+    from rfx.ringdown import _pencil as pencil_function
+    from importlib import import_module
+
+    pencil_module = import_module(pencil_function.__module__)
+    _, _, nd = _lattice(n, factors)
+    columns = max(4, min(int(nd*.33), nd-2))
+    rows = nd-columns
+    capacity = min(rows, columns*channels)
+    stage1 = 1.87*16*(3*rows*columns*channels+rows*capacity
+                       +2*capacity*columns*channels+4*capacity**2)
+    original_block = _independent_memory_block(n, capacity+channels)
+    old_fit = 1.71*16*5*(original_block*(capacity+channels)+(capacity+channels)**2)
+    admitted = max(stage1, old_fit)
+    monkeypatch.setattr(rd, 'IDENTIFY_MEMORY_BOUND_BYTES', admitted)
+    planner = lambda *args: (factors, nd)
+    monkeypatch.setattr(pencil_module, '_identification_plan', planner)
+    monkeypatch.setattr(rd, '_identification_plan', planner)
+    plan = SimpleNamespace(probe_mode=False, lane='uniform', bins=np.array([.1]), n_steps=2*n,
+                           n_start=n, dt=1., freq_max=.1, wire_entries=(),
+                           identification_keys=tuple(range(channels)))
+    pencil_module._check_run_identification_memory(plan)
+    check = pencil_module._check_identification_memory
+    stage1_actual = check(n, (nd, channels), bound=admitted, pencil_parameter=.33,
+                          factors=factors, itemsize=itemsize)
+    assert stage1_actual == (stage1 if factors else None)
+    with pytest.raises(rd.IdentificationMemoryRefused) as caught:
+        check(n, (nd, channels), bound=stage1-1, pencil_parameter=.33,
+              factors=factors, itemsize=itemsize)
+    assert caught.value.stage == 1 and caught.value.needed_bytes == stage1
+    assert (caught.value.n_win, caught.value.Nd, caught.value.C,
+            caught.value.L, caught.value.M, caught.value.k, caught.value.r) == (
+                n, nd, channels, columns, rows, capacity, None)
+    check(n, (nd, channels), bound=stage1, pencil_parameter=.33,
+          factors=factors, itemsize=itemsize)
+    for rank in sorted({1, 2, max(1, capacity//2), capacity}):
+        if factors:
+            parts = _independent_retained_fit_storage(
+                n, nd, channels, rank, capacity, factors, itemsize)
+            expected = parts['primitive']
+        else:
+            block = _independent_memory_block(n, rank+channels)
+            expected = 1.71*16*5*(block*(rank+channels)+(rank+channels)**2)
+            parts = {'primitive': expected}
+        actual = check(n, (nd, channels), r=rank, bound=np.inf,
+                       pencil_parameter=.33, factors=factors, itemsize=itemsize)
+        assert actual == (expected if factors else None)
+        with pytest.raises(rd.IdentificationMemoryRefused) as caught:
+            check(n, (nd, channels), r=rank, bound=expected-1,
+                  pencil_parameter=.33, factors=factors, itemsize=itemsize)
+        assert caught.value.stage == 2 and caught.value.needed_bytes == expected
+        assert caught.value.r == rank
+        check(n, (nd, channels), r=rank, bound=expected, pencil_parameter=.33,
+              factors=factors, itemsize=itemsize)
+
+
+@pytest.mark.parametrize('n,freq_max,factors', [
+    (600, 200., ()), (8192, 10., (5,)), (12288, 10., (5, 5)),
+])
+@pytest.mark.parametrize('real', [False, True])
+def test_callback_poles_and_masks_are_identify_bits(n, freq_max, factors, real):
+    """The residue-free operation agrees byte for byte on a successful fit."""
+    y = np.exp(np.arange(n)[:, None]*DT*PRIMARY) @ RESIDUES[:, None]
+    y = y.real if real else y
+    model = rd.identify(y, DT, n//2, n, freq_max=freq_max)
+    poles, mask = rd._identify_completion_poles(
+        y, DT, n//2, n, n_record=n, freq_max=freq_max)
+    expected_poles, expected_mask = completion_poles(model, n)
+    assert model.factors == factors
+    assert poles.dtype == expected_poles.dtype and poles.shape == expected_poles.shape
+    assert poles.tobytes() == expected_poles.tobytes()
+    assert mask.dtype == expected_mask.dtype and mask.shape == expected_mask.shape
+    assert mask.tobytes() == expected_mask.tobytes()
+    assert np.array_equal(mask, _mask(model, n))
+
+
+def test_callback_static_unresolved_and_guard_masks_are_identify_bits(monkeypatch):
+    """Mask decisions depend on poles, never their amplitude or residues."""
+    n, stride = 8192, 5
+    edge = np.log1p(1e-6)/stride
+    s = np.array([0., -.1+2j*np.pi*4, -.1*edge/DT+2j*np.pi*7,
+                  .1*edge/DT+2j*np.pi*8, -.1+.95j*np.pi/(stride*DT)])
+    y = np.exp(np.arange(n)[:, None]*DT*s) @ np.ones((len(s), 1))
+    monkeypatch.setattr(rd, '_pencil', Mock(return_value=(
+        np.exp(s*stride*DT), len(s), np.empty(0), 0, np.ones(len(s)))))
+    model = rd.identify(y, DT, n//2, n, freq_max=10.)
+    poles, mask = rd._identify_completion_poles(
+        y, DT, n//2, n, n_record=n, freq_max=10.)
+    assert model.n_guard_dropped == 1
+    assert poles.tobytes() == model.s.tobytes()
+    assert mask.tobytes() == completion_poles(model, n)[1].tobytes()
+    assert np.array_equal(mask, [True, True, False, False])
+    assert np.array_equal(mask, _mask(model, n))
+
+
+def _product_identify_callback(kind, n_record, n_window):
+    """Bind the actual nested callback body to synthetic channel adapters.
+
+    The port adapter supplies no port columns and one identification column;
+    the probe callback keeps its real require_field check. Neither adapter
+    replaces pole extraction, memory checks, masks or residue fitting.
+    """
+    from types import CodeType, FunctionType
+    from rfx.ringdown import _probe_channels
+
+    owner = (rd.RingdownForward._traced if kind == 'port'
+             else _probe_channels.traced_probe_completion)
+    code, = [value for value in owner.__code__.co_consts
+             if isinstance(value, CodeType) and value.co_name == 'identify_window']
+    spec = SimpleNamespace(guard=.9, sv_rel=1e-6, unit_tol=1e-6,
+                           identification_probes=(((0., 0., 0.), 'Ez'),))
+    bindings = dict(dt=DT, n=n_record, spec=spec, ref_hz=10.,
+                    plan=SimpleNamespace(spec=spec), lane='uniform', host_pms=(),
+                    local=(), identification_cols=[0])
+    namespace = dict(owner.__globals__)
+    if kind == 'port':
+        namespace['_rebuild_channels'] = lambda *args: np.empty((n_window, 0))
+
+    def cell(value):
+        return (lambda: value).__closure__[0]
+
+    return FunctionType(code, namespace, closure=tuple(cell(bindings[name]) for name in code.co_freevars))
+
+
+@pytest.mark.parametrize('kind', ['port', 'probe'])
+@pytest.mark.parametrize('failure', ['rank', 'nonfinite', 'memory'])
+def test_host_residue_refusal_does_not_fail_callback(monkeypatch, failure, kind):
+    """A real traced host callback keeps poles when the host fit refuses."""
+    import jax.numpy as jnp
+    from rfx.ringdown import _jax as rj
+    from tests._x64_compat import enable_x64
+
+    n = 8192
+    y, _, _ = _case((n, 0., 137.3, 1.))
+    y = y.real
+    model = rd.identify(y, DT, n//2, n, freq_max=10.)
+    expected_mask = _mask(model, n)
+    identify_window = _product_identify_callback(kind, n, n//2)
+    poles, mask = identify_window(y[n//2:])
+    assert poles.tobytes() == model.s.tobytes()
+    assert mask.tobytes() == completion_poles(model, n)[1].tobytes()
+    if failure == 'memory':
+        error = rd.IdentificationMemoryRefused(
+            2, 2., 1., n_win=n//2, Nd=800, C=1, L=264, M=536, k=264, r=model.rank)
+    else:
+        error = ValueError('retained-basis rank: required K=2' if failure == 'rank'
+                           else 'retained-basis numerical failure: non-finite coefficients')
+    fit = Mock(side_effect=error)
+    monkeypatch.setattr(rd, '_fit_host_residue_domain', fit)
+    with pytest.raises(type(error), match='retained-basis|identification would need'):
+        rd.identify(y, DT, n//2, n, freq_max=10.)
+    fit.assert_called_once()
+
+    with enable_x64():
+        poles, masks, status, _arg, count = rj.host_poles(
+            identify_window, jnp.asarray(y[n//2:]), len(model.s)+2, DT, BINS)
+        poles, masks, status, count = map(np.asarray, (poles, masks, status, count))
+    assert int(status) == rj.STATUS_OK and int(count) == len(model.s)
+    assert poles[:len(model.s)].tobytes() == model.s.tobytes()
+    assert np.array_equal(masks[:len(model.s)], np.where(expected_mask, 1, 2))
+    assert np.array_equal(masks[len(model.s):], np.zeros(2, np.int32))
+    fit.assert_called_once()
+
+
+def test_callback_preserves_pole_failure_and_base_memory_refusal(monkeypatch):
+    """Only host residue refusals are isolated; pole and base checks remain."""
+    import jax.numpy as jnp
+    from rfx.ringdown import _jax as rj
+    from tests._x64_compat import enable_x64
+
+    y = np.ones((4096, 1), complex)
+    monkeypatch.setattr(rd, '_pencil', Mock(side_effect=ValueError('pole extraction failed')))
+
+    def identify_window(window):
+        return rd._identify_completion_poles(
+            window, DT, 0, len(window), n_record=len(window), freq_max=10.)
+
+    with pytest.raises(ValueError, match='pole extraction failed'):
+        identify_window(y)
+    with enable_x64():
+        _poles, masks, status, _arg, count = rj.host_poles(
+            identify_window, jnp.asarray(y), 4, DT, BINS)
+        masks, status, count = map(np.asarray, (masks, status, count))
+    assert int(status) == rj.STATUS_FAILED and int(count) == -1
+    assert np.array_equal(masks, np.zeros(4, np.int32))
+    error = rd.IdentificationMemoryRefused(
+        1, 2., 1., n_win=4096, Nd=800, C=1, L=264, M=536, k=264, r=None)
+    monkeypatch.setattr(rd, '_check_identification_memory', Mock(side_effect=error))
+    with pytest.raises(rd.IdentificationMemoryRefused) as caught:
+        identify_window(y)
+    assert caught.value is error
+    stage2_error = rd.IdentificationMemoryRefused(
+        2, 2., 1., n_win=4096, Nd=800, C=1, L=264, M=536, k=264, r=2)
+    monkeypatch.setattr(rd, '_pencil', Mock(return_value=(
+        np.exp(PRIMARY*5*DT), 2, np.empty(0), 0, np.ones(2))))
+
+    def check(n_win, shape, **kwargs):
+        if kwargs.get('r') is not None:
+            assert not kwargs.get('factors') and kwargs['r'] == 2
+            raise stage2_error
+
+    monkeypatch.setattr(rd, '_check_identification_memory', check)
+    with pytest.raises(rd.IdentificationMemoryRefused) as caught:
+        identify_window(y)
+    assert caught.value is stage2_error
