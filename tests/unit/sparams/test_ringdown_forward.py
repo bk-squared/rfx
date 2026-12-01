@@ -556,14 +556,14 @@ def _no_pencil(*_a, **_k):
 
 def _long_window_fails(monkeypatch):
     """The identification on [T/4, T] raises; the one on [T/2, T] runs."""
-    orig = rd.identify
+    orig = rd._identify_completion_poles
 
     def ident(series, dt, n_start, n_stop, **kw):
         if int(n_stop) - int(n_start) > 0.6 * N_GRAD_SHORT:
             raise ValueError("a window of 3 decimated samples is too short")
         return orig(series, dt, n_start, n_stop, **kw)
 
-    monkeypatch.setattr(rd, "identify", ident)
+    monkeypatch.setattr(rd, "_identify_completion_poles", ident)
 
 
 def _value_and_grads(sim, n, *, jit=True):
