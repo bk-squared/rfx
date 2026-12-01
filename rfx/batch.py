@@ -311,8 +311,10 @@ def _normalize_artifacts(
     ``artifact_fn`` is usually called with ``case_dir`` and naturally returns
     case-local paths such as ``"metrics.json"``.  The manifest, however, needs
     paths that can be validated from the output root during a later resume.
-    Paths already relative to ``output_root`` are preserved; absolute paths
-    inside ``output_root`` are stored relatively.  Absolute paths outside the
+    An existing case-relative file takes precedence over an output-root
+    namesake. If no case-relative candidate exists, an output-root-relative
+    path is preserved; use an absolute in-root path to select a root namesake.
+    Absolute paths inside ``output_root`` are stored relatively. Paths outside the
     output root and ``..`` escapes are rejected so manifests remain portable.
     """
     normalized: dict[str, str] = {}
@@ -341,10 +343,10 @@ def _normalize_artifacts(
             and _path_relative_to(case_candidate, output_root) is None
         ):
             raise ValueError("artifact paths must stay inside output_dir")
-        if root_candidate.exists():
-            normalized[str(name)] = artifact_path.as_posix()
-        elif case_candidate.exists():
+        if case_candidate.is_file():
             normalized[str(name)] = case_candidate.relative_to(output_root).as_posix()
+        elif root_candidate.exists():
+            normalized[str(name)] = artifact_path.as_posix()
         else:
             normalized[str(name)] = artifact_path.as_posix()
     return normalized
@@ -371,7 +373,10 @@ def run_batch_with_manifest(
     The runner records stable case ids, parameters, status, timings, metrics,
     and optional artifact paths.  ``artifact_fn`` may return paths relative to
     the case directory, paths relative to the output root, or absolute paths
-    inside the output root.
+    inside the output root. An existing case-relative file wins when the same
+    relative path also exists at the output root; an absolute path selects
+    either file explicitly. To rebuild provenance from an older manifest that
+    selected a root namesake, run once with ``resume=False``.
     The runner automatically fingerprints ``run_kwargs`` so changing run
     settings (for example ``n_steps``) invalidates resume.  Pass
     ``run_fingerprint`` when simulation factory, metric semantics, or external
