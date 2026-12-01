@@ -1,6 +1,8 @@
 """Manifest-backed batch provenance and resume tests."""
 
+import hashlib
 import json
+import sys
 from pathlib import Path
 
 import numpy as np
@@ -547,3 +549,85 @@ def test_tiny_physical_sweep_records_metrics_and_resumes(tmp_path: Path):
     assert [r.metrics for r in second] == [r.metrics for r in first]
     manifest_after = json.loads((tmp_path / "manifest.json").read_text())
     assert manifest_after["cases"] == manifest_before["cases"]
+
+
+def test_case_artifact_collision_tracks_case_and_reruns_on_tampering(tmp_path: Path):
+    """A root namesake cannot replace a callback's case-local artifact."""
+    root_bytes = b"root artifact: 0\n"
+    case_bytes = b"case artifact: 1\n"
+    (tmp_path / "metrics.json").write_bytes(root_bytes)
+    calls = []
+
+    def factory(width):
+        return _FakeSimulation(width, calls)
+
+    def artifact(case_dir, params, result):
+        (case_dir / "metrics.json").write_bytes(case_bytes)
+        return {"metrics": "metrics.json"}
+
+    sweep = ParameterSweep(width=[1.0])
+    first = run_batch_with_manifest(factory, sweep, tmp_path, artifact_fn=artifact)
+    manifest = json.loads((tmp_path / "manifest.json").read_text())
+    metadata = manifest["cases"][first[0].case_id]["artifact_metadata"]["metrics"]
+    unchanged = run_batch_with_manifest(factory, sweep, tmp_path, artifact_fn=artifact)
+    (tmp_path / first[0].case_id / "metrics.json").write_bytes(b"case tampered: 9\n")
+    second = run_batch_with_manifest(factory, sweep, tmp_path, artifact_fn=artifact)
+    print(json.dumps({
+        "recorded_path": first[0].artifacts["metrics"],
+        "recorded_sha256": metadata["sha256"],
+        "expected_case_sha256": hashlib.sha256(case_bytes).hexdigest(),
+        "unchanged_status": unchanged[0].status,
+        "case_tamper_status": second[0].status,
+        "run_count": len(calls),
+    }, sort_keys=True), file=sys.stderr)
+
+    assert first[0].artifacts == {"metrics": f"{first[0].case_id}/metrics.json"}
+    assert metadata == {
+        "path": f"{first[0].case_id}/metrics.json",
+        "size": len(case_bytes),
+        "sha256": hashlib.sha256(case_bytes).hexdigest(),
+    }
+    assert unchanged[0].status == "skipped"
+    assert second[0].status == "completed"
+    assert calls == [1.0, 1.0]
+    assert (tmp_path / "metrics.json").read_bytes() == root_bytes
+
+
+@pytest.mark.parametrize("style", [
+    "case-relative", "root-relative", "absolute", "root-only", "absolute-root-collision",
+])
+def test_artifact_path_forms_preserve_selected_file(tmp_path: Path, style):
+    """Unambiguous supported paths retain their file identity and resume hashes."""
+    calls = []
+    contents = b"selected artifact\n"
+
+    def factory(width):
+        return _FakeSimulation(width, calls)
+
+    def artifact(case_dir, params, result):
+        root_selected = style in ("root-only", "absolute-root-collision")
+        path = (tmp_path if root_selected else case_dir) / "metrics.json"
+        path.write_bytes(contents)
+        if style == "absolute-root-collision":
+            (case_dir / "metrics.json").write_bytes(b"unselected case artifact\n")
+        if style in ("absolute", "absolute-root-collision"):
+            value = path.resolve()
+        elif style == "root-relative":
+            value = path.relative_to(tmp_path)
+        else:
+            value = "metrics.json"
+        return {"metrics": value}
+
+    sweep = ParameterSweep(width=[1.0])
+    first = run_batch_with_manifest(factory, sweep, tmp_path, artifact_fn=artifact)
+    expected_path = (
+        "metrics.json" if style in ("root-only", "absolute-root-collision")
+        else f"{first[0].case_id}/metrics.json"
+    )
+    assert first[0].artifacts == {"metrics": expected_path}
+    second = run_batch_with_manifest(factory, sweep, tmp_path, artifact_fn=artifact)
+    assert second[0].status == "skipped"
+    (tmp_path / expected_path).write_bytes(b"changed artifact\n")
+    third = run_batch_with_manifest(factory, sweep, tmp_path, artifact_fn=artifact)
+    assert third[0].status == "completed"
+    assert calls == [1.0, 1.0]
