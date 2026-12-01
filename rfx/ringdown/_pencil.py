@@ -87,8 +87,9 @@ def _validate_memory_bound(bound):
         raise ValueError("rfx.ringdown.IDENTIFY_MEMORY_BOUND_BYTES must be a positive finite number or math.inf")
 
 
-def _check_identification_memory(n_win, shape, *, r=None, bound, pencil_parameter):
-    """Refuse before the pencil or original-rate residue fits allocate."""
+def _check_identification_memory(n_win, shape, *, r=None, bound, pencil_parameter,
+                                 factors=(), itemsize=16):
+    """Refuse before the corresponding host stage; D1 keeps its old law."""
     _validate_memory_bound(bound)
     Nd, C = shape
     L = int(_harminv._pencil_columns(Nd, pencil_parameter))
@@ -97,10 +98,24 @@ def _check_identification_memory(n_win, shape, *, r=None, bound, pencil_paramete
     stage = 1 if r is None else 2
     needed = (_STAGE1_FACTOR * 16 * (3*M*L*C + M*k + 2*k*L*C + 4*k*k)
               if r is None else _residue_memory_bytes(n_win, r, C))
+    if factors:
+        from rfx.measurement.residue_domain import _host_memory_components
+
+        parts = _host_memory_components(n_win, shape, k if r is None else r, factors, itemsize,
+                                        pencil_parameter=pencil_parameter)
+        fit_needed = sum(value for name, value in parts.items() if not name.startswith('diagnostic_'))
+        if r is None:
+            needed += sum(value for name, value in parts.items()
+                          if name.startswith(('original_', 'live_', 'retained_', 'filter_')))
+            needed = max(needed, fit_needed)
+        else:
+            needed = fit_needed
     if needed > bound:
         raise IdentificationMemoryRefused(
             stage, needed, bound,
             n_win=n_win, Nd=Nd, C=C, L=L, M=M, k=k, r=r)
+    if factors:
+        return needed
 
 
 def _check_run_identification_memory(plan):

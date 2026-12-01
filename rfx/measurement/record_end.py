@@ -596,6 +596,7 @@ class IdentificationOps:
     _static_pole: Callable
     _fit_residues: Callable
     RingdownPole: Callable
+    _fit_residue_domain: Callable | None = None
 
 
 def _pole_contributions(model, series, bins, denominator, record_s, *, identification: IdentificationOps, growth=None, growing_poles=None):
@@ -622,8 +623,16 @@ def _pole_contributions(model, series, bins, denominator, record_s, *, identific
             indices['discarded growing'].append(k)
     joint = None
     if indices['discarded growing']:
-        joint = _fit_residues(window, np.concatenate([model.s, model.s_growing]),
-                              model.dt, column_reference=True)[len(model.s):]
+        joint_s = np.concatenate([model.s, model.s_growing])
+        if model.factors:
+            if identification._fit_residue_domain is None:
+                raise ValueError('retained-basis numerical failure: missing host domain operation')
+            joint = identification._fit_residue_domain(
+                window, joint_s, model.dt, factors=model.factors, n_ref=model.n_ref,
+                column_reference=True, fit=_fit_residues).coefficients[len(model.s):]
+        else:
+            joint = _fit_residues(window, joint_s, model.dt,
+                                  column_reference=True)[len(model.s):]
     time = np.arange(len(window)) * model.dt
     if growth is None:
         growth = judge_growing_poles(model, round(record_s / model.dt), bins, denominator)

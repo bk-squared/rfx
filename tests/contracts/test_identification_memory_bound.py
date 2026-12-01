@@ -41,10 +41,20 @@ def detail(value):
 
 STAGE1 = 1.87 * 16 * (3*120*58 + 120*58 + 2*58*58 + 4*58**2)
 STAGE2 = 1.71 * 16 * 5 * (20000 * 3 + 3**2)
+FACTOR1_STAGE1 = 1.87 * 16 * (3*41*19 + 41*19 + 2*19*19 + 4*19**2)
+FACTOR1_STAGE2 = 1.71 * 16 * 5 * (60*20 + 20**2)
+FACTOR1_BOUND = (FACTOR1_STAGE1 + FACTOR1_STAGE2)/2
+
+
+def stage2_record(n_win=60):
+    """Half-shift roots fill the unchanged factor-1 pencil capacity."""
+    k = int(.33*n_win)
+    return np.sum(np.exp(2j*np.pi*(np.arange(k)+.5)[None, :]
+                         * np.arange(2*n_win)[:, None]/k), axis=1)
 
 
 @pytest.mark.parametrize('stage,bound,needed', [
-    (1, 1, STAGE1), (2, (STAGE1 + STAGE2)/2, STAGE2),
+    (1, 1, STAGE1), (2, FACTOR1_BOUND, FACTOR1_STAGE2),
 ], ids=['stage1', 'stage2'])
 def test_witness_refuses_before_stage_allocation(monkeypatch, stage, bound, needed):
     """The centered one-mode signal has rank 2."""
@@ -54,32 +64,38 @@ def test_witness_refuses_before_stage_allocation(monkeypatch, stage, bound, need
     monkeypatch.setattr(rd, '_pencil', pencil)
     monkeypatch.setattr(rd, '_fit_residues', fit)
     monkeypatch.setattr(rd, 'IDENTIFY_MEMORY_BOUND_BYTES', bound)
-    result = witness(record())
+    result = (witness(record()) if stage == 1 else
+              tail_share_witness([('mode', stage2_record())], 1., 0, [.4], freq_max=.5))
     fit.assert_not_called()
     assert pencil.call_count == stage - 1
     assert result.status == 'undetermined'
     assert f'{needed / 2**30:.2f} GiB at stage {stage}' in result.reason
     assert f'above the {bound / 2**30:.2f} GiB bound' in result.reason
-    assert 'n_win=20000, Nd=178, C=1, L=58' in result.reason
-    assert ('k=58' if stage == 1 else 'rank=2') in result.reason
+    assert ('n_win=20000, Nd=178, C=1, L=58' if stage == 1 else
+            'n_win=60, Nd=60, C=1, L=19') in result.reason
+    assert ('k=58' if stage == 1 else 'rank=19') in result.reason
     assert 'shorten the identification window, identify on fewer channels' in result.reason
     assert 'raise rfx.ringdown.IDENTIFY_MEMORY_BOUND_BYTES' in result.reason
 
 
 @pytest.mark.parametrize('stage,bound,needed', [
-    (1, 1, STAGE1), (2, (STAGE1 + STAGE2)/2, STAGE2),
+    (1, 1, STAGE1), (2, FACTOR1_BOUND, FACTOR1_STAGE2),
 ], ids=['stage1', 'stage2'])
 def test_refusal_carries_dimensions(monkeypatch, stage, bound, needed):
     """The pencil dimensions are L=floor(.33*178)=58, M=120 and k=58."""
     monkeypatch.setattr(rd, 'IDENTIFY_MEMORY_BOUND_BYTES', bound)
-    y = record()
+    y = record() if stage == 1 else stage2_record()
     with pytest.raises(rd.IdentificationMemoryRefused) as caught:
-        rd.identify(y - y[20000:].mean(), .0001, 20000, 40000, freq_max=.5)
+        if stage == 1:
+            rd.identify(y - y[20000:].mean(), .0001, 20000, 40000, freq_max=.5)
+        else:
+            rd.identify(y - y[60:].mean(), 1., 60, 120, freq_max=.5)
     exc = caught.value
     assert isinstance(exc, ValueError)
     assert (exc.stage, exc.needed_bytes, exc.bound_bytes) == (stage, needed, bound)
     assert (exc.n_win, exc.Nd, exc.C, exc.L, exc.M, exc.k, exc.r) == (
-        20000, 178, 1, 58, 120, 58, None if stage == 1 else 2)
+        (20000, 178, 1, 58, 120, 58, None) if stage == 1 else
+        (60, 60, 1, 19, 41, 19, 19))
 
 
 def test_default_verdict_is_bit_identical_with_check_disabled(monkeypatch):
@@ -93,7 +109,7 @@ def test_default_verdict_is_bit_identical_with_check_disabled(monkeypatch):
 @pytest.mark.parametrize('stage', [1, 2], ids=['stage1', 'stage2'])
 def test_refusing_rss_is_flat_in_fresh_processes(tmp_path, stage):
     """Stage 1 would allocate about 194/395/601 MiB, all below 1 GiB."""
-    lengths = (2100, 3000, 3700) if stage == 1 else (40000, 50000, 60000)
+    lengths = (2100, 3000, 3700) if stage == 1 else (120, 240, 360)
     if stage == 1:
         for n in lengths:
             L = int(.33 * n)
@@ -103,20 +119,19 @@ def test_refusing_rss_is_flat_in_fresh_processes(tmp_path, stage):
     worker = r"""
 import json, resource, sys
 from pathlib import Path
-from tests.contracts.test_identification_memory_bound import rd, record, witness, np
+from tests.contracts.test_identification_memory_bound import rd, record, witness, np, stage2_record, tail_share_witness
 n, stage = int(sys.argv[1]), int(sys.argv[3])
 if stage == 1:
     y = np.exp((-.001 + 2j*np.pi*.1) * np.arange(n))
     rd.IDENTIFY_MEMORY_BOUND_BYTES = 64 * 2**20
 else:
-    y = record(n)
     n_win = n // 2
-    nd = ((n_win + 9)//10 - 20 + 9)//10 - 20
+    y = stage2_record(n_win)
+    nd = n_win
     L = int(.33 * nd)
     M, k = nd - L, L
     pencil = 1.87 * 16 * (3*M*L + M*k + 2*k*L + 4*k*k)
-    blocks = min(-(-n_win // (2**20 // (16*3))), n_win // 3)
-    residue = 1.71 * 16 * 5 * (-(-n_win // blocks)*3 + 3**2)
+    residue = 1.71 * 16 * 5 * (n_win*(k+1) + (k+1)**2)
     assert pencil < residue
     rd.IDENTIFY_MEMORY_BOUND_BYTES = (pencil + residue)/2
 before = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
@@ -127,7 +142,7 @@ if stage == 1:
     except rd.IdentificationMemoryRefused as exc:
         reason = str(exc)
 else:
-    result = witness(y)
+    result = tail_share_witness([('mode', y)], 1., 0, [.4], freq_max=.5)
     reason = result.reason if result.status == 'undetermined' else ''
 after = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
 increment = (after - before) * (1 if sys.platform == 'darwin' else 1024)
@@ -301,19 +316,25 @@ def test_stop_keeps_in_run_memory_checks(monkeypatch):
     check.assert_not_called()
 
 
-@pytest.mark.parametrize('stage,bound', [(1, 1), (2, (STAGE1 + STAGE2)/2)])
+@pytest.mark.parametrize('stage,bound', [(1, 1), (2, FACTOR1_BOUND)])
 def test_refusal_pickle_round_trip(monkeypatch, stage, bound):
     import pickle
 
     monkeypatch.setattr(rd, 'IDENTIFY_MEMORY_BOUND_BYTES', bound)
-    y = record()
+    y = record() if stage == 1 else stage2_record()
     with pytest.raises(rd.IdentificationMemoryRefused) as caught:
-        rd.identify(y-y[20000:].mean(), .0001, 20000, 40000, freq_max=.5)
+        if stage == 1:
+            rd.identify(y-y[20000:].mean(), .0001, 20000, 40000, freq_max=.5)
+        else:
+            rd.identify(y-y[60:].mean(), 1., 60, 120, freq_max=.5)
     exc = pickle.loads(pickle.dumps(caught.value))
     assert type(exc) is rd.IdentificationMemoryRefused
     assert type(exc).__module__ == 'rfx.ringdown'
     assert exc.__dict__ == caught.value.__dict__ and str(exc) == str(caught.value)
     assert exc.stage == stage and str(exc).startswith('identification would need ')
+    if stage == 2:
+        assert (exc.n_win, exc.Nd, exc.C, exc.L, exc.M, exc.k, exc.r) == (60, 60, 1, 19, 41, 19, 19)
+        assert (exc.needed_bytes, exc.bound_bytes) == (FACTOR1_STAGE2, FACTOR1_BOUND)
 
 
 @pytest.mark.parametrize('bound', [None, '4 GiB', 'inf', 0, -1, -np.inf, np.nan,

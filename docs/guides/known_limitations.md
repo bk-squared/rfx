@@ -1000,6 +1000,8 @@ reading it as physics. The entry stays until the last site is fixed.
 
 Ring-down completion (extrapolating the time signal past the end of the run from fitted decaying poles; cf. the CST AR filter).
 
+Host ring-down residue fitting uses the same filtered window as pole identification when the samples are decimated. `forward(ringdown=)` still fits residues on the undecimated window; its values and derivatives do not yet receive this correction. Its report compares those traced values with the corrected host completion, so strong out-of-band content can make that judged comparison fail and `report.ok` become `False`. Harminv amplitude and phase also retain their current fitting window. Pole frequency, decay and Q continue to come from the pole estimator. A small fitted residual does not establish that the pole model contains all of the signal: out-of-band aliases, guard-discarded modes and weak in-band modes omitted by rank selection can still leave an unmodelled tail. The reported tail therefore does not bound missing spectral content.
+
 The settling verdict reads the S entry's record-end error: a channel's tail share can exceed 1e-2 at a band-edge bin while the S error stays below it (shorted line at 38 ns, 13.49 GHz: 1.07e-2 against 0.0048).
 
 ### A return slower than the echo-delay bound can still arrive after the record ends.
