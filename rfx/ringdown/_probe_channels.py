@@ -255,9 +255,9 @@ def traced_probe_completion(plan, result, channels):
 
     def identify_window(window):
         require_field(plan, window)
-        return completion_poles(rd.identify(
-            window, dt, 0, window.shape[0], freq_max=ref_hz, guard=spec.guard,
-            sv_rel=spec.sv_rel, unit_tol=spec.unit_tol), n, spec.unit_tol)
+        return rd._identify_completion_poles(
+            window, dt, 0, window.shape[0], n_record=n, freq_max=ref_hz,
+            guard=spec.guard, sv_rel=spec.sv_rel, unit_tol=spec.unit_tol)
 
     stamp = jnp.asarray(probe_stamp(plan, dt), dtype=cdt)
     plain = plain_dft(Y, dt, bins)

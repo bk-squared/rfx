@@ -470,17 +470,20 @@ def _fit_host_residue_domain(window, s, dt, *, factors, n_ref, retained=None,
         for q in factors:
             nd = (nd + q - 1)//q - 20
         itemsize = 8 if np.isrealobj(window) else 16
-        needed = _check_identification_memory(
+        _check_identification_memory(
             len(window), (nd, window.shape[1]), r=len(s),
             bound=IDENTIFY_MEMORY_BOUND_BYTES, pencil_parameter=PENCIL_PARAMETER,
             factors=factors, itemsize=itemsize)
         window = np.asarray(window, dtype=np.float64 if itemsize == 8 else np.complex128)
         if retained is None:
             retained = _decimate(window, factors)
-        diagnostic_rows = _host_memory_components(
+        parts = _host_memory_components(
             len(window), (nd, window.shape[1]), len(s), factors, itemsize,
-            pencil_parameter=PENCIL_PARAMETER)['diagnostic_rows']
-        diagnostics = (needed + diagnostic_rows + _diagnostic_memory_bytes(window.shape[1])
+            pencil_parameter=PENCIL_PARAMETER)
+        source_visible = sum(value for name, value in parts.items()
+                             if not name.startswith('diagnostic_'))
+        diagnostics = (source_visible + parts['diagnostic_rows']
+                       + _diagnostic_memory_bytes(window.shape[1])
                        <= IDENTIFY_MEMORY_BOUND_BYTES)
     elif retained is None:
         retained = window
@@ -488,9 +491,36 @@ def _fit_host_residue_domain(window, s, dt, *, factors, n_ref, retained=None,
         s, raw_fit, column_reference=column_reference, diagnostics=diagnostics)
 
 
-def _identify(series, dt, n_start, n_stop, *, freq_max, guard=0.9,
-              sv_rel=1.0e-6, unit_tol=1.0e-6, svd="full") -> RingdownModel:
-    """Shared identification; only post-run settling requests the partial SVD."""
+class _IdentificationWindow(NamedTuple):
+    """Pole extraction context, with no host residue fit or public result."""
+
+    window: np.ndarray
+    retained: np.ndarray
+    factors: tuple
+    D: int
+    dt: float
+    freq_max: float
+    n_ref: int
+    extracted: tuple
+
+
+class _CompletionPoleView(NamedTuple):
+    """Only the pole metadata read by the shared completion-mask operation."""
+
+    s: np.ndarray
+    dt: float
+    D: int
+
+    def pole(self, k):
+        """Use the model's pole-row arithmetic; amplitude is not a mask input."""
+        return RingdownModel._pole_row(
+            int(k), self.s.imag / (2.0 * np.pi), -self.s.real,
+            np.abs(np.exp(self.s * self.dt)), np.full(self.s.size, np.nan))
+
+
+def _extract_identification(series, dt, n_start, n_stop, *, freq_max, guard,
+                            sv_rel, unit_tol, svd="full"):
+    """Share the base normalization, planning and pencil-check order."""
     Y, _ = _as_2d(series)
     n_start, n_stop = int(n_start), int(n_stop)
     if not (0 <= n_start < n_stop <= Y.shape[0]):
@@ -499,16 +529,8 @@ def _identify(series, dt, n_start, n_stop, *, freq_max, guard=0.9,
         raise ValueError(f"guard must lie in (0, 1] or be None, got {guard}")
     dt, freq_max = float(dt), float(freq_max)
     win = Y[n_start:n_stop]
-    factors, _kept = _identification_plan(win.shape[0], dt, freq_max, win.shape[1])
-    if factors:
-        _check_identification_memory(
-            len(win), (_kept, win.shape[1]), bound=IDENTIFY_MEMORY_BOUND_BYTES,
-            pencil_parameter=PENCIL_PARAMETER)
-        _check_identification_memory(
-            len(win), (_kept, win.shape[1]), bound=IDENTIFY_MEMORY_BOUND_BYTES,
-            pencil_parameter=PENCIL_PARAMETER, factors=factors,
-            itemsize=8 if np.isrealobj(win) else 16)
     win = win.astype(np.float64 if np.isrealobj(win) else np.complex128)
+    factors, _kept = _identification_plan(win.shape[0], dt, freq_max, win.shape[1])
     Yd = _decimate(win, factors) if factors else win
     D = int(np.prod(factors)) if factors else 1
     from rfx.ringdown._pencil import _partial_fits
@@ -525,6 +547,36 @@ def _identify(series, dt, n_start, n_stop, *, freq_max, guard=0.9,
         extracted = _pencil(Yd, float(sv_rel), float(unit_tol))
     else:
         extracted = _pencil(Yd, float(sv_rel), float(unit_tol), svd=svd, n_win=win.shape[0])
+    return _IdentificationWindow(win, Yd, factors, D, dt, freq_max, n_start, extracted)
+
+
+def _identify_completion_poles(series, dt, n_start, n_stop, *, n_record, freq_max,
+                              guard=0.9, sv_rel=1.0e-6, unit_tol=1.0e-6):
+    """Extract traced callback poles without host residues or their refusals.
+
+    The callback retains the base original-window fit memory check. Its
+    traced fit owns its own unchanged allocation and derivative rules.
+    """
+    from rfx.measurement.ringdown_resolution import completion_poles
+
+    found = _extract_identification(
+        series, dt, n_start, n_stop, freq_max=freq_max, guard=guard,
+        sv_rel=sv_rel, unit_tol=unit_tol)
+    lam_dec, rank, _lam_grow, _n_invalid, _sv = found.extracted
+    _check_identification_memory(
+        len(found.window), found.retained.shape, r=rank,
+        bound=IDENTIFY_MEMORY_BOUND_BYTES, pencil_parameter=PENCIL_PARAMETER)
+    s, _n_guard = _to_original_rate(lam_dec, found.D, found.dt, guard)
+    return completion_poles(_CompletionPoleView(s, found.dt, found.D), n_record, unit_tol)
+
+
+def _identify(series, dt, n_start, n_stop, *, freq_max, guard=0.9,
+              sv_rel=1.0e-6, unit_tol=1.0e-6, svd="full") -> RingdownModel:
+    """Shared identification; only post-run settling requests the partial SVD."""
+    found = _extract_identification(
+        series, dt, n_start, n_stop, freq_max=freq_max, guard=guard,
+        sv_rel=sv_rel, unit_tol=unit_tol, svd=svd)
+    win, Yd, factors, D, dt, freq_max, n_start, extracted = found
     lam_dec, rank, lam_grow, n_invalid, sv = extracted
     if factors:
         _check_identification_memory(
@@ -2242,13 +2294,13 @@ class RingdownForward(RingdownRun):
         Y = jnp.stack(cols, axis=1)
 
         def identify_window(w_raw):
-            from rfx.measurement.ringdown_resolution import completion_poles
             arrays = [_port_arrays(w_raw, lay) for lay in local]
             Yw = _rebuild_channels(lane, host_pms, [a[0] for a in arrays],
                                    [a[1] for a in arrays])
             Yw = np.concatenate((Yw, np.asarray(w_raw[:, identification_cols], dtype=np.float64)), axis=1)
-            return completion_poles(identify(Yw, dt, 0, Yw.shape[0], freq_max=ref_hz, guard=spec.guard,
-                            sv_rel=spec.sv_rel, unit_tol=spec.unit_tol), n, spec.unit_tol)
+            return _identify_completion_poles(
+                Yw, dt, 0, Yw.shape[0], n_record=n, freq_max=ref_hz,
+                guard=spec.guard, sv_rel=spec.sv_rel, unit_tol=spec.unit_tol)
 
         half = jnp.asarray(np.asarray(half_step_current_phase(f_bins, dt))
                            .astype(np.complex128), dtype=cdt)
