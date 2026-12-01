@@ -29,7 +29,7 @@ class _FakeSimulation:
 
 
 def _write_metric_artifact(case_dir: Path, params, result):
-    """An output-root-relative artifact path lets resume validation work across processes."""
+    """A case-relative artifact path lets resume validation work across processes."""
     path = case_dir / "metrics.json"
     path.write_text(json.dumps({"value": float(result.value)}))
     return {"metrics": "metrics.json"}
@@ -595,6 +595,7 @@ def test_case_artifact_collision_tracks_case_and_reruns_on_tampering(tmp_path: P
 
 @pytest.mark.parametrize("style", [
     "case-relative", "root-relative", "absolute", "root-only", "absolute-root-collision",
+    "root-file-case-directory",
 ])
 def test_artifact_path_forms_preserve_selected_file(tmp_path: Path, style):
     """Unambiguous supported paths retain their file identity and resume hashes."""
@@ -605,11 +606,13 @@ def test_artifact_path_forms_preserve_selected_file(tmp_path: Path, style):
         return _FakeSimulation(width, calls)
 
     def artifact(case_dir, params, result):
-        root_selected = style in ("root-only", "absolute-root-collision")
+        root_selected = style in ("root-only", "absolute-root-collision", "root-file-case-directory")
         path = (tmp_path if root_selected else case_dir) / "metrics.json"
         path.write_bytes(contents)
         if style == "absolute-root-collision":
             (case_dir / "metrics.json").write_bytes(b"unselected case artifact\n")
+        elif style == "root-file-case-directory":
+            (case_dir / "metrics.json").mkdir(exist_ok=True)
         if style in ("absolute", "absolute-root-collision"):
             value = path.resolve()
         elif style == "root-relative":
@@ -621,7 +624,7 @@ def test_artifact_path_forms_preserve_selected_file(tmp_path: Path, style):
     sweep = ParameterSweep(width=[1.0])
     first = run_batch_with_manifest(factory, sweep, tmp_path, artifact_fn=artifact)
     expected_path = (
-        "metrics.json" if style in ("root-only", "absolute-root-collision")
+        "metrics.json" if style in ("root-only", "absolute-root-collision", "root-file-case-directory")
         else f"{first[0].case_id}/metrics.json"
     )
     assert first[0].artifacts == {"metrics": expected_path}

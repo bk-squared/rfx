@@ -311,7 +311,7 @@ def _normalize_artifacts(
     ``artifact_fn`` is usually called with ``case_dir`` and naturally returns
     case-local paths such as ``"metrics.json"``.  The manifest, however, needs
     paths that can be validated from the output root during a later resume.
-    An existing case-relative path takes precedence over an output-root
+    An existing case-relative file takes precedence over an output-root
     namesake. If no case-relative candidate exists, an output-root-relative
     path is preserved; use an absolute in-root path to select a root namesake.
     Absolute paths inside ``output_root`` are stored relatively. Paths outside the
@@ -343,7 +343,7 @@ def _normalize_artifacts(
             and _path_relative_to(case_candidate, output_root) is None
         ):
             raise ValueError("artifact paths must stay inside output_dir")
-        if case_candidate.exists():
+        if case_candidate.is_file():
             normalized[str(name)] = case_candidate.relative_to(output_root).as_posix()
         elif root_candidate.exists():
             normalized[str(name)] = artifact_path.as_posix()
