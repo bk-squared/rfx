@@ -30,8 +30,17 @@ def test_existing_oracle_poles_and_residues_are_bit_identical(monkeypatch, cavit
                          if cavity else (oracle.N_RECORD, oracle.DT, oracle.F_MAX, oracle.MODES))
     y = oracle._record(n, dt, modes).astype(dtype)
     actual = rd.identify(y, dt, n//2, n, freq_max=fmax)
-    monkeypatch.setattr(rd, '_fit_residues', start_referenced_fit)
+    calls = []
+
+    def observed_fit(y, s, dt, *, column_reference=False):
+        calls.append((y.shape, dt, column_reference))
+        return start_referenced_fit(y, s, dt, column_reference=column_reference)
+
+    monkeypatch.setattr(rd, '_fit_residues', observed_fit)
     old = rd.identify(y, dt, n//2, n, freq_max=fmax)
+    assert calls and all(shape[0] == actual.n_decimated and rate == actual.D*dt
+                         for shape, rate, _ in calls)
+    assert calls[0][2] == bool(actual.factors)
     assert np.all(actual.s.real <= 0)
     assert actual.s.tobytes() == old.s.tobytes()
     assert np.max(np.abs(actual.c - old.c)) <= 1e-10 * np.max(np.abs(old.c))
@@ -62,8 +71,17 @@ def test_existing_box_record_keeps_poles_and_residues_bit_identical(monkeypatch,
     result = _box(lane).forward(n_steps=1500, port_s11_freqs=FREQS, skip_preflight=True)
     y = np.column_stack([result.sparam_time_records[0][name] for name in ('V', 'I')])
     actual = rd.identify(y, result.dt, 750, 1500, freq_max=20e9)
-    monkeypatch.setattr(rd, '_fit_residues', start_referenced_fit)
+    calls = []
+
+    def observed_fit(y, s, dt, *, column_reference=False):
+        calls.append((y.shape, dt, column_reference))
+        return start_referenced_fit(y, s, dt, column_reference=column_reference)
+
+    monkeypatch.setattr(rd, '_fit_residues', observed_fit)
     old = rd.identify(y, result.dt, 750, 1500, freq_max=20e9)
+    assert calls and all(shape[0] == actual.n_decimated and rate == actual.D*result.dt
+                         for shape, rate, _ in calls)
+    assert calls[0][2] == bool(actual.factors)
     assert np.all(actual.s.real <= 0)
     assert actual.s.tobytes() == old.s.tobytes()
     assert np.max(np.abs(actual.c - old.c)) <= 1e-10 * np.max(np.abs(old.c))

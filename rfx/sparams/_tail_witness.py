@@ -9,13 +9,15 @@ from collections.abc import Mapping
 from functools import partial
 from typing import NamedTuple
 
-from rfx.ringdown import _identify, judge_growing_poles, _static_pole, _fit_residues, RingdownPole
+from rfx.ringdown import (_identify, judge_growing_poles, _static_pole,
+                          _fit_residues, _fit_host_residue_domain, RingdownPole)
 from rfx.measurement.record_end import (IdentificationOps, TailShareWitness,
                                          _pole_contributions as _record_pole_contributions,
                                          _rounding_only_records, merge_growing_poles, record_end_error)
 
 _IDENTIFICATION = IdentificationOps(
-    partial(_identify, svd="partial"), judge_growing_poles, _static_pole, _fit_residues, RingdownPole)
+    partial(_identify, svd="partial"), judge_growing_poles, _static_pole, _fit_residues,
+    RingdownPole, _fit_host_residue_domain)
 _pole_contributions = partial(_record_pole_contributions, identification=_IDENTIFICATION)
 
 

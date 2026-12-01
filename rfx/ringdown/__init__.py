@@ -42,8 +42,9 @@ The method (every rule fixed here, none tuned per board)
    (no in-band content) and its original-rate frequency lies on the branch cut
    of ``log(lambda) / (D dt)``, so which side it maps to is decided by rounding
    and the completed spectrum would jump with it.
-5. Residues per channel by linear least squares at the ORIGINAL rate over the
-   window, poles fixed, columns normalised (harminv's amplitude fit).
+5. Host residues per channel use the same filtered window and exponential
+   basis as identification, transported to the original window reference.
+   Undecimated windows keep the original residue fit.
 6. Completion by the closed form above, per channel.
 
 The error witness ``WE`` identifies the poles a second time on a window that
@@ -451,6 +452,42 @@ def identify(series, dt, n_start, n_stop, *, freq_max, guard=0.9,
                      sv_rel=sv_rel, unit_tol=unit_tol, svd="full")
 
 
+def _fit_host_residue_domain(window, s, dt, *, factors, n_ref, retained=None,
+                             column_reference=False, fit=None):
+    """One private host operation for kept, joint and record-end fits.
+
+    The injected raw callable remains coefficient-only. Model constructors
+    and traced completion do not receive this context or its diagnostics.
+    """
+    from rfx.measurement.residue_domain import (
+        _ResidueDomain, _diagnostic_memory_bytes, _host_memory_components)
+
+    factors = tuple(factors)
+    raw_fit = _fit_residues if fit is None else fit
+    diagnostics = False
+    if factors:
+        nd = len(window)
+        for q in factors:
+            nd = (nd + q - 1)//q - 20
+        itemsize = 8 if np.isrealobj(window) else 16
+        needed = _check_identification_memory(
+            len(window), (nd, window.shape[1]), r=len(s),
+            bound=IDENTIFY_MEMORY_BOUND_BYTES, pencil_parameter=PENCIL_PARAMETER,
+            factors=factors, itemsize=itemsize)
+        window = np.asarray(window, dtype=np.float64 if itemsize == 8 else np.complex128)
+        if retained is None:
+            retained = _decimate(window, factors)
+        diagnostic_rows = _host_memory_components(
+            len(window), (nd, window.shape[1]), len(s), factors, itemsize,
+            pencil_parameter=PENCIL_PARAMETER)['diagnostic_rows']
+        diagnostics = (needed + diagnostic_rows + _diagnostic_memory_bytes(window.shape[1])
+                       <= IDENTIFY_MEMORY_BOUND_BYTES)
+    elif retained is None:
+        retained = window
+    return _ResidueDomain(window, retained, factors, float(dt), int(n_ref)).fit(
+        s, raw_fit, column_reference=column_reference, diagnostics=diagnostics)
+
+
 def _identify(series, dt, n_start, n_stop, *, freq_max, guard=0.9,
               sv_rel=1.0e-6, unit_tol=1.0e-6, svd="full") -> RingdownModel:
     """Shared identification; only post-run settling requests the partial SVD."""
@@ -462,8 +499,16 @@ def _identify(series, dt, n_start, n_stop, *, freq_max, guard=0.9,
         raise ValueError(f"guard must lie in (0, 1] or be None, got {guard}")
     dt, freq_max = float(dt), float(freq_max)
     win = Y[n_start:n_stop]
-    win = win.astype(np.float64 if np.isrealobj(win) else np.complex128)
     factors, _kept = _identification_plan(win.shape[0], dt, freq_max, win.shape[1])
+    if factors:
+        _check_identification_memory(
+            len(win), (_kept, win.shape[1]), bound=IDENTIFY_MEMORY_BOUND_BYTES,
+            pencil_parameter=PENCIL_PARAMETER)
+        _check_identification_memory(
+            len(win), (_kept, win.shape[1]), bound=IDENTIFY_MEMORY_BOUND_BYTES,
+            pencil_parameter=PENCIL_PARAMETER, factors=factors,
+            itemsize=8 if np.isrealobj(win) else 16)
+    win = win.astype(np.float64 if np.isrealobj(win) else np.complex128)
     Yd = _decimate(win, factors) if factors else win
     D = int(np.prod(factors)) if factors else 1
     from rfx.ringdown._pencil import _partial_fits
@@ -481,11 +526,19 @@ def _identify(series, dt, n_start, n_stop, *, freq_max, guard=0.9,
     else:
         extracted = _pencil(Yd, float(sv_rel), float(unit_tol), svd=svd, n_win=win.shape[0])
     lam_dec, rank, lam_grow, n_invalid, sv = extracted
-    _check_identification_memory(
-        win.shape[0], Yd.shape, r=rank, bound=IDENTIFY_MEMORY_BOUND_BYTES,
-        pencil_parameter=PENCIL_PARAMETER)
+    if factors:
+        _check_identification_memory(
+            win.shape[0], Yd.shape, r=rank, bound=IDENTIFY_MEMORY_BOUND_BYTES,
+            pencil_parameter=PENCIL_PARAMETER, factors=factors,
+            itemsize=win.dtype.itemsize)
+    else:
+        _check_identification_memory(
+            win.shape[0], Yd.shape, r=rank, bound=IDENTIFY_MEMORY_BOUND_BYTES,
+            pencil_parameter=PENCIL_PARAMETER)
     s, n_guard = _to_original_rate(lam_dec, D, dt, guard)
-    c = _fit_residues(win, s, dt)
+    c = (_fit_host_residue_domain(win, s, dt, factors=factors, n_ref=n_start,
+                                  retained=Yd).coefficients if factors
+         else _fit_residues(win, s, dt))
     rms = np.sqrt(np.mean(np.abs(win) ** 2, axis=0))
     rms_safe = np.where(rms > 0, rms, 1.0)
     amplitude = (np.max(np.abs(c) / rms_safe[None, :], axis=1) if s.size
@@ -493,8 +546,11 @@ def _identify(series, dt, n_start, n_stop, *, freq_max, guard=0.9,
     s_grow = np.log(np.asarray(lam_grow, dtype=np.complex128)) / (D * dt)
     g = np.zeros(s_grow.size)
     if s_grow.size:
-        c_joint = _fit_residues(
-            win, np.concatenate([s, s_grow]), dt, column_reference=True)[s.size:]
+        joint_s = np.concatenate([s, s_grow])
+        c_joint = (_fit_host_residue_domain(
+            win, joint_s, dt, factors=factors, n_ref=n_start,
+            retained=Yd, column_reference=True).coefficients if factors else
+            _fit_residues(win, joint_s, dt, column_reference=True))[s.size:]
         at_end = np.abs(c_joint)
         g = np.max(at_end / rms_safe[None, :], axis=1)
     return RingdownModel(
