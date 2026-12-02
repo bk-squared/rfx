@@ -20,29 +20,6 @@ and leaves this page.
 Nothing here is a substitute for the repo's standing rule: a warning's absence is
 not an accuracy guarantee, and a preflight pass is not a convergence study.
 
-## Per-port waveguide references with Kottke smoothing
-
-Tracker: #3125
-
-With `normalize='flux'`, `port_reference_sims` and
-`subpixel_smoothing='kottke_pec'`, all ports share the reference tensor built
-from the device's port medium. A local `eps_r=4` dielectric only in the supplied
-reference simulations was silently treated as vacuum on a vacuum device:
-at 8 GHz the calculator returned `S11=0`, `|S21|=1.000004`, the vacuum-reference
-result. A uniformly filled reference with a different port-section medium
-already refused at runner setup.
-
-A reference dielectric outside PEC that differs from the shared port medium
-now raises `RfxUnsupported` before stepping, naming its index, found `eps_r`
-and port-medium `eps_r`. Use a matched straight reference guide in each device
-port medium. For a homogeneous straight guide in that same medium, omit
-`port_reference_sims` to use the homogeneous default reference; that is not a
-remedy for a junction between media. Smoothing off requires each reference
-port section to match its device port medium and is not a validated remedy:
-the measured comparison was non-passive with an undetermined settling witness.
-The [homogeneous filled-reference tensor correction](https://github.com/bk-squared/rfx/issues/3123)
-is separate. Arbitrary per-reference dielectric tensors remain unsupported.
-
 ## General constraints
 
 ### The settling check's partial SVD can cost more than full SVD when it falls back
@@ -1219,12 +1196,6 @@ mesh's cells the probe record equals the uniform mesh's within 2×10⁻⁶ of it
 (`tests/contracts/test_plane_wave_admission_both_meshes.py`). A declaration of the side faces gives one model per
 request, solved as declared or refused: periodic faces run on the uniform mesh only; CPML or the wall pair that suits
 the polarization runs on the graded mesh, and on the uniform mesh only on an axis it does not wrap (Method B's y). One transverse operator for both meshes is planned after 2.0.
-
-### An oblique Bloch plane wave is refused with off-diagonal node coupling and with the Kottke or conformal PEC updates, which do not apply the Bloch phase.
-
-Tracker: #2726
-
-An oblique Bloch plane wave (|`angle_deg`| > 0.01°, `method='bloch'`) is refused before stepping with off-diagonal node coupling (`'full_tensor'` smoothing or a directly supplied node tensor), `'kottke_pec'` smoothing with a PEC shape, mask or occupancy, conformal PEC, or a PEC occupancy override with `pec_occupancy_model='kottke'`. The off-diagonal node coupling does not apply the Bloch phase, and these PEC combinations remain unsupported. Use normal incidence, omit the node coupling, turn smoothing or conformal PEC off, or omit `pec_occupancy_override`, as applicable. Diagonal subpixel smoothing (`subpixel_smoothing=True`) and pole materials apply the Bloch phase and are admitted. The refusals and the admitted cases are pinned by `tests/contracts/test_oblique_bloch_material_admission.py`.
 
 ### An oblique Bloch plane wave rings at its cutoff along the source plane, so a value read at f0 depends on the simulation time.
 
