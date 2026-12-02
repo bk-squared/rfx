@@ -228,7 +228,6 @@ def traced_probe_completion(plan, result, channels):
     import jax.numpy as jnp
     from rfx.ringdown import _jax as rj
     from rfx.ringdown._forward_context import report_context
-    from rfx.measurement.ringdown_resolution import completion_poles
     from rfx.measurement.ringdown_tail_jax import plain_dft
 
     bins = plan.bins
