@@ -69,7 +69,7 @@ PREDICATE_CONTROLS = (
 RANK_CONTROLS = (
     ('basis_ok =', 'basis_ok = jnp.asarray(True)', 'test_filtered_basis_rank_status',
      'working-precision basis status / zero/duplicate actual retained basis is status5'),
-    ('stacked_ok =', 'stacked_ok = jnp.asarray(True)', 'test_filtered_stacked_rank_status',
+    ('stacked_ok =', 'stacked_ok = jnp.asarray(True)', 'test_filtered_stacked_rank_m40_status',
      'nonzero dependent active stacked columns are status6, not7'),
 )
 MERGE_CONTROLS = tuple(
@@ -102,6 +102,16 @@ DEFECT_CONTROLS = (
         _filtered_geometry(s0, dt, len(y), factors)
         return (*fit_window(y, s0, dt, mask, pole_step=pole_step, constant_poles=constant_poles), jnp.asarray(0, jnp.int32))''',
      'test_filtered_common_objective_visibility', '1000-fold common-objective visibility'),
+)
+
+GROWING_CONTROLS = (
+    ('growing_refit_transport', 'rfx/measurement/ringdown_blocked.py',
+     '    dc += (geometry[5]*ds)[:, None]*c0\n', '',
+     'test_filtered_growing_pole_derivative', 'growing moving-basis dc'),
+    ('growing_original_reference', 'rfx/measurement/ringdown_blocked.py',
+     'value*(derivative+(time+original_reference)*gain)',
+     'value*(derivative+(time)*gain)',
+     'test_filtered_growing_pole_derivative', 'growing moving-basis dc'),
 )
 
 
@@ -299,6 +309,39 @@ def test_filtered_nonzero_residual_refit(monkeypatch, x64, factors):
     jax.clear_caches()
 
 
+@pytest.mark.parametrize('factors', [(2,), (3, 2)])
+@pytest.mark.parametrize('slots', [4, 7])
+def test_filtered_growing_pole_derivative(factors, slots):
+    """Dense original-clock value and derivative, including growing members.
+
+    The literal model tangent is V dc+(tV ds)c. The independent _dense
+    oracle filters V and tV, projects the weighted pole equations and refits
+    the moving basis, including its residual term. No x64 self-baseline is
+    used. Both added deletions must fail the named dc assertion first, using
+    the identical _assert_bound law with zero baseline error:
+    with tau=(n-1)dt they remove or add tau*ds*c on the growing members.
+    """
+    n, dt = 1200, .01
+    s = np.array([-.11+2j*np.pi, -.11-2j*np.pi, .03+1.3j*np.pi, .03-1.3j*np.pi])
+    c = np.array([[.4+.2j, .2-.1j], [.4-.2j, .2+.1j],
+                  [.1-.3j, .3+.2j], [.1+.3j, .3-.2j]])
+    ds = np.array([.03+.8j, .03-.8j, -.02-.3j, -.02+.3j])
+    dc = .2*c
+    t = np.arange(n)*dt
+    v = np.exp(t[:, None]*s)
+    y = (v@c).real
+    dy = (v@dc+(t[:, None]*v*ds)@c).real
+    expected = _dense(y, dy, s, factors)
+    with enable_x64():
+        actual = _call(y, dy, s, factors, slots=slots)
+    dc_peak = np.max(np.abs(expected[5]))
+    assert dc_peak > 0
+    assert np.max(np.abs(actual[5][:4]-expected[5])) <= max(1e-4*dc_peak, 1.1*0), 'growing moving-basis dc'
+    _assert_bound(actual, expected)
+    assert np.all(actual[2][4:] == 0) and np.all(actual[4][4:] == 0) and np.all(actual[5][4:] == 0)
+    jax.clear_caches()
+
+
 def _hand(m, slots=2, gain=1.):
     """Literal primitive coordinates, with no pencil or physical tail claim."""
     s = np.zeros(slots, complex)
@@ -346,18 +389,114 @@ def test_filtered_short_window_derivative(m, companion):
     jax.clear_caches()
 
 
-@pytest.mark.parametrize('slots', [2, 7])
-def test_filtered_stacked_rank_status(slots):
+def _capture_filtered_stack(monkeypatch):
+    """Delegate unchanged actual stack construction and retain its evidence."""
+    original = blocked._filtered_stack
+    captured = []
+
+    def stack(*args):
+        result = original(*args)
+        captured.append(result)
+        return result
+
+    monkeypatch.setattr(blocked, '_filtered_stack', stack)
+    return captured
+
+
+def _print_stacked_rank(label, stack, mask, physical_rows, status):
+    """Actual-side SVD of the exact normalized triangle passed to rank."""
+    normalized = stack[2]
+    active = jnp.asarray(mask > 0, normalized.real.dtype)
+    singular = np.asarray(jnp.linalg.svd(normalized*active[None, :], compute_uv=False))
+    epsilon = np.finfo(np.asarray(normalized).real.dtype).eps
+    cutoff = epsilon*max(physical_rows, int(np.sum(mask > 0)))
+    values = np.array2string(singular, precision=17, floatmode='unique', max_line_width=240)
+    ratios = np.array2string(singular/singular[0], precision=17, floatmode='unique', max_line_width=240)
+    print(f'{label}: normalized_stacked_singular_values={values} ratios={ratios} '
+          f'epsilon={epsilon:.17g} physical_rows={physical_rows} activeK={int(np.sum(mask > 0))} '
+          f'cutoff={cutoff:.17g} status={int(status)}', file=sys.stderr)
+
+
+def test_filtered_stacked_m3_diagnostic(monkeypatch):
     """One channel: B c=(2,3,5), c=(1,1), and rank(P_B^perp E)=1.
 
     The vector u=(2,-3,1) spans B's orthogonal complement, and u^T E=(-1,2).
     Thus both projected columns are nonzero and dependent, including padding.
+    Exact dependence can round around the working cutoff 3 eps; this single
+    diagnostic reports the actual evidence without a status expectation.
     """
+    captured = _capture_filtered_stack(monkeypatch)
     with enable_x64():
-        s, _data, mask, geometry = _hand(3, slots=slots)
-        data = np.array([[2.], [3.], [5.]])
-        actual = blocked._filtered_solve(jnp.asarray(data, complex), jnp.asarray(s), 1., jnp.asarray(mask, float), geometry, rj._pole_step)
+        for slots in (2, 7):
+            s, _data, mask, geometry = _hand(3, slots=slots)
+            data = np.array([[2.], [3.], [5.]])
+            actual = blocked._filtered_solve(jnp.asarray(data, complex), jnp.asarray(s), 1., jnp.asarray(mask, float), geometry, rj._pole_step)
+            _print_stacked_rank(f'm3 slots={slots}', captured[-1], mask, 3, actual[4])
+
+
+@pytest.mark.parametrize('slots', [30, 37])
+def test_filtered_stacked_rank_m40_status(monkeypatch, slots):
+    """Full-rank Fourier B, one channel and thirty nonzero residues in 40 rows.
+
+    B[j,k]=exp(2 pi i j k/40), k=0,...,29, so B^H B=40 I and
+    every declared residue is one. E=diag(j)B. The orthogonal complement
+    of B has dimension ten, so rank(P_B^perp E diag(c))<=10<30.
+    These are retained-space primitive inputs, with no physical tail claim.
+    Factor, stack and solve are real production calls; the wrapper only
+    records their normalized stack. Padding never changes cutoff 40 eps.
+    """
+    captured = _capture_filtered_stack(monkeypatch)
+    with enable_x64():
+        s = np.zeros(slots, complex)
+        s[:30] = 2j*np.pi*np.arange(30)/40
+        mask = np.arange(slots) < 30
+        coefficients = np.ones((30, 1), complex)
+        data = np.exp(np.arange(40)[:, None]*s[:30])@coefficients
+        geometry = (jnp.ones(slots, jnp.complex128), jnp.zeros(slots, jnp.complex128),
+                    1, 40, jnp.zeros(slots), jnp.zeros(slots))
+        actual = blocked._filtered_solve(jnp.asarray(data), jnp.asarray(s), 1., jnp.asarray(mask, float), geometry, rj._pole_step)
+        _print_stacked_rank(f'm40 slots={slots}', captured[-1], mask, 40, actual[4])
         assert int(actual[4]) == 6, 'nonzero dependent active stacked columns are status6, not7'
+
+
+@pytest.mark.parametrize('x64', [False, True], ids=['float32', 'x64'])
+@pytest.mark.parametrize('slots', [2, 7])
+@pytest.mark.parametrize('case', ['basis', 'stacked', 'both'])
+def test_filtered_literal_rank_triangle(monkeypatch, x64, slots, case):
+    """Exact literal rank loss and real solve precedence, with finite evidence.
+
+    The active triangle [[1,1],[0,0]] has two equal nonzero columns and
+    rank one; inactive capacity has unit pivots. Only factor/stack boundary
+    outputs are controlled. The real rank, coefficients, compression and
+    solve status logic remain active. Basis loss wins over stacked loss.
+    """
+    with enable_x64() if x64 else nullcontext():
+        rdt, cdt = rj.working_dtypes()
+        mask = np.arange(slots) < 2
+        triangle = np.eye(slots, dtype=complex)
+        triangle[:2, :2] = np.array([[1., 1.], [0., 0.]])
+        bad, good = jnp.asarray(triangle, cdt), jnp.eye(slots, dtype=cdt)
+        assert not bool(blocked._filtered_rank(bad, jnp.asarray(mask), 3))
+        assert bool(blocked._filtered_rank(good, jnp.asarray(mask), 3))
+
+        def factor(*args):
+            blocks = (bad if case in ('basis', 'both') else good,
+                      jnp.zeros_like(good), jnp.ones((slots, 1), cdt), good,
+                      jnp.zeros((slots, 1), cdt), jnp.ones(slots, rdt), jnp.ones(slots, rdt))
+            return blocks, jnp.ones(slots, rdt), jnp.ones(slots, rdt), jnp.asarray(True)
+
+        def stack(*args):
+            normalized = bad if case in ('stacked', 'both') else good
+            return normalized, jnp.ones(slots, rdt), normalized, normalized
+
+        monkeypatch.setattr(blocked, '_filtered_factor', factor)
+        monkeypatch.setattr(blocked, '_filtered_stack', stack)
+        geometry = (jnp.ones(slots, cdt), jnp.zeros(slots, cdt),
+                    1, 3, jnp.zeros(slots), jnp.zeros(slots))
+        actual = blocked._filtered_solve(jnp.ones((3, 1), cdt), jnp.zeros(slots, cdt),
+                                         1., jnp.asarray(mask, rdt), geometry, rj._pole_step)
+        assert all(np.isfinite(np.asarray(a)).all() for a in actual[:4])
+        assert int(actual[4]) == (6 if case == 'stacked' else 5), 'literal rank status precedence'
 
 
 @pytest.mark.parametrize('slots', [2, 7])
@@ -485,6 +624,38 @@ def test_filtered_nonfinite_status(monkeypatch, group):
             actual = blocked._filtered_solve(jnp.asarray(data, complex), jnp.asarray(s), 1., jnp.asarray(mask, float), geometry, rj._pole_step)
             status = actual[4]
         assert int(status) == 7, ('isolated nonfinite predicate', group)
+
+
+@pytest.mark.parametrize('factors', [(), (2,)])
+def test_filtered_single_bad_bin_scope(monkeypatch, factors):
+    """Literal completion plumbing only, with no producer or physics claim.
+
+    One bad tail bin plus plain=(1,1,1) leaves exactly (3,NaN,5) in D1;
+    D>1 refuses the entire window with status7. The existing completion
+    finite-predicate control must fail this added D>1 status assertion too.
+    """
+    from rfx.measurement import ringdown_tail_jax as tail
+
+    with enable_x64():
+        def fit(y, s, *args, **kwargs):
+            result = (s, jnp.ones((1, 1), complex), jnp.ones((1, 1), complex), jnp.zeros_like(s))
+            return (*result, jnp.int32(0)) if kwargs['factors'] else result
+
+        monkeypatch.setattr(blocked, 'fit_window', fit)
+        monkeypatch.setattr(tail, 'tail_dft', lambda *a, **kw: jnp.array([[2.], [jnp.nan], [4.]], complex))
+        value, aux = rj.completion(jnp.zeros((123, 1)), .01, np.array([.1, .2, .3]), 0,
+                                   jnp.array([-.1+1j]), jnp.ones(1, jnp.int32),
+                                   jnp.zeros((3, 1), complex), plain=jnp.ones((3, 1), complex),
+                                   factors=factors, return_aux=True)
+        if factors:
+            assert int(aux['fit_status']) == 7, 'one bad bin refuses filtered completion'
+            assert np.isnan(np.asarray(value)).all()
+            assert all(np.isnan(np.asarray(aux[key])).all() for key in ('s', 'c', 'c0', 'delta_s'))
+        else:
+            assert int(aux['fit_status']) == 0
+            assert np.array_equal(np.isnan(np.asarray(value)), np.array([[False], [True], [False]]))
+            assert np.array_equal(np.asarray(value)[[0, 2]], np.array([[3.], [5.]]))
+            assert all(np.isfinite(np.asarray(aux[key])).all() for key in ('s', 'c', 'c0', 'delta_s'))
 
 
 def test_filtered_nonfinite_unstubbed_and_small_gain():
