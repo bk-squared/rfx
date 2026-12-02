@@ -2164,6 +2164,12 @@ def _status_reason(code: int, consistency=None, *, kept_count, pole_budget) -> s
     code = int(code)
     if code == rj.STATUS_FAILED:
         return "the host identification failed"
+    if code == rj.STATUS_TRACED_FIT_RANK:
+        return "the traced filtered residue basis is numerically rank deficient at the working precision"
+    if code == rj.STATUS_TRACED_POLE_STEP_RANK:
+        return "the traced filtered pole-derivative system is numerically rank deficient at the working precision"
+    if code == rj.STATUS_TRACED_FIT_NONFINITE:
+        return "the traced filtered residue fit produced non-finite evidence or overflow at the working precision"
     if code == rj.STATUS_OVER_BUDGET:
         return (f"the identification kept {int(kept_count)} poles, more than the "
                 f"{int(pole_budget)} slots the traced completion reserves for this window "
@@ -2327,13 +2333,15 @@ class RingdownForward(RingdownRun):
         out, status, pole_counts, pole_budgets = [], [], [], []
         poles, masks = [], []
         for n0 in (self.n_start, self.n_long):
+            factors, _retained = _identification_plan(n - n0, dt, ref_hz, Y.shape[1])
             k_max = min(static_pole_bound(n - n0, Y.shape[1], dt, ref_hz),
                         TRACED_POLE_BUDGET)
             s0, mask, st, tail_arg, count = rj.host_poles(
                 identify_window if n0 == self.n_start else _witness_identification(identify_window),
                 raw[n0:], k_max, dt, f_bins)
             spectra, aux = rj.completion(Y, dt, f_bins, n0, s0, mask.astype(rdt),
-                                         tail_arg, plain=plain, return_aux=True)
+                                         tail_arg, plain=plain, return_aux=True, factors=factors)
+            st = jnp.where(st == rj.STATUS_OK, aux.get('fit_status', rj.STATUS_OK), st)
             S = to_s(spectra)
             st = jnp.where(consistent, st, rj.STATUS_INCONSISTENT)
             out.append(S * jnp.where(st == rj.STATUS_OK, 1.0, jnp.nan).astype(S.real.dtype))

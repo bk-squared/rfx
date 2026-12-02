@@ -13,14 +13,16 @@ The map, ``y (n, C) -> completed spectra (nf, C)``, is the research lane's E3':
 * VALUE: the pencil poles ``s0`` from the host (``jax.pure_callback`` on
   ``stop_gradient`` data, identified by :func:`rfx.ringdown.identify`, the
   same rules ``run(ringdown=...)`` uses) and their least-squares residues at
-  the original rate over the window; the closed-form tail; the plain DFT of the
+  the common filtered data and basis for D>1 (the original window for D1);
+  the original-reference closed-form tail; the plain DFT of the
   record. No pole step is taken, so the value is ``run()``'s completion.
 * DERIVATIVE of the poles: the Gauss-Newton implicit derivative at ``s0`` with
   the Jacobian and the channel weights frozen at their primal values,
   ``s(y) = s0 + Dmat (y - stop_gradient(y))``, ``Dmat dy`` the least-squares
   solution of ``A ds = W^(1/2) dy`` with ``A = W^(1/2) P_B^perp D`` (variable
-  projection, Kaufman's Jacobian, ``D[:, ch, k] = m dt exp(s_k m dt) c_k,ch``,
-  ``W`` the 1/RMS channel weights) held constant. The right-hand side is zero
+  projection, Kaufman's Jacobian, ``D[:, ch, k] = F(t exp(s_k t)) c_k,ch``,
+  ``W`` the squared inverse-RMS(F(y)) channel weights) held constant. D1
+  retains its original-window arithmetic. The right-hand side is zero
   in value, so ``s(y) == s0`` bit for bit.
 * RESIDUES re-fitted differentiably at ``s(y)`` (QR of the traced basis).
 * TAIL. ``1 - lambda z = -expm1(s dt + log z)``: near a resonance the two
@@ -66,6 +68,9 @@ DFT_BLOCK = 1024
 MUTATIONS = (None, "poles_constant", "hold_residues", "device_tail_arg")
 STATUS_OK, STATUS_FAILED, STATUS_OVER_BUDGET = 0, 1, 2
 STATUS_INCONSISTENT, STATUS_PRECONDITION = 3, 4
+STATUS_TRACED_FIT_RANK = 5
+STATUS_TRACED_POLE_STEP_RANK = 6
+STATUS_TRACED_FIT_NONFINITE = 7
 
 
 def working_dtypes():
@@ -277,7 +282,7 @@ def _pole_step_jvp(primals, tangents):
 
 
 def completion(y, dt, freqs, n_start, s0, mask, tail_arg, *, plain=None,
-               mutation=None, return_aux=False):
+               mutation=None, return_aux=False, factors=()):
     """Completed spectra of the record ``y (n, C)`` (samples 0..n-1).
 
     ``s0, mask, tail_arg`` come from :func:`host_poles` for the window
@@ -287,7 +292,16 @@ def completion(y, dt, freqs, n_start, s0, mask, tail_arg, *, plain=None,
     derivative. ``mutation`` exists only for the unit tests' revived-defect
     checks (:data:`MUTATIONS`).
 
-    Derivatives. First derivatives are exact, and so is every derivative of
+    ``factors`` is the frozen realized identification cascade for this
+    window, original dt/reference and selected channel count, including
+    fallback. D>1 minimizes ||F(V)c-F(y)||. F(tV) includes the FIR gain
+    and displacement derivative. The refit includes dB^H times the residual;
+    the frozen Gauss-Newton rule agrees on model tangents, without claiming
+    the derivative of a host pencil on arbitrary residual content.
+    ``aux['fit_status']`` is private; callback poles and masks survive a
+    residue refusal. D1 executes its existing numerical path without checks.
+
+    Derivatives. First derivatives follow that frozen surrogate, as does every derivative of
     an objective that reads no completed output. The poles move by a
     first-order step (:func:`_pole_step`), so an entry of a second-order form
     (``jax.hessian``, or ``jax.grad``, ``jax.jvp``, ``jax.jacfwd``,
@@ -319,8 +333,13 @@ def completion(y, dt, freqs, n_start, s0, mask, tail_arg, *, plain=None,
 
     from rfx.measurement.ringdown_blocked import fit_window
 
-    s, c, c0, ds = fit_window(Yw, s0, dt, mask_c, pole_step=_pole_step,
-                              constant_poles=mutation == "poles_constant")
+    fitted = fit_window(Yw, s0, dt, mask_c, pole_step=_pole_step,
+                        constant_poles=mutation == "poles_constant", factors=factors)
+    if factors:
+        s, c, c0, ds, fit_status = fitted
+    else:
+        s, c, c0, ds = fitted
+        fit_status = jnp.asarray(STATUS_OK, jnp.int32)
     if mutation == "hold_residues":
         c = jax.lax.stop_gradient(c)
 
@@ -328,8 +347,15 @@ def completion(y, dt, freqs, n_start, s0, mask, tail_arg, *, plain=None,
         plain = plain_dft(y, dt, freqs)
     spectra = plain + tail_dft(s, c, n_start, n - 1, dt, freqs,
                                None if mutation == "device_tail_arg" else tail_arg, mask=tail_mask)
+    if factors:
+        completion_finite = jnp.all(jnp.isfinite(plain)) & ((fit_status != STATUS_OK) | jnp.all(jnp.isfinite(spectra)))
+        fit_status = jnp.where(~completion_finite,
+                               STATUS_TRACED_FIT_NONFINITE, fit_status)
+        spectra, s, c, c0, ds = tuple(jnp.where(fit_status == STATUS_OK, v, jnp.nan)
+                                     for v in (spectra, s, c, c0, ds))
     if not return_aux:
         return spectra
     aux = {"s_pencil": s0, "mask": mask, "delta_s": ds, "s": s, "c": c, "c0": c0,
-           "n_real": jnp.sum(mask), "k_max": K, "n_start": n_start, "n_record": n}
+           "n_real": jnp.sum(mask), "k_max": K, "n_start": n_start, "n_record": n,
+           "fit_status": fit_status}
     return spectra, aux
