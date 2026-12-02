@@ -420,7 +420,7 @@ def test_d1_diagnostic_definition_and_optional_absence(monkeypatch):
     from rfx.ringdown._pencil import _check_identification_memory
 
     needed = _check_identification_memory(n, (800, 1), r=2, bound=np.inf,
-                                          pencil_parameter=.33, factors=factors, itemsize=16)
+                                          pencil_parameter=.33, factors=factors)
     monkeypatch.setattr(rd, 'IDENTIFY_MEMORY_BOUND_BYTES', needed)
     absent = rd._fit_host_residue_domain(y, PRIMARY, DT, factors=factors, n_ref=0)
     assert absent.diagnostics is None
@@ -659,17 +659,17 @@ def test_base_stage1_and_actual_rank_retained_stage2_bytes(monkeypatch, n, facto
     pencil_module._check_run_identification_memory(plan)
     check = pencil_module._check_identification_memory
     stage1_actual = check(n, (nd, channels), bound=admitted, pencil_parameter=.33,
-                          factors=factors, itemsize=itemsize)
+                          factors=factors)
     assert stage1_actual == (stage1 if factors else None)
     with pytest.raises(rd.IdentificationMemoryRefused) as caught:
         check(n, (nd, channels), bound=stage1-1, pencil_parameter=.33,
-              factors=factors, itemsize=itemsize)
+              factors=factors)
     assert caught.value.stage == 1 and caught.value.needed_bytes == stage1
     assert (caught.value.n_win, caught.value.Nd, caught.value.C,
             caught.value.L, caught.value.M, caught.value.k, caught.value.r) == (
                 n, nd, channels, columns, rows, capacity, None)
     check(n, (nd, channels), bound=stage1, pencil_parameter=.33,
-          factors=factors, itemsize=itemsize)
+          factors=factors)
     for rank in sorted({1, 2, max(1, capacity//2), capacity}):
         if factors:
             parts = _independent_retained_fit_storage(
@@ -680,15 +680,15 @@ def test_base_stage1_and_actual_rank_retained_stage2_bytes(monkeypatch, n, facto
             expected = 1.71*16*5*(block*(rank+channels)+(rank+channels)**2)
             parts = {'primitive': expected}
         actual = check(n, (nd, channels), r=rank, bound=np.inf,
-                       pencil_parameter=.33, factors=factors, itemsize=itemsize)
+                       pencil_parameter=.33, factors=factors)
         assert actual == (expected if factors else None)
         with pytest.raises(rd.IdentificationMemoryRefused) as caught:
             check(n, (nd, channels), r=rank, bound=expected-1,
-                  pencil_parameter=.33, factors=factors, itemsize=itemsize)
+                  pencil_parameter=.33, factors=factors)
         assert caught.value.stage == 2 and caught.value.needed_bytes == expected
         assert caught.value.r == rank
         check(n, (nd, channels), r=rank, bound=expected, pencil_parameter=.33,
-              factors=factors, itemsize=itemsize)
+              factors=factors)
 
 
 @pytest.mark.parametrize('n,freq_max,factors', [

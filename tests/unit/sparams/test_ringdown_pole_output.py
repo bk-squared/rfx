@@ -121,15 +121,17 @@ def test_returned_poles_equal_host_and_fail_with_identification(lane, monkeypatc
         sim = _box(lane, cells=3)
         models = []
         original = rd.identify
+        original_callback = rd._identify_completion_poles
 
         def capture(*args, **kw):
-            model = original(*args, **kw)
+            result = original_callback(*args, **kw)
+            model = original(*args, **{k: v for k, v in kw.items() if k != 'n_record'})
             COMPLETION_START_INDEX = 0
             if args[2] == COMPLETION_START_INDEX:
                 models.append(model)
-            return model
+            return result
 
-        monkeypatch.setattr(rd, 'identify', capture)
+        monkeypatch.setattr(rd, '_identify_completion_poles', capture)
         out = sim.forward(n_steps=600, port_s11_freqs=FREQS,
                           ringdown=rd.RingdownSpec(), skip_preflight=True).ringdown
         jax.block_until_ready(out.poles)
@@ -150,6 +152,7 @@ def test_returned_poles_equal_host_and_fail_with_identification(lane, monkeypatc
             raise ValueError('forced synthetic closed-box identification failure')
 
         monkeypatch.setattr(rd, 'identify', fail)
+        monkeypatch.setattr(rd, '_identify_completion_poles', fail)
         eps = jnp.full(out._ctx.grid.shape, 2.2, dtype=jnp.float32)
 
         def loss(x):

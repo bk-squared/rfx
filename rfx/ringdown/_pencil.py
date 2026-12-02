@@ -88,7 +88,7 @@ def _validate_memory_bound(bound):
 
 
 def _check_identification_memory(n_win, shape, *, r=None, bound, pencil_parameter,
-                                 factors=(), itemsize=16):
+                                 factors=()):
     """Keep the pre-run pencil law; charge retained fits at actual rank only."""
     _validate_memory_bound(bound)
     Nd, C = shape

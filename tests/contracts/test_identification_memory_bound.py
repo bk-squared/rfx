@@ -57,7 +57,7 @@ def stage2_record(n_win=60):
     (1, 1, STAGE1), (2, FACTOR1_BOUND, FACTOR1_STAGE2),
 ], ids=['stage1', 'stage2'])
 def test_witness_refuses_before_stage_allocation(monkeypatch, stage, bound, needed):
-    """The centered one-mode signal has rank 2."""
+    """Stage1 uses Nd178/C1/L58/M120/k58; factor1 stage2 uses Nd60/C1/L19/M41/r19."""
     assert STAGE1 < (STAGE1 + STAGE2)/2 < STAGE2
     pencil = Mock(wraps=rd._pencil)
     fit = Mock(wraps=rd._fit_residues)
@@ -82,7 +82,7 @@ def test_witness_refuses_before_stage_allocation(monkeypatch, stage, bound, need
     (1, 1, STAGE1), (2, FACTOR1_BOUND, FACTOR1_STAGE2),
 ], ids=['stage1', 'stage2'])
 def test_refusal_carries_dimensions(monkeypatch, stage, bound, needed):
-    """The pencil dimensions are L=floor(.33*178)=58, M=120 and k=58."""
+    """Stage1 uses Nd178/C1/L58/M120/k58; factor1 stage2 uses Nd60/C1/L19/M41/r19."""
     monkeypatch.setattr(rd, 'IDENTIFY_MEMORY_BOUND_BYTES', bound)
     y = record() if stage == 1 else stage2_record()
     with pytest.raises(rd.IdentificationMemoryRefused) as caught:

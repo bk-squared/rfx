@@ -473,7 +473,7 @@ def _fit_host_residue_domain(window, s, dt, *, factors, n_ref, retained=None,
         _check_identification_memory(
             len(window), (nd, window.shape[1]), r=len(s),
             bound=IDENTIFY_MEMORY_BOUND_BYTES, pencil_parameter=PENCIL_PARAMETER,
-            factors=factors, itemsize=itemsize)
+            factors=factors)
         window = np.asarray(window, dtype=np.float64 if itemsize == 8 else np.complex128)
         if retained is None:
             retained = _decimate(window, factors)
@@ -581,8 +581,7 @@ def _identify(series, dt, n_start, n_stop, *, freq_max, guard=0.9,
     if factors:
         _check_identification_memory(
             win.shape[0], Yd.shape, r=rank, bound=IDENTIFY_MEMORY_BOUND_BYTES,
-            pencil_parameter=PENCIL_PARAMETER, factors=factors,
-            itemsize=win.dtype.itemsize)
+            pencil_parameter=PENCIL_PARAMETER, factors=factors)
     else:
         _check_identification_memory(
             win.shape[0], Yd.shape, r=rank, bound=IDENTIFY_MEMORY_BOUND_BYTES,

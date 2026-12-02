@@ -24,14 +24,16 @@ def test_closed_box_pole_derivative_sums(monkeypatch):
         eps, sigma = jnp.ones(grid.shape), jnp.full(grid.shape, SIGMA)
         models = []
         original = rd.identify
+        original_callback = rd._identify_completion_poles
 
         def capture(*args, **kw):
-            model = original(*args, **kw)
+            result = original_callback(*args, **kw)
+            model = original(*args, **{k: v for k, v in kw.items() if k != 'n_record'})
             if args[2] == COMPLETION_START_INDEX:
                 models.append(model)
-            return model
+            return result
 
-        monkeypatch.setattr(rd, 'identify', capture)
+        monkeypatch.setattr(rd, '_identify_completion_poles', capture)
 
         def both(e, s):
             result = sim.forward(eps_override=e, sigma_override=s, n_steps=n,
@@ -44,6 +46,7 @@ def test_closed_box_pole_derivative_sums(monkeypatch):
         _, g_sigma = pullback((0., 1.))
         jax.block_until_ready((g_eps, g_sigma))
         print(f'oracle one forward two backward wall_s={time.monotonic() - start:.6f}')
+        assert len(models) == 2
         for p, mask, model in zip((result.poles, result.poles_long),
                                   (result.pole_mask, result.pole_mask_long), models[:2]):
             expected, complete = completion_poles(model, n, spec.unit_tol)
