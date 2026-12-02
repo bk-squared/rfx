@@ -70,7 +70,7 @@ RANK_CONTROLS = (
     ('basis_ok =', 'basis_ok = jnp.asarray(True)', 'test_filtered_basis_rank_status',
      'working-precision basis status / zero/duplicate actual retained basis is status5'),
     ('stacked_ok =', 'stacked_ok = jnp.asarray(True)', 'test_filtered_stacked_rank_status',
-     'zero active stacked column is status6, not7'),
+     'nonzero dependent active stacked columns are status6, not7'),
 )
 MERGE_CONTROLS = tuple(
     (path, "st = jnp.where(st == rj.STATUS_OK, aux.get('fit_status', rj.STATUS_OK), st)",
@@ -299,13 +299,12 @@ def test_filtered_nonzero_residual_refit(monkeypatch, x64, factors):
     jax.clear_caches()
 
 
-def _hand(m, deficient=False, slots=2, gain=1.):
+def _hand(m, slots=2, gain=1.):
     """Literal primitive coordinates, with no pencil or physical tail claim."""
     s = np.zeros(slots, complex)
     s[1] = math.log(2)
     b = np.column_stack((np.ones(m), 2.**np.arange(m)))
-    c = np.array([[1., 1.], [0., 0.]]) if deficient else np.eye(2)
-    data = b@c
+    data = b@np.eye(2)
     mask = np.arange(slots) < 2
     geometry = (jnp.full(slots, gain, jnp.complex128), jnp.zeros(slots, jnp.complex128),
                 1, m, jnp.zeros(slots), jnp.zeros(slots))
@@ -349,11 +348,32 @@ def test_filtered_short_window_derivative(m, companion):
 
 @pytest.mark.parametrize('slots', [2, 7])
 def test_filtered_stacked_rank_status(slots):
+    """One channel: B c=(2,3,5), c=(1,1), and rank(P_B^perp E)=1.
+
+    The vector u=(2,-3,1) spans B's orthogonal complement, and u^T E=(-1,2).
+    Thus both projected columns are nonzero and dependent, including padding.
+    """
     with enable_x64():
-        for m in (3, 4, 5):
-            s, data, mask, geometry = _hand(m, deficient=True, slots=slots)
-            actual = blocked._filtered_solve(jnp.asarray(data, complex), jnp.asarray(s), 1., jnp.asarray(mask, float), geometry, rj._pole_step)
-            assert int(actual[4]) == 6, 'zero active stacked column is status6, not7'
+        s, _data, mask, geometry = _hand(3, slots=slots)
+        data = np.array([[2.], [3.], [5.]])
+        actual = blocked._filtered_solve(jnp.asarray(data, complex), jnp.asarray(s), 1., jnp.asarray(mask, float), geometry, rj._pole_step)
+        assert int(actual[4]) == 6, 'nonzero dependent active stacked columns are status6, not7'
+
+
+@pytest.mark.parametrize('slots', [2, 7])
+def test_filtered_stack_exact_zero_column(slots):
+    """An exactly zero coefficient builds a zero column without fitted noise."""
+    with enable_x64():
+        coefficients = np.zeros((slots, 1), complex)
+        coefficients[0, 0] = 1.
+        ahat, norms, normalized, ra = blocked._filtered_stack(
+            jnp.eye(slots, dtype=jnp.complex128), jnp.ones(slots),
+            jnp.asarray(coefficients), jnp.ones(1), jnp.asarray(np.arange(slots) < 2, float))
+        expected = np.zeros((slots, slots), complex)
+        expected[0, 0] = 1.
+        assert np.array_equal(np.asarray(ahat), expected)
+        assert np.array_equal(np.asarray(norms), np.array([1.]+[0.]*(slots-1)))
+        assert np.isfinite(np.asarray(normalized)).all() and np.isfinite(np.asarray(ra)).all()
 
 
 @pytest.mark.parametrize('x64', [False, True], ids=['float32', 'x64'])
@@ -476,7 +496,10 @@ def test_filtered_nonfinite_unstubbed_and_small_gain():
         assert np.isfinite(np.asarray(actual[1])).all()
         _assert_bound((actual[1],), (np.eye(2)*1e20,))
         s, data, mask, geometry = _hand(5, gain=1e-308)
-        overflow = blocked._filtered_solve(jnp.asarray(1000*data, complex), jnp.asarray(s), 1., jnp.asarray(mask, float), geometry, rj._pole_step)
+        zero_column = blocked._filtered_solve(jnp.asarray(1000*data, complex), jnp.asarray(s), 1., jnp.asarray(mask, float), geometry, rj._pole_step)
+        assert int(zero_column[4]) == 5, 'subnormal gain zero-column status5'
+        s, data, mask, geometry = _hand(5, gain=1e-306)
+        overflow = blocked._filtered_solve(jnp.asarray(1e5*data, complex), jnp.asarray(s), 1., jnp.asarray(mask, float), geometry, rj._pole_step)
         assert int(overflow[4]) == 7, 'unrepresentable coefficient'
         y, _dy, poles = _record(123)
         for location in (0, -1):
@@ -500,6 +523,7 @@ def test_filtered_status_reaches_reports(monkeypatch, probe, window, code):
     and test_we_refusal_keeps_cavity_main_s, without claiming a traced-only
     refusal forces a host failure. The host MAIN succeeds with nc=None in
     both arms. Expected WE flags/notes below are literal independent contracts.
+    At f=0, dt-weighted sums give V=120*.01*1=1.2 and I=120*.01*.5=0.6.
     """
     from rfx.ringdown import _forward_context as fc
     from rfx.ringdown import _probe_channels as pc
@@ -566,7 +590,7 @@ def test_filtered_status_reaches_reports(monkeypatch, probe, window, code):
     monkeypatch.setattr(rj, 'host_poles', poles)
     monkeypatch.setattr(rj, 'completion', completed)
     result = SimpleNamespace(grid=grid, freqs=bins, dt=dt,
-                             wire_port_sparams=((meta, (0., jnp.array([60.]), 0., jnp.array([120.]))),),
+                             wire_port_sparams=((meta, (0., jnp.array([0.6]), 0., jnp.array([1.2]))),),
                              s_params=jnp.ones((1, 1, 1), complex), settling_echo_bound={'tau_max': 0.})
     actual = rd.RingdownForward._traced(plan, result, jnp.ones((n, 1)))
     expected_status = np.zeros(2, np.int32)
@@ -593,6 +617,104 @@ def test_filtered_status_reaches_reports(monkeypatch, probe, window, code):
         assert we.note == prefix+REASONS[code]+'; a WE that cannot be read fails', 'exact early failure note'
         assert w2.judged is False and w2.ok is True and w2.value == 0.
         assert w2.note == 'information (WE is the judged error witness)'
+
+
+@pytest.mark.parametrize('probe', [False, True], ids=['port', 'probe'])
+@pytest.mark.parametrize('code', [5, 6, 7])
+def test_filtered_early_only_user_path(monkeypatch, probe, code):
+    """Host EARLY succeeds while traced EARLY fails and MAIN remains supported.
+
+    Inject only the traced fit status; the real report and gradient_witness
+    readers consume the returned forward result. The independent successful
+    host EARLY fixture passes through the real port/probe _error_witnesses.
+    report.ok does not cover the traced EARLY completion.
+    At f=0, dt-weighted sums give V=120*.01*1=1.2 and I=120*.01*.5=0.6.
+    """
+    from rfx.ringdown import _forward_context as fc
+    from rfx.ringdown import _probe_channels as pc
+    from rfx.measurement import port_s
+
+    n, dt, bins = 120, .01, np.array([0.])
+    grid = SimpleNamespace(dt=dt)
+    Meta = namedtuple('Meta', 'freqs accs')
+    meta = Meta(bins, None)
+    spec = SimpleNamespace(guard=.9, sv_rel=1e-7, unit_tol=1e-8, witness_tol=1e-4,
+                           window_start=.5, split=.75, source_off_tol=1e-4,
+                           identification_probes=(), probe_normalization=None)
+    plan = SimpleNamespace(
+        probe_mode=probe, bins=bins, freq_max=1., n_steps=n, n_start=60, n_long=30,
+        spec=spec, lane='uniform', probe_keys=(('ey', (0, 0, 0)),),
+        identification_keys=(('ey', (0, 0, 0)),),
+        _check_solver_step=lambda result: None,
+        _read_metas_checked=lambda result, grid: [meta],
+        _layouts_checked=lambda pms, positions: [([0], [])],
+        _identification_columns=lambda: (0,) if probe else (), source_ratio_long=0.)
+    host_early_calls = []
+
+    def early_success(*args, **kwargs):
+        host_early_calls.append(True)
+        return SimpleNamespace(value=0., spectra_long=np.ones((1, 1), complex),
+                               model_long=SimpleNamespace(rank=1, s=np.array([-.1+1j])))
+
+    def host_report(*args):
+        w2 = SimpleNamespace(value=0., spectra=np.ones((1, 1), complex),
+                             spectra_short=np.ones((1, 1), complex))
+        data = np.ones((n, 1))
+        state = {}
+        if probe:
+            witnesses = pc._error_witnesses(plan, data, dt, 1., w2.spectra, w2, state)
+        else:
+            witnesses = rd.RingdownRun._error_witnesses(
+                plan, data, dt, bins, 1., lambda value: value, w2.spectra, w2, state)
+        assert state == {'long_rank': 1, 'long_n_kept': 1}
+        report = rd.RingdownReport(n, dt, (60, n), (.6, 1.2), (60, 90), 1., tuple(witnesses))
+        assert report.completed and report.ok
+        return np.ones((1, 1), complex), report, None
+
+    plan._host_report = host_report
+    monkeypatch.setattr(rd, 'early_start_witness', early_success)
+    ctx = fc._ForwardReportContext(plan, (meta,), grid, bins, dt)
+    monkeypatch.setattr(rd, 'report_context', lambda *args: ctx)
+    monkeypatch.setattr(fc, 'report_context', lambda *args: ctx)
+    monkeypatch.setattr(rd, '_port_vi', lambda lane, pm, unused, e, *h: (e[0], e[0], .5*e[0]))
+    monkeypatch.setattr(rd, '_assemble_core', lambda lane, pms, vp, ii, freqs, step: vp[0])
+    monkeypatch.setattr(port_s, 'observed_port_s', lambda value, pairs: value)
+
+    def poles(identify, raw, k, step, freqs):
+        return (jnp.full(k, -.1+1j), jnp.ones(k, jnp.int32), jnp.int32(0),
+                jnp.zeros((1, k), complex), jnp.int32(k))
+
+    def completed(y, step, freqs, start, s, mask, arg, **kwargs):
+        status = code if start == 30 else 0
+        value = jnp.full((1, y.shape[1]), jnp.nan if status else 1., complex)
+        return value, {'s': s, 'fit_status': jnp.int32(status)}
+
+    monkeypatch.setattr(rj, 'host_poles', poles)
+    monkeypatch.setattr(rj, 'completion', completed)
+    result = SimpleNamespace(grid=grid, freqs=bins, dt=dt,
+                             wire_port_sparams=((meta, (0., jnp.array([0.6]), 0., jnp.array([1.2]))),),
+                             s_params=jnp.ones((1, 1, 1), complex), settling_echo_bound={'tau_max': 0.})
+    actual = rd.RingdownForward._traced(plan, result, jnp.ones((n, 1)))
+    expected_status = {5: [0, 5], 6: [0, 6], 7: [0, 7]}[code]
+    assert np.array_equal(np.asarray(actual._status), np.array(expected_status, np.int32)), 'early-only merged traced status'
+    main = actual.probe_spectra if probe else actual.s_params
+    early = actual.probe_spectra_long if probe else actual.s_params_long
+    assert np.array_equal(np.asarray(main), np.ones_like(np.asarray(main))), 'finite main preserved'
+    assert np.isnan(np.asarray(early)).all(), 'named early-only failure poisons long completion'
+    report = actual.report
+    assert host_early_calls == [True]
+    assert report.completed and report.ok is True
+    traced = report.witness('traced')
+    assert traced.judged is True and traced.ok is True and traced.value == 0.
+    we = report.witness('WE')
+    assert we.judged is True and we.ok is True and we.value == 0. and we.note == ''
+    witness = rd.gradient_witness(np.array([1.]), np.array([np.nan]), ringdown=actual)
+    assert witness.judged is False and witness.ok is False and np.isnan(witness.value)
+    assert witness.note == (
+        'not formed: the completion is NaN on [window_start/2 T, T] '
+        '([window_start/2 T, T]: '+REASONS[code]+'). '
+        'The witness of this gradient is the same gradient from a record '
+        "1.5-2x longer: gradient_witness(g, g_longer, against='longer_record')"), 'exact early-only gradient reason'
 
 
 def _visibility_truth(n, dt, bins):
