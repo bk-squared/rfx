@@ -333,13 +333,16 @@ print(np.abs(msl.S[1, 0]))     # |S21| across the band
 
 On this board the edge-aware mesh puts the line's last nodes 0.35 cell inside
 its drawn edges, and the z cell is 0.25 mm. Along the line the in-plane cell
-beside each open end is also 0.25 mm, a ratio of 1, where the offset measured
-for a free sheet in vacuum (0.35 to 0.36 cell) is the one preflight uses. Across
-the line the cell beside each side edge is 0.2125 mm, a ratio of 1.18. For a
-free sheet in vacuum the offset at that ratio was measured as 0.39 cell, so in
-vacuum the line would be 1.015 to 1.018 mm wide (the range covers E
-perpendicular and parallel to the edge). The line lies on the substrate's top
-face, where the offset has not been measured.
+beside each open end is also 0.25 mm, a ratio of 1, where the offset in the
+committed free-sheet vacuum diagnostic (0.345 to 0.354 cell; 0.35 is what
+preflight uses) applies. Across the line the cell beside each side edge is
+0.2125 mm, a ratio of 1.18. For a free sheet in vacuum the external-record
+value at that ratio is 0.39 cell (not backed by a committed JSON artifact in
+this repository; see [Check the model on the
+grid](/rfx/check/model-on-grid/#accuracy)), so in vacuum the line would be
+1.015 to 1.018 mm wide (the range covers E perpendicular and parallel to the
+edge). The line lies on the substrate's top face, where the offset has not
+been measured.
 
 `position` is `(feed plane, trace centre, substrate bottom)`. `direction` may
 be `"+x"`, `"-x"`, `"+y"` or `"-y"`; the substrate normal is always z. `S` is
@@ -354,8 +357,10 @@ calculation above runs it. This board is coarse for speed, so check `msl.Z0`,
 the line impedance the port fits from its probe planes, against the
 Hammerstad–Jensen closed form in `msl.line_impedances`.
 S11 and S21 use the measured V and I, referred to each port's declared
-`impedance=` (default 50 Ω); the fitted Z0 does not enter S. Refine before
-you quote Z0.
+`impedance=` (default 50 Ω); the fitted Z0 does not enter S. Read
+`msl.fit_span_phase`, `msl.fit_amplification` and `msl.beta_railed` when
+judging the fit: refining the mesh at fixed cell counts shortens the physical
+probe span and can worsen the Z0/β fit conditioning rather than improve it.
 
 Getting an accurate microstrip result:
 

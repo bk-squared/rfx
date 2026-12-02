@@ -379,10 +379,10 @@ In one process, `sim.run(devices=...)` first builds the material arrays of the w
 permeability, the conductivity with wires stamped in, and the port conductivity. Only then does it cut them into the
 per-GPU slabs. Those arrays cover the whole grid, not one slab.
 
-The case measured: on RTX A6000 GPUs, a 1024 x 64 x 192-cell box with a 3-cell wire port and a DFT plane, in float32.
+The case measured (historical measurement): on RTX A6000 GPUs, a 1024 x 64 x 192-cell box with a 3-cell wire port and a DFT plane, in float32.
 - On two GPUs, GPU 0 reaches 0.665 GB while it builds the whole-grid arrays, and the other GPU holds nothing yet.
-- The time loop needs 0.923 GB per GPU on two GPUs.
-- On two GPUs the largest per-GPU peak is 0.832 GB, set by the time loop.
+- The compiled time loop reports 0.923 GB per GPU on two GPUs in the compiler memory-analysis sum.
+- On two GPUs the largest per-GPU allocator-observed peak is 0.832 GB, set by the time loop.
 
 What to do: on several GPUs, size GPU 0 for the whole-grid material arrays as well as its own slab.
 → [#2150](https://github.com/bk-squared/rfx/issues/2150)
