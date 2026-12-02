@@ -262,12 +262,14 @@ def traced_probe_completion(plan, result, channels):
     plain = plain_dft(Y, dt, bins)
     out, status, counts, budgets, poles, masks = [], [], [], [], [], []
     for n0 in (plan.n_start, plan.n_long):
+        factors, _retained = rd._identification_plan(n - n0, dt, ref_hz, Y.shape[1])
         k_max = min(rd.static_pole_bound(n - n0, Y.shape[1], dt, ref_hz), rd.TRACED_POLE_BUDGET)
         s0, mask, st, tail_arg, count = rj.host_poles(
             identify_window if n0 == plan.n_start else rd._witness_identification(identify_window),
             Y[n0:], k_max, dt, bins)
         spectra, aux = rj.completion(Y, dt, bins, n0, s0, mask.astype(rdt),
-                                     tail_arg, plain=plain, return_aux=True)
+                                     tail_arg, plain=plain, return_aux=True, factors=factors)
+        st = jnp.where(st == rj.STATUS_OK, aux.get('fit_status', rj.STATUS_OK), st)
         factor = jnp.where(st == rj.STATUS_OK, 1.0, jnp.nan).astype(rdt)
         out.append(normalized(plan, spectra * stamp * factor, cdt))
         poles.append(aux["s"] * factor)
