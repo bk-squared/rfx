@@ -611,6 +611,17 @@ def _pullback_leaves(pullback, cotangent, paths) -> list[np.ndarray]:
     return [np.asarray(leaf, dtype=np.float64) for _, leaf in leaves_with_path]
 
 
+def _iter_unit_cotangents(n_bins: int, dtype: np.dtype, *, is_scalar: bool):
+    """Yield one unit cotangent at a time in O(n_bins) memory."""
+    if is_scalar:
+        yield np.ones((), dtype=dtype)
+        return
+    for i in range(n_bins):
+        cotangent = np.zeros(n_bins, dtype=dtype)
+        cotangent[i] = 1
+        yield cotangent
+
+
 def _differentiate(objective, params, n_steps: int, *, has_aux: bool) -> _Arm:
     """Reverse-mode sensitivities of one objective call, one row per bin.
 
@@ -650,7 +661,6 @@ def _differentiate(objective, params, n_steps: int, *, has_aux: bool) -> _Arm:
     if value.ndim == 0:
         is_scalar = True
         n_bins = 1
-        basis = [np.ones((), dtype=value.dtype)]
     elif value.ndim == 1:
         is_scalar = False
         n_bins = int(value.shape[0])
@@ -659,8 +669,6 @@ def _differentiate(objective, params, n_steps: int, *, has_aux: bool) -> _Arm:
                 "the objective returned an empty observable; it must return a "
                 "scalar or a 1-D array with at least one bin."
             )
-        eye = np.eye(n_bins, dtype=value.dtype)
-        basis = [eye[i] for i in range(n_bins)]
     else:
         raise ValueError(
             "the objective must return a scalar or a 1-D array over frequency "
@@ -670,7 +678,7 @@ def _differentiate(objective, params, n_steps: int, *, has_aux: bool) -> _Arm:
 
     paths = _leaf_paths(params)
     rows: dict[str, list[np.ndarray]] = {p: [] for p in paths}
-    for cotangent in basis:
+    for cotangent in _iter_unit_cotangents(n_bins, value.dtype, is_scalar=is_scalar):
         real_part = _pullback_leaves(pullback, cotangent, paths)
         if is_complex:
             imag_part = _pullback_leaves(pullback, cotangent * 1j, paths)
