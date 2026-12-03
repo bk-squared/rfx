@@ -41,16 +41,11 @@ def _pyvista(*, required=False):
 
 
 def _shape_corners(shape):
-    """Return ``(corner_lo, corner_hi)`` for a box-like shape, or ``None``."""
+    """Return explicit box corners; enclosing bounds do not describe a solid box."""
     if hasattr(shape, "corner_lo") and hasattr(shape, "corner_hi"):
         return shape.corner_lo, shape.corner_hi
     if hasattr(shape, "corner1") and hasattr(shape, "corner2"):
         return shape.corner1, shape.corner2
-    if hasattr(shape, "bounding_box"):
-        try:
-            return shape.bounding_box()
-        except NotImplementedError:
-            return None
     return None
 
 

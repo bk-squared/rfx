@@ -1,3 +1,3 @@
-### Fixed — render `Box` geometry entries in all `plot_geometry_3d` backends (#PR)
+### Fixed — render Box material geometry in 3D plots (#3178)
 
-- `plot_geometry_3d` now reads `Box.corner_lo`/`corner_hi` (with fallbacks to `corner1`/`corner2` and `bounding_box()`) across the Matplotlib 3D, Matplotlib 2D multi-view fallback, and PyVista renderers instead of silently skipping `Box` shapes.
+`plot_geometry_3d` now reads `Box.corner_lo`/`corner_hi` in Matplotlib 3D, its 2D fallback and PyVista, so Box entries are visible. Explicit `corner1`/`corner2` boxes remain supported. Curved or rotated shapes are not drawn as filled axis-aligned boxes from their enclosing bounds.

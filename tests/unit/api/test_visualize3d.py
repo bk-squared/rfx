@@ -186,3 +186,39 @@ def test_plot_geometry_3d_pyvista_renders_all_box_entries(simple_sim, monkeypatc
         lo, hi = entry.shape.corner_lo, entry.shape.corner_hi
         expected = [lo[0] * 1e3, hi[0] * 1e3, lo[1] * 1e3, hi[1] * 1e3, lo[2] * 1e3, hi[2] * 1e3]
         assert bounds == pytest.approx(expected)
+
+
+@pytest.mark.parametrize("renderer", ("matplotlib", "matplotlib-2d", "pyvista"))
+def test_plot_geometry_3d_does_not_draw_sphere_as_solid_box(renderer, monkeypatch):
+    """An enclosing bound is not the curved shape's material geometry."""
+    from types import SimpleNamespace
+    import matplotlib.pyplot as plt
+    from rfx import Sphere
+
+    sim = Simulation(freq_max=5e9, domain=(0.02, 0.02, 0.02), dx=0.001)
+    sim.add(Sphere(center=(0.01, 0.01, 0.01), radius=0.002), material="pec")
+    meshes = []
+    if renderer == "pyvista":
+        plotter = SimpleNamespace(
+            add_mesh=lambda *args, **kwargs: meshes.append(args),
+            add_axes=lambda: None,
+            set_background=lambda color: None,
+        )
+        pv = SimpleNamespace(Plotter=lambda **kwargs: plotter, Box=lambda bounds: bounds)
+        monkeypatch.setattr("rfx.visualize3d._pyvista", lambda required=False: pv)
+    elif renderer == "matplotlib-2d":
+        monkeypatch.setattr("rfx.visualize3d._mpl3d", lambda: None)
+
+    backend = "pyvista" if renderer == "pyvista" else "matplotlib"
+    result = plot_geometry_3d(sim, show_domain=False, show_ports=False, backend=backend)
+    if renderer == "pyvista":
+        assert meshes == [], "Sphere must not become a filled cuboid"
+    else:
+        try:
+            if renderer == "matplotlib-2d":
+                assert len(result.axes) == 3
+                assert all(len(ax.patches) == 0 for ax in result.axes)
+            else:
+                assert len(result.axes[0].collections) == 0
+        finally:
+            plt.close(result)
