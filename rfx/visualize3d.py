@@ -40,6 +40,15 @@ def _pyvista(*, required=False):
     return pv
 
 
+def _shape_corners(shape):
+    """Return explicit box corners; enclosing bounds do not describe a solid box."""
+    if hasattr(shape, "corner_lo") and hasattr(shape, "corner_hi"):
+        return shape.corner_lo, shape.corner_hi
+    if hasattr(shape, "corner1") and hasattr(shape, "corner2"):
+        return shape.corner1, shape.corner2
+    return None
+
+
 def _box_faces(p0, p1, color="C0", alpha=0.3):
     """Generate 6 face polygons for a box defined by corners p0, p1."""
     x0, y0, z0 = p0
@@ -130,9 +139,11 @@ def _plot_geometry_mpl(sim, show_domain, show_ports, title, figsize, scale, scal
             else:
                 color, alpha = default_colors[color_idx % len(default_colors)]
                 color_idx += 1
-            if hasattr(shape, "corner1") and hasattr(shape, "corner2"):
-                p0 = tuple(c * s for c in shape.corner1)
-                p1 = tuple(c * s for c in shape.corner2)
+            corners = _shape_corners(shape)
+            if corners is not None:
+                c1, c2 = corners
+                p0 = tuple(c * s for c in c1)
+                p1 = tuple(c * s for c in c2)
                 faces = _box_faces(p0, p1)
                 poly = Poly3DCollection(faces, alpha=alpha, facecolor=color,
                                         edgecolor="k", linewidth=0.5)
@@ -191,8 +202,9 @@ def _plot_geometry_mpl(sim, show_domain, show_ports, title, figsize, scale, scal
             else:
                 color, alpha = default_colors[color_idx % len(default_colors)]
                 color_idx += 1
-            if hasattr(shape, "corner1") and hasattr(shape, "corner2"):
-                c1, c2 = shape.corner1, shape.corner2
+            corners = _shape_corners(shape)
+            if corners is not None:
+                c1, c2 = corners
                 h0, h1 = c1[h_idx] * s, c2[h_idx] * s
                 v0, v1 = c1[v_idx] * s, c2[v_idx] * s
                 rect = plt.Rectangle((h0, v0), h1 - h0, v1 - v0,
@@ -248,9 +260,11 @@ def _plot_geometry_pyvista(sim, show_domain, show_ports, title, scale, scale_lab
             color = default_colors[color_idx % len(default_colors)]
             color_idx += 1
 
-        if hasattr(shape, "corner1") and hasattr(shape, "corner2"):
-            p0 = [c * s for c in shape.corner1]
-            p1 = [c * s for c in shape.corner2]
+        corners = _shape_corners(shape)
+        if corners is not None:
+            c1, c2 = corners
+            p0 = [c * s for c in c1]
+            p1 = [c * s for c in c2]
             bounds = [p0[0], p1[0], p0[1], p1[1], p0[2], p1[2]]
             box = pv.Box(bounds)
             opacity = 0.7 if mat_name == "pec" else 0.3
