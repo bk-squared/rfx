@@ -56,8 +56,9 @@ to one quantizes the small loss per step. For a dielectric represented by an
 equivalent conductivity at frequency `f`, `x=pi*f*dt*tan_delta`.
 
 This was measured on a homogeneous, closed PEC cavity on the uniform,
-single-device CPU path. In that case the decay error grew as `x` decreased
-from `1e-4` to `1e-7`, and the Q bias was significant at `1e-6` and `1e-7`.
+single-device CPU path. In that cavity the decay-rate errors were +0.027 %,
++0.14 %, -1.65 %, and +19.2 % at `x=1e-4`, `1e-5`, `1e-6`, and `1e-7`,
+respectively; Q errors were +1.7 % at `1e-6` and -16.1 % at `1e-7`.
 These are measured samples, not a universal boundary below which every result
 has the same error. The non-uniform and multi-device paths reach the same
 coefficient expression by source tracing; this cavity result has not yet
