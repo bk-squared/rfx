@@ -36,14 +36,19 @@ def test_screenshot_retains_geometry_and_field_on_same_axes(scene, monkeypatch, 
 
     def capture(fig, *args, **kwargs):
         if three_d:
+            assert fig.axes[0].get_title() == "Simulation Geometry"
             saved.append((len(fig.axes), len(fig.axes[0].lines), len(fig.axes[0].collections)))
         else:
+            for ax in fig.axes[:3]:
+                field_order = ax.collections[0].get_zorder()
+                assert all(field_order < patch.get_zorder() for patch in ax.patches)
+                assert all(field_order < line.get_zorder() for line in ax.lines)
             saved.append([(len(ax.patches), len(ax.lines), len(ax.collections))
                           for ax in fig.axes[:3]])
         return original(fig, *args, **kwargs)
 
     monkeypatch.setattr(Figure, "savefig", capture)
-    path = visual.save_screenshot(sim, state, str(tmp_path / "overlay"), dpi=40)
+    path = visual.save_screenshot(sim, state, str(tmp_path / "overlay"), dpi=120)
     assert (tmp_path / "overlay.png").stat().st_size > 100
     assert path.endswith("overlay.png")
     print(f"screenshot three_d={three_d}: artists={saved}", file=sys.stderr)
@@ -116,6 +121,9 @@ def test_threshold_filters_fraction_of_absolute_peak(scene, monkeypatch, backend
         if backend == "pyvista":
             low, high = (np.asarray(item["opacity"]) for item in captured)
             assert low.ndim == high.ndim == 1, "threshold needs an explicit opacity transfer table"
+            assert low.dtype == high.dtype == np.uint8
+            np.testing.assert_array_equal(np.unique(low), [0, 127])
+            np.testing.assert_array_equal(np.unique(high), [0, 127])
             levels = np.linspace(-1, 1, low.size)
             np.testing.assert_array_equal(low > 0, np.abs(levels) >= 0.25)
             np.testing.assert_array_equal(high > 0, np.abs(levels) >= 0.75)
@@ -130,3 +138,28 @@ def test_threshold_filters_fraction_of_absolute_peak(scene, monkeypatch, backend
         for fig in figures:
             if backend != "pyvista":
                 plt.close(fig)
+
+
+def test_pyvista_lookup_table_keeps_visible_opacity(scene, monkeypatch):
+    """Exercise real PyVista transfer and byte-alpha lookup when installed."""
+    import hashlib
+    import inspect
+
+    pv = pytest.importorskip("pyvista", reason="PyVista visualization extra is not installed")
+    from pyvista.plotting.lookup_table import LookupTable
+    from pyvista.plotting.tools import opacity_transfer_function
+
+    print(f"PyVista installed version={pv.__version__}", file=sys.stderr)
+    for function in (opacity_transfer_function, LookupTable.apply_opacity):
+        source = inspect.getsource(function).encode()
+        print(f"{function.__qualname__} SHA256={hashlib.sha256(source).hexdigest()}", file=sys.stderr)
+    _, grid, state = scene
+    _, calls = _pyvista_double(monkeypatch)
+    visual.plot_field_3d(state, grid, backend="pyvista", threshold=0.75)
+    table = calls[0]["opacity"]
+    transferred = opacity_transfer_function(table, 256)
+    lut = LookupTable(n_values=256)
+    lut.apply_opacity(table)
+    expected = np.where(np.abs(np.linspace(-1, 1, 256)) >= 0.75, 127, 0)
+    np.testing.assert_array_equal(transferred, expected)
+    np.testing.assert_array_equal(lut.values[:, -1], expected)

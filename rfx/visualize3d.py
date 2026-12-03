@@ -366,7 +366,8 @@ def _plot_field_mpl(field, grid, component, threshold, title, figsize, cmap, sca
         ax.set_xlabel(f"x ({scale_label})")
         ax.set_ylabel(f"y ({scale_label})")
         ax.set_zlabel(f"z ({scale_label})")
-        ax.set_title(title or f"{component} field (3 slices)")
+        if figure is None:
+            ax.set_title(title or f"{component} field (3 slices)")
         fig.tight_layout()
         return fig
 
@@ -387,7 +388,7 @@ def _plot_field_mpl(field, grid, component, threshold, title, figsize, cmap, sca
         values = slc[:xe.size - 1, :ye.size - 1].T
         visible = np.ma.masked_where(np.abs(values) < threshold * vmax, values)
         im = ax.pcolormesh(xe, ye, visible,
-                           cmap=cmap, vmin=-vmax, vmax=vmax, shading="flat")
+                           cmap=cmap, vmin=-vmax, vmax=vmax, shading="flat", zorder=0)
         ax.set_aspect("equal")
         ax.set_xlabel(f"{'xyz'[xaxis]} ({scale_label})")
         ax.set_ylabel(f"{'xyz'[yaxis]} ({scale_label})")
@@ -418,7 +419,7 @@ def _plot_field_pyvista(field, grid, component, threshold, title, cmap, scale, s
         scalars=component,
         cmap=cmap,
         clim=[-vmax, vmax],
-        opacity=np.where(np.abs(np.linspace(-1.0, 1.0, 256)) >= threshold, 0.5, 0.0),
+        opacity=np.where(np.abs(np.linspace(-1.0, 1.0, 256)) >= threshold, 127, 0).astype(np.uint8),
     )
 
     pl.add_axes()
