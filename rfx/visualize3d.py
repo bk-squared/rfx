@@ -293,7 +293,7 @@ def plot_field_3d(
     scale_label: str = "mm",
     backend: str = "auto",
 ) -> object:
-    """3D field visualization with isosurface or volume rendering.
+    """Visualize central field slices or a field volume.
 
     Parameters
     ----------
@@ -301,7 +301,7 @@ def plot_field_3d(
     grid : Grid
     component : field component name
     threshold : float
-        Isosurface threshold as fraction of peak value (0-1).
+        Hide amplitudes below this fraction of the absolute component peak (0-1).
     title : str or None
     figsize : tuple
     cmap : colormap name
@@ -324,7 +324,7 @@ def plot_field_3d(
                            title, figsize, cmap, scale, scale_label)
 
 
-def _plot_field_mpl(field, grid, component, threshold, title, figsize, cmap, scale, scale_label):
+def _plot_field_mpl(field, grid, component, threshold, title, figsize, cmap, scale, scale_label, *, figure=None):
     """Matplotlib field visualization (3D if available, else 2D tri-panel)."""
     plt = _pyplot()
 
@@ -335,8 +335,8 @@ def _plot_field_mpl(field, grid, component, threshold, title, figsize, cmap, sca
 
     Poly3DCollection = _mpl3d()
     if Poly3DCollection is not None:
-        fig = plt.figure(figsize=figsize)
-        ax = fig.add_subplot(111, projection="3d")
+        fig = figure if figure is not None else plt.figure(figsize=figsize)
+        ax = fig.axes[0] if figure is not None else fig.add_subplot(111, projection="3d")
 
         slices = [
             ("xy", field[:, :, nz // 2], 2, nz // 2),
@@ -359,7 +359,8 @@ def _plot_field_mpl(field, grid, component, threshold, title, figsize, cmap, sca
                 X = np.full_like(Y, coords[0][idx])
 
             colors = plt.get_cmap(cmap)((slc / vmax + 1) / 2)
-            ax.plot_surface(X, Y, Z, facecolors=colors, alpha=0.5,
+            colors[..., 3] = np.where(np.abs(slc) >= threshold * vmax, 0.5, 0.0)
+            ax.plot_surface(X, Y, Z, facecolors=colors,
                             shade=False, rstride=1, cstride=1)
 
         ax.set_xlabel(f"x ({scale_label})")
@@ -369,7 +370,10 @@ def _plot_field_mpl(field, grid, component, threshold, title, figsize, cmap, sca
         fig.tight_layout()
         return fig
 
-    fig, axes = plt.subplots(1, 3, figsize=figsize)
+    if figure is None:
+        fig, axes = plt.subplots(1, 3, figsize=figsize)
+    else:
+        fig, axes = figure, figure.axes[:3]
     slices_2d = [
         (field[:, :, nz // 2], 0, 1, f"z={coords[2][nz // 2]:g}"),
         (field[:, ny // 2, :], 0, 2, f"y={coords[1][ny // 2]:g}"),
@@ -380,7 +384,9 @@ def _plot_field_mpl(field, grid, component, threshold, title, figsize, cmap, sca
     for ax, (slc, xaxis, yaxis, slice_label) in zip(axes, slices_2d):
         xe = _axis_edges(grid, xaxis, coords[xaxis] / scale) * scale
         ye = _axis_edges(grid, yaxis, coords[yaxis] / scale) * scale
-        im = ax.pcolormesh(xe, ye, slc[:xe.size - 1, :ye.size - 1].T,
+        values = slc[:xe.size - 1, :ye.size - 1].T
+        visible = np.ma.masked_where(np.abs(values) < threshold * vmax, values)
+        im = ax.pcolormesh(xe, ye, visible,
                            cmap=cmap, vmin=-vmax, vmax=vmax, shading="flat")
         ax.set_aspect("equal")
         ax.set_xlabel(f"{'xyz'[xaxis]} ({scale_label})")
@@ -394,7 +400,7 @@ def _plot_field_mpl(field, grid, component, threshold, title, figsize, cmap, sca
 
 
 def _plot_field_pyvista(field, grid, component, threshold, title, cmap, scale, scale_label):
-    """PyVista isosurface / volume rendering."""
+    """PyVista volume rendering with an amplitude opacity cutoff."""
     pv = _pyvista(required=True)
     nx, ny, nz = field.shape
     dx = grid.dx * scale
@@ -412,7 +418,7 @@ def _plot_field_pyvista(field, grid, component, threshold, title, cmap, scale, s
         scalars=component,
         cmap=cmap,
         clim=[-vmax, vmax],
-        opacity="sigmoid_5",
+        opacity=np.where(np.abs(np.linspace(-1.0, 1.0, 256)) >= threshold, 0.5, 0.0),
     )
 
     pl.add_axes()
@@ -518,12 +524,12 @@ def save_screenshot(
     -------
     str : path to saved image
     """
+    fig = plot_geometry_3d(sim, figsize=figsize, scale=scale,
+                           backend="matplotlib")
     if state is not None:
-        fig = plot_field_3d(state, sim._build_realized_grid(), component=component,
-                            figsize=figsize, scale=scale, backend="matplotlib")
-    else:
-        fig = plot_geometry_3d(sim, figsize=figsize, scale=scale,
-                               backend="matplotlib")
+        field = np.asarray(getattr(state, component))
+        _plot_field_mpl(field, sim._build_realized_grid(), component, 0.1,
+                        None, figsize, "RdBu_r", scale, "mm", figure=fig)
 
     out_path = f"{filename}.png"
     fig.savefig(out_path, dpi=dpi, bbox_inches="tight")
