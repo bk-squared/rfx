@@ -410,14 +410,11 @@ def _plot_field_mpl(field, grid, component, threshold, title, figsize, cmap, sca
 def _plot_field_pyvista(field, grid, component, threshold, title, cmap, scale, scale_label):
     """PyVista isosurface / volume rendering."""
     pv = _pyvista(required=True)
-    nx, ny, nz = field.shape
-    dx = grid.dx * scale
+    from rfx.visualize import _slice_coords
 
-    x = np.arange(nx + 1) * dx
-    y = np.arange(ny + 1) * dx
-    z = np.arange(nz + 1) * dx
-    mesh = pv.RectilinearGrid(x, y, z)
-    mesh.cell_data[component] = field.ravel(order="F")
+    axes = [axis * scale for axis in _slice_coords(None, grid)]
+    mesh = pv.RectilinearGrid(*axes)
+    mesh.point_data[component] = field.ravel(order="F")
     pl = pv.Plotter(off_screen=True)
     vmax = float(np.max(np.abs(field))) or 1.0
 
@@ -445,7 +442,9 @@ def save_field_vtk(
     components: tuple[str, ...] = ("ex", "ey", "ez", "hx", "hy", "hz"),
     scale: float = 1e3,
 ) -> str:
-    """Export field data to VTK format for ParaView.
+    """Export raw field samples as POINT_DATA on N common index anchors per axis.
+
+    The shared anchors do not collocate the staggered Yee components.
 
     Parameters
     ----------
@@ -462,19 +461,18 @@ def save_field_vtk(
     -------
     str : path to the written file
     """
+    from rfx.visualize import _slice_coords
+
     nx, ny, nz = grid.shape
-    dx = grid.dx * scale
+    axes = [axis * scale for axis in _slice_coords(None, grid)]
 
     pv = _pyvista()
     if pv is not None:
-        x = np.arange(nx + 1) * dx
-        y = np.arange(ny + 1) * dx
-        z = np.arange(nz + 1) * dx
-        mesh = pv.RectilinearGrid(x, y, z)
+        mesh = pv.RectilinearGrid(*axes)
 
         for comp in components:
             field = np.asarray(getattr(state, comp))
-            mesh.cell_data[comp] = field.ravel(order="F")
+            mesh.point_data[comp] = field.ravel(order="F")
 
         out_path = f"{filename}.vtk"
         mesh.save(out_path)
@@ -486,14 +484,13 @@ def save_field_vtk(
         f.write("rfx FDTD field data\n")
         f.write("ASCII\n")
         f.write("DATASET RECTILINEAR_GRID\n")
-        f.write(f"DIMENSIONS {nx + 1} {ny + 1} {nz + 1}\n")
+        f.write(f"DIMENSIONS {nx} {ny} {nz}\n")
 
-        for axis_label, n in [("X", nx), ("Y", ny), ("Z", nz)]:
-            coords = np.arange(n + 1) * dx
-            f.write(f"{axis_label}_COORDINATES {n + 1} float\n")
+        for axis_label, coords in zip("XYZ", axes):
+            f.write(f"{axis_label}_COORDINATES {coords.size} float\n")
             f.write(" ".join(f"{c:.6g}" for c in coords) + "\n")
 
-        f.write(f"CELL_DATA {nx * ny * nz}\n")
+        f.write(f"POINT_DATA {nx * ny * nz}\n")
         for comp in components:
             field = np.asarray(getattr(state, comp))
             f.write(f"SCALARS {comp} float 1\n")
