@@ -28,6 +28,14 @@ from pathlib import Path
 import numpy as np
 
 
+def _normalize_npz_output_path(output_path: str | Path) -> Path:
+    """Return the exact .npz destination path that np.savez will write."""
+    path = Path(output_path)
+    if not str(path).endswith(".npz"):
+        path = Path(f"{path}.npz")
+    return path
+
+
 def export_training_data(
     sweep_result: SweepResult | VmapSweepResult,
     *,
@@ -67,7 +75,7 @@ def export_training_data(
     if format != "npz":
         raise ValueError(f"Unsupported format {format!r}; use 'npz'")
 
-    output_path = Path(output_path)
+    output_path = _normalize_npz_output_path(output_path)
 
     param_values = np.asarray(sweep_result.param_values)
     inputs = param_values.reshape(-1, 1)
