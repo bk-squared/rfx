@@ -142,17 +142,11 @@ def test_threshold_filters_fraction_of_absolute_peak(scene, monkeypatch, backend
 
 def test_pyvista_lookup_table_keeps_visible_opacity(scene, monkeypatch):
     """Exercise real PyVista transfer and byte-alpha lookup when installed."""
-    import hashlib
-    import inspect
-
     pv = pytest.importorskip("pyvista", reason="PyVista visualization extra is not installed")
     from pyvista.plotting.lookup_table import LookupTable
     from pyvista.plotting.tools import opacity_transfer_function
 
     print(f"PyVista installed version={pv.__version__}", file=sys.stderr)
-    for function in (opacity_transfer_function, LookupTable.apply_opacity):
-        source = inspect.getsource(function).encode()
-        print(f"{function.__qualname__} SHA256={hashlib.sha256(source).hexdigest()}", file=sys.stderr)
     _, grid, state = scene
     _, calls = _pyvista_double(monkeypatch)
     visual.plot_field_3d(state, grid, backend="pyvista", threshold=0.75)
