@@ -494,9 +494,7 @@ define an S-parameter port.
   to the pure-resistance answer, on both adjacent mesh pairs at every bin.
   A finite-cell series-inductance residual remains at the source and load;
   each complex and phase residual must agree with that prediction within 10%.
-  The retained verification run
-  `verify__tests__unit__ports__test_lumped_port_known_load_line`
-  (2026-10-20 21:36 KST, 29 passed) records fitted orders of 0.9903–0.9994;
+  The last recorded run of that test gave fitted orders of 0.9903–0.9994;
   its finest mesh still has a maximum complex S11 error of 0.01514 and a phase
   error of 1.54° across both port types, all three loads and all five bins.
 - A two-port line with a shunt port at each end is checked against its
