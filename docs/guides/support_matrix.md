@@ -483,12 +483,22 @@ A one-cell feed or load with a positive scalar reference impedance. It is not a
 transmission-line mode. Circuit elements use `add_lumped_rlc(...)` and do not
 define an S-parameter port.
 
-- Checked against a closed form: a one-cell port terminating a parallel-plate
-  line in a known resistance, at three loads
-  (`tests/unit/ports/test_lumped_port_known_load_line.py`). It agrees at the
-  low end of the band; the residual near the top of the band fits one effective
-  reference impedance and is not characterized. The fixture cannot be refined
-  (the port must bridge a one-cell gap), so its convergence is not shown.
+- Checked against a closed form: a lumped port or one-cell wire port and a
+  resistive shunt on an internal TEM through-line, with a PEC filament inside a
+  rectangular PEC outer conductor and the line continuing through both
+  absorbers (`tests/unit/ports/test_lumped_port_known_load_line.py`,
+  `tests/_interior_tem_line.py`). At loads `R/Zc = 0.5, 1, 2`, the slow
+  `test_internal_coax_three_mesh_trend` checks 250, 125 and 62.5 µm cells with
+  a fixed 1.25 mm port-to-load separation, at 1, 2.5, 5, 7.5 and 10 GHz.
+  It asserts first-order decay of complex S11 error and phase error relative
+  to the pure-resistance answer, on both adjacent mesh pairs at every bin.
+  A finite-cell series-inductance residual remains at the source and load;
+  each complex and phase residual must agree with that prediction within 10%.
+  The retained verification run
+  `verify__tests__unit__ports__test_lumped_port_known_load_line`
+  (2026-10-20 21:36 KST, 29 passed) records fitted orders of 0.9903–0.9994;
+  its finest mesh still has a maximum complex S11 error of 0.01514 and a phase
+  error of 1.54° across both port types, all three loads and all five bins.
 - A two-port line with a shunt port at each end is checked against its
   closed form (`|S11|` within 0.05, `|S21|` within 0.01), and the lumped and
   wire calculators give the same complex matrix on the same cells (to 1e-6) (`tests/unit/ports/test_lumped_two_port_matched_line.py`).
