@@ -275,3 +275,56 @@ def test_existing_cross_trace_fields_are_unchanged_by_readback(mode):
     accumulated_peak = float(np.max(np.abs(expected_accumulated)))
     accumulated_difference = float(np.max(np.abs(accumulated - expected_accumulated)))
     assert accumulated_difference <= 1e-4 * accumulated_peak
+
+
+@pytest.mark.parametrize('execution', ['run', 'forward'])
+@pytest.mark.parametrize('family', ['coax', 'TF/SF', 'waveguide', 'Floquet'])
+def test_excluded_direct_source_factories_refuse_before_evaluation(monkeypatch, execution, family):
+    from rfx.errors import RfxUnsupported
+    def forbidden(*args, **kwargs):
+        raise AssertionError('terminal getter evaluated an excluded direct source factory')
+    if family == 'coax':
+        from tests.contracts.test_coax_port_model_and_drive import scene as coax_scene
+        sim = coax_scene()
+        monkeypatch.setattr('rfx.model.coax_port.build_coax_port_line', forbidden)
+    elif family == 'TF/SF':
+        sim = Simulation(freq_max=10e9, domain=(.016,) * 3, dx=.002,
+                         boundary='cpml', cpml_layers=4)
+        sim.add_tfsf_source()
+        monkeypatch.setattr('rfx.sources.tfsf.tfsf_from_declaration', forbidden)
+    elif family == 'waveguide':
+        import numpy as np
+        sim = Simulation(freq_max=20e9, domain=(.030, .020, .010), dx=.001,
+                         boundary='cpml', cpml_layers=4)
+        sim.add_waveguide_port(.004, y_range=(.002, .018), z_range=(.002, .008),
+                               f0=10e9, freqs=np.asarray([10e9]))
+        monkeypatch.setattr(sim, '_build_waveguide_port_config', forbidden)
+    else:
+        sim = Simulation(freq_max=10e9, domain=(.016,) * 3, dx=.002,
+                         boundary='cpml', cpml_layers=2)
+        sim.add_floquet_port(.008, axis='z', f0=5e9)
+        monkeypatch.setattr('rfx.floquet.floquet_port_source', forbidden)
+    with pytest.raises(RfxUnsupported, match='port_terminal_readback.*' + family):
+        sim.port_terminal_readback(execution=execution)
+
+
+@pytest.mark.parametrize('execution', ['run', 'forward'])
+def test_coax_mixed_one_cell_keeps_existing_invocation_refusal(execution):
+    from tests.contracts.test_coax_port_model_and_drive import scene as coax_scene
+    from rfx.errors import RfxUnsupported
+    sim = coax_scene()
+    sim.add_port((.008, .006, .004), 'ez', impedance=50.)
+    expected = 'other excitations' if execution == 'run' else 'no other S-port family'
+    with pytest.raises(RfxUnsupported, match=expected):
+        sim.port_terminal_readback(execution=execution)
+
+
+@pytest.mark.parametrize('graded', [False, True])
+def test_empty_port_scope_refuses_before_any_step(graded):
+    import numpy as np
+    from rfx.errors import RfxUnsupported
+    profiles = {'dy_profile': np.full(8, .002)} if graded else {}
+    sim = Simulation(freq_max=10e9, domain=(.016,) * 3, dx=.002,
+                     boundary='pec', cpml_layers=0, **profiles)
+    with pytest.raises(RfxUnsupported, match='port_terminal_readback.*without one-cell'):
+        sim.port_terminal_readback()

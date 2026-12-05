@@ -1,6 +1,8 @@
 """_forward_from_materials moved from rfx/api/_execute.py in Block E1, a pure move; the body is unchanged."""
 from __future__ import annotations
 
+from rfx.model.terminal_readback import refuse_terminal_source_preparation
+
 from rfx._internal._precision import resolve_coefficient_dtype
 from rfx.measurement.calculator_drive import calculator_drive
 
@@ -184,6 +186,7 @@ def _forward_from_materials(
     tfsf_run = None
     if self._tfsf is not None:
         from rfx.sources.tfsf import tfsf_from_declaration
+        refuse_terminal_source_preparation(self, "TF/SF source preparation")
         tfsf_run = tfsf_from_declaration(
             self._tfsf, grid, self._freq_max, n_steps=n_steps,
         dtype=resolve_coefficient_dtype(self._precision))
@@ -478,6 +481,7 @@ def _forward_from_materials(
     waveguide_ports = []
     if self._waveguide_ports:
         for pe in self._waveguide_ports:
+            refuse_terminal_source_preparation(self, "waveguide source preparation")
             waveguide_ports.append(
                 self._build_waveguide_port_config(pe, grid, wg_freqs, n_steps))
 
@@ -501,6 +505,7 @@ def _forward_from_materials(
     if self._floquet_ports:
         from rfx.floquet import floquet_port_source
         for fpe in self._floquet_ports:
+            refuse_terminal_source_preparation(self, "Floquet source preparation")
             sources.append(floquet_port_source(grid, fpe, self._freq_max, self._domain, n_steps, dtype=resolve_coefficient_dtype(self._precision))[1])
 
     if self._lumped_rlc:

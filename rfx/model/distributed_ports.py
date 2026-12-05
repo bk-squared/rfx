@@ -11,6 +11,7 @@ from rfx.model import source_coefficients as sc
 from rfx.model.graded_ports import assemble_graded_ports
 from rfx.model.overrides import apply_material_overrides
 from rfx.sources.port_drive import PortSourceQueue
+from rfx.model.terminal_readback import refuse_terminal_source_preparation
 
 
 def assemble(sim, grid, materials, conductors, cells, sheets, wires, *,
@@ -93,6 +94,7 @@ def assemble(sim, grid, materials, conductors, cells, sheets, wires, *,
             cell = _grid_metric.field_index(grid, pe.position, pe.component)
             if overridden and not needs_scale(pe.amplitude_kind, 'cb_over_dv'):
                 volume, _ = current_source_volume(grid, cell, pe.component)
+                refuse_terminal_source_preparation(sim, "graded distributed direct source tables")
                 queue.append((*cell, pe.component, current_source_samples(grid, pe.waveform, n_steps, dtype='float32')))
                 material_drive.append((volume, sc.debye_pole_term(drive_model, cell, pe.component, grid.dt)))
             elif ports_present and not overridden:
@@ -100,11 +102,13 @@ def assemble(sim, grid, materials, conductors, cells, sheets, wires, *,
                     n_steps, amplitude_kind=pe.amplitude_kind, dtype='float32')
                 material_drive.append(None)
             else:
+                refuse_terminal_source_preparation(sim, "graded distributed direct source tables")
                 queue.append(make_current_source(grid, cell, pe.component, pe.waveform,
                     n_steps, drive_model, amplitude_kind=pe.amplitude_kind, dtype='float32'))
                 material_drive.append(None)
         for cell, component, waveform, sigma_port, unit_field in drives.get(index, ()):
             if overridden:
+                refuse_terminal_source_preparation(sim, "graded distributed direct source tables")
                 queue.append((*cell, component, current_source_samples(grid, waveform, n_steps, dtype='float32')))
                 material_drive.append((None, 0., sigma_port, unit_field))
             else:
@@ -113,6 +117,7 @@ def assemble(sim, grid, materials, conductors, cells, sheets, wires, *,
                 material_drive.append(None)
     for cell, component, waveform, sigma_port, unit_field in drives.get(len(sim._ports), ()):
         if overridden:
+            refuse_terminal_source_preparation(sim, "graded distributed direct source tables")
             queue.append((*cell, component, current_source_samples(grid, waveform, n_steps, dtype='float32')))
             material_drive.append((None, 0., sigma_port, unit_field))
         else:

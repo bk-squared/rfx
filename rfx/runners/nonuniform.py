@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from rfx.model.terminal_readback import refuse_terminal_source_preparation
+
 from rfx._internal._precision import resolve_coefficient_dtype
 from rfx._warning_origin import user_stacklevel
 
@@ -988,6 +990,7 @@ def run_nonuniform_path(sim, *, diagnostics=(), n_steps, compute_s_params=None, 
     waveguide_port_cfgs = []
     if sim._waveguide_ports:
         for pe in sim._waveguide_ports:
+            refuse_terminal_source_preparation(sim, "waveguide source preparation")
             waveguide_port_cfgs.append(
                 _build_waveguide_port_config_nu(
                     sim, pe, grid, wg_freqs, sizing_n, field_dtype=field_dtype,
@@ -1088,6 +1091,7 @@ def run_nonuniform_path(sim, *, diagnostics=(), n_steps, compute_s_params=None, 
                 f"'-x'; got {entry.direction!r}."
             )
         from rfx.sources.tfsf import tfsf_from_declaration
+        refuse_terminal_source_preparation(sim, "TF/SF source preparation")
         tfsf_pair = tfsf_from_declaration(
             entry, grid, sim._freq_max, n_steps=n_steps,
         dtype=resolve_coefficient_dtype(sim._precision))

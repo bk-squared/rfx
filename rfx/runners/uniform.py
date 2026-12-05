@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from rfx.model.terminal_readback import refuse_terminal_source_preparation
+
 from rfx._internal._precision import resolve_coefficient_dtype
 
 from rfx.measurement.plane_records import time_recorded_dft_selection, named_plane_records
@@ -219,6 +221,7 @@ def run_uniform(
     if sim._tfsf is not None:
         from rfx.sources.tfsf import tfsf_from_declaration
 
+        refuse_terminal_source_preparation(sim, "TF/SF source preparation")
         tfsf = tfsf_from_declaration(
             sim._tfsf, grid, sim._freq_max, n_steps=n_steps,
             line_steps=decay_max_steps if until_decay is not None else n_steps,
@@ -537,6 +540,7 @@ def run_uniform(
             freqs_arr = resolve_waveguide_port_freqs(sim, pe)
             # The port applies its incident table by step index and holds its
             # last entry past its end: sized by sizing_n (above).
+            refuse_terminal_source_preparation(sim, "waveguide source preparation")
             waveguide_ports.append(sim._build_waveguide_port_config(pe, grid, freqs_arr, sizing_n))
 
     if sim._tfsf is not None:
@@ -595,6 +599,7 @@ def run_uniform(
         # A soft source at the centre of the port plane (one builder, read
         # again by the source-end collector).
         from rfx.floquet import floquet_port_source
+        refuse_terminal_source_preparation(sim, "Floquet source preparation")
         sources.append(floquet_port_source(grid, fpe, sim._freq_max, sim._domain, sizing_n, dtype=resolve_coefficient_dtype(sim._precision))[1])
 
     from rfx.model.materials import with_components

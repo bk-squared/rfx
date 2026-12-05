@@ -41,6 +41,9 @@ def advance(product, stepper, *args, _operand_layout="grid", **kwargs):
     observer = getattr(getattr(product, "_prepared_solve", None), "sim", None)
     observer = getattr(observer, "_terminal_preparation", None)
     if observer is not None:
+        from rfx.model.terminal_readback import _ports, refuse_terminal_source_preparation
+        if not _ports(observer.sim):
+            refuse_terminal_source_preparation(observer.sim, 'an invocation without one-cell lumped ports')
         kwargs["_terminal_preparation"] = observer
     operands = list(args)
     layout = _operand_layout

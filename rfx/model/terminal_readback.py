@@ -20,8 +20,13 @@ class _PreparationComplete(Exception):
         self.request = request
 
 
-def _observer(sim):
-    return getattr(sim, '_terminal_preparation', None)
+def refuse_terminal_source_preparation(sim, operator):
+    """Refuse only the getter before an excluded source can sample or step."""
+    if getattr(sim, '_terminal_preparation', None) is not None:
+        from rfx.errors import RfxUnsupported
+        raise RfxUnsupported(
+            f'port_terminal_readback does not prepare {operator}; '
+            'source sampling and time advancement are excluded from this getter')
 
 
 def _json(value):
@@ -195,6 +200,11 @@ class _Preparation:
             grid = bound.get('grid')
             port = bound.get('port', bound.get('mp', bound.get('wp')))
             if port is not None:
+                if not hasattr(port, 'component'):
+                    from rfx.errors import RfxUnsupported
+                    raise RfxUnsupported(
+                        f'port_terminal_readback source metadata unavailable for {type(port).__name__}; '
+                        'the source factory was not evaluated')
                 cells = tuple(getattr(port, '_drive_stamps', {}))
                 component = port.component
             else:
@@ -203,7 +213,8 @@ class _Preparation:
                 if cell is None and 'position' in bound:
                     cell = field_index(grid, bound['position'], component)
                 if cell is None:
-                    raise RuntimeError(f'no preparation source metadata for {entry.func.__name__}')
+                    from rfx.errors import RfxUnsupported
+                    raise RfxUnsupported(f'port_terminal_readback source metadata unavailable for {entry.func.__name__}; source factory not evaluated')
                 cells = (cell,)
             for cell in cells:
                 result.append(SourceSpec(*map(int, cell), component, np.empty((0,), np.float32)))

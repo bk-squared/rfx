@@ -121,6 +121,8 @@ def coax_port_stage(sim, grid, materials, root, *, n_steps):
     refuse_bore_materials(sim, root, materials, bore, edge_bore)
     _refuse_front_pec(sim, root, port, layout)
     root = clear_coax_bore(root, bore, layout, edge_bore=edge_bore)
+    from rfx.model.terminal_readback import refuse_terminal_source_preparation
+    refuse_terminal_source_preparation(sim, "coax annular-load and source preparation")
     layout, line = build_coax_port_line(grid, materials, port, absorber_pads=pads,
         ntff=sim._ntff, n_steps=n_steps)
     pin = stamp_coax_pin(grid, port, layout)
