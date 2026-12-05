@@ -279,7 +279,9 @@ def _forward_from_materials(
             materials = setup_wire_port(
                 grid, wp, materials,
                 pec_edge_masks=pec_edge_masks_local,
-                radius_sim=self, radius_port=f"port[{_port_index}]")
+                radius_sim=self, radius_port=f"port[{_port_index}]",
+                _terminal_preparation=getattr(self, "_terminal_preparation", None),
+                _terminal_owner=f"port[{_port_index}]")
             if _drive_this_port:
                 sources.defer(make_wire_port_sources,
                     grid, wp, n_steps=n_steps,

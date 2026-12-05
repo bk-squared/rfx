@@ -41,21 +41,24 @@ def rounded_interval(value, dtype):
 @pytest.mark.parametrize('component,expected', [('ex', 10 / 3), ('ey', 7.5), ('ez', 40 / 3)])
 def test_anisotropic_metrics_all_components(execution, component, expected):
     load = graded_scene(component).port_terminal_readback(execution=execution).ports[0].load
-    lo, hi = rounded_interval(expected, load.own_sigma_dtype)
+    lo, hi = rounded_interval(expected, 'float32')
     assert lo <= load.own_sigma_s_per_m <= hi
+    assert load.own_sigma_dtype == 'float32'
     assert load.application_state == 'applied'
     assert load.own_stamp_stage == 'assemble_graded_ports'
-    assert load.own_conductance_s == load.own_sigma_s_per_m * np.prod(load.dual_transverse_m) / load.primal_length_m
+    assert_independent_load_metrics(load, component)
 
 
 @pytest.mark.parametrize('execution', ['run', 'forward'])
 def test_spacing_step_reads_dual_not_either_adjacent_primal(execution):
     port = graded_scene(step=True).port_terminal_readback(execution=execution).ports[0]
     assert port.resolved_edge_index == [4, 3, 4]
-    lo, hi = rounded_interval(10 / 3, port.load.own_sigma_dtype)
+    lo, hi = rounded_interval(10 / 3, 'float32')
+    assert port.load.own_sigma_dtype == 'float32'
     assert lo <= port.load.own_sigma_s_per_m <= hi
     metric_lo, metric_hi = rounded_interval(.003, 'float32')
     assert metric_lo <= port.load.dual_transverse_m[0] <= metric_hi
+    assert_independent_load_metrics(port.load, 'ex', step=True)
 
 
 def test_colocated_passive_port_rlc_and_bulk_have_distinct_provenance():
@@ -75,3 +78,62 @@ def test_colocated_passive_port_rlc_and_bulk_have_distinct_provenance():
     expected = np.float32(expected + np.float32(5 / 3))
     lo, hi = rounded_interval(expected, 'float32')
     assert lo <= a.aggregate_sigma_s_per_m <= hi
+
+
+def assert_independent_load_metrics(load, component, *, step=False):
+    """Concrete producers round width stores to float32, then use host float scalars."""
+    widths = np.asarray([2 / 1000, 3 / 1000, 4 / 1000], dtype=np.float32).astype(np.float64)
+    duals = widths.copy()
+    if step:
+        adjacent = np.asarray([2 / 1000, 4 / 1000], dtype=np.float32).astype(np.float64)
+        duals[1] = (adjacent[0] + adjacent[1]) / np.float64(2)
+    axis = ('ex', 'ey', 'ez').index(component)
+    primal = float(widths[axis])
+    transverse = [float(duals[a]) for a in range(3) if a != axis]
+    sigma = np.float32(primal / (50 * transverse[0] * transverse[1]))
+    conductance = np.float64(sigma) * np.float64(transverse[0]) * np.float64(transverse[1]) / np.float64(primal)
+    resistance = np.float64(1) / conductance
+    assert load.primal_length_m == primal
+    assert load.dual_transverse_m == transverse
+    assert load.metric_dtypes == ['float64', 'float64', 'float64']
+    g_lo, g_hi = rounded_interval(conductance, 'float64')
+    r_lo, r_hi = rounded_interval(resistance, 'float64')
+    assert g_lo <= load.own_conductance_s <= g_hi
+    assert r_lo <= load.own_resistance_ohm <= r_hi
+
+
+@pytest.mark.parametrize('component,axis', [('ex', 0), ('ey', 1), ('ez', 2)])
+def test_edge_center_uses_geometric_nodes_not_rounded_stamp_length(component, axis):
+    port = graded_scene(component).port_terminal_readback().ports[0]
+    expected_lower = np.asarray([8 / 1000, 12 / 1000, 16 / 1000], dtype=np.float64)
+    expected_upper = expected_lower.copy()
+    expected_upper[axis] += np.asarray([2 / 1000, 3 / 1000, 4 / 1000], dtype=np.float64)[axis]
+    expected_center = (expected_lower + expected_upper) / np.float64(2)
+    for actual, expected in zip(port.resolved_edge_position_m, expected_center):
+        lo, hi = rounded_interval(expected, 'float64')
+        assert lo <= actual <= hi
+
+
+@pytest.mark.parametrize('graded', [False, True])
+def test_colocated_wire_owner_is_retained_without_a_wire_terminal_record(graded):
+    if graded:
+        sim = graded_scene('ex', excite=True)
+        position, component = (.008, .012, .016), 'ex'
+        widths = np.asarray([.002, .003, .004], dtype=np.float32).astype(np.float64)
+    else:
+        sim = Simulation(freq_max=10e9, domain=(.016,) * 3, dx=.002,
+                         boundary='pec', cpml_layers=0)
+        position, component = (.008,) * 3, 'ex'
+        sim.add_port(position, component, impedance=50.)
+        widths = np.asarray([.002] * 3, dtype=np.float64)
+    sim.add_port(position, component, impedance=100., extent=.004, excite=False)
+    report = sim.port_terminal_readback(execution='forward')
+    assert len(report.ports) == 1
+    load = report.ports[0].load
+    own = np.float32(widths[0] / (50 * widths[1] * widths[2]))
+    wire = np.float32(2 * widths[0] / (100 * widths[1] * widths[2]))
+    expected_aggregate = np.float32(own + wire)
+    lo, hi = rounded_interval(expected_aggregate, 'float32')
+    assert lo <= load.aggregate_sigma_s_per_m <= hi
+    assert load.aggregate_owner_ids == ['port[0]', 'port[1]']
+    assert load.application_state == 'applied'

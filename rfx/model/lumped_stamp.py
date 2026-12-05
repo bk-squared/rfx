@@ -370,7 +370,8 @@ def _wire_port_live_cells(grid, port, pec_edge_masks=None):
     return cells, live_flags, n_live
 
 
-def setup_wire_port(grid, port, materials, pec_edge_masks=None, *, radius_sim=None, radius_port=None):
+def setup_wire_port(grid, port, materials, pec_edge_masks=None, *, radius_sim=None, radius_port=None,
+                    _terminal_preparation=None, _terminal_owner=None):
     """Distribute port impedance across the LIVE wire cells.
 
     For n_live live cells in series with total impedance Z0:
@@ -404,4 +405,7 @@ def setup_wire_port(grid, port, materials, pec_edge_masks=None, *, radius_sim=No
         port._drive_stamps[tuple(cell)] = (
             sp, 1 / (n_live * port_d_parallel(grid, cell, port.component)))
         materials = stamp_lumped_sigma(materials, cell, sp, port.component)
+        if _terminal_preparation is not None:
+            _terminal_preparation.stamped(_terminal_owner, grid, materials, cell,
+                port.component, sp, "setup_wire_port", aggregate_only=True)
     return materials

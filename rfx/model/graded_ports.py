@@ -225,6 +225,12 @@ def assemble_graded_ports(sim, grid, materials, materials_drive, conductors, *,
                     # and into the copy the drive is built from.
                     materials_drive = _stamp_lumped_sigma(
                         materials_drive, (ci, cj, ck), sigma_port, pe.component)
+                    observer = getattr(sim, "_terminal_preparation", None)
+                    if observer is not None:
+                        observer.stamped(f"port[{_port_index}]", grid, materials,
+                            (ci, cj, ck), pe.component, sigma_port,
+                            "assemble_graded_ports wire", metrics=(d_cell, dp1, dp2),
+                            aggregate_only=True)
                     # No PEC clearing here: a cell
                     # is LIVE exactly when the port component's own edge is
                     # not PEC, so releasing that component is a no-op, and

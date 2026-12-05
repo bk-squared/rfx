@@ -72,7 +72,7 @@ class _Preparation:
 
     def __init__(self, sim, execution, devices, graph):
         self.sim, self.execution, self.devices, self.graph = sim, execution, devices, graph
-        self.stamps, self.rows = {}, {}
+        self.stamps, self.rows, self.aggregate_stamps = {}, {}, {}
         self.root = None
         self.pre_edges = None
         self.lane = None
@@ -83,7 +83,7 @@ class _Preparation:
         self.vertex_count = self.edge_count = 0
         self.unavailable_reason = None
 
-    def stamped(self, owner, grid, materials, cell, component, value, stage, *, metrics=None):
+    def stamped(self, owner, grid, materials, cell, component, value, stage, *, metrics=None, aggregate_only=False):
         """Observe the producer increment rounded to its actual component store."""
         from rfx.core.yee import lumped_components
         from rfx.model.lumped_stamp import _axis_cell_sizes, port_dual_transverse
@@ -95,10 +95,13 @@ class _Preparation:
         if metrics is None:
             metrics = (_axis_cell_sizes(grid, cell)[axis], *port_dual_transverse(grid, cell, component))
         raw = tuple(metrics)
-        self.stamps[owner] = dict(owner=owner, component=component,
+        stamp = dict(owner=owner, component=component,
             cell=tuple(int(i) for i in cell), sigma=float(own), dtype=str(store.dtype),
             stage=stage, metrics=[float(v) for v in raw],
             metric_dtypes=[str(np.asarray(v).dtype) for v in raw])
+        self.aggregate_stamps[owner, component, tuple(cell)] = stamp
+        if not aggregate_only:
+            self.stamps[owner] = stamp
 
     def initial(self, root):
         if self.pre_edges is None:
@@ -363,7 +366,7 @@ def _report(request):
             metric_dtypes = stamp['metric_dtypes']
             conductance = sigma * math.prod(duals) / primal
             resistance = 1 / conductance if conductance > 0 and math.isfinite(conductance) else None
-            aggregate_owners = sorted(s['owner'] for s in request.stamps.values()
+            aggregate_owners = sorted(s['owner'] for s in request.aggregate_stamps.values()
                                       if s['cell'] == idx and s['component'] == pe.component)
         if row is not None:
             aggregate = row['aggregate']
@@ -377,7 +380,8 @@ def _report(request):
         edge_state = 'unavailable' if row is None or invariant else 'suppressed' if row['suppressed'] else 'active'
         ports.append(_Port(owner, getattr(pe, "name", None), bool(pe.excite), pe.component,
             [float(p) for p in pe.position], list(idx),
-            [float(nodes[a][idx[a]] + (stamp["metrics"][0] / 2 if a == axis and stamp is not None else 0)) for a in range(3)],
+            (None if lower.position_m is None or upper.position_m is None else
+             [(a + b) / 2 for a, b in zip(lower.position_m, upper.position_m)]),
             'V=-integral(E dot dl) along the positive component axis', lower, upper,
             relation, pre, post, edge_state, load, reasons))
     requested = None if request.devices is None else dict(
@@ -388,7 +392,7 @@ def _report(request):
         flags['distributed'] = request.devices is not None
     return PortTerminalReadback('rfx.port_terminal_readback', 1, request.execution, requested,
         flags, request.lane, sim._precision,
-        _fingerprint(sim, root, request.stamps, request.rows), status, ports, graph_reasons)
+        _fingerprint(sim, root, (request.stamps, request.aggregate_stamps), request.rows), status, ports, graph_reasons)
 
 
 def _unavailable_report(request):
@@ -422,7 +426,7 @@ def _unavailable_report(request):
         resolved_device_count=request.device_count, resolved_lane=request.lane)
     return PortTerminalReadback('rfx.port_terminal_readback', 1, request.execution, requested,
         flags, request.lane, request.sim._precision,
-        _fingerprint(request.sim, request.root, request.stamps, request.rows),
+        _fingerprint(request.sim, request.root, (request.stamps, request.aggregate_stamps), request.rows),
         'unavailable' if request.graph else 'not_requested', ports, reasons)
 
 

@@ -100,12 +100,14 @@ def test_readback_leaves_ordinary_execution_bit_identical(execution, graded):
     import numpy as np
     from tests.contracts.test_lumped_terminal_load_readback import graded_scene
     sim = graded_scene(excite=True) if graded else scene()
+    sim.add_probe(sim._ports[0].position, sim._ports[0].component)
     call = getattr(sim, execution)
     first = call(n_steps=4)
     sim.port_terminal_readback(execution=execution)
     second = call(n_steps=4)
     a, b = np.asarray(first.time_series), np.asarray(second.time_series)
     assert a.dtype == b.dtype and a.shape == b.shape and a.tobytes() == b.tobytes()
+    assert a.size > 0 and np.any(a != 0)
 
 
 @pytest.mark.parametrize('execution', ['run', 'forward'])
@@ -145,11 +147,14 @@ def test_material_gradient_remains_admitted_and_identical_after_readback():
     import jax.numpy as jnp
     import numpy as np
     sim = scene()
+    sim.add_probe(sim._ports[0].position, sim._ports[0].component)
     shape = sim._build_grid().shape
     def objective(epsilon):
         result = sim.forward(n_steps=6, eps_override=jnp.full(shape, epsilon),
                              checkpoint=False, skip_preflight=True)
+        assert result.time_series.shape == (6, 1)
         return jnp.sum(result.time_series ** 2)
+    assert np.asarray(objective(jnp.float32(2.))).item() > 0
     before = jax.grad(objective)(jnp.float32(2.))
     sim.port_terminal_readback(execution='forward')
     after = jax.grad(objective)(jnp.float32(2.))
@@ -167,8 +172,20 @@ def test_independent_red_mutations_restored_green(tmp_path):
     if os.environ.get('RFX_TERMINAL_MUTATIONS') != '1':
         pytest.skip('explicit bounded mutation verification job')
     target = tmp_path / 'terminal_mutations'
-    shutil.copytree(Path(__file__).resolve().parents[2], target,
-        ignore=shutil.ignore_patterns('.git', '__pycache__', '.pytest_cache', '.test_durations*'))
+    source_root = Path(__file__).resolve().parents[2]
+    target.mkdir()
+    shutil.copytree(source_root / 'rfx', target / 'rfx',
+        ignore=shutil.ignore_patterns('__pycache__', '*.md', '*.mdx'))
+    (target / 'tests' / 'contracts').mkdir(parents=True)
+    for source in (source_root / 'tests').glob('*.py'):
+        shutil.copyfile(source, target / 'tests' / source.name)
+    for name in ('test_lumped_terminal_readback.py', 'test_lumped_terminal_load_readback.py',
+                 'test_lumped_terminal_readback_paths.py', '__init__.py'):
+        source = source_root / 'tests' / 'contracts' / name
+        if source.exists():
+            shutil.copyfile(source, target / 'tests' / 'contracts' / name)
+    for name in ('conftest.py', 'pyproject.toml'):
+        shutil.copyfile(source_root / name, target / name)
     contact = 'tests/contracts/test_lumped_terminal_readback.py'
     load = 'tests/contracts/test_lumped_terminal_load_readback.py'
     cases = [
