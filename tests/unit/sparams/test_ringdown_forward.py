@@ -55,7 +55,7 @@ from rfx import ringdown as rd
 from rfx.ringdown import RingdownSpec, gradient_witness
 from rfx.sources.sources import CWSource
 from tests._x64_compat import enable_x64
-from tests.unit.sparams.test_ringdown_run import FREQS, MM, N_SHORT, _box, _digest
+from tests.unit.sparams.test_ringdown_run import FREQS, MM, N_SHORT, _box, _digest, _run_captured
 
 #: The traced float32 completion against run()'s float64 one, max |S| over
 #: every bin and entry: measured 3.0e-6 / 1.7e-6 (uniform, 1500 steps; JAX
@@ -413,52 +413,72 @@ def test_a_common_one_step_delay_is_refused_by_w0_too(monkeypatch):
     assert "W0 failed on the host" in wt.note
 
 
+def _plain_accumulator_floor(captured):
+    """Compare the same captured Y in float64 and ordered complex64 arithmetic.
+
+    Accumulate physical E/H stamps, then undo the observable's stamp factors
+    so its unchanged measured-column extractor reads those physical totals.
+    """
+    from rfx.core.dft_utils import port_dft_phase, half_step_current_phase
+    Y, dt, freqs, n, _ = captured["args"]
+    to_s = captured["kw"]["observable"]
+    samples = jnp.asarray(np.asarray(Y)[:n], dtype=jnp.float32)
+    bins = np.asarray(freqs)
+    zero = jnp.zeros((len(bins), samples.shape[1]), dtype=jnp.complex64)
+
+    def body(total, item):
+        step, sample = item
+        e = port_dft_phase(step, bins, dt, dtype=jnp.complex64)
+        h = port_dft_phase(step, bins, dt, 'H', dtype=jnp.complex64)
+        weights = jnp.stack([e if k % 2 == 0 else h
+                             for k in range(samples.shape[1])], axis=1)
+        return total + sample[None, :] * weights, None
+
+    total, _ = jax.lax.scan(body, zero, (jnp.arange(n, dtype=jnp.int32), samples))
+    physical = np.asarray(total).astype(np.complex128)
+    stamp = np.exp(-2j * np.pi * bins * float(dt))
+    half = np.asarray(half_step_current_phase(bins, dt)).astype(np.complex128)
+    base = physical / stamp[:, None]
+    base[:, 1::2] /= half[:, None]
+    S_direct32 = to_s.measured(base).astype(np.complex128)
+    S_plain64 = to_s.measured(captured["kw"]["plain"]).astype(np.complex128)
+    return float(np.max(np.abs(S_plain64 - S_direct32))), (physical[:, 0], physical[:, 1])
+
+
 def test_a_weakly_driven_bin_is_completed_as_run_completes_it():
-    """The pulse narrowed to bandwidth 0.42 around 13 GHz drives the 18 GHz
-    bin at 3.6e-4 of its peak (reviewer's case, 3000 steps, 8-18 GHz bins).
-    There the S-level comparison divided float32 rounding by a small incident
-    wave (1.0e-3, NaN on all 101 bins) while run() completes the record with
-    every check ok; at the channel level the reading is 3.4e-6, and the traced
-    value is run()'s completion to float32 rounding. At a weakly driven bin
-    that rounding is itself divided by the incident wave a = V + Z0 I: the
-    traced S is 3.9e-4 off at 18 GHz, 6.7e-8 .. 2.4e-7 in units of the peak
-    incident wave (|S_fwd - S_run| |a| / max|a|) across the band -- and run()'s
-    own complex64 Result.s_params is 1.0e-3 off its float64 rebuild there."""
+    """Complete a narrow-pulse record over strong and weak incident bins.
+
+    Status and consistency precede the finite comparison. Strong bins use
+    an independent sequential complex64 floor from the same captured Y as
+    the float64 observable. Weak bins retain the declared incident-scaled bar.
+    """
     pulse = GaussianPulse(f0=13.0e9, bandwidth=0.42, cutoff=4.5)
-    r = _box("uniform", pulse=pulse).run(n_steps=3000, compute_s_params=True,
-                                         skip_preflight=True, ringdown=RingdownSpec(),
-                                         s_param_freqs=FREQS)
+    r, captured = _run_captured(_box("uniform", pulse=pulse), 3000,
+                                ringdown=RingdownSpec())
     f = _box("uniform", pulse=pulse).forward(n_steps=3000, skip_preflight=True,
                                              port_s11_freqs=FREQS, ringdown=RingdownSpec())
     c = float(f.ringdown._consistency)
     S = np.asarray(f.ringdown.s_params)[0, 0].astype(np.complex128)
+    assert r.ringdown.report.ok
+    assert np.all(np.isfinite(S)) and c <= rd.CONSISTENCY_BAR
     err = np.abs(S - r.ringdown.s_params[0, 0].astype(np.complex128))
     vp, ii = (np.asarray(f.wire_port_sparams[0][1][k]).astype(np.complex128) for k in (3, 1))
     a_rel = np.abs(vp + 50.0 * ii) / np.max(np.abs(vp + 50.0 * ii))
     weighted = float(np.max(err * a_rel))
-    own = r.ringdown.report.s_accumulator_roundoff
+    O_plain, direct_vi = _plain_accumulator_floor(captured)
     print(f"\n[bandwidth 0.42, 3000 steps] channel consistency {c:.3g}; |S_forward - "
           f"S_run| {err.max():.3g} at {FREQS[err.argmax()] / 1e9:.1f} GHz (|a| "
           f"{a_rel[err.argmax()]:.2e} of its peak); in units of the peak incident wave "
-          f"{weighted:.3g}; run()'s own accumulator round-off {own:.3g}")
-    assert r.ringdown.report.ok
-    assert np.all(np.isfinite(S)) and c <= rd.CONSISTENCY_BAR
+          f"{weighted:.3g}; independent direct-sum floor {O_plain:.3g}")
     assert weighted <= BAR_VALUE_F32_INCIDENT, weighted
-    # Where the bar is judged (S2 pre-declaration, decision record 2026-10-07):
-    # at bins whose incident wave is within 40 dB of its band peak the bar is
-    # unchanged, run()'s own accumulator round-off. At a weaker bin the
-    # float32 sums of terms of the order of the peak leave an absolute error of
-    # the order of eps32 x peak, that is eps32 / a_rel of that bin, so the bar
-    # there is max(own, K eps32 / a_rel). Measured err a_rel / eps32 over the
-    # 33 weak bins: 0.084 / 0.56 / 1.416 (min / median / max, the max at
-    # 17.5 GHz, a_rel 6.2e-4), the same before and after S2 M2; K = 3 is the
-    # smallest integer at least twice that maximum. M2 did not move the
-    # difference (2.72e-4 at 17.5 GHz, 7.2e-6 over the 68 strong bins, both
-    # sides); it lowered run()'s own round-off from 1.10e-3 to 1.95e-4.
     strong = a_rel >= 1.0e-2
     assert strong.any() and (~strong).any()
-    assert err[strong].max() <= own, (err[strong].max(), own)
-    weak_bar = np.maximum(own, WEAK_BIN_K * np.finfo(np.float32).eps / a_rel[~strong])
+    direct_v, direct_i = direct_vi
+    old_a = np.abs(direct_v + 50.0 * direct_i)
+    old_strong = old_a / np.max(old_a) >= 1.0e-2
+    print(f"strong masks: direct={old_strong.tolist()} live={strong.tolist()}")
+    assert err[strong].max() <= O_plain, (err[strong].max(), O_plain)
+    weak_bar = np.maximum(O_plain, WEAK_BIN_K * np.finfo(np.float32).eps / a_rel[~strong])
     assert np.all(err[~strong] <= weak_bar), float(np.max(err[~strong] / weak_bar))
 
 

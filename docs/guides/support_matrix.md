@@ -923,3 +923,8 @@ Uniform single-device Bloch plane waves support incidence-angle gradients and an
 |---|---|
 | Subgridded | ε·μr < 1 is refused conservatively where it is below the fine-grid threshold (0.9801 at the default step), including coarse cells; the refusal says “conservative on this path” for coarse cells. |
 | Conformal `cut_cell_floor` | ε·μr < 1 is refused, conservatively; the refusal says “conservative on this path”. |
+
+The eager `SParamProbe` updates, `extract_s_matrix`, `extract_s_matrix_wire`,
+`probe_loop`, `UniformSlabPorts.update`, `update_floquet_dft` and
+`update_overlap_dft` accumulate directly; `Simulation.run()` and
+`Simulation.forward()` use compensated port-spectrum accumulation.

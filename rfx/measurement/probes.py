@@ -459,6 +459,9 @@ def update_sparam_probe(
     Returns
     -------
     SParamProbe with updated accumulators.
+
+    This interface accumulates directly; Simulation.run() and
+    Simulation.forward() use compensated accumulation.
     """
     t = state.step * dt  # keep traceable: float(state.step) leaked the tracer
 
@@ -497,6 +500,9 @@ def update_lumped_drive_ref_probe(
     the physical V/I channels are accumulated post-injection by
     :func:`update_sparam_probe`.  Mirrors
     :func:`update_wire_drive_ref_probe` on the wire family.
+
+    This interface accumulates directly; Simulation.run() and
+    Simulation.forward() use compensated accumulation.
     """
     v_ref = port_voltage(state, grid, port)
     phase = (_dft_phase(state.step-1, probe.freqs, dt, 'E') / dt)
@@ -1215,6 +1221,9 @@ def update_wire_sparam_probe(
     live-cell injection — ``n_live=None`` falls back to the
     all-cells count, the historical behaviour and the degenerate
     no-dead-cells case).
+
+    This interface accumulates directly; Simulation.run() and
+    Simulation.forward() use compensated accumulation.
     """
 
     t = state.step * dt  # keep traceable: float(state.step) leaked the tracer
@@ -1256,6 +1265,9 @@ def update_wire_drive_ref_probe(
     incident-wave denominator and the byte-frozen legacy diagonal; the
     physical V/I/V_port channels are accumulated post-injection by
     ``update_wire_sparam_probe``.
+
+    This interface accumulates directly; Simulation.run() and
+    Simulation.forward() use compensated accumulation.
     """
     v_ref = wire_port_voltage(state, grid, port, pec_edge_masks=pec_edge_masks)
     phase = (_dft_phase(state.step-1, probe.freqs, dt, 'E') / dt)
@@ -1580,6 +1592,9 @@ def extract_s_matrix(
         By default, ``S[i, j, :]`` is S_{i+1, j+1} (response at port *i*
         when exciting port *j*). With ``return_vi_dump=True``, the bundle also
         carries replayable raw phasors.
+
+    This interface accumulates directly; Simulation.run() and
+    Simulation.forward() use compensated accumulation.
     """
     cpml_axes = resolve_extractor_axes(grid, cpml_axes)
     import numpy as np
@@ -1803,6 +1818,9 @@ def extract_s_matrix_wire(
     S or WirePortVIReplayBundle
         By default, returns an S-matrix. With ``return_vi_dump=True``, the
         bundle also carries raw phasors and per-port wire cell counts.
+
+    This interface accumulates directly; Simulation.run() and
+    Simulation.forward() use compensated accumulation.
     """
     cpml_axes = resolve_extractor_axes(grid, cpml_axes)
     import numpy as np

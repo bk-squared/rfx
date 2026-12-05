@@ -197,7 +197,7 @@ def split(invariants, carry, layout, mesh, *, waveforms, dt=None, staged=False):
     for family in ('debye', 'lorentz'):
         if family in carry:
             local_carry[family] = cut_poles(carry[family], layout, family + '_state', mesh=mesh)
-    for key in ('wire_sparams', 'sparam_time_records'):
+    for key in ('wire_sparams', '_graded_sparam_comp', 'sparam_time_records'):
         if key in carry:
             local_carry[key] = jax.tree.map(lambda a: _place(
                 jnp.broadcast_to(a, (layout.n_devices,) + a.shape), mesh), carry[key])
@@ -230,7 +230,7 @@ def wrap(step, layout, mesh, *, table, port_table=None):
         if port_table is not None:
             inputs['port_table'] = local_table(port_table, inputs['port_table'])
             carry = dict(carry)
-            for key in ('wire_sparams', 'sparam_time_records'):
+            for key in ('wire_sparams', '_graded_sparam_comp', 'sparam_time_records'):
                 if key in carry:
                     carry[key] = jax.tree.map(lambda a: a[0], carry[key])
         inputs['owns_x'] = jax.tree.map(lambda a: a[0], inputs['owns_x'])
@@ -246,7 +246,7 @@ def wrap(step, layout, mesh, *, table, port_table=None):
         # leaving per device would make its replicated cotangent be sliced by
         # device identity in the backward program.
         if port_table is not None:
-            for key in ('wire_sparams', 'sparam_time_records'):
+            for key in ('wire_sparams', '_graded_sparam_comp', 'sparam_time_records'):
                 if key in carry:
                     carry[key] = jax.tree.map(lambda a: a[None], carry[key])
         if context.use_lumped_rlc:

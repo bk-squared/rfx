@@ -55,11 +55,13 @@ def setup_ports(context, carry, invariants, plan, layout, mesh, n_steps, *,
         use_wire_ports=plan.use_wire_ports)
     invariants['port_table'] = port_table
     initial = dict(plan.initial)
+    if 'wire_sparams' in initial:
+        initial['_graded_sparam_comp'] = jax.tree.map(jnp.zeros_like, initial['wire_sparams'])
     initial['fdtd'] = carry['fdtd']
     step: Any = make_graded_step(context)
     step.port_owners = port_owners
     init_graded_records(initial, n_steps, SimpleNamespace(step_fn_inv=step))
-    for key in ('wire_sparams', 'sparam_time_records'):
+    for key in ('wire_sparams', '_graded_sparam_comp', 'sparam_time_records'):
         if key in initial:
             carry[key] = jax.tree.map(lambda a: place(
                 jnp.broadcast_to(a, (layout.n_devices,) + a.shape), NamedSharding(mesh, P('x'))), initial[key])

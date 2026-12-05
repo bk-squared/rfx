@@ -80,6 +80,7 @@ def run_prepared(setup, layout, mesh, invariants, carry, waves, advance, *,
     from rfx.stepping.slab_measurements import sum_partials
     from rfx.measurement.port_s import assemble_graded_ports_result
     final = sum_partials(final, mesh, mesh_ranks(mesh))
+    final.pop('_graded_sparam_comp', None)
     port_result = assemble_graded_ports_result(final.get('wire_sparams'),
         setup.step_fn_inv.context.wp_meta, final.get('sparam_time_records', ()), setup.step_fn_inv)
     measurements = (slab_records.assemble(final['records'],
