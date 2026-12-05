@@ -8,8 +8,8 @@ class _Terminal:
     """One terminal's contact and PEC-only component ID.
 
     Finite-conductivity and dielectric bodies are excluded from galvanic
-    connectivity. With graph=True, owner_ids lists all PEC owners in the
-    connected component. With graph=False, it lists only PEC owners directly
+    connectivity. With graph_status 'complete', owner_ids lists all PEC owners
+    in the connected component. Otherwise, it lists only PEC owners directly
     incident at this node.
     """
 
@@ -75,8 +75,8 @@ class PortTerminalReadback:
     graph_status describes the PEC-only galvanic graph used for terminal
     component IDs and port relations. The graph excludes finite-conductivity
     and dielectric bodies. Terminal owner_ids lists all PEC owners in the
-    connected component with graph=True, and only PEC owners directly incident
-    at the terminal node with graph=False.
+    connected component with graph_status 'complete', and only PEC owners
+    directly incident at the terminal node otherwise.
     """
 
     schema: str
