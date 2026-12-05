@@ -22,6 +22,32 @@ not an accuracy guarantee, and a preflight pass is not a convergence study.
 
 ## General constraints
 
+### Small conductivity losses can give biased decay and Q in float32
+
+Tracker: #3184
+
+A low-loss resonator can return a biased decay rate and Q with
+`precision="float32"`. The electric update forms and stores
+`Ca=(1-x)/(1+x)`, where `x=sigma*dt/(2*epsilon)`. Rounding a coefficient close
+to one quantizes the small loss per step. For a dielectric represented by an
+equivalent conductivity at frequency `f`, `x=pi*f*dt*tan_delta`.
+
+This was measured on a homogeneous, closed PEC cavity on the uniform,
+single-device CPU path. In that cavity the decay-rate errors were +0.027 %,
++0.14 %, -1.65 %, and +19.2 % at `x=1e-4`, `1e-5`, `1e-6`, and `1e-7`,
+respectively; Q errors were +1.7 % at `1e-6` and -16.1 % at `1e-7`.
+These are measured samples, not a universal boundary below which every result
+has the same error. The non-uniform and multi-device paths reach the same
+coefficient expression by source tracing; this cavity result has not yet
+been measured on those paths. This entry does not establish the behavior of
+dispersive damping or every other loss representation.
+
+Use `precision="float64"` with JAX 64-bit mode enabled on a backend that
+supports it. It gave much smaller decay errors in this single-device CPU
+case. Explicit float64 is currently refused on the multi-device paths and on
+the Apple MPS backend, so it is not a workaround available there. It does not
+replace the normal mesh and record-length checks for the result being read.
+
 ### The settling check's partial SVD can cost more than full SVD when it falls back
 
 Tracker: #3135

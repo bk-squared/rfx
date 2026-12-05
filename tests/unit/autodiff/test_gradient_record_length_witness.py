@@ -639,3 +639,46 @@ def test_the_witness_is_reachable_from_the_public_package():
 
     assert rfx.gradient_record_length_witness is gradient_record_length_witness
     assert rfx.GradientRecordLengthWitness.__name__ == "GradientRecordLengthWitness"
+
+
+@pytest.mark.parametrize(
+    ("is_complex", "itemsize"),
+    [(False, 4), (True, 8)],
+    ids=["float32", "complex64"],
+)
+def test_vector_cotangents_avoid_quadratic_eye_allocation(is_complex, itemsize):
+    """Per-bin cotangents stay O(n_bins) rather than materializing an n_bins x n_bins eye."""
+    import tracemalloc
+
+    n_bins = 2000
+    base = np.arange(1, n_bins + 1, dtype=np.float32) * np.float32(1e-3)
+    if is_complex:
+        weights_np = base.astype(np.complex64) * np.complex64(1.0 + 2.0j)
+    else:
+        weights_np = base
+    weights_j = jnp.asarray(weights_np)
+
+    def objective(p, n_steps):
+        scale = jnp.float32(1.0 + 0.01 / n_steps)
+        return weights_j * (p * scale)
+
+    n_short = 100
+    n_long = 200
+    tracemalloc.start()
+    try:
+        witness = gradient_record_length_witness(
+            objective, jnp.float32(0.5), n_short, tol=1.0, factor=2.0,
+        )
+        _, peak_bytes = tracemalloc.get_traced_memory()
+    finally:
+        tracemalloc.stop()
+
+    eye_bytes = n_bins * n_bins * itemsize
+    assert peak_bytes < eye_bytes // 2, (
+        f"peak traced memory {peak_bytes} B approached n_bins x n_bins eye size {eye_bytes} B"
+    )
+    expected_short = weights_np.astype(np.complex128 if is_complex else np.float64) * (1.0 + 0.01 / n_short)
+    expected_long = weights_np.astype(np.complex128 if is_complex else np.float64) * (1.0 + 0.01 / n_long)
+    np.testing.assert_allclose(witness.grad["<root>"], expected_short, rtol=1e-5, atol=1e-6)
+    np.testing.assert_allclose(witness.grad_long["<root>"], expected_long, rtol=1e-5, atol=1e-6)
+    assert witness.observable_is_complex is is_complex

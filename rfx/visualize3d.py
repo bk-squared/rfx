@@ -40,6 +40,15 @@ def _pyvista(*, required=False):
     return pv
 
 
+def _shape_corners(shape):
+    """Return explicit box corners; enclosing bounds do not describe a solid box."""
+    if hasattr(shape, "corner_lo") and hasattr(shape, "corner_hi"):
+        return shape.corner_lo, shape.corner_hi
+    if hasattr(shape, "corner1") and hasattr(shape, "corner2"):
+        return shape.corner1, shape.corner2
+    return None
+
+
 def _box_faces(p0, p1, color="C0", alpha=0.3):
     """Generate 6 face polygons for a box defined by corners p0, p1."""
     x0, y0, z0 = p0
@@ -130,9 +139,11 @@ def _plot_geometry_mpl(sim, show_domain, show_ports, title, figsize, scale, scal
             else:
                 color, alpha = default_colors[color_idx % len(default_colors)]
                 color_idx += 1
-            if hasattr(shape, "corner1") and hasattr(shape, "corner2"):
-                p0 = tuple(c * s for c in shape.corner1)
-                p1 = tuple(c * s for c in shape.corner2)
+            corners = _shape_corners(shape)
+            if corners is not None:
+                c1, c2 = corners
+                p0 = tuple(c * s for c in c1)
+                p1 = tuple(c * s for c in c2)
                 faces = _box_faces(p0, p1)
                 poly = Poly3DCollection(faces, alpha=alpha, facecolor=color,
                                         edgecolor="k", linewidth=0.5)
@@ -191,8 +202,9 @@ def _plot_geometry_mpl(sim, show_domain, show_ports, title, figsize, scale, scal
             else:
                 color, alpha = default_colors[color_idx % len(default_colors)]
                 color_idx += 1
-            if hasattr(shape, "corner1") and hasattr(shape, "corner2"):
-                c1, c2 = shape.corner1, shape.corner2
+            corners = _shape_corners(shape)
+            if corners is not None:
+                c1, c2 = corners
                 h0, h1 = c1[h_idx] * s, c2[h_idx] * s
                 v0, v1 = c1[v_idx] * s, c2[v_idx] * s
                 rect = plt.Rectangle((h0, v0), h1 - h0, v1 - v0,
@@ -248,9 +260,11 @@ def _plot_geometry_pyvista(sim, show_domain, show_ports, title, scale, scale_lab
             color = default_colors[color_idx % len(default_colors)]
             color_idx += 1
 
-        if hasattr(shape, "corner1") and hasattr(shape, "corner2"):
-            p0 = [c * s for c in shape.corner1]
-            p1 = [c * s for c in shape.corner2]
+        corners = _shape_corners(shape)
+        if corners is not None:
+            c1, c2 = corners
+            p0 = [c * s for c in c1]
+            p1 = [c * s for c in c2]
             bounds = [p0[0], p1[0], p0[1], p1[1], p0[2], p1[2]]
             box = pv.Box(bounds)
             opacity = 0.7 if mat_name == "pec" else 0.3
@@ -293,7 +307,7 @@ def plot_field_3d(
     scale_label: str = "mm",
     backend: str = "auto",
 ) -> object:
-    """3D field visualization with isosurface or volume rendering.
+    """Visualize central field slices or a field volume.
 
     Parameters
     ----------
@@ -301,7 +315,7 @@ def plot_field_3d(
     grid : Grid
     component : field component name
     threshold : float
-        Isosurface threshold as fraction of peak value (0-1).
+        Hide amplitudes below this fraction of the absolute component peak (0-1).
     title : str or None
     figsize : tuple
     cmap : colormap name
@@ -324,7 +338,7 @@ def plot_field_3d(
                            title, figsize, cmap, scale, scale_label)
 
 
-def _plot_field_mpl(field, grid, component, threshold, title, figsize, cmap, scale, scale_label):
+def _plot_field_mpl(field, grid, component, threshold, title, figsize, cmap, scale, scale_label, *, figure=None):
     """Matplotlib field visualization (3D if available, else 2D tri-panel)."""
     plt = _pyplot()
 
@@ -335,8 +349,8 @@ def _plot_field_mpl(field, grid, component, threshold, title, figsize, cmap, sca
 
     Poly3DCollection = _mpl3d()
     if Poly3DCollection is not None:
-        fig = plt.figure(figsize=figsize)
-        ax = fig.add_subplot(111, projection="3d")
+        fig = figure if figure is not None else plt.figure(figsize=figsize)
+        ax = fig.axes[0] if figure is not None else fig.add_subplot(111, projection="3d")
 
         slices = [
             ("xy", field[:, :, nz // 2], 2, nz // 2),
@@ -359,17 +373,22 @@ def _plot_field_mpl(field, grid, component, threshold, title, figsize, cmap, sca
                 X = np.full_like(Y, coords[0][idx])
 
             colors = plt.get_cmap(cmap)((slc / vmax + 1) / 2)
-            ax.plot_surface(X, Y, Z, facecolors=colors, alpha=0.5,
+            colors[..., 3] = np.where(np.abs(slc) >= threshold * vmax, 0.5, 0.0)
+            ax.plot_surface(X, Y, Z, facecolors=colors,
                             shade=False, rstride=1, cstride=1)
 
         ax.set_xlabel(f"x ({scale_label})")
         ax.set_ylabel(f"y ({scale_label})")
         ax.set_zlabel(f"z ({scale_label})")
-        ax.set_title(title or f"{component} field (3 slices)")
+        if figure is None:
+            ax.set_title(title or f"{component} field (3 slices)")
         fig.tight_layout()
         return fig
 
-    fig, axes = plt.subplots(1, 3, figsize=figsize)
+    if figure is None:
+        fig, axes = plt.subplots(1, 3, figsize=figsize)
+    else:
+        fig, axes = figure, figure.axes[:3]
     slices_2d = [
         (field[:, :, nz // 2], 0, 1, f"z={coords[2][nz // 2]:g}"),
         (field[:, ny // 2, :], 0, 2, f"y={coords[1][ny // 2]:g}"),
@@ -380,8 +399,10 @@ def _plot_field_mpl(field, grid, component, threshold, title, figsize, cmap, sca
     for ax, (slc, xaxis, yaxis, slice_label) in zip(axes, slices_2d):
         xe = _axis_edges(grid, xaxis, coords[xaxis] / scale) * scale
         ye = _axis_edges(grid, yaxis, coords[yaxis] / scale) * scale
-        im = ax.pcolormesh(xe, ye, slc[:xe.size - 1, :ye.size - 1].T,
-                           cmap=cmap, vmin=-vmax, vmax=vmax, shading="flat")
+        values = slc[:xe.size - 1, :ye.size - 1].T
+        visible = np.ma.masked_where(np.abs(values) < threshold * vmax, values)
+        im = ax.pcolormesh(xe, ye, visible,
+                           cmap=cmap, vmin=-vmax, vmax=vmax, shading="flat", zorder=0)
         ax.set_aspect("equal")
         ax.set_xlabel(f"{'xyz'[xaxis]} ({scale_label})")
         ax.set_ylabel(f"{'xyz'[yaxis]} ({scale_label})")
@@ -394,16 +415,13 @@ def _plot_field_mpl(field, grid, component, threshold, title, figsize, cmap, sca
 
 
 def _plot_field_pyvista(field, grid, component, threshold, title, cmap, scale, scale_label):
-    """PyVista isosurface / volume rendering."""
+    """PyVista volume rendering with an amplitude opacity cutoff."""
     pv = _pyvista(required=True)
-    nx, ny, nz = field.shape
-    dx = grid.dx * scale
+    from rfx.visualize import _slice_coords
 
-    x = np.arange(nx + 1) * dx
-    y = np.arange(ny + 1) * dx
-    z = np.arange(nz + 1) * dx
-    mesh = pv.RectilinearGrid(x, y, z)
-    mesh.cell_data[component] = field.ravel(order="F")
+    axes = [axis * scale for axis in _slice_coords(None, grid)]
+    mesh = pv.RectilinearGrid(*axes)
+    mesh.point_data[component] = field.ravel(order="F")
     pl = pv.Plotter(off_screen=True)
     vmax = float(np.max(np.abs(field))) or 1.0
 
@@ -412,7 +430,7 @@ def _plot_field_pyvista(field, grid, component, threshold, title, cmap, scale, s
         scalars=component,
         cmap=cmap,
         clim=[-vmax, vmax],
-        opacity="sigmoid_5",
+        opacity=np.where(np.abs(np.linspace(-1.0, 1.0, 256)) >= threshold, 127, 0).astype(np.uint8),
     )
 
     pl.add_axes()
@@ -431,7 +449,9 @@ def save_field_vtk(
     components: tuple[str, ...] = ("ex", "ey", "ez", "hx", "hy", "hz"),
     scale: float = 1e3,
 ) -> str:
-    """Export field data to VTK format for ParaView.
+    """Export raw field samples as POINT_DATA on N common index anchors per axis.
+
+    The shared anchors do not collocate the staggered Yee components.
 
     Parameters
     ----------
@@ -448,19 +468,18 @@ def save_field_vtk(
     -------
     str : path to the written file
     """
+    from rfx.visualize import _slice_coords
+
     nx, ny, nz = grid.shape
-    dx = grid.dx * scale
+    axes = [axis * scale for axis in _slice_coords(None, grid)]
 
     pv = _pyvista()
     if pv is not None:
-        x = np.arange(nx + 1) * dx
-        y = np.arange(ny + 1) * dx
-        z = np.arange(nz + 1) * dx
-        mesh = pv.RectilinearGrid(x, y, z)
+        mesh = pv.RectilinearGrid(*axes)
 
         for comp in components:
             field = np.asarray(getattr(state, comp))
-            mesh.cell_data[comp] = field.ravel(order="F")
+            mesh.point_data[comp] = field.ravel(order="F")
 
         out_path = f"{filename}.vtk"
         mesh.save(out_path)
@@ -472,14 +491,13 @@ def save_field_vtk(
         f.write("rfx FDTD field data\n")
         f.write("ASCII\n")
         f.write("DATASET RECTILINEAR_GRID\n")
-        f.write(f"DIMENSIONS {nx + 1} {ny + 1} {nz + 1}\n")
+        f.write(f"DIMENSIONS {nx} {ny} {nz}\n")
 
-        for axis_label, n in [("X", nx), ("Y", ny), ("Z", nz)]:
-            coords = np.arange(n + 1) * dx
-            f.write(f"{axis_label}_COORDINATES {n + 1} float\n")
+        for axis_label, coords in zip("XYZ", axes):
+            f.write(f"{axis_label}_COORDINATES {coords.size} float\n")
             f.write(" ".join(f"{c:.6g}" for c in coords) + "\n")
 
-        f.write(f"CELL_DATA {nx * ny * nz}\n")
+        f.write(f"POINT_DATA {nx * ny * nz}\n")
         for comp in components:
             field = np.asarray(getattr(state, comp))
             f.write(f"SCALARS {comp} float 1\n")
@@ -518,12 +536,12 @@ def save_screenshot(
     -------
     str : path to saved image
     """
+    fig = plot_geometry_3d(sim, figsize=figsize, scale=scale,
+                           backend="matplotlib")
     if state is not None:
-        fig = plot_field_3d(state, sim._build_realized_grid(), component=component,
-                            figsize=figsize, scale=scale, backend="matplotlib")
-    else:
-        fig = plot_geometry_3d(sim, figsize=figsize, scale=scale,
-                               backend="matplotlib")
+        field = np.asarray(getattr(state, component))
+        _plot_field_mpl(field, sim._build_realized_grid(), component, 0.1,
+                        None, figsize, "RdBu_r", scale, "mm", figure=fig)
 
     out_path = f"{filename}.png"
     fig.savefig(out_path, dpi=dpi, bbox_inches="tight")

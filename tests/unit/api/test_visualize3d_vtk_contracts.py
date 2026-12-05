@@ -1,0 +1,125 @@
+"""VTK field routes preserve canonical anchors and raw point-associated values."""
+
+from pathlib import Path
+from types import SimpleNamespace
+import sys
+
+import numpy as np
+import pytest
+
+from rfx import Simulation
+from rfx.grid import Grid
+import rfx.visualize3d as visual
+
+
+@pytest.fixture(params=["graded", "padded", "periodic"])
+def field_case(request):
+    if request.param == "graded":
+        sim = Simulation(
+            freq_max=10e9, domain=(0.004, 0.004, 0.004), dx=0.0005, boundary="pec",
+            dx_profile=np.array([0.0005, 0.0015, 0.0015, 0.0005]),
+            dy_profile=np.array([0.0005, 0.001, 0.002, 0.0005]),
+            dz_profile=np.array([0.0005, 0.0015, 0.002]))
+        grid = sim._build_realized_grid()
+        expected = ([0, 0.5, 2, 3.5, 4], [0, 0.5, 1.5, 3.5, 4], [0, 0.5, 2, 4])
+    elif request.param == "padded":
+        grid = Grid(freq_max=10e9, domain=(0.004, 0.003, 0.002), dx=0.001,
+                    cpml_layers=2)
+        expected = ([-2, -1, 0, 1, 2, 3, 4, 5, 6],
+                    [-2, -1, 0, 1, 2, 3, 4, 5], [-2, -1, 0, 1, 2, 3, 4])
+        assert grid.axis_pads == (2, 2, 2)
+    else:
+        grid = Grid(freq_max=10e9, domain=(0.004, 0.003, 0.002), dx=0.001,
+                    cpml_layers=0, cpml_axes="", periodic_axes="x")
+        expected = ([0, 1, 2, 3], [0, 1, 2, 3], [0, 1, 2])
+        assert grid.periodic_axes == "x"
+    values = np.arange(np.prod(grid.shape), dtype=float).reshape(grid.shape)
+    return grid, SimpleNamespace(ez=values, hx=-values), expected
+
+
+def pyvista_double(monkeypatch):
+    meshes = []
+
+    class Mesh:
+        def __init__(self, *axes):
+            self.axes = axes
+            self.point_data = {}
+            self.cell_data = {}
+            meshes.append(self)
+
+        def save(self, path):
+            Path(path).write_text("structural PyVista double")
+
+    class Plotter:
+        def __init__(self, **kwargs):
+            pass
+
+        def add_volume(self, mesh, **kwargs):
+            pass
+
+        def add_axes(self):
+            pass
+
+        def set_background(self, color):
+            pass
+
+    monkeypatch.setattr(visual, "_pyvista", lambda **kwargs: SimpleNamespace(
+        RectilinearGrid=Mesh, Plotter=Plotter))
+    return meshes
+
+
+@pytest.mark.parametrize("route", ["plot", "pyvista-vtk", "manual-vtk"])
+def test_all_field_routes_use_true_point_anchors(field_case, monkeypatch, tmp_path, route):
+    grid, state, expected = field_case
+    if route == "manual-vtk":
+        monkeypatch.setattr(visual, "_pyvista", lambda **kwargs: None)
+        path = visual.save_field_vtk(state, grid, str(tmp_path / "field"),
+                                     components=("ez", "hx"))
+        lines = Path(path).read_text().splitlines()
+        axes = []
+        for label, wanted in zip("XYZ", expected):
+            i = next(i for i, line in enumerate(lines) if line.startswith(label + "_COORDINATES"))
+            assert lines[i].split()[1:] == [str(len(wanted)), "float"]
+            axes.append(np.fromstring(lines[i + 1], sep=" "))
+        assert lines[4] == "DIMENSIONS " + " ".join(str(len(a)) for a in expected)
+        assert f"POINT_DATA {np.prod(grid.shape)}" in lines
+        assert not any(line.startswith("CELL_DATA") for line in lines)
+        data = {}
+        for comp in ("ez", "hx"):
+            i = lines.index(f"SCALARS {comp} float 1")
+            assert lines[i + 1] == "LOOKUP_TABLE default"
+            data[comp] = np.array([float(v) for v in lines[i + 2:i + 2 + np.prod(grid.shape)]])
+        assert len(lines) == i + 2 + np.prod(grid.shape)
+    else:
+        meshes = pyvista_double(monkeypatch)
+        if route == "plot":
+            visual.plot_field_3d(state, grid, component="ez", backend="pyvista")
+        else:
+            visual.save_field_vtk(state, grid, str(tmp_path / "field"), components=("ez", "hx"))
+        assert len(meshes) == 1
+        axes = meshes[0].axes
+        assert not meshes[0].cell_data, "raw field samples belong to points"
+        data = meshes[0].point_data
+    for actual, wanted in zip(axes, expected):
+        np.testing.assert_allclose(actual, wanted, atol=1e-6, rtol=0)
+    assert tuple(map(len, axes)) == grid.shape
+    assert set(data) == ({"ez"} if route == "plot" else {"ez", "hx"})
+    for comp, actual in data.items():
+        np.testing.assert_array_equal(actual, getattr(state, comp).ravel(order="F"))
+    print(f"{route}: shape={grid.shape}, anchors_mm={[list(a) for a in axes]}, POINT_DATA", file=sys.stderr)
+
+
+def test_real_pyvista_export_readback(field_case, tmp_path):
+    pv = pytest.importorskip("pyvista", reason="PyVista visualization extra is not installed")
+    grid, state, expected = field_case
+    path = visual.save_field_vtk(state, grid, str(tmp_path / "field"), components=("ez", "hx"))
+    mesh = pv.read(path)
+    assert tuple(mesh.dimensions) == grid.shape
+    assert mesh.n_points == np.prod(grid.shape)
+    assert not mesh.cell_data
+    assert set(mesh.point_data) == {"ez", "hx"}
+    for actual, wanted in zip((mesh.x, mesh.y, mesh.z), expected):
+        np.testing.assert_allclose(actual, wanted, atol=1e-6, rtol=0)
+    for comp in ("ez", "hx"):
+        np.testing.assert_array_equal(mesh.point_data[comp], getattr(state, comp).ravel(order="F"))
+    print(f"PyVista {pv.__version__}: real exported-file readback passed", file=sys.stderr)

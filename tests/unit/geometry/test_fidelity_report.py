@@ -621,3 +621,26 @@ def test_off_lattice_pec_box_reports_the_cell_count_the_solve_builds(lane):
     planes = item["realized_wall_planes"]["x"]["planes_um"]
     assert round(planes[0], 6) == 0.0 and round(planes[-1], 6) == 11 * D * 1e6, planes
     assert len(planes) == 12, planes
+
+
+def test_fidelity_report_print_handles_pinned_sheet(capsys):
+    """fidelity_report(print_report=True) formats node-indexed pinned_sheet rows without KeyError."""
+    sim = _plain(dx=1e-3)
+    sim.add_pinned_sheet(
+        plane_index=5, i_range=(2, 7), j_range=(3, 8), normal_axis=2, name="ground",
+    )
+
+    rep = sim.fidelity_report(print_report=True)
+    out = capsys.readouterr().out
+
+    pinned = [item for item in rep if item["entity"].startswith("pinned_sheet[0]")]
+    assert len(pinned) == 1
+    row = pinned[0]
+    assert row["entity"] == "pinned_sheet[0] 'ground'"
+    assert "pinned_sheet[0] 'ground'" in out
+    for ax in row["axes"]:
+        lo_idx, hi_idx = ax["node_indices"]
+        assert f"[{lo_idx}, {hi_idx}]" in out
+        assert f"{ax['realized_lo_um']:.1f}" in out
+        assert f"{ax['realized_hi_um']:.1f}" in out
+        assert f"{ax['realized_extent_um']:.1f}" in out
