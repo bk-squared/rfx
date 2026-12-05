@@ -41,15 +41,27 @@ ALGEBRA = {
 
 
 def _names(node):
-    return {n.id for n in ast.walk(node) if isinstance(n, ast.Name)} | {
-        n.attr for n in ast.walk(node) if isinstance(n, ast.Attribute)} | {
-        n.value for n in ast.walk(node) if isinstance(n, ast.Constant) and isinstance(n.value, str)}
+    """Read array names and carry keys, excluding shape arithmetic and key construction."""
+    if isinstance(node, ast.Attribute) and node.attr in {'shape', 'size', 'ndim'}:
+        return set()
+    names = {node.id} if isinstance(node, ast.Name) else set()
+    if isinstance(node, ast.Attribute):
+        names.add(node.attr)
+    key = node.slice if isinstance(node, ast.Subscript) else None
+    if (isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute)
+            and node.func.attr == 'get' and node.args):
+        key = node.args[0]
+    if isinstance(key, ast.Constant) and isinstance(key.value, str):
+        names.add(key.value)
+    return names | set().union(*(_names(child) for child in ast.iter_child_nodes(node)))
 
 
 def _spectrum(node):
     names = _names(node)
     return any(n.endswith('_dft') or 'sparam_acc' in n or 'sparam_comp' in n
-               for n in names) or bool(names & {'acc', 'old_ref', 'old_vp'})
+               for n in names) or bool(names & {
+                   'acc', 'old_ref', 'old_vp', 'wire_refplane_accs', 'wire_sparams',
+                   'lumped_sparam_v', 'lumped_sparam_i'})
 
 
 def _owner(node, parents):
@@ -72,7 +84,7 @@ def _tuple_concat(node):
 
 
 def census(extra=None):
-    """Find persisted spectrum additions; classify algebra and the existing moment recurrence separately.
+    """Find persisted port additions; separate algebra, offline batch DFT and moment recurrence.
 
     Legacy sampler additions belong to UniformSlabPorts.update's retained API.
     Their only in-tree caller is checked alongside the named interface census.
@@ -83,7 +95,7 @@ def census(extra=None):
     if extra:
         sources.update(extra)
     direct, algebra, documented, delegated_callers = Counter(), Counter(), set(), set()
-    moment = []
+    moment, offline = [], []
     for path, source in sources.items():
         tree = ast.parse(source)
         parents = {child: node for node in ast.walk(tree) for child in ast.iter_child_nodes(node)}
@@ -96,10 +108,16 @@ def census(extra=None):
                 owner = _owner(node, parents)
                 if owner:
                     delegated_callers.add((path, owner))
-            if isinstance(node, ast.BinOp) and isinstance(node.op, ast.Add) and _spectrum(node.left) and not _tuple_concat(node):
+            binary = (isinstance(node, ast.BinOp) and isinstance(node.op, ast.Add)
+                      and (_spectrum(node.left) or _spectrum(node.right)) and not _tuple_concat(node))
+            augmented = (isinstance(node, ast.AugAssign) and isinstance(node.op, ast.Add)
+                         and _spectrum(node.target))
+            if binary or augmented:
                 key = (path, _owner(node, parents))
                 if key == ('rfx/measurement/current_moments.py', 'accumulate_current_moments'):
                     moment.append((node, tree))
+                elif key == ('rfx/measurement/ringdown_tail.py', 'plain_dft'):
+                    offline.append(node)
                 elif key in ALGEBRA:
                     algebra[key] += 1
                 else:
@@ -112,6 +130,8 @@ def census(extra=None):
     assert documented == INTERFACES, (documented-INTERFACES, INTERFACES-documented)
     assert delegated_callers == {('rfx/stepping/uniform_slab_ports.py', 'UniformSlabPorts.update.local')}, delegated_callers
     assert len(moment) == 1
+    assert len(offline) == 1
+    assert ast.unparse(offline[0]) == 'acc += np.exp(1j * np.outer(w, nn)) @ Y[n0:n1].astype(np.complex128)'
     addition, tree = moment[0]
     assert ast.unparse(addition) == 'acc + y'
     assert any(isinstance(n, ast.Assign) and ast.unparse(n) == 'y = val - comp' for n in ast.walk(tree))

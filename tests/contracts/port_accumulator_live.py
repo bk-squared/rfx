@@ -23,6 +23,64 @@ COMPANIONS = {
 }
 CHANNELS = {'wire_sparam_accs': (0, 1, 3, 4), 'wire_sparams': (0, 1, 3, 4),
             'lumped_sparam_accs': (0, 1, 2), 'wire_refplane_accs': (0, 1, 2)}
+PUBLISHED = {'wire_port_sparams': (0, 1, 3, 4),
+             'lumped_port_sparams': (0, 1, 2), 'wire_refplane_sparams': (0, 1, 2),
+             'wire_sparams_raw': (0, 1, 3, 4)}
+
+
+def published_totals(result):
+    """Extract public numerical payloads without tracing metadata through transforms."""
+    read = result.get if isinstance(result, dict) else lambda key: getattr(result, key, None)
+    totals = {}
+    for field in PUBLISHED:
+        records = read(field)
+        if records is not None:
+            totals[field] = (tuple(records) if field == 'wire_sparams_raw'
+                             else tuple(accs for _, accs in records))
+    coax = read('coax_sparam_accs')
+    if coax is not None:
+        totals['coax_sparam_accs'] = coax
+    return totals
+
+
+def judge_publication(totals, kind, *, expected=2+2j, batch_shape=()):
+    """Require every participating published bin to retain its complex64 bytes and schema."""
+    required = {'wire': 'wire_port_sparams', 'lumped': 'lumped_port_sparams',
+                'refplane': 'wire_refplane_sparams', 'coax': 'coax_sparam_accs'}[kind]
+    assert required in totals, (kind, totals.keys())
+    if kind == 'refplane':
+        assert 'wire_port_sparams' in totals
+    spectrum = np.full((*batch_shape, len(BINS)), expected, np.complex64)
+    for field, records in totals.items():
+        if field == 'coax_sparam_accs':
+            judge.exact(records, np.full((*batch_shape, 3, len(BINS)), expected, np.complex64))
+            continue
+        assert len(records) == (2 if kind == 'refplane' else 1), (field, len(records))
+        channels = PUBLISHED[field]
+        for accs in records:
+            assert len(accs) == (5 if field in ('wire_port_sparams', 'wire_sparams_raw') else 3)
+            for channel in channels:
+                judge.exact(accs[channel], spectrum)
+            if field in ('wire_port_sparams', 'wire_sparams_raw'):
+                judge.exact(accs[2], np.zeros(spectrum.shape, np.complex64))
+
+
+def corrupt_records(records):
+    """Change only published participating channels, preserving metadata and the scan carry."""
+    return tuple((meta, tuple(jnp.zeros_like(a) if k == 0 else a
+                             for k, a in enumerate(accs))) for meta, accs in records)
+
+
+def corrupt_packing(patch, kind):
+    """Falsify the public record packer while retaining live adapters and compensated_add."""
+    from rfx.measurement import port_records
+    from rfx.stepping import uniform_slab_ports
+    original = port_records.pack_port_records
+    def packed(*args, **kwargs):
+        wire, lumped = original(*args, **kwargs)
+        return (corrupt_records(wire), lumped) if kind == 'wire' else (wire, corrupt_records(lumped))
+    patch.setattr(port_records, 'pack_port_records', packed)
+    patch.setattr(uniform_slab_ports, 'pack_port_records', packed)
 
 
 def no_companions(value, seen=None):

@@ -1,6 +1,7 @@
 """G: canonical nonlinear extraction with independent Decimal differentials."""
 from types import SimpleNamespace
 import sys
+import warnings
 
 import jax
 import jax.numpy as jnp
@@ -76,7 +77,7 @@ def _coax_extract(leaves):
     terms = leaves[0]+1j*leaves[1]
     zero = jnp.zeros((3, 1), dtype)
     initial = dict(coax_sparam_accs=zero, _coax_sparam_comp=zero,
-                   coax_time_records=jnp.zeros((4, 3), leaves[0].dtype))
+                   coax_time_records=jnp.zeros((4, 3), terms.dtype))
     def body(carry, item):
         n, volts = item
         return coax_port.update_coax(carry, volts, n, 1., None, np.asarray([0.])), None
@@ -109,7 +110,12 @@ def check_coax():
 
 
 def test_nonlinear_coax():
-    check_coax()
+    complex_warning = getattr(getattr(np, 'exceptions', None), 'ComplexWarning',
+                              getattr(np, 'ComplexWarning', Warning))
+    with warnings.catch_warnings():
+        warnings.simplefilter('error', complex_warning)
+        warnings.simplefilter('error', FutureWarning)
+        check_coax()
 
 
 def test_separate_x64_nonlinear():

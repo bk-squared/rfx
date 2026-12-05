@@ -22,6 +22,20 @@ def check_distributed(patch, kind, graded, entry, mutation=None, *, expected=2+2
     grid = sim._build_nonuniform_grid() if graded else sim._build_grid()
     live.inject_terms(patch, grid.dt, distributed=True)
     events = live.observe_steps(patch, graded=graded, distributed=True, mutation=mutation)
+    if mutation == 'packing':
+        live.corrupt_packing(patch, kind)
+    if graded:
+        from rfx.measurement import port_s
+        assemble_graded = port_s.assemble_graded_ports_result
+        def assembled_graded(*args, **kwargs):
+            result = assemble_graded(*args, **kwargs)
+            if mutation == 'assembled':
+                field = f'{kind}_port_sparams'
+                result[field] = live.corrupt_records(result[field])
+            live.no_companions(result)
+            live.judge_publication(live.published_totals(result), kind, expected=expected)
+            return result
+        patch.setattr(port_s, 'assemble_graded_ports_result', assembled_graded)
     if not graded:
         from rfx.stepping import slab_wrap_uniform, uniform_slab_ports
         original = slab_wrap_uniform.run_prepared
@@ -34,7 +48,11 @@ def check_distributed(patch, kind, graded, entry, mutation=None, *, expected=2+2
         def assembled(self, final, **kwargs):
             live.no_companions(final)
             result = assemble(self, final, multi_process=True)
+            if mutation == 'assembled':
+                field = f'{kind}_port_sparams'
+                result[field] = live.corrupt_records(result[field])
             live.no_companions(result)
+            live.judge_publication(live.published_totals(result), kind, expected=expected)
             return result
         patch.setattr(uniform_slab_ports.UniformPortPlan, 'assemble', assembled)
     from jax.experimental import multihost_utils
@@ -43,6 +61,14 @@ def check_distributed(patch, kind, graded, entry, mutation=None, *, expected=2+2
     def allgather(value, *args, **kwargs):
         live.no_companions(value)
         result = gather(value, *args, **kwargs)
+        if isinstance(result, dict) and any(key in result for key in ('wire_sparam_accs', 'lumped_sparam_accs')):
+            if mutation == 'post_gather':
+                key = f'{kind}_sparam_accs'
+                result = dict(result, **{key: jax.tree.map(jnp.zeros_like, result[key])})
+            totals = {field: result[key] for key, field in (
+                ('wire_sparam_accs', 'wire_port_sparams'),
+                ('lumped_sparam_accs', 'lumped_port_sparams')) if key in result}
+            live.judge_publication(totals, kind, expected=expected)
         live.no_companions(result)
         calls.append(True)
         return result
@@ -51,6 +77,7 @@ def check_distributed(patch, kind, graded, entry, mutation=None, *, expected=2+2
     jax.effects_barrier()
     live.no_companions(result)
     live.judge_events(events, distributed=True, expected_final=expected)
+    live.judge_publication(live.published_totals(result), kind, expected=expected)
     if not graded:
         assert calls, 'UNAVAILABLE: post-process_allgather publication not reached'
     return events
@@ -61,6 +88,15 @@ def check_distributed(patch, kind, graded, entry, mutation=None, *, expected=2+2
 @pytest.mark.parametrize('entry', ['run', 'forward'])
 def test_whole_owner_live(monkeypatch, kind, graded, entry):
     check_distributed(monkeypatch, kind, graded, entry)
+
+
+@pytest.mark.parametrize('kind', ['wire', 'lumped'])
+@pytest.mark.parametrize('graded,mutation', [(graded, mutation) for graded in (False, True)
+                                          for mutation in ('packing', 'assembled')]
+                         + [(False, 'post_gather')])
+@pytest.mark.parametrize('entry', ['run', 'forward'])
+def test_distributed_publication_corruption(monkeypatch, kind, graded, mutation, entry):
+    judge.rejects(lambda: check_distributed(monkeypatch, kind, graded, entry, mutation))
 
 
 @pytest.mark.parametrize('kind', ['wire', 'lumped'])

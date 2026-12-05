@@ -42,13 +42,18 @@ def check_route(patch, route, mutation=None, *, target=None, channel=None):
     live.inject_terms(patch, grid.dt)
     events = live.observe_steps(patch, graded=graded, mutation=mutation, target=target, channel=channel,
                                 require_pad=mode == 'padded')
+    if mutation == 'publication' and kind != 'refplane':
+        live.corrupt_packing(patch, kind)
     completed_records = []
     if kind == 'refplane':
         from rfx.stepping import uniform_loop
         result_type = uniform_loop.SimResult
         def capture(*args, **kwargs):
             result = result_type(*args, **kwargs)
+            if mutation == 'publication':
+                result = result._replace(wire_refplane_sparams=live.corrupt_records(result.wire_refplane_sparams))
             live.no_companions(result)
+            live.judge_publication(live.published_totals(result), kind)
             completed_records.append(result)
             return result
         patch.setattr(uniform_loop, 'SimResult', capture)
@@ -58,7 +63,7 @@ def check_route(patch, route, mutation=None, *, target=None, channel=None):
             def compute(e):
                 out = live.call(sim, kind, entry, mode=mode, eps=e)
                 live.no_companions(out)
-                return out.s_params
+                return out.s_params, live.published_totals(out)
             if mode == 'jit':
                 result = jax.jit(compute)(eps)
             elif mode == 'vmap':
@@ -73,9 +78,14 @@ def check_route(patch, route, mutation=None, *, target=None, channel=None):
                     raise
                 assert completed_records, 'reference-plane transport did not complete a scan'
                 result = completed_records[-1]
+    if mode in ('jit', 'vmap', 'jvp'):
+        result, totals = result
+    else:
+        totals = live.published_totals(result)
     jax.effects_barrier()
     live.no_companions(result)
     live.judge_events(events)
+    live.judge_publication(totals, kind, batch_shape=(2,) if mode == 'vmap' else ())
     return events
 
 
@@ -87,6 +97,11 @@ def test_live_transport(monkeypatch, route):
 @pytest.mark.parametrize('route', ROUTES)
 def test_each_route_detects_lost_companion(monkeypatch, route):
     judge.rejects(lambda: check_route(monkeypatch, route, 'reset'))
+
+
+@pytest.mark.parametrize('route', ROUTES)
+def test_each_route_detects_publication_corruption(monkeypatch, route):
+    judge.rejects(lambda: check_route(monkeypatch, route, 'publication'))
 
 
 @pytest.mark.parametrize('kind,graded', [('wire', False), ('lumped', False),
@@ -133,25 +148,45 @@ def test_live_two_mutation_meta_check(monkeypatch):
     route = ('wire', False, 'run', 'fixed')
     judge.rejects(lambda: check_route(monkeypatch, route))
     monkeypatch.setattr(live, 'judge_events', lambda *a, **k: None)
+    monkeypatch.setattr(live, 'judge_publication', lambda *a, **k: None)
     with pytest.raises(pytest.fail.Exception):
         judge.rejects(lambda: check_route(monkeypatch, route))
 
 
 def check_coax(patch, mutation=None, channel=None, *, padded=False):
+    from rfx.stepping import uniform_loop
     from tests.contracts.test_coax_port_model_and_drive import scene
     sim = scene()
     grid = sim._build_grid()
     live.inject_terms(patch, grid.dt)
     events = live.observe_steps(patch, mutation=mutation, channel=channel, target='_coax_sparam_comp', require_pad=padded)
+    result_type = uniform_loop.SimResult
+    publications = []
+    def published(*args, **kwargs):
+        result = result_type(*args, **kwargs)
+        if mutation == 'publication':
+            result = result._replace(coax_sparam_accs=jnp.zeros_like(result.coax_sparam_accs))
+        publications.append(live.published_totals(result))
+        live.judge_publication(publications[-1], 'coax')
+        return result
+    patch.setattr(uniform_loop, 'SimResult', published)
     with vector_pad.force_pad(live.forced_pad_target(grid)) if padded else nullcontext():
         result = sim.run(n_steps=4, compute_s_params=True, s_param_freqs=live.BINS, skip_preflight=True)
     jax.effects_barrier()
     live.no_companions(result)
     live.judge_events(events)
+    assert publications, 'UNAVAILABLE: coax publication not reached'
+    for totals in publications:
+        live.judge_publication(totals, 'coax')
 
 
 def test_coax_run(monkeypatch):
     check_coax(monkeypatch)
+
+
+@pytest.mark.parametrize('padded', [False, True])
+def test_coax_publication_corruption(monkeypatch, padded):
+    judge.rejects(lambda: check_coax(monkeypatch, 'publication', padded=padded))
 
 
 def test_coax_reset_and_missing_companion():
