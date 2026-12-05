@@ -137,3 +137,18 @@ def test_colocated_wire_owner_is_retained_without_a_wire_terminal_record(graded)
     assert lo <= load.aggregate_sigma_s_per_m <= hi
     assert load.aggregate_owner_ids == ['port[0]', 'port[1]']
     assert load.application_state == 'applied'
+
+
+def test_colocated_msl_load_names_unavailable_aggregate_attribution():
+    from dataclasses import replace
+    from tests.unit.ports.test_msl_realized_port_contract import _model
+    sim, _ = _model()
+    sim._msl_ports[0] = replace(sim._msl_ports[0], excite=False, waveform=None)
+    sim.add_port((.008, .012, .008), 'ez', impedance=50.)
+    report = sim.port_terminal_readback(execution='forward')
+    assert len(report.ports) == 1
+    load = report.ports[0].load
+    assert load.own_sigma_s_per_m == 20.
+    assert load.aggregate_sigma_s_per_m > 20.
+    assert load.application_state == 'unavailable'
+    assert 'aggregate load attribution for MSL port stamps unavailable' in load.unavailable_reasons

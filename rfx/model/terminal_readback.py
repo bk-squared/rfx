@@ -146,6 +146,8 @@ class _Preparation:
                        for face in faces for a in ['xyz'.index(face[0])] if a != axis)
             tensor = getattr(components, 'tensor', None)
             reasons = []
+            if self.sim._msl_ports:
+                reasons.append("aggregate load attribution for MSL port stamps unavailable")
             if self.sim._boundary == "upml":
                 reasons.append("UPML final E operator is not attributed")
             if tensor is not None and any(getattr(tensor, name, None) is not None
