@@ -60,7 +60,6 @@ from rfx.errors import AccuracyWarning
 from rfx.model.graded_admission import host_cells
 
 from rfx.stepping.step_count import steps_for_periods
-from rfx.model.host_assembly import commit_like
 import math
 
 import jax.numpy as jnp
@@ -112,7 +111,7 @@ def resolve_shared_waveguide_port_freqs(sim, *, route):
         return None
     with ensure_compile_time_eval():
         first = sim._waveguide_ports[0]
-        freqs = commit_like(jnp.asarray(first_freqs := resolve_waveguide_port_freqs(sim, first), dtype=jnp.float32), first_freqs)
+        freqs = jnp.asarray(resolve_waveguide_port_freqs(sim, first), dtype=jnp.float32)
         expected = np.asarray(freqs)
         for entry in sim._waveguide_ports[1:]:
             other = np.asarray(resolve_waveguide_port_freqs(sim, entry), dtype=np.float32)

@@ -7,13 +7,18 @@ from inspect import signature
 import jax
 import jax.numpy as jnp
 import numpy as np
-import pytest
+import os
+import subprocess
+import sys
 
 from rfx import Simulation
 from rfx.measurement.echo_bound import bound_on_grid
 from rfx.measurement.flux_weights import grid_flux_monitor
 from rfx.model.host_assembly import _DECISION, single_committed_device
-from rfx.model.waveguide_modes import PortMedium, WaveguidePort, init_waveguide_port, with_port_medium
+from rfx.model.waveguide_modes import (
+    PortMedium, WaveguidePort, init_multimode_waveguide_port, init_waveguide_port,
+    with_port_medium,
+)
 
 
 PORT_FIELDS = (
@@ -65,24 +70,31 @@ def _assert_records(records, target, names, label):
             _assert_all_jax_leaves_committed(value, target, f'{label}.{name}')
 
 
-def _devices():
-    if len(jax.local_devices()) < 2:
-        pytest.skip('requires two local devices')
-    return jax.local_devices()[:2]
+def _run_under_two_devices(node_name):
+    if len(jax.local_devices()) >= 2:
+        return False
+    subprocess.run(
+        [sys.executable, '-m', 'pytest', '-q', '-p', 'no:cacheprovider',
+         '-o', 'addopts=', f'{__file__}::{node_name}'],
+        env={**os.environ, 'JAX_PLATFORMS': 'cpu',
+             'XLA_FLAGS': '--xla_force_host_platform_device_count=2',
+             'PYTHONDONTWRITEBYTECODE': '1'}, check=True)
+    return True
 
 
-def _scene(freqs=None, *, graded=False):
+def _scene(freqs=None, *, graded=False, n_modes=1, single_port=False):
     dx = 2e-3
     profile = np.r_[np.full(25, dx), np.full(10, 1.5e-3), np.full(30, dx)]
     sim = Simulation(
-        freq_max=12.4e9, domain=(float(profile.sum()) if graded else 65 * dx, 11 * dx, 5 * dx),
+        freq_max=18e9 if n_modes > 1 else 12.4e9, domain=(float(profile.sum()) if graded else 65 * dx, 11 * dx, 5 * dx),
         dx=dx, dx_profile=profile if graded else None,
         boundary={'x': 'cpml', 'y': 'pec', 'z': 'pec'}, cpml_layers=4,
     )
-    for x, direction, name in ((10e-3, '+x', 'left'), (110e-3, '-x', 'right')):
+    entries = ((10e-3, '+x', 'left'), (110e-3, '-x', 'right'))
+    for x, direction, name in entries[:1] if single_port else entries:
         sim.add_waveguide_port(
             x, direction=direction,
-            freqs=freqs, n_freqs=3, f0=10e9, probe_offset=10, ref_offset=3, name=name,
+            freqs=freqs, n_freqs=3, n_modes=n_modes, f0=16e9 if n_modes > 1 else 10e9, probe_offset=10, ref_offset=3, name=name,
         )
     return sim
 
@@ -105,8 +117,10 @@ def _assert_echoes(tree, target):
     return found
 
 
-def test_j2_216_uniform_waveguide_commits_all_port_flux_and_echo_leaves_to_target(monkeypatch):
-    dev0, dev1 = _devices()
+def test_uniform_flux_waveguide_commits_port_flux_and_echo_leaves_to_target(monkeypatch):
+    if _run_under_two_devices('test_uniform_flux_waveguide_commits_port_flux_and_echo_leaves_to_target'):
+        return
+    dev0, dev1 = jax.local_devices()[:2]
     import rfx.stepping.uniform_loop as uniform_loop
     original = uniform_loop.run
     calls = []
@@ -134,18 +148,23 @@ def test_j2_216_uniform_waveguide_commits_all_port_flux_and_echo_leaves_to_targe
     _assert_all_jax_leaves_committed(res.freqs, dev1, 'freqs')
 
 
-def test_normalized_waveguide_commits_s_params_and_freqs_to_target():
-    dev0, dev1 = _devices()
+def test_uniform_normalized_waveguide_commits_s_params_and_freqs_to_target():
+    if _run_under_two_devices('test_uniform_normalized_waveguide_commits_s_params_and_freqs_to_target'):
+        return
+    dev0, dev1 = jax.local_devices()[:2]
     with jax.default_device(dev0):
         freqs = jax.device_put(jnp.linspace(8.2e9, 12.4e9, 3, dtype=jnp.float32), dev1)
         res = _scene(freqs).compute_waveguide_s_matrix(
             n_steps=4, normalize=True, skip_preflight=True)
+    assert _assert_echoes(res.settling_witness, dev1) > 0
     _assert_all_jax_leaves_committed(res.s_params, dev1, 'normalized S')
     _assert_all_jax_leaves_committed(res.freqs, dev1, 'normalized freqs')
 
 
-def test_j2_220_graded_waveguide_propagates_target_to_device_and_vacuum_reference(monkeypatch):
-    dev0, dev1 = _devices()
+def test_graded_waveguide_propagates_override_target_to_device_and_vacuum_reference(monkeypatch):
+    if _run_under_two_devices('test_graded_waveguide_propagates_override_target_to_device_and_vacuum_reference'):
+        return
+    dev0, dev1 = jax.local_devices()[:2]
     import rfx.runners.nonuniform as nonuniform
     original = nonuniform.run_nonuniform_path
     calls = []
@@ -178,8 +197,10 @@ def test_j2_220_graded_waveguide_propagates_target_to_device_and_vacuum_referenc
     _assert_all_jax_leaves_committed(res.freqs, dev1, 'freqs')
 
 
-def test_unit_constructors_and_jit_passthrough():
-    dev0, dev1 = _devices()
+def test_unit_constructors_host_fallback_and_jit_passthrough():
+    if _run_under_two_devices('test_unit_constructors_host_fallback_and_jit_passthrough'):
+        return
+    dev0, dev1 = jax.local_devices()[:2]
     with jax.default_device(dev0):
         uncommitted = jnp.linspace(8.2e9, 12.4e9, 3, dtype=jnp.float32)
         assert single_committed_device(uncommitted) is None
@@ -211,3 +232,114 @@ def test_unit_constructors_and_jit_passthrough():
             _DECISION.reset(token)
         traced = jax.jit(lambda n: bound_on_grid(grid, n))(jnp.asarray(1.0))
         assert set(traced) == set(ECHO_FIELDS)
+
+
+def test_uniform_override_only_waveguide_commits_to_override_target(monkeypatch):
+    if _run_under_two_devices('test_uniform_override_only_waveguide_commits_to_override_target'):
+        return
+    dev0, dev1 = jax.local_devices()[:2]
+    import rfx.stepping.uniform_loop as uniform_loop
+    original = uniform_loop.run
+    calls = []
+
+    def capture(*args, **kwargs):
+        arguments = signature(original).bind(*args, **kwargs).arguments
+        ports, flux = arguments['waveguide_ports'], arguments['flux_monitors']
+        result = original(*args, **kwargs)
+        calls.append((ports, flux, result))
+        return result
+
+    monkeypatch.setattr(uniform_loop, 'run', capture)
+    with jax.default_device(dev0):
+        sim = _scene()
+        grid = sim._build_grid()
+        eps_override = jax.device_put(jnp.ones(grid.shape, dtype=jnp.float32), dev1)
+        res = sim.compute_waveguide_s_matrix(
+            n_steps=4, normalize='flux', eps_override=eps_override, skip_preflight=True)
+    assert len(calls) == 4
+    for ports, flux, result in calls:
+        _assert_records(ports, dev1, PORT_FIELDS, 'input ports')
+        _assert_records(flux, dev1, FLUX_FIELDS, 'input flux')
+        _assert_records(result.waveguide_ports, dev1, PORT_FIELDS, 'output ports')
+        _assert_records(result.flux_monitors, dev1, FLUX_FIELDS, 'output flux')
+    assert _assert_echoes(res.settling_witness, dev1) > 0
+    _assert_all_jax_leaves_committed(res.s_params, dev1, 'S')
+    _assert_all_jax_leaves_committed(res.freqs, dev1, 'freqs')
+
+
+def test_uniform_unnormalized_waveguide_commits_reset_ports_and_s_params_to_target(monkeypatch):
+    if _run_under_two_devices('test_uniform_unnormalized_waveguide_commits_reset_ports_and_s_params_to_target'):
+        return
+    dev0, dev1 = jax.local_devices()[:2]
+    import rfx.stepping.uniform_loop as uniform_loop
+    original = uniform_loop.run
+    calls = []
+
+    def capture(*args, **kwargs):
+        arguments = signature(original).bind(*args, **kwargs).arguments
+        ports, flux = arguments['waveguide_ports'], arguments.get('flux_monitors')
+        result = original(*args, **kwargs)
+        calls.append((ports, flux, result))
+        return result
+
+    monkeypatch.setattr(uniform_loop, 'run', capture)
+    with jax.default_device(dev0):
+        freqs = jax.device_put(jnp.linspace(8.2e9, 12.4e9, 3, dtype=jnp.float32), dev1)
+        sim = _scene(freqs)
+        res = sim.compute_waveguide_s_matrix(n_steps=4, normalize=False, skip_preflight=True)
+    assert len(calls) == 2
+    for ports, flux, result in calls:
+        _assert_records(ports, dev1, PORT_FIELDS, 'input ports')
+        _assert_records(result.waveguide_ports, dev1, PORT_FIELDS, 'output ports')
+    assert _assert_echoes(res.settling_witness, dev1) > 0
+    _assert_all_jax_leaves_committed(res.s_params, dev1, 'S')
+    _assert_all_jax_leaves_committed(res.freqs, dev1, 'freqs')
+
+
+def test_multimode_waveguide_commits_orthonormalized_profiles_and_s_params_to_target():
+    if _run_under_two_devices('test_multimode_waveguide_commits_orthonormalized_profiles_and_s_params_to_target'):
+        return
+    dev0, dev1 = jax.local_devices()[:2]
+    with jax.default_device(dev0):
+        freqs = jax.device_put(jnp.linspace(14.5e9, 17.5e9, 3, dtype=jnp.float32), dev1)
+        sim = _scene(freqs, n_modes=2)
+        grid = sim._build_grid()
+        port = WaveguidePort(5, (0, grid.ny), (0, grid.nz), 22e-3, 10e-3)
+        cfgs = init_multimode_waveguide_port(
+            port, 2e-3, freqs, n_modes=2, f0=16e9, dft_total_steps=4, dt=grid.dt)
+        assert len(cfgs) == 2
+        _assert_records(cfgs, dev1, PORT_FIELDS, 'orthonormalized ports')
+        for normalize in ('flux', False):
+            res = sim.compute_waveguide_s_matrix(
+                n_steps=4, normalize=normalize, skip_preflight=True)
+            _assert_all_jax_leaves_committed(res.s_params, dev1, 'multimode S')
+            _assert_all_jax_leaves_committed(res.freqs, dev1, 'multimode freqs')
+            assert _assert_echoes(res.settling_witness, dev1) > 0
+
+
+def test_forward_override_commits_waveguide_and_flux_leaves_to_override_target(monkeypatch):
+    if _run_under_two_devices('test_forward_override_commits_waveguide_and_flux_leaves_to_override_target'):
+        return
+    dev0, dev1 = jax.local_devices()[:2]
+    import rfx.stepping.prepared as prepared
+    original_advance = prepared.advance
+    calls = []
+
+    def capture(*args, **kwargs):
+        _assert_records(kwargs['waveguide_ports'], dev1, PORT_FIELDS, 'forward input ports')
+        _assert_records(kwargs['flux_monitors'], dev1, FLUX_FIELDS, 'forward input flux')
+        result = original_advance(*args, **kwargs)
+        calls.append(result)
+        return result
+
+    monkeypatch.setattr(prepared, 'advance', capture)
+    with jax.default_device(dev0):
+        for graded in (False, True):
+            sim = _scene(graded=graded, single_port=True)
+            sim.add_flux_monitor(axis='x', coordinate=50e-3, freqs=None, n_freqs=3)
+            grid = sim._build_nonuniform_grid() if graded else sim._build_grid()
+            eps_override = jax.device_put(jnp.ones(grid.shape, dtype=jnp.float32), dev1)
+            result = sim.forward(n_steps=4, eps_override=eps_override, skip_preflight=True)
+            _assert_records(result.waveguide_ports, dev1, PORT_FIELDS, 'forward output ports')
+            _assert_records(result.flux_monitors, dev1, FLUX_FIELDS, 'forward output flux')
+    assert len(calls) == 2

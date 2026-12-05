@@ -246,4 +246,5 @@ def commit_to_device(value, target):
 
 
 def commit_like(value, *sources):
+    """Commit value to the single committed device carried by sources."""
     return commit_to_device(value, single_committed_device(*sources))

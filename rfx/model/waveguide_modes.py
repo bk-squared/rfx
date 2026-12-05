@@ -5,7 +5,7 @@ from __future__ import annotations
 from rfx.model.graded_admission import host_cells
 
 from typing import NamedTuple
-from rfx.model.host_assembly import commit_to_device, single_committed_device
+from rfx.model.host_assembly import commit_like, commit_to_device, single_committed_device
 import warnings
 import jax.numpy as jnp
 import numpy as np
@@ -1193,7 +1193,7 @@ def init_multimode_waveguide_port(
             )
         cfgs.append(cfg._replace(multimode=True))
 
-    return _gram_schmidt_modes(cfgs)
+    return commit_like(_gram_schmidt_modes(cfgs), freqs)
 
 
 def _gram_schmidt_modes(
@@ -1230,10 +1230,10 @@ def _gram_schmidt_modes(
                 "Cannot orthonormalize waveguide modes: zero self-overlap"
             )
         scale = np.sqrt(abs(c_self))
-        out.append(cfg._replace(
+        out.append(commit_like(cfg._replace(
             ey_profile=jnp.asarray(ey / scale, dtype=cfg.ey_profile.dtype),
             ez_profile=jnp.asarray(ez / scale, dtype=cfg.ez_profile.dtype),
             hy_profile=jnp.asarray(hy / scale, dtype=cfg.hy_profile.dtype),
             hz_profile=jnp.asarray(hz / scale, dtype=cfg.hz_profile.dtype),
-        ))
+        ), cfg))
     return out
