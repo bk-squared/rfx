@@ -136,11 +136,14 @@ class _Preparation:
                 rank = min(cell[0] // layout.nx_per_rank, layout.n_devices - 1)
                 local = (rank * layout.nx_local + layout.ghost_width +
                          cell[0] - rank * layout.nx_per_rank, *cell[1:])
-            def at(array):
+            def operand_at(array):
                 if array is None:
                     return None
                 value = np.asarray(array)
-                return float(value if value.ndim == 0 else value[local])
+                return value[()] if value.ndim == 0 else value[local]
+            def at(array):
+                value = operand_at(array)
+                return None if value is None else float(value)
             aggregate = lumped_components(self.root.materials.sigma_lumped)[axis]
             aggregate = None if aggregate is None else float(np.asarray(aggregate)[cell])
             epsilon = at(components.eps_update[axis]) if components is not None else None
@@ -167,8 +170,26 @@ class _Preparation:
             if components is None or sigma is None:
                 reasons.append('final component material row unavailable')
             suppressed = metal or wall or keep == 0.0
-            if not suppressed and sigma is not None and aggregate is not None and sigma < aggregate:
-                reasons.append('final component row does not contain the stored load aggregate')
+            if not suppressed and components is not None:
+                bulk_operand = operand_at(components.sigma[axis])
+                load_operand = operand_at(components.sigma_lumped[axis])
+                film_operand = operand_at(lumped_components(components.cells_view.sigma_film)[axis])
+                operands = (bulk_operand, load_operand, sigma, aggregate)
+                if any(value is None or not np.isfinite(value) for value in operands) or (
+                        film_operand is not None and not np.isfinite(film_operand)):
+                    reasons.append('finite final component load operands unavailable')
+                else:
+                    if float(load_operand) != aggregate:
+                        reasons.append('owning component load operand differs from the observed global aggregate')
+                    with_load = np.add(bulk_operand, load_operand)
+                    without_load = bulk_operand
+                    if film_operand is not None:
+                        with_load = np.add(with_load, film_operand)
+                        without_load = np.add(without_load, film_operand)
+                    if sigma != float(with_load):
+                        reasons.append('final component row does not contain the stored load aggregate')
+                    elif with_load == without_load:
+                        reasons.append('stored load aggregate is indistinguishable at the final component row dtype')
             self.rows[owner] = dict(aggregate=aggregate, epsilon=epsilon, sigma=sigma,
                 keep=keep, suppressed=suppressed, reasons=reasons,
                 operator=dict(producer='component material row', component=component,

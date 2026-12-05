@@ -209,7 +209,7 @@ def test_independent_red_mutations_restored_green(tmp_path):
          load + '::test_anisotropic_metrics_all_components'),
         ('never_applied_stamp', 'rfx/model/materials.py',
          '    sigma_update = tuple(s if p is None else s + p for s, p in zip(sigma, sigma_lumped))',
-         '    sigma_update = sigma', load + '::test_stored_port_load_is_observed'),
+         '    sigma_update = sigma', load + '::test_bulk_larger_than_load_does_not_mask_its_final_addend'),
     ]
     environment = dict(os.environ, PYTHONDONTWRITEBYTECODE='1')
     for label, filename, original, mutation, node in cases:

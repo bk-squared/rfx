@@ -19,6 +19,39 @@ def test_stored_port_load_is_observed(execution):
     assert load.effective_operator['sigma_s_per_m'] == load.aggregate_sigma_s_per_m
 
 
+def bulk_scene(impedance):
+    from rfx import Box
+    sim = Simulation(freq_max=10e9, domain=(.016,) * 3, dx=.002,
+                     boundary='pec', cpml_layers=0)
+    sim.add_material('bulk', eps_r=2., sigma=100.)
+    sim.add(Box((0.,) * 3, (.016,) * 3), material='bulk')
+    sim.add_port((.008,) * 3, 'ez', impedance=impedance, excite=False)
+    return sim
+
+
+@pytest.mark.parametrize('execution', ['run', 'forward'])
+def test_bulk_larger_than_load_does_not_mask_its_final_addend(execution):
+    load = bulk_scene(50.).port_terminal_readback(execution=execution).ports[0].load
+    assert load.own_sigma_s_per_m == float(np.float32(10.))
+    assert load.aggregate_sigma_s_per_m == float(np.float32(10.))
+    assert load.aggregate_owner_ids == ['port[0]']
+    assert load.effective_operator['sigma_s_per_m'] == float(np.float32(100.) + np.float32(10.))
+    assert load.application_state == 'applied'
+
+
+@pytest.mark.parametrize('execution', ['run', 'forward'])
+def test_rounding_hidden_load_keeps_ownership_without_application_claim(execution):
+    load = bulk_scene(1e12).port_terminal_readback(execution=execution).ports[0].load
+    expected = np.float32(1 / (1e12 * .002))
+    lo, hi = rounded_interval(expected, 'float32')
+    assert lo <= load.own_sigma_s_per_m <= hi
+    assert lo <= load.aggregate_sigma_s_per_m <= hi
+    assert load.aggregate_owner_ids == ['port[0]']
+    assert load.effective_operator['sigma_s_per_m'] == float(np.float32(100.))
+    assert load.application_state == 'unavailable'
+    assert 'stored load aggregate is indistinguishable at the final component row dtype' in load.unavailable_reasons
+
+
 def graded_scene(component='ex', *, step=False, excite=False):
     widths = [np.full(8, .002), np.full(8, .003), np.full(8, .004)]
     if step:
