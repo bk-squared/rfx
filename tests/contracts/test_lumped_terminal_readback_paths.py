@@ -230,3 +230,48 @@ def test_independent_red_mutations_restored_green(tmp_path):
             cwd=target, env=environment, capture_output=True, text=True)
         print(f'MUTATION {label} restored rc={green.returncode}\n' + '\n'.join(green.stdout.splitlines()[-3:]), flush=True)
         assert green.returncode == 0, green.stdout + green.stderr
+
+
+@pytest.mark.parametrize('mode', ['plain', 'jvp', 'vmap', 'remat', 'jit'])
+def test_existing_cross_trace_fields_are_unchanged_by_readback(mode):
+    import jax.numpy as jnp
+    import numpy as np
+    sim = scene()
+    sim.add_probe(sim._ports[0].position, sim._ports[0].component)
+    shape = sim._build_grid().shape
+    value = jnp.float32(1.75)
+    values = jnp.asarray([1.5, 1.75], dtype=jnp.float32)
+    def fields(epsilon):
+        return sim.forward(n_steps=8, eps_override=jnp.full(shape, epsilon),
+                           checkpoint=False, skip_preflight=True).time_series
+    reference = (np.stack([np.asarray(fields(v)) for v in values]) if mode == 'vmap'
+                 else np.asarray(fields(value)))
+    if mode == 'jvp':
+        evaluate = lambda: jax.jvp(fields, (value,), (jnp.float32(1),))
+    elif mode == 'vmap':
+        transformed = jax.vmap(fields)
+        evaluate = lambda: transformed(values)
+    elif mode == 'remat':
+        transformed = jax.checkpoint(fields)
+        evaluate = lambda: transformed(value)
+    elif mode == 'jit':
+        transformed = jax.jit(fields)
+        evaluate = lambda: transformed(value)
+    else:
+        evaluate = lambda: fields(value)
+    before = evaluate()
+    sim.port_terminal_readback(execution='forward')
+    after = evaluate()
+    for first, second in zip(jax.tree.leaves(before), jax.tree.leaves(after)):
+        a, b = np.asarray(first), np.asarray(second)
+        assert a.size > 0 and np.isfinite(a).all() and np.any(a != 0)
+        assert a.dtype == b.dtype and a.shape == b.shape and a.tobytes() == b.tobytes()
+    primal = np.asarray(after[0] if mode == 'jvp' else after)
+    peak = float(np.max(np.abs(reference)))
+    difference = float(np.max(np.abs(primal.astype(np.float64) - reference.astype(np.float64))))
+    assert difference <= 9 * float(np.spacing(np.float32(peak)))
+    accumulated = np.sum(primal.astype(np.float64), axis=-2)
+    expected_accumulated = np.sum(reference.astype(np.float64), axis=-2)
+    accumulated_peak = float(np.max(np.abs(expected_accumulated)))
+    accumulated_difference = float(np.max(np.abs(accumulated - expected_accumulated)))
+    assert accumulated_difference <= 1e-4 * accumulated_peak
