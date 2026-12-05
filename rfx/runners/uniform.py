@@ -171,8 +171,10 @@ def run_uniform(
     materials = base_materials
 
     # Fold RLC R and C into material arrays before port/source setup
-    for spec in sim._lumped_rlc:
-        materials = setup_rlc_materials(grid, spec, materials)
+    for _terminal_rlc_index, spec in enumerate(sim._lumped_rlc):
+        materials = setup_rlc_materials(grid, spec, materials,
+            _terminal_preparation=getattr(sim, "_terminal_preparation", None),
+            _terminal_owner=f"lumped_rlc[{_terminal_rlc_index}]")
 
     use_kottke_pec = (subpixel_smoothing == "kottke_pec")
     from rfx.model.tensor_operands import form_tensor_operands, finish_tensor_operands, finish_conformal_mu
@@ -194,7 +196,7 @@ def run_uniform(
 
     # Build sources and probes for the compiled runner
     from rfx.sources.port_drive import PortSourceQueue
-    sources = PortSourceQueue()
+    sources = PortSourceQueue(preparation=getattr(sim, "_terminal_preparation", None))
     mag_sources = []
     probes = []
     dft_planes = []
@@ -341,7 +343,9 @@ def run_uniform(
                 allow_in_absorber=pe.allow_in_absorber,
             )
             lumped_ports.append(lp)
-            materials = setup_lumped_port(grid, lp, materials)
+            materials = setup_lumped_port(grid, lp, materials,
+                _terminal_preparation=getattr(sim, "_terminal_preparation", None),
+                _terminal_owner=f"port[{_port_index}]")
             if pe.excite:
                 sources.defer(_simulation.make_port_source, grid, lp, n_steps=sizing_n)
                 frozen_drive_requests.append((

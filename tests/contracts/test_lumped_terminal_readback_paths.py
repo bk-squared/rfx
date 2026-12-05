@@ -1,0 +1,215 @@
+"""Selectors preserve the production invocation, including singleton admission."""
+import jax
+import pytest
+
+from rfx import Simulation
+
+
+def scene():
+    sim = Simulation(freq_max=10e9, domain=(.016, .016, .016), dx=.002,
+                     boundary='pec', cpml_layers=0)
+    sim.add_port((.008, .008, .008), 'ez', impedance=50.)
+    return sim
+
+
+@pytest.mark.parametrize('execution', ['run', 'forward'])
+def test_omitted_selector(execution):
+    report = scene().port_terminal_readback(execution=execution)
+    assert report.resolved_lane == ('run_uniform' if execution == 'run' else 'fwd_uniform')
+    assert report.requested_devices is None
+    assert report.invocation_flags == ({'devices': 'omitted'} if execution == 'run' else
+                                       {'devices': 'omitted', 'distributed': False})
+
+
+def test_run_singleton_stays_ordinary():
+    report = scene().port_terminal_readback(devices=[jax.devices()[0]])
+    assert report.resolved_lane == 'run_uniform'
+    assert report.requested_devices['resolved_device_count'] == 1
+
+
+@pytest.mark.parametrize('execution', ['bad', '', None, 1])
+def test_execution_validation(execution):
+    with pytest.raises(ValueError, match='execution'):
+        scene().port_terminal_readback(execution=execution)
+
+
+def test_graph_validation():
+    with pytest.raises(TypeError, match='graph'):
+        scene().port_terminal_readback(graph=1)
+
+
+@pytest.mark.parametrize('execution', ['run', 'forward'])
+@pytest.mark.parametrize('graded', [False, True])
+def test_actual_two_cpu_device_lane(execution, graded):
+    from tests.contracts.test_lumped_terminal_load_readback import graded_scene
+    sim = graded_scene(excite=True) if graded else scene()
+    devices = jax.devices('cpu')[:2]
+    if len(devices) != 2:
+        pytest.skip('UNAVAILABLE: requires two CPU devices configured before JAX import')
+    report = sim.port_terminal_readback(execution=execution, devices=devices)
+    expected = ('run' if execution == 'run' else 'fwd') + ('_distributed_nu' if graded else '_distributed')
+    assert report.resolved_lane == expected
+    assert report.requested_devices['resolved_device_count'] == 2
+    assert report.ports[0].load.application_state == 'applied'
+    assert report.ports[0].load.effective_operator['owning_slab'] is not None
+    print(dict(execution=execution, devices=[str(d) for d in devices], lane=report.resolved_lane))
+
+
+def test_forward_uniform_singleton_is_actual_slab_preparation():
+    devices = jax.devices('cpu')[:1]
+    report = scene().port_terminal_readback(execution='forward', devices=devices)
+    assert report.resolved_lane == 'fwd_distributed'
+    assert report.requested_devices['resolved_device_count'] == 1
+    assert report.ports[0].load.effective_operator['owning_slab'] == 0
+
+
+def test_forward_graded_singleton_preserves_default_refusal():
+    from tests.contracts.test_lumped_terminal_load_readback import graded_scene
+    devices = jax.devices('cpu')[:1]
+    with pytest.raises(ValueError, match='at least 2'):
+        graded_scene(excite=True).port_terminal_readback(execution='forward', devices=devices)
+
+
+@pytest.mark.parametrize('execution', ['run', 'forward'])
+@pytest.mark.parametrize('selector', [[], ['invalid']])
+def test_selector_result_or_refusal_agrees_with_production(execution, selector):
+    sim = scene()
+    flags = dict(devices=selector)
+    if execution == 'forward':
+        flags['distributed'] = True
+    if execution == 'forward' and selector == []:
+        with pytest.raises(ZeroDivisionError, match='modulo by zero'):
+            sim.forward(n_steps=1, **flags)
+        with pytest.raises(ZeroDivisionError, match='modulo by zero'):
+            scene().port_terminal_readback(execution='forward', devices=[])
+        return
+    try:
+        getattr(sim, execution)(n_steps=1, **flags)
+    except (ValueError, TypeError, AttributeError, NotImplementedError) as expected:
+        with pytest.raises(type(expected)):
+            scene().port_terminal_readback(execution=execution, devices=selector)
+    else:
+        report = scene().port_terminal_readback(execution=execution, devices=selector)
+        assert report.resolved_lane == 'run_uniform'
+        assert report.requested_devices['resolved_device_count'] == 1
+
+
+@pytest.mark.parametrize('execution', ['run', 'forward'])
+@pytest.mark.parametrize('graded', [False, True])
+def test_readback_leaves_ordinary_execution_bit_identical(execution, graded):
+    import numpy as np
+    from tests.contracts.test_lumped_terminal_load_readback import graded_scene
+    sim = graded_scene(excite=True) if graded else scene()
+    call = getattr(sim, execution)
+    first = call(n_steps=4)
+    sim.port_terminal_readback(execution=execution)
+    second = call(n_steps=4)
+    a, b = np.asarray(first.time_series), np.asarray(second.time_series)
+    assert a.dtype == b.dtype and a.shape == b.shape and a.tobytes() == b.tobytes()
+
+
+@pytest.mark.parametrize('execution', ['run', 'forward'])
+@pytest.mark.parametrize('graded', [False, True])
+def test_two_device_execution_is_bit_identical_after_readback(execution, graded):
+    import numpy as np
+    from tests.contracts.test_lumped_terminal_load_readback import graded_scene
+    devices = jax.devices('cpu')[:2]
+    assert len(devices) == 2, 'requires the repository two-CPU setup'
+    sim = graded_scene(excite=True) if graded else scene()
+    sim.add_probe(sim._ports[0].position, sim._ports[0].component)
+    flags = dict(devices=devices)
+    if execution == 'forward':
+        flags['distributed'] = True
+    first = getattr(sim, execution)(n_steps=4, **flags)
+    sim.port_terminal_readback(execution=execution, devices=devices)
+    second = getattr(sim, execution)(n_steps=4, **flags)
+    a, b = np.asarray(first.time_series), np.asarray(second.time_series)
+    assert a.tobytes() == b.tobytes()
+    assert np.any(a != 0)
+
+
+@pytest.mark.parametrize('execution', ['run', 'forward'])
+@pytest.mark.parametrize('graded', [False, True])
+def test_all_supported_preparations_do_not_sample_a_source(execution, graded):
+    from dataclasses import replace
+    from tests.contracts.test_lumped_terminal_readback import Unsampled
+    from tests.contracts.test_lumped_terminal_load_readback import graded_scene
+    sim = graded_scene(excite=True) if graded else scene()
+    sim._ports[0] = replace(sim._ports[0], waveform=Unsampled())
+    for devices in (None, jax.devices('cpu')[:2]):
+        report = sim.port_terminal_readback(execution=execution, devices=devices)
+        assert report.ports[0].load.application_state == 'applied'
+
+
+def test_material_gradient_remains_admitted_and_identical_after_readback():
+    import jax.numpy as jnp
+    import numpy as np
+    sim = scene()
+    shape = sim._build_grid().shape
+    def objective(epsilon):
+        result = sim.forward(n_steps=6, eps_override=jnp.full(shape, epsilon),
+                             checkpoint=False, skip_preflight=True)
+        return jnp.sum(result.time_series ** 2)
+    before = jax.grad(objective)(jnp.float32(2.))
+    sim.port_terminal_readback(execution='forward')
+    after = jax.grad(objective)(jnp.float32(2.))
+    assert np.asarray(before).tobytes() == np.asarray(after).tobytes()
+    assert np.isfinite(before) and before != 0
+
+
+def test_independent_red_mutations_restored_green(tmp_path):
+    import ast
+    import os
+    from pathlib import Path
+    import shutil
+    import subprocess
+    import sys
+    if os.environ.get('RFX_TERMINAL_MUTATIONS') != '1':
+        pytest.skip('explicit bounded mutation verification job')
+    target = tmp_path / 'terminal_mutations'
+    shutil.copytree(Path(__file__).resolve().parents[2], target,
+        ignore=shutil.ignore_patterns('.git', '__pycache__', '.pytest_cache', '.test_durations*'))
+    contact = 'tests/contracts/test_lumped_terminal_readback.py'
+    load = 'tests/contracts/test_lumped_terminal_load_readback.py'
+    cases = [
+        ('reader_off', 'rfx/preflight/_registry.py',
+         '    ConfigCheck("_validate_cfg_lumped_terminal_contact", check_lumped_terminal_contact, "ports"),',
+         '', contact + '::test_preflight_local_advisory_is_present_without_global_graph'),
+        ('wrong_endpoint', 'rfx/model/terminal_readback.py',
+         '        upper[axis] += 1', '        upper[axis] += 2',
+         contact + '::test_polarity_and_absent_endpoints'),
+        ('primal_for_dual', 'rfx/model/graded_ports.py',
+         '                d_perp1, d_perp2 = dual_yj, dual_zk',
+         '                d_perp1, d_perp2 = dyj, port_metric(_dz_m[k], _z_host)',
+         load + '::test_spacing_step_reads_dual_not_either_adjacent_primal'),
+        ('scalar_metric', 'rfx/model/graded_ports.py',
+         '            sigma_port = d_parallel / (pe.impedance * d_perp1 * d_perp2)',
+         '            sigma_port = 1 / (pe.impedance * float(grid.dx))',
+         load + '::test_anisotropic_metrics_all_components'),
+        ('wrong_component', 'rfx/model/graded_ports.py',
+         '                materials, (i, j, k), sigma_port, pe.component)',
+         '                materials, (i, j, k), sigma_port, "ey" if pe.component == "ex" else "ex")',
+         load + '::test_anisotropic_metrics_all_components'),
+        ('never_applied_stamp', 'rfx/model/materials.py',
+         '    sigma_update = tuple(s if p is None else s + p for s, p in zip(sigma, sigma_lumped))',
+         '    sigma_update = sigma', load + '::test_stored_port_load_is_observed'),
+    ]
+    environment = dict(os.environ, PYTHONDONTWRITEBYTECODE='1')
+    for label, filename, original, mutation, node in cases:
+        path = target / filename
+        source = path.read_text()
+        assert original in source, (label, filename)
+        changed = source.replace(original, mutation, 1)
+        ast.parse(changed, filename=filename)
+        try:
+            path.write_text(changed)
+            red = subprocess.run([sys.executable, '-m', 'pytest', node, '-q', '--tb=short'],
+                cwd=target, env=environment, capture_output=True, text=True)
+        finally:
+            path.write_text(source)
+        print(f'MUTATION {label} red rc={red.returncode}\n' + '\n'.join(red.stdout.splitlines()[-12:]), flush=True)
+        assert red.returncode == 1 and node.rsplit('::', 1)[1] in red.stdout, red.stdout + red.stderr
+        green = subprocess.run([sys.executable, '-m', 'pytest', node, '-q', '--tb=short'],
+            cwd=target, env=environment, capture_output=True, text=True)
+        print(f'MUTATION {label} restored rc={green.returncode}\n' + '\n'.join(green.stdout.splitlines()[-3:]), flush=True)
+        assert green.returncode == 0, green.stdout + green.stderr

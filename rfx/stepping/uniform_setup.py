@@ -306,7 +306,7 @@ def _build_step_setup(
     design_box: "DesignBoxSpec | None" = None,
     design_occupancy: "DesignOccupancySpec | None" = None,
     current_moments: "object | None" = None,
-    measurement=None,
+    measurement=None, _terminal_preparation=None,
 ) -> "_SimSetup":
     """Build the shared setup artefacts used by both ``run`` and ``run_until_decay``.
 
@@ -475,6 +475,16 @@ def _build_step_setup(
     _field_dtype = field_dtype if field_dtype is not None else jnp.float32
     if _oblique_bloch:
         _field_dtype = jnp.complex64
+    if _terminal_preparation is not None:
+        materials = with_edge_keep(materials, pec_occupancy, dtype=_field_dtype,
+            periodic=periodic, sheet_edge_masks=pec_static_edge_masks)
+        from rfx.model.pole_stability import refuse_subluminal_cells
+        refuse_subluminal_cells(materials, grid, dt, periodic=periodic,
+            design_box=design_box, stencil_order=stencil_order,
+            conservative='conformal' if getattr(grid, '_courant_conformal_floor', False) else None)
+        _admit_lumped_rlc(materials, pec_edge_masks, use_conformal, use_aniso_inv,
+            aniso_inv_eps_smooth, getattr(lumped_rlc, 'admission', None))
+        _terminal_preparation.complete(grid, materials, pec_edge_masks, _pec_faces_frozen)
     fdtd = init_state(grid.shape, field_dtype=_field_dtype)
     materials = with_edge_keep(materials, pec_occupancy, dtype=fdtd.ex.dtype,
         periodic=periodic, sheet_edge_masks=pec_static_edge_masks)

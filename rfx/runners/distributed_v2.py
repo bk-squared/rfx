@@ -485,7 +485,7 @@ def run_distributed(sim, *, diagnostics=(), n_steps, devices=None, exchange_inte
     attach_measurement(sim, conductors, n_steps=n_steps, path=lane,
                        frequencies=s_param_freqs if compute_s_params else None)
     from rfx._internal._grid_metric import field_index
-    sources = PortSourceQueue()
+    sources = PortSourceQueue(preparation=getattr(sim, "_terminal_preparation", None))
     probes = []
     port_idx = -1
     wire_edges = None
@@ -505,7 +505,9 @@ def run_distributed(sim, *, diagnostics=(), n_steps, devices=None, exchange_inte
             mid = tuple(int(i) for i in field_index(grid, pe.position, pe.component))
             port_entries.append(pe)
             port_specs.append((pe.component, (mid,), 'lumped', mid, _port_index))
-            materials = setup_lumped_port(grid, lp, materials)
+            materials = setup_lumped_port(grid, lp, materials,
+                _terminal_preparation=getattr(sim, "_terminal_preparation", None),
+                _terminal_owner=f"port[{_port_index}]")
             conductors = lumped_port_stage(conductors, pe, f"port[{_port_index}]")
             if _source_port_indices is None or port_idx in _source_port_indices:
                 sources.defer(make_port_source, grid, lp, n_steps=n_steps)

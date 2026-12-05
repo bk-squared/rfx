@@ -79,6 +79,7 @@ def run_nonuniform(
     design_box: DesignBoxSpec | None = None,
     record_dft: bool | tuple[bool, ...] = False,
     measurement: object | None = None,
+    _terminal_preparation=None,
     field_dtype: DTypeLike | None = None,
 ) -> dict:
     """Run non-uniform FDTD via jax.lax.scan.
@@ -134,7 +135,7 @@ def run_nonuniform(
         aniso_eps=aniso_eps,
         sheet_impedance=sheet_impedance,
         design_box=design_box,
-        measurement=measurement, field_dtype=field_dtype,
+        measurement=measurement, _terminal_preparation=_terminal_preparation, field_dtype=field_dtype,
     )
     del materials
     step_fn = setup.step_fn

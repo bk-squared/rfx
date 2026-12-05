@@ -17,7 +17,7 @@ def run_wrapped(sg, materials, pec_mask, n_steps, sources, probes, *,
                 emit_time_series, gather_final_state, material_drive,
                 debye=None, lorentz=None, cpml=False, cpml_state=None, port_plan=None,
                 prepare_only=False, slab_records=None, rlc_metas=(),
-                sheet_impedance=None, sheet_coeffs=None, measurement=None):
+                sheet_impedance=None, sheet_coeffs=None, measurement=None, _terminal_preparation=None):
     """Prepare local invariants; optionally defer steps until cell inputs die."""
     devices = jax.devices()[:sg.n_devices] if devices is None else devices
     if len(devices) != sg.n_devices:
@@ -34,7 +34,7 @@ def run_wrapped(sg, materials, pec_mask, n_steps, sources, probes, *,
         cpml=cpml, cpml_state=cpml_state, emit_time_series=emit_time_series,
         material_drive=material_drive, port_plan=port_plan, rlc_metas=rlc_metas,
         sheet_impedance=sheet_impedance, sheet_coeffs=sheet_coeffs,
-        measurement=measurement)
+        measurement=measurement, _terminal_preparation=_terminal_preparation)
     invariants, carry = split(setup.invariants, setup.carry_init, layout, mesh,
                                waveforms=setup.src_waveforms, dt=grid.dt)
     waves = invariants['drives'].waves

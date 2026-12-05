@@ -38,6 +38,10 @@ def advance(product, stepper, *args, _operand_layout="grid", **kwargs):
     One-device and wrapped slab steps sample from the attached plan; the
     subgridded plan carries no channels (its runner owns sampling).
     """
+    observer = getattr(getattr(product, "_prepared_solve", None), "sim", None)
+    observer = getattr(observer, "_terminal_preparation", None)
+    if observer is not None:
+        kwargs["_terminal_preparation"] = observer
     operands = list(args)
     layout = _operand_layout
     plan = getattr(getattr(product, "_prepared_solve", None), "measurement", None)

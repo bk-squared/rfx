@@ -109,6 +109,7 @@ def run(
     record_dft: bool | tuple[bool, ...] = False,
     port_record_specs: tuple | None = None,
     measurement: object | None = None,
+    _terminal_preparation=None,
 ) -> SimResult:
     """Run a compiled FDTD simulation via ``jax.lax.scan``.
 
@@ -283,7 +284,7 @@ def run(
     if isinstance(materials, list):
         materials = materials.pop()
     _setup = _build_step_setup(
-        measurement=measurement,
+        measurement=measurement, _terminal_preparation=_terminal_preparation,
         grid=grid,
         materials=materials,
         boundary=boundary,

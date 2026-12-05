@@ -367,7 +367,7 @@ def _run_subgridded_once(
         cells = _wire_port_cells_f(pe)
         return cells[len(cells) // 2]
 
-    for pe in sim._ports:
+    for _terminal_port_index, pe in enumerate(sim._ports):
         if pe.is_soft_source:
             source_requests.append((pe, _pos_to_fine_idx(pe.position, pe.component), None))
             continue
@@ -393,6 +393,11 @@ def _run_subgridded_once(
             sigma_port = 1.0 / (pe.impedance * dx_f)
             mats_f = _stamp_lumped_sigma(mats_f, (i, j, k), sigma_port,
                                          pe.component)
+            observer = getattr(sim, "_terminal_preparation", None)
+            if observer is not None:
+                observer.stamped(f"port[{_terminal_port_index}]", fine_grid, mats_f, idx,
+                    pe.component, sigma_port, "subgridded fine stamp",
+                    metrics=(dx_f, dx_f, dx_f))
             if pec_mask_f is not None:
                 pec_mask_f = pec_mask_f.at[i, j, k].set(False)
 
@@ -404,6 +409,15 @@ def _run_subgridded_once(
     base_materials_coarse = with_components(base_materials_coarse, grid_coarse,
         periodic=tuple(a in grid_coarse.periodic_axes for a in "xyz"), high_wall=global_walls)
     mats_f = with_components(mats_f, fine_grid, periodic=(False,) * 3, high_wall=high_wall)
+    observer = getattr(sim, "_terminal_preparation", None)
+    if observer is not None:
+        from rfx.model.realization_legacy import refined_kernel
+        indices = [_pos_to_fine_idx(pe.position, pe.component) for pe in sim._probes]
+        root, _ = refined_kernel(sim, grid_coarse, base_materials_coarse,
+            pec_mask_coarse, fine_grid, mats_f, pec_mask_f, fine_masks, fine_entries,
+            (x_off, y_off, z_off), indices)
+        observer.unavailable(root, "run_subgridded",
+            "subgrid fine terminal/global connectivity and final application are not certified")
     sources_f, sources_c = subgrid_source_tables(
         source_requests, fine_grid, mats_f, n_steps, high_wall=high_wall,
         native="cb" if sim._boundary in ("cpml", "upml") else "raw",

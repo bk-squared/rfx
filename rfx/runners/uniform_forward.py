@@ -157,6 +157,8 @@ def _forward_from_materials(
             _v = _rlc_ov.get(_rlc_idx, {})
             materials = setup_rlc_materials(
                 grid, _rlc_spec, materials,
+                _terminal_preparation=getattr(self, "_terminal_preparation", None),
+                _terminal_owner=f"lumped_rlc[{_rlc_idx}]",
                 r_val=_v.get("R"), c_val=_v.get("C"),
             )
 
@@ -171,7 +173,7 @@ def _forward_from_materials(
         warn_unextendable_shapes([u for u in unextendable if not u.conductor])
 
     from rfx.sources.port_drive import PortSourceQueue
-    sources = PortSourceQueue()
+    sources = PortSourceQueue(preparation=getattr(self, "_terminal_preparation", None))
     mag_sources: list = []
     probes = []
     periodic_bool = resolve_periodic(grid, self._periodic_flags())
@@ -354,7 +356,9 @@ def _forward_from_materials(
             excitation=_drive_waveform,
             allow_in_absorber=pe.allow_in_absorber,
         )
-        materials = setup_lumped_port(grid, lp, materials)
+        materials = setup_lumped_port(grid, lp, materials,
+                _terminal_preparation=getattr(self, "_terminal_preparation", None),
+                _terminal_owner=f"port[{_port_index}]")
         if _drive_this_port:
             sources.defer(make_port_source, grid, lp, n_steps=n_steps)
             frozen_drive_requests.append((

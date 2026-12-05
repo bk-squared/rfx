@@ -205,7 +205,8 @@ def port_d_parallel(grid, position_ijk: tuple[int, int, int],
     return _axis_cell_sizes(grid, position_ijk)[axis]
 
 
-def setup_lumped_port(grid: Grid, port: LumpedPort, materials) -> object:
+def setup_lumped_port(grid: Grid, port: LumpedPort, materials, *,
+                      _terminal_preparation=None, _terminal_owner=None) -> object:
     """Fold port impedance into material conductivity at the port cell.
 
     Uses the 3D formula σ = d_parallel / (Z0 · d_perp1 · d_perp2)
@@ -216,7 +217,11 @@ def setup_lumped_port(grid: Grid, port: LumpedPort, materials) -> object:
     sp = port_sigma(grid, idx, port.component, port.impedance)
     port._drive_stamps.clear()
     port._drive_stamps[tuple(idx)] = (sp, 1 / port_d_parallel(grid, idx, port.component))
-    return stamp_lumped_sigma(materials, idx, sp, port.component)
+    materials = stamp_lumped_sigma(materials, idx, sp, port.component)
+    if _terminal_preparation is not None:
+        _terminal_preparation.stamped(_terminal_owner, grid, materials, idx,
+            port.component, sp, "setup_lumped_port")
+    return materials
 
 
 def _wire_port_cells(grid, port):

@@ -142,7 +142,7 @@ def wrap_uniform(context, layout, mesh, *, table, port_table=None, exchange_inte
 def prepare_uniform(grid, materials, pec_edges, sources, probes, layout, mesh,
                     *, n_steps, boundary, debye_spec, lorentz_spec, port_plan,
                     record_vref=True, tfsf=None, exchange_interval=1, rlc_metas=(),
-                    sheet_impedance=None, measurement=None):
+                    sheet_impedance=None, measurement=None, _terminal_preparation=None):
     """Form every spatial step operand from its owning slab's material rows."""
     from types import SimpleNamespace
     from jax.sharding import NamedSharding
@@ -192,6 +192,11 @@ def prepare_uniform(grid, materials, pec_edges, sources, probes, layout, mesh,
     local_materials, inverse, loss = realize_materials(
         owned_materials, grid, layout, mesh, cpml=use_cpml,
         debye=debye is not None, lorentz=lorentz is not None, uniform=True)
+    if _terminal_preparation is not None:
+        faces, _ = resolve_wall_faces(grid, (False,) * 3, None)
+        _terminal_preparation.device_count = layout.n_devices
+        _terminal_preparation.complete(grid, local_materials, local_pec_edges, faces,
+            layout=layout, inverse=inverse, loss=loss)
     local_materials = kernel_materials(local_materials,
         electric=debye is None and lorentz is None)
     pec_faces, pmc_faces = resolve_wall_faces(grid, (False,) * 3, None)
@@ -301,7 +306,8 @@ def prepare_uniform(grid, materials, pec_edges, sources, probes, layout, mesh,
 
 def run_wrapped_uniform(operands, sources, probes, layout, mesh, records, *, n_steps,
                 boundary, dispersion, port_plan, record_vref=True, tfsf=None,
-                exchange_interval=1, rlc_metas=(), sheet_impedance=None, measurement=None):
+                exchange_interval=1, rlc_metas=(), sheet_impedance=None, measurement=None,
+                _terminal_preparation=None):
     """Transfer dense setup operands to slabs before entering the time loop."""
     grid = operands[0]
     debye_spec, lorentz_spec = dispersion
@@ -311,7 +317,7 @@ def run_wrapped_uniform(operands, sources, probes, layout, mesh, records, *, n_s
         lorentz_spec=lorentz_spec, port_plan=port_plan, record_vref=record_vref,
         tfsf=tfsf, exchange_interval=exchange_interval, rlc_metas=rlc_metas,
         sheet_impedance=sheet_impedance,
-        measurement=measurement)
+        measurement=measurement, _terminal_preparation=_terminal_preparation)
     del debye_spec, lorentz_spec
     return run_prepared(prepared, records, mesh, n_steps=n_steps)
 

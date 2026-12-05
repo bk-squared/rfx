@@ -328,7 +328,12 @@ CORE_CONFIG_CHECKS: tuple[ConfigCheck, ...] = (
 )
 
 
-EXTRA_CONFIG_CHECKS: list[ConfigCheck] = []
+from rfx.preflight.terminal import check_lumped_terminal_contact
+
+
+EXTRA_CONFIG_CHECKS: list[ConfigCheck] = [
+    ConfigCheck("_validate_cfg_lumped_terminal_contact", check_lumped_terminal_contact, "ports"),
+]
 
 
 def register_config_check(check: ConfigCheck) -> ConfigCheck:

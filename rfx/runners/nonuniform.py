@@ -880,8 +880,10 @@ def run_nonuniform_path(sim, *, diagnostics=(), n_steps, compute_s_params=None, 
     # built without it is off by the element's own (eps + sigma*dt/2) ratio.
     if sim._lumped_rlc:
         from rfx.lumped import setup_rlc_materials
-        for spec in sim._lumped_rlc:
-            materials = setup_rlc_materials(grid, spec, materials)
+        for _terminal_rlc_index, spec in enumerate(sim._lumped_rlc):
+            materials = setup_rlc_materials(grid, spec, materials,
+            _terminal_preparation=getattr(sim, "_terminal_preparation", None),
+            _terminal_owner=f"lumped_rlc[{_terminal_rlc_index}]")
             materials_drive = setup_rlc_materials(grid, spec, materials_drive)
 
     # Smoothing / dual averaging above builds only the volume tensor.
@@ -890,7 +892,7 @@ def run_nonuniform_path(sim, *, diagnostics=(), n_steps, compute_s_params=None, 
     aniso_eps = finish_tensor_operands(materials, aniso_eps, None)
 
     from rfx.sources.port_drive import PortSourceQueue
-    sources = PortSourceQueue()
+    sources = PortSourceQueue(preparation=getattr(sim, "_terminal_preparation", None))
     source_grid = grid._replace(dt=field_grid(grid, field_dtype).dt)
     probes = []
     from rfx.model.graded_ports import assemble_graded_ports

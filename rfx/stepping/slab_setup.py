@@ -524,7 +524,8 @@ def finish(invariants, carry, layout, mesh, *, waveforms, dt=None):
 def build_setup(grid, materials, layout, mesh, n_steps, sources, probes, *,
                 pec_mask=None, occupancy=None, debye=None, lorentz=None,
                 cpml=False, cpml_state=None, emit_time_series=True, material_drive=None, port_plan=None,
-                rlc_metas=(), sheet_impedance=None, sheet_coeffs=None, measurement=None):
+                rlc_metas=(), sheet_impedance=None, sheet_coeffs=None, measurement=None,
+                _terminal_preparation=None):
     """Build the wrapped setup without a whole-domain _build_nu_scan."""
     from rfx.boundaries.setup import nonuniform_boundaries
     from rfx.boundaries.axes import resolve_cpml_axes
@@ -566,6 +567,12 @@ def build_setup(grid, materials, layout, mesh, n_steps, sources, probes, *,
     material_drive = (None,) * len(sources) if material_drive is None else material_drive
     if len(material_drive) != len(sources):
         raise ValueError('material_drive must contain one entry per source')
+    if _terminal_preparation is not None:
+        from rfx.boundaries.pec import resolve_wall_faces
+        faces, _ = resolve_wall_faces(grid, (False,) * 3)
+        _terminal_preparation.device_count = layout.n_devices
+        _terminal_preparation.complete(grid, staged, pec_mask, faces, layout=layout,
+            inverse=inverse, loss=loss)
     waves = slab_drive_columns(staged, debye, lorentz, sources, material_drive,
                                grid.dt, layout, mesh, n_steps)
     faces = None if cpml else {f'{a}_{s}' for a in 'xyz' for s in ('lo', 'hi')}

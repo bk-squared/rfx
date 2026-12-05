@@ -1,0 +1,296 @@
+"""Independent tiny lattice contacts and an explicitly bounded zero-clock pilot."""
+from dataclasses import asdict
+import json
+import time
+
+import numpy as np
+import pytest
+
+from rfx import Simulation
+from rfx.geometry.csg import Box
+
+
+class Unsampled:
+    def __call__(self, time):
+        raise AssertionError('terminal preparation sampled a source')
+
+
+def scene(component='ez', *, excite=True):
+    sim = Simulation(freq_max=10e9, domain=(.016, .016, .016), dx=.002,
+                     boundary='pec', cpml_layers=0)
+    sim.add_port((.008, .008, .008), component, impedance=50.,
+                 excite=excite, waveform=Unsampled() if excite else None)
+    return sim
+
+
+def test_zero_clock_pilot(monkeypatch):
+    import resource
+    import rfx.model.terminal_readback as reader
+    original = reader._report
+    metrics = []
+    def observed(request):
+        result = original(request)
+        metrics.append(dict(preparation_seconds=request.preparation_seconds,
+            traversal_seconds=request.graph_seconds, vertices=request.vertex_count,
+            edges=request.edge_count, grid_shape=list(request.root.grid.shape)))
+        return result
+    monkeypatch.setattr(reader, "_report", observed)
+    sim = scene()
+    started = time.perf_counter()
+    report = sim.port_terminal_readback()
+    first = time.perf_counter() - started
+    started = time.perf_counter()
+    again = sim.port_terminal_readback()
+    repeated = time.perf_counter() - started
+    assert asdict(report) == asdict(again)
+    assert report.schema == 'rfx.port_terminal_readback'
+    assert report.schema_version == 1
+    assert report.resolved_lane == 'run_uniform'
+    assert report.ports[0].load.application_state == 'applied'
+    assert report.ports[0].lower.node_index == [4, 4, 4]
+    assert report.ports[0].upper.node_index == [4, 4, 5]
+    print(json.dumps(dict(first_call_seconds=first, repeated_call_seconds=repeated,
+        record_bytes=len(json.dumps(asdict(report)).encode()),
+        host_peak_kib=resource.getrusage(resource.RUSAGE_SELF).ru_maxrss,
+        device_peak='UNMEASURED', preparations=metrics, time_steps=0)), flush=True)
+
+
+@pytest.mark.parametrize('component,axis', [('ex', 0), ('ey', 1), ('ez', 2)])
+def test_polarity_and_absent_endpoints(component, axis):
+    record = scene(component).port_terminal_readback().ports[0]
+    expected = [4, 4, 4]
+    expected[axis] += 1
+    assert record.lower.role == 'V_minus'
+    assert record.upper.role == 'V_plus'
+    assert record.upper.node_index == expected
+    assert record.lower.contact_state == record.upper.contact_state == 'no_contact'
+    assert record.relation is None
+
+
+def sheet_scene(count):
+    from rfx.mesh_edges import edge_aware_profiles
+    unit = 1 / 1024
+    domain = (16 * unit,) * 3
+    sheets = [Box((4 * unit, 4 * unit, z * unit),
+                  (12 * unit, 12 * unit, z * unit)) for z in (8, 10)[:count]]
+    profiles = edge_aware_profiles(domain, 2 * unit, sheets=sheets, axes='xyz',
+        faces={'x': [8 * unit], 'y': [8 * unit], 'z': [8 * unit, 10 * unit]})
+    sim = Simulation(freq_max=10e9, domain=domain, dx=2 * unit, boundary='pec',
+                     cpml_layers=0, **profiles)
+    sim.add_port((8 * unit,) * 3, 'ez', impedance=50., waveform=Unsampled())
+    for sheet in sheets:
+        sim.add(sheet, material='pec')
+    return sim
+
+
+def test_sheets_touch_the_two_terminals_through_tangential_edges():
+    record = sheet_scene(2).port_terminal_readback().ports[0]
+    assert record.lower.contact_state == record.upper.contact_state == 'contact'
+    assert record.lower.owner_ids == ['geometry[0]']
+    assert record.upper.owner_ids == ['geometry[1]']
+    assert record.relation == 'distinct_components'
+    assert record.lower.position_m == [8 / 1024] * 3
+    assert record.upper.position_m == [8 / 1024, 8 / 1024, 10 / 1024]
+
+
+def test_local_read_has_owners_without_partition():
+    sim = sheet_scene(1)
+    report = sim.port_terminal_readback(graph=False)
+    assert report.graph_status == 'not_requested'
+    record = report.ports[0]
+    assert record.lower.owner_ids == ['geometry[0]']
+    assert record.lower.component_id is None
+    assert record.relation is None
+    json.dumps(asdict(report), allow_nan=False)
+
+
+def test_remote_wire_path_unions_shared_vertices():
+    from rfx.geometry.csg import PolylineWire
+    sim = scene()
+    sim.add(PolylineWire(((.004, .008, .008), (.008, .008, .008)), radius=0), material='pec')
+    sim.add(PolylineWire(((.008, .008, .010), (.012, .008, .010)), radius=0), material='pec')
+    first = sim.port_terminal_readback().ports[0]
+    assert first.relation == 'distinct_components'
+    sim.add(PolylineWire(((.004, .008, .008), (.004, .008, .010),
+                          (.012, .008, .010)), radius=0), material='pec')
+    second = sim.port_terminal_readback().ports[0]
+    assert second.relation == 'same_component'
+    assert second.lower.owner_ids == second.upper.owner_ids == ['geometry[0]', 'geometry[1]', 'geometry[2]']
+
+
+def test_pre_release_and_applied_load_are_separate_facts():
+    sim = scene()
+    sim.add(Box((.004, .004, .004), (.012, .012, .012)), material='pec')
+    port = sim.port_terminal_readback().ports[0]
+    assert port.pre_release_pec is True
+    assert port.post_release_pec is False
+    assert port.edge_state == 'active'
+    assert port.load.application_state == 'applied'
+    assert port.relation == 'same_component'
+
+
+def test_boundary_contacts_of_a_normal_port_and_tangential_refusal():
+    from dataclasses import replace
+    from rfx.errors import RfxRefusal
+    sim = scene('ex')
+    sim._ports[0] = replace(sim._ports[0], position=(0., .008, .008))
+    port = sim.port_terminal_readback().ports[0]
+    assert port.lower.contact_state == 'contact'
+    assert port.upper.contact_state == 'no_contact'
+    assert 'boundary[x_lo]' in port.lower.owner_ids
+    assert port.edge_state == 'active'
+    sim._ports[0] = replace(sim._ports[0], component='ez')
+    with pytest.raises(RfxRefusal, match='PEC wall'):
+        sim.port_terminal_readback()
+
+
+def test_absorber_backing_final_suppression_keeps_stamp_facts():
+    sim = Simulation(freq_max=10e9, domain=(.016,) * 3, dx=.002,
+                     boundary='cpml', cpml_layers=2)
+    sim.add_port((-.004, .008, .008), 'ez', impedance=50., excite=False,
+                 allow_in_absorber=True)
+    port = sim.port_terminal_readback().ports[0]
+    assert port.edge_state == 'suppressed'
+    assert port.load.application_state == 'suppressed'
+    assert port.load.own_sigma_s_per_m == 10.
+    assert 'boundary[x_lo]' in port.lower.owner_ids
+
+
+def test_moved_declaration_recomputes_fingerprint_without_mutating_live_state():
+    from dataclasses import replace
+    sim = scene()
+    declarations = list(sim._ports)
+    state = dict(vars(sim))
+    first = sim.port_terminal_readback()
+    assert list(vars(sim)) == list(state)
+    assert all(vars(sim)[key] is value for key, value in state.items())
+    assert sim._ports == declarations
+    sim._ports[0] = replace(sim._ports[0], position=(.006, .008, .008))
+    second = sim.port_terminal_readback()
+    assert first.realization_fingerprint != second.realization_fingerprint
+    assert second.ports[0].resolved_edge_index == [3, 4, 4]
+
+
+def test_preflight_local_advisory_is_present_without_global_graph(monkeypatch):
+    import rfx.model.terminal_readback as reader
+    original = reader._graph
+    modes = []
+    def observed(*args, **kwargs):
+        modes.append(kwargs['global_graph'])
+        return original(*args, **kwargs)
+    monkeypatch.setattr(reader, '_graph', observed)
+    report = scene().preflight()
+    assert any(f.code == 'lumped.terminal_missing_contact' for f in report)
+    assert modes and modes == [False] * len(modes)
+
+
+def test_hand_graph_vertex_connectivity_ignores_diagonal_cell_proximity(monkeypatch):
+    from types import SimpleNamespace
+    from rfx.model.terminal_readback import _graph
+    shape = (5, 5, 5)
+    first = [np.zeros(shape, bool) for _ in range(3)]
+    second = [np.zeros(shape, bool) for _ in range(3)]
+    first[0][1, 2, 2] = True
+    second[2][2, 2, 2] = True
+    grid = SimpleNamespace(shape=shape, pec_faces=set(), pmc_faces={f'{a}_{s}' for a in 'xyz' for s in ('lo', 'hi')})
+    sim = SimpleNamespace(_boundary_spec=SimpleNamespace(conformal_faces=lambda: set()))
+    def entry(label, masks):
+        return SimpleNamespace(label=label, kind='wire', edges=lambda periodic, shape: masks)
+    entries = [entry('geometry[0]', first), entry('geometry[1]', second)]
+    context = SimpleNamespace(_entries=entries, omitted_pec_products=[])
+    monkeypatch.setattr('rfx.model.realization_context.context_from_conductors', lambda *a: context)
+    root = SimpleNamespace(grid=grid, periodic=(False,) * 3, sheet_impedance=(),
+                           pec_edges=tuple(a | b for a, b in zip(first, second)))
+    _, _, components, owners, reasons, _, _ = _graph(sim, root, global_graph=True)
+    assert not reasons
+    assert components[1, 2, 2] == components[2, 2, 3]
+    assert owners[components[1, 2, 2]] == {'geometry[0]', 'geometry[1]'}
+    second[2][2, 2, 2] = False
+    second[2][2, 3, 2] = True
+    root.pec_edges = tuple(a | b for a, b in zip(first, second))
+    _, _, components, _, reasons, _, _ = _graph(sim, root, global_graph=True)
+    assert not reasons
+    assert components[1, 2, 2] != components[2, 3, 2]
+
+
+def test_invariant_axis_never_invents_upper_node():
+    sim = Simulation(freq_max=10e9, domain=(.016,) * 3, dx=.002,
+                     mode='2d_tmz', boundary='pec', cpml_layers=0)
+    sim.add_port((.008, .008, 0.), 'ez', impedance=50., excite=False)
+    report = sim.port_terminal_readback()
+    port = report.ports[0]
+    assert report.graph_status == 'unavailable'
+    assert port.upper.node_index is None
+    assert port.upper.contact_state == 'unavailable'
+    assert port.relation is None
+    assert port.load.own_sigma_s_per_m == 10.
+    assert port.load.application_state == 'unavailable'
+
+
+def test_f0_sheet_names_its_unavailable_operator():
+    sim = scene('ex')
+    sim.add_thin_conductor(Box((0., 0., .008), (.016, .016, .008)),
+                           surface_impedance_f0=5e9)
+    port = sim.port_terminal_readback().ports[0]
+    assert port.lower.contact_state == 'unavailable'
+    assert port.load.own_sigma_s_per_m == 10.
+    assert port.load.application_state == 'unavailable'
+    assert any('surface_impedance_f0' in reason for reason in port.load.unavailable_reasons)
+
+
+def test_traced_accessor_has_named_refusal():
+    import jax
+    from dataclasses import replace
+    from rfx._traced_refusal import TracedStructureRefusal
+    def objective(x):
+        sim = scene()
+        sim._ports[0] = replace(sim._ports[0], position=(x, .008, .008))
+        return sim.port_terminal_readback().ports[0].load.own_sigma_s_per_m
+    with pytest.raises(TracedStructureRefusal, match='concrete|host-only'):
+        jax.jit(objective)(.008)
+
+
+def test_periodic_seam_uses_physical_endpoint_and_equivalence():
+    from rfx.boundaries.spec import BoundarySpec
+    from rfx import PolylineWire
+    sim = Simulation(freq_max=10e9, domain=(.016,) * 3, dx=.002,
+        boundary=BoundarySpec(x='periodic', y='pec', z='pec'), cpml_layers=0)
+    sim.add_port((.014, .008, .008), 'ex', impedance=50., waveform=Unsampled())
+    sim.add(PolylineWire(((0., .004, .008), (0., .012, .008)), radius=0), material='pec')
+    sim.add(PolylineWire(((.014, .004, .008), (.014, .012, .008)), radius=0), material='pec')
+    with pytest.raises(NotImplementedError, match='periodic axes'):
+        sim.port_terminal_readback()
+    port = sim.port_terminal_readback(execution='forward').ports[0]
+    assert port.lower.node_index == [7, 4, 4]
+    assert port.upper.node_index == [8, 4, 4]
+    assert port.upper.periodic_equivalent_index == [0, 4, 4]
+    assert port.upper.position_m == [.016, .008, .008]
+    assert port.lower.owner_ids == ['geometry[1]']
+    assert port.upper.owner_ids == ['geometry[0]']
+    assert port.relation == 'distinct_components'
+
+
+def test_declaration_reorder_preserves_partition():
+    from rfx import PolylineWire
+    sim = scene()
+    sim.add(PolylineWire(((.004, .008, .008), (.008, .008, .008)), radius=0), material='pec')
+    sim.add(PolylineWire(((.008, .008, .010), (.012, .008, .010)), radius=0), material='pec')
+    original = sim.port_terminal_readback().ports[0]
+    sim._geometry.reverse()
+    reordered = sim.port_terminal_readback().ports[0]
+    assert original.relation == reordered.relation == 'distinct_components'
+    assert original.lower.owner_ids == reordered.upper.owner_ids == ['geometry[0]']
+    assert original.upper.owner_ids == reordered.lower.owner_ids == ['geometry[1]']
+
+
+def test_subgrid_preserves_observed_fine_stamp_without_coarse_certification():
+    sim = scene(excite=False)
+    sim.add_refinement((.004, .012), ratio=2, validation='research')
+    port = sim.port_terminal_readback().ports[0]
+    assert port.lower.contact_state == port.upper.contact_state == 'unavailable'
+    assert port.lower.node_index is port.upper.node_index is None
+    assert port.load.own_sigma_s_per_m == 20.
+    assert port.load.primal_length_m == .001
+    assert port.load.own_stamp_stage == 'subgridded fine stamp'
+    assert port.load.application_state == 'unavailable'
+    assert port.relation is None

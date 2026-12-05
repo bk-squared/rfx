@@ -16,8 +16,10 @@ def fold(sim, grid, materials):
     """Fold before ports, using the same material stamp as one device."""
     if sim._lumped_rlc and sim._boundary_spec.pmc_faces():
         raise NotImplementedError('Multi-device add_lumped_rlc with PMC faces is not supported; use one device.')
-    for spec in sim._lumped_rlc:
-        materials = setup_rlc_materials(grid, spec, materials)
+    for _terminal_rlc_index, spec in enumerate(sim._lumped_rlc):
+        materials = setup_rlc_materials(grid, spec, materials,
+            _terminal_preparation=getattr(sim, "_terminal_preparation", None),
+            _terminal_owner=f"lumped_rlc[{_terminal_rlc_index}]")
     return materials
 
 

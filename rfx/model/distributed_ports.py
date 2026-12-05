@@ -86,7 +86,7 @@ def assemble(sim, grid, materials, conductors, cells, sheets, wires, *,
                     masks = masks if isinstance(masks, (tuple, list)) else [masks] * len(poles)
                     if any(m is None or np.any(np.asarray(m)[window]) for m in masks):
                         raise NotImplementedError('Graded multi-device port overrides on Debye/Lorentz live edges are not measured by the step2-graded-port-s design (D3b).')
-    queue = PortSourceQueue()
+    queue = PortSourceQueue(preparation=getattr(sim, "_terminal_preparation", None))
     material_drive: list[tuple[Any, Any] | tuple[Any, Any, Any, Any] | None] = []
     for index, pe in enumerate(sim._ports):
         if pe.is_soft_source:

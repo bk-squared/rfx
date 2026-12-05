@@ -5,6 +5,8 @@ from rfx.measurement.plan import build_measurement_plan
 
 
 def attach_measurement(sim, conductors, *, n_steps, path, grid=None, **inputs):
+    if getattr(sim, "_terminal_preparation", None) is not None:
+        return
     from rfx.model.conductors import PreparedSolve
     from rfx.measurement.identification import read_ringdown_probes
     identification = read_ringdown_probes(getattr(sim, "_probes", None), "attach_measurement")

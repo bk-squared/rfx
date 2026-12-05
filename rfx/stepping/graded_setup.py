@@ -307,7 +307,7 @@ def _build_nu_scan(
     aniso_eps: tuple | None = None,
     sheet_impedance=None,
     design_box=None,
-    measurement=None, field_dtype=None,
+    measurement=None, field_dtype=None, _terminal_preparation=None,
 ) -> _NUScanSetup:
     """Build the NU scan carry + step function (pure code motion).
 
@@ -405,6 +405,17 @@ def _build_nu_scan(
         sheet_coeffs = sheet_update_coeffs(
             sheet_impedance.sigma_sheet, materials, dt)
 
+    if _terminal_preparation is not None:
+        element_edges = tuple((i, m.component, (int(m.i), int(m.j), int(m.k)))
+                              for i, m in enumerate(rlc_metas)) if pinned_sheet_layout else ()
+        materials = with_graded_edge_keep(materials, pec_occupancy, pinned_sheet_layout,
+            grid=grid, sources=sources, waveguide_ports=waveguide_ports,
+            dtype=field_dtype or jnp.float32, sheet_edge_masks=pec_static_edge_masks,
+            periodic=tuple(a in grid.periodic_axes for a in "xyz"), cells=pec_mask,
+            sheets=pec_sheets, wires=pec_wires, element_edges=element_edges)
+        from rfx.model.pole_stability import refuse_subluminal_cells
+        refuse_subluminal_cells(materials, grid, step_grid.dt, design_box=design_box)
+        _terminal_preparation.complete(grid, materials, pec_edge_masks, _pec_faces_frozen)
     state = init_state((grid.nx, grid.ny, grid.nz), field_dtype=field_dtype)
     src_meta = [(s[0], s[1], s[2], s[3]) for s in sources]
     element_edges = tuple((i, m.component, (int(m.i), int(m.j), int(m.k)))

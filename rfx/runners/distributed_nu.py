@@ -494,7 +494,7 @@ def run_nonuniform_distributed_pec(
     gather_final_state: bool = True,
     material_drive=None,
     port_plan=None, msl_ports=False, rlc_metas=(),
-    prepare_only=False, slab_records=None, measurement=None,
+    prepare_only=False, slab_records=None, measurement=None, _terminal_preparation=None,
     sheet_impedance=None, sheet_coeffs=None,
 ) -> dict:
     """Phase 2B/2C/2D sharded NU scan body — hard PEC, ghost exchange,
@@ -782,7 +782,7 @@ def run_nonuniform_distributed_pec(
             material_drive=material_drive, debye=debye, lorentz=lorentz, cpml=use_cpml, cpml_state=cpml_state, port_plan=port_plan,
             prepare_only=prepare_only, slab_records=slab_records, rlc_metas=rlc_metas,
             sheet_impedance=sheet_impedance, sheet_coeffs=sheet_coeffs,
-            measurement=measurement)
+            measurement=measurement, _terminal_preparation=_terminal_preparation)
 
     # Defer the `Mesh` import to runtime so module import remains
     # lightweight (matches distributed_v2.py's pattern).
