@@ -469,6 +469,7 @@ def _build_nu_scan(
 
     sp_freqs, wp_meta, use_wire_ports = graded_accumulators(wire_ports, grid, s_param_freqs, carry_init)
     if 'wire_sparams' in carry_init:
+        import jax
         carry_init['_graded_sparam_comp'] = jax.tree.map(jnp.zeros_like, carry_init['wire_sparams'])
 
     if use_dft_planes:
