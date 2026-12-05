@@ -96,7 +96,7 @@ def walk(value, array, memo=None):
                 result = copy(value)
                 list.__setitem__(result, slice(None), children)
             else:
-                result = type(value)(*children) if hasattr(value, '_fields') else type(value)(children)
+                result = value._replace(**dict(zip(value._fields, children))) if hasattr(value, '_fields') else type(value)(children)
     elif isinstance(value, dict):
         mapped = {k: walk(v, array, memo) for k, v in value.items()}
         if any(mapped[k] is not v for k, v in value.items()):

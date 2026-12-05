@@ -12,7 +12,7 @@ import pytest
 from rfx import Simulation
 from rfx.measurement.echo_bound import bound_on_grid
 from rfx.measurement.flux_weights import grid_flux_monitor
-from rfx.model.host_assembly import single_committed_device
+from rfx.model.host_assembly import _DECISION, single_committed_device
 from rfx.model.waveguide_modes import PortMedium, WaveguidePort, init_waveguide_port, with_port_medium
 
 
@@ -134,6 +134,16 @@ def test_j2_216_uniform_waveguide_commits_all_port_flux_and_echo_leaves_to_targe
     _assert_all_jax_leaves_committed(res.freqs, dev1, 'freqs')
 
 
+def test_normalized_waveguide_commits_s_params_and_freqs_to_target():
+    dev0, dev1 = _devices()
+    with jax.default_device(dev0):
+        freqs = jax.device_put(jnp.linspace(8.2e9, 12.4e9, 3, dtype=jnp.float32), dev1)
+        res = _scene(freqs).compute_waveguide_s_matrix(
+            n_steps=4, normalize=True, skip_preflight=True)
+    _assert_all_jax_leaves_committed(res.s_params, dev1, 'normalized S')
+    _assert_all_jax_leaves_committed(res.freqs, dev1, 'normalized freqs')
+
+
 def test_j2_220_graded_waveguide_propagates_target_to_device_and_vacuum_reference(monkeypatch):
     dev0, dev1 = _devices()
     import rfx.runners.nonuniform as nonuniform
@@ -187,5 +197,17 @@ def test_unit_constructors_and_jit_passthrough():
         _assert_all_jax_leaves_committed(monitor, dev1, 'flux constructor')
         bound = bound_on_grid(grid, jax.device_put(jnp.asarray(1.0), dev1), (cfg,))
         _assert_all_jax_leaves_committed(bound, dev1, 'bound constructor')
+        host_n = jax.device_put(jnp.asarray(1.0), dev0)
+        token = _DECISION.set(dev0)
+        try:
+            host_bound = bound_on_grid(grid, host_n, (cfg,))
+            for name in ECHO_FIELDS:
+                _assert_all_jax_leaves_committed(host_bound[name], dev1, name)
+            _DECISION.set(None)
+            mixed_bound = bound_on_grid(grid, host_n, (cfg,))
+            for name in ('D', 'g'):
+                assert mixed_bound[name].committed is False, name
+        finally:
+            _DECISION.reset(token)
         traced = jax.jit(lambda n: bound_on_grid(grid, n))(jnp.asarray(1.0))
         assert set(traced) == set(ECHO_FIELDS)

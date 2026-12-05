@@ -1,5 +1,5 @@
 """Device echo bounds from the volume material model used by a runner."""
-from rfx.model.host_assembly import commit_to_device, single_committed_device
+from rfx.model.host_assembly import assembly_device, commit_to_device, single_committed_device
 import jax
 import jax.numpy as jnp
 import numpy as np
@@ -172,9 +172,12 @@ def bound_on_grid(grid, n, configs=(), *, group=None):
     if group is None:
         group = np.asarray(echo_group_factor(configs), dtype=np.float64)
     tau = _up(2 * distance * n / (299792458.0 * group), 4)
+    target = single_committed_device(n, configs)
+    if target is None and (host := assembly_device()) is not None and single_committed_device(n) == host:
+        target = single_committed_device(configs)
     return commit_to_device(dict(D=_outward_leaf(distance), g=_outward_leaf(group, lower=True),
                 n_max=jax.lax.stop_gradient(jnp.asarray(n, jnp.float32)), tau_max=tau),
-                            single_committed_device(n, configs))
+                            target)
 
 
 def runner_echo_bound(sim, grid, materials, *, freqs=None, debye=None, lorentz=None,
