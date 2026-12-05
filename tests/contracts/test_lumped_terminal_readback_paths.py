@@ -278,7 +278,7 @@ def test_existing_cross_trace_fields_are_unchanged_by_readback(mode):
 
 
 @pytest.mark.parametrize('execution', ['run', 'forward'])
-@pytest.mark.parametrize('family', ['coax', 'TF/SF', 'waveguide', 'Floquet'])
+@pytest.mark.parametrize('family', ['coax', 'TF/SF', 'TF/SF graded', 'waveguide', 'Floquet'])
 def test_excluded_direct_source_factories_refuse_before_evaluation(monkeypatch, execution, family):
     from rfx.errors import RfxRefusal, RfxUnsupported
     factory_calls = []
@@ -289,9 +289,10 @@ def test_excluded_direct_source_factories_refuse_before_evaluation(monkeypatch, 
         from tests.contracts.test_coax_port_model_and_drive import scene as coax_scene
         sim = coax_scene()
         monkeypatch.setattr('rfx.model.coax_port.build_coax_port_line', forbidden)
-    elif family == 'TF/SF':
+    elif family.startswith('TF/SF'):
+        mesh = {'dx_profile': [.002] * 8} if family == 'TF/SF graded' else {}
         sim = Simulation(freq_max=10e9, domain=(.016,) * 3, dx=.002,
-                         boundary='cpml', cpml_layers=4)
+                         boundary='cpml', cpml_layers=4, **mesh)
         sim.add_tfsf_source()
         monkeypatch.setattr('rfx.sources.tfsf.tfsf_from_declaration', forbidden)
     elif family == 'waveguide':
@@ -307,7 +308,8 @@ def test_excluded_direct_source_factories_refuse_before_evaluation(monkeypatch, 
         sim.add_floquet_port(.008, axis='z', f0=5e9)
         monkeypatch.setattr('rfx.floquet.floquet_port_source', forbidden)
     expected_refusal = RfxRefusal if family == 'waveguide' else RfxUnsupported
-    with pytest.raises(expected_refusal, match='port_terminal_readback.*' + family) as refusal:
+    diagnostic_family = 'TF/SF' if family.startswith('TF/SF') else family
+    with pytest.raises(expected_refusal, match='port_terminal_readback.*' + diagnostic_family) as refusal:
         sim.port_terminal_readback(execution=execution)
     assert type(refusal.value) is expected_refusal
     if family == 'waveguide':
