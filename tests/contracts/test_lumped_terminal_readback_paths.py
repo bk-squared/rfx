@@ -280,8 +280,10 @@ def test_existing_cross_trace_fields_are_unchanged_by_readback(mode):
 @pytest.mark.parametrize('execution', ['run', 'forward'])
 @pytest.mark.parametrize('family', ['coax', 'TF/SF', 'waveguide', 'Floquet'])
 def test_excluded_direct_source_factories_refuse_before_evaluation(monkeypatch, execution, family):
-    from rfx.errors import RfxUnsupported
+    from rfx.errors import RfxRefusal, RfxUnsupported
+    factory_calls = []
     def forbidden(*args, **kwargs):
+        factory_calls.append((args, kwargs))
         raise AssertionError('terminal getter evaluated an excluded direct source factory')
     if family == 'coax':
         from tests.contracts.test_coax_port_model_and_drive import scene as coax_scene
@@ -304,8 +306,14 @@ def test_excluded_direct_source_factories_refuse_before_evaluation(monkeypatch, 
                          boundary='cpml', cpml_layers=2)
         sim.add_floquet_port(.008, axis='z', f0=5e9)
         monkeypatch.setattr('rfx.floquet.floquet_port_source', forbidden)
-    with pytest.raises(RfxUnsupported, match='port_terminal_readback.*' + family):
+    expected_refusal = RfxRefusal if family == 'waveguide' else RfxUnsupported
+    with pytest.raises(expected_refusal, match='port_terminal_readback.*' + family) as refusal:
         sim.port_terminal_readback(execution=execution)
+    assert type(refusal.value) is expected_refusal
+    if family == 'waveguide':
+        assert 'blocking error(s)' in str(refusal.value)
+        assert 'waveguide preflight source preparation' in str(refusal.value)
+    assert factory_calls == []
 
 
 @pytest.mark.parametrize('execution', ['run', 'forward'])
