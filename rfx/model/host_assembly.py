@@ -83,6 +83,7 @@ def walk(value, array, memo=None):
             for name, child in changes.items():
                 object.__setattr__(result, name, child)
     elif (type(value) not in (tuple, list, dict)
+          and not (isinstance(value, tuple) and hasattr(value, '_fields'))
           and (len((flat := jax.tree.flatten(value))[0]) != 1 or flat[0][0] is not value)):
         leaves, tree = flat
         children = [walk(leaf, array, memo) for leaf in leaves]
@@ -205,3 +206,44 @@ def commit_product(root, host):
     for name in PRODUCT_FIELDS:
         object.__setattr__(root, name, walk(getattr(root, name), commit, memo))
     return root
+
+
+def single_committed_device(*inputs):
+    """Resolve one concrete committed device, refusing distributed ownership."""
+    committed = set()
+    usable = True
+
+    def collect(a):
+        nonlocal usable
+        if isinstance(a, jax.Array) and not isinstance(a, jax.core.Tracer) and a.committed:
+            if not a.is_fully_addressable or len(a.sharding.device_set) != 1:
+                usable = False
+            else:
+                committed.update(a.sharding.device_set)
+        return a
+
+    try:
+        walk(inputs, collect)
+    except (TypeError, ValueError):
+        return None
+    return next(iter(committed)) if usable and len(committed) == 1 else None
+
+
+def commit_to_device(value, target):
+    """Commit concrete single-device array leaves while passing tracers through."""
+    if target is None:
+        return value
+    from rfx.stepping.slab import place
+
+    def commit(a):
+        if (isinstance(a, jax.Array) and not isinstance(a, jax.core.Tracer)
+                and a.is_fully_addressable and len(a.sharding.device_set) == 1
+                and not (a.committed and a.sharding.device_set == {target})):
+            return place(a, target)
+        return a
+
+    return walk(value, commit)
+
+
+def commit_like(value, *sources):
+    return commit_to_device(value, single_committed_device(*sources))

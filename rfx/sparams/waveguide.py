@@ -330,6 +330,8 @@ def compute_waveguide_s_matrix(
         if entry_freqs.shape != freqs.shape or not np.allclose(np.asarray(entry_freqs), np.asarray(freqs)):
             raise ValueError("waveguide S-matrix requires matching frequency grids on all ports")
 
+    freqs = _waveguide_stages.commit_waveguide_target_freqs(freqs, eps_override, sigma_override, *(e.freqs for e in entries))
+
     if (any(profile is not None for profile in
             (self._dx_profile, self._dy_profile, self._dz_profile))
             and self._interface_eps == "dual_average"):
@@ -940,13 +942,8 @@ def _compute_waveguide_s_matrix_nu(
 
     original_entries = list(entries)
     for drive_idx in range(n_ports):
-        run_entries = [
-            _dc_replace(
-                e,
-                amplitude=calculator_drive(idx == drive_idx, amplitude=e.amplitude),
-            )
-            for idx, e in enumerate(original_entries)
-        ]
+        port_freqs, run_entries = _waveguide_stages.prepare_nu_drive_entries(
+            original_entries, drive_idx, port_freqs, calculator_drive, eps_override, sigma_override)
 
         # Device run: thread the public eps/sigma override (the
         # traced design variable) into the device Yee update so the

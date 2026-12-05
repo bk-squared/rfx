@@ -14,6 +14,7 @@ if TYPE_CHECKING:
     from rfx.grid import Grid
     from rfx.core.yee import MaterialArrays
 
+from rfx.model.host_assembly import commit_to_device, single_committed_device
 import jax.numpy as jnp
 import numpy as np
 from rfx.boundaries.axes import resolve_cpml_axes
@@ -632,15 +633,15 @@ def extract_waveguide_s_matrix(
 
     def _reset_cfg(cfg: WaveguidePortConfig, drive_enabled: bool) -> WaveguidePortConfig:
         zeros_t = jnp.zeros_like(cfg.v_probe_t, dtype=record_dtype)
-        return cfg._replace(
+        return commit_to_device(cfg._replace(
             src_amp=calculator_drive(drive_enabled, amplitude=cfg.src_amp),
             v_probe_t=zeros_t,
             v_ref_t=zeros_t,
             i_probe_t=zeros_t,
             i_ref_t=zeros_t,
             v_inc_t=zeros_t,
-            n_steps_recorded=jnp.zeros((), dtype=jnp.int32),
-        )
+            n_steps_recorded=jnp.zeros_like(cfg.n_steps_recorded),
+        ), single_committed_device(cfg))
 
     for drive_idx in range(n_ports):
         driven_cfgs = [
@@ -824,15 +825,15 @@ def extract_waveguide_s_matrix_flux(
 
     def _reset_cfg(cfg: WaveguidePortConfig, drive_enabled: bool) -> WaveguidePortConfig:
         zeros_t = jnp.zeros_like(cfg.v_probe_t, dtype=record_dtype)
-        return cfg._replace(
+        return commit_to_device(cfg._replace(
             src_amp=calculator_drive(drive_enabled, amplitude=cfg.src_amp),
             v_probe_t=zeros_t,
             v_ref_t=zeros_t,
             i_probe_t=zeros_t,
             i_ref_t=zeros_t,
             v_inc_t=zeros_t,
-            n_steps_recorded=jnp.zeros((), dtype=jnp.int32),
-        )
+            n_steps_recorded=jnp.zeros_like(cfg.n_steps_recorded),
+        ), single_committed_device(cfg))
 
     def _make_flux_monitors():
         from rfx.boundaries.pec import resolve_wall_faces
@@ -849,12 +850,12 @@ def extract_waveguide_s_matrix_flux(
             )
             for cfg in template_cfgs
         ]
-        return [mon._replace(
+        return [commit_to_device(mon._replace(
             e1_dft=mon.e1_dft.astype(complex_dtype),
             e2_dft=mon.e2_dft.astype(complex_dtype),
             h1_dft=mon.h1_dft.astype(complex_dtype),
             h2_dft=mon.h2_dft.astype(complex_dtype),
-        ) for mon in monitors]
+        ), single_committed_device(freqs)) for mon in monitors]
 
     common_run_kw = dict(
         boundary=boundary,
@@ -1161,15 +1162,15 @@ def extract_waveguide_s_params_normalized(
 
     def _reset_cfg(cfg: WaveguidePortConfig, drive_enabled: bool) -> WaveguidePortConfig:
         zeros_t = jnp.zeros_like(cfg.v_probe_t, dtype=record_dtype)
-        return cfg._replace(
+        return commit_to_device(cfg._replace(
             src_amp=calculator_drive(drive_enabled, amplitude=cfg.src_amp),
             v_probe_t=zeros_t,
             v_ref_t=zeros_t,
             i_probe_t=zeros_t,
             i_ref_t=zeros_t,
             v_inc_t=zeros_t,
-            n_steps_recorded=jnp.zeros((), dtype=jnp.int32),
-        )
+            n_steps_recorded=jnp.zeros_like(cfg.n_steps_recorded),
+        ), single_committed_device(cfg))
 
     common_run_kw = dict(
         boundary=boundary,

@@ -5,6 +5,7 @@ from __future__ import annotations
 from rfx.model.graded_admission import host_cells
 
 from typing import NamedTuple
+from rfx.model.host_assembly import commit_to_device, single_committed_device
 import warnings
 import jax.numpy as jnp
 import numpy as np
@@ -773,7 +774,7 @@ def init_waveguide_port(
         t0=t0, tau=tau, f0=f0, waveform=waveform, mode_profile=mode_profile,
         mode_type=port.mode_type, field_dtype=field_dtype)
 
-    return WaveguidePortConfig(
+    return commit_to_device(WaveguidePortConfig(
         x_index=port.x_index,
         ref_x=ref_x,
         probe_x=probe_x,
@@ -823,7 +824,7 @@ def init_waveguide_port(
         mode_indices=(int(m), int(n)),
         mode_profile=str(mode_profile),
         medium=medium,
-    )
+    ), single_committed_device(freqs))
 
 
 def _incident_table_build(*, length, f_c, medium, dt, dx, t0, tau,
@@ -947,7 +948,9 @@ def with_port_medium(cfg, medium):
         dft_total_steps=cfg.dft_total_steps, t0=cfg.src_t0, tau=cfg.src_tau,
         f0=cfg.src_fcen, waveform=cfg.waveform, mode_profile=cfg.mode_profile,
         mode_type=cfg.mode_type, field_dtype=cfg.e_inc_table.dtype)
-    return cfg._replace(medium=medium, f_cutoff=float(f_c), e_inc_table=e, h_inc_table=h)
+    return commit_to_device(
+        cfg._replace(medium=medium, f_cutoff=float(f_c), e_inc_table=e, h_inc_table=h),
+        single_committed_device(cfg))
 
 
 def _aperture_dA(cfg: WaveguidePortConfig) -> jnp.ndarray:
