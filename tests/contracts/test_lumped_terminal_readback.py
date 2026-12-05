@@ -235,6 +235,7 @@ def test_f0_sheet_names_its_unavailable_operator():
     assert port.lower.contact_state == 'unavailable'
     assert port.load.own_sigma_s_per_m == 10.
     assert port.load.application_state == 'unavailable'
+    assert port.edge_state == 'unavailable'
     assert any('surface_impedance_f0' in reason for reason in port.load.unavailable_reasons)
 
 
@@ -294,3 +295,121 @@ def test_subgrid_preserves_observed_fine_stamp_without_coarse_certification():
     assert port.load.own_stamp_stage == 'subgridded fine stamp'
     assert port.load.application_state == 'unavailable'
     assert port.relation is None
+
+
+def test_excited_subgrid_keeps_source_unsampled_before_unavailable_return():
+    sim = scene()
+    sim.add_refinement((.004, .012), ratio=2, validation='research')
+    port = sim.port_terminal_readback().ports[0]
+    assert port.load.own_sigma_s_per_m == 20.
+    assert port.edge_state == port.load.application_state == 'unavailable'
+    assert port.lower.node_index is port.upper.node_index is None
+
+
+@pytest.mark.parametrize('execution', ['run', 'forward'])
+def test_explicit_upml_boundary_spec_names_unavailable_edge_operator(execution):
+    from rfx.boundaries.spec import BoundarySpec
+    sim = Simulation(freq_max=10e9, domain=(.016,) * 3, dx=.002,
+                     boundary=BoundarySpec(x='upml', y='upml', z='upml'), cpml_layers=2)
+    sim.add_port((.008,) * 3, 'ez', impedance=50., waveform=Unsampled())
+    port = sim.port_terminal_readback(execution=execution).ports[0]
+    assert port.load.own_sigma_s_per_m == 10.
+    assert port.edge_state == port.load.application_state == 'unavailable'
+    assert 'UPML final E operator is not attributed' in port.unavailable_reasons
+
+
+@pytest.mark.parametrize('execution', ['run', 'forward'])
+def test_conformal_boundary_does_not_certify_a_staircase_contact(execution):
+    from rfx.boundaries.spec import Boundary, BoundarySpec
+    sim = Simulation(freq_max=10e9, domain=(.016,) * 3, dx=.002, cpml_layers=0,
+                     boundary=BoundarySpec(x=Boundary('pec', 'pec', conformal=True),
+                                           y='pec', z='pec'))
+    sim.add_port((.008,) * 3, 'ez', impedance=50., waveform=Unsampled())
+    port = sim.port_terminal_readback(execution=execution).ports[0]
+    assert port.lower.contact_state == port.upper.contact_state == 'unavailable'
+    assert port.relation is None
+    assert any('conformal' in reason for reason in port.unavailable_reasons)
+
+
+def test_finite_conductivity_contact_is_unavailable_with_known_scalar_load():
+    from tests.contracts.test_lumped_terminal_load_readback import bulk_scene
+    port = bulk_scene(50.).port_terminal_readback().ports[0]
+    assert port.lower.contact_state == port.upper.contact_state == 'unavailable'
+    assert port.relation is None
+    assert any('finite-conductivity contact' in reason for reason in port.unavailable_reasons)
+    assert port.edge_state == 'active'
+    assert port.load.application_state == 'applied'
+
+
+@pytest.mark.parametrize('operand,reason', [
+    ('nonbinary', 'nonbinary edge keep'),
+    ('missing', 'final component material row unavailable'),
+    ('tensor', 'tensor/conformal E operator'),
+])
+def test_injected_final_boundary_operands_are_explicitly_unavailable(monkeypatch, operand, reason):
+    """Exercise the boundary defensively; the accessor does not accept occupancy overrides."""
+    from dataclasses import replace
+    from types import SimpleNamespace
+    import rfx.model.terminal_readback as reader
+    original = reader._Preparation.complete
+    def injected(request, grid, materials, edges, faces, **kwargs):
+        if operand == 'nonbinary':
+            materials = materials._replace(edge_keep=tuple(np.full(grid.shape, .5, np.float32) for _ in range(3)))
+        elif operand == 'missing':
+            sigma = (*materials.components.sigma_update[:2], None)
+            materials = materials._replace(components=replace(materials.components, sigma_update=sigma))
+        else:
+            tensor = SimpleNamespace(eps=np.asarray(2., np.float32))
+            materials = materials._replace(components=replace(materials.components, tensor=tensor))
+        return original(request, grid, materials, edges, faces, **kwargs)
+    monkeypatch.setattr(reader._Preparation, 'complete', injected)
+    port = scene().port_terminal_readback().ports[0]
+    assert port.edge_state == port.load.application_state == 'unavailable'
+    assert reason in port.unavailable_reasons
+    assert reason in port.load.unavailable_reasons
+    assert port.load.own_sigma_s_per_m == 10.
+    assert port.load.aggregate_owner_ids == ['port[0]']
+    if operand == 'missing':
+        assert port.load.effective_operator['sigma_s_per_m'] is None
+        assert port.load.effective_operator['storage_dtype'] is None
+
+
+def test_refined_preflight_advisory_never_uses_a_coarse_terminal_graph(monkeypatch):
+    import rfx.model.terminal_readback as reader
+    calls = []
+    def forbidden(*args, **kwargs):
+        calls.append(True)
+        raise AssertionError('refined preflight built a coarse terminal graph')
+    monkeypatch.setattr(reader, '_graph', forbidden)
+    sim = scene(excite=False)
+    sim.add_refinement((.004, .012), ratio=2, validation='research')
+    report = sim.preflight()
+    findings = [f for f in report if f.code.startswith('lumped.terminal_')]
+    assert len(findings) == 1
+    assert findings[0].code == 'lumped.terminal_contact_unavailable'
+    assert 'subgrid terminal mapping unavailable' in str(findings[0])
+    assert calls == []
+
+
+def test_invalid_endpoint_preflight_boundary_refuses_before_graph(monkeypatch):
+    """The ordinary field_index high-face clamp makes this a defensive boundary case."""
+    from types import SimpleNamespace
+    import rfx.model.terminal_readback as reader
+    from rfx.preflight.terminal import check_lumped_terminal_contact
+    sim = scene('ex', excite=False)
+    root = sim._campaign_ctx().realized()
+    monkeypatch.setattr(sim, '_campaign_ctx', lambda: SimpleNamespace(
+        error=None, assembly_error=None, realized=lambda **kwargs: root))
+    monkeypatch.setattr('rfx.model.conductors.preview_port_stages', lambda sim, root: root)
+    monkeypatch.setattr('rfx._internal._grid_metric.field_index', lambda *args: (8, 4, 4))
+    calls, warnings = [], []
+    def forbidden(*args, **kwargs):
+        calls.append(True)
+        raise AssertionError('invalid endpoint reached a terminal graph')
+    monkeypatch.setattr(reader, '_graph', forbidden)
+    context = SimpleNamespace(warn=SimpleNamespace(warn=lambda message, **kwargs: warnings.append(message)))
+    check_lumped_terminal_contact(sim, context)
+    assert len(warnings) == 1
+    assert warnings[0].code == 'lumped.terminal_contact_unavailable'
+    assert 'outside physical node spine' in str(warnings[0])
+    assert calls == []

@@ -11,24 +11,36 @@ def check_lumped_terminal_contact(sim, context):
     ports = _ports(sim)
     if not ports:
         return
-    ctx = sim._campaign_ctx()
-    root = ctx.realized(defer_warnings=True) if ctx.error is None else None
-    reason = ctx.error or ctx.assembly_error
+    terminal_nodes, endpoint_reasons = {}, {}
+    root = None
+    if sim._refinement:
+        reasons = ['subgrid terminal mapping unavailable']
+    else:
+        ctx = sim._campaign_ctx()
+        root = ctx.realized(defer_warnings=True) if ctx.error is None else None
+        reasons = [] if root is not None else [str(
+            ctx.error or ctx.assembly_error or 'production conductor preparation unavailable')]
     if root is not None:
         staged = preview_port_stages(sim, root)
-        canonical, owners, _, _, reasons, _, _ = _graph(sim, staged, global_graph=False)
         if any(n == 1 for n in root.grid.shape) or sim._mode != '3d':
             reasons.append('2D/single-cell invariant axis')
-    else:
-        reasons = [str(reason or 'production conductor preparation unavailable')]
-    for owner, pe in ports:
-        if reasons:
-            code = 'lumped.terminal_contact_unavailable'
-            message = f'{owner} terminal contact unavailable: ' + '; '.join(reasons)
-        else:
+        for owner, pe in ports:
             lower = tuple(field_index(staged.grid, pe.position, pe.component))
             upper = list(lower)
             upper['xyz'.index(pe.component[1])] += 1
+            terminal_nodes[owner] = lower, tuple(upper)
+            if not all(0 <= n < root.grid.shape[a] + int(root.periodic[a] and root.grid.shape[a] > 1)
+                       for node in (lower, upper) for a, n in enumerate(node)):
+                endpoint_reasons[owner] = ['terminal outside physical node spine']
+        if not reasons and any(owner not in endpoint_reasons for owner, _ in ports):
+            canonical, owners, _, _, reasons, _, _ = _graph(sim, staged, global_graph=False)
+    for owner, pe in ports:
+        unavailable = reasons + endpoint_reasons.get(owner, [])
+        if unavailable:
+            code = 'lumped.terminal_contact_unavailable'
+            message = f'{owner} terminal contact unavailable: ' + '; '.join(unavailable)
+        else:
+            lower, upper = terminal_nodes[owner]
             lower_owners = sorted(owners.get(canonical(lower), ()))
             upper_owners = sorted(owners.get(canonical(tuple(upper)), ()))
             if lower_owners and upper_owners:

@@ -154,8 +154,6 @@ class _Preparation:
                        for face in faces for a in ['xyz'.index(face[0])] if a != axis)
             tensor = getattr(components, 'tensor', None)
             reasons = []
-            if self.sim._msl_ports:
-                reasons.append("aggregate load attribution for MSL port stamps unavailable")
             if self.sim._boundary == "upml":
                 reasons.append("UPML final E operator is not attributed")
             if tensor is not None and any(getattr(tensor, name, None) is not None
@@ -167,8 +165,11 @@ class _Preparation:
                     reasons.append('surface_impedance_f0 E-row replacement')
             if keep is not None and keep not in (0.0, 1.0):
                 reasons.append('nonbinary edge keep')
-            if components is None or sigma is None:
+            if components is None or sigma is None or epsilon is None:
                 reasons.append('final component material row unavailable')
+            edge_reasons = list(reasons)
+            if self.sim._msl_ports:
+                reasons.append("aggregate load attribution for MSL port stamps unavailable")
             suppressed = metal or wall or keep == 0.0
             if not suppressed and components is not None:
                 bulk_operand = operand_at(components.sigma[axis])
@@ -191,11 +192,12 @@ class _Preparation:
                     elif with_load == without_load:
                         reasons.append('stored load aggregate is indistinguishable at the final component row dtype')
             self.rows[owner] = dict(aggregate=aggregate, epsilon=epsilon, sigma=sigma,
-                keep=keep, suppressed=suppressed, reasons=reasons,
+                keep=keep, suppressed=suppressed, reasons=reasons, edge_reasons=edge_reasons,
                 operator=dict(producer='component material row', component=component,
                     epsilon_r=epsilon, sigma_s_per_m=sigma, edge_keep=keep,
                     pec=metal, boundary_pec=wall, owning_slab=rank,
-                    storage_dtype=None if components is None else str(components.sigma_update[axis].dtype)))
+                    storage_dtype=(None if components is None or components.sigma_update[axis] is None
+                                   else str(components.sigma_update[axis].dtype))))
         self.preparation_seconds = time.perf_counter() - self.started
         raise _PreparationComplete(self)
 
@@ -411,13 +413,15 @@ def _report(request):
             None if row is None else row['operator'], state, load_reasons)
         pre = False if request.pre_edges is None else bool(np.asarray(request.pre_edges[axis])[idx])
         post = False if root.pec_edges is None else bool(np.asarray(root.pec_edges[axis])[idx])
-        edge_state = 'unavailable' if row is None or invariant else 'suppressed' if row['suppressed'] else 'active'
+        edge_reasons = [] if row is None else row['edge_reasons']
+        edge_state = ('unavailable' if row is None or invariant or edge_reasons
+                      else 'suppressed' if row['suppressed'] else 'active')
         ports.append(_Port(owner, getattr(pe, "name", None), bool(pe.excite), pe.component,
             [float(p) for p in pe.position], list(idx),
             (None if lower.position_m is None or upper.position_m is None else
              [(a + b) / 2 for a, b in zip(lower.position_m, upper.position_m)]),
             'V=-integral(E dot dl) along the positive component axis', lower, upper,
-            relation, pre, post, edge_state, load, reasons))
+            relation, pre, post, edge_state, load, sorted(set(reasons + edge_reasons))))
     requested = None if request.devices is None else dict(
         selector_count=len(request.devices), resolved_device_count=request.device_count,
         resolved_lane=request.lane)

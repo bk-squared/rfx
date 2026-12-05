@@ -55,6 +55,44 @@ def test_actual_two_cpu_device_lane(execution, graded):
     print(dict(execution=execution, devices=[str(d) for d in devices], lane=report.resolved_lane))
 
 
+@pytest.mark.parametrize('execution', ['run', 'forward'])
+@pytest.mark.parametrize('graded', [False, True])
+@pytest.mark.parametrize('suppressed', [False, True])
+def test_two_cpu_pec_contacts_and_final_suppression(execution, graded, suppressed):
+    import numpy as np
+    from rfx import PolylineWire
+    from tests.contracts.test_lumped_terminal_readback import Unsampled
+    devices = jax.devices('cpu')[:2]
+    if len(devices) != 2:
+        pytest.skip('UNAVAILABLE: requires two CPU devices configured before JAX import')
+    mesh = {f'd{axis}_profile': [.002] * 8 for axis in 'xyz'} if graded else {}
+    sim = Simulation(freq_max=10e9, domain=(.016,) * 3, dx=.002,
+                     boundary='cpml' if suppressed else 'pec',
+                     cpml_layers=2 if suppressed else 0, **mesh)
+    position = (-.004, .008, .008) if suppressed else (.008,) * 3
+    sim.add_port(position, 'ez', impedance=50., excite=not suppressed,
+                 waveform=Unsampled() if not suppressed else None,
+                 allow_in_absorber=suppressed)
+    sim.add(PolylineWire(((.004, .008, .008), (.008, .008, .008)), radius=0), material='pec')
+    sim.add(PolylineWire(((.008, .008, .010), (.012, .008, .010)), radius=0), material='pec')
+    port = sim.port_terminal_readback(execution=execution, devices=devices).ports[0]
+    assert port.load.effective_operator['owning_slab'] is not None
+    expected_own = np.float32(1 / (50 * float(np.float32(.002)))) if graded else np.float32(10.)
+    assert float(np.nextafter(expected_own, np.float32(-np.inf))) <= port.load.own_sigma_s_per_m
+    assert port.load.own_sigma_s_per_m <= float(np.nextafter(expected_own, np.float32(np.inf)))
+    if suppressed:
+        assert port.edge_state == port.load.application_state == 'suppressed'
+        assert 'boundary[x_lo]' in port.lower.owner_ids
+    else:
+        assert port.edge_state == 'active'
+        assert port.load.application_state == 'applied'
+        assert port.lower.node_index == [4, 4, 4]
+        assert port.upper.node_index == [4, 4, 5]
+        assert port.lower.owner_ids == ['geometry[0]']
+        assert port.upper.owner_ids == ['geometry[1]']
+        assert port.relation == 'distinct_components'
+
+
 def test_forward_uniform_singleton_is_actual_slab_preparation():
     devices = jax.devices('cpu')[:1]
     report = scene().port_terminal_readback(execution='forward', devices=devices)
