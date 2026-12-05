@@ -41,19 +41,27 @@ def _validate_cfg_lumped_terminal_contact(self, _w):
         if not unavailable:
             lower, upper = terminal_nodes[owner]
             lower_key, upper_key = canonical(lower), canonical(upper)
-            unavailable = [
-                f'{role}: {"; ".join(unavailable_nodes[key])}'
-                for role, key in (('V_minus', lower_key), ('V_plus', upper_key))
-                if key in unavailable_nodes
-            ]
-        if unavailable:
-            code = 'lumped.terminal_contact_unavailable'
-            message = f'{owner} terminal contact unavailable: ' + '; '.join(unavailable)
-        else:
             lower_owners = sorted(owners.get(lower_key, ()))
             upper_owners = sorted(owners.get(upper_key, ()))
             if lower_owners and upper_owners:
                 continue
+            endpoints = (('V_minus', lower, lower_key, lower_owners),
+                         ('V_plus', upper, upper_key, upper_owners))
+            unavailable = [
+                f'{role}: {"; ".join(unavailable_nodes[key])}'
+                for role, _, key, role_owners in endpoints
+                if not role_owners and key in unavailable_nodes
+            ]
+            if unavailable:
+                unavailable.extend(
+                    f'{role} node={node}, owners=[]'
+                    for role, node, key, role_owners in endpoints
+                    if not role_owners and key not in unavailable_nodes
+                )
+        if unavailable:
+            code = 'lumped.terminal_contact_unavailable'
+            message = f'{owner} terminal contact unavailable: ' + '; '.join(unavailable)
+        else:
             code = 'lumped.terminal_missing_contact'
             message = (f'{owner} post-release local terminal contacts: '
                        f'V_minus node={lower}, owners={lower_owners}; '

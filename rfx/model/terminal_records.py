@@ -5,6 +5,14 @@ from dataclasses import dataclass
 
 @dataclass(frozen=True)
 class _Terminal:
+    """One terminal's contact and PEC-only component ID.
+
+    Finite-conductivity and dielectric bodies are excluded from galvanic
+    connectivity. With graph=True, owner_ids lists all PEC owners in the
+    connected component. With graph=False, it lists only PEC owners directly
+    incident at this node.
+    """
+
     role: str
     node_index: list[int] | None
     position_m: list[float] | None
@@ -36,6 +44,12 @@ class _Load:
 
 @dataclass(frozen=True)
 class _Port:
+    """One port's structure and load.
+
+    The relation compares the terminal IDs in the PEC-only galvanic graph,
+    which excludes finite-conductivity and dielectric bodies.
+    """
+
     port_id: str
     name: str | None
     excite: bool
@@ -56,7 +70,14 @@ class _Port:
 
 @dataclass(frozen=True)
 class PortTerminalReadback:
-    """Current selected preparation; values describe structure and discrete loads."""
+    """Structure and discrete loads from the current selected preparation.
+
+    graph_status describes the PEC-only galvanic graph used for terminal
+    component IDs and port relations. The graph excludes finite-conductivity
+    and dielectric bodies. Terminal owner_ids lists all PEC owners in the
+    connected component with graph=True, and only PEC owners directly incident
+    at the terminal node with graph=False.
+    """
 
     schema: str
     schema_version: int

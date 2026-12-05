@@ -603,16 +603,51 @@ def test_fingerprint_tracks_operator_declarations_with_fixed_products(declaratio
 def test_only_upper_endpoint_touches_pec_in_both_readers():
     unit = 1 / 1024
     sim = sheet_scene(0)
-    sim.add(Box((4 * unit, 4 * unit, 10 * unit),
-                (12 * unit, 12 * unit, 12 * unit)), material='pec')
+    sim.add(Box((0., 0., 10 * unit),
+                (16 * unit, 16 * unit, 10 * unit)), material='pec')
     port, = sim.port_terminal_readback().ports
     assert port.lower.contact_state == 'no_contact'
     assert port.upper.contact_state == 'contact'
+    assert port.upper.node_index == [4, 4, 5]
     assert port.upper.owner_ids == ['geometry[0]']
     finding, = [f for f in sim.preflight() if f.code.startswith('lumped.terminal_')]
     assert finding.code == 'lumped.terminal_missing_contact'
     assert "V_minus node=(4, 4, 4), owners=[]" in str(finding)
     assert "V_plus node=(4, 4, 5), owners=['geometry[0]']" in str(finding)
+
+
+def test_pec_contacts_take_precedence_over_fr4_at_both_terminals():
+    unit = 1 / 1024
+    sim = sheet_scene(2)
+    sim.add(Box((0., 0., 8 * unit), (16 * unit, 16 * unit, 10 * unit)), material='fr4')
+    port, = sim.port_terminal_readback().ports
+    assert port.lower.contact_state == port.upper.contact_state == 'contact'
+    assert port.lower.owner_ids == ['geometry[0]']
+    assert port.upper.owner_ids == ['geometry[1]']
+    assert port.lower.unavailable_reasons == port.upper.unavailable_reasons == []
+    assert port.relation == 'distinct_components'
+    assert [f for f in sim.preflight() if f.code.startswith('lumped.terminal_')] == []
+
+
+def test_preflight_flags_only_the_fr4_terminal_without_pec_contact():
+    unit = 1 / 1024
+    sim = sheet_scene(1)
+    sim.add(Box((0., 0., 8 * unit), (16 * unit, 16 * unit, 10 * unit)), material='fr4')
+    port, = sim.port_terminal_readback().ports
+    reason = 'geometry[1]: finite-conductivity contact operator'
+    assert port.lower.contact_state == 'contact'
+    assert port.lower.owner_ids == ['geometry[0]']
+    assert port.lower.component_id is not None
+    assert port.lower.unavailable_reasons == []
+    assert port.upper.contact_state == 'unavailable'
+    assert port.upper.owner_ids == []
+    assert port.upper.component_id is None
+    assert port.upper.unavailable_reasons == [reason]
+    assert port.relation is None
+    finding, = [f for f in sim.preflight() if f.code.startswith('lumped.terminal_')]
+    assert finding.code == 'lumped.terminal_contact_unavailable'
+    assert f'V_plus: {reason}' in str(finding)
+    assert 'V_minus' not in str(finding)
 
 
 @pytest.mark.parametrize('body', ['volume', 'film'])
@@ -647,6 +682,7 @@ def test_lossy_body_only_invalidates_the_terminal_it_touches(body):
     unavailable, missing = [f for f in sim.preflight() if f.code.startswith('lumped.terminal_')]
     assert unavailable.code == 'lumped.terminal_contact_unavailable'
     assert f'port[1] terminal contact unavailable: V_minus: {reason}' in str(unavailable)
+    assert 'V_plus node=(1, 1, 5), owners=[]' in str(unavailable)
     assert missing.code == 'lumped.terminal_missing_contact'
     assert 'port[2] post-release local terminal contacts' in str(missing)
 

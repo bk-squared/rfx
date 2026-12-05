@@ -508,15 +508,16 @@ def _report(request):
                                  'unavailable', None, [],
                                  graph_reasons or ['terminal outside physical node spine'])
             key = canonical(index)
-            lossy_reasons = unavailable.get(key, [])
-            local_reasons = graph_reasons + lossy_reasons
-            component = components.get(key) if status == 'complete' and not lossy_reasons else None
             local_owners = owners.get(key, set())
+            lossy_reasons = [] if local_owners else unavailable.get(key, [])
+            local_reasons = graph_reasons + lossy_reasons
+            component = components.get(key) if status == 'complete' else None
             all_owners = component_owners[component] if component is not None else local_owners
+            contact_state = ('unavailable' if graph_reasons else 'contact' if local_owners
+                             else 'unavailable' if lossy_reasons else 'no_contact')
             return _Terminal(role, list(index), [float(nodes[a][n]) for a, n in enumerate(index)],
                 list(key) if key != index else None,
-                'unavailable' if local_reasons else 'contact' if local_owners else 'no_contact',
-                component, [] if lossy_reasons else sorted(all_owners), local_reasons)
+                contact_state, component, sorted(all_owners), local_reasons)
 
         lower, upper = terminal(idx, 'V_minus', valid[0]), terminal(end, 'V_plus', valid[1])
         reasons = lower.unavailable_reasons + upper.unavailable_reasons
