@@ -5,6 +5,7 @@ from __future__ import annotations
 from functools import partial
 from typing import Any, NamedTuple
 
+import jax
 import jax.numpy as jnp
 
 from rfx.measurement.accumulators import plane_carry, flux_carry
@@ -354,7 +355,6 @@ def _build_nu_scan(
     use_lumped_rlc = len(rlc_metas) > 0
     runner_ntff, runner_moments = ntff_box, current_moments
     if measurement is not None:
-        import jax
         from rfx.measurement.accumulators import (
             plan_monitor_objects, validate_monitor_presence, validate_monitor_carries,
         )
@@ -469,7 +469,6 @@ def _build_nu_scan(
 
     sp_freqs, wp_meta, use_wire_ports = graded_accumulators(wire_ports, grid, s_param_freqs, carry_init)
     if 'wire_sparams' in carry_init:
-        import jax
         carry_init['_graded_sparam_comp'] = jax.tree.map(jnp.zeros_like, carry_init['wire_sparams'])
 
     if use_dft_planes:
@@ -564,14 +563,12 @@ def _build_nu_scan(
         "design_box_coeffs": design_box_coeffs,
     }
     if use_waveguide_ports:
-        import jax
         from rfx.measurement.waveguide_records import compile_waveguide_table
         with jax.ensure_compile_time_eval():
             invariants['waveguide_table'] = compile_waveguide_table(
                 grid, waveguide_meta, measurement=measurement, dtype=state.ex.dtype)
     plan_owners = None
     if measurement is not None:
-        import jax
         from rfx.measurement.projector import plan_tables
         from rfx.measurement.accumulators import plan_accumulator_meta
         with jax.ensure_compile_time_eval():

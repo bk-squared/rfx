@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import warnings
 import numpy as np
-from rfx.measurement.dft import compensated_add
+from rfx.measurement.port_sampler import _wire_dft_update_compensated
 from rfx.measurement.ringdown_port_s import _PortMeta, _port_vi
 
 
@@ -27,13 +27,15 @@ def _emulate_accumulators(lane: str, pm: _PortMeta, e32, h32, dt):
     def body(carry, xs):
         step_idx, e, hx, hy, hz = xs
         totals, comps = carry
-        v_dft, i_dft, _ = totals
+        v_dft, _, _ = totals
         v, v_port, i_val = _port_vi(lane, pm, None, e, hx, hy, hz)
         phase = port_dft_phase(step_idx, freqs, dt, dtype=v_dft.dtype)
-        i_phase = port_dft_phase(step_idx, freqs, dt, 'H', dtype=i_dft.dtype)
-        pairs = tuple(compensated_add(total, comp, term) for total, comp, term in zip(
-            totals, comps, (v * phase, i_val * i_phase, v_port * phase), strict=True))
-        return (tuple(p[0] for p in pairs), tuple(p[1] for p in pairs)), (v_port, i_val)
+        updated = _wire_dft_update_compensated(
+            (totals[0], totals[1], None, totals[2]),
+            (comps[0], comps[1], None, comps[2]),
+            (v, i_val, v_port), step_idx, freqs, dt, phase)
+        carry = tuple(tuple(channels[k] for k in (0, 1, 3)) for channels in updated)
+        return carry, (v_port, i_val)
 
     nf = int(freqs.shape[0])
     init = tuple(jnp.zeros(nf, dtype=np.asarray(a).dtype) for a in pm.accs)

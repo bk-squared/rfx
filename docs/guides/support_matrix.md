@@ -928,6 +928,8 @@ The eager `SParamProbe` updates, `extract_s_matrix`, `extract_s_matrix_wire`,
 `probe_loop`, `UniformSlabPorts.update`, `update_floquet_dft` and
 `update_overlap_dft` accumulate directly; `Simulation.run()` and
 `Simulation.forward()` use compensated port-spectrum accumulation.
+Compensated accumulation has been verified on CPU only so far; the GPU
+exactness check is pending.
 Measured in float32 on JAX 0.10.2 CPU, driver-vs-eager dump parity
 max|S_driver - S_eager| was 1.25e-7 (lumped) and 2.17e-7 (wire), both
 well below the 2e-3 parity bar. Active-case `Result.s_params` movement

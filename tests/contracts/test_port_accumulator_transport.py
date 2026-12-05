@@ -15,6 +15,8 @@ ROUTES = [(kind, graded, entry, 'fixed') for kind in ('wire', 'lumped')
           for graded in (False, True) for entry in ('run', 'forward')] + [
     ('refplane', False, 'run', 'fixed'),
     ('refplane', False, 'run', 'padded'),
+    ('refplane', False, 'run', 'chunked'),
+    ('refplane', False, 'run', 'decay'),
     ('wire', False, 'run', 'chunked'),
     ('lumped', True, 'run', 'chunked'),
     ('wire', False, 'run', 'decay'),
@@ -157,7 +159,7 @@ def test_live_two_mutation_meta_check(monkeypatch):
         judge.rejects(lambda: check_route(monkeypatch, route))
 
 
-def check_coax(patch, mutation=None, channel=None, *, padded=False):
+def check_coax(patch, mutation=None, channel=None, *, padded=False, entry='run', mode='fixed'):
     from rfx.stepping import uniform_loop
     from tests.contracts.test_coax_port_model_and_drive import scene
     sim = scene()
@@ -170,12 +172,13 @@ def check_coax(patch, mutation=None, channel=None, *, padded=False):
         result = result_type(*args, **kwargs)
         if mutation == 'publication':
             result = result._replace(coax_sparam_accs=jnp.zeros_like(result.coax_sparam_accs))
+        live.no_companions(result)
         publications.append(live.published_totals(result))
         live.judge_publication(publications[-1], 'coax')
         return result
     patch.setattr(uniform_loop, 'SimResult', published)
     with vector_pad.force_pad(live.forced_pad_target(grid)) if padded else nullcontext():
-        result = sim.run(n_steps=4, compute_s_params=True, s_param_freqs=live.BINS, skip_preflight=True)
+        result = live.call(sim, 'coax', entry, mode=mode)
     jax.effects_barrier()
     live.no_companions(result)
     live.judge_events(events)
@@ -327,3 +330,27 @@ def test_padded_coax_run(monkeypatch):
 
 def test_padded_coax_reset_mutation(monkeypatch):
     judge.rejects(lambda: check_coax(monkeypatch, 'reset', padded=True))
+
+
+COAX_TRANSPORT_ROUTES = [('forward', 'fixed'), ('run', 'chunked'), ('run', 'decay')]
+
+
+@pytest.mark.parametrize('entry,mode', COAX_TRANSPORT_ROUTES)
+def test_coax_additional_live_transport(monkeypatch, entry, mode):
+    check_coax(monkeypatch, entry=entry, mode=mode)
+
+
+@pytest.mark.parametrize('entry,mode', COAX_TRANSPORT_ROUTES)
+@pytest.mark.parametrize('mutation', ['reset', 'delete'])
+def test_coax_additional_transport_mutations(monkeypatch, entry, mode, mutation):
+    if mutation == 'delete':
+        with pytest.raises(KeyError):
+            check_coax(monkeypatch, mutation, entry=entry, mode=mode)
+    else:
+        judge.rejects(lambda: check_coax(monkeypatch, mutation, entry=entry, mode=mode))
+
+
+@pytest.mark.parametrize('mode', ['chunked', 'decay'])
+def test_refplane_additional_transport_missing_companion(monkeypatch, mode):
+    with pytest.raises(KeyError):
+        check_route(monkeypatch, ('refplane', False, 'run', mode), 'delete')
