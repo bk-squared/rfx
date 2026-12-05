@@ -59,7 +59,7 @@ def judge_publication(totals, kind, *, expected=2+2j, batch_shape=()):
             assert records.shape[-2] >= 3
             judge.exact(records, np.full(records.shape, expected, np.complex64))
             continue
-        assert len(records) == (2 if kind == 'refplane' else 1), (field, len(records))
+        assert len(records) == (4 if field == 'wire_refplane_sparams' else 2 if kind == 'refplane' else 1), (field, len(records))
         channels = PUBLISHED[field]
         for accs in records:
             assert len(accs) == (5 if field in ('wire_port_sparams', 'wire_sparams_raw') else 3)
