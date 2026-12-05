@@ -604,7 +604,7 @@ def test_only_upper_endpoint_touches_pec_in_both_readers():
     unit = 1 / 1024
     sim = sheet_scene(0)
     sim.add(Box((4 * unit, 4 * unit, 10 * unit),
-                (12 * unit, 12 * unit, 10 * unit)), material='pec')
+                (12 * unit, 12 * unit, 12 * unit)), material='pec')
     port, = sim.port_terminal_readback().ports
     assert port.lower.contact_state == 'no_contact'
     assert port.upper.contact_state == 'contact'
