@@ -70,8 +70,11 @@ along their own axis.
   Node planes are integer multiples of `dx` from the domain origin. Choosing
   `dx = h_sub / n` sets the laminate's thickness in cells but does not put its
   face on a node; the face's offset must also be a whole number of cells.
-  Otherwise the sheet snaps to the nearest node, and preflight reports the
-  offset.
+  Otherwise the sheet snaps to the nearest node, preflight reports the offset
+  (`sheet_plane_realized`), and on every mesh (an explicit `dx=` included) a
+  sheet or lossy film whose solved plane misses its declared plane by more than
+  1 % of the thinner adjacent layer is refused under `snap="strict"` (a warning
+  under `snap="declared"`).
 - The rule does not depend on axis order or mirroring.
 
 `sim.fidelity_report()` prints each conductor's drawn extent next to the

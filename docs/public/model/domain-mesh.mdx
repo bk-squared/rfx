@@ -225,6 +225,13 @@ side; there the offset has not been measured.
 
 Draw the geometry at its true size; do not shift it to compensate.
 
+When a conductor gap cannot hold the profile's ramps, `edge_aware_profiles`
+searches buildable gaps and, if none fits, raises `EdgeAwareProfileRefusal`
+(a `ValueError` subclass exported at top level from `rfx`) naming the nearest
+closing gaps and, where one exists, a smaller `dx` route separately for x and
+y/z. A `max_ratio` below `1.02` explains the search cutoff on failure, and a
+declared face outside the axis span is refused as an input error.
+
 ## Letting rfx choose the mesh
 
 `auto_configure` sizes the cell, the domain, the absorber and the run length
@@ -258,6 +265,12 @@ volumes at least one cell thick.
 
 If you create a `Simulation` without `dx`, rfx picks a mesh from the
 registered geometry within the declared domain, keeping the drawn positions.
+If a conductor would be refused on that automatic z mesh, rfx rebuilds z with
+every conductor plane on a node (no cell below a quarter of the local cell); a
+model that already passes keeps its mesh. Calling `add_refinement` on a model
+that needs this z conductor-plane rebuild is refused with the conflict named,
+and an x/y conductor-face refusal prints the automatic `dx` and the
+`edge_aware_profiles(..., axes="xyz")` call that replaces the mesh.
 See [Materials and Geometry](/rfx/model/materials/#freeze-the-mesh-before-placing-geometry-from-it)
 for placing geometry on an automatic mesh.
 

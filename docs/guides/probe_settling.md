@@ -11,21 +11,29 @@ print(settling_verdict(result.settling_db))  # pass, fail, or absent
 print(result.settling_witness)
 ```
 
-For each usable record, the common scorer compares mean power over the
-last tenth with peak power over the whole record, using `|u|²` for real
-or complex samples. The result is the largest ratio over the selected
-records, in dB. The existing comparison is `pass` at or below -40 dB.
+For each read frequency, the shared ring-down witness fits the poles still
+present after the source ends (multichannel matrix pencil on two windows, with
+partial SVD on long post-run settling windows when within the Hankel rounding
+bound) and bounds the share of the DFT still ringing past the record's end.
+The result `settling_db` is the worst share over the frequencies read, in dB:
+`pass` requires at most −40 dB (1 % in amplitude) and an identification window
+holding at least 2.05 longest round trips of the realized domain and materials
+(`settling_echo_bound`). `settling_witness["status"]` is `pass`, `fail`,
+`undetermined`, or `absent` (only `pass` is a pass).
 
-No registered user probes, no retained samples, fewer than ten samples,
-or no record above the storage-format coverage floor produce `absent`.
-`settling_db` is then `None`; this is never a passing result. The floor
-is the existing smallest-normal-amplitude criterion required to represent
-the -40 dB decision. The witness names skipped records. Automatic source
-probes and library-internal port probes cannot substitute for user probes.
-Any selected record containing NaN or Inf makes the diagnostic unavailable,
-even if another record decays. Invalid records are named separately from
-underflow skips. Amplitude scaling before squaring prevents finite large
-or small records from overflowing or underflowing the power calculation.
+When a run reads no frequencies (probes only), or has no usable post-source
+probe/port record, `settling_witness["status"]` is `absent` (`settling_db` is
+`None`, never a pass). When the source has not ended, coverage is not met, the
+post-source window is too short, a growing pole is found, the two windows
+disagree on which frequencies pass, or identification exceeds the memory bound,
+`status` is `undetermined` (`settling_db` is `NaN` or `None`, never a pass) and
+`reason` says why. When the 2.05 round-trip echo bound is not met, a passing
+tail check is demoted to `undetermined` (`settling_db` becomes `NaN`), while an
+already failing result stays `fail` with its finite `settling_db`
+(`echo_bound_refused` is set to `True` in both cases). Any selected record
+containing NaN or Inf makes the diagnostic unavailable.
+Automatic source probes and library-internal port probes cannot substitute for
+user probes on bare field/NTFF/DFT runs.
 
 This is a probe-record decay diagnostic for ring-down measurements. A
 passing record does not certify all spatial modes, global field energy,
