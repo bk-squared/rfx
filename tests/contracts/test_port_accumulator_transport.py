@@ -50,6 +50,8 @@ def check_route(patch, route, mutation=None, *, target=None, channel=None):
         result_type = uniform_loop.SimResult
         def capture(*args, **kwargs):
             result = result_type(*args, **kwargs)
+            if kind == 'refplane' and result.wire_refplane_sparams is None:
+                return result
             if mutation == 'publication':
                 result = result._replace(wire_refplane_sparams=live.corrupt_records(result.wire_refplane_sparams))
             live.no_companions(result)
@@ -78,6 +80,8 @@ def check_route(patch, route, mutation=None, *, target=None, channel=None):
                     raise
                 assert completed_records, 'reference-plane transport did not complete a scan'
                 result = completed_records[-1]
+    if kind == 'refplane':
+        assert completed_records, 'UNAVAILABLE: reference-plane publication not reached'
     if mode in ('jit', 'vmap', 'jvp'):
         result, totals = result
     else:

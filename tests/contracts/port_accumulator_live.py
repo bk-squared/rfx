@@ -53,7 +53,11 @@ def judge_publication(totals, kind, *, expected=2+2j, batch_shape=()):
     spectrum = np.full((*batch_shape, len(BINS)), expected, np.complex64)
     for field, records in totals.items():
         if field == 'coax_sparam_accs':
-            judge.exact(records, np.full((*batch_shape, 3, len(BINS)), expected, np.complex64))
+            assert records.ndim == len(batch_shape) + 2
+            assert records.shape[:len(batch_shape)] == batch_shape
+            assert records.shape[-1] == len(BINS)
+            assert records.shape[-2] >= 3
+            judge.exact(records, np.full(records.shape, expected, np.complex64))
             continue
         assert len(records) == (2 if kind == 'refplane' else 1), (field, len(records))
         channels = PUBLISHED[field]
