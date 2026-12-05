@@ -68,15 +68,12 @@ def test_polarity_and_absent_endpoints(component, axis):
 
 
 def sheet_scene(count):
-    from rfx.mesh_edges import edge_aware_profiles
     unit = 1 / 1024
     domain = (16 * unit,) * 3
-    sheets = [Box((4 * unit, 4 * unit, z * unit),
-                  (12 * unit, 12 * unit, z * unit)) for z in (8, 10)[:count]]
-    profiles = edge_aware_profiles(domain, 2 * unit, sheets=sheets, axes='xyz',
-        faces={'x': [8 * unit], 'y': [8 * unit], 'z': [8 * unit, 10 * unit]})
+    sheets = [Box((33 * unit / 10, 33 * unit / 10, z * unit),
+                  (127 * unit / 10, 127 * unit / 10, z * unit)) for z in (8, 10)[:count]]
     sim = Simulation(freq_max=10e9, domain=domain, dx=2 * unit, boundary='pec',
-                     cpml_layers=0, **profiles)
+                     cpml_layers=0)
     sim.add_port((8 * unit,) * 3, 'ez', impedance=50., waveform=Unsampled())
     for sheet in sheets:
         sim.add(sheet, material='pec')
