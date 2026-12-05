@@ -325,15 +325,13 @@ CORE_CONFIG_CHECKS: tuple[ConfigCheck, ...] = (
     ConfigCheck("_validate_cfg_waveguide_port_span",
                 lambda sim, c: sim._validate_cfg_waveguide_port_span(c.warn),
                 "waveguide_port_span"),
+    ConfigCheck("_validate_cfg_lumped_terminal_contact",
+                lambda sim, c: sim._validate_cfg_lumped_terminal_contact(c.warn),
+                "ports"),
 )
 
 
-from rfx.preflight.terminal import check_lumped_terminal_contact
-
-
-EXTRA_CONFIG_CHECKS: list[ConfigCheck] = [
-    ConfigCheck("_validate_cfg_lumped_terminal_contact", check_lumped_terminal_contact, "ports"),
-]
+EXTRA_CONFIG_CHECKS: list[ConfigCheck] = []
 
 
 def register_config_check(check: ConfigCheck) -> ConfigCheck:

@@ -242,11 +242,13 @@ def test_independent_red_mutations_restored_green(tmp_path):
     load = 'tests/contracts/test_lumped_terminal_load_readback.py'
     cases = [
         ('reader_off', 'rfx/preflight/_registry.py',
-         '    ConfigCheck("_validate_cfg_lumped_terminal_contact", check_lumped_terminal_contact, "ports"),',
+         '    ConfigCheck("_validate_cfg_lumped_terminal_contact",\n'
+         '                lambda sim, c: sim._validate_cfg_lumped_terminal_contact(c.warn),\n'
+         '                "ports"),',
          '', contact + '::test_preflight_local_advisory_is_present_without_global_graph'),
         ('wrong_endpoint', 'rfx/model/terminal_readback.py',
-         '        upper[axis] += 1', '        upper[axis] += 2',
-         contact + '::test_polarity_and_absent_endpoints'),
+         'n + (a == axis)', 'n + 2 * (a == axis)',
+         contact + '::test_only_upper_endpoint_touches_pec_in_both_readers'),
         ('primal_for_dual', 'rfx/model/graded_ports.py',
          '                d_perp1, d_perp2 = dual_yj, dual_zk',
          '                d_perp1, d_perp2 = dyj, port_metric(_dz_m[k], _z_host)',

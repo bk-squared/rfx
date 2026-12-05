@@ -189,7 +189,8 @@ def test_preflight_local_advisory_is_present_without_global_graph(monkeypatch):
         return original(*args, **kwargs)
     monkeypatch.setattr(reader, '_graph', observed)
     report = scene().preflight()
-    assert any(f.code == 'lumped.terminal_missing_contact' for f in report)
+    finding, = [f for f in report if f.code == 'lumped.terminal_missing_contact']
+    assert finding.source == '_validate_cfg_lumped_terminal_contact'
     assert modes and modes == [False] * len(modes)
 
 
@@ -202,7 +203,7 @@ def test_hand_graph_vertex_connectivity_ignores_diagonal_cell_proximity(monkeypa
     first[0][1, 2, 2] = True
     second[2][2, 2, 2] = True
     grid = SimpleNamespace(shape=shape, pec_faces=set(), pmc_faces={f'{a}_{s}' for a in 'xyz' for s in ('lo', 'hi')})
-    sim = SimpleNamespace(_geometry=[])
+    sim = SimpleNamespace(_geometry=[], _ports=[])
     def entry(label, masks):
         return SimpleNamespace(label=label, kind='wire', edges=lambda periodic, shape: masks)
     entries = [entry('geometry[0]', first), entry('geometry[1]', second)]
@@ -210,14 +211,14 @@ def test_hand_graph_vertex_connectivity_ignores_diagonal_cell_proximity(monkeypa
     monkeypatch.setattr('rfx.model.realization_context.context_from_conductors', lambda *a, **kw: context)
     root = SimpleNamespace(grid=grid, periodic=(False,) * 3, sheet_impedance=(), geometry_masks={},
                            pec_edges=tuple(a | b for a, b in zip(first, second)))
-    _, _, components, owners, reasons, _, _ = _graph(sim, root, global_graph=True)
+    _, _, components, owners, reasons, _, _, _ = _graph(sim, root, global_graph=True)
     assert not reasons
     assert components[1, 2, 2] == components[2, 2, 3]
     assert owners[components[1, 2, 2]] == {'geometry[0]', 'geometry[1]'}
     second[2][2, 2, 2] = False
     second[2][2, 3, 2] = True
     root.pec_edges = tuple(a | b for a, b in zip(first, second))
-    _, _, components, _, reasons, _, _ = _graph(sim, root, global_graph=True)
+    _, _, components, _, reasons, _, _, _ = _graph(sim, root, global_graph=True)
     assert not reasons
     assert components[1, 2, 2] != components[2, 3, 2]
 
@@ -411,7 +412,6 @@ def test_invalid_endpoint_preflight_boundary_refuses_before_graph(monkeypatch):
     """The ordinary field_index high-face clamp makes this a defensive boundary case."""
     from types import SimpleNamespace
     import rfx.model.terminal_readback as reader
-    from rfx.preflight.terminal import check_lumped_terminal_contact
     sim = scene('ex', excite=False)
     root = sim._campaign_ctx().realized()
     monkeypatch.setattr(sim, '_campaign_ctx', lambda: SimpleNamespace(
@@ -423,8 +423,8 @@ def test_invalid_endpoint_preflight_boundary_refuses_before_graph(monkeypatch):
         calls.append(True)
         raise AssertionError('invalid endpoint reached a terminal graph')
     monkeypatch.setattr(reader, '_graph', forbidden)
-    context = SimpleNamespace(warn=SimpleNamespace(warn=lambda message, **kwargs: warnings.append(message)))
-    check_lumped_terminal_contact(sim, context)
+    warning_sink = SimpleNamespace(warn=lambda message, **kwargs: warnings.append(message))
+    sim._validate_cfg_lumped_terminal_contact(warning_sink)
     assert len(warnings) == 1
     assert warnings[0].code == 'lumped.terminal_contact_unavailable'
     assert 'outside physical node spine' in str(warnings[0])
@@ -598,3 +598,89 @@ def test_fingerprint_tracks_operator_declarations_with_fixed_products(declaratio
     else:
         sim.add_msl_port((.004, .008, .004), width=.004, height=.002, excite=False)
     assert _fingerprint(sim, root, {}, {}) != before
+
+
+def test_only_upper_endpoint_touches_pec_in_both_readers():
+    unit = 1 / 1024
+    sim = sheet_scene(0)
+    sim.add(Box((4 * unit, 4 * unit, 10 * unit),
+                (12 * unit, 12 * unit, 10 * unit)), material='pec')
+    port, = sim.port_terminal_readback().ports
+    assert port.lower.contact_state == 'no_contact'
+    assert port.upper.contact_state == 'contact'
+    assert port.upper.owner_ids == ['geometry[0]']
+    finding, = [f for f in sim.preflight() if f.code.startswith('lumped.terminal_')]
+    assert finding.code == 'lumped.terminal_missing_contact'
+    assert "V_minus node=(4, 4, 4), owners=[]" in str(finding)
+    assert "V_plus node=(4, 4, 5), owners=['geometry[0]']" in str(finding)
+
+
+@pytest.mark.parametrize('body', ['volume', 'film'])
+def test_lossy_body_only_invalidates_the_terminal_it_touches(body):
+    unit = 1 / 1024
+    sim = sheet_scene(2)
+    baseline, = sim.port_terminal_readback().ports
+    sim.add_port((2 * unit, 2 * unit, 8 * unit), 'ez', impedance=50., excite=False)
+    sim.add_port((14 * unit, 14 * unit, 8 * unit), 'ez', impedance=50., excite=False)
+    if body == 'volume':
+        sim.add_material('loss', eps_r=2., sigma=100.)
+        sim.add(Box((.5 * unit, .5 * unit, 6 * unit),
+                    (3.5 * unit, 3.5 * unit, 8 * unit)), material='loss')
+        reason = 'geometry[2]: finite-conductivity contact operator'
+    else:
+        sim.add_thin_conductor(
+            Box((0., 0., 8 * unit), (4 * unit, 4 * unit, 8 * unit)),
+            sigma_bulk=100., thickness=unit / 2)
+        reason = 'thin_conductor[0]: finite-conductivity contact operator'
+    untouched, touched, floating = sim.port_terminal_readback().ports
+    assert untouched.lower == baseline.lower
+    assert untouched.upper == baseline.upper
+    assert untouched.relation == baseline.relation == 'distinct_components'
+    assert touched.lower.contact_state == 'unavailable'
+    assert touched.lower.component_id is None
+    assert touched.lower.owner_ids == []
+    assert touched.lower.unavailable_reasons == [reason]
+    assert touched.upper.contact_state == 'no_contact'
+    assert touched.upper.unavailable_reasons == []
+    assert touched.relation is None
+    assert floating.lower.contact_state == floating.upper.contact_state == 'no_contact'
+    unavailable, missing = [f for f in sim.preflight() if f.code.startswith('lumped.terminal_')]
+    assert unavailable.code == 'lumped.terminal_contact_unavailable'
+    assert f'port[1] terminal contact unavailable: V_minus: {reason}' in str(unavailable)
+    assert missing.code == 'lumped.terminal_missing_contact'
+    assert 'port[2] post-release local terminal contacts' in str(missing)
+
+
+@pytest.mark.parametrize('traced', [False, True])
+@pytest.mark.parametrize('override,dtype', [
+    ('pec_mask_override', 'bool'),
+    ('pec_occupancy_override', 'float32'),
+])
+def test_forward_reports_call_local_pec_contact_override(monkeypatch, override, dtype, traced):
+    import jax
+    import jax.numpy as jnp
+
+    sim = scene(excite=False)
+    findings = []
+    gate = sim._run_preflight_gate
+
+    def observe(issues, **kwargs):
+        findings.extend(f for f in issues if f.code.startswith('lumped.terminal_'))
+        return gate(issues, **kwargs)
+
+    monkeypatch.setattr(sim, '_run_preflight_gate', observe)
+    mask = jnp.zeros(sim._campaign_ctx().grid.shape, dtype=dtype)
+    def forward(value):
+        sim.forward(n_steps=2, **{override: value})
+
+    with pytest.warns(UserWarning, match=f'terminal contact unavailable: active {override}'):
+        if traced:
+            jax.make_jaxpr(forward)(mask)
+        else:
+            forward(mask)
+    finding, = findings
+    assert finding.code == 'lumped.terminal_contact_unavailable'
+    assert finding.source == '_validate_cfg_lumped_terminal_contact'
+    assert override in str(finding)
+    terminal_finding, = [f for f in sim.preflight() if f.code.startswith('lumped.terminal_')]
+    assert terminal_finding.code == 'lumped.terminal_missing_contact'

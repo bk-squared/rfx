@@ -123,6 +123,7 @@ from rfx.preflight.realization import (
 class _PreflightMixin:
     """Preflight / validation methods mixed into :class:`Simulation`."""
 
+    from rfx.preflight.terminal import _validate_cfg_lumped_terminal_contact
     from rfx.preflight.sources import _validate_tfsf_vacuum_boundary
     _validate_tfsf_vacuum_boundary = staticmethod(_validate_tfsf_vacuum_boundary)
 

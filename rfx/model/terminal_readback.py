@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from copy import deepcopy
 from dataclasses import fields, is_dataclass, replace
+from itertools import product
 import hashlib
 import json
 import math
@@ -306,12 +307,54 @@ class _Preparation:
         return result
 
 
+def _lumped_endpoints(grid, periodic, port):
+    """Return the driven edge's two nodes and their physical spine validity."""
+    from rfx._internal._grid_metric import field_index
+
+    lower = tuple(map(int, field_index(grid, port.position, port.component)))
+    axis = 'xyz'.index(port.component[1])
+    upper = tuple(n + (a == axis) for a, n in enumerate(lower))
+    limits = tuple(n + int(wrap and n > 1) for n, wrap in zip(grid.shape, periodic))
+    valid = tuple(all(0 <= n < limit for n, limit in zip(node, limits))
+                  for node in (lower, upper))
+    return lower, upper, valid
+
+
+def _lossy_volume_contacts(mask, nodes, periodic):
+    """Select terminal nodes incident to any realized material cell."""
+    mask = np.asarray(mask, dtype=bool)
+    limits = tuple(n - int(not wrap and n > 1) for n, wrap in zip(mask.shape, periodic))
+    for node in nodes:
+        incident = []
+        for n, size, wrap in zip(node, limits, periodic):
+            incident.append(tuple(i % size if wrap else i for i in (n - 1, n)
+                                  if wrap or 0 <= i < size))
+        if any(mask[cell] for cell in product(*incident)):
+            yield node
+
+
+def _lossy_film_edges(root, conductor, cells):
+    """Read tangential support on the production film plane from realized coverage."""
+    import jax.numpy as jnp
+    from rfx.model.materials import edge_coverage_weights
+    from rfx.model.thin_conductors import dc_film_plane
+
+    normal, plane = dc_film_plane(conductor.shape, root.grid)
+    footprint = np.any(np.asarray(cells, dtype=bool), axis=normal, keepdims=True)
+    field = jnp.broadcast_to(footprint, root.grid.shape).astype(root.materials.sigma.dtype)
+    weights = edge_coverage_weights(root.grid, field, root.periodic)
+    dims = [1, 1, 1]
+    dims[normal] = root.grid.shape[normal]
+    on_plane = (np.arange(root.grid.shape[normal]) == plane).reshape(dims)
+    return tuple(None if axis == normal else on_plane & (np.asarray(weight) > 0)
+                 for axis, weight in enumerate(weights))
+
+
 def _graph(sim, root, *, global_graph):
     """Shared lattice reader of actual post-release conductor edges and wall faces."""
     from rfx.boundaries.pec import resolve_wall_faces, wall_edge_masks
     from rfx.model.realization_context import context_from_conductors
     from rfx.model.wall_loss import WallOperator
-    from rfx._internal._grid_metric import field_index
     grid, periodic = root.grid, root.periodic
     shape = tuple(grid.shape)
     spec = getattr(sim, '_boundary_spec', None)
@@ -322,35 +365,31 @@ def _graph(sim, root, *, global_graph):
         np.asarray(m, dtype=bool) for m in root.pec_edges)
     ctx = context_from_conductors(sim, root, include_pinned_sheets=True)
     reasons = list(ctx.omitted_pec_products)
-    if root.sheet_impedance:
-        reasons.append('surface_impedance_f0 operator')
     if getattr(sim, '_wall_losses', ()) or isinstance(getattr(root, 'sheet_operator', None), WallOperator):
         reasons.append('wall-loss finite-conductivity contact operator')
     if spec is not None and spec.conformal_faces():
         reasons.append('conformal PEC operator')
-    material_products = set(root.geometry_masks)
-    for index, declaration in enumerate(sim._geometry):
-        if id(declaration) not in material_products:
-            continue
-        material = sim._resolve_material(declaration.material_name)
-        if any(pole.omega_0 == 0.0 for pole in material.lorentz_poles or ()):
-            reasons.append(f'geometry[{index}]: Drude finite-conductivity contact operator')
-        elif material.sigma > 0:
-            reasons.append(f'geometry[{index}]: finite-conductivity contact operator')
-    for entry in ctx._entries:
-        if entry.kind == 'lossy' and entry.label.startswith('thin_conductor['):
-            reasons.append(f'{entry.label}: finite-conductivity contact operator')
-    targets = set()
-    if not global_graph:
-        for _, pe in _ports(sim):
-            lo = tuple(field_index(grid, pe.position, pe.component))
-            hi = list(lo)
-            hi['xyz'.index(pe.component[1])] += 1
-            targets.update((lo, tuple(hi)))
     def canonical(node):
         return tuple(0 if periodic[a] and node[a] == shape[a] else node[a]
                      for a in range(3))
-    targets = {canonical(n) for n in targets}
+
+    targets = set()
+    for _, port in _ports(sim):
+        lower, upper, valid = _lumped_endpoints(grid, periodic, port)
+        targets.update(canonical(node) for node, on_spine in zip((lower, upper), valid)
+                       if on_spine)
+    unavailable = {}
+    for index, declaration in enumerate(sim._geometry):
+        mask = root.geometry_masks.get(id(declaration))
+        if mask is None:
+            continue
+        material = sim._resolve_material(declaration.material_name)
+        drude = any(pole.omega_0 == 0.0 for pole in material.lorentz_poles or ())
+        if drude or material.sigma > 0:
+            operator = 'Drude finite-conductivity' if drude else 'finite-conductivity'
+            reason = f'geometry[{index}]: {operator} contact operator'
+            for node in _lossy_volume_contacts(mask, targets, periodic):
+                unavailable.setdefault(node, []).append(reason)
     owners = {}
     parent = {}
     graph_edges = set()
@@ -375,8 +414,8 @@ def _graph(sim, root, *, global_graph):
             a_root, b_root = find(a), find(b)
             if a_root != b_root:
                 parent[max(a_root, b_root)] = min(a_root, b_root)
-    def selected_indices(mask, axis):
-        if global_graph:
+    def selected_indices(mask, axis, *, local=False):
+        if global_graph and not local:
             return (tuple(map(int, index)) for index in np.argwhere(mask))
         candidates = set()
         for node in targets:
@@ -388,6 +427,31 @@ def _graph(sim, root, *, global_graph):
                 if all(0 <= i < shape[a] for a, i in enumerate(index)):
                     candidates.add(tuple(index))
         return (index for index in sorted(candidates) if mask[index])
+    f0_specs = {id(spec.mask): spec for spec in root.sheet_impedance}
+    for index, conductor in enumerate(getattr(sim, '_thin_conductors', ())):
+        cells = root.geometry_masks.get(id(conductor))
+        if cells is None or conductor.is_pec or not targets:
+            continue
+        spec = f0_specs.get(id(cells))
+        if spec is None:
+            film_edges = _lossy_film_edges(root, conductor, cells)
+        else:
+            from rfx.materials.thin_conductor import build_sheet_impedance_ctx
+
+            sheet = build_sheet_impedance_ctx((spec,), pec_edge_masks=masks, periodic=periodic)
+            film_edges = (sheet.mask_ex, sheet.mask_ey, sheet.mask_ez)
+        reason = f'thin_conductor[{index}]: finite-conductivity contact operator'
+        for axis, mask in enumerate(film_edges):
+            if mask is None:
+                continue
+            for start in selected_indices(np.asarray(mask, dtype=bool), axis, local=True):
+                end = tuple(n + (a == axis) for a, n in enumerate(start))
+                if not periodic[axis] and end[axis] >= shape[axis]:
+                    continue
+                for node in {canonical(start), canonical(end)} & targets:
+                    node_reasons = unavailable.setdefault(node, [])
+                    if reason not in node_reasons:
+                        node_reasons.append(reason)
     for entry in ctx._entries:
         own = entry.edges(periodic, shape)
         for axis in range(3):
@@ -413,11 +477,10 @@ def _graph(sim, root, *, global_graph):
             component = labels[find(node)]
             components[node] = component
             component_owners.setdefault(component, set()).update(owners[node])
-    return canonical, owners, components, component_owners, sorted(set(reasons)), len(owners), len(graph_edges)
+    return canonical, owners, components, component_owners, sorted(set(reasons)), len(owners), len(graph_edges), unavailable
 
 
 def _report(request):
-    from rfx._internal._grid_metric import field_index
     from rfx.realized_geometry import _node_arrays
     sim, root = request.sim, request.root
     if root is None:
@@ -425,7 +488,7 @@ def _report(request):
     if request.unavailable_reason is not None:
         return _unavailable_report(request)
     started = time.perf_counter()
-    canonical, owners, components, component_owners, graph_reasons, vertices, edges = _graph(
+    canonical, owners, components, component_owners, graph_reasons, vertices, edges, unavailable = _graph(
         sim, root, global_graph=request.graph)
     request.graph_seconds = time.perf_counter() - started
     request.vertex_count, request.edge_count = vertices, edges
@@ -436,26 +499,27 @@ def _report(request):
     status = ('unavailable' if graph_reasons else 'complete') if request.graph else 'not_requested'
     ports = []
     for owner, pe in _ports(sim):
-        idx = tuple(map(int, field_index(root.grid, pe.position, pe.component)))
+        idx, end, valid = _lumped_endpoints(root.grid, root.periodic, pe)
         axis = 'xyz'.index(pe.component[1])
-        reasons = list(graph_reasons)
-        def terminal(index, role):
-            valid = all(0 <= n < root.grid.shape[a] + int(root.periodic[a] and root.grid.shape[a] > 1)
-                        for a, n in enumerate(index))
-            if not valid or invariant:
-                return _Terminal(role, list(index) if valid else None, None, None,
-                                 'unavailable', None, [], reasons or ['terminal outside physical node spine'])
+
+        def terminal(index, role, on_spine):
+            if not on_spine or invariant:
+                return _Terminal(role, list(index) if on_spine else None, None, None,
+                                 'unavailable', None, [],
+                                 graph_reasons or ['terminal outside physical node spine'])
             key = canonical(index)
-            component = components.get(key) if status == 'complete' else None
+            lossy_reasons = unavailable.get(key, [])
+            local_reasons = graph_reasons + lossy_reasons
+            component = components.get(key) if status == 'complete' and not lossy_reasons else None
             local_owners = owners.get(key, set())
             all_owners = component_owners[component] if component is not None else local_owners
             return _Terminal(role, list(index), [float(nodes[a][n]) for a, n in enumerate(index)],
                 list(key) if key != index else None,
-                'unavailable' if reasons else 'contact' if local_owners else 'no_contact',
-                component, sorted(all_owners), reasons)
-        upper = list(idx)
-        upper[axis] += 1
-        lower, upper = terminal(idx, 'V_minus'), terminal(tuple(upper), 'V_plus')
+                'unavailable' if local_reasons else 'contact' if local_owners else 'no_contact',
+                component, [] if lossy_reasons else sorted(all_owners), local_reasons)
+
+        lower, upper = terminal(idx, 'V_minus', valid[0]), terminal(end, 'V_plus', valid[1])
+        reasons = lower.unavailable_reasons + upper.unavailable_reasons
         relation = None
         if lower.component_id is not None and upper.component_id is not None:
             relation = 'same_component' if lower.component_id == upper.component_id else 'distinct_components'

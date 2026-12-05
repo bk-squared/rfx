@@ -3,53 +3,65 @@ from rfx.preflight._common import PreflightWarning
 from rfx.preflight._subjects import finding_subjects
 
 
-def check_lumped_terminal_contact(sim, context):
+def _validate_cfg_lumped_terminal_contact(self, _w):
     """Append advisory contact facts without building a global partition."""
-    from rfx.model.terminal_readback import _ports, _graph
+    from rfx.model.terminal_readback import _ports, _graph, _lumped_endpoints
     from rfx.model.conductors import preview_port_stages
-    from rfx._internal._grid_metric import field_index
-    ports = _ports(sim)
+
+    ports = _ports(self)
     if not ports:
         return
-    terminal_nodes, endpoint_reasons = {}, {}
+    terminal_nodes, endpoint_reasons, unavailable_nodes = {}, {}, {}
     root = None
-    if sim._refinement:
+    overrides = [name for name in ('pec_mask_override', 'pec_occupancy_override')
+                 if getattr(self, f'_{name}_call', None) is not None]
+    if overrides:
+        reasons = ['active ' + ', '.join(overrides)]
+    elif self._refinement:
         reasons = ['subgrid terminal mapping unavailable']
     else:
-        ctx = sim._campaign_ctx()
+        ctx = self._campaign_ctx()
         root = ctx.realized(defer_warnings=True) if ctx.error is None else None
         reasons = [] if root is not None else [str(
             ctx.error or ctx.assembly_error or 'production conductor preparation unavailable')]
     if root is not None:
-        staged = preview_port_stages(sim, root)
-        if any(n == 1 for n in root.grid.shape) or sim._mode != '3d':
+        staged = preview_port_stages(self, root)
+        if any(n == 1 for n in root.grid.shape) or self._mode != '3d':
             reasons.append('2D/single-cell invariant axis')
         for owner, pe in ports:
-            lower = tuple(field_index(staged.grid, pe.position, pe.component))
-            upper = list(lower)
-            upper['xyz'.index(pe.component[1])] += 1
-            terminal_nodes[owner] = lower, tuple(upper)
-            if not all(0 <= n < root.grid.shape[a] + int(root.periodic[a] and root.grid.shape[a] > 1)
-                       for node in (lower, upper) for a, n in enumerate(node)):
+            lower, upper, valid = _lumped_endpoints(staged.grid, staged.periodic, pe)
+            terminal_nodes[owner] = lower, upper
+            if not all(valid):
                 endpoint_reasons[owner] = ['terminal outside physical node spine']
         if not reasons and any(owner not in endpoint_reasons for owner, _ in ports):
-            canonical, owners, _, _, reasons, _, _ = _graph(sim, staged, global_graph=False)
+            canonical, owners, _, _, reasons, _, _, unavailable_nodes = _graph(
+                self, staged, global_graph=False)
     for owner, pe in ports:
         unavailable = reasons + endpoint_reasons.get(owner, [])
+        if not unavailable:
+            lower, upper = terminal_nodes[owner]
+            lower_key, upper_key = canonical(lower), canonical(upper)
+            unavailable = [
+                f'{role}: {"; ".join(unavailable_nodes[key])}'
+                for role, key in (('V_minus', lower_key), ('V_plus', upper_key))
+                if key in unavailable_nodes
+            ]
         if unavailable:
             code = 'lumped.terminal_contact_unavailable'
             message = f'{owner} terminal contact unavailable: ' + '; '.join(unavailable)
         else:
-            lower, upper = terminal_nodes[owner]
-            lower_owners = sorted(owners.get(canonical(lower), ()))
-            upper_owners = sorted(owners.get(canonical(tuple(upper)), ()))
+            lower_owners = sorted(owners.get(lower_key, ()))
+            upper_owners = sorted(owners.get(upper_key, ()))
             if lower_owners and upper_owners:
                 continue
             code = 'lumped.terminal_missing_contact'
             message = (f'{owner} post-release local terminal contacts: '
                        f'V_minus node={lower}, owners={lower_owners}; '
-                       f'V_plus node={tuple(upper)}, owners={upper_owners}. '
+                       f'V_plus node={upper}, owners={upper_owners}. '
                        'No global component relation was requested.')
-        context.warn.warn(PreflightWarning(message,
-            **finding_subjects(sim, objects=[pe]), code=code,
-            source='check_lumped_terminal_contact'), stacklevel=2)
+        _w.warn(PreflightWarning(message,
+            **finding_subjects(self, objects=[pe]), code=code,
+            source='_validate_cfg_lumped_terminal_contact'), stacklevel=2)
+
+
+_validate_cfg_lumped_terminal_contact.__qualname__ = "_PreflightMixin._validate_cfg_lumped_terminal_contact"
