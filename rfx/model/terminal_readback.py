@@ -17,9 +17,23 @@ from rfx.model.terminal_records import PortTerminalReadback, _Load, _Port, _Term
 _LOAD_ROUNDING_REASON = 'own load increment rounded away during component load aggregation'
 
 
+def _finite(value):
+    return float(value) if value is not None and math.isfinite(value) else None
+
+
 def _conductance(sigma, primal, duals):
-    value = sigma * math.prod(duals) / primal
-    return value if math.isfinite(value) else None
+    return None if sigma is None else _finite(sigma * math.prod(duals) / primal)
+
+
+def _resistance(conductance):
+    return _finite(1.0 / conductance) if conductance is not None and conductance > 0 else None
+
+
+def _load_sigma(value, label, reasons):
+    finite = _finite(value)
+    if value is not None and finite is None:
+        reasons.append(f'nonfinite {label} load conductivity')
+    return finite
 
 
 class _PreparationComplete(Exception):
@@ -38,29 +52,35 @@ def refuse_terminal_source_preparation(sim, operator):
             'source sampling and time advancement are excluded from this getter')
 
 
-def _json(value):
-    if is_dataclass(value):
-        return {f.name: _json(getattr(value, f.name)) for f in fields(value)
-                if not f.name.startswith('_')}
-    if isinstance(value, dict):
-        return {str(k): _json(v) for k, v in sorted(value.items(), key=lambda p: str(p[0]))}
-    if isinstance(value, (list, tuple)):
-        return [_json(v) for v in value]
-    if isinstance(value, (str, int, float, bool)) or value is None:
+def _json(value, seen=None):
+    if isinstance(value, float):
+        return float(value) if math.isfinite(value) else f'nonfinite:{float(value)!r}'
+    if isinstance(value, np.floating):
+        return {'dtype': str(value.dtype), 'values': _json(float(value), seen)}
+    if isinstance(value, (str, int, bool)) or value is None:
         return value
-    if callable(value):
-        code = getattr(value, '__code__', None)
-        if code is not None:
-            return {'callable': value.__module__ + '.' + value.__qualname__,
-                    'bytecode': code.co_code.hex(), 'constants': _json(code.co_consts),
-                    'defaults': _json(value.__defaults__),
-                    'closure': _json(tuple(c.cell_contents for c in value.__closure__ or ()))}
-        return {'callable': type(value).__module__ + '.' + type(value).__qualname__,
-                'state': _json(getattr(value, '__dict__', {}))}
-    if hasattr(value, 'dtype'):
-        return {'dtype': str(value.dtype), 'values': np.asarray(value).tolist()}
-    return {'type': type(value).__module__ + '.' + type(value).__qualname__,
-            'state': _json(getattr(value, '__dict__', {}))}
+    if callable(value) and not is_dataclass(value):
+        return {'callable': type(value).__qualname__}
+    if seen is None:
+        seen = set()
+    identity = id(value)
+    if identity in seen:
+        return '<cycle>'
+    seen.add(identity)
+    try:
+        if is_dataclass(value):
+            return {f.name: _json(getattr(value, f.name), seen) for f in fields(value)
+                    if not f.name.startswith('_')}
+        if isinstance(value, dict):
+            return {str(k): _json(v, seen) for k, v in sorted(value.items(), key=lambda p: str(p[0]))}
+        if isinstance(value, (list, tuple)):
+            return [_json(v, seen) for v in value]
+        if hasattr(value, 'dtype'):
+            return {'dtype': str(value.dtype), 'values': _json(np.asarray(value).tolist(), seen)}
+        return {'type': type(value).__module__ + '.' + type(value).__qualname__,
+                'state': _json(getattr(value, '__dict__', {}), seen)}
+    finally:
+        seen.remove(identity)
 
 
 def _fingerprint(sim, root, stamps, rows):
@@ -87,7 +107,7 @@ class _Preparation:
 
     def __init__(self, sim, execution, devices, graph):
         self.sim, self.execution, self.devices, self.graph = sim, execution, devices, graph
-        self.stamps, self.rows, self.aggregate_stamps = {}, {}, []
+        self.stamps, self.rows, self.aggregate_stamps = {}, {}, {}
         self.unavailable_materials = None
         self.root = None
         self.pre_edges = None
@@ -116,12 +136,12 @@ class _Preparation:
             cell=tuple(int(i) for i in cell), sigma=float(own), dtype=str(store.dtype),
             stage=stage, metrics=[float(v) for v in raw],
             metric_dtypes=[str(np.asarray(v).dtype) for v in raw])
-        self.aggregate_stamps.append(stamp)
+        self.aggregate_stamps[owner, component, stamp['cell']] = stamp
         if not aggregate_only:
             self.stamps[owner] = stamp
 
     def _edge_stamps(self, stamp):
-        return (entry for entry in self.aggregate_stamps
+        return (entry for entry in self.aggregate_stamps.values()
                 if entry['cell'] == stamp['cell'] and entry['component'] == stamp['component'])
 
     def _aggregate_owner_ids(self, stamp):
@@ -447,24 +467,26 @@ def _report(request):
             load_reasons.append('own stamp provenance unavailable')
         if row is None:
             load_reasons.append('final owning material row unavailable')
-        sigma = primal = duals = conductance = resistance = aggregate = aggregate_g = None
+        sigma = primal = duals = conductance = aggregate = aggregate_g = operator = None
         dtype = stage = None
         metric_dtypes = []
         aggregate_owners = []
         if stamp is not None:
-            sigma, dtype, stage = stamp['sigma'], stamp['dtype'], stamp['stage']
+            sigma = _load_sigma(stamp['sigma'], 'own', load_reasons)
+            dtype, stage = stamp['dtype'], stamp['stage']
             primal, *duals = stamp['metrics']
             metric_dtypes = stamp['metric_dtypes']
             conductance = _conductance(sigma, primal, duals)
-            resistance = 1 / conductance if conductance is not None and conductance > 0 else None
             aggregate_owners = request._aggregate_owner_ids(stamp)
         if row is not None:
-            aggregate = row['aggregate']
-            aggregate_g = None if aggregate is None or primal is None else _conductance(aggregate, primal, duals)
+            aggregate = _load_sigma(row['aggregate'], 'aggregate', load_reasons)
+            aggregate_g = None if primal is None else _conductance(aggregate, primal, duals)
+            operator = {key: _finite(value) if isinstance(value, float) else value
+                        for key, value in row['operator'].items()}
         state = 'unavailable' if load_reasons else 'suppressed' if row['suppressed'] else 'applied'
         load = _Load(float(pe.impedance), sigma, dtype, stage, primal, duals,
-            metric_dtypes, conductance, resistance, aggregate, aggregate_g, aggregate_owners,
-            None if row is None else row['operator'], state, load_reasons)
+            metric_dtypes, conductance, _resistance(conductance), aggregate, aggregate_g,
+            aggregate_owners, operator, state, load_reasons)
         pre = False if request.pre_edges is None else bool(np.asarray(request.pre_edges[axis])[idx])
         post = False if root.pec_edges is None else bool(np.asarray(root.pec_edges[axis])[idx])
         edge_reasons = [] if row is None else row['edge_reasons']
@@ -484,7 +506,8 @@ def _report(request):
         flags['distributed'] = request.devices is not None
     return PortTerminalReadback('rfx.port_terminal_readback', 1, request.execution, requested,
         flags, request.lane, sim._precision,
-        _fingerprint(sim, root, (request.stamps, request.aggregate_stamps), request.rows), status, ports, graph_reasons)
+        _fingerprint(sim, root, (request.stamps, list(request.aggregate_stamps.values())), request.rows),
+        status, ports, graph_reasons)
 
 
 def _unavailable_report(request):
@@ -493,25 +516,25 @@ def _unavailable_report(request):
     reasons = [request.unavailable_reason]
     for owner, pe in _ports(request.sim):
         stamp = request.stamps.get(owner)
-        sigma = primal = duals = conductance = resistance = None
+        sigma = primal = duals = conductance = None
         dtype = stage = None
         metric_dtypes = []
         aggregate_owners = []
         load_reasons = list(reasons)
         if stamp is not None:
-            sigma, dtype, stage = stamp['sigma'], stamp['dtype'], stamp['stage']
+            sigma = _load_sigma(stamp['sigma'], 'own', load_reasons)
+            dtype, stage = stamp['dtype'], stamp['stage']
             primal, *duals = stamp['metrics']
             metric_dtypes = stamp['metric_dtypes']
             conductance = _conductance(sigma, primal, duals)
-            resistance = 1 / conductance if conductance is not None and conductance > 0 else None
             aggregate_owners = request._aggregate_owner_ids(stamp)
             aggregate, without_own_load = request._load_aggregates(request.unavailable_materials, stamp)
-            if aggregate is not None and aggregate == without_own_load:
+            if _load_sigma(aggregate, 'aggregate', load_reasons) is not None and aggregate == without_own_load:
                 load_reasons.append(_LOAD_ROUNDING_REASON)
         lower = _Terminal('V_minus', None, None, None, 'unavailable', None, [], reasons)
         upper = replace(lower, role='V_plus')
         load = _Load(float(pe.impedance), sigma, dtype, stage, primal, duals,
-            metric_dtypes, conductance, resistance, None, None,
+            metric_dtypes, conductance, _resistance(conductance), None, None,
             aggregate_owners, None, 'unavailable', load_reasons)
         ports.append(_Port(owner, getattr(pe, 'name', None), bool(pe.excite), pe.component,
             [float(p) for p in pe.position], None, None,
@@ -524,7 +547,8 @@ def _unavailable_report(request):
         resolved_device_count=request.device_count, resolved_lane=request.lane)
     return PortTerminalReadback('rfx.port_terminal_readback', 1, request.execution, requested,
         flags, request.lane, request.sim._precision,
-        _fingerprint(request.sim, request.root, (request.stamps, request.aggregate_stamps), request.rows),
+        _fingerprint(request.sim, request.root,
+                     (request.stamps, list(request.aggregate_stamps.values())), request.rows),
         'unavailable' if request.graph else 'not_requested', ports, reasons)
 
 

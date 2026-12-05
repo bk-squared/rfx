@@ -24,6 +24,17 @@ def scene(component='ez', *, excite=True):
     return sim
 
 
+def test_self_referential_waveform_is_unsampled():
+    waveform = Unsampled()
+    waveform.owner = waveform
+    sim = Simulation(freq_max=10e9, domain=(.016,) * 3, dx=.002,
+                     boundary='pec', cpml_layers=0)
+    sim.add_port((.008,) * 3, 'ez', impedance=50., waveform=waveform)
+    report = sim.port_terminal_readback()
+    assert report.ports[0].load.application_state == 'applied'
+    assert waveform.owner is waveform
+
+
 def test_zero_clock_pilot(monkeypatch):
     import resource
     import rfx.model.terminal_readback as reader
@@ -539,12 +550,17 @@ def test_subgrid_refuses_readback_without_a_one_cell_lumped_port():
         sim.port_terminal_readback()
 
 
-def test_subgrid_unavailable_report_omits_nonfinite_conductance_and_resistance(monkeypatch):
+@pytest.mark.parametrize('metrics,expect_finite_conductance', [
+    ([1e-200, 1e100, 1e100], False),
+    ([1., 1e-310, 1.], True),
+])
+def test_subgrid_unavailable_report_omits_nonfinite_conductance_and_resistance(
+        monkeypatch, metrics, expect_finite_conductance):
     from rfx.model.terminal_readback import _Preparation
     original = _Preparation.unavailable
 
     def inject_metrics(request, root, lane, reason, *, materials):
-        request.stamps['port[0]']['metrics'] = [1e-200, 1e100, 1e100]
+        request.stamps['port[0]']['metrics'] = metrics
         return original(request, root, lane, reason, materials=materials)
 
     monkeypatch.setattr(_Preparation, 'unavailable', inject_metrics)
@@ -552,7 +568,10 @@ def test_subgrid_unavailable_report_omits_nonfinite_conductance_and_resistance(m
     sim.add_refinement((.004, .012), ratio=2, validation='research')
     report = sim.port_terminal_readback()
     load = report.ports[0].load
-    assert load.own_conductance_s is None
+    if expect_finite_conductance:
+        assert 0 < load.own_conductance_s < np.finfo(np.float64).tiny
+    else:
+        assert load.own_conductance_s is None
     assert load.own_resistance_ohm is None
     json.dumps(asdict(report), allow_nan=False)
 

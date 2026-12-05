@@ -92,6 +92,21 @@ def test_two_cpu_pec_contacts_and_final_suppression(execution, graded, suppresse
         assert port.relation == 'distinct_components'
 
 
+@pytest.mark.parametrize('execution,lane', [('run', 'run_distributed_nu'),
+                                           ('forward', 'fwd_distributed_nu')])
+def test_two_device_graded_colocated_port_and_resistor(execution, lane):
+    from tests.contracts.test_lumped_terminal_load_readback import graded_scene
+    devices = jax.devices('cpu')[:2]
+    assert len(devices) == 2, 'requires the repository two-CPU setup'
+    sim = graded_scene(excite=True)
+    sim.add_lumped_rlc((.008, .012, .016), 'ex', R=50.)
+    report = sim.port_terminal_readback(execution=execution, devices=devices)
+    assert report.resolved_lane == lane
+    load = report.ports[0].load
+    assert load.application_state == 'applied'
+    assert load.aggregate_owner_ids == ['lumped_rlc[0]', 'port[0]']
+
+
 def test_forward_uniform_singleton_is_actual_slab_preparation():
     devices = jax.devices('cpu')[:1]
     report = scene().port_terminal_readback(execution='forward', devices=devices)

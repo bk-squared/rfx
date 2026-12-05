@@ -45,8 +45,9 @@ def assemble(sim, grid, materials, conductors, cells, sheets, wires, *,
     in_program = mesh.devices.size < 2
     from rfx._internal._precision import resolve_field_dtype
     field_dtype = resolve_field_dtype(sim._precision) or jnp.float32
-    drive_model = sc.dispersive_drive_model(fold(sim, grid, materials), debye_spec, lorentz_spec, grid,
-                                          in_program=in_program, field_dtype=field_dtype)
+    drive_model = sc.dispersive_drive_model(
+        fold(sim, grid, materials, observe_terminal=False), debye_spec, lorentz_spec, grid,
+        in_program=in_program, field_dtype=field_dtype)
     drawn_eps = materials.eps_r if overridden and lane == "fwd_distributed_nu" else None
     if overridden:
         materials = apply_material_overrides(materials, eps_override=eps_override,

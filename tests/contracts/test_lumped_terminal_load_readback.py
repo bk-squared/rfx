@@ -1,4 +1,7 @@
 """Load expectations use rational SI geometry and NumPy rounding only."""
+from dataclasses import asdict
+import json
+
 import numpy as np
 import pytest
 
@@ -27,6 +30,26 @@ def bulk_scene(impedance):
     sim.add(Box((0.,) * 3, (.016,) * 3), material='bulk')
     sim.add_port((.008,) * 3, 'ez', impedance=impedance, excite=False)
     return sim
+
+
+@pytest.mark.parametrize('execution', ['run', 'forward'])
+def test_nonfinite_stored_port_load_is_unavailable_and_json_safe(execution):
+    sim = Simulation(freq_max=10e9, domain=(.016,) * 3, dx=.002,
+                     boundary='pec', cpml_layers=0, precision='float32')
+    sim.add_port((.008,) * 3, 'ez', impedance=1e-38, excite=False)
+    report = sim.port_terminal_readback(execution=execution)
+    load = report.ports[0].load
+    assert load.own_sigma_dtype == 'float32'
+    assert load.application_state == 'unavailable'
+    assert 'nonfinite own load conductivity' in load.unavailable_reasons
+    assert 'nonfinite aggregate load conductivity' in load.unavailable_reasons
+    assert load.own_sigma_s_per_m is None
+    assert load.own_conductance_s is None
+    assert load.own_resistance_ohm is None
+    assert load.aggregate_sigma_s_per_m is None
+    assert load.aggregate_conductance_s is None
+    assert load.effective_operator['sigma_s_per_m'] is None
+    json.dumps(asdict(report), allow_nan=False)
 
 
 @pytest.mark.parametrize('execution', ['run', 'forward'])
