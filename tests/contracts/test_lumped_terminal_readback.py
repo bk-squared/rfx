@@ -603,8 +603,8 @@ def test_fingerprint_tracks_operator_declarations_with_fixed_products(declaratio
 def test_only_upper_endpoint_touches_pec_in_both_readers():
     unit = 1 / 1024
     sim = sheet_scene(0)
-    sim.add(Box((0., 0., 10 * unit),
-                (16 * unit, 16 * unit, 10 * unit)), material='pec')
+    sim.add(Box((33 * unit / 10, 33 * unit / 10, 10 * unit),
+                (127 * unit / 10, 127 * unit / 10, 10 * unit)), material='pec')
     port, = sim.port_terminal_readback().ports
     assert port.lower.contact_state == 'no_contact'
     assert port.upper.contact_state == 'contact'
