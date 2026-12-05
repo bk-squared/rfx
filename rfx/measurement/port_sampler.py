@@ -85,6 +85,7 @@ def _ref_dft_update_compensated(acc, comp, sample, step_idx, freqs, dt):
 def _wire_dft_update_compensated(accs, comps, values, step_idx, freqs, dt, phase):
     """Compensate physical channels; retain incident total and companion."""
     i_dft = accs[1]
+    from rfx.core.dft_utils import port_dft_phase
     i_phase = port_dft_phase(step_idx, freqs, dt, 'H', dtype=i_dft.dtype)
     terms = _wire_dft_terms(values, phase, i_phase)
     pairs = tuple(compensated_add(accs[k], comps[k], term)
