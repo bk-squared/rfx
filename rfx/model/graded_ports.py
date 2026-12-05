@@ -325,7 +325,6 @@ def assemble_graded_ports(sim, grid, materials, materials_drive, conductors, *,
                 d_perp1, d_perp2 = dual_yj, dual_zk
             sigma_port = d_parallel / (pe.impedance * d_perp1 * d_perp2)
             observer = getattr(sim, "_terminal_preparation", None)
-            before = materials if observer is not None else None
             materials = _stamp_lumped_sigma(
                 materials, (i, j, k), sigma_port, pe.component)
             materials_drive = _stamp_lumped_sigma(
@@ -333,7 +332,7 @@ def assemble_graded_ports(sim, grid, materials, materials_drive, conductors, *,
             if observer is not None:
                 observer.stamped(f"port[{_port_index}]", grid, materials, idx,
                     pe.component, sigma_port, "assemble_graded_ports",
-                    metrics=(d_parallel, d_perp1, d_perp2), before=before)
+                    metrics=(d_parallel, d_perp1, d_perp2))
             conductors = lumped_port_stage(conductors, pe, f"port[{_port_index}]")
             pec_edge_masks = conductors.pec_edges
             if pe.excite:

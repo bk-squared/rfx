@@ -400,13 +400,12 @@ def _run_subgridded_once(
             idx = _pos_to_fine_idx(pe.position, pe.component)
             i, j, k = idx
             sigma_port = 1.0 / (pe.impedance * dx_f)
-            before = mats_f if observer is not None else None
             mats_f = _stamp_lumped_sigma(mats_f, (i, j, k), sigma_port,
                                          pe.component)
             if observer is not None:
                 observer.stamped(f"port[{_terminal_port_index}]", fine_grid, mats_f, idx,
                     pe.component, sigma_port, "subgridded fine stamp",
-                    metrics=(dx_f, dx_f, dx_f), before=before)
+                    metrics=(dx_f, dx_f, dx_f))
             if pec_mask_f is not None:
                 pec_mask_f = pec_mask_f.at[i, j, k].set(False)
 
@@ -425,7 +424,8 @@ def _run_subgridded_once(
             pec_mask_coarse, fine_grid, mats_f, pec_mask_f, fine_masks, fine_entries,
             (x_off, y_off, z_off), indices)
         observer.unavailable(root, "run_subgridded",
-            "subgrid fine terminal/global connectivity and final application are not certified")
+            "subgrid fine terminal/global connectivity and final application are not certified",
+            materials=mats_f)
     sources_f, sources_c = subgrid_source_tables(
         source_requests, fine_grid, mats_f, n_steps, high_wall=high_wall,
         native="cb" if sim._boundary in ("cpml", "upml") else "raw",

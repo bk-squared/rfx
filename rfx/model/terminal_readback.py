@@ -14,6 +14,14 @@ import numpy as np
 from rfx.model.terminal_records import PortTerminalReadback, _Load, _Port, _Terminal
 
 
+_LOAD_ROUNDING_REASON = 'own load increment rounded away during component load aggregation'
+
+
+def _conductance(sigma, primal, duals):
+    value = sigma * math.prod(duals) / primal
+    return value if math.isfinite(value) else None
+
+
 class _PreparationComplete(Exception):
     """Carry only the completion of the accessor's own private request."""
 
@@ -79,7 +87,8 @@ class _Preparation:
 
     def __init__(self, sim, execution, devices, graph):
         self.sim, self.execution, self.devices, self.graph = sim, execution, devices, graph
-        self.stamps, self.rows, self.aggregate_stamps = {}, {}, {}
+        self.stamps, self.rows, self.aggregate_stamps = {}, {}, []
+        self.unavailable_materials = None
         self.root = None
         self.pre_edges = None
         self.lane = None
@@ -91,8 +100,8 @@ class _Preparation:
         self.unavailable_reason = None
 
     def stamped(self, owner, grid, materials, cell, component, value, stage, *,
-                metrics=None, aggregate_only=False, before=None):
-        """Observe the rounded increment and whether it changed the actual store."""
+                metrics=None, aggregate_only=False):
+        """Record the rounded increment in production stamp order."""
         from rfx.core.yee import lumped_components
         from rfx.model.lumped_stamp import _axis_cell_sizes, port_dual_transverse
         axis = 'xyz'.index(component[1])
@@ -107,13 +116,29 @@ class _Preparation:
             cell=tuple(int(i) for i in cell), sigma=float(own), dtype=str(store.dtype),
             stage=stage, metrics=[float(v) for v in raw],
             metric_dtypes=[str(np.asarray(v).dtype) for v in raw])
-        self.aggregate_stamps[owner, component, tuple(cell)] = stamp
+        self.aggregate_stamps.append(stamp)
         if not aggregate_only:
-            if before is not None:
-                prior = lumped_components(before.sigma_lumped)[axis]
-                previous = 0 if prior is None else np.asarray(prior[cell]).item()
-                stamp['aggregation_survived'] = np.asarray(store[cell]).item() != previous
             self.stamps[owner] = stamp
+
+    def _edge_stamps(self, stamp):
+        return (entry for entry in self.aggregate_stamps
+                if entry['cell'] == stamp['cell'] and entry['component'] == stamp['component'])
+
+    def _aggregate_owner_ids(self, stamp):
+        return sorted({entry['owner'] for entry in self._edge_stamps(stamp)})
+
+    def _load_aggregates(self, materials, stamp):
+        """Read the completed store and replay its stamps with the owner omitted."""
+        from rfx.core.yee import lumped_components
+        axis = 'xyz'.index(stamp['component'][1])
+        store = lumped_components(materials.sigma_lumped)[axis]
+        if store is None:
+            return None, None
+        without_own_load = store.dtype.type(0)
+        for entry in self._edge_stamps(stamp):
+            if entry['owner'] != stamp['owner']:
+                without_own_load = np.add(without_own_load, store.dtype.type(entry['sigma']))
+        return np.asarray(store[stamp['cell']])[()], without_own_load
 
     def initial(self, root):
         if self.pre_edges is None:
@@ -152,8 +177,8 @@ class _Preparation:
             def at(array):
                 value = operand_at(array)
                 return None if value is None else float(value)
-            aggregate = lumped_components(self.root.materials.sigma_lumped)[axis]
-            aggregate = None if aggregate is None else float(np.asarray(aggregate)[cell])
+            stored_aggregate, without_own_load = self._load_aggregates(self.root.materials, stamp)
+            aggregate = None if stored_aggregate is None else float(stored_aggregate)
             epsilon = at(components.eps_update[axis]) if components is not None else None
             sigma = at(components.sigma_update[axis]) if components is not None else None
             keep = 1.0 if materials.edge_keep is None else at(materials.edge_keep[axis])
@@ -177,8 +202,7 @@ class _Preparation:
             if components is None or sigma is None or epsilon is None:
                 reasons.append('final component material row unavailable')
             edge_reasons = list(reasons)
-            if stamp.get('aggregation_survived') is False:
-                reasons.append('own load increment rounded away during component load aggregation')
+            own_load_rounded_away = stored_aggregate is not None and stored_aggregate == without_own_load
             if self.sim._msl_ports:
                 reasons.append("aggregate load attribution for MSL port stamps unavailable")
             suppressed = metal or wall or keep == 0.0
@@ -193,15 +217,21 @@ class _Preparation:
                 else:
                     if float(load_operand) != aggregate:
                         reasons.append('owning component load operand differs from the observed global aggregate')
-                    with_load = np.add(bulk_operand, load_operand)
-                    without_load = bulk_operand
+                    row_dtype = components.sigma_update[axis].dtype
+                    with_load = np.add(bulk_operand, load_operand, dtype=row_dtype)
+                    without_load = row_dtype.type(bulk_operand)
+                    without_owner = np.add(bulk_operand, without_own_load, dtype=row_dtype)
                     if film_operand is not None:
-                        with_load = np.add(with_load, film_operand)
-                        without_load = np.add(without_load, film_operand)
+                        with_load = np.add(with_load, film_operand, dtype=row_dtype)
+                        without_load = np.add(without_load, film_operand, dtype=row_dtype)
+                        without_owner = np.add(without_owner, film_operand, dtype=row_dtype)
+                    own_load_rounded_away |= with_load == without_owner
                     if sigma != float(with_load):
                         reasons.append('final component row does not contain the stored load aggregate')
                     elif with_load == without_load:
                         reasons.append('stored load aggregate is indistinguishable at the final component row dtype')
+            if own_load_rounded_away:
+                reasons.append(_LOAD_ROUNDING_REASON)
             self.rows[owner] = dict(aggregate=aggregate, epsilon=epsilon, sigma=sigma,
                 keep=keep, suppressed=suppressed, reasons=reasons, edge_reasons=edge_reasons,
                 operator=dict(producer='component material row', component=component,
@@ -212,10 +242,11 @@ class _Preparation:
         self.preparation_seconds = time.perf_counter() - self.started
         raise _PreparationComplete(self)
 
-    def unavailable(self, root, lane, reason):
+    def unavailable(self, root, lane, reason, *, materials):
         """Preserve observed stamps when a reached operator lacks certification."""
         self.global_products(root, lane)
         self.unavailable_reason = reason
+        self.unavailable_materials = materials
         self.preparation_seconds = time.perf_counter() - self.started
         raise _PreparationComplete(self)
 
@@ -424,13 +455,12 @@ def _report(request):
             sigma, dtype, stage = stamp['sigma'], stamp['dtype'], stamp['stage']
             primal, *duals = stamp['metrics']
             metric_dtypes = stamp['metric_dtypes']
-            conductance = sigma * math.prod(duals) / primal
-            resistance = 1 / conductance if conductance > 0 and math.isfinite(conductance) else None
-            aggregate_owners = sorted(s['owner'] for s in request.aggregate_stamps.values()
-                                      if s['cell'] == idx and s['component'] == pe.component)
+            conductance = _conductance(sigma, primal, duals)
+            resistance = 1 / conductance if conductance is not None and conductance > 0 else None
+            aggregate_owners = request._aggregate_owner_ids(stamp)
         if row is not None:
             aggregate = row['aggregate']
-            aggregate_g = None if aggregate is None or primal is None else aggregate * math.prod(duals) / primal
+            aggregate_g = None if aggregate is None or primal is None else _conductance(aggregate, primal, duals)
         state = 'unavailable' if load_reasons else 'suppressed' if row['suppressed'] else 'applied'
         load = _Load(float(pe.impedance), sigma, dtype, stage, primal, duals,
             metric_dtypes, conductance, resistance, aggregate, aggregate_g, aggregate_owners,
@@ -472,12 +502,12 @@ def _unavailable_report(request):
             sigma, dtype, stage = stamp['sigma'], stamp['dtype'], stamp['stage']
             primal, *duals = stamp['metrics']
             metric_dtypes = stamp['metric_dtypes']
-            conductance = sigma * math.prod(duals) / primal
-            resistance = 1 / conductance if conductance > 0 and math.isfinite(conductance) else None
-            aggregate_owners = sorted(s['owner'] for s in request.aggregate_stamps.values()
-                                      if s['cell'] == stamp['cell'] and s['component'] == stamp['component'])
-            if stamp.get('aggregation_survived') is False:
-                load_reasons.append('own load increment rounded away during component load aggregation')
+            conductance = _conductance(sigma, primal, duals)
+            resistance = 1 / conductance if conductance is not None and conductance > 0 else None
+            aggregate_owners = request._aggregate_owner_ids(stamp)
+            aggregate, without_own_load = request._load_aggregates(request.unavailable_materials, stamp)
+            if aggregate is not None and aggregate == without_own_load:
+                load_reasons.append(_LOAD_ROUNDING_REASON)
         lower = _Terminal('V_minus', None, None, None, 'unavailable', None, [], reasons)
         upper = replace(lower, role='V_plus')
         load = _Load(float(pe.impedance), sigma, dtype, stage, primal, duals,

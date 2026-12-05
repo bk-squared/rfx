@@ -49,30 +49,33 @@ def test_rounding_hidden_load_keeps_ownership_without_application_claim(executio
     assert load.aggregate_owner_ids == ['port[0]']
     assert load.effective_operator['sigma_s_per_m'] == float(np.float32(100.))
     assert load.application_state == 'unavailable'
+    assert 'own load increment rounded away during component load aggregation' in load.unavailable_reasons
     assert 'stored load aggregate is indistinguishable at the final component row dtype' in load.unavailable_reasons
 
 
 @pytest.mark.parametrize('execution', ['run', 'forward'])
 @pytest.mark.parametrize('graded', [False, True])
-def test_colocated_increment_can_round_away_in_the_component_load_store(execution, graded):
+@pytest.mark.parametrize('impedances', [(50., 1e12), (1e12, 50.)])
+def test_colocated_increment_can_round_away_in_the_component_load_store(execution, graded, impedances):
     profile = np.full(8, .002) if graded else None
     sim = Simulation(freq_max=10e9, domain=(.016,) * 3, dx=.002, dy_profile=profile,
                      boundary='pec', cpml_layers=0)
-    for impedance in (50., 1e12):
+    for impedance in impedances:
         sim.add_port((.008,) * 3, 'ez', impedance=impedance, excite=False)
-    first, second = [p.load for p in sim.port_terminal_readback(execution=execution).ports]
+    loads = [p.load for p in sim.port_terminal_readback(execution=execution).ports]
+    strong = loads[impedances.index(50.)]
+    weak = loads[impedances.index(1e12)]
     expected_large = np.float32(10.)
     expected_small = np.float32(1 / (1e12 * .002))
     lo, hi = rounded_interval(expected_small, 'float32')
-    assert lo <= second.own_sigma_s_per_m <= hi
-    assert first.own_sigma_dtype == second.own_sigma_dtype == 'float32'
-    for load in (first, second):
+    assert lo <= weak.own_sigma_s_per_m <= hi
+    for load in loads:
+        assert load.own_sigma_dtype == 'float32'
         assert load.aggregate_sigma_s_per_m == expected_large + expected_small
         assert load.aggregate_owner_ids == ['port[0]', 'port[1]']
-    assert first.application_state == 'applied'
-    assert second.application_state == 'unavailable'
-    assert any('rounded away during component load aggregation' in reason
-               for reason in second.unavailable_reasons)
+    assert strong.application_state == 'applied'
+    assert weak.application_state == 'unavailable'
+    assert 'own load increment rounded away during component load aggregation' in weak.unavailable_reasons
 
 
 @pytest.mark.parametrize('execution', ['run', 'forward'])

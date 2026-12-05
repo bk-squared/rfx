@@ -539,19 +539,22 @@ def test_subgrid_refuses_readback_without_a_one_cell_lumped_port():
         sim.port_terminal_readback()
 
 
-def test_subgrid_unavailable_report_omits_resistance_for_nonfinite_conductance(monkeypatch):
+def test_subgrid_unavailable_report_omits_nonfinite_conductance_and_resistance(monkeypatch):
     from rfx.model.terminal_readback import _Preparation
     original = _Preparation.unavailable
 
-    def inject_metrics(request, root, lane, reason):
+    def inject_metrics(request, root, lane, reason, *, materials):
         request.stamps['port[0]']['metrics'] = [1e-200, 1e100, 1e100]
-        return original(request, root, lane, reason)
+        return original(request, root, lane, reason, materials=materials)
 
     monkeypatch.setattr(_Preparation, 'unavailable', inject_metrics)
     sim = scene(excite=False)
     sim.add_refinement((.004, .012), ratio=2, validation='research')
-    load = sim.port_terminal_readback().ports[0].load
+    report = sim.port_terminal_readback()
+    load = report.ports[0].load
+    assert load.own_conductance_s is None
     assert load.own_resistance_ohm is None
+    json.dumps(asdict(report), allow_nan=False)
 
 
 def test_zero_layer_upml_does_not_replace_the_e_row():
