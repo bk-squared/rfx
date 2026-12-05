@@ -463,13 +463,14 @@ def _forward_from_materials(
 
     from rfx.model.host_assembly import assembly_device, commit_like
 
+    target_overrides = (monitor_overrides, design_box, design_occupancy)
     flux_monitor_cfgs = []
     if self._flux_monitors:
         from rfx.runners.uniform import build_flux_monitor_cfgs
         flux_monitor_cfgs = build_flux_monitor_cfgs(self, grid, n_steps, periodic=periodic_bool)
 
     if flux_monitor_cfgs and assembly_device() is None:
-        flux_monitor_cfgs = commit_like(flux_monitor_cfgs, flux_monitor_cfgs, monitor_overrides)
+        flux_monitor_cfgs = commit_like(flux_monitor_cfgs, flux_monitor_cfgs, target_overrides)
 
     from rfx.measurement.setup import build_planes
     dft_planes = build_planes(self, grid, n_steps)
@@ -477,7 +478,7 @@ def _forward_from_materials(
     waveguide_ports = []
     if self._waveguide_ports:
         if assembly_device() is None:
-            wg_freqs = commit_like(wg_freqs, wg_freqs, monitor_overrides)
+            wg_freqs = commit_like(wg_freqs, wg_freqs, target_overrides)
         for pe in self._waveguide_ports:
             waveguide_ports.append(
                 self._build_waveguide_port_config(pe, grid, wg_freqs, n_steps))

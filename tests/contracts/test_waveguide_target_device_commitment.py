@@ -7,6 +7,7 @@ from inspect import signature
 import jax
 import jax.numpy as jnp
 import numpy as np
+import pytest
 import os
 import subprocess
 import sys
@@ -28,6 +29,7 @@ PORT_FIELDS = (
 )
 FLUX_FIELDS = ('dA', 'dA2', 'e1_dft', 'e2_dft', 'h1_dft', 'h2_dft', 'freqs')
 ECHO_FIELDS = ('D', 'g', 'n_max', 'tau_max')
+_SUBPROCESS_ENV = 'RFX_WAVEGUIDE_COMMITMENT_SUBPROCESS'
 
 
 def _leaves(tree):
@@ -73,10 +75,12 @@ def _assert_records(records, target, names, label):
 def _run_under_two_devices(node_name):
     if len(jax.local_devices()) >= 2:
         return False
+    if os.environ.get(_SUBPROCESS_ENV) == '1':
+        raise AssertionError('forced two-device child process still exposed fewer than 2 devices')
     subprocess.run(
         [sys.executable, '-m', 'pytest', '-q', '-p', 'no:cacheprovider',
          '-o', 'addopts=', f'{__file__}::{node_name}'],
-        env={**os.environ, 'JAX_PLATFORMS': 'cpu',
+        env={**os.environ, _SUBPROCESS_ENV: '1', 'JAX_PLATFORMS': 'cpu',
              'XLA_FLAGS': '--xla_force_host_platform_device_count=2',
              'PYTHONDONTWRITEBYTECODE': '1'}, check=True)
     return True
@@ -342,4 +346,30 @@ def test_forward_override_commits_waveguide_and_flux_leaves_to_override_target(m
             result = sim.forward(n_steps=4, eps_override=eps_override, skip_preflight=True)
             _assert_records(result.waveguide_ports, dev1, PORT_FIELDS, 'forward output ports')
             _assert_records(result.flux_monitors, dev1, FLUX_FIELDS, 'forward output flux')
-    assert len(calls) == 2
+        sim = _scene(single_port=True)
+        sim.add_flux_monitor(axis='x', coordinate=50e-3, freqs=None, n_freqs=3)
+        design_eps_dev1 = jax.device_put(jnp.ones((11, 8, 4), dtype=jnp.float32), dev1)
+        result = sim.forward(
+            n_steps=4,
+            design_box=((40e-3, 4e-3, 2e-3), (60e-3, 18e-3, 8e-3)),
+            design_eps_override=design_eps_dev1, skip_preflight=True)
+        _assert_records(result.waveguide_ports, dev1, PORT_FIELDS, 'design forward output ports')
+        _assert_records(result.flux_monitors, dev1, FLUX_FIELDS, 'design forward output flux')
+    assert len(calls) == 3
+
+
+def test_distributed_periodic_nondividing_length_preserves_periodic_refusal():
+    if _run_under_two_devices('test_distributed_periodic_nondividing_length_preserves_periodic_refusal'):
+        return
+    devices = jax.local_devices()[:2]
+    for graded in (False, True):
+        sim = Simulation(
+            1e9, (0.0103, 0.010, 0.010), dx=0.001,
+            boundary={'x': 'periodic', 'y': 'cpml', 'z': 'cpml'}, cpml_layers=2,
+            dz_profile=np.full(10, 0.001) if graded else None)
+        with pytest.raises(ValueError, match='periodic / Bloch boundaries are not supported') as run_error:
+            sim.run(n_steps=1, devices=devices, compute_s_params=False, skip_preflight=True)
+        assert 'common dx dividing' not in str(run_error.value)
+        with pytest.raises(ValueError, match='periodic / Bloch boundaries are not supported') as forward_error:
+            sim.forward(n_steps=1, distributed=True, devices=devices, skip_preflight=True)
+        assert 'common dx dividing' not in str(forward_error.value)

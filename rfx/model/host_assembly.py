@@ -96,7 +96,7 @@ def walk(value, array, memo=None):
                 result = copy(value)
                 list.__setitem__(result, slice(None), children)
             else:
-                result = value._replace(**dict(zip(value._fields, children))) if hasattr(value, '_fields') else type(value)(children)
+                result = cast(Any, value)._replace(**dict(zip(value._fields, children))) if hasattr(value, '_fields') else type(value)(children)
     elif isinstance(value, dict):
         mapped = {k: walk(v, array, memo) for k, v in value.items()}
         if any(mapped[k] is not v for k, v in value.items()):
@@ -152,8 +152,11 @@ def admit(sim, devices, *, enabled=True, overrides=()):
     host, reason = material_host_device(devices, vars(sim), overrides)
     if reason is not None:
         return sim, overrides
-    grid = sim._build_nonuniform_grid() if sim._uses_nonuniform_mesh else sim._build_grid()
-    minimum = int(grid.nx) * int(grid.ny) * int(grid.nz)
+    try:
+        grid = sim._build_nonuniform_grid() if sim._uses_nonuniform_mesh else sim._build_grid()
+        minimum = int(grid.nx) * int(grid.ny) * int(grid.nz)
+    except (ValueError, RuntimeError):
+        return sim, overrides
 
     def move(a, override=False):
         if (isinstance(a, jax.Array)
