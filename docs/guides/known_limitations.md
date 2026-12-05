@@ -265,6 +265,14 @@ No XLA flag found restores the step: `--xla_cpu_experimental_enable_tiling_propa
 Workaround: keep rfx's install range; on Python 3.12 or newer it installs jax 0.11.1.
 jax 0.11 needs Python 3.12; on Python 3.11, rfx installs jax 0.10.
 
+### Shape-dependent GPU step rate
+
+Tracker: #2777
+
+On an RTX A6000 with jaxlib 0.10.2, the measured (132,153,329) vacuum grid ran at about 330 steps/s, versus 1025 steps/s for (133,153,329).
+The cause of this shape-dependent timing difference is not known.
+In this measured case, increasing the x cell count by one restored the rate to about 1025 steps/s.
+
 ### Subpixel smoothing makes a curved high-contrast dielectric's resonance converge slowly, and can be worse than no smoothing.
 
 `subpixel_smoothing=True` and `"kottke_pec"` keep only the diagonal of the smoothed inverse-permittivity tensor.
@@ -367,6 +375,22 @@ Judge a curved body by a mesh series of at least three refinements.
 A closed-form check of the conformal update, the TM010 resonance of a hollow PEC cylinder (`tests/oracle/test_conformal_convergence.py`), stays marked as an expected failure until a fix lands.
 
 The v2.1 opt-in `run(conformal_pec="cut_cell_floor")` with an explicit half- or quarter-Courant step reduces the measured sphere offset; the q = 0.5 result remains first order and misses the order >= 1.5 target (see the [support matrix](support_matrix.md#conformal-pec-cut-cell-floor-opt-in-v21)).
+
+### Edge-aware y-axis placement refuses one sheet layout
+
+Tracker: none — accepted limitation (refused at default: tests/unit/nonuniform/test_edge_aware_buildable_gaps.py::test_the_refusal_names_blocked_runs_under_each_refused_axis)
+
+A zero-thickness PEC sheet measuring 12 mm along x and 600 µm along y, placed at z = 254 µm with 177.8 µm between each y end and the corresponding domain boundary, is refused by automatic y-axis mesh placement when the maximum cell width and boundary-cell width are each 84.6666667 µm and the maximum adjacent-cell ratio is 1.3. For this input, the diagnostic proposes setting `dx` and `boundary_cell` to 82.55 µm in the y-axis placement call while keeping `Simulation(dx=...)` unchanged.
+
+```text
+edge-aware axis y cannot close under the cell rule.
+Axis y:
+[0.0, 0.00017779999999999998] m, gap=0.00017779999999999998 m (2.1 dx): this gap closes for no cell sizes at its ends; it closes at nearest_below=0.000139699 m and nearest_above=0.000182359 m.
+[0.0007777999999999999, 0.0009555999999999999] m, gap=0.00017779999999999998 m (2.1 dx): this gap closes for no cell sizes at its ends; it closes at nearest_below=0.000139699 m and nearest_above=0.000182359 m.
+Rule: max_ratio=1.3, edge_offset=0.35, end cells=8.466666666666666e-05, dx ceiling=8.466666666666666e-05 m (pinned ends exempt), dx/10 floor=8.466666666666666e-06 m.
+Use edge_aware_profiles(..., axes='y', dx=0.0000825500, boundary_cell=0.0000825500), the largest dx' found below dx on a 1 % grid (12 bisection steps).
+These calls together build every requested axis; keep Simulation(dx=8.466666666666666e-05) unchanged.
+```
 
 ### Inside a user `jax.jit`, `run()` refuses a single port's S-parameters on a uniform mesh, `until_decay` and `report_every`, and a multi-device closed-box plane wave is refused
 
@@ -839,6 +863,14 @@ The spread of |S21| on the same lines is 0.010, 0.009 and 0.023.
 These are the numbers on the test's meshes (cells of h/4, h/3 and h/4); other meshes were not measured.
 Until a fix lands, read the |S11| of a well-matched microstrip structure as uncertain by about this much, and keep the probe offset fixed when you compare designs.
 
+### Microstrip first-probe distance at the default 5h offset
+
+Tracker: none — accepted limitation (warns at default: tests/unit/autodiff/test_msl_forward_identity.py::test_the_raw_path_warning_has_a_rounding_floor)
+
+(a) On the stored thru at the default first-probe distance of 5h (h is substrate thickness), the peak of C=|S11|²+|S21|² rises from 1.0202 to 1.0222 to 1.0243 as cell size decreases from 50.8 to 42.33 to 36.29 µm; the band minimum falls, and changes in solved strip width and physical CPML thickness prevent a fixed-geometry convergence claim.
+(b) Provisional, on one wider-clearance fixture and one 50.8 µm mesh: placing both first V/I probes at 12h or 16h keeps C within 0.3% of one at all 81 frequencies from 20 to 40 GHz.
+(c) For current calculations, set n_probe_offset so the first V/I plane is at least 12 substrate heights from each feed, and check |S11|²+|S21|² against one on a lossless line; this first-column check does not establish full-network passivity.
+
 ### A source on a smoothed or conformal edge is injected with a coefficient that differs from the field update's.
 
 Tracker: #1373
@@ -1004,6 +1036,16 @@ reading it as physics. The entry stays until the last site is fixed.
 Ring-down completion (extrapolating the time signal past the end of the run from fitted decaying poles; cf. the CST AR filter).
 
 The settling verdict reads the S entry's record-end error: a channel's tail share can exceed 1e-2 at a band-edge bin while the S error stays below it (shorted line at 38 ns, 13.49 GHz: 1.07e-2 against 0.0048).
+
+### Ring-down settling estimates and mode amplitude/phase after decimation
+
+Tracker: #3174
+
+On a ring-down window filtered and decimated for pole identification, the complex coefficients are still fitted to the original unfiltered samples. Strong content removed before identification can bias the reported completion-tail contribution used by the settling check. A small reported contribution or a passing check alone is therefore insufficient evidence that such a record has settled. The same fit-domain mismatch can bias mode amplitudes and phases returned by `matrix_pencil`/`harminv`, `matrix_pencil_from_probe` (including its deprecated alias), and `Result.find_resonances`.
+
+In the recorded synthetic two-mode case with 8,192 samples and an added undamped out-of-band tone at amplitude setting A = 1,000, the maximum reported completion-admitted tail share was 2.27784, versus 0.766063 for the analytic decaying in-band component. Both maxima are over the tested frequency bins, with each bin normalized by the same clean-component finite-record DFT magnitude; they need not occur at the same frequency. The undamped tone has no ordinarily convergent infinite tail; the analytic reference covers only the decaying in-band component. These observations do not establish the full contaminated record's tail or a general error bound.
+
+Filtering only the fitted data without accounting for the same filter on the exponential basis is not a validated workaround. These synthetic measurements do not establish a generally safe out-of-band-content or conditioning cutoff. See [issue #3174](https://github.com/bk-squared/rfx/issues/3174).
 
 ### A return slower than the echo-delay bound can still arrive after the record ends.
 
