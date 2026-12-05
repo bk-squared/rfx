@@ -423,15 +423,17 @@ def test_invalid_endpoint_preflight_boundary_refuses_before_graph(monkeypatch):
 def test_graded_pmc_plane_neither_supplies_contact_nor_connects_pec_bodies():
     from rfx.boundaries.spec import BoundarySpec
     unit = 1 / 1024
-    widths = np.array([2.] * 6 + [1.75, 2.25]) * unit
+    widths = np.array([2., 2., 2., 1.75, 2.25, 2., 2., 2.]) * unit
     sim = Simulation(freq_max=10e9, domain=(16 * unit,) * 3, dx=2 * unit,
                      dy_profile=widths, cpml_layers=0,
                      boundary=BoundarySpec(x='pmc', y='pec', z='pec'))
     sim.add_port((0., 12 * unit, 8 * unit), 'ez', excite=False)
     sim.add_port((0., 4 * unit, 8 * unit), 'ez', excite=False)
-    for z in (8, 10):
-        sim.add(Box((0., 2 * unit, z * unit), (6 * unit, 6 * unit, z * unit)),
-                material='pec')
+    for solid in (
+        Box((0., 2 * unit, 6 * unit), (6 * unit, 6 * unit, 8 * unit)),
+        Box((0., 2 * unit, 10 * unit), (6 * unit, 6 * unit, 12 * unit)),
+    ):
+        sim.add(solid, material='pec')
 
     report = sim.port_terminal_readback()
     assert report.resolved_lane == 'run_nonuniform'
@@ -492,7 +494,7 @@ def test_lossless_pinned_sheet_has_exact_entry_provenance(plane, touches):
 def test_drude_pole_is_a_finite_conductivity_contact_operator():
     from rfx.materials.lorentz import drude_pole
     sim = scene(excite=False)
-    sim.add_material('drude', sigma=0., lorentz_poles=[drude_pole(1e11, 1e10)])
+    sim.add_material('drude', sigma=0., lorentz_poles=[drude_pole(5e10, 1e10)])
     sim.add(Box((.004,) * 3, (.012,) * 3), material='drude')
     lower = sim.port_terminal_readback().ports[0].lower
     assert lower.contact_state == 'unavailable'
