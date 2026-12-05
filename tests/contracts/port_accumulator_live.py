@@ -178,7 +178,7 @@ def call(sim, kind, entry, *, mode='fixed', devices=None, eps=None):
         options.pop('n_steps')
         options.update(until_decay=1e-30, decay_max_steps=4, decay_min_steps=4, decay_check_interval=2)
     if entry == 'run':
-        return sim.run(**options, compute_s_params=kind != 'disabled', s_param_freqs=BINS)
+        return sim.run(**options, compute_s_params=kind != 'disabled', s_param_freqs=BINS if kind != 'disabled' else None)
     if devices is not None:
         options['distributed'] = True
     if eps is not None:

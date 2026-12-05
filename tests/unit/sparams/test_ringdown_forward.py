@@ -440,8 +440,8 @@ def _plain_accumulator_floor(captured):
     half = np.asarray(half_step_current_phase(bins, dt)).astype(np.complex128)
     base = physical / stamp[:, None]
     base[:, 1::2] /= half[:, None]
-    S_direct32 = to_s.measured(base).astype(np.complex128)
-    S_plain64 = to_s.measured(captured["kw"]["plain"]).astype(np.complex128)
+    S_direct32 = to_s(base).astype(np.complex128)
+    S_plain64 = to_s(captured["kw"]["plain"]).astype(np.complex128)
     return float(np.max(np.abs(S_plain64 - S_direct32))), (physical[:, 0], physical[:, 1])
 
 
