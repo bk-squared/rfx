@@ -23,12 +23,15 @@ holding at least 2.05 longest round trips of the realized domain and materials
 
 When a run reads no frequencies (probes only), or has no usable post-source
 probe/port record, `settling_witness["status"]` is `absent` (`settling_db` is
-`None`, never a pass). When the source has not ended, coverage or the 2.05
-round-trip echo bound is not met, the post-source window is too short, a
-growing pole is found, the two windows disagree on which frequencies pass, or
-identification exceeds the memory bound, `status` is `undetermined`
-(`settling_db` is `NaN` or `None`, never a pass) and `reason` says why. Any
-selected record containing NaN or Inf makes the diagnostic unavailable.
+`None`, never a pass). When the source has not ended, coverage is not met, the
+post-source window is too short, a growing pole is found, the two windows
+disagree on which frequencies pass, or identification exceeds the memory bound,
+`status` is `undetermined` (`settling_db` is `NaN` or `None`, never a pass) and
+`reason` says why. When the 2.05 round-trip echo bound is not met, a passing
+tail check is demoted to `undetermined` (`settling_db` becomes `NaN`), while an
+already failing result stays `fail` with its finite `settling_db`
+(`echo_bound_refused` is set to `True` in both cases). Any selected record
+containing NaN or Inf makes the diagnostic unavailable.
 Automatic source probes and library-internal port probes cannot substitute for
 user probes on bare field/NTFF/DFT runs.
 
