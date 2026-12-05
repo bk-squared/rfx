@@ -52,6 +52,23 @@ def test_rounding_hidden_load_keeps_ownership_without_application_claim(executio
     assert 'stored load aggregate is indistinguishable at the final component row dtype' in load.unavailable_reasons
 
 
+@pytest.mark.parametrize('execution', ['run', 'forward'])
+def test_actual_film_operand_follows_load_without_certifying_finite_contact(execution):
+    from rfx import Box
+    sim = Simulation(freq_max=10e9, domain=(.016,) * 3, dx=.002,
+                     boundary='pec', cpml_layers=0)
+    sim.add_thin_conductor(Box((0., 0., .008), (.016, .016, .008)),
+                           sigma_bulk=100., thickness=.001)
+    sim.add_port((.008,) * 3, 'ex', impedance=50., excite=False)
+    port = sim.port_terminal_readback(execution=execution).ports[0]
+    film = np.float32(100 * .001 / .002)
+    assert port.load.effective_operator['sigma_s_per_m'] == float(np.float32(10.) + film)
+    assert port.load.application_state == 'applied'
+    assert port.edge_state == 'active'
+    assert port.lower.contact_state == port.upper.contact_state == 'unavailable'
+    assert any('finite-conductivity contact' in reason for reason in port.unavailable_reasons)
+
+
 def graded_scene(component='ex', *, step=False, excite=False):
     widths = [np.full(8, .002), np.full(8, .003), np.full(8, .004)]
     if step:

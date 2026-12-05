@@ -193,13 +193,13 @@ def test_hand_graph_vertex_connectivity_ignores_diagonal_cell_proximity(monkeypa
     first[0][1, 2, 2] = True
     second[2][2, 2, 2] = True
     grid = SimpleNamespace(shape=shape, pec_faces=set(), pmc_faces={f'{a}_{s}' for a in 'xyz' for s in ('lo', 'hi')})
-    sim = SimpleNamespace(_boundary_spec=SimpleNamespace(conformal_faces=lambda: set()))
+    sim = SimpleNamespace(_boundary_spec=SimpleNamespace(conformal_faces=lambda: set()), _geometry=[])
     def entry(label, masks):
         return SimpleNamespace(label=label, kind='wire', edges=lambda periodic, shape: masks)
     entries = [entry('geometry[0]', first), entry('geometry[1]', second)]
     context = SimpleNamespace(_entries=entries, omitted_pec_products=[])
     monkeypatch.setattr('rfx.model.realization_context.context_from_conductors', lambda *a: context)
-    root = SimpleNamespace(grid=grid, periodic=(False,) * 3, sheet_impedance=(),
+    root = SimpleNamespace(grid=grid, periodic=(False,) * 3, sheet_impedance=(), geometry_masks={},
                            pec_edges=tuple(a | b for a, b in zip(first, second)))
     _, _, components, owners, reasons, _, _ = _graph(sim, root, global_graph=True)
     assert not reasons

@@ -260,11 +260,14 @@ def _graph(sim, root, *, global_graph):
         reasons.append('surface_impedance_f0 operator')
     if getattr(sim._boundary_spec, 'conformal_faces')():
         reasons.append('conformal PEC operator')
+    material_products = set(root.geometry_masks)
+    for index, declaration in enumerate(sim._geometry):
+        if (id(declaration) in material_products
+                and sim._resolve_material(declaration.material_name).sigma > 0):
+            reasons.append(f'geometry[{index}]: finite-conductivity contact operator')
     for entry in ctx._entries:
-        if entry.kind == 'lossy' and entry.label.startswith('geometry['):
-            declaration = sim._geometry[int(entry.label[9:-1])]
-            if sim._resolve_material(declaration.material_name).sigma > 0:
-                reasons.append(f'{entry.label}: finite-conductivity contact operator')
+        if entry.kind == 'lossy' and entry.label.startswith('thin_conductor['):
+            reasons.append(f'{entry.label}: finite-conductivity contact operator')
     targets = set()
     if not global_graph:
         for _, pe in _ports(sim):

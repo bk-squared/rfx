@@ -70,8 +70,7 @@ def test_two_cpu_pec_contacts_and_final_suppression(execution, graded, suppresse
                      boundary='cpml' if suppressed else 'pec',
                      cpml_layers=2 if suppressed else 0, **mesh)
     position = (-.004, .008, .008) if suppressed else (.008,) * 3
-    sim.add_port(position, 'ez', impedance=50., excite=not suppressed,
-                 waveform=Unsampled() if not suppressed else None,
+    sim.add_port(position, 'ez', impedance=50., waveform=Unsampled(),
                  allow_in_absorber=suppressed)
     sim.add(PolylineWire(((.004, .008, .008), (.008, .008, .008)), radius=0), material='pec')
     sim.add(PolylineWire(((.008, .008, .010), (.012, .008, .010)), radius=0), material='pec')
