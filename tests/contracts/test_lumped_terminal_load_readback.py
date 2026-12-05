@@ -53,6 +53,29 @@ def test_rounding_hidden_load_keeps_ownership_without_application_claim(executio
 
 
 @pytest.mark.parametrize('execution', ['run', 'forward'])
+@pytest.mark.parametrize('graded', [False, True])
+def test_colocated_increment_can_round_away_in_the_component_load_store(execution, graded):
+    profile = np.full(8, .002) if graded else None
+    sim = Simulation(freq_max=10e9, domain=(.016,) * 3, dx=.002, dy_profile=profile,
+                     boundary='pec', cpml_layers=0)
+    for impedance in (50., 1e12):
+        sim.add_port((.008,) * 3, 'ez', impedance=impedance, excite=False)
+    first, second = [p.load for p in sim.port_terminal_readback(execution=execution).ports]
+    expected_large = np.float32(10.)
+    expected_small = np.float32(1 / (1e12 * .002))
+    lo, hi = rounded_interval(expected_small, 'float32')
+    assert lo <= second.own_sigma_s_per_m <= hi
+    assert first.own_sigma_dtype == second.own_sigma_dtype == 'float32'
+    for load in (first, second):
+        assert load.aggregate_sigma_s_per_m == expected_large + expected_small
+        assert load.aggregate_owner_ids == ['port[0]', 'port[1]']
+    assert first.application_state == 'applied'
+    assert second.application_state == 'unavailable'
+    assert any('rounded away during component load aggregation' in reason
+               for reason in second.unavailable_reasons)
+
+
+@pytest.mark.parametrize('execution', ['run', 'forward'])
 def test_actual_film_operand_follows_load_without_certifying_finite_contact(execution):
     from rfx import Box
     sim = Simulation(freq_max=10e9, domain=(.016,) * 3, dx=.002,
@@ -111,7 +134,15 @@ def test_spacing_step_reads_dual_not_either_adjacent_primal(execution):
     assert_independent_load_metrics(port.load, 'ex', step=True)
 
 
-def test_colocated_passive_port_rlc_and_bulk_have_distinct_provenance():
+def test_colocated_passive_port_rlc_and_bulk_have_distinct_provenance(monkeypatch):
+    import rfx.model.terminal_readback as readback
+    original = readback._report
+
+    def check_own_stamp_scope(request):
+        assert set(request.stamps) == {'port[0]', 'port[1]'}
+        return original(request)
+
+    monkeypatch.setattr(readback, '_report', check_own_stamp_scope)
     sim = graded_scene()
     sim.add_port((.008, .012, .016), 'ex', impedance=100., excite=False)
     sim.add_lumped_rlc((.008, .012, .016), 'ex', R=200.)

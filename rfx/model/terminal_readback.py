@@ -7,6 +7,7 @@ import hashlib
 import json
 import math
 import time
+from types import SimpleNamespace
 
 import numpy as np
 
@@ -57,6 +58,7 @@ def _json(value):
 def _fingerprint(sim, root, stamps, rows):
     declaration = {k: v for k, v in vars(sim).items()
                    if k in ('_geometry', '_thin_conductors', '_ports', '_lumped_rlc',
+                            '_wall_losses', '_pinned_sheets', '_msl_ports',
                             '_materials', '_boundary_spec', '_precision', '_domain',
                             '_dx_profile', '_dy_profile', '_dz_profile', '_refinement', '_mode',
                             '_solver', '_snap', '_stencil_order', '_pec_occupancy_model',
@@ -88,8 +90,9 @@ class _Preparation:
         self.vertex_count = self.edge_count = 0
         self.unavailable_reason = None
 
-    def stamped(self, owner, grid, materials, cell, component, value, stage, *, metrics=None, aggregate_only=False):
-        """Observe the producer increment rounded to its actual component store."""
+    def stamped(self, owner, grid, materials, cell, component, value, stage, *,
+                metrics=None, aggregate_only=False, before=None):
+        """Observe the rounded increment and whether it changed the actual store."""
         from rfx.core.yee import lumped_components
         from rfx.model.lumped_stamp import _axis_cell_sizes, port_dual_transverse
         axis = 'xyz'.index(component[1])
@@ -106,6 +109,10 @@ class _Preparation:
             metric_dtypes=[str(np.asarray(v).dtype) for v in raw])
         self.aggregate_stamps[owner, component, tuple(cell)] = stamp
         if not aggregate_only:
+            if before is not None:
+                prior = lumped_components(before.sigma_lumped)[axis]
+                previous = 0 if prior is None else np.asarray(prior[cell]).item()
+                stamp['aggregation_survived'] = np.asarray(store[cell]).item() != previous
             self.stamps[owner] = stamp
 
     def initial(self, root):
@@ -121,6 +128,7 @@ class _Preparation:
     def complete(self, grid, materials, edges, faces, *, layout=None, inverse=None, loss=None):
         """Read the final component rows/keep, selecting only each edge's owner."""
         from rfx.core.yee import lumped_components
+        from rfx.model.wall_loss import WallOperator
         if self.root is None:
             raise RuntimeError('terminal preparation has no global conductor products')
         components = materials.components
@@ -154,20 +162,23 @@ class _Preparation:
                        for face in faces for a in ['xyz'.index(face[0])] if a != axis)
             tensor = getattr(components, 'tensor', None)
             reasons = []
-            if self.sim._boundary == "upml":
+            if self.sim._boundary == "upml" and grid.cpml_layers > 0:
                 reasons.append("UPML final E operator is not attributed")
             if tensor is not None and any(getattr(tensor, name, None) is not None
                                           for name in ('eps', 'inv_eps', 'conformal_weights', 'node_smoothing')):
                 reasons.append('tensor/conformal E operator')
             sheet = self.root.sheet_operator
-            if sheet is not None and hasattr(sheet, 'mask_' + component):
-                if bool(np.asarray(getattr(sheet, 'mask_' + component))[cell]):
-                    reasons.append('surface_impedance_f0 E-row replacement')
+            sheet_mask = getattr(sheet, 'mask_' + component, None)
+            if sheet_mask is not None and bool(np.asarray(sheet_mask)[cell]):
+                operator = 'wall-loss' if isinstance(sheet, WallOperator) else 'surface_impedance_f0'
+                reasons.append(f'{operator} E-row replacement')
             if keep is not None and keep not in (0.0, 1.0):
                 reasons.append('nonbinary edge keep')
             if components is None or sigma is None or epsilon is None:
                 reasons.append('final component material row unavailable')
             edge_reasons = list(reasons)
+            if stamp.get('aggregation_survived') is False:
+                reasons.append('own load increment rounded away during component load aggregation')
             if self.sim._msl_ports:
                 reasons.append("aggregate load attribution for MSL port stamps unavailable")
             suppressed = metal or wall or keep == 0.0
@@ -248,22 +259,32 @@ def _graph(sim, root, *, global_graph):
     """Shared lattice reader of actual post-release conductor edges and wall faces."""
     from rfx.boundaries.pec import resolve_wall_faces, wall_edge_masks
     from rfx.model.realization_context import context_from_conductors
+    from rfx.model.wall_loss import WallOperator
     from rfx._internal._grid_metric import field_index
     grid, periodic = root.grid, root.periodic
     shape = tuple(grid.shape)
-    faces, _ = resolve_wall_faces(grid, periodic)
+    spec = getattr(sim, '_boundary_spec', None)
+    wall_grid = grid if spec is None else SimpleNamespace(
+        pec_faces=set(spec.pec_faces()), pmc_faces=set(spec.pmc_faces()), shape=shape)
+    faces, _ = resolve_wall_faces(wall_grid, periodic)
     masks = tuple(np.zeros(shape, bool) for _ in range(3)) if root.pec_edges is None else tuple(
         np.asarray(m, dtype=bool) for m in root.pec_edges)
-    ctx = context_from_conductors(sim, root)
+    ctx = context_from_conductors(sim, root, include_pinned_sheets=True)
     reasons = list(ctx.omitted_pec_products)
     if root.sheet_impedance:
         reasons.append('surface_impedance_f0 operator')
-    if getattr(sim._boundary_spec, 'conformal_faces')():
+    if getattr(sim, '_wall_losses', ()) or isinstance(getattr(root, 'sheet_operator', None), WallOperator):
+        reasons.append('wall-loss finite-conductivity contact operator')
+    if spec is not None and spec.conformal_faces():
         reasons.append('conformal PEC operator')
     material_products = set(root.geometry_masks)
     for index, declaration in enumerate(sim._geometry):
-        if (id(declaration) in material_products
-                and sim._resolve_material(declaration.material_name).sigma > 0):
+        if id(declaration) not in material_products:
+            continue
+        material = sim._resolve_material(declaration.material_name)
+        if any(pole.omega_0 == 0.0 for pole in material.lorentz_poles or ()):
+            reasons.append(f'geometry[{index}]: Drude finite-conductivity contact operator')
+        elif material.sigma > 0:
             reasons.append(f'geometry[{index}]: finite-conductivity contact operator')
     for entry in ctx._entries:
         if entry.kind == 'lossy' and entry.label.startswith('thin_conductor['):
@@ -445,17 +466,23 @@ def _unavailable_report(request):
         sigma = primal = duals = conductance = resistance = None
         dtype = stage = None
         metric_dtypes = []
+        aggregate_owners = []
+        load_reasons = list(reasons)
         if stamp is not None:
             sigma, dtype, stage = stamp['sigma'], stamp['dtype'], stamp['stage']
             primal, *duals = stamp['metrics']
             metric_dtypes = stamp['metric_dtypes']
             conductance = sigma * math.prod(duals) / primal
-            resistance = 1 / conductance if conductance > 0 else None
+            resistance = 1 / conductance if conductance > 0 and math.isfinite(conductance) else None
+            aggregate_owners = sorted(s['owner'] for s in request.aggregate_stamps.values()
+                                      if s['cell'] == stamp['cell'] and s['component'] == stamp['component'])
+            if stamp.get('aggregation_survived') is False:
+                load_reasons.append('own load increment rounded away during component load aggregation')
         lower = _Terminal('V_minus', None, None, None, 'unavailable', None, [], reasons)
         upper = replace(lower, role='V_plus')
         load = _Load(float(pe.impedance), sigma, dtype, stage, primal, duals,
             metric_dtypes, conductance, resistance, None, None,
-            [owner] if stamp is not None else [], None, 'unavailable', reasons)
+            aggregate_owners, None, 'unavailable', load_reasons)
         ports.append(_Port(owner, getattr(pe, 'name', None), bool(pe.excite), pe.component,
             [float(p) for p in pe.position], None, None,
             'V=-integral(E dot dl) along the positive component axis', lower, upper,
@@ -469,6 +496,21 @@ def _unavailable_report(request):
         flags, request.lane, request.sim._precision,
         _fingerprint(request.sim, request.root, (request.stamps, request.aggregate_stamps), request.rows),
         'unavailable' if request.graph else 'not_requested', ports, reasons)
+
+
+def _waveform_memo(sim):
+    """Share unsampled waveforms while copying their enclosing declarations."""
+    memo = {}
+    collections = ('_ports', '_sources', '_waveguide_ports', '_coaxial_ports',
+                   '_floquet_ports', '_msl_ports')
+    entries = [entry for name in collections for entry in getattr(sim, name, ())]
+    entries.append(sim._tfsf)
+    for entry in entries:
+        for waveform in (entry, getattr(entry, 'waveform', None),
+                         getattr(entry, 'excitation', None)):
+            if callable(waveform):
+                memo[id(waveform)] = waveform
+    return memo
 
 
 def port_terminal_readback(self, *, execution='run', devices=None, graph=True) -> PortTerminalReadback:
@@ -499,7 +541,7 @@ def port_terminal_readback(self, *, execution='run', devices=None, graph=True) -
     structural = (self._dx_profile, self._dy_profile, self._dz_profile, self._ports)
     if traced_structure(structural):
         raise TracedStructureRefusal("port_terminal_readback requires concrete mesh and ports")
-    reader = deepcopy(self)
+    reader = deepcopy(self, _waveform_memo(self))
     for key in tuple(vars(reader)):
         if any(token in key for token in ('cache', '_pf_', '_realized_geometry', '_coax_geometry', '_realization_')):
             reader.__dict__.pop(key, None)

@@ -390,7 +390,7 @@ def setup_rlc_materials(grid, spec: LumpedRLCSpec, materials, *,
         materials = _stamp_sigma(materials, (i, j, k), sigma_R, spec.component)
         if _terminal_preparation is not None:
             _terminal_preparation.stamped(_terminal_owner, grid, materials, idx,
-                spec.component, sigma_R, "setup_rlc_materials")
+                spec.component, sigma_R, "setup_rlc_materials", aggregate_only=True)
 
     if spec.C > 0:
         d_par = _d_par(grid, (i, j, k), spec.component)

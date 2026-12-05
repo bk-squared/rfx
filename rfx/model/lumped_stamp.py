@@ -217,10 +217,11 @@ def setup_lumped_port(grid: Grid, port: LumpedPort, materials, *,
     sp = port_sigma(grid, idx, port.component, port.impedance)
     port._drive_stamps.clear()
     port._drive_stamps[tuple(idx)] = (sp, 1 / port_d_parallel(grid, idx, port.component))
+    before = materials if _terminal_preparation is not None else None
     materials = stamp_lumped_sigma(materials, idx, sp, port.component)
     if _terminal_preparation is not None:
         _terminal_preparation.stamped(_terminal_owner, grid, materials, idx,
-            port.component, sp, "setup_lumped_port")
+            port.component, sp, "setup_lumped_port", before=before)
     return materials
 
 

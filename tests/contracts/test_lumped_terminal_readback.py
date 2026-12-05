@@ -1,6 +1,7 @@
 """Independent tiny lattice contacts and an explicitly bounded zero-clock pilot."""
 from dataclasses import asdict
 import json
+from threading import Lock
 import time
 
 import numpy as np
@@ -190,12 +191,12 @@ def test_hand_graph_vertex_connectivity_ignores_diagonal_cell_proximity(monkeypa
     first[0][1, 2, 2] = True
     second[2][2, 2, 2] = True
     grid = SimpleNamespace(shape=shape, pec_faces=set(), pmc_faces={f'{a}_{s}' for a in 'xyz' for s in ('lo', 'hi')})
-    sim = SimpleNamespace(_boundary_spec=SimpleNamespace(conformal_faces=lambda: set()), _geometry=[])
+    sim = SimpleNamespace(_geometry=[])
     def entry(label, masks):
         return SimpleNamespace(label=label, kind='wire', edges=lambda periodic, shape: masks)
     entries = [entry('geometry[0]', first), entry('geometry[1]', second)]
     context = SimpleNamespace(_entries=entries, omitted_pec_products=[])
-    monkeypatch.setattr('rfx.model.realization_context.context_from_conductors', lambda *a: context)
+    monkeypatch.setattr('rfx.model.realization_context.context_from_conductors', lambda *a, **kw: context)
     root = SimpleNamespace(grid=grid, periodic=(False,) * 3, sheet_impedance=(), geometry_masks={},
                            pec_edges=tuple(a | b for a, b in zip(first, second)))
     _, _, components, owners, reasons, _, _ = _graph(sim, root, global_graph=True)
@@ -342,6 +343,7 @@ def test_finite_conductivity_contact_is_unavailable_with_known_scalar_load():
     ('nonbinary', 'nonbinary edge keep'),
     ('missing', 'final component material row unavailable'),
     ('tensor', 'tensor/conformal E operator'),
+    ('wall-loss', 'wall-loss E-row replacement'),
 ])
 def test_injected_final_boundary_operands_are_explicitly_unavailable(monkeypatch, operand, reason):
     """Exercise the boundary defensively; the accessor does not accept occupancy overrides."""
@@ -355,9 +357,15 @@ def test_injected_final_boundary_operands_are_explicitly_unavailable(monkeypatch
         elif operand == 'missing':
             sigma = (*materials.components.sigma_update[:2], None)
             materials = materials._replace(components=replace(materials.components, sigma_update=sigma))
-        else:
+        elif operand == 'tensor':
             tensor = SimpleNamespace(eps=np.asarray(2., np.float32))
             materials = materials._replace(components=replace(materials.components, tensor=tensor))
+        else:
+            from rfx.model.wall_loss import WallOperator
+            mask = np.zeros(grid.shape, bool)
+            mask[4, 4, 4] = True
+            operator = WallOperator(None, None, mask, None, frozenset())
+            request.root = replace(request.root, sheet_operator=operator)
         return original(request, grid, materials, edges, faces, **kwargs)
     monkeypatch.setattr(reader._Preparation, 'complete', injected)
     port = scene().port_terminal_readback().ports[0]
@@ -410,3 +418,159 @@ def test_invalid_endpoint_preflight_boundary_refuses_before_graph(monkeypatch):
     assert warnings[0].code == 'lumped.terminal_contact_unavailable'
     assert 'outside physical node spine' in str(warnings[0])
     assert calls == []
+
+
+def test_graded_pmc_plane_neither_supplies_contact_nor_connects_pec_bodies():
+    from rfx.boundaries.spec import BoundarySpec
+    unit = 1 / 1024
+    widths = np.array([2.] * 6 + [1.75, 2.25]) * unit
+    sim = Simulation(freq_max=10e9, domain=(16 * unit,) * 3, dx=2 * unit,
+                     dy_profile=widths, cpml_layers=0,
+                     boundary=BoundarySpec(x='pmc', y='pec', z='pec'))
+    sim.add_port((0., 12 * unit, 8 * unit), 'ez', excite=False)
+    sim.add_port((0., 4 * unit, 8 * unit), 'ez', excite=False)
+    for z in (8, 10):
+        sim.add(Box((0., 2 * unit, z * unit), (6 * unit, 6 * unit, z * unit)),
+                material='pec')
+
+    report = sim.port_terminal_readback()
+    assert report.resolved_lane == 'run_nonuniform'
+    empty, connected = report.ports
+    assert empty.lower.contact_state == empty.upper.contact_state == 'no_contact'
+    assert empty.lower.owner_ids == empty.upper.owner_ids == []
+    assert connected.lower.owner_ids == ['geometry[0]']
+    assert connected.upper.owner_ids == ['geometry[1]']
+    assert connected.relation == 'distinct_components'
+    findings = [f for f in sim.preflight() if f.code.startswith('lumped.terminal_')]
+    assert len(findings) == 1
+    assert findings[0].code == 'lumped.terminal_missing_contact'
+    assert 'port[0]' in str(findings[0])
+    assert str(findings[0]).count('owners=[]') == 2
+
+
+@pytest.mark.parametrize('target', ['face', 'solid'])
+def test_wall_loss_prevents_ideal_terminal_contact(target):
+    sim = Simulation(freq_max=10e9, domain=(.016,) * 3, dx=.002,
+                     boundary='pec', cpml_layers=0)
+    if target == 'face':
+        sim.add_port((0., .008, .008), 'ex', excite=False)
+        loss = {'faces': 'x_lo'}
+        owner = 'boundary[x_lo]'
+    else:
+        sim.add_port((.008,) * 3, 'ez', excite=False)
+        solid = Box((.004, .004, .004), (.012, .012, .008))
+        sim.add(solid, material='pec')
+        loss = {'shape': solid}
+        owner = 'geometry[0]'
+    ideal = sim.port_terminal_readback()
+    assert ideal.ports[0].lower.contact_state == 'contact'
+    assert owner in ideal.ports[0].lower.owner_ids
+
+    sim.add_wall_loss(sigma_bulk=5.8e7, f0=5e9, **loss)
+    for graph in (True, False):
+        report = sim.port_terminal_readback(graph=graph)
+        lower = report.ports[0].lower
+        assert lower.contact_state == 'unavailable'
+        assert any('wall-loss' in reason for reason in lower.unavailable_reasons)
+    findings = [f for f in sim.preflight() if f.code.startswith('lumped.terminal_')]
+    assert len(findings) == 1
+    assert findings[0].code == 'lumped.terminal_contact_unavailable'
+    assert 'wall-loss' in str(findings[0])
+
+
+@pytest.mark.parametrize('plane,touches', [(4, True), (2, False)])
+def test_lossless_pinned_sheet_has_exact_entry_provenance(plane, touches):
+    sim = scene(excite=False)
+    sim.add_pinned_sheet(plane_index=plane, i_range=(2, 6), j_range=(2, 6))
+    report = sim.port_terminal_readback()
+    assert report.graph_status == 'complete'
+    lower = report.ports[0].lower
+    assert lower.contact_state == ('contact' if touches else 'no_contact')
+    assert lower.owner_ids == (['pinned_sheet[0]'] if touches else [])
+
+
+def test_drude_pole_is_a_finite_conductivity_contact_operator():
+    from rfx.materials.lorentz import drude_pole
+    sim = scene(excite=False)
+    sim.add_material('drude', sigma=0., lorentz_poles=[drude_pole(1e11, 1e10)])
+    sim.add(Box((.004,) * 3, (.012,) * 3), material='drude')
+    lower = sim.port_terminal_readback().ports[0].lower
+    assert lower.contact_state == 'unavailable'
+    assert any('Drude finite-conductivity' in reason for reason in lower.unavailable_reasons)
+
+
+def test_readback_shares_a_locked_unsampled_waveform_and_isolates_simulation():
+    waveform = Unsampled()
+    waveform.lock = Lock()
+    sim = Simulation(freq_max=10e9, domain=(.016,) * 3, dx=.002,
+                     boundary='pec', cpml_layers=0)
+    sim.add_port((.008,) * 3, 'ez', waveform=waveform)
+    entry = sim._ports[0]
+    state = vars(sim).copy()
+    assert sim.port_terminal_readback().ports[0].load.application_state == 'applied'
+    assert vars(sim).keys() == state.keys()
+    assert all(vars(sim)[key] is value for key, value in state.items())
+    assert sim._ports[0] is entry
+    assert entry.waveform is waveform
+
+
+def test_subgrid_preserves_colocated_one_cell_and_wire_stamp_owners():
+    sim = scene(excite=False)
+    sim.add_port((.008,) * 3, 'ez', excite=False)
+    sim.add_port((.008,) * 3, 'ez', extent=.002, excite=False)
+    sim.add_port((.012, .008, .008), 'ez', excite=False)
+    sim.add_refinement((.004, .012), ratio=2, validation='research')
+    ports = sim.port_terminal_readback().ports
+    assert [p.port_id for p in ports] == ['port[0]', 'port[1]', 'port[3]']
+    for port in ports[:2]:
+        assert port.load.aggregate_owner_ids == ['port[0]', 'port[1]', 'port[2]']
+        assert port.load.application_state == 'unavailable'
+    assert ports[2].load.aggregate_owner_ids == ['port[3]']
+
+
+def test_subgrid_refuses_readback_without_a_one_cell_lumped_port():
+    from rfx.errors import RfxUnsupported
+    sim = Simulation(freq_max=10e9, domain=(.016,) * 3, dx=.002,
+                     boundary='pec', cpml_layers=0)
+    sim.add_refinement((.004, .012), ratio=2, validation='research')
+    with pytest.raises(RfxUnsupported, match='without one-cell lumped ports'):
+        sim.port_terminal_readback()
+
+
+def test_subgrid_unavailable_report_omits_resistance_for_nonfinite_conductance(monkeypatch):
+    from rfx.model.terminal_readback import _Preparation
+    original = _Preparation.unavailable
+
+    def inject_metrics(request, root, lane, reason):
+        request.stamps['port[0]']['metrics'] = [1e-200, 1e100, 1e100]
+        return original(request, root, lane, reason)
+
+    monkeypatch.setattr(_Preparation, 'unavailable', inject_metrics)
+    sim = scene(excite=False)
+    sim.add_refinement((.004, .012), ratio=2, validation='research')
+    load = sim.port_terminal_readback().ports[0].load
+    assert load.own_resistance_ohm is None
+
+
+def test_zero_layer_upml_does_not_replace_the_e_row():
+    sim = Simulation(freq_max=10e9, domain=(.016,) * 3, dx=.002,
+                     boundary='upml', cpml_layers=0)
+    sim.add_port((.008,) * 3, 'ez', excite=False)
+    port = sim.port_terminal_readback().ports[0]
+    assert port.edge_state == 'active'
+    assert port.load.application_state == 'applied'
+
+
+@pytest.mark.parametrize('declaration', ['wall_loss', 'pinned_sheet', 'msl_port'])
+def test_fingerprint_tracks_operator_declarations_with_fixed_products(declaration):
+    from rfx.model.terminal_readback import _fingerprint
+    sim = scene(excite=False)
+    root = sim._campaign_ctx().realized()
+    before = _fingerprint(sim, root, {}, {})
+    if declaration == 'wall_loss':
+        sim.add_wall_loss(sigma_bulk=5.8e7, f0=5e9, faces='x_lo')
+    elif declaration == 'pinned_sheet':
+        sim.add_pinned_sheet(plane_index=2, i_range=(2, 6), j_range=(2, 6))
+    else:
+        sim.add_msl_port((.004, .008, .004), width=.004, height=.002, excite=False)
+    assert _fingerprint(sim, root, {}, {}) != before

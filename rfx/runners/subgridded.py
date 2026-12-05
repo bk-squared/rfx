@@ -57,6 +57,11 @@ def _run_subgridded_once(
     -------
     Result
     """
+    observer = getattr(sim, "_terminal_preparation", None)
+    if observer is not None:
+        from rfx.model.terminal_readback import _ports, refuse_terminal_source_preparation
+        if not _ports(sim):
+            refuse_terminal_source_preparation(sim, 'an invocation without one-cell lumped ports')
     from rfx.subgridding._notice import require_experimental, warn_experimental
     require_experimental(
         sim,
@@ -380,6 +385,10 @@ def _run_subgridded_once(
                 i, j, k = cell
                 mats_f = _stamp_lumped_sigma(
                     mats_f, (i, j, k), sigma_port_per_cell, pe.component)
+                if observer is not None:
+                    observer.stamped(f"port[{_terminal_port_index}]", fine_grid, mats_f, cell,
+                        pe.component, sigma_port_per_cell, "subgridded fine wire stamp",
+                        metrics=(dx_f, dx_f, dx_f), aggregate_only=True)
                 if pec_mask_f is not None:
                     pec_mask_f = pec_mask_f.at[i, j, k].set(False)
 
@@ -391,13 +400,13 @@ def _run_subgridded_once(
             idx = _pos_to_fine_idx(pe.position, pe.component)
             i, j, k = idx
             sigma_port = 1.0 / (pe.impedance * dx_f)
+            before = mats_f if observer is not None else None
             mats_f = _stamp_lumped_sigma(mats_f, (i, j, k), sigma_port,
                                          pe.component)
-            observer = getattr(sim, "_terminal_preparation", None)
             if observer is not None:
                 observer.stamped(f"port[{_terminal_port_index}]", fine_grid, mats_f, idx,
                     pe.component, sigma_port, "subgridded fine stamp",
-                    metrics=(dx_f, dx_f, dx_f))
+                    metrics=(dx_f, dx_f, dx_f), before=before)
             if pec_mask_f is not None:
                 pec_mask_f = pec_mask_f.at[i, j, k].set(False)
 
@@ -409,7 +418,6 @@ def _run_subgridded_once(
     base_materials_coarse = with_components(base_materials_coarse, grid_coarse,
         periodic=tuple(a in grid_coarse.periodic_axes for a in "xyz"), high_wall=global_walls)
     mats_f = with_components(mats_f, fine_grid, periodic=(False,) * 3, high_wall=high_wall)
-    observer = getattr(sim, "_terminal_preparation", None)
     if observer is not None:
         from rfx.model.realization_legacy import refined_kernel
         indices = [_pos_to_fine_idx(pe.position, pe.component) for pe in sim._probes]

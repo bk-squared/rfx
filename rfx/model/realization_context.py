@@ -2,8 +2,8 @@
 import numpy as np
 
 
-def context_from_conductors(sim, conductors, *, grid=None):
-    """Lend products, with nominal non-sheet occupancy for host size readers."""
+def context_from_conductors(sim, conductors, *, grid=None, include_pinned_sheets=False):
+    """Lend prepared products, with opt-in pinned-sheet ownership for terminal graphs."""
     from rfx.realized_geometry import _node_arrays
     from rfx.preflight.realization import _CampaignStaticsContext, _EntryRealization, _shape_bounds
     from rfx.geometry.rasterize_grid import GridCoords
@@ -69,6 +69,12 @@ def context_from_conductors(sim, conductors, *, grid=None):
                 solved_shape=shape, kind=kind, cells=cells, sheet=sheet, wire=wire,
                 lo=None if bounds is None else np.asarray(bounds[0]),
                 hi=None if bounds is None else np.asarray(bounds[1])))
+    if include_pinned_sheets:
+        for sheet in conductors.sheets:
+            label = getattr(sheet, 'entity_id', '')
+            if label.startswith('pinned_sheet['):
+                ctx._entries.append(_EntryRealization(
+                    label=label, name=label, shape=sheet, kind='sheet', sheet=sheet))
     for entity in conductors.stamped_entities:
         if entity.kind != 'material':
             products_on_host = host_products(entity.cells, None, None, entity.shape)
