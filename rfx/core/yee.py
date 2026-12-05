@@ -763,7 +763,7 @@ _E_COMPONENT_AXIS = {"ex": 0, "ey": 1, "ez": 2}
 
 
 def cell_component_e_materials(materials, cell, component,
-                               periodic=(False, False, False), *, high_wall: tuple[bool, bool, bool], cell_sizes=None):
+                               periodic=(False, False, False), *, high_wall: tuple[bool, bool, bool], cell_sizes=None, device=None):
     """``(eps_r, sigma)`` the E update uses for ONE component at ONE cell.
 
     :func:`component_e_materials` restricted to a single node, by indexing the
@@ -784,6 +784,9 @@ def cell_component_e_materials(materials, cell, component,
     a cell-centred Cb on a material step transverse to the injected component
     is off by the ratio of the two permittivities (measured: 0.556x the
     declared current on an eps 1|9 step).
+
+    With device=None placement is unchanged; with a device every gathered cell
+    scalar is placed there before any arithmetic.
     """
     axis = _E_COMPONENT_AXIS[str(component).lower()]
     t1, t2 = [a for a in range(3) if a != axis]
@@ -809,15 +812,19 @@ def cell_component_e_materials(materials, cell, component,
     eps_parts = lumped_components(getattr(materials, "eps_r_lumped", None))
     sig_parts = lumped_components(getattr(materials, "sigma_lumped", None))
 
+    def read(arr, idx):
+        value = arr[idx]
+        return value if device is None else jax.device_put(value, device)
+
     def lumped_at(parts, idx):
         total = None
         for part in parts:
             if part is not None:
-                total = part[idx] if total is None else total + part[idx]
+                total = read(part, idx) if total is None else total + read(part, idx)
         return total
 
     def mean4(arr, parts):
-        v = [arr[i] for i in idxs]
+        v = [read(arr, i) for i in idxs]
         if any(part is not None for part in parts):
             v = [a - lumped_at(parts, i) for a, i in zip(v, idxs)]
         if cell_sizes is not None and any(cell_sizes[t] is not None for t in (t1, t2)):
@@ -828,17 +835,17 @@ def cell_component_e_materials(materials, cell, component,
                 else:
                     d = jnp.asarray(cell_sizes[t], dtype=arr.dtype)
                     hi = cell[t] - int(high_wall[t] and shape[t] > 1 and cell[t] == shape[t] - 1)
-                    fractions.append(_width_fraction(d[back(cell[t], t)], d[hi]))
+                    fractions.append(_width_fraction(read(d, back(cell[t], t)), read(d, hi)))
             hi = _edge_mean_pair(v[2], v[0], fractions[0])
             lo = _edge_mean_pair(v[3], v[1], fractions[0])
             m = _edge_mean_pair(lo, hi, fractions[1])
         else:
             m = _edge_mean_four((v[0], v[2], v[1], v[3]))
         own = parts[axis]
-        return m if own is None else m + own[cell]
+        return m if own is None else m + read(own, cell)
 
     film_at = materials._replace(sigma_film=map_lumped(
-        materials.sigma_film, lambda part: part[cell]))
+        materials.sigma_film, lambda part: read(part, cell)))
     sigma = mean4(materials.sigma, sig_parts)
     return (mean4(materials.eps_r, eps_parts),
             add_film((sigma,) * 3, film_at)[axis])

@@ -590,6 +590,9 @@ def run_nonuniform_path(sim, *, diagnostics=(), n_steps, compute_s_params=None, 
     from rfx.preflight.waveguide import resolve_shared_waveguide_port_freqs
     wg_freqs = resolve_shared_waveguide_port_freqs(
         sim, route="graded forward()" if lane == "fwd_nonuniform" else "graded run()")
+    from rfx.model.host_assembly import assembly_device, commit_like
+    if wg_freqs is not None and assembly_device() is None:
+        wg_freqs = commit_like(wg_freqs, wg_freqs, eps_override, sigma_override)
     from rfx.model.occupancy import refuse_graded_occupancy_model
     refuse_graded_occupancy_model(sim, pec_occupancy_override)
     from rfx.measurement.decay import refuse_radiated_flux_stop
@@ -970,6 +973,9 @@ def run_nonuniform_path(sim, *, diagnostics=(), n_steps, compute_s_params=None, 
     # sizes are passed as per-cell arrays so a graded tangential axis is
     # integrated correctly by FluxMonitor.dA.
     flux_monitor_objs = build_flux_monitor_cfgs_nu(sim, grid, sizing_n)
+    if flux_monitor_objs and assembly_device() is None:
+        flux_monitor_objs = commit_like(
+            flux_monitor_objs, flux_monitor_objs, eps_override, sigma_override)
 
     sp_freqs = None
     if any(not p.get("record_only", False) for p in wire_port_specs) and (

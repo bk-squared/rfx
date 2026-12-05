@@ -554,26 +554,27 @@ def _same_grid(a, b):
 def solve_conductors(sim, grid, *, nonuniform=False, preflight=None, n_devices=1, realization_options=None, report_only=False,
                      realization_not_evaluated=None):
     """Assemble once for execution and lend the pre-port object to its checks."""
-    import jax
-    from rfx.model.source_admission import conductor_operator, refuse_dead_soft_sources, refuse_shorted_lumped_rlc
-    with jax.ensure_compile_time_eval():
-        root = realized_conductors(sim, grid, nonuniform=nonuniform, mode="solve", n_devices=n_devices)
-        refuse_dead_soft_sources(sim, root)
-        smoothing, conformal = realization_options or (False, False)
-        refuse_shorted_lumped_rlc(sim, root, operator=conductor_operator(
-            smoothing=smoothing, conformal=conformal))
-    # The prepared owner survives transfer to slabs; the assembly view need not.
-    root = replace(root)
-    from rfx.model.realization_table import bind_table
-    bind_table(sim, root, lane=root.lane)
-    from rfx.model.realization_verdict import admit_table
-    object.__setattr__(root.realization_table, "report_only", report_only)
-    object.__setattr__(root.realization_table, "not_evaluated_reason", realization_not_evaluated)
-    if not report_only:
-        admit_table(sim, root, options=realization_options)
-    if preflight is not None:
-        sim._auto_preflight(conductors=root, **preflight)
-    return root
+    from rfx.model.host_assembly import solve_placement, commit_product
+    with solve_placement() as host:
+        import jax
+        from rfx.model.source_admission import conductor_operator, refuse_dead_soft_sources, refuse_shorted_lumped_rlc
+        with jax.ensure_compile_time_eval():
+            root = realized_conductors(sim, grid, nonuniform=nonuniform, mode="solve", n_devices=n_devices)
+            refuse_dead_soft_sources(sim, root)
+            smoothing, conformal = realization_options or (False, False)
+            refuse_shorted_lumped_rlc(sim, root, operator=conductor_operator(
+                smoothing=smoothing, conformal=conformal))
+        root = replace(root)
+        from rfx.model.realization_table import bind_table
+        bind_table(sim, root, lane=root.lane)
+        from rfx.model.realization_verdict import admit_table
+        object.__setattr__(root.realization_table, "report_only", report_only)
+        object.__setattr__(root.realization_table, "not_evaluated_reason", realization_not_evaluated)
+        if not report_only:
+            admit_table(sim, root, options=realization_options)
+        if preflight is not None:
+            sim._auto_preflight(conductors=root, **preflight)
+        return commit_product(root, host)
 
 
 class PreparedSolve:
