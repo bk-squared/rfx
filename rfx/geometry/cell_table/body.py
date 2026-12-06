@@ -88,7 +88,23 @@ def _refuse_off_lattice_box(box, lattice, widths, domain, what):
 
 
 def _continue_wall_cylinder(grid, shape, axis_nodes, lines, axis_cells, domain, walls):
-    """Move flush axial caps beyond the SDF stencil at unpadded wall faces."""
+    """Continue concrete, positive-radius, positive-height Cylinder bodies.
+
+    Along non-periodic axes outside the collapsed 2-D axis, eligible faces
+    are unpadded (pad == 0) PEC and PMC electric and magnetic mirror planes.
+    A flush or partly protruding cap qualifies when
+    cap_lo <= face_lo + 1e-6 * cell_lo or cap_hi >= face_hi - 1e-6 * cell_hi
+    on its respective face. Continue it to at least radius + 2.0 * cell
+    beyond the outer halo so h_ax < -radius <= r across the cell-table
+    lattice. Caps recessed more than 1e-6 of the boundary cell stay in place.
+
+    The low face uses nodes[0]. The high face uses the minimum of the
+    realized node and the declared domain, so a cap at domain[ax] stays
+    flush when a non-conformal wall rounds up.
+
+    The caller retains the declared shapes in pec_shapes and keeps owner
+    indices tied to those shapes for capture and realization reporting.
+    """
     if not isinstance(shape, Cylinder):
         return shape
     name = shape.axis

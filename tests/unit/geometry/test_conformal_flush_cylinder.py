@@ -65,11 +65,15 @@ def test_flush_cylinder_cell_table_matches_extended_across_layers(nz, include_tr
 
 
 def _fundamental(result):
-    """Extract the lowest TM-z pole in the band around the post cavity fundamental."""
+    """Extract the lowest TM-z pole passing the band, Q and amplitude cuts."""
     trace = np.asarray(result.time_series)[:, 0]
     modes = matrix_pencil(trace[1000:], float(result.dt), 18e9, 24e9)
+    modes = [mode for mode in modes if 18e9 <= mode.freq <= 24e9]
     assert modes, 'No cavity resonance found between 18 and 24 GHz'
-    return min(mode.freq for mode in modes)
+    top = max(mode.amplitude for mode in modes)
+    frequencies = [mode.freq for mode in modes if mode.Q > 20 and mode.amplitude > 1e-2 * top]
+    assert frequencies, 'No cavity resonance passed the Q and amplitude cuts'
+    return min(frequencies)
 
 
 def test_flush_cylinder_cavity_resonance_matches_extended():
@@ -98,9 +102,13 @@ def test_flush_cylinder_mixed_boundary_axes_and_forward():
         assert grid.pad_z_lo == grid.pad_z_hi == 0
         if cpml_layers:
             assert grid.pad_x_lo == 0 < grid.pad_x_hi
-        actual, reference = (build_cell_table(grid, (shape,)) for shape in (flush, extended))
-        for area, expected in zip(actual.areas, reference.areas, strict=True):
-            assert np.max(np.abs(area - expected)) <= 1e-12, axis
+        for include_trailing_node in (False, True):
+            actual, reference = (
+                build_cell_table(grid, (shape,), include_trailing_node=include_trailing_node)
+                for shape in (flush, extended)
+            )
+            for area, expected in zip(actual.areas, reference.areas, strict=True):
+                assert np.max(np.abs(area - expected)) <= 1e-12, (axis, include_trailing_node)
 
     conformal_box = BoundarySpec(x='pec', y=Boundary('pec', 'pec', conformal=True), z='pec')
     sim, flush, extended = _cavity(2, boundary=conformal_box)
@@ -109,27 +117,67 @@ def test_flush_cylinder_mixed_boundary_axes_and_forward():
     np.testing.assert_array_equal(actual.time_series, reference.time_series)
 
 
-@pytest.mark.parametrize('gap', (0.25 * H, 0.5 * H))
-def test_recessed_cylinder_keeps_capacitive_gap(gap):
+@pytest.mark.parametrize('boundary_case', ('pmc', 'graded_z'))
+def test_flush_cylinder_pmc_and_graded_z(boundary_case):
+    if boundary_case == 'pmc':
+        sim, flush, extended = _cavity(2, boundary=BoundarySpec(x='pec', y='pec', z='pmc'))
+        grid = sim._build_grid()
+    else:
+        height = 1.0e-3
+        sim = Simulation(40e9, (WIDTH, WIDTH, height), dx=H, boundary='pec',
+                         snap='declared', dz_profile=np.array([0.4e-3, 0.6e-3]))
+        grid = sim._build_nonuniform_grid()
+        center = (WIDTH / 2, WIDTH / 2, height / 2)
+        flush = Cylinder(center, RADIUS, height, 'z')
+        extended = Cylinder(center, RADIUS, height + EXTRA_HEIGHT, 'z')
+    actual, reference = (build_cell_table(grid, (shape,)) for shape in (flush, extended))
+    for area, expected in zip(actual.areas, reference.areas, strict=True):
+        assert np.max(np.abs(area - expected)) <= 1e-12
+
+
+def _assert_recessed_gap(axis, side, gap):
+    axial = 'xyz'.index(axis)
     nz = 4
-    lz = nz * H
-    sim, flush, extended = _cavity(nz)
+    height = nz * H
+    sim, flush, extended = _cavity(nz, axis=axis)
     grid = sim._build_grid()
-    cells = _physical_cells(grid, (WIDTH, WIDTH, lz))
-    cap_hi = lz - gap
-    recessed = Cylinder((WIDTH / 2, WIDTH / 2, cap_hi / 2), RADIUS, cap_hi, 'z')
-    cap_lo = -10e-3
-    bottom_only = Cylinder((WIDTH / 2, WIDTH / 2, (cap_lo + cap_hi) / 2),
-                           RADIUS, cap_hi - cap_lo, 'z')
-    actual, full, through, reference = (
-        build_cell_table(grid, (shape,)) for shape in (recessed, flush, extended, bottom_only)
+    domain = tuple(height if index == axial else WIDTH for index in range(3))
+    cells = _physical_cells(grid, domain)
+    cap_lo, cap_hi = (gap, height) if side == 'lo' else (0.0, height - gap)
+    reference_lo, reference_hi = (
+        (gap, height + EXTRA_HEIGHT) if side == 'lo' else (-EXTRA_HEIGHT, height - gap)
     )
-    for cut, full_cut, through_cut, reference_cut in zip(
-        actual.areas[:2], full.areas[:2], through.areas[:2], reference.areas[:2], strict=True
-    ):
+
+    def post(lo, hi):
+        center = tuple((lo + hi) / 2 if index == axial else WIDTH / 2 for index in range(3))
+        return Cylinder(center, RADIUS, hi - lo, axis)
+
+    recessed = post(cap_lo, cap_hi)
+    one_side_extended = post(reference_lo, reference_hi)
+    actual, full, through, reference = (
+        build_cell_table(grid, (shape,))
+        for shape in (recessed, flush, extended, one_side_extended)
+    )
+    gap_layer, flush_layer = (0, -1) if side == 'lo' else (-1, 0)
+    for normal in range(3):
+        if normal == axial:
+            continue
         cut, full_cut, through_cut, reference_cut = (
-            area[cells] for area in (cut, full_cut, through_cut, reference_cut)
+            np.moveaxis(table.areas[normal][cells], axial, -1)
+            for table in (actual, full, through, reference)
         )
-        assert np.max(np.abs(cut[:, :, 0] - through_cut[:, :, 0])) == 0.0
-        assert np.max(np.abs(cut[:, :, -1] - full_cut[:, :, -1])) > 0.1
-        assert np.max(np.abs(cut[:, :, -1] - reference_cut[:, :, -1])) <= 1e-12
+        assert np.max(np.abs(cut[..., flush_layer] - through_cut[..., flush_layer])) == 0.0
+        assert np.max(np.abs(cut[..., gap_layer] - full_cut[..., gap_layer])) > 0.1
+        assert np.max(np.abs(cut[..., gap_layer] - reference_cut[..., gap_layer])) <= 1e-12
+
+
+@pytest.mark.parametrize('side', ('lo', 'hi'))
+@pytest.mark.parametrize('gap', (1e-3 * H, 0.25 * H, 0.5 * H))
+def test_recessed_cylinder_keeps_capacitive_gap(side, gap):
+    _assert_recessed_gap('z', side, gap)
+
+
+@pytest.mark.parametrize('axis', ('x', 'y'))
+@pytest.mark.parametrize('side', ('lo', 'hi'))
+def test_horizontal_recessed_cylinder_keeps_capacitive_gap(axis, side):
+    _assert_recessed_gap(axis, side, 0.25 * H)
