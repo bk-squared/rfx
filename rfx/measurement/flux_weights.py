@@ -1,5 +1,6 @@
 """Flux quadrature on realized nodes, including full-plane storage conventions."""
 
+from rfx.model.host_assembly import commit_to_device, single_committed_device
 import numpy as np
 
 from rfx.model.graded_admission import host_cells, refuse_window_cells
@@ -91,11 +92,12 @@ def grid_flux_monitor(grid, *, axis, index, freqs, pmc_faces=(), periodic=None, 
     normal_cells = np.asarray(host_cells(grid, axis))
     normal = np.r_[normal, normal[-1] + normal_cells[-1]]
     h_weights = normal_weights(normal, index, uniform=np.all(normal_cells == normal_cells[0]))
-    return init_flux_monitor(axis, index, freqs, grid.shape,
+    return commit_to_device(init_flux_monitor(axis, index, freqs, grid.shape,
                              np.asarray(host_cells(grid, tangential[0])),
                              np.asarray(host_cells(grid, tangential[1])),
                              node_coords=tuple(nodes), periodic_axes=periodic_axes,
-                             pmc_faces=pmc_faces, normal_h_weights=h_weights, **kwargs)
+                             pmc_faces=pmc_faces, normal_h_weights=h_weights, **kwargs),
+                            single_committed_device(freqs))
 
 
 def flux_regions(mon):

@@ -1,5 +1,6 @@
 """Shared graded distributed assembly, staging and forward packaging."""
 from __future__ import annotations
+from rfx.model.host_assembly import entry_scope as host_assembly_scope, admit as admit_host_assembly
 from rfx._warning_origin import user_stacklevel
 from rfx.errors import ConfigurationWarning
 import math
@@ -23,6 +24,7 @@ def _require_wrapped_records(records, step_kind):
             f"Graded multi-device {names} require the wrapped step; PMC is not supported")
 
 
+@host_assembly_scope
 def execute_from_materials(
     self,
     *, lane: str = "fwd_distributed_nu", subpixel_smoothing=False,
@@ -118,6 +120,7 @@ def execute_from_materials(
                     f"{d!r} is not in jax.devices() "
                     f"(available={len(available)} devices)."
                 )
+    self, (eps_override, sigma_override, pec_mask_override, pec_occupancy_override) = admit_host_assembly(self, devices, overrides=(eps_override, sigma_override, pec_mask_override, pec_occupancy_override))
     n_devices = len(devices)
 
     # ---- Build the NU grid up front for preflight metrics ----
@@ -222,7 +225,8 @@ def execute_from_materials(
         compute_s_params=compute_s_params)
     from rfx.stepping import prepared as prepared_step
     from rfx.materials.thin_conductor import sheet_update_coeffs
-    sheet_coeffs = (None if sheet_impedance is None else
+    from rfx.model.host_assembly import assembly_device
+    sheet_coeffs = (None if sheet_impedance is None or assembly_device() is not None else
                     sheet_update_coeffs(sheet_impedance.sigma_sheet, materials, grid.dt))
     prepared_step.release_dense(stepping_product)
     del conductors
@@ -241,6 +245,10 @@ def execute_from_materials(
     from rfx.model.electric_metrics import stage_forward_materials
     sharded_grid = sharded_grid.select_step(debye_spec, lorentz_spec, self._boundary_spec, ports=bool(port_specs or self._msl_ports))
     sharded_materials = stage_forward_materials(materials, sharded_grid.layout, mesh, uniform=sharded_grid.step_kind == 'wrapped')
+    if assembly_device() is not None:
+        from rfx.stepping.slab_sheets import prepare_sheets
+        sheet_impedance, sheet_coeffs = prepare_sheets(
+            sheet_impedance, sharded_materials, grid.dt, sharded_grid.layout, mesh)
     from rfx.measurement.echo_bound import sharded_echo_bound
     from rfx.measurement.read_bins import declared_read_bins
     echo_bound = sharded_echo_bound(self, grid, sharded_materials, sharded_grid, mesh,

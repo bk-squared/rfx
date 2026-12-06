@@ -54,6 +54,12 @@ def port_drive_waveform(grid, cell, component, excitation, n_steps, materials,
         with concrete_waveform_eval(excitation, grid.dt):
             times = jnp.arange(n_steps, dtype=jnp.promote_types(dtype, jnp.float32)) * grid.dt
             samples = jax.vmap(excitation)(times)
+    from rfx.model.host_assembly import assembly_device, coefficient_device
+    from rfx.stepping.slab import place
+    if assembly_device() is not None:
+        target = coefficient_device()
+        sigma_port, unit_field = jax.tree.map(
+            lambda a: place(a, target), (sigma_port, unit_field))
     from rfx.model.source_coefficients import source_table
     return source_table(samples, native="cb", coefficient=cb * sigma_port * unit_field)
 

@@ -10,7 +10,6 @@ import jax.numpy as jnp
 import numpy as np
 from jax.sharding import NamedSharding, PartitionSpec as P
 
-from rfx.backend import host_cpu_device
 from rfx.errors import RfxRefusal
 from rfx.core.yee import FDTDState
 from rfx.model.materials import (ComponentCells, realize_components, kernel_materials)
@@ -170,18 +169,12 @@ def _custom_rules_evaluate_concretely():
 def _material_host_device(*inputs, mesh=None):
     """One concreteness/backend decision for both material producers."""
     global _warned_no_cpu
-    leaves = jax.tree.leaves(inputs)
-    if ((mesh is not None and len({d.process_index for d in mesh.devices.flat}) > 1)
-            or any(isinstance(a, jax.Array) and not isinstance(a, jax.core.Tracer)
-                   and not a.is_fully_addressable for a in leaves)):
-        return None, 'multi-process'
-    if any(isinstance(a, jax.core.Tracer) for a in leaves):
-        return None, 'traced inputs'
-    if not _custom_rules_evaluate_concretely():
-        return None, 'batching transform'
-    try:
-        return host_cpu_device(), None
-    except RuntimeError:
+    from rfx.model.host_assembly import material_host_device
+    devices = () if mesh is None else tuple(mesh.devices.flat)
+    device, reason = material_host_device(devices, *inputs)
+    if reason != 'no CPU backend':
+        return device, reason
+    if reason == 'no CPU backend':
         if not _warned_no_cpu:
             stacklevel = 2
             frame = sys._getframe(1)
@@ -533,7 +526,8 @@ def build_setup(grid, materials, layout, mesh, n_steps, sources, probes, *,
     from rfx.measurement.projector import plan_tables
     from rfx.core.drives import drive_layout
     from rfx.stepping.slab_sheets import cut_sheets
-    sheet_impedance, sheet_coeffs = cut_sheets(sheet_impedance, sheet_coeffs, layout, mesh)
+    if sheet_impedance is None or sheet_impedance.sigma_sheet.shape[0] == layout.nx:
+        sheet_impedance, sheet_coeffs = cut_sheets(sheet_impedance, sheet_coeffs, layout, mesh)
     # Pole masks/parameters can be traced even when the cell arrays are fixed.
     pole_inputs = (None if debye is None else debye[0], None if lorentz is None else lorentz[0])
     device, reason = _material_host_device(materials, occupancy, pole_inputs, mesh=mesh)

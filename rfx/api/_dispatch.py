@@ -368,6 +368,14 @@ def _declaration_setup_at_trace_time(entry=None, *, run=False):
             from rfx.core.jax_utils import declaration_setup
             with declaration_setup():
                 if not _staged_by_an_outer_trace():
+                    if entry.__name__ == 'forward':
+                        from rfx.model.host_assembly import execution_context
+                        with execution_context() as context:
+                            return context.run(entry, self, *args, **kwargs)
                     return entry(self, *args, **kwargs)
+        if entry.__name__ == 'forward':
+            from rfx.model.host_assembly import execution_context
+            with execution_context() as context:
+                return context.run(entry, self, *args, **kwargs)
         return entry(self, *args, **kwargs)
     return staged_entry

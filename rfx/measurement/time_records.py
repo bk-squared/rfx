@@ -56,16 +56,22 @@ def init_uniform_records(carry, n_steps, wires, lumped, planes, dtype, specs=Non
     counts = ([4 if p[2] == 'wire' else 3 for p in specs] if specs is not None else
               [4] * len(wires) + [3] * len(lumped))
     if counts:
-        carry['sparam_time_records'] = tuple(
-            jnp.zeros((n_steps, count), dtype=dtype) for count in counts + [3] * len(planes))
+        from rfx.model.host_assembly import commit_to_device, target_device_scope
+        with target_device_scope(carry) as target:
+            carry['sparam_time_records'] = commit_to_device(tuple(
+                jnp.zeros((n_steps, count), dtype=dtype)
+                for count in counts + [3] * len(planes)), target)
 
 
 def init_graded_records(carry, n_steps, setup):
     import jax.numpy as jnp
     owners = setup.step_fn_inv.port_owners
     if owners:
-        carry['sparam_time_records'] = tuple(
-            jnp.zeros((n_steps, len(o.channels)), dtype=carry['fdtd'].ex.dtype) for o in owners)
+        from rfx.model.host_assembly import commit_to_device, target_device_scope
+        with target_device_scope(carry) as target:
+            carry['sparam_time_records'] = commit_to_device(tuple(
+                jnp.zeros((n_steps, len(o.channels)), dtype=carry['fdtd'].ex.dtype)
+                for o in owners), target)
 
 
 def with_graded_records(result, setup, carry, n_steps=None):

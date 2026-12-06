@@ -50,7 +50,7 @@ from rfx.snapshots import plan_snapshot_pieces, snapshot_axes, snapshot_extracto
 from rfx.model import design_box_bounds, resolve_design_box
 
 from rfx.stepping.uniform_setup import (
-    _build_step_setup,
+    _build_step_setup, commit_scan_rows,
     _update_e_with_optional_dispersion,
     core_step_invariants,
     make_core_step,
@@ -512,7 +512,7 @@ def run(
         return record
 
     # ---- run ----
-    xs = (jnp.arange(n_steps, dtype=jnp.int32), src_waveforms, mag_src_waveforms)
+    xs = commit_scan_rows((jnp.arange(n_steps, dtype=jnp.int32), src_waveforms, mag_src_waveforms), carry_init)
 
     if stop_fn is not None and (use_snapshot or checkpoint_segments is not None):
         raise NotImplementedError(
@@ -1221,8 +1221,8 @@ def run_until_decay(
                 # generic stop_fn, decay must inspect the penultimate step.
                 this += 1
             hi = lo + this
-            xs = (jnp.arange(lo, hi, dtype=jnp.int32), src_waveforms[lo:hi],
-                  mag_src_waveforms[lo:hi])
+            xs = commit_scan_rows((jnp.arange(lo, hi, dtype=jnp.int32), src_waveforms[lo:hi],
+                  mag_src_waveforms[lo:hi]), carry)
             chunk_scan = _run_tail_chunk if keep_previous else _run_chunk
             (carry, (probe_out, monitor_vals)), frames = chunk_scan(carry, xs)
             if keep_previous:

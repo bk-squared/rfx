@@ -452,3 +452,28 @@ def _prepare_waveguide_apertures(
         desired_ref = resolve_reported_planes(entry, cfg).reference
         ref_shifts.append(desired_ref - planes["reference"])
     return ref_shifts
+
+
+def commit_waveguide_target_freqs(freqs, *inputs):
+    """Carry a unique committed override or declaration target into both solves."""
+    import jax.numpy as jnp
+    from rfx.model.host_assembly import commit_to_device, single_committed_device
+    target = single_committed_device(freqs, *inputs)
+    return commit_to_device(jnp.asarray(freqs), target) if target is not None else freqs
+
+
+def prepare_nu_drive_entries(original_entries, drive_idx, port_freqs, calculator_drive, *inputs):
+    """Preserve target ownership in device and vacuum-reference declarations."""
+    from dataclasses import replace as _dc_replace
+    import jax.numpy as jnp
+    from rfx.model.host_assembly import commit_to_device, single_committed_device
+    target = single_committed_device(port_freqs, *inputs, *(e.freqs for e in original_entries))
+    if target is not None:
+        port_freqs = commit_to_device(jnp.asarray(port_freqs), target)
+    run_entries = [
+        _dc_replace(e, amplitude=calculator_drive(idx == drive_idx, amplitude=e.amplitude),
+                    freqs=commit_to_device(port_freqs if e.freqs is None else jnp.asarray(e.freqs), target)
+                    if target is not None else e.freqs)
+        for idx, e in enumerate(original_entries)
+    ]
+    return port_freqs, run_entries

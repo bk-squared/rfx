@@ -314,470 +314,483 @@ def _build_step_setup(
     with its own driver-specific ``_StepContext`` fields before constructing
     the context.
     """
-    dt = grid.dt
-    dx = grid.dx
-    periodic = resolve_periodic(grid, periodic)
-    from rfx.model.pole_stability import judge_prebuilt_poles
-    from rfx.materials.lorentz import pole_sets_judged
-    if lorentz is not None and not pole_sets_judged(lorentz[0]):
-        judge_prebuilt_poles(grid, lorentz, debye, periodic=periodic, mu_r=materials.mu_r)
+    from rfx.model.host_assembly import commit_to_device, target_device_scope
+    with target_device_scope(
+            materials, waveguide_ports, flux_monitors, sources, mag_sources, probes,
+            dft_planes, debye, lorentz, tfsf, ntff, current_moments, aniso_eps,
+            aniso_inv_eps, pec_mask, pec_sheets, pec_wires, pec_edge_masks,
+            pec_occupancy, conformal_weights, wire_port_sparams, lumped_port_sparams,
+            wire_refplane_sparams, lumped_rlc, kerr_chi3, sheet_impedance,
+            design_box, design_occupancy) as _target:
+        if _target is not None:
+            materials = commit_to_device(materials, _target)
+        dt = grid.dt
+        dx = grid.dx
+        periodic = resolve_periodic(grid, periodic)
+        from rfx.model.pole_stability import judge_prebuilt_poles
+        from rfx.materials.lorentz import pole_sets_judged
+        if lorentz is not None and not pole_sets_judged(lorentz[0]):
+            judge_prebuilt_poles(grid, lorentz, debye, periodic=periodic, mu_r=materials.mu_r)
 
-    from rfx.model.materials import with_components
-    from rfx.model.tensor_operands import TensorOperands, step_tensor
-    from rfx.geometry.rasterize_grid import unpadded_high_walls
-    materials = with_components(materials, grid, periodic=periodic,
-        high_wall=unpadded_high_walls(grid), tensor=step_tensor(materials,
-        TensorOperands.of(aniso_eps, aniso_inv_eps, conformal_weights, aniso_inv_eps_smooth)))
-    tensor = materials.components.tensor
-    if tensor is not None and (debye is not None or lorentz is not None):
-        from rfx.errors import RfxUnsupported
-        raise RfxUnsupported(
-            "Debye or Lorentz poles cannot be combined with a permittivity tensor: "
-            "the dispersive electric-field update does not use the tensor. "
-            "Use a material without poles, or no permittivity tensor.")
-    aniso_eps, aniso_inv_eps = (tensor.eps, tensor.inv_eps) if tensor else (None, None)
-    conformal_weights = tensor.conformal_weights if tensor else None
-    aniso_inv_eps_smooth = tensor.inv_eps_smooth if tensor else False
-    from rfx.sources.wire_radius import require_radius_update
-    require_radius_update(
-        materials, lane="uniform Yee with UPML/tensor or design-box updates",
-        debye=debye, lorentz=lorentz,
-        unsupported=(boundary == "upml"
-                     or aniso_eps is not None or aniso_inv_eps is not None
-                     or stencil_order != 2 or design_box is not None
-                     or design_occupancy is not None or kerr_chi3 is not None))
-    cpml_axes = drop_periodic_axes(cpml_axes, periodic)
-    _pec_faces_frozen, _pmc_faces_frozen = resolve_wall_faces(
-        grid, periodic, pec_axes)
-    use_pec_faces = bool(_pec_faces_frozen)
-    use_pmc_faces = bool(_pmc_faces_frozen)
-    pec_axes = "".join(
-        a for a in "xyz"
-        if f"{a}_lo" in _pec_faces_frozen and f"{a}_hi" in _pec_faces_frozen)
+        from rfx.model.materials import with_components
+        from rfx.model.tensor_operands import TensorOperands, step_tensor
+        from rfx.geometry.rasterize_grid import unpadded_high_walls
+        materials = with_components(materials, grid, periodic=periodic,
+            high_wall=unpadded_high_walls(grid), tensor=step_tensor(materials,
+            TensorOperands.of(aniso_eps, aniso_inv_eps, conformal_weights, aniso_inv_eps_smooth)))
+        tensor = materials.components.tensor
+        if tensor is not None and (debye is not None or lorentz is not None):
+            from rfx.errors import RfxUnsupported
+            raise RfxUnsupported(
+                "Debye or Lorentz poles cannot be combined with a permittivity tensor: "
+                "the dispersive electric-field update does not use the tensor. "
+                "Use a material without poles, or no permittivity tensor.")
+        aniso_eps, aniso_inv_eps = (tensor.eps, tensor.inv_eps) if tensor else (None, None)
+        conformal_weights = tensor.conformal_weights if tensor else None
+        aniso_inv_eps_smooth = tensor.inv_eps_smooth if tensor else False
+        from rfx.sources.wire_radius import require_radius_update
+        require_radius_update(
+            materials, lane="uniform Yee with UPML/tensor or design-box updates",
+            debye=debye, lorentz=lorentz,
+            unsupported=(boundary == "upml"
+                         or aniso_eps is not None or aniso_inv_eps is not None
+                         or stencil_order != 2 or design_box is not None
+                         or design_occupancy is not None or kerr_chi3 is not None))
+        cpml_axes = drop_periodic_axes(cpml_axes, periodic)
+        _pec_faces_frozen, _pmc_faces_frozen = resolve_wall_faces(
+            grid, periodic, pec_axes)
+        use_pec_faces = bool(_pec_faces_frozen)
+        use_pmc_faces = bool(_pmc_faces_frozen)
+        pec_axes = "".join(
+            a for a in "xyz"
+            if f"{a}_lo" in _pec_faces_frozen and f"{a}_hi" in _pec_faces_frozen)
 
-    use_cpml = boundary == "cpml" and grid.cpml_layers > 0
-    use_upml = boundary == "upml" and grid.cpml_layers > 0
-    use_debye = debye is not None
-    use_lorentz = lorentz is not None
-    use_tfsf = tfsf is not None
-    runner_ntff, runner_moments = ntff, current_moments
-    if measurement is not None:
-        from rfx.measurement.accumulators import (
-            plan_monitor_objects, validate_monitor_presence, validate_monitor_carries,
-        )
-        ntff, current_moments = plan_monitor_objects(measurement, grid)
-        validate_monitor_presence((ntff, current_moments), (runner_ntff, runner_moments))
-    use_ntff = ntff is not None
-    use_current_moments = current_moments is not None
-    use_dft_planes = len(dft_planes) > 0
-    use_flux_monitors = len(flux_monitors) > 0
-    use_waveguide_ports = len(waveguide_ports) > 0
-    pec_sheets = tuple(pec_sheets or ())
-    pec_wires = tuple(pec_wires or ())
-    if pec_edge_masks is None and (
-            pec_mask is not None or pec_sheets or pec_wires):
-        pec_edge_masks = realized_pec_edge_masks(
-            pec_mask, sheets=pec_sheets, wires=pec_wires, periodic=periodic)
-    use_pec_edges = pec_edge_masks is not None
-    use_pec_occupancy = pec_occupancy is not None
-    pec_static_edge_masks = None
-    if use_pec_occupancy and (pec_sheets or pec_wires):
-        pec_static_edge_masks = realized_pec_edge_masks(
-            None, sheets=pec_sheets, wires=pec_wires, periodic=periodic)
-        if pec_edge_masks is not None:
-            pec_static_edge_masks = tuple(
-                s & m for s, m in zip(pec_static_edge_masks, pec_edge_masks))
-    use_conformal = conformal_weights is not None
-    use_aniso_inv = aniso_inv_eps is not None
-    if use_pec_edges and use_aniso_inv and not aniso_inv_eps_smooth:
-        pec_edge_masks = kottke_fenced_edge_masks(
-            pec_edge_masks, aniso_inv_eps,
-            sheets=pec_sheets, wires=pec_wires, periodic=periodic)
-    from rfx.model.node_pec import restrict_node_pec
-    materials = restrict_node_pec(materials, pec_edge_masks, _pec_faces_frozen)
-    tensor = materials.components.tensor
-    use_wire_sparams = len(wire_port_sparams) > 0
-    use_lumped_sparams = len(lumped_port_sparams) > 0
-    wire_refplane_sparams = wire_refplane_sparams or []
-    use_wire_refplanes = len(wire_refplane_sparams) > 0
-    use_lumped_rlc = len(lumped_rlc) > 0
-    use_kerr = kerr_chi3 is not None
+        use_cpml = boundary == "cpml" and grid.cpml_layers > 0
+        use_upml = boundary == "upml" and grid.cpml_layers > 0
+        use_debye = debye is not None
+        use_lorentz = lorentz is not None
+        use_tfsf = tfsf is not None
+        runner_ntff, runner_moments = ntff, current_moments
+        if measurement is not None:
+            from rfx.measurement.accumulators import (
+                plan_monitor_objects, validate_monitor_presence, validate_monitor_carries,
+            )
+            ntff, current_moments = plan_monitor_objects(measurement, grid)
+            validate_monitor_presence((ntff, current_moments), (runner_ntff, runner_moments))
+        use_ntff = ntff is not None
+        use_current_moments = current_moments is not None
+        use_dft_planes = len(dft_planes) > 0
+        use_flux_monitors = len(flux_monitors) > 0
+        use_waveguide_ports = len(waveguide_ports) > 0
+        pec_sheets = tuple(pec_sheets or ())
+        pec_wires = tuple(pec_wires or ())
+        if pec_edge_masks is None and (
+                pec_mask is not None or pec_sheets or pec_wires):
+            pec_edge_masks = realized_pec_edge_masks(
+                pec_mask, sheets=pec_sheets, wires=pec_wires, periodic=periodic)
+        use_pec_edges = pec_edge_masks is not None
+        use_pec_occupancy = pec_occupancy is not None
+        pec_static_edge_masks = None
+        if use_pec_occupancy and (pec_sheets or pec_wires):
+            pec_static_edge_masks = realized_pec_edge_masks(
+                None, sheets=pec_sheets, wires=pec_wires, periodic=periodic)
+            if pec_edge_masks is not None:
+                pec_static_edge_masks = tuple(
+                    s & m for s, m in zip(pec_static_edge_masks, pec_edge_masks))
+        use_conformal = conformal_weights is not None
+        use_aniso_inv = aniso_inv_eps is not None
+        if use_pec_edges and use_aniso_inv and not aniso_inv_eps_smooth:
+            pec_edge_masks = kottke_fenced_edge_masks(
+                pec_edge_masks, aniso_inv_eps,
+                sheets=pec_sheets, wires=pec_wires, periodic=periodic)
+        from rfx.model.node_pec import restrict_node_pec
+        materials = restrict_node_pec(materials, pec_edge_masks, _pec_faces_frozen)
+        tensor = materials.components.tensor
+        use_wire_sparams = len(wire_port_sparams) > 0
+        use_lumped_sparams = len(lumped_port_sparams) > 0
+        wire_refplane_sparams = wire_refplane_sparams or []
+        use_wire_refplanes = len(wire_refplane_sparams) > 0
+        use_lumped_rlc = len(lumped_rlc) > 0
+        use_kerr = kerr_chi3 is not None
 
-    from rfx.boundaries.setup import oblique_bloch
-    _oblique_bloch = oblique_bloch(tfsf, use_ntff=use_ntff,
-                                 use_dft_planes=use_dft_planes, use_flux_monitors=use_flux_monitors,
-                                 aniso_eps=aniso_eps, aniso_inv_eps=aniso_inv_eps,
-                                 conformal_weights=conformal_weights,
-                                 aniso_inv_eps_smooth=aniso_inv_eps_smooth,
-                                 subpixel_smoothing=subpixel_smoothing,
-                                 node_smoothing=tensor is not None and tensor.node_smoothing is not None,
-                                 pec_present=use_pec_edges or use_pec_occupancy,
-                                 use_upml=use_upml)
+        from rfx.boundaries.setup import oblique_bloch
+        _oblique_bloch = oblique_bloch(tfsf, use_ntff=use_ntff,
+                                     use_dft_planes=use_dft_planes, use_flux_monitors=use_flux_monitors,
+                                     aniso_eps=aniso_eps, aniso_inv_eps=aniso_inv_eps,
+                                     conformal_weights=conformal_weights,
+                                     aniso_inv_eps_smooth=aniso_inv_eps_smooth,
+                                     subpixel_smoothing=subpixel_smoothing,
+                                     node_smoothing=tensor is not None and tensor.node_smoothing is not None,
+                                     pec_present=use_pec_edges or use_pec_occupancy,
+                                     use_upml=use_upml)
 
-    from rfx.boundaries.tfsf import admit_setup
-    waveguide_ports = admit_setup(grid=grid, tfsf=tfsf, materials=materials, waveguide_ports=waveguide_ports,
-                ntff=ntff if use_ntff else None, periodic=periodic, feature_owned=_feature_tfsf,
-                updates=dict(debye=debye, lorentz=lorentz, aniso_eps=aniso_eps,
-                             aniso_inv_eps=aniso_inv_eps, pec_mask=pec_mask, pec_edge_masks=pec_edge_masks,
-                             pec_sheets=pec_sheets, pec_wires=pec_wires,
-                             pec_occupancy=pec_occupancy, conformal_weights=conformal_weights,
-                             sheet_impedance=sheet_impedance, kerr_chi3=kerr_chi3,
-                             design_box=design_box, design_occupancy=design_occupancy),
-                localized=(("sources", sources), ("mag_sources", mag_sources),
-                           ("waveguide_ports", waveguide_ports), ("wire_port_sparams", wire_port_sparams),
-                           ("lumped_port_sparams", lumped_port_sparams), ("lumped_rlc", lumped_rlc)))
+        from rfx.boundaries.tfsf import admit_setup
+        waveguide_ports = admit_setup(grid=grid, tfsf=tfsf, materials=materials, waveguide_ports=waveguide_ports,
+                    ntff=ntff if use_ntff else None, periodic=periodic, feature_owned=_feature_tfsf,
+                    updates=dict(debye=debye, lorentz=lorentz, aniso_eps=aniso_eps,
+                                 aniso_inv_eps=aniso_inv_eps, pec_mask=pec_mask, pec_edge_masks=pec_edge_masks,
+                                 pec_sheets=pec_sheets, pec_wires=pec_wires,
+                                 pec_occupancy=pec_occupancy, conformal_weights=conformal_weights,
+                                 sheet_impedance=sheet_impedance, kerr_chi3=kerr_chi3,
+                                 design_box=design_box, design_occupancy=design_occupancy),
+                    localized=(("sources", sources), ("mag_sources", mag_sources),
+                               ("waveguide_ports", waveguide_ports), ("wire_port_sparams", wire_port_sparams),
+                               ("lumped_port_sparams", lumped_port_sparams), ("lumped_rlc", lumped_rlc)))
 
-    if stencil_order not in (2, 4):
-        raise ValueError(f"stencil_order must be 2 or 4, got {stencil_order}")
-    if stencil_order == 4:
-        _unsupported = []
+        if stencil_order not in (2, 4):
+            raise ValueError(f"stencil_order must be 2 or 4, got {stencil_order}")
+        if stencil_order == 4:
+            _unsupported = []
+            if use_cpml:
+                _unsupported.append("boundary='cpml'")
+            if use_upml:
+                _unsupported.append("boundary='upml'")
+            if use_debye:
+                _unsupported.append("debye dispersion")
+            if use_lorentz:
+                _unsupported.append("lorentz dispersion")
+            if aniso_eps is not None:
+                _unsupported.append("aniso_eps (subpixel/anisotropic eps)")
+            if aniso_inv_eps is not None:
+                _unsupported.append("aniso_inv_eps (Kottke inverse-eps tensor)")
+            if use_conformal:
+                _unsupported.append("conformal PEC")
+            if use_kerr:
+                _unsupported.append("Kerr nonlinearity")
+            if _unsupported:
+                raise NotImplementedError(
+                    "stencil_order=4 is only supported on the plain uniform "
+                    "Cartesian vacuum/dielectric path (pec/periodic boundary, "
+                    "default solver, no dispersion/anisotropy/conformal/Kerr). "
+                    "Unsupported feature(s) present: " + ", ".join(_unsupported)
+                    + ". Use stencil_order=2 (the default) for these."
+                )
+            dt = dt * _ORDER4_CFL_FACTOR
+
+        apply_cpml_h = apply_cpml_e = None
+        apply_upml_h = apply_upml_e = None
+        cpml_params = None
+        upml_coeffs = None
+        apply_tfsf_h = apply_tfsf_e = None
+        update_tfsf_1d_h = update_tfsf_1d_e = None
+        update_tfsf_2d_h = update_tfsf_2d_e = None
+        _tfsf_is_2d = False
+        tfsf_cfg = None
+        _bloch = None
+        init_ntff_data_fn = accumulate_ntff_fn = None
+        apply_kerr_ade = None
+        update_rlc_elements = None
+        debye_coeffs = lorentz_coeffs = None
+
+        _field_dtype = field_dtype if field_dtype is not None else jnp.float32
+        if _oblique_bloch:
+            _field_dtype = jnp.complex64
+        fdtd = init_state(grid.shape, field_dtype=_field_dtype)
+        materials = with_edge_keep(materials, pec_occupancy, dtype=fdtd.ex.dtype,
+            periodic=periodic, sheet_edge_masks=pec_static_edge_masks)
+        carry_init: dict = {"fdtd": fdtd}
+
         if use_cpml:
-            _unsupported.append("boundary='cpml'")
-        if use_upml:
-            _unsupported.append("boundary='upml'")
+            from rfx.boundaries.cpml import init_cpml
+            from rfx.boundaries.cpml import apply_cpml_e, apply_cpml_h
+            cpml_params, cpml_state = init_cpml(grid, field_dtype=_field_dtype)
+            from rfx.stepping.graded_precision import field_operands
+            cpml_params = field_operands(cpml_params, _field_dtype)
+            carry_init["cpml"] = cpml_state
+        elif use_upml:
+            from rfx.boundaries.upml import init_upml
+            from rfx.boundaries.upml import apply_upml_e, apply_upml_h
+            upml_coeffs = init_upml(grid, materials, axes=cpml_axes,
+                                    aniso_eps=aniso_eps, periodic=periodic)
+
         if use_debye:
-            _unsupported.append("debye dispersion")
+            debye_coeffs, debye_state = debye
+            if _oblique_bloch:
+                debye_state = jax.tree.map(
+                    lambda leaf: leaf.astype(jnp.promote_types(leaf.dtype, _field_dtype)), debye_state)
+            carry_init["debye"] = debye_state
+
         if use_lorentz:
-            _unsupported.append("lorentz dispersion")
-        if aniso_eps is not None:
-            _unsupported.append("aniso_eps (subpixel/anisotropic eps)")
-        if aniso_inv_eps is not None:
-            _unsupported.append("aniso_inv_eps (Kottke inverse-eps tensor)")
-        if use_conformal:
-            _unsupported.append("conformal PEC")
+            lorentz_coeffs, lorentz_state = lorentz
+            if _oblique_bloch:
+                lorentz_state = jax.tree.map(
+                    lambda leaf: leaf.astype(jnp.promote_types(leaf.dtype, _field_dtype)), lorentz_state)
+            carry_init["lorentz"] = lorentz_state
+
+        if use_tfsf:
+            from rfx.sources.tfsf import update_tfsf_1d_e, update_tfsf_1d_h, is_tfsf_2d, prepare_tfsf_for_scan
+            from rfx.stepping.tfsf import apply_tfsf_e, apply_tfsf_h
+            tfsf_cfg, tfsf_state = prepare_tfsf_for_scan(tfsf, dx, dt)
+            carry_init["tfsf"] = tfsf_state
+            _tfsf_is_2d = is_tfsf_2d(tfsf_cfg)
+            if _tfsf_is_2d:
+                from rfx.sources.tfsf_2d import update_tfsf_2d_h, update_tfsf_2d_e
+                from rfx.stepping.tfsf_2d import bloch_phase_tuple
+                _bloch = bloch_phase_tuple(tfsf_cfg, grid.dx)
+
+        if use_ntff:
+            from rfx.farfield import init_ntff_data as _init_ntff_data
+            from rfx.farfield import accumulate_ntff as _accumulate_ntff
+            init_ntff_data_fn = _init_ntff_data
+            accumulate_ntff_fn = _accumulate_ntff
+            carry_init["ntff"] = _init_ntff_data(runner_ntff, field_dtype=_field_dtype)
+
+        accumulate_current_moments_fn = None
+        if use_current_moments:
+            from rfx.current_moments import (
+                accumulate_current_moments as _accumulate_cm,
+                init_current_moment_data as _init_cm,
+            )
+            accumulate_current_moments_fn = _accumulate_cm
+            carry_init["current_moments"] = _init_cm(
+                runner_moments, field_dtype=_field_dtype)
+
+        if measurement is not None:
+            validate_monitor_carries(ntff, current_moments, carry_init)
+
+        if use_dft_planes:
+            carry_init["dft_planes"] = plane_carry(dft_planes)
+
+        if use_waveguide_ports:
+            carry_init["waveguide_port_accs"] = tuple(
+                (
+                    cfg.v_probe_t,
+                    cfg.v_ref_t,
+                    cfg.i_probe_t,
+                    cfg.i_ref_t,
+                    cfg.v_inc_t,
+                    cfg.n_steps_recorded,
+                )
+                for cfg in waveguide_ports
+            )
+
+        _sparam_acc_dtype = jnp.result_type(jnp.complex64, jnp.float64)
+
+        wire_sparam_meta: tuple = ()
+        if use_wire_sparams:
+            carry_init["wire_sparam_accs"] = tuple(
+                (
+                    jnp.zeros(len(wp.freqs), dtype=_sparam_acc_dtype),
+                    jnp.zeros(len(wp.freqs), dtype=_sparam_acc_dtype),
+                    jnp.zeros(len(wp.freqs), dtype=_sparam_acc_dtype),
+                    jnp.zeros(len(wp.freqs), dtype=_sparam_acc_dtype),
+                    jnp.zeros(len(wp.freqs), dtype=_sparam_acc_dtype),
+                )
+                for wp in wire_port_sparams
+            )
+            wire_sparam_meta = tuple(wire_port_sparams)
+
+        wire_refplane_meta: tuple = ()
+        if use_wire_refplanes:
+            carry_init["wire_refplane_accs"] = tuple(
+                (
+                    jnp.zeros(len(rp.freqs), dtype=_sparam_acc_dtype),
+                    jnp.zeros(len(rp.freqs), dtype=_sparam_acc_dtype),
+                    jnp.zeros(len(rp.freqs), dtype=_sparam_acc_dtype),
+                )
+                for rp in wire_refplane_sparams
+            )
+            wire_refplane_meta = tuple(wire_refplane_sparams)
+
+        lumped_sparam_meta: tuple = ()
+        if use_lumped_sparams:
+            carry_init["lumped_sparam_accs"] = tuple(
+                (
+                    jnp.zeros(len(lp.freqs), dtype=_sparam_acc_dtype),
+                    jnp.zeros(len(lp.freqs), dtype=_sparam_acc_dtype),
+                    jnp.zeros(len(lp.freqs), dtype=_sparam_acc_dtype),
+                )
+                for lp in lumped_port_sparams
+            )
+            lumped_sparam_meta = tuple(lumped_port_sparams)
+
+        flux_meta_8: tuple = ()
+        flux_meta_11: tuple = ()
+        if use_flux_monitors:
+            from rfx.measurement.accumulators import flux_metadata
+            flux_meta_8 = flux_metadata(flux_monitors, window=False)
+            flux_meta_11 = flux_metadata(flux_monitors, window=True)
+            carry_init["flux_monitors"] = flux_carry(flux_monitors)
+
+        rlc_meta: tuple = ()
+        if use_lumped_rlc:
+            from rfx.lumped import init_rlc_state, rlc_carry_dtype
+            from rfx.stepping.lumped import update_rlc_elements
+            _rlc_dtype = rlc_carry_dtype(lumped_rlc, _field_dtype)
+            carry_init["rlc_states"] = tuple(
+                init_rlc_state(dtype=_rlc_dtype) for _ in lumped_rlc)
+            rlc_meta = tuple(lumped_rlc)
+
         if use_kerr:
-            _unsupported.append("Kerr nonlinearity")
-        if _unsupported:
-            raise NotImplementedError(
-                "stencil_order=4 is only supported on the plain uniform "
-                "Cartesian vacuum/dielectric path (pec/periodic boundary, "
-                "default solver, no dispersion/anisotropy/conformal/Kerr). "
-                "Unsupported feature(s) present: " + ", ".join(_unsupported)
-                + ". Use stencil_order=2 (the default) for these."
+            from rfx.stepping.kerr import apply_kerr_ade
+
+        src_meta = [(s.i, s.j, s.k, s.component) for s in sources]
+        mag_src_meta = [(s.i, s.j, s.k, s.component) for s in mag_sources]
+        prb_meta = [(p.i, p.j, p.k, p.component) for p in probes]
+        from rfx.measurement.accumulators import plane_metadata
+        dft_meta = plane_metadata(dft_planes)
+        if measurement is not None:
+            from rfx.measurement.accumulators import plan_accumulator_meta
+            dft_meta, flux_meta_11 = plan_accumulator_meta(
+                measurement, _field_dtype, grid=grid, dft_planes=dft_planes, flux_monitors=flux_monitors)
+            flux_meta_8 = tuple(meta[:8] for meta in flux_meta_11)
+        waveguide_meta = tuple(waveguide_ports)
+
+        design_box_coeffs = None
+        if design_box is not None:
+            design_box_coeffs = resolve_design_box(
+                design_box,
+                grid=grid,
+                materials=materials,
+                dt=dt,
+                periodic=periodic,
+                use_cpml=use_cpml,
+                use_upml=use_upml,
+                cpml_axes=cpml_axes,
+                use_debye=use_debye,
+                use_lorentz=use_lorentz,
+                use_kerr=use_kerr,
+                aniso_eps=aniso_eps,
+                aniso_inv_eps=aniso_inv_eps,
+                stencil_order=stencil_order,
+                bloch=_bloch,
+                sheet_impedance=sheet_impedance,
+                cell_metas=(
+                    ("source", [(s.i, s.j, s.k, s.component) for s in sources]),
+                    ("magnetic source", [(s.i, s.j, s.k) for s in mag_sources]),
+                    ("lumped port", [(p.i, p.j, p.k, p.component)
+                                     for p in lumped_sparam_meta]),
+                    ("wire port", [
+                        (*cell, p.component)
+                        for p in wire_sparam_meta
+                        for cell in (tuple(p.live_cells)
+                                     or ((p.mid_i, p.mid_j, p.mid_k),))
+                    ]),
+                    ("lumped RLC element", [(m.i, m.j, m.k) for m in rlc_meta]),
+                ),
             )
-        dt = dt * _ORDER4_CFL_FACTOR
 
-    apply_cpml_h = apply_cpml_e = None
-    apply_upml_h = apply_upml_e = None
-    cpml_params = None
-    upml_coeffs = None
-    apply_tfsf_h = apply_tfsf_e = None
-    update_tfsf_1d_h = update_tfsf_1d_e = None
-    update_tfsf_2d_h = update_tfsf_2d_e = None
-    _tfsf_is_2d = False
-    tfsf_cfg = None
-    _bloch = None
-    init_ntff_data_fn = accumulate_ntff_fn = None
-    apply_kerr_ade = None
-    update_rlc_elements = None
-    debye_coeffs = lorentz_coeffs = None
+        from rfx.model.pole_stability import refuse_subluminal_cells
+        refuse_subluminal_cells(materials, grid, dt, periodic=periodic,
+            design_box=design_box, stencil_order=stencil_order,
+            conservative='conformal' if getattr(grid, '_courant_conformal_floor', False) else None)
 
-    _field_dtype = field_dtype if field_dtype is not None else jnp.float32
-    if _oblique_bloch:
-        _field_dtype = jnp.complex64
-    fdtd = init_state(grid.shape, field_dtype=_field_dtype)
-    materials = with_edge_keep(materials, pec_occupancy, dtype=fdtd.ex.dtype,
-        periodic=periodic, sheet_edge_masks=pec_static_edge_masks)
-    carry_init: dict = {"fdtd": fdtd}
-
-    if use_cpml:
-        from rfx.boundaries.cpml import init_cpml
-        from rfx.boundaries.cpml import apply_cpml_e, apply_cpml_h
-        cpml_params, cpml_state = init_cpml(grid, field_dtype=_field_dtype)
-        from rfx.stepping.graded_precision import field_operands
-        cpml_params = field_operands(cpml_params, _field_dtype)
-        carry_init["cpml"] = cpml_state
-    elif use_upml:
-        from rfx.boundaries.upml import init_upml
-        from rfx.boundaries.upml import apply_upml_e, apply_upml_h
-        upml_coeffs = init_upml(grid, materials, axes=cpml_axes,
-                                aniso_eps=aniso_eps, periodic=periodic)
-
-    if use_debye:
-        debye_coeffs, debye_state = debye
-        if _oblique_bloch:
-            debye_state = jax.tree.map(
-                lambda leaf: leaf.astype(jnp.promote_types(leaf.dtype, _field_dtype)), debye_state)
-        carry_init["debye"] = debye_state
-
-    if use_lorentz:
-        lorentz_coeffs, lorentz_state = lorentz
-        if _oblique_bloch:
-            lorentz_state = jax.tree.map(
-                lambda leaf: leaf.astype(jnp.promote_types(leaf.dtype, _field_dtype)), lorentz_state)
-        carry_init["lorentz"] = lorentz_state
-
-    if use_tfsf:
-        from rfx.sources.tfsf import update_tfsf_1d_e, update_tfsf_1d_h, is_tfsf_2d, prepare_tfsf_for_scan
-        from rfx.stepping.tfsf import apply_tfsf_e, apply_tfsf_h
-        tfsf_cfg, tfsf_state = prepare_tfsf_for_scan(tfsf, dx, dt)
-        carry_init["tfsf"] = tfsf_state
-        _tfsf_is_2d = is_tfsf_2d(tfsf_cfg)
-        if _tfsf_is_2d:
-            from rfx.sources.tfsf_2d import update_tfsf_2d_h, update_tfsf_2d_e
-            from rfx.stepping.tfsf_2d import bloch_phase_tuple
-            _bloch = bloch_phase_tuple(tfsf_cfg, grid.dx)
-
-    if use_ntff:
-        from rfx.farfield import init_ntff_data as _init_ntff_data
-        from rfx.farfield import accumulate_ntff as _accumulate_ntff
-        init_ntff_data_fn = _init_ntff_data
-        accumulate_ntff_fn = _accumulate_ntff
-        carry_init["ntff"] = _init_ntff_data(runner_ntff, field_dtype=_field_dtype)
-
-    accumulate_current_moments_fn = None
-    if use_current_moments:
-        from rfx.current_moments import (
-            accumulate_current_moments as _accumulate_cm,
-            init_current_moment_data as _init_cm,
-        )
-        accumulate_current_moments_fn = _accumulate_cm
-        carry_init["current_moments"] = _init_cm(
-            runner_moments, field_dtype=_field_dtype)
-
-    if measurement is not None:
-        validate_monitor_carries(ntff, current_moments, carry_init)
-
-    if use_dft_planes:
-        carry_init["dft_planes"] = plane_carry(dft_planes)
-
-    if use_waveguide_ports:
-        carry_init["waveguide_port_accs"] = tuple(
-            (
-                cfg.v_probe_t,
-                cfg.v_ref_t,
-                cfg.i_probe_t,
-                cfg.i_ref_t,
-                cfg.v_inc_t,
-                cfg.n_steps_recorded,
+        design_occupancy_keep = None
+        if design_occupancy is not None:
+            design_occupancy_keep = _resolve_design_occupancy(
+                design_occupancy,
+                grid=grid,
+                periodic=periodic,
+                pec_occupancy=pec_occupancy,
+                field_dtype=_field_dtype,
             )
-            for cfg in waveguide_ports
-        )
 
-    _sparam_acc_dtype = jnp.result_type(jnp.complex64, jnp.float64)
-
-    wire_sparam_meta: tuple = ()
-    if use_wire_sparams:
-        carry_init["wire_sparam_accs"] = tuple(
-            (
-                jnp.zeros(len(wp.freqs), dtype=_sparam_acc_dtype),
-                jnp.zeros(len(wp.freqs), dtype=_sparam_acc_dtype),
-                jnp.zeros(len(wp.freqs), dtype=_sparam_acc_dtype),
-                jnp.zeros(len(wp.freqs), dtype=_sparam_acc_dtype),
-                jnp.zeros(len(wp.freqs), dtype=_sparam_acc_dtype),
-            )
-            for wp in wire_port_sparams
-        )
-        wire_sparam_meta = tuple(wire_port_sparams)
-
-    wire_refplane_meta: tuple = ()
-    if use_wire_refplanes:
-        carry_init["wire_refplane_accs"] = tuple(
-            (
-                jnp.zeros(len(rp.freqs), dtype=_sparam_acc_dtype),
-                jnp.zeros(len(rp.freqs), dtype=_sparam_acc_dtype),
-                jnp.zeros(len(rp.freqs), dtype=_sparam_acc_dtype),
-            )
-            for rp in wire_refplane_sparams
-        )
-        wire_refplane_meta = tuple(wire_refplane_sparams)
-
-    lumped_sparam_meta: tuple = ()
-    if use_lumped_sparams:
-        carry_init["lumped_sparam_accs"] = tuple(
-            (
-                jnp.zeros(len(lp.freqs), dtype=_sparam_acc_dtype),
-                jnp.zeros(len(lp.freqs), dtype=_sparam_acc_dtype),
-                jnp.zeros(len(lp.freqs), dtype=_sparam_acc_dtype),
-            )
-            for lp in lumped_port_sparams
-        )
-        lumped_sparam_meta = tuple(lumped_port_sparams)
-
-    flux_meta_8: tuple = ()
-    flux_meta_11: tuple = ()
-    if use_flux_monitors:
-        from rfx.measurement.accumulators import flux_metadata
-        flux_meta_8 = flux_metadata(flux_monitors, window=False)
-        flux_meta_11 = flux_metadata(flux_monitors, window=True)
-        carry_init["flux_monitors"] = flux_carry(flux_monitors)
-
-    rlc_meta: tuple = ()
-    if use_lumped_rlc:
-        from rfx.lumped import init_rlc_state, rlc_carry_dtype
-        from rfx.stepping.lumped import update_rlc_elements
-        _rlc_dtype = rlc_carry_dtype(lumped_rlc, _field_dtype)
-        carry_init["rlc_states"] = tuple(
-            init_rlc_state(dtype=_rlc_dtype) for _ in lumped_rlc)
-        rlc_meta = tuple(lumped_rlc)
-
-    if use_kerr:
-        from rfx.stepping.kerr import apply_kerr_ade
-
-    src_meta = [(s.i, s.j, s.k, s.component) for s in sources]
-    mag_src_meta = [(s.i, s.j, s.k, s.component) for s in mag_sources]
-    prb_meta = [(p.i, p.j, p.k, p.component) for p in probes]
-    from rfx.measurement.accumulators import plane_metadata
-    dft_meta = plane_metadata(dft_planes)
-    if measurement is not None:
-        from rfx.measurement.accumulators import plan_accumulator_meta
-        dft_meta, flux_meta_11 = plan_accumulator_meta(
-            measurement, _field_dtype, grid=grid, dft_planes=dft_planes, flux_monitors=flux_monitors)
-        flux_meta_8 = tuple(meta[:8] for meta in flux_meta_11)
-    waveguide_meta = tuple(waveguide_ports)
-
-    design_box_coeffs = None
-    if design_box is not None:
-        design_box_coeffs = resolve_design_box(
-            design_box,
+        ctx_kwargs: dict = dict(
             grid=grid,
             materials=materials,
             dt=dt,
+            dx=dx,
             periodic=periodic,
-            use_cpml=use_cpml,
+            pec_axes=pec_axes,
+            stencil_order=stencil_order,
             use_upml=use_upml,
-            cpml_axes=cpml_axes,
+            use_cpml=use_cpml,
+            use_tfsf=use_tfsf,
             use_debye=use_debye,
             use_lorentz=use_lorentz,
+            use_ntff=use_ntff,
+            use_current_moments=use_current_moments,
+            current_moments=current_moments,
+            use_dft_planes=use_dft_planes,
+            use_flux_monitors=use_flux_monitors,
+            use_waveguide_ports=use_waveguide_ports,
+            use_pec_faces=use_pec_faces,
+            use_pmc_faces=use_pmc_faces,
+            use_aniso_inv=use_aniso_inv,
+            aniso_inv_eps_smooth=aniso_inv_eps_smooth,
+            use_pec_edges=use_pec_edges,
+            use_pec_occupancy=use_pec_occupancy,
+            use_conformal=use_conformal,
+            use_wire_sparams=use_wire_sparams,
+            use_lumped_sparams=use_lumped_sparams,
+            use_wire_refplanes=use_wire_refplanes,
+            use_lumped_rlc=use_lumped_rlc,
             use_kerr=use_kerr,
-            aniso_eps=aniso_eps,
-            aniso_inv_eps=aniso_inv_eps,
-            stencil_order=stencil_order,
-            bloch=_bloch,
+            use_sheet_impedance=sheet_impedance is not None,
             sheet_impedance=sheet_impedance,
-            cell_metas=(
-                ("source", [(s.i, s.j, s.k, s.component) for s in sources]),
-                ("magnetic source", [(s.i, s.j, s.k) for s in mag_sources]),
-                ("lumped port", [(p.i, p.j, p.k, p.component)
-                                 for p in lumped_sparam_meta]),
-                ("wire port", [
-                    (*cell, p.component)
-                    for p in wire_sparam_meta
-                    for cell in (tuple(p.live_cells)
-                                 or ((p.mid_i, p.mid_j, p.mid_k),))
-                ]),
-                ("lumped RLC element", [(m.i, m.j, m.k) for m in rlc_meta]),
-            ),
+            use_design_box=design_box_coeffs is not None,
+            design_box=design_box_coeffs,
+            use_design_occupancy=design_occupancy_keep is not None,
+            design_occupancy=design_occupancy_keep,
+            cpml_params=cpml_params,
+            cpml_axes=cpml_axes,
+            upml_coeffs=upml_coeffs,
+            tfsf_cfg=tfsf_cfg,
+            tfsf_is_2d=_tfsf_is_2d,
+            bloch=_bloch,
+            debye_coeffs=debye_coeffs,
+            lorentz_coeffs=lorentz_coeffs,
+            pec_edge_masks=pec_edge_masks,
+            pec_static_edge_masks=pec_static_edge_masks,
+            kerr_chi3=kerr_chi3,
+            ntff=ntff,
+            pec_faces_frozen=_pec_faces_frozen - getattr(sheet_impedance, "wall_faces", frozenset()),
+            wall_loss_faces=getattr(sheet_impedance, "wall_faces", frozenset()),
+            pmc_faces_frozen=_pmc_faces_frozen,
+            curl_boundary=CurlBoundary(_pec_faces_frozen, _pmc_faces_frozen, periodic),
+            prb_meta=tuple(prb_meta),
+            dft_meta=dft_meta,
+            waveguide_meta=waveguide_meta,
+            wire_sparam_meta=wire_sparam_meta,
+            lumped_sparam_meta=lumped_sparam_meta,
+            wire_refplane_meta=wire_refplane_meta,
+            rlc_meta=rlc_meta,
+            apply_cpml_h=apply_cpml_h,
+            apply_cpml_e=apply_cpml_e,
+            apply_upml_h=apply_upml_h,
+            apply_upml_e=apply_upml_e,
+            apply_tfsf_h=apply_tfsf_h,
+            apply_tfsf_e=apply_tfsf_e,
+            update_tfsf_1d_h=update_tfsf_1d_h,
+            update_tfsf_1d_e=update_tfsf_1d_e,
+            update_tfsf_2d_h=update_tfsf_2d_h if _tfsf_is_2d else None,
+            update_tfsf_2d_e=update_tfsf_2d_e if _tfsf_is_2d else None,
+            init_ntff_data=init_ntff_data_fn,
+            accumulate_ntff=accumulate_ntff_fn,
+            accumulate_current_moments=accumulate_current_moments_fn,
+            apply_kerr_ade=apply_kerr_ade if use_kerr else None,
+            update_rlc_elements=update_rlc_elements if use_lumped_rlc else None,
         )
 
-    from rfx.model.pole_stability import refuse_subluminal_cells
-    refuse_subluminal_cells(materials, grid, dt, periodic=periodic,
-        design_box=design_box, stencil_order=stencil_order,
-        conservative='conformal' if getattr(grid, '_courant_conformal_floor', False) else None)
+        lumped_rlc_admission = getattr(lumped_rlc, 'admission', None)
+        if lumped_rlc_admission is not None:
+            _admit_lumped_rlc(materials, pec_edge_masks, use_conformal, use_aniso_inv,
+                              aniso_inv_eps_smooth, lumped_rlc_admission)
+            setattr(lumped_rlc, "admission", None)
 
-    design_occupancy_keep = None
-    if design_occupancy is not None:
-        design_occupancy_keep = _resolve_design_occupancy(
-            design_occupancy,
-            grid=grid,
+        if _target is not None:
+            carry_init = commit_to_device(carry_init, _target)
+            ctx_kwargs = commit_to_device(ctx_kwargs, _target)
+        return _SimSetup(
+            carry_init=carry_init,
+            ctx_kwargs=ctx_kwargs,
+            src_meta=src_meta,
+            mag_src_meta=mag_src_meta,
+            prb_meta=prb_meta,
+            dft_meta=dft_meta,
+            waveguide_meta=waveguide_meta,
+            wire_sparam_meta=wire_sparam_meta,
+            lumped_sparam_meta=lumped_sparam_meta,
+            rlc_meta=rlc_meta,
+            wire_refplane_meta=wire_refplane_meta,
+            flux_meta_8=flux_meta_8,
+            flux_meta_11=flux_meta_11,
+            dt=dt,
+            dx=dx,
             periodic=periodic,
-            pec_occupancy=pec_occupancy,
-            field_dtype=_field_dtype,
+            pec_axes=pec_axes,
+            pec_faces=_pec_faces_frozen,
         )
-
-    ctx_kwargs: dict = dict(
-        grid=grid,
-        materials=materials,
-        dt=dt,
-        dx=dx,
-        periodic=periodic,
-        pec_axes=pec_axes,
-        stencil_order=stencil_order,
-        use_upml=use_upml,
-        use_cpml=use_cpml,
-        use_tfsf=use_tfsf,
-        use_debye=use_debye,
-        use_lorentz=use_lorentz,
-        use_ntff=use_ntff,
-        use_current_moments=use_current_moments,
-        current_moments=current_moments,
-        use_dft_planes=use_dft_planes,
-        use_flux_monitors=use_flux_monitors,
-        use_waveguide_ports=use_waveguide_ports,
-        use_pec_faces=use_pec_faces,
-        use_pmc_faces=use_pmc_faces,
-        use_aniso_inv=use_aniso_inv,
-        aniso_inv_eps_smooth=aniso_inv_eps_smooth,
-        use_pec_edges=use_pec_edges,
-        use_pec_occupancy=use_pec_occupancy,
-        use_conformal=use_conformal,
-        use_wire_sparams=use_wire_sparams,
-        use_lumped_sparams=use_lumped_sparams,
-        use_wire_refplanes=use_wire_refplanes,
-        use_lumped_rlc=use_lumped_rlc,
-        use_kerr=use_kerr,
-        use_sheet_impedance=sheet_impedance is not None,
-        sheet_impedance=sheet_impedance,
-        use_design_box=design_box_coeffs is not None,
-        design_box=design_box_coeffs,
-        use_design_occupancy=design_occupancy_keep is not None,
-        design_occupancy=design_occupancy_keep,
-        cpml_params=cpml_params,
-        cpml_axes=cpml_axes,
-        upml_coeffs=upml_coeffs,
-        tfsf_cfg=tfsf_cfg,
-        tfsf_is_2d=_tfsf_is_2d,
-        bloch=_bloch,
-        debye_coeffs=debye_coeffs,
-        lorentz_coeffs=lorentz_coeffs,
-        pec_edge_masks=pec_edge_masks,
-        pec_static_edge_masks=pec_static_edge_masks,
-        kerr_chi3=kerr_chi3,
-        ntff=ntff,
-        pec_faces_frozen=_pec_faces_frozen - getattr(sheet_impedance, "wall_faces", frozenset()),
-        wall_loss_faces=getattr(sheet_impedance, "wall_faces", frozenset()),
-        pmc_faces_frozen=_pmc_faces_frozen,
-        curl_boundary=CurlBoundary(_pec_faces_frozen, _pmc_faces_frozen, periodic),
-        prb_meta=tuple(prb_meta),
-        dft_meta=dft_meta,
-        waveguide_meta=waveguide_meta,
-        wire_sparam_meta=wire_sparam_meta,
-        lumped_sparam_meta=lumped_sparam_meta,
-        wire_refplane_meta=wire_refplane_meta,
-        rlc_meta=rlc_meta,
-        apply_cpml_h=apply_cpml_h,
-        apply_cpml_e=apply_cpml_e,
-        apply_upml_h=apply_upml_h,
-        apply_upml_e=apply_upml_e,
-        apply_tfsf_h=apply_tfsf_h,
-        apply_tfsf_e=apply_tfsf_e,
-        update_tfsf_1d_h=update_tfsf_1d_h,
-        update_tfsf_1d_e=update_tfsf_1d_e,
-        update_tfsf_2d_h=update_tfsf_2d_h if _tfsf_is_2d else None,
-        update_tfsf_2d_e=update_tfsf_2d_e if _tfsf_is_2d else None,
-        init_ntff_data=init_ntff_data_fn,
-        accumulate_ntff=accumulate_ntff_fn,
-        accumulate_current_moments=accumulate_current_moments_fn,
-        apply_kerr_ade=apply_kerr_ade if use_kerr else None,
-        update_rlc_elements=update_rlc_elements if use_lumped_rlc else None,
-    )
-
-    lumped_rlc_admission = getattr(lumped_rlc, 'admission', None)
-    if lumped_rlc_admission is not None:
-        _admit_lumped_rlc(materials, pec_edge_masks, use_conformal, use_aniso_inv,
-                          aniso_inv_eps_smooth, lumped_rlc_admission)
-        setattr(lumped_rlc, "admission", None)
-
-    return _SimSetup(
-        carry_init=carry_init,
-        ctx_kwargs=ctx_kwargs,
-        src_meta=src_meta,
-        mag_src_meta=mag_src_meta,
-        prb_meta=prb_meta,
-        dft_meta=dft_meta,
-        waveguide_meta=waveguide_meta,
-        wire_sparam_meta=wire_sparam_meta,
-        lumped_sparam_meta=lumped_sparam_meta,
-        rlc_meta=rlc_meta,
-        wire_refplane_meta=wire_refplane_meta,
-        flux_meta_8=flux_meta_8,
-        flux_meta_11=flux_meta_11,
-        dt=dt,
-        dx=dx,
-        periodic=periodic,
-        pec_axes=pec_axes,
-        pec_faces=_pec_faces_frozen,
-    )
 
 
 def make_core_step(ctx: _StepContext, invariants: dict | None = None,
@@ -814,56 +827,64 @@ def core_step_invariants(ctx: _StepContext, *, measurement=None, dtype=None,
     With an attached ``measurement`` plan, the probe and port tables are
     compiled from its owners once here, in ``dtype``, before the loop.
     """
-    from rfx.model.materials import with_components
-    ctx = replace(ctx, materials=with_components(ctx.materials, ctx.grid, periodic=ctx.periodic))
-    materials = ctx.materials
-    tensor = materials.components.tensor
-    aniso_eps, aniso_inv_eps = (tensor.eps, tensor.inv_eps) if tensor else (None, None)
-    conformal_zero_masks = None
-    if ctx.use_conformal and not ctx.use_aniso_inv:
-        conformal_zero_masks = tuple(w == 0.0 for w in tensor.conformal_weights)
+    from rfx.model.host_assembly import commit_to_device, target_device_scope
+    with target_device_scope(ctx.materials, ctx.waveguide_meta, ctx.flux_meta, ctx.cpml_params) as _target:
+        from rfx.model.materials import with_components
+        ctx = replace(ctx, materials=with_components(ctx.materials, ctx.grid, periodic=ctx.periodic))
+        materials = ctx.materials
+        tensor = materials.components.tensor
+        aniso_eps, aniso_inv_eps = (tensor.eps, tensor.inv_eps) if tensor else (None, None)
+        conformal_zero_masks = None
+        if ctx.use_conformal and not ctx.use_aniso_inv:
+            conformal_zero_masks = tuple(w == 0.0 for w in tensor.conformal_weights)
 
-    _admit_lumped_rlc(materials, ctx.pec_edge_masks, ctx.use_conformal,
-                      ctx.use_aniso_inv, ctx.aniso_inv_eps_smooth, lumped_rlc_admission)
+        _admit_lumped_rlc(materials, ctx.pec_edge_masks, ctx.use_conformal,
+                          ctx.use_aniso_inv, ctx.aniso_inv_eps_smooth, lumped_rlc_admission)
 
-    _aniso_is_live = not (ctx.use_debye or ctx.use_lorentz)
-    if _aniso_is_live and aniso_inv_eps is not None:
-        cpml_inv_eps_r = aniso_inv_eps
-    elif _aniso_is_live and aniso_eps is not None:
-        cpml_inv_eps_r = tuple(1.0 / e for e in aniso_eps)
-    else:
-        cpml_inv_eps_r = tuple(1.0 / e for e in materials.components.eps_update)
+        _aniso_is_live = not (ctx.use_debye or ctx.use_lorentz)
+        if _aniso_is_live and aniso_inv_eps is not None:
+            cpml_inv_eps_r = aniso_inv_eps
+        elif _aniso_is_live and aniso_eps is not None:
+            cpml_inv_eps_r = tuple(1.0 / e for e in aniso_eps)
+        else:
+            cpml_inv_eps_r = tuple(1.0 / e for e in materials.components.eps_update)
 
-    _sheet_coeffs = None
-    if ctx.use_sheet_impedance:
-        from rfx.materials.thin_conductor import (
-            sheet_update_coeffs as _sheet_update_coeffs,
-        )
-        _sheet_coeffs = _sheet_update_coeffs(
-            ctx.sheet_impedance.sigma_sheet, materials, ctx.dt)
-    from rfx.stepping.absorber import cpml_context
-    ctx, e_loss = cpml_context(ctx)
-    from rfx.boundaries.pmc import high_face_row_factors, magnetic_update_factors
-    magnetic_factors = magnetic_update_factors(ctx.pmc_faces_frozen, ctx.grid.shape, ctx.periodic)
-    invariants = {"magnetic_factors": magnetic_factors, "ctx": ctx, "cpml_inv_eps_r": cpml_inv_eps_r if ctx.use_cpml else None,
-                  "sheet_coeffs": _sheet_coeffs, "e_loss": e_loss,
-                  "conformal_zero_masks": conformal_zero_masks}
-    invariants["h_row_factors"] = high_face_row_factors(ctx.grid.shape, ctx.periodic)
-    if measurement is not None:
-        from rfx.measurement.projector import plan_tables
-        from rfx.measurement.time_records import uniform_specs
-        specs = uniform_specs(ctx)
-        tables = plan_tables(measurement, n_probes=len(ctx.prb_meta), port_specs=specs, dtype=dtype)
-        if tables['coax_table'].n_channels:
-            invariants.update(coax_table=tables['coax_table'], coax_freqs=tables['coax_freqs'])
-        invariants.update({key: tables[key] for key, used in
-                           (('probe_table', ctx.prb_meta), ('port_table', specs)) if used})
-    if ctx.use_waveguide_ports:
-        from rfx.measurement.waveguide_records import compile_waveguide_table
-        invariants['waveguide_table'] = compile_waveguide_table(
-            ctx.grid, ctx.waveguide_meta, measurement=measurement,
-            dtype=dtype or ctx.waveguide_meta[0].v_probe_t.dtype)
-    if ctx.pad_plan is not None:
-        from rfx.stepping.vector_pad import pad_invariants
-        invariants = pad_invariants(invariants, ctx.pad_plan)
-    return invariants
+        _sheet_coeffs = None
+        if ctx.use_sheet_impedance:
+            from rfx.materials.thin_conductor import (
+                sheet_update_coeffs as _sheet_update_coeffs,
+            )
+            _sheet_coeffs = _sheet_update_coeffs(
+                ctx.sheet_impedance.sigma_sheet, materials, ctx.dt)
+        from rfx.stepping.absorber import cpml_context
+        ctx, e_loss = cpml_context(ctx)
+        from rfx.boundaries.pmc import high_face_row_factors, magnetic_update_factors
+        magnetic_factors = magnetic_update_factors(ctx.pmc_faces_frozen, ctx.grid.shape, ctx.periodic)
+        invariants = {"magnetic_factors": magnetic_factors, "ctx": ctx, "cpml_inv_eps_r": cpml_inv_eps_r if ctx.use_cpml else None,
+                      "sheet_coeffs": _sheet_coeffs, "e_loss": e_loss,
+                      "conformal_zero_masks": conformal_zero_masks}
+        invariants["h_row_factors"] = high_face_row_factors(ctx.grid.shape, ctx.periodic)
+        if measurement is not None:
+            from rfx.measurement.projector import plan_tables
+            from rfx.measurement.time_records import uniform_specs
+            specs = uniform_specs(ctx)
+            tables = plan_tables(measurement, n_probes=len(ctx.prb_meta), port_specs=specs, dtype=dtype)
+            if tables['coax_table'].n_channels:
+                invariants.update(coax_table=tables['coax_table'], coax_freqs=tables['coax_freqs'])
+            invariants.update({key: tables[key] for key, used in
+                               (('probe_table', ctx.prb_meta), ('port_table', specs)) if used})
+        if ctx.use_waveguide_ports:
+            from rfx.measurement.waveguide_records import compile_waveguide_table
+            invariants['waveguide_table'] = compile_waveguide_table(
+                ctx.grid, ctx.waveguide_meta, measurement=measurement,
+                dtype=dtype or ctx.waveguide_meta[0].v_probe_t.dtype)
+        if ctx.pad_plan is not None:
+            from rfx.stepping.vector_pad import pad_invariants
+            invariants = pad_invariants(invariants, ctx.pad_plan)
+        return commit_to_device(invariants, _target)
+
+
+def commit_scan_rows(rows, carry):
+    """Commit scan rows to the carry device outside host assembly."""
+    from rfx.model.host_assembly import assembly_device, commit_like
+    return commit_like(rows, carry if assembly_device() is None else ())

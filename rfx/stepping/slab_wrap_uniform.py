@@ -165,10 +165,12 @@ def prepare_uniform(grid, materials, pec_edges, sources, probes, layout, mesh,
         _, materials, pec_edges = owned
         owned.clear()
         del owned
-    sheet_coeffs = (None if sheet_impedance is None else
-                    sheet_update_coeffs(sheet_impedance.sigma_sheet, materials, grid.dt))
-    sheet_impedance, sheet_coeffs = cut_sheets(
-        sheet_impedance, sheet_coeffs, layout, mesh, uniform=True)
+    from rfx.model.host_assembly import assembly_device
+    if assembly_device() is None:
+        sheet_coeffs = (None if sheet_impedance is None else
+                        sheet_update_coeffs(sheet_impedance.sigma_sheet, materials, grid.dt))
+        sheet_impedance, sheet_coeffs = cut_sheets(
+            sheet_impedance, sheet_coeffs, layout, mesh, uniform=True)
 
     sharding = NamedSharding(mesh, P('x'))
     replicated = NamedSharding(mesh, P())
@@ -177,6 +179,10 @@ def prepare_uniform(grid, materials, pec_edges, sources, probes, layout, mesh,
         lambda a: a if np.ndim(a) == 0 else cut(a, layout,
             name if name in ('eps_r', 'sigma', 'mu_r') else 'lumped', mesh=mesh),
         value) for name, value in zip(cells._fields, cells)})
+    if assembly_device() is not None:
+        from rfx.stepping.slab_sheets import prepare_sheets
+        sheet_impedance, sheet_coeffs = prepare_sheets(
+            sheet_impedance, cells, grid.dt, layout, mesh, uniform=True)
     local_pec_edges = cut(pec_edges, layout, 'pec_edge', mesh=mesh)
     use_pec_edges = pec_edges is not None
     del materials, pec_edges
