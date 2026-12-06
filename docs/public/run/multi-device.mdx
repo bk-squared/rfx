@@ -153,7 +153,7 @@ step. These are refused:
 | `until_decay`, `checkpoint`, `subpixel_smoothing`, `ringdown` | `run(devices=...)` | a fixed `n_steps`; one device for the rest |
 | override, design or checkpoint arguments, `n_warmup`, `emit_time_series=False`, `ringdown`, a gradient through port S | `forward(distributed=True)` on a uniform mesh | a graded mesh for the material overrides, or one device |
 | `exchange_interval` other than 1 | all multi-device | 1 |
-| a graded mesh whose largest cell on an axis is more than 5 times its smallest (`run()` warns above 3 times; `forward()` checks only when preflight runs) | graded mesh | a gentler grading |
+| a graded mesh whose largest cell on an axis is more than 5 times its smallest (both `run(devices=...)` and `forward(distributed=True)` apply this check with or without `skip_preflight`, warn above 3 times, and raise `TracedStructureRefusal` on a traced cell-size profile) | graded mesh | a gentler grading (or concrete cell sizes) |
 | `interface_eps="dual_average"` | all multi-device | the default interface rule |
 | devices from several JAX processes | graded mesh, `run(devices=...)` | one process, or `forward(distributed=True)` for the probe signals |
 | an outer `jax.jit` on GPUs with command buffers on | all multi-device | see the outer-jit rule |

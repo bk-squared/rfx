@@ -123,10 +123,17 @@ of them:
   below that the message says no fitting spacing was found. A WR-90 cross-section,
   22.86 × 10.16 mm, fits at `dx = 1.27 mm` (18 × 8 cells) and is refused at
   1 mm, where 10.16 mm would be solved as 10 mm.
-- **An axis with absorbing faces** is covered by whole cells and can be solved
-  up to one cell longer than declared. `sim.fidelity_report()` lists it as
-  `domain-extent-quantized` with the declared and solved lengths.
+- **An axis with absorbing faces** without a cell profile is covered by whole
+  cells and can be solved up to one cell longer than declared. When the solved
+  length differs by more than 1 %, `preflight()` adds one `realization` info
+  row (`absorbing-axis grid rounding`) with the declared and realized lengths
+  (without a warning, though `preflight(strict=True)` raises on every finding,
+  including this info row; use a whole-cell length to remove it), and
+  `sim.fidelity_report()` lists it as `domain-extent-quantized`.
 - **A periodic axis** follows the rule in [Periodic walls](#periodic-walls-and-a-phase-across-the-cell).
+  On a uniform mesh, a TF/SF source's wrapped transverse periodic axis whose
+  declared length is more than 1 % off a whole number of cells is refused even
+  under `snap="declared"`: choose a whole-cell length.
 - **A graded axis** is solved as the cell profile you give.
 
 ### Metal and magnetic walls
@@ -202,6 +209,7 @@ the solver path checks that it implements every face (refusals, below).
 | Input | Solver path | What happens | Instead |
 |---|---|---|---|
 | an axis closed by walls on both faces (PEC, PMC or zero-depth faces), without a cell profile, whose length is more than 1 % off a whole number of cells | uniform and graded mesh | refused under the default `snap="strict"`; the message names the nearest `dx` that fits | that `dx`, or `snap="declared"` to run with a warning |
+| a uniform TF/SF wrapped transverse periodic axis, without a cell profile, whose length is more than 1 % off a whole number of cells | uniform mesh | refused, including under `snap="declared"` | use a whole-cell domain length along the wrapped transverse axis |
 | `"pmc"` face | subgridded | refused | a uniform or graded mesh, on one device or several |
 | `"pmc"` face with a wire port or lumped-port S (on a graded mesh, with any port or frequency-domain record) | several devices, either mesh | refused | run on one device |
 | `"periodic"` axis | multi-device, subgridded | refused | run on one device |

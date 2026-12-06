@@ -6,6 +6,1139 @@ SemVer — **BREAKING** entries are flagged in upper-case.
 
 ## [Unreleased]
 
+## [2.3.0] - 2026-12-07
+
+### Fixed — retain screenshot geometry and honor field amplitude thresholds (#3183)
+
+`save_screenshot(state=...)` retains geometry, domain and port overlays on the field slice axes, including the Matplotlib 2D fallback. Previously the field figure replaced the geometry figure.
+
+`plot_field_3d(threshold=...)` now hides amplitudes below the given fraction of the component’s absolute peak in the Matplotlib slices and PyVista volume opacity table. Previously changing the argument changed no displayed samples. This changes display only, not the simulated fields.
+
+### Fixed — preserve realized field coordinates in VTK routes (#3182)
+
+PyVista field display and both VTK writers now use the realized grid's axis-specific anchors, including nonuniform spacing and low-side padding. A graded 4 mm example previously exported far extents 37.5% short on x/y and 50% short on z.
+
+Raw samples are now POINT_DATA at N common index anchors per axis, rather than CELL_DATA with N+1 synthetic coordinates; periodic axes have no extra closing node. External readers must use `point_data` instead of `cell_data` and N dimensions instead of N+1. This does not interpolate or collocate staggered Yee components, or change simulated field values.
+
+### Fixed — Batch resume tracks case artifacts despite root name collisions (#3172)
+
+- `run_batch_with_manifest` now binds case-local artifacts ahead of root
+  namesakes. On resume, a case whose own artifact changed could previously
+  be skipped instead of rerun when a same-named file existed at the output root.
+- Check affected manifests for an artifact path without its case-folder prefix
+  while the case folder contains a file of that name. Rerun the batch once
+  with `resume=False` to rebuild artifact paths and hashes (#3171).
+- Root-relative fallback and absolute in-root paths remain supported; use an
+  absolute path to select the root namesake explicitly.
+
+### Fixed — preserve shared preflight warning delivery under source validation (#3161)
+
+- Keep warning classes, caller locations and once-per-call informational output
+  unchanged while making the shared delivery site pass warning-category validation.
+
+### Fixed — uniform-grid runs no longer retain precomputed H update coefficients (#3160)
+
+- Compute the H update coefficients within the time step, removing three whole-grid arrays and twelve CPML face-window products from retained loop inputs.
+
+### Fixed — Report broken JAX from rfx-diagnose (#3147)
+
+- `rfx-diagnose` now reports missing or unsupported JAX as a critical import
+  failure with exit code 1 instead of terminating before its report with a
+  traceback. Its console entry point guards startup outside the simulator
+  package; ordinary `import rfx` and healthy diagnostics are unchanged (#3147).
+
+### Fixed — Fit Richardson order independently of spacing units (#3145)
+
+- `richardson_extrapolation` estimates order with dimensionless, safeguarded
+  bracketing: f=(16,4,1), h=(4,2,1)×10⁻⁵, guess 10 now gives (0,2), not (340/341,10).
+  With default guess 2, the old dimensional stop affected orders above about
+  8.1 at 0.1 mm, 6.4 at 10 µm and 5.25 at 1 µm, but not at 1 mm or coarser.
+- It also avoids divergent Newton steps from a far guess: 7+3(h/mm)^4 at
+  h=(4,2,1) mm with guess 10 gave (-98.6,0.5); it now gives limit 7, order 4.
+- Non-monotone data selects order 10 and its finest-pair extrapolation; this
+  bounded fit does not establish convergence. Nonfinite selected data or guess,
+  or nonpositive spacing, return (nan,nan). Valid finite two-point and constant
+  fallbacks, the signature and the [0.5,10] fitted-order interval stay (#3145).
+
+### Fixed — Place numerical waveguide walls at the physical edge (#3144)
+`solve_waveguide_modes(eps_cross=... or mu_cross=...)` now uses the physical
+Dirichlet wall and consistent TM/TE edge gradients. TM cutoffs rise by 12.3%,
+5.0%, and 2.5% at 8, 20, and 40 cells per side of a vacuum square guide;
+TM profiles change by 10.5%, 4.9%, and 2.6% in relative L2. The TE10 wall row
+changes from 0.398 to 0.199 of peak at 8 cells; the whole TE10 profile changes
+by 13.3%, 3.5%, and 1.2% in relative L2 at 8, 20, and 40 cells per side.
+TE cutoffs do not change.
+Numerical kc-squared ties within relative 1e-9 of the group's smallest value
+are ordered TE before TM, then by identified indices, before mode truncation.
+The eigensolver's basis within a degenerate family remains arbitrary.
+Simulation port builders and the existing material/beta formulation are unchanged.
+
+### Fixed — eliminate exponential recursion when orthogonalizing higher-order discrete TE waveguide modes (#3141)
+
+- `_discrete_te_mode_profiles` now builds each lower `TE(k,0)` or `TE(0,k)` mode once in ascending order and applies sequential Gram-Schmidt orthonormalization with dropped-cell masking, keeping mode construction `O(m)` instead of `O(2^m)` while preserving identical orthonormal profiles and `RfxRefusal` context.
+
+### Fixed — probe resonance fits require twenty post-decay samples (#3136)
+
+- Probe resonance extraction now raises `ValueError` when fewer than 20 samples
+remain from `ceil(source_decay_time / dt)`, instead of including driven samples
+to fill the window. Negative decay times are invalid. Zero decay uses the whole
+record but also requires 20 samples: records of 10–19 samples formerly reached
+the estimator, and shorter records formerly returned an empty list.
+The refusal propagates through the deprecated probe alias, `Result.find_resonances`
+and `quick_convergence(metric="resonance")`; direct `matrix_pencil` is unchanged.
+
+### Fixed — return the actual `.npz` path written by `export_training_data` (#3134)
+
+- `export_training_data` now appends `.npz` when `output_path` does not end with `.npz` (including dotted stems such as `synthetic.v1` -> `synthetic.v1.npz`), so the returned `Path` matches the file written by `np.savez`.
+
+### Fixed — print node-indexed `pinned_sheet` rows in `fidelity_report(print_report=True)` (#3133)
+
+- `fidelity_report(print_report=True)` now formats node-indexed `pinned_sheet` axis entries (`node_indices`, `realized_lo_um`, `realized_hi_um`, `realized_extent_um`) instead of raising `KeyError: 'declared_um'`, leaving the report schema and metric-declared rows unchanged.
+
+### Fixed — render Box material geometry in 3D plots (#3130)
+
+`plot_geometry_3d` now reads `Box.corner_lo`/`corner_hi` in Matplotlib 3D, its 2D fallback and PyVista, so Box entries are visible. Explicit `corner1`/`corner2` boxes remain supported. Curved or rotated shapes are not drawn as filled axis-aligned boxes from their enclosing bounds.
+
+### Fixed — fall back from `.mp4` to `.gif` in `save_field_animation` when `ffmpeg` is unavailable (#3129)
+
+- `save_field_animation` now checks `FFMpegWriter.isAvailable()` before selecting `FFMpegWriter`, falls back to `.gif` with `PillowWriter` when `ffmpeg` is unavailable or raises `FileNotFoundError` on save, and closes the figure in a `finally` block.
+
+### Fixed — avoid quadratic identity-matrix allocation in 1-D gradient witness cotangents (#3128)
+
+- `gradient_record_length_witness` now generates one 1-D unit cotangent vector per bin inside the pullback loop instead of allocating an `n_bins x n_bins` identity matrix up front, reducing auxiliary cotangent memory from `O(n_bins^2)` to `O(n_bins)` with bit-identical gradients for scalar, real 1-D, and complex 1-D observables.
+
+### Fixed — refused Touchstone arguments preserve the destination (#3127)
+
+- Unknown writer layouts are refused even at 1/2 ports; invalid format,
+  layout and applicable two-port order are refused even with zero frequencies.
+- Version 1.0 reverse two-port orders are refused before opening, as are
+  invalid matrix formats and non-iterable comment sequences.
+- Refused calls preserve existing bytes and create no missing file;
+  an invalid format previously replaced 22 bytes with a 92-byte partial header.
+- Valid writes retain their formatting and I/O-failure behavior. This addresses
+  part of #3127; HDF5 destination preservation remains a separate follow-up.
+
+### Fixed — Touchstone layout aliases preserve port orientation (#3126)
+
+- Existing `legacy`/`column-major` headers now read in their written order;
+  a 3-port S12=1 export previously returned S12=0 and S21=1.
+- `TouchstoneData.layout` returns the canonical name for alias headers;
+  reader `auto` is case-insensitive. Explicit unknown reader layouts are
+  now refused even for 1/2-port files.
+- Two-port version 1.0 exports now refuse `12_21`/`S12_S21` before opening:
+  previously S12=1 returned S21=1. Use version 2.0 for these orders.
+
+### Fixed — Refuse unrepresented per-port Kottke reference dielectrics (#3125)
+
+- With flux normalization and `port_reference_sims`, `kottke_pec` now refuses
+  before stepping if a reference dielectric outside PEC differs from the port
+  medium. The error names the reference index and both permittivities.
+  A local eps_r=4 block only in references on a vacuum device previously gave
+  S11=0 and |S21|=1.000004 at 8 GHz, the vacuum-reference result; a mismatched
+  uniformly filled reference already refused at setup. Use matched straight
+  references in the port medium; omit them only for a homogeneous straight guide,
+  not a junction. Smoothing off requires matching port sections and is not a
+  validated remedy (non-passive comparison; settling undetermined). This refuses
+  dropped input without adding per-reference tensors.
+
+### Fixed — compute_waveguide_s_matrix() keeps informational audits out of warnings (#3124)
+
+- `compute_waveguide_s_matrix()` moves `port_index_mirror_known_e_plane_offset`
+  and `layout_measured_from_band_low_edge` from Python warnings to `[PREFLIGHT]` stdout.
+- For mirrored two-port guides and near-cutoff bands, one-step warning counts fall
+  from 5 to 4 and 8 to 5 on the uniform mesh, and 4 to 3 and 7 to 4 on the graded mesh.
+- Each info item is printed once per call; `skip_preflight=True` suppresses these prints.
+  Setup-audit warnings and errors are delivered with either skip setting.
+- Under `-W error`, the mirror info carried by mirrored two-port guides no longer raises.
+- `preflight_sparameters(calculator="waveguide")` still retains info items in `.infos`.
+
+### Fixed — use the filled guide's permittivity in its Kottke reference tensor (#3123)
+
+- With `subpixel_smoothing="kottke_pec"`, truthy `normalize` and port
+  `eps_r != 1`, the reference inverse-permittivity tensor now uses the
+  resolved port medium. For an eps_r=4 filled WR-90 guide, its assembled
+  reference-update TE10 cutoff previously approached 6.557 GHz instead of
+  3.279 GHz (nearly 100% high); the corrected operator is within 0.117%
+  across three refining meshes. Filled-guide S was not measured.
+
+### Fixed — run()'s preflight warning listed info items that preflight() does not warn about (#3118)
+
+- The preflight `AccuracyWarning` ("preflight found N advisory issue(s)") that `run()`, `forward()`, `optimize()`,
+  `topology_optimize()` and the S-parameter calculators raise through the shared gate now lists exactly the
+  report's warnings not already delivered as a realization warning, in order. Info items stay in
+  `preflight().infos`, `result.diagnostics` and the `[PREFLIGHT]` line.
+- A PEC sheet off its declared node plane (info `sheet_plane_realized`): one advisory line fewer (2 to 1 on a
+  10 mm PEC cube). A lossy thin film on a PEC domain face (info `dc_film_pec_face`): no advisory (1 to 0).
+- A sheet whose plane ties at a half cell still reports `sheet_plane_realized` as a warning, in the advisory.
+- Unknown severities still count as warnings; realization warnings and blocking errors are unchanged.
+
+### Fixed — domain lengths by solved boundary kind (#3116)
+
+A uniform TF/SF transverse period outside the existing 1% domain tolerance now
+refuses, including `snap="declared"`: 14.3 mm with 1 mm cells realizes 15 mm;
+use a whole number of cells. The old solved period exceeded the declaration by
+less than one cell (0.993 cell in rfx’s fixtures). Explicit periodic/Bloch axes
+already required dx to divide their periods; this is a backstop. Unprofiled
+absorbing axes remain accepted: 10.3 mm realized as 11 mm adds one declared/realized
+information row to `preflight()` instead of “All checks passed”, without a warning.
+As documented, `preflight(strict=True)` raises for every finding, including this
+new row; use a whole-cell length to remove it. Wall, magnetic-wall and profile rules stay.
+
+### Fixed — describe the topology optimizer's unavailable simulation result (#3113)
+
+- Clarify that `topology_optimize()` leaves `TopologyResult.final_result` as
+  `None`: simulation results stay inside the differentiated objective, and no
+  additional forward simulation is run for the final design. Behavior is unchanged.
+
+### Fixed — bound short tails of unresolved decaying poles (#3111)
+
+- Settling checks, ring-down early stops, the `growing_poles` entry of the
+  `run(ringdown=)` report and the probe-channel check now bound short tails of
+  unresolved decaying poles. Their judged shares increase by 2/(1 + exp(2H Re(s) dt)),
+  up to a factor below 4/3 when the resolution band condition holds; shares
+  over 1e-2 are refused. Growing-pole shares are unchanged.
+
+### Fixed — select antenna bandwidth by interpolated width (#3109)
+
+- `antenna_bandwidth` now selects the widest interpolated frequency band instead
+  of the band containing the most samples. A disconnected-band example now returns
+  2.8 Hz instead of 24/11 Hz. Equal widths retain the first band in input order.
+
+### Fixed — reject complex reference impedances in `renormalize_power_waves` before float64 conversion (#3105)
+
+- `_concrete` now preserves complex inputs without casting them to `float64`
+  (avoiding silent imaginary-part truncation and `ComplexWarning`).
+- `renormalize_power_waves` now raises `ValueError` for complex `z_from` or
+  `z_to` in both concrete and traced (`jax.jit`) calls.
+
+### Fixed — include default `settling_probe_info=None` probe witness when combining settling verdicts (#3104)
+
+- `build_settling_witness` now includes a non-absent probe witness when
+  `probe_info is None` (select all probe columns) instead of dropping it
+  whenever S-port rows are present.
+- Explicit `probe_info=()` still excludes probes, and `probe_info=None` with
+  no probe `time_series` still leaves S-port verdicts intact.
+
+### Fixed — align MSL power contract guide and dump docstring with feed-plane S and schema v5 (#3103)
+
+- Document that `compute_msl_s_matrix` shifts returned S from probe 0 to each
+  port's declared feed plane (`D_p = exp(-j beta_p L_p)`).
+- Document `rfx.msl_nprobe_dump` v5 (`feed_plane_shift`), feed-plane replay of
+  v5 dumps, and probe-plane replay of legacy v4/v3 dumps.
+
+### Fixed — Coaxial ports run with vector padding (#3101)
+
+- Uniform coaxial-port runs no longer raise `ValueError: vector padding: carry entry 'coax_sparam_accs' has no pad rule` before the first step on RTX A6000, 3090 and 3080 with jax 0.10.2 when the grid's cell count is a multiple of 4 and its z extent is not.
+- `coax_sparam_accs`, `coax_time_records`, `coax_table` and `coax_freqs` now pass through padding unchanged. Results on other cards and grids do not change.
+
+### Fixed — One device: the whole-grid setup arrays are released before the time loop starts, so they no longer occupy memory beside it (#3097)
+
+- Before, a one-device `sim.run()` or `forward()` kept the whole-grid setup arrays alive while the time loop ran, beside the loop's own operands. These are the assembled materials, the conductor masks, the initial field carry and the stored step context.
+- Now the run hands them to the time step and drops its own references first, on the uniform and graded paths. With `until_decay`, the run keeps the permittivity, permeability and conductivity arrays that its decay check reads. A lumped RLC shorted by a conductor is still refused, during setup.
+- On one RTX A6000, with a 1024 × 64 × 192 float32 grid, a wire port, a DFT plane and a probe over 200 steps, eight grid-sized arrays (403 MB) are no longer held during the time loop, and the device memory peak falls from 1.864 GB to 1.688 GB (177 MB). On that scene the peak is now reached during setup, before the arrays are released, so it falls by less than their size.
+- Fields, probes, port records and DFT planes are bit-identical to before, in seven CPU configurations: uniform, graded, `until_decay`, S parameters, `forward()` on both meshes, and a scene with conductors. On the A6000 scene, the final fields, the port record and the DFT plane are bit-identical as well.
+- `Simulation.realized_geometry()` after a run still returns the full conductor arrays. It rebuilds them when the run has released its own.
+
+### Fixed — settling warnings identify memory refusals (#3090)
+
+- When every reported row is undetermined only because pole identification was
+  refused by `rfx.ringdown.IDENTIFY_MEMORY_BOUND_BYTES`, the warning reads
+  "cannot judge (identification refused by the memory bound)" instead of
+  "NOT PASSED" and no longer says truncation is suspect. The memory remedies stay.
+- Every other warning keeps its text. No number or verdict changes.
+
+### Fixed — DFT planes, flux monitors and point-probe DFTs keep a compensated running sum (#3085)
+
+- The running DFT sums of `add_dft_plane_probe`, `add_flux_monitor` and the point-probe DFT helpers (`init_dft_probe`, `update_dft_probe`) were plain complex64 sums. Their error grew faster than the record: on a closed PEC box a DFT plane read through `run()` was off by 7.5e-6 of its peak at 36 500 steps and 3.2e-5 at 146 000 steps.
+- Each sum now carries a compensation word (Kahan form, as the far-field face sums already did). The same plane now differs from its float64 sum by 3.1e-8 of its peak at 36 500 steps. The replay of kept records (`dft_time_records`) is compensated too (1.3e-6 to 4.5e-8 of its peak at 146 000 steps).
+- Reverse-mode gradients are unchanged bit for bit: the compensation adds nothing to them. Forward-mode (jvp) tangents are summed in the same compensated form.
+- A probe or monitor whose compensation is `None` (taken from a result, or built by hand) gains a compensation array on its first `update_*` call, so start a `jax.lax.scan` carry from `init_*`.
+- Device memory: one extra complex64 array per accumulator while the run steps, 8 bytes per frequency and cell (3.3 MB for 41 frequencies on a 100 × 100-cell plane). Results carry the totals only.
+- The port voltage and current DFTs, the far-field block sums and the adjoint design sums are still plain (see Known limitations).
+
+### Changed — point probes use static field indices in the uniform one-device step (#3084)
+
+- The compiled step no longer gathers and segment-sums each point probe on every step.
+  Probe values are unchanged, except an exact −0.0 retains its sign.
+- The table read had added 26.9 µs per step to the 81³ uniform one-device gradient at JAX 0.10.2 (RTX A6000).
+
+### Changed — the microstrip chain battery is measured again with its strip and stub solved as drawn, on edge-aware graded cells and a 40-period record (#3082)
+
+- The stored battery solved the drawn 600 µm strip 670 / 635 / 617.5 µm wide at 100 / 50 / 25 µm; the regenerated fixture solves it 600 µm wide at every mesh under `snap="strict"` and records S at the feed planes.
+- The stub notch reads 3.698 / 3.702 / 3.703 GHz (the stored board read 3.681 GHz at 100 µm); the 100 µm mesh stays the coarsest inside the battery's bar.
+- The plane-invariance stage reports the rotation of S against 0, with the probe-plane prediction beside it as context.
+- The 100 µm drift lock pins the new records. No CI test judges the ladder or the 25 µm column power (1.0028, inside 1.02).
+- The `compute_msl_s_matrix` and MSL reference-plane docstrings give the closed-form β range at the solved strip width first, then at the drawn width.
+
+### Fixed — ring-down echo delay closing rule (#3080)
+A settling pass becomes undetermined with NaN dB when its identification window contains fewer than 2.05 longest round trips of the realized domain and materials.
+Ring-down completion uses the same limit and reports its reason when it cannot judge.
+`until_decay` waits for the same window: the dielectric-box decay-drive stops increase from 550 to 650 steps (uniform) and from 700 to 800 (graded), both on the threshold.
+When coverage and this limit both refuse a record, the coverage warning starts with "no ring-down settling witness" and includes both reasons.
+`run(until_identified=True)` waits for the same window: on a lumped port driving a parallel-plate line shorted 310 mm away, the stop moves from 1,000 to 9,500 steps, and the window then holds at least 2.05 round trips.
+A fail stays a fail; only a pass becomes "cannot judge".
+The limit's largest refractive index is read on the device from the permittivity and permeability arrays the time step uses: material overrides, design regions, smoothed shapes, a coaxial line's fill and each `vmap_material_sweep` member's own arrays; a dispersive medium uses the static permittivity's magnitude plus each pole's largest |χ| over the read band to bound the index throughout the band.
+The index is rounded up by one float32 unit in the last place and carries no derivative, so a record on the edge reads "cannot judge" and material gradients are unchanged.
+`run()` and `forward()` return the same `settling_echo_bound` (D, g, n_max and tau_max as float32 arrays) on every path, under `jax.jit`, `vmap` and `grad`, with no host callback.
+The slab R/T tutorial uses 4800 steps instead of 1200 so its identification window holds 2.05 longest round trips and both runs pass the settling witness.
+
+### Fixed — The coax calculators no longer keep their probe planes at every time step (#3076)
+
+- `compute_coaxial_line_reflection`, `compute_coaxial_two_port` and `compute_coax_msl_transition` kept every coax probe plane in full at every step, only to form one voltage per plane for the settling witness. On one GPU the one-port's device memory grew by about 194 B per (transverse cell × step): 10.6 GB at 19 000 steps and 21.0 GB at 38 000 steps on 53 × 53 transverse cells.
+- Each coax plane's voltage is now sampled inside the step, and only that voltage is kept. S11 and S21 are unchanged bit for bit.
+- The transition's microstrip planes still keep their records (see Known limitations).
+- The coax source waveforms are still stored for the whole record: device memory still grows by 2.9 kB per step on the coax one-port above (see Known limitations).
+
+### Fixed — Automatic z meshes retain conductor planes (#3075)
+
+Previously, a model without `dx=` could be refused for the mesh rfx built for it: a PEC plate under FR-4
+solved 6.81 % thicker than declared, and a sheet in air solved 0.17 mm off its declared plane with only a warning.
+The automatic z mesh is kept unchanged unless a conductor would be refused on it; only then is z rebuilt with
+every conductor plane on a node, no cell below a quarter of the local cell. A model that passes today keeps its mesh.
+A sheet or lossy film whose solved plane misses its declared plane by more than 1 % of the thinner adjacent layer
+is now refused on every mesh, an explicit `dx=` included (a warning under `snap="declared"`).
+`add_refinement` on a model that needs this rebuild is refused with the conflict named. 2-D modes are unchanged.
+The x/y refusal now prints the automatic `dx` and the `edge_aware_profiles(..., axes="xyz")` call that replaces the mesh.
+
+### Fixed — Microstrip fits report their conditioning per bin, and the Z0 warning no longer advises refining the mesh (#3071)
+
+`compute_msl_s_matrix` and `compute_mixed_s_matrix` return `fit_span_phase` and
+`fit_amplification` beside `beta_railed` for each MSL port and frequency bin.
+They describe the phase across the probes and how strongly the fit amplifies
+a per-probe departure from one forward-plus-backward wave; they are not error estimates.
+The fields do not affect S or its gradient. The Z0 warning now points to them
+and explains that a finer mesh at fixed cell counts shortens the probe span.
+
+### Fixed — The microstrip clearance advisories measure from the solved strip edge and no longer grow with the absorber depth (#3070)
+
+- Before, the lateral and feed advisories added the absorber depth (layers × cell) to a 2 h_sub margin and stated a Z0 bias of up to 15 %. A deeper absorber therefore raised more advisories: on a line board with 14 cells of lateral clearance and a 2 mm feed, the lateral advisory fired from 16 layers (the default) up, the feed advisory from 24, and neither at 8.
+- Now the lateral advisory reads the distance from the strip's solved edge to the absorber's inner face and warns below 0.733 h_sub (2.2 cells at 3 cells per h_sub). The feed advisory warns below 1.33 h_sub (4 cells). On other meshes the thresholds are at least 2.2 and 4 absorber end cells, and the text says that mesh was not measured. No Z0 bias figure is stated.
+- These thresholds come from one line board at 3 cells per h_sub with 8 to 32 layers. At 2.2 cells, S with 8 layers differs from S with 32 by 2.8×10⁻³, falling to 1.9×10⁻⁴ at 36 cells; with 16 layers the difference is at most 6.1×10⁻⁵. Meeting a threshold does not make S passive with 8 layers (see the known limitations). PEC and PMC walls, and faces with no active absorber, keep 2 h_sub, now read from the solved edge: a strip drawn exactly 2 h_sub from such a face now warns.
+
+### Fixed — edge-aware profiles search buildable conductor gaps (#3067)
+
+- The strip/absorber scan builds 21 of 31 gaps, up from 8.
+- At the other 10 gaps the refusal, available as `EdgeAwareProfileRefusal`,
+  names the nearest closing gaps, 1.65 and 2.154 dx, and a smaller dx' route
+  where one is found, separately for x and y/z with Simulation's dx unchanged.
+- Search-built profiles minimize cell-size variation after the existing key.
+- Below max_ratio 1.02, a failed construction explains the search cutoff.
+- A face outside the axis span is refused as an input error; before, it
+  built cells over the wrong span.
+- Profiles that already build are preserved bit for bit.
+
+### Fixed — settling warnings name a pole that grows after the source ends instead of advising a longer record (#3064)
+
+- The record-end settling witness lists each growing pole once (conjugates and channels of one pole grouped): frequency, growth per step, e-folding steps and largest share at the read bins.
+- When such a pole fails the witness, the warning names it and says that a longer record carries a larger error from it; it no longer advises a larger `n_steps` or `num_periods` for that row. Rows without a growing pole keep their text.
+- Known limitations: a dielectric near a CPML face can hold a guide field that grows after the source ends. The CPML docstring now states the grading-order default the code uses, 3 (cubic).
+
+### Changed — ten more `rfx` modules have no code comments; seven of their conventions are now docstring sentences (#3060)
+
+- `rfx`, `rfx.geometry.smoothing`, `rfx.interop._design`, `rfx.optimize`, `rfx.optimizers`, `rfx.api._dispatch`,
+  `rfx.boundaries.features`, `rfx._internal._periodic`, `rfx.subgridding.runner` and `rfx.progress` have no comments
+  left other than tool directives. Seven conventions the code cannot show now stand as one docstring sentence on the
+  module or function they belong to, where `help()` on that object shows them. One literal whose comment gave its
+  meaning is a private named constant. The other comments were removed.
+- No refusal, message or computation in rfx changes.
+
+### Fixed — Preflight judges the side faces of a uniform-mesh TF/SF plane wave as the run solves them: periodic, with no absorber (#3055)
+
+- On a uniform mesh, an open TF/SF plane wave makes the run solve its side faces as periodic (y and z, or z alone for an oblique method-B source): the absorber pads stay allocated, but the time step wraps them. Preflight read the declared absorber there instead. So a slab drawn across the whole side extent, as the plane wave needs, drew a "geometry in the absorber" advisory. A pole medium also drew "a pad without the pole". Neither holds: the pads are wrapped and carry the material, pole included. Both advisories are gone on those faces: the face depths and the preflight context's periodic flags now come from the run's own flags. The slab R/T tutorial's slab run loses its absorber advisory.
+- Graded meshes keep their declared side absorbers, and a closed-box TF/SF source wraps no face; neither changes. No solver number changes: the time step already used these flags.
+
+### Changed — The record-end coverage verdict names the step it computes, the drive's end plus a light-speed transit (#3052)
+
+- An uncovered monitor's verdict (in `result.settling_witness["coverage"]`, its `reason`, and the `AccuracyWarning` that `run()` and `compute_rcs` give) now reads `cannot judge: the record ends at step N, before the drive has passed <monitor> (step M: the drive's end plus a light-speed transit)`. It said "before the field leaves <monitor>", but step M is a geometric bound: it counts neither repeated reflections nor slower travel in a material, so it does not show that the response has died away. Which monitors are covered, and every step number, are unchanged; only the text changed. Code that matched the old text has to match the new one.
+- `examples/tutorials/rcs_scattering.py` and `slab_rt_flux_monitor.py` print and raise with the same wording. The slab tutorial now runs in `tests/contracts/test_tutorial_examples.py`, which asserts that both of its runs pass the ring-down witness.
+- `docs/agent/recipe-rt-measurement.mdx`: the template uses one fixed record (`n_steps`) checked by the witness, as the tutorial does. With `run(until_decay=1e-5)` the vacuum reference run ended on the float32 floor with an `AccuracyWarning` in both measured cases (25,900 steps on the tutorial's slab, against its 1,200-step record), and `n_steps` is ignored; R and T came out the same as the tutorial's to three decimals, with the template's 20 CPML layers against the tutorial's 10.
+
+### Fixed — The AR coating example's stack sits where it is declared and prints its evaluated optimum; the slab R/T tutorial records its ring-down witness (#3047)
+
+- `examples/inverse_design/multilayer_ar_coating.py` (changed after 2.2.0 by #2753). In 2.2.0 it indexed its `eps_override` array without the 10-cell absorber pad, so the three coating layers sat 5 mm (10 cells) before their declared place; they now sit there. 2.2.0 also printed as final the εr one Adam update past the iterate whose cost it printed beside it; both now belong to the same iterate.
+- Its default run's per-layer εr error against the TMM optimum: 2.2.0 [1.07, 0.38, 0.26] %, now [0.73, 0.17, 0.18] %, almost all of it from the final-iterate change. Printed costs move by at most 2.7e-4 relative; its three checks and their ratios (0.931, 0.467, 3 of 3 layers) are unchanged.
+- `examples/tutorials/slab_rt_flux_monitor.py` puts a vector probe on each flux plane, so both runs form the ring-down witness (about -139 dB reference run, -92 dB slab run, bar -40 dB); the script stops if a run's witness does not pass. R and T are unchanged. `docs/agent/recipe-rt-measurement.mdx` shows the same.
+
+### Fixed — multi-device runs inside a caller's `jax.jit`, and one grading check on both graded multi-device entries (#3046)
+
+- `run(devices=..., report_every=...)` inside `jax.jit` with a graded wire port no longer ends the Python process (an XLA CPU compiler abort on jax 0.10.2 and 0.11.1). With a graded lumped port, its S-parameters now equal the eager call's.
+- On CPU devices under a caller's `jax.jit`, multi-device fields, S-parameters and records equal the eager call bit for bit, apart from the 64-bit host fields the docstrings name. On GPUs the call stays refused by name, as before.
+- The compiled multi-device step no longer holds every device's current-moment weights (61,600 B per device on a 2-device example) or a zero buffer the size of the largest device's snapshot. Plain calls are unchanged bit for bit.
+- A traced cell-size profile on `run(devices=...)` or `forward(distributed=True)` on a graded mesh now gets the named `TracedStructureRefusal`, with or without preflight, instead of jax's `TracerArrayConversionError`.
+- Both graded entries apply one grading check, with or without `skip_preflight`: a grading ratio above 5 is refused and one above 3 warns. Before, `forward(distributed=True, skip_preflight=True)` ran a ratio above 5, and `forward()` never warned above 3.
+
+### Fixed — plot_time_series and the dashboard draw each probe at its sampling time (#3045)
+
+Plots drew row n at n·dt, but E probes are sampled at (n + 1)·dt and H probes at (n + ½)·dt.
+E curves were drawn one step early and H curves half a step early.
+`components=` names each column's field; without it every column is drawn as an E probe, so an H probe
+is drawn half a step late. `rfx plot --quantity time_series` reads a file that holds no probe components
+and draws every column as an E probe.
+
+### Changed — the `GaussianPulse` and `LorentzPoleMap` docstrings state what the code computes (#3043)
+
+- `GaussianPulse.t0` is the centre of the Gaussian, `cutoff * tau`. The differentiated pulse is zero
+  there, with its extrema near `t0 ± tau/√2`; the docstring called `t0` the peak. `amplitude` scales
+  the pulse, whose extrema are about 0.858 times it; the docstring called it the peak amplitude.
+- A `LorentzPoleMap` callable is read only at occupied cells, also under `jax.grad`, so it need not be
+  finite outside its material, and its argument needs no clamping there.
+
+### Changed — The `accuracy` levels of the auto-configuration no longer state an error percentage (#3038)
+
+- The docstring of `auto_configure` gave about 10 %, 3 % and 1 % error for
+  `accuracy="draft"`, `"standard"` and `"high"`. No test measures the error at
+  those resolutions, so the percentages are removed; a mesh series decides the
+  accuracy. The cell counts per wavelength and the margins are unchanged.
+
+### Fixed — Plate-fed coaxial ports no longer get a false pin-short advisory (#3031)
+
+A coaxial port fed through a hole in a ground plate no longer gets the false
+pin-short advisory. At 1 mm spacing, the check counted the plate's metal on all
+12 nodes of the pin's first ring; the run clears that metal from the bore.
+
+`coaxial_port_junction_short` is retired. Unnamed metal at the reference plane
+is cleared from the bore or refused by name. A contact named in `terminates=`
+that also reaches the outer conductor is a declared short at the reference
+plane, the shorted-line standard. The refusal for unnamed front metal now says
+so.
+
+### Fixed — the graded-node warning for a lossy thin conductor and the sheet-edge docstrings now say what rfx computes (#3029)
+
+- The `thin_conductor_graded_node` preflight warning said a DC film is normalized by the occupied cell's width. A DC film and a surface-impedance sheet both spread their conductance over the node's dual spacing, so the folded sheet resistance is the declared one. The warning now says so.
+- The `rfx.mesh_edges` docstring gave a free sheet's edge offset as 0.27 cell at a cell ratio of 1/2 and 0.60 at 2. The measured values are 0.28 and 0.56 to 0.57, as the support matrix already states; the 0.57 is extrapolated from two meshes, and the support matrix and the model-on-grid page now say so.
+- The same docstring gave 0.37 cell for a strip three cells above a ground plane with square cells. That is a one-mesh value: the same gap meshed with 3, 6, 12 and 24 cells extrapolates to 0.352. Its 0.31 at cell ratios 1/2 and 1/4 are one-mesh values not re-measured, and the docstring now says so.
+- No computed result, warning trigger or refusal changes.
+
+### Changed — a compiled call no longer runs the cell time-step check on the host unless a cell can fail it (#3028)
+
+Admitted JIT calls now test possible cell Courant refusals on the device before
+running the unchanged ordered host check. On an RTX 4090, the staged check cost
+25–44 ms per call and now costs 0.90–1.10 ms (161³ forward, 97³ gradient). On a 60³
+design-loop grid the check adds 0.86 ms to a 9.5 ms call (9.0 %) at 200 steps and
+0.75 ms to 36.4 ms (2.1 %) at 800 steps.
+On CPU `jit(grad)` at 81³, the first call after a program without the check cost
+246 / 388 ms more at 100 / 200 steps; the conditional removes that extra cost.
+With a batched predicate, `vmap` still calls the host once per lane.
+
+### Changed — 41 modules of `rfx.stepping` and `rfx.runners` have no code comments; some of their conventions are now docstring sentences (#3027)
+
+- `rfx.stepping` and `rfx.runners` have no comments left other than tool directives, except 17 modules that open
+  changes hold. Five conventions the code cannot show now stand as one docstring sentence on the function, class or
+  module they belong to, where `help()` on that object shows them. One literal whose comment gave its meaning is a
+  private named constant. The other comments were removed.
+- No refusal, message or computation in rfx changes.
+
+### Fixed — preflight judged probes and ports beside a coaxial port against the conductors before the port's stage: a probe inside the bore the port clears was warned "field will be zero", and a probe on the pin's tip was not warned (#3019)
+
+- `preflight()` and the preflight of `run()` now read the coaxial port's conductors as the run builds them (bore
+  cleared; pin, shell and cap stamped) in the port-inside-PEC check, on the uniform mesh. A probe inside the cleared
+  bore is no longer warned `port_in_pec`; a probe on the pin's tip is warned, with `coaxial_port[0]` among its subjects
+  and named as the conductor that kills it, in a model with a conductor of its own (with the coaxial port as the
+  only conductor the check does not run, as before).
+- A `terminates=` entry that touches both the pin and the shell is reported once as an info item
+  `coax_declared_short`; a named load that touches only the pin is not.
+- The run's fields, realization tables and records are unchanged. On the graded mesh, where `run()` refuses a coaxial
+  port, the check reads the conductors as before and reports no `coax_declared_short`.
+
+### Changed — 41 modules of `rfx.measurement` have no code comments; some of their conventions are now docstring sentences (#3017)
+
+- `rfx.measurement` has no comments left other than tool directives, except two modules an open change holds. Some
+  conventions the code cannot show now stand as one docstring sentence on the function, class or module they belong
+  to, at most one each, where `help()` on that object shows them. Three literals whose comment gave their meaning are
+  private named constants. The other comments were removed.
+- No check, message or computation changes.
+
+### Changed — 34 modules of `rfx.core`, `rfx.model` and the top-level package have no code comments; some of their conventions are now docstring sentences (#3007)
+
+- `rfx.core`, 29 `rfx.model` modules, `rfx.simulation` and `rfx.nonuniform` have no comments left other than tool
+  directives. Some conventions the code cannot show now stand as one docstring sentence on the function, class or
+  module they belong to, at most one each, where `help()` on that object shows them. The other comments were removed.
+- No check, message or computation changes.
+
+### Added — Use a coaxial feed and reference-plane S11 in uniform single-device run() and forward(). (#3005)
+
+Experimental `add_coaxial_port()` builds the line, matched feed, TEM drive and voltage planes.
+S11 uses the built line impedance and is renormalized to the declared `impedance`; the coax calculators remain available.
+Supports one top or bottom coax port, float32, three-dimensional second-order Yee and CPML on all six faces.
+The whole port must fit inside a declared NTFF box, with room for the line and lateral absorber clearance.
+Other S-port families, periodic axes, TF/SF, conformal PEC, subpixel smoothing and eps/sigma overrides are refused.
+Graded, distributed and subgridded lanes are refused. Port dimensions and impedance are static; PEC occupancy gradients are available.
+An antenna-level result against an independent solver is not yet shown.
+The port's source end is a capped, shielded line end, so nothing leaves the line there and far-field and flux monitors see only the structure.
+`realized_geometry()` reports the port's realized line impedance and pin cells before a run, or `run()`'s refusal in the port row.
+
+### Changed — 15 modules of `rfx.sparams`, `rfx.geometry` and `rfx.interop` have no code comments; some of their conventions are now docstring sentences (#3002)
+
+- The S-parameter stage modules for microstrip, mixed and waveguide ports, three `rfx.geometry` modules and the
+  `rfx.interop` design codec and openEMS emitter have no comments left other than tool directives. Some conventions the
+  code cannot show now stand as one docstring sentence on the function, class or module they belong to, at most one
+  each, where `help()` on that object shows them. Two commented literals became private named constants, and the other comments were
+  removed.
+- No check, message or computation changes.
+
+### Fixed — material-fit probe time base (#2998)
+
+- Under `normalization="per_probe_max"`, the fit proxy and loss phase no longer
+  carry +2πf·dt for E probes or +πf·dt for H probes. For E probes on 1 mm cells,
+  this was 6.9° at 10 GHz and 20.6° at 30 GHz, biasing fitted poles against
+  targets on rfx's time base. Magnitudes and `reference_probe` with probes of
+  one kind are unchanged.
+
+### Changed — 49 modules of `rfx.sources`, `rfx.boundaries`, `rfx.ringdown` and five small packages have no code comments; some of their conventions are now docstring sentences (#2996)
+
+- 49 modules of `rfx.sources`, `rfx.boundaries`, `rfx.ringdown`, `rfx.dashboard`, `rfx.config`, `rfx._internal`,
+  `rfx.materials` and `rfx.subgridding` have no comments left other than tool directives. Some conventions the code
+  cannot show now stand as one docstring sentence on the function, class or module they belong to, at most one each, so
+  `help()` shows them. Eight commented literals became private named constants, and the other comments were removed.
+- No check, message or computation changes.
+
+### Fixed — Consistent 2-D geometry cross-sections (#2993)
+
+Two-dimensional models now use each volume's cross-section at the invariant z node,
+with smoothing confined to the plane. An εr 4 box now retains εr 4 in its interior
+when a declared z face lies within half a cell of that node; smoothing previously
+could read 1.08–3.4. A volume wholly off the slice is refused by name, with guidance
+to move its z extent onto the node. Faces exactly on the node count as present.
+Z-normal sheets off the node receive the same presence refusal; sheets on the
+node retain their existing footprint. PEC spacing and extent checks use the
+realized in-plane cross-section.
+
+### Fixed — clarify the wire-port warning's 1.4x figure (#2991)
+
+- The wire-port warning now states that 1.4x is an observed value on one geometry, not a bound.
+
+### Fixed — two declaration methods crashed when the scene was declared inside a user's `jax.jit` (#2976)
+
+- `add_thin_conductor(..., surface_impedance_f0=...)` raised `ConcretizationTypeError` from its warning text, and
+  `add_waveguide_port` given a NumPy `freqs` array raised `TracerArrayConversionError`, even with every input
+  concrete. Both now run, and the scene gives the same fields as the eager build.
+- Warnings still point at the user's line, and traced inputs stay traced.
+
+### Fixed — a drawn PEC sheet on a traced graded mesh was refused even when its normal axis was not traced (#2973)
+
+On a graded mesh with traced cell widths and declared `nominal_profiles`, a drawn zero-thickness PEC sheet (a Box with one zero extent, or a PEC `add_thin_conductor`) whose normal axis is concrete now resolves once on the nominal mesh and then stays on those nodes as the traced widths move them, exactly like `add_pinned_sheet` on the same node ranges: fields and their derivatives with respect to the widths are equal bit for bit. Before, it was refused. A traced normal axis, and a traced in-plane axis without `nominal_profiles`, stay refused, with the axis named. Sheet sizes on a traced mesh are now judged on the nominal mesh by the same rule as a concrete build, including the 1 % size refusal. When a PEC conductor's own dimension is traced as well (under `jax.jit`), no sheet size in that scene is judged, and one `sheet_size_unjudged` warning names the conductors and the sheets.
+
+### Fixed — Wire ports with a radius admit pole materials away from the pin (#2972)
+
+- `add_port(..., radius=...)` now runs when Debye, Lorentz or Drude material cells stay outside the port's electric
+  stencil, on uniform and graded Yee meshes and the distributed paths that support radius.
+- Pole cells that reach the live pin edges, their four parallel neighbours, or the cells averaged onto those edges are
+  still refused, with an error naming the port and the cell.
+
+### Changed — seventeen `rfx.api` modules have no code comments; some of their conventions are now docstring sentences (#2969)
+
+- Seventeen `rfx.api` modules, among them the `Simulation` declaration module, `_preflight`, `_spec` and `_sparams`,
+  have no comments left other than tool directives. Some conventions the code cannot show now stand as one docstring
+  sentence on the function, class or module they belong to, at most one each, so `help()` shows them. Three commented
+  literals became private named constants, and the other comments were removed.
+- No check, message or computation changes.
+
+### Changed — the `rfx.preflight` package has no code comments; some of its conventions are now docstring sentences (#2964)
+
+- The 21 `rfx.preflight` modules that carried comments, among them `msl`, `waveguide`, `mesh`, `absorber` and `ports`,
+  have no comments left other than tool directives. Some conventions the code cannot show now stand as one docstring
+  sentence on the function, class or module they belong to, at most one each, so `help()` shows them. Three commented
+  literals became private named constants, and the other comments were removed.
+- No check, message or computation changes.
+
+### Fixed — a lumped RLC element on an addressed edge of a switched `pinned_sheet_layout` sheet sat under the switched metal (#2962)
+
+On a graded mesh, `forward(pinned_sheet_layout=...)` with a lumped RLC element (folded or solved) whose E edge is an addressed edge of a switched sheet now keeps that one edge free of the switched metal, as a design occupancy or design region does, and warns once (`Port occupancy release: lumped_rlc[i] ...`). Before, the scene was refused; before that refusal, a folded element at layout value 1 was shorted with no warning, its time series equal to the run without it. A concrete layout value 0 on that edge gives no warning. Runs with no element on an addressed edge are unchanged.
+
+### Fixed — wall loss on the far wall of a waveguide port's section is refused like wall loss on the near wall (#2958)
+
+- Wall loss (`add_wall_loss`) on a guide wall inside a waveguide port's section was refused on the port's lower transverse wall but reached the run on the upper one. The port's mode assumes a lossless PEC wall there, so that run used a wall the port does not model.
+- Both wall nodes are now judged the same way for elements on the wall's E edges: wall loss, surface-impedance sheets, thin films and lumped elements. Plain PEC walls on either side stay accepted.
+
+### Fixed — Ring-down completion and residue fit ran out of memory on long records (#2957)
+
+`forward(ringdown=)` formed its completion arrays over the whole identification window (window samples × channels × padded poles), and the ring-down residue fit solved one window-long basis on the host. A long record therefore ran out of device memory after its field run, or its residue fit was refused at the 4 GiB identification bound. Both now run over balanced blocks of the record, each at least as long as the matrix it factors is wide, so their memory depends on the block size and the pole count, not on the record length. On a 24 GB card the forward-mode gradient of an 8 µs closed-box record (2.1 million samples, 8 channels, 512 padded poles) now completes: the completion adds 285 bytes per record sample (76 bytes in reverse mode). A residue fit whose memory estimate was 4.8–6.2 GB, and which was therefore refused, is now estimated at 88 MB. Results equal the unblocked fit to 3×10⁻¹¹ of the peak in double precision. In single precision they differ by no more than float32 solves in another sample order do, except the residue derivative of the shortest window tested (5×10⁻⁴ of its peak, inside the 10⁻² bar of the record-length gradient check).
+
+### Fixed — `quick_convergence` moved a waveguide port's reported probe plane when it refined the mesh (#2952)
+
+`quick_convergence` kept `probe_offset` and `ref_offset` as cell counts on every rung, so at a dx factor f the reported probe plane moved toward the source by `probe_offset·dx·(1 − f)` and the reported S21 phase moved by β times that length while the structure stayed the same. On an empty WR-90 guide with the default `probe_offset=10`, refining by 0.5 and 0.25 shifted the S21 phase by 0.66–1.41 rad and 0.98–2.11 rad over 8.2–12.4 GHz. Each rung now reports S21 between the factor-one model's planes in metres, and the waveguide offsets and a lumped port's `reference_plane_cells` scale with the factor (rounded half up, at least 1). Two offsets that would round to the same count are refused. Results at factor 1 are unchanged.
+
+### Fixed — a current-moment monitor no longer builds Python objects per cell before the first step, so large monitors start (#2946)
+- The measurement plan held one Python object per cell term of a current-moment monitor, an NTFF box and DFT and flux planes (about 38 kB per monitor cell) and built the moment and NTFF parts twice. A 97 x 97 x 20-cell monitor added 13.6 GB and 468 s to `run(n_steps=2)`, and a 32 GiB host could not start a run with about 460,000 monitor cells.
+- The plan now holds them as arrays and its check compares them by content: the same monitor adds 0.27 GB and 7 s. NTFF boxes take 0.34 kB per face cell instead of 2.3 kB.
+- Fields, moments, far-field data, DFT planes and flux are bit-identical to before on uniform and graded meshes, on one and several devices.
+
+### Changed — twenty-seven more top-level `rfx` modules have no code comments; some of their conventions are now docstring sentences (#2941)
+
+- Twenty-seven top-level `rfx` modules, among them `rfx.visualize`, `rfx.lumped`, `rfx.floquet`, `rfx.harminv`
+  and `rfx.validation`, have no code comments left other than tool directives. Some conventions the code cannot show
+  now stand as one docstring sentence on the function, class or module they belong to, at most one each, so `help()`
+  shows them. The other comments were removed.
+- No computation changes.
+
+### Changed — the three coax calculators build their line section through one builder (#2940)
+
+- `compute_coaxial_line_reflection`, `compute_coaxial_two_port` and `compute_coax_msl_transition` stamp the coax line,
+  its feed resistors and its TEM plane sources through one function, `rfx.model.coax_line.build_coax_line`.
+- No result changes: every array the three calculators pass to the time stepping and every S they return is
+  byte-identical to before.
+
+### Fixed — realized_geometry() inside a JAX transform refuses and names the traced input instead of returning None (#2934)
+
+`Simulation.realized_geometry()` called inside `jax.jacfwd`, `jax.grad` or `jax.jvp` while a
+material value, a thin-conductor or lumped value, or a waveguide call override is traced
+returned None, so a check against it was skipped without a word. It now raises `RfxRefusal`
+naming each traced input, for example `material['name'].eps_r`; call it outside the transform
+on concrete values. A second lookup in the same trace refuses the same way. `run()` and
+`forward()` under the trace are unchanged.
+
+### Fixed — A traced input to compute_mixed_s_matrix gets a refusal that names it, instead of a raw JAX error (#2923)
+
+`compute_mixed_s_matrix` is not differentiable. Under `jax.grad`, `jax.jvp`, `jax.jit` or `jax.vmap`, a traced value in its call arguments or in the simulation's declarations used to stop inside the calculator with a raw `ConcretizationTypeError` or `TracerArrayConversionError`. It now raises `NonDifferentiableEntry`, an `RfxRefusal`, at the call. The message names the traced input (for example `material 'sub' sigma`) and points to the differentiable routes: `compute_msl_s_matrix(eps_override=...)` for a microstrip-only model, and `forward(port_s11_freqs=...)` for lumped ports. Concrete calls are unchanged.
+
+### Changed — twenty-seven modules of `rfx.probes`, `rfx.geometry` and `rfx.sparams` state their conventions in docstrings instead of code comments (#2919)
+
+- Twenty-seven modules of `rfx.probes`, `rfx.geometry` and `rfx.sparams` have no code comments left other than tool
+  directives. Some conventions the code cannot show now stand as one docstring sentence on the function, class or
+  module they belong to, at most one each, so `help()` shows them: for example how a sample on a mesh face is
+  classified, and that the MSL probe ladder comes back in increasing x for either port direction. The other
+  comments were removed.
+- No computation changes.
+
+### Fixed — Conformal PEC cut cells at Box edges and corners take the exact Box overlap (#2895)
+
+With `conformal_pec=True`, `conformal_pec="cut_cell_floor"` or `Boundary(conformal=True)`,
+the open length and area of each cut cell along an axis-aligned PEC Box's edges and corners
+now come from the exact overlap with the Box. Before, a linear rule on node distances was
+wrong there by up to the whole offset: a PEC block in a closed cavity resonated as if its
+faces sat 0.03 to 0.27 cell off their drawn planes. Two Boxes less than a cell apart now
+leave their gap open. Cells that a sphere, a cylinder or a sheet continued into the absorber
+also reaches keep that body's rule. Building the cell table takes longer with many Boxes:
+8.6 s against 2.2 s for 160 random Boxes on 80 x 80 x 40 cells.
+
+### Fixed — 2-D ports on a conductor that reaches the absorber stopped with an IndexError; they now get the same verdict as their 3-D extrusion (#2892)
+
+A 2-D model (`2d_tez` or `2d_tmz`) with a CPML absorber and a lumped port on a conductor that reaches the absorber stopped in `run()` and `forward()` with an `IndexError`.
+A TEz port across two plates now warns that both continue into the x-lo, x-hi absorber, at any declared z.
+A TMz port beside a strip gives no termination warning, as in its 3-D extrusion.
+
+### Removed — Simulation drops the ADI factor keyword and rfx drops the ADI name redirects (#2887)
+
+- `Simulation(adi_cfl_factor=...)` now raises `TypeError` for every value, including `None`; versions 2.1 and 2.2 refused every value except `None`.
+- `rfx.ADIState2D`, `ADIState3D`, `thomas_solve`, `adi_step_2d`, `run_adi_2d`, `adi_step_3d` and `run_adi_3d` now raise Python's default `AttributeError` instead of the removal message.
+- `rfx.model.admit_solver` now takes only `solver`. Saved 2.0 Yee design documents still load, and a saved ADI design is still refused by its solver value.
+
+### Fixed — Apply the Bloch phase to smoothed and dispersive electric fields (#2884)
+
+Oblique Bloch plane waves now support diagonal subpixel smoothing, dielectric
+Kottke smoothing, and Debye, Lorentz, Drude and mixed pole materials on the
+uniform grid. Angle overrides use the same phase, and pole states preserve
+the complex field polarization. Off-diagonal node coupling and the unsupported
+PEC smoothing combinations remain refused. Combining poles with a permittivity
+tensor, including a Kottke PEC occupancy override, now raises an error instead
+of ignoring the tensor.
+
+### Added — completed probe spectra divided by a closed-box plane wave's incident spectrum (#2877)
+
+- `RingdownSpec(..., probe_freqs=..., probe_normalization="incident")` returns every completed `ey` or `ez` channel divided by the incident E spectrum the plane wave carries at the channel's x plane, at the same bins and on the channel's own clock. For a shield this is the transfer function in one run, with no empty-box twin; 20 log10 |1 / X| is the shielding effectiveness.
+- `Result.ringdown.report.incident_spectra` holds the divisor and `report.probe_normalization` says it was applied. WE, W2, the traced witness, `tail_share` and `gradient_witness` read the divided spectra.
+- On the 2.5 mm, 0.6 GHz closed box the divisor matches the empty box's own field at the probe within 1e-3 at every bin from 0.18 to 1.44 GHz.
+- Refused, each with its reason: the option without `probe_freqs`, a model without a plane wave, an H or `ex` channel, a channel outside the total-field box, and a bin where the incident spectrum is below 1e-4 of its bound.
+- With `s` or `p` polarization at `phi_deg != 0`, the divisor is the incident E along the polarization, so an empty box reads cos phi at an `ez` channel.
+
+### Fixed — Return whole forward results through JAX transforms (#2873)
+
+Whole `forward()` results can pass through `jax.jit`, `jax.vmap`, `jax.jvp`
+and `jax.eval_shape`, and serve as auxiliary output for `jax.vjp`, `jax.grad`,
+`jax.value_and_grad` and `jax.jacfwd` with `has_aux=True`. Host metadata stays
+as computed during the trace. Read batched results one element at a time using
+`jax.tree_util.tree_map(lambda a: a[i], result)`; settling diagnostics refuse
+results whose array shapes changed. Read diagnostics on primal results, since
+JVP tangents and Jacobians retain the result type without diagnostic meaning.
+
+### Changed — the ring-down decimation plan and its tests keep no code comments (#2869)
+
+- `rfx.ringdown._pencil` and three ring-down test files no longer carry the code comments added with the decimated first stage; one test docstring now states what its assertion needs.
+- No computation changes.
+
+### Changed — Refusals of traced and unsupported inputs carry rfx's own error types (#2867)
+
+- These refusals now raise `rfx.errors.RfxRefusal` or `rfx.errors.RfxUnsupported` instead of a plain
+  `ValueError` or `NotImplementedError`. They are still `ValueError` or `NotImplementedError` subclasses with the
+  same messages, so existing `except` clauses still catch them; `except ValueError` now also catches the
+  `RfxUnsupported` ones, and a logged `type(exc).__name__` reads the new class name.
+- Covered: auto mesh with traced geometry, traced graded profiles and `dt`, traced waveguide-port inputs, a
+  Floquet port on a graded z mesh, the coaxial drivers' grid and geometry limits, traced pole and thin-conductor
+  parameters, a traced shape dimension under `jax.grad`, a traced `OrientedBox` or wire-port radius,
+  `rlc_values_override` off the uniform forward lane, `gradient='adjoint'` limits, and closed-box or
+  `CustomWaveform` TF/SF under a transform. Catch `rfx.errors.RfxError` to handle every rfx refusal at once.
+- `Simulation(dx=...)` with a traced `dx` raises `TracedStructureRefusal` (an `RfxUnsupported`) at the declaration instead of a raw JAX tracer error in grid building, preflight or `add_msl_port`.
+
+### Fixed — a check inside `jax.jit` or `jax.vmap` now judges and reports with the same numbers as the plain call (#2849)
+
+Host checks staged under a trace (cell and pole time-step limits, mesh, port,
+geometry and source admission) received every operand through the callback, so
+without x64 a Python float or float64 NumPy value such as `dt` or the cell widths
+arrived as float32. A traced run could print a time step, bounds and largest
+stable step that differed from the plain call's in the eighth digit, and a cell
+within about 2.4e-7 of a limit could be judged differently. Python scalars and
+NumPy arrays now reach the check unchanged, while traced values and JAX arrays
+still pass through the callback; the cell time-step refusal of a traced call
+prints the plain call's message.
+
+### Fixed — Second derivatives through forward(ringdown=) are NaN with a named warning, not a finite value that left out the pole terms (#2845)
+
+- Second derivatives of the completed spectrum (`jax.hessian`, or `jax.grad`/`jvp`/`jacfwd`/`jacrev` nested) through `forward(ringdown=)` now return NaN with `rfx.errors.RingdownSecondDerivativeWarning`. Before, they returned a finite value without the terms through the identified poles: 0.32 of the peak off on a reproduced case.
+- An entry of a joint second-order form that needs only the completed spectrum's first derivative is exact or NaN, never another finite number.
+- First derivatives and every derivative of the in-record spectrum are exact and unchanged.
+- `warnings.filterwarnings("error", category=RingdownSecondDerivativeWarning)` turns the NaN into an exception.
+
+### Added — ring-down completes field probes under a closed-box plane wave at normal incidence (#2843)
+
+- `run(ringdown=)` and `forward(ringdown=)` with `RingdownSpec(identification_probes=..., probe_freqs=...)` now accept a closed-box TF/SF plane wave along +x or −x (`ez`, `ey`, or `s`/`p` at theta 0) driven by the differentiated Gaussian. Before, every plane wave was refused.
+- The source-off check judges the plane wave by the values its box faces read from the incident line, E and H each by its own peak, replayed alone for the record length; the plane wave's row must stay at or below `source_off_tol` (1e-6) over the identification window, as a soft source's does. On a 2.5 mm mesh at 0.6 GHz the pulse leaves the faces after 863 steps, and a 2,000-step record reads 1.7e-7 over its main window.
+- `forward(ringdown=)` under `jax.grad` or `jax.jit` replays the line while the program is traced and reports the same level as the untraced call.
+- Still refused, each with its reason: the open slab, port mode, a continuous wave, the modulated Gaussian and custom waveforms, oblique and y- or z-directed incidence, and a plane wave beside a soft source.
+
+### Changed — twenty top-level `rfx` modules state their conventions in docstrings instead of code comments (#2842)
+
+- `rfx.auto_config`, `rfx.fidelity`, `rfx.grid`, `rfx.io`, `rfx.eigenmode` and fifteen smaller top-level modules
+  have no code comments left other than tool directives. A convention the code cannot show is now one docstring
+  sentence on the function, class or module it belongs to, so `help()` shows it: for example what
+  `FeatureInfo.estimated_Q` holds, the mesh plane of a PMC face and the Touchstone format read when a file names
+  none. The other comments were removed.
+- No computation changes.
+
+### Fixed — A lumped RLC element under UPML without smoothing read the wrong permittivity (#2841)
+
+- Under `boundary='upml'` with no subpixel smoothing, a lumped RLC element solved its
+  current with the four-cell mean permittivity of its edge, while the UPML step uses
+  the permittivity of the cell that owns the edge. Where those differ, the element's
+  update denominator was scaled by their ratio (1.75/4.0 on an edge with one eps_r 4
+  cell among four): there the field saw a series 50 ohm element as 21.875 ohm.
+  Measured after the fix: 50.000 ohm (float32, 400 and 800 steps).
+  The element now reads the same cell-owned permittivity and conductivity as the step.
+  Runs with smoothing, with `boundary='cpml'`, and edges inside one material are unchanged.
+
+### Fixed — an MSL or coaxial port on a traced mesh is refused by name (#2840)
+
+- A model with an MSL or coaxial port whose `dx_profile`, `dy_profile` or `dz_profile` is traced under `jax.jit` or `jax.grad` is now refused with `TracedStructureRefusal`, naming the traced axes, when `run()`, `forward()` or an S-parameter entry admits the line ports.
+- Before, a strip drawn with `add_pinned_sheet` stopped with a raw JAX `ConcretizationTypeError`. With preflight on, a Box strip stopped with a raw `TracerArrayConversionError`. No such model ran before or runs now; only the error changes.
+
+### Changed — `rfx.subgridding` states its conventions in docstrings instead of code comments (#2838)
+
+- Six `rfx.subgridding` modules have no code comments left. Some of the sign, staggering, unit and source
+  conventions and the meanings of some values they held now sit in the docstrings of the functions and classes
+  they describe, at most one sentence each, so `help()` shows them; the other comments were removed.
+- No computation changes: every result of the subgridding lane is the same as before.
+
+### Changed — The float32 pole-strength gradient underflow warning is on by default (#2820)
+
+- A float32 reverse-mode gradient with respect to a traced Lorentz or Drude pole strength in SI units now raises `AccuracyWarning` when its cotangent falls below float32's normal range (exactly zero on CPU). Before, the check ran only with `RFX_POLE_UNDERFLOW_CHECK=1`.
+- `RFX_POLE_UNDERFLOW_CHECK=0` turns it off; set it before tracing, since a cached compile keeps its setting. Where the backend cannot run a host callback (mps, or a GPU process without a CPU device) the default leaves it off, and `1` is refused by name.
+- Measured cost per traced call: the upper bound of the median on/off time ratio is at most 1.026 on CPU and 1.016 on GPU. Results are unchanged.
+- Under `jax.vmap` the check makes one host call per call, not one per lane, and reports the total flagged count.
+
+### Changed — Type annotation in field-probe ring-down completion; results unchanged (#2813)
+
+- A dictionary in field-probe ring-down completion now carries a type annotation, removing one mypy error. Nothing a user receives changes.
+
+### Fixed — Subpixel smoothing at samples equidistant from two faces of a Box or Cylinder (#2799) (#2811)
+
+- A smoothed sample at equal distance from two faces of a `Cylinder` (side and cap) or a `Box` took the normal of whichever face floating-point rounding picked. A plain run and a run with the shape's coordinates under `jax.jit` could then build a different permittivity there (up to 0.99 in ε on a test scene with 3 mm cells), and a mirror-symmetric body could get a mirror-asymmetric model (0.17 in ε). Such a sample now takes the bisector of the tied faces' normals, the same on every path and every smoothing option (`True`, `"kottke_pec"`, `"full_tensor"`). The tie tolerance is 16 float32 rounding units of the domain size, capped at 1 % of the smallest cell.
+- A `Box` or `Cylinder` disc thinner than a cell and centred exactly on a sample plane keeps its slab normal and its thin-layer fill. Before, an exact zero coordinate gave no normal and ε 3.1 at fill 0.4, where the closed forms give 2.2 along the layer and 1.43 across it.
+- On a closed-box test scene, the plain run's resonances that see such samples move by 4·10⁻⁴ to 9·10⁻³ of their frequency. Plain and traced runs now agree within 3·10⁻⁸; before, they differed by up to 1.1·10⁻².
+- Samples away from ties are unchanged.
+
+### Fixed — default frequency bins no longer depend on a first run under jax.disable_jit (#2808)
+
+- After a run under `jax.disable_jit()`, every later run in the same process used default DFT frequency bins up to 1 float32 ULP off (S up to about 15 ULP), so `run()` and `forward()` on equal requests could disagree in those last bits.
+- The default bins are now the same whether or not the first run was under `disable_jit`.
+
+### Fixed — Advisory preflight reports a check it could not judge under a transform (#2806)
+
+- Under `jax.jit`, `jax.grad`, `jax.vmap` or `jax.jvp`, an advisory preflight check that reads a traced value used to stop preflight with a raw JAX error, or to be skipped without a word. It now gives one `not_judged_traced` warning per check, naming the traced inputs, for example `not judged: _validate_mesh_quality reads a traced input (add(shape))`.
+- A concrete model gets the same issues as before, and no extra work: the inputs are named only when a check cannot judge.
+- Named rfx refusals and other validator errors keep their existing handling.
+- `preflight(strict=True)` escalates these warnings like every other issue. `run()` and `forward()` use non-strict preflight, so they are unaffected.
+
+### Fixed — Preserve DFT plane regions in design documents (#2805)
+
+Design documents now carry a DFT plane’s `region`. Previously, a round trip silently rebuilt a full-plane DFT probe.
+
+### Fixed — a float64 run built its grid widths, CPML profiles, source tables and smoothing operands in float32 (#2804)
+
+- With `precision="float64"` inside `jax.enable_x64()`, the graded mesh's cell widths and metrics, the CPML grading
+  profiles, source tables, the TF/SF auxiliary profiles and their corrections, the subpixel-smoothing and Kottke
+  operands and the waveguide reference materials are now built in float64. Before, each carried float32 rounding,
+  which moves these values by up to about 6e-8 relative (estimate).
+- A check that runs on the host during a traced call (boundary, time-step and shape checks under `jax.jit` or
+  `jax.grad`) now judges the run's float64 values. Before, the host received them rounded to float32.
+- Float32 and mixed float16 runs keep their arithmetic, also with JAX x64 enabled. The affected arrays double in
+  memory in float64 runs.
+
+### Fixed — Preserve declarations when rebuilding at another cell size (#2802)
+
+`quick_convergence` now carries every model declaration, including MSL and coax
+feeds, monitors, dt pins and numerics options that were previously dropped.
+Graded x/y meshes are preserved at factor one; other factors refuse declared or
+inferred profiles, nominal profiles, minimum-cell pins, node-pinned sheets,
+node-index DFT crops and frozen meshes. Use `convergence_study` with a factory
+that declares each mesh. Cell counts remain counts; dt pins scale with dx.
+Empty waveguide references preserve numerics and the device's built mesh,
+including automatic wall snapping, while clearing device geometry and observers.
+
+### Fixed — drives and RLC elements read the permittivity the field update uses (#2801)
+
+- On an E edge whose update uses subpixel smoothing, the full tensor, conformal PEC
+  weights, the Kottke inverse permittivity or UPML with smoothing, lumped, wire and
+  MSL ports, current-kind soft sources and lumped RLC elements now use that edge's
+  update permittivity. They used the cell permittivity before. On a smoothed
+  dielectric face, a 50-ohm port injected 0.81 of its declared current, a soft
+  source 0.64, and a series R-L coupled at 0.64. They now inject 1.000. Edges with
+  no tensor are unchanged.
+- A drive on an edge that `subpixel_smoothing="kottke_pec"` freezes is now refused
+  by name. Before, it was admitted and injected field into an edge the metal holds
+  at zero.
+
+### Fixed — Cell time-step limits (#2795)
+
+Runs now refuse cells whose ε (or ε∞) times μr is below the local time-step
+limit, with their bounds, count, and largest stable step. Graded meshes still
+accept a pinned `dt=` inside that limit. Subgridded coarse cells and conformal
+`cut_cell_floor` use conservative limits. JIT-traced ε or μr on several devices
+remain unjudged (#2755).
+
+### Fixed — traced pole-map profiles that are not finite outside their material keep finite gradients (#2794)
+
+- A traced pole-map callable whose value or derivative is not finite outside its
+  material no longer gives a NaN gradient on uniform or graded meshes, including
+  a map whose material a later declaration covers completely.
+- Float32 reverse-mode gradients of maps move at rounding level (7e-8 to 1e-6
+  relative); an SI-scale map's float32 gradient moves by up to about 5e-3 relative,
+  inside its underflow-limited error. Use `RelativeStrength` for traced SI-scale strengths.
+- Forward values are unchanged, except for a map whose material a later declaration
+  covers completely, which moves by one float32 rounding step (7e-8 relative).
+
+### Changed — Record-end warnings name the outputs read from each unguarded record (#2784)
+
+Concrete `run()` and `forward()` results now warn once per group of records that read the
+same outputs, naming those outputs: S-parameters, NTFF far fields, field-DFT planes, flux
+monitors and current-moment far fields as applicable. An S warning no longer hides a
+field-record warning; current-moment-only runs without probes also warn. Verdicts and
+returned outputs are unchanged.
+
+### Fixed — `forward(ringdown=...).ringdown.report` can be read after `jax.grad`, `jax.jvp` or `jax.jacfwd` on a graded mesh with traced cell widths (#2783)
+
+Before, every such read raised `UnexpectedTracerError`, so a design step needed one extra concrete `forward()` to get
+its record-end rows (W0, W1, WE, passivity). The report now judges the record the gradient came from, on the mesh that
+design step realized, and a concrete run's report is unchanged.
+
+### Fixed — A closed-box plane wave beside a soft source: run() refused what forward() ran, and declaration order decided admission (#2782)
+
+- `run()`, `forward()` and `add_tfsf_source` now admit `add_source` beside a closed-box
+  TF/SF plane wave in either declaration order; the source-first order, refused at
+  declaration before, now also runs on `run(devices=...)`. On one device,
+  `run(compute_s_params=False)` and `forward()` return the same fields bit for bit.
+- A lumped or wire port (`add_port`) beside a plane wave stays refused in either order,
+  with one message, before the model changes.
+- An explicit S request no impedance port can answer (`run(compute_s_params=True)`,
+  `forward(port_s11_freqs=...)`) is refused by one check on both entries, with the same
+  text apart from the entry name.
+- Waveguide refusals now name soft sources, which stay refused beside a waveguide port.
+
+### Changed — the uniform time step pads z on compute capability 8.6 where the update loop was slow (#2777)
+
+- On RTX A6000 and RTX 3090 GPUs (compute capability 8.6) with jax 0.10.2, a uniform single-device run whose cell count is a multiple of 4 while its z cell count is not steps 2.6 to 2.8 times faster (364 x 365 x 113, 364 x 365 x 29, and a box with a port at 364 cells in x).
+- The step pads z to a multiple of 4 inside the time step. The grid, the fields and every reported number stay as they were: one step is bitwise or within 9 float32 last bits, and what a result reads is within 1e-4.
+- Memory grows by up to 3/nz on those grids. Other devices, other jax versions, graded, multi-device and subgridded runs are not padded.
+
+### Fixed — refuse lumped elements shorted by PEC (#2776)
+
+- A lumped RLC element on a declared conductor’s PEC edge previously had no effect.
+  Runs and forwards now refuse it by name before stepping, with a gap or placement remedy.
+  Elements on declared PEC wall edges are also refused. Elements normal to a sheet,
+  and edges released by a lumped port, remain admitted. Design occupancy retains
+  its existing keep-free behavior.
+
+### Fixed — a run no longer keeps preflight's whole-domain conductor masks alive until garbage collection (#2775)
+
+- A `run()` or `forward()` with preflight on now frees preflight's copy of the model, and the whole-domain conductor masks it holds, when preflight returns, not at the next cyclic collection.
+- Each released mask is 1 byte per cell; the time loop no longer runs beside them.
+
+### Fixed — Lorentz fits keep resonances inside the measured frequency span (#2774)
+
+- `fit_lorentz` bounds a free `eps_inf` at 1 and resonances inside the table, with weighted real/loss residuals and starts spread across the span. Tables without a frequency span raise `ValueError`.
+- On a constant FR4 table (ε′ = 4.4, tan δ = 0.02, 1–40 GHz), worst tan δ error over 2–20 GHz falls from 48.74 / 30.01% to 10.55 / 2.65% at `n_poles=2 / 3`; worst ε′ error changes from 0.000288 / 0.512% to 1.585 / 1.506%.
+- Predicted growth per step on 1 mm cubic cells at 0.99 of the vacuum Courant limit falls from 9.82 / 54.93 to 1; `run()` refused the previous fits.
+- On a heavy-loss table (ε′ = 1.1, tan δ = 0.1, 1–40 GHz) the previous fit returned `eps_inf` 0.1, which `run()` accepted and which diverged at the default step; the fit now returns `eps_inf` 1, with worst tan δ errors of 13.6 / 14.6% over 2–20 GHz.
+- On one SciPy build, a last-bit input change moves fitted parameters by less than 0.001% on FR4 and about 0.01% on the heavy-loss table; previously Δε moved by 97% and the low resonance by 82% (0.10 → 0.55 GHz). This does not promise identical poles across SciPy builds.
+- Median fit time, measured on one 8-CPU cluster machine, rises from 0.55 to 0.89 s on FR4 (×1.64) and from 0.028 to 0.27 s on the single-resonance test tables (×9.4).
+
+### Fixed — bound Debye fits to the measured frequency span and permittivity floor (#2773)
+
+- `fit_debye` now keeps a free ε∞ ≥ 1 and relaxation times inside the table's span, weighting real and imaginary residuals by their own RMS values; on a datasheet table the previous fit could return ε∞ at its 0.5 bound, whose material diverges at the default time step.
+- For ε′ = 4.4 and tan δ = 0.02 over 1–40 GHz, worst tan δ error over 2–20 GHz changes from 48.6 / 32.7 / 33.2% to 8.20 / 1.93 / 1.87% at 2 / 3 / 4 poles; worst ε′ error changes from 0.016 / 0.39 / 0.38% to 1.55 / 1.48 / 1.48%.
+- `tau="placed"` places relaxation times logarithmically across the span and solves nonnegative strengths and a free ε∞ ≥ 1 by bounded linear least squares.
+- Fits warn when ε∞ or pole strengths reach their floors. A fixed ε∞ below 1 is retained with a warning about the smaller time step it requires.
+- `differentiable_material_fit` projects Adam updates to ε∞ ≥ 1, can leave an initial ε∞ of exactly 1, and refuses an initial ε∞ below 1.
+
+### Fixed — Name traced positions and counts given to declaration methods (#2770)
+
+- A traced position, corner, plane region, size, frequency count or block size given to
+  `add_source`, `add_port`, `add_probe`, `add_flux_monitor`, `add_ntff_box` and seven other
+  declaration methods now raises an rfx refusal naming the method and the parameter,
+  instead of a raw JAX conversion error. Concrete calls are unchanged.
+
+### Fixed — Name traced static inputs before simulation setup (#2768)
+
+- A traced static input now raises an rfx refusal naming its method and parameter,
+  instead of a raw JAX conversion error or a silently dropped tangent.
+
+### Added — Complete field-probe spectra without wire ports (#2759)
+
+- `RingdownSpec(probe_freqs=..., identification_probes=...)` completes a
+  soft-source model's probe spectra on each field kind's physical DFT clock.
+- `run()` returns `ringdown.probe_spectra`; `forward()` also provides the
+  differentiable early-window twin `probe_spectra_long` and relative witnesses.
+- Port S and probe completion require separate calls. Probe completion does
+  not form passivity or port-accumulator witnesses and does not support early stop.
+
+### Added — rfx.minimize offers method="gcmma", a conservative MMA for scalar objectives (#2757)
+
+`rfx.minimize` accepts bounded scalar GCMMA with a conservativeness tolerance
+of 50 units in the last place of the objective magnitude, in its value dtype.
+Results report cumulative solves per iterate, inner caps and all subproblem
+caps. Evaluation counts include trials; histories and best-iterate selection
+cover gradient-evaluated iterates. Non-finite trials stop the run.
+
+### Added — `rfx.minimize` optimises a few scalar parameters with Adam, projected Adam or MMA (#2753)
+
+- `rfx.minimize(fun, x0, bounds=..., method=...)` takes a JAX-traceable objective of a 1-D parameter vector. `bounds` are SciPy-style `(min, max)` pairs, one per parameter.
+- `method="projected_adam"` steps on the box variable and clips to the box. `method="mma"` is the method of moving asymptotes.
+- With `worst_case=True`, MMA minimises the largest entry of a nonnegative vector objective, such as the reflectance at several frequencies.
+- `MinimizeResult` reports the evaluated solution, its value, the parameter and objective histories, and the solve counts.
+- `MMASubproblemCapWarning` names each MMA step taken from a subproblem that reached a solver cap; the result counts them.
+- `examples/inverse_design/multilayer_ar_coating.py` runs through `rfx.minimize`. `--compare-methods --mesh fine` compares the methods.
+- `optimize()` is unchanged.
+
+### Added — Microstrip forward on multiple devices (#2749)
+
+Microstrip ports in `laplace` and `uniform` modes now work with
+`forward(distributed=True)` on uniform and graded meshes.
+Uniform meshes carry fields; their existing override and design-variable
+limits remain. Graded meshes carry material overrides and differentiable
+probe and DFT-plane records. Eigenmode ports remain unsupported on slabs.
+`compute_msl_s_matrix(devices=...)` still refuses `eps_override` and checkpoints.
+
+### Changed — the documentation states the convergence order of each smoothing option and where `"full_tensor"` refuses (#2748)
+
+- `subpixel_smoothing=True` keeps only the diagonal of the averaged tensor and is first order at a curved interface: an εr 38 cylinder's resonance reads about 1 % high at 0.5 mm.
+- `"full_tensor"` is second order on uniform and graded one-device meshes. The `run()` / `forward()` docstrings had said it was uniform only.
+- The support matrix lists where `"full_tensor"` refuses and `True` runs. No result changes.
+
+### Added — forward() takes tfsf_angle_override= for the incidence-angle gradient of the uniform Bloch line (#2746)
+
+On the uniform single-device mesh, an oblique Bloch plane wave (`method="bloch"`, nonzero declared
+`angle_deg`) accepts `forward(tfsf_angle_override=deg)`. The reconstructed probe time series, and
+anything formed from them, can then be differentiated with respect to the incidence angle in degrees
+at a fixed carrier frequency, under `jax.grad`, `jax.jvp`, `jax.jit` and `jax.vmap`. The declaration
+fixes the source kind and the auxiliary-grid size; declare the largest absolute angle you will use,
+so the Bloch cutoff advisory covers the whole range. Refused by name: `run()`, normal incidence,
+Method B, `closed_box=True`, the graded mesh, multi-device, `ringdown=`, the adjoint gradient,
+traced source declarations, and a traced override at or beyond 90 degrees.
+
+### Fixed — Refuse unsupported traced PEC dimensions by name (#2742)
+
+- A traced PEC Cylinder radius, height or centre, or a traced PEC Sphere centre, under `jax.jit` or `jax.vmap` on a concrete mesh previously stopped with JAX's `ConcretizationTypeError`.
+- These cases now raise `TracedShapeDimensionError`, which is still a `ConcretizationTypeError`, and name the traced fields.
+- On a traced mesh these cases keep running under `jax.jit`.
+- Dielectric shapes are unchanged.
+
+### Changed — the refusal of more than 8 traced dispersion poles names the limit and the routes (#2741)
+
+- Under `jax.jit` or `jax.vmap`, when the cells of Drude, Lorentz or Debye media are traced (a traced mesh profile, a traced `Sphere` radius), the time-step admission refuses more than 8 distinct poles. Its message now states that limit and why.
+- It gives three routes: equal pole values (or one pole object) for poles of one medium, a concrete axis or shape, or, for a traced mesh profile, the gradient with `jax.grad` or `jax.jvp` without `jax.jit` or `jax.vmap`.
+- No result changes.
+
+### Changed — named warning for closed curved PEC smoothing (#2738)
+
+- A closed curved PEC Sphere or Cylinder under `kottke_pec` now warns by body kind and material name: on a PEC sphere at ka 6 with cells of λ/20, extinction missed Mie by 20–51 % (staircase: 13–14 %), with a late field of 3–5 % of the peak.
+- The warning recommends `subpixel_smoothing=False` (the staircase) or judging three refinements, and points to the closed curved metal body known limitation.
+- Other PEC volumes keep the existing warning.
+
+### Changed — graded runs with progress or a stop rule give the plain run's numbers (#2735)
+
+- On a graded mesh, `run(report_every=...)`, `run(until_decay=...)`, `run(until_identified=True)` and a `stop_fn`
+  now step each chunk with the same scan as the plain run, so the record equals the plain run of the same length bit
+  for bit. Before, the chunked program compiled the absorber profiles and other fixed arrays in as constants while the plain run passed them as arguments, and the two rounded differently.
+- What moves: a probe record by up to 2.1e-5 of its peak on a driven 600-step scene and up to 2.1e-3 of its peak on an
+  11772-step lossy-wall cavity; the final field of a closed lossless box by up to 1.6e-4 of its peak after 1200
+  steps; S-parameters and port records by up to 1.3e-6.
+- An `until_decay` run can stop one or two energy checks earlier or later (50 to 100 steps in the tests) where its
+  energy sat within rounding of the threshold.
+- These runs now step at the plain run's speed: about 10 % slower per step than before on an 8.1 M-cell graded grid,
+  plus a fixed cost per chunk that a longer `report_every` interval amortises.
+
+### Fixed — Closed-box plane-wave runs no longer slow down with the record length (#2732)
+
+`add_tfsf_source(closed_box=True)` padded its incident line by the record length, so each
+time step cost more the longer the run. The line now has a fixed length and ends in a
+matched lossy layer. On one RTX 3090, a 500,000-step run of an empty 50,000-cell box takes
+52 s instead of 116 s. The incident field now carries an echo from the line ends: within
+the source's band it is at most about 1.3e-6 of the incident peak. A continuous wave or a
+waveform with a DC offset leaves a larger, decaying difference near the line's highest
+frequency, far above the band.
+
+### Added — One driven waveguide column from run() and forward() (#2731)
+
+Declare several waveguide ports with amplitude 0.0 on all but one to obtain
+that drive's power-wave S column on uniform and graded meshes.
+Each `WaveguideSParamResult` now includes `driven_port` and `s_driven` at the
+reported reference planes; without a driven port these are None and NaN.
+An undriven port's own `s11` and `s21` are NaN, with one warning per call.
+The two trailing defaulted fields break positional unpacking of the former
+9-field result; access fields by name instead.
+
+### Added — the microstrip S-matrix on several devices (#2729)
+
+- `compute_msl_s_matrix(..., devices=...)` returns the same S-matrix and settling witness as one device, on uniform and graded meshes.
+- Multi-device runs now return the per-step plane records the settling witness reads, each device contributing only the cells it owns.
+- `eps_override`, `checkpoint_every` and `checkpoint_segments` are refused by name when combined with `devices`.
+
+### Fixed — a float64 run built its material coefficients in float32 (#2724)
+
+- With `precision="float64"` inside `jax.enable_x64()`, permittivity, conductivity, permeability, Kerr chi3, Drude and
+  Lorentz pole weights, conformal-PEC edge fractions and the uniform current-source coefficient are now built in
+  float64 on the uniform and graded single-device meshes. Before, they carried float32 rounding of up to about 1e-7
+  relative (conductivity 1.03e-7, pole weights 9.8e-8, graded permittivity 8.3e-8, conformal fractions 5.0e-8).
+- The uniform mesh's current-source amplitude was 4.55e-8 off the graded mesh's on identical cells; the two now agree
+  to about 5e-12. A per-cell pole map on a graded float64 mesh now matches the scalar pole within 1e-9 (was 5e-8).
+- Float32 and mixed-precision runs are unchanged bit for bit. In a float64 run these material arrays use twice the
+  memory.
+
+### Fixed — Empty traced shape refusal under `jax.jit` (#2723)
+
+- A dielectric shape whose radius is traced (for example under `jax.jit` or `jax.vmap`) and that owns no cell is refused with the "rasterizes to ZERO cells" message, as it is outside a trace. Before, the refusal surfaced as an `UnexpectedTracerError` inside a `JaxRuntimeError`, with the message lost.
+- For a Box, Sphere or Cylinder the message prints the drawn thickness (about 0.0002 m for a 0.2 mm disc between two cell centres, read from float32 values); for other shapes, such as a `PolylineWire`, it prints the thickness as unavailable.
+- Eager refusals and traced shapes that own cells are unchanged. A gradient with respect to a shape dimension is still refused by name before this check, and a traced centre still fails earlier, at trace time, for a separate cause.
+
+### Added — microstrip ports on multi-device runs (#2722)
+
+- `run(devices=...)` drives and terminates Laplace and uniform microstrip feeds
+  in either x or y direction, on uniform and graded meshes.
+- Multi-device forward and eigenmode microstrip ports remain refused with a reason.
+
+### Fixed — multi-device records join with less memory (#2722)
+
+- Multi-device snapshot, plane, flux, far-field and current-moment records now
+  join each device's owned data in bounded chunks, without first copying every
+  device's carry onto every device. On two devices, this removes approximately
+  1.25–3 returned-record sizes of join buffer memory per device.
+  Each device still receives the complete returned record, so
+  that record must fit on one device. Signed zeros and differentiation through
+  the returned records are preserved.
+
+### Changed — Traced shape bounds on a periodic axis (#2719)
+
+- A shape whose bounds are traced (under `jax.jit`, `grad` or `vmap`) along a periodic axis of period L is now refused when the midpoint of its declared bounds lies outside [0, L]. Before, any bounds inside [−L, 2L] were admitted.
+- What it prevents: such shapes ran with wrong smoothed permittivity at the opposite seam. Measured on 1 mm cells with L = 10 mm: εr 1.000 where 1.810 belongs for a shape ending 0.23 mm below 2L; 0.318 off for a shape starting 0.23 mm above −L on a mesh with 3 mm cells across; 2.800 where 3.610 belongs for a shape 9.87 mm long declared across the seam with its midpoint above L.
+- Over-refusal: the rule is the midpoint, not the error, so it also refuses some declarations that read correctly, for example x ∈ [−9.77, 0.1] mm with L = 10 mm. With smoothing off the staircase cell mask was already right, so every refusal there is of this over-refusal kind.
+- Remedy: shift the shape by a whole period so its midpoint lies in [0, L]; this is always possible. Concrete shapes and non-periodic axes are unchanged.
+
+### Fixed — an S calculator measures the column of a port declared passive, where earlier versions refused a waveguide port at amplitude 0 or returned a zero column for an MSL port with excite=False (#2715)
+
+- A waveguide port with amplitude 0.0 is driven at 1.0 for its own column; its S equals the matrix with every port
+  driven, bit for bit.
+- An MSL port with excite=False is excited for its own column with its own waveform or the calculator default.
+- Nonzero declared amplitudes and the run()/forward() drive declarations are unchanged.
+
+### Changed — the Lorentz and Drude poles' update coefficients and initial state are built in `rfx.model.dispersive_poles` (#2711)
+
+- `init_lorentz`, `lorentz_e_coeffs`, `lorentz_pole_coeffs`, `pole_update_coeffs`, `mixed_e_component_coeffs`, `LorentzCoeffs`, `LorentzState` and the other moved names keep their import path `rfx.materials.lorentz`, which gives the same objects; the pole declarations and the per-step updates stay defined there.
+- No field, S-parameter or gradient changes.
+
+### Fixed — Ring-down identification refused short many-channel windows that a smaller decimation fits (#2704)
+
+`rfx.ringdown.identify`, `early_start_witness` and `run(ringdown=)` refused a short window with many channels at a fine time step (`IdentificationMemoryRefused`). The cause was the decimation plan, which gave up when its largest first stage left too few samples. Such a window is now identified on the largest decimation that keeps the pencil's pole capacity and fits the memory bound. For example, a 72-channel, 1400-sample window at a 20 ps step and 600 MHz needed 4.47 GiB undecimated and now takes one stage of 8. Every window that was identified before keeps its plan and its results.
+
+### Changed — the optimisation loop gains internal MMA and projected-Adam optimisers, not yet offered to users (#2701)
+
+- An internal implementation of Svanberg's method of moving asymptotes (MMA, 2007 note) and a projected Adam now run through the same ask/tell loop as Adam; both stay internal until comparison runs decide whether `optimize()` offers them.
+- Adam results remain unchanged bit for bit.
+
+### Changed — optimisation loops share one internal Adam interface (#2695)
+
+- Optimisation, multi-start, progressive and topology loops now run Adam through one internal ask/tell optimiser interface, the step that MMA will use.
+- Adam results remain unchanged bit for bit, pinned by a CPU contract against the previous loops.
+
+### Changed — A traced subpixel-smoothing build with two periodic axes is about four times faster (#2684)
+
+With `subpixel_smoothing=True` (or the dielectric stage of `"kottke_pec"`) and a traced input to the permittivity build (a shape coordinate, a material value or a cell size, as under `jax.grad` or `jax.jit`), the build merges the medium pieces along each sample's normal over every shape and periodic image. That merge was compiled as an unrolled chain whose cost grew with the square of the piece count; it now runs as a compiled loop. The built permittivity and its derivatives are unchanged bit for bit. One εr 4 Sphere in a 57×48×48-cell domain with y and z periodic: a traced build takes 2.00 s instead of 8.20 s, compiles in 12.4 s instead of 25.8 s, and peaks at 1.61 GiB instead of 2.11 GiB; with four Spheres, 26 s instead of 142 s and 9.9 GiB instead of 17.2 GiB. With one periodic axis the same Sphere's traced build is slower, 0.62 s instead of 0.40 s, while it compiles in 3.5 s instead of 7.3 s; without periodic axes it is unchanged (0.10 s). Untraced builds are unchanged.
+
+### Changed — port S record-end verdicts read the estimated relative change to S itself (#2668)
+
+- Deep nulls that passed the channel-level check can now `fail`; a failing record-end witness means lengthen the record.
+- An S entry with no field recorded at its receiving port over the whole record (a PEC short, an isolated port, or a record too short for the wave to arrive) now reads `undetermined`, with `settling_db` NaN, instead of `pass`.
+- The energy-envelope warning stays only on runs that read no frequency: no NTFF box, no DFT plane and no same-run S.
+
+### Changed — Multi-device runs take their probe and lumped/wire port samples from the measurement plan. (#2660)
+
+`run(devices=...)` and `forward(distributed=True, ...)` on uniform and graded meshes now sample probes and lumped and
+wire port voltage and current from the same measurement plan a one-device run uses; results are unchanged.
+
+### Fixed — multi-device records join with less memory (#2636)
+
+- Multi-device snapshot, plane, flux, far-field and current-moment records now
+  join each device's owned data in bounded chunks, without first copying every
+  device's carry onto every device. On two devices, this removes approximately
+  1.25–3 returned-record sizes of join buffer memory per device.
+  Each device still receives the complete returned record, so
+  that record must fit on one device. Signed zeros and differentiation through
+  the returned records are preserved.
+
+### Fixed — surface-impedance sheets on multi-device runs (#2219)
+`add_thin_conductor(..., surface_impedance_f0=...)` sheets now run with
+`run(devices=...)` and `forward(distributed=True)` on uniform and graded meshes
+instead of being refused; each slab applies the one-device sheet update, also on
+a slab boundary. With a lumped port on three CPU devices fields, S-parameters and
+probes equal one device bit for bit; point-source probe spectra are bit-identical
+on x86 CPUs and within 1.3e-5 of the largest bin on arm64 CPUs. Still refused
+before the first step: a sheet with TF/SF or `exchange_interval` != 1 (uniform),
+with PMC faces (graded legacy step), with a graded `pec_occupancy_override`, or
+with a Debye or Lorentz medium (also under PEC) on every entry, now including the
+lumped/wire S scan and the uniform waveguide S, which silently stepped a different
+model (the sheet update replaced the pole update).
+
+### Fixed — Several GPUs in one process: preparing the slab material coefficients no longer holds repeated copies beside their whole-grid inputs, so on two GPUs the per-GPU peak falls below one GPU's (#2150)
+
+- Before, `sim.run(devices=...)` copied a material array into each GPU's slab once for every place the model refers to it, and kept every input alive until all its copies were made. On two RTX A6000 GPUs, a 1024 x 64 x 192-cell box with a wire port peaked at 1.764 GB per GPU, above one GPU's 1.680 GB.
+- Now each array is copied once per fill value (the value placed outside the grid), and its input is released once its copies exist. The whole-grid arrays are released right after they are cut into slabs.
+- The same box now peaks at 0.832 GB per GPU on two GPUs, and the time loop sets that peak. Fields, probes and port records are bit-identical to before.
+- GPU 0 still builds the whole-grid material arrays first (0.665 GB on this box); see the known limitations.
+
+### Added — multi-device results carry an advisory when x is not the longest axis (#2093)
+
+- Multi-device `run()` and uniform distributed `forward()` results now carry an advisory when x is shorter than y or z.
+  It reports realized grid counts and the measured 1.51–1.69x slowdown on three RTX A6000 GPUs, suggesting rotation when the structure allows; the run is unchanged.
+
+### Changed — the settling check identifies long windows with a partial SVD (#2044)
+
+- After a run, the ring-down settling check identifies poles with a partial
+  SVD, accepted only when its residual is within the rounding bound of the
+  Hankel products; otherwise it uses the full SVD, or refuses as before.
+- WR-90 waveguide port, 131,328 steps: the pencil on the 98,496-sample window
+  takes 2.0 s instead of 30.1 s (median of 5), with the same rank and verdict,
+  and the window is judged under the default 4 GiB bound, which refused it.
+- `rfx.ringdown.identify`, `rfx.matrix_pencil` and every pre-run check keep
+  the full SVD. Ring-down completion in `run(ringdown=)` and
+  `forward(ringdown=)` still refuses those windows before the run.
+
+### Deprecated — the coax-to-microstrip transition is not supported in rfx (#1479)
+
+- `compute_coax_msl_transition(...)` emits `DeprecationWarning` on each call and will be removed after rfx 2.3.
+- Results, experimental status, and existing refusals are unchanged, including the default passivity refusal.
+
+### Added — uniform H-plane and far-field adjoint objectives (#1439)
+
+- `forward(gradient="adjoint")` accepts H DFT planes and NTFF far-field objectives on uniform meshes, including NTFF-only measurements. It retains the settled-record requirement and identical interior monitor frequency bins.
+- On an RTX A6000 in float32, the adjoint gradient took 1.7–1.9× less time and 2.3–4.1× less device memory than reverse mode on a 5.1e5-cell and a 3.7e7-cell antenna scene, and its memory does not grow with the record length.
+
 ## [2.2.0] - 2026-11-16
 
 ### Fixed — default lumped/wire S requests use the explicit admission checks (#2764)

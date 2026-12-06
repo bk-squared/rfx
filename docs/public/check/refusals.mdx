@@ -69,18 +69,19 @@ ADI was removed in 2.1: its unmatched absorber, half-cell interface error and un
 
 What to expect:
 
-- The error is a `NotImplementedError` or a `ValueError`. Catch both if your
-  script handles refusals. A gradient taken through `pinned_sheet_layout`,
-  which is a switch and not a sensitivity, raises a `TypeError`.
+- The error is a `NotImplementedError` or a `ValueError` (including named
+  subclasses such as `EdgeAwareProfileRefusal` and `TracedStructureRefusal`).
+  Catch both if your script handles refusals. A gradient taken through
+  `pinned_sheet_layout`, which is a switch and not a sensitivity, raises a
+  `TypeError`.
 - It is raised before any time step. Some inputs are refused already when
   you declare them: the `Simulation(...)` or `add_*` call raises.
 - `forward()` is checked the same way as `run()`. The two do not always agree
   on a path, so look up the one you call.
 - A few inputs are not refused but handed to another path, with a warning
-  that names it. For example, a waveguide port in a multi-device run on a
-  uniform mesh runs on one device, with every argument you gave, and
-  `Result.diagnostics` records the reason and the device counts asked for and
-  used. The result is the one you asked for; only the path differs.
+  that names it, and `Result.diagnostics` records the reason. The result is
+  the one you asked for; only the path differs. (Multi-device waveguide ports
+  are refused before stepping rather than handed to one device.)
 - An option that only prints (`report_every`) is ignored with a warning, not
   refused, because it does not change the result.
 
