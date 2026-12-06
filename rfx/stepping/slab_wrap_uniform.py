@@ -14,7 +14,8 @@ from rfx.stepping.uniform import make_uniform_step
 
 
 _PORT_CARRY = ('wire_sparam_accs', 'lumped_sparam_accs', 'sparam_time_records')
-_RANK_CARRY = (*_PORT_CARRY, 'rlc_states')
+_COMP_CARRY = ('_wire_sparam_comp', '_lumped_sparam_comp')
+_RANK_CARRY = (*_PORT_CARRY, *_COMP_CARRY, 'rlc_states')
 
 
 def wrap_uniform(context, layout, mesh, *, table, port_table=None, exchange_interval=1):
@@ -246,6 +247,9 @@ def prepare_uniform(grid, materials, pec_edges, sources, probes, layout, mesh,
                 (layout.n_devices, len(m.freqs)),
                 jnp.result_type(jnp.complex64, jnp.float64), device=sharding)
                 for _ in range(count)) for m in metas)
+            carry['_' + kind + '_sparam_comp'] = jax.tree.map(
+                lambda a: jnp.zeros(a.shape, a.dtype, device=sharding),
+                carry[kind + '_sparam_accs'])
     if measurement is None:
         raise ValueError('the wrapped uniform step reads its probe and port tables '
                          'from the attached measurement plan; none was given')
@@ -339,5 +343,7 @@ def run_prepared(prepared, records, mesh, *, n_steps):
     final, samples = run_steps(carry, invariants, waves, ranks, advance,
         n_steps=n_steps, n_warmup=0, checkpoint_every=None)
     final = sum_partials(final, mesh, ranks)
+    for key in _COMP_CARRY:
+        final.pop(key, None)
     ports = {key: final[key] for key in _PORT_CARRY if key in final}
     return dict(final, ports=ports), jnp.sum(samples, axis=1), final['fdtd'], records
