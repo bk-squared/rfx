@@ -49,6 +49,11 @@ WAVEGUIDE_PHASE_MAG_FLOOR = 0.30
 WAVEGUIDE_PHASE_BETA_CONVENTION = "yee_discrete_at_port_f_cutoff"
 
 
+def _commit_run_materials(materials, *sources):
+    from rfx.model.host_assembly import assembly_device
+    return commit_like(materials, *sources) if assembly_device() is None else materials
+
+
 def s21_phase_residual_deg_rms(
     s_params,
     freqs,
@@ -649,6 +654,7 @@ def extract_waveguide_s_matrix(
             for idx, cfg in enumerate(template_cfgs)
         ]
         _wg_checkpoint = checkpoint_segments is not None
+        materials = _commit_run_materials(materials, materials, driven_cfgs)
         result = run_simulation(
             grid,
             materials,
@@ -885,6 +891,7 @@ def extract_waveguide_s_matrix_flux(
         from rfx.model.tensor_operands import reference_conformal_materials
         ref_mat = reference_conformal_materials(
             grid, ref_mat_drive, ref_conformal, periodic)
+        ref_mat = _commit_run_materials(ref_mat, ref_mat_drive, materials, ref_cfgs)
         ref_result = run_simulation(
             grid, ref_mat, n_steps,
             debye=ref_debye, lorentz=ref_lorentz,
@@ -923,6 +930,7 @@ def extract_waveguide_s_matrix_flux(
             _reset_cfg(cfg, drive_enabled=(idx == drive_idx))
             for idx, cfg in enumerate(template_cfgs)
         ]
+        materials = _commit_run_materials(materials, materials, dev_cfgs)
         dev_result = run_simulation(
             grid, materials, n_steps,
             debye=debye, lorentz=lorentz,
@@ -1197,6 +1205,7 @@ def extract_waveguide_s_params_normalized(
         from rfx.model.tensor_operands import reference_conformal_materials
         ref_mat = reference_conformal_materials(
             grid, ref_materials, ref_conformal, periodic)
+        ref_mat = _commit_run_materials(ref_mat, ref_materials, materials, ref_cfgs)
         ref_result = run_simulation(
             grid, ref_mat, n_steps,
             debye=ref_debye, lorentz=ref_lorentz,
@@ -1236,6 +1245,7 @@ def extract_waveguide_s_params_normalized(
             _reset_cfg(cfg, drive_enabled=(idx == drive_idx))
             for idx, cfg in enumerate(template_cfgs)
         ]
+        materials = _commit_run_materials(materials, materials, dev_cfgs)
         dev_result = run_simulation(
             grid, materials, n_steps,
             debye=debye, lorentz=lorentz,
@@ -1397,6 +1407,7 @@ def extract_multimode_s_matrix(
             src_amp=orig_amp,
         )
 
+        materials = _commit_run_materials(materials, materials, driven_cfgs)
         result = run_simulation(
             grid, materials, n_steps,
             boundary=boundary,
@@ -1593,6 +1604,7 @@ def extract_multimode_s_matrix_flux(
         from rfx.model.tensor_operands import reference_conformal_materials
         ref_mat = reference_conformal_materials(
             grid, ref_materials, ref_conformal, periodic)
+        ref_mat = _commit_run_materials(ref_mat, ref_materials, materials, ref_cfgs)
         ref_result = run_simulation(
             grid, ref_mat, n_steps,
             debye=ref_debye, lorentz=ref_lorentz,
@@ -1623,6 +1635,7 @@ def extract_multimode_s_matrix_flux(
             for idx, cfg in enumerate(flat_cfgs)
         ]
         dev_cfgs[drive_flat_idx] = dev_cfgs[drive_flat_idx]._replace(src_amp=orig_amp)
+        materials = _commit_run_materials(materials, materials, dev_cfgs)
         dev_result = run_simulation(
             grid, materials, n_steps,
             debye=debye, lorentz=lorentz,

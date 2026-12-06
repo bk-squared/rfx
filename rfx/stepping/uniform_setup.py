@@ -308,12 +308,86 @@ def _build_step_setup(
     current_moments: "object | None" = None,
     measurement=None,
 ) -> "_SimSetup":
+    """Build scan setup under its committed target device."""
+    from rfx.model.host_assembly import target_device_scope
+    with target_device_scope(
+            materials, waveguide_ports, flux_monitors, sources, mag_sources, probes,
+            dft_planes, debye, lorentz, tfsf, ntff, current_moments, aniso_eps,
+            aniso_inv_eps, pec_mask, pec_sheets, pec_wires, pec_edge_masks,
+            pec_occupancy, conformal_weights, wire_port_sparams, lumped_port_sparams,
+            wire_refplane_sparams, lumped_rlc, kerr_chi3, sheet_impedance,
+            design_box, design_occupancy) as _target:
+        return _build_step_setup_impl(
+            grid, materials, boundary=boundary, cpml_axes=cpml_axes, pec_axes=pec_axes,
+            periodic=periodic, debye=debye, lorentz=lorentz, tfsf=tfsf,
+            _feature_tfsf=_feature_tfsf, sources=sources, probes=probes, dft_planes=dft_planes,
+            flux_monitors=flux_monitors, waveguide_ports=waveguide_ports, ntff=ntff,
+            aniso_eps=aniso_eps, aniso_inv_eps=aniso_inv_eps,
+            aniso_inv_eps_smooth=aniso_inv_eps_smooth, subpixel_smoothing=subpixel_smoothing,
+            pec_mask=pec_mask, pec_sheets=pec_sheets, pec_wires=pec_wires,
+            pec_edge_masks=pec_edge_masks, pec_occupancy=pec_occupancy,
+            conformal_weights=conformal_weights, wire_port_sparams=wire_port_sparams,
+            lumped_port_sparams=lumped_port_sparams, lumped_rlc=lumped_rlc,
+            kerr_chi3=kerr_chi3, field_dtype=field_dtype, mag_sources=mag_sources,
+            stencil_order=stencil_order, wire_refplane_sparams=wire_refplane_sparams,
+            sheet_impedance=sheet_impedance, design_box=design_box,
+            design_occupancy=design_occupancy, current_moments=current_moments,
+            measurement=measurement, _target=_target,
+        )
+
+
+def _build_step_setup_impl(
+    grid: "Grid",
+    materials: "MaterialArrays",
+    *,
+    boundary: str,
+    cpml_axes: str,
+    pec_axes: "str | None",
+    periodic: "tuple | None",
+    debye: "tuple | None",
+    lorentz: "tuple | None",
+    tfsf: "tuple | None",
+    _feature_tfsf: bool = False,
+    sources: list,
+    probes: list,
+    dft_planes: list,
+    flux_monitors: list,
+    waveguide_ports: list,
+    ntff: object,
+    aniso_eps: "tuple | None",
+    aniso_inv_eps: "tuple | None",
+    aniso_inv_eps_smooth: bool,
+    subpixel_smoothing: object = False,
+    pec_mask: object,
+    pec_sheets: object,
+    pec_wires: object,
+    pec_edge_masks: object,
+    pec_occupancy: object,
+    conformal_weights: "tuple | None",
+    wire_port_sparams: list,
+    lumped_port_sparams: list,
+    lumped_rlc: list,
+    kerr_chi3: "object | None",
+    field_dtype: object,
+    mag_sources: list,
+    stencil_order: int = 2,
+    wire_refplane_sparams: "list | None" = None,
+    sheet_impedance: "object | None" = None,
+    design_box: "DesignBoxSpec | None" = None,
+    design_occupancy: "DesignOccupancySpec | None" = None,
+    current_moments: "object | None" = None,
+    measurement=None,
+    _target=None,
+) -> "_SimSetup":
     """Build the shared setup artefacts used by both ``run`` and ``run_until_decay``.
 
     Returns a ``_SimSetup`` NamedTuple. Each driver extends ``ctx_kwargs``
     with its own driver-specific ``_StepContext`` fields before constructing
     the context.
     """
+    from rfx.model.host_assembly import commit_to_device
+    if _target is not None:
+        materials = commit_to_device(materials, _target)
     dt = grid.dt
     dx = grid.dx
     periodic = resolve_periodic(grid, periodic)
@@ -758,6 +832,9 @@ def _build_step_setup(
                           aniso_inv_eps_smooth, lumped_rlc_admission)
         setattr(lumped_rlc, "admission", None)
 
+    if _target is not None:
+        carry_init = commit_to_device(carry_init, _target)
+        ctx_kwargs = commit_to_device(ctx_kwargs, _target)
     return _SimSetup(
         carry_init=carry_init,
         ctx_kwargs=ctx_kwargs,
@@ -802,6 +879,16 @@ def make_core_step(ctx: _StepContext, invariants: dict | None = None,
 
 
 def core_step_invariants(ctx: _StepContext, *, measurement=None, dtype=None,
+                         lumped_rlc_admission=None) -> dict:
+    """Build kernel invariants under their committed target device."""
+    from rfx.model.host_assembly import commit_to_device, target_device_scope
+    with target_device_scope(ctx.materials, ctx.waveguide_meta, ctx.flux_meta, ctx.cpml_params) as _target:
+        return commit_to_device(_core_step_invariants_impl(
+            ctx, measurement=measurement, dtype=dtype,
+            lumped_rlc_admission=lumped_rlc_admission), _target)
+
+
+def _core_step_invariants_impl(ctx: _StepContext, *, measurement=None, dtype=None,
                          lumped_rlc_admission=None) -> dict:
     """What :func:`make_core_step`'s kernel reads besides its arguments.
 
@@ -868,3 +955,9 @@ def core_step_invariants(ctx: _StepContext, *, measurement=None, dtype=None,
         invariants = pad_invariants(invariants, ctx.pad_plan)
     from rfx.boundaries.magnetic_coefficient import uniform_h_coefficients
     return uniform_h_coefficients(invariants, dtype)
+
+
+def commit_scan_rows(rows, carry):
+    """Commit scan rows to the carry device outside host assembly."""
+    from rfx.model.host_assembly import assembly_device, commit_like
+    return commit_like(rows, carry if assembly_device() is None else ())

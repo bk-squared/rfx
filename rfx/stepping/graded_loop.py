@@ -37,7 +37,7 @@ from rfx.measurement import assemble_graded_result as _assemble_nu_result
 from rfx.model.graded_grid import NonUniformGrid
 from rfx.stepping.remat import segmented_scan
 from rfx.stepping.remat import active_levels, checkpoint_lengths
-from rfx.stepping.graded_setup import _build_nu_scan
+from rfx.stepping.graded_setup import _build_nu_scan, commit_scan_rows
 
 
 def run_nonuniform(
@@ -143,7 +143,7 @@ def run_nonuniform(
     init_graded_records(carry_init, n_steps, setup)
     src_waveforms = setup.src_waveforms
 
-    xs = (jnp.arange(n_steps, dtype=jnp.int32), src_waveforms)
+    xs = commit_scan_rows((jnp.arange(n_steps, dtype=jnp.int32), src_waveforms), carry_init)
 
     # ---- n_warmup split --------------------------------------------------
     # When n_warmup > 0, run the first n_warmup steps with the carry
@@ -219,16 +219,16 @@ def run_nonuniform(
                 f"n_warmup ({n_warmup}) must be < n_steps ({n_steps})"
             )
         warmup_steps = jnp.arange(n_warmup, dtype=jnp.int32)
-        warmup_xs = (warmup_steps, src_waveforms[:n_warmup])
+        warmup_xs = commit_scan_rows((warmup_steps, src_waveforms[:n_warmup]), carry_init)
         warmup_final, warmup_ys = recorded_scan(step_fn, carry_init, warmup_xs)
         carry_init = jax.tree_util.tree_map(
             jax.lax.stop_gradient, warmup_final
         )
         warmup_ys = jax.lax.stop_gradient(warmup_ys)
-        xs = (
+        xs = commit_scan_rows((
             jnp.arange(n_warmup, n_steps, dtype=jnp.int32),
             src_waveforms[n_warmup:],
-        )
+        ), carry_init)
         n_steps_opt = n_steps - n_warmup
     else:
         warmup_ys = None
@@ -483,10 +483,10 @@ def run_nonuniform_until_decay(
         this_chunk = min(int(check_interval), max_steps - steps_done)
         if stop_fn is not None and max_steps - steps_done - this_chunk == 1:
             this_chunk += 1   # no one-step last chunk (XLA inlines it)
-        xs = (
+        xs = commit_scan_rows((
             jnp.arange(steps_done, steps_done + this_chunk, dtype=jnp.int32),
             src_waveforms[steps_done:steps_done + this_chunk],
-        )
+        ), carry)
         carry, ys = run_chunk(carry, xs)
         ys_chunks.append(ys)
         steps_done += this_chunk

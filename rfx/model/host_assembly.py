@@ -251,3 +251,14 @@ def commit_to_device(value, target):
 def commit_like(value, *sources):
     """Commit value to the single committed device carried by sources."""
     return commit_to_device(value, single_committed_device(*sources))
+
+
+@contextmanager
+def target_device_scope(*inputs):
+    """Run step setup under the single committed target device when host assembly is inactive."""
+    target = None if assembly_device() is not None else single_committed_device(*inputs)
+    if target is None:
+        yield None
+    else:
+        with jax.default_device(target):
+            yield target

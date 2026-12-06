@@ -373,3 +373,105 @@ def test_distributed_periodic_nondividing_length_preserves_periodic_refusal():
         with pytest.raises(ValueError, match='periodic / Bloch boundaries are not supported') as forward_error:
             sim.forward(n_steps=1, distributed=True, devices=devices, skip_preflight=True)
         assert 'common dx dividing' not in str(forward_error.value)
+
+
+def test_step_carry_cpml_rows_and_returns_commit_to_target_when_target_differs_from_default(monkeypatch):
+    node = 'test_step_carry_cpml_rows_and_returns_commit_to_target_when_target_differs_from_default'
+    if _run_under_two_devices(node):
+        return
+    import rfx.stepping.uniform_loop as uniform_loop
+    import rfx.stepping.graded_loop as graded_loop
+
+    dev0, dev1 = jax.local_devices()[:2]
+    psi_names = {
+        f'psi_{field}{component}_{axis}{side}'
+        for field in ('e', 'h')
+        for component in 'xyz'
+        for axis in 'xyz' if axis != component
+        for side in ('lo', 'hi')
+    }
+    untouched_names = {name for name in psi_names if name.endswith(('ylo', 'yhi', 'zlo', 'zhi'))}
+    assert len(psi_names) == 24
+    assert len(untouched_names) == 16
+    scans = {'uniform': 0, 'graded': 0, 'direct': 0}
+    phase = 'uniform'
+    direct_inputs = []
+    original_run = uniform_loop.run
+    original_uniform_scan = uniform_loop.recorded_scan
+    original_graded_scan = graded_loop.recorded_scan
+
+    def assert_cpml(carry, label):
+        cpml = carry['cpml']
+        actual_names = {name for name in cpml._fields if name.startswith('psi_')}
+        assert actual_names == psi_names
+        for name in sorted(psi_names):
+            _assert_all_jax_leaves_committed(getattr(cpml, name), dev1, f'{label}.{name}')
+        for name in sorted(untouched_names):
+            assert getattr(cpml, name).committed is True, name
+            assert getattr(cpml, name).sharding.device_set == {dev1}, name
+
+    def capture_scan(original, carry, rows, function, *args, **kwargs):
+        _assert_all_jax_leaves_committed(carry, dev1, f'{phase} carry in')
+        _assert_all_jax_leaves_committed(rows, dev1, f'{phase} rows in')
+        assert_cpml(carry, f'{phase} cpml in')
+        final_carry, outputs = original(function, carry, rows, *args, **kwargs)
+        _assert_all_jax_leaves_committed(final_carry, dev1, f'{phase} carry out')
+        assert_cpml(final_carry, f'{phase} cpml out')
+        _assert_all_jax_leaves_committed(outputs, dev1, f'{phase} outputs')
+        scans[phase] += 1
+        return final_carry, outputs
+
+    def uniform_scan(function, carry, rows, *args, **kwargs):
+        return capture_scan(original_uniform_scan, carry, rows, function, *args, **kwargs)
+
+    def graded_scan(function, carry, rows, *args, **kwargs):
+        return capture_scan(original_graded_scan, carry, rows, function, *args, **kwargs)
+
+    def capture_run(*args, **kwargs):
+        arguments = signature(original_run).bind(*args, **kwargs).arguments
+        _assert_all_jax_leaves_committed(arguments['materials'], dev1, 'uniform materials')
+        if not direct_inputs:
+            materials = arguments['materials']
+            materials = materials[0] if isinstance(materials, list) else materials
+            direct_inputs.append((arguments['grid'], materials, tuple(arguments['waveguide_ports'])))
+        result = original_run(*args, **kwargs)
+        for name in ('waveguide_ports', 'flux_monitors', 'state'):
+            _assert_all_jax_leaves_committed(getattr(result, name), dev1, f'uniform result.{name}')
+        return result
+
+    def assert_s_result(result):
+        _assert_all_jax_leaves_committed(result.s_params, dev1, f'{phase} S')
+        _assert_all_jax_leaves_committed(result.freqs, dev1, f'{phase} freqs')
+        assert _assert_echoes(result.settling_witness, dev1) > 0
+
+    monkeypatch.setattr(uniform_loop, 'run', capture_run)
+    monkeypatch.setattr(uniform_loop, 'recorded_scan', uniform_scan)
+    monkeypatch.setattr(graded_loop, 'recorded_scan', graded_scan)
+    with jax.default_device(dev0):
+        freqs = jax.device_put(jnp.linspace(8.2e9, 12.4e9, 3, dtype=jnp.float32), dev1)
+        result = _scene(freqs).compute_waveguide_s_matrix(
+            n_steps=4, normalize='flux', skip_preflight=True)
+        assert_s_result(result)
+        assert scans['uniform'] == 4
+        phase = 'graded'
+        sim = _scene(graded=True)
+        grid = sim._build_nonuniform_grid()
+        eps_override = jax.device_put(jnp.ones(grid.shape, dtype=jnp.float32), dev1)
+        result = sim.compute_waveguide_s_matrix(
+            n_steps=4, normalize='flux', eps_override=eps_override, skip_preflight=True)
+        assert_s_result(result)
+        graded_s_scans = scans['graded']
+        assert graded_s_scans > 0
+        sim = _scene(graded=True, single_port=True)
+        sim.add_flux_monitor(axis='x', coordinate=50e-3, freqs=None, n_freqs=3)
+        result = sim.forward(n_steps=4, eps_override=eps_override, skip_preflight=True)
+        _assert_all_jax_leaves_committed(result, dev1, 'graded forward result')
+        for name in ('dx_arr', 'dy_arr', 'dz', 'inv_dx', 'inv_dy', 'inv_dz',
+                     'inv_dx_h', 'inv_dy_h', 'inv_dz_h'):
+            _assert_all_jax_leaves_committed(getattr(result.grid, name), dev1, f'grid.{name}')
+        assert scans['graded'] > graded_s_scans
+        phase = 'direct'
+        grid, materials, ports = direct_inputs[0]
+        original_run(grid, materials, n_steps=4, boundary='cpml', cpml_axes='x',
+                     pec_axes='yz', waveguide_ports=list(ports))
+        assert scans['direct'] == 1

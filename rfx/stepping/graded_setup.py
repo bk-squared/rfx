@@ -285,6 +285,65 @@ def _build_nu_scan(
     pec_edge_masks=None,
     pec_occupancy=None,
     pinned_sheet_layout=None,
+    sources: list | None = None,
+    probes: list | None = None,
+    wire_ports: list | None = None,
+    s_param_freqs=None,
+    debye: tuple | None = None,
+    lorentz: tuple | None = None,
+    pec_faces: set[str] | None = None,
+    pmc_faces: set[str] | None = None,
+    dft_planes: list | None = None,
+    rlc_metas: tuple = (),
+    rlc_states: tuple = (),
+    ntff_box=None,
+    ntff_data=None,
+    current_moments=None,
+    waveguide_ports: list | None = None,
+    tfsf: tuple | None = None,
+    _feature_tfsf: bool = False,
+    flux_monitors: list | None = None,
+    emit_time_series: bool = True,
+    aniso_eps: tuple | None = None,
+    sheet_impedance=None,
+    design_box=None,
+    measurement=None, field_dtype=None,
+) -> _NUScanSetup:
+    """Build scan setup under its committed target device."""
+    from rfx.model.host_assembly import target_device_scope
+    with target_device_scope(
+            grid, materials, waveguide_ports, flux_monitors, sources, probes,
+            wire_ports, s_param_freqs, debye, lorentz, dft_planes, rlc_metas,
+            rlc_states, ntff_box, ntff_data, current_moments, tfsf, pec_mask,
+            pec_sheets, pec_wires, pec_edge_masks, pec_occupancy,
+            pinned_sheet_layout, aniso_eps, sheet_impedance, design_box) as _target:
+        return _build_nu_scan_impl(
+            grid, materials, n_steps, cpml_axes=cpml_axes, pec_mask=pec_mask,
+            pec_sheets=pec_sheets, pec_wires=pec_wires, pec_edge_masks=pec_edge_masks,
+            pec_occupancy=pec_occupancy, pinned_sheet_layout=pinned_sheet_layout,
+            sources=sources, probes=probes, wire_ports=wire_ports, s_param_freqs=s_param_freqs,
+            debye=debye, lorentz=lorentz, pec_faces=pec_faces, pmc_faces=pmc_faces,
+            dft_planes=dft_planes, rlc_metas=rlc_metas, rlc_states=rlc_states,
+            ntff_box=ntff_box, ntff_data=ntff_data, current_moments=current_moments,
+            waveguide_ports=waveguide_ports, tfsf=tfsf, _feature_tfsf=_feature_tfsf,
+            flux_monitors=flux_monitors, emit_time_series=emit_time_series,
+            aniso_eps=aniso_eps, sheet_impedance=sheet_impedance, design_box=design_box,
+            measurement=measurement, field_dtype=field_dtype, _target=_target,
+        )
+
+
+def _build_nu_scan_impl(
+    grid: NonUniformGrid,
+    materials: MaterialArrays,
+    n_steps: int,
+    *,
+    cpml_axes: str | None = None,
+    pec_mask=None,
+    pec_sheets=(),
+    pec_wires=(),
+    pec_edge_masks=None,
+    pec_occupancy=None,
+    pinned_sheet_layout=None,
     sources: list = None,
     probes: list = None,
     wire_ports: list = None,
@@ -308,6 +367,7 @@ def _build_nu_scan(
     sheet_impedance=None,
     design_box=None,
     measurement=None, field_dtype=None,
+    _target=None,
 ) -> _NUScanSetup:
     """Build the NU scan carry + step function (pure code motion).
 
@@ -317,6 +377,10 @@ def _build_nu_scan(
     placeholder table; the source waveform arrays themselves define the
     table length when sources are present.
     """
+    from rfx.model.host_assembly import commit_to_device
+    if _target is not None:
+        grid = commit_to_device(grid, _target)
+        materials = commit_to_device(materials, _target)
     from rfx.stepping.vector_pad import refuse_if_forced
     refuse_if_forced("graded")
     field_dtype = field_dtype if field_dtype is not None else jnp.float32
@@ -634,6 +698,10 @@ def _build_nu_scan(
     if plan_owners is not None:
         step.port_owners = plan_owners
 
+    if _target is not None:
+        carry_init = commit_to_device(carry_init, _target)
+        src_waveforms = commit_to_device(src_waveforms, _target)
+        invariants = commit_to_device(invariants, _target)
     return _NUScanSetup(
         step_fn=partial(step, invariants=invariants),
         step_fn_inv=step,
@@ -658,3 +726,9 @@ def _build_nu_scan(
         use_current_moments=use_current_moments,
         current_moments=current_moments,
     )
+
+
+def commit_scan_rows(rows, carry):
+    """Commit scan rows to the carry device outside host assembly."""
+    from rfx.model.host_assembly import assembly_device, commit_like
+    return commit_like(rows, carry if assembly_device() is None else ())

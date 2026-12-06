@@ -719,6 +719,8 @@ def run_nonuniform_path(sim, *, diagnostics=(), n_steps, compute_s_params=None, 
     # Public run/forward lend their preflighted solve object; internal callers
     # without one still use the same builder here.
     grid = conductors.grid if conductors is not None else sim._build_nonuniform_grid()
+    if assembly_device() is None:
+        grid = commit_like(grid, grid, wg_freqs, target_overrides)
     _sheet_specs: list = []
     _pec_sheets: list = []
     _pec_wires: list = []
