@@ -381,6 +381,11 @@ def test_step_carry_cpml_rows_and_returns_commit_to_target_when_target_differs_f
         return
     import rfx.stepping.uniform_loop as uniform_loop
     import rfx.stepping.graded_loop as graded_loop
+    from collections import namedtuple
+    from types import SimpleNamespace
+    from rfx.measurement.coax_port import init_coax_records
+    from rfx.measurement.plane_records import init_plane_records
+    from rfx.measurement.time_records import init_graded_records, init_uniform_records
 
     dev0, dev1 = jax.local_devices()[:2]
     psi_names = {
@@ -472,6 +477,26 @@ def test_step_carry_cpml_rows_and_returns_commit_to_target_when_target_differs_f
         assert scans['graded'] > graded_s_scans
         phase = 'direct'
         grid, materials, ports = direct_inputs[0]
+        materials = jax.tree_util.tree_map(
+            lambda a: jnp.asarray(np.asarray(a)) if isinstance(a, jax.Array) else a, materials)
+        assert any(not leaf.committed and leaf.sharding.device_set == {dev0}
+                   for leaf in _leaves(materials))
+        _assert_all_jax_leaves_committed(ports, dev1, 'direct ports')
+        carry = {'fdtd': namedtuple('FDTD', ['ex'])(ex=jax.device_put(jnp.zeros((1,)), dev1))}
+        planes = [SimpleNamespace(accumulator=jnp.zeros((2, 3)))]
+        init_plane_records(carry, planes, True, 4)
+        init_uniform_records(carry, 4, [object()], (), planes, jnp.float32)
+        _assert_all_jax_leaves_committed(carry['dft_time_records'], dev1, 'direct plane records')
+        _assert_all_jax_leaves_committed(carry['sparam_time_records'], dev1, 'direct uniform records')
+        owner = SimpleNamespace(kind='coax', channels=('V', 'I'), frequencies=(8.2e9, 12.4e9))
+        coax_carry = {'fdtd': carry['fdtd']}
+        init_coax_records(coax_carry, SimpleNamespace(owners=(owner,)), 4)
+        for name in ('coax_sparam_accs', 'coax_time_records'):
+            _assert_all_jax_leaves_committed(coax_carry[name], dev1, f'direct {name}')
+        graded_carry = {'fdtd': carry['fdtd']}
+        setup = SimpleNamespace(step_fn_inv=SimpleNamespace(port_owners=(owner,)))
+        init_graded_records(graded_carry, 4, setup)
+        _assert_all_jax_leaves_committed(graded_carry['sparam_time_records'], dev1, 'direct graded records')
         original_run(grid, materials, n_steps=4, boundary='cpml', cpml_axes='x',
                      pec_axes='yz', waveguide_ports=list(ports))
         assert scans['direct'] == 1
