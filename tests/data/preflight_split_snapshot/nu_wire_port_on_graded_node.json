@@ -85,10 +85,25 @@
         ],
         "severity": "warning",
         "source": "_validate_cfg_multiband_grading"
+      },
+      {
+        "code": "lumped.terminal_missing_contact",
+        "loc": null,
+        "numbers": [
+          0.0,
+          6.0,
+          8.0,
+          10.0,
+          6.0,
+          8.0,
+          11.0
+        ],
+        "severity": "warning",
+        "source": "_validate_cfg_lumped_terminal_contact"
       }
     ],
     "n_errors": 0,
-    "n_issues": 5,
+    "n_issues": 6,
     "ok": true
   }
 }

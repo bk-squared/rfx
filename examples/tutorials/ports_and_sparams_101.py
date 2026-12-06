@@ -72,7 +72,7 @@ def run_generic_s11(*, add_component: bool) -> np.ndarray:
     sim = build_generic_port_demo(add_component=add_component)
 
     report = sim.preflight()
-    if any(issue.code != "thin_absorber" for issue in report):
+    if any(issue.code not in ("thin_absorber", "lumped.terminal_missing_contact") for issue in report):
         raise RuntimeError("Generic-port setup has unexpected advisories")
 
     result = sim.run(

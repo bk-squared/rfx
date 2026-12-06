@@ -69,14 +69,14 @@ def emitting_sites():
 
 
 def test_code_completeness():
-    """Traced advisory skips add one model code; every existing code keeps its class."""
+    """Every emitted preflight code has a declared scope."""
     sites = emitting_sites()
     found = {code for _, _, code in sites} - OUTSIDE_GENERAL.keys()
     assert found <= CODE_SCOPE.keys(), sorted(found - CODE_SCOPE.keys())
     assert CODE_SCOPE.keys() <= found, sorted(CODE_SCOPE.keys() - found)
-    assert len(CODE_SCOPE) == 104
+    assert len(CODE_SCOPE) == 106
     assert {scope: list(CODE_SCOPE.values()).count(scope) for scope in set(CODE_SCOPE.values())} == {
-        'object': 74, 'place': 2, 'model': 26, 'mixed': 2}
+        'object': 76, 'place': 2, 'model': 26, 'mixed': 2}
 
 
 def check_report(sim, report, *, unavailable_labels=None):
@@ -138,7 +138,8 @@ SCENES = {
     'guards_upml_refinement': {},
     'nu_source_on_graded_node': {'source_on_graded_node': [('port[0]',)]},
     'nu_thin_conductor_graded_node': {'thin_conductor_graded_node': [('thin_conductor[0]',)]},
-    'nu_wire_port_on_graded_node': {'wire_port_on_graded_node': [('port[0]',)] * 2},
+    'nu_wire_port_on_graded_node': {'wire_port_on_graded_node': [('port[0]',)] * 2,
+                                   'lumped.terminal_missing_contact': [('port[0]',)]},
     'nu_grading_beyond_cap': {},
     'nu_grading_reaches_absorber': {},
     'nu_cpml_thin': {},
@@ -147,7 +148,8 @@ SCENES = {
     'absorber_budget_over_axis': {},
     'floquet_nonuniform_automesh': {},
     'subgrid_unsupported_feature': {},
-    'ad_memory_sane': {'realization': [('domain',)]},
+    'ad_memory_sane': {'realization': [('domain',)],
+                       'lumped.terminal_missing_contact': [('port[0]',)]},
     'pec_zero_cells': {'pec_zero_cells': [('geometry[0]',)]},
     'pec_realization_refused': {'pec_realization_refused': [('geometry[0]',)]},
     'pec_box_subcell': {'mesh_resolution': [('geometry[0]',)], 'pec_box_subcell': [('geometry[0]',)]},
@@ -168,7 +170,8 @@ SCENES = {
                                       'port_aperture_snap': [('waveguide_port[0]',)]},
     'ntff_absorber_overlap': {'absorber_overlap': [('ntff',)]},
     'floating_port': {'floating_port': [('geometry[0]', 'port[0]')],
-                      'lossless_q': [('geometry[0]',)]},
+                      'lossless_q': [('geometry[0]',)],
+                      'lumped.terminal_missing_contact': [('port[0]',)]},
     'off_lattice_edges': {'mesh_resolution': [('geometry[0]',)] * 2,
                           'realization': [('geometry[0]',)],
                           'off_lattice_design_edges': [('geometry[0]',)]},
@@ -1215,6 +1218,19 @@ def test_f0_sheet_backed_gap_subjects():
     check_report(sim, report)
     assert [i.subjects for i in report.by_code('f0_sheet_backed_gap')] == [
         ('thin_conductor[0]',), ('thin_conductor[1]',)]
+
+
+def test_lumped_terminal_contact_unavailable_subject():
+    from rfx import Box, Simulation
+    d = 1 / 1024
+    sim = Simulation(10e9, (8*d, 8*d, 8*d), dx=d, boundary='pec')
+    sim.add_material('lossy', eps_r=2., sigma=0.025)
+    sim.add(Box((2*d, 2*d, 2*d), (6*d, 6*d, 4*d)), material='lossy')
+    sim.add_port((4*d, 4*d, 4*d), 'ez', impedance=50., excite=False)
+    report = sim.preflight(check_ntff=False, check_resolution=False)
+    check_report(sim, report)
+    finding, = report.by_code('lumped.terminal_contact_unavailable')
+    assert (finding.scope, finding.subjects) == ('object', ('port[0]',))
 
 
 def test_scene_code_coverage(request):

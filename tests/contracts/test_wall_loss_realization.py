@@ -32,7 +32,11 @@ def test_realized_masks_planes_conductor_and_port_admission_unchanged(selection)
     grid, before, _ = operator(sim)
     edges = tuple(np.array(a) for a in before.edges)
     cells = np.array(sim.conductor_mask(grid))
-    findings = tuple(str(f) for f in sim.preflight())
+    before_preflight = sim.preflight()
+    assert [f.code for f in before_preflight if f.code.startswith("lumped.terminal_")] == [
+        "lumped.terminal_missing_contact",
+    ]
+    findings = tuple(str(f) for f in before_preflight if not f.code.startswith("lumped.terminal_"))
     declaration = {"shape": solid} if selection == "solid" else {"faces": ("y_lo", "y_hi")}
     sim.add_wall_loss(sigma_bulk=5.8e5, f0=8e9, **declaration)
     _, after, ctx = operator(sim)
@@ -41,7 +45,11 @@ def test_realized_masks_planes_conductor_and_port_admission_unchanged(selection)
     for axis in range(3):
         assert realized_wall_planes(edges, axis) == realized_wall_planes(after.edges, axis)
     np.testing.assert_array_equal(cells, sim.conductor_mask(grid))
-    assert tuple(str(f) for f in sim.preflight()) == findings
+    after_preflight = sim.preflight()
+    assert tuple(str(f) for f in after_preflight if not f.code.startswith("lumped.terminal_")) == findings
+    assert [f.code for f in after_preflight if f.code.startswith("lumped.terminal_")] == [
+        "lumped.terminal_contact_unavailable",
+    ]
     domain = wall_edge_masks(grid.shape, sim._boundary_spec.pec_faces())
     for mask, owned, wall in zip((ctx.mask_ex, ctx.mask_ey, ctx.mask_ez), after.edges, domain):
         assert not np.any(np.asarray(mask) & ~(np.asarray(owned) | wall))

@@ -11,6 +11,7 @@ from rfx.model import source_coefficients as sc
 from rfx.model.graded_ports import assemble_graded_ports
 from rfx.model.overrides import apply_material_overrides
 from rfx.sources.port_drive import PortSourceQueue
+from rfx.model.terminal_readback import refuse_terminal_source_preparation
 
 
 def assemble(sim, grid, materials, conductors, cells, sheets, wires, *,
@@ -44,8 +45,9 @@ def assemble(sim, grid, materials, conductors, cells, sheets, wires, *,
     in_program = mesh.devices.size < 2
     from rfx._internal._precision import resolve_field_dtype
     field_dtype = resolve_field_dtype(sim._precision) or jnp.float32
-    drive_model = sc.dispersive_drive_model(fold(sim, grid, materials), debye_spec, lorentz_spec, grid,
-                                          in_program=in_program, field_dtype=field_dtype)
+    drive_model = sc.dispersive_drive_model(
+        fold(sim, grid, materials, observe_terminal=False), debye_spec, lorentz_spec, grid,
+        in_program=in_program, field_dtype=field_dtype)
     drawn_eps = materials.eps_r if overridden and lane == "fwd_distributed_nu" else None
     if overridden:
         materials = apply_material_overrides(materials, eps_override=eps_override,
@@ -86,13 +88,14 @@ def assemble(sim, grid, materials, conductors, cells, sheets, wires, *,
                     masks = masks if isinstance(masks, (tuple, list)) else [masks] * len(poles)
                     if any(m is None or np.any(np.asarray(m)[window]) for m in masks):
                         raise NotImplementedError('Graded multi-device port overrides on Debye/Lorentz live edges are not measured by the step2-graded-port-s design (D3b).')
-    queue = PortSourceQueue()
+    queue = PortSourceQueue(preparation=getattr(sim, "_terminal_preparation", None))
     material_drive: list[tuple[Any, Any] | tuple[Any, Any, Any, Any] | None] = []
     for index, pe in enumerate(sim._ports):
         if pe.is_soft_source:
             cell = _grid_metric.field_index(grid, pe.position, pe.component)
             if overridden and not needs_scale(pe.amplitude_kind, 'cb_over_dv'):
                 volume, _ = current_source_volume(grid, cell, pe.component)
+                refuse_terminal_source_preparation(sim, "graded distributed direct source tables")
                 queue.append((*cell, pe.component, current_source_samples(grid, pe.waveform, n_steps, dtype='float32')))
                 material_drive.append((volume, sc.debye_pole_term(drive_model, cell, pe.component, grid.dt)))
             elif ports_present and not overridden:
@@ -100,11 +103,13 @@ def assemble(sim, grid, materials, conductors, cells, sheets, wires, *,
                     n_steps, amplitude_kind=pe.amplitude_kind, dtype='float32')
                 material_drive.append(None)
             else:
+                refuse_terminal_source_preparation(sim, "graded distributed direct source tables")
                 queue.append(make_current_source(grid, cell, pe.component, pe.waveform,
                     n_steps, drive_model, amplitude_kind=pe.amplitude_kind, dtype='float32'))
                 material_drive.append(None)
         for cell, component, waveform, sigma_port, unit_field in drives.get(index, ()):
             if overridden:
+                refuse_terminal_source_preparation(sim, "graded distributed direct source tables")
                 queue.append((*cell, component, current_source_samples(grid, waveform, n_steps, dtype='float32')))
                 material_drive.append((None, 0., sigma_port, unit_field))
             else:
@@ -113,6 +118,7 @@ def assemble(sim, grid, materials, conductors, cells, sheets, wires, *,
                 material_drive.append(None)
     for cell, component, waveform, sigma_port, unit_field in drives.get(len(sim._ports), ()):
         if overridden:
+            refuse_terminal_source_preparation(sim, "graded distributed direct source tables")
             queue.append((*cell, component, current_source_samples(grid, waveform, n_steps, dtype='float32')))
             material_drive.append((None, 0., sigma_port, unit_field))
         else:
