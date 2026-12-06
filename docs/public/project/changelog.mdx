@@ -11,6 +11,276 @@ This page summarizes user-visible changes: what moved, and what to change in
 your scripts. The repository's `CHANGELOG.md` has the full detail, including
 the measurements behind each entry.
 
+## v2.3.0 — December 7, 2026
+
+2.3 moves results for float64 runs, which now build material coefficients, grid
+metrics, CPML profiles, source tables and smoothing operands in float64
+(#2724, #2804). Drives and RLC elements read the update permittivity (#2801,
+#2841). Oblique Bloch waves carry their phase through smoothed and dispersive
+electric fields (#2884). Conformal PEC boxes use exact cut-cell overlaps, and
+smoothing handles samples equidistant from two faces (#2895, #2811). Numerical
+waveguide modes put the walls at the physical edge, and filled guides use their
+own permittivity in the Kottke reference tensor (#3144, #3123). DFT planes,
+flux monitors and probe DFTs use compensated sums (#3085). Graded runs with
+progress or a stop rule match the plain run of the same length (#2735). Debye
+and Lorentz fits are bounded by the measured span (#2773, #2774). Second
+derivatives of spectra completed by `forward(ringdown=...)` return NaN with
+a warning (#2845).
+
+The ADI factor keyword and name redirects are gone (#2887). Runs refuse lumped
+elements shorted by PEC, far-wall loss in waveguide port sections, and Kottke
+port references with unrepresented dielectrics (#2776, #2958, #3125).
+`renormalize_power_waves` refuses complex reference impedances (#3105).
+Named refusals cover traced inputs to `compute_mixed_s_matrix` and
+`realized_geometry()`, microstrip and coax ports on traced meshes, traced
+declarations and static setup inputs, and unsupported traced PEC Cylinder and
+Sphere dimensions (#2923, #2934, #2840, #2770, #2768, #2742). Traced periodic
+shape bounds must be centred in the period (#2719), and a ring-down window
+too short to cover the longest echoes cannot earn a settling pass (#3080).
+
+### Removed
+
+- **`adi_cfl_factor` and the ADI name redirects are removed** (#2887).
+  Omit the keyword even if you were passing `None`. The old ADI names now
+  raise Python's usual `AttributeError`.
+
+### Deprecated
+
+- **`compute_coax_msl_transition()` warns on each call** (#1479).
+  The experimental coax-to-microstrip transition is unsupported and is
+  scheduled for removal after 2.3.
+
+### Added
+
+- **H-plane and far-field adjoint objectives** (#1439).
+  Uniform `forward(gradient="adjoint")` accepts H DFT planes and NTFF
+  objectives, including an NTFF-only measurement, with a settled record and
+  matching monitor frequency bins.
+- **Microstrip on several devices** (#2722, #2729, #2749).
+  Laplace and uniform feeds work with `run(devices=...)` and
+  `forward(distributed=True)` on uniform and graded meshes.
+  `compute_msl_s_matrix(devices=...)` returns the S-matrix and settling witness.
+  Multi-device results also carry an advisory when x is shorter than y or z
+  on `run()` and uniform distributed `forward()` (#2093).
+- **One driven waveguide S column from `run()` or `forward()`** (#2731).
+  On uniform and graded meshes, set every other waveguide port's amplitude
+  to zero.
+- **An experimental coaxial feed in uniform single-device runs** (#3005).
+  Use `add_coaxial_port()` with `run()` or `forward()` for reference-plane
+  S11 renormalized to the declared impedance.
+- **Incidence-angle gradients for uniform Bloch plane waves** (#2746).
+  Pass `tfsf_angle_override=` to single-device `forward()` for a declared
+  oblique Bloch source.
+- **`rfx.minimize` optimizes scalar parameters** (#2753, #2757).
+  Give it a JAX-traceable objective of a 1-D parameter vector and choose Adam,
+  projected Adam, MMA or conservative MMA (`method="gcmma"`).
+- **Completed field-probe spectra without a wire port** (#2759, #2843, #2877).
+  Set `probe_freqs` and `identification_probes` on `RingdownSpec` for a
+  soft source or a supported normally incident closed-box plane wave.
+  `probe_normalization="incident"` divides the completed `ey` or `ez`
+  spectra by the incident spectrum at each probe plane.
+
+### Changed
+
+- **Graded runs use the plain scan with progress and stop rules** (#2735).
+  `report_every`, `until_decay`, `until_identified` and `stop_fn` now give
+  the plain run's numbers for the same record length.
+- **Traced bounds on a periodic axis must have their midpoint in the
+  closed interval from zero to the period** (#2719). This avoids wrong
+  smoothed permittivity across the seam.
+- **Refusals and warnings name their limits.** Traced and unsupported inputs
+  use `RfxRefusal` and `RfxUnsupported`, which retain their respective
+  `ValueError` and `NotImplementedError` bases (#2867). The refusal for
+  more than eight distinct poles with traced material cells under
+  `jax.jit` or `jax.vmap` names the limit and ways to proceed (#2741).
+  Closed curved PEC bodies with `"kottke_pec"` warn by shape and material
+  (#2738). Float32 reverse gradients of SI Lorentz or Drude strengths warn
+  on underflow by default. Set `RFX_POLE_UNDERFLOW_CHECK=0` to turn the
+  check off (#2820).
+- **Port settling verdicts judge the estimated relative change in S**
+  (#2668). Deep nulls can fail, and an entirely silent receiving port
+  gives an undetermined verdict. Long windows use a partial SVD when
+  its residual passes the check (#2044). Record-end warnings name the
+  outputs that read each unguarded record (#2784). The coverage verdict
+  describes its required step as the drive's end plus a light-speed
+  transit (#3052).
+- **Faster traced smoothing builds with two periodic axes** (#2684).
+  A one-sphere example built about four times faster with identical
+  permittivity and derivatives. On one periodic axis the same example
+  took longer to build and less time to compile.
+- **Faster uniform steps on supported grids.** On compute capability 8.6,
+  the step pads z internally when the total cell count is a multiple of
+  four and z is not (#2777). Single-device point probes use static field
+  indices (#3084). Compiled calls run the cell time-step check on the host
+  only when a cell can fail it (#3028).
+- **Smoothing and automatic accuracy settings are documented by what they
+  do.** Diagonal smoothing is first order at a curved interface, and
+  `"full_tensor"` is second order on uniform and graded single-device
+  meshes within its supported configurations (#2748).
+  `auto_configure` accuracy levels describe settings without assigning
+  error percentages (#3038). The microstrip reference-plane docs give the
+  propagation-constant range at the solved strip width first (#3082). The `GaussianPulse` docs identify `t0` as
+  the Gaussian centre and `amplitude` as the pulse scale. The
+  `LorentzPoleMap` docs explain that profiles are read only in occupied
+  cells (#3043).
+
+### Fixed
+
+- **Float64 setup stays in float64** (#2724, #2804). With
+  `precision="float64"` and `jax.enable_x64()`, material and pole
+  coefficients, grid metrics, CPML profiles, source tables, conformal
+  fractions and smoothing operands are built in double precision.
+- **Drives and lumped RLC elements use the permittivity of the electric
+  update**, including smoothing, conformal PEC and UPML (#2801, #2841).
+  A lumped element shorted by a declared PEC edge is refused before
+  stepping (#2776). A switched `pinned_sheet_layout` frees an addressed
+  edge occupied by an RLC element on a graded mesh and warns once when
+  needed (#2962).
+- **Smoothed and dispersive electric fields carry the Bloch phase**
+  (#2884). Uniform oblique Bloch sources admit diagonal and dielectric
+  Kottke smoothing and Debye, Lorentz, Drude and mixed pole media within
+  their supported combinations. Combining poles with a permittivity
+  tensor now raises. A closed-box TF/SF wave and a soft source can be
+  declared in either order (#2782), and the closed-box incident line
+  has a fixed size as the record grows (#2732). Preflight reads the
+  periodic side faces of open uniform TF/SF runs as periodic (#3055).
+- **Conformal PEC Box edges and corners use exact overlaps** (#2895).
+  Subpixel smoothing handles samples equidistant from two Box or
+  Cylinder faces and preserves the normal and fill of a centred thin
+  layer (#2811). Two-dimensional builds use the cross-section at the
+  invariant z node and refuse volumes or z-normal sheets wholly off it
+  (#2993). A 2-D lumped port on a conductor reaching CPML gets the same
+  verdict as its 3-D extrusion (#2892).
+- **Numerical waveguide modes put walls at the physical edge** (#3144).
+  With `eps_cross` or `mu_cross`, TM cutoffs and TM and TE profiles can
+  move. Higher-order discrete TE profiles build each lower mode once
+  (#3141). A normalized filled guide uses its port permittivity in the
+  Kottke reference tensor (#3123). Flux-normalized per-port references
+  with dielectric outside PEC that differs from the port medium are
+  refused under `"kottke_pec"` (#3125). Both walls of a port section are
+  checked for wall loss and other unsupported wall-edge elements (#2958).
+- **Port records and references.** Waveguide and microstrip S calculators
+  drive a passive port for its own column (#2715). Complex reference
+  impedances raise in `renormalize_power_waves` even under `jax.jit`
+  (#3105). Microstrip fits report `fit_span_phase` and
+  `fit_amplification` per bin, and the impedance warning explains probe
+  span (#3071). Clearance advisories read the solved strip edge and use
+  the absorber's inner face (#3070). The MSL guide describes feed-plane
+  S and the plane used when replaying v5 and older dumps (#3103).
+- **Coaxial feeds and wire ports.** Uniform coaxial runs work with vector
+  padding (#3101). Preflight checks probes and ports against the bore
+  and conductors built by the coaxial port and drops a false pin-short
+  advisory for plate feeds (#3019, #3031). The coax calculators keep
+  voltage records instead of full coax probe planes at every step
+  (#3076). Wire ports with a radius admit pole media outside the pin's
+  electric stencil (#2972), and the wire-port warning identifies its
+  1.4× figure as an observation on one geometry (#2991).
+- **Compensated running sums for DFT planes, flux monitors and probe DFTs**
+  (#3085). Long records accumulate less rounding error. Forward-mode
+  tangents are compensated too. Each accumulator carries one extra
+  complex64 array while stepping.
+- **Debye and Lorentz fits stay within the measured span** (#2773, #2774).
+  A free high-frequency permittivity is bounded below by one, and the
+  fits weight real and loss residuals. Lorentz fits refuse tables with
+  no frequency span. Material-fit probe phase uses the physical E and H
+  sampling times under `normalization="per_probe_max"` (#2998).
+- **Ring-down waits for the longest echoes** (#3080). A settling pass
+  becomes undetermined if the identification window spans fewer than
+  2.05 longest round trips. Completion and the decay and identification
+  stop rules use the same bound. Settling includes the default
+  all-probe witness alongside S-port verdicts (#3104), bounds short tails
+  of unresolved decaying poles (#3111), and names growing poles and
+  windows that cannot be judged under the memory bound (#3064, #3090).
+  Probe resonance extraction requires at least twenty post-decay
+  samples and refuses a negative decay time (#3136).
+- **Long and short ring-down records fit in less memory.** Completion
+  and residue fits process long windows in blocks (#2957). Short windows
+  with many channels can use a smaller decimation when it fits the
+  identification memory bound (#2704). The 1-D gradient record-length
+  witness allocates one unit cotangent at a time (#3128).
+- **`forward()` results work through JAX transforms** (#2873).
+  A ring-down report can be read after `jax.grad`, `jax.jvp` or
+  `jax.jacfwd` on a mesh with traced cell widths (#2783). Second
+  derivatives of completed spectra return NaN with
+  `RingdownSecondDerivativeWarning` (#2845). Pole-map gradients stay
+  finite when a profile is nonfinite outside its occupied material
+  (#2794).
+- **Traced setup inputs get named refusals.** Static setup arguments,
+  declaration positions and counts, unsupported traced PEC Cylinder
+  dimensions and Sphere centres, and microstrip or coaxial ports on a
+  traced mesh name the input at fault (#2768, #2770, #2742, #2840).
+  `compute_mixed_s_matrix` and `realized_geometry()` name traced
+  inputs they cannot use (#2923, #2934). Empty traced dielectric
+  shapes report that they rasterize to zero cells under JIT (#2723).
+  Concrete surface-impedance film and waveguide-frequency declarations
+  can be made inside a caller's JIT (#2976).
+- **Mesh admission and preflight.** Cells below the local Courant
+  limit are refused with their bounds and largest stable step (#2795).
+  Checks staged through JIT or vmap use the plain call's numbers, and
+  advisory preflight names checks it cannot judge on traced values
+  (#2849, #2806). A drawn PEC sheet with a concrete normal axis can
+  stay on its nominal nodes as traced in-plane widths move them
+  (#2973). An automatic z mesh that would refuse a conductor is rebuilt
+  to keep conductor planes. Sheets or films missing their plane by
+  more than 1 % of the thinner adjacent layer are refused under strict
+  snap, including on explicit meshes (#3075). Edge-aware profiles search
+  additional buildable gaps and refuse faces outside the axis span
+  (#3067). A uniform TF/SF transverse period outside the 1 % tolerance
+  now refuses even under declared snap. Rounding on an unprofiled
+  absorbing axis is reported as information (#3116).
+- **Multi-device runs.** Surface-impedance sheets work on distributed
+  uniform and graded Yee meshes (#2219). CPU runs under a caller's JIT
+  work with graded wire and lumped ports. Both graded distributed
+  entries name traced profiles, warn above a grading ratio of three
+  and refuse above five (#3046).
+- **Lower setup and record memory.** Multi-device slab setup reuses
+  material copies, and snapshot and monitor records join in bounded
+  chunks (#2150, #2636, #2722). Large current-moment, NTFF, DFT and
+  flux monitors use array-backed plans (#2946). Single-device runs
+  release preflight masks and whole-grid setup arrays earlier
+  (#2775, #3097). Uniform runs compute H update coefficients in the
+  step, reducing retained arrays (#3160).
+- **Warnings report the finding at the right severity.** Informational
+  items stay out of shared preflight warnings and waveguide S calculator
+  warnings (#3118, #3124). The graded lossy-film advisory explains the
+  node spacing used to spread sheet conductance, and the sheet-edge
+  docs give the measured offsets (#3029).
+- **Convergence and analysis.** `quick_convergence` carries model
+  declarations through a rebuild and reports waveguide S between the
+  original physical planes (#2802, #2952). Richardson order fitting
+  uses dimensionless spacing and safeguarded bracketing (#3145).
+  `antenna_bandwidth` selects the widest interpolated band (#3109).
+  Default DFT bins are independent of whether the first run used
+  `jax.disable_jit()` (#2808).
+- **Plots use the sampled times and display the declared geometry.**
+  `plot_time_series` and the dashboard use the E and H sampling times
+  when the probe components are known (#3045). 3-D geometry plots
+  render Box materials (#3130). Screenshots retain geometry overlays
+  on field slices, and field plots apply the amplitude threshold
+  (#3183). `save_field_animation` falls back to GIF when ffmpeg is
+  unavailable (#3129).
+- **VTK display and export use realized grid coordinates** (#3182).
+  Raw samples use `point_data` at N index anchors per axis. Update
+  readers that expect `cell_data` with N+1 coordinates. Staggered Yee
+  samples keep their original values.
+- **Exports, reports and diagnostics.** Touchstone layout aliases
+  preserve port orientation, and refused writer arguments leave the
+  destination intact (#3126, #3127). Use Touchstone 2.0 for reverse
+  two-port ordering. Design documents preserve DFT plane regions
+  (#2805). `export_training_data` returns the actual `.npz` path
+  (#3134). Printed fidelity reports handle node-indexed
+  `pinned_sheet` rows (#3133). Batch resume tracks case-local
+  artifacts even when root files have the same name (#3172).
+  `rfx-diagnose` reports missing or unsupported JAX and exits with
+  code 1 (#3147).
+- **Examples use the declared geometry and check their records.**
+  The multilayer antireflection coating example offsets its stack
+  for the absorber pad and prints the evaluated optimum. The slab
+  reflection/transmission tutorial checks both runs' settling witnesses
+  (#3047, #3080). The antenna far-field tutorial extends its record
+  for the echo bound and prints the witness status when no finite
+  settling value is available (#3191).
+
 ## v2.2.0 — November 16, 2026
 
 2.2 moves results with subpixel smoothing where dielectric bodies touch, nest,
