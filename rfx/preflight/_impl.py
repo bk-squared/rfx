@@ -34,6 +34,8 @@ def _preflight_impl_body(
     _conformal_run=None,
     _traced_entry=None,
     _conductor_operator=None,
+    pec_mask_override=None,
+    pec_occupancy_override=None,
 ) -> "PreflightReport":
     """Shared checks; execution lends its solve products only to this call."""
     import warnings
@@ -43,7 +45,8 @@ def _preflight_impl_body(
         import copy
         self = copy.copy(self)
         self._waveguide_call_overrides = _tfsf_material_overrides
-    if _conformal_run is not None or _conductor_operator is not None:
+    pec_override_active = pec_mask_override is not None or pec_occupancy_override is not None
+    if _conformal_run is not None or _conductor_operator is not None or pec_override_active:
         import copy
         from rfx.boundaries.features import share_wall_warning_history
         run_copy = copy.copy(self)
@@ -52,6 +55,8 @@ def _preflight_impl_body(
         if _conformal_run is not None:
             self._conformal_run_call = bool(_conformal_run)
         self._conductor_operator_call = _conductor_operator
+        self._pec_mask_override_call = pec_mask_override
+        self._pec_occupancy_override_call = pec_occupancy_override
     if _conductors is not None:
         import copy
         import weakref
@@ -273,6 +278,8 @@ def _preflight_impl(
     _conformal_run=None,
     _traced_entry=None,
     _conductor_operator=None,
+    pec_mask_override=None,
+    pec_occupancy_override=None,
 ) -> "PreflightReport":
     """Scope traced-input names and reporting to this preflight call."""
     with preflight_scope(self, {} if _traced_entry is None else _traced_entry):
@@ -283,6 +290,7 @@ def _preflight_impl(
             _conductors=_conductors, _tfsf_material_overrides=_tfsf_material_overrides,
             _conformal_run=_conformal_run, _traced_entry=_traced_entry,
             _conductor_operator=_conductor_operator,
+            pec_mask_override=pec_mask_override, pec_occupancy_override=pec_occupancy_override,
         )
 
 
@@ -335,7 +343,8 @@ def run_preflight_gate(issues, context: str, stacklevel: int = 3) -> None:
 
 def auto_preflight(sim, *, skip=False, context="forward", check_ntff=True,
                    conductors=None, prepare=False, distributed=False, tfsf_material_overrides=(),
-                   conformal=None, realization_options=None):
+                   conformal=None, realization_options=None,
+                   pec_mask_override=None, pec_occupancy_override=None):
     """Emit a UserWarning if preflight finds issues.
 
     Called automatically at the start of ``forward()``, ``optimize()``,
@@ -371,15 +380,18 @@ def auto_preflight(sim, *, skip=False, context="forward", check_ntff=True,
     if resolved_conformal is None:
         resolved_conformal = bool(sim._boundary_spec.conformal_faces())
     operator = conductor_operator(smoothing=smoothing, conformal=resolved_conformal)
-    if (getattr(sim, "_tfsf", None) is not None or sim._waveguide_ports) and any(v is not None for v in tfsf_material_overrides):
-        issues = sim._preflight_impl(strict=False, check_ntff=check_ntff,
-            _conductors=conductors, _tfsf_material_overrides=tfsf_material_overrides,
-            _conformal_run=conformal, _traced_entry=traced_entry,
-            _conductor_operator=operator)
-    else:
-        issues = sim._preflight_impl(strict=False, check_ntff=check_ntff,
-                                     _conductors=conductors, _conformal_run=conformal,
-                                     _traced_entry=traced_entry, _conductor_operator=operator)
+    material_overrides = (
+        tfsf_material_overrides
+        if (getattr(sim, "_tfsf", None) is not None or sim._waveguide_ports)
+        and any(v is not None for v in tfsf_material_overrides)
+        else ()
+    )
+    issues = sim._preflight_impl(
+        strict=False, check_ntff=check_ntff, _conductors=conductors,
+        _tfsf_material_overrides=material_overrides, _conformal_run=conformal,
+        _traced_entry=traced_entry, _conductor_operator=operator,
+        pec_mask_override=pec_mask_override, pec_occupancy_override=pec_occupancy_override,
+    )
     sim._run_preflight_gate(issues, context=context, stacklevel=5)
     if assembly is not None:
         assembly.diagnostics = tuple(getattr(issues, "diagnostics", ()))

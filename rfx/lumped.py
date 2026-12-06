@@ -339,7 +339,7 @@ def _resolve_value(static_val, override_val, *, traced):
 
 
 def setup_rlc_materials(grid, spec: LumpedRLCSpec, materials, *,
-                        r_val=None, c_val=None):
+                        r_val=None, c_val=None, _terminal_preparation=None, _terminal_owner=None):
     """Fold R and C into material arrays at the element cell.
 
     For **parallel** topology:
@@ -386,10 +386,11 @@ def setup_rlc_materials(grid, spec: LumpedRLCSpec, materials, *,
     R = _resolve_value(spec.R, r_val, traced=traced)
     C = _resolve_value(spec.C, c_val, traced=traced)
     if spec.R > 0:
-        materials = _stamp_sigma(
-            materials, (i, j, k),
-            _port_sigma(grid, (i, j, k), spec.component, R),
-            spec.component)
+        sigma_R = _port_sigma(grid, (i, j, k), spec.component, R)
+        materials = _stamp_sigma(materials, (i, j, k), sigma_R, spec.component)
+        if _terminal_preparation is not None:
+            _terminal_preparation.stamped(_terminal_owner, grid, materials, idx,
+                spec.component, sigma_R, "setup_rlc_materials", aggregate_only=True)
 
     if spec.C > 0:
         d_par = _d_par(grid, (i, j, k), spec.component)

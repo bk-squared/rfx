@@ -48,6 +48,10 @@ wire_port_dead_cell_nu: declared 0.254 mm, solved 0.2262 mm; δ 27.8 µm, L 0.25
 
 SNAPSHOT CHANGE, 2026-11-29. coax_declared_short adds one info item for the named pin-to-shell disc contact.
 
+SNAPSHOT CHANGE, 2026-12-06. floating_port.json,
+nu_wire_port_on_graded_node.json, and ad_memory_sane.json each gain one
+lumped.terminal_missing_contact warning from _validate_cfg_lumped_terminal_contact.
+
 Structured snapshot policy
 --------------------------
 Pin report codes, locations, counts, severity, source and emission order.

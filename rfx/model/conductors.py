@@ -609,6 +609,9 @@ class PreparedSolve:
     def take(self, *, n_devices=1):
         product = self.realized(n_devices=n_devices)
         object.__setattr__(product, "_prepared_solve", self)
+        observer = getattr(self.sim, "_terminal_preparation", None)
+        if observer is not None:
+            observer.initial(product)
         self._product = None
         self._taken = True
         return product
@@ -710,6 +713,9 @@ def at_kernel(sim, conductors, *, lane, pec_edges, sheet_operator=None, compact=
             if item.name != "_prepared_owner":
                 object.__setattr__(owner, item.name, getattr(conductors, item.name))
         conductors = owner
+    observer = getattr(sim, "_terminal_preparation", None)
+    if observer is not None:
+        observer.global_products(conductors, lane)
     record = finish_table(sim, conductors, lane=lane, realization_options=realization_options)
     if record is not None and not _traced_product(conductors):
         from rfx.model.realization_reference import remember_kernel

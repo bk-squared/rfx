@@ -2862,6 +2862,11 @@
       "sparameter_calculator",
       "artifact_root"
     ],
+    "port_terminal_readback": [
+      "execution",
+      "devices",
+      "graph"
+    ],
     "preflight": [
       "strict",
       "check_ntff",

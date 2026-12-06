@@ -225,6 +225,12 @@ def assemble_graded_ports(sim, grid, materials, materials_drive, conductors, *,
                     # and into the copy the drive is built from.
                     materials_drive = _stamp_lumped_sigma(
                         materials_drive, (ci, cj, ck), sigma_port, pe.component)
+                    observer = getattr(sim, "_terminal_preparation", None)
+                    if observer is not None:
+                        observer.stamped(f"port[{_port_index}]", grid, materials,
+                            (ci, cj, ck), pe.component, sigma_port,
+                            "assemble_graded_ports wire", metrics=(d_cell, dp1, dp2),
+                            aggregate_only=True)
                     # No PEC clearing here: a cell
                     # is LIVE exactly when the port component's own edge is
                     # not PEC, so releasing that component is a no-op, and
@@ -318,10 +324,15 @@ def assemble_graded_ports(sim, grid, materials, materials_drive, conductors, *,
                 d_parallel = dxi
                 d_perp1, d_perp2 = dual_yj, dual_zk
             sigma_port = d_parallel / (pe.impedance * d_perp1 * d_perp2)
+            observer = getattr(sim, "_terminal_preparation", None)
             materials = _stamp_lumped_sigma(
                 materials, (i, j, k), sigma_port, pe.component)
             materials_drive = _stamp_lumped_sigma(
                 materials_drive, (i, j, k), sigma_port, pe.component)
+            if observer is not None:
+                observer.stamped(f"port[{_port_index}]", grid, materials, idx,
+                    pe.component, sigma_port, "assemble_graded_ports",
+                    metrics=(d_parallel, d_perp1, d_perp2))
             conductors = lumped_port_stage(conductors, pe, f"port[{_port_index}]")
             pec_edge_masks = conductors.pec_edges
             if pe.excite:

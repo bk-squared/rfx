@@ -58,6 +58,7 @@ from rfx.preflight._subjects import finding_subjects
 
 from rfx.errors import AccuracyWarning
 from rfx.model.graded_admission import host_cells
+from rfx.model.terminal_readback import refuse_terminal_source_preparation
 
 from rfx.stepping.step_count import steps_for_periods
 import math
@@ -407,6 +408,7 @@ def _preflight_entry_config(sim, entry, *, grid=None):
     import warnings
     grid = sim._build_realized_grid() if grid is None else grid
     freqs = resolve_waveguide_port_freqs(sim, entry)
+    refuse_terminal_source_preparation(sim, 'waveguide preflight source preparation')
     with warnings.catch_warnings():
         warnings.filterwarnings("ignore", message="Explicitly requested dtype.*")
         if sim._uses_nonuniform_mesh:
@@ -827,6 +829,7 @@ def _emit_waveguide_port_cutoff_findings(
     from dataclasses import replace
 
     from rfx.model.waveguide_modes import port_light_speed, solve_rectangular_modes
+    refuse_terminal_source_preparation(self, 'waveguide preflight source preparation')
     m0, n0 = entry.mode
     mode_type = entry.mode_type
     try:
@@ -835,16 +838,14 @@ def _emit_waveguide_port_cutoff_findings(
             _, spans = _preflight_aperture_slices(self, entry, grid)
             a_span, b_span = (spans[axis] for axis in _WAVEGUIDE_UV_AXES[entry.direction[1]])
             freqs = resolve_waveguide_port_freqs(self, entry)
-            modes = solve_rectangular_modes(
-                a_span, b_span, float(jnp.max(freqs)) * 2.0, entry.n_modes)
+            modes = solve_rectangular_modes(a_span, b_span, float(jnp.max(freqs)) * 2.0, entry.n_modes)
             if not modes:
                 raise ValueError("No waveguide modes found below the solver's frequency bound")
             driven = modes[0]
             m0, n0 = driven["m"], driven["n"]
             mode_type = driven["mode_type"]
         cells = _preflight_aperture_cells(self, entry, grid)
-        if (entry.mode_profile == "discrete"
-                and math.prod(cells.values()) > WAVEGUIDE_PREFLIGHT_DISCRETE_CELL_BUDGET):
+        if entry.mode_profile == "discrete" and math.prod(cells.values()) > WAVEGUIDE_PREFLIGHT_DISCRETE_CELL_BUDGET:
             speed = port_light_speed(_preflight_section_medium(self, entry))
             fc_excited = (speed / 2.0) * math.sqrt((m0 / a_ap) ** 2 + (n0 / b_ap) ** 2)
             aperture = "declared" if self._uses_nonuniform_mesh else "realized"
@@ -1225,14 +1226,14 @@ def _waveguide_setup_planes(self, _w, freqs, num_periods, n_steps):
     entries = list(getattr(self, "_waveguide_ports", ()) or ())
     if not entries:
         return None
+    refuse_terminal_source_preparation(self, 'waveguide preflight source preparation')
     nonuniform = any(getattr(self, a, None) is not None
                      for a in ("_dx_profile", "_dy_profile", "_dz_profile"))
     if any(traced_skip(getattr(self, a, None), "_waveguide_setup_planes")
            for a in ("_dx_profile", "_dy_profile", "_dz_profile")):
         return None
     try:
-        grid = (self._build_nonuniform_grid() if nonuniform
-                else self._build_grid())
+        grid = self._build_nonuniform_grid() if nonuniform else self._build_grid()
         if traced_skip(grid.dt, "_waveguide_setup_planes"):
             return None
         dt = float(grid.dt)
