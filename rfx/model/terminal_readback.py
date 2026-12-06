@@ -697,7 +697,7 @@ def port_terminal_readback(
     reader._coax_geometry = None
     request = _Preparation(reader, execution, devices, graph)
     reader._terminal_preparation = request
-    kwargs = {} if devices is None else {'devices': devices}
+    kwargs: dict[str, Any] = {} if devices is None else {'devices': devices}
     if execution == 'forward':
         kwargs['distributed'] = devices is not None
     try:
