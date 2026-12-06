@@ -2,7 +2,8 @@
 
 Lengths are metres. Index ranges are inclusive for nodes and half-open for
 cells. Sheet bounds include the solved free-edge offset, not just node span.
-Arrays are read-only numpy arrays; this API is not an autodiff interface.
+Arrays are read-only host arrays; sheet entities use cropped plane storage.
+This API is not an autodiff interface.
 """
 from __future__ import annotations
 
@@ -12,6 +13,8 @@ from typing import Any, ClassVar, Protocol, cast
 from rfx.model.realization_transport import GeometryMetadata
 
 import numpy as np
+
+from rfx.boundaries.pec import SheetFootprint, SparsePlaneMask
 
 
 @dataclass(frozen=True)
@@ -47,8 +50,8 @@ class EntityGeometry:
     n_cells: int
     plane: tuple[int, int, float] | None
     wall_planes: tuple[tuple[int, ...], ...]
-    mask: np.ndarray | None
-    edge_masks: tuple[np.ndarray, ...]
+    mask: np.ndarray | SparsePlaneMask | None
+    edge_masks: tuple[np.ndarray | SparsePlaneMask, ...]
     error: str | None = None
     sheet: object = None
     declared_bounds_m: tuple | None = None
@@ -207,6 +210,10 @@ register_metadata(RealizedGeometry)
 
 
 def _readonly(value):
+    if isinstance(value, SparsePlaneMask):
+        return value
+    if isinstance(value, SheetFootprint):
+        return SparsePlaneMask.from_footprint(value)
     a = np.asarray(value)
     return np.frombuffer(a.tobytes(), dtype=a.dtype).reshape(a.shape)
 
@@ -217,6 +224,8 @@ class _DataclassRecord(Protocol):
 
 def _freeze(value):
     from dataclasses import fields, is_dataclass, replace
+    if isinstance(value, (SheetFootprint, SparsePlaneMask)):
+        return value
     if value is None or isinstance(value, (str, int, float, bool)):
         return value
     if isinstance(value, np.ndarray) or hasattr(value, "__array__"):
@@ -289,7 +298,8 @@ def _build_record(sim, ctx, *, compact=False):
         if e is None:
             mask = np.asarray(assembled.geometry_masks[id(sim._geometry[index])], dtype=bool)
         elif sheet is not None:
-            mask = np.asarray(sheet.footprint, dtype=bool)
+            mask = (SparsePlaneMask.from_footprint(sheet.footprint)
+                    if isinstance(sheet.footprint, SheetFootprint) else np.asarray(sheet.footprint, dtype=bool))
         elif e.cells is not None:
             mask = e.cells
         elif e.kind == "wire":
@@ -433,23 +443,32 @@ def _f0_specs_by_conductor(sim, assembled, refused_tc):
 
 def _pinned_entities(sim, ctx, assembled, nodes, sizes, *, compact=False):
     """Read the pinned specs appended by both production assemblers."""
+    from rfx.boundaries.pec import sheet_sparse_edge_masks
     from rfx.preflight.realization import _realized_edges_np
     from rfx.boundaries.pec import realized_wall_planes
     declarations = getattr(sim, "_pinned_sheets", ())
     specs = assembled.sheets[len(assembled.sheets) - len(declarations):] if declarations else ()
     rows = []
     for i, (declaration, sheet) in enumerate(zip(declarations, specs, strict=True)):
-        fp = np.asarray(sheet.footprint, bool)
+        fp = (SparsePlaneMask.from_footprint(sheet.footprint)
+              if isinstance(sheet.footprint, SheetFootprint) else np.asarray(sheet.footprint, bool))
         unwrapped = getattr(sheet, "unwrapped_footprint", None)
-        occ = np.where(fp if unwrapped is None else np.asarray(unwrapped, bool))
+        source = fp if unwrapped is None else unwrapped
+        ranges = (SparsePlaneMask.from_footprint(source).occupied_ranges()
+                  if isinstance(source, SheetFootprint) else _mask_ranges(source))
         axes = []
         for a in range(3):
-            lo, hi = int(occ[a].min()), int(occ[a].max())
+            lo, hi = ranges[a]
             bounds = (float(nodes[a][lo]), float(nodes[a][hi]))
             axes.append(AxisGeometry('xyz'[a], (lo, hi), None, None, bounds,
                                      bounds[1] - bounds[0], None, float(sizes[a][lo])))
         a, k = int(sheet.normal_axis), int(sheet.plane)
-        edges = _realized_edges_np(None, [sheet], [], ctx.periodic, ctx.grid.shape)
+        edges = (sheet_sparse_edge_masks(sheet, ctx.grid.shape, ctx.periodic)
+                 if (isinstance(sheet.footprint, SheetFootprint)
+                     and (sheet.unwrapped_footprint is None
+                          or isinstance(sheet.unwrapped_footprint, SheetFootprint))
+                     and isinstance(sheet.plane, (int, np.integer))) else
+                 _realized_edges_np(None, [sheet], [], ctx.periodic, ctx.grid.shape))
         walls = tuple(tuple(realized_wall_planes(edges, axis, periodic=ctx.periodic)) for axis in range(3))
         rows.append(EntityGeometry(
             f"pinned_sheet[{i}]", declaration.name or "pinned_sheet", "sheet", tuple(axes),
@@ -657,6 +676,8 @@ def _node_arrays(sim, grid, nonuniform):
 
 
 def _mask_ranges(mask):
+    if isinstance(mask, SparsePlaneMask):
+        return mask.occupied_ranges()
     indices = np.where(mask)
     return tuple((int(i.min()), int(i.max())) for i in indices) if indices[0].size else ()
 

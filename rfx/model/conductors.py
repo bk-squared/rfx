@@ -105,14 +105,23 @@ def conductor_width_axes(root, sim, mask, *, kind, sheet, node_based,
     from rfx.mesh_edges import solved_sheet_span, sheet_continuation_masks
     if sheet is None and f0_spec is not None and f0_uses_solved_span(f0_spec):
         sheet = f0_spec
-    union, volume_edges = sheet_continuation_masks(interior, root.periodic, root.grid.shape)
-    fed = (port_fed_nodes(sim, root)
-           if sheet is not None and not hasattr(sheet, 'solved_spans') else None)
-    occupied = np.where(mask)
+    from rfx.boundaries.pec import SheetFootprint, SparsePlaneMask
+    union = volume_edges = fed = None
+    if sheet is not None and bounds is not None and not hasattr(sheet, 'solved_spans'):
+        union, volume_edges = sheet_continuation_masks(interior, root.periodic, root.grid.shape)
+        fed = port_fed_nodes(sim, root)
+    source = SparsePlaneMask.from_footprint(mask) if isinstance(mask, SheetFootprint) else mask
+    if isinstance(source, SparsePlaneMask):
+        ranges = source.occupied_ranges()
+        if not ranges:
+            raise ValueError("zero-size array to reduction operation minimum which has no identity")
+    else:
+        occupied = np.where(mask)
+        ranges = tuple((int(i.min()), int(i.max())) for i in occupied)
     result = []
     for a in range(3):
         periodic = 'xyz'[a] in getattr(root.grid, 'periodic_axes', '')
-        i0, i1 = int(occupied[a].min()), int(occupied[a].max())
+        i0, i1 = ranges[a]
         cell_range = None if kind in ('sheet', 'wire') or node_based else (i0, i1 + 1)
         lo = float(nodes[a][i0])
         hi = float(nodes[a][i1 if cell_range is None else i1 + 1])
@@ -781,11 +790,17 @@ def _with_sheet_spans(sim, conductors):
             label = f'pinned_sheet[{i}]'
             owners[id(sheet)] = label
             unwrapped = sheet.unwrapped_footprint
-            occupied = np.where(np.asarray(sheet.footprint if unwrapped is None else unwrapped))
-            if occupied[0].size:
+            from rfx.boundaries.pec import SheetFootprint, SparsePlaneMask
+            src = sheet.footprint if unwrapped is None else unwrapped
+            if isinstance(src, SheetFootprint):
+                ranges = SparsePlaneMask.from_footprint(src).occupied_ranges()
+            else:
+                occupied = np.where(np.asarray(src))
+                ranges = tuple((int(i.min()), int(i.max())) for i in occupied) if occupied[0].size else ()
+            if ranges:
                 spans[label] = tuple(None if a == sheet.normal_axis else solved_sheet_span(
-                    footprint, a, nodes[a], float(nodes[a][occupied[a].min()]),
-                    float(nodes[a][occupied[a].max()]), float(sim._domain[a]),
+                    footprint, a, nodes[a], float(nodes[a][ranges[a][0]]),
+                    float(nodes[a][ranges[a][1]]), float(sim._domain[a]),
                     union=union, volume_edges=volume_edges, fed=fed,
                     normal_axis=sheet.normal_axis,
                     periodic='xyz'[a] in getattr(grid, 'periodic_axes', '')) for a in range(3))

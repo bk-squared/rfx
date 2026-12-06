@@ -636,7 +636,7 @@ def sheet_spec_from_shape(shape, coords: GridCoords, cell_sizes=None, *,
     or traced coordinates without a nominal grid are refused.
     Returns the spec; raises ``ValueError`` on a zero footprint.
     """
-    from rfx.boundaries.pec import SheetSpec
+    from rfx.boundaries.pec import SheetSpec, SheetFootprint
     from rfx.geometry.sheet_plane import _sheet_plane_setup
     from rfx._internal._periodic import periodic_mask
 
@@ -649,9 +649,7 @@ def sheet_spec_from_shape(shape, coords: GridCoords, cell_sizes=None, *,
     if is_box:
         def axis_sample(t, line):
             if t == a:
-                m = np.zeros((len(line),), dtype=bool)
-                m[plane] = True
-                return m
+                return np.ones((len(line),), dtype=bool)
             d_t = _local_cell(node_axes[t], cell_sizes[t],
                               0.5 * (lo[t] + hi[t]))
             return np.asarray(_box_axis_closed(line, lo[t], hi[t], d_t))
@@ -661,7 +659,9 @@ def sheet_spec_from_shape(shape, coords: GridCoords, cell_sizes=None, *,
             return masks[0][:, None, None] & masks[1][None, :, None] & masks[2][None, None, :]
         # Per-axis samplers: the image fold costs the sum of the image
         # counts, not their product (see periodic_mask).
-        fp = periodic_mask(grid, shape, node_axes, sample=sample,
+        sample_coords = list(node_axes)
+        sample_coords[a] = np.asarray([node_axes[a][plane]], dtype=np.float64)
+        cross = periodic_mask(grid, shape, sample_coords, sample=sample,
                            axes=tuple(t for t in range(3) if t != a), closed_footprint=True,
                            axis_samplers=tuple(
                                (lambda line, t=t: axis_sample(t, line)) for t in range(3)))
@@ -671,10 +671,7 @@ def sheet_spec_from_shape(shape, coords: GridCoords, cell_sizes=None, *,
         cross = np.asarray(periodic_mask(
             grid, shape, sample_coords, axes=tuple(t for t in range(3) if t != a),
             closed_footprint=True), dtype=bool)
-        fp = np.zeros(shape_3, dtype=bool)
-        idx = [slice(None)] * 3
-        idx[a] = slice(plane, plane + 1)
-        fp[tuple(idx)] = cross
+    fp = SheetFootprint(shape_3, a, plane, np.squeeze(cross, axis=a))
     if not fp.any():
         raise ValueError(
             f"sheet {name!r}: the footprint rasterizes to ZERO nodes on this "
@@ -939,14 +936,23 @@ def interior_lattice_mask(mask, grid, *, cell_axes=(False, False, False)):
     Node axes include both face nodes; cell axes stop before the high face
     node. Absorber continuation is excluded without changing array indices.
     """
-    arr = np.asarray(mask, dtype=bool)
-    out = np.zeros_like(arr)
+    from rfx.boundaries.pec import SheetFootprint
+    shape = mask.shape if isinstance(mask, SheetFootprint) else np.shape(mask)
     interior = tuple(slice(
         int(getattr(grid, f"pad_{a}_lo")),
-        arr.shape[i] - int(getattr(grid, f"pad_{a}_hi"))
-        - int(cell_axes[i] and arr.shape[i] > 1
+        shape[i] - int(getattr(grid, f"pad_{a}_hi"))
+        - int(cell_axes[i] and shape[i] > 1
               and a not in getattr(grid, 'periodic_axes', '')))
         for i, a in enumerate("xyz"))
+    if isinstance(mask, SheetFootprint):
+        a = mask.normal_axis
+        out = np.zeros_like(mask.mask)
+        if mask.plane in range(*interior[a].indices(shape[a])):
+            sel = tuple(interior[t] for t in range(3) if t != a)
+            out[sel] = mask.mask[sel]
+        return SheetFootprint(mask.shape, a, mask.plane, out)
+    arr = np.asarray(mask, dtype=bool)
+    out = np.zeros_like(arr)
     out[interior] = arr[interior]
     return out
 

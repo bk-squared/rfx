@@ -80,6 +80,8 @@ import jax
 import jax.numpy as jnp
 import numpy as np
 
+from rfx.boundaries.pec import SheetFootprint, SparsePlaneMask, sheet_sparse_edge_masks
+
 from rfx.core.jax_utils import is_tracer
 from rfx.geometry.csg import Box
 
@@ -147,7 +149,8 @@ def _wall_nodes_on_plane(edges, axis: int, k: int, periodic) -> np.ndarray:
     tangential = [c for c in range(3) if c != axis]
     out = None
     for pos, t in enumerate(tangential):
-        m = np.asarray(np.take(edges[t], k, axis=axis), dtype=bool)
+        m = (edges[t].plane_2d(axis, k) if isinstance(edges[t], SparsePlaneMask)
+             else np.asarray(np.take(edges[t], k, axis=axis), dtype=bool))
         hit = m | _shift_back_np(m, pos, bool(periodic[t]))
         out = hit if out is None else (out | hit)
     return out
@@ -250,14 +253,17 @@ class _EntryRealization:
                 self._edges = _realized_edges_np(
                     self.cells, (), (), periodic, shape)
             elif self.kind == "sheet":
-                self._edges = _realized_edges_np(
-                    None, [self.sheet], (), periodic, shape)
+                concrete = (isinstance(self.sheet.footprint, SheetFootprint)
+                            and (self.sheet.unwrapped_footprint is None or
+                                 isinstance(self.sheet.unwrapped_footprint, SheetFootprint))
+                            and isinstance(self.sheet.plane, (int, np.integer)))
+                self._edges = (sheet_sparse_edge_masks(self.sheet, tuple(shape), periodic) if concrete
+                               else _realized_edges_np(None, [self.sheet], (), periodic, shape))
             elif self.kind == "wire":
                 self._edges = _realized_edges_np(
                     None, (), [self.wire], periodic, shape)
             else:
-                self._edges = tuple(np.zeros(tuple(shape), dtype=bool)
-                                    for _ in range(3))
+                self._edges = tuple(SparsePlaneMask.empty(tuple(shape)) for _ in range(3))
         return self._edges
 
     def wall_planes(self, axis: int, periodic, shape) -> list:
@@ -300,7 +306,12 @@ class _EntryRealization:
                     self.solved_shape, coords, ctx.cell_sizes,
                     normal_axis=int(self.sheet.normal_axis), name=self.name, grid=ctx.grid)
                 sp = replace(sp, footprint=interior_lattice_mask(sp.footprint, ctx.grid))
-                edges = _realized_edges_np(None, [sp], (), ctx.periodic, shape)
+                edges = (sheet_sparse_edge_masks(sp, shape, ctx.periodic)
+                         if (isinstance(sp.footprint, SheetFootprint)
+                             and (sp.unwrapped_footprint is None
+                                  or isinstance(sp.unwrapped_footprint, SheetFootprint))
+                             and isinstance(sp.plane, (int, np.integer))) else
+                         _realized_edges_np(None, [sp], (), ctx.periodic, shape))
             else:
                 return None
         except (ValueError, TypeError, IndexError) as _traced_exc:
