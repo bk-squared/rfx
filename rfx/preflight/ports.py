@@ -148,7 +148,7 @@ def _validate_cfg_port_inside_pec(self, _w, dx: float) -> None:
         except KeyError:
             has_conductor = False
     if ctx.error is None and has_conductor:
-        realized = ctx.realized()
+        realized = ctx.metal()
         if realized is None:
             classification_unavailable_reason = ctx.assembly_error
     grid = ctx.grid
@@ -167,16 +167,24 @@ def _validate_cfg_port_inside_pec(self, _w, dx: float) -> None:
                                   component, idx):
                 if e.name not in names:
                     names.append(e.name)
+        if realized is not None and hasattr(realized, "stamped"):
+            names.extend(owner for owner in realized.owners(component, idx) if owner not in names)
         return names or ["unknown"]
 
     def _owner_entries(component, idx):
         from rfx.preflight._common import _H_LOOP
         offsets = ((("xyz".index(component[1]), 0, 0, 0),)
                    if component.startswith("e") else _H_LOOP[component])
-        return tuple(e for e in entries if e.is_pec and any(
+        owned = tuple(e for e in entries if e.is_pec and any(
             _component_is_dead(e.edges(ctx.periodic, shape), "e" + "xyz"[c],
                                tuple(v + d for v, d in zip(idx, (di, dj, dk))))
             for c, di, dj, dk in offsets))
+        if realized is not None and hasattr(realized, "stamped"):
+            stamped = tuple(dict.fromkeys(owner for c, di, dj, dk in offsets
+                for owner in realized.owners("e" + "xyz"[c],
+                    tuple(v + d for v, d in zip(idx, (di, dj, dk))))))
+            return (*owned, *stamped)
+        return owned
 
     for pe in self._ports:
         if not getattr(pe, "extent", None):
@@ -415,6 +423,25 @@ def _validate_cfg_port_inside_pec(self, _w, dx: float) -> None:
             ),
             stacklevel=3,
         )
+
+
+def _check_coax_declared_short(self):
+    """Report named pin-to-shell contacts on models with a usable coax context."""
+    import warnings
+
+    if not self._coaxial_ports:
+        return
+    ctx = self._campaign_ctx()
+    if ctx.error is not None:
+        return
+    metal = ctx.metal()
+    for name in getattr(metal, 'declared_shorts', ()):
+        warnings.warn(PreflightWarning(
+            f"coaxial_port[0]: the pin touches {name}, named in terminates=; "
+            "this is a declared short at the reference plane.",
+            **finding_subjects(self, objects=(name, 'coaxial_port[0]')),
+            code="coax_declared_short", severity="info",
+            source="_check_coax_declared_short"), stacklevel=2)
 
 def _wire_port_realized_cells(grid, pe):
     """The E-edge cells a wire port drives on ``grid``, either mesh lane.

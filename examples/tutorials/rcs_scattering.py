@@ -110,9 +110,11 @@ def main() -> None:
     sim = build_preflight_model()
 
     report = sim.preflight()
-    if len(report):
+    if [(issue.severity, issue.code, issue.loc) for issue in report] != [
+        ("info", "realization", "domain")
+    ]:
         raise RuntimeError("Sphere scattering setup has unexpected advisories")
-    print(f"TFSF plane-wave setup ready: {not len(report)}")
+    print(f"TFSF plane-wave setup ready: {report.ok}")
 
     grid, materials = build_rcs_inputs()
 

@@ -47,7 +47,7 @@ FREQ_MAX = 10.0e9
 DOMAIN = 60.0e-3
 DX = 1.5e-3
 CPML_LAYERS = 6
-N_STEPS = 400
+N_STEPS = 1040
 
 CENTER = (DOMAIN / 2.0,) * 3
 CLOSE_GAP = 3.0e-3
@@ -156,8 +156,17 @@ def main() -> None:
 
     result = sim.run(n_steps=N_STEPS, compute_s_params=False)
 
-    print(f"Ring-down settling witness: {result.settling_db:.1f} dB "
-          f"(rule: below -40 dB before quoting a pattern)")
+    if result.settling_db is not None and np.isfinite(result.settling_db):
+        print(
+            f"Ring-down settling witness: {result.settling_db:.1f} dB "
+            "(rule: below -40 dB before quoting a pattern)"
+        )
+    else:
+        status = (result.settling_witness or {}).get("status", "absent")
+        print(
+            f"Ring-down settling witness: {status} "
+            "(rule: below -40 dB before quoting a pattern)"
+        )
 
     theta = np.linspace(0.01, np.pi - 0.01, 73)
     phi = np.array([0.0])

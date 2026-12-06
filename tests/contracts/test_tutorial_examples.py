@@ -17,6 +17,11 @@ TUTORIALS_DIR = REPO_ROOT / "examples" / "tutorials"
 
 
 def _run_tutorial(name: str) -> str:
+    output, _ = _run_tutorial_with_stderr(name)
+    return output
+
+
+def _run_tutorial_with_stderr(name: str) -> tuple[str, str]:
     """A script run by path gets its own directory first on sys.path."""
     path = TUTORIALS_DIR / name
     assert path.exists(), f"missing tutorial: {path}"
@@ -40,7 +45,7 @@ def _run_tutorial(name: str) -> str:
         check=True,
         timeout=180,
     )
-    return completed.stdout
+    return completed.stdout, completed.stderr
 
 
 def test_materials_and_dispersion_tutorial_runs():
@@ -89,7 +94,14 @@ def test_antenna_farfield_pattern_tutorial_runs():
     samples_path = TUTORIALS_DIR / "output" / "short_dipole_e_plane.csv"
     samples_path.unlink(missing_ok=True)
 
-    output = _run_tutorial("antenna_farfield_pattern.py")
+    output, stderr = _run_tutorial_with_stderr("antenna_farfield_pattern.py")
+
+    settling_match = re.search(r"Ring-down settling witness:\s*([^\s]+)\s*dB", output)
+    assert settling_match is not None
+    settling_db = float(settling_match.group(1))
+    assert math.isfinite(settling_db) and settling_db <= -40.0
+    assert "no ring-down settling witness" not in stderr
+    assert "2.05 longest round trips" not in stderr
 
     assert "Close-box advisory observed: True" in output
     assert "Corrected face spacing:" in output
@@ -179,7 +191,9 @@ def test_rcs_scattering_tutorial_runs():
     """The sphere run subtracts its empty reference and reports backscatter."""
     output = _run_tutorial("rcs_scattering.py")
 
-    assert "[PREFLIGHT] All checks passed" in output
+    assert output.count(
+        "[PREFLIGHT] realization domain (domain): absorbing-axis grid rounding;"
+    ) == 1
     assert "TFSF plane-wave setup ready: True" in output
     assert "Incident-reference subtraction enabled: True" in output
     assert "Deep-null limitation:" in output

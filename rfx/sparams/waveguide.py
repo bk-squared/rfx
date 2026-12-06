@@ -119,7 +119,9 @@ def compute_waveguide_s_matrix(
     Parameters
     ----------
     skip_preflight : bool
-        Skip advisories only when True; realization refusals still apply. Default False.
+        When True, skip the preflight advisories and print no information item of
+        the setup audits; the setup audits' warnings and errors and the realization
+        refusals still apply. Default False.
     num_periods : float
         Length of the FDTD run (in source-period multiples) used to
         derive ``n_steps`` when ``n_steps`` is not given. The
@@ -417,9 +419,9 @@ def compute_waveguide_s_matrix(
             # below calls and preflight_sparameters(calculator=
             # "waveguide") calls; the grid and configs this lane already
             # built are passed in so no second mode solve is paid for.
-            import warnings as _wg_warnings_nu
+            from rfx.preflight import _live as _wg_warnings_nu
             self._preflight_waveguide_setup(
-                _wg_warnings_nu, freqs=freqs, num_periods=num_periods,
+                _wg_warnings_nu.for_call(skip_info=skip_preflight), freqs=freqs, num_periods=num_periods,
                 grid=_nu_grid, cfgs=_nu_cfgs,
                 n_steps=int(n_steps) if n_steps else None,
             )
@@ -477,6 +479,10 @@ def compute_waveguide_s_matrix(
         n_steps, normalize, pec_mask_wg, ref_materials_per_port, ref_pec_masks, self,
     )
 
+    _waveguide_stages._admit_waveguide_reference_tensor(
+        RfxUnsupported, ref_materials_per_port, ref_pec_masks,
+        reference_medium, subpixel_smoothing,
+    )
 
     # Unify source waveform across all ports so that the S-matrix
     # extraction uses identical excitation.  Different source spectra
@@ -519,9 +525,9 @@ def compute_waveguide_s_matrix(
     # item 2). The same shared hook the non-uniform lane above and
     # preflight_sparameters(calculator="waveguide") call, given this
     # lane's already-built grid, configs and step count.
-    import warnings as _wg_warnings
+    from rfx.preflight import _live as _wg_warnings
     self._preflight_waveguide_setup(
-        _wg_warnings, freqs=freqs, num_periods=num_periods,
+        _wg_warnings.for_call(skip_info=skip_preflight), freqs=freqs, num_periods=num_periods,
         grid=grid, cfgs=raw_cfgs, n_steps=int(n_steps),
     )
 

@@ -22,6 +22,46 @@ not an accuracy guarantee, and a preflight pass is not a convergence study.
 
 ## General constraints
 
+### Small conductivity losses can give biased decay and Q in float32
+
+Tracker: #3184
+
+A low-loss resonator can return a biased decay rate and Q with
+`precision="float32"`. The electric update forms and stores
+`Ca=(1-x)/(1+x)`, where `x=sigma*dt/(2*epsilon)`. Rounding a coefficient close
+to one quantizes the small loss per step. For a dielectric represented by an
+equivalent conductivity at frequency `f`, `x=pi*f*dt*tan_delta`.
+
+This was measured on a homogeneous, closed PEC cavity on the uniform,
+single-device CPU path. In that cavity the decay-rate errors were +0.027 %,
++0.14 %, -1.65 %, and +19.2 % at `x=1e-4`, `1e-5`, `1e-6`, and `1e-7`,
+respectively; Q errors were +1.7 % at `1e-6` and -16.1 % at `1e-7`.
+These are measured samples, not a universal boundary below which every result
+has the same error. The non-uniform and multi-device paths reach the same
+coefficient expression by source tracing; this cavity result has not yet
+been measured on those paths. This entry does not establish the behavior of
+dispersive damping or every other loss representation.
+
+Use `precision="float64"` with JAX 64-bit mode enabled on a backend that
+supports it. It gave much smaller decay errors in this single-device CPU
+case. Explicit float64 is currently refused on the multi-device paths and on
+the Apple MPS backend, so it is not a workaround available there. It does not
+replace the normal mesh and record-length checks for the result being read.
+
+### The settling check's partial SVD can cost more than full SVD when it falls back
+
+Tracker: #3135
+
+The partial SVD is attempted even on records where that attempt does not save work.
+If certification is unresolved, a full SVD follows, so both attempts count toward
+the settling check's time. On the synthetic noise grid, 454 of 600 calls fell back;
+their combined time was 3.14 times full SVD alone, with per-cell ratios from 1.39
+to 6.30, against the design's model of at most 2. On the five solver records,
+the partial path took 0.057 to 0.32 of full SVD's time. Budget for the fallback
+cost on noisy records; a rule for skipping an unprofitable partial attempt is
+reserved for design after the 12-07 tag. Direct public `matrix_pencil` calls
+retain full SVD. The numerical comparisons passed; cost is reported separately.
+
 ### Traced full-tensor CPU builds on older jaxlib issue pieces serially
 
 Tracker: #2095
@@ -225,6 +265,14 @@ No XLA flag found restores the step: `--xla_cpu_experimental_enable_tiling_propa
 Workaround: keep rfx's install range; on Python 3.12 or newer it installs jax 0.11.1.
 jax 0.11 needs Python 3.12; on Python 3.11, rfx installs jax 0.10.
 
+### Shape-dependent GPU step rate
+
+Tracker: #2777
+
+On an RTX A6000 with jaxlib 0.10.2, the measured (132,153,329) vacuum grid ran at about 330 steps/s, versus 1025 steps/s for (133,153,329).
+The cause of this shape-dependent timing difference is not known.
+In this measured case, increasing the x cell count by one restored the rate to about 1025 steps/s.
+
 ### Subpixel smoothing makes a curved high-contrast dielectric's resonance converge slowly, and can be worse than no smoothing.
 
 `subpixel_smoothing=True` and `"kottke_pec"` keep only the diagonal of the smoothed inverse-permittivity tensor.
@@ -328,6 +376,22 @@ A closed-form check of the conformal update, the TM010 resonance of a hollow PEC
 
 The v2.1 opt-in `run(conformal_pec="cut_cell_floor")` with an explicit half- or quarter-Courant step reduces the measured sphere offset; the q = 0.5 result remains first order and misses the order >= 1.5 target (see the [support matrix](support_matrix.md#conformal-pec-cut-cell-floor-opt-in-v21)).
 
+### Edge-aware y-axis placement refuses one sheet layout
+
+Tracker: none — accepted limitation (refused at default: tests/unit/nonuniform/test_edge_aware_buildable_gaps.py::test_the_refusal_names_blocked_runs_under_each_refused_axis)
+
+A zero-thickness PEC sheet measuring 12 mm along x and 600 µm along y, placed at z = 254 µm with 177.8 µm between each y end and the corresponding domain boundary, is refused by automatic y-axis mesh placement when the maximum cell width and boundary-cell width are each 84.6666667 µm and the maximum adjacent-cell ratio is 1.3. For this input, the diagnostic proposes setting `dx` and `boundary_cell` to 82.55 µm in the y-axis placement call while keeping `Simulation(dx=...)` unchanged.
+
+```text
+edge-aware axis y cannot close under the cell rule.
+Axis y:
+[0.0, 0.00017779999999999998] m, gap=0.00017779999999999998 m (2.1 dx): this gap closes for no cell sizes at its ends; it closes at nearest_below=0.000139699 m and nearest_above=0.000182359 m.
+[0.0007777999999999999, 0.0009555999999999999] m, gap=0.00017779999999999998 m (2.1 dx): this gap closes for no cell sizes at its ends; it closes at nearest_below=0.000139699 m and nearest_above=0.000182359 m.
+Rule: max_ratio=1.3, edge_offset=0.35, end cells=8.466666666666666e-05, dx ceiling=8.466666666666666e-05 m (pinned ends exempt), dx/10 floor=8.466666666666666e-06 m.
+Use edge_aware_profiles(..., axes='y', dx=0.0000825500, boundary_cell=0.0000825500), the largest dx' found below dx on a 1 % grid (12 bisection steps).
+These calls together build every requested axis; keep Simulation(dx=8.466666666666666e-05) unchanged.
+```
+
 ### Inside a user `jax.jit`, `run()` refuses a single port's S-parameters on a uniform mesh, `until_decay` and `report_every`, and a multi-device closed-box plane wave is refused
 
 Tracker: none — accepted limitation (refused at default: tests/contracts/test_user_jit_drive_and_probe.py::test_refused_under_user_jit)
@@ -342,10 +406,10 @@ In one process, `sim.run(devices=...)` first builds the material arrays of the w
 permeability, the conductivity with wires stamped in, and the port conductivity. Only then does it cut them into the
 per-GPU slabs. Those arrays cover the whole grid, not one slab.
 
-The case measured: on RTX A6000 GPUs, a 1024 x 64 x 192-cell box with a 3-cell wire port and a DFT plane, in float32.
+The case measured (historical measurement): on RTX A6000 GPUs, a 1024 x 64 x 192-cell box with a 3-cell wire port and a DFT plane, in float32.
 - On two GPUs, GPU 0 reaches 0.665 GB while it builds the whole-grid arrays, and the other GPU holds nothing yet.
-- The time loop needs 0.923 GB per GPU on two GPUs.
-- On two GPUs the largest per-GPU peak is 0.832 GB, set by the time loop.
+- The compiled time loop reports 0.923 GB per GPU on two GPUs in the compiler memory-analysis sum.
+- On two GPUs the largest per-GPU allocator-observed peak is 0.832 GB, set by the time loop.
 
 What to do: on several GPUs, size GPU 0 for the whole-grid material arrays as well as its own slab.
 → [#2150](https://github.com/bk-squared/rfx/issues/2150)
@@ -419,6 +483,21 @@ memory. What to do: call `clear_inspection_cache()` after inspecting a model you
 `realized_geometry()` record before a large solve.
 
 ## Ports and extraction
+
+### The port-matrix passivity check tests each input column separately
+
+Tracker: #3167
+
+`validate_port_smatrix(..., check_passivity=True)` computes
+`sum_i |S_ij|^2` for each driven port and frequency and compares it with
+`passivity_limit + passivity_tol`. It does not check every simultaneous
+combination of input waves. For the symmetric two-port matrix whose entries
+are all 0.6, each column power is 0.72, so the default check passes, while the
+largest singular value is 1.2 (equal-phase input has a power gain of 1.44).
+A passing check therefore does not establish that a power-normalized S matrix
+is passive. Assess multi-port passivity using the largest singular value of
+the raw, power-normalized S matrix at each frequency. Amplitude rescaling for
+a reciprocity comparison is not a passivity measurement.
 
 ### The staircased coax line can be 40–44 ohm for a drawn 48.6-ohm line.
 
@@ -549,24 +628,67 @@ memory per step, about 0.21 GB at 74 000 steps (from that slope, an estimate). I
 grows by 12.2 kB per step; the cause of that growth is not known. What to do: nothing for
 records that fit; the fix is planned.
 
-### On a radiating device, the coax calculators' S11 includes coupling from their open feed end.
+### On an open device end, `compute_coaxial_line_reflection`'s S11 changes with the line length by up to 4.9e-3.
 
 Tracker: #2975
 
-`compute_coaxial_line_reflection`, `compute_coaxial_two_port` and `compute_coax_msl_transition`
-end each coax line just past its matched feed sheet and leave the line open behind it.
-When the device at the far end radiates, as an open line end or an antenna does, the open
-feed end couples to it through the device's surroundings, and S11 includes that coupling.
+`compute_coaxial_line_reflection` drives its line with a one-sided TEM plane source and reads S11
+from probe planes between the source and the device. With `termination="open"` the returned S11
+changes when the line, and the domain with it, is lengthened behind the probes. On lines long
+enough that the source's modelled contribution to the fitted S11 is below 1e-6, doubling the
+source's distance from the probes changed S11 by as much as 1.5e-3 to 3.0e-3 (the largest value of
+each case) on a coax of radii 1 mm / 6 mm (three meshes, 0.45-4.5 and 1.5-4.5 GHz) and by 4.4e-3 to
+4.9e-3 on an SMA-size coax of radii 0.635 / 2.055 mm (two meshes, 1-18 and 1.8-18 GHz), both filled
+with eps_r 2.1. That is up to 0.04 dB on |S11| near 1. In nine of the ten cases the largest value
+sits at or near the top of the band; below 0.6 of the band's top frequency, where the calculator's
+default bins stop, the largest values are 6.4e-4 to 1.9e-3 and 9.3e-4 to 1.4e-3. The change does not fall as the mesh is refined (on the
+1 mm / 6 mm line it rises by up to 1.4 times over three meshes) and does not shrink as the source
+moves farther away. With `termination="short"` the same doubling changed S11 by at most 2.1e-6 on
+all ten cases. With `termination="matched"`, which leaves the line open behind its resistor, it
+was 2.8e-5 to 2.5e-4 across the bins of the one case measured (the 1 mm / 6 mm line on 1 mm
+cells, 1.5-4.5 GHz).
 
-On a 40 mm open-ended line in a 12 x 12 mm box with 0.5 mm cells, the S11 of
-`compute_coaxial_line_reflection` differs by 1.5e-4 to 2.7e-4 at 4-6 GHz from the
-`run()`/`forward()` coax port, whose feed end is capped. With the device shorted, 89-96 % of
-that difference goes away. The calculator does not accept user geometry, so the shorted case
-was measured on a `run()` model that reproduces the calculator bit for bit.
+These runs placed the probes with `probe_start_cells` and `probe_spacing_cells` from a layout rule
+that is not in this release (the first probe 25 to 97 cells, 24 to 33 mm, from the device end on
+the 1 mm / 6 mm line and 110 or 195 cells on the SMA-size line, spaced 4 to 16 cells, against the
+defaults of 8 and 4 cells) and read bins up to the band's top; the default placement was not
+measured.
 
-Only `compute_coaxial_line_reflection` was measured. The two-port and coax→microstrip
-calculators have the same open feed end and were not measured. They refuse an extra flux
-monitor that reaches the open side of a feed.
+Four changes of one case (the 1 mm / 6 mm line on 1 mm cells, 39 bins at 1.5-4.5 GHz) were run.
+The box width ran on the calculator itself; the other three were built in a test copy of it, since
+the calculator refuses added geometry:
+- The feed end closed by a shielded section and a PEC cap, as the `run()` coax port closes it: the
+  change stays, at a median 0.66 of the uncapped line's, but its shape changes: 0.06 to 1.8 times
+  the uncapped value per bin, and 0.06 to 0.16 times above 4.2 GHz, where the uncapped line has
+  its largest value.
+- The matched end closed by a shield (the shell and fill continue past the resistor to a PEC cap):
+  the change falls to 2e-9 to 5e-7, below the shorted line's.
+- A box 40 mm or 92 mm wide instead of 24 mm: the open line's S11 moves by at most 0.13 % of the
+  change, so the box width has no effect.
+- A PEC ground plane at the device plane, ending 1 mm short of the absorbing layers, with the
+  absorber 4 mm below it: the change stays at 0.32 to 0.70 of the open line's (median 0.61), at
+  most 9.26e-4 and under 1e-3 at every bin; its largest value is at the band's top bin and still
+  rising there.
+
+On this case the change therefore enters at the open device end, not at the calculator's open
+feed end; the other lines were not tested this way. Whether it passes through the 1 mm slot
+between the ground plane's rim and the absorbers or arises at the opening itself is not decided.
+On the SMA-size line's finest mesh one open line per band reaches |S11| = 1.0003 at one bin near
+3.6-3.8 GHz, so at least 3.2e-4 of that line's change there is an extraction or normalization
+error; how much of the rest is of that kind is not known. A radiating device such as an antenna was not measured.
+
+On a 40 mm open-ended SMA-size line in a 12 x 12 mm box with 0.5 mm cells, the S11 of
+`compute_coaxial_line_reflection` differs from the `run()` coax port's by 1.5e-4 to 2.7e-4 at
+4-6 GHz, and shorting the device removes 89-96 % of it. The two models differ in the feed-end cap
+and in the source's distance from the probes, and which of them causes the difference is not
+decided. Whether the `run()`/`forward()` coax port's S11 changes with the line length on an open
+end was not measured.
+
+What to do: on an open or matched end, take the calculator's S11 as uncertain by the change above,
+and see its size on your case by running the calculator at two domain lengths along the line and
+comparing S11 at the frequencies you read. A shorted end is not affected at this level. `compute_coaxial_two_port` and
+`compute_coax_msl_transition` (deprecated) build their lines with the same builder and stamps and
+were read only.
 
 ### The record-tail witness can report a record settled while a slow mode above `freq_max` holds the tail.
 
@@ -741,6 +863,14 @@ The spread of |S21| on the same lines is 0.010, 0.009 and 0.023.
 These are the numbers on the test's meshes (cells of h/4, h/3 and h/4); other meshes were not measured.
 Until a fix lands, read the |S11| of a well-matched microstrip structure as uncertain by about this much, and keep the probe offset fixed when you compare designs.
 
+### Microstrip first-probe distance at the default 5h offset
+
+Tracker: none — accepted limitation (warns at default: tests/unit/autodiff/test_msl_forward_identity.py::test_the_raw_path_warning_has_a_rounding_floor)
+
+(a) On the stored thru at the default first-probe distance of 5h (h is substrate thickness), the peak of C=|S11|²+|S21|² rises from 1.0202 to 1.0222 to 1.0243 as cell size decreases from 50.8 to 42.33 to 36.29 µm; the band minimum falls, and changes in solved strip width and physical CPML thickness prevent a fixed-geometry convergence claim.
+(b) Provisional, on one wider-clearance fixture and one 50.8 µm mesh: placing both first V/I probes at 12h or 16h keeps C within 0.3% of one at all 81 frequencies from 20 to 40 GHz.
+(c) For current calculations, set n_probe_offset so the first V/I plane is at least 12 substrate heights from each feed, and check |S11|²+|S21|² against one on a lossless line; this first-column check does not establish full-network passivity.
+
 ### A source on a smoothed or conformal edge is injected with a coefficient that differs from the field update's.
 
 Tracker: #1373
@@ -800,6 +930,24 @@ and the settling check fails that record (−39.7 dB against −40 dB). From
 not fall with record length: it is the a/45 mesh. Measured on an empty WR-90 at 7.0–7.9 GHz
 (f/fc 1.07–1.20) on 2026-10-28; record kept with the project.
 Give `n_steps` explicitly when the band starts below 1.2 fc.
+
+### Numerical filled-guide propagation constants disagree with the returned cutoff
+
+Tracker: #3151
+
+With a material cross-section, `solve_waveguide_modes` can return a real
+propagation constant below its own reported cutoff. For a synthetic 2 m by 1 m
+guide filled with eps_r=4 on a 32 by 16 mesh, the returned cutoff is 37.459 MHz,
+but beta at 30 MHz is real 0.9823 m^-1; the TE10 closed form is imaginary
+0.9413i m^-1. At 50 and 80 MHz the returned beta is 1.9432 and 3.2602 m^-1,
+against 1.3875 and 2.9627 m^-1. The numerical material operator already adjusts
+the cutoff for the fill, while beta applies the medium to the frequency term
+without applying it to the cutoff term. Do not use that returned beta as a
+filled-guide propagation reference. These numbers diagnose the standalone
+numerical API, not a time-domain S measurement or a material accuracy verdict;
+the no-array analytic route and Simulation port builders are separate paths.
+The homogeneous closed form is available for this case. See #3151 for the exact
+public input; heterogeneous material weighting is not judged by it.
 
 ### When two modes of a waveguide cross-section share a cutoff (for example TE10 and TE01 on a square guide, or TE20 and TE01 on a guide twice as wide as it is high), `rfx.eigenmode.solve_waveguide_modes` returns that pair in an arbitrary basis chosen by the eigensolver, which can differ between machines.
 
@@ -887,9 +1035,26 @@ reading it as physics. The entry stays until the last site is fixed.
 
 Ring-down completion (extrapolating the time signal past the end of the run from fitted decaying poles; cf. the CST AR filter).
 
+The settling verdict reads the S entry's record-end error: a channel's tail share can exceed 1e-2 at a band-edge bin while the S error stays below it (shorted line at 38 ns, 13.49 GHz: 1.07e-2 against 0.0048).
+
+### Ring-down settling estimates and mode amplitude/phase after decimation
+
+Tracker: #3174
+
+On a ring-down window filtered and decimated for pole identification, the complex coefficients are still fitted to the original unfiltered samples. Strong content removed before identification can bias the reported completion-tail contribution used by the settling check. A small reported contribution or a passing check alone is therefore insufficient evidence that such a record has settled. The same fit-domain mismatch can bias mode amplitudes and phases returned by `matrix_pencil`/`harminv`, `matrix_pencil_from_probe` (including its deprecated alias), and `Result.find_resonances`.
+
+In the recorded synthetic two-mode case with 8,192 samples and an added undamped out-of-band tone at amplitude setting A = 1,000, the maximum reported completion-admitted tail share was 2.27784, versus 0.766063 for the analytic decaying in-band component. Both maxima are over the tested frequency bins, with each bin normalized by the same clean-component finite-record DFT magnitude; they need not occur at the same frequency. The undamped tone has no ordinarily convergent infinite tail; the analytic reference covers only the decaying in-band component. These observations do not establish the full contaminated record's tail or a general error bound.
+
+Filtering only the fitted data without accounting for the same filter on the exponential basis is not a validated workaround. These synthetic measurements do not establish a generally safe out-of-band-content or conditioning cutoff. See [issue #3174](https://github.com/bk-squared/rfx/issues/3174).
+
+### A return slower than the echo-delay bound can still arrive after the record ends.
+
+A settling pass or a completion needs 2.05 longest round trips in its identification window, the round trip bounded from the realized domain diagonal, the largest phase index and a waveguide port's group factor; a return outside that bound can still arrive after the record ends and be missed.
 The echo-delay bound does not cover a return whose path exceeds the domain diagonal, such as a meander, a slow-wave structure or several bounces.
 On dispersive media the echo bound covers the phase index; the group delay near a resonance can exceed it: below a Lorentz pole at 8 GHz (eps_inf 4, κ = ω0², δ = 0.1·ω0) read over 2–4 GHz the group index at 4 GHz is 2.479 against the bound's 2.307, and below a pole at 9 GHz with ω0/δ = 57 (eps_inf 2, mu_r 1.5) over 0–12 GHz it reaches 47.9 at 8.78 GHz against 6.74.
-The settling verdict reads the S entry's record-end error: a channel's tail share can exceed 1e-2 at a band-edge bin while the S error stays below it (shorted line at 38 ns, 13.49 GHz: 1.07e-2 against 0.0048).
+What to do: on such a structure, compare the result with the same run at twice the record length; that comparison does not depend on the pole fit.
+
+Tracker: #2846
 
 ### A completed forward ring-down value can have a failed lazy report without warning.
 
@@ -1099,8 +1264,6 @@ mesh's cells the probe record equals the uniform mesh's within 2×10⁻⁶ of it
 (`tests/contracts/test_plane_wave_admission_both_meshes.py`). A declaration of the side faces gives one model per
 request, solved as declared or refused: periodic faces run on the uniform mesh only; CPML or the wall pair that suits
 the polarization runs on the graded mesh, and on the uniform mesh only on an axis it does not wrap (Method B's y). One transverse operator for both meshes is planned after 2.0.
-
-An oblique Bloch plane wave (|`angle_deg`| > 0.01°, `method='bloch'`) is refused before stepping with off-diagonal node coupling (`'full_tensor'` smoothing or a directly supplied node tensor), `'kottke_pec'` smoothing with a PEC shape, mask or occupancy, conformal PEC, or a PEC occupancy override with `pec_occupancy_model='kottke'`. The off-diagonal node coupling does not apply the Bloch phase, and these PEC combinations remain unsupported. Use normal incidence, omit the node coupling, turn smoothing or conformal PEC off, or omit `pec_occupancy_override`, as applicable.
 
 ### An oblique Bloch plane wave rings at its cutoff along the source plane, so a value read at f0 depends on the simulation time.
 

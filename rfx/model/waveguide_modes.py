@@ -315,6 +315,23 @@ def _project_degenerate_mode(evals, evecs, rank, template, mass):
     return projected / norm, float(np.min(evals[group]))
 
 
+def _zero_dropped_profiles(
+    ey: np.ndarray,
+    ez: np.ndarray,
+    hy: np.ndarray,
+    hz: np.ndarray,
+    dA: np.ndarray,
+) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
+    """Zero E and H profile components on aperture cells with non-positive area."""
+    dropped = dA <= 0.0
+    return (
+        np.where(dropped, 0.0, ey),
+        np.where(dropped, 0.0, ez),
+        np.where(dropped, 0.0, hy),
+        np.where(dropped, 0.0, hz),
+    )
+
+
 def _discrete_te_mode_profiles(a: float, b: float, m: int, n: int,
                                 u_widths: np.ndarray,
                                 v_widths: np.ndarray,
@@ -410,24 +427,27 @@ def _discrete_te_mode_profiles(a: float, b: float, m: int, n: int,
                     a, b, lm, ln, u_widths, v_widths,
                     aperture_dA=aperture_dA,
                     h_offset=h_offset,
-                    _orthogonalize=True,
+                    _orthogonalize=False,
                 )
             except RfxRefusal as exc:
                 raise RfxRefusal(
                     f"Requested TE{m}{n} on {nu} x {nv} cells, "
                     f"while building lower mode TE{lm}{ln}: {exc}"
                 ) from exc
+            if previous:
+                ley, lez, lhy, lhz = _orthonormalize_profile_arrays(
+                    ley, lez, lhy, lhz, dA, previous,
+                )
+                ley, lez, lhy, lhz = _zero_dropped_profiles(
+                    ley, lez, lhy, lhz, dA,
+                )
             previous.append((ley, lez, lhy, lhz))
         if previous:
             ey, ez, hy, hz = _orthonormalize_profile_arrays(
                 ey, ez, hy, hz, dA, previous,
             )
             if aperture_dA is not None:
-                dropped = dA <= 0.0
-                ey = np.where(dropped, 0.0, ey)
-                ez = np.where(dropped, 0.0, ez)
-                hy = np.where(dropped, 0.0, hy)
-                hz = np.where(dropped, 0.0, hz)
+                ey, ez, hy, hz = _zero_dropped_profiles(ey, ez, hy, hz, dA)
     return ey, ez, hy, hz, float(np.sqrt(kc2))
 
 

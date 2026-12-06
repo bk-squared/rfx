@@ -587,6 +587,8 @@ class Result(NamedTuple):
             Time (s) after which source has decayed. If None, auto-
             computed as 2×(3/π/f_center/bandwidth) — skips the Gaussian
             excitation region for clean ring-down analysis.
+            Explicit times must be nonnegative. The window starts at
+            ``ceil(source_decay_time / dt)``; zero uses the whole record.
         bandpass : bool or None
             Ignored; explicit True emits a DeprecationWarning because the
             band-pass fallback reported modes absent from the record.
@@ -602,6 +604,13 @@ class Result(NamedTuple):
         Returns
         -------
         list of MatrixPencilMode
+
+        Raises
+        ------
+        ValueError
+            If source_decay_time is negative or fewer than 20 samples remain
+            from the requested start. The matrix_pencil_from_probe diagnostic
+            propagates unchanged; use a longer record or an earlier decay time.
         """
         import warnings
         from rfx.harminv import _auto_source_decay_time, _ring_down_modes

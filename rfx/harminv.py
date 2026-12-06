@@ -260,9 +260,21 @@ def _auto_source_decay_time(fr, waveform=None) -> float:
 
 
 def _ring_down_modes(series, dt, f_min, f_max, source_decay_time, **matrix_pencil_kwargs):
-    """Fit a mean-free ring-down, capping pencil size by truncating time."""
+    """Require 20 post-decay samples, then fit a mean-free truncated ring-down."""
     series = np.asarray(series).ravel()
-    start = min(int(np.ceil(source_decay_time / dt)), max(len(series) - 20, 0))
+    if np.isfinite(source_decay_time) and source_decay_time < 0:
+        raise ValueError(
+            "matrix_pencil_from_probe: source_decay_time must be nonnegative; "
+            f"got {source_decay_time}."
+        )
+    start = int(np.ceil(source_decay_time / dt))
+    n_post = len(series) - start
+    if n_post < 20:
+        raise ValueError(
+            f"matrix_pencil_from_probe: n_post={n_post} post-decay samples; "
+            f"required 20 (N={len(series)}, dt={dt}). "
+            "Use a longer record or an earlier source_decay_time."
+        )
     windowed = series[start:]
     if not len(windowed):
         return []
@@ -325,9 +337,17 @@ def matrix_pencil_from_probe(
     dt : float
     freq_range : (f_min, f_max) in Hz
     source_decay_time : float
-        Time at which source has decayed (seconds).
+        Nonnegative time at which source has decayed (seconds). The window
+        starts at ``ceil(source_decay_time / dt)``; zero uses the whole record.
     max_samples : ignored, deprecated
         Unfiltered subsampling was removed because it could alias modes.
+
+    Raises
+    ------
+    ValueError
+        If source_decay_time is negative or fewer than 20 samples remain
+        from the requested start, before centering, decimation or fitting.
+        Use a longer record or an earlier source_decay_time.
     """
     if "max_samples" in kwargs:
         kwargs.pop("max_samples")

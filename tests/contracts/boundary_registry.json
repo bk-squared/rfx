@@ -143,6 +143,11 @@
   ],
   "sites": [
     {
+      "file": "rfx/antenna.py",
+      "function": "antenna_bandwidth",
+      "kind": "roll/diff"
+    },
+    {
       "file": "rfx/api/_mesh.py",
       "function": "_MeshMixin._resolve_conductor_z",
       "kind": "roll/diff"
@@ -586,6 +591,16 @@
     {
       "file": "rfx/model/operands.py",
       "function": "node_tensor_operands",
+      "kind": "roll/diff"
+    },
+    {
+      "file": "rfx/model/pole_stability.py",
+      "function": "refuse_subluminal_cells.cell_courant_maybe",
+      "kind": "boundary"
+    },
+    {
+      "file": "rfx/model/pole_stability.py",
+      "function": "refuse_subluminal_cells.cell_courant_maybe",
       "kind": "roll/diff"
     },
     {

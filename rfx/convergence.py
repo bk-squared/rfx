@@ -64,9 +64,13 @@ def richardson_extrapolation(
 
         (f3 - f2) / (f2 - f1) = (h3^p - h2^p) / (h2^p - h1^p)
 
-    where h = dx and f = metric.  A Newton iteration refines *p* from the
-    initial guess.  With only two values the *expected_order* is used
-    directly.
+    where h = dx and f = metric.  Dimensionless spacing ratios bracket
+    *p* within the supported interval [0.5, 10], starting from the initial
+    guess.  Ratios outside that interval select its nearest endpoint.
+    Non-monotone samples select order 10 and the corresponding finest-pair
+    extrapolation; that clipped fit does not establish convergence. Nonfinite
+    selected data or guess, and nonpositive spacing, return (nan, nan).
+    With only two finite values the *expected_order* is used directly.
     """
     values = np.asarray(values, dtype=np.float64)
     dx_values = np.asarray(dx_values, dtype=np.float64)
@@ -79,6 +83,11 @@ def richardson_extrapolation(
     h = dx_values[order_idx]
     f = values[order_idx]
 
+    if (not np.all(np.isfinite(h[-3:]))
+            or not np.all(np.isfinite(f[-3:]))
+            or not np.isfinite(expected_order) or h[-1] <= 0):
+        return float("nan"), float("nan")
+
     if len(f) >= 3:
         h1, h2, h3 = h[-3], h[-2], h[-1]
         f1, f2, f3 = f[-3], f[-2], f[-1]
@@ -90,37 +99,35 @@ def richardson_extrapolation(
             return float(f[-1]), expected_order
 
         ratio = diff32 / diff21
-        h2 / h1
-        h3 / h2
+        lower_order, upper_order = 0.5, 10.0
+        p = float(np.clip(expected_order, lower_order, upper_order))
+        if h1 > h2 > h3:
+            log21 = np.log(h2 / h1)
+            log32 = np.log(h3 / h2)
 
-        p = expected_order
-        for _ in range(50):
-            h1p = h1 ** p
-            h2p = h2 ** p
-            h3p = h3 ** p
-            num = h3p - h2p
-            den = h2p - h1p
-            if abs(den) < 1e-30:
-                break
-            g = num / den - ratio
-            dp = 1e-6
-            h1pd = h1 ** (p + dp)
-            h2pd = h2 ** (p + dp)
-            h3pd = h3 ** (p + dp)
-            num_d = h3pd - h2pd
-            den_d = h2pd - h1pd
-            if abs(den_d) < 1e-30:
-                break
-            g_d = (num_d / den_d - ratio - g) / dp
-            if abs(g_d) < 1e-30:
-                break
-            p_new = p - g / g_d
-            if abs(p_new - p) < 1e-10:
-                p = p_new
-                break
-            p = p_new
+            def log_difference_ratio(order):
+                """Evaluate the spacing-power ratio without dimensional powers."""
+                return (order * log21 + np.log(-np.expm1(order * log32))
+                        - np.log(-np.expm1(order * log21)))
 
-        p = float(np.clip(p, 0.5, 10.0))
+            if ratio <= 0:
+                p = upper_order
+            else:
+                log_ratio = np.log(ratio)
+                if log_ratio >= log_difference_ratio(lower_order):
+                    p = lower_order
+                elif log_ratio <= log_difference_ratio(upper_order):
+                    p = upper_order
+                else:
+                    for _ in range(50):
+                        residual = log_difference_ratio(p) - log_ratio
+                        if residual == 0:
+                            break
+                        if residual > 0:
+                            lower_order = p
+                        else:
+                            upper_order = p
+                        p = (lower_order + upper_order) / 2
 
         r = (h3 / h2) ** p
         extrapolated = float((f3 - r * f2) / (1.0 - r))

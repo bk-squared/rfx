@@ -103,8 +103,6 @@ INVARIANT_RULES = {
     'ctx': ('padded', ''),
     'magnetic_factors': ('padded', ''),
     'h_row_factors': ('padded', ''),
-    'h_coefficients': ('after pad', 'uniform_h_coefficients'),
-    'cpml_h_coefficients': ('after pad', 'uniform_h_coefficients'),
     'cpml_inv_eps_r': ('padded', ''),
     'sheet_coeffs': ('refuses', 'surface-impedance sheets'),
     'e_loss': ('padded', ''),

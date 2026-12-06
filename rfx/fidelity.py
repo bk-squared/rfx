@@ -769,6 +769,28 @@ def fidelity_report(sim, print_report: bool = True):
     return report
 
 
+def _format_axis_line(ax: dict) -> str:
+    """Format one axis row from a fidelity report item for stdout display."""
+    if "node_indices" in ax and "declared_um" not in ax:
+        lo_idx, hi_idx = ax["node_indices"]
+        return (
+            f"    {ax['axis']}: nodes [{lo_idx}, {hi_idx}]"
+            f" -> realized [{ax['realized_lo_um']:.1f}, "
+            f"{ax['realized_hi_um']:.1f}] um"
+            f" | extent {ax['realized_extent_um']:.1f} um"
+        )
+    return (
+        f"    {ax['axis']}: declared "
+        f"[{ax['declared_um'][0]:.1f}, {ax['declared_um'][1]:.1f}] um"
+        f" -> realized [{ax['realized_um'][0]:.1f}, "
+        f"{ax['realized_um'][1]:.1f}] um"
+        f" | face residuals ({ax['face_residual_um'][0]:.1f}, "
+        f"{ax['face_residual_um'][1]:.1f}) um"
+        f" | extent {ax['declared_extent_um']:.1f} -> "
+        f"{ax['realized_extent_um']:.1f} um"
+    )
+
+
 def _print(report):
     print("=== INPUT-FIDELITY REPORT (declared vs solved; input units only) ===")
     n_findings = sum(len(it.get("findings", [])) for it in report)
@@ -786,14 +808,7 @@ def _print(report):
         elif "n_cells" in it:
             print(f"    cells: {it['n_cells']}")
         for ax in it.get("axes", []):
-            print(f"    {ax['axis']}: declared "
-                  f"[{ax['declared_um'][0]:.1f}, {ax['declared_um'][1]:.1f}] um"
-                  f" -> realized [{ax['realized_um'][0]:.1f}, "
-                  f"{ax['realized_um'][1]:.1f}] um"
-                  f" | face residuals ({ax['face_residual_um'][0]:.1f}, "
-                  f"{ax['face_residual_um'][1]:.1f}) um"
-                  f" | extent {ax['declared_extent_um']:.1f} -> "
-                  f"{ax['realized_extent_um']:.1f} um")
+            print(_format_axis_line(ax))
             if ax.get("note"):
                 print(f"       note: {ax['note']}")
             walls = it.get("realized_wall_planes", {}).get(ax["axis"])

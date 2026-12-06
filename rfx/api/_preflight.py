@@ -911,6 +911,7 @@ class _PreflightMixin:
     from rfx.preflight.absorber import _validate_cfg_geometry_in_cpml, _validate_cfg_body_flush_on_absorber
 
     from rfx.preflight.ports import (
+        _check_coax_declared_short,
         _validate_cfg_port_inside_pec,
         _wire_port_cell_centers,
         _validate_cfg_floating_single_cell_port,

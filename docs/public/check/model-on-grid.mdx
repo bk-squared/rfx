@@ -145,7 +145,7 @@ Preflight's findings that compare the drawing with the grid:
 | a conductor face off the grid (`off_lattice_design_edges`, warning) | A PEC volume face sits more than 0.5 % of its extent away from the nearest node, or a sheet's predicted solved edge (0.35 cell past its last node) sits that far from its drawn edge. A sheet meshed with `edge_aware_profiles`, as above, does not raise it. | Choose `dx` commensurate with the shape, or place a node on the face with a graded profile. |
 | a PEC shape thinner than one cell but not zero (error) | It is neither a sheet nor a resolved volume. | Declare a sheet, or resolve the thickness. See [Conductors](/rfx/model/conductors/). |
 | a PEC shape that covers no cell (error) | Metal would vanish. | Make it larger than a cell, or use a wire. |
-| a sheet drawn on a plane that is not a node plane, such as a dielectric face that falls between nodes (`sheet_plane_realized`, info; warning on an exact half-cell tie) | The plane is not a node plane, so the sheet lands on the nearest node plane, up to half a cell away; a tie goes to the lower plane. | Put the face on a node plane. |
+| a sheet drawn on a plane that is not a node plane, such as a dielectric face that falls between nodes (`sheet_plane_realized`, info; warning on an exact half-cell tie; `realization` error under `snap="strict"` when the plane miss exceeds 1 % of the thinner adjacent layer) | The plane is not a node plane, so the sheet or lossy film lands on the nearest node plane, up to half a cell away; a tie goes to the lower plane. On every mesh (an explicit `dx=` included), a plane miss above 1 % of the thinner adjacent layer is refused under `snap="strict"` (a warning under `snap="declared"`). | Put the face on a node plane (or pass `snap="declared"` to accept the warning). |
 | body flush on an absorber (`body_flush_on_absorber`, warning) | A body lies within half a cell of an absorbing face, and its size along that face's normal is its smallest dimension, such as a slab lying flat against the face. The absorber continues the body's material outward, so the thin body is solved as a half-space. | Leave free space between the body and the face, or declare that half-space on purpose. PEC and vacuum bodies are excluded. |
 | geometry in the absorber, grading that reaches the absorber (`geometry_in_absorber`, `nu_grading_reaches_absorber`, warnings) | The absorber no longer sees a uniform medium in the direction normal to its face. | Keep the structure clear of the absorber, and keep the cells next to each absorbing face uniform over as many cells as the face has absorber layers. |
 
@@ -180,22 +180,30 @@ how they read, and the [support page](/rfx/support/) lists them.
 The 0.35-cell edge offset
 that preflight uses to predict a sheet's solved size was measured on a thin PEC
 fin against a fine-mesh reference, for both polarizations and two cell sizes
-(`scripts/diagnostics/pec_sheet_edge_offset.py`), with the cell normal to the
-sheet as long as the in-plane cell beside its edge. The offset changes with the
-ratio of those two cells (normal over in-plane). For a free sheet in vacuum,
-with the same cell on both sides, it reads 0.26 cell at 1/5 and 1/4, 0.28 at
-1/2, 0.35 to 0.36 at 1, 0.37 to 0.38 at 1.11, 0.39 at 1.18, 0.56 to 0.57 at 2
-(the 0.57 extrapolated from two meshes, every other value from three) and 1.03
-at 4. Where two values are given they are E perpendicular and E parallel to
-the edge; a single value holds for both to within 0.01 cell, except
-at 4, where only E perpendicular was measured. Other pages interpolate between
-these ratios linearly in the logarithm of the ratio.
-For a strip above a ground plane in air, with square cells, it reads 0.37 on
-one mesh with three cells in the gap, and 0.352 when the same gap is meshed
-with 3, 6, 12 and 24 cells and the trend is extrapolated. At 1/2 and 1/4 it
-reads 0.31 with three cells in the gap; those two values come from one mesh
-and were not checked on finer meshes. For an edge on a face between a dielectric of εr 2.2
-and air, with square cells and E parallel to the edge, it reads 0.33. An edge
+(`scripts/diagnostics/pec_sheet_edge_offset.py`, committed output
+`scripts/diagnostics/pec_sheet_edge_offset/pec_sheet_edge_offset.json`), with
+the cell normal to the sheet as long as the in-plane cell beside its edge
+(ratio 1). In that committed diagnostic, the reference extrapolates from two
+meshes (0.25 and 0.125 mm) and the four per-arm means at 1 and 0.5 mm read
+0.345 to 0.354 cell (E parallel and E perpendicular). The offset changes with
+the ratio of those two cells (normal over in-plane). The additional ratio,
+strip-over-ground and dielectric-interface values below come from measured
+project computation records (records kept with the project; see the PEC sheet
+edges row of the
+[support matrix](https://github.com/bk-squared/rfx/blob/main/docs/guides/support_matrix.md))
+rather than committed JSON artifacts in this repository: for a free
+sheet in vacuum with the same cell on both sides, 0.26 cell at 1/5 and 1/4,
+0.28 at 1/2, 0.37 to 0.38 at 1.11, 0.39 at 1.18, 0.56 to 0.57 at 2 (the 0.57
+extrapolated from two meshes, the others from three) and 1.03 at 4 (where two
+values are given they are E perpendicular and E parallel to the edge; a single
+value holds for both to within 0.01 cell, except at 4, where only E
+perpendicular was measured; other pages interpolate between these ratios
+linearly in the logarithm of the ratio); for a strip above a ground plane in
+air with square cells, 0.37 on one mesh with three cells in the gap and 0.352
+when the same gap is meshed with 3, 6, 12 and 24 cells and the trend is
+extrapolated, and 0.31 at 1/2 and 1/4 on one mesh with three cells in the gap
+(not checked on finer meshes); for an edge on a face between a dielectric of
+εr 2.2 and air with square cells and E parallel to the edge, 0.33. An edge
 on a dielectric face at any other ratio, and a sheet with a different cell on
 each side, have not been measured. Preflight, `fidelity_report()` and
 `edge_aware_profiles` use 0.35 at every ratio, so at other ratios a passing

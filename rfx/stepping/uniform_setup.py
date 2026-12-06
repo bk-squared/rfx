@@ -953,8 +953,7 @@ def _core_step_invariants_impl(ctx: _StepContext, *, measurement=None, dtype=Non
     if ctx.pad_plan is not None:
         from rfx.stepping.vector_pad import pad_invariants
         invariants = pad_invariants(invariants, ctx.pad_plan)
-    from rfx.boundaries.magnetic_coefficient import uniform_h_coefficients
-    return uniform_h_coefficients(invariants, dtype)
+    return invariants
 
 
 def commit_scan_rows(rows, carry):

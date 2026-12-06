@@ -2,6 +2,26 @@
   "preflight": {
     "issues": [
       {
+        "code": "realization",
+        "loc": "domain",
+        "numbers": [
+          0.04,
+          0.041972,
+          14.0,
+          4.93,
+          0.04,
+          0.041972,
+          14.0,
+          4.93,
+          0.04,
+          0.041972,
+          14.0,
+          4.93
+        ],
+        "severity": "info",
+        "source": "judge_realization"
+      },
+      {
         "code": "ad_memory",
         "loc": null,
         "numbers": [
@@ -14,7 +34,7 @@
       }
     ],
     "n_errors": 0,
-    "n_issues": 1,
+    "n_issues": 2,
     "ok": true
   }
 }

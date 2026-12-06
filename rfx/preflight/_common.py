@@ -506,6 +506,11 @@ class PreflightIssue(str):
         }
 
 
+def is_preflight_warning(item) -> bool:
+    """Count every severity except error and info as an advisory."""
+    return getattr(item, "severity", "warning") not in ("error", "info")
+
+
 class PreflightReport(list):
     """Structured result of :meth:`Simulation.preflight`.
 
@@ -591,8 +596,7 @@ class PreflightReport(list):
         string counts as a warning, which keeps an unknown future tier
         visible rather than silently dropped.
         """
-        return [i for i in self
-                if getattr(i, "severity", "warning") not in ("error", "info")]
+        return [i for i in self if is_preflight_warning(i)]
 
     @property
     def infos(self) -> list:

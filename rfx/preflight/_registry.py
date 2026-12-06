@@ -223,6 +223,8 @@ CORE_CONFIG_CHECKS: tuple[ConfigCheck, ...] = (
     ConfigCheck("_validate_cfg_port_inside_pec",
                 lambda sim, c: sim._validate_cfg_port_inside_pec(c.warn, c.dx),
                 "ports"),
+    ConfigCheck("_check_coax_declared_short",
+                lambda sim, c: sim._check_coax_declared_short(), "ports"),
     ConfigCheck("_validate_cfg_floating_single_cell_port",
                 lambda sim, c: sim._validate_cfg_floating_single_cell_port(
                     c.warn),
