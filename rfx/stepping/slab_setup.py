@@ -14,6 +14,7 @@ from rfx.backend import host_cpu_device
 from rfx.errors import RfxRefusal
 from rfx.core.yee import FDTDState
 from rfx.model.materials import (ComponentCells, realize_components, kernel_materials)
+from rfx.model.terminal_readback import active_terminal_preparation
 from rfx.stepping.slab import cut, zero_pole_state, place, material_kind
 from rfx.stepping.slab_view import (UniformSlabView, uniform_slab_rows, uniform_apply,
                                    uniform_from_cut, stack_and_place, product_rows, slab_views, device_rows)
@@ -524,8 +525,7 @@ def finish(invariants, carry, layout, mesh, *, waveforms, dt=None):
 def build_setup(grid, materials, layout, mesh, n_steps, sources, probes, *,
                 pec_mask=None, occupancy=None, debye=None, lorentz=None,
                 cpml=False, cpml_state=None, emit_time_series=True, material_drive=None, port_plan=None,
-                rlc_metas=(), sheet_impedance=None, sheet_coeffs=None, measurement=None,
-                _terminal_preparation=None):
+                rlc_metas=(), sheet_impedance=None, sheet_coeffs=None, measurement=None):
     """Build the wrapped setup without a whole-domain _build_nu_scan."""
     from rfx.boundaries.setup import nonuniform_boundaries
     from rfx.boundaries.axes import resolve_cpml_axes
@@ -567,6 +567,7 @@ def build_setup(grid, materials, layout, mesh, n_steps, sources, probes, *,
     material_drive = (None,) * len(sources) if material_drive is None else material_drive
     if len(material_drive) != len(sources):
         raise ValueError('material_drive must contain one entry per source')
+    _terminal_preparation = active_terminal_preparation()
     if _terminal_preparation is not None:
         from rfx.boundaries.pec import resolve_wall_faces
         faces, _ = resolve_wall_faces(grid, (False,) * 3)

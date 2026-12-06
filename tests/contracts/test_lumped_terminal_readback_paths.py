@@ -39,6 +39,40 @@ def test_graph_validation():
 
 
 @pytest.mark.parametrize('execution', ['run', 'forward'])
+def test_readback_source_specs_without_sampling(monkeypatch, execution):
+    import jax.numpy as jnp
+    from rfx._internal._uniform_specs import SourceSpec
+    from rfx.model.terminal_readback import _Preparation, active_terminal_preparation
+    from tests.contracts.test_lumped_terminal_readback import Unsampled
+
+    sim = Simulation(freq_max=10e9, domain=(.016,) * 3, dx=.002,
+                     boundary='pec', cpml_layers=0)
+    sim.add_port((.008, .008, .008), 'ez', impedance=50., waveform=Unsampled())
+    sim.add_source((.004, .006, .010), 'ex', waveform=Unsampled(), amplitude_kind='current')
+    source_specs = []
+    prepare_sources = _Preparation.sources
+
+    def capture_sources(preparation, entries):
+        specs = prepare_sources(preparation, entries)
+        source_specs.extend(specs)
+        return specs
+
+    monkeypatch.setattr(_Preparation, 'sources', capture_sources)
+    report = sim.port_terminal_readback(execution=execution)
+    assert report.ports[0].load.application_state == 'applied'
+    assert active_terminal_preparation() is None
+    assert len(source_specs) == 2
+    assert {spec[:4] for spec in source_specs} == {(4, 4, 4, 'ez'), (2, 3, 5, 'ex')}
+    for spec in source_specs:
+        assert isinstance(spec, SourceSpec)
+        assert all(type(coordinate) is int for coordinate in spec[:3])
+        assert type(spec.component) is str
+        assert isinstance(spec.waveform, jax.Array)
+        assert spec.waveform.shape == (0,)
+        assert spec.waveform.dtype == jnp.float32
+
+
+@pytest.mark.parametrize('execution', ['run', 'forward'])
 @pytest.mark.parametrize('graded', [False, True])
 def test_actual_two_cpu_device_lane(execution, graded):
     from tests.contracts.test_lumped_terminal_load_readback import graded_scene

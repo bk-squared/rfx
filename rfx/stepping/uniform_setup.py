@@ -24,6 +24,7 @@ import jax.numpy as jnp
 from rfx.core.drives import StepDrives, drive_layout
 from rfx.measurement import AUTO_END, finish_decay, make_decay_stop, one_step_xs
 from rfx.model.source_coefficients import drive_table
+from rfx.model.terminal_readback import active_terminal_preparation
 from rfx.model import with_edge_keep
 import numpy as np
 from rfx.boundaries.axes import drop_periodic_axes, resolve_cpml_axes
@@ -306,7 +307,7 @@ def _build_step_setup(
     design_box: "DesignBoxSpec | None" = None,
     design_occupancy: "DesignOccupancySpec | None" = None,
     current_moments: "object | None" = None,
-    measurement=None, _terminal_preparation=None,
+    measurement=None,
 ) -> "_SimSetup":
     """Build the shared setup artefacts used by both ``run`` and ``run_until_decay``.
 
@@ -475,6 +476,7 @@ def _build_step_setup(
     _field_dtype = field_dtype if field_dtype is not None else jnp.float32
     if _oblique_bloch:
         _field_dtype = jnp.complex64
+    _terminal_preparation = active_terminal_preparation()
     if _terminal_preparation is not None:
         materials = with_edge_keep(materials, pec_occupancy, dtype=_field_dtype,
             periodic=periodic, sheet_edge_masks=pec_static_edge_masks)

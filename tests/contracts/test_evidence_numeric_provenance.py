@@ -398,6 +398,7 @@ CLASSIFICATION: dict[str, str] = {
     "docs/public/model/conductors.mdx": NO_ARTIFACT_REFERENCE,
     "docs/public/model/sources.mdx": NO_ARTIFACT_REFERENCE,
     "docs/public/check/model-on-grid.mdx": NO_ARTIFACT_REFERENCE,
+    "docs/public/check/port-terminal-readback.mdx": NO_ARTIFACT_REFERENCE,
     "docs/public/check/refusals.mdx": NO_ARTIFACT_REFERENCE,
     "docs/public/run/run-and-forward.mdx": NO_ARTIFACT_REFERENCE,
     "docs/public/run/multi-device.mdx": NO_ARTIFACT_REFERENCE,

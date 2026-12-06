@@ -118,12 +118,13 @@ from rfx.preflight.realization import (
     _EntryRealization,
     _CampaignStaticsContext,
 )
+from rfx.preflight.terminal import _validate_cfg_lumped_terminal_contact as _validate_cfg_lumped_terminal_contact_impl
 
 
 class _PreflightMixin:
     """Preflight / validation methods mixed into :class:`Simulation`."""
 
-    from rfx.preflight.terminal import _validate_cfg_lumped_terminal_contact
+    _validate_cfg_lumped_terminal_contact = _validate_cfg_lumped_terminal_contact_impl
     from rfx.preflight.sources import _validate_tfsf_vacuum_boundary
     _validate_tfsf_vacuum_boundary = staticmethod(_validate_tfsf_vacuum_boundary)
 

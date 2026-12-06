@@ -1,6 +1,9 @@
 """Read one selected production preparation without advancing its physical clock."""
 from __future__ import annotations
 
+from collections.abc import Iterator
+from contextlib import contextmanager
+from contextvars import ContextVar
 from copy import deepcopy
 from dataclasses import fields, is_dataclass, replace
 from itertools import product
@@ -275,6 +278,9 @@ class _Preparation:
         """Return source locations without invoking any waveform or time-table builder."""
         from functools import partial
         from inspect import signature
+
+        import jax.numpy as jnp
+
         from rfx._internal._grid_metric import field_index
         from rfx._internal._uniform_specs import SourceSpec
         result = []
@@ -303,8 +309,26 @@ class _Preparation:
                     raise RfxUnsupported(f'port_terminal_readback source metadata unavailable for {entry.func.__name__}; source factory not evaluated')
                 cells = (cell,)
             for cell in cells:
-                result.append(SourceSpec(*map(int, cell), component, np.empty((0,), np.float32)))
+                ci, cj, ck = (int(v) for v in cell)
+                result.append(SourceSpec(ci, cj, ck, str(component), jnp.empty((0,), jnp.float32)))
         return result
+
+
+_ACTIVE_PREPARATION: ContextVar[_Preparation | None] = ContextVar(
+    '_active_terminal_preparation', default=None)
+
+
+def active_terminal_preparation() -> _Preparation | None:
+    return _ACTIVE_PREPARATION.get()
+
+
+@contextmanager
+def active_terminal_scope(observer: _Preparation) -> Iterator[None]:
+    token = _ACTIVE_PREPARATION.set(observer)
+    try:
+        yield
+    finally:
+        _ACTIVE_PREPARATION.reset(token)
 
 
 def _lumped_endpoints(grid, periodic, port):
@@ -373,12 +397,12 @@ def _graph(sim, root, *, global_graph):
         return tuple(0 if periodic[a] and node[a] == shape[a] else node[a]
                      for a in range(3))
 
-    targets = set()
+    targets: set[tuple[int, ...]] = set()
     for _, port in _ports(sim):
         lower, upper, valid = _lumped_endpoints(grid, periodic, port)
         targets.update(canonical(node) for node, on_spine in zip((lower, upper), valid)
                        if on_spine)
-    unavailable = {}
+    unavailable: dict[tuple[int, ...], list[str]] = {}
     for index, declaration in enumerate(sim._geometry):
         mask = root.geometry_masks.get(id(declaration))
         if mask is None:
@@ -390,9 +414,9 @@ def _graph(sim, root, *, global_graph):
             reason = f'geometry[{index}]: {operator} contact operator'
             for node in _lossy_volume_contacts(mask, targets, periodic):
                 unavailable.setdefault(node, []).append(reason)
-    owners = {}
-    parent = {}
-    graph_edges = set()
+    owners: dict[tuple[int, ...], set[str]] = {}
+    parent: dict[tuple[int, ...], tuple[int, ...]] = {}
+    graph_edges: set[tuple[int, tuple[int, ...], tuple[int, ...]]] = set()
     def find(n):
         parent.setdefault(n, n)
         while n != parent[n]:
@@ -469,7 +493,8 @@ def _graph(sim, root, *, global_graph):
     if any(any(True for _ in selected_indices(mask & ~entry_mask, axis))
            for axis, (mask, entry_mask) in enumerate(zip(masks, known))):
         reasons.append('post-release PEC edges without entry provenance')
-    components, component_owners = {}, {}
+    components: dict[tuple[int, ...], str] = {}
+    component_owners: dict[str, set[str]] = {}
     if global_graph:
         roots = sorted({find(n) for n in parent})
         labels = {r: f'component[{i}]' for i, r in enumerate(roots)}
@@ -566,7 +591,7 @@ def _report(request):
     requested = None if request.devices is None else dict(
         selector_count=len(request.devices), resolved_device_count=request.device_count,
         resolved_lane=request.lane)
-    flags = {'devices': 'omitted' if request.devices is None else 'provided'}
+    flags: dict[str, object] = {'devices': 'omitted' if request.devices is None else 'provided'}
     if request.execution == 'forward':
         flags['distributed'] = request.devices is not None
     return PortTerminalReadback('rfx.port_terminal_readback', 1, request.execution, requested,
@@ -605,7 +630,7 @@ def _unavailable_report(request):
             [float(p) for p in pe.position], None, None,
             'V=-integral(E dot dl) along the positive component axis', lower, upper,
             None, None, None, 'unavailable', load, reasons))
-    flags = {'devices': 'omitted' if request.devices is None else 'provided'}
+    flags: dict[str, object] = {'devices': 'omitted' if request.devices is None else 'provided'}
     if request.execution == 'forward':
         flags['distributed'] = request.devices is not None
     requested = None if request.devices is None else dict(selector_count=len(request.devices),

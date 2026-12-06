@@ -535,17 +535,15 @@ class _ExecuteMixin:
     def _auto_preflight(
         self, *, skip: bool = False, context: str = "forward",
         check_ntff: bool | str = True, conductors=None,
-        prepare=False, distributed=False, tfsf_material_overrides=(), conformal=None, realization_options=None,
-        pec_mask_override=None, pec_occupancy_override=None,
+        prepare=False, distributed=False, tfsf_material_overrides=(), conformal=None,
+        realization_options=None, pec_mask_override=None, pec_occupancy_override=None,
     ) -> _conductors.PreparedSolve | _conductors.PreflightReport:
         """Delegate validation and optional solve ownership to the conductors layer."""
-        return auto_preflight(
-            self, skip=skip, context=context, check_ntff=check_ntff,
-            conductors=conductors, prepare=prepare, distributed=distributed,
-            tfsf_material_overrides=tfsf_material_overrides, conformal=conformal,
-            realization_options=realization_options, pec_mask_override=pec_mask_override,
-            pec_occupancy_override=pec_occupancy_override,
-        )
+        return auto_preflight(self, skip=skip, context=context, check_ntff=check_ntff,
+                              conductors=conductors, prepare=prepare, distributed=distributed,
+                              tfsf_material_overrides=tfsf_material_overrides, conformal=conformal,
+                              realization_options=realization_options,
+                              pec_mask_override=pec_mask_override, pec_occupancy_override=pec_occupancy_override)
 
     def _run_preflight_gate(self, issues, *, context: str, stacklevel: int = 3) -> None:
         return run_preflight_gate(issues, context, stacklevel)
@@ -1473,12 +1471,9 @@ class _ExecuteMixin:
         _line_stub_scope = _line_stub_admit(self, port_s11_freqs)
 
         conformal = bool(self._boundary_spec.conformal_faces())
-        _solve_assembly = self._auto_preflight(
-            skip=skip_preflight, context="forward", prepare=True, distributed=distributed,
-            conformal=conformal, tfsf_material_overrides=(eps_override, sigma_override, mu_r_override),
-            realization_options=(subpixel_smoothing, conformal), pec_mask_override=pec_mask_override,
-            pec_occupancy_override=pec_occupancy_override,
-        )
+        _solve_assembly = self._auto_preflight(skip=skip_preflight, context="forward", prepare=True, distributed=distributed,
+            conformal=conformal, tfsf_material_overrides=(eps_override, sigma_override, mu_r_override), realization_options=(subpixel_smoothing, conformal),
+            pec_mask_override=pec_mask_override, pec_occupancy_override=pec_occupancy_override)
 
         # ---- (2,4) stencil fence: reject order=4 on unsupported lanes ----
         self._check_stencil_order_supported(distributed=distributed)

@@ -7,6 +7,7 @@ import numpy as np
 from jax.sharding import PartitionSpec as P
 
 from rfx.core.drives import StepDrives
+from rfx.model.terminal_readback import active_terminal_preparation
 from rfx.stepping.rank import rank_shard_map
 from rfx.stepping.sequence import HookPoint
 from rfx.stepping.slab_exchange import exchange_e_yee_shmap, exchange_h_yee_shmap
@@ -142,7 +143,7 @@ def wrap_uniform(context, layout, mesh, *, table, port_table=None, exchange_inte
 def prepare_uniform(grid, materials, pec_edges, sources, probes, layout, mesh,
                     *, n_steps, boundary, debye_spec, lorentz_spec, port_plan,
                     record_vref=True, tfsf=None, exchange_interval=1, rlc_metas=(),
-                    sheet_impedance=None, measurement=None, _terminal_preparation=None):
+                    sheet_impedance=None, measurement=None):
     """Form every spatial step operand from its owning slab's material rows."""
     from types import SimpleNamespace
     from jax.sharding import NamedSharding
@@ -192,6 +193,7 @@ def prepare_uniform(grid, materials, pec_edges, sources, probes, layout, mesh,
     local_materials, inverse, loss = realize_materials(
         owned_materials, grid, layout, mesh, cpml=use_cpml,
         debye=debye is not None, lorentz=lorentz is not None, uniform=True)
+    _terminal_preparation = active_terminal_preparation()
     if _terminal_preparation is not None:
         faces, _ = resolve_wall_faces(grid, (False,) * 3, None)
         _terminal_preparation.device_count = layout.n_devices
@@ -306,8 +308,7 @@ def prepare_uniform(grid, materials, pec_edges, sources, probes, layout, mesh,
 
 def run_wrapped_uniform(operands, sources, probes, layout, mesh, records, *, n_steps,
                 boundary, dispersion, port_plan, record_vref=True, tfsf=None,
-                exchange_interval=1, rlc_metas=(), sheet_impedance=None, measurement=None,
-                _terminal_preparation=None):
+                exchange_interval=1, rlc_metas=(), sheet_impedance=None, measurement=None):
     """Transfer dense setup operands to slabs before entering the time loop."""
     grid = operands[0]
     debye_spec, lorentz_spec = dispersion
@@ -317,7 +318,7 @@ def run_wrapped_uniform(operands, sources, probes, layout, mesh, records, *, n_s
         lorentz_spec=lorentz_spec, port_plan=port_plan, record_vref=record_vref,
         tfsf=tfsf, exchange_interval=exchange_interval, rlc_metas=rlc_metas,
         sheet_impedance=sheet_impedance,
-        measurement=measurement, _terminal_preparation=_terminal_preparation)
+        measurement=measurement)
     del debye_spec, lorentz_spec
     return run_prepared(prepared, records, mesh, n_steps=n_steps)
 

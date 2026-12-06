@@ -19,6 +19,7 @@ from rfx.measurement import (
 from rfx.model import graded_conductor_masks, with_graded_edge_keep
 from rfx.model.graded_grid import NonUniformGrid
 from rfx.model.source_coefficients import drive_table
+from rfx.model.terminal_readback import active_terminal_preparation
 
 
 def _waveguide_port_axis_metrics(grid, cfg):
@@ -307,7 +308,7 @@ def _build_nu_scan(
     aniso_eps: tuple | None = None,
     sheet_impedance=None,
     design_box=None,
-    measurement=None, field_dtype=None, _terminal_preparation=None,
+    measurement=None, field_dtype=None,
 ) -> _NUScanSetup:
     """Build the NU scan carry + step function (pure code motion).
 
@@ -405,6 +406,7 @@ def _build_nu_scan(
         sheet_coeffs = sheet_update_coeffs(
             sheet_impedance.sigma_sheet, materials, dt)
 
+    _terminal_preparation = active_terminal_preparation()
     if _terminal_preparation is not None:
         element_edges = tuple((i, m.component, (int(m.i), int(m.j), int(m.k)))
                               for i, m in enumerate(rlc_metas)) if pinned_sheet_layout else ()
