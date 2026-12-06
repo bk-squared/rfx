@@ -149,6 +149,7 @@ def _forward_from_materials(
         materials = _setup_inputs.pop()
 
     rlc_metas = None
+    preparation = getattr(self, "_terminal_preparation", None)
     if self._lumped_rlc:
         from rfx.lumped import (
             setup_rlc_materials,
@@ -159,9 +160,9 @@ def _forward_from_materials(
             _v = _rlc_ov.get(_rlc_idx, {})
             materials = setup_rlc_materials(
                 grid, _rlc_spec, materials,
-                _terminal_preparation=getattr(self, "_terminal_preparation", None),
-                _terminal_owner=f"lumped_rlc[{_rlc_idx}]",
                 r_val=_v.get("R"), c_val=_v.get("C"),
+                **({"_terminal_preparation": preparation, "_terminal_owner": f"lumped_rlc[{_rlc_idx}]"}
+                   if preparation is not None else {}),
             )
 
     aniso_eps, aniso_inv_eps, conformal_weights, unextendable, conformal_areas = form_tensor_operands(
@@ -175,7 +176,7 @@ def _forward_from_materials(
         warn_unextendable_shapes([u for u in unextendable if not u.conductor])
 
     from rfx.sources.port_drive import PortSourceQueue
-    sources = PortSourceQueue(preparation=getattr(self, "_terminal_preparation", None))
+    sources = PortSourceQueue(preparation=preparation)
     mag_sources: list = []
     probes = []
     periodic_bool = resolve_periodic(grid, self._periodic_flags())
@@ -283,8 +284,8 @@ def _forward_from_materials(
                 grid, wp, materials,
                 pec_edge_masks=pec_edge_masks_local,
                 radius_sim=self, radius_port=f"port[{_port_index}]",
-                _terminal_preparation=getattr(self, "_terminal_preparation", None),
-                _terminal_owner=f"port[{_port_index}]")
+                **({"_terminal_preparation": preparation, "_terminal_owner": f"port[{_port_index}]"}
+                   if preparation is not None else {}))
             if _drive_this_port:
                 sources.defer(make_wire_port_sources,
                     grid, wp, n_steps=n_steps,
@@ -362,8 +363,8 @@ def _forward_from_materials(
             allow_in_absorber=pe.allow_in_absorber,
         )
         materials = setup_lumped_port(grid, lp, materials,
-                _terminal_preparation=getattr(self, "_terminal_preparation", None),
-                _terminal_owner=f"port[{_port_index}]")
+                **({"_terminal_preparation": preparation, "_terminal_owner": f"port[{_port_index}]"}
+                   if preparation is not None else {}))
         if _drive_this_port:
             sources.defer(make_port_source, grid, lp, n_steps=n_steps)
             frozen_drive_requests.append((

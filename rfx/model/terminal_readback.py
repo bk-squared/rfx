@@ -1,7 +1,7 @@
 """Read one selected production preparation without advancing its physical clock."""
 from __future__ import annotations
 
-from collections.abc import Iterator
+from collections.abc import Iterator, Sequence
 from contextlib import contextmanager
 from contextvars import ContextVar
 from copy import deepcopy
@@ -12,6 +12,7 @@ import json
 import math
 import time
 from types import SimpleNamespace
+from typing import Any
 
 import numpy as np
 
@@ -657,7 +658,9 @@ def _waveform_memo(sim):
     return memo
 
 
-def port_terminal_readback(self, *, execution='run', devices=None, graph=True) -> PortTerminalReadback:
+def port_terminal_readback(
+    self, *, execution: str = 'run', devices: Sequence[Any] | None = None, graph: bool = True,
+) -> PortTerminalReadback:
     """Prepare the selected invocation and read its terminal contacts and loads."""
     if execution not in ('run', 'forward'):
         raise ValueError("execution must be 'run' or 'forward'")

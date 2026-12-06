@@ -19,8 +19,8 @@ def fold(sim, grid, materials, *, observe_terminal=True):
     preparation = getattr(sim, "_terminal_preparation", None) if observe_terminal else None
     for _terminal_rlc_index, spec in enumerate(sim._lumped_rlc):
         materials = setup_rlc_materials(grid, spec, materials,
-            _terminal_preparation=preparation,
-            _terminal_owner=f"lumped_rlc[{_terminal_rlc_index}]")
+            **({"_terminal_preparation": preparation, "_terminal_owner": f"lumped_rlc[{_terminal_rlc_index}]"}
+               if preparation is not None else {}))
     return materials
 
 
