@@ -120,9 +120,10 @@ def _continue_wall_cylinder(grid, shape, axis_nodes, lines, axis_cells, domain, 
             new_hi = max(new_hi, float(line[-1]) + radius + 2.0 * cell_hi)
     if new_lo == cap_lo and new_hi == cap_hi:
         return shape
-    center = list(shape.center)
-    center[ax] = 0.5 * (new_lo + new_hi)
-    return Cylinder(tuple(center), shape.radius, new_hi - new_lo, shape.axis)
+    cx, cy, cz = shape.center
+    mid = 0.5 * (new_lo + new_hi)
+    center = (mid, cy, cz) if ax == 0 else (cx, mid, cz) if ax == 1 else (cx, cy, mid)
+    return Cylinder(center, shape.radius, new_hi - new_lo, shape.axis)
 
 
 def build_cell_table(grid, pec_shapes, *, include_trailing_node=False):
