@@ -37,6 +37,8 @@ CODE_SCOPE = {
     'line_stub_inspection_unavailable': 'object',
     'line_stub_realization': 'model',
     'lossless_q': 'object',
+    'lumped.terminal_contact_unavailable': 'object',
+    'lumped.terminal_missing_contact': 'object',
     'mesh_import_underresolved': 'object',
     'mesh_resolution': 'object',
     'msl_port_conductor_planes': 'object',

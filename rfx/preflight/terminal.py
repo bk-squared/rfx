@@ -59,17 +59,18 @@ def _validate_cfg_lumped_terminal_contact(self, _w):
                     if not role_owners and key not in unavailable_nodes
                 )
         if unavailable:
-            code = 'lumped.terminal_contact_unavailable'
             message = f'{owner} terminal contact unavailable: ' + '; '.join(unavailable)
+            _w.warn(PreflightWarning(message,
+                **finding_subjects(self, objects=[pe]), code='lumped.terminal_contact_unavailable',
+                source='_validate_cfg_lumped_terminal_contact'), stacklevel=2)
         else:
-            code = 'lumped.terminal_missing_contact'
             message = (f'{owner} post-release local terminal contacts: '
                        f'V_minus node={lower}, owners={lower_owners}; '
                        f'V_plus node={upper}, owners={upper_owners}. '
                        'No global component relation was requested.')
-        _w.warn(PreflightWarning(message,
-            **finding_subjects(self, objects=[pe]), code=code,
-            source='_validate_cfg_lumped_terminal_contact'), stacklevel=2)
+            _w.warn(PreflightWarning(message,
+                **finding_subjects(self, objects=[pe]), code='lumped.terminal_missing_contact',
+                source='_validate_cfg_lumped_terminal_contact'), stacklevel=2)
 
 
 _validate_cfg_lumped_terminal_contact.__qualname__ = "_PreflightMixin._validate_cfg_lumped_terminal_contact"
