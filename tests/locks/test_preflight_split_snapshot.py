@@ -52,6 +52,9 @@ SNAPSHOT CHANGE, 2026-12-06. floating_port.json,
 nu_wire_port_on_graded_node.json, and ad_memory_sane.json each gain one
 lumped.terminal_missing_contact warning from _validate_cfg_lumped_terminal_contact.
 
+SNAPSHOT CHANGE, 2026-12-07. coax_declared_short.json drops the false
+no_sources warning because _validate_cfg_no_sources now counts _coaxial_ports.
+
 Structured snapshot policy
 --------------------------
 Pin report codes, locations, counts, severity, source and emission order.

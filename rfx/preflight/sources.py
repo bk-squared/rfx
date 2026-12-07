@@ -183,6 +183,7 @@ def _validate_cfg_no_sources(self, _w) -> None:
         and not self._waveguide_ports
         and not self._floquet_ports
         and not self._msl_ports
+        and not self._coaxial_ports
     ):
         _w.warn(
             PreflightWarning(

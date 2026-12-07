@@ -1049,13 +1049,15 @@ def _validate_cfg_nonuniform_limitations(
 
         _realized_depths = self._preflight_face_layers()
         _z_layers = max(_realized_depths["z_lo"], _realized_depths["z_hi"])
-        if self._boundary == "cpml" and _z_layers > 0 and is_tracer(self._dz_profile):
+        _traced_cpml_profile = is_tracer(self._dz_profile) or any(
+            is_tracer(profile)
+            for axis, profile in (("x", self._dx_profile), ("y", self._dy_profile))
+            if any(_realized_depths[f"{axis}_{side}"] > 0 for side in ("lo", "hi"))
+        )
+        if self._boundary == "cpml" and _z_layers > 0 and _traced_cpml_profile:
             not_judged(None, "_validate_cfg_nonuniform_limitations")
-        if (self._boundary == "cpml"
-                and _z_layers > 0
-                and not is_tracer(self._dz_profile)):
-            _ct_lo, _ct_hi, _ = self._validate_cfg_compute_cpml_thickness(
-                cpml_thickness)
+        if self._boundary == "cpml" and _z_layers > 0 and not _traced_cpml_profile:
+            _ct_lo, _ct_hi, _ = self._validate_cfg_compute_cpml_thickness(cpml_thickness)
             _z_thick_by_face = {
                 _side: _thick[2]
                 for _side, _thick in (("lo", _ct_lo), ("hi", _ct_hi))
@@ -1064,12 +1066,18 @@ def _validate_cfg_nonuniform_limitations(
             _thin_side = min(_z_thick_by_face, key=_z_thick_by_face.get)
             cpml_z_thick = _z_thick_by_face[_thin_side]
             _z_cells_reported = _realized_depths[f"z_{_thin_side}"]
-            if cpml_z_thick < cpml_thickness * 0.3:
+            _xy_thicks = [
+                (_ct_lo if side == "lo" else _ct_hi)[ax_idx]
+                for ax_idx, ax_name in ((0, "x"), (1, "y")) for side in ("lo", "hi")
+                if _realized_depths[f"{ax_name}_{side}"] > 0
+            ]
+            cpml_xy_thick = max(_xy_thicks, default=0.0)
+            if _xy_thicks and cpml_z_thick < cpml_xy_thick * 0.3:
                 _w.warn(
                     PreflightWarning(
                         f"CPML z-thickness is {cpml_z_thick*1e3:.1f}mm "
                         f"({_z_cells_reported} cells), much thinner than "
-                        f"xy-thickness {cpml_thickness*1e3:.1f}mm. "
+                        f"xy-thickness {cpml_xy_thick*1e3:.1f}mm. "
                         f"Absorbing performance may be asymmetric. "
                         f"Consider more z cells or fewer CPML layers.",
                         code="nonuniform_cpml_thin",
