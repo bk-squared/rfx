@@ -36,8 +36,8 @@ from rfx.runners._exchange_interval import validate_exchange_interval
 from rfx.runners.nonuniform import bind_solve_call
 
 
-from rfx.simulation import SnapshotSpec  # noqa: F401  (run() signature type-hint)
-from rfx.ringdown import RingdownSpec  # noqa: F401  (run() signature type-hint)
+from rfx.simulation import SnapshotSpec  # noqa: F401
+from rfx.ringdown import RingdownSpec  # noqa: F401
 from rfx.api._spec import (
     ForwardResult,
     Result,
@@ -46,11 +46,6 @@ from rfx.api._spec import (
 )
 
 
-# Module-level flag so the distributed=True UserWarning fires exactly once
-# per process. Reset to False on import and set to True on the first
-# ``Simulation.forward(distributed=True, ...)`` call. The flag belongs to
-# this module because ``forward`` uses ``global
-# _DISTRIBUTED_FIRST_CALL_WARNED``, which binds to this namespace.
 _DISTRIBUTED_FIRST_CALL_WARNED: bool = False
 
 
@@ -75,7 +70,6 @@ class _ExecuteMixin:
     ``Simulation`` instance (resolved via MRO).
     """
 
-    # Runtime-only; set by compute_msl_s_matrix for the duration of a run.
     _dft_plane_regions: dict[str, tuple[int, int, int, int]]
 
     def _resolve_field_dtype(self):
@@ -83,7 +77,6 @@ class _ExecuteMixin:
         from rfx._internal._precision import resolve_field_dtype
         return resolve_field_dtype(self._precision)
 
-    # ---- (2,4) stencil comprehensive API fence ----
 
     def _check_stencil_order_supported(self, *, distributed: bool = False) -> None:
         """Reject ``stencil_order=4`` on any unsupported execution lane.
@@ -121,11 +114,10 @@ class _ExecuteMixin:
             unsupported.append("subgridding (refinement)")
         if distributed:
             unsupported.append("distributed execution")
-        # Absorbing boundary on ANY face (legacy scalar OR per-face spec).
         _absorber = None
         _spec = getattr(self, "_boundary_spec", None)
         if _spec is not None:
-            _absorber = _spec.absorber_type  # @property → 'cpml'/'upml'/None
+            _absorber = _spec.absorber_type
         if _absorber in ("cpml", "upml") or self._boundary in ("cpml", "upml"):
             unsupported.append(
                 f"boundary='{_absorber or self._boundary}'"
@@ -139,7 +131,6 @@ class _ExecuteMixin:
                 + ". Use stencil_order=2 (the default) for these lanes."
             )
 
-    # ---- subgridded run ----
 
     def _run_subgridded(
         self,
@@ -173,7 +164,6 @@ class _ExecuteMixin:
             conformal_pec=conformal_pec,
         )
 
-    # ---- non-uniform mesh run path ----
 
 
     def _run_nonuniform(self, *,
@@ -203,7 +193,6 @@ class _ExecuteMixin:
         closed-boundary NU sims, where the interior energy does not decay. ``decay_monitor_component`` / ``decay_monitor_position``
         are legacy uniform monitor arguments and do not select the stop rule.
         """
-        # Defense-in-depth: the NU runner does not honour stencil_order.
         self._check_stencil_order_supported()
         self._reject_refplane_ports_off_uniform_lane("non-uniform mesh",
                                                      compute_s_params)
@@ -406,9 +395,6 @@ class _ExecuteMixin:
         the S-parameter calculators that share this rule.
         """
         import warnings as _w
-        # Per-kwarg values that do not ask for the feature. ``None`` is
-        # compared by identity, so an array-valued argument never reaches
-        # an elementwise ``==``.
         silent_values = {
             "subpixel_smoothing": (False,),
             "checkpoint": (False,),
@@ -585,21 +571,13 @@ class _ExecuteMixin:
         wrapped in ``jax.checkpoint`` so reverse-mode AD memory scales
         with ``sqrt(n_steps)`` instead of ``n_steps``.
         """
-        # Defense-in-depth: the NU runner does not honour stencil_order.
         self._check_stencil_order_supported()
         from rfx.runners.nonuniform import run_nonuniform_path
 
-        # A grid-shaped override is (cells + 1) per axis, because N cells are
-        # bounded by N+1 E-nodes — the same shape the uniform path has
-        # always wanted. Caller code that sized arrays from the PROFILE length
-        # is one sample short, and without this check the mismatch surfaces
-        # deep inside XLA as an opaque broadcast TypeError.
         _overrides = (("eps_override", eps_override),
                       ("sigma_override", sigma_override),
                       ("pec_mask_override", pec_mask_override),
                       ("pec_occupancy_override", pec_occupancy_override))
-        # Build the grid only when there is an array to check, so override-free
-        # forward() avoids a second grid build.
         if any(_a is not None and hasattr(_a, "shape") for _n, _a in _overrides):
             _grid = self._build_nonuniform_grid()
             for _name, _arr in _overrides:
@@ -709,7 +687,6 @@ class _ExecuteMixin:
         from rfx.runners._distributed_nu_execute import forward_from_materials
         return forward_from_materials(self, **kwargs)
 
-    # ---- unified lane dispatch (W6.3) ----
 
     def _nu_n_steps(self, num_periods: float) -> int:
         """Resolve the timestep count for a non-uniform / distributed-NU
@@ -724,7 +701,6 @@ class _ExecuteMixin:
 
     from rfx.api._dispatch import _dispatch_plan
 
-    # ---- forward (differentiable) ----
 
     def _resolve_design_box_override(
         self,
@@ -762,6 +738,8 @@ class _ExecuteMixin:
         drives or loads that lies in the box's update window is listed in
         ``DesignBoxSpec.held_edges`` and keeps the coefficients the drawn
         materials give it.
+
+        A wire-port extent occupies driven edges rather than its terminal nodes.
         """
         from rfx.simulation import (
             DesignBoxSpec, DesignOccupancySpec,
@@ -808,10 +786,6 @@ class _ExecuteMixin:
         refuse_design_films(self, grid, bounds)
 
         if not _want_eps:
-            # The occupancy box reads no material array and runs after the
-            # E update and the absorber, so the material-path fences below
-            # do not apply to it: whatever computed E, both formulations
-            # arrive at this slot with the same field.
             return None, DesignOccupancySpec(
                 bounds=bounds, occupancy=design_occupancy_override)
 
@@ -853,32 +827,6 @@ class _ExecuteMixin:
                 "for a design region that is itself the conductor.")
 
 
-        # A port whose cells are in the box. The step-level check
-        # (``rfx.model.resolve_design_box``) sees only the ports that
-        # left a source or an S-param accumulator behind, so a PASSIVE load
-        # port — which folds its impedance into sigma at its own cells and
-        # leaves neither — would pass it. Checked here from the
-        # declarations, where every port is visible whatever it does later.
-        #
-        # A port's cells are its EDGES, not its end NODES. An extent from
-        # node n0 to node n1 drives the edges n0 .. n1 - 1, so node n1 is
-        # only the far terminal and the plane it sits on carries no port
-        # cell. Comparing against n1 refused a design box on the port's end
-        # plane — exactly where a patch fed by a via lives. The edge span is
-        # read from ``rfx.sources.sources.wire_port_edge_span`` (the ONE
-        # spelling both runners rasterize with) rather than re-derived here:
-        # a sub-cell extent whose two ends snap to one node drives the edge
-        # on the side the extent occupies, which ``hi - 1`` cannot know. The
-        # step-level fence (``rfx.model.resolve_design_box``) reads the
-        # port's ``live_cells`` on the uniform lane and, on the graded lane,
-        # the mid cell plus the excited edges through its ``sources`` entry.
-        #
-        # With ``holds_ports`` a port may be inside: every one of its edges in
-        # the box's update window (the box plus one cell on each plus side,
-        # where the design material also reaches) is HELD -- it keeps the
-        # coefficient the drawn materials give it, the one its load and drive
-        # were built with. The step-level resolver checks every port, source
-        # and lumped stamp it can see against this list.
         from rfx.sources.sources import wire_port_edge_span
         _axis_of = {"ex": 0, "ey": 1, "ez": 2}
         _w = design_box_window(bounds, tuple(grid.shape))[0]
@@ -889,9 +837,6 @@ class _ExecuteMixin:
 
         for _pe in self._ports:
             if _pe.is_soft_source:
-                # A plain soft source: caught as a source cell at the step --
-                # except on a held port edge, where a port's drive is
-                # accepted, so it is refused here whatever it sits on.
                 _src = _grid_metric.field_index(grid, _pe.position, _pe.component)
                 if holds_ports and _in_window(_src):
                     raise ValueError(
@@ -1438,10 +1383,6 @@ class _ExecuteMixin:
             refuse_forward_request(self, ringdown, distributed=distributed,
                                    emit_time_series=emit_time_series)
 
-        # One-shot UserWarning for the opt-in
-        # distributed=True path so users know the path is opt-in / unstable
-        # / pending GPU evidence.  The flag lives at module scope so we
-        # warn exactly once per process, not per Simulation instance.
         global _DISTRIBUTED_FIRST_CALL_WARNED
         if distributed and not _DISTRIBUTED_FIRST_CALL_WARNED:
             import warnings as _w
@@ -1455,8 +1396,6 @@ class _ExecuteMixin:
             )
             _DISTRIBUTED_FIRST_CALL_WARNED = True
 
-        # Phase 3 (V3 dispatch rule): devices= without distributed=True
-        # must be rejected with a clear ValueError.  No silent activation.
         if devices is not None and not distributed:
             raise ValueError(
                 "forward(devices=...) requires distributed=True; "
@@ -1475,10 +1414,8 @@ class _ExecuteMixin:
             conformal=conformal, tfsf_material_overrides=(eps_override, sigma_override, mu_r_override), realization_options=(subpixel_smoothing, conformal),
             pec_mask_override=pec_mask_override, pec_occupancy_override=pec_occupancy_override)
 
-        # ---- (2,4) stencil fence: reject order=4 on unsupported lanes ----
         self._check_stencil_order_supported(distributed=distributed)
 
-        # ---- W6.3 unified lane dispatch: one place decides + rejects ----
         plan = self._dispatch_plan(
             mode="forward", subpixel_smoothing=subpixel_smoothing,
             diagnostics=_solve_assembly.diagnostics,
@@ -1524,9 +1461,6 @@ class _ExecuteMixin:
                 if float(p.impedance) > 0.0 and p.extent is not None),
                 port_s11_freqs=port_s11_freqs, spec=ringdown)
 
-        # WP 4-E: rlc_values_override is only wired on the uniform lane.  Fail
-        # loudly rather than silently returning a zero gradient on a lane that
-        # does not iterate self._lumped_rlc in forward().
         if rlc_values_override is not None and plan.lane != "fwd_uniform":
             raise RfxUnsupported(
                 "forward(rlc_values_override=...) is only supported on the "
@@ -1536,10 +1470,6 @@ class _ExecuteMixin:
                 "add_lumped_rlc elements)."
             )
 
-        # Reactive Kerr χ³ is threaded through the shared _run scan on the
-        # UNIFORM forward lane only.  The non-uniform / distributed forward lanes
-        # discard kerr_chi3, so a Kerr material there would silently give LINEAR
-        # physics (and a linear gradient) — fail loud on those lanes only.
         if (plan.lane != "fwd_uniform"
                 and any(getattr(m, "chi3", 0.0) != 0.0 for m in self._materials.values())):
             raise NotImplementedError(
@@ -1549,19 +1479,12 @@ class _ExecuteMixin:
                 "for differentiable nonlinear (Kerr) design."
             )
 
-        # mu_r_override is wired only on the uniform lane; the NU/distributed
-        # material-override paths do not thread it, so fail loud instead of
-        # silently dropping it to a zero-gradient no-op.
         if mu_r_override is not None and plan.lane != "fwd_uniform":
             raise NotImplementedError(
                 "mu_r_override (differentiable permeability) is supported only on "
                 f"the uniform single-device forward lane, not {plan.lane!r}."
             )
 
-        # design box: the lanes that carry it. The distributed
-        # runners never see ``design_box``, so without this they
-        # would run the BACKGROUND design variable and return a zero
-        # gradient — a silent wrong answer.
         _design_requested = (design_box is not None
                              or design_eps_override is not None
                              or design_sigma_override is not None
@@ -1589,11 +1512,6 @@ class _ExecuteMixin:
         if plan.lane == "fwd_nonuniform":
             _nu_design_spec = None
             if _design_requested:
-                # the corners resolve against the GRADED grid, whose
-                # z cell edges are not a multiple of any dx. Everything the
-                # resolved step context decides is
-                # ``rfx.model.resolve_design_box``'s, from
-                # ``_build_nu_scan``.
                 _nu_design_spec, _ = self._resolve_design_box_override(
                     self._build_nonuniform_grid(),
                     design_box=design_box,
@@ -1641,7 +1559,6 @@ class _ExecuteMixin:
                 result, n_steps=plan.n_steps, num_periods=num_periods, context="forward"),
                 design_sigma=design_sigma_override, sigma_override=sigma_override, design_eps=design_eps_override, n_steps=plan.n_steps, dt=_nu_grid.dt)
 
-        # ---- Uniform forward lane (plan.lane == "fwd_uniform") ----
         n_steps = plan.n_steps
         conductors, grid, assembly_inputs, _fwd_sheet_specs, _fwd_pec_sheets, _fwd_pec_wires = _conductors.uniform_solve_inputs(_solve_assembly)
         materials, debye_spec, lorentz_spec, pec_mask, pec_shapes, _, kerr_chi3 = assembly_inputs
@@ -1657,29 +1574,7 @@ class _ExecuteMixin:
         if n_steps is None:
             n_steps = grid.num_timesteps(num_periods=num_periods)
 
-        # node-thin sheet ctx against the realized PEC edges of this
-        # forward run (PEC wins on overlapping edges).  The PEC
-        # sheets AND WIRES belong in that realization too — they own no
-        # cell, so the "is there any PEC?" question cannot be asked of
-        # ``pec_mask`` and the sheet list alone.  Passing ``pec_edge_masks=None`` for a filament-only model lets the
-        # lossy operator write field back onto the wire's PEC edge.
-        #
-        # ``periodic=`` on the OUTER call is the same requirement:
-        # the builder realizes the f0 footprint's own edges, and on a
-        # periodic axis the seam edge (node n-1 to node 0) is in the sheet.
-        # Without the flags it is zero-padded away, so the seam carries no
-        # loss — measured on an x-periodic f0 sheet at dx = 2 mm, 35 loaded
-        # Ex edges through run() against 30 through forward().
-        # ``self._periodic_flags()`` is the single spelling.
         _fwd_sheet_ctx = _conductors.forward_sheet_context(conductors, pec_mask)
-        # the same UPML refusal run_uniform carries. forward() reaches
-        # the solver by its own route (it never enters run_uniform), so
-        # WITHOUT this the eps_override / forward() channel silently ran the
-        # combination run() refuses: _forward_from_materials passes
-        # boundary='upml' straight through, simulation.py applies
-        # apply_upml_e and then lets the sheet operator overwrite that
-        # split-field E at its edges. Gated on self._boundary alone, exactly
-        # like run_uniform, so the two channels accept the same configs.
         if _fwd_sheet_ctx is not None and self._boundary == "upml":
             raise ValueError(
                 "surface-impedance (surface_impedance_f0) sheets are not "
@@ -1708,14 +1603,6 @@ class _ExecuteMixin:
                 holds_ports=design_box_holds_ports,
             )
         if _design_spec is not None:
-            # The design permittivity sets the precision of the material
-            # arithmetic, exactly as an ``eps_override`` array does — that
-            # path replaces ``eps_r`` outright, so a float64 override makes
-            # the whole grid's coefficients float64. Without this the two
-            # halves of one grid would be stepped at two precisions: the
-            # float32 rounding of ``eps_r * EPS_0`` alone moves the field by
-            # ~1e-7 relative, which is 1e9 x the difference between the two
-            # formulations. ``_assemble_materials`` pins float32, so the promotion belongs here.
             materials = apply_material_overrides(materials, design_box=_design_spec)
 
         _fwd_call = functools.partial(
@@ -1767,7 +1654,6 @@ class _ExecuteMixin:
         return with_conductivity_record(self._attach_run_settling_witness(_res, n_steps=n_steps, num_periods=num_periods, context="forward"),
             design_sigma=design_sigma_override, sigma_override=sigma_override, design_eps=design_eps_override, n_steps=n_steps, dt=getattr(_res, "dt", grid.dt))
 
-    # ---- run ----
 
     def run(
         self,
