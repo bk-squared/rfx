@@ -118,8 +118,11 @@ def test_metadata_immutability_and_dense_copy(plane_pair):
                                (np.take, (dense, 0, 0, mask))):
             with pytest.raises(ValueError, match='output array is read-only'):
                 function(*args)
-        with pytest.raises(ValueError, match='truth value'):
-            bool(mask)
+        if isinstance(mask, SheetFootprint):
+            assert bool(mask) is True
+        else:
+            with pytest.raises(ValueError, match='truth value'):
+                bool(mask)
         assert_same(np.asarray(mask), dense)
         assert_same(mask.__jax_array__(), dense)
         copied = mask.copy()
@@ -657,8 +660,8 @@ def test_inspection_bit_identity_and_sparse_storage(monkeypatch, scenario, norma
     expected = normalized((record, report, issues))
     for entity in record.entities:
         if entity.kind == 'sheet':
-            assert isinstance(entity.mask, SparsePlaneMask)
-            assert all(isinstance(m, SparsePlaneMask) for m in entity.edge_masks)
+            assert isinstance(entity._sparse_mask, SparsePlaneMask)
+            assert all(isinstance(m, SparsePlaneMask) for m in entity._sparse_edge_masks)
             assert entity.sheet.footprint.mask.ndim == 2
             assert not entity.mask.flags.writeable
             for actual, oracle in zip(entity.edge_masks, dense_edges(entity.sheet, record.periodic), strict=True):
@@ -706,14 +709,14 @@ def test_multisheet_peak_and_retained_memory(side, entrypoint):
             tracemalloc.stop()
             record = sim.realized_geometry()
             masks = [m for entity in record.entities if entity.kind == 'sheet'
-                     for m in (entity.mask, *entity.edge_masks)]
+                     for m in (entity._sparse_mask, *entity._sparse_edge_masks)]
             assert len(masks) == 4 * count
             assert all(isinstance(m, SparsePlaneMask) for m in masks)
             assert sum(m.crop.nbytes for m in masks) <= count * 4 * 16
             for entity in record.entities:
                 if entity.kind == 'sheet':
-                    assert entity.mask.crop.ndim == 2
-                    assert all(m.crop.ndim == 2 for m in entity.edge_masks)
+                    assert entity._sparse_mask.crop.ndim == 2
+                    assert all(m.crop.ndim == 2 for m in entity._sparse_edge_masks)
             measurements.append((retained, peak))
             del result, record, sim, masks
         for column in (0, 1):
@@ -956,3 +959,45 @@ def test_public_sheet_identity():
     assert first.footprint != second.footprint
     with pytest.raises(TypeError):
         hash(SparsePlaneMask.from_footprint(first.footprint))
+
+
+@pytest.mark.parametrize('scenario', ('uniform', 'lossy', 'refused', 'junction'))
+def test_public_entity_masks_are_fresh_ndarrays(monkeypatch, scenario):
+    import jax
+    import jax.numpy as jnp
+    sim = inspection_model(scenario)
+    record = sim.realized_geometry()
+    with monkeypatch.context() as patch:
+        install_dense_oracle(patch)
+        oracle = inspection_model(scenario).realized_geometry()
+    for entity, expected in zip(record.entities, oracle.entities, strict=True):
+        assert type(entity.mask) is np.ndarray
+        assert entity.mask is not entity.mask
+        assert_same(entity.mask, expected.mask)
+        assert entity.mask.dtype == bool and not entity.mask.flags.writeable
+        for actual, dense in zip(entity.edge_masks, expected.edge_masks, strict=True):
+            assert type(actual) is np.ndarray
+            assert_same(actual, dense)
+            assert actual.dtype == bool and not actual.flags.writeable
+        assert all(a is not b for a, b in zip(entity.edge_masks, entity.edge_masks, strict=True))
+        mask = entity.mask
+        dense = expected.mask
+        assert_same(jnp.sum(mask), jnp.sum(dense))
+        assert_same(jnp.where(mask, 1, 0), jnp.where(dense, 1, 0))
+        assert int(jax.jit(lambda m: m.sum())(mask)) == int(dense.sum())
+        assert_same(mask / 2, dense / 2)
+        with np.errstate(divide='ignore', invalid='ignore'):
+            assert_same(np.ones(mask.shape) / mask, np.ones(dense.shape) / dense)
+        assert mask.argmin() == dense.argmin()
+        assert (True in mask) == (True in dense)
+        if entity.kind == 'sheet':
+            assert isinstance(entity._sparse_mask, SparsePlaneMask)
+            assert all(isinstance(m, SparsePlaneMask) for m in entity._sparse_edge_masks)
+            assert bool(entity.sheet.footprint) is True
+        assert {'mask', 'edge_masks'} <= {f.name for f in fields(entity)}
+        copied = replace(entity, mask=mask, edge_masks=entity.edge_masks)
+        assert_same(copied.mask, dense)
+        assert_same(copied.edge_masks, expected.edge_masks)
+        if entity.kind == 'sheet':
+            assert isinstance(copied._sparse_mask, SparsePlaneMask)
+            assert all(isinstance(m, SparsePlaneMask) for m in copied._sparse_edge_masks)

@@ -476,6 +476,9 @@ class SheetFootprint(_PlaneArray):
     __ne__ = object.__ne__
     __hash__ = object.__hash__
 
+    def __bool__(self):
+        return True
+
     shape: tuple[int, int, int]
     normal_axis: int
     plane: int

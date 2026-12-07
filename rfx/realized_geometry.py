@@ -50,8 +50,8 @@ class EntityGeometry:
     n_cells: int
     plane: tuple[int, int, float] | None
     wall_planes: tuple[tuple[int, ...], ...]
-    mask: np.ndarray | SparsePlaneMask | None
-    edge_masks: tuple[np.ndarray | SparsePlaneMask, ...]
+    mask: np.ndarray | None
+    edge_masks: tuple[np.ndarray, ...]
     error: str | None = None
     sheet: object = None
     declared_bounds_m: tuple | None = None
@@ -69,6 +69,43 @@ class EntityGeometry:
     realized_footprint_area_m2: float | None = None
     declared_footprint_area_m2: float | None = None
     edge_note: str | None = None
+
+
+class _EntityMask:
+    """Keep dataclass inputs privately and materialize immutable public arrays."""
+
+    def __init__(self, storage, *, multiple=False):
+        self.storage = storage
+        self.multiple = multiple
+
+    def __get__(self, entity, owner=None):
+        if entity is None:
+            return self
+        value = getattr(entity, self.storage)
+        def dense(mask):
+            if mask is None:
+                return None
+            array = np.asarray(mask, dtype=bool)
+            return np.frombuffer(array.tobytes(), dtype=bool).reshape(array.shape)
+        return tuple(dense(mask) for mask in value) if self.multiple else dense(value)
+
+    def __set__(self, entity, value):
+        def stored(mask):
+            if (mask is None or isinstance(mask, SparsePlaneMask)
+                    or entity.kind != 'sheet' or entity.plane is None):
+                return mask
+            axis, plane, _ = entity.plane
+            array = np.asarray(mask, dtype=bool)
+            section = np.take(array, plane, axis=axis)
+            if np.count_nonzero(array) != np.count_nonzero(section):
+                return mask
+            return SparsePlaneMask.from_plane(array.shape, axis, plane, section)
+        value = tuple(stored(mask) for mask in value) if self.multiple else stored(value)
+        object.__setattr__(entity, self.storage, value)
+
+
+EntityGeometry.mask = _EntityMask('_sparse_mask')
+EntityGeometry.edge_masks = _EntityMask('_sparse_edge_masks', multiple=True)
 
 
 @dataclass(frozen=True)

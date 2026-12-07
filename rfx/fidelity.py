@@ -57,7 +57,7 @@ def _entity_mask(entry, sim, grid, nonuniform, *, pec_volume: bool = False, reco
                if row.label == f"{prefix}[{index}]")
     if row.mask_error is not None:
         raise ValueError(row.mask_error)
-    return row.mask
+    return row._sparse_mask
 
 
 def _declared_material(sim, name):
