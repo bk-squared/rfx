@@ -67,6 +67,8 @@ def _integer_index(value):
 class _PlaneArray:
     """Shared NumPy protocol for a single boolean plane and implicit zeros."""
 
+    shape: tuple[int, int, int]
+
     ndim = 3
     dtype = np.dtype(bool)
     __array_priority__ = 1000
@@ -127,14 +129,12 @@ class _PlaneArray:
 
     __rxor__ = __xor__
 
-    def _parts(self):
-        if isinstance(self, SheetFootprint):
-            return self.normal_axis, self.plane, (0, 0), self.mask
-        return self.normal_axis, self.plane, self.origin, self.crop
+    def _parts(self) -> tuple[int | None, int | None, tuple[int, int], np.ndarray]:
+        raise NotImplementedError
 
     def nonzero(self):
         a, k, origin, crop = self._parts()
-        if a is None:
+        if a is None or k is None:
             return tuple(np.empty(0, dtype=np.intp) for _ in range(3))
         uv = np.nonzero(crop)
         coords = iter(uv[i] + origin[i] for i in range(2))
@@ -152,7 +152,7 @@ class _PlaneArray:
         remaining = tuple(t for t in range(3) if t not in axes)
         result_dtype = (np.dtype(np.int_) if dtype is None else np.dtype(dtype)) if name == 'sum' else bool
         result = np.zeros(tuple(self.shape[t] for t in remaining), dtype=result_dtype)
-        if a is not None:
+        if a is not None and k is not None:
             uv = tuple(t for t in range(3) if t != a)
             full = {a: self.shape[a] == 1}
             full.update({t: origin[p] == 0 and crop.shape[p] == self.shape[t] for p, t in enumerate(uv)})
@@ -197,38 +197,38 @@ class _PlaneArray:
         fixed, ranges = {}, {}
         for t, idx in enumerate(indices):
             if _integer_index(idx):
-                k = int(idx)
-                if not -self.shape[t] <= k < self.shape[t]:
-                    raise IndexError(f"index {k} is out of bounds for axis {t} with size {self.shape[t]}")
-                fixed[t] = k % self.shape[t]
+                pos = int(idx)
+                if not -self.shape[t] <= pos < self.shape[t]:
+                    raise IndexError(f"index {pos} is out of bounds for axis {t} with size {self.shape[t]}")
+                fixed[t] = pos % self.shape[t]
             else:
                 ranges[t] = range(*idx.indices(self.shape[t]))
         a, k, origin, crop = self._parts()
         if not ranges:
-            if a is None or fixed[a] != k:
+            if a is None or k is None or fixed[a] != k:
                 return np.bool_(False)
             uv = tuple(t for t in range(3) if t != a)
-            local = tuple(fixed[t] - origin[p] for p, t in enumerate(uv))
-            if any(i < 0 or i >= crop.shape[p] for p, i in enumerate(local)):
+            local_pt = tuple(fixed[t] - origin[p] for p, t in enumerate(uv))
+            if any(i < 0 or i >= crop.shape[p] for p, i in enumerate(local_pt)):
                 return np.bool_(False)
-            return np.bool_(crop[local])
+            return np.bool_(crop[local_pt])
         result = np.zeros(tuple(len(r) for r in ranges.values()), dtype=bool)
-        if a is None or (a in fixed and fixed[a] != k) or (a in ranges and k not in ranges[a]):
+        if a is None or k is None or (a in fixed and fixed[a] != k) or (a in ranges and k not in ranges[a]):
             return result
         uv = tuple(t for t in range(3) if t != a)
         selected, destinations = [], {}
         for p, t in enumerate(uv):
             if t in fixed:
-                local = fixed[t] - origin[p]
-                if not 0 <= local < crop.shape[p]:
+                local_i = fixed[t] - origin[p]
+                if not 0 <= local_i < crop.shape[p]:
                     return result
-                selected.append(np.array([local], dtype=np.intp))
+                selected.append(np.array([local_i], dtype=np.intp))
             else:
                 r = ranges[t]
-                local = np.arange(crop.shape[p], dtype=np.intp)
-                global_indices = local + origin[p]
+                local_arr = np.arange(crop.shape[p], dtype=np.intp)
+                global_indices = local_arr + origin[p]
                 keep = np.array([int(i) in r for i in global_indices], dtype=bool)
-                selected.append(local[keep])
+                selected.append(local_arr[keep])
                 destinations[t] = (global_indices[keep] - r.start) // r.step
         if a in ranges:
             destinations[a] = np.array([(k - ranges[a].start) // ranges[a].step], dtype=np.intp)
@@ -240,7 +240,7 @@ class _PlaneArray:
 
     def plane_2d(self, axis: int, k: int) -> np.ndarray:
         axis = _axis_index(axis)
-        index = [slice(None)] * 3
+        index: list[int | slice] = [slice(None)] * 3
         index[axis] = k
         return self[tuple(index)]
 
@@ -298,6 +298,9 @@ class SparsePlaneMask(_PlaneArray):
     origin: tuple[int, int]
     crop: np.ndarray
 
+    def _parts(self) -> tuple[int | None, int | None, tuple[int, int], np.ndarray]:
+        return self.normal_axis, self.plane, self.origin, self.crop
+
     def __post_init__(self):
         shape = tuple(int(n) for n in self.shape)
         if len(shape) != 3 or any(n <= 0 for n in shape):
@@ -309,7 +312,7 @@ class SparsePlaneMask(_PlaneArray):
             if k is not None or origin != (0, 0) or crop.shape != (0, 0):
                 raise ValueError("invalid empty SparsePlaneMask")
         else:
-            if not _integer_index(a) or a not in (0, 1, 2) or not _integer_index(k) or not 0 <= k < shape[a]:
+            if k is None or not _integer_index(a) or a not in (0, 1, 2) or not _integer_index(k) or not 0 <= k < shape[a]:
                 raise ValueError("invalid plane")
             uv = tuple(t for t in range(3) if t != a)
             if (crop.ndim != 2 or len(origin) != 2 or any(n == 0 for n in crop.shape)
@@ -354,8 +357,8 @@ class SparsePlaneMask(_PlaneArray):
 
     def __array__(self, dtype=None, copy=None):
         result = np.zeros(self.shape, dtype=bool if dtype is None else dtype)
-        if self.normal_axis is not None:
-            index = []
+        if self.normal_axis is not None and self.plane is not None:
+            index: list[int | slice] = []
             p = 0
             for t in range(3):
                 if t == self.normal_axis:
@@ -367,14 +370,14 @@ class SparsePlaneMask(_PlaneArray):
         return result
 
     def occupied_ranges(self):
-        if self.normal_axis is None:
+        if self.normal_axis is None or self.plane is None:
             return ()
         uv = iter((o, o + n - 1) for o, n in zip(self.origin, self.crop.shape))
         return tuple((self.plane, self.plane) if t == self.normal_axis else next(uv) for t in range(3))
 
     def occupied_planes(self, axis):
         axis = _axis_index(axis)
-        if self.normal_axis is None:
+        if self.normal_axis is None or self.plane is None:
             return []
         if axis == self.normal_axis:
             return [self.plane]
@@ -382,7 +385,7 @@ class SparsePlaneMask(_PlaneArray):
         return (np.flatnonzero(self.crop.any(axis=1 - pos)) + self.origin[pos]).tolist()
 
     def contact_faces_flat(self, normal):
-        if self.normal_axis is None:
+        if self.normal_axis is None or self.plane is None:
             return np.empty(0, dtype=np.intp)
         if normal != self.normal_axis:
             metal = np.asarray(self, bool).copy()
@@ -408,6 +411,9 @@ class SheetFootprint(_PlaneArray):
     normal_axis: int
     plane: int
     mask: np.ndarray
+
+    def _parts(self) -> tuple[int | None, int | None, tuple[int, int], np.ndarray]:
+        return self.normal_axis, self.plane, (0, 0), self.mask
 
     def __post_init__(self):
         shape = tuple(int(n) for n in self.shape)
@@ -466,4 +472,5 @@ class SheetFootprint(_PlaneArray):
         if layers.size and (layers.size != 1 or int(layers[0]) != plane):
             raise ValueError(f"SheetSpec footprint must occupy exactly its own plane "
                              f"{plane} along {'xyz'[normal_axis]}; found layers {layers.tolist()}")
-        return cls(fp.shape, normal_axis, plane, np.take(fp, plane, axis=normal_axis))
+        return cls((int(fp.shape[0]), int(fp.shape[1]), int(fp.shape[2])),
+                   normal_axis, plane, np.take(fp, plane, axis=normal_axis))

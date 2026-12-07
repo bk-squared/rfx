@@ -644,7 +644,7 @@ def sheet_spec_from_shape(shape, coords: GridCoords, cell_sizes=None, *,
         shape, coords, cell_sizes, normal_axis=normal_axis, name=name, lane=lane,
         refuse_thick=refuse_thick, grid=grid, nominal_grid=nominal_grid)
     coords, cell_sizes, lo, hi, a, node_axes, requested_mid, plane = setup
-    shape_3 = tuple(len(line) for line in node_axes)
+    shape_3 = (len(node_axes[0]), len(node_axes[1]), len(node_axes[2]))
     is_box = getattr(shape, "corner_lo", None) is not None
     if is_box:
         def axis_sample(t, line):
