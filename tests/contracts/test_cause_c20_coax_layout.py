@@ -335,12 +335,14 @@ def test_transition_and_two_port_assemblers_mask_refused_bin():
 
 def test_concrete_and_jit_status_and_nan_positions():
     from rfx.measurement.coax_port import coax_port_s11
-    from rfx.measurement.ports import coax_owner
+    from rfx.measurement.plan import Owner,ReferencePlane
     sim=scene()
     grid,realized=layout(sim)
-    owner=coax_owner(grid,port_id=0,plane_indices=realized.plane_indices,
-        center_xy=(.012,.012),pin_radius=.001,outer_radius=.006,
-        frequencies=np.array([1.5e9,3e9]),reference_index=realized.reference_index)
+    refs=tuple(ReferencePlane(f'probe:{i}',2,int(p),float(grid.node_of(2,int(p))))
+        for i,p in enumerate(realized.plane_indices))
+    refs+=(ReferencePlane('deembedding',2,realized.reference_index,
+        float(grid.node_of(2,realized.reference_index))),)
+    owner=Owner('coax_port:0:mode:0','coax',(),np.array([1.5e9,3e9]),refs)
     z=(np.asarray(realized.plane_indices)-realized.reference_index)*grid.dx
     v=np.stack((np.exp(120j*z)+.3*np.exp(-120j*z),np.exp(250*z)),axis=-1)
     def extract(value):
@@ -399,12 +401,21 @@ def test_declared_t1e3_rule_receipts():
 @pytest.mark.parametrize('face',['top','bottom'])
 def test_port_layout_fraction_gap(face):
     sim=scene(dz=.0003,face=face,radii=(.0003,.0015))
-    grid,realized=layout(sim)
-    far=realized.z_hi_index if face=='top' else realized.z_lo_index+1
-    direction=1 if face=='top' else -1
-    assert realized.feed_index==far-direction*7
-    n=far-3-grid.pad_z_lo if face=='top' else far+3-grid.pad_z_lo
-    assert realized.source_index==grid.pad_z_lo+n-direction*(n%2)-direction*6
+    grid=sim._build_grid()
+    pads=tuple(getattr(grid,f'pad_{a}_{side}') for a in 'xyz' for side in ('lo','hi'))
+    for dz,gap in ((np.nextafter(.0003,0),6),(.0003,5),(np.nextafter(.0003,1),5)):
+        proxy=SimpleNamespace(**grid.__dict__)
+        proxy.dx=dz
+        proxy.shape=grid.shape
+        proxy.position_to_index=grid.position_to_index
+        proxy.is_constant=grid.is_constant
+        proxy.cells=grid.cells
+        realized=coax_port_layout(proxy,sim._coaxial_ports[0],absorber_pads=pads,freq_max=sim._freq_max)
+        far=grid.shape[2]-grid.pad_z_hi-2 if face=='top' else grid.pad_z_lo+1
+        direction=1 if face=='top' else -1
+        assert realized.feed_index==far-direction*(gap+2)
+        n=far-3-grid.pad_z_lo if face=='top' else far+3-grid.pad_z_lo
+        assert realized.source_index==grid.pad_z_lo+n-direction*(n%2)-direction*(gap+1)
 
 
 @pytest.mark.parametrize('entry',['compute_coaxial_line_reflection','compute_coaxial_two_port','compute_coax_msl_transition'])
