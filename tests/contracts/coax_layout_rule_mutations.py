@@ -60,6 +60,8 @@ def main():
     import tempfile
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--collect',action='store_true')
+    parser.add_argument('--cpu',type=int,default=4)
+    parser.add_argument('--mem',type=int,default=7)
     parser.add_argument('--output',type=Path,default=Path(tempfile.gettempdir())/'coax-layout-mutations')
     args=parser.parse_args()
     output=args.output
@@ -103,7 +105,8 @@ def main():
                 mutated=mutated.replace(old,new,1)
             try:
                 target.write_text(mutated)
-                result=subprocess.run([labrun,'--submit-only','--','python3','-m','pytest',
+                result=subprocess.run([labrun,'--submit-only','--cpu',str(args.cpu),'--mem',str(args.mem),
+                    '--exact-size','--','python3','-m','pytest',
                     'tests/contracts/test_cause_c20_coax_layout.py','-m','not slow','-q'],
                     cwd=ROOT,text=True,stdout=subprocess.PIPE,stderr=subprocess.STDOUT)
             finally:
