@@ -1007,7 +1007,7 @@ LANE_GATES: dict[str, dict[Row, Callable | dict]] = {
         'grid layout': _coax_grid_condition,
     }} for lane in ('run_uniform', 'fwd_uniform')},
     "run_subgridded": {
-        ("_precision", ""): {"precision='mixed' is not supported on run_subgridded: SBP-SAT interface coupling stores coarse/fine face fields in float16 without characterization; use precision='float32' or 'float64'.": lambda sim, grid, args: sim._precision != "mixed"},
+        ("_precision", ""): {"precision='mixed' is not supported on run_subgridded because SBP-SAT interface coupling stores coarse/fine face fields in float16 without characterization; use precision='float32' or 'float64'.": lambda sim, grid, args: sim._precision != "mixed"},
         **{row: _guarded_lid for row in _LID_ROWS},
         ("_refinement", "slab"): lambda sim, grid: (
             sim._refinement.get("validation", "production") in {"research", "off"}),
@@ -1068,6 +1068,8 @@ def message(lane: str, rows, sim, run_args=None, grid=None) -> str:
     for row in rows:
         gate = LANE_GATES.get(lane, {}).get(row)
         if isinstance(gate, dict):
+            if lane == "run_subgridded" and row == ("_precision", ""):
+                return _gate_failure(gate, sim, grid, run_args)
             return f"{lane}: {ROW_WORDS[row]} requires {_gate_failure(gate, sim, grid, run_args)}"
     if lane not in CALCULATORS and ("_coaxial_ports", "coax_port") in rows:
         return _coax_lane_refusal(lane)

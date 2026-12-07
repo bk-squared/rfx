@@ -244,7 +244,6 @@ def _subprocess_distributed(precision):
 
 def test_c11_r259_mixed_precision_graded_and_distributed(monkeypatch):
     from rfx.runners._admission import admit
-    from rfx.errors import RfxUnsupported
     from rfx.stepping import graded_setup
     observed = []
     original = graded_setup.init_state
@@ -268,7 +267,7 @@ def test_c11_r259_mixed_precision_graded_and_distributed(monkeypatch):
         assert _relative(fields, baseline_fields) < .02
     subgrid = _box("mixed", boundary="pec")
     subgrid.add_refinement((.002, .008), ratio=2, validation="research")
-    with pytest.raises(RfxUnsupported, match="SBP-SAT interface coupling stores coarse/fine face fields in float16"):
+    with pytest.raises(NotImplementedError, match="SBP-SAT interface coupling stores coarse/fine face fields in float16"):
         admit(subgrid, "run_subgridded")
     _subprocess_distributed("mixed")
 
@@ -296,7 +295,7 @@ def test_c11_r290_subgridded_float64(monkeypatch):
                 sim.add(Box((.005, .003, .005), (.007, .005, .007)), material="fine_dielectric")
             sim.add_source((.004, .004, .004), "ez", amplitude_kind="field")
             sim.add_probe((.004, .004, .006), "ez")
-            result = sim.run(n_steps=3, skip_preflight=True)
+            result = sim.run(n_steps=20, skip_preflight=True)
             assert result.time_series.dtype == jnp.float64
             assert np.max(np.abs(np.asarray(result.time_series))) > 0
             if topology == "stage2_disjoint_3d":
