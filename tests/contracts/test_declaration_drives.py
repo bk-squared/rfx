@@ -107,3 +107,15 @@ def test_design_time_recorded_plane_refusal():
     with pytest.raises(UnsupportedDesignFeature) as error:
         design_to_dict(sim)
     assert str(error.value) == 'a time-recorded DFT plane selection is driver state the design document does not carry'
+
+
+def test_passive_port_cell_stays_source_dominated():
+    """A probe on an ``excite=False`` port's cell keeps the flag it had before the drive registry."""
+    from rfx import Simulation
+    sim = Simulation(freq_max=10e9, domain=(.01, .01, .01), dx=.001, boundary="pec")
+    sim.add_port((.005, .005, .005), component="ez", impedance=50.0, excite=False)
+    sim.add_source((.003, .003, .003), component="ez")
+    sim.add_probe((.005, .005, .005), component="ez")
+    sim.add_probe((.007, .007, .007), component="ez")
+    result = sim.run(n_steps=3, skip_preflight=True)
+    assert [row[2] for row in sim._settling_probe_selection(result)] == [1, 0]

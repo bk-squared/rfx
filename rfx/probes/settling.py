@@ -60,7 +60,7 @@ def drive_cells(grid, *entry_groups, sim=None):
     cells: set[tuple[int, int, int]] = set()
     if sim is not None:
         from rfx._declarations import drive_groups
-        point = dict(drive_groups(sim))
+        point = dict(drive_groups(sim, include_passive=True))
         entry_groups = (point["_ports"], point["_msl_ports"], *entry_groups)
     for entries in entry_groups:
         for entry in entries or ():

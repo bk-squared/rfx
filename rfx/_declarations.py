@@ -89,7 +89,8 @@ def drive_groups(sim, *, include_passive=False):
     for name in DRIVE_DECLARATIONS:
         value = getattr(sim, name, None)
         entries = (value,) if name == "_tfsf" and value is not None else (() if name == "_tfsf" else value or ())
-        yield name, tuple(entry for entry in entries if include_passive or getattr(entry, "excite", True))
+        yield name, tuple(entry for entry in entries if include_passive or getattr(entry, "excite", True)
+                          or getattr(entry, "is_soft_source", False))
 
 
 def drives(sim):
