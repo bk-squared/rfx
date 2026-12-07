@@ -36,7 +36,7 @@ def _capture(monkeypatch, sim, **request):
 
 def _centres(grid, entries):
     """Cell centres of the uniform realized index triples."""
-    widths = tuple(float(getattr(grid, 'd' + a, grid.dx)) for a in 'xyz')
+    widths = {a: float(getattr(grid, 'd' + a, grid.dx)) for a in 'xyz'}
     return np.array([[float(grid.node_of(a, int(i))) + widths[a] / 2
                       for a, i in zip('xyz', (e.i, e.j, e.k))] for e in entries])
 
@@ -77,7 +77,7 @@ def _t_scene():
     sim = Simulation(freq_max=10e9, domain=(.06, .06, .06), dx=.0015,
                      boundary='cpml', cpml_layers=8)
     sim.add_tfsf_source(closed_box=True)
-    sim.add(Box((.025, .025, .025), (.035, .035, .035)), material='pec')
+    sim.add(Box((.0255, .0255, .0255), (.0345, .0345, .0345)), material='pec')
     grid = sim._build_grid()
     bounds = sim.tfsf_box_indices()
     low = tuple(float(grid.node_of(a, bounds[a][0] - 2)) for a in 'xyz')
