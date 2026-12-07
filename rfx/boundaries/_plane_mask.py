@@ -65,7 +65,7 @@ def _integer_index(value):
 
 
 class _PlaneArray:
-    """Shared NumPy protocol for a single boolean plane and implicit zeros."""
+    """Plane queries stay sparse; ndarray operators and inspection methods densify."""
 
     shape: tuple[int, int, int]
 
@@ -96,14 +96,78 @@ class _PlaneArray:
     def __jax_array__(self):
         return np.asarray(self)
 
-    def copy(self):
-        return np.asarray(self, dtype=bool)
+    @property
+    def T(self):
+        return np.asarray(self).T
 
-    def astype(self, dtype, copy=True):
-        return np.asarray(self, dtype=dtype)
+    def copy(self, *args, **kwargs):
+        return np.asarray(self).copy(*args, **kwargs)
 
-    def ravel(self):
-        return np.asarray(self, dtype=bool).ravel()
+    def astype(self, *args, **kwargs):
+        return np.asarray(self).astype(*args, **kwargs)
+
+    def ravel(self, *args, **kwargs):
+        return np.asarray(self).ravel(*args, **kwargs)
+
+    def flatten(self, *args, **kwargs):
+        return np.asarray(self).flatten(*args, **kwargs)
+
+    def reshape(self, *args, **kwargs):
+        return np.asarray(self).reshape(*args, **kwargs)
+
+    def transpose(self, *args, **kwargs):
+        return np.asarray(self).transpose(*args, **kwargs)
+
+    def max(self, *args, **kwargs):
+        return np.asarray(self).max(*args, **kwargs)
+
+    def min(self, *args, **kwargs):
+        return np.asarray(self).min(*args, **kwargs)
+
+    def mean(self, *args, **kwargs):
+        return np.asarray(self).mean(*args, **kwargs)
+
+    def tolist(self, *args, **kwargs):
+        return np.asarray(self).tolist(*args, **kwargs)
+
+    def argmax(self, *args, **kwargs):
+        return np.asarray(self).argmax(*args, **kwargs)
+
+    def __mul__(self, other):
+        return np.asarray(self) * _dense_masks(other)
+
+    def __rmul__(self, other):
+        return _dense_masks(other) * np.asarray(self)
+
+    def __add__(self, other):
+        return np.asarray(self) + _dense_masks(other)
+
+    def __radd__(self, other):
+        return _dense_masks(other) + np.asarray(self)
+
+    def __sub__(self, other):
+        return np.asarray(self) - _dense_masks(other)
+
+    def __rsub__(self, other):
+        return _dense_masks(other) - np.asarray(self)
+
+    def __and__(self, other):
+        return np.asarray(self) & _dense_masks(other)
+
+    def __rand__(self, other):
+        return _dense_masks(other) & np.asarray(self)
+
+    def __or__(self, other):
+        return np.asarray(self) | _dense_masks(other)
+
+    def __ror__(self, other):
+        return _dense_masks(other) | np.asarray(self)
+
+    def __xor__(self, other):
+        return np.asarray(self) ^ _dense_masks(other)
+
+    def __rxor__(self, other):
+        return _dense_masks(other) ^ np.asarray(self)
 
     def __eq__(self, other):
         return np.asarray(self) == _dense_masks(other)
@@ -111,23 +175,23 @@ class _PlaneArray:
     def __ne__(self, other):
         return np.asarray(self) != _dense_masks(other)
 
+    def __lt__(self, other):
+        return np.asarray(self) < _dense_masks(other)
+
+    def __le__(self, other):
+        return np.asarray(self) <= _dense_masks(other)
+
+    def __gt__(self, other):
+        return np.asarray(self) > _dense_masks(other)
+
+    def __ge__(self, other):
+        return np.asarray(self) >= _dense_masks(other)
+
+    def __neg__(self):
+        return -np.asarray(self)
+
     def __invert__(self):
         return ~np.asarray(self)
-
-    def __and__(self, other):
-        return np.asarray(self) & _dense_masks(other)
-
-    __rand__ = __and__
-
-    def __or__(self, other):
-        return np.asarray(self) | _dense_masks(other)
-
-    __ror__ = __or__
-
-    def __xor__(self, other):
-        return np.asarray(self) ^ _dense_masks(other)
-
-    __rxor__ = __xor__
 
     def _parts(self) -> tuple[int | None, int | None, tuple[int, int], np.ndarray]:
         raise NotImplementedError
@@ -353,7 +417,7 @@ class SparsePlaneMask(_PlaneArray):
 
     @property
     def nbytes(self):
-        return int(self.crop.nbytes)
+        return self.size * self.dtype.itemsize
 
     def __array__(self, dtype=None, copy=None):
         result = np.zeros(self.shape, dtype=bool if dtype is None else dtype)
@@ -405,7 +469,11 @@ class SparsePlaneMask(_PlaneArray):
 
 @dataclass(frozen=True, eq=False)
 class SheetFootprint(_PlaneArray):
-    """Host plane storage with an uncached, compatible 3-D inspection view."""
+    """Host plane storage with dense inspection and identity equality and hashing."""
+
+    __eq__ = object.__eq__
+    __ne__ = object.__ne__
+    __hash__ = object.__hash__
 
     shape: tuple[int, int, int]
     normal_axis: int

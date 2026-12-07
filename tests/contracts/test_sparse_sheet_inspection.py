@@ -91,7 +91,7 @@ def test_metadata_immutability_and_dense_copy(plane_pair):
         assert mask.shape == dense.shape
         assert mask.ndim == 3 and mask.dtype == np.dtype(bool)
         assert mask.size == dense.size and len(mask) == len(dense)
-        assert mask.nbytes == (mask.crop.nbytes if isinstance(mask, SparsePlaneMask) else mask.mask.nbytes)
+        assert mask.nbytes == (dense.nbytes if isinstance(mask, SparsePlaneMask) else mask.mask.nbytes)
         assert not mask.flags.writeable and not mask.flags['W'] and not mask.flags['WRITEABLE']
         mask.flags.writeable = False
         mask.flags['W'] = False
@@ -132,7 +132,7 @@ def test_metadata_immutability_and_dense_copy(plane_pair):
             assert actual.dtype == np.intp
     if not dense.any():
         assert sparse.normal_axis is None and sparse.plane is None
-        assert sparse.origin == (0, 0) and sparse.crop.shape == (0, 0) and sparse.nbytes == 0
+        assert sparse.origin == (0, 0) and sparse.crop.shape == (0, 0) and sparse.crop.nbytes == 0
     else:
         assert sparse.crop.flags.c_contiguous and not sparse.crop.flags.writeable
         with pytest.raises(ValueError):
@@ -244,6 +244,9 @@ def test_nep18_fast_paths_and_universal_fallback(plane_pair):
         assert_same(np.einsum('ijk->i', mask.astype(int)), np.einsum('ijk->i', dense.astype(int)))
         for operation in (operator.eq, operator.ne, operator.or_, operator.and_, operator.xor):
             for other in (True, dense, sparse, fp, SparsePlaneMask.from_footprint(fp)):
+                if operation in (operator.eq, operator.ne) and isinstance(mask, SheetFootprint) and isinstance(other, SheetFootprint):
+                    assert operation(mask, other) is operation(id(mask), id(other))
+                    continue
                 right = np.asarray(other)
                 assert_same(operation(mask, other), operation(dense, right))
                 assert_same(operation(other, mask), operation(right, dense))
@@ -706,7 +709,7 @@ def test_multisheet_peak_and_retained_memory(side, entrypoint):
                      for m in (entity.mask, *entity.edge_masks)]
             assert len(masks) == 4 * count
             assert all(isinstance(m, SparsePlaneMask) for m in masks)
-            assert sum(m.nbytes for m in masks) <= count * 4 * 16
+            assert sum(m.crop.nbytes for m in masks) <= count * 4 * 16
             for entity in record.entities:
                 if entity.kind == 'sheet':
                     assert entity.mask.crop.ndim == 2
@@ -733,8 +736,8 @@ def test_crop_storage_independent_of_full_plane_and_grid_volume():
         mask[3:6, 5:9] = True
         sparse = SparsePlaneMask.from_plane(shape, 2, 2, mask)
         assert sparse.origin == (3, 5) and sparse.crop.shape == (3, 4)
-        assert sparse.nbytes == 12
-        assert SparsePlaneMask.empty(shape).nbytes == 0
+        assert sparse.crop.nbytes == 12
+        assert SparsePlaneMask.empty(shape).crop.nbytes == 0
 
 
 @pytest.mark.parametrize('shape', ((1, 1, 1), (1, 4, 5), (4, 1, 5), (4, 5, 1)))
@@ -772,7 +775,7 @@ def test_entry_empty_edges_and_shifted_sheet_counts():
         entry = _EntryRealization(label='thin_conductor[0]', name='synthetic', shape=None, kind=kind)
         edges = entry.edges((False,) * 3, (7, 8, 9))
         assert entry._edges is edges
-        assert all(isinstance(m, SparsePlaneMask) and m.nbytes == 0 for m in edges)
+        assert all(isinstance(m, SparsePlaneMask) and m.crop.nbytes == 0 for m in edges)
     sim = inspection_model('uniform')
     sim.realized_geometry()
     ctx = sim._campaign_ctx()
@@ -879,3 +882,77 @@ def test_conductor_width_axes_independent_dense(normal, precomputed):
                         None if a == normal else span.comparison_bounds(bounds[0][a], bounds[1][a], shape[a]),
                         None if a == normal else (span.free_lo, span.free_hi)))
     assert actual == tuple(expected)
+
+
+@pytest.mark.parametrize('name', ('mul', 'add', 'sub', 'and_', 'or_', 'xor', 'eq', 'ne', 'lt', 'le', 'gt', 'ge'))
+@pytest.mark.parametrize('operand', ('numpy', 'scalar', 'jax'))
+@pytest.mark.parametrize('reverse', (False, True))
+def test_public_plane_operators(name, operand, reverse):
+    """Public entity arrays preserve dense values, dtypes and unsupported operations."""
+    import jax.numpy as jnp
+    record = inspection_model('uniform').realized_geometry()
+    entity = next(e for e in record.entities if e.kind == 'sheet')
+    sheet = entity.sheet
+    dense = dense_plane(sheet.footprint.shape, sheet.normal_axis, sheet.plane, sheet.footprint.mask)
+    pairs = [(entity.mask, dense), *zip(entity.edge_masks, dense_edges(sheet, record.periodic))]
+    if name not in ('eq', 'ne'):
+        pairs.append((sheet.footprint, dense))
+    other = {'numpy': np.ones(dense.shape, np.int32), 'scalar': 2,
+             'jax': jnp.ones(dense.shape, jnp.int32)}[operand]
+    op = getattr(operator, name)
+    for value, oracle in pairs:
+        args = (other, value) if reverse else (value, other)
+        expected_args = (other, oracle) if reverse else (oracle, other)
+        try:
+            expected = op(*expected_args)
+        except (TypeError, ValueError) as error:
+            with pytest.raises(type(error)):
+                op(*args)
+        else:
+            actual = op(*args)
+            assert np.array_equal(actual, expected)
+            assert np.asarray(actual).dtype == np.asarray(expected).dtype
+
+
+@pytest.mark.parametrize('name', ('neg', 'invert', 'T', 'reshape', 'transpose', 'max', 'min', 'mean',
+                                  'tolist', 'astype', 'copy', 'ravel', 'flatten', 'argmax', 'size', 'nbytes'))
+def test_public_plane_methods(name):
+    record = inspection_model('uniform').realized_geometry()
+    entity = next(e for e in record.entities if e.kind == 'sheet')
+    sheet = entity.sheet
+    dense = dense_plane(sheet.footprint.shape, sheet.normal_axis, sheet.plane, sheet.footprint.mask)
+    for value, oracle in [(entity.mask, dense), *zip(entity.edge_masks, dense_edges(sheet, record.periodic))]:
+        def call(array):
+            if name in ('neg', 'invert'):
+                return getattr(operator, name)(array)
+            if name in ('T', 'size', 'nbytes'):
+                return getattr(array, name)
+            args = {'reshape': ((-1,),), 'astype': (np.float32,)}.get(name, ())
+            return getattr(array, name)(*args)
+        try:
+            expected = call(oracle)
+        except TypeError:
+            with pytest.raises(TypeError):
+                call(value)
+        else:
+            actual = call(value)
+            assert np.array_equal(actual, expected)
+            assert np.asarray(actual).dtype == np.asarray(expected).dtype
+
+
+def test_public_footprint_numpy_multiply():
+    sheet = next(e.sheet for e in inspection_model('uniform').realized_geometry().entities if e.kind == 'sheet')
+    dense = dense_plane(sheet.footprint.shape, sheet.normal_axis, sheet.plane, sheet.footprint.mask)
+    assert_same(np.ones(dense.shape) * sheet.footprint, np.ones(dense.shape) * dense)
+
+
+def test_public_sheet_identity():
+    first = SheetSpec.from_node_ranges((7, 8, 9), normal_axis=2, plane=3, in_plane_ranges=((1, 4), (2, 5)))
+    second = SheetSpec.from_node_ranges((7, 8, 9), normal_axis=2, plane=3, in_plane_ranges=((1, 4), (2, 5)))
+    assert isinstance(hash(first), int)
+    assert first == first
+    assert not (first == second)
+    assert first.footprint == first.footprint
+    assert first.footprint != second.footprint
+    with pytest.raises(TypeError):
+        hash(SparsePlaneMask.from_footprint(first.footprint))
