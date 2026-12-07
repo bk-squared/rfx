@@ -249,6 +249,67 @@ def test_f0_sheet_names_its_unavailable_operator():
     assert any('surface_impedance_f0' in reason for reason in port.load.unavailable_reasons)
 
 
+def test_f0_contact_reads_realized_sheet_operator_and_attributes_multiple_sheets(monkeypatch):
+    from dataclasses import replace
+
+    from rfx.model.conductors import RealizedConductors, SheetConductors
+    from rfx.model.terminal_readback import _Preparation
+
+    def reason(index):
+        return f'thin_conductor[{index}]: finite-conductivity contact operator'
+
+    sim = scene('ex')
+    sim.add_thin_conductor(Box((0., 0., .008), (.016, .016, .008)),
+                           surface_impedance_f0=5e9)
+    terminal = sim.port_terminal_readback().ports[0].lower
+    assert terminal.contact_state == 'unavailable'
+    assert terminal.unavailable_reasons == [reason(0)]
+
+    complete = _Preparation.complete
+    def empty_sheet(request, grid, materials, edges, faces, **kwargs):
+        root = request.root
+        assert root.sheet_operator is not None
+        empty = np.zeros(grid.shape, dtype=bool)
+        operator = replace(root.sheet_operator, mask_ex=empty, mask_ey=empty, mask_ez=empty)
+        request.root = replace(root, sheet_operator=operator)
+        return complete(request, grid, materials, edges, faces, **kwargs)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(_Preparation, 'complete', empty_sheet)
+        terminal = sim.port_terminal_readback().ports[0].lower
+        assert terminal.contact_state == 'no_contact'
+        assert terminal.unavailable_reasons == []
+
+    sheet_context = SheetConductors.sheet_context
+    sheet_context_calls = []
+    def observe_sheet_context(conductors, masks):
+        sheet_context_calls.append(conductors)
+        return sheet_context(conductors, masks)
+
+    def unexpected_realized_sheet_context(root, masks):
+        pytest.fail('Preflight called RealizedConductors.sheet_context')
+
+    with monkeypatch.context() as patch:
+        patch.setattr(SheetConductors, 'sheet_context', observe_sheet_context)
+        patch.setattr(RealizedConductors, 'sheet_context', unexpected_realized_sheet_context)
+        preflight = sim.preflight()
+    assert sheet_context_calls
+    finding, = [f for f in preflight if f.code == 'lumped.terminal_contact_unavailable']
+    assert reason(0) in finding
+
+    two_ports = Simulation(freq_max=10e9, domain=(.016,) * 3, dx=.002,
+                           boundary='pec', cpml_layers=0, snap='declared')
+    for y, y_lo, y_hi in ((.004, .002, .006), (.012, .010, .014)):
+        two_ports.add_port((.008, y, .008), 'ex', impedance=50., excite=False)
+        two_ports.add_thin_conductor(Box((.004, y_lo, .008), (.012, y_hi, .008)),
+                                     surface_impedance_f0=5e9)
+    first, second = two_ports.port_terminal_readback().ports
+    for index, port in enumerate((first, second)):
+        for terminal in (port.lower, port.upper):
+            assert terminal.contact_state == 'unavailable'
+            assert terminal.unavailable_reasons == [reason(index)]
+
+
 def test_traced_accessor_has_named_refusal():
     import jax
     from dataclasses import replace
