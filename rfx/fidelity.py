@@ -737,8 +737,6 @@ def fidelity_report(sim, print_report: bool = True):
                    "rfx.boundaries.pec.realized_pec_edge_masks / edge_is_pec "
                    "on its declared path"))
 
-    from rfx._declarations import drives
-    source_count = sum(1 for entry in drives(sim) if getattr(entry, "is_soft_source", False))
     unaudited = []
     unaudited_entities = []
     for attr, label in (("_ports", "lumped/wire port"),
@@ -751,9 +749,6 @@ def fidelity_report(sim, print_report: bool = True):
         if n:
             unaudited.append(f"{n} {label}(s)")
             unaudited_entities.append({"count": n, "class": label})
-    if source_count:
-        unaudited.append(f"{source_count} source(s)")
-        unaudited_entities.append({"count": source_count, "class": "source"})
     if unaudited:
         report.append(dict(
             entity="NOT AUDITED by this report",
