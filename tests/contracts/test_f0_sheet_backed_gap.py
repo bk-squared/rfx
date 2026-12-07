@@ -220,7 +220,8 @@ def test_traced_mesh_judges_nominal_footprint_or_skips_without_it(declared):
     observed = []
 
     def build(profile):
-        options = {"nominal_profiles": {"y": nominal}} if declared else {}
+        options = ({"nominal_profiles": {"y": nominal}}
+                   if declared and isinstance(profile, jax.core.Tracer) else {})
         sim = Simulation(freq_max=10e9, domain=(10*MM,)*3, dx=MM,
                          boundary="pec", snap="declared", dy_profile=profile,
                          dt=1e-13, dt_min_cell=MM/2, **options)
