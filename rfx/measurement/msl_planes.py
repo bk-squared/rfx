@@ -189,7 +189,8 @@ def msl_line_permittivity(eps_override, *, port_name: str, direction: str,
     ``(i_feed, j_centre, (k_lo + k_hi) // 2)`` -- the cell the calculator
     samples without an override -- traced.
     """
-    from rfx._traced_refusal import TracedStructureRefusal
+    from rfx._traced_check import traced_check
+    from rfx._traced_inputs import NotJudgedTraced, host_read
     from rfx.sources.msl_port import msl_cell
     i_end = int(i_feed) + int(sign) * int(n_probe_offset)
     i_range = range(min(i_feed, i_end), max(i_feed, i_end) + 1)
@@ -198,25 +199,33 @@ def msl_line_permittivity(eps_override, *, port_name: str, direction: str,
     idx = tuple(np.asarray(c) for c in zip(*cells))
     eps = jnp.asarray(eps_override)
     line = eps[idx]
-    lo, hi = readable_values(jnp.min(line)), readable_values(jnp.max(line))
-    if lo is None or hi is None:
-        raise TracedStructureRefusal(
-            f"compute_msl_s_matrix(eps_override=...): MSL port {port_name!r} "
-            "refers S from probe 0 to its feed plane with one line formed from "
-            "the permittivity under the line, and must check that it is "
-            "uniform there; under jax.jit the override has no value to check. "
-            "Call it outside jax.jit (jax.grad and jax.jacfwd work).")
-    if np.any(hi - lo > 1e-6 * np.maximum(np.abs(hi), 1.0)):
-        raise NotImplementedError(
-            f"compute_msl_s_matrix(eps_override=...): MSL port {port_name!r} "
-            f"sees a permittivity from {float(np.min(lo)):.6g} to "
-            f"{float(np.max(hi)):.6g} under its line between the feed plane "
-            f"and probe 0 ({len(i_range)} cells along the line, substrate "
-            "cells under the trace centre). The plane shift moves S along "
-            "that length with one closed-form line, which a varying "
-            "permittivity does not have. Keep the override uniform under each "
-            "port line from the feed to probe 0, or move the probes with "
-            "n_probe_offset.")
+
+    def check(lo, hi):
+        lo, hi = np.asarray(lo), np.asarray(hi)
+        if np.any(hi - lo > 1e-6 * np.maximum(np.abs(hi), 1.0)):
+            raise NotImplementedError(
+                f"compute_msl_s_matrix(eps_override=...): MSL port {port_name!r} "
+                f"sees a permittivity from {float(np.min(lo)):.6g} to "
+                f"{float(np.max(hi)):.6g} under its line between the feed plane "
+                f"and probe 0 ({len(i_range)} cells along the line, substrate "
+                "cells under the trace centre). The plane shift moves S along "
+                "that length with one closed-form line, which a varying "
+                "permittivity does not have. Keep the override uniform under each "
+                "port line from the feed to probe 0, or move the probes with "
+                "n_probe_offset.")
+
+    extrema = (jnp.min(line), jnp.max(line))
+    try:
+        lo, hi = host_read([("Simulation.compute_msl_s_matrix", "eps_override")], extrema)
+    except NotJudgedTraced:
+        lo, hi = (readable_values(value) for value in extrema)
+        if lo is None or hi is None:
+            traced_check("compute_msl_s_matrix(eps_override=...)",
+                         "MSL port line uniformity", check, *extrema)
+        else:
+            check(lo, hi)
+    else:
+        check(lo, hi)
     return eps[msl_cell(direction, i_feed, j_centre, (int(k_lo) + int(k_hi)) // 2)]
 
 

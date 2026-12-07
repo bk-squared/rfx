@@ -155,8 +155,8 @@ def test_t1_every_parameter_and_value_field_has_exactly_one_state():
         assert names == tuple(p.name for p in _parameters(fn, drop_first=True))
     counts = Counter(rows.get((o, p), rows.get((o, "*")))[0].split(":", 1)[0] for o, p in covered)
     assert len(covered) == 639
-    assert counts["static"] == 86
-    assert counts["undecided"] == 463
+    assert counts["static"] == 87
+    assert counts["undecided"] == 462
     assert state_counts() == {state: counts[state] for state in (
         "traceable", "value_only", "static", "undecided", "no_number", "forwards")}
 
@@ -224,6 +224,7 @@ STATIC_CASES = (
     ('Simulation.add_current_moment_monitor', 'corner_lo', 'tuple', 'Simulation.add_current_moment_monitor(corner_lo='),
     ('Simulation.add_current_moment_monitor', 'corner_hi', 'tuple', 'Simulation.add_current_moment_monitor(corner_hi='),
     ('Simulation.add_current_moment_monitor', 'block_size', 'scalar', 'Simulation.add_current_moment_monitor(block_size='),
+    ('Simulation.add_current_moment_monitor', 'freqs', 'scalar', 'Simulation.add_current_moment_monitor(freqs='),
     ('Simulation.add_dft_plane_probe', 'coordinate', 'scalar', 'Simulation.add_dft_plane_probe(coordinate='),
     ('Simulation.add_dft_plane_probe', 'n_freqs', 'scalar', 'Simulation.add_dft_plane_probe(n_freqs='),
     ('Simulation.add_dft_plane_probe', 'region', 'region', 'Simulation.add_dft_plane_probe(region='),
