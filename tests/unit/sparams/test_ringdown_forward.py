@@ -131,7 +131,8 @@ def test_a_three_cell_port_completes_its_whole_gap_voltage(lane):
 
 def test_the_value_under_x64_is_tighter():
     """Under scoped x64 the map computes in complex128: forward() against
-    run() on both lanes, 600-step records."""
+    run() on both lanes, 600-step records.
+    The 2.0e-7 x64 bar is about five times an earlier 600-step measurement of 3.8e-8 on uniform and 0.0 on graded."""
     out = {}
     with enable_x64():
         for lane in ("uniform", "graded"):

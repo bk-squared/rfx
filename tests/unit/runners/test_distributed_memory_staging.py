@@ -484,7 +484,8 @@ def test_direct_slabs_bit_identical_on_three_and_four_devices():
     assert "MANY_DEVICE_SLABS_OK 30" in run.stdout, run.stdout
 
 def test_direct_slabs_callback_only_builds_addressable_shards(monkeypatch):
-    """Emulate rank 1's callback index; fail if rank 0 is staged as well."""
+    """Emulate rank 1's callback index; fail if rank 0 is staged as well.
+    The callback stub omits ``dtype`` to match JAX 0.4.33's ``make_array_from_callback`` signature."""
     values = jnp.arange(8 * 3 * 4, dtype=jnp.float32).reshape(8, 3, 4)
     seen = []
     reads = []

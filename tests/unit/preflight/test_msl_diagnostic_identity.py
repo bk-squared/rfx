@@ -63,7 +63,7 @@ def path_observations():
 
 
 def test_jd_path_identity():
-    """The second CPU is needed to reach the actual multi-device admission refusal."""
+    """The second CPU is needed to reach the multi-device admission check."""
     env = dict(
         os.environ,
         JAX_PLATFORMS="cpu",
