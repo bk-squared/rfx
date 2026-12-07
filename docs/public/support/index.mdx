@@ -52,13 +52,13 @@ Subgridding is outside the 2.0 supported scope:
 | `precision="float64"` / `"mixed"` | **limited** | `"float64"`: one device, uniform or graded mesh; refused unless JAX 64-bit mode is on. `"mixed"`: uniform mesh, one device. `"mixed"` stores fields in float16 and raises the CPML reflection floor; do not use it for S-parameters. |
 | Isotropic, conductive and Debye/Lorentz materials | **supported** | Dispersive models within their tested subsets. A Kerr (χ³) material is solved on a single-device uniform mesh only. |
 | Metal sheets (`add_thin_conductor`) | **supported** | A lossless sheet on one grid plane. |
-| Lossy sheets and films (`surface_impedance_f0=`, `sigma_bulk` below the metal threshold) | **limited** | A sheet on one node plane, no thicker than one cell, on uniform and graded meshes. A lossy film is also solved on several devices. Not a general dispersive conductor model. |
+| Lossy sheets and films (`surface_impedance_f0=`, `sigma_bulk` below the metal threshold) | **limited** | A sheet on one node plane, no thicker than one cell, on uniform and graded meshes. Surface-impedance sheets and lossy films are also solved on several devices. Not a general dispersive conductor model. |
 | Probes and flux monitors | **supported** | On a uniform grid. See [graded meshes](#graded-meshes). |
 | Resonances (`find_resonances`) | **supported** | A matrix pencil fit of a probe signal from after the source ends. It reads the frequency of lossy and lossless modes alike. A Q needs real loss in the structure: the fitted Q of a lossless mode only measures the record length. |
 | Far field / RCS (NTFF) | **limited** | The cases in [Far-Field & Radar Cross Section](/rfx/measure/far-field-and-rcs/). |
 | Plane wave (`add_tfsf_source`) | **limited** | Propagation along x, in 3-D or 2-D (TMz/TEz), with CPML. Oblique incidence only in the plane set by the polarization. |
 | Graded meshes | **limited** | Per feature; see [graded meshes](#graded-meshes). |
-| Multi-device runs (`devices=`) | **supported** | Within the limits of the support matrix. Each record is compared with a one-device run of the same model. Inputs a multi-device run does not carry are refused by name, never dropped: surface-impedance sheets, waveguide, coaxial and Floquet ports, microstrip ports in `forward(distributed=True)`, periodic axes, Kerr materials, an open-slab plane wave on a uniform mesh and any plane wave on a graded mesh. See the refused-input tables. |
+| Multi-device runs (`devices=`) | **supported** | Within the limits of the support matrix. Each record is compared with a one-device run of the same model. Inputs a multi-device run does not carry are refused by name, never dropped: waveguide, coaxial and Floquet ports, periodic axes, Kerr materials, an open-slab plane wave on a uniform mesh and any plane wave on a graded mesh. See the refused-input tables. |
 | Subgridding (`add_refinement`) | **refused** | Refused by default. `validation="research"` runs it on a uniform mesh with a warning, outside the 2.0 scope; see [solver paths](#solver-paths). |
 | Floquet / Bloch ports | **experimental** | Normal incidence on a single-device uniform mesh. No high-level S-parameter API. |
 
@@ -125,3 +125,18 @@ port family, the mesh (uniform or graded, cell size), the frequency range, the
 normalization, the rfx version and the comparison you made. Outside a listed
 range, run a [convergence study](/rfx/check/mesh-convergence/) and compare
 against an analytic or independent reference first.
+
+## Multi-device feature admission
+
+On a uniform mesh, `run(devices=...)` uses `run_distributed` and
+`forward(distributed=True)` uses `fwd_distributed`. On a graded mesh the
+corresponding runners are `run_distributed_nu` and `fwd_distributed_nu`.
+The admission table admits these declarations as follows; admission does not
+remove the documented combination, geometry, mode or S-parameter restrictions.
+Microstrip ports use the supported Laplace/uniform stamp; eigenmode ports are refused.
+
+| Feature | run_distributed | fwd_distributed | run_distributed_nu | fwd_distributed_nu |
+|---|---|---|---|---|
+| `surface_impedance_f0` | admitted | admitted | admitted | admitted |
+| `add_msl_port` | admitted | admitted | admitted | admitted |
+| `add_lumped_rlc` (R and series RL) | admitted | admitted | admitted | admitted |

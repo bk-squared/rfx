@@ -139,7 +139,6 @@ step. These are refused:
 |---|---|---|
 | a periodic axis, a Floquet port | all multi-device | one device |
 | a coaxial port | all multi-device | one device |
-| a microstrip port | `forward(distributed=True)` | `run(devices=...)`, or one device |
 | a passive port (`excite=False`) | uniform mesh | a graded mesh, or one device |
 | a wire port with `reference_plane_cells` | all multi-device | one device |
 | a PMC face with a wire port or lumped-port S, or, on a graded mesh, with any port or frequency-domain record | all multi-device | one device |
@@ -147,7 +146,7 @@ step. These are refused:
 | a closed-box plane wave at oblique incidence (`theta_deg` or `phi_deg` not 0), or on 5 or more devices | uniform mesh | normal incidence on 2 to 4 devices, or one device |
 | any plane wave | graded mesh | one device |
 | a waveguide port | all multi-device | one device |
-| a Kerr material, a surface-impedance sheet, `add_refinement` | all multi-device | one device |
+| a Kerr material, `add_refinement` | all multi-device | one device |
 | `precision` other than float32, `stencil_order=4`, UPML | all multi-device | float32, second order, CPML |
 | conformal PEC (`conformal_pec=True`, or a `Boundary(..., conformal=True)` face) | all multi-device | one device on a uniform mesh |
 | `until_decay`, `checkpoint`, `subpixel_smoothing`, `ringdown` | `run(devices=...)` | a fixed `n_steps`; one device for the rest |
@@ -172,3 +171,18 @@ A multi-device run is the one-device model to within the rounding stated under
 - [run() and forward()](/rfx/run/run-and-forward/): the two calls.
 - [Reduce Memory Use](/rfx/run/memory-and-speed/): when one device is enough.
 - [Support](/rfx/support/): what each solver path carries.
+
+## Multi-device feature admission
+
+On a uniform mesh, `run(devices=...)` uses `run_distributed` and
+`forward(distributed=True)` uses `fwd_distributed`. On a graded mesh the
+corresponding runners are `run_distributed_nu` and `fwd_distributed_nu`.
+The admission table admits these declarations as follows; admission does not
+remove the documented combination, geometry, mode or S-parameter restrictions.
+Microstrip ports use the supported Laplace/uniform stamp; eigenmode ports are refused.
+
+| Feature | run_distributed | fwd_distributed | run_distributed_nu | fwd_distributed_nu |
+|---|---|---|---|---|
+| `surface_impedance_f0` | admitted | admitted | admitted | admitted |
+| `add_msl_port` | admitted | admitted | admitted | admitted |
+| `add_lumped_rlc` (R and series RL) | admitted | admitted | admitted | admitted |

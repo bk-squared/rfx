@@ -221,8 +221,23 @@ examples.
 - **Off-grid geometry moves.** A face between node planes lands on the
   nearest one, up to half a cell away. Check `fidelity_report()`, and refine
   instead of rounding your design to the grid.
-- **Surface-impedance sheets** run on the uniform and single-device
-  graded-mesh `run()` and S-parameter paths. Distributed, subgridded,
+- **Surface-impedance sheets** run on uniform and graded meshes, including
+  multi-device `run()` and `forward()`; S-parameter paths have their own limits. Subgridded,
   UPML, multimode-waveguide, MSL-junction and optimization paths refuse them.
   See the [support matrix](https://github.com/bk-squared/rfx/blob/main/docs/guides/support_matrix.md).
 - **`MeshShape`** is not differentiable.
+
+## Multi-device feature admission
+
+On a uniform mesh, `run(devices=...)` uses `run_distributed` and
+`forward(distributed=True)` uses `fwd_distributed`. On a graded mesh the
+corresponding runners are `run_distributed_nu` and `fwd_distributed_nu`.
+The admission table admits these declarations as follows; admission does not
+remove the documented combination, geometry, mode or S-parameter restrictions.
+Microstrip ports use the supported Laplace/uniform stamp; eigenmode ports are refused.
+
+| Feature | run_distributed | fwd_distributed | run_distributed_nu | fwd_distributed_nu |
+|---|---|---|---|---|
+| `surface_impedance_f0` | admitted | admitted | admitted | admitted |
+| `add_msl_port` | admitted | admitted | admitted | admitted |
+| `add_lumped_rlc` (R and series RL) | admitted | admitted | admitted | admitted |
