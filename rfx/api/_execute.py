@@ -289,11 +289,8 @@ class _ExecuteMixin:
         )
 
         grid = getattr(result, "grid", None)
-        from rfx._declarations import drive_groups
-        groups = dict(drive_groups(self))
         dominated = source_dominated_columns(
-            grid, self._probes,
-            drive_cells(grid, groups["_ports"], groups["_msl_ports"], sim=self),
+            grid, self._probes, drive_cells(grid, sim=self),
         )
         return probe_record_info(
             getattr(result, "time_series", None), self._probes,

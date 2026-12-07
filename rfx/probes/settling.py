@@ -58,6 +58,10 @@ def drive_cells(grid, *entry_groups, sim=None):
     a membership test beyond point-cell co-location.
     """
     cells: set[tuple[int, int, int]] = set()
+    if sim is not None:
+        from rfx._declarations import drive_groups
+        point = dict(drive_groups(sim))
+        entry_groups = (point["_ports"], point["_msl_ports"], *entry_groups)
     for entries in entry_groups:
         for entry in entries or ():
             start = _cell_of(grid, getattr(entry, "position", None),
