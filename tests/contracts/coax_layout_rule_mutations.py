@@ -54,76 +54,59 @@ CASES = [
 ]
 
 
-def main():
-    """Run at most three immutable mutation snapshots and collect every receipt."""
-    import argparse
-    import tempfile
-    parser=argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--collect',action='store_true')
-    parser.add_argument('--cpu',type=int,default=4)
-    parser.add_argument('--mem',type=int,default=7)
-    parser.add_argument('--output',type=Path,default=Path(tempfile.gettempdir())/'coax-layout-mutations')
-    args=parser.parse_args()
-    output=args.output
-    output.mkdir(parents=True,exist_ok=True)
-    receipts=output/'mutation-jobs.json'
-    labrun=str(Path.home()/'bin/labrun')
-    remi=str(Path.home()/'bin/remi')
-    rows=json.loads(receipts.read_text()) if receipts.exists() else []
 
-    def save():
-        receipts.write_text(json.dumps(rows,indent=2)+'\n')
+def test_mutation_table(tmp_path):
+    """Run one clean control and every mutation sequentially in an isolated tree.
 
-    def collect(row):
-        waited=subprocess.run([remi,'wait',row['job']],cwd=ROOT)
-        if waited.returncode:
-            print('WAIT',row['job'],waited.returncode,flush=True)
-        result=subprocess.run([labrun,'--collect',row['job']],cwd=ROOT,text=True,
-            stdout=subprocess.PIPE,stderr=subprocess.STDOUT)
-        (output/(row['mutation']+'.log')).write_text(result.stdout)
-        row.update(returncode=result.returncode,
-            failed=re.findall(r'^FAILED (\S+)',result.stdout,re.MULTILINE))
-        save()
-        print('MUTATION',json.dumps(row),flush=True)
-        if result.returncode and not row['failed']:
-            raise RuntimeError(f"{row['mutation']}: no failing test ID; inspect the lane receipt")
+    Each child is a fresh interpreter. Source bytes are restored before the
+    next child, and no spectral pin is selected. The checked-out tree is read
+    only; the lane receipt carries every child's summary and failing IDs.
+    """
+    import os
+    import shutil
 
-    if not args.collect:
-        submitted={row['mutation'] for row in rows}
-        for name,path,edits in CASES:
-            if name in submitted:
-                continue
-            pending=[row for row in rows if 'returncode' not in row]
-            if len(pending)>=3:
-                collect(pending[0])
-            target=ROOT/path
-            original=target.read_bytes()
-            mutated=original.decode()
-            for old,new in edits:
-                if mutated.count(old)!=1:
-                    raise RuntimeError(f'{name}: expected one anchor, got {mutated.count(old)}: {old}')
-                mutated=mutated.replace(old,new,1)
-            try:
-                target.write_text(mutated)
-                result=subprocess.run([labrun,'--submit-only','--cpu',str(args.cpu),'--mem',str(args.mem),
-                    '--exact-size','--','python3','-m','pytest',
-                    'tests/contracts/test_cause_c20_coax_layout.py','-m','not slow','-q'],
-                    cwd=ROOT,text=True,stdout=subprocess.PIPE,stderr=subprocess.STDOUT)
-            finally:
-                target.write_bytes(original)
-            (output/(name+'-submit.log')).write_text(result.stdout)
-            match=re.search(r'^labrun: job=(\S+)',result.stdout,re.MULTILINE)
-            if result.returncode or match is None:
-                print(result.stdout,flush=True)
-                raise RuntimeError(f'{name}: submission failed')
-            rows.append(dict(mutation=name,job=match.group(1)))
-            save()
-            print('SUBMITTED',json.dumps(rows[-1]),flush=True)
-    for row in rows:
-        if 'returncode' not in row:
-            collect(row)
-    return 0 if len(rows)==len(CASES) and all(row.get('failed') for row in rows) else 1
+    scratch = tmp_path / 'coax-mutations'
+    scratch.mkdir()
+    ignored = shutil.ignore_patterns('__pycache__', '.pytest_cache', '*.pyc')
+    for directory in ('rfx', 'tests'):
+        shutil.copytree(ROOT / directory, scratch / directory, ignore=ignored)
+    for filename in ('conftest.py', 'pyproject.toml'):
+        shutil.copy2(ROOT / filename, scratch / filename)
+    env = {**os.environ, 'PYTHONPATH': str(scratch), 'PYTHONDONTWRITEBYTECODE': '1'}
+    command = [sys.executable, '-m', 'pytest',
+        'tests/contracts/test_cause_c20_coax_layout.py', '-m', 'not slow', '-q']
+    originals = {path: (ROOT / path).read_bytes() for _, path, _ in CASES}
+    rows = []
 
+    def run(name):
+        result = subprocess.run(command, cwd=scratch, env=env, text=True,
+            stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+        row = dict(mutation=name, returncode=result.returncode,
+            failed=re.findall(r'^FAILED (\S+)', result.stdout, re.MULTILINE),
+            errors=re.findall(r'^ERROR (\S+)', result.stdout, re.MULTILINE),
+            summary=result.stdout.strip().splitlines()[-1])
+        (tmp_path / (name + '.log')).write_text(result.stdout)
+        rows.append(row)
+        print('C20_MUTATION ' + json.dumps(row), flush=True)
+        return row
 
-if __name__=='__main__':
-    raise SystemExit(main())
+    control = run('control')
+    assert control['returncode'] == 0, (tmp_path / 'control.log').read_text()
+    for name, path, edits in CASES:
+        target = scratch / path
+        original = originals[path]
+        mutated = original.decode()
+        for old, new in edits:
+            assert mutated.count(old) == 1, (name, old, mutated.count(old))
+            mutated = mutated.replace(old, new, 1)
+        try:
+            target.write_text(mutated)
+            run(name)
+        finally:
+            target.write_bytes(original)
+        assert target.read_bytes() == original
+    assert all((ROOT / path).read_bytes() == original
+               for path, original in originals.items())
+    (tmp_path / 'mutation-results.json').write_text(json.dumps(rows, indent=2) + '\n')
+    assert all(row['returncode'] == 1 and row['failed'] and not row['errors']
+               for row in rows[1:]), rows
