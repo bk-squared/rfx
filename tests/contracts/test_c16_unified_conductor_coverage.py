@@ -38,7 +38,18 @@ def _mesh_union(*meshes):
 
 def _mesh_disc():
     trimesh = pytest.importorskip("trimesh")
-    mesh = trimesh.creation.cylinder(radius=3.8 * MM, height=0.05 * MM, sections=128)
+    angles = np.arange(128) * (2 * np.pi / 128)
+    ring = np.column_stack((3.8 * MM * np.cos(angles), 3.8 * MM * np.sin(angles)))
+    vertices = np.vstack((np.column_stack((ring, np.full(128, -0.025 * MM))),
+                          np.column_stack((ring, np.full(128, 0.025 * MM))),
+                          [[0, 0, -0.025 * MM], [0, 0, 0.025 * MM]]))
+    faces = []
+    for i in range(128):
+        j = (i + 1) % 128
+        faces.extend(((256, j, i), (257, i + 128, j + 128),
+                      (i, j, j + 128), (i, j + 128, i + 128)))
+    mesh = trimesh.Trimesh(vertices=vertices, faces=faces, process=False)
+    assert mesh.is_watertight
     mesh.apply_translation(DISC.center)
     return MeshShape(mesh)
 
@@ -217,3 +228,51 @@ def test_box_half_cell_ties_and_narrow_ribbon():
     assert box_axis_sheet_edges(nodes, 4.5 * MM, 5.5 * MM).item()
     assert not box_axis_sheet_edges(nodes, 3.5 * MM, 4.5 * MM).item()
     assert not box_axis_sheet_edges(nodes, 4.4 * MM, 4.6 * MM).item()
+
+
+def test_projected_union_area_retains_holes_and_overlaps():
+    """A 10 mm square minus a 4 mm square has 84 square mm of metal."""
+    frame = _mesh_union(
+        _mesh_box((0, 0, 0), (10, 3, .05)),
+        _mesh_box((0, 7, 0), (10, 10, .05)),
+        _mesh_box((0, 3, 0), (3, 7, .05)),
+        _mesh_box((7, 3, 0), (10, 7, .05)))
+    assert frame.footprint_area(2) == pytest.approx(84 * MM**2, rel=1e-12)
+    overlap = _mesh_union(_mesh_box((0, 0, 0), (6, 4, .05)),
+                          _mesh_box((2, 0, .1), (8, 4, .15)))
+    assert overlap.footprint_area(2) == pytest.approx(32 * MM**2, rel=1e-12)
+
+
+@pytest.mark.parametrize("traced", (False, True))
+def test_empty_sheet_is_refused_on_concrete_and_traced_carriers(traced):
+    """A ribbon missing both carriers must never disappear in assembly."""
+    import jax
+    import jax.numpy as jnp
+    from rfx.geometry.rasterize_grid import (
+        GridCoords, sheet_footprint_traced, sheet_spec_from_shape)
+    shape = Box((5.1 * MM, 5 * MM, 5 * MM),
+                (5.3 * MM, 15 * MM, 5 * MM))
+    nodes = np.arange(21, dtype=float) * MM
+    coords = GridCoords(nodes, nodes, nodes, (21, 21, 21))
+    with pytest.raises((ValueError, RuntimeError), match="ZERO nodes"):
+        if traced:
+            def sample(line):
+                return sheet_footprint_traced(
+                    shape, GridCoords(line, nodes, nodes, coords.shape), 2)
+            jax.jit(sample)(jnp.asarray(nodes)).block_until_ready()
+        else:
+            sheet_spec_from_shape(shape, coords)
+
+
+def test_collapsed_tangent_keeps_the_fin_and_its_out_of_plane_edges():
+    """The 2-D fin covers five y edges and six out-of-plane E edges."""
+    from rfx.boundaries.pec import realized_pec_edge_masks
+    from rfx.geometry.rasterize_grid import GridCoords, sheet_spec_from_shape
+    nodes = np.arange(21, dtype=float) * MM
+    coords = GridCoords(nodes, nodes, np.zeros(1), (21, 21, 1))
+    fin = Box((10 * MM, 0, 0), (10 * MM, 4.75 * MM, MM))
+    spec = sheet_spec_from_shape(fin, coords)
+    assert spec.normal_axis == 0
+    assert int(spec.edge_u.sum()) == 5
+    edges = realized_pec_edge_masks(np.zeros(coords.shape, dtype=bool), sheets=[spec])
+    assert int(np.asarray(edges[2]).sum()) == 6

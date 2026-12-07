@@ -68,8 +68,8 @@ def _contains_deterministic(intersector, pts):
 
 def _require_trimesh():
     try:
-        import trimesh  # noqa: F401
-    except ImportError as exc:  # pragma: no cover
+        import trimesh
+    except ImportError as exc:
         raise ImportError(
             "MeshShape requires the optional 'cad' dependency (trimesh). "
             "Install it with:  pip install 'rfx-fdtd[cad]'"
@@ -146,7 +146,7 @@ class MeshShape:
         ext = str(path).lower().rsplit(".", 1)[-1]
         if ext in ("step", "stp"):
             try:
-                import cascadio  # noqa: F401
+                import cascadio
             except ImportError as exc:
                 raise ImportError(
                     "STEP import needs the optional 'cascadio' OpenCASCADE backend "
@@ -234,12 +234,40 @@ class MeshShape:
         return cover(u_coords, along_u), cover(v_coords, along_v).T
 
     def footprint_area(self, normal_axis):
-        """Return the area of the union of all projected mesh triangles."""
-        from shapely.geometry import Polygon
-        from shapely.ops import unary_union
+        """Integrate projected interval unions exactly between topology changes.
 
-        polygons = (Polygon(tri) for tri in self._projected_triangles(normal_axis))
-        return float(unary_union([poly for poly in polygons if poly.area > 0]).area)
+        Vertices and every segment intersection partition the scan axis into
+        slabs where the union length is linear. Midpoint quadrature is exact
+        on each slab, including disconnected components and interior holes.
+        """
+        triangles = self._projected_triangles(normal_axis)
+        sides = np.roll(triangles, -1, axis=1) - triangles
+        def cross(a, b):
+            """Return the signed planar cross product."""
+            return a[..., 0] * b[..., 1] - a[..., 1] * b[..., 0]
+
+        triangles = triangles[np.abs(cross(sides[:, 0], sides[:, 1])) > 0]
+        if not len(triangles):
+            return 0.0
+        starts = triangles.reshape(-1, 2)
+        vectors = (np.roll(triangles, -1, axis=1) - triangles).reshape(-1, 2)
+        breaks = list(starts[:, 1])
+        for i, (origin, direction) in enumerate(zip(starts, vectors)):
+            others = vectors[i + 1:]
+            delta = starts[i + 1:] - origin
+            denominator = cross(direction, others)
+            valid = denominator != 0
+            t = np.divide(cross(delta, others), denominator,
+                          out=np.zeros_like(denominator), where=valid)
+            u = np.divide(cross(delta, direction), denominator,
+                          out=np.zeros_like(denominator), where=valid)
+            hit = valid & (t > 0) & (t < 1) & (u > 0) & (u < 1)
+            breaks.extend(origin[1] + t[hit] * direction[1])
+        breaks = np.unique(breaks)
+        mids = 0.5 * (breaks[:-1] + breaks[1:])
+        intervals, _ = self.projected_segments_on_plane(normal_axis, [], mids)
+        lengths = np.asarray([sum(hi - lo for lo, hi in row) for row in intervals])
+        return float(np.dot(np.diff(breaks), lengths))
 
     def mask_on_coords(self, x, y, z):
         """(Nx, Ny, Nz) bool occupancy at cell centres via point-in-mesh containment.

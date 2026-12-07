@@ -321,7 +321,7 @@ def _medium_groups(shapes, grid, *, nominal_h_max=None):
         return True
 
     groups: OrderedDict = OrderedDict()
-    groups.declared = tuple(shapes)  # type: ignore[attr-defined]
+    groups.declared = tuple(shapes)
     latest: dict = {}
     group_of: list = []
     for index, (shape, eps_r) in enumerate(shapes):
@@ -337,7 +337,7 @@ def _medium_groups(shapes, grid, *, nominal_h_max=None):
             groups[key] = (eps_r, [shape])
         latest[medium] = key
         group_of.append(key)
-    groups.declaration_groups = tuple(group_of)  # type: ignore[attr-defined]
+    groups.declaration_groups = tuple(group_of)
     return groups
 
 
@@ -720,6 +720,13 @@ class _ContinuedSheetShape(NamedTuple):
                     raise ValueError("continued sheet requires full in-plane node arrays")
                 mask = take(mask, indices, axis=axis)
         return mask
+
+    def mask_on_sheet_coords(self, x, y, z):
+        """Sample arbitrary sheet carriers with the same face continuation."""
+        from rfx.core.jax_utils import is_tracer
+        xp = jnp if any(is_tracer(c) for c in (x, y, z)) else np
+        return self.declared.mask_on_coords(
+            *_continued_sheet_coords(x, y, z, self, xp))
 
     def mask(self, grid):
         from rfx.geometry.rasterize_grid import (
@@ -1224,7 +1231,7 @@ def _bulk_outside(xp, groups, current, coords, distance, normal, length,
     return outside
 
 
-from rfx.geometry.outside_content import (  # noqa: E402
+from rfx.geometry.outside_content import (
     _LinePieces, _SegmentContent, _line_interval, _outside_pieces, _depth_cdf,
     _segment_content,
 )

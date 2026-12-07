@@ -615,6 +615,8 @@ def _sheet_plane_edges(entries, normal, axis, periodic, *, unwrapped=False):
         explicit = sp.edge_u is not None or sp.edge_v is not None
         if axis == normal:
             own = view
+        elif explicit and view.shape[axis] == 1 and footprint.shape[axis] == 1:
+            own = view
         elif explicit:
             if sp.edge_u is None or sp.edge_v is None:
                 raise ValueError("SheetSpec requires both tangential edge masks")

@@ -1,0 +1,1 @@
+Sheet coverage preserves collapsed 2-D tangential edges and continues non-Box sheets on edge midpoint carriers. Empty traced sheets are refused. Imported mesh projected areas retain holes and overlapping regions without an additional dependency.

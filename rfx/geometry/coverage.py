@@ -172,7 +172,9 @@ def sheet_edge_coverage(shape, grid, *, normal_axis, plane, coords, cell_sizes,
             edges.append(covered)
         xp = jnp if any(is_tracer(line) for line in coords) else np
         eu, ev = edges
-        nu, nv = (edge_endpoints(e, xp) for e in edges)
+        nu, nv = (edge_endpoints(e, xp) if len(coords[t]) > 1 else
+                  ((coords[t] >= shape.corner_lo[t]) & (coords[t] <= shape.corner_hi[t]))
+                  for t, e in zip(tangents, edges))
         edge_u, edge_v = eu[:, None] & nv[None, :], nu[:, None] & ev[None, :]
     else:
         traced = any(is_tracer(line) for line in coords)
@@ -193,7 +195,8 @@ def sheet_edge_coverage(shape, grid, *, normal_axis, plane, coords, cell_sizes,
             points[normal_axis] = xp.asarray(plane).reshape(1)
             points[along] = 0.5 * (line[:-1] + line[1:])
             points[across] = cross
-            return xp.squeeze(xp.asarray(shape.mask_on_coords(*points)), axis=normal_axis)
+            sampler = getattr(shape, "mask_on_sheet_coords", shape.mask_on_coords)
+            return xp.squeeze(xp.asarray(sampler(*points)), axis=normal_axis)
 
         edge_u = xp.zeros((len(coords[u]) - 1, len(coords[v])), dtype=bool)
         edge_v = xp.zeros((len(coords[u]), len(coords[v]) - 1), dtype=bool)
