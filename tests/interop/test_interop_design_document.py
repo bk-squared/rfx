@@ -1614,6 +1614,8 @@ def test_schema_entry_fields_match_the_emitter_registry(
     optional = {"radius"} if path == "excitations.lumped_ports" else set()
     if path in {"excitations.soft_sources", "excitations.lumped_ports", "observables.probes"}:
         optional.add("allow_in_absorber")
+    if path == "excitations.coaxial_ports":
+        optional.update({"freq_min", "layout_tolerance"})
     if path == "observables.dft_planes":
         optional.add("region")
     assert set(node["required"]) == set(registry) - optional, (
@@ -2193,7 +2195,9 @@ def test_absorber_opt_in_survives_design_round_trip(kind):
     assert entry.allow_in_absorber is True
 
 
-def test_coax_layout_declarations_roundtrip_and_legacy_defaults():
+@pytest.mark.parametrize("omitted", [("freq_min",), ("layout_tolerance",),
+                                      ("freq_min", "layout_tolerance")])
+def test_coax_layout_declarations_roundtrip_and_legacy_defaults(omitted, published_schema):
     sim=Simulation(freq_max=4.5e9,domain=(.024,.024,.2),dx=.001,boundary='cpml')
     sim.add_coaxial_port((.012,.012,.004),pin_length=0.,pin_radius=.001,outer_radius=.006,
         freq_min=1.5e9,layout_tolerance=1e-3)
@@ -2203,7 +2207,13 @@ def test_coax_layout_declarations_roundtrip_and_legacy_defaults():
     assert entry['layout_tolerance']==1e-3
     port=simulation_from_design(document)._coaxial_ports[0]
     assert port.freq_min==1.5e9 and port.layout_tolerance==1e-3
-    entry.pop('freq_min')
-    entry.pop('layout_tolerance')
+    for field in omitted:
+        entry.pop(field)
+    before=copy.deepcopy(document)
     legacy=simulation_from_design(document)._coaxial_ports[0]
-    assert legacy.freq_min is None and legacy.layout_tolerance==1e-2
+    assert legacy.freq_min==(None if 'freq_min' in omitted else 1.5e9)
+    assert legacy.layout_tolerance==(1e-2 if 'layout_tolerance' in omitted else 1e-3)
+    assert document==before
+    jsonschema=pytest.importorskip("jsonschema")
+    jsonschema.validate(instance=document,schema=published_schema)
+    jsonschema.validate(instance=design_to_dict(simulation_from_design(document)),schema=published_schema)
