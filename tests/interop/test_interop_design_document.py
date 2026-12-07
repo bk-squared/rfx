@@ -2191,3 +2191,19 @@ def test_absorber_opt_in_survives_design_round_trip(kind):
     rebuilt = simulation_from_design(design_to_dict(sim))
     entry = (rebuilt._probes if kind == "probe" else rebuilt._ports)[0]
     assert entry.allow_in_absorber is True
+
+
+def test_coax_layout_declarations_roundtrip_and_legacy_defaults():
+    sim=Simulation(freq_max=4.5e9,domain=(.024,.024,.2),dx=.001,boundary='cpml')
+    sim.add_coaxial_port((.012,.012,.004),pin_length=0.,pin_radius=.001,outer_radius=.006,
+        freq_min=1.5e9,layout_tolerance=1e-3)
+    document=design_to_dict(sim)
+    entry=document['excitations']['coaxial_ports'][0]
+    assert entry['freq_min']==1.5e9
+    assert entry['layout_tolerance']==1e-3
+    port=simulation_from_design(document)._coaxial_ports[0]
+    assert port.freq_min==1.5e9 and port.layout_tolerance==1e-3
+    entry.pop('freq_min')
+    entry.pop('layout_tolerance')
+    legacy=simulation_from_design(document)._coaxial_ports[0]
+    assert legacy.freq_min is None and legacy.layout_tolerance==1e-2

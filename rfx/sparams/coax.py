@@ -354,8 +354,6 @@ def compute_coaxial_line_reflection(
         witnesses=None if eps_scale is not None else [settling_witness])
 
     # Modal voltage V(z) at every probe plane, per frequency.
-    from rfx.measurement.coax_port import refuse_bins_outside_band
-    refuse_bins_outside_band(freqs, port.freq_min, self._freq_max)
     n_f = int(freqs.shape[0])
     z_planes_m = np.array([(z - grid.pad_z_lo) * dz for z in probes_z], dtype=np.float64)
     ref_m = (z_dut - grid.pad_z_lo) * dz
@@ -539,9 +537,8 @@ def compute_coaxial_two_port(
     :meth:`compute_coaxial_line_reflection` (float32, 3D uniform Yee,
     ``boundary='cpml'`` with positive CPML thickness on all six faces,
     ``cpml_axes='xyz'``, no periodic axes, no non-uniform mesh, no
-    refinement). The run absorbs on all three axes: the line's two ends,
-    one cell past each feed, are unshielded, and with absorbers on z only
-    the lateral pads were a closed PEC can that held the field leaving them. ``cpml_axes='z'`` is refused.
+    refinement). The run absorbs on all three axes and both feed ends
+    are shielded by PEC caps. ``cpml_axes='z'`` is refused.
 
     Differentiable (``eps_scale``)
     -------------------------------------------
@@ -765,6 +762,8 @@ def compute_coaxial_two_port(
         )
     else:
         freqs = jnp.asarray(freqs, dtype=jnp.float32)
+    from rfx.measurement.coax_port import refuse_bins_outside_band
+    refuse_bins_outside_band(freqs, port.freq_min, self._freq_max)
     n_f = int(freqs.shape[0])
 
     n_bot = len(probes_bot)
