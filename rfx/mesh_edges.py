@@ -271,6 +271,7 @@ def edge_aware_profile(
     max_ratio: float = 1.3,
     boundary_cell: float | None = None,
     edge_offset: float = EDGE_OFFSET,
+    include_pins: bool = False,
 ) -> EdgeAwareProfile:
     """Cell sizes for one axis with a node ``edge_offset`` cell inside every
     sheet edge and a node ON every face.
@@ -354,7 +355,7 @@ def edge_aware_profile(
 
     _chain_pairs(edges, fixed, edge_offset)
     try:
-        return _today_profile(lo, hi, dx, fixed, edges, max_ratio, boundary_cell, edge_offset)
+        profile = _today_profile(lo, hi, dx, fixed, edges, max_ratio, boundary_cell, edge_offset)
     except ValueError as exc:
         from rfx._edge_profile_search import _check_ceiling, _fallback
 
@@ -363,7 +364,13 @@ def edge_aware_profile(
             exc.args = (f"{exc}\nthe exact search runs for max_ratio >= 1.02; "
                         "raise max_ratio to let it look for a profile.",)
             raise
-        return _fallback(lo, hi, dx, fixed, edges, cap, boundary_cell, edge_offset)
+        profile = _fallback(lo, hi, dx, fixed, edges, cap, boundary_cell, edge_offset)
+    if include_pins or edge_offset >= 0.5:
+        pins = tuple((edge.position, edge.metal_side,
+                      int(np.argmin(np.abs(profile.nodes - terminal))))
+                     for edge, terminal in zip(edges, profile.metal_end_nodes, strict=True))
+        profile = profile._replace(cells=_PinnedProfile(profile.cells, pins))
+    return profile
 
 
 def _today_profile(lo, hi, dx, fixed, edges, max_ratio, boundary_cell, edge_offset):
@@ -461,6 +468,18 @@ def _box_corners(shape):
     return tuple(float(v) for v in lo), tuple(float(v) for v in hi)
 
 
+class _PinnedProfile(np.ndarray):
+    """Mesh widths carrying explicitly placed terminal face indices."""
+
+    def __new__(cls, cells, pins):
+        result = np.asarray(cells).view(cls)
+        result.sheet_pins = pins
+        return result
+
+    def __array_finalize__(self, source):
+        self.sheet_pins = getattr(source, "sheet_pins", ())
+
+
 def edge_aware_profiles(
     domain,
     dx: float,
@@ -472,9 +491,13 @@ def edge_aware_profiles(
     max_ratio: float = 1.3,
     boundary_cell: float | None = None,
     edge_offset: float = EDGE_OFFSET,
+    include_pins: bool = False,
 ) -> dict:
     """Profiles for ``Simulation(dx_profile=..., dy_profile=..., dz_profile=...)``
     straight from the drawing.
+
+    Profiles for offsets at or above half a cell retain placed terminal
+    indices. Set ``include_pins`` to retain them at smaller offsets too.
 
     Parameters
     ----------
@@ -629,7 +652,8 @@ def edge_aware_profiles(
             with _axis_call(a):
                 prof = edge_aware_profile(
                     lo, hi, dx, faces=axis_faces, sheet_edges=cast(Sequence[SheetEdge], axis_edges),
-                    max_ratio=max_ratio, boundary_cell=pin, edge_offset=edge_offset)
+                    max_ratio=max_ratio, boundary_cell=pin, edge_offset=edge_offset,
+                    **({"include_pins": True} if include_pins else {}))
         except EdgeAwareProfileRefusal as exc:
             raise _complete_refusal(exc, drawings, float(dx), float(max_ratio),
                                     boundary_cell, edge_offset) from None

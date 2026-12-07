@@ -1247,7 +1247,6 @@ def compute_coax_msl_transition(
     sheet_findings = None
     if not skip_preflight:
         # This lane owns its port checks; run only the shared sheet verdict.
-        from rfx.geometry.csg import Box
         from rfx.preflight._common import PreflightIssue, PreflightWarning
         from rfx.preflight.pec_geometry import (
             _warn_campaign_statics_unavailable, _warn_sheet_effective_size,
@@ -1259,9 +1258,7 @@ def compute_coax_msl_transition(
             if ctx.error is not None:
                 _warn_campaign_statics_unavailable(warnings, ctx.error)
             else:
-                boxes = [e for e in ctx.interior_pec_entries()
-                         if e.kind in ("volume", "sheet") and isinstance(e.shape, Box)]
-                _warn_sheet_effective_size(warnings, ctx, boxes)
+                _warn_sheet_effective_size(warnings, ctx, ctx.interior_pec_entries())
         for finding in findings:
             if not isinstance(finding.message, PreflightWarning):
                 warnings.warn_explicit(
@@ -1276,7 +1273,7 @@ def compute_coax_msl_transition(
         self._run_preflight_gate(issues, context="compute_coax_msl_transition")
         if ctx.error is None:
             # Retain this gate's delivery state for the same board at admission.
-            sheet_findings = tuple(f for f in issues if f.code == "sheet_effective_size")
+            sheet_findings = tuple(f for f in issues if f.code in ("sheet_effective_size", "sheet_size_unjudged"))
             for sheet_finding in sheet_findings:
                 setattr(sheet_finding, "_realization_delivered", True)
 

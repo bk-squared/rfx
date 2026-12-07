@@ -171,14 +171,14 @@ def realization_table(prepared) -> RealizationTable:
             normal, _, position = entity.plane
             axes = tuple(_axis(a.axis, a.declared_bounds_m, (position, position), a.cell_size_m)
                          if i == normal else a for i, a in enumerate(axes))
-            model = "cell-centre footprint; node plane"
+            model = "solved sheet edges" if entity.edge_note is not None else "cell-centre footprint; node plane"
         if entity.kind == "sheet":
             model = "solved sheet edges"
         if entity.edge_note is not None:
-            model = ("node span" if entity.edge_note == "edge not measured" else "solved sheet edges")
+            model = "solved sheet edges" if shape != "Box" or entity.edge_note != "edge not measured" else "node span"
         tangent = [a for i, a in enumerate(axes) if entity.plane is not None and i != entity.plane[0]]
         area_cell = float(np.sqrt(np.prod([a.cell_size_m for a in tangent]))) if len(tangent) == 2 else None
-        if (entity.kind in ("sheet", "lossy") and realized is None and len(tangent) == 2
+        if (entity.kind in ("sheet", "lossy") and shape == "Box" and realized is None and len(tangent) == 2
                 and all(a.declared_span_m is not None for a in tangent)):
             comparison = [getattr(a, "comparison_bounds_m", None) or a.declared_bounds_m
                           for i, a in enumerate(entity.axes) if i != entity.plane[0]]

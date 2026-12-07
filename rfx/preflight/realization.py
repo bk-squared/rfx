@@ -277,9 +277,8 @@ class _EntryRealization:
         that leaves the node range, an emptied volume)."""
         from rfx.geometry.rasterize_grid import (
             GridCoords, cell_centres_from_nodes, pec_volume_cell_mask,
-            sheet_spec_from_shape, interior_lattice_mask,
+            sheet_spec_from_shape, interior_lattice_mask, interior_sheet_spec,
         )
-        from dataclasses import replace
         nodes = [np.asarray(ctx.coords.x), np.asarray(ctx.coords.y),
                  np.asarray(ctx.coords.z)]
         nodes[axis] = nodes[axis] + np.float64(shift_m)
@@ -299,7 +298,7 @@ class _EntryRealization:
                 sp = sheet_spec_from_shape(
                     self.solved_shape, coords, ctx.cell_sizes,
                     normal_axis=int(self.sheet.normal_axis), name=self.name, grid=ctx.grid)
-                sp = replace(sp, footprint=interior_lattice_mask(sp.footprint, ctx.grid))
+                sp = interior_sheet_spec(sp, ctx.grid)
                 edges = _realized_edges_np(None, [sp], (), ctx.periodic, shape)
             else:
                 return None
@@ -695,7 +694,7 @@ class _CampaignStaticsContext:
         """
         import copy
         from dataclasses import replace
-        from rfx.geometry.rasterize_grid import interior_lattice_mask
+        from rfx.geometry.rasterize_grid import interior_lattice_mask, interior_sheet_spec
 
         if hasattr(self, "_interior_entries"):
             return self._interior_entries
@@ -707,8 +706,7 @@ class _CampaignStaticsContext:
                 e.cells = interior_lattice_mask(
                     e.cells, self.grid, cell_axes=(True, True, True))
             if e.sheet is not None:
-                e.sheet = replace(e.sheet, footprint=interior_lattice_mask(
-                    e.sheet.footprint, self.grid))
+                e.sheet = interior_sheet_spec(e.sheet, self.grid)
             if e.wire is not None:
                 e.wire = replace(e.wire, edges=tuple(
                     interior_lattice_mask(mask, self.grid,

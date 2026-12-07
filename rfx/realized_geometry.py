@@ -319,6 +319,15 @@ def _build_record(sim, ctx, *, compact=False):
             except Exception as exc:  # noqa: BLE001
                 mask = None
                 mask_error = f"{type(exc).__name__}: {exc}"
+        if f0_spec is not None and f0_spec.plane is not None:
+            from rfx.boundaries.pec import SheetSpec
+            from rfx.preflight.realization import _realized_edges_np
+
+            impedance_sheet = SheetSpec(
+                normal_axis=f0_spec.normal_axis, plane=f0_spec.plane, footprint=f0_spec.mask,
+                edge_u=f0_spec.edge_u, edge_v=f0_spec.edge_v,
+                unwrapped_footprint=f0_spec.unwrapped_footprint, drawn=f0_spec.drawn)
+            raw_edges = _realized_edges_np(None, (impedance_sheet,), (), ctx.periodic, ctx.grid.shape)
         axes = []
         if mask is not None and mask.any() and not traced_f0:
             widths = assembled.width_axes(sim, mask, kind=kind, sheet=sheet,
@@ -352,6 +361,9 @@ def _build_record(sim, ctx, *, compact=False):
         plane = (None if sheet is None else
                  (int(sheet.normal_axis), int(sheet.plane),
                   float(nodes[int(sheet.normal_axis)][int(sheet.plane)])))
+        if f0_spec is not None and f0_spec.plane is not None:
+            a, k = int(f0_spec.normal_axis), int(f0_spec.plane)
+            plane = (a, k, float(nodes[a][k]))
         if e is not None and e.kind == "lossy":
             tc = sim._thin_conductors[index - len(sim._geometry)]
             if tc.surface_impedance_f0 is None and index - len(sim._geometry) not in refused_tc:
@@ -378,6 +390,14 @@ def _build_record(sim, ctx, *, compact=False):
                     areas = dc_footprint_areas(shape, ctx.grid, mask, sheet_normal_axis(lo, hi))
             if tc_index in refused_tc:
                 kind = 'refused'
+        from rfx.geometry.coverage import realized_sheet_size_metrics
+        from rfx.geometry.csg import Box
+
+        area_spec = sheet if sheet is not None else f0_spec
+        if area_spec is not None and not isinstance(shape, Box):
+            metrics = realized_sheet_size_metrics(
+                shape, area_spec, ctx.grid, normal_axis=area_spec.normal_axis)
+            areas = metrics.realized_area, metrics.declared_area
         from rfx.model.conductors import f0_edge_note
         entities.append(EntityGeometry(
             label, name, kind, tuple(axes),

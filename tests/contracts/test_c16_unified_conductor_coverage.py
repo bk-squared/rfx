@@ -1,0 +1,219 @@
+"""Shared volume and tangential sheet coverage on the Yee lattice."""
+
+import warnings
+
+import numpy as np
+import pytest
+
+from rfx import Box, Cylinder, Simulation
+from rfx.geometry.coverage import box_axis_sheet_edges
+from rfx.geometry.mesh_import import MeshShape
+from rfx.mesh_edges import edge_aware_profiles
+
+
+MM = 1e-3
+DOMAIN = (20 * MM, 20 * MM, 10 * MM)
+SHEET = Box((4 * MM, 4 * MM, 5 * MM), (12 * MM, 12 * MM, 5 * MM))
+VOLUME = Box((4.2 * MM, 4.2 * MM, 2 * MM), (11.8 * MM, 11.8 * MM, 5 * MM))
+DISC = Cylinder((8 * MM, 8 * MM, 5 * MM), 3.8 * MM, 0)
+DISC_MISS = 100 * (np.sqrt(40.4 / (np.pi * 3.8**2)) - 1)
+
+
+def _sim(snap="declared", **profiles):
+    return Simulation(10e9, DOMAIN, boundary="pec", dx=MM, snap=snap, **profiles)
+
+
+def _mesh_box(lo, hi):
+    trimesh = pytest.importorskip("trimesh")
+    lo, hi = MM * np.asarray(lo), MM * np.asarray(hi)
+    mesh = trimesh.creation.box(extents=hi - lo)
+    mesh.apply_translation((lo + hi) / 2)
+    return mesh
+
+
+def _mesh_union(*meshes):
+    trimesh = pytest.importorskip("trimesh")
+    return MeshShape(trimesh.util.concatenate(meshes))
+
+
+def _mesh_disc():
+    trimesh = pytest.importorskip("trimesh")
+    mesh = trimesh.creation.cylinder(radius=3.8 * MM, height=0.05 * MM, sections=128)
+    mesh.apply_translation(DISC.center)
+    return MeshShape(mesh)
+
+
+class PointDisc:
+    """A custom point-membership shape with an optional analytic area."""
+
+    def bounding_box(self):
+        return DISC.bounding_box()
+
+    def mask_on_coords(self, x, y, z):
+        return DISC.mask_on_coords(x, y, z)
+
+    def mask(self, grid):
+        return DISC.mask(grid)
+
+
+class MeasuredDisc(PointDisc):
+    def footprint_area(self, normal_axis):
+        return np.pi * (3.8 * MM)**2
+
+
+def _entity(sim):
+    return sim.realized_geometry().entities[0]
+
+
+def _run_and_forward(sim):
+    sim.add_source((7 * MM, 8 * MM, 3 * MM), component="ex")
+    sim.add_probe((8 * MM, 8 * MM, 4 * MM), component="ex")
+    sim.add_probe((8 * MM, 8 * MM, 5 * MM), component="ey")
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        run = sim.run(n_steps=12, compute_s_params=False)
+        forward = sim.forward(n_steps=12)
+    np.testing.assert_array_equal(run.time_series, forward.time_series)
+    a, b = run.realized_geometry.entities[0], forward.realized_geometry.entities[0]
+    assert a.edge_counts == b.edge_counts
+    assert a.edge_ranges == b.edge_ranges
+
+
+def _square_edges(entity):
+    u = np.zeros_like(entity.sheet.edge_u)
+    v = np.zeros_like(entity.sheet.edge_v)
+    u[4:12, 4:13] = True
+    v[4:13, 4:12] = True
+    np.testing.assert_array_equal(entity.sheet.edge_u, u)
+    np.testing.assert_array_equal(entity.sheet.edge_v, v)
+
+
+def test_box_volume_and_sheet_share_tangential_span():
+    volume, sheet = _sim(), _sim()
+    volume.add(VOLUME, material="pec")
+    sheet.add(Box((4.2 * MM, 4.2 * MM, 5 * MM), (11.8 * MM, 11.8 * MM, 5 * MM)),
+              material="pec")
+    solid = _entity(volume)
+    planar = _entity(sheet)
+    _square_edges(planar)
+    for a in range(2):
+        np.testing.assert_array_equal(solid.edge_masks[a][:, :, 5], planar.edge_masks[a][:, :, 5])
+    _run_and_forward(sheet)
+
+
+@pytest.mark.parametrize("stepped", [False, True])
+def test_mesh_sheet_projects_through_subcell_thickness(stepped):
+    if stepped:
+        shape = _mesh_union(_mesh_box((4, 4, 4.90), (8, 12, 4.95)),
+                            _mesh_box((8, 4, 5.05), (12, 12, 5.10)))
+    else:
+        shape = MeshShape(_mesh_box((4, 4, 4.975), (12, 12, 5.025)))
+    box, mesh = _sim(), _sim()
+    box.add_thin_conductor(SHEET)
+    mesh.add_thin_conductor(shape)
+    a, b = _entity(box), _entity(mesh)
+    _square_edges(b)
+    np.testing.assert_array_equal(a.sheet.edge_u, b.sheet.edge_u)
+    np.testing.assert_array_equal(a.sheet.edge_v, b.sheet.edge_v)
+    _run_and_forward(mesh)
+
+
+def test_mesh_dielectric_uses_cell_centres():
+    box, mesh = _sim(), _sim()
+    box.add(VOLUME, material="fr4")
+    mesh.add(MeshShape(_mesh_box((4.2, 4.2, 2), (11.8, 11.8, 5))), material="fr4")
+    actual = _entity(mesh).mask
+    expected = np.zeros_like(actual)
+    expected[4:12, 4:12, 2:5] = True
+    np.testing.assert_array_equal(actual, expected)
+    np.testing.assert_array_equal(actual, _entity(box).mask)
+
+
+def test_mesh_slot_does_not_connect_occupied_endpoints():
+    shape = _mesh_union(_mesh_box((4, 4, 4.975), (8, 12, 5.025)),
+                        _mesh_box((9, 4, 4.975), (12, 12, 5.025)))
+    sim = _sim()
+    sim.add_thin_conductor(shape)
+    entity = _entity(sim)
+    assert entity.mask[8:10, 4:13, 5].all()
+    assert not entity.edge_masks[0][8, 4:13, 5].any()
+    assert entity.edge_masks[0][[7, 9], 4:13, 5].all()
+
+
+@pytest.mark.parametrize("impedance", [None, 5e9])
+def test_disc_stamps_exact_clipped_edges(impedance):
+    sim = _sim()
+    sim.add_thin_conductor(DISC, surface_impedance_f0=impedance)
+    entity = _entity(sim)
+    ex = np.zeros_like(entity.edge_masks[0])
+    for y, lo, hi in ((5, 6, 10), (6, 5, 11), (7, 4, 12), (8, 4, 12),
+                      (9, 4, 12), (10, 5, 11), (11, 6, 10)):
+        ex[lo:hi, y, 5] = True
+    np.testing.assert_array_equal(entity.edge_masks[0], ex)
+    np.testing.assert_array_equal(entity.edge_masks[1], ex.transpose(1, 0, 2))
+    assert entity.edge_counts == (44, 44, 0)
+
+
+@pytest.mark.parametrize("snap,severity", [("strict", "error"), ("declared", "warning")])
+@pytest.mark.parametrize("primitive", ["pec", "f0", "mesh", "custom"])
+def test_non_box_sheet_size_verdict(snap, severity, primitive):
+    sim = _sim(snap)
+    shape = _mesh_disc() if primitive == "mesh" else MeasuredDisc() if primitive == "custom" else DISC
+    sim.add_thin_conductor(shape, surface_impedance_f0=5e9 if primitive == "f0" else None)
+    report = sim.preflight()
+    issue, = report.by_code("sheet_effective_size")
+    assert issue.severity == severity
+    assert not [issue for issue in report.by_code("realization") if issue.severity == "error"]
+    record = sim.realized_geometry()
+    row = next(row for row in record.realization_table.rows if row.label == "thin_conductor[0]")
+    entity = record.entities[0]
+    miss = 100 * (np.sqrt(entity.realized_footprint_area_m2 / entity.declared_footprint_area_m2) - 1)
+    assert abs(miss) > 1
+    assert row.area_miss_percent == pytest.approx(miss)
+    if primitive in ("pec", "f0"):
+        assert entity.realized_footprint_area_m2 == pytest.approx(40.4 * MM**2)
+        assert miss == pytest.approx(DISC_MISS)
+    fidelity = next(item for item in sim.fidelity_report(print_report=False)
+                    if item["entity"].startswith("thin_conductor[0]"))
+    assert fidelity["area_miss_percent"] == pytest.approx(miss)
+    assert [f["severity"] for f in fidelity["findings"]
+            if f["kind"] == "sheet_effective_size"] == [severity]
+    if snap == "declared":
+        _run_and_forward(sim)
+    else:
+        sim.add_source((7 * MM, 8 * MM, 3 * MM), component="ex")
+        with pytest.raises(ValueError, match="sheet equivalent linear size"):
+            sim.run(n_steps=1, compute_s_params=False)
+        with pytest.raises(ValueError, match="sheet equivalent linear size"):
+            sim.forward(n_steps=1)
+
+
+def test_custom_sheet_without_area_emits_unjudged():
+    sim = _sim("strict")
+    sim.add_thin_conductor(PointDisc())
+    issue, = sim.preflight().by_code("sheet_size_unjudged")
+    assert issue.severity == "warning"
+
+
+@pytest.mark.parametrize("offset", [0.35, 0.60])
+def test_edge_aware_profile_terminal_nodes(offset):
+    profiles = edge_aware_profiles(DOMAIN, MM, sheets=[SHEET], edge_offset=offset)
+    sim = _sim(**profiles)
+    sim.add_thin_conductor(SHEET)
+    record = sim.realized_geometry()
+    sheet = record.entities[0].sheet
+    for a, edges in enumerate((sheet.edge_u, sheet.edge_v.T)):
+        nodes = record.nodes[a]
+        first, last = np.flatnonzero(edges.any(axis=1))[[0, -1]]
+        assert nodes[first] - 4 * MM == pytest.approx(offset * (nodes[first] - nodes[first - 1]))
+        end = last + 1
+        assert 12 * MM - nodes[end] == pytest.approx(offset * (nodes[end + 1] - nodes[end]))
+        if offset == 0.35:
+            assert record.entities[0].axes[a].extent_m == pytest.approx(8 * MM, abs=1e-9)
+
+
+def test_box_half_cell_ties_and_narrow_ribbon():
+    nodes = MM * np.asarray([4., 5.])
+    assert box_axis_sheet_edges(nodes, 4.5 * MM, 5.5 * MM).item()
+    assert not box_axis_sheet_edges(nodes, 3.5 * MM, 4.5 * MM).item()
+    assert not box_axis_sheet_edges(nodes, 4.4 * MM, 4.6 * MM).item()

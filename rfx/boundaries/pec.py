@@ -289,7 +289,10 @@ class SheetSpec:
     sheet owns NO cell — it adds nothing to the cell mask and writes no
     material.
 
-    ``drawn`` stores ``None`` on the normal axis and ``(lo, hi, tol)`` in metres on transverse axes, with the index-wrap length appended on concrete axes.
+    ``edge_u`` and ``edge_v`` are the tangential Yee masks ordered by axis,
+    with one fewer entry along the direction of each edge. Periodic input
+    uses the unwrapped node plane before the edge origins are folded.
+    ``drawn`` stores the transverse bounds, tolerance, and index-wrap length.
     """
     normal_axis: int
     plane: int
@@ -298,6 +301,9 @@ class SheetSpec:
     unwrapped_footprint: object | None = None
     end_rows: tuple = (None, None, None)
     drawn: tuple | None = None
+    edge_u: np.ndarray | None = None
+    edge_v: np.ndarray | None = None
+    join_by_bounds: bool = True
 
     @classmethod
     def from_node_ranges(cls, grid_shape, *, normal_axis: int, plane: int,
@@ -606,14 +612,31 @@ def _sheet_plane_edges(entries, normal, axis, periodic, *, unwrapped=False):
         view = (footprint.plane_view if concrete and isinstance(footprint, SheetFootprint)
                 else footprint[index])
         shifted = None if axis == normal else _shift(view, axis, neighbour_periodic, -1, xp=xp)
-        own = view if axis == normal else view & shifted
+        explicit = sp.edge_u is not None or sp.edge_v is not None
+        if axis == normal:
+            own = view
+        elif explicit:
+            if sp.edge_u is None or sp.edge_v is None:
+                raise ValueError("SheetSpec requires both tangential edge masks")
+            tangents = tuple(t for t in range(3) if t != normal)
+            tangent = tangents.index(axis)
+            data = xp.asarray((sp.edge_u, sp.edge_v)[tangent], dtype=bool)
+            padding = [(0, 0), (0, 0)]
+            padding[tangent] = (0, view.shape[axis] - data.shape[tangent])
+            own = xp.expand_dims(xp.pad(data, padding), normal)
+            if not concrete:
+                own = own & xp.any(view, axis=tangents, keepdims=True)
+        else:
+            own = view & shifted
         if concrete:
             edge[index] |= own
         else:
             edge = edge | own
         candidates = previous if plane is None else by_plane.get(plane, []) + unknown
-        if axis != normal:
+        if axis != normal and sp.join_by_bounds:
             for other, other_view, other_shifted, other_ranges in candidates:
+                if not other.join_by_bounds:
+                    continue
                 if not _sheet_ranges_can_join(ranges, other_ranges, normal, axis,
                                               footprint.shape, neighbour_periodic):
                     continue
@@ -749,8 +772,12 @@ def _slab_sheets(sheets, view, end):
             if not view.lo <= plane < end:
                 continue
             plane -= view.lo
+        eu, ev = sheet.edge_u, sheet.edge_v
+        if sheet.normal_axis != 0 and eu is not None:
+            eu, ev = eu[view.lo:end - 1], ev[view.lo:end]
         cut.append(replace(
-            sheet, plane=plane, footprint=(sheet.footprint.slab(view.lo, end)
+            sheet, plane=plane, edge_u=eu, edge_v=ev,
+            footprint=(sheet.footprint.slab(view.lo, end)
                 if isinstance(sheet.footprint, SheetFootprint) else sheet.footprint[view.lo:end]),
             unwrapped_footprint=(None if sheet.unwrapped_footprint is None
                 else sheet.unwrapped_footprint.slab(view.lo, end)

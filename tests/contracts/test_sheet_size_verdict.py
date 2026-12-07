@@ -91,7 +91,7 @@ def test_declared_acceptance_is_recorded_and_changes_no_solved_numbers(monkeypat
 
 @pytest.mark.parametrize("inset,aligned", [(0.0, False), (2e-6, False), (2e-6, True)])
 def test_verdict_spans_equal_public_record_per_entity_axis(inset, aligned):
-    """The on-node span gains 0.7 cell, versus an inset loss of 1.3 cells."""
+    """Both small insets retain the same ten covered cells."""
     sim = _build(inset=inset, aligned=aligned)
     sim.add_thin_conductor(Box((0.004, 0.004, 0.004), (0.016, 0.016, 0.004)))
     sim.add_thin_conductor(Box((-0.001, 0.006, 0.005), (0.021, 0.014, 0.005)))
@@ -131,7 +131,7 @@ def test_verdict_spans_equal_public_record_per_entity_axis(inset, aligned):
             assert f"solved as {_fmt_len(a.extent_m)} ({residual:+.2%})" in message
     if not aligned:
         axis = record.entities[0].axes[0]
-        assert axis.extent_m == pytest.approx(0.0107 if inset == 0 else 0.0087)
+        assert axis.extent_m == pytest.approx(0.0107)
 
 
 @pytest.mark.parametrize("value", [None, "", "warn", "STRICT", 1])
@@ -177,11 +177,11 @@ def test_five_line_patch_reports_only_in_domain_free_edge_residuals():
     assert row.severity == "error"
     assert f"drawn {_fmt_len(0.019)}" in str(row)
     assert f"drawn {_fmt_len(0.0145)}" in str(row)
-    assert "-11.84%" in str(row)
-    assert "-18.97%" in str(row)
+    assert "+14.47%" in str(row)
+    assert "+15.52%" in str(row)
     axes = sim.realized_geometry().entities[0].axes
-    assert axes[0].extent_m == pytest.approx(0.01675)
-    assert axes[1].extent_m == pytest.approx(0.01175)
+    assert axes[0].extent_m == pytest.approx(0.02175)
+    assert axes[1].extent_m == pytest.approx(0.01675)
 
 
 @pytest.mark.parametrize("join", ["butted_off_node", "butted_on_node", "overlap", "tee"])

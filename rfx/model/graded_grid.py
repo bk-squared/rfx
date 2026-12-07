@@ -87,6 +87,7 @@ class NonUniformGrid(NamedTuple):
     traced_cells: dict[str, tuple[int, int]] | None = None
     periodic_axes: str = ""
     domain: tuple[float, float, float] | None = None
+    sheet_pins: tuple = ()
 
     @property
     def shape(self):
@@ -945,6 +946,8 @@ def make_nonuniform_grid(
                          z_lo=pad_z_lo, z_hi=pad_z_hi),
         nominal_cells=nominal_cells,
         traced_cells=traced_cells, periodic_axes=periodic_axes, domain=domain,
+        sheet_pins=tuple(getattr(profile, "sheet_pins", ())
+                         for profile in (dx_profile, dy_profile, dz_profile)),
     )
 
 
