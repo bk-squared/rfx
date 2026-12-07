@@ -55,7 +55,7 @@ def test_realized_layout(face,tolerance,start,spacing,clearance,min_cells):
     assert result.source_index == grid.pad_z_lo+n-direction*(n%2)-direction*13
     assert direction*(result.source_index-result.plane_indices[-1]) >= clearance
     short = scene(dz=.5e-3, length=(min_cells+4)*.5e-3,face=face,tolerance=tolerance)
-    with pytest.raises(RfxRefusal,match='lengthen the line by.*cells.*mm.*raise freq_min='):
+    with pytest.raises(RfxUnsupported,match='lengthen the line by.*cells.*mm.*raise freq_min='):
         layout(short)
 
 

@@ -204,8 +204,7 @@ def coax_port_layout(grid, port, *, absorber_pads, ntff=None, freq_max):
     shortfall = max(rule.min_line_cells - distance,
                     rule.clearance_cells - direction * (source - planes[-1]))
     if shortfall > 0:
-        from rfx.errors import RfxRefusal
-        raise RfxRefusal(f'add_coaxial_port(): domain too short; needs at least {rule.min_line_cells} line cells; lengthen the line by {shortfall} cells ({shortfall * dz * 1e3:.6g} mm), or raise freq_min=')
+        raise RfxUnsupported(f'add_coaxial_port(): domain too short; needs at least {rule.min_line_cells} line cells; lengthen the line by {shortfall} cells ({shortfall * dz * 1e3:.6g} mm), or raise freq_min=')
     return CoaxPortLayout(ref if direction == 1 else far - 1,
                           far if direction == 1 else ref - 1,
                           far - direction * (1 + setback), source, planes, ref)
