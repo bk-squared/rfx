@@ -24,13 +24,13 @@ from rfx.sparams._coax_plane_measurement import coax_plane_measurement
 from rfx.sparams import _coax_msl_stages, _coax_oneport_record, _settling_groups
 from rfx.sparams._coax_messages import COAX_MSL_TRANSITION_REFUSAL_HINT
 from rfx.sparams._coax_status import coax_extraction_status
-from rfx.sparams._coax_flux import refuse_open_feed_flux, two_port_feed_layout
+from rfx.sparams._coax_flux import refuse_feed_region_flux
+from rfx.sparams._coax_calculator_layout import reflection_layout, two_port_layout, probe_count_12
 
 from rfx.errors import AccuracyWarning, RfxRefusal
 from rfx.preflight.realization import release_inspection
 
 from rfx.preflight.line_stub import line_stub_admission as _line_stub_admit
-from rfx.sparams._grid_metrics import _calculator_source_plane
 from rfx.sparams.passivity_warning import warn_if_singular_value_exceeds_one
 from rfx.model.conductors import coax_declared_conductors, coax_kernel_conductors
 from rfx.model.coax_line import CoaxLineEnd, build_coax_line
@@ -77,12 +77,13 @@ def compute_coaxial_line_reflection(
     field_scale: float = 1.0e4,
     cpml_axes: str | None = None,
     dut_offset_cells: int = 4,
-    probe_count: int = 12,
-    probe_start_cells: int = 8,
-    probe_spacing_cells: int = 4,
+    probe_count: int | None = None,
+    probe_start_cells: int | None = None,
+    probe_spacing_cells: int | None = None,
     feed_impedance: float | None = None,
     dut_impedance: float | None = None,
     eps_scale: "jnp.ndarray | float | None" = None,
+    layout_tolerance: float = 1e-2,
 ) -> "CoaxialLineReflectionResult":
     """One-port coaxial reflection on a real transmission line (broad-E5).
 
@@ -108,9 +109,8 @@ def compute_coaxial_line_reflection(
 
     The line sits in open space: the run absorbs on all three axes
     (``cpml_axes=None`` reads the grid; all three axes are required), so what
-    leaves the line's unshielded ends — the open termination, and the pin and
-    shell ending one cell past the matched feed — is absorbed as it would
-    radiate from a cable. ``cpml_axes="z"`` is refused: it left the lateral
+    leaves the DUT termination is absorbed as it would radiate from a cable.
+    The source end is closed by a PEC cap with the pin trimmed behind its feed. ``cpml_axes="z"`` is refused: it left the lateral
     pads as vacuum backed by the PEC grid faces, a closed metal can that held
     that field, and the open's |S11| rose above 1 and grew with the record.
 
@@ -134,8 +134,8 @@ def compute_coaxial_line_reflection(
     layout internally, so the port's z coordinate and ``pin_length`` do not
     place the line, and the port's ``impedance`` does not set either load.
     Use ``feed_impedance`` for the feed and ``dut_impedance`` only with
-    ``termination="matched"``. ``probe_count`` must be an integer of at
-    least three, and every requested plane must fit between the DUT and
+    ``termination="matched"``. ``probe_count`` must be 12 or omitted,
+    and every requested plane must fit between the DUT and
     source; otherwise the method raises before starting the FDTD run.
 
     Differentiable (``eps_scale``)
@@ -246,13 +246,7 @@ def compute_coaxial_line_reflection(
             "dut_impedance is used only with termination='matched'; remove "
             "it for short or open terminations."
         )
-    if isinstance(probe_count, bool) or not isinstance(
-        probe_count, (int, np.integer)
-    ):
-        raise RfxRefusal("probe_count must be an integer of at least 3.")
-    requested_probe_count = int(probe_count)
-    if requested_probe_count < 3:
-        raise ValueError("probe_count must be at least 3.")
+    probe_count_12(probe_count)
     if len(self._coaxial_ports) != 1:
         raise ValueError(
             "compute_coaxial_line_reflection() is a one-port method; register "
@@ -283,30 +277,11 @@ def compute_coaxial_line_reflection(
     center_xy = (float(port.position[0]), float(port.position[1]))
     a, b = float(port.pin_radius), float(port.outer_radius)
 
-    # Axial layout: DUT just above the -z PML; coax runs up to ~2 cells short
-    # of the +z PML; matched feed one cell below the coax top; source below it.
-    # The +z offset uses pad_z_hi (not pad_z_lo) so an asymmetric BoundarySpec
-    # cannot run the conductors into the +z PML (verified unstable).
-    z_dut = int(grid.pad_z_lo) + int(dut_offset_cells)
-    z_hi_coax = nz - int(grid.pad_z_hi) - 2
-    z_feed = z_hi_coax - 1
-    z_src = z_hi_coax - 3
-    if not (z_dut + probe_start_cells + 2 * probe_spacing_cells < z_src):
-        raise ValueError(
-            "domain too short for the requested line layout; increase the z "
-            "domain or reduce probe_start_cells/probe_count."
-        )
-    probes_z = [
-        z_dut + int(probe_start_cells) + int(probe_spacing_cells) * k
-        for k in range(requested_probe_count)
-    ]
-    probes_z = [z for z in probes_z if z < z_src - 4]
-    if len(probes_z) != requested_probe_count:
-        raise ValueError(
-            f"only {len(probes_z)} of {requested_probe_count} requested "
-            "probe planes fit before the source; increase the z domain or "
-            "reduce probe_count, probe_start_cells, or probe_spacing_cells."
-        )
+    z_dut, end = reflection_layout(grid, port, self._freq_max,
+        dut_offset_cells=dut_offset_cells, layout_tolerance=layout_tolerance,
+        probe_count=probe_count, probe_start_cells=probe_start_cells,
+        probe_spacing_cells=probe_spacing_cells, eps_scale=eps_scale)
+    z_hi_coax, z_feed, z_src, probes_z = end.cap, end.feed, end.source, list(end.planes)
 
     z_tem = coaxial_tem_characteristic_impedance(a, b)
     R_feed = float(feed_impedance) if feed_impedance is not None else float(z_tem)
@@ -342,8 +317,8 @@ def compute_coaxial_line_reflection(
     line = build_coax_line(
         grid, materials, center_xy=center_xy, pin_radius=a, outer_radius=b,
         z_lo_index=z_dut, z_hi_index=z_hi_coax,
-        ends=[CoaxLineEnd(z_feed, _calculator_source_plane(grid, src_port),
-                          tuple(probes_z), R_feed, src_port)],
+        ends=[CoaxLineEnd(z_feed, z_src,
+                          tuple(probes_z), R_feed, src_port, shielded=True)],
         n_steps=n_steps, field_scale=field_scale, finish_line=finish_line,
         stamp_line=stamp_coaxial_line, stamp_resistor=stamp_coaxial_annular_resistor,
         build_source=build_coaxial_tem_plane_source_specs,
@@ -353,11 +328,13 @@ def compute_coaxial_line_reflection(
 
     if freqs is None:
         freqs = jnp.linspace(
-            0.1 * self._freq_max, 0.6 * self._freq_max, int(n_freqs), dtype=jnp.float32
+            port.freq_min or 0.1 * self._freq_max, 0.6 * self._freq_max, int(n_freqs), dtype=jnp.float32
         )
     else:
         freqs = jnp.asarray(freqs, dtype=jnp.float32)
 
+    from rfx.measurement.coax_port import refuse_bins_outside_band
+    refuse_bins_outside_band(freqs, port.freq_min, self._freq_max)
     planes = []
     for z in probes_z:
         for comp in ("ex", "ey"):
@@ -377,6 +354,8 @@ def compute_coaxial_line_reflection(
         witnesses=None if eps_scale is not None else [settling_witness])
 
     # Modal voltage V(z) at every probe plane, per frequency.
+    from rfx.measurement.coax_port import refuse_bins_outside_band
+    refuse_bins_outside_band(freqs, port.freq_min, self._freq_max)
     n_f = int(freqs.shape[0])
     z_planes_m = np.array([(z - grid.pad_z_lo) * dz for z in probes_z], dtype=np.float64)
     ref_m = (z_dut - grid.pad_z_lo) * dz
@@ -483,14 +462,15 @@ def compute_coaxial_two_port(
     n_freqs: int = 11,
     field_scale: float = 1.0e4,
     cpml_axes: str | None = None,
-    probe_count: int = 12,
-    probe_start_cells: int = 8,
-    probe_spacing_cells: int = 4,
+    probe_count: int | None = None,
+    probe_start_cells: int | None = None,
+    probe_spacing_cells: int | None = None,
     feed_impedance: float | None = None,
     cond_warn: float = 1.0e3,
     strict_passivity: bool = False,
     eps_scale: "jnp.ndarray | float | None" = None,
     extra_flux_monitors: "list | None" = None,
+    layout_tolerance: float = 1e-2,
 ) -> "CoaxialTwoPortResult":
     """Two-drive coaxial 2-port S-parameters — VALIDATED WITH SCOPE.
 
@@ -685,13 +665,7 @@ def compute_coaxial_two_port(
             "compute_coaxial_two_port() does not consume registered "
             "probes, DFT planes, flux monitors, or NTFF boxes."
         )
-    if isinstance(probe_count, bool) or not isinstance(
-        probe_count, (int, np.integer)
-    ):
-        raise ValueError("probe_count must be an integer of at least 3.")
-    requested_probe_count = int(probe_count)
-    if requested_probe_count < 3:
-        raise ValueError("probe_count must be at least 3.")
+    probe_count_12(probe_count)
     if len(self._coaxial_ports) != 1:
         raise ValueError(
             "compute_coaxial_two_port() is built from exactly one "
@@ -743,38 +717,15 @@ def compute_coaxial_two_port(
     center_xy = (float(port.position[0]), float(port.position[1]))
     a, b = float(port.pin_radius), float(port.outer_radius)
 
-    # Axial layout: two mirrored 1-port-style ends (source, feed, probe
-    # array) sharing ONE continuous stamped line — no DUT break. Offsets
-    # (2/1/3 cells) mirror compute_coaxial_line_reflection's own
-    # (z_hi_coax, z_feed, z_src) spacing exactly, just doubled and
-    # mirror-imaged. See docs/design_notes/
-    # i489_stage2_two_port_fdtd_predeclaration.md for the derivation of
-    # why each feed sits strictly on the scattered-only side of its own
-    # drive's TFSF boundary.
-    z_hi_coax_top, z_feed_top, z_src_top, z_lo_coax_bot, z_feed_bot, z_src_bot = two_port_feed_layout(grid)
-    refuse_open_feed_flux(extra_flux_monitors, grid, self._domain, 'compute_coaxial_two_port',
-                         low=z_feed_bot, high=z_feed_top)
-
-    probes_top = sorted(
-        z_src_top - int(probe_start_cells) - int(probe_spacing_cells) * k
-        for k in range(requested_probe_count)
-    )
-    probes_bot = sorted(
-        z_src_bot + int(probe_start_cells) + int(probe_spacing_cells) * k
-        for k in range(requested_probe_count)
-    )
-    if z_lo_coax_bot >= z_hi_coax_top or probes_bot[0] <= z_lo_coax_bot:
-        raise ValueError(
-            "compute_coaxial_two_port(): domain too short for the "
-            "two-feed line layout; increase the z domain."
-        )
-    if probes_bot[-1] >= probes_top[0]:
-        raise ValueError(
-            "compute_coaxial_two_port(): the two probe arrays overlap "
-            f"(bottom array reaches index {probes_bot[-1]}, top array "
-            f"starts at {probes_top[0]}); increase the z domain or "
-            "reduce probe_count/probe_start_cells/probe_spacing_cells."
-        )
+    top, bottom = two_port_layout(grid, port, self._freq_max,
+        layout_tolerance=layout_tolerance, probe_count=probe_count,
+        probe_start_cells=probe_start_cells, probe_spacing_cells=probe_spacing_cells,
+        eps_scale=eps_scale)
+    z_hi_coax_top, z_feed_top, z_src_top = top.cap, top.feed, top.source
+    z_lo_coax_bot, z_feed_bot, z_src_bot = bottom.cap, bottom.feed, bottom.source
+    probes_top, probes_bot = list(top.planes), list(bottom.planes)
+    refuse_feed_region_flux(extra_flux_monitors, grid, self._domain, 'compute_coaxial_two_port',
+                            low=z_feed_bot, high=z_feed_top)
 
     z_tem = coaxial_tem_characteristic_impedance(a, b)
     R_feed = float(feed_impedance) if feed_impedance is not None else float(z_tem)
@@ -795,10 +746,10 @@ def compute_coaxial_two_port(
     line = build_coax_line(
         grid, materials, center_xy=center_xy, pin_radius=a, outer_radius=b,
         z_lo_index=z_lo_coax_bot, z_hi_index=z_hi_coax_top,
-        ends=[CoaxLineEnd(z_feed_top, _calculator_source_plane(grid, src_port_top),
-                          tuple(probes_top), R_feed, src_port_top),
-              CoaxLineEnd(z_feed_bot, _calculator_source_plane(grid, src_port_bot),
-                          tuple(probes_bot), R_feed, src_port_bot)],
+        ends=[CoaxLineEnd(z_feed_top, z_src_top,
+                          tuple(probes_top), R_feed, src_port_top, shielded=True),
+              CoaxLineEnd(z_feed_bot, z_src_bot,
+                          tuple(probes_bot), R_feed, src_port_bot, shielded=True)],
         n_steps=n_steps, field_scale=field_scale,
         stamp_line=stamp_coaxial_line, stamp_resistor=stamp_coaxial_annular_resistor,
         build_source=build_coaxial_tem_plane_source_specs,
@@ -810,7 +761,7 @@ def compute_coaxial_two_port(
 
     if freqs is None:
         freqs = jnp.linspace(
-            0.1 * self._freq_max, 0.6 * self._freq_max, int(n_freqs), dtype=jnp.float32
+            port.freq_min or 0.1 * self._freq_max, 0.6 * self._freq_max, int(n_freqs), dtype=jnp.float32
         )
     else:
         freqs = jnp.asarray(freqs, dtype=jnp.float32)
@@ -1040,9 +991,9 @@ def compute_coax_msl_transition(
     freqs: "jnp.ndarray | None" = None,
     n_freqs: int = 11,
     field_scale: float = 1.0e4,
-    probe_count: int = 8,
-    probe_start_cells: int = 6,
-    probe_spacing_cells: int = 3,
+    probe_count: int | None = None,
+    probe_start_cells: int | None = None,
+    probe_spacing_cells: int | None = None,
     msl_probe_count: int | None = None,
     msl_probe_start_cells: int | None = None,
     msl_probe_spacing_cells: int | None = None,
@@ -1052,6 +1003,7 @@ def compute_coax_msl_transition(
     skip_preflight: bool = False,
     extra_flux_monitors: "list | None" = None,
     return_ladder_voltages: bool = False,
+    layout_tolerance: float = 1e-2,
 ) -> "CoaxMSLTransitionResult":
     """Compute coax-to-microstrip transition S-parameters from separate drives.
 
@@ -1098,11 +1050,12 @@ def compute_coax_msl_transition(
         Coax TEM excitation field scale; defaults to the signature value.
     probe_count, probe_start_cells, probe_spacing_cells : int, optional
         Coax ladder count, distance from its source in cells, and spacing in
-        cells. Defaults are shown in the signature. The ladder must fit
-        between the source and the junction.
+        cells. None resolves the twelve-plane physical clearance rule.
+        The ladder must fit between the source and the junction.
     msl_probe_count, msl_probe_start_cells, msl_probe_spacing_cells : int or None, optional
         Independent microstrip ladder count, feed offset, and spacing in
-        cells. Each defaults to ``None``, using its coax counterpart.
+        cells. None follows an explicitly supplied coax counterpart;
+        otherwise the microstrip defaults remain 8, 6 and 3.
         Probes must remain inside the domain without being clamped. Each
         should clear both the feed and ``junction_x`` by at least
         ``max(3, round(5*h_sub/dx))`` cells. Violations emit a ``UserWarning``
@@ -1303,10 +1256,12 @@ def compute_coax_msl_transition(
 
     if freqs is None:
         freqs_arr = np.asarray(
-            jnp.linspace(self._freq_max / 10, self._freq_max, n_freqs)
+            jnp.linspace(port.freq_min or self._freq_max / 10, self._freq_max, n_freqs)
         )
     else:
         freqs_arr = np.asarray(freqs)
+    from rfx.measurement.coax_port import refuse_bins_outside_band
+    refuse_bins_outside_band(freqs_arr, port.freq_min, self._freq_max)
     n_f = int(freqs_arr.shape[0])
     if n_steps is None:
         n_steps = grid.num_timesteps(num_periods=num_periods)
@@ -1363,6 +1318,7 @@ def compute_coax_msl_transition(
     z_junction_idx, z_stub_lo, z_feed, z_src, z_stub_hi, probes_coax = _coax_msl_stages._prepare_coax_msl_stub_layout(
         grid, msl_cross_section_span, msl_port_base, port, probe_count, probe_spacing_cells, probe_start_cells,
         extra_flux_monitors=extra_flux_monitors, domain=self._domain,
+        freq_max=self._freq_max, layout_tolerance=layout_tolerance,
     )
 
     z_tem = coaxial_tem_characteristic_impedance(a, b)
@@ -1382,8 +1338,8 @@ def compute_coax_msl_transition(
     line = build_coax_line(
         grid, materials, center_xy=center_xy, pin_radius=a, outer_radius=b,
         z_lo_index=z_stub_lo, z_hi_index=z_stub_hi,
-        ends=[CoaxLineEnd(z_feed, _calculator_source_plane(grid, src_port),
-                          tuple(probes_coax), r_feed, src_port)],
+        ends=[CoaxLineEnd(z_feed, z_src,
+                          tuple(probes_coax), r_feed, src_port, shielded=True)],
         n_steps=n_steps, field_scale=field_scale, finish_line=finish_line,
         stamp_line=stamp_coaxial_line, stamp_resistor=stamp_coaxial_annular_resistor,
         build_source=build_coaxial_tem_plane_source_specs,
