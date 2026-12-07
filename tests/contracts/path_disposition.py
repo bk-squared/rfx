@@ -81,13 +81,13 @@ Not ``Simulation`` paths, because they take a ``Grid``: ``rfx.run``,
 ``rfx.run_until_decay``, ``compute_rcs``, the eager
 ``extract_s_matrix`` / ``extract_s_matrix_wire`` and
 ``rfx.subgridding.runner.run_subgridded``.
+The input and lane words are retyped from the admission message so a changed message fails independently of the admission tables.
 """
 
 from __future__ import annotations
 
 from typing import NamedTuple
 
-# Lazy declarations whose rows require product changes to lane admission.
 PENDING_ROWS = {
     "_wall_losses": (
         "#1961: lazily created declaration; its row needs a detector in rfx/runners/_admission.py"),
@@ -106,7 +106,6 @@ UNCLASSIFIED = "not yet classified"
 KINDS = (CARRIES, REFUSES, FALLS_BACK, NOT_REACHABLE, IGNORABLE, UNCLASSIFIED)
 
 LANES = ("run_uniform", "run_nonuniform", "run_subgridded", "run_distributed", "run_distributed_nu", "fwd_distributed", "fwd_uniform", "fwd_nonuniform", "fwd_distributed_nu")
-# Columns _dispatch_plan reports under another column's lane token.
 KERNEL_ROUTES = {}
 CALCULATORS = (
     "s_matrix_scan", "mixed_s_matrix", "topology_optimize",
@@ -116,19 +115,16 @@ CALCULATORS = (
 )
 PATHS = LANES + CALCULATORS
 
-# A row's class says what it declares. Physics and observer rows have
-# executable cells; a setting row has them only where it has a model in the
-# cells test (because one of its cells is known wrong).
 PHYSICS, OBSERVER, SETTING, BOOKKEEPING = "physics", "observer", "setting", "bookkeeping"
 
 
 class Cell(NamedTuple):
     kind: str
     note: str = ""
-    wrong: str = ""      # open issue while today's behaviour contradicts ``kind``
-    to: str = ""         # the path a ``falls back`` cell hands the model to
-    raises: str = ""     # a fragment of the refusal's message
-    declared: bool = False  # refused when the model is declared, not when it runs
+    wrong: str = ""
+    to: str = ""
+    raises: str = ""
+    declared: bool = False
 
 
 def carries(note="", *, wrong=""):
@@ -163,14 +159,10 @@ def lanes(*, run_uniform, run_nonuniform, run_subgridded,
                 fwd_distributed_nu=fwd_distributed_nu, )
 
 
-# Only a bookkeeping row may give one cell for every path, present and future:
-# the completeness test accepts ``"*"`` for an ``ignorable`` cell only.
 def every_path(cell):
     return {"*": cell}
 
 
-# ---------------------------------------------------------------- refusals
-# One helper per refusal that recurs; each names a fragment of its message.
 
 def _subgrid(code, note="production validation"):
     return refuses(f"production refused (#1465); earlier envelope: {note} ({code})",
@@ -189,11 +181,6 @@ GRADED_REFINEMENT = refuses("refinement on a graded mesh refused (#1282)",
                             raises="asks for subgridding on a non-uniform mesh")
 
 
-# Lane admission (rfx/runners/_admission.py) refuses every declared input a
-# lane does not carry. The cells below solved the input as if it were absent
-# until admission refused it; ``before`` says how, and the issue that found
-# it. The input and lane words are retyped from the admission message, so a
-# changed message fails here instead of passing by construction.
 PREC = "a precision other than 'float32'"
 RUN_U, RUN_NU, RUN_SG = "uniform run()", "graded run()", "subgridded run()"
 FWD_U, FWD_NU, FWD_DNU = ("uniform forward()", "graded forward()",
@@ -205,23 +192,13 @@ def admission(what, lane, before):
                    raises=f"{what} is not carried by the {lane} lane")
 
 
-# A 2-D mode on a graded mesh: _dispatch_plan's own check refuses it on every
-# graded lane and names the remedy, a thin 3-D box. Earlier a 2d_tmz model
-# one cell thick between PEC walls ran there as that 3-D box, whose record
-# differs from run_uniform's 2-D solve by 0.34 of the probe peak.
 GRADED_2D = refuses("a 2-D mode is refused on the graded lanes, naming the thin 3-D box "
                     "(mode='3d') as the remedy (#1340)",
                     raises="Build the 2-D problem as a thin 3-D box")
-# A port with several modes compiles to a list of per-mode configurations,
-# which only compute_waveguide_s_matrix() drives (one run per port and mode).
 WG_MODES = "a waveguide port with several modes (add_waveguide_port(n_modes>1))"
 MODES_BEFORE = "the single-run assembly raised AttributeError on the per-mode list (#2070)"
 
 
-# Lane gates: a cell whose lane admits the row for some declarations only,
-# decided by the lane's own check (rfx/runners/_admission.py LANE_GATES). The
-# cell keeps the disposition of the model the cells file builds for it; the
-# gate is listed here, and the contract test holds the two lists together.
 GUARDED_LID_NOTE = ("outside production validation's guarded envelope; a lid inside it, "
                     "the absorbing_lid row, is admitted (LANE_GATES)")
 GUARDED_LID = ("rfx/subgridding/validation.py _guarded_boundary_production_allowed: a CPML lid "
@@ -254,7 +231,6 @@ CONFORMAL = dict(
 
 
 TABLE: dict[str, dict[str, dict[str, Cell]]] = {
-    # ------------------------------------------------------------ settings
     "_freq_max": {"": lanes(
         run_uniform=carries("sets the step count from num_periods, the auto mesh and the default S band"),
         run_nonuniform=carries("as run_uniform"),
@@ -326,8 +302,6 @@ TABLE: dict[str, dict[str, dict[str, Cell]]] = {
                                    "traced profile cannot run there", raises="nominal_profiles="),
 
     )},
-    # Run with precision='mixed', which moves the record 8.5e-2 from float32
-    # on the Yee lanes; float64 needs jax x64.
     "_precision": {"": lanes(
         run_uniform=carries("field dtype. Without jax x64, 'float64' runs float32 with JAX's "
                             "truncation warning"),
@@ -354,7 +328,6 @@ TABLE: dict[str, dict[str, dict[str, Cell]]] = {
         fwd_distributed_nu=refuses("stencil_order=4 refused"),
 
     )},
-    # Run as a 2d_tmz model against the same box in 3d.
     "_mode": {"": lanes(
         run_uniform=carries("3d, 2d_tmz and 2d_tez"),
         run_nonuniform=GRADED_2D,
@@ -368,7 +341,6 @@ TABLE: dict[str, dict[str, dict[str, Cell]]] = {
 
     )},
 
-    # --------------------------------------------------------- bookkeeping
     "_snap": {"": every_path(ignorable(
         "preflight acceptance policy (#1138): run()/forward() gate sheet-size findings "
         "before stepping and realized geometry records the choice; no field update changes"))},
@@ -386,7 +358,6 @@ TABLE: dict[str, dict[str, dict[str, Cell]]] = {
         "boundary declaration provenance (the spec an absorber scalar expanded to); read only "
         "by constructor rebuilds and the Floquet/TF-SF side-face check, never by a field update"))},
 
-    # ----------------------------------------------------------- materials
     "_materials": {
         "eps": lanes(
             run_uniform=carries(),
@@ -452,7 +423,6 @@ TABLE: dict[str, dict[str, dict[str, Cell]]] = {
         ),
     },
 
-    # ------------------------------------------------------------ geometry
     "_geometry": {
         "pec_volume": lanes(
             run_uniform=carries(),
@@ -529,7 +499,6 @@ TABLE: dict[str, dict[str, dict[str, Cell]]] = {
 
     )},
 
-    # --------------------------------------------------- ports and sources
     "_ports": {
         "source": lanes(
             run_uniform=carries("add_source() without S; S requests: PLAIN_SOURCE_S_REQUEST"),
@@ -732,7 +701,6 @@ TABLE: dict[str, dict[str, dict[str, Cell]]] = {
         },
     },
 
-    # ---------------------------------------------------------- boundaries
     "_boundary": {
         "cpml": lanes(
             run_uniform=carries(),
@@ -769,15 +737,12 @@ TABLE: dict[str, dict[str, dict[str, Cell]]] = {
         run_nonuniform=carries(),
         run_subgridded=_subgrid("boundary_terminated_requires_pec_no_cpml", "CPML on the other faces: " + GUARDED_LID_NOTE),
 
-        # The distributed absorber takes every face's profile from init_cpml, so the PEC wall
-        # carries no absorber backing (test_realized_boundary.py pec-zlo--distributed departures gone).
         run_distributed=carries(),
         fwd_uniform=carries(),
         fwd_nonuniform=carries(),
         fwd_distributed_nu=carries(),
 
     )},
-    # Magnetic walls on the x faces, electric on y and z.
     "_boundary_spec": {
         "pmc_face": lanes(
             run_uniform=carries("odd H image on the declared E-node face (#1221 B3b)"),
@@ -798,7 +763,6 @@ TABLE: dict[str, dict[str, dict[str, Cell]]] = {
             run_uniform=carries("lumped/wire S-matrix uses the conformal forward scan"),
             **CONFORMAL,
         ),
-        # A closed PEC box with a CPML lid on z_hi, against the all-PEC box.
         "absorbing_lid": lanes(
             run_uniform=carries(),
             run_nonuniform=carries(),
@@ -852,7 +816,6 @@ TABLE: dict[str, dict[str, dict[str, Cell]]] = {
         fwd_distributed_nu=admission("cpml_kappa_max != 1", FWD_DNU, "it was dropped (#1310)"),
 
     )},
-    # An εr 4 block offset by half a cell, 'dual_average' against 'sampled'.
     "_interface_eps": {"dual_average": lanes(
         run_uniform=admission("interface_eps='dual_average'", RUN_U, "it was not read: the field was the 'sampled' "
                               "one (#1339)"),
@@ -869,8 +832,6 @@ TABLE: dict[str, dict[str, dict[str, Cell]]] = {
 
     )},
 
-    # Applied only with a forward() occupancy input; its admission is checked
-    # with that call argument in test_pec_occupancy_model.py, not by DETECTORS.
     "_pec_occupancy_model": {"kottke": lanes(
         run_uniform=not_reachable("run() takes no occupancy input"),
         run_nonuniform=not_reachable("run() takes no occupancy input"),
@@ -884,7 +845,6 @@ TABLE: dict[str, dict[str, dict[str, Cell]]] = {
                                    raises="single-device uniform forward"),
     )},
 
-    # -------------------------------------------------------- mesh profiles
     **{profile: {"graded": lanes(
         run_uniform=not_reachable("a dx/dy/dz profile sends the model to the graded lane"),
         run_nonuniform=carries(),
@@ -897,7 +857,6 @@ TABLE: dict[str, dict[str, dict[str, Cell]]] = {
 
     )} for profile in ("_dx_profile", "_dy_profile", "_dz_profile")},
 
-    # ------------------------------------------------------------ observers
     "_probes": {"probe": lanes(
         run_uniform=carries("every effect cell reads it"),
         run_nonuniform=carries(),
@@ -946,7 +905,6 @@ TABLE: dict[str, dict[str, dict[str, Cell]]] = {
         fwd_distributed_nu=carries("graded owned records through SlabRecords"),
 
     )},
-    # Checked in a CPML box: the monitor refuses PEC domain faces on every lane.
     "_current_moments": {"block_moments": lanes(
         run_uniform=carries(),
         run_nonuniform=carries(),
@@ -981,7 +939,6 @@ ROW_CLASS: dict[str, str] = {
         "_dz_profile")},
 }
 
-# Settings with a model in the cells test, because a cell of theirs is known wrong.
 EXECUTABLE_SETTINGS = ("_mode", "_precision")
 
 
@@ -990,9 +947,6 @@ def executable(attr: str) -> bool:
     return ROW_CLASS[attr] in (PHYSICS, OBSERVER) or attr in EXECUTABLE_SETTINGS
 
 
-# Calculator cells are independent of the production admission lists.
-# Each entry below records the assembly/scan inspected for that calculator.
-# Observers retain their existing behaviour.
 CALCULATOR_CELLS = {
     ('_freq_max', ''): {
         's_matrix_scan': carries('rfx/probes/sparam_driver.py: assembly and _forward_from_materials device scans'),
@@ -1664,9 +1618,6 @@ LANE_GATES.update({
 })
 
 
-# These refusals happen in the shared public run() entry before either
-# distributed runner. The NU carrier set is shared with forward(), while
-# these messages belong to run().
 for _attr, _feature in (
     ("_materials", "kerr"),
     ("_msl_ports", "msl_port"), ("_coaxial_ports", "coax_port"),
@@ -1684,7 +1635,6 @@ TABLE["_waveguide_ports"]["waveguide_port"]["run_distributed_nu"] = refuses(
     "no graded waveguide slab carrier", raises="waveguide ports")
 
 
-# The uniform forward entry shares every distributed run disposition.
 CONFORMAL["fwd_distributed"] = CONFORMAL["run_distributed"]
 for _features in TABLE.values():
     for _cells in _features.values():
@@ -1714,8 +1664,6 @@ def cell(attr: str, feature: str, path: str, *, precision=None, mode=None) -> Ce
     return row["*"] if "*" in row else row[path]
 
 
-# Conditional on an S request, including the lane's resolved default. Source
-# rows above continue to carry ordinary field runs and forward() unchanged.
 PLAIN_SOURCE_S_REQUEST = {
     path: refuses("rfx.runners._admission.refuse_plain_sources_s_matrix; "
                   "tests/unit/sparams/test_plain_source_refusal.py", raises="plain sources")
@@ -1724,7 +1672,6 @@ PLAIN_SOURCE_S_REQUEST = {
 }
 
 
-# Radius carrier routes, checked by the radius contract.
 WIRE_RADIUS_PATHS = {
     "run_distributed": carries("global stamp, uniform slab realization"),
     "fwd_distributed": carries("admits as run_distributed; same uniform step"),

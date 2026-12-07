@@ -8,6 +8,7 @@ left every test green.
 
 So each case below builds a mesh on which the old read and the new one
 disagree, and asserts which advisory comes out.
+The 127e-6-m runway represents the notch instrument board.
 """
 from __future__ import annotations
 
@@ -29,9 +30,6 @@ def _codes(report):
     return [getattr(i, "code", None) for i in report.issues]
 
 
-# ---------------------------------------------------------------------------
-# The gate: a dx-only graded mesh used to skip the whole family
-# ---------------------------------------------------------------------------
 
 def _dx_graded_tfsf_sim(angle_deg):
     """A mesh graded on x only, with TFSF. No z profile anywhere."""
@@ -172,8 +170,6 @@ def _graded_line_profile(case):
     if case == "fractional":
         return np.array([_DX] * 20 + [0.73e-3] * 11 + [0.41e-3] * 13
                         + [_DX] * 20)
-    # The box starts three cells into the interior: its low E correction
-    # straddles the step, with d[x_lo-1] = 1 mm and d[x_lo] = 0.5 mm.
     return np.array([_DX] * 3 + [0.5 * _DX] * 37 + [_DX] * 20)
 
 
@@ -240,16 +236,25 @@ def test_transverse_grading_keeps_the_scalar_x_line(axis):
 
     reference = model()
     ref_grid = reference._build_realized_grid()
-    # Same physical extent, boundary cells, smallest cell and timestep.
     profile = np.array([1., 1.5, 1.5, 1.5, 1.5, 1.]) * _DX
     graded = model(**{f"d{axis}_profile": profile}, dt=ref_grid.dt, dt_min_cell=_DX)
+    assert all(
+        grid.dt == ref_grid.dt and all(
+            np.min(grid.cells(a)) == np.min(ref_grid.cells(a))
+            and grid.cells(a)[0] == ref_grid.cells(a)[0]
+            and grid.cells(a)[-1] == ref_grid.cells(a)[-1]
+            and np.isclose(grid.node_of(a, grid.shape[a] - 1) - grid.node_of(a, 0),
+                           ref_grid.node_of(a, ref_grid.shape[a] - 1) - ref_grid.node_of(a, 0),
+                           rtol=0., atol=1e-15)
+            for a in range(3))
+        for grid in (graded._build_realized_grid(),)
+    ), "The compared grids must share extent, boundary widths, minimum width and timestep."
     pairs = [tfsf_from_declaration(sim._tfsf, sim._build_realized_grid(), sim._freq_max, dtype='float32')
              for sim in (reference, graded)]
     lines = []
     for sim, (cfg, state) in zip((reference, graded), pairs):
         assert type(cfg.primal_widths) is float and type(cfg.dual_widths) is float
         assert cfg.primal_widths == cfg.dual_widths == _DX
-        # Host coefficients must equal the old scalar expressions exactly.
         assert all(ref_grid.dt / (EPS_0 * width) == ref_grid.dt / (EPS_0 * _DX)
                    for width in cfg.e_face_widths)
         assert all(ref_grid.dt / (MU_0 * width) == ref_grid.dt / (MU_0 * _DX)
@@ -297,9 +302,6 @@ def test_a_traced_x_profile_with_tfsf_is_refused(entry):
         jax.make_jaxpr(solve)(_X_GRADED)
 
 
-# ---------------------------------------------------------------------------
-# The z absorber thickness: which face, and which cells
-# ---------------------------------------------------------------------------
 
 def _z_graded_ends(lo_cell, hi_cell, n_end=8, n_flat=12):
     """A z profile whose two ends differ, with a ratio-capped ramp between."""
@@ -343,8 +345,6 @@ def test_the_absorber_thickness_is_measured_on_the_cells_it_sits_on():
     texts = [str(i) for i in report.issues
              if getattr(i, "code", None) == "nonuniform_cpml_thin"]
     assert texts, _codes(report)
-    # the z figure is the hi face's absorber; ``old_read`` is above the
-    # threshold asserted just above, so the old code emitted nothing at all
     assert f"CPML z-thickness is {new_read * 1e3:.1f}mm" in texts[0], texts[0]
 
 
@@ -364,11 +364,8 @@ def test_a_face_that_allocates_no_absorber_is_not_measured_as_zero():
     assert "nonuniform_cpml_thin" not in _codes(report)
 
 
-# ---------------------------------------------------------------------------
-# The MSL source-fringing standoff: a length, counted on the runway's cells
-# ---------------------------------------------------------------------------
 
-_NOTCH_RUNWAY = 127e-6     # the notch instrument's board
+_NOTCH_RUNWAY = 127e-6
 _NOTCH_H_SUB = 254e-6
 
 
@@ -463,9 +460,6 @@ def test_the_notch_instrument_board_reads_the_same_either_way():
     assert _nf(_NOTCH_H_SUB, 2 * _NOTCH_RUNWAY) == 5
 
 
-# ---------------------------------------------------------------------------
-# The source-on-a-reflector-plane tolerance: half a cell AT THAT FACE
-# ---------------------------------------------------------------------------
 
 def _z_ends(lo_cell, hi_cell, n_end=8, n_flat=12):
     """A z profile running from ``lo_cell`` at z_lo to ``hi_cell`` at z_hi."""
@@ -534,9 +528,6 @@ def test_the_span_inspected_runs_the_way_the_port_launches():
     assert "sits within the source fringing transient (10 cells" in fwd, fwd
 
 
-# ---------------------------------------------------------------------------
-# One absorber, one thickness; and a proximity band the width of its own cells
-# ---------------------------------------------------------------------------
 
 def test_the_two_preflight_numbers_for_one_z_absorber_agree():
     """Preflight reports the z absorber's thickness twice, and on a graded
@@ -601,9 +592,6 @@ def test_a_source_outside_the_fine_face_band_is_not_flagged():
     assert "absorber_proximity" not in _codes(report)
 
 
-# ---------------------------------------------------------------------------
-# The MSL-side standoff: the same number as the S path, on the same cells
-# ---------------------------------------------------------------------------
 
 def _notch_like_board(feed_cells, n_probe_offset, tail=14):
     """``_notch_like_sim``'s board, preflighted: ``(report, ramp cells)``."""
@@ -753,9 +741,6 @@ def test_the_reflector_interval_lower_edge_is_the_runway_reading():
     the fringing transient.
     """
     text = _stub_board(8 + 4 + 4)
-    # both endpoints: the lower is the standoff, the upper is the walked-down
-    # offset whose deepest probe still clears the reflector on the realized
-    # ladder, so a cell size read anywhere else moves one or the other
     assert "compliant n_probe_offset interval \u2248 [10, 12] cells" in text, text
 
 
@@ -769,9 +754,6 @@ def test_the_reflector_interval_refuses_a_feed_on_the_ramp():
     assert "compliant n_probe_offset interval" not in text, text
 
 
-# ---------------------------------------------------------------------------
-# One port, one story: every site refuses a standoff that crosses a ramp
-# ---------------------------------------------------------------------------
 
 _RAMP_REFUSAL = "crosses cells of more than one size"
 
@@ -836,12 +818,11 @@ def test_every_site_refuses_a_standoff_that_crosses_a_ramp():
     feed and that 6 cells would clear the transient, while the grid puts
     probe 0 at 622.8 um and 6 cells at 876.8 um, 31 % short. So none of these
     checks prints a distance or a cell-count remedy here.
+    The quoted distance is the realized feed-to-probe distance, distinct from an unsupported standoff-distance remedy.
     """
     sim, report = _ramp_feed_board(4)
     standoff = _finding(report, "fringing decays over about five")
     assert _RAMP_REFUSAL in standoff
-    # the distance it does quote is the one the grid realizes, read off the
-    # ladder the extractor uses, not n_offset times the cell at the feed
     assert "622.8\u00b5m" in standoff, standoff
     assert "812.8\u00b5m" not in standoff, standoff
     assert _RAMP_REFUSAL in _finding(report, "strong reflector candidate")
@@ -851,8 +832,6 @@ def test_every_site_refuses_a_standoff_that_crosses_a_ramp():
             sim.preflight_sparameters(calculator="forward", strict=True)
     assert _RAMP_REFUSAL in str(exc.value), str(exc.value)
 
-    # the fourth site needs the ladder to reach the absorber, which takes an
-    # offset the stub cannot follow onto this board
     _, deep = _ramp_feed_board(82)
     assert _RAMP_REFUSAL in _finding(deep, "domain edge, just")
 
@@ -866,9 +845,6 @@ def test_the_standoff_floor_still_reports_where_the_cells_are_equal():
     assert "standoff of 10 cells" in text, text
 
 
-# ---------------------------------------------------------------------------
-# The walk-down search reads the face cells off the grid it walks
-# ---------------------------------------------------------------------------
 
 def _y_graded_board(n_probe_offset):
     """A +y microstrip on a y profile whose boundary cell is half the scalar.
@@ -924,9 +900,6 @@ def test_the_walk_down_endpoint_uses_the_face_cell_not_the_scalar():
     assert "compliant n_probe_offset interval ≈ [10, 43] cells" in text, text
 
 
-# ---------------------------------------------------------------------------
-# A feed plane exactly on a node: which of the two cells it belongs to
-# ---------------------------------------------------------------------------
 
 def _two_zone_board(direction, n_probe_offset):
     """127 um in the middle, 254 um at both ends, and the feed plane exactly
@@ -990,9 +963,6 @@ def test_that_backward_span_is_not_read_as_leaving_its_zone():
     assert _RAMP_REFUSAL not in _finding(report, "OWN feed plane")
 
 
-# ---------------------------------------------------------------------------
-# The reflector interval on a uniform mesh, with the feed off its node
-# ---------------------------------------------------------------------------
 
 def _uniform_stub_finding(feed, direction, n_probe_offset):
     """Uniform 254 um cells, a 254 um substrate, and an open stub branched off
@@ -1049,9 +1019,6 @@ def test_the_printed_reflector_interval_is_the_one_check_4_accepts(
     assert _uniform_stub_finding(feed, direction, upper + 1) is not None, upper
 
 
-# ---------------------------------------------------------------------------
-# Ports declared with literal coordinates on the library's own meshes
-# ---------------------------------------------------------------------------
 
 def _ports_on(prof, dx, ports, n_probe_offset, stub_x=None, freq_max=5e9):
     """A through line on the x profile ``prof`` with one MSL port per
@@ -1229,9 +1196,6 @@ def test_a_feed_declared_off_a_node_is_judged_on_the_node_it_is_stamped_on():
                                           "fringing decays")
 
 
-# ---------------------------------------------------------------------------
-# An automatic offset on a runway finer than the boundary cell
-# ---------------------------------------------------------------------------
 
 def _auto_offset_board(f_max=20e9, runway_node=20.3, **port_kw):
     """The notch runway (60 cells of 127 um under a 254 um boundary cell),
@@ -1299,10 +1263,6 @@ def test_an_automatic_offset_whose_ladder_crosses_a_ramp_is_still_flagged():
     assert "leave it None" not in msg, msg
 
 
-# #1209 review P3-2: "does leaving it None clear the fringing?" was judged on
-# 5·h_sub alone, while add_msl_port's floor is max(3, lambda_eff/(4 pi),
-# 5·h_sub). Below about 12 GHz on this board the lambda term is the larger
-# one (lambda_eff/(4 pi) = 1.270 mm at 12.3 GHz, eps_r 3.66).
 
 def test_none_is_offered_where_the_wavelength_term_clears_the_fringing():
     """f_max 2 GHz, explicit offset 7 on the runway. Counted in the runway's

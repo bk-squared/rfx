@@ -37,6 +37,7 @@ What is pinned here:
   through the [T/4, T] completion against the one through [T/2, T]) reads the
   actual gradient error, and says when it cannot be formed;
 * what the completion does not cover is refused.
+The 1.5e-5 float32 completion bar is five times an earlier measured maximum difference of 3.0e-6 across uniform, graded and three-cell-port cases.
 """
 
 from __future__ import annotations
@@ -57,25 +58,10 @@ from rfx.sources.sources import CWSource
 from tests._x64_compat import enable_x64
 from tests.unit.sparams.test_ringdown_run import FREQS, MM, N_SHORT, _box, _digest
 
-#: The traced float32 completion against run()'s float64 one, max |S| over
-#: every bin and entry: measured 3.0e-6 / 1.7e-6 (uniform, 1500 steps; JAX
-#: 0.10.2 / 0.4.33), 1.5e-6 / 1.8e-6 (graded, 2500 steps) and at most 3.0e-6
-#: on a three-cell port, where run()'s own complex64 accumulator round-off in
-#: Result.s_params is 2.4e-6 (uniform) and 4.7e-6 (graded). Bar: 5x the largest.
 BAR_VALUE_F32 = 1.5e-5
-#: The same difference per bin in units of the peak incident wave,
-#: |S_fwd - S_run| |a| / max|a| with a = V_port + Z0 I: float32 rounding in V
-#: and I divided by the incident wave. Measured 6.7e-8 .. 2.4e-7 on the
-#: bandwidth-0.42 pulse (a bin driven at 3.6e-4 of the peak). Bar: about 6x.
 BAR_VALUE_F32_INCIDENT = 1.5e-6
-#: K in the weak-bin bar max(own, K eps32 / a_rel): twice the measured maximum
-#: of err a_rel / eps32 (1.416), rounded up; see the test using it
 WEAK_BIN_K = 3
-#: The same under scoped x64 (the map in complex128), 600-step records:
-#: measured 3.8e-8 on the uniform lane (the complex64 rounding of run()'s
-#: (1, 1, nf) S container there) and 0.0 on the graded lane. Bar: about 5x.
 BAR_VALUE_X64 = 2.0e-7
-#: The completed gradient's reference record and the short one.
 N_GRAD_SHORT, N_GRAD_LONG = 1500, 4000
 
 
@@ -93,9 +79,6 @@ def _as_run_layout(lane, s):
     return s
 
 
-# ---------------------------------------------------------------------------
-# The value: run()'s completion, and nothing else moves
-# ---------------------------------------------------------------------------
 
 @functools.lru_cache(maxsize=None)
 def _pair(lane):
@@ -122,7 +105,6 @@ def test_the_completed_value_is_run_s(lane):
     print(f"\n[{lane}, {N_SHORT[lane]} steps] |S_forward - S_run| = {d:.2e}; run()'s "
           f"accumulator round-off {rep_r.s_accumulator_roundoff:.2e}; WE {rep_f.witness('WE').value:.2e}")
     assert d <= BAR_VALUE_F32, d
-    # one identification: the host saw the same channels run() saw
     assert rep_f.poles == rep_r.poles
     for name in ("W0", "W1", "WE", "W2"):
         assert rep_f.witness(name).value == rep_r.witness(name).value, name
@@ -220,9 +202,6 @@ def test_ringdown_none_stages_the_same_program(lane):
     assert j_ring.count("callback") > j_none.count("callback")
 
 
-# ---------------------------------------------------------------------------
-# The report
-# ---------------------------------------------------------------------------
 
 def test_the_report_is_none_while_traced():
     sim = _box("uniform")
@@ -240,7 +219,6 @@ def test_the_report_is_none_while_traced():
     assert seen["report"] is None
 
 
-#: Bins across TM110 (12.42 GHz), where the port accumulators are largest.
 DENSE = np.linspace(12.30e9, 12.55e9, 101)
 
 
@@ -270,14 +248,11 @@ def test_a_jitted_long_record_reads_w0_ok(lane, bins, n):
     w0 = rep.witness("W0")
     print(f"\n[{lane}, {bins}, jitted, {n} steps] W0 {w0.value:.3g} of the peak; ULPs "
           f"{ {k: round(v, 1) for k, v in rep.w0_ulps.items()} }")
-    assert out.report is rep                             # computed once
+    assert out.report is rep
     assert rep.completed and w0.ok and w0.value <= rd.W0_REL_BAR
     assert rep.witness("W1").ok and rep.witness("traced").ok
 
 
-# ---------------------------------------------------------------------------
-# In-program consistency: a rebuild that is not the port's V and I is NaN
-# ---------------------------------------------------------------------------
 
 def _wrong_h_loop(monkeypatch):
     """The Ez port's Ampere-loop legs differenced along the swapped axes."""
@@ -423,7 +398,8 @@ def test_a_weakly_driven_bin_is_completed_as_run_completes_it():
     that rounding is itself divided by the incident wave a = V + Z0 I: the
     traced S is 3.9e-4 off at 18 GHz, 6.7e-8 .. 2.4e-7 in units of the peak
     incident wave (|S_fwd - S_run| |a| / max|a|) across the band -- and run()'s
-    own complex64 Result.s_params is 1.0e-3 off its float64 rebuild there."""
+    own complex64 Result.s_params is 1.0e-3 off its float64 rebuild there.
+    WEAK_BIN_K = 3 is the smallest integer at least twice an earlier measured maximum err a_rel / eps32 of 1.416 over 33 weak bins."""
     pulse = GaussianPulse(f0=13.0e9, bandwidth=0.42, cutoff=4.5)
     r = _box("uniform", pulse=pulse).run(n_steps=3000, compute_s_params=True,
                                          skip_preflight=True, ringdown=RingdownSpec(),
@@ -444,17 +420,6 @@ def test_a_weakly_driven_bin_is_completed_as_run_completes_it():
     assert r.ringdown.report.ok
     assert np.all(np.isfinite(S)) and c <= rd.CONSISTENCY_BAR
     assert weighted <= BAR_VALUE_F32_INCIDENT, weighted
-    # Where the bar is judged (S2 pre-declaration, decision record 2026-10-07):
-    # at bins whose incident wave is within 40 dB of its band peak the bar is
-    # unchanged, run()'s own accumulator round-off. At a weaker bin the
-    # float32 sums of terms of the order of the peak leave an absolute error of
-    # the order of eps32 x peak, that is eps32 / a_rel of that bin, so the bar
-    # there is max(own, K eps32 / a_rel). Measured err a_rel / eps32 over the
-    # 33 weak bins: 0.084 / 0.56 / 1.416 (min / median / max, the max at
-    # 17.5 GHz, a_rel 6.2e-4), the same before and after S2 M2; K = 3 is the
-    # smallest integer at least twice that maximum. M2 did not move the
-    # difference (2.72e-4 at 17.5 GHz, 7.2e-6 over the 68 strong bins, both
-    # sides); it lowered run()'s own round-off from 1.10e-3 to 1.95e-4.
     strong = a_rel >= 1.0e-2
     assert strong.any() and (~strong).any()
     assert err[strong].max() <= own, (err[strong].max(), own)
@@ -632,9 +597,6 @@ def test_the_gradient_witness_is_not_formed_when_the_long_completion_failed(monk
     assert "[window_start T, T]:" not in w.note and "against='longer_record'" in w.note
 
 
-# ---------------------------------------------------------------------------
-# Refusals
-# ---------------------------------------------------------------------------
 
 def _case_distributed():
     return _box("graded"), {"distributed": True}, "distributed=True"
@@ -649,8 +611,6 @@ def _case_uniform_without_bins():
 
 
 def _case_graded_without_bins():
-    # forward() computes port S only on request on both meshes (#1373), so the
-    # graded completion has no bins of its own either.
     return _box("graded"), {"port_s11_freqs": None}, "needs port_s11_freqs"
 
 
@@ -709,7 +669,6 @@ def test_a_run_that_stepped_at_another_dt_is_not_completed(monkeypatch):
     print(f"\n[stencil_order=4, refusal removed] {rep.failure}")
     assert not rep.completed and rep.failure.startswith("solver_dt")
     assert rep.witness("solver_dt").value == pytest.approx(float(f.dt) / float(f.grid.dt))
-    # and its gradient is NaN, not 0.0
     sim = _box("uniform", stencil_order=4)
     eps = jnp.full(tuple(sim._build_grid().shape), 2.2, jnp.float32)
     g = jax.jit(jax.grad(lambda p: _loss(sim.forward(
@@ -718,9 +677,6 @@ def test_a_run_that_stepped_at_another_dt_is_not_completed(monkeypatch):
     assert np.isnan(float(g)), float(g)
 
 
-# ---------------------------------------------------------------------------
-# Gradients
-# ---------------------------------------------------------------------------
 
 def _loss(S):
     return jnp.sum(jnp.abs(S) ** 2)
@@ -878,8 +834,8 @@ def test_the_gradient_is_the_derivative_of_the_completed_value():
 
 
 def test_forward_caps_the_pole_count_for_both_long_windows(monkeypatch):
-    """A 140,000-step one-port record never traces more than the pole budget."""
-    # Shape-only tracing allocates no pencil; test the pole cap independently.
+    """A 140,000-step one-port record never traces more than the pole budget.
+    Shape-only tracing allocates no pencil, allowing the pole cap to be tested independently of the identification memory bound."""
     monkeypatch.setattr(rd, "IDENTIFY_MEMORY_BOUND_BYTES", math.inf)
     sim = _box("graded")
     eps = jnp.full(tuple(sim._build_nonuniform_grid().shape), 2.2, jnp.float32)
