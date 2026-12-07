@@ -180,15 +180,9 @@ jobs:
       # inside the whole tree when it is. This step checks the collect-count floor.
       - name: Contract tests — collect-count floor (the shards run the tests)
         if: needs.changes.outputs.code_changed == 'false'
-        # Same collection flags as the contract shards, so the floor counts
-        # the tests that the required not-code gate will run, and
-        # `-o addopts=""` overrides the pyproject marker filter so a future
-        # slow/slow_physics mark inside tests/contracts cannot silently deselect
-        # from it. The explicit -m keeps the job CPU-safe and leaves the
-        # docs_consistency tests to their own non-required workflow. The shards
-        # use --strict-markers to reject marker typos. The collect-count
-        # floor catches the other way a gate goes quiet: a path that stopped
-        # matching collects nothing and passes.
+        # Match the contract shards so the floor counts the tests they run.
+        # Both use the default fast-suite marker filter so the not-code
+        # contract selection stays a subset of the code branch's selection.
         run: |
           set -e
           echo 'The diff touches no file under rfx/, tests/, validation/ or'
@@ -197,7 +191,7 @@ jobs:
           echo 'still run: they pin docs/, scripts/ and these workflows, which'
           echo 'IS what this diff changed. The changes job above lists the'
           echo 'paths; the classifier is scripts/ci/changed_paths.py.'
-          collected=$(python -m pytest --collect-only -q -o addopts="" -m "not gpu and not docs_consistency" tests/contracts | grep -c "::" || true)
+          collected=$(python -m pytest --collect-only -q -o addopts="" -m "not gpu and not slow and not slow_physics and not docs_consistency" tests/contracts | grep -c "::" || true)
           echo "collected $collected contract tests"
           if [ "$collected" -lt 500 ]; then
             echo "FAIL: tests/contracts collected only $collected tests (<500) — silent deselection?"
@@ -316,17 +310,16 @@ jobs:
         # changes. They ran in one job until 2026-10-09, when the suite (6052
         # tests) no longer fitted it: cancelled at 30 min serially, and again on
         # three workers with 74 % done. Split over the twenty shards instead.
-        # Same flags as the guard suite: `-o addopts=""` so a slow mark inside
-        # tests/contracts cannot deselect from a required gate, the explicit -m
-        # for a CPU-safe run without the docs_consistency tests, --strict-markers
-        # for marker typos. The collect-count floor is in guards-and-preflight.
+        # Match the default fast-suite marker filter so every contract test
+        # selected here also runs on the code branch. The collect-count floor
+        # is in guards-and-preflight.
         # Then the tests that read a changed path run under the code branch's
         # own filter (default addopts); under 20 of them run unsplit in group 1.
         env:
           NOTCODE_TESTS: ${{ needs.changes.outputs.notcode_tests }}
           SHARD_GROUP: ${{ matrix.group }}
         run: |
-          pytest tests/contracts -q -ra -p no:cacheprovider -o addopts="" -m "not gpu and not docs_consistency" --strict-markers --splits 20 --group ${{ matrix.group }}
+          pytest tests/contracts -q -ra -p no:cacheprovider -o addopts="" -m "not gpu and not slow and not slow_physics and not docs_consistency" --strict-markers --splits 20 --group ${{ matrix.group }}
           if [ -n "$NOTCODE_TESTS" ]; then
             read -r -a selected_files <<< "$NOTCODE_TESTS"
             collection="$RUNNER_TEMP/notcode-collection.txt"
