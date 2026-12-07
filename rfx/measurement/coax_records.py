@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 from rfx.errors import AccuracyWarning
-from typing import NamedTuple, TYPE_CHECKING
+from typing import Any, NamedTuple, TYPE_CHECKING
 import jax
 import jax.numpy as jnp
 from rfx._internal._precision import HIGHEST
@@ -451,6 +451,18 @@ def extract_coaxial_plane_vi_from_dft(
 
 
 
+STATUS_OK = 0
+STATUS_NOT_PROPAGATING = 1
+STATUS_GAMMA_OFF_LINE = 2
+STATUS_OUT_OF_BAND = 3
+STATUS_NOT_APPLICABLE_LOSSY = 4
+COAX_STATUS_NAMES = {
+    STATUS_OK: 'ok', STATUS_NOT_PROPAGATING: 'not_propagating',
+    STATUS_GAMMA_OFF_LINE: 'gamma_off_line', STATUS_OUT_OF_BAND: 'out_of_band',
+    STATUS_NOT_APPLICABLE_LOSSY: 'not_applicable_lossy',
+}
+
+
 class CoaxialLineReflection(NamedTuple):
     """Reflection at a coaxial reference plane from a multi-plane line scan.
 
@@ -468,6 +480,8 @@ class CoaxialLineReflection(NamedTuple):
     fit_residual: float
     forward_amp: complex
     backward_amp: complex
+    propagating_ok: Any = True
+    status_code: Any = STATUS_OK
 
 
 def coaxial_line_plane_voltage(
@@ -500,7 +514,7 @@ def coaxial_line_plane_voltage_jnp(
 
 
 def _coaxial_line_reflection_jnp(
-    z, plane_voltages, *, reference_plane_m, D, z0, load_below
+    z, plane_voltages, *, reference_plane_m, D, z0, load_below, lossy=False, _bin_ok=True
 ) -> CoaxialLineReflection:
     """``jax.numpy`` core of :func:`coaxial_line_reflection_from_plane_voltages`.
 
@@ -516,7 +530,10 @@ def _coaxial_line_reflection_jnp(
     den = jnp.sum(jnp.abs(Vc) ** 2)
     safe_den = jnp.where(den > 0.0, den, 1.0)
     p = jnp.sum((Vm + Vp) * jnp.conj(Vc)) / safe_den
-    gamma = jnp.arccosh(p / 2.0 + 0j) / D
+    h = p / 2.0 + 0j
+    prop_ok = (jnp.asarray(True) if lossy else (den > 0.0) & (jnp.abs(jnp.real(h)) <= 1.0)) & _bin_ok
+    safe_h = jnp.where(prop_ok, h, 0.0 + 0j)
+    gamma = jnp.arccosh(safe_h) / D
     gamma = jnp.where(jnp.imag(gamma) < 0.0, jnp.conj(gamma), gamma)
     rec_arg = jnp.sum(jnp.abs((Vm + Vp) - p * Vc) ** 2) / (jnp.abs(p) ** 2 * den + 1e-300)
     rec_ok = rec_arg > 0.0
@@ -539,7 +556,7 @@ def _coaxial_line_reflection_jnp(
         v_inc, v_ref = a_wave, b_wave
     else:
         v_inc, v_ref = b_wave, a_wave
-    inc_ok = jnp.abs(v_inc) > 0.0
+    inc_ok = prop_ok & (jnp.abs(v_inc) > 0.0)
     reflection = jnp.where(
         inc_ok, v_ref / jnp.where(inc_ok, v_inc, 1.0), jnp.asarray(jnp.nan + 1j * jnp.nan)
     )
@@ -548,8 +565,10 @@ def _coaxial_line_reflection_jnp(
         reflection=reflection,
         recurrence_residual=rec_resid,
         fit_residual=fit_resid,
-        forward_amp=v_inc,
-        backward_amp=v_ref,
+        forward_amp=jnp.where(prop_ok, v_inc, jnp.nan + 1j * jnp.nan),
+        backward_amp=jnp.where(prop_ok, v_ref, jnp.nan + 1j * jnp.nan),
+        propagating_ok=prop_ok,
+        status_code=jnp.asarray(STATUS_NOT_APPLICABLE_LOSSY) if lossy else jnp.where(prop_ok, STATUS_OK, STATUS_NOT_PROPAGATING),
     )
 
 
@@ -560,6 +579,8 @@ def coaxial_line_reflection_from_plane_voltages(
     reference_plane_m: float,
     spacing_rtol: float = 1e-6,
     _prefer_jnp: bool = False,
+    lossy: bool = False,
+    _bin_ok=True,
 ) -> CoaxialLineReflection:
     """Reflection coefficient from modal voltages at >=3 equally spaced planes.
 
@@ -616,17 +637,18 @@ def coaxial_line_reflection_from_plane_voltages(
     if _prefer_jnp or isinstance(plane_voltages, jax.core.Tracer):
         return _coaxial_line_reflection_jnp(
             z, plane_voltages, reference_plane_m=float(reference_plane_m),
-            D=D, z0=z0, load_below=load_below,
+            D=D, z0=z0, load_below=load_below, lossy=lossy, _bin_ok=_bin_ok,
         )
 
     V = np.asarray(plane_voltages, dtype=np.complex128)
 
     Vm, Vc, Vp = V[:-2], V[1:-1], V[2:]
     den = float(np.sum(np.abs(Vc) ** 2))
-    if den <= 0.0:
-        raise ValueError("plane_voltages are all zero; cannot estimate gamma")
-    p = np.sum((Vm + Vp) * np.conj(Vc)) / den
-    gamma = np.arccosh(p / 2.0 + 0j) / D
+    p = np.sum((Vm + Vp) * np.conj(Vc)) / np.where(den > 0.0, den, 1.0)
+    h = p / 2.0 + 0j
+    prop_ok = (True if lossy else bool((den > 0.0) & (abs(np.real(h)) <= 1.0))) and bool(_bin_ok)
+    safe_h = np.where(prop_ok, h, 0.0 + 0j)
+    gamma = np.arccosh(safe_h) / D
     if np.imag(gamma) < 0.0:
         gamma = np.conj(gamma)
     rec_resid = float(
@@ -645,14 +667,17 @@ def coaxial_line_reflection_from_plane_voltages(
         v_inc, v_ref = a_wave, b_wave
     else:
         v_inc, v_ref = b_wave, a_wave
-    reflection = v_ref / v_inc if abs(v_inc) > 0.0 else complex(np.nan, np.nan)
+    safe_inc = np.where(prop_ok and abs(v_inc) > 0.0, v_inc, 1.0 + 0j)
+    reflection = np.where(prop_ok and abs(v_inc) > 0.0, v_ref / safe_inc, complex(np.nan, np.nan))
     return CoaxialLineReflection(
         gamma=complex(gamma),
         reflection=complex(reflection),
         recurrence_residual=rec_resid,
         fit_residual=fit_resid,
-        forward_amp=complex(v_inc),
-        backward_amp=complex(v_ref),
+        forward_amp=complex(np.where(prop_ok, v_inc, complex(np.nan, np.nan))),
+        backward_amp=complex(np.where(prop_ok, v_ref, complex(np.nan, np.nan))),
+        propagating_ok=prop_ok,
+        status_code=STATUS_NOT_APPLICABLE_LOSSY if lossy else STATUS_OK if prop_ok else STATUS_NOT_PROPAGATING,
     )
 
 
@@ -676,22 +701,10 @@ class TwoPortWaveSolve(NamedTuple):
 
 
 def _solve_two_port_from_wave_amplitudes_jnp(a_inc, b_out) -> TwoPortWaveSolve:
-    """``jax.numpy`` core of :func:`solve_two_port_from_wave_amplitudes`.
+    """Solve each finite slice, replacing refused A/B before inversion and conditioning.
 
-    Reached ONLY for *traced* wave amplitudes (``jax.grad`` / ``jax.jit``); the
-    concrete path stays in NumPy, UNCHANGED, so the validated cond/NaN-handling
-    behaviour stays byte-identical (untouched code, not just numerically equal).
-    ``S = B @ inv(A)`` per frequency, batched over the trailing frequency axis
-    via ``jax.numpy``'s native batched ``linalg.inv``/``linalg.cond`` (no
-    explicit ``vmap`` needed — both already broadcast over leading axes).
-
-    The concrete path's ill-conditioning WARNING and per-bin NaN-skip-with-
-    inv-catch are Python control flow keyed on concrete values with no jnp
-    equivalent under trace (mirrors ``_coaxial_line_reflection_jnp``'s own
-    note that its contamination check is "NOT evaluated here — can't
-    Python-branch on a tracer"); a differentiating caller is responsible for
-    keeping the two drives non-degenerate. ``cond_a`` is still RETURNED (not
-    skipped), so a caller can inspect it after concretizing the traced result.
+    Refused slices expose complex NaN S and NaN condition numbers. Their
+    surrogate identity and zero matrices prevent invalid derivatives.
     """
     a = jnp.asarray(a_inc)
     b = jnp.asarray(b_out)
@@ -706,8 +719,12 @@ def _solve_two_port_from_wave_amplitudes_jnp(a_inc, b_out) -> TwoPortWaveSolve:
         )
     A = jnp.moveaxis(a, -1, 0)
     B = jnp.moveaxis(b, -1, 0)
-    s = jnp.matmul(B, complex_inv(A), precision=HIGHEST)
-    cond_a = jnp.linalg.cond(A)
+    bin_ok = jnp.all(jnp.isfinite(A) & jnp.isfinite(B), axis=(-2, -1))
+    safe_a = jnp.where(bin_ok[:, None, None], A, jnp.eye(2, dtype=A.dtype))
+    safe_b = jnp.where(bin_ok[:, None, None], B, 0.0)
+    s = jnp.matmul(safe_b, complex_inv(safe_a), precision=HIGHEST)
+    s = jnp.where(bin_ok[:, None, None], s, jnp.nan + 1j * jnp.nan)
+    cond_a = jnp.where(bin_ok, jnp.linalg.cond(safe_a), jnp.nan)
     return TwoPortWaveSolve(s_params=jnp.moveaxis(s, 0, -1), cond_a=cond_a)
 
 
@@ -850,6 +867,7 @@ def solve_two_port_from_wave_amplitudes(
         A = a[:, :, k]
         B = b[:, :, k]
         if not (np.all(np.isfinite(A)) and np.all(np.isfinite(B))):
+            cond[k] = np.nan
             continue
         cond[k] = float(np.linalg.cond(A))
         if not np.isfinite(cond[k]):
