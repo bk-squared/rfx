@@ -110,6 +110,8 @@ class CoaxialPort(NamedTuple):
     impedance: float
     excitation: object
     terminates: tuple = ()
+    freq_min: float | None = None
+    layout_tolerance: float = 1e-2
 
 
 def coaxial_tem_capacitance_per_m(

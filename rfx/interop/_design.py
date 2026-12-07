@@ -402,6 +402,8 @@ _PINNED_SHEET_FIELDS: dict[str, _F] = {
 }
 
 _COAXIAL_PORT_FIELDS: dict[str, _F] = {
+    "freq_min": _opt(_NUM),
+    "layout_tolerance": _NUM,
     "terminates": _TERMINATES,
     "position": _vec(3),
     "face": _STR,
@@ -1472,6 +1474,7 @@ def simulation_from_design(document: Any) -> Any:
             payload,
             _COAXIAL_PORT_FIELDS,
             what=f"excitations.coaxial_ports[{index}]",
+            defaults={"freq_min": None, "layout_tolerance": 1e-2},
         )
         sim.add_coaxial_port(
             values["position"],
@@ -1481,6 +1484,7 @@ def simulation_from_design(document: Any) -> Any:
             outer_radius=values["outer_radius"],
             impedance=values["impedance"],
             waveform=values["excitation"],
+            freq_min=values["freq_min"], layout_tolerance=values["layout_tolerance"],
             terminates=_termination_inputs(sim, values["terminates"]),
         )
 

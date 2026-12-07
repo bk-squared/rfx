@@ -10,6 +10,30 @@ from rfx.model.coax_stamp import (
 )
 
 
+def coax_shield_gap_cells(outer_radius_m, dx_m):
+    """Ceil the decimal representation ratio exactly, with two fill cells minimum."""
+    from fractions import Fraction
+    from math import ceil
+    return max(2, ceil(Fraction(str(float(outer_radius_m))) / Fraction(str(float(dx_m)))))
+
+
+def coax_pin_cells(pin_length_m, dx_m):
+    """Round the decimal representation ratio exactly, with half ties to even."""
+    from fractions import Fraction
+    return int(round(Fraction(str(float(pin_length_m))) / Fraction(str(float(dx_m)))))
+
+
+def coax_source_node(far_index, face, pad_z_lo, *, setback):
+    """Place a source with exact parity in the cap's inward direction."""
+    if face == 'top':
+        n = far_index - 3 - pad_z_lo
+        return pad_z_lo + n - n % 2 - setback
+    if face == 'bottom':
+        n = far_index + 3 - pad_z_lo
+        return pad_z_lo + n + n % 2 + setback
+    raise ValueError("face must be 'top' or 'bottom'")
+
+
 @dataclass(frozen=True)
 class CoaxLineEnd:
     """A calculator's realized feed, source descriptor and voltage ladder.
@@ -24,7 +48,7 @@ class CoaxLineEnd:
     plane_indices: tuple[int, ...]
     feed_impedance: float
     port: Any
-    shielded: bool = False
+    shielded: bool = True
 
 
 class CoaxLineEndResult(NamedTuple):
@@ -111,15 +135,13 @@ class CoaxPortLayout:
     reference_index: int
 
 
-def coax_port_layout(grid, port, *, absorber_pads, ntff=None):
+def coax_port_layout(grid, port, *, absorber_pads, ntff=None, freq_max):
     """Lay out the uniform port behind its declared reference node.
 
     Pads are the six per-face cell counts in x-lo, x-hi, y-lo, y-hi,
     z-lo, z-hi order. A bottom line is a node mirror, including its
-    cell ownership, of the corresponding top line. The source end is shielded:
-    its pin end, feed and already-rounded source move inward by g + 1 cells,
-    g = max(2, ceil(outer_radius / dx)). The reference, shell extremity and
-    twelve planes stay fixed; the minimum grows from 61 to 62 + g cells.
+    cell ownership, of the corresponding top line. Twelve voltage planes
+    follow the physical higher-mode budget and a shielded feed end.
     """
     import numpy as np
     from rfx.errors import RfxUnsupported
@@ -168,28 +190,32 @@ def coax_port_layout(grid, port, *, absorber_pads, ntff=None):
         if not lo[2] <= tip <= hi[2] or not lo[2] <= port.position[2] <= hi[2]:
             raise RfxUnsupported('add_coaxial_port(): NTFF box must contain the reference and pin')
     distance = direction * (far - ref)
-    nominal = ref + distance - 3
-    source = int(round(((nominal - grid.pad_z_lo) * dz - dz / 2)
-                       / float(np.asarray(grid.cells(2))[0]))) + grid.pad_z_lo
-    source = ref + direction * (source - ref)
-    gap = max(2, int(np.ceil(float(port.outer_radius) / dx)))
+    from .coax_planes import coax_plane_rule, layout_kappa
+    if not grid.is_constant(2):
+        raise RfxUnsupported('coaxial line: non-uniform z cells are unsupported')
+    tolerance = port.layout_tolerance
+    rule = coax_plane_rule(inner_radius=port.pin_radius, outer_radius=port.outer_radius,
+        eps_r=2.1, dz=dz, freq_max=freq_max, freq_min=port.freq_min,
+        kappa=layout_kappa(tolerance), tolerance=tolerance)
+    gap = coax_shield_gap_cells(port.outer_radius, dz)
     setback = gap + 1
-    source -= direction * setback
-    planes = tuple(ref + direction * (8 + 4 * k) for k in range(12))
-    if distance < 60 + setback or direction * (source - planes[-1]) < 4:
-        raise RfxUnsupported(
-            f'add_coaxial_port(): domain too short; needs at least {61 + setback} line cells for the shielded source end '
-            f'(12 planes, start 8, spacing 4, source clearance 4, feed setback 3, shield gap {gap})')
+    source = coax_source_node(far, port.face, grid.pad_z_lo, setback=setback)
+    planes = tuple(ref + direction * (rule.start_cells + rule.spacing_cells * k) for k in range(12))
+    shortfall = max(rule.min_line_cells - distance,
+                    rule.clearance_cells - direction * (source - planes[-1]))
+    if shortfall > 0:
+        from rfx.errors import RfxRefusal
+        raise RfxRefusal(f'add_coaxial_port(): domain too short; needs at least {rule.min_line_cells} line cells; lengthen the line by {shortfall} cells ({shortfall * dz * 1e3:.6g} mm), or raise freq_min=')
     return CoaxPortLayout(ref if direction == 1 else far - 1,
                           far if direction == 1 else ref - 1,
                           far - direction * (1 + setback), source, planes, ref)
 
 
-def build_coax_port_line(grid, materials, port, *, absorber_pads, ntff=None,
+def build_coax_port_line(grid, materials, port, *, absorber_pads, ntff=None, freq_max,
                          n_steps, finish_line=None):
     """Build the single uniform port with the calculator's feed and TEM drive."""
     from rfx.sources.coaxial_port import coaxial_tem_characteristic_impedance
-    layout = coax_port_layout(grid, port, absorber_pads=absorber_pads, ntff=ntff)
+    layout = coax_port_layout(grid, port, absorber_pads=absorber_pads, ntff=ntff, freq_max=freq_max)
     end = CoaxLineEnd(layout.feed_index, layout.source_index, layout.plane_indices,
                       float(coaxial_tem_characteristic_impedance(
                           port.pin_radius, port.outer_radius)), port, shielded=True)

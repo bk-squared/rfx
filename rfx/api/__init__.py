@@ -767,7 +767,7 @@ class Simulation(
         outer_radius: float = 2.055e-3,
         impedance: float = 50.0,
         waveform: Callable[[float], float] | Callable[[jax.Array], jax.Array] | None = None,
-        terminates: object = None,
+        terminates: object = None, freq_min: float | None = None, layout_tolerance: float = 1e-2,
     ) -> "Simulation":
         """Add an SMA-style coaxial probe port.
 
@@ -784,15 +784,15 @@ class Simulation(
         _admit_declaration("Simulation.add_coaxial_port", locals())
         if waveform is None:
             waveform = GaussianPulse(f0=self._freq_max / 2, bandwidth=0.8)
+        from rfx.model.coax_planes import coax_freq_min, layout_kappa
+        coax_freq_min(freq_min, self._freq_max); layout_kappa(layout_tolerance)
         from rfx.geometry.port_termination import resolve_terminates
         terminated = resolve_terminates(
             self, terminates, port=f"add_coaxial_port at {position}")
 
         self._coaxial_ports.append(CoaxialPort(
-            position=position,
-            face=face,
-            pin_length=pin_length,
-            pin_radius=pin_radius,
+            position=position, face=face, freq_min=freq_min, layout_tolerance=layout_tolerance,
+            pin_length=pin_length, pin_radius=pin_radius,
             outer_radius=outer_radius,
             impedance=impedance,
             excitation=waveform,
