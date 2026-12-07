@@ -954,6 +954,8 @@ def _assemble_coax_msl_transition_from_voltages(
 
     cond_a_equilibrated = np.full(n_f, np.nan, dtype=np.float64)
     for fi in range(n_f):
+        if not np.all(np.isfinite(a_inc[:, :, fi])):
+            continue
         col_norms = np.linalg.norm(a_inc[:, :, fi], axis=0)
         safe_norms = np.where(col_norms > 0.0, col_norms, 1.0)
         a_eq = a_inc[:, :, fi] / safe_norms[None, :]
