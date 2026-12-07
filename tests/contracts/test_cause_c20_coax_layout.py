@@ -23,8 +23,8 @@ from tests.unit.model.test_coax_plane_rule import (
     test_clearance_fallback_row, test_cutoff_wavenumbers,
 )
 
-L_MIN_T1E3_1MM = None
-L_MIN_T1E3_025MM = None
+L_MIN_T1E3_1MM = 141
+L_MIN_T1E3_025MM = 546
 
 
 def scene(*, dz=1e-3, length=.32, face='top', tolerance=1e-2, radii=(1e-3,6e-3)):
