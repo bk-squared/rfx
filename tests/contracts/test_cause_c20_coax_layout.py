@@ -241,15 +241,19 @@ def test_shielded_end_closure(monkeypatch,entry):
 def test_lossless_short_spectral_pin(dz,minimum):
     if minimum is None:
         pytest.skip('session must freeze L_MIN_T1E3 literals before the first spectral run')
-    sim=scene(dz=dz,length=(minimum+6)*dz,tolerance=1e-3)
+    sim=Simulation(freq_max=4.5e9,domain=(.024,.024,(minimum+6)*dz),dx=dz,
+        boundary='cpml',cpml_layers=8,snap='declared')
+    short=Box((0.,0.,3*dz),(.024,.024,4*dz))
+    sim.add(short,material='pec')
+    sim.add_coaxial_port((.012,.012,4*dz),face='top',pin_length=dz,
+        pin_radius=1e-3,outer_radius=6e-3,freq_min=1.5e9,
+        layout_tolerance=1e-3,terminates=short)
     grid,realized=layout(sim)
     assert realized.z_hi_index-realized.reference_index==minimum+1
     if dz==.5e-3:
         assert realized.plane_indices[0]-realized.reference_index==56
         assert np.diff(realized.plane_indices).tolist()==[16]*11
     steps=100*int(np.ceil(.3*minimum))
-    short=Box((0.,0.,4*dz),(.024,.024,4*dz))
-    contact=sim.add(short,material='pec')
     run=sim.run(n_steps=steps,s_param_freqs=np.linspace(1.5e9,4.5e9,11),skip_preflight=True)
     calculator=scene(dz=dz,length=(minimum+6)*dz,tolerance=1e-3).compute_coaxial_line_reflection(
         termination='short',n_steps=steps,freqs=np.linspace(1.5e9,4.5e9,11),layout_tolerance=1e-3)
