@@ -77,7 +77,7 @@ def _entity(sim):
 
 
 def _run_and_forward(sim):
-    sim.add_source((7 * MM, 8 * MM, 3 * MM), component="ex")
+    sim.add_source((2 * MM, 2 * MM, 7 * MM), component="ex")
     sim.add_probe((8 * MM, 8 * MM, 4 * MM), component="ex")
     sim.add_probe((8 * MM, 8 * MM, 5 * MM), component="ey")
     with warnings.catch_warnings():
@@ -113,7 +113,7 @@ def test_volume_sheet_edge_mismatch(snap, material):
         assert "[4, 12] mm" in str(issue)
         assert "[5, 11] mm" in str(issue)
         assert "difference 2 cells" in str(issue)
-    sim.add_source((7 * MM, 8 * MM, 3 * MM), component="ex")
+    sim.add_source((2 * MM, 2 * MM, 7 * MM), component="ex")
     for execute in (lambda: sim.run(n_steps=1, compute_s_params=False),
                     lambda: sim.forward(n_steps=1)):
         with warnings.catch_warnings(record=True) as caught:
@@ -230,7 +230,7 @@ def test_non_box_sheet_size_verdict(snap, severity, primitive):
     if snap == "declared":
         _run_and_forward(sim)
     else:
-        sim.add_source((7 * MM, 8 * MM, 3 * MM), component="ex")
+        sim.add_source((2 * MM, 2 * MM, 7 * MM), component="ex")
         with pytest.raises(ValueError, match="sheet equivalent linear size"):
             sim.run(n_steps=1, compute_s_params=False)
         with pytest.raises(ValueError, match="sheet equivalent linear size"):
