@@ -99,17 +99,44 @@ def _square_edges(entity):
     np.testing.assert_array_equal(entity.sheet.edge_v, v)
 
 
-def test_box_volume_and_sheet_share_tangential_span():
-    volume, sheet = _sim(), _sim()
-    volume.add(VOLUME, material="pec")
-    sheet.add(Box((4.2 * MM, 4.2 * MM, 5 * MM), (11.8 * MM, 11.8 * MM, 5 * MM)),
-              material="pec")
-    solid = _entity(volume)
-    planar = _entity(sheet)
-    _square_edges(planar)
-    for a in range(2):
-        np.testing.assert_array_equal(solid.edge_masks[a][:, :, 5], planar.edge_masks[a][:, :, 5])
-    _run_and_forward(sheet)
+@pytest.mark.parametrize("snap", ["declared", "strict"])
+@pytest.mark.parametrize("material", ["pec", "fr4"])
+def test_volume_sheet_edge_mismatch(snap, material):
+    sim = _sim(snap)
+    sim.add(VOLUME, material=material)
+    sim.add_thin_conductor(Box((4.2 * MM, 4.2 * MM, 5 * MM),
+                               (11.8 * MM, 11.8 * MM, 5 * MM)))
+    issues = sim.preflight().by_code("volume_sheet_edge_mismatch")
+    assert len(issues) == 2
+    for issue in issues:
+        assert issue.severity == "warning"
+        assert "[4, 12] mm" in str(issue)
+        assert "[5, 11] mm" in str(issue)
+        assert "difference 2 cells" in str(issue)
+    sim.add_source((7 * MM, 8 * MM, 3 * MM), component="ex")
+    for execute in (lambda: sim.run(n_steps=1, compute_s_params=False),
+                    lambda: sim.forward(n_steps=1)):
+        with warnings.catch_warnings(record=True) as caught:
+            warnings.simplefilter("always")
+            if snap == "strict":
+                with pytest.raises(ValueError):
+                    execute()
+            else:
+                execute()
+        assert len([w for w in caught if getattr(w.message, "code", None) ==
+                    "volume_sheet_edge_mismatch"]) == 2
+
+
+def test_subcell_gap_keeps_sheet_nodes_disjoint():
+    masks = []
+    for lo, hi in ((2., 6.7), (7.3, 12.)):
+        sim = _sim()
+        sim.add_thin_conductor(Box((lo * MM, 4 * MM, 5 * MM),
+                                   (hi * MM, 12 * MM, 5 * MM)))
+        masks.append(np.asarray(_entity(sim).mask))
+    assert not (masks[0] & masks[1]).any()
+    assert np.flatnonzero(masks[0].any(axis=(1, 2))).tolist() == list(range(2, 7))
+    assert np.flatnonzero(masks[1].any(axis=(1, 2))).tolist() == list(range(8, 13))
 
 
 @pytest.mark.parametrize("stepped", [False, True])
@@ -157,12 +184,23 @@ def test_disc_stamps_exact_clipped_edges(impedance):
     sim.add_thin_conductor(DISC, surface_impedance_f0=impedance)
     entity = _entity(sim)
     ex = np.zeros_like(entity.edge_masks[0])
-    for y, lo, hi in ((5, 6, 10), (6, 5, 11), (7, 4, 12), (8, 4, 12),
-                      (9, 4, 12), (10, 5, 11), (11, 6, 10)):
-        ex[lo:hi, y, 5] = True
+    nodes = np.arange(ex.shape[0]) * MM
+    inside = ((nodes[:, None] - 8 * MM)**2 +
+              (nodes[None, :] - 8 * MM)**2 <= (3.8 * MM)**2)
+    expected_u = inside[:-1] & inside[1:]
+    expected_v = inside[:, :-1] & inside[:, 1:]
+    ex[:-1, :, 5] = expected_u
     np.testing.assert_array_equal(entity.edge_masks[0], ex)
     np.testing.assert_array_equal(entity.edge_masks[1], ex.transpose(1, 0, 2))
-    assert entity.edge_counts == (44, 44, 0)
+    assert entity.edge_counts == (int(expected_u.sum()), int(expected_v.sum()), 0)
+    faces = expected_u[:, :-1] & expected_u[:, 1:] & expected_v[:-1] & expected_v[1:]
+    assert int(expected_u.sum()) == int(expected_v.sum()) == 38
+    assert int(faces.sum()) == 32
+    perimeter = sum(np.count_nonzero(np.diff(np.pad(faces.astype(int), 1), axis=a))
+                    for a in (0, 1))
+    effective = (faces.sum() + .35 * perimeter) * MM**2
+    assert effective == pytest.approx(40.40 * MM**2)
+    assert entity.realized_footprint_area_m2 == pytest.approx(effective)
 
 
 @pytest.mark.parametrize("snap,severity", [("strict", "error"), ("declared", "warning")])
@@ -206,7 +244,7 @@ def test_custom_sheet_without_area_emits_unjudged():
     assert issue.severity == "warning"
 
 
-@pytest.mark.parametrize("offset", [0.35, 0.60])
+@pytest.mark.parametrize("offset", [0., 0.35, 0.60, 0.95])
 def test_edge_aware_profile_terminal_nodes(offset):
     profiles = edge_aware_profiles(DOMAIN, MM, sheets=[SHEET], edge_offset=offset)
     sim = _sim(**profiles)
@@ -225,7 +263,7 @@ def test_edge_aware_profile_terminal_nodes(offset):
 
 def test_box_half_cell_ties_and_narrow_ribbon():
     nodes = MM * np.asarray([4., 5.])
-    assert box_axis_sheet_edges(nodes, 4.5 * MM, 5.5 * MM).item()
+    assert not box_axis_sheet_edges(nodes, 4.5 * MM, 5.5 * MM).item()
     assert not box_axis_sheet_edges(nodes, 3.5 * MM, 4.5 * MM).item()
     assert not box_axis_sheet_edges(nodes, 4.4 * MM, 4.6 * MM).item()
 
@@ -265,7 +303,7 @@ def test_empty_sheet_is_refused_on_concrete_and_traced_carriers(traced):
 
 
 def test_collapsed_tangent_keeps_the_fin_and_its_out_of_plane_edges():
-    """The 2-D fin covers five y edges and six out-of-plane E edges."""
+    """The 2-D fin covers four y edges and five out-of-plane E edges."""
     from rfx.boundaries.pec import realized_pec_edge_masks
     from rfx.geometry.rasterize_grid import GridCoords, sheet_spec_from_shape
     nodes = np.arange(21, dtype=float) * MM
@@ -273,6 +311,6 @@ def test_collapsed_tangent_keeps_the_fin_and_its_out_of_plane_edges():
     fin = Box((10 * MM, 0, 0), (10 * MM, 4.75 * MM, MM))
     spec = sheet_spec_from_shape(fin, coords)
     assert spec.normal_axis == 0
-    assert int(spec.edge_u.sum()) == 5
+    assert int(spec.edge_u.sum()) == 4
     edges = realized_pec_edge_masks(np.zeros(coords.shape, dtype=bool), sheets=[spec])
-    assert int(np.asarray(edges[2]).sum()) == 6
+    assert int(np.asarray(edges[2]).sum()) == 5

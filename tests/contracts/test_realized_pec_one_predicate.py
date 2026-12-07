@@ -74,9 +74,8 @@ def test_anchor_copper_sheet_is_assembled_as_the_pec_sheet():
 
 
 @pytest.mark.parametrize("material,expected",
-                         [("pec", 0), ("copper", 0), ("copper_lib", 0), ("lossy", 0)])
+                         [("pec", 1), ("copper", 1), ("copper_lib", 1), ("lossy", 0)])
 def test_trace_far_end_refusal(material, expected):
-    """The 11.7 mm end covers the 11..12 mm edge and includes port node 12."""
     from rfx.preflight.ports import trace_far_end_findings
     assert len(trace_far_end_findings(_trace_sim(material))) == expected
 

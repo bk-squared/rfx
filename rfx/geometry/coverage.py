@@ -79,33 +79,14 @@ class SheetCoverage(NamedTuple):
     faces4: object
 
 
-def box_axis_sheet_edges(nodes, lo, hi, *, pinned_span=None):
-    """Mark segments with half-cell overlap and a half-open midpoint tie.
-
-    For spans at least as wide as the local cell, evaluate the equivalent
-    half-open predicate directly to share the volume rule's rounding.
-    """
+def box_axis_sheet_edges(nodes, lo, hi):
+    """Cover an edge when both endpoints lie in the closed drawn span."""
     xp = jnp if is_tracer(nodes) else np
-    nodes = xp.asarray(nodes)
+    nodes = xp.asarray(nodes) if is_tracer(nodes) else np.asarray(nodes, dtype=np.float64)
     left, right = nodes[:-1], nodes[1:]
     width = right - left
-    mid = 0.5 * (left + right)
-    clipped = xp.maximum(0, xp.minimum(hi, right) - xp.maximum(lo, left))
-    tol = node_tie_tol(xp.where(hi <= right, hi, lo), width, nodes.dtype)
-    residual = clipped - 0.5 * width
-    clipped_coverage = (residual > tol) | ((xp.abs(residual) <= tol) & (hi > mid + tol))
-    covered = xp.where(hi - lo >= width,
-                       half_open_volume_mask(left + 0.5 * width, lo, hi, width),
-                       clipped_coverage)
-    if pinned_span is None:
-        return covered
-    first, last = pinned_span
-    indices = xp.arange(len(nodes) - 1)
-    if first is None:
-        return (indices < last) & (covered | (indices == last - 1))
-    if last is None:
-        return (indices >= first) & (covered | (indices == first))
-    return (first <= indices) & (indices < last)
+    return ((left >= lo - node_tie_tol(lo, width, nodes.dtype)) &
+            (right <= hi + node_tie_tol(hi, width, nodes.dtype)))
 
 
 def edge_endpoints(edges, xp=np):
@@ -124,22 +105,7 @@ def enclosed_faces(edge_u, edge_v):
     return edge_u[:, :-1] & edge_u[:, 1:] & edge_v[:-1, :] & edge_v[1:, :]
 
 
-def profile_sheet_spans(shape, grid):
-    """Match explicitly pinned physical faces to padded terminal indices."""
-    if not isinstance(shape, Box) or not getattr(grid, "sheet_pins", ()):
-        return None
-    spans = []
-    for t, records in enumerate(grid.sheet_pins):
-        pad = getattr(grid, f"pad_{'xyz'[t]}_lo")
-        by_face = {(pos, side): idx + pad for pos, side, idx in records}
-        ends = (by_face.get((shape.corner_lo[t], 1)),
-                by_face.get((shape.corner_hi[t], -1)))
-        spans.append(None if ends == (None, None) else ends)
-    return tuple(spans)
-
-
-def sheet_edge_coverage(shape, grid, *, normal_axis, plane, coords, cell_sizes,
-                        pinned_edge_spans=None):
+def sheet_edge_coverage(shape, grid, *, normal_axis, plane, coords, cell_sizes):
     """Sample a sheet on the two tangential Yee edge carriers.
 
     Tangential periodic coordinates include the period endpoint. Consumers
@@ -157,18 +123,13 @@ def sheet_edge_coverage(shape, grid, *, normal_axis, plane, coords, cell_sizes,
         return coords[t] + k * float(grid.domain[t]) if k else coords[t]
 
     if isinstance(shape, Box):
-        if pinned_edge_spans is None:
-            pinned_edge_spans = profile_sheet_spans(shape, grid)
         edges = []
         for t, offsets in zip(tangents, images):
-            pin = None if pinned_edge_spans is None else pinned_edge_spans[t]
-            covered = box_axis_sheet_edges(
-                coords[t], shape.corner_lo[t], shape.corner_hi[t], pinned_span=pin)
-            if pin is None:
-                for k in offsets:
-                    if k:
-                        covered = covered | box_axis_sheet_edges(
-                            shifted(t, k), shape.corner_lo[t], shape.corner_hi[t])
+            covered = box_axis_sheet_edges(coords[t], shape.corner_lo[t], shape.corner_hi[t])
+            for k in offsets:
+                if k:
+                    covered = covered | box_axis_sheet_edges(
+                        shifted(t, k), shape.corner_lo[t], shape.corner_hi[t])
             edges.append(covered)
         xp = jnp if any(is_tracer(line) for line in coords) else np
         eu, ev = edges
@@ -187,16 +148,19 @@ def sheet_edge_coverage(shape, grid, *, normal_axis, plane, coords, cell_sizes,
             radius = xp.sqrt(xp.maximum(chord2, 0))
             lo, hi = shape.center[along] - radius, shape.center[along] + radius
             clipped = xp.minimum(right, hi) - xp.maximum(left, lo)
-            return (chord2 >= 0) & (clipped >= 0.5 * width -
+            return (chord2 >= 0) & (clipped >= width -
                                     node_tie_tol(shape.center[along], width, line.dtype))
 
         def sample(line, cross, along, across):
             points = list(coords)
             points[normal_axis] = xp.asarray(plane).reshape(1)
-            points[along] = 0.5 * (line[:-1] + line[1:])
             points[across] = cross
             sampler = getattr(shape, "mask_on_sheet_coords", shape.mask_on_coords)
-            return xp.squeeze(xp.asarray(sampler(*points)), axis=normal_axis)
+            masks = []
+            for positions in (line[:-1], line[1:], 0.5 * (line[:-1] + line[1:])):
+                points[along] = positions
+                masks.append(xp.squeeze(xp.asarray(sampler(*points)), axis=normal_axis))
+            return masks[0] & masks[1] & masks[2]
 
         edge_u = xp.zeros((len(coords[u]) - 1, len(coords[v])), dtype=bool)
         edge_v = xp.zeros((len(coords[u]), len(coords[v]) - 1), dtype=bool)

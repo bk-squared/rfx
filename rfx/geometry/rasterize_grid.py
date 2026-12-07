@@ -556,8 +556,7 @@ def _refuse_zero_cells(shape, name, what: str, *, cell_sizes=None, centres=None,
 
 def sheet_spec_from_shape(shape, coords: GridCoords, cell_sizes=None, *,
                           normal_axis=None, name=None, lane: str = "",
-                          refuse_thick: bool = False, grid=None, nominal_grid=None,
-                          pinned_edge_spans=None):
+                          refuse_thick: bool = False, grid=None, nominal_grid=None):
     """Resolve a sheet plane and retain its explicit tangential edges."""
     from rfx.boundaries.pec import SheetSpec
     from rfx.geometry.sheet_plane import _sheet_plane_setup
@@ -569,7 +568,7 @@ def sheet_spec_from_shape(shape, coords: GridCoords, cell_sizes=None, *,
     shape_3 = tuple(len(line) for line in node_axes)
     coverage = sheet_edge_coverage(
         shape, grid, normal_axis=a, plane=node_axes[a][plane], coords=node_axes,
-        cell_sizes=cell_sizes, pinned_edge_spans=pinned_edge_spans)
+        cell_sizes=cell_sizes)
     fp = np.zeros(shape_3, dtype=bool)
     index = [slice(None)] * 3
     index[a] = plane
@@ -718,7 +717,6 @@ def sheet_footprint_traced(shape, coords: GridCoords, normal_axis: int, cell_siz
                            with_drawn=False, with_edges=False, grid=None):
     """Evaluate the same edge coverage on a differentiating mesh."""
     from rfx._internal._grid_metric import nearest_node_index
-    from rfx.geometry.coverage import profile_sheet_spans
     from rfx.geometry.csg import OrientedBox
     from rfx.materials.thin_conductor import sheet_bounds
 
@@ -740,8 +738,7 @@ def sheet_footprint_traced(shape, coords: GridCoords, normal_axis: int, cell_siz
     plane = nearest_node_index(nodes, mid, width, xp=jnp)
     coverage = sheet_edge_coverage(
         shape, None, normal_axis=a, plane=nodes[plane],
-        coords=coords[:3], cell_sizes=sizes,
-        pinned_edge_spans=profile_sheet_spans(shape, grid))
+        coords=coords[:3], cell_sizes=sizes)
     def require_occupied(occupied):
         """Refuse an empty sheet even when its carrier coordinates are traced."""
         if not bool(occupied):

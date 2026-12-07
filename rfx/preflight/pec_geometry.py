@@ -1418,6 +1418,7 @@ def _warn_sheet_effective_size(_w, ctx, boxes, *, include_impedance_sheets=True)
     if legacy_table_ready(ctx):
         replay_legacy_findings(_w, ctx, "sheet_effective_size")
         replay_legacy_findings(_w, ctx, "sheet_size_unjudged")
+        replay_legacy_findings(_w, ctx, "volume_sheet_edge_mismatch")
         return
     from rfx.geometry.coverage import realized_sheet_size_metrics, sheet_area_finding
     from rfx.mesh_edges import EDGE_OFFSET
@@ -1425,6 +1426,8 @@ def _warn_sheet_effective_size(_w, ctx, boxes, *, include_impedance_sheets=True)
     entries = list(boxes)
     if include_impedance_sheets:
         entries += ctx.impedance_sheet_entries()
+    from rfx.preflight.volume_sheet import warn_volume_sheet_edge_mismatch
+    warn_volume_sheet_edge_mismatch(_w, ctx, entries)
     source = "_validate_cfg_off_lattice_design_edges"
     for e in entries:
         if e.kind != "sheet" or isinstance(e.shape, Box):

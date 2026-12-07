@@ -13,8 +13,9 @@ read 0.35 x the outside cell on the second, and for every sheet face the
 census residual equals the fidelity report's.  Before #1375 both measured each
 face against its nearest node: they called the registered sheet 0.35 cell off
 and the on-node sheet exact, the opposite of what is solved.  A third board
-has two strips whose half-cell coverage reaches their shared node,
-so both their size verdict and their face census report the enlarged spans.
+has two strips of the right solved length, each shifted 0.35 cell away from
+the gap between them (drawn gap 0.6 mm, solved gap 1.3 mm): sheet_effective_size cannot see it,
+so the census must.
 
 Asymmetric on purpose: the sheet is not centred, and on the on-node board the
 outside cells differ from each other and from the inside cells, so an offset
@@ -182,12 +183,10 @@ def test_on_node_sheet_reports_the_solved_overhang():
 
 
 def test_shifted_strips_of_the_right_size_are_reported():
-    """Half-cell overlap covers nodes 2..7 and 7..12 on the two strips.
-
-    Each drawn length is 4.7 mm; the strips meet at node 7, where their
-    joined ends have no free-end extension. Each solves to 5.35 mm; the
-    outer free-end residual is 0.35 mm and the inner residual is 0.3 mm.
-    """
+    """Two strips drawn 2.0-6.7 and 7.3-12.0 mm on 1 mm cells.  Each covers
+    nodes 2-6 or 8-12 and is solved 4.7 mm long, its drawn length, so
+    sheet_effective_size is silent on x; but each is shifted 0.35 mm
+    away from the other, and the gap is solved 1.3 mm instead of 0.6."""
     sim = Simulation(freq_max=10e9, domain=(16 * MM, 8 * MM, 6 * MM), dx=MM,
                      snap="declared",
                      boundary="pec")
@@ -195,12 +194,12 @@ def test_shifted_strips_of_the_right_size_are_reported():
     sim.add_thin_conductor(Box((7.3 * MM, 2 * MM, 3 * MM), (12.0 * MM, 5 * MM, 3 * MM)))
     issues, items = _reports(sim)
     ses = [d["message"] for d in issues if d["code"] == "sheet_effective_size"]
-    assert sum(" x: drawn" in m.split(". OBSERVED")[0] for m in ses) == 2, ses
+    assert all(" x: drawn" not in m.split(". OBSERVED")[0] for m in ses), ses
     rows = _census_rows(issues)
     assert rows.get(("thin_conductor[0]", "x")) == pytest.approx(350.0, rel=1e-3), rows
     assert rows.get(("thin_conductor[1]", "x")) == pytest.approx(350.0, rel=1e-3), rows
     xs = sorted(_axes(it)["x"]["realized_um"] for it in items)
-    assert np.allclose(xs, [(1650.0, 7000.0), (7000.0, 12350.0)],
+    assert np.allclose(xs, [(1650.0, 6350.0), (7650.0, 12350.0)],
                        rtol=0.0, atol=TOL_UM), xs
     _assert_census_is_the_fidelity_residual(issues, items)
 

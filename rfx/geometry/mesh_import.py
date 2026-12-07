@@ -215,7 +215,7 @@ class MeshShape:
         return intervals(v_coords, triangles), intervals(u_coords, triangles[:, :, ::-1])
 
     def projected_edge_coverage(self, normal_axis, u_coords, v_coords):
-        """Mark edges with at least half their length in the projected mesh."""
+        """Mark edges with their whole length in the projected mesh."""
         from rfx._internal._grid_metric import node_tie_tol
 
         def cover(nodes, intervals):
@@ -227,7 +227,7 @@ class MeshShape:
                 length = np.zeros_like(widths)
                 for lo, hi in row:
                     length += np.maximum(0., np.minimum(right, hi) - np.maximum(left, lo))
-                covered.append(length >= 0.5 * widths - tolerance)
+                covered.append(length >= widths - tolerance)
             return np.asarray(covered, dtype=bool).T
 
         along_u, along_v = self.projected_segments_on_plane(normal_axis, u_coords, v_coords)
