@@ -244,7 +244,7 @@ def test_nep18_fast_paths_and_universal_fallback(plane_pair):
         assert_same(np.einsum('ijk->i', mask.astype(int)), np.einsum('ijk->i', dense.astype(int)))
         for operation in (operator.eq, operator.ne, operator.or_, operator.and_, operator.xor):
             for other in (True, dense, sparse, fp, SparsePlaneMask.from_footprint(fp)):
-                if operation in (operator.eq, operator.ne) and isinstance(mask, SheetFootprint) and isinstance(other, SheetFootprint):
+                if operation in (operator.eq, operator.ne) and isinstance(mask, SheetFootprint) and (isinstance(other, (SheetFootprint, bool))):
                     assert operation(mask, other) is operation(id(mask), id(other))
                     continue
                 right = np.asarray(other)
