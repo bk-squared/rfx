@@ -236,11 +236,12 @@ def test_shielded_end_closure(monkeypatch,entry):
         _closure(grid,port,cells,entities,k,source,face)
 
 
-@pytest.mark.slow
-@pytest.mark.parametrize('dz,minimum',[(1e-3,L_MIN_T1E3_1MM),(.5e-3,276),(.25e-3,L_MIN_T1E3_025MM)])
+@pytest.mark.parametrize('dz,minimum',[(1e-3,L_MIN_T1E3_1MM),(.5e-3,276),
+    pytest.param(.25e-3,L_MIN_T1E3_025MM,marks=pytest.mark.slow)])
 def test_lossless_short_spectral_pin(dz,minimum):
-    if minimum is None:
-        pytest.skip('session must freeze L_MIN_T1E3 literals before the first spectral run')
+    from rfx.model.coax_planes import coax_plane_rule
+    assert coax_plane_rule(inner_radius=.001,outer_radius=.006,eps_r=2.1,dz=dz,
+        freq_max=4.5e9,freq_min=1.5e9,kappa=1.09,tolerance=1e-3).min_line_cells==minimum
     sim=Simulation(freq_max=4.5e9,domain=(.024,.024,(minimum+6)*dz),dx=dz,
         boundary='cpml',cpml_layers=8,snap='declared')
     short=Box((0.,0.,3*dz),(.024,.024,4*dz))
