@@ -183,7 +183,8 @@ def _closure(grid,port,cells,entities,cap,source,face):
     assert seeds.size
     queue=deque((int(i),int(j),source) for i,j in seeds)
     seen=set(queue)
-    lo,hi=(source,cap+1) if direction==1 else (cap-1,source)
+    axial=np.where(np.asarray(shell.cells))[2]
+    lo,hi=(int(axial.min()),cap+1) if direction==1 else (cap-1,int(axial.max()))
     while queue:
         i,j,k=queue.popleft()
         assert direction*(k-cap)<=0,'flood escaped beyond cap'

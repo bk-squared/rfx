@@ -1,4 +1,6 @@
 """Literal layout rows and independent numerical and refusal witnesses."""
+from contextlib import contextmanager
+
 import jax
 import numpy as np
 import pytest
@@ -27,6 +29,14 @@ DECLARED_ROWS = [
 ]
 PIN = dict(SCENE, dz=.5e-3, freq_min=1.5e9, kappa=1.09, tolerance=1e-3)
 CB_PIN = dict(SMA, dz=.0625e-3, kappa=.27)
+
+
+@contextmanager
+def _raises_exact(kind, *, match):
+    """A later subclass refusal cannot stand in for the required refusal."""
+    with pytest.raises(kind, match=match) as caught:
+        yield caught
+    assert type(caught.value) is kind
 
 
 @pytest.fixture(autouse=True)
@@ -113,76 +123,79 @@ def test_fit_matches_public_fit(higher_modes):
         assert abs(actual-load) <= 1e-9
 
 
-def test_refuses_traced_input():
-    with pytest.raises(RfxRefusal,match='eps_r must be a concrete real number'):
-        jax.jit(lambda e: cp.coax_plane_rule(**dict(SCENE,eps_r=e)))(2.1)
+@pytest.mark.parametrize('name,value',[('eps_r',2.1),('freq_min',1.5e9)])
+def test_refuses_traced_input(name,value):
+    with _raises_exact(RfxRefusal,match=name+' must be a concrete real number'):
+        jax.jit(lambda e: cp.coax_plane_rule(**dict(SCENE,**{name:e})))(value)
 
 
 @pytest.mark.parametrize('name',['inner_radius','outer_radius','eps_r','dz','freq_max','kappa'])
 @pytest.mark.parametrize('value',[0.,-1.,np.nan,np.inf])
 def test_refuses_nonpositive_inputs(name,value):
-    with pytest.raises(RfxRefusal,match=name+' must be a finite positive number'):
+    with _raises_exact(RfxRefusal,match=name+' must be a finite positive number'):
         cp.coax_plane_rule(**dict(SCENE,**{name:value}))
 
 
 def test_refuses_outer_not_above_inner():
-    with pytest.raises(RfxRefusal,match='outer_radius must exceed inner_radius.*6 mm'):
+    with _raises_exact(RfxRefusal,match='outer_radius must exceed inner_radius.*6 mm'):
         cp.coax_plane_rule(**dict(SCENE,inner_radius=6e-3))
 
 
 @pytest.mark.parametrize('value',[0.,-1.,4.5e9,9e9,np.nan])
 def test_refuses_freq_min_outside_band(value):
-    with pytest.raises(RfxRefusal,match='freq_min must satisfy.*4.5e\\+09 Hz'):
+    with _raises_exact(RfxRefusal,match='freq_min must satisfy.*4.5e\\+09 Hz') as caught:
         cp.coax_plane_rule(**dict(SCENE,freq_min=value))
+    assert f'{value:.6g}' in str(caught.value)
 
 
 @pytest.mark.parametrize('value',[0.,1.,-.1,1.5,np.nan])
 def test_refuses_tolerance_outside_unit_interval(value):
-    with pytest.raises(RfxRefusal,match='tolerance must satisfy'):
+    with _raises_exact(RfxRefusal,match='tolerance must satisfy') as caught:
         cp.coax_plane_rule(**dict(SCENE,tolerance=value))
+    assert repr(value) in str(caught.value)
 
 
 def test_refuses_radius_ratio():
-    with pytest.raises(RfxUnsupported,match='ratio 200.*100'):
+    with _raises_exact(RfxUnsupported,match='ratio 200.*100'):
         cp.coax_plane_rule(**dict(SCENE,inner_radius=1e-4,outer_radius=2e-2))
 
 
 def test_refuses_freq_max_at_cutoff():
-    with pytest.raises(RfxUnsupported,match='10 GHz.*9.56216 GHz'):
+    with _raises_exact(RfxUnsupported,match='10 GHz.*9.56216 GHz'):
         cp.coax_plane_rule(**dict(SCENE,freq_max=10e9,freq_min=1e9))
 
 
 def test_refuses_phase_step_at_pi():
-    with pytest.raises(RfxRefusal,match='at or above pi'):
+    with _raises_exact(RfxRefusal,match='at or above pi'):
         cp.coax_plane_rule(**dict(SCENE,kappa=4.))
 
 
 @pytest.mark.parametrize('name,message', [('_start_error','no first-plane offset up to 157 cells.*0.008'),('_source_error','no source clearance up to 157 cells.*0.001')])
 def test_refuses_search_bound(monkeypatch,name,message):
     monkeypatch.setattr(cp,name,lambda z,beta,*rest:np.ones(len(beta)))
-    with pytest.raises(RfxUnsupported,match=message):
+    with _raises_exact(RfxUnsupported,match=message):
         cp.coax_plane_rule(**SCENE)
 
 
 def test_refuses_closed_form_clearance_bound(monkeypatch):
     monkeypatch.setattr(cp,'CLEARANCE_SCAN_FACTOR',0)
-    with pytest.raises(RfxUnsupported,match='scan bound of 0 cells'):
+    with _raises_exact(RfxUnsupported,match='scan bound of 0 cells'):
         cp.coax_plane_rule(**SCENE)
 
 
 def test_refuses_cutoff_scan_without_root(monkeypatch):
     monkeypatch.setattr(cp, 'CUTOFF_SCAN', (.01,.02,1e-3))
-    with pytest.raises(RfxUnsupported,match='holds no TE11 root.*ratio 6'):
+    with _raises_exact(RfxUnsupported,match='holds no TE11 root.*ratio 6'):
         cp.coax_plane_rule(**SCENE)
 
 
 def test_refuses_zero_spacing():
-    with pytest.raises(RfxRefusal,match='kappa 1e-15.*plane spacing of 0 cells'):
+    with _raises_exact(RfxRefusal,match='kappa 1e-15.*plane spacing of 0 cells'):
         cp.coax_plane_rule(**dict(SCENE,kappa=1e-15))
 
 
 @pytest.mark.parametrize('name,search',[('_start_error','first-plane offset'),('_source_error','source clearance')])
 def test_refuses_nonfinite_fit_error(monkeypatch,name,search):
     monkeypatch.setattr(cp,name,lambda z,beta,*rest:np.full(len(beta),np.nan))
-    with pytest.raises(RfxUnsupported,match='is not finite.*'+search):
+    with _raises_exact(RfxUnsupported,match='is not finite.*'+search):
         cp.coax_plane_rule(**SCENE)
