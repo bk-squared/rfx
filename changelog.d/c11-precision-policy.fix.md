@@ -3,3 +3,5 @@ through UPML, oblique Bloch, distributed and experimental subgridded runs; enabl
 mixed storage on graded and distributed Yee lanes. Preserve float64 MSL and
 topology inputs, and synthesize ringdown phase tables in host double precision.
 Mixed oblique Bloch and mixed SBP-SAT subgridding retain explicit refusals.
+Keep the default float32 dtype resolver contract and remove the retired graded
+precision warning from the live finding registry.

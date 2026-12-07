@@ -44,10 +44,21 @@ def test_nonuniform_run_preserves_mixed_precision(precision):
 
 
 @pytest.mark.parametrize("precision", ["mixed"])
-def test_nonuniform_forward_preserves_mixed_precision(precision):
+def test_nonuniform_forward_preserves_mixed_precision(precision, monkeypatch):
+    from rfx.stepping import graded_setup
+    observed = []
+    original = graded_setup.init_state
+    def capture(*args, **kwargs):
+        state = original(*args, **kwargs)
+        observed.append(state.ex.dtype)
+        return state
+    monkeypatch.setattr(graded_setup, "init_state", capture)
     sim = _nu_sim(precision=precision)
+    sim.add_probe((.01, .01, .005), "ez")
     with enable_x64() if precision == "float64" else nullcontext():
-        assert sim.forward(n_steps=5, skip_preflight=True).state.ex.dtype == np.dtype("float16")
+        result = sim.forward(n_steps=5, skip_preflight=True)
+        assert result.time_series.dtype == np.dtype("float16")
+        assert observed and set(observed) == {np.dtype("float16")}
 
 
 def test_nonuniform_precision_preflight_has_no_lane_warning():

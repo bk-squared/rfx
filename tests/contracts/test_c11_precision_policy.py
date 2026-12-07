@@ -27,7 +27,7 @@ def _box(precision, *, graded=False, boundary="cpml", port=False):
     sim = Simulation(10e9, (.012,) * 3, dx=.001, precision=precision,
                      boundary=boundary, cpml_layers=3, **options)
     sim.add_material("dielectric", eps_r=2.123456789012345)
-    sim.add(Box((.004,) * 3, (.003,) * 3), material="dielectric")
+    sim.add(Box((.004,) * 3, (.006,) * 3), material="dielectric")
     if port:
         sim.add_port((.003, .005, .005), "ez", impedance=50.)
     else:
@@ -104,12 +104,13 @@ def test_c11_r147_float64_oblique_bloch(monkeypatch):
         sim.add_probe((.02, .004, .004), "ez")
         return sim
     with enable_x64():
-        run = _solve(scene("float64"), "run", steps=6)
-        fwd = _solve(scene("float64"), "forward", steps=6)
+        run = _solve(scene("float64"), "run", steps=40)
+        fwd = _solve(scene("float64"), "forward", steps=40)
+        assert np.max(np.abs(np.asarray(run.time_series))) > 0
         assert run.state.ex.dtype == run.time_series.dtype == jnp.float64
         np.testing.assert_array_max_ulp(np.asarray(run.time_series), np.asarray(fwd.time_series), maxulp=2)
         assert observed and set(observed) == {(jnp.dtype("float64"), jnp.dtype("complex128"))}
-        single = _solve(scene("float32"), "run", steps=6)
+        single = _solve(scene("float32"), "run", steps=40)
         assert single.state.ex.dtype == single.time_series.dtype == jnp.float32
         with pytest.raises(RfxUnsupported, match="half-precision complex"):
             _solve(scene("mixed"), "run", steps=1)
@@ -128,6 +129,7 @@ def test_c11_r257_float64_upml(monkeypatch):
     with enable_x64():
         run = _solve(_box("float64", boundary="upml"), "run")
         fwd = _solve(_box("float64", boundary="upml"), "forward")
+        assert np.max(np.abs(np.asarray(run.time_series))) > 0
         assert run.state.ex.dtype == run.time_series.dtype == jnp.float64
         np.testing.assert_array_max_ulp(np.asarray(run.time_series), np.asarray(fwd.time_series), maxulp=2)
         assert captured
@@ -169,7 +171,7 @@ def test_c11_r294_msl_wave_decomp_float64():
                 assert result[key].dtype == jnp.complex128
             for key in ("residual", "fit_span_phase", "fit_amplification"):
                 assert result[key].dtype == jnp.float64
-            expected = gamma / alpha if guess == beta else _msl_reference(v, x, guess)
+            expected = _msl_reference(v, x, guess)
             assert abs(complex(result["s11"][0]) - expected) < 1e-12
         a, g, _ = _lstsq_alpha_gamma(jnp.asarray(v), jnp.asarray(x), jnp.complex128(beta))
         assert a.dtype == g.dtype == jnp.complex128
@@ -221,11 +223,14 @@ def _distributed_worker(precision):
             for entry in ("run", "forward"):
                 actual = _solve(_box(precision, graded=graded, port=True), entry, devices=devices)
                 expected_dtype = jnp.float64 if precision == "float64" else jnp.float16
-                assert actual.state.ex.dtype == expected_dtype
+                actual_fields = actual.state.ex if entry == "run" else actual.time_series
+                assert actual_fields.dtype == expected_dtype
                 assert actual.time_series.dtype == expected_dtype
-                assert np.isfinite(np.asarray(actual.state.ex)).all()
+                assert np.isfinite(np.asarray(actual_fields)).all()
+                assert np.max(np.abs(np.asarray(actual.time_series))) > 0
                 baseline = _solve(_box("float64" if precision == "float64" else "float32", graded=graded, port=True), entry)
-                assert _relative(actual.state.ex, baseline.state.ex) < (1e-12 if precision == "float64" else .02)
+                baseline_fields = baseline.state.ex if entry == "run" else baseline.time_series
+                assert _relative(actual_fields, baseline_fields) < (1e-12 if precision == "float64" else .02)
                 if precision == "float64":
                     np.testing.assert_array_max_ulp(np.asarray(actual.time_series), np.asarray(baseline.time_series), maxulp=32)
 
@@ -237,17 +242,30 @@ def _subprocess_distributed(precision):
     assert process.returncode == 0, process.stdout + process.stderr
 
 
-def test_c11_r259_mixed_precision_graded_and_distributed():
+def test_c11_r259_mixed_precision_graded_and_distributed(monkeypatch):
     from rfx.runners._admission import admit
     from rfx.errors import RfxUnsupported
+    from rfx.stepping import graded_setup
+    observed = []
+    original = graded_setup.init_state
+    def capture(*args, **kwargs):
+        state = original(*args, **kwargs)
+        observed.append(state.ex.dtype)
+        return state
+    monkeypatch.setattr(graded_setup, "init_state", capture)
     for entry in ("run", "forward"):
+        observed.clear()
         sim = _box("mixed", graded=True, port=True)
         assert not sim.preflight(strict=False).by_code("precision_nonuniform_lane_unsupported")
         result = _solve(sim, entry)
+        assert observed and set(observed) == {jnp.dtype("float16")}
         baseline = _solve(_box("float32", graded=True, port=True), entry)
-        assert result.state.ex.dtype == jnp.float16
-        assert np.isfinite(np.asarray(result.state.ex)).all()
-        assert _relative(result.state.ex, baseline.state.ex) < .02
+        fields = result.state.ex if entry == "run" else result.time_series
+        baseline_fields = baseline.state.ex if entry == "run" else baseline.time_series
+        assert fields.dtype == jnp.float16
+        assert np.isfinite(np.asarray(fields)).all()
+        assert np.max(np.abs(np.asarray(result.time_series))) > 0
+        assert _relative(fields, baseline_fields) < .02
     subgrid = _box("mixed", boundary="pec")
     subgrid.add_refinement((.002, .008), ratio=2, validation="research")
     with pytest.raises(RfxUnsupported, match="SBP-SAT interface coupling stores coarse/fine face fields in float16"):
@@ -275,11 +293,12 @@ def test_c11_r290_subgridded_float64(monkeypatch):
             sim.add_refinement((0., .012), ratio=2, validation="research", topology=topology)
             if topology == "overlap_z_slab":
                 sim.add_material("fine_dielectric", eps_r=2.123456789012345)
-                sim.add(Box((.004, .004, .005), (.002, .002, .002)), material="fine_dielectric")
+                sim.add(Box((.005, .003, .005), (.007, .005, .007)), material="fine_dielectric")
             sim.add_source((.004, .004, .004), "ez", amplitude_kind="field")
             sim.add_probe((.004, .004, .006), "ez")
             result = sim.run(n_steps=3, skip_preflight=True)
             assert result.time_series.dtype == jnp.float64
+            assert np.max(np.abs(np.asarray(result.time_series))) > 0
             if topology == "stage2_disjoint_3d":
                 assert result.state.ex_c.dtype == result.state.ex_f.dtype == jnp.float64
             else:

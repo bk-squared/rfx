@@ -69,7 +69,6 @@ CODE_SCOPE = {
     'coax_declared_short': 'object',
     'port_source_below_cutoff': 'object',
     'precision_float64_without_x64': 'model',
-    'precision_nonuniform_lane_unsupported': 'model',
     'realization': 'object',
     'refplane_near_field': 'object',
     'refplane_partial_optin': 'object',

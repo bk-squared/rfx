@@ -104,8 +104,9 @@ def ambient_precision_policy():
 
 
 def resolve_field_dtype(precision):
-    """Compatibility wrapper for real field storage precision."""
-    return resolve_precision_policy(precision).field_real
+    """Return the real field storage dtype for float64 or mixed, otherwise None (default float32)."""
+    policy = resolve_precision_policy(precision)
+    return policy.field_real if precision in ("float64", "mixed") else None
 
 
 def resolve_coefficient_dtype(precision):
