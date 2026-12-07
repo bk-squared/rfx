@@ -134,6 +134,7 @@ def init_tfsf_2d(
     direction: str = "+x",
     theta_deg: float = 0.0,
     waveform: str = "modulated_gaussian",
+    dtype=None,
     aux_n_cpml: int | None = None,
     aux_cpml_order: int | None = None,
     aux_cpml_kappa_max: float | None = None,
@@ -145,8 +146,7 @@ def init_tfsf_2d(
     TEz mode (ey polarization): 2D grid in xz-plane, periodic in z.
     CFS-CPML on x boundaries only.
 
-    The auxiliary absorber profiles are float32 because run admission refuses
-    float64 oblique Bloch.
+    The auxiliary absorber profiles and complex carry follow the run policy.
 
     Parameters
     ----------
@@ -156,6 +156,8 @@ def init_tfsf_2d(
 
     A positive incidence angle tilts the injected energy flow toward the positive transverse axis for ``direction="+x"`` and toward the negative one for ``"-x"``.
     """
+    from rfx._internal._precision import policy_from_array_dtype, resolve_precision_policy
+    policy = resolve_precision_policy("float32") if dtype is None else policy_from_array_dtype(dtype)
     from rfx.sources.tfsf import pulse_timing, resolve_waveform
     resolve_waveform(waveform, theta_deg, "bloch")
     if waveform != "modulated_gaussian":
@@ -212,11 +214,11 @@ def init_tfsf_2d(
         R_asymptotic=(AUX_CPML_R_ASYMPTOTIC if aux_cpml_r_asymptotic is None
                       else float(aux_cpml_r_asymptotic)),
     )
-    prof = _cpml_profile(n_cpml_2d, dt, dx, dtype=jnp.float32, **profile_options)
+    prof = _cpml_profile(n_cpml_2d, dt, dx, dtype=policy.coeff_real, **profile_options)
     magnetic_lo = _cpml_profile(
-        n_cpml_2d, dt, dx, dtype=jnp.float32, sample_offset=0.5, **profile_options)
+        n_cpml_2d, dt, dx, dtype=policy.coeff_real, sample_offset=0.5, **profile_options)
     magnetic_hi = _cpml_profile(
-        n_cpml_2d, dt, dx, dtype=jnp.float32, sample_offset=-0.5, **profile_options)
+        n_cpml_2d, dt, dx, dtype=policy.coeff_real, sample_offset=-0.5, **profile_options)
     b_prof, c_prof, kappa_prof = prof.b, prof.c, prof.kappa
 
     tau, t0 = pulse_timing(waveform, f0, bandwidth)
@@ -257,9 +259,9 @@ def init_tfsf_2d(
         direction_sign=float(direction_sign),
         transverse_axis=transverse_axis,
         n_cpml=n_cpml_2d,
-        b_cpml=jnp.asarray(b_prof, dtype=jnp.float32),
-        c_cpml=jnp.asarray(c_prof, dtype=jnp.float32),
-        kappa_cpml=jnp.asarray(kappa_prof, dtype=jnp.float32),
+        b_cpml=jnp.asarray(b_prof, dtype=policy.coeff_real),
+        c_cpml=jnp.asarray(c_prof, dtype=policy.coeff_real),
+        kappa_cpml=jnp.asarray(kappa_prof, dtype=policy.coeff_real),
         grid_pad=cpml_layers,
         angle_deg=float(theta_deg),
         dx_1d=float(dx),
@@ -269,13 +271,13 @@ def init_tfsf_2d(
     )
 
     state = TFSF2DState(
-        ez_2d=jnp.zeros((n2x, n2y), dtype=jnp.complex64),
-        hx_2d=jnp.zeros((n2x, n2y), dtype=jnp.complex64),
-        hy_2d=jnp.zeros((n2x, n2y), dtype=jnp.complex64),
-        psi_ez_xlo=jnp.zeros((n_cpml_2d, n2y), dtype=jnp.complex64),
-        psi_ez_xhi=jnp.zeros((n_cpml_2d, n2y), dtype=jnp.complex64),
-        psi_hy_xlo=jnp.zeros((n_cpml_2d, n2y), dtype=jnp.complex64),
-        psi_hy_xhi=jnp.zeros((n_cpml_2d, n2y), dtype=jnp.complex64),
+        ez_2d=jnp.zeros((n2x, n2y), dtype=policy.field_complex),
+        hx_2d=jnp.zeros((n2x, n2y), dtype=policy.field_complex),
+        hy_2d=jnp.zeros((n2x, n2y), dtype=policy.field_complex),
+        psi_ez_xlo=jnp.zeros((n_cpml_2d, n2y), dtype=policy.field_complex),
+        psi_ez_xhi=jnp.zeros((n_cpml_2d, n2y), dtype=policy.field_complex),
+        psi_hy_xlo=jnp.zeros((n_cpml_2d, n2y), dtype=policy.field_complex),
+        psi_hy_xhi=jnp.zeros((n_cpml_2d, n2y), dtype=policy.field_complex),
         step=jnp.array(0, dtype=jnp.int32),
     )
 

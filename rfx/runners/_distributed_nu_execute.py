@@ -1,5 +1,6 @@
 """Shared graded distributed assembly, staging and forward packaging."""
 from __future__ import annotations
+from rfx._internal._precision import resolve_precision_policy
 from rfx._warning_origin import user_stacklevel
 from rfx.errors import ConfigurationWarning
 import math
@@ -50,6 +51,7 @@ def execute_from_materials(
     Run requests gathered fields and an assembly record; forward keeps the
     fields sharded. Sources, materials, ADE, CPML and PEC staging are shared.
     """
+    policy = resolve_precision_policy(self._precision)
     from rfx.model.occupancy import refuse_graded_occupancy_model
     refuse_graded_occupancy_model(self, pec_occupancy_override)
     is_run = lane == "run_distributed_nu"
@@ -271,7 +273,7 @@ def execute_from_materials(
         cpml_params, cpml_state_sharded = init_cpml_for_sharded_nu(
             sharded_grid, n_devices, mesh=mesh,
             pec_faces=getattr(self, "_pec_faces", None),
-            pmc_faces=self._boundary_spec.pmc_faces(),
+            pmc_faces=self._boundary_spec.pmc_faces(), field_dtype=policy.field_real,
         )
 
     probes: list[ProbeSpec] = []
@@ -284,7 +286,7 @@ def execute_from_materials(
 
     from rfx.runners._distributed_records import SlabRecords
     records = SlabRecords(self, grid, sharded_grid.nx_per_rank, mesh,
-                          sharded_materials.eps_r.dtype, n_steps, snapshot)
+                          policy.field_real, n_steps, snapshot)
     _require_wrapped_records(records, sharded_grid.step_kind)
     from rfx.measurement.prepared import finish_measurement
     finish_measurement(stepping_product)
@@ -316,7 +318,7 @@ def execute_from_materials(
         port_plan=port_plan, msl_ports=bool(self._msl_ports), rlc_metas=rlc_metas,
         slab_records=records,
         sheet_impedance=sheet_impedance, sheet_coeffs=sheet_coeffs,
-        prepare_only=port_plan is not None,
+        prepare_only=port_plan is not None, policy=policy,
     )
     if port_plan is not None:
         del sharded_materials

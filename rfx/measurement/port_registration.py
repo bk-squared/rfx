@@ -1,4 +1,5 @@
 """Register time observations independently of requests for port spectra."""
+from rfx._internal._precision import policy_from_array_dtype
 from rfx._internal import _grid_metric
 
 
@@ -52,8 +53,8 @@ def graded_accumulators(ports, grid, freqs, carry):
     ports = graded_s_ports(ports)
     if not ports or freqs is None:
         return None, [], False
-    bins = jnp.asarray(freqs, dtype=jnp.float32)
-    carry['wire_sparams'] = tuple(tuple(jnp.zeros(len(bins), dtype=jnp.result_type(jnp.complex64, jnp.float64))
+    bins = jnp.asarray(freqs, dtype=policy_from_array_dtype(grid.inv_dx.dtype).coeff_real)
+    carry['wire_sparams'] = tuple(tuple(jnp.zeros(len(bins), dtype=policy_from_array_dtype(grid.inv_dx.dtype).sparam_accum_complex)
                                       for _ in range(5)) for _ in ports)
     return bins, _build_wp_meta(ports, grid), True
 

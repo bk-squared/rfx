@@ -409,29 +409,7 @@ def _distributed_boundary_layers(grid, n_devices, *, pec_faces=None,
 
 
 
-def init_cpml_slabs(grid, nx_local, n_devices, *, mesh=None, **profile_options):
-    """Build global profiles and the single-device psi layout on every rank.
-
-    x faces are (s_x, Ny, Nz), y faces (L, s_y, Nz), and z faces
-    (L, Ny, s_z). Merge the rank dimension into x when placing on a mesh.
-    """
-    from rfx.boundaries.cpml import CPMLState, init_cpml, _axis_buffer_depths
-    from jax.sharding import NamedSharding
-
-    _distributed_boundary_layers(grid, n_devices)
-    params, _ = init_cpml(grid, **profile_options)
-    depths = _axis_buffer_depths(grid, grid.cpml_layers)
-    extents = (nx_local, grid.ny, grid.nz)
-    state = {}
-    for name in CPMLState._fields:
-        axis = "xyz".index(name.split("_")[-1][0])
-        shape = tuple(depths[i] if i == axis else extents[i] for i in range(3))
-        if mesh is None:
-            state[name] = jnp.zeros((n_devices, *shape), jnp.float32)
-        else:
-            state[name] = jnp.zeros((n_devices * shape[0], *shape[1:]), jnp.float32,
-                                   device=NamedSharding(mesh, P("x")))
-    return params, CPMLState(**state)
+from rfx.stepping.slab_cpml import init_cpml_slabs
 
 
 from rfx.stepping.slab_update import cpml_h_materials

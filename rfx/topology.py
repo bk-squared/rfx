@@ -33,7 +33,7 @@ Key concepts
 - **Beta continuation**: Gradually increasing beta during optimization
   starts with a smooth (convex-ish) landscape and ends with near-binary.
 
-Standalone calls of the public helpers keep float32; run callers pass dtype.
+Standalone helpers derive coefficient precision from the density dtype.
 """
 
 from __future__ import annotations
@@ -44,12 +44,13 @@ if TYPE_CHECKING:
     from rfx.api import Simulation
 
 from rfx.errors import AccuracyWarning
-from rfx._internal._precision import resolve_field_dtype
 
 from dataclasses import dataclass
 from typing import Callable
 
 from types import SimpleNamespace
+
+from rfx._internal._precision import policy_from_array_dtype, resolve_precision_policy
 
 import jax
 import jax.numpy as jnp
@@ -109,7 +110,7 @@ class TopologyMaterialFields:
     sigma: jnp.ndarray
     pec_occupancy: jnp.ndarray | None = None
 
-def apply_density_filter(rho: jnp.ndarray, radius_cells: float, *, dtype=jnp.float32) -> jnp.ndarray:
+def apply_density_filter(rho: jnp.ndarray, radius_cells: float, *, dtype=None) -> jnp.ndarray:
     """Cone-shaped density filter for minimum feature size control.
 
     Convolves the density field with a normalized cone kernel:
@@ -130,6 +131,8 @@ def apply_density_filter(rho: jnp.ndarray, radius_cells: float, *, dtype=jnp.flo
     -------
     rho_filtered : same shape as rho, values in [0, 1]
     """
+    target_dtype = policy_from_array_dtype(rho.dtype).coeff_real if dtype is None else jnp.dtype(dtype)
+    rho = jnp.asarray(rho, dtype=target_dtype)
     if radius_cells < 0.5:
         return rho
 
@@ -137,7 +140,7 @@ def apply_density_filter(rho: jnp.ndarray, radius_cells: float, *, dtype=jnp.flo
     r_int = int(jnp.ceil(radius_cells))
 
     if ndim == 2:
-        ax = jnp.arange(-r_int, r_int + 1, dtype=jnp.promote_types(dtype, jnp.float32))
+        ax = jnp.arange(-r_int, r_int + 1, dtype=target_dtype)
         xx, yy = jnp.meshgrid(ax, ax, indexing="ij")
         dist = jnp.sqrt(xx ** 2 + yy ** 2)
         kernel = jnp.maximum(0.0, 1.0 - dist / radius_cells)
@@ -152,7 +155,7 @@ def apply_density_filter(rho: jnp.ndarray, radius_cells: float, *, dtype=jnp.flo
                                    padding="SAME", precision=HIGHEST)
         return (numerator / denominator)[0, 0]
     elif ndim == 3:
-        ax = jnp.arange(-r_int, r_int + 1, dtype=jnp.promote_types(dtype, jnp.float32))
+        ax = jnp.arange(-r_int, r_int + 1, dtype=target_dtype)
         xx, yy, zz = jnp.meshgrid(ax, ax, ax, indexing="ij")
         dist = jnp.sqrt(xx ** 2 + yy ** 2 + zz ** 2)
         kernel = jnp.maximum(0.0, 1.0 - dist / radius_cells)
@@ -218,7 +221,7 @@ def density_to_material_fields(
     *,
     pec_bg: bool = False,
     pec_fg: bool = False,
-    dtype=jnp.float32,
+    dtype=None,
 ) -> TopologyMaterialFields:
     """Convert density to differentiable material fields.
 
@@ -227,7 +230,7 @@ def density_to_material_fields(
     non-conducting material properties and emits a relaxed conductor
     occupancy field for the solver-level PEC operator.
 
-    Outside a run the public default ``dtype`` stays float32.
+    Outside a run, coefficient precision follows the density dtype.
     """
     rho_f = rho
     if filter_radius_cells is not None and filter_radius_cells >= 0.5:
@@ -265,7 +268,7 @@ def density_to_eps(
 ) -> tuple[jnp.ndarray, jnp.ndarray]:
     """Backward-compatible density -> (eps, sigma) helper.
 
-    This public convenience helper has no run and keeps float32 filtering.
+    This public convenience helper derives precision from the density dtype.
     """
     fields = density_to_material_fields(
         rho,
@@ -275,7 +278,7 @@ def density_to_eps(
         beta=beta,
         sigma_bg=sigma_bg,
         sigma_fg=sigma_fg,
-        dtype='float32',
+        dtype=None,
     )
     return fields.eps, fields.sigma
 
@@ -392,7 +395,7 @@ def topology_optimize(
         inside the differentiated objective, which returns a scalar loss.
         No additional forward simulation is run for the final design.
     The reported binarization is zero for binary density and one for uniformly half-filled density."""
-    dtype = jnp.promote_types(resolve_field_dtype(sim._precision) or jnp.float32, jnp.float32)
+    dtype = resolve_precision_policy(sim._precision).coeff_real
     sim._require_uniform_mesh("topology_optimize")
     sim._auto_preflight(skip=skip_preflight, context="topology_optimize")
     from rfx.materials.thin_conductor import refuse_f0_sheets as _refuse_f0

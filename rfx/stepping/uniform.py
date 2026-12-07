@@ -17,6 +17,8 @@ from typing import Any, TYPE_CHECKING
 from rfx.measurement.plane_records import update_plane_records
 
 import jax
+from rfx._internal._precision import policy_from_array_dtype
+
 import jax.numpy as jnp
 
 from rfx.core.yee import FDTDState, update_he_fast
@@ -487,7 +489,7 @@ def make_uniform_step(
 
     def step_end(frame: UniformFrame):
         """Advance auxiliary incident E and expose end-of-step extras."""
-        frame.t = frame.step_idx.astype(jnp.float32) * dt
+        frame.t = frame.step_idx.astype(policy_from_array_dtype(frame.st.ex.dtype).coeff_real) * dt
         if ctx.use_tfsf:
             if ctx.tfsf_is_2d:
                 frame.tfsf_new = ctx.update_tfsf_2d_e(ctx.tfsf_cfg, frame.tfsf_h_state, dx, dt, frame.t)

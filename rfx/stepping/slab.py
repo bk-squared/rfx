@@ -131,17 +131,17 @@ def owned_values(arrays, mesh, nodes, *, ranks):
     A magnetic node reads 1 on its owner, so columns stay aligned with nodes.
     """
     if not nodes:
-        return jnp.zeros((mesh.size, 0), dtype=jnp.float32)
+        return jnp.zeros((mesh.size, 0), dtype=arrays[0].dtype)
 
     @partial(rank_shard_map, mesh=mesh, in_specs=(P('x'),),
              out_specs=P('x'), check_rep=False)
     def read(local_arrays, *, rank):
         values = [jnp.where(rank == owner,
                             local_arrays[('ex', 'ey', 'ez').index(component)][i, j, k]
-                            if component in ('ex', 'ey', 'ez') else jnp.float32(1),
-                            jnp.float32(0))
+                            if component in ('ex', 'ey', 'ez') else jnp.asarray(1, dtype=arrays[0].dtype),
+                            jnp.asarray(0, dtype=arrays[0].dtype))
                   for owner, i, j, k, component in nodes]
-        return jnp.asarray(values, dtype=jnp.float32)[None, :]
+        return jnp.asarray(values, dtype=arrays[0].dtype)[None, :]
 
     return read(ranks, arrays)
 

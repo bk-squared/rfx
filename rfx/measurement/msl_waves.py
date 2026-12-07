@@ -4,7 +4,7 @@ from __future__ import annotations
 import jax
 import jax.numpy as jnp
 
-from rfx._internal._precision import HIGHEST
+from rfx._internal._precision import HIGHEST, policy_from_array_dtype
 
 
 def _lstsq_alpha_gamma(
@@ -29,7 +29,7 @@ def _lstsq_alpha_gamma(
     residual : scalar real
         L2 norm of ``V − (α e^{−jβx} + γ e^{+jβx})`` — the fit quality.
     """
-    x_c = x.astype(jnp.complex64)
+    x_c = x.astype(policy_from_array_dtype(v.dtype).accum_complex)
     col_fwd = jnp.exp(-1j * beta * x_c)
     col_bwd = jnp.exp(+1j * beta * x_c)
     a_mat = jnp.stack([col_fwd, col_bwd], axis=-1)

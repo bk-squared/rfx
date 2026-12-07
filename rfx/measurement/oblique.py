@@ -12,12 +12,14 @@ def reconstruct_oblique_physical(sim_result, tfsf_cfg, grid, probes):
     acceptance tests use (``exp(-1j·k_transverse·y)``).
     """
     import jax.numpy as _jnp
+    from rfx._internal._precision import policy_from_array_dtype
+    policy = policy_from_array_dtype(tfsf_cfg.b_cpml.dtype)
     k_t = tfsf_cfg.k_transverse
     taxis = 1 if tfsf_cfg.transverse_axis == "y" else 2
     d_t = float(grid.cells("y")[0]) if taxis == 1 \
         else float(grid.cells("z")[0])
     n_t = grid.shape[taxis]
-    ramp = _jnp.exp(-1j * k_t * _jnp.arange(n_t) * d_t)
+    ramp = _jnp.exp(-1j * k_t * _jnp.arange(n_t, dtype=policy.coeff_real) * d_t)
 
     new_state = sim_result.state
     if new_state is not None and _jnp.iscomplexobj(new_state.ex):
@@ -33,7 +35,7 @@ def reconstruct_oblique_physical(sim_result, tfsf_cfg, grid, probes):
     if new_ts is not None and _jnp.iscomplexobj(new_ts):
         if probes:
             idxs = _jnp.array([(p.j if taxis == 1 else p.k) for p in probes])
-            ph = _jnp.exp(-1j * k_t * idxs * d_t)
+            ph = _jnp.exp(-1j * k_t * idxs.astype(policy.coeff_real) * d_t)
             new_ts = _jnp.real(new_ts * ph[None, :])
         else:
             new_ts = _jnp.real(new_ts)

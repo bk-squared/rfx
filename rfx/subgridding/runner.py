@@ -7,6 +7,7 @@ operate on the fine grid (where the structure of interest resides).
 
 from __future__ import annotations
 
+from rfx._internal._precision import policy_from_array_dtype
 import numpy as np
 import jax.numpy as jnp
 
@@ -64,6 +65,7 @@ def run_subgridded(
     -------
     dict with keys: state_c, state_f, time_series, config
     """
+    policy = policy_from_array_dtype(mats_c.eps_r.dtype)
     sources_f = sources_f or []
     probe_indices_f = probe_indices_f or []
     probe_components = probe_components or []
@@ -82,20 +84,20 @@ def run_subgridded(
 
     grid_c.dt = dt
 
-    cpml_params, cpml_state = init_cpml(grid_c)
+    cpml_params, cpml_state = init_cpml(grid_c, field_dtype=policy.field_real)
 
     shape_c = (subgrid_config.nx_c, subgrid_config.ny_c, subgrid_config.nz_c)
     shape_f = (subgrid_config.nx_f, subgrid_config.ny_f, subgrid_config.nz_f)
 
     def z(s):
-        return jnp.zeros(s, dtype=jnp.float32)
+        return jnp.zeros(s, dtype=policy.field_real)
     ex_c, ey_c, ez_c = z(shape_c), z(shape_c), z(shape_c)
     hx_c, hy_c, hz_c = z(shape_c), z(shape_c), z(shape_c)
     ex_f, ey_f, ez_f = z(shape_f), z(shape_f), z(shape_f)
     hx_f, hy_f, hz_f = z(shape_f), z(shape_f), z(shape_f)
 
     n_probes = len(probe_indices_f)
-    time_series = np.zeros((n_steps, max(n_probes, 1)), dtype=np.float32)
+    time_series = np.zeros((n_steps, max(n_probes, 1)), dtype=policy.field_real)
 
     import time as _time
     _t0 = _time.time()

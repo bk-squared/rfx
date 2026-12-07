@@ -218,15 +218,15 @@ class Simulation(
         "jax_enable_x64", True)`` or ``jax.experimental.enable_x64()``) —
         without it JAX silently downcasts float64 arrays back to
         float32, and ``preflight()`` warns if this mismatch is detected.
-        Material coefficients (``eps_r``/``sigma``/``mu_r``) and
-        precomputed CPML profile arrays stay float32 either way (fixed
-        setup-time constants measurably bias the primal but do not
-        create a per-timestep rounding-lattice noise floor).
-        ``"float64"`` supports uniform and graded single-device Yee runs,
-        including forward(), waveguide S-matrix and wire/lumped S calculators.
-        ``"mixed"`` supports only the uniform single-device lane. Distributed
-        and subgridded lanes refuse both values with ``NotImplementedError``.
-        Preflight warns for ``"mixed"`` on a graded mesh.
+        Material coefficients, CPML profiles, metrics and drive tables follow
+        the coefficient precision policy: float32 for float32/mixed, float64
+        for float64. Field storage uses float16 in mixed mode.
+        ``"float64"`` supports uniform, graded, distributed and subgridded
+        Yee runs, including UPML and oblique Bloch on their supported lanes.
+        ``"mixed"`` supports uniform, graded and distributed Yee runs.
+        Mixed oblique Bloch is refused because JAX has no half-precision
+        complex dtype. Mixed subgridding is refused because float16
+        SBP-SAT interface field storage has not been characterized.
 
         ACCURACY CAVEAT for ``"mixed"`` with a CPML boundary:
         float16 field storage is fine for transient and field-shape work

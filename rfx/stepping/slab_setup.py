@@ -1,4 +1,5 @@
 """Material realization and slab inputs for the canonical graded step."""
+from rfx._internal._precision import policy_from_array_dtype, resolve_precision_policy
 from functools import lru_cache
 from types import SimpleNamespace
 from typing import Any
@@ -25,7 +26,7 @@ def stage_x_widths(grid, rows, mesh):
                   if isinstance(grid.dx_arr, jax.core.Tracer) and grid.dx_f64 is not None
                   else np.asarray(grid.dx_arr))
     else:
-        widths = np.full(grid.shape[0], grid.dx, dtype=np.float32)
+        widths = np.full(grid.shape[0], grid.dx, dtype=policy_from_array_dtype(jnp.asarray(grid.dt).dtype).coeff_real)
     if widths.shape[0] == grid.shape[0] - 1:
         widths = np.concatenate((widths, widths[-1:]))
     return stack_and_place(widths, rows, mesh)
@@ -50,7 +51,7 @@ def slab_drive_columns(materials, debye, lorentz, sources, volumes, dt, layout, 
     from rfx.stepping.rank import mesh_ranks
     from rfx._internal import _realized
     if not sources:
-        return place(jnp.zeros((n_steps, 0), jnp.float32), NamedSharding(mesh, P(None, 'x')))
+        return place(jnp.zeros((n_steps, 0), materials.eps_r.dtype), NamedSharding(mesh, P(None, 'x')))
     cells = tuple((('ex', 'ey', 'ez').index(s.component),
                    (layout.local_index(s.i), s.j, s.k)) for s in sources)
     owners = jnp.asarray([layout.owner(s.i) for s in sources])
@@ -82,7 +83,7 @@ def slab_drive_columns(materials, debye, lorentz, sources, volumes, dt, layout, 
         def arrays(a):
             return None if a is None else (a[:, None, None],)
         return drive_columns(arrays(e), arrays(s), arrays(k), scalar_cells,
-                             owners == rank, samples, volumes, dt, cb=c, dtype=jnp.float32)
+                             owners == rank, samples, volumes, dt, cb=c, dtype=materials.eps_r.dtype)
     if _realized.ACTIVE is None:
         table = jax.vmap(local)(eps, sigma, keep, cb, ranks)
     else:
@@ -164,7 +165,7 @@ def _custom_rules_evaluate_concretely():
     ensure_compile_time_eval (the H-material harmonic mean is one), so the
     host producer could not read its products back."""
     with jax.ensure_compile_time_eval():
-        return not isinstance(_custom_rule_probe(np.float32(0)), jax.core.Tracer)
+        return not isinstance(_custom_rule_probe(np.asarray(0, dtype=resolve_precision_policy("float32").coeff_real)), jax.core.Tracer)
 
 
 def _material_host_device(*inputs, mesh=None):
@@ -363,9 +364,9 @@ def realize_materials(materials, grid, layout, mesh, occupancy=None, *, cpml=Fal
     def local(cells, index, occupancy, widths):
         view = None if index is None else UniformSlabView(index, grid, {'x_widths': widths})
         components = realize_components(cells, model_grid, periodic=(False,) * 3,
-                                        high_wall=high_wall, view=view)
+                                        high_wall=high_wall, view=view, field_dtype=cells.eps_r.dtype)
         cells = cells._replace(components=components)
-        cells = with_edge_keep(cells, occupancy, dtype=jnp.float32, view=view)
+        cells = with_edge_keep(cells, occupancy, dtype=cells.eps_r.dtype, view=view)
         inverse, loss = graded_cpml_operands(cells, None, use_cpml=cpml,
                                             use_debye=debye, use_lorentz=lorentz)
         return cells, inverse, loss
@@ -503,7 +504,7 @@ def stage_dispersion(materials, dt, spec, grid, layout, mesh, family, *, debye_s
                 dt=dt, pole_rows=name not in spatial), value)
             for name, value in zip(coeffs._fields, coeffs)))
     state = zero_pole_state(DebyeState if family == 'debye' else LorentzState,
-        len(poles), layout, tuple(grid.shape[1:]), mesh=mesh, dtype=ade_state_dtype(), kind=family + '_state')
+        len(poles), layout, tuple(grid.shape[1:]), mesh=mesh, dtype=ade_state_dtype(materials.eps_r.dtype), kind=family + '_state')
     return coeffs, state
 
 
@@ -524,8 +525,9 @@ def finish(invariants, carry, layout, mesh, *, waveforms, dt=None):
 def build_setup(grid, materials, layout, mesh, n_steps, sources, probes, *,
                 pec_mask=None, occupancy=None, debye=None, lorentz=None,
                 cpml=False, cpml_state=None, emit_time_series=True, material_drive=None, port_plan=None,
-                rlc_metas=(), sheet_impedance=None, sheet_coeffs=None, measurement=None):
+                rlc_metas=(), sheet_impedance=None, sheet_coeffs=None, measurement=None, policy=None):
     """Build the wrapped setup without a whole-domain _build_nu_scan."""
+    policy = policy or policy_from_array_dtype(materials.eps_r.dtype)
     from rfx.boundaries.setup import nonuniform_boundaries
     from rfx.boundaries.axes import resolve_cpml_axes
     from rfx.stepping.absorber import apply_cpml_h, apply_cpml_e_step
@@ -570,15 +572,15 @@ def build_setup(grid, materials, layout, mesh, n_steps, sources, probes, *,
                                grid.dt, layout, mesh, n_steps)
     faces = None if cpml else {f'{a}_{s}' for a in 'xyz' for s in ('lo', 'hi')}
     (use_cpml, params, psi, cpml_grid, axes, curl_boundary, pec_faces, pmc_faces, use_pmc) = nonuniform_boundaries(
-        grid, resolve_cpml_axes(grid, None if cpml else ''), faces, None)
+        grid, resolve_cpml_axes(grid, None if cpml else ''), faces, None, field_dtype=policy.field_real)
     zeros = jnp.zeros((layout.n_devices * layout.nx_local,) + tuple(grid.shape[1:]),
-                       dtype=jnp.float32, device=NamedSharding(mesh, P('x')))
+                       dtype=policy.field_real, device=NamedSharding(mesh, P('x')))
     carry = dict(fdtd=FDTDState(*(zeros for _ in range(6)), step=jnp.asarray(0, dtype=jnp.int32)))
     if measurement is None:
         raise ValueError('the wrapped graded step reads its probe and port tables '
                          'from the attached measurement plan; none was given')
     tables = plan_tables(measurement, n_probes=len(probes),
-                         port_specs=() if port_plan is None else port_plan.specs, dtype=zeros.dtype)
+                         port_specs=() if port_plan is None else port_plan.specs, dtype=policy.coeff_real)
     if debye is not None:
         carry['debye'] = debye[1]
     if lorentz is not None:

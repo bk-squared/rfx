@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from rfx._internal._precision import resolve_precision_policy
 from rfx.measurement.calculator_drive import calculator_drive
 from rfx._warning_origin import user_stacklevel
 
@@ -57,6 +58,7 @@ def _run_subgridded_once(
     -------
     Result
     """
+    policy = resolve_precision_policy(sim._precision)
     from rfx.subgridding._notice import require_experimental, warn_experimental
     require_experimental(
         sim,
@@ -221,7 +223,7 @@ def _run_subgridded_once(
         centres=coords_f,
         domain_faces=volume_domain_faces(grid_coarse),
         cell_sizes=tuple(np.full(n, dx_f) for n in coords_f.shape),
-        sub_region=True,
+        sub_region=True, dtype=policy.coeff_real,
         geometry_masks=fine_masks, assembly_entries=fine_entries,
     )
     has_pec_f = bool(jnp.any(pec_mask_f)) if pec_mask_f is not None else False
@@ -439,9 +441,9 @@ def _run_subgridded_once(
             j_hi=hi_idx[1],
             k_lo=lo_idx[2],
             k_hi=hi_idx[2],
-            freqs=jnp.asarray(ntff_freqs, dtype=jnp.float32),
+            freqs=jnp.asarray(ntff_freqs, dtype=policy.coeff_real),
         )
-        ntff_data_f = init_ntff_data(ntff_box_f)
+        ntff_data_f = init_ntff_data(ntff_box_f, field_dtype=policy.field_real)
 
     diagnostic_lumped_sparam_freqs = diagnostic_lumped_sparam_freqs_override
     if diagnostic_lumped_sparam_freqs is None:
@@ -613,7 +615,7 @@ def _run_subgridded_once(
             2.0 * jnp.sqrt(z0_cell_j)
         )
         safe_a = jnp.where(jnp.abs(a_j) > 0, a_j, jnp.ones_like(a_j))
-        s_mat = jnp.zeros((n_ports, n_ports, n_freqs), dtype=jnp.complex64)
+        s_mat = jnp.zeros((n_ports, n_ports, n_freqs), dtype=policy.accum_complex)
         for recv in range(n_ports):
             z0_i = impedances[recv]
             n_cells_i = jnp.maximum(cell_counts[recv], 1.0)
@@ -684,6 +686,7 @@ def run_subgridded_path(
     experimental single-cell lumped-port S-matrix. This does not establish
     physics support. One instability warning covers the run and its replays.
     """
+    policy = resolve_precision_policy(sim._precision)
     from rfx.subgridding._notice import require_experimental, warn_experimental
     require_experimental(
         sim,
@@ -739,14 +742,14 @@ def run_subgridded_path(
         )
 
     freqs = (
-        jnp.asarray(s_param_freqs, dtype=jnp.float32)
+        jnp.asarray(s_param_freqs, dtype=policy.coeff_real)
         if s_param_freqs is not None
-        else jnp.linspace(sim._freq_max / 10, sim._freq_max, 50, dtype=jnp.float32)
+        else jnp.linspace(sim._freq_max / 10, sim._freq_max, 50, dtype=policy.coeff_real)
     )
     sp_n_steps = int(s_param_n_steps if s_param_n_steps is not None else n_steps)
     n_ports = len(port_entries)
     n_freqs = int(freqs.shape[0])
-    s_matrix = np.zeros((n_ports, n_ports, n_freqs), dtype=np.complex64)
+    s_matrix = np.zeros((n_ports, n_ports, n_freqs), dtype=policy.accum_complex)
 
     original_ports = sim._ports
     try:

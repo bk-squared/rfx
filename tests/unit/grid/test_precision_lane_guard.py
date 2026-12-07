@@ -1,10 +1,4 @@
-"""Single-device graded Yee accepts float64 and retains mixed refusals.
-
-Distributed and subgridded precision refusals keep their existing messages.
-Uniform mixed and float64 CPML coverage remains unchanged.
-Every domain length written as ``N * (c / 5 GHz / 20)`` is a whole number of cells of
-dx, so the solved domain equals the declared one.
-"""
+"""Precision storage on uniform, graded and distributed Yee lanes."""
 
 from __future__ import annotations
 
@@ -43,43 +37,29 @@ def _uniform_sim(*, precision: str) -> Simulation:
 
 
 @pytest.mark.parametrize("precision", ["mixed"])
-def test_nonuniform_run_rejects_nonfloat32_precision(precision):
+def test_nonuniform_run_preserves_mixed_precision(precision):
     sim = _nu_sim(precision=precision)
-    with enable_x64() if precision == "float64" else nullcontext(), pytest.raises(NotImplementedError, match="run_nonuniform"):
-        sim.run(n_steps=5, skip_preflight=True)
+    with enable_x64() if precision == "float64" else nullcontext():
+        assert sim.run(n_steps=5, skip_preflight=True).state.ex.dtype == np.dtype("float16")
 
 
 @pytest.mark.parametrize("precision", ["mixed"])
-def test_nonuniform_forward_rejects_nonfloat32_precision(precision):
+def test_nonuniform_forward_preserves_mixed_precision(precision):
     sim = _nu_sim(precision=precision)
-    with enable_x64() if precision == "float64" else nullcontext(), pytest.raises(NotImplementedError, match="fwd_nonuniform"):
-        sim.forward(n_steps=5, skip_preflight=True)
+    with enable_x64() if precision == "float64" else nullcontext():
+        assert sim.forward(n_steps=5, skip_preflight=True).state.ex.dtype == np.dtype("float16")
 
 
-def test_nonuniform_precision_preflight_warns_in_advance():
-    """The preflight warning fires BEFORE the dispatch-time raise -- it is
-    an advisory, not the enforcement point (that is _dispatch_plan)."""
+def test_nonuniform_precision_preflight_has_no_lane_warning():
     sim = _nu_sim(precision="mixed")
-    report = sim.preflight(strict=False)
-    hits = report.by_code("precision_nonuniform_lane_unsupported")
-    assert len(hits) == 1, (
-        f"expected exactly one nonuniform-lane precision warning; got "
-        f"{[getattr(i, 'code', None) for i in report]}"
-    )
+    assert not sim.preflight(strict=False).by_code("precision_nonuniform_lane_unsupported")
 
 
-def test_distributed_forward_rejects_nonfloat32_precision():
-    """distributed=True is a call-time forward() kwarg invisible to
-    preflight (Simulation-construction-time); _dispatch_plan is the only
-    place this can be caught, so this is a distinct code path from the
-    non-uniform-mesh test above, not a duplicate.
-
-    The fixture is the non-uniform model because distributed forward runs only on the
-    non-uniform mesh.
-    """
+def test_distributed_precision_is_admitted():
+    from rfx.runners._admission import refused
     sim = _nu_sim(precision="float64")
-    with enable_x64(), pytest.raises(NotImplementedError, match="run_distributed|fwd_distributed_nu"):
-        sim.forward(distributed=True, n_steps=5, skip_preflight=True)
+    for lane in ("run_distributed", "fwd_distributed_nu"):
+        assert ("_precision", "") not in refused(sim, lane)
 
 
 def test_subgridded_run_rejects_nonfloat32_precision():

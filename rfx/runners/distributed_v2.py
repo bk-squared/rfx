@@ -30,6 +30,7 @@ retired pmap version so callers retain the same entry-point arguments.
 
 from __future__ import annotations
 
+from rfx._internal._precision import resolve_precision_policy
 from rfx._declarations import release_declaration_caches
 from rfx.errors import RfxUnsupported
 
@@ -567,7 +568,8 @@ def run_distributed(sim, *, diagnostics=(), n_steps, devices=None, exchange_inte
     port_args = (grid, [port_entries[k] for k in order], [port_specs[k] for k in order],
                  CurlBoundary(_pec_faces_frozen, _pmc_faces_frozen, sim._periodic_flags()))
     port_freqs = s_param_freqs if compute_s_params else None
-    ports = UniformPortPlan(*port_args, jnp.float32, port_freqs)
+    policy = resolve_precision_policy(sim._precision)
+    ports = UniformPortPlan(*port_args, policy.coeff_real, port_freqs)
     if sim._tfsf is not None or exchange_interval != 1:
         from rfx.materials.thin_conductor import refuse_f0_sheets
         refuse_f0_sheets(sim._thin_conductors, "uniform multi-device TF/SF step")
@@ -582,7 +584,7 @@ def run_distributed(sim, *, diagnostics=(), n_steps, devices=None, exchange_inte
     from rfx._internal._precision import resolve_field_dtype
     drive_materials = dispersive_drive_model(materials, debye_spec, lorentz_spec, grid=grid,
         in_program=mesh.devices.size < 2,
-        field_dtype=resolve_field_dtype(sim._precision) or jnp.float32)
+        field_dtype=resolve_precision_policy(sim._precision).field_real)
     sources = sources.resolve(drive_materials)
     del wire_edges, drive_materials, msl_geometry_edges
 
@@ -633,14 +635,14 @@ def run_distributed(sim, *, diagnostics=(), n_steps, devices=None, exchange_inte
         freqs=declared_read_bins(sim, port_freqs if compute_s_params else None), debye=debye_spec, lorentz=lorentz_spec)
     del echo_materials
     del materials, pec_edges, pec_mask, pec_shapes, debye_spec, lorentz_spec
-    records = SlabRecords(sim, grid, nx_per, mesh, jnp.float32, n_steps, snapshot)
+    records = SlabRecords(sim, grid, nx_per, mesh, policy.field_real, n_steps, snapshot)
     finish_measurement(stepping_product)
     final_carry, probe_ts, final_state_sharded, records = prepared_step.advance(
         stepping_product, run_wrapped_uniform, sources, probes, layout, mesh, records,
         _operand_layout="wrapped_uniform_slab", n_steps=n_steps,
         boundary=sim._boundary, dispersion=dispersion, port_plan=ports,
         record_vref=_record_vref, tfsf=tfsf, exchange_interval=exchange_interval,
-        rlc_metas=rlc_metas, sheet_impedance=sheet_impedance)
+        rlc_metas=rlc_metas, sheet_impedance=sheet_impedance, policy=policy)
 
     if multi_process:
         from jax.experimental import multihost_utils
@@ -688,7 +690,7 @@ def run_distributed(sim, *, diagnostics=(), n_steps, devices=None, exchange_inte
     if n_prb > 0:
         time_series = jnp.array(probe_ts)  # (n_steps, n_probes)
     else:
-        time_series = jnp.zeros((n_steps, 0), dtype=jnp.float32)
+        time_series = jnp.zeros((n_steps, 0), dtype=policy.field_real)
 
     record_result = records.assemble(final_carry["records"], multi_process=multi_process)
 

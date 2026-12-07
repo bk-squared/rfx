@@ -329,16 +329,13 @@ TABLE: dict[str, dict[str, dict[str, Cell]]] = {
     # Run with precision='mixed', which moves the record 8.5e-2 from float32
     # on the Yee lanes; float64 needs jax x64.
     "_precision": {"": lanes(
-        run_uniform=carries("field dtype. Without jax x64, 'float64' runs float32 with JAX's "
-                            "truncation warning"),
-        run_nonuniform=refuses("non-float32 refused (#630)", raises="does not thread field_dtype"),
-        run_subgridded=refuses("non-float32 refused (#630)", raises="does not thread field_dtype"),
-
-        run_distributed=refuses("non-float32 refused (#630)", raises="does not thread field_dtype"),
-        fwd_uniform=carries("field dtype"),
-        fwd_nonuniform=refuses("non-float32 refused (#630)", raises="does not thread field_dtype"),
-        fwd_distributed_nu=refuses("non-float32 refused (#630)", raises="does not thread field_dtype"),
-
+        run_uniform=carries("policy field and coefficient dtypes"),
+        run_nonuniform=carries("policy field and coefficient dtypes"),
+        run_subgridded=carries("float64 carries; mixed is refused by the interface storage gate"),
+        run_distributed=carries("policy field and coefficient dtypes"),
+        fwd_uniform=carries("policy field and coefficient dtypes"),
+        fwd_nonuniform=carries("policy field and coefficient dtypes"),
+        fwd_distributed_nu=carries("policy field and coefficient dtypes"),
     )},
     "_solver": {"": {path: (ignorable("the constructor admits only Yee") if path == "topology_optimize"
                           else not_reachable("the constructor admits only Yee")) for path in PATHS}},
@@ -1656,8 +1653,7 @@ LANE_GATES.update({
 })
 
 LANE_GATES.update({
-    ("run_nonuniform", ("_precision", "")): "float64 carries; mixed refuses with the existing message",
-    ("fwd_nonuniform", ("_precision", "")): "float64 carries; mixed refuses with the existing message",
+    ("run_subgridded", ("_precision", "")): "float64 carries; mixed interface storage is uncharacterized",
     ("waveguide_s_matrix", ("_dt_pin", "")): "graded builder reads dt",
     ("waveguide_s_matrix", ("_dt_min_cell", "")): "graded builder reads dt_min_cell",
     ("waveguide_s_matrix", ("_nominal_profiles", "")): "graded builder reads nominal_profiles",
@@ -1708,8 +1704,8 @@ def cell(attr: str, feature: str, path: str, *, precision=None, mode=None) -> Ce
     """The recorded disposition for one input and one execution path."""
     if (attr, feature, path) == ("_msl_ports", "msl_port", "coax_msl_transition") and mode not in (None, "laplace"):
         return COAX_MSL_MODE_REFUSAL
-    if attr == "_precision" and precision == "float64" and path in ("run_nonuniform", "fwd_nonuniform"):
-        return carries("float64 field and accumulation storage on single-device graded Yee")
+    if attr == "_precision" and precision == "mixed" and path == "run_subgridded":
+        return refuses("SBP-SAT float16 face fields are uncharacterized", raises="SBP-SAT interface coupling")
     row = TABLE[attr][feature]
     return row["*"] if "*" in row else row[path]
 

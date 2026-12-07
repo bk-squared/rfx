@@ -1,4 +1,5 @@
 """Global graded port assembly before slab staging."""
+from rfx._internal._precision import resolve_precision_policy
 from typing import Any
 
 import jax
@@ -43,7 +44,7 @@ def assemble(sim, grid, materials, conductors, cells, sheets, wires, *,
     # Current-source pole terms are independent of the override, as before.
     in_program = mesh.devices.size < 2
     from rfx._internal._precision import resolve_field_dtype
-    field_dtype = resolve_field_dtype(sim._precision) or jnp.float32
+    field_dtype = resolve_precision_policy(sim._precision).field_real
     drive_model = sc.dispersive_drive_model(fold(sim, grid, materials), debye_spec, lorentz_spec, grid,
                                           in_program=in_program, field_dtype=field_dtype)
     drawn_eps = materials.eps_r if overridden and lane == "fwd_distributed_nu" else None
@@ -93,31 +94,31 @@ def assemble(sim, grid, materials, conductors, cells, sheets, wires, *,
             cell = _grid_metric.field_index(grid, pe.position, pe.component)
             if overridden and not needs_scale(pe.amplitude_kind, 'cb_over_dv'):
                 volume, _ = current_source_volume(grid, cell, pe.component)
-                queue.append((*cell, pe.component, current_source_samples(grid, pe.waveform, n_steps, dtype='float32')))
+                queue.append((*cell, pe.component, current_source_samples(grid, pe.waveform, n_steps, dtype=resolve_precision_policy(sim._precision).coeff_real)))
                 material_drive.append((volume, sc.debye_pole_term(drive_model, cell, pe.component, grid.dt)))
             elif ports_present and not overridden:
                 queue.defer(make_current_source, grid, cell, pe.component, pe.waveform,
-                    n_steps, amplitude_kind=pe.amplitude_kind, dtype='float32')
+                    n_steps, amplitude_kind=pe.amplitude_kind, dtype=resolve_precision_policy(sim._precision).coeff_real)
                 material_drive.append(None)
             else:
                 queue.append(make_current_source(grid, cell, pe.component, pe.waveform,
-                    n_steps, drive_model, amplitude_kind=pe.amplitude_kind, dtype='float32'))
+                    n_steps, drive_model, amplitude_kind=pe.amplitude_kind, dtype=resolve_precision_policy(sim._precision).coeff_real))
                 material_drive.append(None)
         for cell, component, waveform, sigma_port, unit_field in drives.get(index, ()):
             if overridden:
-                queue.append((*cell, component, current_source_samples(grid, waveform, n_steps, dtype='float32')))
+                queue.append((*cell, component, current_source_samples(grid, waveform, n_steps, dtype=resolve_precision_policy(sim._precision).coeff_real)))
                 material_drive.append((None, 0., sigma_port, unit_field))
             else:
                 queue.defer(_port_drive_source, grid, cell, component, waveform, n_steps,
-                    sigma_port=sigma_port, unit_field=unit_field, dtype='float32')
+                    sigma_port=sigma_port, unit_field=unit_field, dtype=resolve_precision_policy(sim._precision).coeff_real)
                 material_drive.append(None)
     for cell, component, waveform, sigma_port, unit_field in drives.get(len(sim._ports), ()):
         if overridden:
-            queue.append((*cell, component, current_source_samples(grid, waveform, n_steps, dtype='float32')))
+            queue.append((*cell, component, current_source_samples(grid, waveform, n_steps, dtype=resolve_precision_policy(sim._precision).coeff_real)))
             material_drive.append((None, 0., sigma_port, unit_field))
         else:
             queue.defer(_port_drive_source, grid, cell, component, waveform, n_steps,
-                        sigma_port=sigma_port, unit_field=unit_field, dtype='float32')
+                        sigma_port=sigma_port, unit_field=unit_field, dtype=resolve_precision_policy(sim._precision).coeff_real)
             material_drive.append(None)
     if (ports_present or sim._msl_ports) and not overridden:
         from rfx.model.materials import with_components

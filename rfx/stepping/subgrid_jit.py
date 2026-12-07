@@ -567,7 +567,7 @@ def _make_step_fn(ctx):
                        for pi, pj, pk, pc in prb_meta]
             probe_out = jnp.stack(samples)
         else:
-            probe_out = jnp.zeros(0, dtype=jnp.float32)
+            probe_out = jnp.zeros(0, dtype=st_f.ex.dtype)
 
         if n_probes_c > 0:
             def _get_coarse_field(comp, i, j, k):
@@ -587,7 +587,7 @@ def _make_step_fn(ctx):
                               for pi, pj, pk, pc in prb_meta_c]
             probe_out_c = jnp.stack(coarse_samples)
         else:
-            probe_out_c = jnp.zeros(0, dtype=jnp.float32)
+            probe_out_c = jnp.zeros(0, dtype=st_c.ex.dtype)
 
         if use_ntff:
             from rfx.farfield import accumulate_ntff

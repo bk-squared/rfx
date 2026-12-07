@@ -1,4 +1,5 @@
 """One-dimensional electric material metrics for distributed slabs."""
+from rfx._internal._precision import policy_from_array_dtype
 import numpy as np
 import jax.numpy as jnp
 from typing import NamedTuple
@@ -346,7 +347,7 @@ def _build_sharded_inv_dx_arrays(grid, n_devices, pad_x=0):
         )
 
     return (
-        inv_dx_e.astype(np.float32),
-        inv_dx_h.astype(np.float32),
-        dx_arr.astype(np.float32),
+        inv_dx_e.astype(policy_from_array_dtype(grid.inv_dx.dtype).coeff_real),
+        inv_dx_h.astype(policy_from_array_dtype(grid.inv_dx.dtype).coeff_real),
+        dx_arr.astype(policy_from_array_dtype(grid.inv_dx.dtype).coeff_real),
     )

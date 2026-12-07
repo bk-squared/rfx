@@ -148,21 +148,6 @@ def _dispatch_plan(
         ):
             raise NotImplementedError("closed_box TFSF requires CPML on all six domain faces")
 
-    def _reject_lane_precision(lane: str) -> None:
-        if self._precision != "float32" and not (
-            self._precision == "float64" and lane in {"run_nonuniform", "fwd_nonuniform"}
-        ):
-            raise NotImplementedError(
-                f"precision={self._precision!r} is currently supported "
-                f"only on the uniform single-device lane; "
-                f"the {lane!r} lane does not thread field_dtype through "
-                "its runner and would silently run float32 fields "
-                "regardless of this setting. Use precision='float32' "
-                "(the default) here, or drop distributed=True / the "
-                "non-uniform mesh profile / refinement (subgridding) to "
-                "reach the uniform lane, where this knob is honoured."
-            )
-
     multi_device = (distributed if mode == "forward"
                     else devices is not None and len(devices) > 1)
     if multi_device and is_nonuniform:
@@ -196,20 +181,17 @@ def _dispatch_plan(
         if distributed:
             if not is_nonuniform:
                 _n = n_steps if n_steps is not None else self._build_grid().num_timesteps(num_periods=num_periods)
-                _reject_lane_precision("run_distributed")
                 release_inspection(self)
                 return _admit_forward_plan(_DispatchPlan(lane="fwd_distributed", n_steps=_n))
             self._reject_upml_on_nonuniform(
                 "distributed non-uniform forward()")
             _n = n_steps if n_steps is not None else _fwd_nu_n_steps()
-            _reject_lane_precision("fwd_distributed_nu")
             release_inspection(self)
             return _admit_forward_plan(_DispatchPlan(lane="fwd_distributed_nu", n_steps=_n))
 
         if is_nonuniform:
             self._reject_upml_on_nonuniform("non-uniform forward()")
             _n = n_steps if n_steps is not None else _fwd_nu_n_steps()
-            _reject_lane_precision("fwd_nonuniform")
             release_inspection(self)
             return _admit_forward_plan(_DispatchPlan(lane="fwd_nonuniform", n_steps=_n))
 
@@ -254,7 +236,6 @@ def _dispatch_plan(
             else:
                 grid = self._build_grid()
                 _n = grid.num_timesteps(num_periods=num_periods)
-        _reject_lane_precision("run_distributed_nu" if is_nonuniform else "run_distributed")
         release_inspection(self)
         return _DispatchPlan(lane="run_distributed_nu" if is_nonuniform else "run_distributed", n_steps=_n)
 
@@ -263,13 +244,11 @@ def _dispatch_plan(
         _n = n_steps
         if _n is None:
             _n = self._nu_n_steps(num_periods)
-        _reject_lane_precision("run_nonuniform")
         release_inspection(self)
         return _DispatchPlan(lane="run_nonuniform", n_steps=_n)
 
 
     if self._refinement is not None:
-        _reject_lane_precision("run_subgridded")
         release_inspection(self)
         return _DispatchPlan(lane="run_subgridded", n_steps=n_steps)
 

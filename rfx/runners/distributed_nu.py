@@ -37,6 +37,7 @@ per-device slabs stay correct across the shard boundary.
 
 from __future__ import annotations
 
+from rfx._internal._precision import policy_from_array_dtype
 from functools import partial
 from types import SimpleNamespace
 
@@ -304,10 +305,10 @@ def build_sharded_nu_grid(
     )
 
     # Replicate y/z inverse spacings (unchanged by x-sharding)
-    inv_dy = np.asarray(grid.inv_dy, dtype=np.float32)
-    inv_dy_h = np.asarray(grid.inv_dy_h, dtype=np.float32)
-    inv_dz = np.asarray(grid.inv_dz, dtype=np.float32)
-    inv_dz_h = np.asarray(grid.inv_dz_h, dtype=np.float32)
+    inv_dy = np.asarray(grid.inv_dy, dtype=policy_from_array_dtype(grid.inv_dx.dtype).coeff_real)
+    inv_dy_h = np.asarray(grid.inv_dy_h, dtype=policy_from_array_dtype(grid.inv_dx.dtype).coeff_real)
+    inv_dz = np.asarray(grid.inv_dz, dtype=policy_from_array_dtype(grid.inv_dx.dtype).coeff_real)
+    inv_dz_h = np.asarray(grid.inv_dz_h, dtype=policy_from_array_dtype(grid.inv_dx.dtype).coeff_real)
 
     # Rank x-range bookkeeping
     x_starts, x_stops = zip(*layout.owned)
@@ -392,11 +393,12 @@ _apply_pec_mask_nu_shmap = apply_pec_mask_shmap
 
 def init_cpml_for_sharded_nu(sharded_grid: ShardedNUGrid, n_devices: int,
                              *, kappa_max=None, pec_faces=None,
-                             pmc_faces=None, mesh=None):
+                             pmc_faces=None, mesh=None, field_dtype=None):
     """Use the global realized grid's profiles and field-order psi buffers."""
+    field_dtype = policy_from_array_dtype(sharded_grid.inv_dy.dtype).field_real if field_dtype is None else field_dtype
     params, state = init_cpml_slabs(
         sharded_grid.global_grid, sharded_grid.nx_local, n_devices, mesh=mesh,
-        kappa_max=kappa_max, pec_faces=pec_faces, pmc_faces=pmc_faces)
+        kappa_max=kappa_max, pec_faces=pec_faces, pmc_faces=pmc_faces, field_dtype=field_dtype)
     return params, state if sharded_grid.cpml_layers > 0 else None
 
 
@@ -495,7 +497,7 @@ def run_nonuniform_distributed_pec(
     material_drive=None,
     port_plan=None, msl_ports=False, rlc_metas=(),
     prepare_only=False, slab_records=None, measurement=None,
-    sheet_impedance=None, sheet_coeffs=None,
+    sheet_impedance=None, sheet_coeffs=None, policy=None,
 ) -> dict:
     """Phase 2B/2C/2D sharded NU scan body — hard PEC, ghost exchange,
     optional CPML, and optional Debye/Lorentz dispersion on x-slabs.
@@ -713,6 +715,7 @@ def run_nonuniform_distributed_pec(
         override when there is one, traced when it is -- by
         :func:`material_drive_scales`; ``(dV, 2*sum(beta)/dt)`` on a Debye edge.
     """
+    policy = policy or policy_from_array_dtype(sharded_materials.eps_r.dtype)
     from rfx.stepping.vector_pad import refuse_if_forced
     refuse_if_forced("distributed non-uniform")
     # Wrapped slabs carry the globally stamped radius records.
@@ -782,7 +785,7 @@ def run_nonuniform_distributed_pec(
             material_drive=material_drive, debye=debye, lorentz=lorentz, cpml=use_cpml, cpml_state=cpml_state, port_plan=port_plan,
             prepare_only=prepare_only, slab_records=slab_records, rlc_metas=rlc_metas,
             sheet_impedance=sheet_impedance, sheet_coeffs=sheet_coeffs,
-            measurement=measurement)
+            measurement=measurement, policy=policy)
 
     # Defer the `Mesh` import to runtime so module import remains
     # lightweight (matches distributed_v2.py's pattern).
@@ -836,7 +839,7 @@ def run_nonuniform_distributed_pec(
     # first device set that device's setup peak (six whole-domain buffers);
     # every value is +0.0, so creating each slab in place is bit-identical.
     def _zeros():
-        return jnp.zeros((n_devices * nx_local, ny, nz), dtype=jnp.float32,
+        return jnp.zeros((n_devices * nx_local, ny, nz), dtype=policy.field_real,
                          device=shd)
 
     sharded_state = FDTDState(
@@ -894,7 +897,7 @@ def run_nonuniform_distributed_pec(
     if n_src > 0:
         src_waveforms = jnp.stack([s.waveform for s in sources], axis=-1)
     else:
-        src_waveforms = jnp.zeros((n_steps, 0), dtype=jnp.float32)
+        src_waveforms = jnp.zeros((n_steps, 0), dtype=policy.field_real)
     src_waveforms_rep = _concrete_on_mesh(src_waveforms, rep)
 
     # ------------------------------------------------------------------
@@ -989,7 +992,7 @@ def run_nonuniform_distributed_pec(
     elif n_prb > 0:
         time_series = jnp.array(probe_ts)
     else:
-        time_series = jnp.zeros((n_steps, 0), dtype=jnp.float32)
+        time_series = jnp.zeros((n_steps, 0), dtype=policy.field_real)
 
     return {
         "time_series": time_series,

@@ -470,7 +470,7 @@ _ADMITTED_ON: dict[Row, frozenset] = {
     ("_dt_pin", ""): _MESH_PINNED - _DISTRIBUTED_NU,
     ("_dt_min_cell", ""): _MESH_PINNED - _DISTRIBUTED_NU,
     ("_nominal_profiles", ""): _MESH_PINNED - _DISTRIBUTED_NU,
-    ("_precision", ""): _UNIFORM_YEE,
+    ("_precision", ""): _ALL,
     ("_stencil_order", ""): _UNIFORM_YEE,
     ("_mode", ""): _UNIFORM_YEE,
     ("_materials", "eps"): _OTHER_RUNNERS,
@@ -531,6 +531,7 @@ _ADMITTED_ON: dict[Row, frozenset] = {
 # Both public entries use distributed_nu.run_nonuniform_distributed_pec.
 # Define that runner's carried rows once; neither entry inherits uniform v2.
 _DISTRIBUTED_NU_ROWS = frozenset({
+    ("_precision", ""),
     ("_msl_ports", "msl_port"),
     # Both graded entries carry folded R and stateful series RL elements.
     ('_lumped_rlc', 'R'),
@@ -1005,9 +1006,8 @@ LANE_GATES: dict[str, dict[Row, Callable | dict]] = {
         'no mu_r_override': lambda sim, grid, args: args.get('mu_r_override') is None,
         'grid layout': _coax_grid_condition,
     }} for lane in ('run_uniform', 'fwd_uniform')},
-    **{lane: {("_precision", ""): lambda sim, grid: sim._precision == "float64"}
-       for lane in ("run_nonuniform", "fwd_nonuniform")},
     "run_subgridded": {
+        ("_precision", ""): {"precision='mixed' is not supported on run_subgridded: SBP-SAT interface coupling stores coarse/fine face fields in float16 without characterization; use precision='float32' or 'float64'.": lambda sim, grid, args: sim._precision != "mixed"},
         **{row: _guarded_lid for row in _LID_ROWS},
         ("_refinement", "slab"): lambda sim, grid: (
             sim._refinement.get("validation", "production") in {"research", "off"}),
@@ -1283,19 +1283,13 @@ def admit(sim, lane: str, *, run_args=None, grid=None, diagnostics=None) -> None
     if lane in {"run_subgridded", "material_fit"}:
         from rfx.materials.pole_map import refuse_maps
         refuse_maps([p for m in _placed(sim) for p in (m.lorentz_poles or ())], lane)
-    if sim._precision == "float64":
-        # UPML replaces the whole-grid update with float32 arithmetic.
-        if sim._boundary == "upml":
-            raise RfxUnsupported(
-                "precision='float64' with UPML would compute a float32 UPML update. "
-                "Declare precision='float32' or use boundary='cpml' for float64.")
-        # Oblique Bloch steps complex64 fields; Method B remains real-valued.
+    if sim._precision == "mixed":
         from rfx.sources.tfsf import is_oblique
         tfsf = sim._tfsf
         if tfsf is not None and is_oblique(tfsf.angle_deg) and tfsf.method == "bloch":
             raise RfxUnsupported(
-                "precision='float64' with oblique Bloch would compute complex64 fields. "
-                "Declare precision='float32' or use normal incidence for float64.")
+                "precision='mixed' with oblique Bloch is not supported: JAX has no "
+                "half-precision complex field dtype; use precision='float32' or 'float64'.")
     if lane == "run_subgridded":
         from rfx.materials.relative_strength import RelativeStrength
         if any(isinstance(p.kappa, RelativeStrength)

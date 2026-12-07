@@ -288,7 +288,7 @@ def _build_waveguide_port_config_nu(sim, entry, grid: NonUniformGrid,
     )
 
     if field_dtype is None:
-        field_dtype = jnp.float64 if sim._precision == "float64" else jnp.float32
+        field_dtype = resolve_coefficient_dtype(sim._precision)
     if field_dtype == jnp.float64:
         freqs = jnp.asarray(freqs, dtype=jnp.float64)
     normal_axis = entry.direction[1]
@@ -988,7 +988,7 @@ def run_nonuniform_path(sim, *, diagnostics=(), n_steps, compute_s_params=None, 
         for pe in sim._waveguide_ports:
             waveguide_port_cfgs.append(
                 _build_waveguide_port_config_nu(
-                    sim, pe, grid, wg_freqs, sizing_n, field_dtype=field_dtype,
+                    sim, pe, grid, wg_freqs, sizing_n, field_dtype=resolve_coefficient_dtype(sim._precision),
                 )
             )
 
@@ -1203,7 +1203,7 @@ def run_nonuniform_path(sim, *, diagnostics=(), n_steps, compute_s_params=None, 
     from rfx.measurement.echo_bound import runner_echo_bound
     from rfx.measurement.read_bins import declared_read_bins
     echo_bound = runner_echo_bound(sim, grid, materials,
-        freqs=declared_read_bins(sim, None if sp_freqs is None else jnp.asarray(sp_freqs, jnp.float32), waveguide_ports=waveguide_port_cfgs),
+        freqs=declared_read_bins(sim, None if sp_freqs is None else jnp.asarray(sp_freqs, resolve_coefficient_dtype(sim._precision)), waveguide_ports=waveguide_port_cfgs),
         debye=debye_spec, lorentz=lorentz_spec, smoothing=subpixel_smoothing,
         waveguide_ports=waveguide_port_cfgs)
     del materials, materials_drive, _drawn_eps_r, ports

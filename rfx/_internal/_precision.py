@@ -18,7 +18,12 @@ requires every ``stablehlo.dot_general`` and ``stablehlo.convolution`` to carry
 
 from __future__ import annotations
 
+from dataclasses import dataclass
+from typing import Literal
+
 import jax
+import jax.numpy as jnp
+import numpy as np
 
 from rfx.backend import backend_class
 
@@ -41,20 +46,68 @@ FLOAT64_MPS_ERROR = (
 )
 
 
-def resolve_field_dtype(precision):
-    """Resolve storage without allocating or changing the caller's JAX mode."""
-    import jax.numpy as jnp
+@dataclass(frozen=True)
+class PrecisionPolicy:
+    """Storage, compute, accumulation and host synthesis precision for one run."""
 
+    name: Literal["float32", "mixed", "float64"]
+    field_real: object
+    field_complex: object
+    coeff_real: object
+    coeff_complex: object
+    accum_real: object
+    accum_complex: object
+    host_derived_real: object = np.float64
+    host_derived_complex: object = np.complex128
+
+    def field_dtype(self, *, complex_fields=False):
+        """Return the requested real or complex field storage dtype."""
+        return self.field_complex if complex_fields else self.field_real
+
+    def compute_dtype(self, arr_dtype):
+        """Promote arithmetic without narrowing complex or double fields."""
+        return jnp.promote_types(jnp.dtype(arr_dtype), self.coeff_real)
+
+    @property
+    def sparam_accum_complex(self):
+        """Use the same DFT accumulation precision on every runner lane."""
+        return jnp.result_type(self.accum_complex, jnp.float64)
+
+
+def resolve_precision_policy(precision):
+    """Resolve precision without allocating or changing the caller's JAX mode."""
+    if precision not in ("float32", "mixed", "float64"):
+        raise ValueError(f"Unknown precision {precision!r}; use 'float32', 'mixed' or 'float64'.")
     if (precision == "float64" or jax.config.x64_enabled) and backend_class().name == "mps":
         raise ValueError(FLOAT64_MPS_ERROR)
     if precision == "float64":
         if not jax.config.x64_enabled:
             raise ValueError(FLOAT64_MODE_ERROR)
-        return jnp.float64
-    return jnp.float16 if precision == "mixed" else None
+        return PrecisionPolicy(precision, jnp.float64, jnp.complex128,
+                               jnp.float64, jnp.complex128, jnp.float64, jnp.complex128)
+    return PrecisionPolicy(precision, jnp.float16 if precision == "mixed" else jnp.float32,
+                           jnp.complex64, jnp.float32, jnp.complex64,
+                           jnp.float32, jnp.complex64)
+
+
+def policy_from_array_dtype(dtype):
+    """Derive functional API precision from the effective JAX array dtype."""
+    effective = jax.dtypes.canonicalize_dtype(jnp.dtype(dtype))
+    if effective in (jnp.dtype(jnp.float64), jnp.dtype(jnp.complex128)):
+        return resolve_precision_policy("float64")
+    return resolve_precision_policy("mixed" if effective == jnp.dtype(jnp.float16) else "float32")
+
+
+def ambient_precision_policy():
+    """Resolve working precision from the caller's scoped x64 mode."""
+    return resolve_precision_policy("float64" if jax.config.x64_enabled else "float32")
+
+
+def resolve_field_dtype(precision):
+    """Compatibility wrapper for real field storage precision."""
+    return resolve_precision_policy(precision).field_real
 
 
 def resolve_coefficient_dtype(precision):
-    """Run coefficient precision, retaining the float32 floor for mixed fields."""
-    import jax.numpy as jnp
-    return jnp.promote_types(resolve_field_dtype(precision) or jnp.float32, jnp.float32)
+    """Compatibility wrapper for coefficient precision."""
+    return resolve_precision_policy(precision).coeff_real

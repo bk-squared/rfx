@@ -17,6 +17,8 @@ from typing import Any, TYPE_CHECKING
 from rfx.measurement.plane_records import update_plane_records
 
 import jax
+from rfx._internal._precision import policy_from_array_dtype
+
 import jax.numpy as jnp
 import numpy as np
 
@@ -383,7 +385,7 @@ def make_graded_step(
         frame.tfsf_new = None
         if ctx.use_tfsf:
             from rfx.sources.tfsf import update_tfsf_1d_e
-            t_tfsf = frame.step_idx.astype(jnp.float32) * ctx.dt
+            t_tfsf = frame.step_idx.astype(policy_from_array_dtype(frame.st.ex.dtype).coeff_real) * ctx.dt
             frame.tfsf_new = update_tfsf_1d_e(ctx.tfsf_cfg, frame.tfsf_h_state, ctx.grid.dx, ctx.dt, t_tfsf)
 
         if ctx.emit_time_series and frame.invariants["probe_table"].n_channels:

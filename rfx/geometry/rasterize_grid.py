@@ -1193,6 +1193,7 @@ def rasterize_geometry(
     geometry_masks: list | None = None,
     assembly_entries: list | None = None,
     sub_region: bool = False,
+    dtype=None,
 ):
     """Rasterize geometry entries onto material arrays.
 
@@ -1243,16 +1244,18 @@ def rasterize_geometry(
     pec_shapes : list of Shape
     kerr_chi3 : float array or None
     """
+    from rfx._internal._precision import resolve_precision_policy
+    dtype = resolve_precision_policy("float32").coeff_real if dtype is None else dtype
     from rfx.materials.debye import DebyePole
     from rfx.materials.lorentz import LorentzPole
 
     if domain_faces is None:
         domain_faces = volume_domain_faces(grid)
     shape = coords.shape
-    eps_r = jnp.ones(shape, dtype=jnp.float32)
-    sigma = jnp.zeros(shape, dtype=jnp.float32)
-    mu_r = jnp.ones(shape, dtype=jnp.float32)
-    chi3_arr = jnp.zeros(shape, dtype=jnp.float32)
+    eps_r = jnp.ones(shape, dtype=dtype)
+    sigma = jnp.zeros(shape, dtype=dtype)
+    mu_r = jnp.ones(shape, dtype=dtype)
+    chi3_arr = jnp.zeros(shape, dtype=dtype)
     pec_mask = jnp.zeros(shape, dtype=jnp.bool_)
     pec_shapes = []
     has_pec_cells = False

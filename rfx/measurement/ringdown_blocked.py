@@ -24,7 +24,7 @@ def _block_plan(length, width, dtype):
     return block_plan(length, width, _BLOCK_TARGET_BYTES, jnp.dtype(dtype).itemsize)
 
 
-def _rows(s, dt, start, size, length, mask):
+def _rows(s, dt, start, size, length, mask, phases=None):
     """Reproduce _basis's window-relative working-precision times, including padding."""
     from rfx.ringdown._jax import working_dtypes
 
@@ -32,7 +32,7 @@ def _rows(s, dt, start, size, length, mask):
     indices = start + jnp.arange(size)
     t = indices.astype(rdt) * dt
     valid = indices < length
-    basis = jnp.exp(t[:, None] * s[None, :]) * mask[None, :]
+    basis = (jnp.exp(t[:, None] * s[None, :]) if phases is None else phases) * mask[None, :]
     basis = jnp.where(valid[:, None], basis, 0)
     return basis, t[:, None] * basis
 
@@ -41,13 +41,15 @@ def _tri(r, b, *, adjoint=False):
     return complex_solve_triangular(jnp.conj(r).T if adjoint else r, b, lower=adjoint)
 
 
-def _norms(s, dt, mask, plan):
+def _norms(s, dt, mask, plan, phase_tables=None):
     size = max(stop - start for start, stop in plan)
     k = s.size
 
     def body(carry, window):
         start, stop = window
-        b, tb = _rows(s, dt, start, size, stop, mask)
+        phases = None if phase_tables is None else phase_tables["block_base"][
+            jnp.searchsorted(jnp.asarray(plan)[:, 0], start)] * phase_tables["in_block"]
+        b, tb = _rows(s, dt, start, size, stop, mask, phases)
         return (carry[0] + jnp.sum(jnp.abs(b)**2, axis=0),
                 carry[1] + jnp.sum(jnp.abs(tb)**2, axis=0)), None
 
@@ -55,13 +57,13 @@ def _norms(s, dt, mask, plan):
     return tuple(jnp.where(mask > 0, jnp.sqrt(v), 1) for v in sums)
 
 
-def _factor(y, s, dt, mask, plan):
+def _factor(y, s, dt, mask, plan, phase_tables=None):
     """Factor exactly the balanced real-row boundaries used by the products scan."""
     size = max(stop - start for start, stop in plan)
     length, channels = y.shape
     k = s.size
     width = 2 * k + channels
-    nb, nt = _norms(s, dt, mask, plan)
+    nb, nt = _norms(s, dt, mask, plan, phase_tables)
     initial = jnp.zeros((width, width), s.dtype)
     unit = jnp.diag(1 - mask)
     initial = initial.at[:k, :k].set(unit)
@@ -70,7 +72,9 @@ def _factor(y, s, dt, mask, plan):
 
     def body(r, window):
         start, stop = window
-        b, tb = _rows(s, dt, start, size, stop, mask)
+        phases = None if phase_tables is None else phase_tables["block_base"][
+            jnp.searchsorted(jnp.asarray(plan)[:, 0], start)] * phase_tables["in_block"]
+        b, tb = _rows(s, dt, start, size, stop, mask, phases)
         yw = jax.lax.dynamic_slice(padded, (start, 0), (size, channels))
         yw = jnp.where((start + jnp.arange(size) < stop)[:, None], yw, 0)
         rows = jnp.concatenate((b / nb, tb / nt, yw), axis=1)
@@ -82,7 +86,7 @@ def _factor(y, s, dt, mask, plan):
     return r[:k, :k], r[:k, k:2*k], r[:k, 2*k:], r[k:2*k, k:2*k], r[k:2*k, 2*k:], nb, nt
 
 
-def _products(y, s, dt, mask, nb, nt, plan):
+def _products(y, s, dt, mask, nb, nt, plan, phase_tables=None):
     """Checkpoint each rebuilt basis block, including in transposed linear products."""
     length, channels = y.shape
     size = max(stop - start for start, stop in plan)
@@ -91,7 +95,9 @@ def _products(y, s, dt, mask, nb, nt, plan):
     @jax.checkpoint
     def body(carry, window):
         start, stop = window
-        b, tb = _rows(s, dt, start, size, stop, mask)
+        phases = None if phase_tables is None else phase_tables["block_base"][
+            jnp.searchsorted(jnp.asarray(plan)[:, 0], start)] * phase_tables["in_block"]
+        b, tb = _rows(s, dt, start, size, stop, mask, phases)
         yw = jax.lax.dynamic_slice(padded, (start, 0), (size, channels))
         yw = jnp.where((start + jnp.arange(size) < stop)[:, None], yw, 0)
         return (carry[0] + jnp.matmul(jnp.conj(b / nb).T, yw, precision=HIGHEST),
@@ -101,34 +107,34 @@ def _products(y, s, dt, mask, nb, nt, plan):
     return jax.lax.scan(body, (zero, zero), jnp.asarray(plan).reshape(-1, 2))[0]
 
 
-def _project(y, s, dt, mask, blocks, plan):
+def _project(y, s, dt, mask, blocks, plan, phase_tables=None):
     r11, r12, _r13, r22, _r23, nb, nt = blocks
-    bh, th = _products(y, s, dt, mask, nb, nt, plan)
+    bh, th = _products(y, s, dt, mask, nb, nt, plan, phase_tables)
     q1 = _tri(r11, bh, adjoint=True)
     q2 = _tri(r22, th - jnp.matmul(jnp.conj(r12).T, q1, precision=HIGHEST), adjoint=True)
     return q1, q2
 
 
 @partial(jax.custom_jvp, nondiff_argnums=(7,))
-def _refit(y, s, s0, dt, mask, blocks, c0, plan):
+def _refit(y, s, s0, dt, mask, blocks, c0, plan, phase_tables):
     """Refit at s == s0 in value, without differentiating QR or basis exponentials."""
     return c0
 
 
 @_refit.defjvp
 def _refit_jvp(plan, primals, tangents):
-    y, s, s0, dt, mask, blocks, c0 = primals
+    y, s, s0, dt, mask, blocks, c0, phase_tables = primals
     dy, ds = tangents[:2]
     r11, r12, _r13, r22, r23, nb, nt = blocks
-    q1, _ = _project(dy, s0, dt, mask, blocks, plan)
+    q1, _ = _project(dy, s0, dt, mask, blocks, plan, phase_tables)
     rhs = q1 - jnp.matmul(r12, (nt * ds)[:, None] * c0, precision=HIGHEST)
     residual = jnp.matmul(jnp.conj(r22).T, r23, precision=HIGHEST)
     correction = (jnp.conj(ds) * nt / nb)[:, None] * residual
     dc = (_tri(r11, rhs) + _tri(r11, _tri(r11, correction, adjoint=True))) / nb[:, None]
-    return _refit(*primals, plan), dc * mask[:, None]
+    return _refit(*primals[:7], plan, phase_tables), dc * mask[:, None]
 
 
-def fit_window(y, s0, dt, mask, *, pole_step, constant_poles=False):
+def fit_window(y, s0, dt, mask, *, pole_step, constant_poles=False, phase_tables=None):
     """Return poles, residues, initial residues and the zero pole step for one window.
 
     The private byte target is read while tracing; existing jitted functions
@@ -140,7 +146,7 @@ def fit_window(y, s0, dt, mask, *, pole_step, constant_poles=False):
     """
     frozen_y, frozen_s = jax.lax.stop_gradient(y), jax.lax.stop_gradient(s0)
     plan = _block_plan(y.shape[0], 2 * s0.size + y.shape[1], s0.dtype)
-    blocks = jax.tree_util.tree_map(jax.lax.stop_gradient, _factor(frozen_y, frozen_s, dt, mask, plan))
+    blocks = jax.tree_util.tree_map(jax.lax.stop_gradient, _factor(frozen_y, frozen_s, dt, mask, plan, phase_tables))
     r11, _r12, r13, r22, _r23, nb, nt = blocks
     c0 = jax.lax.stop_gradient(_tri(r11, r13) / nb[:, None] * mask[:, None])
     weights = jax.lax.stop_gradient(1 / jnp.sqrt(jnp.mean(jnp.abs(y)**2, axis=0))).astype(s0.dtype)
@@ -149,8 +155,8 @@ def fit_window(y, s0, dt, mask, *, pole_step, constant_poles=False):
     if constant_poles:
         ds = jnp.zeros_like(s0)
     else:
-        _, q2 = _project(y, frozen_s, dt, mask, blocks, plan)
+        _, q2 = _project(y, frozen_s, dt, mask, blocks, plan, phase_tables)
         ds = pole_step(q2, ghat, weights, mask)
     s = s0 + ds
-    c = _refit(y, s, frozen_s, dt, mask, blocks, c0, plan)
+    c = _refit(y, s, frozen_s, dt, mask, blocks, c0, plan, phase_tables)
     return s, c, c0, ds

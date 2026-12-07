@@ -5,6 +5,8 @@ from __future__ import annotations
 from functools import partial
 from typing import Any, NamedTuple
 
+from rfx._internal._precision import policy_from_array_dtype
+
 import jax.numpy as jnp
 
 from rfx.measurement.accumulators import plane_carry, flux_carry
@@ -90,7 +92,9 @@ def _waveguide_port_axis_metrics(grid, cfg):
 def _curl_h_nu(state, inv_dx, inv_dy, inv_dz, *, boundary=None, frame=None, owned=None):
     """ADE adapter to the shared graded E-update curl (no dtype change)."""
     from rfx.core.yee import curl_h_nu
-    return curl_h_nu(state.hx, state.hy, state.hz, inv_dx, inv_dy, inv_dz,
+    from rfx._internal._precision import policy_from_array_dtype
+    dtype = policy_from_array_dtype(state.ex.dtype).compute_dtype(state.ex.dtype)
+    return curl_h_nu(*(v.astype(dtype) for v in (state.hx, state.hy, state.hz)), inv_dx, inv_dy, inv_dz,
                      boundary=boundary, frame=frame, owned=owned)
 
 
@@ -393,11 +397,11 @@ def _build_nu_scan(
                            ("wire_ports", wire_ports), ("rlc_metas", rlc_metas)))
 
     from rfx.stepping.graded_precision import field_grid, field_operands
-    step_grid = field_grid(grid, field_dtype)
+    step_grid = field_grid(grid, policy_from_array_dtype(field_dtype).coeff_real)
     dt = step_grid.dt
     if use_cpml:
         cpml_grid = step_grid
-        cpml_params = field_operands(cpml_params, field_dtype)
+        cpml_params = field_operands(cpml_params, policy_from_array_dtype(field_dtype).coeff_real)
 
     use_sheet_impedance = sheet_impedance is not None
     if use_sheet_impedance:
@@ -516,7 +520,7 @@ def _build_nu_scan(
         waveguide_port_metrics = tuple(
             _waveguide_port_axis_metrics(grid, cfg) for cfg in waveguide_ports
         )
-        waveguide_port_metrics = field_operands(waveguide_port_metrics, field_dtype)
+        waveguide_port_metrics = field_operands(waveguide_port_metrics, policy_from_array_dtype(field_dtype).coeff_real)
     else:
         waveguide_meta = ()
         waveguide_port_metrics = ()

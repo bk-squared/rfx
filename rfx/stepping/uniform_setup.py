@@ -472,9 +472,9 @@ def _build_step_setup(
     update_rlc_elements = None
     debye_coeffs = lorentz_coeffs = None
 
-    _field_dtype = field_dtype if field_dtype is not None else jnp.float32
-    if _oblique_bloch:
-        _field_dtype = jnp.complex64
+    from rfx._internal._precision import policy_from_array_dtype, resolve_precision_policy
+    policy = resolve_precision_policy("float32") if field_dtype is None else policy_from_array_dtype(field_dtype)
+    _field_dtype = policy.field_dtype(complex_fields=_oblique_bloch)
     fdtd = init_state(grid.shape, field_dtype=_field_dtype)
     materials = with_edge_keep(materials, pec_occupancy, dtype=fdtd.ex.dtype,
         periodic=periodic, sheet_edge_masks=pec_static_edge_masks)
@@ -485,7 +485,7 @@ def _build_step_setup(
         from rfx.boundaries.cpml import apply_cpml_e, apply_cpml_h
         cpml_params, cpml_state = init_cpml(grid, field_dtype=_field_dtype)
         from rfx.stepping.graded_precision import field_operands
-        cpml_params = field_operands(cpml_params, _field_dtype)
+        cpml_params = field_operands(cpml_params, policy.coeff_real)
         carry_init["cpml"] = cpml_state
     elif use_upml:
         from rfx.boundaries.upml import init_upml
@@ -554,7 +554,7 @@ def _build_step_setup(
             for cfg in waveguide_ports
         )
 
-    _sparam_acc_dtype = jnp.result_type(jnp.complex64, jnp.float64)
+    _sparam_acc_dtype = policy.sparam_accum_complex
 
     wire_sparam_meta: tuple = ()
     if use_wire_sparams:

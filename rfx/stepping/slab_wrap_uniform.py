@@ -1,4 +1,5 @@
 """Placement and exchanges around the canonical uniform step."""
+from rfx._internal._precision import policy_from_array_dtype
 from dataclasses import replace
 
 import jax
@@ -142,7 +143,7 @@ def wrap_uniform(context, layout, mesh, *, table, port_table=None, exchange_inte
 def prepare_uniform(grid, materials, pec_edges, sources, probes, layout, mesh,
                     *, n_steps, boundary, debye_spec, lorentz_spec, port_plan,
                     record_vref=True, tfsf=None, exchange_interval=1, rlc_metas=(),
-                    sheet_impedance=None, measurement=None):
+                    sheet_impedance=None, measurement=None, policy=None):
     """Form every spatial step operand from its owning slab's material rows."""
     from types import SimpleNamespace
     from jax.sharding import NamedSharding
@@ -165,6 +166,7 @@ def prepare_uniform(grid, materials, pec_edges, sources, probes, layout, mesh,
         _, materials, pec_edges = owned
         owned.clear()
         del owned
+    policy = policy or policy_from_array_dtype(materials.eps_r.dtype)
     sheet_coeffs = (None if sheet_impedance is None else
                     sheet_update_coeffs(sheet_impedance.sigma_sheet, materials, grid.dt))
     sheet_impedance, sheet_coeffs = cut_sheets(
@@ -216,7 +218,7 @@ def prepare_uniform(grid, materials, pec_edges, sources, probes, layout, mesh,
         port_record_specs=port_plan.specs, port_record_vref=record_vref,
         wire_sparam_meta=wires, lumped_sparam_meta=lumped, rlc_meta=rlc_metas)
     field_shape = (layout.n_devices * layout.nx_local, *grid.shape[1:])
-    carry = {'fdtd': FDTDState(**{name: jnp.zeros(field_shape, jnp.float32, device=sharding)
+    carry = {'fdtd': FDTDState(**{name: jnp.zeros(field_shape, policy.field_real, device=sharding)
         for name in ('ex', 'ey', 'ez', 'hx', 'hy', 'hz')},
         step=jax.device_put(jnp.int32(0), replicated))}
     profiles = {}
@@ -228,7 +230,7 @@ def prepare_uniform(grid, materials, pec_edges, sources, probes, layout, mesh,
             local_x = shape[0] if name.split('_')[-1][0] == 'x' else layout.nx_local
             return jnp.zeros((layout.n_devices * local_x, *shape[1:]), dtype, device=sharding)
 
-        params, carry['cpml'] = init_cpml(grid, state_allocator=allocate_psi)
+        params, carry['cpml'] = init_cpml(grid, state_allocator=allocate_psi, field_dtype=policy.field_real)
         ctx = replace(ctx, cpml_params=params, apply_cpml_e=apply_cpml_e, apply_cpml_h=apply_cpml_h)
         shell = SimpleNamespace(step_fn_inv=SimpleNamespace(context=ctx),
                                 invariants={}, carry_init=carry)
@@ -239,35 +241,35 @@ def prepare_uniform(grid, materials, pec_edges, sources, probes, layout, mesh,
     if port_plan.specs:
         carry['sparam_time_records'] = tuple(jnp.zeros(
             (layout.n_devices, n_steps, 4 if s[2] == 'wire' else 3),
-            jnp.float32, device=sharding) for s in port_plan.specs)
+            policy.coeff_real, device=sharding) for s in port_plan.specs)
     for kind, metas, count in (('wire', wires, 5), ('lumped', lumped, 3)):
         if metas:
             carry[kind + '_sparam_accs'] = tuple(tuple(jnp.zeros(
                 (layout.n_devices, len(m.freqs)),
-                jnp.result_type(jnp.complex64, jnp.float64), device=sharding)
+                policy.sparam_accum_complex, device=sharding)
                 for _ in range(count)) for m in metas)
     if measurement is None:
         raise ValueError('the wrapped uniform step reads its probe and port tables '
                          'from the attached measurement plan; none was given')
     tables = plan_tables(measurement, n_probes=len(probes), port_specs=port_plan.specs,
-                         dtype=jnp.float32)
+                         dtype=policy.coeff_real)
     port_plan.use_plan_tables(tables['port_owners'], tables['port_table'])
     table = tables['probe_table']
     inputs = dict(materials=local_materials,
         pec_edge_masks=local_pec_edges,
         cpml_inv_eps_r=inverse, e_loss=loss, sheet_coeffs=sheet_coeffs,
         sheet_impedance=sheet_impedance, conformal_zero_masks=None,
-        drives=drive_layout([(s.i, s.j, s.k, s.component) for s in sources], jnp.float32),
+        drives=drive_layout([(s.i, s.j, s.k, s.component) for s in sources], policy.coeff_real),
         probe_table=table)
     port_table = port_plan.table if port_plan.specs else None
     if port_table is not None:
         inputs['port_table'] = port_table
     waves = (jnp.stack([s.waveform for s in sources], axis=-1) if sources
-             else jnp.zeros((n_steps, 0), jnp.float32))
+             else jnp.zeros((n_steps, 0), policy.coeff_real))
     inputs, carry = split(inputs, carry, layout, mesh, waveforms=waves, dt=grid.dt, staged=True)
     if rlc_metas:
         from rfx.stepping.slab_lumped import initial
-        carry['rlc_states'] = initial(rlc_metas, layout, mesh, jnp.float32)
+        carry['rlc_states'] = initial(rlc_metas, layout, mesh, policy.field_real)
     if ctx.use_pec_edges:
         row = jnp.arange(layout.n_devices * layout.nx_local) % layout.nx_local
         real = (row >= layout.ghost_width) & (row < layout.nx_local - layout.ghost_width)
@@ -301,7 +303,7 @@ def prepare_uniform(grid, materials, pec_edges, sources, probes, layout, mesh,
 
 def run_wrapped_uniform(operands, sources, probes, layout, mesh, records, *, n_steps,
                 boundary, dispersion, port_plan, record_vref=True, tfsf=None,
-                exchange_interval=1, rlc_metas=(), sheet_impedance=None, measurement=None):
+                exchange_interval=1, rlc_metas=(), sheet_impedance=None, measurement=None, policy=None):
     """Transfer dense setup operands to slabs before entering the time loop."""
     grid = operands[0]
     debye_spec, lorentz_spec = dispersion
@@ -311,7 +313,7 @@ def run_wrapped_uniform(operands, sources, probes, layout, mesh, records, *, n_s
         lorentz_spec=lorentz_spec, port_plan=port_plan, record_vref=record_vref,
         tfsf=tfsf, exchange_interval=exchange_interval, rlc_metas=rlc_metas,
         sheet_impedance=sheet_impedance,
-        measurement=measurement)
+        measurement=measurement, policy=policy)
     del debye_spec, lorentz_spec
     return run_prepared(prepared, records, mesh, n_steps=n_steps)
 

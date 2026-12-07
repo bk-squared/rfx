@@ -32,7 +32,7 @@ MAIN_REFUSALS = {
     'differentiable_material_fit': (NotImplementedError, "precision='float64'.*Use precision='float32'"),
     **{name: (ValueError, "requires precision='float32'") for name in (
         'compute_coaxial_line_reflection', 'compute_coaxial_two_port', 'compute_coax_msl_transition')},
-    **{name: (NotImplementedError, "precision|float32") for name in ('vmap_material_sweep', 'forward_distributed', 'run_distributed', 'driver_distributed')},
+    **{name: (NotImplementedError, "precision|float32") for name in ('vmap_material_sweep',)},
     'run_subgridded': (NotImplementedError, 'subgrid|SBP|precision'),
 }
 REFUSES = tuple(MAIN_REFUSALS)

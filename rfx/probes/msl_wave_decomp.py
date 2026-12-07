@@ -33,6 +33,7 @@ from dataclasses import dataclass
 import jax
 import jax.numpy as jnp
 
+from rfx._internal._precision import policy_from_array_dtype, resolve_precision_policy
 from rfx.measurement.msl_waves import _lstsq_alpha_gamma, _msl_fit_conditioning
 from rfx.measurement.phasors import exp_j
 
@@ -126,7 +127,7 @@ def _solve_q(v1: jnp.ndarray, v2: jnp.ndarray, v3: jnp.ndarray) -> jnp.ndarray:
     """
     coeff = (v1 + v3) / (v2 + _Q_EPS)
     disc = coeff ** 2 - 4.0
-    sqrt_disc = jnp.sqrt(disc.astype(jnp.complex64))
+    sqrt_disc = jnp.sqrt(disc.astype(policy_from_array_dtype(v1.dtype).accum_complex))
     q_plus = (coeff + sqrt_disc) / 2.0
     q_minus = (coeff - sqrt_disc) / 2.0
     ratio = v2 / (v1 + _Q_EPS)
@@ -325,8 +326,8 @@ def register_msl_plane_probes(
         k_lo=int(k_lo), k_hi=k_trace_lo,
         j_lo=int(j_lo), j_hi=int(j_hi),
         k_trace_lo=k_trace_lo, k_trace_hi=k_trace_hi,
-        dz_arr=jnp.asarray(dz_arr, dtype=jnp.float32),
-        dy_arr=jnp.asarray(dy_arr, dtype=jnp.float32),
+        dz_arr=jnp.asarray(dz_arr, dtype=resolve_precision_policy(sim._precision).coeff_real),
+        dy_arr=jnp.asarray(dy_arr, dtype=resolve_precision_policy(sim._precision).coeff_real),
         direction=mp.direction,
         delta=delta,
         hy_left_name=hy_left_name,
@@ -472,7 +473,8 @@ def _estimate_beta(
     On the normalized probe vector, a parabola second difference with
     ``|denom|`` at most 1e-20 means the squared-residual curve is flat to noise.
     """
-    beta0 = jnp.real(beta0)
+    policy = policy_from_array_dtype(v.dtype)
+    beta0 = jnp.asarray(jnp.real(beta0), dtype=policy.accum_real)
     lo = beta0 * (1.0 - _BETA_SCAN_FRAC)
     hi = beta0 * (1.0 + _BETA_SCAN_FRAC)
     grid = jnp.linspace(lo, hi, _BETA_SCAN_NODES)
@@ -481,7 +483,7 @@ def _estimate_beta(
     v_n = v / jnp.where(v_scale > 0.0, v_scale, 1.0)
 
     def _resid(b):
-        _, _, r = _lstsq_alpha_gamma(v_n, x, b.astype(jnp.complex64))
+        _, _, r = _lstsq_alpha_gamma(v_n, x, b.astype(policy.accum_complex))
         return r
 
     resids = jax.vmap(_resid)(grid)
@@ -497,7 +499,7 @@ def _estimate_beta(
     frac = jnp.where(ok, num / safe_denom, 0.0)
     frac = jnp.clip(frac, -1.0, 1.0)
     step = b_mid - b_lo
-    beta = (b_mid + frac * step).astype(jnp.complex64)
+    beta = (b_mid + frac * step).astype(policy.accum_complex)
     half = 0.5 * (grid[1] - grid[0])
     beta_r = jnp.real(beta)
     railed = (
@@ -577,14 +579,15 @@ def extract_msl_nprobe(
     referenced to probe 0 — identical to the 3-probe extractor's
     convention.
     """
+    policy = policy_from_array_dtype(jnp.asarray(v).dtype)
     eps = 1e-30
-    v = jnp.asarray(v, dtype=jnp.complex64)
+    v = jnp.asarray(v, dtype=policy.accum_complex)
     if v.ndim == 1:
         v = v[None, :]
-    x = jnp.asarray(x, dtype=jnp.float32)
+    x = jnp.asarray(x, dtype=policy.accum_real)
     x = x - x[0]
-    i1 = jnp.asarray(i1, dtype=jnp.complex64)
-    beta0 = jnp.asarray(beta0)
+    i1 = jnp.asarray(i1, dtype=policy.accum_complex)
+    beta0 = jnp.asarray(beta0, dtype=policy.accum_real)
     if beta0.ndim == 0:
         beta0 = jnp.broadcast_to(beta0, (v.shape[0],))
 
@@ -599,7 +602,7 @@ def extract_msl_nprobe(
     z0 = (alpha - gamma) / (i1 + eps)
     s11 = gamma / (alpha + eps)
     delta = x[1] - x[0]
-    q = exp_j(beta, delta.astype(jnp.complex64), unit=-1j, xp=jnp)
+    q = exp_j(beta, delta.astype(policy.accum_complex), unit=-1j, xp=jnp)
 
     return dict(
         s11=s11,

@@ -264,11 +264,11 @@ def traced_probe_completion(plan, result, channels):
     out, status, counts, budgets, poles, masks = [], [], [], [], [], []
     for n0 in (plan.n_start, plan.n_long):
         k_max = min(rd.static_pole_bound(n - n0, Y.shape[1], dt, ref_hz), rd.TRACED_POLE_BUDGET)
-        s0, mask, st, tail_arg, count = rj.host_poles(
+        s0, mask, st, tail_arg, count, phase_tables = rj.host_poles_with_phases(
             identify_window if n0 == plan.n_start else rd._witness_identification(identify_window),
             Y[n0:], k_max, dt, bins)
         spectra, aux = rj.completion(Y, dt, bins, n0, s0, mask.astype(rdt),
-                                     tail_arg, plain=plain, return_aux=True)
+                                     tail_arg, plain=plain, return_aux=True, phase_tables=phase_tables)
         factor = jnp.where(st == rj.STATUS_OK, 1.0, jnp.nan).astype(rdt)
         out.append(normalized(plan, spectra * stamp * factor, cdt))
         poles.append(aux["s"] * factor)

@@ -683,7 +683,7 @@ def tensor_operand_at(materials, cell, component):
     if getattr(c, "source_upml", False):
         if tensor.eps is None:
             return None
-        return "upml", jnp.asarray(tensor.eps[axis][cell]).astype(jnp.float32)
+        return "upml", jnp.asarray(tensor.eps[axis][cell], dtype=c.upml_eps[axis].dtype)
     if tensor.inv_eps is not None:
         return "inv", tensor.inv_eps[axis][cell]
     if tensor.eps is not None:
@@ -714,9 +714,11 @@ def upml_update_cb(eps, sigma, dt):
     edge's operands, in the float32 arithmetic ``init_upml`` uses."""
     from rfx.boundaries.upml import _upml_e_coeffs_si, _upml_e_coeffs_eps_r
     from rfx.core.yee import si_value_eps_r_grad
+    from rfx._internal._precision import policy_from_array_dtype
+    dtype = policy_from_array_dtype(jnp.asarray(eps).dtype).coeff_real
     return si_value_eps_r_grad(
-        _upml_e_coeffs_si, _upml_e_coeffs_eps_r, jnp.float32(0), eps,
-        jnp.asarray(sigma).astype(jnp.float32), jnp.float32(dt))[1]
+        _upml_e_coeffs_si, _upml_e_coeffs_eps_r, dtype(0), eps,
+        jnp.asarray(sigma, dtype=dtype), dtype(dt))[1]
 
 
 def e_update_material_at(materials, cell, component, periodic=(False, False, False), *, grid=None, cell_sizes=None, high_wall=None):

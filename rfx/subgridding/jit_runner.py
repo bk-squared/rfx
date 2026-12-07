@@ -14,6 +14,7 @@ entirely and PEC is applied on all domain faces.
 
 from __future__ import annotations
 
+from rfx._internal._precision import policy_from_array_dtype
 from typing import NamedTuple
 
 from rfx._internal import _realized
@@ -294,6 +295,7 @@ def run_subgridded_jit(
         Diagnostic-only experiment: also inject soft source waveforms on the
         overlapping coarse grid when sources lie inside the refined region.
     """
+    policy = policy_from_array_dtype(mats_c.eps_r.dtype)
     from rfx.sources.wire_radius import require_radius_update
     for mats in (mats_c, mats_f):
         require_radius_update(mats, lane="subgridded", unsupported=True)
@@ -481,11 +483,7 @@ def run_subgridded_jit(
     c_xy = (slice(config.fi_lo, config.fi_hi), slice(config.fj_lo, config.fj_hi))
     f_xy = (slice(None), slice(None))
 
-    def _face_nonvacuum(mats, face_slice):
-        return (
-            jnp.any(jnp.abs(mats.eps_r[face_slice] - 1.0) > 1e-12)
-            or jnp.any(jnp.abs(mats.mu_r[face_slice] - 1.0) > 1e-12)
-        )
+    from rfx.stepping.subgrid_sat import _face_nonvacuum
 
     if use_material_sat is None:
         use_material_sat = bool(
@@ -503,22 +501,22 @@ def run_subgridded_jit(
             apply_cpml_h,
             apply_cpml_e,
         )
-        cpml_params, cpml_state = init_cpml(grid_c)
+        cpml_params, cpml_state = init_cpml(grid_c, field_dtype=policy.field_real)
 
     shape_c = (config.nx_c, config.ny_c, config.nz_c)
     shape_f = (config.nx_f, config.ny_f, config.nz_f)
 
-    state_c = init_state(shape_c)
-    state_f = init_state(shape_f)
+    state_c = init_state(shape_c, field_dtype=policy.field_real)
+    state_f = init_state(shape_f, field_dtype=policy.field_real)
 
     if sources_f:
         src_waveforms = jnp.stack([jnp.array(s[4]) for s in sources_f], axis=-1)
     else:
-        src_waveforms = jnp.zeros((n_steps, 0), dtype=jnp.float32)
+        src_waveforms = jnp.zeros((n_steps, 0), dtype=policy.coeff_real)
     if sources_c and inject_sources_on_coarse_shadow:
         src_waveforms_c = jnp.stack([jnp.array(s[4]) for s in sources_c], axis=-1)
     else:
-        src_waveforms_c = jnp.zeros((n_steps, 0), dtype=jnp.float32)
+        src_waveforms_c = jnp.zeros((n_steps, 0), dtype=policy.coeff_real)
 
     src_meta = [(s[0], s[1], s[2], s[3]) for s in sources_f]
     src_meta_c = (
@@ -542,18 +540,18 @@ def run_subgridded_jit(
     ]
     n_lumped_sparams = len(lumped_sparam_meta)
     if lumped_sparam_freqs_f is None:
-        lumped_sparam_freqs_arr = jnp.zeros((0,), dtype=jnp.float32)
+        lumped_sparam_freqs_arr = jnp.zeros((0,), dtype=policy.coeff_real)
     else:
-        lumped_sparam_freqs_arr = jnp.asarray(lumped_sparam_freqs_f, dtype=jnp.float32)
+        lumped_sparam_freqs_arr = jnp.asarray(lumped_sparam_freqs_f, dtype=policy.coeff_real)
     lumped_sparam_impedances_arr = (
-        jnp.asarray(lumped_sparam_impedances_f, dtype=jnp.float32)
+        jnp.asarray(lumped_sparam_impedances_f, dtype=policy.coeff_real)
         if n_lumped_sparams
-        else jnp.zeros((0,), dtype=jnp.float32)
+        else jnp.zeros((0,), dtype=policy.coeff_real)
     )
     lumped_sparam_cell_counts_arr = (
-        jnp.asarray(lumped_sparam_cell_counts_f, dtype=jnp.float32)
+        jnp.asarray(lumped_sparam_cell_counts_f, dtype=policy.coeff_real)
         if n_lumped_sparams
-        else jnp.zeros((0,), dtype=jnp.float32)
+        else jnp.zeros((0,), dtype=policy.coeff_real)
     )
 
     use_pec_mask_c = pec_mask_c is not None
@@ -569,8 +567,8 @@ def run_subgridded_jit(
         carry_init["cpml"] = cpml_state
     if n_lumped_sparams > 0:
         dft_shape = (n_lumped_sparams, lumped_sparam_freqs_arr.shape[0])
-        carry_init["lumped_sparam_v"] = jnp.zeros(dft_shape, dtype=jnp.complex64)
-        carry_init["lumped_sparam_i"] = jnp.zeros(dft_shape, dtype=jnp.complex64)
+        carry_init["lumped_sparam_v"] = jnp.zeros(dft_shape, dtype=policy.accum_complex)
+        carry_init["lumped_sparam_i"] = jnp.zeros(dft_shape, dtype=policy.accum_complex)
     if use_ntff:
         carry_init["ntff"] = ntff_data_f
 

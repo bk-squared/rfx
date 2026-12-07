@@ -802,26 +802,6 @@ class _PreflightMixin:
                 source="_validate_cfg_precision_x64",
             ))
 
-        is_nonuniform = (
-            self._dz_profile is not None
-            or self._dx_profile is not None
-            or self._dy_profile is not None
-        )
-        if self._precision == "mixed" and is_nonuniform:
-            _w.warn(PreflightWarning(
-                f"precision={self._precision!r} was requested on a "
-                "non-uniform mesh (dx/dy/dz profile set), but the "
-                "non-uniform runner does not thread field_dtype -- fields "
-                "would silently run float32 regardless of this setting"
-                ". run()/forward() will raise NotImplementedError "
-                "at dispatch rather than proceed silently; this warning "
-                "exists to explain that error before you hit it. Use "
-                "precision='float32' (the default) with a non-uniform mesh, "
-                "or drop the mesh profile to reach the uniform lane where "
-                "this precision knob is currently supported.",
-                code="precision_nonuniform_lane_unsupported",
-                source="_validate_cfg_precision_x64",
-            ))
 
 
     from rfx.preflight.mesh import _validate_cfg_graded_box_rasterization

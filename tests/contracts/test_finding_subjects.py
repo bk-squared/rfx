@@ -952,7 +952,7 @@ def test_precision_model_scope():
         report = assert_target(sim, 'precision_float64_without_x64', [()])
         assert not report.by_code('precision_nonuniform_lane_unsupported')
         sim._precision = 'mixed'
-        assert_target(sim, 'precision_nonuniform_lane_unsupported', [()])
+        assert not sim.preflight(strict=False).by_code('precision_nonuniform_lane_unsupported')
 
 
 def test_refinement_model_scope():

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from rfx._internal._precision import resolve_precision_policy
 import math
 
 import jax.numpy as jnp
@@ -65,7 +66,7 @@ def run_disjoint_stage2_path(
     shape_convention = str(ref.get("disjoint_shape_convention", "cell_extent"))
     default_projection = "node_adjoint" if shape_convention == "endpoint_node" else "repeat_mean"
     config, state = init_disjoint_subgrid_3d(
-        shape_c=contract.shape_c,
+        shape_c=contract.shape_c, dtype=resolve_precision_policy(sim._precision).field_real,
         fine_region=contract.fine_region,
         dx_c=contract.dx_c,
         ratio=contract.ratio,

@@ -5,6 +5,7 @@ callers pass their dtype.
 """
 from __future__ import annotations
 
+from rfx._internal._precision import policy_from_array_dtype, resolve_precision_policy
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
@@ -60,7 +61,7 @@ def drive_columns(eps, sigma, keep, cells, owned, samples, volumes, dt, *, cb=No
             column = column * jnp.where(owned[n], keep[axis][cell], 0.)
         columns.append(column)
     return (jnp.stack(columns, axis=-1) if columns else
-            jnp.zeros((samples.shape[0], 0), dtype=jnp.promote_types(dtype, jnp.float32)))
+            jnp.zeros((samples.shape[0], 0), dtype=policy_from_array_dtype(dtype).coeff_real))
 
 
 def drive_table(series, meta, n_steps, *, occupancy=None, periodic=(False,) * 3,
@@ -82,7 +83,7 @@ def drive_table(series, meta, n_steps, *, occupancy=None, periodic=(False,) * 3,
         series = [s[:n_steps] if s.shape[0] >= n_steps else
                   jnp.pad(s, (0, n_steps - s.shape[0])) for s in series]
     table = (jnp.stack(series, axis=-1) if series else
-             jnp.zeros((n_steps, 0), dtype=jnp.promote_types(dtype, jnp.float32)))
+             jnp.zeros((n_steps, 0), dtype=policy_from_array_dtype(dtype).coeff_real))
     if not series or (keep is None and occupancy is None and design is None):
         return table
     if keep is None or design is not None:
@@ -144,9 +145,9 @@ def uniform_source_table(grid, cell, component, waveform, n_steps, materials,
     from rfx.model.materials import e_update_coefficient_at, electric_grid_kwargs
     from rfx.sources._sampling import concrete_waveform_eval
     if dtype is None:
-        dtype = materials.eps_r.dtype if materials is not None else jnp.float32
+        dtype = materials.eps_r.dtype if materials is not None else resolve_precision_policy("float32").coeff_real
     with concrete_waveform_eval(waveform, grid.dt):
-        times = jnp.arange(n_steps, dtype=jnp.promote_types(dtype, jnp.float32)) * grid.dt
+        times = jnp.arange(n_steps, dtype=policy_from_array_dtype(dtype).coeff_real) * grid.dt
         samples = jax.vmap(waveform)(times)
     return source_table(
         samples, kind, native=native,
@@ -169,7 +170,7 @@ def field_source_samples(waveform, n_steps, dt, *, dtype):
     import jax.numpy as jnp
     from rfx.sources._sampling import concrete_waveform_eval
     with concrete_waveform_eval(waveform, dt):
-        samples = jax.vmap(waveform)(jnp.arange(n_steps, dtype=jnp.promote_types(dtype, jnp.float32)) * dt)
+        samples = jax.vmap(waveform)(jnp.arange(n_steps, dtype=policy_from_array_dtype(dtype).coeff_real) * dt)
     return source_table(samples, "field")
 
 
@@ -178,7 +179,7 @@ def current_source_samples(grid, waveform_fn, n_steps, *, dtype):
     ``t = coefficient_dtype(n)*dt``, promoted by dt, before ``Cb/dV`` normalisation."""
     from rfx.sources._sampling import concrete_waveform_eval
     with concrete_waveform_eval(waveform_fn, grid.dt):
-        times = jnp.arange(n_steps, dtype=jnp.promote_types(dtype, jnp.float32)) * grid.dt
+        times = jnp.arange(n_steps, dtype=policy_from_array_dtype(dtype).coeff_real) * grid.dt
         return jax.vmap(waveform_fn)(times)
 
 
@@ -331,6 +332,7 @@ def subgrid_source_tables(requests, grid, materials, n_steps, *, high_wall, nati
     Port descriptors retain their own Norton load and unit-voltage shape;
     their coefficient, like a soft current's, reads the final fine materials.
     """
+    policy = policy_from_array_dtype(materials.eps_r.dtype)
     import jax
     import jax.numpy as jnp
     import numpy as np
@@ -338,12 +340,12 @@ def subgrid_source_tables(requests, grid, materials, n_steps, *, high_wall, nati
     from rfx.sources.port_drive import port_drive_waveform
     from rfx.sources._sampling import concrete_waveform_eval
 
-    materials = with_components(materials, grid, periodic=(False,) * 3, high_wall=high_wall)
+    materials = with_components(materials, grid, periodic=(False,) * 3, high_wall=high_wall, field_dtype=policy.coeff_real)
     fine, coarse = [], []
     for pe, cell, drive in requests:
         if drive is None:
             with concrete_waveform_eval(pe.waveform, grid.dt):
-                times = jnp.arange(n_steps, dtype=jnp.float32) * grid.dt
+                times = jnp.arange(n_steps, dtype=policy.coeff_real) * grid.dt
                 samples = jax.vmap(pe.waveform)(times)
             waveform = source_table(
                 samples, pe.amplitude_kind, native=native,
@@ -357,7 +359,7 @@ def subgrid_source_tables(requests, grid, materials, n_steps, *, high_wall, nati
             sigma, unit_field = drive
             waveform = port_drive_waveform(
                 grid, cell, pe.component, pe.waveform, n_steps, materials,
-                sigma_port=sigma, unit_field=unit_field, dtype='float32')
+                sigma_port=sigma, unit_field=unit_field, dtype=policy.coeff_real)
             fine.append((*cell, pe.component, np.array(waveform)))
     return fine, coarse
 
