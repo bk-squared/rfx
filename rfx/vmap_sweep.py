@@ -487,18 +487,20 @@ def _build_full_scan_fn(
     boundary = sim._boundary
 
     # Detect if simulation uses features incompatible with simple vmap
-    has_ports = any(pe.is_port for pe in sim._ports)
-    has_tfsf = sim._tfsf is not None
-    has_waveguide = len(sim._waveguide_ports) > 0
+    from rfx._declarations import drive_groups
+    groups = dict(drive_groups(sim, include_passive=True))
+    has_ports = any(pe.is_port for pe in groups["_ports"])
+    has_tfsf = bool(groups["_tfsf"])
+    has_waveguide = bool(groups["_waveguide_ports"])
     has_dispersion = debye_spec is not None or lorentz_spec is not None
     # MSL/floquet ports are genuine run()-consumed silent drops if allowed
     # onto the fast path (neither scan body launches/records them); coaxial
     # ports are NOT consumed by plain run() at all today, so this guard is
     # added for honesty/uniformity with the other port families rather than
     # because the fast path would corrupt anything.
-    has_msl_ports = len(getattr(sim, "_msl_ports", []) or []) > 0
-    has_floquet_ports = len(getattr(sim, "_floquet_ports", []) or []) > 0
-    has_coaxial_ports = len(getattr(sim, "_coaxial_ports", []) or []) > 0
+    has_msl_ports = bool(groups["_msl_ports"])
+    has_floquet_ports = bool(groups["_floquet_ports"])
+    has_coaxial_ports = bool(groups["_coaxial_ports"])
 
     # Allowlist guard: the vmap scan bodies implement ONLY pec/periodic
     # walls, CPML, and DFT plane probes. Anything below must
