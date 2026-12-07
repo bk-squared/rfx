@@ -762,6 +762,15 @@
               "excitation"
             ],
             "properties": {
+              "freq_min": {
+                "type": ["number", "null"],
+                "default": null
+              },
+              "layout_tolerance": {
+                "type": "number",
+                "enum": [0.01, 0.001],
+                "default": 0.01
+              },
               "terminates": {
                 "$ref": "#/$defs/terminated_conductors"
               },
