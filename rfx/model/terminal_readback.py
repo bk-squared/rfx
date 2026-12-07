@@ -378,6 +378,7 @@ def _lossy_film_edges(root, conductor, cells):
 def _graph(sim, root, *, global_graph):
     """Shared lattice reader of actual post-release conductor edges and wall faces."""
     from rfx.boundaries.pec import resolve_wall_faces, wall_edge_masks
+    from rfx.model.conductors import SheetConductors
     from rfx.model.realization_context import context_from_conductors
     from rfx.model.wall_loss import WallOperator
     grid, periodic = root.grid, root.periodic
@@ -453,18 +454,27 @@ def _graph(sim, root, *, global_graph):
                     candidates.add(tuple(index))
         return (index for index in sorted(candidates) if mask[index])
     f0_specs = {id(spec.mask): spec for spec in root.sheet_impedance}
+    live_sheet = root.sheet_operator if f0_specs and targets else None
     for index, conductor in enumerate(getattr(sim, '_thin_conductors', ())):
         cells = root.geometry_masks.get(id(conductor))
         if cells is None or conductor.is_pec or not targets:
             continue
         spec = f0_specs.get(id(cells))
+        film_edges: tuple[Any, ...]
         if spec is None:
             film_edges = _lossy_film_edges(root, conductor, cells)
+        elif len(f0_specs) == 1 and live_sheet is not None and not isinstance(live_sheet, WallOperator):
+            film_edges = (live_sheet.mask_ex, live_sheet.mask_ey, live_sheet.mask_ez)
         else:
-            from rfx.materials.thin_conductor import build_sheet_impedance_ctx
-
-            sheet = build_sheet_impedance_ctx((spec,), pec_edge_masks=masks, periodic=periodic)
+            sheet = SheetConductors((spec,), periodic).sheet_context(masks)
             film_edges = (sheet.mask_ex, sheet.mask_ey, sheet.mask_ez)
+            if live_sheet is not None:
+                live_edges = (live_sheet.mask_ex, live_sheet.mask_ey, live_sheet.mask_ez)
+                film_edges = tuple(
+                    np.asarray(mask, dtype=bool) & np.asarray(live_mask, dtype=bool)
+                    if mask is not None and live_mask is not None else None
+                    for mask, live_mask in zip(film_edges, live_edges)
+                )
         reason = f'thin_conductor[{index}]: finite-conductivity contact operator'
         for axis, mask in enumerate(film_edges):
             if mask is None:
