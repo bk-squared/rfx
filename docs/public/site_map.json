@@ -39,7 +39,8 @@
       "label": "Check the model on the grid",
       "items": [
         "rfx/check/model-on-grid",
-        "rfx/check/refusals"
+        "rfx/check/refusals",
+        "rfx/check/port-terminal-readback"
       ]
     },
     {

@@ -325,6 +325,9 @@ CORE_CONFIG_CHECKS: tuple[ConfigCheck, ...] = (
     ConfigCheck("_validate_cfg_waveguide_port_span",
                 lambda sim, c: sim._validate_cfg_waveguide_port_span(c.warn),
                 "waveguide_port_span"),
+    ConfigCheck("_validate_cfg_lumped_terminal_contact",
+                lambda sim, c: sim._validate_cfg_lumped_terminal_contact(c.warn),
+                "ports"),
 )
 
 

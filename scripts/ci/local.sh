@@ -185,11 +185,9 @@ begin 7
 
 begin 8
 (
-# The same flags the required gate in pr-tests.yml uses. Without `-o addopts=""`
-# the local run silently collects two fewer tests than CI does, which is the
-# local-is-weaker-than-CI gap these scripts exist to close. Costs about 27 s.
+# Match the marker filter used by the required contract shards in pr-tests.yml.
 PYTHONPATH="$PWD/scripts/ci${PYTHONPATH:+:$PYTHONPATH}" "$PYTHON" -m pytest tests/contracts -q -p rfx_gate_memory \
-  -o addopts="" -m "not gpu and not docs_consistency" --strict-markers || fail
+  -o addopts="" -m "not gpu and not slow and not slow_physics and not docs_consistency" --strict-markers || fail
 ) || step_failed
 
 if [ "${#failed_steps[@]}" -gt 0 ]; then

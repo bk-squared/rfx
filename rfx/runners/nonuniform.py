@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from rfx.model.terminal_readback import refuse_terminal_source_preparation
+
 from rfx._internal._precision import resolve_coefficient_dtype
 from rfx._warning_origin import user_stacklevel
 
@@ -878,10 +880,13 @@ def run_nonuniform_path(sim, *, diagnostics=(), n_steps, compute_s_params=None, 
     # (mirrors the uniform path), including the drive's copy -- an
     # R or C across a driven edge is part of that edge's Cb, and a drive
     # built without it is off by the element's own (eps + sigma*dt/2) ratio.
+    preparation = getattr(sim, "_terminal_preparation", None)
     if sim._lumped_rlc:
         from rfx.lumped import setup_rlc_materials
-        for spec in sim._lumped_rlc:
-            materials = setup_rlc_materials(grid, spec, materials)
+        for _terminal_rlc_index, spec in enumerate(sim._lumped_rlc):
+            materials = setup_rlc_materials(grid, spec, materials,
+                **({"_terminal_preparation": preparation, "_terminal_owner": f"lumped_rlc[{_terminal_rlc_index}]"}
+                   if preparation is not None else {}))
             materials_drive = setup_rlc_materials(grid, spec, materials_drive)
 
     # Smoothing / dual averaging above builds only the volume tensor.
@@ -890,7 +895,7 @@ def run_nonuniform_path(sim, *, diagnostics=(), n_steps, compute_s_params=None, 
     aniso_eps = finish_tensor_operands(materials, aniso_eps, None)
 
     from rfx.sources.port_drive import PortSourceQueue
-    sources = PortSourceQueue()
+    sources = PortSourceQueue(preparation=preparation)
     source_grid = grid._replace(dt=field_grid(grid, field_dtype).dt)
     probes = []
     from rfx.model.graded_ports import assemble_graded_ports
@@ -986,6 +991,7 @@ def run_nonuniform_path(sim, *, diagnostics=(), n_steps, compute_s_params=None, 
     waveguide_port_cfgs = []
     if sim._waveguide_ports:
         for pe in sim._waveguide_ports:
+            refuse_terminal_source_preparation(sim, "waveguide source preparation")
             waveguide_port_cfgs.append(
                 _build_waveguide_port_config_nu(
                     sim, pe, grid, wg_freqs, sizing_n, field_dtype=field_dtype,
@@ -1086,6 +1092,7 @@ def run_nonuniform_path(sim, *, diagnostics=(), n_steps, compute_s_params=None, 
                 f"'-x'; got {entry.direction!r}."
             )
         from rfx.sources.tfsf import tfsf_from_declaration
+        refuse_terminal_source_preparation(sim, "TF/SF source preparation")
         tfsf_pair = tfsf_from_declaration(
             entry, grid, sim._freq_max, n_steps=n_steps,
         dtype=resolve_coefficient_dtype(sim._precision))

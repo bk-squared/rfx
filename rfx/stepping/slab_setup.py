@@ -14,6 +14,7 @@ from rfx.backend import host_cpu_device
 from rfx.errors import RfxRefusal
 from rfx.core.yee import FDTDState
 from rfx.model.materials import (ComponentCells, realize_components, kernel_materials)
+from rfx.model.terminal_readback import active_terminal_preparation
 from rfx.stepping.slab import cut, zero_pole_state, place, material_kind
 from rfx.stepping.slab_view import (UniformSlabView, uniform_slab_rows, uniform_apply,
                                    uniform_from_cut, stack_and_place, product_rows, slab_views, device_rows)
@@ -566,6 +567,13 @@ def build_setup(grid, materials, layout, mesh, n_steps, sources, probes, *,
     material_drive = (None,) * len(sources) if material_drive is None else material_drive
     if len(material_drive) != len(sources):
         raise ValueError('material_drive must contain one entry per source')
+    _terminal_preparation = active_terminal_preparation()
+    if _terminal_preparation is not None:
+        from rfx.boundaries.pec import resolve_wall_faces
+        faces, _ = resolve_wall_faces(grid, (False,) * 3)
+        _terminal_preparation.device_count = layout.n_devices
+        _terminal_preparation.complete(grid, staged, pec_mask, faces, layout=layout,
+            inverse=inverse, loss=loss)
     waves = slab_drive_columns(staged, debye, lorentz, sources, material_drive,
                                grid.dt, layout, mesh, n_steps)
     faces = None if cpml else {f'{a}_{s}' for a in 'xyz' for s in ('lo', 'hi')}

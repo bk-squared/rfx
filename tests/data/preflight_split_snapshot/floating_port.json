@@ -24,10 +24,25 @@
         ],
         "severity": "warning",
         "source": "_validate_cfg_lossless_resonator_in_absorber"
+      },
+      {
+        "code": "lumped.terminal_missing_contact",
+        "loc": null,
+        "numbers": [
+          0.0,
+          28.0,
+          28.0,
+          13.0,
+          28.0,
+          28.0,
+          14.0
+        ],
+        "severity": "warning",
+        "source": "_validate_cfg_lumped_terminal_contact"
       }
     ],
     "n_errors": 0,
-    "n_issues": 2,
+    "n_issues": 3,
     "ok": true
   }
 }

@@ -107,6 +107,11 @@ add_port(position, component="ez", *, impedance=50.0, waveform=None,
 - `reference_plane_cells=N`: opt-in reference planes for a wire port's
   off-diagonal terms. See the [generated reference](/rfx/api/generated/).
 
+For a one-cell lumped port, use `sim.port_terminal_readback()` to inspect its
+PEC contacts and discrete load. Preflight reports
+`lumped.terminal_missing_contact` when a supported check finds a terminal
+without incident PEC. See [Port terminal readback](/rfx/check/port-terminal-readback/).
+
 ```python
 lp = Simulation(freq_max=6e9, domain=(0.03, 0.03, 0.03), dx=1e-3,
                 boundary="cpml", cpml_layers=8)

@@ -39,6 +39,7 @@ from rfx.nonuniform import NonUniformGrid  # noqa: F401
 from rfx.sources.sources import GaussianPulse, ModulatedGaussian
 from rfx.sources import tfsf_discrete_plane_wave as _discrete_plane_wave
 from rfx.realized_geometry import realized_geometry as _realized_geometry_fn, RealizedGeometry
+from rfx.model import port_terminal_readback as _port_terminal_readback
 from rfx.fidelity import fidelity_report as _fidelity_report
 from rfx.sources.coaxial_port import CoaxialPort
 from rfx.materials.debye import DebyePole
@@ -2099,6 +2100,8 @@ class Simulation(
             f"  solver={self._solver!r},\n"
             f")"
         )
+
+    port_terminal_readback = _port_terminal_readback
 
     auto = classmethod(simulation_auto)
 
