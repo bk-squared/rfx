@@ -55,57 +55,71 @@ CASES = [
 
 
 def main():
-    """Submit immutable mutated snapshots, or wait and collect their receipts."""
-    output=Path('/Users/remilab/Documents/scratch/layers/c20-draft')
+    """Run at most three immutable mutation snapshots and collect every receipt."""
+    import argparse
+    import tempfile
+    parser=argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--collect',action='store_true')
+    parser.add_argument('--output',type=Path,default=Path(tempfile.gettempdir())/'coax-layout-mutations')
+    args=parser.parse_args()
+    output=args.output
     output.mkdir(parents=True,exist_ok=True)
     receipts=output/'mutation-jobs.json'
     labrun=str(Path.home()/'bin/labrun')
     remi=str(Path.home()/'bin/remi')
-    if sys.argv[1:]==['--collect']:
-        rows=json.loads(receipts.read_text())
-        for row in rows:
-            if 'returncode' in row:
-                continue
-            waited=subprocess.run([remi,'wait',row['job']],cwd=ROOT)
-            if waited.returncode:
-                print('WAIT',row['job'],waited.returncode,flush=True)
-            result=subprocess.run([labrun,'--collect',row['job']],cwd=ROOT,text=True,
-                stdout=subprocess.PIPE,stderr=subprocess.STDOUT)
-            (output/(row['mutation']+'.log')).write_text(result.stdout)
-            row.update(returncode=result.returncode,
-                failed=re.findall(r'^FAILED (\S+)',result.stdout,re.MULTILINE))
-            receipts.write_text(json.dumps(rows,indent=2)+'\n')
-            print('MUTATION',json.dumps(row),flush=True)
-        return 0 if all(row.get('failed') for row in rows) else 1
-    if sys.argv[1:]!=['--submit']:
-        raise SystemExit('use --submit or --collect')
-    if receipts.exists():
-        raise RuntimeError('mutation receipts already exist; collect existing jobs')
-    rows=[]
-    for name,path,edits in CASES:
-        target=ROOT/path
-        original=target.read_bytes()
-        mutated=original.decode()
-        for old,new in edits:
-            if mutated.count(old)!=1:
-                raise RuntimeError(f'{name}: expected one anchor, got {mutated.count(old)}: {old}')
-            mutated=mutated.replace(old,new,1)
-        try:
-            target.write_text(mutated)
-            result=subprocess.run([labrun,'--submit-only','--','python3','-m','pytest',
-                'tests/contracts/test_cause_c20_coax_layout.py','-m','not slow','-q'],
-                cwd=ROOT,text=True,stdout=subprocess.PIPE,stderr=subprocess.STDOUT)
-        finally:
-            target.write_bytes(original)
-        (output/(name+'-submit.log')).write_text(result.stdout)
-        match=re.search(r'^labrun: job=(\S+)',result.stdout,re.MULTILINE)
-        if result.returncode or match is None:
-            print(result.stdout,flush=True)
-            raise RuntimeError(f'{name}: submission failed')
-        rows.append(dict(mutation=name,job=match.group(1)))
+    rows=json.loads(receipts.read_text()) if receipts.exists() else []
+
+    def save():
         receipts.write_text(json.dumps(rows,indent=2)+'\n')
-        print('SUBMITTED',json.dumps(rows[-1]),flush=True)
-    return 0
+
+    def collect(row):
+        waited=subprocess.run([remi,'wait',row['job']],cwd=ROOT)
+        if waited.returncode:
+            print('WAIT',row['job'],waited.returncode,flush=True)
+        result=subprocess.run([labrun,'--collect',row['job']],cwd=ROOT,text=True,
+            stdout=subprocess.PIPE,stderr=subprocess.STDOUT)
+        (output/(row['mutation']+'.log')).write_text(result.stdout)
+        row.update(returncode=result.returncode,
+            failed=re.findall(r'^FAILED (\S+)',result.stdout,re.MULTILINE))
+        save()
+        print('MUTATION',json.dumps(row),flush=True)
+        if result.returncode and not row['failed']:
+            raise RuntimeError(f"{row['mutation']}: no failing test ID; inspect the lane receipt")
+
+    if not args.collect:
+        submitted={row['mutation'] for row in rows}
+        for name,path,edits in CASES:
+            if name in submitted:
+                continue
+            pending=[row for row in rows if 'returncode' not in row]
+            if len(pending)>=3:
+                collect(pending[0])
+            target=ROOT/path
+            original=target.read_bytes()
+            mutated=original.decode()
+            for old,new in edits:
+                if mutated.count(old)!=1:
+                    raise RuntimeError(f'{name}: expected one anchor, got {mutated.count(old)}: {old}')
+                mutated=mutated.replace(old,new,1)
+            try:
+                target.write_text(mutated)
+                result=subprocess.run([labrun,'--submit-only','--','python3','-m','pytest',
+                    'tests/contracts/test_cause_c20_coax_layout.py','-m','not slow','-q'],
+                    cwd=ROOT,text=True,stdout=subprocess.PIPE,stderr=subprocess.STDOUT)
+            finally:
+                target.write_bytes(original)
+            (output/(name+'-submit.log')).write_text(result.stdout)
+            match=re.search(r'^labrun: job=(\S+)',result.stdout,re.MULTILINE)
+            if result.returncode or match is None:
+                print(result.stdout,flush=True)
+                raise RuntimeError(f'{name}: submission failed')
+            rows.append(dict(mutation=name,job=match.group(1)))
+            save()
+            print('SUBMITTED',json.dumps(rows[-1]),flush=True)
+    for row in rows:
+        if 'returncode' not in row:
+            collect(row)
+    return 0 if len(rows)==len(CASES) and all(row.get('failed') for row in rows) else 1
 
 
 if __name__=='__main__':

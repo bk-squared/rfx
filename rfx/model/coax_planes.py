@@ -242,6 +242,11 @@ def coax_plane_rule(*, inner_radius, outer_radius, eps_r, dz, freq_max, freq_min
             values[name] = float(value)
         except (TypeError, ValueError) as error:
             raise RfxRefusal(f'coaxial line: {name} must be a concrete real number, because the plane layout is fixed before tracing; got {type(value).__name__}') from error
+    if freq_min is not None:
+        try:
+            freq_min = float(freq_min)
+        except (TypeError, ValueError) as error:
+            raise RfxRefusal(f'coaxial line: freq_min must be a concrete real number, because the plane layout is fixed before tracing; got {type(freq_min).__name__}') from error
     for name in ('inner_radius', 'outer_radius', 'eps_r', 'dz', 'freq_max', 'kappa'):
         if not np.isfinite(values[name]) or values[name] <= 0:
             raise RfxRefusal(f'coaxial line: {name} must be a finite positive number; got {values[name]!r}')
