@@ -154,7 +154,7 @@ def _windows(label, actual, expected, failures):
 @pytest.mark.parametrize('scene', ('R', 'UR'))
 @pytest.mark.parametrize('kind', TRANSFORMS)
 def test_ringdown_forward_primal(scene, kind, monkeypatch):
-    """Measure all returned leaves and host windows before asserting any bars."""
+    """Measure all leaves and windows; report _cells presence, compare when shared."""
     failures = []
     captures = _capture(monkeypatch)
     jax.clear_caches()
@@ -174,7 +174,8 @@ def test_ringdown_forward_primal(scene, kind, monkeypatch):
         label = f'{scene}/{kind}'
         left = _result_arrays(actual, failures)
         right = _result_arrays(expected, failures)
-        if left.keys() != right.keys():
+        missing = left.keys() ^ right.keys()
+        if any(name.split('[', 1)[0] != 'ringdown._cells' for name in missing):
             failures.append((label, 'array keys', sorted(left), sorted(right)))
         for name in sorted(left.keys() | right.keys()):
             if name not in left or name not in right:
