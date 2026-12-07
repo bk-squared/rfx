@@ -616,21 +616,26 @@ def test_the_contract_tests_run_when_the_diff_is_not_code() -> None:
 
 
 def test_notcode_contract_filter_matches_code_fast_suite_addopts() -> None:
-    """Every not-code contract gate selects a subset of the code fast suite."""
+    """Every not-code contract gate uses the same marker filter as the code fast suite."""
     with (REPO / "pyproject.toml").open("rb") as config:
         addopts = tomllib.load(config)["tool"]["pytest"]["ini_options"]["addopts"]
     default_args = shlex.split(addopts)
     assert default_args.count("-m") == 1, default_args
     default_filter = default_args[default_args.index("-m") + 1].split()
 
-    fast = load(PR_TESTS)["jobs"]["fast-suite"]
-    code_args = shlex.split(_physics_suite_step(fast)["run"].replace("\\\n", ""))
+    workflow = load(PR_TESTS)
+    fast = workflow["jobs"]["fast-suite"]
+    code_step = _physics_suite_step(fast)
+    code_args = shlex.split(code_step["run"].replace("\\\n", ""))
     overrides = [
         arg for arg in code_args
-        if arg.startswith(("-m", "-o")) or arg.split("=", 1)[0] in {
-            "--override-ini", "--override_ini",
+        if arg.startswith(("-m", "-o", "-c", "-k")) or arg.split("=", 1)[0] in {
+            "--override-ini", "--override_ini", "--config-file", "PYTEST_ADDOPTS",
         }
     ]
+    for scope, config in (("workflow", workflow), ("job", fast), ("step", code_step)):
+        if "PYTEST_ADDOPTS" in config.get("env", {}):
+            overrides.append(f"{scope} env PYTEST_ADDOPTS")
     assert not overrides, overrides
 
     sources = {

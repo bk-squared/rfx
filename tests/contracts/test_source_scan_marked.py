@@ -2,8 +2,9 @@
 from __future__ import annotations
 
 import ast
-from pathlib import Path
 import textwrap
+from itertools import product
+from pathlib import Path
 
 import pytest
 
@@ -29,6 +30,138 @@ def violations(source: str, path: str) -> list[str]:
     errors.extend(f"{path}: stale source_scan mark at line {line}"
                   for line in scan.stale_marks if line not in {test.lineno for test in scan.tests})
     return errors
+
+
+def slow_source_scan_violations(source: str, path: str) -> list[str]:
+    """Report collected contract cases with both source_scan and a slow marker."""
+    tree = ast.parse(source, filename=path)
+    mark_roots = set()
+    param_names = set()
+    bindings: dict[str, ast.expr] = {}
+    for node in tree.body:
+        if isinstance(node, ast.Import):
+            for alias in node.names:
+                if alias.name == "pytest":
+                    name = alias.asname or alias.name
+                    mark_roots.add(f"{name}.mark")
+                    param_names.add(f"{name}.param")
+        elif isinstance(node, ast.ImportFrom) and node.module == "pytest" and not node.level:
+            for alias in node.names:
+                if alias.name == "mark":
+                    mark_roots.add(alias.asname or alias.name)
+                elif alias.name == "param":
+                    param_names.add(alias.asname or alias.name)
+        elif isinstance(node, (ast.Assign, ast.AnnAssign)) and node.value is not None:
+            targets = node.targets if isinstance(node, ast.Assign) else [node.target]
+            bindings.update((target.id, node.value) for target in targets if isinstance(target, ast.Name))
+
+    slow_marks = {"slow", "slow_physics"}
+    relevant_marks = slow_marks | {"source_scan"}
+    empty = frozenset()
+
+    def deref(expr, seen=frozenset()):
+        while isinstance(expr, ast.Name) and expr.id in bindings and expr.id not in seen:
+            seen = seen | {expr.id}
+            expr = bindings[expr.id]
+        return expr, seen
+
+    def sequence_argument(expr):
+        if (isinstance(expr, ast.Call) and isinstance(expr.func, ast.Name)
+                and expr.func.id in {"list", "tuple", "set", "frozenset"}
+                and len(expr.args) == 1 and not expr.keywords):
+            return expr.args[0]
+        return None
+
+    def resolve_mark(expr, seen=frozenset()):
+        expr, seen = deref(expr, seen)
+        target = expr.func if isinstance(expr, ast.Call) else expr
+        target, _ = deref(target, seen)
+        if isinstance(target, ast.Attribute) and ast.unparse(target.value) in mark_roots:
+            return target.attr
+        return None
+
+    def mark_options(expr, seen=frozenset()):
+        expr, seen = deref(expr, seen)
+        if isinstance(expr, ast.IfExp):
+            return mark_options(expr.body, seen) | mark_options(expr.orelse, seen)
+        if isinstance(expr, ast.BinOp) and isinstance(expr.op, (ast.Add, ast.BitOr)):
+            return {left | right for left, right in product(
+                mark_options(expr.left, seen), mark_options(expr.right, seen)
+            )}
+        argument = sequence_argument(expr)
+        if argument is not None:
+            return mark_options(argument, seen)
+        if isinstance(expr, (ast.List, ast.Tuple, ast.Set)):
+            options = {empty}
+            for element in expr.elts:
+                value = element.value if isinstance(element, ast.Starred) else element
+                options = {left | right for left, right in product(options, mark_options(value, seen))}
+            return options
+        mark = resolve_mark(expr, seen)
+        return {frozenset({mark})} if mark in relevant_marks else {empty}
+
+    def keyword(call, name):
+        return next((arg.value for arg in call.keywords if arg.arg == name), None)
+
+    def param_options(expr, seen=frozenset(), *, item=False):
+        expr, seen = deref(expr, seen)
+        if isinstance(expr, ast.IfExp):
+            return param_options(expr.body, seen, item=item) | param_options(expr.orelse, seen, item=item)
+        if item and isinstance(expr, ast.Call) and ast.unparse(expr.func) in param_names:
+            return mark_options(keyword(expr, "marks"))
+        if not item:
+            if isinstance(expr, ast.BinOp) and isinstance(expr.op, (ast.Add, ast.BitOr)):
+                return param_options(expr.left, seen) | param_options(expr.right, seen)
+            argument = sequence_argument(expr)
+            if argument is not None:
+                return param_options(argument, seen)
+            if isinstance(expr, (ast.List, ast.Tuple, ast.Set)):
+                options = set()
+                for element in expr.elts:
+                    if isinstance(element, ast.Starred):
+                        options.update(param_options(element.value, seen))
+                    else:
+                        options.update(param_options(element, seen, item=True))
+                return options
+            if isinstance(expr, (ast.ListComp, ast.SetComp, ast.GeneratorExp)):
+                return param_options(expr.elt, seen, item=True)
+        return {empty}
+
+    def decorated_cases(decorators, cases):
+        for decorator in decorators:
+            decorator, seen = deref(decorator)
+            mark = resolve_mark(decorator, seen)
+            if mark in relevant_marks:
+                cases = {case | {mark} for case in cases}
+            elif mark == "parametrize" and isinstance(decorator, ast.Call):
+                values = decorator.args[1] if len(decorator.args) > 1 else keyword(decorator, "argvalues")
+                options = param_options(values)
+                cases = {case | marks for case, marks in product(cases, options or {empty})}
+        return cases
+
+    def test_cases(body, cases, prefix=""):
+        for node in body:
+            if isinstance(node, ast.ClassDef) and node.name.startswith("Test"):
+                class_cases = decorated_cases(node.decorator_list, cases)
+                yield from test_cases(node.body, class_cases, f"{prefix}{node.name}::")
+            elif isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and node.name.startswith("test_"):
+                yield f"{path}::{prefix}{node.name}", decorated_cases(node.decorator_list, cases)
+
+    module_cases = mark_options(bindings.get("pytestmark"))
+    errors = []
+    for name, cases in list(test_cases(tree.body, module_cases)) or [(path, module_cases)]:
+        conflicts = set().union(*(case & slow_marks for case in cases if "source_scan" in case))
+        if conflicts:
+            errors.append(f"{name}: source_scan conflicts with {', '.join(sorted(conflicts))}")
+    return errors
+
+
+def test_contract_source_scan_tests_are_not_slow():
+    errors = []
+    for path in sorted((ROOT / "tests" / "contracts").rglob("*.py")):
+        relative = path.relative_to(ROOT).as_posix()
+        errors.extend(slow_source_scan_violations(path.read_text(encoding="utf-8"), relative))
+    assert not errors, "\n" + "\n".join(errors)
 
 
 def test_source_reading_tests_are_marked():
@@ -392,3 +525,210 @@ def test_sheet_impedance_depends_on_module_level_hit_propagation():
     isolated = "import pytest\n" + ast.unparse(function)
     assert scan_source(isolated).tests[0].hit_line is None
     assert next(test for test in scan_source(source, path).tests if test.name == name).hit_line is not None
+
+
+@pytest.mark.parametrize("marker", ["slow", "slow_physics"])
+def test_slow_source_scan_function_marks(marker):
+    source = f"""\
+import pytest
+@pytest.mark.source_scan
+@pytest.mark.{marker}()
+async def test_scan():
+    pass
+"""
+    assert slow_source_scan_violations(source, "test_example.py") == [
+        f"test_example.py::test_scan: source_scan conflicts with {marker}"
+    ]
+
+
+@pytest.mark.parametrize("has_test", [False, True])
+def test_slow_source_scan_module_marks(has_test):
+    source = "import pytest\npytestmark = [pytest.mark.slow, pytest.mark.source_scan]\n"
+    name = "test_example.py"
+    if has_test:
+        source += "def test_scan():\n    pass\n"
+        name += "::test_scan"
+    assert slow_source_scan_violations(source, "test_example.py") == [f"{name}: source_scan conflicts with slow"]
+
+
+def test_slow_source_scan_split_module_marks():
+    source = """\
+import pytest as pt
+pytestmark = pt.mark.slow
+@pt.mark.source_scan
+def test_scan():
+    pass
+"""
+    assert slow_source_scan_violations(source, "test_example.py") == [
+        "test_example.py::test_scan: source_scan conflicts with slow"
+    ]
+
+
+@pytest.mark.parametrize("class_mark,method_mark", [("slow", "source_scan"), ("source_scan", "slow")])
+def test_slow_source_scan_class_marks(class_mark, method_mark):
+    source = f"""\
+from pytest import mark
+@mark.{class_mark}
+class TestScan:
+    @mark.{method_mark}
+    def test_scan(self):
+        pass
+"""
+    assert slow_source_scan_violations(source, "test_example.py") == [
+        "test_example.py::TestScan::test_scan: source_scan conflicts with slow"
+    ]
+
+
+@pytest.mark.parametrize(
+    "function_mark,parameter_marks",
+    [
+        ("", "[mark.source_scan, mark.slow]"),
+        ("@mark.source_scan\n", "mark.slow"),
+        ("@mark.slow\n", "mark.source_scan"),
+    ],
+)
+def test_slow_source_scan_parameter_marks(function_mark, parameter_marks):
+    source = f"""\
+from pytest import mark, param
+{function_mark}@mark.parametrize("value", [param("a", marks={parameter_marks})])
+def test_scan(value):
+    pass
+"""
+    assert slow_source_scan_violations(source, "test_example.py") == [
+        "test_example.py::test_scan: source_scan conflicts with slow"
+    ]
+
+
+def test_slow_source_scan_stacked_parametrize():
+    source = """\
+import pytest
+@pytest.mark.parametrize("x", [pytest.param(1, marks=pytest.mark.source_scan), 2])
+class TestScan:
+    @pytest.mark.parametrize("y", [pytest.param(3), pytest.param(4, marks=pytest.mark.slow_physics)])
+    def test_scan(self, x, y):
+        pass
+"""
+    assert slow_source_scan_violations(source, "test_example.py") == [
+        "test_example.py::TestScan::test_scan: source_scan conflicts with slow_physics"
+    ]
+
+
+def test_slow_source_scan_named_and_conditional_parametrize():
+    source = """\
+from pytest import mark as tag, param as case
+MODULE_MARKS = {tag.source_scan}
+pytestmark: set = MODULE_MARKS
+SLOW_MARKS = (tag.slow, tag.slow_physics)
+VALUES = [case(v) if v == 0 else case(v, marks=SLOW_MARKS) for v in range(2)]
+@tag.parametrize(argnames="value", argvalues=VALUES)
+def test_scan(value):
+    pass
+"""
+    assert slow_source_scan_violations(source, "test_example.py") == [
+        "test_example.py::test_scan: source_scan conflicts with slow, slow_physics"
+    ]
+
+
+def test_slow_source_scan_distinct_cases_stay_separate():
+    source = """\
+import pytest
+@pytest.mark.parametrize("value", (
+    pytest.param("a", marks=pytest.mark.source_scan),
+    pytest.param("b", marks=pytest.mark.slow),
+))
+def test_distinct_parameters(value):
+    pass
+@pytest.mark.source_scan
+def test_scan():
+    pass
+@pytest.mark.slow
+def test_slow():
+    pass
+"""
+    assert slow_source_scan_violations(source, "test_example.py") == []
+
+
+@pytest.mark.parametrize("binding,decorator,parameters", [
+    ("SLOW = pytest.mark.slow", "SLOW", ""),
+    ("SLOW = pytest.mark.slow", "SLOW()", ""),
+    ('LANES = pytest.mark.parametrize("x", [pytest.param(1, marks=pytest.mark.slow)])', "LANES", "x"),
+])
+def test_slow_source_scan_bound_decorators(binding, decorator, parameters):
+    source = f"""\
+import pytest
+{binding}
+@pytest.mark.source_scan
+@{decorator}
+def test_scan({parameters}):
+    pass
+"""
+    assert slow_source_scan_violations(source, "test_example.py") == [
+        "test_example.py::test_scan: source_scan conflicts with slow"
+    ]
+
+
+@pytest.mark.parametrize("base,marks", [
+    ("[pytest.mark.source_scan]", "BASE + [pytest.mark.slow]"),
+    ("{pytest.mark.source_scan}", "BASE | {pytest.mark.slow}"),
+    ("[pytest.mark.source_scan]", "[*BASE, pytest.mark.slow]"),
+    ("[pytest.mark.source_scan]", "list(BASE + [pytest.mark.slow])"),
+])
+def test_slow_source_scan_composed_marks(base, marks):
+    source = f"""\
+import pytest
+BASE = {base}
+pytestmark = {marks}
+def test_scan():
+    pass
+"""
+    assert slow_source_scan_violations(source, "test_example.py") == [
+        "test_example.py::test_scan: source_scan conflicts with slow"
+    ]
+
+
+@pytest.mark.parametrize("arguments", [
+    "[pytest.param(1)] + [pytest.param(2, marks=pytest.mark.slow)]",
+    "{1} | {pytest.param(2, marks=pytest.mark.slow)}",
+    "tuple(pytest.param(v, marks=pytest.mark.slow) for v in range(2))",
+    "[0, *EXTRA]",
+])
+def test_slow_source_scan_composed_argvalues(arguments):
+    source = f"""\
+import pytest
+EXTRA = [pytest.param(2, marks=pytest.mark.slow)]
+VALUES = {arguments}
+@pytest.mark.source_scan
+@pytest.mark.parametrize("x", VALUES)
+def test_scan(x):
+    pass
+"""
+    assert slow_source_scan_violations(source, "test_example.py") == [
+        "test_example.py::test_scan: source_scan conflicts with slow"
+    ]
+
+
+def test_slow_source_scan_cyclic_bindings():
+    source = """\
+import pytest
+FIRST = SECOND
+SECOND = FIRST
+pytestmark = [*FIRST, pytest.mark.source_scan]
+@SECOND()
+@pytest.mark.parametrize("x", [*FIRST, 0])
+def test_scan(x):
+    pass
+"""
+    assert slow_source_scan_violations(source, "test_example.py") == []
+
+
+def test_slow_source_scan_folds_many_conditional_marks():
+    marks = ", ".join(["pytest.mark.slow if flag else pytest.mark.source_scan"] * 40)
+    source = f"""\
+import pytest
+pytestmark = [{marks}]
+def test_scan():
+    pass
+"""
+    assert slow_source_scan_violations(source, "test_example.py") == [
+        "test_example.py::test_scan: source_scan conflicts with slow"
+    ]
