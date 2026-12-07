@@ -81,7 +81,7 @@ class SheetCoverage(NamedTuple):
 
 def box_axis_sheet_edges(nodes, lo, hi):
     """Cover an edge when both endpoints lie in the closed drawn span."""
-    xp = jnp if is_tracer(nodes) else np
+    xp = jnp if any(is_tracer(v) for v in (nodes, lo, hi)) else np
     nodes = xp.asarray(nodes) if is_tracer(nodes) else np.asarray(nodes, dtype=np.float64)
     left, right = nodes[:-1], nodes[1:]
     width = right - left
@@ -95,9 +95,13 @@ def edge_endpoints(edges, xp=np):
 
 
 def box_axis_sheet_nodes(nodes, lo, hi):
-    """Return the endpoint nodes of covered Box segments."""
-    return edge_endpoints(
-        box_axis_sheet_edges(nodes, lo, hi), jnp if is_tracer(nodes) else np)
+    """Retain closed-span nodes, including rows that own no whole edge."""
+    xp = jnp if any(is_tracer(v) for v in (nodes, lo, hi)) else np
+    nodes = xp.asarray(nodes) if xp is jnp else np.asarray(nodes, dtype=np.float64)
+    widths = xp.diff(nodes)
+    width = xp.min(widths) if len(nodes) > 1 else 1.0
+    return ((nodes >= lo - node_tie_tol(lo, width, nodes.dtype)) &
+            (nodes <= hi + node_tie_tol(hi, width, nodes.dtype)))
 
 
 def enclosed_faces(edge_u, edge_v):
@@ -123,7 +127,8 @@ def sheet_edge_coverage(shape, grid, *, normal_axis, plane, coords, cell_sizes):
         return coords[t] + k * float(grid.domain[t]) if k else coords[t]
 
     if isinstance(shape, Box):
-        edges = []
+        edges, node_masks = [], []
+        xp = jnp if any(is_tracer(v) for v in (*coords, *shape.corner_lo, *shape.corner_hi)) else np
         for t, offsets in zip(tangents, images):
             covered = box_axis_sheet_edges(coords[t], shape.corner_lo[t], shape.corner_hi[t])
             for k in offsets:
@@ -131,11 +136,13 @@ def sheet_edge_coverage(shape, grid, *, normal_axis, plane, coords, cell_sizes):
                     covered = covered | box_axis_sheet_edges(
                         shifted(t, k), shape.corner_lo[t], shape.corner_hi[t])
             edges.append(covered)
-        xp = jnp if any(is_tracer(line) for line in coords) else np
+            selected = xp.zeros(len(coords[t]), dtype=bool)
+            for k in offsets:
+                selected = selected | box_axis_sheet_nodes(
+                    shifted(t, k), shape.corner_lo[t], shape.corner_hi[t])
+            node_masks.append(selected)
         eu, ev = edges
-        nu, nv = (edge_endpoints(e, xp) if len(coords[t]) > 1 else
-                  ((coords[t] >= shape.corner_lo[t]) & (coords[t] <= shape.corner_hi[t]))
-                  for t, e in zip(tangents, edges))
+        nu, nv = node_masks
         edge_u, edge_v = eu[:, None] & nv[None, :], nu[:, None] & ev[None, :]
     else:
         traced = any(is_tracer(line) for line in coords)
@@ -177,6 +184,8 @@ def sheet_edge_coverage(shape, grid, *, normal_axis, plane, coords, cell_sizes):
                  xp.pad(edge_u, ((1, 0), (0, 0))) |
                  xp.pad(edge_v, ((0, 0), (0, 1))) |
                  xp.pad(edge_v, ((0, 0), (1, 0))))
+    if isinstance(shape, Box):
+        footprint = nu[:, None] & nv[None, :]
     return SheetCoverage(edge_u, edge_v, footprint, enclosed_faces(edge_u, edge_v))
 
 

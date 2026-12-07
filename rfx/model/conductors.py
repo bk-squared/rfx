@@ -557,10 +557,6 @@ def solve_conductors(sim, grid, *, nonuniform=False, preflight=None, n_devices=1
     from rfx.model.source_admission import conductor_operator, refuse_dead_soft_sources, refuse_shorted_lumped_rlc
     with jax.ensure_compile_time_eval():
         root = realized_conductors(sim, grid, nonuniform=nonuniform, mode="solve", n_devices=n_devices)
-        refuse_dead_soft_sources(sim, root)
-        smoothing, conformal = realization_options or (False, False)
-        refuse_shorted_lumped_rlc(sim, root, operator=conductor_operator(
-            smoothing=smoothing, conformal=conformal))
     # The prepared owner survives transfer to slabs; the assembly view need not.
     root = replace(root)
     from rfx.model.realization_table import bind_table
@@ -570,6 +566,11 @@ def solve_conductors(sim, grid, *, nonuniform=False, preflight=None, n_devices=1
     object.__setattr__(root.realization_table, "not_evaluated_reason", realization_not_evaluated)
     if not report_only:
         admit_table(sim, root, options=realization_options)
+    with jax.ensure_compile_time_eval():
+        refuse_dead_soft_sources(sim, root)
+        smoothing, conformal = realization_options or (False, False)
+        refuse_shorted_lumped_rlc(sim, root, operator=conductor_operator(
+            smoothing=smoothing, conformal=conformal))
     if preflight is not None:
         sim._auto_preflight(conductors=root, **preflight)
     return root
