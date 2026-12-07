@@ -1,6 +1,6 @@
 """Waveguide travelling waves and S-parameter extraction.
 
-``_S21_PHASE_MAG_FLOOR`` is an absolute magnitude floor on the unit scattering scale.
+``WAVEGUIDE_PHASE_MAG_FLOOR`` is an absolute magnitude floor on the unit scattering scale.
 """
 
 from __future__ import annotations
