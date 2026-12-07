@@ -163,16 +163,23 @@ def nominal_geometry_grid(grid):
     from rfx._internal._grid_metric import node_tie_tol
     from rfx._traced_check import traced_check
     from rfx.model.graded_admission import nominal_cells
-    from rfx.model.graded_grid import host_nominal_grid
-
     axes = []
+    fields = {}
     for axis, name in enumerate("xyz"):
         widths = grid._axis_store(axis)
         if not is_tracer(widths):
             continue
+        store, exact = (("dx_arr", "dx_arr_f64"), ("dy_arr", "dy_arr_f64"),
+                        ("dz", "dz_f64"))[axis]
+        concrete = grid._axis_exact(axis)
+        if concrete is not None and not is_tracer(concrete):
+            fields[store] = np.asarray(concrete)
+            continue
         nominal = host_read((("Simulation.__init__", f"d{name}_profile"),), widths,
                             nominal=nominal_cells(grid, axis, padded=True))
         axes.append((name, widths, nominal))
+        fields[store] = np.asarray(nominal)
+        fields[exact] = np.asarray(nominal, dtype=np.float64)
 
     for name, widths, nominal in axes:
         def check(actual, expected=nominal, axis_name=name):
@@ -184,7 +191,7 @@ def nominal_geometry_grid(grid):
                     "used by the geometry check")
 
         traced_check("nominal_profiles", f"geometry widths on {name}", check, widths)
-    return host_nominal_grid(grid)
+    return grid._replace(**fields) if fields else grid
 
 
 def _value_rows(value):

@@ -58,12 +58,15 @@ def test_msl_nonuniform_line_refuses_inside_jit():
         jax.jit(run)(jnp.asarray(eps)).block_until_ready()
 
 
-@pytest.mark.parametrize("transform", [jax.jit, jax.grad])
+@pytest.mark.parametrize("transform", [jax.jit, jax.grad,
+                                        lambda f: lambda x: jax.jvp(f, (x,), (jnp.ones_like(x),))[0],
+                                        lambda f: lambda x: jax.vmap(f)(x[None])],
+                         ids=["jit", "grad", "jvp", "vmap"])
 @pytest.mark.parametrize("declared", [False, True])
 def test_film_on_traced_graded_mesh(transform, declared):
     from rfx.model.thin_conductors import admit_dc_film
 
-    nominal = np.array([.0003, .0007] * 4)
+    nominal = np.array([.0005, .0005, .0003, .0007, .0003, .0007, .0005, .0005])
     observed = []
 
     def run(profile):
@@ -85,7 +88,7 @@ def test_film_on_traced_graded_mesh(transform, declared):
 def test_nominal_geometry_width_mismatch_refuses():
     from rfx.model.thin_conductors import admit_dc_film
 
-    nominal = np.array([.0003, .0007] * 4)
+    nominal = np.array([.0005, .0005, .0003, .0007, .0003, .0007, .0005, .0005])
 
     def run(profile):
         sim = Simulation(12e9, (.004, .004, .004), dx=.0005,
@@ -95,7 +98,24 @@ def test_nominal_geometry_width_mismatch_refuses():
                       sim._build_nonuniform_grid(), snap="declared")
         return profile.sum()
 
-    changed = np.array([.0004, .0006] + [.0003, .0007] * 3)
+    changed = np.array([.0005, .0005, .0004, .0006, .0003, .0007, .0005, .0005])
+    with pytest.raises(jax.errors.JaxRuntimeError, match="nominal_profiles.*realized cell widths"):
+        jax.jit(run)(jnp.asarray(changed)).block_until_ready()
+
+
+def test_preflight_nominal_geometry_width_mismatch_refuses():
+    nominal = np.array([.0005, .0005, .0003, .0007, .0003, .0007, .0005, .0005])
+
+    def run(profile):
+        sim = Simulation(12e9, (.004, .004, .004), dx=.0005,
+                         dx_profile=profile, nominal_profiles={"x": nominal},
+                         boundary="pec", cpml_layers=0)
+        sim.add_material("metal", eps_r=1., sigma=1e10)
+        sim.add(Box((.001, .001, .001), (.003, .003, .00125)), material="metal")
+        sim.preflight(check_ntff=False, check_resolution=False)
+        return profile.sum()
+
+    changed = np.array([.0005, .0005, .0004, .0006, .0003, .0007, .0005, .0005])
     with pytest.raises(jax.errors.JaxRuntimeError, match="nominal_profiles.*realized cell widths"):
         jax.jit(run)(jnp.asarray(changed)).block_until_ready()
 
@@ -153,7 +173,7 @@ def test_flux_on_traced_axis_refuses_before_steps(transform):
 
 @pytest.mark.parametrize("declared", [False, True])
 def test_preflight_pec_uses_declared_graded_mesh(declared):
-    nominal = np.array([.0003, .0007] * 4)
+    nominal = np.array([.0005, .0005, .0003, .0007, .0003, .0007, .0005, .0005])
     reports, nodes = [], []
 
     def run(profile):
@@ -172,7 +192,7 @@ def test_preflight_pec_uses_declared_graded_mesh(declared):
     codes = [issue.code for issue in reports[0]]
     if declared:
         assert "campaign_statics_traced_mesh" not in codes
-        np.testing.assert_allclose(nodes[0][:5], [0., .0003, .001, .0013, .002],
+        np.testing.assert_allclose(nodes[0][:5], [0., .0005, .001, .0013, .002],
                                    rtol=1e-6, atol=1e-12)
     else:
         assert "campaign_statics_traced_mesh" in codes
