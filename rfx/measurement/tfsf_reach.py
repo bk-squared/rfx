@@ -1,5 +1,6 @@
 """Travel from the realized TF/SF launch to its box and recorded points."""
 from itertools import product
+from dataclasses import dataclass
 
 import numpy as np
 
@@ -34,14 +35,20 @@ def tfsf_corner_paths(cfg, grid, *, inset=0):
     return corners, paths
 
 
+@dataclass(frozen=True)
+class TFSFReach:
+    """Serializable realized corner paths, with the existing transit rule."""
+    corners: object
+    paths: object
+
+    def __call__(self, points):
+        if points is None:
+            return float(np.max(self.paths))
+        distances = np.linalg.norm(self.corners[:, None, :] - np.asarray(points)[None, :, :], axis=-1)
+        return float(np.max(self.paths + np.max(distances, axis=1)))
+
+
 def tfsf_reach(cfg, grid):
     """Return a reach callable; None reads incident transit through the box."""
     corners, paths = tfsf_corner_paths(cfg, grid)
-
-    def reach(points):
-        if points is None:
-            return float(np.max(paths))
-        distances = np.linalg.norm(corners[:, None, :] - np.asarray(points)[None, :, :], axis=-1)
-        return float(np.max(paths + np.max(distances, axis=1)))
-
-    return reach
+    return TFSFReach(corners, paths)

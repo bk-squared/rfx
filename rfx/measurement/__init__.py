@@ -95,6 +95,7 @@ from rfx.measurement.waveguide_s import (
 )
 
 __all__ = [
+    "result_probe_info",
     "admit_waveguide_entries",
     "admit_waveguide_planes",
     "assemble_graded_result",
@@ -153,3 +154,5 @@ __all__ = [
     "waveguide_plane_positions",
     "with_graded_records",
 ]
+
+from rfx.measurement.record_end import result_probe_info

@@ -276,7 +276,7 @@ class _ExecuteMixin:
 
     def _settling_probe_selection(self, result):
         """Read probe provenance from the realized record-end drive region."""
-        from rfx.measurement.record_end import result_probe_info
+        from rfx.measurement import result_probe_info
         return result_probe_info(self, result)
 
     def _attach_run_settling_witness(self, result, *, n_steps=None,
