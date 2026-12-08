@@ -252,13 +252,19 @@ def admit_dc_film(shape, grid, *, snap='strict', emit=True, judge_area=True):
         normal = sheet_normal_axis(lo, hi)
         with jax.ensure_compile_time_eval():
             mask = dc_cell_mask(shape, grid)
-            if any(is_tracer(v) for v in jax.tree_util.tree_leaves(
-                    (lo, hi, _grid_coords(grid), mask))):
+            from rfx._traced_inputs import NotJudgedTraced, host_read, nominal_geometry_grid
+            try:
+                host_read((("Box", "corner_lo"), ("Box", "corner_hi")), (lo, hi))
+                host_grid = nominal_geometry_grid(grid) if hasattr(grid, "_axis_store") else grid
+                host_mask = dc_cell_mask(shape, host_grid) if host_grid is not grid else mask
+                host_read((("Box", "corner_lo"), ("Box", "corner_hi")),
+                          (_grid_coords(host_grid), host_mask))
+            except NotJudgedTraced:
                 not_judged(None, "warn_dc_films")
                 return DCFilmGeometry(mask, normal, None, None)
-            realized, declared = dc_footprint_areas(shape, grid, mask, normal)
+            realized, declared = dc_footprint_areas(shape, host_grid, host_mask, normal)
         if judge_area:
-            _check_dc_area(shape, grid, normal, realized, declared, snap=snap, emit=emit)
+            _check_dc_area(shape, host_grid, normal, realized, declared, snap=snap, emit=emit)
         return DCFilmGeometry(mask, normal, realized, declared)
     if lo is None or hi is None:
         raise DCFilmAdmissionError(
