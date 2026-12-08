@@ -53,7 +53,7 @@ from __future__ import annotations
 
 import math
 from collections.abc import Callable, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any
 
 import jax
@@ -278,6 +278,7 @@ class GradientRecordLengthWitness:
     floor_frac: float
     observable_is_scalar: bool
     observable_is_complex: bool
+    record_end_status: dict[int, str] = field(default_factory=dict)
 
     def summary(self) -> str:
         """One line for a log or a PR body."""
@@ -314,8 +315,15 @@ def gradient_record_length_witness(
     factor: float = 2.0,
     has_aux: bool = False,
     floor_frac: float = 1e-3,
+    record_check: Callable[[Any, int], Any] | None = None,
 ) -> GradientRecordLengthWitness:
     """Is this gradient converged in RECORD LENGTH, not just in value?
+
+    ``record_check(params, n)`` optionally judges an untraced primal request
+    with the same design at each length, costing one extra forward per length.
+    For example, ``lambda p, n: designed_sim(p).run(n_steps=n).record_end``.
+    Without it the records are not judged and ``record_end_status`` is empty.
+    Record judgements do not change the caller's gradient tolerance verdict.
 
     Differentiates ``objective`` at ``n_steps`` and again at
     ``ceil(factor * n_steps)`` and asks whether the gradient VECTOR moved.
@@ -542,6 +550,14 @@ def gradient_record_length_witness(
         v_den > 0.0, np.abs(v_l - v_s) / np.where(v_den > 0.0, v_den, 1.0), 0.0
     )
 
+    record_end_status = {}
+    if record_check is not None:
+        from rfx.measurement.record_end import warn_record_end
+        for length in (n_steps, n_steps_long):
+            judgement = record_check(params, length)
+            record_end_status[length] = judgement.status
+            warn_record_end(judgement, f"gradient witness n={length}")
+
     return GradientRecordLengthWitness(
         n_steps=n_steps,
         n_steps_long=n_steps_long,
@@ -570,6 +586,7 @@ def gradient_record_length_witness(
         floor_frac=floor_frac,
         observable_is_scalar=short.is_scalar,
         observable_is_complex=is_complex,
+        record_end_status=record_end_status,
     )
 
 

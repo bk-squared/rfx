@@ -186,6 +186,12 @@ class RingdownForwardResult:
         return select_pole(poles, mask, f_target, self._pole_window_s())
 
     @property
+    def judged_status(self) -> str | None:
+        """Host report judgement, unavailable while the result is traced."""
+        report = self.report
+        return None if report is None else "OK" if report.ok else "UNJUDGED"
+
+    @property
     def report(self) -> RingdownReport | None:
         if self._report is not None:
             return self._report

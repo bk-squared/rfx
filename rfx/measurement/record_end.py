@@ -1108,3 +1108,19 @@ def record_end_error(records, dt, source_end, freqs, *, identification: Identifi
         record_end_error_second_per_entry=second_errors,
         tails_per_channel={k: v[0] for k, v in aligned_tails.items()},
         second_tails_per_channel={k: v[1] for k, v in aligned_tails.items()})
+
+
+def warn_record_end(judgement, reader):
+    """Emit one scoped host warning for a nonpassing record judgement."""
+    if judgement.status == 'pass':
+        return
+    import warnings
+    from rfx.errors import AccuracyWarning
+    from rfx._warning_origin import user_stacklevel
+    status = judgement.status
+    if status == 'cannot judge':
+        reasons = [reason for verdict in judgement.verdict.values()
+                   for reason in verdict.reasons if reason.startswith('cannot judge:')]
+        status = reasons[0] if reasons else 'cannot judge: no delivered bin'
+    warnings.warn(f'rfx record end [{reader}]: {status}', AccuracyWarning,
+                  stacklevel=user_stacklevel())

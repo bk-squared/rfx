@@ -417,6 +417,11 @@ class RingdownResult(NamedTuple):
     stop: object = None
     probe_spectra: np.ndarray | None = None
 
+    @property
+    def judged_status(self) -> str:
+        """Host record judgement; the completion arrays retain their own status."""
+        return "OK" if self.report.ok else "UNJUDGED"
+
 
 
 
