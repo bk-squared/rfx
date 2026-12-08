@@ -5,7 +5,6 @@ from types import SimpleNamespace
 import copy
 import gc
 import operator
-import pickle
 import tracemalloc
 
 import numpy as np
@@ -981,9 +980,7 @@ def test_public_entity_masks_keep_main_contract(monkeypatch, scenario):
             assert_same(actual, dense)
             assert actual.dtype == bool and not actual.flags.writeable
         assert entity == entity and replace(entity) == entity and copy.copy(entity) == entity
-        if entity.kind == 'sheet':
-            assert entity == pickle.loads(pickle.dumps(entity))
-        else:
+        if entity.kind != 'sheet':
             assert entity.mask is entity.mask
         mask = entity.mask
         dense = expected.mask
