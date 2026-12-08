@@ -117,6 +117,12 @@ def test_calculator_refuses_layout_keywords(entry,keyword,value,message):
                 opposite=grid.shape[2]-grid.pad_z_hi-2,freq_max=4.5e9,layout_tolerance=1e-2,**{keyword:value})
 
 
+def test_calculator_follows_port_layout_tolerance():
+    sim=scene(tolerance=1e-3)
+    with pytest.raises(RfxRefusal,match='differs from the port declaration'):
+        sim.compute_coaxial_line_reflection(termination='short',n_steps=3,layout_tolerance=1e-2)
+
+
 @pytest.mark.parametrize('value',[0.,.005,True])
 def test_refuses_undeclared_layout_tolerance(value):
     with pytest.raises(RfxUnsupported,match='1e-2 or 1e-3'):
@@ -139,8 +145,10 @@ def test_nonpropagating_masks_every_wave(prefer):
     assert int(valid.status_code)==STATUS_OK
     assert not bool(out.propagating_ok)
     assert int(out.status_code)==STATUS_NOT_PROPAGATING
-    for value in (out.reflection,out.forward_amp,out.backward_amp):
+    for value in (out.gamma,out.reflection,out.forward_amp,out.backward_amp):
         assert np.isnan(np.real(value)) and np.isnan(np.imag(value))
+    assert np.isnan(float(out.fit_residual))
+    assert np.isfinite(complex(valid.gamma)) and np.isfinite(float(valid.fit_residual))
     lossy=coaxial_line_reflection_from_plane_voltages(z,bad,reference_plane_m=0.,lossy=True,_prefer_jnp=prefer)
     assert bool(lossy.propagating_ok)
     assert int(lossy.status_code)==STATUS_NOT_APPLICABLE_LOSSY
@@ -257,7 +265,7 @@ def test_lossless_short_spectral_pin(dz,minimum):
     steps=100*int(np.ceil(.6*minimum))
     run=sim.run(n_steps=steps,s_param_freqs=np.linspace(1.5e9,4.5e9,11),skip_preflight=True)
     calculator=scene(dz=dz,length=(minimum+6)*dz,tolerance=1e-3).compute_coaxial_line_reflection(
-        termination='short',n_steps=steps,freqs=np.linspace(1.5e9,4.5e9,11),layout_tolerance=1e-3)
+        termination='short',n_steps=steps,freqs=np.linspace(1.5e9,4.5e9,11))
     for name,s11 in [('run',run.s_params),('calculator',calculator.s11)]:
         assert np.isfinite(s11).all()
         error=float(np.max(abs(abs(s11)-1)))
@@ -309,7 +317,7 @@ def test_feed_end_isolation_pin(dz,minimum):
     assert difference<1e-5
 
 
-def transition_scene():
+def transition_scene(tolerance=1e-2):
     ground,height=.045,.0003
     sim=Simulation(snap='declared',freq_max=16e9,domain=(.0125,.0034,.05),dx=.0001,cpml_layers=8,boundary='cpml')
     sim.add_material('sub',eps_r=3.66)
@@ -318,7 +326,7 @@ def transition_scene():
         sim.add(Box((x0,y0,ground),(x1,y1,ground)),material='pec')
     sim.add(Box((.001,.0014,ground+height),(.0125,.002,ground+height)),material='pec')
     sim.add(Cylinder(center=(.001,.0017,ground+height/2),radius=.0002,height=height,axis='z'),material='pec')
-    sim.add_coaxial_port((.001,.0017,ground),face='bottom',pin_radius=.0002,outer_radius=.0006)
+    sim.add_coaxial_port((.001,.0017,ground),face='bottom',pin_radius=.0002,outer_radius=.0006,layout_tolerance=tolerance)
     sim.add_msl_port((.011,.0017,ground),width=.0006,height=height,direction='-x',impedance=50.,eps_r_sub=3.66,mode='laplace')
     return sim
 
@@ -429,8 +437,8 @@ def test_calculator_tolerance_reaches_realized_planes(monkeypatch,entry):
         seen.extend(kw['ends'])
         return original(*args,**kw)
     monkeypatch.setattr(calculators,'build_coax_line',capture)
-    sim=transition_scene() if entry=='compute_coax_msl_transition' else scene(dz=.5e-3)
-    kw=dict(layout_tolerance=1e-3)
+    sim=transition_scene(1e-3) if entry=='compute_coax_msl_transition' else scene(dz=.5e-3,tolerance=1e-3)
+    kw={}
     if entry=='compute_coax_msl_transition':
         kw.update(junction_x=.001,eps_r_sub=3.66,skip_preflight=True,strict_passivity=False,
             msl_probe_count=9,msl_probe_start_cells=4,msl_probe_spacing_cells=10)

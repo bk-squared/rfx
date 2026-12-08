@@ -50,6 +50,12 @@ def _permittivity(grid, port, eps_scale, low, high):
 def _rule(grid, port, freq_max, tolerance, spacing, eps_scale, low, high):
     if not grid.is_constant(2):
         raise RfxUnsupported('coaxial line: non-uniform z cells are unsupported')
+    declared = port.layout_tolerance
+    if tolerance is None:
+        tolerance = declared
+    elif tolerance != declared:
+        raise RfxRefusal(f'coaxial line: layout_tolerance={tolerance!r} differs from the port declaration {declared!r}; '
+                         'declare it once on add_coaxial_port')
     dz = float(grid.dx)
     eps_r = _permittivity(grid, port, eps_scale, low, high)
     args = dict(inner_radius=port.pin_radius, outer_radius=port.outer_radius,

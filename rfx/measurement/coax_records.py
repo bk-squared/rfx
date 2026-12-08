@@ -561,10 +561,10 @@ def _coaxial_line_reflection_jnp(
         inc_ok, v_ref / jnp.where(inc_ok, v_inc, 1.0), jnp.asarray(jnp.nan + 1j * jnp.nan)
     )
     return CoaxialLineReflection(
-        gamma=gamma,
+        gamma=jnp.where(prop_ok, gamma, jnp.nan + 1j * jnp.nan),
         reflection=reflection,
         recurrence_residual=rec_resid,
-        fit_residual=fit_resid,
+        fit_residual=jnp.where(prop_ok, fit_resid, jnp.nan),
         forward_amp=jnp.where(prop_ok, v_inc, jnp.nan + 1j * jnp.nan),
         backward_amp=jnp.where(prop_ok, v_ref, jnp.nan + 1j * jnp.nan),
         propagating_ok=prop_ok,
@@ -670,10 +670,10 @@ def coaxial_line_reflection_from_plane_voltages(
     safe_inc = np.where(prop_ok and abs(v_inc) > 0.0, v_inc, 1.0 + 0j)
     reflection = np.where(prop_ok and abs(v_inc) > 0.0, v_ref / safe_inc, complex(np.nan, np.nan))
     return CoaxialLineReflection(
-        gamma=complex(gamma),
+        gamma=complex(gamma) if prop_ok else complex(np.nan, np.nan),
         reflection=complex(reflection),
         recurrence_residual=rec_resid,
-        fit_residual=fit_resid,
+        fit_residual=fit_resid if prop_ok else float('nan'),
         forward_amp=complex(np.where(prop_ok, v_inc, complex(np.nan, np.nan))),
         backward_amp=complex(np.where(prop_ok, v_ref, complex(np.nan, np.nan))),
         propagating_ok=prop_ok,
