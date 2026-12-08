@@ -153,6 +153,9 @@ def msl_time_channels(plane_records, voltage_names, current_names, stencils,
 
 def combine_witness_details(*rows):
     """Combine witnesses for spectra assembled from multiple runs."""
+    if any('_modal_request' in row for row in rows):
+        return dict(status='cannot judge', reason='cannot judge: delivery pending',
+                    db=float('nan'), runs=rows)
     if rows and all(row.get('record_end') is not None for row in rows):
         from rfx.measurement.record_end import _merge_record_end_runs, apply_record_end_witness
         judgement = _merge_record_end_runs(rows[0]['record_end'], [row['record_end'] for row in rows[1:]])

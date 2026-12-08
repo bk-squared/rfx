@@ -59,14 +59,20 @@ def settling_db_from_named_records(named_records, *, dt=None, freqs=None,
 
 
 def settling_db_from_port_records(final_cfgs, *, freqs=None, freq_max=None,
-                                   return_detail: bool = False, reader=None, grid=None,
+                                   return_detail: bool = False, reader=None, grid=None, _defer=False,
                                    echo_bound: Mapping[str, float | str | None] | None = None):
     """Legacy modal diagnostics read the common host judgement.
 
     Production readers supply the realized grid. Older direct callers retain
     their physical modal plane coordinates and the same numerical budget.
+    ``_defer`` retains operands for a calculator frame to judge with final S.
     """
     from rfx.measurement._modal_record_end import modal_record_end
+    if _defer:
+        detail = dict(status="cannot judge", reason="cannot judge: delivery pending", db=float("nan"),
+                      _modal_request=dict(configs=tuple(final_cfgs), grid=grid, freqs=freqs,
+                                          freq_max=freq_max, reader=reader, echo_bound=echo_bound))
+        return (float("nan"), detail) if return_detail else float("nan")
     db, detail = modal_record_end(tuple(final_cfgs), grid=grid, freqs=freqs,
                                   freq_max=freq_max, reader=reader, echo_bound=echo_bound)
     return (db, detail) if return_detail else db

@@ -10,6 +10,7 @@ from rfx._traced_inputs import admit_traced_inputs
 from rfx._internal._precision import resolve_coefficient_dtype
 from rfx.measurement.calculator_drive import calculator_drive
 
+from rfx.measurement._modal_record_end import ModalRecordRequests, finish_modal_records
 from rfx.sparams import _waveguide_stages
 
 from rfx.errors import AccuracyWarning, RfxUnsupported
@@ -51,7 +52,6 @@ from rfx.api._spec import (
 
 from rfx.sparams._common import (
     _finalize_sparam_result,
-    _warn_if_ringdown_truncated,
     _warn_junction_probe_clearance,
     _warn_junction_cpml_thickness,
     _warn_ntff_box_dropped,
@@ -576,9 +576,6 @@ def compute_waveguide_s_matrix(
             np, raw_cfgs, ref_aniso_eps, ref_aniso_inv_eps, ref_conformal, reference_medium, resolve_reported_planes,
             self, waveguide_plane_positions, debye_spec, lorentz_spec, subpixel_smoothing,
         )
-        _warn_if_ringdown_truncated(
-            settling_db_mm, tuple(port_names_mm), num_periods=float(num_periods),
-            witnesses=settling_details_mm)
         _res_mm = realization_result(
             realized_geometry=realization_record,
             s_params=s_params,
@@ -596,6 +593,9 @@ def compute_waveguide_s_matrix(
             check_reciprocity=True,
             passivity_tol=2.0 if normalize is False else 0.10,
         )
+        completed = completed._replace(
+            settling_db=finish_modal_records(completed.s_params, settling_details_mm, final=True, warn=True),
+            settling_witness=tuple(settling_details_mm))
         release_inspection(self)
         return completed
 
@@ -643,7 +643,7 @@ def compute_waveguide_s_matrix(
     from rfx.measurement.read_bins import declared_read_bins
     echo_bound = runner_echo_bound(self, grid, materials, freqs=declared_read_bins(self, waveguide_ports=cfgs, include_monitors=False), waveguide_ports=cfgs,
         debye=debye_spec, lorentz=lorentz_spec, smoothing=subpixel_smoothing)
-    settling_details = []
+    settling_details = ModalRecordRequests()
     if normalize == "flux":
         from rfx.core.yee import init_materials as _init_vacuum_materials
         ref_materials = _homogeneous_reference_materials(grid.shape, reference_medium, dtype=resolve_coefficient_dtype(self._precision))
@@ -733,14 +733,7 @@ def compute_waveguide_s_matrix(
         dtype=float,
     )
     _port_names = tuple(entry.name for entry in entries)
-    # the energy ring-down witness reaches the waveguide
-    # path — same aggregate truncation warning as the lumped/MSL path.
-    # NaN entries (traced AD runs) are skipped by the warner's finite
-    # mask; the array itself is always attached for the record.
     settling_db = np.asarray(settling_db, dtype=float)
-    _warn_if_ringdown_truncated(
-        settling_db, _port_names, num_periods=float(num_periods), witnesses=settling_details,
-    )
     # Post-solve discretization witness (post-v1.8 plan item 5): one
     # banner line after the settling line. Report-only.
     _ph_rms, _ph_meta = _waveguide_s21_phase_residual(
@@ -765,6 +758,9 @@ def compute_waveguide_s_matrix(
         check_reciprocity=True,
         passivity_tol=2.0 if normalize is False else 0.10,
     )
+    completed = completed._replace(
+        settling_db=finish_modal_records(completed.s_params, settling_details, final=True, warn=True),
+        settling_witness=tuple(settling_details))
     release_inspection(self)
     return completed
 
@@ -938,8 +934,7 @@ def _compute_waveguide_s_matrix_nu(
 
     # jnp-functional: collect per-drive columns; stack after loop
     s_columns: list[list] = []  # s_columns[drive_idx] = list of (n_freqs,) jnp arrays over recv_idx
-    settling_runs: list[float] = []
-    settling_details = []
+    settling_details = ModalRecordRequests()
     ref_shifts: tuple[float, ...] | None = None
     reference_planes: list[float] = []
     final_cfgs: list | None = None
@@ -1000,20 +995,12 @@ def _compute_waveguide_s_matrix_nu(
                 "port on both device and reference runs"
             )
 
-        # Energy ring-down witness per drive, worst over BOTH runs of
-        # the pair -- the reference run feeds a_inc/P_inc, so its
-        # truncation corrupts the same S values (same composition as
-        # the uniform normalized/flux lanes). NaN under tracing
-        # propagates instead of being max()-eaten.
-        _sd_dev, _detail_dev = settling_db_from_port_records(
+        _, _detail_dev = settling_db_from_port_records(
             [dev_wg[e.name] for e in original_entries],
-            echo_bound=dev_result.settling_echo_bound, freq_max=self._freq_max, return_detail=True, grid=grid)
-        _sd_ref, _detail_ref = settling_db_from_port_records(
+            echo_bound=dev_result.settling_echo_bound, freq_max=self._freq_max, return_detail=True, grid=grid, _defer=True)
+        _, _detail_ref = settling_db_from_port_records(
             [ref_wg[e.name] for e in original_entries],
-            echo_bound=ref_result.settling_echo_bound, freq_max=self._freq_max, return_detail=True, grid=grid)
-        settling_runs.append(
-            float("nan") if (np.isnan(_sd_dev) or np.isnan(_sd_ref))
-            else max(_sd_dev, _sd_ref))
+            echo_bound=ref_result.settling_echo_bound, freq_max=self._freq_max, return_detail=True, grid=grid, _defer=True)
         from rfx.sparams._tail_witness import combine_witness_details
         settling_details.append(combine_witness_details(_detail_dev, _detail_ref))
 
@@ -1130,15 +1117,7 @@ def _compute_waveguide_s_matrix_nu(
         ))
 
 
-    # The ring-down witness covers the NU lane -- same aggregate truncation warning and settling_db
-    # field as the uniform single-mode lanes. NaN entries (traced
-    # AD runs) are skipped by the warner's finite mask; the array itself
-    # is always attached for the record.
-    settling_db = np.asarray(settling_runs, dtype=float)
-    _warn_if_ringdown_truncated(
-        settling_db, tuple(e.name for e in original_entries), witnesses=settling_details,
-        num_periods=float(num_periods),
-    )
+    settling_db = np.full(len(settling_details), np.nan)
     _s_params_nu = jnp.stack(
         [jnp.stack(col) for col in s_columns], axis=1)
     _reference_planes_nu = np.asarray(reference_planes, dtype=float)
@@ -1160,7 +1139,7 @@ def _compute_waveguide_s_matrix_nu(
     )
     # Finalize here, where the extraction's resolved modal configs are still
     # available, rather than using the outer preflight's best-effort configs.
-    return _finalize_sparam_result(
+    completed = _finalize_sparam_result(
         result,
         refused_positions=_refused_waveguide_positions(final_cfgs),
         extractor="compute_waveguide_s_matrix",
@@ -1172,6 +1151,9 @@ def _compute_waveguide_s_matrix_nu(
         # (|S11|>>1); reference subtraction / flux use the tighter bound.
         passivity_tol=2.0 if normalize is False else 0.10,
     )
+    return completed._replace(
+        settling_db=finish_modal_records(completed.s_params, settling_details, final=True, warn=True),
+        settling_witness=tuple(settling_details))
 
 
 # ---------------------------------------------------------------------------
