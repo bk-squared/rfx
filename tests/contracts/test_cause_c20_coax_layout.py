@@ -279,17 +279,25 @@ def short_scene(dz,minimum):
 
 @pytest.mark.slow
 @pytest.mark.parametrize('dz,minimum',[(1e-3,L_MIN_T1E3_1MM),(.5e-3,276)])
-def test_feed_end_isolation_pin(dz,minimum):
-    """A full wall at the cap plane changes S11 of the shorted line by less than 1e-5."""
+def test_feed_end_isolation_pin(dz,minimum,monkeypatch):
+    """A full wall at the cap plane, realized on the grid, changes S11 of the shorted line by less than 1e-5."""
     frequencies=np.linspace(1.5e9,4.5e9,11)
     steps=100*int(np.ceil(.6*minimum))
     spectra=[]
     for walled in (False,True):
         sim=short_scene(dz,minimum)
+        grid,realized=layout(sim)
         if walled:
-            grid,realized=layout(sim)
             cap=(realized.z_hi_index-grid.pad_z_lo)*dz
             sim.add(Box((0.,0.,cap),(.024,.024,cap)),material='pec')
+        with monkeypatch.context() as scoped:
+            built_grid,cells,_=_capture_build(scoped,sim,'run')
+        interior=cells[built_grid.pad_x_lo:cells.shape[0]-built_grid.pad_x_hi,
+            built_grid.pad_y_lo:cells.shape[1]-built_grid.pad_y_hi]
+        full=[k for k in range(cells.shape[2]) if interior[:,:,k].all()]
+        near_cap=[k for k in full if abs(k-realized.z_hi_index)<=1]
+        print(f'feed_end_isolation dz={dz} walled={walled} full_pec_planes_near_cap={near_cap}',file=sys.stderr)
+        assert bool(near_cap)==walled
         result=sim.run(n_steps=steps,s_param_freqs=frequencies,skip_preflight=True)
         spectra.append(np.asarray(result.s_params))
     assert np.isfinite(spectra).all()
