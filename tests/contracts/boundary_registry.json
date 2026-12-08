@@ -387,6 +387,11 @@
       "kind": "roll/diff"
     },
     {
+      "file": "rfx/geometry/coverage.py",
+      "function": "box_axis_sheet_nodes",
+      "kind": "roll/diff"
+    },
+    {
       "file": "rfx/geometry/csg.py",
       "function": "Box._axis_masks_on_coords._axis_mask",
       "kind": "roll/diff"
