@@ -30,8 +30,8 @@ Accuracy and evidence statements inside a row carry one more word:
   [Refused inputs](#refused-inputs) table names the message's remedy and the test
   that pins it
 
-A historical "Pending for 2.0 — tracker N" marker is not an admission rule.
-The refused-input rows below describe current refusals, even if a tracker is closed.
+The refused-input rows below state what the code refuses now; a "Pending for 2.0 — tracker N"
+note on a row names the tracker for that refusal.
 
 ## Current documented baseline
 
@@ -917,8 +917,9 @@ Uniform single-device Bloch plane waves support incidence-angle gradients and an
 
 ## Features admitted on several devices
 
-These three declarations run on several devices on both meshes. The
-restrictions in the table above (combinations, ports, precision) still apply.
+These three declarations run on several devices on both meshes. Their
+combination limits are in the rows for the sheet (`_thin_conductors/surface_impedance`),
+the microstrip port (eigenmode mode is refused) and the lumped elements above.
 
 | Feature | `run(devices=...)`, uniform mesh | `forward(distributed=True)`, uniform mesh | `run(devices=...)`, graded mesh | `forward(distributed=True)`, graded mesh |
 |---|---|---|---|---|

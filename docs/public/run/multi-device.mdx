@@ -139,6 +139,10 @@ step. These are refused:
 |---|---|---|
 | a periodic axis, a Floquet port | all multi-device | one device |
 | a coaxial port | all multi-device | one device |
+| a microstrip port with `mode="eigenmode"` | all multi-device | the default `mode="laplace"`, or one device |
+| a surface-impedance sheet with a TF/SF source or `exchange_interval` other than 1 | uniform mesh | no TF/SF source and `exchange_interval=1`, or one device |
+| a surface-impedance sheet with a PMC face | graded mesh | no PMC face, or one device |
+| a surface-impedance sheet with `pec_occupancy_override` (a design region) | graded `forward(distributed=True)` | one device |
 | a passive port (`excite=False`) | uniform mesh | a graded mesh, or one device |
 | a wire port with `reference_plane_cells` | all multi-device | one device |
 | a PMC face with a wire port or lumped-port S, or, on a graded mesh, with any port or frequency-domain record | all multi-device | one device |
