@@ -1253,9 +1253,11 @@ def run_nonuniform_path(sim, *, diagnostics=(), n_steps, compute_s_params=None, 
     elif until_decay is not None:
         # The energy stop reads W only after every drive built above has ended.
         from rfx.measurement.decay import advisory_inputs
-        from rfx.measurement.record_end import drive_end
-        n_end = (drive_end(source_grid, decay_max_steps, sources=sources, tfsf=tfsf_pair,
-                           waveguide_ports=waveguide_port_cfgs)
+        from rfx.measurement.record_end import RecordEnd, stage_applied_drives
+        stage_applied_drives(stepping_product, n_record=decay_max_steps, grid=source_grid,
+                             sources=sources, tfsf=tfsf_pair,
+                             waveguide_ports=waveguide_port_cfgs)
+        n_end = (RecordEnd.drive_end_stage(stepping_product).drive_end
                  if until_decay > 0 else None)
         # chunked host loop with the interior-energy stop. The
         # fences above already rejected checkpoint_every / n_warmup /

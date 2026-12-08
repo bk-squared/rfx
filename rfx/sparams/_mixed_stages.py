@@ -184,6 +184,8 @@ def _prepare_mixed_indices(
             j_lo=span["w_lo"], j_hi=span["w_hi"],
             k_lo=span["n_lo"], k_hi=span["n_hi"],
             j_centre=span["w_centre"], k_top=span["n_hi"],
+            prop_axis=span["prop_axis"], width_axis=span["width_axis"],
+            normal_axis=span["normal_axis"],
         ))
     return dy_arr, dz_arr, port_idx_meta
 
@@ -489,12 +491,12 @@ def _score_mixed_record(
         )
         if (_ts_np.shape[0] >= 10
                 and _ts_np.shape[1] == _witness_total):
-            from rfx.measurement.record_end import injection_end
+            from rfx.measurement.record_end import result_source_end
+            from types import SimpleNamespace
             from rfx.sources.waveguide_port import settling_db_from_named_records
-            _source_end = injection_end(
-                _ts_np.shape[0], raw.get("dt", grid.dt),
-                records=variant._probes[_witness_base:_witness_base + _witness_total],
-                grid=grid, sim=variant)
+            _source_end = result_source_end(
+                variant, SimpleNamespace(**{**raw, 'grid': grid}),
+                records=variant._probes[_witness_base:_witness_base + _witness_total])
             from rfx.sparams._tail_witness import msl_time_channels
             _plane_records = raw.get("dft_time_records")
             _channels = msl_time_channels(
@@ -522,6 +524,13 @@ def _score_mixed_record(
                 freqs=freqs_arr, freq_max=self._freq_max, return_detail=True,
                 scale_groups=_groups, _channel_labels=_labels,
                 echo_bound=raw['settling_echo_bound'])
+            from rfx.measurement.record_end import driver_record_inputs
+            settling_details[run_idx] = driver_record_inputs(
+                settling_details[run_idx], _channels, grid, variant,
+                variant._probes[_witness_base:_witness_base + _witness_total],
+                [[name + f"_ez{q}" for q in range(len(probe_xs[p]))]
+                 for p, name in enumerate(names)],
+                h_names, port_idx_meta, trace_k_per_port, _groups, _labels)
 
     return settling_db_runs, settling_details
 

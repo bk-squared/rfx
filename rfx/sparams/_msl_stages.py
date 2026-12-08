@@ -311,12 +311,11 @@ def _score_msl_record(
             _ts[:, _witness_base:_witness_base + _witness_total],
         )
         if _ts_np.shape[0] >= 10 and _ts_np.shape[1] == _witness_total:
-            from rfx.measurement.record_end import injection_end
+            from rfx.measurement.record_end import result_source_end
             from rfx.sources.waveguide_port import settling_db_from_named_records
-            _source_end = injection_end(
-                _ts_np.shape[0], getattr(_ts_result, "dt", None) or grid.dt,
-                records=variant._probes[_witness_base:_witness_base + _witness_total],
-                grid=grid, sim=variant)
+            _source_end = result_source_end(
+                variant, _ts_result,
+                records=variant._probes[_witness_base:_witness_base + _witness_total])
             from rfx.sparams._tail_witness import msl_time_channels
             _plane_records = getattr(_ts_result, "dft_time_records", None)
             _channels = msl_time_channels(
@@ -335,6 +334,12 @@ def _score_msl_record(
                 freqs=freqs_arr, freq_max=self._freq_max, return_detail=True,
                 scale_groups=_groups, _channel_labels=_labels,
                 echo_bound=_ts_result.settling_echo_bound)
+            from rfx.measurement.record_end import driver_record_inputs
+            settling_details[driven] = driver_record_inputs(
+                settling_details[driven], _channels, grid, variant,
+                variant._probes[_witness_base:_witness_base + _witness_total],
+                ez_probe_names, h_probe_names, port_idx_meta, trace_k_per_port,
+                _groups, _labels)
     return settling_db_runs, settling_details
 
 

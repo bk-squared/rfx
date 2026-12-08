@@ -324,7 +324,8 @@ def compute_lumped_wire_s_matrix_via_scan(
                                          subpixel_smoothing=subpixel_smoothing, _drive_scan=True,
                                          waveguide_reference_only=True)
             columns.append((record_order.index(j), np.asarray(record.s_params)[:, record_order.index(j)]))
-            raw = {"sparam_time_records": record.sparam_time_records or (), "dt": record.dt,
+            raw = {"realized_geometry": record.realized_geometry,
+                   "sparam_time_records": record.sparam_time_records or (), "dt": record.dt,
                    "wire": record.wire_port_sparams, "lumped": record.lumped_port_sparams,
                    "settling_echo_bound": record.settling_echo_bound}
         elif devices is not None:
@@ -353,8 +354,7 @@ def compute_lumped_wire_s_matrix_via_scan(
             )
 
         if return_settling:
-            from rfx.measurement.record_end import injection_end
-            from rfx.sparams._tail_witness import port_record_witness
+            from rfx.measurement.record_end import port_driver_witness
             from copy import copy
             from dataclasses import replace
             driven_sim = copy(sim)
@@ -380,7 +380,6 @@ def compute_lumped_wire_s_matrix_via_scan(
                 plane_counts[port_id] = plane + 1
                 receivers_by_id[f"{port_id}/plane{plane}"] = replace(pe, position=tuple(position))
             receivers = [receivers_by_id[record.id] for record in raw.get("sparam_time_records", ())]
-            end = injection_end(n_steps, grid.dt, records=receivers, grid=grid, sim=driven_sim)
             from rfx.measurement.record_readers import port_s_reader, realized_port_metadata
             time_records = raw.get("sparam_time_records", ())
             pairs = []
@@ -393,10 +392,8 @@ def compute_lumped_wire_s_matrix_via_scan(
                 time_records, realized_port_metadata(time_records, pairs),
                 drive_id=f'port:{eligible_ids[j]}:mode:0',
                 whole_port=True if graded else None))
-            settling_runs.append(port_record_witness(
-                time_records, raw.get("dt", grid.dt),
-                end, freqs, freq_max=sim._freq_max, reader=reader,
-                echo_bound=raw['settling_echo_bound']))
+            settling_runs.append(port_driver_witness(
+                raw, grid, driven_sim, receivers, n_steps, freqs, reader))
         if graded:
             continue
         accs = raw["wire"] if wire_mode else raw["lumped"]
@@ -492,10 +489,9 @@ def compute_lumped_wire_s_matrix_via_scan(
             S, diag = out
             return np.asarray(S, dtype=result_dtype), freqs, diag
         if return_settling:
-            missing = [item for item in settling_runs if not np.isfinite(item[0])]
-            worst = missing[0] if missing else max(settling_runs, key=lambda item: item[0])
-            return np.asarray(out, dtype=result_dtype), freqs, {
-                **worst[1], "db": worst[0], "per_drive": [d for _, d in settling_runs]}
+            from rfx.measurement.record_end import finish_port_driver_witness
+            S = np.asarray(out, dtype=result_dtype)
+            return S, freqs, finish_port_driver_witness(S, freqs, settling_runs)
         return _forward_columns(np.asarray(out, dtype=result_dtype)), freqs
 
     if graded:
@@ -557,9 +553,8 @@ def compute_lumped_wire_s_matrix_via_scan(
     if return_refplane_diagnostics:
         return S, freqs, None
     if return_settling:
-        missing = [item for item in settling_runs if not np.isfinite(item[0])]
-        worst = missing[0] if missing else max(settling_runs, key=lambda item: item[0])
-        return S, freqs, {**worst[1], "db": worst[0], "per_drive": [d for _, d in settling_runs]}
+        from rfx.measurement.record_end import finish_port_driver_witness
+        return S, freqs, finish_port_driver_witness(S, freqs, settling_runs)
     return _forward_columns(S), freqs
 
 
@@ -583,6 +578,7 @@ def _distributed_lumped_accumulators(sim, grid, ports, freqs, n_steps, devices, 
                              _source_port_indices=None if drive is None else tuple(
                                  i for i in range(len(ports)) if calculator_drive(i == drive)),
                              s_param_freqs=freqs, compute_s_params=True)
-    return {"lumped": result.lumped_port_sparams, "wire": result.wire_port_sparams,
+    return {"realized_geometry": result.realized_geometry,
+            "lumped": result.lumped_port_sparams, "wire": result.wire_port_sparams,
             "sparam_time_records": result.sparam_time_records, "dt": result.dt,
             "settling_echo_bound": result.settling_echo_bound}

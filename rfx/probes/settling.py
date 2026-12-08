@@ -11,8 +11,6 @@ from rfx.core.jax_utils import is_tracer
 
 _COMPONENTS = ("ex", "ey", "ez", "hx", "hy", "hz")
 
-_COMPONENT_AXIS = {"ex": 0, "ey": 1, "ez": 2}
-
 SOURCE_DOMINATED_QUALIFIER = (
     "SOURCE-DOMINATED: every scored record sits on a registered "
     "source/port drive cell; not an independent ring-down witness. Add a "
@@ -40,48 +38,6 @@ def _cell_of(grid, position, component=None):
     except ValueError:
         return None
     return tuple(int(v) for v in idx)
-
-
-def drive_cells(grid, *entry_groups):
-    """Yee cells occupied by registered POINT drives (sources / ports).
-
-    Each entry is duck-typed: ``position`` is the declared drive point,
-    and an entry that also carries ``extent`` (``add_port(extent=...)``,
-    a wire port) drives every cell its extent spans along its
-    ``component`` axis -- the same ``position``-to-``position + extent``
-    span ``rfx/api/_execute.py`` builds its ``WirePort`` from.
-
-    Covered: ``Simulation._ports`` (``add_source`` soft sources and
-    ``add_port`` lumped/wire ports) and ``Simulation._msl_ports`` (the
-    registered feed point). NOT covered: drives declared as a PLANE or a
-    VOLUME rather than a point -- waveguide ports (``add_waveguide_port``)
-    and TFSF. Those need a plane/box membership test rather than a cell
-    test; a probe inside such a source region is still source-dominated in
-    the sense and is not flagged here.
-    """
-    cells: set[tuple[int, int, int]] = set()
-    for entries in entry_groups:
-        for entry in entries or ():
-            start = _cell_of(grid, getattr(entry, "position", None),
-                             getattr(entry, "component", None) if getattr(entry, "extent", None) is None else None)
-            if start is None:
-                continue
-            cells.add(start)
-            extent = getattr(entry, "extent", None)
-            axis = _COMPONENT_AXIS.get(getattr(entry, "component", None))
-            if not extent or axis is None:
-                continue
-            end_position = [float(c) for c in entry.position]
-            end_position[axis] += float(extent)
-            end = _cell_of(grid, tuple(end_position))
-            if end is None:
-                continue
-            lo, hi = sorted((start[axis], end[axis]))
-            for index in range(lo, hi + 1):
-                spanned = list(start)
-                spanned[axis] = index
-                cells.add(tuple(spanned))
-    return frozenset(cells)
 
 
 def source_dominated_columns(grid, entries, cells):
@@ -134,7 +90,8 @@ def probe_record_info(time_series, entries, internal_indices=(),
 
 
 def probe_record_settling_witness(time_series, probe_info=None, *, warn=True,
-                                  source_end_index=None, dt=None, freqs=None, freq_max=None):
+                                  source_end_index=None, dt=None, freqs=None, freq_max=None,
+                                  drive_region=None):
     """Return (dB or None, provenance) using the canonical record arithmetic.
 
     None provenance selects all columns with unknown component labels; an
@@ -203,7 +160,8 @@ def probe_record_settling_witness(time_series, probe_info=None, *, warn=True,
         cell = tuple(int(v) for v in item[3:6]) if len(item) > 5 else None
         if label != "?" and cell is not None and min(cell) >= 0:
             groups[name] = f"{label[0].upper()} at cell {cell}"
-        if flag:
+        if flag or (drive_region is not None and cell is not None
+                    and cell in drive_region):
             dominated_names.add(name)
     independent = [(name, record) for name, record in named if name not in dominated_names]
     selected = independent or named

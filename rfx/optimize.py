@@ -23,6 +23,7 @@ from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
     from rfx.api import Simulation
+    from rfx.measurement.record_end import RecordEnd
 
 from rfx.errors import AccuracyWarning, ConfigurationWarning
 from rfx.stepping.step_count import steps_for_periods
@@ -70,10 +71,13 @@ class OptimizeResult:
         Objective value at each iteration.
     latent : jnp.ndarray
         Final latent parameters (pre-sigmoid).
+    record_end : RecordEnd
+        Host judgement from one extra untraced forward of the returned design.
     """
     eps_design: jnp.ndarray
     loss_history: list[float]
     latent: jnp.ndarray
+    record_end: RecordEnd | None = None
 
 
 def _latent_to_eps(latent: jnp.ndarray, eps_min: float, eps_max: float) -> jnp.ndarray:
@@ -408,6 +412,9 @@ def optimize(
 ) -> OptimizeResult:
     """Run gradient-based optimization on a design region.
 
+    The returned design is judged with one extra untraced forward on the same
+    record; the optimization steps retain their original objective and gradients.
+
     See also: rfx.minimize for problems with a few scalar parameters.
 
     Refuses simulations with refinement, as the underlying ``forward()``
@@ -633,10 +640,32 @@ def optimize(
     )
 
     eps_design = _latent_to_eps(best_latent, eps_min, eps_max)
+    si, sj, sk = lo_idx
+    ei, ej, ek = hi_idx
+    returned_eps = base_eps_r.at[si:ei+1, sj:ej+1, sk:ek+1].set(eps_design)
+    returned_forward = sim.forward(
+        eps_override=returned_eps,
+        pec_mask_override=base_pec_mask,
+        n_steps=_n_steps,
+        checkpoint=True,
+        checkpoint_segments=checkpoint_segments,
+        checkpoint_every=checkpoint_every,
+        emit_time_series=emit_time_series,
+        n_warmup=n_warmup,
+        distributed=distributed,
+        port_s11_freqs=port_s11_freqs,
+        skip_preflight=True,
+    )
+    from rfx.sparams._record_selection import forward_settling_witness
+    from rfx.measurement.record_end import warn_record_end
+    _, returned_witness = forward_settling_witness(returned_forward)
+    record_end = returned_witness['record_end']
+    warn_record_end(record_end, 'optimize returned design')
     return OptimizeResult(
         eps_design=eps_design,
         loss_history=loss_history,
         latent=best_latent,
+        record_end=record_end,
     )
 
 

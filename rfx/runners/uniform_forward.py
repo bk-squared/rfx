@@ -635,6 +635,7 @@ def _forward_from_materials(
         elif result.wire_port_sparams:
             _raw_freqs = result.wire_port_sparams[0][0].freqs
         return {
+            "realized_geometry": stepping_product._realization_record,
             "lumped": result.lumped_port_sparams,
             "wire": result.wire_port_sparams,
             "sparam_time_records": result.sparam_time_records,

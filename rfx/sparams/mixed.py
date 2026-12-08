@@ -308,11 +308,14 @@ def compute_mixed_s_matrix(
     box_lw = np.zeros((n_runs, n_lw, n_freqs_used))
     plane_msl = np.zeros((n_runs, n_msl, n_freqs_used))
 
+    record_end_inputs = []
     for run_idx, (fam, loc) in enumerate(drive_plan):
         variant, names, h_names = _mixed_stages._prepare_mixed_drive(
             GaussianPulse, _dc, _register_msl_h_planes, declaration_variant, entries, fam, freqs_arr,
             h_stencils, jnp, loc, observers, probe_xs, run_idx, self,
         )
+
+        variant._record_end_warning_scope = 'driver'
 
         _diagnostics, raw, planes, v_lw, i_lw, vref_lw, box_lw, plane_msl = _mixed_stages._run_mixed_drive(
             _diagnostics, _mx_pec_sheets, _mx_pec_wires, box_lw, debye_spec, flux_faces_lw, flux_names_msl,
@@ -326,6 +329,9 @@ def compute_mixed_s_matrix(
             h_stencils, is_tracer, msl_ports, names, port_idx_meta, probe_xs,
             raw, run_idx, self, settling_db_runs, settling_details, trace_k_per_port, variant,
         )
+
+        from types import SimpleNamespace
+        record_end_inputs.append((SimpleNamespace(**{**raw, 'grid': grid}), variant))
 
 
         # MSL planes already carry physical E/H stamps from the shared DFT.
@@ -510,6 +516,12 @@ def compute_mixed_s_matrix(
         reference_plane_offsets_m=plane_offsets_all,
         shift_beta=shift_beta_all,
     )
+    from rfx.measurement.record_end import judgement_for_result, warn_record_end_runs
+    record_end_runs = [judgement_for_result(
+        drive_result, sim=variant, witness=settling_details[drive], n_record=n_steps,
+        delivered=~jnp.isnan(S[:, drive, :]), bins=freqs_arr, drive_index=drive)
+        for drive, (drive_result, variant) in enumerate(record_end_inputs)]
+    warn_record_end_runs(record_end_runs, 'mixed S-matrix')
     _warn_if_ringdown_truncated(
         settling_db_runs, port_names, num_periods=num_periods, witnesses=settling_details,
     )

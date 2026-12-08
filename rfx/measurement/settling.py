@@ -218,119 +218,12 @@ def attach_run_settling_witness(sim, result, *, n_steps=None,
             return result
     from rfx.measurement import decay_stop_first
     settling_db, witness = decay_stop_first(result, *sim._run_settling_witness(result))
-    tail_status = witness["status"]
     settling_db, witness = with_coverage(settling_db, witness, coverage)
     settling_db, witness = with_echo_bound(settling_db, witness, bound,
                                           getattr(result, 'dt', None) or getattr(result.grid, 'dt', None))
-    groups = witness.get("groups") if isinstance(witness, dict) else None
-    if not forward_result:
-        witness = {key: value for key, value in witness.items() if key != 'groups'}
-        result = result._replace(settling_db=settling_db,
-                                 settling_witness=witness, settling_echo_bound=bound)
-    if getattr(sim, "_internal_probe_indices", None):
-        return result
-    if tail_status in {"pass", "absent"} and warn_uncovered(witness):
-        return result
-
-    from types import SimpleNamespace
-    from rfx.api._sparams import _warn_if_ringdown_truncated
-    from rfx.sparams._record_selection import field_outputs_read
-
-    has_s = (getattr(result, 's_params', None) is not None
-             or bool(getattr(result, 'waveguide_sparams', None)))
-    declared = field_outputs_read(SimpleNamespace(
-        ntff_box=sim._ntff, dft_planes=sim._dft_planes,
-        flux_monitors=sim._flux_monitors,
-        current_moment_monitor=sim._current_moments))
-    outputs_read = set(declared) | set(field_outputs_read(result))
-    if has_s:
-        outputs_read.add("S-parameters")
-    if not outputs_read:
-        return result
-    every_output = (("S-parameters",) if has_s else ()) + tuple(
-        name for name in field_outputs_read(SimpleNamespace(
-            ntff_box=True, dft_planes=True, flux_monitors=True, current_moment_monitor=True))
-        if name in outputs_read)
-
-    series = getattr(result, "time_series", None)
-    realized_n_steps = (len(series) if series is not None
-                        else getattr(getattr(result, "state", None), "step", None))
-    if realized_n_steps is None:
-        realized_n_steps = next(
-            (diagnostic.values["stop_step"]
-             for diagnostic in getattr(result, "diagnostics", ())
-             if diagnostic.code == "until_decay.stop"
-             and diagnostic.values.get("stop_step") is not None), n_steps)
-
-    operation = "forward() call" if context == "forward" else "run"
-    groups = _warning_groups(result, witness, every_output, groups)
-    s_untagged = has_s and not any("S-parameters" in g.get("reads", ()) for g in groups)
-    for row in groups:
-        reads = tuple(row.get("reads", ())) or declared
-        if s_untagged:
-            reads = ("S-parameters",) + reads
-        if not outputs_read.intersection(reads):
-            continue
-        status = row['status']
-        if status == 'pass' and not row.get('source_dominated'):
-            continue
-        names = ", ".join(reads)
-        sentence = f" Outputs read from this record: {names}."
-        if "S-parameters" in reads and status in {'fail', 'undetermined'}:
-            worst = row.get('worst_freq_hz')
-            bin_label = (f"worst bin {worst:.9g} Hz"
-                         if worst is not None and np.isfinite(worst)
-                         else "worst bin undetermined")
-            shares = np.asarray(row.get("share_per_bin", ()))
-            peak = float(np.max(shares)) if shares.size else float("nan")
-            errors = np.asarray(row.get('record_end_error_per_bin', ()))
-            kappas = np.asarray(row.get('kappa_per_bin', ()))
-            quantity = (f", e_Q {np.max(errors):.9g}, kappa_Q {np.max(kappas):.9g}"
-                        if errors.size and kappas.size else "")
-            reason = row.get("reason") or ""
-            warning_witness = {**row, "reason": reason if row.get('echo_bound_refused') or "rfx.ringdown.IDENTIFY_MEMORY_BOUND_BYTES" in reason else f"share {peak:.9g}"}
-            _warn_if_ringdown_truncated(
-                [np.nan if row.get('db') is None else row['db']], (), witnesses=[warning_witness],
-                n_steps=realized_n_steps,
-                num_periods=None if realized_n_steps is not None else num_periods,
-                drive_labels=(f"S-channel {bin_label}, share {peak:.9g}{quantity}",),
-                consequence="S-parameter truncation is suspect",
-                outputs_sentence=sentence)
-        elif status == 'fail':
-            _warn_if_ringdown_truncated(
-                [row['db']], (), witnesses=[row],
-                n_steps=realized_n_steps,
-                num_periods=None if realized_n_steps is not None else num_periods,
-                drive_labels=(
-                    f"worst probe record {row.get('worst_record')}"
-                    + (_LONE_PROBE_NOTE if row.get('worst_record')
-                       in row.get('lone_records', ()) else ""),),
-                consequence=(
-                    f"every DFT-derived quantity of this {operation} — {names}, "
-                    "Harminv modes — integrates a cut transient"),
-                quoted_thing="any of them", outputs_sentence=sentence,
-            )
-        elif status in {'undetermined', 'absent'}:
-            import warnings
-            warnings.warn(
-                f"no ring-down settling witness on this {operation}: "
-                f"{row['reason']}. This {operation} requests {names}, "
-                "so its truncation is unguarded; "
-                "settling_db is None, which is not a pass." + sentence, AccuracyWarning,
-                stacklevel=user_stacklevel(),
-            )
-        elif row.get("source_dominated"):
-            import warnings
-            warnings.warn(
-                f"ring-down settling witness on this {operation} is "
-                f"source-dominated: {row['qualifier']} Reported "
-                f"{row['worst_record']} = {float(row['db']):+.1f} dB "
-                "is a source turn-off measurement, so this "
-                f"{operation}'s {names} output is effectively "
-                "unguarded." + sentence, AccuracyWarning,
-                stacklevel=user_stacklevel(),
-            )
-    return result
+    from rfx.measurement.record_end import finish_record_end
+    return finish_record_end(result, sim=sim, witness=witness,
+                             n_record=n_steps, warn=True)
 
 
 def _warning_groups(result, witness, every_output, groups=None):

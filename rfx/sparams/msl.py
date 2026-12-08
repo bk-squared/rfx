@@ -505,6 +505,7 @@ def compute_msl_s_matrix(
     observers = declaration_variant(
         self, _internal_probe_indices=set(self._internal_probe_indices))
     plane_records = []
+    record_end_inputs = []
 
     _witness_base, _witness_total, settling_db_runs, settling_details, observers = _msl_stages._prepare_msl_witnesses(
         entries, msl_physical_point, n_ports, observers, port_idx_meta, probe_xs,
@@ -516,6 +517,8 @@ def compute_msl_s_matrix(
             h_stencils, jnp, msl_ports, n_ports, observers, port_idx_meta, probe_xs,
             self, trace_k_per_port,
         )
+
+        variant._record_end_warning_scope = 'driver'
 
         # G-AD-WIRE: when eps_override is provided use the
         # differentiable forward() path so jax.grad can flow
@@ -574,6 +577,7 @@ def compute_msl_s_matrix(
 
 
 
+        record_end_inputs.append((_ts_result, variant))
         plane_records.append((variant, ez_probe_names, h_probe_names, planes))
 
     (S, Z0_per_run, beta_first, raw_v, raw_i1, raw_i1_left, raw_i1_same_index, raw_z0, raw_q, raw_beta_railed, msl_assembly, msl_cond_a, msl_planes, raw_fit_span_phase, raw_fit_amplification, s_line_refs) = _assemble_msl_plane_records(
@@ -725,6 +729,12 @@ def compute_msl_s_matrix(
         reference_plane_offsets_m=np.asarray(msl_planes.offsets_m),
         shift_beta=np.asarray(msl_planes.shift_beta),
     )
+    from rfx.measurement.record_end import judgement_for_result, warn_record_end_runs
+    record_end_runs = [judgement_for_result(
+        drive_result, sim=variant, witness=settling_details[drive],
+        delivered=~jnp.isnan(S[:, drive, :]), bins=freqs_arr, drive_index=drive)
+        for drive, (drive_result, variant) in enumerate(record_end_inputs)]
+    warn_record_end_runs(record_end_runs, 'MSL S-matrix')
     _warn_if_ringdown_truncated(
         settling_db_runs,
         tuple(pe.name for pe in entries),

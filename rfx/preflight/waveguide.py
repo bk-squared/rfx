@@ -898,7 +898,7 @@ def _emit_waveguide_port_cutoff_findings(
                 f"frequency {f_min / 1e9:.3f} GHz is at or below the "
                 f"{mode_type}{m0}{n0} cutoff "
                 f"fc={fc_excited / 1e9:.3f} GHz ({cutoff_basis}). Below-cutoff bins "
-                f"produce junk S-parameters and NaN gradients under "
+                f"are NaN, not delivered, and produce NaN gradients under "
                 f"jax.grad. Restrict freqs to f > fc.",
                 **finding_subjects(self, objects=(entry,)),
                 code="port_freqs_below_cutoff",

@@ -99,11 +99,16 @@ def declared_drive(sim, grid, port):
              (*port.position[:2], grid.node_of(2, h_plane))))
 
 
-def record_witness(records, dt, source_end, freqs, freq_max):
+def record_witness(records, dt, source_end, freqs, freq_max, *,
+                   reader=None, known_drives=None, n_record=None):
     from .settling import settling_db_from_named_records
     channels = [(f'{r.id}/{name}', np.asarray(r.samples[:, i]))
                 for r in records for i, name in enumerate(r.channels)]
+    if reader is None:
+        reader = dict(entries={name: ({name: 1.},) for name, _ in channels},
+                      sampling={name: ('E', 1.) for name, _ in channels})
     db, detail = settling_db_from_named_records(channels, dt=dt, freqs=freqs,
         source_end_index=source_end, freq_max=freq_max,
-        scale_groups={name: 'coax/V' for name, _ in channels}, return_detail=True)
+        scale_groups={name: 'coax/V' for name, _ in channels}, return_detail=True,
+        reader=reader, known_drives=known_drives, n_record=n_record)
     return db, {**detail, 'scored_port_record_ids': [r.id for r in records]}

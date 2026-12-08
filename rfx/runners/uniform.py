@@ -743,9 +743,11 @@ def run_uniform(
     if until_decay is not None:
         # The energy stop reads W only after every drive built above has ended.
         from rfx.measurement.decay import advisory_inputs
-        from rfx.measurement.record_end import drive_end
-        n_end = (drive_end(grid, decay_max_steps, sources=sources, mag_sources=mag_sources,
-                           tfsf=tfsf, waveguide_ports=waveguide_ports)
+        from rfx.measurement.record_end import RecordEnd, stage_applied_drives
+        stage_applied_drives(stepping_product, n_record=decay_max_steps,
+                             sources=sources, mag_sources=mag_sources,
+                             tfsf=tfsf, waveguide_ports=waveguide_ports)
+        n_end = (RecordEnd.drive_end_stage(stepping_product).drive_end
                  if until_decay > 0 else None)
         sim_result = prepared_step.advance(stepping_product, _simulation.run_until_decay,
             grid, None,

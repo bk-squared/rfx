@@ -26,6 +26,7 @@ from typing import TYPE_CHECKING
 if TYPE_CHECKING:
     from numpy.typing import ArrayLike
     from rfx.farfield import NTFFData
+    from rfx.measurement.record_end import RecordEnd
     import jax
 
 from typing import NamedTuple
@@ -84,6 +85,7 @@ class RCSResult(NamedTuple):
     monostatic_rcs: np.ndarray
     settling_db: float | None = None
     settling_witness: dict | None = None
+    record_end: RecordEnd | None = None
 
 
 class ScatteringResponse(NamedTuple):

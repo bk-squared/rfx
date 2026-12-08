@@ -68,81 +68,35 @@ def forward_settling_witness(result):
     bins = result_read_bins(result)
     freq_max = (result.settling_freq_max or getattr(result.grid, 'freq_max', None)
                 or (max(bins) if len(bins) else None))
+    from rfx.measurement.record_end import result_drive_region
     db, witness = build_settling_witness(
         result, bins=bins, dt=result.dt, freq_max=freq_max,
         probe_info=result.settling_probe_info,
         source_end=(result.settling_probe_source_end_index
                     if result.settling_probe_source_end_index is not None
                     else result.settling_source_end_index),
-        port_source_end=result.settling_source_end_index, warn=False)
+        port_source_end=result.settling_source_end_index, warn=False,
+        drive_region=result_drive_region(result))
     from rfx.measurement.coverage import AccumulatorCoverage, with_coverage
     from rfx.measurement.record_end import with_echo_bound
     db, witness = with_coverage(db, witness, result.settling_coverage or AccumulatorCoverage())
     db, witness = with_echo_bound(db, witness, result.settling_echo_bound, result.dt)
-    return db, {key: value for key, value in witness.items() if key != 'groups'}
+    from rfx.measurement.record_end import judgement_for_result, apply_record_end_witness
+    judgement = judgement_for_result(result, witness=witness)
+    witness = apply_record_end_witness(witness, judgement)
+    return witness.get('db', db), {key: value for key, value in witness.items()
+                                 if key != 'groups'}
 
 
 def build_settling_witness(result, *, bins, dt, freq_max, probe_info,
-                           source_end, port_source_end, prior_rows=(), warn=True):
-    """Judge selected records once, retaining each contributing witness row.
-
-    The caller supplies timing and any verdict from separately driven scans;
-    record selection and aggregation are shared by both public entries.
-    """
-    import numpy as np
-    from rfx.probes.settling import probe_record_settling_witness
-    from rfx.sparams._tail_witness import port_record_witness
-    from rfx.measurement.settling import settling_db_from_port_records
-
-    rows = [{**row, 'reads': ('S-parameters',)} for row in prior_rows]
-    db = rows[0]['db'] if rows else None
-    records = s_read_records(result)
-    coax = tuple(r for r in records if r.kind == 'coax')
-    if coax:
-        from rfx.measurement.coax_port import record_witness
-        db, detail = record_witness(coax, dt, port_source_end, bins, freq_max)
-        rows.append({**detail, 'reads': ('S-parameters',)})
-    if records and not coax:
-        from rfx.measurement.record_readers import result_port_s_reader
-        db, detail = port_record_witness(
-            records, dt, port_source_end, bins, freq_max=freq_max,
-            reader=result_port_s_reader(result, records),
-            echo_bound=getattr(result, 'settling_echo_bound', None))
-        rows.append({**detail, 'reads': ('S-parameters',)})
-    if getattr(result, 'waveguide_ports', None):
-        db, detail = settling_db_from_port_records(
-            result.waveguide_ports.values(), freqs=bins,
-            freq_max=freq_max, return_detail=True,
-            echo_bound=getattr(result, 'settling_echo_bound', None))
-        rows.append({**detail, 'reads': ('S-parameters',)})
-    probe_db, probe_detail = probe_record_settling_witness(
-        getattr(result, 'time_series', None), probe_info, warn=warn,
-        source_end_index=source_end, dt=dt, freqs=bins, freq_max=freq_max)
-    field_reads = field_outputs_read(result)
-    probe_detail = {**probe_detail, 'reads': field_reads}
-    if probe_info or (probe_info is None and probe_detail.get("status") != "absent"):
-        db = probe_db
-        rows.append(probe_detail)
-    elif field_reads:
-        rows.append({**probe_detail, 'status': 'absent', 'db': None,
-                     'worst_freq_hz': None,
-                     'share_per_bin': np.zeros(bins.size),
-                     'error_per_bin': np.zeros(bins.size),
-                     'reason': 'far-field or DFT-plane frequencies are read but no '
-                               'probe records the fields they come from'})
-    if not rows:
-        return probe_db, {**probe_detail, 'groups': [probe_detail],
-                          **record_selection_detail(result)}
-    detail = _combine_rows(rows, bins)
-    if len(rows) > 1:
-        db = detail['db']
-    by_reads: dict[tuple, list] = {}
-    for row in rows:
-        by_reads.setdefault(tuple(row.get('reads', ())), []).append(row)
-    groups = [{**{k: v for k, v in _combine_rows(members, bins).items() if k != 'groups'},
-               'reads': reads}
-              for reads, members in by_reads.items()]
-    return db, {**detail, 'groups': groups, **record_selection_detail(result)}
+                           source_end, port_source_end, prior_rows=(), warn=True,
+                           drive_region=None):
+    """Read the central record-end builder through the shared entry adapter."""
+    from rfx.measurement.record_end import build_record_end_witness
+    return build_record_end_witness(
+        result, bins=bins, dt=dt, freq_max=freq_max, probe_info=probe_info,
+        source_end=source_end, port_source_end=port_source_end,
+        prior_rows=prior_rows, warn=warn, drive_region=drive_region)
 
 
 def _combine_rows(rows, bins):

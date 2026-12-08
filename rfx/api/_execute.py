@@ -275,30 +275,9 @@ class _ExecuteMixin:
         return settling_source_end(self, result, records)
 
     def _settling_probe_selection(self, result):
-        """Numeric probe selection metadata, with the drive flag.
-
-        The grid is read off the RESULT (``Result.grid`` /
-        ``ForwardResult.grid``) -- the grid the run actually built, not a
-        re-derivation -- so the co-location test uses the same node spine
-        that placed the sources and the probes. A lane that returns no grid
-        simply carries no flags: the witness then behaves exactly as it did
-        before this check existed rather than guessing at cell identity.
-        """
-        from rfx.probes.settling import (
-            drive_cells, probe_record_info, source_dominated_columns,
-        )
-
-        grid = getattr(result, "grid", None)
-        dominated = source_dominated_columns(
-            grid, self._probes,
-            drive_cells(grid, getattr(self, "_ports", ()),
-                        getattr(self, "_msl_ports", ())),
-        )
-        return probe_record_info(
-            getattr(result, "time_series", None), self._probes,
-            getattr(self, "_internal_probe_indices", ()),
-            source_dominated=dominated, grid=grid,
-        )
+        """Read probe provenance from the realized record-end drive region."""
+        from rfx.measurement.record_end import result_probe_info
+        return result_probe_info(self, result)
 
     def _attach_run_settling_witness(self, result, *, n_steps=None,
                                      num_periods=None, context="run"):

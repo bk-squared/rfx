@@ -348,7 +348,8 @@ def compute_rcs(
     _run_kw = dict(boundary=boundary, tfsf=(tfsf_cfg, tfsf_st), ntff=ntff_box)
     if _oblique:
         _run_kw.update(cpml_axes="xy", periodic=(False, False, True))
-    result = run(grid, materials, n_steps, **_run_kw)
+    from rfx.measurement.record_end import run_with_record_end_stage
+    result, record_stage = run_with_record_end_stage(run, grid, materials, n_steps, **_run_kw)
 
     ff = compute_far_field(
         result.ntff_data,
@@ -368,7 +369,9 @@ def compute_rcs(
             vacuum = MaterialArrays(jnp.ones_like(materials.eps_r),
                                     jnp.zeros_like(materials.sigma),
                                     jnp.ones_like(materials.mu_r))
-        ref_result = run(grid, vacuum, n_steps, **_run_kw)
+        ref_result, reference_stage = run_with_record_end_stage(run, grid, vacuum, n_steps, **_run_kw)
+        from rfx.measurement.record_end import join_drive_stages
+        record_stage = join_drive_stages((record_stage, reference_stage))
         ff_ref = compute_far_field(
             ref_result.ntff_data, ntff_box, grid, theta_obs, phi_obs,
         )
@@ -437,18 +440,14 @@ def compute_rcs(
     mono_linear = 4.0 * np.pi * power_back / safe_power_inc
     monostatic_rcs = 10.0 * np.log10(np.maximum(mono_linear, 1e-30))
 
-    from rfx.measurement.record_end import injection_end
-    from types import SimpleNamespace
-    from rfx.measurement.coverage import accumulator_coverage, with_coverage, warn_uncovered
-    coverage = accumulator_coverage(SimpleNamespace(
-        time_series=np.empty((n_steps, 0)), grid=grid, ntff_box=ntff_box), tfsf=tfsf_cfg)
-    source_end = coverage.max_end()
+    from rfx.measurement.record_end import judge_rcs_record, warn_record_end
+    record_end = judge_rcs_record(result, grid, tfsf_cfg, ntff_box, freqs_arr, n_steps, stage=record_stage)
     settling_db = None
-    settling_witness = {"status": "absent", "source_end_index": source_end, "reason":
-                        "no time-domain record; add an identification probe"}
-
-    settling_db, settling_witness = with_coverage(settling_db, settling_witness, coverage)
-    warn_uncovered(settling_witness)
+    settling_witness = dict(status=record_end.status, source_end_index=record_end.drive_end,
+                            record_end=record_end)
+    warn_record_end(record_end, 'RCS', suffix=(
+        ' A far-field verdict needs time-domain records on the NTFF box; '
+        'a probe judges its own record only.'))
 
     rcs = RCSResult(
         freqs=freqs_arr,
@@ -458,6 +457,7 @@ def compute_rcs(
         rcs_linear=rcs_linear,
         monostatic_rcs=monostatic_rcs,
         settling_db=settling_db, settling_witness=settling_witness,
+        record_end=record_end,
     )
     if reference_index is None:
         return rcs

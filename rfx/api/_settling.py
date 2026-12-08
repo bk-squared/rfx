@@ -46,37 +46,16 @@ def run_settling_witness(self, result):
                         aligned[key][name] = values
             prior = {**prior, **aligned}
         rows.append(prior)
+    from rfx.measurement.record_end import result_drive_region
     db, detail = build_settling_witness(
         result, bins=bins, dt=dt, freq_max=self._freq_max,
         probe_info=self._settling_probe_selection(result),
         source_end=self._settling_source_end(result),
         port_source_end=self._settling_source_end(result, records=self._ports),
-        prior_rows=rows)
+        prior_rows=rows, drive_region=result_drive_region(result, sim=self))
     return db, {**detail, 'run_records_scored': True}
 
 def settling_source_end(self, result, records=None):
-    from rfx.measurement.record_end import injection_end
-
-    series = getattr(result, "time_series", None)
-    shape = getattr(series, "shape", ())
-    port_records = s_read_records(result)
-    reading_port = bool(port_records) and (records is not None or not shape)
-    if reading_port:
-        series = port_records[0].samples
-        shape = series.shape
-    if not shape:
-        return None
-    grid = getattr(result, "grid", None)
-    dt = getattr(result, "dt", None)
-    if dt is None:
-        dt = getattr(grid, "dt", None)
-    if records is None:
-        internal = getattr(self, "_internal_probe_indices", ()) or ()
-        count = 1 if len(shape) == 1 else shape[1]
-        records = [p for i, p in enumerate(self._probes[:count]) if i not in internal]
-    if self._coaxial_ports and reading_port and grid is not None:
-        records = result.coax_port_metadata['coax_port:0:mode:0']['voltage_node_positions_m']
-    return injection_end(
-        series.shape[0], dt, records=tuple(records), grid=grid, sim=self,
-        waveguide_ports=getattr(result, "waveguide_ports", None),
-        tfsf_angle_deg=getattr(result, "tfsf_angle_deg", None))
+    """Read the common builder's drive-end stage for this result."""
+    from rfx.measurement.record_end import result_source_end
+    return result_source_end(self, result, records=records)
