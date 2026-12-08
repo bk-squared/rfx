@@ -128,12 +128,14 @@ def test_volume_sheet_edge_mismatch(snap, material):
 
 
 def test_subcell_gap_keeps_sheet_nodes_disjoint():
-    masks = []
+    masks, x_edges = [], []
     for lo, hi in ((2., 6.7), (7.3, 12.)):
         sim = _sim()
         sim.add_thin_conductor(Box((lo * MM, 4 * MM, 5 * MM),
                                    (hi * MM, 12 * MM, 5 * MM)))
         masks.append(np.asarray(_entity(sim).mask))
+        x_edges.append(np.flatnonzero(np.asarray(_entity(sim).sheet.edge_u).any(axis=1)).tolist())
+    assert x_edges == [list(range(2, 6)), list(range(8, 12))]
     assert not (masks[0] & masks[1]).any()
     assert np.flatnonzero(masks[0].any(axis=(1, 2))).tolist() == list(range(2, 7))
     assert np.flatnonzero(masks[1].any(axis=(1, 2))).tolist() == list(range(8, 13))
