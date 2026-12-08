@@ -10,7 +10,6 @@ import json
 import os
 from pathlib import Path
 import sys
-
 import numpy as np
 import pytest
 
@@ -31,17 +30,20 @@ def _values(value, path='', depth=0):
         return {}
     if isinstance(value, np.ndarray) or type(value).__module__.startswith(('jax', 'jaxlib')) and hasattr(value, 'shape'):
         array = np.asarray(value)
+        if array.dtype.hasobject:
+            return {}
         return {path: [array.dtype.str, list(array.shape), hashlib.sha256(array.tobytes()).hexdigest()]}
     if isinstance(value, dict):
         items = value.items()
-    elif isinstance(value, (tuple, list)) and not hasattr(value, '_fields'):
+    elif hasattr(value, '_fields'):
+        items = ((name, getattr(value, name)) for name in value._fields)
+    elif isinstance(value, (tuple, list)):
         items = enumerate(value)
     else:
         items = ((name, getattr(value, name)) for name in _ARRAY_FIELDS if hasattr(value, name))
     return {key: row for name, child in items
             if not any(word in str(name) for word in ('settling', 'witness', 'record_end'))
             for key, row in _values(child, f'{path}/{name}', depth + 1).items()}
-
 def _write(row):
     if _OUTPUT is not None:
         _OUTPUT.write(json.dumps({'node': _NODE, **row}, sort_keys=True) + '\n')
@@ -87,10 +89,8 @@ def pytest_runtest_protocol(item, nextitem):
     _COUNTS.clear()
     yield
     _NODE = ''
-
 def pytest_warning_recorded(warning_message, when, nodeid, location):
     _write({'kind': 'warning', 'node': nodeid, 'category': warning_message.category.__name__, 'message': str(warning_message.message)})
-
 def pytest_runtest_logreport(report):
     _write({'kind': 'outcome', 'node': report.nodeid, 'when': report.when, 'outcome': report.outcome})
 
