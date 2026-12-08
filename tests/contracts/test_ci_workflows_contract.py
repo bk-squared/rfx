@@ -23,6 +23,7 @@ import re
 import shlex
 import subprocess
 import sys
+import tomllib
 from pathlib import Path
 
 import pytest
@@ -500,8 +501,16 @@ def test_a_skipped_job_says_why_in_its_log(job: str) -> None:
     assert "scripts/ci/changed_paths.py" in str(explainers[0].get("run", ""))
 
 
-GATE_PYTEST_FLAGS = ('-o addopts=""', '-m "not gpu and not docs_consistency"',
-                     "--strict-markers")
+GUARD_PYTEST_FLAGS = (
+    '-o addopts=""',
+    '-m "not gpu and not docs_consistency"',
+    "--strict-markers",
+)
+CONTRACT_PYTEST_FLAGS = (
+    '-o addopts=""',
+    '-m "not gpu and not slow and not slow_physics and not docs_consistency"',
+    "--strict-markers",
+)
 
 
 _NODE_ID = re.compile(r'"[^"]*/[^"]*::[^"]*"')
@@ -531,27 +540,24 @@ def test_both_branches_have_a_gate_that_runs_pytest() -> None:
     assert conditions == {WORK_IF, SKIP_IF}, conditions
 
 
-@pytest.mark.parametrize("flag", GATE_PYTEST_FLAGS)
-def test_every_required_gate_overrides_the_marker_filter(flag: str) -> None:
-    """Both executing gates, not only the one that happened to be written first.
-
-    The contract-test step was added later and omitted these, so a future `slow`
-    mark inside `tests/contracts` would have deselected itself out of the ONLY
-    test run on a docs-only PR while the check stayed green.
-    A documentation mismatch never holds a merge, so docs_consistency tests run only in the non-required docs-consistency workflow.
-    """
-    guards = [step for step in _gate_pytest_steps() if step.get("if") == WORK_IF]
-    contracts = [
-        step for step in _fast_suite_test_steps(load(PR_TESTS)["jobs"]["fast-suite"])
-        if "pytest tests/contracts " in step["run"]
-    ]
-    assert len(guards) == len(contracts) == 1
-    missing = [
-        step.get("name", "?")
-        for step in [*guards, *contracts]
-        if flag not in str(step.get("run", ""))
-    ]
-    assert not missing, f"{flag} missing from required gate step(s): {missing}"
+@pytest.mark.parametrize(
+    "condition,flags", [(WORK_IF, GUARD_PYTEST_FLAGS), (SKIP_IF, CONTRACT_PYTEST_FLAGS)],
+    ids=["guard-suite", "contract-shards"],
+)
+def test_every_required_gate_overrides_the_marker_filter(
+    condition: str, flags: tuple[str, ...]
+) -> None:
+    """The unit guard suite and contract shards pin their own collection flags."""
+    steps = (
+        _gate_pytest_steps()
+        if condition == WORK_IF
+        else _fast_suite_test_steps(load(PR_TESTS)["jobs"]["fast-suite"])
+    )
+    gates = [step for step in steps if step.get("if") == condition]
+    assert len(gates) == 1, gates
+    gate = gates[0]
+    missing = [flag for flag in flags if flag not in gate["run"]]
+    assert not missing, f"{gate['name']}: missing required pytest flags {missing}"
 
 
 def test_every_required_gate_has_a_collect_count_floor() -> None:
@@ -602,11 +608,58 @@ def test_the_contract_tests_run_when_the_diff_is_not_code() -> None:
     floor = floors[0]["run"]
     collect_calls = [line for line in floor.splitlines() if "python -m pytest" in line]
     assert len(collect_calls) == 1, collect_calls
-    for required in ("--collect-only", "tests/contracts", *GATE_PYTEST_FLAGS[:2]):
+    for required in ("--collect-only", "tests/contracts", *CONTRACT_PYTEST_FLAGS[:2]):
         assert required in collect_calls[0], collect_calls[0]
     assert re.search(r'if \[ "\$collected" -lt 500 \]; then\s+.*?\bexit 1\s+fi',
                      floor, re.DOTALL), floor
     assert "pytest tests/contracts" not in floor
+
+
+def test_notcode_contract_filter_matches_code_fast_suite_addopts() -> None:
+    """Every not-code contract gate uses the same marker filter as the code fast suite."""
+    with (REPO / "pyproject.toml").open("rb") as config:
+        addopts = tomllib.load(config)["tool"]["pytest"]["ini_options"]["addopts"]
+    default_args = shlex.split(addopts)
+    assert default_args.count("-m") == 1, default_args
+    default_filter = default_args[default_args.index("-m") + 1].split()
+
+    workflow = load(PR_TESTS)
+    fast = workflow["jobs"]["fast-suite"]
+    code_step = _physics_suite_step(fast)
+    code_args = shlex.split(code_step["run"].replace("\\\n", ""))
+    overrides = [
+        arg for arg in code_args
+        if arg.startswith(("-m", "-o", "-c", "-k")) or arg.split("=", 1)[0] in {
+            "--override-ini", "--override_ini", "--config-file", "PYTEST_ADDOPTS",
+        }
+    ]
+    for scope, config in (("workflow", workflow), ("job", fast), ("step", code_step)):
+        if "PYTEST_ADDOPTS" in config.get("env", {}):
+            overrides.append(f"{scope} env PYTEST_ADDOPTS")
+    assert not overrides, overrides
+
+    sources = {
+        "contract collect-count floor": [
+            step["run"] for step in _gate_pytest_steps() if step.get("if") == SKIP_IF
+        ],
+        "contract shards": [
+            step["run"] for step in _fast_suite_test_steps(fast) if step.get("if") == SKIP_IF
+        ],
+        "local contract gate": [LOCAL_SH.read_text(encoding="utf-8")],
+    }
+    for gate, scripts in sources.items():
+        assert len(scripts) == 1, (gate, scripts)
+        calls = [
+            line.split("pytest ", 1)[1]
+            for line in scripts[0].replace("\\\n", "").splitlines()
+            if "pytest " in line and "tests/contracts" in line
+            and not line.lstrip().startswith("#")
+        ]
+        assert len(calls) == 1, (gate, calls)
+        args = shlex.split(calls[0])
+        assert args.count("-m") == 1, (gate, args)
+        marker = args[args.index("-m") + 1]
+        assert marker.split() == default_filter, (gate, marker, " ".join(default_filter))
 
 
 def test_the_contract_tests_run_when_the_diff_is_code() -> None:

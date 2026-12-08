@@ -1,4 +1,5 @@
-"""J-D: same family observations across paths, and no local message bypass."""
+"""J-D: same family observations across paths, and no local message bypass.
+Common MSL diagnostic checks precede execution-path dispatch."""
 import json
 import os
 from pathlib import Path
@@ -62,7 +63,7 @@ def path_observations():
 
 
 def test_jd_path_identity():
-    # The second CPU is needed to reach the real multi-device admission fence.
+    """The second CPU is needed to reach the multi-device admission check."""
     env = dict(
         os.environ,
         JAX_PLATFORMS="cpu",
@@ -86,11 +87,9 @@ def test_jd_path_identity():
     for path, result in observations.items():
         family = [d for d in result['diagnostics'] if d['code'].startswith('msl.')]
         assert {d['code'] for d in family} == EXPECTED
-        assert all(d['path'] is None for d in family)  # Common checks precede dispatch.
+        assert all(d['path'] is None for d in family)
         signatures[path] = sorted((d['code'], d['subject'], d['message']) for d in family)
         assert result['status'] == 'returns'
-    # This aligned, constant-profile structure needs none of the listed wording variants.
-    # A path-specific wording mutation must fail here even if its code survives.
     assert all(signature == signatures['uniform'] for signature in signatures.values())
 
 
@@ -100,8 +99,6 @@ def test_jd_emissions_are_silent_and_catalogued(graded, capsys):
     from tests._msl_diagnostic_golden import GOLDEN
 
     lane = "graded" if graded else "uniform"
-    # These are the only opaque messages: inspection exceptions or forwarded
-    # placement advice. Read the catalog, never the implementation's source.
     opaque = {
         'probe_placement_note': 'msl.probe_placement_note',
         'line_stub_realization': 'msl.line_stub_realization',
@@ -133,15 +130,12 @@ def test_jd_emissions_are_silent_and_catalogued(graded, capsys):
             assert diagnostic.message == str(error) and str(error) in golden_texts, (
                 f"{lane}: exception differs from golden text: {error}"
             )
-            raise  # These cases return findings; an unexpected refusal is a finding too.
+            raise
 
     stdout = capsys.readouterr().out
     print(f"{lane}: stdout_chars={len(stdout)} bar=0", file=sys.stderr)
     assert stdout == "", f"{lane}: MSL diagnostics wrote {len(stdout)} characters to stdout: {stdout!r}"
 
-    # The helper forwards uncatalogued warnings to this outer capture, keeping
-    # WarningMessage's filename metadata (no source reads). Construction/grid
-    # warnings also arrive here; unrelated material advisories are outside MSL.
     outer_family = []
     for warning in caught:
         message = warning.message
