@@ -1361,7 +1361,7 @@ def _validate_cfg_sheet_cavity_thickness(self, _w, ctx) -> None:
 _SHEET_EFFECTIVE_SIZE_TOL = 1e-2
 
 
-def _sheet_solved_spans(ctx, boxes, *, include_resistive=False):
+def _sheet_solved_spans(ctx, boxes):
     """``(entry, axis, SolvedSheetSpan)`` for each in-plane axis of PEC and
     PEC-like f0 sheets, from :func:`rfx.mesh_edges.solved_sheet_span` -- the
     one solved-edge model the sheet-size and census advisories share with
@@ -1384,7 +1384,7 @@ def _sheet_solved_spans(ctx, boxes, *, include_resistive=False):
         if e.name in f0_specs:
             from rfx.core.jax_utils import is_tracer
             spec = f0_specs[e.name]
-            if is_tracer(spec.g_sheet) or (not include_resistive and not f0_uses_solved_span(spec)):
+            if is_tracer(spec.g_sheet) or not f0_uses_solved_span(spec):
                 if is_tracer(spec.g_sheet):
                     not_judged(None, "_validate_cfg_campaign_statics")
                 continue
@@ -1443,7 +1443,7 @@ def _warn_sheet_effective_size(_w, ctx, boxes, *, include_impedance_sheets=True)
                 code=code, severity=level, source=source))
     rectangles = [e for e in entries if isinstance(e.shape, Box)]
     rows = []
-    for e, a, span in _sheet_solved_spans(ctx, rectangles, include_resistive=True):
+    for e, a, span in _sheet_solved_spans(ctx, rectangles):
         metrics = realized_sheet_size_metrics(
             e.shape, e.sheet, ctx.grid, normal_axis=e.sheet.normal_axis,
             solved_spans=((a, span),))
