@@ -98,18 +98,3 @@ the count falls and the baseline is updated.
   the modules by task, and how changes are reviewed and merged.
 - The Overview agent page: the agent workflow.
 - [Refused inputs](/rfx/check/refusals/): what users see when a path refuses.
-
-## Multi-device feature admission
-
-On a uniform mesh, `run(devices=...)` uses `run_distributed` and
-`forward(distributed=True)` uses `fwd_distributed`. On a graded mesh the
-corresponding runners are `run_distributed_nu` and `fwd_distributed_nu`.
-The admission table admits these declarations as follows; admission does not
-remove the documented combination, geometry, mode or S-parameter restrictions.
-Microstrip ports use the supported Laplace/uniform stamp; eigenmode ports are refused.
-
-| Feature | run_distributed | fwd_distributed | run_distributed_nu | fwd_distributed_nu |
-|---|---|---|---|---|
-| `surface_impedance_f0` | admitted | admitted | admitted | admitted |
-| `add_msl_port` | admitted | admitted | admitted | admitted |
-| `add_lumped_rlc` (R and series RL) | admitted | admitted | admitted | admitted |

@@ -17,7 +17,13 @@ PAGES = (
     'docs/guides/support_matrix.md',
     'docs/agent/architecture.mdx',
 )
-RUNNERS = ('run_distributed', 'fwd_distributed', 'run_distributed_nu', 'fwd_distributed_nu')
+TABLE_PAGES = ('docs/public/run/multi-device.mdx', 'docs/guides/support_matrix.md')
+RUNNERS = {
+    'run_distributed': '`run(devices=...)`, uniform mesh',
+    'fwd_distributed': '`forward(distributed=True)`, uniform mesh',
+    'run_distributed_nu': '`run(devices=...)`, graded mesh',
+    'fwd_distributed_nu': '`forward(distributed=True)`, graded mesh',
+}
 FEATURES = {
     'surface_impedance_f0': (('_thin_conductors', 'surface_impedance'),),
     'add_msl_port': (('_msl_ports', 'msl_port'),),
@@ -27,16 +33,18 @@ FEATURES = {
 
 @pytest.mark.parametrize('page', PAGES)
 def test_distributed_feature_admission(page):
-    """Require complete runner columns and exact bidirectional admission parity.
+    """A page that carries the admission table matches ADMITS for every runner;
+    no page refuses these features on several devices as a whole.
 
-    Outside the table, reject blanket multi-device refusals of these features.
     Combination restrictions remain valid and belong in their specific rows.
     """
     text = (ROOT / page).read_text()
-    header = '| Feature | ' + ' | '.join(RUNNERS) + ' |'
-    assert text.count(header) == 1, page
+    header = '| Feature | ' + ' | '.join(RUNNERS.values()) + ' |'
+    assert text.count(header) == (page in TABLE_PAGES), page
     for feature, rows in FEATURES.items():
         matches = re.findall(r'^\| `' + feature + r'`[^|]*\|(.+)\|$', text, re.M)
+        if page not in TABLE_PAGES:
+            continue
         assert len(matches) == 1, (page, feature, matches)
         cells = [cell.strip() for cell in matches[0].split('|')]
         expected = ['admitted' if all(row in ADMITS[runner] for row in rows)

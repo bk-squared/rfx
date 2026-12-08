@@ -161,6 +161,17 @@ step. These are refused:
 [Refused inputs](/rfx/check/refusals/) explains how refusals read; the
 [support page](/rfx/support/) lists them per solver path.
 
+## Features admitted on several devices
+
+These three declarations run on several devices on both meshes. The
+restrictions in the table above (combinations, ports, precision) still apply.
+
+| Feature | `run(devices=...)`, uniform mesh | `forward(distributed=True)`, uniform mesh | `run(devices=...)`, graded mesh | `forward(distributed=True)`, graded mesh |
+|---|---|---|---|---|
+| `surface_impedance_f0` | admitted | admitted | admitted | admitted |
+| `add_msl_port` | admitted | admitted | admitted | admitted |
+| `add_lumped_rlc` (R and series RL) | admitted | admitted | admitted | admitted |
+
 ## Accuracy
 
 A multi-device run is the one-device model to within the rounding stated under
@@ -171,18 +182,3 @@ A multi-device run is the one-device model to within the rounding stated under
 - [run() and forward()](/rfx/run/run-and-forward/): the two calls.
 - [Reduce Memory Use](/rfx/run/memory-and-speed/): when one device is enough.
 - [Support](/rfx/support/): what each solver path carries.
-
-## Multi-device feature admission
-
-On a uniform mesh, `run(devices=...)` uses `run_distributed` and
-`forward(distributed=True)` uses `fwd_distributed`. On a graded mesh the
-corresponding runners are `run_distributed_nu` and `fwd_distributed_nu`.
-The admission table admits these declarations as follows; admission does not
-remove the documented combination, geometry, mode or S-parameter restrictions.
-Microstrip ports use the supported Laplace/uniform stamp; eigenmode ports are refused.
-
-| Feature | run_distributed | fwd_distributed | run_distributed_nu | fwd_distributed_nu |
-|---|---|---|---|---|
-| `surface_impedance_f0` | admitted | admitted | admitted | admitted |
-| `add_msl_port` | admitted | admitted | admitted | admitted |
-| `add_lumped_rlc` (R and series RL) | admitted | admitted | admitted | admitted |

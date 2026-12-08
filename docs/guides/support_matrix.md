@@ -915,16 +915,12 @@ Uniform single-device Bloch plane waves support incidence-angle gradients and an
 | Subgridded | ε·μr < 1 is refused conservatively where it is below the fine-grid threshold (0.9801 at the default step), including coarse cells; the refusal says “conservative on this path” for coarse cells. |
 | Conformal `cut_cell_floor` | ε·μr < 1 is refused, conservatively; the refusal says “conservative on this path”. |
 
-## Multi-device feature admission
+## Features admitted on several devices
 
-On a uniform mesh, `run(devices=...)` uses `run_distributed` and
-`forward(distributed=True)` uses `fwd_distributed`. On a graded mesh the
-corresponding runners are `run_distributed_nu` and `fwd_distributed_nu`.
-The admission table admits these declarations as follows; admission does not
-remove the documented combination, geometry, mode or S-parameter restrictions.
-Microstrip ports use the supported Laplace/uniform stamp; eigenmode ports are refused.
+These three declarations run on several devices on both meshes. The
+restrictions in the table above (combinations, ports, precision) still apply.
 
-| Feature | run_distributed | fwd_distributed | run_distributed_nu | fwd_distributed_nu |
+| Feature | `run(devices=...)`, uniform mesh | `forward(distributed=True)`, uniform mesh | `run(devices=...)`, graded mesh | `forward(distributed=True)`, graded mesh |
 |---|---|---|---|---|
 | `surface_impedance_f0` | admitted | admitted | admitted | admitted |
 | `add_msl_port` | admitted | admitted | admitted | admitted |

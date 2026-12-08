@@ -125,18 +125,3 @@ port family, the mesh (uniform or graded, cell size), the frequency range, the
 normalization, the rfx version and the comparison you made. Outside a listed
 range, run a [convergence study](/rfx/check/mesh-convergence/) and compare
 against an analytic or independent reference first.
-
-## Multi-device feature admission
-
-On a uniform mesh, `run(devices=...)` uses `run_distributed` and
-`forward(distributed=True)` uses `fwd_distributed`. On a graded mesh the
-corresponding runners are `run_distributed_nu` and `fwd_distributed_nu`.
-The admission table admits these declarations as follows; admission does not
-remove the documented combination, geometry, mode or S-parameter restrictions.
-Microstrip ports use the supported Laplace/uniform stamp; eigenmode ports are refused.
-
-| Feature | run_distributed | fwd_distributed | run_distributed_nu | fwd_distributed_nu |
-|---|---|---|---|---|
-| `surface_impedance_f0` | admitted | admitted | admitted | admitted |
-| `add_msl_port` | admitted | admitted | admitted | admitted |
-| `add_lumped_rlc` (R and series RL) | admitted | admitted | admitted | admitted |
