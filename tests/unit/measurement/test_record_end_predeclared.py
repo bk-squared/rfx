@@ -91,7 +91,7 @@ def _t_scene():
 
 @pytest.mark.slow
 def test_p2_tfsf_cap(monkeypatch):
-    """Main's stop diagnostic must say cap at four times its own drive end."""
+    """Main reports threshold at four drive ends and cap at one and a half."""
     import rfx.measurement.record_end as record_end
 
     ends = []
@@ -119,6 +119,4 @@ def test_p2_tfsf_cap(monkeypatch):
         observations.append((factor, cap, ends[-1], criterion, diagnostic.values['stop_step']))
         print(f'P2 drive_end={drive_end} factor,cap,run_drive_end,criterion,stop_step={observations[-1]} '
               f'field=Result.diagnostics[code=until_decay.stop].values[criterion]', file=sys.stderr)
-        if criterion == 'cap':
-            break
-    assert observations[0][3] == 'cap', observations
+    assert [row[3] for row in observations] == ['threshold', 'cap'], observations
