@@ -1007,10 +1007,10 @@ def _compute_waveguide_s_matrix_nu(
         # propagates instead of being max()-eaten.
         _sd_dev, _detail_dev = settling_db_from_port_records(
             [dev_wg[e.name] for e in original_entries],
-            echo_bound=dev_result.settling_echo_bound, freq_max=self._freq_max, return_detail=True)
+            echo_bound=dev_result.settling_echo_bound, freq_max=self._freq_max, return_detail=True, grid=grid)
         _sd_ref, _detail_ref = settling_db_from_port_records(
             [ref_wg[e.name] for e in original_entries],
-            echo_bound=ref_result.settling_echo_bound, freq_max=self._freq_max, return_detail=True)
+            echo_bound=ref_result.settling_echo_bound, freq_max=self._freq_max, return_detail=True, grid=grid)
         settling_runs.append(
             float("nan") if (np.isnan(_sd_dev) or np.isnan(_sd_ref))
             else max(_sd_dev, _sd_ref))

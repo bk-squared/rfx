@@ -37,7 +37,6 @@ from rfx.sparams._common import (
     _msl_wave_split_reliability,
     _warn_msl_wave_split_unreliable,
     _warn_msl_beta_scan_railed,
-    _warn_if_ringdown_truncated,
     _project_passive,
     _warn_if_passivity_projected,
     _warn_if_nonpassive_smatrix,
@@ -516,15 +515,19 @@ def compute_mixed_s_matrix(
         reference_plane_offsets_m=plane_offsets_all,
         shift_beta=shift_beta_all,
     )
-    from rfx.measurement.record_end import judgement_for_result, warn_record_end_runs
+    from rfx.measurement.record_end import judgement_for_result, warn_record_end_runs, apply_record_end_witness
     record_end_runs = [judgement_for_result(
         drive_result, sim=variant, witness=settling_details[drive], n_record=n_steps,
         delivered=~jnp.isnan(S[:, drive, :]), bins=freqs_arr, drive_index=drive)
         for drive, (drive_result, variant) in enumerate(record_end_inputs)]
     warn_record_end_runs(record_end_runs, 'mixed S-matrix')
-    _warn_if_ringdown_truncated(
-        settling_db_runs, port_names, num_periods=num_periods, witnesses=settling_details,
-    )
+    import dataclasses
+    settling_details = [apply_record_end_witness(detail, judgement)
+                        for detail, judgement in zip(settling_details, record_end_runs)]
+    settling_db_runs = np.asarray([detail.get('db') if detail.get('db') is not None else np.nan
+                                   for detail in settling_details])
+    result = dataclasses.replace(result, settling_db=settling_db_runs,
+                                 settling_witness=tuple(settling_details))
     if passivity_correction is not None and not is_tracer(passivity_correction):
         _warn_if_passivity_projected(passivity_correction, freqs_arr)
     import dataclasses as _dc2

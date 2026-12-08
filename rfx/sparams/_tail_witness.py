@@ -153,7 +153,11 @@ def msl_time_channels(plane_records, voltage_names, current_names, stencils,
 
 def combine_witness_details(*rows):
     """Combine witnesses for spectra assembled from multiple runs."""
-    missing = [row for row in rows if row['status'] in {'absent', 'undetermined'}]
+    if rows and all(row.get('record_end') is not None for row in rows):
+        from rfx.measurement.record_end import _merge_record_end_runs, apply_record_end_witness
+        judgement = _merge_record_end_runs(rows[0]['record_end'], [row['record_end'] for row in rows[1:]])
+        return {**apply_record_end_witness({}, judgement), 'runs': rows}
+    missing = [row for row in rows if row['status'] in {'absent', 'undetermined', 'cannot judge'} or row.get('db') is None]
     worst = missing[0] if missing else max(rows, key=lambda row: row['db'])
     return {**worst, 'reason': '; '.join(row['reason'] for row in missing),
             'growing_poles': merge_growing_poles(*(row.get('growing_poles', ()) for row in rows)),

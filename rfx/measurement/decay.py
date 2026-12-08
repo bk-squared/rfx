@@ -430,10 +430,11 @@ def make_field_decay_stop(grid, *, thr, min_steps, interval, max_steps,
         rule.echo_bound = _decay_echo_bound(grid, materials, waveguide_ports, echo_bound, debye, lorentz)
         rule.dt = float(grid.dt if dt is None else dt)
     if n_end is None and thr > 0:
-        from rfx.measurement.record_end import injection_end
-        _, rule.drive_reason, _ = injection_end(
-            max_steps, grid.dt, grid=grid, **dict(drives, tfsf=None if tfsf is None else tfsf[0]),
-            return_detail=True)
+        from types import SimpleNamespace
+        from rfx.measurement.record_end import applied_table_adapter
+        rule.drive_reason = applied_table_adapter(
+            SimpleNamespace(grid=grid), n_record=max_steps, **drives).drive_end_reason
+
     return rule
 
 

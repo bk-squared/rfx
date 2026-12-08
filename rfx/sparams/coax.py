@@ -53,7 +53,6 @@ from rfx.sparams._common import (
     _msl_cell_profile,
     msl_modal_voltage,
     _validate_extra_flux_monitor_entries,
-    _warn_if_ringdown_truncated,
     _finalize_sparam_result,
     _assemble_coaxial_two_port_from_voltages,
     _ladder_split_witness,
@@ -373,8 +372,7 @@ def compute_coaxial_line_reflection(
         grid, materials, int(n_steps), spec=spec, conductors=conductors,
         cpml_axes=cpml_axes, planes=planes, probes_z=probes_z, center_xy=center_xy,
         a=a, b=b, eps_scale=eps_scale, freqs=freqs, freq_max=self._freq_max)
-    _warn_if_ringdown_truncated(np.asarray([settling_db]), ("port1",), n_steps=int(n_steps),
-        witnesses=None if eps_scale is not None else [settling_witness])
+
 
     # Modal voltage V(z) at every probe plane, per frequency.
     n_f = int(freqs.shape[0])
@@ -457,6 +455,9 @@ def compute_coaxial_line_reflection(
             G = out.reflection
             z0_num[fi] = R_dut * (1.0 - G) / (1.0 + G)
 
+    from rfx.measurement._calculator_record_end import finish_calculator_records
+    _db, _details = finish_calculator_records(s11[None, None, :], [settling_witness], 'coax reflection')
+    settling_db, settling_witness = float(_db[0]), _details[0]
     status = coax_extraction_status(annulus_cells, rec_resid, traced=False)
 
     warn_if_singular_value_exceeds_one(s11, freqs, extractor="compute_coaxial_line_reflection")
@@ -956,20 +957,18 @@ def compute_coaxial_two_port(
             )  # (n_top, n_freqs)
 
             ts = np.asarray(result.time_series)
-            if ts.ndim == 2 and ts.shape[0] >= 10 and ts.shape[1] == len(witness_probes):
-                from rfx.measurement.record_end import injection_end, echo_delay_bound
-                from rfx.sources.waveguide_port import settling_db_from_named_records
-                source_end = injection_end(len(ts), grid.dt, records=witness_probes, grid=grid,
-                                           sources=spec.electric_sources, mag_sources=spec.magnetic_sources)
+            if ts.ndim == 2 and ts.shape[1] == len(witness_probes):
                 voltages = coax_plane_voltages(result, owner)
                 _channels = [(f"coax/plane{pi}/V", voltages[:, pi])
                              for pi in range(len(all_probes_z))] if voltages is not None else []
                 if _channels:
                     _channels.extend((f"probe{i}", ts[:, i]) for i in range(ts.shape[1]))
-                settling_db[drive_idx], settling_details[drive_idx] = settling_db_from_named_records(
-                    _channels, source_end_index=source_end, scale_groups=_settling_groups.coax_voltage_groups(_channels, witness_probes, n_bot),
-                    dt=result.dt, freqs=freqs, freq_max=self._freq_max, return_detail=True,
-                    echo_bound=echo_delay_bound(grid, materials=materials, freqs=freqs))
+                from rfx.measurement._calculator_record_end import calculator_record_request
+                settling_details[drive_idx] = calculator_record_request(
+                    result, grid, n_steps, sources=spec.electric_sources, mag_sources=spec.magnetic_sources,
+                    owner=owner, channels=_channels, probes=witness_probes, planes=(),
+                    groups=_settling_groups.coax_voltage_groups(_channels, witness_probes, n_bot), freqs=freqs,
+                    freq_max=self._freq_max, materials=materials)
 
 
     if _traced_eps:
@@ -995,6 +994,9 @@ def compute_coaxial_two_port(
         center_xy=center_xy, pin_radius=a, outer_radius=b, ladders=(probes_top, probes_bot))
     reference_impedances = np.full(2, float(port.impedance))
     s_params = renormalize_power_waves(s_params, line_impedances, reference_impedances)
+    from rfx.measurement._calculator_record_end import finish_calculator_records
+    settling_db, settling_details = finish_calculator_records(
+        s_params, settling_details, 'coax S-matrix')
     result_obj = CoaxialTwoPortResult(
         s_params=s_params,
         freqs=np.asarray(freqs, dtype=float),
@@ -1015,10 +1017,7 @@ def compute_coaxial_two_port(
     # the -40 dB bar this result's own docstring documents. NaN on the
     # eps_scale path is skipped by the warner's finite mask (this array is
     # host-side numpy on every path, so no tracer is branched on here).
-    _warn_if_ringdown_truncated(
-        settling_db, ("port1", "port2"), n_steps=int(n_steps),
-        witnesses=None if _traced_eps else settling_details,
-    )
+
     completed = _finalize_sparam_result(
         result_obj,
         extractor="compute_coaxial_two_port",
@@ -1545,11 +1544,7 @@ def compute_coax_msl_transition(
             v_msl_by_drive[drive_idx, pi, :] = np.asarray(v_q)
 
         ts = np.asarray(result.time_series)
-        if ts.ndim == 2 and ts.shape[0] >= 10 and ts.shape[1] == len(witness_probes):
-            from rfx.measurement.record_end import injection_end, echo_delay_bound
-            from rfx.sources.waveguide_port import settling_db_from_named_records
-            source_end = injection_end(len(ts), grid.dt, records=witness_probes, grid=grid,
-                                       sources=sources, mag_sources=mag_sources)
+        if ts.ndim == 2 and ts.shape[1] == len(witness_probes):
             _plane_records = getattr(result, "dft_time_records", None)
             if _plane_records and len(_plane_records) == len(xs_sorted):
                 _plane_records = (None,) * n_coax_planes + tuple(_plane_records)
@@ -1563,10 +1558,15 @@ def compute_coax_msl_transition(
                     for pi in range(len(xs_sorted)))
             if _channels:
                 _channels.extend((f"probe{i}", ts[:, i]) for i in range(ts.shape[1]))
-            settling_db[drive_idx], settling_details[drive_idx] = settling_db_from_named_records(
-                _channels, source_end_index=source_end, scale_groups=_settling_groups.coax_voltage_groups(_channels, witness_probes),
-                dt=result.dt, freqs=freqs_arr, freq_max=self._freq_max, return_detail=True,
-                echo_bound=echo_delay_bound(grid, materials=materials, freqs=freqs_arr))
+            from rfx.measurement._calculator_record_end import calculator_record_request
+            settling_details[drive_idx] = calculator_record_request(
+                result, grid, n_steps, sources=sources, mag_sources=mag_sources,
+                owner=owner, channels=_channels, probes=witness_probes, planes=planes[n_coax_planes:],
+                groups=_settling_groups.coax_voltage_groups(_channels, witness_probes), freqs=freqs_arr,
+                freq_max=self._freq_max, materials=materials,
+                msl_nodes=tuple(tuple(ProbeSpec(i=plane.index, j=j_centre_msl, k=k, component="ez")
+                                      for k in range(k_lo_msl, k_trace_lo))
+                                for plane in planes[n_coax_planes:]))
 
 
     # Two-drive extraction rationale (moved from the API docstring).
@@ -1610,6 +1610,9 @@ def compute_coax_msl_transition(
         return_ladder_voltages, v_coax_by_drive, v_msl_by_drive, xs_sorted, y_centre, z_planes_coax_m,
     )
 
+    from rfx.measurement._calculator_record_end import finish_calculator_records
+    settling_db, settling_details = finish_calculator_records(
+        s_params, settling_details, 'coax S-matrix')
     result_obj = CoaxMSLTransitionResult(
         s_params=s_params,
         freqs=np.asarray(freqs_arr, dtype=float),
@@ -1634,9 +1637,7 @@ def compute_coax_msl_transition(
     # As in compute_coaxial_two_port, ``n_steps`` here is
     # the RESOLVED record length (num_periods was folded into it above), and
     # it is the knob that overrides num_periods, so it is the actionable one.
-    _warn_if_ringdown_truncated(
-        settling_db, ("coax", "msl"), n_steps=int(n_steps), witnesses=settling_details,
-    )
+
     try:
         completed = _finalize_sparam_result(
             result_obj,

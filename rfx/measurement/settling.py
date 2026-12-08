@@ -24,7 +24,8 @@ def settling_db_from_named_records(named_records, *, dt=None, freqs=None,
                                    rounding_groups=None, _warn_stacklevel=2,
                                    known_drives=None, n_record=None,
                                    scale_groups=None, _channel_labels=None, reader=None,
-                                   echo_bound: Mapping[str, float | str | None] | None = None):
+                                   echo_bound: Mapping[str, float | str | None] | None = None,
+                                   _record_end=None):
     """Adapt the per-bin pole-tail value witness to legacy dB report fields.
 
     ``rounding_groups`` maps record names to co-located same-kind groups
@@ -32,6 +33,11 @@ def settling_db_from_named_records(named_records, *, dt=None, freqs=None,
     ``scale_groups`` maps names to same-quantity keys (or per-column keys).
     sensitivities are judged by a separate witness
     """
+    if _record_end is not None:
+        from rfx.measurement.record_end import apply_record_end_witness
+        detail = apply_record_end_witness({}, _record_end)
+        db = detail.get('db') if detail.get('db') is not None else float('nan')
+        return (db, detail) if return_detail else db
     from rfx.sparams._tail_witness import tail_share_witness
 
     named = tuple(named_records)
@@ -53,58 +59,17 @@ def settling_db_from_named_records(named_records, *, dt=None, freqs=None,
 
 
 def settling_db_from_port_records(final_cfgs, *, freqs=None, freq_max=None,
-                                   return_detail: bool = False, reader=None,
+                                   return_detail: bool = False, reader=None, grid=None,
                                    echo_bound: Mapping[str, float | str | None] | None = None):
-    """Per-bin pole-tail value witness over the four modal records per port.
+    """Legacy modal diagnostics read the common host judgement.
 
-    sensitivities are judged by a separate witness
+    Production readers supply the realized grid. Older direct callers retain
+    their physical modal plane coordinates and the same numerical budget.
     """
-    from rfx.core.jax_utils import is_tracer
-    from rfx.measurement.modal import recorded as _recorded
-    from rfx.measurement.record_end import injection_end
-    from rfx.model.waveguide_modes import incident_tables_uncut
-
-    final_cfgs = tuple(final_cfgs)
-    named = [
-        (f"port{port_index}/{name}", _recorded(cfg, name))
-        for port_index, cfg in enumerate(final_cfgs)
-        for name in _SETTLING_RECORD_NAMES
-    ]
-    n_record = len(named[0][1]) if named else 0
-    timing_fields = ("e_inc_table", "src_amp", "source_x_m", "reference_x_m", "probe_x_m", "dt")
-    timing_available = all(
-        hasattr(cfg, name) and not is_tracer(getattr(cfg, name))
-        for cfg in final_cfgs for name in timing_fields)
-    source_end = None
-    axes = {getattr(cfg, "normal_axis", "x") for cfg in final_cfgs}
-    if final_cfgs and timing_available and len(axes) == 1:
-        axis = "xyz".index(axes.pop())
-        planes = []
-        for other in final_cfgs:
-            for x in (other.reference_x_m, other.probe_x_m):
-                point = np.zeros(3)
-                point[axis] = float(x)
-                planes.append(point)
-        source_end = injection_end(n_record, final_cfgs[0].dt, records=planes,
-                                   waveguide_ports=final_cfgs)
-    try:
-        known_drives = [table for cfg in final_cfgs for table in incident_tables_uncut(cfg)
-                        if len(table) > n_record]
-    except ValueError as exc:
-        known_drives = exc
-    bins = freqs if freqs is not None else (
-        getattr(final_cfgs[0], "freqs", None) if final_cfgs else None)
-    if freq_max is None and bins is not None and not is_tracer(bins):
-        freq_max = float(np.max(bins)) if np.size(bins) else None
-    return settling_db_from_named_records(
-        named, source_end_index=source_end,
-        scale_groups={name: f"{name.split('/')[0]}/{name.split('/')[1][0]}"
-                      for name, _ in named},
-        dt=getattr(final_cfgs[0], "dt", None) if final_cfgs else None,
-        freqs=bins, freq_max=freq_max, record_noun="port records",
-        known_drives=known_drives if isinstance(known_drives, ValueError) else (known_drives or None),
-        n_record=n_record,
-        return_detail=return_detail, _warn_stacklevel=3, reader=reader, echo_bound=echo_bound)
+    from rfx.measurement._modal_record_end import modal_record_end
+    db, detail = modal_record_end(tuple(final_cfgs), grid=grid, freqs=freqs,
+                                  freq_max=freq_max, reader=reader, echo_bound=echo_bound)
+    return (db, detail) if return_detail else db
 
 
 def warn_postrun_energy_witness(
@@ -123,6 +88,10 @@ def warn_postrun_energy_witness(
 
     import warnings
 
+    from rfx.measurement.record_end import _record_end_traced
+    if any(_record_end_traced(getattr(result, name, None))
+           for name in ('state', 'dft_planes', 'ntff_box', 'flux_monitors')):
+        return
     time_series = getattr(result, "time_series", None)
     if is_tracer(time_series):
         return
@@ -214,7 +183,10 @@ def attach_run_settling_witness(sim, result, *, n_steps=None,
             settling_source_end_index=sim._settling_source_end(
                 result, records=sim._ports if s_read_records(result) else None),
             settling_probe_source_end_index=sim._settling_source_end(result))
-        if is_tracer(result.time_series) or is_tracer(bound.get('tau_max')):
+        from rfx.measurement.record_end import _record_end_traced
+        if (is_tracer(result.time_series) or is_tracer(bound.get('tau_max'))
+                or any(_record_end_traced(getattr(result, name, None))
+                       for name in ('state', 'dft_planes', 'ntff_box', 'flux_monitors'))):
             return result
     from rfx.measurement import decay_stop_first
     settling_db, witness = decay_stop_first(result, *sim._run_settling_witness(result))
