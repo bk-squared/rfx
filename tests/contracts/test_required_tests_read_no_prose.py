@@ -346,6 +346,7 @@ GATE_OPT_OUTS = {
 }
 
 DOCS_CONSISTENCY_TESTS = frozenset({
+    "tests/contracts/test_multidevice_admission_docs.py::test_distributed_feature_admission",
     "tests/contracts/test_pareto_feature.py::test_pareto_page_is_connected",
     "tests/contracts/test_pareto_feature.py::test_pareto_python_blocks_execute",
     "tests/contracts/test_deprecation_window_docstring_contract.py::test_add_source_docstring_and_warning_state_the_same_meaning",
