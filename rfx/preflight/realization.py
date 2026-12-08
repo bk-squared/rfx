@@ -380,8 +380,7 @@ class _CampaignStaticsContext:
     def _build(self) -> None:
         sim = self.sim
         profiles = (sim._dx_profile, sim._dy_profile, sim._dz_profile)
-        if is_tracer(sim._dx) or any(
-                p is not None and is_tracer(p) for p in profiles):
+        if is_tracer(sim._dx):
             self.error = "traced-mesh"
             return
         from rfx.geometry.rasterize_grid import (
@@ -394,6 +393,9 @@ class _CampaignStaticsContext:
             if any(p is not None for p in profiles):
                 self.lane = "nonuniform"
                 grid = sim._build_nonuniform_grid()
+                if any(p is not None and is_tracer(p) for p in profiles):
+                    from rfx._traced_inputs import nominal_geometry_grid
+                    grid = nominal_geometry_grid(grid)
                 self.coords = coords_from_nonuniform_grid(grid)
                 self.centres = centres_from_nonuniform_grid(grid, self.coords)
                 self.cell_sizes = cell_sizes_from_nonuniform_grid(grid)
@@ -424,6 +426,10 @@ class _CampaignStaticsContext:
                              else periodic_flags_from_axes(
                                  getattr(sim, "_periodic_axes", "")))
         except self._NARROW_EXCS as exc:
+            from rfx._traced_inputs import NotJudgedTraced
+            if isinstance(exc, NotJudgedTraced):
+                self.error = "traced-mesh"
+                return
             self.error = f"{type(exc).__name__}: {exc}"
             self._assembly_exception = exc
 

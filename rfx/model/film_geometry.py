@@ -42,6 +42,10 @@ def prepare_film_footprints(conductors, grid):
             original = geometry[film.order]
             if original.realized_area is None:
                 continue
+            if any(is_tracer(v) for v in jax.tree_util.tree_leaves(
+                    (film.mask, tuple(grid.cells(a) for a in range(3))))):
+                geometry[film.order] = replace(original, mask=film.mask)
+                continue
             realized, declared = dc_footprint_areas(
                 conductors[film.order].shape, grid, film.mask, film.normal)
             geometry[film.order] = replace(original, mask=film.mask,
@@ -52,6 +56,9 @@ def prepare_film_footprints(conductors, grid):
 def check_film_area(shape, grid, film, *, snap, emit=True):
     from rfx.model.thin_conductors import _check_dc_area, admit_dc_film
     if film.realized_area is not None:
+        if hasattr(grid, "_axis_store") and any(grid.is_traced(a) for a in range(3)):
+            from rfx._traced_inputs import nominal_geometry_grid
+            grid = nominal_geometry_grid(grid)
         _check_dc_area(shape, grid, film.normal, film.realized_area,
                        film.declared_area, snap=snap, emit=emit)
     else:

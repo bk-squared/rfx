@@ -415,7 +415,8 @@ def build_current_moment_monitor(
     return CurrentMomentMonitor(
         i_lo=i0, i_hi=i1, j_lo=j0, j_hi=j1, k_lo=k0, k_hi=k1,
         order=order, n_blocks=n_blocks, block_cells=d,
-        freqs=jnp.asarray(np.asarray(freqs, dtype=np.float64)),
+        freqs=(jnp.asarray(freqs) if isinstance(freqs, jax.core.Tracer)
+               else jnp.asarray(np.asarray(freqs, dtype=np.float64))),
         w_ex=jnp.asarray(w_ex, dtype=dtype),
         w_ey=jnp.asarray(w_ey, dtype=dtype),
         w_ez=jnp.asarray(w_ez, dtype=dtype),
@@ -881,6 +882,13 @@ def refuse_blocks_too_large(monitor, freqs) -> None:
     ``freqs`` is the declared list (host values; the monitor's own copy is a
     device array, traced inside ``jit``).
     """
+    from rfx._traced_inputs import NotJudgedTraced, host_read
+    from rfx._traced_refusal import TracedStructureRefusal
+    try:
+        freqs = host_read((("Simulation.add_current_moment_monitor", "freqs"),), freqs)
+    except NotJudgedTraced as exc:
+        raise TracedStructureRefusal(
+            "Simulation.add_current_moment_monitor(freqs=...) must be concrete for the block-size check") from exc
     f_max = float(np.max(np.asarray(freqs, dtype=np.float64)))
     k_offset = 2.0 * np.pi * f_max / C0 * float(monitor.max_offset)
     if k_offset > MAX_K_OFFSET:
