@@ -95,16 +95,17 @@ def _record_plan_rows(result, stage, probe_info, port_records=None):
     from rfx.measurement.modal import recorded
     for k, cfg in enumerate(configs):
         for name in ('v_ref_t', 'i_ref_t', 'v_probe_t', 'i_probe_t'):
-            coordinate = cfg.reference_x_m if 'ref' in name else cfg.probe_x_m
-            point = np.zeros(3)
+            from rfx.measurement.record_end import _plane_cells
+            axis = 'xyz'.index(cfg.normal_axis)
             index = cfg.ref_x if 'ref' in name else cfg.probe_x
-            coordinate = _cell_center(stage.grid, cfg.normal_axis, index)
-            point['xyz'.index(cfg.normal_axis)] = float(coordinate)
-            cells = next((d.region.points() for d in stage.drives if d.kind == 'waveguide'), np.empty((0, 3)))
-            if len(cells):
-                point = cells[0].copy()
-                point['xyz'.index(cfg.normal_axis)] = float(coordinate)
-            rows[f'port{k}/{name}'] = dict(samples=recorded(cfg, name), points=(point,))
+            transverse = [a for a in range(3) if a != axis]
+            spans = [(0, n) for n in stage.grid.shape]
+            spans[transverse[0]] = (cfg.u_lo, cfg.u_hi)
+            spans[transverse[1]] = (cfg.v_lo, cfg.v_hi)
+            cells = _plane_cells(stage.grid, axis, index, spans)
+            points = tuple(tuple(_cell_center(stage.grid, a, i) for a, i in zip('xyz', cell))
+                           for cell in cells)
+            rows[f'port{k}/{name}'] = dict(samples=recorded(cfg, name), points=points)
     return rows
 
 
@@ -121,7 +122,7 @@ def _quantity_plan(result, stage, rows, witness, bins=None, delivered=None, driv
         quantities[key] = dict(freqs=freqs, records=tuple(names),
             delivered=np.ones(len(freqs), bool) if mask is None else mask,
             reader=reader, reason=reason, witness=detail, freq_max=freq_max,
-            echo_bound=bound, known_drives=_known_drives(stage, result), source_end=_record_end_at_points(stage, [p for name in names for p in rows[name]['points']]))
+            echo_bound=bound, known_drives=_known_drives(stage, result))
     records = s_read_records(result)
     s = getattr(result, 's_params', None)
     if s is not None and not (witness or {}).get('record_end_runs'):

@@ -268,6 +268,121 @@ def source_end_step(drives, n_steps, dt, *, tolerance=1e-6,
     return (value, rows) if return_detail else value
 
 
+def injection_end(n_steps, dt, *, records=None, grid=None, sim=None,
+                  sources=(), mag_sources=(), waveguide_ports=(), tfsf=None, tfsf_angle_deg=None,
+                  return_detail=False):
+    """The step after which every applied drive has ended, plus transit.
+
+    ``records=None`` reads incident transit through TF/SF boxes (zero for other drives). Each
+    drive adds the free-space transit from its farthest injecting point to
+    the farthest record (an object with ``position`` and optional ``extent``,
+    a low-level probe with ``i, j, k``, or a point). Drives:
+
+    * ``sources``, ``mag_sources``: built tables (``.waveform`` or entry 4),
+      zero padded or cut to ``n_steps`` as the loops read them, at their nodes;
+    * ``waveguide_ports`` (sequence or mapping of configs): a driven port's
+      ``e_inc_table``, held at its last entry past its end, from its source
+      plane;
+    * ``tfsf``: a built TF/SF config, its waveform plus launch and scattered transit;
+    * ``sim``: what a run builds from the declarations: port and MSL
+      waveforms sampled as the runners sample them (a port without one gets
+      the default pulse), each Floquet port's table from its runner's builder,
+      the TF/SF built from the declaration. A declared waveguide port needs
+      its built config in ``waveguide_ports``; coaxial ports use their realized
+      TEM source plane and declared pulse.
+
+    Returns the step, or None when it cannot be judged. ``return_detail``
+    returns ``(step, reason, rows)``, a row ``(name, kind, value)`` per drive,
+    kind "ok", "still_on", "traced" or "unavailable". On a traced mesh (a
+    design variable) a record at a realized node and the TF/SF box cannot be
+    judged; declared positions still can.
+    """
+    from rfx.core.jax_utils import is_tracer
+
+    from rfx.sources._sampling import field_time_step
+    dt = field_time_step(dt, getattr(sim, "_precision", None))
+    drives = []
+
+    def refuse(name, kind, reason):
+        drives.append((name, None, (kind, reason)))
+
+    for kind, entries in (("source", sources), ("magnetic source", mag_sources)):
+        for index, src in enumerate(entries or ()):
+            table = src.waveform if hasattr(src, "waveform") else src[4]
+            if table is not None and not is_tracer(table):
+                table = np.asarray(table)[:n_steps]
+                table = np.pad(table, (0, n_steps - len(table)))
+            drives.append((f"{kind}[{index}]", table, _node_reach(grid, src)))
+    if tfsf is not None:
+        from rfx.measurement.settling import tfsf_source_drive
+        if is_tracer(tfsf_angle_deg):
+            refuse("TF/SF source", "traced", TRACED)
+        else:
+            if tfsf_angle_deg is not None:
+                from rfx.sources.tfsf_2d import with_angle
+                tfsf = with_angle(tfsf, tfsf_angle_deg)
+            drives.append(("TF/SF source", *tfsf_source_drive(tfsf, grid)))
+    configs = (list(waveguide_ports.values()) if hasattr(waveguide_ports, "values")
+               else list(waveguide_ports or ()))
+    for index, cfg in enumerate(configs):
+        name = f"waveguide port[{index}]"
+        table = getattr(cfg, "e_inc_table", None)
+        if any(is_tracer(v) for v in (cfg.src_amp, table, getattr(cfg, "source_x_m", 0.))):
+            refuse(name, "traced", TRACED)
+            continue
+        if not cfg.src_amp:
+            continue
+        if table is None or np.shape(table)[0] <= 1:
+            refuse(name, "unavailable", f"cannot judge: {name} was initialised without dt, "
+                   "so the incident table it applies is not available")
+            continue
+        table = np.asarray(table)[:n_steps]
+        drives.append((name, np.pad(table, (0, n_steps - len(table)), mode="edge"),
+                       _plane_reach("xyz".index(getattr(cfg, "normal_axis", "x")),
+                                    float(getattr(cfg, "source_x_m", 0.)))))
+    if sim is not None:
+        _declared_drives(sim, n_steps, grid, bool(configs), drives, refuse, tfsf_angle_deg)
+
+    rows, reasons = [], []
+    points = None if records is None else _record_points(records, grid)
+    if points is TRACED:
+        reasons.append(TRACED)
+        points = None
+    elif records is not None and not points:
+        reasons.append("cannot judge: a record has no position")
+    end = 0
+    for name, samples, reach in drives:
+        if samples is None and isinstance(reach, tuple):
+            rows.append((name, reach[0], None))
+            reasons.append(reach[1])
+            continue
+        distance = (reach if not callable(reach) else
+                    (reach(None) if name == "TF/SF source" else 0.0)
+                    if points is None else reach(points) if points else None)
+        value, detail = source_end_step([(samples, distance)], n_steps, dt, return_detail=True)
+        if value is not None:
+            rows.append((name, "ok", value))
+            end = max(end, value)
+        else:
+            if (detail and detail[0] is not None and detail[0][1] > 0 and detail[0][2] >= len(detail[0][0])
+                    and np.isfinite(detail[0][0]).all()):
+                kind, why = "still_on", STILL_ON.format(source=name)
+            elif is_tracer(dt) or is_tracer(samples):
+                kind, why = "traced", TRACED
+            else:
+                kind, why = "unavailable", (
+                    f"cannot judge: the end of {name} cannot be computed (its samples or "
+                    "position are missing, nonfinite or of the wrong length)")
+            rows.append((name, kind, None))
+            reasons.append(why)
+    if not rows:
+        reasons.append("cannot judge: no drive")
+    step = None if reasons else end
+    reason = reasons[0] if reasons else ""
+    return (step, reason, rows) if return_detail else step
+
+
+
 def drive_end(grid, max_steps, *, sources=(), mag_sources=(), tfsf=None,
               waveguide_ports=()):
     """The until_decay reader: incident TF/SF transit, zero for other drives.
@@ -576,8 +691,9 @@ class DriveRegion:
         points = np.asarray(points, dtype=float).reshape(-1, 3)
         if not len(nodes) or not len(points):
             return float('inf')
-        return min(float(np.min(np.linalg.norm(nodes[start:start + 4096, None] - points[None], axis=-1)))
-                   for start in range(0, len(nodes), 4096))
+        return min(float(np.min(np.linalg.norm(
+            nodes[start:start + 4096, None] - points[None, other:other + 4096], axis=-1)))
+            for start in range(0, len(nodes), 4096) for other in range(0, len(points), 4096))
 
     def points(self):
         if self.physical_points:
@@ -897,8 +1013,10 @@ def _record_end_at_points(stage, points):
         cells = drive.region.points()
         if not len(cells):
             return None
-        distance = max(float(np.max(np.linalg.norm(cells[start:start + 4096, None] - np.asarray(points)[None], axis=-1)))
-                       for start in range(0, len(cells), 4096))
+        record_points = np.asarray(points)
+        distance = max(float(np.max(np.linalg.norm(
+            cells[start:start + 4096, None] - record_points[None, other:other + 4096], axis=-1)))
+            for start in range(0, len(cells), 4096) for other in range(0, len(record_points), 4096))
         ends.append(drive.end + int(np.ceil(distance / (C0 * float(stage.dt)))))
     return max(ends, default=stage.drive_end)
 
@@ -960,7 +1078,7 @@ def _restore_record_end(values):
         values[name] = MappingProxyType(dict(values[name]))
     return RecordEnd(**values)
 
-from rfx.measurement._record_end_legacy import (_declared_drives, _node, _node_reach, _plane_reach, _points_reach, _record_points, injection_end)
+from rfx.measurement._record_end_legacy import (_declared_drives, _node, _node_reach, _plane_reach, _points_reach, _record_points)
 
 from rfx.measurement._record_end_budget import (IdentificationOps, TailShareWitness, _channel_tail_witness, _group_growing_poles, _pole_contributions, _rounding_only_records, merge_growing_poles, record_end_error, settling_verdict)
 
