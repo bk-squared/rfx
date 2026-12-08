@@ -32,30 +32,27 @@ def test_current_moment_frequency_entry_refusal(transform):
         transform(run)(1e9)
 
 
-@pytest.mark.parametrize("transform", [jax.jit, jax.grad])
-def test_msl_line_uniformity(transform):
+def _msl_line(eps):
     from rfx.measurement.msl_planes import msl_line_permittivity
-
-    def run(value):
-        eps = jnp.ones((8, 6, 6)) * value
-        return msl_line_permittivity(eps, port_name="p", direction="+x", i_feed=2,
-                                     sign=1, n_probe_offset=2, j_centre=3, k_lo=1, k_hi=3)
-
-    expected = 3. if transform is jax.jit else 1.
-    np.testing.assert_allclose(transform(run)(3.), expected, rtol=1e-6)
+    return msl_line_permittivity(eps, port_name="p", direction="+x", i_feed=2,
+                                 sign=1, n_probe_offset=2, j_centre=3, k_lo=1, k_hi=3)
 
 
-def test_msl_nonuniform_line_refuses_inside_jit():
-    from rfx.measurement.msl_planes import msl_line_permittivity
+def test_msl_line_uniformity_judged_under_grad():
+    np.testing.assert_allclose(jax.grad(lambda v: _msl_line(jnp.ones((8, 6, 6)) * v))(3.), 1., rtol=1e-6)
 
-    def run(eps):
-        return msl_line_permittivity(eps, port_name="p", direction="+x", i_feed=2,
-                                     sign=1, n_probe_offset=2, j_centre=3, k_lo=1, k_hi=3)
 
-    eps = np.ones((8, 6, 6), dtype=np.float32) * 3
-    eps[3, 3, 1] = 4
-    with pytest.raises(jax.errors.JaxRuntimeError, match="MSL port 'p'.*permittivity"):
-        jax.jit(run)(jnp.asarray(eps)).block_until_ready()
+def test_msl_nonuniform_line_refused_under_grad():
+    def run(v):
+        return _msl_line(jnp.ones((8, 6, 6)).at[3, 3, 1].set(4.) * v)
+    with pytest.raises(NotImplementedError, match="MSL port 'p'.*permittivity"):
+        jax.grad(run)(1.)
+
+
+def test_msl_line_refused_by_name_under_jit():
+    from rfx._traced_refusal import TracedStructureRefusal
+    with pytest.raises(TracedStructureRefusal, match="must check that it is uniform"):
+        jax.jit(_msl_line)(jnp.ones((8, 6, 6)) * 3.)
 
 
 @pytest.mark.parametrize("transform", [jax.jit, jax.grad,

@@ -189,8 +189,8 @@ def msl_line_permittivity(eps_override, *, port_name: str, direction: str,
     ``(i_feed, j_centre, (k_lo + k_hi) // 2)`` -- the cell the calculator
     samples without an override -- traced.
     """
-    from rfx._traced_check import traced_check
     from rfx._traced_inputs import NotJudgedTraced, host_read
+    from rfx._traced_refusal import TracedStructureRefusal
     from rfx.sources.msl_port import msl_cell
     i_end = int(i_feed) + int(sign) * int(n_probe_offset)
     i_range = range(min(i_feed, i_end), max(i_feed, i_end) + 1)
@@ -220,10 +220,13 @@ def msl_line_permittivity(eps_override, *, port_name: str, direction: str,
     except NotJudgedTraced:
         lo, hi = (readable_values(value) for value in extrema)
         if lo is None or hi is None:
-            traced_check("compute_msl_s_matrix(eps_override=...)",
-                         "MSL port line uniformity", check, *extrema)
-        else:
-            check(lo, hi)
+            raise TracedStructureRefusal(
+                f"compute_msl_s_matrix(eps_override=...): MSL port {port_name!r} "
+                "refers S from probe 0 to its feed plane with one line formed from "
+                "the permittivity under the line, and must check that it is "
+                "uniform there; under jax.jit the override has no value to check. "
+                "Call it outside jax.jit (jax.grad and jax.jacfwd work).")
+        check(lo, hi)
     else:
         check(lo, hi)
     return eps[msl_cell(direction, i_feed, j_centre, (int(k_lo) + int(k_hi)) // 2)]
