@@ -61,6 +61,7 @@ Every assertion, tolerance, fixture value, marker and parametrisation of the
 absorbed files is kept verbatim (the identical ``_sha`` helper is defined
 once; the cross-file imports between the absorbed files became in-module
 references).
+An earlier comparison measured f0 and PEC shadow agreement to 0.09%.
 """
 
 from __future__ import annotations
@@ -93,10 +94,6 @@ from rfx.runners.nonuniform import assemble_materials_nu, build_nonuniform_grid
 from tests.unit.materials.test_thin_conductor_nu_dual_spacing import INVARIANCE_CASES
 
 
-# ===========================================================================
-# formerly tests/unit/materials/test_sheet_impedance.py
-# ===========================================================================
-
 def _sha(*arrays) -> str:
     """SHA-256 over the raw bytes of *arrays*, dtype and shape included."""
     h = hashlib.sha256()
@@ -108,7 +105,7 @@ def _sha(*arrays) -> str:
     return h.hexdigest()
 
 
-_SHEET = (1e-3, 1e-3, 1e-3, 5e-3, 5e-3)  # x0 y0 z x1 y1 (zero-thickness in z)
+_SHEET = (1e-3, 1e-3, 1e-3, 5e-3, 5e-3)
 
 
 def _fixture_sim(kind: str, **tc_kwargs):
@@ -128,11 +125,8 @@ def _fixture_sim(kind: str, **tc_kwargs):
 
 
 def _digests(sim):
+    """A PEC sheet owns no cell."""
     specs = []
-    # A PEC sheet owns no cell, so it is in NEITHER the material
-    # arrays nor pec_mask — digesting only those would compare two models
-    # while ignoring the one object under test. Collect the sheets and
-    # digest their realization too.
     pec_sheets: list = []
     mats, _, _, pec_mask, *_ = sim._assemble_materials(
         sim._build_grid(), sheet_specs=specs, pec_sheets=pec_sheets,
@@ -152,33 +146,22 @@ def _digests(sim):
 
 
 def test_default_off_identity_and_negative_control_o6():
+    """The PEC warning's mention of the escape hatch is contract-mandated wording."""
     for kind in ("pec", "dc"):
         sim_absent, warns_absent = _fixture_sim(kind)
         sim_default, warns_default = _fixture_sim(
             kind, surface_impedance_f0=None)
         d_absent, _, _, specs_absent = _digests(sim_absent)
         d_default, _, _, _ = _digests(sim_default)
-        assert specs_absent == []   # no phantom sheet specs off-mode
+        assert specs_absent == []
         assert d_absent == d_default, (
             f"{kind}: passing surface_impedance_f0=None changed the "
             f"assembled arrays — default is not byte-off")
 
-        # default path emits no NEW warnings: identical warning sets with
-        # the kwarg absent vs default-passed, and the f0-mode add-time
-        # warning ("Leontovich surface-resistance sheet with Rs0 = ...")
-        # never fires. (The PEC warning legitimately MENTIONS the
-        # escape hatch — that is contract-mandated wording, not a new
-        # warning event.)
         assert warns_absent == warns_default
         for w in warns_absent:
             assert "Leontovich surface-resistance sheet" not in w, w
 
-        # NEGATIVE CONTROL: the harness must be able to
-        # move. f0 set on the same fixture now leaves the assembled ARRAYS
-        # alone (sigma digest UNCHANGED for the pec fixture, whose sheet
-        # was previously in pec_mask, and sheet-free for the dc fixture)
-        # and instead registers exactly one live SheetImpedanceSpec; the
-        # sheet contributes zero pec_mask bits and eps_r is untouched.
         sim_on, warns_on = _fixture_sim(kind, surface_impedance_f0=10e9)
         d_on, mats_on, pec_on, specs_on = _digests(sim_on)
         assert d_on["sigma"] == _sha(jnp.zeros_like(mats_on.sigma)), (
@@ -190,8 +173,6 @@ def test_default_off_identity_and_negative_control_o6():
             f"{kind}: f0-mode sheet still contributed pec_mask bits")
         assert any("Leontovich" in w for w in warns_on)
 
-        # liveness: the emitted spec carries the sheet — nonzero
-        # sigma_sheet exactly on the sheet plane
         assert len(specs_on) == 1, specs_on
         sig = np.asarray(specs_on[0].sigma_sheet)
         grid = sim_on._build_grid()
@@ -242,24 +223,15 @@ def test_vmap_parity_o7():
         assert np.array_equal(np.asarray(batched.sigma[idx]),
                               np.asarray(serial.sigma)), (
             f"sigma mismatch at eps_r={eps_val}")
-        # The arrays are sheet-free on BOTH builds; the sheet lives
-        # on the serial build's emitted spec
         assert float(np.asarray(serial.sigma).max()) == 0.0
         assert len(specs) == 1
         assert float(np.asarray(specs[0].sigma_sheet).max()) > 0.0
 
-    # and the fast path refuses to run a sheet-bearing sim silently:
-    # _build_full_scan_fn returns (None, None) -> sequential fallback,
-    # which applies the operator ctx per value via Simulation.run().
     run_one_fn, dft_names = _build_full_scan_fn(
         sim, grid, base, 16, debye_spec=None, lorentz_spec=None,
         pec_mask=None)
     assert run_one_fn is None and dft_names is None
 
-
-# ===========================================================================
-# formerly tests/unit/materials/test_sheet_impedance.py
-# ===========================================================================
 
 F0 = 10e9
 MU_0 = 4e-7 * np.pi
@@ -285,10 +257,6 @@ def _cavity(precision=None, **tc_kwargs):
     return sim
 
 
-# ---------------------------------------------------------------------------
-# G3a — free-space identity (stencil-drift falsifier)
-# ---------------------------------------------------------------------------
-
 def test_g3a_huge_rs0_recovers_sheet_absent_fields():
     from tests._x64_compat import enable_x64
 
@@ -304,10 +272,6 @@ def test_g3a_huge_rs0_recovers_sheet_absent_fields():
     rel = np.abs(ts1 - ts0).max() / np.abs(ts0).max()
     assert rel < 1e-5, rel
 
-
-# ---------------------------------------------------------------------------
-# G3b — PEC recovery of resonance positions at tiny Rs0
-# ---------------------------------------------------------------------------
 
 def _peak_freq(ts, dt, band=(4e9, 12e9)):
     """Largest-|X| rFFT bin in ``band`` with parabolic interpolation (same
@@ -325,7 +289,7 @@ def _peak_freq(ts, dt, band=(4e9, 12e9)):
 
 def test_g3b_tiny_rs0_matches_pec_resonance():
     n = 1500
-    sim_pec = _cavity(sigma_bulk=5.8e7)          # PEC routing (f0 absent)
+    sim_pec = _cavity(sigma_bulk=5.8e7)
     r_pec = sim_pec.run(n_steps=n, skip_preflight=True)
     sb = _sigma_bulk_for_rs0(1e-6)
     sim_f0 = _cavity(sigma_bulk=sb, surface_impedance_f0=F0)
@@ -336,15 +300,10 @@ def test_g3b_tiny_rs0_matches_pec_resonance():
     assert abs(f_f0 - f_pec) / f_pec <= 1e-4, (f_pec, f_f0)
 
 
-# ---------------------------------------------------------------------------
-# G3c — coefficient algebra at masked edges (uniform + NU transition node)
-# ---------------------------------------------------------------------------
-
 def test_g3c_x2_algebra_uniform_and_nu_transition():
     from rfx.grid import Grid
     rs0 = float(leontovich_rs(F0, 1e4))
 
-    # uniform
     grid = Grid(freq_max=10e9, domain=(0.02, 0.02, 0.002))
     shape = Box((0.005, 0.005, 0.001), (0.015, 0.015, 0.001))
     tc = ThinConductor(shape=shape, sigma_bulk=1e4, thickness=35e-6,
@@ -359,7 +318,6 @@ def test_g3c_x2_algebra_uniform_and_nu_transition():
     prod = x2[m] * rs0 * EPS_0 * np.asarray(mats.eps_r)[m] * grid.dx / grid.dt
     np.testing.assert_allclose(prod, 1.0, rtol=1e-6)
 
-    # NU 0.5/1.5 mm grading-transition node
     from rfx.runners.nonuniform import assemble_materials_nu
     from rfx.model.graded_grid import e_node_dual_spacings
     from tests.unit.materials.test_thin_conductor import _nu_graded_grid, _nu_graded_sim
@@ -375,7 +333,7 @@ def test_g3c_x2_algebra_uniform_and_nu_transition():
     k = ks[0]
     dual = float(np.asarray(e_node_dual_spacings(grid_nu.dz))[k])
     primal = float(np.asarray(grid_nu.dz)[k])
-    assert abs(primal / dual - 1.0) > 0.3   # primal-product tooth kept
+    assert abs(primal / dual - 1.0) > 0.3
     sigma_tot = np.asarray(mats_nu.sigma) + np.asarray(spec.sigma_sheet)
     x2 = sigma_tot * grid_nu.dt / (EPS_0 * np.asarray(mats_nu.eps_r))
     prod = (x2[m] * rs0 * EPS_0 * np.asarray(mats_nu.eps_r)[m] * dual
@@ -386,18 +344,15 @@ def test_g3c_x2_algebra_uniform_and_nu_transition():
     assert np.all(np.abs(prod_primal - 1.0) > 0.3)
 
 
-# ---------------------------------------------------------------------------
-# G4 — footprint identity with apply_pec_mask
-# ---------------------------------------------------------------------------
-
 def _masks_for_fixtures():
-    """Cell masks: uniform Box sheet, NU graded sheet, patterned #674."""
+    """Cell masks: uniform Box sheet, NU graded sheet, patterned #674.
+    The sheet contract samples a closed sheet footprint.
+    """
     from rfx.grid import Grid
     out = []
     grid = Grid(freq_max=10e9, domain=(0.02, 0.02, 0.002))
     out.append(("uniform-box", Box((0.005, 0.005, 0.001),
                                    (0.015, 0.015, 0.001)).mask(grid)))
-    # a closed sheet footprint as the contract samples it
     from rfx.materials.thin_conductor import ThinConductor
     specs_c: list = []
     apply_thin_conductor(grid, ThinConductor(
@@ -445,7 +400,6 @@ def test_g4_footprint_identity_with_pec_mask():
             mask, axis=tuple(b for b in range(3) if b != a))))[0])
         spec = SheetSpec(normal_axis=a, plane=plane, footprint=mask)
         mex, mey, mez = realized_pec_edge_masks(None, sheets=[spec])
-        # exact equality with what apply_pec_mask zeroes for the same sheet
         st = init_state(mask.shape)
         ones = jnp.ones(mask.shape, jnp.float32)
         st = st._replace(ex=ones, ey=ones, ez=ones)
@@ -456,9 +410,7 @@ def test_g4_footprint_identity_with_pec_mask():
                                       np.asarray(mey), err_msg=name)
         np.testing.assert_array_equal(np.asarray(out.ez) == 0.0,
                                       np.asarray(mez), err_msg=name)
-        # the normal-component edge set is all-False
         assert not bool(jnp.any((mex, mey, mez)[a])), (name, a)
-        # and the assembled ctx carries exactly these masks (no PEC given)
         ctx = build_sheet_impedance_ctx([SheetImpedanceSpec(
             mask=mask, normal_axis=a,
             g_sheet=1.0, sigma_sheet=jnp.where(mask, 1.0, 0.0))])
@@ -489,10 +441,6 @@ def test_g4_pec_owned_edges_are_excluded_from_the_ctx():
     assert not bool(jnp.any(ctx.mask_ez & pez))
 
 
-# ---------------------------------------------------------------------------
-# G5 — default-off run byte identity (kwarg absent vs None)
-# ---------------------------------------------------------------------------
-
 def test_g5_default_off_run_byte_identity():
     import hashlib
 
@@ -503,17 +451,13 @@ def test_g5_default_off_run_byte_identity():
         h.update(a.tobytes())
         return h.hexdigest()
 
-    for kind_kw in (dict(sigma_bulk=5.8e7),                 # PEC routing
-                    dict(sigma_bulk=1e4, thickness=35e-6)):  # DC fold
+    for kind_kw in (dict(sigma_bulk=5.8e7),
+                    dict(sigma_bulk=1e4, thickness=35e-6)):
         r_absent = _cavity(**kind_kw).run(n_steps=200, skip_preflight=True)
         r_none = _cavity(surface_impedance_f0=None, **kind_kw).run(
             n_steps=200, skip_preflight=True)
         assert digest(r_absent.time_series) == digest(r_none.time_series)
 
-
-# ---------------------------------------------------------------------------
-# G8 — NU reference-strip negative control
-# ---------------------------------------------------------------------------
 
 def _nu_probe_sim(with_sheet: bool):
     dz = [0.5e-3] * 16
@@ -536,9 +480,6 @@ def test_g8_reference_strip_negative_control():
     from rfx.runners.nonuniform import run_nonuniform_path
 
     n = 300
-    # (a) sheet-bearing device: the reference-configured run DIFFERS with
-    # vs without the explicit ctx strip — i.e. sigma_override alone does
-    # NOT strip the sheet, the strip parameter does.
     sim = _nu_probe_sim(with_sheet=True)
     ts = {}
     for strip in (False, True):
@@ -549,17 +490,12 @@ def test_g8_reference_strip_negative_control():
         "stripping the sheet ctx changed nothing — the reference would "
         "still carry the sheet")
 
-    # (b) sheet-free control: the strip plumbing is a byte-level no-op.
     sim0 = _nu_probe_sim(with_sheet=False)
     r0 = run_nonuniform_path(sim0, n_steps=n, strip_sheet_impedance=False)
     r1 = run_nonuniform_path(sim0, n_steps=n, strip_sheet_impedance=True)
     assert np.asarray(r0.time_series).tobytes() == \
         np.asarray(r1.time_series).tobytes()
 
-
-# ---------------------------------------------------------------------------
-# G9 — lane fences
-# ---------------------------------------------------------------------------
 
 def _sheet_sim(**sim_kw):
     sim = Simulation(freq_max=10e9, domain=(0.02, 0.02, 0.02), dx=1e-3,
@@ -582,7 +518,6 @@ def test_sheet_probe_record_survives_gpu_backend_query(monkeypatch):
         else:
             sim = Simulation(freq_max=10e9, domain=(.02, .02, .02), dx=.001, boundary="pec")
             sim.add_source((.010, .010, .005), "ex", waveform=GaussianPulse(f0=5e9), amplitude_kind="field")
-        # Sample tangential E at an off-symmetry point on the sheet.
         sim.add_probe((.009, .011, .010), "ex")
         result = sim.run(n_steps=300, skip_preflight=True)
         assert result.grid.shape == (21, 21, 21)
@@ -605,7 +540,6 @@ def test_sheet_probe_record_survives_gpu_backend_query(monkeypatch):
 
 
 def test_g9_distributed_runner_carries():
-    # The pmap runner's half of this test went with that runner.
     from rfx.runners.distributed_v2 import run_distributed as run_v2
 
     sim = _sheet_sim(boundary="pec")
@@ -620,7 +554,7 @@ def test_g9_refusal_helper_message_names_the_lane():
                        surface_impedance_f0=F0)
     with pytest.raises(ValueError, match="subgridded"):
         refuse_f0_sheets([tc], "subgridded (SBP-SAT) run()")
-    refuse_f0_sheets([], "anything")   # no sheets -> no raise
+    refuse_f0_sheets([], "anything")
 
 
 def test_g9_crossing_normals_refuse():
@@ -636,7 +570,6 @@ def test_g9_crossing_normals_refuse():
     ]
     with pytest.raises(ValueError, match="DIFFERENT normal axes"):
         build_sheet_impedance_ctx(specs)
-    # non-overlapping different normals are fine
     m_x2 = jnp.zeros((6, 6, 6), bool).at[3, :, :2].set(True)
     ctx = build_sheet_impedance_ctx([
         specs[0],
@@ -646,7 +579,6 @@ def test_g9_crossing_normals_refuse():
 
 
 def test_g9_dispersive_overlap_refuses_uniform_and_nu():
-    # uniform
     sim = _sheet_sim(boundary="pec")
     from rfx import DebyePole
     sim.add_material("water", eps_r=4.0,
@@ -655,7 +587,6 @@ def test_g9_dispersive_overlap_refuses_uniform_and_nu():
     with pytest.raises(ValueError, match="dispersive"):
         sim.run(n_steps=8, skip_preflight=True)
 
-    # NU
     dz = [0.5e-3] * 16
     sim_nu = Simulation(freq_max=10e9, domain=(8e-3, 8e-3, 0), dx=0.5e-3,
                         dz_profile=dz, boundary="cpml", cpml_layers=6)
@@ -683,18 +614,10 @@ def test_g9_upml_refuses():
         sim.run(n_steps=8, skip_preflight=True)
 
 
-# ===========================================================================
-# formerly tests/unit/materials/test_sheet_impedance.py
-# ===========================================================================
-
 F0 = 10e9
 _SHEET_BOX = Box(((4 - .35) * 1e-3, (4 - .35) * 1e-3, 10e-3),
                  ((16 + .35) * 1e-3, (16 + .35) * 1e-3, 10e-3))
 
-
-# ---------------------------------------------------------------------------
-# Fixtures: one f0 sheet, per-lane geometry
-# ---------------------------------------------------------------------------
 
 def _sheet(sim, box=_SHEET_BOX):
     """Register one Leontovich sheet (the add-time advisory is not the
@@ -741,13 +664,15 @@ def _design_cube():
 
 
 def _wr90(n_modes=1, *, solved_domain=False):
-    """Coarse WR-90 two-port with a sheet across the guide."""
-    # f0 sheet size is not this test's subject (sheet_effective_size)
+    """Coarse WR-90 two-port with a sheet across the guide.
+    Every domain length in ``(0.06, 8 * 3e-3, 4 * 3e-3)`` when ``solved_domain`` is true is a whole number of cells
+    of dx, so the solved domain equals the declared one.
+    """
     sim = Simulation(
         freq_max=8e9, domain=(0.06, 8 * 3e-3, 4 * 3e-3) if solved_domain else (0.06, 0.02286, 0.01016), dx=3e-3,
         boundary=BoundarySpec(x="cpml", y=Boundary(lo="pec", hi="pec"),
                               z=Boundary(lo="pec", hi="pec")),
-        cpml_layers=6, snap="declared")  # solved length
+        cpml_layers=6, snap="declared")
     _sheet(sim, Box((0.02, 0.0, 0.005), (0.04, 0.02286, 0.005)))
     freqs = jnp.linspace(6e9, 7e9, 3)
     for x, d, name in ((0.009, "+x", "l"), (0.051, "-x", "r")):
@@ -777,7 +702,7 @@ def _mixed_probe_fed_msl():
     declaration the contract removed.
     """
     eps_r, h_sub, w_trace = 3.66, 254e-6, 600e-6
-    dx = h_sub / 3.0                    # 84.667 um: h_sub is node 3
+    dx = h_sub / 3.0
     lx, ly, lz = 8e-3, 3e-3, 754e-6
     sim = Simulation(snap="declared", freq_max=5e9, domain=(lx, ly, lz), dx=dx, cpml_layers=8,
                      boundary=BoundarySpec(x="cpml", y="cpml",
@@ -818,22 +743,12 @@ def test_the_mixed_board_trace_realizes_on_the_substrate_top_plane():
     assert not bool(np.asarray(rz.edge_masks[2])[:, :, k].any()), (
         "the normal E through a sheet stays live (§1.3)")
 
-    # ...and the plane is ON the laminate face, which is the half the two
-    # assertions above CANNOT see: they resolve `expected_m` to the nearest
-    # node and compare INDICES, so at the old dx = 80 um they both pass while
-    # node 3 sits at 240 um — the sheet 14 um inside the substrate. Measured
-    # both ways: dx = 80 um -> plane 3 at 240.000 um;
-    # dx = h_sub/3 -> plane 3 at 254.000 um. This line is the difference.
     z = np.asarray(coords_from_uniform_grid(rz.grid).z, dtype=float)
     assert abs(float(z[k]) - h_sub) < 1e-9, (
         f"the trace plane realizes at {float(z[k]) * 1e6:.3f} um, the board "
         f"declares {h_sub * 1e6:.3f} um — the laminate face is off the node "
         "line and the fixture must be redrawn (design note §1.3), not snapped")
 
-
-# ---------------------------------------------------------------------------
-# The call-site assertion
-# ---------------------------------------------------------------------------
 
 def _fence(entry, *, where, match):
     """Run ``entry`` and prove the #677 refusal came FROM ``where``.
@@ -852,18 +767,9 @@ def _fence(entry, *, where, match):
     return ei
 
 
-# ---------------------------------------------------------------------------
-# refuse_f0_sheets() call sites
-# ---------------------------------------------------------------------------
-
-
-
-
-
 def test_fence_subgridded_run():
     def go():
         sim = _cube()
-        # Explicitly opt in to exercise the experimental subgrid lane.
         sim.add_refinement((8e-3, 12e-3), ratio=2, validation="research")
         sim.run(n_steps=4, skip_preflight=True)
     _fence(go, where=("_execute.py", "run"),
@@ -887,9 +793,6 @@ def test_fence_msl_junction_mixed_s_matrix():
         _mixed_probe_fed_msl().compute_mixed_s_matrix(
             freqs=np.linspace(1e9, 4e9, 3), num_periods=1.0,
             skip_preflight=True)
-    # #980 Phase 2 moved the body (and with it this fence) verbatim from
-    # rfx/api/_sparams.py to rfx/sparams/mixed.py; the frame basename tracks
-    # the file, the lane and the enclosing function are unchanged.
     _fence(go, where=("mixed.py", "compute_mixed_s_matrix"),
            match=r"on the MSL junction S-parameter lane")
 
@@ -977,14 +880,9 @@ def test_fence_differentiable_material_fit():
             factory, np.zeros((1, 1, 3), complex),
             np.linspace(2.0e9, 4.0e9, 3), n_debye_poles=1,
             n_iterations=1, learning_rate=0.0, verbose=False)
-    # the fence lives in the fit's inner ``forward(p)`` closure
     _fence(go, where=("differentiable_material_fit.py", "forward"),
            match=r"on the differentiable material fit lane")
 
-
-# ---------------------------------------------------------------------------
-# Inline "(#677 v1)" fences
-# ---------------------------------------------------------------------------
 
 @pytest.mark.parametrize("kw", [{"subpixel_smoothing": True},
                                 {"conformal_pec": True}])
@@ -1054,10 +952,6 @@ def test_fence_waveguide_s_matrix_multimode():
            match=r"on the multimode waveguide S-matrix path")
 
 
-# ---------------------------------------------------------------------------
-# vmap sweep: not a refusal — a fallback that must still APPLY the sheet
-# ---------------------------------------------------------------------------
-
 @pytest.mark.slow
 def test_vmap_sweep_fallback_still_applies_the_sheet():
     """``_build_full_scan_fn`` returns ``(None, None)`` for a sheet-bearing
@@ -1069,7 +963,6 @@ def test_vmap_sweep_fallback_still_applies_the_sheet():
     from rfx.vmap_sweep import vmap_material_sweep
 
     def build(with_sheet):
-        # f0 sheet size is not this test's subject (sheet_effective_size)
         sim = Simulation(freq_max=10e9, domain=(0.02, 0.02, 0.02), dx=1e-3,
                          boundary="pec", snap="declared")
         sim.add_material("substrate", eps_r=4.0)
@@ -1102,20 +995,11 @@ def test_vmap_sweep_fallback_still_applies_the_sheet():
         f"fallback appears to have simulated a sheet-FREE model")
 
 
-# ---------------------------------------------------------------------------
-# Inventory guard: no fence may exist without a named pinning test
-# ---------------------------------------------------------------------------
-
-#: ``(rel path, enclosing function, discriminant)`` -> ``(test module, test)``
-#:
-#: ``discriminant`` is the lane string for ``refuse_f0_sheets`` sites, and a
-#: distinctive message fragment for the inline ``(#677 v1)`` fences.
 FENCE_REGISTRY: dict[tuple[str, str, str], tuple[str, str]] = {
     ("rfx/runners/uniform_forward.py", "_forward_from_materials",
      "subpixel_smoothing / conformal_pec"):
         ("tests.unit.runners.test_forward_subpixel_smoothing",
          "test_surface_impedance_smoothing_refusal_matches_run"),
-    # --- refuse_f0_sheets(...) call sites ---
     ("rfx/runners/distributed_v2.py", "run_distributed", "uniform multi-device TF/SF step"):
         ("tests.contracts.test_multidevice_f0_sheets", "test_legacy_refuses_sheet_before_step"),
     ("rfx/stepping/slab_wrap.py", "runner_step_kind", "graded multi-device legacy step"):
@@ -1143,7 +1027,6 @@ FENCE_REGISTRY: dict[tuple[str, str, str], tuple[str, str]] = {
     ("rfx/topology.py", "topology_optimize", "topology-optimization"):
         (__name__, "test_fence_topology_optimize"),
 
-    # --- inline "(#677 v1)" fences ---
     ("rfx/api/_execute.py", "forward",
      "boundary='upml' on the uniform forward()"):
         (__name__, "test_fence_forward_upml"),
@@ -1165,32 +1048,16 @@ FENCE_REGISTRY: dict[tuple[str, str, str], tuple[str, str]] = {
      "anisotropic permittivity"):
         (__name__, "test_fence_nonuniform_run_anisotropic_eps"),
 
-    # --- has_f0_sheets(...) eligibility fences (no raise: a fallback) ---
     ("rfx/vmap_sweep.py", "_build_full_scan_fn", "has_f0_sheets"):
         ("tests.unit.materials.test_sheet_impedance",
          "test_vmap_parity_o7"),
 }
 
-#: No manual fast-lane sheet fence remains: run() always uses the standard lane.
-#: ``has_f0_sheets(...)`` call sites in ``rfx/`` that are NOT lane fences.
-#:
-#: The AST scan treats every ``has_f0_sheets`` call outside
-#: ``thin_conductor.py`` as a lane-eligibility fence, because that is what
-#: every such call was when the scan was written. A call that only ASKS the
-#: question — to size something, to label an artifact — refuses nothing and
-#: has no lane to test, so demanding a FENCE_REGISTRY row for it would mean
-#: registering a refusal that does not exist. Each row here names the call
-#: site and why it is not a fence; the guard still binds on every other
-#: call, and a row that stops matching the source is reported as stale, so
-#: this list cannot silently outlive its call site.
-# ===========================================================================
-# formerly tests/unit/materials/test_sheet_impedance.py
-# ===========================================================================
 
 F0 = 10e9
 DX = 0.25e-3
 NX, NY, NZ = 6, 6, 8
-FOOT = range(1, 5)          # 4 cells wide in both in-plane directions
+FOOT = range(1, 5)
 
 
 def _spec(xs, ys, zs, normal, g=1.0):
@@ -1226,7 +1093,6 @@ def test_adjacent_same_normal_sheets_leave_the_gap_edge_unloaded():
     ])
     assert _counts(ctx) == (24, 24, 0), _counts(ctx)
 
-    # the in-plane sets are exactly the union of each film's own edge set
     a = _spec(FOOT, FOOT, [3], 2)
     b = _spec(FOOT, FOOT, [4], 2, g=2.0)
     ax, ay, _ = _sheet_edges(a)
@@ -1234,8 +1100,6 @@ def test_adjacent_same_normal_sheets_leave_the_gap_edge_unloaded():
     assert bool(jnp.all(ctx.mask_ex == (ax | bx)))
     assert bool(jnp.all(ctx.mask_ey == (ay | by)))
 
-    # sigma is still the per-node sum; the two films occupy disjoint cells,
-    # so no mixing happens and each layer keeps its own value.
     sig = np.asarray(ctx.sigma_sheet)
     assert np.isclose(sig[2, 2, 3], 1.0 / DX)
     assert np.isclose(sig[2, 2, 4], 2.0 / DX)
@@ -1291,7 +1155,6 @@ def test_coplanar_abutting_one_cell_strips_keep_both_in_plane_components():
 
 
 def _stacked_gap_sim():
-    # f0 sheet size is not this test's subject (sheet_effective_size)
     sim = Simulation(freq_max=20e9, domain=(4e-3, 4e-3, 4e-3), dx=DX,
                      boundary="pec", snap="declared")
     for zc in (2.0e-3, 2.25e-3):
@@ -1300,63 +1163,29 @@ def _stacked_gap_sim():
             sim.add_thin_conductor(
                 Box((1e-3, 1e-3, zc), (3e-3, 3e-3, zc)),
                 sigma_bulk=5.8e7, surface_impedance_f0=F0)
-    # Source OFF the films and OFF the probed edge — see the module
-    # docstring: an Ez source on the gap edge writes it directly and hides
-    # the very loss under test.
     sim.add_source((2e-3, 2e-3, 1.0e-3), "ex",
                    waveform=GaussianPulse(f0=F0), amplitude_kind="field")
     sim.add_probe((2e-3, 2e-3, 2.125e-3), "ez")
+    assert all(source.position[2] != film.shape.corner_lo[2]
+               for source in sim._ports for film in sim._thin_conductors), (
+        "A source on a film hides the loss under test")
+    assert all((source.position, source.component) != (probe.position, probe.component)
+               for source in sim._ports for probe in sim._probes), (
+        "An Ez source on the gap edge hides the loss under test")
     return sim
 
 
 def test_gap_between_stacked_films_rings_instead_of_being_clamped():
     """ORACLE 2 — end-to-end field witness. Preflight on this fixture reads,
     verbatim: ``  [PREFLIGHT] All checks passed (NTFF advisory tier; the
-    PEC-overlap error check runs on forward()/preflight()).``"""
+    PEC-overlap error check runs on forward()/preflight()).``
+    An earlier gap-edge peak measured 1.038701e-09 versus the corrected value of 4.037870e-03.
+    """
     res = _stacked_gap_sim().run(n_steps=1500)
     ts = np.abs(np.asarray(res.time_series).ravel())
     peak = float(ts.max())
-    # 4eb7fa4 measured 1.038701e-09 here; fixed measures 4.037870e-03.
     assert peak > 1e-5, peak
 
-
-# ---------------------------------------------------------------------------
-# The veto's exception: a LENGTH-1 axis is not a normal direction.
-#
-# The veto above zeroes component ``c`` wherever no covering sheet has
-# ``c`` tangential. On a 2-D grid (nz == 1) ``sheet_normal_axis`` calls every
-# flat patch z-normal, because z IS its thinnest bounding-box axis — there is
-# no other z extent available. The veto then zeroed ``mask_ez``, and in
-# ``mode="2d_tmz"`` Ez is the only live E component, so the sheet became
-# bit-identically inert: an f0 copper patch behaved exactly like vacuum.
-#
-# The realization rule already keeps the wrap on a length-1 axis for
-# exactly this reason — the veto ran after it and threw the result
-# away. Measured on the fixture below (20x20x1, dx = 1 mm, 6x6-cell copper
-# patch, 400 steps):
-#
-#     ctx nnz (ex, ey, ez)          (36, 36,  0)  ->  (36, 36, 36)
-#     G4 PEC/f0 identity, 2-D mask   False        ->  True
-#     peak|Ez| at the patch node    7.536002e-02  ->  8.477738e-13
-#     f0/none, patch node            1.000000     ->  0.000000
-#     f0/none, shadow probe          1.000000     ->  0.051592
-#     pec/none, shadow probe         0.051638 (reference, unchanged)
-#
-# The shadow ratio is the physics check, not just a mask count: at 15 GHz
-# copper's Rs is 0.032 ohm/square, so a copper film must shadow like a PEC
-# plate. Fixed f0 and PEC agree to 0.09%; the inert sheet is off by 19x.
-#
-# Preflight for the f0 and none fixtures, verbatim:
-#   ``  [PREFLIGHT] All checks passed (NTFF advisory tier; the PEC-overlap
-#   error check runs on forward()/preflight()).``
-# and for the PEC reference, whose first probe sits inside the plate on
-# purpose (that IS the measurement — Ez must be zero there):
-#   ``  [PREFLIGHT] Port/source at (0.011, 0.011, 0) is inside PEC geometry
-#   'pec'. Field will be zero. Move source outside PEC.``
-#
-# The exception is the DEGENERATE axis only, NOT ``periodic[c]``: see
-# test_periodic_seam_gap_edge_stays_vetoed.
-# ---------------------------------------------------------------------------
 
 TMZ_SHAPE = (20, 20, 1)
 TMZ_PATCH = Box((0.008, 0.008, 0.0), (0.014, 0.014, 0.001))
@@ -1379,9 +1208,6 @@ def test_two_d_sheet_keeps_its_out_of_plane_component():
     ctx = build_sheet_impedance_ctx([spec], periodic=(False, False, True))
     assert _counts(ctx) == (30, 30, 36), _counts(ctx)
 
-    # ...and it holds on the DEFAULT flags too, which is what the callers
-    # that never pass ``periodic`` (forward(), the NU runner, the eager
-    # S-parameter re-runs) get.
     ctx_def = build_sheet_impedance_ctx([spec])
     assert _counts(ctx_def) == (30, 30, 36), _counts(ctx_def)
 
@@ -1423,7 +1249,6 @@ def test_periodic_seam_gap_edge_stays_vetoed():
 
 
 def _tmz_sim(kind):
-    # f0 sheet size is not this test's subject (sheet_effective_size)
     sim = Simulation(freq_max=30e9, domain=(0.02, 0.02, 0.001), dx=1e-3,
                      boundary="pec", mode="2d_tmz", snap="declared")
     if kind == "pec":
@@ -1435,14 +1260,20 @@ def _tmz_sim(kind):
                                    surface_impedance_f0=15e9)
     sim.add_source((0.004, 0.010, 0), "ez",
                    waveform=GaussianPulse(f0=15e9), amplitude_kind="field")
-    sim.add_probe((0.011, 0.011, 0), "ez")   # inside the patch footprint
-    sim.add_probe((0.017, 0.010, 0), "ez")   # shadow, behind the patch
+    sim.add_probe((0.011, 0.011, 0), "ez")
+    assert all(TMZ_PATCH.corner_lo[a] <= sim._probes[0].position[a] < TMZ_PATCH.corner_hi[a]
+               for a in range(3)), "The patch-node probe must be inside the patch footprint"
+    sim.add_probe((0.017, 0.010, 0), "ez")
+    assert sim._probes[1].position[0] > TMZ_PATCH.corner_hi[0], (
+        "The shadow probe must be behind the patch")
     return sim
 
 
 def test_two_d_f0_patch_shadows_like_pec_end_to_end():
     """Physics witness: copper at 15 GHz must shadow like PEC. Preflight
-    for each fixture is quoted verbatim in the section comment above."""
+    for each fixture is quoted verbatim in the section comment above.
+    An earlier comparison measured node / shadow ratios of 1.1e-11 / 0.051592 for the corrected sheet.
+    """
     peaks = {}
     for kind in ("none", "f0", "pec"):
         res = _tmz_sim(kind).run(n_steps=400, skip_preflight=(kind == "pec"))
@@ -1452,27 +1283,15 @@ def test_two_d_f0_patch_shadows_like_pec_end_to_end():
     node_ratio = peaks["f0"][0] / peaks["none"][0]
     shadow_f0 = peaks["f0"][1] / peaks["none"][1]
     shadow_pec = peaks["pec"][1] / peaks["none"][1]
-    # inert sheet measured 1.000000 / 1.000000; fixed 1.1e-11 / 0.051592
     assert node_ratio < 1e-6, (node_ratio, peaks)
     assert abs(shadow_f0 - shadow_pec) / shadow_pec < 0.02, \
         (shadow_f0, shadow_pec, peaks)
 
 
-# ===========================================================================
-# formerly tests/unit/materials/test_sheet_impedance.py
-# ===========================================================================
-
 F0 = 10e9
 SIGMA_BULK = 1e4
 THICKNESS = 35e-6
 
-
-# ---------------------------------------------------------------------------
-# Test shapes: a planar sheet with an optional rectangular hole, implemented
-# from the Shape protocol (mask_on_coords + bounding_box) WITHOUT deriving
-# from Box — the point of O674-1 is that two independent occupancy
-# implementations reach the same folded sigma, not that Box calls itself.
-# ---------------------------------------------------------------------------
 
 class PlanarSheet:
     """Flat sheet on ``axis = coord``, footprint ``[lo, hi]``, optional hole.
@@ -1487,10 +1306,8 @@ class PlanarSheet:
     def __init__(self, axis, coord, plane_lo, plane_hi, hole=None, closed=True):
         self.axis = int(axis)
         self.coord = float(coord)
-        # closed=False reproduces the DC-fold lane's half-open node sampling
-        # (a sigma-fill VOLUME model, untouched by #931 §1.8)
         self.closed = bool(closed)
-        self.plane_lo = tuple(float(v) for v in plane_lo)   # (a0, a1) lows
+        self.plane_lo = tuple(float(v) for v in plane_lo)
         self.plane_hi = tuple(float(v) for v in plane_hi)
         self.hole = None if hole is None else (
             tuple(float(v) for v in hole[0]), tuple(float(v) for v in hole[1]))
@@ -1507,10 +1324,6 @@ class PlanarSheet:
         return tuple(lo), tuple(hi)
 
     def mask_on_coords(self, x, y, z):
-        # Comparisons run in the COORDINATE dtype, exactly as the primitives
-        # do, so a node sitting on a knife edge lands on the same side for
-        # both: what this module tests is the FOLD, not float32 boundary
-        # conventions (which the Box docstring covers at length).
         coords = [jnp.asarray(c).ravel() for c in (x, y, z)]
         per_axis = []
         for a in range(3):
@@ -1566,18 +1379,12 @@ class BoundsOnlyShape:
         return self._lo, self._hi
 
 
-# ---------------------------------------------------------------------------
-# fixtures / helpers
-# ---------------------------------------------------------------------------
-
-# uniform fixture: 20x20x3 mm at dx = 1 mm, sheet on the z = 1 mm node plane
 U_DX = 1e-3
 U_DOMAIN = (0.02, 0.02, 0.003)
 U_Z = 1e-3
-U_FOOT = ((5e-3, 5e-3), (15e-3, 15e-3))          # [lo, hi] in x and y (closed)
+U_FOOT = ((5e-3, 5e-3), (15e-3, 15e-3))
 U_HOLE = ((8e-3, 8e-3), (12e-3, 12e-3))
 
-# NU fixture: dz = [0.5 mm]x8 + [1.5 mm]x8, sheet ON the 4.0 mm step node
 NU_DX = 0.5e-3
 NU_DZ = [0.5e-3] * 8 + [1.5e-3] * 8
 NU_L = 24 * NU_DX
@@ -1597,11 +1404,6 @@ def _uniform_sigma(shape, **kw):
     mats, _, _, pec_mask, *_ = sim._assemble_materials(
         grid, sheet_specs=specs)
     if kw.get("surface_impedance_f0") is not None:
-        # The f0 sheet is emitted as a SheetImpedanceSpec instead of
-        # a materials.sigma fold; sigma_sheet is the SAME per-node realized
-        # quantity every assertion in this module was written against, so
-        # the helpers return it in f0 mode (and assert the arrays stayed
-        # sheet-free).
         assert float(np.asarray(mats.sigma).max()) == 0.0
         assert len(specs) == 1
         return np.asarray(specs[0].sigma_sheet), pec_mask, grid, sim
@@ -1631,7 +1433,6 @@ def _nu_sigma(shape, **kw):
         mats, _, _, pec_mask = assemble_materials_nu(
             sim, grid, sheet_specs=specs)
     if kw.get("surface_impedance_f0") is not None:
-        # #677 retarget — see _uniform_sigma
         assert float(np.asarray(mats.sigma).max()) == 0.0
         assert len(specs) == 1
         return np.asarray(specs[0].sigma_sheet), pec_mask, grid, sim
@@ -1647,10 +1448,6 @@ def _planar_sheet(z, foot, hole=None, closed=True):
     (x0, y0), (x1, y1) = foot
     return PlanarSheet(2, z, (x0, y0), (x1, y1), hole=hole, closed=closed)
 
-
-# ---------------------------------------------------------------------------
-# O674-1: Box vs an equivalent mask shape — bit-identical fold
-# ---------------------------------------------------------------------------
 
 @pytest.mark.parametrize("lane", ["uniform", "nonuniform"])
 def test_box_and_equivalent_mask_shape_fold_bit_identically(lane):
@@ -1669,8 +1466,6 @@ def test_box_and_equivalent_mask_shape_fold_bit_identically(lane):
     sig_box, pec_box, grid, _ = run(_box_sheet(z, foot), **kw)
     sig_msk, pec_msk, _, _ = run(_planar_sheet(z, foot), **kw)
 
-    # the two occupancies must agree cell-for-cell first: if they do not, the
-    # digest below would be reporting a geometry difference, not a fold one
     n_box = int((sig_box > 0).sum())
     assert n_box > 0, "fixture folded no cells"
     np.testing.assert_array_equal(sig_box > 0, sig_msk > 0)
@@ -1678,7 +1473,6 @@ def test_box_and_equivalent_mask_shape_fold_bit_identically(lane):
         f"{lane}: non-Box sheet folded a different sigma "
         f"(max {sig_box.max():.6g} vs {sig_msk.max():.6g})")
 
-    # neither contributes PEC bits, and the realized sheet is the requested one
     for pec in (pec_box, pec_msk):
         assert pec is None or int(np.asarray(pec).sum()) == 0
     rs0 = float(leontovich_rs(F0, SIGMA_BULK))
@@ -1695,8 +1489,6 @@ def test_box_and_equivalent_mask_shape_fold_bit_identically(lane):
     prod = float(sig_msk.max()) * rs0 * float(d_norm[0])
     assert abs(prod - 1.0) < 1e-5, f"{lane}: sigma_eff*Rs0*d_norm = {prod}"
 
-    # negative control: a digest-equality gate that cannot fail is not a gate.
-    # One cell of footprint shift must move it.
     (fx, fy), hi_corner = foot
     shifted = _planar_sheet(z, ((fx + cell, fy), hi_corner))
     sig_shift, _, _, _ = run(shifted, **kw)
@@ -1729,10 +1521,6 @@ def test_dc_fold_also_accepts_a_mask_shape_on_the_uniform_lane():
             assert _sha(sig_box) == _sha(sigma)
 
 
-# ---------------------------------------------------------------------------
-# O674-2: patterned sheet — the hole stays untouched
-# ---------------------------------------------------------------------------
-
 @pytest.mark.parametrize("lane", ["uniform", "nonuniform"])
 def test_patterned_sheet_folds_only_occupied_cells(lane):
     if lane == "uniform":
@@ -1760,19 +1548,12 @@ def test_patterned_sheet_folds_only_occupied_cells(lane):
     assert n_hole > 0, "clearance hole rasterized to nothing — gate is blind"
     assert int(m_holed.sum()) > 0
 
-    # per cell: folded exactly on the occupied set, and NOT in the hole
     np.testing.assert_array_equal(sig_holed > 0, m_holed)
     assert float(sig_holed[m_solid & ~m_holed].max(initial=0.0)) == 0.0, (
         "clearance-hole cells carry sheet conductivity")
-    # the cells that remain carry exactly the same sigma as in the solid sheet
     np.testing.assert_array_equal(sig_holed[m_holed], sig_solid[m_holed])
-    # ... and the background is untouched
     assert float(sig_holed[~m_holed].max(initial=0.0)) == 0.0
 
-
-# ---------------------------------------------------------------------------
-# O674-3: what still fails loud
-# ---------------------------------------------------------------------------
 
 def test_body_with_height_refused_on_both_lanes():
     """A 3-D shape is not a sheet: it is thicker than one local cell along
@@ -1791,8 +1572,9 @@ def test_sheet_that_rasterizes_to_nothing_is_refused_not_vaporized():
     """The #369 class, reachable by a non-Box sheet a Box could not reach: a
     footprint that falls entirely between node planes folds zero cells. It
     must raise, never silently vanish."""
-    # footprint strictly inside one cell in x: [5.2, 5.8] mm on a 1 mm grid
     ghost = PlanarSheet(2, U_Z, (5.2e-3, 5e-3), (5.8e-3, 15e-3))
+    assert 5 * U_DX < ghost.plane_lo[0] < ghost.plane_hi[0] < 6 * U_DX, (
+        "A footprint strictly inside one x cell contains no x node")
     with pytest.raises(ValueError, match="ZERO nodes"):
         _uniform_sigma(ghost, surface_impedance_f0=F0)
 
@@ -1827,10 +1609,6 @@ def test_nu_defensive_refusal_for_a_bounds_less_sheet():
         assemble_materials_nu(sim, grid)
 
 
-# ---------------------------------------------------------------------------
-# O674-4: the graded-node advisory follows a non-Box sheet
-# ---------------------------------------------------------------------------
-
 def _preflight_text(shape, **kw):
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
@@ -1851,7 +1629,6 @@ def test_graded_node_advisory_follows_a_nonbox_sheet():
     assert "DUAL spacing" in on_step, on_step
     assert "500µm below" in on_step and "1.5mm above" in on_step, on_step
 
-    # bounding-box centre is inside the hole by construction
     centre_hole = _planar_sheet(NU_Z, NU_FOOT, hole=NU_HOLE)
     lo, hi = centre_hole.bounding_box()
     mid = [0.5 * (lo[a] + hi[a]) for a in range(3)]
@@ -1860,17 +1637,11 @@ def test_graded_node_advisory_follows_a_nonbox_sheet():
     patterned = _preflight_text(centre_hole, surface_impedance_f0=F0)
     assert "adjacent cells differ" in patterned, patterned
 
-    # quiet: same sheets on a locally uniform node (z = 8 mm, deep in the
-    # 1.5 mm region)
     for shape in (_planar_sheet(8.0e-3, NU_FOOT),
                   _planar_sheet(8.0e-3, NU_FOOT, hole=NU_HOLE)):
         quiet = _preflight_text(shape, surface_impedance_f0=F0)
         assert "adjacent cells differ" not in quiet, quiet
 
-
-# ---------------------------------------------------------------------------
-# O674-5: design-IR contract
-# ---------------------------------------------------------------------------
 
 def test_design_ir_records_a_registered_nonbox_sheet_and_refuses_the_rest():
     """The EXISTING shape codec decides: a registered primitive round-trips
@@ -1879,10 +1650,10 @@ def test_design_ir_records_a_registered_nonbox_sheet_and_refuses_the_rest():
     from rfx.interop import design_to_dict, simulation_from_design
     from rfx.interop._errors import UnsupportedDesignFeature
 
-    # height well under one cell so the disc is a SHEET: only the node plane
-    # at its centre is contained (|h| <= height/2 = 50 um vs dx = 1 mm)
     disc = Cylinder(center=(10e-3, 10e-3, U_Z), radius=4e-3, height=1e-4,
                     axis="z")
+    assert disc.height / 2 < U_DX, (
+        "Only the centre node plane may be contained by the disc")
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
         sim = Simulation(freq_max=10e9, domain=U_DOMAIN, dx=U_DX)
@@ -1897,8 +1668,6 @@ def test_design_ir_records_a_registered_nonbox_sheet_and_refuses_the_rest():
     specs_b = []
     mats_b = back._assemble_materials(
         back._build_grid(), sheet_specs=specs_b)[0]
-    # The round-tripped sim emits the identical sheet spec (arrays
-    # stay sheet-free on both sides)
     assert float(np.asarray(mats_b.sigma).max()) == 0.0
     assert len(specs_b) == 1
     assert _sha(sig_a) == _sha(np.asarray(specs_b[0].sigma_sheet))
@@ -1913,14 +1682,10 @@ def test_design_ir_records_a_registered_nonbox_sheet_and_refuses_the_rest():
         design_to_dict(sim2)
 
 
-# ---------------------------------------------------------------------------
-# The real CAD path: MeshShape carrying a surface-impedance sheet
-# ---------------------------------------------------------------------------
-
 def _mesh_slab(x0, x1, y0, y1, z0, z1, extra=()):
     """Watertight slab (or union of disjoint slabs) as a MeshShape."""
     trimesh = pytest.importorskip("trimesh")
-    pytest.importorskip("rtree")          # trimesh.contains needs it
+    pytest.importorskip("rtree")
     from rfx.geometry.mesh_import import MeshShape
 
     def _box(a0, a1, b0, b1, c0, c1):
@@ -1959,7 +1724,8 @@ def test_mesh_shape_patterned_sheet_leaves_its_clearance_hole_alone():
     """A ground plane with a clearance hole, as it arrives from CAD: four
     disjoint bars around an opening. The fold touches the metal only."""
     x0, x1, y0, y1 = 4.6e-3, 14.6e-3, 4.6e-3, 14.6e-3
-    h0, h1 = 7.6e-3, 11.6e-3            # clearance opening
+    CLEARANCE_OPENING_M = (7.6e-3, 11.6e-3)
+    h0, h1 = CLEARANCE_OPENING_M
     z0, z1 = U_Z - 1e-4, U_Z + 1e-4
     frame = _mesh_slab(
         x0, x1, y0, h0, z0, z1,
@@ -1971,7 +1737,7 @@ def test_mesh_shape_patterned_sheet_leaves_its_clearance_hole_alone():
 
     solid = _mesh_slab(x0, x1, y0, y1, z0, z1)
     hole = np.asarray(solid.mask(grid)) & ~mask
-    assert int(hole.sum()) == 16, int(hole.sum())     # 4x4 opening cells
+    assert int(hole.sum()) == 16, int(hole.sum())
     np.testing.assert_array_equal(sig > 0, mask)
     assert float(sig[hole].max(initial=0.0)) == 0.0
 
@@ -1979,10 +1745,6 @@ def test_mesh_shape_patterned_sheet_leaves_its_clearance_hole_alone():
     prod = np.asarray(sig)[mask] * rs0 * grid.dx
     np.testing.assert_allclose(prod, 1.0, rtol=1e-6)
 
-
-# ---------------------------------------------------------------------------
-# The transition-node FDTD oracle, re-run with a NON-Box sheet
-# ---------------------------------------------------------------------------
 
 def _guide_planar_sheet(zs):
     """The oracle guide's plate, as a non-Box mask shape of equal footprint."""
@@ -2058,17 +1820,12 @@ def test_occupancy_guard_does_not_break_the_traced_mesh_path():
         sim.add_thin_conductor(_box_sheet(NU_Z, NU_FOOT),
                                sigma_bulk=SIGMA_BULK, thickness=THICKNESS,
                                surface_impedance_f0=F0)
-    # The traced z axis has absorber cells; its edge cell comes from the
-    # nominal profile (the primal at scale = 1).
     sim._nominal_profiles = {"z": np.asarray(NU_DZ)}
 
     def loss(scale):
         sim._dz_profile = base * scale
         specs = []
         assemble_materials_nu(sim, _nu_grid(sim), sheet_specs=specs)
-        # The sheet quantity (and its mesh derivative) lives on the
-        # emitted spec now; the occupancy guard must still skip the traced
-        # mask instead of raising ConcretizationTypeError.
         return jnp.sum(specs[0].sigma_sheet)
 
     with warnings.catch_warnings():
@@ -2112,9 +1869,6 @@ def test_vmap_batched_build_folds_a_nonbox_sheet_identically():
             grid, sheet_specs=specs)
         assert np.array_equal(np.asarray(batched.sigma[idx]),
                               np.asarray(serial.sigma))
-        # Both builds are sheet-free in sigma; the non-Box sheet
-        # lands on the emitted spec exactly as on the serial build (the
-        # sweep itself takes the sequential fallback which applies it).
         assert float(np.asarray(serial.sigma).max()) == 0.0
         assert len(specs) == 1
         assert float(np.asarray(specs[0].sigma_sheet).max()) > 0.0

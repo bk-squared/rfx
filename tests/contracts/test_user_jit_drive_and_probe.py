@@ -5,6 +5,7 @@ calculators are out; the short coax fixture is refused by name. Floquet is out:
 it inherits the #2252 sampler. Linux x86 CPU binds the declared bars.
 Each entry is a separate row; strict xfails follow design amendment 1.
 Set RFX_USER_JIT_METRICS to save one JSON per row, including construction errors.
+Refusal message fragments are independent literals so admission-helper changes cannot update both sides of the comparison.
 """
 
 import gc
@@ -24,10 +25,8 @@ from rfx import Box, DebyePole, GaussianPulse, Simulation
 N_STEPS = 192
 BINS = np.array([4.3e9, 5.1e9, 5.8e9], dtype=np.float32)
 PROBE_COMPONENTS = ('ez', 'ez')
-# Nonuniform physical widths, including non-whole-cell domain lengths.
 DX = np.array([1.] * 7 + [.9, 1.1, .95, 1.05, .9, 1.1, 1.05, .95]
               + [1.3] + [1.] * 8) * 1e-3
-# Keep the waveguide port, probe and reference span in equal-width cells.
 DX_GUIDE = np.r_[np.ones(10), [.9, 1.1, .95, 1.05, .9, 1.1, 1.05, .95, 1.3],
                  np.ones(5)] * 1e-3
 DZ_MSL = np.r_[np.full(6, .5), .5 * 1.25 ** np.arange(1, 6)] * 1e-3
@@ -148,7 +147,6 @@ def _scene(path, kind, *, refusal=False, debye=False):
 
 
 def _input_eps(sim, path):
-    # Public mesh finalization supplies only input shape; never an expected value.
     return jnp.full(sim.freeze_mesh().shape, 2.5, dtype=jnp.float32)
 
 
@@ -220,8 +218,16 @@ def evidence(request, record_property):
 
 
 def _compare(path, kind, entry, eps, evidence, *, spectrum=False):
+    """The probe comparison unit is the component peak over all probe channels and steps of both traces."""
     try:
         sim = _scene(path, kind)
+        assert not (kind == 'waveguide' and path.endswith('graded')) or all(
+            np.all(grid.cells(0)[
+                grid.index_of(0, sim._waveguide_ports[0].x_position):
+                grid.index_of(0, sim._waveguide_ports[0].x_position)
+                + max(sim._waveguide_ports[0].probe_offset, sim._waveguide_ports[0].ref_offset) + 1
+            ] == 1e-3) for grid in (sim._build_nonuniform_grid(),)
+        ), 'The waveguide port, probe and reference span must remain in equal-width cells.'
         value = _input_eps(sim, path) if eps else None
 
         def call(e=None):
@@ -237,7 +243,6 @@ def _compare(path, kind, entry, eps, evidence, *, spectrum=False):
         expected_channels, expected_s = plain
         actual_channels, actual_s = actual
         assert expected_channels.keys() == actual_channels.keys()
-        # #2241: probe channels share their component's peak over all probe channels and steps, both traces (the cross-trace bar's probe unit)
         probe_peaks = {
             component: max(float(np.max(np.abs(channels[f'probe/{i}'])))
                            for i, probe_component in enumerate(PROBE_COMPONENTS)
@@ -250,8 +255,6 @@ def _compare(path, kind, entry, eps, evidence, *, spectrum=False):
                                 for name, expected in expected_channels.items()}
         failures = [name for name, numbers in evidence['channels'].items()
                     if not numbers['passed']]
-        # Guard against a silent no-drive solve, without requiring every optional
-        # port channel (e.g. an unavailable reference) to be nonzero.
         assert all(evidence['channels'][f'probe/{i}']['channel_peak'] > 0 for i in range(2))
         if spectrum:
             s0, f0 = expected_s
@@ -260,7 +263,6 @@ def _compare(path, kind, entry, eps, evidence, *, spectrum=False):
             assert s1.shape == s0.shape and s1.dtype == s0.dtype
             assert f1.shape == f0.shape and f1.dtype == f0.dtype
             assert f1.tobytes() == f0.tobytes(), 'S frequencies must be bit-equal'
-            # S has shape (ports, ports, bins): each bin has its own matrix peak.
             for k in range(len(f0)):
                 stats = _metrics(s0[..., k].reshape(-1), s1[..., k].reshape(-1))
                 stats['passed'] = bool(stats['finite'] and stats['peak'] > 0
@@ -278,7 +280,6 @@ def _compare(path, kind, entry, eps, evidence, *, spectrum=False):
 @pytest.mark.parametrize('path,kind,entry,eps', ROWS)
 def test_drive_and_probe(path, kind, entry, eps, evidence):
     if kind == 'msl-eigenmode':
-        # Stable row 11: plain run also refuses this unavailable solver.
         try:
             for mode in ('plain', 'jit'):
                 sim = _scene(path, kind)
@@ -323,7 +324,6 @@ def test_host_control_keeps_its_user_jit_behavior(options, exception, fragment, 
         raise
 
 
-# Literal message fragments are independent of implementation admission helpers.
 REFUSALS = []
 for _entry in ('run', 'forward'):
     REFUSALS.append(('uniform', 'coax', _entry, False, False, NotImplementedError,
@@ -346,7 +346,6 @@ for _entry in ('run', 'forward'):
     ])
 REFUSALS.append(('multi-graded', 'lumped', 'forward', True, True, NotImplementedError,
                  'Graded multi-device port overrides on Debye/Lorentz live edges'))
-# Decision record rows 33 and 49: actionable refusals under a user jit.
 REFUSALS = [(*row, False) for row in REFUSALS]
 REFUSALS.extend([
     ('multi-uniform', 'tfsf-closed', 'forward', False, False, NotImplementedError,

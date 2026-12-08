@@ -19,8 +19,6 @@ import pytest
 from rfx import Box, DebyePole, LorentzPole, Simulation, SnapshotSpec
 
 
-# Extended wire ports refuse before compilation.
-# Distributed forward admits uniform spacing through an explicit NU profile.
 CASES = [
     (lane, mode, boundary)
     for lane in ("uniform", "graded")
@@ -81,8 +79,6 @@ def model(lane, mode, boundary):
     return sim
 
 
-# Each forward case executes the public value and value-and-gradient paths.
-# Keep the independent setup, scan, AD, and eager-result compilations visible.
 PROGRAMS = [case for case in CASES if not case[1].startswith("forward")] + [
     ("uniform", "gradient-debye", "cpml"),
     ("graded", "gradient-checkpoint", "cpml"),
@@ -166,13 +162,13 @@ def assert_clean_dumps(directory):
 
 @pytest.mark.parametrize("group", PROGRAM_GROUPS)
 def test_distributed_programs_have_no_device_identity(tmp_path, record_property, group):
+    """A persistent compilation cache would hide the optimized modules inspected by the test."""
     root = Path(__file__).resolve().parents[2]
     dump = tmp_path / "hlo"
     dump.mkdir()
     env = dict(os.environ, PYTHONPATH=str(root), JAX_PLATFORMS="cpu",
                PYTHONDONTWRITEBYTECODE="1", OMP_NUM_THREADS="1",
                XLA_FLAGS=f"--xla_force_host_platform_device_count=2 --xla_dump_to={dump}",
-               # A persistent compilation cache would hide optimized modules.
                JAX_ENABLE_COMPILATION_CACHE="false")
     started = time.monotonic()
     run = subprocess.run([sys.executable, str(Path(__file__).resolve()), "--worker", group],
