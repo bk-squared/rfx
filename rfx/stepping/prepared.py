@@ -46,6 +46,8 @@ def advance(product, stepper, *args, _operand_layout="grid", **kwargs):
         )
         if not _ports(observer.sim):
             refuse_terminal_source_preparation(observer.sim, 'an invocation without one-cell lumped ports')
+    from rfx.measurement.record_end import retain_record_end_inputs
+    retain_record_end_inputs(product, args, {**kwargs, "_operand_layout": _operand_layout})
     operands = list(args)
     layout = _operand_layout
     plan = getattr(getattr(product, "_prepared_solve", None), "measurement", None)

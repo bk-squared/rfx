@@ -27,7 +27,7 @@ class GeometryMetadata:
     """Keep execution attachments outside the historical record dictionary."""
 
     __slots__ = ("realization_table", "_conductors",
-                 "_report_grid", "_quantity_grid")
+                 "_report_grid", "_quantity_grid", "_record_end_inputs")
 
     def __reduce__(self):
         attachments = {name: getattr(self, name) for name in self.__slots__

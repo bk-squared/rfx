@@ -520,7 +520,8 @@ def _plane_reach(axis, coordinate):
     return lambda points: max(abs(float(p[axis]) - coordinate) for p in points)
 
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field, replace
+from types import MappingProxyType, SimpleNamespace
 from typing import Callable, NamedTuple
 from rfx.measurement.ringdown_resolution import in_window_shares, pole_classes
 
@@ -1110,7 +1111,7 @@ def record_end_error(records, dt, source_end, freqs, *, identification: Identifi
         second_tails_per_channel={k: v[1] for k, v in aligned_tails.items()})
 
 
-def warn_record_end(judgement, reader):
+def warn_record_end(judgement, reader, *, suffix=""):
     """Emit one scoped host warning for a nonpassing record judgement."""
     if judgement.status == 'pass':
         return
@@ -1122,5 +1123,1082 @@ def warn_record_end(judgement, reader):
         reasons = [reason for verdict in judgement.verdict.values()
                    for reason in verdict.reasons if reason.startswith('cannot judge:')]
         status = reasons[0] if reasons else 'cannot judge: no delivered bin'
-    warnings.warn(f'rfx record end [{reader}]: {status}', AccuracyWarning,
+    warnings.warn(f'rfx record end [{reader}]: {status}{suffix}', AccuracyWarning,
                   stacklevel=user_stacklevel())
+
+
+
+
+@dataclass(frozen=True)
+class BinVerdict:
+    """A quantity's own delivered bins and ordered host judgements."""
+    freqs: object
+    delivered: object
+    reasons: tuple[str, ...]
+    judged: object
+    status: str
+    detail: tuple[tuple[str, ...], ...] = ()
+
+
+@dataclass(frozen=True)
+class RecordEnd:
+    """One host judgement over the outputs read from one execution.
+
+    The decay trigger reads the drive stage only; it does not change stepping.
+    Bin status is fail first, then cannot judge, then pass, over delivered bins.
+    """
+    drive_end: int | None
+    drive_end_reason: str
+    drives: tuple
+    drive_region: object
+    arrival: object
+    bins: object
+    verdict: object
+    status: str
+    error_per_bin: object = field(default_factory=dict)
+    drive_share_per_bin: object = field(default_factory=dict)
+    echo_bound: object = None
+    source_dominated: tuple[str, ...] = ()
+    diagnostics: object = field(default_factory=dict, compare=False, repr=False)
+
+    @staticmethod
+    def drive_end_stage(realized, n_record=None):
+        return drive_end_stage(realized, n_record=n_record)
+
+
+def _record_status(reasons):
+    reasons = tuple(reasons)
+    if 'fail' in reasons:
+        return 'fail'
+    if not reasons or any(r.startswith('cannot judge') for r in reasons):
+        return 'cannot judge'
+    return 'pass'
+
+
+def _readonly(value, dtype=None):
+    result = np.array(value, dtype=dtype, copy=True)
+    result.setflags(write=False)
+    return result
+
+
+def _slice_reader(reader, mask):
+    if reader is None:
+        return None
+    return {**reader, 'entries': {
+        key: tuple({name: np.asarray(weight)[mask] if np.ndim(weight) else weight
+                    for name, weight in operand.items()} for operand in operands)
+        for key, operands in reader['entries'].items()}}
+
+
+def judge_record_end(realized, plan, records, *, identification, n_record):
+    """Judge realized drives and each quantity's own returned delivery decision.
+
+    The C09 adapter supplies a mapping of quantity keys to read bins, delivery,
+    record names, and linear readers. Records map names to samples and realized
+    physical points. Identification and its budget remain record_end_error.
+    """
+    from rfx.core.jax_utils import is_tracer
+    from rfx.grid import C0
+
+    stage = drive_end_stage(realized, n_record=n_record)
+    identification = _cached_identification(identification)
+    quantities = plan.get('quantities', plan) if isinstance(plan, dict) else plan.quantities
+    record_rows = dict(records)
+    scored = {name for quantity in quantities.values() for name in quantity.get('arrival_records', quantity.get('records', ()))}
+    run_end = _record_end_at_points(stage, [p for name in scored for p in record_rows[name].get('points', ())])
+    drive_traced = stage.drive_end_reason == TRACED or _record_end_traced(stage.grid)
+    arrivals = {}
+    for name, row in record_rows.items():
+        points = row.get('points', ())
+        candidates = []
+        for drive in () if drive_traced else stage.drives:
+            if drive.peak == 0 or drive.n_half is None or not len(points):
+                continue
+            distance = drive.region.distance(points, stage.grid)
+            if distance is not None and np.isfinite(distance):
+                candidates.append(int(drive.n_half) + int(np.ceil(distance / (C0 * float(stage.dt)))))
+        earliest = min(candidates) if candidates else None
+        reason = (TRACED if drive_traced or is_tracer(row.get('samples')) else
+                  f'cannot judge: the wave has not reached {name} by the record end'
+                  if earliest is not None and n_record < earliest else
+                  'cannot judge: drive not finished at the record end' if stage.drives and earliest is None else 'pass')
+        arrivals[name] = ArrivalRow(earliest, None, reason)
+    verdicts, errors, shares, bins, diagnostics = {}, {}, {}, {}, {}
+    dominated = tuple(name for name, row in record_rows.items() if row.get('source_dominated'))
+    for key, quantity in quantities.items():
+        freqs = np.asarray(quantity.get('freqs', ()), dtype=float).reshape(-1)
+        delivered = np.asarray(quantity.get('delivered', np.ones(len(freqs), bool)), dtype=bool)
+        if delivered.shape != freqs.shape:
+            raise ValueError(f'{key}: delivered mask does not match its read bins')
+        names = tuple(quantity.get('records', ()))
+        traced = drive_traced or any(is_tracer(record_rows[name].get('samples')) for name in names)
+        details = [[] for _ in freqs]
+        arrival_names = tuple(quantity.get('arrival_records', names))
+        wave_reason = next((arrivals[name].status for name in arrival_names
+                            if arrivals[name].status.startswith('cannot judge: the wave')), None)
+        unfinished = next((arrivals[name].status for name in arrival_names
+                           if arrivals[name].status == 'cannot judge: drive not finished at the record end'), None)
+        structural = quantity.get('reason')
+        per_record = {name: float('nan') for name in names}
+        tail = quantity.get('witness') or {}
+        error = np.full(len(freqs), np.nan)
+        drive_share = np.zeros(len(freqs))
+        mask = delivered
+        bin_tails = [tail for _ in freqs]
+        if mask.any() and names and not traced and not wave_reason and stage.drive_end is not None and not structural:
+            named = tuple((name, record_rows[name]['samples']) for name in names)
+            for k in np.flatnonzero(mask):
+                one_bin = np.zeros(len(freqs), bool)
+                one_bin[k] = True
+                record_db = {}
+                result = record_end_error(
+                    named, stage.dt, run_end, freqs[one_bin],
+                    identification=identification, freq_max=quantity.get('freq_max', float(np.max(freqs))),
+                    known_drives=quantity.get('known_drives'), n_record=n_record,
+                    scale_groups=quantity.get('scale_groups'),
+                    _channel_labels=quantity.get('channel_labels'),
+                    rounding_groups=quantity.get('rounding_groups'),
+                    _record_results=record_db, reader=_slice_reader(quantity.get('reader'), one_bin))
+                _, row = with_echo_bound(result.db, result._asdict(), quantity.get('echo_bound'), stage.dt)
+                bin_tails[k] = row
+                for name, value in record_db.items():
+                    old = per_record.get(name, float('nan'))
+                    per_record[name] = value if np.isnan(old) else max(old, value)
+                values = row.get('record_end_error_per_bin', ())
+                if not len(values):
+                    values = row.get('share_per_bin', ())
+                if len(values):
+                    error[k] = values[0]
+                values = row.get('drive_share_per_bin', ())
+                if len(values):
+                    drive_share[k] = values[0]
+        elif tail:
+            values = tail.get('record_end_error_per_bin', ())
+            if not len(values):
+                values = tail.get('share_per_bin', ())
+            if len(values) == len(freqs):
+                error[:] = values
+        diagnostics[key] = {'bins': tuple(bin_tails), 'per_record_db': per_record}
+        reasons = []
+        for k in range(len(freqs)):
+            tail = bin_tails[k]
+            applicable = details[k]
+            if traced:
+                applicable.append(TRACED)
+            if not delivered[k]:
+                applicable.append('not delivered')
+            if wave_reason:
+                applicable.append(wave_reason)
+            if unfinished and not stage.drive_end_reason:
+                applicable.append(unfinished)
+            if stage.drive_end is None:
+                applicable.append(stage.drive_end_reason or 'cannot judge: drive still injecting at the record end')
+            if structural:
+                applicable.append(structural)
+            if tail.get('status') in ('undetermined', 'absent', 'cannot judge'):
+                reason = tail.get('reason') or 'identification unavailable'
+                applicable.append(reason if reason.startswith('cannot judge:') else f'cannot judge: {reason}')
+            if np.isfinite(error[k]) and tail.get('status') not in ('undetermined', 'absent', 'cannot judge'):
+                applicable.append('fail' if error[k] > 1e-2 else 'pass')
+            if not applicable:
+                applicable.append('cannot judge: no time-domain record' if not names else 'cannot judge: identification unavailable')
+            reasons.append(applicable[0])
+        status = _record_status(r for r, keep in zip(reasons, delivered) if keep)
+        if not delivered.any():
+            status = 'cannot judge'
+        verdicts[key] = BinVerdict(_readonly(freqs), _readonly(delivered), tuple(reasons),
+                                   _readonly([keep and r in ('pass', 'fail') for keep, r in zip(delivered, reasons)]),
+                                   status, tuple(tuple(row) for row in details))
+        errors[key], shares[key] = _readonly(error), _readonly(drive_share)
+        bins[key] = (verdicts[key].freqs, verdicts[key].delivered)
+    reasons = [reason for value in verdicts.values() for reason, keep in zip(value.reasons, value.delivered) if keep]
+    return RecordEnd(run_end, stage.drive_end_reason, stage.drives, stage.drive_region,
+                     MappingProxyType(arrivals), MappingProxyType(bins), MappingProxyType(verdicts),
+                     _record_status(reasons), MappingProxyType(errors), MappingProxyType(shares),
+                     getattr(stage, 'echo_bound', None), dominated, MappingProxyType(diagnostics))
+
+
+@dataclass(frozen=True)
+class DriveRegion:
+    """The realized cell union written by applied drives, including face layers."""
+    cells: frozenset = frozenset()
+    grid: object = field(default=None, compare=False, repr=False)
+
+    def __contains__(self, cell):
+        return tuple(cell) in self.cells
+
+    def __bool__(self):
+        return bool(self.cells)
+
+    def distance(self, points, grid=None):
+        nodes = self.points()
+        points = np.asarray(points, dtype=float).reshape(-1, 3)
+        if not len(nodes) or not len(points):
+            return float('inf')
+        return min(float(np.min(np.linalg.norm(nodes[start:start + 4096, None] - points[None], axis=-1)))
+                   for start in range(0, len(nodes), 4096))
+
+    def points(self):
+        return np.asarray([[self.grid.node_of(a, i) for a, i in zip('xyz', cell)]
+                           for cell in sorted(self.cells)], dtype=float).reshape(-1, 3)
+
+
+@dataclass(frozen=True)
+class DriveRow:
+    """One applied table; waveguide H contributes tail budget but not drive end."""
+    name: str
+    kind: str
+    field: str
+    region: DriveRegion
+    end: int | None
+    peak: float
+    status: str
+    samples: object = field(default=None, compare=False, repr=False)
+    n_half: int | None = None
+    sets_end: bool = True
+    reach: float = 0.
+
+
+@dataclass(frozen=True)
+class ArrivalRow:
+    """Earliest main-content step of the nearest realized drive to a record."""
+    earliest: int | None
+    measured: object = None
+    status: str = 'pass'
+
+    @property
+    def arrival(self):
+        return self.earliest
+
+
+def _drive_region(grid, cells):
+    return DriveRegion(frozenset(tuple(int(v) for v in c) for c in cells), grid)
+
+
+def _plane_cells(grid, axis, index, spans=None):
+    from itertools import product
+    spans = spans or [(0, n) for n in grid.shape]
+    ranges = [range(*span) for span in spans]
+    ranges[axis] = (int(index),)
+    return tuple(product(*ranges))
+
+
+def _tfsf_cells(cfg, grid):
+    """Read the applied correction tables when available, else their face layers."""
+    tables = tuple(getattr(cfg, 'tables_e', ())) + tuple(getattr(cfg, 'tables_h', ()))
+    if tables:
+        cells = set()
+        for table in tables:
+            index = table.target_index
+            if isinstance(index, tuple):
+                values = np.broadcast_arrays(*index)
+                cells.update(zip(*(v.reshape(-1).tolist() for v in values)))
+            else:
+                values = np.asarray(index)
+                if values.ndim == 1 and np.issubdtype(values.dtype, np.integer):
+                    cells.update(zip(*(axis.tolist() for axis in np.unravel_index(values, grid.shape))))
+                elif values.ndim == 2 and values.shape[0] == 3:
+                    cells.update(map(tuple, values.T))
+                elif values.ndim == 2 and values.shape[1] == 3:
+                    cells.update(map(tuple, values))
+                else:
+                    raise ValueError('cannot judge: TF/SF source unreadable target cells')
+        return cells
+    from rfx.sources.tfsf import tfsf_injection_planes
+    planes = tfsf_injection_planes(cfg)
+    if not planes:
+        raise ValueError('cannot judge: TF/SF source unreadable correction planes')
+    spans = [(planes[a][0], planes[a][1] + 1) if a in planes else (0, grid.shape[d])
+             for d, a in enumerate('xyz')]
+    cells = set()
+    for name, (lo, hi) in planes.items():
+        axis = 'xyz'.index(name)
+        for index in (lo - 1, lo, hi, hi + 1):
+            cells.update(_plane_cells(grid, axis, index, spans))
+    return cells
+
+
+def _sample_applied(waveform, n_record, dt, *, hold=False):
+    import jax
+    import jax.numpy as jnp
+    from rfx.core.jax_utils import is_tracer
+    if callable(waveform):
+        with jax.ensure_compile_time_eval():
+            waveform = jax.vmap(waveform)(jnp.arange(n_record, dtype=jnp.float32) * dt)
+    if waveform is None or is_tracer(waveform):
+        return None
+    array = np.asarray(waveform)
+    if array.ndim != 1 or not np.isfinite(array).all():
+        return None
+    array = array[:n_record]
+    if len(array) < n_record:
+        if hold and not len(array):
+            return None
+        array = np.pad(array, (0, n_record - len(array)), mode='edge' if hold else 'constant')
+    array = array.copy()
+    array.setflags(write=False)
+    return array
+
+
+def applied_table_adapter(realized, *, n_record=None, **inputs):
+    """C05 adapter: only this boundary knows the runners' current drive layouts."""
+    from rfx.core.jax_utils import is_tracer
+    from rfx.sources._sampling import field_time_step
+    prepared = getattr(realized, '_prepared_solve', None)
+    grid = inputs.get('grid', getattr(realized, 'grid', None))
+    grid = getattr(grid, 'global_grid', grid)
+    sim = getattr(prepared, 'sim', None)
+    dt = field_time_step(grid.dt, getattr(sim, '_precision', None))
+    plan = getattr(prepared, 'measurement', None)
+    if n_record is None:
+        n_record = inputs.get('n_record') or inputs.get('max_steps') or inputs.get('n_steps')
+    if n_record is None:
+        raise ValueError('cannot judge: applied drive table record length unavailable')
+    n_record = int(n_record)
+    rows = []
+
+    def add(name, kind, field_name, waveform, cells, *, sets_end=True, reach=0., hold=False):
+        region = _drive_region(grid, cells)
+        table = _sample_applied(waveform, n_record, dt, hold=hold)
+        if table is None or is_tracer(dt):
+            status = TRACED if is_tracer(waveform) or is_tracer(dt) else 'cannot judge: ' + name + ' unreadable'
+            rows.append(DriveRow(name, kind, field_name, region, None, float('nan'), status,
+                                 sets_end=sets_end, reach=reach))
+            return
+        end, detail = source_end_step(((table, reach),), n_record, dt, return_detail=True)
+        peak = detail[0][1] if detail and detail[0] is not None else 0.
+        half = np.flatnonzero(np.abs(table) >= .5 * peak) if peak else np.array([], dtype=int)
+        status = 'pass' if end is not None else 'cannot judge: drive not finished at the record end'
+        rows.append(DriveRow(name, kind, field_name, region, end, peak, status,
+                             table, int(half[0]) if half.size else 0 if peak == 0 else None, sets_end, reach))
+
+    port_cells = {(component, tuple(edge)): kind
+                  for _, kind, component, edge, _ in getattr(realized, '_released_port_details', ())}
+    floquet_cells = set()
+    if sim is not None:
+        from rfx._internal._grid_metric import field_index
+        for entry in getattr(sim, '_floquet_ports', ()):
+            center = [float(value) / 2 for value in sim._domain]
+            center['xyz'.index(entry.axis)] = entry.position
+            component = ({'z': 'ex', 'x': 'ey', 'y': 'ex'} if entry.polarization == 'te'
+                         else {'z': 'ey', 'x': 'ez', 'y': 'ez'})[entry.axis]
+            floquet_cells.add((component, tuple(field_index(grid, tuple(center), component))))
+    for field_name, key in (('E', 'sources'), ('H', 'mag_sources')):
+        for index, source in enumerate(inputs.get(key) or ()):
+            try:
+                if hasattr(source, 'waveform'):
+                    table = source.waveform
+                    cells = ((source.i, source.j, source.k),)
+                else:
+                    cells, table = (tuple(source[:3]),), source[4]
+                component = source.component if hasattr(source, 'component') else source[3]
+                kind = ('coax' if getattr(sim, '_coaxial_ports', ()) else
+                        'Floquet' if (component, tuple(cells[0])) in floquet_cells else
+                        port_cells.get((component, tuple(cells[0])),
+                            'microstrip' if field_name == 'H' and getattr(sim, '_msl_ports', ()) else 'point'))
+                add(f'{key}[{index}]', kind, field_name, table, cells)
+            except (ValueError, TypeError, IndexError, AttributeError):
+                add(f'{key}[{index}]', 'applied source', field_name, None, ())
+    if getattr(plan, 'path', None) == 'run_subgridded':
+        options = inputs.get('opts')
+        for label in ('fine', 'coarse'):
+            tables = getattr(options, 'sources_f' if label == 'fine' else 'sources_c', ()) or ()
+            for index, source in enumerate(tables):
+                name = f'subgridded {label} source[{index}]'
+                samples = _sample_applied(source[4], n_record, dt)
+                rows.append(DriveRow(name, 'subgridded', 'E', _drive_region(grid, ()), None,
+                    float(np.max(np.abs(samples))) if samples is not None and len(samples) else 0.,
+                    f'cannot judge: {name} realized multi-grid region unreadable', samples))
+        if options is None:
+            for index, mapping in enumerate(getattr((getattr(realized, 'kernel_context', None) or (None, None))[1], 'source_mappings', ())):
+                name = f'disjoint source[{index}]'
+                rows.append(DriveRow(name, 'subgridded', 'E', _drive_region(grid, ()), None, float('nan'),
+                                     f'cannot judge: {name} applied samples unreadable'))
+    configs = inputs.get('waveguide_ports') or ()
+    configs = tuple(configs.values()) if hasattr(configs, 'values') else tuple(configs)
+    for index, cfg in enumerate(configs):
+        if not is_tracer(cfg.src_amp) and not cfg.src_amp:
+            continue
+        axis = 'xyz'.index(cfg.normal_axis)
+        transverse = [a for a in range(3) if a != axis]
+        spans = [(0, n) for n in grid.shape]
+        spans[transverse[0]], spans[transverse[1]] = (cfg.u_lo, cfg.u_hi), (cfg.v_lo, cfg.v_hi)
+        e_plane = cfg.x_index + (not cfg.direction.startswith('+'))
+        h_plane = cfg.x_index - cfg.direction.startswith('+')
+        add(f'waveguide port[{index}] E', 'waveguide', 'E',
+            None if np.shape(cfg.e_inc_table)[0] <= 1 else cfg.e_inc_table,
+            _plane_cells(grid, axis, e_plane, spans), hold=True)
+        add(f'waveguide port[{index}] H', 'waveguide', 'H', cfg.h_inc_table,
+            _plane_cells(grid, axis, h_plane, spans), sets_end=False, hold=True)
+    tfsf = inputs.get('tfsf')
+    if tfsf is not None:
+        cfg = tfsf[0] if isinstance(tfsf, tuple) and not hasattr(tfsf, 'src_amp') else tfsf
+        from rfx.measurement.settling import tfsf_source_drive
+        waveform, reach = tfsf_source_drive(cfg, grid)
+        distance = reach(None) if callable(reach) else 0.
+        add('TF/SF source', 'TF/SF', 'E', waveform, _tfsf_cells(cfg, grid), reach=distance)
+    region = _drive_region(grid, (cell for row in rows for cell in row.region.cells))
+    setting = tuple(row for row in rows if row.sets_end)
+    reasons = [row.status for row in setting if row.end is None]
+    end = None if reasons else max((row.end for row in setting), default=0)
+    return SimpleNamespace(drive_end=end, drive_end_reason=reasons[0] if reasons else '',
+                           drives=tuple(rows), drive_region=region, grid=grid, dt=dt,
+                           plan=plan, n_record=n_record, echo_bound=inputs.get('echo_bound'),
+                           freq_max=getattr(sim, '_freq_max', None))
+
+
+def stage_applied_drives(realized, *, n_record=None, **inputs):
+    """Retain actual applied drives on the execution-owned host metadata."""
+    stage = applied_table_adapter(realized, n_record=n_record, **inputs)
+    prepared = getattr(realized, '_prepared_solve', None)
+    if prepared is not None:
+        prepared.record_end_inputs = stage
+    record = getattr(realized, '_realization_record', None)
+    if record is not None:
+        object.__setattr__(record, '_record_end_inputs', stage)
+    return stage
+
+
+def retain_record_end_inputs(realized, operands, inputs):
+    """Observe stepping operands without changing the arrays handed to the stepper."""
+    inputs = dict(inputs)
+    if inputs.get('_operand_layout') == 'wrapped_uniform_slab':
+        inputs['sources'] = operands[0]
+    n = inputs.get('max_steps') or inputs.get('n_steps')
+    prepared = getattr(realized, '_prepared_solve', None)
+    if n is None:
+        n = getattr(getattr(getattr(prepared, 'measurement', None), 'time_base', None), 'record_length', None)
+    if n is None and len(operands) > 2 and isinstance(operands[2], (int, np.integer)):
+        n = int(operands[2])
+    if n is None:
+        lengths = [len(s.waveform if hasattr(s, 'waveform') else s[4])
+                   for s in inputs.get('sources') or ()]
+        n = max(lengths, default=None)
+    if n is not None:
+        return stage_applied_drives(realized, n_record=n, **inputs)
+    return None
+
+
+def drive_end_stage(realized, n_record=None):
+    """Read the builder's no-record stage from its execution-owned product."""
+    if hasattr(realized, 'drive_region') and hasattr(realized, 'drives'):
+        return realized if n_record is None else reframe_drive_stage(realized, n_record)
+    prepared = getattr(realized, '_prepared_solve', None)
+    stage = getattr(prepared, 'record_end_inputs', None)
+    if stage is None:
+        stage = getattr(realized, '_record_end_inputs', None)
+    if stage is None:
+        raise ValueError('cannot judge: realized applied drive tables unavailable')
+    return stage if n_record is None else reframe_drive_stage(stage, n_record)
+
+
+def reframe_drive_stage(stage, n_record):
+    """Judge only the samples retained by an early-stopped record."""
+    n_record = int(n_record)
+    if n_record == stage.n_record:
+        return stage
+    rows = []
+    for row in stage.drives:
+        if row.samples is None:
+            rows.append(row)
+            continue
+        table = row.samples[:n_record]
+        end, detail = source_end_step(((table, row.reach),), n_record, stage.dt,
+                                     return_detail=True)
+        peak = detail[0][1] if detail and detail[0] is not None else 0.
+        half = np.flatnonzero(np.abs(table) >= .5 * peak) if peak else np.array([], dtype=int)
+        rows.append(replace(row, end=end, peak=peak, samples=table,
+                            n_half=int(half[0]) if half.size else 0 if peak == 0 else None,
+                            status='pass' if end is not None else
+                            'cannot judge: drive not finished at the record end'))
+    reasons = [row.status for row in rows if row.sets_end and row.end is None]
+    return SimpleNamespace(**{**vars(stage), 'n_record': n_record, 'drives': tuple(rows),
+                              'drive_end': None if reasons else max(
+                                  (row.end for row in rows if row.sets_end), default=0),
+                              'drive_end_reason': reasons[0] if reasons else ''})
+
+def _stage_for_result(result, sim=None, n_record=None):
+    """Read the execution snapshot, without rebuilding a declared drive."""
+    geometry = getattr(result, 'realized_geometry', None)
+    stage = getattr(geometry, '_record_end_inputs', None)
+    if stage is None:
+        stage = getattr(result, '_record_end_inputs', None)
+    if stage is None:
+        raise ValueError('cannot judge: realized applied drive tables unavailable')
+    return drive_end_stage(stage, n_record=n_record)
+
+
+def _result_record_length(result, n_record=None):
+    series = getattr(result, 'time_series', None)
+    lengths = [getattr(series, 'shape', (0,))[0]]
+    lengths.extend(r.samples.shape[0] for r in getattr(result, 'sparam_time_records', None) or ())
+    for cfg in (getattr(result, 'waveguide_ports', None) or {}).values():
+        samples = getattr(cfg, 'v_ref_t', None)
+        if samples is not None:
+            lengths.append(len(samples))
+    for diagnostic in getattr(result, 'diagnostics', ()):
+        if diagnostic.code == 'until_decay.stop':
+            lengths.append(int(diagnostic.values['stop_step']))
+    stage = getattr(getattr(result, 'realized_geometry', None), '_record_end_inputs', None)
+    return max(lengths) or n_record or getattr(stage, 'n_record', 0)
+
+
+def result_drive_region(result, sim=None):
+    return _stage_for_result(result, sim).drive_region
+
+
+def result_probe_info(sim, result):
+    """Classify declared probe cells against every applied drive footprint."""
+    from rfx.probes.settling import probe_record_info, source_dominated_columns
+    region = result_drive_region(result, sim)
+    grid = getattr(result, 'grid', None)
+    probes = getattr(sim, '_probes', ())
+    dominated = source_dominated_columns(grid, probes, region)
+    return probe_record_info(getattr(result, 'time_series', None), probes,
+                             getattr(sim, '_internal_probe_indices', ()) or (), dominated, grid)
+
+
+def _record_end_at_points(stage, points):
+    from rfx.grid import C0
+    if stage.drive_end is None or not len(points):
+        return stage.drive_end
+    if _record_end_traced(points) or _record_end_traced(stage.grid):
+        return None
+    ends = []
+    for drive in stage.drives:
+        if not drive.sets_end:
+            continue
+        cells = drive.region.points()
+        if not len(cells):
+            return None
+        distance = max(float(np.max(np.linalg.norm(cells[start:start + 4096, None] - np.asarray(points)[None], axis=-1)))
+                       for start in range(0, len(cells), 4096))
+        ends.append(drive.end + int(np.ceil(distance / (C0 * float(stage.dt)))))
+    return max(ends, default=stage.drive_end)
+
+
+def result_source_end(sim, result, records=None):
+    """Timing for all readers comes from the retained applied-drive stage."""
+    stage = _stage_for_result(result, sim, _result_record_length(result))
+    info = result_probe_info(sim, result)
+    rows = _record_plan_rows(result, stage, info)
+    points = [p for row in rows.values() for p in row.get('points', ())]
+    if records is not None:
+        extra = _record_points(tuple(records), stage.grid)
+        if extra is TRACED or extra is None:
+            return None
+        points.extend(extra)
+    return _record_end_at_points(stage, points)
+
+
+def _record_plan_rows(result, stage, probe_info, port_records=None):
+    """Physical record nodes come from the same plan that sampled the fields."""
+    from rfx.sparams._record_selection import s_read_records
+    rows = {}
+    owners = {owner.id: owner for owner in getattr(stage.plan, 'owners', ())}
+    for record in s_read_records(result) if port_records is None else port_records:
+        owner = owners.get(record.id)
+        for k, channel in enumerate(record.channels):
+            nodes = next((c.nodes for c in owner.channels if c.name == channel), ()) if owner else ()
+            points = tuple(tuple(stage.grid.node_of(a, getattr(node, b)) for a, b in zip('xyz', 'ijk'))
+                           for node in nodes)
+            if not points and record.identity is not None:
+                points = (tuple(stage.grid.node_of(a, i) for a, i in zip('xyz', record.identity[1:])),)
+            name = f'{record.id}[{channel}]'
+            rows[name] = dict(samples=record.samples[:, k], points=points,
+                              source_dominated=any((node.i, node.j, node.k) in stage.drive_region for node in nodes))
+    series = getattr(result, 'time_series', None)
+    if series is not None:
+        components = ('ex', 'ey', 'ez', 'hx', 'hy', 'hz')
+        for item in probe_info or ():
+            col, code, flag = map(int, item[:3])
+            cell = tuple(map(int, item[3:6])) if len(item) >= 6 else ()
+            label = components[code] if 0 <= code < len(components) else '?'
+            name = f'probe{col}({label})'
+            points = (tuple(stage.grid.node_of(a, i) for a, i in zip('xyz', cell)),) if cell else ()
+            rows[name] = dict(samples=series[:, col] if len(series.shape) > 1 else series,
+                              points=points, source_dominated=bool(flag or cell in stage.drive_region))
+    configs = tuple((getattr(result, 'waveguide_ports', None) or {}).values())
+    from rfx.measurement.modal import recorded
+    for k, cfg in enumerate(configs):
+        for name in ('v_ref_t', 'i_ref_t', 'v_probe_t', 'i_probe_t'):
+            coordinate = cfg.reference_x_m if 'ref' in name else cfg.probe_x_m
+            point = np.zeros(3)
+            point['xyz'.index(cfg.normal_axis)] = float(coordinate)
+            cells = next((d.region.points() for d in stage.drives if d.kind == 'waveguide'), np.empty((0, 3)))
+            if len(cells):
+                point = cells[0].copy()
+                point['xyz'.index(cfg.normal_axis)] = float(coordinate)
+            rows[f'port{k}/{name}'] = dict(samples=recorded(cfg, name), points=(point,))
+    return rows
+
+
+def _quantity_plan(result, stage, rows, witness, bins=None, delivered=None, drive_index=0):
+    """Temporary C09 adapter reads each returned entry's own NaN decision."""
+    from rfx.sparams._tail_witness import result_read_bins
+    from rfx.sparams._record_selection import s_read_records
+    from rfx.measurement.record_readers import result_port_s_reader, waveguide_s_reader
+    quantities = {}
+    read_bins = np.asarray(result_read_bins(result) if bins is None else bins, dtype=float)
+    bound = getattr(result, 'settling_echo_bound', None)
+    freq_max = getattr(stage, 'freq_max', None) or getattr(result, 'settling_freq_max', None) or (max(read_bins) if len(read_bins) else 0.)
+    def add(key, freqs, names, mask=None, reader=None, reason=None, detail=None):
+        quantities[key] = dict(freqs=freqs, records=tuple(names),
+            delivered=np.ones(len(freqs), bool) if mask is None else mask,
+            reader=reader, reason=reason, witness=detail, freq_max=freq_max,
+            echo_bound=bound, known_drives=_known_drives(stage, result), source_end=_record_end_at_points(stage, [p for name in names for p in rows[name]['points']]))
+    records = s_read_records(result)
+    s = getattr(result, 's_params', None)
+    if s is not None and not (witness or {}).get('record_end_runs'):
+        freqs = np.asarray(result.freqs, dtype=float)
+        names = [f'{record.id}[{channel}]' for record in records for channel in record.channels]
+        if records and records[0].kind != 'coax':
+            reader = result_port_s_reader(result, records)
+        else:
+            reader = dict(entries={name: ({name: 1.},) for name in names},
+                          sampling={name: ('E', 1.) for name in names})
+        for i in range(s.shape[0]):
+            for j in range(s.shape[1]):
+                selected = reader
+                entries = list(reader.get('entries', {}).items())
+                if len(entries) == s.shape[0]:
+                    selected = {**reader, 'entries': dict(entries[i:i+1])}
+                add(f'S[{i},{j}]', freqs, names, ~np.isnan(np.asarray(s[i, j])), selected, detail=witness)
+                quantities[f'S[{i},{j}]']['known_drives'] = _known_drives(stage, result)
+    configs = tuple((getattr(result, 'waveguide_ports', None) or {}).values())
+    spectra = getattr(result, 'waveguide_sparams', None) or {}
+    driven = [i for i, cfg in enumerate(configs) if cfg.src_amp]
+    if configs and spectra:
+        reader = waveguide_s_reader(configs, driven[0]) if len(driven) == 1 else None
+        names = [name for name in rows if name.startswith('port')]
+        known = _known_drives(stage, result)
+        for i, spectrum in enumerate(spectra.values()):
+            values = spectrum.s_driven if spectrum.s_driven is not None else spectrum.s11
+            selected = reader
+            if reader is not None:
+                selected = {**reader, 'entries': {f'S{i+1}{driven[0]+1}': reader['entries'][f'S{i+1}{driven[0]+1}']}}
+            key = f'S[{i},{driven[0] if driven else i}]'
+            add(key, np.asarray(spectrum.freqs), names, ~np.isnan(np.asarray(values)), selected, detail=witness)
+            quantities[key]['known_drives'] = known
+    probe_names = [name for name in rows if name.startswith('probe')]
+    independent = [name for name in probe_names if not rows[name].get('source_dominated')]
+    selected_probes = independent or probe_names
+    groups = {name: ('E' if name.endswith(('ex)', 'ey)', 'ez)')) else 'H', tuple(rows[name]['points'])) for name in probe_names}
+    scales = {name: name.split('(')[-1].rstrip(')') for name in probe_names}
+    for name in selected_probes:
+        add('probe:' + name, read_bins, selected_probes)
+        quantities['probe:' + name].update(rounding_groups=groups, scale_groups=scales)
+    for key, label, output in (
+            ('ntff', 'NTFF far fields', getattr(result, 'ntff_box', None)),
+            ('current_moment', 'current-moment far fields', getattr(result, 'current_moment_monitor', None))):
+        if output is not None:
+            freqs = np.asarray(getattr(output, 'freqs', read_bins), dtype=float)
+            add(key, freqs, independent,
+                reason=None if independent else f'cannot judge: no time-domain record of {label} outside the drive region')
+    for field_name, prefix, label in (('flux_monitors', 'flux:', 'flux'), ('dft_planes', 'dft:', 'DFT plane')):
+        for name, output in (getattr(result, field_name, None) or {}).items():
+            freqs = np.asarray(getattr(output, 'freqs', read_bins), dtype=float)
+            add(prefix + name, freqs, independent,
+                reason=None if independent else f'cannot judge: no time-domain record of {label} outside the drive region')
+    if delivered is not None:
+        quantities = {key: value for key, value in quantities.items() if not key.startswith(('S[', 'dft:'))}
+        mask = np.asarray(delivered, dtype=bool)
+        if mask.ndim == 1:
+            mask = mask[None]
+        for i, entry in enumerate(mask):
+            names = tuple(name for name, row in (witness or {}).get('_record_end_records', {}).items() if not row.get('arrival_only'))
+            add(f'S[{i},{drive_index}]', read_bins, names, entry, detail=witness)
+            quantities[f'S[{i},{drive_index}]'].update(
+                scale_groups=(witness or {}).get('_record_end_scale_groups'),
+                channel_labels=(witness or {}).get('_record_end_channel_labels'),
+                known_drives=_known_drives(stage, result),
+                arrival_records=tuple((witness or {}).get('_record_end_records', {})))
+    for key, quantity in quantities.items():
+        if not key.startswith('S['):
+            quantity.update(rounding_groups=groups, scale_groups=scales)
+    return quantities
+
+
+def judgement_for_result(result, *, sim=None, witness=None, n_record=None, bins=None, delivered=None, drive_index=0, probe_info=None):
+    """Build once per host result; driver reads supply their final returned mask."""
+    from rfx.sparams._tail_witness import _IDENTIFICATION
+    from rfx.core.jax_utils import is_tracer
+    if (is_tracer(getattr(result, 'time_series', None)) or is_tracer(delivered)
+            or is_tracer(getattr(result, 's_params', None))
+            or any(is_tracer(r.samples) for r in getattr(result, 'sparam_time_records', None) or ())
+            or any(is_tracer(cfg.src_amp) or is_tracer(cfg.v_ref_t)
+                   for cfg in (getattr(result, 'waveguide_ports', None) or {}).values())):
+        return None
+    cached = ((witness or {}).get('record_end') or getattr(result, 'record_end', None)
+              or getattr(result, '_record_end_judgement', None))
+    if cached is not None and delivered is None:
+        return cached
+    n = _result_record_length(result, n_record)
+    stage = _stage_for_result(result, sim, n)
+    if probe_info is None:
+        probe_info = (result_probe_info(sim, result) if sim is not None else
+                      getattr(result, 'settling_probe_info', None))
+    rows = _record_plan_rows(result, stage, probe_info)
+    driver_rows = (witness or {}).get('_record_end_records', {})
+    if driver_rows:
+        owners = {owner.id: owner for owner in getattr(stage.plan, 'owners', ())}
+        for name, row in driver_rows.items():
+            if row.get('port_channel'):
+                owner_id, channel_name = name.rsplit('/', 1)
+                owner = owners.get(owner_id)
+                nodes = next((c.nodes for c in owner.channels if c.name == channel_name), ()) if owner else ()
+                row = {**row, 'points': tuple(tuple(stage.grid.node_of(a, getattr(node, b)) for a, b in zip('xyz', 'ijk')) for node in nodes)}
+            rows[name] = row
+    quantities = _quantity_plan(result, stage, rows, witness, bins, delivered, drive_index)
+    judgement = judge_record_end(stage, quantities, rows, identification=_IDENTIFICATION, n_record=n)
+    if (witness or {}).get('record_end_runs'):
+        judgement = _merge_record_end_runs(judgement, witness['record_end_runs'])
+    if delivered is None and hasattr(result, '__dict__'):
+        result._record_end_judgement = judgement
+    return judgement
+
+
+def apply_record_end_witness(witness, judgement):
+    """Keep legacy diagnostics while making every headline read delivered bins."""
+    detail = dict(witness or {})
+    if judgement is None:
+        return detail
+    coordinates = np.unique([f for verdict in judgement.verdict.values() for f in verdict.freqs])
+    shares = np.zeros(len(coordinates))
+    errors = np.zeros(len(coordinates))
+    seen = np.zeros(len(coordinates), bool)
+    reasons = []
+    for key, verdict in judgement.verdict.items():
+        idx = np.searchsorted(coordinates, verdict.freqs)
+        mask = np.asarray(verdict.delivered)
+        values = np.asarray(judgement.error_per_bin[key])
+        finite = mask & np.isfinite(values)
+        np.maximum.at(shares, idx[finite], values[finite])
+        seen[idx[mask]] = True
+        drive = np.asarray(judgement.drive_share_per_bin[key])
+        np.maximum.at(errors, idx[mask], drive[mask])
+        reasons.extend(r for r, keep in zip(verdict.reasons, mask) if keep and r.startswith('cannot judge'))
+    shares[~seen] = 0.
+    worst = int(np.argmax(np.where(seen, shares, -np.inf))) if seen.any() else None
+    db = (float(20*np.log10(max(shares[worst], np.finfo(float).tiny)))
+          if worst is not None and judgement.status in ('pass', 'fail') else None)
+    probe_names = [name for key, row in judgement.diagnostics.items() if key.startswith('probe:') for name in row.get('per_record_db', {})]
+    dominated = bool(probe_names) and all(name in judgement.source_dominated for name in probe_names)
+    from rfx.probes.settling import SOURCE_DOMINATED_QUALIFIER
+    detail.update(source_dominated=dominated, qualifier=SOURCE_DOMINATED_QUALIFIER if dominated else '',
+                  status=judgement.status, record_end=judgement,
+                  source_end_index=judgement.drive_end, share_per_bin=shares,
+                  record_end_error_per_bin=shares, drive_share_per_bin=errors,
+                  error_per_bin=np.zeros(len(coordinates)),
+                  worst_freq_hz=float(coordinates[worst]) if worst is not None else None,
+                  db=db, reason='; '.join(dict.fromkeys(reasons)),
+                  source_dominated_records=list(judgement.source_dominated))
+    return detail
+
+
+def finish_record_end(result, *, sim=None, witness=None, n_record=None, warn=True):
+    """Publish the run judgement and one warning for each requested reader."""
+    judgement = judgement_for_result(result, sim=sim, witness=witness, n_record=n_record)
+    if judgement is None:
+        return result
+    detail = apply_record_end_witness(witness, judgement)
+    updates = {}
+    if 'record_end' in result._fields:
+        updates.update(record_end=judgement, settling_db=detail['db'], settling_witness=detail)
+    result = result._replace(**updates) if updates else result
+    if hasattr(result, '__dict__'):
+        result._record_end_judgement = judgement
+    if not warn or getattr(sim, '_record_end_warning_scope', None) == 'driver':
+        return result
+    import warnings
+    from rfx.errors import AccuracyWarning
+    from rfx._warning_origin import user_stacklevel
+    s_keys = [key for key in judgement.verdict if key.startswith('S[')]
+    if s_keys:
+        selected = _quantity_judgement(judgement, s_keys)
+        s_detail = apply_record_end_witness({}, selected)
+        worst = s_detail.get('worst_freq_hz')
+        suffix = f' worst bin {worst:.12g} Hz.' if worst is not None else ''
+        warn_record_end(selected, 'S-parameters', suffix=suffix)
+    labels = {'ntff': 'NTFF far fields', 'current_moment': 'current-moment far fields'}
+    for key in judgement.verdict:
+        if key.startswith('probe:') or key.startswith('S['):
+            continue
+        label = labels.get(key, 'flux monitors' if key.startswith('flux:') else 'field-DFT planes')
+        suffix = (' A far-field verdict needs time-domain records on the NTFF box; '
+                  'a probe judges its own record only.') if key == 'ntff' else ''
+        warn_record_end(_quantity_judgement(judgement, (key,)), label, suffix=suffix)
+    for diagnostic in getattr(result, 'diagnostics', ()):
+        if diagnostic.code == 'until_decay.stop' and diagnostic.values.get('criterion') == 'cap':
+            n = diagnostic.values['stop_step']
+            status = judgement.status
+            if status == 'cannot judge':
+                status = 'cannot judge: record-end judgement unavailable'
+            warnings.warn(f'rfx record end [until_decay cap n={n}]: {status}', AccuracyWarning,
+                          stacklevel=user_stacklevel())
+    return result
+
+
+def _quantity_judgement(judgement, keys):
+    from dataclasses import replace
+    verdict = {key: judgement.verdict[key] for key in keys}
+    status = _record_status(reason for value in verdict.values()
+                            for reason, keep in zip(value.reasons, value.delivered) if keep)
+    return replace(judgement, verdict=MappingProxyType(verdict), status=status)
+
+
+def warn_record_end_runs(judgements, reader):
+    """One driver warning, with measured failure preceding missing judgement."""
+    judgements = [j for j in judgements if j is not None]
+    if not judgements:
+        return
+    worst = next((j for j in judgements if j.status == 'fail'), None)
+    worst = worst or next((j for j in judgements if j.status == 'cannot judge'), judgements[0])
+    warn_record_end(worst, reader)
+
+
+def judge_rcs_record(result, grid, tfsf, ntff_box, freqs, n_steps, *, stage=None):
+    """RCS has no NTFF face time records until sampled-node records land."""
+    from rfx.sparams._tail_witness import _IDENTIFICATION
+    stage = stage or applied_table_adapter(SimpleNamespace(grid=grid), n_record=n_steps, tfsf=tfsf)
+    return judge_record_end(stage, {'rcs': dict(freqs=freqs, records=(),
+        reason='cannot judge: no time-domain record of RCS outside the drive region')}, {},
+        identification=_IDENTIFICATION, n_record=n_steps)
+
+
+def _known_drives(stage, result=None):
+    """Read all known applied remainders, including the uncut modal companion."""
+    tables = [row.samples for row in stage.drives if row.samples is not None and row.peak != 0]
+    configs = tuple((getattr(result, 'waveguide_ports', None) or {}).values()) if result is not None else ()
+    if configs:
+        from rfx.model.waveguide_modes import incident_tables_uncut
+        try:
+            tables.extend(table for cfg in configs for table in incident_tables_uncut(cfg))
+        except ValueError as exc:
+            return exc
+    unique = {}
+    for table in tables:
+        array = np.asarray(table)
+        unique.setdefault((array.dtype.str, array.shape, array.tobytes()), array)
+    return tuple(unique.values()) or None
+
+
+def build_record_end_witness(result, *, bins, dt, freq_max, probe_info,
+                              source_end, port_source_end, prior_rows=(), warn=True,
+                              drive_region=None):
+    """The legacy witness fields are views of the single host judgement."""
+    from rfx.sparams._record_selection import record_selection_detail
+    prior = dict(prior_rows[0]) if prior_rows else {}
+    judgement = judgement_for_result(result, witness=prior, bins=bins, probe_info=probe_info)
+    detail = apply_record_end_witness(prior, judgement)
+    if judgement is None:
+        return None, detail
+    probe_rows = [row for key, row in judgement.diagnostics.items() if key.startswith('probe:')]
+    per_record = {name: value for row in probe_rows for name, value in row.get('per_record_db', {}).items()}
+    detail.update(per_record_db=per_record, **record_selection_detail(result))
+    return detail.get('db'), detail
+
+
+def driver_record_inputs(detail, channels, grid, variant, probe_entries,
+                           voltage_names, current_names, metas, trace_planes,
+                           scale_groups, channel_labels):
+    """Preserve the exact scored driver channels and their realized planes.
+
+    Modal V columns read their voltage ladders; I reads the closed Ampere loop
+    on every plane in its interpolation stencil. Arrival rows for those planes
+    remain separate even when the scalar channel combines several planes.
+    """
+    from rfx.probes.settling import _cell_of
+    planes = {entry.name: entry for entry in variant._dft_planes}
+    rows, groups, labels = {}, {}, {}
+    def at_cells(cells):
+        return tuple(tuple(grid.node_of(a, i) for a, i in zip('xyz', cell)) for cell in cells)
+    def plane_nodes(name, meta, current=False, p=0):
+        entry = planes[name]
+        position = [0., 0., 0.]
+        axis = 'xyz'.index(entry.axis)
+        position[axis] = float(entry.coordinate)
+        index = _cell_of(grid, position)[axis]
+        wa = 'xyz'.index(meta['width_axis'])
+        na = 'xyz'.index(meta['normal_axis'])
+        if current:
+            klo, khi = trace_planes[p]
+            if entry.component == 'h' + meta['width_axis']:
+                transverse = [(w, k) for w in range(meta['j_lo'], meta['j_hi'] + 1) for k in (klo - 1, khi)]
+            else:
+                transverse = [(w, k) for w in (meta['j_lo'] - 1, meta['j_hi']) for k in range(klo, khi + 1)]
+        else:
+            transverse = [(meta['j_centre'], k) for k in range(meta['k_lo'], trace_planes[p][0])]
+        cells = []
+        for w, k in transverse:
+            cell = [0, 0, 0]
+            cell[axis], cell[wa], cell[na] = index, w, k
+            cells.append(tuple(cell))
+        return at_cells(cells)
+    for name, samples in channels:
+        if name.startswith('msl') and name.endswith('/V_I'):
+            p = int(name[3:].split('/')[0])
+            values = np.asarray(samples)
+            keys = (scale_groups or {}).get(name, [None] * values.shape[1])
+            column_names = (channel_labels or {})[name]
+            for col, label in enumerate(column_names):
+                key = f'{name}[{label}]'
+                if col < len(voltage_names[p]):
+                    points = plane_nodes(voltage_names[p][col], metas[p], p=p)
+                else:
+                    points = []
+                    for pair in current_names[p]:
+                        for plane in pair:
+                            plane_points = plane_nodes(plane, metas[p], current=True, p=p)
+                            rows[f'{key}@{plane}'] = dict(samples=samples[:, col], points=plane_points, arrival_only=True)
+                            points.extend(plane_points)
+                rows[key] = dict(samples=samples[:, col], points=tuple(points))
+                groups[key] = keys[col]
+        elif name.startswith('probe') and name[5:].isdigit():
+            entry = probe_entries[int(name[5:])]
+            cell = _cell_of(grid, entry.position, entry.component)
+            rows[name] = dict(samples=samples, points=at_cells((cell,)) if cell is not None else ())
+            groups[name] = (scale_groups or {}).get(name)
+        else:
+            rows[name] = dict(samples=samples, points=(), port_channel=True)
+            groups[name] = (scale_groups or {}).get(name)
+    return {**detail, '_record_end_records': rows,
+            '_record_end_scale_groups': groups, '_record_end_channel_labels': labels}
+
+
+def port_driver_witness(raw, grid, sim, receivers, n_steps, freqs, reader):
+    """Defer a driven scan's judgement until its returned S mask is available."""
+    return None, {'_record_end_request': (raw, grid, sim, tuple(receivers), n_steps, freqs, reader)}
+
+
+def finish_port_driver_witness(s, freqs, runs):
+    """Judge each driven record against the exact entries returned to its user."""
+    from rfx.sparams._tail_witness import _IDENTIFICATION
+    from rfx.sparams._record_selection import SReadPorts
+    from dataclasses import replace
+    judgements = []
+    details = []
+    for drive, (_, request) in enumerate(runs):
+        raw, grid, sim, receivers, n_steps, read_bins, reader = request['_record_end_request']
+        records = tuple(raw.get('sparam_time_records', ()))
+        result = SimpleNamespace(**{**raw, 'grid': grid,
+            'sparam_read_ids': SReadPorts(tuple(r.id for r in records)),
+            'wire_port_sparams': raw.get('wire'), 'lumped_port_sparams': raw.get('lumped')})
+        stage = _stage_for_result(result, sim, n_steps)
+        rows = _record_plan_rows(result, stage, (), port_records=records)
+        names = tuple(rows)
+        quantities = {}
+        entries = list((reader or {}).get('entries', {}).items())
+        for receive in range(s.shape[0]):
+            selected = reader
+            if len(entries) == s.shape[0]:
+                selected = {**reader, 'entries': dict(entries[receive:receive + 1])}
+            quantities[f'S[{receive},{drive}]'] = dict(
+                freqs=freqs, delivered=~np.isnan(np.asarray(s[receive, drive])), records=names,
+                reader=selected, source_end=_record_end_at_points(stage, [p for row in rows.values() for p in row['points']]),
+                freq_max=sim._freq_max, echo_bound=raw.get('settling_echo_bound'),
+                known_drives=_known_drives(stage, result))
+        judgement = judge_record_end(stage, quantities, rows, identification=_IDENTIFICATION, n_record=n_steps)
+        judgements.append(judgement)
+        details.append(apply_record_end_witness({}, judgement))
+    if not judgements:
+        return dict(status='cannot judge', db=None, reason='cannot judge: no delivered bin',
+                    share_per_bin=np.zeros(len(freqs)), error_per_bin=np.zeros(len(freqs)), record_end_runs=())
+    combined = _merge_record_end_runs(judgements[0], judgements[1:])
+    detail = apply_record_end_witness({}, combined)
+    detail.pop('record_end', None)
+    detail.update(per_drive=details, record_end_runs=tuple(judgements), error_per_bin=np.zeros(len(freqs)))
+    return detail
+
+
+def _merge_record_end_runs(primary, others):
+    """User results assembled from isolated drive records retain those verdicts."""
+    from dataclasses import replace
+    verdict = dict(primary.verdict)
+    arrivals = dict(primary.arrival)
+    errors, shares, diagnostics = dict(primary.error_per_bin), dict(primary.drive_share_per_bin), dict(primary.diagnostics)
+    ends = [primary.drive_end]
+    drives = list(primary.drives)
+    drive_reason = primary.drive_end_reason
+    for k, other in enumerate(others):
+        verdict.update(other.verdict)
+        arrivals.update((f'drive{k}/{name}', row) for name, row in other.arrival.items())
+        errors.update(other.error_per_bin)
+        shares.update(other.drive_share_per_bin)
+        diagnostics.update(other.diagnostics)
+        ends.append(other.drive_end)
+        if other.drive_end is None and not drive_reason:
+            drive_reason = other.drive_end_reason
+        drives.extend(replace(row, name=f'drive{k}/{row.name}') for row in other.drives)
+    reasons = [reason for value in verdict.values() for reason, keep in zip(value.reasons, value.delivered) if keep]
+    return replace(primary, verdict=MappingProxyType(verdict), arrival=MappingProxyType(arrivals),
+                   bins=MappingProxyType({key: (value.freqs, value.delivered) for key, value in verdict.items()}),
+                   error_per_bin=MappingProxyType(errors), drive_share_per_bin=MappingProxyType(shares),
+                   diagnostics=MappingProxyType(diagnostics), status=_record_status(reasons),
+                   drive_end=max(ends) if all(end is not None for end in ends) else None,
+                   drive_end_reason=drive_reason, drives=tuple(drives))
+
+
+def _cached_identification(identification):
+    """Reuse identical window fits while evaluating the unchanged rule per bin."""
+    from dataclasses import replace
+    from hashlib import blake2b
+    cache = {}
+    def identify(series, dt, start, stop, **kwargs):
+        values = np.ascontiguousarray(series)
+        key = (values.shape, values.dtype.str, blake2b(values.view(np.uint8), digest_size=32).digest(),
+               float(dt), start, stop, tuple(sorted(kwargs.items())))
+        if key not in cache:
+            cache[key] = identification.identify(series, dt, start, stop, **kwargs)
+        return cache[key]
+    return replace(identification, identify=identify)
+
+
+def record_end_accumulator_coverage(result, *, n_steps=None, tfsf=None):
+    """Accumulator coverage reads the same applied-drive snapshot as judgement."""
+    from rfx.measurement.coverage import AccumulatorCoverage, accumulator_records
+    from rfx.core.jax_utils import is_tracer
+    records = accumulator_records(result)
+    if not records:
+        return AccumulatorCoverage()
+    n = _result_record_length(result, n_steps)
+    stage = (applied_table_adapter(SimpleNamespace(grid=result.grid), n_record=n, tfsf=tfsf)
+             if tfsf is not None else _stage_for_result(result, n_record=n))
+    entries = []
+    for name, points in records:
+        if any(is_tracer(value) for point in points for value in point):
+            end, reason = None, TRACED
+        else:
+            end = _record_end_at_points(stage, points)
+            reason = stage.drive_end_reason
+        verdict = (reason or 'cannot judge: source end unavailable') if end is None else (
+            'covered' if 0 <= end < n else
+            f"cannot judge: the record ends at step {n}, before the drive has passed {name} (step {end}: the drive's end plus a light-speed transit)")
+        entries.append((name, end, n, verdict))
+    return AccumulatorCoverage(tuple(entries))
+
+
+def _record_end_traced(value):
+    import jax
+    from rfx.core.jax_utils import is_tracer
+    return any(is_tracer(leaf) for leaf in jax.tree_util.tree_leaves(value))
+
+
+def run_with_record_end_stage(stepper, grid, materials, n_steps, **inputs):
+    """Standalone measurement runs read the same stage without changing stepping."""
+    stage = applied_table_adapter(SimpleNamespace(grid=grid), n_record=n_steps, **inputs)
+    return stepper(grid, materials, n_steps, **inputs), stage
+
+
+def join_drive_stages(stages):
+    """An output formed by subtraction reads the drives of both actual runs."""
+    from dataclasses import replace
+    stages = tuple(stages)
+    first = stages[0]
+    drives = tuple(replace(row, name=f'run{index}/{row.name}')
+                   for index, stage in enumerate(stages) for row in stage.drives)
+    reason = next((stage.drive_end_reason for stage in stages if stage.drive_end is None), '')
+    return SimpleNamespace(**{**vars(first), 'drives': drives,
+        'drive_end': None if any(stage.drive_end is None for stage in stages) else max(stage.drive_end for stage in stages),
+        'drive_end_reason': reason,
+        'drive_region': _drive_region(first.grid, (cell for row in drives for cell in row.region.cells))})

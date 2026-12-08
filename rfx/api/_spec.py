@@ -573,6 +573,7 @@ class Result(NamedTuple):
     dft_time_records: object = None
     settling_echo_bound: object = None
     diagnostics: tuple[Diagnostic, ...] = ()
+    record_end: object = None
 
     def find_resonances(self, freq_range=None, probe_idx=0,
                          source_decay_time=None, bandpass=None,
