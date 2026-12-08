@@ -68,8 +68,8 @@ def _contains_deterministic(intersector, pts):
 
 def _require_trimesh():
     try:
-        import trimesh
-    except ImportError as exc:
+        import trimesh  # noqa: F401
+    except ImportError as exc:  # pragma: no cover
         raise ImportError(
             "MeshShape requires the optional 'cad' dependency (trimesh). "
             "Install it with:  pip install 'rfx-fdtd[cad]'"
@@ -146,7 +146,7 @@ class MeshShape:
         ext = str(path).lower().rsplit(".", 1)[-1]
         if ext in ("step", "stp"):
             try:
-                import cascadio
+                import cascadio  # noqa: F401
             except ImportError as exc:
                 raise ImportError(
                     "STEP import needs the optional 'cascadio' OpenCASCADE backend "
@@ -204,7 +204,7 @@ class MeshShape:
                             points.append(first[0] + a / (a - b) * (last[0] - first[0]))
                     if points:
                         hits.append((min(points), max(points)))
-                merged = []
+                merged: list[tuple[float, float]] = []
                 for lo, hi in sorted(hits):
                     if merged and lo <= merged[-1][1] + tol:
                         merged[-1] = (merged[-1][0], max(hi, merged[-1][1]))
