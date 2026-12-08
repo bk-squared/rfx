@@ -104,6 +104,13 @@ def box_axis_sheet_nodes(nodes, lo, hi):
             (nodes <= hi + node_tie_tol(hi, width, nodes.dtype)))
 
 
+def periodic_sheet_edge_closure(edges, nodes, axis, *, xp=np):
+    """Close a periodic carrier when the entire cross-section row is covered."""
+    complete = xp.all(edges, axis=axis, keepdims=True)
+    complete = complete & xp.all(nodes, axis=axis, keepdims=True)
+    return xp.concatenate((edges, complete), axis=axis)
+
+
 def enclosed_faces(edge_u, edge_v):
     """Select faces with all four boundary edges covered."""
     return edge_u[:, :-1] & edge_u[:, 1:] & edge_v[:-1, :] & edge_v[1:, :]

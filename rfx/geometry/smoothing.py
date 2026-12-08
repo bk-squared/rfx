@@ -1134,11 +1134,7 @@ def _fallback_masks(shapes, mask_fn) -> dict:
 
 
 def _material_fallback_mask(shape, grid):
-    """Use material-cell ownership for staircase dielectric Box composites."""
-    from rfx.geometry.curved import CurvedPatch
-    from rfx.geometry.via import Via
-    if not isinstance(shape, (CurvedPatch, Via)):
-        return shape.mask(grid)
+    """Material-cell ownership, sampled at primal cell centres, for a volume without an SDF."""
     from rfx.geometry.rasterize_grid import (
         _material_cell_mask, cell_centres_from_nodes,
         cell_sizes_from_nonuniform_grid, cell_sizes_from_uniform_grid,

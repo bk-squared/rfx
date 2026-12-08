@@ -623,6 +623,10 @@ def _sheet_plane_edges(entries, normal, axis, periodic, *, unwrapped=False):
             tangents = tuple(t for t in range(3) if t != normal)
             tangent = tangents.index(axis)
             data = xp.asarray((sp.edge_u, sp.edge_v)[tangent], dtype=bool)
+            if neighbour_periodic[axis] and data.shape[tangent] == view.shape[axis] - 1:
+                from rfx.geometry.coverage import periodic_sheet_edge_closure
+                nodes = xp.any(view, axis=normal)
+                data = periodic_sheet_edge_closure(data, nodes, tangent, xp=xp)
             padding = [(0, 0), (0, 0)]
             padding[tangent] = (0, view.shape[axis] - data.shape[tangent])
             own = xp.expand_dims(xp.pad(data, padding), normal)

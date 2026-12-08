@@ -74,12 +74,31 @@
         "source": "_validate_cfg_congruent_rasterization_parity"
       },
       {
+        "code": "sheet_size_unjudged",
+        "loc": null,
+        "numbers": [
+          0.0,
+          0.0
+        ],
+        "severity": "warning",
+        "source": "_validate_cfg_off_lattice_design_edges"
+      },
+      {
+        "code": "sheet_size_unjudged",
+        "loc": null,
+        "numbers": [
+          1.0,
+          1.0
+        ],
+        "severity": "warning",
+        "source": "_validate_cfg_off_lattice_design_edges"
+      },
+      {
         "code": "realization",
         "loc": "thin_conductor[0]",
         "numbers": [
           0.0,
-          -0.0796742233481,
-          -2.45879991365,
+          0.25,
           0.0002,
           0.0022,
           1.0,
@@ -110,8 +129,7 @@
         "loc": "thin_conductor[1]",
         "numbers": [
           1.0,
-          -0.540370349204,
-          -16.6761910205,
+          0.25,
           0.0002,
           0.0022,
           1.0,
@@ -139,7 +157,7 @@
       }
     ],
     "n_errors": 2,
-    "n_issues": 5,
+    "n_issues": 7,
     "ok": false
   }
 }

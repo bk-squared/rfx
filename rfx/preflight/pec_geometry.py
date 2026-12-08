@@ -1439,7 +1439,7 @@ def _warn_sheet_effective_size(_w, ctx, boxes, *, include_impedance_sheets=True)
             code, level, detail = verdict
             _w.warn(PreflightWarning(
                 f"{e.label} '{e.name}': {detail}",
-                **finding_subjects(ctx, objects=(e,)),
+                **(finding_subjects(ctx, objects=(e,)) if code != "sheet_size_unjudged" else {}),
                 code=code, severity=level, source=source))
     rectangles = [e for e in entries if isinstance(e.shape, Box)]
     rows = []

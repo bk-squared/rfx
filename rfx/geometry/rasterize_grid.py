@@ -413,6 +413,9 @@ def _sample_material_cells(shape, coords: GridCoords, centres: GridCoords, *,
                 box, coords, centres, grid=grid, cell_sizes=cell_sizes, domain_faces=domain_faces)
         return result
     if grid is not None and not hasattr(shape, "mask_on_coords"):
+        if getattr(grid, 'periodic_axes', ''):
+            from rfx._internal._periodic import periodic_mask
+            return periodic_mask(grid, shape, centres[:3])
         rules[declared_id] = "shape material mask"
         return shape.mask(grid)
     rules[declared_id] = "cell-centre material mask"
@@ -745,11 +748,8 @@ def sheet_footprint_traced(shape, coords: GridCoords, normal_axis: int, cell_siz
             raise ValueError("sheet footprint rasterizes to ZERO nodes; no covered edges")
 
     occupied = jnp.any(coverage.footprint)
-    if is_tracer(occupied):
-        import jax
-        jax.debug.callback(require_occupied, occupied)
-    else:
-        require_occupied(occupied)
+    from rfx._traced_check import traced_check
+    traced_check("conductor sheet", "nonempty footprint", require_occupied, occupied)
     view = [1, 1, 1]
     view[a] = len(nodes)
     mask = (jnp.expand_dims(coverage.footprint, a)

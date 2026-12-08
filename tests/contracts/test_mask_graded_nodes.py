@@ -1,4 +1,4 @@
-"""Public masks use nodes; Box-composite material volumes use cell centres."""
+"""Public masks use nodes; every material volume uses primal cell centres."""
 from types import SimpleNamespace
 
 import numpy as np
@@ -83,6 +83,21 @@ def fixture(kind, axis=2, pad=0):
     return grid, shape, expected, centres
 
 
+def _material_cells(kind, shape, centres):
+    """Every material volume is sampled at primal cell centres."""
+    xyz = np.meshgrid(*centres, indexing='ij')
+    if kind == 'wire':
+        start, end = np.asarray(shape.points)
+        delta = end - start
+        t = np.clip(sum((xyz[a] - start[a]) * delta[a] for a in range(3)) /
+                    np.dot(delta, delta), 0, 1)
+        return sum((xyz[a] - start[a] - t * delta[a])**2
+                   for a in range(3)) <= shape.radius**2
+    lo, hi = np.array([.61, .73, .83]) * 1e-3, np.array([3.67, 3.53, 3.59]) * 1e-3
+    return np.logical_and.reduce([(xyz[a] >= lo[a]) & (xyz[a] < hi[a])
+                                  for a in range(3)])
+
+
 def _via_material_cells(centres):
     """Zero-thickness pads own no cells."""
     lo = np.array([1.02, .96, .83]) * 1e-3
@@ -120,6 +135,8 @@ def test_graded_placement(kind, axis, pad, subpixel_smoothing):
         return
     if kind == 'via':
         expected = _via_material_cells(centres)
+    else:
+        expected = _material_cells(kind, shape, centres)
     for eps in material_arrays():
         np.testing.assert_array_equal(eps, np.where(expected, 4., 1.))
 

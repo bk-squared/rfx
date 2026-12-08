@@ -6,11 +6,12 @@ from rfx._internal._grid_metric import node_tie_tol
 from rfx.geometry.coverage import box_axis_volume
 from rfx.geometry.csg import Box
 from rfx.preflight._common import PreflightWarning
+from rfx.preflight._subjects import finding_subjects
 
 
 def warn_volume_sheet_edge_mismatch(warnings, ctx, sheets):
     """Warn on equal drawn spans whose realized node spans differ."""
-    volumes = [(f"geometry[{i}] ({entry.material_name})", entry.shape)
+    volumes = [(f"geometry[{i}] ({entry.material_name})", entry)
                for i, entry in enumerate(ctx.sim._geometry)
                if isinstance(entry.shape, Box) and
                all(h > l for l, h in zip(entry.shape.corner_lo, entry.shape.corner_hi))]
@@ -19,7 +20,8 @@ def warn_volume_sheet_edge_mismatch(warnings, ctx, sheets):
             continue
         normal = int(sheet.sheet.normal_axis)
         plane = float(sheet.lo[normal] + sheet.hi[normal]) / 2
-        for label, volume in volumes:
+        for label, entry in volumes:
+            volume = entry.shape
             tol = node_tie_tol(plane, ctx.spacings[normal])
             if not any(abs(plane - face[normal]) <= np.max(tol)
                        for face in (volume.corner_lo, volume.corner_hi)):
@@ -30,6 +32,9 @@ def warn_volume_sheet_edge_mismatch(warnings, ctx, sheets):
                 continue
             for position, axis in enumerate(tangents):
                 nodes = np.asarray(ctx.nodes[axis])
+                if ('xyz'[axis] in getattr(ctx.grid, 'periodic_axes', '')
+                        and len(nodes) == ctx.grid.shape[axis]):
+                    nodes = np.append(nodes, float(ctx.grid.domain[axis]))
                 widths = np.diff(nodes)
                 if not len(widths):
                     continue
@@ -57,4 +62,5 @@ def warn_volume_sheet_edge_mismatch(warnings, ctx, sheets):
                     f"difference {difference:.6g} cells. Draw on nodes, or build profiles "
                     "with edge_aware_profiles to align the spans.",
                     code="volume_sheet_edge_mismatch", severity="warning",
+                    **finding_subjects(ctx, objects=(entry, sheet)),
                     loc=sheet.label, source="warn_volume_sheet_edge_mismatch"))
