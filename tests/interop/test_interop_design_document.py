@@ -22,6 +22,7 @@ The equivalence check skips _boundary_scalar_spec because it is read only with a
 
 from __future__ import annotations
 
+import copy
 import dataclasses
 import json
 import math
