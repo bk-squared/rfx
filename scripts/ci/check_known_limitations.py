@@ -56,7 +56,9 @@ def trailing_headings(text: str) -> list[str]:
     final = re.search(r'^#{2,6}\s+What this page is not\s*$', text, re.M)
     if final is None:
         return []
-    return [m[1].strip() for m in re.finditer(r'^#{2,6}\s+(.+)$', text[final.end():], re.M)]
+    rest = text[final.end():]
+    return [m[1].strip() for m in re.finditer(r'^#{2,6}\s+(.+)$', rest, re.M)] + [
+        ' '.join(m[1].split()) for m in re.finditer(r'^(?:- )?\*\*([^*]+?)\*\*', rest, re.M)]
 
 
 def trackers(entry: Entry) -> set[int]:
