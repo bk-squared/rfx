@@ -254,7 +254,7 @@ def test_lossless_short_spectral_pin(dz,minimum):
     if dz==.5e-3:
         assert realized.plane_indices[0]-realized.reference_index==56
         assert np.diff(realized.plane_indices).tolist()==[16]*11
-    steps=100*int(np.ceil(.3*minimum))
+    steps=100*int(np.ceil(.6*minimum))
     run=sim.run(n_steps=steps,s_param_freqs=np.linspace(1.5e9,4.5e9,11),skip_preflight=True)
     calculator=scene(dz=dz,length=(minimum+6)*dz,tolerance=1e-3).compute_coaxial_line_reflection(
         termination='short',n_steps=steps,freqs=np.linspace(1.5e9,4.5e9,11),layout_tolerance=1e-3)
@@ -282,7 +282,7 @@ def short_scene(dz,minimum):
 def test_feed_end_isolation_pin(dz,minimum):
     """A full wall at the cap plane changes S11 of the shorted line by less than 1e-5."""
     frequencies=np.linspace(1.5e9,4.5e9,11)
-    steps=100*int(np.ceil(.3*minimum))
+    steps=100*int(np.ceil(.6*minimum))
     spectra=[]
     for walled in (False,True):
         sim=short_scene(dz,minimum)
