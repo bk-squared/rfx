@@ -107,23 +107,43 @@ class _EntityMask:
         entity.__dict__[self.name] = value
 
 
-def _mask_key(mask):
+def _occupied(mask):
     if isinstance(mask, SparsePlaneMask):
-        return (SparsePlaneMask, mask.shape, mask.normal_axis, mask.plane, mask.origin,
-                mask.crop.shape, mask.crop.tobytes())
-    return mask
+        if mask.normal_axis is None:
+            return mask.shape, b""
+        u, v = np.nonzero(mask.crop)
+        uv = iter((u + mask.origin[0], v + mask.origin[1]))
+        index = tuple(np.full(u.shape, mask.plane) if t == mask.normal_axis else next(uv) for t in range(3))
+        flat = np.sort(np.ravel_multi_index(index, mask.shape))
+        return mask.shape, flat.astype(np.int64).tobytes()
+    array = np.asarray(mask, dtype=bool)
+    return array.shape, np.flatnonzero(array).astype(np.int64).tobytes()
+
+
+def _same_mask(a, b):
+    if a is b:
+        return True
+    if isinstance(a, SparsePlaneMask) or isinstance(b, SparsePlaneMask):
+        return a is not None and b is not None and _occupied(a) == _occupied(b)
+    return bool(a == b)
 
 
 def _entity_eq(self, other):
-    """Compare as the generated dataclass equality, with plane crops compared by value."""
+    """Compare as the generated dataclass equality, with plane crops compared by occupied cells."""
     if other.__class__ is not self.__class__:
         return NotImplemented
-    def row(entity):
-        values = vars(entity)
-        return tuple(tuple(_mask_key(m) for m in values[f.name]) if f.name == 'edge_masks'
-                     else _mask_key(values[f.name]) if f.name == 'mask'
-                     else values[f.name] for f in fields(entity))
-    return row(self) == row(other)
+    mine, theirs = vars(self), vars(other)
+    for f in fields(self):
+        a, b = mine[f.name], theirs[f.name]
+        if f.name == 'mask':
+            same = _same_mask(a, b)
+        elif f.name == 'edge_masks':
+            same = len(a) == len(b) and all(_same_mask(x, y) for x, y in zip(a, b))
+        else:
+            same = a is b or bool(a == b)
+        if not same:
+            return False
+    return True
 
 
 EntityGeometry.__eq__ = _entity_eq
