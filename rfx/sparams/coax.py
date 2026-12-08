@@ -83,7 +83,7 @@ def compute_coaxial_line_reflection(
     feed_impedance: float | None = None,
     dut_impedance: float | None = None,
     eps_scale: "jnp.ndarray | float | None" = None,
-    layout_tolerance: float = 1e-2,
+    layout_tolerance: float | None = None,
 ) -> "CoaxialLineReflectionResult":
     """One-port coaxial reflection on a real transmission line (broad-E5).
 
@@ -468,7 +468,7 @@ def compute_coaxial_two_port(
     strict_passivity: bool = False,
     eps_scale: "jnp.ndarray | float | None" = None,
     extra_flux_monitors: "list | None" = None,
-    layout_tolerance: float = 1e-2,
+    layout_tolerance: float | None = None,
 ) -> "CoaxialTwoPortResult":
     """Two-drive coaxial 2-port S-parameters — VALIDATED WITH SCOPE.
 
@@ -1002,7 +1002,7 @@ def compute_coax_msl_transition(
     skip_preflight: bool = False,
     extra_flux_monitors: "list | None" = None,
     return_ladder_voltages: bool = False,
-    layout_tolerance: float = 1e-2,
+    layout_tolerance: float | None = None,
 ) -> "CoaxMSLTransitionResult":
     """Compute coax-to-microstrip transition S-parameters from separate drives.
 
