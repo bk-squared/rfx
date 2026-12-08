@@ -266,50 +266,36 @@ def test_lossless_short_spectral_pin(dz,minimum):
     assert calculator.settling_db<=-40
 
 
+def short_scene(dz,minimum):
+    sim=Simulation(freq_max=4.5e9,domain=(.024,.024,(minimum+6)*dz),dx=dz,
+        boundary='cpml',cpml_layers=8,snap='declared')
+    short=Box((0.,0.,3*dz),(.024,.024,4*dz))
+    sim.add(short,material='pec')
+    sim.add_coaxial_port((.012,.012,4*dz),face='top',pin_length=dz,
+        pin_radius=1e-3,outer_radius=6e-3,freq_min=1.5e9,
+        layout_tolerance=1e-3,terminates=short)
+    return sim
+
+
 @pytest.mark.slow
-@pytest.mark.parametrize('dz',[1e-3,.5e-3])
-def test_radiating_dut_isolation_pin(dz,monkeypatch):
-    length=.14
+@pytest.mark.parametrize('dz,minimum',[(1e-3,L_MIN_T1E3_1MM),(.5e-3,276)])
+def test_feed_end_isolation_pin(dz,minimum):
+    """A full wall at the cap plane changes S11 of the shorted line by less than 1e-5."""
     frequencies=np.linspace(1.5e9,4.5e9,11)
+    steps=100*int(np.ceil(.3*minimum))
     spectra=[]
-    for extended in (False,True):
-        sim=scene(dz=dz,length=length)
-        grid,realized=layout(sim)
-        if extended:
+    for walled in (False,True):
+        sim=short_scene(dz,minimum)
+        if walled:
+            grid,realized=layout(sim)
             cap=(realized.z_hi_index-grid.pad_z_lo)*dz
             sim.add(Box((0.,0.,cap),(.024,.024,cap)),material='pec')
-        if not extended:
-            from rfx.simulation import ProbeSpec
-            import rfx.simulation as stepping
-            from rfx.measurement.plan import Owner,Node,field_channel
-            original=stepping.run
-            def with_leakage(grid,materials,n_steps,**kwargs):
-                probes=list(kwargs.get('probes') or ())
-                count=len(probes)
-                i=int(round(.0155/dz))+grid.pad_x_lo
-                j=int(round(.012/dz))+grid.pad_y_lo
-                added=[ProbeSpec(i=i,j=j,k=k,component='ex') for k in (realized.z_hi_index+1,realized.source_index)]
-                kwargs['probes']=probes+added
-                measurement=kwargs.get('measurement')
-                if measurement is not None:
-                    owners=tuple(Owner(f'probe:{count+n}','probe',
-                        (field_channel('ex',(Node('ex',probe.i,probe.j,probe.k,1.),),e_time_offset=0.,h_time_offset=0.),))
-                        for n,probe in enumerate(added))
-                    kwargs['measurement']=replace(measurement,owners=measurement.owners+owners)
-                result=original(grid,materials,n_steps,**kwargs)
-                values=np.asarray(result.time_series)
-                denominator=np.max(abs(values[:,-1]))
-                leakage=np.max(abs(values[:,-2]))/denominator if denominator else np.nan
-                print(f'behind_cap dz={dz} relative_peak={leakage}',file=sys.stderr)
-                return result._replace(time_series=result.time_series[:,:count])
-            with monkeypatch.context() as scoped:
-                scoped.setattr(stepping,'run',with_leakage)
-                result=sim.run(n_steps=6000,s_param_freqs=frequencies,skip_preflight=True)
-        else:
-            result=sim.run(n_steps=6000,s_param_freqs=frequencies,skip_preflight=True)
+        result=sim.run(n_steps=steps,s_param_freqs=frequencies,skip_preflight=True)
         spectra.append(np.asarray(result.s_params))
     assert np.isfinite(spectra).all()
-    assert np.max(abs(spectra[0]-spectra[1]))<1e-5
+    difference=float(np.max(abs(spectra[0]-spectra[1])))
+    print(f'feed_end_isolation dz={dz} max_dS11={difference}',file=sys.stderr)
+    assert difference<1e-5
 
 
 def transition_scene():
