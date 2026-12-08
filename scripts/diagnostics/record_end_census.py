@@ -96,7 +96,24 @@ def _profile(frame, event, result):
     status = witness.get('status') if isinstance(witness, dict) else None
     diagnostics = getattr(result, 'diagnostics', ()) if public else ()
     stops = [d.values.get('stop_step') for d in diagnostics if d.code == 'until_decay.stop']
-    _write({'kind': 'values', 'role': role, 'index': index, 'arrays': values, 'status': status, 'stop_step': stops})
+    judged = {}
+    stored = set(getattr(result, '_fields', ())) | set(getattr(result, '__dict__', {}))
+    for field in ('record_end', 'record_end_status', 'report', 'passed'):
+        if field not in stored:
+            continue
+        value = getattr(result, field)
+        if field == 'record_end':
+            judged[field] = getattr(value, 'status', None)
+        elif field == 'report':
+            ok = getattr(value, 'ok', None)
+            judged['report_ok'] = ok if isinstance(ok, bool) else None
+            if ok is not None:
+                judged['judged_status'] = getattr(result, 'judged_status', None)
+        elif field == 'passed':
+            judged[field] = bool(value)
+        else:
+            judged[field] = value
+    _write({'kind': 'values', 'role': role, 'index': index, 'arrays': values, 'status': status, 'stop_step': stops, 'judgement': judged})
 def pytest_configure(config):
     global _OUTPUT, _PRIOR
     output = os.environ.get('C08_CENSUS_OUT')
