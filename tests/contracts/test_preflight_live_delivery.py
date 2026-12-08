@@ -173,7 +173,8 @@ def capture_other(name, monkeypatch):
                              boundary='pec', snap='declared')
             sim.add(Box((.0042, .0042, .002), (.0118, .0118, .005)), material='pec')
             sim.add_thin_conductor(Box((.0042, .0042, .005), (.0118, .0118, .005)))
-            sim.preflight(check_ntff=False, check_resolution=False)
+            sim.add_source((.002, .002, .007), component='ex', amplitude_kind='current')
+            sim.run(n_steps=1, compute_s_params=False)
         elif name == 'line_stub':
             from tests.contracts.test_line_stub_admission_order import uninspectable
             from rfx.preflight.line_stub import require_no_resonant_line_stub

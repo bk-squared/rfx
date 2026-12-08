@@ -161,8 +161,11 @@ def test_uniform_bit_identity(kind, pad):
         with pytest.raises(RfxRefusal, match="Material volume .*CurvedPatch.*ZERO cells"):
             compute_smoothed_eps(grid, [(shape, 4.)], dtype='float32')
         return
+    centres = tuple(nodes + .0005 for nodes in old)
     if kind == 'via':
-        expected = _via_material_cells(tuple(nodes + .0005 for nodes in old))
+        expected = _via_material_cells(centres)
+    else:
+        expected = _material_cells(kind, shape, centres)
     for eps in compute_smoothed_eps(grid, [(shape, 4.)], dtype='float32'):
         baseline = np.where(expected, 4., 1.).astype(np.asarray(eps).dtype)
         assert np.asarray(eps).tobytes() == baseline.tobytes()
