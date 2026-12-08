@@ -634,6 +634,12 @@ memory per step, about 0.21 GB at 74 000 steps (from that slope, an estimate). I
 grows by 12.2 kB per step; the cause of that growth is not known. What to do: nothing for
 records that fit; the fix is planned.
 
+### On a fine mesh, a coax port's S11 near a resonance can read far above 1 or far below it, and only the bins above 1.01 are warned.
+
+Tracker: #3054
+
+The coax port reads its line voltage on planes that start a few millimetres from the junction, where the evanescent TE11 mode has not yet decayed, and its extractor fits two TEM waves without checking that the fitted propagation constant propagates. On a closed lossless cavity fed by a coax port (1 / 6 mm, εr 2.1, uniform float32 `run()`, 1.5–4.5 GHz), where the exact |S11| is 1, the worst |S11| is 1.00063, 5.21 and 695.66 at dx = 1.0, 0.5 and 0.25 mm. At 0.25 mm, some bins beside the resonance also read 0.012–0.976. `run()`'s passivity warning names only the bins above 1 + 1e-2. Until the fix lands, do not read a coax port's S11 near a resonance on a fine mesh as a result.
+
 ### On an open device end, `compute_coaxial_line_reflection`'s S11 changes with the line length by up to 4.9e-3.
 
 Tracker: #2975
