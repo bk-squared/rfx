@@ -51,7 +51,12 @@ def _write(row):
 
 def _profile(frame, event, result):
     """Inspect only returned public products and test-local value arrays."""
-    if event != 'return' or not _NODE:
+    if not _NODE:
+        return
+    if event == 'call' and frame.f_globals.get('__name__') == 'warnings' and frame.f_code.co_name == '_showwarnmsg':
+        msg = frame.f_locals['msg']
+        _write({'kind': 'warning', 'category': msg.category.__name__, 'message': str(msg.message)})
+    if event != 'return':
         return
     filename, name = frame.f_code.co_filename, frame.f_code.co_name
     public = '/rfx/' in filename and (name in ('run', 'forward', 'optimize', 'compute_rcs', 'gradient_record_length_witness') or name.startswith('compute_') and 's_matrix' in name)
@@ -72,7 +77,6 @@ def _profile(frame, event, result):
     diagnostics = getattr(result, 'diagnostics', ()) if public else ()
     stops = [d.values.get('stop_step') for d in diagnostics if d.code == 'until_decay.stop']
     _write({'kind': 'values', 'role': role, 'index': index, 'arrays': values, 'status': status, 'stop_step': stops})
-
 def pytest_configure(config):
     global _OUTPUT, _PRIOR
     output = os.environ.get('C08_CENSUS_OUT')
@@ -80,7 +84,6 @@ def pytest_configure(config):
         _OUTPUT = Path(output).open('w')
         _PRIOR = sys.getprofile()
         sys.setprofile(_profile)
-
 
 @pytest.hookimpl(hookwrapper=True)
 def pytest_runtest_protocol(item, nextitem):
