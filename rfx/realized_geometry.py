@@ -8,7 +8,7 @@ This API is not an autodiff interface.
 from __future__ import annotations
 
 from rfx._internal._grid_metric import field_index
-from dataclasses import Field, InitVar, dataclass
+from dataclasses import Field, InitVar, dataclass, fields
 from typing import Any, ClassVar, Protocol, cast
 from rfx.model.realization_transport import GeometryMetadata
 
@@ -72,21 +72,22 @@ class EntityGeometry:
 
 
 class _EntityMask:
-    """Keep dataclass inputs privately and materialize immutable public arrays."""
+    """Store sheet masks as plane crops under the field name; return main's ndarray."""
 
-    def __init__(self, storage, *, multiple=False):
-        self.storage = storage
+    def __init__(self, name, *, multiple=False):
+        self.name = name
         self.multiple = multiple
 
     def __get__(self, entity, owner=None):
         if entity is None:
             return self
-        value = getattr(entity, self.storage)
+        value = entity.__dict__[self.name]
         def dense(mask):
-            if mask is None:
-                return None
+            if not isinstance(mask, SparsePlaneMask):
+                return mask
             array = np.asarray(mask, dtype=bool)
-            return np.frombuffer(array.tobytes(), dtype=bool).reshape(array.shape)
+            array.flags.writeable = False
+            return array
         return tuple(dense(mask) for mask in value) if self.multiple else dense(value)
 
     def __set__(self, entity, value):
@@ -95,17 +96,39 @@ class _EntityMask:
                     or entity.kind != 'sheet' or entity.plane is None):
                 return mask
             axis, plane, _ = entity.plane
-            array = np.asarray(mask, dtype=bool)
+            array = np.asarray(mask)
+            if array.ndim != 3 or array.dtype != bool or not 0 <= plane < array.shape[axis]:
+                return mask
             section = np.take(array, plane, axis=axis)
             if np.count_nonzero(array) != np.count_nonzero(section):
                 return mask
             return SparsePlaneMask.from_plane(array.shape, axis, plane, section)
         value = tuple(stored(mask) for mask in value) if self.multiple else stored(value)
-        object.__setattr__(entity, self.storage, value)
+        entity.__dict__[self.name] = value
 
 
-EntityGeometry.mask = _EntityMask('_sparse_mask')
-EntityGeometry.edge_masks = _EntityMask('_sparse_edge_masks', multiple=True)
+def _mask_key(mask):
+    if isinstance(mask, SparsePlaneMask):
+        return (SparsePlaneMask, mask.shape, mask.normal_axis, mask.plane, mask.origin,
+                mask.crop.shape, mask.crop.tobytes())
+    return mask
+
+
+def _entity_eq(self, other):
+    """Compare as the generated dataclass equality, with plane crops compared by value."""
+    if other.__class__ is not self.__class__:
+        return NotImplemented
+    def row(entity):
+        values = vars(entity)
+        return tuple(tuple(_mask_key(m) for m in values[f.name]) if f.name == 'edge_masks'
+                     else _mask_key(values[f.name]) if f.name == 'mask'
+                     else values[f.name] for f in fields(entity))
+    return row(self) == row(other)
+
+
+EntityGeometry.__eq__ = _entity_eq
+EntityGeometry.mask = _EntityMask('mask')
+EntityGeometry.edge_masks = _EntityMask('edge_masks', multiple=True)
 
 
 @dataclass(frozen=True)

@@ -2,8 +2,10 @@
 from dataclasses import fields, is_dataclass, replace
 from itertools import product
 from types import SimpleNamespace
+import copy
 import gc
 import operator
+import pickle
 import tracemalloc
 
 import numpy as np
@@ -660,8 +662,8 @@ def test_inspection_bit_identity_and_sparse_storage(monkeypatch, scenario, norma
     expected = normalized((record, report, issues))
     for entity in record.entities:
         if entity.kind == 'sheet':
-            assert isinstance(entity._sparse_mask, SparsePlaneMask)
-            assert all(isinstance(m, SparsePlaneMask) for m in entity._sparse_edge_masks)
+            assert isinstance(vars(entity)['mask'], SparsePlaneMask)
+            assert all(isinstance(m, SparsePlaneMask) for m in vars(entity)['edge_masks'])
             assert entity.sheet.footprint.mask.ndim == 2
             assert not entity.mask.flags.writeable
             for actual, oracle in zip(entity.edge_masks, dense_edges(entity.sheet, record.periodic), strict=True):
@@ -709,14 +711,14 @@ def test_multisheet_peak_and_retained_memory(side, entrypoint):
             tracemalloc.stop()
             record = sim.realized_geometry()
             masks = [m for entity in record.entities if entity.kind == 'sheet'
-                     for m in (entity._sparse_mask, *entity._sparse_edge_masks)]
+                     for m in (vars(entity)['mask'], *vars(entity)['edge_masks'])]
             assert len(masks) == 4 * count
             assert all(isinstance(m, SparsePlaneMask) for m in masks)
             assert sum(m.crop.nbytes for m in masks) <= count * 4 * 16
             for entity in record.entities:
                 if entity.kind == 'sheet':
-                    assert entity._sparse_mask.crop.ndim == 2
-                    assert all(m.crop.ndim == 2 for m in entity._sparse_edge_masks)
+                    assert vars(entity)['mask'].crop.ndim == 2
+                    assert all(m.crop.ndim == 2 for m in vars(entity)['edge_masks'])
             measurements.append((retained, peak))
             del result, record, sim, masks
         for column in (0, 1):
@@ -962,7 +964,7 @@ def test_public_sheet_identity():
 
 
 @pytest.mark.parametrize('scenario', ('uniform', 'lossy', 'refused', 'junction'))
-def test_public_entity_masks_are_fresh_ndarrays(monkeypatch, scenario):
+def test_public_entity_masks_keep_main_contract(monkeypatch, scenario):
     import jax
     import jax.numpy as jnp
     sim = inspection_model(scenario)
@@ -972,14 +974,17 @@ def test_public_entity_masks_are_fresh_ndarrays(monkeypatch, scenario):
         oracle = inspection_model(scenario).realized_geometry()
     for entity, expected in zip(record.entities, oracle.entities, strict=True):
         assert type(entity.mask) is np.ndarray
-        assert entity.mask is not entity.mask
         assert_same(entity.mask, expected.mask)
         assert entity.mask.dtype == bool and not entity.mask.flags.writeable
         for actual, dense in zip(entity.edge_masks, expected.edge_masks, strict=True):
             assert type(actual) is np.ndarray
             assert_same(actual, dense)
             assert actual.dtype == bool and not actual.flags.writeable
-        assert all(a is not b for a, b in zip(entity.edge_masks, entity.edge_masks, strict=True))
+        assert entity == entity and replace(entity) == entity and copy.copy(entity) == entity
+        if entity.kind == 'sheet':
+            assert entity == pickle.loads(pickle.dumps(entity))
+        else:
+            assert entity.mask is entity.mask
         mask = entity.mask
         dense = expected.mask
         assert_same(jnp.sum(mask), jnp.sum(dense))
@@ -991,13 +996,13 @@ def test_public_entity_masks_are_fresh_ndarrays(monkeypatch, scenario):
         assert mask.argmin() == dense.argmin()
         assert (True in mask) == (True in dense)
         if entity.kind == 'sheet':
-            assert isinstance(entity._sparse_mask, SparsePlaneMask)
-            assert all(isinstance(m, SparsePlaneMask) for m in entity._sparse_edge_masks)
+            assert isinstance(vars(entity)['mask'], SparsePlaneMask)
+            assert all(isinstance(m, SparsePlaneMask) for m in vars(entity)['edge_masks'])
             assert bool(entity.sheet.footprint) is True
         assert {'mask', 'edge_masks'} <= {f.name for f in fields(entity)}
         copied = replace(entity, mask=mask, edge_masks=entity.edge_masks)
         assert_same(copied.mask, dense)
         assert_same(copied.edge_masks, expected.edge_masks)
         if entity.kind == 'sheet':
-            assert isinstance(copied._sparse_mask, SparsePlaneMask)
-            assert all(isinstance(m, SparsePlaneMask) for m in copied._sparse_edge_masks)
+            assert isinstance(vars(copied)['mask'], SparsePlaneMask)
+            assert all(isinstance(m, SparsePlaneMask) for m in vars(copied)['edge_masks'])
