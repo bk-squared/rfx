@@ -133,8 +133,9 @@ import pytest
 
 pytestmark = pytest.mark.docs_consistency
 
-MATRIX_JSON_PATH = Path("docs/guides/sparameter_support_matrix.json")
-MATRIX_MD_PATH = Path("docs/guides/support_matrix.md")
+ROOT = Path(__file__).resolve().parents[2]
+MATRIX_JSON_PATH = ROOT / "docs/guides/sparameter_support_matrix.json"
+MATRIX_MD_PATH = ROOT / "docs/guides/support_matrix.md"
 
 
 

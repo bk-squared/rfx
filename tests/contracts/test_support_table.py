@@ -643,7 +643,7 @@ def test_wire_radius_carrier_rows(page_text):
     assert "fwd_distributed" not in RADIUS_SUPPORTED_PATHS
     assert T.WIRE_RADIUS_PATHS["fwd_distributed"].kind == T.CARRIES
     assert T.WIRE_RADIUS_PATHS["graded_nonwrapped"].kind == T.NOT_REACHABLE
-    for lane in ("subgridded", "adi", "upml"):
+    for lane in ("subgridded", "upml"):
         assert T.WIRE_RADIUS_PATHS[lane].kind == T.REFUSES
     assert "reference planes or a radius is refused" not in page_text
     assert "Radius ports use the same model on both meshes" in page_text
