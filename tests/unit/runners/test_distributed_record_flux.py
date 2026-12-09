@@ -14,9 +14,10 @@ from tests.unit.runners.test_distributed_record_planes import model
 
 def _pair(sim, n_steps, n_devices, entry):
     """One device, then ``n_devices``, through the same entry."""
+    devices = host_devices(n_devices)
     call = getattr(sim, entry)
     kwargs = dict(n_steps=n_steps, skip_preflight=True, **({"checkpoint": False} if entry == "forward" else {}))
-    return call(**kwargs), call(**kwargs, devices=host_devices(n_devices),
+    return call(**kwargs), call(**kwargs, devices=devices,
                                 **({"distributed": True} if entry == "forward" else {}))
 
 
