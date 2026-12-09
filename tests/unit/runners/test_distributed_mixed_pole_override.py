@@ -14,6 +14,7 @@ import numpy as np
 import pytest
 
 from rfx._internal._grid_metric import field_index
+from tests._multi_device_scene import host_devices
 from tests.unit.runners.test_distributed_nu_wrapped_step import pole_scene
 
 pytestmark = pytest.mark.distributed
@@ -49,7 +50,7 @@ def _scene(cells):
 
 
 def _forward(sim, eps, devices=None):
-    kw = {} if devices is None else dict(distributed=True, devices=jax.devices('cpu')[:devices])
+    kw = {} if devices is None else dict(distributed=True, devices=host_devices(devices))
     return sim.forward(eps_override=eps, n_steps=N_STEPS, checkpoint=False, skip_preflight=True, **kw).time_series
 
 
@@ -59,6 +60,7 @@ def _drawn_eps(sim):
 
 @pytest.mark.slow
 def test_mixed_pole_override_fields_match_one_device():
+    host_devices(3)
     sim = _scene(cells=True)
     eps, dt = _drawn_eps(sim), float(sim._build_nonuniform_grid().dt)
     one = np.asarray(_forward(sim, eps), np.float64)
@@ -77,6 +79,7 @@ def test_mixed_pole_override_fields_match_one_device():
 
 
 def test_mixed_pole_override_gradient_matches_one_device():
+    host_devices(3)
     sim = _scene(cells=False)
     eps = _drawn_eps(sim)
 

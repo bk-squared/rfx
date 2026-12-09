@@ -18,6 +18,7 @@ import numpy as np
 import pytest
 
 from tests._distributed_dispersive_cpml import check, measure, record, scene
+from tests._multi_device_scene import host_devices
 
 pytestmark = pytest.mark.distributed
 
@@ -62,10 +63,11 @@ def _reference():
 
 
 def test_debye_cpml_lumped_port_s():
+    selected = {count: host_devices(count) for count in (2, 3)}
     one, bar = _reference()
     sim = scene('debye', cells=False, port=True)
     for devices in (2, 3):
-        multi = np.asarray(_s(sim, devices=jax.devices('cpu')[:devices]), np.complex128)
+        multi = np.asarray(_s(sim, devices=selected[devices]), np.complex128)
         assert np.isfinite(multi).all() and one.shape == multi.shape
         relative = _relative(multi, one)
         row = dict(kind='debye', entry='port_forward', n=N_STEPS, devices=devices,
@@ -113,9 +115,10 @@ def test_port_s_bar_catches(mutation, monkeypatch):
 
 def test_run_lumped_s_equals_forward():
     """Graded run() forms the lumped-port S that forward() forms (#1892)."""
+    selected = host_devices(3)
     one, bar = _reference()
     sim = scene('debye', cells=False, port=True)
-    for devices in (None, jax.devices('cpu')[:2], jax.devices('cpu')[:3]):
+    for devices in (None, jax.devices('cpu')[:2], selected):
         s = sim.run(n_steps=N_STEPS, devices=devices, skip_preflight=True,
                     compute_s_params=True, s_param_freqs=BINS).s_params
         s = np.asarray(s, np.complex128)

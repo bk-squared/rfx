@@ -10,6 +10,7 @@ from rfx import Box, Simulation
 from rfx._internal._grid_metric import field_index
 from rfx.materials.debye import DebyePole
 from rfx.materials.lorentz import LorentzPole
+from tests._multi_device_scene import host_devices
 from tests.unit.runners.test_distributed_edge_averaged_materials import GRADED_1302, WAVEFORM, _mm
 
 
@@ -118,6 +119,7 @@ def snapshot_parity(kind, lengths, monkeypatch, *, entry, scene_builder=None):
 
 
 def parity(kind, n, monkeypatch):
+    selected = {count: host_devices(count) for count in (2, 3)}
     from rfx.runners import _distributed_nu_wrapped as runner
     sim = scene(kind)
     dt = float(sim._build_nonuniform_grid().dt)
@@ -135,7 +137,7 @@ def parity(kind, n, monkeypatch):
         one = np.asarray(evaluate())
         for devices in ((2, 3) if entry == 'forward' else (2,)):
             calls.clear()
-            multi = np.asarray(evaluate(jax.devices('cpu')[:devices]))
+            multi = np.asarray(evaluate(selected[devices]))
             assert calls, (kind, entry, devices, 'wrapped setup not reached')
             row = dict(kind=kind, entry=entry, devices=devices, n=n, **measure(one, multi, dt))
             record(row)
@@ -145,11 +147,12 @@ def parity(kind, n, monkeypatch):
 def override_parity():
     """Scene T mixed override, against actual one-device solves (#1834)."""
     import jax.numpy as jnp
+    host_devices(3)
     sim = scene('mixed')
     grid = sim._build_nonuniform_grid()
     eps = jnp.asarray(sim._assemble_materials_nu(grid)[0].eps_r)
     def forward(model, e, devices=None):
-        kw = {} if devices is None else dict(distributed=True, devices=jax.devices('cpu')[:devices])
+        kw = {} if devices is None else dict(distributed=True, devices=host_devices(devices))
         return model.forward(eps_override=e, n_steps=400, checkpoint=False,
                              skip_preflight=True, **kw).time_series
     one = np.asarray(forward(sim, eps))
