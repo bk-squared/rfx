@@ -26,6 +26,20 @@ def assembly_device():
     return _DECISION.get()
 
 
+@contextmanager
+def stepping_scope():
+    """Hide host assembly admission during stepping and restore it on every exit.
+
+    Enter only after assembly and measurement setup have consumed the decision,
+    before tracing or executing time steps, including scan and shard_map.
+    """
+    token = _DECISION.set(None)
+    try:
+        yield
+    finally:
+        _DECISION.reset(token)
+
+
 def coefficient_device():
     """Select the configured Device or first local Device, refusing platform strings."""
     device = jax.config.jax_default_device

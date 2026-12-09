@@ -340,6 +340,67 @@ def test_host_assembly(committed_declaration, capsys):
 
 
 
+def test_host_assembly_ends_before_uniform_step_trace(capsys):
+    """A first wrapped step hides admission and matches the plain run bitwise."""
+    code = """
+from unittest.mock import patch
+import jax
+import numpy as np
+from rfx.model import conductors, host_assembly
+from rfx.stepping import slab_wrap, slab_wrap_uniform
+from tests.contracts.test_multidevice_setup_boundary import scene
+
+devices = jax.devices('cpu')
+assert len(devices) == 3
+assembly, drivers, traces = [], [], []
+solve = conductors.solve_conductors
+run_steps = slab_wrap.run_steps
+make_step = slab_wrap_uniform.make_uniform_step
+
+def observe_assembly(*args, **kwargs):
+    assembly.append(host_assembly.assembly_device())
+    return solve(*args, **kwargs)
+
+def observe_driver(*args, **kwargs):
+    drivers.append(host_assembly.assembly_device())
+    assert drivers[-1] is None
+    return run_steps(*args, **kwargs)
+
+def observe_step(ctx, *args, **kwargs):
+    traced = any(isinstance(a, jax.core.Tracer) for a in jax.tree.leaves(ctx.materials))
+    traces.append(traced)
+    assert traced
+    assert host_assembly.assembly_device() is None
+    return make_step(ctx, *args, **kwargs)
+
+with jax.default_device(devices[1]):
+    with patch.object(conductors, 'solve_conductors', observe_assembly), \
+         patch.object(slab_wrap, 'run_steps', observe_driver), \
+         patch.object(slab_wrap_uniform, 'make_uniform_step', observe_step):
+        distributed = scene('lumped_port', 'uniform').run(
+            n_steps=1, devices=devices[1:3], skip_preflight=True, compute_s_params=False)
+        jax.block_until_ready(distributed)
+    assert assembly == [devices[0]], assembly
+    assert drivers and traces and all(traces)
+    plain = scene('lumped_port', 'uniform').run(
+        n_steps=1, skip_preflight=True, compute_s_params=False)
+    for expected, actual in zip(jax.tree.leaves((plain.time_series, plain.state)),
+                                jax.tree.leaves((distributed.time_series, distributed.state))):
+        expected, actual = np.asarray(expected), np.asarray(actual)
+        assert (actual.dtype, actual.shape, actual.tobytes()) == (
+            expected.dtype, expected.shape, expected.tobytes())
+"""
+    env = dict(os.environ, JAX_PLATFORMS='cpu',
+               XLA_FLAGS='--xla_force_host_platform_device_count=3', PYTHONDONTWRITEBYTECODE='1')
+    child = subprocess.run([sys.executable, '-c', code], env=env,
+                           cwd=Path(__file__).resolve().parents[2],
+                           capture_output=True, text=True, timeout=240)
+    with capsys.disabled():
+        print(child.stdout, flush=True)
+    assert child.returncode == 0, child.stdout + child.stderr
+
+
+
 def test_plain_run_does_not_open_host_assembly(monkeypatch):
     """A plain run stays single-device even when several CPU devices are available."""
     from rfx.model import conductors, host_assembly
