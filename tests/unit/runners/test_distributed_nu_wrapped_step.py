@@ -1038,10 +1038,9 @@ def _assert_item6_memory(record):
                                                 ('cpml', 3)])
 @pytest.mark.parametrize('mode', ('plain', 'grad'))
 def test_item6_first_scan_memory(boundary, devices, mode):
-    selected = host_devices(devices)
     if boundary == 'cpml_poles':
         from tests._distributed_dispersive_cpml import record
-        rows = {route: _item6_memory_subprocess('cpml', 1 if route == 'one' else len(selected),
+        rows = {route: _item6_memory_subprocess('cpml', 1 if route == 'one' else devices,
                 mode, route=route) for route in ('one', 'legacy', 'wrapped')}
         record(dict(entry='memory', kind='mixed', mode=mode, devices=devices, rows=rows))
         assert not rows['wrapped']['whole'], rows['wrapped']
@@ -1049,7 +1048,7 @@ def test_item6_first_scan_memory(boundary, devices, mode):
             assert live <= 2 * rows['legacy']['bytes'][device], rows
         return
     kw = dict(case='nopole') if boundary == 'cpml' else {}
-    _assert_item6_memory(_item6_memory_subprocess(boundary, len(selected), mode, **kw))
+    _assert_item6_memory(_item6_memory_subprocess(boundary, devices, mode, **kw))
 
 
 @pytest.mark.parametrize('devices', (2, 3))
