@@ -99,9 +99,8 @@ def resolve_waveguide_port_freqs(sim, entry):
 
     Shared by the uniform runner, calculator and their preflight audits.
     """
-    if entry.freqs is not None:
-        return entry.freqs
-    return jnp.linspace(sim._freq_max / 10, sim._freq_max, entry.n_freqs)
+    from rfx.measurement import default_frequency_grid
+    return entry.freqs if entry.freqs is not None else default_frequency_grid(sim._freq_max, entry.n_freqs)
 
 
 def resolve_shared_waveguide_port_freqs(sim, *, route):

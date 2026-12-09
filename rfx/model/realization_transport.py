@@ -37,6 +37,16 @@ class GeometryMetadata:
         return _restore_geometry, (type(self), vars(self), attachments)
 
 
+def replace_geometry_metadata(record, **changes):
+    """Replace reporting fields while retaining this execution's attachments."""
+    from dataclasses import replace
+    updated = replace(record, **changes)
+    for name in GeometryMetadata.__slots__:
+        if hasattr(record, name):
+            object.__setattr__(updated, name, getattr(record, name))
+    return updated
+
+
 def _restore_geometry(cls, values, attachments):
     """Reconstruct frozen records through their keyword metadata constructor.
 
