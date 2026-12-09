@@ -63,11 +63,11 @@ def _reference():
 
 
 def test_debye_cpml_lumped_port_s():
-    selected = {count: host_devices(count) for count in (2, 3)}
     one, bar = _reference()
     sim = scene('debye', cells=False, port=True)
     for devices in (2, 3):
-        multi = np.asarray(_s(sim, devices=selected[devices]), np.complex128)
+        selected = host_devices(devices)
+        multi = np.asarray(_s(sim, devices=selected), np.complex128)
         assert np.isfinite(multi).all() and one.shape == multi.shape
         relative = _relative(multi, one)
         row = dict(kind='debye', entry='port_forward', n=N_STEPS, devices=devices,
@@ -115,10 +115,10 @@ def test_port_s_bar_catches(mutation, monkeypatch):
 
 def test_run_lumped_s_equals_forward():
     """Graded run() forms the lumped-port S that forward() forms (#1892)."""
-    selected = host_devices(3)
     one, bar = _reference()
     sim = scene('debye', cells=False, port=True)
-    for devices in (None, jax.devices('cpu')[:2], selected):
+    for count in (1, 2, 3):
+        devices = None if count == 1 else host_devices(count)
         s = sim.run(n_steps=N_STEPS, devices=devices, skip_preflight=True,
                     compute_s_params=True, s_param_freqs=BINS).s_params
         s = np.asarray(s, np.complex128)

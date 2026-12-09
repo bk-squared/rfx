@@ -40,7 +40,6 @@ def scene(cells=True):
 
 @pytest.mark.parametrize('n', [400, 1600])
 def test_full_absorber_law_c_and_bar_s(n, monkeypatch):
-    selected = {count: host_devices(count) for count in (2, 3)}
     sim = scene()
     dt = float(sim._build_nonuniform_grid().dt)
     original, calls = runner.build_setup, []
@@ -48,18 +47,22 @@ def test_full_absorber_law_c_and_bar_s(n, monkeypatch):
         calls.append(True)
         return original(*args, **kwargs)
     monkeypatch.setattr(runner, 'build_setup', observe)
+    def evaluate(entry, devices=None):
+        if entry == 'run':
+            return np.asarray(sim.run(n_steps=n, skip_preflight=True, devices=devices).time_series)
+        kw = {} if devices is None else dict(distributed=True, devices=devices)
+        return np.asarray(sim.forward(n_steps=n, skip_preflight=True, checkpoint=False, **kw).time_series)
+    def compare(entry, one, count):
+        selected = host_devices(count)
+        calls.clear()
+        multi = evaluate(entry, selected)
+        assert calls, (entry, count, n, 'wrapped setup not reached')
+        row = dict(box='review_B_full', kind='mixed_lossy', entry=entry,
+                   devices=count, n=n, **measure(one, multi, dt))
+        record(row)
+        check(row)
+    references = {}
     for entry in ('forward', 'run'):
-        def evaluate(devices=None):
-            if entry == 'run':
-                return np.asarray(sim.run(n_steps=n, skip_preflight=True, devices=devices).time_series)
-            kw = {} if devices is None else dict(distributed=True, devices=devices)
-            return np.asarray(sim.forward(n_steps=n, skip_preflight=True, checkpoint=False, **kw).time_series)
-        one = evaluate()
-        for count in ((2, 3) if entry == 'forward' else (2,)):
-            calls.clear()
-            multi = evaluate(selected[count])
-            assert calls, (entry, count, n, 'wrapped setup not reached')
-            row = dict(box='review_B_full', kind='mixed_lossy', entry=entry,
-                       devices=count, n=n, **measure(one, multi, dt))
-            record(row)
-            check(row)
+        references[entry] = evaluate(entry)
+        compare(entry, references[entry], 2)
+    compare('forward', references['forward'], 3)

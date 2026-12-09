@@ -60,7 +60,6 @@ def _drawn_eps(sim):
 
 @pytest.mark.slow
 def test_mixed_pole_override_fields_match_one_device():
-    host_devices(3)
     sim = _scene(cells=True)
     eps, dt = _drawn_eps(sim), float(sim._build_nonuniform_grid().dt)
     one = np.asarray(_forward(sim, eps), np.float64)
@@ -79,7 +78,6 @@ def test_mixed_pole_override_fields_match_one_device():
 
 
 def test_mixed_pole_override_gradient_matches_one_device():
-    host_devices(3)
     sim = _scene(cells=False)
     eps = _drawn_eps(sim)
 

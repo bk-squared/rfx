@@ -119,7 +119,6 @@ def snapshot_parity(kind, lengths, monkeypatch, *, entry, scene_builder=None):
 
 
 def parity(kind, n, monkeypatch):
-    selected = {count: host_devices(count) for count in (2, 3)}
     from rfx.runners import _distributed_nu_wrapped as runner
     sim = scene(kind)
     dt = float(sim._build_nonuniform_grid().dt)
@@ -128,47 +127,52 @@ def parity(kind, n, monkeypatch):
         calls.append(True)
         return original(*args, **kwargs)
     monkeypatch.setattr(runner, 'build_setup', observe)
+    def evaluate(entry, devices=None):
+        if entry == 'run':
+            return sim.run(n_steps=n, skip_preflight=True, devices=devices).time_series
+        kw = {} if devices is None else dict(distributed=True, devices=devices)
+        return sim.forward(n_steps=n, skip_preflight=True, checkpoint=False, **kw).time_series
+    def compare(entry, one, devices):
+        selected = host_devices(devices)
+        calls.clear()
+        multi = np.asarray(evaluate(entry, selected))
+        assert calls, (kind, entry, devices, 'wrapped setup not reached')
+        row = dict(kind=kind, entry=entry, devices=devices, n=n, **measure(one, multi, dt))
+        record(row)
+        check(row)
+    references = {}
     for entry in ('forward', 'run'):
-        def evaluate(devices=None):
-            if entry == 'run':
-                return sim.run(n_steps=n, skip_preflight=True, devices=devices).time_series
-            kw = {} if devices is None else dict(distributed=True, devices=devices)
-            return sim.forward(n_steps=n, skip_preflight=True, checkpoint=False, **kw).time_series
-        one = np.asarray(evaluate())
-        for devices in ((2, 3) if entry == 'forward' else (2,)):
-            calls.clear()
-            multi = np.asarray(evaluate(selected[devices]))
-            assert calls, (kind, entry, devices, 'wrapped setup not reached')
-            row = dict(kind=kind, entry=entry, devices=devices, n=n, **measure(one, multi, dt))
-            record(row)
-            check(row)
+        references[entry] = np.asarray(evaluate(entry))
+        compare(entry, references[entry], 2)
+    compare('forward', references['forward'], 3)
 
 
 def override_parity():
     """Scene T mixed override, against actual one-device solves (#1834)."""
     import jax.numpy as jnp
-    host_devices(3)
-    sim = scene('mixed')
-    grid = sim._build_nonuniform_grid()
-    eps = jnp.asarray(sim._assemble_materials_nu(grid)[0].eps_r)
+    field_sim = scene('mixed')
+    grid = field_sim._build_nonuniform_grid()
+    eps = jnp.asarray(field_sim._assemble_materials_nu(grid)[0].eps_r)
     def forward(model, e, devices=None):
         kw = {} if devices is None else dict(distributed=True, devices=host_devices(devices))
         return model.forward(eps_override=e, n_steps=400, checkpoint=False,
                              skip_preflight=True, **kw).time_series
-    one = np.asarray(forward(sim, eps))
-    for devices in (1, 2, 3):
-        multi = np.asarray(forward(sim, eps, devices))
+    field_one = np.asarray(forward(field_sim, eps))
+    def compare_fields(devices):
+        multi = np.asarray(forward(field_sim, eps, devices))
         row = dict(kind='mixed', boundary='cpml', entry='override_forward', n=400,
-                   devices=devices, **measure(one, multi, float(grid.dt)))
+                   devices=devices, **measure(field_one, multi, float(grid.dt)))
         record(row)
         check(row)
+    for devices in (1, 2):
+        compare_fields(devices)
 
     sim = scene('mixed', cells=False)
     assert len(sim._probes) == 4, "gradient objective requires exactly four declared probes"
     def objective(e, devices=None):
         return jnp.sum(forward(sim, e, devices)**2)
     one = np.asarray(jax.grad(objective)(eps), np.float64)
-    for devices in (1, 2, 3):
+    def compare_gradient(devices):
         multi = np.asarray(jax.grad(lambda e: objective(e, devices))(eps), np.float64)
         assert np.isfinite(one).all() and np.isfinite(multi).all() and np.any(one)
         relative = float(np.abs(multi - one).max() / np.abs(one).max())
@@ -176,3 +180,7 @@ def override_parity():
                    devices=devices, relative=relative)
         record(row)
         assert relative <= 1e-4, row
+    for devices in (1, 2):
+        compare_gradient(devices)
+    compare_fields(3)
+    compare_gradient(3)
