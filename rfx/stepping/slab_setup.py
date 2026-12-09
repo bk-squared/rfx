@@ -527,6 +527,9 @@ def build_setup(grid, materials, layout, mesh, n_steps, sources, probes, *,
                 cpml=False, cpml_state=None, emit_time_series=True, material_drive=None, port_plan=None,
                 rlc_metas=(), sheet_impedance=None, sheet_coeffs=None, measurement=None):
     """Build the wrapped setup without a whole-domain _build_nu_scan."""
+    if getattr(grid, "pmc_faces", None):
+        from rfx.errors import RfxUnsupported
+        raise RfxUnsupported("the wrapped graded step does not support PMC faces")
     from rfx.boundaries.setup import nonuniform_boundaries
     from rfx.boundaries.axes import resolve_cpml_axes
     from rfx.stepping.absorber import apply_cpml_h, apply_cpml_e_step
@@ -578,7 +581,7 @@ def build_setup(grid, materials, layout, mesh, n_steps, sources, probes, *,
                                grid.dt, layout, mesh, n_steps)
     faces = None if cpml else {f'{a}_{s}' for a in 'xyz' for s in ('lo', 'hi')}
     (use_cpml, params, psi, cpml_grid, axes, curl_boundary, pec_faces, pmc_faces, use_pmc) = nonuniform_boundaries(
-        grid, resolve_cpml_axes(grid, None if cpml else ''), faces, None)
+        grid, resolve_cpml_axes(grid, None if cpml else ''), faces, frozenset())
     zeros = jnp.zeros((layout.n_devices * layout.nx_local,) + tuple(grid.shape[1:]),
                        dtype=jnp.float32, device=NamedSharding(mesh, P('x')))
     carry = dict(fdtd=FDTDState(*(zeros for _ in range(6)), step=jnp.asarray(0, dtype=jnp.int32)))
