@@ -162,9 +162,10 @@ incidence), so it does not depend on the observation grid you pass.
 **Monostatic (backscatter).** `monostatic_rcs` is the quantity checked
 against the exact Mie series for a PEC sphere. Over ka 0.75–1.00 it is within
 2 dB of Mie and converges on three meshes whose staircase holds the sphere's
-volume (λ/76, λ/118, λ/166): it reads 0.42, 0.29 and 0.20 dB above Mie at
+volume (λ/76, λ/118, λ/166, λ at ka 1.00): it reads 0.42, 0.29 and 0.20 dB above Mie at
 ka 1.00, and at most 0.36 dB above on λ/166. On meshes chosen without regard
-to that volume the staircase volume alone moves the result by up to ±0.3 dB,
+to that volume the staircase volume differs from the body's by up to ±0.3 dB,
+which moves the result by about as much,
 so a mesh series on such meshes need not converge (λ/40, λ/60, λ/80 did not show it);
 choose meshes whose filled-cell volume matches the body's. Above ka 1.00 the
 volume-matched meshes were not run. It is always taken from the plain run,
@@ -184,8 +185,8 @@ Set `subtract_incident_reference=True` for bistatic work. rfx then repeats
 the run without the target and subtracts the two far fields (as complex
 values) before forming the RCS, which removes the incident-field
 contribution. It doubles the cost. On the Mie sphere above, with subtraction,
-the E-plane and H-plane cuts are within 2 dB of Mie at every angle within
-20 dB of the cut's peak and converge on the same three meshes (at most 0.88 dB
+the E-plane and H-plane cuts are within 2 dB of Mie at every sampled angle
+within 20 dB of the cut's peak and converge on the same three meshes (at most 0.88 dB
 on λ/166); that covers one sphere and one polarization, not every target.
 
 After subtraction, the remaining error comes from staircasing of curved
