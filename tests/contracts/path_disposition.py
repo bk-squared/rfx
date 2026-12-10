@@ -1683,6 +1683,5 @@ WIRE_RADIUS_PATHS = {
     "fwd_uniform": carries("unchanged one-device radius model"),
     "fwd_nonuniform": carries("unchanged one-device radius model"),
     "subgridded": refuses("no radius record carrier", raises="radius"),
-    "adi": refuses("second-order 3-D Yee required", raises="radius"),
     "upml": refuses("no H component record carrier", raises="radius"),
 }
