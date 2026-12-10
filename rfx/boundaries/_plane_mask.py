@@ -471,7 +471,7 @@ class SparsePlaneMask(_PlaneArray):
 class SheetFootprint(_PlaneArray):
     """Host plane storage with dense inspection and identity equality and hashing."""
 
-    __array_priority__ = 0.0
+    __array_priority__ = 0
     __eq__ = object.__eq__
     __ne__ = object.__ne__
     __hash__ = object.__hash__

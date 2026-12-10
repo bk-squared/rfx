@@ -70,6 +70,9 @@ class EntityGeometry:
     declared_footprint_area_m2: float | None = None
     edge_note: str | None = None
 
+    def __eq__(self, other):
+        return _entity_eq(self, other)
+
 
 class _EntityMask:
     """Store sheet masks as plane crops under the field name; return main's ndarray."""
@@ -146,9 +149,8 @@ def _entity_eq(self, other):
     return True
 
 
-EntityGeometry.__eq__ = _entity_eq
-EntityGeometry.mask = _EntityMask('mask')
-EntityGeometry.edge_masks = _EntityMask('edge_masks', multiple=True)
+setattr(EntityGeometry, 'mask', _EntityMask('mask'))
+setattr(EntityGeometry, 'edge_masks', _EntityMask('edge_masks', multiple=True))
 
 
 @dataclass(frozen=True)
