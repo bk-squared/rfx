@@ -107,7 +107,7 @@ def echo_bound_reason(bound):
 
 
 def with_echo_bound(db, witness, bound, dt):
-    """Close every passing row using its own recorded identification windows.
+    """Close passing and undetermined rows using their identification windows.
 
     Coverage may already have demoted a pass; its reason is retained. Synthetic
     records with no geometry explicitly carry ``echo_bound=None``.
@@ -131,6 +131,7 @@ def with_echo_bound(db, witness, bound, dt):
                 row['status_per_entry'] = entries
     tail_status = row.get('tail_status', row.get('status'))
     if not descendants and bound is not None and (tail_status == 'pass' or
+                              (tail_status == 'undetermined' and row.get('window_starts')) or
                               'pass' in (row.get('status_per_entry') or {}).values()):
         windows = row.get('window_starts') or {}
         unavailable = bound.get('reason') or dt is None or not windows
