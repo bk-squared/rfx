@@ -305,10 +305,10 @@ def test_occupancy_gradient(monkeypatch):
 
 def test_short_cells_and_native(monkeypatch):
     from rfx.geometry.port_termination import resolve_terminates
-    from rfx.model.coax_stamp import stamp_coaxial_short_plane
+    from rfx.sources.coaxial_port import stamp_coaxial_short_plane
     from tests.contracts.test_coax_port_model_and_drive import Captured
     sim = scene()
-    disc = Cylinder(center=(.00625, .00625, .00175), radius=.003055,
+    disc = Cylinder(center=(.00625, .00625, .00225), radius=.003055,
                     height=.0005, axis='z')
     sim.add(disc, material='pec')
     port = sim._coaxial_ports[0]
@@ -329,11 +329,12 @@ def test_short_cells_and_native(monkeypatch):
         recorded['cells'] = np.asarray(kwargs['conductors'].pec_cells)
         raise Captured
     with monkeypatch.context() as patch:
-        patch.setattr('rfx.model.coax_stamp.stamp_coaxial_short_plane', stamp)
+        patch.setattr('rfx.sources.coaxial_port.stamp_coaxial_short_plane', stamp)
         patch.setattr('rfx.sparams._coax_oneport_record.run_reflection_record', kernel)
         with pytest.raises(Captured):
             scene().compute_coaxial_line_reflection(termination='short', n_steps=3, freqs=BINS)
     short_layer = recorded['short_layer']
+    assert drawn_layer == short_layer, f'drawn short on layer {drawn_layer}, calculator short on layer {short_layer}'
     actual_cells = np.asarray(root.pec_cells)[:, :, drawn_layer]
     expected_cells = recorded['cells'][:, :, short_layer]
     report('B2 short compared layers', dict(run=drawn_layer, calculator=short_layer,
