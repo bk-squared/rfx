@@ -193,3 +193,62 @@ def test_wire_port_jit_scan_s11_passivity():
     print("\nJIT scan wire port S11 passivity:")
     print(f"  |S11| range: {s11.min():.4f} - {max_s11:.4f}")
     assert max_s11 <= 1.05, f"S11 passivity violation: max|S11|={max_s11:.3f}"
+
+
+@pytest.mark.parametrize('wire', [False, True])
+def test_port_current_dft_uses_the_yee_half_step(wire, monkeypatch):
+    from types import SimpleNamespace
+    from rfx.measurement import probes
+
+    monkeypatch.setattr(probes, '_project_port', lambda *args, **kw: (2., 3., 4.))
+    zero = jnp.zeros(1, dtype=jnp.complex64)
+    probe = probes.SParamProbe(v_dft=zero, i_dft=zero, v_inc_dft=zero,
+        freqs=jnp.array([.125]), port_index=(1, 1, 1), component='ez',
+        total_steps=0, window='rect', window_alpha=.25, v_port_dft=zero)
+    state = SimpleNamespace(step=jnp.int32(1))
+    port = SimpleNamespace(excitation=lambda t: 0.)
+    if wire:
+        result = probes.update_wire_sparam_probe(probe, state, None, port, 1., n_live=1)
+    else:
+        result = probes.update_sparam_probe(probe, state, None, port, 1.)
+    np.testing.assert_allclose(np.asarray(result.i_dft / result.v_dft),
+                               1.5 * np.exp(1j * np.pi * .125), rtol=2e-6)
+
+
+def test_wire_wave_frames_follow_the_declared_phasor_algebra():
+    from rfx.measurement.probes import decompose_lumped_s_matrix, decompose_wire_s_matrix
+
+    v = np.array([[[-20.], [6.]], [[4.], [-30.]]])
+    i = np.array([[[1.], [.1]], [[.2], [1.5]]])
+    z = np.array([40., 80.])
+    vp = np.array([[[40.], [24.]], [[16.], [120.]]])
+    lumped = np.asarray(decompose_lumped_s_matrix(v, i, z))
+    expected = np.empty((2, 2, 1))
+    for drive in range(2):
+        zin = -v[drive, drive] / i[drive, drive]
+        for recv in range(2):
+            if recv == drive:
+                expected[recv, drive] = (zin-z[drive])/(zin+z[drive])
+            else:
+                expected[recv, drive] = ((v[drive, recv]-z[recv]*i[drive, recv])
+                    / (-v[drive, drive]+z[drive]*i[drive, drive])
+                    * np.sqrt(z[drive]/z[recv]))
+    np.testing.assert_allclose(lumped, expected, rtol=1e-6)
+    single = np.asarray(decompose_wire_s_matrix(v, i, z, [1, 1]))
+    np.testing.assert_allclose(single, expected, rtol=1e-6)
+    lumped_physical = np.asarray(decompose_lumped_s_matrix(v, i, z, v_ref=v))
+    wire_physical = np.asarray(decompose_wire_s_matrix(v, i, z, [1, 1], v_port=v, v_ref=v))
+    for drive in range(2):
+        for recv in range(2):
+            expected_physical = ((v[drive, recv]-z[recv]*i[drive, recv])
+                / (v[drive, drive]+z[drive]*i[drive, drive])
+                * np.sqrt(z[drive]/z[recv]))
+            np.testing.assert_allclose(lumped_physical[recv, drive], expected_physical, rtol=1e-6)
+            np.testing.assert_allclose(wire_physical[recv, drive], expected_physical, rtol=1e-6)
+    whole = np.asarray(decompose_wire_s_matrix(v, i, z, [2, 4], v_port=vp))
+    for drive in range(2):
+        recv = 1-drive
+        expected_recv = ((vp[drive, recv]-z[recv]*i[drive, recv])
+            / (vp[drive, drive]+z[drive]*i[drive, drive])
+            * np.sqrt(z[drive]/z[recv]))
+        np.testing.assert_allclose(whole[recv, drive], expected_recv, rtol=1e-6)

@@ -133,3 +133,32 @@ def test_reference_plane_shift_is_explicit_metadata():
 
     expected = raw_s11 * np.exp(2.0 * gamma[0] * 0.25)
     np.testing.assert_allclose(replayed.s_params, expected, rtol=1e-12, atol=1e-12)
+
+
+def test_wire_replay_old_dump_without_optional_channels(tmp_path):
+    import importlib.util
+
+    path = Path(__file__).resolve().parents[3] / 'scripts/diagnostics/replay_wire_port_vi_dump.py'
+    spec = importlib.util.spec_from_file_location('wire_replay_for_test', path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    v = np.array([[[-20.], [6.]], [[4.], [-30.]]])
+    i = np.array([[[1.], [.1]], [[.2], [1.5]]])
+    z, count = np.array([40., 80.]), np.array([2, 4])
+    expected = np.empty((2, 2, 1))
+    for drive in range(2):
+        zin = -v[drive, drive] / i[drive, drive]
+        for recv in range(2):
+            if recv == drive:
+                expected[recv, drive] = (zin-z[drive])/(zin+z[drive])
+            else:
+                zr, zd = z[recv]/count[recv], z[drive]/count[drive]
+                expected[recv, drive] = ((v[drive, recv]-zr*i[drive, recv])
+                    / (-v[drive, drive]+zd*i[drive, drive]) * np.sqrt(zd/zr))
+    dump = tmp_path / 'legacy.npz'
+    np.savez(dump, metadata_json='{}', freqs_hz=np.array([1e9]),
+             raw_voltages_fdt=v, raw_currents=i, port_impedances_ohm=z,
+             port_cell_counts=count, production_smatrix=expected,
+             driven_port_indices=np.array([0, 1]), port_names=np.array(['a', 'b']))
+    result = module.replay_wire_port_vi_dump(dump)
+    assert result['status'] == 'passed'
