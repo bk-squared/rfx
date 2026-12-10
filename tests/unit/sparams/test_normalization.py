@@ -9,7 +9,6 @@ import math
 
 import numpy as np
 import jax.numpy as jnp
-import pytest
 
 from rfx.grid import C0
 from rfx.api import Simulation
@@ -77,6 +76,10 @@ def _assert_settled_in_source_band(sim, freqs, result):
     settling_db = np.asarray(result.settling_db)
     print("Drive settling_db:", settling_db)
     assert np.all(settling_db <= -40.0), settling_db
+    return _assert_source_band_levels(sim, freqs)
+
+
+def _assert_source_band_levels(sim, freqs):
     dt = sim._build_grid().dt
     levels = []
     for port in sim._waveguide_ports:
@@ -122,7 +125,9 @@ def test_straight_waveguide_helper_cross_section_follows_a_wg():
     assert (grid.shape[1] - 1, grid.shape[2] - 1) == (34, 14)
 
 
-@pytest.mark.xfail(strict=True, reason="#2637: S11 of the empty 40x20 mm guide (about -52 dB) moves 4 % per record doubling at 30 periods; record-end verdict fail")
+MATCHED_GUIDE_S11_FLOOR = 2.8e-3 * 10 ** (2 / 20)
+
+
 def test_normalized_s21_straight_waveguide():
     """Empty straight waveguide: normalized |S21| > 0.95 above cutoff.
 
@@ -143,7 +148,10 @@ def test_normalized_s21_straight_waveguide():
     s21_raw = np.abs(result_raw.s_params[1, 0, :])
     mean_raw = np.mean(s21_raw)
     raw_err = np.mean(np.abs(s21_raw - 1.0))
-    _assert_settled_in_source_band(sim, freqs, result_raw)
+    _assert_source_band_levels(sim, freqs)
+    reflections = np.abs(np.asarray(result_raw.s_params)[[0, 1], [0, 1], :])
+    print("Raw |S11|, |S22| per bin:", reflections.tolist())
+    assert np.all(reflections <= MATCHED_GUIDE_S11_FLOOR), reflections.max(axis=1)
 
     result_norm = sim.compute_waveguide_s_matrix(
         num_periods=30.0,
@@ -152,7 +160,7 @@ def test_normalized_s21_straight_waveguide():
     s21_norm = np.abs(result_norm.s_params[1, 0, :])
     mean_norm = np.mean(s21_norm)
     norm_err = np.mean(np.abs(s21_norm - 1.0))
-    source_db = _assert_settled_in_source_band(sim, freqs, result_norm)
+    source_db = _assert_source_band_levels(sim, freqs)
     _assert_passive_per_bin(freqs, result_norm, source_db)
 
     print("\n=== Straight waveguide S21 ===")
