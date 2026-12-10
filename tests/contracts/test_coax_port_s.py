@@ -304,23 +304,41 @@ def test_occupancy_gradient(monkeypatch):
 
 
 def test_short_cells_and_native(monkeypatch):
-    from rfx.geometry import Box
+    from rfx.geometry.port_termination import resolve_terminates
+    from rfx.model.coax_stamp import stamp_coaxial_short_plane
     from tests.contracts.test_coax_port_model_and_drive import Captured
     sim = scene()
-    sim.add(Box((.0035, .0035, .002), (.0085, .0085, .002)), material='pec')
+    disc = Cylinder(center=(.00625, .00625, .00175), radius=.003055,
+                    height=.0005, axis='z')
+    sim.add(disc, material='pec')
+    port = sim._coaxial_ports[0]
+    sim._coaxial_ports[0] = port._replace(
+        pin_length=.0005, terminates=resolve_terminates(sim, disc, port='B2 short contact'))
     with monkeypatch.context() as patch:
         actual = capture(patch, sim, 'run')
     root = actual['conductors']
-    ref = root.coax_bore_release.layout.reference_index
+    drawn_cells = np.asarray(root.assembly_entries[0][1])
+    drawn_layers = np.flatnonzero(drawn_cells.any(axis=(0, 1)))
+    assert drawn_layers.size == 1
+    drawn_layer = int(drawn_layers[0])
     recorded = {}
+    def stamp(*args, **kwargs):
+        recorded['short_layer'] = int(kwargs['z_index'])
+        return stamp_coaxial_short_plane(*args, **kwargs)
     def kernel(*args, **kwargs):
         recorded['cells'] = np.asarray(kwargs['conductors'].pec_cells)
         raise Captured
     with monkeypatch.context() as patch:
+        patch.setattr('rfx.model.coax_stamp.stamp_coaxial_short_plane', stamp)
         patch.setattr('rfx.sparams._coax_oneport_record.run_reflection_record', kernel)
         with pytest.raises(Captured):
             scene().compute_coaxial_line_reflection(termination='short', n_steps=3, freqs=BINS)
-    difference = np.asarray(root.pec_cells)[:, :, ref] ^ recorded['cells'][:, :, ref]
+    short_layer = recorded['short_layer']
+    actual_cells = np.asarray(root.pec_cells)[:, :, drawn_layer]
+    expected_cells = recorded['cells'][:, :, short_layer]
+    report('B2 short compared layers', dict(run=drawn_layer, calculator=short_layer,
+           run_cells=int(actual_cells.sum()), calculator_cells=int(expected_cells.sum())))
+    difference = actual_cells ^ expected_cells
     report('B2 short realized cell difference', np.argwhere(difference).tolist())
     assert not difference.any(), f'short geometries differ at {np.count_nonzero(difference)} cells'
     assert actual['sources']
