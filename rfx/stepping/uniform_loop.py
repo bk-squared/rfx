@@ -46,7 +46,7 @@ from rfx.stepping.yee import update_e, update_e_aniso, update_e_aniso_inv
 from rfx.boundaries.pec import resolve_wall_faces, kottke_fenced_edge_masks, realized_pec_edge_masks
 from rfx.stepping.progress import ProgressReporter, check_not_traced, concat_chunks, validate_report_every
 from rfx.stepping.progress_scan import scan_with_progress
-from rfx.snapshots import plan_snapshot_pieces, snapshot_axes, snapshot_extractor, validate_snapshot_spec
+from rfx.snapshots import admit_uniform_snapshot, plan_snapshot_pieces, snapshot_axes, snapshot_extractor, validate_snapshot_spec
 from rfx.model import design_box_bounds, resolve_design_box
 
 from rfx.stepping.uniform_setup import (
@@ -152,8 +152,8 @@ def run(
         If provided, accumulate near-to-far-field DFT on a Huygens box.
     snapshot : SnapshotSpec or None
         If provided, record a frame after every ``snapshot.interval``-th
-        step (``n_steps // interval`` frames; see ``SnapshotSpec``), with
-        their positions and times in ``SimResult.snapshot_axes``. Recording
+        step greater than ``snapshot.start_step`` (see ``SnapshotSpec``),
+        with positions and times in ``SimResult.snapshot_axes``. Recording
         does not change any other output: the time series, DFT and port
         accumulators and the final state are bit-identical to the same run
         without a snapshot. ``interval=1`` records inside the step body, as
@@ -360,7 +360,8 @@ def run(
     # step body is the SAME one a run without a snapshot compiles and memory
     # scales with the frame count, not with n_steps.
     if use_snapshot:
-        snap_interval = validate_snapshot_spec(snapshot)
+        snap_interval = admit_uniform_snapshot(snapshot, n_steps,
+            checkpoint_segments=checkpoint_segments, stop_fn=stop_fn, gradient=gradient)
         snap_components = tuple(snapshot.components)
         _take_snapshot = vector_pad.physical_reader(snapshot_extractor(snapshot), _pad)
     else:
@@ -423,7 +424,7 @@ def run(
             output = (probe_out,)
         return new_carry, output
 
-    def _make_recorder(body):
+    def _make_full_recorder(body):
         """``record(carry, xs_seg, lo)``: scan ``xs_seg`` (global steps
         ``lo, lo+1, ...``) with ``body`` and take a frame after every step
         whose completed-step count is a multiple of ``snap_interval``.
@@ -511,6 +512,17 @@ def run(
 
         return record
 
+    late_snapshot = snapshot is not None and snapshot.start_step > 0
+    if late_snapshot:
+        from rfx.stepping.snapshot_window import window_recorder
+
+        def _make_window_recorder(body):
+            return window_recorder(body, _take_snapshot, snapshot)
+
+        _make_recorder = _make_window_recorder
+    else:
+        _make_recorder = _make_full_recorder
+
     # ---- run ----
     xs = (jnp.arange(n_steps, dtype=jnp.int32), src_waveforms, mag_src_waveforms)
 
@@ -559,7 +571,7 @@ def run(
                 stop_fn=_after_chunk,
                 chunk=int(stop_interval),
             )
-        elif report_every is None and snap_by_block:
+        elif report_every is None and (snap_by_block or late_snapshot):
             final_carry, outputs = _make_recorder(body)(carry_init, xs, 0)
         elif report_every is None:
             final_carry, outputs = recorded_scan(body, carry_init, xs)
@@ -583,7 +595,7 @@ def run(
                               kerr_chi3, debye, lorentz, tfsf),
                 # a chunk that does not start on a multiple of the
                 # snapshot interval still records at the global multiples.
-                chunk_scan=_make_recorder(body) if snap_by_block else None,
+                chunk_scan=(_make_recorder(body) if snap_by_block or late_snapshot else None),
             )
     else:
         if report_every is not None:
@@ -1083,7 +1095,9 @@ def run_until_decay(
     # when an interval does not divide the decay/progress chunk. The scan
     # carries a bounded frame buffer, not a full field history.
     if snapshot is not None:
-        snap_interval = validate_snapshot_spec(snapshot)
+        snap_interval = validate_snapshot_spec(snapshot, max_steps)
+        if snapshot.start_step > 0:
+            raise NotImplementedError("SnapshotSpec.start_step > 0 is not supported with until_decay")
         _take_snapshot = vector_pad.physical_reader(snapshot_extractor(snapshot), _pad)
         snap_shapes = jax.eval_shape(_take_snapshot, carry["fdtd"])
         snap_chunks = []

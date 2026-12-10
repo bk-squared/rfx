@@ -270,6 +270,8 @@ class SnapshotRecords:
     def __init__(self, mesh, grid, nx_per, spec, n_steps, dtype):
         from rfx.snapshots import snapshot_axes
         self.axes = snapshot_axes(grid, spec, n_steps)
+        if spec.start_step > 0:
+            raise NotImplementedError("SnapshotSpec.start_step > 0 is not supported on distributed snapshot paths")
         self.spec, self.frames = spec, n_steps // spec.interval
         sample = next(iter(self.axes.values()))
         self.axis = None if sample.slice_axis is None else "xyz".index(sample.slice_axis)

@@ -256,7 +256,7 @@ FORWARD_REMEDIES = {
 def forward_distributed(sim, *, plan, assembly, devices, exchange_interval,
                         num_periods, port_s11_freqs, skip_preflight,
                         checkpoint, emit_time_series, n_warmup,
-                        design_box_holds_ports, subpixel_smoothing=False, **overrides):
+                        design_box_holds_ports, subpixel_smoothing=False, snapshot=None, **overrides):
     """Admit the fixed-model forward request, execute once, and pack observables."""
     from rfx.stepping.vector_pad import refuse_if_forced
     refuse_if_forced("distributed non-uniform" if plan.lane.endswith("_nu") else "distributed uniform")
@@ -273,7 +273,7 @@ def forward_distributed(sim, *, plan, assembly, devices, exchange_interval,
         }, instead=_ONE_DEVICE, reason_overrides=FORWARD_REFUSALS,
         remedy_overrides=FORWARD_REMEDIES, entry="Simulation.forward()")
     devices = jax.devices() if devices is None else devices
-    call_args = dict(n_steps=plan.n_steps, num_periods=num_periods,
+    call_args = dict(n_steps=plan.n_steps, snapshot=snapshot, num_periods=num_periods,
                      subpixel_smoothing=subpixel_smoothing,
                      compute_s_params=port_s11_freqs is not None,
                      s_param_freqs=port_s11_freqs, skip_preflight=skip_preflight)
@@ -307,6 +307,7 @@ def forward_distributed(sim, *, plan, assembly, devices, exchange_interval,
         realized_geometry=result.realized_geometry,
         diagnostics=result.diagnostics, time_series=result.time_series,
         grid=result.grid, dt=result.dt, dft_planes=result.dft_planes,
+        snapshots=result.snapshots, snapshot_axes=result.snapshot_axes,
         flux_monitors=result.flux_monitors, waveguide_ports=result.waveguide_ports,
         waveguide_sparams=result.waveguide_sparams,
         ntff_data=result.ntff_data, ntff_box=result.ntff_box,

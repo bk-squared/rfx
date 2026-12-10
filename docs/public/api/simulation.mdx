@@ -181,7 +181,7 @@ study, give the same physical record length on every mesh: the same `num_periods
 | Argument | Meaning |
 |---|---|
 | `compute_s_params=True`, `s_param_freqs=` | S-parameters for lumped and wire ports (`add_port`) only. Other port families have their own calculator. |
-| `snapshot=SnapshotSpec(interval=10, components=("ez",), slice_axis=None, slice_index=None)` | Record field snapshots. See [Visualization & Result Analysis](/rfx/measure/plots-and-export/). |
+| `snapshot=SnapshotSpec(interval=10, components=("ez",), slice_axis=None, slice_index=None, start_step=0)` | Record global interval frames after `start_step`, with memory sized to the kept frames. See [Visualization & Result Analysis](/rfx/measure/plots-and-export/). |
 | `report_every=N` | Print progress (steps, rate, ETA) every N steps. Does not change the result. |
 | `subpixel_smoothing=True` | Smoothed permittivity at dielectric interfaces. Only the diagonal of the averaged tensor is kept, so a curved interface converges first order (measured: on graded meshes the three lowest modes of an εr 4 sphere in a PEC box converge at slopes 0.99–1.01, and an εr 38 cylinder's TE01δ resonance reads about 1 % high at 0.5 mm cells; records kept with the project). |
 | `subpixel_smoothing="full_tensor"` | The full averaged tensor, off-diagonal terms included: second order at a curved dielectric interface (measured on the same εr 4 sphere; not measured on high-contrast rods), on uniform and graded meshes, one device. It refuses some inputs that `True` runs on a uniform mesh (`boundary="upml"`, `compute_waveguide_s_matrix`, conformal PEC, a traced `eps_r`); see [Support](/rfx/support/). |
@@ -192,7 +192,7 @@ study, give the same physical record length on every mesh: the same `num_periods
 | `skip_preflight=True` | Skip preflight, its errors included, for both `run()` and `forward()`. Refusals outside preflight still apply, such as those about the realized geometry and those of inputs the solver path does not implement; `snap='declared'` warns on geometry size misses. |
 
 A run argument that the selected solver path does not implement **raises
-before the first step**, for example snapshots on a graded mesh on one device. The one exception is `report_every`, which only prints
+before the first step**, for example a positive snapshot `start_step` on several devices. The one exception is `report_every`, which only prints
 progress: the graded, subgridded and multi-device paths ignore it with a
 warning.
 
@@ -262,7 +262,7 @@ forward(*, eps_override=None, sigma_override=None, mu_r_override=None,
         emit_time_series=True, checkpoint_every=None, n_warmup=0,
         skip_preflight=False, distributed=False, devices=None,
         exchange_interval=1, port_s11_freqs=None,
-        rlc_values_override=None, ringdown=None) -> ForwardResult
+        rlc_values_override=None, ringdown=None, snapshot=None) -> ForwardResult
 ```
 
 ```python
@@ -379,7 +379,7 @@ results); `conductor_mask`.
 ## Limits
 
 - A graded mesh accepts fewer features than a uniform one. Coaxial ports, UPML
-  and Floquet ports raise there, and so do snapshots on one device
+  and Floquet ports raise there
   (`run(devices=...)` takes them). See [Support](/rfx/support/).
 - `add_refinement` is refused by default (`validation="production"`); with
   `validation="research"` only `run()` on a uniform mesh accepts it, with a

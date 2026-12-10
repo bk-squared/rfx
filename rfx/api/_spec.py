@@ -530,8 +530,8 @@ class Result(NamedTuple):
         High-level calibrated waveguide S-parameters keyed by port name.
     snapshots : dict[str, ndarray] or None
         Field snapshots keyed by component name, each
-        ``(n_steps // interval, ...)``: frame ``k`` holds the fields after
-        step ``(k + 1) * interval`` (see ``SnapshotSpec``). Indexed on the
+        ``(n_kept_frames, ...)``. Frames follow global interval multiples
+        greater than ``start_step`` (see ``SnapshotSpec``). Indexed on the
         padded lattice, like ``state``.
     grid : Grid or None
         Grid metadata for post-processing helpers and advanced objectives.
@@ -950,6 +950,8 @@ class ForwardResult(NamedTuple):
     waveguide_sparams: object = None
     settling_echo_bound: object = None
     diagnostics: tuple[Diagnostic, ...] = ()
+    snapshots: object = None
+    snapshot_axes: object = None
 
 
     @property

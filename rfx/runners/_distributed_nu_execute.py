@@ -357,7 +357,7 @@ def forward_from_materials(
         sparam_read_ids=result.get('sparam_read_ids'),
         dft_planes=result.get('dft_planes'),
         **{key: result.get(key) for key in ('flux_monitors', 'ntff_data', 'ntff_box',
-            'current_moment_data', 'current_moment_monitor')})
+            'current_moment_data', 'current_moment_monitor', 'snapshots', 'snapshot_axes')})
 
 
 def dispatch_forward(self, *, plan, _solve_assembly, _call_args):
@@ -374,7 +374,7 @@ def dispatch_forward(self, *, plan, _solve_assembly, _call_args):
         **{name: _call_args[name] for name in (
             "subpixel_smoothing", "eps_override", "sigma_override", "pec_mask_override",
             "pec_occupancy_override", "emit_time_series", "checkpoint_every", "n_warmup",
-            "devices", "exchange_interval", "skip_preflight")},
+            "devices", "exchange_interval", "skip_preflight", "snapshot")},
         diagnostics=_solve_assembly.diagnostics,
         assembly=_solve_assembly,
         n_steps=plan.n_steps,

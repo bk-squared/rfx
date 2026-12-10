@@ -45,6 +45,7 @@ def run_nonuniform(
     materials: MaterialArrays,
     n_steps: int,
     *,
+    snapshot=None,
     cpml_axes: str | None = None,
     pec_mask: jax.Array | np.ndarray | None = None,
     pec_sheets: Sequence[SheetSpec] = (),
@@ -101,6 +102,9 @@ def run_nonuniform(
         identical to the uniform path (acc += field * exp(-j2pi f t) * dt);
         dt is scalar on both paths so no per-axis weighting is required.
     """
+    from rfx.snapshots import admit_graded_snapshot, snapshot_axes
+    admit_graded_snapshot(snapshot, n_steps, checkpoint_every=checkpoint_every,
+                          n_warmup=n_warmup)
     if isinstance(materials, list):
         materials = materials.pop()
     validate_graded_waveguide_ports(grid, waveguide_ports, pec_faces, pmc_faces)
@@ -240,7 +244,12 @@ def run_nonuniform(
         bool(active_levels(n_steps_opt, chunk)) if isinstance(chunk, tuple)
         else chunk is not None and 0 < chunk < n_steps_opt
     )
-    if use_segmented:
+    snapshots = None
+    if snapshot is not None:
+        from rfx.stepping.snapshot_window import bounded_snapshot_scan
+        body = jax.checkpoint(step_fn) if checkpoint else step_fn
+        final, opt_ys, snapshots = bounded_snapshot_scan(body, carry_init, xs, snapshot)
+    elif use_segmented:
         final, opt_ys = segmented_scan(
             step_fn, carry_init, xs, chunk, scan=recorded_scan
         )
@@ -254,7 +263,11 @@ def run_nonuniform(
     else:
         time_series = opt_ys
 
-    return _assemble_nu_result(setup, final, time_series)
+    result = _assemble_nu_result(setup, final, time_series)
+    if snapshot is not None:
+        result.update(snapshots=snapshots, snapshot_axes=snapshot_axes(
+            grid, snapshot, n_steps, dt=grid.dt))
+    return result
 
 
 def run_nonuniform_until_decay(
