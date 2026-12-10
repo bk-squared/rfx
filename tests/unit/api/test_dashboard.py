@@ -66,3 +66,4 @@ def test_export_touchstone():
     text = data.decode("utf-8")
     TOUCHSTONE_OPTION_MARKER = "#"
     assert text.splitlines()[0].startswith(("!", TOUCHSTONE_OPTION_MARKER))
+    assert any(line.startswith(TOUCHSTONE_OPTION_MARKER) for line in text.splitlines())

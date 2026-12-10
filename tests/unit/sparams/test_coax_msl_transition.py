@@ -2229,7 +2229,6 @@ def _attempt3_scratch_flux_entries():
     z_c, z_s = 0.5 * (z_lo + z_hi), z_hi - z_lo
 
 
-
     assert max(JUNCTION_X + CLEAR_R, 2 * JUNCTION_X - DX) < x_hi < float(np.min(_msl_ladder_x_coords(_build_coax_msl_transition_sim_attempt3(), count=PROBE_COUNT_2, start_cells=PROBE_START_2, spacing_cells=PROBE_SPACING_2))), (
         'The positive-x flux face must clear the junction footprint and precede the first realized MSL probe for their power comparison.'
     )
