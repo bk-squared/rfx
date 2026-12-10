@@ -396,13 +396,25 @@ def normal_incident_record(cfg, state, n_steps, dt, reference_index):
     """The line's E along e_hat at the E-node plane ``reference_index`` (``x_lo`` if None), per step.
 
     Row n is the value after the E update of step n, in the line's own dtype.
-    Normal incidence only; the plane must lie inside the line's slab
-    ``x_lo..x_hi`` and ``n_steps`` within the line's step-count bound.
+    At normal incidence the plane lies inside ``x_lo..x_hi``. Oblique
+    incidence takes a primal node triple and projects its three adjacent
+    Yee component samples onto e_hat, without spatial phase correction.
+    ``n_steps`` must lie within the line's step-count bound.
     """
     from rfx.stepping.incident_line import record_incident_line
 
     if cfg.m not in ((1, 0, 0), (-1, 0, 0)):
-        raise NotImplementedError("oblique incident spectrum requires O1b")
+        from rfx.stepping.incident_line import record_incident_components
+        node = np.asarray(reference_index)
+        if (node.shape != (3,) or not np.issubdtype(node.dtype, np.integer)
+                or not all(getattr(cfg, a + "_lo") <= i <= getattr(cfg, a + "_hi")
+                           for a, i in zip("xyz", node))):
+            raise ValueError("oblique reference_index must be a primal node triple inside the TFSF box")
+        if n_steps > cfg.n_steps:
+            raise ValueError("incident replay exceeds the closed-box line's step-count bound")
+        indices = np.floor(node @ np.asarray(cfg.m) + np.asarray(cfg.projections[:3])).astype(int) - cfg.origin
+        record = record_incident_components(cfg, state, n_steps, dt, indices)
+        return record @ jnp.asarray(cfg.incidence["e_hat"])
     if n_steps > cfg.n_steps:
         raise ValueError("incident replay exceeds the closed-box line's step-count bound")
     x = cfg.x_lo if reference_index is None else reference_index
@@ -583,8 +595,8 @@ def add_tfsf_source(
         faces, uniform 3D Yee with cubic cells only. Normal or oblique
         incidence (``theta_deg``/``phi_deg``, ``s`` or ``p``): the box
         carries the lattice plane wave along the realized rational
-        direction. No incident spectrum is formed for an oblique box
-        (``measure_normal_incident_spectrum`` refuses it). The default keeps
+        direction. ``scattering_response`` measures the oblique incident
+        vector at a primal reference node. The default keeps
         the historical x slab with periodic y/z. Read the realized
         inclusive node bounds with :meth:`tfsf_box_indices`.
     waveform : {"differentiated_gaussian", "modulated_gaussian", "continuous_wave"}
