@@ -50,9 +50,9 @@ class GridCoords(NamedTuple):
     faces (the defect). Only the traced NU producer (mesh as design
     variable) returns a float32 jnp array.
     """
-    x: jnp.ndarray  # (nx,)
-    y: jnp.ndarray  # (ny,)
-    z: jnp.ndarray  # (nz,)
+    x: jnp.ndarray
+    y: jnp.ndarray
+    z: jnp.ndarray
     shape: tuple[int, int, int]
 
 
@@ -96,11 +96,6 @@ def coords_from_nonuniform_grid(grid) -> GridCoords:
     ``Box((0,0,0), (Lx,Ly,Lz))`` should tile the interior domain
     exactly.
     """
-    # Per-axis pad — respects PEC/PMC faces which have pad=0 even when
-    # ``grid.cpml_layers`` is nonzero. Using the scalar ``cpml_layers``
-    # here hit IndexError on axes that are PEC on both sides and shorter
-    # than ``cpml_layers + 1`` cells (e.g. WR-90's narrow b-axis at
-    # dx=1 mm: 11 cells, cpml_layers=20 → edges[20] out of bounds).
     pad_x_lo = int(getattr(grid, "pad_x_lo", grid.cpml_layers))
     pad_y_lo = int(getattr(grid, "pad_y_lo", grid.cpml_layers))
     pad_z_lo = int(getattr(grid, "pad_z_lo", grid.cpml_layers))
@@ -108,26 +103,12 @@ def coords_from_nonuniform_grid(grid) -> GridCoords:
     spine_missing = []
 
     def _axis_nodes(d_arr, pad_lo, d_exact, axis_name):
-        # Mesh-as-design-variable path: any axis cell-size profile may be
-        # a JAX tracer. Route the cumsum / offset arithmetic through jnp
-        # in-trace; fall back to the numpy path on concrete inputs to keep
-        # the host-float behaviour the rest of the codebase depends on.
         if is_tracer(d_arr):
             d_j = jnp.asarray(d_arr)
             cum = jnp.concatenate([jnp.zeros((1,), dtype=d_j.dtype),
                                    jnp.cumsum(d_j)])
             nodes = cum[:-1] - cum[pad_lo]
             return nodes.astype(jnp.promote_types(d_j.dtype, jnp.float32))
-        # Concrete path: HOST float64, no f32 cast (a cast re-quantizes node positions and
-        # can place the NU lane one plane away from the uniform lane at node-aligned
-        # faces).
-        # Read the grid's exact float64 profile: ``dx_arr``/``dy_arr``/``dz``
-        # are float32 stores, and a cumsum of f32-widened cell sizes drifts
-        # off the exact node positions by the same 1e-10 m class this
-        # function exists to eliminate. A grid without the spine (built by
-        # hand, or a spine field replaced by a non-float64 array) gets the
-        # widened store AND a warning: silently falling back reproduced the
-        # realization with no trace of why.
         if d_exact is None or np.asarray(d_exact).dtype != np.float64:
             spine_missing.append(axis_name)
             d_np = np.asarray(d_arr)
@@ -169,15 +150,6 @@ def coords_from_fine_grid(nx_f, ny_f, nz_f, dx_f, x_off, y_off, z_off) -> GridCo
     return GridCoords(x=x, y=y, z=z, shape=(nx_f, ny_f, nz_f))
 
 
-# ---------------------------------------------------------------------------
-# Lattice ownership contract: cell centres, PEC classification, sheets
-#
-# Normative text: docs/design_notes/20260906_plan_realign_lattice_ownership.md
-# §1.1 (centre sampling for PEC volumes), §1.3 (sheet footprint / plane),
-# §1.4 (wires), §1.5 (what ``sim.add(Box, material=pec)`` refuses).
-# Material Box volumes share the PEC centre window; shape node APIs remain
-# available for sheet, port and preflight node queries.
-# ---------------------------------------------------------------------------
 
 def _uniform_axis_centres(n: int, pad: int, dx: float) -> np.ndarray:
     """Exact primal-cell CENTRES for a uniform axis: ``(i - pad + 1/2) * dx``.
@@ -274,13 +246,6 @@ def cell_centres_from_nodes(coords: GridCoords, cell_sizes=None) -> GridCoords:
         dd = np.asarray(d, dtype=np.float64)
         closed = None
         if x.size and dd.size and bool(np.all(dd == dd[0])):
-            # uniform-valued axis: IF the nodes are (i - pad) * dx exactly
-            # (every in-repo producer goes through ``_uniform_axis_nodes``),
-            # ``pad`` is recoverable from the first node and the closed form
-            # keeps the uniform and non-uniform lanes bit-identical.
-            # A caller-supplied node line with a fractional origin is NOT
-            # that axis, and the closed form would silently move its
-            # centres by the fractional offset — take the exact fallback.
             dx = float(dd[0])
             pad = int(round(-x[0] / dx)) if dx > 0 else 0
             if np.array_equal(x, _uniform_axis_nodes(x.size, pad, dx)):
@@ -341,9 +306,6 @@ def _material_cell_mask(shape, coords: GridCoords, centres: GridCoords, *,
             _refuse_zero_cells(shape, name, "Material volume",
                                cell_sizes=diagnostic_sizes, centres=diagnostic_centres)
         elif empty is None:
-            # The host check never reads the shape: its fields may be tracers of
-            # the enclosing trace. The bounds a trace can form (Box, Sphere,
-            # Cylinder) go in as operands; other shapes report them unavailable.
             corners = ()
             if isinstance(shape, (Box, Sphere, Cylinder)):
                 lo, hi = shape.bounding_box()
@@ -388,8 +350,6 @@ def _sample_material_cells(shape, coords: GridCoords, centres: GridCoords, *,
     from rfx.geometry.via import Via
 
     if isinstance(shape, CurvedPatch):
-        # Every staircase Box has zero thickness, hence no volume cells.
-        # This also avoids choosing a segment count from traced mesh widths.
         return jnp.zeros(centres.shape, dtype=bool)
     if cell_sizes is None and isinstance(shape, (Box, Via)):
         cell_sizes = (cell_sizes_from_nonuniform_grid(grid) if hasattr(grid, 'dx_arr')
@@ -454,8 +414,6 @@ def _nearest_plane(nodes, pos: float, d_local: float, *, what: str = "sheet",
             f"[{x[0]:.6g}, {x[-1]:.6g}] m, so it would be silently clamped "
             "onto an end plane. Move the declaration inside the domain or "
             "enlarge the domain.")
-    # An exact half-cell tie resolves LOWER. The one tie rule, shared with
-    # every point lookup.
     from rfx._internal._grid_metric import nearest_node_index
     return nearest_node_index(x, pos, d_local)
 
@@ -659,8 +617,6 @@ def sheet_spec_from_shape(shape, coords: GridCoords, cell_sizes=None, *,
         def sample(x, y, z):
             masks = [axis_sample(t, line) for t, line in enumerate((x, y, z))]
             return masks[0][:, None, None] & masks[1][None, :, None] & masks[2][None, None, :]
-        # Per-axis samplers: the image fold costs the sum of the image
-        # counts, not their product (see periodic_mask).
         fp = periodic_mask(grid, shape, node_axes, sample=sample,
                            axes=tuple(t for t in range(3) if t != a), closed_footprint=True,
                            axis_samplers=tuple(
@@ -775,8 +731,6 @@ def refuse_vaporized_sheets(sheets, *, lane: str = "",
     for (axis, plane), group in by_plane.items():
         if any(is_tracer(sp.footprint) for sp in group):
             continue
-        # Host footprints stay concrete under a user jit; the edge builder's
-        # JAX operations must stay concrete too before this host-only check.
         with jax.ensure_compile_time_eval():
             masks = _rpem(None, sheets=tuple(group), periodic=periodic)
         if any(is_tracer(m) for m in masks):
@@ -848,9 +802,6 @@ def sheet_footprint_traced(shape, coords: GridCoords, normal_axis: int, cell_siz
             axes.append(jnp.zeros(c.shape, dtype=bool).at[
                 nearest_node_index(c, mid, d_local, xp=jnp)].set(True))
         else:
-            # The concrete rule's on-lattice band (``_box_axis_closed``), at
-            # the node line's own precision: a traced line is float32, and a
-            # face drawn on a node otherwise loses that row to rounding.
             band = _node_tie_band(c, jnp)
             axes.append((c >= lo[t] - band(lo[t]))
                         & (c <= hi[t] + band(hi[t])))
@@ -987,8 +938,6 @@ def wire_filament_nodes(points, radius, node_axes, cell_sizes, *, grid=None):
     witness. Only the legacy zero-radius filament has no declared radius.
     """
     a = float(radius)
-    # A declared periodic uniform grid has constant cells. Decide that a
-    # wire is a volume before admitting its vertices as a directed path.
     if getattr(grid, 'periodic_axes', '') and a >= .5 * min(
             float(np.asarray(d)[0]) for d in cell_sizes):
         return None
@@ -1065,7 +1014,6 @@ def classify_pec_entry(shape, coords: GridCoords, centres: GridCoords,
         raise TracedShapeDimensionError(
             "A PEC Sphere with a traced radius cannot check its resolved "
             "volume. Use a concrete radius outside jit/vmap.")
-    # Periodic filament validation also needs a concrete radius.
     if pts is not None and is_tracer(radius):
         raise NotImplementedError(
             "PEC PolylineWire requires a static radius to choose "
@@ -1103,14 +1051,9 @@ def classify_pec_entry(shape, coords: GridCoords, centres: GridCoords,
         d_min = _static_wire_min_cell(pts, node_axes, cell_sizes)
         _refuse_subcell_wire_radius(radius, d_min)
     if pts is not None and radius is not None and not traced:
-        # PolylineWire (§1.4): radius >= half the local cell is a volume;
-        # positive subcell radii refuse. A legacy radius=0 filament takes
-        # the axis-aligned path joining the vertices' nearest nodes.
         nodes = wire_filament_nodes(pts, radius, node_axes, cell_sizes, grid=grid)
         if nodes is not None:
             if getattr(grid, 'periodic_axes', ''):
-                # Retain the virtual endpoint while enumerating a segment;
-                # only the finished edge's nodal coordinates are periodic.
                 extended = tuple(n + int('xyz'[a] in grid.periodic_axes)
                                  for a, n in enumerate(coords.shape))
                 from jax import ensure_compile_time_eval
@@ -1132,18 +1075,9 @@ def classify_pec_entry(shape, coords: GridCoords, centres: GridCoords,
                 edges = wire_path_edge_masks(nodes, coords.shape)
             return None, None, WireSpec(edges=edges, name=name)
     elif not traced:
-        # §1.5 for every OTHER shape with an axis-aligned bounding box —
-        # a Cylinder via pad, a thin Sphere, an imported outline.  The
-        # refusal was Box-only, so a 0.3-cell Cylinder pad was realized as
-        # a one-cell slab with two faces (or refused as zero cells) purely
-        # according to where it fell between two centres: the raster-dependent thickness
-        # the contract exists to make an error.
-        # PolylineWire is excluded on purpose: §1.4 gives it its own
-        # filament/volume rule on the radius, decided above.
         from rfx.materials.thin_conductor import sheet_bounds
         bb_lo, bb_hi = sheet_bounds(shape)
         if bb_lo is not None and bb_hi is not None:
-            # Resolved-volume checks on a concrete mesh require concrete bounds.
             if any(is_tracer(value) for value in jax.tree_util.tree_leaves((bb_lo, bb_hi))):
                 kind = type(shape).__name__
                 fields = " and ".join(
@@ -1262,8 +1196,6 @@ def rasterize_geometry(
     if centres is None:
         centres = cell_centres_from_nodes(coords, cell_sizes)
 
-    # Keyed per _pole_key: pole value when hashable, id(pole) for
-    # traced poles. Values are (pole, mask) pairs.
     debye_masks_by_pole: dict[DebyePole | int, tuple[DebyePole, jnp.ndarray]] = {}
     lorentz_masks_by_pole: dict[LorentzPole | int, tuple[LorentzPole, jnp.ndarray]] = {}
 
@@ -1306,10 +1238,6 @@ def rasterize_geometry(
             eps_r = jnp.where(mask, mat.eps_r, eps_r)
             sigma = jnp.where(mask, mat.sigma, sigma)
             mu_r = jnp.where(mask, mat.mu_r, mu_r)
-            # The entry replaces the cells it writes, the earlier entries' poles included.
-            # A PEC entry writes no cell material, so it leaves the poles as well.
-            # The Kerr coefficient follows the same rule: the entry's own value is written
-            # below when it has one; otherwise the earlier value is removed here.
             if has_kerr:
                 chi3_arr = jnp.where(mask, 0.0, chi3_arr)
             _clear_pole_masks(debye_masks_by_pole, mask)
@@ -1344,21 +1272,17 @@ def rasterize_geometry(
 
     materials = MaterialArrays(eps_r=eps_r, sigma=sigma, mu_r=mu_r)
 
-    # Thin conductors (P4)
     if thin_conductors and thin_conductor_applier and grid is not None:
         for tc in thin_conductors:
             materials, pec_mask = thin_conductor_applier(
                 grid, tc, materials, pec_mask=pec_mask, sheets=sheets)
             if tc.is_pec:
                 pec_shapes.append(tc.shape)
-                # A legacy applier can materialize a 2-D sheet as cells.
                 has_pec_cells = True
 
     debye_spec = _spec_from_pole_masks(debye_masks_by_pole)
     lorentz_spec = _spec_from_pole_masks(lorentz_masks_by_pole)
 
-    # Match the uniform assembler: only the optional-mask decision is
-    # static under jit; classification/refusals above still use the grid.
     has_pec = has_pec_cells if is_tracer(pec_mask) else bool(jnp.any(pec_mask))
     kerr_chi3 = chi3_arr if has_kerr else None
     refuse_vaporized_sheets(sheets, lane="non-uniform", periodic=periodic)
@@ -1384,9 +1308,6 @@ class PadFillShortfall(RfxRefusal):
     """
 
 
-#: The half-open ``[lo, hi)`` Box rule costs the hi face exactly one node, and
-#: ``extend_cpml_pad_materials``'s hi-face fallback is built to look exactly that
-#: one column inward. Two is the number that silently breaks it.
 _DOCUMENTED_HI_FACE_SHORTFALL = 1
 
 
@@ -1495,18 +1416,11 @@ def assert_declared_span_is_filled(name, shape, mask, grid, domain, *,
         if hi_pad <= 0:
             continue
         face = float(domain[axis])
-        # "Reaches the face" with the same relative slack the sizing rule
-        # uses, so a declared length written as an expression still counts as
-        # reaching the face it was written to reach.
         if float(declared_hi[axis]) < face - 8.0 * eps * max(1.0, abs(face)):
             continue
         n_int = mask.shape[axis] - lo_pad - hi_pad
         if n_int <= shortfall_limit + 1:
             continue
-        # Reduce on whatever backend holds the mask and pull only the 1-D
-        # profile to the host. Materialising the full boolean volume per
-        # geometry entry would cost a device-to-host copy of the grid on
-        # every assembly, for a question about one axis.
         others = tuple(a for a in range(3) if a != axis)
         profile = _np.asarray(mask.any(axis=others)).astype(bool)
         profile = profile[lo_pad:lo_pad + n_int]
@@ -1716,45 +1630,15 @@ def extend_cpml_pad_materials(
             inner_vac = _vacuum(e[inner_sl], s[inner_sl], m[inner_sl])
             use_inner = outer_vac & (~inner_vac)
             if poleish is not None:
-                # never promote a pole-carrying column's statics —
-                # the promoted material would carry eps_inf without its
-                # poles (a material no declared model has), and extending the pole
-                # itself causes divergence. Gating
-                # ``use_inner`` kills both the pad promotion and the boundary
-                # write below (``src`` stays the outer column,
-                # so the write is value-for-value). ``poleish`` rather
-                # than the raw mask, so a lo-pad replica of a pole column
-                # is refused the same way (see the parameter docs).
                 use_inner = use_inner & (~poleish[inner_sl])
         new_arrays = []
         for a in arrays:
             src = a[outer_sl]
             if use_inner is not None:
                 src = jnp.where(use_inner, a[inner_sl], src)
-                # the pad is not the only place that lost the node.
-                # Where the fallback fired, the LAST INTERIOR column is the
-                # dropped node itself, so writing ``src`` only to the pad
-                # leaves it vacuum and sandwiches a one-cell gap between the
-                # structure and its own matched pad. Write ``src`` to the
-                # boundary column as well, which is precisely what makes the
-                # hi face behave like the lo face: ``_extend_lo`` replicates
-                # the boundary node itself, so its pad and its boundary node
-                # can never disagree. Where the fallback did NOT fire,
-                # ``src is a[outer_sl]`` and this is a value-for-value
-                # rewrite of what is already there — byte-identical.
                 a = a.at[outer_sl].set(src)
             new_arrays.append(a.at[dst_sl].set(src))
         if poleish is not None:
-            # Replicate the pole marking through the identical select, so
-            # later axes see which pad cells are copies of pole columns.
-            # Where the fallback fired the source column is non-pole by
-            # construction (the gate above). Hi pads are NOT always False:
-            # a shape drawn PAST the hi face rasterizes the boundary node
-            # (and any overdrawn pad nodes) into its own mask, so the
-            # naive outer-column copy replicates True outward there —
-            # alongside the statics that copy also carries. Only for a
-            # shape ending AT the face is the dropped outer node outside
-            # every rasterized mask (hi pad False; lo pads carry True).
             psrc = poleish[outer_sl]
             if use_inner is not None:
                 psrc = jnp.where(use_inner, poleish[inner_sl], psrc)
@@ -1762,7 +1646,6 @@ def extend_cpml_pad_materials(
             poleish = poleish.at[dst_sl].set(psrc)
         return new_arrays, poleish
 
-    # ---- x ----
     arrays, poleish = _extend_lo(
         arrays, poleish, plx, np.s_[plx:plx + 1, :, :], np.s_[:plx, :, :])
     nx = arrays[0].shape[0]
@@ -1773,7 +1656,6 @@ def extend_cpml_pad_materials(
         np.s_[nx - phx:nx, :, :],
     )
 
-    # ---- y ----
     arrays, poleish = _extend_lo(
         arrays, poleish, ply, np.s_[:, ply:ply + 1, :], np.s_[:, :ply, :])
     ny = arrays[0].shape[1]
@@ -1784,7 +1666,6 @@ def extend_cpml_pad_materials(
         np.s_[:, ny - phy:ny, :],
     )
 
-    # ---- z ----
     arrays, poleish = _extend_lo(
         arrays, poleish, plz, np.s_[:, :, plz:plz + 1], np.s_[:, :, :plz])
     nz = arrays[0].shape[2]
@@ -1814,7 +1695,6 @@ def fine_high_walls(grid, config):
     starts = (config.fi_lo, config.fj_lo, config.fk_lo)
     ends = (config.fi_hi, config.fj_hi, config.fk_hi)
     counts = (config.nx_f, config.ny_f, config.nz_f)
-    # The fine region starts on the coarse node at its first index.
     offsets = tuple(float(nodes[start]) for nodes, start in zip(coarse[:3], starts))
     fine = coords_from_fine_grid(*counts, float(config.dx_f), *offsets)
     return tuple(wall and end == grid.shape[a]

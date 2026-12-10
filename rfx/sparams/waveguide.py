@@ -61,11 +61,6 @@ from rfx.sparams._common import (
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:  # pragma: no cover
-    # Type-only forward reference for the
-    # ``port_reference_sims: "list[Simulation] | None"`` annotation, carried
-    # over unchanged from ``rfx.api._sparams``. NOT a runtime import: the
-    # module-import contract above forbids a runtime ``from rfx.api import
-    # ...``, and a TYPE_CHECKING guard never executes.
     from rfx.api import Simulation
 
 
@@ -89,8 +84,6 @@ def _flux_power_ratio_jvp(primals, tangents):
     numerator, denominator = primals
     d_numerator, d_denominator = tangents
     ratio = _flux_power_ratio(numerator, denominator)
-    # Mesh deformation traces the reference as well as the device. Powers
-    # can be ~1e-24 in float32: d**-2 overflows even when dq is finite.
     return ratio, (d_numerator - ratio * d_denominator) / denominator
 
 
@@ -310,20 +303,11 @@ def compute_waveguide_s_matrix(
         eps_override, normalize, port_reference_sims, self, sigma_override,
     )
 
-    # audit: same silent NTFF drop class as the MSL path.
     _warn_ntff_box_dropped(self, "compute_waveguide_s_matrix()")
 
-    # Non-uniform-mesh dispatch checks all three profiles, including a
-    # dz_profile-only mesh. The dedicated NU two-run extractor below is enabled
-    # when its supported scope is met (``normalize=True``, single-mode ports);
-    # otherwise raise so the user is not given silently-wrong numbers. Resolve
-    # the frequency grid here because the NU absorber advisory needs it; a
-    # shared resolver also applies the matching-grid check consistently.
     from rfx.preflight.waveguide import resolve_waveguide_port_freqs
 
     def _resolve_freqs(entry: _WaveguidePortEntry) -> jnp.ndarray:
-        # ONE definition, shared with preflight_sparameters(calculator=
-        # "waveguide") so the setup audits read the run's own band.
         return resolve_waveguide_port_freqs(self, entry)
 
     freqs = _resolve_freqs(entries[0])
@@ -368,26 +352,10 @@ def compute_waveguide_s_matrix(
         _waveguide_stages._validate_waveguide_nu(
             checkpoint_segments, entries, eps_override, normalize, port_reference_sims, sigma_override, subpixel_smoothing,
         )
-        # Far-port absorber advisory, on the NU lane too.
-        # It used to sit ~110 lines below this branch's return, i.e. it was
-        # UNREACHABLE from here: the guard existed, its text named the exact
-        # remedy, and no NU caller ever asked it. That silence is why both NU
-        # fixture producers shipped 0.33 and 0.099 lambda_g stacks — patching
-        # the two producers would have left the next one to repeat it. Pure
-        # NumPy, no FDTD, so it costs a grid build and a few array ops.
-        # No bare `except: pass` around it: an advisory that can fail
-        # silently is the failure mode this finding IS. If the plumbing ever
-        # breaks, the caller hears about it as a warning rather than getting
-        # the same quiet all-clear that let 0.33 lambda_g ship.
         from rfx.runners.nonuniform import _build_waveguide_port_config_nu
         try:
             _nu_grid = self._build_nonuniform_grid()
             _nu_cfgs = [
-                # n_steps is still None here when the caller passed
-                # num_periods; the advisory reads only the config's
-                # propagation axis and modal cutoff, never anything derived
-                # from the step count, so a placeholder is honest rather
-                # than a lie about the run length.
                 _build_waveguide_port_config_nu(
                     self, _e, _nu_grid, jnp.asarray(freqs),
                     int(n_steps) if n_steps else 1)
@@ -398,7 +366,7 @@ def compute_waveguide_s_matrix(
                 eps_override=eps_override, sigma_override=sigma_override)
         except (TimeoutError,):
             raise
-        except Exception as _exc:  # noqa: BLE001 - recorded in the UNCHECKED AccuracyWarning
+        except Exception as _exc:  # noqa: BLE001
             import warnings as _w
             _w.warn(
                 "compute_waveguide_s_matrix: could not evaluate the far-port "
@@ -412,11 +380,6 @@ def compute_waveguide_s_matrix(
                 _nu_grid, _nu_cfgs, freqs, self._cpml_layers,
                 self._boundary_spec,
             )
-            # Record-vs-far-boundary and port-index mirror audits
-            # (post-v1.8 plan item 2). Same shared hook the uniform lane
-            # below calls and preflight_sparameters(calculator=
-            # "waveguide") calls; the grid and configs this lane already
-            # built are passed in so no second mode solve is paid for.
             from rfx.preflight import _live as _wg_warnings_nu
             self._preflight_waveguide_setup(
                 _wg_warnings_nu.for_call(skip_info=skip_preflight), freqs=freqs, num_periods=num_periods,
@@ -468,7 +431,6 @@ def compute_waveguide_s_matrix(
     from rfx.model.pole_stability import courant_budget
     _, debye, lorentz = self._init_dispersion(
         materials, grid.dt, debye_spec, lorentz_spec, budget=courant_budget(grid),
-        # Keep the existing ambient ADE state dtype for lower-precision runs.
         field_dtype=resolve_field_dtype(self._precision) if self._precision == "float64" else None,
         periodic=self._periodic_flags(), grid=grid)
 
@@ -482,11 +444,6 @@ def compute_waveguide_s_matrix(
         reference_medium, subpixel_smoothing,
     )
 
-    # Unify source waveform across all ports so that the S-matrix
-    # extraction uses identical excitation.  Different source spectra
-    # (from mismatched f0/bandwidth) cause S11 ≠ S22 artifacts in the
-    # unnormalized path because V/I decomposition error varies with
-    # frequency.  Use port 0's waveform as the canonical source.
     def _flatten_cfgs(cfgs):
         out = []
         for c in cfgs:
@@ -510,19 +467,10 @@ def compute_waveguide_s_matrix(
             for cfg in raw_cfgs
         ]
 
-    # Far-port absorber advisory for EVERY uniform two-port path. Emitted here, before the
-    # FDTD runs and before the
-    # single-mode / multimode split, because the functional entry points
-    # run no sim.preflight() and the port_reference_sims advisory below
-    # covers only the junction path.
     _warn_thin_absorber_vs_guide_wavelength(
         grid, raw_cfgs, freqs, self._cpml_layers, self._boundary_spec,
     )
 
-    # Record-vs-far-boundary and port-index mirror audits (post-v1.8 plan
-    # item 2). The same shared hook the non-uniform lane above and
-    # preflight_sparameters(calculator="waveguide") call, given this
-    # lane's already-built grid, configs and step count.
     from rfx.preflight import _live as _wg_warnings
     self._preflight_waveguide_setup(
         _wg_warnings.for_call(skip_info=skip_preflight), freqs=freqs, num_periods=num_periods,
@@ -559,7 +507,6 @@ def compute_waveguide_s_matrix(
     from rfx.model.realization_table import finish_table
     realization_record = finish_table(self, conductors, lane="waveguide_s_matrix")
     from typing import Callable, cast
-    # with_forward_geometry adds the metadata keyword to the tuple constructor.
     realization_result = cast(Callable[..., WaveguideSMatrixResult], WaveguideSMatrixResult)
 
     if has_multimode and _wg_sheet_ctx is not None:
@@ -599,11 +546,8 @@ def compute_waveguide_s_matrix(
         release_inspection(self)
         return completed
 
-    # Single-mode path (original behavior)
     cfgs = raw_cfgs
 
-    # Far-port discipline advisories for interior-PEC junction references.
-    # Pure-numpy heuristics emitted BEFORE the FDTD runs; no simulation.
     if port_reference_sims is not None:
         _warn_junction_probe_clearance(
             grid, cfgs, conductivity_envelope(materials),
@@ -615,13 +559,6 @@ def compute_waveguide_s_matrix(
             grid, cfgs, freqs, self._cpml_layers,
         )
 
-    # ``cfg.u_lo/u_hi`` are CELL spans (the entries ``_plane_indexer``
-    # slices), so this compares exactly the field-array ranges the two
-    # ports would write to. Two apertures that meet at a shared wall node
-    # abut without sharing a cell and are NOT an overlap; the builders used
-    # to hand over node spans, one entry too long, so such a pair was
-    # rejected. ``test_abutting_apertures_on_one_face_share_no_cell``
-    # (tests/unit/ports/test_waveguide_port_aperture_cell_count.py) pins it.
     def _slices_overlap(a: tuple[int, int], b: tuple[int, int]) -> bool:
         return max(a[0], b[0]) < min(a[1], b[1])
 
@@ -630,14 +567,6 @@ def compute_waveguide_s_matrix(
     )
 
     _pec_axes = None
-    # The CPML psi coefficient must read the same permittivity as the Yee half
-    # of the timestep: conformal_eps_correction sets aniso_eps to eps_eff =
-    # eps/w at wall cells, which is HIGHER than materials.eps_r, and those cells
-    # run through the x CPML pads. Measured |S21| at dx 3 / 2 / 1.5 mm was
-    # 0.7564 / 0.6974 / nan with mismatched permittivities, and 0.7796 / 0.6974
-    # / 0.7274 with matching values. This stability evidence does not establish
-    # conformal-PEC accuracy; accuracy measurements made with the mismatch
-    # require remeasurement.
 
     from rfx.measurement.echo_bound import runner_echo_bound
     from rfx.measurement.read_bins import declared_read_bins
@@ -733,16 +662,10 @@ def compute_waveguide_s_matrix(
         dtype=float,
     )
     _port_names = tuple(entry.name for entry in entries)
-    # the energy ring-down witness reaches the waveguide
-    # path — same aggregate truncation warning as the lumped/MSL path.
-    # NaN entries (traced AD runs) are skipped by the warner's finite
-    # mask; the array itself is always attached for the record.
     settling_db = np.asarray(settling_db, dtype=float)
     _warn_if_ringdown_truncated(
         settling_db, _port_names, num_periods=float(num_periods), witnesses=settling_details,
     )
-    # Post-solve discretization witness (post-v1.8 plan item 5): one
-    # banner line after the settling line. Report-only.
     _ph_rms, _ph_meta = _waveguide_s21_phase_residual(
         s_params, freqs, reference_planes, cfgs, normalize=normalize,
     )
@@ -843,8 +766,6 @@ def _compute_waveguide_s_matrix_nu(
     its reference outgoing wave. One-way Yee dispersion remains, as on
     ``normalize=False``. See ``extract_waveguide_s_params_normalized``.
     """
-    # The non-uniform scan has no Dey-Mittra update; the uniform lane of
-    # this calculator has one.
     self._refuse_conformal_boundary(
         "non-uniform waveguide S-matrix",
         entry="compute_waveguide_s_matrix()",
@@ -860,9 +781,6 @@ def _compute_waveguide_s_matrix_nu(
         waveguide_plane_positions,
     )
 
-    # ``normalize`` may be True (lumped V/I ratio) or "flux" (Poynting
-    # power-ratio magnitude + modal phase). normalize=False is not
-    # supported on the NU path.
     _flux_mode = (normalize == "flux")
     if not normalize:
         raise NotImplementedError(
@@ -881,15 +799,6 @@ def _compute_waveguide_s_matrix_nu(
 
     n_ports = len(entries)
 
-    # Use the judged Simulation builder while restricting ``cpml_axes`` to
-    # axes that are not fully PEC/PMC-bounded. The rasteriser (see
-    # ``rfx/geometry/rasterize_grid.py::coords_from_nonuniform_grid``)
-    # uses a single ``grid.cpml_layers`` offset for every axis;
-    # when a fully PEC-bounded axis is shorter than
-    # ``cpml_layers + 1`` cells the offset slice hits IndexError.
-    # Dropping that axis from ``cpml_axes`` keeps the physical
-    # grid identical (PEC faces already have pad=0) but zeroes the
-    # offset so the rasteriser snaps cells to 0 cleanly.
     pec_set = (self._boundary_spec.pec_faces()
                if self._boundary_spec is not None else None) or set()
     pmc_set = (self._boundary_spec.pmc_faces()
@@ -903,8 +812,6 @@ def _compute_waveguide_s_matrix_nu(
         if ax not in (self._periodic_axes or "")
         and not _axis_fully_closed(ax)
     )
-    # Missing z profiles are synthesized locally, preserving the declared
-    # auto mesh and its cached resolution throughout device/reference runs.
     grid = self._build_nonuniform_grid(cpml_axes=cpml_axes)
     if n_steps is None:
         n_steps = steps_for_periods(grid.dt, self._freq_max, num_periods)
@@ -919,7 +826,6 @@ def _compute_waveguide_s_matrix_nu(
     warn_power_waves(medium_cfgs)
     reference = _empty_waveguide_reference(self, _reference_medium(medium_cfgs, normalize))
 
-    # Frequency grid must match across ports.
     port_freqs = entries[0].freqs
     if port_freqs is None:
         port_freqs = jnp.linspace(
@@ -936,8 +842,7 @@ def _compute_waveguide_s_matrix_nu(
                 "waveguide S-matrix requires matching frequency grids on all ports"
             )
 
-    # jnp-functional: collect per-drive columns; stack after loop
-    s_columns: list[list] = []  # s_columns[drive_idx] = list of (n_freqs,) jnp arrays over recv_idx
+    s_columns: list[list] = []
     settling_runs: list[float] = []
     settling_details = []
     ref_shifts: tuple[float, ...] | None = None
@@ -954,30 +859,12 @@ def _compute_waveguide_s_matrix_nu(
             for idx, e in enumerate(original_entries)
         ]
 
-        # Device run: thread the public eps/sigma override (the
-        # traced design variable) into the device Yee update so the
-        # gradient flows from eps_override -> device fields -> flux
-        # -> S-matrix.
-        # When eps_override is None the assembled device materials
-        # are used unchanged (device fields identical); the np->jnp
-        # flux extraction below matches the prior np path to
-        # rtol<=1e-5 (float reassociation only).
-        # translate the uniform `checkpoint_segments` (K
-        # segments) → the NU runner's `checkpoint_every` (chunk size).
-        # This calculator chooses a divisor of n_steps nearest to
-        # n_steps/K. The NU runner handles non-divisors with a real tail
-        # segment; it does not pad the time record. Checkpoint ONLY the
-        # *device* run — the vacuum reference is constant in the design
-        # variable so it carries no AD tape. The √N tape win is realised
-        # under jax.grad (normalize='flux' + eps_override); plain forward
-        # is identical.
         from rfx.simulation import _nearest_divisor
         _ckpt_every = None
         if checkpoint_segments is not None and checkpoint_segments > 1:
             _ck = _nearest_divisor(n_steps, max(1, n_steps // int(checkpoint_segments)))
             if 0 < _ck < n_steps:
                 _ckpt_every = _ck
-        # The warning promises no NTFF accumulation in this calculator.
         device = declaration_variant(self, _waveguide_ports=run_entries, _ntff=None)
         dev_result = run_nonuniform_path(
             device, n_steps=n_steps,
@@ -986,7 +873,6 @@ def _compute_waveguide_s_matrix_nu(
             attach_waveguide_flux=_flux_mode, waveguide_reference_only=True,
             checkpoint_every=_ckpt_every,
         )
-        # Same active modal port and guide walls, independent vacuum physics.
         ref_variant = declaration_variant(reference, _waveguide_ports=list(run_entries))
         ref_result = run_nonuniform_path(
             ref_variant, n_steps=n_steps, attach_waveguide_flux=_flux_mode, waveguide_reference_only=True,
@@ -1000,11 +886,6 @@ def _compute_waveguide_s_matrix_nu(
                 "port on both device and reference runs"
             )
 
-        # Energy ring-down witness per drive, worst over BOTH runs of
-        # the pair -- the reference run feeds a_inc/P_inc, so its
-        # truncation corrupts the same S values (same composition as
-        # the uniform normalized/flux lanes). NaN under tracing
-        # propagates instead of being max()-eaten.
         _sd_dev, _detail_dev = settling_db_from_port_records(
             [dev_wg[e.name] for e in original_entries],
             echo_bound=dev_result.settling_echo_bound, freq_max=self._freq_max, return_detail=True)
@@ -1017,8 +898,6 @@ def _compute_waveguide_s_matrix_nu(
         from rfx.sparams._tail_witness import combine_witness_details
         settling_details.append(combine_witness_details(_detail_dev, _detail_ref))
 
-        # Compute ref_shifts from the first drive's configs (same
-        # measured planes for every drive / run).
         if ref_shifts is None:
             shifts = []
             for entry in original_entries:
@@ -1028,9 +907,6 @@ def _compute_waveguide_s_matrix_nu(
                 reference_planes.append(desired)
                 shifts.append(desired - planes["reference"])
             ref_shifts = tuple(shifts)
-            # The same final configs, kept for the post-solve S21
-            # phase residual below (its beta ingredients are the
-            # extractor's own f_cutoff / dt / dx, not re-derived).
             final_cfgs = [dev_wg[e.name] for e in original_entries]
 
         drive_name = original_entries[drive_idx].name
@@ -1044,12 +920,6 @@ def _compute_waveguide_s_matrix_nu(
         )
 
         if _flux_mode:
-            # Power-flux magnitude + modal phase (mirrors the
-            # uniform extract_waveguide_s_matrix_flux). Immune to
-            # the band-edge a_inc_ref denominator collapse that
-            # makes the normalize=True diagonal blow up:
-            # P_inc = |F_ref[drive]| is large and well-conditioned
-            # across the whole band, not source-spectrum-weighted.
             F_ref = ref_result.waveguide_port_flux
             F_dev = dev_result.waveguide_port_flux
             if F_ref is None or F_dev is None:
@@ -1058,15 +928,6 @@ def _compute_waveguide_s_matrix_nu(
                     "per-port flux spectra; run_nonuniform_path did "
                     "not return waveguide_port_flux."
                 )
-            # jnp-native:
-            # no np.asarray() concretization — keeps the whole flux
-            # extraction on the AD tape so an eps_override-traced
-            # device run yields finite gradients through the
-            # S-matrix. Uses the DOUBLE-WHERE trick at sqrt(0) /
-            # angle(0) (guard the INPUT, not just the output): a
-            # single jnp.where still leaks NaN grad through the dead
-            # branch. Forward values are identical
-            # to the prior np version for P_inc / P > 0.
             P_inc = jnp.abs(F_ref[drive_idx])
             safe_P_inc = jnp.where(
                 P_inc > 1e-60, P_inc, jnp.ones_like(P_inc)
@@ -1077,9 +938,6 @@ def _compute_waveguide_s_matrix_nu(
                 _, b_recv_dev = extract_waveguide_port_waves(
                     dev_wg[recv_name], ref_shift=ref_shifts[recv_idx],
                 )
-                # AD-safe angle (double-where): angle() has an
-                # undefined gradient at 0; angle(1)=0 matches
-                # np.angle(0)=0 so the primal is unchanged.
                 defined = power_wave_pair(dev_wg[recv_name], ref_wg[drive_name])
                 ratio = finite_wave_ratio(b_recv_dev, safe_a_inc, defined)
                 ratio_ok = jnp.abs(ratio) > 0.0
@@ -1090,11 +948,6 @@ def _compute_waveguide_s_matrix_nu(
                     P_num = jnp.abs(F_ref[drive_idx] - F_dev[drive_idx])
                 else:
                     P_num = jnp.abs(F_dev[recv_idx])
-                # AD-safe sqrt (double-where): a perfect match/null
-                # makes the power ratio exactly 0, where
-                # d(sqrt)/dx = inf would leak 0*inf=nan through the
-                # backward pass; primal stays exactly sqrt(x) for
-                # x>0 and exactly 0 at x=0.
                 p_ratio = _flux_power_ratio(
                     jnp.where(defined, P_num, 0), jnp.where(defined, safe_P_inc, 1),
                 )
@@ -1121,8 +974,6 @@ def _compute_waveguide_s_matrix_nu(
             )
             b_out_ref.append(b_ref)
             b_out_dev.append(b_dev)
-        # The lower transmission floor preserves the graded lane's
-        # small-signal guard; the diagonal keeps its existing floor.
         s_columns.append(assemble_normalized_waveguide_column(
             b_out_dev, b_out_ref, a_inc_ref, drive_idx,
             port_cfgs=[dev_wg[e.name] for e in original_entries],
@@ -1130,10 +981,6 @@ def _compute_waveguide_s_matrix_nu(
         ))
 
 
-    # The ring-down witness covers the NU lane -- same aggregate truncation warning and settling_db
-    # field as the uniform single-mode lanes. NaN entries (traced
-    # AD runs) are skipped by the warner's finite mask; the array itself
-    # is always attached for the record.
     settling_db = np.asarray(settling_runs, dtype=float)
     _warn_if_ringdown_truncated(
         settling_db, tuple(e.name for e in original_entries), witnesses=settling_details,
@@ -1142,8 +989,6 @@ def _compute_waveguide_s_matrix_nu(
     _s_params_nu = jnp.stack(
         [jnp.stack(col) for col in s_columns], axis=1)
     _reference_planes_nu = np.asarray(reference_planes, dtype=float)
-    # Post-solve discretization witness (post-v1.8 plan item 5), same
-    # banner and same field as the uniform lane. Report-only.
     _ph_rms_nu, _ph_meta_nu = _waveguide_s21_phase_residual(
         _s_params_nu, port_freqs, _reference_planes_nu, final_cfgs or [],
         normalize=normalize,
@@ -1158,39 +1003,17 @@ def _compute_waveguide_s_matrix_nu(
         s21_phase_residual_deg_rms=_ph_rms_nu,
         s21_phase_residual_meta=_ph_meta_nu,
     )
-    # Finalize here, where the extraction's resolved modal configs are still
-    # available, rather than using the outer preflight's best-effort configs.
     return _finalize_sparam_result(
         result,
         refused_positions=_refused_waveguide_positions(final_cfgs),
         extractor="compute_waveguide_s_matrix",
         strict=strict_passivity,
         check_reciprocity=True,
-        # normalize=False carries documented Yee-dispersion + band-edge
-        # |S11| overshoot (validated paths reach ~1.4-1.7), so use a
-        # loose bound there that still catches gross extractor bugs
-        # (|S11|>>1); reference subtraction / flux use the tighter bound.
         passivity_tol=2.0 if normalize is False else 0.10,
     )
 
 
-# ---------------------------------------------------------------------------
-# Pre-move ``__qualname__``, restored explicitly.
-#
-# Both functions above were ``def``s in the ``_SparamMixin`` class body, so
-# their ``__qualname__`` read ``_SparamMixin.<name>``; a module-level ``def``
-# gets the bare ``<name>`` instead. ``rfx/api/__init__.py`` rewrites exactly
-# ``_SparamMixin.<name>`` -> ``Simulation.<name>`` at class-composition time so
-# that a bad keyword argument reports ``Simulation.compute_waveguide_s_matrix()
-# got an unexpected keyword argument``, and it SKIPS any function whose
-# qualname does not match that pattern. Leaving the bare name here would
-# therefore change those TypeError messages — a user-visible behaviour change
-# in a pure code-motion step. ``tests/unit/autodiff/test_design_mask_removed.py
-# ::test_no_public_simulation_method_leaks_a_mixin_class_name`` pins it.
-# ---------------------------------------------------------------------------
 compute_waveguide_s_matrix.__qualname__ = "_SparamMixin.compute_waveguide_s_matrix"
-# ``flux_mesh_entry`` wraps the calculator, and Python names the INNER function
-# in a bad-keyword TypeError; give it the name the rewrite gives the wrapper.
 compute_waveguide_s_matrix.__wrapped__.__qualname__ = "Simulation.compute_waveguide_s_matrix"
 _compute_waveguide_s_matrix_nu.__qualname__ = (
     "_SparamMixin._compute_waveguide_s_matrix_nu"
