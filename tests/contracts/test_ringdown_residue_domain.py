@@ -301,10 +301,9 @@ def test_joint_original_end_reference_and_record_end(monkeypatch, growth):
         np.exp((t-t[-1])*s[1])[:, None]*expected[1])
     np.testing.assert_allclose(detail['discarded growing'], np.abs(expected_dft[:, 0]),
                                rtol=1e-9, atol=1e-11)
-    assert observed.call_count == 1
-    assert observed.call_args.kwargs['factors'] == factors
-    assert observed.call_args.kwargs['n_ref'] == n0
-    assert observed.call_args.kwargs['fit'] is rd._fit_residues
+    observed.assert_not_called()
+    assert calls[-1][0] == (length, 1)
+    assert calls[-1][2:] == (DT, True)
 
 
 @pytest.mark.parametrize('svd', ['full', 'partial'])
@@ -320,11 +319,13 @@ def test_identify_kept_and_discarded_joint_use_one_domain(monkeypatch, svd):
     calls = _real_spy(monkeypatch)
     model = rd._identify(np.r_[np.zeros((n0, 1)), window], DT, n0, n0+length,
                          freq_max=10., svd=svd)
-    assert len(calls) == 2 and [len(call[1]) for call in calls] == [1, 2]
-    assert all(call[0] == (800, 1) and call[2:] == (5*DT, True) for call in calls)
+    assert len(calls) == 1 and len(calls[0][1]) == 2
+    assert calls[0][0] == (800, 1) and calls[0][2:] == (5*DT, True)
+    assert model.coefficient_record.raw.shape == (2, 1)
     expected_retained = _filter(window, factors)
-    expected_basis = np.exp((50+5*np.arange(800))[:, None]*DT*s[:1])*_gains(s[:1], factors, DT)
-    kept = np.linalg.lstsq(expected_basis, expected_retained, rcond=None)[0]
+    references = np.where(s.real > 0, t[-1], 0.)
+    expected_basis = np.exp(((50+5*np.arange(800))[:, None]*DT-references)*s)*_gains(s, factors, DT)
+    kept = np.linalg.lstsq(expected_basis, expected_retained, rcond=None)[0][:1]
     np.testing.assert_allclose(model.c, kept, rtol=1e-9, atol=1e-11)
     rms = np.sqrt(np.mean(np.abs(window)**2, axis=0))
     np.testing.assert_allclose(model.growing_amplitude, [expected_end/rms[0]], rtol=1e-9)
