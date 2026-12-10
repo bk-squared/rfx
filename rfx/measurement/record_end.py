@@ -1000,14 +1000,15 @@ def record_end_error(records, dt, source_end, freqs, *, identification: Identifi
     operand maps column names to weights. Identification and its channel
     diagnostics retain the original denominators, independently of the reader.
     Returned tails use the whole-record plain DFT origin, including exp(-iwNdt).
-    A reader aligns each tail with the reader's transform of a unit impulse at
-    slot zero, which carries the kernel's sampling-time factor without a second
-    copy of its E/H phase formula.
+    A reader aligns each tail with the shared host physical-clock stamp,
+    preserving the host record's double precision without another E/H phase
+    formula or a float32 conversion at a ratio's null.
     Identification operations are required; measurement imports no implementation.
     """
     from rfx.core.jax_utils import is_tracer
     from rfx.sparams._settling_groups import column_metadata
-    from rfx.measurement.dft import transform
+    from rfx.measurement.dft import host_stamp
+    from rfx.measurement.ringdown_tail import plain_dft
 
     records = tuple(records)
     tails: dict[str, tuple] = {}
@@ -1050,8 +1051,8 @@ def record_end_error(records, dt, source_end, freqs, *, identification: Identifi
     spectra, aligned_tails, sigma = {}, {}, {}
     for name, y in columns.items():
         kind, factor = reader['sampling'].get(name, ('E', 1.))
-        spectra[name] = factor * np.asarray(transform(y, bins, dt, kind))
-        stamp = factor * np.asarray(transform(np.ones(1, dtype=y.dtype), bins, dt, kind)) / dt
+        stamp = factor * host_stamp(bins, dt, (kind,))[:, 0]
+        spectra[name] = stamp * plain_dft(y, dt, bins)
         pair = tails.get(name, (np.zeros(bins.size, complex),) * 2)
         aligned_tails[name] = tuple(stamp * t for t in pair)
         eps = np.finfo(y.real.dtype).eps
