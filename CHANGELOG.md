@@ -7641,7 +7641,7 @@ re-run for this entry. Artifacts: `tests/oracle/test_waveguide_chain_battery.py`
 `tests/unit/geometry/test_waveguide_chain_battery_geometry.py`,
 `tests/fixtures/waveguide_chain_battery/fixture.json`,
 `docs/design_notes/waveguide_chain_battery_predeclaration.md`, and the
-`tests/_waveguide_fd_samples.py` /
+`scripts/diagnostics/waveguide_chain_battery_measure.py` /
 `scripts/vessl_waveguide_chain_battery.yaml` pair that produced it.
 
 ### Changed — `normalize="flux"` waveguide S-matrix now follows `JAX_ENABLE_X64` (v1.8 chain closure, WP1)
