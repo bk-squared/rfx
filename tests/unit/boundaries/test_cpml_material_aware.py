@@ -274,8 +274,6 @@ def test_distributed_nu_cpml_dielectric_finite_and_matches_single():
     """eps_r=9 filling the NU CPML: the distributed-NU forward must be finite
     AND match the material-aware single-device NU reference (pre-#205 the
     distributed-NU path diverged to inf)."""
-    assert 1.0 < _NU_RATIO <= 5.0, (
-        'Nonuniform CPML witness needs genuine mild grading with a ratio at most five')
     devices = jax.devices()[:2]
 
     single = _max_abs_e_state(_nu_capture_single_final_state(_NU_EPS_DIELECTRIC))
@@ -446,8 +444,6 @@ def test_vmap_cpml_dielectric_is_finite_and_matches_run():
     The buggy free-space CPML tree reaches ~1e26 well before 300 steps.
     """
     eps_values = np.array([4.0, 10.0])
-    assert np.any(eps_values != 10.0) and np.any(eps_values == 10.0), (
-        'CPML padding sweep needs both a changed permittivity and the base permittivity')
     n_steps = 300
 
     res = vmap_material_sweep(

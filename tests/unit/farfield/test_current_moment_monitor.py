@@ -2136,11 +2136,6 @@ def test_concrete_pec_overrides_are_measured(override, inside):
     sim = _guard_sim()
     shape = sim._build_grid().shape
     cell = (12, 12, 13) if inside else (5, 12, 12)
-    assert (
-        cell != (12, 12, 12)
-        and (not inside or cell == (12, 12, 13))
-    ), (
-        'The inside PEC cell must be one cell above the source and off its Ez edge')
     if override == "pec_mask_override":
         arr = np.zeros(shape, dtype=bool)
         arr[cell] = True

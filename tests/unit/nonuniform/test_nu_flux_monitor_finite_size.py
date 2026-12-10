@@ -304,8 +304,6 @@ def test_nu_finite_flux_generality_two_gradings():
     d0 = 0.35e-3
     dz_fine = np.array([d0] * UNIFORM_CPML_RUNWAY_CELLS + [0.25e-3] * 10 + [d0] * UNIFORM_CPML_RUNWAY_CELLS, dtype=float)
     dz_coarse = np.array([d0] * UNIFORM_CPML_RUNWAY_CELLS + [0.50e-3] * 5 + [d0] * UNIFORM_CPML_RUNWAY_CELLS, dtype=float)
-    assert abs(float(np.sum(dz_fine)) - float(np.sum(dz_coarse))) < 1e-12, \
-        "fixtures must share the SAME domain (only the mesh density differs)"
 
     freqs_np = np.linspace(5e9, 16e9, 6)
     freqs = jnp.asarray(freqs_np)

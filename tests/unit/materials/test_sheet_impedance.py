@@ -1169,7 +1169,8 @@ def _stacked_gap_sim():
     assert all(source.position[2] != film.shape.corner_lo[2]
                for source in sim._ports for film in sim._thin_conductors), (
         "A source on a film hides the loss under test")
-    assert all((source.position, source.component) != (probe.position, probe.component)
+    grid = sim._build_grid()
+    assert all((grid.position_to_index(source.position), source.component) != (grid.position_to_index(probe.position), probe.component)
                for source in sim._ports for probe in sim._probes), (
         "An Ez source on the gap edge hides the loss under test")
     return sim
@@ -1264,7 +1265,8 @@ def _tmz_sim(kind):
     assert all(TMZ_PATCH.corner_lo[a] <= sim._probes[0].position[a] < TMZ_PATCH.corner_hi[a]
                for a in range(3)), "The patch-node probe must be inside the patch footprint"
     sim.add_probe((0.017, 0.010, 0), "ez")
-    assert sim._probes[1].position[0] > TMZ_PATCH.corner_hi[0], (
+    assert (sim._probes[1].position[0] > 0.014
+            and 0.008 <= sim._probes[1].position[1] < 0.014), (
         "The shadow probe must be behind the patch")
     return sim
 

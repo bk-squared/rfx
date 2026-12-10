@@ -13,6 +13,8 @@ take values between background and bulk.
 
 from __future__ import annotations
 
+from tests._off_node import is_off_node
+
 import numpy as np
 
 import jax.numpy as jnp
@@ -110,7 +112,7 @@ def test_compute_smoothed_eps_nonuniform_interface_values():
     eps_bulk = 4.0
     box = CsgBox((0.0, 0.0, 4.3 * dx),
                  (8 * dx, 8 * dx, 8 * dx))
-    assert not float(box.corner_lo[2] / dx).is_integer(), "lower dielectric face must lie inside a Yee voxel to exercise partial filling"
+    assert is_off_node(box.corner_lo[2], dx), "lower dielectric face must lie inside a Yee voxel to exercise partial filling"
 
     eps_ex, eps_ey, eps_ez = compute_smoothed_eps_nonuniform(
         grid, [(box, eps_bulk)], background_eps=1.0,

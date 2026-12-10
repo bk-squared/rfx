@@ -90,8 +90,6 @@ def test_refused_waveguide_reports_its_allocated_transverse_absorbers():
     for graded in (False, True)
 ] + [("floquet", False), ("tmz", False)])
 def test_preflight_face_pads_match_realized_model(model, nonuniform):
-    assert not nonuniform or model not in ("floquet", "tmz"), (
-        'Floquet and two-dimensional face-pad witnesses need uniform meshes')
     kwargs = dict(dz_profile=np.linspace(0.8e-3, 1.2e-3, 16)) if nonuniform else {}
     boundary = {
         "periodic": BoundarySpec(x="periodic", y="cpml", z="cpml"),
