@@ -128,7 +128,7 @@ def _refit_jvp(plan, primals, tangents):
     return _refit(*primals, plan), dc * mask[:, None]
 
 
-def fit_window(y, s0, dt, mask, *, pole_step, constant_poles=False, factors=()):
+def fit_window(y, s0, dt, mask, *, pole_step, constant_poles=False, factors=(), return_bounded=False):
     """Return poles, residues, initial residues and the zero pole step for one window.
 
     The private byte target is read while tracing; existing jitted functions
@@ -139,6 +139,8 @@ def fit_window(y, s0, dt, mask, *, pole_step, constant_poles=False, factors=()):
     applied to the compressed window ``Q2^H Y`` and the frozen ``Ghat``.
     """
     if factors:
+        if return_bounded:
+            return _filtered_fit(y, s0, dt, mask, factors, pole_step, constant_poles, return_bounded=True)
         return _filtered_fit(y, s0, dt, mask, factors, pole_step, constant_poles)
     frozen_y, frozen_s = jax.lax.stop_gradient(y), jax.lax.stop_gradient(s0)
     plan = _block_plan(y.shape[0], 2 * s0.size + y.shape[1], s0.dtype)
@@ -433,7 +435,7 @@ def _filtered_solve(b, s0, dt, mask, geometry, pole_step, constant_poles=False):
     return moved, c, c0, ds, status.astype(jnp.int32)
 
 
-def _filtered_fit(y, s0, dt, mask, factors, pole_step, constant_poles):
+def _filtered_fit(y, s0, dt, mask, factors, pole_step, constant_poles, *, return_bounded=False):
     """Common F(y), F(V), F(tV) objective at the original window reference.
 
     The pole step is zero in value. Its first derivative is the frozen
@@ -455,10 +457,11 @@ def _filtered_fit(y, s0, dt, mask, factors, pole_step, constant_poles):
     gain_finite = jnp.all(jnp.isfinite(raw_geometry[0])) & jnp.all(jnp.isfinite(raw_geometry[1]))
     geometry = (_filtered_safe(raw_geometry[0]), _filtered_safe(raw_geometry[1]), *raw_geometry[2:])
     moved, c, c0, ds, status = _filtered_solve(b, safe_s, dt, mask, geometry, pole_step, constant_poles)
+    bounded = c
     reference = geometry[5]
     c, c0 = c*jnp.exp(-moved*reference)[:, None], c0*jnp.exp(-safe_s*reference)[:, None]
     transport_finite = jnp.all(jnp.isfinite(c)) & jnp.all(jnp.isfinite(c0))
     finite = input_finite & filtered_finite & gain_finite & transport_finite
     status = jnp.where(finite, status, STATUS_TRACED_FIT_NONFINITE).astype(jnp.int32)
     values = tuple(jnp.where(status == 0, v, jnp.asarray(jnp.nan, v.dtype)) for v in (moved, c, c0, ds))
-    return (*values, status)
+    return (*values, status, jnp.where(status == 0, bounded, jnp.nan)) if return_bounded else (*values, status)

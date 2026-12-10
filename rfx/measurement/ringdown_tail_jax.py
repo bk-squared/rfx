@@ -46,6 +46,11 @@ def tail_dft(s, c, n_ref, n_last, dt, freqs, tail_arg=None, *, mask=None):
     freqs = np.asarray(freqs, dtype=np.float64)
     dt = float(dt)
     zN1 = jnp.asarray(np.exp(-2j * np.pi * freqs * dt * (int(n_last) + 1)), dtype=cdt)
+    if mask is not None:
+        s = jnp.where(mask, s, 0)
+        c = jnp.where(mask[:, None], c, 0)
+        if tail_arg is not None:
+            tail_arg = jnp.where(mask[None, :], tail_arg, 1)
     sdt = s * dt
     if tail_arg is None:
         logz = jnp.asarray(-2j * np.pi * freqs * dt, dtype=cdt)

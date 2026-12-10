@@ -71,6 +71,8 @@ STATUS_INCONSISTENT, STATUS_PRECONDITION = 3, 4
 STATUS_TRACED_FIT_RANK = 5
 STATUS_TRACED_POLE_STEP_RANK = 6
 STATUS_TRACED_FIT_NONFINITE = 7
+STATUS_JOINT_CAPACITY = 8
+STATUS_JOINT_BASIS_RANK = 9
 
 
 def working_dtypes():
@@ -98,7 +100,8 @@ def host_poles(identify_window, window, k_max, dt, freqs):
     ``identify_window(w)`` gets the window as a numpy array of the traced
     window's own dtype and shape, bit for bit, and returns the kept poles
     (complex, per second, at the original step), or (poles, completion mask).
-    Mask value 2 retains an unresolved pole in the fit but omits its tail. ``window`` is
+    Mask value 2 retains an unresolved kept pole without a tail; value 3
+    retains a discarded-growing joint column without a tail. ``window`` is
     ``stop_gradient``-ed here. Returns ``s (k_max,)`` in the working complex
     dtype (the real poles first, then inert ones, ``lambda = 0.5`` per step),
     ``mask (k_max,)`` in int32, ``status`` (int32):
@@ -106,7 +109,7 @@ def host_poles(identify_window, window, k_max, dt, freqs):
     :data:`STATUS_OVER_BUDGET` (more than ``k_max`` poles), on either failure
     with an all-zero mask; and ``tail_arg (nf, k_max)``, ``s dt + log z`` at
     ``freqs`` formed in float64 on the host and then cast (see the module
-    docstring, TAIL). ``count`` is the kept count before padding or budget
+    docstring, TAIL). ``count`` is the active joint count before padding or budget
     rejection, or -1 if identification raised; it survives an empty failure mask.
     """
     import jax
@@ -138,7 +141,11 @@ def host_poles(identify_window, window, k_max, dt, freqs):
         status = STATUS_OK
         try:
             identified = identify_window(w)
-            poles, complete = identified if isinstance(identified, tuple) else (identified, True)
+            if isinstance(identified, tuple) and len(identified) == 3:
+                poles, complete, role = identified
+            else:
+                poles, complete = identified if isinstance(identified, tuple) else (identified, True)
+                role = getattr(identified, "role", np.zeros(np.size(poles), np.int32))
             s = np.asarray(poles, dtype=np.complex128).ravel()
         except IdentificationMemoryRefused:
             raise
@@ -147,10 +154,11 @@ def host_poles(identify_window, window, k_max, dt, freqs):
             s, status = np.zeros(0, dtype=np.complex128), STATUS_FAILED
         count = -1 if status == STATUS_FAILED else s.size
         if s.size > K:
-            s, status = np.zeros(0, dtype=np.complex128), STATUS_OVER_BUDGET
+            joint = hasattr(identified, "role") or (isinstance(identified, tuple) and len(identified) == 3)
+            s, status = np.zeros(0, dtype=np.complex128), STATUS_JOINT_CAPACITY if joint else STATUS_OVER_BUDGET
         s_out[:s.size] = s
         if s.size:
-            mask[:s.size] = np.where(complete, 1, 2)
+            mask[:s.size] = np.where(np.asarray(role) == 1, 3, np.where(complete, 1, 2))
         arg = s_out[None, :] * dt + logz[:, None]
         return (words(s_out), mask, np.asarray(status, dtype=np.int32), words(arg),
                 np.asarray(count, dtype=np.int32))
@@ -328,18 +336,34 @@ def completion(y, dt, freqs, n_start, s0, mask, tail_arg, *, plain=None,
     yw = y[n_start:]
     Yw = yw.astype(cdt)
     tail_mask = mask == 1
-    mask = (mask > 0).astype(rdt)
+    role = jnp.where(mask == 0, -1, jnp.where(mask == 3, 1, 0))
+    joint_active = mask > 0
+    mask = ((mask > 0) & ((role == 0) | bool(factors))).astype(rdt)
     mask_c = mask.astype(cdt)
 
     from rfx.measurement.ringdown_blocked import fit_window
 
-    fitted = fit_window(Yw, s0, dt, mask_c, pole_step=_pole_step,
-                        constant_poles=mutation == "poles_constant", factors=factors)
+    fit_poles = jnp.where(mask > 0, s0, jnp.log(INERT_LAMBDA)/dt)
+    fitted = fit_window(Yw, fit_poles, dt, mask_c, pole_step=_pole_step,
+                        constant_poles=mutation == "poles_constant", factors=factors, return_bounded=bool(factors))
     if factors:
-        s, c, c0, ds, fit_status = fitted
+        s, c, c0, ds, fit_status = fitted[:5]
     else:
         s, c, c0, ds = fitted
         fit_status = jnp.asarray(STATUS_OK, jnp.int32)
+        s = jnp.where(role == 1, s0, s)
+    from rfx.measurement.ringdown_joint import JointCoefficients, traced_diagnostics, traced_raw
+    reference = jax.lax.stop_gradient(jnp.where(s0.real > 0, (len(Yw)-1)*dt, 0.))
+    filtered = fitted[5] if len(fitted) == 6 else c*jnp.exp(s*reference)[:, None]
+    raw, raw_status = traced_raw(Yw, s, dt, joint_active.astype(cdt))
+    if not factors:
+        filtered = raw
+    if factors:
+        fit_status = jnp.where(fit_status == 0, raw_status, fit_status)
+    sigma, identified = traced_diagnostics(yw, s, dt, factors, filtered, joint_active) if factors else (
+        jnp.zeros_like(filtered.real), jnp.ones(filtered.shape, bool))
+    record = JointCoefficients(filtered, raw, sigma, identified, role, reference, joint_active, tail_mask,
+                               n_start, dt, tuple(factors))
     if mutation == "hold_residues":
         c = jax.lax.stop_gradient(c)
 
@@ -357,5 +381,5 @@ def completion(y, dt, freqs, n_start, s0, mask, tail_arg, *, plain=None,
         return spectra
     aux = {"s_pencil": s0, "mask": mask, "delta_s": ds, "s": s, "c": c, "c0": c0,
            "n_real": jnp.sum(mask), "k_max": K, "n_start": n_start, "n_record": n,
-           "fit_status": fit_status}
+           "fit_status": fit_status, "coefficient_record": record}
     return spectra, aux

@@ -260,7 +260,7 @@ def traced_probe_completion(plan, result, channels):
 
     stamp = jnp.asarray(probe_stamp(plan, dt), dtype=cdt)
     plain = plain_dft(Y, dt, bins)
-    out, status, counts, budgets, poles, masks = [], [], [], [], [], []
+    out, status, counts, budgets, poles, masks, records = [], [], [], [], [], [], []
     for n0 in (plan.n_start, plan.n_long):
         factors, _retained = rd._identification_plan(n - n0, dt, ref_hz, Y.shape[1])
         k_max = min(rd.static_pole_bound(n - n0, Y.shape[1], dt, ref_hz), rd.TRACED_POLE_BUDGET)
@@ -273,7 +273,8 @@ def traced_probe_completion(plan, result, channels):
         factor = jnp.where(st == rj.STATUS_OK, 1.0, jnp.nan).astype(rdt)
         out.append(normalized(plan, spectra * stamp * factor, cdt))
         poles.append(aux["s"] * factor)
-        masks.append(mask)
+        masks.append(jnp.where(mask == 3, 0, mask))
+        records.append(aux.get("coefficient_record"))
         status.append(st)
         counts.append(count)
         budgets.append(k_max)
@@ -285,4 +286,4 @@ def traced_probe_completion(plan, result, channels):
         jnp.stack(status), consistency, jnp.stack(counts), jnp.asarray(budgets), ctx,
         poles=poles[0], poles_long=poles[1], pole_mask=masks[0], pole_mask_long=masks[1],
         probe_spectra=out[0], probe_spectra_long=out[1], cells=cells,
-        echo_index=result.settling_echo_bound)
+        echo_index=result.settling_echo_bound, coefficient_records=tuple(records))

@@ -445,8 +445,8 @@ def identify(series, dt, n_start, n_stop, *, freq_max, guard=0.9,
     Method steps 2-5 of the module docstring. ``guard=None`` turns the
     transition-band guard off (for tests of the guard itself). The poles the
     pencil discards as growing are kept aside (``s_growing``) and sized by a
-    residue fit made jointly with the kept poles (``growing_amplitude``); the
-    completion itself uses the kept poles' own fit.
+    raw joint fit (``growing_amplitude``); above factor 1 completion uses
+    the kept slice of the filtered joint fit over the same columns.
     """
     return _identify(series, dt, n_start, n_stop, freq_max=freq_max, guard=guard,
                      sv_rel=sv_rel, unit_tol=unit_tol, svd="full")
@@ -550,67 +550,16 @@ def _extract_identification(series, dt, n_start, n_stop, *, freq_max, guard,
     return _IdentificationWindow(win, Yd, factors, D, dt, freq_max, n_start, extracted)
 
 
-def _identify_completion_poles(series, dt, n_start, n_stop, *, n_record, freq_max,
-                              guard=0.9, sv_rel=1.0e-6, unit_tol=1.0e-6):
-    """Extract traced callback poles without host residues or their refusals.
-
-    The callback retains the base original-window fit memory check. Its
-    traced fit owns its own unchanged allocation and derivative rules.
-    """
-    from rfx.measurement.ringdown_resolution import completion_poles
-
-    found = _extract_identification(
-        series, dt, n_start, n_stop, freq_max=freq_max, guard=guard,
-        sv_rel=sv_rel, unit_tol=unit_tol)
-    lam_dec, rank, _lam_grow, _n_invalid, _sv = found.extracted
-    _check_identification_memory(
-        len(found.window), found.retained.shape, r=rank,
-        bound=IDENTIFY_MEMORY_BOUND_BYTES, pencil_parameter=PENCIL_PARAMETER)
-    s, _n_guard = _to_original_rate(lam_dec, found.D, found.dt, guard)
-    return completion_poles(_CompletionPoleView(s, found.dt, found.D), n_record, unit_tol)
+def _identify_completion_poles(*args, **kwargs):
+    """Canonical extracted joint poles, completion mask and roles."""
+    from rfx.measurement.ringdown_joint import identify_completion_poles
+    return identify_completion_poles(*args, **kwargs)
 
 
-def _identify(series, dt, n_start, n_stop, *, freq_max, guard=0.9,
-              sv_rel=1.0e-6, unit_tol=1.0e-6, svd="full") -> RingdownModel:
-    """Shared identification; only post-run settling requests the partial SVD."""
-    found = _extract_identification(
-        series, dt, n_start, n_stop, freq_max=freq_max, guard=guard,
-        sv_rel=sv_rel, unit_tol=unit_tol, svd=svd)
-    win, Yd, factors, D, dt, freq_max, n_start, extracted = found
-    lam_dec, rank, lam_grow, n_invalid, sv = extracted
-    if factors:
-        _check_identification_memory(
-            win.shape[0], Yd.shape, r=rank, bound=IDENTIFY_MEMORY_BOUND_BYTES,
-            pencil_parameter=PENCIL_PARAMETER, factors=factors)
-    else:
-        _check_identification_memory(
-            win.shape[0], Yd.shape, r=rank, bound=IDENTIFY_MEMORY_BOUND_BYTES,
-            pencil_parameter=PENCIL_PARAMETER)
-    s, n_guard = _to_original_rate(lam_dec, D, dt, guard)
-    c = (_fit_host_residue_domain(win, s, dt, factors=factors, n_ref=n_start,
-                                  retained=Yd).coefficients if factors
-         else _fit_residues(win, s, dt))
-    rms = np.sqrt(np.mean(np.abs(win) ** 2, axis=0))
-    rms_safe = np.where(rms > 0, rms, 1.0)
-    amplitude = (np.max(np.abs(c) / rms_safe[None, :], axis=1) if s.size
-                 else np.zeros(0))
-    s_grow = np.log(np.asarray(lam_grow, dtype=np.complex128)) / (D * dt)
-    g = np.zeros(s_grow.size)
-    if s_grow.size:
-        joint_s = np.concatenate([s, s_grow])
-        c_joint = (_fit_host_residue_domain(
-            win, joint_s, dt, factors=factors, n_ref=n_start,
-            retained=Yd, column_reference=True).coefficients if factors else
-            _fit_residues(win, joint_s, dt, column_reference=True))[s.size:]
-        at_end = np.abs(c_joint)
-        g = np.max(at_end / rms_safe[None, :], axis=1)
-    return RingdownModel(
-        s=s, c=c, n_ref=n_start, dt=dt, freq_max=freq_max,
-        guard=None if guard is None else float(guard), factors=factors, D=D,
-        rank=int(rank), n_window=int(win.shape[0]), n_decimated=int(Yd.shape[0]),
-        n_growing_discarded=int(s_grow.size), n_invalid=int(n_invalid),
-        n_guard_dropped=n_guard, singular_values=sv, amplitude=amplitude,
-        s_growing=s_grow, growing_amplitude=g, window_rms=rms)
+def _identify(*args, **kwargs):
+    """Shared identification and role-specific joint coefficient tables."""
+    from rfx.measurement.ringdown_joint import identify
+    return identify(*args, **kwargs)
 
 
 class TwoWindowWitness(NamedTuple):
@@ -2118,6 +2067,12 @@ def gradient_witness(grad, grad_other, *, against: str = "early_start",
                 "witness of this gradient is the same gradient from a record "
                 "1.5-2x longer: gradient_witness(g, g_longer, against='longer_record')",
                 judged=False)
+    from rfx.measurement.ringdown_joint import gradient_boundary
+    boundary = gradient_boundary(ringdown) if against == "early_start" else None
+    if boundary is not None:
+        return RingdownWitness(name, math.nan, float(bar), False, rule,
+            f"not formed: {boundary}; use the same gradient from a record 1.5-2x longer",
+            judged=False)
     leaves_a, tree_a = jax.tree_util.tree_flatten(grad)
     leaves_b, tree_b = jax.tree_util.tree_flatten(grad_other)
     if tree_a != tree_b:
@@ -2170,6 +2125,10 @@ def _status_reason(code: int, consistency=None, *, kept_count, pole_budget) -> s
         return "the traced filtered pole-derivative system is numerically rank deficient at the working precision"
     if code == rj.STATUS_TRACED_FIT_NONFINITE:
         return "the traced filtered residue fit produced non-finite evidence or overflow at the working precision"
+    if code == rj.STATUS_JOINT_BASIS_RANK:
+        return "joint-basis-rank-loss: the raw joint residue basis is numerically rank deficient"
+    if code == rj.STATUS_JOINT_CAPACITY:
+        return f"joint-pole-capacity: J has {int(kept_count)} columns for {int(pole_budget)} slots"
     if code == rj.STATUS_OVER_BUDGET:
         return (f"the identification kept {int(kept_count)} poles, more than the "
                 f"{int(pole_budget)} slots the traced completion reserves for this window "
@@ -2331,7 +2290,7 @@ class RingdownForward(RingdownRun):
         consistency = jax.lax.stop_gradient(jnp.max(jnp.stack(worst)))
         consistent = consistency <= CONSISTENCY_BAR
         out, status, pole_counts, pole_budgets = [], [], [], []
-        poles, masks = [], []
+        poles, masks, records = [], [], []
         for n0 in (self.n_start, self.n_long):
             factors, _retained = _identification_plan(n - n0, dt, ref_hz, Y.shape[1])
             k_max = min(static_pole_bound(n - n0, Y.shape[1], dt, ref_hz),
@@ -2346,7 +2305,8 @@ class RingdownForward(RingdownRun):
             st = jnp.where(consistent, st, rj.STATUS_INCONSISTENT)
             out.append(S * jnp.where(st == rj.STATUS_OK, 1.0, jnp.nan).astype(S.real.dtype))
             poles.append(aux["s"] * jnp.where(st == rj.STATUS_OK, 1., jnp.nan))
-            masks.append(mask)
+            masks.append(jnp.where(mask == 3, 0, mask))
+            records.append(aux.get("coefficient_record"))
             status.append(st)
             pole_counts.append(count)
             pole_budgets.append(k_max)
@@ -2358,7 +2318,8 @@ class RingdownForward(RingdownRun):
                                      jnp.stack(pole_counts), jnp.asarray(pole_budgets), ctx,
                                      poles=poles[0], poles_long=poles[1],
                                      pole_mask=masks[0], pole_mask_long=masks[1],
-                                     cells=cells, echo_index=result.settling_echo_bound)
+                                     cells=cells, echo_index=result.settling_echo_bound,
+                                     coefficient_records=tuple(records))
 
 
 _LAZY_EXPORTS = {

@@ -625,12 +625,8 @@ def _pole_contributions(model, series, bins, denominator, record_s, *, identific
     joint = None
     if indices['discarded growing']:
         joint_s = np.concatenate([model.s, model.s_growing])
-        if model.factors:
-            if identification._fit_residue_domain is None:
-                raise ValueError('retained-basis numerical failure: missing host domain operation')
-            joint = identification._fit_residue_domain(
-                window, joint_s, model.dt, factors=model.factors, n_ref=model.n_ref,
-                column_reference=True, fit=_fit_residues).coefficients[len(model.s):]
+        if model.coefficient_record is not None:
+            joint = model.coefficient_record.raw[model.coefficient_record.role == 1]
         else:
             joint = _fit_residues(window, joint_s, model.dt,
                                   column_reference=True)[len(model.s):]
@@ -884,9 +880,8 @@ def _channel_tail_witness(records, dt, source_end, freqs, *, identification: Ide
                     raise ValueError("no post-source variation in identification window only")
                 model = identify(centered[:, active], dt, lo, hi,
                                  freq_max=max(freq_max, float(np.max(bins))))
-                residues = np.zeros((len(model.s), y.shape[1]), dtype=complex)
-                residues[:, active] = model.c
-                model = replace(model, c=residues)
+                from rfx.measurement.ringdown_joint import expand_model_channels
+                model = expand_model_channels(model, active, y.shape[1])
                 unmasked = np.where(active, denom, np.inf)
                 return model, centered, np.where(dropped, np.inf, unmasked), unmasked
 
