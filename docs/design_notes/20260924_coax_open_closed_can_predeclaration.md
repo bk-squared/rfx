@@ -90,3 +90,9 @@ one attempt per mechanism).
 Resources: VESSL, one job per arm, the VRAM-band preset `gpu-8gb` (84 × 84 × 287 cells, well under
 1 GiB of fields). JAX 0.6.2 is installed over the image before the first `import jax`. Every
 provider log is saved before a terminal run is deleted.
+
+C20 status (2026-12-10): the chain battery's open/short/load values and
+record-length comparisons cited here are stale under C20 because its 40 GHz
+drive declaration exceeded the 25.1686 GHz TE11 cutoff and used the legacy
+layout. They are historical diagnostic context, not current verdicts;
+re-measure or retirement is deferred to rfx-archive#1605.

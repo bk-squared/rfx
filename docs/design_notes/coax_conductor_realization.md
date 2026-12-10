@@ -1,5 +1,12 @@
 # How the coax lanes realize their conductors, and what the old way cost
 
+C20 status (2026-12-10): the chain battery load-derived impedance readings
+below are historical and stale under C20, not current accuracy verdicts. The
+battery used a 40 GHz drive declaration above the 25.1686 GHz TE11 cutoff and
+the legacy layout. Its one-port stages await re-measure or retirement; the
+separate conductor diagnostics remain historical cause evidence.
+
+
 > Documentation update (2026-10-03): The first row of the old-geometry impedance table below has inconsistent radius and impedance entries. Do not use that row as a quantitative reference; it has not been remeasured here.
 
 Status: the record behind the change that moved the coaxial pin and outer

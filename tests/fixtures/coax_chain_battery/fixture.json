@@ -37247,7 +37247,11 @@
     0.9999980672866223,
     1.0000174104516133
    ],
-   "judged": true
+   "judged": true,
+   "stale_under_c20": {
+    "date": "2026-12-10",
+    "reason": "drive band above the TE11 cutoff (40 GHz vs 25.1686 GHz) and the legacy layout"
+   }
   },
   "short_rung6": {
    "dut": "short",
@@ -38968,7 +38972,11 @@
     0.9999998739127072,
     1.0000148675395744
    ],
-   "judged": true
+   "judged": true,
+   "stale_under_c20": {
+    "date": "2026-12-10",
+    "reason": "drive band above the TE11 cutoff (40 GHz vs 25.1686 GHz) and the legacy layout"
+   }
   },
   "short_rung9": {
    "dut": "short",
@@ -40689,7 +40697,11 @@
     0.9999984972024284,
     1.0000211718692638
    ],
-   "judged": true
+   "judged": true,
+   "stale_under_c20": {
+    "date": "2026-12-10",
+    "reason": "drive band above the TE11 cutoff (40 GHz vs 25.1686 GHz) and the legacy layout"
+   }
   },
   "open_rung4": {
    "dut": "open",
@@ -42410,7 +42422,11 @@
     0.9923678083336804,
     1.0000127025392453
    ],
-   "judged": true
+   "judged": true,
+   "stale_under_c20": {
+    "date": "2026-12-10",
+    "reason": "drive band above the TE11 cutoff (40 GHz vs 25.1686 GHz) and the legacy layout"
+   }
   },
   "open_rung6": {
    "dut": "open",
@@ -44131,7 +44147,11 @@
     0.9924880221777076,
     1.0000527247640678
    ],
-   "judged": true
+   "judged": true,
+   "stale_under_c20": {
+    "date": "2026-12-10",
+    "reason": "drive band above the TE11 cutoff (40 GHz vs 25.1686 GHz) and the legacy layout"
+   }
   },
   "open_rung9": {
    "dut": "open",
@@ -45852,7 +45872,11 @@
     0.9923322809530762,
     1.0000651401400806
    ],
-   "judged": true
+   "judged": true,
+   "stale_under_c20": {
+    "date": "2026-12-10",
+    "reason": "drive band above the TE11 cutoff (40 GHz vs 25.1686 GHz) and the legacy layout"
+   }
   },
   "r25_rung4": {
    "dut": "r25",
@@ -47574,7 +47598,11 @@
     0.1031706036963552,
     0.10630170010434
    ],
-   "judged": true
+   "judged": true,
+   "stale_under_c20": {
+    "date": "2026-12-10",
+    "reason": "drive band above the TE11 cutoff (40 GHz vs 25.1686 GHz) and the legacy layout"
+   }
   },
   "r25_rung6": {
    "dut": "r25",
@@ -49296,7 +49324,11 @@
     0.10301290997905153,
     0.10494206311721156
    ],
-   "judged": true
+   "judged": true,
+   "stale_under_c20": {
+    "date": "2026-12-10",
+    "reason": "drive band above the TE11 cutoff (40 GHz vs 25.1686 GHz) and the legacy layout"
+   }
   },
   "r25_rung9": {
    "dut": "r25",
@@ -51018,7 +51050,11 @@
     0.10295791016888865,
     0.10445966399383795
    ],
-   "judged": true
+   "judged": true,
+   "stale_under_c20": {
+    "date": "2026-12-10",
+    "reason": "drive band above the TE11 cutoff (40 GHz vs 25.1686 GHz) and the legacy layout"
+   }
   },
   "r100_rung4": {
    "dut": "r100",
@@ -52740,7 +52776,11 @@
     0.11623674019427067,
     0.11936839741663606
    ],
-   "judged": true
+   "judged": true,
+   "stale_under_c20": {
+    "date": "2026-12-10",
+    "reason": "drive band above the TE11 cutoff (40 GHz vs 25.1686 GHz) and the legacy layout"
+   }
   },
   "r100_rung6": {
    "dut": "r100",
@@ -54462,7 +54502,11 @@
     0.11866298549087385,
     0.11967821434136923
    ],
-   "judged": true
+   "judged": true,
+   "stale_under_c20": {
+    "date": "2026-12-10",
+    "reason": "drive band above the TE11 cutoff (40 GHz vs 25.1686 GHz) and the legacy layout"
+   }
   },
   "r100_rung9": {
    "dut": "r100",
@@ -56184,7 +56228,11 @@
     0.11973172229774812,
     0.12016810617118745
    ],
-   "judged": true
+   "judged": true,
+   "stale_under_c20": {
+    "date": "2026-12-10",
+    "reason": "drive band above the TE11 cutoff (40 GHz vs 25.1686 GHz) and the legacy layout"
+   }
   }
  },
  "ladder": {
@@ -57401,7 +57449,11 @@
     }
    ],
    "coarsest_rung_within_bar": "short_rung4",
-   "judged": true
+   "judged": true,
+   "stale_under_c20": {
+    "date": "2026-12-10",
+    "reason": "drive band above the TE11 cutoff (40 GHz vs 25.1686 GHz) and the legacy layout"
+   }
   },
   "open": {
    "rungs_annulus_cells": [
@@ -57626,7 +57678,11 @@
     }
    ],
    "coarsest_rung_within_bar": "open_rung4",
-   "judged": true
+   "judged": true,
+   "stale_under_c20": {
+    "date": "2026-12-10",
+    "reason": "drive band above the TE11 cutoff (40 GHz vs 25.1686 GHz) and the legacy layout"
+   }
   },
   "r25": {
    "rungs_annulus_cells": [
@@ -57851,7 +57907,11 @@
     }
    ],
    "coarsest_rung_within_bar": "r25_rung4",
-   "judged": true
+   "judged": true,
+   "stale_under_c20": {
+    "date": "2026-12-10",
+    "reason": "drive band above the TE11 cutoff (40 GHz vs 25.1686 GHz) and the legacy layout"
+   }
   },
   "r100": {
    "rungs_annulus_cells": [
@@ -58076,7 +58136,11 @@
     }
    ],
    "coarsest_rung_within_bar": "r100_rung4",
-   "judged": true
+   "judged": true,
+   "stale_under_c20": {
+    "date": "2026-12-10",
+    "reason": "drive band above the TE11 cutoff (40 GHz vs 25.1686 GHz) and the legacy layout"
+   }
   }
  },
  "identity": {
@@ -61125,7 +61189,11 @@
     "within": true,
     "ruling": "identity_within_the_traced_path"
    }
-  ]
+  ],
+  "stale_under_c20": {
+   "date": "2026-12-10",
+   "reason": "drive band above the TE11 cutoff (40 GHz vs 25.1686 GHz) and the legacy layout"
+  }
  },
  "adfd": {
   "two_port": {
@@ -61303,6 +61371,10 @@
     "bead_n_cells": 16,
     "bead_length_realized_m": 0.005679999999999999,
     "bead_inside_probe_gap": true
+   },
+   "stale_under_c20": {
+    "date": "2026-12-10",
+    "reason": "drive band above the TE11 cutoff (40 GHz vs 25.1686 GHz) and the legacy layout"
    }
   },
   "one_port": {
@@ -61445,6 +61517,10 @@
       "peak_pool_bytes": 38281412608
      }
     }
+   },
+   "stale_under_c20": {
+    "date": "2026-12-10",
+    "reason": "drive band above the TE11 cutoff (40 GHz vs 25.1686 GHz) and the legacy layout"
    }
   }
  },
@@ -64550,7 +64626,11 @@
   ],
   "max_rotation_s11_residual_rad": 0.007155410860594791,
   "max_rotation_s11_residual_opposite_sign_rad": 1.3802464227659184,
-  "bar_magnitude_db": 2.0
+  "bar_magnitude_db": 2.0,
+  "stale_under_c20": {
+   "date": "2026-12-10",
+   "reason": "drive band above the TE11 cutoff (40 GHz vs 25.1686 GHz) and the legacy layout"
+  }
  },
  "pilot": {
   "provenance": {
@@ -64773,6 +64853,10 @@
    "max_abs_diff": 1.9684659540037225e-05,
    "max_db_diff": 0.0008187822764611496,
    "what": "the pre-declaration's full-cross-section bead against the dielectric annulus alone; outside the shell the line is screened, so this measures whether that matters"
+  },
+  "stale_under_c20": {
+   "date": "2026-12-10",
+   "reason": "drive band above the TE11 cutoff (40 GHz vs 25.1686 GHz) and the legacy layout"
   }
  },
  "record_length_invariance": {
@@ -65965,7 +66049,11 @@
     11800000512.0,
     11900000256.0,
     12000000000.0
-   ]
+   ],
+   "stale_under_c20": {
+    "date": "2026-12-10",
+    "reason": "drive band above the TE11 cutoff (40 GHz vs 25.1686 GHz) and the legacy layout"
+   }
   },
   "thru": {
    "lane": "two_port",
@@ -67156,7 +67244,11 @@
     11800000512.0,
     11900000256.0,
     12000000000.0
-   ]
+   ],
+   "stale_under_c20": {
+    "date": "2026-12-10",
+    "reason": "drive band above the TE11 cutoff (40 GHz vs 25.1686 GHz) and the legacy layout"
+   }
   },
   "short": {
    "lane": "one_port",
@@ -67567,6 +67659,10 @@
     "base": 9.19472865838332e-05,
     "doubled": 0.0001296358949074498,
     "closed_form_abs_gamma": 1.0
+   },
+   "stale_under_c20": {
+    "date": "2026-12-10",
+    "reason": "drive band above the TE11 cutoff (40 GHz vs 25.1686 GHz) and the legacy layout"
    }
   },
   "open": {
@@ -67978,6 +68074,10 @@
     "base": 0.03342880647187794,
     "doubled": 0.03343181034006999,
     "closed_form_abs_gamma": 1.0
+   },
+   "stale_under_c20": {
+    "date": "2026-12-10",
+    "reason": "drive band above the TE11 cutoff (40 GHz vs 25.1686 GHz) and the legacy layout"
    }
   },
   "r25": {
@@ -68389,6 +68489,10 @@
     "base": 0.07095471033896317,
     "doubled": 0.07096937011906057,
     "closed_form_abs_gamma": 0.32057273079595533
+   },
+   "stale_under_c20": {
+    "date": "2026-12-10",
+    "reason": "drive band above the TE11 cutoff (40 GHz vs 25.1686 GHz) and the legacy layout"
    }
   },
   "r100": {
@@ -68800,6 +68904,10 @@
     "base": 0.01704880154183286,
     "doubled": 0.017039192210555498,
     "closed_form_abs_gamma": 0.3459729688469563
+   },
+   "stale_under_c20": {
+    "date": "2026-12-10",
+    "reason": "drive band above the TE11 cutoff (40 GHz vs 25.1686 GHz) and the legacy layout"
    }
   }
  },
@@ -68868,7 +68976,11 @@
     "z0_numerical_mean_ohm": 48.69848884058655,
     "z0_frac_vs_analytic": 0.0022039836421768456
    }
-  ]
+  ],
+  "stale_under_c20": {
+   "date": "2026-12-10",
+   "reason": "drive band above the TE11 cutoff (40 GHz vs 25.1686 GHz) and the legacy layout"
+  }
  },
  "controls": {
   "thru_at_the_committed_step_count": {
@@ -69834,7 +69946,11 @@
     9.965246295415317e-06,
     1.145498974263686e-05
    ],
-   "max_column_power": 0.999992764494023
+   "max_column_power": 0.999992764494023,
+   "stale_under_c20": {
+    "date": "2026-12-10",
+    "reason": "drive band above the TE11 cutoff (40 GHz vs 25.1686 GHz) and the legacy layout"
+   }
   }
  }
 }

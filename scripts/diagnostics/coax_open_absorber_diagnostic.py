@@ -501,6 +501,10 @@ def stage_assemble(args, out: Path, artifact_out: Path) -> None:
         records[f"{arm}_rung{rung}_u{units:g}"] = rec
 
     battery_fix = json.loads((battery.REPO / BATTERY_ARTIFACT).read_text())
+    for key in ("open_rung4", "open_rung6", "open_rung9", "short_rung9"):
+        battery.require_current(battery_fix["solves"][key], key)
+    battery.require_current(battery_fix["record_length_invariance"]["open"],
+                            "open record-length invariance")
     art = {
         "schema": SCHEMA, "schema_version": SCHEMA_VERSION,
         "what": ("The one-port lane's open end at three board layouts besides the "

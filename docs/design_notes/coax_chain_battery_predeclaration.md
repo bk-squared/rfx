@@ -1,5 +1,12 @@
 # Coaxial chain battery — pre-declaration (reduced v2.0 form)
 
+C20 status (2026-12-10): the one-port, doubled-record, record-length,
+pilot, identity, plane and AD/FD numbers and verdicts in the historical
+sections below are stale under C20 (40 GHz drive declaration above the
+25.1686 GHz TE11 cutoff and legacy layout). Addendum 4 defines the current
+six-solve scope; deferred stages are retained for later re-measure or retirement.
+
+
 Status: written BEFORE the first battery solve. Contract:
 [`chain_closure_contract.md`](chain_closure_contract.md), section "The v2.0 battery for
 lumped/wire, MSL and coax". The verdict numbers are that section's, with the
@@ -171,8 +178,10 @@ Addendum (2026-09-25): re-run after both coax lanes absorb on all three axes (is
 
 ## Addendum 4 (2026-12-10, C20 physical layout; before the re-measure)
 
-Written before any solve of the migrated battery. The following replaces the legacy
-axial layout, not the battery's physics or its bars.
+Written before any solve of the migrated battery. A3 authorizes exactly six
+solves: two-port thru and bead, each at annulus-cell rungs 4, 6 and 9, and
+their three-rung trends. No other stage is re-measured in this PR. The following
+replaces the legacy axial layout; every bar and ruling stays unchanged.
 
 13. **The declared maximum is below the first higher-mode cutoff.** C20 refuses
     `freq_max` at or above the TE11 cutoff. The old 40 GHz declaration exceeds this
@@ -183,8 +192,9 @@ axial layout, not the battery's physics or its bars.
     is retained. Neither calculator is passed probe count, start or spacing:
     both use C20's twelve physical planes.
 14. **The boards hold the physical probe arrays and the bead's uniform leads.**
-    Both main boards are now 8 x 8 x 80 mm (previously two-port 60 mm and
-    one-port 40 mm in z). The following are literals from `coax_plane_rule` and
+    The two-port board is now 8 x 8 x 80 mm (previously 60 mm in z).
+    The retained table also records the proposed 80 mm one-port layout for
+    context only; no one-port solve is authorized here. The following are literals from `coax_plane_rule` and
     the realized grids, before time stepping. Cell indices include the 16-cell
     absorber at each z end; physical positions below exclude that pad. The
     realized grid length is the node span outside the pads, including its last
@@ -219,45 +229,60 @@ axial layout, not the battery's physics or its bars.
     | 6 | 3.076666667 / 77.390 | 3.786666667 / 76.680 | [37.393333333, 43.073333333) | 40.233333333 | 0.946666667 | 77.390 / 76.680 |
     | 9 | 2.840 / 77.468888889 | 3.313333333 / 77.153333333 | [37.393333333, 43.073333333) | 40.233333333 | 0.631111111 | 77.468888889 / 77.153333333 |
 
-    The one-port DUT offset stays four cells above the lower absorber. Record
-    units and their procedure stay unchanged: 12 traversals give 7000 / 10400 /
-    15500 steps on rungs 4 / 6 / 9; the pilot retains 4 / 8 / 12 / 16 units,
-    and claims-rung doubled records retain 24 units.
-15. **Identity, AD and translated-plane boards.** Identity uses the new main
-    two-port board, as does the plane stage. Translation remains four cells:
-    at rung 6 the shifted bead is [178, 202), z = [38.340, 44.020) mm, versus
-    [174, 198), z = [37.393333333, 43.073333333) mm in the base arm. The extra
-    admission sweep also checks rungs 4 and 9: shifted bead z intervals are
-    [39.050, 44.730) and [38.024444444, 43.704444444) mm respectively.
-    AD two-port grows from 8 x 8 x 16 mm to 8 x 8 x 80 mm, and AD one-port
-    from 8 x 8 x 20 mm to 8 x 8 x 80 mm. Both retain rung 4, 9 traversals
-    (5200 steps), and the three bins 5 / 8 / 11 GHz. Their probe counts are
-    now twelve. The AD one-port design is still the six-cell additive mid-line
-    slab: [126, 132), z = [39.050, 41.180) mm at rung 4; theta0 = 0 and
-    FD h = 0.02 are unchanged.
+    For each of the six solves, the registered port is (4, 4, 40) mm,
+    the board is 8 x 8 x 80 mm, and there are twelve planes per ladder.
+    Thru has uniform PTFE; bead uses the literal intervals above, four annulus
+    widths (5.68 mm) and eps scale 4. The unchanged 12-traversal procedure gives
+    7000 / 10400 / 15500 steps at rungs 4 / 6 / 9. No pilot or doubled record
+    is run to choose or reconfirm these values in A3.
+15. **Three-rung statement owed before any verdict.** For each DUT the report
+    must show the whole frequency curves at rungs 4, 6 and 9, their changes
+    between both refinements, the reference and whether those changes are the
+    trend physics predicts. Specifically:
 
-    **Admission limitation, not a measurement:** all main DUTs, the pilot bead
-    masks, identity arms, translated-plane arms and AD two-port FD designs are
-    admitted at rungs 4 / 6 / 9 by the no-solve layout sweep. AD one-port at
-    theta0 is uniform, but either nonzero FD slab is refused by C20:
-    `spatially non-uniform or nonpositive eps_scale on coax line cells; pass a
-    uniform positive eps_scale`. Lengthening cannot remove this refusal while
-    keeping a mid-line slab. The runner therefore stops at its initial
-    `--layout-only` check before any solve. Resolving this needs a separate
-    decision about supported solver inputs or the AD design; this addendum
-    authorizes neither change. Also, the rung-4 reverse-tape estimates are
-    191.60 GiB (two-port) and 182.85 GiB (one-port), above the unchanged 24 GiB
-    budget; the old statement that the reduced boards fit no longer applies.
-16. **Every bar and ruling is unchanged.** Line radii, PTFE fill, bead scale
-    and length, terminations and loads, drives, identity definitions, AD/FD
-    parameters, record-unit procedure, and the rulings currently in force all
-    remain as declared (including the later restoration of the open's judged
-    status). No tolerance, bound, exclusion or pass criterion is relaxed.
-    The stored fixture is not edited here; its old geometry is expected to
-    disagree with the migrated live drift lock until the cluster re-measure.
-    Before any verdict the re-measure will state, for each compared curve,
-    how it moves across all three annulus-cell rungs (4, 6, 9), the reference,
-    and whether that movement is the trend physics predicts, as required by
-    rfx v2 accuracy bar item 7. This includes magnitude, phase/electrical length,
-    reflection-zero, power/reciprocity and the record/settling comparisons;
-    a single-rung AD or identity result is not a three-mesh accuracy claim.
+    - |S21|: thru against unity and bead against the section closed form at
+      both declared and realized length; expect approach to the lossless TEM
+      transmission curve as the mesh is refined.
+    - S21 unwrapped phase slope / electrical length: fit over the read band
+      outside any transmission core at or below -20 dB, compare with the TEM
+      propagation / section transfer phase between each rung's actual reference
+      planes. Expect reduced dispersion error under refinement. The reference
+      planes move slightly between rungs; raw phase movement alone is not error.
+    - Thru |S11| and |S22|: compare each curve to the unchanged -20 dB bound,
+      not dB distance between nulls; expect small reflection remaining below
+      the bound as the mesh refines, without assuming monotone null depths.
+    - Bead reflection-zero frequency: compare the |S11|² parabolic vertex with
+      the section zero using declared and realized bead length; expect approach
+      to the physical zero, with whole-cell length effects stated explicitly.
+    - Bead |S11| (and the lock's |S22| comparison) outside zero cores: compare
+      all three curves with the section reference; expect shrinking discrepancy.
+      Retain the existing zero-core exclusion and frequency bar.
+
+    Power, reciprocity and any emitted settling witness also need their
+    three-rung statement before a current verdict. A3 provides no new
+    record-length substitute where no energy witness is emitted. Trends are
+    currently unknown: no migrated solve has run. A nonconvergent or unexpected
+    trend must be reported as such; no tolerance or ruling changes follow.
+16. **Stored stages stale under C20, dated 2026-12-10.** Carry every stored
+    short/open/r25/r100 solve at rungs 4/6/9 and their ladders, every rung-9
+    double-record / record-length-invariance entry (including thru and bead),
+    pilot, identity, plane, adfd-twoport, adfd-oneport, the legacy line-witness
+    aggregate and the fixed-step thru control unchanged apart from
+    `stale_under_c20`. Reason: drive band above the TE11 cutoff (40 GHz vs
+    25.1686 GHz) and the legacy layout. Their numbers and verdicts remain
+    historical evidence, not current support. Re-measure or retirement belongs
+    to remilab-private/rfx-archive#1605, outside this PR.
+
+    AD is deferred there because C20 refuses either nonzero FD perturbation of
+    the one-port six-cell additive mid-line slab (`spatially non-uniform or
+    nonpositive eps_scale on coax line cells; pass a uniform positive eps_scale`).
+    The rung-4 reverse tapes are approximately 191.60 / 182.85 GiB for two-port /
+    one-port, exceeding the unchanged 24 GiB budget. These are admission and cost
+    findings, not AD measurements. No AD design or solver input support changes
+    are authorized here.
+17. **Every bar and ruling is unchanged.** Radii, PTFE, bead scale and length,
+    drive, record-unit procedure, deep-null treatment, magnitude/frequency/phase
+    bars, passivity, reciprocity, settling and existing rulings remain as declared.
+    Stale records never supply a current verdict. `--layout-only` checks just
+    the six A3 solves; each cluster invocation runs one DUT and one rung, and
+    `assemble` takes a directory containing exactly those six records.

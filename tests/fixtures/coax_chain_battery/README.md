@@ -1,6 +1,7 @@
 # coax_chain_battery — what is in `fixture.json`
 
-One artifact, one replay test (`tests/oracle/test_coax_chain_battery.py`), one
+One artifact, one former replay test (`tests/oracle/test_coax_chain_battery.py`,
+currently absent), one
 pre-declaration (`docs/design_notes/coax_chain_battery_predeclaration.md`). The
 reduced v2.0 battery for the coaxial family, run against
 `Simulation.compute_coaxial_two_port` (dielectric bead, thru) and
@@ -80,3 +81,19 @@ reconciling them.
 The fixture holds measurements and the pre-declared thresholds beside them, plus
 a boolean per comparison. What the numbers mean is written where a person signs
 it, not in the artifact.
+
+As of 2026-12-10, A3 re-measures only thru/bead at rungs 4/6/9 and their
+ladders. All other entries are **stale under C20**: one-port solves/ladders,
+rung-9 double records and record-length invariance, pilot, identity, plane,
+both AD/FD stages, line witnesses and the fixed-step control. Their values
+are retained unchanged. The reason is the old 40 GHz drive declaration above
+the 25.1686 GHz TE11 cutoff and the legacy layout. The sections above describe
+the historical contents, not current verdicts. Readers must refuse entries
+with `stale_under_c20`; re-measure or retirement is deferred to rfx-archive#1605.
+
+Run one cluster job per `coax_chain_battery_remeasure.sh --out DIR --dut thru|bead
+--rung 4|6|9 --run-id ID`. Collect the six JSON files in one directory, then run
+`coax_chain_battery_remeasure.sh assemble --out DIR`. `--layout-only` runs no solve.
+The optional stale marker extends schema version 1 without changing numeric fields.
+The retained six unmarked legacy solves still need cluster re-measure; the live
+lock's geometry/provenance checks remain active until those records are replaced.

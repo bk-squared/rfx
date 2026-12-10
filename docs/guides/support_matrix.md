@@ -81,6 +81,14 @@ tests. Optimization examples are evidence for their named objective only; they
 do not validate every result produced by the same simulation.
 
 Microstrip performance depends on the board, mesh and differentiation tape.
+The coaxial chain battery's one-port short/open/r25/r100, rung-9 double
+records and record-length invariance, pilot, identity, plane and both AD/FD
+stages are **stale under C20 (2026-12-10)**: the 40 GHz drive declaration
+exceeded the 25.1686 GHz TE11 cutoff and used the legacy layout. Their stored
+numbers and verdicts do not establish current support. A3 re-measures only
+two-port thru/bead on rungs 4/6/9; the other stages await re-measure or retirement
+in rfx-archive#1605. This does not invalidate separate C20-admitted live tests.
+
 The microstrip chain battery (`tests/fixtures/msl_chain_battery/fixture.json`;
 each entry's `provenance` names the commit it was measured at) solves a 600 µm
 strip with a 12 mm open stub as drawn, on edge-aware graded cells of 100, 50

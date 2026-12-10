@@ -27,10 +27,11 @@ Stages::
 The rung is named by the annulus cell count it realizes: the cell size is
 ``(outer_radius - pin_radius) / rung``, so ``--rung 9`` is the finest.
 
-The assembler joins the stage JSONs into
-``tests/fixtures/coax_chain_battery/fixture.json``; the replay test
-``tests/oracle/test_coax_chain_battery.py`` re-derives every assembled number
-from the stored S and compares it against the contract's bar.
+The A3 assembler joins only the six thru/bead solve JSONs and their ladders.
+Other stored stages are carried unchanged with stale_under_c20 markers dated
+2026-12-10; their numbers and verdicts are historical, never current evidence.
+Legacy stage commands above are retained for historical reproducibility; they
+are outside this re-measure. The former battery replay test is absent.
 
 This driver computes numbers. It writes no verdict sentence: where a reading of
 the numbers belongs, the fixture carries the measurement and the pre-declared
@@ -47,6 +48,7 @@ Usage (from a clean checkout; the ``rfx`` import must resolve to this tree)::
 from __future__ import annotations
 
 import argparse
+import copy
 import datetime as _dt
 import functools
 import json
@@ -1784,7 +1786,7 @@ def _load_stage(out: Path, name: str) -> dict | None:
     p = out / name
     if not p.exists():
         return None
-    return json.loads(p.read_text())
+    return require_current(json.loads(p.read_text()), name)
 
 
 def _refuse_a_set_spanning_commits(out: Path) -> dict:
@@ -2041,7 +2043,7 @@ def _deep_bins(dut: str, name: str, fine_entry: dict, fine_db) -> np.ndarray:
     return deep
 
 
-def stage_assemble(args, out: Path, fixture_out: Path) -> None:
+def _assemble_new_records(args, out: Path) -> dict:
     provenance_set = _records_share_one_solver_tree(out)
     commits = provenance_set["record_commits"]
     _log(f"assembling {sum(len(v) for v in commits.values())} stage records at "
@@ -2742,6 +2744,53 @@ def stage_assemble(args, out: Path, fixture_out: Path) -> None:
             "max_column_power": float(np.max(np.sum(np.abs(S) ** 2, axis=0))),
         }}
 
+    return fix
+
+
+STALE_C20 = {
+    "date": "2026-12-10",
+    "reason": "drive band above the TE11 cutoff (40 GHz vs 25.1686 GHz) and the legacy layout",
+}
+C20_SOLVE_KEYS = {f"{dut}_rung{rung}" for dut in ("thru", "bead") for rung in RUNGS}
+
+
+def require_current(entry: dict, name: str) -> dict:
+    if entry.get("stale_under_c20"):
+        raise ValueError(f"{name}: stale under C20: {entry['stale_under_c20']}")
+    return entry
+
+
+def merge_c20_partial(stored: dict, fresh: dict) -> dict:
+    """Carry historical entries verbatim apart from their explicit stale marker."""
+    if set(fresh["solves"]) != C20_SOLVE_KEYS:
+        raise ValueError("A3 requires exactly thru and bead at rungs 4, 6 and 9")
+    merged = copy.deepcopy(stored)
+    for section in ("solves", "ladder", "adfd", "record_length_invariance", "controls"):
+        for entry in merged.get(section, {}).values():
+            entry["stale_under_c20"] = dict(STALE_C20)
+    for section in ("pilot", "identity", "plane", "line_witnesses"):
+        if merged.get(section) is not None:
+            merged[section]["stale_under_c20"] = dict(STALE_C20)
+    for key, entry in fresh["solves"].items():
+        require_current(entry, key)
+        merged["solves"][key] = copy.deepcopy(entry)
+    for dut in ("thru", "bead"):
+        require_current(fresh["ladder"][dut], dut)
+        merged["ladder"][dut] = copy.deepcopy(fresh["ladder"][dut])
+    for key in ("line", "freqs_hz", "assembled_utc", "assembler_commit", "record_provenance"):
+        merged[key] = copy.deepcopy(fresh[key])
+    return merged
+
+
+def stage_assemble(args, out: Path, fixture_out: Path) -> None:
+    expected = {f"solve_{key}.json" for key in C20_SOLVE_KEYS}
+    found = {p.name for p in out.glob("*.json")}
+    if found != expected:
+        raise ValueError(f"A3 record directory: missing={sorted(expected-found)}, "
+                         f"unexpected={sorted(found-expected)}")
+    stored = json.loads(Path(args.stored_fixture).read_text())
+    fresh = _assemble_new_records(args, out)
+    fix = merge_c20_partial(stored, fresh)
     fixture_out.parent.mkdir(parents=True, exist_ok=True)
     tmp = fixture_out.with_suffix(".json.tmp")
     tmp.write_text(json.dumps(fix, indent=1))
@@ -2755,13 +2804,7 @@ STAGES = ("pilot", "solve", "identity", "adfd-twoport", "adfd-oneport", "plane")
 
 
 def stage_layout_only() -> int:
-    """Exercise declaration and C20 admission with each stage's design, no solve.
-
-    AD/FD perturbations are checked as well as theta0: a zero additive slab
-    alone cannot establish that the nonzero AD design is supported.
-    The extra AD rows at rungs 6 and 9 are admission sweeps; the measurement
-    stage itself retains AD_RUNG = 4.
-    """
+    """Admit exactly the six A3 layouts without time stepping."""
     from rfx.runners._admission import admit
     from rfx.preflight.line_stub import line_stub_admission
     from rfx.sparams._coax_calculator_layout import reflection_layout, two_port_layout
@@ -2771,14 +2814,7 @@ def stage_layout_only() -> int:
     print("stage | rung | DUT | annulus | dz_mm | L_min_cells | start/spacing | "
           "available_cells | domain_z_mm | port_z_mm | bead_z_mm | admission")
     for rung in RUNGS:
-        cases = [("solve", dut, 0, None) for dut in DUTS]
-        cases += [("double-record", dut, 0, None) for dut in DUTS]
-        cases += [("pilot", "bead", 0, None),
-                  ("identity", "thru", 0, None), ("identity", "bead", 0, None),
-                  ("plane/base", "bead", 0, None),
-                  ("plane/shifted", "bead", PLANE_SHIFT_CELLS, None),
-                  ("adfd-twoport", "bead", 0, AD_DOMAIN_TWOPORT),
-                  ("adfd-oneport", "short", 0, AD_DOMAIN_ONEPORT)]
+        cases = [("solve", dut, 0, None) for dut in ("thru", "bead")]
         for stage, dut, shift, domain in cases:
             sim = build_sim(rung, dut, domain=domain)
             grid = sim._build_grid()
@@ -2792,25 +2828,6 @@ def stage_layout_only() -> int:
                       probe_start_cells=None, probe_spacing_cells=None)
             eps = _dut_eps_scale(sim, rung, dut, shift_cells=shift, as_jnp=False)
             designs = [eps]
-            if stage == "identity":
-                designs += [np.ones(grid.shape) if dut == "thru" else jnp.asarray(eps)]
-            if stage == "pilot":
-                designs += [_dut_eps_scale(sim, rung, dut, variant=v, as_jnp=False)
-                            for v in BEAD_MASK_VARIANTS]
-            if stage == "adfd-twoport":
-                designs += [np.where(eps != 1, t, 1)
-                            for t in (AD_THETA0_TWOPORT - AD_FD_H_TWOPORT,
-                                      AD_THETA0_TWOPORT + AD_FD_H_TWOPORT)]
-            if stage == "adfd-oneport":
-                lo = grid.shape[2] // 2 - AD_ONE_PORT_SLAB_CELLS // 2
-                hi = lo + AD_ONE_PORT_SLAB_CELLS
-                designs = []
-                for theta in (AD_THETA0_ONEPORT,
-                              AD_THETA0_ONEPORT - AD_FD_H_ONEPORT,
-                              AD_THETA0_ONEPORT + AD_FD_H_ONEPORT):
-                    design = np.ones(grid.shape)
-                    design[:, :, lo:hi] += theta
-                    designs.append(design)
             status = "admitted"
             try:
                 admit(sim, "coaxial_two_port" if lane == "two_port"
@@ -2835,13 +2852,6 @@ def stage_layout_only() -> int:
                   f"{rule.start_cells}/{rule.spacing_cells} | {available} | "
                   f"{sim._domain[2]*1e3:.9g} | {port.position[2]*1e3:.9g} | "
                   f"{bead} | {status}")
-        sim = build_sim(rung, "bead", domain=AD_DOMAIN_TWOPORT)
-        grid = sim._build_grid()
-        est = cost_estimate(grid, record_steps(grid, AD_RECORD_UNITS), len(AD_FREQS),
-                            4 * PROBE_COUNT, 2)
-        print(f"AD two-port rung {rung} tape estimate "
-              f"{est['reverse_tape_estimate_bytes']/2**30:.2f} GiB; "
-              f"declared budget {AD_TAPE_BUDGET_BYTES/2**30:.1f} GiB")
     print(f"layout-only: {failures} refused case(s); no time stepping")
     return int(failures > 0)
 
@@ -2856,6 +2866,7 @@ def main() -> int:
     ap.add_argument("--drive", choices=tuple(DRIVES), default=DEFAULT_DRIVE)
     ap.add_argument("--record-units", type=float, default=DEFAULT_RECORD_UNITS)
     ap.add_argument("--out", help="directory for the stage JSONs")
+    ap.add_argument("--stored-fixture", default=str(REPO / ARTIFACT))
     ap.add_argument("--fixture-out", default=str(REPO / ARTIFACT))
     ap.add_argument("--identity-arms", choices=("all", "thru", "bead"), default="all",
                     help="identity only: run one arm alone; its record is "
@@ -2868,7 +2879,7 @@ def main() -> int:
                     help="assemble only: a JSON mapping each stage file to its "
                          "compute run id and run directory name")
     ap.add_argument("--layout-only", action="store_true",
-                    help="print the layout and the cost at every rung and exit")
+                    help="admit the six A3 layouts without time stepping")
     args = ap.parse_args()
 
     if args.layout_only:

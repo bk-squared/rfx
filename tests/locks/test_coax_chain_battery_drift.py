@@ -9,8 +9,9 @@ fill's permittivity by 4 over four annulus widths (5.68 mm) midway along the
 line: a section of half the line's impedance that reflects about -4 dB at its
 worst and passes everything where it is half a wavelength long, near 9.1 GHz.
 
-Its replay test (``tests/oracle/test_coax_chain_battery.py``) reads the stored S
-only. This file builds the 4-annulus-cell mesh (0.355 mm cells) of both lines
+The former replay test (``tests/oracle/test_coax_chain_battery.py``) is absent.
+The fixture still retains its historical stages with stale_under_c20 markers;
+this lock refuses such entries before any solve. This file builds the 4-annulus-cell mesh (0.355 mm cells) of both lines
 again with the battery's own driver, refuses to solve unless the realized
 cross-section, feeds, probes and bead are the recorded ones and the record is
 as long, solves them, and holds the live S to the stored S with the bar the
@@ -65,11 +66,10 @@ FAMILY = "coaxial"
 DRIVER = LOCK_PROVENANCE["generator"]
 FIXTURE = drift.REPO / LOCK_PROVENANCE["fixture"]
 REMEASURE = (f"`PYTHONPATH=. python {DRIVER} --stage solve --dut <dut> --rung <4|6|9> "
-             "--out <dir> --run-id <id>` for every DUT and rung, then `--assemble`")
+             "--out <dir> --run-id <id>` for thru and bead at rungs 4, 6 and 9, then `--assemble`")
 
 RUNG = 4
 DUTS = ("thru", "bead")
-RECORD_COMMITS = {"thru": LOCK_PROVENANCE["commit"], "bead": LOCK_PROVENANCE["commit"]}
 
 
 @pytest.fixture(scope="module")
@@ -91,11 +91,11 @@ def test_the_coarsest_mesh_still_solves_to_its_stored_s(fixture, driver, dut):
     from 9.091 to 8.987 GHz.
     """
     key = f"{dut}_rung{RUNG}"
-    entry = fixture["solves"][key]
-    assert entry["provenance"]["commit"].startswith(RECORD_COMMITS[dut]), (
-        f"{key} was measured at {entry['provenance']['commit']}, but this guard names "
-        f"{RECORD_COMMITS[dut]}: the battery was measured again and the guard was "
-        "not moved to the new records")
+    entry = driver.require_current(fixture["solves"][key], key)
+    commit = entry["provenance"]["commit"]
+    stage_file = f"solve_{key}.json"
+    assert stage_file in fixture["record_provenance"]["record_commits"].get(commit, []), (
+        f"{key}: solve provenance is absent from the current record set")
 
     sim = driver.build_sim(RUNG, dut, drive=entry["drive"])
     live_geometry = driver.assert_realized(sim, RUNG, dut)
