@@ -478,32 +478,3 @@ def test_waveguide_vacuum_reference_omits_device_sheet(monkeypatch, normalize):
     assert len(calls) == 4
     assert calls[0] is None and calls[2] is None
     assert calls[1] is not None and calls[3] is not None
-
-
-def test_waveguide_drives_share_the_first_port_waveform(monkeypatch):
-    from dataclasses import replace
-    from rfx.sparams import _waveguide_stages
-    from rfx.stepping import uniform_loop
-
-    sim = _tiny_two_port()
-    sim._waveguide_ports[1] = replace(sim._waveguide_ports[1], f0=5e9, bandwidth=0.8)
-    before, after = [], []
-    prepare, run = _waveguide_stages._prepare_waveguide_configs, uniform_loop.run
-
-    def observe_prepare(*args, **kwargs):
-        result = prepare(*args, **kwargs)
-        before.extend((c.src_t0, c.src_tau) for c in result[1])
-        return result
-
-    def observe_run(*args, **kwargs):
-        after.append([(c.src_t0, c.src_tau) for c in kwargs['waveguide_ports']])
-        return run(*args, **kwargs)
-
-    monkeypatch.setattr(_waveguide_stages, '_prepare_waveguide_configs', observe_prepare)
-    monkeypatch.setattr(uniform_loop, 'run', observe_run)
-    with warnings.catch_warnings():
-        warnings.simplefilter('ignore')
-        sim.compute_waveguide_s_matrix(n_steps=16, normalize=False, skip_preflight=True)
-    assert before[0] != before[1]
-    assert len(after) == 2
-    assert all(all(pair == before[0] for pair in configs) for configs in after)

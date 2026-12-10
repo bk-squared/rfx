@@ -99,12 +99,28 @@ def test_real_forward_scores_exactly_the_records_behind_its_s(monkeypatch, grade
     assert {s['id'] for s in result.settling_witness['skipped_port_records']} == {r.id for r in records} - expected
 
 
-def test_port_and_probe_transit_use_their_own_positions():
+def test_port_and_probe_transit_use_their_own_positions(monkeypatch):
     import warnings
     import jax.numpy as jnp
     from dataclasses import replace
     from rfx.grid import C0
+    import rfx.probes.settling as probe_witness
+    import rfx.sparams._tail_witness as port_witness
 
+    seen = {}
+    probe_score = probe_witness.probe_record_settling_witness
+    port_score = port_witness.port_record_witness
+
+    def score_probe(*args, **kwargs):
+        seen["probe"] = kwargs["source_end_index"]
+        return probe_score(*args, **kwargs)
+
+    def score_port(*args, **kwargs):
+        seen["port"] = args[2]
+        return port_score(*args, **kwargs)
+
+    monkeypatch.setattr(probe_witness, "probe_record_settling_witness", score_probe)
+    monkeypatch.setattr(port_witness, "port_record_witness", score_port)
     sim = _lumped_then_wire(False)
     sim._ports[0] = replace(sim._ports[0], waveform=lambda t: jnp.where(t < 2e-11, 1., 0.))
     sim.add_probe((.003, .003, 0.), 'ez')
@@ -114,5 +130,9 @@ def test_port_and_probe_transit_use_their_own_positions():
     dt = float(result.dt)
     samples = np.asarray(jnp.arange(60, dtype=jnp.float32) * dt) < 2e-11
     off = int(np.flatnonzero(samples)[-1]) + 1
-    assert result.settling_probe_source_end_index == off + int(np.ceil(.001 / (C0 * dt)))
-    assert result.settling_source_end_index == off + int(np.ceil(np.hypot(.004, .002) / (C0 * dt)))
+    probe_end = off + int(np.ceil(.001 / (C0 * dt)))
+    port_end = off + int(np.ceil(np.hypot(.004, .002) / (C0 * dt)))
+    assert result.settling_probe_source_end_index == probe_end
+    assert result.settling_source_end_index == port_end
+    result.settling_witness
+    assert seen == {"probe": probe_end, "port": port_end}
