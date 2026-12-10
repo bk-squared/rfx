@@ -782,10 +782,6 @@ def run_graded_legacy_slab_loop(
         from rfx.model.host_assembly import stepping_scope
         with stepping_scope():
             scan_step = partial(step_fn, invariants=invariants, e_materials=e_materials, ranks=ranks)
-            # Optional warmup scan: stop_gradient the carry at boundary so
-            # AD does not see the warmup steps.  Probe samples from the
-            # warmup phase are also stop_gradient'd (they're just metadata
-            # at this point — gradient through them would be a tape leak).
             if warmup_xs is not None:
                 warmup_final, warmup_ys = lax.scan(scan_step, c0, warmup_xs)
                 c0_opt = jax.tree_util.tree_map(lax.stop_gradient, warmup_final)
@@ -794,7 +790,6 @@ def run_graded_legacy_slab_loop(
                 c0_opt = c0
                 warmup_ys = None
 
-            # Checkpoint full segments and the real, unpadded tail.
             if use_segmented:
                 final_, opt_ys = segmented_scan(
                     scan_step, c0_opt, opt_xs, int(checkpoint_every), scan=lax.scan
@@ -807,8 +802,6 @@ def run_graded_legacy_slab_loop(
             else:
                 full_ys = opt_ys
             if emit_time_series:
-                # (time, device, probe) -> replicated (time, probe), including
-                # empty probes. Keep warmup stop_gradient above.
                 full_ys = jnp.sum(full_ys, axis=1)
             return final_, full_ys
 
