@@ -195,7 +195,7 @@ blocking_failed=()
 reported_steps=()
 for step in ${failed_steps[@]+"${failed_steps[@]}"}; do
   case "$step" in
-    ruff|contract-tests) blocking_failed+=("$step") ;;
+    ruff|docs-hygiene|contract-tests) blocking_failed+=("$step") ;;
     *) reported_steps+=("$step") ;;
   esac
 done
@@ -205,7 +205,7 @@ if [ "${#reported_steps[@]}" -gt 0 ]; then
 fi
 if [ "${#blocking_failed[@]}" -gt 0 ]; then
   echo
-  echo "=== [10/${#STEP_NAMES[@]}] ${STEP_NAMES[9]} === not run: ruff and contract-tests must pass first"
+  echo "=== [10/${#STEP_NAMES[@]}] ${STEP_NAMES[9]} === not run: ruff, docs-hygiene and contract-tests must pass first"
   echo
   echo "FAILED steps: ${blocking_failed[*]}"
   exit 1
