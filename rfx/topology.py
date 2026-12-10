@@ -278,7 +278,7 @@ def density_to_eps(
         beta=beta,
         sigma_bg=sigma_bg,
         sigma_fg=sigma_fg,
-        dtype=None,
+        dtype=policy_from_array_dtype(rho.dtype).coeff_real,
     )
     return fields.eps, fields.sigma
 

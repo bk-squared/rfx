@@ -659,11 +659,6 @@
       "kind": "roll/diff"
     },
     {
-      "file": "rfx/runners/_distributed_common.py",
-      "function": "init_cpml_slabs",
-      "kind": "boundary"
-    },
-    {
       "file": "rfx/runners/_distributed_nu_execute.py",
       "function": "execute_from_materials",
       "kind": "boundary"
@@ -706,6 +701,11 @@
     {
       "file": "rfx/stepping/graded.py",
       "function": "make_graded_step.pec",
+      "kind": "boundary"
+    },
+    {
+      "file": "rfx/stepping/slab_cpml.py",
+      "function": "init_cpml_slabs",
       "kind": "boundary"
     },
     {

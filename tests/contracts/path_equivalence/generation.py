@@ -86,6 +86,7 @@ def generate(builders):
 
 
 PR_CHOICES = {
+    "_precision": "_precision::run_uniform:run_nonuniform:constant:12",
     "_boundary": "_boundary:cpml:run_uniform:run_nonuniform:constant:12",
     "_boundary_spec": "_boundary_spec:absorbing_lid:run_uniform:run_nonuniform:constant:12",
     "_cpml_kappa_max": "_cpml_kappa_max:kappa:run_uniform:run_distributed:constant:12",

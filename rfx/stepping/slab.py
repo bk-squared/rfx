@@ -14,6 +14,7 @@ import numpy as np
 from jax import lax
 from jax.sharding import NamedSharding, PartitionSpec as P
 
+from rfx._internal._precision import resolve_precision_policy
 from rfx.stepping.rank import mesh_ranks, rank_shard_map
 
 
@@ -123,7 +124,7 @@ class Slab:
 
 
 def owned_values(arrays, mesh, nodes, *, ranks):
-    """Slab-local float32 values at static (owner, i, j, k, component) nodes.
+    """Slab-local field values at static (owner, i, j, k, component) nodes.
 
     Arrays are x-sharded slabs in (ex, ey, ez) order; the result is
     (mesh.size, len(nodes)) sharded on x. Row r holds a node's value where
@@ -131,7 +132,8 @@ def owned_values(arrays, mesh, nodes, *, ranks):
     A magnetic node reads 1 on its owner, so columns stay aligned with nodes.
     """
     if not nodes:
-        return jnp.zeros((mesh.size, 0), dtype=arrays[0].dtype)
+        dtype = arrays[0].dtype if arrays else resolve_precision_policy("float32").field_real
+        return jnp.zeros((mesh.size, 0), dtype=dtype)
 
     @partial(rank_shard_map, mesh=mesh, in_specs=(P('x'),),
              out_specs=P('x'), check_rep=False)

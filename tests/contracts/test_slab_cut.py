@@ -288,7 +288,7 @@ PLACEMENT_ALLOWLIST = {
     ('runners/_distributed_records.py', 'assemble', 'jax.device_put(a, NamedSharding(self.mesh, P()))'): (1, 'Replicate snapshot histories before indexing by rank (#1441); output assembly.'),
     ('stepping/slab_update.py', '_concrete_on_mesh', 'jax.device_put(arr, sharding)'): (1, 'Replicated geometry, CPML profiles, source tables and step indices; callers use P().'),
     ('stepping/slab_update.py', '_concrete_on_mesh', 'jax.make_array_from_callback(host.shape, sharding, lambda index: host[index])'): (1, 'Replicated geometry, CPML profiles, source tables and step indices; callers use P().'),
-    ('runners/distributed_nu.py', 'run_nonuniform_distributed_pec._zeros', 'jnp.zeros((n_devices * nx_local, ny, nz), dtype=jnp.float32, device=shd)'): (1, 'Direct zero field-carry allocation; no whole-domain slicing.'),
+    ('runners/distributed_nu.py', 'run_nonuniform_distributed_pec._zeros', 'jnp.zeros((n_devices * nx_local, ny, nz), dtype=policy.field_real, device=shd)'): (1, 'Direct zero field-carry allocation; no whole-domain slicing.'),
     ('runners/distributed_v2.py', '_shard_field_state', 'jax.device_put(state.ex, shd)'): (1, 'Compatibility placement of already laid-out field buffers and replicated step.'),
     ('runners/distributed_v2.py', '_shard_field_state', 'jax.device_put(state.ey, shd)'): (1, 'Compatibility placement of already laid-out field buffers and replicated step.'),
     ('runners/distributed_v2.py', '_shard_field_state', 'jax.device_put(state.ez, shd)'): (1, 'Compatibility placement of already laid-out field buffers and replicated step.'),

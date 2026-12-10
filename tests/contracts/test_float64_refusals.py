@@ -22,24 +22,30 @@ def precision_scene(kind, precision):
 
 
 @pytest.mark.parametrize('entry', ['run', 'forward'])
-@pytest.mark.parametrize('kind,words', [('upml', 'float32 UPML update'),
-                                      ('oblique', 'complex64 fields')])
-def test_float64_combination_refused(entry, kind, words):
-    """rfx#2613: both public entries refuse before stepping, without tracker text."""
+@pytest.mark.parametrize('kind', ['upml', 'oblique'])
+def test_float64_combination_admitted(entry, kind):
+    """C11 Design line 112 admits float64 UPML and oblique fields."""
+    import jax
+    import jax.numpy as jnp
     with enable_x64():
         sim = precision_scene(kind, 'float64')
-        with pytest.raises(NotImplementedError, match=words) as error:
-            getattr(sim, entry)(n_steps=1)
-        assert "precision='float32'" in str(error.value)
-        assert '#' not in str(error.value)
+        result = getattr(sim, entry)(n_steps=1)
+        jax.block_until_ready(result)
+        assert result.state.ex.dtype == jnp.float64
+        assert result.time_series.dtype == jnp.float64
 
 
 @pytest.mark.parametrize('kind', ['upml', 'oblique'])
 @pytest.mark.parametrize('precision', ['float32', 'mixed'])
 def test_lower_precision_still_admitted(kind, precision):
-    """rfx#2613: the new combination rule applies only to float64 declarations."""
+    """C11 Design line 70 refuses mixed oblique before stepping."""
+    from rfx.errors import RfxUnsupported
     from rfx.runners._admission import admit
     with enable_x64():
         sim = precision_scene(kind, precision)
-        admit(sim, 'run_uniform')
-        admit(sim, 'fwd_uniform')
+        for lane in ('run_uniform', 'fwd_uniform'):
+            if (kind, precision) == ('oblique', 'mixed'):
+                with pytest.raises(RfxUnsupported, match='half-precision complex field dtype'):
+                    admit(sim, lane)
+            else:
+                admit(sim, lane)
