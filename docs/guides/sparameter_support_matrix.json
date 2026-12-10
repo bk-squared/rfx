@@ -244,7 +244,6 @@
         "docs/design_notes/waveguide_chain_battery_predeclaration.md",
         "docs/design_notes/chain_closure_contract.md",
         "scripts/diagnostics/waveguide_chain_battery_measure.py",
-        "scripts/vessl_waveguide_chain_battery.yaml",
         "tests/oracle/test_waveguide_chain_battery_guide_cell_aperture.py",
         "tests/oracle/test_waveguide_chain_battery_v18_close.py",
         "tests/fixtures/waveguide_chain_battery/fixture_guide_cell_aperture.json",
@@ -252,8 +251,6 @@
         "tests/fixtures/waveguide_chain_battery/README.md",
         "docs/design_notes/waveguide_chain_battery_remeasure_predeclaration.md",
         "docs/design_notes/20260905_v18_close_predeclaration.md",
-        "scripts/vessl_waveguide_chain_battery_guide_cell_aperture.yaml",
-        "scripts/vessl_waveguide_chain_battery_v18_close.yaml",
         "tests/_waveguide_chain_battery_gates.py"
       ],
       "numeric_metrics": [

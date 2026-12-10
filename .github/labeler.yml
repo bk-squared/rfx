@@ -136,7 +136,6 @@
           - "conftest.py"
           - ".test_durations"
           - ".test_durations_weekly"
-          - "docker/**"
 
 "lane:examples-docs":
   - changed-files:
@@ -145,7 +144,6 @@
           - "examples/**"
           - "validation/tmtt_paper/**"
           - "README.md"
-          - "ROADMAP.md"
 
 # Speed and memory work: profiling, the ring-down early stop, matmul precision (TF32),
 # benchmarks. Owner: the acceleration session (2026-10-01). test_matmul_precision.py is
