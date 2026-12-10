@@ -126,8 +126,10 @@ def fit_joint_coefficients(win, s, dt, factors, n_start, retained, role, complet
                 exc.args = (f'joint-basis-rank-loss: {exc}',)
             raise
     else:
-        filtered = rd._fit_residues(win, s, dt, column_reference=True)
-    raw = rd._fit_residues(win, s, dt, column_reference=True) if factors else filtered
+        from rfx.measurement.matrix_pencil import _fit_residues
+        filtered = _fit_residues(win, s, dt, column_reference=True)
+    from rfx.measurement.matrix_pencil import _fit_residues
+    raw = _fit_residues(win, s, dt, column_reference=True) if factors else filtered
     sigma, identified = conditional_diagnostics(win, s, dt, factors, filtered)
     reference = np.where(s.real > 0, (len(win)-1)*dt, 0.)
     return JointCoefficients(filtered, raw, sigma, identified, role, reference,
@@ -293,6 +295,6 @@ def gradient_boundary(result):
         if np.any(np.asarray(record.active) & (np.asarray(poles).real == 0)):
             return 'rank-or-reference-boundary'
         equality = np.abs(np.asarray(record.filtered)) == 3*np.asarray(record.sigma)
-        if np.any(np.asarray(record.active)[:, None] & equality):
+        if record.factors and np.any(np.asarray(record.active)[:, None] & equality):
             return 'classification-boundary'
     return None

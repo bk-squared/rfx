@@ -76,13 +76,8 @@ def test_run_forward_tables_plain_jit_vmap_and_gradient(monkeypatch):
     from tests.unit.sparams.test_ringdown_probe_channels import box, channel_error, spec
     from tests.unit.sparams.test_ringdown_probe_channels_traced import losses
 
-    models, tables = [], []
+    tables = []
     original_identify, original_complete = rd._identify, rj.completion
-
-    def identify(*args, **kwargs):
-        model = original_identify(*args, **kwargs)
-        models.append(model)
-        return model
 
     def complete(*args, **kwargs):
         value, aux = original_complete(*args, **kwargs)
@@ -95,7 +90,6 @@ def test_run_forward_tables_plain_jit_vmap_and_gradient(monkeypatch):
         jax.debug.callback(observe, args[0], aux['s_pencil'], record.filtered, record.raw, record.active)
         return value, aux
 
-    monkeypatch.setattr(rd, '_identify', identify)
     monkeypatch.setattr(rj, 'completion', complete)
     sim, n = box(), 3000
     run = sim.run(n_steps=n, skip_preflight=True, ringdown=spec(sv_rel=1e-3))
@@ -179,3 +173,18 @@ def test_discarded_growing_reference_never_exponentiates_over_window(factors):
         assert int(aux['fit_status']) == 0
         assert np.isfinite(value).all() and np.isfinite(tangent[0]).all()
         np.testing.assert_allclose(aux['coefficient_record'].raw, [[1.], [1.]], rtol=1e-9, atol=1e-11)
+
+
+@pytest.mark.parametrize('factors,expected', [((), None), ((2,), 'classification-boundary')])
+def test_factor_one_bypasses_classification_boundary(factors, expected):
+    """Diagnostic equality is bypassed with the factor-one estimator."""
+    from types import SimpleNamespace
+
+    from rfx.measurement.ringdown_joint import JointCoefficients, gradient_boundary
+
+    record = JointCoefficients(np.array([[1., 0.]]), np.array([[1., 0.]]),
+        np.array([[.1, 0.]]), np.array([[True, False]]), np.array([0]), np.array([0.]),
+        np.array([True]), np.array([True]), factors=factors)
+    result = SimpleNamespace(poles=np.array([-1.+1j]), poles_long=np.array([-1.+1j]),
+                             _coefficient_records=(record, record))
+    assert gradient_boundary(result) == expected
