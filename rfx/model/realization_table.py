@@ -93,7 +93,7 @@ class RealizationTable:
 
 
 def _restore_table(rows, lane):
-    # Execution identity is process-local; restored metadata owns no assembly.
+    """Restored metadata has no process-local assembly identity."""
     owner = PreparedRealization(None, None, lane, None)
     return RealizationTable(rows, lane, weakref.ref(owner))
 
@@ -148,7 +148,6 @@ def realization_table(prepared) -> RealizationTable:
                         axes = tuple(_axis(a.axis, (section_bounds[0][i], section_bounds[1][i]),
                                            a.bounds_m, a.cell_size_m) if i < 2 else a
                                      for i, a in enumerate(axes))
-                # Preserve the reporter's analytic-bounds availability contract.
                 try:
                     declared_bounds = tuple(tuple(float(v) for v in side)
                                             for side in declaration.bounding_box())
@@ -287,7 +286,6 @@ def bind_table(sim, conductors, *, lane, compact=True):
         reader._geometry, reader._thin_conductors = [], []
     record = (None if table_traced_inputs(sim, conductors.grid) or (not compact and _traced_product(conductors))
               else record_from_conductors(reader, conductors, lane=lane, compact=compact))
-    # With a record, a traced f0 sheet marks only its own row (realization_table).
     inputs = inputs if record is None else ()
     nominal = False
     if record is None and inputs:
@@ -345,7 +343,10 @@ def _refined_rows(table, refinements, sim):
 
 
 def finish_table(sim, conductors, *, lane, realization_options=None):
-    """Complete the existing prepared table with stage-owned rows."""
+    """Complete the existing prepared table with stage-owned rows.
+
+    Reference metrics remain nominal or absent during finalization.
+    """
     record = bind_table(sim, conductors, lane=lane)
     if record is None:
         return None
@@ -353,8 +354,6 @@ def finish_table(sim, conductors, *, lane, realization_options=None):
     object.__setattr__(table, "lane", lane)
     from rfx.model.realization_reference import table_wide
     if table_wide(table.rows):
-        # The reference record already holds nominal values, or no values.
-        # Finalization must not replace them with live traced metrics.
         record = replace(record, lane=lane)
         object.__setattr__(conductors, "_realization_record", record)
         return record

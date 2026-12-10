@@ -157,9 +157,7 @@ def assemble_cells(
     Materials/poles retain declaration order and the run coefficient dtype.
     Overrides and design boxes enter the cell stage in ``model.overrides``.
     """
-    # Coefficients keep the float32 floor for float16 field storage.
     dtype = jnp.promote_types(resolve_field_dtype(sim._precision) or jnp.float32, jnp.float32)
-    # Start with vacuum
     eps_r = jnp.ones(grid.shape, dtype=dtype)
     sigma = jnp.zeros(grid.shape, dtype=dtype)
     mu_r = jnp.ones(grid.shape, dtype=dtype)
@@ -167,28 +165,11 @@ def assemble_cells(
     pec_mask = jnp.zeros(grid.shape, dtype=jnp.bool_)
     pec_shapes = []
     has_kerr = False
-    # Track whether any PEC cells were added as a Python-side (static)
-    # predicate. This replaces a later ``bool(jnp.any(pec_mask))``, which
-    # is a host-side boolean conversion on a device array — fine eagerly,
-    # but it raises TracerBoolConversionError when the whole forward()
-    # is wrapped in an outer ``jax.jit`` (the geometry-derived pec_mask
-    # becomes a tracer). PEC cells enter pec_mask only from a PEC geometry
-    # entry, keyed on static config; PEC thin conductors own sheets, not cells.
-    # A Python flag set when volume cells are added is equivalent (it can only
-    # differ when a PEC shape's mask is empty — e.g. entirely outside the
-    # grid — where returning the all-False mask is a downstream no-op).
     has_pec_cells = False
 
-    # Collect per-pole masks so distinct materials do not inherit
-    # each other's dispersion poles. Keyed per
-    # ``rfx.geometry._pole_keying._pole_key``: pole value when
-    # hashable (equal poles dedupe/merge as before), ``id(pole)``
-    # only for unhashable traced poles. Values are (pole, mask).
     debye_masks_by_pole: dict[DebyePole | int, tuple[DebyePole, jnp.ndarray]] = {}
     lorentz_masks_by_pole: dict[LorentzPole | int, tuple[LorentzPole, jnp.ndarray]] = {}
 
-    # Grid type, not constant widths: constant-profile NU retains its sampler
-    # and carrier restrictions. Uniform custom shapes may only implement mask(grid).
     nonuniform = isinstance(grid, NonUniformGrid)
     lane = "non-uniform" if nonuniform else "uniform"
     from rfx.geometry.rasterize_grid import volume_domain_faces
@@ -206,21 +187,12 @@ def assemble_cells(
     _pec_sheets = pec_sheets if pec_sheets is not None else []
     _pec_wires = pec_wires if pec_wires is not None else []
 
-    # a structure declared out to a padded face must rasterize to
-    # within the one node the half-open Box rule costs it. Checked only
-    # when a pad will actually be filled from that edge, and only on a
-    # concrete mask -- under an outer jit the mask is a tracer and the
-    # question cannot be asked on the host.
-    # The declared-span audit is a uniform-only contract.
-    # The shared solve builder runs the same check on every grid itself
-    # (rfx.model.pad_fill) and passes check_declared_span=False.
     _check_pad_fill = (check_declared_span and not nonuniform and include_cpml_pad_extension
                        and sim._boundary in ("cpml", "upml")
                        and sim._cpml_layers > 0)
     from rfx.geometry.smoothing import UnextendableShape, continued_conductor_shape, warn_unextendable_shapes
     conductor_findings: list[UnextendableShape] = []
 
-    # NU historically continues all PEC declarations before sampling any entry.
     sections = realize_sections(sim._geometry, grid)
     geometry = [replace(entry, shape=continued_conductor_shape(
                     sim, grid, entry.shape, entry=entry, unextendable=conductor_findings))
@@ -235,10 +207,6 @@ def assemble_cells(
         if mat.sigma >= sim._PEC_SIGMA_THRESHOLD:
             solved_shape = entry.shape if nonuniform else continued_conductor_shape(
                 sim, grid, entry.shape, entry=entry, unextendable=conductor_findings)
-            # True PEC: volume cells into pec_mask (centre
-            # sampled, §1.1); a zero-thickness Box is a sheet; a
-            # sub-cell PolylineWire is a filament. eps/sigma stay at
-            # vacuum values either way.
             cells, sheet, wire = classify_pec_entry(
                 solved_shape, _coords, _centres, _cell_sizes,
                 name=entry.material_name, grid=sampling_grid, domain_faces=domain_faces,
@@ -251,29 +219,12 @@ def assemble_cells(
                 mask = cells
             elif sheet is not None:
                 _pec_sheets.append(sheet)
-                # Uniform chi3 uses the sheet footprint; NU retains its sampler.
                 if not nonuniform:
                     mask = sheet.footprint
             else:
                 _pec_wires.append(wire)
             pec_shapes.append(solved_shape)
         else:
-            # The pad
-            # extension replicates eps/sigma/mu, never ``pec_mask``, so
-            # the vacuum-in-the-pad failure this checks for cannot happen
-            # to a PEC entry. Asking about one would report a condition
-            # that does not exist, in a message about dielectric pads.
-            # It has to sit AFTER classify_pec_entry, because that is
-            # what decides which an entry is.
-            # Read the DECLARED domain, not ``sim._domain``: that
-            # attribute is a mesh descriptor and reading it RESOLVES the
-            # mesh. differentiable_material_fit builds its grid once and
-            # then assembles a brand-new Simulation carrying traced
-            # materials on every step; that object has never resolved
-            # its mesh, so the read would run the auto-mesh planner on a
-            # tracer, which refuses. Assembly is handed a built ``grid``
-            # and must not plan a mesh. ``domain`` is a required
-            # constructor argument, so the declaration is always there.
             if _check_pad_fill and not is_tracer(mask):
                 assert_declared_span_is_filled(
                     entry.material_name, entry.shape, mask, grid,
@@ -282,10 +233,6 @@ def assemble_cells(
             eps_r = jnp.where(mask, mat.eps_r, eps_r)
             sigma = jnp.where(mask, mat.sigma, sigma)
             mu_r = jnp.where(mask, mat.mu_r, mu_r)
-            # The entry replaces the cells it writes, the earlier entries' poles included.
-            # A PEC entry writes no cell material, so it leaves the poles as well.
-            # The Kerr coefficient follows the same rule: the entry's own value is written
-            # below when it has one; otherwise the earlier value is removed here.
             if has_kerr:
                 chi3_arr = jnp.where(mask, 0.0, chi3_arr)
             _clear_pole_masks(debye_masks_by_pole, mask)
@@ -306,7 +253,6 @@ def assemble_cells(
 
         pole_mask = mask
         if mat.debye_poles or mat.lorentz_poles:
-            # Poles retain their declared occupancy, before continuation.
             pole_mask = _material_cell_mask(section.shape, _coords, _centres,
                                             grid=sampling_grid, cell_sizes=_cell_sizes, domain_faces=domain_faces,
                                             name=entry.material_name, refuse_empty=mat.sigma < sim._PEC_SIGMA_THRESHOLD)
@@ -322,48 +268,11 @@ def assemble_cells(
             for pole in mat.lorentz_poles:
                 _accumulate_pole_mask(lorentz_masks_by_pole, pole, pole_mask)
 
-    # The NU stepper uses the grid's periodic axes in its 3-D curl and
-    # conductor convention. The guard must ask with the SAME flags
-    # or it judges a different seam from the one the solve uses.
-    # Geometry-sheet admission still precedes pads and thin sheets;
-    # preserve that ordering while carrying the realized grid flags
-    # through the guard on both periodic and non-periodic meshes.
     if nonuniform:
         pec_mask = _optional_pec_mask(pec_mask, has_pec_cells)
         refuse_vaporized_sheets(_pec_sheets, lane=lane, periodic=tuple(a in grid.periodic_axes for a in "xyz"))
 
-    # Extend material properties into CPML padding so that guided
-    # modes in dielectric waveguides see an impedance-matched absorber
-    # (equivalent to UPML).  Each CPML face copies the interior-edge
-    # slice outward, as if the geometry continued beyond the domain.
-    # extend_cpml_pad_materials supplies the shared pad-extension rule.
-    #
-    # Dispersion-pole masks are deliberately NOT extended here: extending a high-Q (Q~60) Lorentz pole into
-    # the pad turns a stable edge-touching simulation into a divergent
-    # one (last/mid energy ratio 649 vs 0.12-0.16 decaying on every
-    # other tested variant, including the static extension below with
-    # the same pole left un-extended in the interior) — with no NaN
-    # and no exception, so nothing downstream catches it. See
-    # extend_cpml_pad_materials's docstring.
-    #
-    # And the hi-face fallback never promotes a pole-carrying column's
-    # STATICS either: promoting them puts the material's eps_inf
-    # without its poles into the pad and the repaired boundary node — a
-    # material no declared model has — which moved a committed Debye
-    # recovery from its pinned 11% error to 32%, past its 20% gate.
-    # The combined pole mask below gates exactly that fallback; static materials receive both
-    # hi-face fallback promotion and boundary-node repair.
-    # Omitting pad extension on the NU lane gives an edge-touching structure a different
-    # absorber medium per path: measured 736 pad
-    # cells eps 4.0-vs-1.0 at the slab's k=9 layer. The uniform-mesh reduction
-    # anchor diverged wherever that mismatch interacted with subpixel smoothing.
-    # Extend statics only, before thin folds. Never extend poles or Kerr;
-    # pole occupancy gates hi-face static promotion.
     if include_cpml_pad_extension:
-        # Per-face allocation: (pad_{axis}_lo / _hi). Periodic
-        # faces and unpadded high walls stay untouched. Absorbing faces
-        # continue the material into the pad. The depth matches the actual
-        # allocation on that face (``pad_*_lo`` or ``pad_*_hi``).
         plx, phx = grid.pad_x_lo, grid.pad_x_hi
         ply, phy = grid.pad_y_lo, grid.pad_y_hi
         plz, phz = grid.pad_z_lo, grid.pad_z_hi
@@ -381,69 +290,32 @@ def assemble_cells(
 
     materials = MaterialArrays(eps_r=eps_r, sigma=sigma, mu_r=mu_r)
 
-    # Apply thin conductors (PEC thin sheets go to ``pec_sheets``,
-    # never to pec_mask; f0 sheets to ``sheet_specs``; DC folds to sigma).
-    # This runs AFTER material-array extension, with continued geometry.
-    # rfx.vmap_sweep depends
-    # on being able to observe the state just before this stage — see
-    # ``include_thin_conductors`` in this function's docstring.
     if include_thin_conductors:
         materials, pec_mask = _fold_thin_conductors(
             sim, grid, materials, pec_mask, pec_shapes, _pec_sheets,
             sheet_specs, geometry_masks, assembly_entries, conductor_findings)
 
-    # Node-pinned PEC sheets (add_pinned_sheet): built from node indices,
-    # so the same call gives the same footprint here and on the NU lane.
-    # Gated with the metric thin conductors so vmap_sweep's
-    # ``include_thin_conductors=False`` observation point still sees the
-    # state before EVERY sheet.
-    # Node-pinned PEC sheets (add_pinned_sheet): built from node indices, so
-    # they need no node POSITION and are the one sheet declaration a traced
-    # mesh can carry. Same helper as the uniform lane, so the two cannot
-    # disagree on what a pinned range realizes.
     if include_thin_conductors:
         from rfx.materials.thin_conductor import pinned_sheet_spec
         for _ps in getattr(sim, "_pinned_sheets", ()) or ():
             _pec_sheets.append(pinned_sheet_spec(grid, _ps))
 
-    # Stage 1 conformal PEC face-shift (issue: WR-90 mesh-conv xfail).
-    # When an axis is declared ``Boundary(conformal=True)`` we promote
-    # its boundary-face PEC into a half-space ``Box`` injected into
-    # ``pec_shapes`` so the existing Dey-Mittra path
-    # (``run_uniform(conformal_pec=True, pec_shapes=…)``) sees a real
-    # PEC volume at the physical wall coordinate. Default off keeps
-    # the current binary ``apply_pec_faces`` semantics bit-identical.
-    # Boundary-face half-space boxes (conformal=True faces only).
-    # Tracked separately from geometry pec_shapes so the normalize=True
-    # reference run sees only boundary walls — not interior PEC obstacles.
     boundary_pec_shapes: list = []
-    # Only the uniform Dey-Mittra consumer carries boundary half-space shapes.
     conformal_faces = () if nonuniform else sim._boundary_spec.conformal_faces()
     if conformal_faces:
-        # Declared, not resolved: see the pad-fill check above.
         _conformal_domain = sim._unresolved_domain
         big = max(_conformal_domain) * 100.0
         for face in conformal_faces:
             axis_name, side = face.split("_")
             axis_idx = "xyz".index(axis_name)
-            # Auto-derive wall coordinate from waveguide ports whose
-            # propagation direction is *transverse* to this axis.
-            # Take the most restrictive aperture: max(lo) for the
-            # lo-face wall, min(hi) for the hi-face wall — that is
-            # the largest waveguide-interior region all ports agree
-            # to leave free of PEC.
             wall_lo = 0.0
             wall_hi = float(_conformal_domain[axis_idx])
             for entry in sim._waveguide_ports:
                 if entry.direction[1] == axis_name:
-                    # Port-normal axis — no transverse wall on this
-                    # face from this port.
                     continue
                 rng = (entry.x_range, entry.y_range,
                        entry.z_range)[axis_idx]
                 if rng is None:
-                    # Port covers full domain along this axis —
-                    # contributes no fractional cell.
                     continue
                 wall_lo = max(wall_lo, float(rng[0]))
                 wall_hi = min(wall_hi, float(rng[1]))
@@ -451,24 +323,10 @@ def assemble_cells(
             corner_lo = [-big, -big, -big]
             corner_hi = [big, big, big]
             if side == "lo":
-                # Skip when the wall coincides with the grid origin
-                # (y=0 PEC face): the binary apply_pec_faces handles
-                # this exactly and a Dey-Mittra Box at corner_hi=0
-                # would impose a spurious 0.5 weight on the cell at
-                # j=0. Only inject when an actual interior region
-                # past the lo face needs to be PEC-fied.
                 if wall_lo <= 0.0:
                     continue
                 corner_hi[axis_idx] = wall_lo
-            else:  # hi
-                # Always inject on the hi side. The grid often
-                # extends past the declared domain due to dx-snap or
-                # CPML padding on other axes, so a fractional cell
-                # exists at the wall even when ``wall_hi`` equals
-                # the user-declared domain extent. When no
-                # fractional cell is present (grid edge ≤
-                # wall_hi), the SDF naturally produces weight=1
-                # everywhere and the Box is a harmless no-op.
+            else:
                 corner_lo[axis_idx] = wall_hi
             _bpec_box = Box(tuple(corner_lo), tuple(corner_hi))
             pec_shapes.append(_bpec_box)
@@ -487,9 +345,6 @@ def assemble_cells(
     from rfx.materials.thin_conductor import (
         warn_sheet_planes_inside_dielectric,
     )
-    # a sheet plane buried strictly inside a dielectric body is
-    # the geometry the declaration did NOT describe. Warn (preflight
-    # names it too); nothing is re-sampled.
     warn_sheet_planes_inside_dielectric(_pec_sheets, materials.eps_r)
     from rfx.api._compile import _refuse_uncollected_pec
     _refuse_uncollected_pec(_pec_sheets if pec_sheets is None else (),
@@ -507,13 +362,6 @@ def assemble_cells(
 
 def _optional_pec_mask(mask, has_pec_cells):
     """Keep eager empty masks absent and the outer-jit decision static."""
-    # Eager path keeps the exact ``jnp.any`` test (a PEC shape whose mask is
-    # empty -- e.g. entirely outside the grid -- still returns None, so the
-    # eager result is bit-identical). Only under an outer ``jax.jit`` trace,
-    # where pec_mask is a tracer and cannot be host-converted to bool, do we
-    # fall back to the static Python predicate (which can over-approximate
-    # only in that empty-mask corner). This makes forward()/optimize()
-    # wrappable in an outer jax.jit without changing any eager behaviour.
     has_pec = has_pec_cells if is_tracer(mask) else bool(jnp.any(mask))
     return mask if has_pec else None
 
@@ -820,14 +668,14 @@ def edge_coverage_weights(grid, covered, periodic):
 
 
 def electric_cell_sizes(grid):
-    """One-dimensional primal metrics; None axes retain the equal-cell path."""
+    """One-dimensional primal metrics; None axes retain the equal-cell path.
+
+    Width arrays include a duplicate terminal-node width.
+    """
     if grid is None:
         return None
     if hasattr(grid, "cells"):
         return tuple(None if grid.is_constant(a) else grid.cells(a) for a in range(3))
-    # Legacy direct realization accepts metric records as well as grid classes.
-    # A shape/dt-only record declares equal cells. Width records use the same
-    # terminal-node duplicate convention as component_h_materials.
     if not hasattr(grid, "dx_arr"):
         return None
     import numpy as np
@@ -935,7 +783,6 @@ def realize_components(cells, grid, *, periodic, view=None, dt=None, budget=None
     for part in lumped_components(materials.sigma_film):
         if part is not None and part.shape != materials.eps_r.shape:
             raise ValueError("sigma_film arrays must have the cells' shape")
-    # A cells view never contains another realization.
     materials = materials._replace(components=None)
     eps_lumped = lumped_components(materials.eps_r_lumped)
     sigma_lumped = lumped_components(materials.sigma_lumped)
@@ -1026,8 +873,6 @@ def validate_components(materials, *, periodic, grid=None, view=None):
     components = materials.components
     if components.periodic != tuple(periodic):
         raise ValueError("realized material periodic flags differ from the kernel")
-    # The lumped/wire records are inputs of the realization too (review of
-    # M2a, round 3): replacing one alone must not reuse the old components.
     for name in ("eps_r", "sigma", "mu_r", "sigma_lumped", "eps_r_lumped", "mu_r_wire", "sigma_film"):
         if getattr(components.cells_view, name, None) is not getattr(materials, name, None):
             raise ValueError(f"stale realized material: {name} cell array changed")
@@ -1066,7 +911,7 @@ def kernel_context(ctx):
 
 def h_components(materials, grid, *, periodic):
     """H-only compatibility entry for raw CPML callers; no E/pole allocation."""
-    components = getattr(materials, "components", None)  # legacy views lack it
+    components = getattr(materials, "components", None)
     if components is not None:
         return components.mu_update
     widths = (grid.dx_arr, grid.dy_arr, grid.dz) if hasattr(grid, "dx_arr") else None
@@ -1165,8 +1010,6 @@ def _design_box_constant_ca(bounds, sigma_box, materials, shape, held_edges=(), 
             background, (False,) * 3, high_wall=walls, cell_sizes=widths)
         candidates = [edge_sigma]
         if held_edges:
-            # Held coefficients restore the original stamp precision, while
-            # the override stage casts stamps to the cell sigma precision.
             held_background = background._replace(sigma_lumped=map_lumped(
                 stamps, lambda a: jnp.asarray(a)[win]))
             _, held_sigma = component_e_materials(
@@ -1231,15 +1074,9 @@ def _design_box_edge_coeffs(bounds, eps_r_box, sigma_box, materials, dt, shape,
     write_bounds, win, inner, box_local = design_box_window(bounds, shape)
 
     per_edge = isinstance(sigma_box, (tuple, list))
-    # A lumped stamp in the window's context layer is edge-owned, not a cell
-    # volume, so it is removed before the average and added back at its cell,
-    # on its own component — the same rule ``component_e_materials`` applies
-    # grid-wide. The design box itself is fenced off port and
-    # source cells, except a port's own edges on explicit opt-in (held).
     win_mats = apply_material_overrides(
         materials, eps_override=eps_r_box, sigma_override=sigma_box,
         window=win, box_local=box_local)
-    # A cropped window reaches a wall only at the global terminal sample.
     walls = tuple(wall and w.stop == n for wall, w, n in
                   zip(unpadded_high_walls(grid), win, shape))
     widths = electric_cell_sizes(grid)
