@@ -205,8 +205,9 @@ def split(invariants, carry, layout, mesh, *, waveforms, dt=None, staged=False):
 
 
 def wrap(step, layout, mesh, *, table, port_table=None):
-    """Execute the supplied graded step on each slab, attaching two copies."""
+    """Execute the graded step on each slab; direct probes retain field dtype."""
     from rfx.runners.distributed_nu import _exchange_h_ghosts_nu, _exchange_e_ghosts_nu
+    direct_probes = bool(table.n_channels) and table.direct is not None
     table, port_table = table_metadata(table), table_metadata(port_table)
     context = replace(step.context, x_face_frame={'x': (
         layout.ghost_width, layout.ghost_width + layout.nx_per_rank - layout.pad_x)})
@@ -251,6 +252,8 @@ def wrap(step, layout, mesh, *, table, port_table=None):
                     carry[key] = jax.tree.map(lambda a: a[None], carry[key])
         if context.use_lumped_rlc:
             carry['rlc_states'] = jax.tree.map(lambda a: a[None], carry['rlc_states'])
+        if direct_probes:
+            record = record.astype(carry['fdtd'].ex.dtype)
         return carry, jax.lax.psum(record, 'x')
 
     def mapped(carry, xs, invariants, *, ranks):

@@ -23,8 +23,10 @@ def wrap_uniform(context, layout, mesh, *, table, port_table=None, exchange_inte
 
     E exchange follows the PEC mask and sources: a neighbour's next H update
     reads the completed seam plane. H exchange precedes the local E update.
+    Direct point-probe samples retain the field dtype of one-device reads.
     """
     from rfx.stepping.slab_measurements import local_table, table_metadata
+    direct_probes = bool(table.n_channels) and table.direct is not None
     table, port_table = table_metadata(table), table_metadata(port_table)
     context = replace(context, x_face_frame={'x': (
         layout.ghost_width, layout.ghost_width + layout.nx_per_rank - layout.pad_x)})
@@ -120,6 +122,8 @@ def wrap_uniform(context, layout, mesh, *, table, port_table=None, exchange_inte
         for key in _RANK_CARRY:
             if key in carry:
                 carry[key] = jax.tree.map(lambda a: a[None], carry[key])
+        if direct_probes:
+            samples = samples.astype(carry['fdtd'].ex.dtype)
         return carry, samples[None]
 
     def mapped(carry, xs, invariants, *, ranks):

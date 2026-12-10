@@ -1068,9 +1068,10 @@ def message(lane: str, rows, sim, run_args=None, grid=None) -> str:
     for row in rows:
         gate = LANE_GATES.get(lane, {}).get(row)
         if isinstance(gate, dict):
-            if lane == "run_subgridded" and row == ("_precision", ""):
-                return _gate_failure(gate, sim, grid, run_args)
-            return f"{lane}: {ROW_WORDS[row]} requires {_gate_failure(gate, sim, grid, run_args)}"
+            failure = _gate_failure(gate, sim, grid, run_args)
+            if failure in gate and failure.endswith("."):
+                return failure
+            return f"{lane}: {ROW_WORDS[row]} requires {failure}"
     if lane not in CALCULATORS and ("_coaxial_ports", "coax_port") in rows:
         return _coax_lane_refusal(lane)
     if lane == "run_subgridded" and ("_refinement", "slab") in rows:

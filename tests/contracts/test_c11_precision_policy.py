@@ -225,7 +225,8 @@ def _distributed_worker(precision):
                 expected_dtype = jnp.float64 if precision == "float64" else jnp.float16
                 actual_fields = actual.state.ex if entry == "run" else actual.time_series
                 assert actual_fields.dtype == expected_dtype
-                assert actual.time_series.dtype == expected_dtype
+                assert actual.time_series.dtype == _solve(
+                    _box(precision, graded=graded, port=True), entry).time_series.dtype
                 assert np.isfinite(np.asarray(actual_fields)).all()
                 assert np.max(np.abs(np.asarray(actual.time_series))) > 0
                 baseline = _solve(_box("float64" if precision == "float64" else "float32", graded=graded, port=True), entry)
