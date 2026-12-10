@@ -91,7 +91,6 @@ INPUTS = {
 }
 
 
-# Captured by executing the original checks before the implementation changed.
 MESSAGES = {
     "material zero cells": "Material volume 'layer' (Box) rasterizes to ZERO cells: drawn thickness (x, y, z) = (0.25, 0.25, 0.25) m; local cell widths at the layer midpoint (x, y, z) = (1.0, 1.0, 1.0) m. Refine so a primal-cell centre lies inside the layer. There is no sub-cell dielectric film model; a conducting sheet uses add_thin_conductor (the sheet API).",
     "periodic interval": "periodic axis 'x': interval [-1.0, 2.0] m crosses the seam of period L=1.0 m; split the interval into declarations inside [0, L].",
@@ -170,7 +169,6 @@ def _capture_check(monkeypatch, site):
         raise _Captured()
 
     with monkeypatch.context() as scoped:
-        # Two leaf owners import the helper at module load; others import locally.
         for module in (_traced_check, _periodic, _realized):
             scoped.setattr(module, "traced_check", capture)
         with pytest.raises(_Captured):
@@ -224,7 +222,6 @@ def test_callback_backends_keep_ordered_checks_and_io_tokens(monkeypatch, platfo
         seen.append(float(x))
         return np.int32(0)
 
-    # Use a scalar check for the nested debug payload while exercising leaf traversal.
     def nested(x):
         check(x["nested"])
 
@@ -258,6 +255,7 @@ def _callback_references(source):
 
     Keep every possible binding within a lexical scope: conditional assignments
     must not hide a callback. No source is imported or executed by this guard.
+    Defaults, annotations, decorators and class bases execute in the enclosing scope before parameters can shadow imports.
     """
     hits = set()
     scopes = (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef, ast.Lambda)
@@ -269,8 +267,6 @@ def _callback_references(source):
             nodes.append(node)
             if isinstance(node, scopes):
                 children.append(node)
-                # Defaults, annotations, decorators and class bases execute in
-                # the enclosing scope, before parameters can shadow imports.
                 for field, value in ast.iter_fields(node):
                     if field == "body":
                         continue
@@ -301,8 +297,6 @@ def _callback_references(source):
             body = list(ast.iter_child_nodes(tree))
         for node in body:
             collect(node)
-        # Local names shadow outer aliases. Imports and assignments below add
-        # their possible paths before references or nested scopes are checked.
         aliases = {name: set(paths) for name, paths in outer.items()}
         for node in nodes:
             if isinstance(node, ast.Name) and isinstance(node.ctx, ast.Store):
@@ -357,8 +351,6 @@ def _callback_references(source):
 
         def bind(target, value):
             if isinstance(target, ast.Name):
-                # Only prefixes of a forbidden API matter. This also bounds
-                # fixed-point iteration for cyclic assignments such as x=x.y.
                 aliases.setdefault(target.id, set()).update(
                     path
                     for path in resolve(value)
@@ -511,8 +503,6 @@ def test_ringdown_refused_at_forward_admission(monkeypatch, no_callbacks, graded
 
 
 def _forward_scene(feature):
-    # Each scene has a real inventory check: TF/SF vacuum, periodic interval,
-    # or sheet/film overlap. Debye alone has no check in this inventory.
     kwargs = {"dy_profile": np.full(8, 0.001)} if feature == "graded" else {}
     boundary = (
         BoundarySpec(x="periodic", y="pec", z="pec") if feature == "periodic" else "pec"
@@ -566,7 +556,6 @@ def test_faked_mps_forward_requires_the_concrete_branch(no_callbacks, feature):
 
 @pytest.fixture
 def gpu_without_cpu(monkeypatch):
-    # JAX_PLATFORMS=cuda: the GPU backend runs callbacks, but this process has no CPU device.
     monkeypatch.setattr(_traced_check, "backend_class", lambda: backend_class("gpu"))
 
     def no_cpu_device():
@@ -593,7 +582,6 @@ def test_each_owner_refuses_traced_operands_without_a_cpu_device(gpu_without_cpu
 def test_traced_forward_without_a_cpu_device_refuses_before_the_time_loop(
     monkeypatch, gpu_without_cpu
 ):
-    # rf-heating lost a 524,501-step GPU pass to this: the callback failed only after the loop.
     sim = _forward_scene("Debye")
     eps = jnp.ones(sim._build_grid().shape, jnp.float32)
 

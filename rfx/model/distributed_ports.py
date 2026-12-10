@@ -41,7 +41,6 @@ def assemble(sim, grid, materials, conductors, cells, sheets, wires, *,
         refuse_f0_sheets(sim._thin_conductors, "graded multi-device design region (pec_occupancy_override)")
     from rfx.stepping.slab_lumped import fold
     overridden = eps_override is not None or sigma_override is not None
-    # Current-source pole terms are independent of the override, as before.
     in_program = mesh.devices.size < 2
     from rfx._internal._precision import resolve_field_dtype
     field_dtype = resolve_field_dtype(sim._precision) or jnp.float32
@@ -74,8 +73,6 @@ def assemble(sim, grid, materials, conductors, cells, sheets, wires, *,
     for index, drive in ports.drives:
         drives.setdefault(index, []).append(drive)
     if overridden:
-        # A1 is declared only for edges with no pole contribution, including
-        # a passive receiving port whose load changes the local coefficient.
         for spec in ports.port_specs:
             for cell in spec['live_cells']:
                 axis = ('ex', 'ey', 'ez').index(spec['component'])

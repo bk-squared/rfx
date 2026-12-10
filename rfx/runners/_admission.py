@@ -872,8 +872,16 @@ FLOOR_LANES = frozenset({"run_uniform", "waveguide_s_matrix"})
 def admit_conformal_floor(sim, lane, conformal=None, *, smoothing=False, grid=None):
     """Keep a uniform pin and its operand declaration together on every entry."""
     floor = conformal == FLOOR_VALUE
-    uniform_pin = not sim._uses_nonuniform_mesh and sim._dt_pin is not None
-    if floor and (lane not in FLOOR_LANES or sim._uses_nonuniform_mesh
+    if grid is not None:
+        from rfx.model.graded_grid import NonUniformGrid
+        graded = isinstance(grid, NonUniformGrid)
+    else:
+        mesh = sim.__dict__.get("_frozen_mesh") or sim._declared_mesh
+        graded = (any(mesh[name] is not None for name in
+                      ("_dx_profile", "_dy_profile", "_dz_profile"))
+                  if mesh["_dx"] is not None else sim._uses_nonuniform_mesh)
+    uniform_pin = not graded and sim._dt_pin is not None
+    if floor and (lane not in FLOOR_LANES or graded
                   or sim._solver != "yee" or sim._refinement is not None
                   or smoothing in ("kottke_pec", "full_tensor") or sim._stencil_order != 2):
         raise RfxUnsupported(

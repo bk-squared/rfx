@@ -117,11 +117,8 @@ you drew. Run it before a long solve.
 
 ### CAD import
 
-Install the CAD extra for v2.3.0 from its GitHub tag as shown below.
-Using `pip install "rfx-fdtd[cad]>=2.0"` from PyPI installs 2.1.0.
-
 `MeshShape.from_file` reads a watertight STL, OBJ, PLY or STEP/STP mesh. Every
-format needs the `cad` extra (`pip install "rfx-fdtd[cad] @ git+https://github.com/bk-squared/rfx.git@v2.3.0"`), which installs
+format needs the `cad` extra (`pip install "rfx-fdtd[cad]"`), which installs
 `trimesh`. `scale` is
 required: STL, OBJ and PLY have no units, so pass `1e-3` for a file drawn in
 millimetres. STEP files are converted to metres on load, so pass `1.0`. The

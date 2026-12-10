@@ -19,6 +19,10 @@ class NonDifferentiableEntry(TracedStructureRefusal):
     """A traced input cannot enter a calculator without a differentiable route."""
 
 
+class NotJudgedTraced(TypeError):
+    """A host decision cannot judge a traced declaration."""
+
+
 _REASONS = {
     "S1": "controls a count, choice or host threshold",
     "S2": "selects cells without a nominal twin",
@@ -132,6 +136,62 @@ def _refuse(owner, parameter, evidence):
 _BY_OWNER: dict[str, dict[str, tuple[str, str]]] = {}
 for _owner, _parameter, _state, _evidence in ROWS:
     _BY_OWNER.setdefault(_owner, {})[_parameter] = (_state, _evidence)
+
+
+def host_read(rows, value, *, nominal=None):
+    """Read a declaration on the host or report that its value is unjudgeable."""
+    if not _has_tracer(value):
+        return value
+    entries = [(_BY_OWNER.get(owner, {}).get(parameter, ("undecided", "")), owner, parameter)
+               for owner, parameter in rows]
+    if entries and all(row[0][0] == "static" for row in entries):
+        (_, evidence), owner, parameter = entries[0]
+        _refuse(owner, parameter, evidence)
+    if nominal is not None and entries and all(
+            owner == "Simulation.__init__" and parameter in
+            {"dx_profile", "dy_profile", "dz_profile"}
+            for _, owner, parameter in entries):
+        return nominal
+    raise NotJudgedTraced(
+        "host decision cannot judge traced " + ", ".join(f"{o}({p}=...)" for _, o, p in entries))
+
+
+def nominal_geometry_grid(grid):
+    """Tie a declared nominal mesh to the traced widths before using it for geometry."""
+    import numpy as np
+
+    from rfx._internal._grid_metric import node_tie_tol
+    from rfx._traced_check import traced_check
+    from rfx.model.graded_admission import nominal_cells
+    axes = []
+    fields = {}
+    for axis, name in enumerate("xyz"):
+        widths = grid._axis_store(axis)
+        if not is_tracer(widths):
+            continue
+        store, exact = (("dx_arr", "dx_arr_f64"), ("dy_arr", "dy_arr_f64"),
+                        ("dz", "dz_f64"))[axis]
+        concrete = grid._axis_exact(axis)
+        if concrete is not None and not is_tracer(concrete):
+            fields[store] = np.asarray(concrete)
+            continue
+        nominal = host_read((("Simulation.__init__", f"d{name}_profile"),), widths,
+                            nominal=nominal_cells(grid, axis, padded=True))
+        axes.append((name, widths, nominal))
+        fields[store] = np.asarray(nominal)
+        fields[exact] = np.asarray(nominal, dtype=np.float64)
+
+    for name, widths, nominal in axes:
+        def check(actual, expected=nominal, axis_name=name):
+            actual = np.asarray(actual)
+            tol = node_tie_tol(expected, expected, actual.dtype)
+            if actual.shape != expected.shape or np.any(np.abs(actual - expected) > tol):
+                raise TracedStructureRefusal(
+                    f"nominal_profiles[{axis_name!r}] differs from the realized cell widths "
+                    "used by the geometry check")
+
+        traced_check("nominal_profiles", f"geometry widths on {name}", check, widths)
+    return grid._replace(**fields) if fields else grid
 
 
 def _value_rows(value):

@@ -13,6 +13,7 @@ import warnings
 
 from jax import errors
 
+from rfx._traced_inputs import NotJudgedTraced
 from rfx.core.jax_utils import is_tracer
 from rfx.errors import RfxError
 
@@ -69,6 +70,7 @@ _POSITIONAL_FIELDS = {
     "_current_moments": ("corner_lo", "corner_hi", "block_size", "freqs", "order", "extra"),
 }
 TRACER_ERRORS = (
+    NotJudgedTraced,
     errors.ConcretizationTypeError,
     errors.TracerArrayConversionError,
     errors.TracerBoolConversionError,
