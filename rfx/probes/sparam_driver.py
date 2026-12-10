@@ -134,8 +134,9 @@ def compute_lumped_wire_s_matrix_via_scan(
     graded mesh each drive is the graded record with only that port excited and
     its column is formed as forward() forms it; mixed sets are supported, and S
     lists wire ports before lumped ones, the graded record's (and forward()'s) order.
+
+    Lumped replay-bundle voltages and currents are positive into the DUT.
     """
-    # A plain source fires in every port drive, so it is refused here.
     resolve_field_dtype(sim._precision)
     from rfx.model.wall_loss import refuse_wall_loss
     refuse_wall_loss(sim, "lumped/wire S-matrix scan and eager port probes")
@@ -156,8 +157,6 @@ def compute_lumped_wire_s_matrix_via_scan(
         raise NotImplementedError(
             "subpixel_smoothing is not applied by the multi-device S drives; "
             "use one device (omit devices=) or subpixel_smoothing=False.")
-    # Graded: each drive is the graded record with only that port excited, its
-    # column formed as forward() forms it (port_s_from_record).
     graded = sim._uses_nonuniform_mesh
     if graded and (devices is not None or return_vi_dump or return_refplane_diagnostics
                    or _main_wire_record or n_steps is None
@@ -186,8 +185,6 @@ def compute_lumped_wire_s_matrix_via_scan(
     freqs = np.asarray(freqs, dtype=np.float64)
     n_freqs = len(freqs)
 
-    # The distributed runner owns slab staging: do not retain a second
-    # whole-domain material assembly across its scans.
     if not graded:
         sim._require_uniform_mesh("compute_lumped_wire_s_matrix_via_scan")
         from rfx.runners._admission import admit
@@ -211,18 +208,12 @@ def compute_lumped_wire_s_matrix_via_scan(
             pec_wires=_pec_wires)
         _pec_sheets = tuple(_pec_sheets)
         _pec_wires = tuple(_pec_wires)
-        # the realized PEC edges of this model — volumes, sheets and
-        # wires — read once here, under the RUN's periodic-axis flags (preflight refuses
-        # lumped/wire S-params under periodic axes, so this is normally
-        # the non-periodic convention — but the flags are read, not assumed).
         _pec_edge_masks = conductors.pec_edges
         _sheet_ctx = conductors.sheet_context(_pec_edge_masks)
 
     if n_steps is None:
         n_steps = grid.num_timesteps(num_periods=30)
 
-    # Ordered sparam-eligible lumped/wire ports (impedance != 0), in
-    # registration order — the same order the multi-drive index counts.
     eligible_ids = [i for i, pe in enumerate(sim._ports) if pe.is_port]
     eligible = [sim._ports[i] for i in eligible_ids]
     if not eligible:
@@ -232,7 +223,6 @@ def compute_lumped_wire_s_matrix_via_scan(
         )
 
     is_wire = [pe.extent is not None for pe in eligible]
-    # Graded drives form each column from one record, which mixes lumped and wire ports.
     if any(is_wire) and not all(is_wire) and not graded:
         raise NotImplementedError(
             "compute_lumped_wire_s_matrix_via_scan: mixed lumped + wire port "
@@ -242,7 +232,6 @@ def compute_lumped_wire_s_matrix_via_scan(
         )
     wire_mode = any(is_wire)
     if wire_mode and devices is not None:
-        # Geometry only: release the assembled materials before any scan stages slabs.
         from rfx.model.conductors import realized_conductors
         conductors = realized_conductors(sim, grid)
         _pec_edge_masks = conductors.pec_edges
@@ -251,14 +240,6 @@ def compute_lumped_wire_s_matrix_via_scan(
     n_ports = len(eligible)
     z0 = np.asarray([pe.impedance for pe in eligible], dtype=np.float64)
 
-    # Per-port wire LIVE cell counts (only needed for the wire decomposer).
-    # the wave-decomposition normalization is Z0c = Z0/n_live so
-    # it matches the live-cell sigma fold's per-cell resistor law
-    # R_cell = Z0/n_live (the receive-channel selection relies on that
-    # identity). The realized edge masks here are the assembled-geometry
-    # state BEFORE
-    # any port-cell clearing — exactly the "live" definition. With no dead
-    # cells this is the historical all-cells count.
     if wire_mode and not graded:
         from rfx.sources.sources import WirePort, _wire_port_live_cells
         axis_map = {"ex": 0, "ey": 1, "ez": 2}
@@ -282,23 +263,12 @@ def compute_lumped_wire_s_matrix_via_scan(
     if devices is not None and wire_mode:
         del _pec_edge_masks
 
-    # FDTD-sign V/I phasors per (drive j, receive i).
     v_all = np.zeros((n_ports, n_ports, n_freqs), dtype=np.complex128)
     i_all = np.zeros((n_ports, n_ports, n_freqs), dtype=np.complex128)
-    # Whole-port gap-voltage phasors: V_port =
-    # sum over LIVE wire cells of -E_c*dx per (drive j, receive i).
-    # The whole-port decomposer consumes both diagonal and off-diagonal V.
     vp_all = (np.zeros((n_ports, n_ports, n_freqs), dtype=np.complex128)
               if wire_mode else None)
-    # Pre-injection drive-sample reference phasors. The lumped convention is
-    # measured in scripts/diagnostics/lumped_port_known_load_line.py. Only the
-    # drive diagonal vref_all[j, j] is consumed for the legacy per-cell incident
-    # wave and diagonal.
     vref_all = np.zeros((n_ports, n_ports, n_freqs), dtype=np.complex128)
 
-    # Opt-in reference-plane accumulators: raw plane phasors
-    # per (drive j, port p, plane slot).  Allocated lazily on the first
-    # drive pass that returns plane data.
     plane_v = plane_im = plane_ip = None
     plane_enabled = np.zeros(n_ports, dtype=bool)
     plane_offsets = np.zeros(n_ports, dtype=np.int64)
@@ -306,7 +276,6 @@ def compute_lumped_wire_s_matrix_via_scan(
 
     settling_runs = []
     columns = []
-    # A graded record lists wire ports before lumped ones; its S keeps that order.
     record_order = sorted(range(n_ports), key=lambda k: not is_wire[k])
     for j in range(n_ports):
         if graded:
@@ -414,11 +383,6 @@ def compute_lumped_wire_s_matrix_via_scan(
             np.complex64)
         for i in range(n_ports):
             spec, vi = accs[i]
-            # Lumped accs are (v_dft, i_dft, v_ref_dft); wire accs are
-            # (v_dft, i_dft, v_inc_dft, v_port_dft, v_ref_dft) — take the
-            # first two either way, the pre-injection drive reference from
-            # its own slot in each family, plus the whole-port gap voltage
-            # in wire mode.
             v_dft, i_dft = vi[0], vi[1]
             v_all[j, i, :] = np.asarray(v_dft, dtype=np.complex128)
             i_all[j, i, :] = np.asarray(i_dft, dtype=np.complex128)
@@ -452,8 +416,6 @@ def compute_lumped_wire_s_matrix_via_scan(
                     plane_offsets[p] = int(rp_spec.n_cells_outboard)
 
     def _forward_columns(S):
-        # forward()'s port S is run()'s matrix with each undeclared drive's
-        # column NaN, as one-device forward() returns it.
         if not _forward_port_s11:
             return S
         driven = np.asarray([bool(pe.excite) for pe in eligible])
@@ -462,10 +424,6 @@ def compute_lumped_wire_s_matrix_via_scan(
     if graded:
         S = np.stack([column for _, column in sorted(columns, key=lambda c: c[0])], axis=1)
     if wire_mode and plane_v is not None:
-        # Reference-plane path: S = B A^-1 over the whole opted block;
-        # entries outside that block retain the legacy path. The V/I
-        # replay dump schema has no plane-phasor fields — fail loudly
-        # rather than return a dump whose replay cannot reproduce S.
         if return_vi_dump:
             raise NotImplementedError(
                 "return_vi_dump=True is not supported together with "
@@ -501,11 +459,7 @@ def compute_lumped_wire_s_matrix_via_scan(
     if graded:
         pass
     elif wire_mode:
-        # The whole-port gap-voltage channel feeds diagonal and off-diagonal entries
-        # with a consistent wave pair. The per-cell frame is retained only on the
-        # legacy v_port=None path.
         if _main_wire_record:
-            # Match run_uniform's one-wire fast path, including a vanishing wave.
             from rfx.probes.probes import driven_port_reflection
             S = np.asarray(driven_port_reflection(
                 jnp.asarray(vp_all[0, 0]), jnp.asarray(i_all[0, 0]), z0[0]),
@@ -517,10 +471,6 @@ def compute_lumped_wire_s_matrix_via_scan(
                 dtype=result_dtype,
             )
         if return_vi_dump:
-            # Mirror ``extract_s_matrix_wire``'s WirePortVIReplayBundle
-            # field-for-field.  The wire dump stores the FDTD-sign midpoint V
-            # (no negation, unlike lumped) — ``v_all``/``i_all`` already hold
-            # the same ``sprobes[i].v_dft`` / ``i_dft`` the eager path stores.
             return WirePortVIReplayBundle(
                 s_params=S,
                 freqs=jnp.asarray(freqs),
@@ -539,11 +489,6 @@ def compute_lumped_wire_s_matrix_via_scan(
             dtype=result_dtype,
         )
         if return_vi_dump:
-            # Mirror ``extract_s_matrix``'s PortVIReplayBundle field-for-field.
-            # The portable dump schema uses voltage positive into the DUT, so
-            # store ``-V`` (the FDTD-sign V is ``v_all``); current is positive
-            # into the DUT, so store ``+I`` (``i_all``) — matching the eager
-            # comment exactly.
             return PortVIReplayBundle(
                 s_params=S,
                 freqs=jnp.asarray(freqs),

@@ -37,8 +37,6 @@ WORDS = {
 SETTINGS = {"_precision", "_stencil_order", "_mode", "_dt_pin", "_dt_min_cell"}
 
 EXEMPTIONS = {
-    "run_adi": "ADI is experimental: one experimental row and no page",
-    "fwd_adi": "ADI is experimental: one experimental row and no page",
     "run_subgridded": "refused by default, tracker 1465; one combination row",
     "coaxial_line_reflection": "build their own coaxial line and take no other structure",
     "coaxial_two_port": "build their own coaxial line and take no other structure",
@@ -645,7 +643,14 @@ def test_wire_radius_carrier_rows(page_text):
     assert "fwd_distributed" not in RADIUS_SUPPORTED_PATHS
     assert T.WIRE_RADIUS_PATHS["fwd_distributed"].kind == T.CARRIES
     assert T.WIRE_RADIUS_PATHS["graded_nonwrapped"].kind == T.NOT_REACHABLE
-    for lane in ("subgridded", "adi", "upml"):
+    for lane in ("subgridded", "upml"):
         assert T.WIRE_RADIUS_PATHS[lane].kind == T.REFUSES
     assert "reference planes or a radius is refused" not in page_text
     assert "Radius ports use the same model on both meshes" in page_text
+
+
+def test_every_exemption_names_a_path_calculator_or_row():
+    """An exemption whose path, calculator or row no longer exists exempts nothing."""
+    rows = {f"{attr}/{feature}" for attr, features in T.TABLE.items() for feature in features}
+    names = set(T.LANES) | set(T.CALCULATORS) | rows
+    assert set(EXEMPTIONS) <= names, sorted(set(EXEMPTIONS) - names)
