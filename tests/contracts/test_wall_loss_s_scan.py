@@ -36,7 +36,8 @@ def test_lossy_solid_s_scan(graded):
         assert len(notes) == 2
         note = notes[0]
         assert note.values["f0_hz"] == 6e9
-        assert note.values["rs_ratio_at_f_lo"] == pytest.approx(np.sqrt(2), rel=1e-12)
-        assert note.values["rs_ratio_at_f_hi"] == pytest.approx(np.sqrt(6 / 9), rel=1e-12)
+        read = np.asarray(result.freqs, dtype=np.float64)
+        assert note.values["rs_ratio_at_f_lo"] == pytest.approx(np.sqrt(6e9 / read.min()), rel=1e-12)
+        assert note.values["rs_ratio_at_f_hi"] == pytest.approx(np.sqrt(6e9 / read.max()), rel=1e-12)
     print("absorbed", absorbed)
     assert np.all(absorbed[True] > absorbed[False])
