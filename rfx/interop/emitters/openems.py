@@ -11,8 +11,7 @@ The supported fence is **S-parameters from lumped / wire / MSL ports on a
 uniform mesh**.  That is not an accident of effort: it is the intersection of
 what this repository has actually exercised against openEMS (10 committed
 scripts call the openEMS API, and the port families they cover are lumped,
-wire and MSL; the durable mapping decisions live in
-docs/design_notes/geometry_setup_interop.md) with what can be
+wire and MSL) with what can be
 translated without inventing a convention.  Everything else refuses.
 
 Generable
@@ -55,8 +54,7 @@ reference, quoted with its preflight context — a separate exercise.
 Divergences honoured
 --------------------
 Each is cited in the code at the point it is applied, numbered ``D1``..``D16``
-and defined inline below (the durable rationale is also recorded in
-docs/design_notes/geometry_setup_interop.md):
+and defined inline below:
 
 ``D1``  CPML padding direction — rfx adds absorber cells **outside** the user
         domain (``rfx/grid.py``: ``nx = realized_cells(Lx, dx, kind) + 1 + pad_lo + pad_hi``,
@@ -1030,9 +1028,9 @@ def plan_openems_projection(
     if _get(document, "refinement", "document") is not None:
         raise _refuse(
             "add_refinement(...) (SBP-SAT subgrid)",
-            "the subgrid path is an rfx research prototype, falsified in 3D (docs/design_notes/geometry_setup_interop.md)"
-            " and outside the public support scope. The design note is "
-            "explicit: round-trip it for rfx, never project it outward, because "
+            "the subgrid path is an rfx research prototype, falsified in 3D"
+            " and outside the public support scope. Round-trip it for rfx, "
+            "never project it outward, because "
             "its presence in a foreign setup would read as a validated capability",
         )
 

@@ -1,8 +1,7 @@
 """Fast pin of the E4 differentiable-stackup prototype
-(``validation/research/multiband_nu/e4_diff_stackup.py``), pre-declared in
-``docs/design_notes/20260907_nu_exp4_diff_stackup_predeclaration.md``
-(note section 4). Written and committed BEFORE the instrument's first run;
-tolerances are the note's numbers and are never widened here.
+(``validation/research/multiband_nu/e4_diff_stackup.py``).
+Written and committed BEFORE the instrument's first run;
+tolerances were fixed before that run and are never widened here.
 
 (a) E4-M map invariants, no FDTD: column length, four bitwise-equal thin
     cells, interface nodes, the declared Jacobian of dz w.r.t. h_thin, the

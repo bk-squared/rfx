@@ -8,8 +8,7 @@ These are the gates of the former cv24 cross-validation case, removed
 ``tests/oracle/test_harminv_retained_cavity_records.py``,
 ``tests/unit/nonuniform/test_graded_metric_arrays_independent.py`` and
 ``scripts/diagnostics/harminv_cavity_adjudication.py`` judge retained records
-with them. Its pre-declaration, for the derivations, is
-``docs/design_notes/20260902_cv24_nu_cavity_predeclaration.md``.
+with them.
 
 Trimmed 2026-09-21 to the names those three import -- ``CHANNELS``,
 ``PROFILES``, ``declared_modes``, ``identify_modes``, ``estimator_floor``,

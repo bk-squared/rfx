@@ -150,9 +150,8 @@ is, so the branch must be committed before submitting.
   trace as a one-cell Box `H_SUB -> H_SUB + DX` at dx = 80 µm).
 * Consumer: `tests/unit/autodiff/test_msl_sparam_ad.py` (group T1's directory).
 * Capturing now would freeze a VOLUME trace on a bisecting mesh — the geometry
-  this branch is removing. The replacement text for the script is in
-  `docs/design_notes/931_migration/T2-capture_msl_replay_fixture.md`; the
-  capture is a ~10 min CPU job once that lands.
+  this branch is removing. The capture is a ~10 min CPU job once the script
+  is updated.
 * **UNBLOCKED at the phase-2b ingest.** The script edit is applied
   (`b1c19a27`): the trace is a zero-thickness Box on the laminate face and the
   board is on-lattice at `DX = H_SUB / 3`. Verified build-only after the edit:
@@ -197,8 +196,6 @@ is, so the branch must be committed before submitting.
   own docstring — and cannot be re-pinned until the rungs are re-captured.
 * The three rung JSONs are frozen VESSL run records (run 369367257803): they get
   a NEW record, not a value edit, exactly as the coax predeclaration does.
-* Replacement text for the script:
-  `docs/design_notes/931_migration/T2-thru_singular_value_dx_ladder.md`.
 * Cost when unblocked: three runs, ~gpu-hour class at divisor 4.
 * **UNBLOCKED at the phase-2b ingest.** The script edit is applied
   (`b1c19a27`): the trace is a zero-thickness Box on the trace plane, the rung
@@ -380,8 +377,6 @@ is, so the branch must be committed before submitting.
   h_sub realized 254 um exactly, trace 508-592.67 um.
 * **No solve.** Every number is a grid build, and no shipped test in the file
   depends on a physics value (the contract tests are arithmetic and structure).
-  Replacement text with all of them:
-  `docs/design_notes/931_migration/T2-probe_fed_msl_openems_referee.md`.
 * Separately, and NOT a VESSL job: the referee's Stage-1 reproduce legs need
   re-running against the new board before it is next used as a comparator.
   openEMS is not installed on this pod; that is an openEMS run, not an rfx one.

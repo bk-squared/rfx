@@ -41,8 +41,7 @@ diagnostic record instead.
 
 BEFORE, on the same fixtures, from
 ``scripts/diagnostics/coax_conductor_mutation.py`` — the sigma realization put
-back with every helper call left in place — is quoted in that script and in
-``docs/design_notes/coax_conductor_realization.md``. The two sets of
+back with every helper call left in place — is quoted in that script. The two sets of
 before-numbers are NOT interchangeable and each is labelled with its board.
 A lossless PTFE line between matched ports must not lose more than 0.22 dB.
 """

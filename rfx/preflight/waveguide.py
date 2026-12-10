@@ -1327,8 +1327,6 @@ def _validate_cfg_layout_from_band_low_edge(
 ) -> None:
     """Near cutoff, say what the layout measures in guide wavelengths.
 
-    Section 2-2 of
-    ``docs/design_notes/20260905_post_v18_plan_rasterization_preflight_cst.md``.
     A domain and an absorber pad sized from the guide wavelength at the
     band's OWN lowest frequency serve that lowest bin worst: every bin of
     the band gets the clearance the hardest bin needed, and the hardest
@@ -1412,8 +1410,7 @@ def _validate_cfg_record_vs_far_boundary(
 ) -> None:
     """Record length T against the far-boundary round trip tau_far, per port.
 
-    Mechanism (and section 2-1 of
-    ``docs/design_notes/20260905_post_v18_plan_rasterization_preflight_cst.md``):
+    Mechanism:
     energy launched at a port reaches the outer wall of the far absorber pad
     and comes back, and a rectangular full-record DFT that ends before that
     arrival integrates a different waveform than one that contains it. The
@@ -1530,9 +1527,7 @@ def _validate_cfg_port_index_mirror_covariance(
 ) -> None:
     """Mirror covariance of every plane index an opposite-direction port pair uses.
 
-    Section 2-4 of
-    ``docs/design_notes/20260905_post_v18_plan_rasterization_preflight_cst.md``:
-    the static audit that found the shipped E-plane offset without running
+    The static audit that found the shipped E-plane offset without running
     FDTD. Two ports facing each other on one axis are mirror images when
     each plane's two indices sum to the covariant value for that plane's
     lattice — ``n_axis - 1`` on the primal (E-node) lattice and

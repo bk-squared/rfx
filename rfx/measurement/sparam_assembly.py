@@ -526,10 +526,9 @@ def _assemble_coaxial_two_port_from_voltages(
     :meth:`compute_coaxial_two_port` builds, where each port's own feed sits
     exterior of its own probe array — on the scattered-only side of that
     drive's own TFSF boundary, so ``load_below`` evaluates False for the top
-    array and True for the bottom array. The derivation (global "A-branch
-    travels -z / B-branch travels +z" convention, applied per port's own
-    "into/out of the network" direction) is in ``docs/design_notes/
-    i489_stage2_two_port_fdtd_predeclaration.md``. This is NOT a general
+    array and True for the bottom array. The global convention is A-branch
+    travels -z / B-branch travels +z, applied per port's own
+    "into/out of the network" direction. This is NOT a general
     fact of the extractor — a different feed placement would need a
     different mapping.
 

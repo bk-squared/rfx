@@ -11,8 +11,7 @@ Consumers:
   the stored verdict; a disagreement is itself a failure (README, "verdicts").
 
 Every tolerance here is an EXISTING gate imported from where it lives, or a
-number the pre-declaration ``docs/design_notes/waveguide_chain_battery_predeclaration.md``
-fixed before the first run (section and source quoted next to each). Nothing
+number fixed before the first run. Nothing
 is chosen here. Nothing here runs an FDTD step; the module is pure NumPy on
 arrays the driver or the fixture provides.
 

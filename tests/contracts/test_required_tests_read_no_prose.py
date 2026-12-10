@@ -281,7 +281,7 @@ def test_the_audit_hook_is_recording_in_this_session(request, tmp_path, monkeypa
 
 
 @pytest.mark.parametrize("path", [
-    "docs/design_notes/x.md", "docs/public/guide/y.mdx", "docs/guides/z.rst",
+    "docs/public/guide/y.mdx", "docs/guides/z.rst",
 ])
 def test_prose_is_what_it_says(path: str) -> None:
     assert _prose_reads.is_prose(REPO / path)
@@ -360,12 +360,10 @@ DOCS_CONSISTENCY_TESTS = frozenset({
     "tests/contracts/test_evidence_numeric_provenance.py::test_a_skipped_artifact_prefix_is_really_gone",
     "tests/contracts/test_evidence_numeric_provenance.py::test_an_unresolvable_key_is_an_error_not_a_skip",
     "tests/contracts/test_evidence_numeric_provenance.py::test_each_classification_holds_mechanically",
-    "tests/contracts/test_evidence_numeric_provenance.py::test_each_registered_site_still_carries_its_references",
     "tests/contracts/test_evidence_numeric_provenance.py::test_every_enumerated_document_is_classified",
     "tests/contracts/test_evidence_numeric_provenance.py::test_every_frozen_citation_still_matches_its_record",
     "tests/contracts/test_evidence_numeric_provenance.py::test_every_number_a_note_cites_matches_its_artifact",
     "tests/contracts/test_evidence_numeric_provenance.py::test_the_anchor_is_the_measured_value",
-    "tests/contracts/test_evidence_numeric_provenance.py::test_the_cited_population_is_still_present",
     "tests/contracts/test_evidence_numeric_provenance.py::test_the_gate_fires_on_a_drift_below_the_last_digit_written",
     "tests/contracts/test_evidence_numeric_provenance.py::test_the_gate_fires_on_a_measured_regression",
     "tests/contracts/test_evidence_numeric_provenance.py::test_the_gate_fires_on_a_present_but_untracked_artifact",
@@ -379,7 +377,6 @@ DOCS_CONSISTENCY_TESTS = frozenset({
     "tests/contracts/test_guide_citations_resolve.py::test_every_relative_link_is_in_the_repository",
     "tests/contracts/test_guide_citations_resolve.py::test_the_same_page_is_scored_by_git_where_git_can_answer",
     "tests/contracts/test_guide_citations_resolve.py::test_the_scan_catches_the_two_links_it_was_written_for",
-    "tests/contracts/test_guide_citations_resolve.py::test_the_scan_covers_design_notes_too",
     "tests/contracts/test_guide_citations_resolve.py::test_this_module_imports_where_there_is_no_git_binary",
     "tests/contracts/test_guide_citations_resolve.py::test_without_a_repository_the_filesystem_is_the_oracle",
     "tests/contracts/test_known_limitations_citations.py::test_every_citation_link_points_at_the_issue_it_names",

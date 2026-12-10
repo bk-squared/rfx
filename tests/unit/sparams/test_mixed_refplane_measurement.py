@@ -50,8 +50,7 @@ and after the guards::
     CONTROL (direction='-x', n_probes=3): NO RAISE (silent)
 
 Nothing here pins a lumped/wire diagonal, moves a tolerance, or touches a
-reference — see §10 of
-``docs/design_notes/mixed_refplane_predeclaration.md``.
+reference.
 """
 
 from __future__ import annotations

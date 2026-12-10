@@ -1,8 +1,7 @@
 """``compute_coaxial_two_port`` — the two-drive coax S-matrix (issue #489 stage 2).
 
 One file for the S-matrix side of the coax lane (tier 3b of the 2026-09
-test-corpus reorganisation, see
-``docs/design_notes/20260903_test_reorg_tier3b_consolidation.md``). Sections,
+test-corpus reorganisation). Sections,
 each formerly its own file:
 
 1. ``Simulation.compute_coaxial_two_port`` FDTD path — was
@@ -17,8 +16,7 @@ each formerly its own file:
    * FAST (no FDTD): the two-drive assembly logic
      (``_assemble_coaxial_two_port_from_voltages``) is exercised with PLANTED
      analytic V(z) values built from a KNOWN asymmetric, reciprocal S-matrix,
-     so the a/b sign convention derived in ``docs/design_notes/
-     i489_stage2_two_port_fdtd_predeclaration.md`` is checked before any FDTD
+     so the a/b sign convention is checked before any FDTD
      time is spent. Plus: layout/fit-check error paths, registration-rejection
      error paths, and a firing/non-firing control on the passivity-advisory
      routing (design-note incidental defect 3: the 1-port result bypasses that
@@ -237,8 +235,7 @@ def test_planted_fields_are_unchanged_by_the_frozen_planting_contract():
 def test_planted_voltages_recover_known_asymmetric_s_matrix():
     """The full post-FDTD assembly recovers a KNOWN asymmetric reciprocal S.
 
-    Pins the a/b sign convention derived in ``docs/design_notes/
-    i489_stage2_two_port_fdtd_predeclaration.md`` for
+    Pins the a/b sign convention for
     ``compute_coaxial_two_port``'s specific dual-duty-feed geometry: for
     BOTH ports, ``a = backward_amp`` and ``b = forward_amp``. The fixture is
     deliberately ASYMMETRIC (S11 != S22) — a symmetric through-line fixture

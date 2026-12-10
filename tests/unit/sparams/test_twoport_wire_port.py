@@ -181,9 +181,8 @@ def test_two_port_s_envelope_on_matched_line():
        ``S21_NU/S21_uniform`` was -1.000+0.006j at ``n_live = 2`` and
        0.62 at ``n_live = 4``, an n_live-dependent normalization error),
        reading |S21| up to 2.17686 (over-unity) on this fixture.  The
-       #770 adjudication (docs/design_notes/
-       issue770_offdiag_adjudication_predeclaration.md + results note;
-       pre-declared external-physics falsifiers on the canonical thru)
+       #770 adjudication (pre-declared external-physics falsifiers on
+       the canonical thru)
        replaced every genuinely excited column with the whole-port wave
        pair ``b_j/a_k = (V_port,j - Z0*I_j)/(V_port,k + Z0*I_k)`` on
        both lanes (lane parity measured 3.97e-6).

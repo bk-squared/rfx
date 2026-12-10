@@ -8,8 +8,7 @@ and re-deriving the rule, or -- the defect step 0 exists to close -- by
 reading the scalar ``grid.dx``, which is the BOUNDARY cell and not the cell
 at the site.
 
-This file is judge (ii) and judge (iv) of the design note
-(``docs/design_notes/20260922_nu_grid_core_predeclaration.md``): on every
+On every
 fixture shape the non-uniform test suite builds, the new accessors reproduce
 the arrays the solver already carries -- ``inv_dx``/``inv_dx_h`` through
 ``_profile_to_inv_arrays`` and ``e_node_dual_spacing_at`` at every node --

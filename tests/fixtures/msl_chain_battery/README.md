@@ -1,7 +1,6 @@
 # msl_chain_battery — what is in `fixture.json`
 
-One artifact and one pre-declaration
-(`docs/design_notes/msl_chain_battery_predeclaration.md`, with its addenda). The
+One artifact. The
 reduced v2.0 battery for the microstrip family, run against
 `Simulation.compute_msl_s_matrix` with `mode="laplace"` ports and the RAW S that
 `enforce_passivity=False` returns, referred to the feed planes.
@@ -22,8 +21,7 @@ names the commit and run it was measured at.
 The only test that reads this file is the 100 µm drift lock,
 `tests/locks/test_msl_chain_battery_drift.py`, which solves that mesh again and
 holds it to the stored S. No CI test judges the ladder, the 50 and 25 µm
-entries or the 25 µm column power. The tolerances are the v2.0 bar in
-`docs/design_notes/chain_closure_contract.md`, carried in the fixture's `bar`
+entries or the 25 µm column power. The tolerances are the v2.0 bar, carried in the fixture's `bar`
 block.
 
 ## Top-level keys

@@ -3,9 +3,7 @@
 The wire-THRU singular-value dx ladder: the 2-port wire THRU fixture of
 `tests/unit/sparams/test_lumped_twoport_vi_validation_battery.py::_build_thru` run at dx, dx/2 and
 dx/4 (0.5 / 0.25 / 0.125 mm) with the CPML physical thickness (4 mm) and the physical
-run time (4000 steps at dx) held. Pre-declared before any rung ran in
-`docs/design_notes/thru_singular_value_dx_ladder_predeclaration.md` (sections 1–8);
-adjudicated in section 9 of the same note. Producer:
+run time (4000 steps at dx) held. These settings were fixed before any rung ran. Producer:
 `scripts/diagnostics/thru_singular_value_dx_ladder.py` (one rung per call), run on the lab cluster.
 
 ## The run

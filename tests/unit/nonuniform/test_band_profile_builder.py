@@ -2,8 +2,7 @@
 and the two builders rewired onto its engine (``make_z_profile``,
 ``_make_dz_profile``).
 
-Pre-declaration (windows frozen before any code):
-docs/design_notes/20260907_nu_band_profile_predeclaration.md. Falsifiers
+Windows were frozen before any code. Falsifiers
 F1-F5 and the (c) locks are pinned here; F6 is the battery rule, F7/F8 are
 chain-model / FDTD witnesses in validation/research/multiband_nu/.
 

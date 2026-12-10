@@ -1156,8 +1156,7 @@ def update_wire_sparam_probe(
     reference channel is accumulated separately by
     ``update_wire_drive_ref_probe`` (call it BEFORE apply_wire_port) —
     the off-diagonal calibration is pinned against that sample
-    (see ``decompose_wire_s_matrix`` and
-    docs/design_notes/issue683_decomposer_flip_predeclaration.md).
+    (see ``decompose_wire_s_matrix``).
 
     V and I are measured at the LIVE-run midpoint cell; V_port is the
     whole-gap sum over live cells.  V_inc uses the per-cell
@@ -1307,7 +1306,7 @@ def decompose_wire_s_matrix(v, i, z0, port_cell_counts, v_port=None,
     recorded production S-matrix used the per-cell off-diagonal frame
     (dumps without whole-port voltage metadata also use the legacy diagonal).
 
-    SAMPLING-ORDER CONTRACT (derived in docs/design_notes/issue683_decomposer_flip_predeclaration.md):
+    SAMPLING-ORDER CONTRACT:
     V, I, and V_port are sampled POST-injection — the true field level
     ``E^{n+1}``, the only sample that satisfies the known-load circuit
     law at the driven port — so the driven diagonal above
@@ -1316,9 +1315,7 @@ def decompose_wire_s_matrix(v, i, z0, port_cell_counts, v_port=None,
     (its calibrated off-diagonal incident wave and its per-cell
     diagonal); ``v_ref=None`` falls back to ``v``, which for data without a separate drive reference IS the reference.
 
-    OFF-DIAGONAL FRAME (
-    docs/design_notes/issue770_offdiag_adjudication_predeclaration.md +
-    the results note): with ``v_port`` provided the off-diagonals are the
+    OFF-DIAGONAL FRAME: with ``v_port`` provided the off-diagonals are the
     WHOLE-PORT wave pair, frame-consistent with the diagonal:
 
         a_j = (V_port[j,j] + Z0_j·I[j,j]) / (2·√Z0_j)   # incident, driven port j

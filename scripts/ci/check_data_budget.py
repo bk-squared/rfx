@@ -111,7 +111,6 @@ ALLOWLIST: Tuple[Tuple[str, str], ...] = (
     ("docs/guides/api_symbol_inventory.json", "regenerated API inventory (20 PRs, 160 lines)"),
     ("docs/guides/*support_matrix*.json", "support matrices (14 PRs, 49 lines)"),
     ("validation/crossval/manifest.json", "cross-validation manifest (22 PRs, 170 lines)"),
-    ("docs/design_notes/schemas/*.schema.json", "design IR schema tests/interop reads (5 PRs, 161 lines)"),
     ("docs/public/site_map.json", "public docs map scripts/check_public_docs_manifest.py reads (1 PR, 1 line)"),
     ("tests/contracts/boundary_registry.json", "registry tests/contracts reads (1 PR, 1,041 lines)"),
     ("scripts/ci/layer_baseline.json", "unit lists the layer-structure ratchet reads; every PR that removes a layer violation edits it (rfx PR 1637, 623 lines)"),

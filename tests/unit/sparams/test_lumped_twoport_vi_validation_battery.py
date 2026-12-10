@@ -26,9 +26,8 @@ RE-BASELINE 2026-08-29 (issue #770, whole-port off-diagonal frame): the
 off-diagonal S21/S12 lane was re-pinned to the measured-PHYSICAL class —
 |S21| = 0.9341..0.9954, reciprocity 2.6678e-4, sv_max 1.003227, phase dev
 -0.3516..-0.8125 rad, DC anchor -0.0575/-0.1152 rad with |S21(DC)| ->
-0.9999 (provenance: validation/research/issue770_offdiag_adjudication.py,
-pre-declared falsifiers in docs/design_notes/
-issue770_offdiag_adjudication_predeclaration.md; adjudicated against the
+0.9999 (provenance: validation/research/issue770_offdiag_adjudication.py;
+adjudicated against the
 flux referee 0.971-0.997 and the openEMS envelope 0.973-1.034). The
 per-cell #308/#313 narrative below is kept VERBATIM as history of the
 legacy frame (still live on the v_port=None decomposer path); its |S21|

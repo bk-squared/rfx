@@ -18,7 +18,6 @@ from the stamped arrays alone:
    157.78 um cells, moving the characteristic impedance 40.74 -> 45.29 ohm against a
    declared 48.59.
 
-Measured, not asserted in prose: `docs/design_notes/coax_conductor_realization.md`.
 One cell-size rung is deliberately below the roughly four-annulus-cell recipe so the properties are checked where a user is warned off.
 """
 from __future__ import annotations

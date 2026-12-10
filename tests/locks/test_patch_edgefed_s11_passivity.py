@@ -57,9 +57,7 @@ config (same builder import, freqs 6-14 GHz x 81, num_periods = 280), CPU
 (``JAX_PLATFORMS=cpu``), both arms settled (record-end witness silent), every preflight
 advisory captured (7 in the CPU provenance run — three are environment x64 notes — including the +25.2 % substrate column under the
 MSL port — the half-open rasterizer rounds the off-node substrate face UP under the
-port; part of this board's identity, quoted in the run log). Per-bin traces:
-``docs/design_notes/patch_edgefed_s11_band_repin_results.json``; predeclaration and
-scoring: ``docs/design_notes/issue782_retired_resonance_predeclaration.md``. Measured:
+port; part of this board's identity, quoted in the run log). Measured:
 
     max|S11| = 0.9921
     port-plane antiresonance: Im(Zin) zero-crossing at 8.8189 GHz, Re(Zin) peak
@@ -143,8 +141,7 @@ companion gate and the #782 ledger record.
 DISCRIMINATION (#702 falsifier, scored in the predeclaration note) — HISTORY as of
 #931: the arm below is no longer buildable, because the contract deletes
 ``resample_sheet_node_materials`` AND this board no longer reserves a cell for the
-re-sample to act on. The discharge is recorded in
-``docs/design_notes/issue782_retired_resonance_predeclaration.md`` Section 4; the
+re-sample to act on. This
 paragraph stays because it is what the gate's assertions were shaped by. With
 ``resample_sheet_node_materials`` disabled — the bit-exact pre-#702 physics — the same
 config puts the antiresonance at 9.5-9.6 GHz (Re(Zin) peak 5255 ohm at 9.6, OUT of
@@ -181,7 +178,6 @@ RES_BAND_GHZ uses a ±0.4 GHz half-width about the earlier measured 7.7620 GHz c
 from __future__ import annotations
 
 LOCK_PROVENANCE = {
-    "fixture": "docs/design_notes/patch_edgefed_s11_band_repin_results.json",
     "generator": "scripts/diagnostics/patch_edgefed_s11_band_repin.py",
     "commit": "c7527cb",
     "date": "2026-09-01",

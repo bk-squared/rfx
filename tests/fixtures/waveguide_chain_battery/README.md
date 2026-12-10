@@ -4,12 +4,12 @@ Four historical battery artifacts live in this directory, one per pre-declared r
 The cell-only live reference from #1012 is documented separately below.
 The separate `closure_witness.json` is documented below.
 
-| file | `schema_version` | pre-declaration | port | shift pair |
-|---|---|---|---|---|
-| `fixture.json` | 1 | `docs/design_notes/waveguide_chain_battery_predeclaration.md` | transverse eigenproblem on N+1 cells for an N-cell guide (`fc_port_hz` 5.877188 / 6.204954 / 6.378004 GHz) | `half_turn_pair` (0.03048, 0.08890) |
-| `fixture_guide_cell_aperture.json` | 2 | `docs/design_notes/waveguide_chain_battery_remeasure_predeclaration.md` | corrected: the guide's own N cells (`fc_port_hz` 6.523901 / 6.548821 / 6.555060 GHz) | `sign_discriminating_pair` (0.02540, 0.09906) |
-| `fixture_v18_close.json` | 3 | `docs/design_notes/20260905_v18_close_predeclaration.md` | same corrected port; 18 cells bit-identical to run 2's | `sign_discriminating_pair` (0.02540, 0.09906) |
-| `fixture_931_realized_pec_forward2_run369367259427.json` | 4 | `docs/design_notes/waveguide_chain_battery_predeclaration.md` at `bcce73c9` (2026-09-08 amendments) | same corrected port; realized PEC edges in the device lane | `sign_discriminating_pair` (0.02540, 0.09906) |
+| file | `schema_version` | port | shift pair |
+|---|---|---|---|
+| `fixture.json` | 1 | transverse eigenproblem on N+1 cells for an N-cell guide (`fc_port_hz` 5.877188 / 6.204954 / 6.378004 GHz) | `half_turn_pair` (0.03048, 0.08890) |
+| `fixture_guide_cell_aperture.json` | 2 | corrected: the guide's own N cells (`fc_port_hz` 6.523901 / 6.548821 / 6.555060 GHz) | `sign_discriminating_pair` (0.02540, 0.09906) |
+| `fixture_v18_close.json` | 3 | same corrected port; 18 cells bit-identical to run 2's | `sign_discriminating_pair` (0.02540, 0.09906) |
+| `fixture_931_realized_pec_forward2_run369367259427.json` | 4 | same corrected port; realized PEC edges in the device lane | `sign_discriminating_pair` (0.02540, 0.09906) |
 
 `fixture.json` is frozen: it is the record of a port that no longer exists and is neither
 edited nor re-pinned. `fixture_guide_cell_aperture.json` is the record of run 2 as measured
@@ -41,8 +41,7 @@ SHA-256 of the cleaned copy: `d5a912789c0699cb33f3463f76dba3c594f2405d51edbf07d2
 `max|S_new - S_old| = 1.0422476162860573e-5` (S11, 8.4 GHz). This was not
 pre-declared and remains unexplained: 2.08 times the `5e-6` envelope, though below
 the unchanged `1e-4` live gate. A passing live comparison does not explain this
-historical delta and must not justify widening either value. See
-[the ingest record and per-bin comparison](../../../docs/design_notes/931_migration/T6-chain-fixture-ingest-20260908.md).
+historical delta and must not justify widening either value.
 
 All four battery artifacts are written by the measurement driver
 `scripts/diagnostics/waveguide_chain_battery_measure.py` (one JSON per case persisted as it
@@ -397,8 +396,7 @@ error, not lost power. (Dated reading, superseded on two counts. These are run 1
 the N+1-cell port of #868; the gated artifact `fixture_v18_close.json` reads 7.114e-03 for the
 slab cell and 6.135e-03 on the empty guide. And the mechanism has since been measured, on that
 artifact: cell-centred port templates against node-registered `Ez`/`Hy`, a TE20 near field at
-the driven port read back as TE10 —
-`docs/design_notes/waveguide_driven_plane_near_field_composition_results.md`, issue #873,
+the driven port read back as TE10 — issue #873,
 closed 2026-09-21 as a stated accuracy.) The mechanism this paragraph originally named — a Yee
 `Z_TE` magnitude error — was INFERRED here, not instrumented. What supports it: the extractor's own docstring records ~3 % `Z_TE` error on
 `normalize=False` S11 at `dx/λ = 0.07`, and the excess falls as `dx²` across the battery's rungs

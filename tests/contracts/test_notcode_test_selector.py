@@ -19,11 +19,9 @@ selector = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(selector)
 
 READERS = [
-    ("docs/design_notes/schemas/rfx-design-ir-v2.schema.json", "tests/interop/test_interop_design_document.py"),
-    ("docs/design_notes/schemas/rfx-design-ir-v2.schema.json", "tests/interop/test_interop_design_schema_contract.py"),
-    ("docs/design_notes/schemas/rfx-design-ir-v2.schema.json", "tests/interop/test_interop_shape_codec.py"),
-    ("docs/design_notes/patch_edgefed_s11_band_repin_results.json", "tests/locks/test_patch_edgefed_s11_passivity.py"),
-    ("docs/design_notes/chain_closure_contract.md", "tests/oracle/test_waveguide_chain_battery_closure.py"),
+    ("tests/data/rfx-design-ir-v2.schema.json", "tests/interop/test_interop_design_document.py"),
+    ("tests/data/rfx-design-ir-v2.schema.json", "tests/interop/test_interop_design_schema_contract.py"),
+    ("tests/data/rfx-design-ir-v2.schema.json", "tests/interop/test_interop_shape_codec.py"),
     ("docs/public/run/memory-and-speed.mdx", "tests/unit/autodiff/test_ad_diagnostics.py"),
     ("docs/public/run/memory-and-speed.mdx", "tests/unit/autodiff/test_estimate_ad_memory.py"),
     ("docs/guides/sparameter_support_matrix.json", "tests/unit/autodiff/test_ad_surface_contract.py"),

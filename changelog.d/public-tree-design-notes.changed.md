@@ -1,0 +1,1 @@
+The repository no longer carries the project's internal design notes (`docs/design_notes/`). Error, warning and refusal messages that cited a note path now state the rule without the path; their meaning is unchanged.

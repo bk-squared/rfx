@@ -2,8 +2,7 @@
 matrix-pencil extractor and its end-to-end short/open/matched calibration.
 
 One file for the field / impedance side of the coax lane (tier 3b of the
-2026-09 test-corpus reorganisation, see
-``docs/design_notes/20260903_test_reorg_tier3b_consolidation.md``). Sections,
+2026-09 test-corpus reorganisation). Sections,
 each formerly its own file:
 
 1. End-to-end calibration of ``compute_coaxial_line_reflection`` — was

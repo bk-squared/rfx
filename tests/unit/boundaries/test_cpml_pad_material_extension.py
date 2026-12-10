@@ -50,8 +50,7 @@ column") would have silently bridged it.
     combined dispersion-pole mask; lo-face statics still extend (the
     pinned envelope). Locked by the two
     ``test_pole_carrying_column_gets_no_hi_face_static_promotion_*``
-    tests; pre-declaration and falsifiers in
-    docs/design_notes/issue808_debye_pad_predeclaration.md.
+    tests.
 The ratio assertion in test_pole_extension_stability_lock is not trustworthy if pole masks reach the CPML pads.
 """
 
@@ -145,8 +144,7 @@ def test_pole_carrying_column_gets_no_hi_face_static_promotion_uniform():
     measured the same recovery's tau at 64% error — "less pad material"
     is not automatically better.
 
-    This is the F4 revert-probe guard of
-    docs/design_notes/issue808_debye_pad_predeclaration.md: it reds if
+    This is the F4 revert-probe guard: it reds if
     the pole gate in extend_cpml_pad_materials is reverted."""
     sim = _build_uniform(dispersive=True)
     materials, _, plx, phx, ply, plz = _assemble_uniform(sim)
@@ -488,8 +486,7 @@ def test_pole_extension_divergence_repro_636():
     which is why this lock runs 20,000 steps in the slow lane and why
     ``test_pole_extension_stability_lock`` (8,000 steps) no longer
     separates the variants. Root-cause envelope and the measured
-    factorial live in docs/design_notes/i636_cpml_pole_pad_predeclaration.md
-    and validation/research/cpml_pole_pad/.
+    factorial live in validation/research/cpml_pole_pad/.
 
     If the EXTENDED variant ever stops growing here, that is not noise:
     either the CPML/ADE composition changed (re-measure the #636 factorial

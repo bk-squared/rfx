@@ -64,7 +64,6 @@ def test_code_prose_and_images_are_not_data(path: str) -> None:
     "docs/guides/sparameter_support_matrix.json",
     "docs/guides/support_matrix.json",
     "validation/crossval/manifest.json",
-    "docs/design_notes/schemas/rfx-design-ir-v2.schema.json",
     "docs/public/site_map.json",
     "tests/contracts/boundary_registry.json",
     "scripts/ci/layer_baseline.json",

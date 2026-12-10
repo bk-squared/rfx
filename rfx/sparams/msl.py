@@ -237,8 +237,7 @@ def compute_msl_s_matrix(
     would zero the gradient wherever the clip bites), so while it was the
     default the S a caller measured and the S ``jax.grad`` differentiated
     were different functions wherever it bit. One function, chosen to be
-    the measured one (the contract is
-    ``docs/design_notes/chain_closure_contract.md``).
+    the measured one.
 
     A raw S may exceed the passive bound, and the result says so rather
     than hiding it: ``sigma_max_excess[k] = max(sigma_max(S(f_k)) - 1, 0)``

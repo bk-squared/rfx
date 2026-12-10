@@ -659,8 +659,7 @@ CLASSIFICATION: dict[str, Entry] = {
         "thru-deembed attempt-3 harness: `build_singlepost(pulse, "
         "reference_plane_cells)` returns the single-post 1-port fixture "
         "Simulation with no solve call; the measurement arms drive it "
-        "separately (pre-declared falsifiers in "
-        "docs/design_notes/thru_feedpost_twoseg_predeclaration.md).",
+        "separately.",
         (Builder("build_singlepost", None, (
             _v_from("refplane-n10",
                     lambda m: dict(pulse=m.GaussianPulse(**m.EXTRACT_PULSE),
@@ -670,9 +669,7 @@ CLASSIFICATION: dict[str, Entry] = {
         "thru-deembed attempt-4 harness (closing lane): constructs no "
         "Simulation of its own -- it imports `build_thru`/"
         "`build_singlepost`/`run_thru` from the audited attempt-1/3 "
-        "harnesses and changes only the pre-declared window constants "
-        "(docs/design_notes/"
-        "thru_feedpost_junction_windows_predeclaration.md)."),
+        "harnesses and changes only the pre-declared window constants."),
     "examples/inverse_design/differentiable_s11_design.py": Entry(
         "audited",
         "`build_simulation()` returns Simulation with no solve call (public "

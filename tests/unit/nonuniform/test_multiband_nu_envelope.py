@@ -1,8 +1,7 @@
 """SPEC-01 WP6 — multi-band graded-mesh envelope regression tests (#780).
 
 Packages the multiband witness battery
-(``validation/research/multiband_nu/``, design note
-``docs/design_notes/20260829_spec01_multiband_predeclaration.md``) as
+(``validation/research/multiband_nu/``) as
 regression gates:
 
 * FAST lane (default addopts, ~2 min): reduced witness arms — exact-conservation
