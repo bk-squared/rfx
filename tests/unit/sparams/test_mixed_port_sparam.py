@@ -210,6 +210,88 @@ def _add_feed(sim, y_c, x=2e-3, extent=None):
                  impedance=50.0, extent=_H_SUB if extent is None else extent, terminates=sim._geometry[-1].shape)
 
 
+def test_mixed_observers_cover_ladder_and_outward_flux_faces():
+    from rfx._declarations import declaration_variant
+    from rfx.sparams._mixed_stages import _prepare_mixed_observers
+
+    sim, y = _base_sim()
+    _add_feed(sim, y)
+    _add_msl(sim, y)
+    grid = sim._build_grid()
+    xs = [[0.004, 0.0045, 0.005]]
+    observers, base, total, faces, names = _prepare_mixed_observers(
+        declaration_variant, sim._msl_ports, np.array([1e9]), grid, jnp,
+        sim._ports, "flux", xs, sim)
+    z = round((_H_SUB / 2) / float(grid.cells(2)[0])) * float(grid.cells(2)[0])
+    assert total == 3
+    assert [p.position for p in observers._probes[base:]] == [(x, y, z) for x in xs[0]]
+    assert observers._internal_probe_indices == set(range(base, base + 3))
+    monitors = {m.name: m for m in observers._flux_monitors}
+    assert [(monitors[name].axis, sign) for name, sign in faces[0]] == [
+        ("x", -1.0), ("x", 1.0), ("y", -1.0), ("y", 1.0), ("z", 1.0)]
+    coords = [monitors[name].coordinate for name, _ in faces[0]]
+    x_feed = sim._ports[0].position[0]
+    margin = 3 * float(grid.dx)
+    assert coords == pytest.approx([x_feed - margin, x_feed + margin,
+                                     y - margin, y + margin, _H_SUB + margin])
+    assert monitors[names[0]].axis == "x"
+    assert monitors[names[0]].coordinate == xs[0][0]
+    assert monitors[names[0]].size is None
+    assert len(observers._flux_monitors) == 6
+
+
+def test_mixed_ladder_warns_only_inside_quarter_wavelength_clearance():
+    import warnings
+
+    from rfx._diagnostic_transport import diagnostic_refusal
+    from rfx.errors import AccuracyWarning, RfxRefusal
+    from rfx.sparams._mixed_stages import _check_mixed_ladder
+
+    sim = Simulation(freq_max=50e9, domain=(0.02, 0.003, 0.001), dx=_DX)
+    _add_msl(sim, 0.0015, x=0.01, direction="+x")
+    grid = sim._build_grid()
+    near = [[0.0003, 0.0005, 0.0007]]
+    far = [[0.005, 0.0052, 0.0054]]
+    with pytest.warns(AccuracyWarning, match="probe-0"):
+        _check_mixed_ladder(RfxRefusal, (), diagnostic_refusal, sim._msl_ports, grid, near, sim)
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        _check_mixed_ladder(RfxRefusal, (), diagnostic_refusal, sim._msl_ports, grid, far, sim)
+    assert not any(issubclass(warning.category, AccuracyWarning) for warning in caught)
+
+
+def test_mixed_plane_shift_preserves_magnitudes_and_moves_both_matrices():
+    from rfx.sparams._mixed_stages import _shift_mixed_planes
+    from rfx.sources.msl_port import MSLPort, msl_probe_x_coords_n
+    from tests.contracts.test_msl_one_reference_plane import _closed_form_beta
+
+    sim, y = _base_sim()
+    _add_msl(sim, y, x=30 * _DX, direction="+x", n_probe_offset=3)
+    entry = sim._msl_ports[0]
+    port = MSLPort(feed_x=entry.position[0], y_lo=y - _W_TRACE / 2,
+                   y_hi=y + _W_TRACE / 2, z_lo=0, z_hi=_H_SUB,
+                   direction="+x", impedance=50.0, excitation=entry.waveform)
+    grid = sim._build_grid()
+    xs = [msl_probe_x_coords_n(grid, port, 3, n_offset_cells=3)]
+    freqs = np.array([1e9, 2e9])
+    s = np.array([[[0.2, 0.3], [0.4j, 0.5j]],
+                  [[0.6, 0.7], [0.8j, 0.9j]]], dtype=np.complex64)
+    wave = s * (0.5 + 0.25j)
+    shifted, shifted_wave, offsets, beta = _shift_mixed_planes(
+        s, np.complex64, [entry], [_EPS_R], freqs, grid, [port], 1, 1, xs, wave)
+    expected_beta = _closed_form_beta(freqs, _W_TRACE, _H_SUB, _EPS_R)
+    factor = np.exp(-1j * expected_beta * (3 * _DX))
+    expected = np.ones((2, 2, 2), dtype=complex)
+    expected[0, 1] = factor
+    expected[1, 0] = factor
+    expected[1, 1] = factor ** 2
+    assert offsets == pytest.approx([0.0, 3 * _DX])
+    assert beta[1] == pytest.approx(expected_beta)
+    np.testing.assert_allclose(shifted, s * expected, rtol=1e-6)
+    np.testing.assert_allclose(shifted_wave, wave * expected, rtol=1e-6)
+    np.testing.assert_allclose(abs(shifted), abs(s), rtol=1e-6)
+
+
 def test_a_lumped_feed_reaches_the_lumped_branch_and_its_numbers_are_pinned():
     """The one-cell lumped feed refuses its unverified driven reflection."""
     sim, y_c = _base_sim()
