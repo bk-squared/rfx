@@ -391,16 +391,14 @@ def test_coax_two_port_gradient_carries_the_line_impedance_term(monkeypatch):
 
 
 @pytest.mark.filterwarnings("ignore::UserWarning")
-def test_coax_two_port_fill_only_scale_refuses_the_unscaled_shield_cap(monkeypatch):
-    """Fill-only scaling leaves the PEC cap at unity in the declared line band."""
+def test_coax_two_port_fill_only_scale_carries_the_line_impedance(monkeypatch):
+    """Scaling the fill changes the TEM impedance even when PEC cells stay at unity."""
     from rfx.sources.coaxial_port import PTFE_EPS_R
     run, _, z_tem = _coax_two_port(monkeypatch)
     run(None)
     fill = np.asarray(seen["eps_r"]) == np.float32(PTFE_EPS_R)
     assert fill.any()
-    with pytest.raises(ValueError, match="spatially non-uniform.*eps_scale"):
-        run(jnp.asarray(np.where(fill, 1.21, 1.0)))
-    res = run(jnp.full(fill.shape, 1.21))
+    res = run(jnp.asarray(np.where(fill, 1.21, 1.0)))
     z_line = z_tem / 1.1
     np.testing.assert_allclose(res.line_impedances, [z_line, z_line], rtol=FLOAT32_LINE_IMPEDANCE_RTOL)
 

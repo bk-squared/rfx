@@ -472,9 +472,9 @@ def compute_coaxial_two_port(
 ) -> "CoaxialTwoPortResult":
     """Two-drive coaxial 2-port S-parameters — VALIDATED WITH SCOPE.
 
-    Extra flux monitors must stay strictly inward of every open coax feed
-    sheet, including their full tangential extent. The run()/forward() port
-    has a shielded source end; this calculator keeps its open feed ends.
+    Extra flux monitors must stay strictly inward of every coax feed sheet,
+    including their full tangential extent. Both the run()/forward() port
+    and this calculator shield their source ends.
 
     .. note::
         **VALIDATED WITH SCOPE, not EXPERIMENTAL** (
@@ -1006,9 +1006,9 @@ def compute_coax_msl_transition(
 ) -> "CoaxMSLTransitionResult":
     """Compute coax-to-microstrip transition S-parameters from separate drives.
 
-    Extra flux monitors must stay strictly inward of every open coax feed
-    sheet, including their full tangential extent. The run()/forward() port
-    has a shielded source end; this calculator keeps its open feed ends.
+    Extra flux monitors must stay strictly inward of every coax feed sheet,
+    including their full tangential extent. Both the run()/forward() port
+    and this calculator shield their source ends.
 
     The coax-to-microstrip transition is not supported in rfx. This method
     is deprecated and will be removed after rfx 2.3. Each call emits a

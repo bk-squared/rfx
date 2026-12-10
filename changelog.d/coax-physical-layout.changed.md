@@ -6,3 +6,5 @@
 - Every calculator feed is shielded at the feed end, so the line seen by the extractor is closed.
 - A frequency bin where the line's wave does not propagate is refused: its gamma and fit residual are NaN, and the
   calculators' keyword `layout_tolerance` must agree with the port declaration or the call is refused.
+- Fill-only permittivity scaling ignores the shield cap’s PEC cells when checking uniformity;
+  non-uniform dielectric fill is still refused.
