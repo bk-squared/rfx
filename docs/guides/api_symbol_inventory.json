@@ -2463,7 +2463,9 @@
       "outer_radius",
       "impedance",
       "waveform",
-      "terminates"
+      "terminates",
+      "freq_min",
+      "layout_tolerance"
     ],
     "add_current_moment_monitor": [
       "corner_lo",
@@ -2680,7 +2682,8 @@
       "strict_passivity",
       "skip_preflight",
       "extra_flux_monitors",
-      "return_ladder_voltages"
+      "return_ladder_voltages",
+      "layout_tolerance"
     ],
     "compute_coaxial_line_reflection": [
       "termination",
@@ -2695,7 +2698,8 @@
       "probe_spacing_cells",
       "feed_impedance",
       "dut_impedance",
-      "eps_scale"
+      "eps_scale",
+      "layout_tolerance"
     ],
     "compute_coaxial_two_port": [
       "n_steps",
@@ -2710,7 +2714,8 @@
       "cond_warn",
       "strict_passivity",
       "eps_scale",
-      "extra_flux_monitors"
+      "extra_flux_monitors",
+      "layout_tolerance"
     ],
     "compute_mixed_s_matrix": [
       "n_steps",

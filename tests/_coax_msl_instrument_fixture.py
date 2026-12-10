@@ -10,8 +10,8 @@ import numpy as np
 from rfx import Box, Cylinder, Simulation
 
 DX = 100e-6
-DOMAIN = (12.5e-3, 3.4e-3, 3.9e-3)
-GROUND = 25*DX
+DOMAIN = (12.5e-3, 3.4e-3, 21.4e-3)
+GROUND = 200*DX
 HEIGHT = 3*DX
 TRACE = GROUND+HEIGHT
 JUNCTION_X = 10*DX
@@ -36,7 +36,7 @@ def build_instrument_junction(*, mode="laplace"):
     sim.add(Cylinder(center=(JUNCTION_X, Y_C, (GROUND+TRACE)/2),
                      radius=2*DX, height=HEIGHT, axis="z"), material="pec")
     sim.add_coaxial_port(position=(JUNCTION_X, Y_C, GROUND), face="bottom",
-                         pin_radius=2*DX, outer_radius=6*DX, impedance=50.)
+                         pin_radius=2*DX, outer_radius=6*DX, impedance=50., freq_min=6e9)
     sim.add_msl_port(position=(FEED_X, Y_C, GROUND), width=6*DX,
                      height=HEIGHT, direction="-x", impedance=50., eps_r_sub=3.66,
                      mode=mode)
@@ -45,6 +45,6 @@ def build_instrument_junction(*, mode="laplace"):
 
 def instrument_kwargs(n_steps=200):
     return dict(junction_x=JUNCTION_X, eps_r_sub=3.66, n_steps=n_steps,
-                freqs=FREQS, probe_count=6, probe_start_cells=4, probe_spacing_cells=2,
+                freqs=FREQS, probe_count=12,
                 msl_probe_count=9, msl_probe_start_cells=4, msl_probe_spacing_cells=10,
                 skip_preflight=True, strict_passivity=False)

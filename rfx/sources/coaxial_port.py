@@ -113,6 +113,14 @@ class CoaxialPort(NamedTuple):
     freq_min: float | None = None
     layout_tolerance: float = 1e-2
 
+    @staticmethod
+    def validate_layout(freq_min, freq_max, layout_tolerance):
+        """Validate the declared band and budget before building a grid."""
+        from rfx.model.coax_planes import coax_freq_min, layout_kappa
+
+        coax_freq_min(freq_min, freq_max)
+        layout_kappa(layout_tolerance)
+
 
 def coaxial_tem_capacitance_per_m(
     inner_radius: float,

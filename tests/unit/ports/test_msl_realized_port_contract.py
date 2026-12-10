@@ -364,23 +364,24 @@ def test_transition_readers_use_the_same_center_and_bounding_plane(lane, monkeyp
     """
     import rfx.probes.msl_wave_decomp as decomposition
 
-    sim = Simulation(freq_max=5e9, domain=(32*DX, 32*DX, 48*DX),
+    offset = 104 if lane == "coax" else 0
+    sim = Simulation(freq_max=5e9, domain=(32*DX, 32*DX, (48+offset)*DX),
                      snap="declared",
                      dx=DX, cpml_layers=4, boundary="cpml")
     sim.add_material("substrate", eps_r=3.)
-    sim.add(Box((0, 0, 16*DX), (32*DX, 32*DX, 20*DX)), material="substrate")
-    sim.add(Box((0, 0, 16*DX), (32*DX, 32*DX, 16*DX)), material="pec")
-    sim.add(Box((10*DX, 12.4*DX, 20*DX), (26*DX, 13.4*DX, 20*DX)), material="pec")
-    sim.add_msl_port(position=(26*DX, 12.9*DX, 16*DX), width=DX,
+    sim.add(Box((0, 0, (16+offset)*DX), (32*DX, 32*DX, (20+offset)*DX)), material="substrate")
+    sim.add(Box((0, 0, (16+offset)*DX), (32*DX, 32*DX, (16+offset)*DX)), material="pec")
+    sim.add(Box((10*DX, 12.4*DX, (20+offset)*DX), (26*DX, 13.4*DX, (20+offset)*DX)), material="pec")
+    sim.add_msl_port(position=(26*DX, 12.9*DX, (16+offset)*DX), width=DX,
                      height=4*DX, direction="-x", eps_r_sub=3.,
                      n_probe_offset=3, n_probe_spacing=2, n_probes=3)
     from rfx.preflight.line_stub import line_stub_findings
     assert line_stub_findings(sim) == []
     if lane == "coax":
-        sim.add_coaxial_port(position=(10*DX, 12.9*DX, 16*DX), face="bottom",
+        sim.add_coaxial_port(position=(10*DX, 12.9*DX, (16+offset)*DX), face="bottom",
                              pin_radius=DX, outer_radius=5*DX, terminates=2)
     else:
-        sim.add_port(position=(5*DX, 12.9*DX, 18*DX), component="ez", impedance=50., terminates=2)
+        sim.add_port(position=(5*DX, 12.9*DX, (18+offset)*DX), component="ez", impedance=50., terminates=2)
     grid = sim._build_grid()
     original = decomposition.realized_trace_planes_on_column
     seen = []
@@ -391,7 +392,7 @@ def test_transition_readers_use_the_same_center_and_bounding_plane(lane, monkeyp
     def capture(edges, axis, ij, top, **kwargs):
         assert axis == 2
         assert tuple(ij) == (grid.pad_x_lo+26, grid.pad_y_lo+13)
-        assert top == grid.pad_z_lo+20
+        assert top == grid.pad_z_lo+20+offset
         found = original(edges, axis, ij, top, **kwargs)
         assert found == (top, top)
         seen.append(found)
@@ -401,8 +402,8 @@ def test_transition_readers_use_the_same_center_and_bounding_plane(lane, monkeyp
     with pytest.raises(Captured):
         if lane == "coax":
             sim.compute_coax_msl_transition(junction_x=10*DX, n_steps=1,
-                                            n_freqs=2, probe_count=3,
-                                            probe_start_cells=3, probe_spacing_cells=2,
+                                            n_freqs=2, probe_count=12, msl_probe_count=3,
+                                            msl_probe_start_cells=3, msl_probe_spacing_cells=2,
                                             skip_preflight=True)
         else:
             sim.compute_mixed_s_matrix(n_steps=1, n_freqs=2)
@@ -417,8 +418,9 @@ def test_coax_stub_cannot_overwrite_the_registered_junction_and_substrate(ground
     import rfx.simulation
     import rfx.sources.msl_port as sources
     from rfx.sources.coaxial_port import PEC_SIGMA, PTFE_EPS_R
+    ground += 104
     top = ground+4
-    sim = Simulation(freq_max=5e9, domain=(32*DX, 24*DX, 40*DX),
+    sim = Simulation(freq_max=5e9, domain=(32*DX, 24*DX, 144*DX),
                      snap="declared",
                      dx=DX, cpml_layers=4, boundary="cpml")
     sim.add_material("substrate", eps_r=3., sigma=.02)
@@ -433,7 +435,7 @@ def test_coax_stub_cannot_overwrite_the_registered_junction_and_substrate(ground
     from rfx.preflight.line_stub import line_stub_findings
     assert line_stub_findings(sim, grid) == []
     registered = sim._assemble_materials(grid, pec_sheets=[], pec_wires=[])[0]
-    HALF_CELL_TIE_JOIN_NODE = 15
+    HALF_CELL_TIE_JOIN_NODE = 119
     join = grid.pad_z_lo+HALF_CELL_TIE_JOIN_NODE
     i, j = grid.pad_x_lo+8, grid.pad_y_lo+12
 
@@ -460,8 +462,8 @@ def test_coax_stub_cannot_overwrite_the_registered_junction_and_substrate(ground
     monkeypatch.setattr(rfx.simulation, "run", capture_masks)
     with pytest.raises(Captured):
         sim.compute_coax_msl_transition(junction_x=8*DX, n_steps=1,
-                                        n_freqs=2, probe_count=3,
-                                        probe_start_cells=3, probe_spacing_cells=2,
+                                        n_freqs=2, probe_count=12, msl_probe_count=3,
+                                            msl_probe_start_cells=3, msl_probe_spacing_cells=2,
                                         skip_preflight=True)
 
     assert seen_masks and seen_masks[0] is not None, (
@@ -477,11 +479,11 @@ def test_coax_stub_cannot_overwrite_the_registered_junction_and_substrate(ground
 
 
 def test_instrument_junction_has_a_connected_post_and_an_open_clearance():
-    """Three real normal edges connect ground level at z=25dx to the trace at z=28dx."""
+    """Three real normal edges connect ground level at z=200dx to the trace at z=203dx."""
     from tests._coax_msl_instrument_fixture import build_instrument_junction
     sim = build_instrument_junction()
     grid, _, hard, _ = _validate((sim, False))
-    i, j, k = grid.pad_x_lo+10, grid.pad_y_lo+17, grid.pad_z_lo+25
+    i, j, k = grid.pad_x_lo+10, grid.pad_y_lo+17, grid.pad_z_lo+200
     assert np.asarray(hard[2])[i, j, k:k+3].all()
     assert hard[0][i, j, k+3]
     for a, b in ((i+3, j), (i, j+3)):
@@ -495,5 +497,20 @@ def test_historical_attempt3_cannot_run_with_its_displaced_port():
         _build_coax_msl_transition_sim_attempt3, _attempt2_kwargs,
     )
     sim = _build_coax_msl_transition_sim_attempt3()
+    from rfx import Cylinder
+    shift = .020
+    def moved(point):
+        return (*point[:2], point[2]+shift)
+    sim._domain = (*sim._domain[:2], sim._domain[2]+shift)
+    sim._geometry = [replace(entry, shape=(
+        replace(entry.shape, corner_lo=moved(entry.shape.corner_lo),
+                corner_hi=moved(entry.shape.corner_hi)) if isinstance(entry.shape, Box)
+        else replace(entry.shape, center=moved(entry.shape.center))))
+        for entry in sim._geometry]
+    assert all(isinstance(entry.shape, (Box, Cylinder)) for entry in sim._geometry)
+    sim._coaxial_ports = [p._replace(position=moved(p.position)) for p in sim._coaxial_ports]
+    sim._msl_ports = [replace(p, position=moved(p.position)) for p in sim._msl_ports]
+    kwargs = _attempt2_kwargs(1)
+    kwargs.update(probe_count=12, probe_start_cells=None, probe_spacing_cells=None)
     with pytest.raises(ValueError, match="declared ground"):
-        sim.compute_coax_msl_transition(**_attempt2_kwargs(1))
+        sim.compute_coax_msl_transition(**kwargs)

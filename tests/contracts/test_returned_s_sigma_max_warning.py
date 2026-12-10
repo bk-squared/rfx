@@ -204,8 +204,8 @@ def _coax_exit(monkeypatch, s, *, differentiable):
     import rfx.sources.coaxial_port as coax
     from rfx import Simulation
 
-    sim = Simulation(domain=(.008, .008, .040), freq_max=40e9, boundary="cpml")
-    sim.add_coaxial_port((.004, .004, .020), face="top", pin_length=.005)
+    sim = Simulation(domain=(.008, .008, .060), freq_max=20e9, boundary="cpml")
+    sim.add_coaxial_port((.004, .004, .020), face="top", pin_length=.005, freq_min=1e9)
     monkeypatch.setattr(simulation, "run", lambda *a, **kw: SimpleNamespace(
         dft_planes=kw["dft_planes"], time_series=np.zeros((1, len(kw["probes"])))))
     for name in ("coaxial_line_plane_voltage", "coaxial_line_plane_voltage_jnp"):

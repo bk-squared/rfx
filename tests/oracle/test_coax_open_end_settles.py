@@ -43,15 +43,16 @@ from tests import _chain_battery_drift as drift
 
 DRIVER = "scripts/diagnostics/coax_chain_battery_measure.py"
 RUNG = 4
-BOARD_M = (0.008, 0.008, 0.025)
+BOARD_M = (0.008, 0.008, 0.040)
 RECORD_UNITS = (12.0, 24.0)
-RECORD_STEPS = (2200, 4400)
+RECORD_STEPS = (3500, 7000)
 MAX_ABS_GAMMA = 1.02
 DOUBLING_SHIFT_MAX = (10 ** (2.0 / 20.0) - 1.0) / 10.0
 
 
 def test_the_open_end_is_passive_and_settled():
     driver = drift.load_driver(DRIVER)
+    driver.FREQ_MAX = 20e9
     gammas = {}
     for units, want_steps in zip(RECORD_UNITS, RECORD_STEPS):
         sim = driver.build_sim(RUNG, "open", domain=BOARD_M)

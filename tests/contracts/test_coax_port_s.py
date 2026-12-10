@@ -73,14 +73,12 @@ def a1_results():
     with pytest.MonkeyPatch.context() as patch:
         expected_model = capture(patch, scene(), 'calculator')
     with pytest.MonkeyPatch.context() as patch:
-        open_end(patch)
         actual_model = capture(patch, scene(), 'run')
     identity(actual_model, expected_model, 'A1 identity',
              ('materials', 'pec_edge_masks', 'sources', 'mag_sources'))
     expected = scene().compute_coaxial_line_reflection(
         termination='open', n_steps=STEPS, freqs=BINS)
     with pytest.MonkeyPatch.context() as patch:
-        open_end(patch)
         stand_in = scene().run(n_steps=STEPS, s_param_freqs=BINS, skip_preflight=True)
     return stand_in, expected
 
@@ -94,7 +92,7 @@ def open_results(a1_results):
 def short_scene(legacy=False):
     dx = .0005
     sim = scene() if legacy else Simulation(
-        freq_max=10e9, domain=(.012, .012, .040), dx=dx,
+        freq_max=10e9, domain=(.012, .012, .052), dx=dx,
         boundary='cpml', cpml_layers=4, snap='declared')
     disc = Cylinder(center=(.006, .006, .002 - dx / 2),
                     radius=.0035, height=dx, axis='z')
@@ -237,7 +235,7 @@ def test_wave_metadata(open_results):
         np.testing.assert_allclose(left, right, rtol=0, atol=1e-4 * np.max(np.abs(left)))
     for data in metadata:
         positions = np.asarray(data['plane_positions_m'], dtype=np.float64)
-        np.testing.assert_allclose(positions, .004 + .002 * np.arange(12), rtol=1e-6)
+        np.testing.assert_allclose(positions, .0125 + .002 * np.arange(12), rtol=1e-6)
         voltages = np.asarray(data['plane_voltages'], dtype=np.complex128)
         middle = voltages[1:-1]
         recurrence = np.sum((voltages[:-2] + voltages[2:]) * middle.conj(), axis=0)

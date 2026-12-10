@@ -359,25 +359,24 @@ def _capture_runner_args(monkeypatch, call):
 
 
 def _one_port_call(dx):
-    sim = Simulation(freq_max=40e9, domain=(0.008, 0.008, 0.020),
+    sim = Simulation(freq_max=20e9, domain=(0.008, 0.008, 0.060),
                      boundary="cpml", dx=dx)
     sim.add_coaxial_port((CENTRE[0], CENTRE[1], 0.010), face="top",
                          pin_length=5e-3,
                          waveform=GaussianPulse(f0=8e9, bandwidth=1.2))
     return lambda: sim.compute_coaxial_line_reflection(
         termination="matched", dut_impedance=50.0, n_steps=8,
-        freqs=np.array([8e9]), probe_count=3)
+        freqs=np.array([8e9]), probe_count=12)
 
 
 def _two_port_call(dx):
-    sim = Simulation(freq_max=40e9, domain=(0.008, 0.008, 0.012),
+    sim = Simulation(freq_max=20e9, domain=(0.008, 0.008, 0.100),
                      boundary="cpml", dx=dx)
     sim.add_coaxial_port((CENTRE[0], CENTRE[1], 0.006), face="top",
                          pin_length=5e-3,
                          waveform=GaussianPulse(f0=8e9, bandwidth=1.2))
     return lambda: sim.compute_coaxial_two_port(
-        n_steps=8, freqs=np.array([8e9]), probe_count=3,
-        probe_start_cells=4, probe_spacing_cells=2)
+        n_steps=8, freqs=np.array([8e9]), probe_count=12)
 
 
 @pytest.mark.parametrize("lane,builder", [("one_port", _one_port_call),

@@ -784,8 +784,7 @@ class Simulation(
         _admit_declaration("Simulation.add_coaxial_port", locals())
         if waveform is None:
             waveform = GaussianPulse(f0=self._freq_max / 2, bandwidth=0.8)
-        from rfx.model.coax_planes import coax_freq_min, layout_kappa
-        coax_freq_min(freq_min, self._freq_max); layout_kappa(layout_tolerance)
+        CoaxialPort.validate_layout(freq_min, self._freq_max, layout_tolerance)
         from rfx.geometry.port_termination import resolve_terminates
         terminated = resolve_terminates(
             self, terminates, port=f"add_coaxial_port at {position}")

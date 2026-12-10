@@ -2973,5 +2973,5 @@ def test_extra_flux_monitor_refuses_open_feed_end(axis, coordinate, size, center
     sim = build_instrument_junction()
     scratch = build_instrument_junction()
     scratch.add_flux_monitor(axis=axis, coordinate=coordinate, size=size, center=center, name='open-end')
-    with pytest.raises(ValueError, match=r'open bottom feed end.*run\(\)/forward\(\) port has a shielded end'):
+    with pytest.raises(ValueError, match=r'shielded bottom feed end.*keep the monitor inside the active TEM section'):
         sim.compute_coax_msl_transition(**instrument_kwargs(1), extra_flux_monitors=scratch._flux_monitors)

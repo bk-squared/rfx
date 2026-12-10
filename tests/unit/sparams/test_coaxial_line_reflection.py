@@ -400,7 +400,7 @@ def test_all_requested_probe_planes_must_fit_before_coaxial_line_run():
     )
     sim.add_coaxial_port((0.004, 0.004, 0.020), face="top")
 
-    with pytest.raises(ValueError, match="of 100 requested probe planes fit"):
+    with pytest.raises(ValueError, match="probe_count must be 12"):
         sim.compute_coaxial_line_reflection(
             n_steps=1,
             n_freqs=1,
@@ -420,7 +420,7 @@ def test_at_least_three_probe_planes_are_required_before_coaxial_line_run(
     )
     sim.add_coaxial_port((0.004, 0.004, 0.020), face="top")
 
-    with pytest.raises(ValueError, match="probe_count must be at least 3"):
+    with pytest.raises(ValueError, match="probe_count must be 12"):
         sim.compute_coaxial_line_reflection(
             n_steps=1,
             n_freqs=1,
@@ -438,7 +438,7 @@ def test_probe_count_must_be_an_integer_before_coaxial_line_run(probe_count):
     )
     sim.add_coaxial_port((0.004, 0.004, 0.020), face="top")
 
-    with pytest.raises(ValueError, match="probe_count must be an integer"):
+    with pytest.raises(ValueError, match="probe_count must be 12"):
         sim.compute_coaxial_line_reflection(
             n_steps=1,
             n_freqs=1,
@@ -524,8 +524,11 @@ def test_input_validation():
         extract(z[:2], V[:2], reference_plane_m=0.0)
     with pytest.raises(ValueError):
         extract(np.array([1.0, 2.0, 4.0]) * 1e-3, V, reference_plane_m=0.0)
-    with pytest.raises(ValueError):
-        extract(z, np.zeros(3, complex), reference_plane_m=0.0)
+    from rfx.measurement.coax_records import STATUS_NOT_PROPAGATING
+    refused = extract(z, np.zeros(3, complex), reference_plane_m=0.0)
+    assert refused.status_code == STATUS_NOT_PROPAGATING
+    assert not refused.propagating_ok
+    assert np.isnan(refused.reflection) and np.isnan(refused.gamma)
 
 
 

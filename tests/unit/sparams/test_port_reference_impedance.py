@@ -292,7 +292,7 @@ def _coax_two_port(monkeypatch, eps_scale=None, impedance=50.0):
                         lambda grid_, ex, **_: jnp.asarray(ex))
     monkeypatch.setattr(coax_lane, "_assemble_coaxial_two_port_from_voltages",
                         fake_assemble)
-    sim = Simulation(domain=(0.008, 0.008, 0.060), freq_max=40.0e9,
+    sim = Simulation(domain=(0.008, 0.008, 0.100), freq_max=20.0e9, dx=0.0003747405725,
                      boundary="cpml")
     sim.add_coaxial_port((0.004, 0.004, 0.020), face="top", pin_length=5.0e-3,
                          impedance=impedance,
@@ -367,7 +367,7 @@ def test_coax_two_port_refuses_a_scale_that_varies_over_a_ladder(monkeypatch):
     run, sim, _ = _coax_two_port(monkeypatch)
     shape = sim._build_grid().shape
     scale = 1.0 + 0.2 * (np.arange(shape[0]) % 2)[:, None, None] * np.ones(shape)
-    with pytest.raises(ValueError, match="varies over the annulus"):
+    with pytest.raises(ValueError, match="spatially non-uniform.*eps_scale"):
         run(jnp.asarray(scale))
 
 
@@ -391,14 +391,16 @@ def test_coax_two_port_gradient_carries_the_line_impedance_term(monkeypatch):
 
 
 @pytest.mark.filterwarnings("ignore::UserWarning")
-def test_coax_two_port_fill_only_scale_reads_the_stamped_fill(monkeypatch):
-    """A scale on exactly the cells the stamp filled is one uniform line under each ladder."""
+def test_coax_two_port_fill_only_scale_refuses_the_unscaled_shield_cap(monkeypatch):
+    """Fill-only scaling leaves the PEC cap at unity in the declared line band."""
     from rfx.sources.coaxial_port import PTFE_EPS_R
     run, _, z_tem = _coax_two_port(monkeypatch)
     run(None)
     fill = np.asarray(seen["eps_r"]) == np.float32(PTFE_EPS_R)
     assert fill.any()
-    res = run(jnp.asarray(np.where(fill, 1.21, 1.0)))
+    with pytest.raises(ValueError, match="spatially non-uniform.*eps_scale"):
+        run(jnp.asarray(np.where(fill, 1.21, 1.0)))
+    res = run(jnp.full(fill.shape, 1.21))
     z_line = z_tem / 1.1
     np.testing.assert_allclose(res.line_impedances, [z_line, z_line], rtol=FLOAT32_LINE_IMPEDANCE_RTOL)
 

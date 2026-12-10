@@ -154,8 +154,8 @@ def test_t1_every_parameter_and_value_field_has_exactly_one_state():
         fn = getattr(Simulation, owner.split(".")[1])
         assert names == tuple(p.name for p in _parameters(fn, drop_first=True))
     counts = Counter(rows.get((o, p), rows.get((o, "*")))[0].split(":", 1)[0] for o, p in covered)
-    assert len(covered) == 639
-    assert counts["static"] == 87
+    assert len(covered) == 644
+    assert counts["static"] == 92
     assert counts["undecided"] == 462
     assert state_counts() == {state: counts[state] for state in (
         "traceable", "value_only", "static", "undecided", "no_number", "forwards")}
@@ -216,6 +216,12 @@ def test_t7_dispatch_reaches_delegate_admission(monkeypatch):
 
 
 STATIC_CASES = (
+    ('Simulation.add_coaxial_port', 'freq_min', 'scalar', 'Simulation.add_coaxial_port(freq_min='),
+    ('Simulation.add_coaxial_port', 'layout_tolerance', 'scalar', 'Simulation.add_coaxial_port(layout_tolerance='),
+    ('Simulation.compute_coaxial_line_reflection', 'layout_tolerance', 'scalar', 'Simulation.compute_coaxial_line_reflection(layout_tolerance='),
+    ('Simulation.compute_coaxial_two_port', 'layout_tolerance', 'scalar', 'Simulation.compute_coaxial_two_port(layout_tolerance='),
+    ('Simulation.compute_coax_msl_transition', 'layout_tolerance', 'scalar', 'Simulation.compute_coax_msl_transition(layout_tolerance='),
+
     ('Simulation.add_coaxial_port', 'pin_length', 'scalar', 'Simulation.add_coaxial_port(pin_length='),
     ('Simulation.add_coaxial_port', 'pin_radius', 'scalar', 'Simulation.add_coaxial_port(pin_radius='),
     ('Simulation.add_coaxial_port', 'outer_radius', 'scalar', 'Simulation.add_coaxial_port(outer_radius='),

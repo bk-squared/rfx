@@ -98,8 +98,9 @@ def _no_warnings_ctx():
 
 
 def _sim(**kw):
-    domain = kw.pop("domain", (0.008, 0.008, 0.060))
-    freq_max = kw.pop("freq_max", 40.0e9)
+    domain = kw.pop("domain", (0.008, 0.008, 0.100))
+    freq_max = kw.pop("freq_max", 20.0e9)
+    kw.setdefault("dx", 0.0003747405725)
     boundary = kw.pop("boundary", "cpml")
     sim = Simulation(domain=domain, freq_max=freq_max, boundary=boundary, **kw)
     sim.add_coaxial_port((0.004, 0.004, 0.020), face="top", pin_length=5.0e-3,
@@ -519,7 +520,7 @@ def test_periodic_axes_rejected():
 
 @pytest.mark.parametrize(
     "profile_kw",
-    [{"dx_profile": np.full(8, 1.0e-3)}, {"dz_profile": np.full(60, 1.0e-3)}],
+    [{"dx_profile": np.full(8, 1.0e-3)}, {"dz_profile": np.full(100, 1.0e-3)}],
     ids=("dx_profile", "dz_profile"),
 )
 def test_nonuniform_profiles_rejected(profile_kw):
@@ -606,14 +607,14 @@ def test_registered_monitor_rejected(monitor):
 @pytest.mark.parametrize("probe_count", (0, 1, 2))
 def test_at_least_three_probe_planes_required(probe_count):
     sim = _sim()
-    with pytest.raises(ValueError, match="probe_count must be at least 3"):
+    with pytest.raises(ValueError, match="probe_count must be 12"):
         sim.compute_coaxial_two_port(n_steps=1, n_freqs=1, probe_count=probe_count)
 
 
 @pytest.mark.parametrize("probe_count", (True, 3.5))
 def test_probe_count_must_be_an_integer(probe_count):
     sim = _sim()
-    with pytest.raises(ValueError, match="probe_count must be an integer"):
+    with pytest.raises(ValueError, match="probe_count must be 12"):
         sim.compute_coaxial_two_port(n_steps=1, n_freqs=1, probe_count=probe_count)
 
 
@@ -642,14 +643,14 @@ def test_non_top_face_rejected():
 def test_domain_too_short_for_two_feed_layout_is_rejected():
     """A tiny z domain cannot fit both ends' fixed (2/1/3-cell) offsets plus their probe arrays."""
     sim = _sim(domain=(0.008, 0.008, 0.006))
-    with pytest.raises(ValueError, match="domain too short|probe arrays overlap"):
+    with pytest.raises(ValueError, match="lengthen the line by"):
         sim.compute_coaxial_two_port(n_steps=1, n_freqs=1)
 
 
 def test_overlapping_probe_arrays_are_rejected():
     """The domain has enough room for the fixed offsets but not for two 12-plane, 4-cell spaced arrays without touching."""
     sim = _sim(domain=(0.008, 0.008, 0.020))
-    with pytest.raises(ValueError, match="probe arrays overlap|domain too short"):
+    with pytest.raises(ValueError, match="lengthen the line by"):
         sim.compute_coaxial_two_port(n_steps=1, n_freqs=1)
 
 
@@ -658,16 +659,11 @@ def test_default_domain_fits_the_default_layout():
     trip either fit-check — i.e. the two rejection tests above are testing
     a real constraint, not a constraint that always fires."""
     sim = _sim()
+    from rfx.sparams._coax_calculator_layout import two_port_layout
     grid = sim._build_grid()
-    nz = grid.shape[2]
-    z_hi_coax_top = nz - int(grid.pad_z_hi) - 2
-    z_src_top = z_hi_coax_top - 3
-    z_lo_coax_bot = int(grid.pad_z_lo) + 2
-    z_src_bot = z_lo_coax_bot + 3
-    probes_top = sorted(z_src_top - 8 - 4 * k for k in range(12))
-    probes_bot = sorted(z_src_bot + 8 + 4 * k for k in range(12))
-    assert probes_bot[-1] < probes_top[0]
-    assert z_lo_coax_bot < z_hi_coax_top
+    top, bottom = two_port_layout(grid, sim._coaxial_ports[0], sim._freq_max,
+                                 layout_tolerance=None)
+    assert bottom.planes[-1] < top.planes[0]
 
 
 def test_default_coax_fixture_realizes_the_declared_mesh_and_absorber_depth():
@@ -687,7 +683,7 @@ def test_default_coax_fixture_realizes_the_declared_mesh_and_absorber_depth():
     (2026-09-22) and is the only place these three defaults are asserted
     together for a coaxial-port simulation; the values are unchanged.
     """
-    grid = _sim()._build_grid()
+    grid = _sim(domain=(.008, .008, .060), freq_max=40e9, dx=None)._build_grid()
 
     assert grid.shape == (55, 55, 194)
     assert grid.dx == pytest.approx(3.7474057249999997e-4, rel=1e-12)
@@ -1144,12 +1140,12 @@ def test_shape_and_finiteness_contract():
 
 
 @pytest.mark.parametrize('axis,coordinate,size,center', [
-    ('z', .0006, None, None), ('z', .0594, None, None),
+    ('z', .0006, None, None), ('z', .0994, None, None),
     ('x', .004, (.004, .002), (.004, .001)),
 ])
 def test_extra_flux_monitor_refuses_open_feed_end(axis, coordinate, size, center):
     sim = _sim()
     scratch = _sim()
     scratch.add_flux_monitor(axis=axis, coordinate=coordinate, size=size, center=center, name='open-end')
-    with pytest.raises(ValueError, match=r'open (bottom|top) feed end.*run\(\)/forward\(\) port has a shielded end'):
+    with pytest.raises(ValueError, match=r'shielded (bottom|top) feed end.*keep the monitor inside the active TEM section'):
         sim.compute_coaxial_two_port(n_steps=1, freqs=BAND, extra_flux_monitors=scratch._flux_monitors)

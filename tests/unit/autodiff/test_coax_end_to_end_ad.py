@@ -19,14 +19,14 @@ from tests._gate_policy import gate_from_envelope
 
 N_STEPS = 1500
 FREQ = jnp.asarray([8.0e9], dtype=jnp.float32)
-PROBE_COUNT = 9
+PROBE_COUNT = 12
 DUT_IMPEDANCE = 25.0
 REFERENCE_OFFSET_M = 0.003
 
 
 def _build_sim():
     """The roughly 3.8-cell annulus resolves the nominal 50-ohm line for its mismatched 25-ohm termination."""
-    sim = Simulation(domain=(0.008, 0.008, 0.020), freq_max=40e9, boundary="cpml")
+    sim = Simulation(domain=(0.008, 0.008, 0.060), freq_max=20e9, dx=0.0003747405725, boundary="cpml")
     sim.add_coaxial_port((0.004, 0.004, 0.010), face="top", pin_length=5.0e-3,
                          waveform=GaussianPulse(f0=8.0e9, bandwidth=1.2))
     return sim

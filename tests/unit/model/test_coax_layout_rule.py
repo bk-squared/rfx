@@ -84,6 +84,7 @@ def test_nonuniform_z_refused():
 
 def test_calculator_tolerance_selects_pinned_budget():
     sim=scene(dz=.5e-3)
+    sim._coaxial_ports[0]=sim._coaxial_ports[0]._replace(layout_tolerance=1e-3)
     grid=sim._build_grid()
     _,end=reflection_layout(grid,sim._coaxial_ports[0],4.5e9,dut_offset_cells=4,layout_tolerance=1e-3,
         probe_count=None,probe_start_cells=None,probe_spacing_cells=None,eps_scale=None)

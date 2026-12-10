@@ -235,21 +235,21 @@ def test_direct_coax_msl_consumer_uses_the_physical_substrate_span(monkeypatch):
     import rfx.sources.msl_port as source_module
 
     dx = .25e-3
-    sim = Simulation(freq_max=5e9, domain=(32*dx, 32*dx, 48*dx),
+    sim = Simulation(freq_max=5e9, domain=(32*dx, 32*dx, 352*dx),
                      dx=dx, cpml_layers=4, boundary="cpml")
     sim.add_material("substrate", eps_r=3.66)
-    sim.add(Box((0, 0, 16*dx), (32*dx, 32*dx, 20*dx)), material="substrate")
-    sim.add(Box((0, 0, 16*dx), (32*dx, 32*dx, 16*dx)), material="pec")
-    sim.add(Box((10*dx, 12*dx, 20*dx), (32*dx, 20*dx, 20*dx)), material="pec")
-    sim.add_coaxial_port(position=(10*dx, 16*dx, 16*dx), face="bottom",
+    sim.add(Box((0, 0, 320*dx), (32*dx, 32*dx, 324*dx)), material="substrate")
+    sim.add(Box((0, 0, 320*dx), (32*dx, 32*dx, 320*dx)), material="pec")
+    sim.add(Box((10*dx, 12*dx, 324*dx), (32*dx, 20*dx, 324*dx)), material="pec")
+    sim.add_coaxial_port(position=(10*dx, 16*dx, 320*dx), face="bottom",
                          pin_radius=dx, outer_radius=5*dx, impedance=50.)
-    sim.add_msl_port(position=(26*dx, 16*dx, 16*dx), width=8*dx,
+    sim.add_msl_port(position=(26*dx, 16*dx, 320*dx), width=8*dx,
                      height=4*dx, direction="-x", impedance=50., eps_r_sub=3.66)
     grid = sim._build_grid()
     sheets, wires = [], []
     assembled = sim._assemble_materials(grid, pec_sheets=sheets, pec_wires=wires)
     edges = realized_pec_edge_masks(assembled[3], sheets=tuple(sheets), wires=tuple(wires))
-    centre = grid.position_to_index((26*dx, 16*dx, 16*dx))
+    centre = grid.position_to_index((26*dx, 16*dx, 320*dx))
     lower, upper = map(int, realized_wall_planes(edges, 2, ij=centre[:2]))
     assert upper-lower == 4
     original = source_module.compute_msl_mode_profile
@@ -271,7 +271,7 @@ def test_direct_coax_msl_consumer_uses_the_physical_substrate_span(monkeypatch):
     monkeypatch.setattr(source_module, "compute_msl_mode_profile", capture)
     with pytest.raises(Captured):
         sim.compute_coax_msl_transition(junction_x=10*dx, eps_r_sub=3.66,
-                                        n_steps=1, n_freqs=2, probe_count=3,
-                                        probe_start_cells=1, probe_spacing_cells=1,
+                                        n_steps=1, n_freqs=2, probe_count=12, msl_probe_count=3,
+                                        msl_probe_start_cells=1, msl_probe_spacing_cells=1,
                                         skip_preflight=True)
     assert seen == ["-x"]

@@ -80,7 +80,7 @@ def test_thru_source_does_not_drive_longitudinal_fields(monkeypatch, geometry):
 def test_grid_tem_builder_preserves_periodic_conductor_cells(monkeypatch, axis):
     from rfx.boundaries import pec
     from rfx.sources.coaxial_port import build_coaxial_tem_plane_source_specs
-    sim = _sim(boundary={a: 'periodic' if a == axis else 'cpml' for a in 'xyz'})
+    sim = _sim(dx=.0004, boundary={a: 'periodic' if a == axis else 'cpml' for a in 'xyz'})
     grid = sim._build_grid()
     cells = jnp.zeros(grid.shape, dtype=bool)
     cell = [3, 3, 3]

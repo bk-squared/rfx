@@ -1447,7 +1447,7 @@ def test_port_built_conductors_leave_user_wire_verdict_intact(monkeypatch):
 
     dx = D / 4
     def uniform():
-        return Simulation(freq_max=20e9, domain=(.01, .01, .02), dx=dx,
+        return Simulation(freq_max=20e9, domain=(.01, .01, .060), dx=dx,
                           boundary="cpml", cpml_layers=3, snap="strict")
 
     wire = uniform()
@@ -1462,7 +1462,7 @@ def test_port_built_conductors_leave_user_wire_verdict_intact(monkeypatch):
         wire_result = wire.run(n_steps=1, compute_s_params=False, skip_preflight=True)
         coax.compute_coaxial_line_reflection(
             termination="matched", dut_impedance=50., n_steps=400,
-            freqs=np.array([8e9]), probe_count=3)
+            freqs=np.array([8e9]), probe_count=12)
     tables = (wire_result.realized_geometry.realization_table,
               stamped[0].realization_table)
     port = tables[0].row("port[0]")

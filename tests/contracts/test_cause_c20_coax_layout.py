@@ -244,7 +244,8 @@ def test_shielded_end_closure(monkeypatch,entry):
         _closure(grid,port,cells,entities,k,source,face)
 
 
-@pytest.mark.parametrize('dz,minimum',[(1e-3,L_MIN_T1E3_1MM),(.5e-3,276),
+@pytest.mark.parametrize('dz,minimum',[(1e-3,L_MIN_T1E3_1MM),
+    pytest.param(.5e-3,276,marks=pytest.mark.slow),
     pytest.param(.25e-3,L_MIN_T1E3_025MM,marks=pytest.mark.slow)])
 def test_lossless_short_spectral_pin(dz,minimum):
     from rfx.model.coax_planes import coax_plane_rule
