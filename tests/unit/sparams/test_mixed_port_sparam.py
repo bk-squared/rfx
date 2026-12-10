@@ -210,6 +210,22 @@ def _add_feed(sim, y_c, x=2e-3, extent=None):
                  impedance=50.0, extent=_H_SUB if extent is None else extent, terminates=sim._geometry[-1].shape)
 
 
+@pytest.mark.parametrize("explicit_eps", [None, 2.2])
+def test_mixed_anchor_prefers_declared_substrate_permittivity(explicit_eps):
+    sim, yc = _base_sim()
+    _add_feed(sim, yc)
+    _add_msl(sim, yc, eps_r_sub=explicit_eps, n_probe_offset=10, n_probe_spacing=4)
+    result = sim.compute_mixed_s_matrix(
+        freqs=np.array([2e9]), n_steps=16, skip_preflight=True,
+        magnitude_channel="wave", enforce_passivity=False,
+    )
+    expected_eps = _EPS_R if explicit_eps is None else explicit_eps
+    u = _W_TRACE / _H_SUB
+    effective_eps = (expected_eps + 1) / 2 + (expected_eps - 1) / (2 * np.sqrt(1 + 12 / u))
+    expected_z = 120 * np.pi / (np.sqrt(effective_eps) * (u + 1.393 + 0.667 * np.log(u + 1.444)))
+    assert result.line_impedances[1] == pytest.approx(float(expected_z), rel=1e-6)
+
+
 def test_mixed_observers_cover_ladder_and_outward_flux_faces():
     from rfx._declarations import declaration_variant
     from rfx.sparams._mixed_stages import _prepare_mixed_observers
@@ -1359,3 +1375,36 @@ def test_wire_port_end_gap_advisory_silent_in_open_vacuum():
         "backs test_zero_issue_summary_line_is_honest): "
         + "\n".join(str(s) for s in issues)
     )
+
+
+def test_mixed_flux_diagnostics_are_outward_box_and_positive_x_plane(monkeypatch):
+    from rfx.sparams import _mixed_stages
+    from rfx.probes.probes import flux_spectrum
+
+    seen = []
+    original = _mixed_stages._run_mixed_drive
+
+    def observe(*args, **kwargs):
+        values = original(*args, **kwargs)
+        seen.append(values[1]['flux_monitors'])
+        return values
+
+    monkeypatch.setattr(_mixed_stages, '_run_mixed_drive', observe)
+    sim, yc = _base_sim()
+    sim.add_port(position=(2e-3, yc, 0.0), component='ez', impedance=50.0)
+    _add_msl(sim, yc, n_probe_offset=10, n_probe_spacing=4)
+    _, raw = sim.compute_mixed_s_matrix(
+        freqs=np.array([2e9]), n_steps=256, skip_preflight=True,
+        magnitude_channel='flux', return_diagnostics=True)
+    assert len(seen) == 2
+    for run, monitors in enumerate(seen):
+        faces = {name: np.asarray(flux_spectrum(monitor)) for name, monitor in monitors.items()
+                 if name.startswith('_mixed_flux_lw0_')}
+        assert len(faces) == 5
+        assert any(np.any(val != 0) for name, val in faces.items() if name.split('_')[-1][1] == '-')
+        assert any(np.any(val != 0) for name, val in faces.items() if name.split('_')[-1][1] == '+')
+        outward = sum((-1 if name.split('_')[-1][1] == '-' else 1) * val
+                      for name, val in faces.items())
+        np.testing.assert_allclose(raw['box_lw_flux'][run, 0], outward, rtol=1e-6, atol=0)
+        np.testing.assert_allclose(raw['plane_msl_flux'][run, 0],
+                                   flux_spectrum(monitors['_mixed_flux_msl0']), rtol=1e-6, atol=0)

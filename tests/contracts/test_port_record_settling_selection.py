@@ -97,3 +97,22 @@ def test_real_forward_scores_exactly_the_records_behind_its_s(monkeypatch, grade
     expected = {r.id for r in records if r.kind in read_kinds}
     assert {r.id for r in seen} == expected
     assert {s['id'] for s in result.settling_witness['skipped_port_records']} == {r.id for r in records} - expected
+
+
+def test_port_and_probe_transit_use_their_own_positions():
+    import warnings
+    import jax.numpy as jnp
+    from dataclasses import replace
+    from rfx.grid import C0
+
+    sim = _lumped_then_wire(False)
+    sim._ports[0] = replace(sim._ports[0], waveform=lambda t: jnp.where(t < 2e-11, 1., 0.))
+    sim.add_probe((.003, .003, 0.), 'ez')
+    with warnings.catch_warnings():
+        warnings.simplefilter('ignore')
+        result = sim.forward(n_steps=60, skip_preflight=True, port_s11_freqs=np.array([2e9]))
+    dt = float(result.dt)
+    samples = np.asarray(jnp.arange(60, dtype=jnp.float32) * dt) < 2e-11
+    off = int(np.flatnonzero(samples)[-1]) + 1
+    assert result.settling_probe_source_end_index == off + int(np.ceil(.001 / (C0 * dt)))
+    assert result.settling_source_end_index == off + int(np.ceil(np.hypot(.004, .002) / (C0 * dt)))
