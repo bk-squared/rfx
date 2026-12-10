@@ -6,8 +6,9 @@
 # because the commands that produced them lived inline in workflow yaml. The
 # gates now live in scripts; this file is the one command that runs them in the
 # order CI does. Every stage-1 step runs and reports even after an earlier one
-# failed, so one run names every failing step; the selected tests (step 10) run
-# only when steps 1-9 all passed.
+# failed, so one run names every failing step. Only ruff and the contract tests
+# block: the format steps report (PI 2026-12-10), and the selected tests (step 10)
+# run when ruff and the contract tests passed.
 #
 # What it does NOT run in full: the fast suite and the guard/preflight suite.
 # Those are 35 minutes, and `.github/workflows/pr-tests.yml` only starts them
@@ -190,11 +191,23 @@ PYTHONPATH="$PWD/scripts/ci${PYTHONPATH:+:$PYTHONPATH}" "$PYTHON" -m pytest test
   -o addopts="" -m "not gpu and not slow and not slow_physics and not docs_consistency" --strict-markers || fail
 ) || step_failed
 
-if [ "${#failed_steps[@]}" -gt 0 ]; then
+blocking_failed=()
+reported_steps=()
+for step in ${failed_steps[@]+"${failed_steps[@]}"}; do
+  case "$step" in
+    ruff|contract-tests) blocking_failed+=("$step") ;;
+    *) reported_steps+=("$step") ;;
+  esac
+done
+if [ "${#reported_steps[@]}" -gt 0 ]; then
   echo
-  echo "=== [10/${#STEP_NAMES[@]}] ${STEP_NAMES[9]} === not run: steps 1-9 must pass first"
+  echo "format steps failed, reported only (PI 2026-12-10): ${reported_steps[*]}"
+fi
+if [ "${#blocking_failed[@]}" -gt 0 ]; then
   echo
-  echo "FAILED steps: ${failed_steps[*]}"
+  echo "=== [10/${#STEP_NAMES[@]}] ${STEP_NAMES[9]} === not run: ruff and contract-tests must pass first"
+  echo
+  echo "FAILED steps: ${blocking_failed[*]}"
   exit 1
 fi
 
@@ -318,4 +331,8 @@ else
 fi
 
 echo
-echo "all ${#STEP_NAMES[@]} steps passed"
+if [ "${#reported_steps[@]}" -gt 0 ]; then
+  echo "blocking steps passed; format steps reported: ${reported_steps[*]}"
+else
+  echo "all ${#STEP_NAMES[@]} steps passed"
+fi

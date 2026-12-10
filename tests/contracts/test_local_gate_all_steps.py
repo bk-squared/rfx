@@ -76,11 +76,12 @@ def test_wrapped_known_limitations_status_fails_docs_hygiene_offline(tmp_path, m
         "The legacy mode is\n"
         "**not supported (deprecated); removed after 2.3**. Use the current mode.\n"
     ))
-    assert result.returncode == 1, result.stdout + result.stderr
+    assert result.returncode == 0, result.stdout + result.stderr
     assert "FAILED: docs-hygiene (the remaining steps still run)" in result.stdout
     assert "expected exactly one Tracker line" in result.stdout
     assert "=== [8/10] api-reference ===" in result.stdout
     assert (logs / "contracts-args").exists()
+    assert "format steps failed, reported only (PI 2026-12-10): docs-hygiene" in result.stdout
 
 
 def test_every_failing_stage1_step_is_reported_and_selected_tests_do_not_run(tmp_path):
@@ -89,18 +90,26 @@ def test_every_failing_stage1_step_is_reported_and_selected_tests_do_not_run(tmp
     for step in ("ruff", "changelog-fragment", "file-size-ratchet", "contract-tests"):
         assert f"FAILED: {step} (the remaining steps still run)" in result.stdout
     assert "=== [8/10] api-reference ===" in result.stdout
-    assert result.stdout.rstrip().endswith(
-        "FAILED steps: ruff changelog-fragment file-size-ratchet contract-tests")
-    assert "selected-tests === not run: steps 1-9 must pass first" in result.stdout
+    assert "format steps failed, reported only (PI 2026-12-10): changelog-fragment file-size-ratchet" in result.stdout
+    assert result.stdout.rstrip().endswith("FAILED steps: ruff contract-tests")
+    assert "selected-tests === not run: ruff and contract-tests must pass first" in result.stdout
     assert not (logs / "selected").exists()
     assert "all 10 steps passed" not in result.stdout
 
 
 def test_contracts_run_after_an_early_failure_without_stopping_at_the_first_test(tmp_path):
-    result, logs = run_gate(tmp_path, changelog=1)
+    result, logs = run_gate(tmp_path, ruff=1)
     args = (logs / "contracts-args").read_text().split()
     assert "-x" not in args and "--exitfirst" not in args
-    assert result.stdout.rstrip().endswith("FAILED steps: changelog-fragment")
+    assert result.stdout.rstrip().endswith("FAILED steps: ruff")
+
+
+def test_format_failures_report_and_the_selected_tests_still_run(tmp_path):
+    result, logs = run_gate(tmp_path, changelog=1, ratchet=1)
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert (logs / "selected").exists()
+    assert result.stdout.rstrip().endswith(
+        "blocking steps passed; format steps reported: changelog-fragment file-size-ratchet")
 
 
 def test_all_stage1_steps_pass_then_selected_tests_run(tmp_path):
