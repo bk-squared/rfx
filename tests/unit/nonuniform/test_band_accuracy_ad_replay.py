@@ -12,7 +12,7 @@ import jax.numpy as jnp
 
 from tests._fd_minimum import assert_same_minimum_cells
 
-from validation.research.multiband_nu import w7_accuracy_ad as w7
+from tests.unit.nonuniform._multiband import band_accuracy as w7
 
 LIVE_AD_N_STEPS = 40
 LIVE_AD_TOL = 0.15

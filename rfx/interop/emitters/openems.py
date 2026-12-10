@@ -1248,7 +1248,7 @@ def plan_openems_projection(
         "wire port is a POINT feed (a single vertical cell column from ground "
         "to trace, the extent=), while openEMS's lumped port averages over its "
         "span and MSLPort occupies a span along the propagation axis. "
-        "scripts/diagnostics/build_wire_openems_broad_envelope.py:12-16 sets "
+        "The recorded wire-port comparison sets "
         "its per-case tolerance to max_mag_abs_diff <= 0.20 deliberately "
         "'because the wire-port mid-cell convention has known mismatch with "
         "openEMS's lumped-port multi-cell averaging', and states that broad "

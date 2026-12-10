@@ -26,7 +26,7 @@ RE-BASELINE 2026-08-29 (issue #770, whole-port off-diagonal frame): the
 off-diagonal S21/S12 lane was re-pinned to the measured-PHYSICAL class —
 |S21| = 0.9341..0.9954, reciprocity 2.6678e-4, sv_max 1.003227, phase dev
 -0.3516..-0.8125 rad, DC anchor -0.0575/-0.1152 rad with |S21(DC)| ->
-0.9999 (provenance: validation/research/issue770_offdiag_adjudication.py;
+0.9999 (provenance: the off-diagonal adjudication;
 adjudicated against the
 flux referee 0.971-0.997 and the openEMS envelope 0.973-1.034). The
 per-cell #308/#313 narrative below is kept VERBATIM as history of the
@@ -611,7 +611,7 @@ def test_thru_s21_band_locks_shipped_decomposer_envelope(thru_smatrix):
     lands, |S21| moves toward 0.97-1.0 and this fails LOUDLY —
     re-baseline in the same PR"): measured 0.9341..0.9954 on this exact
     fixture (--battery-provenance arm of
-    validation/research/issue770_offdiag_adjudication.py), inside the
+    the off-diagonal adjudication), inside the
     flux-referee implied 0.971-0.997 / openEMS 0.973-1.034 class after
     the un-de-embedded feed-post reflection (|S11| up to 0.29 at 7 GHz)
     is accounted — per-bin closure |S11|^2+|S21|^2 = 0.956-0.991 vs the

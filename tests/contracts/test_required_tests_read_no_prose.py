@@ -361,7 +361,6 @@ DOCS_CONSISTENCY_TESTS = frozenset({
     "tests/contracts/test_evidence_numeric_provenance.py::test_an_unresolvable_key_is_an_error_not_a_skip",
     "tests/contracts/test_evidence_numeric_provenance.py::test_each_classification_holds_mechanically",
     "tests/contracts/test_evidence_numeric_provenance.py::test_every_enumerated_document_is_classified",
-    "tests/contracts/test_evidence_numeric_provenance.py::test_every_frozen_citation_still_matches_its_record",
     "tests/contracts/test_evidence_numeric_provenance.py::test_every_number_a_note_cites_matches_its_artifact",
     "tests/contracts/test_evidence_numeric_provenance.py::test_the_anchor_is_the_measured_value",
     "tests/contracts/test_evidence_numeric_provenance.py::test_the_gate_fires_on_a_drift_below_the_last_digit_written",

@@ -22,10 +22,8 @@
 # fails if any glob below matches nothing tracked, because a dead glob is
 # configuration that silently owns nothing.
 #
-# NOT every path is owned, by design. `rfx/` core (grid, simulation, api,
-# materials), `scripts/diagnostics/` (except a few files named below),
-# `validation/research/` and most of `tests/unit/` carry no lane; a PR confined
-# to them gets no label and must carry the `Lane:` line itself. `changelog.d/`
+# NOT every path is owned, by design. `rfx/` core and most of `tests/unit/`
+# carry no lane; a PR confined to them must carry the `Lane:` line itself. `changelog.d/`
 # is deliberately unowned: every PR adds a fragment there, so owning it would
 # put a second label on every pull request. `lane:plan` is deliberately absent
 # too -- it marks trackers and deferred decisions that nobody implements from,
@@ -166,7 +164,6 @@
           - "tests/unit/sparams/test_ringdown_*.py"
           - "scripts/benchmarks/**"
           - "scripts/benchmark_*.py"
-          - "scripts/diagnostics/gpu_throughput_bench.py"
 
 "lane:conductors":
   - changed-files:

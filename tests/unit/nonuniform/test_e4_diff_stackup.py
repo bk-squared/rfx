@@ -1,5 +1,5 @@
 """Fast pin of the E4 differentiable-stackup prototype
-(``validation/research/multiband_nu/e4_diff_stackup.py``).
+(``tests/unit/nonuniform/_multiband/differentiable_stackup.py``).
 Written and committed BEFORE the instrument's first run;
 tolerances were fixed before that run and are never widened here.
 
@@ -22,7 +22,7 @@ import numpy as np
 
 from tests._fd_minimum import assert_same_minimum_cells
 
-from validation.research.multiband_nu import e4_diff_stackup as e4
+from tests.unit.nonuniform._multiband import differentiable_stackup as e4
 
 LIVE_N_STEPS = 40
 LIVE_DOMAIN_XY = (6e-3, 3e-3)

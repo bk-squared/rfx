@@ -12,7 +12,7 @@ stub's width and its open end are solved within 1 nm of the drawing, that the
 stub joins the trace over its whole width, and that the port planes and probe
 ladders are the declared ones. The thru is built on the notch's cells.
 
-The measurement is `scripts/diagnostics/msl_chain_battery_measure.py`: one stage
+The measurement is `tests/_msl_chain_battery.py`: one stage
 per cluster job, each writing its own JSON, and `--assemble` joining them into
 this file. Every solve record has the same drive and record length (40 source
 periods); the assembler refuses records that differ. Each entry's `provenance`

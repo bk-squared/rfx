@@ -1409,7 +1409,7 @@ def _sheet_solved_spans(ctx, boxes):
 def _warn_sheet_effective_size(_w, ctx, boxes, *, include_impedance_sheets=True) -> None:
     """A PEC or PEC-like f0 sheet is solved about ``EDGE_OFFSET`` of a cell LONGER at each
     in-plane end than the nodes it covers (measured:
-    ``scripts/diagnostics/pec_sheet_edge_offset.py``), so the size the solve
+    the sheet-edge offset measurement), so the size the solve
     sees is ``covered node span + EDGE_OFFSET * (cell beyond each end)``.
     Reported in input units against the drawn size; an end that lies on the
     domain wall is a wall, not an edge, and adds nothing. At non-free ends,

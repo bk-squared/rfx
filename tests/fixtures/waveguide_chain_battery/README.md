@@ -44,7 +44,7 @@ the unchanged `1e-4` live gate. A passing live comparison does not explain this
 historical delta and must not justify widening either value.
 
 All four battery artifacts are written by the measurement driver
-`scripts/diagnostics/waveguide_chain_battery_measure.py` (one JSON per case persisted as it
+`tests/_waveguide_fd_samples.py` (one JSON per case persisted as it
 finishes, then assembled) and replayed by `tests/oracle/test_waveguide_chain_battery.py`,
 `tests/oracle/test_waveguide_chain_battery_guide_cell_aperture.py` and
 `tests/oracle/test_waveguide_chain_battery_v18_close.py`. Each run's pre-declaration
@@ -295,7 +295,7 @@ Fine-rung values with their gates: `column_power` (1.02), `reciprocity_mag` (0.0
 
 ## Closure witness — `closure_witness.json`
 
-Written by `scripts/diagnostics/waveguide_chain_battery_closure_measure.py`, replayed by
+Written by the waveguide chain battery closure measure investigation, replayed by
 `tests/oracle/test_waveguide_chain_battery_closure.py`. It answers the one thing `fixture.json`
 cannot answer about itself: `physics_gates[*].power_closure_gate` reads
 `"report-only (WP3)"` because the flux lane's `1 − Σ|S|²` is built from Poynting integrals

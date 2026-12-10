@@ -176,7 +176,7 @@ def _validate_cfg_dispersive_pole_at_absorber_face(
     instability; the shipped configuration is stable.
 
     Do NOT fix it by extending the pole masks into the pad. The
-    one-attempt factorial (b29f9de; scripts in validation/research/cpml_pole_pad/) measured: naive
+    one-attempt factorial (b29f9de) measured: naive
     extension diverges on a high-Q edge-touching Lorentz slab
     (last/mid-decile 5.03 at 20k steps vs 0.21 shipped, growing mode
     at 3.83 GHz inside the pole's eps<0 polariton gap with ~58% of

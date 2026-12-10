@@ -30,8 +30,6 @@ import sys
 import numpy as np
 import pytest
 
-sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[3]
-                       / "scripts" / "diagnostics"))
 
 from rfx.api import Simulation
 from rfx.boundaries.pec import realized_pec_edge_masks
@@ -466,7 +464,7 @@ def test_the_realized_cross_section_converges_toward_the_declared_impedance():
     """
     static = pytest.importorskip(
         "coax_realized_impedance_static",
-        reason="the static witness lives in scripts/diagnostics")
+        reason="the static witness lives in the archived investigation records")
     all_rungs = (3.789288121451007, 4.0, 6.0, 9.0, 18.0, 27.0, 40.0)
     rec = static.measure(all_rungs)
     g_cont = rec["geometric_factor_continuum"]

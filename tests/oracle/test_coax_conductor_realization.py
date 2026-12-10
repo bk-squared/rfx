@@ -40,7 +40,7 @@ either direction, so it carries no bar here and its numbers live in the
 diagnostic record instead.
 
 BEFORE, on the same fixtures, from
-``scripts/diagnostics/coax_conductor_mutation.py`` — the sigma realization put
+the coax conductor mutation investigation — the sigma realization put
 back with every helper call left in place — is quoted in that script. The two sets of
 before-numbers are NOT interchangeable and each is labelled with its board.
 A lossless PTFE line between matched ports must not lose more than 0.22 dB.
@@ -78,7 +78,7 @@ GATE_RUNG = 3.789288121451007
 def _record() -> dict:
     if not RECORD.exists():
         pytest.skip(f"no committed record at {RECORD}; produce it with "
-                    "scripts/diagnostics/coax_conductor_oracle_ladder.py "
+                    "the coax conductor oracle ladder investigation "
                     "--assemble")
     return json.loads(RECORD.read_text())
 
@@ -127,7 +127,7 @@ def test_the_resistor_calibration_agrees_with_the_declared_annulus():
     off-node moved the realized line 3.7 % (40.36 -> 38.88 ohm by an
     electrostatic solve on the edge masks) and moved this number 0.002 %.
     (Reviewer's measurement; the 40.36 is reproduced by
-    ``scripts/diagnostics/coax_realized_impedance_static.py``, the 38.88 is
+    the coax realized impedance static investigation, the 38.88 is
     not.)
 
     What it DOES pin is worth keeping: that the resistor's sigma calibration and
@@ -139,7 +139,7 @@ def test_the_resistor_calibration_agrees_with_the_declared_annulus():
     needs a live solve with the pre-fix wall placement put back, where the same
     quantity reads 40.78 ohm against a declared 48.59. That is the blind
     reviewer's measurement (VESSL 369367263452), not reproduced by anything in
-    this repository: ``scripts/diagnostics/coax_conductor_mutation.py`` revives
+    this repository: the coax conductor mutation investigation revives
     the per-node conductor, not the wall placement.
 
     The realized cross-section's own impedance is measured by

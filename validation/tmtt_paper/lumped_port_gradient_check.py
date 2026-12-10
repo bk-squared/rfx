@@ -23,7 +23,7 @@ The scene on main
 -----------------
 A lumped Ez port feeds a one-cell parallel-plate TEM line (PEC plates, PMC
 side walls; the line of the lumped/wire port battery,
-``scripts/diagnostics/lumped_wire_chain_battery_measure.py``), 30 mm long at
+``tests/_lumped_wire_chain_battery_measure.py``), 30 mm long at
 dx = 0.5 mm, ended in a parallel resistor R = 2 Zc, with the port referenced
 to the line's Zc (= eta0).  The design variables are the permittivity
 entries of 24 cells on one wall row of the line (cells [12:36, 0, 0], 5.5 to

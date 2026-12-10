@@ -4,7 +4,7 @@ and the two builders rewired onto its engine (``make_z_profile``,
 
 Windows were frozen before any code. Falsifiers
 F1-F5 and the (c) locks are pinned here; F6 is the battery rule, F7/F8 are
-chain-model / FDTD witnesses in validation/research/multiband_nu/.
+chain-model / FDTD witnesses in the archived investigation records
 
 Revert-proof numbers, measured on main d990e18c BEFORE the fix (this
 tree, PYTHONPATH pinned):

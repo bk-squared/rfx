@@ -63,7 +63,7 @@ import numpy as np
 import pytest
 
 REPO = Path(__file__).resolve().parents[3]
-_DRIVER = REPO / "scripts" / "diagnostics" / "mixed_refplane_measurement.py"
+_DRIVER = REPO / "tests" / "unit" / "sparams" / "_mixed_refplane.py"
 
 
 def _load_driver():

@@ -1195,7 +1195,7 @@ def _source_decoupled_whole_boundary_sim():
     the commonest way, the scalar ``boundary="pec"``, which populates nothing
     and used to make ``_validate_cfg_source_on_reflector_plane`` skip its
     whole loop. Measured on the pre-fix tree
-    (``scripts/diagnostics/issue1075_source_on_face.py``, arm A): this exact
+    (the issue1075 source on face investigation, arm A): this exact
     placement rendered "All checks passed". ``ez`` on the ``x_lo`` plane is
     tangential, so this is the same arm of the four-way component rule as the
     sibling -- what the fixture witnesses is the FACE SET, not the rule, and

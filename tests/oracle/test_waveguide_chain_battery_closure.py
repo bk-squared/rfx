@@ -121,7 +121,7 @@ accumulators in float64 moves ``closure_M`` by 3.08e-07.
 
 The retained tests check monitor-simulation agreement with the fixture and
 re-measure the closure gate against physics. The measurement helpers also
-serve ``scripts/diagnostics/waveguide_chain_battery_closure_measure.py``.
+serve the waveguide chain battery closure measure investigation.
 
 Must-not list honoured: ``normalize=True`` never enters; nothing from
 ``rfx/probes/refplane.py`` is imported; ``fixture.json`` and every WP2 gate
@@ -395,8 +395,7 @@ def measure_closure_witness(dx: float = RUNG_DX_M) -> dict:
 def witness() -> dict:
     if not WITNESS.exists():  # pragma: no cover
         pytest.fail(f"missing closure witness artifact {WITNESS.relative_to(REPO)}; "
-                    "regenerate with scripts/diagnostics/"
-                    "waveguide_chain_battery_closure_measure.py")
+                    "restore the committed closure witness record")
     return json.loads(WITNESS.read_text())
 
 

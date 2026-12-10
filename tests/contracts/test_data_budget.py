@@ -81,7 +81,7 @@ def test_the_allowlist_covers_the_measured_paths(path: str) -> None:
     "validation/crossval/sub/manifest.json",
     "docs/guides/sub/support_matrix.json",
     "docs/notes/x/support_matrix.json",
-    "scripts/diagnostics/_artifacts/x.json",
+    "scripts/archive/x.json",
     "tests/crossval/sheen_lpf/results/run.json",
     "tests/crossval/a/b/reference/x.json",
     "tests/unit/x.json",
@@ -485,7 +485,7 @@ def test_only_a_py_file_is_a_reader(repo: Path, reader_path: str, reader: str) -
     ("tests/data/_index.py", False),
     ("tests/crossval/c/reference/make_reference.py", False),
     ("tests/crossval/c/test_c.py", True),
-    ("scripts/diagnostics/_x.py", False),
+    ("scripts/archive/_x.py", False),
     ("tests/unit/test_x.pyi", False),
 ])
 def test_is_reader(path: str, reader: bool) -> None:

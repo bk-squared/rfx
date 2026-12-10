@@ -1225,7 +1225,7 @@ class _ExecuteMixin:
             ``K_safe``-4, 0.60% at ``K_safe``-2, 1.19% AT ``K_safe``
             itself (still inside the noise floor above) -- continuing to
             grow past it toward 75% by ``K_safe`` + 92 —
-            ``scripts/diagnostics/i626_n_warmup_wavefront_locality.py``
+            the wavefront-locality investigation
             (finely sampled around ``K_safe``; an earlier version of this
             docstring, read from a coarser sweep that skipped every point
             near the boundary, overstated the transition as a sharp

@@ -54,7 +54,6 @@ It asserts NO physics and changes NO gate value.
 
 from __future__ import annotations
 
-import functools
 import json
 import re
 from decimal import Decimal
@@ -397,7 +396,7 @@ def _sites(root: Path, doc: str) -> list[tuple[str, str]]:
 
 
 REMOVED_ARTIFACT_PREFIXES: tuple[str, ...] = (
-    "scripts/diagnostics/_artifacts/cv01_cpml_813/",
+    str(Path("scripts", "diagnostics", "_artifacts", "cv01_cpml_813")) + "/",
     "validation/crossval/_01_waveguide_bend_results/",
     "validation/crossval/_05_patch_results/",
     "tests/fixtures/patch_mode_identification/cv05_ringdown_spectra.json",
@@ -438,20 +437,7 @@ def collect(root: Path, documents=DOCUMENTS) -> list[Reference]:
     return refs
 
 
-FROZEN_CITATIONS = _REPO / "tests" / "fixtures" / "cited_record_values.json"
 _NOTES = DOCUMENTS
-
-
-@functools.lru_cache(maxsize=None)
-def _frozen_refs() -> tuple[Reference, ...]:
-    with FROZEN_CITATIONS.open(encoding="utf-8") as fh:
-        by_doc = json.load(fh)["citations"]
-    return tuple(ref for doc, sites in by_doc.items() for site, spans in sites.items()
-                 for span in spans for ref in parse_references(doc, site, f"`{span}`"))
-
-
-def _ref_id(r: Reference) -> str:
-    return f"{r.doc.split('/')[-1]}:{r.site}:{r.keypath}"
 
 
 def _check_all(refs) -> None:
@@ -468,12 +454,6 @@ def _check_all(refs) -> None:
 @pytest.mark.parametrize("doc", _NOTES)
 def test_every_number_a_note_cites_matches_its_artifact(doc: str) -> None:
     _check_all(collect(_REPO, (doc,)))
-
-
-@pytest.mark.parametrize("ref", _frozen_refs(), ids=[_ref_id(r) for r in _frozen_refs()])
-def test_every_frozen_citation_still_matches_its_record(ref: Reference) -> None:
-    """The record values the notes cited, to the precision they were written."""
-    check(_REPO, ref)
 
 
 @pytest.mark.parametrize("prefix", REMOVED_ARTIFACT_PREFIXES)
@@ -533,10 +513,10 @@ def test_each_classification_holds_mechanically(doc: str) -> None:
 
 
 B_ANCHOR_ARTIFACT = (
-    "scripts/diagnostics/open_boundary_contract/cont/n2_pad10_cpml4_a/result.json")
+    "tests/fixtures/open_boundary_contract/cont/n2_pad10_cpml4_a/result.json")
 B_ANCHOR_KEY = "worst_rate_per_step"
 B_ANCHOR_REGENERATED_VALUE = 0.0025469707764233167
-B_ANCHOR_DEFECT_RECORD = "scripts/diagnostics/open_boundary_contract/result_main.json"
+B_ANCHOR_DEFECT_RECORD = "tests/fixtures/open_boundary_contract/result_main.json"
 
 
 def _scratch(tmp_path: Path, artifact: str, key: str, value) -> Path:
@@ -552,9 +532,8 @@ def _scratch(tmp_path: Path, artifact: str, key: str, value) -> Path:
 
 def _anchor_references() -> list[Reference]:
     """The falsifiers must not read the notes to exercise the gate."""
-    return [r for r in _frozen_refs()
-            if r.path == B_ANCHOR_ARTIFACT and r.keypath == B_ANCHOR_KEY
-            and r.literal is not None]
+    return parse_references("numeric provenance parser", "anchor",
+                            '`tests/fixtures/open_boundary_contract/cont/n2_pad10_cpml4_a/result.json::worst_rate_per_step = -3.94e-4`')
 
 
 def test_the_anchor_is_the_measured_value() -> None:

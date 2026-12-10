@@ -956,12 +956,12 @@ SETTLED_RUN_RECORD = {
         "UPDATE (PR #588): a mounted-primary-checkout pattern was used "
         "instead of the branch-clone pattern this field originally "
         "predeclared (mirroring #561/#559) -- by the time this job can "
-        "run, scripts/diagnostics/coax_msl_transition_settled_run.py and "
+        "run, tests/unit/sparams/_coax_msl_settling.py and "
         "compute_coax_msl_transition are both already on main (PR #588 "
         "merged), so the mounted checkout already has everything needed "
         "and the branch-clone machinery (SHA pinning, fallback logic) "
         "would be pure overhead. Driver: "
-        "scripts/diagnostics/coax_msl_transition_settled_run.py (imports "
+        "tests/unit/sparams/_coax_msl_settling.py (imports "
         "the test module, reuses _build_coax_msl_transition_sim_attempt2, "
         "runs at --n-steps target_n_steps, reports the same witnesses "
         "this file's own attempt-2 test computes). YAML: "
@@ -1057,11 +1057,11 @@ SETTLED_RUN_RECORD = {
         ),
     },
     "log_path": (
-        "scripts/diagnostics/_coax_msl_transition_settled_run_logs/"
+        "tests/fixtures/coax_msl_transition_settled_run_logs/"
         "settled_run_369367252283_run.log"
     ),
     "result_json_path": (
-        "scripts/diagnostics/_coax_msl_transition_settled_run_logs/"
+        "tests/fixtures/coax_msl_transition_settled_run_logs/"
         "settled_run_369367252283_result.json"
     ),
     "vessl_run_id": "369367252283",
@@ -1295,8 +1295,7 @@ def _load_settled_run_driver():
     import importlib.util
     from pathlib import Path
 
-    path = (Path(__file__).resolve().parents[3] / "scripts" / "diagnostics"
-            / "coax_msl_transition_settled_run.py")
+    path = (Path(__file__).resolve().parents[3] / "tests" / "unit" / "sparams" / "_coax_msl_settling.py")
     spec = importlib.util.spec_from_file_location(
         "_coax_msl_transition_settled_run_driver_under_test", path)
     mod = importlib.util.module_from_spec(spec)
@@ -1777,13 +1776,8 @@ PREDECLARATION_ATTEMPT3 = {
         "c": "|S00| in band but |S10| far below sqrt(1 - |S00|^2) -> power unseen by both ports (substrate/pad leakage; read the driver's flux monitors)",
     },
     "measurement_command": (
-        "cd <run-clone> && PYTHONPATH=$PWD JAX_ENABLE_X64=0 python scripts/"
-        "diagnostics/coax_msl_transition_settled_run.py --fixture attempt3 "
-        "--n-steps 135000 --preflight --baseline scripts/diagnostics/"
-        "_coax_msl_transition_settled_run_logs/remeasure_369367257263_"
-        "attempt2_x64-0_result.json --output <run-dir>/attempt3_x64-0_"
-        "result.json (VESSL remilab-c0 lane, scripts/vessl_coax_msl_"
-        "transition_remeasure.yaml FIXTURE=attempt3)"
+        "Historical attempt-3 measurement: 135000 steps with preflight and "
+        "the attempt-2 float32 baseline; the investigation command is retired."
     ),
     "preflight_noise_expected": (
         "The 20-Box ground makes fidelity_report 26 entities (repeats of the "
@@ -2500,12 +2494,8 @@ PREDECLARATION_ATTEMPT3B = {
         "test_settled_run_driver_fixture_selection_is_explicit_for_every_label",
     ],
     "how_to_run": (
-        "cd <run-clone> && PYTHONPATH=$PWD JAX_ENABLE_X64=0 python scripts/"
-        "diagnostics/coax_msl_transition_settled_run.py --fixture attempt3b "
-        "--n-steps 135000 --preflight --dump-ladders --flux --output "
-        "<run-dir>/attempt3b_x64-0_result.json (VESSL remilab-c0, scripts/"
-        "vessl_coax_msl_transition_remeasure.yaml FIXTURE=attempt3b "
-        "DUMP_LADDERS=1 FLUX=1)"
+        "Historical attempt-3b measurement: 135000 steps with preflight, "
+        "ladder dumps and flux monitors; the investigation command is retired."
     ),
     "post_review_correction": None,
     "status": "UNRUN",

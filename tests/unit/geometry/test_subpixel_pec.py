@@ -510,7 +510,7 @@ def test_pec_short_s11_with_conformal_face_pec():
     corrected one. That is the amplifying direction of the #1043 inequality.
 
     Measured across record length, which is the independent axis that settles
-    it (``scripts/diagnostics/cpml_subpixel_stability/f1_pec_short_gate.py``):
+    it (the f1 pec short gate investigation):
 
     ====== ======================== ========================
     periods  pre-fix |S11| range      this tree |S11| range

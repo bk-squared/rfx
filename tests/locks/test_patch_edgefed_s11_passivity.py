@@ -52,7 +52,7 @@ is retired (#702, #782).
 
 WHAT IS GATED, AND THE BAND'S PROVENANCE (measured 2026-09-01, post-#702 tree)
 ------------------------------------------------------------------------------
-Evidence run: ``scripts/diagnostics/patch_edgefed_s11_band_repin.py`` — this exact
+Evidence run: the patch edgefed s11 band repin investigation — this exact
 config (same builder import, freqs 6-14 GHz x 81, num_periods = 280), CPU
 (``JAX_PLATFORMS=cpu``), both arms settled (record-end witness silent), every preflight
 advisory captured (7 in the CPU provenance run — three are environment x64 notes — including the +25.2 % substrate column under the
@@ -177,14 +177,6 @@ RES_BAND_GHZ uses a ±0.4 GHz half-width about the earlier measured 7.7620 GHz c
 """
 from __future__ import annotations
 
-LOCK_PROVENANCE = {
-    "generator": "scripts/diagnostics/patch_edgefed_s11_band_repin.py",
-    "commit": "c7527cb",
-    "date": "2026-09-01",
-    "run_id": "local",
-    "host": "cpu, JAX_PLATFORMS=cpu (os / jax version not recorded in #840)",
-    "pinned_until": "2027-02-28",
-}
 
 import warnings
 
@@ -196,6 +188,16 @@ import pytest
 from rfx import Box, Simulation
 from rfx.preflight.line_port_coverage import local_port_cell
 from rfx.sources import GaussianPulse
+
+LOCK_PROVENANCE = {
+    "generator": "the patch edgefed s11 band repin investigation",
+    "commit": "c7527cb",
+    "date": "2026-09-01",
+    "run_id": "local",
+    "host": "cpu, JAX_PLATFORMS=cpu (os / jax version not recorded in #840)",
+    "pinned_until": "2027-02-28",
+}
+
 
 EPS_R = 3.38
 H_SUB = 0.787e-3
@@ -274,7 +276,7 @@ def _im_zin_crossings_ghz(fr_ghz, zin):
 def _gate_readings(fr_ghz, s, z0):
     """Every quantity the assertions below read, from one (freqs, S11, Z0) trace.
 
-    Module-level on purpose: ``scripts/diagnostics/patch_edgefed_s11_band_repin.py``'s
+    Module-level on purpose: the patch edgefed s11 band repin investigation's
     falsifier replay evaluates THIS function on the saved main/retired traces, so the
     committed assertions and the discrimination evidence cannot drift apart.
     """
@@ -359,7 +361,7 @@ def test_realized_raster_is_the_board_this_band_was_pinned_on():
         f"realized patch raster {raster} cells != {RASTER_CELLS} — this is not the "
         f"board RES_BAND_GHZ = {RES_BAND_GHZ} was measured on (Board S, "
         f"8.668 x 10.047 mm at dx = {DX * 1e6:.1f} um; issue #782). Re-pin the band "
-        "from a fresh evidence run (scripts/diagnostics/patch_edgefed_s11_band_repin.py) "
+        "from a fresh evidence run (the patch edgefed s11 band repin investigation) "
         "before touching these constants."
     )
 

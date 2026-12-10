@@ -261,7 +261,7 @@ def test_scan_is_cached_but_changed_checks_are_fresh(tmp_path, monkeypatch):
 
 
 def test_real_helper_importers():
-    selected = selector.select_tests(["scripts/diagnostics/build_waveguide_band_broad_e5_envelope.py"], ROOT)
+    selected = selector.select_tests(["tests/_waveguide_analytic_reference.py"], ROOT)
     assert {
         "tests/oracle/test_waveguide_chain_battery_closure.py",
         "tests/oracle/test_waveguide_chain_battery_v18_close.py",

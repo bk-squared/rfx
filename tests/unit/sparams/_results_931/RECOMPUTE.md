@@ -184,7 +184,7 @@ is, so the branch must be committed before submitting.
 ## R5 — `tests/fixtures/thru_singular_value_dx_ladder/rung_dx_over_{1,2,4}.json`
      — BLOCKED on a script this group does not own
 
-* Producer: `scripts/diagnostics/thru_singular_value_dx_ladder.py`
+* Producer: the thru singular value dx ladder investigation
   (`--dx-divisor {1,2,4} --output ...`), whose trace is still a one-cell Box
   (`H_M -> H_M + dx`). The trace height is 1.0 mm and dx is 0.5/0.25/0.125 mm,
   so the board is already on-lattice; only the declaration changes.
@@ -315,7 +315,7 @@ is, so the branch must be committed before submitting.
   `_POST_802_W_UM` live from `fidelity_report()`, and
   `tests/unit/ports/test_msl_port_preflight.py::test_realized_thickness_advisory_threshold_is_derived_not_invented`
   derives check 2c's SENS/TOL from the same artifact. The artifact is produced by
-  `scripts/diagnostics/msl_z0_bias_floor_sweep_realized_anchor.py` from the
+  the msl z0 bias floor sweep realized anchor investigation from the
   sha256-frozen `msl_z0_bias_floor_sweep.json`, which must not be edited.
 * Order (unchanged from the inventory): settle what `realized_extent_um` means
   for a sheet vs a volume in `fidelity.py` → re-solve the 6-point sweep →
@@ -370,7 +370,7 @@ is, so the branch must be committed before submitting.
 
 * Consumer: `tests/unit/sparams/test_probe_fed_msl_referee_contract.py::test_referee_record_still_describes_the_fixture_it_names`
   (build-time, `xfail(strict=True)`).
-* Producer: `scripts/diagnostics/probe_fed_msl_openems_referee.py` —
+* Producer: the thru singular value dx ladder investigation —
   `RFX_REALIZED_RECORD` and `rfx_node_index`, both measured on the pre-#931
   `test_mixed_port_sparam` board (dx = 80 um, h_sub realized 320 um, trace
   480-560 um). That fixture is on-lattice now with a sheet foil: dx = h_sub/3,

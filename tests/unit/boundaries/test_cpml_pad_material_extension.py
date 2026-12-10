@@ -419,7 +419,7 @@ class _PoleExtendedSim(Simulation):
     ``extend_cpml_pad_materials`` with ``mask + 1`` as a fake eps array.
     This is the naive re-addition #627b tried and reverted; the shipped
     ``Simulation`` never does this. Mirrors
-    ``validation/research/cpml_pole_pad/factorial_636.py``.
+    the factorial 636 investigation.
     """
 
     def _assemble_materials(self, grid, **kw):
@@ -486,7 +486,7 @@ def test_pole_extension_divergence_repro_636():
     which is why this lock runs 20,000 steps in the slow lane and why
     ``test_pole_extension_stability_lock`` (8,000 steps) no longer
     separates the variants. Root-cause envelope and the measured
-    factorial live in validation/research/cpml_pole_pad/.
+    factorial live in the archived investigation records.
 
     If the EXTENDED variant ever stops growing here, that is not noise:
     either the CPML/ADE composition changed (re-measure the #636 factorial
@@ -554,5 +554,5 @@ def test_pole_extension_divergence_repro_636():
         f"= {ratio_extended:.4g} (measured 5.032 on b29f9de). If a fix for "
         f"#636 landed deliberately, update this lock with new margins; "
         f"otherwise re-run the #636 factorial "
-        f"(validation/research/cpml_pole_pad/) before trusting this. "
+        f"(the archived investigation records) before trusting this. "
         f"deciles={dec_e}")
