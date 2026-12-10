@@ -11,8 +11,9 @@ def record_incident_line(cfg, state, n_steps, dt, indices, weights):
         COMPONENTS, update_line_e, update_line_h,
     )
 
-    zero = FDTDState(*(jnp.zeros_like(getattr(state, c)) for c in COMPONENTS),
-                     jnp.asarray(0, jnp.int32))
+    zero = FDTDState(ex=jnp.zeros_like(state.ex), ey=jnp.zeros_like(state.ey), ez=jnp.zeros_like(state.ez),
+                     hx=jnp.zeros_like(state.hx), hy=jnp.zeros_like(state.hy), hz=jnp.zeros_like(state.hz),
+                     step=jnp.asarray(0, jnp.int32))
 
     def step(st, n):
         st = update_line_h(cfg, st, cfg.dx_1d, dt)
@@ -115,8 +116,9 @@ def record_incident_components(cfg, state, n_steps, dt, indices):
     """E at each component's requested line nodes, after each E update."""
     from rfx.sources.tfsf_discrete_plane_wave import COMPONENTS, update_line_e, update_line_h
 
-    zero = FDTDState(*(jnp.zeros_like(getattr(state, c)) for c in COMPONENTS),
-                     jnp.asarray(0, jnp.int32))
+    zero = FDTDState(ex=jnp.zeros_like(state.ex), ey=jnp.zeros_like(state.ey), ez=jnp.zeros_like(state.ez),
+                     hx=jnp.zeros_like(state.hx), hy=jnp.zeros_like(state.hy), hz=jnp.zeros_like(state.hz),
+                     step=jnp.asarray(0, jnp.int32))
 
     def step(st, _):
         st = update_line_h(cfg, st, cfg.dx_1d, dt)

@@ -104,7 +104,10 @@ def scattering_response(sim, result, theta, phi, phase_reference, freqs=None):
     rcs = RCSResult(frequencies, jnp.asarray(theta), jnp.asarray(phi),
                     10 * jnp.log10(jnp.maximum(power, 1e-30)), power, None)
     info = cfg.incidence
-    return ScatteringResponse(rcs, ft, fp, amplitude, jnp.asarray(x0), entry.polarization,
-                              *(jnp.asarray(info[key]) for key in
-                                ("k_hat", "e_hat", "h_hat", "requested_k_hat", "angle_error_deg")),
-                              vector, residual)
+    return ScatteringResponse(
+        rcs=rcs, F_theta=ft, F_phi=fp, incident_spectrum=amplitude,
+        reference_position=jnp.asarray(x0), polarization=entry.polarization,
+        k_hat=jnp.asarray(info["k_hat"]), e_hat=jnp.asarray(info["e_hat"]),
+        h_hat=jnp.asarray(info["h_hat"]), requested_k_hat=jnp.asarray(info["requested_k_hat"]),
+        angle_error_deg=jnp.asarray(info["angle_error_deg"]),
+        incident_vector=vector, cross_polar_residual=residual)
