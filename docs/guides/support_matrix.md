@@ -85,9 +85,13 @@ The coaxial chain battery's one-port short/open/r25/r100, rung-9 double
 records and record-length invariance, pilot, identity, plane and both AD/FD
 stages are **stale under C20 (2026-12-10)**: the 40 GHz drive declaration
 exceeded the 25.1686 GHz TE11 cutoff and used the legacy layout. Their stored
-numbers and verdicts do not establish current support. A3 re-measures only
-two-port thru/bead on rungs 4/6/9; the other stages await re-measure or retirement
-in rfx-archive#1605. This does not invalidate separate C20-admitted live tests.
+numbers and verdicts do not establish current support. The two-port thru and
+bead were re-measured on C20 on 4, 6 and 9 annulus cells (2026-12-11), S read at
+each port's own line impedance: the thru's |S11| stays below −110 dB, and from 4
+cells the bead's |S11| outside its reflection zeros is within 0.25 dB of the
+9-cell mesh, its |S21| within 0.01 dB and its zero frequency within 0.13 %, all
+converging with refinement. The other stages await re-measure or retirement.
+This does not invalidate separate C20-admitted live tests.
 
 The microstrip chain battery (`tests/fixtures/msl_chain_battery/fixture.json`;
 each entry's `provenance` names the commit it was measured at) solves a 600 µm

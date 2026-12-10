@@ -85,10 +85,10 @@ def driver():
 @pytest.mark.slow_physics
 @pytest.mark.parametrize("dut", DUTS)
 def test_the_coarsest_mesh_still_solves_to_its_stored_s(fixture, driver, dut):
-    """The stored S is at the line's analytic TEM impedance (48.59 ohm) and the solved S at
-    the declared impedance= (50 ohm), so the live S is read back at the line before
-    comparing; at 50 ohm the 1.4 ohm reference step alone moves the bead's |S11| zero
-    from 9.091 to 8.987 GHz.
+    """The stored S is at each port's own line impedance (the TEM impedance the source
+    solves on the realized cross-section, 40.36 ohm at this rung) and the solved S at the
+    declared impedance= (50 ohm), so the live S is read back at the line before comparing;
+    read at 50 ohm, this rung's thru alone shows |S11| up to -13.5 dB.
     """
     key = f"{dut}_rung{RUNG}"
     entry = driver.require_current(fixture["solves"][key], key)

@@ -178,7 +178,7 @@ Addendum (2026-09-25): re-run after both coax lanes absorb on all three axes (is
 
 ## Addendum 4 (2026-12-10, C20 physical layout; before the re-measure)
 
-Written before any solve of the migrated battery. A3 authorizes exactly six
+Written before any solve of the migrated battery. This re-measure runs exactly six
 solves: two-port thru and bead, each at annulus-cell rungs 4, 6 and 9, and
 their three-rung trends. No other stage is re-measured in this PR. The following
 replaces the legacy axial layout; every bar and ruling stays unchanged.
@@ -234,7 +234,7 @@ replaces the legacy axial layout; every bar and ruling stays unchanged.
     Thru has uniform PTFE; bead uses the literal intervals above, four annulus
     widths (5.68 mm) and eps scale 4. The unchanged 12-traversal procedure gives
     7000 / 10400 / 15500 steps at rungs 4 / 6 / 9. No pilot or doubled record
-    is run to choose or reconfirm these values in A3.
+    is run to choose or reconfirm these values in this re-measure.
 15. **Three-rung statement owed before any verdict.** For each DUT the report
     must show the whole frequency curves at rungs 4, 6 and 9, their changes
     between both refinements, the reference and whether those changes are the
@@ -259,7 +259,7 @@ replaces the legacy axial layout; every bar and ruling stays unchanged.
       Retain the existing zero-core exclusion and frequency bar.
 
     Power, reciprocity and any emitted settling witness also need their
-    three-rung statement before a current verdict. A3 provides no new
+    three-rung statement before a current verdict. This re-measure provides no new
     record-length substitute where no energy witness is emitted. Trends are
     currently unknown: no migrated solve has run. A nonconvergent or unexpected
     trend must be reported as such; no tolerance or ruling changes follow.
@@ -271,7 +271,7 @@ replaces the legacy axial layout; every bar and ruling stays unchanged.
     `stale_under_c20`. Reason: drive band above the TE11 cutoff (40 GHz vs
     25.1686 GHz) and the legacy layout. Their numbers and verdicts remain
     historical evidence, not current support. Re-measure or retirement belongs
-    to remilab-private/rfx-archive#1605, outside this PR.
+    to a later change, outside this one.
 
     AD is deferred there because C20 refuses either nonzero FD perturbation of
     the one-port six-cell additive mid-line slab (`spatially non-uniform or
@@ -284,5 +284,5 @@ replaces the legacy axial layout; every bar and ruling stays unchanged.
     drive, record-unit procedure, deep-null treatment, magnitude/frequency/phase
     bars, passivity, reciprocity, settling and existing rulings remain as declared.
     Stale records never supply a current verdict. `--layout-only` checks just
-    the six A3 solves; each cluster invocation runs one DUT and one rung, and
+    the six solves; each cluster invocation runs one DUT and one rung, and
     `assemble` takes a directory containing exactly those six records.

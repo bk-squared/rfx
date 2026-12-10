@@ -27,7 +27,7 @@ Stages::
 The rung is named by the annulus cell count it realizes: the cell size is
 ``(outer_radius - pin_radius) / rung``, so ``--rung 9`` is the finest.
 
-The A3 assembler joins only the six thru/bead solve JSONs and their ladders.
+The C20 re-measure assembler joins only the six thru/bead solve JSONs and their ladders.
 Other stored stages are carried unchanged with stale_under_c20 markers dated
 2026-12-10; their numbers and verdicts are historical, never current evidence.
 Legacy stage commands above are retained for historical reproducibility; they
@@ -932,11 +932,28 @@ def drive_spectrum_rel_db(f_hz: float, f0: float, bandwidth: float) -> float:
 # solving
 # ---------------------------------------------------------------------------
 
+def _line_referred(S, registered, line):
+    from rfx.sparams._port_reference import renormalize_power_waves
+    return np.asarray(renormalize_power_waves(
+        np.asarray(S), np.asarray(registered, dtype=float), np.asarray(line, dtype=float)))
+
+
 def _two_port_record(res) -> dict:
+    """The two-port solve, S referred to each port's own line impedance.
+
+    The predeclaration's referees (the thru's reflection floor, the bead
+    between two ``Z_TEM`` lines) are defined at the line's own impedance;
+    ``compute_coaxial_two_port`` returns S at the registered ``impedance=``.
+    """
+    registered = np.asarray(res.reference_impedances, dtype=float)
+    line = np.asarray(res.line_impedances, dtype=float)
     return {
         "lane": "two_port",
         "freqs_hz": _f(res.freqs),
-        "S": _c(res.s_params),
+        "S": _c(_line_referred(res.s_params, registered, line)),
+        "s_reference": "line",
+        "line_impedances_ohm": _f(line),
+        "registered_impedances_ohm": _f(registered),
         "port_names": list(res.port_names),
         "reference_planes_m": _f(res.reference_planes),
         "cond_a": _f(res.cond_a),
@@ -1166,6 +1183,74 @@ def stage_pilot(args, out: Path) -> None:
 # ---------------------------------------------------------------------------
 # stage: solve
 # ---------------------------------------------------------------------------
+
+def two_port_line_impedances(rung: int, dut: str, *, drive: str = DEFAULT_DRIVE):
+    """Each port's line impedance and registered impedance, from a build only.
+
+    The same values ``compute_coaxial_two_port`` forms its waves at, read
+    without time stepping: the line is built, its ends' TEM impedances and
+    ladders are taken, and the DUT's design channel is applied as the solve
+    applies it.
+    """
+    import rfx.sparams.coax as coax_mod
+    from rfx.sparams._port_reference import coax_two_port_line_waves
+
+    class _Built(Exception):
+        pass
+
+    sim = build_sim(rung, dut, drive=drive)
+    eps = _dut_eps_scale(sim, rung, dut)
+    real_build = coax_mod.build_coax_line
+    seen = {}
+
+    def _capture(grid, *a, **kw):
+        line = real_build(grid, *a, **kw)
+        seen.update(grid=grid, kw=kw, line=line)
+        raise _Built
+
+    coax_mod.build_coax_line = _capture
+    try:
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            solve_two_port(sim, n_steps=10, eps_scale=eps)
+    except _Built:
+        pass
+    finally:
+        coax_mod.build_coax_line = real_build
+    ends = seen["line"].ends
+    kw = seen["kw"]
+    _, line = coax_two_port_line_waves(
+        np.ones((2, 2, 1), dtype=complex), seen["grid"], eps,
+        tuple(float(e.source_spec.z_tem_ohm) for e in ends),
+        center_xy=kw["center_xy"], pin_radius=kw["pin_radius"],
+        outer_radius=kw["outer_radius"],
+        ladders=tuple(list(e.plane_indices) for e in ends))
+    registered = [float(p.impedance) for p in sim._coaxial_ports[:2]]
+    if len(registered) == 1:
+        registered = registered * 2
+    return np.asarray(line, dtype=float), np.asarray(registered, dtype=float)
+
+
+def _line_referred_record(rec: dict) -> dict:
+    """A two-port solve record with S at each port's line impedance.
+
+    Records written before ``_two_port_record`` referred S to the line hold
+    S at the registered impedance; their line impedance is read from a build
+    of the same rung and DUT, and the record says so.
+    """
+    res = rec["result"]
+    if res.get("s_reference") == "line":
+        return rec
+    line, registered = two_port_line_impedances(int(rec["rung_annulus_cells"]), rec["dut"],
+                                                drive=rec.get("drive", DEFAULT_DRIVE))
+    rec = copy.deepcopy(rec)
+    rec["result"]["S"] = _c(_line_referred(_S(res["S"]), registered, line))
+    rec["result"]["s_reference"] = "line"
+    rec["result"]["line_impedances_ohm"] = _f(line)
+    rec["result"]["registered_impedances_ohm"] = _f(registered)
+    rec["result"]["line_impedances_from"] = "a build of the same rung and DUT at assembly"
+    return rec
+
 
 def stage_solve(args, out: Path) -> None:
     rung, dut = args.rung, args.dut
@@ -2125,6 +2210,8 @@ def _assemble_new_records(args, out: Path) -> dict:
             rec = _load_stage(out, f"solve_{dut}_rung{rung}.json")
             if rec is None:
                 continue
+            if lane == "two_port":
+                rec = _line_referred_record(rec)
             res = rec["result"]
             freqs = np.asarray(res["freqs_hz"], dtype=float)
             entry = {
@@ -2763,7 +2850,7 @@ def require_current(entry: dict, name: str) -> dict:
 def merge_c20_partial(stored: dict, fresh: dict) -> dict:
     """Carry historical entries verbatim apart from their explicit stale marker."""
     if set(fresh["solves"]) != C20_SOLVE_KEYS:
-        raise ValueError("A3 requires exactly thru and bead at rungs 4, 6 and 9")
+        raise ValueError("the C20 re-measure requires exactly thru and bead at rungs 4, 6 and 9")
     merged = copy.deepcopy(stored)
     for section in ("solves", "ladder", "adfd", "record_length_invariance", "controls"):
         for entry in merged.get(section, {}).values():
@@ -2786,7 +2873,7 @@ def stage_assemble(args, out: Path, fixture_out: Path) -> None:
     expected = {f"solve_{key}.json" for key in C20_SOLVE_KEYS}
     found = {p.name for p in out.glob("*.json")}
     if found != expected:
-        raise ValueError(f"A3 record directory: missing={sorted(expected-found)}, "
+        raise ValueError(f"C20 re-measure record directory: missing={sorted(expected-found)}, "
                          f"unexpected={sorted(found-expected)}")
     stored = json.loads(Path(args.stored_fixture).read_text())
     fresh = _assemble_new_records(args, out)
@@ -2804,7 +2891,7 @@ STAGES = ("pilot", "solve", "identity", "adfd-twoport", "adfd-oneport", "plane")
 
 
 def stage_layout_only() -> int:
-    """Admit exactly the six A3 layouts without time stepping."""
+    """Admit exactly the six re-measured layouts without time stepping."""
     from rfx.runners._admission import admit
     from rfx.preflight.line_stub import line_stub_admission
     from rfx.sparams._coax_calculator_layout import reflection_layout, two_port_layout
@@ -2879,7 +2966,7 @@ def main() -> int:
                     help="assemble only: a JSON mapping each stage file to its "
                          "compute run id and run directory name")
     ap.add_argument("--layout-only", action="store_true",
-                    help="admit the six A3 layouts without time stepping")
+                    help="admit the six re-measured layouts without time stepping")
     args = ap.parse_args()
 
     if args.layout_only:

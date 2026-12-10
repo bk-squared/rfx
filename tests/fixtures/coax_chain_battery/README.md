@@ -82,14 +82,15 @@ The fixture holds measurements and the pre-declared thresholds beside them, plus
 a boolean per comparison. What the numbers mean is written where a person signs
 it, not in the artifact.
 
-As of 2026-12-10, A3 re-measures only thru/bead at rungs 4/6/9 and their
-ladders. All other entries are **stale under C20**: one-port solves/ladders,
+On 2026-12-11 the two-port thru and bead were re-measured on C20 at rungs
+4/6/9, with their ladders; their S is stored at each port's own line impedance
+(`s_reference: "line"`, `line_impedances_ohm`). All other entries are **stale under C20**: one-port solves/ladders,
 rung-9 double records and record-length invariance, pilot, identity, plane,
 both AD/FD stages, line witnesses and the fixed-step control. Their values
 are retained unchanged. The reason is the old 40 GHz drive declaration above
 the 25.1686 GHz TE11 cutoff and the legacy layout. The sections above describe
 the historical contents, not current verdicts. Readers must refuse entries
-with `stale_under_c20`; re-measure or retirement is deferred to rfx-archive#1605.
+with `stale_under_c20`; re-measure or retirement is deferred to a later change.
 
 Run one cluster job per `coax_chain_battery_remeasure.sh --out DIR --dut thru|bead
 --rung 4|6|9 --run-id ID`. Collect the six JSON files in one directory, then run

@@ -1,4 +1,4 @@
-"""A3 preserves historical measurements and refuses their use as current evidence."""
+"""The C20 re-measure keeps historical measurements and refuses their use as current evidence."""
 import copy
 import json
 from types import SimpleNamespace
