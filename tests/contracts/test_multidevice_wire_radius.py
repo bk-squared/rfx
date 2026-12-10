@@ -291,7 +291,7 @@ def test_port_s(mesh, boundary, name):
             try:
                 result = solve(sim, grid, distributed=distributed,
                                entry='forward' if column is not None else 'run', s=True)
-            except (NotImplementedError, ValueError) as exc:
+            except NotImplementedError as exc:
                 if column is None:
                     raise
                 diagnostic('B5', label, status='not reachable', distributed=distributed,

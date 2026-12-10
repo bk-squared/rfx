@@ -322,8 +322,7 @@ def test_short_cells_and_native(monkeypatch):
             scene().compute_coaxial_line_reflection(termination='short', n_steps=3, freqs=BINS)
     difference = np.asarray(root.pec_cells)[:, :, ref] ^ recorded['cells'][:, :, ref]
     report('B2 short realized cell difference', np.argwhere(difference).tolist())
-    if difference.any():
-        pytest.skip(f'short geometries differ at {np.count_nonzero(difference)} cells; no spectral judgement')
+    assert not difference.any(), f'short geometries differ at {np.count_nonzero(difference)} cells'
     assert actual['sources']
     result = sim.run(n_steps=STEPS, s_param_freqs=BINS, skip_preflight=True)
     expected = scene().compute_coaxial_line_reflection(termination='short', n_steps=STEPS, freqs=BINS)
