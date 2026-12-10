@@ -17,6 +17,7 @@ Stages::
 
     --stage pilot         --rung 4                  record length + drive check
     --stage solve  --dut {bead,thru,short,open,r25,r100} --rung {4,6,9}
+    --stage solve --dut {bead,thru,short,open,r25,r100} --rung 9 --record-units 24 --tag double
     --stage identity      --rung 4                  forward identity, criterion 1(2)
     --stage adfd-twoport  --rung 4                  AD against a float64-loss FD
     --stage adfd-oneport  --rung 4                  the same on the one-port lane
@@ -58,6 +59,7 @@ import sys
 import time
 import warnings
 from pathlib import Path
+from types import SimpleNamespace
 
 import numpy as np
 
@@ -97,9 +99,9 @@ C0 = 299792458.0
 # builds and from rfx.sources.coaxial_port; nothing here re-declares them.
 # ---------------------------------------------------------------------------
 
-DOMAIN_TWOPORT = (0.008, 0.008, 0.060)
-DOMAIN_ONEPORT = (0.008, 0.008, 0.040)
-FREQ_MAX = 40.0e9
+DOMAIN_TWOPORT = (0.008, 0.008, 0.080)
+DOMAIN_ONEPORT = (0.008, 0.008, 0.080)
+FREQ_MAX = 20.0e9
 CPML_LAYERS = 16                 # the Simulation default both fixtures use
 
 F_LO, F_HI, N_FREQS = 4.0e9, 12.0e9, 81
@@ -137,8 +139,6 @@ DRIVES = {
 DEFAULT_DRIVE = "fixture"
 
 PROBE_COUNT = 12
-PROBE_START_CELLS = 8
-PROBE_SPACING_CELLS = 4
 
 # The one-port lane's DUT sits this many cells above the -z absorber's inner
 # face: ``compute_coaxial_line_reflection``'s own ``dut_offset_cells`` default,
@@ -183,40 +183,18 @@ PLANE_SHIFT_CELLS = 4
 # holds the DFT plane accumulators as well as the fields and the CPML psi
 # slabs, which is why both committed AD gates run at ONE frequency
 # (tests/unit/autodiff/test_coax_two_port_ad.py, test_coax_end_to_end_ad.py).
-# The battery's AD stages therefore run on a SHORTER z domain and a reduced
-# frequency set; the cell size, the cross-section, the fill and the design
-# channel are the battery's own. Every reduced value is recorded in the stage
-# JSON beside the estimate that forced it.
+# C20 lengthens the AD boards to hold twelve physical planes; the reduced
+# frequency set, cell size, cross-section, fill and design channel remain the
+# battery's own. The new tape estimates exceed the historical budget below.
 AD_RUNG = 4
-# The two-port AD board uses the
-# committed AD gate's board, 8 x 8 x 12 mm with three probes
-# (tests/unit/autodiff/test_coax_two_port_ad.py::_build_small_two_port_sim).
-# That board cannot carry this battery's DUT: at the AD rung its two probe
-# arrays are 9 cells apart (3.195 mm) and the 6 mm bead rasterizes to 17
-# cells, so the bead would straddle the probes the extractor fits its
-# travelling waves on. The committed gate does not hit this because its
-# design channel is a SCALAR eps_scale over the whole line, not a bead.
-# Measured fit, three probes at 4/2, rung 4 (driver --layout-only):
-#
-#     board      probe gap        6 mm bead      tape estimate
-#     12 mm      9 cells          17 cells       8.49 GiB   does not fit
-#     14 mm      15 cells         17 cells       11.35 GiB  does not fit
-#     16 mm      21 cells         17 cells       13.30 GiB  fits
-#
-# So 3(a) runs on the SHORTEST board that holds the battery's own bead
-# between the probe arrays: 16 mm, three probes, everything else the
-# committed gate's. The addendum's point stands unchanged — this is a
-# gradient check on a board whose three-probe phase span (0.22-0.47 rad
-# over 4-12 GHz) is far inside the bar for beta, so it says nothing about
-# the S of that board.
-AD_DOMAIN_TWOPORT = (0.008, 0.008, 0.016)
-AD_DOMAIN_ONEPORT = (0.008, 0.008, 0.020)   # the committed one-port AD fixture
+# C20 requires twelve physical planes on both AD boards. The 80 mm boards
+# keep the bead and shifted bead outside the uniform lead regions.
+AD_DOMAIN_TWOPORT = DOMAIN_TWOPORT
+AD_DOMAIN_ONEPORT = DOMAIN_ONEPORT
 AD_FREQS = np.array([5.0e9, 8.0e9, 11.0e9])
-AD_PROBE_COUNT = 3                          # the committed two-port AD gate's own
-AD_PROBE_START_CELLS = 4
-AD_PROBE_SPACING_CELLS = 2
-AD_ONE_PORT_PROBE_COUNT = 9                 # the committed one-port AD fixture
-AD_RECORD_UNITS = 9.0              # the longest record whose tape fits the budget below
+AD_PROBE_COUNT = 12
+AD_ONE_PORT_PROBE_COUNT = 12
+AD_RECORD_UNITS = 9.0              # unchanged record procedure; C20 tape no longer fits
 AD_TAPE_BUDGET_BYTES = 24 * 2 ** 30         # see AD_PRIOR_ATTEMPT
 
 # What the reverse-mode tape cost on the card it did not fit, quoted from the
@@ -446,7 +424,7 @@ def dx_of(rung: int) -> float:
 def port_radii() -> tuple[float, float]:
     """The registered port's radii, read from the API's own defaults."""
     sim = Simulation(freq_max=FREQ_MAX, domain=DOMAIN_TWOPORT, boundary="cpml")
-    sim.add_coaxial_port((0.004, 0.004, 0.020), face="top", pin_length=5.0e-3)
+    sim.add_coaxial_port((0.004, 0.004, DOMAIN_TWOPORT[2] / 2), face="top", pin_length=5.0e-3)
     p = sim._coaxial_ports[0]
     return float(p.pin_radius), float(p.outer_radius)
 
@@ -486,6 +464,9 @@ def declared(rung: int, dut: str,
     if domain is None:
         domain = DOMAIN_TWOPORT if dut in TWO_PORT_DUTS else DOMAIN_ONEPORT
     z_tem = coaxial_tem_characteristic_impedance(a, b)
+    from rfx.model.coax_planes import coax_plane_rule
+    rule = coax_plane_rule(inner_radius=a, outer_radius=b, eps_r=PTFE_EPS_R,
+                           dz=dx, freq_max=FREQ_MAX)
     rec = {
         "dut": dut,
         "lane": "two_port" if dut in TWO_PORT_DUTS else "one_port",
@@ -502,8 +483,8 @@ def declared(rung: int, dut: str,
         "fill_eps_r": float(PTFE_EPS_R),
         "z_tem_ohm": z_tem,
         "probe_count": PROBE_COUNT,
-        "probe_start_cells": PROBE_START_CELLS,
-        "probe_spacing_cells": PROBE_SPACING_CELLS,
+        "probe_start_cells": rule.start_cells,
+        "probe_spacing_cells": rule.spacing_cells,
         "freqs_hz": [F_LO, F_HI, N_FREQS],
     }
     if dut == "bead":
@@ -523,57 +504,39 @@ def declared(rung: int, dut: str,
 
 
 # ---------------------------------------------------------------------------
-# realized geometry — measured before any FDTD step, from the same stamping
-# helpers the extractor calls. The axial layout is REPLICATED here from
-# rfx/sparams/coax.py; every replicated plane is checked against the value the
-# result itself reports (``reference_planes``, ``annulus_cells``) after the
-# solve, so a drift between the two shows up as a failure rather than as a
-# fixture that quietly describes a different line.
+# realized geometry — measured before any FDTD step, using the calculator's
+# C20 layout and the stamping helpers. The reported reference planes and
+# annulus cells are checked again after solving.
 # ---------------------------------------------------------------------------
 
-def axial_layout(grid, lane: str, probes: tuple[int, int, int] | None = None, *,
+def axial_layout(grid, lane: str, *,
                  dut_offset_cells: int = DUT_OFFSET_CELLS) -> dict:
-    """The feed / source / probe indices the extractor derives internally.
-
-    ``probes`` is ``(count, start_cells, spacing_cells)``; the AD stages pass
-    their own reduced ladder, everything else takes the lane's defaults.
-    ``dut_offset_cells`` is the one-port lane's keyword of the same name.
-    """
-    count, start, spacing = probes or (PROBE_COUNT, PROBE_START_CELLS,
-                                       PROBE_SPACING_CELLS)
+    """Resolve the calculators' C20 layout without stepping fields."""
+    from rfx.sparams._coax_calculator_layout import reflection_layout, two_port_layout
+    a, b = port_radii()
+    port = SimpleNamespace(pin_radius=a, outer_radius=b,
+                           position=(0.004, 0.004, 0.0),
+                           layout_tolerance=1e-2, freq_min=None)
+    kw = dict(layout_tolerance=None, probe_count=None, probe_start_cells=None,
+              probe_spacing_cells=None, eps_scale=None)
     nz = int(grid.shape[2])
     pad_lo, pad_hi = int(grid.pad_z_lo), int(grid.pad_z_hi)
+    base = {"lane": lane, "nz": nz, "pad_z_lo": pad_lo, "pad_z_hi": pad_hi}
     if lane == "two_port":
-        z_hi_coax_top = nz - pad_hi - 2
-        z_feed_top = z_hi_coax_top - 1
-        z_src_top = z_hi_coax_top - 3
-        z_lo_coax_bot = pad_lo + 2
-        z_feed_bot = z_lo_coax_bot + 1
-        z_src_bot = z_lo_coax_bot + 3
-        probes_top = sorted(z_src_top - start - spacing * k for k in range(count))
-        probes_bot = sorted(z_src_bot + start + spacing * k for k in range(count))
-        return {
-            "lane": lane, "nz": nz, "pad_z_lo": pad_lo, "pad_z_hi": pad_hi,
-            "z_lo_coax": z_lo_coax_bot, "z_hi_coax": z_hi_coax_top,
-            "z_feed_bot": z_feed_bot, "z_feed_top": z_feed_top,
-            "z_src_bot": z_src_bot, "z_src_top": z_src_top,
-            "probes_bot": probes_bot, "probes_top": probes_top,
-            "probe_gap_cells": probes_top[0] - probes_bot[-1],
-        }
-    z_dut = pad_lo + int(dut_offset_cells)
-    z_hi_coax = nz - pad_hi - 2
-    z_feed = z_hi_coax - 1
-    z_src = z_hi_coax - 3
-    probe_z = [z_dut + start + spacing * k for k in range(count)]
-    return {
-        "lane": lane, "nz": nz, "pad_z_lo": pad_lo, "pad_z_hi": pad_hi,
-        "z_dut": z_dut, "z_hi_coax": z_hi_coax, "z_feed": z_feed, "z_src": z_src,
-        "probes": probe_z,
-    }
+        top, bot = two_port_layout(grid, port, FREQ_MAX, **kw)
+        return dict(base, z_lo_coax=bot.cap, z_hi_coax=top.cap,
+                    z_feed_bot=bot.feed, z_feed_top=top.feed,
+                    z_src_bot=bot.source, z_src_top=top.source,
+                    probes_bot=list(bot.planes), probes_top=list(top.planes),
+                    probe_gap_cells=top.planes[0] - bot.planes[-1])
+    z_dut, end = reflection_layout(grid, port, FREQ_MAX,
+                                   dut_offset_cells=dut_offset_cells, **kw)
+    return dict(base, z_dut=z_dut, z_hi_coax=end.cap, z_feed=end.feed,
+                z_src=end.source, probes=list(end.planes))
 
 
 def bead_indices(layout: dict, dx: float, *, shift_cells: int = 0) -> tuple[int, int]:
-    """The bead's [start, stop) axial cell indices: ``round(6 mm / dx)`` cells
+    """The bead's [start, stop) axial cell indices: ``BEAD_ANNULUS_WIDTHS * rung`` cells
     centred between the two probe arrays, translated by ``shift_cells``."""
     n_bead = int(round(bead_length_m() / dx))
     if n_bead < 1:
@@ -674,12 +637,11 @@ def bead_eps_scale(grid, center_xy, a: float, b: float, layout: dict, dx: float,
 def realized_geometry(sim: Simulation, rung: int, dut: str, *,
                       shift_cells: int = 0,
                       bead_mask: str = BEAD_MASK,
-                      probes: tuple[int, int, int] | None = None,
                       dut_offset_cells: int = DUT_OFFSET_CELLS) -> dict:
     """What the grid and the stamps actually build, measured not assumed."""
     grid = sim._build_grid()
     lane = "two_port" if dut in TWO_PORT_DUTS else "one_port"
-    layout = axial_layout(grid, lane, probes, dut_offset_cells=dut_offset_cells)
+    layout = axial_layout(grid, lane, dut_offset_cells=dut_offset_cells)
     port = sim._coaxial_ports[0]
     a, b = float(port.pin_radius), float(port.outer_radius)
     center_xy = (float(port.position[0]), float(port.position[1]))
@@ -884,12 +846,10 @@ def assert_realized(sim: Simulation, rung: int, dut: str, **kw) -> dict:  # noqa
 
 
 def cross_check_result_against_layout(rec_realized: dict, res, lane: str) -> dict:
-    """The planes THIS driver replicated against the planes the RESULT reports.
+    """Check the recorded pre-solve layout against the result's reported planes.
 
-    The two arithmetics are independent — one is in ``rfx/sparams/coax.py``,
-    the other in ``axial_layout`` above — so agreement is a check and not a
-    tautology. A disagreement means the driver is describing a different line
-    from the one that was solved.
+    Both use C20's shared layout helper. This checks that the result describes
+    the recorded scene, rather than independently validating the layout rule.
     """
     out = {"annulus_cells_reported": float(res.annulus_cells),
            "annulus_cells_replicated": rec_realized["annulus_cells"]}
@@ -1003,19 +963,14 @@ def _one_port_record(res) -> dict:
     }
 
 
-def solve_two_port(sim, *, n_steps: int, freqs=None, eps_scale=None,
-                   probe_count: int = PROBE_COUNT,
-                   probe_start_cells: int = PROBE_START_CELLS,
-                   probe_spacing_cells: int = PROBE_SPACING_CELLS):
+def solve_two_port(sim, *, n_steps: int, freqs=None, eps_scale=None):
     return sim.compute_coaxial_two_port(
         n_steps=int(n_steps),
         freqs=jnp.asarray(FREQS if freqs is None else freqs),
-        probe_count=probe_count, probe_start_cells=probe_start_cells,
-        probe_spacing_cells=probe_spacing_cells, eps_scale=eps_scale)
+        eps_scale=eps_scale)
 
 
 def solve_one_port(sim, dut: str, *, n_steps: int, freqs=None, eps_scale=None,
-                   probe_count: int = PROBE_COUNT,
                    dut_offset_cells: int = DUT_OFFSET_CELLS):
     kw = {"dut_offset_cells": int(dut_offset_cells)}
     if dut == "short":
@@ -1027,7 +982,7 @@ def solve_one_port(sim, dut: str, *, n_steps: int, freqs=None, eps_scale=None,
         kw["dut_impedance"] = ONE_PORT_LOAD_OHM[dut]
     return sim.compute_coaxial_line_reflection(
         n_steps=int(n_steps), freqs=jnp.asarray(FREQS if freqs is None else freqs),
-        probe_count=probe_count, eps_scale=eps_scale, **kw)
+        eps_scale=eps_scale, **kw)
 
 
 def _log_two_port(tag: str, res) -> None:
@@ -1065,15 +1020,14 @@ def _base(args, stage: str, dut: str | None, rung: int | None) -> dict:
 
 
 def _dut_eps_scale(sim, rung: int, dut: str, *, shift_cells: int = 0,
-                   variant: str = BEAD_MASK, as_jnp: bool = True,
-                   probes: tuple[int, int, int] | None = None):
+                   variant: str = BEAD_MASK, as_jnp: bool = True):
     """The design-channel array a DUT needs, or None where it needs none."""
     if dut != "bead":
         return None
     grid = sim._build_grid()
     port = sim._coaxial_ports[0]
     a, b = float(port.pin_radius), float(port.outer_radius)
-    layout = axial_layout(grid, "two_port", probes)
+    layout = axial_layout(grid, "two_port")
     arr = bead_eps_scale(grid, (float(port.position[0]), float(port.position[1])),
                          a, b, layout, float(grid.dx), variant=variant,
                          shift_cells=shift_cells)
@@ -1173,13 +1127,11 @@ def stage_pilot(args, out: Path) -> None:
         })
         _write(out, rec)
 
-    # 4. the AD boards' own settling, forward-only. The AD stages run on a
-    #    shorter z domain; whether THAT record settles is a separate question
-    #    from whether the battery's does, and it is cheap to answer here.
-    for lane, dut, dom, pc, ps, pp in (
-        ("two_port", "bead", AD_DOMAIN_TWOPORT, AD_PROBE_COUNT,
-         AD_PROBE_START_CELLS, AD_PROBE_SPACING_CELLS),
-        ("one_port", "short", AD_DOMAIN_ONEPORT, AD_ONE_PORT_PROBE_COUNT, None, None),
+    # 4. the AD boards' own settling, forward-only, at their three read bins
+    #    and their unchanged nine-traversal record.
+    for lane, dut, dom, pc in (
+        ("two_port", "bead", AD_DOMAIN_TWOPORT, AD_PROBE_COUNT),
+        ("one_port", "short", AD_DOMAIN_ONEPORT, AD_ONE_PORT_PROBE_COUNT),
     ):
         sim = build_sim(AD_RUNG, dut, drive=DEFAULT_DRIVE, domain=dom)
         grid = sim._build_grid()
@@ -1187,20 +1139,16 @@ def stage_pilot(args, out: Path) -> None:
         _log(f"pilot ad-board {lane} n_steps={n_steps}")
         with _Captured() as cap:
             if lane == "two_port":
-                probes = (pc, ps, pp)
-                geo = assert_realized(sim, AD_RUNG, dut, probes=probes)
-                eps = _dut_eps_scale(sim, AD_RUNG, dut, probes=probes)
+                geo = assert_realized(sim, AD_RUNG, dut)
+                eps = _dut_eps_scale(sim, AD_RUNG, dut)
                 res = solve_two_port(sim, n_steps=n_steps, freqs=AD_FREQS,
-                                     eps_scale=eps, probe_count=pc,
-                                     probe_start_cells=ps, probe_spacing_cells=pp)
+                                     eps_scale=eps)
                 result = _two_port_record(res)
                 _log_two_port("pilot ad-board two_port", res)
                 est = cost_estimate(grid, n_steps, len(AD_FREQS), 2 * 2 * pc, 2)
             else:
-                geo = assert_realized(sim, AD_RUNG, dut,
-                                      probes=(pc, PROBE_START_CELLS, PROBE_SPACING_CELLS))
-                res = solve_one_port(sim, dut, n_steps=n_steps, freqs=AD_FREQS,
-                                     probe_count=pc)
+                geo = assert_realized(sim, AD_RUNG, dut)
+                res = solve_one_port(sim, dut, n_steps=n_steps, freqs=AD_FREQS)
                 result = _one_port_record(res)
                 _log_one_port("pilot ad-board one_port", res)
                 est = cost_estimate(grid, n_steps, len(AD_FREQS), 2 * pc, 1)
@@ -1383,11 +1331,8 @@ def stage_adfd(args, out: Path, lane: str) -> None:
     theta0 = AD_THETA0_TWOPORT if lane == "two_port" else AD_THETA0_ONEPORT
     fd_h = AD_FD_H_TWOPORT if lane == "two_port" else AD_FD_H_ONEPORT
 
-    probes = ((probe_count, AD_PROBE_START_CELLS, AD_PROBE_SPACING_CELLS)
-              if lane == "two_port"
-              else (probe_count, PROBE_START_CELLS, PROBE_SPACING_CELLS))
     sim = build_sim(rung, dut, drive=args.drive, domain=domain)
-    geo = assert_realized(sim, rung, dut, probes=probes)
+    geo = assert_realized(sim, rung, dut)
     pf = preflight_record(sim)
     grid = sim._build_grid()
     shape = tuple(int(s) for s in grid.shape)
@@ -1408,15 +1353,15 @@ def stage_adfd(args, out: Path, lane: str) -> None:
         "device_kind": [getattr(d, "device_kind", "?") for d in jax.devices()],
         "reduced_because": (
             "neither coax lane exposes checkpoint_segments, so the reverse-mode "
-            "tape keeps one full carry per step; the board's z extent and the "
-            "frequency set are reduced to fit it, the cell size and cross-section "
-            "are the battery's own. The estimate that forced it is in `cost`."),
+            "tape keeps one full carry per step. C20 lengthens both boards for "
+            "twelve physical planes; the reduced frequency set is retained. "
+            "The tape estimate in cost exceeds the historical budget; see Addendum 4."),
         "tape_budget_bytes": AD_TAPE_BUDGET_BYTES,
         "cases": [],
     })
 
     if lane == "two_port":
-        layout = axial_layout(grid, "two_port", probes)
+        layout = axial_layout(grid, "two_port")
         z0, z1 = bead_indices(layout, float(grid.dx))
         mask = np.zeros(shape, dtype=bool)
         mask[:, :, z0:z1] = True
@@ -1456,12 +1401,11 @@ def stage_adfd(args, out: Path, lane: str) -> None:
             if lane == "two_port":
                 r = sim.compute_coaxial_two_port(
                     n_steps=n_steps, freqs=jnp.asarray(AD_FREQS),
-                    probe_count=probe_count, probe_start_cells=AD_PROBE_START_CELLS,
-                    probe_spacing_cells=AD_PROBE_SPACING_CELLS, eps_scale=eps)
+                    eps_scale=eps)
                 return r.s_params
             r = sim.compute_coaxial_line_reflection(
                 termination="short", n_steps=n_steps, freqs=jnp.asarray(AD_FREQS),
-                probe_count=probe_count, eps_scale=eps)
+                eps_scale=eps)
             return r.s11
 
     # The anchor bin is chosen from a CONCRETE forward at theta0, so it is a
@@ -2811,50 +2755,95 @@ STAGES = ("pilot", "solve", "identity", "adfd-twoport", "adfd-oneport", "plane")
 
 
 def stage_layout_only() -> int:
-    """Print the layout and the cost at every rung, build no fields, solve
-    nothing. What this answers: does the bead fit between the probe arrays, and
-    what does each stage cost."""
+    """Exercise declaration and C20 admission with each stage's design, no solve.
+
+    AD/FD perturbations are checked as well as theta0: a zero additive slab
+    alone cannot establish that the nonzero AD design is supported.
+    The extra AD rows at rungs 6 and 9 are admission sweeps; the measurement
+    stage itself retains AD_RUNG = 4.
+    """
+    from rfx.runners._admission import admit
+    from rfx.preflight.line_stub import line_stub_admission
+    from rfx.sparams._coax_calculator_layout import reflection_layout, two_port_layout
+    from rfx.model.coax_planes import coax_plane_rule
+
+    failures = 0
+    print("stage | rung | DUT | annulus | dz_mm | L_min_cells | start/spacing | "
+          "available_cells | domain_z_mm | port_z_mm | bead_z_mm | admission")
     for rung in RUNGS:
-        for dut in ("bead", "short"):
-            sim = build_sim(rung, dut)
+        cases = [("solve", dut, 0, None) for dut in DUTS]
+        cases += [("double-record", dut, 0, None) for dut in DUTS]
+        cases += [("pilot", "bead", 0, None),
+                  ("identity", "thru", 0, None), ("identity", "bead", 0, None),
+                  ("plane/base", "bead", 0, None),
+                  ("plane/shifted", "bead", PLANE_SHIFT_CELLS, None),
+                  ("adfd-twoport", "bead", 0, AD_DOMAIN_TWOPORT),
+                  ("adfd-oneport", "short", 0, AD_DOMAIN_ONEPORT)]
+        for stage, dut, shift, domain in cases:
+            sim = build_sim(rung, dut, domain=domain)
             grid = sim._build_grid()
+            geo = assert_realized(sim, rung, dut, shift_cells=shift)
+            port = sim._coaxial_ports[0]
             lane = "two_port" if dut in TWO_PORT_DUTS else "one_port"
-            geo = assert_realized(sim, rung, dut)
-            n_steps = record_steps(grid, DEFAULT_RECORD_UNITS)
-            n_planes = (2 * 2 * PROBE_COUNT) if lane == "two_port" else (2 * PROBE_COUNT)
-            print(f"--- rung {rung} ({dut}, {lane}): dx = {geo['dx_m']*1e6:.3f} um, "
-                  f"annulus {geo['annulus_cells']:.4f} cells, "
-                  f"fill eps_r {geo['fill_eps_r_realized']}")
-            if dut == "bead":
-                print(f"    bead {geo['bead_z_cells']} = "
-                      f"{geo['bead_length_realized_m']*1e3:.4f} mm, gap "
-                      f"{geo['layout']['probe_gap_cells']} cells, d1 "
-                      f"{geo['d_port1_to_bead_m']*1e3:.3f} mm, d2 "
-                      f"{geo['d_port2_to_bead_m']*1e3:.3f} mm")
-            cost_estimate(grid, n_steps, N_FREQS, n_planes, 2 if lane == "two_port" else 1)
-    for lane, dut, dom, pc, ps, pp in (
-        ("two_port", "bead", AD_DOMAIN_TWOPORT, AD_PROBE_COUNT,
-         AD_PROBE_START_CELLS, AD_PROBE_SPACING_CELLS),
-        ("one_port", "short", AD_DOMAIN_ONEPORT, AD_ONE_PORT_PROBE_COUNT,
-         PROBE_START_CELLS, PROBE_SPACING_CELLS),
-    ):
-        sim = build_sim(AD_RUNG, dut, domain=dom)
+            a, b = port_radii()
+            rule = coax_plane_rule(inner_radius=a, outer_radius=b, eps_r=PTFE_EPS_R,
+                                   dz=float(grid.dx), freq_max=FREQ_MAX)
+            kw = dict(layout_tolerance=None, probe_count=None,
+                      probe_start_cells=None, probe_spacing_cells=None)
+            eps = _dut_eps_scale(sim, rung, dut, shift_cells=shift, as_jnp=False)
+            designs = [eps]
+            if stage == "identity":
+                designs += [np.ones(grid.shape) if dut == "thru" else jnp.asarray(eps)]
+            if stage == "pilot":
+                designs += [_dut_eps_scale(sim, rung, dut, variant=v, as_jnp=False)
+                            for v in BEAD_MASK_VARIANTS]
+            if stage == "adfd-twoport":
+                designs += [np.where(eps != 1, t, 1)
+                            for t in (AD_THETA0_TWOPORT - AD_FD_H_TWOPORT,
+                                      AD_THETA0_TWOPORT + AD_FD_H_TWOPORT)]
+            if stage == "adfd-oneport":
+                lo = grid.shape[2] // 2 - AD_ONE_PORT_SLAB_CELLS // 2
+                hi = lo + AD_ONE_PORT_SLAB_CELLS
+                designs = []
+                for theta in (AD_THETA0_ONEPORT,
+                              AD_THETA0_ONEPORT - AD_FD_H_ONEPORT,
+                              AD_THETA0_ONEPORT + AD_FD_H_ONEPORT):
+                    design = np.ones(grid.shape)
+                    design[:, :, lo:hi] += theta
+                    designs.append(design)
+            status = "admitted"
+            try:
+                admit(sim, "coaxial_two_port" if lane == "two_port"
+                      else "coaxial_line_reflection")
+                line_stub_admission(sim, AD_FREQS if stage.startswith("adfd") else FREQS)
+                for design in designs:
+                    if lane == "two_port":
+                        two_port_layout(grid, port, FREQ_MAX, eps_scale=design, **kw)
+                    else:
+                        reflection_layout(grid, port, FREQ_MAX, eps_scale=design,
+                                          dut_offset_cells=DUT_OFFSET_CELLS, **kw)
+            except (ValueError, RuntimeError) as exc:
+                failures += 1
+                status = f"REFUSED: {exc}"
+            lay = geo["layout"]
+            available = (lay["z_hi_coax"] - lay["z_lo_coax"] if lane == "two_port"
+                         else lay["z_hi_coax"] - lay["z_dut"])
+            bead = (str([round((z - grid.pad_z_lo) * grid.dx * 1e3, 9)
+                         for z in geo["bead_z_cells"]]) if dut == "bead" else "-")
+            print(f"{stage} | {rung} | {dut} | {geo['annulus_cells']:.6g} | "
+                  f"{grid.dx*1e3:.9g} | {rule.min_line_cells} | "
+                  f"{rule.start_cells}/{rule.spacing_cells} | {available} | "
+                  f"{sim._domain[2]*1e3:.9g} | {port.position[2]*1e3:.9g} | "
+                  f"{bead} | {status}")
+        sim = build_sim(rung, "bead", domain=AD_DOMAIN_TWOPORT)
         grid = sim._build_grid()
-        geo = assert_realized(sim, AD_RUNG, dut, probes=(pc, ps, pp))
-        n_steps = record_steps(grid, AD_RECORD_UNITS)
-        n_planes = (2 * 2 * pc) if lane == "two_port" else (2 * pc)
-        print(f"--- AD board {lane} (rung {AD_RUNG}, z = {dom[2]*1e3:.1f} mm)")
-        if dut == "bead":
-            print(f"    bead {geo['bead_z_cells']}, gap "
-                  f"{geo['layout']['probe_gap_cells']} cells, inside gap "
-                  f"{geo['bead_inside_probe_gap']}")
-        est = cost_estimate(grid, n_steps, len(AD_FREQS), n_planes,
-                            2 if lane == "two_port" else 1)
-        fits = est["reverse_tape_estimate_bytes"] <= AD_TAPE_BUDGET_BYTES
-        print(f"    tape estimate {est['reverse_tape_estimate_bytes']/2**30:.2f} GiB "
-              f"vs budget {AD_TAPE_BUDGET_BYTES/2**30:.1f} GiB: "
-              f"{'fits' if fits else 'DOES NOT FIT'}")
-    return 0
+        est = cost_estimate(grid, record_steps(grid, AD_RECORD_UNITS), len(AD_FREQS),
+                            4 * PROBE_COUNT, 2)
+        print(f"AD two-port rung {rung} tape estimate "
+              f"{est['reverse_tape_estimate_bytes']/2**30:.2f} GiB; "
+              f"declared budget {AD_TAPE_BUDGET_BYTES/2**30:.1f} GiB")
+    print(f"layout-only: {failures} refused case(s); no time stepping")
+    return int(failures > 0)
 
 
 def main() -> int:

@@ -168,3 +168,96 @@ where they apply.
     not as a failure.
 
 Addendum (2026-09-25): re-run after both coax lanes absorb on all three axes (issue 1218: the lateral PEC can held the field that leaves an unshielded conductor end). Board, rungs, drives and record lengths are the merged job specifications'. The open termination is judged again, like the short and the loads: magnitude within the bar, passivity 1.02, and record-length invariance (12 → 24 traversals, shift below 0.0259). The loads' closed-can footprint ruling of 2026-09-24 lapses with the fix. Column power on lossless records is recorded; the contract's 1e-3 condition is not applied (criterion question open).
+
+## Addendum 4 (2026-12-10, C20 physical layout; before the re-measure)
+
+Written before any solve of the migrated battery. The following replaces the legacy
+axial layout, not the battery's physics or its bars.
+
+13. **The declared maximum is below the first higher-mode cutoff.** C20 refuses
+    `freq_max` at or above the TE11 cutoff. The old 40 GHz declaration exceeds this
+    PTFE-filled line's 25.168563663 GHz cutoff; the new `FREQ_MAX` is 20 GHz
+    (approximately 20 % below cutoff). The read bins were, and remain, 4--12 GHz,
+    81 bins. The port's default `freq_min` is 2 GHz, so the physical layout rule
+    covers 2--20 GHz, not just the read band. Default `layout_tolerance = 0.01`
+    is retained. Neither calculator is passed probe count, start or spacing:
+    both use C20's twelve physical planes.
+14. **The boards hold the physical probe arrays and the bead's uniform leads.**
+    Both main boards are now 8 x 8 x 80 mm (previously two-port 60 mm and
+    one-port 40 mm in z). The following are literals from `coax_plane_rule` and
+    the realized grids, before time stepping. Cell indices include the 16-cell
+    absorber at each z end; physical positions below exclude that pad. The
+    realized grid length is the node span outside the pads, including its last
+    node. `L_min` is the rule's minimum cap-to-reference length. The two-port
+    available length is cap-to-cap; the one-port value is DUT-reference-to-cap.
+
+    | Annulus cells | dz (mm) | L_min (cells; mm) | Rule start / spacing (cells) | Source clearance (cells) | Available two-port / one-port (cells) | Declared domain z (mm), both | Realized grid z (mm), both |
+    |---|---|---|---|---|---|---|---|
+    | 4 | 0.355 | 95; 33.725 | 34 / 3 | 17 | 223 / 221 | 80 | 80.230 |
+    | 6 | 0.236666666667 | 136; 32.186666667 | 51 / 4 | 27 | 336 / 334 | 80 | 80.230 |
+    | 9 | 0.157777777778 | 200; 31.555555556 | 76 / 6 | 39 | 505 / 503 | 80 | 80.151111111 |
+
+    In the one-port lane, first-plane start is measured from the DUT. In the
+    two-port lane, each ladder begins at its source plus the source clearance
+    directed inward; rule start is the required clearance beyond the innermost
+    plane toward a junction. The geometry is not the old eight-cell start.
+
+    | Annulus cells | Grid shape | Two-port bottom / top probe index ranges (12 each) | One-port probe index range (12) | Two-port probe gap (cells) | Two-port bead index interval [start, stop) |
+    |---|---|---|---|---|---|
+    | 4 | 56 x 56 x 259 | 46--79 / 181--214 | 54--87 | 102 | [122, 138) |
+    | 6 | 67 x 67 x 372 | 59--103 / 269--313 | 71--115 | 166 | [174, 198) |
+    | 9 | 84 x 84 x 541 | 76--142 / 400--466 | 96--162 | 258 | [253, 289) |
+
+    The registered port is at (4, 4, 40) mm on both boards at every rung.
+    Calculator feed/reference planes are placed internally and differ from
+    that declaration. Bead centre remains midway between the two probe arrays;
+    its length is still four annulus widths, 5.68 mm, with eps scale 4.
+
+    | Annulus cells | Two-port feed z, bottom / top (mm) | Source z, bottom / top (mm) | Bead z interval (mm) | Bead centre z (mm) | One-port DUT z (mm) | One-port feed / source z (mm) |
+    |---|---|---|---|---|---|---|
+    | 4 | 3.550 / 77.035 | 4.615 / 76.325 | [37.630, 43.310) | 40.470 | 1.420 | 77.035 / 76.325 |
+    | 6 | 3.076666667 / 77.390 | 3.786666667 / 76.680 | [37.393333333, 43.073333333) | 40.233333333 | 0.946666667 | 77.390 / 76.680 |
+    | 9 | 2.840 / 77.468888889 | 3.313333333 / 77.153333333 | [37.393333333, 43.073333333) | 40.233333333 | 0.631111111 | 77.468888889 / 77.153333333 |
+
+    The one-port DUT offset stays four cells above the lower absorber. Record
+    units and their procedure stay unchanged: 12 traversals give 7000 / 10400 /
+    15500 steps on rungs 4 / 6 / 9; the pilot retains 4 / 8 / 12 / 16 units,
+    and claims-rung doubled records retain 24 units.
+15. **Identity, AD and translated-plane boards.** Identity uses the new main
+    two-port board, as does the plane stage. Translation remains four cells:
+    at rung 6 the shifted bead is [178, 202), z = [38.340, 44.020) mm, versus
+    [174, 198), z = [37.393333333, 43.073333333) mm in the base arm. The extra
+    admission sweep also checks rungs 4 and 9: shifted bead z intervals are
+    [39.050, 44.730) and [38.024444444, 43.704444444) mm respectively.
+    AD two-port grows from 8 x 8 x 16 mm to 8 x 8 x 80 mm, and AD one-port
+    from 8 x 8 x 20 mm to 8 x 8 x 80 mm. Both retain rung 4, 9 traversals
+    (5200 steps), and the three bins 5 / 8 / 11 GHz. Their probe counts are
+    now twelve. The AD one-port design is still the six-cell additive mid-line
+    slab: [126, 132), z = [39.050, 41.180) mm at rung 4; theta0 = 0 and
+    FD h = 0.02 are unchanged.
+
+    **Admission limitation, not a measurement:** all main DUTs, the pilot bead
+    masks, identity arms, translated-plane arms and AD two-port FD designs are
+    admitted at rungs 4 / 6 / 9 by the no-solve layout sweep. AD one-port at
+    theta0 is uniform, but either nonzero FD slab is refused by C20:
+    `spatially non-uniform or nonpositive eps_scale on coax line cells; pass a
+    uniform positive eps_scale`. Lengthening cannot remove this refusal while
+    keeping a mid-line slab. The runner therefore stops at its initial
+    `--layout-only` check before any solve. Resolving this needs a separate
+    decision about supported solver inputs or the AD design; this addendum
+    authorizes neither change. Also, the rung-4 reverse-tape estimates are
+    191.60 GiB (two-port) and 182.85 GiB (one-port), above the unchanged 24 GiB
+    budget; the old statement that the reduced boards fit no longer applies.
+16. **Every bar and ruling is unchanged.** Line radii, PTFE fill, bead scale
+    and length, terminations and loads, drives, identity definitions, AD/FD
+    parameters, record-unit procedure, and the rulings currently in force all
+    remain as declared (including the later restoration of the open's judged
+    status). No tolerance, bound, exclusion or pass criterion is relaxed.
+    The stored fixture is not edited here; its old geometry is expected to
+    disagree with the migrated live drift lock until the cluster re-measure.
+    Before any verdict the re-measure will state, for each compared curve,
+    how it moves across all three annulus-cell rungs (4, 6, 9), the reference,
+    and whether that movement is the trend physics predicts, as required by
+    rfx v2 accuracy bar item 7. This includes magnitude, phase/electrical length,
+    reflection-zero, power/reciprocity and the record/settling comparisons;
+    a single-rung AD or identity result is not a three-mesh accuracy claim.
