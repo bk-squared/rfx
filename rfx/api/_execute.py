@@ -195,7 +195,8 @@ class _ExecuteMixin:
                         report_label: str = "",
                         stop_fn=None,
                         stop_interval: int = 250,
-                        conformal_pec=None):
+                        conformal_pec=None,
+                        snapshot=None):
         """Run simulation on non-uniform grid with graded dz.
 
         ``until_decay`` is threaded through to
@@ -241,6 +242,7 @@ class _ExecuteMixin:
             flux_env_checks=flux_env_checks,
             **({} if stop_fn is None else {"stop_fn": stop_fn, "stop_interval": stop_interval}),
             conformal_pec=conformal_pec,
+            snapshot=snapshot,
         )
 
     @staticmethod
