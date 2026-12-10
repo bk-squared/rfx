@@ -20,9 +20,8 @@ The website identifies its source version; select the release matching your inst
 
 ## Release status: 2.3.0
 
-rfx 2.3.0 is the current release, published as a
+rfx 2.3.0 is the current release, on PyPI as `rfx-fdtd` and as a
 [GitHub release](https://github.com/bk-squared/rfx/releases/tag/v2.3.0).
-There is no PyPI upload for 2.3.0; the PyPI package `rfx-fdtd` remains at 2.1.0.
 What the 2.x release line changes for a user:
 
 - **An input a solver path does not implement is refused, never dropped.** If `run()`,
@@ -46,16 +45,16 @@ What the 2.x release line changes for a user:
 ## Install
 
 ```bash
-pip install "git+https://github.com/bk-squared/rfx.git@v2.3.0"
+pip install rfx-fdtd
 ```
 
-PyPI (`rfx-fdtd`) remains at 2.1.0: `pip install "rfx-fdtd>=2.0"`
-installs 2.1.0, not 2.3.0.
+The same release installs from its tag with
+`pip install "git+https://github.com/bk-squared/rfx.git@v2.3.0"`.
 
 For NVIDIA GPU execution with CUDA 12, use a compatible JAX/CUDA installation:
 
 ```bash
-pip install "jax[cuda12]" "git+https://github.com/bk-squared/rfx.git@v2.3.0"
+pip install "jax[cuda12]" rfx-fdtd
 ```
 
 For the development version, clone this repository and run `pip install -e ".[dev]"`.
