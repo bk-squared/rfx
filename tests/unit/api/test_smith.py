@@ -51,9 +51,10 @@ def test_smith_with_real_data():
     ax = plot_smith(s11.astype(complex), freqs, z0=z0)
     assert ax is not None
 
-    assert np.allclose(s11.imag, 0.0)
+    trajectory = next(line for line in ax.lines if line.get_zorder() == 3)
+    assert np.allclose(trajectory.get_ydata(), 0.0)
     idx_match = np.argmin(np.abs(z_real - z0))
-    assert abs(s11[idx_match]) < 0.05
+    assert abs(trajectory.get_xdata()[idx_match]) < 0.05
 
     plt.close(ax.figure)
 
@@ -62,7 +63,8 @@ def test_smith_with_real_data():
     freqs2 = np.linspace(1e9, 5e9, 100)
     ax2 = plot_smith(s11_complex, freqs2, z0=z0)
     assert ax2 is not None
-    assert np.all(np.abs(s11_complex) <= 1.0 + 1e-10)
+    trajectory2 = next(line for line in ax2.lines if line.get_zorder() == 3)
+    assert np.all(np.hypot(trajectory2.get_xdata(), trajectory2.get_ydata()) <= 1.0 + 1e-10)
     plt.close(ax2.figure)
     print("\ntest_smith_with_real_data: OK")
 

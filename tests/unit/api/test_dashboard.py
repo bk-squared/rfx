@@ -65,4 +65,4 @@ def test_export_touchstone():
     assert len(data) > 0
     text = data.decode("utf-8")
     TOUCHSTONE_OPTION_MARKER = "#"
-    assert TOUCHSTONE_OPTION_MARKER in text
+    assert text.splitlines()[0].startswith(("!", TOUCHSTONE_OPTION_MARKER))

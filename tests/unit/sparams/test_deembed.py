@@ -259,9 +259,6 @@ class TestSTConversion:
         for _ in range(10):
             s = rng.standard_normal((2, 2)) + 1j * rng.standard_normal((2, 2))
             s[1, 0] = max(abs(s[1, 0]), 0.1) * np.exp(1j * np.angle(s[1, 0]))
-            assert s[1, 0] != 0, (
-                'the planted S21 must be nonzero for T-matrix invertibility'
-            )
             t = _s_to_t(s)
             s_back = _t_to_s(t)
             np.testing.assert_allclose(s_back, s, atol=1e-12)

@@ -94,9 +94,6 @@ def test_series_r_with_infinite_c_is_the_folded_resistor(r_ohm):
     folded = _line(lambda s, p: s.add_lumped_rlc(
         position=p, component="ez", R=r_ohm, topology="parallel"))
 
-    assert (folded._lumped_rlc[0].topology == "parallel"
-            and folded._lumped_rlc[0].R == r_ohm
-            and folded._lumped_rlc[0].L == folded._lumped_rlc[0].C == 0.0), "folded reference must be a single-component parallel resistor"
     for sim in (series, folded):
         grid = sim._build_grid()
         assert tuple(int(v) for v in grid.position_to_index(

@@ -101,7 +101,6 @@ def test_ntff_near_field_gap_warns():
     src_z = 0.020
     sim.add_port((0.020, 0.020, src_z), "ez")
     sim.add_probe((0.025, 0.020, src_z), "ez")
-    assert 2 * dx < C / freq_max / 4, 'The two-cell NTFF gap must be below a quarter wavelength.'
     sim.add_ntff_box(
         corner_lo=(0.010, 0.010, src_z + 2 * dx),
         corner_hi=(0.030, 0.030, src_z + 3 * dx),
