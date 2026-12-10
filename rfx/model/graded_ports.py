@@ -85,13 +85,14 @@ def assemble_graded_ports(sim, grid, materials, materials_drive, conductors, *,
     masks read by subsequent ports, preserving the runner's existing order.
     ``sizing_n`` is retained in the assembly interface; drive sampling stays
     deferred in the caller until all material stamps have been applied.
+
+    Port conductance uses primal spacing along the electric edge and dual spacings across its transverse face.
     """
     msl_geometry_edges = pec_edge_masks
     drives = []
     wire_port_specs = []
     lumped_port_specs = []
 
-    # Domain extents (for auto-detecting port direction).
     dom_lx = float(sim._domain[0])
     dom_ly = float(sim._domain[1])
 
@@ -117,7 +118,6 @@ def assemble_graded_ports(sim, grid, materials, materials_drive, conductors, *,
         idx = (position_to_index(grid, pe.position) if getattr(pe, "extent", None) is not None
                else field_index(grid, pe.position, pe.component))
         if pe.extent is not None:
-            # Wire port on non-uniform grid
             axis_map = {"ex": 0, "ey": 1, "ez": 2}
             axis = axis_map[pe.component]
             end_pos = list(pe.position)
@@ -127,22 +127,12 @@ def assemble_graded_ports(sim, grid, materials, materials_drive, conductors, *,
             lo_k = min(idx[axis], idx_end[axis])
             hi_k = max(idx[axis], idx_end[axis])
 
-            # HALF-OPEN in edges, from the shared spelling: the driven
-            # edges are the ones whose own location lies inside the
-            # declared extent. This lane had its own endpoint-INCLUSIVE
-            # copy, so the same declaration drove one more edge here than
-            # on the uniform lane once that lane was corrected.
             from rfx.sources.sources import wire_port_edge_span
             _first_k, _last_k = wire_port_edge_span(
                 grid, axis, lo_k, hi_k,
                 float(pe.position[axis]), float(end_pos[axis]))
             wire_cells = list(range(_first_k, _last_k + 1))
 
-            # Live-cell split: a cell whose extent lies inside
-            # PEC (assembled-geometry mask, read BEFORE this port's own
-            # clearing below) is dead — it carries no port sigma and no
-            # source, and drops out of the 1/n scaling. With no dead cells
-            # this is bit-identical to the historical all-cells formula.
             _cells_ijk = []
             for k in wire_cells:
                 cell = list(idx)
@@ -173,11 +163,6 @@ def assemble_graded_ports(sim, grid, materials, materials_drive, conductors, *,
                     "PEC."
                 )
 
-            # float64 so these are the SAME numbers the extractor reads at
-            # rfx/nonuniform.py (`_dx_arr_np`/`_dy_arr_np`, both float64).
-            # sigma and I must be sized on one set of metrics. Bit-identical
-            # on a uniform profile. A TRACED axis stays a tracer instead —
-            # ``port_metric_axes`` is the one place that decides which.
             (_dx_np, _x_host), (_dy_np, _y_host), (_dz_m, _z_host) = \
                 port_metric_axes(grid)
             drive_stamps = {}
@@ -190,20 +175,6 @@ def assemble_graded_ports(sim, grid, materials, materials_drive, conductors, *,
                     e_node_dual_spacing_at(_dy_np, cj), _y_host)
                 dual_zk = port_metric(
                     e_node_dual_spacing_at(_dz_m, ck), _z_host)
-                # 3D wire port: σ = n_live * d_parallel / (Z0 * d_perp1 * d_perp2)
-                # Each LIVE cell in the wire carries 1/n_live of total
-                # impedance Z0 (dead cells excluded).
-                #
-                # d_perp1/d_perp2 are the E-node DUAL spacings on the
-                # two axes TRANSVERSE to the port component — the same
-                # metrics `wire_port_current` weights its Ampere legs by.
-                # They are the sides of the dual face the conduction
-                # current pierces, so V/I closes only if the termination and
-                # the measurement use one metric family. d_parallel stays
-                # PRIMAL: it is the length of the E edge V is taken over.
-                # The old primal spelling for d_perp is right only where the
-                # two transverse axes are locally uniform (measured 1.7778x
-                # too small a conductance on a 2:1 step on both).
                 if live:
                     if axis == 2:
                         d_cell = port_metric(_dz_m[ck], _z_host)
@@ -216,13 +187,8 @@ def assemble_graded_ports(sim, grid, materials, materials_drive, conductors, *,
                         dp1, dp2 = dual_yj, dual_zk
                     sigma_port = n_live * d_cell / (pe.impedance * dp1 * dp2)
                     drive_stamps[(ci, cj, ck)] = (sigma_port, 1 / (n_live * d_cell))
-                    # a port's load is a device across ONE edge, so
-                    # it is recorded as an edge-owned stamp and kept out of
-                    # the edge average. Stamped bare it was quartered, and a
-                    # 50 ohm termination presented 200 ohm.
                     materials = _stamp_lumped_sigma(
                         materials, (ci, cj, ck), sigma_port, pe.component)
-                    # and into the copy the drive is built from.
                     materials_drive = _stamp_lumped_sigma(
                         materials_drive, (ci, cj, ck), sigma_port, pe.component)
                     observer = getattr(sim, "_terminal_preparation", None)
@@ -231,21 +197,7 @@ def assemble_graded_ports(sim, grid, materials, materials_drive, conductors, *,
                             (ci, cj, ck), pe.component, sigma_port,
                             "assemble_graded_ports wire", metrics=(d_cell, dp1, dp2),
                             aggregate_only=True)
-                    # No PEC clearing here: a cell
-                    # is LIVE exactly when the port component's own edge is
-                    # not PEC, so releasing that component is a no-op, and
-                    # releasing the two tangential edges would open the
-                    # conductor the port foot stands on.
 
-            # Create per-cell sources — only when the port is excited.
-            # Passive (excite=False) ports contribute just the σ
-            # resistive termination above, acting as a matched load.
-            #
-            # The V/I reference cell is the midpoint of the LIVE run.
-            # A dead extent cell inside PEC carries essentially no port
-            # current, so a midpoint landing on it would read a quenched
-            # Ampere loop. With no dead cells the live midpoint is identical
-            # to the all-extent midpoint.
             _live_cells = tuple(
                 c for c, live in zip(_cells_ijk, live_flags) if live)
             conductors = publish_port_release(conductors, _live_cells,
@@ -263,7 +215,6 @@ def assemble_graded_ports(sim, grid, materials, materials_drive, conductors, *,
 
             if pe.excite:
                 for cell_ijk, live in zip(_cells_ijk, live_flags):
-                    # Dead extent cells get no source.
                     if not live:
                         continue
                     drives.append((_port_index, (
@@ -271,9 +222,6 @@ def assemble_graded_ports(sim, grid, materials, materials_drive, conductors, *,
                         drive_stamps[tuple(cell_ijk)][0],
                         drive_stamps[tuple(cell_ijk)][1])))
 
-            # Wire port S-param spec — include excite/direction so the
-            # runner scan body can record V/I and the post-processing
-            # can orient the wave decomposition correctly.
             port_direction = pe.direction or _auto_direction(pe.position)
             wire_port_specs.append({
                 'mid_i': mid_cell[0], 'mid_j': mid_cell[1],
@@ -282,14 +230,11 @@ def assemble_graded_ports(sim, grid, materials, materials_drive, conductors, *,
                 'impedance': pe.impedance,
                 'excite': bool(pe.excite),
                 'direction': port_direction,
-                # static live-cell run for the whole-port gap
-                # voltage V_port = sum_live(-E_c * d_par,c) and its count.
                 'live_cells': _live_cells,
                 'n_live': int(n_live),
                 'kind': 'wire', 'port_id': _port_index,
             })
         else:
-            # Single-cell lumped port
             i, j, k = idx
             (_dx_np, _x_host), (_dy_np, _y_host), (_dz_m, _z_host) = \
                 port_metric_axes(grid)
@@ -298,20 +243,6 @@ def assemble_graded_ports(sim, grid, materials, materials_drive, conductors, *,
             dual_xi = port_metric(e_node_dual_spacing_at(_dx_np, i), _x_host)
             dual_yj = port_metric(e_node_dual_spacing_at(_dy_np, j), _y_host)
             dual_zk = port_metric(e_node_dual_spacing_at(_dz_m, k), _z_host)
-            # 3D lumped port: σ = d_parallel / (Z0 * d_perp1 * d_perp2)
-            # This ensures correct power dissipation P = V²/Z0 in
-            # anisotropic cells where dz ≠ dx.  The old formula
-            # σ = 1/(Z0*d_parallel) is only valid for cubic cells.
-            #
-            # d_perp1/d_perp2 are the E-node DUAL spacings on the two
-            # axes transverse to the port component (the sides of the dual
-            # face the conduction current pierces), matching the metrics
-            # the wire-port Ampere loop uses. d_parallel stays PRIMAL
-            # — it is the E edge V is taken over. Sharpening the sentence
-            # above: the primal spelling for d_perp is valid whenever the
-            # two TRANSVERSE axes are locally uniform, which is strictly
-            # weaker than cubic and is what actually makes the uniform lane
-            # right.
             axis_map = {"ex": 0, "ey": 1, "ez": 2}
             port_axis = axis_map[pe.component]
             if port_axis == 2:
@@ -339,10 +270,6 @@ def assemble_graded_ports(sim, grid, materials, materials_drive, conductors, *,
                 drives.append((_port_index, (
                     idx, pe.component, pe.waveform, sigma_port, 1 / d_parallel)))
 
-            # Requested bins opt lumped ports into V/I/reference accumulators
-            # on both entries. An explicit run S request, or an all-passive
-            # set on run (its V/I stay available with S off, as on uniform),
-            # also admits default bins; otherwise the wire-only default holds.
             from rfx.measurement.port_s_contract import passive_record_diagnostic
             lumped_port_specs.append({
                 'mid_i': i, 'mid_j': j, 'mid_k': k,
@@ -368,7 +295,6 @@ def assemble_graded_ports(sim, grid, materials, materials_drive, conductors, *,
         materials, materials_drive, conductors = realized[:3]
         drives.extend((len(sim._ports), drive) for drive in realized.drives)
 
-    # Preserve wire indices when explicit bins also include lumped ports.
     wire_port_specs.extend(lumped_port_specs)
 
     return GradedPorts(materials, materials_drive, conductors, drives, wire_port_specs)
