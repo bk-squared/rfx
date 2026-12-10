@@ -10,6 +10,7 @@ from rfx.sources.msl_port import msl_cross_section_span, msl_port_from_entry
 
 
 def converted_builder(case):
+    """The declared snap policy preserves the measured boards whose realized trace endpoints the coverage test checks."""
     if case == "uniform":
         from tests.locks.test_patch_edgefed_s11_passivity import _build_patch_sim
         return _build_patch_sim()
@@ -21,7 +22,6 @@ def converted_builder(case):
             build_simulation, case_geometry_params, enumerate_cases,
         )
         spec = next(spec for spec in enumerate_cases() if spec.case_id == case[6:])
-        # Preserve the measured boards whose realized trace endpoints this gate checks.
         declared = case in {
             "broad-ro4003c-high-open_stub-sub4",
             "broad-ro4003c-high-open_stub-sub6",
@@ -44,11 +44,12 @@ def converted_builder(case):
 def _release_case_memory():
     """Each case builds a fine board; without this the file holds them all
     (4.3 GB for 15 cases against 0.7-1.4 GB each), which tipped the 14-worker
-    contract gate over its 32 GiB limit (2026-10-07)."""
+    contract gate over its 32 GiB limit (2026-10-07).
+    An earlier measurement used 2.8 GB with cache clearing versus 3.7 GB with garbage collection alone."""
     yield
     import gc
     import jax
-    jax.clear_caches()   # measured: 2.8 GB with it, 3.7 GB with gc alone
+    jax.clear_caches()
     gc.collect()
 
 

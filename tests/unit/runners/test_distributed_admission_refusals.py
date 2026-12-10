@@ -60,9 +60,9 @@ def test_mixed_lorentz_refusal_matches_one_device(entry):
         sharded = (sim.shard_distributed_override(eps, _devices())
                    if entry == "forward_sharded_override" else eps)
         if entry == "forward_sharded_override":
-            # 41 x cells on two devices: the forward layout carries a padding
-            # row (value 0) after the grid's rows, which the judge must not read.
             assert sharded.shape[0] > grid.shape[0], (sharded.shape, grid.shape)
+            assert not np.asarray(sharded)[grid.shape[0]:].any(), (
+                "The admission judge must not read zero alignment padding")
         def call(distributed):
             return sim.forward(eps_override=sharded if distributed else eps, n_steps=30,
                                emit_time_series=True,
@@ -99,7 +99,6 @@ def test_two_device_pole_override_is_judged_eagerly_and_refused_under_outer_jit(
                            emit_time_series=True, skip_preflight=True,
                            distributed=True, devices=devices).time_series
 
-    # Literal overrides and expected shape; no admission helper supplies them.
     stable = jnp.full(grid.shape, 2., jnp.float32)
     unstable = jnp.ones(grid.shape, jnp.float32)
     with pytest.raises(ValueError, match=r"Lorentz/Drude poles \(omega_0=.*unstable at this model's time step"):
@@ -108,13 +107,9 @@ def test_two_device_pole_override_is_judged_eagerly_and_refused_under_outer_jit(
     assert eager.shape == (2, 1)
     assert np.all(np.isfinite(eager))
 
-    # An eager vmap carries concrete members: each is judged, so one unstable
-    # member refuses the batch with its stable step.
     with pytest.raises(ValueError, match=r"Lorentz/Drude poles \(omega_0=.*unstable at this model's time step"):
         jax.vmap(forward)(jnp.stack([stable, unstable]))
 
-    # A jit-traced value cannot be judged on two devices, so it is
-    # refused by name whatever its value (it ran unjudged before).
     compiled = jax.jit(forward)
     for eps in (stable, unstable):
         with pytest.raises(ValueError, match=TRACED_MULTI_DEVICE):
@@ -131,7 +126,6 @@ def test_two_device_traced_declared_pole_material_is_refused():
         return sim.forward(n_steps=2, checkpoint=False, emit_time_series=True,
                            skip_preflight=True, distributed=True, devices=devices).time_series
 
-    # Independent literal material values and observation dimensions.
     with pytest.raises(ValueError, match=r"Lorentz/Drude poles \(omega_0=.*unstable at this model's time step"):
         forward(jnp.float32(1.0))
     assert np.all(np.isfinite(np.asarray(forward(jnp.float32(2.0)))))
@@ -146,8 +140,6 @@ def test_one_device_distributed_outer_jit_refuses_unstable_pole_override(monkeyp
     apply_override = distributed_ports.apply_material_overrides
 
     def one_device_override(*args, **kwargs):
-        # This run uses one device even though the process has two available.
-        # Pin admission here as well as the independent downstream slab check.
         assert kwargs["in_program"] is True, "one-device override must be judged in program"
         return apply_override(*args, **kwargs)
 
@@ -170,7 +162,6 @@ def _build(*, entry="api", periodic="", boundary="pec", port=None,
            flux=False, ntff=False, kerr=False, debye=False, rlc=None,
            refine=False, dft=False, msl=False):
     """A PEC box has a source at x=6 mm and Ez probes at x=12 and 22 mm."""
-    # v2 pads the 25-cell x grid.
     domain_x = 24e-3
     with warnings.catch_warnings():
         warnings.simplefilter("ignore", UserWarning)
@@ -204,7 +195,6 @@ def _build(*, entry="api", periodic="", boundary="pec", port=None,
         if dft:
             sim.add_dft_plane_probe(axis="x", coordinate=12e-3, n_freqs=3)
         if msl:
-            # A 2 mm PEC trace on a 1 mm substrate over the z-lo PEC wall.
             sim.add_material("substrate", eps_r=3.66)
             sim.add(Box((0, 0, 0), (domain_x, 12e-3, 1e-3)), material="substrate")
             sim.add(Box((1e-3, 5e-3, 1e-3), (domain_x - 1e-3, 7e-3, 2e-3)),
@@ -428,12 +418,6 @@ def test_msl_graded_pmc_refused():
         sim.run(n_steps=2, devices=_devices(), compute_s_params=False, skip_preflight=True)
 
 
-# How the multi-device lane treats every Simulation attribute is the
-# run_distributed column of tests/contracts/path_disposition.py, which covers
-# every time-stepping path; its completeness test is
-# tests/contracts/test_path_disposition.py.
-
-
 @pytest.mark.parametrize("entry", ENTRIES)
 def test_dft_plane_probe_is_carried(entry):
     """Public and direct uniform entries return the plane records."""
@@ -479,7 +463,6 @@ def test_default_pec_model_matches_native(source):
         assert native.shape == multi.shape == (N_STEPS, 2)
         assert np.max(np.abs(native)) > 0
         relative = np.max(np.abs(native - multi)) / (np.max(np.abs(native)) + 1e-30)
-        # Same PEC criterion as TestDistributedRunner.test_distributed_matches_single_pec.
         assert relative < 1e-4, f"{entry}: relative Ez difference {relative:.9e}"
 
 
@@ -499,7 +482,6 @@ def test_distributed_source_refusals(entry, kind, match, monkeypatch):
     else:
         sim.add_tfsf_source(f0=7.5e9, angle_deg=20 if kind in ("methodB", "bloch") else 0,
                             method=kind if kind in ("methodB", "bloch") else "bloch")
-    # Refusal precedes any compiled scan, never a nested native solve.
     monkeypatch.setattr(jax.lax, "scan", lambda *a, **k: pytest.fail("stepped refused source"))
     with pytest.raises(NotImplementedError, match=match):
         if entry == "forward":
@@ -584,7 +566,6 @@ def test_uniform_user_jit_refuses_port_s(request_s):
     with pytest.raises(NotImplementedError, match="cannot compute port S-parameters inside jax.jit"):
         jax.jit(call)()
     if not request_s:
-        # The refusal is for the staged request only: the same call made directly still measures S.
         assert call() is not None
 
 
@@ -607,11 +588,12 @@ def _closed_box_execute(sim, entry, count):
 
 @pytest.mark.parametrize("entry", ["run", "forward"])
 def test_closed_box_late_sheet_face_refusal_matches_one_device(entry):
-    """A declaration-time cell check cannot see a later realized PEC sheet."""
+    """A declaration-time cell check cannot see a later realized PEC sheet.
+    CPML padding is outside physical coordinates.
+    """
     errors = []
     for count in (1, 2):
         sim = _closed_box_scene()
-        # x=3 mm is the low TF face (CPML padding is outside physical coords).
         sim.add_thin_conductor(Box((.003, .006, .006), (.003, .010, .010)))
         with pytest.raises(ValueError, match="closed_box TFSF requires vacuum on and adjacent to all six faces") as exc:
             _closed_box_execute(sim, entry, count)

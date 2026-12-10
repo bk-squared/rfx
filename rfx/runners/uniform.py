@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from rfx.model.terminal_readback import refuse_terminal_source_preparation
+
 from rfx._internal._precision import resolve_coefficient_dtype
 
 from rfx.measurement.plane_records import time_recorded_dft_selection, named_plane_records
@@ -171,8 +173,11 @@ def run_uniform(
     materials = base_materials
 
     # Fold RLC R and C into material arrays before port/source setup
-    for spec in sim._lumped_rlc:
-        materials = setup_rlc_materials(grid, spec, materials)
+    preparation = getattr(sim, "_terminal_preparation", None)
+    for _terminal_rlc_index, spec in enumerate(sim._lumped_rlc):
+        materials = setup_rlc_materials(grid, spec, materials,
+            **({"_terminal_preparation": preparation, "_terminal_owner": f"lumped_rlc[{_terminal_rlc_index}]"}
+               if preparation is not None else {}))
 
     use_kottke_pec = (subpixel_smoothing == "kottke_pec")
     from rfx.model.tensor_operands import form_tensor_operands, finish_tensor_operands, finish_conformal_mu
@@ -194,7 +199,7 @@ def run_uniform(
 
     # Build sources and probes for the compiled runner
     from rfx.sources.port_drive import PortSourceQueue
-    sources = PortSourceQueue()
+    sources = PortSourceQueue(preparation=preparation)
     mag_sources = []
     probes = []
     dft_planes = []
@@ -217,6 +222,7 @@ def run_uniform(
     if sim._tfsf is not None:
         from rfx.sources.tfsf import tfsf_from_declaration
 
+        refuse_terminal_source_preparation(sim, "TF/SF source preparation")
         tfsf = tfsf_from_declaration(
             sim._tfsf, grid, sim._freq_max, n_steps=n_steps,
             line_steps=decay_max_steps if until_decay is not None else n_steps,
@@ -318,7 +324,9 @@ def run_uniform(
             # clearing below, which is exactly the "live" definition.
             materials = setup_wire_port(grid, wp, materials,
                                         pec_edge_masks=pec_edge_masks,
-                                        radius_sim=sim, radius_port=f"port[{_port_index}]")
+                                        radius_sim=sim, radius_port=f"port[{_port_index}]",
+                **({"_terminal_preparation": preparation, "_terminal_owner": f"port[{_port_index}]"}
+                   if preparation is not None else {}))
             if pe.excite:
                 sources.defer(_simulation.make_wire_port_sources,
                     grid, wp, n_steps=sizing_n,
@@ -341,7 +349,9 @@ def run_uniform(
                 allow_in_absorber=pe.allow_in_absorber,
             )
             lumped_ports.append(lp)
-            materials = setup_lumped_port(grid, lp, materials)
+            materials = setup_lumped_port(grid, lp, materials,
+                **({"_terminal_preparation": preparation, "_terminal_owner": f"port[{_port_index}]"}
+                   if preparation is not None else {}))
             if pe.excite:
                 sources.defer(_simulation.make_port_source, grid, lp, n_steps=sizing_n)
                 frozen_drive_requests.append((
@@ -531,6 +541,7 @@ def run_uniform(
             freqs_arr = resolve_waveguide_port_freqs(sim, pe)
             # The port applies its incident table by step index and holds its
             # last entry past its end: sized by sizing_n (above).
+            refuse_terminal_source_preparation(sim, "waveguide source preparation")
             waveguide_ports.append(sim._build_waveguide_port_config(pe, grid, freqs_arr, sizing_n))
 
     if sim._tfsf is not None:
@@ -589,6 +600,7 @@ def run_uniform(
         # A soft source at the centre of the port plane (one builder, read
         # again by the source-end collector).
         from rfx.floquet import floquet_port_source
+        refuse_terminal_source_preparation(sim, "Floquet source preparation")
         sources.append(floquet_port_source(grid, fpe, sim._freq_max, sim._domain, sizing_n, dtype=resolve_coefficient_dtype(sim._precision))[1])
 
     from rfx.model.materials import with_components

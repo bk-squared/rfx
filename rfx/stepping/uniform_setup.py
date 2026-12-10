@@ -24,6 +24,7 @@ import jax.numpy as jnp
 from rfx.core.drives import StepDrives, drive_layout
 from rfx.measurement import AUTO_END, finish_decay, make_decay_stop, one_step_xs
 from rfx.model.source_coefficients import drive_table
+from rfx.model.terminal_readback import active_terminal_preparation
 from rfx.model import with_edge_keep
 import numpy as np
 from rfx.boundaries.axes import drop_periodic_axes, resolve_cpml_axes
@@ -475,6 +476,17 @@ def _build_step_setup(
     _field_dtype = field_dtype if field_dtype is not None else jnp.float32
     if _oblique_bloch:
         _field_dtype = jnp.complex64
+    _terminal_preparation = active_terminal_preparation()
+    if _terminal_preparation is not None:
+        materials = with_edge_keep(materials, pec_occupancy, dtype=_field_dtype,
+            periodic=periodic, sheet_edge_masks=pec_static_edge_masks)
+        from rfx.model.pole_stability import refuse_subluminal_cells
+        refuse_subluminal_cells(materials, grid, dt, periodic=periodic,
+            design_box=design_box, stencil_order=stencil_order,
+            conservative='conformal' if getattr(grid, '_courant_conformal_floor', False) else None)
+        _admit_lumped_rlc(materials, pec_edge_masks, use_conformal, use_aniso_inv,
+            aniso_inv_eps_smooth, getattr(lumped_rlc, 'admission', None))
+        _terminal_preparation.complete(grid, materials, pec_edge_masks, _pec_faces_frozen)
     fdtd = init_state(grid.shape, field_dtype=_field_dtype)
     materials = with_edge_keep(materials, pec_occupancy, dtype=fdtd.ex.dtype,
         periodic=periodic, sheet_edge_masks=pec_static_edge_masks)

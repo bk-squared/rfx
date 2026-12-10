@@ -49,6 +49,7 @@ operator. See the [support matrix](https://github.com/bk-squared/rfx/blob/main/d
 |---|---|---|
 | `preflight()` | `PreflightReport` (read `.ok`, `.errors`, `.warnings`) | [Simulation](/rfx/api/simulation/#checking-before-you-run) |
 | `fidelity_report()` | where each shape landed on the grid | [Simulation](/rfx/api/simulation/#checking-before-you-run) |
+| `port_terminal_readback()` | `PortTerminalReadback` with one-cell lumped-port contacts and discrete loads | [Simulation](/rfx/api/simulation/#checking-before-you-run) |
 | `run(n_steps= / num_periods= / until_decay=, ...)` | `Result` | [Simulation](/rfx/api/simulation/#run) |
 | `forward(eps_override=..., ...)` | `ForwardResult`, differentiable with JAX | [Simulation](/rfx/api/simulation/#forward-the-differentiable-path) |
 | `plan_mesh(...)`, `Simulation.auto(...)` | a proposed mesh and domain | [Automation](/rfx/api/functions/) |

@@ -1046,7 +1046,7 @@ def test_refuses_user_defined_shape():
         def bounding_box(self):
             return ((0.0, 0.0, 0.0), (0.01, 0.01, 0.01))
 
-        def mask(self, grid):  # pragma: no cover - never reached
+        def mask(self, grid):  # pragma: no cover
             raise NotImplementedError
 
         def mask_on_coords(self, *args, **kwargs):  # pragma: no cover

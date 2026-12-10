@@ -22,6 +22,24 @@
   {
    "anchor": [
     [
+     "The demo exports the native rfx scene, mesh/preflight metadata, legacy",
+     "\"\"\""
+    ],
+    [
+     "sim.add_material(\"substrate\", eps_r=3.55, sigma=0.0027)",
+     "sim.add_probe((10e-3, 5e-3, 1e-3), \"ez\")"
+    ]
+   ],
+   "code": "lumped.terminal_contact_unavailable",
+   "disposition": "intended",
+   "reason": "The build-only artifact-bundle demo intentionally places a single-cell lumped port touching a lossy substrate (sigma=0.0027 S/m) with no PEC conductors and never runs FDTD. Local terminal contact readback is intentionally unavailable on V_minus, and V_plus is uncontacted.",
+   "ref": "examples/tutorials/artifact_report_demo.py:9-13,37-40",
+   "rows": 1,
+   "variant": "examples/tutorials/artifact_report_demo.py::build_demo_simulation::default"
+  },
+  {
+   "anchor": [
+    [
      "def make_sim() -> Simulation:",
      "sim.add_probe((0.010, 0.008, 0.008), component=\"ez\")"
     ]
@@ -882,6 +900,20 @@
    "anchor": [
     [
      "def build_generic_port_demo(*, add_component: bool) -> Simulation:",
+     "return sim"
+    ]
+   ],
+   "code": "lumped.terminal_missing_contact",
+   "disposition": "intended",
+   "reason": "build_generic_port_demo intentionally builds a minimal free-space single-cell lumped-port S11 example with no PEC leads so the tutorial can demonstrate the bare generic port before introducing guided structures.",
+   "ref": "examples/tutorials/ports_and_sparams_101.py:41-67",
+   "rows": 1,
+   "variant": "examples/tutorials/ports_and_sparams_101.py::build_generic_port_demo::add_component=False"
+  },
+  {
+   "anchor": [
+    [
+     "def build_generic_port_demo(*, add_component: bool) -> Simulation:",
      "impedance=50.0,"
     ]
    ],
@@ -891,6 +923,20 @@
    "ref": "examples/tutorials/ports_and_sparams_101.py:41-56 | https://github.com/bk-squared/rfx/issues/1272",
    "rows": 1,
    "variant": "examples/tutorials/ports_and_sparams_101.py::build_generic_port_demo::add_component=False"
+  },
+  {
+   "anchor": [
+    [
+     "def build_generic_port_demo(*, add_component: bool) -> Simulation:",
+     "return sim"
+    ]
+   ],
+   "code": "lumped.terminal_missing_contact",
+   "disposition": "intended",
+   "reason": "build_generic_port_demo intentionally builds a minimal free-space single-cell lumped-port S11 example with no PEC leads so the tutorial can demonstrate the bare generic port before introducing guided structures. The added series RLC element sits one cell over, parallel to the feed, and has no PEC leads either.",
+   "ref": "examples/tutorials/ports_and_sparams_101.py:41-67",
+   "rows": 1,
+   "variant": "examples/tutorials/ports_and_sparams_101.py::build_generic_port_demo::add_component=True"
   },
   {
    "anchor": [
