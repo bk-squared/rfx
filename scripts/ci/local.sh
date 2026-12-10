@@ -330,9 +330,11 @@ else
   fi
 fi
 
-echo
-if [ "${#reported_steps[@]}" -gt 0 ]; then
-  echo "blocking steps passed; format steps reported: ${reported_steps[*]}"
-else
-  echo "all ${#STEP_NAMES[@]} steps passed"
+if [ -n "${reported_steps[*]-}" ]; then
+  echo
+  echo "blocking steps passed; format steps reported: ${reported_steps[*]-}"
+  exit 0
 fi
+
+echo
+echo "all ${#STEP_NAMES[@]} steps passed"
