@@ -190,6 +190,7 @@ from rfx.preflight.line_port_coverage import local_port_cell
 from rfx.sources import GaussianPulse
 
 LOCK_PROVENANCE = {
+    "fixture": "none",
     "generator": "the patch edgefed s11 band repin investigation",
     "commit": "c7527cb",
     "date": "2026-09-01",

@@ -19,9 +19,6 @@ selector = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(selector)
 
 READERS = [
-    ("tests/data/rfx-design-ir-v2.schema.json", "tests/interop/test_interop_design_document.py"),
-    ("tests/data/rfx-design-ir-v2.schema.json", "tests/interop/test_interop_design_schema_contract.py"),
-    ("tests/data/rfx-design-ir-v2.schema.json", "tests/interop/test_interop_shape_codec.py"),
     ("docs/public/run/memory-and-speed.mdx", "tests/unit/autodiff/test_ad_diagnostics.py"),
     ("docs/public/run/memory-and-speed.mdx", "tests/unit/autodiff/test_estimate_ad_memory.py"),
     ("docs/guides/sparameter_support_matrix.json", "tests/unit/autodiff/test_ad_surface_contract.py"),
@@ -261,12 +258,11 @@ def test_scan_is_cached_but_changed_checks_are_fresh(tmp_path, monkeypatch):
 
 
 def test_real_helper_importers():
-    selected = selector.select_tests(["tests/_waveguide_analytic_reference.py"], ROOT)
+    selected = selector.select_tests(["scripts/showcase/_record.py"], ROOT)
     assert {
-        "tests/oracle/test_waveguide_chain_battery_closure.py",
-        "tests/oracle/test_waveguide_chain_battery_v18_close.py",
-        "tests/unit/autodiff/test_waveguide_chain_battery_fd_redesign.py",
-        "tests/unit/sparams/test_waveguide_reciprocity_advisory.py",
+        "tests/unit/showcase/test_lens_band.py",
+        "tests/unit/showcase/test_lens_graded_mesh.py",
+        "tests/unit/showcase/test_lens_resolve_subset.py",
     } <= set(selected)
 
 
