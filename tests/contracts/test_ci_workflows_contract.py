@@ -761,20 +761,20 @@ def test_the_data_budget_reads_both_shas_through_env_and_labels_live() -> None:
     assert "labels.*.name" not in str(step), "labels taken from the event payload"
 
 
-def test_the_data_budget_cannot_be_made_advisory() -> None:
-    """A red data budget must fail its required job, and nothing may soften it.
+def test_the_data_budget_reports_and_its_job_still_gates() -> None:
+    """A red data budget shows red on its step and leaves the required job to the tests (PI 2026-12-10).
 
-    `continue-on-error` on the step or the job turns a red step into a green
-    job; `|| true` after the python call does the same inside the shell; and a
-    `|| echo '["data-budget-exception"]'` fallback on the label read grants the
-    exception whenever the API call fails. The python call is the step's last
-    command, so its exit status is the step's.
+    The step alone carries `continue-on-error`; on the job it would turn every
+    red guard test green. `|| true` after the python call would hide the red
+    step itself, and a `|| echo '["data-budget-exception"]'` fallback on the
+    label read grants the exception whenever the API call fails. The python
+    call is the step's last command, so its exit status is the step's.
     A job-level conditional that skips the job reports Success to a required context.
     """
     job = load(PR_TESTS)["jobs"]["guards-and-preflight"]
     step = _data_budget_steps("guards-and-preflight")[0]
     assert "continue-on-error" not in job, job.get("continue-on-error")
-    assert "continue-on-error" not in step, step.get("continue-on-error")
+    assert step.get("continue-on-error") is True, step.get("continue-on-error")
     assert "if" not in job, job.get("if")
     run = str(step.get("run", ""))
     assert "||" not in run, run
