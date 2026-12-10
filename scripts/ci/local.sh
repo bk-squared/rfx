@@ -7,7 +7,7 @@
 # gates now live in scripts; this file is the one command that runs them in the
 # order CI does. Every stage-1 step runs and reports even after an earlier one
 # failed, so one run names every failing step. Only ruff and the contract tests
-# block: the format steps report (PI 2026-12-10), and the selected tests (step 10)
+# block: the format steps report (2026-12-10), and the selected tests (step 10)
 # run when ruff and the contract tests passed.
 #
 # What it does NOT run in full: the fast suite and the guard/preflight suite.
@@ -201,7 +201,7 @@ for step in ${failed_steps[@]+"${failed_steps[@]}"}; do
 done
 if [ "${#reported_steps[@]}" -gt 0 ]; then
   echo
-  echo "format steps failed, reported only (PI 2026-12-10): ${reported_steps[*]}"
+  echo "format steps failed, reported only (2026-12-10): ${reported_steps[*]}"
 fi
 if [ "${#blocking_failed[@]}" -gt 0 ]; then
   echo

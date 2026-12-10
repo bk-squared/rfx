@@ -81,7 +81,7 @@ def test_wrapped_known_limitations_status_fails_docs_hygiene_offline(tmp_path, m
     assert "expected exactly one Tracker line" in result.stdout
     assert "=== [8/10] api-reference ===" in result.stdout
     assert (logs / "contracts-args").exists()
-    assert "format steps failed, reported only (PI 2026-12-10): docs-hygiene" in result.stdout
+    assert "format steps failed, reported only (2026-12-10): docs-hygiene" in result.stdout
 
 
 def test_every_failing_stage1_step_is_reported_and_selected_tests_do_not_run(tmp_path):
@@ -90,7 +90,7 @@ def test_every_failing_stage1_step_is_reported_and_selected_tests_do_not_run(tmp
     for step in ("ruff", "changelog-fragment", "file-size-ratchet", "contract-tests"):
         assert f"FAILED: {step} (the remaining steps still run)" in result.stdout
     assert "=== [8/10] api-reference ===" in result.stdout
-    assert "format steps failed, reported only (PI 2026-12-10): changelog-fragment file-size-ratchet" in result.stdout
+    assert "format steps failed, reported only (2026-12-10): changelog-fragment file-size-ratchet" in result.stdout
     assert result.stdout.rstrip().endswith("FAILED steps: ruff contract-tests")
     assert "selected-tests === not run: ruff and contract-tests must pass first" in result.stdout
     assert not (logs / "selected").exists()

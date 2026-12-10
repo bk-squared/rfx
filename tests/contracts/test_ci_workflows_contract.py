@@ -762,7 +762,7 @@ def test_the_data_budget_reads_both_shas_through_env_and_labels_live() -> None:
 
 
 def test_the_data_budget_reports_and_its_job_still_gates() -> None:
-    """A red data budget shows red on its step and leaves the required job to the tests (PI 2026-12-10).
+    """A red data budget shows red on its step and leaves the required job to the tests (2026-12-10).
 
     The step alone carries `continue-on-error`; on the job it would turn every
     red guard test green. `|| true` after the python call would hide the red
