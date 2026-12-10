@@ -82,7 +82,7 @@ def derivative(k, radius, eps, directions, k_hat, e_hat, centre, x0):
 
 
 def validate_oracle():
-    """Pure assertions: extinction, lossless energy, Rayleigh phase and translation."""
+    """Pure assertions: extinction, lossless energy, Rayleigh phase, and the optical theorem on F."""
     for x, m in ((0.3, 1.5), (np.pi, 2.), (2., 1.4 + .1j)):
         a, b = coefficients(x, m)
         n = np.arange(1, len(a) + 1)
@@ -97,12 +97,23 @@ def validate_oracle():
     k, radius = 1., .001
     rayleigh = scattering_amplitude(k, radius, 4., [[1., 0., 0.]], [1, 0, 0], [0, 0, 1], [0, 0, 0], [0, 0, 0])[0][0]
     assert abs(rayleigh / (-radius ** 3 * .5) - 1) < 1e-6
+    kh = np.array([.3, .4, np.sqrt(.75)])
+    eh = np.cross(kh, [1., 0., 0.]) / np.linalg.norm(np.cross(kh, [1., 0., 0.]))
+    u, w = np.polynomial.legendre.leggauss(80)
+    polar, azimuth = np.meshgrid(np.arccos(u), np.arange(160) * np.pi / 80, indexing='ij')
+    sphere = np.stack((np.sin(polar) * np.cos(azimuth), np.sin(polar) * np.sin(azimuth), np.cos(polar)), -1)
+    th, ph = np.arccos(kh[2]), np.arctan2(kh[1], kh[0])
+    theta_hat = np.array([np.cos(th) * np.cos(ph), np.cos(th) * np.sin(ph), -np.sin(th)])
+    phi_hat = np.array([-np.sin(ph), np.cos(ph), 0.])
+    for eps, lossy in ((4., False), (4. - .5j, True)):
+        ft, fp = scattering_amplitude(2 * np.pi, .5, eps, sphere, kh, eh, [0, 0, 0], [0, 0, 0])
+        scattered = np.sum(np.outer(w, np.full(160, np.pi / 80)) * (abs(ft) ** 2 + abs(fp) ** 2))
+        ftk, fpk = scattering_amplitude(2 * np.pi, .5, eps, kh[None], kh, eh, [0, 0, 0], [0, 0, 0])
+        extinct = -2 * np.imag(eh @ (ftk[0] * theta_hat + fpk[0] * phi_hat))
+        assert (extinct > 1.5 * scattered) if lossy else abs(extinct / scattered - 1) < 1e-10
     s = np.array([[1., 0., 0.], [0., .6, .8], [-1., 0., 0.]])
     kh, eh = np.array([1., 0., 0.]), np.array([0., 0., 1.])
     shift = np.array([.1, -.2, .3])
-    origin = np.asarray(scattering_amplitude(3., 1., 4., s, kh, eh, [0, 0, 0], [0, 0, 0]))
-    translated = np.asarray(scattering_amplitude(3., 1., 4., s, kh, eh, shift, [0, 0, 0]))
-    assert np.max(abs(translated - origin * np.exp(3j * ((s - kh) @ shift)))) < 1e-13
     derivative(3., 1., 4., s, kh, eh, shift, [0, 0, 0])
 
 

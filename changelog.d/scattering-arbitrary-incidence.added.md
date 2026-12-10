@@ -2,4 +2,4 @@
 
 - `rfx.scattering_response(sim, result, theta, phi, phase_reference)` reads a closed-box `run()` or `forward()` result (the same numbers from both) and returns F_θ, F_φ with E_s = E_inc(x0) F e^{−jkR}/R, where E_inc(x0) is the incident field measured at the phase reference, plus the realized incidence direction, polarisation basis, incident vector and cross-polar residual. Before, a phase-referenced amplitude existed only at normal +x incidence on the open slab with a second vacuum run (`compute_rcs(phase_reference=...)`).
 - `jax.jvp` through `forward(eps_override=...)` gives dF/d(eps). On a dielectric sphere (εr 4, a = 0.5 λ) against Mie, on λ/60 away from pattern nulls: F within 0.51 dB, dF within 1.64 dB, both converging over λ/30, λ/45, λ/60.
-- The oblique closed box no longer refuses its incident spectrum: the line record reads each E component next to a primal node; the normal-incidence result is unchanged.
+- `measure_normal_incident_spectrum` still refuses an oblique box; its incident field at a node comes from `scattering_response`.

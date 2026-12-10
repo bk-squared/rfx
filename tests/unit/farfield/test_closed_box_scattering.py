@@ -96,8 +96,29 @@ def test_realized_incident_vector_matches_vacuum_yee_probes(theta, pol):
         assert np.max(abs(np.asarray(r.incident_spectrum) - expected)) <= 1e-4 * np.max(abs(expected))
 
 
+@pytest.mark.parametrize('theta,pol', [(30., 's'), (30., 'p'), (50., 'p')])
+def test_incident_vector_sits_between_the_two_yee_samples_bracketing_x0(theta, pol):
+    """The shift to x0 puts each component's phase at the mean of its two bracketing Yee probes.
+
+    A wrong shift sign or exponent moves the phase by 0.05-0.27 rad here; the
+    two-sample mean differs from the value at x0 by cos(k dx/2), at most 1.5 %.
+    """
+    sim, x0 = scene(theta, pol, body=False)
+    for axis, component in enumerate(('ex', 'ey', 'ez')):
+        sim.add_probe(tuple(x - .001 * (a == axis) for a, x in enumerate(x0)), component=component)
+        sim.add_probe(x0, component=component)
+    result = sim.run(n_steps=200, skip_preflight=True)
+    vector = np.asarray(response(sim, result, x0).incident_vector)[0]
+    probes = np.asarray(transform(result.time_series, np.asarray(result.ntff_box.freqs), result.grid.dt))[0]
+    mean = .5 * (probes[0::2] + probes[1::2])
+    active = abs(vector) > 1e-3 * np.max(abs(vector))
+    assert active.sum() >= 2
+    assert np.max(abs(np.angle(vector[active] / mean[active]))) < 1e-3
+    assert np.max(abs(abs(vector[active]) / abs(mean[active]) - 1)) < 1.5e-2
+
+
 @pytest.mark.parametrize('reason', ['source', 'closed_box', 'ntff', 'placement', 'graded', 'refinement',
-                                    '2d', 'multi-device', 'node', 'inside', 'frequency', 'zero', 'nonfinite'])
+                                    '2d', 'multi-device', 'kerr', 'node', 'inside', 'frequency', 'zero', 'nonfinite'])
 def test_scattering_refuses_unsupported_requests_by_name(reason):
     sim, x0 = scene(body=False)
     grid = sim._build_grid()
@@ -106,7 +127,7 @@ def test_scattering_refuses_unsupported_requests_by_name(reason):
     result = SimpleNamespace(grid=grid, ntff_box=box, ntff_data=init_ntff_data(box), time_series=jnp.empty((STEPS, 0)))
     kwargs = {}
     match = {'source': 'TF/SF', 'closed_box': 'closed_box', 'ntff': 'NTFF', 'placement': 'NTFF',
-             'graded': 'graded', 'refinement': 'refinement', '2d': '2-D', 'multi-device': 'multi-device',
+             'graded': 'graded', 'refinement': 'refinement', '2d': '2-D', 'multi-device': 'multi-device', 'kerr': 'Kerr',
              'node': 'primal grid node', 'inside': 'strictly inside', 'frequency': 'NTFF bin',
              'zero': 'incident spectrum', 'nonfinite': 'incident spectrum'}[reason]
     if reason == 'source': sim._tfsf = None
@@ -118,6 +139,9 @@ def test_scattering_refuses_unsupported_requests_by_name(reason):
     elif reason == '2d': sim._mode = '2d_tmz'
     elif reason == 'multi-device':
         result.ntff_data = SimpleNamespace(sharding=SimpleNamespace(device_set={0, 1}))
+    elif reason == 'kerr':
+        sim.add_material('kerr', eps_r=2., chi3=1e-18)
+        sim.add(Sphere((.006, .006, .006), .0015), material='kerr')
     elif reason == 'node': x0 = (x0[0] + 1e-12, x0[1], x0[2])
     elif reason == 'inside': x0 = tuple(grid.node_of(a, 5) for a in 'xyz')
     elif reason == 'frequency': kwargs['freqs'] = [FREQ + 1e6]

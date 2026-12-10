@@ -58,6 +58,9 @@ def scattering_response(sim, result, theta, phi, phase_reference, freqs=None):
         raise RfxUnsupported("scattering_response refuses subgrids/refinement")
     if sim._mode != "3d" or grid.is_2d:
         raise RfxUnsupported("scattering_response refuses 2-D mode")
+    from rfx.runners._admission import DETECTORS
+    if DETECTORS[("_materials", "kerr")](sim):
+        raise RfxUnsupported("scattering_response refuses a Kerr χ³ material: F is linear scattering")
     for leaf in jax.tree_util.tree_leaves(result.ntff_data):
         sharding = getattr(leaf, "sharding", None)
         if sharding is not None and len(sharding.device_set) > 1:
