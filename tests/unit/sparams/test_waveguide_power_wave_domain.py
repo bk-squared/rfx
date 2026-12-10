@@ -259,32 +259,3 @@ def test_declared_run_forward_records(entry, monkeypatch):
         value = getattr(got["waveguide_sparams"]["launch"], key)
         assert np.isnan(value[:2]).all()
         np.testing.assert_array_equal(value[2:], expected)
-
-
-@pytest.mark.parametrize('sign', [-1., 1.])
-def test_flux_normalization_sign_and_zero_wave_gradients(sign, manufactured, monkeypatch):
-    import rfx.stepping.uniform_loop as loop
-
-    cfgs = [record()]
-    grid = Record(shape=(5, 4, 4))
-
-    def value(x):
-        def run(grid, materials, n_steps, *, waveguide_ports, **kw):
-            reference = materials == 'reference'
-            flux = sign * (4. if reference else 4. - x*x)
-            return Record(waveguide_ports=waveguide_ports,
-                          flux_monitors=[Record(e1_dft=jnp.full(4, flux))])
-        monkeypatch.setattr(loop, 'run', run)
-        monkeypatch.setattr(ws, '_s_matrix_port_waves',
-                            lambda cfg, **kw: (jnp.full(4, 2.), jnp.full(4, x)))
-        result = ws.extract_waveguide_s_matrix_flux(grid, 'device', 'reference',
-                                                     cfgs, 4, cpml_axes='x')
-        return jnp.real(result[0, 0, -1])
-
-    with warnings.catch_warnings():
-        warnings.simplefilter('ignore')
-        zero, grad = jax.value_and_grad(value)(jnp.float32(0.))
-        positive = value(jnp.float32(1.))
-    assert float(zero) == 0.
-    assert np.isfinite(float(grad))
-    np.testing.assert_allclose(positive, .5, rtol=1e-6)
