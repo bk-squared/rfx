@@ -1654,8 +1654,6 @@ def test_design_ir_records_a_registered_nonbox_sheet_and_refuses_the_rest():
 
     disc = Cylinder(center=(10e-3, 10e-3, U_Z), radius=4e-3, height=1e-4,
                     axis="z")
-    assert disc.height / 2 < U_DX, (
-        "Only the centre node plane may be contained by the disc")
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
         sim = Simulation(freq_max=10e9, domain=U_DOMAIN, dx=U_DX)

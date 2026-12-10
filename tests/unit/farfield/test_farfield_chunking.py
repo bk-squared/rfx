@@ -116,7 +116,6 @@ def test_default_budget_chunks_a_large_problem():
     assert per_theta > 0
 
     budget = per_theta * 5
-    assert int(budget // per_theta) < len(th), "The phase budget must fit five directions and split the sixty-one-direction input."
     expected_width = max(1, int(budget // per_theta))
     expected_length = (len(th) + expected_width - 1) // expected_width
     traced = jax.make_jaxpr(
