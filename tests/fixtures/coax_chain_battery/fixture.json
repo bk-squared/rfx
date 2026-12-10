@@ -25,8 +25,8 @@
   "open_judged_all_axis_absorption": "The pre-declaration's addendum of 2026-09-25 (issue 1218): both coax lanes absorb on all three axes, so the lateral PEC can that held the field leaving an unshielded conductor end is gone. The open termination is judged again, like the short and the loads: magnitude within the bar, passivity 1.02, and record-length invariance (12 -> 24 traversals, shift below 0.0259). The open's exclusion of 2026-09-23 (P1) and the loads' closed-can footprint note of 2026-09-24 (R1) lapse with the fix",
   "column_power_half_not_applied": "the contract substitute's second half (column power within 1e-3 of unity on a lossless structure) is not applied to the V-I coax lane; the reduced battery's passivity bar (<= 1.02) governs, and every record's column-power span is recorded as a fact"
  },
- "assembled_utc": "2026-12-10T16:51:41.614909+00:00",
- "assembler_commit": "b240e16dd213058df6d491a10b5238653c8376a0",
+ "assembled_utc": "2026-12-10T16:56:44.672472+00:00",
+ "assembler_commit": "856264fca99926ad1628f6365de2dffea9521e5a",
  "record_provenance": {
   "record_commits": {
    "b240e16dd213058df6d491a10b5238653c8376a0": [
@@ -2948,6 +2948,15 @@
     ]
    },
    "Z0_reference": null,
+   "s_reference": "line",
+   "line_impedances_ohm": [
+    40.35880445454522,
+    40.35880445454522
+   ],
+   "registered_impedances_ohm": [
+    50.0,
+    50.0
+   ],
    "reference_planes_m": [
     0.07703499999999999,
     0.0035499999999999993
@@ -11163,6 +11172,15 @@
     ]
    },
    "Z0_reference": null,
+   "s_reference": "line",
+   "line_impedances_ohm": [
+    45.97659841021719,
+    45.97659841021719
+   ],
+   "registered_impedances_ohm": [
+    50.0,
+    50.0
+   ],
    "reference_planes_m": [
     0.07738999999999999,
     0.0030766666666666664
@@ -19378,6 +19396,15 @@
     ]
    },
    "Z0_reference": null,
+   "s_reference": "line",
+   "line_impedances_ohm": [
+    45.178046337918445,
+    45.178046337918445
+   ],
+   "registered_impedances_ohm": [
+    50.0,
+    50.0
+   ],
    "reference_planes_m": [
     0.07746888888888888,
     0.0028399999999999996
@@ -27572,6 +27599,15 @@
     ]
    },
    "Z0_reference": null,
+   "s_reference": "line",
+   "line_impedances_ohm": [
+    40.35880445454522,
+    40.35880445454522
+   ],
+   "registered_impedances_ohm": [
+    50.0,
+    50.0
+   ],
    "reference_planes_m": [
     0.07703499999999999,
     0.0035499999999999993
@@ -31120,6 +31156,15 @@
     ]
    },
    "Z0_reference": null,
+   "s_reference": "line",
+   "line_impedances_ohm": [
+    45.97659841021719,
+    45.97659841021719
+   ],
+   "registered_impedances_ohm": [
+    50.0,
+    50.0
+   ],
    "reference_planes_m": [
     0.07738999999999999,
     0.0030766666666666664
@@ -34668,6 +34713,15 @@
     ]
    },
    "Z0_reference": null,
+   "s_reference": "line",
+   "line_impedances_ohm": [
+    45.178046337918445,
+    45.178046337918445
+   ],
+   "registered_impedances_ohm": [
+    50.0,
+    50.0
+   ],
    "reference_planes_m": [
     0.07746888888888888,
     0.0028399999999999996

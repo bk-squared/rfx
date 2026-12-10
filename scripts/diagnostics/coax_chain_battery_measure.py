@@ -2245,6 +2245,9 @@ def _assemble_new_records(args, out: Path) -> dict:
                 S = _S(res["S"])
                 entry.update({
                     "S": res["S"], "Z0_reference": None,
+                    "s_reference": res["s_reference"],
+                    "line_impedances_ohm": res["line_impedances_ohm"],
+                    "registered_impedances_ohm": res["registered_impedances_ohm"],
                     "reference_planes_m": res["reference_planes_m"],
                     "settling": res["settling"], "cond_a": res["cond_a"],
                     "s11_db": (20.0 * np.log10(np.maximum(np.abs(S[0, 0, :]), 1e-300))

@@ -96,5 +96,5 @@ Run one cluster job per `coax_chain_battery_remeasure.sh --out DIR --dut thru|be
 --rung 4|6|9 --run-id ID`. Collect the six JSON files in one directory, then run
 `coax_chain_battery_remeasure.sh assemble --out DIR`. `--layout-only` runs no solve.
 The optional stale marker extends schema version 1 without changing numeric fields.
-The retained six unmarked legacy solves still need cluster re-measure; the live
-lock's geometry/provenance checks remain active until those records are replaced.
+The six unmarked thru/bead solves are the C20 re-measure of 2026-12-11; the live
+lock rebuilds the rung-4 line and solves it again against them.
