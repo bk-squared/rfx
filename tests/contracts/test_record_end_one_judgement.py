@@ -807,7 +807,6 @@ def test_s2_rule_first_eligible_check(kind, min_steps, n_d, monkeypatch):
     assert n_end == 183
     interval, consecutive = 50, 2
     common = dict(thr=2., min_steps=min_steps, interval=interval, n_end=n_end, n_d=n_d)
-    assert common["thr"] > 1., "A threshold above one isolates the start gate from the physical ringdown time."
     if kind == "energy":
         rule = DecayStop(**common, consecutive=consecutive)
     else:

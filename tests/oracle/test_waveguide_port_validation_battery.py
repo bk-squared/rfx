@@ -124,9 +124,6 @@ def _build_sim(
             material="pec",
         )
         sim._pec_short_faces_m = (x_lo, x_hi)
-        assert RIGHT_PORT_CLEARANCE_CELLS > 3, (
-            "The three-cell reflection offset must leave the right-port plane on the port side of the short's far face."
-        )
         right_x = (k_lo + SHORT_CELLS + RIGHT_PORT_CLEARANCE_CELLS) * d
     else:
         right_x = PORT_RIGHT_X
@@ -156,6 +153,10 @@ def _build_sim(
         n_modes=n_modes,
         name="right",
     )
+    if pec_short_x is not None:
+        from rfx.model.waveguide_planes import entry_planes
+        _, reflection_x = entry_planes(sim._waveguide_ports[-1], grid)
+        assert reflection_x > sim._pec_short_faces_m[1], "The realized right-port reflection plane must clear the short's far face."
     return sim
 
 

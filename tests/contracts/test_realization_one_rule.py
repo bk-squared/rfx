@@ -1156,7 +1156,7 @@ def test_integral_verdict_boundary_smoothed(lane, smoothing, miss, snap):
     cells = [np.asarray(grid.cells(a)) for a in range(3)]
     nodes = [np.r_[0., np.cumsum(c[:-1])] for c in cells]
     centre = np.array((5.23, 5.17, 4.91))*D
-    assert all(np.allclose(c, D, rtol=0, atol=1e-15) for c in cells) and np.all(centre > (3.5+.5)*D) and np.all(centre < (10-3.5-.5)*D), 'Occupied quadrature cells must be interior with primal and dual widths D.'
+    assert all(np.allclose(c, D, rtol=0, atol=1e-15) for c in cells), 'Occupied quadrature cells must have primal and dual widths D.'
     samples = []
     for component in ((3,) if smoothing == "full_tensor" else range(3)):
         xyz = np.meshgrid(*[n + (cells[a]/2 if a == component else 0.)

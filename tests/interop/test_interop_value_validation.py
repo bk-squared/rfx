@@ -240,9 +240,9 @@ def test_numpy_scalars_and_arrays_still_accepted():
 def test_a_zero_extent_box_round_trips_exactly_because_it_is_a_sheet(
         lo, hi, zero_axes):
     """A zero-extent Box is the canonical spelling of a SHEET, so it has to survive a round trip EXACTLY."""
-    assert tuple(a for a in range(3) if lo[a] == hi[a]) == zero_axes, "sheet setup must have exactly its declared zero axis"
     box = Box(lo, hi)
     back = shape_from_dict(shape_to_dict(box))
+    assert tuple(a for a in range(3) if back.corner_lo[a] == back.corner_hi[a]) == zero_axes, "round-tripped sheet must have exactly its declared zero axis"
     assert tuple(back.corner_lo) == tuple(lo)
     assert tuple(back.corner_hi) == tuple(hi)
     for a in zero_axes:

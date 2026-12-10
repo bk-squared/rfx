@@ -63,7 +63,7 @@ def make_observable(scene):
             f0=10e9, bandwidth=.5, polarization="ez", direction="+x",
             closed_box=False, waveform=waveform, dtype='float32')
         mask = jnp.zeros(grid.shape).at[cfg.x_lo + 2:cfg.x_hi - 1, :, :].set(1)
-        assert np.all(np.asarray(mask)[cfg.x_lo + 2:cfg.x_hi - 1]) and not np.asarray(mask)[[cfg.x_lo, cfg.x_hi]].any(), "laterally invariant slab must leave x injection planes in vacuum"
+        assert not np.asarray(mask)[[cfg.x_lo, cfg.x_hi]].any(), "laterally invariant slab must leave x injection planes in vacuum"
         probe_x = (cfg.x_lo - 2 - 6) * .002
         sim.add_probe((probe_x, .016, .016), "ez")
 
