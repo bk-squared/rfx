@@ -54,3 +54,37 @@ def test_sheet_and_point_tie_band_agree():
         position = midpoint + fraction * band
         assert _nearest_plane(nodes, position, width) == expected
         assert _nearest_on_line(nodes, np.diff(nodes), position) == expected
+
+
+def test_volume_and_sheet_footprints_share_node_band():
+    from rfx._internal._grid_metric import half_open_volume_mask
+    from rfx.geometry.rasterize_grid import _box_axis_closed
+
+    width = 0.001
+    face = 0.001
+    band = 1e-9 * width + min(4 * np.finfo(np.float32).eps * face, 0.5e-3 * width)
+    nodes = np.array([face])
+    for fraction, volume, sheet in ((0.5, False, True), (2.0, True, False)):
+        high = face + fraction * band
+        assert bool(half_open_volume_mask(nodes, 0.0, high, width)[0]) is volume
+        low = face + fraction * band
+        assert bool(_box_axis_closed(nodes, low, 0.002, width)[0]) is sheet
+
+
+@pytest.mark.parametrize("component,axis", [("ex", 0), ("ey", 1), ("ez", 2)])
+def test_kerr_interpolates_each_yee_component(component, axis):
+    import jax.numpy as jnp
+    from rfx.core.yee import init_materials, init_state
+    from rfx.materials.nonlinear import KerrMaterial, apply_kerr_update
+
+    shape = (5, 5, 5)
+    field = jnp.zeros(shape).at[2, 2, 2].set(4.0)
+    state = init_state(shape)._replace(**{component: field})
+    result = apply_kerr_update(init_materials(shape), state,
+                               [(jnp.ones(shape, dtype=bool), KerrMaterial(2.0, 0.25))])
+    expected = np.full(shape, 2.0)
+    for index in (1, 2):
+        cell = [2, 2, 2]
+        cell[axis] = index
+        expected[tuple(cell)] = 3.0
+    np.testing.assert_allclose(result.eps_r, expected, rtol=0, atol=1e-6)
