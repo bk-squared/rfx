@@ -560,8 +560,23 @@ def _refuse_zero_cells(shape, name, what: str, *, cell_sizes=None, centres=None,
 def sheet_spec_from_shape(shape, coords: GridCoords, cell_sizes=None, *,
                           normal_axis=None, name=None, lane: str = "",
                           refuse_thick: bool = False, grid=None, nominal_grid=None):
-    """Resolve a sheet plane and retain its explicit tangential edges."""
-    from rfx.boundaries.pec import SheetSpec
+    """A :class:`SheetSpec` for a sheet declaration (§1.3).
+
+    * plane = the node plane nearest the shape's mid-plane along
+      ``normal_axis`` (default: the thinnest bounding-box axis); an exact
+      half-cell tie resolves to the LOWER plane;
+    * tangential edges follow the closed whole-edge coverage rule;
+    * the sparse footprint retains their endpoint nodes;
+    * ``refuse_thick`` (``add_thin_conductor``): a shape thicker than one
+      local cell along its normal is not a sheet.
+
+    On traced coordinates, a concrete normal resolves the sheet on the host
+    nominal grid; its footprint then follows those nodes as the mesh moves.
+    Traced in-plane axes require declared nominal profiles. A traced normal
+    or traced coordinates without a nominal grid are refused.
+    Returns the spec; raises ``ValueError`` on a zero footprint.
+    """
+    from rfx.boundaries.pec import SheetSpec, SheetFootprint
     from rfx.geometry.sheet_plane import _sheet_plane_setup
 
     setup = _sheet_plane_setup(
@@ -572,10 +587,7 @@ def sheet_spec_from_shape(shape, coords: GridCoords, cell_sizes=None, *,
     coverage = sheet_edge_coverage(
         shape, grid, normal_axis=a, plane=node_axes[a][plane], coords=node_axes,
         cell_sizes=cell_sizes)
-    fp = np.zeros(shape_3, dtype=bool)
-    index = [slice(None)] * 3
-    index[a] = plane
-    fp[tuple(index)] = coverage.footprint
+    fp = SheetFootprint(shape_3, a, plane, coverage.footprint)
     if not fp.any():
         raise ValueError(
             f"sheet {name!r}: the footprint rasterizes to ZERO nodes on this "
@@ -840,14 +852,23 @@ def interior_lattice_mask(mask, grid, *, cell_axes=(False, False, False)):
     Node axes include both face nodes; cell axes stop before the high face
     node. Absorber continuation is excluded without changing array indices.
     """
-    arr = np.asarray(mask, dtype=bool)
-    out = np.zeros_like(arr)
+    from rfx.boundaries.pec import SheetFootprint
+    shape = mask.shape if isinstance(mask, SheetFootprint) else np.shape(mask)
     interior = tuple(slice(
         int(getattr(grid, f"pad_{a}_lo")),
-        arr.shape[i] - int(getattr(grid, f"pad_{a}_hi"))
-        - int(cell_axes[i] and arr.shape[i] > 1
+        shape[i] - int(getattr(grid, f"pad_{a}_hi"))
+        - int(cell_axes[i] and shape[i] > 1
               and a not in getattr(grid, 'periodic_axes', '')))
         for i, a in enumerate("xyz"))
+    if isinstance(mask, SheetFootprint):
+        a = mask.normal_axis
+        out = np.zeros_like(mask.mask)
+        if mask.plane in range(*interior[a].indices(shape[a])):
+            sel = tuple(interior[t] for t in range(3) if t != a)
+            out[sel] = mask.mask[sel]
+        return SheetFootprint(mask.shape, a, mask.plane, out)
+    arr = np.asarray(mask, dtype=bool)
+    out = np.zeros_like(arr)
     out[interior] = arr[interior]
     return out
 
@@ -856,6 +877,8 @@ def interior_sheet_spec(spec, grid):
     """Restrict sheet edges and endpoint metadata to the declared domain."""
     from dataclasses import replace
 
+    if not any(getattr(grid, f"pad_{a}_{side}") for a in "xyz" for side in ("lo", "hi")):
+        return spec
     footprint = interior_lattice_mask(spec.footprint, grid)
     if spec.edge_u is None or spec.edge_v is None:
         return replace(spec, footprint=footprint)

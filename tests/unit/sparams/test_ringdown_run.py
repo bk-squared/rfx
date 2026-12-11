@@ -286,13 +286,17 @@ def _replay_without_half_step(monkeypatch):
     Since S2 M2 the half step is the H stamp of the one DFT kernel, so the
     defect is the replay stamping the current as an E sample."""
     import rfx.core.dft_utils as dft_utils
+    import rfx.measurement.port_sampler as port_sampler
     orig = stepping_ringdown_emulation._emulate_accumulators
     phase = dft_utils.port_dft_phase
 
     def replay(*a, **k):
         with monkeypatch.context() as m:
-            m.setattr(dft_utils, "port_dft_phase",
-                      lambda step, freqs, dt, kind="E", **kw: phase(step, freqs, dt, "E", **kw))
+            def e_phase(step, freqs, dt, kind="E", **kw):
+                return phase(step, freqs, dt, "E", **kw)
+
+            m.setattr(dft_utils, "port_dft_phase", e_phase)
+            m.setattr(port_sampler, "port_dft_phase", e_phase)
             return orig(*a, **k)
 
     import rfx.stepping.ringdown_emulation as ringdown_emulation

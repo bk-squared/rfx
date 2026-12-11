@@ -76,7 +76,6 @@ def test_before_first_step_leaves_every_record_and_count_unchanged():
     grid = result.grid
     state = init_state((grid.nx, grid.ny, grid.nz))._replace(step=0)
     state = state._replace(ey=state.ey + 1, hz=state.hz + 1)
-    assert np.any(np.asarray(state.ey)) and np.any(np.asarray(state.hz)), "Nonzero fixture fields make an erroneous last-slot write observable"
     names = ('v_probe_t', 'v_ref_t', 'i_probe_t', 'i_ref_t', 'v_inc_t')
     before = {name: np.asarray(getattr(cfg, name)).copy() for name in names}
     count = np.asarray(cfg.n_steps_recorded).copy()

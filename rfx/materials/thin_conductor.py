@@ -929,12 +929,13 @@ def warn_sheet_planes_inside_dielectric(sheets, eps_r) -> None:
         k = int(sp.plane)
         if k <= 0 or k >= eps.shape[a]:
             continue
-        foot = np.asarray(sp.footprint, dtype=bool)
-        if not foot.any():
+        from rfx.boundaries.pec import SheetFootprint
+        foot = sp.footprint
+        if not np.any(foot):
             continue
         below = np.take(eps, k - 1, axis=a)
         above = np.take(eps, k, axis=a)
-        sel = np.any(foot, axis=a)
+        sel = foot.mask if isinstance(foot, SheetFootprint) else np.any(foot, axis=a)
         if not sel.any():
             continue
         same = np.isclose(below, above, rtol=0.0, atol=1e-12)

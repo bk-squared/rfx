@@ -57,7 +57,7 @@ def _entity_mask(entry, sim, grid, nonuniform, *, pec_volume: bool = False, reco
                if row.label == f"{prefix}[{index}]")
     if row.mask_error is not None:
         raise ValueError(row.mask_error)
-    return row.mask
+    return vars(row)['mask']
 
 
 def _declared_material(sim, name):
@@ -296,8 +296,7 @@ def fidelity_report(sim, print_report: bool = True):
         boxlike = type(entry.shape).__name__ == "Box"
         pec_assembled = kind_src == "geometry" and assembled_as_pec(sim, entry)
         sheet_spec = geometry.sheet
-        sheet_fp = (np.asarray(sheet_spec.footprint, dtype=bool)
-                    if sheet_spec is not None else None)
+        sheet_fp = sheet_spec.footprint if sheet_spec is not None else None
         mask = _entity_mask(entry, sim, grid, nonuniform, record=record)
         mask = mask if mask is not None else np.zeros(eps.shape, bool)
         item = dict(entity=name, material=_declared_material(sim, mat_name),
@@ -359,10 +358,10 @@ def fidelity_report(sim, print_report: bool = True):
                         "declared span — rfx.grid.cells_spanning absorbs "
                         "float dust in domain/dx, so a shortfall with that "
                         "in place has another cause")))
-        if mat_name not in ("pec", "lossy-sheet"):
+        _declared_sigma = float(item["material"].get("sigma", 0.0) or 0.0)
+        if mat_name not in ("pec", "lossy-sheet") and _declared_sigma < 1e6 and sheet_fp is None:
             pec_frac = float(np.mean(pec_mask[mask]))
-            _declared_sigma = float(item["material"].get("sigma", 0.0) or 0.0)
-            if pec_frac > 1e-9 and _declared_sigma < 1e6:
+            if pec_frac > 1e-9:
                 item["findings"].append(dict(
                     kind="claimed-by-conductor",
                     detail=f"{100 * pec_frac:.1f}% of this dielectric's cells "
@@ -460,7 +459,7 @@ def fidelity_report(sim, print_report: bool = True):
             else:
                 normal = int(table_rows[geometry.label].plane[0])
                 pec_faces_by_entity[i] = (
-                    normal, np.flatnonzero(_sheet_contact_faces(sheet_fp, normal)))
+                    normal, _sheet_contact_faces_flat(sheet_fp, normal))
         pad_hit = []
         for a in range(3):
             idx = np.where(mask.any(axis=tuple(x for x in range(3) if x != a)))[0]
@@ -599,7 +598,7 @@ def fidelity_report(sim, print_report: bool = True):
         if sheet_spec is not None:
             a, k = sheet_spec.normal_axis, sheet_spec.plane
             z_k = float(nodes[a][k])
-            n_nodes = int(np.asarray(sheet_spec.footprint).sum())
+            n_nodes = int(sheet_spec.footprint.sum())
             mid = 0.5 * (item["declared_lo"][a] + item["declared_hi"][a])
             from rfx._internal._periodic import plane_coordinate
             matched_mid = plane_coordinate(grid, a, mid)
@@ -855,3 +854,13 @@ def _sheet_contact_faces(footprint, normal):
         shifted[tuple(low)] = metal[tuple(high)]
         metal &= shifted
     return metal
+
+
+def _sheet_contact_faces_flat(footprint, normal):
+    """C-order metal face indices from four plane corners without a grid copy."""
+    from rfx.boundaries.pec import SheetFootprint, SparsePlaneMask
+    if isinstance(footprint, SheetFootprint) and footprint.normal_axis == normal:
+        return SparsePlaneMask.from_footprint(footprint).contact_faces_flat(normal)
+    if isinstance(footprint, SparsePlaneMask):
+        return footprint.contact_faces_flat(normal)
+    return np.flatnonzero(_sheet_contact_faces(footprint, normal))

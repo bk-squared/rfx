@@ -580,6 +580,7 @@ def _build_step_setup(
             )
             for wp in wire_port_sparams
         )
+        carry_init["_wire_sparam_comp"] = jax.tree.map(jnp.zeros_like, carry_init["wire_sparam_accs"])
         wire_sparam_meta = tuple(wire_port_sparams)
 
     wire_refplane_meta: tuple = ()
@@ -592,6 +593,7 @@ def _build_step_setup(
             )
             for rp in wire_refplane_sparams
         )
+        carry_init["_wire_refplane_comp"] = jax.tree.map(jnp.zeros_like, carry_init["wire_refplane_accs"])
         wire_refplane_meta = tuple(wire_refplane_sparams)
 
     lumped_sparam_meta: tuple = ()
@@ -604,6 +606,7 @@ def _build_step_setup(
             )
             for lp in lumped_port_sparams
         )
+        carry_init["_lumped_sparam_comp"] = jax.tree.map(jnp.zeros_like, carry_init["lumped_sparam_accs"])
         lumped_sparam_meta = tuple(lumped_port_sparams)
 
     flux_meta_8: tuple = ()

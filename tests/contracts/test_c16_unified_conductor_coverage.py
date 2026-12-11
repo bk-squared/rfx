@@ -316,3 +316,58 @@ def test_collapsed_tangent_keeps_the_fin_and_its_out_of_plane_edges():
     assert int(spec.edge_u.sum()) == 4
     edges = realized_pec_edge_masks(np.zeros(coords.shape, dtype=bool), sheets=[spec])
     assert int(np.asarray(edges[2]).sum()) == 5
+
+
+@pytest.mark.parametrize("periodic", [False, True])
+def test_subcell_sheet_report_matches_solver_stamp(periodic):
+    """A sub-cell slot leaves occupied endpoints without a conducting edge."""
+    from collections import namedtuple
+    from rfx.boundaries.pec import SheetFootprint, SheetSpec, apply_pec_edges, sheet_sparse_edge_masks
+    from rfx.boundaries.spec import BoundarySpec
+    from rfx.preflight.realization import _realized_edges_np
+
+    class SlottedSheet:
+        def bounding_box(self):
+            return (4 * MM, 4 * MM, 4.975 * MM), (12 * MM, 12 * MM, 5.025 * MM)
+
+        def mask_on_coords(self, x, y, z):
+            lo, hi = self.bounding_box()
+            inside = [(np.asarray(line) >= low) & (np.asarray(line) <= high)
+                      for line, low, high in zip((x, y, z), lo, hi)]
+            slot = (np.asarray(x) > 8.4 * MM) & (np.asarray(x) < 8.6 * MM)
+            return (inside[0] & ~slot)[:, None, None] & inside[1][None, :, None] & inside[2][None, None, :]
+
+    shape = SlottedSheet()
+    sim = (Simulation(10e9, DOMAIN, dx=MM, snap="declared",
+                      boundary=BoundarySpec(x="periodic", y="periodic", z="pec"))
+           if periodic else _sim())
+    sim.add_thin_conductor(shape)
+    record = sim.realized_geometry()
+    entity = record.entities[0]
+    assert isinstance(entity.sheet.footprint, SheetFootprint)
+    assert entity.mask[8:10, 4:13, 5].all()
+    assert not entity.edge_masks[0][8, 4:13, 5].any()
+    solved = sim._campaign_ctx().realized()
+    edges = _realized_edges_np(solved.pec_mask, solved.sheets, solved.wires,
+                               record.periodic, entity.mask.shape)
+    State = namedtuple("State", "ex ey ez")
+    state = State(*(np.ones(entity.mask.shape) for _ in range(3)))
+    stamped = apply_pec_edges(state, edges)
+    for reported, field in zip(entity.edge_masks, stamped, strict=True):
+        np.testing.assert_array_equal(reported, field == 0)
+
+    if periodic:
+        from dataclasses import replace
+        sp = solved.sheets[0]
+        rawless = replace(sp, unwrapped_footprint=None,
+                          edge_u=sp.edge_u[:-1, :-1], edge_v=sp.edge_v[:-1, :-1])
+        empty = SheetSpec(2, sp.plane + 1,
+                          SheetFootprint(sp.footprint.shape, 2, sp.plane + 1,
+                                         np.zeros_like(sp.footprint.mask)),
+                          unwrapped_footprint=SheetFootprint(
+                              sp.unwrapped_footprint.shape, 2, sp.plane + 1,
+                              np.zeros_like(sp.unwrapped_footprint.mask)))
+        own = sheet_sparse_edge_masks(rawless, entity.mask.shape, record.periodic)
+        mixed = _realized_edges_np(None, [rawless, empty], (), record.periodic, entity.mask.shape)
+        for sparse, dense in zip(own, mixed, strict=True):
+            np.testing.assert_array_equal(sparse, dense)

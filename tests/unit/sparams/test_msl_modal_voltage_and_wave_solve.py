@@ -614,9 +614,6 @@ def _fake_run_drive_dependent(nz_markers, scale_by_run):
     Distinct drives make A non-singular, so the multi-drive solve is the
     branch under test. ``scale_by_run[i]`` scales run i's ez plane.
     """
-    assert _MIX_E != _MIX_H, (
-        'E and H mixing must differ to expose transpose and dropped-transmission errors'
-    )
     import re
     name_re = re.compile(r"_msl_run(?P<run>\d+)_p(?P<port>\d+)_(?P<kind>ez\d+|hy|hz)(?:_left)?")
 

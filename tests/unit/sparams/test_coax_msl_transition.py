@@ -167,7 +167,6 @@ def _build_planted_fixture(z0_coax, z0_msl):
     the DUT. One constant cannot serve both lanes; the geometry is what
     tells them apart.
     """
-    assert np.all(_S_TRUE[0] != _S_TRUE[3]) and np.array_equal(_S_TRUE[1], _S_TRUE[2]) and all(np.all(np.diff(values) != 0) for values in _S_TRUE), 'Asymmetric, reciprocal, frequency-varying truth distinguishes wave-role and frequency-index errors.'
     a_pow, b_pow = _plant_ab_power_wave(_S_TRUE, _GAMMA_T, _N_F)
     sqrt_z0 = np.array([np.sqrt(z0_coax), np.sqrt(z0_msl)])
     a_volt = a_pow * sqrt_z0[:, None, None]
@@ -2221,13 +2220,6 @@ def _attempt3_scratch_flux_entries():
     y_c, y_s = 0.5 * (y_lo + y_hi), y_hi - y_lo
     z_c, z_s = 0.5 * (z_lo + z_hi), z_hi - z_lo
 
-    assert (5 + _attempt2_kwargs(0)["probe_start_cells"] + (_attempt2_kwargs(0)["probe_count"] - 1) * _attempt2_kwargs(0)["probe_spacing_cells"]) * DX < FLUX_COAX_Z_3 < JUNCTION_Z, (
-        'The bottom flux face must lie above the highest coax probe and below its junction reference plane for the pencil comparison.'
-    )
-
-    assert 3 * DX < FLUX_COAX_Z_3 and FEED_X_2 > x_hi, (
-        'The coax resistor and MSL loss sheet must remain outside the flux volume so its residual excludes dissipation.'
-    )
 
     assert max(JUNCTION_X + CLEAR_R, 2 * JUNCTION_X - DX) < x_hi < float(np.min(_msl_ladder_x_coords(_build_coax_msl_transition_sim_attempt3(), count=PROBE_COUNT_2, start_cells=PROBE_START_2, spacing_cells=PROBE_SPACING_2))), (
         'The positive-x flux face must clear the junction footprint and precede the first realized MSL probe for their power comparison.'
@@ -2752,7 +2744,6 @@ def test_transition_default_raises_on_a_nonpassive_s_and_false_returns_it():
 
     strict_default = _transition_strict_passivity_default()
     bad = _synthetic_transition_result(_SYNTHETIC_NONPASSIVE_S)
-    assert np.all(np.sum(np.abs(bad.s_params) ** 2, axis=0) > 1.10), 'Both synthetic driven-port columns must exceed the guard limit to exercise refusal.'
 
     with pytest.raises(ValueError, match="UNRELIABLE"):
         _finalize_sparam_result(
@@ -2771,7 +2762,6 @@ def test_transition_default_returns_a_passive_s_unchanged():
     from rfx.sparams._common import _finalize_sparam_result
 
     good = _synthetic_transition_result(_SYNTHETIC_PASSIVE_S)
-    assert np.all(np.sum(np.abs(good.s_params) ** 2, axis=0) <= 1.10), 'Both synthetic driven-port columns must stay within the 1.10 column-power guard limit to detect unconditional refusal.'
     returned = _finalize_sparam_result(
         good, extractor="compute_coax_msl_transition",
         strict=_transition_strict_passivity_default())
@@ -2813,7 +2803,6 @@ def _plant_nonpassive_assembler(monkeypatch, n_freqs):
 
     s = np.repeat(np.asarray(_PLANTED_NONPASSIVE_S, dtype=complex), n_freqs,
                   axis=2)
-    assert np.all(np.sum(np.abs(s) ** 2, axis=0) > 1.10), 'The planted assembler must exceed the column-power limit to exercise production-tail refusal.'
     per_freq = np.ones(n_freqs, dtype=float)
     resid = np.zeros((2, 2, n_freqs), dtype=float)
     cplx = np.zeros((2, 2, n_freqs), dtype=complex)

@@ -915,6 +915,21 @@ Uniform single-device Bloch plane waves support incidence-angle gradients and an
 | Subgridded | ε·μr < 1 is refused conservatively where it is below the fine-grid threshold (0.9801 at the default step), including coarse cells; the refusal says “conservative on this path” for coarse cells. |
 | Conformal `cut_cell_floor` | ε·μr < 1 is refused, conservatively; the refusal says “conservative on this path”. |
 
+The eager `SParamProbe` updates, `extract_s_matrix`, `extract_s_matrix_wire`,
+`probe_loop`, `UniformSlabPorts.update`, `update_floquet_dft` and
+`update_overlap_dft` accumulate directly; `Simulation.run()` and
+`Simulation.forward()` use compensated port-spectrum accumulation.
+Compensated accumulation is verified on CPU and on an RTX A6000
+(2026-12-09, float32, JAX 0.10.2): the accumulator controls passed 14/14 and
+the live wire forward route passed 1/1 exactly; time and peak memory
+against the direct sum were 0.989 to 1.011 and 1.000 (bar 1.05).
+Measured in float32 on JAX 0.10.2 CPU, driver-vs-eager dump parity
+max|S_driver - S_eager| was 1.25e-7 (lumped) and 2.17e-7 (wire), both
+well below the 2e-3 parity bar. Active-case `Result.s_params` movement
+max|S_compensated - S_direct| was 5.96e-8 to 3.13e-7 across measured active
+lumped, wire, voltage-lock (uniform/graded wire/lumped), and no-RLC
+golden-forward cases.
+
 ## Features admitted on several devices
 
 These three declarations run on several devices on both meshes. Their

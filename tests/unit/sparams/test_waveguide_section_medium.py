@@ -557,3 +557,17 @@ def test_vacuum_reference_sim_for_filled_ports_refused():
     reference=guide()
     with pytest.raises(ValueError,match="share its port's medium"):
         execute(sim,'compute_waveguide_s_matrix',normalize='flux',port_reference_sims=[reference,reference])
+
+
+def test_y_normal_aperture_axes_and_forward_flux():
+    sim = guide(axis="y")
+    grid = sim._build_grid()
+    cfg = sim._build_waveguide_port_config(sim._waveguide_ports[0], grid,
+                                            np.array([8e9, 10e9]), 2)
+    assert (cfg.e_u_component, cfg.e_v_component) == ("ex", "ez")
+    assert (cfg.h_u_component, cfg.h_v_component) == ("hx", "hz")
+    assert np.asarray(cfg.ey_profile).shape == (12, 6)
+    flux = np.sum((np.asarray(cfg.ez_profile) * np.asarray(cfg.hy_profile)
+                   - np.asarray(cfg.ey_profile) * np.asarray(cfg.hz_profile))
+                  * np.asarray(cfg.aperture_dA))
+    assert flux == pytest.approx(1., rel=1e-6)

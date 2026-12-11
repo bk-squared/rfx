@@ -445,7 +445,7 @@ def _make_step_fn(ctx):
             )
 
         if n_lumped_sparams > 0:
-            v_dft, i_dft = accumulate_lumped_sparam_dft(
+            v_dft, i_dft, v_comp, i_comp = accumulate_lumped_sparam_dft(
                 carry=carry,
                 dt=dt,
                 dx_f=dx_f,
@@ -592,6 +592,8 @@ def _make_step_fn(ctx):
         if n_lumped_sparams > 0:
             new_carry["lumped_sparam_v"] = v_dft
             new_carry["lumped_sparam_i"] = i_dft
+            new_carry["_lumped_sparam_v_comp"] = v_comp
+            new_carry["_lumped_sparam_i_comp"] = i_comp
         if use_ntff:
             new_carry["ntff"] = ntff_new
 

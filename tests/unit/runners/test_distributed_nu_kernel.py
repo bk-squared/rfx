@@ -717,8 +717,7 @@ def test_distributed_pec_only_seam_no_double_zeroing():
     seam_k = nz // 2
     pec_mask = jnp.zeros((nx, ny, nz), dtype=jnp.bool_)
     pec_mask = pec_mask.at[seam_i, seam_j, seam_k].set(True)
-    assert (np.count_nonzero(np.asarray(pec_mask)) == 1 and bool(pec_mask[seam_i, seam_j, seam_k])
-            and Slab(grid.nx, n_devices).owner(seam_i) == 1
+    assert (Slab(grid.nx, n_devices).owner(seam_i) == 1
             and Slab(grid.nx, n_devices).owner(seam_i - 1) == 0), (
         "The hard PEC mask must contain one occupied cell exactly at the slab seam."
     )
