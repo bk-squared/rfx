@@ -116,35 +116,16 @@ def sheet_plane_from_shape(shape, coords: GridCoords, cell_sizes=None, *,
                            normal_axis=None, name=None, lane: str = "",
                            refuse_thick: bool = False, grid=None, nominal_grid=None):
     """Resolve a nonempty sheet's node plane without a volume footprint."""
-    from rfx._internal._periodic import _fill_image_range, periodic_mask
-    from rfx.geometry.rasterize_grid import _box_axis_closed, _local_cell
+    from rfx.geometry.coverage import sheet_edge_coverage
 
     setup = _sheet_plane_setup(
         shape, coords, cell_sizes, normal_axis=normal_axis, name=name, lane=lane,
         refuse_thick=refuse_thick, grid=grid, nominal_grid=nominal_grid)
-    _, cell_sizes, lo, hi, a, node_axes, requested_mid, plane = setup
-    periodic = getattr(grid, 'periodic_axes', '')
-    if getattr(shape, "corner_lo", None) is not None:
-        occupied = True
-        for t in range(3):
-            if t == a:
-                continue
-            line = node_axes[t]
-            d_t = _local_cell(line, cell_sizes[t], 0.5 * (lo[t] + hi[t]))
-            images = (_fill_image_range(grid, shape, t, closed_footprint=True)
-                      if 'xyz'[t] in periodic else (0,))
-            folded = np.zeros(len(line), dtype=bool)
-            for k in images:
-                sample = line + k * float(grid.domain[t]) if k else line
-                folded |= np.asarray(_box_axis_closed(sample, lo[t], hi[t], d_t))
-            occupied = occupied and bool(folded.any())
-    else:
-        sample_coords = [np.asarray(n, dtype=np.float64) for n in node_axes]
-        sample_coords[a] = np.asarray([requested_mid], dtype=np.float64)
-        cross = np.asarray(periodic_mask(
-            grid, shape, sample_coords, axes=tuple(t for t in range(3) if t != a),
-            closed_footprint=True), dtype=bool)
-        occupied = bool(cross.any())
+    _, sizes, _, _, a, node_axes, _, plane = setup
+    coverage = sheet_edge_coverage(
+        shape, grid, normal_axis=a, plane=node_axes[a][plane],
+        coords=node_axes, cell_sizes=sizes)
+    occupied = bool(coverage.footprint.any())
     if not occupied:
         raise ValueError(
             f"sheet {name!r}: the footprint rasterizes to ZERO nodes on this "

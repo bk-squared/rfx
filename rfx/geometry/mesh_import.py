@@ -181,6 +181,94 @@ class MeshShape:
         lo, hi = self.bounding_box()
         return float(min(hi[i] - lo[i] for i in range(3)))
 
+    def _projected_triangles(self, normal_axis):
+        tangents = [a for a in range(3) if a != normal_axis]
+        return np.asarray(self._mesh.triangles, dtype=float)[:, :, tangents]
+
+    def projected_segments_on_plane(self, normal_axis, u_coords, v_coords):
+        """Return merged intervals of the projected mesh on each Yee line."""
+        triangles = self._projected_triangles(normal_axis)
+
+        def intervals(lines, tris):
+            low, high = tris[:, :, 1].min(axis=1), tris[:, :, 1].max(axis=1)
+            for line in lines:
+                tol = 16 * np.finfo(float).eps * max(abs(line), np.max(np.abs(tris)), 1e-30)
+                hits = []
+                for tri in tris[(low <= line + tol) & (high >= line - tol)]:
+                    points = []
+                    for first, last in zip(tri, np.roll(tri, -1, axis=0)):
+                        a, b = first[1] - line, last[1] - line
+                        if abs(a) <= tol:
+                            points.append(first[0])
+                        if (a < -tol and b > tol) or (b < -tol and a > tol):
+                            points.append(first[0] + a / (a - b) * (last[0] - first[0]))
+                    if points:
+                        hits.append((min(points), max(points)))
+                merged: list[tuple[float, float]] = []
+                for lo, hi in sorted(hits):
+                    if merged and lo <= merged[-1][1] + tol:
+                        merged[-1] = (merged[-1][0], max(hi, merged[-1][1]))
+                    else:
+                        merged.append((lo, hi))
+                yield merged
+
+        return intervals(v_coords, triangles), intervals(u_coords, triangles[:, :, ::-1])
+
+    def projected_edge_coverage(self, normal_axis, u_coords, v_coords):
+        """Mark edges with their whole length in the projected mesh."""
+        from rfx._internal._grid_metric import node_tie_tol
+
+        def cover(nodes, intervals):
+            left, right = nodes[:-1], nodes[1:]
+            widths = right - left
+            tolerance = node_tie_tol(left, widths, nodes.dtype)
+            covered = []
+            for row in intervals:
+                length = np.zeros_like(widths)
+                for lo, hi in row:
+                    length += np.maximum(0., np.minimum(right, hi) - np.maximum(left, lo))
+                covered.append(length >= widths - tolerance)
+            return np.asarray(covered, dtype=bool).T
+
+        along_u, along_v = self.projected_segments_on_plane(normal_axis, u_coords, v_coords)
+        return cover(u_coords, along_u), cover(v_coords, along_v).T
+
+    def footprint_area(self, normal_axis):
+        """Integrate projected interval unions exactly between topology changes.
+
+        Vertices and every segment intersection partition the scan axis into
+        slabs where the union length is linear. Midpoint quadrature is exact
+        on each slab, including disconnected components and interior holes.
+        """
+        triangles = self._projected_triangles(normal_axis)
+        sides = np.roll(triangles, -1, axis=1) - triangles
+        def cross(a, b):
+            """Return the signed planar cross product."""
+            return a[..., 0] * b[..., 1] - a[..., 1] * b[..., 0]
+
+        triangles = triangles[np.abs(cross(sides[:, 0], sides[:, 1])) > 0]
+        if not len(triangles):
+            return 0.0
+        starts = triangles.reshape(-1, 2)
+        vectors = (np.roll(triangles, -1, axis=1) - triangles).reshape(-1, 2)
+        breaks = list(starts[:, 1])
+        for i, (origin, direction) in enumerate(zip(starts, vectors)):
+            others = vectors[i + 1:]
+            delta = starts[i + 1:] - origin
+            denominator = cross(direction, others)
+            valid = denominator != 0
+            t = np.divide(cross(delta, others), denominator,
+                          out=np.zeros_like(denominator), where=valid)
+            u = np.divide(cross(delta, direction), denominator,
+                          out=np.zeros_like(denominator), where=valid)
+            hit = valid & (t > 0) & (t < 1) & (u > 0) & (u < 1)
+            breaks.extend(origin[1] + t[hit] * direction[1])
+        breaks = np.unique(breaks)
+        mids = 0.5 * (breaks[:-1] + breaks[1:])
+        intervals, _ = self.projected_segments_on_plane(normal_axis, [], mids)
+        lengths = np.asarray([sum(hi - lo for lo, hi in row) for row in intervals])
+        return float(np.dot(np.diff(breaks), lengths))
+
     def mask_on_coords(self, x, y, z):
         """(Nx, Ny, Nz) bool occupancy at cell centres via point-in-mesh containment.
 
