@@ -411,7 +411,7 @@ def _validate_cfg_pec_realization(self, _w, ctx) -> None:
         text = (
             f"{e.label} '{e.name}' cannot be realized on this lattice "
             f"and run()/forward() will raise: {msg} (lattice ownership "
-            "contract; preflight reports it here so the whole "
+            "contract, docs/public/model/conductors.mdx; preflight reports it here so the whole "
             "configuration is audited before the raise).")
         if "thinner than one cell" in msg:
             _w.warn(PreflightWarning(
@@ -461,7 +461,7 @@ def _validate_cfg_pec_realization(self, _w, ctx) -> None:
             f"{len(one_cell)} PEC volume(s) are exactly ONE cell thick "
             f"along some axis and are realized as a filled slab with "
             f"walls on BOTH faces (every E edge between the two faces "
-            f"is shorted; lattice ownership contract): "
+            f"is shorted; lattice ownership contract, docs/public/model/conductors.mdx): "
             + "; ".join(desc)
             + ". If this is foil (a ground plane, patch or trace), "
             "declare it as a SHEET — add_thin_conductor(shape), or a "
@@ -515,7 +515,7 @@ def _validate_cfg_pec_realization(self, _w, ctx) -> None:
     if rows:
         _w.warn(PreflightWarning(
           f"{len(sheets)} PEC sheet(s) realized (lattice ownership "
-          f"contract: one node plane each, closed footprint, "
+          f"contract, docs/public/model/conductors.mdx: one node plane each, closed footprint, "
           f"normal E through the plane live), {n_off} of them off their "
           f"declared mid-plane; worst first: {sheet_desc}. A sheet snaps to the "
           "node plane nearest its declared mid-plane (an exact half-cell "
@@ -629,7 +629,7 @@ def _validate_cfg_sheet_slot_vacuum(self, _w, ctx) -> None:
         "dielectric above starts at its top face), the node sampler "
         "is half-open [lo, hi) so neither box reaches the sheet's node "
         "plane, and a sheet owns no cell and writes no material "
-        "(lattice ownership contract) — so the one cell "
+        "(lattice ownership contract, docs/public/model/conductors.mdx) — so the one cell "
         "whose normal edge reads that node is vacuum in series with "
         "the cavity (a sheet-bounded 127um dielectric stack measured a "
         "17% excess in sum(d/eps), the series-capacitance electrical thickness). "
@@ -1543,7 +1543,7 @@ def _validate_cfg_off_lattice_design_edges(self, _w, ctx) -> None:
         "to its nearest E-node on this run's own node coordinates; a "
         "PEC volume's face realizes on the nearest node plane and a "
         "sheet footprint on the nodes it covers (lattice ownership "
-        "contract). Reported residuals describe "
+        "contract, docs/public/model/conductors.mdx). Reported residuals describe "
         "declared-face alignment only. A sheet's extent can change "
         "by more than this nearest-node residual, and an extent "
         "change involves both faces. Read the realized bounds from "

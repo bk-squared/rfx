@@ -61,7 +61,8 @@ values are compared with tests._structured_snapshot's numeric tolerance.
 The baseline data below retains the historical code-motion coverage.
 
 SNAPSHOT CHANGE, 2026-12-11 (#3237). Preflight messages no longer cite internal note paths, so the
-numbers parsed from their text lose 20260906 (61 issues), 636 and 808 (one each), the digits of those paths.
+numbers parsed from their text lose 20260906 (61 issues), 636 and 808 (one each), the digits of those paths,
+and pec_box_subcell loses 1.5, a section number of the removed note.
 No other field moves; regenerated with RFX_PREFLIGHT_SNAPSHOT_UPDATE=1.
 
 Update with RFX_PREFLIGHT_SNAPSHOT_UPDATE=1 only after an intentional change

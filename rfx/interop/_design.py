@@ -1330,7 +1330,7 @@ def simulation_from_design(document: Any) -> Any:
         if schema == "rfx-design-ir/v1":
             legacy = (
                 "; v1 geometry entries carried the per-entry 'two-plane' "
-                "realization flag, which the lattice ownership contract "
+                "realization flag, which the lattice ownership contract (docs/public/model/conductors.mdx) "
                 "removed — a "
                 "one-cell PEC Box is a volume with both faces now, and a "
                 "zero-thickness Box is a sheet. Re-export the design from "

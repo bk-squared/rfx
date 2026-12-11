@@ -18,8 +18,7 @@
         "numbers": [
           0.0,
           0.0002,
-          0.0005,
-          1.5
+          0.0005
         ],
         "severity": "error",
         "source": "_validate_cfg_pec_realization"

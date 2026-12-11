@@ -432,7 +432,7 @@ def wire_path_edge_masks(nodes, shape):
             raise ValueError(
                 f"PolylineWire segment {a} -> {b} is not axis-aligned; only "
                 "axis-aligned segments are supported (lattice ownership "
-                "contract §1.4). Split the segment into axis-aligned legs.")
+                "contract, docs/public/model/conductors.mdx). Split the segment into axis-aligned legs.")
         ax = moving[0]
         lo, hi = sorted((a[ax], b[ax]))
         idx = [slice(v, v + 1) for v in a]
