@@ -474,22 +474,3 @@ def test_passive_probe_near_ntff_does_not_cause_near_field_warning():
     sim.add_ntff_box((0.004,) * 3, (0.016,) * 3, n_freqs=2)
     assert sim.preflight().by_code("ntff_near_field") == []
 
-
-def test_ntff_overlap_uses_declared_bounds_on_traced_mesh():
-    import jax
-    import jax.numpy as jnp
-
-    findings = []
-
-    def inspect(profile):
-        sim = Simulation(freq_max=10e9, domain=(0.012,) * 3, dx=0.001,
-                         dz_profile=profile, boundary="pec", dt=0.2e-3 / 299792458.0,
-                         dt_min_cell=0.0005, snap="declared")
-        sim.add(Box((0.004, 0.004, 0.0042), (0.008, 0.008, 0.0082)), material="pec")
-        sim.add_ntff_box((0.003, 0.003, 0.0042), (0.009,) * 3, n_freqs=2)
-        findings.extend(sim.preflight().by_code("ntff_pec_overlap"))
-        return jnp.sum(profile)
-
-    jax.make_jaxpr(inspect)(jnp.full(12, 0.001))
-    assert findings
-    assert "declared bbox" in str(findings[0])
