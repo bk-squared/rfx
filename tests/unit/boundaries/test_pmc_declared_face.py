@@ -110,7 +110,7 @@ def test_collapsed_axis_has_no_high_ghost_coefficient():
 def test_graded_boundary_setup_selects_odd_magnetic_image() -> None:
     from rfx.boundaries.setup import nonuniform_boundaries
 
-    grid = model(graded=True)._build_grid()
+    grid = model(graded=True)._build_nonuniform_grid()
     setup = nonuniform_boundaries(grid, "", {"x_hi", "y_lo", "y_hi", "z_lo", "z_hi"}, {"x_lo"})
     boundary = setup[5]
     h = jnp.arange(np.prod(grid.shape), dtype=jnp.float32).reshape(grid.shape) + 1
