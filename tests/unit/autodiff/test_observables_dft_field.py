@@ -568,3 +568,14 @@ def test_run_distributed_dft_planes_match_native(record_property):
         relative_error = np.max(np.abs(a - b)) / np.max(np.abs(b))
         record_property(f"{name}_relative_error", float(relative_error))
         assert relative_error <= 1e-4, (name, relative_error)
+
+
+def test_field_softmax_float32_beta_overflow_boundary():
+    field = np.float32(1e-11)
+    energy = float(field) ** 2
+    threshold = float(np.finfo(np.float32).max) * energy
+    result = _fake_result(p=jnp.asarray([field], dtype=jnp.complex64))
+    for beta in (threshold / 2, threshold * 2):
+        value = float(field_softmax('p', beta=beta)(result))
+        assert np.isfinite(value)
+        assert value == pytest.approx(energy, rel=1e-5, abs=0)
