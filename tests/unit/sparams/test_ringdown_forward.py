@@ -44,8 +44,8 @@ steps; JAX 0.10.2 / 0.4.33), 1.5e-6 / 1.8e-6 (graded, 2500 steps) and at most
 3.0e-6 on a three-cell port, where run()'s own complex64 accumulator round-off
 in Result.s_params is 2.4e-6 (uniform) and 4.7e-6 (graded); the bar is 5x the
 largest. ``BAR_VALUE_F32_INCIDENT``: the same difference per bin in units of the
-peak incident wave, |S_fwd - S_run| |a| / max|a| with a = V_port + Z0 I,
-measured 6.7e-8 .. 2.4e-7 on the bandwidth-0.42 pulse (a bin driven at 3.6e-4 of
+peak incident wave, |S_fwd - S_run| |a| / max|a| with a = V_port + Z0 I
+(float32 rounding in V and I divided by the incident wave), measured 6.7e-8 .. 2.4e-7 on the bandwidth-0.42 pulse (a bin driven at 3.6e-4 of
 the peak); the bar is about 6x. ``WEAK_BIN_K``: K in the weak-bin bar
 max(own, K eps32 / a_rel), twice the measured maximum of err a_rel / eps32
 (1.416), rounded up. ``BAR_VALUE_X64``: the same under scoped x64 (the map in
@@ -93,7 +93,6 @@ def _run_kw(lane):
 def _as_run_layout(lane, s):
     s = np.asarray(s)
     return s
-
 
 
 @functools.lru_cache(maxsize=None)
@@ -218,7 +217,6 @@ def test_ringdown_none_stages_the_same_program(lane):
     assert j_ring.count("callback") > j_none.count("callback")
 
 
-
 def test_the_report_is_none_while_traced():
     sim = _box("uniform")
     seen = {}
@@ -267,7 +265,6 @@ def test_a_jitted_long_record_reads_w0_ok(lane, bins, n):
     assert out.report is rep, "the report is computed once"
     assert rep.completed and w0.ok and w0.value <= rd.W0_REL_BAR
     assert rep.witness("W1").ok and rep.witness("traced").ok
-
 
 
 def _wrong_h_loop(monkeypatch):
@@ -643,7 +640,6 @@ def test_the_gradient_witness_is_not_formed_when_the_long_completion_failed(monk
     assert "[window_start T, T]:" not in w.note and "against='longer_record'" in w.note
 
 
-
 def _case_distributed():
     return _box("graded"), {"distributed": True}, "distributed=True"
 
@@ -722,7 +718,6 @@ def test_a_run_that_stepped_at_another_dt_is_not_completed(monkeypatch):
         n_steps=1500, skip_preflight=True, port_s11_freqs=FREQS, eps_override=eps * p,
         ringdown=RingdownSpec()).ringdown.s_params)))(jnp.float32(1.0))
     assert np.isnan(float(g)), float(g)
-
 
 
 def _loss(S):
