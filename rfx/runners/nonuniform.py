@@ -70,7 +70,6 @@ def assemble_interface_eps_nu(sim, grid, materials, *, pec_mask, high_wall: tupl
     if any(d is None for d in (grid.dx_arr_f64, grid.dy_arr_f64, grid.dz_f64)):
         raise ValueError("interface_eps='dual_average' requires the exact float64 grid spine")
     widths = tuple(host_cells(grid, axis) for axis in "xyz")
-    # Reuse the production cells, including conductor continuation and CPML pads.
     eps = np.asarray(permittivity_without_lumped(materials), dtype=np.float64)
     volume_eps = eps
     live = np.ones(grid.shape, dtype=np.float64) if pec_mask is None else (~np.asarray(pec_mask)).astype(np.float64)
@@ -133,6 +132,8 @@ def build_nonuniform_grid(
     ``dt`` / ``dt_min_cell`` pin a concrete time step across a mesh
     deformation family — see :func:`rfx.nonuniform.make_nonuniform_grid`.
     ``nominal_profiles`` is handed to it unchanged.
+
+    Concrete mesh declarations retain concrete coordinates inside an outer JIT transform.
     """
     automatic = dx is None if automatic is None else automatic
     if dx is None:
@@ -144,7 +145,6 @@ def build_nonuniform_grid(
         pmc_faces=pmc_faces or (), periodic_axes=periodic_axes, face_layers=face_layers)
     kinds = axis_kinds(depths)
     profiles = dict(zip("xyz", (dx_profile, dy_profile, dz_profile)))
-    # Unsupported profiles retain their old grid until the lane's refusal.
     periodic_axes = "".join(a for a in periodic_axes if profiles[a] is None or (
         not is_tracer(profiles[a]) and np.all(np.asarray(profiles[a]) == np.asarray(profiles[a])[0])))
     implicit = "".join(a for a in periodic_axes if profiles[a] is None)
@@ -160,21 +160,11 @@ def build_nonuniform_grid(
                 raise ValueError(
                     f"periodic axis {axis!r}: declared period {length:.12g} m differs "
                     f"from realized period {len(profile) * spacing:.12g} m")
-    # judges a caller's z profile against the declared z; a column
-    # synthesised here rounds up to whole cells as the uniform grid does.
     snap = snap if dz_profile is not None else "declared"
     if dz_profile is None:
-        # Synthesise the uniform dz profile LOCALLY (pure) when only
-        # dx/dy are non-uniform. This used to be done at every
-        # forward()/run()/runner call site via
-        # ``sim._dz_profile = np.full(...)``, permanently mutating sim
-        # state as a side effect of execution (roadmap W1.3).
         nz_phys = realized_cells(domain[2], dx, kinds["z"])
         dz_profile = np.full(nz_phys, float(dx))
     domain_xy = (domain[0], domain[1])
-    # An outer jit must not turn a STATIC mesh into traced coordinates:
-    # conductor classification needs the same concrete lattice as preflight.
-    # Actual mesh design variables retain their differentiable build path.
     from contextlib import nullcontext
     traced = any(is_tracer(value) for value in (
         dx, dx_profile, dy_profile, dz_profile))
@@ -244,20 +234,18 @@ def _nu_flux_tangential_bounds(d_arr, pad_lo: int, pad_hi: int,
 
 
 def _range_to_slice_nu(grid, axis, value_range):
-    """Runner node aperture and physical span, shared with the geometry record."""
+    """Runner node aperture and physical span, shared with the geometry record.
+
+    Aperture coordinates start at the first interior face."""
     n_axis = grid.shape["xyz".index(axis)]
     pad_lo = getattr(grid, f"pad_{axis}_lo")
     pad_hi = getattr(grid, f"pad_{axis}_hi")
     d_np = host_cells(grid, axis, store=True)
-    # Cell-edge positions in physical coords (interior only, edge=0 at first
-    # interior face). Length = n_interior + 1.
     interior = interior_cells(d_np, pad_lo, pad_hi, periodic=axis in grid.periodic_axes)
     edges = np.insert(np.cumsum(interior), 0, 0.0)
     if value_range is None:
         return (pad_lo, n_axis - pad_hi), float(edges[-1])
     lo, hi = value_range
-    # Each end on the node pos_to_nu_index names (the tie rule),
-    # as the uniform builder puts it on round(lo/dx).
     from rfx.model.graded_grid import _axis_position_to_index
     lo_local = _axis_position_to_index(grid, axis, lo) - pad_lo
     hi_local = _axis_position_to_index(grid, axis, hi) - pad_lo
@@ -282,6 +270,8 @@ def _build_waveguide_port_config_nu(sim, entry, grid: NonUniformGrid,
     Mirrors the uniform-path ``Simulation._build_waveguide_port_config``
     but resolves indices and per-axis aperture spans against the
     NonUniformGrid (cumulative-sum cell edges).
+
+    Transverse mode slices count cells between the aperture's endpoint nodes.
     """
     from rfx.sources.waveguide_port import (
         WaveguidePort,
@@ -309,16 +299,8 @@ def _build_waveguide_port_config_nu(sim, entry, grid: NonUniformGrid,
         u_slice, a_span = _range_to_slice_nu(grid, "x", entry.x_range)
         v_slice, b_span = _range_to_slice_nu(grid, "y", entry.y_range)
 
-    # NODE span -> CELL span, same conversion and same reason as the uniform
-    # builder: ``_range_to_slice_nu`` reports the aperture as
-    # ``edges[hi] - edges[lo]``, i.e. the cells lo..hi-1, while
-    # ``WaveguidePort.u_slice`` is the field-array slice the transverse mode
-    # operator is sized from.
     u_slice, v_slice = _node_span_to_cell_span(u_slice), _node_span_to_cell_span(v_slice)
 
-    # Snapped source-plane physical coordinate (for waveguide_plane_positions).
-    # Use the cumulative cell-edge position corresponding to the snapped cell
-    # index along the port-normal axis.
     if normal_axis == "x":
         d_axis_np = host_cells(grid, "x", store=True)
     elif normal_axis == "y":
@@ -436,7 +418,6 @@ def _setup_msl_ports_nu(sim, grid, materials, materials_drive, sources,
             periodic=tuple(a in grid.periodic_axes for a in "xyz"), sheet_specs=sheet_specs), pec_edges=pec_edge_masks)
     original_edges = pec_edge_masks if geometry_edge_masks is None else geometry_edge_masks
     for _msl_port_index, pe in enumerate(sim._msl_ports):
-        # one shared projection of position -> port frame.
         mp = msl_port_from_entry(pe)
         port_mode = getattr(pe, "mode", "laplace")
         if port_mode == "eigenmode":
@@ -476,9 +457,6 @@ def _setup_msl_ports_nu(sim, grid, materials, materials_drive, sources,
             sources.defer(make_msl_port_sources,
                 grid if source_grid is None else source_grid, mp, n_steps=n_steps, mode_profile=mode_profile, dtype=resolve_coefficient_dtype(sim._precision),
             )
-        # Only the SUBSTRATE-NORMAL component: the edge the modal
-        # source drives.  The three-component form opened a
-        # width-long slot in the ground plane at the feed.
         conductors = clear_conductor_edges(
             conductors, list(_msl_yz_cells(grid, mp)),
             component=_msl_normal_component(mp),
@@ -579,13 +557,15 @@ def run_nonuniform_path(sim, *, diagnostics=(), n_steps, compute_s_params=None, 
     Returns
     -------
     Result
+
+    Notes
+    -----
+    Port drives use the final loaded electric update coefficient of their own edge.
     """
     from rfx._internal._precision import resolve_field_dtype
     field_dtype = resolve_field_dtype(sim._precision) or jnp.float32
     from rfx.runners._admission import refuse_mixed_waveguide_sources
     refuse_mixed_waveguide_sources(sim)
-    # The S-matrix calculator requests raw records, driving one port per run;
-    # ordinary run()/forward() instead form each port's S from this record.
     if sim._waveguide_ports and not waveguide_reference_only:
         from rfx.runners._admission import require_isolated_s_drive
         require_isolated_s_drive(sim)
@@ -597,12 +577,9 @@ def run_nonuniform_path(sim, *, diagnostics=(), n_steps, compute_s_params=None, 
     from rfx.measurement.decay import refuse_radiated_flux_stop
     refuse_radiated_flux_stop(radiated_flux_box, until_decay, sim._boundary)
 
-    # run()'s S for the port sets uniform run() scans: one drive per port through
-    # the shared driver (compute_lumped_wire_s_matrix_via_scan), not this record.
     from rfx.runners._admission import _s_matrix_ports, graded_lumped_default_s
     from rfx.measurement.port_s_contract import passive_record_diagnostic
-    passive_diagnostic = passive_record_diagnostic(sim)  # all-passive set: V/I kept, as uniform
-    # One excited lumped port alone reads S from the main record, as uniform run() does.
+    passive_diagnostic = passive_record_diagnostic(sim)
     single_lumped = (len(sim._ports) == 1 and sim._ports[0].extent is None
                      and sim._ports[0].is_port and sim._ports[0].excite)
     scan = (lane == "run_nonuniform" and not _drive_scan and compute_s_params is not False
@@ -613,7 +590,6 @@ def run_nonuniform_path(sim, *, diagnostics=(), n_steps, compute_s_params=None, 
     if scan:
         from rfx.runners._admission import refuse_foreign_s_drives
         refuse_foreign_s_drives(sim)
-        # The main record keeps its port records at the scan's bins; its S is not formed.
         from rfx.measurement.monitors import default_frequency_grid
         compute_s_params = True
         s_param_freqs = (s_param_freqs if s_param_freqs is not None
@@ -634,12 +610,9 @@ def run_nonuniform_path(sim, *, diagnostics=(), n_steps, compute_s_params=None, 
                 fields_only=lane == "run_nonuniform"):
             compute_s_params = False
 
-    # every single-device non-uniform solve (run AND forward) enters here
     from rfx.sources.tfsf import _refuse_extended_tfsf, is_oblique
     _refuse_extended_tfsf(sim._tfsf, "the non-uniform runner")
     sim._require_mode_the_nonuniform_lane_solves()
-    # compute_waveguide_s_matrix's graded branch reaches this lane without
-    # _dispatch_plan, so the lane refuses the refinement it drops.
     sim._require_no_refinement_on_the_nonuniform_lane()
     from rfx.api import Result
 
@@ -655,14 +628,6 @@ def run_nonuniform_path(sim, *, diagnostics=(), n_steps, compute_s_params=None, 
     _validate_interface_eps_nu(sim, subpixel_smoothing=subpixel_smoothing,
                                eps_override=eps_override)
 
-    # ---- design box: the fences only this lane can see ----
-    # Everything the resolved step context decides (the absorber, the
-    # source/wire-port/RLC cells, dispersion, subpixel eps, a sheet inside
-    # the box) is rfx.model.resolve_design_box's, from _build_nu_scan.
-    # These three are declarations that never reach it: a modal port writes
-    # its own E over a whole plane from a mode profile, and an MSL port
-    # REWRITES ``materials`` across its cross-section (_setup_msl_ports_nu)
-    # -- both from the background permittivity the box no longer carries.
     if design_box is not None:
         if sim._waveguide_ports:
             raise NotImplementedError(
@@ -684,13 +649,7 @@ def run_nonuniform_path(sim, *, diagnostics=(), n_steps, compute_s_params=None, 
                 "host loop, so there is no gradient tape for the box to "
                 "keep small. Use a fixed n_steps run.")
 
-    # Flux monitors: the NU scan body accumulates Poynting-flux DFTs (parity
-    # with the uniform path). Full-plane AND finite-region (``size=``)
-    # monitors are supported; the finite-region tangential CELL window is
-    # resolved against the graded cumulative cell edges in the monitor-build
-    # block below (``_nu_flux_tangential_bounds``, audit c/B1).
 
-    # ---- until_decay fences + sizing ----
     if until_decay is not None:
         if checkpoint_every is not None:
             raise NotImplementedError(
@@ -710,16 +669,8 @@ def run_nonuniform_path(sim, *, diagnostics=(), n_steps, compute_s_params=None, 
         from rfx.measurement.decay import refuse_windowed_flux
         refuse_windowed_flux(sim, "non-uniform")
 
-    # Step-count-sized builds use ``sizing_n``: on the decay path every
-    # source table / waveguide-port record buffer / DFT accumulator is
-    # allocated for the worst case (decay_max_steps) so nothing truncates
-    # before the stop fires; stopping early is safe (the waveguide
-    # post-scan rect DFT masks by n_steps_recorded, and the streaming
-    # DFT-plane / flux / wire-port accumulators simply stop accumulating).
     sizing_n = int(decay_max_steps) if until_decay is not None else n_steps
 
-    # Public run/forward lend their preflighted solve object; internal callers
-    # without one still use the same builder here.
     grid = conductors.grid if conductors is not None else sim._build_nonuniform_grid()
     _sheet_specs: list = []
     _pec_sheets: list = []
@@ -741,80 +692,27 @@ def run_nonuniform_path(sim, *, diagnostics=(), n_steps, compute_s_params=None, 
             debye_spec is not None or lorentz_spec is not None):
         raise ValueError("interface_eps='dual_average' cannot combine with Debye/Lorentz materials")
     if strip_sheet_impedance:
-        # operator-isolation control, used by the sheet negative
-        # controls and resonance A/B lock. A sigma override cannot remove
-        # this separate surface operator.
         _sheet_specs = []
 
-    # ``eps_override`` / ``sigma_override`` replace the assembled material
-    # arrays for the scan, and every source and port DRIVE is built from
-    # ``materials_drive``, which starts from the SAME arrays -- overridden,
-    # and traced when the override is. A drive pushes its current
-    # through the Cb = dt/(eps + sigma*dt/2) of the edge it feeds, so it has
-    # to read the permittivity the E update reads there. Built from the
-    # arrays as drawn, a device whose
-    # permittivity under the port came from the override was driven
-    # Cb_drawn/Cb_override times too hard: a layered substrate (eps_r
-    # 3.38/3.38/10.2 under a 50 ohm wire) supplied by override read S11
-    # 0.027 away from the same board declared as materials, +0.065 dB at
-    # 6 GHz, and any permittivity derivative taken through the override
-    # carried that ratio's derivative as a false amplitude term. The
-    # uniform ``forward()`` builds its drives from the traced overridden
-    # materials (``rfx/api/_execute.py``); a traced override now makes this
-    # lane's source table traced in the same way (``port_drive_waveform``,
-    # ``make_current_source`` and ``make_msl_port_sources`` stay in jnp
-    # for a tracer). A two-run
-    # reference (the waveguide S-matrix's vacuum override) likewise drives
-    # any current source through its own arrays; its modal port drives never
-    # read them. The one thing still read from the arrays as drawn is the
-    # MSL launch fixture's substrate eps_r (``_setup_msl_ports_nu``,
-    # ``drawn_eps_r``): a static mode shape, as on the uniform lane.
-    #
-    # ``materials_drive`` is not a frozen snapshot. Each port below
-    # stamps its termination conductance into BOTH copies. A port drives a
-    # current into an edge whose update coefficient Cb = dt/(eps + sigma*dt/2)
-    # includes that port's own conductance; a drive built without it
-    # injected (1 + sigma_port*dt/(2*eps)) times the declared current --
-    # 2.9 on a 50 ohm port across three 0.5 mm cells of eps_r 3.38 at the
-    # Courant step, so the absolute field depended on dt and on the dual
-    # cell sizes at the feed. S-parameters, ratios of two responses to one
-    # drive, hid it only where every cell of the port had the same factor;
-    # a layered substrate, graded cells or a lumped R/C under the port
-    # made the factors unequal and moved S11 too. The uniform lane builds
-    # its port sources after the stamp and never had this. On a concrete mesh the stamp is a host float and the copy stays
-    # concrete; on a traced mesh sigma_port is traced, and so is the
-    # drive, exactly as the E update is.
     materials_drive = materials
-    _drawn_eps_r = None     # only an override separates drawn from stepped
+    _drawn_eps_r = None
     if eps_override is not None or sigma_override is not None:
         _drawn_eps_r = materials.eps_r
-        # A whole-grid override REPLACES the array, so any lumped stamp that
-        # was folded into it is gone; its record goes with it, or the
-        # E update would add back a load the override does not carry.
         materials = apply_material_overrides(
             materials, eps_override=eps_override, sigma_override=sigma_override)
-        materials_drive = materials     # the drive sees the override
+        materials_drive = materials
     elif design_box is not None:
-        # The design permittivity
-        # sets the precision of the material arithmetic, exactly as an
-        # ``eps_override`` array does one branch up. Without it the two
-        # halves of one grid step at two precisions -- the float32 rounding
-        # of ``eps_r * EPS_0`` alone moves the field by ~1e-7 relative.
         materials = apply_material_overrides(materials, design_box=design_box)
 
     if pec_mask_override is not None:
         pec_mask = pec_mask_override if pec_mask is None else (pec_mask | pec_mask_override)
 
-    # realize (Mx, My, Mz) ONCE here with the grid's periodic
-    # flags, matching the seam convention of the 3-D NU step function.
-    # Port clearing, wire-port liveness and the sheet ctx all read
-    # THIS object from here on.
     _pec_sheets = tuple(_pec_sheets)
     _pec_wires = tuple(_pec_wires)
     conductors = kernel_conductors(sim, grid, materials, pec_mask,
         _pec_sheets, _pec_wires, periodic=tuple(a in grid.periodic_axes for a in "xyz"), sheet_specs=_sheet_specs, root=conductors)
     pec_edge_masks = conductors.pec_edges
-    _msl_geometry_edges = pec_edge_masks  # before ANY port clearing
+    _msl_geometry_edges = pec_edge_masks
     from rfx.measurement.prepared import attach_measurement
     attach_measurement(sim, conductors, n_steps=sizing_n, path=lane,
                        frequencies=(s_param_freqs if lane == 'fwd_nonuniform'
@@ -835,11 +733,6 @@ def run_nonuniform_path(sim, *, diagnostics=(), n_steps, compute_s_params=None, 
         from rfx.geometry.smoothing import refuse_pmc_smoothing
         refuse_pmc_smoothing(sim, grid)
 
-    # ── Subpixel smoothing on non-uniform mesh ─────────────────────────
-    # Builds Kottke tensor-averaged ε per E-component using per-axis
-    # cell-size arrays. Only the non-dispersive scan branch consumes
-    # ``aniso_eps`` (matches the uniform-path semantics — see
-    # rfx/simulation.py::_update_e_with_optional_dispersion).
     aniso_eps = None
     if subpixel_smoothing:
         from rfx.geometry.smoothing import compute_smoothed_eps_nonuniform
@@ -854,8 +747,6 @@ def run_nonuniform_path(sim, *, diagnostics=(), n_steps, compute_s_params=None, 
                     "would get scalar eps"},
             )
         else:
-            # The pairs carry the CPML/UPML pad continuation, the NU mirror of the two
-            # uniform sites. A shared builder keeps the three continuations consistent.
             from rfx.geometry.smoothing import (
                 smoothed_shape_pairs, warn_unextendable_shapes, warn_curved_high_contrast,
             )
@@ -880,10 +771,6 @@ def run_nonuniform_path(sim, *, diagnostics=(), n_steps, compute_s_params=None, 
         from rfx.geometry.rasterize_grid import unpadded_high_walls
         aniso_eps = assemble_interface_eps_nu(sim, grid, materials, pec_mask=pec_mask, high_wall=unpadded_high_walls(grid))
 
-    # Fold RLC R/C into materials before other port/source setup
-    # (mirrors the uniform path), including the drive's copy -- an
-    # R or C across a driven edge is part of that edge's Cb, and a drive
-    # built without it is off by the element's own (eps + sigma*dt/2) ratio.
     preparation = getattr(sim, "_terminal_preparation", None)
     if sim._lumped_rlc:
         from rfx.lumped import setup_rlc_materials
@@ -893,8 +780,6 @@ def run_nonuniform_path(sim, *, diagnostics=(), n_steps, compute_s_params=None, 
                    if preparation is not None else {}))
             materials_drive = setup_rlc_materials(grid, spec, materials_drive)
 
-    # Smoothing / dual averaging above builds only the volume tensor.
-    # Fold first, then put each capacitor on its own edge exactly once.
     from rfx.model.tensor_operands import finish_tensor_operands
     aniso_eps = finish_tensor_operands(materials, aniso_eps, None)
 
@@ -913,8 +798,6 @@ def run_nonuniform_path(sim, *, diagnostics=(), n_steps, compute_s_params=None, 
                           else compute_s_params))
     materials, materials_drive, conductors = (
         ports.materials, ports.materials_drive, ports.conductors)
-    # Wire publication leaves pec_edges unchanged; only lumped releases
-    # advance them inside assembly, as in the original port loop.
     pec_edge_masks = conductors.pec_edges
     wire_port_specs = ports.port_specs
     if scan:
@@ -941,9 +824,6 @@ def run_nonuniform_path(sim, *, diagnostics=(), n_steps, compute_s_params=None, 
                else field_index(grid, pe.position, pe.component))
         probes.append((*idx, pe.component))
 
-    # DFT plane probes — mirror the uniform-path setup in
-    # runners/uniform.py, but use pos_to_nu_index so the plane
-    # coordinate resolves on a possibly-graded mesh.
     dft_plane_probes = []
     if sim._dft_planes:
         from rfx.probes.probes import init_dft_plane_probe
@@ -971,13 +851,6 @@ def run_nonuniform_path(sim, *, diagnostics=(), n_steps, compute_s_params=None, 
                 )
             )
 
-    # Flux monitors. Full-plane monitors integrate the entire plane;
-    # finite-region (``size=``) monitors restrict the DFT accumulation to the
-    # CELL window whose cumulative face area matches the requested physical
-    # size, resolved against the graded cumulative cell edges via
-    # ``_nu_flux_tangential_bounds`` (audit c/B1). Tangential cell
-    # sizes are passed as per-cell arrays so a graded tangential axis is
-    # integrated correctly by FluxMonitor.dA.
     flux_monitor_objs = build_flux_monitor_cfgs_nu(sim, grid, sizing_n)
 
     sp_freqs = None
@@ -990,8 +863,6 @@ def run_nonuniform_path(sim, *, diagnostics=(), n_steps, compute_s_params=None, 
             from rfx.measurement.monitors import default_frequency_grid
             sp_freqs = default_frequency_grid(sim._freq_max, 50, host=True)
 
-    # Waveguide ports: build per-port config via NU-aware
-    # init_waveguide_port (duck-types on grid for per-axis widths).
     waveguide_port_cfgs = []
     if sim._waveguide_ports:
         for pe in sim._waveguide_ports:
@@ -1002,9 +873,6 @@ def run_nonuniform_path(sim, *, diagnostics=(), n_steps, compute_s_params=None, 
                 )
             )
 
-    # MSL ports — full cross-section distributed Ez feed (NU lane). Sources
-    # ride the generic point-source `sources` list; per-probe DFT planes are
-    # registered by compute_msl_s_matrix via add_dft_plane_probe.
     if getattr(sim, "_msl_ports", None):
         materials, conductors = _setup_msl_ports_nu(
             sim, grid, materials, materials_drive, sources, sizing_n,
@@ -1022,7 +890,6 @@ def run_nonuniform_path(sim, *, diagnostics=(), n_steps, compute_s_params=None, 
     materials = attach_run_tensor(materials, aniso_eps)
     sources = sources.resolve(materials)
 
-    # Lumped RLC: build per-element metadata + zero-init ADE states
     rlc_metas: tuple = ()
     rlc_states_init: tuple = ()
     if sim._lumped_rlc:
@@ -1031,24 +898,12 @@ def run_nonuniform_path(sim, *, diagnostics=(), n_steps, compute_s_params=None, 
         rlc_metas = tuple(
             build_rlc_meta(grid, spec, materials) for spec in sim._lumped_rlc
         )
-        # at most one element with its own solve per realized edge.
         refuse_stacked_solved_elements(sim._lumped_rlc, rlc_metas)
         rlc_states_init = tuple(init_rlc_state(dtype=rlc_carry_dtype(rlc_metas, field_dtype)) for _ in sim._lumped_rlc)
 
-    # Debye/Lorentz coefficients, AFTER the last stamp into ``materials``
-    # (the wire, lumped and MSL port loads above), as the uniform lane builds
-    # them. With a dispersive material anywhere in the model the E update runs
-    # on these coefficients alone and never reads ``materials.sigma``:
-    # built before the port stamps they left every port unterminated, and a
-    # 50 ohm and a 5000 ohm port gave the same waveform.
     debye, lorentz = init_graded_dispersion(
         materials, source_grid.dt, grid.periodic_axes, debye_spec, lorentz_spec, field_dtype)
 
-    # Optional per-waveguide-port Poynting flux monitors at each port's
-    # probe plane. Built from the same
-    # cfg geometry the uniform ``extract_waveguide_s_matrix_flux`` uses,
-    # but with per-cell tangential cell-size arrays so a graded tangential
-    # axis integrates correctly via FluxMonitor.dA.
     wg_flux_monitors = []
     if attach_waveguide_flux and waveguide_port_cfgs:
         from rfx.measurement.flux_weights import grid_flux_monitor
@@ -1069,11 +924,6 @@ def run_nonuniform_path(sim, *, diagnostics=(), n_steps, compute_s_params=None, 
                 )
             )
 
-    # TFSF plane-wave source. Scope: axis-aligned +x / -x incidence with
-    # angle_deg=0; the 1D auxiliary grid runs on the realized x cells
-    # (tfsf_from_declaration, which also refuses traced x). Oblique angles (2D auxiliary grid)
-    # and +z / -z incidence (which would require a z-nonuniform 1D aux)
-    # are rejected here with actionable messages.
     tfsf_pair = None
     if sim._tfsf is not None:
         entry = sim._tfsf
@@ -1109,8 +959,6 @@ def run_nonuniform_path(sim, *, diagnostics=(), n_steps, compute_s_params=None, 
         sim._validate_tfsf_vacuum_boundary(
             materials, tfsf_pair[0], nonvacuum_masks=tuple(nonvacuum))
 
-    # Share the box builder with the realized-geometry record, including
-    # periodic extent endpoints and the face-centre sampling margin.
     ntff_box = None
     ntff_data_init = None
     if sim._ntff is not None:
@@ -1118,10 +966,6 @@ def run_nonuniform_path(sim, *, diagnostics=(), n_steps, compute_s_params=None, 
         ntff_box = make_ntff_box(grid, *sim._ntff)
         ntff_data_init = init_ntff_data(ntff_box, field_dtype=field_dtype)
 
-    # In-loop block current moments (rfx.current_moments), realized against
-    # the grid the solve actually builds.
-    #
-    # The monitor receives the same effective flags as the graded step.
     from rfx.current_moments import monitor_for_simulation as _cm_for_sim
     current_moments = _cm_for_sim(
         sim, grid, periodic=tuple(a in grid.periodic_axes for a in "xyz"), conductors=conductors,
@@ -1130,15 +974,8 @@ def run_nonuniform_path(sim, *, diagnostics=(), n_steps, compute_s_params=None, 
                    "pec_occupancy": pec_occupancy_override,
                    "design_box": design_box})
 
-    # assemble the surface-impedance sheet ctx from the specs the
-    # assembler emitted, against the FINAL realized PEC edges of this run
-    # (PEC wins on overlapping edges). Crossing-normal refusal lives in the
-    # builder.
     sheet_ctx = conductors.sheet_context(pec_edge_masks)
     if sheet_ctx is not None:
-        # v1 fences (loud, never silent): the sheet operator replaces the
-        # standard E update at its edges, which is only correct against the
-        # plain isotropic update_e_nu path.
         if aniso_eps is not None:
             raise ValueError(
                 "surface-impedance (surface_impedance_f0) sheets combined "
@@ -1149,8 +986,6 @@ def run_nonuniform_path(sim, *, diagnostics=(), n_steps, compute_s_params=None, 
 
     sheet_ctx = build_wall_operator(sim, conductors, sheet_ctx, lane=lane)
 
-    # Every declared input this lane does not carry is refused here, after
-    # the specific refusals above and before the first step.
     from rfx.runners._admission import admit
     from rfx.boundaries.graded_periodic import admit_graded_periodic
     admit_graded_periodic(sim)
@@ -1165,8 +1000,6 @@ def run_nonuniform_path(sim, *, diagnostics=(), n_steps, compute_s_params=None, 
     conductors, pec_occupancy_override = prepare_port_occupancy(
         conductors, waveguide_port_cfgs, pec_occupancy_override, None, sim=sim, sheet_operator=sheet_ctx)
     if pinned_sheet_layout:
-        # The waveguide entries are published on a copy for this check only, so
-        # the solved product is the one the same drawing gets without a layout.
         from rfx.model.conductors import waveguide_port_stage
         released = conductors
         for index, config in enumerate(waveguide_port_cfgs):
@@ -1219,8 +1052,6 @@ def run_nonuniform_path(sim, *, diagnostics=(), n_steps, compute_s_params=None, 
         waveguide_ports=waveguide_port_cfgs)
     del materials, materials_drive, _drawn_eps_r, ports
     if stop_fn is not None:
-        # the chunked loop of the progress route (energy stop
-        # off, min_steps past the end) with the caller's stop check.
         if until_decay is not None or checkpoint_every is not None or n_warmup:
             raise NotImplementedError(
                 "run_nonuniform_path(stop_fn=...) does not combine with "
@@ -1255,17 +1086,11 @@ def run_nonuniform_path(sim, *, diagnostics=(), n_steps, compute_s_params=None, 
             **_shared_run_kwargs,
         )
     elif until_decay is not None:
-        # The energy stop reads W only after every drive built above has ended.
         from rfx.measurement.decay import advisory_inputs
         from rfx.measurement.record_end import drive_end
         n_end = (drive_end(source_grid, decay_max_steps, sources=sources, tfsf=tfsf_pair,
                            waveguide_ports=waveguide_port_cfgs)
                  if until_decay > 0 else None)
-        # chunked host loop with the interior-energy stop. The
-        # fences above already rejected checkpoint_every / n_warmup /
-        # non-rect flux windows; ``checkpoint`` is accepted-and-ignored
-        # (forward-only host loop — mirrors uniform run_until_decay's
-        # treatment of the grad-tape flag).
         r = prepared_step.advance(stepping_product, run_nonuniform_until_decay,
             grid, None,
             decay_by=until_decay,
@@ -1284,11 +1109,6 @@ def run_nonuniform_path(sim, *, diagnostics=(), n_steps, compute_s_params=None, 
         )
     elif (report_every is not None and not checkpoint
           and checkpoint_every is None and not n_warmup):
-        # on the NU lane: drive the SAME chunked host loop the decay
-        # stop uses, with the stop disabled (decay_by=0.0 is that loop's
-        # documented forced-N escape) and min_steps past the end so no
-        # energy check ever runs. Chunk re-entry threads the full carry
-        # (bit-identity locked by tests/unit/nonuniform/test_nu_progress_chunking.py).
         from rfx.progress import validate_report_every
         _re = validate_report_every(report_every, n_steps=n_steps)
         r = prepared_step.advance(stepping_product, run_nonuniform_until_decay,
@@ -1329,7 +1149,6 @@ def run_nonuniform_path(sim, *, diagnostics=(), n_steps, compute_s_params=None, 
     if scan:
         from rfx.probes.sparam_driver import compute_lumped_wire_s_matrix_via_scan
         from rfx.measurement.decay import drive_steps
-        # The main record's bins, as a record-read run() reports them.
         s_params, _, s_settling = compute_lumped_wire_s_matrix_via_scan(
             sim, freqs_out, n_steps=drive_steps(r, n_steps, until_decay=until_decay, decay_max_steps=decay_max_steps),
             conformal_pec=conformal_pec, return_settling=True,
@@ -1343,8 +1162,6 @@ def run_nonuniform_path(sim, *, diagnostics=(), n_steps, compute_s_params=None, 
         waveguide_reference_only=waveguide_reference_only,
     )
 
-    # Repack DFT planes into {name: DFTPlaneProbe} dict to match
-    # the uniform path's Result schema.
     dft_planes_dict = None
     if sim._dft_planes and "dft_planes" in r:
         dft_planes_dict = {
@@ -1352,23 +1169,15 @@ def run_nonuniform_path(sim, *, diagnostics=(), n_steps, compute_s_params=None, 
             for entry, probe in zip(sim._dft_planes, r["dft_planes"])
         }
 
-    # Extract per-waveguide-port Poynting flux spectra.
     waveguide_port_flux_result = None
     if attach_waveguide_flux and wg_flux_monitors and "flux_monitors" in r:
         from rfx.probes.probes import flux_spectrum
         n_sim_flux = len(flux_monitor_objs)
         wg_final = r["flux_monitors"][n_sim_flux:]
-        # jnp-native (NU flux-AD): keep
-        # flux_spectrum on the AD tape — np.array() here would detach the
-        # eps_override-traced gradient (the concretization bug).
-        # The sole consumer (compute_waveguide_s_matrix_nu, normalize='flux')
-        # is jnp-native; np.asarray(...) downstream still accepts these for
-        # any concrete-path numpy reader, so forward values are unchanged.
         waveguide_port_flux_result = tuple(
             flux_spectrum(m) for m in wg_final
         )
 
-    # until_decay: one record of what ended the run (rfx.measurement.decay.finish_decay).
     _stop = r.get("decay_stop")
     from rfx.model.design_admission import with_design_diagnostics
     from rfx.model.realization_transport import publish_forward_geometry as _forward_geometry
@@ -1402,7 +1211,9 @@ def run_nonuniform_path(sim, *, diagnostics=(), n_steps, compute_s_params=None, 
 
 
 def build_flux_monitor_cfgs_nu(sim, grid, sizing_n):
-    """Build the graded lane's flux monitors on its realized cell windows."""
+    """Build the graded lane's flux monitors on its realized cell windows.
+
+    The ``(0, -1)`` tangential bounds denote a full plane."""
     flux_monitor_objs = []
     if getattr(sim, "_flux_monitors", None):
         from rfx.measurement.flux_weights import grid_flux_monitor
@@ -1420,9 +1231,6 @@ def build_flux_monitor_cfgs_nu(sim, grid, sizing_n):
                 if pe.freqs is not None
                 else default_frequency_grid(sim._freq_max, pe.n_freqs)
             )
-            # Finite-region window (B1): physical size/center -> CELL slice on
-            # each tangential axis against the graded cumulative edges. Full
-            # plane keeps init_flux_monitor's (0, -1) full-extent defaults.
             lo1, hi1, lo2, hi2 = 0, -1, 0, -1
             region = resolve_flux_region(grid, pe, sim._domain)
             if region is not None:

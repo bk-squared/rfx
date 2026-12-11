@@ -24,6 +24,9 @@ from dataclasses import dataclass, replace
 import jax.numpy as jnp
 import numpy as np
 
+from rfx.boundaries._plane_mask import (
+    _ReadOnlyFlags, _PlaneArray, SheetFootprint, SparsePlaneMask,
+)
 from rfx.core.jax_utils import is_tracer as _is_tracer
 from rfx.core.yee import _shift_bwd, _shift_fwd
 
@@ -202,80 +205,6 @@ def _shift(arr, ax, periodic, direction, *, xp=jnp):
     return _shift_bwd(arr, ax) if direction > 0 else _shift_fwd(arr, ax)
 
 
-@dataclass(frozen=True, eq=False)
-class SheetFootprint:
-    """Host plane storage with an uncached, compatible 3-D inspection view."""
-
-    shape: tuple[int, int, int]
-    normal_axis: int
-    plane: int
-    mask: np.ndarray
-
-    def __post_init__(self):
-        shape = tuple(int(n) for n in self.shape)
-        a, plane = int(self.normal_axis), int(self.plane)
-        if len(shape) != 3 or a not in (0, 1, 2) or not 0 <= plane < shape[a]:
-            raise ValueError("invalid SheetFootprint shape, normal_axis or plane")
-        mask = np.array(self.mask, dtype=bool, copy=True)
-        if mask.shape != tuple(n for t, n in enumerate(shape) if t != a):
-            raise ValueError("SheetFootprint mask must have the two in-plane dimensions")
-        mask.flags.writeable = False
-        object.__setattr__(self, 'shape', shape)
-        object.__setattr__(self, 'normal_axis', a)
-        object.__setattr__(self, 'plane', plane)
-        object.__setattr__(self, 'mask', mask)
-
-    ndim = 3
-    dtype = np.dtype(bool)
-
-    @property
-    def plane_view(self):
-        return np.expand_dims(self.mask, self.normal_axis)
-
-    @property
-    def plane_index(self):
-        return tuple(slice(self.plane, self.plane + 1) if a == self.normal_axis
-                     else slice(None) for a in range(3))
-
-    def __array__(self, dtype=None, copy=None):
-        result = np.zeros(self.shape, dtype=bool if dtype is None else dtype)
-        result[self.plane_index] = self.plane_view
-        return result
-
-    def __getitem__(self, index):
-        return np.asarray(self)[index]
-
-    def __jax_array__(self):
-        return np.asarray(self)
-
-    def sum(self, *args, **kwargs):
-        return np.asarray(self).sum(*args, **kwargs)
-
-    def slab(self, lo, end):
-        """Slice x without allocating the global inspection view."""
-        shape = (end - lo,) + self.shape[1:]
-        if self.normal_axis == 0:
-            return SheetFootprint(shape, 0, self.plane - lo, self.mask)
-        return SheetFootprint(shape, self.normal_axis, self.plane, self.mask[lo:end])
-
-    @classmethod
-    def normalize(cls, footprint, normal_axis, plane):
-        if isinstance(footprint, cls) and (footprint.normal_axis, footprint.plane) == (normal_axis, plane):
-            return footprint
-        fp = np.asarray(footprint, dtype=bool)
-        if fp.ndim != 3:
-            raise ValueError("SheetSpec.footprint must be a 3-D (nx, ny, nz) boolean array")
-        if not 0 <= plane < fp.shape[normal_axis]:
-            raise ValueError(f"SheetSpec.plane={plane} is outside the array along axis "
-                             f"{'xyz'[normal_axis]} (length {fp.shape[normal_axis]})")
-        other = tuple(b for b in range(3) if b != normal_axis)
-        layers = np.flatnonzero(np.any(fp, axis=other))
-        if layers.size and (layers.size != 1 or int(layers[0]) != plane):
-            raise ValueError(f"SheetSpec footprint must occupy exactly its own plane "
-                             f"{plane} along {'xyz'[normal_axis]}; found layers {layers.tolist()}")
-        return cls(fp.shape, normal_axis, plane, np.take(fp, plane, axis=normal_axis))
-
-
 @dataclass(frozen=True)
 class SheetSpec:
     """One PEC sheet: a node footprint on ONE plane, zero thickness (§1.3).
@@ -372,7 +301,8 @@ class SheetSpec:
             m = np.zeros((shape3[t],), dtype=bool)
             m[lo:hi + 1] = True
             axes.append(m)
-        fp = axes[0][:, None, None] & axes[1][None, :, None] & axes[2][None, None, :]
+        inplane = [axes[t] for t in others]
+        fp = SheetFootprint(shape3, a, plane, inplane[0][:, None] & inplane[1][None, :])
         return cls(normal_axis=a, plane=plane, footprint=fp,
                    name=name)
 
@@ -432,7 +362,7 @@ def wire_path_edge_masks(nodes, shape):
             raise ValueError(
                 f"PolylineWire segment {a} -> {b} is not axis-aligned; only "
                 "axis-aligned segments are supported (lattice ownership "
-                "contract §1.4). Split the segment into axis-aligned legs.")
+                "contract, docs/public/model/conductors.mdx). Split the segment into axis-aligned legs.")
         ax = moving[0]
         lo, hi = sorted((a[ax], b[ax]))
         idx = [slice(v, v + 1) for v in a]
@@ -675,6 +605,45 @@ def _unwrapped_sheet_edge_masks(sheets, shape, periodic):
     return edge
 
 
+def sheet_sparse_edge_masks(sheet, shape, periodic):
+    """Realize one concrete sheet's own edges using only its host plane."""
+    shape = tuple(shape)
+    if tuple(sheet.footprint.shape) != shape:
+        raise ValueError("SheetSpec footprint shape does not match grid shape")
+    a, k = int(sheet.normal_axis), int(sheet.plane)
+    uv = tuple(t for t in range(3) if t != a)
+    extended = sheet.unwrapped_footprint is not None
+    fp = _unwrapped_sheet_plane(sheet, shape, periodic) if extended else sheet.footprint
+    out = []
+    for c in range(3):
+        if c == a:
+            if shape[a] != 1:
+                out.append(SparsePlaneMask.empty(shape))
+                continue
+            view = fp.mask
+            if extended:
+                plane_shape = tuple(1 if t == a else shape[t] for t in range(3))
+                view = np.squeeze(_fold_sheet_nodes(fp.plane_view, plane_shape, xp=np), axis=a)
+        else:
+            pos = uv.index(c)
+            periodic_2d = (False if extended else bool(periodic[c]),) * 2
+            view = fp.mask & _shift(fp.mask, pos, periodic_2d, -1, xp=np)
+            if extended:
+                for p, t in enumerate(uv):
+                    n = shape[t]
+                    if view.shape[p] == n:
+                        continue
+                    first, last, middle = ([slice(None)] * 2 for _ in range(3))
+                    first[p], last[p], middle[p] = slice(0, 1), slice(n, n + 1), slice(1, n)
+                    if t == c:
+                        first[p] = slice(0, n)
+                        view = view[tuple(first)]
+                    else:
+                        view = np.concatenate((view[tuple(first)] | view[tuple(last)], view[tuple(middle)]), axis=p)
+        out.append(SparsePlaneMask.from_plane(shape, a, k, view))
+    return tuple(out)
+
+
 def _unwrapped_sheet_plane(sp, shape, periodic):
     """Extend and clip only the host plane before physical edge enumeration."""
     a = sp.normal_axis
@@ -877,7 +846,7 @@ def realized_wall_planes(edge_masks: Sequence[jax.Array | np.ndarray], axis: int
         i, j = (int(v) for v in ij)
         in_plane = tangential
         for t in tangential:
-            m = np.asarray(edge_masks[t], dtype=bool)
+            m = edge_masks[t] if isinstance(edge_masks[t], SparsePlaneMask) else np.asarray(edge_masks[t], dtype=bool)
             idx: list[int | slice | None] = [None, None, None]
             idx[in_plane[0]] = i
             idx[in_plane[1]] = j
@@ -897,7 +866,23 @@ def realized_wall_planes(edge_masks: Sequence[jax.Array | np.ndarray], axis: int
         sel = tuple(region) if region is not None else (slice(None),) * 3
         other = tuple(c for c in range(3) if c != axis)
         for t in tangential:
-            m = np.asarray(edge_masks[t], dtype=bool)
+            sparse = edge_masks[t]
+            if isinstance(sparse, SparsePlaneMask):
+                col = np.zeros(sparse.shape[axis], dtype=bool)
+                if region is None:
+                    col[sparse.occupied_planes(axis)] = True
+                elif sparse.normal_axis is not None:
+                    ranges = [range(*sl.indices(n)) for sl, n in zip(sel, sparse.shape)]
+                    a = sparse.normal_axis
+                    if sparse.plane in ranges[a]:
+                        coords = sparse.nonzero()
+                        keep = np.ones(coords[0].size, dtype=bool)
+                        for b in range(3):
+                            keep &= np.array([int(i) in ranges[b] for i in coords[b]], dtype=bool)
+                        col[coords[axis][keep]] = True
+                hit = col if hit is None else (hit | col)
+                continue
+            m = np.asarray(sparse, dtype=bool)
             sub = np.zeros_like(m)
             sub[sel] = m[sel]
             col = np.any(sub, axis=other)

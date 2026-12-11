@@ -279,7 +279,6 @@ def run(
     if gradient not in ("autodiff", "adjoint"):
         raise ValueError("gradient must be 'autodiff' or 'adjoint'")
 
-    # ---- shared setup (W6.2) ----
     if isinstance(materials, list):
         materials = materials.pop()
     _setup = _build_step_setup(
@@ -332,7 +331,7 @@ def run(
     wire_sparam_meta = _setup.wire_sparam_meta
     lumped_sparam_meta = _setup.lumped_sparam_meta
     wire_refplane_meta = _setup.wire_refplane_meta
-    flux_meta = _setup.flux_meta_11   # 11-field: run() uses streaming DFT window
+    flux_meta = _setup.flux_meta_11
     use_snapshot = snapshot is not None
     use_flux_monitors = len(flux_monitors) > 0
     use_wire_sparams = len(wire_port_sparams) > 0
@@ -340,8 +339,6 @@ def run(
     use_dft_planes = len(dft_planes) > 0
     use_waveguide_ports = len(waveguide_ports) > 0
 
-    # The GPU H+E fast lane measured slower for closed boxes; use the
-    # standard lane.
     _ctx = _setup.ctx_kwargs
     use_fast_he = False
     _fast_coeffs = None
@@ -353,12 +350,6 @@ def run(
     if _pad is not None:
         carry_init = vector_pad.pad_carry(carry_init, _pad)
 
-    # ---- run()-specific: snapshot setup ----
-    # ``interval`` is honoured. interval == 1 returns a frame every step
-    # (the frame is an extra per-step output of the step body). interval > 1
-    # records from the carry after each block of ``interval`` steps, so the
-    # step body is the SAME one a run without a snapshot compiles and memory
-    # scales with the frame count, not with n_steps.
     if use_snapshot:
         snap_interval = admit_uniform_snapshot(snapshot, n_steps,
             checkpoint_segments=checkpoint_segments, stop_fn=stop_fn, gradient=gradient)
@@ -373,27 +364,23 @@ def run(
 
     if _realized.ACTIVE is not None:
         _realized.sources(grid, materials, sources, "uniform.sources")
-    # ---- precompute source waveform matrix (n_steps, n_sources) ----
     src_waveforms = drive_table([s.waveform for s in sources], _setup.src_meta, n_steps,
         occupancy=pec_occupancy, periodic=periodic,
         sheet_edge_masks=_ctx["pec_static_edge_masks"],
         design=design_occupancy, shape=grid.shape,
         keep=_ctx["materials"].edge_keep, dtype=field_dtype or jnp.float32)
 
-    # ---- magnetic source (H-field) waveform matrix ----
     if mag_sources:
         mag_src_waveforms = jnp.stack([s.waveform for s in mag_sources], axis=-1)
     else:
         mag_src_waveforms = jnp.zeros((n_steps, 0), dtype=jnp.promote_types(field_dtype or jnp.float32, jnp.float32))
 
-    # ---- scan body (shared kernel; W6.1 kernel + W6.2 setup) ----
     _step_ctx = _StepContext(
         port_record_specs=port_record_specs,
         **_setup.ctx_kwargs,
         drives=StepDrives(
             drive_layout(_setup.src_meta, src_waveforms.dtype),
             drive_layout(_setup.mag_src_meta, mag_src_waveforms.dtype)),
-        # run()-specific overrides
         use_fast_he=use_fast_he,
         use_snapshot=snap_in_body,
         use_monitor=False,
@@ -405,7 +392,6 @@ def run(
         snapshot_extractor=_take_snapshot if snap_in_body else None,
         pad_plan=_pad,
     )
-    # An attached plan supplies the probe and port tables (direct callers keep theirs).
     _core_step = (make_core_step(_step_ctx) if measurement is None else make_core_step(
         _step_ctx, measurement=measurement, dtype=carry_init["fdtd"].ex.dtype))
     from rfx.model.materials import kernel_context
@@ -486,7 +472,7 @@ def run(
                     carry, (p, f) = recorded_scan(block_body, carry, blocks)
                     probe_parts.append(p.reshape(nb * m, *p.shape[2:]))
                     frame_parts.append(list(f))
-                else:  # "rec"
+                else:
                     carry, (p, f) = recorded_scan(rec_body, carry, rows)
                     probe_parts.append(p)
                     if piece.frame_rows:
@@ -494,7 +480,6 @@ def run(
                         frame_parts.append([ff[idx] for ff in f])
 
             if not probe_parts:
-                # n == 0: the zero-length scan the other paths return.
                 carry, (p,) = recorded_scan(body, carry, xs_seg)
                 probe_parts.append(p)
             probes = (probe_parts[0] if len(probe_parts) == 1
@@ -523,7 +508,6 @@ def run(
     else:
         _make_recorder = _make_full_recorder
 
-    # ---- run ----
     xs = (jnp.arange(n_steps, dtype=jnp.int32), src_waveforms, mag_src_waveforms)
 
     if stop_fn is not None and (use_snapshot or checkpoint_segments is not None):
@@ -539,13 +523,8 @@ def run(
         from rfx.stepping.adjoint_scan import design_adjoint_scan
         final_carry, outputs = design_adjoint_scan(_step_ctx, carry_init, xs)
     elif checkpoint_segments is None:
-        # Legacy path: optional per-step rematerialisation only. The scan
-        # itself still keeps every step's carry, so peak memory grows
-        # linearly with n_steps.
         body = jax.checkpoint(step_fn) if checkpoint else step_fn
         if stop_fn is not None:
-            # the same scan in chunks, the carry threaded
-            # through, and the caller's stop check after each chunk.
             from types import SimpleNamespace
 
             from rfx.stepping.progress import concat_chunks
@@ -576,25 +555,14 @@ def run(
         elif report_every is None:
             final_carry, outputs = recorded_scan(body, carry_init, xs)
         else:
-            # same scan, driven from the host in chunks so a
-            # multi-hour solve emits progress. The carry threads through
-            # untouched (DFT accumulators, port/flux/monitor state, NTFF
-            # compensation), so this is a continuation and not a re-solve.
             final_carry, outputs = scan_with_progress(
                 body, carry_init, xs,
                 n_steps=n_steps,
                 report_every=report_every,
                 label=report_label,
-                # A tracer from forward()/optimize() arrives through the
-                # material and geometry arrays, which the scan body captures
-                # in its closure — carry_init and xs stay concrete under bare
-                # grad/vmap, so checking only those would let the request
-                # through and print trace-time lines.
                 trace_probes=(_step_ctx.materials,
                               pec_mask, pec_edge_masks, pec_occupancy,
                               kerr_chi3, debye, lorentz, tfsf),
-                # a chunk that does not start on a multiple of the
-                # snapshot interval still records at the global multiples.
                 chunk_scan=(_make_recorder(body) if snap_by_block or late_snapshot else None),
             )
     else:
@@ -609,24 +577,6 @@ def run(
                 "monitored forward solve, or drop report_every for the "
                 "memory-limited gradient solve."
             )
-        # Segmented checkpointing: split the n_steps scan into
-        # K segments of size s and rematerialise each segment as a unit.
-        # Forward keeps only K segment-boundary carries (instead of all
-        # n_steps), so peak memory drops from O(n_steps · |carry|) to
-        # O((K + s) · |carry|). With s ≈ √n_steps this is the standard
-        # √n_steps-memory trade-off (≈2× compute for backward).
-        #
-        # Implementation notes:
-        #   * `prevent_cse=False` on the segment-level checkpoint is
-        #     required so the inner scan is not CSE-deduplicated across
-        #     the outer scan (which would defeat the memory saving).
-        #   * `n_steps` must be divisible by K. We require this rather
-        #     than padding because the carry holds DFT accumulators
-        #     (lumped/wire/waveguide port S-params) that would integrate
-        #     over the padded zero-source steps and produce numerically
-        #     different results from an unsegmented run with the same
-        #     n_steps. Picking K as a divisor of n_steps preserves
-        #     bit-exact equivalence for forward and gradient.
         if isinstance(checkpoint_segments, tuple):
             raise ValueError("uniform_loop checkpoint_segments must be an int; use checkpoint_every for levels on the graded path")
         K = int(checkpoint_segments)
@@ -656,8 +606,6 @@ def run(
 
         def segment_body(carry, seg_xs):
             if snap_by_block:
-                # Each segment starts on a multiple of s, hence of the
-                # interval, so ``lo=0`` places its frames correctly.
                 return _record_segment(carry, seg_xs, 0)
             new_carry, seg_outputs = jax.lax.scan(step_fn, carry, seg_xs)
             return new_carry, seg_outputs
@@ -665,9 +613,6 @@ def run(
         seg_body_ckpt = jax.checkpoint(segment_body, prevent_cse=False)
         final_carry, seg_outputs = recorded_scan(
             seg_body_ckpt, carry_init, xs_segmented)
-        # seg_outputs leaves: (K, per-segment rows, ...). Flatten back to
-        # (K * rows, ...): n_steps for the probe rows (and for per-step
-        # frames at interval 1), n_steps // interval for block frames.
         outputs = jax.tree_util.tree_map(
             lambda a: a.reshape(a.shape[0] * a.shape[1], *a.shape[2:]),
             seg_outputs)
@@ -677,7 +622,6 @@ def run(
 
     if use_snapshot:
         time_series = outputs[0]
-        # outputs[1] is a list of arrays, each (n_steps // interval, ...)
         snapshots = {comp: outputs[1][i]
                      for i, comp in enumerate(snap_components)}
         snap_axes = snapshot_axes(grid, snapshot, n_steps, dt=dt)
@@ -711,15 +655,6 @@ def run(
     if use_waveguide_ports:
         final_waveguide_ports = tuple(
             cfg_meta._replace(
-                # Stamp the scan's authoritative dt so the post-scan rect-DFT
-                # extractor uses the right Δt. The jit-safe in-scan probe
-                # accumulator cannot run update_waveguide_port_probe's
-                # ``float(dt)`` stamp, so a cfg built via init_waveguide_port
-                # without dt= would otherwise keep dt=0 and silently zero every
-                # extracted spectrum (S→0). The manual Python-loop path already
-                # stamps dt via update_waveguide_port_probe; this makes the
-                # compiled run() symmetric with it. The scan's own step, not
-                # grid.dt: stencil_order=4 derates it.
                 dt=float(dt),
                 v_probe_t=accs[0],
                 v_ref_t=accs[1],
@@ -970,7 +905,6 @@ def run_until_decay(
     lumped_rlc = lumped_rlc or []
     mag_sources = mag_sources or []
 
-    # ---- shared setup (W6.2) ----
     if isinstance(materials, list):
         materials = materials.pop()
     _setup = _build_step_setup(
@@ -1024,21 +958,18 @@ def run_until_decay(
     waveguide_meta = _setup.waveguide_meta
     wire_sparam_meta = _setup.wire_sparam_meta
     lumped_sparam_meta = _setup.lumped_sparam_meta
-    flux_meta_decay = _setup.flux_meta_8   # 8-field: no streaming DFT window
+    flux_meta_decay = _setup.flux_meta_8
     use_flux_monitors = len(flux_monitors) > 0
     use_dft_planes = len(dft_planes) > 0
     use_waveguide_ports = len(waveguide_ports) > 0
 
-    # ---- monitor position ----
     if monitor_position is None:
-        # Center of the physical domain
         cx = (grid.nx - 1) * dx / 2.0
         cy = (grid.ny - 1) * dx / 2.0
         cz = 0.0 if grid.is_2d else (grid.nz - 1) * dx / 2.0
         monitor_position = (cx, cy, cz)
     mon_idx = _grid_metric.field_index(grid, monitor_position, monitor_component)
 
-    # ---- precompute source waveforms up to max_steps ----
     src_waveforms = drive_table([s.waveform for s in sources], _setup.src_meta, max_steps,
         occupancy=pec_occupancy, periodic=_setup.periodic, pad=True,
         sheet_edge_masks=_setup.ctx_kwargs["pec_static_edge_masks"], keep=_setup.ctx_kwargs["materials"].edge_keep, dtype=field_dtype or jnp.float32)
@@ -1051,19 +982,12 @@ def run_until_decay(
     else:
         mag_src_waveforms = jnp.zeros((max_steps, 0), dtype=jnp.promote_types(field_dtype or jnp.float32, jnp.float32))
 
-    # ---- shared kernel (W6.1 + W6.2 setup) ----
-    # run_until_decay does NOT build the GPU fast-HE coeffs and uses the
-    # historical rect (no-window) flux DFT: use_flux_window=False keeps the
-    # 8-field flux_meta and skips the streaming window weight so decay-path
-    # flux values stay bit-identical to the pre-refactor body. Unifying the
-    # decay path onto windows is a deliberate follow-up.
     _step_ctx = _StepContext(
         port_record_specs=port_record_specs,
         **_setup.ctx_kwargs,
         drives=StepDrives(
             drive_layout(_setup.src_meta, src_waveforms.dtype),
             drive_layout(_setup.mag_src_meta, mag_src_waveforms.dtype)),
-        # decay-path-specific overrides
         use_fast_he=False,
         use_snapshot=False,
         use_monitor=True,
@@ -1075,8 +999,6 @@ def run_until_decay(
         snapshot_extractor=None,
         pad_plan=_pad,
     )
-    # The per-cell arrays are an argument of the jitted step, not constants
-    # compiled into it (split_loop_invariants).
     from rfx.core.jax_utils import split_loop_invariants
     _inv_args, _inv_rebuild = split_loop_invariants(
         core_step_invariants(_step_ctx) if measurement is None else
@@ -1091,9 +1013,6 @@ def run_until_decay(
             carry_in, step_idx, src_vals, mag_src_vals)
         return new_carry, probe_out, extras["monitor_val"]
 
-    # keep only frames at GLOBAL multiples of the interval, even
-    # when an interval does not divide the decay/progress chunk. The scan
-    # carries a bounded frame buffer, not a full field history.
     if snapshot is not None:
         snap_interval = validate_snapshot_spec(snapshot, max_steps)
         if snapshot.start_step > 0:
@@ -1109,9 +1028,6 @@ def run_until_decay(
         return new_carry, (probe_out, monitor_val)
 
     def step_with_previous(carries, xs):
-        # A one-step tail is joined to the preceding scan, as in
-        # scan_with_progress. Keep its penultimate carry so the check at
-        # that step can still stop BEFORE the cap. No padded/masked steps.
         state, _previous = carries
         state_out, out = step_fn(state, xs)
         return (state_out, state), out
@@ -1139,9 +1055,6 @@ def run_until_decay(
                 carry_in = (carry_in, carry_in)
             if snapshot is None:
                 return jax.lax.scan(body, carry_in, xs), None
-            # At most ceil(chunk_length / interval) frames, independent of
-            # the starting phase. Keep record's identity across chunks so
-            # lax.scan reuses its executable, as run()'s recorder does.
             n_frames = (xs[0].shape[0] + snap_interval - 1) // snap_interval
             frames = tuple(jnp.zeros((n_frames,) + f.shape, f.dtype)
                            for f in snap_shapes)
@@ -1155,21 +1068,12 @@ def run_until_decay(
     _run_chunk = _make_chunk_runner()
     _run_tail_chunk = _make_chunk_runner(keep_previous=True)
 
-    # ---- host chunk loop with decay check ----
-    # opt-in RADIATED-FLUX stop: stop when the outgoing Poynting flux through a Huygens
-    # box decays, instead of the interior energy. This is a *radiation-settling* criterion —
-    # it ignores non-radiating trapped energy (the static soft-source charge that FLOORS the
-    # energy criterion, and near-Nyquist grid buzz) because neither carries net radiated power.
-    # It is the right stop for radiation / S-parameter measurements; it is opt-in (default
-    # keeps the energy criterion, unchanged) because its semantics differ from energy-decay.
-    # A direct caller gets run()'s refusal too: on a closed box the box was dropped.
     refuse_radiated_flux_stop(radiated_flux_box, decay_by, boundary)
     use_flux_stop = radiated_flux_box is not None
     from rfx.measurement import flux_box_bounds, radiated_power
     if use_flux_stop:
         _bl = flux_box_bounds(grid, radiated_flux_box)
 
-    # The after-drive energy stop (rfx.measurement.decay), read at k * check_interval.
     energy_stop, energy = make_decay_stop(
         grid, _setup.ctx_kwargs["materials"], dt=_setup.dt, thr=decay_by, min_steps=min_steps,
         interval=check_interval, consecutive=decay_energy_consecutive, n_end=n_end,
@@ -1195,32 +1099,24 @@ def run_until_decay(
         sigma_lumped=None, eps_r_lumped=None, components=None, edge_keep=None, sigma_film=None)
     if advisory is not None and advisory["lossy"] is not None:
         materials = materials._replace(sigma=None)
-    decayed_fired = False  # did the energy criterion fire (vs silently cap-hit)?
+    decayed_fired = False
     probe_chunks = []
     actual_steps = 0
 
-    # Match scan_with_progress(stop_fn=...): report at existing boundaries,
-    # never split a scan to print. max_steps is a CAP.
     _reporter = None
     if report_every is not None:
         _report_every = validate_report_every(report_every, n_steps=max_steps)
-        # Probe the material/geometry arrays too, not just the carry: under
-        # a bare grad/vmap the carry stays concrete and the tracer rides in
-        # through the closure instead.
         check_not_traced(carry, _step_ctx.materials,
                          pec_mask, pec_edge_masks, pec_occupancy,
                          kerr_chi3, debye, lorentz, tfsf)
         _reporter = ProgressReporter(
             max_steps, label=report_label, total_is_cap=True)
 
-    # Like scan_with_progress, call lax.scan directly: full chunks share
-    # its executable and only the ragged tail needs another length.
     _setup = _setup._replace(carry_init={})
     _setup.ctx_kwargs["materials"] = None
     _step_ctx = replace(_step_ctx, materials=None)
     pending_tail = None
     while actual_steps < max_steps:
-        # All checks use completed counts k * check_interval.
         lo = actual_steps
         next_check = (lo // check_interval + 1) * check_interval
         if pending_tail is not None:
@@ -1231,8 +1127,6 @@ def run_until_decay(
             this = min(next_check - lo, max_steps - lo)
             keep_previous = max_steps - lo - this == 1
             if keep_previous:
-                # Copy scan_with_progress's one-step-tail rule. Unlike its
-                # generic stop_fn, decay must inspect the penultimate step.
                 this += 1
             hi = lo + this
             xs = (jnp.arange(lo, hi, dtype=jnp.int32), src_waveforms[lo:hi],
@@ -1259,8 +1153,6 @@ def run_until_decay(
         if _reporter is not None and (
                 actual_steps - _reporter.last_reported >= _report_every
                 or actual_steps >= max_steps):
-            # Block first: JAX dispatch is asynchronous, so an unsynchronised
-            # tick would report the host's dispatch rate, not the solve rate.
             jax.block_until_ready(carry["fdtd"])
             _reporter.report(actual_steps)
 
@@ -1275,22 +1167,17 @@ def run_until_decay(
             break
 
     if _reporter is not None and _reporter.last_reported != actual_steps:
-        # The decay stop lands on an arbitrary step, so without this line the
-        # log's last progress entry would understate the run by up to
-        # report_every steps and never show where it actually stopped.
         jax.block_until_ready(carry["fdtd"])
         _reporter.report(actual_steps)
 
     if _pad is not None:
         carry = vector_pad.unpad_carry(carry, _pad)
 
-    # What ended the run (one Diagnostic; the static-remnant advisory on an energy cap).
     decay_stop = finish_decay(
         stop_rule, actual_steps, fired=decayed_fired, reporter=_reporter,
         state=carry["fdtd"],
         materials=materials, grid=grid, advisory=advisory, sources=sources)
 
-    # ---- assemble result ----
     time_series = concat_chunks(probe_chunks)
 
     final_dft_planes = None
@@ -1304,11 +1191,6 @@ def run_until_decay(
     if use_waveguide_ports:
         final_waveguide_ports = tuple(
             cfg_meta._replace(
-                # Stamp the scan dt (see run() above): the jit-safe in-scan
-                # probe accumulator can't run update_waveguide_port_probe's
-                # float(dt) stamp, so without this a cfg built without dt= keeps
-                # dt=0 and the post-scan rect-DFT zeroes every spectrum.
-                # The scan's own step (stencil_order=4 derates it).
                 dt=float(_setup.dt),
                 v_probe_t=accs[0], v_ref_t=accs[1],
                 i_probe_t=accs[2], i_ref_t=accs[3],

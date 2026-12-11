@@ -68,9 +68,6 @@ from rfx.simulation import (
 )
 
 
-# ---------------------------------------------------------------------------
-# Result container
-# ---------------------------------------------------------------------------
 
 @dataclass
 class VmapSweepResult:
@@ -119,9 +116,6 @@ class VmapSweepResult:
         return peak_abs_field(self.time_series, axis=(1, 2))
 
 
-# ---------------------------------------------------------------------------
-# Parameter application helpers
-# ---------------------------------------------------------------------------
 
 _VALID_PARAMS = {"eps_r", "sigma", "mu_r"}
 
@@ -209,11 +203,6 @@ def _extend_batched_cpml_pad(
         return eps_r, sigma, mu_r
 
     def _one(e, s, m):
-        # ``dispersion_pole_mask`` is batch-invariant (pole masks are
-        # geometry-derived and the sweep only substitutes eps_r/sigma/mu_r
-        # values), so it rides in as a closed-over constant rather than a
-        # mapped operand — the helper sees the same (Nx, Ny, Nz) mask
-        # ``run()`` hands it.
         return extend_cpml_pad_materials(
             e, s, m, plx, phx, ply, phy, plz, phz,
             dispersion_pole_mask=dispersion_pole_mask)
@@ -266,15 +255,6 @@ def _apply_batched_thin_conductors(
     def _one(e, s, m):
         mats = MaterialArrays(eps_r=e, sigma=s, mu_r=m, sigma_film=None)
         for i, tc in enumerate(conductors):
-            # an f0 (surface-impedance) conductor is a no-op on the
-            # material arrays by design — the sheet is a per-step operator
-            # ctx now, and sims carrying one never reach the fast path
-            # (has_f0_sheets ineligibility in _build_full_scan_fn).
-            # a PEC thin conductor is a SheetSpec, a no-op on the
-            # material arrays. The batched lane realizes it in
-            # ``_build_vmap_scan_fn`` from the sheets the CALLER collected
-            # off the full assembly, so the collector here is deliberately
-            # discarded (it would be a per-batch-element duplicate).
             mats, _ = apply_thin_conductor(grid, tc, mats, pec_mask=None,
                                            sheets=[], snap=sim._snap, film_geometry=films.get(i))
         return mats.eps_r, mats.sigma, mats.mu_r, mats.sigma_film
@@ -331,28 +311,11 @@ def _build_batched_materials(
     mat_name, field = _parse_param_name(param_name)
     n_batch = len(param_values)
 
-    eps_r = base_materials.eps_r   # (Nx, Ny, Nz)
+    eps_r = base_materials.eps_r
     sigma = base_materials.sigma
     mu_r = base_materials.mu_r
 
     if mat_name is not None:
-        # build from the state run() extends the pad from, i.e.
-        # before its own thin-conductor pass.
-        # and before the pad extension itself. The shared rule
-        # also repairs the hi-face boundary NODE the rasterizer dropped,
-        # and that node is an INTERIOR cell ``mask`` does not cover, so
-        # substituting into already-extended arrays leaves the base
-        # material's value sitting there and then replicates it outward —
-        # run() would have the swept value. Taking the un-extended arrays
-        # restores the invariant ``_extend_batched_cpml_pad`` documents
-        # (its result depends only on interior values, which must all be
-        # batch-correct) instead of special-casing the node here.
-        # eps/sigma/mu only — this arm rebuilds the batched CPML pad
-        # from the pre-conductor arrays. Geometry sheets (a zero-thickness
-        # PEC Box) are still classified even with the thin-conductor loop
-        # off, so the collectors are required; the sweep's OWN assembly
-        # below (``_sweep_pec_sheets`` / ``_sweep_pec_wires``) is what
-        # threads them into the scan the sweep actually runs.
         pre_materials, _pre_debye, _pre_lorentz, *_ = sim._assemble_materials(
             grid, include_thin_conductors=False,
             include_cpml_pad_extension=False,
@@ -361,9 +324,6 @@ def _build_batched_materials(
         sigma = pre_materials.sigma
         mu_r = pre_materials.mu_r
 
-        # run() gates the hi-face fallback on the combined pole mask,
-        # so the batched re-extension below must hand the shared rule the
-        # same mask or a dispersive sweep's pad would diverge from run().
         _pole_mask_any = None
         for _spec in (_pre_debye, _pre_lorentz):
             if _spec is not None:
@@ -371,7 +331,6 @@ def _build_batched_materials(
                     _pole_mask_any = (_pmask if _pole_mask_any is None
                                       else (_pole_mask_any | _pmask))
 
-        # Build a mask for the specific material
         sim._resolve_material(mat_name)
         mask = jnp.zeros(grid.shape, dtype=jnp.bool_)
         coords = coords_from_uniform_grid(grid)
@@ -383,35 +342,22 @@ def _build_batched_materials(
                 mask = mask | _material_cell_mask(entry.shape, coords, centres, grid=grid, name=entry.material_name,
                                                   size_rule=not assembled_as_pec(sim, entry))
 
-        # For each batch: where mask, use param_values[b]; else keep base.
-        # The two unswept fields still have to be broadcast to the batch
-        # shape, because the pad extension below takes ONE joint decision
-        # across all three (see _extend_batched_cpml_pad) and a swept value
-        # can change that decision per element.
         batch_eps = jnp.broadcast_to(eps_r[None], (n_batch,) + eps_r.shape)
         batch_sigma = jnp.broadcast_to(sigma[None], (n_batch,) + sigma.shape)
         batch_mu = jnp.broadcast_to(mu_r[None], (n_batch,) + mu_r.shape)
-        swept = param_values[:, None, None, None]   # (n_batch, 1, 1, 1)
+        swept = param_values[:, None, None, None]
         if field == "eps_r":
             batch_eps = jnp.where(mask[None], swept, eps_r[None])
         elif field == "sigma":
             batch_sigma = jnp.where(mask[None], swept, sigma[None])
-        else:  # mu_r
+        else:
             batch_mu = jnp.where(mask[None], swept, mu_r[None])
 
-        # the mask above only covers the physical-domain interior --
-        # extend the (now per-batch-correct) interior into the CPML pad the
-        # same way the base simulation would for each swept value, instead
-        # of leaving the base material's pad fill. Use the package's
-        # single shared rule, vmapped over the sweep axis, not a second
-        # hand-maintained copy of it.
         batch_eps, batch_sigma, batch_mu = _extend_batched_cpml_pad(
             batch_eps, batch_sigma, batch_mu, grid,
             dispersion_pole_mask=_pole_mask_any,
         )
 
-        # and only NOW the conductors, which is where
-        # _assemble_materials applies them relative to the extension above.
         batch_eps, batch_sigma, batch_mu, batch_film = _apply_batched_thin_conductors(
             sim, grid, batch_eps, batch_sigma, batch_mu,
         )
@@ -419,9 +365,7 @@ def _build_batched_materials(
         from rfx.core.yee import map_lumped
         batch_film = map_lumped(base_materials.sigma_film,
             lambda a: jnp.broadcast_to(a[None], (n_batch,) + a.shape))
-        # Global sweep: apply to all non-background cells
         if field == "eps_r":
-            # Identify cells that have non-vacuum eps_r
             non_vac = eps_r != 1.0
             batch_eps = jnp.where(
                 non_vac[None],
@@ -439,7 +383,7 @@ def _build_batched_materials(
                 sigma[None],
             )
             batch_mu = jnp.broadcast_to(mu_r[None], (n_batch,) + mu_r.shape)
-        else:  # mu_r
+        else:
             non_vac = mu_r != 1.0
             batch_eps = jnp.broadcast_to(eps_r[None], (n_batch,) + eps_r.shape)
             batch_sigma = jnp.broadcast_to(sigma[None], (n_batch,) + sigma.shape)
@@ -457,11 +401,6 @@ def _build_batched_materials(
     )
 
 
-# ---------------------------------------------------------------------------
-# Core: vmapped FDTD scan
-# ---------------------------------------------------------------------------
-#
-# Material preparation is batched here; physical phases use the uniform builder.
 
 
 def _build_full_scan_fn(
@@ -486,40 +425,16 @@ def _build_full_scan_fn(
     """
     boundary = sim._boundary
 
-    # Detect if simulation uses features incompatible with simple vmap
     has_ports = any(pe.is_port for pe in sim._ports)
     has_tfsf = sim._tfsf is not None
     has_waveguide = len(sim._waveguide_ports) > 0
     has_dispersion = debye_spec is not None or lorentz_spec is not None
-    # MSL/floquet ports are genuine run()-consumed silent drops if allowed
-    # onto the fast path (neither scan body launches/records them); coaxial
-    # ports are NOT consumed by plain run() at all today, so this guard is
-    # added for honesty/uniformity with the other port families rather than
-    # because the fast path would corrupt anything.
     has_msl_ports = len(getattr(sim, "_msl_ports", []) or []) > 0
     has_floquet_ports = len(getattr(sim, "_floquet_ports", []) or []) > 0
     has_coaxial_ports = len(getattr(sim, "_coaxial_ports", []) or []) > 0
 
-    # Allowlist guard: the vmap scan bodies implement ONLY pec/periodic
-    # walls, CPML, and DFT plane probes. Anything below must
-    # take the sequential fallback (return None) or it would be SILENTLY
-    # DROPPED from the swept runs:
-    #   - boundary='upml': neither scan body applies a UPML step, so the
-    #     fast path would run with no absorber at all;
-    #   - lumped RLC elements: not wired into either scan body;
-    #   - flux monitors / NTFF: frequency-domain accumulators exist only in
-    #     the canonical Simulation.run() loop (DFT PLANE probes are the
-    #     exception — built into ``dft_probes`` below and threaded
-    #     into the fast-path scan body);
-    #   - non-uniform mesh profiles: scan bodies assume a uniform grid.
     if boundary == "upml":
         return None, None
-    #   - surface-impedance (f0) sheets: the sheet is a per-step
-    #     node-thin operator ctx, not a materials.sigma fold, and neither
-    #     vmap scan body applies it — the fast path would silently sweep a
-    #     sheet-FREE model. The sequential fallback runs Simulation.run()
-    #     per value, which applies the ctx (batch-invariant by
-    #     construction there).
     from rfx.model.wall_loss import refuse_wall_loss
     refuse_wall_loss(sim, "vmap_sweep batched kernel")
     from rfx.materials.thin_conductor import has_f0_sheets
@@ -538,8 +453,6 @@ def _build_full_scan_fn(
     ):
         return None, None
 
-    # Material-dependent source samples are prepared per sweep element by
-    # run()'s scalar helpers; the scan builder needs only their locations.
     from rfx.model.point_placement import admit_simulation_points
     admit_simulation_points(sim, grid)
     sources = []
@@ -548,11 +461,6 @@ def _build_full_scan_fn(
 
     for pe in sim._ports:
         if pe.is_soft_source:
-            # amplitude_kind routing:
-            #   'field'   -> raw make_source on EVERY boundary (E += w has
-            #               no material dependence, so no dynamic path)
-            #   'current' -> dynamic-Cb J-source on EVERY boundary, with the
-            #               same arithmetic as run(): (1/dV)*(Cb*w).
             if pe.amplitude_kind == "field":
                 sources.append(make_source(grid, pe.position, pe.component,
                                            pe.waveform, n_steps))
@@ -566,11 +474,6 @@ def _build_full_scan_fn(
     for pe in sim._probes:
         probes.append(make_probe(grid, pe.position, pe.component))
 
-    # DFT plane probes: mirrors rfx/runners/uniform.py:478-498
-    # exactly, including calling the SAME init_dft_plane_probe helper, so
-    # the accumulator dtype/shape/init state is identical to run()'s by
-    # construction (the x64-contract pin below is therefore a
-    # sanity assertion, not a computed correction).
     axis_to_index = {"x": 0, "y": 1, "z": 2}
     dft_probes: list[DFTPlaneProbe] = []
     dft_names: list[str] = []
@@ -608,9 +511,6 @@ def _build_full_scan_fn(
                 "x64-contract pin violated"
             )
 
-    # For the simple (no-port, no-dispersion, no-TFSF, no-MSL/floquet/coax
-    # port) case, use the lightweight scan function that can be cleanly
-    # vmapped.
     if (
         not has_ports and not has_tfsf and not has_waveguide
         and not has_dispersion and not has_msl_ports
@@ -628,9 +528,6 @@ def _build_full_scan_fn(
         for axis_name, is_periodic in zip(axis_names, periodic):
             if is_periodic:
                 cpml_axes = cpml_axes.replace(axis_name, "")
-        # The walls by the one per-face rule. These scan bodies have
-        # no H-side hook for a magnetic face, so a PMC declaration is refused
-        # here rather than shorted by an axis wall.
         from rfx.boundaries.pec import resolve_wall_faces as _resolve_walls
         pec_faces_vm, pmc_faces_vm = _resolve_walls(grid, periodic, None)
         if pmc_faces_vm:
@@ -647,8 +544,6 @@ def _build_full_scan_fn(
             pec_sheets, pec_wires, periodic=periodic)
 
         if boundary == "cpml":
-            # CPML requires its own state management.  For the vmapped path,
-            # we build a scan function that includes CPML handling.
             run_one_fn = _build_vmap_scan_fn(
                 grid, n_steps,
                 use_cpml=True,
@@ -670,9 +565,6 @@ def _build_full_scan_fn(
                 use_cpml=False,
                 conductors=conductors,
                 sources=sources,
-                # non-empty only for amplitude_kind='current' soft sources
-                # on a non-cpml boundary: their Cb is material-
-                # dependent and is prepared per sweep element, as on CPML.
                 j_source_meta=j_source_meta,
                 probes=probes,
                 periodic=periodic,
@@ -685,13 +577,9 @@ def _build_full_scan_fn(
         run_one_fn.dft_probes = tuple(dft_probes)
         return run_one_fn, dft_names
 
-    # Fallback: for complex sims, run sequentially (not vmapped)
     return None, None
 
 
-# ---------------------------------------------------------------------------
-# Public API
-# ---------------------------------------------------------------------------
 
 def vmap_material_sweep(
     sim: Simulation,
@@ -780,6 +668,8 @@ def vmap_material_sweep(
     monitors), and point *time series* — the actual point-probe primitive
     — are already fully batched via ``add_probe`` + ``.time_series`` on
     both paths.
+
+    An explicit step count on a subgridded run counts fine-grid steps.
     """
     resolve_field_dtype(sim._precision)
     from rfx.current_moments import refuse_current_moment_monitor
@@ -798,11 +688,8 @@ def vmap_material_sweep(
     if len(param_values) == 0:
         raise ValueError("param_values must not be empty")
 
-    # Validate param_name
     _parse_param_name(param_name)
 
-    # The batched kernel is uniform-only. Resolve before assembly so an
-    # auto-generated profile takes the existing run()-based fallback.
     if sim._uses_nonuniform_mesh:
         if n_steps is None:
             n_steps = sim._nu_n_steps(num_periods)
@@ -811,7 +698,6 @@ def vmap_material_sweep(
                       ConfigurationWarning, stacklevel=2)
         return _sequential_fallback(sim, param_name, param_values, n_steps=n_steps)
 
-    # Build grid and base materials once
     grid = sim._build_grid()
     _sweep_pec_sheets: list = []
     _sweep_pec_wires: list = []
@@ -822,7 +708,6 @@ def vmap_material_sweep(
     if n_steps is None:
         n_steps = grid.num_timesteps(num_periods=num_periods)
 
-    # Build the vmappable scan function
     run_one_fn, dft_names = _build_full_scan_fn(
         sim, grid, base_materials, n_steps,
         debye_spec=debye_spec,
@@ -837,19 +722,11 @@ def vmap_material_sweep(
     if run_one_fn is not None:
         from rfx.runners._admission import admit
         admit(sim, "vmap_sweep_batched")
-        # The batched kernel has no subgrid and never read add_refinement;
-        # the sequential fallback below runs it through run().
         sim._require_no_refinement_without_a_subgrid("vmap_material_sweep()")
-        # Fast path: vmap over material arrays
         batched_materials = _build_batched_materials(
             sim, grid, base_materials, param_name, jax_param_values,
         )
 
-        # Prepare material-dependent drives with run()'s scalar helpers.
-        # Besides preserving product order, this avoids a float32 scalar/
-        # vector division difference in Cb/dV (8972096 vs 8972095 in the
-        # PEC eps_r=6 fixture). Only source preparation is serial; the
-        # field evolution below remains vmapped.
         from rfx.model.source_coefficients import uniform_source_table
         from rfx.simulation import resolve_periodic
         source_periodic = resolve_periodic(
@@ -878,7 +755,6 @@ def vmap_material_sweep(
                 jnp.stack(waveforms, axis=-1) if waveforms else
                 jnp.zeros((n_steps, 0), dtype=jnp.float32))
 
-        # vmap run_one over the batch dimension of materials and source samples
         def run_one_from_materials(eps_r, sigma, mu_r, film, drives):
             mats = MaterialArrays(eps_r=eps_r, sigma=sigma, mu_r=mu_r, sigma_film=film)
             return run_one_fn(mats, drives)
@@ -914,8 +790,6 @@ def vmap_material_sweep(
             settling_witness=witnesses, dt=np.full(len(param_values), grid.dt),
         )
     else:
-        # Fallback: sequential execution for complex simulations
-        # Still uses the same interface but runs one at a time
         import warnings
         warnings.warn(
             "Simulation uses features not supported by vmap fast path "
@@ -925,11 +799,6 @@ def vmap_material_sweep(
             "support.", ConfigurationWarning,
             stacklevel=2,
         )
-        # Every swept copy gets the same explicit count, so the traces stack
-        # (auto-meshing can give each value its own cell). On the subgridded
-        # lane run() reads an explicit count as FINE steps, so a refined
-        # model gets the fine count for num_periods, as run() resolves it
-        # itself; the coarse count would cover 1/ratio of the time.
         fallback_n_steps = n_steps
         if caller_n_steps is None and sim._refinement is not None:
             fallback_n_steps = n_steps * int(sim._refinement["ratio"])
@@ -961,28 +830,17 @@ def _sequential_fallback(
     all_ts, all_db, all_witness, all_dt = [], [], [], []
     dft_acc_lists: dict[str, list] = {}
     for _i, val in enumerate(param_values):
-        # Clone the simulation and modify the material
         import copy
         sim_copy = copy.deepcopy(sim)
-        # ``dataclasses.replace`` carries ALL MaterialSpec fields and
-        # overrides only the swept one. The prior explicit field-by-field
-        # reconstruction listed eps_r/sigma/mu_r/debye_poles/lorentz_poles
-        # but NOT chi3 — a vmap fallback on a Kerr material silently
-        # dropped the nonlinearity (Tier-3 silent-wrong-answer).
         if mat_name is not None:
-            # Modify the named material.
             mat = sim_copy._resolve_material(mat_name)
             sim_copy._materials[mat_name] = replace(
                 mat, **{field: float(val)})
         else:
-            # Modify all custom materials.
             for name, mat in list(sim_copy._materials.items()):
                 sim_copy._materials[name] = replace(
                     mat, **{field: float(val)})
 
-        # Preflight only the first sim (this sequential fallback re-runs a
-        # structurally-identical setup); skip thereafter to avoid per-iteration
-        # preflight noise.
         result = sim_copy.run(n_steps=n_steps, skip_preflight=_i > 0)
         all_ts.append(np.asarray(result.time_series))
         all_db.append(result.settling_db)
@@ -994,7 +852,6 @@ def _sequential_fallback(
                 dft_acc_lists.setdefault(name, []).append(
                     np.asarray(probe.accumulator))
 
-    # Stack into (n_batch, n_steps, n_probes)
     time_series = np.stack(all_ts, axis=0)
 
     dft_planes_out = None

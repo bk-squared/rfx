@@ -228,6 +228,28 @@ def test_projection_agrees_with_offline_projection_of_the_raw():
                        np.asarray(corr_off), atol=1e-6)
 
 
+def test_dump_preserves_raw_matrix_before_projection(tmp_path):
+    path = tmp_path / "raw.npz"
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        result = _thru().compute_msl_s_matrix(
+            freqs=FREQS, num_periods=2.0, enforce_passivity=True,
+            raw_3probe_dump_path=str(path))
+    assert result.S_raw is not None
+    with np.load(path) as saved:
+        raw = np.asarray(saved["production_smatrix"], dtype=np.complex128)
+    refs = np.asarray(result.line_impedances)
+    assert refs[0] == pytest.approx(refs[1])
+    expected = np.empty_like(raw)
+    eye = np.eye(2)
+    for k in range(raw.shape[-1]):
+        z = refs[0] * (eye + raw[:, :, k]) @ np.linalg.inv(eye - raw[:, :, k])
+        expected[:, :, k] = (z - 50 * eye) @ np.linalg.inv(z + 50 * eye)
+    np.testing.assert_allclose(expected, result.S_raw, rtol=1e-5, atol=1e-6)
+    assert _sigma_max(expected).max() > 1.0
+    assert _sigma_max(result.S).max() <= 1.0
+
+
 def test_realized_conductor_planes_equal_the_declaration():
     """Build-time witness (no solve) for the #931 ownership contract.
 

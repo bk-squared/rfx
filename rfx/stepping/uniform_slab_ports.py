@@ -95,6 +95,9 @@ class UniformSlabPorts(UniformPortPlan):
                               out_specs=P('x'))(ranks, state, payload)
 
     def update(self, carry, state, refs, step, payload, *, ranks):
+        """This interface accumulates directly; Simulation.run() and
+        Simulation.forward() use compensated accumulation.
+        """
         if not self.specs:
             return carry
         def local(values, st, references, index, data, *, rank):

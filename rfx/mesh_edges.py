@@ -4,7 +4,7 @@ A flat PEC wall (a face) is exact on a node plane. The in-plane EDGE of a
 PEC sheet is not: on the Yee grid the sheet behaves as if it ended about
 0.35 of a cell BEYOND its last PEC node. Measured on a 2-D PEC box with a
 thin fin, against a fine-mesh reference, for both polarizations and at two
-cell sizes (``scripts/diagnostics/pec_sheet_edge_offset.py``): +0.34 ...
+cell sizes (the sheet-edge offset measurement): +0.34 ...
 +0.35 cell. The reference itself -- the fin tip ON a node -- converges at
 FIRST order in the cell size (measured on four grids, order 0.94 ... 1.01),
 which is the same fact read another way: an on-node edge is always a fixed
@@ -715,9 +715,24 @@ def solved_sheet_span(footprint, axis: int, nodes, declared_lo: float,
     index-declared continuation semantics. Report callers supply edge tuples.
     Returns ``None`` when the footprint is empty.
     """
-    fp = np.asarray(footprint, dtype=bool)
+    from rfx.boundaries.pec import SheetFootprint, SparsePlaneMask
+    sparse = isinstance(footprint, (SheetFootprint, SparsePlaneMask))
+    if sparse and footprint.normal_axis is None:
+        return None
+    if sparse:
+        fp_plane_axis = int(footprint.normal_axis)
+        sparse = (axis != fp_plane_axis and
+                  (normal_axis is None or int(normal_axis) == fp_plane_axis))
+    if sparse:
+        fp = footprint
+        k = int(fp.plane)
+        plane_2d = fp.mask if isinstance(fp, SheetFootprint) else fp.plane_2d(fp_plane_axis, k)
+        plane_axes = tuple(t for t in range(3) if t != fp_plane_axis)
+    else:
+        fp = np.asarray(footprint, dtype=bool)
     other = tuple(i for i in range(fp.ndim) if i != axis)
-    idx = np.flatnonzero(fp.any(axis=other))
+    idx = (np.flatnonzero(plane_2d.any(axis=1 - plane_axes.index(axis))) if sparse
+           else np.flatnonzero(fp.any(axis=other)))
     if idx.size == 0:
         return None
     nodes = np.asarray(nodes, dtype=float)[:fp.shape[axis]]
@@ -729,17 +744,50 @@ def solved_sheet_span(footprint, axis: int, nodes, declared_lo: float,
     i0, i1 = int(idx[0]), int(idx[-1])
 
     if normal_axis is None:
-        occupied = np.where(fp)
-        candidates = [a for a in other if np.unique(occupied[a]).size == 1]
-        if len(candidates) == 1 and all(
-                np.unique(occupied[a]).size > 1 for a in other if a != candidates[0]):
-            normal_axis = candidates[0]
+        if sparse:
+            other_inplane = next(t for t in plane_axes if t != axis)
+            if np.count_nonzero(plane_2d.any(axis=1 - plane_axes.index(other_inplane))) > 1:
+                normal_axis = fp_plane_axis
+        else:
+            occupied = np.where(fp)
+            candidates = [a for a in other if np.unique(occupied[a]).size == 1]
+            if len(candidates) == 1 and all(
+                    np.unique(occupied[a]).size > 1 for a in other if a != candidates[0]):
+                normal_axis = candidates[0]
 
     def _joined(i_end, i_next):
         edge_index = min(i_end, i_next)
         if periodic:
             i_end, i_next = i_end % fp.shape[axis], i_next % fp.shape[axis]
             edge_index %= fp.shape[axis]
+        if sparse:
+            end = np.take(plane_2d, i_end, axis=plane_axes.index(axis))
+            joined = np.zeros_like(end)
+
+            def line(mask, index, normal=k):
+                selection = [slice(None)] * 3
+                selection[fp_plane_axis] = normal
+                selection[axis] = index
+                return np.asarray(mask[tuple(selection)], dtype=bool)
+
+            if normal_axis is not None and fp.shape[normal_axis] > 1:
+                for edges in (union if isinstance(union, (tuple, list)) else None, volume_edges):
+                    if edges is not None and edges[normal_axis] is not None:
+                        if k < fp.shape[normal_axis] - 1:
+                            joined |= line(edges[normal_axis], i_end)
+                        if k > 0:
+                            joined |= line(edges[normal_axis], i_end, k - 1)
+            if union is not None:
+                if isinstance(union, (tuple, list)):
+                    if union[axis] is not None:
+                        joined |= line(union[axis], edge_index)
+                else:
+                    joined |= line(union, i_next)
+            if volume_edges is not None:
+                joined |= line(volume_edges[axis], edge_index)
+            if fed is not None:
+                joined |= line(fed, i_end)
+            return bool(end.any()) and bool(joined[end].all())
         end = np.take(fp, i_end, axis=axis)
         joined = np.zeros_like(end)
         if normal_axis is not None and fp.shape[normal_axis] > 1:

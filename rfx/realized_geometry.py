@@ -2,16 +2,19 @@
 
 Lengths are metres. Index ranges are inclusive for nodes and half-open for
 cells. Sheet bounds include the solved free-edge offset, not just node span.
-Arrays are read-only numpy arrays; this API is not an autodiff interface.
+Arrays are read-only host arrays; sheet entities use cropped plane storage.
+This API is not an autodiff interface.
 """
 from __future__ import annotations
 
 from rfx._internal._grid_metric import field_index
-from dataclasses import Field, InitVar, dataclass
+from dataclasses import Field, InitVar, dataclass, fields
 from typing import Any, ClassVar, Protocol, cast
 from rfx.model.realization_transport import GeometryMetadata
 
 import numpy as np
+
+from rfx.boundaries.pec import SheetFootprint, SparsePlaneMask
 
 
 @dataclass(frozen=True)
@@ -66,6 +69,88 @@ class EntityGeometry:
     realized_footprint_area_m2: float | None = None
     declared_footprint_area_m2: float | None = None
     edge_note: str | None = None
+
+    def __eq__(self, other):
+        return _entity_eq(self, other)
+
+
+class _EntityMask:
+    """Store sheet masks as plane crops under the field name; return main's ndarray."""
+
+    def __init__(self, name, *, multiple=False):
+        self.name = name
+        self.multiple = multiple
+
+    def __get__(self, entity, owner=None):
+        if entity is None:
+            return self
+        value = entity.__dict__[self.name]
+        def dense(mask):
+            if not isinstance(mask, SparsePlaneMask):
+                return mask
+            array = np.asarray(mask, dtype=bool)
+            array.flags.writeable = False
+            return array
+        return tuple(dense(mask) for mask in value) if self.multiple else dense(value)
+
+    def __set__(self, entity, value):
+        def stored(mask):
+            if (mask is None or isinstance(mask, SparsePlaneMask)
+                    or entity.kind != 'sheet' or entity.plane is None):
+                return mask
+            axis, plane, _ = entity.plane
+            array = np.asarray(mask)
+            if array.ndim != 3 or array.dtype != bool or not 0 <= plane < array.shape[axis]:
+                return mask
+            section = np.take(array, plane, axis=axis)
+            if np.count_nonzero(array) != np.count_nonzero(section):
+                return mask
+            return SparsePlaneMask.from_plane(array.shape, axis, plane, section)
+        value = tuple(stored(mask) for mask in value) if self.multiple else stored(value)
+        entity.__dict__[self.name] = value
+
+
+def _occupied(mask):
+    if isinstance(mask, SparsePlaneMask):
+        if mask.normal_axis is None:
+            return mask.shape, b""
+        u, v = np.nonzero(mask.crop)
+        uv = iter((u + mask.origin[0], v + mask.origin[1]))
+        index = tuple(np.full(u.shape, mask.plane) if t == mask.normal_axis else next(uv) for t in range(3))
+        flat = np.sort(np.ravel_multi_index(index, mask.shape))
+        return mask.shape, flat.astype(np.int64).tobytes()
+    array = np.asarray(mask, dtype=bool)
+    return array.shape, np.flatnonzero(array).astype(np.int64).tobytes()
+
+
+def _same_mask(a, b):
+    if a is b:
+        return True
+    if isinstance(a, SparsePlaneMask) or isinstance(b, SparsePlaneMask):
+        return a is not None and b is not None and _occupied(a) == _occupied(b)
+    return bool(a == b)
+
+
+def _entity_eq(self, other):
+    """Compare as the generated dataclass equality, with plane crops compared by occupied cells."""
+    if other.__class__ is not self.__class__:
+        return NotImplemented
+    mine, theirs = vars(self), vars(other)
+    for f in fields(self):
+        a, b = mine[f.name], theirs[f.name]
+        if f.name == 'mask':
+            same = _same_mask(a, b)
+        elif f.name == 'edge_masks':
+            same = len(a) == len(b) and all(_same_mask(x, y) for x, y in zip(a, b))
+        else:
+            same = a is b or bool(a == b)
+        if not same:
+            return False
+    return True
+
+
+setattr(EntityGeometry, 'mask', _EntityMask('mask'))
+setattr(EntityGeometry, 'edge_masks', _EntityMask('edge_masks', multiple=True))
 
 
 @dataclass(frozen=True)
@@ -207,6 +292,10 @@ register_metadata(RealizedGeometry)
 
 
 def _readonly(value):
+    if isinstance(value, SparsePlaneMask):
+        return value
+    if isinstance(value, SheetFootprint):
+        return SparsePlaneMask.from_footprint(value)
     a = np.asarray(value)
     return np.frombuffer(a.tobytes(), dtype=a.dtype).reshape(a.shape)
 
@@ -217,6 +306,8 @@ class _DataclassRecord(Protocol):
 
 def _freeze(value):
     from dataclasses import fields, is_dataclass, replace
+    if isinstance(value, (SheetFootprint, SparsePlaneMask)):
+        return value
     if value is None or isinstance(value, (str, int, float, bool)):
         return value
     if isinstance(value, np.ndarray) or hasattr(value, "__array__"):
@@ -289,7 +380,8 @@ def _build_record(sim, ctx, *, compact=False):
         if e is None:
             mask = np.asarray(assembled.geometry_masks[id(sim._geometry[index])], dtype=bool)
         elif sheet is not None:
-            mask = np.asarray(sheet.footprint, dtype=bool)
+            mask = (SparsePlaneMask.from_footprint(sheet.footprint)
+                    if isinstance(sheet.footprint, SheetFootprint) else np.asarray(sheet.footprint, dtype=bool))
         elif e.cells is not None:
             mask = e.cells
         elif e.kind == "wire":
@@ -433,23 +525,32 @@ def _f0_specs_by_conductor(sim, assembled, refused_tc):
 
 def _pinned_entities(sim, ctx, assembled, nodes, sizes, *, compact=False):
     """Read the pinned specs appended by both production assemblers."""
+    from rfx.boundaries.pec import sheet_sparse_edge_masks
     from rfx.preflight.realization import _realized_edges_np
     from rfx.boundaries.pec import realized_wall_planes
     declarations = getattr(sim, "_pinned_sheets", ())
     specs = assembled.sheets[len(assembled.sheets) - len(declarations):] if declarations else ()
     rows = []
     for i, (declaration, sheet) in enumerate(zip(declarations, specs, strict=True)):
-        fp = np.asarray(sheet.footprint, bool)
+        fp = (SparsePlaneMask.from_footprint(sheet.footprint)
+              if isinstance(sheet.footprint, SheetFootprint) else np.asarray(sheet.footprint, bool))
         unwrapped = getattr(sheet, "unwrapped_footprint", None)
-        occ = np.where(fp if unwrapped is None else np.asarray(unwrapped, bool))
+        source = fp if unwrapped is None else unwrapped
+        ranges = (SparsePlaneMask.from_footprint(source).occupied_ranges()
+                  if isinstance(source, SheetFootprint) else _mask_ranges(source))
         axes = []
         for a in range(3):
-            lo, hi = int(occ[a].min()), int(occ[a].max())
+            lo, hi = ranges[a]
             bounds = (float(nodes[a][lo]), float(nodes[a][hi]))
             axes.append(AxisGeometry('xyz'[a], (lo, hi), None, None, bounds,
                                      bounds[1] - bounds[0], None, float(sizes[a][lo])))
         a, k = int(sheet.normal_axis), int(sheet.plane)
-        edges = _realized_edges_np(None, [sheet], [], ctx.periodic, ctx.grid.shape)
+        edges = (sheet_sparse_edge_masks(sheet, ctx.grid.shape, ctx.periodic)
+                 if (isinstance(sheet.footprint, SheetFootprint)
+                     and (sheet.unwrapped_footprint is None
+                          or isinstance(sheet.unwrapped_footprint, SheetFootprint))
+                     and isinstance(sheet.plane, (int, np.integer))) else
+                 _realized_edges_np(None, [sheet], [], ctx.periodic, ctx.grid.shape))
         walls = tuple(tuple(realized_wall_planes(edges, axis, periodic=ctx.periodic)) for axis in range(3))
         rows.append(EntityGeometry(
             f"pinned_sheet[{i}]", declaration.name or "pinned_sheet", "sheet", tuple(axes),
@@ -657,6 +758,8 @@ def _node_arrays(sim, grid, nonuniform):
 
 
 def _mask_ranges(mask):
+    if isinstance(mask, SparsePlaneMask):
+        return mask.occupied_ranges()
     indices = np.where(mask)
     return tuple((int(i.min()), int(i.max())) for i in indices) if indices[0].size else ()
 

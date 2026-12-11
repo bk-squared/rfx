@@ -213,8 +213,8 @@ def test_msl_ad_fd_converged_tight():
     on a FROZEN per-frequency-band FITTED ``z0`` — measured at alpha=1,
     held constant, same discipline as the analytic anchor — instead of the
     frozen analytic ``z0_hj``, then re-measure ``|g_ad|``) has now been
-    run: ``scripts/diagnostics/msl_ad_z0_anchor_probe.py``, full log
-    ``scripts/diagnostics/msl_ad_z0_anchor_probe_run_20260806.md``.
+    run: the Z0 anchor measurement, full log
+    the Z0 anchor run log.
     Measured on this exact fixture (CPU, float32, same dtype/discipline as
     the gate): ``|g_ad|`` collapsed from ``1.602236e-03`` (production,
     frozen analytic anchor — bit-identical across 2 repeats in the same
@@ -251,14 +251,14 @@ def test_msl_ad_fd_converged_tight():
 
     MEASURED (owner platform: gpu-rtx4090, VESSL 369367251813, branch
     ``msl-ad-band-mean-s21-objective`` @ ``0acbfb54f16958813bcbd2e413b992cff036cb98``,
-    harness ``scripts/diagnostics/msl_ad_band_mean_s21_owner_measurement.py``
+    harness the msl ad band mean s21 owner measurement investigation
     — built standalone because this measurement predates the objective's
     merge to main, so it clones the branch instead of using the mounted
     primary checkout, which stays on ``main``). The raw logs live only under
     the primary checkout's gitignored ``.omx/`` (per-repo runtime scratch);
     the TRACKED copy, including the actual pytest gate's own PASS output
     (VESSL 369367251827, "3 passed in 138.72s"), is
-    ``scripts/diagnostics/msl_ad_band_mean_owner_measurement/owner_runs_20260804.md``:
+    the archived owner runs 20260804 record:
 
         loss = 0.99787211            g_ad (f32, as shipped) = 1.602933e-03
 
@@ -373,8 +373,7 @@ def test_msl_ad_fd_converged_tight():
     comparator failure is reported as a comparator failure. That assert is the
     check whose absence let #527 be filed against the AD path — the honest
     reading of a 0.85 rel_err on a 4.4-ULP reference is "the instrument is
-    broken", not "the gradient is wrong". Harness:
-    scripts/msl_ad_fd_f64_referee.py.
+    broken", not "the gradient is wrong".
     Padding the FDTD time record to fill checkpoint segments is rejected because it would shift the DFT accumulator windows.
     """
     assert _NUM_PERIODS >= 20, "converged DFT requires at least 20 periods"

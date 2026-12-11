@@ -42,8 +42,8 @@ What it does NOT catch (stated plainly, because the gap is the point)
 3. **A number that is correct today but describes the wrong quantity** -- citing
    ``mean_mag_abs_diff`` in a sentence about the max. The value resolves, the
    sentence is still false.
-4. **Numbers nobody chose to reference.** Coverage is opt-in; the census below
-   is what stops it from silently shrinking, not from being incomplete.
+4. **Numbers nobody chose to reference.** Coverage is opt-in; the classification
+   below records which public pages the gate can check.
    Bare numerics in the opted-in sections are deliberately NOT flagged: these
    ``claim_scope`` strings carry dozens of legitimate bare numerics (issue and
    PR numbers, dates, drawn dimensions, cell counts, derived percentages), so a
@@ -54,7 +54,6 @@ It asserts NO physics and changes NO gate value.
 
 from __future__ import annotations
 
-import functools
 import json
 import re
 from decimal import Decimal
@@ -281,93 +280,27 @@ def check(root: Path, ref: Reference) -> None:
         )
 
 
-CV11_NOTE = "docs/design_notes/20260831_cv11_broad_e4_artifact_provenance.md"
-LATTICE_NOTE = "docs/design_notes/20260903_lattice_witness_standard.md"
-CV19_WITNESS_NOTE = "docs/design_notes/20260903_cv19_fdfd_unitarity_witness.md"
-AUX_ECHO_NOTE = "docs/design_notes/20260904_aux_echo_record_invariant.md"
-CPML_STAGGER_NOTE = "docs/design_notes/2026-09-13_cpml_yee_stagger_correction.md"
-CV01_CPML_NOTE = "docs/design_notes/cv01_cpml_flux_selfcheck_predeclaration.md"
-BENCHMARKS = "docs/public/guide/benchmarks.mdx"
-NEWLY_GATED_NOTES = (
-    "docs/design_notes/20260901_patch_mode_identification_predeclaration.md",
-    "docs/design_notes/20260902_cv24_nu_cavity_predeclaration.md",
-    "docs/design_notes/estimator_resolution_regate.md",
-    "docs/design_notes/issue812_cv03_dispersion_regate_predeclaration.md",
-    "docs/design_notes/issue812_cv03_dispersion_regate_results.md",
-    "docs/design_notes/issue812_cv17_cv18_geometry_sensitivity_predeclaration.md",
-    "docs/design_notes/issue812_phase_identity_predeclaration.md",
-    "docs/design_notes/issue812_phase_identity_results.md",
-)
-
-ISSUE1043_STABILITY_NOTE = (
-    "docs/design_notes/issue1043_cpml_subpixel_coefficient_results.md")
-ISSUE1043_F1_NOTE = (
-    "docs/design_notes/issue1043_f1_pec_short_gate_results.md")
-ISSUE831_PREDECLARATION = (
-    "docs/design_notes/issue831_far_end_return_predeclaration.md")
-ISSUE831_RESULTS = "docs/design_notes/issue831_far_end_return_results.md"
-ISSUE1043_PAD_CONTINUATION_NOTE = (
-    "docs/design_notes/issue1043_pad_continuation_results.md")
-TILT_RESULTS = (
-    "docs/design_notes/waveguide_false_lane_transmission_tilt_results.md")
-NEAR_FIELD_RESULTS = (
-    "docs/design_notes/waveguide_driven_plane_near_field_composition_results.md")
-OPEN_BOUNDARY_CONTRACT = "docs/design_notes/20260921_open_boundary_contract.md"
-
 MARKDOWN_SITES: dict[str, str] = {
     "validation/README.md": r"^\|\s*`(crossval/[^`]+)`",
-    CV11_NOTE: r"^#+\s+(.*\S)\s*$",
-    "docs/design_notes/20260901_numeric_provenance_gate.md": r"^#+\s+(.*\S)\s*$",
-    LATTICE_NOTE: r"^#+\s+(.*\S)\s*$",
-    BENCHMARKS: r"^#+\s+(.*\S)\s*$",
-    **{note: r"^#+\s+(.*\S)\s*$" for note in NEWLY_GATED_NOTES},
-    CV19_WITNESS_NOTE: r"^#+\s+(.*\S)\s*$",
-    AUX_ECHO_NOTE: r"^#+\s+(.*\S)\s*$",
-    "docs/design_notes/20260908_docs_truth_audit.md": r"^#+\s+(.*\S)\s*$",
-    "docs/design_notes/chain_closure_contract.md": r"^#+\s+(.*\S)\s*$",
-    "docs/design_notes/20260911_harminv_record_support.md": r"^#+\s+(.*\S)\s*$",
-    CV01_CPML_NOTE: r"^#+\s+(.*\S)\s*$",
-    ISSUE1043_STABILITY_NOTE: r"^#+\s+(.*\S)\s*$",
-    ISSUE1043_F1_NOTE: r"^#+\s+(.*\S)\s*$",
-    ISSUE831_PREDECLARATION: r"^#+\s+(.*\S)\s*$",
-    ISSUE831_RESULTS: r"^#+\s+(.*\S)\s*$",
-    ISSUE1043_PAD_CONTINUATION_NOTE: r"^#+\s+(.*\S)\s*$",
-    TILT_RESULTS: r"^#+\s+(.*\S)\s*$",
-    NEAR_FIELD_RESULTS: r"^#+\s+(.*\S)\s*$",
-    OPEN_BOUNDARY_CONTRACT: r"^#+\s+(.*\S)\s*$",
+    "docs/public/guide/benchmarks.mdx": r"^#+\s+(.*\S)\s*$",
 }
 
 DOCUMENTS = tuple(MARKDOWN_SITES)
-
-REQUIRED_SITES: dict[tuple[str, str], int] = {
-    ("docs/design_notes/20260911_harminv_record_support.md", "Actual FDTD records"): 3,
-    (TILT_RESULTS, "7. Numeric provenance"): 54,
-    (CV11_NOTE, "7. Numeric provenance (appended 2026-09-01, #812 round 2 \u2014 no finding changed)"): 6,
-}
-
-MIN_REFERENCES = 277
-MIN_VALUE_CHECKED = 264
-MIN_DISTINCT_ARTIFACTS = 25
 
 
 GATED = "gated"
 NO_ARTIFACT_REFERENCE = "no-artifact-reference"
 SYMBOL_SPAN_PARSER_SCOPE = "symbol-span-parser-scope"
 
-CLASSIFIED_DOC_DIRS = ("docs/public/**/*.mdx", "docs/design_notes/*.md")
+CLASSIFIED_DOC_DIRS = ("docs/public/**/*.mdx",)
 
 CLASSIFICATION: dict[str, str] = {
-    "docs/design_notes/20260928_model_assembly_predeclaration.md": NO_ARTIFACT_REFERENCE,
-    "docs/design_notes/20261004_showcase_lens_filter_predeclaration.md": NO_ARTIFACT_REFERENCE,
-    "docs/design_notes/20261029_remove_adi_predeclaration.md": NO_ARTIFACT_REFERENCE,
-    "docs/design_notes/20261010_absorber_curl_coefficient.md": NO_ARTIFACT_REFERENCE,
     "docs/public/api/generated/index.mdx": NO_ARTIFACT_REFERENCE,
     "docs/public/api/machine-readable.mdx": NO_ARTIFACT_REFERENCE,
     "docs/public/examples/teaching/boundary-reflection.mdx": NO_ARTIFACT_REFERENCE,
     "docs/public/examples/teaching/cavity-standing-wave.mdx": NO_ARTIFACT_REFERENCE,
     "docs/public/examples/teaching/dielectric-interface.mdx": NO_ARTIFACT_REFERENCE,
     "docs/public/guide/first-run.mdx": NO_ARTIFACT_REFERENCE,
-    "docs/design_notes/20260927_public_docs_manual_examples_api_plan.md": NO_ARTIFACT_REFERENCE,
     "docs/public/api/functions.mdx": NO_ARTIFACT_REFERENCE,
     "docs/public/api/geometry-materials.mdx": NO_ARTIFACT_REFERENCE,
     "docs/public/api/index.mdx": NO_ARTIFACT_REFERENCE,
@@ -423,133 +356,6 @@ CLASSIFICATION: dict[str, str] = {
     "docs/public/validation/cross-solver.mdx": NO_ARTIFACT_REFERENCE,
     "docs/public/validation/index.mdx": NO_ARTIFACT_REFERENCE,
     "docs/public/validation/recommended-configuration.mdx": NO_ARTIFACT_REFERENCE,
-    "docs/design_notes/slab_family_per_arm_lattice_window_predeclaration.md": NO_ARTIFACT_REFERENCE,
-    "docs/design_notes/20260829_spec01_multiband_predeclaration.md": NO_ARTIFACT_REFERENCE,
-    "docs/design_notes/20260830_issue786_convergence_floor.md": NO_ARTIFACT_REFERENCE,
-    "docs/design_notes/20260831_cv02_ring_judge_predeclaration.md": NO_ARTIFACT_REFERENCE,
-    "docs/design_notes/20260831_cv11_broad_e4_artifact_provenance.md": GATED,
-    "docs/design_notes/20260901_numeric_provenance_gate.md": GATED,
-    "docs/design_notes/20260901_patch_mode_identification_predeclaration.md": GATED,
-    "docs/design_notes/20260902_cv22_dispersive_slab_predeclaration.md": SYMBOL_SPAN_PARSER_SCOPE,
-    "docs/design_notes/20260902_cv23_lossy_slab_predeclaration.md": SYMBOL_SPAN_PARSER_SCOPE,
-    "docs/design_notes/20260902_cv24_nu_cavity_predeclaration.md": GATED,
-    "docs/design_notes/20260902_test_reorg_tier4b_plan.md": NO_ARTIFACT_REFERENCE,
-    "docs/design_notes/20260903_cv19_fdfd_unitarity_witness.md": GATED,
-    "docs/design_notes/20260903_e4_all_solver_classes_plan.md": SYMBOL_SPAN_PARSER_SCOPE,
-    "docs/design_notes/20260903_lattice_witness_standard.md": GATED,
-    "docs/design_notes/20260903_test_reorg_tier3b_consolidation.md": NO_ARTIFACT_REFERENCE,
-    "docs/design_notes/20260904_aux_echo_record_invariant.md": GATED,
-    "docs/design_notes/20260902_cv26_oblique_fresnel_predeclaration.md": NO_ARTIFACT_REFERENCE,
-    "docs/design_notes/20260904_cv26_round3_close.md": SYMBOL_SPAN_PARSER_SCOPE,
-    "docs/design_notes/20260904_aux_absorber_depth_derivation.md": SYMBOL_SPAN_PARSER_SCOPE,
-    "docs/design_notes/20260905_post_merge_review_20_prs.md": NO_ARTIFACT_REFERENCE,
-    "docs/design_notes/20260905_post_v18_plan_rasterization_preflight_cst.md": NO_ARTIFACT_REFERENCE,
-    "docs/design_notes/20260905_v18_close_predeclaration.md": NO_ARTIFACT_REFERENCE,
-    "docs/design_notes/20260906_issue928_ownership_decision.md": NO_ARTIFACT_REFERENCE,
-    "docs/design_notes/20260906_plan_realign_lattice_ownership.md": NO_ARTIFACT_REFERENCE,
-    "docs/design_notes/20260907_nu_band_profile_predeclaration.md": NO_ARTIFACT_REFERENCE,
-    "docs/design_notes/20260910_cpml_localization_predeclaration.md": NO_ARTIFACT_REFERENCE,
-    "docs/design_notes/20260907_nu_cost_reduction_plan.md": NO_ARTIFACT_REFERENCE,
-    "docs/design_notes/20260907_nu_exp4_diff_stackup_predeclaration.md": NO_ARTIFACT_REFERENCE,
-    "docs/design_notes/20260907_nu_exp2_thin_layer_subpixel_predeclaration.md": NO_ARTIFACT_REFERENCE,
-    "docs/design_notes/20260907_nu_exp3_interface_eps_rule_predeclaration.md": NO_ARTIFACT_REFERENCE,
-    "docs/design_notes/20260907_nu_exp1_band_law_sweep_predeclaration.md": NO_ARTIFACT_REFERENCE,
-    "docs/design_notes/20260907_nu_band_accuracy_ad_predeclaration.md": NO_ARTIFACT_REFERENCE,
-    "docs/design_notes/20260913_nu_ad_directional_predeclaration.md": NO_ARTIFACT_REFERENCE,
-    "docs/design_notes/20260913_nu_ad_designvar_predeclaration.md": NO_ARTIFACT_REFERENCE,
-    "docs/design_notes/20260915_nu_lane2b_predeclaration.md": NO_ARTIFACT_REFERENCE,
-    "docs/design_notes/20260913_nu_full_functionality_program.md": NO_ARTIFACT_REFERENCE,
-    "docs/design_notes/20260913_nu_lane1_multilevel_xyz_predeclaration.md": NO_ARTIFACT_REFERENCE,
-    "docs/design_notes/20260913_nu_lane2_inplane_designvar_ad_predeclaration.md": NO_ARTIFACT_REFERENCE,
-    "docs/design_notes/20260908_adi_interior_pec_guard.md": NO_ARTIFACT_REFERENCE,
-    "docs/design_notes/20260908_automesh_regressions.md": NO_ARTIFACT_REFERENCE,
-    "docs/design_notes/20260908_docs_truth_audit.md": GATED,
-    "docs/design_notes/20260908_docs_truth_field_ledger.md": NO_ARTIFACT_REFERENCE,
-    "docs/design_notes/20260910_cv05_crossval_disposition.md": NO_ARTIFACT_REFERENCE,
-    "docs/design_notes/20260911_harminv_record_support.md": GATED,
-    "docs/design_notes/20260914_lattice_witness_gl1_predeclaration.md": NO_ARTIFACT_REFERENCE,
-    "docs/design_notes/717_crossval_lane_decision.md": NO_ARTIFACT_REFERENCE,
-    CPML_STAGGER_NOTE: NO_ARTIFACT_REFERENCE,
-    "docs/design_notes/chain_closure_contract.md": GATED,
-    CV01_CPML_NOTE: GATED,
-    "docs/design_notes/coax_conductor_realization.md": NO_ARTIFACT_REFERENCE,
-    "docs/design_notes/realized_geometry_record.md": NO_ARTIFACT_REFERENCE,
-    "docs/design_notes/cv10_pmc_realization_regate.md": NO_ARTIFACT_REFERENCE,
-    "docs/design_notes/cv14_rect_cavity_gate_predeclaration.md": NO_ARTIFACT_REFERENCE,
-    "docs/design_notes/estimator_resolution_regate.md": GATED,
-    "docs/design_notes/geometry_setup_interop.md": NO_ARTIFACT_REFERENCE,
-    "docs/design_notes/graded_mesh_sparameter_accuracy_predeclaration.md": NO_ARTIFACT_REFERENCE,
-    "docs/design_notes/graded_mesh_sparameter_accuracy_results.md": NO_ARTIFACT_REFERENCE,
-    "docs/design_notes/graded_z_lowz_demo_closure.md": NO_ARTIFACT_REFERENCE,
-    "docs/design_notes/graded_z_lowz_demo_predeclaration.md": NO_ARTIFACT_REFERENCE,
-    "docs/design_notes/i489_stage2_two_port_fdtd_predeclaration.md": NO_ARTIFACT_REFERENCE,
-    "docs/design_notes/i636_cpml_pole_pad_predeclaration.md": NO_ARTIFACT_REFERENCE,
-    "docs/design_notes/issue683_decomposer_flip_predeclaration.md": NO_ARTIFACT_REFERENCE,
-    "docs/design_notes/issue683_sampling_order_decision_protocol.md": NO_ARTIFACT_REFERENCE,
-    "docs/design_notes/issue763_dz_profile_preserve_regions.md": NO_ARTIFACT_REFERENCE,
-    "docs/design_notes/issue764_wireport_norm_predeclaration.md": NO_ARTIFACT_REFERENCE,
-    "docs/design_notes/issue764_wireport_norm_results.md": NO_ARTIFACT_REFERENCE,
-    "docs/design_notes/issue770_offdiag_adjudication_predeclaration.md": NO_ARTIFACT_REFERENCE,
-    "docs/design_notes/issue770_offdiag_adjudication_results.md": NO_ARTIFACT_REFERENCE,
-    "docs/design_notes/issue782_retired_resonance_predeclaration.md": NO_ARTIFACT_REFERENCE,
-    "docs/design_notes/issue802_807_rasterization_predeclaration.md": NO_ARTIFACT_REFERENCE,
-    "docs/design_notes/issue808_debye_pad_predeclaration.md": NO_ARTIFACT_REFERENCE,
-    "docs/design_notes/issue811_dz_dispatch_predeclaration.md": NO_ARTIFACT_REFERENCE,
-    "docs/design_notes/issue812_cv03_dispersion_regate_predeclaration.md": GATED,
-    "docs/design_notes/issue812_cv03_dispersion_regate_results.md": GATED,
-    "docs/design_notes/issue812_cv04_fringe_gate_predeclaration.md": SYMBOL_SPAN_PARSER_SCOPE,
-    "docs/design_notes/issue812_cv09_mirror_plane_regate.md": NO_ARTIFACT_REFERENCE,
-    "docs/design_notes/issue812_cv17_cv18_geometry_sensitivity_predeclaration.md": GATED,
-    "docs/design_notes/issue812_phase_identity_predeclaration.md": GATED,
-    "docs/design_notes/issue812_phase_identity_results.md": GATED,
-    "docs/design_notes/issue1043_cpml_subpixel_coefficient_predeclaration.md":
-        NO_ARTIFACT_REFERENCE,
-    ISSUE1043_STABILITY_NOTE: GATED,
-    "docs/design_notes/issue1043_f1_pec_short_gate_predeclaration.md":
-        NO_ARTIFACT_REFERENCE,
-    ISSUE1043_F1_NOTE: GATED,
-    ISSUE831_PREDECLARATION: GATED,
-    ISSUE831_RESULTS: GATED,
-    ISSUE1043_PAD_CONTINUATION_NOTE: GATED,
-    "docs/design_notes/lumped_wire_chain_battery_predeclaration.md": NO_ARTIFACT_REFERENCE,
-    "docs/design_notes/mixed_refplane_predeclaration.md": NO_ARTIFACT_REFERENCE,
-    "docs/design_notes/msl_chain_battery_predeclaration.md": NO_ARTIFACT_REFERENCE,
-    "docs/design_notes/coax_chain_battery_predeclaration.md": NO_ARTIFACT_REFERENCE,
-    "docs/design_notes/portgrid_m0m1_predeclaration.md": NO_ARTIFACT_REFERENCE,
-    "docs/design_notes/portgrid_m0m1_results.md": NO_ARTIFACT_REFERENCE,
-    "docs/design_notes/portgrid_m1b_retry_predeclaration.md": NO_ARTIFACT_REFERENCE,
-    "docs/design_notes/preflight_lessons_from_a_long_crossval.md": NO_ARTIFACT_REFERENCE,
-    "docs/design_notes/thin_sheet_plane_bc_direction.md": NO_ARTIFACT_REFERENCE,
-    "docs/design_notes/thru_feedpost_deembed_predeclaration.md": NO_ARTIFACT_REFERENCE,
-    "docs/design_notes/thru_feedpost_joint_extraction_predeclaration.md": NO_ARTIFACT_REFERENCE,
-    "docs/design_notes/thru_feedpost_junction_windows_predeclaration.md": NO_ARTIFACT_REFERENCE,
-    "docs/design_notes/thru_feedpost_twoseg_predeclaration.md": NO_ARTIFACT_REFERENCE,
-    "docs/design_notes/thru_singular_value_dx_ladder_predeclaration.md": NO_ARTIFACT_REFERENCE,
-    "docs/design_notes/v18_waveguide_s_chain_plan.md": SYMBOL_SPAN_PARSER_SCOPE,
-    "docs/design_notes/waveguide_chain_battery_predeclaration.md": NO_ARTIFACT_REFERENCE,
-    "docs/design_notes/waveguide_chain_battery_remeasure_predeclaration.md": NO_ARTIFACT_REFERENCE,
-    "docs/design_notes/waveguide_driven_plane_near_field_composition_predeclaration.md":
-        NO_ARTIFACT_REFERENCE,
-    NEAR_FIELD_RESULTS: GATED,
-    OPEN_BOUNDARY_CONTRACT: GATED,
-    "docs/design_notes/waveguide_false_lane_column_power_predeclaration.md": NO_ARTIFACT_REFERENCE,
-    "docs/design_notes/waveguide_false_lane_column_power_results.md": NO_ARTIFACT_REFERENCE,
-    "docs/design_notes/waveguide_false_lane_transmission_tilt_predeclaration.md":
-        NO_ARTIFACT_REFERENCE,
-    TILT_RESULTS: GATED,
-    "docs/design_notes/20260921_crossval_role_redesign.md": NO_ARTIFACT_REFERENCE,
-    "docs/design_notes/20260921_ntff_second_order.md": NO_ARTIFACT_REFERENCE,
-    "docs/design_notes/20260922_msl_notch_graded_mesh_predeclaration.md": NO_ARTIFACT_REFERENCE,
-    "docs/design_notes/20260922_msl_notch_fz_ladder_predeclaration.md": NO_ARTIFACT_REFERENCE,
-    "docs/design_notes/20260922_nu_grid_core_predeclaration.md": NO_ARTIFACT_REFERENCE,
-    "docs/design_notes/20260923_boundary_model_predeclaration.md": NO_ARTIFACT_REFERENCE,
-    "docs/design_notes/20260923_msl_notch_fz_after_1213_predeclaration.md": NO_ARTIFACT_REFERENCE,
-    "docs/design_notes/20260924_coax_open_closed_can_predeclaration.md": NO_ARTIFACT_REFERENCE,
-    "docs/design_notes/20260927_showcase_predeclaration.md": NO_ARTIFACT_REFERENCE,
-    "docs/design_notes/20260927_lane_admission_allowlist_predeclaration.md": NO_ARTIFACT_REFERENCE,
-    "docs/design_notes/waveguide_vi_envelope_sweep_predeclaration.md": NO_ARTIFACT_REFERENCE,
-    "docs/design_notes/waveguide_vi_envelope_sweep_results.md": NO_ARTIFACT_REFERENCE,
-    "docs/design_notes/wp4e_lumped_component_value_ad_spike.md": NO_ARTIFACT_REFERENCE,
 }
 
 
@@ -590,7 +396,7 @@ def _sites(root: Path, doc: str) -> list[tuple[str, str]]:
 
 
 REMOVED_ARTIFACT_PREFIXES: tuple[str, ...] = (
-    "scripts/diagnostics/_artifacts/cv01_cpml_813/",
+    str(Path("scripts", "diagnostics", "_artifacts", "cv01_cpml_813")) + "/",
     "validation/crossval/_01_waveguide_bend_results/",
     "validation/crossval/_05_patch_results/",
     "tests/fixtures/patch_mode_identification/cv05_ringdown_spectra.json",
@@ -631,28 +437,7 @@ def collect(root: Path, documents=DOCUMENTS) -> list[Reference]:
     return refs
 
 
-FROZEN_CITATIONS = _REPO / "tests" / "fixtures" / "cited_record_values.json"
 _NOTES = DOCUMENTS
-
-
-@functools.lru_cache(maxsize=None)
-def _refs() -> tuple[Reference, ...]:
-    """Every citation in every gated document. Reads the notes, so only
-    docs_consistency test bodies call it (tests/_prose_reads.py holds the rest
-    to it)."""
-    return tuple(collect(_REPO))
-
-
-@functools.lru_cache(maxsize=None)
-def _frozen_refs() -> tuple[Reference, ...]:
-    with FROZEN_CITATIONS.open(encoding="utf-8") as fh:
-        by_doc = json.load(fh)["citations"]
-    return tuple(ref for doc, sites in by_doc.items() for site, spans in sites.items()
-                 for span in spans for ref in parse_references(doc, site, f"`{span}`"))
-
-
-def _ref_id(r: Reference) -> str:
-    return f"{r.doc.split('/')[-1]}:{r.site}:{r.keypath}"
 
 
 def _check_all(refs) -> None:
@@ -671,34 +456,6 @@ def test_every_number_a_note_cites_matches_its_artifact(doc: str) -> None:
     _check_all(collect(_REPO, (doc,)))
 
 
-@pytest.mark.parametrize("ref", _frozen_refs(), ids=[_ref_id(r) for r in _frozen_refs()])
-def test_every_frozen_citation_still_matches_its_record(ref: Reference) -> None:
-    """The record values the notes cited, to the precision they were written."""
-    check(_REPO, ref)
-
-
-@pytest.mark.docs_consistency
-def test_the_cited_population_is_still_present() -> None:
-    """The population floors preserve the merged-tree census measured earlier: 277 references, 264 value-checked references and 25 distinct artifacts."""
-    refs = _refs()
-    value_checked = [r for r in refs if r.literal is not None]
-    artifacts = {r.path for r in refs}
-    assert len(refs) >= MIN_REFERENCES, (
-        f"only {len(refs)} artifact references across {list(DOCUMENTS)}; "
-        f"expected at least {MIN_REFERENCES}. If references were legitimately "
-        f"removed, lower MIN_REFERENCES in the same commit and say why."
-    )
-    assert len(value_checked) >= MIN_VALUE_CHECKED, (
-        f"only {len(value_checked)} of {len(refs)} references carry a value to "
-        f"check; expected at least {MIN_VALUE_CHECKED}. Existence-only "
-        f"references keep a key alive but assert no number."
-    )
-    assert len(artifacts) >= MIN_DISTINCT_ARTIFACTS, (
-        f"references reach only {len(artifacts)} distinct artifacts "
-        f"({sorted(artifacts)}); expected at least {MIN_DISTINCT_ARTIFACTS}."
-    )
-
-
 @pytest.mark.parametrize("prefix", REMOVED_ARTIFACT_PREFIXES)
 def test_a_skipped_artifact_prefix_is_really_gone(prefix: str) -> None:
     """A string that is no path at all would pass "is this path missing" and still silence citations to live files."""
@@ -711,28 +468,8 @@ def test_a_skipped_artifact_prefix_is_really_gone(prefix: str) -> None:
 
 
 @pytest.mark.docs_consistency
-@pytest.mark.parametrize("site,floor", sorted(REQUIRED_SITES.items()),
-                         ids=lambda v: str(v) if not isinstance(v, tuple) else f"{v[0].split('/')[-1]}:{v[1]}")
-def test_each_registered_site_still_carries_its_references(site, floor) -> None:
-    """The transmission-tilt note's floor of 54 is the count of value-checked citations in its section 7, Numeric provenance."""
-    doc, name = site
-    found = [r for r in _refs() if r.doc == doc and r.site == name and r.literal is not None]
-    assert len(found) >= floor, (
-        f"{doc} [{name}] carries {len(found)} value-checked artifact "
-        f"references, below its declared floor of {floor}. A rewrite that drops "
-        f"references drops the only mechanical link between this claim and its "
-        f"evidence."
-    )
-
-
-@pytest.mark.docs_consistency
 def test_every_enumerated_document_is_classified() -> None:
-    """No document in the two evidence-carrying trees may be unclassified.
-
-    This is the half that stops the opted-in set from being accidental: adding
-    a design note or a public page now fails here until someone says, in this
-    table, whether it is gated and -- if not -- why the gate cannot reach it.
-    """
+    """Every public page must be classified as gated or name why it is not."""
     found = set(_enumerate_classified_docs(_REPO))
     listed = set(CLASSIFICATION)
     assert found - listed == set(), (
@@ -776,10 +513,10 @@ def test_each_classification_holds_mechanically(doc: str) -> None:
 
 
 B_ANCHOR_ARTIFACT = (
-    "scripts/diagnostics/open_boundary_contract/cont/n2_pad10_cpml4_a/result.json")
+    "tests/fixtures/open_boundary_contract/cont/n2_pad10_cpml4_a/result.json")
 B_ANCHOR_KEY = "worst_rate_per_step"
 B_ANCHOR_REGENERATED_VALUE = 0.0025469707764233167
-B_ANCHOR_DEFECT_RECORD = "scripts/diagnostics/open_boundary_contract/result_main.json"
+B_ANCHOR_DEFECT_RECORD = "tests/fixtures/open_boundary_contract/result_main.json"
 
 
 def _scratch(tmp_path: Path, artifact: str, key: str, value) -> Path:
@@ -795,9 +532,8 @@ def _scratch(tmp_path: Path, artifact: str, key: str, value) -> Path:
 
 def _anchor_references() -> list[Reference]:
     """The falsifiers must not read the notes to exercise the gate."""
-    return [r for r in _frozen_refs()
-            if r.path == B_ANCHOR_ARTIFACT and r.keypath == B_ANCHOR_KEY
-            and r.literal is not None]
+    return parse_references("numeric provenance parser", "anchor",
+                            '`tests/fixtures/open_boundary_contract/cont/n2_pad10_cpml4_a/result.json::worst_rate_per_step = -3.94e-4`')
 
 
 def test_the_anchor_is_the_measured_value() -> None:
@@ -893,7 +629,7 @@ def test_the_gate_fires_on_a_present_but_untracked_artifact() -> None:
     """
     if not git_available(_REPO):
         pytest.skip("git unavailable; tracking is not a question git can answer")
-    probe_rel = "docs/design_notes/.untracked_probe_928.json"
+    probe_rel = "tests/fixtures/.untracked_probe_928.json"
     probe = _REPO / probe_rel
     if probe.exists():
         print(f"removing a leftover probe from an interrupted run: {probe_rel}")

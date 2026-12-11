@@ -445,8 +445,7 @@ def stamp_coaxial_line(
 
     Returns ``(materials, shell_inner_radius, pec_cell_mask)``.
 
-    Two things changed here, and both were measured before they were changed
-    (``docs/design_notes/coax_conductor_realization.md``):
+    Two things changed here, and both were measured before they were changed:
 
     * **The conductors are no longer a per-node conductivity.** ``sigma`` is
       applied in ``rfx/core/yee.py`` to the three E components co-indexed with a

@@ -194,7 +194,7 @@ def test_public_preflight_reports_far_stub():
 
 def test_broad_sweep_converts_only_interval_members():
     """The ro4003c/low/sub6 and teflon/high/sub6 cases have effective frequencies 14.9 and 27.1 GHz, inside 1.5x of the 2-10 and 10-20 GHz reads."""
-    from scripts.diagnostics.run_msl_broad_e5_sweep import (
+    from tests.contracts._msl_sweep_geometry import (
         build_simulation, case_geometry_params, enumerate_cases,
     )
     converted = set()

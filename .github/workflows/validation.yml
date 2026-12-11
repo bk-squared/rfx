@@ -495,7 +495,7 @@ jobs:
   # The weekly external-solver job (crossval-external: Meep legs of the scheduled
   # cross-validation cases) was removed on 2026-09-21 with the last scheduled case.
   # CI does not run external solvers: a cross-validation case compares rfx with
-  # FROZEN reference data (docs/design_notes/20260921_crossval_role_redesign.md).
+  # FROZEN reference data.
 
   # ---------------------------------------------------------------------------
   docs-blocks:

@@ -8,8 +8,7 @@ and re-deriving the rule, or -- the defect step 0 exists to close -- by
 reading the scalar ``grid.dx``, which is the BOUNDARY cell and not the cell
 at the site.
 
-This file is judge (ii) and judge (iv) of the design note
-(``docs/design_notes/20260922_nu_grid_core_predeclaration.md``): on every
+On every
 fixture shape the non-uniform test suite builds, the new accessors reproduce
 the arrays the solver already carries -- ``inv_dx``/``inv_dx_h`` through
 ``_profile_to_inv_arrays`` and ``e_node_dual_spacing_at`` at every node --
@@ -791,3 +790,13 @@ def test_a_spine_whose_length_disagrees_with_the_axis_is_refused(axis):
             broken.cells(axis)
 
     assert grid.cells(axis).shape == full.shape
+
+
+def test_padded_spine_preserves_declared_float64_widths():
+    profile = np.array([.00031, .00047, .00029, .00053], dtype=np.float64)
+    grid = make_nonuniform_grid((.002, .002), profile, .0005, cpml_layers=2)
+    expected = np.array([profile[0], profile[0], *profile,
+                         profile[-1], profile[-1], profile[-1]])
+    assert grid.dz_f64.dtype == np.float64
+    np.testing.assert_array_equal(grid.dz_f64, expected)
+    assert np.any(grid.dz_f64 != np.asarray(grid.dz, dtype=np.float64))

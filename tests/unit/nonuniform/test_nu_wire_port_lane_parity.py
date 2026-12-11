@@ -63,8 +63,7 @@ the arm is a stronger witness: genuinely conducting bodies one cell from
 the port.
 
 RE-MEASURED under the contract (VESSL run 369367259274, commit 770c4e6c,
-``JAX_PLATFORMS=cpu``; producer ``docs/design_notes/931_migration/
-t3_remeasure.py``, output ``<workspace>/rfx/runs/
+``JAX_PLATFORMS=cpu``; output ``<workspace>/rfx/runs/
 issue931-post-t3-measure-20260907T191140Z/t3_remeasure.json``), S11 at
 0.2 GHz, uniform lane and NU lane agreeing to ~1e-6 on every row:
 
@@ -120,8 +119,7 @@ THE D2 QUESTION (issue #683 — DECIDED 2026-08-29, by measurement)
 ------------------------------------------------------------
 This lane accumulates the wire-port V/I DFT AFTER source injection; the
 uniform lane used to accumulate BEFORE.  The question was decided by the
-#683 known-load protocol run (one attempt, gates G0-G2 passed;
-docs/design_notes/issue683_sampling_order_decision_protocol.md section 9):
+#683 known-load protocol run (one attempt, gates G0-G2 passed):
 POST-injection sampling is the terminal-consistent, physically correct
 order (n*a = +0.9987/+0.9950, n*|b| = 0.08/0.32 Ohm on a six-point R_L
 sweep; Ampere-identity residual 2.3e-7 vs 3.25 pre).  The once-CONTESTED
@@ -131,8 +129,7 @@ identity was examined in the same run.
 
 The uniform lane then flipped its physical V/I/V_port sampling to POST —
 with the pre-injection drive sample kept as the calibration reference for
-its #308/#313 off-diagonal decomposition (issue #683 x #764,
-docs/design_notes/issue683_decomposer_flip_predeclaration.md) — and the
+its #308/#313 off-diagonal decomposition (issue #683 x #764) — and the
 excited-port disagreement this module kept visible collapsed to float
 noise.  The witness is now the LOCKED parity test
 ``test_excited_port_lane_ordering_disagreement_is_open_683`` (name kept
@@ -440,9 +437,7 @@ def test_passive_lane_parity_across_the_domain(port_x):
 def test_excited_port_lane_ordering_disagreement_is_open_683(load):
     """An EXCITED port reads the same on both lanes — LOCKED parity.
 
-    CONVERTED 2026-08-29 from the strict-xfail #683 witness (written
-    provenance — docs/design_notes/issue683_decomposer_flip_predeclaration.md
-    P4; verdict in issue683_sampling_order_decision_protocol.md section 9):
+    CONVERTED 2026-08-29 from the strict-xfail #683 witness:
     the uniform lane now samples the physical V/I/V_port POST-injection —
     the measured-correct side — so the ordering disagreement this witness
     kept visible is RESOLVED, not absorbed.  The name is kept so the git

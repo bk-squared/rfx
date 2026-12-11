@@ -2,7 +2,7 @@
 dispersive pole at an absorbing face.
 
 One file per preflight stage (tier 3b of the 2026-09 test-corpus
-reorganisation, see ``docs/design_notes/20260903_test_reorg_tier3b_consolidation.md``).
+reorganisation).
 Sections, each formerly its own file:
 
 1. **Absorber-overlap validator frame (issue #500)** — was
@@ -812,7 +812,6 @@ def _touching_box():
 
 
 def _inset_box():
-    assert min(NA - 10, NB - 8, NZ - 7) >= 2, 'Inset box requires at least two vacuum cells before every face.'
     return Box((3 * DP_DX, 3 * DP_DX, 3 * DP_DX), (10 * DP_DX, 8 * DP_DX, 7 * DP_DX))
 
 
@@ -847,6 +846,11 @@ def test_inset_structure_stays_quiet():
                      lorentz_poles=[LorentzPole(omega_0=W0, delta=W0 / 120.0,
                                                 kappa=3.0 * W0 ** 2)])
     sim.add(_inset_box(), material="slab")
+    grid = sim._build_grid()
+    box = sim._geometry[-1].shape
+    lo = grid.position_to_index(box.corner_lo)
+    hi = grid.position_to_index(box.corner_hi)
+    assert lo == (11, 11, 11) and hi == (18, 16, 15), "Inset box leaves vacuum before all six faces."
     assert _findings(sim) == []
 
 
@@ -885,8 +889,7 @@ def test_debye_touching_face_warns():
     face-toucher, and the regression it took (recovery 11% -> 32% error
     when the pad surround changed under it) is exactly what the original
     "warning on every lossy PCB substrate would be noise" scoping said
-    could not matter. Written rationale:
-    docs/design_notes/issue808_debye_pad_predeclaration.md.
+    could not matter.
     The background-pad wording is truthful for a box ending exactly at x-hi."""
     sim = _dp_sim()
     sim.add_material("fr4ish", eps_r=4.0,

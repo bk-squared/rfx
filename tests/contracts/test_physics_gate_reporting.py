@@ -6,7 +6,7 @@ from pathlib import Path
 
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
-DIAGNOSTICS_DIR = REPO_ROOT / "scripts" / "diagnostics"
+DIAGNOSTICS_DIR = REPO_ROOT / "tests" / "contracts"
 
 
 def _load_module(name: str, path: Path):
@@ -27,7 +27,7 @@ def _load_module(name: str, path: Path):
 
 floquet_modal_report = _load_module(
     "report_floquet_modal_oracles",
-    DIAGNOSTICS_DIR / "report_floquet_modal_oracles.py",
+    DIAGNOSTICS_DIR / "_floquet_modal_oracles.py",
 )
 
 

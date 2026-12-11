@@ -144,9 +144,8 @@ USAGE
     python make_openems_reference.py --stage both --output <path>.json \\
         --sim-root /tmp/msl_notch_openems --threads 8
 
-The job file is ``scripts/vessl_msl_notch_openems_reference.yaml``. ``run_id`` in
-the record is always ``null``: VESSL does not export the run id into the pod, so
-the submitter fills it (``~/.claude/rules/vessl-jobs.md``).
+``run_id`` in the record is always ``null``: VESSL does not export the run id
+into the pod, so the submitter fills it.
 """
 from __future__ import annotations
 

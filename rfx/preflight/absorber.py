@@ -176,9 +176,7 @@ def _validate_cfg_dispersive_pole_at_absorber_face(
     instability; the shipped configuration is stable.
 
     Do NOT fix it by extending the pole masks into the pad. The
-    one-attempt factorial (b29f9de; predeclaration and
-    results in docs/design_notes/i636_cpml_pole_pad_predeclaration.md,
-    scripts in validation/research/cpml_pole_pad/) measured: naive
+    one-attempt factorial (b29f9de) measured: naive
     extension diverges on a high-Q edge-touching Lorentz slab
     (last/mid-decile 5.03 at 20k steps vs 0.21 shipped, growing mode
     at 3.83 GHz inside the pole's eps<0 polariton gap with ~58% of
@@ -194,8 +192,7 @@ def _validate_cfg_dispersive_pole_at_absorber_face(
 
     Trigger: ANY pole family — Debye, Lorentz of any Q, Drude — whose geometry touches an absorbing face. Even a
     non-resonant Debye material can move a recovery observable past its gate when the pad carries its statics without
-    its poles: a controlled pad-rule swap toggles the pinned and failing states digit-for-digit
-    (``docs/design_notes/issue808_debye_pad_predeclaration.md``). The pad state is an input-fidelity fact for every
+    its poles: a controlled pad-rule swap toggles the pinned and failing states digit-for-digit. The pad state is an input-fidelity fact for every
     dispersive face-toucher; resonance-risk families additionally receive divergence wording. One aggregated advisory
     per simulation.
     """
@@ -306,8 +303,7 @@ def _validate_cfg_dispersive_pole_at_absorber_face(
     msg += (
         "This is a fidelity limitation, not an instability. Do NOT "
         "extend pole masks into the pad to fix it: measured divergent "
-        "(factorial measurement, "
-        "docs/design_notes/i636_cpml_pole_pad_predeclaration.md — "
+        "(factorial measurement — "
         "surface-polariton modes of the eps(omega)<0 band inside the "
         "absorber grow without bound; the Drude cell diverges even "
         "under the CFS alpha rule)"
@@ -320,8 +316,7 @@ def _validate_cfg_dispersive_pole_at_absorber_face(
     msg += (
         ". And do not extend the statics for it either: the "
         "eps_inf-without-pole surround silently moved a committed "
-        "Debye recovery past its gate ("
-        "docs/design_notes/issue808_debye_pad_predeclaration.md). "
+        "Debye recovery past its gate. "
         "Mitigations: leave >= 1 cell of background material between "
         "the dispersive structure and the domain face, add pole "
         "damping (lower Q), or move the resonance out of band."
@@ -491,7 +486,31 @@ def _pec_walls_closing_a_guide(self) -> set[str]:
             for c, p in (plane, plane[::-1]):
                 sl = [slice(None)] * 3
                 sl[c], sl[p] = slice(0, shape[c] - 1), slice(1, shape[p] - 1)
-                tangential = np.asarray(edges[c][tuple(sl)], dtype=bool)
+                from rfx.boundaries.pec import SparsePlaneMask
+                mask = edges[c]
+                if isinstance(mask, SparsePlaneMask):
+                    len_c, len_p = max(0, shape[c] - 1), max(0, shape[p] - 2)
+                    count += shape[n] * len_c * len_p
+                    if len_c == 0 or len_p == 0:
+                        continue
+                    a, plane_idx = mask.normal_axis, mask.plane
+                    if a is None or plane_idx is None:
+                        closed[:] = False
+                    elif a == n:
+                        keep = np.zeros(shape[n], dtype=bool)
+                        sel = tuple(sl[t] for t in range(3) if t != n)
+                        keep[plane_idx] = mask.plane_2d(n, plane_idx)[sel].all()
+                        closed &= keep
+                    else:
+                        rows = range(*sl[a].indices(shape[a]))
+                        if len(rows) != 1 or rows[0] != plane_idx:
+                            closed[:] = False
+                        else:
+                            remaining = tuple(t for t in range(3) if t != a)
+                            view = mask.plane_2d(a, plane_idx)[tuple(sl[t] for t in remaining)]
+                            closed &= view.all(axis=remaining.index(p if a == c else c))
+                    continue
+                tangential = np.asarray(mask[tuple(sl)], dtype=bool)
                 count += tangential.size
                 closed &= tangential.all(axis=plane)
             if count and closed.any():
@@ -531,7 +550,7 @@ def _validate_cfg_pec_faces_with_finite_pec(self, _w) -> None:
                     f"(add_thin_conductor, or a zero-thickness PEC Box — "
                     f"one node plane, normal E through it live); a thick "
                     f"plate is a PEC Box VOLUME (walls on both faces, "
-                    f"lattice ownership contract in docs/design_notes/20260906_plan_realign_lattice_ownership.md).",
+                    f"lattice ownership contract, docs/public/model/conductors.mdx).",
                     **finding_subjects(self, objects=(*finite_pec_objects, "domain")),
                     code="pec_faces_finite_pec",
                     source="_validate_cfg_pec_faces_with_finite_pec",

@@ -3,7 +3,7 @@
 Tolerances below were set before the B1 measurements were read. One fixture
 changed after its first measurement: the CPML box's pulse cutoff went from 3 to
 4.5 because the cutoff-3 run ended at -24.98 dB against the -40 dB level; both
-records are committed under scripts/diagnostics/boundary_model/B1/battery/. B1 recorded
+records were retained as historical measurements. B1 recorded
 the magnetic cavity separation and face-node mirrors as strict expected
 failures. B3b promotes them to passing judges on the declared E-node plane.
 """

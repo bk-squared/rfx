@@ -14,12 +14,29 @@ from rfx.api._sparams import (
 from rfx.validation import load_port_vi_dump_npz
 
 
+def test_nonpassive_peak_names_low_signal_as_uncertainty():
+    from types import SimpleNamespace
+
+    import jax
+    from rfx.errors import AccuracyWarning, RfxRefusal
+    from rfx.sparams._msl_stages import _check_msl_extraction
+
+    with pytest.warns(AccuracyWarning, match="relative low-signal mask also flags this bin") as caught:
+        _check_msl_extraction(
+            RfxRefusal, np.array([[[0.5, 1.2]]]), None, None,
+            [SimpleNamespace(name="port")], np.array([1e9, 2e9]),
+            jax, 1, None, np.array([[[50.0, 50.0]]]),
+            np.array([[True, False]]), False, [50.0],
+        )
+    assert "check signal uncertainty and the drive system" in str(caught[0].message)
+
+
 _ROOT = Path(__file__).resolve().parents[3]
 
 
 def _dump_path(name: str) -> Path:
     candidates = (
-        _ROOT / "scripts" / "diagnostics" / "r45_vi_dumps" / name,
+        _ROOT / "tests" / "fixtures" / "msl_null_mask" / name,
         _ROOT / "tests" / "fixtures" / "msl_null_mask" / name,
     )
     for candidate in candidates:

@@ -1,8 +1,7 @@
 """WP 4-E: lumped R/L/C component values as a differentiable design variable.
 
-The scan physics is differentiable w.r.t. a component value (the spike note
-``docs/design_notes/wp4e_lumped_component_value_ad_spike.md`` established the
-pure-L positive witness, AD-vs-FD 8.3e-6).  What was missing was the plumbing:
+The scan physics is differentiable w.r.t. a component value (the pure-L
+positive witness measured AD-vs-FD 8.3e-6).  What was missing was the plumbing:
 
   * the unified meta builder in ``rfx/lumped.py`` (``build_rlc_meta`` /
     ``setup_rlc_materials``) that avoids ``float()`` for traced inputs and

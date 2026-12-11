@@ -354,3 +354,14 @@ def test_graded_cpml_faces_have_realized_pec_backing():
     expected = frozenset(("x_lo", "x_hi", "y_lo", "y_hi", "z_lo", "z_hi"))
     print(f"graded realized PEC backing={sorted(realized[6])}")
     assert realized[6] == expected, ("graded-PEC-backing", realized[6])
+
+
+def test_solid_wall_conductance_excludes_interior_and_exterior_edges():
+    sim = model()
+    solid = Box((.0015,) * 3, (.0045,) * 3)
+    sim.add(solid, material="pec")
+    sim.add_wall_loss(sigma_bulk=5.8e5, f0=8e9, shape=solid)
+    _, _, ctx = operator(sim)
+    assert float(ctx.sigma_sheet[1, 1, 1, 2]) > 0.
+    assert float(ctx.sigma_sheet[1, 2, 1, 2]) == 0.
+    assert float(ctx.sigma_sheet[1, 0, 1, 2]) == 0.
