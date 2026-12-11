@@ -95,6 +95,7 @@ def test_graded_mu_step_at_device_seam_matches_single_device():
     if len(devices) < 2:
         pytest.skip('requires two host devices')
     dx = np.array([.0008, .0012] * 8)
+    dx[0] = dx[-1] = .001
     nodes = np.r_[0., np.cumsum(dx)]
     sim = Simulation(freq_max=15e9, domain=(float(nodes[-1]), .006, .006),
                      dx=.001, dx_profile=dx, boundary='pec', cpml_layers=0)
