@@ -271,11 +271,16 @@ def test_every_edge_is_driven_through_the_steppers_cb_under_an_override(form):
     assert max(abs(v) for v in rel.values()) <= CB_RTOL, rel
 
 
-def test_source_on_seam_uses_override_and_partial_occupancy():
+def test_source_on_seam_uses_override_and_partial_occupancy(monkeypatch):
     from rfx.core.yee import EPS_0
+    from rfx.stepping import slab_wrap
 
-    sim = _board(sources=(("ey", SEAM, "current"),),
-                 probes=(("ey", SEAM),), waveform=_one_ampere)
+    monkeypatch.setattr(slab_wrap, "select_step", lambda **flags: "legacy")
+    dz = np.array([1., 0.8, 1.2, 1., 1., 1., 1.]) * DX
+    sim = Simulation(freq_max=15e9, domain=(NX * DX, NY * DX, float(dz.sum())),
+                     dx=DX, dz_profile=dz, boundary="cpml", cpml_layers=CPML)
+    sim.add_source(SEAM, "ey", waveform=_one_ampere, amplitude_kind="current")
+    sim.add_probe(SEAM, "ey")
     grid = sim._build_nonuniform_grid()
     index = position_to_index(grid, SEAM)
     occupancy = jnp.full(grid.shape, 0.25, dtype=jnp.float32)
