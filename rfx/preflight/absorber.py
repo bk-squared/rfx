@@ -486,7 +486,31 @@ def _pec_walls_closing_a_guide(self) -> set[str]:
             for c, p in (plane, plane[::-1]):
                 sl = [slice(None)] * 3
                 sl[c], sl[p] = slice(0, shape[c] - 1), slice(1, shape[p] - 1)
-                tangential = np.asarray(edges[c][tuple(sl)], dtype=bool)
+                from rfx.boundaries.pec import SparsePlaneMask
+                mask = edges[c]
+                if isinstance(mask, SparsePlaneMask):
+                    len_c, len_p = max(0, shape[c] - 1), max(0, shape[p] - 2)
+                    count += shape[n] * len_c * len_p
+                    if len_c == 0 or len_p == 0:
+                        continue
+                    a, plane_idx = mask.normal_axis, mask.plane
+                    if a is None or plane_idx is None:
+                        closed[:] = False
+                    elif a == n:
+                        keep = np.zeros(shape[n], dtype=bool)
+                        sel = tuple(sl[t] for t in range(3) if t != n)
+                        keep[plane_idx] = mask.plane_2d(n, plane_idx)[sel].all()
+                        closed &= keep
+                    else:
+                        rows = range(*sl[a].indices(shape[a]))
+                        if len(rows) != 1 or rows[0] != plane_idx:
+                            closed[:] = False
+                        else:
+                            remaining = tuple(t for t in range(3) if t != a)
+                            view = mask.plane_2d(a, plane_idx)[tuple(sl[t] for t in remaining)]
+                            closed &= view.all(axis=remaining.index(p if a == c else c))
+                    continue
+                tangential = np.asarray(mask[tuple(sl)], dtype=bool)
                 count += tangential.size
                 closed &= tangential.all(axis=plane)
             if count and closed.any():
