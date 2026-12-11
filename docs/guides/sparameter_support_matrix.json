@@ -41,13 +41,7 @@
         "tests/unit/sparams/test_sparam.py",
         "tests/oracle/test_physics.py::test_two_port_reciprocity",
         "tests/unit/runners/test_simulation.py::test_s_matrix_two_port_reciprocity",
-        "tests/unit/sparams/test_port_dump_replay.py",
-        "scripts/diagnostics/generate_lumped_port_vi_dump.py",
-        "scripts/diagnostics/replay_port_vi_dump.py",
-        "scripts/diagnostics/report_lumped_analytic_oracles.py",
-        "scripts/diagnostics/report_lumped_replay_sweep.py",
-        "scripts/diagnostics/build_lumped_openems_sparameter_comparison.py",
-        "scripts/diagnostics/build_lumped_openems_sweep_comparison.py"
+        "tests/unit/sparams/test_port_dump_replay.py"
       ],
       "numeric_metrics": [
         "two-port line with a shunt port at each end, checked against its closed form: |S11| within 0.05 and |S21| within 0.01; lumped and wire calculators give the same complex matrix on the same cells to 1e-6 (tests/unit/ports/test_lumped_two_port_matched_line.py)",
@@ -96,10 +90,7 @@
         "tests/unit/sparams/test_twoport_wire_port.py",
         "tests/unit/sparams/test_wire_sparam.py",
         "tests/unit/sparams/test_wire_port_sparams_forward.py",
-        "tests/unit/sparams/test_port_dump_replay.py",
-        "scripts/diagnostics/generate_wire_port_vi_dump.py",
-        "scripts/diagnostics/replay_wire_port_vi_dump.py",
-        "scripts/diagnostics/report_wire_replay_sweep.py"
+        "tests/unit/sparams/test_port_dump_replay.py"
       ],
       "numeric_metrics": [
         "same shunt-port line closed form as the lumped port, and the same complex matrix as a one-cell lumped port to 1e-6 (tests/unit/ports/test_lumped_two_port_matched_line.py)",
@@ -136,7 +127,7 @@
         "Result.s_params is not used; call compute_msl_s_matrix(...)",
         "outside JAX tracing, reliable[p,k]=false invalidates the whole slice S[:,:,k] (S is solved jointly across drives, #507); the mask covers every driven/port record the solve consumes (#522); true is not an accuracy guarantee",
         "mode=eigenmode, SBP-SAT subgridding, TFSF, and mixed port families are unsupported",
-        "the larger strong-reflector staircase-Z0 floor this matrix used to quote is RETIRED (#487: extractor defects fixed in PR #516); a smaller floor survives, tracking |Gamma_implied|=|(Z0-Z0_HJ)/(Z0+Z0_HJ)| on resolvable #487 re-sweep points; the sweep cannot resolve whether the mechanism still holds below its resolution limit (band-mean-Z0 vs band-mean-|S11| comparison, no per-bin trace, and a fitted-Z0 estimator) -- a resolution limit, not a confirmed second mechanism; no single envelope number is published either way, since the floors are fixture-specific; see scripts/diagnostics/msl_z0_bias_floor_sweep.py",
+        "the larger strong-reflector staircase-Z0 floor this matrix used to quote is RETIRED (#487: extractor defects fixed in PR #516); a smaller floor survives, tracking |Gamma_implied|=|(Z0-Z0_HJ)/(Z0+Z0_HJ)| on resolvable #487 re-sweep points; the sweep cannot resolve whether the mechanism still holds below its resolution limit (band-mean-Z0 vs band-mean-|S11| comparison, no per-bin trace, and a fitted-Z0 estimator) -- a resolution limit, not a confirmed second mechanism; no single envelope number is published either way, since the floors are fixture-specific; see the msl z0 bias floor sweep investigation",
         "the automatic guard includes full driven-column power; passing it is not an accuracy guarantee",
         "the auto n_probe_offset solves the upstream/downstream clearance interval at driver time and warns loudly when a short feed cannot satisfy both (#469); library witness probes are excluded from preflight advisories and the #332 tail advisory (#470)",
         "surface-impedance (surface_impedance_f0) sheets are applied on this lane's device runs (#679; realized on its node plane by the #677 per-step operator inside run()/forward()); the trace itself must remain hard PEC (a Box volume, a zero-thickness Box, or a PEC add_thin_conductor sheet) because the Ampere-loop current and V span anchor on realized PEC wall planes and an f0 sheet realizes no PEC edge; the lane finds the trace through realized_wall_planes, so a sheet-declared trace works (#931); combination refusals (dispersive, subpixel/conformal, UPML, subgridded/distributed) fire at the run-lane entry; a sheet inside a probed span biases the lossless-line N-probe Z0/q fit while the V-I S extraction stays valid; the mixed (wire+MSL junction) lane still refuses f0 sheets"
@@ -162,8 +153,7 @@
       "caveats": [
         "the external notch comparison is characterized, not a tight cross-solver match",
         "low-signal mask semantics are documented in docs/public/measure/s-parameters.mdx#low-signal-msl-bins",
-        "do not generalize matched/thru/notch evidence to strong reflectors or arbitrary launches",
-        "scripts/diagnostics/replay_msl_3probe_dump.py is SUPERSEDED: its retired raw_v123/single-ratio schema does not run against current dumps (raises a clear error rather than a bare KeyError); current independent check is scripts/diagnostics/msl_vi_flux_oracle.py"
+        "do not generalize matched/thru/notch evidence to strong reflectors or arbitrary launches"
       ],
       "ad_traceable": "yes",
       "ad_evidence": "eps_override gradient on band-mean |S21|^2 checked against finite differences (tests/unit/autodiff/test_msl_ad_fd_converged.py); an AD acceptance check, not RF calibration"
@@ -186,7 +176,7 @@
         "nonuniform_transverse_dx_dy_restricted",
         "nonuniform_dz_dispatch_wired_accuracy_pending"
       ],
-      "validation_status": "Broad magnitude evidence covers documented uniform single-mode rectangular guides: analytic fixtures across WR bands and Palace WR-90 empty, PEC-short, and slab comparisons. Issue #490 adds a reference-plane-corrected Airy PHASE envelope over the same WR bands and mesh/geometry cases, re-analyzing the npz/manifest pair that produced the committed magnitude envelope (.omx is gitignored and not present in the tree). Issue #490 also adds a near-cutoff group-delay gate on a purpose-built empty WR-340 fixture: -d(angle(S21))/d(omega) is compared against the analytic L_eff/v_g(f) oracle through the same finite-difference stencil. Junction and other-configuration phase/group-delay evidence remain narrower -- see caveats. Nonuniform single-mode normalize=True and normalize=flux run. On a graded mesh, a WR-90 dielectric slab with normalize=flux and a graded transverse mesh is checked against the closed form; there is no comparison with another solver on a graded mesh in the repository, and other nonuniform configurations remain experimental. CHAIN-CLOSURE STATUS (v1.8): chain-closed (v1.8) for the uniform single-mode guide on the normalize=False and normalize=flux lanes under docs/design_notes/chain_closure_contract.md; forward identity and AD-vs-FD are read under x64 on the normalize=flux lane with the forward default still float32 and the float32 reading stored beside every leg; the pre-declared zero-derivative AD leg is report-only, not pass. Junctions, multimode extraction and nonuniform meshes are outside the declaration, the phase referee is analytic Airy only, and chain-closed is not supported -- the row stays limited.",
+      "validation_status": "Broad magnitude evidence covers documented uniform single-mode rectangular guides: analytic fixtures across WR bands and Palace WR-90 empty, PEC-short, and slab comparisons. Issue #490 adds a reference-plane-corrected Airy PHASE envelope over the same WR bands and mesh/geometry cases, re-analyzing the npz/manifest pair that produced the committed magnitude envelope (.omx is gitignored and not present in the tree). Issue #490 also adds a near-cutoff group-delay gate on a purpose-built empty WR-340 fixture: -d(angle(S21))/d(omega) is compared against the analytic L_eff/v_g(f) oracle through the same finite-difference stencil. Junction and other-configuration phase/group-delay evidence remain narrower -- see caveats. Nonuniform single-mode normalize=True and normalize=flux run. On a graded mesh, a WR-90 dielectric slab with normalize=flux and a graded transverse mesh is checked against the closed form; there is no comparison with another solver on a graded mesh in the repository, and other nonuniform configurations remain experimental. CHAIN-CLOSURE STATUS (v1.8): chain-closed (v1.8) for the uniform single-mode guide on the normalize=False and normalize=flux lanes; forward identity and AD-vs-FD are read under x64 on the normalize=flux lane with the forward default still float32 and the float32 reading stored beside every leg; the pre-declared zero-derivative AD leg is report-only, not pass. Junctions, multimode extraction and nonuniform meshes are outside the declaration, the phase referee is analytic Airy only, and chain-closed is not supported -- the row stays limited.",
       "known_limits": [
         "compute_waveguide_s_matrix(...) requires at least two waveguide ports",
         "multimode normalize=True is unsupported",
@@ -199,7 +189,7 @@
         "the E4-external leg of the rectangular_waveguide_port broad-E5 chain is current and committed, with the dielectric slab lattice-aligned and Palace slab S11 passing the committed tolerances; this is evidence for the stated uniform single-mode recipe, not a general phase/junction/nonuniform claim",
         "chain-closed (v1.8) is a statement about the uniform single-mode guide on the differentiable lanes with forward identity and AD-vs-FD read under x64 on the normalize=flux lane: the float32 forward identity on that lane misses the bound due to Poynting DFT reassociation under the reverse-mode tape, so a float32 gradient pipeline on the flux lane is outside the declaration; normalize=False is bit-identical in float32 and is not declared; the pre-declared zero-derivative AD leg (PEC-short |S11|^2 under eps_override, flux) is report-only, with AD and FD outside the acceptance band",
         "power closure is BOUNDED, not demonstrated: at the coarse rung interior add_flux_monitor planes and the port route agree to within the column-power tolerance, but both sit at the float32 field-noise floor of that rung, so the witness caps the disagreement rather than resolving it. The witness is independent in the PLANE INDEX ONLY - both routes integrate the same transverse window with the same uniform dA through the same flux kernel, so an area-weighting or shared-kernel error cancels in both ratios, and neither route sees the reference-plane de-embedding, which is phase-only. That measurement landed on main in PR #870",
-        "accuracy statement for the normalize=False lane (issue #873, closed as a stated accuracy, not a defect): on an EMPTY WR-90 guide its column-power error falls with mesh refinement (fixture_v18_close.json, the gated artifact). The flux lane's empty-guide reading is a construction (its reference run is the device run), so the comparisons that carry weight are the dielectric slab in the same artifact and the interior monitors. Mechanism named in docs/design_notes/waveguide_driven_plane_near_field_composition_results.md, measured on the same artifact: the templates are cell-centred while Ez and Hy are node-registered in the broad-wall direction; the half-cell offset launches a TE20 near field at the driven port and reads it back as TE10, second order in dx; TE20's decay matches the attenuation constant tabulated before the run; the note's pre-declared rule came out NOT CONFIRMED because it named TE30. Not gated"
+        "accuracy statement for the normalize=False lane (issue #873, closed as a stated accuracy, not a defect): on an EMPTY WR-90 guide its column-power error falls with mesh refinement (fixture_v18_close.json, the gated artifact). The flux lane's empty-guide reading is a construction (its reference run is the device run), so the comparisons that carry weight are the dielectric slab in the same artifact and the interior monitors. Mechanism measured on the same artifact: the templates are cell-centred while Ez and Hy are node-registered in the broad-wall direction; the half-cell offset launches a TE20 near field at the driven port and reads it back as TE10, second order in dx; TE20's decay matches the attenuation constant tabulated before the run; the note's pre-declared rule came out NOT CONFIRMED because it named TE30. Not gated"
       ],
       "evidence_level": "E5-broad-magnitude/E4-external/phase-e5-slab-broad/group-delay-e2-near-cutoff",
       "validation_gaps": [
@@ -230,10 +220,6 @@
         "tests/crossval/test_waveguide_broad_e5.py",
         "tests/oracle/test_waveguide_group_delay_near_cutoff.py",
         "tests/oracle/test_waveguide_group_delay_tolerance_envelope.py",
-        "scripts/diagnostics/build_waveguide_band_broad_e5_phase_envelope.py",
-        "scripts/diagnostics/waveguide_phase_falsifier_and_domain_invariance.py",
-        "scripts/diagnostics/build_waveguide_near_cutoff_group_delay.py",
-        "scripts/diagnostics/build_waveguide_group_delay_envelope.py",
         "tests/fixtures/waveguide_nu_broad_e5/waveguide_wr90_nu_flux_broad_e5_envelope.json",
         "tests/fixtures/waveguide_nu_broad_e4/waveguide_wr90_nu_flux_broad_e4_comparison.json",
         "tests/fixtures/waveguide_tjunction_e4/waveguide_tjunction_meep_external_comparison.json",
@@ -241,16 +227,11 @@
         "tests/oracle/test_waveguide_chain_battery.py",
         "tests/unit/geometry/test_waveguide_chain_battery_geometry.py",
         "tests/fixtures/waveguide_chain_battery/fixture.json",
-        "docs/design_notes/waveguide_chain_battery_predeclaration.md",
-        "docs/design_notes/chain_closure_contract.md",
-        "scripts/diagnostics/waveguide_chain_battery_measure.py",
         "tests/oracle/test_waveguide_chain_battery_guide_cell_aperture.py",
         "tests/oracle/test_waveguide_chain_battery_v18_close.py",
         "tests/fixtures/waveguide_chain_battery/fixture_guide_cell_aperture.json",
         "tests/fixtures/waveguide_chain_battery/fixture_v18_close.json",
         "tests/fixtures/waveguide_chain_battery/README.md",
-        "docs/design_notes/waveguide_chain_battery_remeasure_predeclaration.md",
-        "docs/design_notes/20260905_v18_close_predeclaration.md",
         "tests/_waveguide_chain_battery_gates.py"
       ],
       "numeric_metrics": [
@@ -369,16 +350,10 @@
       "evidence_artifacts": [
         "tests/unit/ports/test_floquet.py",
         "tests/unit/ports/test_floquet_s_params_contract.py",
-        "tests/unit/sparams/test_sparameter_support_contract.py",
-        "scripts/diagnostics/report_floquet_modal_oracles.py",
-        "scripts/diagnostics/generate_floquet_modal_field_dump.py",
-        "scripts/diagnostics/replay_floquet_modal_field_dump.py",
-        "scripts/diagnostics/build_floquet_empty_space_analytic_comparison.py",
-        "scripts/diagnostics/report_floquet_periodic_slab_oracles.py",
-        "scripts/diagnostics/build_floquet_slab_analytic_comparison.py"
+        "tests/unit/sparams/test_sparameter_support_contract.py"
       ],
       "numeric_metrics": [
-        "broadside modal bookkeeping, field-dump replay, and recovery of a planted reflection and transmission from synthetic waves plus an empty cell's reflection (tests/unit/ports/test_floquet_s_params_contract.py); empty-space and homogeneous-slab comparisons with the closed form are diagnostic scripts (scripts/diagnostics/build_floquet_empty_space_analytic_comparison.py, scripts/diagnostics/build_floquet_slab_analytic_comparison.py); not RCWA or full-wave validation"
+        "broadside modal bookkeeping, field-dump replay, and recovery of a planted reflection and transmission from synthetic waves plus an empty cell's reflection (tests/unit/ports/test_floquet_s_params_contract.py); empty-space and homogeneous-slab comparisons with the closed form are diagnostic scripts (the build floquet empty space analytic comparison investigation, the build floquet slab analytic comparison investigation); not RCWA or full-wave validation"
       ],
       "validated_scope": "Experimental broadside excitation and diagnostic decomposition only. No calibrated public Floquet-port S-parameter result is documented.",
       "caveats": [
@@ -550,10 +525,10 @@
         "the MSL side's power-wave normalization over-reads power, so the returned S is not passive on the corrected settled run. The excess is on the MSL-driven column only. compute_coax_msl_transition(...) refuses that matrix by default (strict_passivity=True, raising ValueError); strict_passivity=False returns it with a UserWarning instead. No magnitude from this lane is usable as an absolute power reference (issue #838)",
         "the phase witness does not clear the amplitude split. Fitted Im(gamma) over analytic beta says the pencil finds the right mode for both drives; the record stores only the coax-driven ratio, so the MSL-driven one is DERIVED from the record's gamma.im for the MSL array under the MSL drive over the analytic closed-form beta. On the same record the echo-ratio verdict is FLOOR on the MSL side (the non-driven MSL port's signal is extractor floor) and RESOLVED on the coax side; the passivity eigenvalue lambda_min(I - S^H S) verdict is EXTRACTOR",
         "the mechanism is unresolved and the lane is not scheduled for correction: cross-family transition lanes (compute_coax_msl_transition, compute_mixed_s_matrix) are not pursued further. For a validated result use the single-family extractors separately -- compute_msl_s_matrix(...) for the microstrip line, compute_coaxial_two_port(...) / compute_coaxial_line_reflection(...) for the coax",
-        "the V/I-vs-Poynting-flux oracle bounds the single-family MSL lane's power scale against the true Poynting flux and excludes the transition's over-read: scripts/diagnostics/msl_vi_flux_oracle/msl_vi_flux_oracle.json checks aligned and mixed-cell meshes, both HELD. Its retired ratio_proxy_span replay is a mutation control showing the oracle can distinguish the corrected span. The thru-coupon golden's column power cannot settle this on its own: a per-port amplitude constant cancels from S between like ports. The oracle is structurally blind to the power-preserving rescale (V, I) -> (aV, I/a): R = Re(V*conj(I))/flux is exactly invariant, so a defect moving V and I in that opposing pattern would pass both the ratio and its admissibility witnesses while corrupting every S value downstream (scripts/diagnostics/msl_vi_flux_oracle.py)",
+        "the V/I-vs-Poynting-flux oracle bounds the single-family MSL lane's power scale against the true Poynting flux and excludes the transition's over-read: the archived investigation records checks aligned and mixed-cell meshes, both HELD. Its retired ratio_proxy_span replay is a mutation control showing the oracle can distinguish the corrected span. The thru-coupon golden's column power cannot settle this on its own: a per-port amplitude constant cancels from S between like ports. The oracle is structurally blind to the power-preserving rescale (V, I) -> (aV, I/a): R = Re(V*conj(I))/flux is exactly invariant, so a defect moving V and I in that opposing pattern would pass both the ratio and its admissibility witnesses while corrupting every S value downstream (the msl vi flux oracle investigation)",
         "the single-family MSL lane is not defect-free either: its equal-reference notch-filter output records a small coherent power excess (PR #987), though it does not carry the transition's power over-read",
         "the lanes share helpers: compute_msl_mode_profile, setup_msl_port and make_msl_port_sources (rfx/sparams/coax.py, rfx/runners/uniform.py and rfx/runners/nonuniform.py), the analytic reference hammerstad_jensen_z0_eps_eff (rfx/sparams/coax.py, rfx/sparams/msl.py), and the voltage line-integral helper msl_modal_voltage. The difference is downstream: the transition forms its wave amplitudes from V alone (a matrix-pencil fit on the modal voltage ladder), the single-family lane from V and I",
-        "the corrected settled run's record is tracked under scripts/diagnostics/_coax_msl_transition_settled_run_logs/ (PR #837); the run log's vessl_run_id field is an unfilled placeholder and the result JSON has no such key; the code state is pinned in the result JSON",
+        "the corrected settled run's record is tracked under the archived investigation records (PR #837); the run log's vessl_run_id field is an unfilled placeholder and the result JSON has no such key; the code state is pinned in the result JSON",
         "the shared passivity guard is ONE-SIDED: it flags only a column power ABOVE its limit, never a column power far BELOW the incident power on a nominally lossless structure. Disclosure only; the guard is unchanged here",
         "raw cond_a is dominated by per-drive amplitude scale, not geometric near-degeneracy -- read cond_a_equilibrated on CoaxMSLTransitionResult instead",
         "the MSL side is extracted via the coax matrix-pencil fit (coaxial_line_reflection_from_plane_voltages) rather than the mixed lane's own N-probe fit, a deliberate deviation made because the coax fit deterministically pins the propagation-constant branch while the N-probe fit's sign is documented as unstable",
@@ -570,13 +545,10 @@
         "the returned matrix is non-passive on the corrected settled run, so no magnitude from this lane is usable as an absolute power reference"
       ],
       "evidence_artifacts": [
-        "tests/unit/sparams/test_coax_msl_transition.py",
-        "scripts/diagnostics/_coax_msl_transition_settled_run_logs/corrected_369367257614_attempt3b_x64-0_run.log",
-        "scripts/diagnostics/_coax_msl_transition_settled_run_logs/corrected_369367257614_attempt3b_x64-0_result.json",
-        "scripts/diagnostics/_coax_msl_transition_settled_run_logs/corrected_369367257614_attempt3b_x64-0_witnesses.json"
+        "tests/unit/sparams/test_coax_msl_transition.py"
       ],
       "numeric_metrics": [
-        "the returned matrix is not passive: on the same run, a Poynting flux box measures about three times the microstrip-side net power the power-wave extraction reports; mechanism unresolved; refused by default (strict_passivity=True) (run record scripts/diagnostics/_coax_msl_transition_settled_run_logs/corrected_369367257614_attempt3b_x64-0_witnesses.json)"
+        "the returned matrix is not passive: on the same run, a Poynting flux box measures about three times the microstrip-side net power the power-wave extraction reports; mechanism unresolved; refused by default (strict_passivity=True) (run record the archived investigation records)"
       ],
       "validated_scope": "NONE -- a diagnostic CALCULATION over the already-registered coaxial_port and microstrip_line port families, not a new port primitive and not a validated result. Listed so the matrix does not read as 'a coax<->MSL transition is impossible in rfx'. Nothing from this lane is citable as a magnitude; the single-family extractors (compute_msl_s_matrix, the coax two-port and line-reflection lanes) carry their own, separate status.",
       "caveats": [
@@ -584,7 +556,7 @@
         "the returned S is not passive on the corrected settled run -- read any magnitude from it as an extraction artifact, not as physics",
         "do not read the in-band gamma-vs-beta ratio as an all-clear for the extractor: it is a phase-constant witness, and the same record's A5 (FLOOR on the MSL side) and A2 (EXTRACTOR) verdicts stand against the amplitude split and the power normalization",
         "do not read cond_a alone as a degeneracy witness on this lane -- use cond_a_equilibrated (per-drive amplitude scale dominates raw cond_a on a mixed-family lane)",
-        "readings from earlier attempts (the settled_run_369367252283_* and remeasure_* records in scripts/diagnostics/_coax_msl_transition_settled_run_logs/) were taken through instrument defects since fixed (a fixture that was a short, inverted wave-role labels, a microstrip fit window in the port's near field) and are withdrawn; do not cite them"
+        "readings from earlier attempts (the settled_run_369367252283_* and remeasure_* records in the archived investigation records) were taken through instrument defects since fixed (a fixture that was a short, inverted wave-role labels, a microstrip fit window in the port's near field) and are withdrawn; do not cite them"
       ],
       "ad_traceable": "no",
       "ad_evidence": "not wired to the differentiable forward path (imperative only); no eps_scale-style channel exists for this leg"

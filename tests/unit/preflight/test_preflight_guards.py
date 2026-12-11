@@ -3,7 +3,7 @@ thresholds, false-positive refinements, structured records + setup guards,
 TFSF + lumped RLC.
 
 One file per preflight stage (tier 3b of the 2026-09 test-corpus
-reorganisation, see ``docs/design_notes/20260903_test_reorg_tier3b_consolidation.md``).
+reorganisation).
 This file replaces three entries of the ``guards-and-preflight`` PR lane
 (``.github/workflows/pr-tests.yml``). Sections, each formerly its own file:
 

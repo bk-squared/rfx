@@ -99,7 +99,8 @@ def _sheet_plane_setup(shape, coords: GridCoords, cell_sizes=None, *,
             f"add_thin_conductor: shape {name!r} is {extents[a]:.6g} m thick "
             f"along {'xyz'[a]} against a local cell of {d_local:.6g} m — not a "
             "sheet; use add() for a volume (the lattice ownership contract "
-            "realizes a volume with both faces and a shorted interior).")
+            "realizes a volume with both faces and a shorted interior; "
+            "docs/public/model/conductors.mdx).")
     plane = _nearest_plane(node_axes[a], mid, d_local,
                            what="sheet", name=name, axis=a)
     node_axes = list(node_axes)

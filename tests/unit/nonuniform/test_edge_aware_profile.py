@@ -2,7 +2,7 @@
 
 Two layers. The invariants of the line placement are pure arithmetic and run
 in milliseconds. The physics test runs the 2-D fin the rule was measured on
-(`scripts/diagnostics/pec_sheet_edge_offset.py`): a fin drawn at a length that
+(the sheet-edge offset measurement): a fin drawn at a length that
 does not fit the grid, solved on the uniform grid and on the edge-aware
 profile, each held against the fine-mesh reference.
 An earlier fine-mesh reference for a 4.75 mm fin in the 20 x 10 mm PEC box, 2-D TMz, was extrapolated at the tip's measured FIRST order to 19.8525 GHz.

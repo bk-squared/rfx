@@ -18,7 +18,7 @@ def converted_builder(case):
         from tests.locks.test_msl_nu_sparam_gate import _build_patch_sim_nu
         return _build_patch_sim_nu()
     if case.startswith("broad-"):
-        from scripts.diagnostics.run_msl_broad_e5_sweep import (
+        from tests.contracts._msl_sweep_geometry import (
             build_simulation, case_geometry_params, enumerate_cases,
         )
         spec = next(spec for spec in enumerate_cases() if spec.case_id == case[6:])

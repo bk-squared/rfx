@@ -25,7 +25,8 @@ from tests.contracts.boundary_fields import measure, measured_fields
 
 
 ROOT = Path(__file__).resolve().parents[2]
-TARGET = ROOT / "scripts/diagnostics/boundary_model/B1"
+TARGET = ROOT / "tests/fixtures/boundary_model/B1"
+B0_COMMIT = "80ce623af3dfbfb23f9363cbf78ba23094d9d754"
 REFUSAL_PREFIXES = ("PMC magnetic face(s)", "subgrid validation: supported=False", "[run] preflight found", "boundary='upml' does not support", "vmap_sweep: a magnetic (pmc) boundary face is not supported", "run(compute_s_params=True) for lumped/wire add_port(...) does not honor periodic axes", "run(compute_s_params=True) has a single result schema", "periodic axes", "A TF/SF plane wave is not supported together with a lumped or wire port", "Floquet ports do not support non-uniform z mesh", "The graded run() lane would solve this Simulation as if")
 
 
@@ -245,7 +246,12 @@ def main(argv=None):
     baseline["harness_sha256"] = {
         f"tests/contracts/{name}": hashlib.sha256((ROOT / "tests/contracts" / name).read_bytes()).hexdigest()
         for name in ("boundary_cases.py", "boundary_fields.py", "boundary_compare.py", "boundary_baseline.py")}
-    b0 = json.loads((ROOT / "scripts/diagnostics/boundary_model/B0/MATRIX.json").read_text())
+    historical_paths = subprocess.check_output(
+        ["git", "ls-tree", "-r", "--name-only", B0_COMMIT], cwd=ROOT, text=True).splitlines()
+    b0_path, = [path for path in historical_paths
+                if path.endswith("/boundary_model/B0/MATRIX.json")]
+    b0 = json.loads(subprocess.check_output(
+        ["git", "show", f"{B0_COMMIT}:{b0_path}"], cwd=ROOT, text=True))
     baseline["b0_changes"] = b0_changes(cells, b0)
     write_baseline(baseline, markdown, TARGET)
     print(f"{len(cells)} cells; {sum(r['status'] == 'MEASURED' for r in cells)} measured; "

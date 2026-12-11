@@ -188,9 +188,7 @@ common case: 32 of the 60 most recently merged PRs would earn two or more. The
 body's `Lane:` line is what names the primary one, and it stays required on every
 PR for exactly that reason.
 
-Not every path is owned. `rfx/` core, much of `scripts/diagnostics/` (files
-matching the waveguide, `msl` and coaxial globs in `.github/labeler.yml`, about a
-third of them, and `gpu_throughput_bench.py` do have lanes), `validation/research/` and most of `tests/unit/` map to no lane; a PR confined to
+Not every path is owned. `rfx/` core and most of `tests/unit/` map to no lane; a PR confined to
 them gets no label and carries the `Lane:` line itself. `changelog.d/` is
 deliberately unowned — every PR adds a fragment there, and owning it would put a
 second label on every pull request. `lane:plan` has no paths at all: it marks
@@ -338,8 +336,7 @@ Neither CI nor the repository runs an external solver: the weekly
 `crossval-external` Meep job left `validation.yml` on 2026-09-21 with the last
 scheduled case, and the on-demand openEMS lane left with the WR-90
 waveguide-port case. A cross-validation case now compares rfx against frozen
-reference data committed under `tests/fixtures/`; see
-`docs/design_notes/20260921_crossval_role_redesign.md`.
+reference data committed under `tests/fixtures/`.
 
 Historical environment notes and green-baseline logs that are absent from a
 public clone are non-authoritative here. Treat the tracked harness, current

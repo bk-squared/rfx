@@ -268,8 +268,7 @@ class TestSTConversion:
 
 
 class TestDeembedSeriesImpedance:
-    """Series-element (feed-post) removal — the thru-deembed lane
-    (docs/design_notes/thru_feedpost_deembed_predeclaration.md).
+    """Series-element (feed-post) removal — the thru-deembed lane.
 
     The embed side below is written with INDEPENDENT ABCD arithmetic
     (not the module's own T helpers) so the round-trip is not a
@@ -370,8 +369,7 @@ class TestDeembedSeriesImpedance:
 
 
 class TestDeembedLineSegment:
-    """Two-segment feed-post removal — the thru-deembed attempt-3 lane
-    (docs/design_notes/thru_feedpost_twoseg_predeclaration.md).
+    """Two-segment feed-post removal — the thru-deembed attempt-3 lane.
 
     The embed side is written with INDEPENDENT ABCD arithmetic (not the
     module's own T helpers) so the round-trip is not a tautology.

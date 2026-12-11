@@ -542,7 +542,7 @@ def test_header_states_the_measured_port_convention_gap():
     gap = [n for n in plan.approximations if "0.20" in n]
     assert len(gap) == 1
     note = gap[0]
-    assert "build_wire_openems_broad_envelope.py:12-16" in note
+    assert "The recorded wire-port comparison" in note
     assert "FLOOR on any agreement claim" in note
     assert "0.13" in note and "0.25" in note
     assert "NOT evidence that the port models" in note

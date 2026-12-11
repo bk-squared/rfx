@@ -2,7 +2,7 @@
 dispersive pole at an absorbing face.
 
 One file per preflight stage (tier 3b of the 2026-09 test-corpus
-reorganisation, see ``docs/design_notes/20260903_test_reorg_tier3b_consolidation.md``).
+reorganisation).
 Sections, each formerly its own file:
 
 1. **Absorber-overlap validator frame (issue #500)** — was
@@ -885,8 +885,7 @@ def test_debye_touching_face_warns():
     face-toucher, and the regression it took (recovery 11% -> 32% error
     when the pad surround changed under it) is exactly what the original
     "warning on every lossy PCB substrate would be noise" scoping said
-    could not matter. Written rationale:
-    docs/design_notes/issue808_debye_pad_predeclaration.md.
+    could not matter.
     The background-pad wording is truthful for a box ending exactly at x-hi."""
     sim = _dp_sim()
     sim.add_material("fr4ish", eps_r=4.0,

@@ -3,10 +3,8 @@
 The wire-THRU singular-value dx ladder: the 2-port wire THRU fixture of
 `tests/unit/sparams/test_lumped_twoport_vi_validation_battery.py::_build_thru` run at dx, dx/2 and
 dx/4 (0.5 / 0.25 / 0.125 mm) with the CPML physical thickness (4 mm) and the physical
-run time (4000 steps at dx) held. Pre-declared before any rung ran in
-`docs/design_notes/thru_singular_value_dx_ladder_predeclaration.md` (sections 1–8);
-adjudicated in section 9 of the same note. Producer:
-`scripts/diagnostics/thru_singular_value_dx_ladder.py` (one rung per call), run on the lab cluster.
+run time (4000 steps at dx) held. These settings were fixed before any rung ran. Producer:
+the thru singular value dx ladder investigation (one rung per call), run on the lab cluster.
 
 ## The run
 
@@ -63,7 +61,7 @@ of these files, or to the note's verdict, goes red there.
 Not a re-capture target: the pre-declaration allows one run (R2, RF/EM threshold), and
 that run is this one. A new ladder is a new pre-declaration with its own fixture
 directory. The producer command, for the record:
-`python scripts/diagnostics/thru_singular_value_dx_ladder.py --dx-divisor {1|2|4} --output <file>`
+the retired ladder measurement command
 under `JAX_ENABLE_X64=0`; dx/4 on the GPU lane only.
 
 ## The extractor these files were measured on has since been corrected — see `post_897/`
@@ -99,7 +97,7 @@ On the sibling 16 mm thru in `tests/locks/test_refplane_port_waves.py`, measured
 on the same 0.5 mm cell, that is 5.0 mm realized against 4.5 mm before.
 
 So: **do not mix a post-#931 rung into this ladder.** Either re-run all three
-rungs through `scripts/diagnostics/thru_singular_value_dx_ladder.py` on the
+rungs through the thru singular value dx ladder investigation on the
 contract build and write a NEW directory (the sha256s above are the provenance,
 and a ladder whose rungs were measured under two realizations adjudicates
 nothing), or leave this one frozen as the record of the realization it belongs

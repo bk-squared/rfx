@@ -1,15 +1,13 @@
 # coax_chain_battery — what is in `fixture.json`
 
-One artifact, one replay test (`tests/oracle/test_coax_chain_battery.py`), one
-pre-declaration (`docs/design_notes/coax_chain_battery_predeclaration.md`). The
+One artifact and one replay test (`tests/oracle/test_coax_chain_battery.py`). The
 reduced v2.0 battery for the coaxial family, run against
 `Simulation.compute_coaxial_two_port` (dielectric bead, thru) and
 `Simulation.compute_coaxial_line_reflection` (short, open, 25 and 100 ohm
 loads), both through the `eps_scale` design channel.
 
-The measurement is `scripts/diagnostics/coax_chain_battery_measure.py`. The
-tolerances are not in this directory: they are the v2.0 bar in
-`docs/design_notes/chain_closure_contract.md`, carried in the fixture's `bar`
+The measurement is `tests/_coax_chain_battery.py`. The
+tolerances are the v2.0 bar, carried in the fixture's `bar`
 block so the replay test reads them from the artifact rather than from a
 literal.
 
