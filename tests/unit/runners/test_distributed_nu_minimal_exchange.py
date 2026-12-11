@@ -90,7 +90,18 @@ def _model(source_kind="field"):
     return sim
 
 
-def test_graded_mu_step_at_device_seam_matches_single_device():
+@pytest.mark.parametrize('step', ['wrapped', 'legacy'])
+def test_graded_mu_step_at_device_seam_matches_single_device(step, monkeypatch):
+    calls = []
+    original = runner.run_graded_legacy_slab_loop
+
+    def counted(*args, **kwargs):
+        calls.append(1)
+        return original(*args, **kwargs)
+
+    monkeypatch.setattr(runner, 'run_graded_legacy_slab_loop', counted)
+    boundary = ('pec' if step == 'wrapped'
+                else BoundarySpec(x='pec', y=Boundary('pec', 'pmc'), z='pec'))
     devices = jax.devices('cpu')[:2]
     if len(devices) < 2:
         pytest.skip('requires two host devices')
@@ -98,7 +109,7 @@ def test_graded_mu_step_at_device_seam_matches_single_device():
     dx[0] = dx[-1] = .001
     nodes = np.r_[0., np.cumsum(dx)]
     sim = Simulation(freq_max=15e9, domain=(float(nodes[-1]), .006, .006),
-                     dx=.001, dx_profile=dx, boundary='pec', cpml_layers=0)
+                     dx=.001, dx_profile=dx, boundary=boundary, cpml_layers=0)
     grid = sim._build_nonuniform_grid()
     seam = (grid.nx + 1) // 2
     x = float(nodes[seam])
@@ -114,6 +125,7 @@ def test_graded_mu_step_at_device_seam_matches_single_device():
     single = sim.run(n_steps=12, skip_preflight=True, compute_s_params=False)
     distributed = sim.run(n_steps=12, devices=devices, skip_preflight=True,
                           compute_s_params=False)
+    assert bool(calls) == (step == 'legacy')
     assert np.any(np.asarray(single.state.hx)[seam - 1:seam + 1])
     for component in _FIELDS:
         _within(getattr(distributed.state, component), getattr(single.state, component))
