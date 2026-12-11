@@ -6,8 +6,7 @@ dx/4 (0.5 / 0.25 / 0.125 mm) with the CPML physical thickness (4 mm) and the phy
 run time (4000 steps at dx) held. Pre-declared before any rung ran in
 `docs/design_notes/thru_singular_value_dx_ladder_predeclaration.md` (sections 1–8);
 adjudicated in section 9 of the same note. Producer:
-`scripts/diagnostics/thru_singular_value_dx_ladder.py` (one rung per call); the job that
-produced these files is `scripts/vessl_thru_singular_value_dx_ladder.yaml`.
+`scripts/diagnostics/thru_singular_value_dx_ladder.py` (one rung per call), run on the lab cluster.
 
 ## The run
 

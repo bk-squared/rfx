@@ -7,8 +7,7 @@ reduced v2.0 battery for the coaxial family, run against
 `Simulation.compute_coaxial_line_reflection` (short, open, 25 and 100 ohm
 loads), both through the `eps_scale` design channel.
 
-The measurement is `scripts/diagnostics/coax_chain_battery_measure.py`; the job
-specifications that ran it are in `scripts/vessl_coax_chain_battery/`. The
+The measurement is `scripts/diagnostics/coax_chain_battery_measure.py`. The
 tolerances are not in this directory: they are the v2.0 bar in
 `docs/design_notes/chain_closure_contract.md`, carried in the fixture's `bar`
 block so the replay test reads them from the artifact rather than from a
