@@ -356,3 +356,18 @@ def test_default_num_periods_mirrors_the_live_extractor_signature():
     live = inspect.signature(
         Simulation.compute_waveguide_s_matrix).parameters["num_periods"].default
     assert WAVEGUIDE_DEFAULT_NUM_PERIODS == live
+
+
+@pytest.mark.parametrize("factor,reported", [(0.9, False), (1.1, True)])
+def test_reference_plane_mirror_tolerance_on_both_sides(factor, reported):
+    sim, grid, cfgs, n_steps = _built()
+    left, right = sim._waveguide_ports
+    tolerance = 0.5 * RUNG_M
+    sim._waveguide_ports[0] = dataclasses.replace(left, reference_plane=F.PORT_LEFT_X_M)
+    sim._waveguide_ports[1] = dataclasses.replace(
+        right, reference_plane=F.DOMAIN_X_M - F.PORT_LEFT_X_M + factor * tolerance)
+    messages = _collect(sim, "_validate_cfg_port_index_mirror_covariance",
+                        freqs=F.FREQS, grid=grid, cfgs=cfgs, n_steps=n_steps)
+    hits = [m for m in messages if m.code == "port_index_mirror_asymmetry"
+            and "reference plane (" in str(m)]
+    assert bool(hits) == reported
