@@ -34,7 +34,6 @@
       - any-glob-to-any-file:
           - "rfx/**/*waveguide*"
           - "tests/**/*waveguide*"
-          - "scripts/**/*waveguide*"
 
 "lane:msl-port":
   - changed-files:
@@ -62,7 +61,6 @@
           - "tests/**/*mixed_refplane*"
           - "tests/**/*wire*"
           - "tests/**/*lumped*"
-          - "scripts/**/*coax*"
 
 "lane:absorber":
   - changed-files:
