@@ -1733,17 +1733,38 @@ def test_mesh_shape_patterned_sheet_leaves_its_clearance_hole_alone():
                (x0, h0, h0, h1, z0, z1),
                (h1, x1, h0, h1, z0, z1)))
     sig, _, grid, _ = _uniform_sigma(frame, surface_impedance_f0=F0)
-    mask = np.asarray(frame.mask(grid))
-
-    solid = _mesh_slab(x0, x1, y0, y1, z0, z1)
-    hole = np.asarray(solid.mask(grid)) & ~mask
-    assert int(hole.sum()) == 16, int(hole.sum())
+    from rfx.geometry.rasterize_grid import (
+        coords_from_uniform_grid, sheet_spec_from_shape)
+    coords = coords_from_uniform_grid(grid)
+    spec = sheet_spec_from_shape(frame, coords, grid=grid)
+    bars = ((x0, x1, y0, h0), (x0, x1, h1, y1),
+            (x0, h0, h0, h1), (h1, x1, h0, h1))
+    expected = []
+    for along, across, order in ((coords.x, coords.y, (0, 1, 2, 3)),
+                                  (coords.y, coords.x, (2, 3, 0, 1))):
+        left, right = np.asarray(along[:-1]), np.asarray(along[1:])
+        length = np.zeros((len(left), len(across)))
+        for bar in bars:
+            lo, hi, low, high = (bar[i] for i in order)
+            length += (np.maximum(0., np.minimum(right, hi) - np.maximum(left, lo))[:, None]
+                       * ((np.asarray(across) >= low) & (np.asarray(across) <= high))[None, :])
+        expected.append(length >= (right - left)[:, None] - 1e-12)
+    eu, ev = expected[0], expected[1].T
+    np.testing.assert_array_equal(spec.edge_u, eu)
+    np.testing.assert_array_equal(spec.edge_v, ev)
+    assert int(eu.sum()) == int(ev.sum()) == 70
+    interior_x = (np.asarray(coords.x[:-1]) > h0) & (np.asarray(coords.x[1:]) < h1)
+    interior_y = (np.asarray(coords.y[:-1]) > h0) & (np.asarray(coords.y[1:]) < h1)
+    assert not eu[np.ix_(interior_x, (np.asarray(coords.y) > h0) & (np.asarray(coords.y) < h1))].any()
+    assert not ev[np.ix_((np.asarray(coords.x) > h0) & (np.asarray(coords.x) < h1), interior_y)].any()
+    endpoints = (np.pad(eu, ((0, 1), (0, 0))) | np.pad(eu, ((1, 0), (0, 0))) |
+                 np.pad(ev, ((0, 0), (0, 1))) | np.pad(ev, ((0, 0), (1, 0))))
+    mask = np.zeros_like(sig, dtype=bool)
+    mask[:, :, spec.plane] = endpoints
     np.testing.assert_array_equal(sig > 0, mask)
-    assert float(sig[hole].max(initial=0.0)) == 0.0
-
+    assert int(endpoints.sum()) == 84
     rs0 = float(leontovich_rs(F0, SIGMA_BULK))
-    prod = np.asarray(sig)[mask] * rs0 * grid.dx
-    np.testing.assert_allclose(prod, 1.0, rtol=1e-6)
+    np.testing.assert_allclose(np.asarray(sig)[mask] * rs0 * grid.dx, 1.0, rtol=1e-6)
 
 
 def _guide_planar_sheet(zs):
