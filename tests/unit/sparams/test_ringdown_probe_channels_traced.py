@@ -65,6 +65,7 @@ def test_t5b_identification_failure_nan_value_and_gradient(monkeypatch):
     def fail(*args, **kwargs):
         raise ValueError("forced probe identification failure")
 
+    monkeypatch.setattr(rd, "_identify_completion_poles", fail)
     monkeypatch.setattr(rd, "identify", fail)
     evaluate = evaluator(600)
 

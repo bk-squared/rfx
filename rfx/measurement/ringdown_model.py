@@ -39,7 +39,9 @@ class RingdownModel:
     ``s_growing`` are the poles the pencil discarded as growing, and
     ``growing_amplitude`` each one's size at the window's last sample,
     ``|r_k| |lambda_k|**(n_end - n_ref) / RMS`` (largest over the channels),
-    from a residue fit made jointly with the kept poles.
+    from the raw-window residue fit made jointly with the kept poles.
+    Above factor 1, ``c`` and kept amplitude read the filtered joint fit.
+    ``coefficient_record`` stores both bounded tables and their provenance.
     """
 
     s: np.ndarray
@@ -61,6 +63,8 @@ class RingdownModel:
     s_growing: np.ndarray = None
     growing_amplitude: np.ndarray = None
     window_rms: np.ndarray = None
+
+    coefficient_record: object = None
 
     @property
     def lam(self) -> np.ndarray:

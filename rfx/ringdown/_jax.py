@@ -13,14 +13,16 @@ The map, ``y (n, C) -> completed spectra (nf, C)``, is the research lane's E3':
 * VALUE: the pencil poles ``s0`` from the host (``jax.pure_callback`` on
   ``stop_gradient`` data, identified by :func:`rfx.ringdown.identify`, the
   same rules ``run(ringdown=...)`` uses) and their least-squares residues at
-  the original rate over the window; the closed-form tail; the plain DFT of the
+  the common filtered data and basis for D>1 (the original window for D1);
+  the original-reference closed-form tail; the plain DFT of the
   record. No pole step is taken, so the value is ``run()``'s completion.
 * DERIVATIVE of the poles: the Gauss-Newton implicit derivative at ``s0`` with
   the Jacobian and the channel weights frozen at their primal values,
   ``s(y) = s0 + Dmat (y - stop_gradient(y))``, ``Dmat dy`` the least-squares
   solution of ``A ds = W^(1/2) dy`` with ``A = W^(1/2) P_B^perp D`` (variable
-  projection, Kaufman's Jacobian, ``D[:, ch, k] = m dt exp(s_k m dt) c_k,ch``,
-  ``W`` the 1/RMS channel weights) held constant. The right-hand side is zero
+  projection, Kaufman's Jacobian, ``D[:, ch, k] = F(t exp(s_k t)) c_k,ch``,
+  ``W`` the squared inverse-RMS(F(y)) channel weights) held constant. D1
+  retains its original-window arithmetic. The right-hand side is zero
   in value, so ``s(y) == s0`` bit for bit.
 * RESIDUES re-fitted differentiably at ``s(y)`` (QR of the traced basis).
 * TAIL. ``1 - lambda z = -expm1(s dt + log z)``: near a resonance the two
@@ -66,6 +68,11 @@ DFT_BLOCK = 1024
 MUTATIONS = (None, "poles_constant", "hold_residues", "device_tail_arg")
 STATUS_OK, STATUS_FAILED, STATUS_OVER_BUDGET = 0, 1, 2
 STATUS_INCONSISTENT, STATUS_PRECONDITION = 3, 4
+STATUS_TRACED_FIT_RANK = 5
+STATUS_TRACED_POLE_STEP_RANK = 6
+STATUS_TRACED_FIT_NONFINITE = 7
+STATUS_JOINT_CAPACITY = 8
+STATUS_JOINT_BASIS_RANK = 9
 
 
 def working_dtypes():
@@ -93,7 +100,8 @@ def host_poles(identify_window, window, k_max, dt, freqs):
     ``identify_window(w)`` gets the window as a numpy array of the traced
     window's own dtype and shape, bit for bit, and returns the kept poles
     (complex, per second, at the original step), or (poles, completion mask).
-    Mask value 2 retains an unresolved pole in the fit but omits its tail. ``window`` is
+    Mask value 2 retains an unresolved kept pole without a tail; value 3
+    retains a discarded-growing joint column without a tail. ``window`` is
     ``stop_gradient``-ed here. Returns ``s (k_max,)`` in the working complex
     dtype (the real poles first, then inert ones, ``lambda = 0.5`` per step),
     ``mask (k_max,)`` in int32, ``status`` (int32):
@@ -101,7 +109,7 @@ def host_poles(identify_window, window, k_max, dt, freqs):
     :data:`STATUS_OVER_BUDGET` (more than ``k_max`` poles), on either failure
     with an all-zero mask; and ``tail_arg (nf, k_max)``, ``s dt + log z`` at
     ``freqs`` formed in float64 on the host and then cast (see the module
-    docstring, TAIL). ``count`` is the kept count before padding or budget
+    docstring, TAIL). ``count`` is the active joint count before padding or budget
     rejection, or -1 if identification raised; it survives an empty failure mask.
     """
     import jax
@@ -133,7 +141,11 @@ def host_poles(identify_window, window, k_max, dt, freqs):
         status = STATUS_OK
         try:
             identified = identify_window(w)
-            poles, complete = identified if isinstance(identified, tuple) else (identified, True)
+            if isinstance(identified, tuple) and len(identified) == 3:
+                poles, complete, role = identified
+            else:
+                poles, complete = identified if isinstance(identified, tuple) else (identified, True)
+                role = getattr(identified, "role", np.zeros(np.size(poles), np.int32))
             s = np.asarray(poles, dtype=np.complex128).ravel()
         except IdentificationMemoryRefused:
             raise
@@ -142,10 +154,11 @@ def host_poles(identify_window, window, k_max, dt, freqs):
             s, status = np.zeros(0, dtype=np.complex128), STATUS_FAILED
         count = -1 if status == STATUS_FAILED else s.size
         if s.size > K:
-            s, status = np.zeros(0, dtype=np.complex128), STATUS_OVER_BUDGET
+            joint = hasattr(identified, "role") or (isinstance(identified, tuple) and len(identified) == 3)
+            s, status = np.zeros(0, dtype=np.complex128), STATUS_JOINT_CAPACITY if joint else STATUS_OVER_BUDGET
         s_out[:s.size] = s
         if s.size:
-            mask[:s.size] = np.where(complete, 1, 2)
+            mask[:s.size] = np.where(np.asarray(role) == 1, 3, np.where(complete, 1, 2))
         arg = s_out[None, :] * dt + logz[:, None]
         return (words(s_out), mask, np.asarray(status, dtype=np.int32), words(arg),
                 np.asarray(count, dtype=np.int32))
@@ -277,7 +290,7 @@ def _pole_step_jvp(primals, tangents):
 
 
 def completion(y, dt, freqs, n_start, s0, mask, tail_arg, *, plain=None,
-               mutation=None, return_aux=False):
+               mutation=None, return_aux=False, factors=()):
     """Completed spectra of the record ``y (n, C)`` (samples 0..n-1).
 
     ``s0, mask, tail_arg`` come from :func:`host_poles` for the window
@@ -287,7 +300,16 @@ def completion(y, dt, freqs, n_start, s0, mask, tail_arg, *, plain=None,
     derivative. ``mutation`` exists only for the unit tests' revived-defect
     checks (:data:`MUTATIONS`).
 
-    Derivatives. First derivatives are exact, and so is every derivative of
+    ``factors`` is the frozen realized identification cascade for this
+    window, original dt/reference and selected channel count, including
+    fallback. D>1 minimizes ||F(V)c-F(y)||. F(tV) includes the FIR gain
+    and displacement derivative. The refit includes dB^H times the residual;
+    the frozen Gauss-Newton rule agrees on model tangents, without claiming
+    the derivative of a host pencil on arbitrary residual content.
+    ``aux['fit_status']`` is private; callback poles and masks survive a
+    residue refusal. D1 executes its existing numerical path without checks.
+
+    Derivatives. First derivatives follow that frozen surrogate, as does every derivative of
     an objective that reads no completed output. The poles move by a
     first-order step (:func:`_pole_step`), so an entry of a second-order form
     (``jax.hessian``, or ``jax.grad``, ``jax.jvp``, ``jax.jacfwd``,
@@ -314,13 +336,34 @@ def completion(y, dt, freqs, n_start, s0, mask, tail_arg, *, plain=None,
     yw = y[n_start:]
     Yw = yw.astype(cdt)
     tail_mask = mask == 1
-    mask = (mask > 0).astype(rdt)
+    role = jnp.where(mask == 0, -1, jnp.where(mask == 3, 1, 0))
+    joint_active = mask > 0
+    mask = ((mask > 0) & ((role == 0) | bool(factors))).astype(rdt)
     mask_c = mask.astype(cdt)
 
     from rfx.measurement.ringdown_blocked import fit_window
 
-    s, c, c0, ds = fit_window(Yw, s0, dt, mask_c, pole_step=_pole_step,
-                              constant_poles=mutation == "poles_constant")
+    fit_poles = jnp.where(mask > 0, s0, jnp.log(INERT_LAMBDA)/dt)
+    fitted = fit_window(Yw, fit_poles, dt, mask_c, pole_step=_pole_step,
+                        constant_poles=mutation == "poles_constant", factors=factors, return_bounded=bool(factors))
+    if factors:
+        s, c, c0, ds, fit_status = fitted[:5]
+    else:
+        s, c, c0, ds = fitted
+        fit_status = jnp.asarray(STATUS_OK, jnp.int32)
+        s = jnp.where(role == 1, s0, s)
+    from rfx.measurement.ringdown_joint import JointCoefficients
+    reference = jax.lax.stop_gradient(jnp.where(s0.real > 0, (len(Yw)-1)*dt, 0.))
+    filtered = fitted[5] if len(fitted) == 6 else c*jnp.exp(s*reference)[:, None]
+    raw, raw_status = traced_raw(Yw, s, dt, joint_active.astype(cdt))
+    if not factors:
+        filtered = raw
+    if factors:
+        fit_status = jnp.where(fit_status == 0, raw_status, fit_status)
+    sigma, identified = traced_diagnostics(yw, s, dt, factors, filtered, joint_active) if factors else (
+        jnp.zeros_like(filtered.real), jnp.ones(filtered.shape, bool))
+    record = JointCoefficients(filtered, raw, sigma, identified, role, reference, joint_active, tail_mask,
+                               n_start, dt, tuple(factors))
     if mutation == "hold_residues":
         c = jax.lax.stop_gradient(c)
 
@@ -328,8 +371,86 @@ def completion(y, dt, freqs, n_start, s0, mask, tail_arg, *, plain=None,
         plain = plain_dft(y, dt, freqs)
     spectra = plain + tail_dft(s, c, n_start, n - 1, dt, freqs,
                                None if mutation == "device_tail_arg" else tail_arg, mask=tail_mask)
+    if factors:
+        completion_finite = jnp.all(jnp.isfinite(plain)) & ((fit_status != STATUS_OK) | jnp.all(jnp.isfinite(spectra)))
+        fit_status = jnp.where(~completion_finite,
+                               STATUS_TRACED_FIT_NONFINITE, fit_status)
+        spectra, s, c, c0, ds = tuple(jnp.where(fit_status == STATUS_OK, v, jnp.nan)
+                                     for v in (spectra, s, c, c0, ds))
     if not return_aux:
         return spectra
     aux = {"s_pencil": s0, "mask": mask, "delta_s": ds, "s": s, "c": c, "c0": c0,
-           "n_real": jnp.sum(mask), "k_max": K, "n_start": n_start, "n_record": n}
+           "n_real": jnp.sum(mask), "k_max": K, "n_start": n_start, "n_record": n,
+           "fit_status": fit_status, "coefficient_record": record}
     return spectra, aux
+
+
+def traced_raw(y, s, dt, mask):
+    """Raw joint LS with both moving-basis terms and bounded references.
+
+    The supplied pole tangent includes G's filtered implicit pencil step.
+    The refit's reference term and final transport differentiate together.
+    """
+    import jax
+    import jax.numpy as jnp
+
+    from rfx.measurement import ringdown_blocked as b
+
+    frozen = jax.lax.stop_gradient(s)
+    geometry = b._filtered_geometry(frozen, dt, len(y), ())
+    plan = b._block_plan(len(y), 2*s.size+y.shape[1], s.dtype)
+    blocks, norms, _, finite = b._filtered_factor(jax.lax.stop_gradient(y), frozen, dt, mask, geometry, plan)
+    blocks = jax.tree_util.tree_map(jax.lax.stop_gradient, blocks)
+    r, _, rhs, _, _, nb, _ = blocks
+    rank = b._filtered_rank(r, mask, len(y)) & jnp.all((mask == 0) | (norms > 0))
+    safe_r = jnp.where(rank & finite, r, jnp.eye(s.size, dtype=s.dtype))
+    blocks = (safe_r, *blocks[1:])
+    c0 = jax.lax.stop_gradient(b._filtered_coefficients(safe_r, rhs, nb, mask))
+    c = b._filtered_refit(y, s, frozen, dt, mask, geometry, blocks, c0, plan)
+    status = jnp.where(~finite | ~jnp.all(jnp.isfinite(c)), STATUS_TRACED_FIT_NONFINITE,
+                       jnp.where(~rank, STATUS_JOINT_BASIS_RANK, 0))
+    return c, status.astype(jnp.int32)
+
+
+def traced_diagnostics(y, s, dt, factors, coefficients, active):
+    """Frozen diagnostic covariance in double precision, outside the AD graph.
+
+    Words preserve x64 across callback threads. No poles are extracted and
+    no coefficient table is refitted by this diagnostic operation.
+    """
+    import jax
+    import jax.numpy as jnp
+
+    from rfx.measurement.ringdown_joint import conditional_diagnostics
+    from rfx import ringdown as rd
+
+    real = np.dtype(coefficients.real.dtype)
+    complex_dtype = np.dtype(coefficients.dtype)
+    shape = coefficients.shape
+    words_per_real = real.itemsize//4
+
+    def encode(value):
+        return jax.lax.stop_gradient(value).view(jnp.uint32)
+
+    def decode(value, dtype, target):
+        return np.ascontiguousarray(value).view(dtype).reshape(target)
+
+    def host(yw, sw, cw, mask):
+        window = decode(yw, np.dtype(y.dtype), y.shape)
+        poles = decode(sw, complex_dtype, s.shape)
+        values = decode(cw, complex_dtype, shape)
+        used = np.asarray(mask, bool)
+        sigma = np.zeros(shape, real)
+        identified = np.zeros(shape, bool)
+        if np.any(used):
+            sigma[used], identified[used] = conditional_diagnostics(
+                window, poles[used], dt, factors, values[used],
+                memory_bound=rd.IDENTIFY_MEMORY_BOUND_BYTES)
+        result = np.ascontiguousarray(sigma).view(np.uint32)
+        return result.reshape(shape+(() if words_per_real == 1 else (words_per_real,))), identified
+
+    sizes = (jax.ShapeDtypeStruct(shape+(() if words_per_real == 1 else (words_per_real,)), jnp.uint32),
+             jax.ShapeDtypeStruct(shape, jnp.bool_))
+    words, identified = jax.pure_callback(host, sizes, encode(y), encode(s), encode(coefficients),
+                                         jax.lax.stop_gradient(active), **_callback_keywords())
+    return jax.lax.bitcast_convert_type(words, coefficients.real.dtype), identified
