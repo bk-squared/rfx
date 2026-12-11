@@ -168,6 +168,9 @@ def three_mesh(name):
 def test_three_mesh_trend_filled():
     s11={cells: np.array(row['s11_abs']) for cells,(row,_) in three_mesh('A').items()}
     assert np.all(s11[45]<s11[30]) and np.all(s11[60]<s11[45]), f'B5 case A |S11| falls a/30, a/45, a/60: {[s11[c].tolist() for c in (30,45,60)]}'
+    peak={cells: s11[cells].max() for cells in (30,45,60)}
+    order=np.log([peak[30]/peak[45], peak[45]/peak[60]])/np.log([45/30, 60/45])
+    assert np.all(order>=1.5), f'B5 case A matched floor falls at second order: observed order {order.tolist()} (measured 1.77, 1.76), bound 1.5'
 
 
 @pytest.mark.slow

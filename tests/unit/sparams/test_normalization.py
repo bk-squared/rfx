@@ -151,7 +151,8 @@ def test_normalized_s21_straight_waveguide():
     _assert_source_band_levels(sim, freqs)
     reflections = np.abs(np.asarray(result_raw.s_params)[[0, 1], [0, 1], :])
     print("Raw |S11|, |S22| per bin:", reflections.tolist())
-    assert np.all(reflections <= MATCHED_GUIDE_S11_FLOOR), reflections.max(axis=1)
+    assert np.all(reflections <= MATCHED_GUIDE_S11_FLOOR), (
+        f"raw |S11|, |S22| max {reflections.max(axis=1)} above {MATCHED_GUIDE_S11_FLOOR:.3e}: a regression bound, not an accuracy result: the documented 27-cell floor 2.8e-3 plus 2 dB, a factor 1.26, which at the documented order 1.95 equals a mesh coarsened by 13 %")
 
     result_norm = sim.compute_waveguide_s_matrix(
         num_periods=30.0,
