@@ -121,3 +121,22 @@ def test_tensor_audit_predicate_is_edge_specific(inverse):
         'aniso_inv_eps' if inverse else 'aniso_eps': tensors})
     assert [int(jnp.sum(part)) for part in mask] == [0, 1, 0]
     assert bool(mask[1][1, 1, 1])
+
+
+def test_upml_unequal_face_depth_profiles_follow_uniform_grading():
+    from rfx.boundaries.upml import _axis_sigma_E_H
+    from rfx.grid import Grid
+
+    h = .001
+    n = 4
+    grid = Grid(freq_max=10e9, domain=(.012, .012, .012), dx=h,
+                cpml_layers=n, face_layers={"x_lo": 2, "x_hi": 4})
+    electric, magnetic = _axis_sigma_E_H(grid, "x")
+    eta = np.sqrt(1.25663706212e-6 / 8.8541878128e-12)
+    peak = -np.log(1e-15) * 3 / (2 * eta * n * h)
+    for field, offset in ((electric, .5), (magnetic, 0.)):
+        profile = peak * ((n - offset - np.arange(n)) / n) ** 2
+        values = np.asarray(field)[:, 0, 0]
+        np.testing.assert_allclose(values[:2], profile[-2:], rtol=1e-6)
+        np.testing.assert_allclose(values[-4:], profile[::-1], rtol=1e-6)
+        np.testing.assert_array_equal(values[2:-4], 0.)
