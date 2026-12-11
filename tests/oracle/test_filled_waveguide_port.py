@@ -100,7 +100,6 @@ def rows(name,cells=45):
     assert_preflight_clean(row['preflight'])
     asked=(.050,.070) if shift else ((row['interface']-.040,row['interface']+.040) if case=='O2' else (.020,.100))
     assert np.all(np.abs(np.asarray(row['planes']) - np.asarray(asked)) <= row['dx'] / 2), "requested reference planes must be within half a cell"
-    assert np.allclose(row['planes'],asked,atol=row['dx']/2), f"reference planes {row['planes']} against {asked}"
     log(name,row,empty)
     return row,empty
 
