@@ -2,11 +2,14 @@
 
 from __future__ import annotations
 
-from typing import Any, NamedTuple
+from typing import Any, NamedTuple, TYPE_CHECKING
 
 import jax.numpy as jnp
 
 from rfx.core.yee import lumped_components
+
+if TYPE_CHECKING:
+    from rfx._internal._uniform_specs import DesignBoxSpec
 
 
 def design_box_bounds(bounds, grid):
@@ -89,6 +92,13 @@ class DesignBoxCoeffs(NamedTuple):
     cb: Any
 
 
+class _SmallLossBoxCoeffs(NamedTuple):
+    """Private write-window coefficients; the diagonal leaf is a, never Ca."""
+    bounds: tuple
+    a: Any
+    cb: Any
+
+
 def resolve_design_box(
     spec: "DesignBoxSpec",  # noqa: F821
     *,
@@ -109,6 +119,69 @@ def resolve_design_box(
     cell_metas,
     periodic=(False, False, False),
 ) -> "DesignBoxCoeffs":
+    """Resolve the public Ca/Cb design-box representation."""
+    from rfx.model.materials import _design_box_edge_coeffs
+    return _resolve_design_box(
+        spec, grid=grid, materials=materials, dt=dt, use_cpml=use_cpml,
+        use_upml=use_upml, cpml_axes=cpml_axes, use_debye=use_debye,
+        use_lorentz=use_lorentz, use_kerr=use_kerr, aniso_eps=aniso_eps,
+        aniso_inv_eps=aniso_inv_eps, stencil_order=stencil_order, bloch=bloch,
+        sheet_impedance=sheet_impedance, cell_metas=cell_metas, periodic=periodic,
+        builder=_design_box_edge_coeffs, representation=DesignBoxCoeffs)
+
+
+def _resolve_small_loss_design_box(
+    spec: "DesignBoxSpec",  # noqa: F821
+    *,
+    grid,
+    materials,
+    dt,
+    use_cpml: bool,
+    use_upml: bool,
+    cpml_axes: str,
+    use_debye: bool,
+    use_lorentz: bool,
+    use_kerr: bool,
+    aniso_eps,
+    aniso_inv_eps,
+    stencil_order: int,
+    bloch,
+    sheet_impedance,
+    cell_metas,
+    periodic=(False, False, False),
+) -> "_SmallLossBoxCoeffs":
+    """Resolve the internal a/Cb design-box representation."""
+    from rfx.model.materials import _design_box_small_loss_coeffs
+    return _resolve_design_box(
+        spec, grid=grid, materials=materials, dt=dt, use_cpml=use_cpml,
+        use_upml=use_upml, cpml_axes=cpml_axes, use_debye=use_debye,
+        use_lorentz=use_lorentz, use_kerr=use_kerr, aniso_eps=aniso_eps,
+        aniso_inv_eps=aniso_inv_eps, stencil_order=stencil_order, bloch=bloch,
+        sheet_impedance=sheet_impedance, cell_metas=cell_metas, periodic=periodic,
+        builder=_design_box_small_loss_coeffs, representation=_SmallLossBoxCoeffs)
+
+
+def _resolve_design_box(
+    spec: "DesignBoxSpec",  # noqa: F821
+    *,
+    grid,
+    materials,
+    dt,
+    use_cpml: bool,
+    use_upml: bool,
+    cpml_axes: str,
+    use_debye: bool,
+    use_lorentz: bool,
+    use_kerr: bool,
+    aniso_eps,
+    aniso_inv_eps,
+    stencil_order: int,
+    bloch,
+    sheet_impedance,
+    cell_metas,
+    periodic=(False, False, False),
+    builder, representation,
+) -> Any:
     """Check a design box against this run, then build its Ca/Cb.
 
     The box carries its own permittivity, so ``materials`` stays constant and
@@ -293,7 +366,6 @@ def resolve_design_box(
                     f"overwrite the design update. Move the box off the "
                     f"sheet, or use eps_override.")
 
-    from rfx.model.materials import _design_box_edge_coeffs
     eps_r = jnp.asarray(spec.eps_r)
     if tuple(eps_r.shape) != box_shape:
         raise ValueError(
@@ -312,17 +384,17 @@ def resolve_design_box(
                     f"design conductivity sigma_{name} has shape "
                     f"{tuple(jnp.shape(s))} but the design box {bounds} "
                     f"realizes {box_shape} cells.")
-        write_bounds, ca, cb = _design_box_edge_coeffs(
+        write_bounds, diagonal, cb = builder(
             bounds, eps_r, tuple(jnp.asarray(s) for s in sigma), materials,
             dt, tuple(grid.shape), held_edges=held, grid=grid)
-        return DesignBoxCoeffs(bounds=write_bounds, ca=ca, cb=cb)
+        return representation(write_bounds, diagonal, cb)
     sigma = jnp.asarray(sigma)
     if tuple(jnp.shape(sigma)) != box_shape:
         raise ValueError(
             f"design conductivity has shape {tuple(jnp.shape(sigma))} but "
             f"the design box {bounds} realizes {box_shape} cells.")
-    write_bounds, ca, cb = _design_box_edge_coeffs(
+    write_bounds, diagonal, cb = builder(
         bounds, eps_r, None if spec.sigma is None else sigma, materials, dt,
         tuple(grid.shape), held_edges=held, grid=grid)
-    return DesignBoxCoeffs(bounds=write_bounds, ca=ca, cb=cb)
+    return representation(write_bounds, diagonal, cb)
 

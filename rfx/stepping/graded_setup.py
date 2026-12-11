@@ -437,8 +437,8 @@ def _build_nu_scan(
 
     design_box_coeffs = None
     if design_box is not None:
-        from rfx.model import resolve_design_box
-        design_box_coeffs = resolve_design_box(
+        from rfx.model.design_box import _resolve_small_loss_design_box
+        design_box_coeffs = _resolve_small_loss_design_box(
             design_box,
             grid=grid,
             materials=materials,

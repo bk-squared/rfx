@@ -9,10 +9,14 @@ import jax.numpy as jnp
 from rfx._internal import _realized
 from rfx.core.yee import (
     FDTDState, MaterialArrays, MU_0,
-    _ca_cb_inv_eps_r_units, _diff_fwd_o, _e_update_coeffs_inv_si,
+    _diff_fwd_o,
     _nu_e_metric_kwargs, _require_nu_aniso_metrics, _shift_fwd,
     component_e_materials, component_h_materials, curl_h, curl_h_nu,
-    e_component_coeffs, e_update_coeffs, si_value_eps_r_grad,
+
+)
+
+from rfx.core.small_loss import (
+    _electric_loss_coeffs, _inverse_electric_loss_coeffs, _material_loss_coeffs,
 )
 
 
@@ -98,13 +102,35 @@ def update_e_box(state: FDTDState, prev: FDTDState, box: tuple,
                  stencil_order: int = 2,
                  bloch: tuple | None = None,
                  inv_d: tuple | None = None, *, boundary=None, frame=None) -> FDTDState:
-    """Redo the E update inside one index box with its own Ca/Cb.
+    """Redo a box using the explicit public Ca/Cb recurrence."""
+    return _update_e_box_diagonal(state, prev, box, ca, cb, dx, periodic,
+        stencil_order, bloch, inv_d, boundary=boundary, frame=frame)
+
+
+def _update_e_box_small_loss(state: FDTDState, prev: FDTDState, box: tuple,
+                 a, cb, dx: float,
+                 periodic: tuple = (False, False, False),
+                 stencil_order: int = 2,
+                 bloch: tuple | None = None,
+                 inv_d: tuple | None = None, *, boundary=None, frame=None) -> FDTDState:
+    """Redo a private a/Cb box with the canonical small-loss grouping."""
+    return _update_e_box_diagonal(state, prev, box, a, cb, dx, periodic,
+        stencil_order, bloch, inv_d, boundary=boundary, frame=frame, small_loss=True)
+
+
+def _update_e_box_diagonal(state: FDTDState, prev: FDTDState, box: tuple,
+                 diagonal, cb, dx: float,
+                 periodic: tuple = (False, False, False),
+                 stencil_order: int = 2,
+                 bloch: tuple | None = None,
+                 inv_d: tuple | None = None, *, boundary=None, frame=None, small_loss=False) -> FDTDState:
+    """Redo a box with the explicitly selected diagonal representation.
 
     ``prev`` is the state BEFORE the grid-wide E update of this timestep. It
     carries the same H^{n+1/2} that update consumed (nothing between the two
-    touches H), so this recomputes ``E^{n+1} = Ca·E^n + Cb·curl(H^{n+1/2})``
-    at the box cells exactly as :func:`update_e` would — from coefficients
-    that do not have to come from ``materials``.
+    touches H). The private a/Cb representation uses the canonical outer
+    subtraction; the public Ca/Cb representation retains its historical
+    multiply/add recurrence. Coefficients need not come from ``materials``.
 
     Why it exists: the Yee E update is LINEAR in the fields, so reverse-mode
     AD needs the primal field only where a coefficient is a design variable.
@@ -115,10 +141,10 @@ def update_e_box(state: FDTDState, prev: FDTDState, box: tuple,
     The grid-sized alternative is a traced ``materials.eps_r``, which puts
     six grid-sized arrays per step on the tape.
 
-    ``ca`` and ``cb`` are box-shaped (or scalar) and built once, outside the
-    time loop, by :func:`e_update_coeffs`. Each may instead be a 3-TUPLE
+    ``diagonal`` and ``cb`` are box-shaped (or scalar), built once outside the
+    time loop by the matching private or public builder. Each may be a 3-TUPLE
     (or list) of box-shaped arrays, one per E component in x, y, z order:
-    component ``c`` is then updated with ``ca[c]``/``cb[c]``. Two things
+    component ``c`` is then updated with ``diagonal[c]``/``cb[c]``. Two things
     produce that form. The edge average makes every coefficient
     per-component — an E component takes the mean of eps and sigma over the
     four cells its edge touches — which is what
@@ -167,12 +193,18 @@ def update_e_box(state: FDTDState, prev: FDTDState, box: tuple,
         """``v`` for every component, or the c-th entry of a 3-sequence."""
         return v[c] if isinstance(v, (tuple, list)) else v
 
-    ex = (_comp(ca, 0) * prev.ex[sl].astype(_cdtype)
-          + _comp(cb, 0) * curl_x[sl]).astype(_fdtype)
-    ey = (_comp(ca, 1) * prev.ey[sl].astype(_cdtype)
-          + _comp(cb, 1) * curl_y[sl]).astype(_fdtype)
-    ez = (_comp(ca, 2) * prev.ez[sl].astype(_cdtype)
-          + _comp(cb, 2) * curl_z[sl]).astype(_fdtype)
+    old_x = prev.ex[sl].astype(_cdtype)
+    ex = ((old_x - (_comp(diagonal, 0) * old_x - _comp(cb, 0) * curl_x[sl]))
+          if small_loss else (_comp(diagonal, 0) * old_x
+          + _comp(cb, 0) * curl_x[sl])).astype(_fdtype)
+    old_y = prev.ey[sl].astype(_cdtype)
+    ey = ((old_y - (_comp(diagonal, 1) * old_y - _comp(cb, 1) * curl_y[sl]))
+          if small_loss else (_comp(diagonal, 1) * old_y
+          + _comp(cb, 1) * curl_y[sl])).astype(_fdtype)
+    old_z = prev.ez[sl].astype(_cdtype)
+    ez = ((old_z - (_comp(diagonal, 2) * old_z - _comp(cb, 2) * curl_z[sl]))
+          if small_loss else (_comp(diagonal, 2) * old_z
+          + _comp(cb, 2) * curl_z[sl])).astype(_fdtype)
 
     return state._replace(
         ex=state.ex.at[sl].set(ex),
@@ -190,9 +222,9 @@ def update_e(state: FDTDState, materials: MaterialArrays, dt: float, dx: float,
     """Electric field full-step update (Ampere's law).
 
     For lossy media with conductivity σ:
-    E^{n+1} = Ca * E^n + Cb * curl(H^{n+1/2})
+    E^{n+1} = E^n - (a * E^n - Cb * curl(H^{n+1/2}))
 
-    Ca = (1 - σ*dt/(2ε)) / (1 + σ*dt/(2ε))
+    x = σ*dt/(2ε), a = 2*x/(1+x)
     Cb = (dt/ε) / (1 + σ*dt/(2ε))
 
     ε and σ are per COMPONENT: a Yee E component sits on an edge
@@ -227,15 +259,15 @@ def update_e(state: FDTDState, materials: MaterialArrays, dt: float, dx: float,
     hx = state.hx.astype(_cdtype)
     hy = state.hy.astype(_cdtype)
     hz = state.hz.astype(_cdtype)
-    (ca_x, ca_y, ca_z), (cb_x, cb_y, cb_z) = e_component_coeffs(
+    (a_x, a_y, a_z), (cb_x, cb_y, cb_z) = _material_loss_coeffs(
         materials, dt, periodic, high_wall=high_wall)
 
     curl_x, curl_y, curl_z = curl_h(hx, hy, hz, dx, periodic, so, bloch,
                                   boundary=boundary, frame=frame, owned=owned)
 
-    ex = (ca_x * state.ex.astype(_cdtype) + cb_x * curl_x).astype(_fdtype)
-    ey = (ca_y * state.ey.astype(_cdtype) + cb_y * curl_y).astype(_fdtype)
-    ez = (ca_z * state.ez.astype(_cdtype) + cb_z * curl_z).astype(_fdtype)
+    ex = (state.ex.astype(_cdtype) - (a_x * state.ex.astype(_cdtype) - cb_x * curl_x)).astype(_fdtype)
+    ey = (state.ey.astype(_cdtype) - (a_y * state.ey.astype(_cdtype) - cb_y * curl_y)).astype(_fdtype)
+    ez = (state.ez.astype(_cdtype) - (a_z * state.ez.astype(_cdtype) - cb_z * curl_z)).astype(_fdtype)
 
     return state._replace(
         ex=ex, ey=ey, ez=ez,
@@ -317,15 +349,15 @@ def update_e_nu(state: FDTDState, materials: MaterialArrays, dt: float,
     hy = state.hy.astype(_cdtype)
     hz = state.hz.astype(_cdtype)
 
-    (ca_x, ca_y, ca_z), (cb_x, cb_y, cb_z) = e_component_coeffs(
+    (a_x, a_y, a_z), (cb_x, cb_y, cb_z) = _material_loss_coeffs(
         materials, dt, boundary.periodic if boundary is not None else (False,) * 3,
         **_nu_e_metric_kwargs(materials, (inv_dx, inv_dy, inv_dz), cell_sizes), high_wall=high_wall)
 
     curl_x, curl_y, curl_z = curl_h_nu(hx, hy, hz, inv_dx, inv_dy, inv_dz, boundary=boundary)
 
-    ex = (ca_x * state.ex.astype(_cdtype) + cb_x * curl_x).astype(_fdtype)
-    ey = (ca_y * state.ey.astype(_cdtype) + cb_y * curl_y).astype(_fdtype)
-    ez = (ca_z * state.ez.astype(_cdtype) + cb_z * curl_z).astype(_fdtype)
+    ex = (state.ex.astype(_cdtype) - (a_x * state.ex.astype(_cdtype) - cb_x * curl_x)).astype(_fdtype)
+    ey = (state.ey.astype(_cdtype) - (a_y * state.ey.astype(_cdtype) - cb_y * curl_y)).astype(_fdtype)
+    ez = (state.ez.astype(_cdtype) - (a_z * state.ez.astype(_cdtype) - cb_z * curl_z)).astype(_fdtype)
 
     return state._replace(ex=ex, ey=ey, ez=ez, step=state.step + 1)
 
@@ -402,15 +434,15 @@ def update_e_nu_aniso(state: FDTDState, materials: MaterialArrays,
         else component_e_materials(materials, boundary.periodic if boundary is not None else (False,) * 3,
             **({} if cell_sizes is None else dict(cell_sizes=cell_sizes)), high_wall=high_wall)[1])
 
-    ca_ex, cb_ex = e_update_coeffs(eps_ex, sigma_ex, dt)
-    ca_ey, cb_ey = e_update_coeffs(eps_ey, sigma_ey, dt)
-    ca_ez, cb_ez = e_update_coeffs(eps_ez, sigma_ez, dt)
+    a_ex, cb_ex = _electric_loss_coeffs(eps_ex, sigma_ex, dt)
+    a_ey, cb_ey = _electric_loss_coeffs(eps_ey, sigma_ey, dt)
+    a_ez, cb_ez = _electric_loss_coeffs(eps_ez, sigma_ez, dt)
 
     curl_x, curl_y, curl_z = curl_h_nu(hx, hy, hz, inv_dx, inv_dy, inv_dz, boundary=boundary)
 
-    ex = (ca_ex * state.ex.astype(_cdtype) + cb_ex * curl_x).astype(_fdtype)
-    ey = (ca_ey * state.ey.astype(_cdtype) + cb_ey * curl_y).astype(_fdtype)
-    ez = (ca_ez * state.ez.astype(_cdtype) + cb_ez * curl_z).astype(_fdtype)
+    ex = (state.ex.astype(_cdtype) - (a_ex * state.ex.astype(_cdtype) - cb_ex * curl_x)).astype(_fdtype)
+    ey = (state.ey.astype(_cdtype) - (a_ey * state.ey.astype(_cdtype) - cb_ey * curl_y)).astype(_fdtype)
+    ez = (state.ez.astype(_cdtype) - (a_ez * state.ez.astype(_cdtype) - cb_ez * curl_z)).astype(_fdtype)
 
     tensor = materials.components.tensor if materials.components is not None else None
     if tensor is not None and tensor.node_smoothing is not None:
@@ -435,7 +467,7 @@ def update_e_aniso_inv(state: FDTDState, materials: MaterialArrays,
     Stage 2 production form: takes the diagonal of the inverse-eps
     tensor (``inv_xx``, ``inv_yy``, ``inv_zz``) and uses it directly in
     the Yee update via *multiplication*. Numerically stable in the PEC
-    limit (``inv = 0``): the Ca/Cb coefficients reduce to ``Ca = 1``,
+    limit (``inv = 0``): the private a/Cb coefficients reduce to ``a = 0``,
     ``Cb = 0`` cleanly, freezing the field. Compare to
     :func:`update_e_aniso` (forward-eps form), which would compute
     ``1/(eps + 1e-30)`` and produce a huge but finite scaling — the
@@ -446,11 +478,11 @@ def update_e_aniso_inv(state: FDTDState, materials: MaterialArrays,
     ``ε_abs = ε₀/μ``, so:
 
         loss = σ · dt · μ / (2 · ε₀)
-        Ca   = (1 − loss) / (1 + loss)
+        a    = 2 · loss / (1 + loss)
         Cb   = (dt · μ / ε₀) / (1 + loss)
-        E^{n+1} = Ca · E^n + Cb · curl(H^{n+1/2})
+        E^{n+1} = E^n − (a · E^n − Cb · curl(H^{n+1/2}))
 
-    For PEC tangential (``μ = 0``): loss = 0 → Ca = 1, Cb = 0 → field
+    For PEC tangential (``μ = 0``): loss = 0 → a = 0, Cb = 0 → field
     frozen. For dielectric (μ = 1/ε_r): same numerical form as the
     legacy ``update_e_aniso`` to within float-arithmetic ordering
     (~5 ULP). For partial-PEC perpendicular (``μ = (1−f)/ε_out``):
@@ -479,20 +511,17 @@ def update_e_aniso_inv(state: FDTDState, materials: MaterialArrays,
     sigma_ex, sigma_ey, sigma_ez = (materials.components.sigma_update if materials.components is not None
         else component_e_materials(materials, periodic, high_wall=high_wall)[1])
 
-    ca_ex, cb_ex = si_value_eps_r_grad(
-        _e_update_coeffs_inv_si, _ca_cb_inv_eps_r_units, inv_xx, sigma_ex, dt)
-    ca_ey, cb_ey = si_value_eps_r_grad(
-        _e_update_coeffs_inv_si, _ca_cb_inv_eps_r_units, inv_yy, sigma_ey, dt)
-    ca_ez, cb_ez = si_value_eps_r_grad(
-        _e_update_coeffs_inv_si, _ca_cb_inv_eps_r_units, inv_zz, sigma_ez, dt)
+    a_ex, cb_ex = _inverse_electric_loss_coeffs(inv_xx, sigma_ex, dt)
+    a_ey, cb_ey = _inverse_electric_loss_coeffs(inv_yy, sigma_ey, dt)
+    a_ez, cb_ez = _inverse_electric_loss_coeffs(inv_zz, sigma_ez, dt)
 
     if bloch_operand is not None:
         bloch = bloch_operand
     curl_x, curl_y, curl_z = curl_h(hx, hy, hz, dx, periodic, bloch=bloch, boundary=boundary)
 
-    ex = (ca_ex * state.ex.astype(_cdtype) + cb_ex * curl_x).astype(_fdtype)
-    ey = (ca_ey * state.ey.astype(_cdtype) + cb_ey * curl_y).astype(_fdtype)
-    ez = (ca_ez * state.ez.astype(_cdtype) + cb_ez * curl_z).astype(_fdtype)
+    ex = (state.ex.astype(_cdtype) - (a_ex * state.ex.astype(_cdtype) - cb_ex * curl_x)).astype(_fdtype)
+    ey = (state.ey.astype(_cdtype) - (a_ey * state.ey.astype(_cdtype) - cb_ey * curl_y)).astype(_fdtype)
+    ez = (state.ez.astype(_cdtype) - (a_ez * state.ez.astype(_cdtype) - cb_ez * curl_z)).astype(_fdtype)
 
     return state._replace(
         ex=ex, ey=ey, ez=ez,
@@ -535,17 +564,17 @@ def update_e_aniso(state: FDTDState, materials: MaterialArrays,
             materials, (eps_ex, eps_ey, eps_ez),
             (sigma_ex, sigma_ey, sigma_ez), "aniso.E", periodic=periodic)
 
-    ca_ex, cb_ex = e_update_coeffs(eps_ex, sigma_ex, dt)
-    ca_ey, cb_ey = e_update_coeffs(eps_ey, sigma_ey, dt)
-    ca_ez, cb_ez = e_update_coeffs(eps_ez, sigma_ez, dt)
+    a_ex, cb_ex = _electric_loss_coeffs(eps_ex, sigma_ex, dt)
+    a_ey, cb_ey = _electric_loss_coeffs(eps_ey, sigma_ey, dt)
+    a_ez, cb_ez = _electric_loss_coeffs(eps_ez, sigma_ez, dt)
 
     if bloch_operand is not None:
         bloch = bloch_operand
     curl_x, curl_y, curl_z = curl_h(hx, hy, hz, dx, periodic, bloch=bloch, boundary=boundary)
 
-    ex = (ca_ex * state.ex.astype(_cdtype) + cb_ex * curl_x).astype(_fdtype)
-    ey = (ca_ey * state.ey.astype(_cdtype) + cb_ey * curl_y).astype(_fdtype)
-    ez = (ca_ez * state.ez.astype(_cdtype) + cb_ez * curl_z).astype(_fdtype)
+    ex = (state.ex.astype(_cdtype) - (a_ex * state.ex.astype(_cdtype) - cb_ex * curl_x)).astype(_fdtype)
+    ey = (state.ey.astype(_cdtype) - (a_ey * state.ey.astype(_cdtype) - cb_ey * curl_y)).astype(_fdtype)
+    ez = (state.ez.astype(_cdtype) - (a_ez * state.ez.astype(_cdtype) - cb_ez * curl_z)).astype(_fdtype)
 
     tensor = materials.components.tensor if materials.components is not None else None
     if tensor is not None and tensor.node_smoothing is not None:

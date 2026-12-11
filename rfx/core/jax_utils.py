@@ -148,7 +148,7 @@ def _const(value):
     return lambda a: value
 
 
-def split_loop_invariants(tree, grid_shape):
+def split_loop_invariants(tree, grid_shape, *, array_operands=()):
     """Split the per-cell arrays out of a time-step closure's context.
 
     A concrete array that a jitted function closes over is compiled into the
@@ -180,12 +180,18 @@ def split_loop_invariants(tree, grid_shape):
     * Python scalars and tuples (slice bounds, flags), which must stay static.
 
     ``tree`` may nest dicts, tuples, lists, NamedTuples and dataclasses.
+    ``array_operands`` names leaves by identity that always remain explicit
+    operands. Their values, including the signs of zeros, are never inspected.
     """
     import dataclasses
 
     arrays: list = []
 
     def split(value):
+        if any(value is operand for operand in array_operands):
+            k = len(arrays)
+            arrays.append(value)
+            return lambda a: a[k]
         if _is_cell_array(value, grid_shape):
             if not _all_equal(value):
                 k = len(arrays)

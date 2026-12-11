@@ -351,8 +351,10 @@ def run_nonuniform_until_decay(
         return recorded_scan(step_fn, carry_in, xs)
 
     from rfx.core.jax_utils import split_loop_invariants
+    box_coeffs = setup.invariants["design_box_coeffs"]
     inv_args, inv_rebuild = split_loop_invariants(
-        setup.invariants, (grid.nx, grid.ny, grid.nz))
+        setup.invariants, (grid.nx, grid.ny, grid.nz),
+        array_operands=() if box_coeffs is None else box_coeffs.a)
     step_fn_inv = setup.step_fn_inv
 
     @jax.jit

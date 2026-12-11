@@ -373,11 +373,11 @@ def _raw_coefficient_results(n_steps):
             with pytest.raises(Captured):
                 objective(sim, steps=n_steps, mode="adjoint")(eps, None)
         ctx, initial, xs = (captured[k] for k in ("ctx", "initial", "xs"))
-        coefficients = (ctx.design_box.ca, ctx.design_box.cb)
+        coefficients = (ctx.design_box.a, ctx.design_box.cb)
 
         def loss(coeffs, mode):
             local = replace(ctx, design_box=ctx.design_box._replace(
-                ca=coeffs[0], cb=coeffs[1]))
+                a=coeffs[0], cb=coeffs[1]))
             if mode == "adjoint":
                 last, _ = adjoint_scan.design_adjoint_scan(local, initial, xs)
             else:
@@ -395,6 +395,8 @@ def _raw_coefficient_results(n_steps):
 
         results = [jax.jit(jax.value_and_grad(lambda ab: loss(ab, mode)))(coefficients)
                    for mode in ("autodiff", "adjoint")]
+        results = [(value, (jax.tree.map(lambda g: -g, gradients[0]), gradients[1]))
+                   for value, gradients in results]
         return results, coefficients
 
 

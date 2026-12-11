@@ -72,8 +72,8 @@ def design_adjoint_scan(ctx, initial, xs):
     freqs = jnp.asarray(common, dtype=dtype)
     bounds = ctx.design_box.bounds
     sl = tuple(slice(bounds[2*d], bounds[2*d+1]) for d in range(3))
-    ab = (ctx.design_box.ca, ctx.design_box.cb)
-    base = replace(ctx, design_box=ctx.design_box._replace(ca=None, cb=None))
+    ab = (ctx.design_box.a, ctx.design_box.cb)
+    base = replace(ctx, design_box=ctx.design_box._replace(a=None, cb=None))
     invariants = core_step_invariants(base)
     step_base = base if ctx.pad_plan is None else invariants["ctx"]
     nf = len(freqs)
@@ -84,7 +84,7 @@ def design_adjoint_scan(ctx, initial, xs):
     wavelet_length = min(steps, max(16, steps // 4))
 
     def run(coeffs, targets=None, recording=False):
-        local = replace(step_base, design_box=base.design_box._replace(ca=coeffs[0], cb=coeffs[1]))
+        local = replace(step_base, design_box=base.design_box._replace(a=coeffs[0], cb=coeffs[1]))
         if targets is not None:
             local = replace(local, drives=None,
                             use_dft_planes=False, dft_meta=(), prb_meta=(), use_ntff=False)
@@ -176,9 +176,9 @@ def design_adjoint_scan(ctx, initial, xs):
             electric.extend(ntff_e)
             magnetic.extend(ntff_h)
         (_, adj, _), _ = run(coeffs, targets=(electric, magnetic), recording=True)
-        grads = tuple(tuple(jnp.real(jnp.sum(a*f, axis=0)/cb).astype(c.dtype)
+        grads = tuple(tuple(jnp.real(sign*jnp.sum(a*f, axis=0)/cb).astype(c.dtype)
                             for a, f, cb, c in zip(adj, fields, coeffs[1], cs))
-                      for fields, cs in zip((e, h), coeffs))
+                      for sign, fields, cs in zip((-1, 1), (e, h), coeffs))
         return (grads,)
 
     scan.defvjp(forward, backward, symbolic_zeros=True)

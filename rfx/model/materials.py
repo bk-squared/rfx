@@ -1023,8 +1023,25 @@ def _design_box_constant_ca(bounds, sigma_box, materials, shape, held_edges=(), 
 
 def _design_box_edge_coeffs(bounds, eps_r_box, sigma_box, materials, dt, shape,
                             held_edges=(), *, grid=None):
-    """Per-component ``(Ca, Cb)`` over the design box's write window.
+    """Public-compatible Ca/Cb coefficients over the existing edge window."""
+    from rfx.core.yee import e_update_coeffs
+    return _design_box_diagonal_coeffs(bounds, eps_r_box, sigma_box, materials,
+        dt, shape, held_edges, grid=grid, builder=e_update_coeffs)
 
+
+def _design_box_small_loss_coeffs(bounds, eps_r_box, sigma_box, materials, dt, shape,
+                            held_edges=(), *, grid=None):
+    """Private a/Cb coefficients with the same held edges and zero domain."""
+    from rfx.core.small_loss import _electric_loss_coeffs
+    return _design_box_diagonal_coeffs(bounds, eps_r_box, sigma_box, materials,
+        dt, shape, held_edges, grid=grid, builder=_electric_loss_coeffs)
+
+
+def _design_box_diagonal_coeffs(bounds, eps_r_box, sigma_box, materials, dt, shape,
+                            held_edges=(), *, grid=None, builder):
+    """Per-component diagonal/Cb over the unchanged design write window.
+
+    The selected builder defines the diagonal as public Ca or private a.
     The box works in EDGE (per-E-component) values, and what it is handed
     decides how each value is made:
 
@@ -1068,7 +1085,7 @@ def _design_box_edge_coeffs(bounds, eps_r_box, sigma_box, materials, dt, shape,
     (:func:`resolve_design_box`).
     """
     from rfx.model.design_box import design_box_window, held_edge_masks
-    from rfx.core.yee import component_e_materials, e_update_coeffs, map_lumped
+    from rfx.core.yee import component_e_materials, map_lumped
     from rfx.model.overrides import apply_material_overrides
     held = tuple(held_edges or ())
     write_bounds, win, inner, box_local = design_box_window(bounds, shape)
@@ -1092,8 +1109,8 @@ def _design_box_edge_coeffs(bounds, eps_r_box, sigma_box, materials, dt, shape,
             return edge_bg.at[box_local].set(edge_box)
         sig_c = tuple(_put(bg, v) for bg, v in zip(sig_c, sigma_box))
 
-    pairs = [e_update_coeffs(e, s_, dt) for e, s_ in zip(eps_c, sig_c)]
-    ca = tuple(p[0][inner] for p in pairs)
+    pairs = [builder(e, s_, dt) for e, s_ in zip(eps_c, sig_c)]
+    diagonal = tuple(p[0][inner] for p in pairs)
     cb = tuple(p[1][inner] for p in pairs)
     if held:
         bg_mats = MaterialArrays(
@@ -1106,18 +1123,18 @@ def _design_box_edge_coeffs(bounds, eps_r_box, sigma_box, materials, dt, shape,
             sigma_lumped=map_lumped(
                 getattr(materials, "sigma_lumped", None),
                 lambda a: jnp.asarray(a)[win]))
-        bg = [e_update_coeffs(e, s_, dt) for e, s_ in
+        bg = [builder(e, s_, dt) for e, s_ in
               zip(*component_e_materials(bg_mats, (False, False, False), high_wall=walls, cell_sizes=widths))]
         masks = held_edge_masks(held, write_bounds)
-        ca = tuple(a if m is None else jnp.where(m, b[0][inner], a)
-                   for a, b, m in zip(ca, bg, masks))
+        diagonal = tuple(a if m is None else jnp.where(m, b[0][inner], a)
+                   for a, b, m in zip(diagonal, bg, masks))
         cb = tuple(c if m is None else jnp.where(m, b[1][inner], c)
                    for c, b, m in zip(cb, bg, masks))
     constant_ca = _design_box_constant_ca(
         bounds, sigma_box, materials, shape, held, grid=grid)
-    ca = tuple(jax.lax.stop_gradient(a) if constant else a
-               for a, constant in zip(ca, constant_ca))
-    return write_bounds, ca, cb
+    diagonal = tuple(jax.lax.stop_gradient(a) if constant else a
+               for a, constant in zip(diagonal, constant_ca))
+    return write_bounds, diagonal, cb
 
 
 def slab_pole_fractions(mask, nx_per, nx, rank=None, *, high_wall: tuple[bool, bool, bool], cell_sizes=None):

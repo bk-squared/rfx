@@ -43,6 +43,10 @@ import pytest
 REPO = Path(__file__).resolve().parents[2]
 
 BUILDERS = {
+    ("rfx/core/small_loss.py", "_electric_loss_coeffs"):
+        "private a/Cb SI primals and eps_r-unit tangents",
+    ("rfx/core/small_loss.py", "_inverse_electric_loss_coeffs"):
+        "private inverse-epsilon a/Cb with a frozen PEC mask",
     ("rfx/core/yee.py", "e_update_coeffs"):
         "Ca/Cb of update_e, update_e_nu, update_e_box, the design box and every "
         "Cb-normalised source",
@@ -174,6 +178,8 @@ ALLOWLIST_CEILING = 52
 
 HELPER = "si_value_eps_r_grad"
 SHARED_ROUTES = {
+    ("rfx/core/small_loss.py", "_electric_loss_coeffs"),
+    ("rfx/core/small_loss.py", "_inverse_electric_loss_coeffs"),
     ("rfx/core/yee.py", "e_update_coeffs"),
     ("rfx/model/dispersive_poles.py", "debye_e_coeffs"),
     ("rfx/model/dispersive_poles.py", "lorentz_e_coeffs"),

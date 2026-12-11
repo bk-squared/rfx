@@ -36,7 +36,8 @@ from rfx.boundaries.pec import resolve_wall_faces, kottke_fenced_edge_masks, rea
 from rfx.stepping.progress import ProgressReporter, check_not_traced, concat_chunks, validate_report_every
 from rfx.stepping.progress_scan import scan_with_progress
 from rfx.snapshots import plan_snapshot_pieces, snapshot_axes, snapshot_extractor, validate_snapshot_spec
-from rfx.model import design_box_bounds, resolve_design_box
+from rfx.model import design_box_bounds
+from rfx.model.design_box import _resolve_small_loss_design_box
 
 class _DesignOccupancyKeep(NamedTuple):
     """Resolved write window and ``1 - M`` factors, built once outside the scan."""
@@ -640,7 +641,7 @@ def _build_step_setup(
 
     design_box_coeffs = None
     if design_box is not None:
-        design_box_coeffs = resolve_design_box(
+        design_box_coeffs = _resolve_small_loss_design_box(
             design_box,
             grid=grid,
             materials=materials,

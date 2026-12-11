@@ -332,6 +332,38 @@ def _update_e_local_nu(state, e_coeffs,
     return state._replace(ex=ex, ey=ey, ez=ez, step=state.step + 1)
 
 
+def _update_e_local_nu_small_loss(state, e_coeffs,
+                      inv_dx_slab, inv_dy_full, inv_dz_full, *, boundary=None, frame=None, owned=None):
+    """E update on a local slab using NU inverse (cell-local) spacings.
+
+    Uses the canonical nondispersive small-loss grouping. ``e_coeffs`` is the slab's
+    per-component ``((a_x, a_y, a_z), (cb_x, cb_y, cb_z))`` from the private component-loss builder.
+    """
+    hx, hy, hz = state.hx, state.hy, state.hz
+    def backward(h, axis):
+        return _h_backward(h, axis, boundary=boundary, frame=frame, owned=owned)
+    (a_x, a_y, a_z), (cb_x, cb_y, cb_z) = e_coeffs
+
+    curl_x = (
+        (hz - backward(hz, 1)) * inv_dy_full[None, :, None]
+        - (hy - backward(hy, 2)) * inv_dz_full[None, None, :]
+    )
+    curl_y = (
+        (hx - backward(hx, 2)) * inv_dz_full[None, None, :]
+        - (hz - backward(hz, 0)) * inv_dx_slab[:, None, None]
+    )
+    curl_z = (
+        (hy - backward(hy, 0)) * inv_dx_slab[:, None, None]
+        - (hx - backward(hx, 1)) * inv_dy_full[None, :, None]
+    )
+
+    ex = state.ex - (a_x * state.ex - cb_x * curl_x)
+    ey = state.ey - (a_y * state.ey - cb_y * curl_y)
+    ez = state.ez - (a_z * state.ez - cb_z * curl_z)
+
+    return state._replace(ex=ex, ey=ey, ez=ez, step=state.step + 1)
+
+
 def update_h_nu_shmap(st, mat, mesh, dt,
                       inv_dx_sharded, inv_dy_rep, inv_dz_rep,
                       inv_dx_h_sharded, inv_dy_h_rep, inv_dz_h_rep, *, ranks, nx_per, nx, high_wall, cell_sizes=None):
@@ -423,6 +455,8 @@ def update_e_nu_shmap(st, mat, mesh, dt,
     Lorentz on the NU path upstream, and its caller passes the polarisation
     state straight back out.
     """
+    from rfx.core.small_loss import _component_loss_coeffs
+
     @partial(
         rank_shard_map,
         mesh=mesh,
@@ -446,10 +480,11 @@ def update_e_nu_shmap(st, mat, mesh, dt,
                                   sigma_film=sigma_film,
                                   sigma_lumped=sigma_lumped,
                                   eps_r_lumped=eps_r_lumped)
-            coeffs = slab_e_coeffs(_mat, nx_per, nx, dt, rank=rank, high_wall=high_wall)
+            coeffs = _component_loss_coeffs(slab_e_component_materials(
+                _mat, nx_per, nx, rank, high_wall=high_wall), dt)
         else:
-            coeffs = component_e_coeffs(means, dt)
-        new_st = _update_e_local_nu(_st, coeffs, invdx, invdy, invdz,
+            coeffs = _component_loss_coeffs(means, dt)
+        new_st = _update_e_local_nu_small_loss(_st, coeffs, invdx, invdy, invdz,
             **_slab_curl_kwargs(boundary, hx.shape, ghost, pad_x, rank, mesh.size))
         return new_st.ex, new_st.ey, new_st.ez, new_st.step
 
