@@ -1,0 +1,22 @@
+import math
+
+import pytest
+
+from rfx import Box, Simulation
+
+
+@pytest.mark.parametrize('direction', ['+x', '-x', '+y', '-y'])
+def test_auto_ladder_samples_substrate_above_feed(direction):
+    dx = .001
+    height = .002
+    frequency = 5e9
+    sim = Simulation(domain=(.030, .030, .010), dx=dx, freq_max=frequency,
+                     boundary='cpml', cpml_layers=3)
+    sim.add_material('substrate', eps_r=4.0)
+    sim.add(Box((0, 0, .002), (.030, .030, .004)), material='substrate')
+    sim.add_msl_port((.015, .015, .002), width=.004, height=height,
+                     direction=direction, name='p')
+    wavelength = 299792458.0 / frequency / math.sqrt(4.0)
+    near, span = sim._msl_auto_probe_lengths['p']
+    assert near == pytest.approx(wavelength / (4 * math.pi))
+    assert span == pytest.approx(wavelength / 8)
