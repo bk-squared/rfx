@@ -996,6 +996,8 @@ def refuse_current_the_monitor_cannot_see(sim, grid, monitor, *,
             f"slab; a PEC domain face ({', '.join(sorted(spec.pec_faces()))}) "
             "is a conductor outside it whose current is never read. Use "
             "absorbing boundaries while this monitor is on.")
+    from rfx._declarations import drive_groups
+    groups = dict(drive_groups(sim, include_passive=True))
     for attr, what, unseen in (
             ("_waveguide_ports", "waveguide",
              "its mode launch corrects H across the port plane, a magnetic "
@@ -1007,14 +1009,14 @@ def refuse_current_the_monitor_cannot_see(sim, grid, monitor, *,
              "it makes its two transverse axes periodic, so the radiator is "
              "one cell of an infinite array, whose current no finite slab "
              "holds")):
-        if getattr(sim, attr, None):
+        if groups[attr]:
             raise RfxUnsupported(
                 f"the current-moment monitor is not supported with a {what} "
                 f"port: {unseen}, and the monitor reads only the electric "
                 "current J = curl_h H - eps0 dE/dt inside its slab. Feed the "
                 "structure with add_port(), add_source() or "
                 "add_msl_port(mode='laplace') inside the slab.")
-    for pe in list(getattr(sim, "_msl_ports", ()) or ()):
+    for pe in groups["_msl_ports"]:
         if getattr(pe, "mode", "laplace") == "eigenmode":
             raise RfxUnsupported(
                 f"the current-moment monitor is not supported with the "

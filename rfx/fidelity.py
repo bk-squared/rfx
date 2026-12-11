@@ -743,7 +743,6 @@ def fidelity_report(sim, print_report: bool = True):
                         ("_waveguide_ports", "waveguide port"),
                         ("_coaxial_ports", "coaxial port (pin/shield/caps)"),
                         ("_floquet_ports", "Floquet port"),
-                        ("_sources", "source"),
                         ("_lumped_rlc", "lumped RLC")):
         n = len(getattr(sim, attr, ()) or ())
         if n:

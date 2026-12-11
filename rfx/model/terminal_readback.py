@@ -656,10 +656,8 @@ def _unavailable_report(request):
 def _waveform_memo(sim):
     """Share unsampled waveforms while copying their enclosing declarations."""
     memo = {}
-    collections = ('_ports', '_sources', '_waveguide_ports', '_coaxial_ports',
-                   '_floquet_ports', '_msl_ports')
-    entries = [entry for name in collections for entry in getattr(sim, name, ())]
-    entries.append(sim._tfsf)
+    from rfx._declarations import drive_groups
+    entries = (entry for _, group in drive_groups(sim, include_passive=True) for entry in group)
     for entry in entries:
         for waveform in (entry, getattr(entry, 'waveform', None),
                          getattr(entry, 'excitation', None)):
