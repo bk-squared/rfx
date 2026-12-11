@@ -413,9 +413,9 @@ def test_o3_mean_s21_drift_lock(record_property):
 
     Re-pinned 2026-12-11 on x86 Linux CPU readings (the weekly lane's platform): compensated running DFT
     sums (#3085) moved the values by +3.368e-6, -1.401e-6 and +2.861e-6 from the previous pins, which
-    the parent of #3085 reads within 1.5e-7 on the same platform. The compensated sums stay within
-    3.1e-8 of a float64 sum where the plain float32 sums drifted 7.5e-6 of the peak, so these values
-    are the more accurate ones. The platform notes below describe the previous, macOS-centred pins.
+    the parent of #3085 (618df466f) reads within 1.5e-7 on the same platform. On #3085's own closed
+    PEC-box case (36,500 steps) the compensated sums stay within 3.1e-8 of a float64 sum where the plain
+    float32 sums drifted 7.5e-6 of the peak. The platform notes below describe the previous, macOS-centred pins.
 
     #1266 rescaled this source by 76.568 (port drive = stamped conductance × source field); main with the same pure rescale reads the same values, so the re-pin carries no physics change; a rescale alone moves these values by up to 2.1e-6 (×76.6) and 3e-7 (×64).
 
