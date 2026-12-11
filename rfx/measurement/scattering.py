@@ -1,10 +1,18 @@
 """Phase-referenced closed-box scattering, shared by run and forward results."""
 
+from __future__ import annotations
+
+from typing import TYPE_CHECKING, Any
+
 import jax
 import jax.numpy as jnp
 import numpy as np
 
 from rfx.errors import RfxUnsupported
+
+if TYPE_CHECKING:
+    from rfx.api import Simulation
+    from rfx.rcs import ScatteringResponse
 
 
 def incident_vector(cfg, state, n_steps, freqs, dt, node):
@@ -33,7 +41,14 @@ def incident_vector(cfg, state, n_steps, freqs, dt, node):
     return first * phase
 
 
-def scattering_response(sim, result, theta, phi, phase_reference, freqs=None):
+def scattering_response(
+    sim: Simulation,
+    result: Any,
+    theta: Any,
+    phi: Any,
+    phase_reference: tuple[float, float, float],
+    freqs: Any | None = None,
+) -> ScatteringResponse:
     """Return E_s = A(x0) F exp(-jkR)/R in the global theta/phi basis.
 
     Positions are metres and angles radians. Only concrete primal nodes and
