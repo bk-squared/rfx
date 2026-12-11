@@ -138,7 +138,7 @@ def test_reference_plane_shift_is_explicit_metadata():
 def test_wire_replay_old_dump_without_optional_channels(tmp_path):
     import importlib.util
 
-    path = Path(__file__).resolve().parents[3] / 'scripts/diagnostics/replay_wire_port_vi_dump.py'
+    path = Path(__file__).resolve().parent / '_wire_dump_replay.py'
     spec = importlib.util.spec_from_file_location('wire_replay_for_test', path)
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
