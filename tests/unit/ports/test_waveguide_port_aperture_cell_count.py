@@ -201,3 +201,10 @@ def test_genuinely_overlapping_apertures_still_overlap_as_cell_spans():
         dx, [(0.0, 12 * dx), (8 * dx, A_WR90)])
     overlap = min(lo_cfg.u_hi, hi_cfg.u_hi) - max(lo_cfg.u_lo, hi_cfg.u_lo)
     assert overlap == 4, (lo_cfg.u_lo, lo_cfg.u_hi, hi_cfg.u_lo, hi_cfg.u_hi)
+
+
+def test_waveguide_source_pulse_width_and_peak():
+    _, cfg = _cfg(_sim(0.00254))
+    fwidth = 10e9 * 0.5
+    assert cfg.src_tau == pytest.approx(np.sqrt(2) / fwidth, rel=1e-12)
+    assert cfg.src_t0 == pytest.approx(5 / fwidth, rel=1e-12)
