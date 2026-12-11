@@ -5,8 +5,24 @@
         "code": "mesh_resolution",
         "loc": null,
         "numbers": [
-          300.0,
-          3.0
+          400.0,
+          4.0,
+          5.0,
+          1.0,
+          -2.0
+        ],
+        "severity": "warning",
+        "source": "_validate_mesh_quality"
+      },
+      {
+        "code": "mesh_resolution",
+        "loc": null,
+        "numbers": [
+          400.0,
+          4.0,
+          5.0,
+          1.0,
+          -2.0
         ],
         "severity": "warning",
         "source": "_validate_mesh_quality"
@@ -16,7 +32,10 @@
         "loc": null,
         "numbers": [
           300.0,
-          3.0
+          3.0,
+          5.0,
+          1.0,
+          -2.0
         ],
         "severity": "warning",
         "source": "_validate_mesh_quality"
@@ -45,16 +64,6 @@
         "code": "mesh_resolution",
         "loc": null,
         "numbers": [
-          300.0,
-          3.0
-        ],
-        "severity": "warning",
-        "source": "_validate_mesh_quality"
-      },
-      {
-        "code": "mesh_resolution",
-        "loc": null,
-        "numbers": [
           200.0,
           2.0
         ],
@@ -67,16 +76,6 @@
         "numbers": [
           100.0,
           1.0
-        ],
-        "severity": "warning",
-        "source": "_validate_mesh_quality"
-      },
-      {
-        "code": "mesh_resolution",
-        "loc": null,
-        "numbers": [
-          300.0,
-          3.0
         ],
         "severity": "warning",
         "source": "_validate_mesh_quality"
@@ -200,15 +199,15 @@
           3.0,
           300.0,
           3.0,
-          2500.0,
-          2800.0,
+          20000.0,
+          20300.0,
           300.0,
           3.0,
           300.0,
           4.0,
           75.0,
-          2500.0,
-          2800.0,
+          20000.0,
+          20300.0,
           0.0,
           32.0
         ],
@@ -217,7 +216,7 @@
       }
     ],
     "n_errors": 0,
-    "n_issues": 14,
+    "n_issues": 13,
     "ok": true
   },
   "preflight_sparameters": {

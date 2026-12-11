@@ -712,6 +712,9 @@ def _ladder_split_witness(planes_m, v_by_drive, ref_m):
         >= 3 planes for the matrix pencil) or when a half's ``|Gamma|`` is zero
         or non-finite. NaN means "no witness", never "a small number".
 
+    Each half is fitted with ``lossy=True``: the propagation check does not
+    apply, because a corrupt half's evanescent fit is what the witness reports.
+
     REPORT-ONLY. No gate, no refusal, no tolerance. The coax stub's own ladder
     reads ``gamma_dev`` 0.11-0.34 on every run of this family -- the already
     known 1 mm-span alpha-identification limit -- so a bar tight enough
@@ -735,9 +738,9 @@ def _ladder_split_witness(planes_m, v_by_drive, ref_m):
         for fi in range(n_f):
             try:
                 out_a = coaxial_line_reflection_from_plane_voltages(
-                    planes[lo], v[di, lo, fi], reference_plane_m=float(ref_m))
+                    planes[lo], v[di, lo, fi], reference_plane_m=float(ref_m), lossy=True)
                 out_b = coaxial_line_reflection_from_plane_voltages(
-                    planes[hi], v[di, hi, fi], reference_plane_m=float(ref_m))
+                    planes[hi], v[di, hi, fi], reference_plane_m=float(ref_m), lossy=True)
             except (ValueError, np.linalg.LinAlgError):
                 continue
             g_a, g_b = complex(out_a.gamma), complex(out_b.gamma)

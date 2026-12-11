@@ -387,6 +387,12 @@ and would red every same-process pytest-split shard.
 The ``ad_memory_sane`` fixture pins ``available_memory_gb`` at 0.5 GB, below its 1.47 GB
 non-checkpointed estimate, so the ad_memory advisory fires on every host instead of
 depending on the device's ``bytes_limit``.
+
+SNAPSHOT CHANGE, 2026-12-11. coax_msl_instrument's coaxial line now has the
+physical plane layout, so the fixture's ground sits 200 cells up (20 mm) instead
+of 25: the MSL port geometry advisory reads ground 20 mm and trace 20.3 mm, the
+mesh-resolution rows report the taller realized solids, and one of them is gone.
+The advisories' sources and the other cases are unchanged.
 """
 
 from __future__ import annotations
