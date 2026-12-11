@@ -351,3 +351,10 @@ def test_animation_labels_frames_with_the_times_they_were_taken(runs):
     np.testing.assert_array_equal(
         _animation_frame_times(res, "hy", 3), (np.array([10, 40]) - 0.5) * dt)
     assert _animation_frame_times(dict(res.snapshots), "ez", 3) is None
+
+
+def test_no_snapshot_has_no_snapshot_axes():
+    sim = Simulation(freq_max=10e9, domain=(.006,)*3, dx=.001, boundary="pec")
+    sim.add_source((.003,)*3, "ez", amplitude_kind="field")
+    result = sim.run(n_steps=4, skip_preflight=True, compute_s_params=False)
+    assert result.snapshot_axes is None
