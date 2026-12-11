@@ -137,8 +137,8 @@ class DesignBoxSpec(NamedTuple):
     differentiated. Handing it here instead of writing it into
     ``materials.eps_r`` keeps the grid-wide update coefficients constant, so
     reverse-mode AD stores box-shaped arrays per timestep instead of
-    grid-shaped ones. The physics is unchanged — ``update_e_box`` recomputes
-    exactly what ``update_e`` would have computed at those cells.
+    grid-shaped ones. The internal box update recomputes the canonical
+    working-precision small-loss recurrence at those cells.
 
     bounds : (i0, i1, j0, j1, k0, k1)
         Half-open cell index bounds of the box, resolved from the declared
@@ -153,7 +153,7 @@ class DesignBoxSpec(NamedTuple):
         A single array is the one conductivity every E component in the box
         sees, exactly as ``materials.sigma`` is read by ``update_e``. A
         3-tuple ``(sigma_x, sigma_y, sigma_z)`` of box-shaped arrays gives
-        each component its OWN conductivity, and therefore its own Ca/Cb.
+        each component its OWN conductivity and electric coefficients.
         What needs it: a conducting SHEET has current only along its two
         in-plane edges, so a design variable per in-plane edge must not
         also load the edge through the sheet. ``(s, s, s)`` reproduces the

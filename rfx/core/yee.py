@@ -978,11 +978,10 @@ def e_update_coeffs(eps_r, sigma, dt):
 
     Ca = (1 - σ·dt/(2ε)) / (1 + σ·dt/(2ε)),  Cb = (dt/ε) / (1 + σ·dt/(2ε)).
 
-    One spelling, shared by :func:`update_e` — which builds the pair over the
-    whole grid from ``materials`` — and :func:`update_e_box`, which builds it
-    over one box from arrays that need not come from ``materials``.
-    The arguments are arrays of any shape (or scalars); nothing here is
-    grid-sized by construction.
+    This public pair retains Ca/Cb for explicit-coefficient stepping and
+    current-source Cb consumers. Canonical Yee stepping forms its private
+    a/Cb pair directly from the material loss instead. The arguments here
+    are arrays of any shape (or scalars); nothing is grid-sized by construction.
 
     the values are the SI spelling's bits and the derivative is the
     eps_r spelling's (:func:`si_value_eps_r_grad`). A traced ``eps_r`` or
