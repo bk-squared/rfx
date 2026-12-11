@@ -450,7 +450,7 @@ def test_a_blended_pair_between_coarse_bins_holds_the_floor():
 
 
 @pytest.mark.xfail(strict=True, raises=AssertionError, reason=(
-    "accepted limitation (docs/guides/known_limitations.md, the early stop "
+    "#1514: accepted limitation (docs/guides/known_limitations.md, the early stop "
     "and a weak unresolved high-Q pair): a pair no window of the record separates beats, the short record reads the beat as fast "
     "decay (apparent Q 619 for a true 50,000), and the blended pole's tail then "
     "weighs below the bar, so the stop can fire before the pair is resolved"))
