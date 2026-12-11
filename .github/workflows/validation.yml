@@ -6,7 +6,7 @@ on:
   workflow_dispatch:  # Manual trigger
     inputs:
       only_latest_jax:
-        # The latest-jax job alone (its timing runs), without the 22 slow shards or the tracking issue.
+        # The latest-jax job alone (its timing runs), without the 24 slow shards or the tracking issue.
         description: "Run only the Python 3.12 / newest jax 0.11 job"
         type: boolean
         default: false
@@ -77,7 +77,7 @@ jobs:
   # (measured / priced per shard 0.64-1.27 on that run). Replayed with pytest-split on that
   # run's own per-test times, 16 contiguous groups hold at most 76.6 min of tests, 1.78x of
   # which plus setup fits the 153-min budget; 14 do not. The contract test bounds the largest group
-  # on recorded prices; the refreshed prices require 22 shards (scripts/ci/DURATIONS.md).
+  # on recorded prices; the refreshed prices require 24 shards (scripts/ci/DURATIONS.md).
   slow-tests:
     if: ${{ !inputs.only_latest_jax }}
     runs-on: ubuntu-latest
@@ -110,7 +110,7 @@ jobs:
       # report all of its failures.
       fail-fast: false
       matrix:
-        group: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22]
+        group: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24]
 
     steps:
       - name: Check out repository
@@ -173,7 +173,7 @@ jobs:
       # "not docs_consistency": for the same reason this -m would re-include the
       # tests that compare documentation prose. Those run in docs-consistency.yml;
       # a documentation mismatch must not turn this physics lane red.
-      - name: Run slow suite — shard ${{ matrix.group }} of 22
+      - name: Run slow suite — shard ${{ matrix.group }} of 24
         env:
           RFX_WEEKLY_RSS: "1"
           RFX_S0_FULL: "1"
@@ -189,7 +189,7 @@ jobs:
           cp .test_durations_weekly durations/weekly_${{ matrix.group }}.json &&
           pytest -v -ra -s
           -m "not gpu and not highmem and not docs_consistency"
-          --splits 22 --group ${{ matrix.group }}
+          --splits 24 --group ${{ matrix.group }}
           --store-durations --durations-path durations/weekly_${{ matrix.group }}.json
 
       - name: Shard time against the job limit
