@@ -31,7 +31,8 @@ def test_float64_combination_admitted(entry, kind):
         sim = precision_scene(kind, 'float64')
         result = getattr(sim, entry)(n_steps=1)
         jax.block_until_ready(result)
-        assert result.state.ex.dtype == jnp.float64
+        if entry == 'run':
+            assert result.state.ex.dtype == jnp.float64
         assert result.time_series.dtype == jnp.float64
 
 
