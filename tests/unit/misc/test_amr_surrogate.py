@@ -103,6 +103,30 @@ class TestExportTrainingData:
 class TestExportGeometrySDF:
     """Tests for export_geometry_sdf."""
 
+    def test_sdf_pec_sheet_occupies_only_nearest_sample_plane(self):
+        sim = Simulation(freq_max=5e9, domain=(0.006, 0.006, 0.006), boundary="pec")
+        sim.add(Box((0.001, 0.001, 0.0025), (0.005, 0.005, 0.0025)), material="pec")
+        occupied = export_geometry_sdf(sim, resolution=0.001) < 0
+        np.testing.assert_array_equal(np.flatnonzero(occupied.any(axis=(0, 1))), [2])
+        assert occupied[2, 2, 2]
+
+    def test_sdf_fallback_uses_singleton_axis_requested_pitch(self, monkeypatch):
+        import builtins
+
+        original_import = builtins.__import__
+
+        def without_scipy(name, *args, **kwargs):
+            if name == "scipy.ndimage":
+                raise ImportError("scipy unavailable")
+            return original_import(name, *args, **kwargs)
+
+        monkeypatch.setattr(builtins, "__import__", without_scipy)
+        sim = Simulation(freq_max=5e9, domain=(0.0005, 0.004, 0.004), boundary="pec")
+        sim.add(Box((0, 0.001, 0.001), (0, 0.003, 0.003)), material="pec")
+        sdf = export_geometry_sdf(sim, resolution=0.001)
+        assert sdf.shape == (1, 4, 4)
+        np.testing.assert_array_equal(np.unique(sdf), [-0.001, 0.001])
+
     @pytest.mark.parametrize("material", ["pec", "glass"])
     def test_sdf_snaps_nonzero_thin_box(self, material):
         """The 35 um slab's midpoint 15.0175 mm is closer to sample 15 (15*30/29 mm), so Box snaps."""
