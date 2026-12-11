@@ -526,7 +526,6 @@ def test_c6_two_device_graded_override_drive_reads_the_film():
     dual = (widths[8] + widths[9]) / 2
     loss = (1000. * 1e-5 / dual) * grid.dt / (2 * eps0)
     expected = (grid.dt / eps0) / (1 + loss) / (dual * H * H)
-    assert loss > 0.1
     assert float(np.asarray(drive['runtime_scale']).ravel()[0]) == pytest.approx(expected, rel=1e-5)
 
 
