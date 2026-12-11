@@ -419,9 +419,13 @@ def test_thin_pec_strip_with_4_cell_y_silent_on_volume_warning():
     sim = Simulation(freq_max=10e9, domain=(LX, LY, LZ), dx=DX,
                      cpml_layers=4)
     sim.add_source((LX/2, LY/2, 0.0005), "ez")
-    assert np.allclose(np.array((LX, 0.0035 - 0.0015, 0.0015 - 0.001)) / DX, (60, 4, 1)), "The strip occupies 60 by 4 by 1 cells."
     sim.add(Box((0.0, 0.0015, 0.001), (LX, 0.0035, 0.0015)),
             material="pec")
+    grid = sim._build_grid()
+    strip = sim._geometry[-1].shape
+    lo = grid.position_to_index(strip.corner_lo)
+    hi = grid.position_to_index(strip.corner_hi)
+    assert tuple(b - a for a, b in zip(lo, hi)) == (60, 4, 1), "The strip occupies 60 by 4 by 1 cells."
     issues = _issues(sim)
     assert not _has(issues, "volume under-resolved"), (
         f"thin PEC strip (1 cell in z) must not fire volume warning; "
