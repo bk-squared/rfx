@@ -19991,7 +19991,7 @@
     "tests/interop/test_interop_shape_codec.py::test_via_material_is_recorded_alongside_geometry": 0.0027,
     "tests/interop/test_interop_shape_codec.py::test_wrong_vector_length_is_refused": 0.0027,
     "tests/interop/test_interop_value_validation.py::test_a_degenerate_box_still_round_trips_so_the_refusal_stays_at_add[lo0-hi0]": 0.0026,
-    "tests/interop/test_interop_value_validation.py::test_a_degenerate_box_still_round_trips_so_the_refusal_stays_at_add[lo1-hi1]": 620.0,
+    "tests/interop/test_interop_value_validation.py::test_a_degenerate_box_still_round_trips_so_the_refusal_stays_at_add[lo1-hi1]": 0.0027,
     "tests/interop/test_interop_value_validation.py::test_a_zero_extent_box_round_trips_exactly_because_it_is_a_sheet[lo0-hi0-zero_axes0]": 0.0026,
     "tests/interop/test_interop_value_validation.py::test_a_zero_extent_box_round_trips_exactly_because_it_is_a_sheet[lo1-hi1-zero_axes1]": 0.0028,
     "tests/interop/test_interop_value_validation.py::test_a_zero_extent_box_round_trips_exactly_because_it_is_a_sheet[lo2-hi2-zero_axes2]": 0.0026,

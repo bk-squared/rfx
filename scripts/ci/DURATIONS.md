@@ -55,67 +55,49 @@ Shortfall is `(session - artifact) / session`.
 | 15 | 4943.97 | 5072.21 | 2.53% |
 | 16 | 5376.05 | 5511.18 | 2.45% |
 
-Only shard 6 is more than 5% short. Following the 2026-10-20 timestamp method,
-these prices are **log approximations**, from one verbose test line to the next;
-lines with captured output also count as test lines. The gap exceeds the artifact
-price by more than 600 s in each case. Corrections are applied after artifacts,
-then rounded to two significant figures by the merge rule.
+Only shard 6 is more than 5% short. Two tests there ran a phase longer than 600 s, which
+pytest-split drops, so their artifacts hold about 0.003 s each. They are priced from the job log,
+from their own verbose line to the next (the 2026-10-20 timestamp method), and these prices are
+**log approximations**. Together they account for 1,373 s of the shard's 1,497 s shortfall; the
+rest is the usual 1-4 %. The 619.6 s gap after `test_interop_value_validation.py::...[lo1-hi1]`
+belongs to the next test, `test_coax_chain_battery_drift[thru]`, whose artifact already holds it,
+so that test keeps its artifact price.
 
 | Test | Artifact (s) | Log approximation (s) | Stored price (s) |
 |---|---:|---:|---:|
-| `tests/interop/test_interop_value_validation.py::test_a_degenerate_box_still_round_trips_so_the_refusal_stays_at_add[lo1-hi1]` | 0.002731 | 619.555498 | 620 |
 | `tests/locks/test_patch_edgefed_resonance_harminv.py::test_ringdowns_are_settled` | 0.002396 | 682.614797 | 680 |
 | `tests/locks/test_patch_edgefed_resonance_harminv.py::test_patch_mode_is_in_the_patch_band_and_dominates_the_feed_band` | 0.003712 | 690.431738 | 690 |
 
-The lane uses **24 shards**, the smallest count from 22 for which both the
-collection-order prediction and the headroom contract fit the 9,180 s budget.
-Collection order is what the lane runs with default `duration_based_chunks`;
-keep that algorithm because module-level memoized fixtures rely on a file's tests staying together.
+The lane uses **26 shards**. The lane splits with pytest-split's default `duration_based_chunks`,
+which keeps collection order (module-level memoized fixtures rely on a file's tests staying
+together), so the collection-order projection is the one that binds. Both projections use the
+contract's formula, largest group ×1.78 + 600 s, against 9,180 s (85 % of 180 min), with the
+1,861 unpriced tests at the mean price:
 
-| Shards | Collection order ×1.78 + 600 s (s) | Contract ×1.78 + 600 s (s) |
+| Shards | Collection order (s) | Contract, sorted order (s) |
 |---|---:|---:|
-| 22 | 10232.4 | 8853.0 |
-| 23 | 9077.7 | 9880.0 |
-| 24 | 8585.9 | 8133.3 |
+| 22 | 10232.1 | 9084.8 |
+| 23 | 8885.9 | 9664.4 |
+| 24 | 9654.8 | 9086.5 |
+| 25 | 8337.8 | 8134.1 |
+| 26 | 7743.9 | 8667.3 |
+| 27 | 8148.3 | 7566.0 |
+| 28 | 7680.2 | 7104.3 |
 
-Budget: 9,180 s (85% of 180 min). At 24 shards, collection order including
-mean-price fallback projects 8,585.9 s, leaving 594.1 s; the contract projects
-8,133.3 s. The headroom contract projects on a sorted order, unlike the lane's
-collection order, so it under-reads the lane; that is a separate fix.
-These are predictions, not observed wall times.
-
-| Group | Predicted test time (min) |
-|---|---:|
-| 1 | 67.8 |
-| 2 | 67.9 |
-| 3 | 67.8 |
-| 4 | 68.0 |
-| 5 | 67.9 |
-| 6 | 67.8 |
-| 7 | 67.9 |
-| 8 | 74.8 |
-| 9 | 74.6 |
-| 10 | 68.2 |
-| 11 | 67.8 |
-| 12 | 67.8 |
-| 13 | 68.7 |
-| 14 | 67.8 |
-| 15 | 67.9 |
-| 16 | 68.8 |
-| 17 | 67.9 |
-| 18 | 68.2 |
-| 19 | 67.9 |
-| 20 | 67.9 |
-| 21 | 67.9 |
-| 22 | 67.8 |
-| 23 | 68.0 |
-| 24 | 50.2 |
+The projection is not monotone in the shard count: a chunk boundary that moves by one large test
+changes the largest group by minutes. 25 is the smallest count that fits both; 26 is taken
+because its neighbours 25 and 27 fit too, so tests added before the next refresh that shift a
+boundary keep the lane in budget. At 26, collection order projects 7,743.9 s (1,436 s inside the
+budget), and the 26 groups are predicted at 30.8-66.9 min of test time (25 of them 62.2-66.9 min,
+the last 30.8). The headroom contract projects on a sorted order, not the lane's collection
+order, so it can pass where the lane does not (24 above); that is a separate fix. These are
+predictions, not observed wall times.
 
 Validation: `python -m pytest -q -p no:cacheprovider tests/contracts
 -k "duration or headroom or shard or validation or workflow"`:
 
 ```text
-375 passed, 69 skipped, 21157 deselected, 5 warnings in 36.75s
+375 passed, 69 skipped, 21157 deselected, 5 warnings in 30.32s
 ```
 
 2026-11-24: fast prices re-priced. `regen-durations` run
@@ -618,9 +600,9 @@ raw runner seconds, without the fast lane's cached-compile normalisation.
 | `weekly_4.json` | 3,964 | 3,964 | 3,964 |
 | `weekly_6.json` | 2,002 | 2,002 | 2,002 |
 
-### Weekly balance: sixteen groups (2026-10-25)
+### Weekly balance: sixteen groups (2026-10-25), twenty-six from 2026-12-07
 
-Twenty-four groups since the 2026-12-07 refresh (previously sixteen since 2026-10-25), in both `validation.yml` slow-tests and `regen-durations.yml` slow
+Twenty-six groups since the 2026-12-07 refresh (previously sixteen since 2026-10-25), in both `validation.yml` slow-tests and `regen-durations.yml` slow
 (the regeneration splits as the lane does). Replay: `duration_based_chunks` on run 40083662779's
 measured per-test times, with the f0c70c556 prices. At 8 groups the replay matches that run's
 shards within 4 min.
