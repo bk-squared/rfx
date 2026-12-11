@@ -145,21 +145,27 @@ def fd_and_jvp(case, scale=1., steps=T):
 
 
 @pytest.mark.parametrize('case', ['a','b','c'])
-def test_ntff_fd_pattern_balance_and_longer_record(case):
+def test_ntff_fd_pattern_and_longer_record(case):
     _primal, tangent, refs, _ = fd_and_jvp(case)
     for index in (0,1):
         floor = .001 if index == 0 else 1.
         denominator = np.maximum(np.abs(refs[index]), floor*np.max(np.abs(refs[index])))
         error = np.max(np.abs(tangent[index]-refs[index])/np.maximum(denominator,1e-100))
         assert error <= .01, (case,index,error)
-    balance = np.max(np.abs(tangent[0]-tangent[2]))/np.max(np.abs(tangent[2]))
-    assert np.isfinite(balance), (case,'power-balance diagnostic',balance)
     with jax.enable_x64(True):
         _, longer = jax.jvp(lambda d: observables(d,case,steps=round(1.5*T)),
                             (jnp.float64(0),),(jnp.float64(1),))
     for index in (0,1,2):
         error = np.max(np.abs(tangent[index]-longer[index]))/np.max(np.abs(tangent[index]))
         assert error <= .01, (case,'longer-record',index,error)
+
+
+def test_ntff_finer_mesh_power_balance_derivative():
+    with jax.enable_x64(True):
+        _, tangent = jax.jvp(lambda d: observables(d, case='a', scale=1.5),
+                             (jnp.float64(0),), (jnp.float64(1),))
+        balance = np.max(np.abs(tangent[0]-tangent[2]))/np.max(np.abs(tangent[2]))
+        assert balance <= .02, ('finer-mesh power-balance derivative', balance)
 
 
 def test_ntff_grad_jvp_contraction():
