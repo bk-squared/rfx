@@ -1293,30 +1293,28 @@ def test_rt5880_patch_matches_the_openems_reference(tmp_path):
             "convergence trend, so the distances above are a diagnostic and this "
             "run states no verdict.")
 
-    if mesh_stmt["verdict"] != CONVERGED:
-        pytest.xfail(
-            "known limitation: the uniform mesh is "
-            f"not shown to converge — {mesh_stmt['reason']}. The finest rung's f0 "
-            f"sits {fine['f0_pct']:+.3f} % from the openEMS record's "
-            f"{fine['resistance']['ref']['f0_hz']/1e9:.6f} GHz and its input "
-            f"resistance there {fine['resistance']['rel']*100:.3f} % from the record's "
-            f"({fine['resistance']['r_ours_ohm']:.3f} vs "
-            f"{fine['resistance']['r_ref_ohm']:.3f} Ω). The comparison above is "
-            "reported, not judged.")
+    assert mesh_stmt["verdict"] == CONVERGED, (
+        "the uniform mesh is "
+        f"not shown to converge — {mesh_stmt['reason']}. The finest rung's f0 "
+        f"sits {fine['f0_pct']:+.3f} % from the openEMS record's "
+        f"{fine['resistance']['ref']['f0_hz']/1e9:.6f} GHz and its input "
+        f"resistance there {fine['resistance']['rel']*100:.3f} % from the record's "
+        f"({fine['resistance']['r_ours_ohm']:.3f} vs "
+        f"{fine['resistance']['r_ref_ohm']:.3f} Ω). The comparison above is "
+        "reported, not judged.")
     zr = fine["resistance"]
     assert abs(fine["f0_pct"]) < FREQ_BAR * 100.0, (
         f"the resonance f0 (the Re(Zin) peak) sits {fine['f0_pct']:+.3f} % from the "
         f"openEMS record's {zr['ref']['f0_hz']/1e9:.6f} GHz (bar "
         f"{FREQ_BAR*100:.0f} %); rfx reads {zr['ours']['f0_hz']/1e9:.6f} GHz on the "
         f"{finest['dx_m']*1e6:.3f} µm mesh.")
-    if r_stmt["verdict"] != CONVERGED:
-        pytest.xfail(
-            "known limitation: f0 converges and is judged "
-            f"({fine['f0_pct']:+.3f} %, bar {FREQ_BAR*100:.0f} %), but the input "
-            f"resistance R(f0) is not shown to converge along the ladder — "
-            f"{r_stmt['reason']}. The finest rung's R is {zr['r_ours_ohm']:.3f} Ω "
-            f"against the record's {zr['r_ref_ohm']:.3f} Ω ({zr['rel']*100:.3f} %), "
-            "reported, not judged.")
+    assert r_stmt["verdict"] == CONVERGED, (
+        "f0 converges and is judged "
+        f"({fine['f0_pct']:+.3f} %, bar {FREQ_BAR*100:.0f} %), but the input "
+        f"resistance R(f0) is not shown to converge along the ladder — "
+        f"{r_stmt['reason']}. The finest rung's R is {zr['r_ours_ohm']:.3f} Ω "
+        f"against the record's {zr['r_ref_ohm']:.3f} Ω ({zr['rel']*100:.3f} %), "
+        "reported, not judged.")
     assert zr["passed"], (
         f"the input resistance at f0 differs by {zr['rel']*100:.3f} % "
         f"(bar {zr['bar']*100:g} %): rfx R {zr['r_ours_ohm']:.3f} Ω at "

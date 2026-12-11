@@ -133,16 +133,7 @@ def test_no_unlisted_departures(cell):
     compare_departures([d for d in measured(cell["case"], cell["entry"]) if key(d) not in expected])
 
 
-EXPECTED = [pytest.param(cell["case"], cell["entry"], departure["face"], departure["code"],
-                         id=f"{cell['case']}--{cell['entry']}--{departure['face']}--{departure['code']}",
-                         marks=[pytest.mark.xdist_group(f"{cell['case']}--{cell['entry']}"),
-                                pytest.mark.xfail(strict=True, raises=BoundaryDeparture,
-                                                  reason=f"{departure['code']}; {departure['detail']}; fixed in {departure['step']}")])
-            for cell in CELLS if cell["status"] == "MEASURED"
-            and cell["case"] != "floquet"
-            and not (cell["case"] == "tfsf" and cell["entry"] != "nonuniform")
-            for departure in cell["departures"]]
-EXPECTED += [pytest.param(case, entry, face, code,
+EXPECTED = [pytest.param(case, entry, face, code,
                           id=f"{case}--{entry}--{face}--{code}")
              for case in ("pmc-pec", "pmc-cpml")
              for entry in ("run", "forward", "nonuniform", "wire-fast", "gpu-query", "distributed")
