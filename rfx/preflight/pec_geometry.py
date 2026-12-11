@@ -593,7 +593,9 @@ def _validate_cfg_sheet_slot_vacuum(self, _w, ctx) -> None:
         k = int(sp.plane)
         if k - 1 < 0 or k + 1 >= eps.shape[a]:
             continue
-        foot = np.any(np.asarray(sp.footprint, dtype=bool), axis=a)
+        from rfx.boundaries.pec import SheetFootprint
+        foot = (sp.footprint.mask if isinstance(sp.footprint, SheetFootprint)
+                else np.any(np.asarray(sp.footprint, dtype=bool), axis=a))
         on = np.take(eps, k, axis=a)
         below = np.take(eps, k - 1, axis=a)
         above = np.take(eps, k + 1, axis=a)
@@ -1371,8 +1373,10 @@ def _sheet_solved_spans(ctx, boxes):
     domain = tuple(float(v) for v in getattr(ctx.sim, "_domain", (0.0,) * 3))
     sheets = [e for e in boxes if e.kind == "sheet"]
     fps = [interior_lattice_mask(e.sheet.footprint, ctx.grid) for e in sheets]
-    union, volume_edges = sheet_continuation_masks(
-        ctx.interior_pec_entries() + ctx.impedance_sheet_entries(), ctx.periodic, ctx.grid.shape)
+    union = volume_edges = None
+    if any(not hasattr(e.sheet, 'solved_spans') for e in sheets):
+        union, volume_edges = sheet_continuation_masks(
+            ctx.interior_pec_entries() + ctx.impedance_sheet_entries(), ctx.periodic, ctx.grid.shape)
     from rfx.model.conductors import port_fed_nodes, f0_uses_solved_span
     f0_specs = dict(zip((f'thin_conductor[{i}]' for i, tc in enumerate(ctx.sim._thin_conductors)
                         if tc.surface_impedance_f0 is not None),

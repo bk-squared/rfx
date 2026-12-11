@@ -239,6 +239,11 @@
     },
     {
       "file": "rfx/boundaries/pec.py",
+      "function": "sheet_sparse_edge_masks",
+      "kind": "neighbour"
+    },
+    {
+      "file": "rfx/boundaries/pec.py",
       "function": "undriven_h_masks.forward",
       "kind": "roll/diff"
     },
