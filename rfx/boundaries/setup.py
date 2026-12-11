@@ -67,6 +67,10 @@ def nonuniform_boundaries(grid, cpml_axes, pec_faces, pmc_faces, *, field_dtype=
     """PMC faces use odd tangential-magnetic-field images in the nonuniform curl."""
     from types import SimpleNamespace
     from rfx.boundaries.axes import padded_axes
+    pec_faces = getattr(grid, "pec_faces", None) if pec_faces is None else pec_faces
+    pmc_faces = getattr(grid, "pmc_faces", None) if pmc_faces is None else pmc_faces
+    if set(pec_faces or ()) & set(pmc_faces or ()):
+        raise ValueError("PEC and PMC faces overlap")
     use_cpml = grid.cpml_layers > 0
 
     cpml_params = None
