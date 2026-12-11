@@ -583,7 +583,7 @@ def sheet_spec_from_shape(shape, coords: GridCoords, cell_sizes=None, *,
         shape, coords, cell_sizes, normal_axis=normal_axis, name=name, lane=lane,
         refuse_thick=refuse_thick, grid=grid, nominal_grid=nominal_grid)
     coords, cell_sizes, lo, hi, a, node_axes, _, plane = setup
-    shape_3 = tuple(len(line) for line in node_axes)
+    shape_3 = (len(node_axes[0]), len(node_axes[1]), len(node_axes[2]))
     coverage = sheet_edge_coverage(
         shape, grid, normal_axis=a, plane=node_axes[a][plane], coords=node_axes,
         cell_sizes=cell_sizes)
