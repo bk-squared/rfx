@@ -95,7 +95,6 @@ class NTFFBox(NamedTuple):
         )
         if collocation == "face_centre":
             return with_face_centre_collocation(box, grid)
-        _refuse_traced_ntff_grid(grid)
         return box
 
 

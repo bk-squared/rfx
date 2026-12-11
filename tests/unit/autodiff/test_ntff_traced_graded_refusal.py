@@ -7,7 +7,9 @@ import pytest
 from rfx import Box, Simulation
 from rfx._traced_refusal import TracedStructureRefusal
 from rfx.core.jax_utils import is_tracer
+from rfx.core.yee import FDTDState
 from rfx.farfield import make_ntff_box
+from rfx.measurement.farfield import NTFFBox, accumulate_ntff, init_ntff_data
 from rfx.nonuniform import make_nonuniform_grid
 
 NOMINAL = np.full(16, .001)
@@ -70,3 +72,29 @@ def test_jit_box_construction_refuses_traced_ntff(axis):
 
     with pytest.raises(TracedStructureRefusal, match="ntff:traced-graded-axis"):
         jax.jit(build)(jnp.float32(0.))
+
+
+def test_node_box_accumulation_on_traced_graded_grid_matches_concrete():
+    def accumulate(profile):
+        grid = make_nonuniform_grid(
+            (.016, .016), dx=.001, cpml_layers=3,
+            dx_profile=profile, dz_profile=np.full(16, .001),
+            nominal_profiles={"x": NOMINAL} if is_tracer(profile) else None,
+            dt=1e-12, dt_min_cell=.0008)
+        box = NTFFBox.from_grid(
+            grid, i_lo=5, i_hi=10, j_lo=5, j_hi=10, k_lo=5, k_hi=10,
+            freqs=jnp.asarray([10e9]), collocation="node")
+        fields = jnp.ones((grid.nx, grid.ny, grid.nz)) * (profile[7] / .001)
+        state = FDTDState(
+            ex=fields, ey=fields, ez=fields, hx=fields, hy=fields,
+            hz=fields, step=jnp.asarray(0, dtype=jnp.int32))
+        data = accumulate_ntff(init_ntff_data(box), state, box, grid.dt, 0)
+        return jnp.sum(jnp.abs(data.x_lo))
+
+    profile = jnp.asarray(NOMINAL)
+    direction = jnp.zeros_like(profile).at[7].set(.001).at[8].set(-.001)
+    concrete = accumulate(profile)
+    primal, tangent = jax.jvp(accumulate, (profile,), (direction,))
+    assert np.isfinite(primal)
+    assert np.isfinite(tangent)
+    np.testing.assert_allclose(primal, concrete, rtol=1e-6, atol=0)
