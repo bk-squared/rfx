@@ -33,6 +33,7 @@ def _box(graded, sigma):
 
 def _solve(graded, sigma, entry):
     import rfx.stepping.graded_loop as loop
+    import rfx.runners.uniform_forward as uniform
     original = loop._assemble_nu_result
     states = []
 
@@ -40,12 +41,19 @@ def _solve(graded, sigma, entry):
         states.append(final['fdtd'])
         return original(setup, final, *args, **kwargs)
 
-    with jax.enable_x64(False), patch.object(loop, '_assemble_nu_result', observe):
+    original_uniform = uniform.pack_uniform_forward_result
+
+    def observe_uniform(sim, grid, result, **kwargs):
+        states.append(result.state)
+        return original_uniform(sim, grid, result, **kwargs)
+
+    with (jax.enable_x64(False), patch.object(loop, '_assemble_nu_result', observe),
+          patch.object(uniform, 'pack_uniform_forward_result', observe_uniform)):
         sim = _box(graded, sigma)
         result = (sim.run(n_steps=24, compute_s_params=False, skip_preflight=True)
                   if entry == 'run' else sim.forward(n_steps=24, checkpoint=False,
                                                    skip_preflight=True))
-        state = states[-1] if graded else result.state
+        state = states[-1] if graded or entry == 'forward' else result.state
         return {name: np.asarray(getattr(state, name)) for name in FIELDS}
 
 
