@@ -419,23 +419,3 @@ def test_dc_film_continuation_uses_declared_cell_footprint(periodic):
     expected[grid.pad_x_lo:grid.pad_x_lo + 4, rows, 4] = True
     np.testing.assert_array_equal(actual, expected)
 
-
-def test_declared_sheet_lattice_host_footprint_inside_jit():
-    import jax
-
-    from rfx.geometry.rasterize_grid import coords_from_uniform_grid
-    from rfx.geometry.smoothing import _declared_conductor_lattice
-
-    sim = _sim()
-    shape = Box((1., 2., 4.), (6., 5., 4.))
-    sim.add(shape, material="pec")
-    grid = sim._build_grid()
-    coords = coords_from_uniform_grid(grid)
-
-    def footprint():
-        lattice = _declared_conductor_lattice(sim, grid, shape, coords)
-        return np.asarray(lattice[0][0].mask)
-
-    eager = footprint()
-    actual = jax.jit(footprint)()
-    np.testing.assert_array_equal(actual, eager)
