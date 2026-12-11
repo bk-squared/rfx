@@ -491,6 +491,9 @@ def test_graded_waveguide_port_flux_uses_aperture_quadrature(monkeypatch):
     x[-1] = y[-1] = 1e-3
     sim = Simulation(freq_max=20e9, domain=(.044, .071, .013), dx=1e-3,
                      boundary='cpml', cpml_layers=8, dx_profile=x, dy_profile=y)
+    for lo, hi in (((0, 0, 0), (.044, .003, .013)), ((0, .051, 0), (.044, .071, .013)),
+                   ((0, 0, 0), (.044, .071, .001)), ((0, 0, .011), (.044, .071, .013))):
+        sim.add(Box(lo, hi), material='pec')
     sim.add_waveguide_port(.0102, y_range=(.003, .051), z_range=(.001, .011),
                            direction='+x', freqs=jnp.linspace(8e9, 12e9, 3))
     run_nonuniform_path(sim, n_steps=2, compute_s_params=False, attach_waveguide_flux=True)
