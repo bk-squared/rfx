@@ -185,18 +185,13 @@ PLANE_SHIFT_CELLS = 4
 # holds the DFT plane accumulators as well as the fields and the CPML psi
 # slabs, which is why both committed AD gates run at ONE frequency
 # (tests/unit/autodiff/test_coax_two_port_ad.py, test_coax_end_to_end_ad.py).
-# C20 lengthens the AD boards to hold twelve physical planes; the reduced
-# frequency set, cell size, cross-section, fill and design channel remain the
-# battery's own. The new tape estimates exceed the historical budget below.
 AD_RUNG = 4
-# C20 requires twelve physical planes on both AD boards. The 80 mm boards
-# keep the bead and shifted bead outside the uniform lead regions.
 AD_DOMAIN_TWOPORT = DOMAIN_TWOPORT
 AD_DOMAIN_ONEPORT = DOMAIN_ONEPORT
 AD_FREQS = np.array([5.0e9, 8.0e9, 11.0e9])
 AD_PROBE_COUNT = 12
 AD_ONE_PORT_PROBE_COUNT = 12
-AD_RECORD_UNITS = 9.0              # unchanged record procedure; C20 tape no longer fits
+AD_RECORD_UNITS = 9.0
 AD_TAPE_BUDGET_BYTES = 24 * 2 ** 30         # see AD_PRIOR_ATTEMPT
 
 # What the reverse-mode tape cost on the card it did not fit, quoted from the
@@ -505,15 +500,13 @@ def declared(rung: int, dut: str,
     return rec
 
 
-# ---------------------------------------------------------------------------
-# realized geometry — measured before any FDTD step, using the calculator's
-# C20 layout and the stamping helpers. The reported reference planes and
-# annulus cells are checked again after solving.
-# ---------------------------------------------------------------------------
-
 def axial_layout(grid, lane: str, *,
                  dut_offset_cells: int = DUT_OFFSET_CELLS) -> dict:
-    """Resolve the calculators' C20 layout without stepping fields."""
+    """Resolve the calculators' C20 layout without stepping fields.
+
+    The reported reference planes and annulus cells are checked again after
+    solving.
+    """
     from rfx.sparams._coax_calculator_layout import reflection_layout, two_port_layout
     a, b = port_radii()
     port = SimpleNamespace(pin_radius=a, outer_radius=b,
@@ -1146,8 +1139,6 @@ def stage_pilot(args, out: Path) -> None:
         })
         _write(out, rec)
 
-    # 4. the AD boards' own settling, forward-only, at their three read bins
-    #    and their unchanged nine-traversal record.
     for lane, dut, dom, pc in (
         ("two_port", "bead", AD_DOMAIN_TWOPORT, AD_PROBE_COUNT),
         ("one_port", "short", AD_DOMAIN_ONEPORT, AD_ONE_PORT_PROBE_COUNT),
