@@ -26,7 +26,6 @@ from rfx.boundaries.pec import (
     apply_pec_occupancy_box,
 )
 from rfx.probes import probes as observers
-from rfx.core.dft_utils import port_dft_phase
 from .sequence import HookPoint, Kernel, compose
 
 if TYPE_CHECKING:
@@ -72,6 +71,9 @@ class UniformFrame:
     new_waveguide_port_accs: Any = None
     new_wire_accs: Any = None
     new_wire_refs: Any = None
+    new_wire_comps: Any = None
+    new_lumped_comps: Any = None
+    new_refplane_comps: Any = None
     ntff_new: Any = None
     plane_samples: Any = None
     port_samples: Any = None
@@ -361,31 +363,32 @@ def make_uniform_step(
         frame.lumped_ref_samples = [ref for spec, ref in zip(port_specs, refs) if spec[2] == 'lumped']
         if ctx.use_wire_sparams:
             frame.new_wire_refs = []
-            for accs, wp_meta, v_ref in zip(frame.carry["wire_sparam_accs"], ctx.wire_sparam_meta, frame.wire_ref_samples):
-                frame.new_wire_refs.append(ref_dft_update(
-                    accs[4], v_ref, frame.step_idx, wp_meta.freqs, dt))
+            for accs, comps, wp_meta, v_ref in zip(
+                    frame.carry["wire_sparam_accs"], frame.carry["_wire_sparam_comp"],
+                    ctx.wire_sparam_meta, frame.wire_ref_samples):
+                frame.new_wire_refs.append(_ref_dft_update_compensated(
+                    accs[4], comps[4], v_ref, frame.step_idx, wp_meta.freqs, dt))
 
         if ctx.use_lumped_sparams:
             frame.new_lumped_refs = []
-            for accs, lp_meta, v_ref_l in zip(frame.carry["lumped_sparam_accs"], ctx.lumped_sparam_meta, frame.lumped_ref_samples):
-                frame.new_lumped_refs.append(ref_dft_update(
-                    accs[2], v_ref_l, frame.step_idx, lp_meta.freqs, dt))
+            for accs, comps, lp_meta, v_ref_l in zip(
+                    frame.carry["lumped_sparam_accs"], frame.carry["_lumped_sparam_comp"],
+                    ctx.lumped_sparam_meta, frame.lumped_ref_samples):
+                frame.new_lumped_refs.append(_ref_dft_update_compensated(
+                    accs[2], comps[2], v_ref_l, frame.step_idx, lp_meta.freqs, dt))
 
         if ctx.use_wire_refplanes:
             from rfx.probes.refplane import wire_refplane_step_vi
-            frame.new_refplane_accs = []
+            frame.new_refplane_accs, frame.new_refplane_comps = [], []
             frame.refplane_samples = []
-            for accs, rp_meta in zip(frame.carry["wire_refplane_accs"],
-                                     ctx.wire_refplane_meta):
-                v_dft_r, im_dft_r, ip_dft_r = accs
-                v_r, im_r, ip_r = wire_refplane_step_vi(view(frame.st), rp_meta, dx)
-                frame.refplane_samples.append(jnp.stack((v_r, im_r, ip_r)))
-                phase_r = port_dft_phase(frame.step_idx, rp_meta.freqs, dt, dtype=v_dft_r.dtype)
-                frame.new_refplane_accs.append((
-                    v_dft_r + v_r * phase_r,
-                    im_dft_r + im_r * port_dft_phase(frame.step_idx, rp_meta.freqs, dt, 'H', dtype=v_dft_r.dtype),
-                    ip_dft_r + ip_r * port_dft_phase(frame.step_idx, rp_meta.freqs, dt, 'H', dtype=v_dft_r.dtype),
-                ))
+            for accs, comps, rp_meta in zip(frame.carry["wire_refplane_accs"],
+                    frame.carry["_wire_refplane_comp"], ctx.wire_refplane_meta):
+                values = wire_refplane_step_vi(view(frame.st), rp_meta, dx)
+                frame.refplane_samples.append(jnp.stack(values))
+                totals, comps = _refplane_dft_update_compensated(
+                    accs, comps, values, frame.step_idx, rp_meta.freqs, dt)
+                frame.new_refplane_accs.append(totals)
+                frame.new_refplane_comps.append(comps)
 
     def sources(frame: UniformFrame):
         """Inject the realized electric drives into E."""
@@ -396,7 +399,9 @@ def make_uniform_step(
     from rfx.measurement.projector import port_table, project
     from rfx.measurement.time_records import uniform_specs
     from rfx.measurement.port_sampler import (
-        pre_injection_samples, ref_dft_update, wire_dft_update, lumped_dft_update, stack_samples)
+        pre_injection_samples, stack_samples, _ref_dft_update_compensated,
+        _wire_dft_update_compensated, _lumped_dft_update_compensated,
+        _refplane_dft_update_compensated)
     port_specs = uniform_specs(ctx)
     port_tables = {}
 
@@ -416,24 +421,28 @@ def make_uniform_step(
                 refs = tuple(jnp.zeros_like(a) for a in refs)
             frame.port_samples = stack_samples(port_values, port_specs, refs)
         if ctx.use_wire_sparams:
-            frame.new_wire_accs = []
-            for accs, wp_meta, (v_ref_new, phase) in zip(
-                    frame.carry["wire_sparam_accs"], ctx.wire_sparam_meta,
-                    frame.new_wire_refs):
+            frame.new_wire_accs, frame.new_wire_comps = [], []
+            for accs, comps, wp_meta, (v_ref_new, ref_comp, phase) in zip(
+                    frame.carry["wire_sparam_accs"], frame.carry["_wire_sparam_comp"],
+                    ctx.wire_sparam_meta, frame.new_wire_refs):
                 offset = 3 * len(frame.new_wire_accs)
-                frame.new_wire_accs.append((*wire_dft_update(
-                    accs, port_values[offset:offset + 3], frame.step_idx, wp_meta.freqs, dt, phase),
-                    v_ref_new))
+                totals, updated = _wire_dft_update_compensated(
+                    accs, comps, port_values[offset:offset + 3],
+                    frame.step_idx, wp_meta.freqs, dt, phase)
+                frame.new_wire_accs.append((*totals, v_ref_new))
+                frame.new_wire_comps.append((*updated, ref_comp))
 
         if ctx.use_lumped_sparams:
-            frame.new_lumped_accs = []
-            for accs, lp_meta, (v_ref_new_l, phase_l) in zip(
-                    frame.carry["lumped_sparam_accs"], ctx.lumped_sparam_meta,
-                    frame.new_lumped_refs):
+            frame.new_lumped_accs, frame.new_lumped_comps = [], []
+            for accs, comps, lp_meta, (v_ref_new_l, ref_comp, phase_l) in zip(
+                    frame.carry["lumped_sparam_accs"], frame.carry["_lumped_sparam_comp"],
+                    ctx.lumped_sparam_meta, frame.new_lumped_refs):
                 offset = 3 * sum(p[2] == 'wire' for p in port_specs) + 2 * len(frame.new_lumped_accs)
-                frame.new_lumped_accs.append((*lumped_dft_update(
-                    accs, port_values[offset:offset + 2], frame.step_idx, lp_meta.freqs, dt, phase_l),
-                    v_ref_new_l))
+                totals, updated = _lumped_dft_update_compensated(
+                    accs, comps, port_values[offset:offset + 2],
+                    frame.step_idx, lp_meta.freqs, dt, phase_l)
+                frame.new_lumped_accs.append((*totals, v_ref_new_l))
+                frame.new_lumped_comps.append((*updated, ref_comp))
 
         if ctx.use_waveguide_ports:
             from rfx.measurement.modal import write_waveguide_record
@@ -538,10 +547,13 @@ def make_uniform_step(
             new_carry["waveguide_port_accs"] = tuple(frame.new_waveguide_port_accs)
         if ctx.use_wire_sparams:
             new_carry["wire_sparam_accs"] = tuple(frame.new_wire_accs)
+            new_carry["_wire_sparam_comp"] = tuple(frame.new_wire_comps)
         if ctx.use_lumped_sparams:
             new_carry["lumped_sparam_accs"] = tuple(frame.new_lumped_accs)
+            new_carry["_lumped_sparam_comp"] = tuple(frame.new_lumped_comps)
         if ctx.use_wire_refplanes:
             new_carry["wire_refplane_accs"] = tuple(frame.new_refplane_accs)
+            new_carry["_wire_refplane_comp"] = tuple(frame.new_refplane_comps)
         if ctx.use_lumped_rlc:
             new_carry["rlc_states"] = tuple(frame.new_rlc_states)
 

@@ -305,8 +305,9 @@ class RingdownReport:
     names the check and its number, ``completed`` is False, and the fields that
     need a model stay ``None``. ``s_accumulator_roundoff`` is information, not
     a check: ``max |S of the float64 DFT of the rebuilt record - Result.s_params|``,
-    the run's own complex64 accumulator round-off in ``Result.s_params``,
-    which grows with the record. ``w0_relative`` holds W0's judged number per
+    the arithmetic discrepancy between compensated live running sums and
+    the float64 sum of the same record. It is not physical accuracy and may
+    increase or decrease. ``w0_relative`` holds W0's judged number per
     array (``max |rebuilt - run| / max |run|``); ``w0_ulps`` the same
     differences in ULPs at each array's peak, as information.
     ``identification_channels`` lists the extra (component, snapped index)
