@@ -206,3 +206,14 @@ def test_the_message_names_both_features_and_both_nodes(lane):
     assert "PolylineWire 'pec'" in text
     assert "y = 3.5 mm" in text
     assert "y node 3 (3 mm)" in text and "node 4 (4 mm)" in text
+
+
+@pytest.mark.parametrize("lane", ["uniform", "nu"])
+@pytest.mark.parametrize("factor,reported", [(0.95, True), (1.05, False)])
+def test_half_node_pairing_window_on_both_sides(lane, factor, reported):
+    h = 3.5e-3
+    window = 1e-6 * DX
+    sim = _sim(lane)
+    sim.add(Box((5e-3, 5e-3, h), (15e-3, 14e-3, h)), material="pec")
+    sim.add_port((10e-3, 9e-3, 0.0), component="ez", extent=h + factor * window)
+    assert bool(_split_findings(sim)) == reported
