@@ -28,6 +28,30 @@ FREQS = np.array([0.8e9, 1.2e9])
 DIRECTIONS = ("+x", "-x", "+y", "-y")
 
 
+@pytest.mark.parametrize("declared,expected", [(3.0, 3.0), (None, 2.0)])
+def test_analytic_anchor_uses_declared_or_rasterized_permittivity(monkeypatch, declared, expected):
+    from dataclasses import replace
+
+    import rfx.probes.msl_wave_decomp as decomp
+    from rfx.core.yee import EPS_0, MU_0
+
+    sim, _, _ = _build_case("+x", False)
+    sim._msl_ports[0] = replace(sim._msl_ports[0], eps_r_sub=declared)
+    original = decomp.extract_msl_nprobe
+    observed = []
+
+    def capture(v, x, i, beta0, *, z0_hj=None):
+        observed.append((np.asarray(beta0), z0_hj))
+        return original(v, x, i, beta0, z0_hj=z0_hj)
+
+    monkeypatch.setattr(decomp, "extract_msl_nprobe", capture)
+    sim.compute_msl_s_matrix(freqs=FREQS, n_steps=2, num_periods=1)
+    z0, eps_eff = hammerstad_jensen_z0_eps_eff(4 * U, 2 * U, expected)
+    assert len(observed) == 1
+    np.testing.assert_allclose(observed[0][0], 2 * np.pi * FREQS * np.sqrt(eps_eff * EPS_0 * MU_0), rtol=1e-6)
+    assert observed[0][1] == pytest.approx(z0)
+
+
 def _build_case(direction, graded):
     prop = 0 if direction[-1] == "x" else 1
     width = 1 - prop
