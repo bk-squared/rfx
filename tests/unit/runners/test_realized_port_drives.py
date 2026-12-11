@@ -18,6 +18,44 @@ from rfx.sources.port_drive import PortSourceQueue, port_drive_waveform
 from types import SimpleNamespace
 
 
+def test_uniform_series_element_uses_periodic_edge_denominator(monkeypatch):
+    from rfx import Box, Simulation
+    from rfx.boundaries.spec import BoundarySpec
+    import rfx.runners.uniform as uniform
+    import rfx.simulation as simulation
+
+    sim = Simulation(freq_max=10e9, domain=(.012, .012, .012), dx=.001,
+                     boundary=BoundarySpec(x='periodic', y='pec', z='pec'), cpml_layers=0)
+    sim.add_material('dielectric', eps_r=4., sigma=.2)
+    sim.add(Box((.010, .004, .003), (.012, .008, .009)), material='dielectric')
+    sim.add_lumped_rlc((0., .006, .006), 'ez', R=50., L=1e-9, topology='series')
+    sim.add_source((.004, .006, .006), 'ez', waveform=jnp.ones_like, amplitude_kind='field')
+    original_build = uniform.build_rlc_meta
+    original_run = simulation.run
+    seen = {}
+
+    def build(grid, spec, materials, **kwargs):
+        meta = original_build(grid, spec, materials, **kwargs)
+        i, j, k = meta.i, meta.j, meta.k
+        assert i == 0 and kwargs['periodic'][0]
+        points = ((i, j, k), (i, j - 1, k), (-1, j, k), (-1, j - 1, k))
+        eps = np.asarray(materials.eps_r)
+        sigma = np.asarray(materials.sigma)
+        values = [float(eps[p]) for p in points]
+        assert min(values) < max(values)
+        seen['expected'] = np.mean(values) * EPS_0 / grid.dt + np.mean([float(sigma[p]) for p in points]) / 2
+        return meta
+
+    def run(*args, **kwargs):
+        seen['meta'] = kwargs['lumped_rlc'][0]
+        return original_run(*args, **kwargs)
+
+    monkeypatch.setattr(uniform, 'build_rlc_meta', build)
+    monkeypatch.setattr(simulation, 'run', run)
+    sim.run(n_steps=2, compute_s_params=False, skip_preflight=True)
+    assert seen['meta'].D0 == pytest.approx(seen['expected'], rel=1e-6)
+
+
 @pytest.mark.parametrize("component", ["ex", "ey", "ez"])
 @pytest.mark.parametrize("periodic", [(False, False, False), (True, True, True)])
 def test_drive_and_denominator_match_stored_update(component, periodic):

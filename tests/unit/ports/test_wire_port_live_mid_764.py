@@ -72,6 +72,43 @@ def test_uniform_spec_mid_is_live_run_midpoint():
         f"back in: got mid k={spec.mid_k}")
 
 
+def test_uniform_wire_load_and_source_exclude_dead_edges(monkeypatch):
+    import rfx.runners.uniform as uniform
+    import rfx.simulation as simulation
+
+    setup = uniform.setup_wire_port
+    make_sources = simulation.make_wire_port_sources
+    run = simulation.run
+    seen = {}
+
+    def capture_setup(grid, port, materials, **kwargs):
+        result = setup(grid, port, materials, **kwargs)
+        seen['stamps'] = dict(port._drive_stamps)
+        seen['masks'] = tuple(np.asarray(a).copy() for a in kwargs['pec_edge_masks'])
+        return result
+
+    def capture_sources(*args, **kwargs):
+        result = make_sources(*args, **kwargs)
+        seen['sources'] = [(s.i, s.j, s.k) for s in result]
+        return result
+
+    def capture_run(*args, **kwargs):
+        seen['final_masks'] = tuple(np.asarray(a).copy() for a in kwargs['pec_edge_masks'])
+        return run(*args, **kwargs)
+
+    monkeypatch.setattr(uniform, 'setup_wire_port', capture_setup)
+    monkeypatch.setattr(simulation, 'make_wire_port_sources', capture_sources)
+    monkeypatch.setattr(simulation, 'run', capture_run)
+    _build(False).run(n_steps=2, compute_s_params=False, skip_preflight=True)
+    assert seen['masks'][2][6, 6, 4] and seen['masks'][2][6, 6, 5]
+    assert not seen['masks'][2][6, 6, 6]
+    assert set(seen['stamps']) == {(6, 6, 6)}
+    assert seen['stamps'][(6, 6, 6)][0] == pytest.approx(1 / (50 * DX))
+    assert seen['sources'] == [(6, 6, 6)]
+    for before, after in zip(seen['masks'], seen['final_masks']):
+        np.testing.assert_array_equal(before, after)
+
+
 def test_nu_spec_mid_is_live_run_midpoint():
     import rfx.runners.nonuniform as nur
     cap = {}
