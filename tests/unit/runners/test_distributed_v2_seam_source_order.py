@@ -28,7 +28,7 @@ through different kernels and different float32 fusions, so the interior-source
 control below measures what that lane difference costs when NO source sits at a
 seam, and the gate is set above it.
 
-GATE DERIVATION (scripts/diagnostics/issue1041_v2_step_order.py and its #1055
+GATE DERIVATION (the step-order investigation and its #1055
 sibling issue1055_v1_step_order.py, 2026-09-15, 2 virtual CPU devices, jax
 0.10.2, float32, 300 steps; max|multi - single| divided by the single-device
 probe peak):

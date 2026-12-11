@@ -237,8 +237,7 @@ def compute_msl_s_matrix(
     would zero the gradient wherever the clip bites), so while it was the
     default the S a caller measured and the S ``jax.grad`` differentiated
     were different functions wherever it bit. One function, chosen to be
-    the measured one (the contract is
-    ``docs/design_notes/chain_closure_contract.md``).
+    the measured one.
 
     A raw S may exceed the passive bound, and the result says so rather
     than hiding it: ``sigma_max_excess[k] = max(sigma_max(S(f_k)) - 1, 0)``
@@ -368,7 +367,7 @@ def compute_msl_s_matrix(
         ``feed_plane_shift`` metadata. Legacy v4 (power waves) and v3
         (voltage waves) records stay at the recorded probe planes. ``raw_v`` has shape
         ``(n_driven, n_ports, n_probes_max, n_freqs)``.
-        ``scripts/diagnostics/replay_msl_3probe_dump.py`` is SUPERSEDED
+        the retired three-probe replay is SUPERSEDED
         for modern dumps (it expects the retired 3-probe/single-ratio
         v1 schema). Use ``rfx.validation.load_port_vi_dump_npz`` and
         ``replay_smatrix_from_port_vi_dump`` for independent S replay.

@@ -4,7 +4,7 @@ A flat PEC wall (a face) is exact on a node plane. The in-plane EDGE of a
 PEC sheet is not: on the Yee grid the sheet behaves as if it ended about
 0.35 of a cell BEYOND its last PEC node. Measured on a 2-D PEC box with a
 thin fin, against a fine-mesh reference, for both polarizations and at two
-cell sizes (``scripts/diagnostics/pec_sheet_edge_offset.py``): +0.34 ...
+cell sizes (the sheet-edge offset measurement): +0.34 ...
 +0.35 cell. The reference itself -- the fin tip ON a node -- converges at
 FIRST order in the cell size (measured on four grids, order 0.94 ... 1.01),
 which is the same fact read another way: an on-node edge is always a fixed

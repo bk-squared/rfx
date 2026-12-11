@@ -125,9 +125,9 @@ the same tool's own tutorial produces in `openems_tutorial.json`.
 | device | GPU rtx4090, cluster remilab-c0 |
 | passivity probe | 11 points, 2–7 GHz, step 0.5 GHz, on the same mesh as each sweep |
 | copied from | `tests/fixtures/msl_notch_e4/msl_stub_notch_palace_referee.json` (git mv, 2026-09-22) |
-| job directory | `scripts/diagnostics/palace_notch_referee/` — the mesh, the Palace configs, the two VESSL job files and the `port-S.csv` gate that produced the sweeps (the arrays) |
+| job directory | the archived investigation records — the mesh, the Palace configs, the two VESSL job files and the `port-S.csv` gate that produced the sweeps (the arrays) |
 | arrays | LINEAR magnitude, converted from Palace's dB columns by `10**(dB/20)` |
-| derived fields | `notch.parabolic_f_ghz`, `notch.bin_f_ghz`, `notch.depth_db`, `notch.s11_at_notch`, `max_energy_sum` and the `referee` block were computed from the arrays by `scripts/diagnostics/build_msl_notch_palace_referee.py` (removed at rfx commit 2ce4c28d). The notch rule is the log-parabolic vertex through the deepest bin, now `validation/crossval/comparators/spectral_features.py::refined_extremum`; the case's fast test reproduces `parabolic_f_ghz` from the arrays with it |
+| derived fields | `notch.parabolic_f_ghz`, `notch.bin_f_ghz`, `notch.depth_db`, `notch.s11_at_notch`, `max_energy_sum` and the `referee` block were computed from the arrays by the build msl notch palace referee investigation (removed at rfx commit 2ce4c28d). The notch rule is the log-parabolic vertex through the deepest bin, now `validation/crossval/comparators/spectral_features.py::refined_extremum`; the case's fast test reproduces `parabolic_f_ghz` from the arrays with it |
 | Tutorial reproduction | the file records none; `meta.method` and `meta.geometry` are what it states about its own setup |
 
 REPORTED, never judged. `|S11|² + |S21|²` over its own sweep points runs

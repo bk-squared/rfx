@@ -607,8 +607,8 @@ def _run_subgridded_once(
             "diagonal, no Yee half-step current phase). On a known 50-ohm-"
             "class load the uniform lane read that convention's driven "
             "diagonal as the reciprocal of the physical reflection "
-            "(|S11| 4.757 where the closed form is 0.333) — see "
-            "scripts/diagnostics/lumped_port_known_load_line.py. This lane's "
+            "(|S11| 4.757 where the closed form is 0.333). "
+            "This lane's "
             "sampling slot depends on inject_sources_before_e_coupling, so "
             "the correction is not derivable here. Diagnostic only; do not "
             "report these S-parameters as physics.",

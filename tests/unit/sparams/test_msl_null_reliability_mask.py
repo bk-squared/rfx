@@ -19,7 +19,7 @@ _ROOT = Path(__file__).resolve().parents[3]
 
 def _dump_path(name: str) -> Path:
     candidates = (
-        _ROOT / "scripts" / "diagnostics" / "r45_vi_dumps" / name,
+        _ROOT / "tests" / "fixtures" / "msl_null_mask" / name,
         _ROOT / "tests" / "fixtures" / "msl_null_mask" / name,
     )
     for candidate in candidates:

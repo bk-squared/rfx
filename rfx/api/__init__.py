@@ -943,7 +943,7 @@ class Simulation(
         changes the model rather than the thickness. Measured on an MSL thru at
         dx = 84.67 µm: one cell gives Re(Z0) = 44.1 Ω and two cells 41.9 Ω.
         Reproduce with
-        ``scripts/diagnostics/thin_conductor_cell_thickness_probe.py``.
+        the thin conductor cell thickness probe investigation.
 
         Note this pair does not *prove* the model change on its own. The
         ordering is the ordinary one (thicker → lower Z0) and the 2.25 Ω step

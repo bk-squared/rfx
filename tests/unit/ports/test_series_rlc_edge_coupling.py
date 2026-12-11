@@ -30,7 +30,7 @@ What is checked here (fast, always on)
    those two edges (``component_e_materials`` adds the stamp to all three
    components), which a series element does not, so the two are different
    devices there.
-2. The 5-cell PEC box of ``scripts/diagnostics/lumped_rlc_adjacent_to_port_nan.py``
+2. The 5-cell PEC box of the lumped rlc adjacent to port nan investigation
    (a 50 ohm port one cell from the element) decays for series R + C, R + L
    and R + L + C at R down to 0.1 ohm. The full sweep (R x L/C x cell size)
    is evidence for #1163, not this test.

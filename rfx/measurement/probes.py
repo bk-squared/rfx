@@ -403,7 +403,7 @@ def update_sparam_probe(
     incident-wave denominator of ``decompose_lumped_s_matrix`` are pinned
     against that sample.
 
-    DECIDED BY (scripts/diagnostics/lumped_port_known_load_line.py): the lumped known-load measurement.  The same
+    The lumped known-load measurement established this.  The same
     single cell declared as a lumped port and as a
     one-cell wire port, on a parallel-plate TEM line terminated in a known
     R, with a closed-form |S11| = |(R - Zc)/(R + Zc)|.  Under the
@@ -481,7 +481,7 @@ class PreDecisionLumpedDiagonalWarning(AccuracyWarning):
 
     Raised where a runner returns a lumped-port S-matrix built the way the
     uniform lane did before the known-load decision run
-    (scripts/diagnostics/lumped_port_known_load_line.py): a pre-injection
+    (the lumped known-load measurement): a pre-injection
     voltage, the passive port-branch algebra on a driven port, and no Yee
     half-step current phase. On a known load that reading is the reciprocal
     of the physical reflection. Its own category so a test can pin that the
@@ -517,7 +517,7 @@ def extract_s11(probe: SParamProbe, z0: float = 50.0) -> jnp.ndarray:
     terminal pair of the driven circuit.
 
     Before the known-load decision run
-    (scripts/diagnostics/lumped_port_known_load_line.py) this returned the
+    (the lumped known-load measurement) this returned the
     PASSIVE port-branch algebra ``(V + Z0·I)/(V - Z0·I)`` — the reciprocal
     class — on a pre-injection sample, and measured |S11| 0.714 / 1.248 /
     4.757 where the closed form is 0.333 / 0 / 0.333.  The passive reading
@@ -1151,13 +1151,12 @@ def update_wire_sparam_probe(
     the post-injection E is the true field level ``E^{n+1}`` of the
     discrete update, and only the post-injection V/I pair satisfies the
     known-load circuit law at an excited port.  The known-load measurement in
-    scripts/diagnostics/lumped_port_known_load_line.py establishes the same contract for the lumped family;
+    the lumped known-load measurement establishes the same contract for the lumped family;
     ``update_sparam_probe`` samples in this slot too.  The PRE-injection drive-sample
     reference channel is accumulated separately by
     ``update_wire_drive_ref_probe`` (call it BEFORE apply_wire_port) —
     the off-diagonal calibration is pinned against that sample
-    (see ``decompose_wire_s_matrix`` and
-    docs/design_notes/issue683_decomposer_flip_predeclaration.md).
+    (see ``decompose_wire_s_matrix``).
 
     V and I are measured at the LIVE-run midpoint cell; V_port is the
     whole-gap sum over live cells.  V_inc uses the per-cell
@@ -1307,7 +1306,7 @@ def decompose_wire_s_matrix(v, i, z0, port_cell_counts, v_port=None,
     recorded production S-matrix used the per-cell off-diagonal frame
     (dumps without whole-port voltage metadata also use the legacy diagonal).
 
-    SAMPLING-ORDER CONTRACT (derived in docs/design_notes/issue683_decomposer_flip_predeclaration.md):
+    SAMPLING-ORDER CONTRACT:
     V, I, and V_port are sampled POST-injection — the true field level
     ``E^{n+1}``, the only sample that satisfies the known-load circuit
     law at the driven port — so the driven diagonal above
@@ -1316,9 +1315,7 @@ def decompose_wire_s_matrix(v, i, z0, port_cell_counts, v_port=None,
     (its calibrated off-diagonal incident wave and its per-cell
     diagonal); ``v_ref=None`` falls back to ``v``, which for data without a separate drive reference IS the reference.
 
-    OFF-DIAGONAL FRAME (
-    docs/design_notes/issue770_offdiag_adjudication_predeclaration.md +
-    the results note): with ``v_port`` provided the off-diagonals are the
+    OFF-DIAGONAL FRAME: with ``v_port`` provided the off-diagonals are the
     WHOLE-PORT wave pair, frame-consistent with the diagonal:
 
         a_j = (V_port[j,j] + Z0_j·I[j,j]) / (2·√Z0_j)   # incident, driven port j
@@ -1606,7 +1603,7 @@ def extract_lumped_s11(
     diagonal of a port that is not driven in the pass.  A DRIVEN port uses
     :func:`driven_port_reflection` on its terminal V/I pair instead — the
     known-load decision run
-    (scripts/diagnostics/lumped_port_known_load_line.py) measured this
+    (the lumped known-load measurement) measured this
     algebra on a driven port as the reciprocal class, |S11| 0.714 / 1.248
     / 4.757 against a closed form of 0.333 / 0 / 0.333.  The driven-port convention is shared by the wire and lumped
     families.

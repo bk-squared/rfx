@@ -392,14 +392,6 @@
   ],
   "validation_lanes": [
     {
-      "path": "validation/research/subgrid/12_subgrid_disjoint_prototype.py",
-      "lane": "pr"
-    },
-    {
-      "path": "validation/research/subgrid/13_subgrid_material_validation.py",
-      "lane": "pr"
-    },
-    {
       "path": "validation/tmtt_paper/beam_steering_superstrate.py",
       "lane": "manual",
       "lane_reason": "paper reproduction: the full run (SMOKE=0) needs GPU-hours on the paper's GPU class; see examples recheck 2026-10-11"

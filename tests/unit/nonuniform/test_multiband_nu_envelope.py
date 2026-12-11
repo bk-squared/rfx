@@ -1,8 +1,7 @@
 """SPEC-01 WP6 — multi-band graded-mesh envelope regression tests (#780).
 
 Packages the multiband witness battery
-(``validation/research/multiband_nu/``, design note
-``docs/design_notes/20260829_spec01_multiband_predeclaration.md``) as
+(the archived investigation records) as
 regression gates:
 
 * FAST lane (default addopts, ~2 min): reduced witness arms — exact-conservation
@@ -38,12 +37,12 @@ import pytest
 
 from tests._fd_minimum import assert_same_minimum_cells
 
-from validation.research.multiband_nu import fixtures as fx
-from validation.research.multiband_nu.harness import (
-    build_pec_fixture, run_energy_audit, te10_blob_ex, random_blob_3d)
-from validation.research.multiband_nu.remis_energy import (
+from tests.unit.nonuniform._multiband import fixtures as fx
+from tests.unit.nonuniform._multiband.harness import (
+    build_pec_fixture, run_energy_audit, te10_blob_ex)
+from tests.unit.nonuniform._multiband.remis_energy import (
     adjointness_residual)
-from validation.research.multiband_nu.w1_energy_drift import evaluate_fs1
+from tests.unit.nonuniform._multiband.energy_drift import evaluate_fs1
 
 
 
@@ -56,7 +55,7 @@ def test_remis_energy_witness_validity_f64():
     SBP adjointness < 1e-12 (host f64), then the full revert-proof
     (baseline f64 conservation < 1e-12 AND both deliberate defect
     injections break it) in a JAX_ENABLE_X64 subprocess — the exact
-    committed ``validation/research/multiband_nu/revert_proof.py`` run
+    committed ``tests/unit/nonuniform/_multiband/revert_proof.py`` run
     (x64 is required for the kernel-realized coefficients; without it
     the functional carries the documented ~5e-8 f32-coefficient
     residual, not a conservation defect)."""
@@ -73,14 +72,14 @@ def test_remis_energy_witness_validity_f64():
                PYTHONPATH=str(root))
     import tempfile
     with tempfile.TemporaryDirectory() as td:
-        (Path(td) / "validation/research/multiband_nu/results").mkdir(
+        (Path(td) / "multiband_results").mkdir(
             parents=True)
         subprocess.run(
             [sys.executable, "-m",
-             "validation.research.multiband_nu.revert_proof"],
+             "tests.unit.nonuniform._multiband.revert_proof"],
             cwd=td, env=env, check=True)
         out = json.loads(
-            (Path(td) / "validation/research/multiband_nu/results/"
+            (Path(td) / "multiband_results/"
              "revert_proof.json").read_text())
     assert out["pass"], out
     assert out["baseline_drift"] < 1e-12, out
@@ -103,7 +102,7 @@ def test_fs2_single_transition_at_cap():
     """One W2 arm at the envelope cap (r=1.4 abrupt): gated reflection
     against the frozen chain-model window max(3*R_model, 3e-5) — the
     exact pre-declared F-S2 judge."""
-    from validation.research.multiband_nu.w2_w3_reflection import (
+    from tests.unit.nonuniform._multiband.transition_reflection import (
         run_probe, w2_arm)
     prof_b = fx.uniform_reference_profile()
     grid_b, trace_b = run_probe(prof_b, fx.K_PRB, 800, fx.K_SRC)
@@ -120,7 +119,7 @@ def test_w5_multiband_ad_consistency():
     keeps every FD point on one side of every smallest-cell tie.
     """
     import jax.numpy as jnp
-    from validation.research.multiband_nu.w5_ad_consistency import FD_REL_H, measure
+    from tests.unit.nonuniform._multiband.ad_consistency import FD_REL_H, measure
     dz0 = fx.w5_profile()
     points = []
     for k in range(len(dz0)):
@@ -138,7 +137,7 @@ def test_w5_multiband_ad_consistency():
 @functools.lru_cache(maxsize=None)
 def _w4r3_arm(scale, multiband, defect=False):
     """One W4R3 arm, cached so the fast lane runs each arm exactly once."""
-    from validation.research.multiband_nu.w4r3_zdominant_cavity import measure
+    from tests.unit.nonuniform._multiband.graded_cavity import measure
     return measure(scale, multiband, defect=defect)
 
 
@@ -153,7 +152,7 @@ def test_fs4_supraconvergence_reduced():
     p_uc in [1.7, 2.6]; fires iff p_mb < 1.5 or p_mb < p_uc - 0.4;
     anomaly iff p_mb > p_uc + 0.4) plus the W4R3 fixture-validity
     gates."""
-    from validation.research.multiband_nu.w4r3_zdominant_cavity import judge
+    from tests.unit.nonuniform._multiband.graded_cavity import judge
     scales = (0.5, 1.0, 2.0)
     out = judge(_w4r3_rows(scales), scales=scales)
     for g in ("g1_pass", "g2_pass", "g3_pass"):
@@ -170,7 +169,7 @@ def test_fs4_grading_defect_fires():
     grading-side — the committed judge must FIRE. A witness that cannot
     detect a corrupted transition coefficient cannot carry an order
     claim."""
-    from validation.research.multiband_nu.w4r3_zdominant_cavity import judge
+    from tests.unit.nonuniform._multiband.graded_cavity import judge
     scales = (0.5, 1.0, 2.0)
     out = judge(_w4r3_rows(scales, defect=True), defect=True, scales=scales)
     assert out["fs4_fired"] is True, out["verdict"]
@@ -323,7 +322,7 @@ def test_inplane_and_z_caps_are_separate_constants():
                                        (1.1, "abrupt"), (1.2, "abrupt")])
 def test_fs1_full_1e6_1d(r, variant):
     """Full pre-declared F-S1 1D arms: 1e6 steps, float32, P-A."""
-    from validation.research.multiband_nu.w1_energy_drift import run_pa_arm
+    from tests.unit.nonuniform._multiband.energy_drift import run_pa_arm
     res = run_pa_arm(r, variant, 1_000_000, 5000)
     assert not res["fs1_fired"], res
 
@@ -333,9 +332,9 @@ def test_fs1_full_1e6_1d(r, variant):
 def test_fs1_full_1e6_3d_pb(r):
     """Full pre-declared F-S1 3D arm (P-B, 1e6 steps) — GPU-scale;
     the committed GPU-run evidence lives in
-    validation/research/multiband_nu/results/w1_pb_full_gpu.json
+    multiband_results/w1_pb_full_gpu.json
     (VESSL 369367256892)."""
-    from validation.research.multiband_nu.w1_energy_drift import run_pb_arm
+    from tests.unit.nonuniform._multiband.energy_drift import run_pb_arm
     res = run_pb_arm(r, 1_000_000, 5000, claim=True)
     assert not res["fs1_fired"], res
 
@@ -357,14 +356,14 @@ def test_fs4_supraconvergence_full():
     root = Path(__file__).resolve().parents[3]
     env = dict(os.environ, PYTHONPATH=str(root))
     with tempfile.TemporaryDirectory() as td:
-        (Path(td) / "validation/research/multiband_nu/results").mkdir(
+        (Path(td) / "multiband_results").mkdir(
             parents=True)
         subprocess.run(
             [sys.executable, "-m",
-             "validation.research.multiband_nu.w4r3_zdominant_cavity"],
+             "tests.unit.nonuniform._multiband.graded_cavity"],
             cwd=td, env=env, check=True)
         out = json.loads(
-            (Path(td) / "validation/research/multiband_nu/results/"
+            (Path(td) / "multiband_results/"
              "w4r3_zdominant_cavity.json").read_text())
     for g in ("g1_pass", "g2_pass", "g3_pass"):
         assert out["fixture_gates"][g], out["fixture_gates"]

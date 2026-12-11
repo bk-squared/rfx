@@ -15,7 +15,7 @@ import pytest
 
 REPO = Path(__file__).resolve().parents[3]
 ANCHOR_JSON = (
-    REPO / "scripts" / "diagnostics" / "msl_z0_bias_floor_sweep"
+    REPO / "tests" / "fixtures" / "msl_z0_bias_floor_sweep"
     / "msl_z0_bias_floor_sweep_realized_anchor.json"
 )
 
@@ -69,8 +69,7 @@ def test_realized_anchor_matches_fidelity_report_directly():
 
     spec = importlib.util.spec_from_file_location(
         "msl_z0_bias_floor_sweep_realized_anchor",
-        REPO / "scripts" / "diagnostics"
-        / "msl_z0_bias_floor_sweep_realized_anchor.py",
+        REPO / "tests" / "unit" / "sparams" / "_msl_realized_dimensions.py",
     )
     mod = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(mod)
