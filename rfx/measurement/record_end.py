@@ -420,12 +420,12 @@ def _declared_drives(sim, n_steps, grid, have_configs, drives, refuse, tfsf_angl
     from rfx.sources.sources import GaussianPulse
     from rfx.core.jax_utils import is_tracer
 
-    if getattr(sim, "_waveguide_ports", ()) and not have_configs:
+    from rfx._declarations import drive_groups
+    groups = dict(drive_groups(sim))
+    if groups["_waveguide_ports"] and not have_configs:
         refuse("waveguide port", "unavailable",
                "cannot judge: the waveguide port's built configuration is not available")
-    for pe in (*getattr(sim, "_ports", ()), *getattr(sim, "_msl_ports", ())):
-        if getattr(pe, "impedance", None) != 0 and not getattr(pe, "excite", True):
-            continue
+    for pe in (*groups["_ports"], *groups["_msl_ports"]):
         waveform = pe.waveform
         if waveform is None:
             waveform = GaussianPulse(f0=sim._freq_max / 2, bandwidth=0.8)
@@ -439,7 +439,7 @@ def _declared_drives(sim, n_steps, grid, have_configs, drives, refuse, tfsf_angl
             end[_COMPONENT_AXIS[pe.component]] += pe.extent
             starts.append(end)
         drives.append((name, waveform, _points_reach(starts)))
-    for index, pe in enumerate(getattr(sim, "_floquet_ports", ())):
+    for index, pe in enumerate(groups["_floquet_ports"]):
         name = f"Floquet port[{index}]"
         if grid is None:
             refuse(name, "unavailable", f"cannot judge: {name} needs the grid its table is built on")
@@ -450,7 +450,7 @@ def _declared_drives(sim, n_steps, grid, have_configs, drives, refuse, tfsf_angl
             center, spec = floquet_port_source(grid, pe, sim._freq_max, sim._domain, n_steps, dtype=resolve_coefficient_dtype(sim._precision))
             table = np.asarray(spec.waveform)
         drives.append((name, table, _points_reach([np.asarray(center)])))
-    tf = getattr(sim, "_tfsf", None)
+    tf = next(iter(groups["_tfsf"]), None)
     if tf is not None:
         if is_tracer(tfsf_angle_deg):
             refuse("TF/SF source", "traced", TRACED)
@@ -464,7 +464,7 @@ def _declared_drives(sim, n_steps, grid, have_configs, drives, refuse, tfsf_angl
                 from rfx.sources.tfsf_2d import with_angle
                 cfg = with_angle(cfg, tfsf_angle_deg)
             drives.append(("TF/SF source", *tfsf_source_drive(cfg, grid)))
-    for index, port in enumerate(getattr(sim, "_coaxial_ports", ()) or ()):
+    for index, port in enumerate(groups["_coaxial_ports"]):
         from .coax_port import declared_drive
         if grid is None:
             refuse(f"coaxial port[{index}]", "unavailable", "coax drive needs its realized grid")

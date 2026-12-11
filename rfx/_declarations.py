@@ -64,6 +64,51 @@ DECLARATIONS = (
     ("_msl_auto_probe_lengths", "value"),
 )
 
+
+DRIVE_DECLARATIONS = (
+    "_ports", "_msl_ports", "_coaxial_ports", "_waveguide_ports",
+    "_floquet_ports", "_tfsf",
+)
+
+EXPORT_REFUSALS = {
+    "_wall_losses": {
+        "design": "add_wall_loss is not carried by the design document",
+        "scene artifact export": "add_wall_loss: scene artifact export: the wall operator is not joined to this lane; use uniform or graded run()/forward() with staircase PEC walls",
+        "export_geometry_json": "add_wall_loss: export_geometry_json: the wall operator is not joined to this lane; use uniform or graded run()/forward() with staircase PEC walls",
+        "save_experiment_report": "add_wall_loss: save_experiment_report: the wall operator is not joined to this lane; use uniform or graded run()/forward() with staircase PEC walls",
+        "save_simulation_dataset": "add_wall_loss: save_simulation_dataset: the wall operator is not joined to this lane; use uniform or graded run()/forward() with staircase PEC walls",
+    },
+    "_time_recorded_dft_planes": {
+        "design": "a time-recorded DFT plane selection is driver state the design document does not carry",
+    },
+}
+
+
+def drive_groups(sim, *, include_passive=False):
+    """Yield declaration names and their entries, optionally including passive ports."""
+    for name in DRIVE_DECLARATIONS:
+        value = getattr(sim, name, None)
+        entries = (value,) if name == "_tfsf" and value is not None else (() if name == "_tfsf" else value or ())
+        yield name, tuple(entry for entry in entries if include_passive or getattr(entry, "excite", True)
+                          or getattr(entry, "is_soft_source", False))
+
+
+def drives(sim):
+    """Yield declarations that inject energy, excluding passive port entries."""
+    for _, entries in drive_groups(sim):
+        yield from entries
+
+
+def refuse_unexported(sim, export):
+    """Refuse declared features the selected export cannot carry."""
+    for name, messages in EXPORT_REFUSALS.items():
+        if export in messages and getattr(sim, name, None):
+            if export == "design":
+                from rfx.interop._errors import UnsupportedDesignFeature
+                raise UnsupportedDesignFeature(messages[export])
+            from rfx.errors import RfxRefusal
+            raise RfxRefusal(messages[export])
+
 NOT_DECLARATIONS = (
     ("_realization_early_outcomes", "derived: early_outcomes feeds the realization table"),
     ("_pf_campaign_ctx", "cache"),
