@@ -11,6 +11,7 @@ Tests:
 The additional 509 steps keep the oblique snapshot about 3.7 tau after the Bloch pulse peak at 5 tau.
 """
 
+import jax
 import jax.numpy as jnp
 import numpy as np
 import pytest
@@ -230,6 +231,47 @@ class TestObliqueTFSFCoverage:
         assert cfg.electric_component == "ey"
         assert cfg.magnetic_component == "hz"
         assert cfg.n2y == 80
+
+
+@pytest.mark.parametrize('direction', ['+x', '-x'])
+def test_normal_incidence_pulse_propagation_direction(direction):
+    c = 299792458.0
+    dx, f0 = 1e-3, 20e9
+    dt = 0.5 * dx / c
+    shape = (80, 3, 3)
+    probes = (22, 58)
+    with jax.default_device(jax.devices('cpu')[0]):
+        cfg, incident = init_tfsf(
+            shape[0], dx, dt, ny=shape[1], nz=shape[2], cpml_layers=4,
+            tfsf_margin=3, f0=f0, bandwidth=0.5, polarization='ey',
+            direction=direction, angle_deg=0.0, waveform='modulated_gaussian',
+            dtype='float32',
+        )
+        assert cfg.x_lo < probes[0] < probes[1] < cfg.x_hi
+        materials = init_materials(shape)
+        state = init_state(shape)
+
+        def step(carry, n):
+            state, incident = carry
+            state = update_h(state, materials, dt, dx, periodic=(False, True, True),
+                             high_wall=(False, False, False))
+            state = apply_tfsf_h(state, cfg, incident, dx, dt)
+            incident = update_tfsf_1d_h(cfg, incident, dx, dt)
+            state = update_e(state, materials, dt, dx, periodic=(False, True, True),
+                             high_wall=(False, False, False))
+            state = apply_tfsf_e(state, cfg, incident, dx, dt)
+            incident = update_tfsf_1d_e(cfg, incident, dx, dt, n * dt)
+            return (state, incident), state.ey[jnp.array(probes), 1, 1]
+
+        _, traces = jax.lax.scan(step, (state, incident), jnp.arange(220))
+        traces = np.asarray(traces)
+
+    peak_steps = np.argmax(np.abs(traces), axis=0)
+    upstream, downstream = (0, 1) if direction == '+x' else (1, 0)
+    transit_time = (probes[1] - probes[0]) * dx / c
+    assert np.min(np.max(np.abs(traces), axis=0)) > 1e-4
+    assert peak_steps[downstream] > peak_steps[upstream]
+    assert (peak_steps[downstream] - peak_steps[upstream]) * dt >= transit_time - 1 / f0
 
 
 def test_normal_incidence_face_corrections():
