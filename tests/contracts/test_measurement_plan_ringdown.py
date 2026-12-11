@@ -239,11 +239,6 @@ def test_r5(entry):
     exact(first, expected_plain)
     exact(last, expected_plain)
     exact(actual, expected_ring)
-    if entry in ('E1', 'E2'):
-        old_sim, _ = scene(entry)
-        with old_shape():
-            invoke(old_sim, entry)
-        print(f'{entry} Old post-run geometry: {old_sim.realized_geometry()!r}')
 
 
 @pytest.mark.parametrize('entry', ('E1', 'E2', 'E3', 'E4', 'E5', 'E6', 'E7', 'E8'))
@@ -328,12 +323,3 @@ def test_r8():
     assert all(p is sim._probes for p in new_calls)
     assert len(new_calls) == len(old_calls)
     exact(actual, expected)
-    print(f'R8 Old calls={len(old_calls)} lengths={[len(s) for s in expected]}; '
-          f'New calls={len(new_calls)} lengths={[len(s) for s in actual]}')
-
-
-@pytest.mark.parametrize('lane', ('uniform', 'graded'))
-def test_identification_indices(lane):
-    sim = _box(lane, second_port=lane == 'graded')
-    grid, _ = planned(sim, lane)
-    print(lane, [(comp, field_index(grid, pos, comp)) for pos, comp in I])

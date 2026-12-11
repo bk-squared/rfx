@@ -541,33 +541,34 @@ class _MaskOnlyOnCoords:
         return self._b.bounding_box()
 
 
-def _nu_mask_only_sim():
+def _nu_mask_only_sim(slab=True):
     def build():
         sim = Simulation(freq_max=10e9, domain=(0.008, 0.008, 0.0), dx=1e-3,
                          dz_profile=np.array([1e-3] * 4 + [0.5e-3] * 4
                                              + [1e-3] * 4),
                          boundary="pec", cpml_layers=0)
         sim.add_material("diel", eps_r=6.0)
-        sim.add(_MaskOnlyOnCoords((0.002, 0.002, 0.004),
-                                  (0.006, 0.006, 0.008)), material="diel")
+        if slab:
+            sim.add(_MaskOnlyOnCoords((0.002, 0.002, 0.004),
+                                      (0.006, 0.006, 0.008)), material="diel")
         sim.add_source((0.002, 0.004, 0.003), "ez")
         sim.add_probe((0.006, 0.004, 0.007), "ez")
         return sim
     return _quiet(build)
 
 
-def test_nu_smoothing_refuses_a_shape_it_cannot_place():
+def test_nu_smoothing_places_a_shape_without_mask_or_sdf():
     """Before 2.0 the slab vanished from the smoothed solve (the probe
-    matched the vacuum run); now the run is refused, and the remedy offers
-    no uniform mesh, whose builder needs mask() too."""
-    with pytest.raises(NotImplementedError, match="_MaskOnlyOnCoords") as info:
-        _nu_mask_only_sim().run(n_steps=20, subpixel_smoothing=True,
-                                skip_preflight=True)
-    msg = str(info.value)
-    assert msg.endswith("Instead: drop subpixel_smoothing."), msg
-    res = _quiet(lambda: _nu_mask_only_sim().run(n_steps=20,
-                                                 skip_preflight=True))
-    assert np.all(np.isfinite(np.asarray(res.time_series)))
+    matched the vacuum run). Smoothing now samples a volume without an SDF
+    at primal cell centres through mask_on_coords, so the slab stays in the
+    smoothed solve."""
+    smoothed = _quiet(lambda: _nu_mask_only_sim().run(
+        n_steps=20, subpixel_smoothing=True, skip_preflight=True))
+    vacuum = _quiet(lambda: _nu_mask_only_sim(slab=False).run(
+        n_steps=20, subpixel_smoothing=True, skip_preflight=True))
+    smoothed, vacuum = np.asarray(smoothed.time_series), np.asarray(vacuum.time_series)
+    assert np.all(np.isfinite(smoothed))
+    assert np.max(np.abs(smoothed - vacuum)) > 1e-3 * np.max(np.abs(vacuum))
 
 
 def _upml_sim(boundary):

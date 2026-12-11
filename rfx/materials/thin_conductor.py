@@ -520,6 +520,9 @@ class SheetImpedanceSpec:
     unwrapped_footprint: object | None = None
     end_rows: tuple = (None, None, None)
     drawn: tuple | None = None
+    edge_u: np.ndarray | None = None
+    edge_v: np.ndarray | None = None
+    join_by_bounds: bool = True
 
 
 @jax.tree_util.register_dataclass
@@ -607,6 +610,8 @@ def build_sheet_impedance_ctx(sheet_specs, pec_edge_masks=None,
                 plane = int(layers[0]) if layers.size else 0
         sheets.append(SheetSpec(normal_axis=a, plane=int(plane), footprint=sp.mask,
                                 unwrapped_footprint=sp.unwrapped_footprint,
+                                edge_u=sp.edge_u, edge_v=sp.edge_v,
+                                join_by_bounds=sp.join_by_bounds,
                                 end_rows=sp.end_rows, drawn=sp.drawn))
         if k:
             sigma_sheet = sigma_sheet + sp.sigma_sheet

@@ -282,9 +282,7 @@ class _ExecuteMixin:
 
         grid = getattr(result, "grid", None)
         dominated = source_dominated_columns(
-            grid, self._probes,
-            drive_cells(grid, getattr(self, "_ports", ()),
-                        getattr(self, "_msl_ports", ())),
+            grid, self._probes, drive_cells(grid, sim=self),
         )
         return probe_record_info(
             getattr(result, "time_series", None), self._probes,

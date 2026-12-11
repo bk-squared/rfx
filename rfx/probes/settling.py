@@ -42,7 +42,7 @@ def _cell_of(grid, position, component=None):
     return tuple(int(v) for v in idx)
 
 
-def drive_cells(grid, *entry_groups):
+def drive_cells(grid, *entry_groups, sim=None):
     """Yee cells occupied by registered POINT drives (sources / ports).
 
     Each entry is duck-typed: ``position`` is the declared drive point,
@@ -51,15 +51,17 @@ def drive_cells(grid, *entry_groups):
     ``component`` axis -- the same ``position``-to-``position + extent``
     span ``rfx/api/_execute.py`` builds its ``WirePort`` from.
 
-    Covered: ``Simulation._ports`` (``add_source`` soft sources and
-    ``add_port`` lumped/wire ports) and ``Simulation._msl_ports`` (the
-    registered feed point). NOT covered: drives declared as a PLANE or a
-    VOLUME rather than a point -- waveguide ports (``add_waveguide_port``)
-    and TFSF. Those need a plane/box membership test rather than a cell
-    test; a probe inside such a source region is still source-dominated in
-    the sense and is not flagged here.
+    Point sources, lumped and wire ports, and microstrip feeds use their
+    registered locations. Coax cells come from the assembled source table;
+    the Floquet source uses its realized plane-centre cell. Waveguide ports
+    and TFSF are not included because their plane or volume drives require
+    a membership test beyond point-cell co-location.
     """
     cells: set[tuple[int, int, int]] = set()
+    if sim is not None:
+        from rfx._declarations import drive_groups
+        point = dict(drive_groups(sim, include_passive=True))
+        entry_groups = (point["_ports"], point["_msl_ports"], *entry_groups)
     for entries in entry_groups:
         for entry in entries or ():
             start = _cell_of(grid, getattr(entry, "position", None),
@@ -81,6 +83,21 @@ def drive_cells(grid, *entry_groups):
                 spanned = list(start)
                 spanned[axis] = index
                 cells.add(tuple(spanned))
+    if sim is not None:
+        from rfx._declarations import drive_groups
+        groups = dict(drive_groups(sim))
+        cached = getattr(sim, "_coax_geometry", None)
+        if groups["_coaxial_ports"] and cached is not None:
+            release = cached[1].coax_bore_release
+            if release is not None:
+                cells.update(release.source_cells)
+        if grid is not None and groups["_floquet_ports"]:
+            from rfx._internal._precision import resolve_coefficient_dtype
+            from rfx.floquet import floquet_port_source
+            for entry in groups["_floquet_ports"]:
+                _, spec = floquet_port_source(grid, entry, sim._freq_max, sim._domain, 1,
+                                             dtype=resolve_coefficient_dtype(sim._precision))
+                cells.add((int(spec.i), int(spec.j), int(spec.k)))
     return frozenset(cells)
 
 

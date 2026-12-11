@@ -13,6 +13,7 @@ from __future__ import annotations
 import jax
 import jax.numpy as jnp
 import numpy as np
+import pytest
 
 from rfx.grid import Grid
 from rfx.core.yee import init_materials
@@ -45,6 +46,19 @@ def _forward(eps_scale: jnp.ndarray):
 
 def test_maximize_directivity_alias():
     assert maximize_directivity_ratio is maximize_directivity
+
+
+def test_s11_target_db_clamps_at_linear_power_threshold():
+    from types import SimpleNamespace
+    from rfx.optimize_objectives import minimize_s11
+
+    target_db = -10.0
+    threshold = 10.0 ** (target_db / 10.0)
+    objective = minimize_s11(np.array([3e9]), target_db=target_db)
+    for power, expected in ((threshold * 0.5, 0.0), (threshold * 1.5, threshold * 0.5)):
+        result = SimpleNamespace(s_params=jnp.asarray([[[np.sqrt(power)]]]),
+                                 freqs=jnp.asarray([3e9]))
+        assert float(objective(result)) == pytest.approx(expected, abs=1e-7)
 
 
 def test_maximize_directivity_gradient_nonzero():
@@ -141,6 +155,19 @@ def test_directivity_logratio_sign_correct_vs_fd_power_changing_dof():
         f"log_ratio sign {g_log:+.3e} != true loss grad {true_loss_grad:+.3e}")
     rel = abs(g_log - g_log_fd) / (abs(g_log_fd) + 1e-30)
     assert rel < 0.05, f"log_ratio AD {g_log:+.3e} vs FD {g_log_fd:+.3e} rel_err {rel:.3f}"
+
+
+def test_directivity_logratio_floors_numerator_and_power_independently():
+    result = _forward_lossy(_S0)
+    intensity, power = _u_target_and_p_rad(result)
+    assert intensity > 0 and power > 0
+    thresholds = [min(intensity, power) / 2,
+                  (intensity + power) / 2,
+                  2 * max(intensity, power)]
+    for threshold in thresholds:
+        objective = maximize_directivity(np.pi / 2, 0.0, eps=threshold)
+        expected = -(np.log(max(intensity, threshold)) - np.log(max(power, threshold)))
+        assert float(objective(result)) == pytest.approx(expected, abs=1e-4)
 
 
 def test_directivity_default_is_logratio_and_prad_full_sphere():

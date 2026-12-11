@@ -133,3 +133,33 @@ def test_reference_plane_shift_is_explicit_metadata():
 
     expected = raw_s11 * np.exp(2.0 * gamma[0] * 0.25)
     np.testing.assert_allclose(replayed.s_params, expected, rtol=1e-12, atol=1e-12)
+
+
+def test_driven_diagonal_frame_selects_recorded_voltage_convention():
+    voltages = np.array([[[-3.0]]])
+    currents = np.array([[[0.02]]])
+    common = dict(freqs=np.array([1e9]), port_impedances=50.0)
+    branch = replay_smatrix_from_vi_dump(voltages, currents, **common)
+    terminal = replay_smatrix_from_vi_dump(
+        voltages, currents, diagonal_frame="driven_terminal", **common
+    )
+    np.testing.assert_allclose(branch.s_params[0, 0, 0], 2.0)
+    np.testing.assert_allclose(terminal.s_params[0, 0, 0], 0.5)
+
+
+def test_driven_terminal_column_uses_driven_incident_and_port_shifts():
+    voltages = np.array([[[-3.0], [-2.0]]])
+    currents = np.array([[[0.02], [0.01]]])
+    offsets = np.array([0.2, 0.3])
+    gamma = np.array([[1j], [2j]])
+    replayed = replay_smatrix_from_vi_dump(
+        voltages,
+        currents,
+        freqs=np.array([1e9]),
+        port_impedances=50.0,
+        diagonal_frame="driven_terminal",
+        reference_plane_offsets_m=offsets,
+        propagation_constants=gamma,
+    )
+    np.testing.assert_allclose(replayed.s_params[0, 0, 0], 0.5 * np.exp(0.4j))
+    np.testing.assert_allclose(replayed.s_params[1, 0, 0], 0.375 * np.exp(0.8j))

@@ -1421,19 +1421,39 @@ def _warn_sheet_effective_size(_w, ctx, boxes, *, include_impedance_sheets=True)
     sheet drawn exactly ON the lattice too -- that sheet is 0.7 cell long."""
     if legacy_table_ready(ctx):
         replay_legacy_findings(_w, ctx, "sheet_effective_size")
+        replay_legacy_findings(_w, ctx, "sheet_size_unjudged")
+        replay_legacy_findings(_w, ctx, "volume_sheet_edge_mismatch")
         return
+    from rfx.geometry.coverage import realized_sheet_size_metrics, sheet_area_finding
     from rfx.mesh_edges import EDGE_OFFSET
-    boxes = list(boxes)
+
+    entries = list(boxes)
     if include_impedance_sheets:
-        boxes += [e for e in ctx.impedance_sheet_entries() if isinstance(e.shape, Box)]
+        entries += ctx.impedance_sheet_entries()
+    from rfx.preflight.volume_sheet import warn_volume_sheet_edge_mismatch
+    warn_volume_sheet_edge_mismatch(_w, ctx, entries)
+    source = "_validate_cfg_off_lattice_design_edges"
+    for e in entries:
+        if e.kind != "sheet" or isinstance(e.shape, Box):
+            continue
+        metrics = realized_sheet_size_metrics(
+            e.shape, e.sheet, ctx.grid, normal_axis=e.sheet.normal_axis)
+        verdict = sheet_area_finding(metrics, ctx.sim._snap, _SHEET_EFFECTIVE_SIZE_TOL)
+        if verdict is not None:
+            code, level, detail = verdict
+            _w.warn(PreflightWarning(
+                f"{e.label} '{e.name}': {detail}",
+                **(finding_subjects(ctx, objects=(e,)) if code != "sheet_size_unjudged" else {}),
+                code=code, severity=level, source=source))
+    rectangles = [e for e in entries if isinstance(e.shape, Box)]
     rows = []
-    for e, a, span in _sheet_solved_spans(ctx, boxes):
-        if not (span.free_lo or span.free_hi):
+    for e, a, span in _sheet_solved_spans(ctx, rectangles):
+        metrics = realized_sheet_size_metrics(
+            e.shape, e.sheet, ctx.grid, normal_axis=e.sheet.normal_axis,
+            solved_spans=((a, span),))
+        if not metrics.axis_misses:
             continue
-        drawn_lo, drawn_hi = span.comparison_bounds(e.lo[a], e.hi[a], ctx.sim._domain[a])
-        ext = drawn_hi - drawn_lo
-        if ext <= 0.0:
-            continue
+        _, ext, eff = metrics.axis_misses[0]
         nodes = np.asarray(ctx.nodes[a], dtype=float)
         if span.i1 == nodes.size:
             nodes = np.append(nodes, float(ctx.sim._domain[a]))
@@ -1491,13 +1511,12 @@ def _validate_cfg_off_lattice_design_edges(self, _w, ctx) -> None:
     aggregated advisory above ``_OFF_LATTICE_EDGE_TOL``, worst
     offenders first.
     """
-    boxes = [e for e in ctx.interior_pec_entries()
+    entries = ctx.interior_pec_entries()
+    boxes = [e for e in entries
              if e.kind in ("volume", "sheet") and isinstance(e.shape, Box)]
-    others = [e for e in ctx.interior_pec_entries()
-              if not (e.kind in ("volume", "sheet")
-                      and isinstance(e.shape, Box))]
+    others = [e for e in entries if not isinstance(e.shape, Box)]
     if not boxes:
-        _warn_sheet_effective_size(_w, ctx, boxes)
+        _warn_sheet_effective_size(_w, ctx, entries)
         return
     offenders = []
     n_axes = 0
@@ -1529,7 +1548,7 @@ def _validate_cfg_off_lattice_design_edges(self, _w, ctx) -> None:
             rel = res / ext
             if rel > _OFF_LATTICE_EDGE_TOL:
                 offenders.append((rel, e, a, ext, res))
-    _warn_sheet_effective_size(_w, ctx, boxes)
+    _warn_sheet_effective_size(_w, ctx, entries)
     if not offenders:
         return
     offenders.sort(key=lambda t: -t[0])

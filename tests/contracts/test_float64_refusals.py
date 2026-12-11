@@ -12,7 +12,7 @@ def precision_scene(kind, precision):
         sim.add_source((.00985, .01235, .01085), 'ez', waveform=GaussianPulse(f0=3e9))
         sim.add_probe((.03035, .01785, .01435), 'ez')
     else:
-        domain = (.12, .12, .008) if precision == 'float64' else (.12, .12, .006)
+        domain = (.12, .12, .008)
         sim = Simulation(freq_max=5e9, domain=domain, dx=.004,
                          cpml_layers=8, boundary='cpml', precision=precision)
         sim.add_tfsf_source(f0=5e9, bandwidth=.2, amplitude=1., margin=3,
@@ -43,3 +43,18 @@ def test_lower_precision_still_admitted(kind, precision):
         sim = precision_scene(kind, precision)
         admit(sim, 'run_uniform')
         admit(sim, 'fwd_uniform')
+
+
+def test_supported_boundary_field_storage_dtype(monkeypatch):
+    import numpy as np
+    import rfx.runners._admission as admission
+    from tests.unit.boundaries.test_tfsf_side_faces import source
+
+    monkeypatch.setattr(admission, 'admit', lambda *args, **kwargs: None)
+    with enable_x64():
+        sim = Simulation(freq_max=12e9, domain=(.024, .016, .016), dx=.001,
+                         cpml_layers=6, boundary='cpml', precision='float64')
+        source(sim, method_b=True)
+        result = sim.run(n_steps=2, skip_preflight=True, compute_s_params=False)
+    assert all(np.asarray(getattr(result.state, c)).dtype == np.dtype('float64')
+               for c in ('ex', 'ey', 'ez', 'hx', 'hy', 'hz'))

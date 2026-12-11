@@ -287,3 +287,17 @@ def test_physical_mirror_holds_with_memory_and_kappa_grading(
     actual, expected = _one_update_mirror(grid, params, auxiliary, axis, magnetic)
     assert np.any(actual != 0)
     np.testing.assert_allclose(actual, expected, rtol=1e-6, atol=0)
+
+
+def test_electric_profiles_follow_declared_grading_and_kappa_scale() -> None:
+    h = 1 / 512
+    n = 6
+    grid = Grid(freq_max=5e9, domain=(15 * h,) * 3, dx=h, cpml_layers=n)
+    rho = 1 - np.arange(n) / (n - 1)
+    eta = np.sqrt(4e-7 * np.pi / 8.854187817e-12)
+    for kappa in (1.0, 3.0):
+        params, _ = init_cpml(grid, kappa_max=kappa)
+        peak = -np.log(1e-15) * 4 * kappa / (2 * eta * n * h)
+        expected = peak * rho**3
+        np.testing.assert_allclose(params.x_lo.sigma, expected, rtol=1e-6, atol=1e-12)
+        np.testing.assert_allclose(params.x_hi.sigma, expected[::-1], rtol=1e-6, atol=1e-12)

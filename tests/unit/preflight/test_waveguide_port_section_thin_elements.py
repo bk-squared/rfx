@@ -221,3 +221,23 @@ def test_interior_conductor_edges_admitted_on_the_reference_path(traced):
             jax.jit(resolve)(edges).block_until_ready()
         else:
             resolve(edges)
+
+
+def test_waveguide_h_correction_cells_share_the_declared_front_node():
+    import jax.numpy as jnp
+    from rfx.core.yee import init_state
+    from rfx.stepping.waveguide_source import apply_waveguide_port_h
+
+    sim = _guide(None, two_ports=True)
+    grid = sim._build_grid()
+    for port in sim._waveguide_ports:
+        cfg = sim._build_waveguide_port_config(port, grid, jnp.array([5e9, 6.5e9]), 256)
+        step = int(np.argmax(np.abs(np.asarray(cfg.e_inc_table))))
+        assert float(np.abs(np.asarray(cfg.e_inc_table)[step])) > 0
+        state = apply_waveguide_port_h(init_state(grid.shape), cfg, step, grid.dt, grid.dx)
+        energy = sum(np.sum(np.abs(np.asarray(getattr(state, component))), axis=(1, 2))
+                     for component in (cfg.h_u_component, cfg.h_v_component))
+        occupied = np.flatnonzero(energy)
+        cell = cfg.x_index - 1 if cfg.direction.startswith("+") else cfg.x_index
+        np.testing.assert_array_equal(occupied, [cell])
+        assert int(occupied[0]) + int(cfg.direction.startswith("+")) == cfg.x_index

@@ -4,9 +4,9 @@ A port attached to a thick conductor still supplies a declared trace plane;
 this module evaluates that footprint and introduces no volume-edge model.
 """
 
-from rfx.geometry.rasterize_grid import _box_axis_closed
+from rfx.geometry.coverage import box_axis_sheet_nodes
 from rfx.mesh_edges import solved_sheet_span
-from rfx.preflight._common import local_cell, profile_boundary_cell
+from rfx.preflight._common import profile_boundary_cell
 from rfx.preflight.msl_codes import msl_join, msl_text
 
 
@@ -51,12 +51,12 @@ def clearance_rule(realized, boundary, axis, end, height, thick, cell, end_cells
 
 
 def clearance_span(grid, nodes, axis, lo, hi, centre, domain_hi):
-    """Apply the shared sheet-edge model to a closed declared port footprint.
+    """Apply the shared sheet-edge model to the declared port footprint.
 
     An empty footprint retains the declared bounds; the conductor-attachment
     check reports the missing conductor independently.
     """
-    footprint = _box_axis_closed(nodes, lo, hi, local_cell(grid, axis, centre))
+    footprint = box_axis_sheet_nodes(nodes, lo, hi)
     pad_lo = getattr(grid, f"pad_{axis}_lo")
     pad_hi = getattr(grid, f"pad_{axis}_hi")
     footprint[:pad_lo] = False
