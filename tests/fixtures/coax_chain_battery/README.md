@@ -1,6 +1,7 @@
 # coax_chain_battery — what is in `fixture.json`
 
-One artifact and one replay test (`tests/oracle/test_coax_chain_battery.py`). The
+One artifact, `fixture.json`; its current drift lock is
+`tests/locks/test_coax_chain_battery_drift.py`. The
 reduced v2.0 battery for the coaxial family, run against
 `Simulation.compute_coaxial_two_port` (dielectric bead, thru) and
 `Simulation.compute_coaxial_line_reflection` (short, open, 25 and 100 ohm

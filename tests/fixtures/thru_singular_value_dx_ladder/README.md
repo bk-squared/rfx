@@ -10,10 +10,9 @@ the thru singular value dx ladder investigation (one rung per call), run on the 
 
 | item | value |
 |---|---|
-| VESSL run | 369367257803 (`rfx-thru-sv-dx-ladder`, remilab-c0 gpu-rtx4090, image nvcr.io/nvidia/jax:24.10-py3), all rungs rc=0 |
+| VESSL run | 369367257803 (`rfx-thru-sv-dx-ladder`, image nvcr.io/nvidia/jax:24.10-py3), all rungs rc=0 |
 | rfx commit | 088281899727fcc644814f0ae9451b6b89a26af8 (SHA-pinned fetch; PR #858's head, on main as 30fad4bb) |
-| run dir (originals) | `<workspace>/rfx/runs/thru_sv_dx_ladder/20260902T101202Z-08828189/` on the personal-workspaces NFS mount — `rung_dx_over_{1,2,4}.{json,log,rc}` |
-| job log backup | `docs/vessl-logs/rfx-thru-sv-dx-ladder_369367257803_completed.log` in the primary checkout (gitignored) |
+| Historical run records | the lab's private records |
 | stack | jax 0.4.33.dev20241023+e3c6d6430, gpu (cuda:0), `JAX_ENABLE_X64=0`, default field dtype, python 3.10.12 |
 | wall time (total) | 6.6 s / 12.2 s / 160.2 s |
 
@@ -50,19 +49,15 @@ number are untouched.
 
 ## Replay gate
 
-`tests/unit/sparams/test_thru_singular_value_dx_ladder_replay.py` (fast lane, no FDTD) re-derives the
-per-bin singular values from the stored S matrices, re-applies the outcome table to the
-stored excesses, checks the five validity gates from the stored witnesses, and compares
-everything with `verdict.json` and with the headline numbers above. A silent edit to any
-of these files, or to the note's verdict, goes red there.
+The former replay gate is no longer in this tree. `verdict.json` retains the
+adjudication and validity witnesses for the three committed rung files.
 
 ## Re-capture
 
 Not a re-capture target: the pre-declaration allows one run (R2, RF/EM threshold), and
 that run is this one. A new ladder is a new pre-declaration with its own fixture
-directory. The producer command, for the record:
-the retired ladder measurement command
-under `JAX_ENABLE_X64=0`; dx/4 on the GPU lane only.
+directory. The producer, now retired, ran under `JAX_ENABLE_X64=0`; dx/4 on the GPU
+lane only.
 
 ## The extractor these files were measured on has since been corrected — see `post_897/`
 
@@ -71,8 +66,7 @@ correction for the H-derived port current DFT on the wire lane). That correction
 the observable this ladder reads: it records the same battery THRU going
 `sv_max 1.003227 -> 0.998896`, and 1.003227 is the dx rung's own `sv_max` to the digit.
 
-These files stay as they are — they are the historical record, and the replay gate
-locks them. The re-read on the corrected extractor is a SEPARATE record in
+These files stay as they are — they are the historical record. The re-read on the corrected extractor is a SEPARATE record in
 [`post_897/`](post_897/README.md) (VESSL run 369367258720, rfx `f5ee3b59`, same producer
 md5, same ladder fences), with its own `verdict.json` computed by the same
 pre-declared adjudication procedure. Cite `post_897/` for anything about the live

@@ -7,21 +7,19 @@ DFT on the wire lane"). That correction moves the very number the ladder reads:
 the dx rung's own `sv_max` to the digit. The ladder therefore had to be re-read
 before issue #819's verdict C could be closed.
 
-**Nothing in `../` is overwritten.** The pre-#897 rungs, `../verdict.json` and the
-replay gate `tests/unit/sparams/test_thru_singular_value_dx_ladder_replay.py` are
-untouched and still green — they lock the historical record. This directory is the
+**Nothing in `../` is overwritten.** The pre-#897 rungs and `../verdict.json` remain
+the historical record; the former replay gate is no longer in this tree. This directory is the
 post-correction record alongside it.
 
 ## The run
 
 | item | value |
 |---|---|
-| VESSL run | 369367258720 (`rfx-thru-sv-dx-ladder-post897`, remilab-c0 gpu-rtx4090, image nvcr.io/nvidia/jax:24.10-py3), all rungs rc=0, `thru_sv_dx_ladder_post897_failed_rungs=0` |
-| job YAML | measurement job (slim lane: fresh SHA-guarded clone into /tmp; NFS mount used for OUTPUT only) |
+| VESSL run | 369367258720 (`rfx-thru-sv-dx-ladder-post897`, image nvcr.io/nvidia/jax:24.10-py3), all rungs rc=0, `thru_sv_dx_ladder_post897_failed_rungs=0` |
+| Historical run records | the lab's private records |
 | rfx commit | `f5ee3b59c3e83832f7df1682f0ad30abb260a42e` — SHA guard in the log: `HEAD=f5ee3b59… EXPECT=f5ee3b59… / sha guard passed` |
 | producer | the thru singular value dx ladder investigation, md5 `21b54da5ddeca8359789b7aa1391d218` at f5ee3b59 — the pre-#897 run's producer differs only by a docstring path, so the measurement code is unchanged |
 | half-step present | `rfx/core/dft_utils.py:54 def half_step_current_phase(...)`, 3 uses in `rfx/probes/probes.py`, 2 in `rfx/simulation.py` (quoted in the job log) |
-| run dir (originals) | `<workspace>/rfx/runs/thru_sv_dx_ladder/20260906T071525Z-f5ee3b59-post897/` on the personal-workspaces NFS mount |
 | stack | jax 0.4.33.dev20241023+e3c6d6430, gpu (CudaDevice 0), `JAX_ENABLE_X64=0`, default field dtype, python 3.10.12, rfx 1.7.0 |
 | wall time (total) | 9.1 s / 15 s / 162 s |
 
@@ -76,6 +74,6 @@ is 1.0, both untouched; every post-#897 `sv_max` sits below both.
 
 `verdict.json`'s `validity_gates.G1_pass` reads `false` because the pre-declaration's
 G1 constant (1.003227) is the pre-correction battery number. That constant is left
-untouched in the producer, the adjudicator and the replay test; the restated gate
+untouched in the producer and the adjudicator; the restated gate
 against #897's corrected reference (0.998896) is in `verdict.json`
 under `G1_restated_post897` and passes at 1.35e-8. G2–G5 pass as written.
