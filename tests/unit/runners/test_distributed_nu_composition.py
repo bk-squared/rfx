@@ -478,6 +478,46 @@ def test_forward_distributed_mixed_dispersion_two_device_matches_single_device_s
     )
 
 
+def test_legacy_mixed_pole_sources_and_probe_reduction(monkeypatch):
+    from rfx import Simulation, Box, DebyePole
+    from rfx.materials.lorentz import lorentz_pole
+    from rfx.stepping import slab_wrap
+
+    devices = _require_two_devices()
+    monkeypatch.setattr(slab_wrap, 'select_step', lambda **flags: 'legacy')
+    dx = .005
+
+    def scene():
+        sim = Simulation(freq_max=5e9, domain=(16 * dx, 12 * dx, 12 * dx),
+                         dx=dx, boundary='pec', dx_profile=np.full(16, dx))
+        for name, lo, hi, delta in (('left', 1, 7, .3), ('right', 9, 15, .8)):
+            sim.add_material(name, eps_r=2.,
+                             debye_poles=[DebyePole(delta, 1e-11), DebyePole(.2, 2e-11)],
+                             lorentz_poles=[lorentz_pole(.2, 2e10, 1e9)])
+            sim.add(Box((lo * dx, dx, dx), (hi * dx, 11 * dx, 11 * dx)), material=name)
+        for x in (4, 12):
+            position = (x * dx, 6 * dx, 6 * dx)
+            sim.add_source(position, 'ez', amplitude_kind='current')
+            sim.add_probe(position, 'ez')
+        return sim
+
+    expected = np.asarray(scene().forward(n_steps=24).time_series)
+    actual = np.asarray(scene().forward(n_steps=24, distributed=True, devices=devices).time_series)
+    assert expected.shape == actual.shape == (24, 2)
+    assert np.all(np.max(np.abs(expected), axis=0) > 0)
+    for index in range(2):
+        assert_class_b_parity(expected[:, index], actual[:, index], label='legacy_mixed_probe')
+
+
+def test_legacy_debye_seam_uses_pre_exchange_field(monkeypatch):
+    from rfx.stepping import slab_wrap
+    from tests.unit.runners.test_distributed_nu_kernel import test_distributed_debye_seam_ade_ordering_isolated
+
+    _require_two_devices()
+    monkeypatch.setattr(slab_wrap, 'select_step', lambda **flags: 'legacy')
+    test_distributed_debye_seam_ade_ordering_isolated()
+
+
 def test_forward_distributed_pec_occupancy_two_device_matches_single_device():
     """Distributed forward with soft-PEC (pec_occupancy_override) must match single-device.
 
