@@ -16,6 +16,13 @@ from rfx.microstrip import (
 )
 
 
+def test_free_space_impedance_from_permittivity_and_permeability():
+    from rfx.core.yee import EPS_0, MU_0
+    from rfx.microstrip import _ETA_0
+
+    assert _ETA_0 == pytest.approx(math.sqrt(MU_0 / EPS_0), abs=2e-9, rel=0)
+
+
 
 class TestAnalysisReference:
     def test_fr4_50ohm_geometry(self):

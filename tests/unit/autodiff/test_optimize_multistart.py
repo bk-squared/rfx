@@ -248,6 +248,33 @@ def _obj(r):
     return -jnp.sum(r.time_series ** 2)
 
 
+def test_optimize_initializes_primary_and_seeded_starts(monkeypatch):
+    import importlib
+
+    module = importlib.import_module("rfx.optimize")
+    original = module._adam_multistart
+    starts = []
+
+    def observe(cost, latent_inits, **kwargs):
+        starts.extend(np.asarray(x) for x in latent_inits)
+        return original(cost, latent_inits, **kwargs)
+
+    monkeypatch.setattr(module, "_adam_multistart", observe)
+    optimize(_tiny_sim(), _tiny_region(), _obj, n_iters=1, n_steps=2,
+             n_starts=3, seed=7, verbose=False, skip_preflight=True)
+    assert len(starts) == 3
+    np.testing.assert_array_equal(starts[0], np.zeros_like(starts[0]))
+    keys = jax.random.split(jax.random.PRNGKey(7), 2)
+    for actual, key in zip(starts[1:], keys):
+        np.testing.assert_array_equal(actual, jax.random.normal(key, starts[0].shape))
+    init_latent = jnp.full(starts[0].shape, 0.3)
+    starts.clear()
+    optimize(_tiny_sim(), _tiny_region(), _obj, n_iters=1, n_steps=2,
+             n_starts=3, seed=7, init_latent=init_latent, verbose=False,
+             skip_preflight=True)
+    np.testing.assert_array_equal(starts[0], init_latent)
+
+
 @pytest.mark.gpu
 def test_optimize_default_bit_identity_end_to_end():
     """optimize() with the new params at their defaults is byte-identical to
