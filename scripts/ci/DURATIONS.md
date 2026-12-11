@@ -60,7 +60,7 @@ pytest-split drops, so their artifacts hold about 0.003 s each. They are priced 
 from their own verbose line to the next (the 2026-10-20 timestamp method), and these prices are
 **log approximations**. Together they account for 1,373 s of the shard's 1,497 s shortfall; the
 rest is the usual 1-4 %. The 619.6 s gap after `test_interop_value_validation.py::...[lo1-hi1]`
-belongs to the next test, `test_coax_chain_battery_drift[thru]`, whose artifact already holds it,
+belongs to the next test, `tests/locks/test_coax_chain_battery_drift.py::test_the_coarsest_mesh_still_solves_to_its_stored_s[thru]`, whose artifact already holds it,
 so that test keeps its artifact price.
 
 | Test | Artifact (s) | Log approximation (s) | Stored price (s) |
@@ -72,7 +72,7 @@ The lane uses **26 shards**. The lane splits with pytest-split's default `durati
 which keeps collection order (module-level memoized fixtures rely on a file's tests staying
 together), so the collection-order projection is the one that binds. Both projections use the
 contract's formula, largest group ×1.78 + 600 s, against 9,180 s (85 % of 180 min), with the
-1,861 unpriced tests at the mean price:
+1,861 unpriced tests at the mean price in the collection-order column (the sorted contract splits the priced tests only):
 
 | Shards | Collection order (s) | Contract, sorted order (s) |
 |---|---:|---:|
