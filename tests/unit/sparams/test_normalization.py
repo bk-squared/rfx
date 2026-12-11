@@ -149,6 +149,10 @@ def test_normalized_s21_straight_waveguide():
     mean_raw = np.mean(s21_raw)
     raw_err = np.mean(np.abs(s21_raw - 1.0))
     _assert_source_band_levels(sim, freqs)
+    for witness in result_raw.settling_witness:
+        tails = witness["per_record_db"]
+        assert tails and all(db <= -40.0 for db in tails.values()), (
+            f"record-end witness of every port V and I record, which S21 is read from: {tails}")
     reflections = np.abs(np.asarray(result_raw.s_params)[[0, 1], [0, 1], :])
     print("Raw |S11|, |S22| per bin:", reflections.tolist())
     assert np.all(reflections <= MATCHED_GUIDE_S11_FLOOR), (
