@@ -96,6 +96,29 @@ def _box(lane, *, second_port=False, cells=1, freq_max=20.0e9, pulse=PULSE,
     return sim
 
 
+@pytest.mark.parametrize("lane", ["uniform", "graded"])
+def test_identification_memory_uses_stored_bin_peak(lane, monkeypatch):
+    import rfx.ringdown._pencil as pencil
+
+    requested = 20_000_000_123.
+    sim = _box(lane, freq_max=requested)
+    grid = sim._build_grid() if lane == "uniform" else sim._build_nonuniform_grid()
+    bins = None if lane == "uniform" else np.array([requested])
+    plan = rd.RingdownRun(sim, RingdownSpec(freq_max=10e9), lane=lane,
+                          n_steps=600, grid=grid, bins=bins)
+    captured = []
+    original = pencil._identification_plan
+
+    def record(n_win, dt, freq_max, channels):
+        captured.append(freq_max)
+        return original(n_win, dt, freq_max, channels)
+
+    monkeypatch.setattr(pencil, "_identification_plan", record)
+    pencil._check_run_identification_memory(plan)
+    assert requested != float(np.float32(requested))
+    assert captured == [float(np.float32(requested))]
+
+
 def _run_captured(sim, n, **kw):
     """``_run`` that also hands back the port channels the completion saw.
 
