@@ -603,7 +603,7 @@ def _executable():
 
 @pytest.mark.parametrize("attr,feature,lane", list(_executable()))
 def test_cell(attr, feature, lane):
-    c = T.cell(attr, feature, lane)
+    c = T.cell(attr, feature, lane, precision="mixed" if attr == "_precision" else None)
     name = f"{attr}/{feature}"
     spec = FEATURES[attr, feature]
     if c.wrong:

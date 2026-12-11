@@ -37,7 +37,7 @@ per-device slabs stay correct across the shard boundary.
 
 from __future__ import annotations
 
-from rfx._internal._precision import policy_from_array_dtype
+from rfx._internal._precision import policy_from_array_dtype, resolve_precision_policy
 from functools import partial
 from types import SimpleNamespace
 
@@ -395,7 +395,11 @@ def init_cpml_for_sharded_nu(sharded_grid: ShardedNUGrid, n_devices: int,
                              *, kappa_max=None, pec_faces=None,
                              pmc_faces=None, mesh=None, field_dtype=None):
     """Use the global realized grid's profiles and field-order psi buffers."""
-    field_dtype = policy_from_array_dtype(sharded_grid.inv_dy.dtype).field_real if field_dtype is None else field_dtype
+    if field_dtype is None:
+        metric = getattr(sharded_grid, "inv_dy", None)
+        policy = (resolve_precision_policy("float32") if metric is None
+                  else policy_from_array_dtype(metric.dtype))
+        field_dtype = policy.field_real
     params, state = init_cpml_slabs(
         sharded_grid.global_grid, sharded_grid.nx_local, n_devices, mesh=mesh,
         kappa_max=kappa_max, pec_faces=pec_faces, pmc_faces=pmc_faces, field_dtype=field_dtype)

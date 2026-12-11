@@ -78,15 +78,13 @@ def test_float64_waveguide_pole_weights(monkeypatch):
     assert captured
 
 
-@pytest.mark.parametrize("precision,x64", [("float64", False), ("mixed", False), ("mixed", True)])
+@pytest.mark.parametrize("precision,x64", [("float64", False)])
 def test_nonuniform_precision_still_refused_before_fields(monkeypatch, precision, x64):
     monkeypatch.setattr(nonuniform_core, "init_state", _forbid_field_initialization)
     with enable_x64(x64), warnings.catch_warnings():
         warnings.simplefilter("ignore", UserWarning)
         sim = _guide(nonuniform=True, precision=precision)
-        error = ValueError if precision == "float64" and not x64 else NotImplementedError
-        message = "Build and run the Simulation" if error is ValueError else "precision other than 'float32'"
-        with pytest.raises(error, match=message):
+        with pytest.raises(ValueError, match="Build and run the Simulation"):
             sim.compute_waveguide_s_matrix(n_steps=4, normalize=True)
 
 
@@ -172,25 +170,30 @@ def test_core_field_dtype(monkeypatch, normalize, n_modes, expected_runs,
         jax.clear_caches()
 
 
-def test_nonuniform_float64_accepted(monkeypatch):
+@pytest.mark.parametrize("precision,x64,expected_dtype", [
+    ("float64", True, np.float64),
+    ("mixed", False, np.float16),
+    ("mixed", True, np.float16),
+])
+def test_nonuniform_precision_accepted(monkeypatch, precision, x64, expected_dtype):
     initialized = []
     initialize = nonuniform_core.init_state
 
     def observe(*args, **kwargs):
         state = initialize(*args, **kwargs)
         dtypes = [getattr(state, name).dtype for name in ("ex", "ey", "ez", "hx", "hy", "hz")]
-        assert dtypes and all(d == np.float64 for d in dtypes), dtypes
+        assert dtypes and all(d == expected_dtype for d in dtypes), dtypes
         initialized.append(dtypes)
         return state
 
     monkeypatch.setattr(nonuniform_core, "init_state", observe)
     try:
-        with enable_x64(), warnings.catch_warnings():
+        with enable_x64(x64), warnings.catch_warnings():
             warnings.simplefilter("ignore", UserWarning)
-            result = _guide(nonuniform=True, precision="float64").compute_waveguide_s_matrix(
+            result = _guide(nonuniform=True, precision=precision).compute_waveguide_s_matrix(
                 n_steps=4, normalize=True)
-            assert result.s_params.dtype == np.complex128
-            assert result.s_params.real.dtype == np.float64
+            assert result.s_params.dtype == (np.complex128 if x64 else np.complex64)
+            assert np.isfinite(np.asarray(result.s_params)).all()
         assert len(initialized) == 4
     finally:
         jax.clear_caches()

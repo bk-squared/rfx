@@ -13,7 +13,10 @@ def reconstruct_oblique_physical(sim_result, tfsf_cfg, grid, probes):
     """
     import jax.numpy as _jnp
     from rfx._internal._precision import policy_from_array_dtype
-    policy = policy_from_array_dtype(tfsf_cfg.b_cpml.dtype)
+    fields = sim_result.state.ex if sim_result.state is not None else sim_result.time_series
+    if fields is None:
+        return sim_result
+    policy = policy_from_array_dtype(fields.dtype)
     k_t = tfsf_cfg.k_transverse
     taxis = 1 if tfsf_cfg.transverse_axis == "y" else 2
     d_t = float(grid.cells("y")[0]) if taxis == 1 \
