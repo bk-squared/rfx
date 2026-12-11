@@ -636,7 +636,8 @@ def test_topology_design_clamps_to_physical_faces(boundary):
     sim = Simulation(freq_max=10e9, domain=(6 * dx,) * 3, dx=dx,
                      boundary=declared, cpml_layers=2)
     outside = 0.0 if boundary == "pec" else dx
-    region = TopologyDesignRegion(corner_lo=(-outside,) * 3,
+    lo_z = 0.0 if boundary == "z_pec_lo" else -outside
+    region = TopologyDesignRegion(corner_lo=(-outside, -outside, lo_z),
                                   corner_hi=(6 * dx + outside,) * 3,
                                   material_bg="air", material_fg="fr4")
     result = topology_optimize(sim, region, lambda result: 0.0,
