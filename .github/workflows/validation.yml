@@ -479,7 +479,7 @@ jobs:
           env -u XLA_FLAGS python -c 'import os; f = os.environ["XLA_FLAGS"]; assert f == "--xla_cpu_max_isa=AVX2", f'
           XLA_FLAGS=--xla_force_host_platform_device_count=2 python -c 'import os; f = os.environ["XLA_FLAGS"]; assert f == "--xla_force_host_platform_device_count=2 --xla_cpu_max_isa=AVX2", f'
 
-      - name: Gradients and contracts on Python 3.12 / jax 0.11 — shard ${{ matrix.group }} of 6
+      - name: Gradients and contracts on Python 3.12 / newest jax — shard ${{ matrix.group }} of 10
         env:
           JAX_PLATFORMS: cpu
           RFX_CLEAR_JAX_CACHES_PER_MODULE: "1"

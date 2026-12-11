@@ -6,7 +6,9 @@ neither is listed; the 4 tests of #2116 stay under #2125, the open slowdown issu
 run 40632569850) found #2167 (a two-device mirror case).
 The jax 0.12.1 run 44523333144 found the newest-jax failures tracked in #2896.
 Runs 47896248516 and 48809089969 passed 14 of its rows (XPASS strict on both), so those rows are no longer listed.
-The same two runs added six rows that pass on jax 0.11.1 at the same commit (64a8ac8f7): two C2 mirror residuals 1.3-1.5x their bar and four 1-ulp complex64 jit-versus-eager differences.
+Six rows fail on jax 0.12.1 and pass on 0.11.1 at 64a8ac8f7: two C2 mirror residuals 1.3-1.5x their bar (red on
+both runs), and four complex64 jit-versus-eager differences of 2**-24 that first appeared on the 12-11 run, so a
+change between 2bd284532 and 64a8ac8f7 under jax 0.12.1 (#2896 tracks which).
 Each listed node id gets ``xfail(strict=True, reason="#N ...")`` on the entry's jax version or later and nothing on
 older jax, where these tests pass. The fix for an issue deletes that issue's entry: a fixed test still listed turns
 red (XPASS strict).
