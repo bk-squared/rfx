@@ -1127,3 +1127,30 @@ def test_periodic_sheet_end_reports_the_unwrapped_node_span(axis, lo_mm):
     for old, new, want in zip(before, after, expected):
         np.testing.assert_array_equal(old, want)
         np.testing.assert_array_equal(new, want)
+
+
+def test_thin_metal_slab_two_layer_limit():
+    dx = 1e-3
+    profile = np.array([1] * 5 + [2] * 3 + [1] * 5) * dx
+    for layers in (2, 3):
+        sim = Simulation(freq_max=5e9, domain=(12 * dx, 12 * dx, float(profile.sum())),
+                         dx=dx, dz_profile=profile, boundary="pec", snap="declared")
+        sim.add(Box((3 * dx, 3 * dx, 5 * dx),
+                    (9 * dx, 9 * dx, (5 + 2 * layers) * dx)), material="pec")
+        hits = sim.preflight().by_code("thin_metal_nu_mesh")
+        assert bool(hits) is (layers == 2)
+
+
+def test_lossy_sheet_graded_node_uses_adjacent_cells():
+    dx = 1e-3
+    profile = np.array([1] * 5 + [2] * 3 + [1] * 5) * dx
+    for plane, warns in ((5 * dx, True), (3 * dx, False), (float(profile.sum()), False)):
+        sim = Simulation(freq_max=5e9, domain=(12 * dx, 12 * dx, float(profile.sum())),
+                         dx=dx, dz_profile=profile, boundary="cpml", cpml_layers=2,
+                         snap="declared")
+        sim.add_thin_conductor(Box((3 * dx, 3 * dx, plane), (9 * dx, 9 * dx, plane)),
+                               sigma_bulk=5.8e5, thickness=0.1 * dx)
+        hits = sim.preflight().by_code("thin_conductor_graded_node")
+        assert bool(hits) is warns
+        if warns:
+            assert "1mm below, 2mm above" in str(hits[0])

@@ -1059,3 +1059,24 @@ def test_h_curl_loop_requires_each_physical_edge(rotation, component):
         grid = sim._build_grid()
         conductors = realized_conductors(sim, grid)
         assert _component_is_dead(conductors.pec_edges, component, rotate((6, 4, 4))) == (omitted is None)
+
+
+def test_numerical_dispersion_uses_discrete_vacuum_relation():
+    import math
+
+    c = 299792458.0
+    dx = 1e-3
+    widths = (dx, 2 * dx, 3 * dx)
+    for frequency in (5e9, 25e9):
+        sim = Simulation(freq_max=frequency, domain=tuple(12 * d for d in widths),
+                         dx=dx, dy_profile=np.full(12, widths[1]),
+                         dz_profile=np.full(12, widths[2]), boundary="pec")
+        dt = 0.99 / (c * math.sqrt(sum(1 / d**2 for d in widths)))
+        omega = 2 * math.pi * frequency
+        errors = [abs(omega * d / (2 * math.asin(d * math.sin(omega * dt / 2) / (c * dt))) / c - 1)
+                  for d in widths]
+        hits = sim.preflight().by_code("numerical_dispersion")
+        assert bool(hits) is (max(errors) > 0.02)
+        if hits:
+            for axis, error in zip("xyz", errors):
+                assert f"{axis}={100 * error:.1f}%" in str(hits[0])
