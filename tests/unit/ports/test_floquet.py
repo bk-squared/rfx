@@ -795,3 +795,28 @@ def test_floquet_broadside_vs_tfsf():
     print(f"  TFSF peak:    {peak_tfsf:.4e}")
     print(f"  Peak ratio:   {ratio:.4f}")
     print("  (Amplitude difference expected: soft source vs hard TFSF correction)")
+
+
+def test_z_normal_accumulator_preserves_tangential_components():
+    state = init_state((3, 3, 3))._replace(
+        ex=jnp.full((3, 3, 3), 1.0), ey=jnp.full((3, 3, 3), 2.0),
+        hx=jnp.full((3, 3, 3), 3.0), hy=jnp.full((3, 3, 3), 4.0))
+    acc = update_floquet_dft(init_floquet_dft(1, (3, 3)), state, 1, 2,
+                             jnp.array([0.0]), 1e-12, 0)
+    for field, value in zip(acc, (1.0, 2.0, 3.0, 4.0)):
+        np.testing.assert_allclose(field, value, rtol=0, atol=1e-6)
+
+
+def test_specular_mode_averages_plane_and_splits_waves():
+    from rfx.core.yee import EPS_0, MU_0
+
+    eta = np.sqrt(MU_0 / EPS_0)
+    spatial = jnp.array([[1.0, -1.0], [-1.0, 1.0]])
+    ex = jnp.stack([2.0 + spatial, 3.0 + spatial])
+    hy = jnp.stack([jnp.full((2, 2), 2.0 / eta),
+                    jnp.full((2, 2), -3.0 / eta)])
+    acc = init_floquet_dft(2, (2, 2))._replace(e_tang1_dft=ex, h_tang2_dft=hy)
+    result = extract_floquet_modes(acc, dx=1e-3, Lx=2e-3, Ly=2e-3,
+                                   freqs=jnp.array([1e9, 2e9]))
+    np.testing.assert_allclose(result["forward_amplitude"], [2.0, 0.0], atol=1e-6)
+    np.testing.assert_allclose(result["backward_amplitude"], [0.0, 3.0], atol=1e-6)
