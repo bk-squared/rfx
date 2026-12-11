@@ -162,3 +162,20 @@ def test_ad_traceable_no_nan():
     occ0 = jnp.full(nx * ny * nz, 0.5, dtype=jnp.float32)
     g = jax.grad(cost)(occ0)
     assert jnp.all(jnp.isfinite(g)), "AD produced NaN/Inf"
+
+
+def test_occupancy_floor_is_vacuum_and_has_zero_gradient():
+    grid = _grid(nx=4, ny=4, nz=4)
+    threshold = 1e-3
+
+    def sample(value):
+        occupancy = jnp.full(grid.shape, value, dtype=jnp.float32)
+        return kottke_inv_eps_from_occupancy(grid, occupancy)[0][2, 2, 2]
+
+    for value in (threshold / 2, threshold * 1.5):
+        actual = float(sample(value))
+        gradient = float(jax.grad(sample)(value))
+        expected = 1. if value < threshold else (1. - value) ** 4
+        expected_gradient = 0. if value < threshold else -4. * (1. - value) ** 3
+        np.testing.assert_allclose(actual, expected, rtol=1e-6, atol=1e-7)
+        np.testing.assert_allclose(gradient, expected_gradient, rtol=1e-6, atol=1e-7)

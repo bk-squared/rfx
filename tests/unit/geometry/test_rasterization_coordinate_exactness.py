@@ -451,3 +451,33 @@ def test_hand_built_grid_without_the_exact_spine_warns_and_widens():
             np.testing.assert_array_equal(
                 np.asarray(getattr(c, keep)), np.asarray(getattr(ref, keep)),
                 err_msg=f"{tag}: axis {keep} kept its spine and must not move")
+
+
+def test_graded_node_coordinates_keep_host_float64_spine():
+    profile = np.array([100, 137, 161, 123, 100], dtype=np.float64) * 1e-6
+    grid = make_nonuniform_grid((.001, .001), profile, 100e-6, cpml_layers=2)
+    coords = coords_from_nonuniform_grid(grid)
+    widths = np.r_[np.full(2, 100e-6), profile, np.full(3, 100e-6)]
+    expected = np.r_[0., np.cumsum(widths[:-1])]
+    expected -= expected[2]
+    assert np.asarray(coords.z).dtype == np.float64
+    np.testing.assert_array_equal(coords.z, expected)
+
+
+def test_traced_sheet_closed_face_uses_float32_node_band():
+    from rfx.geometry.rasterize_grid import GridCoords, sheet_footprint_traced
+
+    nodes = jnp.arange(13, dtype=jnp.float32)
+    face = 10.
+    spacing = 1.
+    band = 1e-9 * spacing + min(16 * np.finfo(np.float32).eps * face,
+                                 .5e-3 * spacing)
+
+    def footprint(line, offset):
+        coords = GridCoords(line, line, line, (13, 13, 13))
+        sheet = Box((face + offset, 1., 1.), (11., 2., 1.))
+        return sheet_footprint_traced(sheet, coords, 2)[10, 1, 1]
+
+    evaluate = jax.jit(footprint)
+    assert bool(evaluate(nodes, .5 * band))
+    assert not bool(evaluate(nodes, 2 * band))

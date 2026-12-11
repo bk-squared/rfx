@@ -428,3 +428,36 @@ def test_two_dimensional_box_away_from_ties(entry, monkeypatch):
         print(f'2d {entry}: domain={grid.domain}, shape={grid.shape}, '
               f'non-tie samples={counts}, main-rule differences={errors}, '
               f'epsilon range={actual.min(), actual.max()}')
+
+
+def test_box_fallback_normal_requires_one_opposite_pair():
+    from rfx.geometry.smoothing import _normal_box
+
+    slab = Box((-.5, -1., -2.), (.5, 1., 2.))
+    cube = Box((-1., -1., -1.), (1., 1., 1.))
+    zero = np.asarray(0.)
+    np.testing.assert_allclose(_normal_box(zero, zero, zero, slab, xp=np), (1., 0., 0.))
+    np.testing.assert_array_equal(_normal_box(zero, zero, zero, cube, xp=np), (0., 0., 0.))
+
+
+def test_cylinder_fallback_normal_exists_only_for_caps():
+    from rfx.geometry.smoothing import _normal_cylinder
+
+    flat = Cylinder((0., 0., 0.), radius=2., height=1., axis='z')
+    long = Cylinder((0., 0., 0.), radius=.5, height=4., axis='z')
+    zero = np.asarray(0.)
+    np.testing.assert_allclose(_normal_cylinder(zero, zero, zero, flat, xp=np), (0., 0., 1.))
+    np.testing.assert_array_equal(_normal_cylinder(zero, zero, zero, long, xp=np), (0., 0., 0.))
+
+
+@pytest.mark.parametrize('periodic', ['', 'y'])
+def test_normal_tie_counts_only_physical_widths(periodic):
+    from rfx.geometry.smoothing import _normal_tie
+    from rfx.model.graded_grid import make_nonuniform_grid
+
+    grid = make_nonuniform_grid((.006, .008), np.full(4, .001), .001,
+                                cpml_layers=0, cpml_axes='',
+                                dx_profile=np.array([.001, .002, .002, .001]),
+                                dy_profile=np.full(8, .001), periodic_axes=periodic)
+    expected = 16 * np.finfo(np.float32).eps * 2 * .008
+    np.testing.assert_allclose(_normal_tie(grid), expected, rtol=1e-12, atol=0.)
