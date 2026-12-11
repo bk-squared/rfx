@@ -260,3 +260,20 @@ def test_normal_incidence_graded_face_widths():
                        x_cells=cells, dtype='float32')
     np.testing.assert_allclose(cfg.e_face_widths, (1.15e-3, 1.45e-3))
     np.testing.assert_allclose(cfg.h_face_widths, (1.1e-3, 1.4e-3))
+
+
+@pytest.mark.parametrize('direction,sign', [('+x', 1), ('-x', -1)])
+@pytest.mark.parametrize('angle', [-30., 30.])
+@pytest.mark.parametrize('polarization,axis', [('ez', 1), ('ey', 2)])
+def test_oblique_bloch_phase_from_incidence(direction, sign, angle, polarization, axis):
+    from rfx.core.yee import EPS_0, MU_0
+
+    dx, dt, f0 = 1e-3, 1e-12, 5e9
+    cfg, _ = init_tfsf(32, dx, dt, ny=6, nz=8, cpml_layers=4,
+                       tfsf_margin=3, f0=f0, polarization=polarization,
+                       direction=direction, angle_deg=angle, dtype='float32')
+    phase = bloch_phase_tuple(cfg, dx)
+    wave_number = 2 * np.pi * f0 * np.sqrt(EPS_0 * MU_0)
+    expected = np.exp(1j * sign * wave_number * np.sin(np.deg2rad(angle)) * dx)
+    np.testing.assert_allclose(phase[axis], expected, rtol=1e-6, atol=1e-7)
+    assert all(phase[i] == 1 for i in range(3) if i != axis)
