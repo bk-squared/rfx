@@ -112,6 +112,15 @@ def _build_open_graded_sim(dz_profile, *, dy_profile=None, nx=44, dx=0.5e-3,
     return sim, grid, (Lx, Ly, Lz)
 
 
+def test_default_flux_monitor_covers_the_full_tangential_plane():
+    from rfx.runners.nonuniform import build_flux_monitor_cfgs_nu
+
+    sim, grid, (lx, _, _) = _build_open_graded_sim([0.0005, 0.001] * 8)
+    sim.add_flux_monitor(axis="x", coordinate=lx * 0.6, freqs=jnp.array([9e9]), name="full")
+    mon, = build_flux_monitor_cfgs_nu(sim, grid, 2)
+    assert (mon.lo1, mon.hi1, mon.lo2, mon.hi2) == (0, grid.ny, 0, grid.nz)
+
+
 def test_nu_finite_flux_guard_removed_returns_spectrum():
     dz = np.array([0.25e-3] * 8 + [0.5e-3] * 8, dtype=float)
     sim, grid, (Lx, Ly, Lz) = _build_open_graded_sim(dz)

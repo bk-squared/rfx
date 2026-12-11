@@ -79,6 +79,58 @@ def _validate(model, **overrides):
     return grid, port, hard, lossy
 
 
+@pytest.mark.parametrize('smoothing', [False, 'kottke_pec'])
+def test_uniform_msl_releases_only_normal_edges_and_preserves_stepper_masks(smoothing, monkeypatch):
+    import rfx.boundaries.pec as pec
+    import rfx.model.conductors as conductors
+    import rfx.simulation as simulation
+
+    original_clear = conductors.clear_conductor_edges
+    original_fence = pec.kottke_fenced_edge_masks
+    original_run = simulation.run
+    seen = {}
+
+    def fence(edges, *args, **kwargs):
+        seen['before_observation'] = tuple(np.asarray(a).copy() for a in edges)
+        result = original_fence(edges, *args, **kwargs)
+        for before, after in zip(seen['before_observation'], edges):
+            np.testing.assert_array_equal(before, after)
+        return result
+
+    def clear(state, cells, **kwargs):
+        before = tuple(np.asarray(a).copy() for a in state.pec_edges)
+        result = original_clear(state, cells, **kwargs)
+        if kwargs['port_kind'] == 'microstrip':
+            seen['before'] = before
+            seen['after'] = tuple(np.asarray(a).copy() for a in result.pec_edges)
+            assert kwargs['component'] == 'ez'
+        return result
+
+    def run(*args, **kwargs):
+        seen['stepper'] = tuple(np.asarray(a).copy() for a in kwargs['pec_edge_masks'])
+        return original_run(*args, **kwargs)
+
+    monkeypatch.setattr(pec, 'kottke_fenced_edge_masks', fence)
+    monkeypatch.setattr(conductors, 'clear_conductor_edges', clear)
+    monkeypatch.setattr(simulation, 'run', run)
+    sim, _ = _model(ground_thickness=2., trace_thickness=2.)
+    sim.run(n_steps=2, compute_s_params=False, skip_preflight=True,
+            subpixel_smoothing=smoothing)
+    before, after = seen['before'], seen['after']
+    assert np.any(before[0][8, 10:15, 6:11])
+    assert np.any(before[1][8, 10:15, 6:11])
+    for axis in (0, 1):
+        np.testing.assert_array_equal(before[axis], after[axis])
+    expected_normal = before[2].copy()
+    expected_normal[8, 10:15, 6:10] = False
+    np.testing.assert_array_equal(after[2], expected_normal)
+    for actual, expected in zip(seen['stepper'], after):
+        np.testing.assert_array_equal(actual, expected)
+    if smoothing:
+        for before_observation, before_clear in zip(seen['before_observation'], before):
+            np.testing.assert_array_equal(before_observation, before_clear)
+
+
 @pytest.mark.parametrize("direction", ["+x", "-x", "+y", "-y"])
 @pytest.mark.parametrize("nu", [False, True])
 def test_offset_surface_attachment_uses_actual_axis_coordinates(direction, nu):
