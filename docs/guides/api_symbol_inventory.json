@@ -1954,6 +1954,7 @@
         "grid",
         "materials",
         "n_steps",
+        "snapshot",
         "cpml_axes",
         "pec_mask",
         "pec_sheets",
@@ -2829,6 +2830,7 @@
       "port_s11_freqs",
       "rlc_values_override",
       "ringdown",
+      "snapshot",
       "_removed_kwargs"
     ],
     "freeze_mesh": [],

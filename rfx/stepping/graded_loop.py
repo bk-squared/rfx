@@ -11,7 +11,7 @@ from rfx._host_limits import check_map_count
 if TYPE_CHECKING:
     from numpy.typing import ArrayLike, DTypeLike
     from rfx.current_moments import CurrentMomentMonitor
-    from rfx._internal._uniform_specs import DesignBoxSpec
+    from rfx._internal._uniform_specs import DesignBoxSpec, SnapshotSpec
     from rfx.farfield import NTFFBox
     from rfx.farfield import NTFFData
     from collections.abc import Sequence
@@ -45,7 +45,7 @@ def run_nonuniform(
     materials: MaterialArrays,
     n_steps: int,
     *,
-    snapshot=None,
+    snapshot: SnapshotSpec | None = None,
     cpml_axes: str | None = None,
     pec_mask: jax.Array | np.ndarray | None = None,
     pec_sheets: Sequence[SheetSpec] = (),
