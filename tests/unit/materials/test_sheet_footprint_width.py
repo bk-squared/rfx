@@ -239,6 +239,7 @@ def test_a_sheet_spanning_the_whole_period_has_no_end_row():
     assert _rows(ctx.mask_ex, 1) == list(range(10))
     assert ctx.end_ex is None and ctx.end_ey is None
     axis = {a.axis: a for a in sim.realized_geometry().entities[0].axes}["y"]
+    assert axis.node_range == (0, 10)
     assert axis.extent_m == pytest.approx(10 * DX, rel=1e-9)
 
 

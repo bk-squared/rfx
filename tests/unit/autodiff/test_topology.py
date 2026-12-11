@@ -616,3 +616,47 @@ def test_pec_foreground_gradient_is_finite_and_nonzero():
 
     assert jnp.all(jnp.isfinite(grad))
     assert float(jnp.max(jnp.abs(grad))) > 0.0
+
+
+@pytest.mark.parametrize("shape", [(8, 9), (5, 6, 7)])
+def test_filter_preserves_constant_at_boundary(shape):
+    density = jnp.full(shape, 0.6)
+    filtered = apply_density_filter(density, radius_cells=2.0, dtype="float32")
+    np.testing.assert_allclose(filtered, 0.6, rtol=1e-6, atol=1e-6)
+
+
+@pytest.mark.parametrize("boundary", ["pec", "cpml"])
+def test_topology_design_clamps_to_physical_faces(boundary):
+    from rfx.api import Simulation
+
+    dx = 1e-3
+    sim = Simulation(freq_max=10e9, domain=(6 * dx,) * 3, dx=dx,
+                     boundary=boundary, cpml_layers=2)
+    outside = dx if boundary == "cpml" else 0.0
+    region = TopologyDesignRegion(corner_lo=(-outside,) * 3,
+                                  corner_hi=(6 * dx + outside,) * 3,
+                                  material_bg="air", material_fg="fr4")
+    result = topology_optimize(sim, region, lambda result: 0.0,
+                               n_iterations=0, skip_preflight=True, verbose=False)
+    grid = sim._build_grid()
+    expected = tuple(n - lo - hi for n, lo, hi in zip(
+        grid.shape, (grid.pad_x_lo, grid.pad_y_lo, grid.pad_z_lo),
+        (grid.pad_x_hi, grid.pad_y_hi, grid.pad_z_hi)))
+    assert result.density.shape == expected
+
+
+@pytest.mark.parametrize("density,reported", [(0.0, "0.000"), (0.5, "1.000")])
+def test_topology_reports_binarization_endpoints(density, reported, capsys):
+    from rfx.api import Simulation
+
+    dx = 1e-3
+    sim = Simulation(freq_max=10e9, domain=(6 * dx,) * 3, dx=dx, boundary="pec")
+    sim.add_port((2 * dx, 3 * dx, 3 * dx), "ez")
+    sim.add_probe((4 * dx, 3 * dx, 3 * dx), "ez")
+    region = TopologyDesignRegion(corner_lo=(2 * dx,) * 3,
+                                  corner_hi=(4 * dx,) * 3,
+                                  material_bg="air", material_fg="fr4")
+    topology_optimize(sim, region, lambda result: jnp.sum(result.time_series ** 2),
+                      n_iterations=1, learning_rate=0.0, init_density=jnp.full((3, 3, 3), density),
+                      skip_preflight=True, verbose=True)
+    assert f"binarization = {reported}" in capsys.readouterr().out
