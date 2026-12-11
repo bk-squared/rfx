@@ -1,12 +1,12 @@
 """Closed-box record bounds cannot size the incident line."""
 import math
 
-import jax
 import numpy as np
 import pytest
 
 from rfx import Simulation
 from rfx.sources.tfsf import tfsf_from_declaration
+from tests._multi_device_scene import host_devices
 
 
 def scene(name):
@@ -53,7 +53,7 @@ def test_bar1_slab_line_length_independent_of_record():
     from rfx.stepping.slab import Slab
     from rfx.stepping.slab_tfsf import prepare
     sim, grid = scene("S1")
-    devices = jax.devices("cpu")[:3]
+    devices = host_devices(3)
     mesh = Mesh(np.array(devices), ("x",))
     layout = Slab(grid.nx, len(devices))
     sizes = [prepare(sim, grid, n, layout, mesh)[0].n_nodes for n in (1000, 100000)]
