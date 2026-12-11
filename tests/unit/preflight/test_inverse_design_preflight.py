@@ -467,6 +467,30 @@ def test_ntff_face_on_realized_conductor_wall(kind, wall):
     assert sim.preflight().by_code("ntff_pec_overlap")
 
 
+def test_ntff_traced_mesh_uses_declared_conductor_bounds():
+    import jax
+    import jax.numpy as jnp
+
+    findings = []
+
+    def check(profile):
+        sim = Simulation(freq_max=10e9, domain=(0.016,) * 3, dx=0.001,
+                         dz_profile=profile, boundary="cpml", cpml_layers=2,
+                         snap="declared")
+        sim.add(Box((0.0042,) * 3, (0.0082,) * 3), material="pec")
+        sim.add_ntff_box((0.004, 0.0081, 0.003), (0.013,) * 3, n_freqs=2)
+        assert sim._campaign_ctx().error == "traced-mesh"
+        findings.extend(sim.preflight().by_code("ntff_pec_overlap"))
+        return jnp.sum(profile)
+
+    jax.jit(check)(jnp.full(16, 1e-3))
+    assert len(findings) == 1
+    message = str(findings[0])
+    assert "NTFF face y_lo at 8.10mm" in message
+    assert "y walls at [4.200, 8.200] mm" in message
+    assert "NTFF face x_lo" not in message
+
+
 def test_passive_probe_near_ntff_does_not_cause_near_field_warning():
     sim = Simulation(freq_max=10e9, domain=(0.020,) * 3, dx=0.001,
                      boundary="cpml", cpml_layers=2)

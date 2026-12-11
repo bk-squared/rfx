@@ -50,11 +50,31 @@ import pytest
 
 import rfx.preflight.pec_geometry as _pec
 from rfx import Box, Simulation
-from rfx.geometry.csg import Cylinder
+from rfx.geometry.csg import Cylinder, OrientedBox
+from rfx.boundaries.spec import BoundarySpec
 
 
 
 MM = 1e-3
+
+
+def test_periodic_sheet_cavity_spacing_skips_pec_filled_wrapped_cells():
+    def findings(blocked):
+        sim = Simulation(10e9, (8 * MM, 8 * MM, 10 * MM), dx=MM,
+                         cpml_layers=0,
+                         boundary=BoundarySpec(x="pec", y="pec", z="periodic"),
+                         snap="declared")
+        for z in (8.3 * MM, 10 * MM):
+            sim.add(Box((2 * MM, 2 * MM, z), (6 * MM, 6 * MM, z)),
+                    material="pec")
+        if blocked:
+            sim.add(OrientedBox((4 * MM, 4 * MM, 9 * MM),
+                                (8 * MM, 8 * MM, 2 * MM)), material="pec")
+        return sim.preflight().by_code("sheet_cavity_spacing")
+
+    assert findings(False)
+    assert findings(True) == []
+
 
 CONGRUENCE_CODE = "congruent_conductor_rasterization_parity"
 SLOT_CODE = "sheet_slot_vacuum"
