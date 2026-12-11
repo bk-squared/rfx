@@ -198,7 +198,7 @@ def test_traced_electric_grouping(kind):
         eps = jnp.full((4, 4, 4), 2., dtype=jnp.float64 if kind == 'float64' else jnp.float32)
         mat = mat._replace(eps_r=eps, sigma=jnp.ones_like(eps) * .002)
         inverse_duals = (jnp.ones(4) * 1e3,) * 3
-        walls = dict(high_wall=(True,) * 3)
+        walls = dict(high_wall=(False,) * 3 if kind == 'bloch' else (True,) * 3)
         def step(st):
             if kind == 'graded':
                 return yee.update_e_nu(st, mat, 1e-12, *inverse_duals, cell_sizes=(None,) * 3, **walls)
@@ -213,6 +213,7 @@ def test_traced_electric_grouping(kind):
             if kind == 'box':
                 return yee._update_e_box_small_loss(st, st, (0, 4, 0, 4, 0, 4), eps, eps, .001)
             return yee.update_e(st, mat, 1e-12, .001, stencil_order=4 if kind == 'fourth' else 2,
+                                periodic=(True,) * 3 if kind == 'bloch' else (False,) * 3,
                                 bloch=(1j, 1j, 1j) if kind == 'bloch' else None, **walls)
         assert len(_subtraction_trees(jax.make_jaxpr(step)(state))) == 3
 
