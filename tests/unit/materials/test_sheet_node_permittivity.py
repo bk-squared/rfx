@@ -77,3 +77,19 @@ def test_sheet_coefficients_have_finite_float32_permittivity_gradient():
         assert np.isfinite(float(value)) and np.isfinite(float(gradient))
         assert float(value) == pytest.approx(np.exp(-x), rel=1e-6)
         assert float(gradient) == pytest.approx(x * np.exp(-x), rel=1e-5, abs=1e-7)
+
+
+def test_zero_conductivity_sheet_coefficient_and_gradient():
+    import jax
+    from rfx.core.yee import MaterialArrays
+    from rfx.materials.thin_conductor import sheet_update_coeffs
+
+    dt = 1e-12
+    eps0 = 8.8541878128e-12
+    def coefficient(eps_r):
+        mats = MaterialArrays(eps_r=eps_r, sigma=jnp.float32(0), mu_r=jnp.float32(1))
+        return sheet_update_coeffs(jnp.float32(0), mats, dt)[1]
+    value, gradient = jax.value_and_grad(coefficient)(jnp.float32(2.0))
+    assert np.isfinite(float(value)) and np.isfinite(float(gradient))
+    assert float(value) == pytest.approx(dt / (2 * eps0), rel=1e-6)
+    assert float(gradient) == pytest.approx(-dt / (4 * eps0), rel=1e-6)
