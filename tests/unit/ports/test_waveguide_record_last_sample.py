@@ -114,8 +114,8 @@ def test_incident_tables_hold_last_sample_after_their_end():
     cfg = cfg._replace(e_inc_table=jnp.array([1., 3.]), h_inc_table=jnp.array([2., 5.]))
     state = init_state(result.grid.shape)
     dt, dx = result.grid.dt, result.grid.dx
-    e = apply_waveguide_port_e(state, cfg, 9, dt, dx)
-    h = apply_waveguide_port_h(state, cfg, 9, dt, dx)
+    e = apply_waveguide_port_e(state, cfg, 10, dt, dx)
+    h = apply_waveguide_port_h(state, cfg, 10, dt, dx)
     aperture = (cfg.x_index, slice(cfg.u_lo, cfg.u_hi), slice(cfg.v_lo, cfg.v_hi))
     upstream = (cfg.x_index - 1, slice(cfg.u_lo, cfg.u_hi), slice(cfg.v_lo, cfg.v_hi))
     ce = dt / (EPS_0 * cfg.medium.eps_r * dx) * cfg.src_amp * 5.

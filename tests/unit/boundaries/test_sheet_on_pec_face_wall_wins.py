@@ -34,10 +34,30 @@ def test_sheet_on_pec_face_wall_wins(graded):
 
 @pytest.mark.parametrize('graded', [False, True], ids=['uniform', 'graded'])
 def test_runner_excludes_final_pec_edges_from_sheet_operator(graded, monkeypatch):
+    import rfx.model.conductors as conductors
+    import rfx.runners.nonuniform as nonuniform
+    import rfx.simulation as simulation
     from rfx.model.conductors import RealizedConductors
 
     original = RealizedConductors.sheet_context
+    original_clear = conductors.clear_conductor_edges
+    owner = nonuniform if graded else simulation
+    run_name = 'run_nonuniform' if graded else 'run'
+    original_run = getattr(owner, run_name)
     seen = []
+    cleared = []
+    stepper = []
+
+    def clear(state, cells, **kwargs):
+        before = tuple(np.asarray(a).copy() for a in state.pec_edges)
+        result = original_clear(state, cells, **kwargs)
+        if kwargs['port_kind'] == 'lumped':
+            cleared.append((before, tuple(np.asarray(a).copy() for a in result.pec_edges)))
+        return result
+
+    def run(*args, **kwargs):
+        stepper.append(tuple(np.asarray(a).copy() for a in kwargs['pec_edge_masks']))
+        return original_run(*args, **kwargs)
 
     def capture(self, edges):
         result = original(self, edges)
@@ -46,10 +66,19 @@ def test_runner_excludes_final_pec_edges_from_sheet_operator(graded, monkeypatch
         return result
 
     monkeypatch.setattr(RealizedConductors, 'sheet_context', capture)
+    monkeypatch.setattr(conductors, 'clear_conductor_edges', clear)
+    monkeypatch.setattr(owner, run_name, run)
     sim = wall_scene(graded)
     sim.add(Box((.004, .004, .003), (.007, .007, .005)), material='pec')
+    sim.add_port((.005, .005, .004), 'ey', excite=False)
     sim.run(n_steps=2, skip_preflight=True, compute_s_params=False)
-    assert seen
+    assert seen and cleared and len(stepper) == 1
+    before, after = cleared[-1]
+    assert any(np.any(a != b) for a, b in zip(before, after))
+    for edges, _, _ in seen:
+        for actual, expected, released in zip(edges, stepper[0], after):
+            np.testing.assert_array_equal(actual, expected)
+            np.testing.assert_array_equal(actual, released)
     overlaps = 0
     for edges, bare, actual in seen:
         for axis, name in enumerate(('mask_ex', 'mask_ey', 'mask_ez')):

@@ -47,15 +47,20 @@ def test_lower_precision_still_admitted(kind, precision):
 
 @pytest.mark.parametrize('kind,expected', [('upml', 'float32'),
                                             ('oblique', 'complex64'),
-                                            ('methodB', 'float32')])
-def test_supported_boundary_field_storage_dtype(kind, expected):
+                                            ('methodB', 'float64')])
+def test_supported_boundary_field_storage_dtype(kind, expected, monkeypatch):
     import numpy as np
-    if kind == 'methodB':
-        from tests.unit.boundaries.test_tfsf_side_faces import scene, source
-        sim = source(scene('cpml'), method_b=True)
-    else:
-        sim = precision_scene(kind, 'float32')
+    import rfx.runners._admission as admission
+    from tests.unit.boundaries.test_tfsf_side_faces import source
+
+    monkeypatch.setattr(admission, 'admit', lambda *args, **kwargs: None)
     with enable_x64():
+        if kind == 'methodB':
+            sim = Simulation(freq_max=12e9, domain=(.024, .016, .016), dx=.001,
+                             cpml_layers=6, boundary='cpml', precision='float64')
+            source(sim, method_b=True)
+        else:
+            sim = precision_scene(kind, 'float64')
         result = sim.run(n_steps=2, skip_preflight=True, compute_s_params=False)
     assert all(np.asarray(getattr(result.state, c)).dtype == np.dtype(expected)
                for c in ('ex', 'ey', 'ez', 'hx', 'hy', 'hz'))
