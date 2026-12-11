@@ -2191,3 +2191,20 @@ def test_absorber_opt_in_survives_design_round_trip(kind):
     rebuilt = simulation_from_design(design_to_dict(sim))
     entry = (rebuilt._probes if kind == "probe" else rebuilt._ports)[0]
     assert entry.allow_in_absorber is True
+
+
+@pytest.mark.parametrize("array_type,container", [(np.asarray, "numpy"), (jnp.asarray, "jax")])
+def test_float32_profile_round_trip_keeps_domain_and_array_namespace(array_type, container):
+    profile = array_type([0.001] * 11, dtype=np.float32)
+    sim = Simulation(freq_max=1e9, domain=(0.02, 0.02, 0), dx=0.001,
+                     dz_profile=profile, boundary="pec", cpml_layers=0)
+    document = design_to_dict(sim)
+    recorded = document["mesh"]["dz_profile"]
+    assert recorded["container"] == container
+    assert recorded["dtype"] == "float32"
+    rebuilt = simulation_from_design(document)
+    assert isinstance(rebuilt._dz_profile, np.ndarray if container == "numpy" else jax.Array)
+    assert rebuilt._dz_profile.dtype == np.dtype("float32")
+    expected_extent = float(np.sum(np.asarray(profile)))
+    assert rebuilt._domain[2] == expected_extent
+    assert np.array_equal(np.asarray(rebuilt._dz_profile), np.asarray(profile))

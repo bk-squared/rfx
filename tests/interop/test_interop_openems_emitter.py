@@ -995,3 +995,14 @@ def test_emitted_single_cell_port_spans_excitation_axis():
     assert port.start_mm == pytest.approx((10, 10, 5))
     assert port.stop_mm == pytest.approx((10, 10, 10))
     assert port.exc_dir == 2
+
+
+def test_msl_width_parameter_changes_only_propagation_span():
+    doc = design_to_dict(_thru(msl=True))
+    narrow = plan_openems_projection(doc, msl_port_w_cells=5).ports
+    wide = plan_openems_projection(doc, msl_port_w_cells=7).ports
+    for sign, a, b in zip((1, -1), narrow, wide):
+        assert a.stop_mm[0] - a.start_mm[0] == pytest.approx(sign * 5 * _THRU_DX / UNIT_M)
+        assert b.stop_mm[0] - b.start_mm[0] == pytest.approx(sign * 7 * _THRU_DX / UNIT_M)
+        assert a.start_mm[1:] == b.start_mm[1:]
+        assert a.stop_mm[1:] == b.stop_mm[1:]
