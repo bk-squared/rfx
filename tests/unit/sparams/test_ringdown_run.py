@@ -844,3 +844,35 @@ def test_wire_port_on_a_magnetic_face_completes(face):
     rep = result.ringdown.report
     assert rep.completed and result.ringdown.s_params is not None, rep.summary()
     assert rep.witness('W0').value <= rd.W0_REL_BAR, rep.summary()
+
+
+@pytest.mark.parametrize("component, legs", [
+    ("ex", (("hz", 1), ("hy", 2))),
+    ("ey", (("hx", 2), ("hz", 0))),
+    ("ez", (("hy", 0), ("hx", 1))),
+])
+def test_port_probe_plan_contains_ampere_loop_nodes(component, legs):
+    from types import SimpleNamespace
+
+    grid = _box("uniform")._build_grid()
+    mid = (4, 4, 2)
+    position = tuple(float(grid.node_of(axis, index)) for axis, index in enumerate(mid))
+    sim = Simulation(freq_max=20e9, domain=(.012, .011, .005), dx=.001, boundary="pec")
+    sim.add_port(position=position, component=component, impedance=50.0, extent=.001,
+                 waveform=PULSE)
+    plan = SimpleNamespace(lane="uniform", grid=grid, wire_entries=sim._ports,
+                           spec=RingdownSpec(), caller="run")
+    keys = set(rd.RingdownRun._plan_probes(plan))
+    for name, axis in legs:
+        back = list(mid)
+        back[axis] -= 1
+        assert (name, mid) in keys
+        assert (name, tuple(back)) in keys
+
+
+def test_w0_relative_error_uses_each_reference_array_peak():
+    reference = np.array([3.0 + 4.0j, 1.0 + 0.0j])
+    rebuilt = np.array([3.0 + 4.0j, 2.0 + 0.0j])
+    assert rd._relative_at_peak(rebuilt, reference) == pytest.approx(1.0 / 5.0)
+    assert rd._relative_at_peak(10 * rebuilt, 10 * reference) == pytest.approx(1.0 / 5.0)
+    assert np.isinf(rd._relative_at_peak([1.0], [0.0]))
