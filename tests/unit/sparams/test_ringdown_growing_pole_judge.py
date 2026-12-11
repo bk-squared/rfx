@@ -186,8 +186,10 @@ def test_zero_residue_and_inactive_channel_do_not_hide_invalid_denominator():
     model = _model([pole], [[0., 1., 1.]])
     inactive = rd.judge_growing_poles(model, 1024, BINS, np.tile([1e-10, np.inf, 1e-10], (len(BINS), 1)))
     active = rd.judge_growing_poles(_model([pole], [[1.]]), 1024, BINS, np.full((len(BINS), 1), 1e-10))
+    assert inactive.status == active.status
     np.testing.assert_allclose(inactive.share_per_bin, active.share_per_bin)
     zero = rd.judge_growing_poles(_model([pole], [[0.]]), 1024, BINS, np.full((len(BINS), 1), 1e-10))
+    assert zero.status == 'pass'
     np.testing.assert_array_equal(zero.share_per_bin, np.zeros(len(BINS)))
     bad = rd.judge_growing_poles(_model([pole], [[1.]]), 1024, BINS, np.zeros((len(BINS), 1)))
     assert bad.status == 'cannot judge'

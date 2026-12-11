@@ -40,6 +40,7 @@ What is pinned here, on both lanes:
 from __future__ import annotations
 
 import hashlib
+import importlib
 import math
 import sys
 
@@ -98,7 +99,7 @@ def _box(lane, *, second_port=False, cells=1, freq_max=20.0e9, pulse=PULSE,
 
 @pytest.mark.parametrize("lane", ["uniform", "graded"])
 def test_identification_memory_uses_stored_bin_peak(lane, monkeypatch):
-    import rfx.ringdown._pencil as pencil
+    pencil = importlib.import_module("rfx.ringdown._pencil")
 
     requested = 20_000_000_123.
     sim = _box(lane, freq_max=requested)
@@ -895,7 +896,8 @@ def test_port_probe_plan_contains_ampere_loop_nodes(component, legs):
 
 def test_w0_relative_error_uses_each_reference_array_peak():
     reference = np.array([3.0 + 4.0j, 1.0 + 0.0j])
-    rebuilt = np.array([3.0 + 4.0j, 2.0 + 0.0j])
-    assert rd._relative_at_peak(rebuilt, reference) == pytest.approx(1.0 / 5.0)
-    assert rd._relative_at_peak(10 * rebuilt, 10 * reference) == pytest.approx(1.0 / 5.0)
+    rebuilt = np.array([3.0 + 4.0j, 1.0 + 9.0j])
+    expected = np.max(np.abs(rebuilt - reference)) / np.max(np.abs(reference))
+    assert rd._relative_at_peak(rebuilt, reference) == pytest.approx(expected)
+    assert rd._relative_at_peak(10 * rebuilt, 10 * reference) == pytest.approx(expected)
     assert np.isinf(rd._relative_at_peak([1.0], [0.0]))
