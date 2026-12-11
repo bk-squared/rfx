@@ -418,3 +418,16 @@ def test_oversized_field_remedy_only_suggests_scaling():
     with pytest.raises(ValueError, match="scale the waveform") as caught:
         guard_float16_source_increment(np.array([1e5]), np.float16, "field")
     assert "declare" not in str(caught.value)
+
+
+def test_material_assembly_retains_float32_for_mixed_fields():
+    from rfx import Box, Simulation
+
+    sim = Simulation(freq_max=10e9, domain=(.006, .006, .006), dx=.001,
+                     boundary="pec", precision="mixed")
+    sim.add_material("lossy", eps_r=2.3, sigma=.12)
+    sim.add(Box((.001, .001, .001), (.005, .005, .005)), material="lossy")
+    materials = sim._assemble_materials(sim._build_grid())[0]
+    for value in (materials.eps_r, materials.sigma, materials.mu_r):
+        assert value.dtype == jnp.float32
+    assert float(materials.sigma.max()) == pytest.approx(.12)

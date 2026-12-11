@@ -790,3 +790,13 @@ def test_a_spine_whose_length_disagrees_with_the_axis_is_refused(axis):
             broken.cells(axis)
 
     assert grid.cells(axis).shape == full.shape
+
+
+def test_padded_spine_preserves_declared_float64_widths():
+    profile = np.array([.00031, .00047, .00029, .00053], dtype=np.float64)
+    grid = make_nonuniform_grid((.002, .002), profile, .0005, cpml_layers=2)
+    expected = np.array([profile[0], profile[0], *profile,
+                         profile[-1], profile[-1], profile[-1]])
+    assert grid.dz_f64.dtype == np.float64
+    np.testing.assert_array_equal(grid.dz_f64, expected)
+    assert np.any(grid.dz_f64 != np.asarray(grid.dz, dtype=np.float64))
