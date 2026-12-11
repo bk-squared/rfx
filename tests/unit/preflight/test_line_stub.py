@@ -390,3 +390,18 @@ def test_coax_permittivity_is_read_between_pin_and_shield():
     assert f.frequency_hz == pytest.approx(299792458/(4*.002*math.sqrt(2.1)), rel=1e-12)
     empty, = line_stub_findings(build(False))
     assert empty.eps_eff == 1.
+
+
+def test_odd_resonance_band_boundaries_include_only_roundoff():
+    from rfx.preflight.line_stub import resonant_odd_orders
+
+    finding, = line_stub_findings(make_sim())
+    frequency = finding.frequency_hz
+    resonance = 3 * frequency
+    lower_edge = 1.5 * resonance
+    upper_edge = resonance / 1.5
+    delta = frequency * 1e-10
+    assert resonant_odd_orders(finding, (lower_edge, lower_edge)) == (3, 5)
+    assert resonant_odd_orders(finding, (lower_edge + delta, lower_edge + delta)) == (5, 5)
+    assert resonant_odd_orders(finding, (upper_edge, upper_edge)) == (3, 3)
+    assert resonant_odd_orders(finding, (upper_edge - delta, upper_edge - delta)) is None
