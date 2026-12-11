@@ -497,3 +497,10 @@ def test_historical_attempt3_cannot_run_with_its_displaced_port():
     sim = _build_coax_msl_transition_sim_attempt3()
     with pytest.raises(ValueError, match="declared ground"):
         sim.compute_coax_msl_transition(**_attempt2_kwargs(1))
+
+
+@pytest.mark.parametrize("trace_width", [(11., 14.), (10., 13.)])
+def test_missing_either_trace_endpoint_is_refused(trace_width):
+    _validate(_model())
+    with pytest.raises(ValueError, match="width node|past the realized conductor width"):
+        _validate(_model(trace_width=trace_width))
