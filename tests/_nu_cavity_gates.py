@@ -7,9 +7,8 @@ These are the gates of the former cv24 cross-validation case, removed
 2026-09-21; the module is kept because
 ``tests/oracle/test_harminv_retained_cavity_records.py``,
 ``tests/unit/nonuniform/test_graded_metric_arrays_independent.py`` and
-``scripts/diagnostics/harminv_cavity_adjudication.py`` judge retained records
-with them. Its pre-declaration, for the derivations, is
-``docs/design_notes/20260902_cv24_nu_cavity_predeclaration.md``.
+the cavity frequency adjudication judge retained records
+with them.
 
 Trimmed 2026-09-21 to the names those three import -- ``CHANNELS``,
 ``PROFILES``, ``declared_modes``, ``identify_modes``, ``estimator_floor``,
@@ -33,7 +32,7 @@ primal Dirichlet operator ``A`` and along the "edge" axis the dual operator
 are ``XY`` and ``YX`` and therefore share their nonzero spectrum), so every
 discrete eigenfrequency is
 
-    sin(omega dt / 2) = (c0 dt / 2) sqrt(mu_x(m) + mu_y(n) + mu_z(l))
+    sin(omega dt / 2) = (c0 dt / 2) sqrt(mu_x(m) + mu_y(n) + mu_z(longitudinal_index))
 
 with ``mu_axis(i)`` the i-th eigenvalue of that axis's 1-D primal operator
 (``mu(0) = 0``). The case's own gate test checked this separation against a
@@ -84,16 +83,16 @@ PROFILES: dict[str, np.ndarray] = {
 
 
 
-def pozar_freq(m: int, n: int, l: int, a: float = A_X, b: float = B_Y, d: float = D_Z) -> float:
-    """f_mnl = (c/2) sqrt((m/a)^2 + (n/b)^2 + (l/d)^2)  [Pozar, re-derived]."""
-    return (C0 / 2.0) * math.sqrt((m / a) ** 2 + (n / b) ** 2 + (l / d) ** 2)
+def pozar_freq(m: int, n: int, longitudinal_index: int, a: float = A_X, b: float = B_Y, d: float = D_Z) -> float:
+    """f_mnl = (c/2) sqrt((m/a)^2 + (n/b)^2 + (longitudinal_index/d)^2)  [Pozar, re-derived]."""
+    return (C0 / 2.0) * math.sqrt((m / a) ** 2 + (n / b) ** 2 + (longitudinal_index / d) ** 2)
 
 
-def mode_name(m: int, n: int, l: int) -> str:
-    """cv14's naming: TM for l = 0 and for the (TE/TM-degenerate) all-nonzero
+def mode_name(m: int, n: int, longitudinal_index: int) -> str:
+    """cv14's naming: TM for longitudinal_index = 0 and for the (TE/TM-degenerate) all-nonzero
     triples, TE when exactly one of m, n is zero."""
-    fam = "TM" if (l == 0 or (m and n and l)) else "TE"
-    return f"{fam}{m}{n}{l}"
+    fam = "TM" if (longitudinal_index == 0 or (m and n and longitudinal_index)) else "TE"
+    return f"{fam}{m}{n}{longitudinal_index}"
 
 
 def declared_modes(band_hz=BAND_HZ, max_index: int = 6, a: float = A_X, b: float = B_Y,
@@ -104,14 +103,14 @@ def declared_modes(band_hz=BAND_HZ, max_index: int = 6, a: float = A_X, b: float
     out = []
     for m in range(max_index + 1):
         for n in range(max_index + 1):
-            for l in range(max_index + 1):
-                if sum(1 for i in (m, n, l) if i == 0) >= 2:
+            for longitudinal_index in range(max_index + 1):
+                if sum(1 for i in (m, n, longitudinal_index) if i == 0) >= 2:
                     continue
-                f = pozar_freq(m, n, l, a, b, d)
+                f = pozar_freq(m, n, longitudinal_index, a, b, d)
                 if band_hz[0] <= f <= band_hz[1]:
-                    out.append({"name": mode_name(m, n, l), "mnl": (m, n, l), "f_hz": f,
-                                "degenerate": bool(m and n and l),
-                                "kz2_share": ((l / d) ** 2) / ((m / a) ** 2 + (n / b) ** 2 + (l / d) ** 2)})
+                    out.append({"name": mode_name(m, n, longitudinal_index), "mnl": (m, n, longitudinal_index), "f_hz": f,
+                                "degenerate": bool(m and n and longitudinal_index),
+                                "kz2_share": ((longitudinal_index / d) ** 2) / ((m / a) ** 2 + (n / b) ** 2 + (longitudinal_index / d) ** 2)})
     out.sort(key=lambda r: r["f_hz"])
     return out
 
@@ -262,21 +261,21 @@ def leapfrog_freq(mu_sum: float, dt: float) -> float:
 
 def lattice_freq(mnl: tuple[int, int, int], dz_profile, dxy: float, dt: float | None = None,
                  a: float = A_X, b: float = B_Y, swap_metrics: bool = False) -> dict:
-    """Exact discrete eigenfrequency of the mode (m, n, l) on the tensor grid
+    """Exact discrete eigenfrequency of the mode (m, n, longitudinal_index) on the tensor grid
     with uniform x/y cells ``dxy`` and the z profile; ``dt`` defaults to the
     grid's own CFL step. Returns the dt-free spatial frequency too."""
-    m, n, l = mnl
+    m, n, longitudinal_index = mnl
     dz = np.asarray(dz_profile, dtype=np.float64)
     nx = int(round(a / dxy))
     ny = int(round(b / dxy))
     mu_x = uniform_mu(dxy, nx, m)
     mu_y = uniform_mu(dxy, ny, n)
-    mu_z = axis_mu(dz, l, swap_metrics)
+    mu_z = axis_mu(dz, longitudinal_index, swap_metrics)
     if dt is None:
         dt = cfl_dt(dxy, dxy, float(dz.min()))
     f_sp = C0 * math.sqrt(mu_x + mu_y + mu_z) / (2 * math.pi)
     f_lf = leapfrog_freq(mu_x + mu_y + mu_z, dt)
-    f_ex = pozar_freq(m, n, l, a, b, float(dz.sum()))
+    f_ex = pozar_freq(m, n, longitudinal_index, a, b, float(dz.sum()))
     return {"f_lattice_hz": f_lf, "f_spatial_hz": f_sp, "f_exact_hz": f_ex, "dt": dt,
             "mu_x": mu_x, "mu_y": mu_y, "mu_z": mu_z,
             "dev_lattice": f_lf / f_ex - 1.0, "dev_spatial": f_sp / f_ex - 1.0,

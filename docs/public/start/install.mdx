@@ -8,16 +8,15 @@ sidebar:
 ## Install
 
 rfx needs Python 3.11 or newer. The PyPI package is `rfx-fdtd`, and the import
-name is `rfx`. Version 2.3.0 is published as a
-[GitHub release](https://github.com/bk-squared/rfx/releases/tag/v2.3.0), with
-no PyPI upload. Install it from the release tag:
+name is `rfx`. Version 2.3.0 is on PyPI and is published as a
+[GitHub release](https://github.com/bk-squared/rfx/releases/tag/v2.3.0):
 
 ```bash
-pip install "git+https://github.com/bk-squared/rfx.git@v2.3.0"
+pip install rfx-fdtd
 ```
 
-PyPI (`rfx-fdtd`) remains at 2.1.0: `pip install "rfx-fdtd>=2.0"`
-installs 2.1.0, not 2.3.0.
+The same release installs from its tag with
+`pip install "git+https://github.com/bk-squared/rfx.git@v2.3.0"`.
 
 These pages describe rfx 2.3.0 (the 2.x release line).
 rfx 1.x (1.7.0 on PyPI) stays installable as
@@ -34,7 +33,7 @@ rfx runs on whatever device JAX finds. For an NVIDIA GPU, install the CUDA
 build of JAX:
 
 ```bash
-pip install "jax[cuda12]" "git+https://github.com/bk-squared/rfx.git@v2.3.0"
+pip install "jax[cuda12]" rfx-fdtd
 python -c "import jax; print(jax.devices())"   # should list a CUDA device
 ```
 
@@ -43,27 +42,20 @@ for CUDA and driver requirements.
 
 ### Optional extras
 
-For 2.3.0, replace `<extra>` below with `optimization`, `visualization`,
-`cad` or `dashboard`:
+Replace `<extra>` below with `optimization`, `visualization`, `cad`,
+`dashboard` or `all`:
 
 ```bash
-pip install "rfx-fdtd[<extra>] @ git+https://github.com/bk-squared/rfx.git@v2.3.0"
+pip install "rfx-fdtd[<extra>]"
 ```
 
-For `all` or `dev`, use a source checkout of `v2.3.0`:
+For the development tools, use a source checkout of `v2.3.0`:
 
 ```bash
 git clone --branch v2.3.0 https://github.com/bk-squared/rfx.git
 cd rfx
-pip install ".[all]"
+pip install -e ".[dev]"
 ```
-
-Or install the development tools in editable mode with
-`pip install -e ".[dev]"` from that checkout.
-
-The `all` extra references the package's other extras, so install it from
-the checkout. Installing `pip install "rfx-fdtd[<extra>]"` from PyPI
-installs 2.1.0.
 
 | Extra | Adds | Needed for |
 |---|---|---|

@@ -39,7 +39,7 @@ from rfx import Simulation
 
 _REPO_ROOT = Path(__file__).resolve().parents[3]
 MATRIX_PATH = _REPO_ROOT / "docs/guides/sparameter_support_matrix.json"
-MANIFEST_PATH = _REPO_ROOT / "scripts/diagnostics/port_external_reference_requirements.json"
+MANIFEST_PATH = _REPO_ROOT / "tests/fixtures/port_external_reference_requirements.json"
 
 GRAD_SAFE = "grad-safe"
 NOT_TRACEABLE = "not-traceable"

@@ -11,8 +11,7 @@ same everywhere: a dielectric that fills the ENTIRE domain (every CPML cell is
 dielectric), so all absorption goes THROUGH dielectric-filled CPML.
 
 Sections (one per scan body; each was its own file before tier 3b of the
-2026-09 test-corpus reorganisation, see
-``docs/design_notes/20260903_test_reorg_tier3b_consolidation.md``):
+2026-09 test-corpus reorganisation):
 
 1. ``rfx/nonuniform.py`` step_fn (#205, NU path) — was
    ``test_nonuniform_cpml_dielectric.py``.

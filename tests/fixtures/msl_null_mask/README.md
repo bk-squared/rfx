@@ -9,8 +9,7 @@ own-cell re-sample silently filled with the laminate.
 Under the contract that board is drawn differently — each foil is a
 zero-thickness sheet ON the laminate face it bounds, and the cavity is four
 cells of laminate with nothing else in it (see
-`tests/locks/test_patch_edgefed_s11_passivity.py` and the redraw's measurement
-in `docs/design_notes/931_migration/T6-RECOMPUTE.md`). The dumps are therefore
+`tests/locks/test_patch_edgefed_s11_passivity.py`). The dumps are therefore
 a **frozen pre-contract record**. They are not regenerated here: this phase
 does no numeric regeneration, and a dump regenerated without renaming would
 lose the provenance that makes it readable.

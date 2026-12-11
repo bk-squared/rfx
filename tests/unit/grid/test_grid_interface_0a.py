@@ -8,8 +8,7 @@ grid's type -- and on the uniform lane it must get the same numbers it gets
 today, to the bit, or the migration of step 0b cannot be judged by bit
 identity.
 
-The judge this file carries is judge (iii) of the design note
-(``docs/design_notes/20260922_nu_grid_core_predeclaration.md``): on a uniform
+On a uniform
 ``Grid``, ``cells`` is constant and ``node_of(i)`` equals the closed form
 ``coords_from_uniform_grid`` uses, bit for bit.
 

@@ -70,9 +70,7 @@ deviation over the three bins:
     ey            4D      2     -0.33333   -0.33333 ... -0.33333  1.9e-05
 
 Re-measured under #931 R8 (VESSL run 369367259310, commit be40dddf,
-``JAX_PLATFORMS=cpu``; producer ``docs/design_notes/931_migration/
-t3_remeasure.py`` case 4, record
-``docs/design_notes/931_migration/t3_remeasure_369367259310.json``). The
+``JAX_PLATFORMS=cpu``; case 4). The
 extents are the ones above because the half-open rule dropped a realized
 cell from each of the old ones (2D, 6D, 2D, 2D); ``n_live``, the expected
 column and the deviations are all where they were, which is the point of

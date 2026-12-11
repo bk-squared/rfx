@@ -1,7 +1,6 @@
 """Falsifiers for the two waveguide S-parameter setup audits (post-v1.8 item 2).
 
-``docs/design_notes/20260905_post_v18_plan_rasterization_preflight_cst.md``
-sections 2-1 and 2-4. Both checks speak in INPUT units — times, lengths,
+Both checks speak in INPUT units — times, lengths,
 indices, and the knob value that changes them — so every number a message
 prints can be recomputed here from the fixture's declared dimensions and the
 grid the runner builds, with no FDTD anywhere in this file.

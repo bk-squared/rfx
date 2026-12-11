@@ -2,14 +2,13 @@
 fine-band displacement, thin metal on a non-uniform axis.
 
 One file per preflight stage (tier 3b of the 2026-09 test-corpus
-reorganisation, see ``docs/design_notes/20260903_test_reorg_tier3b_consolidation.md``).
+reorganisation).
 Sections, each formerly its own file:
 
 1. **Issue #703 campaign statics checks and the #931 realization findings**
    — was ``test_preflight_campaign_statics.py``. The four advisory checks
    derived from a month-long external cross-validation, re-pinned on the
-   lattice ownership contract (issue #931,
-   ``docs/design_notes/20260906_plan_realign_lattice_ownership.md``):
+   lattice ownership contract (issue #931):
    congruent-conductor realization parity (realized PEC EDGE counts),
    the sheet-slot vacuum check (which replaces the #702 live-edge resample
    guard — a sheet owns no cell, so there is nothing to resample), the
