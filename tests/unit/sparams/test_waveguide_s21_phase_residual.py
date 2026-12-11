@@ -152,10 +152,7 @@ def test_the_library_mask_floor_is_the_repos_phase_mask_floor():
     import sys
     from pathlib import Path
 
-    diagnostics = Path(__file__).resolve().parents[3] / "scripts" / "diagnostics"
-    if str(diagnostics) not in sys.path:
-        sys.path.insert(0, str(diagnostics))
-    from build_waveguide_band_broad_e5_phase_envelope import (  # type: ignore
+    from tests._waveguide_phase_limits import (  # type: ignore
         PHASE_MAG_FLOOR,
     )
     assert WAVEGUIDE_PHASE_MAG_FLOOR == float(PHASE_MAG_FLOOR)

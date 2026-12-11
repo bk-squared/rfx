@@ -413,7 +413,7 @@ def _validate_cfg_port_inside_pec(self, _w, dx: float) -> None:
             PreflightWarning(
                 f"Port/source/probe at {pos} ({component}) is frozen "
                 f"by realized PEC geometry {names}: {what} (lattice "
-                f"ownership contract in docs/design_notes/20260906_plan_realign_lattice_ownership.md). Field will be zero. "
+                f"ownership contract). Field will be zero. "
                 f"Move it off the conductor, or drive/read a "
                 f"component the conductor leaves live (the normal E "
                 f"through a sheet plane; tangential H beside a sheet).",

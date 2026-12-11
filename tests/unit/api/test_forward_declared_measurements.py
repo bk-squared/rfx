@@ -54,3 +54,19 @@ def test_forward_declared_flux_material_gradient(path):
     gradient = np.asarray(jax.grad(loss)(eps))
     assert np.isfinite(gradient).all()
     assert np.any(gradient != 0)
+
+
+def test_graded_override_uses_nodes_not_profile_cells():
+    from rfx import Simulation
+
+    sim = Simulation(freq_max=10e9, domain=(.006, .005, .004), dx=.001,
+                     boundary="pec", dz_profile=np.full(4, .001))
+    sim.add_source((.003, .002, .001), "ez", amplitude_kind="field")
+    sim.add_probe((.003, .002, .001), "ez")
+    correct = jnp.ones((7, 6, 5))
+    result = sim.forward(eps_override=correct, n_steps=4, skip_preflight=True,
+                         checkpoint=False)
+    assert np.any(np.asarray(result.time_series) != 0)
+    with pytest.raises(ValueError, match="eps_override"):
+        sim.forward(eps_override=jnp.ones((7, 6, 4)), n_steps=4,
+                    skip_preflight=True, checkpoint=False)

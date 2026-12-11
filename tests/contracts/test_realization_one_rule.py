@@ -1545,3 +1545,13 @@ def test_conformal_waveguide_result_evaluates_same_integral_and_open_area_as_run
     assert row.open_area_m2 is not None
     assert lane_row.label in table.judged
     assert not [f for f in table.findings if "not evaluated: conformal" in str(f)]
+
+
+def test_absorber_continued_bound_ends_at_physical_wall():
+    sim = Simulation(freq_max=1e9, domain=(10*D,)*3, dx=D,
+                     boundary="cpml", cpml_layers=2, snap="declared")
+    sim.add_material("glass", eps_r=2.)
+    sim.add(Box((2*D, 2*D, 2*D), (12*D, 6*D, 6*D)), material="glass")
+    row = sim.realized_geometry().realization_table.row("geometry[0]")
+    assert "x-hi" in row.continued_faces
+    assert row.axes[0].bounds_m[1] == pytest.approx(10*D)

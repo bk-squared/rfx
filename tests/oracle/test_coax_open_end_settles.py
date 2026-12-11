@@ -41,7 +41,7 @@ import numpy as np
 
 from tests import _chain_battery_drift as drift
 
-DRIVER = "scripts/diagnostics/coax_chain_battery_measure.py"
+DRIVER = "tests/_coax_chain_battery.py"
 RUNG = 4
 BOARD_M = (0.008, 0.008, 0.025)
 RECORD_UNITS = (12.0, 24.0)

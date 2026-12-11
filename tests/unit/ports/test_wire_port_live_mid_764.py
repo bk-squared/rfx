@@ -142,3 +142,21 @@ def test_eager_wire_dump_counts_only_live_edges(monkeypatch):
     result = probes.extract_s_matrix_wire(grid, init_materials(grid.shape), [port], FREQS, 1,
                                           pec_edge_masks=tuple(mask), return_vi_dump=True)
     np.testing.assert_array_equal(result.port_cell_counts, [1])
+
+
+def test_graded_wire_keeps_transverse_pec_edges_and_live_midpoint():
+    from rfx.model.conductors import realized_conductors
+    from rfx.model.graded_ports import assemble_graded_ports
+
+    sim = _build(True)
+    grid = sim._build_nonuniform_grid()
+    root = realized_conductors(sim, grid, nonuniform=True)
+    before = tuple(np.asarray(edge).copy() for edge in root.pec_edges)
+    result = assemble_graded_ports(sim, grid, root.materials, root.materials, root,
+                                   pec_edge_masks=root.pec_edges, sizing_n=2,
+                                   lane="run_nonuniform", s_param_freqs=FREQS)
+    for actual, expected in zip(result.conductors.pec_edges[:2], before[:2]):
+        np.testing.assert_array_equal(actual, expected)
+    spec, = result.port_specs
+    assert spec["live_cells"] == ((6, 6, 6),)
+    assert (spec["mid_i"], spec["mid_j"], spec["mid_k"]) == (6, 6, 6)

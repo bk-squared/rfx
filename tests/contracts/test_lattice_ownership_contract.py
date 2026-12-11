@@ -1,6 +1,5 @@
 """#931 lattice ownership contract — the pre-declared battery (design note §5).
 
-Normative source: ``docs/design_notes/20260906_plan_realign_lattice_ownership.md``.
 One sentence covers every conductor: **an E component is PEC iff its own
 location is inside the closed conductor region**, evaluated for a 3-D
 (volume), 2-D (sheet) and 1-D (wire) region on the Yee lattice.

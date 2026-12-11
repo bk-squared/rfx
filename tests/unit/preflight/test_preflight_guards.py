@@ -3,7 +3,7 @@ thresholds, false-positive refinements, structured records + setup guards,
 TFSF + lumped RLC.
 
 One file per preflight stage (tier 3b of the 2026-09 test-corpus
-reorganisation, see ``docs/design_notes/20260903_test_reorg_tier3b_consolidation.md``).
+reorganisation).
 This file replaces three entries of the ``guards-and-preflight`` PR lane
 (``.github/workflows/pr-tests.yml``). Sections, each formerly its own file:
 
@@ -261,8 +261,8 @@ def test_compute_waveguide_s_matrix_rejects_unnormalized_nu():
 def test_compute_waveguide_s_matrix_dispatches_nu_when_normalized():
     """With ``normalize=True`` and single-mode ports, the NU lane runs
     end-to-end (CPML-on-PEC-axis fix lands).  This is the regression
-    that locks in the dispatch wiring; numeric accuracy is exercised
-    by ``scripts/nu_vs_uniform_slab_cost_accuracy.py``.
+    that locks in the dispatch wiring; numeric accuracy is not checked
+    here.
     """
     sim = _build_wr90_slab_nu_sim(dx_fine=0.5e-3)
     res = sim.compute_waveguide_s_matrix(num_periods=2, normalize=True)
@@ -419,9 +419,13 @@ def test_thin_pec_strip_with_4_cell_y_silent_on_volume_warning():
     sim = Simulation(freq_max=10e9, domain=(LX, LY, LZ), dx=DX,
                      cpml_layers=4)
     sim.add_source((LX/2, LY/2, 0.0005), "ez")
-    assert np.allclose(np.array((LX, 0.0035 - 0.0015, 0.0015 - 0.001)) / DX, (60, 4, 1)), "The strip occupies 60 by 4 by 1 cells."
     sim.add(Box((0.0, 0.0015, 0.001), (LX, 0.0035, 0.0015)),
             material="pec")
+    grid = sim._build_grid()
+    strip = sim._geometry[-1].shape
+    lo = grid.position_to_index(strip.corner_lo)
+    hi = grid.position_to_index(strip.corner_hi)
+    assert tuple(b - a for a, b in zip(lo, hi)) == (60, 4, 1), "The strip occupies 60 by 4 by 1 cells."
     issues = _issues(sim)
     assert not _has(issues, "volume under-resolved"), (
         f"thin PEC strip (1 cell in z) must not fire volume warning; "
