@@ -121,7 +121,7 @@ def test_smooth_grading_noop_when_already_smooth():
     cells = [0.5e-3] * 4 + [1.0e-3] * 4
     assert cells[4] / cells[3] > 1.3, "the 0.5 mm to 1.0 mm transition is a cell ratio of 2.0, above max_ratio 1.3"
     result = smooth_grading(cells, max_ratio=1.3)
-    assert len(result) >= len(cells)
+    assert len(result) > 8
     uniform = [1.0e-3] * 10
     result_u = smooth_grading(uniform, max_ratio=1.3)
     assert len(result_u) == 10
@@ -194,7 +194,6 @@ def test_dz_profile_grading_warning():
     from rfx import Simulation
 
     dz_profile = [0.1e-3] * 3 + [2.0e-3] * 3
-    assert abs(dz_profile[3] / dz_profile[2] - 20.0) < 1e-9, "the 0.1 mm to 2.0 mm step is a 20x cell ratio"
     with warnings.catch_warnings(record=True) as w:
         warnings.simplefilter("always")
         Simulation(
