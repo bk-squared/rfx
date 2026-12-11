@@ -574,7 +574,7 @@ def test_field_softmax_float32_beta_overflow_boundary():
     field = np.float32(1e-11)
     energy = float(field) ** 2
     threshold = float(np.finfo(np.float32).max) * energy
-    result = _fake_result(p=jnp.asarray([field], dtype=jnp.complex64))
+    result = _fake_result(p=jnp.asarray([field, field], dtype=jnp.complex64))
     for beta in (threshold / 2, threshold * 2):
         value = float(field_softmax('p', beta=beta)(result))
         assert np.isfinite(value)
