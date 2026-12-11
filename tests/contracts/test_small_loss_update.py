@@ -1,60 +1,56 @@
 """Working-precision loss coefficients and public electric-update contracts."""
 
 import hashlib
+import inspect
 import json
 import os
 import platform
 from pathlib import Path
-from unittest.mock import patch
 
 import jax
 import jax.numpy as jnp
 import numpy as np
 import pytest
 
-from rfx import Box, GaussianPulse, Simulation
+from rfx import Box, GaussianPulse, Simulation, SnapshotSpec
 from tests.locks.test_runner_split_bit_identity import _digest, _observable
 
 PARENT = 'bb8656f6c94ab1e44ada0e17a8229d1559c7ac0d'
 FIELDS = ('ex', 'ey', 'ez', 'hx', 'hy', 'hz')
 
 
+PROBE_POINTS = (('lossy', (.002, .004, .002)),
+                ('lossless', (.006, .004, .002)),
+                ('interface_left', (.0035, .004, .002)),
+                ('interface_right', (.0045, .004, .002)))
+
+
 def _box(graded, sigma):
     options = dict(dz_profile=np.array([.0008, .0011, .0011, .001])) if graded else {}
     sim = Simulation(freq_max=10e9, domain=(.008, .008, .004), dx=.001,
                      boundary='pec', precision='float32', **options)
-    sim.add_material('dielectric', eps_r=4., sigma=sigma)
+    sim.add_material('dielectric', eps_r=4., sigma=0.)
     sim.add(Box((0., 0., 0.), (.008, .008, .004)), material='dielectric')
+    sim.add_material('lossy', eps_r=4., sigma=sigma)
+    sim.add(Box((0., 0., 0.), (.004, .008, .004)), material='lossy')
     sim.add_source((.003, .004, .002), 'ez', amplitude_kind='field',
                    waveform=GaussianPulse(f0=5e9, bandwidth=.8))
-    sim.add_probe((.005, .004, .002), 'ez')
+    for _, point in PROBE_POINTS:
+        sim.add_vector_probe(point)
     return sim
 
 
 def _solve(graded, sigma, entry):
-    import rfx.stepping.graded_loop as loop
-    import rfx.runners.uniform_forward as uniform
-    original = loop._assemble_nu_result
-    states = []
-
-    def observe(setup, final, *args, **kwargs):
-        states.append(final['fdtd'])
-        return original(setup, final, *args, **kwargs)
-
-    original_uniform = uniform.pack_uniform_forward_result
-
-    def observe_uniform(sim, grid, result, **kwargs):
-        states.append(result.state)
-        return original_uniform(sim, grid, result, **kwargs)
-
-    with (jax.enable_x64(False), patch.object(loop, '_assemble_nu_result', observe),
-          patch.object(uniform, 'pack_uniform_forward_result', observe_uniform)):
+    with jax.enable_x64(False):
         sim = _box(graded, sigma)
         result = (sim.run(n_steps=24, compute_s_params=False, skip_preflight=True)
                   if entry == 'run' else sim.forward(n_steps=24, checkpoint=False,
                                                    skip_preflight=True))
-        state = states[-1] if graded or entry == 'forward' else result.state
-        return {name: np.asarray(getattr(state, name)) for name in FIELDS}
+        series = np.asarray(result.time_series)
+        assert series.shape == (24, len(PROBE_POINTS) * len(FIELDS))
+        return {f'{region}.{component}': series[:, i * len(FIELDS) + j]
+                for i, (region, _) in enumerate(PROBE_POINTS)
+                for j, component in enumerate(FIELDS)}
 
 
 def _lossless_snapshot(graded):
@@ -82,7 +78,7 @@ def _provenance():
 
 
 @pytest.mark.parametrize('graded', [False, True], ids=['uniform', 'graded'])
-def test_lossless_parent_fields(graded):
+def test_lossless_parent_probe_series(graded):
     """A baseline is usable only after two separate parent processes agree."""
     directory = os.environ.get('RFX_SMALL_LOSS_PARENT_DIR')
     if not directory:
@@ -99,11 +95,34 @@ def test_lossless_parent_fields(graded):
 
 
 @pytest.mark.parametrize('graded', [False, True], ids=['uniform', 'graded'])
-def test_lossy_run_forward_fields(graded):
+def test_lossy_run_forward_probe_series(graded):
     actual = _solve(graded, .002, 'run')
-    assert any(np.any(actual[name] != 0) for name in FIELDS[:3])
-    assert any(np.any(actual[name] != 0) for name in FIELDS[3:])
+    assert any(np.any(values != 0) for name, values in actual.items() if name.split('.')[1] in FIELDS[:3])
+    assert any(np.any(values != 0) for name, values in actual.items() if name.split('.')[1] in FIELDS[3:])
     _assert_bytes(actual, _solve(graded, .002, 'forward'))
+
+
+@pytest.mark.parametrize('graded', [False, True], ids=['uniform', 'graded'])
+def test_lossy_run_forward_last_snapshot(graded):
+    if 'snapshot' not in inspect.signature(Simulation.forward).parameters:
+        pytest.skip('forward(snapshot=) arrives with rfx-archive#1590')
+    frames = []
+    with jax.enable_x64(False):
+        for entry in ('run', 'forward'):
+            sim = _box(graded, .002)
+            grid = sim.freeze_mesh()
+            spec = SnapshotSpec(interval=24, components=FIELDS, slice_axis=2,
+                                slice_index=grid.position_to_index((.002, .004, .002))[2])
+            kwargs = dict(n_steps=24, snapshot=spec, skip_preflight=True)
+            if entry == 'run':
+                kwargs['compute_s_params'] = False
+            else:
+                kwargs['checkpoint'] = False
+            result = getattr(sim, entry)(**kwargs)
+            assert set(result.snapshots) == set(FIELDS)
+            assert all(np.shape(result.snapshots[name])[0] == 1 for name in FIELDS)
+            frames.append({name: np.asarray(result.snapshots[name][-1]) for name in FIELDS})
+    _assert_bytes(*frames)
 
 
 @pytest.mark.parametrize('dtype', [np.float32, np.float64])
