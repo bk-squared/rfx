@@ -102,3 +102,22 @@ def test_grid_tem_builder_preserves_periodic_conductor_cells(monkeypatch, axis):
     with pytest.raises(ReachedPeriodicMask):
         build_coaxial_tem_plane_source_specs(grid=grid, port=sim._coaxial_ports[0],
             n_steps=2, pec_cell_mask=cells)
+
+
+@pytest.mark.parametrize('offset', [-2, 2])
+def test_reference_plane_offset_moves_source_and_reference_node(offset):
+    from rfx.model.coax_stamp import _coaxial_port_geometry
+    from rfx.sources.coaxial_port import build_coaxial_tem_plane_source_specs
+
+    sim = _sim()
+    grid = sim._build_grid()
+    port = sim._coaxial_ports[0]
+    pin_center = _coaxial_port_geometry(grid, port)[3]
+    expected = grid.position_to_index(pin_center)[2] + offset
+    spec = build_coaxial_tem_plane_source_specs(
+        grid=grid, port=port, n_steps=2,
+        reference_plane_axial_index_offset=offset)
+    assert spec.plane_axial_index == expected
+    assert spec.electric_sources and spec.magnetic_sources
+    assert {source.k for source in spec.electric_sources} == {expected + 1}
+    assert {source.k for source in spec.magnetic_sources} == {expected}

@@ -374,3 +374,22 @@ def test_refused_under_user_jit(path, kind, entry, eps, debye, exception, fragme
     except Exception as error:
         evidence.update(status='fail', **_error_details(error))
         raise
+
+
+@pytest.mark.distributed
+@pytest.mark.parametrize('debye', [False, True])
+def test_passive_graded_port_override_pole_admission(debye):
+    from dataclasses import replace
+
+    path = 'multi-graded'
+    sim = _scene(path, 'lumped', debye=debye)
+    sim._ports[0] = replace(sim._ports[0], excite=False)
+    sim.add_source((15.2e-3, 7.3e-3, 6.2e-3), 'ez',
+                   waveform=GaussianPulse(f0=5.1e9, bandwidth=.9))
+    eps = _input_eps(sim, path)
+    if debye:
+        with pytest.raises(NotImplementedError, match='port overrides on Debye/Lorentz live edges'):
+            _call(sim, path, 'forward', eps)
+    else:
+        channels, _ = _call(sim, path, 'forward', eps)
+        assert all(np.all(np.isfinite(np.asarray(values))) for values in channels.values())
