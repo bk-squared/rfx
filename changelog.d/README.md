@@ -4,8 +4,8 @@
 appended to the same `## [Unreleased]` block of one 5500-line file, so any two
 concurrent PRs conflicted on text adjacency alone (#934). Entries are written
 here instead — one file per PR, so two PRs never touch the same file — and
-assembled into `CHANGELOG.md` at release time. The numbered Markdown fragments
-in this folder are the pending release entries.
+assembled into `CHANGELOG.md` at release time. The Markdown fragments in this
+folder (other than this README) are the pending release entries.
 
 ## Naming
 

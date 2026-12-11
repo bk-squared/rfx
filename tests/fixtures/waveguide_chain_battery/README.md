@@ -47,8 +47,13 @@ historical delta and must not justify widening either value.
 
 All four battery artifacts are written by the measurement driver
 `tests/_waveguide_fd_samples.py` (one JSON per case persisted as it
-finishes, then assembled) and currently exercised by
-`tests/oracle/test_waveguide_chain_battery_v18_close.py`. The former schema-1
+finishes, then assembled). `fixture.json` is read by
+`tests/oracle/test_waveguide_chain_battery_closure.py` and
+`tests/unit/sparams/test_waveguide_reciprocity_advisory.py`; the schema-4
+`fixture_931_…` file (through `tests/_waveguide_chain_battery_enforcement.py`) and
+`fixture_1012_…` by `tests/oracle/test_waveguide_chain_battery_v18_close.py`;
+`fixture_v18_close.json` and `fixture_guide_cell_aperture.json` are records no test
+reads. The former schema-1
 and schema-2 replay modules are no longer in this tree. Each run's pre-declaration
 and the builder `tests/_waveguide_chain_battery_fixture.py` were committed first (PR #861 for
 run 1, PR #891 for run 2, the closing note at `10b39787` for run 3, and the amended
@@ -87,7 +92,7 @@ archived byte for byte at the path and commit above. Historical enforcement
 hashes, tolerances, AD/FD, ladder and plane-shift replay records also remain unchanged.
 
 The source run used `_measure_cell(dut, rung, lane)` in
-the lab's private records for all three rungs and both
+a test module since removed (it remains in this repository's history) for all three rungs and both
 normalizations. The new record stores source JSON hashes and per-cell run IDs
 and commits; its filename names the run supplying the six replacement slab cells.
 SHA-256: `90ac2c88a7686baa888f9b7de5f0d145a81e89d3d153a25a235bf45e463ee74b`.

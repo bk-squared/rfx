@@ -7,7 +7,7 @@ DFT on the wire lane"). That correction moves the very number the ladder reads:
 the dx rung's own `sv_max` to the digit. The ladder therefore had to be re-read
 before issue #819's verdict C could be closed.
 
-**Nothing in `../` is overwritten.** The pre-#897 rungs, `../verdict.json` remain
+**Nothing in `../` is overwritten.** The pre-#897 rungs and `../verdict.json` remain
 the historical record; the former replay gate is no longer in this tree. This directory is the
 post-correction record alongside it.
 
@@ -74,6 +74,6 @@ is 1.0, both untouched; every post-#897 `sv_max` sits below both.
 
 `verdict.json`'s `validity_gates.G1_pass` reads `false` because the pre-declaration's
 G1 constant (1.003227) is the pre-correction battery number. That constant is left
-untouched in the producer, the adjudicator and the replay test; the restated gate
+untouched in the producer and the adjudicator; the restated gate
 against #897's corrected reference (0.998896) is in `verdict.json`
 under `G1_restated_post897` and passes at 1.35e-8. G2–G5 pass as written.

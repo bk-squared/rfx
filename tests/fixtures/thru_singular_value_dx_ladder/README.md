@@ -56,9 +56,8 @@ adjudication and validity witnesses for the three committed rung files.
 
 Not a re-capture target: the pre-declaration allows one run (R2, RF/EM threshold), and
 that run is this one. A new ladder is a new pre-declaration with its own fixture
-directory. The producer command, for the record:
-the retired ladder measurement command
-under `JAX_ENABLE_X64=0`; dx/4 on the GPU lane only.
+directory. The producer, now retired, ran under `JAX_ENABLE_X64=0`; dx/4 on the GPU
+lane only.
 
 ## The extractor these files were measured on has since been corrected — see `post_897/`
 
@@ -67,8 +66,7 @@ correction for the H-derived port current DFT on the wire lane). That correction
 the observable this ladder reads: it records the same battery THRU going
 `sv_max 1.003227 -> 0.998896`, and 1.003227 is the dx rung's own `sv_max` to the digit.
 
-These files stay as they are — they are the historical record, and the replay gate
-locks them. The re-read on the corrected extractor is a SEPARATE record in
+These files stay as they are — they are the historical record. The re-read on the corrected extractor is a SEPARATE record in
 [`post_897/`](post_897/README.md) (VESSL run 369367258720, rfx `f5ee3b59`, same producer
 md5, same ladder fences), with its own `verdict.json` computed by the same
 pre-declared adjudication procedure. Cite `post_897/` for anything about the live

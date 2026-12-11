@@ -121,5 +121,5 @@ See `FINDINGS.md` and `MUTATIONS.md` for short review summaries.
 runs comparisons; `reporting.py` formats findings. `worker.py` and
 `worker_client.py` isolate CPU subprocesses, and `conftest.py` supplies fixtures.
 `test_matrix.py` runs the matrix; the other test modules check conductors,
-sources, constant profiles, field scaling, float64, slab views, device occupancy
-and worker lifecycle. `__init__.py` marks the test package.
+sources, constant profiles, field scaling, float64, slab views, device occupancy,
+the controls, the published keep set the step reads, and worker lifecycle. `__init__.py` marks the test package.
