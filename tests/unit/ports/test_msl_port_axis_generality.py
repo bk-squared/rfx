@@ -263,7 +263,6 @@ def test_graded_mesh_probe_ladder_reads_its_own_axis_profile():
                           np.full(20, 5e-4)])
     dyp = np.concatenate([np.full(15, 5e-4), np.full(30, 2.5e-4),
                           np.full(15, 5e-4)])
-    assert dxp[0] == dxp[-1] == dyp[0] == dyp[-1] == 5e-4, "boundary cells must equal dx for interior refinement"
     g = make_nonuniform_grid(
         domain_xy=(float(np.sum(dxp)), float(np.sum(dyp))),
         dz_profile=np.full(24, 5e-4), dx=5e-4, cpml_layers=8,

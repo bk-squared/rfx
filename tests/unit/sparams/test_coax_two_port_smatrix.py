@@ -273,7 +273,6 @@ def test_planted_voltages_recover_known_asymmetric_s_matrix():
     BETA_SECOND_RAD_PER_M = 50.0
     BETA_THIRD_RAD_PER_M = 65.0
     gamma = 1j * np.array([BETA_FIRST_RAD_PER_M, BETA_SECOND_RAD_PER_M, BETA_THIRD_RAD_PER_M])
-    assert np.all(gamma.real == 0) and np.unique(gamma.imag).size == n_f, "Synthetic propagation must be lossless with a distinct beta at every frequency"
     v_top_by_drive, v_bot_by_drive = _plant_two_port_voltages(
         a_true, b_true, gamma=gamma)
 

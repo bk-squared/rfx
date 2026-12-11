@@ -812,7 +812,6 @@ def _touching_box():
 
 
 def _inset_box():
-    assert min(NA - 10, NB - 8, NZ - 7) >= 2, 'Inset box requires at least two vacuum cells before every face.'
     return Box((3 * DP_DX, 3 * DP_DX, 3 * DP_DX), (10 * DP_DX, 8 * DP_DX, 7 * DP_DX))
 
 
@@ -847,6 +846,11 @@ def test_inset_structure_stays_quiet():
                      lorentz_poles=[LorentzPole(omega_0=W0, delta=W0 / 120.0,
                                                 kappa=3.0 * W0 ** 2)])
     sim.add(_inset_box(), material="slab")
+    grid = sim._build_grid()
+    box = sim._geometry[-1].shape
+    lo = grid.position_to_index(box.corner_lo)
+    hi = grid.position_to_index(box.corner_hi)
+    assert lo == (11, 11, 11) and hi == (18, 16, 15), "Inset box leaves vacuum before all six faces."
     assert _findings(sim) == []
 
 
