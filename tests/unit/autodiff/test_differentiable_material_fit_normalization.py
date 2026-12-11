@@ -15,9 +15,30 @@ import jax.numpy as jnp
 import pytest
 
 from rfx.differentiable_material_fit import (
+    _default_lorentz_guess,
     _normalize_probe_spectra,
     differentiable_material_fit,
 )
+
+
+def test_default_lorentz_poles_have_stated_strength_and_quality():
+    poles = _default_lorentz_guess(np.array([1e9, 10e9]), 2)
+    for pole in poles:
+        assert pole.omega_0 / (2 * pole.delta) == pytest.approx(10.0)
+        assert pole.kappa / pole.omega_0 ** 2 == pytest.approx(1.0)
+
+
+def test_reference_normalization_floors_small_spectra_and_preserves_phase():
+    import jax
+
+    floor = 1e-30
+    with jax.experimental.enable_x64():
+        raw = jnp.asarray([[floor, floor, 1 + 1j, 0],
+                           [0.5 * floor, 2j * floor, 1j, 0]], dtype=jnp.complex128)
+        result = _normalize_probe_spectra(
+            raw, 1, (1, 1, 4), normalization="reference_probe", reference_probe=1
+        )
+        np.testing.assert_allclose(np.asarray(result)[0, 0], [1, -0.5j, 1 - 1j, 0], rtol=1e-6)
 
 
 def _synthetic_raw(seed=7, n_probes=3, n_freqs=8):
