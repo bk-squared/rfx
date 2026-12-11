@@ -553,13 +553,15 @@ def _extract_identification(series, dt, n_start, n_stop, *, freq_max, guard,
 def _identify_completion_poles(*args, **kwargs):
     """Canonical extracted joint poles, completion mask and roles."""
     from rfx.measurement.ringdown_joint import identify_completion_poles
-    return identify_completion_poles(*args, **kwargs)
+    import sys
+    return identify_completion_poles(*args, context=sys.modules[__name__], **kwargs)
 
 
 def _identify(*args, **kwargs):
     """Shared identification and role-specific joint coefficient tables."""
     from rfx.measurement.ringdown_joint import identify
-    return identify(*args, **kwargs)
+    import sys
+    return identify(*args, context=sys.modules[__name__], **kwargs)
 
 
 class TwoWindowWitness(NamedTuple):

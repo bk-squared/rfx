@@ -320,6 +320,8 @@ CONSTRUCTOR_EXCEPTIONS = {
 }
 
 SIGMA_READS = {
+    ('rfx/measurement/ringdown_joint.py', 'expand_model_channels', 'record'): (1, 'JointCoefficients conditional residue uncertainty, not material conductivity'),
+    ('rfx/measurement/ringdown_joint.py', 'gradient_boundary', 'record'): (2, 'JointCoefficients conditional residue uncertainty, not material conductivity'),
     ('rfx/_internal/_realized.py', 'scalar_electric', 'materials'): (1, 'arithmetic into coefficient / observed scalar operands'),
 
     ('rfx/api/_compile.py', '_CompileMixin._has_pec_to_conform', 'self._resolve_material(e.material_name)'): (1, 'declared material returned by _resolve_material / specification mapping in this file; not assembled cells'),

@@ -331,7 +331,8 @@ def test_refusal_pickle_round_trip(monkeypatch, stage, bound):
     assert type(exc) is rd.IdentificationMemoryRefused
     assert type(exc).__module__ == 'rfx.ringdown'
     assert exc.__dict__ == caught.value.__dict__ and str(exc) == str(caught.value)
-    assert exc.stage == stage and str(exc).startswith('identification would need ')
+    prefix = 'joint-pole-capacity: ' if stage == 2 else ''
+    assert exc.stage == stage and str(exc).startswith(prefix + 'identification would need ')
     if stage == 2:
         assert (exc.n_win, exc.Nd, exc.C, exc.L, exc.M, exc.k, exc.r) == (60, 60, 1, 19, 41, 19, 19)
         assert (exc.needed_bytes, exc.bound_bytes) == (FACTOR1_STAGE2, FACTOR1_BOUND)

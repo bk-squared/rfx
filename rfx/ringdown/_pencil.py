@@ -64,14 +64,16 @@ class IdentificationMemoryRefused(RfxRefusal):
     def __reduce__(self):
         dimensions = {name: getattr(self, name) for name in ("n_win", "Nd", "C", "L", "M", "k", "r")}
         return (_restore_memory_refusal, (self.stage, self.needed_bytes, self.bound_bytes,
-                                         dimensions, self.unresolved, self.cause, self.block))
+                                         dimensions, self.unresolved, self.cause, self.block, self.args))
 
 
 def _restore_memory_refusal(stage, needed_bytes, bound_bytes, dimensions,
-                            unresolved=False, cause="count", block=None):
+                            unresolved=False, cause="count", block=None, args=None):
     refusal = IdentificationMemoryRefused(stage, needed_bytes, bound_bytes, **dimensions)
     if unresolved:
         refusal._mark_unresolved(cause, block)
+    if args is not None:
+        refusal.args = args
     return refusal
 
 

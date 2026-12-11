@@ -24,7 +24,9 @@ def test_stopband_content_accuracy(level, noise):
     y = v@np.array([[1.], [level]])+noise/np.sqrt(2)*(
         rng.normal(size=(n, 1))+1j*rng.normal(size=(n, 1)))
     record = fit_joint_coefficients(y, s, dt, factors, 0, rd._decimate(y, factors),
-                                   np.array([0, 1]), np.array([True, False]))
+                                   np.array([0, 1]), np.array([True, False]),
+                                   fit_host=rd._fit_host_residue_domain,
+                                   memory_bound=rd.IDENTIFY_MEMORY_BOUND_BYTES)
     bins = np.array([.007, .072504])
     z = s[1]-2j*np.pi*bins
     truth = np.exp(-s[1]*(n-1))*np.expm1(n*z)/np.expm1(z)*level
@@ -49,7 +51,7 @@ def test_callback_joint_roles_and_capacity():
 
 def test_joint_tables_and_moving_raw_derivative():
     """Both signs share J; independent raw LS tangents include residual motion."""
-    from rfx.measurement.ringdown_joint import traced_raw
+    from rfx.ringdown._jax import traced_raw
 
     n, dt = 1200, .01
     s = np.array([-.11+2j*np.pi, .03+1.3j*np.pi])

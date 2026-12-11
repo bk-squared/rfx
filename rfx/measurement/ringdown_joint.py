@@ -40,9 +40,9 @@ class JointPoleExtraction(tuple):
         return value
 
 
-def extracted_joint(found, guard, n_record, unit_tol):
+def extracted_joint(found, guard, n_record, unit_tol, *, context):
     """One pencil's guarded K followed by every finite discarded-growing G."""
-    from rfx import ringdown as rd
+    rd = context
     from rfx.measurement.ringdown_resolution import completion_poles
 
     lam, _rank, growing, _invalid, _singular = found.extracted
@@ -57,13 +57,13 @@ def extracted_joint(found, guard, n_record, unit_tol):
 
 
 def identify_completion_poles(series, dt, n_start, n_stop, *, n_record, freq_max,
-                              guard=.9, sv_rel=1e-6, unit_tol=1e-6):
+                              guard=.9, sv_rel=1e-6, unit_tol=1e-6, context):
     """Return J, its tail mask and role without a reporting residue refit."""
-    from rfx import ringdown as rd
+    rd = context
 
     found = rd._extract_identification(series, dt, n_start, n_stop,
         freq_max=freq_max, guard=guard, sv_rel=sv_rel, unit_tol=unit_tol)
-    s, complete, role, _ = extracted_joint(found, guard, n_record, unit_tol)
+    s, complete, role, _ = extracted_joint(found, guard, n_record, unit_tol, context=rd)
     try:
         rd._check_identification_memory(len(found.window), found.retained.shape, r=len(s),
             bound=rd.IDENTIFY_MEMORY_BOUND_BYTES, pencil_parameter=rd.PENCIL_PARAMETER)
@@ -74,14 +74,14 @@ def identify_completion_poles(series, dt, n_start, n_stop, *, n_record, freq_max
 
 
 def identify(series, dt, n_start, n_stop, *, freq_max, guard=.9,
-             sv_rel=1e-6, unit_tol=1e-6, svd='full'):
+             sv_rel=1e-6, unit_tol=1e-6, svd='full', context):
     """Fit both objectives once on J; D1 keeps the old kept-only completion."""
-    from rfx import ringdown as rd
+    rd = context
 
     found = rd._extract_identification(series, dt, n_start, n_stop,
         freq_max=freq_max, guard=guard, sv_rel=sv_rel, unit_tol=unit_tol, svd=svd)
     win, retained, factors, D, dt, freq_max, n_start, extracted = found
-    s, complete, role, dropped = extracted_joint(found, guard, len(series), unit_tol)
+    s, complete, role, dropped = extracted_joint(found, guard, len(series), unit_tol, context=rd)
     nk = int(np.sum(role == 0))
     try:
         if factors:
@@ -93,7 +93,8 @@ def identify(series, dt, n_start, n_stop, *, freq_max, guard=.9,
     except rd.IdentificationMemoryRefused as exc:
         exc.args = (f'joint-pole-capacity: {exc}',)
         raise
-    record = fit_joint_coefficients(win, s, dt, factors, n_start, retained, role, complete)
+    record = fit_joint_coefficients(win, s, dt, factors, n_start, retained, role, complete,
+        fit_host=rd._fit_host_residue_domain, memory_bound=rd.IDENTIFY_MEMORY_BOUND_BYTES)
     filtered, raw, reference = record.filtered, record.raw, record.reference
     c = filtered[:nk]*np.exp(-s[:nk]*reference[:nk])[:, None]
     if not factors:
@@ -111,14 +112,13 @@ def identify(series, dt, n_start, n_stop, *, freq_max, guard=.9,
         growing_amplitude=growing_amplitude, window_rms=rms, coefficient_record=record)
 
 
-def fit_joint_coefficients(win, s, dt, factors, n_start, retained, role, complete):
+def fit_joint_coefficients(win, s, dt, factors, n_start, retained, role, complete, *,
+                           fit_host, memory_bound):
     """One bounded coefficient record for the supplied canonical joint set."""
-    from rfx import ringdown as rd
-
     if factors:
         from rfx.measurement.residue_domain import _ResidueDomain
         try:
-            filtered = rd._fit_host_residue_domain(win, s, dt, factors=factors,
+            filtered = fit_host(win, s, dt, factors=factors,
                 n_ref=n_start, retained=retained, column_reference=True).coefficients
             _ResidueDomain(win, win, (), dt, n_start)._check_rank(s, np.ones(len(s)), 1)
         except ValueError as exc:
@@ -130,13 +130,13 @@ def fit_joint_coefficients(win, s, dt, factors, n_start, retained, role, complet
         filtered = _fit_residues(win, s, dt, column_reference=True)
     from rfx.measurement.matrix_pencil import _fit_residues
     raw = _fit_residues(win, s, dt, column_reference=True) if factors else filtered
-    sigma, identified = conditional_diagnostics(win, s, dt, factors, filtered)
+    sigma, identified = conditional_diagnostics(win, s, dt, factors, filtered, memory_bound=memory_bound)
     reference = np.where(s.real > 0, (len(win)-1)*dt, 0.)
     return JointCoefficients(filtered, raw, sigma, identified, role, reference,
                                np.ones(len(s), bool), complete, n_start, dt, tuple(factors))
 
 
-def conditional_diagnostics(y, s, dt, factors, coefficients):
+def conditional_diagnostics(y, s, dt, factors, coefficients, *, memory_bound=4 * 2**30):
     """Full correlated conditional innovation covariance, with actual F F^H.
 
     The sparse finite-window FIR operator includes every trim. Diagnostics
@@ -158,9 +158,8 @@ def conditional_diagnostics(y, s, dt, factors, coefficients):
     m = n
     for factor in factors:
         m = (m+factor-1)//factor-20
-    from rfx import ringdown as rd
     estimate = 64*n*len(s)+128*m*len(s)+1024*n
-    if m <= len(s) or estimate > rd.IDENTIFY_MEMORY_BOUND_BYTES:
+    if m <= len(s) or estimate > memory_bound:
         return np.full(coefficients.shape, np.nan), np.zeros(coefficients.shape, bool)
     f = sparse.eye(n, format='csr')
     for q in factors:
@@ -195,75 +194,6 @@ def conditional_diagnostics(y, s, dt, factors, coefficients):
             for other in partners:
                 identified[k] = identified[other] = identified[k] & identified[other]
     return sigma, identified
-
-
-def traced_raw(y, s, dt, mask):
-    """Raw joint LS with both moving-basis terms and bounded references.
-
-    The supplied pole tangent includes G's filtered implicit pencil step.
-    The refit's reference term and final transport differentiate together.
-    """
-    import jax
-    import jax.numpy as jnp
-
-    from rfx.measurement import ringdown_blocked as b
-
-    frozen = jax.lax.stop_gradient(s)
-    geometry = b._filtered_geometry(frozen, dt, len(y), ())
-    plan = b._block_plan(len(y), 2*s.size+y.shape[1], s.dtype)
-    blocks, norms, _, finite = b._filtered_factor(jax.lax.stop_gradient(y), frozen, dt, mask, geometry, plan)
-    blocks = jax.tree_util.tree_map(jax.lax.stop_gradient, blocks)
-    r, _, rhs, _, _, nb, _ = blocks
-    rank = b._filtered_rank(r, mask, len(y)) & jnp.all((mask == 0) | (norms > 0))
-    safe_r = jnp.where(rank & finite, r, jnp.eye(s.size, dtype=s.dtype))
-    blocks = (safe_r, *blocks[1:])
-    c0 = jax.lax.stop_gradient(b._filtered_coefficients(safe_r, rhs, nb, mask))
-    c = b._filtered_refit(y, s, frozen, dt, mask, geometry, blocks, c0, plan)
-    from rfx.ringdown._jax import STATUS_JOINT_BASIS_RANK, STATUS_TRACED_FIT_NONFINITE
-    status = jnp.where(~finite | ~jnp.all(jnp.isfinite(c)), STATUS_TRACED_FIT_NONFINITE,
-                       jnp.where(~rank, STATUS_JOINT_BASIS_RANK, 0))
-    return c, status.astype(jnp.int32)
-
-
-def traced_diagnostics(y, s, dt, factors, coefficients, active):
-    """Frozen diagnostic covariance in double precision, outside the AD graph.
-
-    Words preserve x64 across callback threads. No poles are extracted and
-    no coefficient table is refitted by this diagnostic operation.
-    """
-    import jax
-    import jax.numpy as jnp
-
-    real = np.dtype(coefficients.real.dtype)
-    complex_dtype = np.dtype(coefficients.dtype)
-    shape = coefficients.shape
-    words_per_real = real.itemsize//4
-
-    def encode(value):
-        return jax.lax.stop_gradient(value).view(jnp.uint32)
-
-    def decode(value, dtype, target):
-        return np.ascontiguousarray(value).view(dtype).reshape(target)
-
-    def host(yw, sw, cw, mask):
-        window = decode(yw, np.dtype(y.dtype), y.shape)
-        poles = decode(sw, complex_dtype, s.shape)
-        values = decode(cw, complex_dtype, shape)
-        used = np.asarray(mask, bool)
-        sigma = np.zeros(shape, real)
-        identified = np.zeros(shape, bool)
-        if np.any(used):
-            sigma[used], identified[used] = conditional_diagnostics(
-                window, poles[used], dt, factors, values[used])
-        result = np.ascontiguousarray(sigma).view(np.uint32)
-        return result.reshape(shape+(() if words_per_real == 1 else (words_per_real,))), identified
-
-    sizes = (jax.ShapeDtypeStruct(shape+(() if words_per_real == 1 else (words_per_real,)), jnp.uint32),
-             jax.ShapeDtypeStruct(shape, jnp.bool_))
-    from rfx.ringdown._jax import _callback_keywords
-    words, identified = jax.pure_callback(host, sizes, encode(y), encode(s), encode(coefficients),
-                                         jax.lax.stop_gradient(active), **_callback_keywords())
-    return jax.lax.bitcast_convert_type(words, coefficients.real.dtype), identified
 
 
 def expand_model_channels(model, active, channels):

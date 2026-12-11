@@ -352,7 +352,7 @@ def completion(y, dt, freqs, n_start, s0, mask, tail_arg, *, plain=None,
         s, c, c0, ds = fitted
         fit_status = jnp.asarray(STATUS_OK, jnp.int32)
         s = jnp.where(role == 1, s0, s)
-    from rfx.measurement.ringdown_joint import JointCoefficients, traced_diagnostics, traced_raw
+    from rfx.measurement.ringdown_joint import JointCoefficients
     reference = jax.lax.stop_gradient(jnp.where(s0.real > 0, (len(Yw)-1)*dt, 0.))
     filtered = fitted[5] if len(fitted) == 6 else c*jnp.exp(s*reference)[:, None]
     raw, raw_status = traced_raw(Yw, s, dt, joint_active.astype(cdt))
@@ -383,3 +383,74 @@ def completion(y, dt, freqs, n_start, s0, mask, tail_arg, *, plain=None,
            "n_real": jnp.sum(mask), "k_max": K, "n_start": n_start, "n_record": n,
            "fit_status": fit_status, "coefficient_record": record}
     return spectra, aux
+
+
+def traced_raw(y, s, dt, mask):
+    """Raw joint LS with both moving-basis terms and bounded references.
+
+    The supplied pole tangent includes G's filtered implicit pencil step.
+    The refit's reference term and final transport differentiate together.
+    """
+    import jax
+    import jax.numpy as jnp
+
+    from rfx.measurement import ringdown_blocked as b
+
+    frozen = jax.lax.stop_gradient(s)
+    geometry = b._filtered_geometry(frozen, dt, len(y), ())
+    plan = b._block_plan(len(y), 2*s.size+y.shape[1], s.dtype)
+    blocks, norms, _, finite = b._filtered_factor(jax.lax.stop_gradient(y), frozen, dt, mask, geometry, plan)
+    blocks = jax.tree_util.tree_map(jax.lax.stop_gradient, blocks)
+    r, _, rhs, _, _, nb, _ = blocks
+    rank = b._filtered_rank(r, mask, len(y)) & jnp.all((mask == 0) | (norms > 0))
+    safe_r = jnp.where(rank & finite, r, jnp.eye(s.size, dtype=s.dtype))
+    blocks = (safe_r, *blocks[1:])
+    c0 = jax.lax.stop_gradient(b._filtered_coefficients(safe_r, rhs, nb, mask))
+    c = b._filtered_refit(y, s, frozen, dt, mask, geometry, blocks, c0, plan)
+    status = jnp.where(~finite | ~jnp.all(jnp.isfinite(c)), STATUS_TRACED_FIT_NONFINITE,
+                       jnp.where(~rank, STATUS_JOINT_BASIS_RANK, 0))
+    return c, status.astype(jnp.int32)
+
+
+def traced_diagnostics(y, s, dt, factors, coefficients, active):
+    """Frozen diagnostic covariance in double precision, outside the AD graph.
+
+    Words preserve x64 across callback threads. No poles are extracted and
+    no coefficient table is refitted by this diagnostic operation.
+    """
+    import jax
+    import jax.numpy as jnp
+
+    from rfx.measurement.ringdown_joint import conditional_diagnostics
+    from rfx import ringdown as rd
+
+    real = np.dtype(coefficients.real.dtype)
+    complex_dtype = np.dtype(coefficients.dtype)
+    shape = coefficients.shape
+    words_per_real = real.itemsize//4
+
+    def encode(value):
+        return jax.lax.stop_gradient(value).view(jnp.uint32)
+
+    def decode(value, dtype, target):
+        return np.ascontiguousarray(value).view(dtype).reshape(target)
+
+    def host(yw, sw, cw, mask):
+        window = decode(yw, np.dtype(y.dtype), y.shape)
+        poles = decode(sw, complex_dtype, s.shape)
+        values = decode(cw, complex_dtype, shape)
+        used = np.asarray(mask, bool)
+        sigma = np.zeros(shape, real)
+        identified = np.zeros(shape, bool)
+        if np.any(used):
+            sigma[used], identified[used] = conditional_diagnostics(
+                window, poles[used], dt, factors, values[used],
+                memory_bound=rd.IDENTIFY_MEMORY_BOUND_BYTES)
+        result = np.ascontiguousarray(sigma).view(np.uint32)
+        return result.reshape(shape+(() if words_per_real == 1 else (words_per_real,))), identified
+
+    sizes = (jax.ShapeDtypeStruct(shape+(() if words_per_real == 1 else (words_per_real,)), jnp.uint32),
+             jax.ShapeDtypeStruct(shape, jnp.bool_))
+    words, identified = jax.pure_callback(host, sizes, encode(y), encode(s), encode(coefficients),
+                                         jax.lax.stop_gradient(active), **_callback_keywords())
+    return jax.lax.bitcast_convert_type(words, coefficients.real.dtype), identified
