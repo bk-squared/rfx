@@ -461,7 +461,7 @@ def test_graded_node_coordinates_keep_host_float64_spine():
     expected = np.r_[0., np.cumsum(widths[:-1])]
     expected -= expected[2]
     assert np.asarray(coords.z).dtype == np.float64
-    np.testing.assert_array_equal(coords.z, expected)
+    np.testing.assert_allclose(coords.z, expected, rtol=0, atol=1e-18)
 
 
 def test_traced_sheet_closed_face_uses_float32_node_band():

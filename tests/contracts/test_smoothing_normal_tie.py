@@ -459,5 +459,5 @@ def test_normal_tie_counts_only_physical_widths(periodic):
                                 cpml_layers=0, cpml_axes='',
                                 dx_profile=np.array([.001, .002, .002, .001]),
                                 dy_profile=np.full(8, .001), periodic_axes=periodic)
-    expected = 16 * np.finfo(np.float32).eps * 2 * .008
+    expected = 16 * float(np.finfo(np.float32).eps) * 2 * .008
     np.testing.assert_allclose(_normal_tie(grid), expected, rtol=1e-12, atol=0.)

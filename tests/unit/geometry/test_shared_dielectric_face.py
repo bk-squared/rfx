@@ -216,11 +216,13 @@ def test_clipped_and_empty_source_intervals_use_signed_distance_face():
     from rfx.grid import Grid
 
     grid = Grid(domain=(.004, .004, .004), dx=.001, freq_max=10e9, cpml_axes='')
-    shapes = [Box((-.001, 0., 0.), (.002, .004, .004)),
-              Box((0., .003, 0.), (.001, .004, .004))]
+    s = 1 / np.sqrt(2.)
+    cases = [(Box((-.001, 0., 0.), (.002, .004, .004)), (1., 0., 0.)),
+             (Box((.1e-3 * s, .002 + .6e-3 * s, 0.),
+                  (.5e-3 * s, .002 + .9e-3 * s, .004)), (s, s, 0.))]
     point = tuple(np.asarray(v) for v in (0., .002, .002))
-    normal = tuple(np.asarray(v) for v in (1., 0., 0.))
-    for shape in shapes:
+    for shape, direction in cases:
+        normal = tuple(np.asarray(v) for v in direction)
         pieces = _outside_pieces(np, {0: (4., [shape])}, 0, point,
                                  np.asarray(-.0003), normal, np.asarray(.001),
                                  np.asarray(1.), {}, grid, normal_source=np.asarray(0),
