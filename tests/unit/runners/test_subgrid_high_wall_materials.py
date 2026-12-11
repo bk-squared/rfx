@@ -1,9 +1,26 @@
 """#1966: capture the production fine material handoff before any step."""
 import pytest
+import math
 
 from rfx import Box, Simulation
 from rfx.core.yee import component_e_materials
 from rfx.model import source_coefficients
+
+
+@pytest.mark.parametrize("steps", [None, 7])
+def test_subgrid_timestep_and_requested_duration(steps):
+    h = .001
+    sim = Simulation(freq_max=8e9, domain=(6*h, 6*h, 6*h), dx=h,
+                     boundary="pec", cpml_layers=0)
+    sim.add_refinement((2*h, 4*h), ratio=2, validation="off")
+    sim.add_source((3*h, 3*h, 3*h), component="ez")
+    sim.add_probe((3*h, 3*h, 3*h), component="ez")
+    grid = sim._build_grid()
+    result = sim.run(n_steps=steps, num_periods=.1, skip_preflight=True,
+                     compute_s_params=False)
+    expected_steps = 2 * grid.num_timesteps(num_periods=.1) if steps is None else 7
+    assert result.time_series.shape == (expected_steps, 1)
+    assert result.dt == pytest.approx(.99 * (h / 2) / (299792458.0 * math.sqrt(3)), rel=1e-6)
 
 
 @pytest.mark.parametrize("end,expected", [(3, 2.5), (2, 1.75)],

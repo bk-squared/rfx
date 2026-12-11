@@ -90,6 +90,47 @@ def _model(source_kind="field"):
     return sim
 
 
+@pytest.mark.parametrize('step', ['wrapped', 'legacy'])
+def test_graded_mu_step_at_device_seam_matches_single_device(step, monkeypatch):
+    calls = []
+    original = runner.run_graded_legacy_slab_loop
+
+    def counted(*args, **kwargs):
+        calls.append(1)
+        return original(*args, **kwargs)
+
+    monkeypatch.setattr(runner, 'run_graded_legacy_slab_loop', counted)
+    boundary = ('pec' if step == 'wrapped'
+                else BoundarySpec(x='pec', y=Boundary('pec', 'pmc'), z='pec'))
+    devices = jax.devices('cpu')[:2]
+    if len(devices) < 2:
+        pytest.skip('requires two host devices')
+    dx = np.array([.0008, .0012] * 8)
+    dx[0] = dx[-1] = .001
+    nodes = np.r_[0., np.cumsum(dx)]
+    sim = Simulation(freq_max=15e9, domain=(float(nodes[-1]), .006, .006),
+                     dx=.001, dx_profile=dx, boundary=boundary, cpml_layers=0)
+    grid = sim._build_nonuniform_grid()
+    seam = (grid.nx + 1) // 2
+    x = float(nodes[seam])
+    sim.add_material('magnetic', eps_r=1., mu_r=2.)
+    sim.add(Box((x, 0., 0.), (float(nodes[-1]), .006, .006)), material='magnetic')
+    sim.add_source((x, .003, .003), 'ez', amplitude_kind='field',
+                   waveform=lambda t: jnp.cos(t * 2e10))
+    sim.add_probe((x, .003, .003), 'ez')
+    materials, _, _, _ = sim._assemble_materials_nu(grid)
+    mu = np.asarray(materials.mu_r)
+    assert mu[seam - 1, 3, 3] == 1. and mu[seam, 3, 3] == 2.
+    assert grid.dx_arr[seam - 1] != grid.dx_arr[seam]
+    single = sim.run(n_steps=12, skip_preflight=True, compute_s_params=False)
+    distributed = sim.run(n_steps=12, devices=devices, skip_preflight=True,
+                          compute_s_params=False)
+    assert bool(calls) == (step == 'legacy')
+    assert np.any(np.asarray(single.state.hx)[seam - 1:seam + 1])
+    for component in _FIELDS:
+        _within(getattr(distributed.state, component), getattr(single.state, component))
+
+
 def _inputs(sim, sharded):
     rng = np.random.default_rng(1222)
     shape = sim._build_nonuniform_grid().shape
