@@ -15,8 +15,11 @@ production scan and the eager loop agree) AND that the driver bundle is
 wire) reproduces the driver's own ``s_params``.  That proves Stage 3 can delete
 the eager dump path.
 
-Tolerances are deliberately tight (atol 2e-3 CPML byte-closeness).  A tolerance
-bump to pass is a failure, not a fix (R2-STOP).
+Each driver array agrees with the eager one within 1e-5 of the eager array's
+peak; the measured agreement is below 1e-6 (float32 time stepping), and the
+compared voltages and currents peak near 1e-10 and 1e-13, so an absolute
+tolerance cannot see them.  A tolerance bump to pass is a failure, not a fix
+(R2-STOP).
 """
 
 from __future__ import annotations
@@ -50,7 +53,14 @@ _FREQ_MAX = 10e9
 _CPML_LAYERS = 8
 _FREQS = np.linspace(2e9, 9e9, 15)
 _N_STEPS = 1500
-_GATE_ATOL = 2e-3
+_GATE_RTOL = 1e-5
+
+
+def _peak_relative_diff(driver, eager):
+    driver, eager = np.asarray(driver), np.asarray(eager)
+    peak = float(np.max(np.abs(eager)))
+    assert peak > 0.0
+    return float(np.max(np.abs(driver - eager))) / peak
 
 
 def _waveform():
@@ -115,14 +125,14 @@ def test_driver_lumped_dump_matches_eager_and_replays():
     np.testing.assert_array_equal(
         np.asarray(drv.port_impedances), np.asarray(eager.port_impedances))
 
-    d_v = float(np.max(np.abs(np.asarray(drv.voltages) - np.asarray(eager.voltages))))
-    d_i = float(np.max(np.abs(np.asarray(drv.currents) - np.asarray(eager.currents))))
-    d_s = float(np.max(np.abs(np.asarray(drv.s_params) - np.asarray(eager.s_params))))
-    print(f"[lumped] driver-vs-eager max|dV|={d_v:.3e} max|dI|={d_i:.3e} "
-          f"max|dS|={d_s:.3e}")
-    assert d_v < _GATE_ATOL, f"lumped dump voltages diverged: {d_v:.3e}"
-    assert d_i < _GATE_ATOL, f"lumped dump currents diverged: {d_i:.3e}"
-    assert d_s < _GATE_ATOL, f"lumped dump s_params diverged: {d_s:.3e}"
+    d_v = _peak_relative_diff(drv.voltages, eager.voltages)
+    d_i = _peak_relative_diff(drv.currents, eager.currents)
+    d_s = _peak_relative_diff(drv.s_params, eager.s_params)
+    print(f"[lumped] driver-vs-eager max|dV|/peak={d_v:.3e} max|dI|/peak={d_i:.3e} "
+          f"max|dS|/peak={d_s:.3e}")
+    assert d_v <= _GATE_RTOL, f"lumped dump voltages diverged: {d_v:.3e}"
+    assert d_i <= _GATE_RTOL, f"lumped dump currents diverged: {d_i:.3e}"
+    assert d_s <= _GATE_RTOL, f"lumped dump s_params diverged: {d_s:.3e}"
 
     tmp = Path(REPO_ROOT) / ".pytest_lumped_dump_parity.npz"
     try:
@@ -209,21 +219,17 @@ def test_driver_wire_dump_matches_eager_and_replays():
     np.testing.assert_array_equal(
         np.asarray(drv.port_cell_counts), np.asarray(eager.port_cell_counts))
 
-    d_v = float(np.max(np.abs(
-        np.asarray(drv.raw_voltages_fdt) - np.asarray(eager.raw_voltages_fdt))))
-    d_i = float(np.max(np.abs(
-        np.asarray(drv.raw_currents) - np.asarray(eager.raw_currents))))
-    d_s = float(np.max(np.abs(np.asarray(drv.s_params) - np.asarray(eager.s_params))))
-    d_vp = float(np.max(np.abs(
-        np.asarray(drv.raw_port_voltages_fdt)
-        - np.asarray(eager.raw_port_voltages_fdt))))
-    print(f"[wire] driver-vs-eager max|dV|={d_v:.3e} max|dI|={d_i:.3e} "
-          f"max|dS|={d_s:.3e} max|dVp|={d_vp:.3e}")
-    assert d_v < _GATE_ATOL, f"wire dump raw_voltages_fdt diverged: {d_v:.3e}"
-    assert d_i < _GATE_ATOL, f"wire dump raw_currents diverged: {d_i:.3e}"
-    assert d_vp < _GATE_ATOL, (
+    d_v = _peak_relative_diff(drv.raw_voltages_fdt, eager.raw_voltages_fdt)
+    d_i = _peak_relative_diff(drv.raw_currents, eager.raw_currents)
+    d_s = _peak_relative_diff(drv.s_params, eager.s_params)
+    d_vp = _peak_relative_diff(drv.raw_port_voltages_fdt, eager.raw_port_voltages_fdt)
+    print(f"[wire] driver-vs-eager max|dV|/peak={d_v:.3e} max|dI|/peak={d_i:.3e} "
+          f"max|dS|/peak={d_s:.3e} max|dVp|/peak={d_vp:.3e}")
+    assert d_v <= _GATE_RTOL, f"wire dump raw_voltages_fdt diverged: {d_v:.3e}"
+    assert d_i <= _GATE_RTOL, f"wire dump raw_currents diverged: {d_i:.3e}"
+    assert d_vp <= _GATE_RTOL, (
         f"wire dump raw_port_voltages_fdt diverged: {d_vp:.3e}")
-    assert d_s < _GATE_ATOL, f"wire dump s_params diverged: {d_s:.3e}"
+    assert d_s <= _GATE_RTOL, f"wire dump s_params diverged: {d_s:.3e}"
 
     replay_wire = _load_replay_wire_module()
     tmp = Path(REPO_ROOT) / ".pytest_wire_dump_parity.npz"
