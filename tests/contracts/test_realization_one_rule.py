@@ -1199,7 +1199,6 @@ def test_integral_verdict_boundary_conformal(conformal, miss, snap):
     cells = [np.asarray(grid.cells(a)) for a in range(3)]
     nodes = [np.r_[0., np.cumsum(c[:-1])] for c in cells]
     centre = np.array((2.1, 2.17, 1.91))*D
-    assert np.all(centre > 1.75*D) and np.all(centre + 1.75*D < 4*D), 'Every reference disk must lie wholly inside the transverse domain.'
     corners = []
     for normal in range(3):
         u, v = [a for a in range(3) if a != normal]

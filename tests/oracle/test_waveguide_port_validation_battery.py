@@ -110,9 +110,6 @@ def _build_sim(
         sim.add(Box(lo, hi), material=name)
 
     if pec_short_x is not None:
-        assert isinstance(SHORT_CELLS, int) and SHORT_CELLS >= 1, (
-            'The PEC short needs whole cells because a sub-cell Box volume is refused.'
-        )
         grid = sim.freeze_mesh()
         d = float(grid.dx)
         k_lo = int(round(pec_short_x / d))

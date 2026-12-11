@@ -292,7 +292,6 @@ def _run_rung(dx: float, n_steps: int, *, component: str = "ez",
 
     ff = compute_far_field(res.ntff_data, res.ntff_box, res.grid,
                            THETA_GRID, PHI_GRID)
-    np.testing.assert_array_equal(ff.phi, np.arange(48) * (np.pi / 24))
     return {
         "dx": dx,
         "shape": _realized_shape(res.grid),

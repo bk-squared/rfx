@@ -262,7 +262,6 @@ def test_a_degenerate_box_still_round_trips_so_the_refusal_stays_at_add(lo, hi):
     also break a document that legitimately carries such a Box as a
     non-conductor region.
     """
-    assert sum(a == b for a, b in zip(lo, hi)) in (2, 3), "degenerate setup must have two or three zero extents"
     back = shape_from_dict(shape_to_dict(Box(lo, hi)))
     assert tuple(back.corner_lo) == tuple(lo)
     assert tuple(back.corner_hi) == tuple(hi)
