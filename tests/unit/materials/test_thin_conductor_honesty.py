@@ -289,3 +289,20 @@ def test_sub_cell_pec_box_is_refused_naming_the_sheet_declaration():
     assert sim2._assemble_materials(grid, pec_sheets=sheets)[3] is None
     assert len(sheets) == 1
     assert sheets[0].plane == grid.position_to_index((0.0, 0.0, 1e-3))[2]
+
+
+def test_bulk_threshold_and_large_folded_sheet_conductivity():
+    threshold = 1e6
+    for sigma, expected in ((threshold * 0.999, False), (threshold * 1.001, True)):
+        assert ThinConductor(shape=_sheet(), sigma_bulk=sigma, thickness=35e-6).is_pec is expected
+    sim = _sim()
+    sim.add_thin_conductor(_sheet(), sigma_bulk=threshold * 1.001,
+                           thickness=35e-6, surface_impedance_f0=1.0)
+    sheets = []
+    pec_sheets = []
+    mats, _, _, pec, *_ = sim._assemble_materials(sim._build_grid(),
+                                                   sheet_specs=sheets, pec_sheets=pec_sheets)
+    assert len(sheets) == 1 and not pec_sheets
+    assert pec is None or not np.asarray(pec).any()
+    assert float(np.asarray(sheets[0].sigma_sheet).max()) > threshold
+    assert not np.asarray(mats.sigma).any()
