@@ -20,3 +20,11 @@ def test_auto_ladder_samples_substrate_above_feed(direction):
     near, span = sim._msl_auto_probe_lengths['p']
     assert near == pytest.approx(wavelength / (4 * math.pi))
     assert span == pytest.approx(wavelength / 8)
+
+
+def test_clearance_layout_proxy_uses_highest_frequency():
+    from rfx.preflight.msl import msl_min_probe_clearance
+
+    for frequency in (5e9, 10e9):
+        expected = 2.998e8 / (4 * frequency * math.sqrt(5.0))
+        assert msl_min_probe_clearance(frequency) == pytest.approx(expected)
