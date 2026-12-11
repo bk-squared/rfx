@@ -12,6 +12,7 @@ The additional 509 steps keep the oblique snapshot about 3.7 tau after the Bloch
 """
 
 import jax.numpy as jnp
+import numpy as np
 import pytest
 from rfx.sources.tfsf import (
     init_tfsf,
@@ -229,3 +230,33 @@ class TestObliqueTFSFCoverage:
         assert cfg.electric_component == "ey"
         assert cfg.magnetic_component == "hz"
         assert cfg.n2y == 80
+
+
+def test_normal_incidence_face_corrections():
+    from rfx.core.yee import EPS_0, MU_0, init_state
+    from rfx.stepping.tfsf import apply_tfsf_e, apply_tfsf_h
+
+    dx, dt = 1e-3, 1e-12
+    cfg, incident = init_tfsf(32, dx, dt, cpml_layers=4, tfsf_margin=3,
+                              dtype='float32')
+    incident = incident._replace(e1d=jnp.ones_like(incident.e1d),
+                                 h1d=jnp.ones_like(incident.h1d))
+    state = init_state((32, 2, 2))
+    electric = np.asarray(apply_tfsf_e(state, cfg, incident, dx, dt).ez)[:, 0, 0]
+    magnetic = np.asarray(apply_tfsf_h(state, cfg, incident, dx, dt).hy)[:, 0, 0]
+    expected_e = np.zeros(32)
+    expected_h = np.zeros(32)
+    expected_e[[7, 25]] = [-dt / (EPS_0 * dx), dt / (EPS_0 * dx)]
+    expected_h[[6, 24]] = [-dt / (MU_0 * dx), dt / (MU_0 * dx)]
+    np.testing.assert_allclose(electric, expected_e, rtol=1e-6, atol=0)
+    np.testing.assert_allclose(magnetic, expected_h, rtol=1e-6, atol=0)
+
+
+def test_normal_incidence_graded_face_widths():
+    cells = np.full(32, 1e-3)
+    cells[6:9] = [1.1e-3, 1.2e-3, 1.3e-3]
+    cells[24:27] = [1.4e-3, 1.5e-3, 1.6e-3]
+    cfg, _ = init_tfsf(32, 1e-3, 1e-12, cpml_layers=4, tfsf_margin=3,
+                       x_cells=cells, dtype='float32')
+    np.testing.assert_allclose(cfg.e_face_widths, (1.15e-3, 1.45e-3))
+    np.testing.assert_allclose(cfg.h_face_widths, (1.1e-3, 1.4e-3))
