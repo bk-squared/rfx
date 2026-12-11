@@ -233,3 +233,24 @@ def test_normal_e_on_magnetic_plane_keeps_its_symmetry_advice():
         "so the source fights the mirror image."
     ) in msg
     assert "tangential E source offset by one cell (1mm) off the plane" in msg
+
+
+@pytest.mark.parametrize("axis", range(3))
+@pytest.mark.parametrize("side", ["lo", "hi"])
+def test_normal_h_on_pmc_face_has_no_decoupling_advisory(axis, side):
+    position = [length / 2 for length in DOMAIN]
+    position[axis] = 0.0 if side == "lo" else DOMAIN[axis]
+    sim = _sim(BoundarySpec.uniform("pmc"), tuple(position), "h" + "xyz"[axis])
+    assert "source_decoupled" not in _codes(sim)
+
+
+@pytest.mark.parametrize("axis", range(3))
+@pytest.mark.parametrize("side", ["lo", "hi"])
+@pytest.mark.parametrize("field", ["normal_e", "tangential_h"])
+def test_permitted_components_on_pec_face_are_silent(axis, side, field):
+    position = [length / 2 for length in DOMAIN]
+    position[axis] = 0.0 if side == "lo" else DOMAIN[axis]
+    component = ("e" + "xyz"[axis] if field == "normal_e"
+                 else "h" + "xyz"[(axis + 1) % 3])
+    sim = _sim("pec", tuple(position), component, cpml_layers=0)
+    assert "source_decoupled" not in _codes(sim)
