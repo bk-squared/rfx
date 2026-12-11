@@ -415,6 +415,75 @@ refreshed; the other 14 are carried. When regenerating, do not overwrite this on
 
 ## .test_durations_weekly — weekly prices (2026-10-19, refreshed 2026-10-20)
 
+**Refresh of 2026-12-07.** Weekly run
+[47896248516](https://github.com/bk-squared/rfx/actions/runs/47896248516) at main `2bd284532`,
+raw runner seconds. All 16 shards completed and stored their durations. The run is red only
+because of `test_o3_mean_s21_drift_lock` in shard 15 and the budget step; a completed shard's
+prices are valid whatever its assertions. Shards 6 and 13 used 160.5 and about 155 min of their
+180-min job limit, while the previous refresh predicted 53.9-67.2 min per group on its collection.
+Merge order: fast fallback only for weekly-collected tests with neither an old weekly price nor
+a fresh measurement; the previous weekly file; `weekly_1.json` to `weekly_16.json` in numeric
+order. Every input is pruned to the weekly collection at this change's base
+(`RFX_S0_FULL=1`, `--collect-only -q`, `-m "not gpu and not highmem and not docs_consistency"`); `merge_test_durations.py` rounds to two significant
+figures and sorts nodeids. 29,144 → **37,801 entries**: **37,801 fresh artifact prices,
+0 carried, 0 fast fallback**; 1,144 old entries dropped. The artifacts contain only values
+differing from the run's recorded file: `weekly_shard_budget.py --prune` writes
+`{k: v for k, v in measured.items() if recorded.get(k) != v}`. An omitted entry can
+therefore retain its old weekly price. Here all 28,000 old weekly entries in the current
+collection also have fresh artifact prices, so fresh values override every eligible old price.
+Of the 39,662 collected tests, the **1,861 without fresh prices have 0 old weekly prices,
+0 fast-file prices (0 in both), and 1,861 in neither file**. Applying fallback → old weekly
+→ fresh artifacts thus leaves exactly 1,861 unpriced; no permitted price is discarded.
+All 1,861 are in test files added (1,781) or changed (80) after the measured commit `2bd284532`, mostly `tests/contracts/test_sparse_sheet_inspection.py` (1,315) and the `test_port_accumulator_*` files; the next weekly run prices them. pytest-split prices them meanwhile at the collected priced tests' mean.
+
+Rule from this refresh on: a weekly refresh needs a run whose shards all completed and stored their durations, not a green run. A run that is red only from assertions or from its own budget step has valid prices; requiring green would keep a lane that is red for being over budget from re-pricing itself.
+
+The lane now uses **22 shards**, the smallest count at least 16 that passes the headroom
+contract on the rebuilt, sorted file. Exhaustive projections for 16–21 shards are
+10,993.5, 11,113.1, 11,236.8, 10,332.8, 10,202.1 and 10,133.2 s, all above the
+9,180 s budget (0.85 × 10,800 s). At 22, the largest recorded group is **4,278.6 s**;
+×1.78 runner spread + 600 s setup projects **8,215.9 s (136.9 min)**, with 964.1 s
+headroom. In collection order, including mean-price fallback, predictions are
+**52.8–77.7 min**; the largest ×1.78 + setup is **8,898.5 s (148.3 min)**,
+281.5 s below the same budget. These are predictions, not observed wall times.
+
+Validation: `python -m pytest -q -p no:cacheprovider tests/contracts
+-k "duration or headroom or shard or validation or workflow"`:
+
+```text
+375 passed, 69 skipped, 21157 deselected, 5 warnings in 31.89s
+```
+
+Each artifact folder contains only its pruned JSON, with no pytest session time or job log;
+comparison with session time is unavailable for every shard. Artifact sums need not be
+whole-session test time, because unchanged prices were omitted. The source run had 16
+shards; the table below predicts the new 22-shard lane on the fresh collection.
+
+| Group | Predicted test time (min) |
+|---|---:|
+| 1 | 72.4 |
+| 2 | 72.5 |
+| 3 | 72.6 |
+| 4 | 72.8 |
+| 5 | 72.4 |
+| 6 | 72.4 |
+| 7 | 77.7 |
+| 8 | 76.9 |
+| 9 | 72.4 |
+| 10 | 72.5 |
+| 11 | 72.4 |
+| 12 | 75.2 |
+| 13 | 72.5 |
+| 14 | 73.8 |
+| 15 | 72.5 |
+| 16 | 72.6 |
+| 17 | 72.8 |
+| 18 | 73.6 |
+| 19 | 72.4 |
+| 20 | 72.5 |
+| 21 | 74.8 |
+| 22 | 52.8 |
+
 **Refresh of 2026-10-29.** Weekly run `40625560496` at main `fd9e62c31` (16 shards, 24-98 min of
 their 180). Merge order: the new `.test_durations` prices only for weekly-collected tests with neither
 an old weekly price nor a fresh measurement; the previous weekly file; `weekly-durations-1` to `-16` in
