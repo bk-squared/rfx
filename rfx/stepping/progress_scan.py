@@ -92,14 +92,8 @@ def scan_with_progress(
 
     n_steps = int(n_steps)
     if n_steps <= 0:
-        # Degenerate length: defer to the plain scan so the zero-length
-        # output structure matches the unchunked path exactly.
         return chunk_scan(carry_init, xs, 0)
 
-    # The chunk loop slices every xs leaf on its leading axis, which is only
-    # equivalent to the unchunked scan if that axis IS the step axis. A
-    # mismatched leaf would silently feed the wrong samples rather than
-    # fail, so check it here instead of trusting the caller.
     bad = [(i, leaf.shape) for i, leaf in
            enumerate(jax.tree_util.tree_leaves(xs))
            if leaf.shape[0] != n_steps]
@@ -119,16 +113,10 @@ def scan_with_progress(
     while done < n_steps:
         this = min(step, n_steps - done)
         if stop_fn is not None and n_steps - done - this == 1:
-            # never a one-step last chunk: XLA inlines a loop that runs once,
-            # and the inlined step can move the last bit of a field against
-            # the single scan; the stopped record must be the single scan's.
             this += 1
         lo, hi = done, done + this
         xs_chunk = jax.tree_util.tree_map(lambda a: a[lo:hi], xs)
         carry, ys = chunk_scan(carry, xs_chunk, lo)
-        # Block before reading the clock: JAX dispatch is asynchronous, so
-        # an unsynchronised loop would queue every chunk and report the
-        # host's dispatch rate instead of the solver's.
         carry = jax.block_until_ready(carry)
         chunk_outputs.append(ys)
         done = hi

@@ -469,16 +469,11 @@ def compute_msl_s_matrix(
         RfxRefusal, RfxUnsupported, _diagnostics, diagnostic_refusal, self,
     )
 
-    # an NTFF box would be silently dropped on this path.
     _warn_ntff_box_dropped(self, "compute_msl_s_matrix()")
 
     entries = list(self._msl_ports)
     n_ports = len(entries)
 
-    # Probe placement, material assembly and each run share the resolved
-    # mesh. Missing z profiles are synthesized locally by the grid builder;
-    # writing a derived profile into the declaration would freeze auto-mesh
-    # state and change the resolved domain during the driver.
     _line_stub_scope = _line_stub_admit(self, freqs)
     grid = self._build_realized_grid()
 
@@ -487,9 +482,6 @@ def compute_msl_s_matrix(
     else:
         freqs_arr = np.asarray(freqs)
 
-    # solve the probe-offset interval for AUTO ports (the
-    # downstream reflector term is only computable here, with the full
-    # geometry registered — see _resolve_msl_auto_offsets).
     entries = self._resolve_msl_probe_entries(grid)
 
     msl_ports, n_probes_per_port, probe_xs, h_stencils, probe_clearance = _msl_stages._prepare_msl_probes(
@@ -501,7 +493,6 @@ def compute_msl_s_matrix(
         self,
     )
 
-    # Prepare private witness declarations, then a fresh variant per drive.
     observers = declaration_variant(
         self, _internal_probe_indices=set(self._internal_probe_indices))
     plane_records = []
@@ -517,11 +508,6 @@ def compute_msl_s_matrix(
             self, trace_k_per_port,
         )
 
-        # G-AD-WIRE: when eps_override is provided use the
-        # differentiable forward() path so jax.grad can flow
-        # from eps_override through the DFT plane accumulators
-        # into the V/I assembly. Otherwise fall back to run()
-        # for imperative (non-AD) workflows.
         if eps_override is not None:
             if report_every is not None:
                 import warnings as _w667
@@ -544,13 +530,6 @@ def compute_msl_s_matrix(
             planes = fwd_result.dft_planes or {}
             _ts_result = fwd_result
         else:
-            # Pass the progress kwargs ONLY when reporting is on:
-            # default-off must preserve the CALL SIGNATURE, not just
-            # the numbers. CI shard 2 proved why — test doubles that
-            # monkeypatch sim.run with a fixed signature broke on the
-            # unconditional kwarg, and in two tests the TypeError was
-            # swallowed by a fallback except and surfaced as
-            # DID-NOT-WARN instead.
             result = variant.run(
                 **({} if devices is None else {"devices": devices}),
                 n_steps=n_steps,
@@ -584,21 +563,8 @@ def compute_msl_s_matrix(
         line_eps_per_port=line_eps_per_port, trace_k_per_port=trace_k_per_port,
         raw_3probe_dump_path=raw_3probe_dump_path)
 
-    # Preserve the existing relative low-signal screen and S exactly.
-    # Small passive-port wave pairs may be a true transmission zero;
-    # this flag alone establishes neither matrix corruption nor an
-    # absolute error bound. It remains separate from layout/settling.
     reliable = None
     try:
-        # Cover every drive/port record. An error in
-        # a passive record can affect the solve even when own-drive
-        # records are healthy: the planted corruption test changes
-        # S21 by0.92 with cond(A)=1.28. Small magnitude alone does
-        # not establish that such corruption occurred; exact
-        # transmission zeros can also trip this screen.
-        # Output shape and threshold remain unchanged: a port/bin
-        # is False if at least one drive has both relative phasors
-        # below the existing ten-percent floor.
         v_all = np.stack([
             np.asarray(jax.lax.stop_gradient(raw_v[d, p, 0, :]))
             for d in range(n_ports) for p in range(n_ports)
@@ -615,20 +581,8 @@ def compute_msl_s_matrix(
         )
         _warn_msl_wave_split_unreliable(reliable, freqs_arr)
     except (jax.errors.ConcretizationTypeError, TypeError):
-        # Diagnostics cannot materialize phasors while tracing.  The
-        # eager forward result still carries the reliability mask.
         pass
 
-    # β-scan rail flags for the SHIPPED fit numbers:
-    # Z0[i, :] comes from port i's OWN-drive run and beta from run 0
-    # / port 0, so the own-drive diagonal of raw_beta_railed is
-    # exactly the provenance of every fitted number the result
-    # carries. A railed bin's Z0/beta are the ±35% scan-window
-    # limit, not a measurement — used to be returned silently
-    # pinned (repro: eps_eff 6.30 line reported as 4.60 at
-    # 0.974·rail with zero warnings). S11/S21 never ride on the
-    # fitted beta. That dataflow separation does not rule out
-    # contamination of the V/I shared with the fit.
     beta_railed = None
     fit_span_phase = None
     fit_amplification = None
@@ -650,8 +604,6 @@ def compute_msl_s_matrix(
             tuple(pe.name for pe in entries),
         )
     except (jax.errors.ConcretizationTypeError, TypeError):
-        # Cannot materialize while tracing; the eager forward
-        # result still carries the mask.
         beta_railed = None
         fit_span_phase = None
         fit_amplification = None
@@ -670,30 +622,13 @@ def compute_msl_s_matrix(
         raw_fit_span_phase, raw_fit_amplification,
     )
 
-    # refer S from the line Z0 the waves were formed at to the
-    # declared impedance=, once, before the opt-in projection below.
     S = renormalize_power_waves(S, s_line_refs, declared_refs)
 
     s_raw = None
     passivity_correction = None
-    # Measure the bound violation of the RAW extraction before any
-    # opt-in projection can hide it. Concrete channels only — a
-    # tracer has no singular values — but that includes the concrete
-    # eps_override channel, which the projection below never reaches.
     sigma_max_excess = (
         None if is_tracer(S) else _sigma_max_excess(S)
     )
-    # Projection runs on the CONCRETE MEASUREMENT channel only:
-    # never under tracing (min(sigma,1) zeroes/deforms the objective
-    # gradient wherever the clip is active — measured, it flipped the
-    # committed d|S|^2/d-eps sign gate), and never on the
-    # eps_override channel even when concrete — otherwise a finite-
-    # difference objective sees the projected function while
-    # jax.grad sees the raw one, and the committed AD==FD gates
-    # compare two different functions (review finding).
-    # Those two exemptions are why it is no longer the default: a
-    # post-process that CANNOT run on two of the three channels
-    # cannot be the shipped definition of S.
     if enforce_passivity and eps_override is None and not is_tracer(S):
         s_projected, correction = _project_passive(S)
         if bool(np.any(np.asarray(correction) > 0.0)):
@@ -733,17 +668,11 @@ def compute_msl_s_matrix(
     if passivity_correction is not None and not is_tracer(passivity_correction):
         _warn_if_passivity_projected(passivity_correction, freqs_arr)
     elif sigma_max_excess is not None:
-        # Nothing was clipped, so whatever excess the extraction has
-        # is in the matrix being returned. One warning, not two: the
-        # projection warning above already reports the same bins.
         _warn_if_sigma_max_excess(
             sigma_max_excess, freqs_arr,
             extractor="compute_msl_s_matrix",
             projection_requested=bool(enforce_passivity),
         )
-    # The raw-extraction self-check still audits what was MEASURED:
-    # run it on the unprojected matrix so the projection can never
-    # silence the artifact diagnosis.
     import dataclasses as _dc
 
     audit_result = (
@@ -760,19 +689,4 @@ def compute_msl_s_matrix(
 
 
 
-# ---------------------------------------------------------------------------
-# Pre-move ``__qualname__``, restored explicitly.
-#
-# ``compute_msl_s_matrix`` was a ``def`` in the ``_SparamMixin`` class body,
-# so its ``__qualname__`` read ``_SparamMixin.compute_msl_s_matrix``; a
-# module-level ``def`` gets the bare name instead. ``rfx/api/__init__.py``
-# rewrites exactly ``_SparamMixin.<name>`` -> ``Simulation.<name>`` at
-# class-composition time so that a bad keyword argument reports
-# ``Simulation.compute_msl_s_matrix() got an unexpected keyword argument``,
-# and it SKIPS any function whose qualname does not match that pattern.
-# Leaving the bare name here would therefore change that TypeError message
-# -- a user-visible behaviour change in a pure code-motion step.
-# ``tests/unit/autodiff/test_design_mask_removed.py
-# ::test_no_public_simulation_method_leaks_a_mixin_class_name`` pins it.
-# ---------------------------------------------------------------------------
 compute_msl_s_matrix.__qualname__ = "_SparamMixin.compute_msl_s_matrix"

@@ -67,8 +67,6 @@ def cut_drives(drives, layout, mesh, *, waveforms, per_rank=False):
     """
     routed = {component: _nodes(indices, layout)
               for component, indices in drives.nodes.items()}
-    # Preserve the canonical waveform order on each owner. Several rows may
-    # reference the same waveform; the local table retains one such column.
     wave_rows = []
     for rank in range(layout.n_devices):
         ids = [np.asarray(drives.wave_id[c])[selected[rank, valid[rank]]]
@@ -92,8 +90,6 @@ def cut_drives(drives, layout, mesh, *, waveforms, per_rank=False):
         wave_id[component] = _place(local_waves, mesh)
         owner[component] = _place(drives.owner[component][ids], mesh)
     if per_rank:
-        # A rank block holds only the sources that rank owns, so every wave
-        # must be read by rows on one rank only; and one row per source.
         n_src = sum(len(a) for a in drives.wave_id.values())
         if waveforms.shape[1] != layout.n_devices * n_src:
             raise ValueError(f'per-rank drive table has {waveforms.shape[1]} columns; '
@@ -130,7 +126,9 @@ def cut_drives(drives, layout, mesh, *, waveforms, per_rank=False):
 
 
 def split(invariants, carry, layout, mesh, *, waveforms, dt=None, staged=False):
-    """Route nodes and cut spatial operands unless already staged per slab."""
+    """Route nodes and cut spatial operands unless already staged per slab.
+
+    Material-component increments use zero padding even for permittivity and permeability."""
     tags = dict(inv_dx='inv_dx', inv_dx_h='inv_dx_h', dx_arr='width',
                 pec_edge_masks='pec_edge', pec_static_edge_masks='pec_edge',
                 pec_occupancy='pec_occupancy')
@@ -151,23 +149,16 @@ def split(invariants, carry, layout, mesh, *, waveforms, dt=None, staged=False):
             fields = {}
             for name, field in zip(value._fields, value):
                 if name == 'components':
-                    # Kernel operands (KernelComponents) or, under a realized-model
-                    # capture, the whole realization: cut every grid-shaped leaf,
-                    # padded by the operand table's neutral value.
                     def cut_component(path, a):
-                        # Nonspatial metadata stays in its original form.
                         if np.ndim(a) != 3 or np.shape(a)[0] != layout.nx:
                             return a
                         kind = material_kind(path, prefix='materials.components')
-                        # Component increments are zero even for eps/mu names.
                         return cut(a, layout, kind, mesh=mesh)
                     fields[name] = None if field is None else jax.tree_util.tree_map_with_path(
                         cut_component, field)
                 elif name == 'edge_keep':
                     fields[name] = cut(field, layout, 'edge_keep', mesh=mesh)
                 else:
-                    # Lumped records (sigma_film, eps_r_lumped, ...) are per-component
-                    # tuples; a realized-model capture keeps them in the materials.
                     kind = name if name in ('eps_r', 'sigma', 'mu_r') else 'lumped'
                     fields[name] = jax.tree.map(
                         lambda a, kind=kind: a if np.ndim(a) == 0 else cut(a, layout, kind, mesh=mesh),
@@ -242,9 +233,6 @@ def wrap(step, layout, mesh, *, table, port_table=None):
             start = rank * layout.nx_per_rank
             with _realized.owned(start, jnp.minimum(layout.nx_per_rank, layout.nx - start)):
                 carry, record = advance(carry, xs, inputs)
-        # Owner-masked samples summed here, as the legacy step does: a record
-        # leaving per device would make its replicated cotangent be sliced by
-        # device identity in the backward program.
         if port_table is not None:
             for key in ('wire_sparams', '_graded_sparam_comp', 'sparam_time_records'):
                 if key in carry:
@@ -286,8 +274,6 @@ def run_steps(carry, invariants, waves, ranks, advance, *, n_steps, n_warmup, ch
             carry, warm = scan_loop(step, carry, jax.tree.map(lambda a: a[:n_warmup], xs))
             carry, warm = jax.tree.map(jax.lax.stop_gradient, (carry, warm))
         xs = jax.tree.map(lambda a: a[n_warmup:], xs)
-        # One remat implementation (rfx.stepping.remat): full checkpointed
-        # segments and a real tail, never padded steps.
         carry, records = segmented_scan(step, carry, xs, checkpoint_every, scan=scan_loop)
         if warm is not None:
             records = jnp.concatenate((warm, records))

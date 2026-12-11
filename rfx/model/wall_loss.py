@@ -108,7 +108,6 @@ def build_wall_operator(sim, root, film, *, lane):
                     b = 3 - a - c
                     plus = own | _shift(own, b, periodic, +1, xp=np)
                     minus = _shift(plus, a, periodic, +1, xp=np)
-                    # On exactly one side of a field-facing solid boundary.
                     face_edges[c] = np.asarray(own_edges[c]) & np.asarray(body[c]) & (plus ^ minus)
                     for d in range(3):
                         if not periodic[d]:

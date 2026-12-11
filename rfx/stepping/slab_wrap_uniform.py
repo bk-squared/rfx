@@ -36,8 +36,6 @@ def wrap_uniform(context, layout, mesh, *, table, port_table=None, exchange_inte
                 frame.st = kernel(frame.st, mesh, layout.n_devices, ranks=rank, local=True)
                 return
 
-            # Entry validation refuses this branch; retain the skipped-exchange
-            # negative control with its original all-component halo copies.
             def full(state):
                 fields = {}
                 for name in components:
@@ -61,8 +59,7 @@ def wrap_uniform(context, layout, mesh, *, table, port_table=None, exchange_inte
             exchange(frame, exchange_e_yee_shmap, ('ex', 'ey', 'ez'))
 
         def tfsf_hx(frame):
-            # Transverse TF/SF faces correct owned Hx only. NTFF also reads
-            # the right ghost, which the minimal Yee exchange does not send.
+            """NTFF sampling requires the right Hx ghost in addition to the owned transverse TF/SF correction."""
             hx = frame.st.hx
             received = jax.lax.ppermute(hx[1], 'x',
                 [(r, r - 1) for r in range(1, layout.n_devices)])
@@ -90,8 +87,6 @@ def wrap_uniform(context, layout, mesh, *, table, port_table=None, exchange_inte
                 return slab_lumped.update(
                     state, states, context.rlc_meta, previous, layout, rank)
 
-            # The canonical prepare/constitutive slots retain E^n and solve
-            # before drive references, sources and the final E exchange.
             ctx = replace(ctx, rlc_meta=tuple(
                 slab_lumped.local_meta(meta, layout, rank)[0]
                 for meta in context.rlc_meta), update_rlc_elements=update_rlc)
