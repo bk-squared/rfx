@@ -11,7 +11,6 @@ import numpy as np
 from rfx.errors import RfxUnsupported
 
 if TYPE_CHECKING:
-    from rfx.api import Simulation
     from rfx.rcs import ScatteringResponse
 
 
@@ -42,7 +41,7 @@ def incident_vector(cfg, state, n_steps, freqs, dt, node):
 
 
 def scattering_response(
-    sim: Simulation,
+    sim: Any,
     result: Any,
     theta: Any,
     phi: Any,
