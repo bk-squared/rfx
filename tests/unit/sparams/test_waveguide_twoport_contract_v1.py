@@ -232,3 +232,38 @@ def test_normalized_twoport_reference_plane_magnitude_invariant_on_reflecting_du
         "no-op, so the magnitude-invariance check above is not exercising it"
     )
 
+
+
+def test_waveguide_iris_uses_realized_pec_faces(monkeypatch):
+    import warnings
+    import pytest
+    from rfx.stepping import uniform_loop
+    from tests.unit.sparams.test_waveguide_port_reference_sims import _tiny_two_port
+
+    sim = _tiny_two_port()
+    lo, hi = (0.056, 0.008, 0.004), (0.060, 0.020, 0.016)
+    sim.add(Box(lo, hi), material="pec")
+    grid = sim._build_grid()
+    index = lambda position, axis: grid.axis_pads[axis] + round(position / grid.dx)
+    x_near, x_far = index(lo[0], 0), index(hi[0], 0)
+    y = index(0.012, 1)
+    z = index(0.008, 2)
+    captured = []
+
+    class Captured(Exception):
+        pass
+
+    def capture(*args, **kwargs):
+        captured.append(kwargs["pec_edge_masks"])
+        raise Captured
+
+    monkeypatch.setattr(uniform_loop, "run", capture)
+    with warnings.catch_warnings(), pytest.raises(Captured):
+        warnings.simplefilter("ignore")
+        sim.compute_waveguide_s_matrix(n_steps=4, normalize=False, skip_preflight=True)
+    assert x_far == x_near + 1
+    masks = captured[0]
+    assert masks is not None
+    for face in (x_near, x_far):
+        assert bool(masks[1][face, y, z])
+        assert bool(masks[2][face, y, z])
