@@ -468,3 +468,34 @@ def test_graded_port_uses_cell_span_and_snapped_source_coordinate():
     assert (cfg.u_lo, cfg.u_hi) == (2, 34)
     assert (cfg.v_lo, cfg.v_hi) == (1, 11)
     np.testing.assert_allclose(cfg.source_x_m, .010, rtol=1e-6)
+
+
+def test_graded_waveguide_port_flux_uses_aperture_quadrature(monkeypatch):
+    import jax.numpy as jnp
+    import rfx.measurement.flux_weights as weights
+    from rfx.runners.nonuniform import run_nonuniform_path
+
+    captured = []
+    original = weights.grid_flux_monitor
+
+    def capture(*args, **kwargs):
+        monitor = original(*args, **kwargs)
+        captured.append(monitor)
+        return monitor
+
+    monkeypatch.setattr(weights, 'grid_flux_monitor', capture)
+    x = np.array([1., 2.] * 15) * 1e-3
+    y = np.array([1., 2.] * 24) * 1e-3
+    sim = Simulation(freq_max=20e9, domain=(.045, .072, .013), dx=1e-3,
+                     boundary='pec', dx_profile=x, dy_profile=y)
+    sim.add_waveguide_port(.0102, y_range=(.003, .051), z_range=(.001, .011),
+                           direction='+x', freqs=jnp.linspace(8e9, 12e9, 3))
+    run_nonuniform_path(sim, n_steps=2, compute_s_params=False, attach_waveguide_flux=True)
+    assert len(captured) == 1
+    mon = captured[0]
+    assert (mon.lo1, mon.hi1, mon.lo2, mon.hi2) == (2, 34, 1, 11)
+    dy = y[2:34]
+    wy = np.r_[dy[0] / 2, (dy[:-1] + dy[1:]) / 2, dy[-1] / 2]
+    wz = np.r_[.0005, np.full(9, .001), .0005]
+    np.testing.assert_allclose(mon.dA, np.outer(dy, wz), rtol=1e-5)
+    np.testing.assert_allclose(mon.dA2, np.outer(wy, np.full(10, .001)), rtol=1e-5)

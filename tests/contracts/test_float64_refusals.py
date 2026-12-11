@@ -43,3 +43,19 @@ def test_lower_precision_still_admitted(kind, precision):
         sim = precision_scene(kind, precision)
         admit(sim, 'run_uniform')
         admit(sim, 'fwd_uniform')
+
+
+@pytest.mark.parametrize('kind,expected', [('upml', 'float32'),
+                                            ('oblique', 'complex64'),
+                                            ('methodB', 'float32')])
+def test_supported_boundary_field_storage_dtype(kind, expected):
+    import numpy as np
+    if kind == 'methodB':
+        from tests.unit.boundaries.test_tfsf_side_faces import scene, source
+        sim = source(scene('cpml'), method_b=True)
+    else:
+        sim = precision_scene(kind, 'float32')
+    with enable_x64():
+        result = sim.run(n_steps=2, skip_preflight=True, compute_s_params=False)
+    assert all(np.asarray(getattr(result.state, c)).dtype == np.dtype(expected)
+               for c in ('ex', 'ey', 'ez', 'hx', 'hy', 'hz'))

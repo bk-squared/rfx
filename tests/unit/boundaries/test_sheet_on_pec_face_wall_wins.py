@@ -30,3 +30,35 @@ def test_sheet_on_pec_face_wall_wins(graded):
     assert np.max(np.abs(np.asarray(result.time_series)), axis=0).min() > 0
     assert np.any(ey[1, 2:8, 4] != 0) and np.any(ey[-2, 2:8, 4] != 0)
     assert np.all(ey[[0, -1], :, :] == 0.0), 'PEC wall tangential E must be exactly zero where the sheet touches it'
+
+
+@pytest.mark.parametrize('graded', [False, True], ids=['uniform', 'graded'])
+def test_runner_excludes_final_pec_edges_from_sheet_operator(graded, monkeypatch):
+    from rfx.model.conductors import RealizedConductors
+
+    original = RealizedConductors.sheet_context
+    seen = []
+
+    def capture(self, edges):
+        result = original(self, edges)
+        if edges is not None and result is not None:
+            seen.append((edges, original(self, None), result))
+        return result
+
+    monkeypatch.setattr(RealizedConductors, 'sheet_context', capture)
+    sim = wall_scene(graded)
+    sim.add(Box((.004, .004, .003), (.007, .007, .005)), material='pec')
+    sim.run(n_steps=2, skip_preflight=True, compute_s_params=False)
+    assert seen
+    overlaps = 0
+    for edges, bare, actual in seen:
+        for axis, name in enumerate(('mask_ex', 'mask_ey', 'mask_ez')):
+            bare_mask = getattr(bare, name)
+            if bare_mask is None:
+                continue
+            overlap = np.asarray(bare_mask) & np.asarray(edges[axis])
+            overlaps += np.count_nonzero(overlap)
+            actual_mask = getattr(actual, name)
+            if actual_mask is not None:
+                assert not np.any(np.asarray(actual_mask) & overlap)
+    assert overlaps > 0
