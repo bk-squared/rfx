@@ -625,14 +625,17 @@ def test_filter_preserves_constant_at_boundary(shape):
     np.testing.assert_allclose(filtered, 0.6, rtol=1e-6, atol=1e-6)
 
 
-@pytest.mark.parametrize("boundary", ["pec", "cpml"])
+@pytest.mark.parametrize("boundary", ["pec", "cpml", "z_pec_lo"])
 def test_topology_design_clamps_to_physical_faces(boundary):
     from rfx.api import Simulation
+    from rfx.boundaries.spec import Boundary, BoundarySpec
 
     dx = 1e-3
+    declared = (BoundarySpec(x="cpml", y="cpml", z=Boundary(lo="pec", hi="cpml"))
+                if boundary == "z_pec_lo" else boundary)
     sim = Simulation(freq_max=10e9, domain=(6 * dx,) * 3, dx=dx,
-                     boundary=boundary, cpml_layers=2)
-    outside = dx if boundary == "cpml" else 0.0
+                     boundary=declared, cpml_layers=2)
+    outside = 0.0 if boundary == "pec" else dx
     region = TopologyDesignRegion(corner_lo=(-outside,) * 3,
                                   corner_hi=(6 * dx + outside,) * 3,
                                   material_bg="air", material_fg="fr4")
@@ -642,6 +645,8 @@ def test_topology_design_clamps_to_physical_faces(boundary):
     expected = tuple(n - lo - hi for n, lo, hi in zip(
         grid.shape, (grid.pad_x_lo, grid.pad_y_lo, grid.pad_z_lo),
         (grid.pad_x_hi, grid.pad_y_hi, grid.pad_z_hi)))
+    if boundary == "z_pec_lo":
+        assert grid.pad_z_lo == 0 and grid.pad_z_hi > 0
     assert result.density.shape == expected
 
 
