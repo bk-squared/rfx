@@ -3,6 +3,8 @@ import jax
 import jax.numpy as jnp
 import numpy as np
 
+from rfx.measurement.dft import compensated_add
+
 
 def port_owner(sim, grid, conductors, frequencies):
     from rfx.model.coax_line import coax_port_layout
@@ -26,7 +28,13 @@ def init_coax_records(carry, plan, n_steps):
     dtype = carry['fdtd'].ex.dtype
     carry['coax_sparam_accs'] = jnp.zeros((len(owner.channels), len(owner.frequencies)),
                                         dtype=jnp.result_type(dtype, jnp.complex64))
+    carry['_coax_sparam_comp'] = jnp.zeros_like(carry['coax_sparam_accs'])
     carry['coax_time_records'] = jnp.zeros((n_steps, len(owner.channels)), dtype=dtype)
+
+
+def _coax_dft_term(volts, phase):
+    """Form the original plane-major voltage term."""
+    return volts[:, None] * phase[None, :]
 
 
 def update_coax(carry, state, step, dt, table, freqs):
@@ -35,7 +43,9 @@ def update_coax(carry, state, step, dt, table, freqs):
     volts = project(state, table)
     acc = carry['coax_sparam_accs']
     phase = port_dft_phase(step, freqs, dt, dtype=acc.dtype)
-    return dict(coax_sparam_accs=acc + volts[:, None] * phase[None, :],
+    total, comp = compensated_add(acc, carry['_coax_sparam_comp'],
+                                  _coax_dft_term(volts, phase))
+    return dict(coax_sparam_accs=total, _coax_sparam_comp=comp,
                 coax_time_records=jax.lax.stop_gradient(
                     carry['coax_time_records'].at[step].set(volts)))
 
