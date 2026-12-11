@@ -157,6 +157,19 @@ def test_directivity_logratio_sign_correct_vs_fd_power_changing_dof():
     assert rel < 0.05, f"log_ratio AD {g_log:+.3e} vs FD {g_log_fd:+.3e} rel_err {rel:.3f}"
 
 
+def test_directivity_logratio_floors_numerator_and_power_independently():
+    result = _forward_lossy(_S0)
+    intensity, power = _u_target_and_p_rad(result)
+    assert intensity > 0 and power > 0
+    thresholds = [min(intensity, power) / 2,
+                  (intensity + power) / 2,
+                  2 * max(intensity, power)]
+    for threshold in thresholds:
+        objective = maximize_directivity(np.pi / 2, 0.0, eps=threshold)
+        expected = -(np.log(max(intensity, threshold)) - np.log(max(power, threshold)))
+        assert float(objective(result)) == pytest.approx(expected, abs=1e-4)
+
+
 def test_directivity_default_is_logratio_and_prad_full_sphere():
     """A+B: the default objective is now the sign-correct log-ratio (A), and its
     P_rad spans the FULL sphere (B) — not the upper hemisphere, which would be
