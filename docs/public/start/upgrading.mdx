@@ -29,9 +29,10 @@ page lists them by what you see. The full list of changes is the
 ## Renamed
 
 A renamed API keeps its old name through 2.x as a deprecated alias that names
-the new one. A renamed function warns with a `DeprecationWarning` on each call
-(Python shows it once per calling line); `HarminvMode` is a plain alias and
-does not warn.
+the new one. A renamed function warns with a `DeprecationWarning` on each call;
+Python shows it once per line of the script you run and hides it inside
+imported modules unless warnings are turned on. `HarminvMode` is a plain alias
+and does not warn.
 
 | 1.x | 2.0 |
 |---|---|
@@ -45,7 +46,7 @@ does not warn.
 | `Simulation.set_periodic_axes(...)` | Declare periodic faces in the boundary: `boundary=BoundarySpec(x="periodic", y="periodic", z="cpml")` (`from rfx.boundaries.spec import Boundary, BoundarySpec`). |
 | `Simulation(pec_faces=...)` | Declare PEC faces in the boundary: `boundary=BoundarySpec(x="cpml", y="cpml", z=Boundary(lo="pec", hi="cpml"))`. |
 | time-gated `minimize_s11_at_freq` | `minimize_s11_at_freq_wave_decomp` with `forward(port_s11_freqs=...)`. |
-| `sim.add(..., two_plane=True)` | Nothing: every metal volume now has both faces. Declare a copper foil drawn as a one-cell PEC box as a sheet instead: a zero-thickness shape on the plane the foil sits on, with `add_thin_conductor` or a zero-thickness `Box`. A shape with thickness is placed on its mid-plane. |
+| `sim.add(..., two_plane=True)` | Nothing: every metal volume now has both faces. Declare a copper foil drawn as a one-cell PEC box as a sheet instead: a zero-thickness shape at the coordinate the foil sits on, with `add_thin_conductor` or a zero-thickness `Box`. A sheet lands on the node plane nearest its mid-plane, the lower one on a half-cell tie, so a one-cell foil drawn face to face lands on its lower face; a shape thicker than one cell is refused as a sheet. |
 | `compute_coaxial_s_matrix` and `CoaxialSMatrixResult` | `compute_coaxial_line_reflection(termination=..., dut_impedance=...)` for a one-port reflection, `compute_coaxial_two_port(...)` for a through line. |
 | `Simulation.add_coaxial_matched_load`, `add_coaxial_open_termination`, `add_coaxial_pec_end_cap` | `compute_coaxial_line_reflection(termination=...)`. A saved design file that registers one of them is refused when it is loaded. |
 | the legacy multi-device runner `rfx.runners.distributed.run_distributed` (now raises `RuntimeError`) and the `rfx.runners.run_distributed` shortcut | `sim.run(devices=[...])`, or `rfx.runners.distributed_v2.run_distributed` with the same arguments. |
@@ -56,9 +57,12 @@ does not warn.
 `beta`) and `LorentzCoeffs` (`ca`, `cb`, `c`, `cc`) are now a tuple of three
 arrays, one per E component, instead of one grid array. Index the component
 first: `coeffs.ca[0]` is the Ex coefficient, where 1.x read `coeffs.ca[i, j, k]`.
-The pole recurrence coefficients, `DebyeCoeffs.alpha` and `LorentzCoeffs.damping`
-and `.restoring` (1.x `.a` and `.b`), are pole-first arrays of shape
-`(n_poles, nx, ny, nz)`.
+`DebyeCoeffs.alpha` stays one pole-first array of shape `(n_poles, nx, ny, nz)`.
+`LorentzCoeffs.a` and `.b` are gone: the Lorentz update is now written in
+increment form with `LorentzCoeffs.damping` = 2δΔt/(1+δΔt) and `.restoring` =
+ω0²Δt²/(1+δΔt), which are different numbers (1.x `a` = 2 − damping − restoring,
+`b` = damping − 1). They are pole-first arrays, or per-component triples for a
+`LorentzPoleMap` whose damping varies.
 
 The low-level functions and records changed as follows.
 
@@ -73,8 +77,9 @@ The low-level functions and records changed as follows.
   value naming an axis the grid does not declare absorbing raises `ValueError`.
 - The six padding fields of `NTFFBox` (`cpml_lo_x` to `cpml_hi_z`) default to
   `None`, resolved from the grid's padding. An explicit value, `0` included, must
-  equal the grid's padding on that face or raises `ValueError`; build the box
-  with `NTFFBox.from_grid(...)`.
+  equal the grid's padding on that face or raises `ValueError`. Leave them at
+  `None` to keep a hand-built box as it is; `NTFFBox.from_grid(...)` builds a
+  box with face-centre sampling, which a hand-built box does not use.
 - `MeshPlan` has a new field `offset` before `warnings`. Build it by keyword.
 
 ## Defaults that changed
@@ -92,7 +97,7 @@ The low-level functions and records changed as follows.
 | `maximize_directivity(log_ratio=False)` | ran | raises, because its gradient can have the wrong sign | Use the default `log_ratio=True`. |
 | ADI (`solver="adi"`) | CFL factor 5 | CFL factor 2, and the default run honours `num_periods` | With an explicit `n_steps`, multiply it by 2.5 for the same simulation time. ADI is experimental in 2.0 and is removed in 2.1: use the Yee solver on a graded mesh, or local refinement (`add_refinement`, refused by default in 2.0), instead. `adi_cfl_factor` becomes a refusal in 2.1 and is removed in 2.3. |
 | `GaussianPulse`, the default waveform of `add_source` and of lumped, wire, microstrip and coaxial ports | started with a small jump and had a nonzero time integral, so a soft source left a static field behind | starts from zero and integrates to zero, with the same peak time | No switch. Before the pulse peak the drive differs by a small fraction of its amplitude; after it, a soft source's field no longer carries the static offset. Spectra change slightly at low frequency. `GaussianPulse(cutoff=...)` below 2.5 raises. Waveguide ports, plane waves and Floquet ports have their own pulses and did not change. |
-| `run(until_decay=...)` with absorbing boundaries and no `radiated_flux_box` | the source's own near field could set the energy reference, so a run could stop while a resonance still held energy | stops on the field energy left in the box after the source has ended, against its largest value after that, on uniform and graded meshes; `Result.diagnostics` gets one `until_decay.stop` entry saying what ended the run | No switch. Open resonant structures that stopped early now run until the threshold is met, and spectra and S-parameters read from them change. A closed PEC box on the uniform mesh is judged by the same field-energy test. |
+| `run(until_decay=...)` with absorbing boundaries and no `radiated_flux_box` | the source's own near field could set the energy reference, so a run could stop while a resonance still held energy | stops on the field energy left in the box after the source has ended, against its largest value after that, on uniform and graded meshes; `Result.diagnostics` gets one `until_decay.stop` entry saying what ended the run | No switch. Open resonant structures that stopped early now run until the threshold is met, and spectra and S-parameters read from them change. A closed PEC box on the uniform mesh is judged by the same field-energy test, so a lossless closed box never decays: it runs to `decay_max_steps` (default 50000) and ends with a cap warning, where 1.x stopped on a field sample. |
 | an oblique plane wave on a periodic cell (`add_tfsf_source(angle_deg=...)`, `method="bloch"`, the default) | a modulated Gaussian peaking at t0 = 3τ, τ = 1/(π·f0·bandwidth), whatever `waveform` was declared | a modulated Gaussian peaking at 5τ, as on every other path | No switch. A run length or time gate counted from t = 0 moves by 2τ: lengthen `n_steps` or shift the gate by 2τ. |
 
 ## Inputs now refused
@@ -212,8 +217,9 @@ size of each change and the test that pins it.
   the same absorber as the grid. Far-field patterns and RCS move.
   `export_radiation_pattern` writes absolute gain in dBi (pass `input_power=`
   for realized gain). Absolute gain and directivity refuse a pattern that does
-  not cover the sphere (a single phi cut is accepted for an axisymmetric
-  pattern); realized gain with `input_power=` does not need the whole sphere.
+  not cover the sphere (a single phi cut is accepted and treated as
+  axisymmetric); realized gain with `input_power=` does not need the whole
+  sphere.
 - **Far-field phase** is referenced to the domain origin when the absorbers
   differ from face to face. Magnitude, gain and pattern shape do not move.
 - **Periodic domains** of length L repeat every L, not every L plus one cell.
