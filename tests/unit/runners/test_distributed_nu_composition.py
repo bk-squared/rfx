@@ -874,3 +874,77 @@ def test_distributed_cpml_preflight_error_names_per_face_thickness():
     msg = str(excinfo.value)
     assert "cpml_layers" in msg
     assert "lo_thickness/hi_thickness" in msg
+
+
+def test_legacy_cpml_dielectric_edges_match_single_device(monkeypatch):
+    from rfx import Simulation, Box
+    from rfx.boundaries.spec import Boundary, BoundarySpec
+    from rfx.stepping import slab_graded_legacy_loop as legacy
+
+    devices = _require_two_devices()
+    calls = []
+    original = legacy.run_graded_legacy_slab_loop
+
+    def counted(*args, **kwargs):
+        calls.append(True)
+        return original(*args, **kwargs)
+
+    monkeypatch.setattr(legacy, 'run_graded_legacy_slab_loop', counted)
+    dx = np.array([.001, .0008, .0012, .001] * 4)
+    dx[-1] = .001
+    length = float(dx.sum())
+    sim = Simulation(freq_max=10e9, domain=(length, .012, .012), dx=.001,
+                     dx_profile=dx, cpml_layers=4,
+                     boundary=BoundarySpec(x='cpml', y=Boundary('pec', 'pmc'), z='pec'))
+    sim.add_material('dielectric', eps_r=4.)
+    sim.add(Box((-1., .003, .003), (1., .009, .007)), material='dielectric')
+    sim.add_source((.004, .006, .005), 'ez', amplitude_kind='field',
+                   waveform=lambda t: jnp.cos(t * 2e10))
+    sim.add_probe((.002, .006, .005), 'ez')
+    grid = sim._build_nonuniform_grid()
+    eps = np.asarray(sim._assemble_materials_nu(grid)[0].eps_r)
+    assert np.any(eps[:grid.pad_x_lo] == 4.) and np.any(eps[:grid.pad_x_lo] == 1.)
+    single = sim.run(n_steps=120, skip_preflight=True, compute_s_params=False)
+    distributed = sim.run(n_steps=120, devices=devices, skip_preflight=True,
+                          compute_s_params=False)
+    assert calls
+    expected = np.asarray(single.time_series)
+    actual = np.asarray(distributed.time_series)
+    assert np.max(np.abs(expected)) > 0
+    np.testing.assert_allclose(actual, expected, rtol=0, atol=1e-4 * np.max(np.abs(expected)))
+
+
+def test_legacy_empty_probes_and_warmup_gradient(monkeypatch):
+    from rfx import Simulation
+    from rfx.boundaries.spec import Boundary, BoundarySpec
+    from rfx.stepping import slab_graded_legacy_loop as legacy
+
+    devices = _require_two_devices()
+    calls = []
+    original = legacy.run_graded_legacy_slab_loop
+
+    def counted(*args, **kwargs):
+        calls.append(True)
+        return original(*args, **kwargs)
+
+    monkeypatch.setattr(legacy, 'run_graded_legacy_slab_loop', counted)
+    sim = Simulation(freq_max=10e9, domain=(.016, .006, .006), dx=.001,
+                     dx_profile=np.full(16, .001), cpml_layers=0,
+                     boundary=BoundarySpec(x='pec', y=Boundary('pec', 'pmc'), z='pec'))
+    sim.add_source((.004, .003, .003), 'ez', amplitude_kind='current',
+                   waveform=lambda t: jnp.ones_like(t))
+    empty = sim.forward(n_steps=6, n_warmup=3, distributed=True, devices=devices,
+                        skip_preflight=True).time_series
+    assert empty.shape == (6, 0)
+    assert empty.sharding.is_fully_replicated
+    sim.add_probe((.004, .003, .003), 'ez')
+    eps = jnp.ones(sim._build_nonuniform_grid().shape)
+
+    def first_sample(e, warmup):
+        return sim.forward(eps_override=e, n_steps=6, n_warmup=warmup,
+                           distributed=True, devices=devices,
+                           skip_preflight=True).time_series[0, 0]
+
+    assert np.any(np.asarray(jax.grad(lambda e: first_sample(e, 0))(eps)) != 0)
+    assert np.all(np.asarray(jax.grad(lambda e: first_sample(e, 3))(eps)) == 0)
+    assert calls
