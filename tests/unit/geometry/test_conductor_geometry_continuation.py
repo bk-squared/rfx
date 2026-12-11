@@ -418,4 +418,3 @@ def test_dc_film_continuation_uses_declared_cell_footprint(periodic):
     rows = [0, 1, 8, 9] if periodic else [3, 4, 5, 6]
     expected[grid.pad_x_lo:grid.pad_x_lo + 4, rows, 4] = True
     np.testing.assert_array_equal(actual, expected)
-
