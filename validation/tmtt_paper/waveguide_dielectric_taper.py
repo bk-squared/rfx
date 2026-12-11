@@ -123,7 +123,7 @@ import jax
 import jax.numpy as jnp
 import numpy as np
 
-from rfx import Simulation
+from rfx import Box, Simulation
 from rfx.boundaries.spec import Boundary, BoundarySpec
 
 from validation.crossval.comparators import realized_conductors as RC
@@ -177,6 +177,8 @@ if SMOKE:
     FILL_X = 48 * DX_M        #  60.960 mm (was 60.0), eps_load fills from here
     PORT_OFFSET = 20 * DX_M   #  25.400 mm (was 25.0)
     REF_OFFSET = 26 * DX_M    #  33.020 mm (was 33.0)
+    RIGHT_PORT_OFFSET = 16 * DX_M
+    RIGHT_REF_OFFSET = 18 * DX_M
     FREQS_HZ = np.linspace(8.5e9, 11.5e9, 4)
     N_SECTIONS = 12
     NUM_PERIODS = 60
@@ -200,6 +202,8 @@ else:
     FILL_X = 0.140              # 80 mm taper (TAPER_X0 -> FILL_X), eps9 beyond
     PORT_OFFSET = 0.030
     REF_OFFSET = 0.040
+    RIGHT_PORT_OFFSET = PORT_OFFSET
+    RIGHT_REF_OFFSET = REF_OFFSET
 
 # QUOTE-REALIZED (issue #1100, the cv11 convention at
 # validation/crossval/11_waveguide_port_wr90.py): the walls this dx actually
@@ -248,17 +252,18 @@ def build_sim() -> Simulation:
         boundary=boundary,
         cpml_layers=CPML_LAYERS,
     )
+    sim.add_material("load", eps_r=EPS_LOAD)
+    sim.add(Box((FILL_X, 0.0, 0.0), (DOMAIN_X, A_WG, B_WG)), material="load")
     sim.add_waveguide_port(
         PORT_OFFSET, direction="+x",
         freqs=jnp.asarray(FREQS_HZ), f0=F0_HZ, bandwidth=BANDWIDTH_REL,
         waveform="modulated_gaussian", reference_plane=REF_OFFSET, name="left",
     )
-    # Refused until a dielectric-filled waveguide port exists (rfx#1994): this port sits in the eps_r=9 load.
     sim.add_waveguide_port(
-        DOMAIN_X - PORT_OFFSET, direction="-x",
+        DOMAIN_X - RIGHT_PORT_OFFSET, direction="-x",
         freqs=jnp.asarray(FREQS_HZ), f0=F0_HZ, bandwidth=BANDWIDTH_REL,
         waveform="modulated_gaussian",
-        reference_plane=DOMAIN_X - REF_OFFSET, name="right",
+        reference_plane=DOMAIN_X - RIGHT_REF_OFFSET, name="right",
     )
     # Build-time (no solve) control: this fixture realizes NO conductor
     # body at all — the WR-90 walls are the domain boundary, which the
