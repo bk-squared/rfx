@@ -453,3 +453,43 @@ def test_wire_midpoint_and_other_cell_dead_fires_both():
     assert "2/4" in dead[0] and "25.0" in dead[0], (
         "dead-extent live count must include the dead midpoint cell "
         f"(n_live/n = 2/4; historical pre-fix citation 25.0 ohm): {dead[0]}")
+
+
+@pytest.mark.parametrize("kind,wall", [("volume", 0.004), ("volume", 0.008),
+                                       ("sheet", 0.006)])
+def test_ntff_face_on_realized_conductor_wall(kind, wall):
+    sim = Simulation(freq_max=10e9, domain=(0.016,) * 3, dx=0.001,
+                     boundary="cpml", cpml_layers=2, snap="declared")
+    lo = (0.0042, 0.0042, 0.0042) if kind == "volume" else (0.006, 0.0042, 0.0042)
+    hi = (0.0082, 0.0082, 0.0082) if kind == "volume" else (0.006, 0.0082, 0.0082)
+    sim.add(Box(lo, hi), material="pec")
+    sim.add_ntff_box((wall, 0.0081, 0.003), (0.013, 0.013, 0.013), n_freqs=2)
+    assert sim.preflight().by_code("ntff_pec_overlap")
+
+
+def test_passive_probe_near_ntff_does_not_cause_near_field_warning():
+    sim = Simulation(freq_max=10e9, domain=(0.020,) * 3, dx=0.001,
+                     boundary="cpml", cpml_layers=2)
+    sim.add_probe((0.0041, 0.010, 0.010), "ez")
+    sim.add_ntff_box((0.004,) * 3, (0.016,) * 3, n_freqs=2)
+    assert sim.preflight().by_code("ntff_near_field") == []
+
+
+def test_ntff_overlap_uses_declared_bounds_on_traced_mesh():
+    import jax
+    import jax.numpy as jnp
+
+    findings = []
+
+    def inspect(profile):
+        sim = Simulation(freq_max=10e9, domain=(0.012,) * 3, dx=0.001,
+                         dz_profile=profile, boundary="pec", dt=0.2e-3 / 299792458.0,
+                         dt_min_cell=0.0005, snap="declared")
+        sim.add(Box((0.004, 0.004, 0.0042), (0.008, 0.008, 0.0082)), material="pec")
+        sim.add_ntff_box((0.003, 0.003, 0.0042), (0.009,) * 3, n_freqs=2)
+        findings.extend(sim.preflight().by_code("ntff_pec_overlap"))
+        return jnp.sum(profile)
+
+    jax.make_jaxpr(inspect)(jnp.full(12, 0.001))
+    assert findings
+    assert "declared bbox" in str(findings[0])

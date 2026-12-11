@@ -1154,3 +1154,26 @@ def test_lossy_sheet_graded_node_uses_adjacent_cells():
         assert bool(hits) is warns
         if warns:
             assert "1mm below, 2mm above" in str(hits[0])
+
+
+@pytest.mark.parametrize("second_hole, expected_counts", [
+    ("corner", (10, 10)), ("edge", (10, 9)), ("none", (10, 12)),
+])
+def test_congruence_parity_one_edge_tolerance(second_hole, expected_counts):
+    sim = Simulation(domain=(12 * MM, 6 * MM, 6 * MM), dx=MM,
+                     freq_max=10e9, boundary="cpml", snap="declared")
+    for x, hole in ((1, "corner"), (6, second_hole)):
+        hx = x + (1 if hole == "edge" else 4 if hole == "none" else 0)
+        shape = _PatternedSheet(
+            ((x - 0.2) * MM, 0.8 * MM, 2.2 * MM),
+            ((x + 2.8) * MM, 3.8 * MM, 2.6 * MM),
+            ((hx - 0.2) * MM, 0.8 * MM, 2.2 * MM),
+            ((hx + 0.2) * MM, 1.2 * MM, 2.6 * MM))
+        sim.add_thin_conductor(shape, sigma_bulk=5.8e7, thickness=0.4 * MM)
+    ctx = sim._campaign_ctx()
+    entries, _ = ctx.congruence_entries()
+    counts = tuple(e.edge_count(ctx.periodic, tuple(ctx.grid.shape))
+                   for e, _, _, _ in entries)
+    assert counts == expected_counts
+    assert bool(sim.preflight().by_code(CONGRUENCE_CODE)) == (
+        abs(expected_counts[0] - expected_counts[1]) > 1)
