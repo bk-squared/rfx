@@ -275,3 +275,21 @@ def test_direct_coax_msl_consumer_uses_the_physical_substrate_span(monkeypatch):
                                         probe_start_cells=1, probe_spacing_cells=1,
                                         skip_preflight=True)
     assert seen == ["-x"]
+
+
+def test_laplace_load_includes_fringe_power_outside_trace():
+    grid, port, materials, _, (lower, upper), _ = _board("+x", 4, 8)
+    profile = compute_msl_mode_profile(grid, port, 3.66, pad_y_cells=4)
+    loaded = setup_msl_port(grid, port, materials, mode_profile=profile)
+    sigma = np.asarray(loaded.sigma) - np.asarray(materials.sigma)
+    ez = np.asarray(profile["ez_profile"])
+    power_by_width = {}
+    for cell in profile["cell_indices"]:
+        _, j, k = cell
+        field = ez[j - profile["j_grid_lo"], k - lower]
+        power_by_width[j] = power_by_width.get(j, 0.) + sigma[cell] * field**2 * grid.dx**3
+    assert set(power_by_width) == set(range(4, 21))
+    assert sum(power_by_width[j] for j in range(4, 8)) > 0.
+    assert sum(power_by_width[j] for j in range(17, 21)) > 0.
+    assert sum(power_by_width.values()) == pytest.approx(1 / 50., rel=1e-6)
+    assert upper - lower == 4
