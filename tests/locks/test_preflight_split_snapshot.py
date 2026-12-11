@@ -60,6 +60,11 @@ changes do not rewrite committed snapshots. Numeric token counts are exact;
 values are compared with tests._structured_snapshot's numeric tolerance.
 The baseline data below retains the historical code-motion coverage.
 
+SNAPSHOT CHANGE, 2026-12-11 (#3237). Preflight messages no longer cite internal note paths, so the
+numbers parsed from their text lose 20260906 (61 issues), 636 and 808 (one each), the digits of those paths,
+and pec_box_subcell loses 1.5, a section number of the removed note.
+No other field moves; regenerated with RFX_PREFLIGHT_SNAPSHOT_UPDATE=1.
+
 Update with RFX_PREFLIGHT_SNAPSHOT_UPDATE=1 only after an intentional change
 to those structured observables; each updated case skips visibly.
 
@@ -1195,7 +1200,7 @@ def _source_decoupled_whole_boundary_sim():
     the commonest way, the scalar ``boundary="pec"``, which populates nothing
     and used to make ``_validate_cfg_source_on_reflector_plane`` skip its
     whole loop. Measured on the pre-fix tree
-    (``scripts/diagnostics/issue1075_source_on_face.py``, arm A): this exact
+    (the issue1075 source on face investigation, arm A): this exact
     placement rendered "All checks passed". ``ez`` on the ``x_lo`` plane is
     tangential, so this is the same arm of the four-way component rule as the
     sibling -- what the fixture witnesses is the FACE SET, not the rule, and

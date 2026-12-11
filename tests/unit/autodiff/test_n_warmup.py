@@ -26,7 +26,7 @@ Issue #626 additions:
      wavefront is present from step 0), so
      test_warmup_truncation_error_grows_with_k pins that worst-case curve
      specifically, NOT a universal property of n_warmup -- see
-     `scripts/diagnostics/i626_n_warmup_wavefront_locality.py` for a
+     the wavefront-locality investigation for a
      far-from-source counter-fixture (K_safe formula + near-exact
      gradient below it) and `rfx/nonuniform.py`'s `n_warmup split`
      comment for both curves side by side (issue #626 part 2 /
@@ -153,7 +153,7 @@ def test_warmup_truncation_error_grows_with_k():
     step carries real gradient signal). This test intentionally keeps
     pinning that worst-case curve as a regression lock -- it is not a
     claim that n_warmup always costs this much accuracy. See
-    `scripts/diagnostics/i626_n_warmup_wavefront_locality.py` for the
+    the wavefront-locality investigation for the
     complementary far-from-source case (near-exact below K_safe) and
     `rfx/nonuniform.py`'s `n_warmup split` comment for the K_safe formula.
 

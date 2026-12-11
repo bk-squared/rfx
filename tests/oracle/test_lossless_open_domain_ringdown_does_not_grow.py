@@ -27,7 +27,7 @@ the falsifier this replaced, kept because its numbers are why the record is 150 
 WHY THIS FIXTURE.  An isolated patch on a grounded substrate with the lateral domain padded and
 a thin absorber is the configuration that produced rfx's longest unexplained growth record.  The
 diagnosis (branch ``diag/801-patch-ringdown-padding``, artifacts under
-``scripts/diagnostics/_artifacts/patch_pad_cpml_ringdown/``) attributed it by bisect to
+the archived investigation records) attributed it by bisect to
 ``a3e4dba4`` -- the #931 lattice-ownership contract -- and then to one measurable difference:
 the pre-#931 edge rule shorted a one-edge-wide ring of TANGENTIAL edges one node past each
 conductor's hi-face footprint (500 of them on the reference arm), and that overhang ring plus a
@@ -222,7 +222,7 @@ def _legacy_volume_edge_masks(cell_mask, periodic):
 
     A component is PEC iff the body has an occupied neighbour along THAT COMPONENT'S OWN axis.
     Copied from the same historical body already carried by
-    ``scripts/diagnostics/slow_931_farfield_attribution.py``.  On a one-cell-thick Box this
+    the slow 931 farfield attribution investigation.  On a one-cell-thick Box this
     selects only the in-plane components -- and, on the Box's hi rim, one node further out than
     the shipped incidence rule, which is the overhang ring this gate exists for.
     """

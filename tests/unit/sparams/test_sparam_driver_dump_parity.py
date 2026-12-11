@@ -68,7 +68,7 @@ def _driver_sim():
 
 
 def _load_replay_wire_module():
-    path = REPO_ROOT / "scripts" / "diagnostics" / "replay_wire_port_vi_dump.py"
+    path = REPO_ROOT / "tests" / "unit" / "sparams" / "_wire_dump_replay.py"
     spec = importlib.util.spec_from_file_location("replay_wire_port_vi_dump", path)
     assert spec is not None and spec.loader is not None
     module = importlib.util.module_from_spec(spec)

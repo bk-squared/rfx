@@ -19,6 +19,8 @@ each kind of conductor, and how to model conductor loss.
 ### How conductors land on the lattice
 
 This section is the full rule. Other pages link here instead of restating it.
+Preflight messages, refusals and `fidelity_report()` call it the **lattice
+ownership contract**.
 
 Any material with σ ≥ 10⁶ S/m is a **conductor**. rfx zeroes the tangential E
 on it instead of using σ in the update, which would be unstable. This covers
@@ -402,7 +404,7 @@ The solver paths refuse what they do not implement:
   node. The 0.35 was measured on a thin PEC fin against a fine-mesh reference
   for both polarizations and two cell sizes, with the cell normal to the sheet
   as long as the in-plane cell beside its edge
-  (`scripts/diagnostics/pec_sheet_edge_offset.py`); at other ratios the offset
+  (the sheet-edge offset measurement); at other ratios the offset
   differs, and the cases measured are listed in
   [Check the model on the grid](/rfx/check/model-on-grid/#accuracy);
   the size check built on it is pinned in

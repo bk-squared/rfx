@@ -17,7 +17,7 @@ from tests.contracts.boundary_cases import ENTRIES
 
 
 ROOT = Path(__file__).resolve().parents[2]
-BASELINE = json.loads((ROOT / "scripts/diagnostics/boundary_model/B1/MATRIX.json").read_text())
+BASELINE = json.loads((ROOT / "tests/fixtures/boundary_model/B1/MATRIX.json").read_text())
 WALLED_DEFAULT_ENTRIES = {"run", "forward", "distributed", "sweep", "gpu-query", "subgridded"}
 GUIDE_REFUSAL_ENTRIES = WALLED_DEFAULT_ENTRIES | {"nonuniform"}
 CELLS = [dict(c, status="REFUSED_AT_DISPATCH", departures=[])

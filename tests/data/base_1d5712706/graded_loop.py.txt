@@ -178,7 +178,7 @@ def run_nonuniform(
     #     which skipped every point in [101,119], as "exactly the
     #     wavefront-arrival prediction" and overstated how sharp the
     #     transition is (fixture:
-    #     scripts/diagnostics/i626_n_warmup_wavefront_locality.py,
+    #     the wavefront-locality investigation,
     #     n_steps=220, loss window [180,220), finely sampled around
     #     K_safe).
     # The near-source curve is the WORST case, not the general case --

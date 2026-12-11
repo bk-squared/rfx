@@ -2,7 +2,7 @@
 operator, identities, lane fences, stacked-layer gap veto, non-Box shapes.
 
 One file for the #677 sheet realization (tier 3b of the 2026-09 test-corpus
-reorganisation, see ``docs/design_notes/20260903_test_reorg_tier3b_consolidation.md``).
+reorganisation).
 Sections, each formerly its own file:
 
 1. **Default-off identity and vmap parity (issue #669, retargeted by #677)** —

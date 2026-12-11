@@ -62,11 +62,7 @@ from rfx.simulation import (
 from rfx.sources.sources import LumpedPort, setup_lumped_port
 from rfx.sources.port_drive import PortSourceQueue
 
-# Domain splitting, local Yee update and x-slab CPML helpers. They lived in
-# ``distributed.py`` until its pmap runner was retired; the names this module
-# does not call are still bound here so callers that import them from it keep
-# working.
-from rfx.runners._distributed_common import (  # noqa: F401 -- compatibility re-exports
+from rfx.runners._distributed_common import (  # noqa: F401
     gather_array_x,
     _split_state,
     _split_materials,
@@ -79,7 +75,7 @@ from rfx.runners._distributed_common import (  # noqa: F401 -- compatibility re-
     _update_e_local_with_dispersion,
     _distributed_boundary_layers,
 )
-from rfx.runners._distributed_common import (  # noqa: F401 -- compatibility re-exports
+from rfx.runners._distributed_common import (  # noqa: F401
     apply_pec_face_shmap,
     apply_pec_mask_shmap,
     _slab_curl_kwargs,
@@ -97,9 +93,6 @@ from rfx.runners._distributed_common import (  # noqa: F401 -- compatibility re-
 )
 
 
-# ---------------------------------------------------------------------------
-# Sharding helpers
-# ---------------------------------------------------------------------------
 
 def _make_mesh(devices):
     """Create a 1-D x-axis mesh from a list of JAX devices."""
@@ -155,48 +148,29 @@ def _shard_materials(materials: MaterialArrays, mesh: Mesh) -> MaterialArrays:
     )
 
 
-# ---------------------------------------------------------------------------
-# Ghost cell exchange via shard_map + ppermute
-# ---------------------------------------------------------------------------
 
-# Keep the shared full-exchange alias for existing callers and the NU lane.
 _exchange_component_shmap = exchange_component_shmap
 
-# Only the tangential, one-sided Yee neighbours are live on this lane.
 _exchange_h_ghosts_shmap = exchange_h_yee_shmap
 _exchange_e_ghosts_shmap = exchange_e_yee_shmap
 
 
-# ---------------------------------------------------------------------------
-# Device-conditional PEC inside shard_map
-# ---------------------------------------------------------------------------
 
-# ``_apply_pec_shmap`` aliases
-# ``apply_pec_face_shmap`` in ``_distributed_common.py``.
 _apply_pec_shmap = apply_pec_face_shmap
 
 
 
-# ---------------------------------------------------------------------------
-# CPML inside shard_map
-# ---------------------------------------------------------------------------
 
 
 
 
 
-# ---------------------------------------------------------------------------
-# Sharded array initialisation helpers for CPML state
-# ---------------------------------------------------------------------------
 
 def _init_cpml_sharded(grid, nx_local, n_devices, mesh):
     """Place the shared kernel's per-rank state directly on the x mesh."""
     return init_cpml_slabs(grid, nx_local, n_devices, mesh=mesh)
 
 
-# ---------------------------------------------------------------------------
-# Public runner
-# ---------------------------------------------------------------------------
 
 def refuse_distributed_periodic(sim, *, lane, bloch=None):
     """Periodic faces cannot be replaced by a wall or an interior absorber."""
@@ -353,6 +327,10 @@ def run_distributed(sim, *, diagnostics=(), n_steps, devices=None, exchange_inte
     Returns
     -------
     Result
+
+    Notes
+    -----
+    Cross-process final-field gathering returns host NumPy arrays without an autodiff path.
     """
     from rfx.stepping.vector_pad import refuse_if_forced
     refuse_if_forced("distributed uniform")
@@ -388,18 +366,8 @@ def run_distributed(sim, *, diagnostics=(), n_steps, devices=None, exchange_inte
             "use the plain call to forward() or run().")
     from rfx.runners._admission import refuse_slab_tfsf_devices
     refuse_slab_tfsf_devices(sim._tfsf, n_devices)
-    # The multi-process path is needed only when the mesh holds a device
-    # this process cannot address: the final fields must be gathered across
-    # hosts, and non-uniform grids are not supported across processes.
-    # ``jax.process_count() > 1`` is the wrong predicate -- a multi-process
-    # job whose mesh is its own local devices is fully addressable, and
-    # ``process_allgather`` would concatenate such arrays across processes
-    # instead of replicating them.
     multi_process = _spans_other_processes(devices)
 
-    # Resolve PMC faces. ``BoundarySpec.pmc_faces()`` returns
-    # a set; freeze it so it is safely closed-over by the traced scan
-    # bodies below.
     _pmc_faces_frozen = frozenset(
         sim._boundary_spec.pmc_faces()
         if getattr(sim, "_boundary_spec", None) is not None
@@ -413,18 +381,11 @@ def run_distributed(sim, *, diagnostics=(), n_steps, devices=None, exchange_inte
 
     from rfx.core.yee import CurlBoundary
 
-    # One device runs the same shard_map path on a one-device mesh.
-    # Simulation.run(devices=...) dispatches here only for len(devices) > 1; a
-    # one-device run() takes the uniform lane.
 
-    # ------------------------------------------------------------------
-    # Build grid and materials (full domain)
-    # ------------------------------------------------------------------
     if sim._uses_nonuniform_mesh:
         raise NotImplementedError(
             "distributed_v2 is a uniform-grid runner; use sim.run(devices=...) "
             "for a non-uniform grid (shared distributed NU staging).")
-    # Drop any standalone diagnostic arrays before allocating solve products.
     release_declaration_caches(sim)
     from rfx.model.conductors import assembled_materials, solve_conductors, kernel_conductors, at_kernel
     _d_pec_sheets: list = []
@@ -445,8 +406,6 @@ def run_distributed(sim, *, diagnostics=(), n_steps, devices=None, exchange_inte
                                 pec_wires=_d_pec_wires,
                                    geometry_masks=_geometry_masks, assembly_entries=_assembly_entries)
     )
-    # The rest (Kerr chi3 among it, refused above) is unused on this lane;
-    # drop it now so no whole-domain array stays alive through the loop.
     del _assembly_rest
     conductors = kernel_conductors(sim, grid, base_materials, pec_mask,
         _d_pec_sheets, _d_pec_wires, periodic=sim._periodic_flags(), root=conductors,
@@ -454,8 +413,6 @@ def run_distributed(sim, *, diagnostics=(), n_steps, devices=None, exchange_inte
     del _geometry_masks, _assembly_entries
     from rfx.sources.wire_radius import require_radius_update
     require_radius_update(base_materials, lane="distributed_v2", unsupported=True)
-    # Every declared input this lane does not carry is refused here, after
-    # the specific refusals above, and before the first step.
     from rfx.runners._admission import admit
     admit(sim, "run_distributed", run_args={"conformal_pec": kwargs.get("conformal_pec")})
     from rfx.stepping import slab_lumped
@@ -473,14 +430,8 @@ def run_distributed(sim, *, diagnostics=(), n_steps, devices=None, exchange_inte
     pad_x = layout.pad_x
     nx_per, ghost, nx_local = layout.nx_per_rank, layout.ghost_width, layout.nx_local
 
-    # ------------------------------------------------------------------
-    # Create mesh
-    # ------------------------------------------------------------------
     mesh = _make_mesh(devices)
 
-    # ------------------------------------------------------------------
-    # Build sources and probes
-    # ------------------------------------------------------------------
     from rfx.measurement.prepared import attach_measurement
     attach_measurement(sim, conductors, n_steps=n_steps, path=lane,
                        frequencies=s_param_freqs if compute_s_params else None)
@@ -534,8 +485,6 @@ def run_distributed(sim, *, diagnostics=(), n_steps, devices=None, exchange_inte
                 sources.defer(make_wire_port_sources,
                               grid, wp, n_steps=n_steps, pec_edge_masks=wire_edges)
         elif pe.is_soft_source:
-            # Deferred like the ports: a load declared after this source is
-            # on the edge before the drive reads it.
             if sim._boundary == "cpml":
                 sources.defer(make_j_source, grid, pe.position, pe.component,
                               pe.waveform, n_steps,
@@ -559,7 +508,6 @@ def run_distributed(sim, *, diagnostics=(), n_steps, devices=None, exchange_inte
         for pe in sim._probes:
             probes.append(make_probe(grid, pe.position, pe.component))
     else:
-        # Global cells enter the ordinary owner mapping below independently.
         probes.extend(_record_probes)
 
     rlc_metas = slab_lumped.metadata(sim, grid, materials,
@@ -577,12 +525,6 @@ def run_distributed(sim, *, diagnostics=(), n_steps, devices=None, exchange_inte
         from rfx.materials.thin_conductor import refuse_f0_sheets
         refuse_f0_sheets(sim._thin_conductors, "uniform multi-device TF/SF step")
 
-    # All port loads must be present before any drive reads its E operands.
-    # No whole-domain realization here: the slab kernels form their own edge
-    # means, so the drive reads the four cells around its edge directly (this
-    # path refuses periodic axes); M3 gives the slab kernel the realized rule.
-    # A dispersive edge's drive needs the ADE update's coefficient, as on one
-    # device; the pole terms are read edge by edge from the specs.
     from rfx.model.source_coefficients import dispersive_drive_model
     from rfx._internal._precision import resolve_field_dtype
     drive_materials = dispersive_drive_model(materials, debye_spec, lorentz_spec, grid=grid,
@@ -593,7 +535,6 @@ def run_distributed(sim, *, diagnostics=(), n_steps, devices=None, exchange_inte
 
     if _realized.ACTIVE is not None:
         _realized.sources(grid, materials, sources, "distributed.sources")
-    # ------------------------------------------------------------------
     from rfx.stepping import prepared as prepared_step
     conductors = prepared_step.stage(conductors, grid=grid, materials=materials)
     stepping_product = conductors
@@ -605,18 +546,11 @@ def run_distributed(sim, *, diagnostics=(), n_steps, devices=None, exchange_inte
     if sim._tfsf is not None and sim._tfsf.closed_box:
         from rfx.boundaries.tfsf import validate_realized_vacuum_boundary
         from rfx.sources.tfsf_discrete_plane_wave import box_bounds
-        # Final whole-grid operands, after port stamping/PEC release, before
-        # cutting slabs or preparing the incident line. Both public entries
-        # share this runner. Other operator families are refused by admission.
-        # Stateful RLC has no material stamp; include its realized edges too.
         validate_realized_vacuum_boundary(
             sim, grid, materials, box_bounds(grid.shape, grid.cpml_layers, sim._tfsf.margin),
             pec_edge_masks=pec_edges, debye_spec=debye_spec, lorentz_spec=lorentz_spec,
             rlc_indices=((m.i, m.j, m.k) for m in rlc_metas))
     del conductors, base_materials
-    # Create state directly on its owning devices and stage materials one
-    # addressable slab at a time, without whole-domain slab stacks.
-    # ------------------------------------------------------------------
 
     from rfx.runners._distributed_records import SlabRecords
     from rfx.measurement.prepared import finish_measurement
@@ -650,28 +584,11 @@ def run_distributed(sim, *, diagnostics=(), n_steps, devices=None, exchange_inte
     if multi_process:
         from jax.experimental import multihost_utils
 
-        # Return the full global fields and trace on every process. The
-        # arrays are not fully addressable here (that is what selected this
-        # path), so ``process_allgather`` replicates them rather than
-        # concatenating per-process copies. It returns host numpy: the
-        # multi-process result is not differentiable through this gather.
-        # The single-process path has no gather and stays traceable.
         final_state_sharded, probe_ts = multihost_utils.process_allgather(
             (final_state_sharded, probe_ts), tiled=True,
         )
 
-    # ------------------------------------------------------------------
-    # Gather final state: sharded (n_devices*nx_local, ny, nz) ->
-    # stacked (n_devices, nx_local, ny, nz) -> gathered (nx, ny, nz)
-    # ------------------------------------------------------------------
     def _unstack_and_gather(sharded_arr):
-        # Stage 1.5b: must remain traceable under jax.grad. The prior
-        # ``np.array(sharded_arr)`` host-pull raised
-        # TracerArrayConversionError whenever a caller wrapped the runner
-        # in ``jax.grad`` to drive an objective from the gathered
-        # ``final_state``. Pure JAX reshape + ``gather_array_x`` (already
-        # JAX-friendly) keeps the gather in the trace. Shares the function
-        # with ``distributed_nu.py::_unstack_and_gather``.
         return unstack_and_gather(
             sharded_arr, n_devices, nx_local, ghost, pad_x, nx,
         )
@@ -686,12 +603,8 @@ def run_distributed(sim, *, diagnostics=(), n_steps, devices=None, exchange_inte
         step=jnp.asarray(final_state_sharded.step, dtype=jnp.int32),
     )
 
-    # ------------------------------------------------------------------
-    # Probe time series: summed across devices after the scan inside jit
-    # probe_ts shape: (n_steps, n_probes) or (n_steps, 0)
-    # ------------------------------------------------------------------
     if n_prb > 0:
-        time_series = jnp.array(probe_ts)  # (n_steps, n_probes)
+        time_series = jnp.array(probe_ts)
     else:
         time_series = jnp.zeros((n_steps, 0), dtype=jnp.float32)
 
