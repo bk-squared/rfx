@@ -234,43 +234,6 @@ def test_selector(feature):
         select_step(ports=True, **{feature: True})
 
 
-@pytest.mark.parametrize('devices', [1, 2, 3])
-def test_first_difference(devices):
-    """Opt-in increasing-step localization, without retrying equality failures."""
-    import json
-    import os
-    from pathlib import Path
-    if not os.environ.get('W1_LOCALIZE'):
-        pytest.skip('set W1_LOCALIZE for first-difference report')
-    records = []
-    for row in ('none', '0.2', '0.5', '0.8', 'random'):
-        for on in (False, True):
-            for step in range(1, 13):
-                data = scene(row, on, step)
-                want, got = single(data, step), several(data, step, devices)
-                delta = difference(want, got)
-                if delta:
-                    record = dict(devices=devices, row=row, on=on, step=step, summary=delta)
-                    for component in FIELDS:
-                        a, b = np.asarray(getattr(want[1], component)), np.asarray(getattr(got[1], component))
-                        cells = np.argwhere(a.view(np.uint32) != b.view(np.uint32))
-                        if len(cells):
-                            cell = tuple(int(i) for i in cells[0])
-                            record.update(component=component, cell=cell,
-                                single=float(a[cell]), slab=float(b[cell]),
-                                single_bits=f'{a.view(np.uint32)[cell]:08x}',
-                                slab_bits=f'{b.view(np.uint32)[cell]:08x}')
-                            break
-                    records.append(record)
-                    print('FIRST ' + json.dumps(record), flush=True)
-                    break
-            else:
-                record = dict(devices=devices, row=row, on=on, equal_through=12)
-                records.append(record)
-                print('FIRST ' + json.dumps(record), flush=True)
-    Path(f'.w1s1/localization-{devices}.json').write_text(json.dumps(records, indent=2))
-
-
 def localized_operands(target, data, previous, current, reference, staged, layout):
     """Raw operands from uninstrumented runs, without exporting intermediates.
 
