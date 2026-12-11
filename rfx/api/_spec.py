@@ -949,9 +949,9 @@ class ForwardResult(NamedTuple):
     waveguide_ports: object = None
     waveguide_sparams: object = None
     settling_echo_bound: object = None
-    diagnostics: tuple[Diagnostic, ...] = ()
     snapshots: object = None
     snapshot_axes: object = None
+    diagnostics: tuple[Diagnostic, ...] = ()
 
 
     @property
