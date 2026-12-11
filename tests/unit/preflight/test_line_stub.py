@@ -99,6 +99,15 @@ def test_transverse_gap_cannot_join_an_unrelated_tail():
     assert line_stub_findings(sim) == []
 
 
+def test_transverse_gap_preserves_connected_ray_overhang():
+    sim = make_sim(endpoint=.0015)
+    sim._geometry.pop()
+    sim.add(Box((.0015, .005, .001), (.028, .0055, .001)), material='pec')
+    sim.add(Box((.0005, .0065, .001), (.0015, .007, .001)), material='pec')
+    finding, = line_stub_findings(sim)
+    assert finding.overhang_m == pytest.approx(.0005)
+
+
 def test_roundoff_at_the_trace_plane_is_not_a_gap():
     sim = make_sim(endpoint=.0005)
     from dataclasses import replace
@@ -402,6 +411,8 @@ def test_odd_resonance_band_boundaries_include_only_roundoff():
     upper_edge = resonance / 1.5
     delta = frequency * 1e-10
     assert resonant_odd_orders(finding, (lower_edge, lower_edge)) == (3, 5)
+    assert resonant_odd_orders(finding, (lower_edge*(1+4e-16),)*2) == (3, 5)
     assert resonant_odd_orders(finding, (lower_edge + delta, lower_edge + delta)) == (5, 5)
     assert resonant_odd_orders(finding, (upper_edge, upper_edge)) == (3, 3)
+    assert resonant_odd_orders(finding, (upper_edge*(1-4e-16),)*2) == (3, 3)
     assert resonant_odd_orders(finding, (upper_edge - delta, upper_edge - delta)) is None
