@@ -1033,3 +1033,29 @@ def test_tfsf_plane_wave_on_a_lumped_rlc_decays(l_h, topology):
     assert tail <= _TFSF_RLC_DECAY * peak, (
         f"TFSF + {topology} 50 ohm, L={l_h}, 0.2 pF: last 400 steps reach "
         f"{tail:.3e} against a peak of {peak:.3e}")
+
+
+@pytest.mark.parametrize("rotation,component", [(0, "hx"), (1, "hy"), (2, "hz")])
+def test_h_curl_loop_requires_each_physical_edge(rotation, component):
+    from rfx import PolylineWire
+    from rfx.model.conductors import realized_conductors
+    from rfx.preflight._common import _component_is_dead
+
+    dx = 1 / 1024
+    edges = [((6, 4, 4), (6, 5, 4)), ((6, 4, 5), (6, 5, 5)),
+             ((6, 4, 4), (6, 4, 5)), ((6, 5, 4), (6, 5, 5))]
+
+    def rotate(p):
+        return tuple(p[(i - rotation) % 3] for i in range(3))
+
+    for omitted in (None, 0, 1, 2, 3):
+        sim = Simulation(freq_max=15e9, domain=(12 * dx,) * 3, dx=dx,
+                         boundary="pec")
+        for n, (start, end) in enumerate(edges):
+            if n != omitted:
+                sim.add(PolylineWire(tuple(tuple(v * dx for v in rotate(p))
+                                           for p in (start, end)), radius=0),
+                        material="pec")
+        grid = sim._build_grid()
+        conductors = realized_conductors(sim, grid)
+        assert _component_is_dead(conductors.pec_edges, component, rotate((6, 4, 4))) == (omitted is None)
