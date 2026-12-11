@@ -88,3 +88,13 @@ def test_axial_filament_contact_does_not_need_a_tangential_wall(gap, side):
     if gap:
         assert f"gap = {gap*DX:g} m" in str(hits[0])
         assert "ez-edge endpoint" in str(hits[0])
+
+
+@pytest.mark.parametrize("side", [-1, 1])
+def test_dead_terminal_edge_does_not_report_a_gap(side):
+    sim = _model(2, side, 2)
+    lo, hi = (5, 6) if side < 0 else (6, 7)
+    sim.add(Box((0, 0, lo * DX), (12 * DX, 12 * DX, hi * DX)), material="pec")
+    report = sim.preflight(check_ntff=False)
+    assert report.by_code("wire_port_dead_extent_cells")
+    assert not report.by_code("wire_port_end_gap_to_conductor")
