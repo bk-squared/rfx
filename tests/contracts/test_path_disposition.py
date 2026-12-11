@@ -109,7 +109,7 @@ _FIELD_UPDATES = {
     "update_e", "update_h", "update_e_nu", "update_h_nu", "update_he_fast",
     "update_e_fast", "update_h_fast", "update_e_aniso", "update_e_aniso_inv",
     "update_e_nu_aniso", "_update_e_local", "_update_h_local",
-    "_update_e_local_nu", "_update_h_local_nu",
+    "_update_e_local_nu", "_update_e_local_nu_small_loss", "_update_h_local_nu",
 }
 
 

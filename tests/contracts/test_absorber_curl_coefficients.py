@@ -60,6 +60,16 @@ def observe(monkeypatch, sim):
     monkeypatch.setattr(yee, 'e_component_coeffs', plain)
     import rfx.stepping.yee as stepping_yee
     monkeypatch.setattr(stepping_yee, 'e_component_coeffs', plain)
+    import rfx.core.small_loss as small_loss
+    original_loss = small_loss._component_loss_coeffs
+
+    def loss(*args, **kwargs):
+        a, cb = original_loss(*args, **kwargs)
+        for c in range(3):
+            capture('update', c, cb[c])
+        return a, cb
+
+    monkeypatch.setattr(small_loss, '_component_loss_coeffs', loss)
     for module, name in ((debye, 'debye_e_component'), (lorentz, 'lorentz_e_component')):
         original_component = getattr(module, name)
 

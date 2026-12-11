@@ -105,7 +105,7 @@ def test_lossy_run_forward_probe_series(graded):
 @pytest.mark.parametrize('graded', [False, True], ids=['uniform', 'graded'])
 def test_lossy_run_forward_last_snapshot(graded):
     if 'snapshot' not in inspect.signature(Simulation.forward).parameters:
-        pytest.skip('forward(snapshot=) arrives with rfx-archive#1590')
+        pytest.skip('forward() has no snapshot argument yet')
     frames = []
     with jax.enable_x64(False):
         for entry in ('run', 'forward'):

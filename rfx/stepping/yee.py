@@ -12,6 +12,7 @@ from rfx.core.yee import (
     _diff_fwd_o,
     _nu_e_metric_kwargs, _require_nu_aniso_metrics, _shift_fwd,
     component_e_materials, component_h_materials, curl_h, curl_h_nu,
+    e_component_coeffs as e_component_coeffs,
 
 )
 

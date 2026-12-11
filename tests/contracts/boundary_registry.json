@@ -94,6 +94,10 @@
     },
     {
       "file": "rfx/stepping/slab_update.py",
+      "function": "_update_e_local_nu_small_loss"
+    },
+    {
+      "file": "rfx/stepping/slab_update.py",
       "function": "_update_e_local_with_dispersion"
     },
     {
@@ -792,6 +796,23 @@
     {
       "file": "rfx/stepping/slab_update.py",
       "function": "_update_e_local_nu.backward",
+      "kind": "neighbour"
+    },
+    {
+      "file": "rfx/stepping/slab_update.py",
+      "function": "_update_e_local_nu_small_loss",
+      "kind": "difference",
+      "count": 6
+    },
+    {
+      "file": "rfx/stepping/slab_update.py",
+      "function": "_update_e_local_nu_small_loss",
+      "kind": "neighbour",
+      "count": 6
+    },
+    {
+      "file": "rfx/stepping/slab_update.py",
+      "function": "_update_e_local_nu_small_loss.backward",
       "kind": "neighbour"
     },
     {
