@@ -34,6 +34,8 @@ class JointCoefficients(NamedTuple):
 class JointPoleExtraction(tuple):
     """Backward-compatible pole/mask pair carrying the extracted J roles."""
 
+    role: object
+
     def __new__(cls, poles, completion, role):
         value = super().__new__(cls, (poles, completion))
         value.role = role
