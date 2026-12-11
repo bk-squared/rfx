@@ -144,7 +144,7 @@ def test_zero_width_sheet_on_the_seam_runs():
 def test_sheet_endpoint_on_periodic_seam_has_no_gap_edge():
     from rfx.boundaries.pec import realized_pec_edge_masks
 
-    sim = _sim('sheet', (0.0, 0.0), (DX, 2 * DX))
+    sim = _sim('sheet', (0.0, 0.0), (2 * DX, 2 * DX))
     grid = sim._build_grid()
     sheets = []
     with warnings.catch_warnings():
@@ -154,7 +154,7 @@ def test_sheet_endpoint_on_periodic_seam_has_no_gap_edge():
     edges = realized_pec_edge_masks(None, sheets=sheets, periodic=(False, True, True))
     y_edges = np.asarray(edges[1])
     assert y_edges[5, 0, 0]
-    assert not y_edges[5, 1, 0]
+    assert y_edges[5, 1, 0]
     assert not y_edges[5, 2, 0]
 
 
