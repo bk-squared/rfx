@@ -3,6 +3,8 @@
 Four historical battery artifacts live in this directory, one per pre-declared run, and they share this schema.
 The cell-only live reference from #1012 is documented separately below.
 The separate `closure_witness.json` is documented below.
+`enforcement_931_realized_pec_forward2_run369367259427.json` stores the
+schema-4 enforcement verdicts and pinned thresholds.
 
 | file | `schema_version` | port | shift pair |
 |---|---|---|---|
@@ -26,14 +28,14 @@ a cleaned copy of run **369367259427**, commit `6df7ccaf`,
 schema 4, predeclaration `bcce73c9`. The filename identifies the realized-PEC
 operator, admissible second-order forward eps stencil, and source run. Its 18 cells,
 14 AD/FD legs and 178 verdicts recompute as **102 pass / 76 report_only / 0 fail /
-0 not_interpretable**. Its historical replay remains in
+0 not_interpretable**. Its shift-sign control remains in
 `tests/oracle/test_waveguide_chain_battery_v18_close.py`;
-the coarse plane-shift live test checks physics directly. Historical
-schema 1–3 replays retain their own artifacts and assertions.
+the live cell, plane-shift and AD-vs-FD tests check physics directly. Historical
+schema 1–3 artifacts retain their original records.
 
 Provenance caveat: the supplied JSON records `provenance.run_id` as
-`UNSET-see-log-filename` and `jax_default_backend` as `cpu`; the source run's
-adjacent `run_id.txt` supplies `369367259427`. These original fields are preserved,
+`UNSET-see-log-filename` and `jax_default_backend` as `cpu`; the lab's private records
+supply `369367259427`. These original fields are preserved,
 not silently repaired. The ingest does not establish a GPU live-test pass.
 SHA-256 of the cleaned copy: `d5a912789c0699cb33f3463f76dba3c594f2405d51edbf07d28655efc6fe3593`; only two string values changed, and the original bytes are in git at 647262587.
 
@@ -45,9 +47,9 @@ historical delta and must not justify widening either value.
 
 All four battery artifacts are written by the measurement driver
 `tests/_waveguide_fd_samples.py` (one JSON per case persisted as it
-finishes, then assembled) and replayed by `tests/oracle/test_waveguide_chain_battery.py`,
-`tests/oracle/test_waveguide_chain_battery_guide_cell_aperture.py` and
-`tests/oracle/test_waveguide_chain_battery_v18_close.py`. Each run's pre-declaration
+finishes, then assembled) and currently exercised by
+`tests/oracle/test_waveguide_chain_battery_v18_close.py`. The former schema-1
+and schema-2 replay modules are no longer in this tree. Each run's pre-declaration
 and the builder `tests/_waveguide_chain_battery_fixture.py` were committed first (PR #861 for
 run 1, PR #891 for run 2, the closing note at `10b39787` for run 3, and the amended
 parent declaration at `bcce73c9` for run 4) so that every tolerance, position and drive setting provably predates
@@ -85,7 +87,7 @@ archived byte for byte at the path and commit above. Historical enforcement
 hashes, tolerances, AD/FD, ladder and plane-shift replay records also remain unchanged.
 
 The source run used `_measure_cell(dut, rung, lane)` in
-`tests/oracle/test_waveguide_chain_battery.py` for all three rungs and both
+the lab's private records for all three rungs and both
 normalizations. The new record stores source JSON hashes and per-cell run IDs
 and commits; its filename names the run supplying the six replacement slab cells.
 SHA-256: `90ac2c88a7686baa888f9b7de5f0d145a81e89d3d153a25a235bf45e463ee74b`.
@@ -116,7 +118,7 @@ Units: metres, hertz, seconds, S/m, decibels, degrees. Complex values are writte
 | `port_cutoff` | object | report-only mechanism witness: the port config's `f_cutoff` (the β / Z_TE the extractor uses) against the guide's cutoff fitted from the thru's S21 phase, per rung and lane (see below) |
 | `legs_rung` | string | the rung the AD/FD and plane-shift legs ran at (`"fine"`, the claims rung) |
 | `readme` | string | this file's path |
-| `section_4_falsifier` | object | schema_version ≥ 3, when the run's VESSL YAML ran the ad_fd stage a second time with `RFX_CHAIN_PRIMARY=float32` (the closing pre-declaration's section 4): attached by the pin step from `<out-dir>/falsifier_float32/ad_fd__*.json` — `n_legs`, `n_red`, `red_keys` (must equal run 2's 9), per-leg `{primary_precision, verdict, rel, g_ad, g_fd, forward_identity_max_scaled_diff, forward_identity_pass}` and the stage's provenance; the replay compares it leg by leg with the `ad_vs_fd_float32` readings on the primary legs |
+| `section_4_falsifier` | object | schema_version ≥ 3, when the run's VESSL YAML ran the ad_fd stage a second time with `RFX_CHAIN_PRIMARY=float32` (the closing pre-declaration's section 4): attached by the pin step from the lab's private records — `n_legs`, `n_red`, `red_keys` (must equal run 2's 9), per-leg `{primary_precision, verdict, rel, g_ad, g_fd, forward_identity_max_scaled_diff, forward_identity_pass}` and the stage's provenance; the replay compares it leg by leg with the `ad_vs_fd_float32` readings on the primary legs |
 | `pins` | object | written by the pin step (`--stages pin`): `gradient_invariance_envelope` / `gradient_invariance_gate` (quantum 1000), `richardson_quantum` (100 for magnitudes, 10 for degrees), `monotone_quantum` (100), `policy` |
 | `verdicts` | object | per gate: `"pass"`, `"fail"`, `"report_only"`, `"skipped"`, `"not_interpretable"` |
 

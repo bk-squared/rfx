@@ -261,8 +261,8 @@ def test_compute_waveguide_s_matrix_rejects_unnormalized_nu():
 def test_compute_waveguide_s_matrix_dispatches_nu_when_normalized():
     """With ``normalize=True`` and single-mode ports, the NU lane runs
     end-to-end (CPML-on-PEC-axis fix lands).  This is the regression
-    that locks in the dispatch wiring; numeric accuracy is exercised
-    by ``scripts/nu_vs_uniform_slab_cost_accuracy.py``.
+    that locks in the dispatch wiring; numeric accuracy is not checked
+    here.
     """
     sim = _build_wr90_slab_nu_sim(dx_fine=0.5e-3)
     res = sim.compute_waveguide_s_matrix(num_periods=2, normalize=True)

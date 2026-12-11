@@ -373,8 +373,7 @@ def test_msl_ad_fd_converged_tight():
     comparator failure is reported as a comparator failure. That assert is the
     check whose absence let #527 be filed against the AD path — the honest
     reading of a 0.85 rel_err on a 4.4-ULP reference is "the instrument is
-    broken", not "the gradient is wrong". Harness:
-    scripts/msl_ad_fd_f64_referee.py.
+    broken", not "the gradient is wrong".
     Padding the FDTD time record to fill checkpoint segments is rejected because it would shift the DFT accumulator windows.
     """
     assert _NUM_PERIODS >= 20, "converged DFT requires at least 20 periods"

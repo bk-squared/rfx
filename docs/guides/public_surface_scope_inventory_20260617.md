@@ -32,7 +32,7 @@ A repository surface should stay out of public user guides until it has a public
 | Generalized planar ports | stripline/CPW/microstrip-to-coax planning diagnostics and support-matrix future-family entries | outside public support scope | implement public APIs and external validation per family |
 | Surrogate export | `rfx/surrogate.py` | outside public guide scope | add a supported user workflow and examples |
 | Streamlit dashboard | `rfx/dashboard/**` | public experimental workflow | maintain the optional install/test path and keep solver/physics claims inside the normal support contracts |
-| Diagnostic/archive scripts and local validation artifacts | the archived investigation records, `scripts/archive/**`, local validation artifact paths | maintainer evidence only | summarize outcomes in support docs without exposing run-log detail |
+| Diagnostic/archive scripts and local validation artifacts | the archived investigation records, local validation artifact paths | maintainer evidence only | summarize outcomes in support docs without exposing run-log detail |
 
 ## Admission guardrails
 
