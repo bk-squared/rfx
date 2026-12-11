@@ -2240,17 +2240,17 @@ def test_thin_conductor_fit_frequency_round_trips(frequency):
     assert rebuilt._thin_conductors[0].surface_impedance_f0 == frequency
 
 
-@pytest.mark.parametrize("margin", [2, (2, 2, 2)])
-def test_current_moment_scalar_and_triple_margin_export(margin):
+@pytest.mark.parametrize("margin,expected", [(2, (2, 2, 2)), ((1, 2, 3), (1, 2, 3))])
+def test_current_moment_scalar_and_triple_margin_export(margin, expected):
     sim = Simulation(freq_max=12e9, domain=(0.024, 0.024, 0.024), dx=0.001,
                      boundary="cpml", cpml_layers=6)
     sim.add_current_moment_monitor((0.006, 0.006, 0.010), (0.018, 0.018, 0.014),
                                    block_size=0.004, freqs=[5e9, 7e9],
                                    margin_cells=margin)
     doc = design_to_dict(sim)
-    assert doc["observables"]["current_moments"]["margin_cells"] == [2, 2, 2]
+    assert doc["observables"]["current_moments"]["margin_cells"] == list(expected)
     rebuilt = simulation_from_design(doc)
-    assert rebuilt._current_moments[5]["margin_cells"] == (2, 2, 2)
+    assert rebuilt._current_moments[5]["margin_cells"] == expected
 
 
 @pytest.mark.parametrize("interface_eps", ["sampled", "dual_average"])

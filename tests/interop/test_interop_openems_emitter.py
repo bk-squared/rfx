@@ -944,7 +944,7 @@ def test_off_node_wall_mesh_matches_realized_grid():
 
 def test_conductivity_pec_boundary_selects_emitted_material():
     sim = _cavity()
-    threshold = 1e6
+    threshold = Simulation._PEC_SIGMA_THRESHOLD
     for name, sigma in (("below", np.nextafter(threshold, 0.0)),
                         ("at", threshold),
                         ("above", np.nextafter(threshold, np.inf))):
@@ -964,7 +964,7 @@ def test_port_snap_reporting_on_both_sides_of_line_tolerance(factor, reported):
     doc["excitations"]["lumped_ports"][0]["position"][0] = 2 * dx + factor * 1e-9 * dx
     plan = plan_openems_projection(doc)
     assert plan.ports[0].start_mm[0] == pytest.approx(2 * dx / UNIT_M)
-    assert any("snapped" in note for note in plan.approximations) is reported
+    assert any("lumped_ports[0].position[0]:" in n for n in plan.approximations) is reported
 
 
 def test_emitted_box_preserves_sheet_thickness():
@@ -976,13 +976,13 @@ def test_emitted_box_preserves_sheet_thickness():
 
 
 @pytest.mark.parametrize("axis,start,stop", [
-    ("x", (4, 5, 6), (6, 5, 6)),
-    ("y", (5, 4, 6), (5, 6, 6)),
-    ("z", (5, 5, 5), (5, 5, 7)),
+    ("x", (4, 7, 6), (6, 7, 6)),
+    ("y", (5, 6, 6), (5, 8, 6)),
+    ("z", (5, 7, 5), (5, 7, 7)),
 ])
 def test_emitted_cylinder_axis_endpoints(axis, start, stop):
     sim = _cavity()
-    sim.add(Cylinder(center=(0.005, 0.005, 0.006), radius=0.0006,
+    sim.add(Cylinder(center=(0.005, 0.007, 0.006), radius=0.0006,
                      height=0.002, axis=axis), material="pec")
     cylinder, = plan_openems_projection(design_to_dict(sim)).geometry
     assert cylinder.start_mm == pytest.approx(start)
