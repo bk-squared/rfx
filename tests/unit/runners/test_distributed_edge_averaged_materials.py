@@ -98,6 +98,7 @@ from rfx.runners._distributed_common import (  # noqa: E402
 )
 from rfx.sources.sources import stamp_lumped_eps, stamp_lumped_sigma  # noqa: E402
 from rfx.materials.lorentz import lorentz_pole  # noqa: E402
+from tests._multi_device_scene import host_devices
 
 pytestmark = pytest.mark.distributed
 SCRIPT = Path(__file__).resolve()
@@ -210,14 +211,14 @@ def _rel(got, want):
 def _floor(boundary, lane, floor_case, n_dev):
     """The floor box's agreement. It has no material for the helper to
     average (vacuum cells, PEC cells), so no mutation below can move it."""
-    devices = jax.devices("cpu")[:n_dev]
+    devices = host_devices(n_dev)
     return _rel(_record(boundary, lane, floor_case, n_dev, devices),
                 _single(boundary, lane, floor_case, n_dev))
 
 
 def _parity(boundary, lane, case, n_dev):
     """(this model's agreement, the floor box's agreement), per probe."""
-    devices = jax.devices("cpu")[:n_dev]
+    devices = host_devices(n_dev)
     got = _rel(_record(boundary, lane, case, n_dev, devices),
                _single(boundary, lane, case, n_dev))
     return got, _floor(boundary, lane, FLOOR_CASE.get(case, "vacuum"), n_dev)
