@@ -6,6 +6,7 @@ neither is listed; the 4 tests of #2116 stay under #2125, the open slowdown issu
 run 40632569850) found #2167 (a two-device mirror case).
 The jax 0.12.1 run 44523333144 found the newest-jax failures tracked in #2896.
 Runs 47896248516 and 48809089969 passed 14 of its rows (XPASS strict on both), so those rows are no longer listed.
+The same two runs added six rows that pass on jax 0.11.1 at the same commit (64a8ac8f7): two C2 mirror residuals 1.3-1.5x their bar and four 1-ulp complex64 jit-versus-eager differences.
 Each listed node id gets ``xfail(strict=True, reason="#N ...")`` on the entry's jax version or later and nothing on
 older jax, where these tests pass. The fix for an issue deletes that issue's entry: a fixed test still listed turns
 red (XPASS strict).
@@ -54,9 +55,15 @@ JAX_XFAILS = {
             "tests/contracts/test_field_index_high_face.py::test_c2_c2b[ii-2-pec-graded_forward]",
             "tests/contracts/test_field_index_high_face.py::test_c2_c2b[ii-2-pec-graded_run]",
             "tests/contracts/test_field_index_high_face.py::test_c2_c2b[ii-2-pec-two_uniform_run]",
+            "tests/contracts/test_field_index_high_face.py::test_c2_c2b[ii-2-pec-uniform_forward]",
+            "tests/contracts/test_field_index_high_face.py::test_c2_c2b[ii-2-pec-uniform_run]",
             "tests/contracts/test_field_index_high_face.py::test_c2_c2b[ii-2-pmc-graded_forward]",
             "tests/contracts/test_field_index_high_face.py::test_c2_c2b[ii-2-pmc-graded_run]",
             "tests/contracts/test_measurement_plan_accumulators.py::test_b1_bits[hann-uniform-forward]",
+            "tests/contracts/test_multidevice_one_setup_region.py::test_caller_jit_equals_eager[wire_port-graded-report_every-2]",
+            "tests/contracts/test_multidevice_one_setup_region.py::test_caller_jit_equals_eager[wire_port-graded-report_every-3]",
+            "tests/contracts/test_multidevice_one_setup_region.py::test_caller_jit_equals_eager[wire_port-graded-run-2]",
+            "tests/contracts/test_multidevice_one_setup_region.py::test_caller_jit_equals_eager[wire_port-graded-run-3]",
             "tests/contracts/test_multidevice_wire_radius.py::test_probe_records[graded-pec-R1]",
             "tests/contracts/test_multidevice_wire_radius.py::test_probe_records[graded-pec-R3]",
             "tests/contracts/test_multidevice_wire_radius.py::test_probe_records[graded-pec-R4]",
