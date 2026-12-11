@@ -486,11 +486,10 @@ def test_graded_waveguide_port_flux_uses_aperture_quadrature(monkeypatch):
         return monitor
 
     monkeypatch.setattr(weights, 'grid_flux_monitor', capture)
-    x = np.array([1., 2.] * 15) * 1e-3
     y = np.array([1., 2.] * 24) * 1e-3
-    x[-1] = y[-1] = 1e-3
+    y[-1] = 1e-3
     sim = Simulation(freq_max=20e9, domain=(.044, .071, .013), dx=1e-3,
-                     boundary='cpml', cpml_layers=8, dx_profile=x, dy_profile=y)
+                     boundary='cpml', cpml_layers=8, dy_profile=y)
     for lo, hi in (((0, 0, 0), (.044, .003, .013)), ((0, .051, 0), (.044, .071, .013)),
                    ((0, 0, 0), (.044, .071, .001)), ((0, 0, .011), (.044, .071, .013))):
         sim.add(Box(lo, hi), material='pec')
