@@ -59,3 +59,14 @@ def test_entry_order_preserves_graded_records_and_mesh_summary():
         print(f"{row}/artifact-mesh: changed_keys={changed}, count={len(changed)}, bar=0, "
               f"before_profiles={before['profiles']}, after_profiles={after['profiles']}", file=sys.stderr)
         assert after == before, f"{row}: artifact mesh summary changed: {changed}; bar=0"
+
+
+def test_implicit_z_profile_rounds_up_without_mutating_the_simulation():
+    from rfx.model.graded_grid import interior_cells
+
+    sim = _dx_only_nu_sim()
+    assert sim._dz_profile is None
+    grid = sim._build_nonuniform_grid()
+    dz = interior_cells(grid.dz, grid.pad_z_lo, grid.pad_z_hi)
+    np.testing.assert_allclose(dz, np.full(5, 0.001), rtol=1e-6)
+    assert sim._dz_profile is None

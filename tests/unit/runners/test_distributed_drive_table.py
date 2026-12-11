@@ -85,6 +85,17 @@ def test_t2_single_device_series(kind, seam, devices):
         assert _ulp(slabs, single) <= 9
 
 
+def test_distributed_probe_series_has_time_then_probe_axes():
+    if len(jax.devices('cpu')) < 2:
+        pytest.skip('requires two host devices')
+    sim, _ = _scene()
+    single = np.asarray(_forward(sim, None, 1, steps=12))
+    slabs = np.asarray(_forward(sim, None, 2, steps=12))
+    assert single.shape == slabs.shape == (12, 2)
+    assert np.any(single[:, 0] != single[:, 1])
+    assert _ulp(slabs, single) <= 9
+
+
 def test_t2_nonowner_series_are_zero(monkeypatch):
     """Inspect the actual scan table too: an injection mask can hide bad storage.
     x=10 mm is inside rank 0's 11 owned rows (21 total x nodes).

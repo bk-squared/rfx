@@ -438,3 +438,33 @@ def test_a_traced_axis_still_refuses_a_node_that_moved():
     profile = np.r_[np.full(10, 1.3 * cell), np.full(10, cell)]
     profile[0] = cell
     assert _traced_half_nodes_refused(cell, n, profile) >= 16
+
+
+def test_graded_waveguide_aperture_uses_cumulative_cell_widths():
+    from rfx.runners.nonuniform import _range_to_slice_nu
+
+    widths = np.array([1., 2., 1., 2., 1., 2., 1., 2.]) * 1e-3
+    sim = Simulation(freq_max=20e9, domain=(.012, .012, .008), dx=1e-3,
+                     boundary='pec', dy_profile=widths)
+    grid = sim._build_nonuniform_grid()
+    aperture, span = _range_to_slice_nu(grid, 'y', (.003, .006))
+    assert aperture == (2, 5)
+    np.testing.assert_allclose(span, .003, rtol=1e-6)
+
+
+def test_graded_port_uses_cell_span_and_snapped_source_coordinate():
+    import jax.numpy as jnp
+    from rfx.runners.nonuniform import _build_waveguide_port_config_nu
+
+    x = np.array([1., 2.] * 15) * 1e-3
+    y = np.array([1., 2.] * 24) * 1e-3
+    sim = Simulation(freq_max=20e9, domain=(.045, .072, .013), dx=1e-3,
+                     boundary='pec', dx_profile=x, dy_profile=y)
+    freqs = jnp.linspace(8e9, 12e9, 3)
+    sim.add_waveguide_port(.0102, y_range=(.003, .051), z_range=(.001, .011),
+                           direction='+x', freqs=freqs)
+    grid = sim._build_nonuniform_grid()
+    cfg = _build_waveguide_port_config_nu(sim, sim._waveguide_ports[0], grid, freqs, 2)
+    assert (cfg.u_lo, cfg.u_hi) == (2, 34)
+    assert (cfg.v_lo, cfg.v_hi) == (1, 11)
+    np.testing.assert_allclose(cfg.source_x_m, .010, rtol=1e-6)
