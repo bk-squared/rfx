@@ -39,6 +39,8 @@ CPML composition: the sheet update REPLACES the CPML-corrected tangential
 update on edges it owns (runner order: bulk E -> CPML -> PEC -> sheet), so a
 sheet inside the absorber would silently drop the stretching correction —
 placement there is refused/flagged by preflight P1.9 (geometry-in-CPML).
+
+``_PEC_SIGMA_THRESHOLD`` applies to declared bulk conductivity in S/m rather than assembled effective conductivity.
 """
 
 from __future__ import annotations
@@ -56,22 +58,10 @@ from rfx.grid import Grid
 from rfx.core.yee import EPS_0, MU_0, MaterialArrays, si_value_eps_r_grad
 from rfx.geometry.csg import Shape
 
-# Threshold above which a thin conductor is treated as PEC sheet.
-#
-# This is a SPEC-LEVEL routing predicate on ThinConductor.sigma_bulk /
-# MaterialSpec.sigma — NEVER compare assembled sigma ARRAYS against this
-# threshold: a surface-impedance (Leontovich) sheet's folded sigma_eff can
-# legally exceed it (sigma_eff = 1/(Rs0*d_norm) is unbounded as the mesh
-# refines) while remaining a lossy sheet, not a PEC.
 _PEC_SIGMA_THRESHOLD = 1e6
 
-# Weight on the sheet conductance of an f0 sheet's END ROWS: the tangential E
-# edges whose node row lies ON a drawn free edge of the sheet (Ex on the
-# y-boundary rows and Ey on the x-boundary columns of a z-normal sheet). Such a
-# row's dual cell is half inside the drawn metal, so at full weight the strip
-# is solved one cell wider than drawn; at 0.5 it is solved at the drawn width,
-# as the DC fold already is after its four-cell average. 1.0 restores the
-# full-weight rule. One value for every sheet and every path.
+_TRACED_SHEET_PLACEHOLDER_PLANE = 0
+
 END_ROW_WEIGHT = 0.5
 
 
@@ -163,10 +153,6 @@ def check_sheet_occupancy(mask, n_axis: int, *, lane: str) -> None:
             f"least one cell, or draw it as a Box with equal lo/hi on its "
             f"normal axis (that snaps to the nearest node by construction).")
     if layers.size > 1:
-        # If a DIFFERENT axis does resolve to one layer, the shape is probably
-        # a flat sheet whose bounding box simply does not name its normal
-        # (a footprint narrower than the thickness, or a cubic bounding box).
-        # Saying which axis turns a confusing refusal into an actionable one.
         flat_axes = [
             "xyz"[a] for a in range(3) if a != n_axis
             and int(np.count_nonzero(np.asarray(jnp.any(
@@ -507,9 +493,6 @@ def apply_thin_conductor(
         film_geometry=film_geometry)
 
 
-# ---------------------------------------------------------------------------
-# Surface-impedance sheet operator
-# ---------------------------------------------------------------------------
 
 @dataclass(frozen=True)
 class SheetImpedanceSpec:
@@ -526,15 +509,15 @@ class SheetImpedanceSpec:
     (d(1/Rs0)/df0 = -(1/Rs0)/(2 f0); d(1/Rs0)/dsigma_bulk =
     +(1/Rs0)/(2 sigma_bulk) — the closed forms with flipped signs,
     since G = 1/Rs0).
+
+    ``end_rows`` marks the node rows on a drawn face along each axis.
     """
-    mask: object          # (nx, ny, nz) bool — one-layer NODE footprint
-    normal_axis: int      # 0/1/2
-    g_sheet: object       # scalar sheet conductance per square, 1/Rs0 (S)
-    sigma_sheet: object   # (nx, ny, nz) float — G/d_dual at sheet cells
-    plane: int | None = None   # realized node plane; None = read from mask
+    mask: object
+    normal_axis: int
+    g_sheet: object
+    sigma_sheet: object
+    plane: int | None = None
     unwrapped_footprint: object | None = None
-    # ``SheetSpec.end_rows`` of the footprint: per axis, a boolean vector of
-    # the node rows on a drawn face (``rasterize_grid.sheet_end_rows``).
     end_rows: tuple = (None, None, None)
     drawn: tuple | None = None
     edge_u: np.ndarray | None = None
@@ -557,14 +540,13 @@ class SheetImpedanceCtx:
     planes keep the gap edge between them live). Edges the run's realized
     PEC edge masks already own are excluded. Domain PEC faces are zeroed
     after the sheet update (PEC wins on overlap, including domain faces).
+
+    ``end_ex``, ``end_ey`` and ``end_ez`` select sheet edges whose conductance takes ``END_ROW_WEIGHT``.
     """
     mask_ex: object
     mask_ey: object
     mask_ez: object
-    sigma_sheet: object   # accumulated over sheets; 0 off-sheet
-    # END-ROW edge masks (subsets of ``mask_e*``; ``None`` = no end row on
-    # that component): the edges that take ``END_ROW_WEIGHT`` on their sheet
-    # conductance. See :func:`sheet_end_row_masks`.
+    sigma_sheet: object
     end_ex: object = None
     end_ey: object = None
     end_ez: object = None
@@ -621,7 +603,7 @@ def build_sheet_impedance_ctx(sheet_specs, pec_edge_masks=None,
         plane = getattr(sp, "plane", None)
         if plane is None:
             if is_tracer(sp.mask):
-                plane = 0      # unused by the edge rule; only the footprint is
+                plane = _TRACED_SHEET_PLACEHOLDER_PLANE
             else:
                 other = tuple(b for b in range(3) if b != a)
                 layers = np.flatnonzero(np.asarray(jnp.any(sp.mask, axis=other)))
@@ -632,12 +614,6 @@ def build_sheet_impedance_ctx(sheet_specs, pec_edge_masks=None,
                                 join_by_bounds=sp.join_by_bounds,
                                 end_rows=sp.end_rows, drawn=sp.drawn))
         if k:
-            # Coincident same-normal sheets are PARALLEL sheet admittances
-            # (1/Rs_tot = 1/Rs_1 + 1/Rs_2); ``sigma_sheet = G/d_dual`` is
-            # linear in G and both share the node's d_dual, so the per-node
-            # sum IS that parallel combination.  Disjoint cells never
-            # interact, so there the sum is only an assignment.  Summed in
-            # the original spec order so the float result is unchanged.
             sigma_sheet = sigma_sheet + sp.sigma_sheet
     mask_ex, mask_ey, mask_ez = realized_pec_edge_masks(
         None, sheets=sheets, periodic=periodic)
@@ -770,15 +746,11 @@ def sheet_update_coeffs(sigma_sheet, materials, dt):
     ``eps_r`` is the BACKGROUND permittivity at the sheet cells (the f0
     branch does not overwrite it).
     """
-    # these bits, the eps_r-unit derivative (``/ eps`` squares
-    # eps_r*EPS_0 in the VJP and overflows float32).
     a, b = si_value_eps_r_grad(_sheet_coeffs_si, _sheet_coeffs_eps_r,
                                materials.eps_r, materials.sigma, sigma_sheet,
                                dt)
     if END_ROW_WEIGHT == 1.0:
         return a, b
-    # The caller holds no edge mask here, so the end-row pair is built for
-    # every node; ``apply_sheet_impedance_e`` reads it on the end rows only.
     a_end, b_end = si_value_eps_r_grad(
         _sheet_coeffs_si, _sheet_coeffs_eps_r, materials.eps_r,
         materials.sigma, END_ROW_WEIGHT * sigma_sheet, dt)
@@ -790,9 +762,6 @@ def _sheet_coeffs_si(eps_r, sigma, sigma_sheet, dt):
     sigma_tot = sigma + sigma_sheet
     x2 = sigma_tot * dt / eps
     a = jnp.exp(-x2)
-    # Safe division: off-sheet vacuum cells have sigma_tot == 0; their
-    # (unused there) B limit is dt/eps. The where-guard keeps forward and
-    # AD free of 0/0.
     safe = jnp.where(sigma_tot > 0, sigma_tot, 1.0)
     b = jnp.where(sigma_tot > 0, -jnp.expm1(-x2) / safe, dt / eps)
     return a, b
@@ -859,12 +828,6 @@ def refuse_sheet_dispersion(has_sheet, debye_spec, lorentz_spec) -> None:
             "Remove the dispersive material or the f0 sheet.")
 
 
-# Default sigma floor for "this assembled cell is a conductor".
-# Two decades BELOW ``_PEC_SIGMA_THRESHOLD`` on purpose: it is a test on
-# assembled sigma ARRAYS (where a DC-fold sheet's sigma_eff or a bulk
-# metal both land far above it) rather than the spec-level PEC routing
-# predicate above, and ordinary lossy dielectrics (1e-3 - 1e0 S/m) must
-# stay out.
 CONDUCTOR_SIGMA_THRESHOLD = 1e3
 
 
@@ -965,7 +928,7 @@ def warn_sheet_planes_inside_dielectric(sheets, eps_r) -> None:
         a = int(sp.normal_axis)
         k = int(sp.plane)
         if k <= 0 or k >= eps.shape[a]:
-            continue                      # a domain-face plane has no "below"
+            continue
         foot = np.asarray(sp.footprint, dtype=bool)
         if not foot.any():
             continue

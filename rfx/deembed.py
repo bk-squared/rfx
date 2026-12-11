@@ -15,8 +15,7 @@ Three methods are implemented:
 
 3. **Series-element de-embedding** — removes a known lumped series
    impedance (e.g. a feed-post inductance) at each port of a 2-port
-   network via the exact wave-cascade inverse
-   (``docs/design_notes/thru_feedpost_deembed_predeclaration.md``).
+   network via the exact wave-cascade inverse.
 """
 
 from __future__ import annotations
@@ -247,9 +246,6 @@ def deembed_series_impedance(
     naive per-port ``Z_in - z`` subtraction cannot do (it removes only the
     near element and leaves the line-transformed far mismatch).
 
-    Derivation + measured provenance for the wire-port feed-post use case:
-    ``docs/design_notes/thru_feedpost_deembed_predeclaration.md``.
-
     Post-processing only: no simulation or extraction path calls this.
 
     Parameters
@@ -309,8 +305,7 @@ def deembed_series_inductance(
     """Remove a series inductance ``L_p`` at each port of a 2-port network.
 
     Convenience wrapper over :func:`deembed_series_impedance` with
-    ``series_z[p, f] = 1j * 2*pi*f * L_p`` — the feed-post de-embed of
-    ``docs/design_notes/thru_feedpost_deembed_predeclaration.md``.
+    ``series_z[p, f] = 1j * 2*pi*f * L_p`` for feed-post de-embedding.
 
     Parameters
     ----------
@@ -345,8 +340,7 @@ def deembed_line_segment(
 
     where ``T_seg`` is the wave-transfer matrix (reference ``z0``) of the
     segment with ABCD ``[[cos th, j*zc*sin th], [j*sin(th)/zc, cos th]]``,
-    ``th = 2*pi*f*tau``.  This is the two-segment FEED-POST model of
-    ``docs/design_notes/thru_feedpost_twoseg_predeclaration.md``: each
+    ``th = 2*pi*f*tau``.  This is the two-segment FEED-POST model: each
     post is a short line segment (series L = zc*tau AND shunt
     C = tau/zc, i.e. a delay), which a point series element
     (:func:`deembed_series_inductance`) under-describes — attempt 2 of

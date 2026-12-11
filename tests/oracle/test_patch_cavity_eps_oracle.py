@@ -1,6 +1,6 @@
 """Dielectric ε-interface subpixel-smoothing oracle (committed lock for #325/#330).
 
-Promoted from scripts/diagnostics/kottke_cavity_sanity.py — the clean, closed-PEC
+Promoted from the kottke cavity sanity investigation — the clean, closed-PEC
 cavity oracle that isolates the collocated-ε interface error the patch (#330)
 residual is partly attributed to. The former cv05 patch case was demoted to a
 diagnostic-reporter (2026-07-15 first-principles review) and removed on

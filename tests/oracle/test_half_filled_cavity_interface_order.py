@@ -22,7 +22,7 @@ reads 5.2162 GHz (2.94e-4) and 5.2174 GHz (5.87e-5) -- quartering, second
 order. The 5e-3 bound below is between the two with an order of margin on
 each side; main fails it, this branch passes it by a factor of 17.
 
-Measured with scripts/diagnostics/half_filled_cavity_interface_order.py, which
+Measured with the half filled cavity interface order investigation, which
 also carries the cell-owned arm.
 """
 from __future__ import annotations

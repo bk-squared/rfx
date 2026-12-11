@@ -191,8 +191,6 @@ def compute_coaxial_line_reflection(
             "compute_coaxial_line_reflection() creates its own TEM TFSF "
             "source and does not accept an existing TFSF source."
         )
-    # This driver owns its geometry. Validate caller-supplied profiles
-    # before planning a mesh from registrations that it will reject below.
     declared_mesh = self._declared_mesh
     if any(declared_mesh[name] is not None for name in (
         "_dx_profile", "_dy_profile", "_dz_profile"
@@ -283,10 +281,6 @@ def compute_coaxial_line_reflection(
     center_xy = (float(port.position[0]), float(port.position[1]))
     a, b = float(port.pin_radius), float(port.outer_radius)
 
-    # Axial layout: DUT just above the -z PML; coax runs up to ~2 cells short
-    # of the +z PML; matched feed one cell below the coax top; source below it.
-    # The +z offset uses pad_z_hi (not pad_z_lo) so an asymmetric BoundarySpec
-    # cannot run the conductors into the +z PML (verified unstable).
     z_dut = int(grid.pad_z_lo) + int(dut_offset_cells)
     z_hi_coax = nz - int(grid.pad_z_hi) - 2
     z_feed = z_hi_coax - 1
@@ -310,9 +304,6 @@ def compute_coaxial_line_reflection(
 
     z_tem = coaxial_tem_characteristic_impedance(a, b)
     R_feed = float(feed_impedance) if feed_impedance is not None else float(z_tem)
-    # For termination='matched', the DUT load resistance defaults to the feed
-    # (Γ→0); override with dut_impedance to place a known mismatch
-    # (Γ = (R-Z0)/(R+Z0)) — used by the broad-E5 envelope's non-trivial loads.
     R_dut = float(dut_impedance) if dut_impedance is not None else R_feed
 
     materials, _, _ = self._build_materials(grid)
@@ -376,16 +367,12 @@ def compute_coaxial_line_reflection(
     _warn_if_ringdown_truncated(np.asarray([settling_db]), ("port1",), n_steps=int(n_steps),
         witnesses=None if eps_scale is not None else [settling_witness])
 
-    # Modal voltage V(z) at every probe plane, per frequency.
     n_f = int(freqs.shape[0])
     z_planes_m = np.array([(z - grid.pad_z_lo) * dz for z in probes_z], dtype=np.float64)
     ref_m = (z_dut - grid.pad_z_lo) * dz
     annulus_cells = float((b - a) / dz)
 
     if eps_scale is not None:
-        # --- differentiable path: jnp voltage + traced extractor (AD moat) ---
-        # Gradient flows: eps_scale -> Yee update -> DFT plane accumulators
-        # -> modal voltage -> matrix-pencil reflection -> Γ.
         V = jnp.stack(
             [
                 coaxial_line_plane_voltage_jnp(
@@ -395,7 +382,7 @@ def compute_coaxial_line_reflection(
                 for pi in range(len(probes_z))
             ],
             axis=0,
-        )  # (n_planes, n_freqs)
+        )
         s11_c, gamma_c, rec_c, fit_c, z0_c = [], [], [], [], []
         for fi in range(n_f):
             out = coaxial_line_reflection_from_plane_voltages(
@@ -428,7 +415,6 @@ def compute_coaxial_line_reflection(
         release_inspection(self)
         return completed
 
-    # --- concrete path: NumPy (byte-identical to the validated result) ---
     v_by_plane = []
     for pi in range(len(probes_z)):
         ex = result.dft_planes[pi * 2 + 0].accumulator
@@ -438,7 +424,7 @@ def compute_coaxial_line_reflection(
                 grid, ex, ey, center_xy=center_xy, pin_radius=a, outer_radius=b, pec_cell_mask=line.pec_cells, plane_index=probes_z[pi],
             )
         )
-    V = np.stack(v_by_plane, axis=0)          # (n_planes, n_freqs)
+    V = np.stack(v_by_plane, axis=0)
 
     s11 = np.zeros(n_f, dtype=np.complex128)
     gamma = np.zeros(n_f, dtype=np.complex128)
@@ -652,8 +638,6 @@ def compute_coaxial_two_port(
             "compute_coaxial_two_port() creates its own TEM TFSF "
             "sources and does not accept an existing TFSF source."
         )
-    # This driver owns its geometry. Validate caller-supplied profiles
-    # before planning a mesh from registrations that it will reject below.
     declared_mesh = self._declared_mesh
     if any(declared_mesh[name] is not None for name in (
         "_dx_profile", "_dy_profile", "_dz_profile"
@@ -743,14 +727,6 @@ def compute_coaxial_two_port(
     center_xy = (float(port.position[0]), float(port.position[1]))
     a, b = float(port.pin_radius), float(port.outer_radius)
 
-    # Axial layout: two mirrored 1-port-style ends (source, feed, probe
-    # array) sharing ONE continuous stamped line — no DUT break. Offsets
-    # (2/1/3 cells) mirror compute_coaxial_line_reflection's own
-    # (z_hi_coax, z_feed, z_src) spacing exactly, just doubled and
-    # mirror-imaged. See docs/design_notes/
-    # i489_stage2_two_port_fdtd_predeclaration.md for the derivation of
-    # why each feed sits strictly on the scattered-only side of its own
-    # drive's TFSF boundary.
     z_hi_coax_top, z_feed_top, z_src_top, z_lo_coax_bot, z_feed_bot, z_src_bot = two_port_feed_layout(grid)
     refuse_open_feed_flux(extra_flux_monitors, grid, self._domain, 'compute_coaxial_two_port',
                          low=z_feed_bot, high=z_feed_top)
@@ -820,7 +796,6 @@ def compute_coaxial_two_port(
     n_top = len(probes_top)
     all_probes_z = list(probes_bot) + list(probes_top)
 
-    # Point probes at the middle plane of each array.
     x_mid = center_xy[0] + 0.5 * (a + b)
     i_probe = int(round(x_mid / dz)) + int(grid.pad_x_lo)
     j_probe = int(grid.pad_y_lo) + int(round(center_xy[1] / dz))
@@ -835,16 +810,11 @@ def compute_coaxial_two_port(
     ref_bot_m = (z_feed_bot - grid.pad_z_lo) * dz
     annulus_cells = float((b - a) / dz)
 
-    # Realized once, outside the per-drive loop: the geometry does not change
-    # between the two drives and the realization is not cheap.
     conductors = coax_kernel_conductors(self, grid, materials, pec_cells,
         _coax_pec_edge_masks(pec_cells), stamp_entities)
 
     _traced_eps = eps_scale is not None
     if _traced_eps:
-        # jnp lists, one entry per drive; stacked into (2, n_planes, n_f)
-        # arrays after the loop (traced values can't be assigned into a
-        # preallocated numpy array in place).
         v_bot_list: list = [None, None]
         v_top_list: list = [None, None]
     else:
@@ -853,7 +823,6 @@ def compute_coaxial_two_port(
     settling_db = np.full(2, np.nan, dtype=np.float64)
     settling_details = [{"status": "undetermined", "reason": "traced or unavailable S channels"} for _ in range(2)]
 
-    # drive_idx 0 drives port 1 (top); drive_idx 1 drives port 2 (bot).
     for drive_idx, spec in enumerate((spec_top, spec_bot)):
         planes = []
         for z in all_probes_z:
@@ -864,9 +833,6 @@ def compute_coaxial_two_port(
                         grid_shape=grid.shape, dft_total_steps=int(n_steps),
                     )
                 )
-        # flux-adjudication opt-in: fresh accumulators PER DRIVE
-        # (init_flux_monitor zeroes the DFT carries; sharing cfgs across
-        # drives would co-accumulate both drives into one spectrum).
         _flux_run_kwargs = (
             {"flux_monitors": build_flux_monitor_cfgs(
                 self, grid, int(n_steps), entries=extra_flux_monitors)}
@@ -900,11 +866,6 @@ def compute_coaxial_two_port(
 
         top_off = n_bot * 2
         if _traced_eps:
-            # --- differentiable path: jnp voltage ---
-            # Only the ex plane is needed (mirrors compute_coaxial_line_
-            # reflection's own eps_scale branch): coaxial_line_plane_
-            # voltage_jnp integrates E_r along the +x ray, ey is unused
-            # for the voltage line-integral either way.
             v_bot_list[drive_idx] = jnp.stack(
                 [
                     coaxial_line_plane_voltage_jnp(
@@ -914,7 +875,7 @@ def compute_coaxial_two_port(
                     for pi in range(n_bot)
                 ],
                 axis=0,
-            )  # (n_bot, n_freqs)
+            )
             v_top_list[drive_idx] = jnp.stack(
                 [
                     coaxial_line_plane_voltage_jnp(
@@ -924,13 +885,7 @@ def compute_coaxial_two_port(
                     for pi in range(n_top)
                 ],
                 axis=0,
-            )  # (n_top, n_freqs)
-            # Settling witness needs a concrete time series (np.asarray on
-            # a traced result.time_series would raise
-            # TracerArrayConversionError) -- skipped on this path, same
-            # "can't Python-branch on a tracer" reasoning as the 1-port
-            # eps_scale branch's own skipped contamination check.
-            # settling_db stays nan for both drives.
+            )
         else:
             v_bot_by_drive[drive_idx] = np.stack(
                 [
@@ -942,7 +897,7 @@ def compute_coaxial_two_port(
                     for pi in range(n_bot)
                 ],
                 axis=0,
-            )  # (n_bot, n_freqs)
+            )
             v_top_by_drive[drive_idx] = np.stack(
                 [
                     coaxial_line_plane_voltage(
@@ -953,7 +908,7 @@ def compute_coaxial_two_port(
                     for pi in range(n_top)
                 ],
                 axis=0,
-            )  # (n_top, n_freqs)
+            )
 
             ts = np.asarray(result.time_series)
             if ts.ndim == 2 and ts.shape[0] >= 10 and ts.shape[1] == len(witness_probes):
@@ -989,7 +944,6 @@ def compute_coaxial_two_port(
         status = coax_extraction_status(annulus_cells, rec_resid, traced=False)
 
     reference_planes = np.asarray([ref_top_m, ref_bot_m], dtype=float)
-    # waves at each ladder's line impedance, referred to impedance=.
     s_params, line_impedances = coax_two_port_line_waves(
         s_params, grid, eps_scale, (spec_top.z_tem_ohm, spec_bot.z_tem_ohm),
         center_xy=center_xy, pin_radius=a, outer_radius=b, ladders=(probes_top, probes_bot))
@@ -1011,10 +965,6 @@ def compute_coaxial_two_port(
         reference_impedances=reference_impedances,
         line_impedances=line_impedances,
     )
-    # the witness above is computed but was never compared to
-    # the -40 dB bar this result's own docstring documents. NaN on the
-    # eps_scale path is skipped by the warner's finite mask (this array is
-    # host-side numpy on every path, so no tracer is branched on here).
     _warn_if_ringdown_truncated(
         settling_db, ("port1", "port2"), n_steps=int(n_steps),
         witnesses=None if _traced_eps else settling_details,
@@ -1218,25 +1168,8 @@ def compute_coax_msl_transition(
     _validate_extra_flux_monitor_entries(
         extra_flux_monitors, self._domain, "compute_coax_msl_transition"
     )
-    # Flux-monitor implementation (moved from API docstring).
-    # ``extra_flux_monitors``:
-    # an ENERGY-WITNESS channel, not an extractor change. Pass the entry
-    # objects ``Simulation.add_flux_monitor`` registers (build them on a
-    # scratch ``Simulation`` with the same domain and hand over its
-    # ``._flux_monitors``); each internal drive run then accumulates the
-    # requested Poynting-flux planes, and per-drive spectra come back
-    # name-keyed on ``result.flux_monitors``
-    # (``{"coax"|"msl": {monitor_name: (n_monitor_freqs,) float64}}``,
-    # net flux, positive = +axis). The S-parameter math is untouched —
-    # the non-perturbation witness (S bit-identical with and without
-    # monitors) is gated in
-    # ``tests/unit/sparams/test_coax_msl_transition.py::test_extra_flux_monitors_do_not_perturb_s``.
-    # The registered-monitor guard is unchanged: monitors registered ON
-    # this sim still raise, because this method builds its own probes.
-    #
     flux_by_drive: dict = {}
 
-    # ---- Registration guards ----------------------------------------
     from rfx.model.wall_loss import refuse_wall_and_f0_sheets
     refuse_wall_and_f0_sheets(self, "coax-MSL transition")
     port, msl_pe, eps_r_sub_resolved = _coax_msl_stages._validate_coax_msl_registration(
@@ -1246,7 +1179,6 @@ def compute_coax_msl_transition(
     _line_stub_scope = _line_stub_admit(self, freqs)
     sheet_findings = None
     if not skip_preflight:
-        # This lane owns its port checks; run only the shared sheet verdict.
         from rfx.preflight._common import PreflightIssue, PreflightWarning
         from rfx.preflight.pec_geometry import (
             _warn_campaign_statics_unavailable, _warn_sheet_effective_size,
@@ -1272,7 +1204,6 @@ def compute_coax_msl_transition(
                        for f in findings if isinstance(f.message, PreflightWarning))
         self._run_preflight_gate(issues, context="compute_coax_msl_transition")
         if ctx.error is None:
-            # Retain this gate's delivery state for the same board at admission.
             sheet_findings = tuple(f for f in issues if f.code in ("sheet_effective_size", "sheet_size_unjudged"))
             for sheet_finding in sheet_findings:
                 setattr(sheet_finding, "_realization_delivered", True)
@@ -1294,8 +1225,6 @@ def compute_coax_msl_transition(
         )
     declared_conductors = coax_declared_conductors(self, grid)
     materials, debye_spec, lorentz_spec, pec_mask, _, _, _ = declared_conductors.assembly
-    # Board stage: both MSL geometry readers use these pre-stamp edges.
-    # The owner makes the coax/board union only for the kernel stage below.
     _cx_pec_edge_masks = declared_conductors.pec_edges
 
     if freqs is None:
@@ -1309,44 +1238,6 @@ def compute_coax_msl_transition(
         n_steps = grid.num_timesteps(num_periods=num_periods)
     freqs_jnp = jnp.asarray(freqs_arr, dtype=jnp.float32)
 
-    # Stub construction and reference-plane rationale (moved from the API docstring).
-    # Generalizes the mixed lumped/wire<->MSL assembler
-    # (:meth:`compute_mixed_s_matrix`) to a coax<->MSL pair by combining,
-    # UNCHANGED, the less-invasive half of each family's own validated
-    # machinery instead of writing a new geometry-specific extractor:
-    #
-    # * The **coax side** is built exactly like :meth:`compute_coaxial_two_port`'s
-    #   own single-ended stub (CPML, TEM TFSF source, matched annular-
-    #   resistor feed, then a probe array), reusing
-    #   :func:`~rfx.sources.coaxial_port.stamp_coaxial_line`,
-    #   :func:`~rfx.sources.coaxial_port.stamp_coaxial_annular_resistor`,
-    #   and :func:`~rfx.sources.coaxial_port.build_coaxial_tem_plane_source_specs`
-    #   verbatim — but only ONE end (this method has no second coax port).
-    # * The **MSL side** is consumed exactly like :meth:`compute_mixed_s_matrix`
-    #   consumes its MSL ports: the caller registers arbitrary DUT
-    #   geometry (substrate, trace, ground plane, and — unique to this
-    #   transition — the ground-plane clearance hole and the vertical
-    #   pin-to-trace post that connects the two families) via the
-    #   ordinary ``sim.add(Box(...)/Cylinder(...), material=...)`` API,
-    #   and this method reuses :func:`~rfx.sources.msl_port.compute_msl_mode_profile`,
-    #   :func:`~rfx.sources.msl_port.setup_msl_port`, and
-    #   :func:`~rfx.sources.msl_port.make_msl_port_sources` verbatim for
-    #   the MSL port's own termination/excitation.
-    #
-    # This method does NOT build the junction geometry itself (the ground
-    # plane, its clearance hole, or the pin-to-trace post) — those are
-    # DUT-specific and belong to the caller's own registered geometry,
-    # exactly as :meth:`compute_mixed_s_matrix` never builds its own
-    # substrate/trace. What this method DOES fix, by construction, is
-    # WHERE each port's own S-parameter reference plane sits: both are
-    # placed AT the physical launch discontinuity (see ``junction_x``
-    # below and ``port.position[2]`` on the registered
-    # :meth:`add_coaxial_port`), specifically to minimize the
-    # pre-declared "reference-plane mismatch" failure mode (the coax's
-    # axial z-feed-plane convention has no direct analogue in the MSL's
-    # along-trace x reference plane — these are different geometric axes
-    # entirely).
-    # ---- Coax stub (mirrors compute_coaxial_two_port's single end) --
     x_feed, y_centre, msl_z_lo = (float(c) for c in msl_pe.position)
     msl_port_base = _MSLPortLL(
         feed_x=x_feed,
@@ -1416,8 +1307,6 @@ def compute_coax_msl_transition(
         msl_pe.width, msl_pe.height, eps_r_sub_resolved
     )
 
-    # Registered impedance= is the S reference; waves are formed at
-    # the built coax Z / analytic MSL Z. A gap > 5 % is said once per port.
     warn_line_reference_mismatch("compute_coax_msl_transition()", (
         ("coax", port.impedance, spec_coax.z_tem_ohm), ("msl", msl_pe.impedance, z0_msl)))
 
@@ -1431,7 +1320,6 @@ def compute_coax_msl_transition(
     )
     _complex_dtype = jnp.complex128 if jax.config.x64_enabled else jnp.complex64
 
-    # ---- Two-drive FDTD run -------------------------------------------
     msl_waveform = (
         msl_pe.waveform if msl_pe.waveform is not None
         else GaussianPulse(f0=self._freq_max / 2, bandwidth=0.8)
@@ -1489,9 +1377,6 @@ def compute_coax_msl_transition(
             ProbeSpec(i=i_probe_msl, j=j_probe_msl, k=k_probe_msl, component="ez"),
         ]
 
-        # flux-adjudication opt-in: fresh accumulators PER DRIVE
-        # (init_flux_monitor zeroes the DFT carries; sharing cfgs across
-        # drives would co-accumulate both drives into one spectrum).
         _flux_run_kwargs = (
             {"flux_monitors": build_flux_monitor_cfgs(
                 self, grid, int(n_steps), entries=extra_flux_monitors)}
@@ -1566,26 +1451,6 @@ def compute_coax_msl_transition(
                 echo_bound=echo_delay_bound(grid, materials=materials, freqs=freqs_arr))
 
 
-    # Two-drive extraction rationale (moved from the API docstring).
-    # Two-drive extraction (never a naive single-ratio)
-    # ---------------------------------------------------
-    # Drives the coax source, then the MSL source, in two separate FDTD
-    # runs (never assuming the non-driven port sees zero incident wave —
-    # the terminator-floor problem :meth:`compute_coaxial_two_port`
-    # already solved for symmetric coax applies here too, and likely
-    # worse, since the coax feed resistor and the MSL Hammerstad-Jensen
-    # termination have no reason to share a termination quality). Each
-    # port's own forward/backward wave amplitudes are recovered from its
-    # own probe ladder via :func:`~rfx.sources.coaxial_port.
-    # coaxial_line_reflection_from_plane_voltages` (Z0-free matrix-pencil
-    # fit — see :class:`~rfx.api._spec.CoaxMSLTransitionResult` for why
-    # this is used for the MSL side too, not the lane's own N-probe fit),
-    # converted to POWER waves via each port's own line reference
-    # impedance, and assembled by
-    # :func:`~rfx.sources.coaxial_port.solve_two_port_from_wave_amplitudes`
-    # (the same generic two-drive solve :meth:`compute_coaxial_two_port`
-    # uses). See :func:`_assemble_coax_msl_transition_from_voltages` for
-    # the full pure-assembly derivation.
     s_params, cond_a, cond_a_equilibrated, rec_resid, fit_resid, gamma, a_inc, b_out = \
         _assemble_coax_msl_transition_from_voltages(
             z_coax_planes_m=z_planes_coax_m, x_msl_planes_m=np.asarray(xs_sorted),
@@ -1595,8 +1460,6 @@ def compute_coax_msl_transition(
         )
 
     reference_planes = np.asarray([ref_coax_m, float(junction_x)], dtype=float)
-    # Waves formed at the built coax and analytic MSL impedances; s_params referred
-    # to the registered impedance= of each port.
     line_impedances = np.asarray([spec_coax.z_tem_ohm, float(z0_msl)], dtype=float)
     z0_ref = np.asarray(
         [float(port.impedance), float(msl_pe.impedance)], dtype=float)
@@ -1628,9 +1491,6 @@ def compute_coax_msl_transition(
         flux_monitors=(flux_by_drive if extra_flux_monitors else None),
         ladder_voltages=ladder_voltages,
     )
-    # As in compute_coaxial_two_port, ``n_steps`` here is
-    # the RESOLVED record length (num_periods was folded into it above), and
-    # it is the knob that overrides num_periods, so it is the actionable one.
     _warn_if_ringdown_truncated(
         settling_db, ("coax", "msl"), n_steps=int(n_steps), witnesses=settling_details,
     )
@@ -1643,30 +1503,9 @@ def compute_coax_msl_transition(
         release_inspection(self)
         return completed
     except ValueError as exc:
-        # Lane-local, on purpose. _finalize_sparam_result's message is shared
-        # by five extractors and tells the reader to inspect the V/I dump --
-        # good advice, but it cannot name an escape hatch that only this lane
-        # has. Appending here keeps the other four messages byte-identical.
-        # ValueError is preserved and the original is chained,
-        # so `except ValueError` callers and the traceback are unaffected.
         raise ValueError(f"{exc} {COAX_MSL_TRANSITION_REFUSAL_HINT}") from exc
 
 
-# ---------------------------------------------------------------------------
-# Pre-move ``__qualname__``, restored explicitly.
-#
-# The three functions above were ``def``s in the ``_SparamMixin`` class body,
-# so their ``__qualname__`` read ``_SparamMixin.<name>``; a module-level
-# ``def`` gets the bare ``<name>`` instead. ``rfx/api/__init__.py`` rewrites
-# exactly ``_SparamMixin.<name>`` -> ``Simulation.<name>`` at
-# class-composition time so that a bad keyword argument reports
-# ``Simulation.compute_coaxial_two_port() got an unexpected keyword
-# argument``, and it SKIPS any function whose qualname does not match that
-# pattern. Leaving the bare name here would therefore change those TypeError
-# messages -- a user-visible behaviour change in a pure code-motion step.
-# ``tests/unit/autodiff/test_design_mask_removed.py
-# ::test_no_public_simulation_method_leaks_a_mixin_class_name`` pins it.
-# ---------------------------------------------------------------------------
 compute_coaxial_line_reflection.__qualname__ = (
     "_SparamMixin.compute_coaxial_line_reflection"
 )

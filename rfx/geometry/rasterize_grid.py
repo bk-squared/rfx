@@ -831,7 +831,7 @@ def _refuse_subcell(subcell, shape, name):
         f"a {kind} passed to sim.add() is a VOLUME; declare a sheet (a "
         "zero-thickness Box or add_thin_conductor) or resolve the "
         "thickness. Nothing is inferred from raster thickness or drawing "
-        "direction (lattice ownership contract §1.5).")
+        "direction (lattice ownership contract, docs/public/model/conductors.mdx).")
 
 
 def interior_lattice_mask(mask, grid, *, cell_axes=(False, False, False)):

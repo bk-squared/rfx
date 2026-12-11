@@ -14,24 +14,24 @@ from rfx.sources.msl_port import (
 def _build(case):
     if case.startswith("beta-"):
         from types import SimpleNamespace
-        from scripts.diagnostics.msl_beta_rail_e2e import _build as build
+        from tests.contracts._msl_beta_rail_geometry import _build as build
         wide = "wide" in case
         args = SimpleNamespace(domain_x=.04 if wide else .02, feed_x=.005 if wide else .0025)
         return build(args, 9.8 if "misdeclared" in case else 2.2)
     if case.startswith('ladder-'):
-        from scripts.diagnostics.patch_sheet_realization_ladder import build
+        from tests.contracts._patch_sheet_geometry import build
         return build(case[7:])
     if case == 'ab-volume':
-        from scripts.diagnostics.sheet_vs_volume_patch_radiation_ab import build
+        from tests.contracts._patch_radiation_geometry import build
         return build('volume')
     if case == 'production':
-        from scripts.diagnostics.patch_edgefed_production_verify import build, H_SUB
+        from tests.contracts._patch_edgefed_geometry import build, H_SUB
         return build(H_SUB/4, 18)
     if case == 'witness':
-        from scripts.diagnostics.patch_edgefed_match_vs_resonance_witness import build
+        from tests.contracts._patch_resonance_geometry import build
         return build()
     if case.startswith('inset'):
-        from scripts.diagnostics.patch_inset_match_vs_pull import build
+        from tests.contracts._patch_inset_geometry import build
         return build(.002 if case.endswith('fixed') else 0., tip_fixed=case.endswith('fixed'))[0]
     raise AssertionError(case)
 
@@ -73,7 +73,7 @@ def test_beta_default_outside_band_drawing_stays_unchanged():
 @pytest.mark.parametrize('wide', [False, True])
 def test_beta_arms_share_strip_geometry_and_stub_decision(wide):
     from types import SimpleNamespace
-    from scripts.diagnostics.msl_beta_rail_e2e import _build, FREQS
+    from tests.contracts._msl_beta_rail_geometry import _build, FREQS
     from rfx.preflight.line_stub import require_no_resonant_line_stub
     args = SimpleNamespace(domain_x=.04 if wide else .02, feed_x=.005 if wide else .0025)
     arms = [_build(args, eps, spacing) for eps, spacing in [(2.2, None), (2.2, 2), (9.8, None)]]

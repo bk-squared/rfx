@@ -583,7 +583,7 @@ def fidelity_report(sim, print_report: bool = True):
                        "the body to its physical bounds"))
 
         if kind_src == "geometry" and i in refused:
-            item["realization"] = "REFUSED by the lattice ownership contract"
+            item["realization"] = "REFUSED by the lattice ownership contract (docs/public/model/conductors.mdx)"
             item["findings"].append(dict(
                 kind="refused-by-contract",
                 detail=refused[i],

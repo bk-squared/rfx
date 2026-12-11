@@ -12,8 +12,7 @@ issue #763's adversarial-reviewer numbers exactly):
   dz_min = 21.167 um, substrate-top interface mid-cell at fraction 0.3462
   (inside preflight's own [0.10, 0.40] mixed-cell danger zone).
 
-These tests pin the pre-declared fix-validation falsifiers (a)-(c) from
-docs/design_notes/issue763_dz_profile_preserve_regions.md and are
+These tests pin the pre-declared fix-validation falsifiers (a)-(c) and are
 revert-proof: reverting the fix reproduces the numbers above and fails
 every assertion in the demo-fixture tests.
 

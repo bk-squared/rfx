@@ -66,8 +66,7 @@ asserts ``CELLS_PER_WAVELENGTH`` against the exact ``c0 / f0 / dx`` and that
 every rig here carries only extent and record length, so a rig added at a
 different mesh fails rather than quietly widening the claim.
 
-Sources: ``docs/design_notes/20260904_aux_absorber_depth_derivation.md``
-(sections 2, 3, 12 and 14). The oblique diagnosis it grew out of is NOT in this
+The oblique diagnosis it grew out of is NOT in this
 repository: its note is ``20260903_cv26_oblique_defect_diagnosis.md`` on the
 unmerged branch ``agent/issue-888-oblique-diagnosis`` (831ea3c). The citable
 copy is #888 comment 5525810073, which carries the measurement and names that

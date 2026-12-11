@@ -80,8 +80,6 @@ def _f0_solved_bounds(mask, axis, nodes, sizes, end_rows, pad_lo, pad_hi, period
         occupied[rows % n] = True
         if occupied.all():
             return 0, n, float(nodes[0]), float(nodes[n])
-        # Where the one occupied run around the period begins: its rising edge,
-        # or node 0 when the run starts there without wrapping.
         rising = np.flatnonzero(np.diff(occupied.astype(np.int8)) == 1) + 1
         if rising.size + int(occupied[0] and not occupied[-1]) == 1:
             i0 = int(rising[0]) if rising.size else 0
@@ -101,7 +99,10 @@ def _f0_solved_bounds(mask, axis, nodes, sizes, end_rows, pad_lo, pad_hi, period
 
 def conductor_width_axes(root, sim, mask, *, kind, sheet, node_based,
                          f0_spec, bounds, sizes, nodes, interior, wire_edges=()):
-    """One record product: PEC-like solved spans, resistive f0 nodes or DC cells."""
+    """One record product: PEC-like solved spans, resistive f0 nodes or DC cells.
+
+    A wire component mask indexes edge starts and its solved span includes the edge end nodes.
+    """
     from rfx.mesh_edges import solved_sheet_span, sheet_continuation_masks
     if sheet is None and f0_spec is not None and f0_uses_solved_span(f0_spec):
         sheet = f0_spec
@@ -117,8 +118,6 @@ def conductor_width_axes(root, sim, mask, *, kind, sheet, node_based,
         lo = float(nodes[a][i0])
         hi = float(nodes[a][i1 if cell_range is None else i1 + 1])
         if kind == 'wire' and np.any(wire_edges[a]):
-            # A component mask indexes edge starts. Include its end nodes,
-            # while retaining transverse nodes from the other components.
             last_edge = int(np.where(wire_edges[a])[a].max())
             hi = float(nodes[a][max(i1, last_edge + 1)])
         comparison = free_ends = None
@@ -275,13 +274,11 @@ def coax_kernel_conductors(sim, grid, materials, cells, edges, entities, *, root
                 root = replace(root, stamp_check_findings=stamp_check_findings(sim, root))
         except (TimeoutError,):
             raise
-        except Exception as exc:  # noqa: BLE001 - recorded in stamp_check_findings
+        except Exception as exc:  # noqa: BLE001
             root = replace(root, stamp_check_findings=root.stamp_check_findings + (
                 ('read-failed', (type(exc).__name__, str(exc))),))
         if ctx is not None:
             sim._coax_geometry = (ctx, root)
-    # A diagnostic stand-in can carry the recorded failure without a grid.
-    # There is no realization to summarize in that case.
     if root.grid is None:
         return root
     from rfx.model.realization_table import bind_table, finish_table
@@ -289,8 +286,6 @@ def coax_kernel_conductors(sim, grid, materials, cells, edges, entities, *, root
     bind_table(sim, root, lane="coax")
     from rfx.preflight._common import PreflightIssue
     from rfx.preflight._realization_subjects import retained_subjects
-    # Without the stamp checks (skip_preflight) the table admission forms the
-    # sheet-size rows itself; skip_preflight never drops them.
     previous = sheet_findings if sheet_findings is not None else None if skip_preflight else tuple(
         PreflightIssue(message, code=message.code,
         **retained_subjects(message), severity=message.severity,
@@ -561,7 +556,6 @@ def solve_conductors(sim, grid, *, nonuniform=False, preflight=None, n_devices=1
         smoothing, conformal = realization_options or (False, False)
         refuse_shorted_lumped_rlc(sim, root, operator=conductor_operator(
             smoothing=smoothing, conformal=conformal))
-    # The prepared owner survives transfer to slabs; the assembly view need not.
     root = replace(root)
     from rfx.model.realization_table import bind_table
     bind_table(sim, root, lane=root.lane)
@@ -653,7 +647,6 @@ def kernel_conductors(sim, grid, materials, pec_cells, sheets=(), wires=(),
             refuse_shorted_lumped_rlc(sim, root, operator=operator)
         return replace(root, materials=materials, sheet_impedance=tuple(sheet_specs),
                        _prepared_owner=root._prepared_owner or root)
-    # Internal override/S-parameter entry points already have assembled products.
     with jax.ensure_compile_time_eval():
         obj = realized_conductors(sim, grid, nonuniform=hasattr(grid, 'dx_arr'),
             assembly=(materials, None, None, pec_cells), pec_sheets=sheets,
@@ -720,8 +713,6 @@ def at_kernel(sim, conductors, *, lane, pec_edges, sheet_operator=None, compact=
         from rfx.model.realization_reference import remember_kernel
         remember_kernel(sim, conductors, record)
     if "distributed" in lane:
-        # Keep the full-domain conductor view stable while its prepared owner
-        # transfers operands to shards. This shares arrays, never reassembles.
         return replace(conductors, _prepared_owner=conductors), record
     from rfx.measurement.prepared import finish_measurement
     finish_measurement(conductors)
@@ -818,7 +809,6 @@ def preview_port_stages(sim, conductors):
                 try:
                     cells, live, _ = _wire_port_live_cells(grid, wire_port_from_entry(port), conductors.pec_edges)
                 except ValueError:
-                    # A geometry preview still exists when the wire cannot drive.
                     continue
                 conductors = publish_port_release(conductors, [c for c, on in zip(cells, live) if on],
                     component=port.component, entity_id=label, kind="wire")
@@ -851,9 +841,6 @@ def port_fed_nodes(sim, conductors):
     MSL clearing edges already cover only the trace's width nodes. Temporary
     lumped stages never replace the solver's conductor products.
     """
-    # A failed audit assembly can still report individually realized sheets.
-    # There is no port-stage product to read; retain their unfed spans while
-    # the existing assembly/scan diagnostics report what could not be built.
     if conductors is None:
         return None
     if not (getattr(sim, '_ports', ()) or getattr(sim, '_msl_ports', ())):
@@ -870,7 +857,6 @@ def port_fed_nodes(sim, conductors):
                 cells, live, _ = _wire_port_live_cells(
                     grid, wire_port_from_entry(port), staged.pec_edges)
             except ValueError:
-                # Match preview: a wire that cannot drive contributes no nodes.
                 continue
             edges.extend((port.component, cell) for cell, on in zip(cells, live) if on)
         else:
@@ -1150,7 +1136,6 @@ def refuse_layout_metal_consumers(layout, sim, grid):
     if not layout:
         return
     if getattr(sim, '_tfsf', None) is not None:
-        # The TF/SF invariance admission judges the static metal only.
         index, sheet, _ = layout[0]
         raise RfxRefusal(
             f"pinned_sheet_layout sheet {index} ({sheet.name!r}): the TF/SF invariance "

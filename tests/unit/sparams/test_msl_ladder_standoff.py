@@ -5,8 +5,7 @@ Two report-only instruments, both added because the same measurement showed
 the lane's committed ``fit_residual`` cannot see its own defect.
 
 WHAT WAS MEASURED (settled attempt-3 witness run, VESSL 369367257533; the
-committed dump ``scripts/diagnostics/_coax_msl_transition_settled_run_logs/
-witnesses_369367257533_attempt3_x64-0_ladders.npz``). Fitting the PRODUCTION
+committed dump the committed attempt-3 ladder dump). Fitting the PRODUCTION
 matrix pencil over windows of the committed 9-probe MSL ladder, MSL drive,
 reference plane at the junction:
 
@@ -66,7 +65,7 @@ from rfx.sources.coaxial_port import (  # noqa: E402
 )
 _LADDER_NPZ = (
     Path(__file__).resolve().parents[3]
-    / "scripts" / "diagnostics" / "_coax_msl_transition_settled_run_logs"
+    / "tests" / "fixtures" / "coax_msl_transition_settled_run_logs"
     / "witnesses_369367257533_attempt3_x64-0_ladders.npz"
 )
 

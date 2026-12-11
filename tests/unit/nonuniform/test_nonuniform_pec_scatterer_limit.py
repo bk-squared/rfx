@@ -34,8 +34,7 @@ a valid strong reflector, and the NU gate confirms the PEC iris reflects on the
 graded-``dy`` path within the uniform reflector class.
 
 RE-MEASURED under the #931 lattice ownership contract (VESSL run
-369367259209, commit 7b8d9921, ``JAX_PLATFORMS=cpu``; producer
-``docs/design_notes/931_migration/t3_remeasure.py``, output
+369367259209, commit 7b8d9921, ``JAX_PLATFORMS=cpu``; output
 ``<workspace>/rfx/runs/issue931-post-t3-measure-20260907T123234Z/t3_remeasure.json``):
 
     uniform  |S11|max = 2.170   (was ~0.78-2.1)

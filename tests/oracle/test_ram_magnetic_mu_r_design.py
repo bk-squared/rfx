@@ -38,8 +38,7 @@ The analytic TMM oracle puts its short (``z_load = 0``) at ``X_BACK``, the
 LEADING face at index ``xb`` — the face the incident wave meets — and that face
 does not move. So the envelope is expected to be unchanged, and the expectation
 is checked by running the module rather than argued: VESSL run 369367259193
-(``rfx-931-post-ram-backings``), recorded in
-``docs/design_notes/931_migration/T6-RECOMPUTE.md``. If the |Gamma| envelope or
+(``rfx-931-post-ram-backings``). If the |Gamma| envelope or
 either AD-vs-FD leg moves, the far face at ``xpec`` is what moved it and this
 row becomes a re-measure.
 The analytic magnetic TMM layers are ordered front-to-back.

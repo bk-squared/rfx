@@ -167,7 +167,7 @@ def test_live_ad_vs_fd_slab_s21_mag2_coarse_rung():
         _, g = jax.value_and_grad(lambda th: obj(th, sim))(jnp.asarray(F.THETA0_EPS, jnp.float32))
         with enable_x64():
             sim64 = F.build_simulation("slab", dx)
-            from scripts.diagnostics.waveguide_chain_battery_measure import measure_fd_samples
+            from tests._waveguide_fd_samples import measure_fd_samples
             _, samples, _ = measure_fd_samples(sim64, "slab", "eps", False, ("s21_mag2",))
             e = G.ad_fd_from_leg({"g_ad": float(g), **samples["s21_mag2"]})
     print(f"[live ad-fd coarse] g_ad={e['g_ad']:+.6e} g_fd={e['g_fd']:+.6e} rel={e['rel']:.3e} "

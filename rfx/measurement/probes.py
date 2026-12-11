@@ -28,7 +28,7 @@ class FieldMonitor:
     """Records time-domain field at a single point."""
 
     position: tuple[float, float, float]
-    component: str  # "ex", "ey", "ez", "hx", "hy", "hz"
+    component: str
 
 
 def sample_field(state, grid: Grid, monitor: FieldMonitor) -> float:
@@ -39,17 +39,15 @@ def sample_field(state, grid: Grid, monitor: FieldMonitor) -> float:
 
 
 class DFTProbe(NamedTuple):
-    """Running DFT accumulator at a point for multiple frequencies."""
+    """Running DFT accumulator at a point for multiple frequencies.
 
-    # Complex accumulated field (n_freqs,)
+    ``freqs`` is measured in Hz.
+    """
+
     accumulator: jnp.ndarray
-    # Frequency array (Hz)
     freqs: jnp.ndarray
-    # Grid index
     index: tuple[int, int, int]
-    # Field component name
     component: str
-    # Optional streaming DFT window metadata
     total_steps: int
     window: str
     window_alpha: float
@@ -67,11 +65,6 @@ def init_dft_probe(
 ) -> DFTProbe:
     """Create a DFT probe at a point for given frequencies."""
     idx = field_index(grid, position, component)
-    # Accumulator dtype follows the x64 state: under
-    # x64 the per-step update (field * complex phase) is complex128, and a
-    # hardcoded complex64 accumulator breaks the scan-carry dtype contract.
-    # With x64 off this is complex64 — bit-identical to the previous
-    # behaviour. Same idiom as compute_msl_s_matrix's _complex_dtype.
     _cdtype = jnp.complex128 if jax.config.x64_enabled else jnp.complex64
     return DFTProbe(
         accumulator=jnp.zeros(len(freqs), dtype=_cdtype),
@@ -105,9 +98,6 @@ def update_dft_probe(
     return probe._replace(accumulator=new_acc, compensation=compensation)
 
 
-# ---------------------------------------------------------------------------
-# Port voltage / current extraction
-# ---------------------------------------------------------------------------
 
 def _project_port(state, grid, port, *, wire, periodic=(False, False, False),
                   pec_edge_masks=None):
@@ -274,9 +264,6 @@ def _port_voltage_value(e, dx):
     return -e * dx
 
 
-# ---------------------------------------------------------------------------
-# S-parameter DFT probe
-# ---------------------------------------------------------------------------
 
 class SParamProbe(NamedTuple):
     """Running DFT accumulator for S-parameter extraction at a lumped port.
@@ -310,14 +297,7 @@ class SParamProbe(NamedTuple):
     total_steps: int
     window: str
     window_alpha: float
-    # Whole-port gap-voltage DFT (wire ports only):
-    # V_port = sum over LIVE wire cells of -E_c*dx. None for lumped ports
-    # (single-cell V_port == v_dft there).
     v_port_dft: object = None
-    # PRE-injection drive-sample reference DFT (wire ports only): midpoint -E*dx
-    # sampled before apply_wire_port. Feeds the legacy per-cell off-diagonal
-    # incident wave and diagonal in decompose_wire_s_matrix; physical v/i/v_port
-    # channels sample post-injection. None for lumped.
     v_ref_dft: object = None
 
 
@@ -361,17 +341,7 @@ class WirePortVIReplayBundle(NamedTuple):
     port_cell_counts: object
     port_names: tuple[str, ...]
     driven_port_indices: tuple[int, ...]
-    # Whole-port gap-voltage phasors: required to replay the
-    # physical driven diagonal.  ``None`` marks a dump without whole-port voltage metadata, whose
-    # recorded production S-matrix used the legacy per-cell diagonal — the
-    # replay diagnostic falls back to that convention for such dumps.
     raw_port_voltages_fdt: object = None
-    # PRE-injection drive-sample reference phasors:
-    # required to replay the calibrated legacy off-diagonals and the
-    # byte-frozen legacy diagonal now that ``raw_voltages_fdt`` holds the
-    # physical POST-injection samples.  ``None`` marks a dump without a separate pre-injection reference,
-    # whose raw voltages ARE the reference — the replay diagnostic falls
-    # back to them.
     raw_drive_ref_voltages_fdt: object = None
 
 
@@ -433,7 +403,7 @@ def update_sparam_probe(
     incident-wave denominator of ``decompose_lumped_s_matrix`` are pinned
     against that sample.
 
-    DECIDED BY (scripts/diagnostics/lumped_port_known_load_line.py): the lumped known-load measurement.  The same
+    The lumped known-load measurement established this.  The same
     single cell declared as a lumped port and as a
     one-cell wire port, on a parallel-plate TEM line terminated in a known
     R, with a closed-form |S11| = |(R - Zc)/(R + Zc)|.  Under the
@@ -459,17 +429,17 @@ def update_sparam_probe(
     Returns
     -------
     SParamProbe with updated accumulators.
+
+    Notes
+    -----
+    The current DFT samples the magnetic half-step while the voltage DFT samples the electric full-step.
     """
-    t = state.step * dt  # keep traceable: float(state.step) leaked the tracer
+    t = state.step * dt
 
     v, i = _project_port(state, grid, port, wire=False)[:2]
     v_inc = port.excitation(t)
 
     phase = (_dft_phase(state.step-1, probe.freqs, dt, 'E') / dt)
-    # Yee half-step: I is H-derived (H^{n+1/2}) while V is E-derived
-    # (E^{n+1}); advance the current sample by dt/2 so both DFT channels
-    # share one reference time (rfx/core/dft_utils). This requires a post-injection sample,
-    # where E = E^{n+1}, on both the lumped and wire lanes.
     i_phase = (_dft_phase(state.step-1, probe.freqs, dt, 'H') / dt)
     weight = _dft_window_weight(state.step, probe.total_steps, probe.window, probe.window_alpha)
     new_v = probe.v_dft + v * phase * dt * weight
@@ -511,7 +481,7 @@ class PreDecisionLumpedDiagonalWarning(AccuracyWarning):
 
     Raised where a runner returns a lumped-port S-matrix built the way the
     uniform lane did before the known-load decision run
-    (scripts/diagnostics/lumped_port_known_load_line.py): a pre-injection
+    (the lumped known-load measurement): a pre-injection
     voltage, the passive port-branch algebra on a driven port, and no Yee
     half-step current phase. On a known load that reading is the reciprocal
     of the physical reflection. Its own category so a test can pin that the
@@ -547,7 +517,7 @@ def extract_s11(probe: SParamProbe, z0: float = 50.0) -> jnp.ndarray:
     terminal pair of the driven circuit.
 
     Before the known-load decision run
-    (scripts/diagnostics/lumped_port_known_load_line.py) this returned the
+    (the lumped known-load measurement) this returned the
     PASSIVE port-branch algebra ``(V + Z0·I)/(V - Z0·I)`` — the reciprocal
     class — on a pre-injection sample, and measured |S11| 0.714 / 1.248 /
     4.757 where the closed form is 0.333 / 0 / 0.333.  The passive reading
@@ -567,9 +537,6 @@ def extract_s11(probe: SParamProbe, z0: float = 50.0) -> jnp.ndarray:
     return driven_port_reflection(probe.v_dft, probe.i_dft, z0)
 
 
-# ---------------------------------------------------------------------------
-# DFT plane probe — frequency-domain field on a 2D plane
-# ---------------------------------------------------------------------------
 
 class DFTPlaneProbe(NamedTuple):
     """Running DFT accumulator for a 2D field plane.
@@ -650,7 +617,6 @@ def init_dft_plane_probe(
         plane_shape = (hi1 - lo1, hi2 - lo2)
 
     nf = len(freqs)
-    # dtype follows the x64 state — see create_dft_probe.
     _cdtype = jnp.complex128 if jax.config.x64_enabled else jnp.complex64
     acc = jnp.zeros((nf,) + plane_shape, dtype=_cdtype)
     return DFTPlaneProbe(
@@ -675,9 +641,9 @@ def update_dft_plane_probe(probe: DFTPlaneProbe, state, dt: float) -> DFTPlanePr
     return probe._replace(accumulator=total, compensation=compensation)
 
 
-# ---------------------------------------------------------------------------
-# Poynting Flux DFT Monitor (Meep flux-region equivalent)
-# ---------------------------------------------------------------------------
+
+_FULL_FLUX_MONITOR_EXTENT = -1
+
 
 class FluxMonitor(NamedTuple):
     """Running DFT accumulator for Poynting flux through a plane.
@@ -692,28 +658,27 @@ class FluxMonitor(NamedTuple):
 
     E1/H2 and E2/H1 are paired arrays. At finite windows each pair includes
     the high endpoint on its nodal tangential axis, so their shapes differ.
+
+    ``normal_h_weights`` weights the left and right half-cell planes.
     """
-    e1_dft: jnp.ndarray   # (n_freqs, n1, n2) complex — first tangential E
-    e2_dft: jnp.ndarray   # (n_freqs, n1, n2) complex — second tangential E
-    h1_dft: jnp.ndarray   # (n_freqs, n1, n2) complex — first tangential H
-    h2_dft: jnp.ndarray   # (n_freqs, n1, n2) complex — second tangential H
-    freqs: jnp.ndarray    # (n_freqs,) float
-    axis: int             # normal axis (0=x, 1=y, 2=z)
-    index: int            # grid index along normal axis
-    dA: jnp.ndarray       # area weight: scalar (1,1) or (n1,n2) — d1*d2
-                          # over the two tangential axes (PROBE-C1 fix:
-                          # axis-aware; the old scalar dx*dx assumed a
-                          # cubic cell).
+    e1_dft: jnp.ndarray
+    e2_dft: jnp.ndarray
+    h1_dft: jnp.ndarray
+    h2_dft: jnp.ndarray
+    freqs: jnp.ndarray
+    axis: int
+    index: int
+    dA: jnp.ndarray
     total_steps: int
     window: str
     window_alpha: float
-    lo1: int = 0          # start index in first tangential dimension
-    hi1: int = -1         # cell end / included nodal endpoint; -1 = full extent
-    lo2: int = 0          # start index in second tangential dimension
-    hi2: int = -1         # cell end / included nodal endpoint; -1 = full extent
-    dA2: jnp.ndarray | None = None  # second staggered E/H product
-    normal_h_zero: bool = False  # odd tangential-H image on a magnetic plane
-    normal_h_weights: tuple[float, float] = (.5, .5)  # left/right half-cell planes
+    lo1: int = 0
+    hi1: int = _FULL_FLUX_MONITOR_EXTENT
+    lo2: int = 0
+    hi2: int = _FULL_FLUX_MONITOR_EXTENT
+    dA2: jnp.ndarray | None = None
+    normal_h_zero: bool = False
+    normal_h_weights: tuple[float, float] = (.5, .5)
     normal_periodic: bool = False
     c_e1_dft: jnp.ndarray | None = None
     c_e2_dft: jnp.ndarray | None = None
@@ -721,11 +686,10 @@ class FluxMonitor(NamedTuple):
     c_h2_dft: jnp.ndarray | None = None
 
 
-# Tangential field component names for each normal axis
 _FLUX_COMPONENTS = {
-    0: ("ey", "ez", "hy", "hz"),  # x-normal: Ey, Ez, Hy, Hz
-    1: ("ez", "ex", "hz", "hx"),  # y-normal: Ez, Ex, Hz, Hx
-    2: ("ex", "ey", "hx", "hy"),  # z-normal: Ex, Ey, Hx, Hy
+    0: ("ey", "ez", "hy", "hz"),
+    1: ("ez", "ex", "hz", "hx"),
+    2: ("ex", "ey", "hx", "hy"),
 }
 
 
@@ -879,8 +843,6 @@ def flux_spectrum(mon: FluxMonitor, *, exact_f64: bool = False) -> jnp.ndarray:
         dA2 = np.asarray(mon.dA2, dtype=np.float64)
         return np.real(np.sum(e1 * np.conj(h2) * dA, axis=(-2, -1))
                        - np.sum(e2 * np.conj(h1) * dA2, axis=(-2, -1)))
-    # Poynting: S_n = E1*H2* - E2*H1* (cyclic cross product).
-    # mon.dA is the axis-aware area weight (scalar or (n1,n2)).
     if mon.dA2 is None:
         flux = jnp.real(jnp.sum((mon.e1_dft * jnp.conj(mon.h2_dft)
                                  - mon.e2_dft * jnp.conj(mon.h1_dft)) * mon.dA, axis=(-2, -1)))
@@ -905,7 +867,7 @@ def _warn_if_flux_subnormal_flush(mon: FluxMonitor, flux) -> None:
     if is_tracer(flux):
         return
     if flux.dtype != jnp.float32:
-        return  # complex128 accumulators (scoped x64) don't flush this way
+        return
     import numpy as np
     f32 = np.asarray(flux)
     if f32.size == 0 or np.any(f32 != 0.0):
@@ -913,7 +875,7 @@ def _warn_if_flux_subnormal_flush(mon: FluxMonitor, flux) -> None:
     e1 = np.asarray(mon.e1_dft)
     e2 = np.asarray(mon.e2_dft)
     if not (np.any(e1 != 0) or np.any(e2 != 0)):
-        return  # genuinely empty monitor — zero flux is the right answer
+        return
     h1 = np.asarray(mon.h1_dft, dtype=np.complex128)
     h2 = np.asarray(mon.h2_dft, dtype=np.complex128)
     dA = np.asarray(mon.dA, dtype=np.float64)
@@ -923,7 +885,7 @@ def _warn_if_flux_subnormal_flush(mon: FluxMonitor, flux) -> None:
     f64 = np.real(np.sum(term1 * dA, axis=(-2, -1))
                   - np.sum(term2 * area2, axis=(-2, -1)))
     if not np.any(f64 != 0.0):
-        return  # float64 agrees the flux is zero — no artefact
+        return
     import warnings
     peak = float(np.max(np.abs(f64)))
     warnings.warn(
@@ -939,15 +901,9 @@ def _warn_if_flux_subnormal_flush(mon: FluxMonitor, flux) -> None:
     )
 
 
-# ---------------------------------------------------------------------------
-# Two-run reference subtraction
-# ---------------------------------------------------------------------------
 
 _FLUX_ACCUMULATOR_FIELDS = ("e1_dft", "e2_dft", "h1_dft", "h2_dft")
 _FLUX_COMPENSATION_FIELDS = ("c_e1_dft", "c_e2_dft", "c_h1_dft", "c_h2_dft")
-# Everything that is NOT an accumulator describes WHICH plane, WHICH
-# frequencies and WHICH area weights the accumulators belong to. Derived from
-# ``_fields`` so a future FluxMonitor field is covered without editing here.
 _FLUX_METADATA_FIELDS = tuple(
     name for name in FluxMonitor._fields if name not in _FLUX_ACCUMULATOR_FIELDS + _FLUX_COMPENSATION_FIELDS
 )
@@ -1062,9 +1018,6 @@ def subtract_flux_monitors(sample: FluxMonitor, ref: FluxMonitor) -> FluxMonitor
     )
 
 
-# ---------------------------------------------------------------------------
-# Wire port voltage / current extraction
-# ---------------------------------------------------------------------------
 
 def _wire_port_live_mid(grid, port, pec_edge_masks=None):
     """Midpoint cell of the LIVE wire run.
@@ -1149,9 +1102,6 @@ def wire_port_current(state, grid, port: WirePort,
                          pec_edge_masks=pec_edge_masks)[1]
 
 
-# ---------------------------------------------------------------------------
-# Wire port S-parameter DFT probe
-# ---------------------------------------------------------------------------
 
 def init_wire_sparam_probe(
     grid,
@@ -1201,13 +1151,12 @@ def update_wire_sparam_probe(
     the post-injection E is the true field level ``E^{n+1}`` of the
     discrete update, and only the post-injection V/I pair satisfies the
     known-load circuit law at an excited port.  The known-load measurement in
-    scripts/diagnostics/lumped_port_known_load_line.py establishes the same contract for the lumped family;
+    the lumped known-load measurement establishes the same contract for the lumped family;
     ``update_sparam_probe`` samples in this slot too.  The PRE-injection drive-sample
     reference channel is accumulated separately by
     ``update_wire_drive_ref_probe`` (call it BEFORE apply_wire_port) —
     the off-diagonal calibration is pinned against that sample
-    (see ``decompose_wire_s_matrix`` and
-    docs/design_notes/issue683_decomposer_flip_predeclaration.md).
+    (see ``decompose_wire_s_matrix``).
 
     V and I are measured at the LIVE-run midpoint cell; V_port is the
     whole-gap sum over live cells.  V_inc uses the per-cell
@@ -1215,9 +1164,11 @@ def update_wire_sparam_probe(
     live-cell injection — ``n_live=None`` falls back to the
     all-cells count, the historical behaviour and the degenerate
     no-dead-cells case).
+
+    The current DFT samples the magnetic half-step while the voltage DFT samples the electric full-step.
     """
 
-    t = state.step * dt  # keep traceable: float(state.step) leaked the tracer
+    t = state.step * dt
     if n_live is None:
         n_live = max(len(_wire_port_cells(grid, port)), 1)
 
@@ -1225,9 +1176,6 @@ def update_wire_sparam_probe(
     v_inc = port.excitation(t) / n_live
 
     phase = (_dft_phase(state.step-1, probe.freqs, dt, 'E') / dt)
-    # Yee half-step: H (hence the Ampere-loop current) is at n+1/2 while E
-    # (voltage / gap voltage) is at n+1; advance the current sample by dt/2
-    # so both DFT channels share the same reference time (rfx/core/dft_utils).
     i_phase = (_dft_phase(state.step-1, probe.freqs, dt, 'H') / dt)
     weight = _dft_window_weight(state.step, probe.total_steps, probe.window, probe.window_alpha)
     new_v = probe.v_dft + v * phase * dt * weight
@@ -1265,16 +1213,6 @@ def update_wire_drive_ref_probe(
     return probe._replace(v_ref_dft=old_ref + v_ref * phase * dt * weight)
 
 
-# ---------------------------------------------------------------------------
-# Pure wave decomposers (single source of truth for the lumped/wire S-matrix)
-# ---------------------------------------------------------------------------
-#
-# These extract the *post-processing* of the eager extractors into reusable,
-# AD-friendly (jnp) module-level functions so that both the eager
-# Python-loop extractor (extract_s_matrix / extract_s_matrix_wire) and the
-# production-scan driver (rfx/probes/sparam_driver.py) decompose V/I phasors
-# with ONE implementation.  The eager extractors call these so the eager path
-# stays bit-identical (item-5 Stage 1).
 
 def decompose_lumped_s_matrix(v, i, z0, v_ref=None):
     """Lumped-port N-port S-matrix from accumulated V/I DFTs.
@@ -1336,13 +1274,8 @@ def decompose_lumped_s_matrix(v, i, z0, v_ref=None):
     ones = [1] * n_ports
 
     if v_ref is not None:
-        # The wire decomposition at one live cell. v_port = v because a
-        # one-cell gap's line integral is that one cell.
         return decompose_wire_s_matrix(v, i, z0, ones, v_port=v, v_ref=v_ref)
 
-    # Pre-decision data: the legacy per-cell frame, byte-frozen so a stored
-    # dump replays to the S-matrix recorded with it.  Same call, without the
-    # whole-port channel, which is exactly what selects that frame there.
     return decompose_wire_s_matrix(v, i, z0, ones, v_port=None, v_ref=None)
 
 
@@ -1373,7 +1306,7 @@ def decompose_wire_s_matrix(v, i, z0, port_cell_counts, v_port=None,
     recorded production S-matrix used the per-cell off-diagonal frame
     (dumps without whole-port voltage metadata also use the legacy diagonal).
 
-    SAMPLING-ORDER CONTRACT (derived in docs/design_notes/issue683_decomposer_flip_predeclaration.md):
+    SAMPLING-ORDER CONTRACT:
     V, I, and V_port are sampled POST-injection — the true field level
     ``E^{n+1}``, the only sample that satisfies the known-load circuit
     law at the driven port — so the driven diagonal above
@@ -1382,9 +1315,7 @@ def decompose_wire_s_matrix(v, i, z0, port_cell_counts, v_port=None,
     (its calibrated off-diagonal incident wave and its per-cell
     diagonal); ``v_ref=None`` falls back to ``v``, which for data without a separate drive reference IS the reference.
 
-    OFF-DIAGONAL FRAME (
-    docs/design_notes/issue770_offdiag_adjudication_predeclaration.md +
-    the results note): with ``v_port`` provided the off-diagonals are the
+    OFF-DIAGONAL FRAME: with ``v_port`` provided the off-diagonals are the
     WHOLE-PORT wave pair, frame-consistent with the diagonal:
 
         a_j = (V_port[j,j] + Z0_j·I[j,j]) / (2·√Z0_j)   # incident, driven port j
@@ -1476,8 +1407,6 @@ def decompose_wire_s_matrix(v, i, z0, port_cell_counts, v_port=None,
     z0 = jnp.asarray(z0)
     if v_port is not None:
         v_port = jnp.asarray(v_port)
-    # Drive-sample reference: pre-injection midpoint
-    # drive sample; falls back to ``v`` for data without a separate drive reference.
     v_ref = v if v_ref is None else jnp.asarray(v_ref)
     n_ports = v.shape[0]
     n_freqs = v.shape[-1]
@@ -1490,22 +1419,15 @@ def decompose_wire_s_matrix(v, i, z0, port_cell_counts, v_port=None,
             jnp.ones_like(i[j, j]) * 1e-30,
         )
         if v_port is None:
-            # Legacy per-cell input impedance — byte-frozen against the
-            # PRE-injection reference.
             z_in_j = -v_ref[j, j] / safe_i
         else:
-            z_in_j = v_port[j, j] / safe_i  # driven whole-port Z
+            z_in_j = v_port[j, j] / safe_i
         for ri in range(n_ports):
             z0_i = z0[ri]
             if ri == j:
                 S = S.at[ri, j, :].set(
                     ((z_in_j - z0_i) / (z_in_j + z0_i)).astype(S.dtype))
             elif v_port is not None:
-                # Whole-port off-diagonal frame (see OFF-DIAGONAL FRAME above): outgoing
-                # wave at the passive receive port against the physical
-                # incident wave at the driven port.  The receive sign
-                # (+1) is the DC-witness pin; the incident wave is the
-                # measured drive-only constant Z0·I0.
                 b_i = (v_port[j, ri] - z0_i * i[j, ri]) / (
                     2.0 * jnp.sqrt(z0_i))
                 a_j = (v_port[j, j] + z0_j * i[j, j]) / (
@@ -1513,22 +1435,12 @@ def decompose_wire_s_matrix(v, i, z0, port_cell_counts, v_port=None,
                 safe_a = jnp.where(jnp.abs(a_j) > 0, a_j, jnp.ones_like(a_j))
                 S = S.at[ri, j, :].set((b_i / safe_a).astype(S.dtype))
             else:
-                # LEGACY per-cell off-diagonal (byte-frozen; refplane decomposer
-                # and legacy per-cell dump replay only).
                 n_cells_i = max(int(port_cell_counts[ri]), 1)
                 z0_cell_i = z0_i / n_cells_i
-                # Passive receive port: orthogonal wave channel (the old (-V -
-                # Z0·I) channel structurally cancelled the
-                # arriving wave at a matched port; sign pinned by the DC
-                # falsifier, S21(DC) -> +1 on the canonical thru).
                 b_i = (v[j, ri] - z0_cell_i * i[j, ri]) / (
                     2.0 * jnp.sqrt(z0_cell_i))
                 n_cells_j = max(int(port_cell_counts[j]), 1)
                 z0_cell_j = z0_j / n_cells_j
-                # Incident wave against the PRE-injection drive-sample
-                # reference (see the SAMPLING-ORDER
-                # CONTRACT above; the sign and Z0c normalization are
-                # calibrations pinned on this reference).
                 a_j = (-v_ref[j, j] + z0_cell_j * i[j, j]) / (
                     2.0 * jnp.sqrt(z0_cell_j))
                 safe_a = jnp.where(jnp.abs(a_j) > 0, a_j, jnp.ones_like(a_j))
@@ -1580,6 +1492,10 @@ def extract_s_matrix(
         By default, ``S[i, j, :]`` is S_{i+1, j+1} (response at port *i*
         when exciting port *j*). With ``return_vi_dump=True``, the bundle also
         carries replayable raw phasors.
+
+    Notes
+    -----
+    Replay-bundle voltages and currents are positive into the DUT.
     """
     cpml_axes = resolve_extractor_axes(grid, cpml_axes)
     import numpy as np
@@ -1599,7 +1515,6 @@ def extract_s_matrix(
     if use_cpml:
         cpml_params, cpml_state_init = init_cpml(grid)
 
-    # Fold ALL port impedances into materials (once)
     mats = materials
     for p in ports:
         mats = setup_lumped_port(grid, p, mats)
@@ -1614,11 +1529,8 @@ def extract_s_matrix(
         lorentz_poles, lorentz_masks = lorentz_spec
         lorentz = init_lorentz(lorentz_poles, mats, dt, mask=lorentz_masks, grid=grid)
 
-    # FDTD-sign V/I phasors per (drive j, receive i) for the shared decomposer.
     v_all = np.zeros((n_ports, n_ports, n_freqs), dtype=np.complex128)
     i_all = np.zeros((n_ports, n_ports, n_freqs), dtype=np.complex128)
-    # PRE-injection drive-sample reference phasors; only the drive
-    # diagonal is consumed (off-diagonal incident wave).
     vref_all = np.zeros((n_ports, n_ports, n_freqs), dtype=np.complex128)
     raw_v = (
         np.zeros((n_ports, n_ports, n_freqs), dtype=np.complex128)
@@ -1646,27 +1558,12 @@ def extract_s_matrix(
             debye=debye, lorentz=lorentz, pec_edge_masks=pec_edge_masks,
             curl_boundary=curl_boundary, wire=False)
 
-        # Collect per-(drive j, receive i) V/I DFT phasors for the shared
-        # wave decomposer (``decompose_lumped_s_matrix``) — single source of
-        # truth for the lumped decomposition shared with the production-scan
-        # driver (item-5 Stage 1).  The dump schema stores ``-V`` (voltage
-        # positive into the DUT); the FDTD-sign V is fed to the decomposer.
         for i in range(n_ports):
             v_all[j, i, :] = np.asarray(sprobes[i].v_dft, dtype=np.complex128)
             i_all[j, i, :] = np.asarray(sprobes[i].i_dft, dtype=np.complex128)
             vref_all[j, i, :] = np.asarray(sprobes[i].v_ref_dft,
                                            dtype=np.complex128)
             if return_vi_dump:
-                # ``port_voltage`` returns the FDTD-sign voltage used by the
-                # legacy extractor (V = -E·dx).  The portable dump schema uses
-                # voltage positive into the DUT, so store ``-V``.  With current
-                # positive into the DUT, the drive-port replay formulas
-                # a=(V+ZI)/2√Z, b=(V−ZI)/2√Z reproduce the production
-                # DIAGONAL below exactly; the production
-                # PASSIVE-port b-wave is role-selected — in the dump's
-                # into-DUT convention b_recv=−(V+ZI)/2√Z (sign pinned by the
-                # DC falsifier) — so an off-diagonal replay must apply the
-                # same per-role convention.
                 raw_v[j, i, :] = np.asarray(-sprobes[i].v_dft, dtype=np.complex128)
                 raw_i[j, i, :] = np.asarray(sprobes[i].i_dft, dtype=np.complex128)
 
@@ -1706,7 +1603,7 @@ def extract_lumped_s11(
     diagonal of a port that is not driven in the pass.  A DRIVEN port uses
     :func:`driven_port_reflection` on its terminal V/I pair instead — the
     known-load decision run
-    (scripts/diagnostics/lumped_port_known_load_line.py) measured this
+    (the lumped known-load measurement) measured this
     algebra on a driven port as the reciprocal class, |S11| 0.714 / 1.248
     / 4.757 against a closed form of 0.333 / 0 / 0.333.  The driven-port convention is shared by the wire and lumped
     families.
@@ -1826,9 +1723,6 @@ def extract_s_matrix_wire(
     if use_cpml:
         cpml_params, cpml_state_init = init_cpml(grid)
 
-    # Fold ALL port impedances into materials (once), over LIVE cells only
-    # (dead extent cells inside PEC are excluded from the
-    # sigma distribution, injection, and normalization counts below).
     mats = materials
     for p in ports:
         mats = setup_wire_port(grid, p, mats, pec_edge_masks=pec_edge_masks)
@@ -1846,9 +1740,6 @@ def extract_s_matrix_wire(
         lorentz_poles, lorentz_masks = lorentz_spec
         lorentz = init_lorentz(lorentz_poles, mats, dt, mask=lorentz_masks, grid=grid)
 
-    # FDTD-sign midpoint V/I phasors per (drive j, receive i) for the
-    # shared wire decomposer (``decompose_wire_s_matrix``), plus the
-    # whole-port gap-voltage channel for the driven diagonal.
     v_all = np.zeros((n_ports, n_ports, n_freqs), dtype=np.complex128)
     i_all = np.zeros((n_ports, n_ports, n_freqs), dtype=np.complex128)
     vp_all = np.zeros((n_ports, n_ports, n_freqs), dtype=np.complex128)
@@ -1861,11 +1752,6 @@ def extract_s_matrix_wire(
         np.zeros((n_ports, n_ports, n_freqs), dtype=np.complex128)
         if return_vi_dump else None
     )
-    # Per-port LIVE cell counts: feed the wave-decomposition
-    # normalization Z0c = Z0/n_live so the per-cell resistor law
-    # R_cell = Z0/n_live == Z0c stays exact (the receive-channel
-    # selection relies on that identity).  With no dead cells this is the
-    # historical all-cells count.
     port_n_live = [
         _wire_port_live_cells(grid, p, pec_edge_masks)[2] for p in ports
     ]
@@ -1892,10 +1778,6 @@ def extract_s_matrix_wire(
             debye=debye, lorentz=lorentz, pec_edge_masks=pec_edge_masks,
             curl_boundary=curl_boundary, wire=True)
 
-        # Collect per-(drive j, receive i) midpoint V/I DFT phasors for the
-        # shared wire wave decomposer (``decompose_wire_s_matrix``) — single
-        # source of truth shared with the production-scan driver.  Wire dump
-        # stores the FDTD-sign V (no negation, unlike lumped).
         for i in range(n_ports):
             v_all[j, i, :] = np.asarray(sprobes[i].v_dft, dtype=np.complex128)
             i_all[j, i, :] = np.asarray(sprobes[i].i_dft, dtype=np.complex128)
@@ -1908,9 +1790,6 @@ def extract_s_matrix_wire(
                 raw_i[j, i, :] = np.asarray(sprobes[i].i_dft, dtype=np.complex128)
 
     z0_arr = np.asarray([p.impedance for p in ports], dtype=np.float64)
-    # The whole-port gap-voltage channel feeds both diagonal and off-diagonal
-    # entries with a consistent wave pair. v_ref is carried for the
-    # legacy/replay path only.
     S = np.asarray(
         decompose_wire_s_matrix(v_all, i_all, z0_arr, port_cell_counts,
                                 v_port=vp_all, v_ref=vref_all),

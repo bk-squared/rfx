@@ -41,7 +41,7 @@ def apply_pec_face_shmap(state: FDTDState, mesh: Mesh, n_devices: int,
     ordering; this function only applies the faces. Both runners now call
     it AFTER source injection and BEFORE the E ghost exchange
     (``distributed_v2.step_fn_pec`` stage 5, ``distributed_nu`` stage 7).
-    ``scripts/diagnostics/issue1041_v2_step_order.py`` found that swapping
+    the step-order investigation found that swapping
     face application and the E ghost exchange is inert on v2: with
     the source away from the seam the two orderings are bit-identical on
     every probe sample and all six final field arrays -- because the y/z
