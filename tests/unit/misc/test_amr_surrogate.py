@@ -127,6 +127,23 @@ class TestExportGeometrySDF:
         assert sdf.shape == (1, 4, 4)
         np.testing.assert_array_equal(np.unique(sdf), [-0.001, 0.001])
 
+    def test_sdf_fallback_uses_minimum_actual_sample_pitch(self, monkeypatch):
+        import builtins
+
+        original_import = builtins.__import__
+
+        def without_scipy(name, *args, **kwargs):
+            if name == "scipy.ndimage":
+                raise ImportError("scipy unavailable")
+            return original_import(name, *args, **kwargs)
+
+        monkeypatch.setattr(builtins, "__import__", without_scipy)
+        sim = Simulation(freq_max=5e9, domain=(0.003, 0.004, 0.003), boundary="pec")
+        sim.add(Box((0, 0, 0), (0.002, 0.002, 0.002)), material="pec")
+        sdf = export_geometry_sdf(sim, resolution=0.001)
+        assert sdf.shape == (3, 4, 3)
+        np.testing.assert_allclose(np.unique(sdf), [-0.004 / 3, 0.004 / 3])
+
     @pytest.mark.parametrize("material", ["pec", "glass"])
     def test_sdf_snaps_nonzero_thin_box(self, material):
         """The 35 um slab's midpoint 15.0175 mm is closer to sample 15 (15*30/29 mm), so Box snaps."""

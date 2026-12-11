@@ -267,6 +267,12 @@ def test_optimize_initializes_primary_and_seeded_starts(monkeypatch):
     keys = jax.random.split(jax.random.PRNGKey(7), 2)
     for actual, key in zip(starts[1:], keys):
         np.testing.assert_array_equal(actual, jax.random.normal(key, starts[0].shape))
+    init_latent = jnp.full(starts[0].shape, 0.3)
+    starts.clear()
+    optimize(_tiny_sim(), _tiny_region(), _obj, n_iters=1, n_steps=2,
+             n_starts=3, seed=7, init_latent=init_latent, verbose=False,
+             skip_preflight=True)
+    np.testing.assert_array_equal(starts[0], init_latent)
 
 
 @pytest.mark.gpu

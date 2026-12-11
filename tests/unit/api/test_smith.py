@@ -33,6 +33,20 @@ def test_reactance_arcs_stay_on_the_correct_half_plane():
 
 
 @pytest.mark.skipif(not HAS_MPL, reason="matplotlib not installed")
+def test_smith_grid_draws_five_reactance_arcs_in_each_half_plane():
+    from rfx.smith import _draw_smith_grid
+
+    fig, ax = plt.subplots()
+    _draw_smith_grid(ax)
+    arcs = [np.asarray(line.get_ydata()) for line in ax.lines
+            if line.get_color() == "0.70" and len(line.get_xdata()) > 2]
+    assert len(arcs) == 10
+    assert sum(y.max() <= 1e-6 and y.min() < -0.1 for y in arcs) == 5
+    assert sum(y.min() >= -1e-6 and y.max() > 0.1 for y in arcs) == 5
+    plt.close(fig)
+
+
+@pytest.mark.skipif(not HAS_MPL, reason="matplotlib not installed")
 def test_smith_creates_figure():
     """plot_smith with minimal input should return an Axes."""
     from rfx.smith import plot_smith

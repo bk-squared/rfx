@@ -32,7 +32,7 @@ def test_reference_normalization_floors_small_spectra_and_preserves_phase():
     import jax
 
     floor = 1e-30
-    with jax.experimental.enable_x64():
+    with jax.enable_x64(True):
         raw = jnp.asarray([[floor, floor, 1 + 1j, 0],
                            [0.5 * floor, 2j * floor, 1j, 0]], dtype=jnp.complex128)
         result = _normalize_probe_spectra(
