@@ -258,6 +258,20 @@ def test_slice_index_is_a_padded_lattice_index():
                                   res.snapshot_axes[comp].coords[a])
 
 
+def test_sample_positions_use_primal_cell_midpoints():
+    from rfx.snapshots import field_sample_coords
+
+    for graded, widths in ((False, np.full(8, 0.001)),
+                           (True, np.array([0.001, 0.0005, 0.0005, 0.001, 0.001,
+                                            0.001, 0.001, 0.001, 0.001]))):
+        sim = Simulation(freq_max=5e9, domain=(0.008, 0.008, 0.008), dx=0.001,
+                         boundary="pec", **({"dx_profile": widths} if graded else {}))
+        grid = sim._build_realized_grid()
+        coords = field_sample_coords(grid, "ex")["x"]
+        nodes = np.r_[0, np.cumsum(widths[:-1])]
+        np.testing.assert_allclose(coords[:len(widths)], nodes + widths / 2, atol=1e-12)
+
+
 def test_sample_positions_put_the_pec_walls_where_the_box_was_declared():
     lo, hi = (0.005, 0.006, 0.007), (0.010, 0.011, 0.011)
     sim = Simulation(freq_max=10e9, domain=(0.016, 0.016, 0.016), dx=_DX,
