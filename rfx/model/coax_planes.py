@@ -212,13 +212,15 @@ def _coax_plane_rule(inner, outer, eps_r, dz, freq_max, freq_min, kappa, toleran
     if phase >= np.pi:
         raise RfxRefusal(f'coaxial line: phase step {phase:.6g} rad is at or above pi; use a smaller kappa or a finer dz')
     tc, ts = JUNCTION_TOLERANCE_FRACTION * tolerance, SOURCE_TOLERANCE_FRACTION * tolerance
-    start, sf = _search(*_start_errors(inputs), tc, inputs.search_bound)
+    start_one, start_every = _start_errors(inputs)
+    start, sf = _search(start_one, start_every, tc, inputs.search_bound)
     if start is None:
         raise RfxUnsupported(f'coaxial line: no first-plane offset up to {inputs.search_bound} cells keeps fit error at or below {tc:.6g}; use a larger tolerance=')
     ca = _closed_form_clearance(inputs, start, tc, ts)
     if ca is None:
         raise RfxUnsupported(f'coaxial line: closed-form source clearance exceeds scan bound of {CLEARANCE_SCAN_FACTOR * inputs.search_bound} cells; use a larger tolerance=')
-    cb, cf = _search(*_source_errors(inputs, start), ts, inputs.search_bound)
+    source_one, source_every = _source_errors(inputs, start)
+    cb, cf = _search(source_one, source_every, ts, inputs.search_bound)
     if cb is None:
         raise RfxUnsupported(f'coaxial line: no source clearance up to {inputs.search_bound} cells keeps fit error at or below {ts:.6g}; use a larger tolerance=')
     clearance = max(ca, cb)
