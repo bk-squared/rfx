@@ -650,8 +650,9 @@ Setup:
   reflection stayed below -48 dB on every counted bin, mesh and fill (-31.6 to
   -47.7 dB at 6 cells, worst on the coarsest mesh at 12 GHz), and a depth in
   guide wavelengths gave reflections more than 6 dB apart across the meshes.
-  Closer to cutoff, at higher f/fc, for higher modes and on a mesh coarser than
-  10.3 cells per wavelength in the guide's medium the depth is not measured.
+  Each fill's own f/fc range is the measured one: an empty guide above f/fc
+  1.83, any other fill, closer to cutoff, higher modes and a mesh coarser than
+  10.3 cells per wavelength in the guide's medium are not measured.
 - Draw interior metal (irises, septa, posts) at the size you mean and check the
   realized planes with `realized_wall_planes()` or `fidelity_report()`; a
   symmetric opening must be representable on the grid

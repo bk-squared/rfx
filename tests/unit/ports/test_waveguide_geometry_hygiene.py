@@ -481,10 +481,19 @@ def test_thin_absorber_advisory_says_depth_is_not_measured_near_cutoff():
 
 
 def test_thin_absorber_advisory_inside_the_measured_range_adds_no_caveat():
-    """2.5 mm cells at 8 GHz are 15 per wavelength and the band is f/fc 1.2-2.1."""
-    hits = _advisories(_two_port(7, dx=0.0025))
+    """2.5 mm cells at 6.8 GHz are 17.6 per wavelength and the band is f/fc 1.21-1.82."""
+    freqs = np.linspace(4.5e9, 6.8e9, 4)
+    hits = _advisories(_two_port(7, freqs=freqs, dx=0.0025), freqs=freqs)
     assert len(hits) == 1
     assert "not measured" not in hits[0], hits[0]
+
+
+def test_thin_absorber_advisory_judges_the_band_against_its_own_fill():
+    """An empty guide was measured only to f/fc 1.83; f/fc 2.14 lies in the filled guide's range, not its own."""
+    hits = _advisories(_two_port(7, dx=0.0025))
+    assert len(hits) == 1
+    assert "the depth is not measured" in hits[0], hits[0]
+    assert "measured 1.07-1.83 for this fill" in hits[0], hits[0]
 
 
 def test_thin_absorber_advisory_says_depth_is_not_measured_on_a_coarse_mesh():

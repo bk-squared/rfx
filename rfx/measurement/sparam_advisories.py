@@ -1128,7 +1128,7 @@ def _warn_ntff_box_dropped(sim, method_name: str) -> None:
     )
 
 _WAVEGUIDE_ABSORBER_MIN_CELLS = 8
-_WAVEGUIDE_ABSORBER_MEASURED_F_OVER_FC = (1.07, 2.95)
+_WAVEGUIDE_ABSORBER_MEASURED_F_OVER_FC = {1.0: (1.07, 1.83), 2.598: (1.72, 2.95)}
 _WAVEGUIDE_ABSORBER_MEASURED_CELL_PER_WAVELENGTH = 0.097
 
 
@@ -1158,7 +1158,6 @@ def _warn_thin_absorber_vs_guide_wavelength(
     if f_arr.size == 0:
         return
     f_lo, f_hi = float(f_arr.min()), float(f_arr.max())
-    lo_ratio, hi_ratio = _WAVEGUIDE_ABSORBER_MEASURED_F_OVER_FC
     seen: set = set()
     for cfg in cfgs:
         modes = cfg if isinstance(cfg, list) else [cfg]
@@ -1191,10 +1190,18 @@ def _warn_thin_absorber_vs_guide_wavelength(
         if cell / wavelength > _WAVEGUIDE_ABSORBER_MEASURED_CELL_PER_WAVELENGTH:
             outside.append(f"the absorber cell is {wavelength / cell:.1f} cells per "
                            f"wavelength in the guide's medium at {f_hi / 1e9:.3f} GHz")
-        if f_lo / fc < lo_ratio or f_hi / fc > hi_ratio:
-            outside.append(f"this band spans f/fc {f_lo / fc:.2f}-{f_hi / fc:.2f}")
+        eps_mu = float(c.medium.eps_r) * float(c.medium.mu_r)
+        span = next((r for e, r in _WAVEGUIDE_ABSORBER_MEASURED_F_OVER_FC.items()
+                     if abs(eps_mu - e) <= 1e-3 * e), None)
+        if span is None:
+            outside.append(f"this port's fill eps_r*mu_r {eps_mu:g} was not measured")
+        elif f_lo / fc < span[0] - 5e-3 or f_hi / fc > span[1] + 5e-3:
+            outside.append(f"this band spans f/fc {f_lo / fc:.2f}-{f_hi / fc:.2f}, "
+                           f"measured {span[0]:.2f}-{span[1]:.2f} for this fill")
         if len(modes) > 1:
             outside.append(f"this port carries {len(modes)} modes")
+        elif str(c.mode_type).upper() != "TE" or tuple(c.mode_indices) != (1, 0):
+            outside.append("this port's mode is not TE10")
         scope = (
             "Outside that range (" + "; ".join(outside) + ") the depth is not "
             f"measured and {_WAVEGUIDE_ABSORBER_MIN_CELLS} cells may not be enough. "

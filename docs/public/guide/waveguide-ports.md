@@ -244,9 +244,10 @@ absorber on a port's axis has fewer than 8 graded cells. For one TE10 mode in
 WR-90 from 7 to 12 GHz, empty and filled with εr 2.598, on meshes of at least
 10.3 cells per wavelength in the guide's medium, 8 cells kept the absorber's
 reflection below −48 dB; 6 cells gave −31.6 to −47.7 dB. A depth counted in
-guide wavelengths did not carry from one mesh to another. Closer to cutoff,
-for higher modes or on a coarser mesh the depth is not measured, and the
-warning says so. End every guide at a port rather than running it into the
+guide wavelengths did not carry from one mesh to another. The measured f/fc
+range is each fill's own (1.07-1.83 empty, 1.72-2.95 filled). Outside it, for
+another fill, closer to cutoff, for higher modes or on a coarser mesh the depth
+is not measured, and the warning says so. End every guide at a port rather than running it into the
 absorber.
 
 ## Gradients and memory

@@ -27,7 +27,8 @@ def test_absorber_reads_propagation_face_cells():
     grid = _grid()
     assert grid.boundary_cell("z", "lo") == 2 * grid.dx
     assert local_cell(grid, "z", .012) == grid.dx
-    cfg = SimpleNamespace(normal_axis="z", f_cutoff=1e9, medium=PortMedium())
+    cfg = SimpleNamespace(normal_axis="z", f_cutoff=1e9, medium=PortMedium(),
+                          mode_type="TE", mode_indices=(1, 0))
     with warnings.catch_warnings(record=True) as caught:
         warnings.simplefilter("always")
         _warn_thin_absorber_vs_guide_wavelength(
@@ -40,7 +41,8 @@ def test_absorber_reports_only_thin_face_and_its_layer_count():
     grid = make_nonuniform_grid((.020, .020),
                                np.array([.002] * 4 + [.001] * 12 + [.004] * 4),
                                .001, cpml_layers=8, face_layers={"z_lo": 7, "z_hi": 8})
-    cfg = SimpleNamespace(normal_axis="z", f_cutoff=1e9, medium=PortMedium())
+    cfg = SimpleNamespace(normal_axis="z", f_cutoff=1e9, medium=PortMedium(),
+                          mode_type="TE", mode_indices=(1, 0))
     with pytest.warns(UserWarning) as caught:
         _warn_thin_absorber_vs_guide_wavelength(
             grid, [cfg], [5e9], 8, BoundarySpec(x="pec", y="pec", z="cpml"))
