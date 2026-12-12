@@ -127,7 +127,7 @@ def _solve_q(v1: jnp.ndarray, v2: jnp.ndarray, v3: jnp.ndarray) -> jnp.ndarray:
     """
     coeff = (v1 + v3) / (v2 + _Q_EPS)
     disc = coeff ** 2 - 4.0
-    sqrt_disc = jnp.sqrt(disc.astype(policy_from_array_dtype(v1.dtype).accum_complex))
+    sqrt_disc = jnp.sqrt(disc.astype(policy_from_array_dtype(disc.dtype).accum_complex))
     q_plus = (coeff + sqrt_disc) / 2.0
     q_minus = (coeff - sqrt_disc) / 2.0
     ratio = v2 / (v1 + _Q_EPS)
@@ -473,7 +473,7 @@ def _estimate_beta(
     On the normalized probe vector, a parabola second difference with
     ``|denom|`` at most 1e-20 means the squared-residual curve is flat to noise.
     """
-    policy = policy_from_array_dtype(v.dtype)
+    policy = policy_from_array_dtype(jnp.result_type(v, x, beta0))
     beta0 = jnp.asarray(jnp.real(beta0), dtype=policy.accum_real)
     lo = beta0 * (1.0 - _BETA_SCAN_FRAC)
     hi = beta0 * (1.0 + _BETA_SCAN_FRAC)
@@ -579,7 +579,7 @@ def extract_msl_nprobe(
     referenced to probe 0 — identical to the 3-probe extractor's
     convention.
     """
-    policy = policy_from_array_dtype(jnp.asarray(v).dtype)
+    policy = policy_from_array_dtype(jnp.result_type(v, i1, x, beta0))
     eps = 1e-30
     v = jnp.asarray(v, dtype=policy.accum_complex)
     if v.ndim == 1:
