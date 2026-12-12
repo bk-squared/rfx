@@ -125,6 +125,8 @@ def _solve_q(v1: jnp.ndarray, v2: jnp.ndarray, v3: jnp.ndarray) -> jnp.ndarray:
     discontinuity is now contained inside the `custom_jvp` boundary
     where AD never traverses it.
     """
+    dtype = policy_from_array_dtype(jnp.result_type(v1, v2, v3)).accum_complex
+    v1, v2, v3 = (jnp.asarray(v, dtype=dtype) for v in (v1, v2, v3))
     coeff = (v1 + v3) / (v2 + _Q_EPS)
     disc = coeff ** 2 - 4.0
     sqrt_disc = jnp.sqrt(disc.astype(policy_from_array_dtype(disc.dtype).accum_complex))
@@ -474,6 +476,7 @@ def _estimate_beta(
     ``|denom|`` at most 1e-20 means the squared-residual curve is flat to noise.
     """
     policy = policy_from_array_dtype(jnp.result_type(v, x, beta0))
+    v = jnp.asarray(v, dtype=policy.accum_complex)
     beta0 = jnp.asarray(jnp.real(beta0), dtype=policy.accum_real)
     lo = beta0 * (1.0 - _BETA_SCAN_FRAC)
     hi = beta0 * (1.0 + _BETA_SCAN_FRAC)
