@@ -403,7 +403,7 @@ def test_drawn_vs_realized_is_decidable_on_the_FACE_residual():
         assert face_residual_cells(30, d_mm, 0.5) == pytest.approx(0.5, abs=1e-9)
 
 
-_FREQS = np.linspace(4.5e9, 8.0e9, 4)
+_FREQS = np.linspace(4.5e9, 6.8e9, 4)
 _F0 = float(_FREQS.mean())
 
 
@@ -437,7 +437,7 @@ def _advisories(sim, freqs=_FREQS):
 
 @pytest.mark.parametrize("cells,warns", [(7, True), (8, False)])
 def test_waveguide_absorber_warns_below_eight_cells(cells, warns):
-    """A 40 mm box guide, TE10 at f/fc 1.20 to 2.14, inside the measured range.
+    """An empty 40 mm box guide, TE10 at f/fc 1.20 to 1.81, inside the empty-guide range.
 
     The quoted depth is cells * 4 mm.
     """
@@ -452,6 +452,18 @@ def test_waveguide_absorber_warns_below_eight_cells(cells, warns):
     assert "fewer than 8 graded cells" in hits[0]
     assert "x-lo 7 cells = 28.0 mm" in hits[0] and "x-hi 7 cells = 28.0 mm" in hits[0]
     assert "Raise cpml_layers to at least 8" in hits[0]
+
+
+@pytest.mark.parametrize("f_hi", [2.0, 2.9])
+def test_empty_guide_above_its_measured_range_says_not_measured(f_hi):
+    """f/fc 2.0 and 2.9 lie outside the empty guide's 1.07 to 1.83, even with 16 cells."""
+    sim = _two_port(16)
+    grid = sim._build_grid()
+    cfg = sim._build_waveguide_port_config(sim._waveguide_ports[0], grid, jnp.asarray(_FREQS), 2000)
+    freqs = np.linspace(1.2 * float(cfg.f_cutoff), f_hi * float(cfg.f_cutoff), 4)
+    hits = _advisories(_two_port(16, freqs=freqs), freqs=freqs)
+    assert len(hits) == 1, hits
+    assert "range measured for this fill" in hits[0]
 
 
 def test_waveguide_absorber_outside_measured_range_says_not_measured():

@@ -649,8 +649,9 @@ Setup:
   7 GHz. The reflection is set by cells, not guide wavelengths (at fixed
   depth/λg the three meshes differ by more than 6 dB). Measured on a matched
   one-port WR-90 section, 4 to 48 cells, reflection taken against the 48-cell
-  case. The calculator warns below 8 cells, and outside that range says the
-  depth is not measured
+  case. The calculator warns below 8 cells; outside the f/fc range of the
+  port's fill, for another fill or another mode it says the depth is not
+  measured
   (`tests/unit/ports/test_waveguide_geometry_hygiene.py`).
 - Draw interior metal (irises, septa, posts) at the size you mean and check the
   realized planes with `realized_wall_planes()` or `fidelity_report()`; a

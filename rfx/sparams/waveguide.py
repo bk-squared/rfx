@@ -257,9 +257,10 @@ def compute_waveguide_s_matrix(
         The graded CPML's own reflection is set by its cell count, not by
         its depth in guide wavelengths: 8 cells reached -40 dB for TE10 in
         WR-90 at f/fc 1.07 to 1.83 empty and 1.72 to 2.95 with eps_r 2.598,
-        on lambda0/20, /30 and /40. A band outside that
-        f/fc range, or a port with any mode other than a single TE10, warns
-        at every depth that the needed depth is not measured. The advisory
+        on lambda0/20, /30 and /40. A band outside the f/fc range measured
+        for the port's fill, another fill, or a port with any mode other
+        than a single TE10, warns at every depth that the needed depth is
+        not measured. The mesh is not checked. The advisory
         is silent on a band that starts at or below cutoff (the
         ``port_freqs_below_cutoff`` preflight owns that case). run() and
         forward() report the same 8-layer threshold through the

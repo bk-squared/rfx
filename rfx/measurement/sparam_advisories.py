@@ -1128,7 +1128,7 @@ def _warn_ntff_box_dropped(sim, method_name: str) -> None:
     )
 
 _WAVEGUIDE_ABSORBER_CELLS = 8
-_MEASURED_F_OVER_FC = (1.07, 2.95)
+_MEASURED_F_OVER_FC = {1.0: (1.07, 1.83), 2.598: (1.72, 2.95)}
 
 
 def _warn_thin_waveguide_absorber(
@@ -1140,9 +1140,10 @@ def _warn_thin_waveguide_absorber(
     depth in guide wavelengths: 8 cells reached -40 dB on three meshes and two
     fills, TE10 only, f/fc 1.07 to 1.83 empty and 1.72 to 2.95 at eps_r 2.598
     (WR-90, 7 to 12 GHz). Fewer than 8 realized cells on an absorbing face of
-    the propagation axis warns. A port whose band leaves that f/fc range or
-    that carries any mode other than a single TE10 warns at every depth that
-    the depth it needs is not measured. Skipped when the band starts at or
+    the propagation axis warns. A port whose fill is neither of those two,
+    whose band leaves its fill's f/fc range, or that carries any mode other
+    than a single TE10 warns at every depth that the depth it needs is not
+    measured. The mesh is not checked. Skipped when the band starts at or
     below the lowest cutoff (``port_freqs_below_cutoff`` owns that) or when
     the axis has no absorbing face. One warning per (axis, cutoff); never
     raises.
@@ -1163,7 +1164,10 @@ def _warn_thin_waveguide_absorber(
         c = min(modes, key=lambda m: float(m.f_cutoff))
         axis = str(c.normal_axis)
         fc = float(c.f_cutoff)
-        key = (axis, round(fc, 3))
+        single_te10 = (len(modes) == 1 and str(c.mode_type).upper() == "TE"
+                       and tuple(c.mode_indices) == (1, 0))
+        eps_r = float(c.medium.eps_r) * float(c.medium.mu_r)
+        key = (axis, round(fc, 3), single_te10, round(eps_r, 6))
         if key in seen:
             continue
         seen.add(key)
@@ -1177,10 +1181,10 @@ def _warn_thin_waveguide_absorber(
         if not faces:
             continue
 
-        single_te10 = (len(modes) == 1 and str(c.mode_type).upper() == "TE"
-                       and tuple(c.mode_indices) == (1, 0))
-        lo, hi = _MEASURED_F_OVER_FC
-        measured = single_te10 and f_lo / fc >= lo - 5e-3 and f_hi / fc <= hi + 5e-3
+        span = next((r for e, r in _MEASURED_F_OVER_FC.items()
+                     if abs(eps_r - e) <= 1e-3 * e), None)
+        measured = (single_te10 and span is not None
+                    and f_lo / fc >= span[0] - 5e-3 and f_hi / fc <= span[1] + 5e-3)
         thin = [(side, n) for side, n in faces if n < _WAVEGUIDE_ABSORBER_CELLS]
         if measured and not thin:
             continue
@@ -1192,7 +1196,7 @@ def _warn_thin_waveguide_absorber(
             f"Measured range: one TE10 mode, f/fc 1.07 to 1.83 in an empty guide and "
             f"1.72 to 2.95 filled with eps_r 2.598 (WR-90, 7 to 12 GHz), on lambda0/20, "
             f"/30 and /40, where {_WAVEGUIDE_ABSORBER_CELLS} graded cells reached a "
-            f"reflection of -40 dB or less."
+            f"reflection of -40 dB or less. The mesh is not checked here."
         )
         band = (f"band {f_lo / 1e9:.3f} to {f_hi / 1e9:.3f} GHz, lowest mode cutoff "
                 f"{fc / 1e9:.3f} GHz, f/fc {f_lo / fc:.2f} to {f_hi / fc:.2f}")
@@ -1200,13 +1204,14 @@ def _warn_thin_waveguide_absorber(
             text = (
                 f"compute_waveguide_s_matrix: the absorber on the {axis} propagation "
                 f"axis has fewer than {_WAVEGUIDE_ABSORBER_CELLS} graded cells: {detail} "
-                f"({band}). {scope} At 6 cells the same guides reflected -36.8 to "
+                f"({band}, eps_r*mu_r {eps_r:g}). {scope} At 6 cells the same guides reflected -36.8 to "
                 f"-43.1 dB at 7 GHz. Raise cpml_layers to at least "
                 f"{_WAVEGUIDE_ABSORBER_CELLS}."
             )
         else:
-            outside = ("the port carries a mode other than a single TE10"
-                       if not single_te10 else "the band leaves the measured f/fc range")
+            outside = ("the port carries a mode other than a single TE10" if not single_te10
+                       else f"the port fill eps_r*mu_r = {eps_r:g} was not measured" if span is None
+                       else "the band leaves the f/fc range measured for this fill")
             text = (
                 f"compute_waveguide_s_matrix: the absorber depth this port needs is not "
                 f"measured: {outside} ({band}); absorber on the {axis} propagation axis: "

@@ -244,9 +244,11 @@ own reflection is set by how many cells it has, not by its depth in guide
 wavelengths: for TE10 in WR-90 from 7 to 12 GHz (f/fc 1.07 to 1.83 empty,
 1.72 to 2.95 filled with εr 2.598), on λ0/20, λ0/30 and λ0/40, 8 cells
 reflected −40 dB or less and 6 cells −36.8 to −43.1 dB. rfx warns when an
-absorbing face on a port's axis has fewer than 8 cells. Closer to cutoff,
-above that f/fc range, or for any mode other than a single TE10, the depth
-needed is not measured, and rfx says so at every depth. End every guide at
+absorbing face on a port's axis has fewer than 8 cells. Outside the f/fc
+range measured for the port's fill (closer to cutoff, or higher), for any
+other fill, or for any mode other than a single TE10, the depth needed is
+not measured, and rfx says so at every depth. The advisory does not check
+the mesh. End every guide at
 a port rather than running it into the absorber.
 
 ## Gradients and memory
