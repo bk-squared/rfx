@@ -131,6 +131,8 @@ MATCHED_GUIDE_S11_FLOOR = 2.8e-3 * 10 ** (2 / 20)
 def test_normalized_s21_straight_waveguide():
     """Empty straight waveguide: normalized |S21| > 0.95 above cutoff.
 
+    Raw |S11| and |S22| keep a regression bound on the documented matched-guide floor, not an accuracy result.
+
     The empty-guide runs have the same incident wave, so both lanes
     return the same complex transmission, including Yee dispersion.
     S21 is port 2 receiving port 1's drive.

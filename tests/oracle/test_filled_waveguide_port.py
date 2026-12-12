@@ -142,6 +142,7 @@ MATCHED_ROWS = {('A', 'case'), ('A', 'comparator'), ('B', 'comparator'), ('A-shi
 
 @pytest.mark.parametrize('name,role',ROWS)
 def test_record(name,role):
+    """Record-end witness per row; a matched row (exact S11 = 0) also keeps a regression bound on its documented |S11| floor, not an accuracy result."""
     row=dict(zip(('case','comparator'),rows(name)))[role]
     for w in row['settling_witness']:
         if w['status']=='undetermined':
