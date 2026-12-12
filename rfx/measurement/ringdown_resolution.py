@@ -59,3 +59,28 @@ def completion_poles(model, n_record, unit_tol=1e-6):
         model.pole(k), n_record * model.dt, unit_tol)
         for k in range(len(model.s))], dtype=bool)
     return model.s, keep
+
+
+def growth_log_bound(rate, edge, z, H, dt, offset, c, denominator):
+    """Log tail share through 2H over the resolution intervals around zero and the fit.
+
+    Bound the geometric sum both by summing magnitudes and by dividing
+    the numerator bound by the distance from 1 to the ray of allowed radii.
+    The magnitude sum stays finite at a frequency match.
+    """
+    r_hi = np.maximum(rate + edge, edge)
+    r_lo = np.minimum(rate - edge, -edge)
+    theta = z.imag
+    rho_lo = np.exp(r_lo)[None, :]
+    divisor = np.where(np.cos(theta) < rho_lo,
+                       np.hypot(np.cos(theta) - rho_lo, np.sin(theta)),
+                       np.abs(np.sin(theta)))
+    log_sum = np.minimum(
+        np.logaddexp(0., 2.0 * H * r_hi)[None, :] - np.log(divisor),
+        (2.0 * H * r_hi + np.log(-np.expm1(-2.0 * H * r_hi))
+         - r_hi - np.log(-np.expm1(-r_hi)))[None, :])
+    log_edge_amp = (np.log(dt)
+                    + np.maximum(offset * r_hi,
+                                 offset * r_lo))[None, :]
+    return ((log_edge_amp + log_sum)[:, :, None] + np.log(np.abs(c))[None, :, :]
+             - np.log(denominator[:, None, :]))

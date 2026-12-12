@@ -8,7 +8,7 @@ from typing import TYPE_CHECKING, NamedTuple
 
 import numpy as np
 
-from rfx.measurement.ringdown_resolution import pole_classes
+from rfx.measurement.ringdown_resolution import growth_log_bound, pole_classes
 
 if TYPE_CHECKING:
     from rfx.ringdown import RingdownModel
@@ -155,22 +155,8 @@ def judge_growing_poles(model, n_record, freqs, denominator, *, unit_tol=1e-6,
             positive_share = np.max(values[:, rate > 0, :], axis=(1, 2))
         if log_band > np.log(2.0):
             edge = np.log1p(unit_tol) / model.D
-            r_hi = np.maximum(rate + edge, edge)
-            r_lo = np.minimum(rate - edge, -edge)
-            theta = np.angle(np.exp(1j * z.imag))
-            rho_lo = np.exp(r_lo)[None, :]
-            divisor = np.where(np.cos(theta) < rho_lo,
-                               np.abs(1.0 - rho_lo * np.exp(1j * theta)),
-                               np.abs(np.sin(theta)))
-            log_sum = np.minimum(
-                np.logaddexp(0., 2.0 * H * r_hi)[None, :] - np.log(divisor),
-                (2.0 * H * r_hi + np.log(-np.expm1(-2.0 * H * r_hi))
-                 - np.log(np.expm1(r_hi)))[None, :])
-            log_edge_amp = (np.log(model.dt)
-                            + np.maximum((n_record - model.n_ref) * r_hi,
-                                         (n_record - model.n_ref) * r_lo))[None, :]
-            log_edge = ((log_edge_amp + log_sum)[:, :, None] + np.log(np.abs(c))[None, :, :]
-                        - np.log(denominator[:, None, :]))
+            log_edge = growth_log_bound(rate, edge, z, H, model.dt, n_record - model.n_ref,
+                                        c, denominator)
             edge_share = np.max(np.exp(np.minimum(log_edge, log_max)), axis=(1, 2))
     f, k, ch = np.unravel_index(np.argmax(log_values), values.shape)
     worst = (float(s[k].imag / (2.0 * np.pi)), float(np.expm1(min(rate[k], log_max))),
