@@ -320,9 +320,9 @@ def fidelity_report(sim, print_report: bool = True):
                 remedy = ("refine the local cell size across the sheet so its "
                           "enclosed faces follow the drawn outline"
                           if code == "sheet_effective_size" else
-                          "draw the sheet as a Box, a Cylinder along its normal or a "
-                          "mesh, whose drawn area is known, and let it enclose at least "
-                          "one face of the mesh (refine the local cell size if it does not)")
+                          "the sheet encloses no face of the mesh, or its shape reports "
+                          "no drawn area: refine the local cell size or enlarge the sheet "
+                          "until it encloses a face, or draw it as an axial Cylinder or a mesh")
                 item["findings"].append(dict(kind=code, severity=severity,
                                              detail=detail, remedy=remedy))
         if (pec_assembled and i not in refused) or kind_src == "thin_conductor":
