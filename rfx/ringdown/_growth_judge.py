@@ -43,7 +43,7 @@ GROWING_POLE_RULE = (
     "twice the judge horizon H (bar 1e-2); H is the larger of the record length "
     "and the hundredfold decay horizon of significant resolved decaying poles. "
     "When the band condition (1 + unit_tol)^(2H/D) <= 2 fails, the judged poles' "
-    "tail share through 2H, bounded for every rate within the edge of the "
+    "tail share through 2H, bounded for every rate within the edge of zero or the "
     "identified one, must not exceed the bar. The count is "
     "reported and never judged; static poles are exempt. A pole the pencil "
     "resolves as growing is discarded and judged where the caller judges "
@@ -155,7 +155,7 @@ def judge_growing_poles(model, n_record, freqs, denominator, *, unit_tol=1e-6,
             positive_share = np.max(values[:, rate > 0, :], axis=(1, 2))
         if log_band > np.log(2.0):
             edge = np.log1p(unit_tol) / model.D
-            r_hi = rate + edge
+            r_hi = np.maximum(rate + edge, edge)
             r_lo = np.minimum(rate - edge, -edge)
             theta = np.angle(np.exp(1j * z.imag))
             rho_lo = np.exp(r_lo)[None, :]

@@ -224,15 +224,19 @@ def test_zero_divisor_with_negative_unresolved_pole_cannot_judge():
     assert result.reason == 'non-finite pole tail bound from zero divisor or denominator'
 
 
-@pytest.mark.parametrize('residue, expected', [(1e-9, 'pass'), (1e-2, 'cannot judge')])
-def test_failed_band_condition_is_judged_on_the_growth_inclusive_tail(residue, expected):
-    model, _, denominator = case([-5e-7, 3e-8], [10e9, 11e9], [1e-3, residue], decimation=16)
+@pytest.mark.parametrize('rate, residue, expected', [
+    (3e-8, 1e-9, 'pass'),
+    (3e-8, 1e-2, 'cannot judge'),
+    (-3e-8, 4e-8, 'cannot judge'),
+])
+def test_failed_band_condition_is_judged_on_the_growth_inclusive_tail(rate, residue, expected):
+    model, _, denominator = case([-5e-7, rate], [10e9, 11e9], [1e-3, residue], decimation=16)
     result = rd.judge_growing_poles(model, N, BINS, denominator)
     assert result.band_factor > 2 and result.horizon_steps == 9210341
     edge = np.log1p(1e-6)/16
     k = 2
     worst = np.zeros(len(BINS))
-    for r in np.linspace(min(model.s[k].real*DT - edge, -edge), model.s[k].real*DT + edge, 81):
+    for r in np.linspace(min(model.s[k].real*DT - edge, -edge), max(rate, 0) + edge, 81):
         w = r + 1j*(model.s[k].imag - 2*np.pi*BINS)*DT
         tail = (DT*abs(model.c[k, 0])*np.exp(r*(N-model.n_ref))
                 * np.abs(np.expm1(2*result.horizon_steps*w)/np.expm1(w)))
