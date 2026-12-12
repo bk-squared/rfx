@@ -34,6 +34,7 @@ def test_join_memory(kind, size, single, monkeypatch, tmp_path):
     gc.collect()
     baseline_arrays = tuple(jax.live_arrays())
     baseline = buffers(baseline_arrays)
+    held = {id(array) for array in baseline_arrays}
     carry = layout.initial()
     jax.block_until_ready(carry)
     own = [sum(a.addressable_shards[r].data.nbytes for a in jax.tree.leaves(carry)) for r in range(2)]
@@ -73,7 +74,8 @@ def test_join_memory(kind, size, single, monkeypatch, tmp_path):
     watched = {'record_join.py', '_distributed_records.py', '_distributed_ntff.py', '_record_join_frozen.py'}
 
     def sample():
-        current = buffers()
+        """Inspect only arrays born in this case; a shared test process holds thousands of older ones."""
+        current = buffers([array for array in jax.live_arrays() if id(array) not in held])
         totals = []
         for rank, device in enumerate(layout.mesh.devices.flat):
             total = sum(size for (d, pointer), size in current.items()
