@@ -137,6 +137,20 @@ def is_code_path(path: str) -> bool:
     return False
 
 
+def is_test_file(path: str) -> bool:
+    target = normalize(path)
+    return target.startswith("tests/") and fnmatch.fnmatch(target.rsplit("/", 1)[-1], "test_*.py")
+
+
+def test_only_changed(paths: Iterable[str]) -> bool:
+    targets = [path for path in paths if path]
+    if any(path != normalize(path) for path in targets):
+        return False
+    return any(is_test_file(path) for path in targets) and all(
+        is_test_file(path) or not is_code_path(path) for path in targets
+    )
+
+
 def code_changed(paths: Iterable[str]) -> bool:
     """True when ANY of `paths` is code the test lanes can observe.
 
@@ -160,6 +174,7 @@ def _read_stdin(nul_separated: bool) -> list[str]:
 
 def main(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser.add_argument("--test-only", action="store_true")
     parser.add_argument("paths", nargs="*", help="changed paths, repo-relative")
     parser.add_argument(
         "--stdin",
@@ -193,7 +208,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     if args.stdin:
         paths += _read_stdin(args.null)
 
-    verdict = code_changed(paths)
+    verdict = test_only_changed(paths) if args.test_only else code_changed(paths)
     if args.explain:
         matched = matching_paths(paths)
         if matched:
