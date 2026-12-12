@@ -317,7 +317,13 @@ def fidelity_report(sim, print_report: bool = True):
                 sim._snap, _SHEET_EFFECTIVE_SIZE_TOL)
             if verdict is not None:
                 code, severity, detail = verdict
-                item["findings"].append(dict(kind=code, severity=severity, detail=detail))
+                remedy = ("refine the local cell size across the sheet so its "
+                          "enclosed faces follow the drawn outline"
+                          if code == "sheet_effective_size" else
+                          "draw the sheet with a positive area that encloses at "
+                          "least one face of the mesh, or refine the local cell size")
+                item["findings"].append(dict(kind=code, severity=severity,
+                                             detail=detail, remedy=remedy))
         if (pec_assembled and i not in refused) or kind_src == "thin_conductor":
             item["continued_faces"] = list(table_rows[geometry.label].continued_faces)
         if sheet_fp is not None:
