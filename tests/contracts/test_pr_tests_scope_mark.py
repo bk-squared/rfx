@@ -76,3 +76,23 @@ def test_the_mark_is_written_on_pull_request_heads_with_status_permission():
     assert step["env"]["CODE_CHANGED"] == "${{ steps.classify.outputs.code_changed }}"
     assert step["env"]["TEST_ONLY"] == "${{ steps.classify.outputs.test_only }}"
     assert _changes_job()["permissions"] == {"contents": "read", "statuses": "write"}
+
+
+def test_the_mark_step_cannot_fail_the_required_changes_job():
+    step = _mark_step()
+    assert step["continue-on-error"] is True
+    assert step["timeout-minutes"] == 1
+
+
+def test_reduced_means_exactly_the_shard_branches_that_skip_the_full_suite():
+    steps = yaml.safe_load(PR_TESTS.read_text())["jobs"]["fast-suite"]["steps"]
+    branches = {s["name"].split(" — ")[0].split(",")[0]: s["if"] for s in steps if "needs.changes.outputs" in str(s.get("if", ""))}
+    full = [cond for name, cond in branches.items() if name.startswith("Fast suite")]
+    reduced = [cond for name, cond in branches.items() if not name.startswith("Fast suite")]
+    assert full == ["needs.changes.outputs.code_changed != 'false' && (needs.changes.outputs.code_changed != 'true' "
+                    "|| needs.changes.outputs.test_only != 'true')"], branches
+    assert sorted(reduced) == sorted([
+        "needs.changes.outputs.code_changed == 'false'",
+        "needs.changes.outputs.code_changed == 'true' && needs.changes.outputs.test_only == 'true'",
+    ]), branches
+    assert '[ "$CODE_CHANGED" = false ] || [ "$TEST_ONLY" = true ]' in _mark_step()["run"]
