@@ -37,7 +37,7 @@ def test_cached(shared):
         "tests/contracts/test_paths.py": """
 import subprocess
 def test_paths():
-    subprocess.run(["git", "ls-files", "--", "docs/research_notes", "docs/agent-memory"], check=True)
+    subprocess.run(["git", "ls-files", "--", "docs/drafts", "docs/scratchpad"], check=True)
 """,
         "tests/contracts/test_tree.py": """
 import subprocess
@@ -151,7 +151,7 @@ def test_import():
         assert {"library/bridge.py", "library/source.py", "docs/fixture.md"} <= set(
             readers[f"tests/contracts/test_shared_{n}.py"]
         )
-    assert {"docs/research_notes/", "docs/agent-memory/"} <= set(readers["tests/contracts/test_paths.py"])
+    assert {"docs/drafts/", "docs/scratchpad/"} <= set(readers["tests/contracts/test_paths.py"])
     assert "./" in readers["tests/contracts/test_tree.py"]
     assert "docs/sub/" in readers["tests/contracts/test_cwd.py"]
     assert "docs/sub/" in readers["tests/contracts/test_walk.py"]
@@ -170,6 +170,6 @@ def test_import():
         from select_notcode_tests import select_contracts
     finally:
         sys.path.pop(0)
-    selected = select_contracts(["docs/research_notes/note.md"], tmp_path)
+    selected = select_contracts(["docs/drafts/note.md"], tmp_path)
     assert {"tests/contracts/test_paths.py", "tests/contracts/test_tree.py"} <= set(selected)
     assert "tests/contracts/test_shared_1.py" not in selected
