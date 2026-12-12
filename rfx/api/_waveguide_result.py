@@ -18,7 +18,9 @@ class WaveguideSMatrixResult(NamedTuple):
     ``settling_db`` records the worst per-bin pole-tail amplitude share
     across modal V/I records for each drive. Paired extractions include
     device and reference runs. ``settling_witness`` carries identification
-    status, reasons, and per-bin shares and errors.
+    status, reasons, and per-bin shares and errors; its ``undamped_poles``
+    names each pole the identification could not tell from undamped
+    (frequency, Q, height per channel, judged tail bound).
 
     ``s21_phase_residual_deg_rms`` is the post-solve discretization witness: the RMS over the measured bins of
     ``wrap(angle(S21) + beta(f)*L)``, in degrees, with ``beta`` the

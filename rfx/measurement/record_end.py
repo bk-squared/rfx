@@ -522,7 +522,8 @@ def _plane_reach(axis, coordinate):
 
 from dataclasses import dataclass
 from typing import Callable, NamedTuple
-from rfx.measurement.ringdown_resolution import in_window_shares, pole_classes
+from rfx.measurement.ringdown_resolution import (_group_undamped_poles, in_window_shares, pole_classes,
+                                                  undamped_rows)
 
 _ROUNDING_ONLY_EPS_MULTIPLE = 2e4
 _ROUNDING_TAIL_EPS_MULTIPLE = 2.4e3
@@ -583,7 +584,12 @@ _POLE_RULE = (
     "with (1 + unit_tol)^(2H/D) <= 2. For each discarded growing or non-decaying "
     "sinusoidal pole: abs(DFT of its fitted term inside the identification "
     "window) / abs(whole-record plain DFT), per read bin and channel; "
-    "> 1e-2 is undetermined. Static poles are exempt from these checks."
+    "> 1e-2 is undetermined. Static poles are exempt from these checks. "
+    "undamped_poles names every non-static pole inside the resolution edge "
+    "(undamped within resolution): |frequency|, decay per step, Q, |residue| per "
+    "channel at the window start over that channel's whole-record max(|Re|, |Im|), "
+    "and the tail bound judge_growing_poles judged it by (None when its verdict "
+    "did not rest on that bound); it is a label and judges nothing."
 )
 
 
@@ -719,6 +725,7 @@ class TailShareWitness(NamedTuple):
     record_end_error_second_per_entry: object = None
     growing_poles: tuple = ()
     echo_bound: object = None
+    undamped_poles: tuple = ()
 
 
 def _channel_tail_witness(records, dt, source_end, freqs, *, identification: IdentificationOps, freq_max, rounding_groups=None,
@@ -762,6 +769,7 @@ def _channel_tail_witness(records, dt, source_end, freqs, *, identification: Ide
     error = np.zeros(bins.size)
     contributions = {}
     growing_poles: list[dict] = []
+    undamped_poles: list[dict] = []
     drive_share = np.zeros(bins.size)
     dropped_names = [[] for _ in bins]
     kept_count = np.zeros(bins.size, dtype=int)
@@ -772,7 +780,7 @@ def _channel_tail_witness(records, dt, source_end, freqs, *, identification: Ide
                 if any(dropped_names) else [])
 
     def unavailable(status, reason):
-        return TailShareWitness(float('nan'), share + drive_share, float(bins[np.argmax(share + drive_share)]) if bins.size and np.any(share + drive_share) else float('nan'), status, reason, error, contributions, skipped_records=skipped, drive_share_per_bin=() if known_drives is None else drive_share, dropped_per_bin=dropped_rows(), growing_poles=_group_growing_poles(growing_poles))
+        return TailShareWitness(float('nan'), share + drive_share, float(bins[np.argmax(share + drive_share)]) if bins.size and np.any(share + drive_share) else float('nan'), status, reason, error, contributions, skipped_records=skipped, drive_share_per_bin=() if known_drives is None else drive_share, dropped_per_bin=dropped_rows(), growing_poles=_group_growing_poles(growing_poles), undamped_poles=_group_undamped_poles(undamped_poles))
 
     if records and len(skipped) == len(records):
         return unavailable('undetermined', 'every record is rounding only: ' + ', '.join(row['name'] for row in skipped))
@@ -893,6 +901,8 @@ def _channel_tail_witness(records, dt, source_end, freqs, *, identification: Ide
                                  if np.any(dropped) else growth)
                 if not growth_status.ok:
                     reasons.append(f"{label}: growing-pole judge {growth_status.status}: {growth_status.reason}")
+                undamped_poles.extend(undamped_rows(
+                    model, n * dt, channel_names, growth_status.unresolved_tail_bound, _static_pole))
                 for rule, value in _pole_contributions(model, series, bins, window_denom, n*dt, identification=identification, growth=growth, growing_poles=growing_poles).items():
                     contributions[rule] = np.maximum(contributions.get(rule, np.zeros(len(bins))), value)
                     if rule == "kept non-static growing":
@@ -952,7 +962,7 @@ def _channel_tail_witness(records, dt, source_end, freqs, *, identification: Ide
     worst = int(np.argmax(share))
     db = float(20 * np.log10(max(share[worst], np.finfo(float).tiny)))
     return TailShareWitness(db, share, float(bins[worst]),
-                            'pass' if share[worst] <= 1e-2 else 'fail', '; '.join(zero_reasons), error, contributions, skipped_records=skipped, drive_share_per_bin=() if known_drives is None else drive_share, dropped_per_bin=dropped_rows(), growing_poles=_group_growing_poles(growing_poles))
+                            'pass' if share[worst] <= 1e-2 else 'fail', '; '.join(zero_reasons), error, contributions, skipped_records=skipped, drive_share_per_bin=() if known_drives is None else drive_share, dropped_per_bin=dropped_rows(), growing_poles=_group_growing_poles(growing_poles), undamped_poles=_group_undamped_poles(undamped_poles))
 
 
 

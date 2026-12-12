@@ -59,3 +59,62 @@ def completion_poles(model, n_record, unit_tol=1e-6):
         model.pole(k), n_record * model.dt, unit_tol)
         for k in range(len(model.s))], dtype=bool)
     return model.s, keep
+
+
+def undamped_rows(model, record_s, channel_names, tail_bound, static_pole):
+    """One row per non-static pole inside the resolution edge, labelled only."""
+    rows = []
+    for k in np.flatnonzero(pole_classes(model) == 0):
+        if static_pole(model.pole(k), record_s, 1e-6):
+            continue
+        s = model.s[k]
+        rows.append(dict(
+            frequency_hz=float(s.imag / (2 * np.pi)), decay_per_step=float(-s.real * model.dt),
+            q=float(abs(s.imag) / (2 * abs(s.real))) if s.real else float('inf'),
+            height_per_channel={name: float(abs(model.c[k, col])) for col, name in enumerate(channel_names)},
+            tail_bound=(tail_bound or {}).get(int(k)), n_identified=1))
+    return rows
+
+
+def _group_undamped_poles(poles):
+    """Group undamped-within-resolution poles whose |f| agree within 1e-4.
+
+    A real record's conjugate pair is one tone, so ``frequency_hz`` is |f|.
+    """
+    groups: list[list[dict]] = []
+    for pole in sorted(poles, key=lambda row: abs(row['frequency_hz'])):
+        f = abs(pole['frequency_hz'])
+        if groups and abs(f - abs(groups[-1][-1]['frequency_hz'])) <= 1e-4 * f:
+            groups[-1].append(pole)
+        else:
+            groups.append([pole])
+    grouped = []
+    for members in groups:
+        bounds = [row['tail_bound'] for row in members if row['tail_bound'] is not None]
+        finite = [value for value in bounds if np.isfinite(value)]
+        decay = [row['decay_per_step'] for row in members]
+        heights: dict = {}
+        for row in members:
+            for name, value in row['height_per_channel'].items():
+                heights[name] = max(heights.get(name, 0.), value)
+        q = [row['q'] for row in members]
+        grouped.append(dict(
+            rule='undamped within resolution',
+            frequency_hz=abs(max(members, key=lambda row: max(row['height_per_channel'].values(), default=0.))['frequency_hz']),
+            decay_per_step=(min(decay), max(decay)), q=(min(q), max(q)),
+            height_per_channel=heights,
+            tail_bound=max(finite) if finite else (float('nan') if bounds else None),
+            n_identified=sum(row['n_identified'] for row in members)))
+    return tuple(grouped)
+
+
+def merge_undamped_poles(*groups):
+    """Merge the undamped-within-resolution records of several runs."""
+    rows = []
+    for group in groups:
+        for row in group:
+            low, high = row['decay_per_step']
+            q_low, q_high = row['q']
+            rows.append({**row, 'decay_per_step': low, 'q': q_high})
+            rows.append({**row, 'decay_per_step': high, 'q': q_low, 'n_identified': 0})
+    return _group_undamped_poles(rows)
