@@ -94,7 +94,7 @@ def judge_growing_poles(model, n_record, freqs, denominator, *, unit_tol=1e-6,
     H, Hd, band = int(n_record), 0.0, math.nan
     share, worst = np.zeros(freqs.size), None
     positive_share = np.zeros(freqs.size)
-    unresolved_bound = {}
+    unresolved_bound: dict[int, float] = {}
     grow, exempt = (growing_poles(model, n_record * model.dt, unit_tol)
                     if len(model.s) else ((), ()))
 
