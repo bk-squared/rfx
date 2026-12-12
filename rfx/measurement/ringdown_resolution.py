@@ -66,7 +66,8 @@ def growth_log_bound(rate, edge, z, H, dt, offset, c, denominator):
 
     Bound the geometric sum both by summing magnitudes and by dividing
     the numerator bound by the distance from 1 to the ray of allowed radii.
-    The magnitude sum stays finite at a frequency match.
+    The magnitude sum stays finite at a frequency match. Round outward
+    on the scale of the log terms before cancellation.
     """
     r_hi = np.maximum(rate + edge, edge)
     r_lo = np.minimum(rate - edge, -edge)
@@ -79,8 +80,11 @@ def growth_log_bound(rate, edge, z, H, dt, offset, c, denominator):
         np.logaddexp(0., 2.0 * H * r_hi)[None, :] - np.log(divisor),
         (2.0 * H * r_hi + np.log(-np.expm1(-2.0 * H * r_hi))
          - r_hi - np.log(-np.expm1(-r_hi)))[None, :])
-    log_edge_amp = (np.log(dt)
-                    + np.maximum(offset * r_hi,
-                                 offset * r_lo))[None, :]
-    return ((log_edge_amp + log_sum)[:, :, None] + np.log(np.abs(c))[None, :, :]
-             - np.log(denominator[:, None, :]))
+    start = np.maximum(offset * r_hi, offset * r_lo)[None, :, None]
+    log_dt = np.log(dt)
+    log_c = np.log(np.abs(c))[None, :, :]
+    log_den = np.log(denominator[:, None, :])
+    log_sum = log_sum[:, :, None]
+    bound = log_dt + start + log_sum + log_c - log_den
+    scale = (abs(log_dt) + np.abs(start) + np.abs(log_sum) + np.abs(log_c) + np.abs(log_den))
+    return bound + np.where(np.isfinite(scale), 4 * np.finfo(float).eps * scale, 0.)
