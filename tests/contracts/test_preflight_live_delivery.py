@@ -519,7 +519,6 @@ CENSUS_ALLOWANCES = (
     ('rfx/measurement/sparam_advisories.py', '_warn_if_sigma_max_excess', 1, 'non-preflight runtime warning'),
     ('rfx/measurement/sparam_advisories.py', '_warn_if_passivity_projected', 1, 'non-preflight runtime warning'),
     ('rfx/measurement/sparam_advisories.py', '_warn_if_nonpassive_smatrix', 3, 'non-preflight runtime warning'),
-    ('rfx/measurement/sparam_advisories.py', '_warn_junction_cpml_thickness', 1, 'non-preflight runtime warning'),
     ('rfx/measurement/sparam_advisories.py', '_warn_ntff_box_dropped', 1, 'non-preflight runtime warning'),
     ('rfx/measurement/sparam_advisories.py', '_warn_thin_absorber_vs_guide_wavelength', 1, 'non-preflight runtime warning'),
     ('rfx/measurement/waveguide_power.py', 'warn_power_waves.emit', 1, 'non-preflight runtime warning'),

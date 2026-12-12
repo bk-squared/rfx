@@ -643,9 +643,15 @@ Gradients there (`eps_override`, `sigma_override`) need `normalize="flux"`.
 
 Setup:
 
-- Size the absorber from the guide wavelength at the lowest frequency, where
-  it is longest; the calculator warns below half a guide wavelength, and that
-  is a minimum, not a target.
+- Give the absorber at least 8 graded cells on each port's propagation axis;
+  the calculator warns below 8. Measured for one TE10 mode in WR-90 from 7 to
+  12 GHz (f/fc 1.07-1.83 empty, 1.72-2.95 with eps_r 2.598) on lambda0/20, /30
+  and /40, with the port floor subtracted: the absorber's reflection reached
+  -40 dB by 8 cells on every mesh and fill (-36.8 to -43.1 dB at 6 cells), and
+  a depth in guide wavelengths gave reflections more than 6 dB apart across
+  the meshes (rfx-archive `rfx/records/20261212-absorber-waveguide-absorber-depth/`).
+  Closer to cutoff, at higher f/fc and for higher modes the depth is not
+  measured.
 - Draw interior metal (irises, septa, posts) at the size you mean and check the
   realized planes with `realized_wall_planes()` or `fidelity_report()`; a
   symmetric opening must be representable on the grid
