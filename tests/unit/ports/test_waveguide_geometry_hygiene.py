@@ -460,8 +460,8 @@ def test_thin_absorber_advisory_fires_end_to_end_on_the_two_port_path():
 def test_thin_absorber_advisory_silent_end_to_end_when_absorber_is_thick():
     """NON-FIRING control: same band and guide with 8 graded cells.
 
-    8 cells reached -40 dB on every mesh and fill of rfx-archive#1867;
-    0.5 lambda_g at 4.5 GHz would ask for 13.
+    8 cells reached -40 dB on every mesh and fill of the WR-90 depth
+    measurement; 0.5 lambda_g at 4.5 GHz would ask for 13.
     """
     with warnings.catch_warnings(record=True) as caught:
         warnings.simplefilter("always")

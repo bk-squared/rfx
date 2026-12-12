@@ -1136,10 +1136,10 @@ def _warn_thin_absorber_vs_guide_wavelength(
 ):
     """Advisory: guided-mode absorber depth in realized graded cells.
 
-    rfx-archive#1867 measured TE10 in WR-90 from 7 to 12 GHz, empty
+    A measurement of TE10 in WR-90 from 7 to 12 GHz, empty
     (f/fc 1.07-1.83) and filled with eps_r 2.598 (f/fc 1.72-2.95), on
-    lambda0/20, /30 and /40: every mesh and fill reached -40 dB by 8 cells,
-    and no law in depth/lambda_g held across the meshes. Warns once per
+    lambda0/20, /30 and /40, with the port floor subtracted, reached -40 dB
+    by 8 cells on every mesh and fill, and no law in depth/lambda_g held across the meshes. Warns once per
     (propagation axis, cutoff) when an absorbing face on the port's
     propagation axis has fewer than 8 realized cells; the text says when the
     band or the port's modes lie outside the measured range. Skipped when the

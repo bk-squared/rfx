@@ -649,7 +649,7 @@ Setup:
   and /40, with the port floor subtracted: the absorber's reflection reached
   -40 dB by 8 cells on every mesh and fill (-36.8 to -43.1 dB at 6 cells), and
   a depth in guide wavelengths gave reflections more than 6 dB apart across
-  the meshes (rfx-archive `rfx/records/20261212-absorber-waveguide-absorber-depth/`).
+  the meshes.
   Closer to cutoff, at higher f/fc and for higher modes the depth is not
   measured.
 - Draw interior metal (irises, septa, posts) at the size you mean and check the
