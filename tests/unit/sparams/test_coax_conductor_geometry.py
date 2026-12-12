@@ -23,13 +23,9 @@ One cell-size rung is deliberately below the roughly four-annulus-cell recipe so
 from __future__ import annotations
 
 import math
-import pathlib
-
-import sys
 
 import numpy as np
 import pytest
-
 
 from rfx.api import Simulation
 from rfx.boundaries.pec import realized_pec_edge_masks
@@ -41,6 +37,7 @@ from rfx.sources.coaxial_port import (
     stamp_coaxial_line,
 )
 from rfx.sources.sources import GaussianPulse
+from tests.unit.sparams import _coax_static_impedance
 
 CENTRE = (0.004, 0.004)
 ANNULUS = SMA_OUTER_RADIUS - SMA_PIN_RADIUS
@@ -462,11 +459,8 @@ def test_the_realized_cross_section_converges_toward_the_declared_impedance():
     realized line moved 3.7 % and the reported number moved 0.002 %. This
     estimator shares nothing with that path.
     """
-    static = pytest.importorskip(
-        "coax_realized_impedance_static",
-        reason="the static witness lives in the archived investigation records")
     all_rungs = (3.789288121451007, 4.0, 6.0, 9.0, 18.0, 27.0, 40.0)
-    rec = static.measure(all_rungs)
+    rec = _coax_static_impedance.measure(all_rungs)
     g_cont = rec["geometric_factor_continuum"]
     rows = [(r["rung_annulus_cells"],
              abs(r["geometric_factor"] - g_cont) / g_cont,

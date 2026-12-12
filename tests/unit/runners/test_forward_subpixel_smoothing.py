@@ -24,11 +24,9 @@ def sphere_sim(graded=False, radius=.0023, *, debye=False, chi3=0.0, solver="yee
     return sim
 
 
-@pytest.mark.parametrize("graded", [False, True], ids=["uniform", "graded"])
-@pytest.mark.parametrize("smoothing", [True, "kottke_pec"])
+@pytest.mark.parametrize("smoothing,graded", [(True, False), ("kottke_pec", False), (True, True)],
+                         ids=["True-uniform", "kottke_pec-uniform", "True-graded"])
 def test_smoothed_forward_matches_run_and_changes_fields(graded, smoothing):
-    if graded and smoothing == "kottke_pec":
-        pytest.skip("Stage 2 is refused on graded meshes")
     kwargs = dict(n_steps=40, skip_preflight=True, subpixel_smoothing=smoothing)
     expected = np.asarray(sphere_sim(graded).run(**kwargs).time_series)
     actual = np.asarray(sphere_sim(graded).forward(checkpoint=False, **kwargs).time_series)

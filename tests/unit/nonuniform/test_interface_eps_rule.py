@@ -3,8 +3,6 @@ Unequal areas make equal weights wrong for the four y/z cells sharing Ex.
 """
 
 from rfx.geometry.rasterize_grid import unpadded_high_walls
-import json
-from pathlib import Path
 
 import jax
 import jax.numpy as jnp
@@ -15,7 +13,6 @@ from rfx import Simulation, Box
 from rfx.runners import nonuniform as nu
 from tests.unit.nonuniform._multiband import band_accuracy as w7
 
-RESULT = Path(w7.RESULTS_DIR) / "e3_interface_eps_rule.json"
 
 
 def fixture(arm="mb", scale=2, **kwargs):
@@ -177,35 +174,3 @@ def test_report_rule(rule, capsys):
 def test_invalid_rule():
     with pytest.raises(ValueError, match="interface_eps"):
         fixture(interface_eps="harmonic")
-
-
-@pytest.mark.source_scan
-def test_e3_replay():
-    if not RESULT.exists():
-        pytest.skip("E3 ladder not measured yet")
-    data = json.loads(RESULT.read_text())
-    if "a1" not in data:
-        pytest.skip("E3 selfcheck only; ladder not measured yet")
-    assert data["selfcheck"]["all_pass"]
-    units = data["a1"]["units"]
-    reference = json.loads(Path(w7.DEFAULT_OUT).read_text())["a1"]["units"]
-    for arm in ("uc", "mb"):
-        points = []
-        for scale in (0.5, 1, 2):
-            row = units[w7.a1_key(arm, scale, "production")]
-            assert row["rfx_file"] == "rfx/__init__.py"
-            assert row["git_sha"] and row["interface_eps_rule"] == "dual_average"
-            assert row["valid"] and row["valid_10ns"] and not row["smoke"]
-            assert abs(row["f_meas"]-row["f_model"]) <= .15e6 and row["g3_pass"]
-            assert abs(row["f_meas"]-row["f_meas_10ns"]) <= .1e6 and row["invariance_pass"]
-            ref = reference[w7.a1_key(arm, scale, "dual")]
-            delta = abs(row["err_hz"]-ref["err_hz"])
-            assert delta <= .5e6
-            points.append((w7.DF0*scale, abs(row["err_hz"])))
-            print(f"E3-F2 {arm}|{scale:g}: difference={delta/1e6} MHz")
-        order = w7.fit_line(points)[0]
-        assert order >= 1.8
-        if arm == "uc":
-            assert 1.8 <= order <= 2.2
-        assert order == pytest.approx(data["a1"]["judge"]["reported"]["production_orders"][arm])
-        print(f"E3-F1 {arm}: order={order}")

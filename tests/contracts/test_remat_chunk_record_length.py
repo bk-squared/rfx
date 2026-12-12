@@ -56,7 +56,7 @@ def _forward(sim, chunk, *, distributed=False, eps=None):
                        eps_override=eps, skip_preflight=True, **kwargs)
 
 
-@pytest.fixture(scope='module', params=('single', 'distributed'))
+@pytest.fixture(scope='module')
 def records(request):
     distributed = request.param == 'distributed'
     if distributed and len(jax.devices('cpu')) < 2:
@@ -97,15 +97,17 @@ def records(request):
     jax.clear_caches()
 
 
-@pytest.mark.parametrize('chunk', CHUNKS + NESTED_CHUNKS)
-@pytest.mark.parametrize('quantity', QUANTITIES)
+@pytest.mark.parametrize('records,quantity,chunk', [
+    (lane, quantity, chunk) for lane in ('single', 'distributed') for quantity in QUANTITIES
+    for chunk in CHUNKS + NESTED_CHUNKS
+    if lane == 'single' or (not isinstance(chunk, tuple) and quantity not in ('dft', 'flux', 'flux_dfts'))
+], indirect=['records'], scope='module', ids=lambda value: '+'.join(map(str, value)) if isinstance(value, tuple) else str(value))
 def test_forward_record_length(records, chunk, quantity, record_property):
-    """Checkpointed and uncheckpointed records execute the same steps in the same order, so the difference bar is zero."""
+    """Checkpointed and uncheckpointed records execute the same steps in the same order, so the difference bar is zero.
+
+    The graded multi-device lane refuses checkpoint_every tuples, and its scene records no DFT plane or flux monitor.
+    """
     lane, values = records
-    if lane == 'distributed' and isinstance(chunk, tuple):
-        pytest.skip('graded multi-device explicitly refuses checkpoint_every tuples')
-    if quantity not in values[None]:
-        pytest.skip('distributed NU forward refuses DFT planes and flux monitors')
     reference, actual = values[None][quantity], values[chunk][quantity]
     assert reference.shape == actual.shape
     assert np.all(np.isfinite(reference)) and np.all(np.isfinite(actual))

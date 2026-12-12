@@ -296,12 +296,10 @@ def test_two_excited_wire_ports_refuse_run_s_before_staging(monkeypatch):
             s_param_freqs=BINS, skip_preflight=True)
 
 
-@pytest.mark.parametrize('entry', ['run', 'forward'])
-@pytest.mark.parametrize('n', [288])
-@pytest.mark.parametrize('case', ['C1-mid', 'C1-seam', 'C1b', 'C2', 'C3', 'C4-mid', 'C4-wire', 'C5'])
+@pytest.mark.parametrize('case,n,entry', [
+    (case, 288, entry) for entry in ('run', 'forward')
+    for case in ('C1-mid', 'C1-seam', 'C1b', 'C2', 'C3', 'C4-mid', 'C4-wire', 'C5') if (case, entry) != ('C5', 'run')])
 def test_model_drives_and_cut(case, n, entry, monkeypatch):
-    if case == 'C5' and entry == 'run':
-        pytest.skip('C5 specifies traced forward overrides')
     import rfx.stepping.graded_loop as nu
     from rfx.runners import _distributed_nu_wrapped as wrapped
     from rfx.stepping import slab_setup

@@ -127,8 +127,9 @@ def _calculator(name):
     raise AssertionError(name)
 
 
-@pytest.mark.parametrize('entry', ['run', 'forward'])
-@pytest.mark.parametrize('lane', ['uniform', 'graded', 'uniform_two', 'graded_two', 'subgridded'])
+@pytest.mark.parametrize('lane,entry', [
+    (lane, entry) for entry in ('run', 'forward')
+    for lane in ('uniform', 'graded', 'uniform_two', 'graded_two', 'subgridded') if (lane, entry) != ('subgridded', 'forward')])
 def test_solve_releases_inspection(entry, lane, contexts):
     kwargs = dict(n_steps=2)
     if lane.endswith('_two'):
@@ -139,8 +140,6 @@ def test_solve_releases_inspection(entry, lane, contexts):
         if entry == 'forward':
             kwargs['distributed'] = True
     if lane == 'subgridded':
-        if entry == 'forward':
-            pytest.skip('forward() refuses refinement; there is no subgridded forward lane on CPU or GPU')
         sim = Simulation(10e9, (.008, .008, .016), dx=.002, boundary='pec')
         sim.add_refinement((0., .012), ratio=2, validation='research')
         sim.add_source((.004, .004, .004), 'ez', amplitude_kind='field')

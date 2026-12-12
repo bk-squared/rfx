@@ -229,11 +229,10 @@ def test_opt_in_is_per_object_and_wire_end_is_checked(lane):
 
 
 @pytest.mark.parametrize("kind", ["probe", "source", "lumped", "wire"])
-@pytest.mark.parametrize("lane", ["uniform", "graded", "distributed", "distributed_nu", "subgridded"])
-@pytest.mark.parametrize("operation", ["run", "forward"])
+@pytest.mark.parametrize("operation,lane", [
+    (operation, lane) for lane in ("uniform", "graded", "distributed", "distributed_nu", "subgridded")
+    for operation in ("run", "forward") if (operation, lane) != ("forward", "subgridded")])
 def test_every_solve_lane_refuses_before_stepping(lane, operation, kind):
-    if lane == "subgridded" and operation == "forward":
-        pytest.skip("forward has no subgridded solve")
     sim = scene("graded" if lane in ("graded", "distributed_nu") else "uniform")
     add(sim, kind, -.001, False)
     if lane == "subgridded":
