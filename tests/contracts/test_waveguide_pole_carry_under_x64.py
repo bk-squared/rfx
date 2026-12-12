@@ -1,7 +1,7 @@
-"""compute_waveguide_s_matrix() under JAX x64 with precision='float32': the pole carry follows the fields.
+"""compute_waveguide_s_matrix() under JAX x64 with precision='float32' or 'mixed': the pole carry stays float32.
 
 The Debye/Lorentz polarization carry the S-matrix solve steps is float32 next
-to float32 fields, as run() keeps it, not the ambient x64 default. A float64
+to float32 (or float16) fields, as run() keeps it, not the ambient x64 default. A float64
 carry moved the S-matrix of a two-port guide with one pole block by 2.4e-7
 (Debye) and 4.6e-7 (Lorentz) of its peak, rfx#3282.
 """
@@ -24,10 +24,11 @@ POLES = {
 }
 
 
-def guide(poles):
+def guide(poles, precision):
     freqs = jnp.linspace(4e9, 6e9, 3)
     sim = Simulation(freq_max=6e9, domain=(0.12, 0.04, 0.02),
-                     boundary={'x': 'cpml', 'y': 'pec', 'z': 'pec'}, cpml_layers=8, dx=2e-3)
+                     boundary={'x': 'cpml', 'y': 'pec', 'z': 'pec'}, cpml_layers=8, dx=2e-3,
+                     precision=precision)
     sim.freeze_mesh()
     sim.add_material('pole', eps_r=2., **poles)
     sim.add(Box((0.050, 0, 0), (0.070, 0.04, 0.02)), material='pole')
@@ -38,10 +39,11 @@ def guide(poles):
     return sim
 
 
+@pytest.mark.parametrize('precision', ('float32', 'mixed'))
 @pytest.mark.parametrize('kind', sorted(POLES))
-def test_waveguide_s_matrix_pole_carry_follows_fields_under_x64(kind):
+def test_waveguide_s_matrix_pole_carry_follows_fields_under_x64(kind, precision):
     from rfx.sparams import waveguide
-    sim = guide(POLES[kind])
+    sim = guide(POLES[kind], precision)
     init = Simulation._init_dispersion
     carries = []
 
