@@ -229,7 +229,7 @@ class SimResult(NamedTuple):
         entries per opted port (plane slots 0 and 1).
     snapshots : dict[str, ndarray] or None
         Field snapshots keyed by component name, each
-        ``(n_steps // interval, ...)``; see ``SnapshotSpec``.
+        ``(n_kept_frames, ...)``; see ``SnapshotSpec``.
     ntff_box : NTFFBox or None
         NTFF box specification used for accumulation.
     grid : Grid or None
@@ -282,7 +282,7 @@ class SnapshotSpec(NamedTuple):
     interval : int
         Record a frame every *interval* time steps; an integer >= 1, anything
         else is refused. Counting is 1-based over completed steps: a run of
-        ``n_steps`` records ``n_steps // interval`` frames, frame ``k``
+        ``n_steps`` with ``start_step=0`` records ``n_steps // interval`` frames, frame ``k``
         (0-based) holding the fields after step ``(k + 1) * interval``, i.e.
         after steps ``interval, 2*interval, ...``. The last
         ``n_steps % interval`` steps record no frame. ``interval=1`` records
@@ -299,6 +299,11 @@ class SnapshotSpec(NamedTuple):
         (``grid.position_to_index(pos)[axis]`` gives the index of a physical
         position).
 
+    start_step : int
+        Keep only frames whose completed-step count is greater than this
+        non-negative integer (bool refused). Must be less than n_steps.
+        The interval grid stays global; memory holds only the kept frames.
+
     Where each recorded sample sits (metres) and when each frame was taken
     (seconds): ``Result.snapshot_axes`` after a run, or
     ``rfx.snapshot_axes(grid, spec, n_steps)`` before one (``rfx/snapshots.py``
@@ -308,6 +313,7 @@ class SnapshotSpec(NamedTuple):
     components: tuple = ("ez",)
     slice_axis: int | None = None
     slice_index: int | None = None
+    start_step: int = 0
 
 
 def _nearest_divisor(n: int, target: int) -> int:

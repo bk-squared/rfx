@@ -50,6 +50,8 @@ def run_after_admission(
     until_identified: bool = False,
 ) -> Result:
     """Automatic subgrid step counts preserve the requested physical duration at the fine-grid CFL timestep."""
+    from rfx.snapshots import admit_run_snapshot
+    admit_run_snapshot(snapshot, n_steps, refinement=self._refinement)
     from rfx.runners._admission import admit_coax_declaration
     admit_coax_declaration(self, 'run', locals())
     from rfx.model.wall_loss import admit_wall_loss
@@ -130,7 +132,6 @@ def run_after_admission(
 
     if plan.lane == "run_nonuniform":
         _nu_refused = {
-            "snapshot": snapshot,
             "conformal_pec": bool(
                 conformal_pec and self._has_pec_to_conform()),
             "s_param_n_steps": self._s_param_n_steps_off_record(
@@ -167,6 +168,7 @@ def run_after_admission(
         _nu_call = functools.partial(
             self._run_nonuniform,
             n_steps=n_steps,
+            snapshot=snapshot,
             conformal_pec=conformal_pec,
             report_every=report_every,
             report_label=report_label,

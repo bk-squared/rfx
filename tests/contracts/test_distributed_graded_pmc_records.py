@@ -13,7 +13,7 @@ from tests.unit.runners._graded_records_scene import record, mutation_result
 @pytest.mark.parametrize('entry', ['run', 'forward'])
 @pytest.mark.parametrize('kind', ['planes', 'flux', 'snapshots', 'moments', 'planes_flux'])
 def test_pmc_record_refusal(kind, entry):
-    """Public forward has no snapshot keyword."""
+    """Every record kind is refused by name on the graded two-device PMC route, run and forward alike."""
     grading = (dict(dz_profile=np.r_[1e-3, np.linspace(.85e-3, 1.15e-3, 8), 1e-3])
                if kind == 'moments' else
                dict(dx_profile=np.r_[1e-3, np.linspace(.85e-3, 1.15e-3, 13), 1e-3]))
@@ -33,11 +33,10 @@ def test_pmc_record_refusal(kind, entry):
     if kind == 'moments':
         sim.add_current_moment_monitor((2e-3, 1e-3, 1e-3), (12e-3, 7e-3, 8e-3),
                                       block_size=2e-3, freqs=[3e9])
-    expected_type = TypeError if (kind, entry) == ('snapshots', 'forward') else NotImplementedError
     words = {'planes': ('DFT planes',), 'flux': ('flux monitors',),
              'snapshots': ('snapshot',), 'moments': ('current-moment',),
              'planes_flux': ('DFT planes', 'flux monitors')}
-    with pytest.raises(expected_type) as failure:
+    with pytest.raises(NotImplementedError) as failure:
         getattr(sim, entry)(**kwargs)
     message = str(failure.value)
     assert all(word in message for word in words[kind]), message

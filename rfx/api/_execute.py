@@ -34,6 +34,7 @@ import numpy as np
 from rfx.runners._admission import admit_traced_run, admit_forward_entry, refuse_forward_smoothing, refuse_conformal_occupancy_overrides
 from rfx.runners._exchange_interval import validate_exchange_interval
 from rfx.runners.nonuniform import bind_solve_call
+from rfx.runners.graded_forward import _forward_nonuniform_from_materials as _graded_forward
 
 
 from rfx.simulation import SnapshotSpec  # noqa: F401
@@ -184,7 +185,8 @@ class _ExecuteMixin:
                         report_label: str = "",
                         stop_fn=None,
                         stop_interval: int = 250,
-                        conformal_pec=None):
+                        conformal_pec=None,
+                        snapshot=None):
         """Run simulation on non-uniform grid with graded dz.
 
         ``until_decay`` is threaded through to
@@ -229,6 +231,7 @@ class _ExecuteMixin:
             flux_env_checks=flux_env_checks,
             **({} if stop_fn is None else {"stop_fn": stop_fn, "stop_interval": stop_interval}),
             conformal_pec=conformal_pec,
+            snapshot=snapshot,
         )
 
     @staticmethod
@@ -537,103 +540,7 @@ class _ExecuteMixin:
 
     _pack_nu_forward_result = staticmethod(pack_nu_forward_result)
 
-    @_declaration_setup_at_trace_time
-    def _forward_nonuniform_from_materials(
-        self,
-        *,
-        subpixel_smoothing=False,
-        diagnostics=(),
-        preflight=None,
-        conductors=None,
-        eps_override: jnp.ndarray | None = None,
-        sigma_override: jnp.ndarray | None = None,
-        pec_mask_override: jnp.ndarray | None = None,
-        pec_occupancy_override: jnp.ndarray | None = None,
-        pinned_sheet_layout: tuple | None = None,
-        design_box: object | None = None,
-        n_steps: int,
-        port_s11_freqs: object | None = None,
-        checkpoint: bool = True,
-        emit_time_series: bool = True,
-        checkpoint_every: int | tuple[int, ...] | None = None,
-        n_warmup: int = 0,
-    ) -> ForwardResult:
-        """Differentiable forward on the non-uniform mesh path.
-
-        Routes through ``run_nonuniform_path`` with optimisation overrides
-        applied after material assembly, then repackages the returned
-        ``Result`` into the minimal ``ForwardResult`` schema via the shared
-        :meth:`_pack_nu_forward_result` lane helper.
-
-        When ``checkpoint`` is True (the default), the NU scan body is
-        wrapped in ``jax.checkpoint`` so reverse-mode AD memory scales
-        with ``sqrt(n_steps)`` instead of ``n_steps``.
-        """
-        self._check_stencil_order_supported()
-        from rfx.runners.nonuniform import run_nonuniform_path
-
-        _overrides = (("eps_override", eps_override),
-                      ("sigma_override", sigma_override),
-                      ("pec_mask_override", pec_mask_override),
-                      ("pec_occupancy_override", pec_occupancy_override))
-        if any(_a is not None and hasattr(_a, "shape") for _n, _a in _overrides):
-            _grid = self._build_nonuniform_grid()
-            for _name, _arr in _overrides:
-                if _arr is None or not hasattr(_arr, "shape"):
-                    continue
-                if tuple(_arr.shape) == tuple(_grid.shape):
-                    continue
-                raise ValueError(
-                    f"{_name} has shape {tuple(_arr.shape)} but this "
-                    f"non-uniform grid is {tuple(_grid.shape)}. Grid-shaped "
-                    f"arrays are one sample larger per axis than the cell "
-                    f"counts / profile lengths you requested: N cells are "
-                    f"bounded by N+1 field nodes. Build the array from "
-                    f"the grid shape rather than from the profile length."
-                )
-
-        result = run_nonuniform_path(
-            self,
-            subpixel_smoothing=subpixel_smoothing,
-            preflight=preflight,
-            conductors=conductors,
-            diagnostics=diagnostics,
-            n_steps=n_steps,
-            s_param_freqs=(
-                None if port_s11_freqs is None else jnp.asarray(port_s11_freqs, dtype=jnp.float32)
-            ),
-            eps_override=eps_override,
-            sigma_override=sigma_override,
-            pec_mask_override=pec_mask_override,
-            pec_occupancy_override=pec_occupancy_override,
-            pinned_sheet_layout=pinned_sheet_layout,
-            design_box=design_box,
-            checkpoint=checkpoint,
-            emit_time_series=emit_time_series,
-            checkpoint_every=checkpoint_every,
-            n_warmup=n_warmup,
-            lane="fwd_nonuniform",
-        )
-        return self._pack_nu_forward_result(
-            diagnostics=result.diagnostics,
-            time_series=result.time_series,
-            ntff_data=result.ntff_data,
-            ntff_box=result.ntff_box,
-            grid=result.grid,
-            s_params=getattr(result, "s_params", None),
-            freqs=getattr(result, "freqs", None),
-            dft_planes=getattr(result, "dft_planes", None),
-            flux_monitors=result.flux_monitors,
-            waveguide_ports=result.waveguide_ports,
-            waveguide_sparams=result.waveguide_sparams,
-            **{k: getattr(result, k, None) for k in ("wire_port_sparams", "lumped_port_sparams", "settling_echo_bound")},
-            sparam_time_records=getattr(result, "sparam_time_records", None),
-            sparam_read_ids=getattr(result, "sparam_read_ids", None),
-            dft_time_records=getattr(result, "dft_time_records", None),
-            dt=getattr(result, "dt", None),
-            current_moment_data=getattr(result, "current_moment_data", None),
-            current_moment_monitor=getattr(result, "current_moment_monitor", None),
-        )
+    _forward_nonuniform_from_materials = _graded_forward
 
     def distributed_override_layout(self, devices: tuple[jax.Device, ...] | list[jax.Device] | None = None) -> tuple[tuple[int, int, int], jax.sharding.NamedSharding]:
         """Return ``(shape, NamedSharding)`` for distributed forward designs.
@@ -965,6 +872,7 @@ class _ExecuteMixin:
         port_s11_freqs: object | None = None,
         rlc_values_override: dict | None = None,
         ringdown: RingdownSpec | None = None,
+        snapshot: SnapshotSpec | None = None,
         **_removed_kwargs: object,
     ) -> ForwardResult:
         """Run a minimal differentiable forward simulation.
@@ -1443,7 +1351,7 @@ class _ExecuteMixin:
                 design_box_holds_ports=design_box_holds_ports, rlc_values_override=rlc_values_override,
                 subpixel_smoothing=subpixel_smoothing, checkpoint=checkpoint, checkpoint_every=checkpoint_every,
                 checkpoint_segments=checkpoint_segments, n_warmup=n_warmup,
-                emit_time_series=emit_time_series, ringdown=ringdown)
+                emit_time_series=emit_time_series, ringdown=ringdown, snapshot=snapshot)
         checkpoint = True if checkpoint is None else checkpoint
         if plan.lane != "fwd_uniform":
             self._refuse_conformal_boundary(
@@ -1536,6 +1444,7 @@ class _ExecuteMixin:
                 pinned_sheet_layout=pinned_sheet_layout,
                 design_box=_nu_design_spec,
                 n_steps=plan.n_steps,
+                snapshot=snapshot,
                 checkpoint=checkpoint,
                 emit_time_series=emit_time_series,
                 checkpoint_every=checkpoint_every,
@@ -1615,6 +1524,7 @@ class _ExecuteMixin:
             n_steps=n_steps,
             checkpoint=checkpoint,
             checkpoint_segments=checkpoint_segments,
+            snapshot=snapshot,
             pec_mask=pec_mask, pec_shapes=pec_shapes,
             pec_sheets=tuple(_fwd_pec_sheets),
             pec_wires=tuple(_fwd_pec_wires),

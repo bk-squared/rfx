@@ -95,7 +95,6 @@ LANES = {
 }
 
 REFUSED = [
-    ("non-uniform", "snapshot"),
     ("non-uniform", "until_decay"),
     ("non-uniform", "conformal_pec"),
     *[(lane, kw) for lane in ("distributed", "subgridded")

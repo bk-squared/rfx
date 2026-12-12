@@ -1222,6 +1222,14 @@ def admit_coax_declaration(sim, entry, args):
 
 def admit_forward_entry(sim, args) -> None:
     """Keep the forward entry checks while admitting the coax model lanes."""
+    from rfx.snapshots import validate_snapshot_spec
+    snapshot = args.get('snapshot')
+    if snapshot is not None:
+        validate_snapshot_spec(snapshot, args.get('n_steps'))
+        if args.get('gradient') == 'adjoint':
+            raise NotImplementedError("SnapshotSpec.start_step recording does not support gradient='adjoint'")
+        if args.get('ringdown') is not None:
+            raise NotImplementedError("SnapshotSpec.start_step recording does not support forward(ringdown=...)")
     refuse_forward_reference_planes(sim)
     admit_conformal_floor(sim, "fwd_uniform")
 

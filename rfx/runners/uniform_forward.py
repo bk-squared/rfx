@@ -42,6 +42,7 @@ def _forward_from_materials(
     pec_shapes=None,
     diagnostics=(),
     n_steps: int,
+    snapshot=None,
     conductors=None,
     _setup_inputs=None,
     tfsf_angle_override=None,
@@ -187,10 +188,12 @@ def _forward_from_materials(
     tfsf_run = None
     if self._tfsf is not None:
         from rfx.sources.tfsf import tfsf_from_declaration
+        from rfx.snapshots import refuse_bloch_snapshot
         refuse_terminal_source_preparation(self, "TF/SF source preparation")
         tfsf_run = tfsf_from_declaration(
             self._tfsf, grid, self._freq_max, n_steps=n_steps,
         dtype=resolve_coefficient_dtype(self._precision))
+        refuse_bloch_snapshot(snapshot, tfsf_run[0])
         if tfsf_angle_override is not None:
             from rfx.sources.tfsf_2d import with_angle
             tfsf_run = (with_angle(tfsf_run[0], tfsf_angle_override), tfsf_run[1])
@@ -599,6 +602,7 @@ def _forward_from_materials(
         current_moments=current_moments_fwd,
         checkpoint=checkpoint,
         checkpoint_segments=checkpoint_segments,
+        snapshot=snapshot,
         pec_mask=pec_mask_local,
         pec_edge_masks=pec_edge_masks_local,
         pec_sheets=pec_sheets,
