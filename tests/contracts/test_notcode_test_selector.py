@@ -400,6 +400,30 @@ def test_test_only_errors_fail_open(tmp_path, stage):
     assert "branch=full" in result.stdout
 
 
+def write_map(root, files):
+    blobs = {
+        name: subprocess.check_output(["git", "hash-object", name], cwd=root, text=True).strip()
+        for name in files if (root / name).exists()
+    }
+    (root / ".contract_readers.json").write_text(json.dumps({
+        "version": 2, "files": files, "blobs": blobs, "rfx_commit": "unrelated",
+    }))
+
+
+def test_contract_modes_and_stale_blobs(tmp_path):
+    contracts = tmp_path / "tests/contracts"
+    contracts.mkdir(parents=True)
+    mode = "tests/contracts/test_mode.py"
+    stale = "tests/contracts/test_stale.py"
+    (tmp_path / mode).write_text('def check(script): return os.access(ROOT / "scripts" / "ci" / script, os.X_OK)')
+    (tmp_path / stale).write_text("VALUE = 1")
+    write_map(tmp_path, {mode: [], stale: []})
+    assert selector.select_contracts(["scripts/ci/docs_hygiene.sh"], tmp_path) == [mode]
+    assert selector.select_contracts(["scripts/other.sh"], tmp_path) == []
+    (tmp_path / stale).write_text("VALUE = 2")
+    assert selector.select_contracts(["scripts/other.sh"], tmp_path) == [stale]
+
+
 def test_measured_contract_readers(tmp_path):
     files = {
         "tests/contracts/test_page.py": ["docs/page.md"],
@@ -415,12 +439,14 @@ def test_measured_contract_readers(tmp_path):
         path = tmp_path / name
         path.parent.mkdir(parents=True, exist_ok=True)
         path.touch()
-    (tmp_path / ".contract_readers.json").write_text(json.dumps({"version": 1, "files": files}))
+    write_map(tmp_path, files)
     page = tmp_path / "docs/page.md"
     page.parent.mkdir()
     page.touch()
     expected = [new, "tests/contracts/test_page.py", "tests/contracts/test_root.py"]
     assert selector.select_contracts(["docs/page.md"], tmp_path) == expected
+    (tmp_path / "alias").symlink_to("docs")
+    assert selector.select_contracts(["alias/page.md"], tmp_path) == expected
     page.rename(page.with_name("renamed.md"))
     assert selector.select_contracts(["docs/page.md"], tmp_path) == expected
     assert selector.select_contracts(["docs/sub/new/page.md"], tmp_path) == [
@@ -473,9 +499,7 @@ def test_classifier_contract_output(tmp_path, readers, expected):
     (tmp_path / contract).parent.mkdir(parents=True)
     (tmp_path / contract).touch()
     if readers is not None:
-        (tmp_path / ".contract_readers.json").write_text(json.dumps({
-            "version": 1, "files": {contract: readers},
-        }))
+        write_map(tmp_path, {contract: readers})
     git = tmp_path / "git"
     git.write_text('#!/bin/sh\nif [ "$1" = diff ]; then printf "docs/index.md\\000"; fi\n')
     git.chmod(0o755)

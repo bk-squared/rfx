@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import argparse
 import ast
+import hashlib
 import json
 import sys
 import subprocess
@@ -150,7 +151,13 @@ def select_contracts(paths: Iterable[str], root: Path) -> list[str] | None:
         data = json.loads((root / ".contract_readers.json").read_text(encoding="utf-8"))
     except (OSError, ValueError, RecursionError):
         return None
-    if not isinstance(data, dict) or type(data.get("version")) is not int or data["version"] != 1:
+    if not isinstance(data, dict) or type(data.get("version")) is not int or data["version"] != 2:
+        return None
+    blobs = data.get("blobs")
+    if not isinstance(blobs, dict) or any(
+        not isinstance(blob, str) or len(blob) not in (40, 64)
+        or any(c not in "0123456789abcdef" for c in blob) for blob in blobs.values()
+    ):
         return None
     readers = data.get("files")
     if not isinstance(readers, dict) or any(
@@ -159,20 +166,30 @@ def select_contracts(paths: Iterable[str], root: Path) -> list[str] | None:
     ):
         return None
 
-    targets = set()
-    for path in paths:
-        if path and not is_code_path(path):
-            targets.add(path)
-            targets.update(parent.as_posix() + "/" for parent in Path(path).parents)
+    changed = {path for path in paths if path and not is_code_path(path)}
+    targets = set(changed)
+    resolved_root = root.resolve()
+    for path in changed:
+        resolved = (resolved_root / path).resolve()
+        if resolved.is_relative_to(resolved_root):
+            targets.add(resolved.relative_to(resolved_root).as_posix())
+    targets.update({parent.as_posix() + "/" for path in targets for parent in Path(path).parents})
     selected = []
     for file in (root / "tests/contracts").rglob("*.py"):
         if not file.is_file() or not (file.name.startswith("test_") or file.name.endswith("_test.py")):
             continue
         name = file.relative_to(root).as_posix()
-        if name not in readers or not targets.isdisjoint(readers[name]):
-            if any(char.isspace() for char in name):
-                return None
-            selected.append(name)
+        if name in readers and name in blobs and targets.isdisjoint(readers[name]):
+            source = file.read_bytes()
+            digest = hashlib.sha1 if len(blobs[name]) == 40 else hashlib.sha256
+            if digest(f"blob {len(source)}\0".encode() + source).hexdigest() == blobs[name]:
+                literals = _literal_paths(_candidates(ast.parse(source)), root, changed)
+                if not any(path == reader or directory and path.startswith(reader + "/")
+                           for reader, directory in literals for path in changed):
+                    continue
+        if any(char.isspace() for char in name):
+            return None
+        selected.append(name)
     return sorted(selected)
 
 

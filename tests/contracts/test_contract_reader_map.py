@@ -19,6 +19,54 @@ def test_measure_and_merge_contract_reads(tmp_path):
         "docs/sub/page.md": "nested",
         "scripts/run.py": 'open("docs/child.md").read()',
         "scripts/helper.py": "VALUE = 1",
+        "scripts/plugin.py": "",
+        "scripts/runner.py": "",
+        "library/source.py": "def scan(): return 42",
+        "library/bridge.py": "from library import source\ndef run(): return source.scan()",
+        "tests/contracts/conftest.py": """
+import pytest
+@pytest.fixture(scope="session")
+def shared():
+    return open("docs/fixture.md").read()
+""",
+        **{f"tests/contracts/test_shared_{n}.py": """
+from library.bridge import run
+def test_cached(shared):
+    assert shared == "fixture" and run() == 42
+""" for n in range(2)},
+        "tests/contracts/test_paths.py": """
+import subprocess
+def test_paths():
+    subprocess.run(["git", "ls-files", "--", "docs/research_notes", "docs/agent-memory"], check=True)
+""",
+        "tests/contracts/test_tree.py": """
+import subprocess
+def test_tree():
+    subprocess.run(["git", "ls-files", "-z"], check=True, capture_output=True)
+""",
+        "tests/contracts/test_env.py": """
+import subprocess, sys
+from pathlib import Path
+def test_env(tmp_path):
+    env = {"PYTHONPATH": str(Path("scripts").resolve())}
+    subprocess.run([sys.executable, "-m", "runner", "-p", "plugin"], cwd=tmp_path, env=env, check=True)
+""",
+        "tests/contracts/test_isolated.py": """
+import subprocess, sys
+def test_script():
+    subprocess.run([sys.executable, "-I", "-S", "scripts/run.py"], check=True)
+""",
+        "tests/contracts/test_walk.py": """
+import os
+def test_walk():
+    assert list(os.fwalk("docs/sub"))
+""",
+        "tests/contracts/test_cwd.py": """
+import subprocess
+from pathlib import Path
+def test_cwd():
+    subprocess.run(Path("/usr/bin/true"), cwd="alias", check=True)
+""",
         "rfx/__init__.py": "",
         "rfx/module.py": "",
         "tests/contracts/test_open.py": """
@@ -85,6 +133,7 @@ def test_import():
     run("git", "-c", "user.name=test", "-c", "user.email=test@example.invalid",
         "-c", "commit.gpgsign=false", "commit", "-qm", "fixture")
     (tmp_path / "untracked").touch()
+    (tmp_path / "alias").symlink_to("docs/sub")
     run(sys.executable, "-m", "compileall", "-q", "scripts/helper.py")
     (tmp_path / "scripts/helper.py").chmod(0o000)
     run(sys.executable, "-m", "pytest", "-p", "scripts.ci.contract_reader_map.plugin",
@@ -93,15 +142,34 @@ def test_import():
     run(sys.executable, "-m", "scripts.ci.contract_reader_map", "raw",
         "--shard-output", "shards/reads-1.json")
     run(sys.executable, "-m", "scripts.ci.contract_reader_map", "shards")
-    assert json.loads((tmp_path / ".contract_readers.json").read_text()) == {
-        "version": 1,
-        "rfx_commit": run("git", "rev-parse", "HEAD"),
-        "files": {
-            "tests/contracts/test_open.py": ["docs/body.md", "docs/fixture.md", "docs/page.md"],
-            "tests/contracts/test_list.py": ["scripts/"],
-            "tests/contracts/test_glob.py": ["docs/", "docs/sub/"],
-            "tests/contracts/test_child.py": ["docs/child.md", "scripts/run.py"],
-            "tests/contracts/test_cached.py": ["scripts/helper.py"],
-            "tests/contracts/test_import.py": [],
-        },
-    }
+    data = json.loads((tmp_path / ".contract_readers.json").read_text())
+    assert data["version"] == 2
+    assert data["rfx_commit"] == run("git", "rev-parse", "HEAD")
+    readers = data["files"]
+    assert data["blobs"] == {name: run("git", "rev-parse", f"HEAD:{name}") for name in readers}
+    for n in range(2):
+        assert {"library/bridge.py", "library/source.py", "docs/fixture.md"} <= set(
+            readers[f"tests/contracts/test_shared_{n}.py"]
+        )
+    assert {"docs/research_notes/", "docs/agent-memory/"} <= set(readers["tests/contracts/test_paths.py"])
+    assert "./" in readers["tests/contracts/test_tree.py"]
+    assert "docs/sub/" in readers["tests/contracts/test_cwd.py"]
+    assert "docs/sub/" in readers["tests/contracts/test_walk.py"]
+    assert {"scripts/", "scripts/runner.py", "scripts/plugin.py"} <= set(readers["tests/contracts/test_env.py"])
+    assert "scripts/" in readers["tests/contracts/test_isolated.py"]
+    assert readers["tests/contracts/test_open.py"] == [
+        "docs/body.md", "docs/fixture.md", "docs/page.md", "untracked",
+    ]
+    assert readers["tests/contracts/test_list.py"] == ["scripts/"]
+    assert readers["tests/contracts/test_glob.py"] == ["docs/", "docs/sub/"]
+    assert readers["tests/contracts/test_child.py"] == ["docs/child.md", "scripts/run.py"]
+    assert readers["tests/contracts/test_cached.py"] == ["scripts/helper.py"]
+    assert readers["tests/contracts/test_import.py"] == []
+    sys.path.insert(0, str(ROOT / "scripts/ci"))
+    try:
+        from select_notcode_tests import select_contracts
+    finally:
+        sys.path.pop(0)
+    selected = select_contracts(["docs/research_notes/note.md"], tmp_path)
+    assert {"tests/contracts/test_paths.py", "tests/contracts/test_tree.py"} <= set(selected)
+    assert "tests/contracts/test_shared_1.py" not in selected

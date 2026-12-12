@@ -9,27 +9,31 @@ from scripts.ci.changed_paths import is_code_path
 
 
 def merge(root, folders):
-    tracked = subprocess.check_output(["git", "ls-files", "-z"], cwd=root, text=True)
-    paths = set(tracked.split("\0")) - {""}
-    files = {path for path in paths if not is_code_path(path)}
-    parents = {parent.as_posix() for path in paths for parent in Path(path).parents}
-    directories = {name for name in parents if not is_code_path(name + "/")}
+    commit = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=root, text=True).strip()
+    tree = subprocess.check_output(["git", "ls-tree", "-rz", commit], cwd=root, text=True)
+    blobs = {}
+    directories = set()
+    for entry in tree.split("\0"):
+        if entry:
+            metadata, path = entry.split("\t", 1)
+            blobs[path] = metadata.split()[2]
+            directories.update(parent.as_posix() for parent in Path(path).parents)
     readers = {}
     for folder in folders:
         for raw in folder.rglob("reads-*.json"):
             for name, paths in json.loads(raw.read_text()).items():
                 selected = readers.setdefault(name, set())
                 for path in paths:
-                    if path in files:
+                    if path in directories:
+                        path += "/"
+                    if not is_code_path(path):
                         selected.add(path)
-                    elif path.rstrip("/") in directories:
-                        selected.add(path.rstrip("/") + "/")
     if not readers:
         raise ValueError("No contract measurements found")
-    commit = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=root, text=True).strip()
     return {
-        "version": 1,
+        "version": 2,
         "rfx_commit": commit,
+        "blobs": {name: blobs[name] for name in readers if name in blobs},
         "files": {name: sorted(paths) for name, paths in readers.items()},
     }
 
