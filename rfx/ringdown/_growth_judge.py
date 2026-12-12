@@ -42,7 +42,9 @@ GROWING_POLE_RULE = (
     "their tail share S_k through "
     "twice the judge horizon H (bar 1e-2); H is the larger of the record length "
     "and the hundredfold decay horizon of significant resolved decaying poles. "
-    "The band condition (1 + unit_tol)^(2H/D) <= 2 must hold. The count is "
+    "When the band condition (1 + unit_tol)^(2H/D) <= 2 fails, the judged poles' "
+    "tail share through 2H, bounded for every rate within the edge of the "
+    "identified one, must not exceed the bar. The count is "
     "reported and never judged; static poles are exempt. A pole the pencil "
     "resolves as growing is discarded and judged where the caller judges "
     "discarded poles")
@@ -60,6 +62,7 @@ class GrowingPoleJudgement(NamedTuple):
     share_per_bin: np.ndarray
     worst: tuple | None
     growing_share_per_bin: np.ndarray | None = None
+    edge_share_per_bin: np.ndarray | None = None
 
 
 def judge_growing_poles(model, n_record, freqs, denominator, *, unit_tol=1e-6,
@@ -91,13 +94,14 @@ def judge_growing_poles(model, n_record, freqs, denominator, *, unit_tol=1e-6,
     H, Hd, band = int(n_record), 0.0, math.nan
     share, worst = np.zeros(freqs.size), None
     positive_share = np.zeros(freqs.size)
+    edge_share = None
     grow, exempt = (growing_poles(model, n_record * model.dt, unit_tol)
                     if len(model.s) else ((), ()))
 
     def result(status, reason):
         return GrowingPoleJudgement(status, status == "pass", reason,
                                     len(grow), len(exempt), H, Hd, band, share, worst,
-                                    positive_share)
+                                    positive_share, edge_share)
 
     if (not np.isfinite(model.s).all() or not np.isfinite(model.c).all()
             or not np.isfinite(freqs).all()
@@ -149,16 +153,37 @@ def judge_growing_poles(model, n_record, freqs, denominator, *, unit_tol=1e-6,
         share = np.max(values, axis=(1, 2))
         if np.any(rate > 0):
             positive_share = np.max(values[:, rate > 0, :], axis=(1, 2))
+        if log_band > np.log(2.0):
+            edge = np.log1p(unit_tol) / model.D
+            r_hi = rate + edge
+            r_lo = np.minimum(rate - edge, -edge)
+            theta = np.angle(np.exp(1j * z.imag))
+            rho_lo = np.exp(r_lo)[None, :]
+            divisor = np.where(np.cos(theta) < rho_lo,
+                               np.abs(1.0 - rho_lo * np.exp(1j * theta)),
+                               np.abs(np.sin(theta)))
+            log_sum = np.minimum(
+                np.logaddexp(0., 2.0 * H * r_hi)[None, :] - np.log(divisor),
+                (2.0 * H * r_hi + np.log(-np.expm1(-2.0 * H * r_hi))
+                 - np.log(np.expm1(r_hi)))[None, :])
+            log_edge_amp = (np.log(model.dt)
+                            + np.maximum((n_record - model.n_ref) * r_hi,
+                                         (n_record - model.n_ref) * r_lo))[None, :]
+            log_edge = ((log_edge_amp + log_sum)[:, :, None] + np.log(np.abs(c))[None, :, :]
+                        - np.log(denominator[:, None, :]))
+            edge_share = np.max(np.exp(np.minimum(log_edge, log_max)), axis=(1, 2))
     f, k, ch = np.unravel_index(np.argmax(log_values), values.shape)
     worst = (float(s[k].imag / (2.0 * np.pi)), float(np.expm1(min(rate[k], log_max))),
              float(values[f, k, ch]))
-    if log_band > np.log(2.0):
+    if log_band > np.log(2.0) and not (
+            np.all(np.isfinite(log_edge) | np.isneginf(log_edge))
+            and np.max(log_edge) <= np.log(bar)):
         factor = f"{band:.12g}" if log_band <= log_max else f"exp({log_band:.12g})"
         setter = "record length"
         if horizon_pole is not None and math.ceil(Hd) >= n_record:
             p = model.s[horizon_pole]
             setter = f"pole {p.imag / (2*np.pi):.12g} Hz, decay per step={-p.real * model.dt:.12g}"
-        return result("cannot judge", f"decay horizon is longer than the identification resolves growth: H={H}, D={model.D}, band_factor={factor} > 2; H set by {setter}")
+        return result("cannot judge", f"decay horizon is longer than the identification resolves growth: H={H}, D={model.D}, band_factor={factor} > 2; H set by {setter}; growth-inclusive tail share {np.max(edge_share):.12g} > {bar:g} or non-finite")
     if np.any(np.isnan(log_values) | np.isposinf(log_values)):
         return result("cannot judge", "non-finite pole tail bound from zero divisor or denominator")
     if log_values[f, k, ch] > np.log(bar):
