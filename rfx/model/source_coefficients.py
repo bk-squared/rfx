@@ -174,7 +174,7 @@ def field_source_samples(waveform, n_steps, dt, *, dtype):
 
 
 def current_source_samples(grid, waveform_fn, n_steps, *, dtype):
-    """The current ``I(t)`` in amperes at the ``n_steps`` step times
+    """The current moment ``I(t)`` in A·m at the ``n_steps`` step times
     ``t = coefficient_dtype(n)*dt``, promoted by dt, before ``Cb/dV`` normalisation."""
     from rfx.sources._sampling import concrete_waveform_eval
     with concrete_waveform_eval(waveform_fn, grid.dt):
@@ -239,7 +239,7 @@ def make_current_source(grid: NonUniformGrid, position_ijk: Sequence[int], compo
                         waveform_fn: Callable[[float], float] | Callable[[jax.Array], jax.Array], n_steps: int, materials: MaterialArrays, amplitude_kind: str | None = None, *, dtype: DTypeLike = jnp.float32) -> tuple[int, int, int, str, jax.Array | np.ndarray]:
     """Create a properly normalized current source for non-uniform grid.
 
-    The waveform specifies CURRENT (Amperes). The E-field addition is:
+    The waveform specifies a current moment I·l (A·m). The E-field addition is:
     E += (dt/ε) × I_source / dV
     where dV is the E node's control volume: the PRIMAL per-cell width on
     the component's own axis and the DUAL spacing ``(d[k-1]+d[k])/2`` on the
