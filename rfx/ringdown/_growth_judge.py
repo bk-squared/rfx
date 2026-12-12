@@ -60,6 +60,7 @@ class GrowingPoleJudgement(NamedTuple):
     share_per_bin: np.ndarray
     worst: tuple | None
     growing_share_per_bin: np.ndarray | None = None
+    unresolved_tail_bound: dict | None = None
 
 
 def judge_growing_poles(model, n_record, freqs, denominator, *, unit_tol=1e-6,
@@ -75,6 +76,8 @@ def judge_growing_poles(model, n_record, freqs, denominator, *, unit_tol=1e-6,
     infinity marks an inactive channel. ``horizon_denominator`` defaults to
     that denominator; supply the unmasked values to preserve the model's
     decay horizon when excluding individual entries from the tail bound.
+    ``unresolved_tail_bound`` maps each judged unresolved pole's index in
+    ``model.s`` to its largest tail share over bins and channels.
     """
     from rfx.measurement.ringdown_tail import _pole_tails
     from rfx.ringdown import _static_pole
@@ -91,13 +94,14 @@ def judge_growing_poles(model, n_record, freqs, denominator, *, unit_tol=1e-6,
     H, Hd, band = int(n_record), 0.0, math.nan
     share, worst = np.zeros(freqs.size), None
     positive_share = np.zeros(freqs.size)
+    unresolved_bound = {}
     grow, exempt = (growing_poles(model, n_record * model.dt, unit_tol)
                     if len(model.s) else ((), ()))
 
     def result(status, reason):
         return GrowingPoleJudgement(status, status == "pass", reason,
                                     len(grow), len(exempt), H, Hd, band, share, worst,
-                                    positive_share)
+                                    positive_share, unresolved_bound)
 
     if (not np.isfinite(model.s).all() or not np.isfinite(model.c).all()
             or not np.isfinite(freqs).all()
@@ -149,6 +153,9 @@ def judge_growing_poles(model, n_record, freqs, denominator, *, unit_tol=1e-6,
         share = np.max(values, axis=(1, 2))
         if np.any(rate > 0):
             positive_share = np.max(values[:, rate > 0, :], axis=(1, 2))
+        unresolved_bound.update(
+            (int(index), float(np.max(values[:, j, :])))
+            for j, index in enumerate(growing) if classes[index] == 0)
     f, k, ch = np.unravel_index(np.argmax(log_values), values.shape)
     worst = (float(s[k].imag / (2.0 * np.pi)), float(np.expm1(min(rate[k], log_max))),
              float(values[f, k, ch]))

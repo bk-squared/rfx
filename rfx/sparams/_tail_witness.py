@@ -12,7 +12,8 @@ from typing import NamedTuple
 from rfx.ringdown import _identify, judge_growing_poles, _static_pole, _fit_residues, RingdownPole
 from rfx.measurement.record_end import (IdentificationOps, TailShareWitness,
                                          _pole_contributions as _record_pole_contributions,
-                                         _rounding_only_records, merge_growing_poles, record_end_error)
+                                         _rounding_only_records, merge_growing_poles, merge_undamped_poles,
+                                         record_end_error)
 
 _IDENTIFICATION = IdentificationOps(
     partial(_identify, svd="partial"), judge_growing_poles, _static_pole, _fit_residues, RingdownPole)
@@ -157,4 +158,5 @@ def combine_witness_details(*rows):
     worst = missing[0] if missing else max(rows, key=lambda row: row['db'])
     return {**worst, 'reason': '; '.join(row['reason'] for row in missing),
             'growing_poles': merge_growing_poles(*(row.get('growing_poles', ()) for row in rows)),
+            'undamped_poles': merge_undamped_poles(*(row.get('undamped_poles', ()) for row in rows)),
             'runs': rows}

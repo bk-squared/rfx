@@ -583,7 +583,11 @@ _POLE_RULE = (
     "with (1 + unit_tol)^(2H/D) <= 2. For each discarded growing or non-decaying "
     "sinusoidal pole: abs(DFT of its fitted term inside the identification "
     "window) / abs(whole-record plain DFT), per read bin and channel; "
-    "> 1e-2 is undetermined. Static poles are exempt from these checks."
+    "> 1e-2 is undetermined. Static poles are exempt from these checks. "
+    "undamped_poles names every non-static pole inside the resolution edge "
+    "(undamped within resolution): frequency, decay per step, Q, |residue| per "
+    "channel relative to that channel's whole-record peak, and the tail bound "
+    "judge_growing_poles gave it; it is a label and judges nothing."
 )
 
 
@@ -691,6 +695,46 @@ def _group_growing_poles(poles):
     return tuple(sorted(grouped, key=lambda row: row['growth_per_step'], reverse=True))
 
 
+def _group_undamped_poles(poles):
+    """Group undamped-within-resolution poles whose |f| agree within 1e-4."""
+    groups: list[list[dict]] = []
+    for pole in sorted(poles, key=lambda row: abs(row['frequency_hz'])):
+        f = abs(pole['frequency_hz'])
+        if groups and abs(f - abs(groups[-1][-1]['frequency_hz'])) <= 1e-4 * f:
+            groups[-1].append(pole)
+        else:
+            groups.append([pole])
+    grouped = []
+    for members in groups:
+        bounds = [row['tail_bound'] for row in members if row['tail_bound'] is not None]
+        decay = [row['decay_per_step'] for row in members]
+        heights: dict = {}
+        for row in members:
+            for name, value in row['height_per_channel'].items():
+                heights[name] = max(heights.get(name, 0.), value)
+        q = [row['q'] for row in members]
+        grouped.append(dict(
+            rule='undamped within resolution',
+            frequency_hz=abs(max(members, key=lambda row: max(row['height_per_channel'].values(), default=0.))['frequency_hz']),
+            decay_per_step=(min(decay), max(decay)), q=(min(q), max(q)),
+            height_per_channel=heights,
+            tail_bound=max(bounds) if bounds else None,
+            n_identified=len(members)))
+    return tuple(grouped)
+
+
+def merge_undamped_poles(*groups):
+    """Merge the undamped-within-resolution records of several runs."""
+    rows = []
+    for group in groups:
+        for row in group:
+            low, high = row['decay_per_step']
+            q_low, q_high = row['q']
+            for decay, q in ((low, q_high), (high, q_low)):
+                rows.append({**row, 'decay_per_step': decay, 'q': q})
+    return _group_undamped_poles(rows)
+
+
 def merge_growing_poles(*groups):
     """Merge the growing-pole records of several runs by the grouping one run uses."""
     return _group_growing_poles(tuple(pole for group in groups for pole in group))
@@ -719,6 +763,7 @@ class TailShareWitness(NamedTuple):
     record_end_error_second_per_entry: object = None
     growing_poles: tuple = ()
     echo_bound: object = None
+    undamped_poles: tuple = ()
 
 
 def _channel_tail_witness(records, dt, source_end, freqs, *, identification: IdentificationOps, freq_max, rounding_groups=None,
@@ -762,6 +807,7 @@ def _channel_tail_witness(records, dt, source_end, freqs, *, identification: Ide
     error = np.zeros(bins.size)
     contributions = {}
     growing_poles: list[dict] = []
+    undamped_poles: list[dict] = []
     drive_share = np.zeros(bins.size)
     dropped_names = [[] for _ in bins]
     kept_count = np.zeros(bins.size, dtype=int)
@@ -772,7 +818,7 @@ def _channel_tail_witness(records, dt, source_end, freqs, *, identification: Ide
                 if any(dropped_names) else [])
 
     def unavailable(status, reason):
-        return TailShareWitness(float('nan'), share + drive_share, float(bins[np.argmax(share + drive_share)]) if bins.size and np.any(share + drive_share) else float('nan'), status, reason, error, contributions, skipped_records=skipped, drive_share_per_bin=() if known_drives is None else drive_share, dropped_per_bin=dropped_rows(), growing_poles=_group_growing_poles(growing_poles))
+        return TailShareWitness(float('nan'), share + drive_share, float(bins[np.argmax(share + drive_share)]) if bins.size and np.any(share + drive_share) else float('nan'), status, reason, error, contributions, skipped_records=skipped, drive_share_per_bin=() if known_drives is None else drive_share, dropped_per_bin=dropped_rows(), growing_poles=_group_growing_poles(growing_poles), undamped_poles=_group_undamped_poles(undamped_poles))
 
     if records and len(skipped) == len(records):
         return unavailable('undetermined', 'every record is rounding only: ' + ', '.join(row['name'] for row in skipped))
@@ -893,6 +939,19 @@ def _channel_tail_witness(records, dt, source_end, freqs, *, identification: Ide
                                  if np.any(dropped) else growth)
                 if not growth_status.ok:
                     reasons.append(f"{label}: growing-pole judge {growth_status.status}: {growth_status.reason}")
+                bounds = growth_status.unresolved_tail_bound or {}
+                for k in np.flatnonzero(pole_classes(model) == 0):
+                    if _static_pole(model.pole(k), n*dt, 1e-6):
+                        continue
+                    pole_s = model.s[k]
+                    decay = float(-pole_s.real * dt)
+                    undamped_poles.append(dict(
+                        frequency_hz=float(pole_s.imag / (2 * np.pi)),
+                        decay_per_step=decay,
+                        q=float(abs(pole_s.imag) / (2 * abs(pole_s.real))) if pole_s.real else float('inf'),
+                        height_per_channel={name: float(abs(model.c[k, col]))
+                                            for col, name in enumerate(channel_names)},
+                        tail_bound=bounds.get(int(k))))
                 for rule, value in _pole_contributions(model, series, bins, window_denom, n*dt, identification=identification, growth=growth, growing_poles=growing_poles).items():
                     contributions[rule] = np.maximum(contributions.get(rule, np.zeros(len(bins))), value)
                     if rule == "kept non-static growing":
@@ -952,7 +1011,7 @@ def _channel_tail_witness(records, dt, source_end, freqs, *, identification: Ide
     worst = int(np.argmax(share))
     db = float(20 * np.log10(max(share[worst], np.finfo(float).tiny)))
     return TailShareWitness(db, share, float(bins[worst]),
-                            'pass' if share[worst] <= 1e-2 else 'fail', '; '.join(zero_reasons), error, contributions, skipped_records=skipped, drive_share_per_bin=() if known_drives is None else drive_share, dropped_per_bin=dropped_rows(), growing_poles=_group_growing_poles(growing_poles))
+                            'pass' if share[worst] <= 1e-2 else 'fail', '; '.join(zero_reasons), error, contributions, skipped_records=skipped, drive_share_per_bin=() if known_drives is None else drive_share, dropped_per_bin=dropped_rows(), growing_poles=_group_growing_poles(growing_poles), undamped_poles=_group_undamped_poles(undamped_poles))
 
 
 
