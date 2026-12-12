@@ -406,7 +406,8 @@ def write_map(root, files):
         for name in files if (root / name).exists()
     }
     (root / ".contract_readers.json").write_text(json.dumps({
-        "version": 2, "files": files, "blobs": blobs, "rfx_commit": "unrelated",
+        "version": 3, "dependencies": {name: {} for name in files},
+        "files": files, "blobs": blobs, "rfx_commit": "unrelated",
     }))
 
 
@@ -457,7 +458,12 @@ def test_measured_contract_readers(tmp_path):
     ]
 
 
-@pytest.mark.parametrize("contents", [None, "{", '{"version":2,"files":{}}', '{"version":1,"files":{"x":42}}'])
+@pytest.mark.parametrize("contents", [
+    None, "{", '{"version":1,"files":{"x":42}}', '{"version":2,"files":{},"blobs":{}}',
+    '{"version":3,"files":{},"blobs":{}}',
+    '{"version":3,"files":{"x":[]},"blobs":{},"dependencies":{}}',
+    '{"version":3,"files":{"x":[]},"blobs":{},"dependencies":{"x":{"helper":"bad"}}}',
+])
 def test_unusable_contract_map_runs_all(tmp_path, contents):
     if contents is not None:
         (tmp_path / ".contract_readers.json").write_text(contents)

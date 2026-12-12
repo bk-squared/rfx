@@ -13,6 +13,10 @@ def test_measure_and_merge_contract_reads(tmp_path):
     sources = {
         "docs/page.md": "page",
         "docs/fixture.md": "fixture",
+        "docs/g.txt": "shared child",
+        "library/constants.py": "VALUE = 17",
+        "library/local.py": "VALUE = 23",
+        "tests/contracts/shared_mutations.py": "VALUE = 5",
         "docs/body.md": "body",
         "docs/output.md": "",
         "docs/child.md": "child",
@@ -24,14 +28,19 @@ def test_measure_and_merge_contract_reads(tmp_path):
         "library/source.py": "def scan(): return 42",
         "library/bridge.py": "from library import source\ndef run(): return source.scan()",
         "tests/contracts/conftest.py": """
-import pytest
+import pytest, subprocess, sys
 @pytest.fixture(scope="session")
 def shared():
+    subprocess.run([sys.executable, "-c", "open('docs/g.txt').read()"], check=True)
     return open("docs/fixture.md").read()
 """,
         **{f"tests/contracts/test_shared_{n}.py": """
 from library.bridge import run
+from library.constants import VALUE
+from shared_mutations import VALUE as mutation
 def test_cached(shared):
+    import library.local
+    assert VALUE + library.local.VALUE + mutation == 45
     assert shared == "fixture" and run() == 42
 """ for n in range(2)},
         "tests/contracts/test_paths.py": """
@@ -143,7 +152,7 @@ def test_import():
         "--shard-output", "shards/reads-1.json")
     run(sys.executable, "-m", "scripts.ci.contract_reader_map", "shards")
     data = json.loads((tmp_path / ".contract_readers.json").read_text())
-    assert data["version"] == 2
+    assert data["version"] == 3
     assert data["rfx_commit"] == run("git", "rev-parse", "HEAD")
     readers = data["files"]
     assert data["blobs"] == {name: run("git", "rev-parse", f"HEAD:{name}") for name in readers}
@@ -151,6 +160,10 @@ def test_import():
         assert {"library/bridge.py", "library/source.py", "docs/fixture.md"} <= set(
             readers[f"tests/contracts/test_shared_{n}.py"]
         )
+    shared = {f"tests/contracts/test_shared_{n}.py" for n in range(2)}
+    assert all("docs/g.txt" in readers[name] for name in shared)
+    assert "docs/g.txt" not in readers["tests/contracts/test_open.py"]
+    assert all({"library/constants.py", "library/local.py"} <= set(readers[name]) for name in shared)
     assert {"docs/drafts/", "docs/scratchpad/"} <= set(readers["tests/contracts/test_paths.py"])
     assert "./" in readers["tests/contracts/test_tree.py"]
     assert "docs/sub/" in readers["tests/contracts/test_cwd.py"]
@@ -173,3 +186,14 @@ def test_import():
     selected = select_contracts(["docs/drafts/note.md"], tmp_path)
     assert {"tests/contracts/test_paths.py", "tests/contracts/test_tree.py"} <= set(selected)
     assert "tests/contracts/test_shared_1.py" not in selected
+    for path in ("tests/contracts/conftest.py", "tests/contracts/shared_mutations.py",
+                 "library/constants.py", "library/local.py", "docs/g.txt"):
+        blob = run("git", "rev-parse", f"HEAD:{path}")
+        assert all(data["dependencies"][name][path] == blob for name in shared)
+    assert not any(path.startswith("rfx/") for deps in data["dependencies"].values() for path in deps)
+    assert shared <= set(select_contracts(["docs/g.txt"], tmp_path))
+    helper = tmp_path / "tests/contracts/shared_mutations.py"
+    helper.write_text('VALUE = open("docs/new.md").read()')
+    assert shared <= set(select_contracts(["docs/new.md"], tmp_path))
+    helper.rename(helper.with_suffix(".old"))
+    assert shared <= set(select_contracts(["docs/new.md"], tmp_path))
