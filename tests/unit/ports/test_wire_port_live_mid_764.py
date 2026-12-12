@@ -163,6 +163,24 @@ def test_probe_helpers_use_live_run_midpoint():
     assert tuple(_wire_port_live_mid(grid, wp, None)) == (6, 6, 5)
 
 
+def test_eager_wire_dump_counts_only_live_edges(monkeypatch):
+    from rfx.core.yee import init_materials
+    from rfx.measurement import probes
+    from rfx.sources.sources import wire_port_from_entry
+    from rfx.stepping import probe_loop
+
+    sim = _build(False)
+    grid = sim._build_grid()
+    port = wire_port_from_entry(sim._ports[0])
+    mask = [jnp.zeros(grid.shape, dtype=bool) for _ in range(3)]
+    mask[2] = mask[2].at[6, 6, 4].set(True).at[6, 6, 5].set(True)
+    monkeypatch.setattr(probe_loop, 'run_probe_loop',
+                        lambda *a, **kw: (None, kw['sprobes']))
+    result = probes.extract_s_matrix_wire(grid, init_materials(grid.shape), [port], FREQS, 1,
+                                          pec_edge_masks=tuple(mask), return_vi_dump=True)
+    np.testing.assert_array_equal(result.port_cell_counts, [1])
+
+
 def test_graded_wire_keeps_transverse_pec_edges_and_live_midpoint():
     from rfx.model.conductors import realized_conductors
     from rfx.model.graded_ports import assemble_graded_ports

@@ -14,7 +14,7 @@ from typing import TYPE_CHECKING, NamedTuple
 if TYPE_CHECKING:
     from numpy.typing import DTypeLike
 
-from rfx.boundaries.depths import resolve_face_depths
+from rfx.boundaries.depths import FACES, FaceDepth, Kind, resolve_face_depths
 
 import jax
 import jax.numpy as jnp
@@ -87,6 +87,9 @@ class NonUniformGrid(NamedTuple):
     traced_cells: dict[str, tuple[int, int]] | None = None
     periodic_axes: str = ""
     domain: tuple[float, float, float] | None = None
+    pec_faces: frozenset[str] = frozenset()
+    pmc_faces: frozenset[str] = frozenset()
+    boundary_depths: tuple[FaceDepth, ...] | None = None
 
     @property
     def shape(self):
@@ -827,12 +830,25 @@ def make_nonuniform_grid(
             and not is_tracer(dz_profile) and snap != "declared"):
         from rfx.model.graded_admission import judge_declared_z
         judge_declared_z(float(domain[2]), float(np.sum(dz_profile)))
-    _pec = pec_faces or set()
-    _pmc = pmc_faces or set()
+    _pec = frozenset(pec_faces or ())
+    _pmc = frozenset(pmc_faces or ())
+    if (_pec | _pmc) - set(FACES):
+        raise ValueError("unknown PEC or PMC face")
+    if _pec & _pmc:
+        raise ValueError("PEC and PMC faces overlap")
+    if any(face[0] in periodic_axes for face in _pec | _pmc):
+        raise ValueError("PEC or PMC face on a periodic axis")
     boundary_depths = boundary_depths if boundary_depths is not None else resolve_face_depths(
         budget=cpml_layers, absorbing_axes="".join(a for a in cpml_axes if a not in periodic_axes),
         pec_faces=_pec, pmc_faces=_pmc, face_layers=face_layers, periodic_axes=periodic_axes,
     )
+    boundary_depths = tuple(boundary_depths)
+    pec_from_depths = frozenset(r.name for r in boundary_depths if r.kind == Kind.PEC)
+    pmc_from_depths = frozenset(r.name for r in boundary_depths if r.kind == Kind.PMC)
+    if pec_faces is not None and _pec != pec_from_depths:
+        raise ValueError("PEC faces contradict boundary depths")
+    if pmc_faces is not None and _pmc != pmc_from_depths:
+        raise ValueError("PMC faces contradict boundary depths")
     (pad_x_lo, pad_x_hi, pad_y_lo, pad_y_hi, pad_z_lo, pad_z_hi) = (
         record.realized for record in boundary_depths
     )
@@ -945,6 +961,7 @@ def make_nonuniform_grid(
                          z_lo=pad_z_lo, z_hi=pad_z_hi),
         nominal_cells=nominal_cells,
         traced_cells=traced_cells, periodic_axes=periodic_axes, domain=domain,
+        pec_faces=pec_from_depths, pmc_faces=pmc_from_depths, boundary_depths=boundary_depths,
     )
 
 

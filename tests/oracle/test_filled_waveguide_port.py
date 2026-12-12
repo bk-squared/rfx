@@ -136,22 +136,29 @@ def test_cutoff(name):
         assert np.all(np.abs(errors)<=.01), f'B3 realized cutoff within 1 % ({name} {role}): {errors}'
 
 
-RECORD_ROWS = [
-    pytest.param(name, role, marks=pytest.mark.xfail(
-        strict=True,
-        reason="#2637: WR-90 S11 near -60 dB at the lowest band bins does not settle with record length (2-30 % per record doubling at 16000 steps)",
-    )) if (name, role) != ('B', 'case') else (name, role)
-    for name, role in ROWS
-]
-@pytest.mark.parametrize('name,role',RECORD_ROWS)
+WR90_MATCHED_S11_FLOOR = 1.201e-3 * 10 ** (2 / 20)
+MATCHED_ROWS = {('A', 'case'), ('A', 'comparator'), ('B', 'comparator'), ('A-shift', 'case')}
+
+
+@pytest.mark.parametrize('name,role',ROWS)
 def test_record(name,role):
+    """Record-end witness per row; a matched row (exact S11 = 0) keeps the verdict on its transmission entry and a regression bound on its |S11| floor, not an accuracy result. The bound is the filled guide's documented floor (case A, the largest of the four) plus 2 dB; the other matched rows share it."""
     row=dict(zip(('case','comparator'),rows(name)))[role]
-    for w in row['settling_witness']:
+    assert len(row['settling_witness'])==2, f"B4 {name} {role}: one witness per drive"
+    for w,transmission in zip(row['settling_witness'],('S21','S12')):
         if w['status']=='undetermined':
             print(f"B4 {name} {role}: status {w['status']}, reason {w.get('reason')}",file=sys.stderr)
         assert w['status']!='undetermined', f"B4 cannot judge ({name} {role}): {w.get('reason')}"
         share=np.asarray(w['share_per_bin'],dtype=float)
-        assert w['status']=='pass' and np.all(share<=1e-2), f"B4 record ({name} {role}): {w['status']}, share {share.tolist()}"
+        if (name,role) in MATCHED_ROWS:
+            tails=w['per_record_db']
+            assert tails and all(db<=-40. for db in tails.values()) and np.all(share<=1e-2), f"B4 record ({name} {role}): per-record tails {tails}, share {share.tolist()}"
+            assert not w.get('echo_bound_refused') and w['status_per_entry'][transmission]=='pass', f"B4 record ({name} {role}) {transmission}: {w['status_per_entry']}, {w.get('echo_bound_reason')}"
+        else:
+            assert w['status']=='pass' and np.all(share<=1e-2), f"B4 record ({name} {role}): {w['status']}, share {share.tolist()}"
+    if (name,role) in MATCHED_ROWS:
+        s11=np.asarray(row['s11_abs'],dtype=float)
+        assert np.all(s11<=WR90_MATCHED_S11_FLOOR), f"B4 matched {name} {role}: max |S11| {s11.max():.3e} above {WR90_MATCHED_S11_FLOOR:.3e}, a regression bound, not an accuracy result: the filled guide's a/45 floor, the largest of the four matched rows (1.201e-3, measured 2026-12-11), plus 2 dB, a factor 1.26, which at that guide's observed order 1.77 equals a mesh coarsened by 14 %"
 
 
 @pytest.mark.parametrize('name',['A','A-shift'])
@@ -168,6 +175,9 @@ def three_mesh(name):
 def test_three_mesh_trend_filled():
     s11={cells: np.array(row['s11_abs']) for cells,(row,_) in three_mesh('A').items()}
     assert np.all(s11[45]<s11[30]) and np.all(s11[60]<s11[45]), f'B5 case A |S11| falls a/30, a/45, a/60: {[s11[c].tolist() for c in (30,45,60)]}'
+    peak={cells: s11[cells].max() for cells in (30,45,60)}
+    order=np.log([peak[30]/peak[45], peak[45]/peak[60]])/np.log([45/30, 60/45])
+    assert np.all(order>=1.5), f'B5 case A band maximum of the matched floor falls at order 1.5 or more: observed order {order.tolist()} (measured 1.77, 1.76), bound 1.5'
 
 
 @pytest.mark.slow

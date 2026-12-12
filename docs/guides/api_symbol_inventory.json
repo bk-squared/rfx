@@ -2180,6 +2180,17 @@
         "grid"
       ]
     },
+    "scattering_response": {
+      "kind": "function",
+      "params": [
+        "sim",
+        "result",
+        "theta",
+        "phi",
+        "phase_reference",
+        "freqs"
+      ]
+    },
     "select_epsilon_constrained": {
       "kind": "function",
       "params": [

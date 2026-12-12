@@ -70,6 +70,16 @@ print(result.snapshots["ez"].shape, axes.dims, axes.times_s[:2])
   `radiation_pattern(ff)` read it. RCS uses `compute_rcs(...)`. Both are
   covered in [Far-Field & Radar Cross Section](/rfx/measure/far-field-and-rcs/).
 
+`scattering_response(sim, result, theta, phi, phase_reference, freqs=None)`
+returns complex `F_theta`, `F_phi` in metres, normalized to the realized
+incident field at the physical primal grid node `phase_reference`. Angles
+are in radians in the global spherical basis. Use a uniform single-device
+3-D closed-box TF/SF scene with its NTFF surface outside the total-field
+box. The same function accepts `run()` and `forward()` results; differentiate
+`forward(eps_override=...)` with `jax.jvp` for permittivity sensitivities.
+Requested frequencies must be stored NTFF bins. The response reports the
+realized incidence vectors and cross-polar residual.
+
 ## `Result`
 
 `run()` returns a `Result` (a named tuple).

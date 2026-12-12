@@ -118,6 +118,7 @@ def test_workflow_and_classifier_wiring():
     assert selector.is_code_path("scripts/ci/select_notcode_tests.py")
 
 
+@pytest.mark.parametrize("branch", ["not-code", "test-only"])
 @pytest.mark.parametrize("collection,collect_status,count,group,status,expected,runs", [
     ("24/30 tests collected (some deselected) in 0.01s", 0, 24, 2, 0, 0, True),
     ("24 tests collected in 0.51s", 0, 24, 2, 0, 0, True),
@@ -132,7 +133,7 @@ def test_workflow_and_classifier_wiring():
     ("no tests collected (5 deselected)", 5, 0, 2, 5, 0, False),
     ("collection failed", 2, 0, 1, 0, 2, False),
 ])
-def test_notcode_branch_execution(tmp_path, collection, collect_status, count, group, status, expected, runs):
+def test_notcode_branch_execution(tmp_path, branch, collection, collect_status, count, group, status, expected, runs):
     """Execute the real shell branch with a recording pytest to check shards and exits."""
     fake = tmp_path / "pytest_stub.py"
     record = tmp_path / "calls.jsonl"
@@ -147,11 +148,17 @@ def test_notcode_branch_execution(tmp_path, collection, collect_status, count, g
         '    sys.exit(int(os.environ["COLLECT_STATUS"]))\n'
         'sys.exit(int(os.environ["STATUS"]))\n'
     )
-    script = notcode_step()["run"]
+    if branch == "not-code":
+        script = notcode_step()["run"]
+    else:
+        workflow = yaml.safe_load((ROOT / ".github/workflows/pr-tests.yml").read_text())
+        script = next(step["run"] for step in workflow["jobs"]["fast-suite"]["steps"]
+                      if step.get("name", "").startswith("Test-only head"))
     script = "\n".join(line for line in script.splitlines() if not line.strip().startswith("pytest tests/contracts "))
     script = script.replace("python -m pytest", f'"{sys.executable}" "{fake}"')
     result = subprocess.run(["bash", "-e", "-c", script], text=True, capture_output=True, env={
         **os.environ, "NOTCODE_TESTS": "tests/unit/test_reader.py" if (count != 24 or group != 1 or status != 0) else "",
+        "SELECTED_TESTS": "tests/unit/test_reader.py" if (count != 24 or group != 1 or status != 0) else "",
         "SHARD_GROUP": str(group), "RUNNER_TEMP": str(tmp_path),
         "CALLS": str(record), "COLLECTION": collection, "COLLECT_STATUS": str(collect_status), "STATUS": str(status),
     })
@@ -190,7 +197,7 @@ def test_classifier_emits_the_selection(tmp_path):
             **os.environ, "PATH": str(tmp_path) + os.pathsep + os.environ["PATH"],
             "PYTHON": sys.executable, "TMPDIR": str(tmp_path),
             "GITHUB_OUTPUT": str(output), "EVENT_NAME": "pull_request",
-            "BASE_SHA": "base", "HEAD_SHA": "head",
+            "BASE_SHA": "base", "HEAD_SHA": "head", "GITHUB_HEAD_REF": "feature/docs",
         }, check=True)
     lines = output.read_text().splitlines()
     assert "code_changed=false" in lines
@@ -296,3 +303,96 @@ def test_package_helpers_and_cycles(tmp_path):
     (tests / "bridge.py").write_text("import tests.unit")
     (tests / "test_user.py").write_text("from . import bridge")
     assert selector.select_tests(["docs/a.md"], tmp_path) == ["tests/unit/test_user.py"]
+
+
+def test_test_only_selects_changed_files_and_literal_contract_readers(tmp_path):
+    sources = {
+        "tests/unit/test_changed.py": "",
+        "tests/contracts/test_exact.py": 'PATH = "tests/unit/test_changed.py"',
+        "tests/contracts/test_parent.py": 'PATH = ROOT / "tests" / "unit"',
+        "tests/contracts/test_deleted.py": 'PATH = "tests/unit/test_deleted.py"',
+        "tests/contracts/test_sibling.py": 'PATH = "tests/other"',
+        "tests/unit/test_reader.py": 'PATH = "tests/unit/test_changed.py"',
+    }
+    for path, source in sources.items():
+        file = tmp_path / path
+        file.parent.mkdir(parents=True, exist_ok=True)
+        file.write_text(source)
+    assert selector.select_test_only([
+        "tests/unit/test_changed.py", "tests/unit/test_deleted.py", "docs/a.md",
+    ], tmp_path) == [
+        "tests/contracts/test_deleted.py", "tests/contracts/test_exact.py",
+        "tests/contracts/test_parent.py", "tests/unit/test_changed.py",
+    ]
+
+
+@pytest.mark.parametrize("paths,event,head_ref,reduced", [
+    (["tests/contracts/test_notcode_test_selector.py"], "pull_request", "feature/tests", True),
+    (["tests/deleted/test_removed.py"], "pull_request", "feature/tests", True),
+    (["tests/unit/test_a.py", "tests/conftest.py"], "pull_request", "feature/tests", False),
+    (["tests/unit/test_a.py", "pyproject.toml"], "pull_request", "feature/tests", False),
+    (["tests/unit/test_a.py"], "pull_request", "merge-train/batch", False),
+    (["tests/unit/test_a.py"], "merge_group", "feature/tests", False),
+    (["tests/unit/test_a.py"], "pull_request", "", False),
+])
+def test_test_only_classifier_policy(tmp_path, paths, event, head_ref, reduced):
+    import shutil
+    git = tmp_path / "git"
+    git.write_text(
+        f'#!{sys.executable}\nimport os, sys\n'
+        f'if sys.argv[1] == "diff":\n    sys.stdout.write({chr(0).join(paths) + chr(0)!r})\n'
+        f'else:\n    os.execv({shutil.which("git")!r}, ["git", *sys.argv[1:]])\n'
+    )
+    git.chmod(0o755)
+    output = tmp_path / "output"
+    result = subprocess.run(["bash", str(ROOT / "scripts/ci/classify_changes.sh")],
+        cwd=ROOT, text=True, capture_output=True, check=True, env={
+            **os.environ, "PATH": str(tmp_path) + os.pathsep + os.environ["PATH"],
+            "PYTHON": sys.executable, "GITHUB_OUTPUT": str(output),
+            "EVENT_NAME": event, "BASE_SHA": "origin/main", "HEAD_SHA": "HEAD",
+            "GITHUB_HEAD_REF": head_ref,
+        })
+    lines = output.read_text().splitlines()
+    assert ("test_only=true" in lines) is reduced, result.stdout
+    assert "code_changed=true" in lines
+    if reduced:
+        selected = next(line.removeprefix("selected_tests=") for line in lines if line.startswith("selected_tests="))
+        assert (paths[0] in selected.split()) is ("deleted" not in paths[0])
+        assert "branch=test-only" in result.stdout
+    else:
+        assert "branch=full" in result.stdout
+
+
+@pytest.mark.parametrize("path", [
+    "tests/conftest.py", "tests/helper.py", "tests/__init__.py", "tests/data.json",
+    "rfx/test_a.py", "validation/test_a.py", "examples/test_a.py",
+    "tests/test_a.py ", "pyproject.toml", "docs/conftest.py",
+])
+def test_test_only_rejects_other_observable_paths(path):
+    from changed_paths import test_only_changed
+    assert not test_only_changed(["tests/test_changed.py", path])
+
+
+@pytest.mark.parametrize("stage", ["classifier", "selector"])
+def test_test_only_errors_fail_open(tmp_path, stage):
+    git = tmp_path / "git"
+    git.write_text('#!/bin/sh\nprintf "tests/test_changed.py\\000"\n')
+    git.chmod(0o755)
+    python = tmp_path / "python"
+    python.write_text(
+        '#!/bin/sh\n'
+        + ('case "$1" in *select_notcode_tests.py) exit 2;; esac\n' if stage == "selector"
+           else 'case " $* " in *" --test-only "*) exit 2;; esac\n')
+        + 'echo true\n'
+    )
+    python.chmod(0o755)
+    output = tmp_path / "output"
+    result = subprocess.run(["bash", str(ROOT / "scripts/ci/classify_changes.sh")],
+        cwd=ROOT, text=True, capture_output=True, check=True, env={
+            **os.environ, "PATH": str(tmp_path) + os.pathsep + os.environ["PATH"],
+            "PYTHON": str(python), "GITHUB_OUTPUT": str(output),
+            "EVENT_NAME": "pull_request", "BASE_SHA": "base", "HEAD_SHA": "head",
+            "GITHUB_HEAD_REF": "feature/tests",
+        })
+    assert output.read_text().strip() == "code_changed=true"
+    assert "branch=full" in result.stdout

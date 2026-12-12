@@ -21,6 +21,33 @@ from tests._stated_plan import stated_plan
 pytestmark = pytest.mark.distributed
 
 
+def test_uniform_pole_coefficients_use_the_owned_input_rows():
+    from rfx.core.yee import EPS_0, init_materials
+
+    devices = jax.devices('cpu')[:2]
+    if len(devices) < 2:
+        pytest.skip('requires two CPU devices')
+    sim = Simulation(freq_max=10e9, domain=(.011, .006, .006), dx=.001,
+                     boundary='pec')
+    grid = sim._build_grid()
+    layout = Slab(grid.shape[0], 2)
+    mesh = Mesh(np.asarray(devices), ('x',))
+    x = np.arange(grid.shape[0], dtype=np.float32)
+    eps = np.broadcast_to((2. + x)[:, None, None], grid.shape).copy()
+    mats = init_materials(grid.shape)._replace(eps_r=jnp.asarray(eps))
+    inputs = stage_forward_materials(mats, layout, mesh, uniform=True)
+    poles = [DebyePole(0., 1e-11)]
+    masks = [jnp.ones(grid.shape, dtype=bool)]
+    coeffs, _ = setup.stage_dispersion(inputs, grid.dt, (poles, masks), grid,
+                                       layout, mesh, 'debye', uniform=True)
+    cb = np.asarray(coeffs.cb[1])
+    for rank, local in ((0, 3), (1, 1)):
+        global_x = rank * layout.nx_per_rank + local - 1
+        expected = grid.dt / (EPS_0 * (eps[global_x, 2, 2] + eps[global_x - 1, 2, 2]) / 2.)
+        np.testing.assert_allclose(cb[rank * layout.nx_local + local, 2, 2],
+                                   expected, rtol=1e-6)
+
+
 def scene(family='plain', scale=1):
     nx, ny, nz = 23 * scale, 12 * scale, 10 * scale
     dx = np.resize(np.array([.89, 1.07, .94, 1.13]), nx) * 1e-3
@@ -87,6 +114,21 @@ def build(s):
                              occupancy=s.occ, cpml=True, **kw)
 
 
+def test_cpml_faces_keep_native_depth_and_local_x_rows():
+    from rfx.boundaries.cpml import init_cpml
+
+    s = staged_scene(2)
+    actual = build(s).carry_init['cpml']
+    _, whole = init_cpml(s.grid)
+    for name in whole._fields:
+        shape = list(getattr(whole, name).shape)
+        if name.split('_')[-1][0] == 'x':
+            shape[0] *= 2
+        else:
+            shape[0] = 2 * s.layout.nx_local
+        assert getattr(actual, name).shape == tuple(shape), name
+
+
 @pytest.mark.parametrize('n', [2, 3])
 @pytest.mark.parametrize('family', ['plain', 'debye', 'lorentz'])
 def test_host_products_release_input_layout_copies(n, family):
@@ -106,7 +148,7 @@ def test_every_product_matches_per_slab(n, family, monkeypatch):
     """The eager reference avoids rounding changes from an outer jit."""
     s = staged_scene(n, family)
     if s.mesh.devices.flat[0].platform != 'cpu':
-        pytest.skip('GPU per-slab reference has the corner rounding defect')
+        pytest.skip('#2031: on GPU the eager per-slab reference and the traced products differ by rounding at the corners')
     actual = products(s)
     monkeypatch.setattr(setup, '_material_host_device', lambda *args, **kwargs: (None, 'traced inputs'))
     expected = products(s)
