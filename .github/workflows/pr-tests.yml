@@ -69,6 +69,7 @@ jobs:
     timeout-minutes: 5
     outputs:
       code_changed: ${{ steps.classify.outputs.code_changed }}
+      notcode_contracts: ${{ steps.classify.outputs.notcode_contracts }}
       notcode_tests: ${{ steps.classify.outputs.notcode_tests }}
       test_only: ${{ steps.classify.outputs.test_only }}
       selected_tests: ${{ steps.classify.outputs.selected_tests }}
@@ -324,11 +325,25 @@ jobs:
         # Then the tests that read a changed path run under the code branch's
         # own filter (default addopts); under 20 of them run unsplit in group 1.
         env:
+          NOTCODE_CONTRACTS: ${{ needs.changes.outputs.notcode_contracts }}
           NOTCODE_TESTS: ${{ needs.changes.outputs.notcode_tests }}
           SHARD_GROUP: ${{ matrix.group }}
         run: |
           echo "branch=not-code — contracts and selected readers: $NOTCODE_TESTS"
-          pytest tests/contracts -q -ra -p no:cacheprovider -o addopts="" -m "not gpu and not slow and not slow_physics and not docs_consistency" --strict-markers --splits 20 --group ${{ matrix.group }}
+          if [ "${NOTCODE_CONTRACTS:-all}" = all ]; then
+            pytest tests/contracts -q -ra -p no:cacheprovider -o addopts="" -m "not gpu and not slow and not slow_physics and not docs_consistency" --strict-markers --splits 20 --group ${{ matrix.group }}
+          elif [ "$NOTCODE_CONTRACTS" != none ]; then
+            read -r -a contracts <<< "$NOTCODE_CONTRACTS"
+            split=()
+            if [ "${#contracts[@]}" -ge 20 ]; then
+              split=(--splits 20 --group "$SHARD_GROUP")
+            fi
+            if [ "${#contracts[@]}" -ge 20 ] || [ "$SHARD_GROUP" -eq 1 ]; then
+              status=0
+              pytest "${contracts[@]}" -q -ra -p no:cacheprovider -o addopts="" -m "not gpu and not slow and not slow_physics and not docs_consistency" --strict-markers "${split[@]}" || status=$?
+              if [ "$status" -ne 0 ] && [ "$status" -ne 5 ]; then exit "$status"; fi
+            fi
+          fi
           if [ -n "$NOTCODE_TESTS" ]; then
             read -r -a selected_files <<< "$NOTCODE_TESTS"
             collection="$RUNNER_TEMP/notcode-collection.txt"

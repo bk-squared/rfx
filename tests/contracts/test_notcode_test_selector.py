@@ -5,6 +5,7 @@ from __future__ import annotations
 import importlib.util
 import json
 import os
+import shutil
 from pathlib import Path
 import subprocess
 import sys
@@ -154,10 +155,9 @@ def test_notcode_branch_execution(tmp_path, branch, collection, collect_status, 
         workflow = yaml.safe_load((ROOT / ".github/workflows/pr-tests.yml").read_text())
         script = next(step["run"] for step in workflow["jobs"]["fast-suite"]["steps"]
                       if step.get("name", "").startswith("Test-only head"))
-    script = "\n".join(line for line in script.splitlines() if not line.strip().startswith("pytest tests/contracts "))
     script = script.replace("python -m pytest", f'"{sys.executable}" "{fake}"')
     result = subprocess.run(["bash", "-e", "-c", script], text=True, capture_output=True, env={
-        **os.environ, "NOTCODE_TESTS": "tests/unit/test_reader.py" if (count != 24 or group != 1 or status != 0) else "",
+        **os.environ, "NOTCODE_CONTRACTS": "none", "NOTCODE_TESTS": "tests/unit/test_reader.py" if (count != 24 or group != 1 or status != 0) else "",
         "SELECTED_TESTS": "tests/unit/test_reader.py" if (count != 24 or group != 1 or status != 0) else "",
         "SHARD_GROUP": str(group), "RUNNER_TEMP": str(tmp_path),
         "CALLS": str(record), "COLLECTION": collection, "COLLECT_STATUS": str(collect_status), "STATUS": str(status),
@@ -201,6 +201,7 @@ def test_classifier_emits_the_selection(tmp_path):
         }, check=True)
     lines = output.read_text().splitlines()
     assert "code_changed=false" in lines
+    assert any(line.startswith("notcode_contracts=") for line in lines)
     selection = next(line for line in lines if line.startswith("notcode_tests="))
     assert {
         "tests/unit/autodiff/test_ad_surface_contract.py",
@@ -332,11 +333,12 @@ def test_test_only_selects_changed_files_and_literal_contract_readers(tmp_path):
     (["tests/unit/test_a.py", "tests/conftest.py"], "pull_request", "feature/tests", False),
     (["tests/unit/test_a.py", "pyproject.toml"], "pull_request", "feature/tests", False),
     (["tests/unit/test_a.py"], "pull_request", "merge-train/batch", False),
+    (["docs/index.md"], "pull_request", "merge-train/batch", False),
+    (["docs/index.md"], "merge_group", "feature/docs", False),
     (["tests/unit/test_a.py"], "merge_group", "feature/tests", False),
     (["tests/unit/test_a.py"], "pull_request", "", False),
 ])
 def test_test_only_classifier_policy(tmp_path, paths, event, head_ref, reduced):
-    import shutil
     git = tmp_path / "git"
     git.write_text(
         f'#!{sys.executable}\nimport os, sys\n'
@@ -396,3 +398,121 @@ def test_test_only_errors_fail_open(tmp_path, stage):
         })
     assert output.read_text().strip() == "code_changed=true"
     assert "branch=full" in result.stdout
+
+
+def write_map(root, files):
+    blobs = {
+        name: subprocess.check_output(["git", "hash-object", name], cwd=root, text=True).strip()
+        for name in files if (root / name).exists()
+    }
+    (root / ".contract_readers.json").write_text(json.dumps({
+        "version": 3, "dependencies": {name: {} for name in files},
+        "files": files, "blobs": blobs, "rfx_commit": "unrelated",
+    }))
+
+
+def test_contract_modes_and_stale_blobs(tmp_path):
+    contracts = tmp_path / "tests/contracts"
+    contracts.mkdir(parents=True)
+    mode = "tests/contracts/test_mode.py"
+    stale = "tests/contracts/test_stale.py"
+    (tmp_path / mode).write_text('def check(script): return os.access(ROOT / "scripts" / "ci" / script, os.X_OK)')
+    (tmp_path / stale).write_text("VALUE = 1")
+    write_map(tmp_path, {mode: [], stale: []})
+    assert selector.select_contracts(["scripts/ci/docs_hygiene.sh"], tmp_path) == [mode]
+    assert selector.select_contracts(["scripts/other.sh"], tmp_path) == []
+    (tmp_path / stale).write_text("VALUE = 2")
+    assert selector.select_contracts(["scripts/other.sh"], tmp_path) == [stale]
+
+
+def test_measured_contract_readers(tmp_path):
+    files = {
+        "tests/contracts/test_page.py": ["docs/page.md"],
+        "tests/contracts/test_tree.py": ["docs/sub/"],
+        "tests/contracts/test_root.py": ["./"],
+        "tests/contracts/test_empty.py": [],
+        "tests/contracts/test_removed.py": ["docs/page.md"],
+    }
+    new = "tests/contracts/more/test_new.py"
+    for name in [*files, new]:
+        if name.endswith("test_removed.py"):
+            continue
+        path = tmp_path / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.touch()
+    write_map(tmp_path, files)
+    page = tmp_path / "docs/page.md"
+    page.parent.mkdir()
+    page.touch()
+    expected = [new, "tests/contracts/test_page.py", "tests/contracts/test_root.py"]
+    assert selector.select_contracts(["docs/page.md"], tmp_path) == expected
+    (tmp_path / "alias").symlink_to("docs")
+    assert selector.select_contracts(["alias/page.md"], tmp_path) == expected
+    page.rename(page.with_name("renamed.md"))
+    assert selector.select_contracts(["docs/page.md"], tmp_path) == expected
+    assert selector.select_contracts(["docs/sub/new/page.md"], tmp_path) == [
+        new, "tests/contracts/test_root.py", "tests/contracts/test_tree.py",
+    ]
+    assert selector.select_contracts(["docs/subset/a.md"], tmp_path) == [
+        new, "tests/contracts/test_root.py",
+    ]
+
+
+@pytest.mark.parametrize("contents", [
+    None, "{", '{"version":1,"files":{"x":42}}', '{"version":2,"files":{},"blobs":{}}',
+    '{"version":3,"files":{},"blobs":{}}',
+    '{"version":3,"files":{"x":[]},"blobs":{},"dependencies":{}}',
+    '{"version":3,"files":{"x":[]},"blobs":{},"dependencies":{"x":{"helper":"bad"}}}',
+])
+def test_unusable_contract_map_runs_all(tmp_path, contents):
+    if contents is not None:
+        (tmp_path / ".contract_readers.json").write_text(contents)
+    assert selector.select_contracts(["docs/a.md"], tmp_path) is None
+
+
+@pytest.mark.parametrize("count,group,status,expected", [
+    (0, 1, 0, 0), (19, 1, 0, 0), (19, 2, 0, 0), (20, 2, 0, 0),
+    (21, 20, 5, 0), (1, 1, 1, 1), (20, 7, 2, 2),
+])
+def test_contract_shard_execution(count, group, status, expected):
+    paths = [f"tests/contracts/test_{i}.py" for i in range(count)]
+    script = 'pytest() { printf "%s\\n" "$@"\n return "$STATUS"\n}\n' + notcode_step()["run"]
+    result = subprocess.run(["bash", "-e", "-c", script], text=True, capture_output=True, env={
+        **os.environ, "SHARD_GROUP": str(group), "STATUS": str(status),
+        "NOTCODE_CONTRACTS": " ".join(paths) or "none", "NOTCODE_TESTS": "",
+    })
+    assert result.returncode == expected, result.stderr
+    args = result.stdout.splitlines()[1:]
+    if not count or (count < 20 and group != 1):
+        assert not args
+        return
+    assert args[:count] == paths
+    assert args[count:] == [
+        "-q", "-ra", "-p", "no:cacheprovider", "-o", "addopts=", "-m",
+        "not gpu and not slow and not slow_physics and not docs_consistency", "--strict-markers",
+    ] + (["--splits", "20", "--group", str(group)] if count >= 20 else [])
+
+
+@pytest.mark.parametrize("readers,expected", [
+    (None, "all"), (["docs/index.md"], "tests/contracts/test_page.py"), ([], "none"),
+])
+def test_classifier_contract_output(tmp_path, readers, expected):
+    ci = tmp_path / "scripts/ci"
+    ci.mkdir(parents=True)
+    for name in ("changed_paths.py", "select_notcode_tests.py", "classify_changes.sh"):
+        shutil.copy(ROOT / "scripts/ci" / name, ci)
+    contract = "tests/contracts/test_page.py"
+    (tmp_path / contract).parent.mkdir(parents=True)
+    (tmp_path / contract).touch()
+    if readers is not None:
+        write_map(tmp_path, {contract: readers})
+    git = tmp_path / "git"
+    git.write_text('#!/bin/sh\nif [ "$1" = diff ]; then printf "docs/index.md\\000"; fi\n')
+    git.chmod(0o755)
+    output = tmp_path / "output"
+    subprocess.run(["bash", str(ci / "classify_changes.sh")], check=True, cwd=tmp_path, env={
+        **os.environ, "PATH": str(tmp_path) + os.pathsep + os.environ["PATH"],
+        "PYTHON": sys.executable, "GITHUB_OUTPUT": str(output), "EVENT_NAME": "pull_request",
+        "BASE_SHA": "base", "HEAD_SHA": "head", "GITHUB_HEAD_REF": "feature/docs",
+    })
+    assert {f"notcode_contracts={expected}", "code_changed=false"} <= set(output.read_text().splitlines())

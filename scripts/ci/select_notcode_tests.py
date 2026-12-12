@@ -15,6 +15,8 @@ from __future__ import annotations
 
 import argparse
 import ast
+import hashlib
+import json
 import sys
 import subprocess
 from functools import lru_cache
@@ -143,6 +145,77 @@ def select_tests(paths: Iterable[str], root: Path) -> list[str]:
     return sorted(file for file in matched if entries[file][2])
 
 
+def _valid_blobs(blobs):
+    return isinstance(blobs, dict) and all(
+        path and "\0" not in path and not Path(path).is_absolute() and ".." not in Path(path).parts
+        and isinstance(blob, str) and len(blob) in (40, 64)
+        and all(c in "0123456789abcdef" for c in blob)
+        for path, blob in blobs.items()
+    )
+
+
+def select_contracts(paths: Iterable[str], root: Path) -> list[str] | None:
+    """Return measured readers and unmeasured files, or None for the full suite."""
+    try:
+        data = json.loads((root / ".contract_readers.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError, RecursionError):
+        return None
+    if not isinstance(data, dict) or type(data.get("version")) is not int or data["version"] != 3:
+        return None
+    blobs = data.get("blobs")
+    if not _valid_blobs(blobs):
+        return None
+    readers = data.get("files")
+    if not isinstance(readers, dict) or any(
+        not isinstance(items, list) or not all(isinstance(item, str) and item for item in items)
+        for items in readers.values()
+    ):
+        return None
+
+    dependencies = data.get("dependencies")
+    if (not isinstance(dependencies, dict) or dependencies.keys() != readers.keys()
+            or not all(map(_valid_blobs, dependencies.values()))):
+        return None
+
+    @lru_cache(maxsize=None)
+    def matches(path, blob):
+        file = root / path
+        try:
+            if not file.is_file() or not file.resolve().is_relative_to(resolved_root):
+                return False
+            source = file.read_bytes()
+        except (OSError, RuntimeError):
+            return False
+        digest = hashlib.sha1 if len(blob) == 40 else hashlib.sha256
+        return digest(f"blob {len(source)}\0".encode() + source).hexdigest() == blob
+
+    changed = {path for path in paths if path and not is_code_path(path)}
+    targets = set(changed)
+    resolved_root = root.resolve()
+    for path in changed:
+        resolved = (resolved_root / path).resolve()
+        if resolved.is_relative_to(resolved_root):
+            targets.add(resolved.relative_to(resolved_root).as_posix())
+    targets.update({parent.as_posix() + "/" for path in targets for parent in Path(path).parents})
+    selected = []
+    for file in (root / "tests/contracts").rglob("*.py"):
+        if not file.is_file() or not (file.name.startswith("test_") or file.name.endswith("_test.py")):
+            continue
+        name = file.relative_to(root).as_posix()
+        if name in readers and name in blobs and targets.isdisjoint(readers[name]):
+            if matches(name, blobs[name]) and all(
+                matches(path, blob) for path, blob in dependencies[name].items()
+            ):
+                literals = _literal_paths(_candidates(ast.parse(file.read_bytes())), root, changed)
+                if not any(path == reader or directory and path.startswith(reader + "/")
+                           for reader, directory in literals for path in changed):
+                    continue
+        if any(char.isspace() for char in name):
+            return None
+        selected.append(name)
+    return sorted(selected)
+
+
 def select_test_only(paths: Iterable[str], root: Path, head: str | None = None) -> list[str]:
     changed = {normalize(path) for path in paths if is_test_file(path)}
     if head:
@@ -171,6 +244,7 @@ def select_test_only(paths: Iterable[str], root: Path, head: str | None = None) 
 def main(argv: Sequence[str] | None = None) -> int:
     """Read arguments or a NUL-separated diff and print one selected file per line."""
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser.add_argument("--contracts", action="store_true")
     parser.add_argument("--test-only", action="store_true")
     parser.add_argument("--head")
     parser.add_argument("paths", nargs="*")
@@ -181,6 +255,10 @@ def main(argv: Sequence[str] | None = None) -> int:
     if args.stdin:
         paths.extend(sys.stdin.read().split("\0") if args.null else sys.stdin.read().splitlines())
     root = Path(__file__).resolve().parents[2]
+    if args.contracts:
+        contracts = select_contracts(paths, root)
+        print("all" if contracts is None else " ".join(contracts) or "none")
+        return 0
     selected = select_test_only(paths, root, args.head) if args.test_only else select_tests(paths, root)
     if selected:
         print("\n".join(selected))

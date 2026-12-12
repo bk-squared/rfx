@@ -79,6 +79,7 @@ CODE_DIRECTORIES: tuple[str, ...] = (
 #: A changed file at exactly one of these paths is code.
 CODE_FILES: frozenset[str] = frozenset(
     {
+        ".contract_readers.json",
         "pyproject.toml",
         "conftest.py",
         "MANIFEST.in",
