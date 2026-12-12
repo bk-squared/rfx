@@ -154,6 +154,20 @@ class TestStackup:
             if layer.material == "copper":
                 assert round(box.corner_lo[2], 15) in faces
 
+    def test_conductivity_threshold_classifies_sheet_layers(self, monkeypatch):
+        from rfx import Simulation
+        from rfx.api._spec import MATERIAL_LIBRARY
+
+        threshold = Simulation._PEC_SIGMA_THRESHOLD
+        for name, sigma in (("under_threshold", threshold * 0.5),
+                            ("at_threshold", threshold),
+                            ("over_threshold", threshold * 1.5)):
+            monkeypatch.setitem(MATERIAL_LIBRARY, name, {"eps_r": 1.0, "sigma": sigma})
+        stack = Stackup([PCBLayer(0.001, name) for name in
+                         ("under_threshold", "at_threshold", "over_threshold")])
+        shapes = stack.to_shapes()
+        assert [box.corner_lo[2] == box.corner_hi[2] for box, _ in shapes] == [False, True, True]
+
     def test_conductor_layers_are_sheet_declarations(self, simple_stackup):
         """Every copper layer is a zero-thickness Box (a sheet, #931)."""
         for layer, (box, mat) in zip(simple_stackup.layers,

@@ -66,3 +66,25 @@ def test_growing_pole_does_not_overflow_and_keeps_the_original_origin():
     with np.errstate(over="raise", invalid="raise", divide="raise"):
         fitted = _fit_mode_amplitudes(signal, np.array([growth + 1j * omega]), dt)
     np.testing.assert_allclose(fitted, [np.exp(-700)], rtol=1e-10, atol=0)
+
+
+def test_damped_complex_modes_keep_unpaired_negative_pole():
+    dt = 1e-11
+    time = np.arange(256) * dt
+    decay = 1e8
+    positive = np.exp(0.4j)
+    paired_negative = 0.5 * np.exp(-0.2j)
+    unpaired_negative = 0.7 * np.exp(0.8j)
+    signal = np.exp(-decay * time) * (
+        positive * np.exp(2j * np.pi * 1e9 * time)
+        + paired_negative * np.exp(-2j * np.pi * 1e9 * time)
+        + unpaired_negative * np.exp(-2j * np.pi * 2e9 * time)
+    )
+    modes = sorted(matrix_pencil(signal, dt, 0.8e9, 2.2e9, decimate=False), key=lambda m: m.freq)
+    assert len(modes) == 2
+    for mode, freq, coefficient in zip(modes, [1e9, 2e9], [positive, unpaired_negative]):
+        assert mode.freq == pytest.approx(freq, rel=1e-7)
+        assert mode.decay == pytest.approx(decay, rel=1e-7)
+        assert mode.Q == pytest.approx(np.pi * freq / decay, rel=1e-7)
+        assert mode.amplitude == pytest.approx(abs(coefficient), rel=1e-7)
+        assert np.angle(np.exp(1j * (mode.phase - np.angle(coefficient)))) == pytest.approx(0, abs=1e-7)

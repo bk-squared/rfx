@@ -224,6 +224,18 @@ def test_plot_creates_figure():
     plt.close(fig)
 
 
+def test_plot_frequency_coordinates_are_ghz():
+    pytest.importorskip("matplotlib")
+    import matplotlib.pyplot as plt
+
+    freqs = np.array([1e9, 2.5e9, 9e9])
+    eps = np.array([2 - 0.1j, 2 - 0.2j, 2 - 0.3j])
+    fig = plot_material_fit(freqs, eps, eps)
+    for ax in fig.axes:
+        np.testing.assert_allclose(ax.lines[0].get_xdata(), [1.0, 2.5, 9.0])
+    plt.close(fig)
+
+
 
 def test_debye_pole_types():
     """Verify returned poles are DebyePole NamedTuples."""

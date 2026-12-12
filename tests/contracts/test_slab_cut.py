@@ -61,6 +61,30 @@ def test_fill_has_exact_declared_policies():
     assert {kind: tuple(fill) for kind, fill in FILL.items()} == POLICIES
 
 
+def test_material_component_increments_have_zero_padding():
+    from collections import namedtuple
+    from rfx.core.yee import init_materials, init_state
+    from rfx.stepping.slab_wrap import split
+
+    devices = jax.devices('cpu')[:2]
+    if len(devices) < 2:
+        pytest.skip('requires two CPU devices')
+    layout = Slab(11, 2)
+    mesh = Mesh(np.asarray(devices), ('x',))
+    shape = (11, 2, 3)
+    value = jnp.full(shape, 3., dtype=jnp.float32)
+    components = namedtuple('Components', ('eps_lumped', 'mu_wire'))((value,), (value,))
+    materials = init_materials(shape)._replace(components=components)
+    invariants, _ = split({'materials': materials}, {'fdtd': init_state(shape)},
+                          layout, mesh, waveforms=None)
+    for rows in (invariants['materials'].components.eps_lumped[0],
+                 invariants['materials'].components.mu_wire[0]):
+        rows = np.asarray(rows).reshape(2, layout.nx_local, 2, 3)
+        np.testing.assert_array_equal(rows[0, 0], 0.)
+        np.testing.assert_array_equal(rows[1, -2:], 0.)
+        np.testing.assert_array_equal(rows[1, 1], 3.)
+
+
 def test_closed_over_concrete_array_can_be_staged_during_a_trace():
     layout = Slab(11, 2)
     mesh = Mesh(np.array(jax.devices('cpu')[:2]), ('x',))

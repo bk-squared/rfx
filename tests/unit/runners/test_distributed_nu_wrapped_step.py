@@ -58,9 +58,9 @@ def single(data, steps):
     return result['time_series'], result['state']
 
 
-def several(data, steps, devices, *, edge_masks=None, **kw):
+def several(data, steps, devices, *, selected=None, edge_masks=None, **kw):
     grid, mat, occ, sources, probes = data
-    selected = host_devices(devices)
+    selected = host_devices(devices) if selected is None else selected
     mesh = Mesh(np.asarray(selected), ('x',))
     sg = build_sharded_nu_grid(grid, devices)
     result = run_nonuniform_distributed_pec(sg, stage_forward_materials(mat, sg.layout, mesh),
@@ -209,16 +209,18 @@ def test_one_slab(row, kind, monkeypatch):
 @pytest.mark.parametrize('on', [False, True], ids=['off', 'on'])
 @pytest.mark.parametrize('row', ['none', '0.2', '0.5', '0.8', 'random'])
 def test_p4_within_cross_trace_bars(row, on, steps, devices):
+    selected = host_devices(devices)
     data = scene(row, on, steps)
-    assert_cross_trace_bars(single(data, steps), several(data, steps, devices), data[0].dt)
+    assert_cross_trace_bars(single(data, steps), several(data, steps, devices, selected=selected), data[0].dt)
 
 
 @pytest.mark.parametrize('row,on', [('none', False), ('0.2', False), ('random', True)],
                          ids=['none', 'U-0.2', 'D-random'])
 def test_two_vs_three_bitwise(row, on):
     """The wrapped two- and three-device probes and all final fields agree."""
+    three_devices = host_devices(3)
     data = scene(row, on, 60)
-    two, three = several(data, 60, 2), several(data, 60, 3)
+    two, three = several(data, 60, 2), several(data, 60, 3, selected=three_devices)
     assert np.array_equal(np.asarray(two[0]), np.asarray(three[0])), 'probes'
     for field in FIELDS:
         assert np.array_equal(np.asarray(getattr(two[1], field)),
@@ -513,9 +515,10 @@ def pole_law(one, several):
 @pytest.mark.parametrize('name', ['S1', 'S2', 'lorentz'])
 def test_pole_two_vs_three_bitwise_and_bars(name):
     """An earlier measurement on S2 found 10 ULP of the peak at step 57, with a law ratio ~0.5 (Mac 0.48)."""
+    three_devices = host_devices(3)
     one = pole_scene(name).run(n_steps=60)
     two = pole_scene(name).run(n_steps=60, devices=host_devices(2))
-    three = pole_scene(name).run(n_steps=60, devices=host_devices(3))
+    three = pole_scene(name).run(n_steps=60, devices=three_devices)
     assert_bits((two.time_series, two.state), (three.time_series, three.state))
     for result in (two, three):
         e, h, dft = pole_metrics(one.time_series, result.time_series, float(one.dt))
@@ -822,9 +825,10 @@ def test_graded_cpml_runs_on_wrapped_equal_values(monkeypatch):
 
 
 def test_graded_cpml_three_devices_equal_values():
+    three_devices = host_devices(3)
     sim = graded_cpml_box()
     one = sim.run(n_steps=200, skip_preflight=True).time_series
-    three = sim.run(n_steps=200, devices=host_devices(3), skip_preflight=True).time_series
+    three = sim.run(n_steps=200, devices=three_devices, skip_preflight=True).time_series
     assert np.array_equal(np.asarray(one), np.asarray(three)), _probe_ulp(one, three)
 
 

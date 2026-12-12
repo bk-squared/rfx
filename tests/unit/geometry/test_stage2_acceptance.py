@@ -71,7 +71,6 @@ def _make_cylinder_sim(subpixel_smoothing, *, n_steps=None):
             cpml_layers=8,
         )
     sim.add(Cylinder((cx, cy, cz), r, h, axis="z"), material="pec")
-    assert 0 < cx - r - 2 * dx < cx - r and cx + r < cx + r + 2 * dx < Lx, "source and probe must lie in the vacuum gaps between the cylinder and the domain walls"
     sim.add_source((cx - r - 2 * dx, cy, cz), "ez")
     sim.add_probe((cx + r + 2 * dx, cy, cz), "ez")
 

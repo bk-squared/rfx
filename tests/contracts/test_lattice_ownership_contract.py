@@ -169,12 +169,13 @@ def test_volume_box_through_the_api_has_walls_on_both_drawn_planes():
                      boundary="pec", dx=dx)
     lo = (0.002, 0.003, 0.004)
     hi = (0.006, 0.007, 0.005)
-    assert hi[2] - lo[2] == pytest.approx(dx), "The volume box is one cell thick in z"
     sim.add(Box(lo, hi), material="pec")
     grid = sim._build_grid()
     pec_mask = sim._assemble_materials(grid)[3]
     assert pec_mask is not None
     masks = realized_pec_edge_masks(pec_mask)
+    z_planes = realized_wall_planes(masks, 2)
+    assert z_planes[-1] - z_planes[0] == 1, "The realized volume box is one cell thick in z"
     i_lo = grid.position_to_index(lo)
     i_hi = grid.position_to_index(hi)
     for ax in range(3):

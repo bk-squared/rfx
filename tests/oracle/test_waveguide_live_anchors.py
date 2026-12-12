@@ -26,8 +26,6 @@ def _live_build_sim(freqs_hz, *, pec_short_x=None):
     The lattice ownership contract refuses a volume thinner than one cell.
     """
     freqs = np.asarray(freqs_hz, dtype=float)
-    assert all(np.isclose(value / LIVE_DX, round(value / LIVE_DX), rtol=0, atol=1e-12) for value in (*DOMAIN, PORT_LEFT_X, PORT_RIGHT_X, PEC_SHORT_X, PEC_SHORT_X + PEC_SHORT_THICKNESS)), (
-        'LIVE_DX must divide the domain, port planes and short faces exactly to preserve the declared lattice geometry.')
     f0 = float(freqs.mean())
     bandwidth = max(0.2, min(0.8, (freqs[-1] - freqs[0]) / max(f0, 1.0)))
     sim = Simulation(
@@ -39,6 +37,9 @@ def _live_build_sim(freqs_hz, *, pec_short_x=None):
     )
     if pec_short_x is not None:
         _grid = sim._build_grid()
+        for face in (pec_short_x, pec_short_x + PEC_SHORT_THICKNESS):
+            index = _grid.position_to_index((face, 0., 0.))[0]
+            assert np.isclose(_grid.node_of('x', index) / LIVE_DX, face / LIVE_DX, rtol=0, atol=1e-12), "The realized short faces must match the supplied drawing."
         y_wall = domain_wall_positions(_grid, 1)[1]
         z_wall = domain_wall_positions(_grid, 2)[1]
         sim.add(

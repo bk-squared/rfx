@@ -109,6 +109,7 @@ from rfx.measurement.farfield import (
 from rfx.current_moments import current_moment_far_field
 from rfx.measurement.rcs import compute_rcs
 from rfx.rcs import compute_rcs_jax, RCSResult, ScatteringResponse
+from rfx.measurement.scattering import scattering_response
 from rfx.antenna import (
     antenna_gain, antenna_gain_dB, antenna_efficiency,
     half_power_beamwidth, front_to_back_ratio,
@@ -273,7 +274,7 @@ __all__ = [
     "extract_waveguide_s_matrix", "extract_waveguide_sparams",
     "extract_waveguide_s11", "extract_waveguide_s21",
     "extract_s_matrix_wire", "compute_floquet_s_params",
-    "compute_rcs", "compute_rcs_jax", "RCSResult", "ScatteringResponse",
+    "compute_rcs", "compute_rcs_jax", "RCSResult", "ScatteringResponse", "scattering_response",
     "DebyePole", "LorentzPole", "RelativeStrength", "drude_pole", "lorentz_pole",
     "LorentzPoleMap", "drude_pole_map", "lorentz_pole_map",
     "ThinConductor", "MATERIAL_LIBRARY",

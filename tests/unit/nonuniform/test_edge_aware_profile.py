@@ -565,3 +565,10 @@ def test_invalid_ratio_and_end_cells_are_refused_before_construction(monkeypatch
     with pytest.raises(ValueError) as caught:
         edge_aware_profile(0.0, 0.01, 0.001, **kwargs)
     assert str(caught.value) == message
+
+
+def test_profile_nodes_start_at_lo_and_increase():
+    profile = edge_aware_profile(2e-3, 12e-3, 1e-3, boundary_cell=1e-3,
+                                 sheet_edges=[SheetEdge(6.4e-3, -1)])
+    assert profile.nodes[0] == pytest.approx(2e-3)
+    assert np.all(np.diff(profile.nodes) > 0)

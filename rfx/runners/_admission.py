@@ -226,8 +226,13 @@ def _soft(port) -> bool:
     return is_soft_source(port)
 
 
+def _declared_drive_groups(sim):
+    from rfx._declarations import drive_groups
+    return dict(drive_groups(sim, include_passive=True))
+
+
 def _ports(sim, *, extent: bool | None = None, excite: bool | None = None):
-    return [p for p in sim._ports if not _soft(p)
+    return [p for p in _declared_drive_groups(sim)["_ports"] if not _soft(p)
             and (extent is None or (p.extent is not None) == extent)
             and (excite is None or bool(p.excite) == excite)]
 
@@ -323,26 +328,26 @@ DETECTORS: dict[Row, Callable] = {
     ("_thin_conductors", "surface_impedance"): lambda sim: any(
         _thin(c) == "surface_impedance" for c in sim._thin_conductors),
     ("_pinned_sheets", "pec_sheet"): lambda sim: bool(sim._pinned_sheets),
-    ("_ports", "source"): lambda sim: any(_soft(p) for p in sim._ports),
+    ("_ports", "source"): lambda sim: any(_soft(p) for p in _declared_drive_groups(sim)["_ports"]),
     ("_ports", "amplitude_kind"): lambda sim: any(
-        _soft(p) and p.amplitude_kind == "current" for p in sim._ports),
+        _soft(p) and p.amplitude_kind == "current" for p in _declared_drive_groups(sim)["_ports"]),
     ("_ports", "lumped_port"): lambda sim: bool(_ports(sim, extent=False, excite=True)),
     ("_ports", "passive_port"): lambda sim: bool(_ports(sim, excite=False)),
     ("_ports", "wire_port"): lambda sim: bool(_ports(sim, extent=True)),
-    ("_msl_ports", "msl_port"): lambda sim: bool(sim._msl_ports),
-    ("_waveguide_ports", "waveguide_port"): lambda sim: bool(sim._waveguide_ports),
+    ("_msl_ports", "msl_port"): lambda sim: bool(_declared_drive_groups(sim)["_msl_ports"]),
+    ("_waveguide_ports", "waveguide_port"): lambda sim: bool(_declared_drive_groups(sim)["_waveguide_ports"]),
     ("_waveguide_ports", "n_modes"): lambda sim: any(
-        p.n_modes > 1 for p in sim._waveguide_ports),
-    ("_coaxial_ports", "coax_port"): lambda sim: bool(sim._coaxial_ports),
-    ("_floquet_ports", "floquet_port"): lambda sim: bool(sim._floquet_ports),
+        p.n_modes > 1 for p in _declared_drive_groups(sim)["_waveguide_ports"]),
+    ("_coaxial_ports", "coax_port"): lambda sim: bool(_declared_drive_groups(sim)["_coaxial_ports"]),
+    ("_floquet_ports", "floquet_port"): lambda sim: bool(_declared_drive_groups(sim)["_floquet_ports"]),
     ("_floquet_ports", "scan_angle"): lambda sim: any(
-        _differs(p.scan_theta, 0.0) for p in sim._floquet_ports),
+        _differs(p.scan_theta, 0.0) for p in _declared_drive_groups(sim)["_floquet_ports"]),
     ("_lumped_rlc", "R"): lambda sim: any(
         not _series_with_inductor(e) for e in sim._lumped_rlc),
     ("_lumped_rlc", "series_RL"): lambda sim: any(
         _series_with_inductor(e) for e in sim._lumped_rlc),
-    ("_tfsf", "plane_wave"): lambda sim: sim._tfsf is not None and not sim._tfsf.closed_box,
-    ("_tfsf", "closed_box"): lambda sim: sim._tfsf is not None and sim._tfsf.closed_box,
+    ("_tfsf", "plane_wave"): lambda sim: bool(_declared_drive_groups(sim)["_tfsf"]) and not sim._tfsf.closed_box,
+    ("_tfsf", "closed_box"): lambda sim: bool(_declared_drive_groups(sim)["_tfsf"]) and sim._tfsf.closed_box,
     ("_refinement", "slab"): lambda sim: sim._refinement is not None,
     ("_refinement", "relaxed_validation"): _relaxed_validation,
     ("_boundary", "cpml"): lambda sim: sim._boundary == "cpml" and _absorber(sim),
@@ -952,9 +957,9 @@ LANE_GATES: dict[str, dict[Row, Callable | dict]] = {
                 for a in 'xyz')),
         'no TF/SF': lambda sim, grid, args: sim._tfsf is None,
         'exactly one coax port': lambda sim, grid, args: len(sim._coaxial_ports) == 1,
-        "face='top' or 'bottom'": lambda sim, grid, args: all(p.face in ('top', 'bottom') for p in sim._coaxial_ports),
+        "face='top' or 'bottom'": lambda sim, grid, args: all(p.face in ('top', 'bottom') for p in _declared_drive_groups(sim)["_coaxial_ports"]),
         'no other S-port family': lambda sim, grid, args: not (
-            sim._msl_ports or sim._waveguide_ports or sim._floquet_ports or any(p.impedance > 0 for p in sim._ports)),
+            sim._msl_ports or sim._waveguide_ports or sim._floquet_ports or any(p.impedance > 0 for p in _declared_drive_groups(sim)["_ports"])),
         'no conformal_pec': lambda sim, grid, args: not (args.get('conformal_pec') or sim._boundary_spec.conformal_faces()),
         'no subpixel_smoothing': lambda sim, grid, args: not args.get('subpixel_smoothing'),
         'no eps_override': lambda sim, grid, args: args.get('eps_override') is None,
@@ -1306,7 +1311,7 @@ def default_run_forms_s(sim, *, devices=None):
         return not sim._uses_nonuniform_mesh and sim._refinement is None and (devices is None or len(devices) == 1)
     ports = [p for p in sim._ports if p.is_port]
     if (not ports or sim._refinement is not None
-            or any(p.is_soft_source for p in sim._ports)):
+            or any(p.is_soft_source for p in _declared_drive_groups(sim)["_ports"])):
         return False
     if devices is not None and len(devices) > 1:
         if sim._uses_nonuniform_mesh and any(not p.excite for p in ports):
@@ -1335,7 +1340,7 @@ def s_drive_inventory(sim):
 
 def refuse_foreign_s_drives(sim):
     """A non-impedance drive fires in every column of a lumped/wire scan."""
-    if not any(p.is_port for p in sim._ports):
+    if not any(p.is_port for p in _declared_drive_groups(sim)["_ports"]):
         return
     foreign = [(kind, label) for kind, label in s_drive_inventory(sim)
                if kind not in {"lumped", "wire"}]
@@ -1360,7 +1365,7 @@ def require_isolated_s_drive(sim, *, implicit=False, fields_only=False):
             f"driven ports: {names}. Set amplitude 0.0 on all but one, or use "
             "compute_waveguide_s_matrix() for the full matrix, with every port's amplitude nonzero."
         )
-    if not sim._waveguide_ports and not any(p.is_port for p in sim._ports):
+    if not sim._waveguide_ports and not any(p.is_port for p in _declared_drive_groups(sim)["_ports"]):
         return True
     excited = s_drive_inventory(sim)
     family = {"waveguide"} if sim._waveguide_ports else {"lumped", "wire"}
@@ -1395,7 +1400,7 @@ def graded_lumped_default_s(sim):
     """
     ports = [p for p in sim._ports if p.is_port]
     if (not ports or any(p.extent is not None for p in ports)
-            or any(p.is_soft_source for p in sim._ports) or sim._periodic_axes
+            or any(p.is_soft_source for p in _declared_drive_groups(sim)["_ports"]) or sim._periodic_axes
             or not any(p.excite for p in ports)):
         return False
     isolated = require_isolated_s_drive(sim, implicit=True)
@@ -1419,7 +1424,7 @@ def refuse_plain_sources_s_matrix(sim, *, main_record=False, implicit=False):
         if not require_driven_record_s(
                 (p.excite for p in record_ports(sim, default=implicit)), implicit=implicit):
             return False
-    if not ports or not any(p.is_soft_source for p in sim._ports):
+    if not ports or not any(p.is_soft_source for p in _declared_drive_groups(sim)["_ports"]):
         return True
     reason = (
         "Lumped/wire S-matrix requests do not support plain sources / "
@@ -1455,7 +1460,7 @@ def resolve_plain_source_s_request(sim, compute_s_params, *, requested, devices=
         _one_device and sim._refinement is None
         and not _s_matrix_ports(sim))
     if (not _one_device and sim._uses_nonuniform_mesh
-            and any(p.is_port and not getattr(p, "excite", True) for p in sim._ports)):
+            and any(p.is_port and not getattr(p, "excite", True) for p in _declared_drive_groups(sim)["_ports"])):
         reason = ("A passive port's S column needs a drive of its own: graded run() drives each "
                   "port in turn on one device; on several devices it reads S from one record. ")
         if compute_s_params is None and not requested:
@@ -1532,12 +1537,12 @@ def admit_run_s_matrix(sim, *, compute_s_params=None, conformal_pec=None,
                        distributed=False, subpixel_smoothing=False):
     """Check the requested scan extraction before run() starts its field solve."""
     uses_scan = (False if distributed and sim._uses_nonuniform_mesh else
-                 any(p.is_port for p in sim._ports) if distributed else _s_matrix_ports(sim))
+                 any(p.is_port for p in _declared_drive_groups(sim)["_ports"]) if distributed else _s_matrix_ports(sim))
     if compute_s_params is not False:
         refuse_plain_sources_s_matrix(sim, main_record=not uses_scan)
         if uses_scan:
             refuse_foreign_s_drives(sim)
-        elif any(p.is_port for p in sim._ports):
+        elif any(p.is_port for p in _declared_drive_groups(sim)["_ports"]):
             require_isolated_s_drive(sim)
     if compute_s_params is False or not uses_scan:
         return

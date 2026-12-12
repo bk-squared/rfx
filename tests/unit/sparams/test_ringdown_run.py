@@ -40,6 +40,7 @@ What is pinned here, on both lanes:
 from __future__ import annotations
 
 import hashlib
+import importlib
 import math
 import sys
 
@@ -94,6 +95,29 @@ def _box(lane, *, second_port=False, cells=1, freq_max=20.0e9, pulse=PULSE,
                      waveform=PULSE, excite=False)
     sim.add_probe(position=(8 * MM, 7 * MM, 2 * MM), component="ez")
     return sim
+
+
+@pytest.mark.parametrize("lane", ["uniform", "graded"])
+def test_identification_memory_uses_stored_bin_peak(lane, monkeypatch):
+    pencil = importlib.import_module("rfx.ringdown._pencil")
+
+    requested = 20_000_000_123.
+    sim = _box(lane, freq_max=requested)
+    grid = sim._build_grid() if lane == "uniform" else sim._build_nonuniform_grid()
+    bins = None if lane == "uniform" else np.array([requested])
+    plan = rd.RingdownRun(sim, RingdownSpec(freq_max=10e9), lane=lane,
+                          n_steps=600, grid=grid, bins=bins)
+    captured = []
+    original = pencil._identification_plan
+
+    def record(n_win, dt, freq_max, channels):
+        captured.append(freq_max)
+        return original(n_win, dt, freq_max, channels)
+
+    monkeypatch.setattr(pencil, "_identification_plan", record)
+    pencil._check_run_identification_memory(plan)
+    assert requested != float(np.float32(requested))
+    assert captured == [float(np.float32(requested))]
 
 
 def _run_captured(sim, n, **kw):
@@ -844,3 +868,36 @@ def test_wire_port_on_a_magnetic_face_completes(face):
     rep = result.ringdown.report
     assert rep.completed and result.ringdown.s_params is not None, rep.summary()
     assert rep.witness('W0').value <= rd.W0_REL_BAR, rep.summary()
+
+
+@pytest.mark.parametrize("component, legs", [
+    ("ex", (("hz", 1), ("hy", 2))),
+    ("ey", (("hx", 2), ("hz", 0))),
+    ("ez", (("hy", 0), ("hx", 1))),
+])
+def test_port_probe_plan_contains_ampere_loop_nodes(component, legs):
+    from types import SimpleNamespace
+
+    grid = _box("uniform")._build_grid()
+    mid = (4, 4, 2)
+    position = tuple(float(grid.node_of(axis, index)) for axis, index in enumerate(mid))
+    sim = Simulation(freq_max=20e9, domain=(.012, .011, .005), dx=.001, boundary="pec")
+    sim.add_port(position=position, component=component, impedance=50.0, extent=.001,
+                 waveform=PULSE)
+    plan = SimpleNamespace(lane="uniform", grid=grid, wire_entries=sim._ports,
+                           spec=RingdownSpec(), caller="run")
+    keys = set(rd.RingdownRun._plan_probes(plan))
+    for name, axis in legs:
+        back = list(mid)
+        back[axis] -= 1
+        assert (name, mid) in keys
+        assert (name, tuple(back)) in keys
+
+
+def test_w0_relative_error_uses_each_reference_array_peak():
+    reference = np.array([3.0 + 4.0j, 1.0 + 0.0j])
+    rebuilt = np.array([3.0 + 4.0j, 1.0 + 9.0j])
+    expected = np.max(np.abs(rebuilt - reference)) / np.max(np.abs(reference))
+    assert rd._relative_at_peak(rebuilt, reference) == pytest.approx(expected)
+    assert rd._relative_at_peak(10 * rebuilt, 10 * reference) == pytest.approx(expected)
+    assert np.isinf(rd._relative_at_peak([1.0], [0.0]))

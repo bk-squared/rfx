@@ -799,3 +799,31 @@ def test_a_concrete_mesh_still_reaches_the_port_metric():
     grid = _graded_grid()
     assert port_sigma(grid, (5, 5, 5), "ez", 50.0) > 0.0
     assert port_d_parallel(grid, (5, 5, 5), "ez") > 0.0
+
+
+def test_msl_uniform_load_each_graded_cell_has_declared_conductance():
+    x_profile = np.full(10, .5 * MM)
+    y_profile = _profile(.5 * MM, .9 * MM)
+    z_profile = _profile(.5 * MM, .8 * MM)
+    grid = make_nonuniform_grid(
+        (0., 0.), z_profile, .5 * MM, dx_profile=x_profile,
+        dy_profile=y_profile, cpml_layers=0,
+        pec_faces={"x_lo", "x_hi", "y_lo", "y_hi", "z_lo", "z_hi"},
+    )
+    port = MSLPort(
+        feed_x=_node_position(x_profile, 3),
+        y_lo=_node_position(y_profile, 3), y_hi=_node_position(y_profile, 6),
+        z_lo=_node_position(z_profile, 2), z_hi=_node_position(z_profile, 5),
+        direction="+x", impedance=50.,
+    )
+    sigma = np.asarray(setup_msl_port(grid, port, _mats(grid)).sigma)
+    conductances = []
+    for j in range(3, 7):
+        column = []
+        for k in range(2, 5):
+            cell = (3, j, k)
+            conductance = _realized_conductance(grid, sigma, cell, "ez")
+            assert conductance == pytest.approx(3 / (50 * 4), rel=2e-6)
+            column.append(conductance)
+        conductances.append(1 / sum(1 / g for g in column))
+    assert sum(conductances) == pytest.approx(1 / 50, rel=2e-6)
