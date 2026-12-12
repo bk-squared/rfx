@@ -240,13 +240,13 @@ def make_current_source(grid: NonUniformGrid, position_ijk: Sequence[int], compo
     """Create a properly normalized current source for non-uniform grid.
 
     The waveform specifies a current moment I·l (A·m). The E-field addition is:
-    E += (dt/ε) × I_source / dV
+    E += Cb × I·l / dV    (Cb = dt/ε where σ = 0)
     where dV is the E node's control volume: the PRIMAL per-cell width on
     the component's own axis and the DUAL spacing ``(d[k-1]+d[k])/2`` on the
     two transverse axes. On a uniform mesh the two coincide and
     this is the familiar ``dx × dy × dz``.
 
-    This gives resolution-independent injected POWER regardless of cell size.
+    This gives injected POWER that converges with mesh refinement.
     Same approach as Meep's internal source normalization.
 
     Native amplitude convention: ``'current'`` —
