@@ -236,8 +236,5 @@ def test_weak_port_resonance_gradient_needs_an_identification_probe():
     _weak_port_arms((PROBES,))
 
 
-@pytest.mark.xfail(strict=True, reason=(
-    "#1687: the port-only arm is decided by float32 rounding; on CI x86 its check "
-    "read 0.27 % while the error was 2.1 % (a false pass), on the Mac the error was 0.12 %"))
 def test_weak_port_resonance_port_only_gradient_is_flagged():
     _weak_port_arms(((),))
