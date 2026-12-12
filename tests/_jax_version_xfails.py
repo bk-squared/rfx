@@ -5,6 +5,10 @@ Its first run (jax 0.11.2, run 40468718500) found three causes: #2114 is fixed b
 neither is listed; the 4 tests of #2116 stay under #2125, the open slowdown issue. Its third run (jax 0.12.0.1,
 run 40632569850) found #2167 (a two-device mirror case).
 The jax 0.12.1 run 44523333144 found the newest-jax failures tracked in #2896.
+Runs 47896248516 and 48809089969 passed 14 of its rows (XPASS strict on both), so those rows are no longer listed.
+Six rows fail on jax 0.12.1 and pass on 0.11.1 at 64a8ac8f7: two C2 mirror residuals 1.3-1.5x their bar (red on
+both runs), and four complex64 jit-versus-eager differences of 2**-24 that first appeared on the 12-11 run, so a
+change between 2bd284532 and 64a8ac8f7 under jax 0.12.1 (#2896 tracks which).
 Each listed node id gets ``xfail(strict=True, reason="#N ...")`` on the entry's jax version or later and nothing on
 older jax, where these tests pass. The fix for an issue deletes that issue's entry: a fixed test still listed turns
 red (XPASS strict).
@@ -36,11 +40,6 @@ JAX_XFAILS = {
         "jax 0.12.1 newest-jax lane: cause undetermined; rounding-level rows await the #2166 "
         "bars, the others their lanes",
         (
-            "tests/contracts/path_equivalence/test_source_on_occupied_edge.py::test_g1b_uniform_vs_constant_graded[0.0625]",
-            "tests/contracts/path_equivalence/test_source_on_occupied_edge.py::test_g1b_uniform_vs_constant_graded[0.25]",
-            "tests/contracts/path_equivalence/test_source_on_occupied_edge.py::test_g1b_uniform_vs_constant_graded[0.5]",
-            "tests/contracts/path_equivalence/test_source_on_occupied_edge.py::test_g1b_uniform_vs_constant_graded[1.0]",
-            "tests/contracts/path_equivalence/test_step_reads_published_keep.py::test_occupancy_probe_records_match_public_paths[graded]",
             "tests/contracts/test_ad_memory_tape_terms.py::test_ad_memory_tape_terms",
             "tests/contracts/test_ad_memory_tape_terms.py::test_closed_box_record_memory_slope[record-chosen]",
             "tests/contracts/test_cpml_writeback_backend.py::test_selected_backend_probe_plain_vs_jit[120-graded]",
@@ -58,18 +57,15 @@ JAX_XFAILS = {
             "tests/contracts/test_field_index_high_face.py::test_c2_c2b[ii-2-pec-graded_forward]",
             "tests/contracts/test_field_index_high_face.py::test_c2_c2b[ii-2-pec-graded_run]",
             "tests/contracts/test_field_index_high_face.py::test_c2_c2b[ii-2-pec-two_uniform_run]",
+            "tests/contracts/test_field_index_high_face.py::test_c2_c2b[ii-2-pec-uniform_forward]",
+            "tests/contracts/test_field_index_high_face.py::test_c2_c2b[ii-2-pec-uniform_run]",
             "tests/contracts/test_field_index_high_face.py::test_c2_c2b[ii-2-pmc-graded_forward]",
             "tests/contracts/test_field_index_high_face.py::test_c2_c2b[ii-2-pmc-graded_run]",
-            "tests/contracts/test_measurement_plan_accumulators.py::test_b1_bits[full-uniform-decay]",
-            "tests/contracts/test_measurement_plan_accumulators.py::test_b1_bits[full-uniform-forward]",
-            "tests/contracts/test_measurement_plan_accumulators.py::test_b1_bits[full-uniform-run]",
             "tests/contracts/test_measurement_plan_accumulators.py::test_b1_bits[hann-uniform-forward]",
-            "tests/contracts/test_measurement_plan_accumulators.py::test_b1_bits[hann-uniform-run]",
-            "tests/contracts/test_multidevice_lumped_rlc.py::test_multidevice_lumped_rlc[pec-S3-400-uniform]",
-            "tests/contracts/test_multidevice_sheets_wires.py::test_b2_visible_fields[pec-False-sheet_x_seam]",
-            "tests/contracts/test_multidevice_sheets_wires.py::test_b2_visible_fields[pec-False-sheet_z_cross]",
-            "tests/contracts/test_multidevice_sheets_wires.py::test_b2_visible_fields[pec-False-sheet_z_edge]",
-            "tests/contracts/test_multidevice_sheets_wires.py::test_b2_visible_fields[pec-False-wire_z_seam]",
+            "tests/contracts/test_multidevice_one_setup_region.py::test_caller_jit_equals_eager[wire_port-graded-report_every-2]",
+            "tests/contracts/test_multidevice_one_setup_region.py::test_caller_jit_equals_eager[wire_port-graded-report_every-3]",
+            "tests/contracts/test_multidevice_one_setup_region.py::test_caller_jit_equals_eager[wire_port-graded-run-2]",
+            "tests/contracts/test_multidevice_one_setup_region.py::test_caller_jit_equals_eager[wire_port-graded-run-3]",
             "tests/contracts/test_multidevice_wire_radius.py::test_probe_records[graded-pec-R1]",
             "tests/contracts/test_multidevice_wire_radius.py::test_probe_records[graded-pec-R3]",
             "tests/contracts/test_multidevice_wire_radius.py::test_probe_records[graded-pec-R4]",

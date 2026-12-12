@@ -406,14 +406,15 @@ jobs:
   # Python 3.12 with the newest jax release, no upper bound: jax 0.11 renamed scan parameters and
   # estimate_ad_memory raised KeyError for every Python 3.12 user while all other lanes ran 3.11 with jax 0.10.2.
   # Gradients and the contracts only; weekly, never a PR check.
-  # Six shards balanced on .test_durations (recorded 3.11/jax 0.10.2: about 189 min single-process).
+  # Ten shards balanced on .test_durations. Run 48809089969 (jax 0.12.1, 2026-12-11) took about 467 min single-process
+  # with installs; six shards ran 35-120 min, and two hit the 90 min limit before their summary.
   latest-jax:
     runs-on: ubuntu-latest
     timeout-minutes: 90
     strategy:
       fail-fast: false
       matrix:
-        group: [1, 2, 3, 4, 5, 6]
+        group: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
     steps:
       - name: Check out repository
         uses: actions/checkout@v4
@@ -478,14 +479,14 @@ jobs:
           env -u XLA_FLAGS python -c 'import os; f = os.environ["XLA_FLAGS"]; assert f == "--xla_cpu_max_isa=AVX2", f'
           XLA_FLAGS=--xla_force_host_platform_device_count=2 python -c 'import os; f = os.environ["XLA_FLAGS"]; assert f == "--xla_force_host_platform_device_count=2 --xla_cpu_max_isa=AVX2", f'
 
-      - name: Gradients and contracts on Python 3.12 / jax 0.11 — shard ${{ matrix.group }} of 6
+      - name: Gradients and contracts on Python 3.12 / newest jax — shard ${{ matrix.group }} of 10
         env:
           JAX_PLATFORMS: cpu
           RFX_CLEAR_JAX_CACHES_PER_MODULE: "1"
         run: >
           pytest tests/unit/autodiff tests/contracts -v -ra -p no:cacheprovider
           -m "not gpu and not slow and not slow_physics and not docs_consistency"
-          --splits 6 --group ${{ matrix.group }}
+          --splits 10 --group ${{ matrix.group }}
 
       - name: Shard wall time
         if: always()
