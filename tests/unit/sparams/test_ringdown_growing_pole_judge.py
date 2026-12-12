@@ -173,6 +173,44 @@ def test_nonfinite_values_cannot_judge(bad):
         assert 'non-finite' in judge.reason
 
 
+def test_far_outside_band_growth_avoids_exponential_overflow():
+    model = _model([(800. + 2j*np.pi*10e9*DT)/DT], [[1.]], n_ref=2)
+    judge = rd.judge_growing_poles(model, 1, np.array([10e9]), np.array([DT]))
+    assert judge.status == 'refused'
+    assert np.isfinite(judge.share_per_bin[0])
+    assert judge.share_per_bin[0] == pytest.approx(1., rel=1e-10)
+
+
+def test_zero_residue_and_inactive_channel_do_not_hide_invalid_denominator():
+    pole = (0.5*UNIT_TOL + 2j*np.pi*10e9*DT)/DT
+    model = _model([pole], [[0., 1., 1.]])
+    inactive = rd.judge_growing_poles(model, 1024, BINS, np.tile([1e-10, np.inf, 1e-10], (len(BINS), 1)))
+    active = rd.judge_growing_poles(_model([pole], [[1.]]), 1024, BINS, np.full((len(BINS), 1), 1e-10))
+    assert inactive.status == active.status
+    np.testing.assert_allclose(inactive.share_per_bin, active.share_per_bin)
+    zero = rd.judge_growing_poles(_model([pole], [[0.]]), 1024, BINS, np.full((len(BINS), 1), 1e-10))
+    assert zero.status == 'pass'
+    np.testing.assert_array_equal(zero.share_per_bin, np.zeros(len(BINS)))
+    bad = rd.judge_growing_poles(_model([pole], [[1.]]), 1024, BINS, np.zeros((len(BINS), 1)))
+    assert bad.status == 'cannot judge'
+
+
+def test_positive_rate_report_excludes_unresolved_nonpositive_rates():
+    rates = np.array([0.5, 0., -0.5]) * UNIT_TOL
+    poles = (rates + 2j*np.pi*10e9*DT) / DT
+    residues = np.array([1e-6, 2e-6, 4e-6])
+    model = _model(poles, residues[:, None])
+    bins = np.array([9.8e9])
+    denominator = np.array([1e-10])
+    judge = rd.judge_growing_poles(model, 1024, bins, denominator)
+    divisor = np.abs(1 - np.exp(poles*DT - 2j*np.pi*bins[0]*DT))
+    expected = ((1 + np.exp(2*1024*np.maximum(rates, 0))) * DT * residues
+                * np.exp((1024-model.n_ref)*rates) / divisor / denominator[0])
+    assert judge.growing_share_per_bin[0] == pytest.approx(expected[0], rel=1e-9)
+    assert judge.share_per_bin[0] == pytest.approx(expected.max(), rel=1e-9)
+    assert judge.share_per_bin[0] > judge.growing_share_per_bin[0]
+
+
 def test_c1_true_decaying_tail_still_fails():
     n = 1600
     rate = -np.log(1+1/.03)/n

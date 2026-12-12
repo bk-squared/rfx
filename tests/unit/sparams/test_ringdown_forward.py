@@ -344,6 +344,30 @@ def _loss_and_grad(sim, n, *, jit, bins=FREQS):
     return float(v), float(g), rd_out
 
 
+@pytest.mark.parametrize("fraction", [0.8, 1.2])
+def test_channel_consistency_threshold_on_each_side(fraction, monkeypatch):
+    original = rd.RingdownForward._traced
+    ratio = fraction * rd.CONSISTENCY_BAR
+
+    def traced(self, result, channels):
+        entries = list(result.wire_port_sparams)
+        meta, accumulators = entries[0]
+        accumulators = list(accumulators)
+        accumulators[3] = accumulators[3] / (1.0 - ratio)
+        entries[0] = (meta, tuple(accumulators))
+        return original(self, result._replace(wire_port_sparams=tuple(entries)), channels)
+
+    monkeypatch.setattr(rd.RingdownForward, "_traced", traced)
+    value, grad, result = _loss_and_grad(_box("uniform"), 1500, jit=False)
+    assert float(result._consistency) == pytest.approx(ratio, abs=rd.CONSISTENCY_BAR * 0.05)
+    if fraction < 1:
+        assert np.all(np.asarray(result._status) == rj.STATUS_OK)
+        assert np.isfinite(value) and np.isfinite(grad)
+    else:
+        assert np.all(np.asarray(result._status) == rj.STATUS_INCONSISTENT)
+        assert np.isnan(value) and np.isnan(grad)
+
+
 @pytest.mark.parametrize("jit", [False, True])
 def test_missing_h_column_refuses_before_traced_identification(jit, monkeypatch):
     _wrong_h_loop(monkeypatch)
