@@ -12,8 +12,8 @@ from typing import NamedTuple
 from rfx.ringdown import _identify, judge_growing_poles, _static_pole, _fit_residues, RingdownPole
 from rfx.measurement.record_end import (IdentificationOps, TailShareWitness,
                                          _pole_contributions as _record_pole_contributions,
-                                         _rounding_only_records, merge_growing_poles, merge_undamped_poles,
-                                         record_end_error)
+                                         _rounding_only_records, merge_growing_poles, record_end_error)
+from rfx.measurement.ringdown_resolution import merge_undamped_poles
 
 _IDENTIFICATION = IdentificationOps(
     partial(_identify, svd="partial"), judge_growing_poles, _static_pole, _fit_residues, RingdownPole)

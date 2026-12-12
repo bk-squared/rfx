@@ -522,7 +522,8 @@ def _plane_reach(axis, coordinate):
 
 from dataclasses import dataclass
 from typing import Callable, NamedTuple
-from rfx.measurement.ringdown_resolution import in_window_shares, pole_classes
+from rfx.measurement.ringdown_resolution import (_group_undamped_poles, in_window_shares, pole_classes,
+                                                  undamped_rows)
 
 _ROUNDING_ONLY_EPS_MULTIPLE = 2e4
 _ROUNDING_TAIL_EPS_MULTIPLE = 2.4e3
@@ -693,46 +694,6 @@ def _group_growing_poles(poles):
             rule=('discarded growing' if any(row['rule'] == 'discarded growing' for row in members)
                   else 'kept non-static growing')))
     return tuple(sorted(grouped, key=lambda row: row['growth_per_step'], reverse=True))
-
-
-def _group_undamped_poles(poles):
-    """Group undamped-within-resolution poles whose |f| agree within 1e-4."""
-    groups: list[list[dict]] = []
-    for pole in sorted(poles, key=lambda row: abs(row['frequency_hz'])):
-        f = abs(pole['frequency_hz'])
-        if groups and abs(f - abs(groups[-1][-1]['frequency_hz'])) <= 1e-4 * f:
-            groups[-1].append(pole)
-        else:
-            groups.append([pole])
-    grouped = []
-    for members in groups:
-        bounds = [row['tail_bound'] for row in members if row['tail_bound'] is not None]
-        decay = [row['decay_per_step'] for row in members]
-        heights: dict = {}
-        for row in members:
-            for name, value in row['height_per_channel'].items():
-                heights[name] = max(heights.get(name, 0.), value)
-        q = [row['q'] for row in members]
-        grouped.append(dict(
-            rule='undamped within resolution',
-            frequency_hz=abs(max(members, key=lambda row: max(row['height_per_channel'].values(), default=0.))['frequency_hz']),
-            decay_per_step=(min(decay), max(decay)), q=(min(q), max(q)),
-            height_per_channel=heights,
-            tail_bound=max(bounds) if bounds else None,
-            n_identified=len(members)))
-    return tuple(grouped)
-
-
-def merge_undamped_poles(*groups):
-    """Merge the undamped-within-resolution records of several runs."""
-    rows = []
-    for group in groups:
-        for row in group:
-            low, high = row['decay_per_step']
-            q_low, q_high = row['q']
-            for decay, q in ((low, q_high), (high, q_low)):
-                rows.append({**row, 'decay_per_step': decay, 'q': q})
-    return _group_undamped_poles(rows)
 
 
 def merge_growing_poles(*groups):
@@ -939,19 +900,8 @@ def _channel_tail_witness(records, dt, source_end, freqs, *, identification: Ide
                                  if np.any(dropped) else growth)
                 if not growth_status.ok:
                     reasons.append(f"{label}: growing-pole judge {growth_status.status}: {growth_status.reason}")
-                bounds = growth_status.unresolved_tail_bound or {}
-                for k in np.flatnonzero(pole_classes(model) == 0):
-                    if _static_pole(model.pole(k), n*dt, 1e-6):
-                        continue
-                    pole_s = model.s[k]
-                    decay = float(-pole_s.real * dt)
-                    undamped_poles.append(dict(
-                        frequency_hz=float(pole_s.imag / (2 * np.pi)),
-                        decay_per_step=decay,
-                        q=float(abs(pole_s.imag) / (2 * abs(pole_s.real))) if pole_s.real else float('inf'),
-                        height_per_channel={name: float(abs(model.c[k, col]))
-                                            for col, name in enumerate(channel_names)},
-                        tail_bound=bounds.get(int(k))))
+                undamped_poles.extend(undamped_rows(
+                    model, n * dt, channel_names, growth_status.unresolved_tail_bound, _static_pole))
                 for rule, value in _pole_contributions(model, series, bins, window_denom, n*dt, identification=identification, growth=growth, growing_poles=growing_poles).items():
                     contributions[rule] = np.maximum(contributions.get(rule, np.zeros(len(bins))), value)
                     if rule == "kept non-static growing":
