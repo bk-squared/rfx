@@ -11,7 +11,7 @@ from rfx.nonuniform import make_nonuniform_grid
 from rfx.preflight._common import local_cell
 from rfx.probes.flux_region import resolve_flux_region
 from rfx.sparams._common import (
-    _resolve_msl_auto_offsets, _warn_junction_cpml_thickness, _warn_junction_probe_clearance,
+    _resolve_msl_auto_offsets, _warn_junction_probe_clearance,
     _warn_thin_absorber_vs_guide_wavelength,
 )
 
@@ -23,11 +23,12 @@ def _grid():
 
 
 def test_absorber_reads_propagation_face_cells():
-    """Half the guide wavelength (15.065 mm) lies between the scalar 8 mm pad depth and the actual 16 mm pad depth."""
+    """Eight realized graded cells on the propagation axis are silent."""
     grid = _grid()
     assert grid.boundary_cell("z", "lo") == 2 * grid.dx
     assert local_cell(grid, "z", .012) == grid.dx
-    cfg = SimpleNamespace(normal_axis="z", f_cutoff=1e9, medium=PortMedium())
+    cfg = SimpleNamespace(normal_axis="z", f_cutoff=1e9, medium=PortMedium(),
+                          mode_type="TE", mode_indices=(1, 0))
     with warnings.catch_warnings(record=True) as caught:
         warnings.simplefilter("always")
         _warn_thin_absorber_vs_guide_wavelength(
@@ -36,18 +37,19 @@ def test_absorber_reads_propagation_face_cells():
 
 
 def test_absorber_reports_only_thin_face_and_its_layer_count():
-    """The 32 mm high pad clears the 30.6 mm requirement."""
+    """Only the 7-cell low face is reported; the 8-cell high face is not."""
     grid = make_nonuniform_grid((.020, .020),
                                np.array([.002] * 4 + [.001] * 12 + [.004] * 4),
-                               .001, cpml_layers=8)
-    cfg = SimpleNamespace(normal_axis="z", f_cutoff=1e9, medium=PortMedium())
+                               .001, cpml_layers=8, face_layers={"z_lo": 7, "z_hi": 8})
+    cfg = SimpleNamespace(normal_axis="z", f_cutoff=1e9, medium=PortMedium(),
+                          mode_type="TE", mode_indices=(1, 0))
     with pytest.warns(UserWarning) as caught:
         _warn_thin_absorber_vs_guide_wavelength(
             grid, [cfg], [5e9], 8, BoundarySpec(x="pec", y="pec", z="cpml"))
     message = str(caught[0].message)
-    assert "z-lo 8 cells = 16.0 mm" in message
+    assert "z-lo 7 cells" in message
     assert "z-hi" not in message
-    assert "at least 16 (0.75 lambda_g needs 23)" in message
+    assert "at least 8." in message
 
 
 @pytest.mark.parametrize("direction", ["+x", "-x", "+y", "-y"])
@@ -99,23 +101,6 @@ def test_junction_distance_direct_helper_uses_nodes():
         _warn_junction_probe_clearance(grid, [cfg], dev, [ref], [4.5e9, 6.5e9])
     assert len(caught) == 1
     assert "8.0 mm from the junction" in str(caught[0].message)
-
-
-def test_junction_cpml_direct_helper_uses_axis_pads():
-    """The public non-uniform waveguide lane rejects port_reference_sims."""
-    with warnings.catch_warnings(record=True) as caught:
-        warnings.simplefilter("always")
-        _warn_junction_cpml_thickness(
-            _grid(), [SimpleNamespace(a=.04, normal_axis="z")], [12e9], 8)
-    assert not caught
-
-
-def test_junction_cpml_direct_helper_reads_realized_face_layers():
-    grid = make_nonuniform_grid((.020, .020), np.full(12, .002), .001,
-                               cpml_layers=8, face_layers={"z_lo": 4, "z_hi": 8})
-    with pytest.warns(UserWarning, match="CPML stack is 8.0 mm"):
-        _warn_junction_cpml_thickness(
-            grid, [SimpleNamespace(a=.04, normal_axis="z")], [12e9], 8)
 
 
 def test_junction_nearest_difference_is_measured_in_metres():
