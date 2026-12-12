@@ -200,7 +200,8 @@ def clean_markdown(text: str, *, route: str, base_url: str, source_sha: str) -> 
     pieces = re.split(r"(^[ \t]*```[^\n]*\n.*?^[ \t]*```[ \t]*$)", text,
                       flags=re.M | re.S)
     for idx in range(0, len(pieces), 2):
-        prose = pieces[idx]
+        prose = re.sub(r"(?<!`)(`+)(?!`)([^\n]+?)(?<!`)\1(?!`)",
+                       lambda m: html.escape(m[0], quote=False), pieces[idx])
         prose = re.sub(r"^import\s+.*?from\s+['\"].*?['\"];?\s*$", "", prose, flags=re.M)
         prose = re.sub(r"\{/\*.*?\*/\}", "", prose, flags=re.S)
         prose = re.sub(r"<!--.*?-->", "", prose, flags=re.S)
