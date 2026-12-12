@@ -74,7 +74,7 @@ def test_join_memory(kind, size, single, monkeypatch, tmp_path):
     watched = {'record_join.py', '_distributed_records.py', '_distributed_ntff.py', '_record_join_frozen.py'}
 
     def sample():
-        """Inspect only arrays born in this case; a shared test process holds thousands of older ones."""
+        """Inspect only arrays born in this case; a shared test process may hold many older ones."""
         current = buffers([array for array in jax.live_arrays() if id(array) not in held])
         totals = []
         for rank, device in enumerate(layout.mesh.devices.flat):
