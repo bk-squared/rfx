@@ -457,6 +457,7 @@ def _forward_from_materials(
     _, debye, lorentz = self._init_dispersion(
         materials, grid.dt, debye_spec, lorentz_spec,
         periodic=periodic_bool, grid=grid,
+        field_dtype=self._resolve_field_dtype() or jnp.float32,
     )
 
     ntff_box = None
