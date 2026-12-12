@@ -227,13 +227,13 @@ def _weekly_test_step(job: dict[str, Any]) -> dict[str, Any]:
     return steps[0]
 
 
-def test_weekly_uses_sixteen_shards() -> None:
-    """The sixteen weekly shards allow for the runner spread of 1.78 measured earlier."""
+def test_weekly_uses_twenty_six_shards() -> None:
+    """Twenty-six weekly shards fit collection-order prices with the measured runner spread."""
     job = _workflow("validation.yml")["jobs"]["slow-tests"]
-    assert job["strategy"]["matrix"]["group"] == list(range(1, 17))
-    assert _slow_shards(job)["splits"] == 16
+    assert job["strategy"]["matrix"]["group"] == list(range(1, 27))
+    assert _slow_shards(job)["splits"] == 26
     step = _weekly_test_step(job)
-    assert step["name"] == "Run slow suite — shard ${{ matrix.group }} of 16"
+    assert step["name"] == "Run slow suite — shard ${{ matrix.group }} of 26"
     assert "--group ${{ matrix.group }}" in step["run"]
     assert job["timeout-minutes"] == 180
     assert _workflow("regen-durations.yml")["jobs"]["slow"]["timeout-minutes"] == 360
