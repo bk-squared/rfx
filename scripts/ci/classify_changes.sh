@@ -38,6 +38,7 @@ ZERO="0000000000000000000000000000000000000000"
 emit() {
   # $1 = true|false, $2 = the reason, printed into the job log either way.
   echo "code_changed=$1 — $2"
+  if [ "$1" = true ] && [ "${reduced_run:-}" != true ]; then echo "branch=full — $2"; fi
   if [ -n "$GITHUB_OUTPUT" ]; then
     echo "code_changed=$1" >> "$GITHUB_OUTPUT"
   fi
@@ -59,11 +60,21 @@ if [ "$EVENT_NAME" = "push" ]; then
   emit true "push to main always runs the full lane"
 fi
 
+if [ "$EVENT_NAME" != "pull_request" ] || [ -z "${GITHUB_HEAD_REF:-}" ]; then
+  emit true "unknown event or missing head ref"
+fi
+if ! git check-ref-format "refs/heads/$GITHUB_HEAD_REF"; then
+  emit true "invalid head ref"
+fi
+if [[ "$GITHUB_HEAD_REF" == merge-train/* ]]; then
+  emit true "merge-train head always runs the full lane"
+fi
+
 if [ -z "$BASE_SHA" ] || [ -z "$HEAD_SHA" ]; then
   emit true "no base/head sha for a '$EVENT_NAME' event — running the full lane"
 fi
 
-changed_file="$(mktemp)"
+changed_file="$(mktemp)" || emit true "could not create diff file"
 trap 'rm -f "$changed_file" "$changed_file.err"' EXIT
 
 # --no-renames: `--name-only` otherwise reports a rename as its DESTINATION
@@ -92,6 +103,18 @@ if [ "$status" -ne 0 ] || { [ "$verdict" != "true" ] && [ "$verdict" != "false" 
 fi
 
 if [ "$verdict" = "true" ]; then
+  test_only="$("${PYTHON:-python3}" "$classifier" --stdin --null --test-only < "$changed_file")" || emit true "test-only classifier failed"
+  if [ "$test_only" = true ]; then
+    selected_tests="$("${PYTHON:-python3}" "$here/select_notcode_tests.py" --stdin --null --test-only --head "$HEAD_SHA" < "$changed_file")" || emit true "test-only selector failed"
+    selected_tests="$(printf '%s' "$selected_tests" | tr '\n' ' ')"
+    reduced_run=true
+    echo "branch=test-only — every changed code path is a test file"
+    echo "selected_tests=$selected_tests"
+    if [ -n "$GITHUB_OUTPUT" ]; then
+      printf 'selected_tests=%s\ntest_only=true\n' "$selected_tests" >> "$GITHUB_OUTPUT"
+    fi
+    emit true "test-only head run; guard behaviour unchanged"
+  fi
   emit true "the diff touches code the test lanes can observe"
 fi
 notcode_tests="$("${PYTHON:-python3}" "$here/select_notcode_tests.py" --stdin --null < "$changed_file")" || emit true "the not-code selector failed"
@@ -100,4 +123,5 @@ echo "notcode_tests=$notcode_tests"
 if [ -n "$GITHUB_OUTPUT" ]; then
   echo "notcode_tests=$notcode_tests" >> "$GITHUB_OUTPUT"
 fi
+echo "branch=not-code — contracts and selected readers"
 emit false "the diff touches no file under rfx/, tests/, validation/, examples/ or the build/lane configuration"

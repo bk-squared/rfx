@@ -16,11 +16,12 @@ from __future__ import annotations
 import argparse
 import ast
 import sys
+import subprocess
 from functools import lru_cache
 from pathlib import Path
 from collections.abc import Iterable, Sequence
 
-from changed_paths import is_code_path, normalize
+from changed_paths import is_code_path, is_test_file, normalize
 
 
 def _candidates(tree: ast.AST) -> set[tuple[str, bool]]:
@@ -70,13 +71,14 @@ def _candidates(tree: ast.AST) -> set[tuple[str, bool]]:
     return candidates
 
 
-def _literal_paths(candidates, root, changed):
+def _literal_paths(candidates, root, changed, test_paths=False):
     paths = set()
     for value, directory in candidates:
         if Path(value.strip().replace("\\", "/")).is_absolute():
             continue
         path = normalize(value).rstrip("/")
-        if not path or path in (".", "..") or ".." in Path(path).parts or is_code_path(path):
+        if (not path or path in (".", "..") or ".." in Path(path).parts
+                or (is_code_path(path) and not (test_paths and path.startswith("tests/")))):
             continue
         try:
             if path in changed or directory and (
@@ -141,9 +143,36 @@ def select_tests(paths: Iterable[str], root: Path) -> list[str]:
     return sorted(file for file in matched if entries[file][2])
 
 
+def select_test_only(paths: Iterable[str], root: Path, head: str | None = None) -> list[str]:
+    changed = {normalize(path) for path in paths if is_test_file(path)}
+    if head:
+        files = set(subprocess.check_output(
+            ["git", "ls-tree", "-r", "--name-only", "-z", head], cwd=root, text=True,
+        ).split("\0"))
+        def source(path):
+            return subprocess.check_output(["git", "show", f"{head}:{path}"], cwd=root, text=True)
+    else:
+        files = {file.relative_to(root).as_posix() for file in (root / "tests").rglob("*.py")}
+        def source(path):
+            return (root / path).read_text(encoding="utf-8")
+    selected = changed & files
+    for file in sorted(files):
+        if not file.startswith("tests/contracts/") or not is_test_file(file):
+            continue
+        readers = _literal_paths(_candidates(ast.parse(source(file))), root, changed, True)
+        if any(path == reader or directory and path.startswith(reader + "/")
+               for reader, directory in readers for path in changed):
+            selected.add(file)
+    if any(any(char.isspace() for char in path) for path in selected):
+        raise ValueError("Selected paths cannot contain whitespace")
+    return sorted(selected)
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     """Read arguments or a NUL-separated diff and print one selected file per line."""
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser.add_argument("--test-only", action="store_true")
+    parser.add_argument("--head")
     parser.add_argument("paths", nargs="*")
     parser.add_argument("--stdin", action="store_true")
     parser.add_argument("--null", "-z", action="store_true")
@@ -151,7 +180,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     paths = list(args.paths)
     if args.stdin:
         paths.extend(sys.stdin.read().split("\0") if args.null else sys.stdin.read().splitlines())
-    selected = select_tests(paths, Path(__file__).resolve().parents[2])
+    root = Path(__file__).resolve().parents[2]
+    selected = select_test_only(paths, root, args.head) if args.test_only else select_tests(paths, root)
     if selected:
         print("\n".join(selected))
     return 0

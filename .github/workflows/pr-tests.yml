@@ -61,6 +61,8 @@ jobs:
   # stays Pending and blocks the merge, which is a one-character edit away
   # (`paths:` filters) from where we are. Keeping the jobs alive and skipping
   # inapplicable suites keeps the reason in the log and keeps that trap shut.
+  # Test-only PR heads run changed tests and their literal contract readers in
+  # fast-suite; guards stay unchanged. Merge trains and groups always run full.
   changes:
     name: changes
     runs-on: ubuntu-latest
@@ -68,6 +70,8 @@ jobs:
     outputs:
       code_changed: ${{ steps.classify.outputs.code_changed }}
       notcode_tests: ${{ steps.classify.outputs.notcode_tests }}
+      test_only: ${{ steps.classify.outputs.test_only }}
+      selected_tests: ${{ steps.classify.outputs.selected_tests }}
     steps:
       - name: Check out repository
         # fetch-depth: 0 — the classifier diffs base.sha...head.sha, and a
@@ -84,6 +88,7 @@ jobs:
         # merge group and any diff it could not compute. On a not-code diff it
         # also names the tests that read a changed path (select_notcode_tests.py).
         env:
+          GITHUB_HEAD_REF: ${{ github.head_ref }}
           EVENT_NAME: ${{ github.event_name }}
           BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha || github.event.merge_group.head_sha }}
@@ -322,6 +327,7 @@ jobs:
           NOTCODE_TESTS: ${{ needs.changes.outputs.notcode_tests }}
           SHARD_GROUP: ${{ matrix.group }}
         run: |
+          echo "branch=not-code — contracts and selected readers: $NOTCODE_TESTS"
           pytest tests/contracts -q -ra -p no:cacheprovider -o addopts="" -m "not gpu and not slow and not slow_physics and not docs_consistency" --strict-markers --splits 20 --group ${{ matrix.group }}
           if [ -n "$NOTCODE_TESTS" ]; then
             read -r -a selected_files <<< "$NOTCODE_TESTS"
@@ -343,8 +349,38 @@ jobs:
             if [ "$status" -ne 0 ] && [ "$status" -ne 5 ]; then exit "$status"; fi
           fi
 
+      - name: Test-only head — selected files, shard ${{ matrix.group }} of 20
+        if: needs.changes.outputs.code_changed == 'true' && needs.changes.outputs.test_only == 'true'
+        env:
+          SELECTED_TESTS: ${{ needs.changes.outputs.selected_tests }}
+          SHARD_GROUP: ${{ matrix.group }}
+          RFX_WEEKLY_RSS: "1"
+          JAX_COMPILATION_CACHE_DIR: ${{ runner.temp }}/jax-compilation-cache
+          JAX_PERSISTENT_CACHE_MIN_COMPILE_TIME_SECS: "0"
+        run: |
+          echo "branch=test-only — changed test files and reading contracts"
+          echo "Files: $SELECTED_TESTS"
+          if [ -z "$SELECTED_TESTS" ]; then exit 0; fi
+          read -r -a selected_files <<< "$SELECTED_TESTS"
+          collection="$RUNNER_TEMP/fast-suite-collection.txt"
+          status=0
+          python -m pytest -q -p no:cacheprovider --strict-markers --collect-only "${selected_files[@]}" > "$collection" || status=$?
+          cat "$collection"
+          if [ "$status" -ne 0 ] && [ "$status" -ne 5 ]; then exit "$status"; fi
+          collected=$(sed -nE 's/^([0-9]+)(\/[0-9]+)? tests? collected.*/\1/p; s/.* ([0-9]+) selected.*/\1/p' "$collection" | tail -1)
+          if [ "$status" -eq 5 ]; then collected=0; fi
+          if ! [[ "$collected" =~ ^[0-9]+$ ]]; then exit 1; fi
+          set -- --splits 20 --group "$SHARD_GROUP"
+          if [ "$collected" -lt 20 ]; then
+            if [ "$SHARD_GROUP" -ne 1 ]; then exit 0; fi
+            set --
+          fi
+          status=0
+          python -m pytest -q -ra -p no:cacheprovider --strict-markers "$@" "${selected_files[@]}" || status=$?
+          if [ "$status" -ne 0 ] && [ "$status" -ne 5 ]; then exit "$status"; fi
+
       - name: Fast suite — Python ${{ matrix.python-version }}, shard ${{ matrix.group }} of 20
-        if: needs.changes.outputs.code_changed != 'false'
+        if: needs.changes.outputs.code_changed != 'false' && (needs.changes.outputs.code_changed != 'true' || needs.changes.outputs.test_only != 'true')
         env:
           # issue #594 remedy (a): the same per-test RSS delta/peak reporter +
           # live VmHWM sampler the weekly lane got in PR #592 (issue #545).
@@ -367,8 +403,10 @@ jobs:
         # so a failure that depends on collection order can be replayed outside
         # CI (the list is uploaded by the next step, pass or fail).
         run: |
+          echo "branch=full — code, merge train/group, or fail-open classification"
           set -- -p no:cacheprovider --splits 20 --group ${{ matrix.group }}
           pytest --collect-only -q "$@" > "$RUNNER_TEMP/fast-suite-collection.txt" || echo "::warning::collect-only failed; the run below reports the collection error"
+          cat "$RUNNER_TEMP/fast-suite-collection.txt"
           pytest -q -ra "$@"
 
       - name: Upload this shard's test list
