@@ -437,6 +437,7 @@ def compute_rcs(
     mono_linear = 4.0 * np.pi * power_back / safe_power_inc
     monostatic_rcs = 10.0 * np.log10(np.maximum(mono_linear, 1e-30))
 
+    from rfx.measurement.record_end import injection_end
     from types import SimpleNamespace
 
     from rfx.measurement.coverage import (
