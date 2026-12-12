@@ -1,0 +1,1 @@
+pr-tests sets a `pr-tests-scope` commit status on each pull-request head, `full` or `reduced`, so the merge train lands a pull request alone only on a full fast-suite run and sends a reduced one to a batch.

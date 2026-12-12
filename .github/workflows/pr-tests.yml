@@ -66,6 +66,9 @@ jobs:
   changes:
     name: changes
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      statuses: write
     timeout-minutes: 5
     outputs:
       code_changed: ${{ steps.classify.outputs.code_changed }}
@@ -95,6 +98,20 @@ jobs:
           PUSH_BEFORE: ${{ github.event.before }}
           PUSH_AFTER: ${{ github.sha }}
         run: bash scripts/ci/classify_changes.sh
+
+      - name: Mark this head run's scope for the merge train
+        if: github.event_name == 'pull_request'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          CODE_CHANGED: ${{ steps.classify.outputs.code_changed }}
+          TEST_ONLY: ${{ steps.classify.outputs.test_only }}
+        run: |
+          scope=full
+          if [ "$CODE_CHANGED" = false ] || [ "$TEST_ONLY" = true ]; then scope=reduced; fi
+          echo "pr-tests-scope: $scope"
+          gh api "repos/$GITHUB_REPOSITORY/statuses/$HEAD_SHA" -f state=success -f context=pr-tests-scope -f description="$scope" > /dev/null \
+            || echo "::warning::pr-tests-scope not set; the merge train treats a missing mark as reduced"
 
   guards-and-preflight:
     needs: changes
