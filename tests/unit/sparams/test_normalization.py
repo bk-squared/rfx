@@ -132,6 +132,7 @@ def test_normalized_s21_straight_waveguide():
     """Empty straight waveguide: normalized |S21| > 0.95 above cutoff.
 
     Raw |S11| and |S22| keep a regression bound on the documented matched-guide floor, not an accuracy result.
+    At 30 periods the record is too short for the record-end verdict on this guide; 60 periods can be judged.
 
     The empty-guide runs have the same incident wave, so both lanes
     return the same complex transmission, including Yee dispersion.
@@ -144,30 +145,34 @@ def test_normalized_s21_straight_waveguide():
     sim, freqs = _make_straight_waveguide_sim(freqs=freqs, f0=6.5e9, bandwidth=0.6)
 
     result_raw = sim.compute_waveguide_s_matrix(
-        num_periods=30.0,
+        num_periods=60.0,
         normalize=False,
     )
     s21_raw = np.abs(result_raw.s_params[1, 0, :])
     mean_raw = np.mean(s21_raw)
     raw_err = np.mean(np.abs(s21_raw - 1.0))
     _assert_source_band_levels(sim, freqs)
-    for witness in result_raw.settling_witness:
+    assert len(result_raw.settling_witness) == 2
+    for witness, transmission in zip(result_raw.settling_witness, ("S21", "S12")):
         tails = witness["per_record_db"]
         assert tails and all(db <= -40.0 for db in tails.values()), (
-            f"record-end witness of every port V and I record, which S21 is read from: {tails}")
+            f"tail of every port V and I record: {tails}")
+        assert not witness.get("echo_bound_refused"), witness.get("echo_bound_reason")
+        assert witness["status_per_entry"][transmission] == "pass", (
+            f"record-end verdict of {transmission}: {witness['status_per_entry']}")
     reflections = np.abs(np.asarray(result_raw.s_params)[[0, 1], [0, 1], :])
     print("Raw |S11|, |S22| per bin:", reflections.tolist())
     assert np.all(reflections <= MATCHED_GUIDE_S11_FLOOR), (
         f"raw |S11|, |S22| max {reflections.max(axis=1)} above {MATCHED_GUIDE_S11_FLOOR:.3e}: a regression bound, not an accuracy result: the documented 27-cell floor 2.8e-3 plus 2 dB, a factor 1.26, which at the documented order 1.95 equals a mesh coarsened by 13 %")
 
     result_norm = sim.compute_waveguide_s_matrix(
-        num_periods=30.0,
+        num_periods=60.0,
         normalize=True,
     )
     s21_norm = np.abs(result_norm.s_params[1, 0, :])
     mean_norm = np.mean(s21_norm)
     norm_err = np.mean(np.abs(s21_norm - 1.0))
-    source_db = _assert_source_band_levels(sim, freqs)
+    source_db = _assert_settled_in_source_band(sim, freqs, result_norm)
     _assert_passive_per_bin(freqs, result_norm, source_db)
 
     print("\n=== Straight waveguide S21 ===")
