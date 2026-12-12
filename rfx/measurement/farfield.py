@@ -148,7 +148,7 @@ def _refuse_traced_ntff_grid(grid):
     if isinstance(grid, NonUniformGrid) and any(grid.is_traced(a) for a in range(3)):
         raise TracedStructureRefusal(
             "ntff:traced-graded-axis: An NTFF box on a mesh with traced cell widths "
-            "cannot assemble its face areas and sample positions (rfx issue #3270). "
+            "cannot assemble its face areas and sample positions. "
             "S-parameter gradients on the traced mesh work today; use a concrete "
             "profile for the far field.")
 
