@@ -230,8 +230,7 @@ depth. A physical junction S-matrix also needs:
 
 - each probe plane at least 5 decay lengths of the next higher mode away from
   the junction;
-- an absorber at least about 0.5 guide wavelengths deep at the lowest
-  frequency;
+- an absorber of at least 8 graded cells on each port's axis;
 - a converged mesh.
 
 The walls here are PEC volumes, so the guide width the solver sees is the
@@ -240,11 +239,15 @@ width you drew. See
 
 ## Absorber depth
 
-A waveguide port's absorber must swallow the guided wave, and CPML does that
-worse near cutoff, where the guide wavelength is long. rfx warns when the
-absorber on a port's axis is thinner than 0.5 λ_g at the lowest measured
-frequency. Treat that as a floor, and end every guide at a port rather
-than running it into the absorber.
+A waveguide port's absorber must swallow the guided wave. The graded CPML's
+own reflection is set by how many cells it has, not by its depth in guide
+wavelengths: for TE10 in WR-90 from 7 to 12 GHz (f/fc 1.07 to 1.83 empty,
+1.72 to 2.95 filled with εr 2.598), on λ0/20, λ0/30 and λ0/40, 8 cells
+reflected −40 dB or less and 6 cells −36.8 to −43.1 dB. rfx warns when an
+absorbing face on a port's axis has fewer than 8 cells. Closer to cutoff,
+above that f/fc range, or for any mode other than a single TE10, the depth
+needed is not measured, and rfx says so at every depth. End every guide at
+a port rather than running it into the absorber.
 
 ## Gradients and memory
 

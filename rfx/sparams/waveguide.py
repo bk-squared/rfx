@@ -53,9 +53,8 @@ from rfx.sparams._common import (
     _finalize_sparam_result,
     _warn_if_ringdown_truncated,
     _warn_junction_probe_clearance,
-    _warn_junction_cpml_thickness,
     _warn_ntff_box_dropped,
-    _warn_thin_absorber_vs_guide_wavelength,
+    _warn_thin_waveguide_absorber,
 )
 
 from typing import TYPE_CHECKING
@@ -240,8 +239,8 @@ def compute_waveguide_s_matrix(
         plumbing is NECESSARY but NOT SUFFICIENT. A physical junction
         S-matrix additionally requires: (1) each port's probe plane placed
         >= 5 evanescent decay lengths of the next higher mode away from the
-        junction; (2) CPML thickness >= ~0.5 guide wavelengths at band
-        centre; (3) a converged mesh. On far-port geometry (arms 90/90/70 mm,
+        junction; (2) an absorber of at least 8 graded cells on each port's
+        propagation axis; (3) a converged mesh. On far-port geometry (arms 90/90/70 mm,
         48 mm CPML, dx 1.0/0.667 mm) the matched-reference flux path reaches
         passivity 1.006/1.002, reciprocity 0.001, mesh-convergence 0.0297
         and 0.087 vs MEEP (r2000, cross-device). With compact port-to-junction
@@ -252,22 +251,19 @@ def compute_waveguide_s_matrix(
         The two in-method advisories (probe clearance, CPML thickness) warn
         when the far-port discipline is not met.
 
-        The absorber half of that discipline is checked on **every**
-        uniform path, not just this one: an in-method advisory
-        fires whenever the absorber on a port's propagation axis is
-        thinner than ``0.5 * lambda_g`` at the **lowest** measured
-        frequency, which is where ``lambda_g`` is longest and the
-        ``cpml_layers=16`` default weakest. It is checked in-method
-        to retain the calculator-specific setup advisory alongside shared preflight.
-        Treat ``0.5 * lambda_g`` as a floor, not a target: at the WR-90
-        band edge the measured residual ``|S11|`` ripple was 0.0706 at
-        0.30 ``lambda_g``, 0.0366 at 0.50 and 0.0093 at 0.75, so a
-        0.5-``lambda_g`` absorber can still set the accuracy envelope
-        instead of discretization. The advisory is silent on a
-        non-uniform mesh (``cpml_layers * dx`` is ambiguous under a
-        graded profile) and on a band that starts at or below cutoff
-        (``lambda_g`` is undefined there; the ``port_freqs_below_cutoff``
-        preflight owns that case).
+        The absorber half of that discipline is checked in-method on the
+        uniform and non-uniform lanes: an advisory fires when an absorbing
+        face on a port's propagation axis has fewer than 8 graded cells.
+        The graded CPML's own reflection is set by its cell count, not by
+        its depth in guide wavelengths: 8 cells reached -40 dB for TE10 in
+        WR-90 at f/fc 1.07 to 1.83 empty and 1.72 to 2.95 with eps_r 2.598,
+        on lambda0/20, /30 and /40. A band outside that
+        f/fc range, or a port with any mode other than a single TE10, warns
+        at every depth that the needed depth is not measured. The advisory
+        is silent on a band that starts at or below cutoff (the
+        ``port_freqs_below_cutoff`` preflight owns that case). run() and
+        forward() report the same 8-layer threshold through the
+        ``thin_absorber`` preflight.
 
         This enables junction measurements UNDER the documented
         discipline; it does NOT make arbitrary compact junctions
@@ -371,12 +367,12 @@ def compute_waveguide_s_matrix(
             _w.warn(
                 "compute_waveguide_s_matrix: could not evaluate the far-port "
                 f"absorber advisory on the non-uniform lane ({_exc!r}). The "
-                "0.5 guide-wavelength discipline is therefore UNCHECKED for "
+                "absorber cell count is therefore UNCHECKED for "
                 "this run — verify the absorber depth by hand.", AccuracyWarning,
                 stacklevel=2,
             )
         else:
-            _warn_thin_absorber_vs_guide_wavelength(
+            _warn_thin_waveguide_absorber(
                 _nu_grid, _nu_cfgs, freqs, self._cpml_layers,
                 self._boundary_spec,
             )
@@ -467,7 +463,7 @@ def compute_waveguide_s_matrix(
             for cfg in raw_cfgs
         ]
 
-    _warn_thin_absorber_vs_guide_wavelength(
+    _warn_thin_waveguide_absorber(
         grid, raw_cfgs, freqs, self._cpml_layers, self._boundary_spec,
     )
 
@@ -554,9 +550,6 @@ def compute_waveguide_s_matrix(
             [conductivity_envelope(m) for m in ref_materials_per_port], freqs,
             device_pec_edges=_wg_geometry_pec_edges,
             ref_pec_edges=ref_pec_edge_masks_per_port,
-        )
-        _warn_junction_cpml_thickness(
-            grid, cfgs, freqs, self._cpml_layers,
         )
 
     def _slices_overlap(a: tuple[int, int], b: tuple[int, int]) -> bool:

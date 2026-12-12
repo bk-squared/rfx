@@ -8,7 +8,7 @@ import numpy as np
 from rfx._internal._grid_metric import cells_crossed, distinct_cell_sizes
 from rfx.core.jax_utils import is_tracer
 from rfx.sparams._mixed_checks import _warn_partial_nonpassive
-from rfx.sparams._grid_metrics import absorber_depth, junction_absorber_depth, node_distance
+from rfx.sparams._grid_metrics import absorber_depth, node_distance
 from rfx.model.graded_grid import interior_cells
 from rfx.sparams._grid_metrics import _msl_axis_spacing, _msl_axis_cell_f64
 
@@ -1088,42 +1088,6 @@ def _warn_junction_probe_clearance(
             )
 
 
-def _warn_junction_cpml_thickness(grid, cfgs, freqs, cpml_layers):
-    """Advisory: CPML thickness vs guide wavelength (pure NumPy, no FDTD).
-
-    For each port compute the TE10 guide wavelength at band centre,
-    ``lambda_g = lambda0 / sqrt(1 - (fc1 / f)^2)`` with ``fc1 = C0 / (2 a)``
-    and ``lambda0 = C0 / f``. If the thinnest active propagation pad is
-    thinner than ``0.5 * lambda_g`` the absorber may under-drain guided energy.
-    Heuristic from the validated campaign: 20 mm CPML produced |S11| ripple
-    ~0.11, 48 mm passed. Emits ``warnings.warn`` per thin-CPML port; does not
-    raise.
-    """
-    import warnings
-
-    f_arr = np.asarray(freqs, dtype=float)
-    f_cen = 0.5 * (float(f_arr.min()) + float(f_arr.max()))
-    for i, cfg in enumerate(cfgs):
-        cpml_m = junction_absorber_depth(grid, cfg.normal_axis, int(cpml_layers))
-        a = float(cfg.a)
-        fc1 = _C0_SPARAMS / (2.0 * a)
-        if f_cen <= fc1:
-            continue
-        lambda0 = _C0_SPARAMS / f_cen
-        lambda_g = lambda0 / np.sqrt(1.0 - (fc1 / f_cen) ** 2)
-        if cpml_m < 0.5 * lambda_g:
-            warnings.warn(
-                f"port_reference_sims: port index {i} CPML stack is "
-                f"{cpml_m * 1e3:.1f} mm, less than 0.5 guide-wavelength "
-                f"({0.5 * lambda_g * 1e3:.1f} mm) at band centre. Thin CPML "
-                f"under-drains guided energy — 20 mm CPML produced |S11| ripple "
-                f"~0.11 in the validated campaign, 48 mm passed. Thicken the "
-                f"absorber.",
-                AccuracyWarning,
-                stacklevel=2,
-            )
-
-
 def _warn_ntff_box_dropped(sim, method_name: str) -> None:
     """One warning per S-matrix call when an NTFF box would be dropped.
 
@@ -1163,43 +1127,25 @@ def _warn_ntff_box_dropped(sim, method_name: str) -> None:
         stacklevel=3,
     )
 
-_FAR_PORT_LAMBDA_G_FRACTION = 0.5
+_WAVEGUIDE_ABSORBER_CELLS = 8
+_MEASURED_F_OVER_FC = (1.07, 2.95)
 
 
-def _warn_thin_absorber_vs_guide_wavelength(
+def _warn_thin_waveguide_absorber(
     grid, cfgs, freqs, cpml_layers, boundary_spec,
 ):
-    """Advisory: absorber depth vs guide wavelength at the LOWEST measured freq.
+    """Advisory: graded absorber cells on a waveguide port's propagation axis.
 
-    ``compute_waveguide_s_matrix``'s "Far-port discipline" requires an absorber
-    ``>= ~0.5 * lambda_g``, but nothing checked it on the plain two-port path:
-    the ``port_reference_sims`` sibling advisory
-    (:func:`_warn_junction_cpml_thickness`) only runs on the junction path, and
-    the functional entry points run no ``sim.preflight()`` at all. A gated
-    revision of crossval case 18 therefore shipped a 0.30 ``lambda_g`` stack in
-    silence, and the absorber — not discretization — set the reported accuracy
-    envelope.
-
-    Evaluated at the **lowest** measured frequency, where ``lambda_g`` is
-    longest and the ``cpml_layers=16`` default is weakest, because
-    ``lambda_g`` diverges as ``f`` approaches cutoff. Three deliberate
-    false-positive fences, each of which makes this a *lower* bound on the
-    real requirement:
-
-    * Skipped when the lowest measured frequency is at or below the mode's
-      own cutoff. ``lambda_g`` is undefined there and the band itself is
-      invalid — ``_check_waveguide_port_evanescent`` (preflight code
-      ``port_freqs_below_cutoff``) owns that failure, and warning about the
-      absorber on top of it would be noise. Note this means a band that
-      starts below cutoff gets **no** absorber advisory.
-    * Skipped when the port's propagation axis carries no absorbing face
-      (a PEC-closed or periodic axis has no absorber to under-drain).
-    * Uses the port's lowest-cutoff mode, whose ``lambda_g`` is the shortest
-      and so the least demanding; higher-order content sitting nearer its own
-      cutoff needs a thicker stack than this check asks for.
-
-    Emits one ``warnings.warn`` per distinct (propagation axis, cutoff);
-    does not raise. Pure NumPy, no FDTD.
+    The graded CPML's own TE10 reflection is set by its cell count, not by its
+    depth in guide wavelengths: 8 cells reached -40 dB on three meshes and two
+    fills, TE10 only, f/fc 1.07 to 1.83 empty and 1.72 to 2.95 at eps_r 2.598
+    (WR-90, 7 to 12 GHz). Fewer than 8 realized cells on an absorbing face of
+    the propagation axis warns. A port whose band leaves that f/fc range or
+    that carries any mode other than a single TE10 warns at every depth that
+    the depth it needs is not measured. Skipped when the band starts at or
+    below the lowest cutoff (``port_freqs_below_cutoff`` owns that) or when
+    the axis has no absorbing face. One warning per (axis, cutoff); never
+    raises.
     """
     import warnings
 
@@ -1208,7 +1154,7 @@ def _warn_thin_absorber_vs_guide_wavelength(
     f_arr = np.asarray(freqs, dtype=float)
     if f_arr.size == 0:
         return
-    f_lo = float(f_arr.min())
+    f_lo, f_hi = float(f_arr.min()), float(f_arr.max())
     seen: set = set()
     for cfg in cfgs:
         modes = cfg if isinstance(cfg, list) else [cfg]
@@ -1225,41 +1171,47 @@ def _warn_thin_absorber_vs_guide_wavelength(
         if fc <= 0.0 or f_lo <= fc:
             continue
         from rfx.boundaries.depths import grid_face_depths
-        faces = [(record.name.split("_")[1], record.realized)
+        faces = [(record.name.split("_")[1], int(record.realized))
                  for record in grid_face_depths(grid, spec=boundary_spec, budget=cpml_layers)
                  if record.name.startswith(axis + "_") and record.realized > 0]
         if not faces:
             continue
 
-        from rfx.model.waveguide_modes import port_light_speed
-        lambda_g = (port_light_speed(c) / f_lo) / np.sqrt(1.0 - (fc / f_lo) ** 2)
-        required_m = _FAR_PORT_LAMBDA_G_FRACTION * lambda_g
-        depths = [(side, n, absorber_depth(grid, axis, side, n)) for side, n in faces]
-        thin = [(side, n, depth) for side, n, depth in depths if depth < required_m]
-        if not thin:
+        single_te10 = (len(modes) == 1 and str(c.mode_type).upper() == "TE"
+                       and tuple(c.mode_indices) == (1, 0))
+        lo, hi = _MEASURED_F_OVER_FC
+        measured = single_te10 and f_lo / fc >= lo - 5e-3 and f_hi / fc <= hi + 5e-3
+        thin = [(side, n) for side, n in faces if n < _WAVEGUIDE_ABSORBER_CELLS]
+        if measured and not thin:
             continue
         detail = ", ".join(
-            f"{axis}-{side} {n} cells = {depth * 1e3:.1f} mm "
-            f"({depth / lambda_g:.2f} lambda_g)"
-            for side, n, depth in thin
+            f"{axis}-{side} {n} cells = {absorber_depth(grid, axis, side, n) * 1e3:.1f} mm"
+            for side, n in (thin or faces)
         )
-        dx = min(float(host_cells(grid, axis)[0 if side == "lo" else -1]) for side, _, _ in thin)
-        warnings.warn(
-            f"compute_waveguide_s_matrix: absorber on the {axis} propagation "
-            f"axis is thinner than the documented "
-            f"{_FAR_PORT_LAMBDA_G_FRACTION:g} guide-wavelength "
-            f"far-port discipline at the lowest measured frequency "
-            f"{f_lo / 1e9:.3f} GHz (mode cutoff {fc / 1e9:.3f} GHz, "
-            f"lambda_g = {lambda_g * 1e3:.1f} mm): {detail}, against a "
-            f"required {required_m * 1e3:.1f} mm. A thin absorber reflects "
-            f"guided energy and can set the accuracy envelope instead of "
-            f"discretization: in the WR-90 iris lane residual "
-            f"|S11| ripple was 0.0706 at 0.30 lambda_g, 0.0366 at 0.50, and "
-            f"0.0093 at 0.75, so {_FAR_PORT_LAMBDA_G_FRACTION:g} lambda_g "
-            f"is a floor and not a target. "
-            f"Raise cpml_layers to at least "
-            f"{int(np.ceil(required_m / dx))} (0.75 lambda_g needs "
-            f"{int(np.ceil(0.75 * lambda_g / dx))}).",
-            AccuracyWarning,
-            stacklevel=2,
+        scope = (
+            f"Measured range: one TE10 mode, f/fc 1.07 to 1.83 in an empty guide and "
+            f"1.72 to 2.95 filled with eps_r 2.598 (WR-90, 7 to 12 GHz), on lambda0/20, "
+            f"/30 and /40, where {_WAVEGUIDE_ABSORBER_CELLS} graded cells reached a "
+            f"reflection of -40 dB or less."
         )
+        band = (f"band {f_lo / 1e9:.3f} to {f_hi / 1e9:.3f} GHz, lowest mode cutoff "
+                f"{fc / 1e9:.3f} GHz, f/fc {f_lo / fc:.2f} to {f_hi / fc:.2f}")
+        if measured:
+            text = (
+                f"compute_waveguide_s_matrix: the absorber on the {axis} propagation "
+                f"axis has fewer than {_WAVEGUIDE_ABSORBER_CELLS} graded cells: {detail} "
+                f"({band}). {scope} At 6 cells the same guides reflected -36.8 to "
+                f"-43.1 dB at 7 GHz. Raise cpml_layers to at least "
+                f"{_WAVEGUIDE_ABSORBER_CELLS}."
+            )
+        else:
+            outside = ("the port carries a mode other than a single TE10"
+                       if not single_te10 else "the band leaves the measured f/fc range")
+            text = (
+                f"compute_waveguide_s_matrix: the absorber depth this port needs is not "
+                f"measured: {outside} ({band}); absorber on the {axis} propagation axis: "
+                f"{detail}. {scope} Outside that range, {_WAVEGUIDE_ABSORBER_CELLS} "
+                f"cells is not known to be enough; check the result against a deeper "
+                f"absorber."
+            )
+        warnings.warn(text, AccuracyWarning, stacklevel=2)

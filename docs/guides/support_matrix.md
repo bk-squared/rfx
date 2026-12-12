@@ -643,9 +643,15 @@ Gradients there (`eps_override`, `sigma_override`) need `normalize="flux"`.
 
 Setup:
 
-- Size the absorber from the guide wavelength at the lowest frequency, where
-  it is longest; the calculator warns below half a guide wavelength, and that
-  is a minimum, not a target.
+- Waveguide absorber depth (**validated**, TE10 only): 8 graded CPML cells
+  reflect −40 dB or less in WR-90 at f/fc 1.07 to 1.83 empty and 1.72 to 2.95
+  with εr 2.598, on λ0/20, /30 and /40; 6 cells give −36.8 to −43.1 dB at
+  7 GHz. The reflection is set by cells, not guide wavelengths (at fixed
+  depth/λg the three meshes differ by more than 6 dB). Measured on a matched
+  one-port WR-90 section, 4 to 48 cells, reflection taken against the 48-cell
+  case. The calculator warns below 8 cells, and outside that range says the
+  depth is not measured
+  (`tests/unit/ports/test_waveguide_geometry_hygiene.py`).
 - Draw interior metal (irises, septa, posts) at the size you mean and check the
   realized planes with `realized_wall_planes()` or `fidelity_report()`; a
   symmetric opening must be representable on the grid
