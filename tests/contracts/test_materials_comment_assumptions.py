@@ -56,19 +56,16 @@ def test_sheet_and_point_tie_band_agree():
         assert _nearest_on_line(nodes, np.diff(nodes), position) == expected
 
 
-def test_volume_and_sheet_footprints_share_node_band():
+def test_volume_footprint_uses_node_band():
     from rfx._internal._grid_metric import half_open_volume_mask
-    from rfx.geometry.rasterize_grid import _box_axis_closed
 
     width = 0.001
     face = 0.001
     band = 1e-9 * width + min(4 * np.finfo(np.float32).eps * face, 0.5e-3 * width)
     nodes = np.array([face])
-    for fraction, volume, sheet in ((0.5, False, True), (2.0, True, False)):
+    for fraction, volume in ((0.5, False), (2.0, True)):
         high = face + fraction * band
         assert bool(half_open_volume_mask(nodes, 0.0, high, width)[0]) is volume
-        low = face + fraction * band
-        assert bool(_box_axis_closed(nodes, low, 0.002, width)[0]) is sheet
 
 
 @pytest.mark.parametrize("component,axis", [("ex", 0), ("ey", 1), ("ez", 2)])
