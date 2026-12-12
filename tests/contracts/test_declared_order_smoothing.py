@@ -231,3 +231,14 @@ def test_traced_mesh_without_nominal_names_entries():
         jax.jit(lambda d: mesh_arrays(d, True, nominal=False))(0.)
     groups, _ = jax.jit(lambda d: mesh_arrays(d, True, nominal=False, adjacent=True))(0.)
     np.testing.assert_array_equal(groups, [0, 0])
+
+
+def test_periodic_grouping_on_both_sides_of_reach():
+    grid = Grid(freq_max=20e9, domain=(.012, .020, .030), dx=.001,
+                cpml_layers=0, periodic_axes='y')
+    a = (Box((.002, .008, .002), (.004, .009, .004)), 4.)
+    b = (Box((.002, .019, .002), (.004, .020, .004)), 10.2)
+    reach = 2 * .001
+    for gap, expected in ((.95 * reach, 3), (1.05 * reach, 2)):
+        c = (Box((.002, gap, .002), (.004, gap + .001, .004)), 4.)
+        assert len(smoothing._medium_groups([a, b, c], grid)) == expected
