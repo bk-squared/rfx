@@ -150,3 +150,30 @@ def test_physical_pole_group_uses_largest_share_frequency_and_largest_growth():
     )
     assert _group_growing_poles(entries) == expected
     assert _group_growing_poles(()) == ()
+
+
+def test_tone_inside_the_resolution_edge_is_named_with_height_and_tail_bound():
+    from rfx.sparams._tail_witness import tail_share_witness
+
+    dt, n = 1e-12, 4000
+    steps = np.arange(n)
+    pulse = np.exp(-1e-2 * steps) * np.cos(2*np.pi*9e9*dt*steps)
+    tone = 1e-3 * np.exp(-2e-10 * steps) * np.cos(2*np.pi*11e9*dt*steps)
+    witness = tail_share_witness([('record', pulse + tone)], dt, 200, [10e9], freq_max=12e9)
+    assert witness.status == 'pass', witness.reason
+    assert witness.pole_contributions['non-decaying sinusoidal'][0] == 0.
+    (pole,) = witness.undamped_poles
+    assert pole['rule'] == 'undamped within resolution'
+    assert abs(pole['frequency_hz'] / 11e9 - 1) < 1e-6
+    peak = np.max(np.abs(pulse + tone))
+    assert abs(pole['height_per_channel']['record'] * peak / 5e-4 - 1) < 1e-2
+    assert all(rate < np.log1p(1e-6) / witness_decimation(dt, n) for rate in pole['decay_per_step'])
+    assert 0. < pole['tail_bound'] <= 1e-2
+
+    plain = tail_share_witness([('record', pulse)], dt, 200, [10e9], freq_max=12e9)
+    assert plain.status == 'pass' and plain.undamped_poles == ()
+
+
+def witness_decimation(dt, n):
+    from rfx.ringdown import _identify
+    return _identify(np.cos(2*np.pi*9e9*dt*np.arange(n))[:, None], dt, n // 2, n, freq_max=12e9).D
