@@ -797,6 +797,15 @@ def test_floquet_broadside_vs_tfsf():
     print("  (Amplitude difference expected: soft source vs hard TFSF correction)")
 
 
+def test_y_normal_floquet_stores_both_magnetic_signs():
+    state = init_state((3, 3, 3))
+    state = state._replace(hx=jnp.full((3, 3, 3), 2.), hz=jnp.full((3, 3, 3), 5.))
+    acc = update_floquet_dft(init_floquet_dft(1, (3, 3)), state, 1, 1,
+                             jnp.array([0.]), 1., 0)
+    np.testing.assert_array_equal(np.asarray(acc.h_tang1_dft), -2.)
+    np.testing.assert_array_equal(np.asarray(acc.h_tang2_dft), -5.)
+
+
 def test_z_normal_accumulator_preserves_tangential_components():
     state = init_state((3, 3, 3))._replace(
         ex=jnp.full((3, 3, 3), 1.0), ey=jnp.full((3, 3, 3), 2.0),
