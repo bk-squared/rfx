@@ -98,8 +98,9 @@ def test_actual_distributed_setup_deletion(monkeypatch, graded, kind):
 @pytest.mark.parametrize('graded', [False, True])
 @pytest.mark.parametrize('kind', ['wire', 'lumped'])
 def test_actual_rank_wrap_boundary_reset(monkeypatch, graded, kind):
-    from rfx.stepping import slab_wrap, slab_wrap_uniform
-    module, name = (slab_wrap, 'wrap') if graded else (slab_wrap_uniform, 'wrap_uniform')
+    from rfx.runners import _distributed_nu_wrapped
+    from rfx.stepping import slab_wrap_uniform
+    module, name = (_distributed_nu_wrapped, 'wrap') if graded else (slab_wrap_uniform, 'wrap_uniform')
     original = getattr(module, name)
     def factory(*args, **kwargs):
         mapped = original(*args, **kwargs)
@@ -108,9 +109,6 @@ def test_actual_rank_wrap_boundary_reset(monkeypatch, graded, kind):
             return mapped(_reset(carry), *xs, **kw)
         return changed
     monkeypatch.setattr(module, name, factory)
-    if graded:
-        from rfx.runners import _distributed_nu_wrapped
-        monkeypatch.setattr(_distributed_nu_wrapped, 'wrap', factory)
     judge.rejects(lambda: check_distributed(monkeypatch, kind, graded, 'run'))
 
 
