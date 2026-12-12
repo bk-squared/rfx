@@ -248,3 +248,19 @@ def test_optc1_falsifier_yee_matches_corrected_analytic():
         f"Yee peak {f_peak/1e9:.4f} GHz sits within 5% of the OLD N*dx "
         f"analytic {f_biased/1e9:.4f} GHz — the pre-#338 comparator would "
         "have been right after all; re-adjudicate the convention")
+
+
+def test_flux_monitor_uses_both_normal_magnetic_plane_weights():
+    from rfx.core.yee import init_state
+    from rfx.measurement.probes import update_flux_monitor
+
+    shape = (3, 3, 3)
+    mon = init_flux_monitor(2, 1, jnp.array([0.]), shape, 1., 1.,
+                            normal_h_weights=(.2, .8))
+    state = init_state(shape)
+    state = state._replace(hx=state.hx.at[:, :, 0].set(2.).at[:, :, 1].set(7.),
+                           hy=state.hy.at[:, :, 0].set(3.).at[:, :, 1].set(11.),
+                           step=jnp.int32(1))
+    got = update_flux_monitor(mon, state, 1.)
+    np.testing.assert_allclose(np.asarray(got.h1_dft), 6., rtol=1e-6)
+    np.testing.assert_allclose(np.asarray(got.h2_dft), 9.4, rtol=1e-6)
