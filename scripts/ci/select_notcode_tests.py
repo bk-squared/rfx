@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import argparse
 import ast
+import json
 import sys
 import subprocess
 from functools import lru_cache
@@ -143,6 +144,38 @@ def select_tests(paths: Iterable[str], root: Path) -> list[str]:
     return sorted(file for file in matched if entries[file][2])
 
 
+def select_contracts(paths: Iterable[str], root: Path) -> list[str] | None:
+    """Return measured readers and unmeasured files, or None for the full suite."""
+    try:
+        data = json.loads((root / ".contract_readers.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError, RecursionError):
+        return None
+    if not isinstance(data, dict) or type(data.get("version")) is not int or data["version"] != 1:
+        return None
+    readers = data.get("files")
+    if not isinstance(readers, dict) or any(
+        not isinstance(items, list) or not all(isinstance(item, str) and item for item in items)
+        for items in readers.values()
+    ):
+        return None
+
+    targets = set()
+    for path in paths:
+        if path and not is_code_path(path):
+            targets.add(path)
+            targets.update(parent.as_posix() + "/" for parent in Path(path).parents)
+    selected = []
+    for file in (root / "tests/contracts").rglob("*.py"):
+        if not file.is_file() or not (file.name.startswith("test_") or file.name.endswith("_test.py")):
+            continue
+        name = file.relative_to(root).as_posix()
+        if name not in readers or not targets.isdisjoint(readers[name]):
+            if any(char.isspace() for char in name):
+                return None
+            selected.append(name)
+    return sorted(selected)
+
+
 def select_test_only(paths: Iterable[str], root: Path, head: str | None = None) -> list[str]:
     changed = {normalize(path) for path in paths if is_test_file(path)}
     if head:
@@ -171,6 +204,7 @@ def select_test_only(paths: Iterable[str], root: Path, head: str | None = None) 
 def main(argv: Sequence[str] | None = None) -> int:
     """Read arguments or a NUL-separated diff and print one selected file per line."""
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser.add_argument("--contracts", action="store_true")
     parser.add_argument("--test-only", action="store_true")
     parser.add_argument("--head")
     parser.add_argument("paths", nargs="*")
@@ -181,6 +215,10 @@ def main(argv: Sequence[str] | None = None) -> int:
     if args.stdin:
         paths.extend(sys.stdin.read().split("\0") if args.null else sys.stdin.read().splitlines())
     root = Path(__file__).resolve().parents[2]
+    if args.contracts:
+        contracts = select_contracts(paths, root)
+        print("all" if contracts is None else " ".join(contracts) or "none")
+        return 0
     selected = select_test_only(paths, root, args.head) if args.test_only else select_tests(paths, root)
     if selected:
         print("\n".join(selected))

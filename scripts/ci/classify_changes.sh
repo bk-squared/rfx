@@ -119,8 +119,11 @@ if [ "$verdict" = "true" ]; then
 fi
 notcode_tests="$("${PYTHON:-python3}" "$here/select_notcode_tests.py" --stdin --null < "$changed_file")" || emit true "the not-code selector failed"
 notcode_tests="$(printf '%s' "$notcode_tests" | tr '\n' ' ')"
+notcode_contracts="$("${PYTHON:-python3}" "$here/select_notcode_tests.py" --contracts --stdin --null < "$changed_file")" || notcode_contracts=all
+echo "notcode_contracts=$notcode_contracts"
 echo "notcode_tests=$notcode_tests"
 if [ -n "$GITHUB_OUTPUT" ]; then
+  echo "notcode_contracts=$notcode_contracts" >> "$GITHUB_OUTPUT"
   echo "notcode_tests=$notcode_tests" >> "$GITHUB_OUTPUT"
 fi
 echo "branch=not-code — contracts and selected readers"

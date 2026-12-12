@@ -11,16 +11,16 @@ on:
   workflow_dispatch:
     inputs:
       lanes:
-        description: "fast, slow or both: which lanes to measure (the slow lane takes up to 6 h per shard)"
+        description: "fast, slow, both duration lanes or contract readers: which lanes to measure (the slow lane takes up to 6 h per shard)"
         required: false
         default: both
         type: choice
-        options: [both, fast, slow]
+        options: [both, fast, slow, readers]
 
 jobs:
   fast:
     # Durations are keyed by test, so changing the split count needs no file conversion.
-    if: inputs.lanes != 'slow'
+    if: inputs.lanes == 'both' || inputs.lanes == 'fast'
     runs-on: ubuntu-latest
     timeout-minutes: 120
     strategy:
@@ -79,7 +79,7 @@ jobs:
           if-no-files-found: error
 
   slow:
-    if: inputs.lanes != 'fast'
+    if: inputs.lanes == 'both' || inputs.lanes == 'slow'
     runs-on: ubuntu-latest
     # Seed from weekly prices; --clean-durations uploads only fresh measurements.
     # 360, the hosted maximum, was 180. Historically, without prices this split by count, so one
@@ -134,5 +134,56 @@ jobs:
         with:
           name: durations-slow-${{ matrix.group }}
           path: .test_durations_weekly
+          include-hidden-files: true
+          if-no-files-found: error
+
+  readers:
+    if: inputs.lanes == 'readers'
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        group: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20]
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo sysctl -w vm.max_map_count=262144
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - run: pip install -e ".[dev,cad]" "jax==0.10.2" "jaxlib==0.10.2"
+      - name: Measure contract readers
+        env:
+          RFX_READER_DIR: ${{ runner.temp }}/reads
+          SHARD_GROUP: ${{ matrix.group }}
+        run: |
+          python -m pytest tests/contracts -q -ra -p no:cacheprovider -p scripts.ci.contract_reader_map.plugin -o addopts="" -m "not gpu and not slow and not slow_physics and not docs_consistency" --strict-markers --splits 20 --group "$SHARD_GROUP"
+          python -m scripts.ci.contract_reader_map "$RFX_READER_DIR" --shard-output "reads-$SHARD_GROUP.json"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: reads-${{ matrix.group }}
+          path: reads-${{ matrix.group }}.json
+          if-no-files-found: error
+
+  merge-readers:
+    needs: readers
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: reads-*
+          path: reads
+          merge-multiple: true
+      - run: |
+          for group in {1..20}; do test -s "reads/reads-$group.json"; done
+          python -m scripts.ci.contract_reader_map reads
+      - uses: actions/upload-artifact@v4
+        with:
+          name: contract-readers
+          path: .contract_readers.json
           include-hidden-files: true
           if-no-files-found: error
