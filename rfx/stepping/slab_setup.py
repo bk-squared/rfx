@@ -492,7 +492,7 @@ def stage_dispersion(materials, dt, spec, grid, layout, mesh, family, *, debye_s
                 dt=dt, pole_rows=name not in spatial), value)
             for name, value in zip(coeffs._fields, coeffs)))
     state = zero_pole_state(DebyeState if family == 'debye' else LorentzState,
-        len(poles), layout, tuple(grid.shape[1:]), mesh=mesh, dtype=ade_state_dtype(), kind=family + '_state')
+        len(poles), layout, tuple(grid.shape[1:]), mesh=mesh, dtype=ade_state_dtype(jnp.float32), kind=family + '_state')
     return coeffs, state
 
 

@@ -150,7 +150,7 @@ def stage_slab_pole_coeffs(poles, masks, dt, kind, mesh, nx_per, nx, shape, *, h
     state_type = DebyeState if kind == "debye" else LorentzState
     return stage_poles(local, masks, Slab(nx, mesh.size), shape[1:], mesh=mesh,
                        n_poles=len(poles), state_type=state_type,
-                       dtype=ade_state_dtype(), kind=kind)
+                       dtype=ade_state_dtype(jnp.float32), kind=kind)
 
 
 
