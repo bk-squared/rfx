@@ -586,9 +586,10 @@ _POLE_RULE = (
     "window) / abs(whole-record plain DFT), per read bin and channel; "
     "> 1e-2 is undetermined. Static poles are exempt from these checks. "
     "undamped_poles names every non-static pole inside the resolution edge "
-    "(undamped within resolution): frequency, decay per step, Q, |residue| per "
-    "channel relative to that channel's whole-record peak, and the tail bound "
-    "judge_growing_poles gave it; it is a label and judges nothing."
+    "(undamped within resolution): |frequency|, decay per step, Q, |residue| per "
+    "channel at the window start over that channel's whole-record max(|Re|, |Im|), "
+    "and the tail bound judge_growing_poles judged it by (None when its verdict "
+    "did not rest on that bound); it is a label and judges nothing."
 )
 
 

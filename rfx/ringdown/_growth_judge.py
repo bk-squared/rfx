@@ -76,8 +76,9 @@ def judge_growing_poles(model, n_record, freqs, denominator, *, unit_tol=1e-6,
     infinity marks an inactive channel. ``horizon_denominator`` defaults to
     that denominator; supply the unmasked values to preserve the model's
     decay horizon when excluding individual entries from the tail bound.
-    ``unresolved_tail_bound`` maps each judged unresolved pole's index in
-    ``model.s`` to its largest tail share over bins and channels.
+    ``unresolved_tail_bound`` maps each unresolved pole's index in
+    ``model.s`` to its largest tail share over bins and channels, filled only
+    when the verdict is reached by that bound (pass or refused).
     """
     from rfx.measurement.ringdown_tail import _pole_tails
     from rfx.ringdown import _static_pole
@@ -153,9 +154,6 @@ def judge_growing_poles(model, n_record, freqs, denominator, *, unit_tol=1e-6,
         share = np.max(values, axis=(1, 2))
         if np.any(rate > 0):
             positive_share = np.max(values[:, rate > 0, :], axis=(1, 2))
-        unresolved_bound.update(
-            (int(index), float(np.max(values[:, j, :])))
-            for j, index in enumerate(growing) if classes[index] == 0)
     f, k, ch = np.unravel_index(np.argmax(log_values), values.shape)
     worst = (float(s[k].imag / (2.0 * np.pi)), float(np.expm1(min(rate[k], log_max))),
              float(values[f, k, ch]))
@@ -168,6 +166,9 @@ def judge_growing_poles(model, n_record, freqs, denominator, *, unit_tol=1e-6,
         return result("cannot judge", f"decay horizon is longer than the identification resolves growth: H={H}, D={model.D}, band_factor={factor} > 2; H set by {setter}")
     if np.any(np.isnan(log_values) | np.isposinf(log_values)):
         return result("cannot judge", "non-finite pole tail bound from zero divisor or denominator")
+    unresolved_bound.update(
+        (int(index), float(np.max(values[:, j, :])))
+        for j, index in enumerate(growing) if classes[index] == 0)
     if log_values[f, k, ch] > np.log(bar):
         return result("refused", f"kept growing or unresolved pole {worst[0]:.12g} Hz, |lambda|-1={worst[1]:.12g} per step, tail share {worst[2]:.12g} > {bar:g} at bin {freqs[f]:.12g} Hz")
     return result("pass", f"kept growing and unresolved pole tail shares <= {bar:g} at H={H}")
