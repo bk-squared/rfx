@@ -155,7 +155,6 @@ def test_probec1_flux_area_is_axis_aware():
     Five stored nodes bound four cells on each non-periodic axis.
     """
     DX, DY, DZ = 1.0e-3, 2.0e-3, 4.0e-3
-    assert DY * DZ != DX * DX, "Non-cubic cells must distinguish tangential face area from dx squared"
     grid_shape = (5, 5, 5)
     freqs = jnp.array([1.0e9])
 

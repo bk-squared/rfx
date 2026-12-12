@@ -50,11 +50,31 @@ import pytest
 
 import rfx.preflight.pec_geometry as _pec
 from rfx import Box, Simulation
-from rfx.geometry.csg import Cylinder
+from rfx.geometry.csg import Cylinder, OrientedBox
+from rfx.boundaries.spec import BoundarySpec
 
 
 
 MM = 1e-3
+
+
+def test_periodic_sheet_cavity_spacing_skips_pec_filled_wrapped_cells():
+    def findings(blocked):
+        sim = Simulation(10e9, (8 * MM, 8 * MM, 10 * MM), dx=MM,
+                         cpml_layers=0,
+                         boundary=BoundarySpec(x="pec", y="pec", z="periodic"),
+                         snap="declared")
+        for z in (8.3 * MM, 10 * MM):
+            sim.add(Box((2 * MM, 2 * MM, z), (6 * MM, 6 * MM, z)),
+                    material="pec")
+        if blocked:
+            sim.add(OrientedBox((4 * MM, 4 * MM, 9 * MM),
+                                (8 * MM, 8 * MM, 2 * MM)), material="pec")
+        return sim.preflight().by_code("sheet_cavity_spacing")
+
+    assert findings(False)
+    assert findings(True) == []
+
 
 CONGRUENCE_CODE = "congruent_conductor_rasterization_parity"
 SLOT_CODE = "sheet_slot_vacuum"
@@ -1127,3 +1147,53 @@ def test_periodic_sheet_end_reports_the_unwrapped_node_span(axis, lo_mm):
     for old, new, want in zip(before, after, expected):
         np.testing.assert_array_equal(old, want)
         np.testing.assert_array_equal(new, want)
+
+
+def test_thin_metal_slab_two_layer_limit():
+    dx = 1e-3
+    profile = np.array([1] * 5 + [2] * 3 + [1] * 5) * dx
+    for layers in (2, 3):
+        sim = Simulation(freq_max=5e9, domain=(12 * dx, 12 * dx, float(profile.sum())),
+                         dx=dx, dz_profile=profile, boundary="pec", snap="declared")
+        sim.add(Box((3 * dx, 3 * dx, 5 * dx),
+                    (9 * dx, 9 * dx, (5 + 2 * layers) * dx)), material="pec")
+        hits = sim.preflight().by_code("thin_metal_nu_mesh")
+        assert bool(hits) is (layers == 2)
+
+
+def test_lossy_sheet_graded_node_uses_adjacent_cells():
+    dx = 1e-3
+    profile = np.array([1] * 5 + [2] * 3 + [1] * 5) * dx
+    for plane, warns in ((5 * dx, True), (3 * dx, False), (float(profile.sum()), False)):
+        sim = Simulation(freq_max=5e9, domain=(12 * dx, 12 * dx, float(profile.sum())),
+                         dx=dx, dz_profile=profile, boundary="cpml", cpml_layers=2,
+                         snap="declared")
+        sim.add_thin_conductor(Box((3 * dx, 3 * dx, plane), (9 * dx, 9 * dx, plane)),
+                               sigma_bulk=5.8e5, thickness=0.1 * dx)
+        hits = sim.preflight().by_code("thin_conductor_graded_node")
+        assert bool(hits) is warns
+        if warns:
+            assert "1mm below, 2mm above" in str(hits[0])
+
+
+@pytest.mark.parametrize("second_hole, expected_counts", [
+    ("corner", (10, 10)), ("edge", (10, 9)), ("none", (10, 12)),
+])
+def test_congruence_parity_one_edge_tolerance(second_hole, expected_counts):
+    sim = Simulation(domain=(12 * MM, 6 * MM, 6 * MM), dx=MM,
+                     freq_max=10e9, boundary="cpml", snap="declared")
+    for x, hole in ((1, "corner"), (6, second_hole)):
+        hx = x + (1 if hole == "edge" else 4 if hole == "none" else 0)
+        shape = _PatternedSheet(
+            ((x - 0.2) * MM, 0.8 * MM, 2.2 * MM),
+            ((x + 2.8) * MM, 3.8 * MM, 2.6 * MM),
+            ((hx - 0.2) * MM, 0.8 * MM, 2.2 * MM),
+            ((hx + 0.2) * MM, 1.2 * MM, 2.6 * MM))
+        sim.add_thin_conductor(shape, sigma_bulk=5.8e7, thickness=0.4 * MM)
+    ctx = sim._campaign_ctx()
+    entries, _ = ctx.congruence_entries()
+    counts = tuple(e.edge_count(ctx.periodic, tuple(ctx.grid.shape))
+                   for e, _, _, _ in entries)
+    assert counts == expected_counts
+    assert bool(sim.preflight().by_code(CONGRUENCE_CODE)) == (
+        abs(expected_counts[0] - expected_counts[1]) > 1)

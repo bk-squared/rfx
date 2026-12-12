@@ -303,6 +303,21 @@ def fidelity_report(sim, print_report: bool = True):
                     declared_lo=tuple(float(v) for v in lo),
                     declared_hi=tuple(float(v) for v in hi),
                     n_cells=table_rows[geometry.label].occupancy_count, findings=[])
+        row = table_rows[label]
+        area_sheet = row.model == "solved sheet edges" and not boxlike
+        if area_sheet:
+            item.update(declared_area_m2=row.declared_area_m2,
+                        realized_area_m2=row.realized_area_m2,
+                        area_miss_percent=row.area_miss_percent)
+            from rfx.geometry.coverage import SheetSizeMetrics, sheet_area_finding
+            from rfx.preflight.pec_geometry import _SHEET_EFFECTIVE_SIZE_TOL
+
+            verdict = sheet_area_finding(
+                SheetSizeMetrics(row.realized_area_m2, row.declared_area_m2),
+                sim._snap, _SHEET_EFFECTIVE_SIZE_TOL)
+            if verdict is not None:
+                code, severity, detail = verdict
+                item["findings"].append(dict(kind=code, severity=severity, detail=detail))
         if (pec_assembled and i not in refused) or kind_src == "thin_conductor":
             item["continued_faces"] = list(table_rows[geometry.label].continued_faces)
         if sheet_fp is not None:
@@ -532,7 +547,7 @@ def fidelity_report(sim, print_report: bool = True):
                                 "place a mesh node on this face "
                                 "(non-uniform profile) or choose the cell "
                                 "size / origin commensurate with it")))
-                    else:
+                    elif not area_sheet:
                         d_mid = (ax["declared_um"][0] + ax["declared_um"][1]) / 2
                         r_mid = (ax["realized_um"][0] + ax["realized_um"][1]) / 2
                         item["findings"].append(dict(
@@ -589,7 +604,7 @@ def fidelity_report(sim, print_report: bool = True):
             matched_mid = plane_coordinate(grid, a, mid)
             item["realization"] = (
                 f"PEC sheet on node plane {_axis_names()[a]} = "
-                f"{z_k * 1e6:.2f} um ({n_nodes} nodes, closed footprint, "
+                f"{z_k * 1e6:.2f} um ({n_nodes} nodes, tangential edge coverage, "
                 "zero thickness, no cell; in-plane E zeroed on that plane, "
                 "normal E live)")
             item["realized_plane"] = dict(axis=_axis_names()[a], index=int(k),
@@ -743,7 +758,6 @@ def fidelity_report(sim, print_report: bool = True):
                         ("_waveguide_ports", "waveguide port"),
                         ("_coaxial_ports", "coaxial port (pin/shield/caps)"),
                         ("_floquet_ports", "Floquet port"),
-                        ("_sources", "source"),
                         ("_lumped_rlc", "lumped RLC")):
         n = len(getattr(sim, attr, ()) or ())
         if n:

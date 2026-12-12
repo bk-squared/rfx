@@ -35,9 +35,9 @@ def _build(kind: str) -> Simulation:
     sim = Simulation(freq_max=15e9, domain=(DOM_X, DOM_Y, DX), dx=DX,
                      boundary="cpml", cpml_layers=20, mode="2d_tmz")
     if kind == "film":
-        assert SIGMA_FILM < 1e6, "The film conductivity must stay below 1e6 S/m to use the lossy path."
         sim.add_thin_conductor(Box((SHEET_X, -1, -1), (SHEET_X + DX, 1, 1)),
                                sigma_bulk=SIGMA_FILM, thickness=T_FILM)
+        assert not sim._thin_conductors[-1].is_pec, "The film must use the lossy path."
     elif kind == "pec":
         sim.add_thin_conductor(Box((SHEET_X, -1, -1), (SHEET_X + DX, 1, 1)),
                                sigma_bulk=5.8e7)

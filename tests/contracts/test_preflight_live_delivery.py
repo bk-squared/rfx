@@ -59,6 +59,9 @@ SITES = {
         'rfx/model/thin_conductors.py:372: literal warning severity', 'dc_film_area'),
     'realization': Site('rfx/model/realization_verdict.py', 'deliver_findings', 1, 'run (model admission)',
         'rfx/model/realization_verdict.py:384 deliver_findings forwards the judge at :154 and sheet-size findings from rfx/preflight/pec_geometry.py:1103,1467 through realization_verdict.py:348 and rfx/model/conductors.py:290; all warning or error', 'realization'),
+    'volume_sheet': Site('rfx/preflight/volume_sheet.py', 'warn_volume_sheet_edge_mismatch', 1,
+        'preflight', 'Coincident drawn spans with different realized edges are a warning',
+        'volume_sheet_edge_mismatch'),
     'line_stub': Site('rfx/preflight/line_stub.py', '_warn_uninspectable', 1, 'require_no_resonant_line_stub',
         'rfx/preflight/line_stub.py:340: diagnostic msl.line_stub_inspection_unavailable is warning',
         'line_stub_inspection_unavailable'),
@@ -164,6 +167,14 @@ def capture_other(name, monkeypatch):
         elif name == 'realization':
             from tests.contracts.test_realization_one_rule import scene
             scene('pec_box', 'uniform_run').run(n_steps=1, skip_preflight=True, compute_s_params=False)
+        elif name == 'volume_sheet':
+            from rfx import Box
+            sim = Simulation(10e9, (.020, .020, .010), dx=.001,
+                             boundary='pec', snap='declared')
+            sim.add(Box((.0042, .0042, .002), (.0118, .0118, .005)), material='pec')
+            sim.add_thin_conductor(Box((.0042, .0042, .005), (.0118, .0118, .005)))
+            sim.add_source((.002, .002, .007), component='ex', amplitude_kind='current')
+            sim.run(n_steps=1, compute_s_params=False)
         elif name == 'line_stub':
             from tests.contracts.test_line_stub_admission_order import uninspectable
             from rfx.preflight.line_stub import require_no_resonant_line_stub

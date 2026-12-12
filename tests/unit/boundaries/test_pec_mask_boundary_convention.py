@@ -193,3 +193,13 @@ def test_two_d_interior_pec_still_zeroes_ez():
     inside, outside = float(ts[:, 0].max()), float(ts[:, 1].max())
     assert inside == 0.0, (inside, outside)
     assert outside > 1e-3, (inside, outside)
+
+
+def test_z_pec_clears_only_the_normal_high_ghost() -> None:
+    from rfx.boundaries.pec import apply_pec
+
+    shape = (4, 5, 6)
+    state = init_state(shape)._replace(ez=jnp.ones(shape))
+    result = apply_pec(state, axes="z")
+    np.testing.assert_array_equal(result.ez[:, :, :-1], np.ones((4, 5, 5)))
+    np.testing.assert_array_equal(result.ez[:, :, -1], np.zeros((4, 5)))
