@@ -1129,6 +1129,7 @@ def _warn_ntff_box_dropped(sim, method_name: str) -> None:
 
 _WAVEGUIDE_ABSORBER_MIN_CELLS = 8
 _WAVEGUIDE_ABSORBER_MEASURED_F_OVER_FC = (1.07, 2.95)
+_WAVEGUIDE_ABSORBER_MEASURED_CELL_PER_WAVELENGTH = 0.097
 
 
 def _warn_thin_absorber_vs_guide_wavelength(
@@ -1138,11 +1139,13 @@ def _warn_thin_absorber_vs_guide_wavelength(
 
     A measurement of TE10 in WR-90 from 7 to 12 GHz, empty
     (f/fc 1.07-1.83) and filled with eps_r 2.598 (f/fc 1.72-2.95), on
-    lambda0/20, /30 and /40, with the port floor subtracted, reached -40 dB
-    by 8 cells on every mesh and fill, and no law in depth/lambda_g held across the meshes. Warns once per
+    lambda0/20, /30 and /40 at 10 GHz (at least 10.3 cells per wavelength in
+    the medium), with the port floor subtracted, stayed below -48 dB at 8 cells
+    on every counted bin, mesh and fill (-31.6 to -47.7 dB at 6 cells), and no
+    law in depth/lambda_g held across the meshes. Warns once per
     (propagation axis, cutoff) when an absorbing face on the port's
     propagation axis has fewer than 8 realized cells; the text says when the
-    band or the port's modes lie outside the measured range. Skipped when the
+    band, the mesh or the port's modes lie outside the measured range. Skipped when the
     lowest measured frequency is at or below the mode's cutoff
     (``port_freqs_below_cutoff`` owns that) or the axis has no absorbing
     face. Does not raise; pure NumPy.
@@ -1181,7 +1184,13 @@ def _warn_thin_absorber_vs_guide_wavelength(
             continue
         detail = ", ".join(f"{axis}-{side} {n} cells = {depth * 1e3:.1f} mm"
                            for side, n, depth in thin)
+        from rfx.model.waveguide_modes import port_light_speed
+        wavelength = port_light_speed(c) / f_hi
+        cell = max(float(host_cells(grid, axis)[0 if side == "lo" else -1]) for side, _, _ in thin)
         outside = []
+        if cell / wavelength > _WAVEGUIDE_ABSORBER_MEASURED_CELL_PER_WAVELENGTH:
+            outside.append(f"the absorber cell is {wavelength / cell:.1f} cells per "
+                           f"wavelength in the guide's medium at {f_hi / 1e9:.3f} GHz")
         if f_lo / fc < lo_ratio or f_hi / fc > hi_ratio:
             outside.append(f"this band spans f/fc {f_lo / fc:.2f}-{f_hi / fc:.2f}")
         if len(modes) > 1:
@@ -1196,9 +1205,10 @@ def _warn_thin_absorber_vs_guide_wavelength(
             f"axis has fewer than {_WAVEGUIDE_ABSORBER_MIN_CELLS} graded cells: "
             f"{detail} (mode cutoff {fc / 1e9:.3f} GHz). Measured for one TE10 "
             f"mode in WR-90 from 7 to 12 GHz (f/fc 1.07-1.83 empty, 1.72-2.95 "
-            f"with eps_r 2.598) on three meshes: the guided reflection reached "
-            f"-40 dB by {_WAVEGUIDE_ABSORBER_MIN_CELLS} cells on every mesh and "
-            f"fill, and -36.8 to -43.1 dB at 6 cells. {scope}"
+            f"with eps_r 2.598) on meshes of at least 10.3 cells per wavelength "
+            f"in the guide's medium: at {_WAVEGUIDE_ABSORBER_MIN_CELLS} cells the "
+            f"guided reflection was below -48 dB on every counted bin, mesh and "
+            f"fill, and -31.6 to -47.7 dB at 6 cells. {scope}"
             f"Raise cpml_layers to at least {_WAVEGUIDE_ABSORBER_MIN_CELLS}.",
             AccuracyWarning,
             stacklevel=2,

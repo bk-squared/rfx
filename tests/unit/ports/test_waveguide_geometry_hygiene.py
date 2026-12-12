@@ -25,11 +25,9 @@ exposed them:
   exact. These stay CHARACTERIZATION tests: a change here is a deliberate
   behaviour change and must be reviewed as one, not silenced.
 
-* **#494** — ``compute_waveguide_s_matrix``'s own docstring requires an
-  absorber ``>= ~0.5 * lambda_g`` but nothing checked it on the plain
-  two-port path, so a 0.30-``lambda_g`` stack shipped in a gated revision
-  and the absorber, not discretization, set the accuracy envelope. Each
-  advisory test comes in a firing / non-firing pair.
+* **#494** — the absorber-depth advisory must reach every waveguide path
+  (plain two-port, junction, non-uniform). It warns below 8 graded cells.
+  Each advisory test comes in a firing / non-firing pair.
 """
 
 from __future__ import annotations
@@ -452,7 +450,6 @@ def test_thin_absorber_advisory_fires_end_to_end_on_the_two_port_path():
     msg = hits[0]
     assert "x-lo 7 cells = 28.0 mm" in msg, msg
     assert "fewer than 8 graded cells" in msg
-    assert "not measured" not in msg
     ACTIONABLE_REMEDY = "cpml_layers"
     assert ACTIONABLE_REMEDY in msg
 
@@ -481,6 +478,21 @@ def test_thin_absorber_advisory_says_depth_is_not_measured_near_cutoff():
     assert len(hits) == 1
     assert "the depth is not measured" in hits[0], hits[0]
     assert "this band spans f/fc 1.05-" in hits[0], hits[0]
+
+
+def test_thin_absorber_advisory_inside_the_measured_range_adds_no_caveat():
+    """2.5 mm cells at 8 GHz are 15 per wavelength and the band is f/fc 1.2-2.1."""
+    hits = _advisories(_two_port(7, dx=0.0025))
+    assert len(hits) == 1
+    assert "not measured" not in hits[0], hits[0]
+
+
+def test_thin_absorber_advisory_says_depth_is_not_measured_on_a_coarse_mesh():
+    """4 mm cells at 8 GHz are 9.4 per wavelength, coarser than any measured mesh."""
+    hits = _advisories(_two_port(7))
+    assert len(hits) == 1
+    assert "9.4 cells per wavelength" in hits[0], hits[0]
+    assert "the depth is not measured" in hits[0], hits[0]
 
 
 def test_thin_absorber_advisory_fires_once_per_axis_not_once_per_port():
@@ -887,7 +899,7 @@ def _nu_advisory_hits(sim):
 
 def test_thin_absorber_advisory_fires_on_the_nonuniform_lane():
     """FIRING on the NU lane — the wiring #576's review found missing.
-    The quoted 40.0 mm absorber is 10 cells * 4 mm.
+    The quoted 28.0 mm absorber is 7 cells * 4 mm.
     """
     hits = _nu_advisory_hits(_two_port_nu(7))
     assert len(hits) == 1, hits
