@@ -74,6 +74,18 @@ def _replace_traced_slots(metas, rebuilt, traced):
     return definition.unflatten([n if t else o for o, n, t in zip(old, new, traced, strict=True)])
 
 
+def _traced_failures(res, consistency=None):
+    """Read both original callback outcomes independently of the host replay."""
+    from rfx.ringdown import _status_reason
+
+    return "; ".join(
+        f"{window}: {_status_reason(code, consistency, kept_count=count, pole_budget=budget)}"
+        for window, code, count, budget in zip(
+            ("main [window_start T, T]", "long [window_start/2 T, T]"),
+            np.asarray(res._status), np.asarray(res._pole_counts), np.asarray(res._pole_budgets))
+        if int(code) != 0)
+
+
 class _ForwardReportContext:
     """What the lazy report of a ``forward(ringdown=...)`` needs besides arrays.
 
@@ -145,7 +157,7 @@ class _ForwardReportContext:
         from dataclasses import replace
         from types import SimpleNamespace
 
-        from rfx.ringdown import RingdownWitness, CONSISTENCY_BAR, _status_reason
+        from rfx.ringdown import RingdownWitness, CONSISTENCY_BAR
 
         if self.solver_step_traced:
             raise ValueError(
@@ -177,28 +189,22 @@ class _ForwardReportContext:
         pairs = tuple(zip(metas, res._accs))
         S_traced = np.asarray(observed_port_s(res.s_params, pairs)).astype(np.complex128)
         c_now = np.asarray(res._consistency)
-        status = np.asarray(res._status).ravel()
-        nan_note = ""
+        note = _traced_failures(res, c_now)
         if not np.all(np.isfinite(S_traced)):
-            nan_note = "the traced completion is NaN: " + "; ".join(
-                f"{w}: {_status_reason(code, c_now, kept_count=count, pole_budget=budget)}"
-                for w, code, count, budget in zip(
-                    ("[window_start T, T]", "[window_start/2 T, T]"), status,
-                    np.asarray(res._pole_counts), np.asarray(res._pole_budgets))
-                if int(code) != 0) if np.any(status != 0) else "the traced completion is NaN"
+            note = "the traced completion is NaN" + (": " + note if note else "")
         tol = float(plan.spec.witness_tol)
         rule = ("max |S| difference between the traced completion (the one jax.grad "
                 "differentiates, in the working precision) and the float64 completion "
                 "run(ringdown=...) gives of the same record")
         if nc is not None:
             w = RingdownWitness("traced", math.nan, tol, False, rule,
-                                (nan_note + "; " if nan_note else "") + "no float64 "
+                                (note + "; " if note else "") + "no float64 "
                                 f"completion to compare: {nc.name} failed on the host",
                                 judged=False)
         else:
             S_ref = np.asarray(observed_port_s(S_host, pairs)).astype(np.complex128)
             d = float(np.max(np.abs(S_traced - S_ref)))
-            w = RingdownWitness("traced", d, tol, d <= tol, rule, nan_note)
+            w = RingdownWitness("traced", d, tol, d <= tol, rule, note)
         c = float(c_now)
         wc = RingdownWitness(
             "consistency", c, math.nan if CONSISTENCY_BAR is None else CONSISTENCY_BAR,

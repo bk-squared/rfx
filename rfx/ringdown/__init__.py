@@ -2122,6 +2122,10 @@ def _status_reason(code: int, consistency=None, *, kept_count, pole_budget) -> s
     code = int(code)
     if code == rj.STATUS_FAILED:
         return "the host identification failed"
+    if code == rj.STATUS_PENCIL_MEMORY:
+        return "the identification exceeded the memory bound at stage 1 (pencil)"
+    if code == rj.STATUS_RESIDUE_MEMORY:
+        return "the identification exceeded the memory bound at stage 2 (residue fit)"
     if code == rj.STATUS_TRACED_FIT_RANK:
         return "the traced filtered residue basis is numerically rank deficient at the working precision"
     if code == rj.STATUS_TRACED_POLE_STEP_RANK:
@@ -2305,7 +2309,8 @@ class RingdownForward(RingdownRun):
                                          tail_arg, plain=plain, return_aux=True, factors=factors)
             st = jnp.where(st == rj.STATUS_OK, aux.get('fit_status', rj.STATUS_OK), st)
             S = to_s(spectra)
-            st = jnp.where(consistent, st, rj.STATUS_INCONSISTENT)
+            refused = (st == rj.STATUS_PENCIL_MEMORY) | (st == rj.STATUS_RESIDUE_MEMORY)
+            st = jnp.where(consistent | refused, st, rj.STATUS_INCONSISTENT)
             out.append(S * jnp.where(st == rj.STATUS_OK, 1.0, jnp.nan).astype(S.real.dtype))
             poles.append(aux["s"] * jnp.where(st == rj.STATUS_OK, 1., jnp.nan))
             masks.append(jnp.where(mask == 3, 0, mask))
