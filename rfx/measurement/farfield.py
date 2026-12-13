@@ -774,11 +774,10 @@ def accumulate_ntff(
     them exact. (Before this was fixed E was stamped at ``n*dt`` — a full
     step early, so E ran half a step BEHIND H instead of half a step ahead.)
     """
-    from rfx.errors import RfxRefusal
     weights = None
     channels = ntff_data.witness_channels
     if box.witness is not None:
-        weights = box.witness.weights
+        weights = getattr(box.witness, "weights", ())
         if channels is None or len(weights) != 6:
             raise RfxRefusal('ntff:witness-unprepared: initialize the admitted projection record before stepping')
     faces, samples = _ntff_step(ntff_data, state, box, dt, step_idx, x_offset=x_offset,
