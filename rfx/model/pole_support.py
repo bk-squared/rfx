@@ -74,6 +74,27 @@ class PoleMasks(list):
         return cls(children, box)
 
 
+def _moving_bounds(grid, sim, axis, shapes, wrap):
+    """The ith interior centre is at least (i + 1/2) minimum widths from zero.
+
+    Include the next edge and allow for rounding at the final cell.
+    A drawn domain face can follow the realized wall past its declaration.
+    """
+    from rfx._internal._grid_metric import node_tie_tol
+
+    _, n, pad, _ = grid._axis_layout(axis)
+    floor = getattr(sim, '_dt_min_cell', None)
+    if wrap or floor is None or getattr(sim, '_dt_pin', None) is None:
+        return 0, n
+    lo = min(body.corner_lo[axis] for body in shapes)
+    hi = max(body.corner_hi[axis] for body in shapes)
+    length = grid.domain[axis]
+    if length is None or hi >= length - node_tie_tol(length, length, np.float32):
+        return 0, n
+    return (pad if lo >= 0 else 0,
+            min(n, pad + int(np.ceil(max(0., hi) / (floor * (1 - 1e-9)))) + 1))
+
+
 def traced_support(spec, shapes, grid, periodic, sim):
     """Size a traced box on the host mesh, checking live cell coverage once."""
     from rfx._traced_check import host_callbacks_admitted, traced_check
@@ -91,14 +112,19 @@ def traced_support(spec, shapes, grid, periodic, sim):
             not isinstance(body, Box) or any(isinstance(v, jax.core.Tracer)
             for v in (*body.corner_lo, *body.corner_hi)) for body in shapes):
         return spec
+    moving = []
     with jax.ensure_compile_time_eval():
         if hasattr(grid, 'dx_arr'):
-            declared = dict(grid.nominal_cells or {})
-            for axis in 'xyz':
-                profile = getattr(sim, f'_d{axis}_profile', None)
-                if profile is not None and not isinstance(profile, jax.core.Tracer):
-                    declared.setdefault(axis, profile)
-            mesh = host_nominal_grid(grid._replace(nominal_cells=declared))
+            concrete = {}
+            for i, store in enumerate(('dx_arr', 'dy_arr', 'dz')):
+                exact = grid._axis_exact(i)
+                if exact is not None:
+                    concrete[store] = jnp.asarray(exact, dtype=grid._axis_store(i).dtype)
+                elif isinstance(grid._axis_store(i), jax.core.Tracer):
+                    moving.append(i)
+            mesh = host_nominal_grid(grid._replace(**concrete))
+            if any(len(mesh._axis_store(i)) != n for i, n in enumerate(grid.shape)):
+                return spec
             coords = coords_from_nonuniform_grid(mesh)
             sizes = cell_sizes_from_nonuniform_grid(mesh)
             centres = centres_from_nonuniform_grid(mesh, coords)
@@ -110,16 +136,21 @@ def traced_support(spec, shapes, grid, periodic, sim):
         nominal = [_material_cell_mask(body, coords, centres, grid=mesh,
                    cell_sizes=sizes, domain_faces=volume_domain_faces(mesh), refuse_empty=False)
                    for body in shapes]
-        if any(isinstance(m, jax.core.Tracer) for m in nominal):
+        if not nominal or any(isinstance(m, jax.core.Tracer) or not np.any(np.asarray(m))
+                              for m in nominal):
             return spec
         box = mask_support(grid.shape, nominal, periodic, high_wall=(False,) * 3)
+        if moving and box != full_box(grid.shape):
+            bounds = list(box.bounds)
+            for i in moving:
+                bounds[i] = _moving_bounds(grid, sim, i, shapes, periodic[i])
+            box = PoleBox(tuple(bounds), tuple(grid.shape))
     if box == full_box(grid.shape) or 0 in box.shape:
         return spec
 
     def check(escaped):
         if bool(escaped):
-            raise ValueError("Traced dispersive cells leave the nominal pole box. "
-                             "Supply nominal_profiles matching the realized mesh.")
+            raise ValueError("Traced dispersive cells exceed the allocated pole extent.")
 
     poles, masks = spec
     union = masks[0]

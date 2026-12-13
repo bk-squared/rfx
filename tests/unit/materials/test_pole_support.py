@@ -141,3 +141,40 @@ def test_boundary_slab_keeps_incident_edges_without_extending_poles(graded):
     assert not np.any(np.asarray(masks[0])[:lo])
     assert not np.any(np.asarray(masks[0])[-hi:])
     assert state.box.bounds == numpy_bounds(masks, materials.eps_r.shape)
+
+
+def test_deformed_profile_crosses_material_face_with_periodic_transverse_axis():
+    from rfx import Box, Simulation
+    from rfx.boundaries.spec import BoundarySpec
+    from rfx.materials.debye import debye_e_component
+    from rfx.model import NominalProfile
+
+    nominal = np.full(12, .001)
+
+    @jax.jit
+    def polarization(widths):
+        sim = Simulation(freq_max=18e9, domain=(.012,) * 3, dx=.001,
+                         boundary=BoundarySpec(x="pec", y="periodic", z="pec"),
+                         dx_profile=widths, dy_profile=nominal, dz_profile=nominal,
+                         nominal_profiles={'x': NominalProfile(nominal, traced_cells=(1, 7))},
+                         dt=1e-12, dt_min_cell=.0007)
+        sim.add_material('insert', eps_r=2., debye_poles=[DebyePole(2., 1e-10)])
+        sim.add(Box((.004,) * 3, (.008,) * 3), material='insert')
+        grid = sim._build_nonuniform_grid()
+        mats, (poles, masks), _, _ = sim._assemble_materials_nu(grid)
+        coeffs, state = init_debye(poles, mats, grid.dt, masks, grid=grid,
+                                   periodic=sim._periodic_flags())
+        field = jnp.ones(grid.shape)
+        _, p = debye_e_component(coeffs, 0, field, 0., state.px, box=state.box)
+        _, full = debye_e_component(coeffs, 0, field, 0., jnp.zeros((1,) + grid.shape))
+        return state._replace(px=p), full
+
+    widths = nominal.copy()
+    widths[1:4] = .00125
+    widths[4:7] = .00075
+    state, full = polarization(widths)
+    assert full[0, 3, 5, 5] != 0
+    assert state.box.bounds[1:] == ((4, 9), (4, 9))
+    restored = np.zeros_like(full)
+    restored[(slice(None),) + state.box.slices] = state.px
+    np.testing.assert_array_equal(restored, full)

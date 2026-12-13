@@ -59,11 +59,12 @@ def scans(jaxpr):
                 yield from scans(value)
 
 
-def counts(model, graded):
+def counts(model, graded, differentiated):
     def objective(x, y):
         return loss(x, y, model=model, graded=graded)
-    traced = jax.make_jaxpr(jax.grad(objective, argnums=(0, 1)))(.00004, -.00003)
-    found = {}
+    target = jax.grad(objective, argnums=(0, 1)) if differentiated else objective
+    traced = jax.make_jaxpr(target)(.00004, -.00003)
+    found = []
     for eq in scans(traced):
         carry = [v.aval for v in scan_carry_invars(eq)]
         domain = [v for v in carry if len(v.shape) == 3 and min(v.shape) >= 20]
@@ -76,20 +77,24 @@ def counts(model, graded):
         ops = compiled_opcode_counts(executable.as_text(), cells)
         direction = 'reverse' if eq.params['reverse'] else 'forward'
         big = sum(int(np.prod(v.shape) >= cells) for v in carry)
-        found[direction] = (big, ops.get('copy', 0))
-    assert set(found) == {'forward', 'reverse'}, found
+        found.append((direction, big, ops.get('copy', 0)))
+    expected = {'forward', 'reverse'} if differentiated else {'forward'}
+    assert {entry[0] for entry in found} == expected, found
     return found
 
 
 @pytest.mark.parametrize('graded', (False, True))
-def test_poles_add_no_domain_carry_or_copy(graded):
-    bare = counts(None, graded)
+@pytest.mark.parametrize('differentiated', (False, True))
+def test_poles_add_no_domain_carry_or_copy(graded, differentiated):
+    bare = counts(None, graded, differentiated)
     for model in ('debye', 'lorentz', 'drude'):
-        pole = counts(model, graded)
+        pole = counts(model, graded, differentiated)
         print(graded, model, bare, pole, file=sys.stderr)
-        for key in bare:
-            assert pole[key][0] <= bare[key][0]
-            assert pole[key][1] <= bare[key][1]
+        assert len(pole) == len(bare)
+        for (direction, leaves, copies), (ref, limit, budget) in zip(pole, bare):
+            assert direction == ref
+            assert leaves <= limit
+            assert copies <= budget
 
 
 def test_graded_checkpoint_growth_is_only_the_block():
