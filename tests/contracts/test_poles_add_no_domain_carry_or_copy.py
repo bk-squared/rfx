@@ -119,3 +119,22 @@ def test_traced_width_gradient_matches_full_storage(steps, monkeypatch):
     print(steps, actual, reference, file=sys.stderr)
     assert np.all(np.isfinite(reference)) and np.all(reference != 0)
     np.testing.assert_allclose(actual, reference, rtol=1e-4, atol=0)
+
+
+def test_traced_width_checkpoint_growth_is_bounded_by_the_cell_floor():
+    """Each moving axis reaches at most ceil(7 mm / 0.8 mm) cells plus one edge."""
+    @jax.jit
+    def estimates(dx, dy):
+        return tuple(scene(dx.size, model, (dx, dy)).estimate_ad_memory(n_steps=32).carry_bytes
+                     for model in (None, 'debye'))
+
+    added = []
+    for n in (12, 16, 20):
+        dx, dy = np.full(n, .001), np.full(n, .001)
+        dx[4:6] += np.array([.00004, -.00004])
+        dy[4:6] += np.array([-.00003, .00003])
+        bare, pole = estimates(dx, dy)
+        added.append(int(pole) - int(bare))
+        print(n, int(bare), int(pole), added[-1], file=sys.stderr)
+    assert len(set(added)) == 1
+    assert 3 * 5**3 * 4 <= added[0] <= 3 * 10**2 * 5 * 4
