@@ -1,6 +1,7 @@
 """Judge 2: observe the coefficients used by one actual E/absorber step."""
 import importlib.util
 import json
+import sys
 
 import jax
 import numpy as np
@@ -37,7 +38,7 @@ def coefficient_scene(owner, lane='uniform', face='x_lo'):
     return sim
 
 
-def observe(monkeypatch, sim):
+def observe(monkeypatch, sim, face):
     import rfx.core.yee as yee
     import rfx.boundaries.cpml as cpml
     import rfx.materials.debye as debye
@@ -83,12 +84,41 @@ def observe(monkeypatch, sim):
         import rfx.boundaries.electric_coefficient as coefficients
         original_absorber = coefficients.corrected_coefficient
 
-        def absorber(*args, **kwargs):
-            nonlocal counter
-            out = original_absorber(*args, **kwargs)
-            capture('absorber', counter % 3, out)
-            counter += 1
+        original_step = cpml.apply_cpml_e
+        original_inverse = cpml._inverse_curl
+        face_inputs = {}
+        face_components = {}
+
+        def step(*args, **kwargs):
+            curl = kwargs.get('e_curl_coeff')
+            if isinstance(curl, cpml.FaceCurl):
+                face_inputs.update({id(values[face][0]): c for c, values in enumerate(curl)
+                                    if face in values})
+            try:
+                return original_step(*args, **kwargs)
+            finally:
+                face_inputs.clear()
+                face_components.clear()
+
+        def inverse(inv, *args, **kwargs):
+            out = original_inverse(inv, *args, **kwargs)
+            if id(inv) in face_inputs:
+                face_components[id(out)] = face_inputs[id(inv)]
             return out
+
+        def absorber(today, *args, **kwargs):
+            nonlocal counter
+            out = original_absorber(today, *args, **kwargs)
+            if face_inputs:
+                if id(today) in face_components:
+                    capture('absorber', face_components.pop(id(today)), out)
+            else:
+                capture('absorber', counter % 3, out)
+                counter += 1
+            return out
+
+        monkeypatch.setattr(cpml, 'apply_cpml_e', step)
+        monkeypatch.setattr(cpml, '_inverse_curl', inverse)
 
         monkeypatch.setattr(coefficients, 'corrected_coefficient', absorber)
     else:
@@ -119,18 +149,28 @@ def ulps(a, b):
     return np.abs(a - b)
 
 
-@pytest.mark.parametrize('owner', ['plain', 'dielectric', 'debye', 'lorentz', 'mixed'])
+@pytest.mark.parametrize('owner,face', [
+    (owner, 'x_lo') for owner in ('plain', 'dielectric', 'debye', 'lorentz', 'mixed')
+] + [('lorentz', 'y_lo')])
 @pytest.mark.parametrize('lane', ['uniform', 'graded'])
-def test_step_uses_owner_curl_coefficient(monkeypatch, owner, lane, record_property):
-    """The lossless cell rounds within one float32 ULP of its float64 coefficient."""
-    sim = coefficient_scene(owner, lane)
+def test_step_uses_owner_curl_coefficient(monkeypatch, owner, lane, face, record_property):
+    """Use both x and y pads to test every tangential Lorentz component.
+
+    The lossless cell rounds within one float32 ULP of its float64 coefficient.
+    """
+    sim = coefficient_scene(owner, lane, face)
     grid = sim._build_realized_grid()
     assemble = sim._assemble_materials_nu if lane == 'graded' else sim._assemble_materials
     mats, ds, _, *_ = assemble(grid)
-    observed = observe(monkeypatch, sim)
-    assert set(observed['update']) == set(observed['absorber']) == {0, 1, 2}
+    observed = observe(monkeypatch, sim, face)
+    axis = 'xyz'.index(face[0])
+    components = [c for c in range(3) if owner != 'lorentz' or c != axis]
+    assert set(observed['update']) == {0, 1, 2}
+    assert set(observed['absorber']) == set(components)
+    window = np.s_[:6, :, :] if face == 'x_lo' else np.s_[:, :6, :]
+    cell = (2, 7, 3) if face == 'x_lo' else (7, 2, 3)
     values = []
-    for c in range(3):
+    for c in components:
         eps = edge_mean(mats.eps_r, c, high_wall=unpadded_high_walls(grid))
         sigma = edge_mean(mats.sigma, c, high_wall=unpadded_high_walls(grid))
         denominator = eps * EPS_0 + sigma * float(grid.dt) / 2
@@ -138,18 +178,21 @@ def test_step_uses_owner_curl_coefficient(monkeypatch, owner, lane, record_prope
             mask = ds[1][0] if isinstance(ds[1], (list, tuple)) else ds[1]
             fraction = edge_mean(mask, c, high_wall=unpadded_high_walls(grid))
             denominator += EPS_0 * 50. * float(grid.dt) / (2 * 5e-12 + float(grid.dt)) * fraction
-        expected64 = float(grid.dt) / denominator
+        expected64 = float(grid.dt) / denominator[window]
         expected = expected64.astype(np.float32)
-        actual = observed['absorber'][c][:6]
-        update = observed['update'][c][:6]
+        actual = observed['absorber'][c]
+        if owner != 'lorentz':
+            actual = actual[window]
+        update = observed['update'][c][window]
+        assert actual.shape == update.shape == expected.shape
         difference = int(ulps(actual, update).max())
-        formula_difference = int(ulps(actual, expected[:6]).max())
-        c64 = expected64[:6][2, 7, 3]
-        lossless_ulps = abs(np.float64(actual[2, 7, 3]) - c64) / np.spacing(np.float32(c64))
+        formula_difference = int(ulps(actual, expected).max())
+        c64 = expected64[cell]
+        lossless_ulps = abs(np.float64(actual[cell]) - c64) / np.spacing(np.float32(c64))
         values.append(dict(component=c, update_ulps=difference, formula_ulps=formula_difference,
                            lossless_ulps=float(lossless_ulps)))
-    record_property('judge2', json.dumps(dict(owner=owner, lane=lane, components=values)))
-    print(lane, owner, json.dumps(values))
+    record_property('judge2', json.dumps(dict(owner=owner, lane=lane, face=face, components=values)))
+    print(lane, face, owner, json.dumps(values), file=sys.stderr)
     for value in values:
         c = value['component']
         assert value['update_ulps'] <= coefficient_ulp_bar(owner), f'{owner} component {c}: absorber/update {value["update_ulps"]} float32 ULP'
