@@ -91,8 +91,8 @@ def _require_two_devices() -> list:
     return list(devices[:2])
 
 
-def _probe_series(result, n_steps):
-    assert result.time_series.shape == (n_steps, 1)
+def _probe_series(result):
+    assert result.time_series.shape[1:] == (1,)
     trace = result.time_series[:, 0]
     assert jnp.any(trace != 0), "Expected a driven probe"
     return trace
@@ -267,12 +267,12 @@ def test_forward_distributed_pec_two_device_matches_single_device_small_case():
         devices=devices,
     )
 
-    single = _probe_series(res_s, n_steps)
-    distributed = _probe_series(res_d, n_steps)
+    single = _probe_series(res_s)
+    distributed = _probe_series(res_d)
     assert_class_b_parity(
         single,
         distributed,
-        label="pec_two_device",
+        n_steps=n_steps, label="pec_two_device",
     )
 
 
@@ -302,12 +302,12 @@ def test_forward_distributed_cpml_two_device_matches_single_device_small_case():
         devices=devices,
     )
 
-    single = _probe_series(res_s, n_steps)
-    distributed = _probe_series(res_d, n_steps)
+    single = _probe_series(res_s)
+    distributed = _probe_series(res_d)
     assert_class_b_parity(
         single,
         distributed,
-        label="cpml_two_device",
+        n_steps=n_steps, label="cpml_two_device",
     )
 
 
@@ -358,18 +358,18 @@ def test_forward_distributed_debye_two_device_matches_single_device_small_case()
         devices=devices,
     )
 
-    single = _probe_series(res_s, n_steps)
-    distributed = _probe_series(res_d, n_steps)
+    single = _probe_series(res_s)
+    distributed = _probe_series(res_d)
     assert_class_b_parity(
         single,
         distributed,
-        label="debye_two_device",
+        n_steps=n_steps, label="debye_two_device",
     )
 
     assert_class_d_timeseries_drift(
         single,
         distributed,
-        label="debye_drift",
+        n_steps=n_steps, label="debye_drift",
     )
 
 
@@ -419,17 +419,17 @@ def test_forward_distributed_lorentz_two_device_matches_single_device_small_case
         devices=devices,
     )
 
-    single = _probe_series(res_s, n_steps)
-    distributed = _probe_series(res_d, n_steps)
+    single = _probe_series(res_s)
+    distributed = _probe_series(res_d)
     assert_class_b_parity(
         single,
         distributed,
-        label="lorentz_two_device",
+        n_steps=n_steps, label="lorentz_two_device",
     )
     assert_class_d_timeseries_drift(
         single,
         distributed,
-        label="lorentz_drift",
+        n_steps=n_steps, label="lorentz_drift",
     )
 
 
@@ -481,17 +481,17 @@ def test_forward_distributed_mixed_dispersion_two_device_matches_single_device_s
         devices=devices,
     )
 
-    single = _probe_series(res_s, n_steps)
-    distributed = _probe_series(res_d, n_steps)
+    single = _probe_series(res_s)
+    distributed = _probe_series(res_d)
     assert_class_b_parity(
         single,
         distributed,
-        label="mixed_dispersion_two_device",
+        n_steps=n_steps, label="mixed_dispersion_two_device",
     )
     assert_class_d_timeseries_drift(
         single,
         distributed,
-        label="mixed_dispersion_drift",
+        n_steps=n_steps, label="mixed_dispersion_drift",
     )
 
 
@@ -518,12 +518,15 @@ def test_legacy_mixed_pole_sources_and_probe_reduction(monkeypatch):
             sim.add_probe(position, 'ez')
         return sim
 
-    expected = np.asarray(scene().forward(n_steps=24).time_series)
-    actual = np.asarray(scene().forward(n_steps=24, distributed=True, devices=devices).time_series)
-    assert expected.shape == actual.shape == (24, 2)
+    n_steps = 24
+    expected = np.asarray(scene().forward(n_steps=n_steps).time_series)
+    actual = np.asarray(scene().forward(n_steps=n_steps, distributed=True, devices=devices).time_series)
+    assert expected.shape == actual.shape == (n_steps, 2)
     assert np.all(np.max(np.abs(expected), axis=0) > 0)
     for index in range(2):
-        assert_class_b_parity(expected[:, index], actual[:, index], label='legacy_mixed_probe')
+        assert_class_b_parity(
+            expected[:, index], actual[:, index], n_steps=n_steps, label="legacy_mixed_probe",
+        )
 
 
 def test_legacy_debye_seam_uses_pre_exchange_field(monkeypatch):
@@ -577,12 +580,12 @@ def test_forward_distributed_pec_occupancy_two_device_matches_single_device():
         devices=devices,
     )
 
-    single = _probe_series(res_s, n_steps)
-    distributed = _probe_series(res_d, n_steps)
+    single = _probe_series(res_s)
+    distributed = _probe_series(res_d)
     assert_class_b_parity(
         single,
         distributed,
-        label="pec_occupancy_two_device",
+        n_steps=n_steps, label="pec_occupancy_two_device",
     )
 
 
@@ -742,12 +745,12 @@ def test_forward_distributed_pec_mask_seam_exchange_preserves_field():
         devices=devices,
     )
 
-    single = _probe_series(res_s, n_steps)
-    distributed = _probe_series(res_d, n_steps)
+    single = _probe_series(res_s)
+    distributed = _probe_series(res_d)
     assert_class_b_parity(
         single,
         distributed,
-        label="pec_mask_seam_exchange",
+        n_steps=n_steps, label="pec_mask_seam_exchange",
     )
 
 

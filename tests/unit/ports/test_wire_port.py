@@ -75,7 +75,9 @@ def test_wire_port_excites_vertical_field():
 
 
 def test_wire_port_cavity_resonance():
-    """Resolve TM110 in the post-pulse field to one unpadded FFT bin.
+    """Identify TM110 in the post-pulse field to one unpadded FFT bin.
+
+    This checks mode identity only, without judging resonance accuracy.
 
     Six pulse widths after the center the drive is below float32 precision.
     Zero padding refines the peak location without improving resolution.

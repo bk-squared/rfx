@@ -101,9 +101,21 @@ RTOL_ENERGY_B: float = 5e-4
 """Relative tolerance for the time-integrated probe energy (Class B)."""
 
 
+def _probe_pair(ts_single, ts_dist, n_steps, label):
+    single = jnp.asarray(ts_single)
+    distributed = jnp.asarray(ts_dist)
+    assert n_steps > 0 and single.shape == distributed.shape == (n_steps,), (
+        f"{label}: expected two ({n_steps},) probe series, "
+        f"got {single.shape} and {distributed.shape}"
+    )
+    return single, distributed
+
+
 def assert_class_b_parity(
     ts_single: jnp.ndarray,
     ts_dist: jnp.ndarray,
+    *,
+    n_steps: int,
     label: str = "",
 ) -> None:
     """Assert forward probe parity on both final-step value and total energy.
@@ -114,11 +126,12 @@ def assert_class_b_parity(
         Probe time-series from the single-device reference run.  Shape: (T,).
     ts_dist:
         Probe time-series from the 2-device distributed run.  Shape: (T,).
+    n_steps:
+        Requested step count, independent of either returned trace.
     label:
         Optional identifier for the assertion message.
     """
-    ts_single = jnp.asarray(ts_single)
-    ts_dist = jnp.asarray(ts_dist)
+    ts_single, ts_dist = _probe_pair(ts_single, ts_dist, n_steps, label)
     tag = f" [{label}]" if label else ""
 
     final_single = ts_single[-1]
@@ -224,6 +237,8 @@ def assert_class_d_drift_sweep(
 def assert_class_d_timeseries_drift(
     ts_single: jnp.ndarray,
     ts_dist: jnp.ndarray,
+    *,
+    n_steps: int,
     label: str = "",
 ) -> None:
     """Check dispersive parity by comparing time-series arrays at 4 checkpoints.
@@ -231,13 +246,11 @@ def assert_class_d_timeseries_drift(
     Convenience wrapper when both single and distributed time-series are
     already available as arrays (shape: (T,)).
     """
-    ts_single = jnp.asarray(ts_single)
-    ts_dist = jnp.asarray(ts_dist)
-    n = len(ts_single)
+    ts_single, ts_dist = _probe_pair(ts_single, ts_dist, n_steps, label)
     assert_class_d_drift_sweep(
         probe_fn_single=lambda i: float(ts_single[i]),
         probe_fn_dist=lambda i: float(ts_dist[i]),
-        n_steps=n,
+        n_steps=n_steps,
         label=label,
     )
 
