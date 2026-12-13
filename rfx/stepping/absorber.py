@@ -18,11 +18,24 @@ def cpml_context(ctx):
     return kernel_context(ctx), loss
 
 
+def scan_absorber(ctx, invariants, carry, materials, grid, *, frame=None):
+    """Lorentz already carries Ca and Cb. Keep the independent plain CPML
+    correction on its faces so reverse scan needs no second set of grid operands.
+    """
+    if not ctx.use_cpml or ctx.use_debye or not ctx.use_lorentz:
+        return {}
+    from rfx.boundaries.cpml import face_curl
+    curl = face_curl(grid, carry["fdtd"].ex, materials, invariants["cpml_inv_eps_r"],
+                     in_loop_loss(invariants["e_loss"], ctx.dt), ctx.curl_boundary, frame)
+    return dict(cpml_face_curl=curl, cpml_inv_eps_r=None, e_loss=None)
+
+
 def apply_cpml_e_step(*args, debye=None, lorentz=None, **kwargs):
     """Take mixed coefficients inside the same step as the mixed E update."""
     grid = args[3]
     kwargs["e_loss"] = in_loop_loss(kwargs.get("e_loss"), grid.dt)
-    kwargs["e_curl_coeff"] = dispersive_curl(debye, lorentz, grid.dt)
+    if kwargs.get("e_curl_coeff") is None:
+        kwargs["e_curl_coeff"] = dispersive_curl(debye, lorentz, grid.dt)
     from rfx.boundaries import cpml
     return cpml.apply_cpml_e(*args, **kwargs)
 

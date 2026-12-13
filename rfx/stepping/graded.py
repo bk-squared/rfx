@@ -282,6 +282,7 @@ def make_graded_step(
                                          ctx.cpml_grid, ctx.cpml_axes_eff,
                                          materials=frame.materials, e_loss=frame.invariants["e_loss"],
                                          inv_eps_r_update=frame._cpml_inv_eps_r,
+                                         e_curl_coeff=frame.invariants.get("cpml_face_curl"),
                                          boundary=ctx.curl_boundary, debye=frame.debye_coeffs, lorentz=frame.lorentz_coeffs)
 
     def pec(frame: GradedFrame):

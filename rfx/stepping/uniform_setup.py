@@ -751,7 +751,11 @@ def make_core_step(ctx: _StepContext, invariants: dict | None = None,
         from rfx.stepping.pole_support import scan_factors
         padded = invariants["ctx"]
         factors = scan_factors(padded.debye_coeffs, padded.lorentz_coeffs, pole_states, padded.dt)
-        invariants = dict(invariants, ctx=replace(padded, **factors))
+        from rfx.stepping.absorber import scan_absorber
+        plan = padded.pad_plan
+        faces = scan_absorber(padded, invariants, pole_states, padded.materials, padded.grid,
+                              frame=None if plan is None else plan.frame)
+        invariants = dict(invariants, ctx=replace(padded, **factors), **faces)
     return make_uniform_step(invariants["ctx"], invariants,
                              design_hook=design_hook, hooks=hooks)
 

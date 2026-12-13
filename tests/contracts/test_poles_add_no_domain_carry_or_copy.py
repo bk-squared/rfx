@@ -87,9 +87,11 @@ def counts(model, graded, differentiated):
 @pytest.mark.parametrize('differentiated', (False, True))
 def test_poles_add_no_domain_carry_or_copy(graded, differentiated):
     bare = counts(None, graded, differentiated)
-    for model in ('debye', 'lorentz', 'drude', 'mixed'):
-        pole = counts(model, graded, differentiated)
+    results = {model: counts(model, graded, differentiated)
+               for model in ('debye', 'lorentz', 'drude', 'mixed')}
+    for model, pole in results.items():
         print(graded, model, bare, pole, file=sys.stderr)
+    for pole in results.values():
         assert len(pole) == len(bare)
         for (direction, leaves, copies), (ref, limit, budget) in zip(pole, bare):
             assert direction == ref
@@ -108,15 +110,17 @@ def test_graded_checkpoint_growth_is_only_the_block():
 
 
 @pytest.mark.parametrize('steps', (8, 16, 32))
-def test_traced_width_gradient_matches_full_storage(steps, monkeypatch):
+@pytest.mark.parametrize('model', ('debye', 'lorentz'))
+def test_traced_width_gradient_matches_full_storage(steps, model, monkeypatch):
     def gradients():
-        objective = lambda x, y: loss(x, y, steps=steps)
+        objective = lambda x, y: loss(x, y, steps=steps, model=model)
         return np.asarray(jax.grad(objective, argnums=(0, 1))(.00004, -.00003))
     actual = gradients()
     monkeypatch.setattr('rfx.model.pole_support.mask_support',
                         lambda shape, *args, **kwargs: full_box(shape))
+    monkeypatch.setattr('rfx.stepping.absorber.scan_absorber', lambda *args, **kwargs: {})
     reference = gradients()
-    print(steps, actual, reference, file=sys.stderr)
+    print(model, steps, actual, reference, file=sys.stderr)
     assert np.all(np.isfinite(reference)) and np.all(reference != 0)
     np.testing.assert_allclose(actual, reference, rtol=1e-4, atol=0)
 
