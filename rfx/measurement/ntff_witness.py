@@ -54,7 +54,7 @@ def _stage_bytes(n, shape, pencil_parameter, rank=None):
 
 def prepare_projection(box, grid, declaration, n_steps, *, freq_max, source_end=None,
                        known_drives=(), echo_bound=None, reason='', field_dtype=jnp.float32,
-                       identify_memory_bound_bytes, pencil_parameter):
+                       identify_memory_bound_bytes, pencil_parameter, slab_storage=None):
     """Admit storage, weights and both identification stages before stepping.
 
     Low-level callers supply source-end evidence from the source collector;
@@ -106,12 +106,23 @@ def prepare_projection(box, grid, declaration, n_steps, *, freq_max, source_end=
     setup = setup_bytes(box, grid, nf, nd, itemsize)
     memory['setup_workspace_bytes'] = setup
     peak = max(weights + setup, resident + max(stages, default=0))
+    if slab_storage is not None:
+        slab_cells, peer_cells = slab_storage
+        ranks = len(slab_cells)
+        packed = ranks * max(slab_cells) * nf * nd * 8 * itemsize
+        padded = ((n_steps + ranks - 1) // ranks) * ranks * nf * nd * 2 * itemsize
+        memory.update(packed_projection_bytes=packed, padded_record_bytes=padded)
+        exchange = ranks * (3 * ranks * peer_cells * 4 * (itemsize // 2) + 2 * 6 * nf * nd * 2 * itemsize)
+        memory['exchange_bytes'] = exchange
+        peak = max(peak, weights + 2 * packed, packed + padded + exchange,
+                   packed + 2 * padded + max(stages, default=0))
     memory['peak_bytes'] = peak
     if peak > bound:
         raise RfxRefusal(f'ntff:witness-memory: record={storage} projection={weights} '
                          f'setup_workspace={setup} identification_stages={stages} total={peak} '
                          f'> IDENTIFY_MEMORY_BOUND_BYTES={bound}')
-    projected = projection_weights(box, grid, bins, directions, ntff_accum_dtype(field_dtype))
+    projected = projection_weights(box, grid, bins, directions, ntff_accum_dtype(field_dtype),
+                                   host=slab_storage is not None)
     plan = ProjectionPlan(declaration, float(grid.dt), int(n_steps), float(freq_max),
                           source_end, echo_bound, tuple(known_drives), reason, projected, memory,
                           identify_memory_bound_bytes=identify_memory_bound_bytes,
@@ -119,12 +130,8 @@ def prepare_projection(box, grid, declaration, n_steps, *, freq_max, source_end=
     return box._replace(witness=plan)
 
 
-def record_projection(plan, channels, state, step, samples):
-    if channels is None:
-        raise RfxRefusal('ntff:witness-unprepared: initialize the admitted projection record before stepping')
-    value = sum(jnp.einsum('fdscp,sc->fdp', w, x.reshape(-1, 4), precision=HIGHEST)
-                for w, x in zip(plan.weights, samples))
-    return channels.at[step].set(value)
+def project_face(weights, samples):
+    return jnp.einsum('fdscp,sc->fdp', weights, samples.reshape(-1, 4), precision=HIGHEST)
 
 
 def allocate_projection(plan, dtype):
@@ -256,7 +263,7 @@ def judge_far_field(ff, data, plan):
 
 
 def prepare_for_run(sim, box, grid, n_steps, *, materials, debye, lorentz,
-                    smoothing, field_dtype, identify_memory_bound_bytes, pencil_parameter):
+                    smoothing, field_dtype, identify_memory_bound_bytes, pencil_parameter, slab_storage=None):
     """Connect concrete runners to admission, the drive end and the drive beyond the record."""
     declaration = getattr(sim, '_ntff_witness', None)
     if declaration is None:
@@ -295,7 +302,7 @@ def prepare_for_run(sim, box, grid, n_steps, *, materials, debye, lorentz,
                              debye=debye, lorentz=lorentz, smoothing=smoothing)
     return prepare_projection(box, grid, declaration, n_steps, freq_max=sim._freq_max,
                               source_end=end, known_drives=drives, echo_bound=bound,
-                              reason=reason, field_dtype=field_dtype,
+                              reason=reason, field_dtype=field_dtype, slab_storage=slab_storage,
                               identify_memory_bound_bytes=identify_memory_bound_bytes,
                               pencil_parameter=pencil_parameter)
 

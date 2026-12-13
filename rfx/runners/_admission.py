@@ -502,7 +502,8 @@ _ADMITTED_ON: dict[Row, frozenset] = {
     ("_energy_windows", "energy"): _NO_SHEETS | (frozenset(CALCULATORS) - {"topology_optimize"}),
     ("_flux_monitors", "flux"): _NO_SHEETS | {"run_distributed"},
     ("_ntff", "ntff_box"): _OTHER_RUNNERS - {"run_subgridded"},
-    ("_ntff_witness", "tail"): frozenset({"run_uniform", "run_nonuniform"}),
+    ("_ntff_witness", "tail"): frozenset({"run_uniform", "run_nonuniform",
+                                          "run_distributed", "run_distributed_nu"}),
     ("_current_moments", "block_moments"): _NO_SHEETS | {"run_distributed"},
 }
 

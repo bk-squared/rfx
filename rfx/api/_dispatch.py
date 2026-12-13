@@ -129,9 +129,9 @@ def _dispatch_plan(
                     edges=not (distributed or (devices is not None and len(devices) > 1)))
     admit_ntff(self, lane=f"{mode} dispatch")
     if getattr(self, '_ntff_witness', None) is not None:
-        if mode != 'run' or distributed or devices is not None or self._refinement is not None:
+        if mode != 'run' or self._refinement is not None or _staged_by_an_outer_trace():
             from rfx.errors import RfxRefusal
-            raise RfxRefusal('ntff:witness-lane: concrete fixed-length single-device run required')
+            raise RfxRefusal('ntff:witness-lane: concrete fixed-length run required')
 
     from rfx.boundaries.tfsf import admit_simulation
     admit_simulation(self, material_overrides=tfsf_material_overrides)
