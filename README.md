@@ -44,11 +44,20 @@ What the 2.x release line changes for a user:
 
 ## Install
 
+In a fresh Python environment, run
+
 ```bash
 pip install rfx-fdtd
 ```
 
-The same release installs from its tag with
+If you already have an older version such as 2.1.0, pip can leave it in place.
+To update it, run
+
+```bash
+pip install --upgrade rfx-fdtd
+```
+
+You can also install 2.3.0 from its GitHub tag with
 `pip install "git+https://github.com/bk-squared/rfx.git@v2.3.0"`.
 
 For NVIDIA GPU execution with CUDA 12, use a compatible JAX/CUDA installation:
