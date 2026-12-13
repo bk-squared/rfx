@@ -6,6 +6,7 @@ import subprocess
 from pathlib import Path
 
 from scripts.ci.changed_paths import is_code_path
+from scripts.ci.check_data_budget import TEXT_BYTE_BUDGET
 
 
 def collect(folders):
@@ -29,9 +30,9 @@ def collect(folders):
     return {name: sorted(paths) for name, paths in readers.items()}
 
 
-def merge(root, readers):
+def merge(root, readers, *, shard=False):
     commit = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=root, text=True).strip()
-    tree = subprocess.check_output(["git", "ls-tree", "-rz", commit], cwd=root, text=True)
+    tree = subprocess.check_output(["git", "ls-tree", "-rz", commit], cwd=root).decode()
     blobs = {}
     directories = set()
     for entry in tree.split("\0"):
@@ -39,22 +40,51 @@ def merge(root, readers):
             metadata, path = entry.split("\t", 1)
             blobs[path] = metadata.split()[2]
             directories.update(parent.as_posix() for parent in Path(path).parents)
-    files = {}
-    dependencies = {}
-    for name, paths in readers.items():
-        dependencies[name] = {
-            path: blobs[path] for path in paths
-            if path in blobs and not path.startswith(("rfx/", "validation/", "examples/"))
-        }
-        normalized = {path + "/" if path in directories else path for path in paths}
-        files[name] = sorted(path for path in normalized if not is_code_path(path))
+    allowed = {path: path for path in blobs}
+    for directory in directories:
+        allowed[directory] = allowed[directory + "/"] = directory + "/"
+    safe = {
+        name: sorted({allowed.get(path, "./") for path in paths})
+        for name, paths in readers.items()
+        if name in blobs and name.startswith("tests/contracts/")
+    }
+    if shard:
+        return safe
     return {
         "version": 3,
         "rfx_commit": commit,
-        "blobs": {name: blobs[name] for name in readers if name in blobs},
-        "dependencies": dependencies,
-        "files": files,
+        "blobs": {name: blobs[name] for name in safe},
+        "dependencies": {
+            name: {path: blobs[path] for path in paths
+                   if path in blobs and not path.startswith(("rfx/", "validation/", "examples/"))}
+            for name, paths in safe.items()
+        },
+        "files": {
+            name: [path for path in paths if not is_code_path(path)]
+            for name, paths in safe.items()
+        },
     }
+
+
+def compact(data, budget=TEXT_BYTE_BUDGET):
+    """Fit the repository budget by omitting whole rows, which always run."""
+    def encode(value):
+        return json.dumps(value, separators=(",", ":"), sort_keys=True)
+
+    keys = ("files", "blobs", "dependencies")
+    result = {**data, **{key: {} for key in keys}}
+    remaining = budget - len(encode(result)) - 1
+
+    def cost(name):
+        return sum(len(encode(name)) + 2 + len(encode(data[key][name])) for key in keys)
+
+    rows = sorted(("./" in paths, cost(name), name) for name, paths in data["files"].items())
+    for _, size, name in rows:
+        if size <= remaining:
+            for key in keys:
+                result[key][name] = data[key][name]
+            remaining -= size
+    return encode(result) + "\n"
 
 
 def main():
@@ -62,12 +92,11 @@ def main():
     parser.add_argument("folders", type=Path, nargs="+")
     parser.add_argument("--shard-output", type=Path)
     args = parser.parse_args()
-    readers = collect(args.folders)
+    data = merge(Path.cwd(), collect(args.folders), shard=bool(args.shard_output))
     if args.shard_output:
-        args.shard_output.write_text(json.dumps(readers))
+        args.shard_output.write_text(json.dumps(data))
     else:
-        data = merge(Path.cwd(), readers)
-        Path(".contract_readers.json").write_text(json.dumps(data, indent=2, sort_keys=True) + "\n")
+        Path(".contract_readers.json").write_text(compact(data))
 
 
 if __name__ == "__main__":
