@@ -1,12 +1,10 @@
 """Differentiable S11 design via end-to-end AD through the rfx S-parameter API.
 
-This example demonstrates rfx's unique capability: ``jax.grad`` flows
-end-to-end through the *public* ``sim.compute_waveguide_s_matrix`` API.
-A scalar dielectric design variable (permittivity of a small plug region
-inside the waveguide) is differentiated against the |S11|^2 objective in
-one ``jax.grad`` call — no finite differences are needed to obtain the
-gradient.  A central finite-difference cross-check is then computed and
-compared, confirming the AD gradient is accurate to within 5%.
+Differentiate the sum of |S11|^2 over the sampled frequencies with respect
+to the permittivity of a slab inside the guide. The example compares the
+AD gradient through ``sim.compute_waveguide_s_matrix`` with a central
+finite difference on the same finite record. The 5% agreement check
+does not establish convergence with record length.
 
 Run:  python examples/inverse_design/differentiable_s11_design.py
 
@@ -69,15 +67,12 @@ def build_simulation() -> Simulation:
     return sim
 
 
-
 def _make_objective(sim: Simulation, eps_base: jnp.ndarray, design: jnp.ndarray):
     """Return a scalar objective(alpha) = sum_f |S11(f)|^2.
 
     ``alpha`` scales the permittivity of the mid-guide slab ``design`` via
     eps_override, acting as a single differentiable design degree of freedom.
-    The guide at both ports stays empty: a waveguide port models a vacuum
-    guide, so a filled port segment is refused (rfx#1994). The target
-    frequency index is the midpoint of the frequency array.
+    Both port sections stay empty.
     """
     def objective(alpha: jnp.ndarray) -> jnp.ndarray:
         with warnings.catch_warnings():
@@ -87,9 +82,7 @@ def _make_objective(sim: Simulation, eps_base: jnp.ndarray, design: jnp.ndarray)
                 normalize=False,
                 eps_override=eps_base + design * (alpha - 1.0),
             )
-        S = result.s_params
-        k0 = S.shape[-1] // 2
-        return jnp.real(jnp.sum(jnp.abs(S[:, :, k0]) ** 2))
+        return jnp.sum(jnp.abs(result.s_params[0, 0, :]) ** 2)
 
     return objective
 
@@ -122,7 +115,8 @@ if __name__ == "__main__":
         )
     S_fwd = np.asarray(fwd_result.s_params)
     s_max = float(np.max(np.abs(S_fwd)))
-    obj_val = float(objective(alpha0))
+    s11 = S_fwd[0, 0, :]
+    obj_val = float(np.vdot(s11, s11).real)
     print(f"  Objective |S11|^2 sum = {obj_val:.6e}")
     print(f"  |S|_max = {s_max:.4f}  (must be in [0, 1.2])")
     assert s_max <= 1.2, f"|S| = {s_max:.4f} physically implausible"
@@ -130,6 +124,7 @@ if __name__ == "__main__":
 
     print("\n[2/3] AD gradient via jax.grad …")
     loss_val, g = jax.value_and_grad(objective)(alpha0)
+    np.testing.assert_allclose(float(loss_val), obj_val, rtol=1e-4, atol=0, equal_nan=False)
     g_ad = float(g)
     print(f"  objective = {float(loss_val):.6e}")
     print(f"  AD gradient = {g_ad:.6e}")
