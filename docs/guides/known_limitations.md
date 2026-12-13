@@ -936,6 +936,8 @@ For vacuum ports, keep the port sections independent of the design parameter.
 To vary a homogeneous fill, use concrete solves at the perturbed values and
 check convergence with respect to both step size and record length.
 
+Tracker: #3243
+
 ### A waveguide port built without a uniform Grid is unchecked in a caller's own loop.
 
 A configuration built with scalar `dx` or a graded grid warns when the aperture exceeds the declared guide size by more than half the last cell on either transverse axis; the walls remain unchecked when stepped through `inject_waveguide_port` and `update_waveguide_port_probe` in the caller's own loop.
