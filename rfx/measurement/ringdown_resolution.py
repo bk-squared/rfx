@@ -118,3 +118,32 @@ def merge_undamped_poles(*groups):
             rows.append({**row, 'decay_per_step': low, 'q': q_high})
             rows.append({**row, 'decay_per_step': high, 'q': q_low, 'n_identified': 0})
     return _group_undamped_poles(rows)
+
+
+def growth_log_bound(rate, edge, z, H, dt, offset, c, denominator):
+    """Log tail share through 2H over the resolution intervals around zero and the fit.
+
+    Bound the geometric sum both by summing magnitudes and by dividing
+    the numerator bound by the distance from 1 to the ray of allowed radii.
+    The magnitude sum stays finite at a frequency match. Round outward
+    on the scale of the log terms before cancellation.
+    """
+    r_hi = np.maximum(rate + edge, edge)
+    r_lo = np.minimum(rate - edge, -edge)
+    theta = z.imag
+    rho_lo = np.exp(r_lo)[None, :]
+    divisor = np.where(np.cos(theta) < rho_lo,
+                       np.hypot(np.cos(theta) - rho_lo, np.sin(theta)),
+                       np.abs(np.sin(theta)))
+    log_sum = np.minimum(
+        np.logaddexp(0., 2.0 * H * r_hi)[None, :] - np.log(divisor),
+        (2.0 * H * r_hi + np.log(-np.expm1(-2.0 * H * r_hi))
+         - r_hi - np.log(-np.expm1(-r_hi)))[None, :])
+    start = np.maximum(offset * r_hi, offset * r_lo)[None, :, None]
+    log_dt = np.log(dt)
+    log_c = np.log(np.abs(c))[None, :, :]
+    log_den = np.log(denominator[:, None, :])
+    log_sum = log_sum[:, :, None]
+    bound = log_dt + start + log_sum + log_c - log_den
+    scale = (abs(log_dt) + np.abs(start) + np.abs(log_sum) + np.abs(log_c) + np.abs(log_den))
+    return bound + np.where(np.isfinite(scale), 4 * np.finfo(float).eps * scale, 0.)
