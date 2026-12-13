@@ -107,14 +107,6 @@ class Recorder:
         if program == "git":
             self.git(args[1:], base)
         self.add(executable or args[0], base)
-        for index, value in enumerate(args[1:], 1):
-            if not value.startswith("-") and args[index - 1] != "-c":
-                self.add(value, base, directory=value.endswith(os.sep))
-            for token in value.replace("=", " ").split():
-                token = token.strip("'\"")
-                if os.sep in token and not token.startswith("-"):
-                    self.add(token, base)
-
         env = os.environ if env is None else env
         pythonpath = env.get("PYTHONPATH")
         if pythonpath is None and isinstance(env, dict):
@@ -123,12 +115,25 @@ class Recorder:
         roots = [os.path.realpath(os.path.join(base, entry)) for entry in entries]
         for root in roots:
             self.add(root, directory=True)
-        if not program.startswith(("python", "pypy", "pytest")):
-            return
         isolated = any(arg.startswith("-") and not arg.startswith("--")
                        and any(flag in arg for flag in "ISE") for arg in args[1:])
-        if (os.path.dirname(os.path.realpath(__file__)) in roots and not isolated
-                and all(env.get(key) for key in ("RFX_READER_TEST", "RFX_READER_ROOT", "RFX_READER_DIR"))):
+        instrumented = (
+            os.path.dirname(os.path.realpath(__file__)) in roots and not isolated
+            and all(env.get(key) for key in ("RFX_READER_TEST", "RFX_READER_ROOT", "RFX_READER_DIR"))
+        )
+        for index, value in enumerate(args[1:], 1):
+            if args[index - 1] == "-c":
+                if not (index == 2 and instrumented and program.startswith(("python", "pypy"))):
+                    self.add(self.root, directory=True)
+                continue
+            if not value.startswith("-"):
+                self.add(value, base, directory=value.endswith(os.sep))
+            for token in value.replace("=", " ").split():
+                token = token.strip("'\"")
+                if os.sep in token and not token.startswith("-"):
+                    self.add(token, base)
+
+        if instrumented or not program.startswith(("python", "pypy", "pytest")):
             return
         options = iter(args[1:])
         for arg in options:
