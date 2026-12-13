@@ -28,6 +28,7 @@ title: Example
 import { Card } from '@astrojs/starlight/components';
 <Card title="Example"><a href="/rfx/api/">API</a></Card>
 <video controls src="/rfx/examples/assets/demo.mp4" poster="/rfx/examples/assets/poster.png"></video>
+Replace `<extra>` in `pkg[<extra>]`. <span>Use ``<key>`s``.</span>
 [Related](../other/)
 ```python
 import numpy as np
@@ -35,6 +36,8 @@ value = "<div>preserve program bytes</div>"
 ```
 '''
     _, markdown = bundle.clean_markdown(source, route="examples/demo", base_url="https://remilab.ai/rfx/versions/v1.8.0", source_sha="a" * 40)
+    assert "`<extra>`" in markdown and "`pkg[<extra>]`" in markdown
+    assert "``<key>`s``" in markdown and "<span>" not in markdown
     assert "@astrojs" not in markdown
     assert '<video' not in markdown and '<Card' not in markdown
     assert 'value = "<div>preserve program bytes</div>"' in markdown
