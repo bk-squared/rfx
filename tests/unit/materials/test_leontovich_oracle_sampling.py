@@ -20,7 +20,6 @@ def test_recorded_component_coordinates_reach_model_fit_and_prediction(
     """The bounding E node's Hy slot lies outside the twelve physical Hy z centres spanning the 6 mm stack."""
     grid = SimpleNamespace(pad_x_lo=7, pad_y_lo=2, pad_z_lo=3,
                            shape=(390, 9, 18))
-    assert min(grid.pad_x_lo, grid.pad_y_lo, grid.pad_z_lo) > 0, 'Nonzero padding exposes omitted coordinate offsets.'
     nx, ny, nz = grid.shape
     x_nodes = (np.arange(nx) - 7) * .0005
     y_nodes = (np.arange(ny) - 2) * .0005

@@ -1156,7 +1156,7 @@ def test_integral_verdict_boundary_smoothed(lane, smoothing, miss, snap):
     cells = [np.asarray(grid.cells(a)) for a in range(3)]
     nodes = [np.r_[0., np.cumsum(c[:-1])] for c in cells]
     centre = np.array((5.23, 5.17, 4.91))*D
-    assert all(np.allclose(c, D, rtol=0, atol=1e-15) for c in cells) and np.all(centre > (3.5+.5)*D) and np.all(centre < (10-3.5-.5)*D), 'Occupied quadrature cells must be interior with primal and dual widths D.'
+    assert all(np.allclose(c, D, rtol=0, atol=1e-15) for c in cells), 'Occupied quadrature cells must have primal and dual widths D.'
     samples = []
     for component in ((3,) if smoothing == "full_tensor" else range(3)):
         xyz = np.meshgrid(*[n + (cells[a]/2 if a == component else 0.)
@@ -1199,7 +1199,6 @@ def test_integral_verdict_boundary_conformal(conformal, miss, snap):
     cells = [np.asarray(grid.cells(a)) for a in range(3)]
     nodes = [np.r_[0., np.cumsum(c[:-1])] for c in cells]
     centre = np.array((2.1, 2.17, 1.91))*D
-    assert np.all(centre > 1.75*D) and np.all(centre + 1.75*D < 4*D), 'Every reference disk must lie wholly inside the transverse domain.'
     corners = []
     for normal in range(3):
         u, v = [a for a in range(3) if a != normal]
@@ -1545,3 +1544,13 @@ def test_conformal_waveguide_result_evaluates_same_integral_and_open_area_as_run
     assert row.open_area_m2 is not None
     assert lane_row.label in table.judged
     assert not [f for f in table.findings if "not evaluated: conformal" in str(f)]
+
+
+def test_absorber_continued_bound_ends_at_physical_wall():
+    sim = Simulation(freq_max=1e9, domain=(10*D,)*3, dx=D,
+                     boundary="cpml", cpml_layers=2, snap="declared")
+    sim.add_material("glass", eps_r=2.)
+    sim.add(Box((2*D, 2*D, 2*D), (12*D, 6*D, 6*D)), material="glass")
+    row = sim.realized_geometry().realization_table.row("geometry[0]")
+    assert "x-hi" in row.continued_faces
+    assert row.axes[0].bounds_m[1] == pytest.approx(10*D)

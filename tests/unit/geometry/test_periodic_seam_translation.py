@@ -1,5 +1,7 @@
 """Periodic readers agree with whole-cell translations and wide image sums."""
 
+from tests._off_node import is_off_node
+
 import numpy as np
 import pytest
 
@@ -186,7 +188,7 @@ def test_anisotropic_normal_reach(monkeypatch, radius, reader):
     dz = .0002
     grid = _graded(np.full(12, dz))
     sphere = Sphere((.0062, .006, grid.domain[2] - 1.05 * dz - radius), radius)
-    assert not float(sphere.center[0] / grid.cells(0)[0]).is_integer(), "sphere x offset must give seam normals a coarse-axis component"
+    assert is_off_node(sphere.center[0], grid.cells(0)[0]), "sphere x offset must give seam normals a coarse-axis component"
 
     def operands():
         if reader == 'node':

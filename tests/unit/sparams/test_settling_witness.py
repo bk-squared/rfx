@@ -20,11 +20,12 @@ def _msl_thru(domain_y=0.008, y_c=0.004):
     """The strip spans the two port nodes (2 and 10 mm) to avoid open stubs whose effective quarter wave (23.8 GHz) is within 1.5x of the 2-18 GHz read."""
     SUBSTRATE_FACE_METRES = 0.0008
     MESH_CELL_METRES = 2e-4
-    assert SUBSTRATE_FACE_METRES / MESH_CELL_METRES == 4, "The substrate face must land on node four of the mesh."
     sim = Simulation(snap="declared", freq_max=20e9, domain=(0.012, domain_y, 0.0032),
                      dx=MESH_CELL_METRES, boundary="cpml", cpml_layers=8)
     sim.add_material("sub", eps_r=2.2)
     sim.add(Box((0, 0, 0), (0.012, domain_y, SUBSTRATE_FACE_METRES)), material="sub")
+    grid = sim._build_grid()
+    assert grid.position_to_index(sim._geometry[-1].shape.corner_hi)[2] == 12, "The substrate face must land on physical node four (with eight CPML rows)."
     sim.add(Box((0, 0, 0), (0.012, domain_y, 0)), material="pec")
     sim.add(Box((0.002, y_c - 0.0006, SUBSTRATE_FACE_METRES),
                 (0.010, y_c + 0.0006, SUBSTRATE_FACE_METRES)), material="pec")

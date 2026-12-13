@@ -1,5 +1,4 @@
 """M1 is visible here (review B: law 2.64, spectra 1.4e-2), while scene T touches only the x absorbers."""
-import jax
 import numpy as np
 import pytest
 
@@ -8,6 +7,7 @@ from rfx.materials.debye import DebyePole
 from rfx.materials.lorentz import LorentzPole
 from rfx.runners import _distributed_nu_wrapped as runner
 from tests._distributed_dispersive_cpml import all_e_cells, check, measure, record
+from tests._multi_device_scene import host_devices
 from tests.unit.runners.test_distributed_edge_averaged_materials import WAVEFORM
 
 pytestmark = [pytest.mark.distributed, pytest.mark.slow]
@@ -47,18 +47,22 @@ def test_full_absorber_law_c_and_bar_s(n, monkeypatch):
         calls.append(True)
         return original(*args, **kwargs)
     monkeypatch.setattr(runner, 'build_setup', observe)
+    def evaluate(entry, devices=None):
+        if entry == 'run':
+            return np.asarray(sim.run(n_steps=n, skip_preflight=True, devices=devices).time_series)
+        kw = {} if devices is None else dict(distributed=True, devices=devices)
+        return np.asarray(sim.forward(n_steps=n, skip_preflight=True, checkpoint=False, **kw).time_series)
+    def compare(entry, one, count):
+        selected = host_devices(count)
+        calls.clear()
+        multi = evaluate(entry, selected)
+        assert calls, (entry, count, n, 'wrapped setup not reached')
+        row = dict(box='review_B_full', kind='mixed_lossy', entry=entry,
+                   devices=count, n=n, **measure(one, multi, dt))
+        record(row)
+        check(row)
+    references = {}
     for entry in ('forward', 'run'):
-        def evaluate(devices=None):
-            if entry == 'run':
-                return np.asarray(sim.run(n_steps=n, skip_preflight=True, devices=devices).time_series)
-            kw = {} if devices is None else dict(distributed=True, devices=devices)
-            return np.asarray(sim.forward(n_steps=n, skip_preflight=True, checkpoint=False, **kw).time_series)
-        one = evaluate()
-        for count in ((2, 3) if entry == 'forward' else (2,)):
-            calls.clear()
-            multi = evaluate(jax.devices('cpu')[:count])
-            assert calls, (entry, count, n, 'wrapped setup not reached')
-            row = dict(box='review_B_full', kind='mixed_lossy', entry=entry,
-                       devices=count, n=n, **measure(one, multi, dt))
-            record(row)
-            check(row)
+        references[entry] = evaluate(entry)
+        compare(entry, references[entry], 2)
+    compare('forward', references['forward'], 3)

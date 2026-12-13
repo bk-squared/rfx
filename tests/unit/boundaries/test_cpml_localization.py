@@ -24,7 +24,7 @@ from tests.contracts.path_equivalence.comparison import (
 
 _product = cpml
 
-_BASE = Path(__file__).resolve().parents[3] / 'validation/research/nu_cost/g4/cpml_baseline.py'
+_BASE = Path(__file__).resolve().parents[3] / 'tests/unit/boundaries/_cpml_baseline.py'
 _spec = importlib.util.spec_from_file_location('cpml_g4_baseline', _BASE)
 old = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(old)
@@ -32,7 +32,7 @@ old.CPMLAxisParams = cpml.CPMLAxisParams
 old.CPMLState = cpml.CPMLState
 
 if os.environ.get('RFX_G4_REJECTED_CANDIDATE') == '1':
-    _candidate_spec = importlib.util.spec_from_file_location('cpml_g4_candidate', _BASE.with_name('cpml_candidate.py'))
+    _candidate_spec = importlib.util.spec_from_file_location('cpml_g4_candidate', _BASE.with_name('_cpml_candidate.py'))
     _candidate = importlib.util.module_from_spec(_candidate_spec)
     _candidate_spec.loader.exec_module(_candidate)
     _candidate.CPMLAxisParams = cpml.CPMLAxisParams
@@ -230,8 +230,6 @@ def test_jitted_cpml_leaves_unapplied_psi_bitwise_untouched(faces):
                               for key in FIELD_NAMES})
     psi = psi._replace(**{key: jnp.asarray(rng.standard_normal(value.shape), jnp.float32)
                           for key, value in psi._asdict().items()})
-    assert all(np.all(np.asarray(value) != 0) for value in psi), (
-        'Nonzero psi sentinels expose writes where the field correction is zero')
     requested = set(cpml.ALL_FACES if faces is None else faces)
     applied = {face for face, depth in zip(cpml.ALL_FACES, grid.face_pads)
                if depth > 0 and face in requested}

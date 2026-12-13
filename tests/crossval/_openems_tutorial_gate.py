@@ -1168,7 +1168,7 @@ def build_artifact(records: dict, stage_meta: dict, stage_a_gate: dict, stages: 
     artifact["run_id_note"] = (
         "null by design. VESSL does not export VESSL_RUN_ID into the pod, so the "
         "job cannot write its own id; the submitter fills this field "
-        "(scripts/vessl_submit.sh drops run_id.txt beside the record)."
+        "(it drops run_id.txt beside the record)."
     )
     if failed_gate is not None:
         artifact["failed_gate"] = failed_gate

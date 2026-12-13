@@ -64,11 +64,14 @@ def test_forward_nonuniform_grad_eps_matches_fd():
     g = sim._build_nonuniform_grid()
     eps_base = jnp.ones(g.shape, dtype=jnp.float32)
 
+    from rfx.nonuniform import position_to_index
+
     ti, tj, tk = g.nx // 2 + 2, g.ny // 2 + 2, g.nz // 2
     assert (
         all(g.cpml_layers < index < size - g.cpml_layers
             for index, size in zip((ti, tj, tk), g.shape))
-        and (ti, tj) != (g.nx // 2, g.ny // 2)
+        and all((ti, tj) != position_to_index(g, point.position)[:2]
+                for point in (*sim._ports, *sim._probes))
     ), "eps perturbation cell must avoid CPML and the source/probe column"
     n_steps = 60
 

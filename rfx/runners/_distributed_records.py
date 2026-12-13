@@ -100,6 +100,7 @@ def _cut(axis, index, region, start, end, nx_per):
 
 class PlaneRecords(Packed):
     def __init__(self, mesh, templates, shape, nx_per, *, flux=False, window_from_state=True):
+        """Empty flux products retain zero-width regions in metadata order."""
         self.templates, self.flux = templates, flux
         self.window_from_state = window_from_state
         metadata = (accumulators.flux_metadata(templates, window=True) if flux
@@ -119,8 +120,6 @@ class PlaneRecords(Packed):
                 cuts = [_cut(axis, index, region, start, end, nx_per) for region in regions]
                 if all(cut is None for cut in cuts):
                     continue
-                # Finite flux products can differ by one endpoint. Empty
-                # products keep a zero-width region, preserving metadata order.
                 local_regions, destinations = [], []
                 for array, region, cut in zip(arrays, regions, cuts):
                     if cut is None:
@@ -292,9 +291,6 @@ class SnapshotRecords:
     def update(self, buffer, state, dt, step, *, ranks):
         if not self.frames:
             return buffer
-        # The rank branches return only the new frame. The history never
-        # enters the conditional: passed through it, XLA copies the whole
-        # history every step (cost grows with frames x steps).
         branches = []
         for start, end, owned in self.parts:
             def branch(fields, start=start, end=end, owned=owned):
@@ -307,7 +303,6 @@ class SnapshotRecords:
                     if self.axis is not None:
                         slices[self.axis] = self.index - (start - 1) if self.axis == 0 else self.index
                     value = getattr(fields, component)[tuple(slices)]
-                    # Pad the new frame only, never the history in the carry.
                     frames.append(jnp.pad(value, tuple((0, cap - size) for cap, size in
                                                        zip(self.frame_shape, value.shape))).astype(self.dtype))
                 return jnp.ones((), bool), tuple(frames)

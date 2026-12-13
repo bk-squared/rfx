@@ -160,11 +160,16 @@ incidence), so it does not depend on the observation grid you pass.
 ### Which RCS numbers to trust
 
 **Monostatic (backscatter).** `monostatic_rcs` is the quantity checked
-against the exact Mie series for a PEC sphere over ka 0.75–1.25. It is within
-2 dB of Mie on three meshes (λ/40, λ/60, λ/80), but the difference still falls
-with each refinement, so convergence is not established; at λ/40 and ka ≈ 1 it
-reads 0.56 dB above Mie. It is always taken from the plain run, whatever you
-set for `subtract_incident_reference`.
+against the exact Mie series for a PEC sphere. Over ka 0.75–1.00 it is within
+2 dB of Mie and converges on three meshes whose staircase holds the sphere's
+volume (λ/76, λ/118, λ/166, λ at ka 1.00): it reads 0.42, 0.29 and 0.20 dB above Mie at
+ka 1.00, and at most 0.36 dB above on λ/166. On meshes chosen without regard
+to that volume the staircase volume differs from the body's by up to ±0.3 dB,
+which moves the result by about as much,
+so a mesh series on such meshes need not converge (λ/40, λ/60, λ/80 did not show it);
+choose meshes whose filled-cell volume matches the body's. Above ka 1.00 the
+volume-matched meshes were not run. It is always taken from the plain run,
+whatever you set for `subtract_incident_reference`.
 
 **Bistatic.** With the default `subtract_incident_reference=False`, the
 **bistatic pattern is not validated**: off-backscatter angles can be several
@@ -179,9 +184,10 @@ run with no target shows the same lobe.
 Set `subtract_incident_reference=True` for bistatic work. rfx then repeats
 the run without the target and subtracts the two far fields (as complex
 values) before forming the RCS, which removes the incident-field
-contribution. It doubles the cost. On the Mie sphere it removes most of the
-forward-oblique lobe; that comparison covers one sphere, frequency,
-polarization and cut, not every target.
+contribution. It doubles the cost. On the Mie sphere above, with subtraction,
+the E-plane and H-plane cuts are within 2 dB of Mie at every sampled angle
+within 20 dB of the cut's peak and converge on the same three meshes (at most 0.88 dB
+on λ/166); that covers one sphere and one polarization, not every target.
 
 After subtraction, the remaining error comes from staircasing of curved
 surfaces, sensitivity near deep pattern nulls, box placement and absorber

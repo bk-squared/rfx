@@ -1,7 +1,6 @@
 """The uniform waveguide S-matrix dtype follows ``JAX_ENABLE_X64``.
 
-Decision 1 of the v1.8 chain-closure plan
-(``docs/design_notes/v18_waveguide_s_chain_plan.md``, Appendix B) removed
+The v1.8 chain-closure change removed
 the uniform flux lane's complex64 cast. This test pins complex64 with x64
 off for float32 requests and complex128 with x64 on, for all three normalizations.
 This includes float32 fields under x64: frequency precision survives

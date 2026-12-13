@@ -319,3 +319,19 @@ def test_rounded_inverse_duals_cannot_decide_primal_constancy(tensor):
     stored = step(raw._replace(components=components))
     for a, b in zip(jax.tree.leaves(explicit), jax.tree.leaves(stored)):
         np.testing.assert_array_equal(a, b)
+
+
+def test_legacy_width_record_drives_realized_edge_material():
+    widths = (np.array([1., 2.]), np.array([2., 4.]), np.array([3., 6.]))
+    grid = SimpleNamespace(shape=(3, 3, 3), dt=1e-12,
+                           dx_arr=widths[0], dy_arr=widths[1], dz=widths[2])
+    padded = tuple(np.array([d[0], d[1], d[1]]) for d in widths)
+    for actual, expected in zip(electric_cell_sizes(grid), padded):
+        np.testing.assert_array_equal(actual, expected)
+    values = np.arange(27, dtype=np.float32).reshape(grid.shape) + 1
+    material = MaterialArrays(jnp.asarray(values), jnp.zeros(grid.shape), jnp.ones(grid.shape))
+    result = realize_components(material, grid, periodic=(False,) * 3,
+                                high_wall=(False,) * 3)
+    cell = (1, 2, 1)
+    expected, _ = reference(values, padded, 0, cell, (False,) * 3)
+    assert float(result.eps_update[0][cell]) == pytest.approx(expected, rel=1e-6)

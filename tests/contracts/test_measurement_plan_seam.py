@@ -369,7 +369,7 @@ def test_b2_uniform_slab_ports():
         nodes(channel, [(n.component, n.i, n.j, n.k, n.weight, n.area) for n in expected.nodes])
 
 
-def test_b2_multidevice_graded_flux(request):
+def test_b2_multidevice_graded_flux():
     from rfx.runners._distributed_records import SlabRecords
     sim, grid = flux_scene('graded')
     records = SlabRecords(sim, grid, (grid.nx+1)//2, SimpleNamespace(size=2), jnp.float32, 12)
@@ -390,10 +390,7 @@ def test_b2_multidevice_graded_flux(request):
             rel = delta/np.maximum(np.abs(b), np.finfo(float).tiny)
             differences.append(f'{name}: {count}/{a.size}, max_abs={delta.max():.17g}, max_rel={rel.max():.17g}')
     print('multi-device graded flux: '+('; '.join(differences) or 'all arrays equal; 0 differing elements, max_abs=0, max_rel=0'))
-    if differences:
-        request.node.add_marker(pytest.mark.xfail(
-            strict=True, reason='multi-device graded flux uses the uniform flux builder; separate defect'))
-        assert not differences, '; '.join(differences)
+    assert not differences, '; '.join(differences)
     for name in slab._fields:
         exact(getattr(slab, name), getattr(single, name))
     plan = plan_for(sim, grid, path='run_distributed_nu', periodic=monitor_periodic_flags(sim, grid))

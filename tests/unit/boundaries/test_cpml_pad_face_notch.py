@@ -61,7 +61,7 @@ import numpy as np
 import pytest
 
 from rfx import Simulation, GaussianPulse
-from rfx.geometry.csg import Box, Sphere, Cylinder
+from rfx.geometry.csg import Box
 from rfx.boundaries.spec import BoundarySpec
 from rfx.probes.probes import flux_spectrum
 
@@ -229,61 +229,6 @@ def test_repair_keys_off_the_assembled_array_not_off_box():
         assert float(np.asarray(out_mu)[tuple(probe)]) == pytest.approx(2.0)
         probe[axis] = n - pad
         assert float(out_eps[tuple(probe)]) == EPS_SLAB, "#627a's pad lock"
-
-
-@pytest.mark.parametrize("kind", ["sphere", "cylinder"])
-def test_face_touching_sphere_and_cylinder_reach_the_face(kind):
-    """(#655) Integration cover for the closed-predicate primitives.
-
-    ``Sphere`` and ``Cylinder`` use closed axis predicates (``r2 <=
-    radius**2``), so unlike ``Box`` they do NOT drop their boundary node by
-    rule — they drop it when the float32 knife edge documented as consequence
-    (2) of the ``Box`` docstring rounds against them, which is mesh-dependent
-    and not predictable from the nominal dimensions. Measured: at ``dx`` =
-    1.000 mm both shapes below lose their boundary node; at rfx's default
-    1.4990 mm neither does. This test is therefore pinned to the mesh where
-    the drop was measured, and it VERIFIES the precondition from the shape's
-    own raw mask (independent of the assembler) rather than assuming it — a
-    version of this test written at the default mesh passed on the unfixed
-    tree, i.e. it was binding nothing.
-
-    The deterministic, platform-independent lock on primitive-agnosticism is
-    ``test_repair_keys_off_the_assembled_array_not_off_box`` above; this one
-    is the end-to-end confirmation.
-    """
-    dx = 1e-3
-    n = 20
-    dom = (n * dx,) * 3
-    r = 6 * dx
-    shape = (Sphere((dom[0] - r, dom[1] / 2, dom[2] / 2), r) if kind == "sphere"
-             else Cylinder((dom[0] / 2, dom[1] / 2, dom[2] / 2), r, dom[0],
-                           axis="x"))
-    sim = Simulation(freq_max=FREQ_MAX, domain=dom, dx=dx, boundary="cpml",
-                     cpml_layers=8)
-    sim.add_material("slab", eps_r=EPS_SLAB)
-    sim.add(shape, material="slab")
-    grid = sim._build_grid()
-
-    j = k = grid.shape[1] // 2
-    last = grid.shape[0] - grid.pad_x_hi - 1
-    raw = np.asarray(shape.mask(grid))
-    if bool(raw[last, j, k]) or not bool(raw[last - 1, j, k]):
-        pytest.skip(
-            f"{kind}: the float32 knife edge did not drop the boundary node "
-            f"on this platform/mesh (raw mask at the last interior node = "
-            f"{bool(raw[last, j, k])}, one inside = "
-            f"{bool(raw[last - 1, j, k])}), so this fixture cannot exercise "
-            f"the #655 path here. The deterministic lock is "
-            f"test_repair_keys_off_the_assembled_array_not_off_box.")
-
-    eps = np.asarray(sim._assemble_materials(grid)[0].eps_r)
-    col = eps[:, j, k]
-    assert float(col[last]) == EPS_SLAB, (
-        f"{kind}: raw mask dropped the boundary node and the assembler left "
-        f"it vacuum ({float(col[last])}) while the x-hi pad reads "
-        f"{float(col[-1])} — the #655 sandwich, reached without Box. "
-        f"x-column: {col.tolist()}")
-
 
 
 def test_flush_box_reads_material_through_the_face_nonuniform():

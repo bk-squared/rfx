@@ -14,8 +14,6 @@ def retain_continuation(sim, grid, geometry_masks, eps_r, sigma, mu_r, pole_mask
     for index, entry in enumerate(sim._geometry):
         if id(entry) in masks:
             np.copyto(owner, index, where=np.asarray(masks[id(entry)]))
-    # Only vacuum/pole predicates affect source selection. Carry those compact
-    # predicates through x, y, z in the same order as the material pad copies.
     vacuum = (np.asarray(eps_r) == 1) & (np.asarray(sigma) == 0) & (np.asarray(mu_r) == 1)
     pole = None if pole_mask is None else np.array(pole_mask, dtype=bool, copy=True)
     arrays = [owner, vacuum] + ([] if pole is None else [pole])

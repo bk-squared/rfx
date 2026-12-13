@@ -93,10 +93,10 @@ def _stack(*, with_sheet, span_the_plane=True, lane="uniform"):
 
 def _assemble(sim, lane="uniform"):
     """``(grid, materials, pec_mask, pec_sheets)`` on either lane."""
-    assert float(np.ptp(DZ_GRADED)) > 0, 'The z profile must be graded to exercise a nonuniform metric.'
     sheets: list = []
     if lane == "nu":
         grid = sim._build_nonuniform_grid()
+        assert float(np.ptp(grid.cells(2))) > 0, "The built z metric must be graded"
         mats, _, _, pec_mask = sim._assemble_materials_nu(
             grid, pec_sheets=sheets)
     else:

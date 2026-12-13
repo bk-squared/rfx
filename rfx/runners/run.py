@@ -49,6 +49,7 @@ def run_after_admission(
     ringdown: RingdownSpec | None = None,
     until_identified: bool = False,
 ) -> Result:
+    """Automatic subgrid step counts preserve the requested physical duration at the fine-grid CFL timestep."""
     from rfx.runners._admission import admit_coax_declaration
     admit_coax_declaration(self, 'run', locals())
     from rfx.model.wall_loss import admit_wall_loss
@@ -67,9 +68,6 @@ def run_after_admission(
                            until_decay=until_decay,
                            compute_s_params=compute_s_params)
 
-    # Behaviour-neutral decay-parameter sanity advisories: single run()-level site, before dispatch, so both lanes
-    # that honour until_decay (uniform + absorbing-boundary
-    # non-uniform) are covered by one check.
     self._warn_decay_param_sanity(
         until_decay=until_decay,
         decay_min_steps=decay_min_steps,
@@ -90,10 +88,8 @@ def run_after_admission(
     _solve_assembly = self._auto_preflight(skip=skip_preflight, context="run", check_ntff="advisory", prepare=True, distributed=_distributed_run, conformal=bool(conformal_pec), realization_options=(subpixel_smoothing, bool(conformal_pec)))
     _diagnostics = _solve_assembly.diagnostics
 
-    # ---- (2,4) stencil fence: reject order=4 on unsupported lanes ----
     self._check_stencil_order_supported(distributed=_distributed_run)
 
-    # ---- W6.3 unified lane dispatch: one place decides + rejects ----
     plan = self._dispatch_plan(
         mode="run", subpixel_smoothing=subpixel_smoothing, conformal_pec=conformal_pec,
         diagnostics=_diagnostics,
@@ -120,7 +116,6 @@ def run_after_admission(
             1 for p in self._ports
             if float(p.impedance) > 0.0 and p.extent is not None))
 
-    # ---- Distributed multi-device lane ----
     if plan.lane in ("run_distributed", "run_distributed_nu"):
         from rfx.runners._distributed_entry import execute_distributed
         return execute_distributed(
@@ -133,15 +128,7 @@ def run_after_admission(
             subpixel_smoothing=subpixel_smoothing, checkpoint=checkpoint,
             snapshot=snapshot, until_decay=until_decay, report_every=report_every)
 
-    # ---- Non-uniform mesh lane ----
     if plan.lane == "run_nonuniform":
-        # absorbing NU domains support the interior-energy decay
-        # stop; closed/PEC domains refuse it because their energy does
-        # not decay and this lane has no point-field fallback. A single
-        # port reads S from the main record; more ports run their own
-        # drives of that record's length: n_steps, or the decay stop
-        # under until_decay. A different s_param_n_steps is refused;
-        # with until_decay, an explicit length is always refused.
         _nu_refused = {
             "snapshot": snapshot,
             "conformal_pec": bool(
@@ -154,8 +141,6 @@ def run_after_admission(
         _uniform = "run on a uniform mesh (no dx/dy/dz profile)"
         self._refuse_unsupported_run_kwargs(
             "non-uniform mesh", _nu_refused,
-            # One wire port reads S from the main record on the uniform
-            # lane too; only a multi-port S-matrix runs its own records.
             instead={"*": _uniform, "s_param_n_steps": (
                 _uniform if len(self._port_sparameter_entries()) > 1
                 else None)},
@@ -172,10 +157,6 @@ def run_after_admission(
             },
         )
         if until_decay is not None:
-            # DC-floor predictor for the NU decay stop. The grid
-            # build is pure (no sim-state mutation) and cheap. An
-            # unbuildable grid skips this advisory; other failures
-            # propagate (the runner will surface configuration errors).
             try:
                 _nu_dt_for_dc = self._build_nonuniform_grid().dt
             except (ValueError, IndexError):
@@ -233,7 +214,6 @@ def run_after_admission(
     from rfx.realized_geometry import attach_record, early_run_record
     geometry_record = early_run_record(self, conductors, plan.lane)
 
-    # ---- Subgridded lane ----
     if plan.lane == "run_subgridded":
         from rfx.materials.thin_conductor import refuse_f0_sheets
         from rfx.model.wall_loss import refuse_wall_loss
@@ -249,13 +229,6 @@ def run_after_admission(
         }, instead="drop add_refinement() to run on the uniform lane")
         subgrid_n_steps = n_steps
         if subgrid_n_steps is None:
-            # The subgrid runner advances with the fine-grid CFL timestep
-            # (dx_coarse / ratio), while ``grid.num_timesteps`` is based
-            # on the coarse-grid timestep.  Preserve the user's requested
-            # physical duration by scaling the automatically computed
-            # coarse step count by the refinement ratio.  Explicit
-            # ``n_steps`` remains a low-level escape hatch and is passed
-            # through unchanged.
             subgrid_n_steps = grid.num_timesteps(num_periods=num_periods) * int(
                 self._refinement["ratio"]
             )
@@ -286,12 +259,10 @@ def run_after_admission(
         require_accumulated_current_moments(self, _res, "run")
         return attach_record(_res, geometry_record)
 
-    # ---- Uniform path ----
     if n_steps is None:
         n_steps = grid.num_timesteps(num_periods=num_periods)
 
     if until_decay is not None:
-        # DC-floor predictor for the decay stop (rfx.measurement.decay).
         from rfx.measurement import warn_dc_floor
         warn_dc_floor(self, dt=grid.dt, n_table=decay_max_steps)
 

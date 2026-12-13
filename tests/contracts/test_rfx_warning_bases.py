@@ -124,7 +124,6 @@ def _instance_class(node, tree, names, module, seen=()):
 
 
 @pytest.mark.source_scan
-@pytest.mark.slow
 def test_warn_sites_use_public_categories():
     violations = []
     for path in sorted(PACKAGE.rglob("*.py")):

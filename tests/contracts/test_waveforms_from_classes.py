@@ -25,7 +25,7 @@ R_MAX = 2e-7
         "polarized_circular",
         marks=pytest.mark.xfail(
             strict=True,
-            reason="issue 1668: circular polarized source leaves a static field",
+            reason="#1668: circular polarized source leaves a static field",
         ),
     ),
 ])

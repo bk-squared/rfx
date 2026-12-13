@@ -1,8 +1,7 @@
 """External-solver emitters — the *projection* profile of the design interop.
 
 ``rfx/interop/_design.py`` carries the round-trip-complete rfx→rfx document.
-This subpackage carries the other profile named by decision **D3** of
-``docs/design_notes/geometry_setup_interop.md``: a projection onto a foreign
+This subpackage carries a projection onto a foreign
 solver's input language, **explicitly lossy**, shipping its own itemised list
 of approximations.  The two are deliberately separate artifacts, because a
 reader of a single "portable-ish" schema cannot tell which fields survived.

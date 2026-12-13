@@ -408,8 +408,7 @@ class Grid:
         return tuple(indices)
 
     # ------------------------------------------------------------------
-    # Grid metric interface (step 0a, design note
-    # docs/design_notes/20260922_nu_grid_core_predeclaration.md decision 2).
+    # Grid metric interface (step 0a).
     #
     # THE CONVENTION -- index origin, the primal/dual rule, the end entries
     # of the two inverse-metric arrays, and which consumer is entitled to

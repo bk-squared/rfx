@@ -169,8 +169,6 @@ def _dead_sources(sim, conductors):
     leaves = (tuple(grid.cells(a) for a in range(3)), conductors.pec_edges,
               tuple((s.position, s.extent) for s in sim._ports))
     if any(is_tracer(leaf) for leaf in jax.tree.leaves(leaves)):
-        # Preserve the existing no-conductor/traced-mesh silent return.
-        # A traced declaration itself still needs the cannot-classify notice.
         if conductors.pec_edges is not None or any(
                 is_tracer(v) for s in sim._ports
                 for v in jax.tree.leaves((s.position, s.extent))):
@@ -197,7 +195,6 @@ def _dead_sources(sim, conductors):
         if not cells or not all(_component_is_dead(edges, component, cell)
                                 for cell in cells):
             continue
-        # Attribution reuses the owner's masks; it contains no wall-edge rule.
         wall_faces = []
         offsets = ((("xyz".index(component[1]), 0, 0, 0),)
                    if component.startswith('e') else _H_LOOP[component])
@@ -229,7 +226,6 @@ def _dead_sources(sim, conductors):
                    + "Move it at least one cell inside the domain, off the wall.", (source, "domain"))
         else:
             if source.extent is not None:
-                # Keep the geometry-only wire guard and its live-cell message.
                 from rfx.sources.sources import _wire_port_live_cells
                 _wire_port_live_cells(grid, wire_port_from_entry(source), released.pec_edges)
             owners = _owners(sim, conductors, component, cells[0])

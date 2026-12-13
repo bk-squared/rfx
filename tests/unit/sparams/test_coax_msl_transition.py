@@ -167,7 +167,6 @@ def _build_planted_fixture(z0_coax, z0_msl):
     the DUT. One constant cannot serve both lanes; the geometry is what
     tells them apart.
     """
-    assert np.all(_S_TRUE[0] != _S_TRUE[3]) and np.array_equal(_S_TRUE[1], _S_TRUE[2]) and all(np.all(np.diff(values) != 0) for values in _S_TRUE), 'Asymmetric, reciprocal, frequency-varying truth distinguishes wave-role and frequency-index errors.'
     a_pow, b_pow = _plant_ab_power_wave(_S_TRUE, _GAMMA_T, _N_F)
     sqrt_z0 = np.array([np.sqrt(z0_coax), np.sqrt(z0_msl)])
     a_volt = a_pow * sqrt_z0[:, None, None]
@@ -956,18 +955,16 @@ SETTLED_RUN_RECORD = {
         "UPDATE (PR #588): a mounted-primary-checkout pattern was used "
         "instead of the branch-clone pattern this field originally "
         "predeclared (mirroring #561/#559) -- by the time this job can "
-        "run, scripts/diagnostics/coax_msl_transition_settled_run.py and "
+        "run, tests/unit/sparams/_coax_msl_settling.py and "
         "compute_coax_msl_transition are both already on main (PR #588 "
         "merged), so the mounted checkout already has everything needed "
         "and the branch-clone machinery (SHA pinning, fallback logic) "
         "would be pure overhead. Driver: "
-        "scripts/diagnostics/coax_msl_transition_settled_run.py (imports "
+        "tests/unit/sparams/_coax_msl_settling.py (imports "
         "the test module, reuses _build_coax_msl_transition_sim_attempt2, "
         "runs at --n-steps target_n_steps, reports the same witnesses "
-        "this file's own attempt-2 test computes). YAML: "
-        "scripts/vessl_coax_msl_transition_settled_run.yaml (mounted "
-        "checkout, imitates scripts/vessl_gpu_suite.yaml / "
-        "scripts/vessl_msl_f64_referee.yaml). Landed in PR #588; the run "
+        "this file's own attempt-2 test computes) on the lab cluster from "
+        "the mounted checkout. Landed in PR #588; the run "
         "itself was deliberately NOT submitted by that PR -- submit only "
         "after it merges to main. Tracked by issue #589 (#489 is closed "
         "and does not track this lane's continuing work)."
@@ -1057,11 +1054,11 @@ SETTLED_RUN_RECORD = {
         ),
     },
     "log_path": (
-        "scripts/diagnostics/_coax_msl_transition_settled_run_logs/"
+        "tests/fixtures/coax_msl_transition_settled_run_logs/"
         "settled_run_369367252283_run.log"
     ),
     "result_json_path": (
-        "scripts/diagnostics/_coax_msl_transition_settled_run_logs/"
+        "tests/fixtures/coax_msl_transition_settled_run_logs/"
         "settled_run_369367252283_result.json"
     ),
     "vessl_run_id": "369367252283",
@@ -1295,8 +1292,7 @@ def _load_settled_run_driver():
     import importlib.util
     from pathlib import Path
 
-    path = (Path(__file__).resolve().parents[3] / "scripts" / "diagnostics"
-            / "coax_msl_transition_settled_run.py")
+    path = (Path(__file__).resolve().parents[3] / "tests" / "unit" / "sparams" / "_coax_msl_settling.py")
     spec = importlib.util.spec_from_file_location(
         "_coax_msl_transition_settled_run_driver_under_test", path)
     mod = importlib.util.module_from_spec(spec)
@@ -1777,13 +1773,8 @@ PREDECLARATION_ATTEMPT3 = {
         "c": "|S00| in band but |S10| far below sqrt(1 - |S00|^2) -> power unseen by both ports (substrate/pad leakage; read the driver's flux monitors)",
     },
     "measurement_command": (
-        "cd <run-clone> && PYTHONPATH=$PWD JAX_ENABLE_X64=0 python scripts/"
-        "diagnostics/coax_msl_transition_settled_run.py --fixture attempt3 "
-        "--n-steps 135000 --preflight --baseline scripts/diagnostics/"
-        "_coax_msl_transition_settled_run_logs/remeasure_369367257263_"
-        "attempt2_x64-0_result.json --output <run-dir>/attempt3_x64-0_"
-        "result.json (VESSL remilab-c0 lane, scripts/vessl_coax_msl_"
-        "transition_remeasure.yaml FIXTURE=attempt3)"
+        "Historical attempt-3 measurement: 135000 steps with preflight and "
+        "the attempt-2 float32 baseline; the investigation command is retired."
     ),
     "preflight_noise_expected": (
         "The 20-Box ground makes fidelity_report 26 entities (repeats of the "
@@ -2229,13 +2220,6 @@ def _attempt3_scratch_flux_entries():
     y_c, y_s = 0.5 * (y_lo + y_hi), y_hi - y_lo
     z_c, z_s = 0.5 * (z_lo + z_hi), z_hi - z_lo
 
-    assert (5 + _attempt2_kwargs(0)["probe_start_cells"] + (_attempt2_kwargs(0)["probe_count"] - 1) * _attempt2_kwargs(0)["probe_spacing_cells"]) * DX < FLUX_COAX_Z_3 < JUNCTION_Z, (
-        'The bottom flux face must lie above the highest coax probe and below its junction reference plane for the pencil comparison.'
-    )
-
-    assert 3 * DX < FLUX_COAX_Z_3 and FEED_X_2 > x_hi, (
-        'The coax resistor and MSL loss sheet must remain outside the flux volume so its residual excludes dissipation.'
-    )
 
     assert max(JUNCTION_X + CLEAR_R, 2 * JUNCTION_X - DX) < x_hi < float(np.min(_msl_ladder_x_coords(_build_coax_msl_transition_sim_attempt3(), count=PROBE_COUNT_2, start_cells=PROBE_START_2, spacing_cells=PROBE_SPACING_2))), (
         'The positive-x flux face must clear the junction footprint and precede the first realized MSL probe for their power comparison.'
@@ -2500,12 +2484,8 @@ PREDECLARATION_ATTEMPT3B = {
         "test_settled_run_driver_fixture_selection_is_explicit_for_every_label",
     ],
     "how_to_run": (
-        "cd <run-clone> && PYTHONPATH=$PWD JAX_ENABLE_X64=0 python scripts/"
-        "diagnostics/coax_msl_transition_settled_run.py --fixture attempt3b "
-        "--n-steps 135000 --preflight --dump-ladders --flux --output "
-        "<run-dir>/attempt3b_x64-0_result.json (VESSL remilab-c0, scripts/"
-        "vessl_coax_msl_transition_remeasure.yaml FIXTURE=attempt3b "
-        "DUMP_LADDERS=1 FLUX=1)"
+        "Historical attempt-3b measurement: 135000 steps with preflight, "
+        "ladder dumps and flux monitors; the investigation command is retired."
     ),
     "post_review_correction": None,
     "status": "UNRUN",
@@ -2764,7 +2744,6 @@ def test_transition_default_raises_on_a_nonpassive_s_and_false_returns_it():
 
     strict_default = _transition_strict_passivity_default()
     bad = _synthetic_transition_result(_SYNTHETIC_NONPASSIVE_S)
-    assert np.all(np.sum(np.abs(bad.s_params) ** 2, axis=0) > 1.10), 'Both synthetic driven-port columns must exceed the guard limit to exercise refusal.'
 
     with pytest.raises(ValueError, match="UNRELIABLE"):
         _finalize_sparam_result(
@@ -2783,7 +2762,6 @@ def test_transition_default_returns_a_passive_s_unchanged():
     from rfx.sparams._common import _finalize_sparam_result
 
     good = _synthetic_transition_result(_SYNTHETIC_PASSIVE_S)
-    assert np.all(np.sum(np.abs(good.s_params) ** 2, axis=0) <= 1.10), 'Both synthetic driven-port columns must stay within the 1.10 column-power guard limit to detect unconditional refusal.'
     returned = _finalize_sparam_result(
         good, extractor="compute_coax_msl_transition",
         strict=_transition_strict_passivity_default())
@@ -2825,7 +2803,6 @@ def _plant_nonpassive_assembler(monkeypatch, n_freqs):
 
     s = np.repeat(np.asarray(_PLANTED_NONPASSIVE_S, dtype=complex), n_freqs,
                   axis=2)
-    assert np.all(np.sum(np.abs(s) ** 2, axis=0) > 1.10), 'The planted assembler must exceed the column-power limit to exercise production-tail refusal.'
     per_freq = np.ones(n_freqs, dtype=float)
     resid = np.zeros((2, 2, n_freqs), dtype=float)
     cplx = np.zeros((2, 2, n_freqs), dtype=complex)

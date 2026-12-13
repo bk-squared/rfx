@@ -111,3 +111,17 @@ def test_uniform_run_isolates_two_drives():
         n_steps=12, compute_s_params=True, s_param_freqs=FREQS, skip_preflight=True)
     assert np.asarray(result.s_params).shape == (2, 2, len(FREQS))
     assert np.all(np.isfinite(result.s_params))
+
+
+def test_scan_driver_forward_masks_only_passive_columns():
+    from rfx.probes.sparam_driver import compute_lumped_wire_s_matrix_via_scan
+
+    sim = _model(False, False)
+    full, _ = compute_lumped_wire_s_matrix_via_scan(
+        sim, FREQS, n_steps=300, skip_preflight=True)
+    forward, _ = compute_lumped_wire_s_matrix_via_scan(
+        sim, FREQS, n_steps=300, skip_preflight=True, _forward_port_s11=True)
+    assert np.all(np.isfinite(full[:, 0]))
+    assert np.any(np.abs(full[:, 0]) > 0)
+    np.testing.assert_allclose(forward[:, 0], full[:, 0], rtol=1e-6, atol=1e-7)
+    assert np.all(np.isnan(forward[:, 1]))

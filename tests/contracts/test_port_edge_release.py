@@ -76,8 +76,6 @@ def capture(monkeypatch, sim, grid, lane, occupancy=None, topology_box=None, p=.
             if lane == 'topology':
                 from rfx.topology import topology_optimize, TopologyDesignRegion
                 lo, hi = topology_box
-                # Inspect the real topology forward before its first solve, without
-                # introducing tracers into a host-array capture. C5 tests real AD.
                 monkeypatch.setattr(jax, 'value_and_grad', lambda fn: lambda x, *args: (fn(x, *args), jnp.zeros_like(x)))
                 region = TopologyDesignRegion(tuple(lo*.001), tuple((hi-1)*.001))
                 topology_optimize(sim, region, lambda r: jnp.sum(r.time_series**2),
@@ -128,8 +126,6 @@ def test_c1_c2_c4_kernel_occupancy(monkeypatch, lane, kind, placement, p):
     np.testing.assert_array_equal(root.released_cells, np.array(sorted(expected_cells),np.int32))
     assert root.released_cells.dtype == np.int32
     expected = np.array(occupancy)
-    # Projection preserves .5 and 1; compare with float32 tolerance only on
-    # topology's input density mapping, never on the release or its weight.
     if lane == 'topology':
         from rfx.topology import density_to_material_fields
         rho = jax.nn.sigmoid(jnp.log(p/(1.-p+1e-8)+1e-8))
@@ -197,7 +193,6 @@ def test_c4_zero_and_traced_warning(monkeypatch,lane):
     assert len(caught)==1
 
 
-# Literal expectations for these fixed fixtures, independent of the publisher.
 GRADIENT_CELLS = {
     'ex': [(8,7,3), (8,7,4), (8,8,3), (8,8,4)],
     'ey': [(7,8,3), (7,8,4), (8,8,3), (8,8,4)],
@@ -445,24 +440,14 @@ def test_preview_matches_modal_support(monkeypatch, lane, mode):
     np.testing.assert_array_equal(preview.released_cells, seen['conductors'].released_cells)
 
 
-# W6: replaces "a waveguide-port model publishes no released cells" (shape (0, 3)).
 WG_LAYERS = (12, 13, 14, 15, 16, 22, 23)
 WG_CELLS = np.array([(i, j, k) for i in WG_LAYERS
                      for j in range(12) for k in range(6)], dtype=np.int32)
 WG_GRADED_CELLS = np.array([(i, j, k) for i in WG_LAYERS
                             for j in range(11) for k in range(5)], dtype=np.int32)
-# Addendum 5f: PEC removes the eight transverse pad cells. The independent
-# graded rule applies: seven x layers times 11 y cells times 5 z cells;
-# incident-cell offsets below zero clip at the guide wall, giving 385 cells.
-# #1826 F1b: uniform now fills its 24 x 12 mm PEC cross-section. Its
-# 12 x 6 aperture releases 504 cells (measured before moving this literal).
 WG_PARTIAL_GRADED_CELLS = np.array([(i, j, k) for i in WG_LAYERS
                                     for j in range(9, 21) for k in range(9, 15)
                                     if (j, k) != (9, 9)], dtype=np.int32)
-# Partial aperture: y=4..26 mm and z=4..14 mm at 2 mm/cell give local
-# edges y=2..12, z=2..6. Add eight CPML cells: y=10..20, z=10..14.
-# Ey adds the lower z neighbour, Ez the lower y neighbour, never both;
-# hence y=9..20, z=9..14 except (9,9), on seven x layers: 497 cells.
 
 
 def waveguide_model(lane='uniform'):
@@ -479,7 +464,6 @@ def waveguide_model(lane='uniform'):
                                z_range=(.004, .014) if partial else (0., 5 * .002), n_modes=1)
         sim.add_probe(position=(.03, .01143, .00508), component='ey')
         if partial:
-            # Keep the partial aperture and its incident-cell table: draw its walls.
             for lo, hi in (
                 ((0., .002, .002), (.05, .004, .016)),
                 ((0., .026, .002), (.05, .028, .016)),
@@ -494,11 +478,12 @@ def waveguide_model(lane='uniform'):
 @pytest.mark.parametrize('axis', ['x', 'y', 'z'])
 @pytest.mark.parametrize('direction', ['+', '-'])
 def test_w1_literal_waveguide_cells(axis, direction):
+    """The domain tuples (.05,.024,.012), (.024,.05,.012) and (.024,.012,.05) are whole numbers of .002-m cells, so their solved lengths equal their declared lengths."""
     if axis == 'x' and direction == '+':
         sim, grid = waveguide_model()
     else:
-        domain = {'x': (.05,.024,.012), 'y': (.024,.05,.012),  # main's solved length; #1887
-                  'z': (.024,.012,.05)}[axis]  # main's solved length; #1887
+        domain = {'x': (.05,.024,.012), 'y': (.024,.05,.012),
+                  'z': (.024,.012,.05)}[axis]
         ranges = {'x': dict(y_range=(0.,.024), z_range=(0.,.012)),
                   'y': dict(x_range=(0.,.024), z_range=(0.,.012)),
                   'z': dict(x_range=(0.,.024), y_range=(0.,.012))}[axis]
@@ -509,7 +494,6 @@ def test_w1_literal_waveguide_cells(axis, direction):
                                direction=direction+axis, **ranges)
         grid = sim._build_grid()
     cfg = sim._build_waveguide_port_config(sim._waveguide_ports[0], grid, jnp.array([10e9]), 40)
-    # Read once from these six real public-API ports, then pinned as literals.
     planes = (13, 16, 23) if direction == '+' else (28, 25, 18)
     layers = WG_LAYERS if direction == '+' else (17, 18, 24, 25, 27, 28, 29)
     edge_planes = {13, 14, 16, 23} if direction == '+' else {18, 25, 28, 29}
@@ -556,7 +540,6 @@ def test_w2_waveguide_kernel_weights(monkeypatch, lane, region, p):
     for i in (13, 14, 16, 23):
         for j in us:
             for k in vs:
-                # Test-owned four-cell products for Ey and Ez, including clipping.
                 ey_weight = factor(i,j,k)*factor(i-1,j,k)*factor(i,j,k-1)*factor(i-1,j,k-1)
                 ez_weight = factor(i,j,k)*factor(i-1,j,k)*factor(i,j-1,k)*factor(i-1,j-1,k)
                 assert ey_weight == 1. and ez_weight == 1., (i, j, k, ey_weight, ez_weight)
@@ -590,7 +573,7 @@ def test_w3_waveguide_source_record():
 def test_w4_waveguide_warning_and_gradient(lane):
     sim, grid = waveguide_model(lane)
     expected = WG_GRADED_CELLS if lane == 'graded' else WG_CELLS
-    beside = (24, 5, 2)  # Remove the graded lane's old +8 y/z pad offsets.
+    beside = (24, 5, 2)
     def loss(o):
         result = sim.forward(pec_occupancy_override=o, n_steps=40, checkpoint=False, skip_preflight=True)
         return jnp.sum(result.time_series**2)

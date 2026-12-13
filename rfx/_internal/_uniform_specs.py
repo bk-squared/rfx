@@ -119,7 +119,7 @@ class LumpedPortSParamSpec(NamedTuple):
     V is sampled as ``-E·dx`` and I as the curl-H loop integral times
     ``dx`` at the port cell, both AFTER source injection, with the Yee
     half-step phase on I.  The sampling slot and diagonal formula are
-    decided by scripts/diagnostics/lumped_port_known_load_line.py.
+    decided by the archived investigation records
     """
     i: int
     j: int

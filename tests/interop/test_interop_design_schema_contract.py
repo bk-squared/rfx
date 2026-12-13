@@ -40,7 +40,7 @@ _REPO_ROOT = Path(__file__).resolve().parents[2]
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from test_interop_design_document import DESIGN_BUILDERS  # noqa: E402
-SCHEMA_PATH = _REPO_ROOT / "docs/design_notes/schemas/rfx-design-ir-v2.schema.json"
+SCHEMA_PATH = _REPO_ROOT / "tests/data/rfx-design-ir-v2.schema.json"
 
 
 @pytest.fixture(scope="module")

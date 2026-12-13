@@ -5,6 +5,7 @@ import numpy as np
 import pytest
 
 from tests._distributed_dispersive_cpml import check, measure, record, scene
+from tests._multi_device_scene import host_devices
 
 pytestmark = pytest.mark.distributed
 
@@ -20,7 +21,8 @@ def test_eps_gradient(kind):
         return jnp.sum(traces**2)
     one = np.asarray(jax.grad(objective)(eps), np.float64)
     for devices in (2, 3):
-        multi = np.asarray(jax.grad(lambda e: objective(e, jax.devices('cpu')[:devices]))(eps), np.float64)
+        selected = host_devices(devices)
+        multi = np.asarray(jax.grad(lambda e: objective(e, selected))(eps), np.float64)
         assert np.isfinite(one).all() and np.isfinite(multi).all() and np.any(one)
         relative = float(np.abs(multi - one).max() / np.abs(one).max())
         row = dict(kind=kind, entry='gradient', n=400, devices=devices, relative=relative)

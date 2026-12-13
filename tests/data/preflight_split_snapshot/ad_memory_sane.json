@@ -2,6 +2,21 @@
   "preflight": {
     "issues": [
       {
+        "code": "lumped.terminal_missing_contact",
+        "loc": null,
+        "numbers": [
+          0.0,
+          15.0,
+          15.0,
+          15.0,
+          15.0,
+          15.0,
+          16.0
+        ],
+        "severity": "warning",
+        "source": "_validate_cfg_lumped_terminal_contact"
+      },
+      {
         "code": "realization",
         "loc": "domain",
         "numbers": [
@@ -34,7 +49,7 @@
       }
     ],
     "n_errors": 0,
-    "n_issues": 2,
+    "n_issues": 3,
     "ok": true
   }
 }

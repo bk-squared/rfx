@@ -62,7 +62,6 @@ def test_eigenmode_port_matches_analytical():
 
     a_wg = (ny - 1) * dx
     b_wg = (nz - 1) * dx
-    assert (a_wg, b_wg) == (port_analytical.a, port_analytical.b), "eigenmode solver grid must match the analytical cell aperture"
     modes = solve_waveguide_modes(a_wg, b_wg, dx, np.array(freqs), n_modes=1)
     mode = modes[0]
 

@@ -101,8 +101,8 @@ records replay at their recorded probe-0 planes; no feed-plane translation or
 current sign change is inferred for them. A v3 record without actual S
 references is rejected: source/load resistance and fitted Z0 are insufficient
 substitutes. Such records need a separately verified historical
-reconstruction. `scripts/diagnostics/replay_port_vi_dump.py` provides the
-same replay as a command-line comparison.
+reconstruction. Use the replay APIs to compare a dump against its recorded
+production result.
 
 The normalization regressions use independently prescribed passive,
 reciprocal two-port waves with unequal references through the public

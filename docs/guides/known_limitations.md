@@ -482,6 +482,12 @@ the same process, completes with the GPU pool capped at about 5.6 GiB at a 0.46 
 memory. What to do: call `clear_inspection_cache()` after inspecting a model you will not solve, and drop any
 `realized_geometry()` record before a large solve.
 
+### Traced material values on several devices, a backend without host callbacks or a GPU process without a CPU backend (`JAX_PLATFORMS=cuda`) bypass the cell time-step limit.
+
+Tracker: #2755
+
+A `jax.jit`-traced ε or μr on several devices, or on a backend without host callbacks (including MPS on Apple silicon), or in a GPU process without a CPU backend (`JAX_PLATFORMS=cuda`), is not judged against the cell time-step limit. Below ε·μr = 0.98, such a run goes non-finite with no named refusal ([#2755](https://github.com/bk-squared/rfx/issues/2755)). Concrete values and eager `jax.grad` / `jax.jvp` primals and `jax.vmap` members are still judged on the host.
+
 ## Ports and extraction
 
 ### The port-matrix passivity check tests each input column separately
@@ -627,6 +633,12 @@ the coax one-port of #3069 (256 stored waveforms, 1024 B per step) grows by 2.9 
 memory per step, about 0.21 GB at 74 000 steps (from that slope, an estimate). Its host memory
 grows by 12.2 kB per step; the cause of that growth is not known. What to do: nothing for
 records that fit; the fix is planned.
+
+### On a fine mesh, a coax port's S11 near a resonance can read far above 1 or far below it, and only the bins above 1.01 are warned.
+
+Tracker: #3054
+
+The coax port reads its line voltage on planes that start a few millimetres from the junction, where the evanescent TE11 mode has not yet decayed, and its extractor fits two TEM waves without checking that the fitted propagation constant propagates. On a closed lossless cavity fed by a coax port (1 / 6 mm, εr 2.1, uniform float32 `run()`, 1.5–4.5 GHz), where the exact |S11| is 1, the worst |S11| is 1.00063, 5.21 and 695.66 at dx = 1.0, 0.5 and 0.25 mm. At 0.25 mm, some bins beside the resonance also read 0.012–0.976. `run()`'s passivity warning names only the bins above 1 + 1e-2; when it warns on a coax port, treat the neighbouring bins as wrong too. Until the fix lands, do not read a coax port's S11 near a resonance on a fine mesh as a result.
 
 ### On an open device end, `compute_coaxial_line_reflection`'s S11 changes with the line length by up to 4.9e-3.
 
@@ -1035,17 +1047,17 @@ reading it as physics. The entry stays until the last site is fixed.
 
 Ring-down completion (extrapolating the time signal past the end of the run from fitted decaying poles; cf. the CST AR filter).
 
+Ring-down completion, kept amplitude and non-decaying kept content, in `run(ringdown=)`, the settling check and traced `forward(ringdown=)`, read the filtered joint fit when samples are decimated. The joint columns are the guarded kept poles followed by every finite discarded-growing pole from the same extraction. Discarded-growing amplitude and finite-window content read the raw-window joint fit on those same columns. A traced `forward(ringdown=)` report repeats the extraction and both fits on the host in float64 under the same rule, so its poles and values equal `run(ringdown=)`'s exactly; the traced completion uses its own traced record, which can differ from the host record at float32 rounding and is checked by the traced witness. This raw content share is conditional on the identified poles and can include raw projection bias. Conditional coefficient uncertainty and identified flags are diagnostics, not acceptance gates. Joint capacity overflow refuses with `joint-pole-capacity`. Factor 1 preserves its previous completion. Harminv amplitude and phase retain their current fitting window. Pole frequency, decay and Q continue to come from the pole estimator. A small fitted residual does not establish that the pole model contains all of the signal: out-of-band aliases, guard-discarded modes and weak in-band modes omitted by rank selection can still leave an unmodelled tail. The reported tail therefore does not bound missing spectral content.
+
 The settling verdict reads the S entry's record-end error: a channel's tail share can exceed 1e-2 at a band-edge bin while the S error stays below it (shorted line at 38 ns, 13.49 GHz: 1.07e-2 against 0.0048).
 
-### Ring-down settling estimates and mode amplitude/phase after decimation
+### Mode amplitude and phase after decimation
 
 Tracker: #3174
 
-On a ring-down window filtered and decimated for pole identification, the complex coefficients are still fitted to the original unfiltered samples. Strong content removed before identification can bias the reported completion-tail contribution used by the settling check. A small reported contribution or a passing check alone is therefore insufficient evidence that such a record has settled. The same fit-domain mismatch can bias mode amplitudes and phases returned by `matrix_pencil`/`harminv`, `matrix_pencil_from_probe` (including its deprecated alias), and `Result.find_resonances`.
+On a ring-down window filtered and decimated for pole identification, the mode amplitudes and phases returned by `matrix_pencil`/`harminv`, `matrix_pencil_from_probe` (including its deprecated alias) and `Result.find_resonances` are still fitted to the original unfiltered samples. Strong content removed before identification can bias them. Kept completion and kept-tail settling shares use the common filtered objective. Discarded-growing content deliberately uses the separate raw joint objective described above.
 
-In the recorded synthetic two-mode case with 8,192 samples and an added undamped out-of-band tone at amplitude setting A = 1,000, the maximum reported completion-admitted tail share was 2.27784, versus 0.766063 for the analytic decaying in-band component. Both maxima are over the tested frequency bins, with each bin normalized by the same clean-component finite-record DFT magnitude; they need not occur at the same frequency. The undamped tone has no ordinarily convergent infinite tail; the analytic reference covers only the decaying in-band component. These observations do not establish the full contaminated record's tail or a general error bound.
-
-Filtering only the fitted data without accounting for the same filter on the exponential basis is not a validated workaround. These synthetic measurements do not establish a generally safe out-of-band-content or conditioning cutoff. See [issue #3174](https://github.com/bk-squared/rfx/issues/3174).
+Filtering only the fitted data without accounting for the same filter on the exponential basis is not a validated workaround. See [issue #3174](https://github.com/bk-squared/rfx/issues/3174).
 
 ### A return slower than the echo-delay bound can still arrive after the record ends.
 
@@ -1438,12 +1450,6 @@ its simulation time predates the current decay check. It is re-measured after
 (decided 2026-10-04, recorded on
 [#1471](https://github.com/bk-squared/rfx/issues/1471)).
 
-### Traced material values on several devices, a backend without host callbacks or a GPU process without a CPU backend (`JAX_PLATFORMS=cuda`) bypass the cell time-step limit.
-
-Tracker: #2755
-
-A `jax.jit`-traced ε or μr on several devices, or on a backend without host callbacks (including MPS on Apple silicon), or in a GPU process without a CPU backend (`JAX_PLATFORMS=cuda`), is not judged against the cell time-step limit. Below ε·μr = 0.98, such a run goes non-finite with no named refusal ([#2755](https://github.com/bk-squared/rfx/issues/2755)). Concrete values and eager `jax.grad` / `jax.jvp` primals and `jax.vmap` members are still judged on the host.
-
 ---
 
 ## What this page is not
@@ -1454,7 +1460,3 @@ tracking, decisions pending, and research narrative are deliberately absent — 
 open work see the
 [issue tracker](https://github.com/bk-squared/rfx/issues), and for what is
 supported at all see the [support matrix](support_matrix.md).
-
-### Uniform coax ports remain experimental
-
-Experimental uniform coax ports: calculator equality on the open line (through a `run()` model of the calculator) and on a shorted line (against the capped port), run()/forward() equality, bottom-feed, NTFF-leakage and occupancy-gradient checks define the validation scope; the antenna-level result against an independent solver is not yet shown. NTFF leakage and record-length gradient evidence must be checked for the antenna being reported.

@@ -1,9 +1,6 @@
 """Interior power-closure witness for the WR-90 chain battery (v1.8 WP3).
 
-Plan: ``docs/design_notes/v18_waveguide_s_chain_plan.md``, "WP3 —
-power-closure witnesses", item 2. Contract: ``docs/design_notes/
-chain_closure_contract.md``, criterion 2 ("power closure ``|1 − Σ_i |S_ij|²| ≤
-tol_c`` on a lossless DUT"). Fixture geometry, ladder, drive and absorber:
+Contract: power closure ``|1 − Σ_i |S_ij|²| ≤ tol_c`` on a lossless DUT. Fixture geometry, ladder, drive and absorber:
 ``tests/_waveguide_chain_battery_fixture.py`` (WP2, unchanged here).
 
 WHY THIS TEST EXISTS. ``physics_gates[*].power_closure_gate`` in
@@ -80,8 +77,7 @@ by the same factor and cancels; a travelling backward wave carries the same
 power at every plane, so the empty-guide transport check below cannot see it
 either. The absorber is bounded by the battery's own thru gates, not here.
 
-PRE-DECLARATION (fixed before the first run of this measurement; §-numbers
-refer to ``docs/design_notes/waveguide_chain_battery_predeclaration.md``):
+PRE-DECLARATION (fixed before the first run of this measurement):
 
 * Fixture: the WP2 ``slab`` DUT — lossless ``eps_r = 4`` filling the full
   WR-90 cross-section, ``x ∈ [0.05588, 0.06604) m`` — at the COARSE rung
@@ -125,7 +121,7 @@ accumulators in float64 moves ``closure_M`` by 3.08e-07.
 
 The retained tests check monitor-simulation agreement with the fixture and
 re-measure the closure gate against physics. The measurement helpers also
-serve ``scripts/diagnostics/waveguide_chain_battery_closure_measure.py``.
+serve the waveguide chain battery closure measure investigation.
 
 Must-not list honoured: ``normalize=True`` never enters; nothing from
 ``rfx/probes/refplane.py`` is imported; ``fixture.json`` and every WP2 gate
@@ -346,9 +342,6 @@ def measure_closure_witness(dx: float = RUNG_DX_M) -> dict:
     return {
         "schema": SCHEMA,
         "schema_version": SCHEMA_VERSION,
-        "plan": "docs/design_notes/v18_waveguide_s_chain_plan.md",
-        "contract": "docs/design_notes/chain_closure_contract.md",
-        "predeclaration": "docs/design_notes/waveguide_chain_battery_predeclaration.md",
         "builder": "tests/_waveguide_chain_battery_fixture.py",
         "test": "tests/oracle/test_waveguide_chain_battery_closure.py",
         "readme": "tests/fixtures/waveguide_chain_battery/README.md",
@@ -402,8 +395,7 @@ def measure_closure_witness(dx: float = RUNG_DX_M) -> dict:
 def witness() -> dict:
     if not WITNESS.exists():  # pragma: no cover
         pytest.fail(f"missing closure witness artifact {WITNESS.relative_to(REPO)}; "
-                    "regenerate with scripts/diagnostics/"
-                    "waveguide_chain_battery_closure_measure.py")
+                    "restore the committed closure witness record")
     return json.loads(WITNESS.read_text())
 
 

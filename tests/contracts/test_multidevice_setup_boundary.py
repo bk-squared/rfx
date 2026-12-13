@@ -201,7 +201,7 @@ def parity(kind, mesh, count, entry):
     sim = scene(kind, mesh)
 
     def observe(run_fn, *args, **kwargs):
-        captures.append(snapshot((args, kwargs)))  # The single hook, before the barrier.
+        captures.append(snapshot((args, kwargs)))
         value = original(run_fn, *args, **kwargs)
         outputs.append([isinstance(a, jax.core.Tracer) for a in arrays(value).values()])
         return value
@@ -217,7 +217,6 @@ def parity(kind, mesh, count, entry):
         with patch.object(sharded, 'recorded_sharded_call', observe):
             eager = jax.block_until_ready(invoke())
             assert len(captures) == 1 and not any(outputs[0])
-            # Fresh declaration and caches: do not borrow eager setup from the reference.
             sim = scene(kind, mesh)
             jax.clear_caches()
             lowered = jax.jit(invoke).lower()
@@ -230,10 +229,6 @@ def parity(kind, mesh, count, entry):
                 actual = jax.block_until_ready(compiled())
         assert len(captures) == 2 and len(statics) == 2
         host = compare(captures[0], captures[1])
-        # M-1 (bedca8841): base/one, head/one and head/two have identical
-        # eager-vs-jit difference lists on 17 fixtures (s4-m1one-11081222-zvdfv,
-        # s4-m1two-11081222-crr28). Under caller jit the settling report is
-        # unformed. B.1 excludes only that report; B.2 compares it to jit/one.
         def comparable(values):
             return {p: a for p, a in values.items() if entry != 'run' or not is_settling(p)}
         returned = compare(comparable(eager), comparable(actual), metadata=True)
@@ -307,7 +302,6 @@ def test_three_device_setup(kind, mesh, entry):
 
 
 def child_call(function, *args):
-    # Same fresh-process pattern as the distributed runner memory contracts.
     env = dict(os.environ, JAX_PLATFORMS='cpu',
                XLA_FLAGS='--xla_force_host_platform_device_count=3', PYTHONDONTWRITEBYTECODE='1')
     code = ('from tests.contracts import test_multidevice_setup_boundary as c; '
@@ -424,6 +418,7 @@ def test_source_amplitude_transforms(mesh, transform):
     against one device by
     tests/unit/runners/test_distributed_graded_records_gradient.py::test_gradient
     and tests/unit/runners/test_distributed_edge_averaged_materials.py::test_the_permittivity_gradient_matches_one_device.
+    An earlier eager-identical program change moved jit_grad by 1 ULP, motivating the cross-trace bar for the record sum.
     """
     def objective(amplitude):
         sim = scene('epsilon_box', mesh, amplitude=amplitude)
@@ -446,7 +441,6 @@ def test_source_amplitude_transforms(mesh, transform):
     actual = call(amplitude)
     measured = compare({'value': reference}, {'value': actual})
     record(dict(kind='epsilon_box', mesh=mesh, transform=transform, returned=measured))
-    # Cross-trace bar for a quantity summed over the record: an eager-identical program change moved jit_grad by 1 ULP and main itself is not bitwise eager-vs-jit, so bitwise cannot decide this row.
     if transform == 'jit_grad':
         assert np.isfinite(actual)
         assert abs(float(actual) - float(reference)) <= 1e-4 * abs(float(reference))

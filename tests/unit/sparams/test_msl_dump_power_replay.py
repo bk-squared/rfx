@@ -144,3 +144,37 @@ def test_recorded_v3_real_fields_replay_without_guessing_reference_or_receiving_
     dump = load_port_vi_dump_npz(path)
     result = replay_smatrix_from_port_vi_dump(dump)
     np.testing.assert_allclose(result.s_params, dump.production_smatrix, rtol=1e-6, atol=3e-7)
+
+
+@pytest.mark.parametrize('version', [3, 4])
+@pytest.mark.parametrize('factor', [0.5, 2.0])
+def test_fallback_voltage_floor_on_both_sides(tmp_path, version, factor):
+    path, _ = _write(tmp_path, version, assembly='single_ratio_fallback')
+    dump = load_port_vi_dump_npz(path)
+    floor = 1e-30
+    incident_voltage = factor * floor
+    dump.voltages[:] = 2 * incident_voltage
+    dump.currents[:] = 0
+    result = replay_smatrix_from_port_vi_dump(dump)
+    expected = factor / (factor + 1)
+    np.testing.assert_allclose(np.diag(result.s_params[..., 0]), expected, rtol=1e-14)
+    if version == 4:
+        np.testing.assert_allclose(result.s_params[0, 1, 0], factor / (0.5 * factor + 1), rtol=1e-14)
+        np.testing.assert_allclose(result.s_params[1, 0, 0], 0.5 * factor / (factor + 1), rtol=1e-14)
+
+
+def test_v5_feed_shift_applies_to_s_at_both_ports_without_changing_vi(tmp_path):
+    path, expected = _write(tmp_path)
+    dump = load_port_vi_dump_npz(path)
+    voltage = dump.voltages.copy()
+    current = dump.currents.copy()
+    dump.metadata['schema_version'] = 5
+    dump.metadata['feed_plane_shift'] = {
+        'reference_plane_offsets_m': [0.2, 0.3],
+        'shift_beta_rad_per_m': [[1.0], [2.0]],
+    }
+    result = replay_smatrix_from_port_vi_dump(dump)
+    factors = np.exp(-1j * np.array([0.2, 0.6]))
+    np.testing.assert_allclose(result.s_params[..., 0], expected * factors[:, None] * factors[None, :], rtol=1e-14, atol=1e-14)
+    np.testing.assert_array_equal(dump.voltages, voltage)
+    np.testing.assert_array_equal(dump.currents, current)

@@ -322,3 +322,29 @@ def test_point_admission_is_half_open(n):
 def test_seam_checks_reject_wrong_measurements(check, args):
     with pytest.raises(AssertionError):
         globals()[check](*args)
+
+
+def test_forward_f0_sheet_keeps_filament_zero_and_periodic_translation():
+    import jax.numpy as jnp
+    from rfx import PolylineWire
+
+    traces = []
+    for x in (.004, .009):
+        sim = Simulation(20e9, (.010, .008, .006), dx=.001, cpml_layers=0,
+                         snap="declared",
+                         boundary=BoundarySpec(x='periodic', y='pec', z='pec'))
+        sim.add_thin_conductor(Box((0., .00165, .002), (.010, .00635, .002)),
+                               sigma_bulk=1e4, surface_impedance_f0=10e9)
+        sim.add(PolylineWire([(x, .003, .002), (x + .001, .003, .002)], radius=0.),
+                material='pec')
+        sim.add_source((x, .004, .002), 'ex', waveform=lambda t: jnp.ones_like(t),
+                       amplitude_kind='field')
+        sim.add_probe((x, .003, .002), 'ex')
+        sim.add_probe((x, .004, .002), 'ex')
+        result = sim.forward(n_steps=32, skip_preflight=True, checkpoint=False)
+        trace = np.asarray(result.time_series)
+        assert np.all(trace[:, 0] == 0)
+        assert np.any(trace[:, 1] != 0)
+        traces.append(trace[:, 1])
+    peak = np.max(np.abs(traces[0]))
+    assert np.max(np.abs(traces[0] - traces[1])) <= 1e-4 * peak

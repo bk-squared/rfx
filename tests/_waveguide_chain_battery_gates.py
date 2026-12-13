@@ -2,7 +2,7 @@
 
 Consumers:
 
-* ``scripts/diagnostics/waveguide_chain_battery_measure.py`` — the measurement
+* ``tests/_waveguide_fd_samples.py`` — the measurement
   driver calls these to write the per-cell metrics, the ladder, the
   plane-shift rotations, the referee and the ``verdicts`` block of
   ``tests/fixtures/waveguide_chain_battery/fixture.json``.
@@ -11,8 +11,7 @@ Consumers:
   the stored verdict; a disagreement is itself a failure (README, "verdicts").
 
 Every tolerance here is an EXISTING gate imported from where it lives, or a
-number the pre-declaration ``docs/design_notes/waveguide_chain_battery_predeclaration.md``
-fixed before the first run (section and source quoted next to each). Nothing
+number fixed before the first run. Nothing
 is chosen here. Nothing here runs an FDTD step; the module is pure NumPy on
 arrays the driver or the fixture provides.
 
@@ -26,7 +25,7 @@ Sign conventions used throughout (pre-declaration §5(b), §5(d)):
   ``+β·(Δ_L + |Δ_R|)``;
 * the Airy oracle is moved to the default planes by ``exp(-2jβ_v d_L)`` (S11)
   and ``exp(-jβ_v (d_L + d_R))`` (S21), continuous vacuum β
-  (``scripts/diagnostics/build_waveguide_band_broad_e5_phase_envelope.py``);
+  (``tests/_waveguide_phase_limits.py``);
 * the PEC-short phase oracle at a default plane ``d`` from the face is
   ``π − 2βd`` (reflection −1 at the face, round trip ``−2βd``).
 The lossless PEC-short eps magnitude is excluded from the relative-accuracy family: its continuum derivative is zero.
@@ -42,14 +41,12 @@ from pathlib import Path
 import numpy as np
 
 REPO = Path(__file__).resolve().parents[1]
-if str(REPO / "scripts" / "diagnostics") not in sys.path:
-    sys.path.insert(0, str(REPO / "scripts" / "diagnostics"))
 
-from build_waveguide_band_broad_e5_envelope import (  # type: ignore  # noqa: E402
+from tests._waveguide_analytic_reference import (  # type: ignore  # noqa: E402
     MAX_TOL,
     airy_slab,
 )
-from build_waveguide_band_broad_e5_phase_envelope import (  # type: ignore  # noqa: E402
+from tests._waveguide_phase_limits import (  # type: ignore  # noqa: E402
     MAX_PHASE_TOL_DEG,
     PHASE_MAG_FLOOR,
 )
@@ -65,7 +62,7 @@ from tests.unit.autodiff.test_msl_ad_fd_converged import (  # noqa: E402
     _fd_ulp_span,
 )
 from tests.unit.sparams.test_waveguide_phase_gate import MAG_MASK_FRAC, PHASE_TOL_DEG  # noqa: E402
-from build_waveguide_band_broad_e5_envelope import _committed_noise_floor  # type: ignore  # noqa: E402
+from tests._waveguide_analytic_reference import _committed_noise_floor  # type: ignore  # noqa: E402
 
 SETTLING_DB_MAX = float(_SETTLING_WITNESS_DB)
 NON_VACUITY_MIN_MAX_S11 = 0.20

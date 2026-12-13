@@ -8,6 +8,8 @@ import jax.numpy as jnp
 import numpy as np
 import pytest
 
+from rfx._traced_inputs import TracedStaticInput
+
 from rfx import Box, Simulation
 from rfx.boundaries.spec import BoundarySpec
 from rfx.measurement.accumulators import plan_monitor_objects
@@ -275,7 +277,7 @@ def test_b2_moments_traced_frequencies_refused(fallback):
         sim._current_moments = tuple(spec)
         return capture(sim, 'forward', edit=(lambda p, g: None) if fallback else None)
     with patch('rfx.measurement.accumulators.plan_monitor_objects', side_effect=AssertionError('compiler reached')):
-        with pytest.raises(jax.errors.TracerArrayConversionError):
+        with pytest.raises(TracedStaticInput, match=r'add_current_moment_monitor\(freqs='):
             jax.jit(forward)(jnp.asarray(FREQS))
 
 

@@ -90,7 +90,7 @@ Unsupported combinations must **hard-fail** instead of silently degrading, mutat
 The current reference lane should remain tied to concrete reproducible evidence, including:
 - Cross-solver cases under `tests/crossval/`, using each case's documented pytest command.
 - `JAX_PLATFORM_NAME=cpu python -m pytest tests/unit/api/test_api.py tests/unit/nonuniform/test_nonuniform_api.py tests/oracle/test_nonuniform_convergence.py -q`
-- `vessl run create -f scripts/vessl_gpu_suite.yaml`
+- The GPU suite, which the merge train runs on the lab cluster (`pytest -m "gpu and not crossval_ladder"`).
 
 The former `validation/crossval/manifest.json` and script runner were removed.
 Full comparison ladders use the `crossval_ladder` marker and the

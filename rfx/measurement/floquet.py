@@ -88,6 +88,9 @@ def update_floquet_dft(
         Current timestep index.
 
     The y-normal tangential order ``(x, z)`` is left-handed.
+
+    This interface accumulates directly; Simulation.run() and
+    Simulation.forward() use compensated accumulation.
     """
     if port_index < 1:
         raise RfxRefusal(

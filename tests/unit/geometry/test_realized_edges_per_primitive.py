@@ -137,7 +137,6 @@ def test_pec_and_dielectric_samplers_differ_on_purpose():
     assert node.sum() == 8 * 8 * 4 and centre.sum() == 8 * 8 * 4
     assert np.where(node.any(axis=(1, 2)))[0].tolist() == list(range(6, 14))
     assert np.where(centre.any(axis=(1, 2)))[0].tolist() == list(range(6, 14))
-    assert not np.array_equal(node, centre) or True
 
 
 

@@ -12,8 +12,6 @@ def refuse_distributed_options(self, *, entry="run", subpixel_smoothing=False, *
     """Use the same option refusal on imperative and differentiable entries."""
     from rfx.model.smoothing_admission import admit_full_tensor
     admit_full_tensor(self, subpixel_smoothing, distributed=True)
-    # Preserve the native-lane remedies for unsupported options. Snapshots
-    # are handled by the distributed record adapter before this helper.
     omit = "distributed=True" if entry == "forward" else "devices="
     _one_device = f"omit {omit} to run on one device"
     _dist_instead = _one_device
@@ -41,7 +39,6 @@ def execute_distributed(self, *, plan, _solve_assembly, _diagnostics,
     refuse_if_forced("distributed non-uniform" if plan.lane.endswith("_nu") else "distributed uniform")
     entry = "forward" if _forward_port_s11 else "run"
     lane = f"distributed multi-device {entry}()"
-    # ---- Distributed multi-device lane ----
     if self._interface_eps == "dual_average":
         raise ValueError("interface_eps='dual_average' is not supported on the distributed lane")
     from rfx.model.distributed_ports import (
@@ -55,9 +52,6 @@ def execute_distributed(self, *, plan, _solve_assembly, _diagnostics,
     from rfx.runners._admission import admit_conformal_floor
     admit_conformal_floor(self, "run_distributed", conformal_pec)
     _dist_conformal = bool(conformal_pec and self._has_pec_to_conform())
-    # Resolve the default as the one-device lane of this mesh does: the
-    # uniform runner computes S for every impedance port, the non-uniform
-    # runner only for wire ports (extent set).
     if compute_s_params is not False and s_param_freqs is not None:
         compute_s_params = True
     if self._uses_nonuniform_mesh and compute_s_params is True and s_param_freqs is None:
@@ -69,13 +63,11 @@ def execute_distributed(self, *, plan, _solve_assembly, _diagnostics,
             compute_s_params = any(pe.is_port and pe.extent is not None
                                    for pe in self._ports)
             if not compute_s_params and graded_lumped_default_s(self):
-                # The one-device graded default: lumped S on the default bins.
                 from rfx.measurement.monitors import default_frequency_grid
                 compute_s_params = True
                 s_param_freqs = default_frequency_grid(self._freq_max, 50, host=True)
         else:
             compute_s_params = any(pe.is_port for pe in self._ports)
-        # Use the same refusal as an explicit S-parameter request.
         compute_s_params = self._validate_run_sparameter_request(
             compute_s_params=compute_s_params,
             s_param_freqs=s_param_freqs,
@@ -127,16 +119,12 @@ def execute_distributed(self, *, plan, _solve_assembly, _diagnostics,
     admit_run_s_matrix(self, compute_s_params=compute_s_params,
                        conformal_pec=conformal_pec, distributed=True)
     if plan.lane == "run_distributed_nu":
-        # Same drive-isolation refusal as one-device run_nonuniform, before the solve.
         if (compute_s_params is not False
                 and any(p.impedance > 0 for p in self._ports)):
             from rfx.runners._admission import require_isolated_s_drive
             require_isolated_s_drive(self, fields_only=True)
         from rfx.runners.distributed_v2 import _spans_other_processes
         if devices is not None and _spans_other_processes(devices):
-            # The graded runner does not gather the final fields
-            # across processes, so run() could not
-            # return them; forward(distributed=True) can.
             raise NotImplementedError(
                 "run(devices=...) on a non-uniform mesh does not support "
                 "devices from more than one JAX process: the final fields "
@@ -216,7 +204,6 @@ def execute_distributed(self, *, plan, _solve_assembly, _diagnostics,
     import jax
     from rfx._diagnostic_transport import result_with_diagnostics
     from rfx.runners._distributed_advisory import split_axis_advisory
-    # Like other post-dispatch advisory records, retain this with skip_preflight.
     n_devices = len(jax.devices() if devices is None else devices)
     _res = result_with_diagnostics(_res, split_axis_advisory(_res.grid, n_devices, plan.lane))
     _warn_if_nonfinite_result(_res, context=entry)
@@ -228,8 +215,6 @@ def execute_distributed(self, *, plan, _solve_assembly, _diagnostics,
 
 
 
-# What a multi-device forward() on a uniform mesh refuses, in the user's words:
-# why, and what runs that request today. Formatted by the run entry's refusal.
 _NO_DESIGN_VARIABLE = ("a multi-device forward() on a uniform mesh takes none of "
                        "forward()'s override or design arguments")
 _ONE_DEVICE = "run on one device (omit distributed=True)"
@@ -288,8 +273,6 @@ def forward_distributed(sim, *, plan, assembly, devices, exchange_interval,
             require_concrete_port_records(result)
     except (jax.errors.TracerArrayConversionError, jax.errors.ConcretizationTypeError) as error:
         if port_s11_freqs is not None:
-            # Preserve the refusal when a traced declaration reaches a host
-            # operation (jax.jit is refused before the solve).
             raise NotImplementedError(
                 "forward(distributed=True) on a uniform mesh cannot trace this request "
                 "(jax.grad or jax.vmap over a traced declaration): its port S-parameters from "
@@ -300,7 +283,6 @@ def forward_distributed(sim, *, plan, assembly, devices, exchange_interval,
             "transform (jax.jit, jax.grad or jax.vmap), so this request cannot be traced on this path: "
             "call forward() directly, or run on one device (omit distributed=True).") from error
     finally:
-        # The shared run adapter lends its rows only to this forward result.
         forget_kernel(sim)
     packed = pack_nu_forward_result(
         settling_echo_bound=result.settling_echo_bound,

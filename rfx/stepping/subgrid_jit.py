@@ -75,12 +75,6 @@ _STEP_FN_CAPTURES = (
 )
 
 
-# Subset of _STEP_FN_CAPTURES verified to be assigned unconditionally in
-# run_subgridded_jit.  Every name here is bound on all run configurations, so
-# its absence from the _make_step_fn ctx signals a refactor regression rather
-# than a legitimately-skipped optional feature.  Conditionally-bound captures
-# (e.g. apply_cpml_e / apply_cpml_h, imported only under ``if use_cpml``) are
-# deliberately excluded -- their absence from ctx is expected.
 _STEP_FN_REQUIRED_CAPTURES = frozenset({
     "config",
     "cpml_axes",
@@ -172,6 +166,7 @@ def _make_step_fn(ctx):
     use_pec_mask_c = ctx.get("use_pec_mask_c")
     use_pec_mask_f = ctx.get("use_pec_mask_f")
     def step_fn(carry, xs):
+        """CPML coefficients match the dielectric impedance at absorber cells."""
         step_idx, src_vals, src_vals_c = xs
         ex_c, ey_c, ez_c, hx_c, hy_c, hz_c = carry["c"]
         ex_f, ey_f, ez_f, hx_f, hy_f, hz_f = carry["f"]
@@ -228,15 +223,11 @@ def _make_step_fn(ctx):
                 config,
             )
 
-        # === Coarse H update ===
         st_c = FDTDState(ex=ex_c, ey=ey_c, ez=ez_c,
                          hx=hx_c, hy=hy_c, hz=hz_c,
                          step=step_idx)
         st_c = update_h(st_c, mats_c, dt, dx_c, high_wall=high_wall_c)
         if use_cpml:
-            # materials= keeps the CPML impedance-matched inside dielectrics
-            # (free-space coefficients diverge when a dielectric
-            # overlaps the absorber).
             st_c, cpml_new = apply_cpml_h(st_c, cpml_params, carry["cpml"],
                                            grid_c, cpml_axes, materials=mats_c)
         if use_exterior_owned_z_slab and is_full_xy_z_slab:
@@ -252,13 +243,11 @@ def _make_step_fn(ctx):
             )
             st_c = st_c._replace(hx=hx_c, hy=hy_c, hz=hz_c)
 
-        # === Fine H update ===
         st_f = FDTDState(ex=ex_f, ey=ey_f, ez=ez_f,
                          hx=hx_f, hy=hy_f, hz=hz_f,
                          step=step_idx)
         st_f = update_h(st_f, mats_f, dt, dx_f, high_wall=high_wall_f)
 
-        # === SAT H-coupling (tangential H on all 6 faces) ===
         if is_full_xy_z_slab:
             if use_material_sat:
                 (hx_c_new, hy_c_new, hz_c_new), (hx_f_new, hy_f_new, hz_f_new) = \
@@ -361,18 +350,11 @@ def _make_step_fn(ctx):
                 hz=hz_c_ghost,
             )
 
-        # === Coarse E update + boundary ===
         st_c = update_e(st_c, mats_c, dt, dx_c, high_wall=high_wall_c)
         if use_cpml:
             st_c, cpml_new = apply_cpml_e(st_c, cpml_params, cpml_new,
                                            grid_c, cpml_axes, materials=mats_c)
         if use_pec_mask_c:
-            # ``apply_pec_mask`` IS the shared realization
-            # (realized_pec_edge_masks, volume branch). This lane
-            # carries VOLUMES only — run() refuses a declared sheet
-            # or wire before it gets here (rfx/api/_execute.py) — and
-            # has no periodic branch, so the default flags are
-            # the run's own.
             st_c = apply_pec_mask(st_c, pec_mask_c)
         st_c = apply_pec(st_c)
         if use_exterior_owned_z_slab and is_full_xy_z_slab:
@@ -388,15 +370,8 @@ def _make_step_fn(ctx):
             )
             st_c = st_c._replace(ex=ex_c, ey=ey_c, ez=ez_c)
 
-        # === Fine E update + PEC mask ===
         st_f = update_e(st_f, mats_f, dt, dx_f, high_wall=high_wall_f)
         if use_pec_mask_f:
-            # ``apply_pec_mask`` IS the shared realization
-            # (realized_pec_edge_masks, volume branch). This lane
-            # carries VOLUMES only — run() refuses a declared sheet
-            # or wire before it gets here (rfx/api/_execute.py) — and
-            # has no periodic branch, so the default flags are
-            # the run's own.
             st_f = apply_pec_mask(st_f, pec_mask_f)
         if fine_physical_pec_faces:
             st_f = apply_pec_faces(st_f, fine_physical_pec_faces)
@@ -404,7 +379,6 @@ def _make_step_fn(ctx):
             ex_src, ey_src, ez_src = _inject_fine_sources(st_f.ex, st_f.ey, st_f.ez)
             st_f = st_f._replace(ex=ex_src, ey=ey_src, ez=ez_src)
 
-        # === SBP-SAT coupling ===
         if is_full_xy_z_slab:
             if use_material_sat:
                 (ex_c_new, ey_c_new, ez_c_new), (ex_f_new, ey_f_new, ez_f_new) = \
@@ -471,7 +445,7 @@ def _make_step_fn(ctx):
             )
 
         if n_lumped_sparams > 0:
-            v_dft, i_dft = accumulate_lumped_sparam_dft(
+            v_dft, i_dft, v_comp, i_comp = accumulate_lumped_sparam_dft(
                 carry=carry,
                 dt=dt,
                 dx_f=dx_f,
@@ -484,7 +458,6 @@ def _make_step_fn(ctx):
                 step_idx=step_idx,
             )
 
-        # === Source injection on fine grid ===
         if not inject_sources_before_e_coupling:
             ex_f_new, ey_f_new, ez_f_new = _inject_fine_sources(
                 ex_f_new,
@@ -548,7 +521,6 @@ def _make_step_fn(ctx):
             st_c = st_c._replace(hx=hx_c_new, hy=hy_c_new, hz=hz_c_new)
             st_f = st_f._replace(hx=hx_f_new, hy=hy_f_new, hz=hz_f_new)
 
-        # === Probe samples ===
         if n_probes > 0:
             def _get_field(comp, i, j, k):
                 if comp == "ez":
@@ -620,6 +592,8 @@ def _make_step_fn(ctx):
         if n_lumped_sparams > 0:
             new_carry["lumped_sparam_v"] = v_dft
             new_carry["lumped_sparam_i"] = i_dft
+            new_carry["_lumped_sparam_v_comp"] = v_comp
+            new_carry["_lumped_sparam_i_comp"] = i_comp
         if use_ntff:
             new_carry["ntff"] = ntff_new
 

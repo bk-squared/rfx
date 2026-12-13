@@ -12,8 +12,7 @@ nothing noticed.
 The guards solve the CHEAPEST rung of each battery again, with the battery's
 own driver so that the live case is the recorded case, check that the grid it
 builds is the recorded grid, and hold the live S to the stored S with the bar
-the battery itself is judged by (``docs/design_notes/chain_closure_contract.md``,
-"The v2.0 battery for lumped/wire, MSL and coax"): magnitude within 2 dB
+the battery itself is judged by: magnitude within 2 dB
 outside the core of a deep null,
 a quantity that is near zero by construction held to -20 dB, a frequency
 feature (a notch, a reflection zero, a phase crossing) within 1 %, and a line's

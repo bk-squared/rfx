@@ -17,6 +17,7 @@ from rfx.boundaries.spec import Boundary, BoundarySpec
 from rfx.measurement import dft as measurement_dft
 from rfx.measurement.dft import transform as kernel_transform
 from rfx.sources.sources import GaussianPulse
+from tests._multi_device_scene import host_devices
 
 pytestmark = pytest.mark.distributed
 FREQS = np.array([1, 2.5, 5, 7.5, 10]) * 1e9
@@ -65,6 +66,7 @@ def _parity(*, seam=True, ports=2, mode="explicit", channel=False,
             component="ez", n_devices=2, case=None, n_steps=256):
     """The all-nonmagnetic channel radiates transversely as well as along x, so its S11 gate is -1 dB."""
     started = time.monotonic()
+    devices = host_devices(n_devices)
     sim = _model(seam, ports, component, channel, n_devices)
     freqs = FREQS
     if case == "plate_line":
@@ -90,7 +92,7 @@ def _parity(*, seam=True, ports=2, mode="explicit", channel=False,
     elif mode == "steps":
         kwargs.update(s_param_n_steps=max(320, n_steps))
     reference = sim.run(**kwargs)
-    actual = sim.run(devices=jax.devices("cpu")[:n_devices], **kwargs)
+    actual = sim.run(devices=devices, **kwargs)
     assert actual.s_params is not None
     assert actual.s_params.shape == reference.s_params.shape
     np.testing.assert_array_equal(actual.freqs, reference.freqs)

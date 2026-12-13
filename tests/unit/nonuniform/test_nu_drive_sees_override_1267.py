@@ -321,6 +321,27 @@ def _built_up_to_the_scan(sim, eps_override=None, mutate_from=None):
     return handed, stepped["materials"], stepped["dt"]
 
 
+def test_driven_graded_edge_includes_parallel_resistor_and_capacitor_once():
+    sim = Simulation(freq_max=10e9, domain=(.006, .006, .006), dx=.001,
+                     boundary="pec", dz_profile=np.full(6, .001))
+    position = (.003, .003, .003)
+    sim.add_source(position, "ez", amplitude_kind="current")
+    sim.add_lumped_rlc(position, "ez", R=100., C=.2e-12, topology="parallel")
+    drives, materials, dt = _built_up_to_the_scan(sim)
+    assert len(drives) == 1
+    cell, component, drive_materials = drives[0]
+    expected_eps = 1. + .2e-12 / (EPS_0 * .001)
+    expected_sigma = 1. / (100. * .001)
+    for operands in (materials, drive_materials):
+        eps, sigma = cell_component_e_materials(operands, cell, component,
+                                                 high_wall=(False, False, False))
+        np.testing.assert_allclose(float(eps), expected_eps, rtol=1e-6)
+        np.testing.assert_allclose(float(sigma), expected_sigma, rtol=1e-6)
+        cb = float(cell_component_e_coeffs(operands, cell, component, dt,
+                                           high_wall=(False, False, False))[1])
+        np.testing.assert_allclose(cb, dt / (EPS_0 * expected_eps + expected_sigma * dt / 2), rtol=1e-6)
+
+
 _WIRE_EDGES = [(I_PORT + CPML, J_PORT + CPML, k + CPML)
                for k in range(K_G, K_P)]
 

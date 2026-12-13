@@ -54,16 +54,10 @@ current rasterized geometry and overwrote the anchor file. That operation
 cannot establish a current comparison, even if some dimensions happen to
 match. Generation through those legacy commands is therefore retired.
 
-To inspect the retained records without a field solve or file writes:
-
-```sh
-python scripts/diagnostics/msl_z0_bias_floor_sweep.py --show-archive
-python scripts/diagnostics/msl_z0_bias_floor_sweep_realized_anchor.py --show-archive
-```
-
-Both commands verify the recorded file hashes and label their output as
-historical. The old inferred precision and geometry metadata remain part
-of that record; inspection does not independently verify the original run.
+The realized-anchor record is retained under
+`tests/fixtures/msl_z0_bias_floor_sweep/`. It records the original run;
+reading it does not independently verify that run. The investigation
+commands are no longer included in the public repository.
 
 A new quantitative comparison needs field data and geometry provenance
 from the same run: conductor planes, active intervals, material distribution,
@@ -90,9 +84,6 @@ Its frozen protocol — geometry, pulse coverage, the original 0.4% hypothesis
 and the rejection screens — was written in a private folder,
 which `docs/.gitignore` excludes from the repository. A clean clone does not
 have it, so this page no longer links it: a citation nobody can follow is not
-evidence. What IS tracked, and what a reader should go to instead, is
-`scripts/diagnostics/msl_z0_bias_floor_sweep.py` (its post-run review notes
-carry the declared-vs-realized reasoning and the dated corrections) together
-with the two committed artifacts beside it,
-`msl_z0_bias_floor_sweep/msl_z0_bias_floor_sweep.json` and
-`..._realized_anchor.json`.
+evidence. The retained realized-anchor record is
+`tests/fixtures/msl_z0_bias_floor_sweep/msl_z0_bias_floor_sweep_realized_anchor.json`.
+It is historical evidence of that run, not a new validation of the current rasterizer.

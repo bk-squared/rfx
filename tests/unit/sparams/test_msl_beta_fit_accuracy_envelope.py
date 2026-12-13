@@ -12,7 +12,7 @@ values across ``beta0 * (1 +- _BETA_SCAN_FRAC)`` -- one node is 1.75 % of
 residual it refines is an L2 NORM, so near the true beta it is V-shaped
 (it reaches zero and turns), not parabolic; fitting a parabola across
 that kink leaves a bias that repeats with the node period.  Measured with
-``scripts/diagnostics/msl_beta_fit_synthetic_accuracy.py``, which dumps
+the synthetic beta-fit measurement, which dumps
 the whole curve: the bias oscillates with a period of exactly one scan
 node, +0.143 % / -0.165 %, vanishing at the nodes and at the node
 midpoints.  It is the same size at complex128 as at complex64, so it is
@@ -127,7 +127,7 @@ def test_beta_fit_stays_inside_its_measured_accuracy_envelope(
         f"{100 * worst:.4f} % on data that is exactly its own model, past the "
         f"{100 * ACCURACY_ENVELOPE:.4f} % a two-wave fit should reach "
         f"(measured {100 * MEASURED_MAX_ABS_BIAS:.4f} %). Re-measure with "
-        f"scripts/diagnostics/msl_beta_fit_synthetic_accuracy.py before "
+        f"the synthetic beta-fit measurement before "
         f"moving this bound.")
 
 

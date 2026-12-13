@@ -167,7 +167,7 @@ def test_two_port_s_envelope_on_matched_line():
        ``S_kk = (V_port - Z0*I)/(V_port + Z0*I)`` (whole-gap line-integral
        V against the physically realized series Z0), validated on the
        clean-gap falsifier battery
-       (validation/research/issue764_wireport_norm_falsifiers.py: matched
+       (the wire-port normalization check: matched
        |S11| 0.001-0.0125, short -1, open +1, load-law slope 0.9996).  On
        THIS fixture |S11| now reads in [0.115, 0.728] — bounded and
        load-tracking — but the stub-line fixture itself is not a
@@ -181,9 +181,8 @@ def test_two_port_s_envelope_on_matched_line():
        ``S21_NU/S21_uniform`` was -1.000+0.006j at ``n_live = 2`` and
        0.62 at ``n_live = 4``, an n_live-dependent normalization error),
        reading |S21| up to 2.17686 (over-unity) on this fixture.  The
-       #770 adjudication (docs/design_notes/
-       issue770_offdiag_adjudication_predeclaration.md + results note;
-       pre-declared external-physics falsifiers on the canonical thru)
+       #770 adjudication (pre-declared external-physics falsifiers on
+       the canonical thru)
        replaced every genuinely excited column with the whole-port wave
        pair ``b_j/a_k = (V_port,j - Z0*I_j)/(V_port,k + Z0*I_k)`` on
        both lanes (lane parity measured 3.97e-6).

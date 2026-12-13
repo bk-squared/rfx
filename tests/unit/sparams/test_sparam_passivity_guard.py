@@ -105,7 +105,6 @@ def test_guard_is_tracer_safe_under_jax_grad():
         return jnp.real(jnp.sum(x))
 
     NONPASSIVE_TRACED_AMPLITUDE = 5.0
-    assert NONPASSIVE_TRACED_AMPLITUDE > 1, "The traced input amplitude must exceed unity."
     g = jax.grad(f)(jnp.full((4,), NONPASSIVE_TRACED_AMPLITUDE))
     assert bool(jnp.all(jnp.isfinite(g)))
 

@@ -1,4 +1,8 @@
-"""Every carry entry written by the padded modules has an explicit rule."""
+"""Every carry entry written by the padded modules has an explicit rule.
+
+The graded-only _graded_sparam_comp mirrors wire_sparams on the unpadded
+path. Both its initialization and its writes live outside the padded modules.
+"""
 import ast
 from pathlib import Path
 import sys
@@ -12,6 +16,10 @@ from rfx.stepping import vector_pad
 
 ROOT = Path(__file__).resolve().parents[2]
 RULES = {
+    '_wire_sparam_comp': ('pass', ''),
+    '_lumped_sparam_comp': ('pass', ''),
+    '_wire_refplane_comp': ('pass', ''),
+    '_coax_sparam_comp': ('pass', ''),
     'fdtd': ('padded', ''),
     'cpml': ('padded', ''),
     'debye': ('padded', ''),

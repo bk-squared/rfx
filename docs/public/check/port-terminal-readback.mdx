@@ -1,0 +1,85 @@
+---
+title: Port terminal readback
+description: Read one-cell lumped-port PEC contacts and discrete loads before the first time step.
+sidebar:
+  order: 3
+---
+
+## How to use it
+
+Call `sim.port_terminal_readback()` after declaring the model. It prepares an
+isolated deep copy of the simulation for the selected `run()` or `forward()`
+lane, advances zero time steps and leaves unsampled excitation waveforms
+unevaluated. The returned `PortTerminalReadback` contains one row in `ports`
+for each one-cell lumped port, including load-only ports.
+
+Use `execution="forward"` to select the forward lane. Pass `devices` to inspect
+the preparation for those devices, or leave it at `None` for the default lane.
+Use `graph=False` to read local contacts and loads without building the global
+PEC graph. See the [Simulation API](/rfx/api/simulation/#checking-before-you-run).
+
+## Terminal contact and connectivity
+
+The driven electric-field edge has two terminals. The `lower` terminal is
+`V_minus` at the resolved `field_index`. The `upper` terminal is `V_plus`, one
+index higher along the field component axis. The contact check reads incident
+perfect electric conductor (PEC) edges and wall faces after the port's driven
+edge has been released. Each terminal has a `contact_state`.
+
+| State | Meaning |
+|---|---|
+| `contact` | The terminal touches supported PEC. Incident PEC takes precedence over nearby lossy material such as FR4. |
+| `no_contact` | The supported contact check found no incident PEC. |
+| `unavailable` | The check could not establish contact, for example at an unsupported lossy interface without incident PEC. See `unavailable_reasons`. |
+
+The galvanic graph follows PEC only. It excludes finite-conductivity and
+dielectric bodies. With `graph_status="complete"`, each connected terminal
+has a `component_id`, and its `owner_ids` lists all PEC owners in that
+component. If both IDs are available, the port's `relation` is
+`same_component` or `distinct_components`. Otherwise, `relation` is `None`.
+With `graph_status="unavailable"` or `"not_requested"`, `owner_ids` lists only
+the PEC owners directly incident at that terminal.
+
+## Discrete load
+
+The port's `load` describes the observed conductivity stamp and the final
+conductivity row on the slab that owns the edge.
+
+| Fields | What they give you |
+|---|---|
+| `requested_resistance_ohm` | The resistance declared for the port. |
+| `own_sigma_s_per_m`, `own_sigma_dtype`, `own_stamp_stage` | The port's stored conductivity contribution, its dtype and the preparation stage that stamped it. |
+| `primal_length_m`, `dual_transverse_m` | The edge length and the two transverse dual lengths in metres. |
+| `own_conductance_s`, `own_resistance_ohm` | The realized conductance and resistance from the stored port stamp and grid lengths. |
+| `aggregate_sigma_s_per_m`, `aggregate_conductance_s`, `aggregate_owner_ids` | The combined load conductivity and conductance on the edge, and the identified stamp owners. |
+| `effective_operator` | The final owning-slab material row, including its conductivity and edge mask information when available. |
+| `application_state` | `applied` when the load is present in the active row, `suppressed` when the edge operator masks its effect, or `unavailable` when the application cannot be established. |
+
+The port row also reports `pre_release_pec` and `post_release_pec`, the PEC
+flags at the driven edge before and after release, and `edge_state` of
+`active`, `suppressed` or `unavailable`.
+
+## Preflight warnings
+
+Preflight checks local contact at the two terminals without building the
+global graph. It flags terminals that lack established PEC contact. A port
+with confirmed PEC contact at both terminals produces neither warning.
+
+| Code | Meaning |
+|---|---|
+| `lumped.terminal_missing_contact` | At least one terminal has no incident PEC in the post-release check. |
+| `lumped.terminal_contact_unavailable` | At least one terminal's contact could not be established. `forward()` reports this code when `pec_mask_override` or `pec_occupancy_override` is active. |
+
+Both codes are advisory. Their warning severity allows a run to proceed.
+
+## Scope
+
+Call the getter on the host, outside JAX transforms, with concrete mesh and
+port declarations. It refuses traced structure and preparation for coax,
+TF/SF, waveguide and Floquet sources.
+
+Subgridded preparation can report unavailable terminal and load data.
+Conformal PEC and wall-loss operators make the PEC contact and graph readback
+unavailable. In 2D or with a single-cell invariant axis, terminal, edge and
+load application states are unavailable. Read `unavailable_reasons` on the
+report and its rows for the reason a value could not be established.

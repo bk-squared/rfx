@@ -47,7 +47,8 @@ def _solve(sim, entry, *, devices=None, steps=40):
     return getattr(sim, entry)(**kwargs)
 
 
-def test_c11_r013_ringdown_float32_phase_precision(monkeypatch):
+@pytest.mark.parametrize("factors", [(), (2,)])
+def test_c11_r013_ringdown_float32_phase_precision(monkeypatch, factors):
     from rfx.ringdown import _jax as rj
     from rfx.measurement import ringdown_blocked as blocked
     dt, n = 25e-12, 20_000
@@ -68,10 +69,10 @@ def test_c11_r013_ringdown_float32_phase_precision(monkeypatch):
             dtype = jnp.float64 if x64 else jnp.float32
             def completed(record):
                 s, mask, status, arg, count, phases = rj.host_poles_with_phases(
-                    lambda window: poles, record, 6, dt, freqs)
+                    lambda window: poles, record, 6, dt, freqs, factors=factors)
                 assert phases["in_block"].shape[0] < n
                 result, aux = rj.completion(record, dt, freqs, 0, s, mask, arg,
-                                           phase_tables=phases, return_aux=True)
+                                           phase_tables=phases, return_aux=True, factors=factors)
                 return result, aux["s"], aux["c"]
             return jax.jvp(completed, (jnp.asarray(y, dtype),), (jnp.asarray(tangent, dtype),))
 

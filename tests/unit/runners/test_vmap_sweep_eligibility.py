@@ -100,6 +100,16 @@ def test_flux_monitor_takes_sequential_fallback():
         )
 
 
+def test_ntff_box_takes_sequential_fallback():
+    sim = _base_sim(boundary="cpml")
+    sim.add_ntff_box((0.004, 0.004, 0.004), (0.016, 0.016, 0.016), freqs=[3e9])
+
+    with pytest.warns(UserWarning, match=_FALLBACK_MATCH):
+        vmap_material_sweep(
+            sim, "substrate.eps_r", np.array([2.0, 4.0]), n_steps=20,
+        )
+
+
 def test_nonuniform_profile_takes_sequential_fallback():
     """NU mesh profiles are incompatible with the uniform-grid scan bodies."""
     sim = Simulation(

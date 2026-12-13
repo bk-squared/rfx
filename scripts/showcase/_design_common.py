@@ -8,9 +8,7 @@ iterate 100 leaves 0 ... 99 on disk), the Adam state beside it, and device
 memory.  Only numpy and the standard library are imported at module level, so
 the unit tests load it without jax.
 
-The judging rules are the pre-declaration's
-(``docs/design_notes/20260928_design_films_predeclaration.md``); this module
-applies them and defines none of its own.
+This module applies the judging rules fixed before the first run.
 """
 
 from __future__ import annotations

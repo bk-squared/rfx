@@ -49,6 +49,18 @@ def entries(text: str) -> list[Entry]:
     return result
 
 
+def trailing_headings(text: str) -> list[str]:
+    """Headings below 'What this page is not', which entries() never reads."""
+    text = re.sub(r'<!--.*?-->', '', text, flags=re.S)
+    text = re.sub(r'^(`{3,}|~{3,}).*?^\1\s*$', '', text, flags=re.M | re.S)
+    final = re.search(r'^#{2,6}\s+What this page is not\s*$', text, re.M)
+    if final is None:
+        return []
+    rest = text[final.end():]
+    return [m[1].strip() for m in re.finditer(r'^#{2,6}\s+(.+)$', rest, re.M)] + [
+        ' '.join(m[1].split()) for m in re.finditer(r'^(?:- )?\*\*([^*]+?)\*\*', rest, re.M)]
+
+
 def trackers(entry: Entry) -> set[int]:
     lines = re.findall(r'^Tracker:\s*([^\n]+)$', entry.body, re.M)
     if len(lines) != 1:
@@ -83,7 +95,8 @@ def state(number: int) -> str:
 
 def check(text: str, closing: set[int], *, sweep: bool = False) -> list[str]:
     subjects = entries(text)
-    failures = []
+    failures = [f"{title}: heading below 'What this page is not' is not audited; "
+                'move it into a section above' for title in trailing_headings(text)]
     indexed = []
     for entry in subjects:
         try:

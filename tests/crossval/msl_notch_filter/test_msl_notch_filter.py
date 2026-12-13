@@ -961,15 +961,14 @@ def test_msl_notch_filter_matches_the_openems_tutorial(tmp_path):
             "no convergence trend, so the distances above are a diagnostic "
             "and this run states no verdict.")
 
-    if mesh_stmt["verdict"] != CONVERGED:
-        pytest.xfail(
-            "known limitation: the edge-aware mesh "
-            f"is not shown to converge — {mesh_stmt['reason']}. The finest rung "
-            f"sits {fine['notch_pct']:.3f} % from the openEMS tutorial's "
-            f"{fine['ref_notch_ghz']:.4f} GHz and its |S21| differs by up to "
-            f"{fine['aligned_max_abs_delta_db']:.3f} dB with the notches "
-            f"aligned ({fine['max_abs_delta_db']:.3f} dB as solved). The "
-            "comparison above is reported, not judged.")
+    assert mesh_stmt["verdict"] == CONVERGED, (
+        "the edge-aware mesh "
+        f"is not shown to converge — {mesh_stmt['reason']}. The finest rung "
+        f"sits {fine['notch_pct']:.3f} % from the openEMS tutorial's "
+        f"{fine['ref_notch_ghz']:.4f} GHz and its |S21| differs by up to "
+        f"{fine['aligned_max_abs_delta_db']:.3f} dB with the notches "
+        f"aligned ({fine['max_abs_delta_db']:.3f} dB as solved). The "
+        "comparison above is reported, not judged.")
     assert fine["notch_pct"] < FREQ_BAR * 100.0, (
         f"the notch sits {fine['notch_pct']:.3f} % from the openEMS tutorial "
         f"record's {fine['ref_notch_ghz']:.4f} GHz (bar {FREQ_BAR*100:.0f} %); "

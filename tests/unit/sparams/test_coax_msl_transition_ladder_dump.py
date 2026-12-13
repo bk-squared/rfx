@@ -311,3 +311,16 @@ def test_ladder_dump_witness_covers_every_numeric_field():
     assert names == set(_NUMERIC_FIELDS) | nested_numeric | non_numeric | opt_in_payloads, (
         sorted(names ^ (set(_NUMERIC_FIELDS) | nested_numeric | non_numeric | opt_in_payloads))
     )
+
+
+def test_transition_references_are_the_declared_impedances(_abc):
+    from tests.unit.sparams.test_port_reference_impedance import _route_via_z
+
+    _, result, _ = _abc
+    assert np.allclose(result.z0_ref, [50.0, 50.0])
+    assert np.max(np.abs(np.asarray(result.line_impedances) - result.z0_ref)) > 1.0
+    incident, outgoing = np.asarray(result.a_inc), np.asarray(result.b_out)
+    line = np.stack([outgoing[:, :, k] @ np.linalg.inv(incident[:, :, k])
+                     for k in range(len(result.freqs))], axis=-1)
+    expected = _route_via_z(line, result.line_impedances, result.z0_ref)
+    np.testing.assert_allclose(result.s_params, expected, rtol=1e-6, atol=1e-7)

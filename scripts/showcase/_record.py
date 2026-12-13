@@ -239,8 +239,8 @@ def _jsonable(o):
 
 
 def fill_run_id(directory) -> str:
-    """Copy the id from ``run_id.txt`` (written by ``scripts/vessl_submit.sh``)
-    into ``result.json``.  Run by the submitter, never inside the job."""
+    """Copy the id from ``run_id.txt`` (written by the job's submitter) into
+    ``result.json``.  Run by the submitter, never inside the job."""
     directory = Path(directory)
     rid = (directory / "run_id.txt").read_text().strip()
     if not rid.isdigit():
@@ -251,7 +251,7 @@ def fill_run_id(directory) -> str:
         raise ValueError(f"result.json already names run {rec['run']['run_id']}, "
                          f"run_id.txt says {rid}")
     rec["run"]["run_id"] = rid
-    rec["run"]["run_id_source"] = "run_id.txt (scripts/vessl_submit.sh)"
+    rec["run"]["run_id_source"] = "run_id.txt (written by the submitter)"
     validate(rec, directory)
     path.write_text(json.dumps(rec, indent=1) + "\n")
     return rid

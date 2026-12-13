@@ -49,6 +49,10 @@ stays in the hub's context-building step. Counting it is how the leg brief
 arrived at "38 calls" (and how ``rfx/preflight/__init__.py`` came to say 38);
 the sequence is 37, measured.
 
+The 2026-12-06 terminal readback review appends the lumped terminal contact
+check to the historical sequence. The core check receives the warning module
+and runs after the previous last check to preserve existing advisory order.
+
 What a red here means
 ---------------------
 A diff in the tuple is a change to what preflight runs, to the order it runs
@@ -98,7 +102,9 @@ _CALL_SEQUENCE_AT_LEG7_TIP = (("_validate_cfg_assembly", ("warn",)), ("_validate
      ("warn", "cpml_thickness", "cpml_thick_lo", "cpml_thick_hi", "absorber_label")), ("_validate_cfg_port_inside_pec", ("warn", "dx")), ("_check_coax_declared_short", ()), ("_validate_cfg_floating_single_cell_port", ("warn",)), ("_validate_cfg_pec_boundary_open_structure", ("warn",)), ("_validate_cfg_no_sources", ("warn",)), ("_validate_cfg_unresolved_pulse", ("warn", "dx")), ("_validate_cfg_thin_conductor_surface_impedance", ("warn",)), ("_validate_cfg_f0_sheet_backed_gap", ("warn",)), ("_validate_cfg_thin_conductor_thickness", ("warn",)), ("_validate_cfg_thin_conductor_graded_node", ("warn",)), ("_validate_cfg_source_on_graded_node", ("warn",)), ("_validate_cfg_wire_port_on_graded_node", ("warn",)), ("_validate_cfg_nonuniform_limitations", ("warn", "cpml_thickness")), ("_validate_cfg_multiband_grading", ("warn",)), ("_validate_cfg_graded_box_rasterization", ("warn",)), ("_validate_cfg_subgrid_limitations", ("warn",)), ("_validate_cfg_lossless_resonator_in_absorber", ("warn",)), ("_validate_cfg_dispersive_pole_at_absorber_face",
      ("warn", "dx", "cpml_thick_lo", "cpml_thick_hi")), ("_validate_cfg_waveguide_reference_plane",
      ("warn", "cpml_thick_lo", "cpml_thick_hi")), ("_validate_cfg_refplane_placement", ("warn",)), ("_validate_cfg_absorber_budget_vs_grid", ("warn", "dx")), ("_validate_cfg_campaign_statics", ("warn",)), ("_check_waveguide_port_evanescent", ()), ("_check_msl_port_geometry", ("dx", "cpml_thick_lo", "cpml_thick_hi")), ("_validate_cfg_dielectric_at_absorber_seam", ("warn",)), ("_validate_cfg_conductor_in_thin_absorber",
-     ("warn", "dx", "absorber_label")), ("_validate_cfg_port_conductor_continues", ("warn",)), ("_validate_cfg_half_node_split", ("warn",)), ("_validate_cfg_thin_absorber", ("warn", "dx")), ("_validate_cfg_waveguide_port_span", ("warn",)))
+     ("warn", "dx", "absorber_label")), ("_validate_cfg_port_conductor_continues", ("warn",)), ("_validate_cfg_half_node_split", ("warn",)), ("_validate_cfg_thin_absorber", ("warn", "dx")), ("_validate_cfg_waveguide_port_span", ("warn",)),
+    ("_validate_cfg_lumped_terminal_contact", ("warn",)),
+)
 
 _CALL_NAMES_AT_LEG7_TIP = tuple(n for n, _ in _CALL_SEQUENCE_AT_LEG7_TIP)
 

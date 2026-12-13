@@ -213,6 +213,9 @@ def update_overlap_dft(
     Computes P1 and P2 at each timestep and accumulates into running DFTs.
     At extraction time these are combined with frequency-dependent mode
     impedance to yield forward/backward modal amplitudes.
+
+    This interface accumulates directly; Simulation.run() and
+    Simulation.forward() use compensated accumulation.
     """
     p1_ref, p2_ref = _overlap_cross_products(state, cfg, cfg.ref_x, dx)
     p1_probe, p2_probe = _overlap_cross_products(state, cfg, cfg.probe_x, dx)

@@ -1,7 +1,6 @@
 """Falsifiers for the near-cutoff layout note (post-v1.8 plan item 5, section 2-2).
 
-``docs/design_notes/20260905_post_v18_plan_rasterization_preflight_cst.md``
-section 2-2. The note says, in input units, how many guide wavelengths at the
+The audit says, in input units, how many guide wavelengths at the
 band's LOWEST bin this layout puts between the port and the far wall, and how
 many of those sit in the absorber. It carries no threshold: the only thing a
 reviewer can check is that the arithmetic is right and that it fires in the

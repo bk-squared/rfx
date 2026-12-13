@@ -105,8 +105,13 @@ def test_override_varying_along_the_shifted_length_is_refused_by_port_name(monke
     eps = np.asarray(_override(sim, DECLARED)).copy()
     grid = sim._build_grid()
     i_mid = grid.position_to_index((2 * U + 5 * U, 0, 0))[0]
-    assert (grid.position_to_index((2 * U, 0, 0))[0]
-            < i_mid < grid.position_to_index((2 * U + L, 0, 0))[0]), (
+    from rfx.sources.msl_port import msl_port_from_entry, msl_probe_x_coords_n
+    entry = sim._msl_ports[0]
+    port = msl_port_from_entry(entry)
+    probe0 = msl_probe_x_coords_n(
+        grid, port, entry.n_probes, entry.n_probe_offset, entry.n_probe_spacing)[0]
+    assert (grid.position_to_index(entry.position)[0]
+            < i_mid < grid.position_to_index((probe0, 0, 0))[0]), (
         "Varied slice must lie between port 1 feed and probe 0"
     )
     eps[i_mid, :, :][eps[i_mid, :, :] == DECLARED] = 2.6

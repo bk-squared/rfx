@@ -7,8 +7,7 @@
         "numbers": [
           200.0,
           0.4,
-          1.0,
-          20260906.0
+          1.0
         ],
         "severity": "warning",
         "source": "_validate_mesh_quality"
@@ -19,9 +18,7 @@
         "numbers": [
           0.0,
           0.0002,
-          0.0005,
-          1.5,
-          20260906.0
+          0.0005
         ],
         "severity": "error",
         "source": "_validate_cfg_pec_realization"

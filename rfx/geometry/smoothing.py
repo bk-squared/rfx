@@ -721,6 +721,13 @@ class _ContinuedSheetShape(NamedTuple):
                 mask = take(mask, indices, axis=axis)
         return mask
 
+    def mask_on_sheet_coords(self, x, y, z):
+        """Sample arbitrary sheet carriers with the same face continuation."""
+        from rfx.core.jax_utils import is_tracer
+        xp = jnp if any(is_tracer(c) for c in (x, y, z)) else np
+        return self.declared.mask_on_coords(
+            *_continued_sheet_coords(x, y, z, self, xp))
+
     def mask(self, grid):
         from rfx.geometry.rasterize_grid import (
             coords_from_nonuniform_grid, coords_from_uniform_grid)
@@ -1127,11 +1134,7 @@ def _fallback_masks(shapes, mask_fn) -> dict:
 
 
 def _material_fallback_mask(shape, grid):
-    """Use material-cell ownership for staircase dielectric Box composites."""
-    from rfx.geometry.curved import CurvedPatch
-    from rfx.geometry.via import Via
-    if not isinstance(shape, (CurvedPatch, Via)):
-        return shape.mask(grid)
+    """Material-cell ownership, sampled at primal cell centres, for a volume without an SDF."""
     from rfx.geometry.rasterize_grid import (
         _material_cell_mask, cell_centres_from_nodes,
         cell_sizes_from_nonuniform_grid, cell_sizes_from_uniform_grid,

@@ -234,3 +234,20 @@ def test_coaxial_tem_reference_plane_vi_validates_sampling_geometry():
             inner_radius=SMA_PIN_RADIUS,
             outer_radius=SMA_OUTER_RADIUS,
         )
+
+
+@pytest.mark.parametrize("face,axis,sign,component", [
+    ("left", "x", 1, "ex"), ("right", "x", -1, "ex"),
+    ("back", "y", 1, "ey"), ("front", "y", -1, "ey"),
+    ("bottom", "z", 1, "ez"), ("top", "z", -1, "ez"),
+])
+def test_face_pin_geometry_points_inward(face, axis, sign, component):
+    from rfx.model.coax_stamp import _coaxial_port_geometry
+
+    sim = Simulation(freq_max=8e9, domain=(.02, .02, .02), dx=.001, boundary="pec")
+    sim.add_coaxial_port((.01, .01, .01), face=face, pin_length=.003)
+    result = _coaxial_port_geometry(sim._build_grid(), sim._coaxial_ports[0])
+    assert result[:3] == (axis, sign, component)
+    expected = [.01, .01, .01]
+    expected["xyz".index(axis)] += sign * .003
+    assert result[4] == pytest.approx(expected)

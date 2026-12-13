@@ -20,8 +20,8 @@ the refined estimator's own demonstrated precision.
 
 The log-parabolic vertex refinement below is the SAME method already committed
 in this repository at
-``scripts/diagnostics/build_sheen_lpf_palace_referee.py::_min_in_window`` and
-``scripts/diagnostics/build_msl_notch_palace_referee.py::_notch``; this module
+the build sheen lpf palace referee investigation::_min_in_window and
+the build msl notch palace referee investigation::_notch; this module
 factors it out so the crossval scripts and the referee producers cannot drift
 apart.  ``refined_extremum`` reproduces the committed referee fixture's
 ``fdtd_doublet_ghz`` values to the 6 decimals the fixture stores (locked by
@@ -34,7 +34,7 @@ stencil.  Near an isolated transmission zero displaced off the real frequency
 axis by loss/radiation delta, |S21(f)|^2 ~ |A|^2 ((f-f0)^2 + delta^2) is
 parabolic in f, and log|S21| is parabolic to the same order for delta not too
 small; both estimators were measured on the pre-#931 cv07 legs and agreed to
-<= 0.02 % (historical evidence, see ``docs/design_notes/estimator_resolution_regate.md``).  The
+<= 0.02 % (historical evidence).  The
 residual error is set by the DEPARTURE from a parabola over one stencil -- for
 the cv07 doublet, by the neighbouring zero's shoulder.  It is bounded, not
 zero, and the honest way to state it is to MEASURE it, which is what

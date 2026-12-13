@@ -13,7 +13,7 @@ import pytest
 
 from rfx import Simulation, Box
 from rfx.runners import nonuniform as nu
-from validation.research.multiband_nu import w7_accuracy_ad as w7
+from tests.unit.nonuniform._multiband import band_accuracy as w7
 
 RESULT = Path(w7.RESULTS_DIR) / "e3_interface_eps_rule.json"
 

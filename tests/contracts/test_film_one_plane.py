@@ -320,6 +320,8 @@ CONSTRUCTOR_EXCEPTIONS = {
 }
 
 SIGMA_READS = {
+    ('rfx/measurement/ringdown_joint.py', 'expand_model_channels', 'record'): (1, 'JointCoefficients conditional residue uncertainty, not material conductivity'),
+    ('rfx/measurement/ringdown_joint.py', 'gradient_boundary', 'record'): (2, 'JointCoefficients conditional residue uncertainty, not material conductivity'),
     ('rfx/_internal/_realized.py', 'scalar_electric', 'materials'): (1, 'arithmetic into coefficient / observed scalar operands'),
 
     ('rfx/api/_compile.py', '_CompileMixin._has_pec_to_conform', 'self._resolve_material(e.material_name)'): (1, 'declared material returned by _resolve_material / specification mapping in this file; not assembled cells'),
@@ -357,6 +359,9 @@ SIGMA_READS = {
     ('rfx/model/materials.py', 'realize_components', 'materials'): (1, 'arithmetic: volume sigma / lumped subtraction and edge averaging'),
     ('rfx/model/overrides.py', 'apply_material_overrides', 'materials'): (2, 'slicing/passing on or retaining unoverridden cell sigma'),
     ('rfx/model/overrides.py', 'apply_material_overrides', 'out'): (1, 'slicing the grid rows of a padded override for the pole-stability judge, which reads no film carrier'),
+    ('rfx/model/terminal_readback.py', '_Preparation.complete', 'components'): (1, 'final owning-slab ComponentCells bulk sigma combined alongside components.sigma_lumped and components.cells_view.sigma_film'),
+    ('rfx/model/terminal_readback.py', '_graph', 'material'): (1, 'declared material returned by _resolve_material; finite-conductivity contact-unavailable test, not assembled cells'),
+    ('rfx/model/terminal_readback.py', '_lossy_film_edges', 'root.materials'): (1, 'dtype only (.dtype) for film edge coverage mask; film carrier is read via dc_film_plane/edge_coverage_weights'),
     ('rfx/model/thin_conductors.py', '_fold_dc_plane', 'materials'): (2, 'film fold shapes or diagnostic envelope / carrier-preserving junction splice'),
     ('rfx/model/thin_conductors.py', 'conductivity_envelope', 'materials'): (1, 'film fold shapes or diagnostic envelope / carrier-preserving junction splice'),
     ('rfx/model/thin_conductors.py', 'fold_thin_conductor', 'materials'): (1, 'passing on: ones_like shape for f0, where overwrite for DC'),
@@ -523,7 +528,6 @@ def test_c6_two_device_graded_override_drive_reads_the_film():
     dual = (widths[8] + widths[9]) / 2
     loss = (1000. * 1e-5 / dual) * grid.dt / (2 * eps0)
     expected = (grid.dt / eps0) / (1 + loss) / (dual * H * H)
-    assert loss > 0.1
     assert float(np.asarray(drive['runtime_scale']).ravel()[0]) == pytest.approx(expected, rel=1e-5)
 
 

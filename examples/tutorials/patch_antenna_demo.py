@@ -72,7 +72,7 @@ Error budget at this deliberately coarse resolution (dx = 2 mm):
   2.4221 GHz, which is 0.88 % below the converged openEMS value.  That run
   also read a different quantity in a different box (harminv on the 50 ohm
   port voltage, port-loaded Q 20, in openEMS's own tutorial domain; VESSL
-  369367246713, ``scripts/diagnostics/patch_tutorial_openems.py``), so the
+  369367246713, the patch tutorial openems investigation), so the
   0.88 % is not a mesh error alone.  The
   percentages in the history below are against that former reference.
   This script read 2.4460 GHz (VESSL 369367265975) until #1546 gave an E edge

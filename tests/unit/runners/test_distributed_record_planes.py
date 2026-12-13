@@ -46,12 +46,13 @@ def compare(actual, reference, tmp_path, metadata, seconds):
 @pytest.mark.parametrize("n_devices", [2, 3])
 @pytest.mark.parametrize("boundary", ["pec", "cpml"])
 def test_planes(boundary, n_devices, tmp_path):
+    devices = host_devices(n_devices)
     sim, grid, seam = model(boundary, n_devices)
     assert grid.shape[0] % n_devices != 0
     add_planes(sim, grid, seam)
     start = perf_counter()
     reference = sim.run(n_steps=40, skip_preflight=True)
-    actual = sim.run(n_steps=40, devices=host_devices(n_devices), skip_preflight=True)
+    actual = sim.run(n_steps=40, devices=devices, skip_preflight=True)
     jax.block_until_ready(actual.dft_planes)
     compare(actual, reference, tmp_path,
             dict(boundary=boundary, devices=n_devices, grid_shape=grid.shape, n_steps=40),
@@ -92,6 +93,7 @@ def finite_model(boundary, n_devices):
 @pytest.mark.parametrize("n_devices", [2, 3])
 @pytest.mark.parametrize("boundary", ["pec", "cpml"])
 def test_plane_explicit_region(boundary, n_devices, tmp_path):
+    devices = host_devices(n_devices)
     sim, grid, seam = finite_model(boundary, n_devices)
     region = (2, grid.shape[0] - 3, 1, grid.shape[2] - 2)
     assert region[0] < seam < region[1]
@@ -99,7 +101,7 @@ def test_plane_explicit_region(boundary, n_devices, tmp_path):
                             freqs=[2.5e9, 6.1e9, 11.7e9], region=region, name="finite_y")
     start = perf_counter()
     reference = sim.run(n_steps=47, skip_preflight=True)
-    actual = sim.run(n_steps=47, devices=host_devices(n_devices), skip_preflight=True)
+    actual = sim.run(n_steps=47, devices=devices, skip_preflight=True)
     jax.block_until_ready(actual.dft_planes)
     assert np.max(np.abs(reference.dft_planes["finite_y"].accumulator)) > 0
     compare(actual, reference, tmp_path,

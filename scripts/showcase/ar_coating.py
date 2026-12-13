@@ -8,9 +8,7 @@ the Adam settings are those of ``examples/inverse_design/multilayer_ar_coating.p
 imported by path (its builders and constants, never copied, never edited).  The
 transfer-matrix method (TMM) gives the same cost in closed form.
 
-What is recorded, per the pre-declaration
-(``docs/design_notes/20260927_showcase_predeclaration.md``, section "AR
-coating"): every iterate's three eps_r, FDTD cost, FDTD R(f) on the FFT band
+What is recorded: every iterate's three eps_r, FDTD cost, FDTD R(f) on the FFT band
 bins, gradient, and TMM R(f) at the same eps_r; the TMM optimum; the geometric
 ladder; wall time per iteration; autodiff against central differences at the
 start point; FDTD against TMM R(f) at the final iterate.  The example's own

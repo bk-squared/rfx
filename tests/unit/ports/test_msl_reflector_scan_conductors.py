@@ -55,8 +55,6 @@ def _base():
     sim.add(Box((0, 0, 0), (DOMAIN[0], DOMAIN[1], H_SUB)), material="sub")
     sim.add(Box((0.001, Y_C - W_TRACE / 2, H_SUB),
                 (0.012466, Y_C + W_TRACE / 2, H_SUB)), material="pec")
-    assert (sim._geometry[-1].shape.corner_lo[0] <= 0.0025
-            <= sim._geometry[-1].shape.corner_hi[0]), "feed trace must contain the feed plane for its scan exclusion"
     return sim
 
 

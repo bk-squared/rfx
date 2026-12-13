@@ -70,8 +70,8 @@ sim.add_probe(position, "ez")
 result = sim.run(n_steps=min(config.n_steps, 200))  # smoke first; increase only after inspection
 ```
 
-This smoke configuration emits preflight advisories about absorber thickness,
-mesh grading and the absorber runway. A successful smoke run does not establish
+On rfx 2.3.0, preflight warns that the ratio of adjacent cell sizes in
+`dz_profile` exceeds the validated grading limit. A successful smoke run does not establish
 that the proposed mesh is inside the validated envelope.
 
 ## What agents must report

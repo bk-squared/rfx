@@ -181,7 +181,7 @@ def test_oriented_box_design_round_trip_preserves_material_cells():
     sim.add(SHAPES["oriented_box"], material="body")
     payload = design_to_dict(sim)
     schema_path = (Path(__file__).resolve().parents[2]
-                   / "docs/design_notes/schemas/rfx-design-ir-v2.schema.json")
+                   / "tests/data/rfx-design-ir-v2.schema.json")
     pytest.importorskip("jsonschema").validate(payload, json.loads(schema_path.read_text()))
     restored = simulation_from_design(json.loads(json.dumps(payload)))
     assert design_to_dict(restored) == payload

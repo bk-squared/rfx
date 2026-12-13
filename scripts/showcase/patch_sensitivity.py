@@ -5,9 +5,8 @@ The board is the RT/Duroid 5880 probe-fed patch of the cross-validation case
 ``build(dx)`` at dx = h/4 (imported by path, never edited).  One reverse-mode
 pass through the 3-D FDTD solve gives dJ/d(eps_r) for every cell of a design box
 in the substrate, J = |S11(f_t)|^2 at one frequency f_t just above the rfx
-resonance.  The rules, steps and thresholds are pre-declared in
-``docs/design_notes/20260927_showcase_predeclaration.md``; this script only
-carries them out.
+resonance. The rules, steps and thresholds were fixed before the first run;
+this script carries them out.
 
 Stages (each writes its arrays before the next starts)::
 
@@ -51,7 +50,6 @@ QUESTION = ("Which substrate cells of a probe-fed RT/Duroid 5880 patch move "
 PATCH_MODULE = REPO / "tests" / "crossval" / "rt5880_patch" / "test_rt5880_patch.py"
 
 # ------------------------------------------------------------ pre-declared
-# docs/design_notes/20260927_showcase_predeclaration.md, section "Patch".
 N_PER_H = 4                    # dx = H_SUB / 4
 FT_FACTOR = 1.01               # f_t = FT_FACTOR * f_r
 F_R_ESTIMATOR = "s11_minimum"  # "s11_minimum": the module's resonance(); "remax": refined_remax

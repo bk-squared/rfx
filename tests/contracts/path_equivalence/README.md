@@ -92,7 +92,8 @@ candidate per admission attribute family. A cell may witness several causes.
 uncovered cause or a stale/non-12-step witness. Costs use uncached solve times
 (or elapsed execution time when execution fails before both solves finish).
 Main-path refusal lanes are `run_uniform`, `fwd_uniform`, `run_nonuniform`,
-`fwd_nonuniform`, `run_distributed`, and `fwd_distributed_nu`. ADI and subgridded
+`fwd_nonuniform`, `run_distributed`, `run_distributed_nu`, and
+`fwd_distributed_nu`. ADI and subgridded
 refusals run weekly unless chosen as a strict finding witness. All remaining cause
 witnesses remain in the PR subset.
 The PR wall-time budget is 240 seconds, judged by the VESSL gate contract step
@@ -113,6 +114,12 @@ A key under `causes` names an observed record difference, not a mechanism. Optio
 a fingerprint preserve which failures each cell accepts. `cells` maps records
 to cause IDs, with a witness-variant reference only when it differs from the
 default. The loader expands this into the existing strict-finding checks.
-Measurement records, per-cell timings and DFT step dumps are in untracked
-`.s0-work/`. See FINDINGS.md and MUTATIONS.md
-for short review summaries. Conclusions: in the S0 PR body
+Historical measurement records, timings and DFT step dumps are in the lab's private records.
+See `FINDINGS.md` and `MUTATIONS.md` for short review summaries.
+
+`builders.py` constructs scenes; `generation.py` enumerates cells; `execution.py`
+runs comparisons; `reporting.py` formats findings. `worker.py` and
+`worker_client.py` isolate CPU subprocesses, and `conftest.py` supplies fixtures.
+`test_matrix.py` runs the matrix; the other test modules check conductors,
+sources, constant profiles, field scaling, float64, slab views, device occupancy,
+the controls, the published keep set the step reads, and worker lifecycle. `__init__.py` marks the test package.

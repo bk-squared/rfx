@@ -23,7 +23,7 @@ Two witnesses live here:
 1. ``test_issue169_recorded_divergence_witness`` — FAST (<1s, no FDTD). Replays
    the OLD point-field predicate against the committed diagnostic JSON (the
    full cv03 trace produced by
-   ``scripts/diagnostics/issue169_decay/reproduce_decay_vs_flux.py``) and pins
+   the reproduce decay vs flux investigation) and pins
    the historical bug signature: the predicate fires at the recorded quiet
    step, the point ratio is non-monotone, and the flux at that stop is
    materially below the converged value. This is an always-pass regression
@@ -81,7 +81,7 @@ def _scoped_x64():
 
 _DUMP = os.path.join(
     os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))),
-    "scripts", "diagnostics", "issue169_decay", "issue169_decay_vs_flux.json",
+    "tests", "fixtures", "issue169_decay", "issue169_decay_vs_flux.json",
 )
 
 _DECAY_BY = 1e-5
@@ -91,7 +91,7 @@ _MIN_STEPS = 2000
 @pytest.mark.skipif(
     not os.path.exists(_DUMP),
     reason="issue169 diagnostic JSON not present; run "
-    "scripts/diagnostics/issue169_decay/reproduce_decay_vs_flux.py",
+    "the reproduce decay vs flux investigation",
 )
 def test_issue169_recorded_divergence_witness():
     """Pin the #169 bug signature from the committed cv03 diagnostic trace.

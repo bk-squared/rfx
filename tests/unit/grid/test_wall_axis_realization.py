@@ -285,3 +285,12 @@ def test_guide_admission_records_only_the_final_fitted_grid(monkeypatch):
         grid = model(None, guide=True)._build_realized_grid()
     assert seen == [grid]
     assert hasattr(grid, '_waveguide_admission')
+
+
+def test_unprofiled_wall_axis_has_uniform_interior_widths():
+    from rfx.model.graded_grid import interior_cells
+
+    with pytest.warns(UserWarning, match="wall axis 'y'"):
+        grid = model(.0015, graded=True, snap='declared')._build_realized_grid()
+    widths = interior_cells(grid.dy_arr_f64, grid.pad_y_lo, grid.pad_y_hi)
+    np.testing.assert_allclose(widths, np.full(15, .0015), rtol=0, atol=1e-12)

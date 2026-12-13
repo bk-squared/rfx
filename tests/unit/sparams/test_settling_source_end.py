@@ -143,3 +143,22 @@ def test_recorded_wire_endpoint_contributes_to_transit():
     sim = SimpleNamespace(_ports=[drive], _msl_ports=[], _waveguide_ports=[], _tfsf=None)
     record = SimpleNamespace(position=(0., 0., 0.), component='ez', extent=3*C0)
     assert injection_end(20, 1., records=[record], sim=sim) == 5
+
+
+def test_real_forward_probe_transit_and_legacy_fallback():
+    from rfx import Simulation
+
+    sim = Simulation(freq_max=10e9, domain=(.024, .006, .006), dx=.001, boundary="pec")
+    sim.add_port((.001, .003, .003), "ez", impedance=50.,
+                 waveform=lambda t: jnp.where(t < 50e-12, 1., 0.))
+    sim.add_probe((.023, .003, .003), "ez")
+    result = sim.forward(n_steps=64, skip_preflight=True, checkpoint=False,
+                         port_s11_freqs=np.array([1e9]))
+    dt = float(result.dt)
+    off = int(np.count_nonzero(np.arange(64) * dt < 50e-12))
+    assert result.settling_source_end_index == off
+    assert result.settling_probe_source_end_index == off + int(np.ceil(.022 / (C0 * dt)))
+    assert result.settling_probe_source_end_index >= 64
+    assert "source end outside record" in result.settling_witness["reason"]
+    fallback = result._replace(settling_probe_source_end_index=None)
+    assert "source end outside record" not in fallback.settling_witness["reason"]

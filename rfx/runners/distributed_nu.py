@@ -99,30 +99,10 @@ from rfx.runners._distributed_common import (
 )
 
 
-# ---------------------------------------------------------------------------
-# Sharded inv-spacing arrays
-# ---------------------------------------------------------------------------
-#
-# ``_build_sharded_inv_dx_arrays`` is a slab metric rule and lives in
-# ``rfx/model/electric_metrics.py``; it is imported at the top of this module.
 
 
-# ---------------------------------------------------------------------------
-# Local NU update kernels (operate on per-device slab including ghosts)
-# ---------------------------------------------------------------------------
-#
-# ``_update_h_local_nu`` and ``_update_e_local_nu`` are imported from
-# ``rfx/runners/_distributed_common.py`` at the top of this module, so
-# ``rfx.runners.distributed_nu._update_h_local_nu`` and
-# ``..._update_e_local_nu`` resolve for existing importers.
-# The shared NU shard wrappers call them and this module sits ABOVE
-# ``_distributed_common`` in the runner DAG -- the shared module may not
-# import from here.
 
 
-# ---------------------------------------------------------------------------
-# Sharded NU grid metadata — Phase 2A
-# ---------------------------------------------------------------------------
 
 from typing import NamedTuple as _NamedTuple  # noqa: E402
 
@@ -210,13 +190,13 @@ class ShardedNUGrid(_NamedTuple):
     ghost_width: int
     cpml_layers: int
     dt: float
-    inv_dx_global: object   # np.ndarray (nx_padded,) float32
-    inv_dx_h_global: object  # np.ndarray (nx_padded,) float32
-    dx_padded: object        # np.ndarray (nx_padded,) float32
-    inv_dy: object           # np.ndarray (ny,) float32
-    inv_dy_h: object         # np.ndarray (ny,) float32
-    inv_dz: object           # np.ndarray (nz,) float32
-    inv_dz_h: object         # np.ndarray (nz,) float32
+    inv_dx_global: object
+    inv_dx_h_global: object
+    dx_padded: object
+    inv_dy: object
+    inv_dy_h: object
+    inv_dz: object
+    inv_dz_h: object
     rank_has_high_x_pad: int
     nx_trim: int
     x_starts: tuple
@@ -230,7 +210,7 @@ class ShardedNUGrid(_NamedTuple):
     global_grid: object = None
     step_kind: str | None = None
 
-    select_step = record_step_kind  # Record the runner's choice before any slab operands are staged.
+    select_step = record_step_kind
 
 
 def split_1d_with_ghost(arr: "np.ndarray", n_devices: int, nx_per: int,
@@ -291,7 +271,7 @@ def build_sharded_nu_grid(
             "only exchange_interval=1 is supported in Phase 2A."
         )
 
-    ghost = exchange_interval  # ghost_width = exchange_interval cells
+    ghost = exchange_interval
 
     nx, ny, nz = grid.nx, grid.ny, grid.nz
 
@@ -299,18 +279,15 @@ def build_sharded_nu_grid(
     pad_x, nx_padded = layout.pad_x, layout.nx_padded
     nx_per, nx_local = layout.nx_per_rank, layout.nx_local
 
-    # Build padded inverse-spacing arrays (reuses existing Phase B helper)
     inv_dx_global, inv_dx_h_global, dx_padded = _build_sharded_inv_dx_arrays(
         grid, n_devices, pad_x=pad_x
     )
 
-    # Replicate y/z inverse spacings (unchanged by x-sharding)
     inv_dy = np.asarray(grid.inv_dy, dtype=policy_from_array_dtype(grid.inv_dx.dtype).coeff_real)
     inv_dy_h = np.asarray(grid.inv_dy_h, dtype=policy_from_array_dtype(grid.inv_dx.dtype).coeff_real)
     inv_dz = np.asarray(grid.inv_dz, dtype=policy_from_array_dtype(grid.inv_dx.dtype).coeff_real)
     inv_dz_h = np.asarray(grid.inv_dz_h, dtype=policy_from_array_dtype(grid.inv_dx.dtype).coeff_real)
 
-    # Rank x-range bookkeeping
     x_starts, x_stops = zip(*layout.owned)
 
     from rfx.model.materials import electric_cell_sizes
@@ -348,48 +325,25 @@ def build_sharded_nu_grid(
     )
 
 
-# ---------------------------------------------------------------------------
-# Phase 2B: hard-PEC + ghost-exchange sharded NU scan body
-# ---------------------------------------------------------------------------
 
 def shard_pec_mask_x_slab(global_mask, sharded_grid: ShardedNUGrid):
     return None if global_mask is None else cut(global_mask, Slab.from_grid(sharded_grid), "pec_cell", mesh=None).reshape(-1, *global_mask.shape[1:])
 
 
-# Ghost-exchange one field component on an x-sharded array.
-#
-# The NU scan body uses the same ghost-exchange contract as the uniform
-# distributed runner; the body lived here verbatim and is now the shared
-# ``exchange_component_shmap`` in ``_distributed_common.py``. Kept as a
-# module-local alias for legacy callers and the shared-kernel identity lock.
 _exchange_component_nu_shmap = exchange_component_shmap
 
 
-# Module-local aliases of the shared exchanges (placement contract on exchange_e_yee_shmap);
-# tests patch these names on this module.
 _exchange_h_ghosts_nu = exchange_h_yee_shmap
 _exchange_e_ghosts_nu = exchange_e_yee_shmap
 
 
-# ``_apply_pec_face_nu_shmap`` aliases
-# ``apply_pec_face_shmap`` in ``_distributed_common.py``.
 _apply_pec_face_nu_shmap = apply_pec_face_shmap
 
 
 
-# ``_apply_pec_mask_nu_shmap`` aliases
-# ``apply_pec_mask_shmap`` in ``_distributed_common.py``, so ``distributed_v2``
-# can apply the same realized-PEC rule from the same function object. The
-# kernel was already runner-agnostic, so nothing but the def name changed.
-# Kept as a module-local alias: this lane's own call site (stage 8 of
-# ``run_nonuniform_distributed_pec.step_fn``) and the lock fixture
-# ``distributed_nu_pec_mask_seam`` both import it under this name.
 _apply_pec_mask_nu_shmap = apply_pec_mask_shmap
 
 
-# ---------------------------------------------------------------------------
-# Phase 2C: CPML on x-slabs (rank-conditional x-faces, sliced y/z faces)
-# ---------------------------------------------------------------------------
 
 def init_cpml_for_sharded_nu(sharded_grid: ShardedNUGrid, n_devices: int,
                              *, kappa_max=None, pec_faces=None,
@@ -416,20 +370,6 @@ def shard_cpml_state_x_slab(cpml_state_stacked, sharded_grid: ShardedNUGrid,
     return jax.tree.map(lambda value: shard_stacked(value, shd), cpml_state_stacked)
 
 
-# ---------------------------------------------------------------------------
-# Phase 2D: Debye / Lorentz x-slab sharding helpers
-# ---------------------------------------------------------------------------
-#
-# These mirror ``shard_cpml_state_x_slab``: take a full-domain
-# ``DebyeCoeffs`` / ``DebyeState`` / ``LorentzCoeffs`` / ``LorentzState``
-# (as produced by ``init_debye`` / ``init_lorentz`` on the unsharded
-# grid), split them along x with ghost cells using the canonical helpers
-# from ``rfx.runners.distributed``, and then merge ``(n_devices, n_poles,
-# nx_local, ...)`` -> ``(n_devices * n_poles, nx_local, ...)`` and place
-# on the mesh with ``P("x")``.  Inside ``shard_map`` each device sees
-# ``(n_poles, nx_local, ny, nz)`` for pole-axis arrays, exactly the
-# layout the local helper expects.
-#
 from rfx.stepping.slab_update import _concrete_on_mesh
 
 
@@ -496,7 +436,7 @@ def run_nonuniform_distributed_pec(
     checkpoint_every: int | None = None,
     n_warmup: int = 0,
     emit_time_series: bool = True,
-    pmc_faces: frozenset = frozenset(),
+    pmc_faces: frozenset | None = None,
     gather_final_state: bool = True,
     material_drive=None,
     port_plan=None, msl_ports=False, rlc_metas=(),
@@ -718,12 +658,14 @@ def run_nonuniform_distributed_pec(
         ``sharded_materials`` -- the arrays its E update receives, an
         override when there is one, traced when it is -- by
         :func:`material_drive_scales`; ``(dV, 2*sum(beta)/dt)`` on a Debye edge.
+
+    Notes
+    -----
+    Face permeability uses neighbouring cell lengths across x-slab seams.
     """
     policy = policy or policy_from_array_dtype(sharded_materials.eps_r.dtype)
     from rfx.stepping.vector_pad import refuse_if_forced
     refuse_if_forced("distributed non-uniform")
-    # Wrapped slabs carry the globally stamped radius records.
-    # The legacy H shard retains its own refusal for unstaged callers.
     if n_devices != sharded_grid.n_devices:
         raise ValueError(
             f"n_devices={n_devices} != sharded_grid.n_devices="
@@ -733,7 +675,6 @@ def run_nonuniform_distributed_pec(
         raise NotImplementedError(
             "exchange_interval > 1 is refused (see tests/fixtures/distributed_exchange_interval); only 1 supported."
         )
-    # Phase 2D: Debye / Lorentz dispatch (was NotImplementedError before).
     use_debye = debye is not None
     use_lorentz = lorentz is not None
     if use_debye:
@@ -747,18 +688,17 @@ def run_nonuniform_distributed_pec(
         lorentz_coeffs = None
         lorentz_state_init = None
     from rfx.boundaries.depths import distributed_wall_faces
+    pmc_faces = frozenset(getattr(sharded_grid.global_grid, "pmc_faces", ()) or ()) if pmc_faces is None else frozenset(pmc_faces)
     e_wall_faces, curl_boundary = distributed_wall_faces(sharded_grid.global_grid, pmc_faces)
     use_dispersion = use_debye or use_lorentz
     use_cpml = cpml_params is not None
     if not use_cpml:
-        # The all-wall scan never initializes CPML; it still owns both ends.
         _distributed_boundary_layers(
             sharded_grid, n_devices, cpml_layers=0,
             pec_faces={f"{axis}_{side}" for axis in "xyz" for side in ("lo", "hi")},
             pmc_faces=pmc_faces,
         )
     elif pmc_faces:
-        # The graded grid keeps no PMC declaration, so init_cpml_slabs cannot see these faces.
         _distributed_boundary_layers(sharded_grid, n_devices, pmc_faces=pmc_faces)
     if use_cpml and cpml_state is None:
         raise ValueError(
@@ -791,8 +731,6 @@ def run_nonuniform_distributed_pec(
             sheet_impedance=sheet_impedance, sheet_coeffs=sheet_coeffs,
             measurement=measurement, policy=policy)
 
-    # Defer the `Mesh` import to runtime so module import remains
-    # lightweight (matches distributed_v2.py's pattern).
     from jax.sharding import Mesh, NamedSharding
 
     if devices is None:
@@ -807,7 +745,7 @@ def run_nonuniform_distributed_pec(
 
     nx_local = sharded_grid.nx_local
     nx_per = sharded_grid.nx_per_rank
-    nx_real = sharded_grid.nx   # an int for the step closures
+    nx_real = sharded_grid.nx
     high_wall = sharded_grid.high_wall
     ghost = sharded_grid.ghost_width
     ny = sharded_grid.ny
@@ -815,9 +753,6 @@ def run_nonuniform_distributed_pec(
     pad_x = sharded_grid.pad_x
     dt = sharded_grid.dt
 
-    # ------------------------------------------------------------------
-    # Sharded inverse-spacing arrays (1-D)
-    # ------------------------------------------------------------------
     layout = Slab.from_grid(sharded_grid)
     inv_dx_sharded = cut(sharded_grid.inv_dx_global, layout, "inv_dx", mesh=mesh)
     inv_dx_h_sharded = cut(sharded_grid.inv_dx_h_global, layout, "inv_dx_h", mesh=mesh)
@@ -825,8 +760,6 @@ def run_nonuniform_distributed_pec(
     inv_dy_h_rep = _concrete_on_mesh(sharded_grid.inv_dy_h, rep)
     inv_dz_rep = _concrete_on_mesh(sharded_grid.inv_dz, rep)
     inv_dz_h_rep = _concrete_on_mesh(sharded_grid.inv_dz_h, rep)
-    # The face permeability uses original cell lengths, including the true
-    # neighbour across each x split, rather than inverse-metric round trips.
     cell_sizes = (
         cut(sharded_grid.dx_padded, layout, "width", mesh=mesh),
         _concrete_on_mesh(sharded_grid.dy_cells if sharded_grid.dy_cells is not None
@@ -836,12 +769,6 @@ def run_nonuniform_distributed_pec(
                           else 1 / np.where(sharded_grid.inv_dz_h > 0,
                                             sharded_grid.inv_dz_h, sharded_grid.inv_dz_h[-2]), rep))
 
-    # ------------------------------------------------------------------
-    # Initial state — zeros created directly on the slab sharding
-    # ------------------------------------------------------------------
-    # Building the whole padded domain and its stacked slab copies on the
-    # first device set that device's setup peak (six whole-domain buffers);
-    # every value is +0.0, so creating each slab in place is bit-identical.
     def _zeros():
         return jnp.zeros((n_devices * nx_local, ny, nz), dtype=policy.field_real,
                          device=shd)
@@ -852,9 +779,6 @@ def run_nonuniform_distributed_pec(
         step=_concrete_on_mesh(jnp.int32(0), rep),
     )
 
-    # ------------------------------------------------------------------
-    # Source / probe routing — V3 bullet (Phase 2A coordinate convention)
-    # ------------------------------------------------------------------
     src_device_ids = []
     src_local_specs = []
     for s in sources:
@@ -876,8 +800,6 @@ def run_nonuniform_distributed_pec(
     n_src = len(sources)
     n_prb = len(probes)
 
-    # material-driven sources. Their table column is the current
-    # I(t); run_fn reads Cb from staged materials and finishes (1/dV)*(Cb*I).
     material_drive = (tuple(material_drive) if material_drive is not None
                       else (None,) * n_src)
     if len(material_drive) != n_src:
@@ -889,8 +811,6 @@ def run_nonuniform_distributed_pec(
     for col, (s, dV) in enumerate(zip(sources, material_drive)):
         if dV is None:
             continue
-        # The x-lo face's left ghost row is vacuum padding, not a cell:
-        # read that slab from its first real row (see material_drive_scales).
         row0 = ghost if s.i == 0 else 0
         drives.append((src_device_ids[col], row0,
                        (src_local_specs[col][0] - row0, int(s.j), int(s.k)),
@@ -904,9 +824,6 @@ def run_nonuniform_distributed_pec(
         src_waveforms = jnp.zeros((n_steps, 0), dtype=policy.field_real)
     src_waveforms_rep = _concrete_on_mesh(src_waveforms, rep)
 
-    # ------------------------------------------------------------------
-    # Per-step shmap-wrapped helpers
-    # ------------------------------------------------------------------
     from rfx.stepping.slab_graded_legacy_loop import run_graded_legacy_slab_loop
     final_cpml_sharded, final_debye_sharded, final_lorentz_sharded, final_state_sharded, probe_ts = run_graded_legacy_slab_loop(
         cell_sizes=cell_sizes,
@@ -959,16 +876,7 @@ def run_nonuniform_distributed_pec(
         use_lorentz=use_lorentz,
     )
 
-    # ------------------------------------------------------------------
-    # Gather sharded state -> full-domain (nx, ny, nz)
-    # ------------------------------------------------------------------
     def _unstack_and_gather(sharded_arr):
-        # Phase 2F: must remain traceable under ``jax.grad``.  The prior
-        # ``np.array(sharded_arr)`` call broke whenever a caller wrapped
-        # the runner in ``jax.grad`` to drive an objective from the
-        # gathered ``final_state`` arrays.  Use pure JAX reshape +
-        # ``gather_array_x`` (already JAX-friendly) so the gather stays
-        # in the JAX trace.
         return unstack_and_gather(
             sharded_arr, n_devices, nx_local, ghost, pad_x, sharded_grid.nx,
         )
@@ -982,16 +890,10 @@ def run_nonuniform_distributed_pec(
             hx=_unstack_and_gather(final_state_sharded.hx),
             hy=_unstack_and_gather(final_state_sharded.hy),
             hz=_unstack_and_gather(final_state_sharded.hz),
-            # Step counter is a replicated scalar; keep as a JAX array so
-            # the gather works under ``jax.grad`` (no Python ``int()`` cast).
             step=jnp.asarray(final_state_sharded.step, dtype=jnp.int32),
         )
 
     if not emit_time_series:
-        # Phase 2F: probe samples were skipped per-step (probe_out is
-        # zero-length per step) so surface ``None`` to make absent
-        # time series explicit.  Callers that drive a time-domain
-        # objective must request ``emit_time_series=True``.
         time_series = None
     elif n_prb > 0:
         time_series = jnp.array(probe_ts)

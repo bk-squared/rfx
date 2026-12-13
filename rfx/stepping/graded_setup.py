@@ -7,6 +7,7 @@ from typing import Any, NamedTuple
 
 from rfx._internal._precision import policy_from_array_dtype
 
+import jax
 import jax.numpy as jnp
 
 from rfx.measurement.accumulators import plane_carry, flux_carry
@@ -21,6 +22,7 @@ from rfx.measurement import (
 from rfx.model import graded_conductor_masks, with_graded_edge_keep
 from rfx.model.graded_grid import NonUniformGrid
 from rfx.model.source_coefficients import drive_table
+from rfx.model.terminal_readback import active_terminal_preparation
 
 
 def _waveguide_port_axis_metrics(grid, cfg):
@@ -358,7 +360,6 @@ def _build_nu_scan(
     use_lumped_rlc = len(rlc_metas) > 0
     runner_ntff, runner_moments = ntff_box, current_moments
     if measurement is not None:
-        import jax
         from rfx.measurement.accumulators import (
             plan_monitor_objects, validate_monitor_presence, validate_monitor_carries,
         )
@@ -409,6 +410,18 @@ def _build_nu_scan(
         sheet_coeffs = sheet_update_coeffs(
             sheet_impedance.sigma_sheet, materials, dt)
 
+    _terminal_preparation = active_terminal_preparation()
+    if _terminal_preparation is not None:
+        element_edges = tuple((i, m.component, (int(m.i), int(m.j), int(m.k)))
+                              for i, m in enumerate(rlc_metas)) if pinned_sheet_layout else ()
+        materials = with_graded_edge_keep(materials, pec_occupancy, pinned_sheet_layout,
+            grid=grid, sources=sources, waveguide_ports=waveguide_ports,
+            dtype=field_dtype or jnp.float32, sheet_edge_masks=pec_static_edge_masks,
+            periodic=tuple(a in grid.periodic_axes for a in "xyz"), cells=pec_mask,
+            sheets=pec_sheets, wires=pec_wires, element_edges=element_edges)
+        from rfx.model.pole_stability import refuse_subluminal_cells
+        refuse_subluminal_cells(materials, grid, step_grid.dt, design_box=design_box)
+        _terminal_preparation.complete(grid, materials, pec_edge_masks, _pec_faces_frozen)
     state = init_state((grid.nx, grid.ny, grid.nz), field_dtype=field_dtype)
     src_meta = [(s[0], s[1], s[2], s[3]) for s in sources]
     element_edges = tuple((i, m.component, (int(m.i), int(m.j), int(m.k)))
@@ -472,6 +485,8 @@ def _build_nu_scan(
         carry_init["lorentz"] = lorentz_state
 
     sp_freqs, wp_meta, use_wire_ports = graded_accumulators(wire_ports, grid, s_param_freqs, carry_init)
+    if 'wire_sparams' in carry_init:
+        carry_init['_graded_sparam_comp'] = jax.tree.map(jnp.zeros_like, carry_init['wire_sparams'])
 
     if use_dft_planes:
         carry_init["dft_planes"] = plane_carry(dft_planes)
@@ -565,14 +580,12 @@ def _build_nu_scan(
         "design_box_coeffs": design_box_coeffs,
     }
     if use_waveguide_ports:
-        import jax
         from rfx.measurement.waveguide_records import compile_waveguide_table
         with jax.ensure_compile_time_eval():
             invariants['waveguide_table'] = compile_waveguide_table(
                 grid, waveguide_meta, measurement=measurement, dtype=state.ex.dtype)
     plan_owners = None
     if measurement is not None:
-        import jax
         from rfx.measurement.projector import plan_tables
         from rfx.measurement.accumulators import plan_accumulator_meta
         with jax.ensure_compile_time_eval():

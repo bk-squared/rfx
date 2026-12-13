@@ -14,6 +14,7 @@ from rfx import Box, Simulation
 from rfx.measurement import dft as measurement_dft
 from rfx.measurement.dft import transform as kernel_transform
 from rfx.sources.sources import GaussianPulse
+from tests._multi_device_scene import host_devices
 
 pytestmark = pytest.mark.distributed
 FREQS = np.array([1, 2.5, 5, 7.5, 10]) * 1e9
@@ -63,6 +64,7 @@ def _live(sim):
 
 def _parity(case="ez", mode="explicit", n_devices=2):
     """Residual final fields are normalized to the recorded pulse peak in matching E or H units to avoid a nearly zero late-time denominator."""
+    devices = host_devices(n_devices)
     sim = _model(case, n_devices=n_devices)
     if case in ("ex", "dead"):
         grid, cells = _live(sim)
@@ -83,7 +85,7 @@ def _parity(case="ez", mode="explicit", n_devices=2):
     elif mode == "steps":
         kwargs.update(s_param_n_steps=576)
     expected = sim.run(**kwargs)
-    actual = sim.run(devices=jax.devices("cpu")[:n_devices], **kwargs)
+    actual = sim.run(devices=devices, **kwargs)
     np.testing.assert_array_equal(actual.freqs, expected.freqs)
     delta = float(np.max(np.abs(actual.s_params - expected.s_params)))
     trace = float(np.max(np.abs(actual.time_series - expected.time_series)))

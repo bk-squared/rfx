@@ -14,9 +14,10 @@ name: docs-consistency
 # Of the nine red `main` runs of 2026-09-22/24, four were a notes
 # table compared with a script's output whose last digit followed the OpenBLAS
 # kernel (#1262). So the required lanes deselect this marker -- pyproject's
-# default addopts for the fast-suite shards, `-m "not gpu and not
-# docs_consistency"` for the two gates in pr-tests.yml that override addopts --
-# and this workflow selects only it. tests/_prose_reads.py fails any test that
+# default addopts for the fast-suite shards. In pr-tests.yml, the guard suite
+# overrides addopts with `-m "not gpu and not docs_consistency"`, and the not-code contract
+# gates use `-m "not gpu and not slow and not slow_physics and not docs_consistency"`.
+# This workflow selects only this marker. tests/_prose_reads.py fails any test that
 # reads prose without the marker, so the split cannot drift back.
 
 on:

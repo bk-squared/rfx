@@ -567,8 +567,8 @@ def run_subgridded_jit(
         carry_init["cpml"] = cpml_state
     if n_lumped_sparams > 0:
         dft_shape = (n_lumped_sparams, lumped_sparam_freqs_arr.shape[0])
-        carry_init["lumped_sparam_v"] = jnp.zeros(dft_shape, dtype=policy.accum_complex)
-        carry_init["lumped_sparam_i"] = jnp.zeros(dft_shape, dtype=policy.accum_complex)
+        from rfx.measurement.subgrid_lumped_dft import _init_lumped_sparam_dft
+        carry_init.update(_init_lumped_sparam_dft(dft_shape, dtype=policy.accum_complex))
     if use_ntff:
         carry_init["ntff"] = ntff_data_f
 

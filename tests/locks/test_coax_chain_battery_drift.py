@@ -45,7 +45,7 @@ time: 98 s for the thru and 94 s for the bead on four VESSL CPU cores (run
 """
 LOCK_PROVENANCE = {
     "fixture": "tests/fixtures/coax_chain_battery/fixture.json",
-    "generator": "scripts/diagnostics/coax_chain_battery_measure.py",
+    "generator": "tests/_coax_chain_battery.py",
     "commit": "36f7fd00",
     "date": "2026-10-01",
     "run_id": "369367266483 (bead), 369367266492 (thru)",

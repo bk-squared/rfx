@@ -1,7 +1,7 @@
 # GPU throughput — measured numbers and what they mean
 
 Every figure here is a marginal-cost measurement from
-`scripts/diagnostics/gpu_throughput_bench.py`: two runs of different step
+the gpu throughput bench investigation: two runs of different step
 counts are timed and differenced, so compilation, host dispatch and
 buffer setup subtract out and what remains is the compiled scan's
 per-step cost. Timing a whole `run()` instead reads several times too

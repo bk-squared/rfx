@@ -209,3 +209,25 @@ def test_flux_refusal_does_not_change_other_nan_diagonals():
     assert np.isnan(refused[1, 0]).all()
     np.testing.assert_array_equal(refused[0, 1], 0.0)
     assert np.isnan(refused[1, 1]).all()
+
+
+def test_msl_reference_uses_declared_impedance_once():
+    sim, yc = _base_sim()
+    sim.add_port(position=(2e-3, yc, 0.0), component='ez', impedance=50.0)
+    _add_msl(sim, yc, n_probe_offset=10, n_probe_spacing=4)
+    with warnings.catch_warnings():
+        warnings.simplefilter('ignore')
+        result, raw = sim.compute_mixed_s_matrix(
+            freqs=np.array([2e9]), n_steps=16, skip_preflight=True,
+            magnitude_channel='wave', return_diagnostics=True)
+    line = _independent_msl_column(raw, 1)
+    phase = np.exp(-1j * np.asarray(result.shift_beta[1]) * result.reference_plane_offsets_m[1])
+    line[0] *= phase
+    line[1] *= phase ** 2
+    z_line, z_decl = result.line_impedances[1], result.z0_ref[1]
+    assert z_decl == 50.0 and abs(z_decl - z_line) > 1.0
+    gamma = (z_decl - z_line) / (z_decl + z_line)
+    denom = 1 - gamma * line[1]
+    expected = np.stack((np.sqrt(1 - gamma**2) * line[0] / denom,
+                         (line[1] - gamma) / denom))
+    np.testing.assert_allclose(np.asarray(result.S)[:, 1], expected, rtol=1e-5, atol=1e-6)

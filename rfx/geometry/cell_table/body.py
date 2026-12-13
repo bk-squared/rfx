@@ -5,10 +5,12 @@ from typing import Any
 import numpy as np
 
 from rfx._internal._periodic import periodic_sdf
+from rfx.boundaries.pec import resolve_wall_faces
 from rfx.core.jax_utils import is_tracer
 from rfx.errors import RfxUnsupported
 from rfx.geometry.cell_table.nodes import _axis_node_positions
 from rfx.geometry.cell_table.table import CellGeometryTable
+from rfx.geometry.csg import Cylinder
 
 
 def edge_fraction(a, b):
@@ -85,6 +87,61 @@ def _refuse_off_lattice_box(box, lattice, widths, domain, what):
                     '(https://github.com/bk-squared/rfx/issues/1373)')
 
 
+def _continue_wall_cylinder(grid, shape, axis_nodes, lines, axis_cells, domain, walls):
+    """Continue concrete, positive-radius, positive-height Cylinder bodies.
+
+    Along non-periodic axes outside the collapsed 2-D axis, eligible faces
+    are unpadded (pad == 0) PEC and PMC electric and magnetic mirror planes.
+    A flush or partly protruding cap qualifies when
+    cap_lo <= face_lo + 1e-6 * cell_lo or cap_hi >= face_hi - 1e-6 * cell_hi
+    on its respective face. Continue it to at least radius + 2.0 * cell
+    beyond the outer halo so h_ax < -radius <= r across the cell-table
+    lattice. Caps recessed more than 1e-6 of the boundary cell stay in place.
+
+    The low face uses nodes[0]. The high face uses the minimum of the
+    realized node and the declared domain, so a cap at domain[ax] stays
+    flush when a non-conformal wall rounds up.
+
+    The caller retains the declared shapes in pec_shapes and keeps owner
+    indices tied to those shapes for capture and realization reporting.
+    """
+    if not isinstance(shape, Cylinder):
+        return shape
+    name = shape.axis
+    ax = {'x': 0, 'y': 1, 'z': 2}[name]
+    if name in getattr(grid, 'periodic_axes', '') or (ax == 2 and getattr(grid, 'is_2d', False)):
+        return shape
+    if any(is_tracer(value) for value in (shape.center[ax], shape.radius, shape.height)):
+        return shape
+    centre_a = float(shape.center[ax])
+    radius = float(shape.radius)
+    half = float(shape.height) / 2.0
+    if half <= 0.0 or radius <= 0.0:
+        return shape
+    cap_lo, cap_hi = centre_a - half, centre_a + half
+    nodes = axis_nodes[ax]
+    line = lines[ax]
+    cells = np.asarray(axis_cells[ax], dtype=np.float64)
+    cell_lo = float(cells[0])
+    cell_hi = float(cells[-1 if len(cells) == 1 else -2])
+    new_lo, new_hi = cap_lo, cap_hi
+    if int(getattr(grid, f'pad_{name}_lo', 0)) == 0 and f'{name}_lo' in walls:
+        face_lo = float(nodes[0])
+        if cap_lo <= face_lo + 1e-6 * cell_lo:
+            new_lo = min(new_lo, float(line[0]) - radius - 2.0 * cell_lo)
+    if int(getattr(grid, f'pad_{name}_hi', 0)) == 0 and f'{name}_hi' in walls:
+        dom_hi = float(domain[ax]) if domain is not None else float(nodes[-1])
+        face_hi = min(float(nodes[-1]), dom_hi)
+        if cap_hi >= face_hi - 1e-6 * cell_hi:
+            new_hi = max(new_hi, float(line[-1]) + radius + 2.0 * cell_hi)
+    if new_lo == cap_lo and new_hi == cap_hi:
+        return shape
+    cx, cy, cz = shape.center
+    mid = 0.5 * (new_lo + new_hi)
+    center = (mid, cy, cz) if ax == 0 else (cx, mid, cz) if ax == 1 else (cx, cy, mid)
+    return Cylinder(center, shape.radius, new_hi - new_lo, shape.axis)
+
+
 def build_cell_table(grid, pec_shapes, *, include_trailing_node=False):
     """Form raw body fractions with both halos and the reader's node-holding band.
 
@@ -109,6 +166,10 @@ def build_cell_table(grid, pec_shapes, *, include_trailing_node=False):
         grid = grid._replace(domain=domain)
     from rfx.geometry.smoothing import _get_sdf_fn
 
+    periodic_axes = getattr(grid, 'periodic_axes', '')
+    pec_walls, pmc_walls = resolve_wall_faces(grid, tuple(a in periodic_axes for a in 'xyz'))
+    walls = pec_walls | pmc_walls
+    axis_nodes = []
     lines, widths, max_widths, sample_lines = [], [], [], []
     lattice: list[tuple[Any, float | None, bool]] = []
     for axis, cells in enumerate(axis_cells):
@@ -118,6 +179,7 @@ def build_cell_table(grid, pec_shapes, *, include_trailing_node=False):
         periodic = 'xyz'[axis] in getattr(grid, 'periodic_axes', '')
         end_width = float(cells[-1 if periodic or len(cells) == 1 else -2])
         nodes = _axis_node_positions(cells, getattr(grid, f'pad_{"xyz"[axis]}_lo'))
+        axis_nodes.append(nodes)
         line = np.concatenate(([nodes[0] - float(cells[0])], nodes, [nodes[-1] + end_width]))
         line = np.concatenate((line, [nodes[-1] + 2 * end_width]))
         admission_line = line if include_trailing_node else line[:-1]
@@ -147,6 +209,9 @@ def build_cell_table(grid, pec_shapes, *, include_trailing_node=False):
     tol = 1e-6 * min(widths)
     carried = []
     for index, shape in enumerate(pec_shapes):
+        shape = _continue_wall_cylinder(
+            grid, shape, axis_nodes, lines, axis_cells, getattr(grid, 'domain', None), walls,
+        )
         fn = _get_sdf_fn(shape)
         if fn is None and isinstance(shape, PolylineWire) and float(shape.radius) < 0.5 * min(widths):
             continue

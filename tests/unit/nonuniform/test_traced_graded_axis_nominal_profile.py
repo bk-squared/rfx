@@ -253,3 +253,22 @@ def test_f_the_padded_nominal_widths_index_like_the_grids_own_widths():
     np.testing.assert_array_equal(seen["interior"], PROF)
     assert seen["y"] is None
     assert nominal_cells(concrete, "x", padded=True) is None
+
+
+@pytest.mark.parametrize("factor,accepted", [(0.5, True), (2., False)])
+def test_nominal_sum_tolerance_on_traced_profile(factor, accepted):
+    import jax
+    import jax.numpy as jnp
+    from rfx.model.graded_admission import admit_nominal_profiles
+
+    nominal = np.full(8, (1. + factor * 1e-9) / 8)
+
+    def admit(profile):
+        admit_nominal_profiles({"x": nominal}, (profile, None, None), domain=(1., 1., 1.))
+        return profile.sum()
+
+    if accepted:
+        jax.make_jaxpr(admit)(jnp.ones(8))
+    else:
+        with pytest.raises(ValueError, match="sums to"):
+            jax.make_jaxpr(admit)(jnp.ones(8))

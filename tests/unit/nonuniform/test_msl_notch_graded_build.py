@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import pytest
 
-from validation.research.multiband_nu import msl_notch_graded as ins
+from tests.unit.nonuniform._multiband import msl_notch_graded as ins
 from tests.crossval.msl_notch_filter import test_msl_notch_filter as case
 
 

@@ -2,7 +2,7 @@
 
 Two layers. The invariants of the line placement are pure arithmetic and run
 in milliseconds. The physics test runs the 2-D fin the rule was measured on
-(`scripts/diagnostics/pec_sheet_edge_offset.py`): a fin drawn at a length that
+(the sheet-edge offset measurement): a fin drawn at a length that
 does not fit the grid, solved on the uniform grid and on the edge-aware
 profile, each held against the fine-mesh reference.
 An earlier fine-mesh reference for a 4.75 mm fin in the 20 x 10 mm PEC box, 2-D TMz, was extrapolated at the tip's measured FIRST order to 19.8525 GHz.
@@ -565,3 +565,10 @@ def test_invalid_ratio_and_end_cells_are_refused_before_construction(monkeypatch
     with pytest.raises(ValueError) as caught:
         edge_aware_profile(0.0, 0.01, 0.001, **kwargs)
     assert str(caught.value) == message
+
+
+def test_profile_nodes_start_at_lo_and_increase():
+    profile = edge_aware_profile(2e-3, 12e-3, 1e-3, boundary_cell=1e-3,
+                                 sheet_edges=[SheetEdge(6.4e-3, -1)])
+    assert profile.nodes[0] == pytest.approx(2e-3)
+    assert np.all(np.diff(profile.nodes) > 0)

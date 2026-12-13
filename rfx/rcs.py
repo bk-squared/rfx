@@ -103,6 +103,13 @@ class ScatteringResponse(NamedTuple):
     incident_spectrum: np.ndarray
     reference_position: np.ndarray
     polarization: str
+    k_hat: object = None
+    e_hat: object = None
+    h_hat: object = None
+    requested_k_hat: object = None
+    angle_error_deg: object = None
+    incident_vector: object = None
+    cross_polar_residual: object = None
 
 
 def compute_rcs_jax(

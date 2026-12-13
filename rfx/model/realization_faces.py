@@ -3,6 +3,7 @@ from dataclasses import replace
 
 
 def interior_rows(rows, record):
+    """An absorber continuation has no independently drawn end."""
     from rfx.model.realization_table import _axis
 
     result = []
@@ -48,7 +49,6 @@ def interior_rows(rows, record):
                     drawn[side] = wall
                     if domain.padding[side]:
                         continued.add(axis.axis + ("-lo" if side == 0 else "-hi"))
-                        # An absorber continuation has no independently drawn end.
                         realized[side] = wall
                 realized[side] = min(max(realized[side], walls[0]), walls[1])
             axes.append(axis if tuple(drawn) == declared and tuple(realized) == axis.bounds_m else

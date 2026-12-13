@@ -3,6 +3,8 @@
 Measure in a fresh process so arrays retained by unrelated tests cannot satisfy
 (or violate) the live-array invariant. No distributed runtime is started: the
 root conftest supplies two virtual CPU devices.
+An earlier measurement using ``_setup_census`` in fresh two-device processes found only material inputs at
+whole-domain x extent.
 """
 
 from rfx.geometry.rasterize_grid import unpadded_high_walls
@@ -45,6 +47,7 @@ def _dispersion_kinds(case):
 
 
 def _build_box(case):
+    """In the lossy case, ``eps_r`` and ``sigma`` vary in space, so a compiler cannot reduce them to scalars."""
     sim = Simulation(
         freq_max=15e9,
         domain=((16 if case == "pad_debye" else 14 if case == "pad" else 15) * 1e-3,
@@ -57,8 +60,6 @@ def _build_box(case):
     if case == "volume":
         sim.add(Box((5e-3, 2e-3, 2e-3), (7e-3, 3e-3, 5e-3)), material="pec")
     elif case == "lossy":
-        # eps_r and sigma vary in space, so a compiler cannot reduce them to
-        # scalars; a captured copy would show up as a per-cell HLO literal.
         sim.add_material("lossy", eps_r=4.4, sigma=0.02)
         sim.add(Box((5e-3, 2e-3, 2e-3), (10e-3, 6e-3, 6e-3)), material="lossy")
     elif case in _DISPERSION_CASES:
@@ -86,10 +87,6 @@ _SETUP_POINTS = ['stage_dispersion_debye_return', 'stage_dispersion_lorentz_retu
                  'realize_materials_return', 'split_entry', 'prepare_end']
 
 
-# Measured on 2991b46e2 immediately before distributed_v2's first cut, using
-# _setup_census and these exact scenes in fresh two-device processes. These
-# are material inputs only; no field, psi, pole state or derived coefficient
-# was present with whole-domain x extent. Keep this independent of setup.
 _SETUP_BASE_ROLES = {
     'pec': ['materials.eps_r', 'materials.sigma', 'materials.mu_r'],
     'cpml': ['materials.eps_r', 'materials.sigma', 'materials.mu_r'],
@@ -141,8 +138,6 @@ def _setup_census(frame, nx):
             for name, child in value.items():
                 visit(child, path + '.' + str(name))
 
-    # Read semantic roots from the runner/setup stack, with material inputs
-    # taking precedence over incidental aliases of the same buffer.
     frames = []
     while frame is not None:
         frames.append(frame)
@@ -157,8 +152,6 @@ def _setup_census(frame, nx):
                 visit(frame.f_locals[name], name)
     records = []
     for value in jax.live_arrays():
-        # Inspect global shape and partitioning without materializing shard
-        # views, which would themselves enter a subsequent live-array census.
         shape = tuple(value.shape)
         whole = len(shape) >= 3 and shape[-3] == nx
         records.append(dict(role=roles.get(id(value), 'unclassified'), shape=shape,
@@ -193,8 +186,6 @@ def _measure_setup(case, *, base=False):
                     and frame.f_back.f_code.co_name == 'prepare_uniform'
                     and frame.f_back.f_globals.get('__name__') == 'rfx.stepping.slab_wrap_uniform'):
                 producer = name + ('_' + frame.f_locals['family'] if name == 'stage_dispersion' else '')
-                # A return event still exposes producer locals, before temporary
-                # whole-domain products can be released on the way to split.
                 samples.append(dict(point=producer + '_return', arrays=_setup_census(frame, nx)))
             elif event == 'call' and name == 'split' and module == 'rfx.stepping.slab_wrap':
                 samples.append(dict(point='split_entry', arrays=_setup_census(frame, nx)))
@@ -237,9 +228,6 @@ def _measure(case, multi_process):
     init_extents = {kind: [] for kind in _dispersion_kinds(case)}
     ghost_checks = []
 
-    # Record every call of the real init functions by their code objects, so
-    # any call path (module attribute, direct import, a helper elsewhere) is
-    # seen. Active during setup only: traced_scan switches it off.
     from rfx.materials.debye import init_debye as _init_debye
     from rfx.materials.lorentz import init_lorentz as _init_lorentz
     init_codes = {_init_debye.__code__: "debye", _init_lorentz.__code__: "lorentz",
@@ -262,8 +250,6 @@ def _measure(case, multi_process):
 
         def run(*entry_args, **entry_kwargs):
             nonlocal boundary_ghosts_true
-            # Inspect the actual PEC mask argument before it becomes a
-            # tracer. Physical-boundary ghost rows must remain False.
             bound = inspect.signature(f).bind(*entry_args, **entry_kwargs).arguments
             mask = (bound.get("pec_mask_arg") if case == "nu" else
                     bound['invariants'].get('pec_edge_masks'))
@@ -273,39 +259,24 @@ def _measure(case, multi_process):
                 for component in masks:
                     slabs = np.asarray(component).reshape(len(devices), -1, *component.shape[1:])
                     boundary_ghosts_true += int(slabs[0, 0].sum() + slabs[-1, -1].sum())
-            # The compiled program itself: a per-cell array that reaches the
-            # scan by any route (closure, dict, host numpy copy, global) is
-            # compiled in as a literal of at least one slab's worth of elements.
             hlo = entry.lower(*entry_args, **entry_kwargs).compile().as_text()
             matches = list(re.finditer(
                 r"(\w+)\[([\d,]*)\](?:\{[^}]*\})?\s+constant\(", hlo))
-            # Every program has scalar constants; none parsed means the HLO
-            # print format changed and this check would pass vacuously.
             hlo_constants_parsed.append(len(matches))
             for match in matches:
                 dims = [int(d) for d in match.group(2).split(",") if d]
                 if dims and int(np.prod(dims)) >= slab_cells:
                     hlo_constants.append((match.group(1), dims))
             result = entry(*entry_args, **entry_kwargs)
-            # Host inspection caches single-device shard views in JAX. Do it
-            # after the live-array scan sample so those inspection-only views
-            # cannot look like retained full-domain multi-pole setup copies.
             for kind in _dispersion_kinds(case):
-                # The wrapped driver receives coefficients already finished
-                # before the scan. Inspect those exact compiled arguments.
                 coeffs = bound['invariants'][kind + '_coeffs']
                 assert all(value is not None for value in (coeffs.ca, coeffs.cb, coeffs.cc))
-                # Rows outside the domain hold a vacuum cell's
-                # coefficients (ca 1, cb dt/eps_0, cc 1/eps_0; Lorentz damping
-                # and restoring 1, c 0 to zero P; Debye pole terms 0)
-                # (float32 arithmetic, as the coefficient builders run it)
                 eps0 = np.float32(EPS_0)
                 vacuum = {"ca": np.float32(1.0), "cb": np.float32(grid.dt) / eps0,
                           "cc": np.float32(1.0) / eps0,
                           "damping": np.float32(1.0), "restoring": np.float32(1.0)}
                 for name, field in zip(coeffs._fields, coeffs):
                     pad = np.float32(vacuum.get(name, 0.0))
-                    # a per-E-component field is an (x, y, z) tuple
                     for arr in jax.tree_util.tree_leaves(field):
                         slabs = np.asarray(arr).reshape(len(devices), -1, nx_local, *grid.shape[1:])
                         for row in (slabs[0, :, 0], slabs[-1, :, -1]):
@@ -318,7 +289,7 @@ def _measure(case, multi_process):
         return run
 
     def traced_scan(body, carry, *args, **kwargs):
-        sys.setprofile(None)  # setup is over; keep the scan trace fast
+        sys.setprofile(None)
         captured = []
         seen = set()
 
@@ -348,24 +319,12 @@ def _measure(case, multi_process):
             if hasattr(value, "__wrapped__"):
                 walk(value.__wrapped__, f"{path}.__wrapped__")
 
-        # Per-cell captures become whole-domain compiled constants on every
-        # device. NU's one-dimensional spacing arrays are intentionally allowed.
         walk(body, "scan")
         per_device = {str(d): 0 for d in devices}
         whole = []
         for arr in jax.live_arrays():
             for shard in arr.addressable_shards:
                 per_device[str(shard.device)] += shard.data.nbytes
-                # Per device, whatever the sharding: a whole-domain array kept
-                # on one device and one replicated onto every device (P())
-                # cost a device the same memory.
-                # An x-sharded array is judged by the spatial extent of its
-                # shard (the last three axes): a correct multi-pole model's
-                # polarization shard (n_poles, nx_local, ny, nz) can hold more
-                # elements than the domain has cells without covering it. A
-                # single-device or replicated array is judged by its element
-                # count, so a device-stacked copy (n_devices, nx_local, ny, nz)
-                # kept on one device is still whole-domain.
                 split = (not arr.sharding.is_fully_replicated
                          and len(arr.sharding.device_set) > 1)
                 spatial = (int(np.prod(shard.data.shape[-3:])) if shard.data.ndim >= 3
@@ -373,8 +332,6 @@ def _measure(case, multi_process):
                 if (spatial if split else shard.data.size) >= cells:
                     whole.append((str(shard.device), arr.shape, str(arr.dtype),
                                   type(arr.sharding).__name__))
-        # Inactive pole families have no array placeholders in the wrapped
-        # carry or its explicit invariants, on either topology.
         invariants = {} if case == 'nu' else body.keywords['invariants']
         placeholder_shapes = {}
         for material in ('debye', 'lorentz'):
@@ -402,7 +359,6 @@ def _measure(case, multi_process):
         slab_wrap.run_steps = observed_run
     runner_jax = SimpleNamespace(**{**vars(jax), "jit": traced_jit})
     if multi_process:
-        # Exercise the multi-process topology without starting jax.distributed.
         runner_jax.process_index = lambda: 1
     runner.jax = runner_jax
     if case == 'nu':
@@ -422,6 +378,7 @@ def _measure(case, multi_process):
     *((case, True) for case in _DISPERSION_CASES),
 ])
 def test_time_loop_holds_only_local_slabs(case, multi_process):
+    """The shared slab convention needs only its existing halo."""
     env = {**os.environ, "JAX_PLATFORMS": "cpu",
            "XLA_FLAGS": "--xla_force_host_platform_device_count=2",
            "PYTHONPATH": str(Path(__file__).resolve().parents[3])}
@@ -450,7 +407,6 @@ def test_time_loop_holds_only_local_slabs(case, multi_process):
             assert np.prod(shape) <= 2, f"per-cell placeholder {name}: {shape}"
         for kind in kinds:
             extents = record["init_extents"][kind]
-            # The shared slab convention needs only its existing halo.
             assert extents and max(extents) <= record["nx_local"], (
                 f"whole-domain {kind} initialization: {extents}; nx_local={record['nx_local']}")
         assert len(record["ghost_checks"]) == (5 if "debye" in kinds else 0) + (6 if "lorentz" in kinds else 0)
@@ -528,7 +484,8 @@ def test_direct_slabs_bit_identical_on_three_and_four_devices():
     assert "MANY_DEVICE_SLABS_OK 30" in run.stdout, run.stdout
 
 def test_direct_slabs_callback_only_builds_addressable_shards(monkeypatch):
-    """Emulate rank 1's callback index; fail if rank 0 is staged as well."""
+    """Emulate rank 1's callback index; fail if rank 0 is staged as well.
+    The callback stub omits ``dtype`` to match JAX 0.4.33's ``make_array_from_callback`` signature."""
     values = jnp.arange(8 * 3 * 4, dtype=jnp.float32).reshape(8, 3, 4)
     seen = []
     reads = []
@@ -542,9 +499,6 @@ def test_direct_slabs_callback_only_builds_addressable_shards(monkeypatch):
             reads.append(index)
             return values[index]
 
-    # Same signature as jax 0.4.33's make_array_from_callback (the VESSL image):
-    # no ``dtype`` parameter, which arrived only after jax 0.5.0. Passing one
-    # from shard_x_slabs would fail there, and fails here.
     def local_callback(shape, sharding, callback):
         assert shape == (12, 3, 4)
         index = (slice(6, 12), slice(None), slice(None))
@@ -604,7 +558,6 @@ def _direct_dispersion_slabs():
                 (debye, lorentz), (init_debye, init_lorentz),
                 (nu.shard_debye_coeffs_x_slab, nu.shard_lorentz_coeffs_x_slab),
                 (nu.shard_debye_state_x_slab, nu.shard_lorentz_state_x_slab), actual):
-            # This raw-array fixture has no wall face.
             coeffs, state = init(spec[0], materials, dt, mask=masks, high_wall=(False,) * 3)
             expected = split_c(coeffs, sg, mesh), split_s(state, sg, mesh)
             got = _completed_slabs(got, placed, sg, dt, mesh)
@@ -656,12 +609,11 @@ def _addressable_dispersion_slabs():
 
 
 @pytest.mark.parametrize("mode,marker", [
-    # 36 coefficient/state arrays x (2 + 3 + 4) devices x 2 pads x 2 pole
-    # counts.
     ("direct_dispersion", "DISPERSION_SLABS_OK 1296"),
     ("addressable_dispersion", "ADDRESSABLE_DISPERSION_OK"),
 ])
 def test_dispersion_slabs_in_subprocess(mode, marker):
+    """The 1296 checks count 36 coefficient/state arrays x (2 + 3 + 4) devices x 2 pads x 2 pole counts."""
     env = {**os.environ, "JAX_PLATFORMS": "cpu",
            "XLA_FLAGS": "--xla_force_host_platform_device_count=4",
            "PYTHONPATH": str(Path(__file__).resolve().parents[3])}
@@ -882,7 +834,5 @@ if __name__ == "__main__":
         _addressable_dispersion_slabs()
     else:
         import gc
-        # The census must not depend on when the cyclic collector runs: a whole-domain
-        # array held only by a reference cycle stays alive here and fails the census (#2769).
         gc.disable()
         _measure(sys.argv[1], bool(int(sys.argv[2])))

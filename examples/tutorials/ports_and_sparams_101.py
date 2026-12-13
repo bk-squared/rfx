@@ -72,7 +72,7 @@ def run_generic_s11(*, add_component: bool) -> np.ndarray:
     sim = build_generic_port_demo(add_component=add_component)
 
     report = sim.preflight()
-    if any(issue.code != "thin_absorber" for issue in report):
+    if any(issue.code not in ("thin_absorber", "lumped.terminal_missing_contact") for issue in report):
         raise RuntimeError("Generic-port setup has unexpected advisories")
 
     result = sim.run(
@@ -278,8 +278,8 @@ def main() -> None:
     coaxial = build_coaxial_port()
     coaxial_report = coaxial.preflight()
     coaxial_route = coaxial.preflight_sparameters(calculator="coaxial")
-    expected_build_only_advisory = bool(coaxial_report.by_code("no_sources"))
-    print(f"Coax build-only advisory observed: {expected_build_only_advisory}")
+    coaxial_source_detected = not bool(coaxial_report.by_code("no_sources"))
+    print(f"Coax source detected: {coaxial_source_detected}")
     print(f"Coaxial port setup ready: {not len(coaxial_route)}")
 
 

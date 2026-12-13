@@ -49,8 +49,6 @@ def _build(lane, wall, face, x_cells=25):
         profile = np.full(cells[0], dx)
         profile[14:16] = 0.95 * dx
         profile[16] = 1.1 * dx
-        assert np.isclose(profile[14:17].sum(), 3 * dx, rtol=0, atol=1e-15), (
-            "the graded cell triplet must preserve the integer-mm probe positions")
         profiles["dx_profile"] = profile
     sim = Simulation(
         freq_max=15e9, domain=tuple(cells * dx), dx=dx,

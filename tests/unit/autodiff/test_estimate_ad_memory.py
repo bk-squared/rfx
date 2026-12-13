@@ -1899,3 +1899,16 @@ def test_plan_ad_memory_records_warmup_metadata():
     assert baseline.full_ad_fits is False
     assert warm_only.selected_estimate.ad_active_steps == 1_000
     assert warm_only.checkpoint_every is None or warm_only.checkpoint_every < baseline.checkpoint_every
+
+
+def test_static_accounting_float32_fields_and_ntff_faces():
+    sim = _graded_uniform_sim()
+    grid = sim._build_nonuniform_grid()
+    nx, ny, nz = grid.shape
+    sim.add_ntff_box((1e-3, 1e-3, 1e-3), (9e-3, 9e-3, 4e-3), n_freqs=3)
+    accounting = sim._ad_memory_static_accounting()
+    assert accounting['field_bytes'] == nx * ny * nz * 6 * 4
+    assert accounting['material_bytes'] == nx * ny * nz * 6 * 4
+    expected = 2 * (nx * ny + ny * nz + nx * nz) * 3 * 6 * 8
+    assert accounting['ntff_bytes'] == expected
+    assert sim.estimate_ad_memory(n_steps=120).ntff_dft_gb == expected * 1e-9

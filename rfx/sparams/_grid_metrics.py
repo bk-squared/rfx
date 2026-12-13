@@ -29,16 +29,6 @@ def absorber_depth(grid, axis, side, n_cells):
     return float(pad.sum())
 
 
-def junction_absorber_depth(grid, axis, default_cells):
-    """Thinnest active propagation pad, including per-face layer overrides."""
-    depths = []
-    for side in ("lo", "hi"):
-        n = int(getattr(grid, f"pad_{axis}_{side}", default_cells))
-        if n > 0:
-            depths.append(absorber_depth(grid, axis, side, n))
-    return min(depths, default=float("inf"))
-
-
 def _calculator_source_plane(grid, port):
     """Keep the calculator's derived half-cell source on its original node.
 

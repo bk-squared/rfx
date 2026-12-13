@@ -510,7 +510,7 @@ def test_pec_short_s11_with_conformal_face_pec():
     corrected one. That is the amplifying direction of the #1043 inequality.
 
     Measured across record length, which is the independent axis that settles
-    it (``scripts/diagnostics/cpml_subpixel_stability/f1_pec_short_gate.py``):
+    it (the f1 pec short gate investigation):
 
     ====== ======================== ========================
     periods  pre-fix |S11| range      this tree |S11| range
@@ -866,3 +866,13 @@ def test_guardrail_conformal_normalize_no_longer_warns():
         "PR #1047 because the NaN it names no longer happens; see the note "
         "where it stood in rfx/sparams/waveguide.py."
     )
+
+
+def test_conformal_origin_wall_does_not_cut_the_first_cell():
+    from rfx.geometry.conformal import compute_conformal_weights_sdf
+
+    sim = _wr90_sim(conformal=True)
+    grid = sim._build_grid()
+    _, _, _, _, pec_shapes, _, _ = sim._assemble_materials(grid)
+    _, w_ey, _ = compute_conformal_weights_sdf(grid, pec_shapes)
+    assert float(w_ey[grid.shape[0] // 2, 0, grid.shape[2] // 2]) == pytest.approx(1.)

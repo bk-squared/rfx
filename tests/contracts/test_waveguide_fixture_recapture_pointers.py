@@ -12,8 +12,7 @@ from pathlib import Path
 import pytest
 
 REPO = Path(__file__).resolve().parents[2]
-sys.path.insert(0, str(REPO / "scripts" / "diagnostics"))
-from _fixture_recapture import RECAPTURE_NOTE_KEY
+from tests._fixture_recapture import RECAPTURE_NOTE_KEY
 
 FIXTURES = sorted(REPO.glob("tests/fixtures/waveguide_*/*.json"))
 PRIVATE_PREFIXES = ("/root/", "/home/", "~/", "/Users/")

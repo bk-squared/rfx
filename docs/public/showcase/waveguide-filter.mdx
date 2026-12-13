@@ -50,8 +50,7 @@ stays inside the mask on all three. On the finest mesh the worst passband |S11| 
 
 ## How it was checked
 
-The checks below and their thresholds were fixed before any run, in §2.5 of the
-[pre-declaration](https://github.com/bk-squared/rfx/blob/main/docs/design_notes/20261004_showcase_lens_filter_predeclaration.md).
+The checks below and their thresholds were fixed before any run.
 
 - **Gradient against central differences** at the start: 4.8×10⁻³, 2.3×10⁻³ and
   9×10⁻⁵ on the three judged pixels.
@@ -87,5 +86,4 @@ python scripts/showcase/design_filter.py --stage describe --out out/filter   # b
 The full stages need a GPU. A `--stage trial` run comes first; the descent is
 `--stage main --record <trial output> --out <new folder> --start S1 --iterations 400 --y-uniform`,
 and `--stage resolve --record <main output> --out <new folder>` solves its final
-design again on the three meshes. `scripts/vessl_showcase_filter.yaml` is the lab's
-cluster job file, with the pinned package versions.
+design again on the three meshes.

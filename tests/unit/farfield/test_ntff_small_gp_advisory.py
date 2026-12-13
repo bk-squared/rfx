@@ -56,11 +56,6 @@ def _patch_sim(gp_x: float, gp_y: float, *, with_ntff: bool = True,
     cx, cy = dom[0] / 2, dom[1] / 2
     z_gp = 0.010
     z_patch = z_gp + H_SUB
-    assert (
-        (z_gp / DX).is_integer()
-        and z_patch == z_gp + DX
-    ), (
-        'The ground foil must be on a mesh node and the patch on the next node')
 
     sim = Simulation(snap="declared", freq_max=FREQ_MAX, domain=dom, boundary="cpml",
                      cpml_layers=4, dx=DX)

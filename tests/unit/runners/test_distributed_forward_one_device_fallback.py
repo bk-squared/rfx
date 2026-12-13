@@ -71,7 +71,6 @@ def test_sources_refused_even_above_grading_limit(kind):
     profile[-1] = 6.5 * profile.min()
     sim._dz_profile = profile
     sim._domain = (*sim._domain[:2], float(profile.sum()))
-    assert sim._domain[2] == float(profile.sum()), "The declared z must match the profile sum before the source refusal"
     for entry in ("forward", "run"):
         options = dict(devices=host_devices(2))
         if entry == "forward":

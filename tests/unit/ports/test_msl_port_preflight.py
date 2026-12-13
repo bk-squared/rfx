@@ -797,8 +797,7 @@ def test_gap_advisory_preserves_its_historical_heuristic_value():
     from rfx.sources.msl_eigenmode import hammerstad_jensen_z0_eps_eff as hj
 
     anchor = json.loads(
-        (Path(__file__).resolve().parents[3] / "scripts" / "diagnostics"
-         / "msl_z0_bias_floor_sweep"
+        (Path(__file__).resolve().parents[3] / "tests" / "fixtures" / "msl_z0_bias_floor_sweep"
          / "msl_z0_bias_floor_sweep_realized_anchor.json").read_text("utf-8")
     )
     row = next(r for r in anchor["rows"] if r["label"] == "misaligned 60um")

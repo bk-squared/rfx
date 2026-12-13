@@ -85,7 +85,7 @@ def msl_modal_voltage(ez_plane, *, j_centre: int, k_lo: int, k_hi: int,
     The BISECTING mesh (dx = 80 µm, the mesh class this span anchoring
     actually changes behaviour on) has since been measured too, on a
     properly terminated two-port fixture (
-    ``scripts/diagnostics/msl_vi_flux_oracle.py`` + its committed JSON):
+    the V/I-versus-flux oracle + its committed JSON):
     HELD, ratio 1.0105-1.0118, 30/30 admissible cells. An earlier
     unterminated single-port reading of this same identity on the
     bisecting mesh read low (0.54-0.69) for two compounding,
@@ -243,7 +243,7 @@ def _assemble_mixed_power_wave_s(
        single-ratio rule the pure-MSL lane replaced with the multi-drive
        solve ``S = B·A⁻¹``. That much is still true of the code below.
 
-       ``scripts/diagnostics/i517_mixed_solve_vs_ratio_measurement.py`` and its JSON refute the claim that the
+       the i517 mixed solve vs ratio measurement investigation and its JSON refute the claim that the
        passive port's echo contaminates the driven-MSL diagonal and propagates into the DEFAULT flux channel via
        ``P_inc = P_net / (1 - |S_jj|^2)``. The mixed lane's passive side is a
        lumped/wire port CELL, and that cell is structurally one-phasor: its
@@ -526,10 +526,9 @@ def _assemble_coaxial_two_port_from_voltages(
     :meth:`compute_coaxial_two_port` builds, where each port's own feed sits
     exterior of its own probe array — on the scattered-only side of that
     drive's own TFSF boundary, so ``load_below`` evaluates False for the top
-    array and True for the bottom array. The derivation (global "A-branch
-    travels -z / B-branch travels +z" convention, applied per port's own
-    "into/out of the network" direction) is in ``docs/design_notes/
-    i489_stage2_two_port_fdtd_predeclaration.md``. This is NOT a general
+    array and True for the bottom array. The global convention is A-branch
+    travels -z / B-branch travels +z, applied per port's own
+    "into/out of the network" direction. This is NOT a general
     fact of the extractor — a different feed placement would need a
     different mapping.
 

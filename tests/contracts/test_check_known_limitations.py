@@ -211,3 +211,11 @@ def test_pending_new_issue_fails_cli(tmp_path):
     result = run_check(tmp_path, '## A\nTracker: TODO-NEW-ISSUE (silent gradient error)\n')
     assert result.returncode == 1
     assert 'a maintainer must open a tracker' in result.stdout
+
+
+def test_a_heading_below_the_final_section_fails(tmp_path):
+    """An entry appended under 'What this page is not' is never audited, so it fails."""
+    body = '## A\nTracker: #8\n\n## What this page is not\n\nText.\n\n### B\n\nNo tracker.\n'
+    result = run_check(tmp_path, body, closing='', opened='8')
+    assert result.returncode == 1
+    assert "B: heading below 'What this page is not'" in result.stdout

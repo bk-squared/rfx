@@ -12,12 +12,13 @@ There is no port or absorbing boundary in this model.
 ## Install and run
 
 ```bash
-pip install "rfx-fdtd>=2.0"
+pip install rfx-fdtd
 ```
 
+Version 2.3.0 is on PyPI and is published as a
+[GitHub release](https://github.com/bk-squared/rfx/releases/tag/v2.3.0).
 Select the documentation version matching your installation using the version
-links above. For this development documentation, install the source revision
-identified there if you need its exact API.
+links above.
 
 Copy the following into a Python file and run it. This block is generated from
 the repository's `examples/quickstart/hello_world.py`; its builder and execution
@@ -66,7 +67,7 @@ print(result.time_series.shape)
 
 The model is a 20 mm vacuum cube with perfectly conducting (PEC) walls and 2 mm
 cells. Positions and dimensions are in metres. The waveform's centre frequency
-is in hertz, and `amplitude_kind="current"` makes the excitation a current in amperes.
+is in hertz. With `amplitude_kind="current"`, the waveform amplitude is a current moment in A·m (a current times the length it flows along).
 
 `result.time_series` has shape `(120, 1)`: one row per time step, one column per
 probe. The probe is two cells away from the source. `result.dt` is the time

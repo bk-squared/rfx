@@ -118,14 +118,15 @@ def stage_dispersion_slabs(materials, dt, debye_spec, lorentz_spec,
             masks)
         out.append(stage_slab_pole_coeffs(
             poles, masks, dt, kind, sharding.mesh, nx_per, nx,
-            (n_devices * (nx_per + 2 * ghost),) + materials.eps_r.shape[1:], high_wall=high_wall))
+            (n_devices * (nx_per + 2 * ghost),) + materials.eps_r.shape[1:], high_wall=high_wall,
+            field_dtype=materials.eps_r.dtype))
     return tuple(out)
 
 
 from rfx.model.electric_metrics import slab_cell_sizes, slab_metric_kwargs
 
 
-def stage_slab_pole_coeffs(poles, masks, dt, kind, mesh, nx_per, nx, shape, *, high_wall, grid=None):
+def stage_slab_pole_coeffs(poles, masks, dt, kind, mesh, nx_per, nx, shape, *, high_wall, grid=None, field_dtype=jnp.float32):
     """Fixed ADE terms and zero carry; E coefficient slots stay ``None``.
 
     The compiled setup contains only pole-mask means and their fixed ADE
@@ -150,7 +151,7 @@ def stage_slab_pole_coeffs(poles, masks, dt, kind, mesh, nx_per, nx, shape, *, h
     state_type = DebyeState if kind == "debye" else LorentzState
     return stage_poles(local, masks, Slab(nx, mesh.size), shape[1:], mesh=mesh,
                        n_poles=len(poles), state_type=state_type,
-                       dtype=ade_state_dtype(), kind=kind)
+                       dtype=ade_state_dtype(field_dtype), kind=kind)
 
 
 

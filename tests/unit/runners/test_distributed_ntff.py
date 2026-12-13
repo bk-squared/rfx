@@ -12,6 +12,7 @@ from rfx import Simulation
 from rfx.antenna import antenna_gain
 from rfx.measurement.farfield import compute_far_field
 from rfx.geometry import Box
+from tests._multi_device_scene import host_devices
 
 PER_ARRAY_PEAK_RELATIVE_BAR = 5e-5
 BAR = PER_ARRAY_PEAK_RELATIVE_BAR
@@ -84,13 +85,14 @@ def _compare(actual, reference, case):
 
 def _parity(case, n_devices=2):
     """Users' PEC far fields are refused."""
+    devices = host_devices(n_devices)
     sim = _model(case, n_devices)
     kwargs = dict(n_steps=160, skip_preflight=True)
     with pytest.MonkeyPatch.context() as patch:
         if case != "cpml":
             patch.setattr("rfx.boundaries.features.refuse_ntff_reflecting_faces", lambda *args, **kwargs: None)
         reference = sim.run(**kwargs)
-        actual = sim.run(devices=jax.devices("cpu")[:n_devices], **kwargs)
+        actual = sim.run(devices=devices, **kwargs)
     if case == "x_hi_padded":
         assert actual.ntff_box.i_hi == (actual.grid.shape[0] + n_devices - 1) // n_devices
     print(f"devices={n_devices} case={case}")
@@ -158,6 +160,7 @@ def test_mutation_h_update_skips_ghost_rows(monkeypatch):
 
 
 def _patch_parity(n_devices=2):
+    devices = host_devices(n_devices)
     sim = Simulation(freq_max=10e9, domain=(16e-3, 12e-3, 8e-3),
                      dx=1e-3, boundary="cpml", cpml_layers=2)
     sim.add_material("substrate", eps_r=2.2)
@@ -170,7 +173,7 @@ def _patch_parity(n_devices=2):
     kwargs = dict(n_steps=160, skip_preflight=True, compute_s_params=True,
                   s_param_freqs=np.array([3e9, 5e9, 7e9]), s_param_n_steps=320)
     reference = sim.run(**kwargs)
-    actual = sim.run(devices=jax.devices("cpu")[:n_devices], **kwargs)
+    actual = sim.run(devices=devices, **kwargs)
     print(f"devices={n_devices} case=patch")
     _compare(actual, reference, "patch")
     error = _error(actual.s_params, reference.s_params)

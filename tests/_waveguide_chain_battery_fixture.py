@@ -3,10 +3,7 @@
 This module constructs the ``Simulation`` for one ``(dut, dx)`` cell of the
 battery and never runs it. It exists so that the geometry, the ladder, the
 port/probe/reference planes, the drive and the absorber are fixed in one
-importable place BEFORE the first S-parameter is measured — the
-pre-declaration lives in
-``docs/design_notes/waveguide_chain_battery_predeclaration.md`` and every
-number here is restated there with its derivation.
+importable place BEFORE the first S-parameter is measured.
 
 Consumers:
 
