@@ -65,6 +65,7 @@ def test_polarization_box_is_exact_pole_reach(model, kind):
         coupling = coeffs.c
     expected = numpy_bounds(masks, shape, periodic)
     assert state.box.bounds == expected
+    assert not jax.tree.leaves(state.box)
     assert state.px.shape == (len(masks),) + tuple(b - a for a, b in expected)
     inside = np.zeros(shape, bool)
     inside[tuple(slice(a, b) for a, b in expected)] = True
