@@ -1232,8 +1232,7 @@ def _refuse_ntff_traced_lane(sim, *, distributed=False):
     if (sim._ntff is not None and (distributed or sim._refinement is not None)
             and any(is_tracer(x) for x in jax.tree_util.tree_leaves(profiles))):
         from rfx._traced_refusal import TracedStructureRefusal
-        raise TracedStructureRefusal(
-            'ntff:traced-graded-axis: traced NTFF requires one device without subgridding')
+        raise TracedStructureRefusal('ntff:traced-graded-axis: traced NTFF requires one device without subgridding')
 
 
 def admit_forward_entry(sim, args) -> None:
