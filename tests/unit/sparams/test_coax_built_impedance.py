@@ -135,8 +135,7 @@ def test_two_port_returned_s11_uses_reported_built_impedance(monkeypatch):
     monkeypatch.setattr(lane, "_assemble_coaxial_two_port_from_voltages", assemble)
     references = _capture_independent_source_impedances(monkeypatch)
     result = _build_small_two_port_sim().compute_coaxial_two_port(
-        n_steps=10, freqs=np.array([6e9, 8e9, 10e9]), probe_count=3,
-        probe_start_cells=4, probe_spacing_cells=2)
+        n_steps=10, freqs=np.array([6e9, 8e9, 10e9]), probe_count=12)
     assert np.all(result.reference_impedances == 50)
     np.testing.assert_allclose(result.line_impedances[0], result.line_impedances[1])
     assert len(references) == 2
