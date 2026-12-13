@@ -147,6 +147,11 @@ def run_nonuniform(
     del materials
     step_fn = setup.step_fn
     carry_init = setup.carry_init
+    if debye is not None or lorentz is not None:
+        from rfx.stepping.pole_support import scan_factors
+        inv = setup.invariants
+        factors = scan_factors(inv["debye_coeffs"], inv["lorentz_coeffs"], carry_init, setup.step_fn_inv.context.dt)
+        step_fn = partial(setup.step_fn_inv, invariants={**inv, **factors})
     init_plane_records(carry_init, dft_planes, record_dft, n_steps)
     init_graded_records(carry_init, n_steps, setup)
     src_waveforms = setup.src_waveforms

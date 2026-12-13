@@ -27,9 +27,9 @@ def scene(n, model, widths=None):
     sim = Simulation(freq_max=18e9, domain=(n * .001,) * 3, dx=.001,
                      boundary='cpml', cpml_layers=4, **options)
     poles = {}
-    if model == 'debye':
+    if model in ('debye', 'mixed'):
         poles['debye_poles'] = [DebyePole(2., 1e-10)]
-    if model == 'lorentz':
+    if model in ('lorentz', 'mixed'):
         poles['lorentz_poles'] = [lorentz_pole(2., 1e10, 1e9)]
     if model == 'drude':
         poles['lorentz_poles'] = [drude_pole(1e10, 1e9)]
@@ -87,7 +87,7 @@ def counts(model, graded, differentiated):
 @pytest.mark.parametrize('differentiated', (False, True))
 def test_poles_add_no_domain_carry_or_copy(graded, differentiated):
     bare = counts(None, graded, differentiated)
-    for model in ('debye', 'lorentz', 'drude'):
+    for model in ('debye', 'lorentz', 'drude', 'mixed'):
         pole = counts(model, graded, differentiated)
         print(graded, model, bare, pole, file=sys.stderr)
         assert len(pole) == len(bare)

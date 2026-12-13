@@ -732,7 +732,7 @@ def _build_step_setup(
 
 def make_core_step(ctx: _StepContext, invariants: dict | None = None,
                    *, design_hook=None, hooks=None, measurement=None, dtype=None,
-                   lumped_rlc_admission=None):
+                   lumped_rlc_admission=None, pole_states=None):
     """Compose the uniform step; retain the runner and adjoint call signatures.
 
     Returns ``core_step(carry, step_idx, src_vals, mag_src_vals)`` yielding
@@ -747,6 +747,11 @@ def make_core_step(ctx: _StepContext, invariants: dict | None = None,
         invariants = (core_step_invariants(ctx, **admission_kwargs) if measurement is None else
                       core_step_invariants(ctx, measurement=measurement, dtype=dtype,
                                            **admission_kwargs))
+    if pole_states is not None:
+        from rfx.stepping.pole_support import scan_factors
+        padded = invariants["ctx"]
+        factors = scan_factors(padded.debye_coeffs, padded.lorentz_coeffs, pole_states, padded.dt)
+        invariants = dict(invariants, ctx=replace(padded, **factors))
     return make_uniform_step(invariants["ctx"], invariants,
                              design_hook=design_hook, hooks=hooks)
 

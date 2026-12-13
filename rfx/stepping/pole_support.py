@@ -1,4 +1,5 @@
 """Polarization corrections on independent Debye and Lorentz support boxes."""
+import jax
 import jax.numpy as jnp
 
 from rfx.materials.debye import per_component
@@ -6,6 +7,38 @@ from rfx.materials.debye import per_component
 
 def region(box):
     return () if box is None else box.slices
+
+
+def local_factor(value, box):
+    """Read a prepared scan factor or slice a full factor for a direct step."""
+    if box is None or value.shape[-3:] == box.shape:
+        return value
+    return value[(Ellipsis,) + box.slices]
+
+
+def scan_factors(dc, lc, carry, dt):
+    """Slice outside scan so transposition accumulates only local cotangents.
+
+    Ca and Cb still drive the full field. For mixed media the common
+    denominator needs both full grids before either coupling is cropped.
+    """
+    from rfx.model.dispersive_poles import CombinedDebyeCoeffs, mixed_e_component_coeffs
+
+    def crop(coeffs, key, names):
+        box = carry[key].box
+        return coeffs._replace(**{
+            name: jax.tree.map(lambda a: local_factor(a, box), getattr(coeffs, name))
+            for name in names})
+
+    if dc is not None and lc is not None:
+        ca, cb, cd, cl = zip(*(mixed_e_component_coeffs(dc, lc, c, dt) for c in range(3)))
+        dc = CombinedDebyeCoeffs(ca, cb, cd, dc.alpha, dc.beta)
+        lc = lc._replace(cc=cl)
+    if dc is not None:
+        dc = crop(dc, 'debye', ('alpha', 'beta', 'cc'))
+    if lc is not None:
+        lc = crop(lc, 'lorentz', ('damping', 'restoring', 'c', 'cc'))
+    return dict(debye_coeffs=dc, lorentz_coeffs=lc)
 
 
 def expand(value, box, shape):
@@ -16,7 +49,7 @@ def expand(value, box, shape):
 
 
 def correction(cc, p, box, shape):
-    return expand(jnp.sum(cc[(Ellipsis,) + region(box)] * p, axis=0), box, shape)
+    return expand(jnp.sum(local_factor(cc, box) * p, axis=0), box, shape)
 
 
 def mixed_box_component(dc, lc, comp, dt, old, curl, pd, dv, db, lb, fdtype, pdtype):
@@ -24,11 +57,10 @@ def mixed_box_component(dc, lc, comp, dt, old, curl, pd, dv, db, lb, fdtype, pdt
     from rfx.materials.lorentz import mixed_e_component_coeffs
     ca, cb, cc_d, cc_l = mixed_e_component_coeffs(dc, lc, comp, dt)
     e = (ca * old + cb * curl + correction(cc_d, pd, db, old.shape)
-         - expand(cc_l[region(lb)] * dv, lb, old.shape)).astype(fdtype)
+         - expand(local_factor(cc_l, lb) * dv, lb, old.shape)).astype(fdtype)
     s = region(db)
-    ps = (Ellipsis,) + s
     beta = per_component(dc.beta, 'beta')[comp]
-    p = dc.alpha[ps] * pd + beta[ps] * (e[s][None] + old[s][None])
+    p = local_factor(dc.alpha, db) * pd + local_factor(beta, db) * (e[s][None] + old[s][None])
     return e, p.astype(pdtype)
 
 

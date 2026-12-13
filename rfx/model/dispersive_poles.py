@@ -551,6 +551,10 @@ def init_lorentz(
     return coeffs, state
 
 
+class CombinedDebyeCoeffs(DebyeCoeffs):
+    """Mixed E factors already evaluated for the scan, including the shared curl."""
+
+
 def mixed_e_component_coeffs(debye_coeffs, lorentz_coeffs, comp: int, dt):
     """``(ca, cb, cc_debye, cc_lorentz)`` of the combined Debye + Lorentz E
     update for component ``comp`` (each from that component's own
@@ -560,6 +564,9 @@ def mixed_e_component_coeffs(debye_coeffs, lorentz_coeffs, comp: int, dt):
     the Debye γ: the Debye P^{n+1} is implicit in E^{n+1}, the Lorentz one
     explicit in E^n.
     """
+    if isinstance(debye_coeffs, CombinedDebyeCoeffs):
+        return (debye_coeffs.ca[comp], debye_coeffs.cb[comp],
+                debye_coeffs.cc[comp], lorentz_coeffs.cc[comp])
     return si_value_eps_r_grad(
         _mixed_e_coeffs_si, _mixed_e_coeffs_eps_r,
         per_component(debye_coeffs.beta, "beta")[comp], debye_coeffs.alpha,
