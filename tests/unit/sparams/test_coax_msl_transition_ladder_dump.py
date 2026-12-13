@@ -47,7 +47,7 @@ from test_coax_msl_transition import (  # noqa: E402
     Y_C,
 )
 from tests._coax_msl_instrument_fixture import (  # noqa: E402
-    build_instrument_junction, instrument_kwargs,
+    DOMAIN, GROUND, TRACE, build_instrument_junction, instrument_kwargs,
 )
 from rfx.api._sparams import (  # noqa: E402
     _assemble_coax_msl_transition_from_voltages,
@@ -57,7 +57,7 @@ from tests.unit.sparams.test_coax_built_impedance import (  # noqa: E402
     _capture_independent_source_impedances,
 )
 
-N_STEPS = 200
+N_STEPS = 2000
 
 _NUMERIC_FIELDS = (
     "s_params", "freqs", "reference_planes", "z0_ref", "cond_a",
@@ -77,14 +77,14 @@ def _ladder_dump_scratch_flux_entries():
     """
     from rfx.api import Simulation as _Sim
 
-    scratch = _Sim(freq_max=FREQ_MAX_2, domain=(LX_2, LY, LZ_2), dx=DX,
+    scratch = _Sim(freq_max=FREQ_MAX_2, domain=DOMAIN, dx=DX,
                    boundary="cpml")
     scratch.add_flux_monitor(
         axis="x", coordinate=2.2e-3, freqs=FREQS_2,
-        size=(1.2e-3, 0.7e-3), center=(Y_C, 2.8e-3), name="xplane_aperture",
+        size=(1.2e-3, 0.7e-3), center=(Y_C, TRACE), name="xplane_aperture",
     )
     scratch.add_flux_monitor(
-        axis="z", coordinate=3.0e-3, freqs=FREQS_2,
+        axis="z", coordinate=GROUND+0.5e-3, freqs=FREQS_2,
         size=(1.3e-3, 1.2e-3), center=(2.15e-3, Y_C), name="ztop_patch",
     )
     return scratch._flux_monitors
@@ -209,7 +209,7 @@ def test_ladder_dump_schema_matches_the_documented_contract(_abc):
     n_f = len(on.freqs)
     n_coax = d["coax_ladder_z_m"].shape[0]
     n_msl = d["msl_ladder_x_m"].shape[0]
-    assert (n_coax, n_msl) == (6, 9)
+    assert (n_coax, n_msl) == (12, 9)
     assert d["coax_ladder_v"].shape == (2, n_coax, n_f)
     assert d["msl_ladder_v"].shape == (2, n_msl, n_f)
     assert d["coax_ladder_v"].dtype == np.complex128

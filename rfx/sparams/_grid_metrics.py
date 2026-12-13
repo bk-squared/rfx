@@ -39,21 +39,6 @@ def junction_absorber_depth(grid, axis, default_cells):
     return min(depths, default=float("inf"))
 
 
-def _calculator_source_plane(grid, port):
-    """Keep the calculator's derived half-cell source on its original node.
-
-    This is an internal one-cell descriptor, not a declared coordinate.
-    Preserve its float64 half-to-even arithmetic independently of the
-    declared-coordinate tie rule.
-
-    The returned index assumes a uniform z axis, which the coax calculators require.
-    """
-    direction = 1 if port.face == "bottom" else -1
-    centre = port.position[2] + direction * port.pin_length / 2.0
-    dz = float(grid.cells(2)[0])
-    return int(round(centre / dz)) + grid.pad_z_lo
-
-
 def _msl_axis_spacing(grid, axis: int):
     """Cell spacing along one grid axis, and whether that axis is GRADED.
 

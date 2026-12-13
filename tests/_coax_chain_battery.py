@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import functools
+from types import SimpleNamespace
 
 import math
 
@@ -23,11 +24,11 @@ from rfx.sources.coaxial_port import (
 
 C0 = 299792458.0
 
-DOMAIN_TWOPORT = (0.008, 0.008, 0.060)
+DOMAIN_TWOPORT = (0.008, 0.008, 0.080)
 
-DOMAIN_ONEPORT = (0.008, 0.008, 0.040)
+DOMAIN_ONEPORT = (0.008, 0.008, 0.080)
 
-FREQ_MAX = 40.0e9
+FREQ_MAX = 20.0e9
 
 CPML_LAYERS = 16
 
@@ -51,10 +52,6 @@ DRIVES = {
 DEFAULT_DRIVE = "fixture"
 
 PROBE_COUNT = 12
-
-PROBE_START_CELLS = 8
-
-PROBE_SPACING_CELLS = 4
 
 DUT_OFFSET_CELLS = 4
 
@@ -108,7 +105,7 @@ def dx_of(rung: int) -> float:
 def port_radii() -> tuple[float, float]:
     """The registered port's radii, read from the API's own defaults."""
     sim = Simulation(freq_max=FREQ_MAX, domain=DOMAIN_TWOPORT, boundary="cpml")
-    sim.add_coaxial_port((0.004, 0.004, 0.020), face="top", pin_length=5.0e-3)
+    sim.add_coaxial_port((0.004, 0.004, DOMAIN_TWOPORT[2] / 2), face="top", pin_length=5.0e-3)
     p = sim._coaxial_ports[0]
     return float(p.pin_radius), float(p.outer_radius)
 
@@ -145,6 +142,9 @@ def declared(rung: int, dut: str,
     if domain is None:
         domain = DOMAIN_TWOPORT if dut in TWO_PORT_DUTS else DOMAIN_ONEPORT
     z_tem = coaxial_tem_characteristic_impedance(a, b)
+    from rfx.model.coax_planes import coax_plane_rule
+    rule = coax_plane_rule(inner_radius=a, outer_radius=b, eps_r=PTFE_EPS_R,
+                           dz=dx, freq_max=FREQ_MAX)
     rec = {
         "dut": dut,
         "lane": "two_port" if dut in TWO_PORT_DUTS else "one_port",
@@ -161,8 +161,8 @@ def declared(rung: int, dut: str,
         "fill_eps_r": float(PTFE_EPS_R),
         "z_tem_ohm": z_tem,
         "probe_count": PROBE_COUNT,
-        "probe_start_cells": PROBE_START_CELLS,
-        "probe_spacing_cells": PROBE_SPACING_CELLS,
+        "probe_start_cells": rule.start_cells,
+        "probe_spacing_cells": rule.spacing_cells,
         "freqs_hz": [F_LO, F_HI, N_FREQS],
     }
     if dut == "bead":
@@ -180,48 +180,37 @@ def declared(rung: int, dut: str,
         rec["dut_impedance_ohm"] = ONE_PORT_LOAD_OHM[dut]
     return rec
 
-def axial_layout(grid, lane: str, probes: tuple[int, int, int] | None = None, *,
+def axial_layout(grid, lane: str, *,
                  dut_offset_cells: int = DUT_OFFSET_CELLS) -> dict:
-    """The feed / source / probe indices the extractor derives internally.
+    """Resolve the calculators' C20 layout without stepping fields.
 
-    ``probes`` is ``(count, start_cells, spacing_cells)``; the AD stages pass
-    their own reduced ladder, everything else takes the lane's defaults.
-    ``dut_offset_cells`` is the one-port lane's keyword of the same name.
+    The reported reference planes and annulus cells are checked again after
+    solving.
     """
-    count, start, spacing = probes or (PROBE_COUNT, PROBE_START_CELLS,
-                                       PROBE_SPACING_CELLS)
+    from rfx.sparams._coax_calculator_layout import reflection_layout, two_port_layout
+    a, b = port_radii()
+    port = SimpleNamespace(pin_radius=a, outer_radius=b,
+                           position=(0.004, 0.004, 0.0),
+                           layout_tolerance=1e-2, freq_min=None)
+    kw = dict(layout_tolerance=None, probe_count=None, probe_start_cells=None,
+              probe_spacing_cells=None, eps_scale=None)
     nz = int(grid.shape[2])
     pad_lo, pad_hi = int(grid.pad_z_lo), int(grid.pad_z_hi)
+    base = {"lane": lane, "nz": nz, "pad_z_lo": pad_lo, "pad_z_hi": pad_hi}
     if lane == "two_port":
-        z_hi_coax_top = nz - pad_hi - 2
-        z_feed_top = z_hi_coax_top - 1
-        z_src_top = z_hi_coax_top - 3
-        z_lo_coax_bot = pad_lo + 2
-        z_feed_bot = z_lo_coax_bot + 1
-        z_src_bot = z_lo_coax_bot + 3
-        probes_top = sorted(z_src_top - start - spacing * k for k in range(count))
-        probes_bot = sorted(z_src_bot + start + spacing * k for k in range(count))
-        return {
-            "lane": lane, "nz": nz, "pad_z_lo": pad_lo, "pad_z_hi": pad_hi,
-            "z_lo_coax": z_lo_coax_bot, "z_hi_coax": z_hi_coax_top,
-            "z_feed_bot": z_feed_bot, "z_feed_top": z_feed_top,
-            "z_src_bot": z_src_bot, "z_src_top": z_src_top,
-            "probes_bot": probes_bot, "probes_top": probes_top,
-            "probe_gap_cells": probes_top[0] - probes_bot[-1],
-        }
-    z_dut = pad_lo + int(dut_offset_cells)
-    z_hi_coax = nz - pad_hi - 2
-    z_feed = z_hi_coax - 1
-    z_src = z_hi_coax - 3
-    probe_z = [z_dut + start + spacing * k for k in range(count)]
-    return {
-        "lane": lane, "nz": nz, "pad_z_lo": pad_lo, "pad_z_hi": pad_hi,
-        "z_dut": z_dut, "z_hi_coax": z_hi_coax, "z_feed": z_feed, "z_src": z_src,
-        "probes": probe_z,
-    }
+        top, bot = two_port_layout(grid, port, FREQ_MAX, **kw)
+        return dict(base, z_lo_coax=bot.cap, z_hi_coax=top.cap,
+                    z_feed_bot=bot.feed, z_feed_top=top.feed,
+                    z_src_bot=bot.source, z_src_top=top.source,
+                    probes_bot=list(bot.planes), probes_top=list(top.planes),
+                    probe_gap_cells=top.planes[0] - bot.planes[-1])
+    z_dut, end = reflection_layout(grid, port, FREQ_MAX,
+                                   dut_offset_cells=dut_offset_cells, **kw)
+    return dict(base, z_dut=z_dut, z_hi_coax=end.cap, z_feed=end.feed,
+                z_src=end.source, probes=list(end.planes))
 
 def bead_indices(layout: dict, dx: float, *, shift_cells: int = 0) -> tuple[int, int]:
-    """The bead's [start, stop) axial cell indices: ``round(6 mm / dx)`` cells
+    """The bead's [start, stop) axial cell indices: ``BEAD_ANNULUS_WIDTHS * rung`` cells
     centred between the two probe arrays, translated by ``shift_cells``."""
     n_bead = int(round(bead_length_m() / dx))
     if n_bead < 1:
@@ -318,12 +307,11 @@ def bead_eps_scale(grid, center_xy, a: float, b: float, layout: dict, dx: float,
 def realized_geometry(sim: Simulation, rung: int, dut: str, *,
                       shift_cells: int = 0,
                       bead_mask: str = BEAD_MASK,
-                      probes: tuple[int, int, int] | None = None,
                       dut_offset_cells: int = DUT_OFFSET_CELLS) -> dict:
     """What the grid and the stamps actually build, measured not assumed."""
     grid = sim._build_grid()
     lane = "two_port" if dut in TWO_PORT_DUTS else "one_port"
-    layout = axial_layout(grid, lane, probes, dut_offset_cells=dut_offset_cells)
+    layout = axial_layout(grid, lane, dut_offset_cells=dut_offset_cells)
     port = sim._coaxial_ports[0]
     a, b = float(port.pin_radius), float(port.outer_radius)
     center_xy = (float(port.position[0]), float(port.position[1]))
@@ -374,17 +362,11 @@ def realized_geometry(sim: Simulation, rung: int, dut: str, *,
     sig = np.asarray(materials.sigma)
     pec = np.asarray(pec_cells, dtype=bool)
     masks = cross_section_masks(grid, center_xy, a, b)
-
     z_probe = int(layout["probes_bot"][-1] if lane == "two_port" else layout["probes"][-1])
     r = masks["r"]
     pin_cells = int(masks["pin"].sum())
     shell_cells = int(masks["shell"].sum())
     fill_cells = int(masks["fill"].sum())
-
-
-
-
-
     pec_slice = pec[:, :, z_probe]
     replicated_conductor = masks["pin"] | masks["shell"]
     pec_mismatch = int(np.count_nonzero(pec_slice ^ replicated_conductor))
@@ -404,8 +386,6 @@ def realized_geometry(sim: Simulation, rung: int, dut: str, *,
         "shell_outer_radius_m": masks["shell_outer_radius"],
         "wall": masks["wall"],
         "conductor_realization": "pec_edge_masks",
-
-
         "pin_cells_cross_section": pin_cells,
         "shell_cells_cross_section": shell_cells,
         "fill_cells_cross_section": fill_cells,
@@ -420,9 +400,6 @@ def realized_geometry(sim: Simulation, rung: int, dut: str, *,
         "pec_mask_vs_replicated_mismatch_cells": pec_mismatch,
         "realized_shell_radius_min_m": float(r[masks["shell"]].min()) if shell_cells else None,
         "realized_shell_radius_max_m": float(r[masks["shell"]].max()) if shell_cells else None,
-
-
-
         "n_sigma_cells_at_probe_plane": int(np.count_nonzero(sig[:, :, z_probe] > 0.0)),
         "reference_planes_m": ref_planes_m,
         "probe_planes_m": probe_planes_m,
@@ -445,8 +422,6 @@ def realized_geometry(sim: Simulation, rung: int, dut: str, *,
                 "bead_n_cells": z1 - z0,
                 "bead_z_m": [(z0 - grid.pad_z_lo) * dz, (z1 - grid.pad_z_lo) * dz],
                 "bead_length_realized_m": (z1 - z0) * dz,
-
-
                 "d_port1_to_bead_m": (layout["z_feed_top"] - z1) * dz,
                 "d_port2_to_bead_m": (z0 - layout["z_feed_bot"]) * dz,
                 "bead_inside_probe_gap": bool(
@@ -526,12 +501,10 @@ def assert_realized(sim: Simulation, rung: int, dut: str, **kw) -> dict:
     return m
 
 def cross_check_result_against_layout(rec_realized: dict, res, lane: str) -> dict:
-    """The planes THIS driver replicated against the planes the RESULT reports.
+    """Check the recorded pre-solve layout against the result's reported planes.
 
-    The two arithmetics are independent — one is in ``rfx/sparams/coax.py``,
-    the other in ``axial_layout`` above — so agreement is a check and not a
-    tautology. A disagreement means the driver is describing a different line
-    from the one that was solved.
+    Both use C20's shared layout helper. This checks that the result describes
+    the recorded scene, rather than independently validating the layout rule.
     """
     out = {"annulus_cells_reported": float(res.annulus_cells),
            "annulus_cells_replicated": rec_realized["annulus_cells"]}
@@ -559,18 +532,13 @@ def record_steps(grid, units: float) -> int:
     n = units * lz / v / float(grid.dt)
     return int(math.ceil(n / 100.0) * 100)
 
-def solve_two_port(sim, *, n_steps: int, freqs=None, eps_scale=None,
-                   probe_count: int = PROBE_COUNT,
-                   probe_start_cells: int = PROBE_START_CELLS,
-                   probe_spacing_cells: int = PROBE_SPACING_CELLS):
+def solve_two_port(sim, *, n_steps: int, freqs=None, eps_scale=None):
     return sim.compute_coaxial_two_port(
         n_steps=int(n_steps),
         freqs=jnp.asarray(FREQS if freqs is None else freqs),
-        probe_count=probe_count, probe_start_cells=probe_start_cells,
-        probe_spacing_cells=probe_spacing_cells, eps_scale=eps_scale)
+        eps_scale=eps_scale)
 
 def solve_one_port(sim, dut: str, *, n_steps: int, freqs=None, eps_scale=None,
-                   probe_count: int = PROBE_COUNT,
                    dut_offset_cells: int = DUT_OFFSET_CELLS):
     kw = {"dut_offset_cells": int(dut_offset_cells)}
     if dut == "short":
@@ -582,18 +550,17 @@ def solve_one_port(sim, dut: str, *, n_steps: int, freqs=None, eps_scale=None,
         kw["dut_impedance"] = ONE_PORT_LOAD_OHM[dut]
     return sim.compute_coaxial_line_reflection(
         n_steps=int(n_steps), freqs=jnp.asarray(FREQS if freqs is None else freqs),
-        probe_count=probe_count, eps_scale=eps_scale, **kw)
+        eps_scale=eps_scale, **kw)
 
 def _dut_eps_scale(sim, rung: int, dut: str, *, shift_cells: int = 0,
-                   variant: str = BEAD_MASK, as_jnp: bool = True,
-                   probes: tuple[int, int, int] | None = None):
+                   variant: str = BEAD_MASK, as_jnp: bool = True):
     """The design-channel array a DUT needs, or None where it needs none."""
     if dut != "bead":
         return None
     grid = sim._build_grid()
     port = sim._coaxial_ports[0]
     a, b = float(port.pin_radius), float(port.outer_radius)
-    layout = axial_layout(grid, "two_port", probes)
+    layout = axial_layout(grid, "two_port")
     arr = bead_eps_scale(grid, (float(port.position[0]), float(port.position[1])),
                          a, b, layout, float(grid.dx), variant=variant,
                          shift_cells=shift_cells)
@@ -701,3 +668,9 @@ def parabolic_min(freqs: np.ndarray, y: np.ndarray) -> dict:
                     "interp_on": "|S11|^2", "interp_hz_on_magnitude": float(freqs[k]),
                     "estimator_spread_hz": 0.0, "at_band_edge": True})
     return out
+
+
+def require_current(entry: dict, name: str) -> dict:
+    if entry.get("stale_under_c20"):
+        raise ValueError(f"{name}: stale under C20: {entry['stale_under_c20']}")
+    return entry
