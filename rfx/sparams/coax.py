@@ -67,6 +67,23 @@ from rfx.sparams._coax_admission import _require_absorption_on_every_axis, admit
 from rfx.sparams.coax_geometry import _coax_pec_edge_masks
 
 
+def _line_frequencies(freqs, n_freqs, freq_min, freq_max):
+    """Keep the historical upper edge when it spans a band at probe precision."""
+    from rfx.measurement.coax_port import refuse_bins_outside_band
+    from rfx.model.coax_planes import coax_freq_min
+
+    if freqs is None:
+        low = coax_freq_min(freq_min, freq_max)
+        high = 0.6 * freq_max
+        if np.float32(low) >= np.float32(high):
+            freqs = np.linspace(low, freq_max, int(n_freqs), dtype=np.float32)
+        else:
+            freqs = jnp.linspace(low, high, int(n_freqs), dtype=jnp.float32)
+    bins = jnp.asarray(freqs, dtype=jnp.float32)
+    refuse_bins_outside_band(bins, freq_min, freq_max)
+    return bins
+
+
 def compute_coaxial_line_reflection(
     self,
     *,
@@ -321,15 +338,7 @@ def compute_coaxial_line_reflection(
     materials, pec_cells, stamp_entities = line.materials, line.pec_cells, line.conductor_entities
     spec = line.ends[0].source_spec
 
-    if freqs is None:
-        freqs = jnp.linspace(
-            port.freq_min or 0.1 * self._freq_max, 0.6 * self._freq_max, int(n_freqs), dtype=jnp.float32
-        )
-    else:
-        freqs = jnp.asarray(freqs, dtype=jnp.float32)
-
-    from rfx.measurement.coax_port import refuse_bins_outside_band
-    refuse_bins_outside_band(freqs, port.freq_min, self._freq_max)
+    freqs = _line_frequencies(freqs, n_freqs, port.freq_min, self._freq_max)
     planes = []
     for z in probes_z:
         for comp in ("ex", "ey"):
@@ -744,14 +753,7 @@ def compute_coaxial_two_port(
     if eps_scale is not None:
         materials = materials._replace(eps_r=materials.eps_r * jnp.asarray(eps_scale))
 
-    if freqs is None:
-        freqs = jnp.linspace(
-            port.freq_min or 0.1 * self._freq_max, 0.6 * self._freq_max, int(n_freqs), dtype=jnp.float32
-        )
-    else:
-        freqs = jnp.asarray(freqs, dtype=jnp.float32)
-    from rfx.measurement.coax_port import refuse_bins_outside_band
-    refuse_bins_outside_band(freqs, port.freq_min, self._freq_max)
+    freqs = _line_frequencies(freqs, n_freqs, port.freq_min, self._freq_max)
     n_f = int(freqs.shape[0])
 
     n_bot = len(probes_bot)

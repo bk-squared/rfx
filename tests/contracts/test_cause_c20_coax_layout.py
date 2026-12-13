@@ -27,12 +27,12 @@ L_MIN_T1E3_1MM = 141
 L_MIN_T1E3_025MM = 546
 
 
-def scene(*, dz=1e-3, length=.32, face='top', tolerance=1e-2, radii=(1e-3,6e-3)):
+def scene(*, dz=1e-3, length=.32, face='top', tolerance=1e-2, radii=(1e-3,6e-3), freq_min=1.5e9):
     sim = Simulation(freq_max=4.5e9, domain=(.024,.024,length), dx=dz,
         boundary='cpml', cpml_layers=8, snap='declared')
     sim.add_coaxial_port((.012,.012,4*dz if face=='top' else length-4*dz),
         face=face, pin_length=0., pin_radius=radii[0], outer_radius=radii[1],
-        freq_min=1.5e9, layout_tolerance=tolerance)
+        freq_min=freq_min, layout_tolerance=tolerance)
     return sim
 
 
@@ -452,3 +452,31 @@ def test_calculator_tolerance_reaches_realized_planes(monkeypatch,entry):
         assert np.diff(planes).tolist()==[spacing]*11
         if entry!='compute_coax_msl_transition':
             assert spacing==16
+
+
+@pytest.mark.parametrize("entry", ["compute_coaxial_line_reflection", "compute_coaxial_two_port"])
+@pytest.mark.parametrize("low, upper", [(1.5e9, 2.7e9), (2.7e9, 4.5e9), (3.15e9, 4.5e9)])
+def test_line_default_band_at_probe(monkeypatch, entry, low, upper):
+    class ProbeReached(Exception):
+        pass
+
+    def capture(*, freqs, **kwargs):
+        raise ProbeReached(np.asarray(freqs))
+
+    monkeypatch.setattr("rfx.probes.probes.init_dft_plane_probe", capture)
+    calculate = getattr(scene(freq_min=low), entry)
+    with pytest.raises(ProbeReached) as caught:
+        calculate(n_steps=3)
+    bins = caught.value.args[0]
+    np.testing.assert_array_equal(bins[[0, -1]], np.asarray([low, upper], dtype=np.float32))
+    assert bins.shape == (11,) and np.all(np.diff(bins) > 0)
+
+    if low == 3.15e9:
+        requested = np.array([3.2e9, 3.4e9, 4.1e9], dtype=np.float32)
+        with pytest.raises(ProbeReached) as caught:
+            calculate(n_steps=3, freqs=requested)
+        np.testing.assert_array_equal(caught.value.args[0], requested)
+        with pytest.raises(RfxRefusal, match="below freq_min"):
+            calculate(n_steps=3, freqs=[2.7e9])
+        with pytest.raises(RfxRefusal, match="above freq_max"):
+            calculate(n_steps=3, freqs=[4.6e9])

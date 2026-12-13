@@ -8,3 +8,5 @@
   calculators' keyword `layout_tolerance` must agree with the port declaration or the call is refused.
 - Fill-only permittivity scaling ignores the shield cap’s PEC cells when checking uniformity;
   non-uniform dielectric fill is still refused.
+- At or above 60% of `freq_max`, a port's `freq_min` now starts a default sweep through `freq_max`
+  in both line calculators. Previously the 11 default bins could coincide or fall below the port band.
