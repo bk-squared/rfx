@@ -58,6 +58,23 @@ def extracted_joint(found, guard, n_record, unit_tol, *, context):
     return s, np.r_[complete, np.zeros(len(s_growing), bool)], role, dropped
 
 
+def _check_joint_fit_memory(found, rank, *, context):
+    """Balanced QR blocks can be larger on the shorter, filtered window."""
+    rd = context
+    n_win, shape = len(found.window), found.retained.shape
+    bound = rd.IDENTIFY_MEMORY_BOUND_BYTES
+    try:
+        rd._check_identification_memory(n_win, shape, r=rank, bound=bound,
+                                        pencil_parameter=rd.PENCIL_PARAMETER)
+        if found.factors:
+            rd._check_identification_memory(n_win, shape, r=rank, bound=bound,
+                                            pencil_parameter=rd.PENCIL_PARAMETER,
+                                            factors=found.factors)
+    except rd.IdentificationMemoryRefused as exc:
+        exc.args = (f'joint-pole-capacity: {exc}',)
+        raise
+
+
 def identify_completion_poles(series, dt, n_start, n_stop, *, n_record, freq_max,
                               guard=.9, sv_rel=1e-6, unit_tol=1e-6, context):
     """Return J, its tail mask and role without a reporting residue refit."""
@@ -66,12 +83,7 @@ def identify_completion_poles(series, dt, n_start, n_stop, *, n_record, freq_max
     found = rd._extract_identification(series, dt, n_start, n_stop,
         freq_max=freq_max, guard=guard, sv_rel=sv_rel, unit_tol=unit_tol)
     s, complete, role, _ = extracted_joint(found, guard, n_record, unit_tol, context=rd)
-    try:
-        rd._check_identification_memory(len(found.window), found.retained.shape, r=len(s),
-            bound=rd.IDENTIFY_MEMORY_BOUND_BYTES, pencil_parameter=rd.PENCIL_PARAMETER)
-    except rd.IdentificationMemoryRefused as exc:
-        exc.args = (f'joint-pole-capacity: {exc}',)
-        raise
+    _check_joint_fit_memory(found, len(s), context=rd)
     return JointPoleExtraction(s, complete, role)
 
 
@@ -85,16 +97,7 @@ def identify(series, dt, n_start, n_stop, *, freq_max, guard=.9,
     win, retained, factors, D, dt, freq_max, n_start, extracted = found
     s, complete, role, dropped = extracted_joint(found, guard, len(series), unit_tol, context=rd)
     nk = int(np.sum(role == 0))
-    try:
-        if factors:
-            rd._check_identification_memory(len(win), retained.shape, r=len(s),
-                bound=rd.IDENTIFY_MEMORY_BOUND_BYTES, pencil_parameter=rd.PENCIL_PARAMETER)
-        rd._check_identification_memory(len(win), retained.shape, r=len(s),
-            bound=rd.IDENTIFY_MEMORY_BOUND_BYTES, pencil_parameter=rd.PENCIL_PARAMETER,
-            **({'factors': factors} if factors else {}))
-    except rd.IdentificationMemoryRefused as exc:
-        exc.args = (f'joint-pole-capacity: {exc}',)
-        raise
+    _check_joint_fit_memory(found, len(s), context=rd)
     record = fit_joint_coefficients(win, s, dt, factors, n_start, retained, role, complete,
         fit_host=rd._fit_host_residue_domain, memory_bound=rd.IDENTIFY_MEMORY_BOUND_BYTES)
     filtered, raw, reference = record.filtered, record.raw, record.reference
