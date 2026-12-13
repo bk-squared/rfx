@@ -442,8 +442,19 @@ jobs:
             files: >-
               tests/unit/runners/test_distributed_drive_table.py::test_t2_single_device_series
               tests/unit/runners/test_distributed_graded_run.py::test_graded_run_matches_single_device
-              tests/unit/runners/test_distributed_nu_whole_grid_materials.py
+              tests/unit/runners/test_distributed_nu_whole_grid_materials.py::test_host_products_release_input_layout_copies
+              tests/unit/runners/test_distributed_nu_whole_grid_materials.py::test_every_product_matches_per_slab
+              tests/unit/runners/test_distributed_nu_whole_grid_materials.py::test_owned_components_match_one_device
+              tests/unit/runners/test_distributed_nu_whole_grid_materials.py::test_owned_components_take_the_high_wall
+              tests/unit/runners/test_distributed_nu_whole_grid_materials.py::test_non_addressable_input_keeps_slab_views
             keyword: "3"
+          - selection: interior-rank
+            devices: 3
+            files: >-
+              tests/contracts/test_multidevice_wire_radius.py::test_probe_records[uniform-cpml-R4]
+              tests/contracts/test_multidevice_wire_radius.py::test_probe_records[graded-cpml-R4]
+              tests/contracts/test_multidevice_wire_radius.py::test_port_s[uniform-cpml-R4]
+              tests/unit/runners/test_distributed_nu_kernel.py::test_distributed_cpml_internal_seam_is_noop
           - selection: dispersive-ports
             devices: 3
             files: >-
@@ -458,13 +469,18 @@ jobs:
               tests/unit/runners/test_distributed_dispersive_cpml_debye.py
               tests/unit/runners/test_distributed_dispersive_cpml_lorentz.py
               tests/unit/runners/test_distributed_dispersive_cpml_mixed.py
-              tests/unit/runners/test_distributed_dispersive_cpml_full_weekly.py
-          - selection: dispersive-long
+          - selection: dispersive-full
+            devices: 3
+            files: tests/unit/runners/test_distributed_dispersive_cpml_full_weekly.py
+          - selection: dispersive-800
             devices: 3
             files: >-
               tests/unit/runners/test_distributed_dispersive_cpml_debye_800_weekly.py
               tests/unit/runners/test_distributed_dispersive_cpml_lorentz_800_weekly.py
               tests/unit/runners/test_distributed_dispersive_cpml_mixed_800_weekly.py
+          - selection: dispersive-1600
+            devices: 3
+            files: >-
               tests/unit/runners/test_distributed_dispersive_cpml_debye_1600_weekly.py
               tests/unit/runners/test_distributed_dispersive_cpml_lorentz_1600_weekly.py
               tests/unit/runners/test_distributed_dispersive_cpml_mixed_1600_weekly.py
@@ -503,10 +519,12 @@ jobs:
         env:
           JAX_PLATFORMS: cpu
           XLA_FLAGS: "--xla_force_host_platform_device_count=${{ matrix.devices }}"
+          RFX_CLEAR_JAX_CACHES_PER_MODULE: "1"
           FILES: ${{ matrix.files }}
           KEYWORD: ${{ matrix.keyword }}
         shell: bash
         run: |
+          set -euo pipefail
           read -ra paths <<< "$FILES"
           pytest -v -ra -p no:cacheprovider -o addopts="" "${paths[@]}" -k "$KEYWORD" | tee results.log
           if grep -q '^SKIPPED ' results.log; then exit 1; fi
@@ -679,7 +697,7 @@ jobs:
   # `skipped` also counts as not-green (issue #717 review, 2026-09-13). No job
   # in this workflow is supposed to skip on either trigger. The one job-level `if:`
   # is the dispatch switch only_latest_jax, which skips slow-tests, three-device,
-  # docs-blocks and this job together, so that run writes no verdict. So a skip here means the
+  # device-coverage, docs-blocks and this job together, so that run writes no verdict. A skip here means the
   # lane quietly stopped covering something — the exact silent-gap class #717
   # exists to close — and the notifier must say so instead of printing "all
   # green". tests/contracts/test_validation_workflow_signal.py pins both halves

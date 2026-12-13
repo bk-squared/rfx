@@ -22,7 +22,7 @@ reddening anything:
 4. The notifier counts ``skipped`` as not green. No job here is supposed to skip
    on either trigger, so a skip means the lane quietly stopped covering
    something. The one exception is a dispatch with ``only_latest_jax`` set:
-   ``slow-tests`` and ``three-device`` skip and so does the notifier, so no
+   only ``latest-jax`` runs. All other jobs skip, including the notifier, so no
    verdict is written for that run. Only that exact switch may skip a job.
 5. A denied ``issues: write`` is annotated (``core.error``), not only warned.
    That branch degrades the notifier back to the pre-#717 status quo — a job
@@ -287,7 +287,7 @@ def test_three_device_cases_run_in_their_own_job() -> None:
     assert f"of a {limit} min limit" in check["run"]
 
 
-def test_device_coverage_reports_each_selection_even_after_a_failure() -> None:
+def test_device_coverage_reports_each_selection_even_after_a_failure(tmp_path: Path) -> None:
     job = _workflow("validation.yml")["jobs"]["device-coverage"]
     assert job["strategy"]["fail-fast"] is False
     assert not job.get("continue-on-error")
@@ -297,7 +297,21 @@ def test_device_coverage_reports_each_selection_even_after_a_failure() -> None:
     run = next(step for step in job["steps"] if "pytest " in step.get("run", ""))
     assert run["env"]["JAX_PLATFORMS"] == "cpu"
     assert run["env"]["XLA_FLAGS"] == "--xla_force_host_platform_device_count=${{ matrix.devices }}"
+    assert run["env"]["RFX_CLEAR_JAX_CACHES_PER_MODULE"] == "1"
     assert not run.get("continue-on-error")
+    assert run["shell"] == "bash"
+    script = run["run"]
+    assert "JOB_T0=$(date +%s)" in job["steps"][0]["run"]
+    command = next(line for line in script.splitlines() if line.startswith("pytest "))
+    assert "-ra" in shlex.split(command)
+    stub = 'pytest() { echo "$SUMMARY"; return "$STATUS"; }\n'
+    for status, summary in [(0, "1 passed"), (1, "1 failed"), (5, "no tests ran"),
+                            (0, "SKIPPED [1] requires 3 devices")]:
+        result = subprocess.run(
+            ["bash", "-c", stub + script], cwd=tmp_path,
+            env=dict(os.environ, FILES="case.py", KEYWORD="", STATUS=str(status), SUMMARY=summary),
+        )
+        assert (result.returncode == 0) == (summary == "1 passed"), summary
     check = job["steps"][-1]
     assert check["if"] == "always()"
     assert f"$(( {job['timeout-minutes']} * 60 * 85 / 100 ))" in check["run"]
