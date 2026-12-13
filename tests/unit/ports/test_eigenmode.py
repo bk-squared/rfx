@@ -85,14 +85,14 @@ class TestEigenmodeTE10ProfileShape:
 
         fc = mode.f_cutoff
         above_cutoff = FREQS > fc * 1.1
-        if np.any(above_cutoff):
-            beta_above = mode.beta[above_cutoff]
-            assert np.all(np.imag(beta_above) < 1e-10), (
-                "Beta should be real above cutoff"
-            )
-            assert np.all(np.real(beta_above) > 0), (
-                "Beta should be positive above cutoff"
-            )
+        assert np.any(above_cutoff)
+        beta_above = mode.beta[above_cutoff]
+        assert np.all(np.abs(np.imag(beta_above)) < 1e-10), (
+            "Beta should be real above cutoff"
+        )
+        assert np.all(np.real(beta_above) > 0), (
+            "Beta should be positive above cutoff"
+        )
 
 
 class TestEigenmodePartiallyFilled:

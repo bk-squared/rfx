@@ -168,8 +168,7 @@ def assert_class_c_cpml_seam_noop(cpml_state, label: str = "") -> None:
     tag = f" [{label}]" if label else ""
     for field_name in CPML_X_FACE_PSI_FIELDS:
         arr = getattr(cpml_state, field_name, None)
-        if arr is None:
-            continue
+        assert arr is not None and arr.size > 0, f"Missing CPML field {field_name}{tag}"
         assert jnp.all(arr == 0), (
             f"Class C CPML seam noop failed{tag}: "
             f"interior-rank x-face field '{field_name}' is non-zero "

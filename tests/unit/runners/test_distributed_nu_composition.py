@@ -91,6 +91,13 @@ def _require_two_devices() -> list:
     return list(devices[:2])
 
 
+def _probe_series(result, n_steps):
+    assert result.time_series.shape == (n_steps, 1)
+    trace = result.time_series[:, 0]
+    assert jnp.any(trace != 0), "Expected a driven probe"
+    return trace
+
+
 def _field_shape(nx: int, ny: int, nz: int) -> tuple[int, int, int]:
     """Field-grid shape for an ``(nx, ny, nz)``-CELL request.
 
@@ -260,9 +267,11 @@ def test_forward_distributed_pec_two_device_matches_single_device_small_case():
         devices=devices,
     )
 
+    single = _probe_series(res_s, n_steps)
+    distributed = _probe_series(res_d, n_steps)
     assert_class_b_parity(
-        res_s.time_series[0],
-        res_d.time_series[0],
+        single,
+        distributed,
         label="pec_two_device",
     )
 
@@ -293,9 +302,11 @@ def test_forward_distributed_cpml_two_device_matches_single_device_small_case():
         devices=devices,
     )
 
+    single = _probe_series(res_s, n_steps)
+    distributed = _probe_series(res_d, n_steps)
     assert_class_b_parity(
-        res_s.time_series[0],
-        res_d.time_series[0],
+        single,
+        distributed,
         label="cpml_two_device",
     )
 
@@ -347,15 +358,17 @@ def test_forward_distributed_debye_two_device_matches_single_device_small_case()
         devices=devices,
     )
 
+    single = _probe_series(res_s, n_steps)
+    distributed = _probe_series(res_d, n_steps)
     assert_class_b_parity(
-        res_s.time_series[0],
-        res_d.time_series[0],
+        single,
+        distributed,
         label="debye_two_device",
     )
 
     assert_class_d_timeseries_drift(
-        res_s.time_series[0],
-        res_d.time_series[0],
+        single,
+        distributed,
         label="debye_drift",
     )
 
@@ -406,14 +419,16 @@ def test_forward_distributed_lorentz_two_device_matches_single_device_small_case
         devices=devices,
     )
 
+    single = _probe_series(res_s, n_steps)
+    distributed = _probe_series(res_d, n_steps)
     assert_class_b_parity(
-        res_s.time_series[0],
-        res_d.time_series[0],
+        single,
+        distributed,
         label="lorentz_two_device",
     )
     assert_class_d_timeseries_drift(
-        res_s.time_series[0],
-        res_d.time_series[0],
+        single,
+        distributed,
         label="lorentz_drift",
     )
 
@@ -466,14 +481,16 @@ def test_forward_distributed_mixed_dispersion_two_device_matches_single_device_s
         devices=devices,
     )
 
+    single = _probe_series(res_s, n_steps)
+    distributed = _probe_series(res_d, n_steps)
     assert_class_b_parity(
-        res_s.time_series[0],
-        res_d.time_series[0],
+        single,
+        distributed,
         label="mixed_dispersion_two_device",
     )
     assert_class_d_timeseries_drift(
-        res_s.time_series[0],
-        res_d.time_series[0],
+        single,
+        distributed,
         label="mixed_dispersion_drift",
     )
 
@@ -560,9 +577,11 @@ def test_forward_distributed_pec_occupancy_two_device_matches_single_device():
         devices=devices,
     )
 
+    single = _probe_series(res_s, n_steps)
+    distributed = _probe_series(res_d, n_steps)
     assert_class_b_parity(
-        res_s.time_series[0],
-        res_d.time_series[0],
+        single,
+        distributed,
         label="pec_occupancy_two_device",
     )
 
@@ -607,7 +626,7 @@ def test_forward_distributed_checkpoint_every_matches_no_segment_small_grad_case
             distributed=True,
             devices=devices,
         )
-        return jnp.sum(res.time_series[0] ** 2)
+        return jnp.sum(res.time_series[:, 0] ** 2)
 
     def loss_with_checkpoint(eps_val):
         sim = _build_sim()
@@ -618,11 +637,12 @@ def test_forward_distributed_checkpoint_every_matches_no_segment_small_grad_case
             devices=devices,
             checkpoint_every=4,
         )
-        return jnp.sum(res.time_series[0] ** 2)
+        return jnp.sum(res.time_series[:, 0] ** 2)
 
     grad_no_seg = jax.grad(loss_no_segment)(eps)
     grad_checkpt = jax.grad(loss_with_checkpoint)(eps)
 
+    assert jnp.any(grad_no_seg != 0)
     assert_class_e_bit_match(grad_no_seg, grad_checkpt, label="checkpoint_every_bit_match")
 
 
@@ -660,7 +680,7 @@ def test_forward_distributed_n_warmup_tail_grad_matches_single_device():
     def loss_single(eps_val):
         sim = _build_sim()
         res = sim.forward(n_steps=n_steps, eps_override=eps_val, n_warmup=n_warmup)
-        return jnp.sum(res.time_series[0] ** 2)
+        return jnp.sum(res.time_series[:, 0] ** 2)
 
     def loss_dist(eps_val):
         sim = _build_sim()
@@ -671,11 +691,12 @@ def test_forward_distributed_n_warmup_tail_grad_matches_single_device():
             distributed=True,
             devices=devices,
         )
-        return jnp.sum(res.time_series[0] ** 2)
+        return jnp.sum(res.time_series[:, 0] ** 2)
 
     grad_single = jax.grad(loss_single)(eps)
     grad_dist = jax.grad(loss_dist)(eps)
 
+    assert jnp.any(grad_single != 0)
     assert_class_a_grad(grad_single, grad_dist, label="n_warmup_tail_grad")
 
 
@@ -721,9 +742,11 @@ def test_forward_distributed_pec_mask_seam_exchange_preserves_field():
         devices=devices,
     )
 
+    single = _probe_series(res_s, n_steps)
+    distributed = _probe_series(res_d, n_steps)
     assert_class_b_parity(
-        res_s.time_series[0],
-        res_d.time_series[0],
+        single,
+        distributed,
         label="pec_mask_seam_exchange",
     )
 
@@ -764,7 +787,7 @@ def test_forward_distributed_grad_per_cell_matches_single_device_near_seam():
     def loss_single(eps_val):
         sim = _build_sim()
         res = sim.forward(n_steps=n_steps, eps_override=eps_val)
-        return jnp.sum(res.time_series[0] ** 2)
+        return jnp.sum(res.time_series[:, 0] ** 2)
 
     def loss_dist(eps_val):
         sim = _build_sim()
@@ -774,12 +797,13 @@ def test_forward_distributed_grad_per_cell_matches_single_device_near_seam():
             distributed=True,
             devices=devices,
         )
-        return jnp.sum(res.time_series[0] ** 2)
+        return jnp.sum(res.time_series[:, 0] ** 2)
 
     grad_single = jax.grad(loss_single)(eps)
     grad_dist = jax.grad(loss_dist)(eps)
 
     seam = slice(nx // 2 - 2, nx // 2 + 2)
+    assert jnp.any(grad_single[seam] != 0)
     assert_class_a_grad_seam(
         grad_single[seam],
         grad_dist[seam],

@@ -220,6 +220,7 @@ def test_overlap_passivity():
     print(f"  S21 max relative error (overlap vs V/I): {s21_rel_err:.2e}")
     print(f"  S11 max relative error (overlap vs V/I): {s11_rel_err:.2e}")
 
+    assert s11_rel_err < 1e-4, f"Overlap S11 differs from V/I by {s11_rel_err:.2e}"
     assert s21_rel_err < 1e-4, \
         f"Overlap S21 differs from V/I by {s21_rel_err:.2e}, expected < 1e-4"
 
