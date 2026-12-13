@@ -92,6 +92,35 @@ class WaveguidePort(NamedTuple):
     normal_axis: str = "x"
     u_slice: tuple[int, int] | None = None
     v_slice: tuple[int, int] | None = None
+    incident_table_tol: float | None = None
+
+
+INCIDENT_TABLE_TOL = 1e-5
+
+
+def admit_incident_table_tol(value) -> float | None:
+    """The declared incident-table tolerance, a fraction of the H peak in (0, 1e-5]."""
+    if value is None:
+        return None
+    if isinstance(value, (str, bytes, bool, np.bool_)):
+        raise RfxRefusal("incident_table_tol must be a real scalar")
+    try:
+        tol = float(value)
+    except (TypeError, ValueError, OverflowError):
+        raise RfxRefusal(f"incident_table_tol must be a finite scalar, got {value!r}") from None
+    if not np.isfinite(tol) or tol <= 0.0 or tol > INCIDENT_TABLE_TOL:
+        raise ValueError(
+            f"incident_table_tol must be in (0, {INCIDENT_TABLE_TOL:g}] of the H peak, got {value!r}; "
+            f"{INCIDENT_TABLE_TOL:g} is the default stop rule and a declared tolerance only tightens it")
+    return tol
+
+
+class IncidentDC(NamedTuple):
+    """Signed unit-pulse area in seconds, absolute L1 fraction and relative peak shift."""
+
+    area_s: float
+    fraction_l1: float
+    peak_shift: float
 
 
 class WaveguidePortConfig(NamedTuple):
@@ -163,6 +192,8 @@ class WaveguidePortConfig(NamedTuple):
     probe_medium_matches: bool = True
     probe_medium_description: str = ""
     multimode: bool = False
+    incident_table_tol: float | None = None
+    incident_dc: IncidentDC | None = None
 
 
 def _te_mode_profiles(a: float, b: float, m: int, n: int,
@@ -788,10 +819,12 @@ def init_waveguide_port(
     real_dtype = jnp.zeros((), dtype=freqs.dtype).dtype if hasattr(freqs, 'dtype') else jnp.float32
     zeros_t = jnp.zeros((n_t,), dtype=real_dtype)
 
-    e_inc_table, h_inc_table = _incident_tables(
+    tol = admit_incident_table_tol(port.incident_table_tol)
+    e_inc_table, h_inc_table, incident_dc = _incident_source(
         f_c=f_c, medium=medium, dt=dt, dx=dx, dft_total_steps=dft_total_steps,
         t0=t0, tau=tau, f0=f0, waveform=waveform, mode_profile=mode_profile,
-        mode_type=port.mode_type, field_dtype=field_dtype)
+        mode_type=port.mode_type, field_dtype=field_dtype,
+        tol=tol)
 
     return WaveguidePortConfig(
         x_index=port.x_index,
@@ -843,23 +876,50 @@ def init_waveguide_port(
         mode_indices=(int(m), int(n)),
         mode_profile=str(mode_profile),
         medium=medium,
+        incident_table_tol=tol, incident_dc=incident_dc,
     )
 
 
+def _corrected_pulse(dt, t0, tau, f0, *, tol):
+    """Cancel the area on the complete sampled support, independently of FFT length."""
+    if not np.isfinite(dt) or dt <= 0:
+        raise RfxRefusal("incident_table_tol requires a positive finite dt")
+    if 2 * t0 / dt >= 2**23:
+        raise RfxRefusal("incident_table_tol requires the pulse to fit in the causal half at L=2^24")
+    tt = np.arange(int(2 * t0 / dt) + 2, dtype=np.float64) * float(dt) - t0
+    tt = tt[np.abs(tt) <= t0]
+    envelope = np.exp(-(tt / tau) ** 2)
+    raw = np.cos(2.0 * np.pi * f0 * tt) * envelope
+    area = raw.sum()
+    if not envelope.sum() > 0 or not np.abs(raw).sum() > 0:
+        raise RfxRefusal("incident_table_tol requires a nonzero sampled pulse")
+    corrected = raw - (area / envelope.sum()) * envelope
+    shift = np.max(np.abs(corrected - raw)) / np.max(np.abs(raw))
+    if not np.any(corrected) or not shift <= np.exp(-12.5):
+        raise RfxRefusal(
+            f"incident_table_tol={tol:g}, f0={f0:g} Hz, bandwidth={np.sqrt(2.0) / (tau * f0):g}: "
+            f"DC removal would give max|ΔE|/max|E|={shift:.8g}, above the exp(-12.5) cut level. "
+            "Narrow the bandwidth or omit incident_table_tol to keep the original pulse.")
+    return corrected, IncidentDC(float(dt * area), float(abs(area) / np.abs(raw).sum()), float(shift))
+
+
 def _incident_table_build(*, length, f_c, medium, dt, dx, t0, tau,
-                          f0, waveform, mode_profile, mode_type):
+                          f0, waveform, mode_profile, mode_type, pulse=None):
     """One periodic host build, including its negative-time (discarded) half.
 
     The phase convention is ``exp(j(omega*t - beta*x))`` with magnetic samples half a cell upstream and half a time step later.
     """
-    tt = np.arange(length, dtype=np.float64) * float(dt) - t0
-    arg = tt / tau
-    if waveform == "modulated_gaussian":
-        e_raw = np.cos(2.0 * np.pi * f0 * tt) * np.exp(-arg ** 2)
-        e_raw = np.where(np.abs(tt) > t0, 0.0, e_raw)
+    if pulse is not None:
+        e_spec = np.fft.rfft(pulse, n=length)
     else:
-        e_raw = -2.0 * arg * np.exp(-arg ** 2)
-    e_spec = np.fft.rfft(e_raw)
+        tt = np.arange(length, dtype=np.float64) * float(dt) - t0
+        arg = tt / tau
+        if waveform == "modulated_gaussian":
+            e_raw = np.cos(2.0 * np.pi * f0 * tt) * np.exp(-arg ** 2)
+            e_raw = np.where(np.abs(tt) > t0, 0.0, e_raw)
+        else:
+            e_raw = -2.0 * arg * np.exp(-arg ** 2)
+        e_spec = np.fft.rfft(e_raw)
     freqs = np.fft.rfftfreq(length, d=float(dt))
     if waveform != "modulated_gaussian":
         ratio = np.clip((freqs - f_c) / (0.2 * f_c), 0.0, 1.0)
@@ -878,23 +938,32 @@ def _incident_table_build(*, length, f_c, medium, dt, dx, t0, tau,
     return np.fft.irfft(e_spec, length), np.fft.irfft(h_spec, length)
 
 
-def _incident_tables(*, f_c, medium, dt, dx, dft_total_steps, t0, tau,
-                     f0, waveform, mode_profile, mode_type, field_dtype):
+def _incident_tables(**kwargs):
+    e, h, _ = _incident_source(**kwargs)
+    return e, h
+
+
+def _incident_source(*, f_c, medium, dt, dx, dft_total_steps, t0, tau,
+                     f0, waveform, mode_profile, mode_type, field_dtype,
+                     tol=None):
     """Build a causal pulse independently of the requested recorder length."""
     n = int(dft_total_steps)
+    if tol is not None and (not np.isfinite(dt) or dt <= 0):
+        raise RfxRefusal("incident_table_tol requires a positive finite dt")
     if n <= 1 or dt <= 0.0:
         return (jnp.zeros((1,), dtype=field_dtype),
-                jnp.zeros((1,), dtype=field_dtype))
-    e, h = _converged_incident_tables(
+                jnp.zeros((1,), dtype=field_dtype), None)
+    e, h, dc = _converged_incident_tables(
         f_c=f_c, medium=medium, dt=dt, dx=dx, t0=t0, tau=tau,
-        f0=f0, waveform=waveform, mode_profile=mode_profile, mode_type=mode_type)
+        f0=f0, waveform=waveform, mode_profile=mode_profile, mode_type=mode_type,
+        tol=tol)
 
     def table(values):
         result = np.zeros(n, dtype=np.float64)
         count = min(n, len(values))
         result[:count] = values[:count]
         return jnp.asarray(result, dtype=field_dtype)
-    return table(e), table(h)
+    return table(e), table(h), dc
 
 
 def incident_tables_uncut(cfg):
@@ -915,10 +984,12 @@ def incident_tables_uncut(cfg):
     if (getattr(cfg, 'e_inc_table', np.zeros(1)).size <= 1
             or getattr(cfg, 'h_inc_table', np.zeros(1)).size <= 1 or not cfg.src_amp):
         return ()
-    tables = _converged_incident_tables(
+    e, h, _ = _converged_incident_tables(
         f_c=cfg.f_cutoff, medium=cfg.medium, dt=cfg.dt, dx=cfg.dx,
         t0=cfg.src_t0, tau=cfg.src_tau, f0=cfg.src_fcen,
-        waveform=cfg.waveform, mode_profile=cfg.mode_profile, mode_type=cfg.mode_type)
+        waveform=cfg.waveform, mode_profile=cfg.mode_profile, mode_type=cfg.mode_type,
+        tol=getattr(cfg, "incident_table_tol", None))
+    tables = e, h
     for name, uncut in zip(("e_inc_table", "h_inc_table"), tables):
         applied = np.asarray(getattr(cfg, name))
         count = min(len(applied), len(uncut))
@@ -930,27 +1001,48 @@ def incident_tables_uncut(cfg):
 
 
 def _converged_incident_tables(*, f_c, medium, dt, dx, t0, tau,
-                               f0, waveform, mode_profile, mode_type):
+                               f0, waveform, mode_profile, mode_type,
+                               tol=None):
     """The shared float64 build and stop rule, independent of record length."""
+    pulse, dc = (None, None) if tol is None else _corrected_pulse(dt, t0, tau, f0, tol=tol)
+    threshold = INCIDENT_TABLE_TOL if tol is None else tol
     previous = None
     for exponent in range(14, 25):
         length = 1 << exponent
+        if pulse is not None and len(pulse) > length // 2:
+            continue
         e, h = _incident_table_build(
             length=length, f_c=f_c, medium=medium, dt=dt, dx=dx,
             t0=t0, tau=tau, f0=f0, waveform=waveform,
-            mode_profile=mode_profile, mode_type=mode_type)
+            mode_profile=mode_profile, mode_type=mode_type, pulse=pulse)
         keep = length // 2
         peak = np.max(np.abs(h))
+        if tol is not None and (not np.isfinite(peak) or peak == 0):
+            raise RfxRefusal(f"incident_table_tol={tol:g} requires a finite nonzero H peak")
         tail = np.max(np.abs(h[keep - keep // 16:keep]))
         change = (0.0 if previous is None else
                   np.max(np.abs(h[:len(previous)] - previous)))
         discarded = np.max(np.abs(h[keep:]))
-        if tail <= 1e-5 * peak and change <= 1e-5 * peak and discarded <= 2e-5 * peak:
-            return e[:keep].copy(), h[:keep].copy()
+        failed = [(name, value) for name, value, scale in (
+            ("tail", tail, 1), ("change", change, 1), ("discarded", discarded, 2)
+        ) if not value <= scale * threshold * peak]
+        if not failed:
+            return e[:keep].copy(), h[:keep].copy(), dc
         previous = h[:keep].copy()
     bandwidth = np.sqrt(2.0) / (tau * f0)
+    if tol is not None:
+        ratios = ", ".join(f"{name}={value / peak:.8g}" for name, value in failed)
+        cut = ""
+        if pulse is not None and any(name == "discarded" for name, _ in failed):
+            step = abs(pulse[0]) / np.max(np.abs(pulse))
+            cut = (f"The first E sample is {step:.8g} of peak E in magnitude. "
+                   "The carrier phase at this cut can limit the discarded H accuracy. ")
+        raise RfxRefusal(
+            f"waveguide incident table did not converge by L=2^24: f0={f0}, bandwidth={bandwidth}, "
+            f"f_c={f_c}, incident_table_tol={tol:g}. Failed checks relative to peak H: {ratios}. "
+            f"{cut}Adjust the bandwidth or relax the declared tolerance.")
     raise ValueError(
-        f"waveguide incident table did not converge by L=2^24: "
+        "waveguide incident table did not converge by L=2^24: "
         f"f0={f0}, bandwidth={bandwidth}, f_c={f_c}. The source spectrum reaches the "
         f"{mode_type} cutoff, where the forward wave's H decays too slowly to tabulate (a TM "
         "admittance diverges at cutoff; a TE one at DC); raise f0 or narrow the bandwidth so "
@@ -962,12 +1054,13 @@ def with_port_medium(cfg, medium):
     if cfg.medium == medium:
         return cfg
     f_c = cfg.f_cutoff * port_light_speed(medium) / port_light_speed(cfg)
-    e, h = _incident_tables(
+    e, h, dc = _incident_source(
         f_c=f_c, medium=medium, dt=cfg.dt, dx=cfg.dx,
         dft_total_steps=cfg.dft_total_steps, t0=cfg.src_t0, tau=cfg.src_tau,
         f0=cfg.src_fcen, waveform=cfg.waveform, mode_profile=cfg.mode_profile,
-        mode_type=cfg.mode_type, field_dtype=cfg.e_inc_table.dtype)
-    return cfg._replace(medium=medium, f_cutoff=float(f_c), e_inc_table=e, h_inc_table=h)
+        mode_type=cfg.mode_type, field_dtype=cfg.e_inc_table.dtype,
+        tol=cfg.incident_table_tol)
+    return cfg._replace(medium=medium, f_cutoff=float(f_c), e_inc_table=e, h_inc_table=h, incident_dc=dc)
 
 
 def _aperture_dA(cfg: WaveguidePortConfig) -> jnp.ndarray:

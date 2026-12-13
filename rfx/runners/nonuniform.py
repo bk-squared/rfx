@@ -327,6 +327,7 @@ def _build_waveguide_port_config_nu(sim, entry, grid: NonUniformGrid,
         normal_axis=normal_axis,
         u_slice=u_slice,
         v_slice=v_slice,
+        incident_table_tol=entry.incident_table_tol,
     )
     from rfx.model.waveguide_planes import with_segment_declaration
     if entry.n_modes > 1:

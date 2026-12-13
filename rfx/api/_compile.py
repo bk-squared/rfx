@@ -432,6 +432,7 @@ class _CompileMixin:
             normal_axis=normal_axis,
             u_slice=u_slice,
             v_slice=v_slice,
+            incident_table_tol=entry.incident_table_tol,
         )
         if entry.n_modes > 1:
             cfgs = init_multimode_waveguide_port(

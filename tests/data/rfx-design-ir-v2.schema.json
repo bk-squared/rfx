@@ -742,6 +742,14 @@
               "mode_profile": {
                 "type": "string",
                 "minLength": 1
+              },
+              "incident_table_tol": {
+                "type": [
+                  "number",
+                  "null"
+                ],
+                "exclusiveMinimum": 0,
+                "maximum": 0.00001
               }
             }
           }

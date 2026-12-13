@@ -68,6 +68,7 @@ from rfx.model.thin_conductors import (
     refuse_design_films,
 )
 from rfx.model.waveguide_modes import (
+    admit_incident_table_tol,
     C0_LOCAL,
     cutoff_frequency,
     init_multimode_waveguide_port,
@@ -131,6 +132,7 @@ __all__ = [
     "uniform_solve_inputs",
     "uniform_source_table",
     "admit_waveguide_freqs",
+    "admit_incident_table_tol",
     "waveguide_waveform_error",
     "WaveguidePort",
     "WaveguidePortConfig",
