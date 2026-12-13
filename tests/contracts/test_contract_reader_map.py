@@ -12,6 +12,7 @@ ROOT = Path(__file__).resolve().parents[2]
 def test_measure_and_merge_contract_reads(tmp_path):
     sources = {
         "README.md": "synthetic",
+        "conftest.py": "",
         "docs/page.md": "page",
         "docs/fixture.md": "fixture",
         "docs/g.txt": "shared child",
@@ -184,10 +185,13 @@ def test_import():
     (tmp_path / "shards/reads-2.json").write_text(json.dumps(legacy))
     run(sys.executable, "-m", "scripts.ci.contract_reader_map", "shards")
     data = json.loads((tmp_path / ".contract_readers.json").read_text())
-    assert data["version"] == 3
+    assert data["version"] == 4
     assert data["rfx_commit"] == run("git", "rev-parse", "HEAD")
     readers = data["files"]
-    assert data["blobs"] == {name: run("git", "rev-parse", f"HEAD:{name}") for name in readers}
+    inventory = {"conftest.py"} | {
+        name for name in sources if name.startswith("tests/contracts/") and name.endswith(".py")
+    }
+    assert data["blobs"] == {name: run("git", "rev-parse", f"HEAD:{name}") for name in inventory}
     for n in range(2):
         assert {"library/bridge.py", "library/source.py", "docs/fixture.md"} <= set(
             readers[f"tests/contracts/test_shared_{n}.py"]
@@ -237,9 +241,8 @@ def test_import():
     assert audited not in selected
     assert {"tests/contracts/test_paths.py", "tests/contracts/test_tree.py"} <= set(selected)
     assert "tests/contracts/test_shared_1.py" not in selected
-    assert {args_test, "tests/contracts/test_legacy.py", "tests/contracts/test_untracked.py"} <= set(
-        select_contracts(["new-file.md"], tmp_path)
-    )
+    assert {args_test, "tests/contracts/test_legacy.py", "tests/contracts/test_untracked.py"} <= set(selected)
+    assert select_contracts(["new-file.md"], tmp_path) is None
     for path in ("tests/contracts/conftest.py", "tests/contracts/shared_mutations.py",
                  "library/constants.py", "library/local.py", "docs/g.txt"):
         blob = run("git", "rev-parse", f"HEAD:{path}")
@@ -248,16 +251,16 @@ def test_import():
     assert shared <= set(select_contracts(["docs/g.txt"], tmp_path))
     helper = tmp_path / "tests/contracts/shared_mutations.py"
     helper.write_text('VALUE = open("docs/new.md").read()')
-    assert shared <= set(select_contracts(["docs/new.md"], tmp_path))
+    assert select_contracts(["docs/new.md"], tmp_path) is None
     helper.rename(helper.with_suffix(".old"))
-    assert shared <= set(select_contracts(["docs/new.md"], tmp_path))
+    assert select_contracts(["docs/new.md"], tmp_path) is None
 
 
 def test_budget_omits_whole_rows():
     from scripts.ci.contract_reader_map.__main__ import compact
 
     data = {
-        "version": 3,
+        "version": 4,
         "rfx_commit": "a" * 40,
         "files": {"small": ["docs/"], "large": ["scripts/"]},
         "blobs": {"small": "b" * 40, "large": "c" * 40},
@@ -266,5 +269,6 @@ def test_budget_omits_whole_rows():
     text = compact(data, budget=500)
     assert len(text.encode()) <= 500
     result = json.loads(text)
-    for key in ("files", "blobs", "dependencies"):
+    assert set(result["blobs"]) == {"small", "large"}
+    for key in ("files", "dependencies"):
         assert result[key] == {"small": data[key]["small"]}

@@ -51,9 +51,13 @@ def merge(root, readers, *, shard=False):
     if shard:
         return safe
     return {
-        "version": 3,
+        "version": 4,
         "rfx_commit": commit,
-        "blobs": {name: blobs[name] for name in safe},
+        "blobs": {
+            name: blob for name, blob in blobs.items()
+            if name in ("conftest.py", "tests/conftest.py")
+            or (name.startswith("tests/contracts/") and name.endswith(".py"))
+        },
         "dependencies": {
             name: {path: blobs[path] for path in paths
                    if path in blobs and not path.startswith(("rfx/", "validation/", "examples/"))}
@@ -71,9 +75,12 @@ def compact(data, budget=TEXT_BYTE_BUDGET):
     def encode(value):
         return json.dumps(value, separators=(",", ":"), sort_keys=True)
 
-    keys = ("files", "blobs", "dependencies")
+    keys = ("files", "dependencies")
     result = {**data, **{key: {} for key in keys}}
     remaining = budget - len(encode(result)) - 1
+
+    if remaining < 0:
+        raise ValueError("Contract inventory alone exceeds the reader map budget")
 
     def cost(name):
         return sum(len(encode(name)) + 2 + len(encode(data[key][name])) for key in keys)
