@@ -402,11 +402,13 @@ def test_test_only_errors_fail_open(tmp_path, stage):
 
 def write_map(root, files):
     blobs = {
-        name: subprocess.check_output(["git", "hash-object", name], cwd=root, text=True).strip()
-        for name in files if (root / name).exists()
+        path.relative_to(root).as_posix(): subprocess.check_output(
+            ["git", "hash-object", str(path)], cwd=root, text=True
+        ).strip()
+        for path in (root / "tests/contracts").rglob("*.py")
     }
     (root / ".contract_readers.json").write_text(json.dumps({
-        "version": 3, "dependencies": {name: {} for name in files},
+        "version": 4, "dependencies": {name: {} for name in files},
         "files": files, "blobs": blobs, "rfx_commit": "unrelated",
     }))
 
@@ -418,11 +420,11 @@ def test_contract_modes_and_stale_blobs(tmp_path):
     stale = "tests/contracts/test_stale.py"
     (tmp_path / mode).write_text('def check(script): return os.access(ROOT / "scripts" / "ci" / script, os.X_OK)')
     (tmp_path / stale).write_text("VALUE = 1")
-    write_map(tmp_path, {mode: [], stale: []})
-    assert selector.select_contracts(["scripts/ci/docs_hygiene.sh"], tmp_path) == [mode]
-    assert selector.select_contracts(["scripts/other.sh"], tmp_path) == []
-    (tmp_path / stale).write_text("VALUE = 2")
+    write_map(tmp_path, {mode: [], stale: ["scripts/"]})
+    assert selector.select_contracts(["scripts/ci/docs_hygiene.sh"], tmp_path) == [mode, stale]
     assert selector.select_contracts(["scripts/other.sh"], tmp_path) == [stale]
+    (tmp_path / stale).write_text("VALUE = 2")
+    assert selector.select_contracts(["scripts/other.sh"], tmp_path) is None
 
 
 def test_measured_contract_readers(tmp_path):
@@ -431,12 +433,9 @@ def test_measured_contract_readers(tmp_path):
         "tests/contracts/test_tree.py": ["docs/sub/"],
         "tests/contracts/test_root.py": ["./"],
         "tests/contracts/test_empty.py": [],
-        "tests/contracts/test_removed.py": ["docs/page.md"],
     }
     new = "tests/contracts/more/test_new.py"
     for name in [*files, new]:
-        if name.endswith("test_removed.py"):
-            continue
         path = tmp_path / name
         path.parent.mkdir(parents=True, exist_ok=True)
         path.touch()
@@ -453,9 +452,10 @@ def test_measured_contract_readers(tmp_path):
     assert selector.select_contracts(["docs/sub/new/page.md"], tmp_path) == [
         new, "tests/contracts/test_root.py", "tests/contracts/test_tree.py",
     ]
-    assert selector.select_contracts(["docs/subset/a.md"], tmp_path) == [
-        new, "tests/contracts/test_root.py",
-    ]
+    assert selector.select_contracts(["docs/subset/a.md"], tmp_path) is None
+    assert selector.select_contracts(["docs/page.md", "uncovered.md"], tmp_path) is None
+    (tmp_path / "tests/contracts/test_added.py").touch()
+    assert selector.select_contracts(["docs/page.md"], tmp_path) is None
 
 
 @pytest.mark.parametrize("contents", [
@@ -494,7 +494,7 @@ def test_contract_shard_execution(count, group, status, expected):
 
 
 @pytest.mark.parametrize("readers,expected", [
-    (None, "all"), (["docs/index.md"], "tests/contracts/test_page.py"), ([], "none"),
+    (None, "all"), (["docs/index.md"], "tests/contracts/test_page.py"), ([], "all"),
 ])
 def test_classifier_contract_output(tmp_path, readers, expected):
     ci = tmp_path / "scripts/ci"
