@@ -843,6 +843,9 @@ def _warn_if_nonpassive_smatrix(
     S-matrix and surface a non-physical result as a warning (or raise when
     ``strict``).
 
+    The extractor tolerance is in column power. The separate spectral
+    warning in ``_finalize_sparam_result`` covers simultaneous drives.
+
     This operationalizes the R5 "no surface-metric verdict" discipline:
     a passive structure cannot scatter more power than it
     receives, so a per-column power > 1 (e.g. ``|S11| > 1`` on a one-port)
@@ -884,16 +887,14 @@ def _warn_if_nonpassive_smatrix(
             import warnings as _w
             _w.warn(_recip_msg, AccuracyWarning, stacklevel=3)
 
-    from rfx.validation import validate_port_smatrix
+    from rfx.validation import _peak_column_power, normalize_port_smatrix, validate_port_smatrix
 
     report = validate_port_smatrix(
         s_params=s_np,
         freqs=f_np,
         port_names=tuple(result.port_names),
         source=extractor,
-        check_passivity=True,
-        passivity_limit=1.0,
-        passivity_tol=float(passivity_tol),
+        check_passivity=False,
     )
 
     eff_amplitude_eps = (float(amplitude_eps) if float(passivity_tol) < 2.0
@@ -913,14 +914,18 @@ def _warn_if_nonpassive_smatrix(
                 "not interpret as physics; see the normalize parameter "
                 "docstring"
             )
-    bad = [
-        i for i in report.issues
-        if i.code in ("passivity_violation", "nonfinite_sparams")
-    ]
+    bad = [f"{i.code}: {i.message}" for i in report.by_code("nonfinite_sparams")]
+    hard_limit = 1.0 + float(passivity_tol)
+    max_cp = report.metrics.get("max_column_power")
+    if max_cp is not None and max_cp > hard_limit:
+        obs = normalize_port_smatrix(s_params=s_np, freqs=f_np)
+        _, port, freq = _peak_column_power(obs.s_params)
+        bad.append(
+            f"passivity_violation: max column power {max_cp:.6g} exceeds "
+            f"limit {hard_limit:.6g} at driven port {port}, frequency index {freq}"
+        )
     if not bad:
         _SOFT_COLPOWER_FLOOR = 2.25
-        hard_limit = 1.0 + float(passivity_tol)
-        max_cp = report.metrics.get("max_column_power")
         soft_advisory = None
         if max_cp is not None and _SOFT_COLPOWER_FLOOR < float(max_cp) <= hard_limit:
             soft_advisory = (
@@ -940,7 +945,7 @@ def _warn_if_nonpassive_smatrix(
             import warnings as _w
             _w.warn(" ".join(advisories), AccuracyWarning, stacklevel=3)
         return
-    detail = "; ".join(f"{i.code}: {i.message}" for i in bad)
+    detail = "; ".join(bad)
     msg = (
         f"{extractor}: extracted S-matrix failed a passivity/finiteness "
         f"self-check — {detail}. A passive structure cannot have column "
