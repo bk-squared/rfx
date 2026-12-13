@@ -744,24 +744,21 @@ def make_core_step(ctx: _StepContext, invariants: dict | None = None,
     if invariants is None:
         admission_kwargs = ({} if lumped_rlc_admission is None else
                             {"lumped_rlc_admission": lumped_rlc_admission})
+        if pole_states is not None:
+            admission_kwargs["pole_states"] = pole_states
         invariants = (core_step_invariants(ctx, **admission_kwargs) if measurement is None else
                       core_step_invariants(ctx, measurement=measurement, dtype=dtype,
                                            **admission_kwargs))
-    if pole_states is not None:
-        from rfx.stepping.pole_support import scan_factors
-        padded = invariants["ctx"]
-        factors = scan_factors(padded.debye_coeffs, padded.lorentz_coeffs, pole_states, padded.dt)
-        from rfx.stepping.absorber import scan_absorber
-        plan = padded.pad_plan
-        faces = scan_absorber(padded, invariants, pole_states, padded.materials, padded.grid,
-                              frame=None if plan is None else plan.frame)
-        invariants = dict(invariants, ctx=replace(padded, **factors), **faces)
+    elif pole_states is not None:
+        from rfx.stepping.pole_support import prepare_uniform_poles
+        invariants = dict(invariants)
+        prepare_uniform_poles(invariants, pole_states)
     return make_uniform_step(invariants["ctx"], invariants,
                              design_hook=design_hook, hooks=hooks)
 
 
 def core_step_invariants(ctx: _StepContext, *, measurement=None, dtype=None,
-                         lumped_rlc_admission=None) -> dict:
+                         lumped_rlc_admission=None, pole_states=None) -> dict:
     """What :func:`make_core_step`'s kernel reads besides its arguments.
 
     ``ctx`` itself plus arrays derived from it once, before the loop: the
@@ -825,4 +822,7 @@ def core_step_invariants(ctx: _StepContext, *, measurement=None, dtype=None,
     if ctx.pad_plan is not None:
         from rfx.stepping.vector_pad import pad_invariants
         invariants = pad_invariants(invariants, ctx.pad_plan)
+    if pole_states is not None:
+        from rfx.stepping.pole_support import prepare_uniform_poles
+        prepare_uniform_poles(invariants, pole_states)
     return invariants

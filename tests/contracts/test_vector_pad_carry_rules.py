@@ -112,6 +112,7 @@ INVARIANT_RULES = {
     'magnetic_factors': ('padded', ''),
     'h_row_factors': ('padded', ''),
     'cpml_inv_eps_r': ('padded', ''),
+    'cpml_face_curl': ('after pad', 'prepare_uniform_poles'),
     'sheet_coeffs': ('refuses', 'surface-impedance sheets'),
     'e_loss': ('padded', ''),
     'conformal_zero_masks': ('padded', ''),

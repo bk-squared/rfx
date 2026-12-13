@@ -41,6 +41,23 @@ def scan_factors(dc, lc, carry, dt):
     return dict(debye_coeffs=dc, lorentz_coeffs=lc)
 
 
+def prepare_uniform_poles(invariants, carry):
+    """Take the pole and absorber windows in the final padded field frame."""
+    from dataclasses import replace
+    from rfx.stepping.absorber import scan_absorber
+
+    ctx = invariants["ctx"]
+    factors = scan_factors(ctx.debye_coeffs, ctx.lorentz_coeffs, carry, ctx.dt)
+    plan = ctx.pad_plan
+    faces = scan_absorber(ctx, invariants, carry, ctx.materials, ctx.grid,
+                          frame=None if plan is None else plan.frame)
+    invariants["ctx"] = replace(ctx, **factors)
+    if faces:
+        invariants["cpml_face_curl"] = faces["cpml_face_curl"]
+        invariants["cpml_inv_eps_r"] = faces["cpml_inv_eps_r"]
+        invariants["e_loss"] = faces["e_loss"]
+
+
 def expand(value, box, shape):
     """Additive zero off support, including vector alignment rows."""
     if box is None or box.shape == shape:
