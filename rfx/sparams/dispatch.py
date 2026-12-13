@@ -34,7 +34,7 @@ The one ambiguous registration: a single coaxial port
 
 ``compute_coaxial_line_reflection`` and ``compute_coaxial_two_port`` have
 IDENTICAL registration footprints. Both require exactly one
-``add_coaxial_port()`` (``len(self._coaxial_ports) != 1`` raises in both),
+``add_coaxial_port()`` (``len(groups["_coaxial_ports"]) != 1`` raises in both),
 both reject every other port family, and both build their own fixture
 geometry from that single registration -- the two-port method mirrors the
 one-port end into a through-line internally, it does not consume a second
@@ -100,16 +100,18 @@ def _port_census(self) -> dict:
     -- they would fire in every drive run. Counted separately so the error
     messages can say which of the two is present.
     """
-    lumped_wire = [pe for pe in self._ports if pe.is_port]
-    bare_sources = [pe for pe in self._ports if pe.is_soft_source]
+    from rfx._declarations import drive_groups
+    groups = dict(drive_groups(self, include_passive=True))
+    lumped_wire = [pe for pe in groups["_ports"] if pe.is_port]
+    bare_sources = [pe for pe in groups["_ports"] if pe.is_soft_source]
     return {
-        "waveguide": len(self._waveguide_ports),
-        "msl": len(self._msl_ports),
+        "waveguide": len(groups["_waveguide_ports"]),
+        "msl": len(groups["_msl_ports"]),
         "coaxial": len(self._coaxial_ports),
         "lumped_wire": len(lumped_wire),
         "bare_source": len(bare_sources),
-        "floquet": len(self._floquet_ports),
-        "tfsf": 1 if self._tfsf is not None else 0,
+        "floquet": len(groups["_floquet_ports"]),
+        "tfsf": len(groups["_tfsf"]),
     }
 
 

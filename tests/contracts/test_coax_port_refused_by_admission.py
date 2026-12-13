@@ -53,15 +53,14 @@ def check_refusal(sim, lane, options, pattern):
     assert 'add_coaxial_port' in str(caught.value)
 
 
-@pytest.mark.parametrize('entry', ['run', 'forward'])
-@pytest.mark.parametrize('gate,pattern', GATE_CASES)
+@pytest.mark.parametrize('gate,pattern,entry', [
+    (gate, pattern, entry) for entry in ('run', 'forward') for gate, pattern in GATE_CASES
+    if (gate, entry) != ('subgridded', 'forward')])
 def test_admission_conditions(entry, gate, pattern):
     sim = scene()
     options = {}
     lane = ('run' if entry == 'run' else 'fwd') + '_uniform'
     if gate in ('nonuniform', 'distributed', 'distributed_nu', 'subgridded'):
-        if gate == 'subgridded' and entry == 'forward':
-            pytest.skip('forward() has no subgridded lane')
         lane = ('run' if entry == 'run' else 'fwd') + '_' + gate
     elif gate in ('precision', 'stencil_order', 'mode', 'periodic', 'boundary', 'zero_cpml'):
         attribute, value = {'precision': ('_precision', 'float64'), 'stencil_order': ('_stencil_order', 4),

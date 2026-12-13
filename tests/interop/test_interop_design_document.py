@@ -2191,3 +2191,78 @@ def test_absorber_opt_in_survives_design_round_trip(kind):
     rebuilt = simulation_from_design(design_to_dict(sim))
     entry = (rebuilt._probes if kind == "probe" else rebuilt._ports)[0]
     assert entry.allow_in_absorber is True
+
+
+@pytest.mark.parametrize("array_type,container", [(np.asarray, "numpy"), (jnp.asarray, "jax")])
+def test_float32_profile_round_trip_keeps_domain_and_array_namespace(array_type, container):
+    profile = array_type([0.001] * 11, dtype=np.float32)
+    sim = Simulation(freq_max=1e9, domain=(0.02, 0.02, 0), dx=0.001,
+                     dz_profile=profile, boundary="pec", cpml_layers=0)
+    document = design_to_dict(sim)
+    recorded = document["mesh"]["dz_profile"]
+    assert recorded["container"] == container
+    assert recorded["dtype"] == "float32"
+    rebuilt = simulation_from_design(document)
+    assert isinstance(rebuilt._dz_profile, np.ndarray if container == "numpy" else jax.Array)
+    assert rebuilt._dz_profile.dtype == np.dtype("float32")
+    expected_extent = float(np.sum(np.asarray(profile)))
+    assert rebuilt._domain[2] == expected_extent
+    assert np.array_equal(np.asarray(rebuilt._dz_profile), np.asarray(profile))
+
+
+def test_via_and_paint_materials_round_trip_separately():
+    from rfx.geometry.via import Via
+
+    sim = Simulation(freq_max=1e9, domain=(0.02, 0.02, 0.02), dx=0.001,
+                     boundary="pec", cpml_layers=0)
+    sim.add_material("substrate", eps_r=4.0)
+    sim.add(Via(center=(0.01, 0.01), drill_radius=0.001, pad_radius=0.002,
+                layers=[(0.005, 0.015)], material="pec"), material="substrate")
+    document = design_to_dict(sim)
+    entry, = document["geometry"]
+    assert entry["material_name"] == "substrate"
+    assert entry["shape"]["params"]["material"] == "pec"
+    rebuilt = simulation_from_design(document)
+    entry, = rebuilt._geometry
+    assert entry.material_name == "substrate"
+    assert entry.shape.material == "pec"
+
+
+@pytest.mark.parametrize("frequency", [None, 8.5e9])
+def test_thin_conductor_fit_frequency_round_trips(frequency):
+    sim = Simulation(freq_max=10e9, domain=(0.02, 0.02, 0.02), dx=0.001,
+                     boundary="pec", cpml_layers=0)
+    sim.add_thin_conductor(Box((0.004, 0.004, 0.005), (0.016, 0.016, 0.005)),
+                           sigma_bulk=5.8e7, surface_impedance_f0=frequency)
+    document = design_to_dict(sim)
+    assert document["thin_conductors"][0]["surface_impedance_f0"] == frequency
+    rebuilt = simulation_from_design(document)
+    assert rebuilt._thin_conductors[0].surface_impedance_f0 == frequency
+
+
+@pytest.mark.parametrize("margin,expected", [(2, (2, 2, 2)), ((1, 2, 3), (1, 2, 3))])
+def test_current_moment_scalar_and_triple_margin_export(margin, expected):
+    sim = Simulation(freq_max=12e9, domain=(0.024, 0.024, 0.024), dx=0.001,
+                     boundary="cpml", cpml_layers=6)
+    sim.add_current_moment_monitor((0.006, 0.006, 0.010), (0.018, 0.018, 0.014),
+                                   block_size=0.004, freqs=[5e9, 7e9],
+                                   margin_cells=margin)
+    doc = design_to_dict(sim)
+    assert doc["observables"]["current_moments"]["margin_cells"] == list(expected)
+    rebuilt = simulation_from_design(doc)
+    assert rebuilt._current_moments[5]["margin_cells"] == expected
+
+
+@pytest.mark.parametrize("interface_eps", ["sampled", "dual_average"])
+def test_pinned_timestep_and_interface_rule_round_trip(interface_eps):
+    sim = Simulation(freq_max=1e9, domain=(0.01, 0.01, 0.01), dx=0.001,
+                     boundary="pec", cpml_layers=0, dt=1e-12,
+                     dt_min_cell=0.0008, interface_eps=interface_eps)
+    doc = design_to_dict(sim)
+    assert doc["solver"]["dt_pin"] == 1e-12
+    assert doc["solver"]["dt_min_cell"] == 0.0008
+    assert doc["solver"]["interface_eps"] == interface_eps
+    rebuilt = simulation_from_design(doc)
+    assert rebuilt._dt_pin == 1e-12
+    assert rebuilt._dt_min_cell == 0.0008
+    assert rebuilt._interface_eps == interface_eps

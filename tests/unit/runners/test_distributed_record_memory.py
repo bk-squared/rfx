@@ -15,6 +15,7 @@ from tests.unit.runners.test_distributed_record_planes import model, add_planes
 
 @pytest.mark.parametrize("n_devices", [2, 3])
 def test_record_storage(n_devices, monkeypatch, tmp_path):
+    devices = host_devices(n_devices)
     sim, grid, seam = model("cpml", n_devices)
     add_planes(sim, grid, seam)
     sim.add_flux_monitor(axis="y", coordinate=4e-3, freqs=[3e9, 7e9])
@@ -78,7 +79,7 @@ def test_record_storage(n_devices, monkeypatch, tmp_path):
         return buffers
 
     monkeypatch.setattr(records.SlabRecords, "initial", observe)
-    actual = sim.run(n_steps=11, snapshot=snapshot, devices=host_devices(n_devices), skip_preflight=True)
+    actual = sim.run(n_steps=11, snapshot=snapshot, devices=devices, skip_preflight=True)
     jax.block_until_ready(actual.current_moment_data)
     report = dict(devices=n_devices, boundary="cpml", grid_shape=grid.shape,
                   n_steps=11, seconds=perf_counter() - start, memory=rows)

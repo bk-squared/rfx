@@ -16,6 +16,8 @@ The y-domain length written as 27 * (299792458.0 / 10e9 / 20.0) is a whole numbe
 
 from __future__ import annotations
 
+from tests._off_node import is_off_node
+
 import numpy as np
 import jax.numpy as jnp
 import pytest
@@ -117,7 +119,7 @@ def test_runners_uniform_kottke_pec_differs_from_default():
         )
         sim.add(Box((0.0253, 0.005, 0.002), (0.0263, 0.020, 0.010)),
                 material="pec")
-        assert all(not float(face[0] / sim._dx).is_integer() for face in (sim._geometry[0].shape.corner_lo, sim._geometry[0].shape.corner_hi)), "iris x faces must be off nodes to distinguish fractional Kottke tensors from staircase masks"
+        assert all(is_off_node(face[0], sim._dx) for face in (sim._geometry[0].shape.corner_lo, sim._geometry[0].shape.corner_hi)), "iris x faces must be off nodes to distinguish fractional Kottke tensors from staircase masks"
         sim.add_waveguide_port(
             0.010, direction="+x", mode=(1, 0), mode_type="TE",
             f0=8e9, bandwidth=0.5, name="left",

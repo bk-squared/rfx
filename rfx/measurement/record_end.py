@@ -107,7 +107,7 @@ def echo_bound_reason(bound):
 
 
 def with_echo_bound(db, witness, bound, dt):
-    """Close every passing row using its own recorded identification windows.
+    """Close passing and undetermined rows using their identification windows.
 
     Coverage may already have demoted a pass; its reason is retained. Synthetic
     records with no geometry explicitly carry ``echo_bound=None``.
@@ -131,6 +131,7 @@ def with_echo_bound(db, witness, bound, dt):
                 row['status_per_entry'] = entries
     tail_status = row.get('tail_status', row.get('status'))
     if not descendants and bound is not None and (tail_status == 'pass' or
+                              (tail_status == 'undetermined' and row.get('window_starts')) or
                               'pass' in (row.get('status_per_entry') or {}).values()):
         windows = row.get('window_starts') or {}
         unavailable = bound.get('reason') or dt is None or not windows
@@ -420,12 +421,12 @@ def _declared_drives(sim, n_steps, grid, have_configs, drives, refuse, tfsf_angl
     from rfx.sources.sources import GaussianPulse
     from rfx.core.jax_utils import is_tracer
 
-    if getattr(sim, "_waveguide_ports", ()) and not have_configs:
+    from rfx._declarations import drive_groups
+    groups = dict(drive_groups(sim))
+    if groups["_waveguide_ports"] and not have_configs:
         refuse("waveguide port", "unavailable",
                "cannot judge: the waveguide port's built configuration is not available")
-    for pe in (*getattr(sim, "_ports", ()), *getattr(sim, "_msl_ports", ())):
-        if getattr(pe, "impedance", None) != 0 and not getattr(pe, "excite", True):
-            continue
+    for pe in (*groups["_ports"], *groups["_msl_ports"]):
         waveform = pe.waveform
         if waveform is None:
             waveform = GaussianPulse(f0=sim._freq_max / 2, bandwidth=0.8)
@@ -439,7 +440,7 @@ def _declared_drives(sim, n_steps, grid, have_configs, drives, refuse, tfsf_angl
             end[_COMPONENT_AXIS[pe.component]] += pe.extent
             starts.append(end)
         drives.append((name, waveform, _points_reach(starts)))
-    for index, pe in enumerate(getattr(sim, "_floquet_ports", ())):
+    for index, pe in enumerate(groups["_floquet_ports"]):
         name = f"Floquet port[{index}]"
         if grid is None:
             refuse(name, "unavailable", f"cannot judge: {name} needs the grid its table is built on")
@@ -450,7 +451,7 @@ def _declared_drives(sim, n_steps, grid, have_configs, drives, refuse, tfsf_angl
             center, spec = floquet_port_source(grid, pe, sim._freq_max, sim._domain, n_steps, dtype=resolve_coefficient_dtype(sim._precision))
             table = np.asarray(spec.waveform)
         drives.append((name, table, _points_reach([np.asarray(center)])))
-    tf = getattr(sim, "_tfsf", None)
+    tf = next(iter(groups["_tfsf"]), None)
     if tf is not None:
         if is_tracer(tfsf_angle_deg):
             refuse("TF/SF source", "traced", TRACED)
@@ -464,7 +465,7 @@ def _declared_drives(sim, n_steps, grid, have_configs, drives, refuse, tfsf_angl
                 from rfx.sources.tfsf_2d import with_angle
                 cfg = with_angle(cfg, tfsf_angle_deg)
             drives.append(("TF/SF source", *tfsf_source_drive(cfg, grid)))
-    for index, port in enumerate(getattr(sim, "_coaxial_ports", ()) or ()):
+    for index, port in enumerate(groups["_coaxial_ports"]):
         from .coax_port import declared_drive
         if grid is None:
             refuse(f"coaxial port[{index}]", "unavailable", "coax drive needs its realized grid")
@@ -596,6 +597,7 @@ class IdentificationOps:
     _static_pole: Callable
     _fit_residues: Callable
     RingdownPole: Callable
+    _fit_residue_domain: Callable | None = None
 
 
 def _pole_contributions(model, series, bins, denominator, record_s, *, identification: IdentificationOps, growth=None, growing_poles=None):
@@ -622,8 +624,12 @@ def _pole_contributions(model, series, bins, denominator, record_s, *, identific
             indices['discarded growing'].append(k)
     joint = None
     if indices['discarded growing']:
-        joint = _fit_residues(window, np.concatenate([model.s, model.s_growing]),
-                              model.dt, column_reference=True)[len(model.s):]
+        joint_s = np.concatenate([model.s, model.s_growing])
+        if model.coefficient_record is not None:
+            joint = model.coefficient_record.raw[model.coefficient_record.role == 1]
+        else:
+            joint = _fit_residues(window, joint_s, model.dt,
+                                  column_reference=True)[len(model.s):]
     time = np.arange(len(window)) * model.dt
     if growth is None:
         growth = judge_growing_poles(model, round(record_s / model.dt), bins, denominator)
@@ -874,9 +880,8 @@ def _channel_tail_witness(records, dt, source_end, freqs, *, identification: Ide
                     raise ValueError("no post-source variation in identification window only")
                 model = identify(centered[:, active], dt, lo, hi,
                                  freq_max=max(freq_max, float(np.max(bins))))
-                residues = np.zeros((len(model.s), y.shape[1]), dtype=complex)
-                residues[:, active] = model.c
-                model = replace(model, c=residues)
+                from rfx.measurement.ringdown_joint import expand_model_channels
+                model = expand_model_channels(model, active, y.shape[1])
                 unmasked = np.where(active, denom, np.inf)
                 return model, centered, np.where(dropped, np.inf, unmasked), unmasked
 
@@ -995,14 +1000,15 @@ def record_end_error(records, dt, source_end, freqs, *, identification: Identifi
     operand maps column names to weights. Identification and its channel
     diagnostics retain the original denominators, independently of the reader.
     Returned tails use the whole-record plain DFT origin, including exp(-iwNdt).
-    A reader aligns each tail with the reader's transform of a unit impulse at
-    slot zero, which carries the kernel's sampling-time factor without a second
-    copy of its E/H phase formula.
+    A reader aligns each tail with the shared host physical-clock stamp,
+    preserving the host record's double precision without another E/H phase
+    formula or a float32 conversion at a ratio's null.
     Identification operations are required; measurement imports no implementation.
     """
     from rfx.core.jax_utils import is_tracer
     from rfx.sparams._settling_groups import column_metadata
-    from rfx.measurement.dft import transform
+    from rfx.measurement.dft import host_stamp
+    from rfx.measurement.ringdown_tail import plain_dft
 
     records = tuple(records)
     tails: dict[str, tuple] = {}
@@ -1045,8 +1051,8 @@ def record_end_error(records, dt, source_end, freqs, *, identification: Identifi
     spectra, aligned_tails, sigma = {}, {}, {}
     for name, y in columns.items():
         kind, factor = reader['sampling'].get(name, ('E', 1.))
-        spectra[name] = factor * np.asarray(transform(y, bins, dt, kind))
-        stamp = factor * np.asarray(transform(np.ones(1, dtype=y.dtype), bins, dt, kind)) / dt
+        stamp = factor * host_stamp(bins, dt, (kind,))[:, 0]
+        spectra[name] = stamp * plain_dft(y, dt, bins)
         pair = tails.get(name, (np.zeros(bins.size, complex),) * 2)
         aligned_tails[name] = tuple(stamp * t for t in pair)
         eps = np.finfo(y.real.dtype).eps

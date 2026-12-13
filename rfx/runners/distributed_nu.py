@@ -430,7 +430,7 @@ def run_nonuniform_distributed_pec(
     checkpoint_every: int | None = None,
     n_warmup: int = 0,
     emit_time_series: bool = True,
-    pmc_faces: frozenset = frozenset(),
+    pmc_faces: frozenset | None = None,
     gather_final_state: bool = True,
     material_drive=None,
     port_plan=None, msl_ports=False, rlc_metas=(),
@@ -681,6 +681,7 @@ def run_nonuniform_distributed_pec(
         lorentz_coeffs = None
         lorentz_state_init = None
     from rfx.boundaries.depths import distributed_wall_faces
+    pmc_faces = frozenset(getattr(sharded_grid.global_grid, "pmc_faces", ()) or ()) if pmc_faces is None else frozenset(pmc_faces)
     e_wall_faces, curl_boundary = distributed_wall_faces(sharded_grid.global_grid, pmc_faces)
     use_dispersion = use_debye or use_lorentz
     use_cpml = cpml_params is not None

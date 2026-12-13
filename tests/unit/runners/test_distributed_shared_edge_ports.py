@@ -6,6 +6,44 @@ import subprocess
 import sys
 
 
+def test_distributed_loaded_dispersive_drive_uses_four_cell_mean(monkeypatch):
+    import jax
+    import jax.numpy as jnp
+    import numpy as np
+    import pytest
+    from rfx import Box, DebyePole, Simulation
+    from rfx.core.yee import EPS_0
+    from rfx.sources import port_drive
+
+    devices = jax.devices('cpu')[:2]
+    if len(devices) < 2:
+        pytest.skip('requires two CPU devices')
+    sim = Simulation(freq_max=8e9, domain=(.008, .008, .008), dx=.001,
+                     boundary='pec', cpml_layers=0)
+    sim.add_material('slab', eps_r=4., debye_poles=[DebyePole(1., 1e-11)])
+    sim.add(Box((.004, 0., 0.), (.008, .008, .008)), material='slab')
+    for resistance in (50., 75.):
+        sim.add_port((.004, .004, .004), 'ez', impedance=resistance, waveform=jnp.ones_like)
+    original = port_drive.port_drive_waveform
+    seen = []
+
+    def capture(grid, cell, component, excitation, n_steps, materials, **kwargs):
+        result = original(grid, cell, component, excitation, n_steps, materials, **kwargs)
+        seen.append((grid.dt, kwargs['sigma_port'], np.asarray(result)))
+        return result
+
+    monkeypatch.setattr(port_drive, 'port_drive_waveform', capture)
+    sim.run(n_steps=2, devices=devices, skip_preflight=True, compute_s_params=False)
+    assert len(seen) == 2
+    dt = seen[0][0]
+    beta = EPS_0 * .5 * dt / (2e-11 + dt)
+    sigma = (1 / 50. + 1 / 75.) / .001
+    cb = dt / (EPS_0 * 2.5 + beta + sigma * dt / 2)
+    for (_, stamp, waveform), resistance in zip(seen, (50., 75.)):
+        assert stamp == pytest.approx(1 / (resistance * .001))
+        np.testing.assert_allclose(waveform, cb / (resistance * .001**2), rtol=2e-6)
+
+
 def test_shared_edge_ports_match_one_device():
     env = dict(os.environ, JAX_PLATFORMS="cpu",
                XLA_FLAGS="--xla_force_host_platform_device_count=2")

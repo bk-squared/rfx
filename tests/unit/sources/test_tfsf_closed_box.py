@@ -502,3 +502,19 @@ def test_closed_box_pec_sheet_declaration_and_execution(entry, crossing):
         result = getattr(sim, entry)(n_steps=20, skip_preflight=True)
         assert result.time_series.shape[0] == 20
         assert np.isfinite(np.asarray(result.time_series)).all()
+
+
+@pytest.mark.parametrize('polarization,component,curl_sign', [('ez', 'ez', 1), ('ey', 'ey', -1)])
+def test_open_slab_e_correction_samples_half_cell_incident_h(polarization, component, curl_sign):
+    shape = (25, 5, 5)
+    dx, dt = .001, 1e-12
+    cfg, aux = init_tfsf(shape[0], dx, dt, ny=shape[1], nz=shape[2],
+                         cpml_layers=2, tfsf_margin=3, polarization=polarization,
+                         dtype='float32')
+    incident = jnp.arange(aux.h1d.size, dtype=jnp.float32) + 1
+    result = apply_tfsf_e(init_state(shape), cfg, aux._replace(h1d=incident), dx, dt)
+    actual = np.asarray(getattr(result, component))
+    low = -curl_sign * dt / (EPS_0 * dx) * (cfg.i0 - 1 + 1)
+    high = curl_sign * dt / (EPS_0 * dx) * (cfg.i0 + cfg.x_hi - cfg.x_lo + 1)
+    np.testing.assert_allclose(actual[cfg.x_lo], low, rtol=1e-6)
+    np.testing.assert_allclose(actual[cfg.x_hi + 1], high, rtol=1e-6)

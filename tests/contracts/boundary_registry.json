@@ -392,8 +392,28 @@
       "kind": "roll/diff"
     },
     {
+      "file": "rfx/geometry/coverage.py",
+      "function": "box_axis_sheet_nodes",
+      "kind": "roll/diff"
+    },
+    {
       "file": "rfx/geometry/csg.py",
       "function": "Box._axis_masks_on_coords._axis_mask",
+      "kind": "roll/diff"
+    },
+    {
+      "file": "rfx/geometry/mesh_import.py",
+      "function": "MeshShape.footprint_area",
+      "kind": "difference"
+    },
+    {
+      "file": "rfx/geometry/mesh_import.py",
+      "function": "MeshShape.footprint_area",
+      "kind": "roll/diff"
+    },
+    {
+      "file": "rfx/geometry/mesh_import.py",
+      "function": "MeshShape.projected_segments_on_plane.intervals",
       "kind": "roll/diff"
     },
     {
@@ -652,6 +672,11 @@
       "file": "rfx/preflight/realization.py",
       "function": "_wall_nodes_on_plane",
       "kind": "neighbour"
+    },
+    {
+      "file": "rfx/preflight/volume_sheet.py",
+      "function": "warn_volume_sheet_edge_mismatch",
+      "kind": "roll/diff"
     },
     {
       "file": "rfx/probes/flux_region.py",

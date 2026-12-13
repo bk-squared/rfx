@@ -105,3 +105,15 @@ def test_crossing_flux_face_has_half_dual_area(cells):
 def test_collapsed_axis_has_no_high_ghost_coefficient():
     from rfx.boundaries.pmc import magnetic_update_factors
     assert magnetic_update_factors({"z_hi"}, (3, 4, 1)) == (None, None, None)
+
+
+def test_graded_boundary_setup_selects_odd_magnetic_image() -> None:
+    from rfx.boundaries.setup import nonuniform_boundaries
+
+    grid = model(graded=True)._build_nonuniform_grid()
+    setup = nonuniform_boundaries(grid, "", {"x_hi", "y_lo", "y_hi", "z_lo", "z_hi"}, {"x_lo"})
+    boundary = setup[5]
+    h = jnp.arange(np.prod(grid.shape), dtype=jnp.float32).reshape(grid.shape) + 1
+    image = h_neighbor(h, 0, boundary=boundary)
+    np.testing.assert_array_equal(np.asarray(image[0]), -np.asarray(h[0]))
+    np.testing.assert_array_equal(np.asarray(image[1]), np.asarray(h[0]))

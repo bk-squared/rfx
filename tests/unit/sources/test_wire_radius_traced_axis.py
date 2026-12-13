@@ -251,3 +251,19 @@ def test_two_windows_clear_of_pin_bit_identity(component):
         "along_clear", "along_low_on_margin", "along_high_on_margin"])
 def test_two_windows_margin(component, windows, refuses):
     _check_window("x", component, windows, refuses=refuses)
+
+
+def test_maximum_radius_preserves_magnetic_energy_and_cfl_margin():
+    from rfx.grid import Grid
+
+    grid = Grid(freq_max=15e9, domain=(.008, .008, .008), dx=D, cpml_layers=0)
+    materials = stamp_wire_radius(grid, init_materials(grid.shape), 'ey', .2 * D,
+                                  [(4, 4, 4)])
+    expected = 1 + 2 / np.pi * np.log(np.exp(-np.euler_gamma) / (np.sqrt(8) * .2))
+    assert expected > .99**2
+    for axis in (0, 2):
+        increments = np.asarray(materials.mu_r_wire[axis])
+        stamped = increments[increments != 0]
+        assert stamped.size == 2
+        np.testing.assert_allclose(1 + stamped, expected, rtol=1e-6)
+        assert np.all(1 + stamped > .99**2)

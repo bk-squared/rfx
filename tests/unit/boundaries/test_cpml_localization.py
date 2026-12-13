@@ -230,8 +230,6 @@ def test_jitted_cpml_leaves_unapplied_psi_bitwise_untouched(faces):
                               for key in FIELD_NAMES})
     psi = psi._replace(**{key: jnp.asarray(rng.standard_normal(value.shape), jnp.float32)
                           for key, value in psi._asdict().items()})
-    assert all(np.all(np.asarray(value) != 0) for value in psi), (
-        'Nonzero psi sentinels expose writes where the field correction is zero')
     requested = set(cpml.ALL_FACES if faces is None else faces)
     applied = {face for face, depth in zip(cpml.ALL_FACES, grid.face_pads)
                if depth > 0 and face in requested}

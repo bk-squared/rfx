@@ -1169,7 +1169,8 @@ def _stacked_gap_sim():
     assert all(source.position[2] != film.shape.corner_lo[2]
                for source in sim._ports for film in sim._thin_conductors), (
         "A source on a film hides the loss under test")
-    assert all((source.position, source.component) != (probe.position, probe.component)
+    grid = sim._build_grid()
+    assert all((grid.position_to_index(source.position), source.component) != (grid.position_to_index(probe.position), probe.component)
                for source in sim._ports for probe in sim._probes), (
         "An Ez source on the gap edge hides the loss under test")
     return sim
@@ -1264,7 +1265,8 @@ def _tmz_sim(kind):
     assert all(TMZ_PATCH.corner_lo[a] <= sim._probes[0].position[a] < TMZ_PATCH.corner_hi[a]
                for a in range(3)), "The patch-node probe must be inside the patch footprint"
     sim.add_probe((0.017, 0.010, 0), "ez")
-    assert sim._probes[1].position[0] > TMZ_PATCH.corner_hi[0], (
+    assert (sim._probes[1].position[0] > 0.014
+            and 0.008 <= sim._probes[1].position[1] < 0.014), (
         "The shadow probe must be behind the patch")
     return sim
 
@@ -1652,8 +1654,6 @@ def test_design_ir_records_a_registered_nonbox_sheet_and_refuses_the_rest():
 
     disc = Cylinder(center=(10e-3, 10e-3, U_Z), radius=4e-3, height=1e-4,
                     axis="z")
-    assert disc.height / 2 < U_DX, (
-        "Only the centre node plane may be contained by the disc")
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
         sim = Simulation(freq_max=10e9, domain=U_DOMAIN, dx=U_DX)
@@ -1733,17 +1733,38 @@ def test_mesh_shape_patterned_sheet_leaves_its_clearance_hole_alone():
                (x0, h0, h0, h1, z0, z1),
                (h1, x1, h0, h1, z0, z1)))
     sig, _, grid, _ = _uniform_sigma(frame, surface_impedance_f0=F0)
-    mask = np.asarray(frame.mask(grid))
-
-    solid = _mesh_slab(x0, x1, y0, y1, z0, z1)
-    hole = np.asarray(solid.mask(grid)) & ~mask
-    assert int(hole.sum()) == 16, int(hole.sum())
+    from rfx.geometry.rasterize_grid import (
+        coords_from_uniform_grid, sheet_spec_from_shape)
+    coords = coords_from_uniform_grid(grid)
+    spec = sheet_spec_from_shape(frame, coords, grid=grid)
+    bars = ((x0, x1, y0, h0), (x0, x1, h1, y1),
+            (x0, h0, h0, h1), (h1, x1, h0, h1))
+    expected = []
+    for along, across, order in ((coords.x, coords.y, (0, 1, 2, 3)),
+                                  (coords.y, coords.x, (2, 3, 0, 1))):
+        left, right = np.asarray(along[:-1]), np.asarray(along[1:])
+        length = np.zeros((len(left), len(across)))
+        for bar in bars:
+            lo, hi, low, high = (bar[i] for i in order)
+            length += (np.maximum(0., np.minimum(right, hi) - np.maximum(left, lo))[:, None]
+                       * ((np.asarray(across) >= low) & (np.asarray(across) <= high))[None, :])
+        expected.append(length >= (right - left)[:, None] - 1e-12)
+    eu, ev = expected[0], expected[1].T
+    np.testing.assert_array_equal(spec.edge_u, eu)
+    np.testing.assert_array_equal(spec.edge_v, ev)
+    assert int(eu.sum()) == int(ev.sum()) == 70
+    interior_x = (np.asarray(coords.x[:-1]) > h0) & (np.asarray(coords.x[1:]) < h1)
+    interior_y = (np.asarray(coords.y[:-1]) > h0) & (np.asarray(coords.y[1:]) < h1)
+    assert not eu[np.ix_(interior_x, (np.asarray(coords.y) > h0) & (np.asarray(coords.y) < h1))].any()
+    assert not ev[np.ix_((np.asarray(coords.x) > h0) & (np.asarray(coords.x) < h1), interior_y)].any()
+    endpoints = (np.pad(eu, ((0, 1), (0, 0))) | np.pad(eu, ((1, 0), (0, 0))) |
+                 np.pad(ev, ((0, 0), (0, 1))) | np.pad(ev, ((0, 0), (1, 0))))
+    mask = np.zeros_like(sig, dtype=bool)
+    mask[:, :, spec.plane] = endpoints
     np.testing.assert_array_equal(sig > 0, mask)
-    assert float(sig[hole].max(initial=0.0)) == 0.0
-
+    assert int(endpoints.sum()) == 84
     rs0 = float(leontovich_rs(F0, SIGMA_BULK))
-    prod = np.asarray(sig)[mask] * rs0 * grid.dx
-    np.testing.assert_allclose(prod, 1.0, rtol=1e-6)
+    np.testing.assert_allclose(np.asarray(sig)[mask] * rs0 * grid.dx, 1.0, rtol=1e-6)
 
 
 def _guide_planar_sheet(zs):

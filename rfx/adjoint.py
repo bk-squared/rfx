@@ -80,6 +80,8 @@ def admit_forward_adjoint(sim, *, distributed, ringdown, design_box, design_eps,
             "on lossless design cells the gradient with respect to conductivity has no "
             "settled value in a finite record (a static sensitivity remains although "
             "the field decays), and this adjoint returns settled-spectrum gradients only")
+    from rfx._declarations import drive_groups
+    groups = dict(drive_groups(sim, include_passive=True))
     reason = None
     if distributed:
         reason = "distributed execution"
@@ -88,13 +90,13 @@ def admit_forward_adjoint(sim, *, distributed, ringdown, design_box, design_eps,
         reason = "graded meshes"
     elif ringdown is not None:
         reason = "ring-down"
-    elif (any(p.is_port or p.extent is not None for p in sim._ports)
-          or any(getattr(sim, p) for p in
-                 ("_waveguide_ports", "_msl_ports", "_coaxial_ports",
-                  "_floquet_ports", "_lumped_rlc"))
+    elif (any(p.is_port or p.extent is not None for p in groups["_ports"])
+          or any(groups[p] for p in
+                 ("_waveguide_ports", "_msl_ports", "_coaxial_ports", "_floquet_ports"))
+          or sim._lumped_rlc
           or port_s11_freqs is not None):
         reason = "ports and lumped circuits"
-    elif sim._tfsf is not None:
+    elif groups["_tfsf"]:
         reason = "TFSF sources"
     elif any(m.debye_poles or m.lorentz_poles for m in sim._materials.values()):
         reason = "Debye/Lorentz materials"

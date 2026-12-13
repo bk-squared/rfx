@@ -229,11 +229,10 @@ def test_opt_in_is_per_object_and_wire_end_is_checked(lane):
 
 
 @pytest.mark.parametrize("kind", ["probe", "source", "lumped", "wire"])
-@pytest.mark.parametrize("lane", ["uniform", "graded", "distributed", "distributed_nu", "subgridded"])
-@pytest.mark.parametrize("operation", ["run", "forward"])
+@pytest.mark.parametrize("operation,lane", [
+    (operation, lane) for lane in ("uniform", "graded", "distributed", "distributed_nu", "subgridded")
+    for operation in ("run", "forward") if (operation, lane) != ("forward", "subgridded")])
 def test_every_solve_lane_refuses_before_stepping(lane, operation, kind):
-    if lane == "subgridded" and operation == "forward":
-        pytest.skip("forward has no subgridded solve")
     sim = scene("graded" if lane in ("graded", "distributed_nu") else "uniform")
     add(sim, kind, -.001, False)
     if lane == "subgridded":
@@ -298,6 +297,28 @@ def test_subgridded_absorbing_lid_placement(kind, allow):
                "1 cell into the z-hi CPML pad.*allow_in_absorber=True")
     with pytest.raises(ValueError, match=message):
         sim.run(n_steps=1, compute_s_params=False, skip_preflight=True)
+
+
+def test_subgridded_absorbing_lid_permeability_stays_bounded():
+    from rfx import Box
+    from rfx.boundaries.spec import Boundary, BoundarySpec
+
+    boundary = BoundarySpec(x=Boundary(lo="pec", hi="pec"),
+                            y=Boundary(lo="pec", hi="pec"),
+                            z=Boundary(lo="pec", hi="cpml"))
+    sim = Simulation(freq_max=25e9, domain=(.012, .012, .016), dx=.001,
+                     cpml_layers=8, boundary=boundary)
+    sim.add_refinement((0., .010), ratio=2, validation="off")
+    sim.add_material("lid", mu_r=4.)
+    sim.add(Box((0., 0., .011), (.012, .012, .030)), material="lid")
+    sim.add_source((.005, .005, .006), "ex", amplitude_kind="field")
+    sim.add_probe((.005, .005, .008), "ex")
+    record = np.asarray(sim.run(n_steps=600, compute_s_params=False).time_series,
+                        dtype=np.float64).reshape(600)
+    assert np.isfinite(record).all()
+    peak = np.max(np.abs(record))
+    assert peak > 0.
+    assert np.sum(record[300:600] ** 2) < 1e-2 * peak ** 2 * 300
 
 
 @pytest.mark.parametrize("lane", ["vmap_sweep", "material_fit"])

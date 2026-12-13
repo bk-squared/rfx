@@ -409,7 +409,7 @@ def test_declared_short_is_info():
 def check_short_report(report):
     assert [item.code for item in report if item.severity == 'error'] == []
     assert [item.code for item in report if item.severity == 'warning'] == [
-        'no_sources', 'pec_box_one_cell', 'thin_absorber']
+        'pec_box_one_cell', 'thin_absorber']
     infos = [item for item in report if item.severity == 'info']
     assert [(item.code, item.severity, item.subjects, str(item)) for item in infos] == [
         ('coax_declared_short', 'info', ('geometry[0]', 'coaxial_port[0]'),
@@ -431,7 +431,7 @@ def test_named_pin_contact_is_not_short():
 def check_pin_contact_report(report):
     assert not [item for item in report if item.code == 'coax_declared_short']
     assert [(item.code, item.severity) for item in report] == [
-        ('no_sources', 'warning'), ('thin_absorber', 'warning')]
+        ('thin_absorber', 'warning')]
 
 
 @pytest.mark.parametrize('transform', ['make_jaxpr', 'grad'])
@@ -453,15 +453,15 @@ def test_traced_graded_preflight_preserves_base_context(transform, coax):
 
     getattr(jax, transform)(objective)(jnp.full(12, .001))
     assert len(observed) == 1
-    check_traced_preflight(*observed[0])
+    check_traced_preflight(*observed[0], coax=coax)
 
 
-def check_traced_preflight(error, assembly_error, report):
+def check_traced_preflight(error, assembly_error, report, *, coax):
     assert error == 'traced-mesh'
     assert assembly_error is None
     assert report == [
         ('not_judged_traced', 'warning'),
-        ('no_sources', 'warning'),
+        *([] if coax else [('no_sources', 'warning')]),
         ('not_judged_traced', 'warning'),
         ('not_judged_traced', 'warning'),
     ]

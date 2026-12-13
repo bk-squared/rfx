@@ -699,3 +699,17 @@ def test_the_floor_is_the_pis_half_decay_time():
     rule rests on, checks 1.25x apart on 250-step chunks, and passivity and
     growing poles read ok at the stopping check."""
     assert rd.STOP_FLOOR_DECAY_TIMES == FLOOR == 0.5
+
+
+def test_check_schedule_uses_first_chunk_at_or_after_growth():
+    schedule = rd._StopSchedule(250)
+    fields = dict(sources_off=True, we_ok=True, tau_own_s=1.0,
+                  passive_ok=True, growing_ok=True)
+    schedule.record(250, 1.0, fields, 0.0)
+    expected = math.ceil((1.25 * 250) / 100) * 100
+    assert not schedule.due(expected - 100)
+    assert schedule.due(expected)
+    schedule.record(expected, 2.0, fields, 0.0)
+    expected_next = math.ceil((1.25 * expected) / 100) * 100
+    assert not schedule.due(expected_next - 100)
+    assert schedule.due(expected_next)

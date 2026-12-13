@@ -228,6 +228,9 @@ class Simulation(
         ``"mixed"`` supports only the uniform single-device lane. Distributed
         and subgridded lanes refuse both values with ``NotImplementedError``.
         Preflight warns for ``"mixed"`` on a graded mesh.
+        ``"float32"`` promises float32 field storage only: with 64-bit mode
+        on, records, accumulators and the TF/SF incident line follow JAX's
+        default dtype (float64 or complex128).
 
         ACCURACY CAVEAT for ``"mixed"`` with a CPML boundary:
         float16 field storage is fine for transient and field-shape work

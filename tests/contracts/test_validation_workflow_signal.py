@@ -22,7 +22,7 @@ reddening anything:
 4. The notifier counts ``skipped`` as not green. No job here is supposed to skip
    on either trigger, so a skip means the lane quietly stopped covering
    something. The one exception is a dispatch with ``only_latest_jax`` set:
-   ``slow-tests`` and ``three-device`` skip and so does the notifier, so no
+   only ``latest-jax`` runs. All other jobs skip, including the notifier, so no
    verdict is written for that run. Only that exact switch may skip a job.
 5. A denied ``issues: write`` is annotated (``core.error``), not only warned.
    That branch degrades the notifier back to the pre-#717 status quo — a job
@@ -227,13 +227,13 @@ def _weekly_test_step(job: dict[str, Any]) -> dict[str, Any]:
     return steps[0]
 
 
-def test_weekly_uses_sixteen_shards() -> None:
-    """The sixteen weekly shards allow for the runner spread of 1.78 measured earlier."""
+def test_weekly_uses_twenty_six_shards() -> None:
+    """Twenty-six weekly shards fit collection-order prices with the measured runner spread."""
     job = _workflow("validation.yml")["jobs"]["slow-tests"]
-    assert job["strategy"]["matrix"]["group"] == list(range(1, 17))
-    assert _slow_shards(job)["splits"] == 16
+    assert job["strategy"]["matrix"]["group"] == list(range(1, 27))
+    assert _slow_shards(job)["splits"] == 26
     step = _weekly_test_step(job)
-    assert step["name"] == "Run slow suite — shard ${{ matrix.group }} of 16"
+    assert step["name"] == "Run slow suite — shard ${{ matrix.group }} of 26"
     assert "--group ${{ matrix.group }}" in step["run"]
     assert job["timeout-minutes"] == 180
     assert _workflow("regen-durations.yml")["jobs"]["slow"]["timeout-minutes"] == 360
@@ -255,6 +255,7 @@ def test_only_the_latest_jax_dispatch_switch_skips_a_job() -> None:
     assert conditions == {
         "slow-tests": ONLY_LATEST_JAX_SKIP,
         "three-device": ONLY_LATEST_JAX_SKIP,
+        "device-coverage": ONLY_LATEST_JAX_SKIP,
         "latest-jax": None,
         "docs-blocks": ONLY_LATEST_JAX_SKIP,
         "notify": "${{ always() && !inputs.only_latest_jax }}",
@@ -284,6 +285,36 @@ def test_three_device_cases_run_in_their_own_job() -> None:
     limit = job["timeout-minutes"]
     assert f"$(( {limit} * 60 * 85 / 100 ))" in check["run"]
     assert f"of a {limit} min limit" in check["run"]
+
+
+def test_device_coverage_reports_each_selection_even_after_a_failure(tmp_path: Path) -> None:
+    job = _workflow("validation.yml")["jobs"]["device-coverage"]
+    assert job["strategy"]["fail-fast"] is False
+    assert not job.get("continue-on-error")
+    selections = job["strategy"]["matrix"]["include"]
+    assert {row["devices"] for row in selections} == {3, 8}
+    assert {row["devices"] for row in selections if "cpml_admission" in row["files"]} == {8}
+    run = next(step for step in job["steps"] if "pytest " in step.get("run", ""))
+    assert run["env"]["JAX_PLATFORMS"] == "cpu"
+    assert run["env"]["XLA_FLAGS"] == "--xla_force_host_platform_device_count=${{ matrix.devices }}"
+    assert run["env"]["RFX_CLEAR_JAX_CACHES_PER_MODULE"] == "1"
+    assert not run.get("continue-on-error")
+    assert run["shell"] == "bash"
+    script = run["run"]
+    assert "JOB_T0=$(date +%s)" in job["steps"][0]["run"]
+    command = next(line for line in script.splitlines() if line.startswith("pytest "))
+    assert "-ra" in shlex.split(command)
+    stub = 'pytest() { echo "$SUMMARY"; return "$STATUS"; }\n'
+    for status, summary in [(0, "1 passed"), (1, "1 failed"), (5, "no tests ran"),
+                            (0, "SKIPPED [1] requires 3 devices")]:
+        result = subprocess.run(
+            ["bash", "-c", stub + script], cwd=tmp_path,
+            env=dict(os.environ, FILES="case.py", KEYWORD="", STATUS=str(status), SUMMARY=summary),
+        )
+        assert (result.returncode == 0) == (summary == "1 passed"), summary
+    check = job["steps"][-1]
+    assert check["if"] == "always()"
+    assert f"$(( {job['timeout-minutes']} * 60 * 85 / 100 ))" in check["run"]
 
 
 def test_weekly_stores_and_always_uploads_durations() -> None:

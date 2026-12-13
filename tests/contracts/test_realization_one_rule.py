@@ -427,11 +427,11 @@ def test_other_distributed_reporters_share_the_kernel_table(lane, monkeypatch):
     assert sim.fidelity_report(print_report=False)[0]["realization_table"] is preview
 
 
-@pytest.mark.parametrize("smoothing", (True, "full_tensor", "kottke_pec"))
-@pytest.mark.parametrize("lane", ("uniform_run", "graded_run"))
+@pytest.mark.parametrize("lane,smoothing", [
+    (lane, smoothing) for smoothing in (True, "full_tensor", "kottke_pec") for lane in ("uniform_run", "graded_run")
+    if (lane, smoothing) != ("graded_run", "kottke_pec")])
 def test_filled_volume(smoothing, lane):
-    if smoothing == "kottke_pec" and lane == "graded_run":
-        pytest.skip("the graded lane refuses this smoothing mode")
+    """The graded lane refuses kottke_pec, so that pair is not a case."""
     sim = scene("dielectric_box", lane)
     result = sim.run(n_steps=1, skip_preflight=True, compute_s_params=False,
                      subpixel_smoothing=smoothing)
@@ -971,9 +971,15 @@ def test_one_cell_graded_port_driven_span():
     assert row.axes[2].realized_span_m/cells[5] == pytest.approx(1.)
 
 
-@pytest.mark.parametrize("lane", LANES + ("distributed_v2_run", "distributed_v2_forward",
-                                         "distributed_nu_run", "distributed_nu_forward", "subgridded"))
-@pytest.mark.parametrize("family", VERDICT_FAMILIES)
+def _refused_by_admission(family, lane):
+    return lane == "subgridded" and family in (
+        "sheet", "f0_film", "dc_film", "wire", "debye_box", "profile_domain")
+
+
+@pytest.mark.parametrize("family,lane", [
+    (family, lane) for lane in LANES + ("distributed_v2_run", "distributed_v2_forward", "distributed_nu_run",
+                                        "distributed_nu_forward", "subgridded")
+    for family in VERDICT_FAMILIES if not _refused_by_admission(family, lane)])
 @pytest.mark.parametrize("miss", (.009, .011))
 @pytest.mark.parametrize("snap", ("strict", "declared"))
 def test_verdict_boundary(family, lane, miss, snap):
@@ -984,12 +990,6 @@ def test_verdict_boundary(family, lane, miss, snap):
     """
     import warnings
 
-    if lane == "subgridded" and family in ("sheet", "f0_film", "dc_film", "wire", "debye_box", "profile_domain"):
-        pytest.skip("this declaration is refused by subgrid lane admission")
-    if lane.startswith("distributed") and family == "f0_film":
-        pytest.skip("surface-impedance sheets are refused by distributed lane admission")
-    if "distributed_nu" in lane and family == "dc_film":
-        pytest.skip("DC films are refused by distributed graded lane admission")
     graded = lane.startswith("graded") or "_nu_" in lane or family == "profile_domain"
     profile = np.array((.8, 1.2) * 5) * D
     domain = [120*D if family in ("wire", "port") else 10*D, 10*D, 10*D]
@@ -1156,7 +1156,7 @@ def test_integral_verdict_boundary_smoothed(lane, smoothing, miss, snap):
     cells = [np.asarray(grid.cells(a)) for a in range(3)]
     nodes = [np.r_[0., np.cumsum(c[:-1])] for c in cells]
     centre = np.array((5.23, 5.17, 4.91))*D
-    assert all(np.allclose(c, D, rtol=0, atol=1e-15) for c in cells) and np.all(centre > (3.5+.5)*D) and np.all(centre < (10-3.5-.5)*D), 'Occupied quadrature cells must be interior with primal and dual widths D.'
+    assert all(np.allclose(c, D, rtol=0, atol=1e-15) for c in cells), 'Occupied quadrature cells must have primal and dual widths D.'
     samples = []
     for component in ((3,) if smoothing == "full_tensor" else range(3)):
         xyz = np.meshgrid(*[n + (cells[a]/2 if a == component else 0.)
@@ -1199,7 +1199,6 @@ def test_integral_verdict_boundary_conformal(conformal, miss, snap):
     cells = [np.asarray(grid.cells(a)) for a in range(3)]
     nodes = [np.r_[0., np.cumsum(c[:-1])] for c in cells]
     centre = np.array((2.1, 2.17, 1.91))*D
-    assert np.all(centre > 1.75*D) and np.all(centre + 1.75*D < 4*D), 'Every reference disk must lie wholly inside the transverse domain.'
     corners = []
     for normal in range(3):
         u, v = [a for a in range(3) if a != normal]

@@ -14,13 +14,14 @@ from tests.unit.runners.test_distributed_record_planes import model
 @pytest.mark.parametrize("n_devices,boundary", [(2, "pec"), (3, "pec"), (2, "cpml"), (3, "cpml")])
 @pytest.mark.parametrize("interval,axis", [(1, None), (3, None), (1, 0), (3, 0), (1, 1), (3, 1)])
 def test_snapshots(n_devices, boundary, interval, axis, tmp_path):
+    devices = host_devices(n_devices)
     sim, grid, seam = model(boundary, n_devices)
     index = None if axis is None else seam if axis == 0 else grid.shape[1] // 2
     spec = SnapshotSpec(interval=interval, components=("ex", "ez", "hy"),
                         slice_axis=axis, slice_index=index)
     start = perf_counter()
     reference = sim.run(n_steps=11, snapshot=spec, skip_preflight=True)
-    actual = sim.run(n_steps=11, snapshot=spec, devices=host_devices(n_devices),
+    actual = sim.run(n_steps=11, snapshot=spec, devices=devices,
                      skip_preflight=True)
     jax.block_until_ready(actual.snapshots)
     differences = {}

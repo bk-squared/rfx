@@ -83,8 +83,9 @@ PROGRAMS = [case for case in CASES if not case[1].startswith("forward")] + [
     ("uniform", "gradient-debye", "cpml"),
     ("graded", "gradient-checkpoint", "cpml"),
 ]
+WORKERS = 3
 PROGRAM_GROUPS = {
-    "existing": PROGRAMS,
+    **{f"existing-{k}": PROGRAMS[k::WORKERS] for k in range(WORKERS)},
     "record-join": [("uniform", kind, "cpml") for kind in
                     ("planes", "flux", "moments", "snapshots", "farfield")],
 }

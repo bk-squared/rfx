@@ -31,7 +31,7 @@ def test_nested_record_has_exactly_the_requested_steps(lengths, n):
         np.testing.assert_array_equal(a, b)
 
 
-def _scene(*, distributed=False):
+def _scene(*, monitors=True):
     dx = 1e-3
     profile = np.full(24, dx)
     profile[10:14] = 0.5e-3
@@ -40,7 +40,7 @@ def _scene(*, distributed=False):
     pulse = GaussianPulse(f0=8e9, bandwidth=0.8)
     sim.add_port(position=(6*dx, 12*dx, 12*dx), component='ez',
                  impedance=50., extent=2*dx, waveform=pulse)
-    if not distributed:
+    if monitors:
         sim.add_dft_plane_probe(axis='x', coordinate=8*dx, component='ez',
                                freqs=jnp.asarray([6e9, 8e9, 10e9]))
         sim.add_flux_monitor(axis='x', coordinate=8*dx,
@@ -56,7 +56,7 @@ def _forward(sim, chunk, *, distributed=False, eps=None):
                        eps_override=eps, skip_preflight=True, **kwargs)
 
 
-@pytest.fixture(scope='module', params=('single', 'distributed'))
+@pytest.fixture(scope='module')
 def records(request):
     distributed = request.param == 'distributed'
     if distributed and len(jax.devices('cpu')) < 2:
@@ -78,7 +78,7 @@ def records(request):
     results = {}
     with pytest.MonkeyPatch.context() as patch:
         patch.setattr(runner, name, capture)
-        sim = _scene(distributed=distributed)
+        sim = _scene()
         for chunk in (None, *CHUNKS, *(NESTED_CHUNKS if not distributed else ())):
             public = _forward(sim, chunk, distributed=distributed)
             raw = captured.pop()
@@ -86,26 +86,29 @@ def records(request):
             values = dict(probe=np.asarray(public.time_series), s11=np.asarray(public.s_params),
                           E=np.stack([np.asarray(getattr(state, k)) for k in ('ex', 'ey', 'ez')]),
                           H=np.stack([np.asarray(getattr(state, k)) for k in ('hx', 'hy', 'hz')]))
-            if not distributed:
-                mon = raw['flux_monitors'][0]
-                values.update(dft=np.asarray(raw['dft_planes'][0].accumulator),
-                              flux=np.asarray(flux_spectrum(mon)),
-                              flux_dfts=np.stack([np.asarray(getattr(mon, k)) for k in
-                                                  ('e1_dft', 'e2_dft', 'h1_dft', 'h2_dft')]))
+            planes, monitors = raw['dft_planes'], raw['flux_monitors']
+            plane, = planes.values() if distributed else planes
+            mon, = monitors.values() if distributed else monitors
+            values.update(dft=np.asarray(plane.accumulator),
+                          flux=np.asarray(flux_spectrum(mon)),
+                          flux_dfts=np.stack([np.asarray(getattr(mon, k)) for k in
+                                              ('e1_dft', 'e2_dft', 'h1_dft', 'h2_dft')]))
             results[chunk] = values
     yield request.param, results
     jax.clear_caches()
 
 
-@pytest.mark.parametrize('chunk', CHUNKS + NESTED_CHUNKS)
-@pytest.mark.parametrize('quantity', QUANTITIES)
+@pytest.mark.parametrize('records,quantity,chunk', [
+    (lane, quantity, chunk) for lane in ('single', 'distributed') for quantity in QUANTITIES
+    for chunk in CHUNKS + NESTED_CHUNKS
+    if lane == 'single' or not isinstance(chunk, tuple)
+], indirect=['records'], scope='module', ids=lambda value: '+'.join(map(str, value)) if isinstance(value, tuple) else str(value))
 def test_forward_record_length(records, chunk, quantity, record_property):
-    """Checkpointed and uncheckpointed records execute the same steps in the same order, so the difference bar is zero."""
+    """Checkpointed and uncheckpointed records execute the same steps in the same order, so the difference bar is zero.
+
+    The graded multi-device lane refuses checkpoint_every tuples.
+    """
     lane, values = records
-    if lane == 'distributed' and isinstance(chunk, tuple):
-        pytest.skip('graded multi-device explicitly refuses checkpoint_every tuples')
-    if quantity not in values[None]:
-        pytest.skip('distributed NU forward refuses DFT planes and flux monitors')
     reference, actual = values[None][quantity], values[chunk][quantity]
     assert reference.shape == actual.shape
     assert np.all(np.isfinite(reference)) and np.all(np.isfinite(actual))
@@ -148,7 +151,7 @@ def test_s11_gradient_record_length(record_property):
 def test_distributed_s11_gradient_record_length():
     if len(jax.devices('cpu')) < 2:
         pytest.skip('requires two host devices')
-    sim = _scene(distributed=True)
+    sim = _scene(monitors=False)
     base = jnp.ones(sim._build_nonuniform_grid().shape, dtype=jnp.float32)
     def loss(eps, chunk):
         result = _forward(sim, chunk, eps=eps, distributed=True)

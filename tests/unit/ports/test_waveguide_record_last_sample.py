@@ -101,3 +101,26 @@ def test_the_first_completed_step_writes_slot_zero():
     assert expected != 0
     np.testing.assert_allclose(np.asarray(out.v_inc_t)[0], expected, rtol=1e-5)
     assert int(out.n_steps_recorded) == 1
+
+
+def test_incident_tables_hold_last_sample_after_their_end():
+    import jax.numpy as jnp
+    from rfx.core.yee import EPS_0, MU_0, init_state
+    from rfx.stepping.waveguide_source import apply_waveguide_port_e, apply_waveguide_port_h
+
+    result = _guide().run(n_steps=2)
+    cfg = next(iter(result.waveguide_ports.values()))
+    cfg = cfg._replace(e_inc_table=jnp.array([1., 3.]), h_inc_table=jnp.array([2., 5.]))
+    state = init_state(result.grid.shape)
+    dt, dx = result.grid.dt, result.grid.dx
+    e = apply_waveguide_port_e(state, cfg, 10, dt, dx)
+    h = apply_waveguide_port_h(state, cfg, 10, dt, dx)
+    aperture = (cfg.x_index, slice(cfg.u_lo, cfg.u_hi), slice(cfg.v_lo, cfg.v_hi))
+    upstream = (cfg.x_index - 1, slice(cfg.u_lo, cfg.u_hi), slice(cfg.v_lo, cfg.v_hi))
+    ce = dt / (EPS_0 * cfg.medium.eps_r * dx) * cfg.src_amp * 5.
+    ch = dt / (MU_0 * cfg.medium.mu_r * dx) * cfg.src_amp * 3.
+    np.testing.assert_allclose(np.asarray(getattr(e, cfg.e_v_component)[aperture]),
+                               np.asarray(-ce * cfg.hy_profile), rtol=1e-6, atol=0)
+    np.testing.assert_allclose(np.asarray(getattr(h, cfg.h_u_component)[upstream]),
+                               np.asarray(-ch * cfg.ez_profile), rtol=1e-6, atol=0)
+    assert np.any(np.asarray(cfg.ez_profile)) and np.any(np.asarray(cfg.hy_profile))

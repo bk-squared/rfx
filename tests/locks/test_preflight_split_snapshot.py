@@ -52,6 +52,12 @@ SNAPSHOT CHANGE, 2026-12-06. floating_port.json,
 nu_wire_port_on_graded_node.json, and ad_memory_sane.json each gain one
 lumped.terminal_missing_contact warning from _validate_cfg_lumped_terminal_contact.
 
+SNAPSHOT CHANGE, 2026-12-08. sheet_congruence_off_lattice.json: every sheet
+primitive now has its size judged by the one sheet-size verdict, so the two
+custom patterned sheets, which declare no footprint area, gain one
+sheet_size_unjudged warning each, and their realization items carry only the
+0.25-cell centroid threshold instead of an area-equivalent miss.
+
 Structured snapshot policy
 --------------------------
 Pin report codes, locations, counts, severity, source and emission order.

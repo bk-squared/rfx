@@ -1954,6 +1954,7 @@
         "grid",
         "materials",
         "n_steps",
+        "snapshot",
         "cpml_axes",
         "pec_mask",
         "pec_sheets",
@@ -2177,6 +2178,17 @@
         "path",
         "state",
         "grid"
+      ]
+    },
+    "scattering_response": {
+      "kind": "function",
+      "params": [
+        "sim",
+        "result",
+        "theta",
+        "phi",
+        "phase_reference",
+        "freqs"
       ]
     },
     "select_epsilon_constrained": {
@@ -2829,6 +2841,7 @@
       "port_s11_freqs",
       "rlc_values_override",
       "ringdown",
+      "snapshot",
       "_removed_kwargs"
     ],
     "freeze_mesh": [],

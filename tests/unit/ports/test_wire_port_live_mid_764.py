@@ -72,6 +72,43 @@ def test_uniform_spec_mid_is_live_run_midpoint():
         f"back in: got mid k={spec.mid_k}")
 
 
+def test_uniform_wire_load_and_source_exclude_dead_edges(monkeypatch):
+    import rfx.runners.uniform as uniform
+    import rfx.simulation as simulation
+
+    setup = uniform.setup_wire_port
+    make_sources = simulation.make_wire_port_sources
+    run = simulation.run
+    seen = {}
+
+    def capture_setup(grid, port, materials, **kwargs):
+        result = setup(grid, port, materials, **kwargs)
+        seen['stamps'] = dict(port._drive_stamps)
+        seen['masks'] = tuple(np.asarray(a).copy() for a in kwargs['pec_edge_masks'])
+        return result
+
+    def capture_sources(*args, **kwargs):
+        result = make_sources(*args, **kwargs)
+        seen['sources'] = [(s.i, s.j, s.k) for s in result]
+        return result
+
+    def capture_run(*args, **kwargs):
+        seen['final_masks'] = tuple(np.asarray(a).copy() for a in kwargs['pec_edge_masks'])
+        return run(*args, **kwargs)
+
+    monkeypatch.setattr(uniform, 'setup_wire_port', capture_setup)
+    monkeypatch.setattr(simulation, 'make_wire_port_sources', capture_sources)
+    monkeypatch.setattr(simulation, 'run', capture_run)
+    _build(False).run(n_steps=2, compute_s_params=False, skip_preflight=True)
+    assert seen['masks'][2][6, 6, 4] and seen['masks'][2][6, 6, 5]
+    assert not seen['masks'][2][6, 6, 6]
+    assert set(seen['stamps']) == {(6, 6, 6)}
+    assert seen['stamps'][(6, 6, 6)][0] == pytest.approx(1 / (50 * DX))
+    assert seen['sources'] == [(6, 6, 6)]
+    for before, after in zip(seen['masks'], seen['final_masks']):
+        np.testing.assert_array_equal(before, after)
+
+
 def test_nu_spec_mid_is_live_run_midpoint():
     import rfx.runners.nonuniform as nur
     cap = {}
@@ -124,6 +161,24 @@ def test_probe_helpers_use_live_run_midpoint():
                                    pec_edge_masks=edges)
     assert tuple(probe.port_index) == (6, 6, 6), probe.port_index
     assert tuple(_wire_port_live_mid(grid, wp, None)) == (6, 6, 5)
+
+
+def test_eager_wire_dump_counts_only_live_edges(monkeypatch):
+    from rfx.core.yee import init_materials
+    from rfx.measurement import probes
+    from rfx.sources.sources import wire_port_from_entry
+    from rfx.stepping import probe_loop
+
+    sim = _build(False)
+    grid = sim._build_grid()
+    port = wire_port_from_entry(sim._ports[0])
+    mask = [jnp.zeros(grid.shape, dtype=bool) for _ in range(3)]
+    mask[2] = mask[2].at[6, 6, 4].set(True).at[6, 6, 5].set(True)
+    monkeypatch.setattr(probe_loop, 'run_probe_loop',
+                        lambda *a, **kw: (None, kw['sprobes']))
+    result = probes.extract_s_matrix_wire(grid, init_materials(grid.shape), [port], FREQS, 1,
+                                          pec_edge_masks=tuple(mask), return_vi_dump=True)
+    np.testing.assert_array_equal(result.port_cell_counts, [1])
 
 
 def test_graded_wire_keeps_transverse_pec_edges_and_live_midpoint():

@@ -15,6 +15,7 @@ from rfx.probes.probes import flux_spectrum
 @pytest.mark.parametrize("n_devices", [2, 3])
 @pytest.mark.parametrize("entry", ["run", "forward"])
 def test_moments_and_forward(n_devices, entry, tmp_path):
+    devices = host_devices(n_devices)
     sim, grid, seam = model("cpml", n_devices)
     sim.add_current_moment_monitor((3e-3, 2e-3, 2e-3), (9e-3, 7e-3, 6e-3),
                                    block_size=2e-3, freqs=[3e9, 7e9])
@@ -24,7 +25,7 @@ def test_moments_and_forward(n_devices, entry, tmp_path):
     start = perf_counter()
     run = getattr(sim, entry)
     reference = run(n_steps=40, skip_preflight=True)
-    actual = run(n_steps=40, skip_preflight=True, devices=host_devices(n_devices),
+    actual = run(n_steps=40, skip_preflight=True, devices=devices,
                  **({"distributed": True} if entry == "forward" else {}))
     jax.block_until_ready(actual.current_moment_data)
     theta, phi = np.linspace(0, np.pi, 9), np.linspace(0, 2 * np.pi, 11)
@@ -68,13 +69,14 @@ def _weight_ownership(layout, monitor):
 
 def test_moment_weights_not_cut_mutation(tmp_path):
     """The ownership invariant is checked before stepping, where incompatible array shapes would hide the duplicated volume the mutation is meant to expose."""
+    devices = host_devices(3)
     from jax.sharding import Mesh
     from rfx.runners._distributed_records import MomentRecords
     sim, grid, seam = model("cpml", 3)
     sim.add_current_moment_monitor((3e-3, 2e-3, 2e-3), (9e-3, 7e-3, 6e-3),
                                    block_size=2e-3, freqs=[3e9, 7e9])
     native = sim.run(n_steps=4, skip_preflight=True)
-    layout = MomentRecords(Mesh(np.array(host_devices(3)), ("x",)),
+    layout = MomentRecords(Mesh(np.array(devices), ("x",)),
                            native.current_moment_monitor, seam, native.state.ex.dtype)
     ratios = _weight_ownership(layout, native.current_moment_monitor)
     layout.parts = [part._replace(**{name: getattr(native.current_moment_monitor, name)
