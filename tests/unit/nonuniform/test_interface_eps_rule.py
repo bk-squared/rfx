@@ -1,4 +1,4 @@
-"""E3 frozen contracts and replay; no FDTD ladder is run by these tests.
+"""E3 frozen contracts without an FDTD ladder.
 Unequal areas make equal weights wrong for the four y/z cells sharing Ex.
 """
 

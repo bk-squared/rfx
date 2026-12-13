@@ -972,9 +972,8 @@ def test_one_cell_graded_port_driven_span():
 
 
 def _refused_by_admission(family, lane):
-    return ((lane == "subgridded" and family in ("sheet", "f0_film", "dc_film", "wire", "debye_box", "profile_domain"))
-            or (lane.startswith("distributed") and family == "f0_film")
-            or ("distributed_nu" in lane and family == "dc_film"))
+    return lane == "subgridded" and family in (
+        "sheet", "f0_film", "dc_film", "wire", "debye_box", "profile_domain")
 
 
 @pytest.mark.parametrize("family,lane", [
