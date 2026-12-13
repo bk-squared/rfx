@@ -504,6 +504,13 @@ define an S-parameter port.
 - A two-port line with a shunt port at each end is checked against its
   closed form (`|S11|` within 0.05, `|S21|` within 0.01), and the lumped and
   wire calculators give the same complex matrix on the same cells (to 1e-6) (`tests/unit/ports/test_lumped_two_port_matched_line.py`).
+  For both port types at 0.5 mm separation, the largest absolute magnitude
+  errors against the pure network on 0.1, 0.05 and 0.025 mm meshes were
+  0.00817, 0.00325 and 0.00144 dB for S11 and 0.00822, 0.00366 and
+  0.00174 dB for S21. The error in each of the four entries fell at
+  2.5, 5, 7.5 and 10 GHz. At 1 GHz it fell and then rose slightly,
+  staying below 0.00011 dB. These are diagnostic results from the
+  regression fixture, which skips preflight and has no per-bin tail check.
 - The extractor's algebra and its replay from stored voltages and currents are
   checked (`tests/unit/sparams/test_sparam.py`,
   `tests/unit/sparams/test_port_dump_replay.py`). Algebra and replay checks do
