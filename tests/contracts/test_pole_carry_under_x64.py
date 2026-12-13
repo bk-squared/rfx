@@ -59,3 +59,20 @@ def test_multi_device_graded_carry_follows_fields_under_x64(declaration, entry):
     assert states
     dtypes = {leaf.dtype for state in states for leaf in jax.tree.leaves(state)}
     assert dtypes == {jnp.dtype(jnp.float32)}, dtypes
+
+
+def test_graded_debye_decay_uses_float32_under_x64():
+    from rfx.materials import debye
+
+    update = debye.debye_e_component
+    products = set()
+
+    def observe(coeffs, c, e_old, curl, p, *args, **kwargs):
+        products.add((coeffs.alpha * p).dtype)
+        return update(coeffs, c, e_old, curl, p, *args, **kwargs)
+
+    with patch.object(debye, 'debye_e_component', observe):
+        for path in ('graded', 'multi-device-graded'):
+            products.clear()
+            probe_record('M-debye', 'run', path)
+            assert products == {jnp.dtype(jnp.float32)}, path
