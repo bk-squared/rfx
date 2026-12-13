@@ -66,9 +66,8 @@ def inject_floquet_source(
 ) -> FDTDState:
     """Inject a Floquet plane-wave source at the port plane.
 
-    Uses a soft source (additive) that launches a Gaussian-modulated
-    plane wave. For non-zero scan angles, the spatial phase gradient
-    across the port plane is applied.
+    Adds a spatially uniform Gaussian derivative pulse at normal incidence.
+    A nonzero scan angle raises NotImplementedError before injection.
 
     Parameters
     ----------
@@ -78,7 +77,7 @@ def inject_floquet_source(
     axis : int
         Normal axis (0=x, 1=y, 2=z).
     dt, dx : float
-        Timestep and cell size.
+        Timestep and cell size. The uniform pulse is independent of dx.
     step : int
         Current timestep index.
     f0 : float
@@ -90,10 +89,16 @@ def inject_floquet_source(
     polarization : str
         "te" or "tm".
     theta_deg, phi_deg : float
-        Scan angles (degrees).
+        Static scan angles (degrees). Both must be zero.
     Lx, Ly : float
-        Unit cell periods for phase computation.
+        Unit cell periods, unused at normal incidence.
     """
+    if theta_deg != 0.0 or phi_deg != 0.0:
+        raise NotImplementedError(
+            "inject_floquet_source supports only normal incidence "
+            "(theta_deg=0, phi_deg=0)."
+        )
+
     t = step * dt
     tau = 1.0 / (f0 * bandwidth * jnp.pi)
     t0 = 3.0 * tau
