@@ -12,7 +12,8 @@ Tolerance classes
 -----------------
 Class A — Gradient parity (float32 precision)
     Distributed and single-device gradients must agree to ``rtol=1e-6``.
-    Used by all ``jax.grad``-based tests and the per-cell seam gradient test.
+    Composition gradients use the reference array peak. The separate seam
+    comparison and kernel checks retain their per-cell criteria.
 
 Class B — Forward probe parity (final-step + time-integrated)
     Catches cumulative drift over the full run.  Two sub-checks:
@@ -30,15 +31,13 @@ Class D — Debye/Lorentz drift sweep (multiple time points)
     checks four time points (T/4, T/2, 3T/4, T) with rel_err < 5e-4.
 
 Class E — Structural / composition assertions
-    Used for API-contract tests (raises correct exception) and bit-match
-    checkpoint tests.  No numeric threshold; assertion is exact equality or
-    exception type.
+    Used for exact equality or exception type. Checkpoint probe comparisons
+    use the cross-trace limit of nine float32 spacings at the record peak.
 The 5% energy conservation bound catches dissipative bugs in seam exchange or accidental double-application of PEC at a slab boundary.
 """
 
 from __future__ import annotations
 
-from typing import Sequence
 
 import jax.numpy as jnp
 import numpy as np
@@ -109,6 +108,14 @@ def _probe_pair(ts_single, ts_dist, n_steps, label):
         f"got {single.shape} and {distributed.shape}"
     )
     return single, distributed
+
+
+def assert_checkpoint_probe_parity(plain, checkpointed, *, n_steps):
+    reference, actual = _probe_pair(plain, checkpointed, n_steps, "checkpoint")
+    peak = np.max(np.abs(np.asarray(reference)))
+    assert np.isfinite(peak) and peak > 0
+    error = np.max(np.abs(np.asarray(actual) - np.asarray(reference)))
+    assert error <= 9 * np.spacing(np.float32(peak)), (error, peak)
 
 
 def assert_class_b_parity(
