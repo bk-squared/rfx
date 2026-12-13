@@ -337,6 +337,12 @@ def normalize_port_smatrix(
     )
 
 
+def _peak_column_power(s: np.ndarray) -> tuple[float, int, int]:
+    powers = np.sum(np.abs(s) ** 2, axis=0)
+    port, freq = np.unravel_index(np.argmax(powers), powers.shape)
+    return float(powers[port, freq]), int(port), int(freq)
+
+
 def validate_port_smatrix(
     obj: Any | None = None,
     *,
@@ -354,6 +360,15 @@ def validate_port_smatrix(
     require_strictly_increasing_freqs: bool = True,
 ) -> PortValidationReport:
     """Validate schema and selected invariants for an RF port observable.
+
+    For power-normalized waves, passivity requires the largest singular
+    value of S at each frequency to be at most one. A value above
+    ``passivity_limit + passivity_tol`` triggers ``passivity_violation`` at
+    the worst frequency, even when each input column alone passes.
+    The limit and tolerance apply to amplitude. The report records
+    ``max_singular_value`` and the largest single-drive power
+    ``max_column_power``. Set ``check_passivity=False`` to skip the singular
+    value check and retain the column power for your own comparison.
 
     Thresholds are caller-controlled.  Defaults are intentionally strict for
     synthetic/unit checks; integration tests may pass looser tolerances that
@@ -450,24 +465,24 @@ def validate_port_smatrix(
         ))
 
     data_is_checkable = bool(np.all(finite_s) and n_ports > 0 and n_freqs > 0)
+    if data_is_checkable:
+        metrics["max_column_power"] = _peak_column_power(s)[0]
+
     if data_is_checkable and check_passivity:
-        col_power = np.sum(np.abs(s) ** 2, axis=0)
-        max_idx = np.unravel_index(int(np.argmax(col_power)), col_power.shape)
-        max_power = float(col_power[max_idx])
+        sigma_max = np.linalg.svd(np.moveaxis(s, -1, 0), compute_uv=False)[:, 0]
+        freq_i = int(np.argmax(sigma_max))
+        peak = float(sigma_max[freq_i])
+        metrics["max_singular_value"] = peak
         limit = float(passivity_limit + passivity_tol)
-        metrics["max_column_power"] = max_power
-        if max_power > limit:
-            port_i, freq_i = int(max_idx[0]), int(max_idx[1])
+        if peak > limit:
             issues.append(PortValidationIssue(
                 code="passivity_violation",
                 message=(
-                    f"max column power {max_power:.6g} exceeds "
-                    f"limit {limit:.6g} at driven port {port_i}, "
-                    f"frequency index {freq_i}"
+                    f"largest singular value {peak:.6g} exceeds "
+                    f"limit {limit:.6g} at frequency index {freq_i}"
                 ),
                 frequency_index=freq_i,
-                port_indices=(port_i,),
-                value=max_power,
+                value=peak,
                 limit=limit,
             ))
 

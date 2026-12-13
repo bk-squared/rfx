@@ -294,12 +294,13 @@ convergence result.
 For your own regression checks, `validate_port_smatrix(obj, *,
 check_passivity=True, passivity_tol=1e-9, check_reciprocity=False, ...)`
 returns a `PortValidationReport` for any S-matrix result, and
-`assert_port_smatrix_valid(...)` raises instead. On multi-port matrices,
-`check_passivity=True` tests each input column's summed power
-(`sum_i |S_ij|^2 <= 1 + passivity_tol`) separately rather than the matrix's
-largest singular value `sigma_max(S)`; check `np.linalg.svd(S, compute_uv=False)`
-(or `sigma_max_excess` on `MSLSMatrixResult`) when you need full matrix
-passivity across simultaneous drives.
+`assert_port_smatrix_valid(...)` raises instead. For a full power-normalized
+S-matrix, the largest singular value at each frequency gives the maximum
+amplitude gain over all simultaneous drives. A value above
+`passivity_limit + passivity_tol` triggers `passivity_violation` at the worst
+frequency index. The report includes `max_singular_value` and
+`max_column_power`. Set `check_passivity=False` to skip the singular value
+check and compare `max_column_power` with your previous power limit.
 
 ```python
 from rfx import validate_port_smatrix
