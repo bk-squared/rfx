@@ -221,7 +221,6 @@ def _update_e_nu_dispersive(
     p_l_new, v_l_new = zip(*pv_l_new)
     px_l_new, py_l_new, pz_l_new = p_l_new
 
-    alpha = _polarization_alpha(debye_coeffs, debye_state.px)
     e_new, p_d_new = [], []
     for c in range(3):
         dp_l = jnp.sum(v_l_new[c], axis=0)
@@ -232,7 +231,7 @@ def _update_e_nu_dispersive(
                - cc_lorentz * dp_l).astype(_fdtype)
         e_new.append(e_c)
         beta_c = per_component(debye_coeffs.beta, "beta")[c]
-        p_d_new.append((alpha * p_d[c]
+        p_d_new.append((debye_coeffs.alpha * p_d[c]
                         + beta_c * (e_c[None] + e_old3[c][None])
                         ).astype(_dpdtype))
     ex_new, ey_new, ez_new = e_new
