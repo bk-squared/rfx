@@ -286,17 +286,17 @@ class TestConformalConvergence:
             state = apply_pec(state)
             state = apply_conformal_pec(state, w_ex, w_ey, w_ez)
 
-            if n % 500 == 0 and n > 200:
+            if (n + 1) % 500 == 0:
                 energy = float(jnp.sum(state.ex**2 + state.ey**2 + state.ez**2))
                 energies.append(energy)
 
-        assert len(energies) >= 3, "Should have collected energy samples"
-        assert max(energies) > 0, "Should have nonzero energy"
-
-        max_energy = max(energies)
-        final_energy = energies[-1]
-        assert final_energy < max_energy * 5, \
-            f"Energy grew: final={final_energy:.4e}, max={max_energy:.4e}"
+        assert np.all(np.isfinite(energies))
+        reference = energies[0]
+        assert reference > 0, "Expected a nonzero post-drive field"
+        late_peak = max(energies[1:])
+        assert late_peak < 5 * reference, (
+            f"Post-drive sum of E² grew from {reference:.4e} to {late_peak:.4e}"
+        )
 
     @pytest.mark.gpu
     def test_api_conformal_convergence(self):

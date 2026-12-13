@@ -55,24 +55,9 @@ def _waveguide_model():
 
 def _transition_model():
     """Four CPML layers deliberately trigger the fixed advisory."""
-    dx = .0001
-    ground, trace, junction, yc = 25*dx, 28*dx, 10*dx, 17*dx
-    domain = (.0125, .0034, .0039)
-    sim = Simulation(snap="declared", freq_max=16e9, domain=domain, dx=dx,
-                     cpml_layers=4, boundary="cpml")
-    sim.add_material("sub", eps_r=3.66)
-    sim.add(Box((0, 0, ground), (domain[0], domain[1], trace)), material="sub")
-    xl, xh, yl, yh = junction-4*dx, junction+4*dx, yc-4*dx, yc+4*dx
-    for x0, x1, y0, y1 in ((0, xl, 0, domain[1]), (xh, domain[0], 0, domain[1]),
-                           (xl, xh, 0, yl), (xl, xh, yh, domain[1])):
-        sim.add(Box((x0, y0, ground), (x1, y1, ground)), material="pec")
-    sim.add(Box((junction, yc-3*dx, trace), (domain[0], yc+3*dx, trace)), material="pec")
-    sim.add(Cylinder(center=(junction, yc, (ground+trace)/2), radius=2*dx,
-                     height=3*dx, axis="z"), material="pec")
-    sim.add_coaxial_port((junction, yc, ground), face="bottom", pin_radius=2*dx,
-                         outer_radius=6*dx, impedance=50.)
-    sim.add_msl_port((110*dx, yc, ground), width=6*dx, height=3*dx,
-                     direction="-x", impedance=50., eps_r_sub=3.66)
+    from tests._coax_msl_instrument_fixture import build_instrument_junction
+    sim = build_instrument_junction()
+    sim._cpml_layers = 4
     return sim
 
 
@@ -115,15 +100,14 @@ EMISSION_CLASSIFICATION = {
                                   enforce_passivity=False)),
     "Simulation.compute_coaxial_line_reflection": (
         DIAGNOSTIC_ONLY, _coax, partial(_call, n_steps=600, freqs=np.array([6e9, 8e9, 10e9]),
-                                             probe_count=3, probe_start_cells=4, probe_spacing_cells=2)),
+                                             probe_count=12)),
     "Simulation.compute_coaxial_two_port": (
         DIAGNOSTIC_ONLY, _coax, partial(_call, n_steps=600, freqs=np.array([6e9, 8e9, 10e9]),
-                                             probe_count=3, probe_start_cells=4, probe_spacing_cells=2)),
+                                             probe_count=12)),
     "Simulation.compute_coax_msl_transition": (
         DIAGNOSTIC_ONLY, _transition_model,
         partial(_call, n_steps=200, junction_x=.001, eps_r_sub=3.66,
-                freqs=np.array([6e9, 8e9, 10e9]), probe_count=6,
-                probe_start_cells=4, probe_spacing_cells=2, msl_probe_count=9,
+                freqs=np.array([6e9, 8e9, 10e9]), probe_count=12, msl_probe_count=9,
                 msl_probe_start_cells=4, msl_probe_spacing_cells=10, strict_passivity=False)),
     "Simulation.compute_s_matrix": (
         AUTO, _msl_model, partial(_call, n_steps=1, freqs=np.array([.8e9, 1.2e9]),

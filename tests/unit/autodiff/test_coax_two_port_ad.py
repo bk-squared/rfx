@@ -100,9 +100,9 @@ def test_compute_coaxial_two_port_has_a_traced_input_channel():
 
 N_STEPS = 600
 FREQ = jnp.asarray([6.0e9, 8.0e9, 10.0e9], dtype=jnp.float32)
-PROBE_COUNT = 3
-PROBE_START_CELLS = 4
-PROBE_SPACING_CELLS = 2
+PROBE_COUNT = 12
+PROBE_START_CELLS = None
+PROBE_SPACING_CELLS = None
 _FD_H = 2.0e-3
 _REL_ERR_THRESHOLD = 0.02
 _MIN_FD_ULP_SPAN = 1.0e4
@@ -118,7 +118,7 @@ def _fd_ulp_span(f_plus: float, f_minus: float, dtype) -> float:
 
 
 def _build_small_two_port_sim() -> Simulation:
-    sim = Simulation(domain=(0.008, 0.008, 0.012), freq_max=40.0e9, boundary="cpml")
+    sim = Simulation(domain=(0.008, 0.008, 0.100), freq_max=20.0e9, dx=0.0003747405725, boundary="cpml")
     sim.add_coaxial_port(
         (0.004, 0.004, 0.006), face="top", pin_length=5.0e-3,
         waveform=GaussianPulse(f0=8.0e9, bandwidth=1.2),
