@@ -20,7 +20,7 @@ result objects of the S-parameter calculators. For worked examples see
 | `add_dft_plane_probe(*, axis, coordinate, component="ez", freqs=None, n_freqs=50, name=None)` | one component on a whole plane, at chosen frequencies | `Result.dft_planes[name]` |
 | `add_flux_monitor(*, axis, coordinate, freqs=None, n_freqs=50, size=None, center=None, name=None, dft_window="rect", dft_window_alpha=0.25)` | power through a plane (or a `size` rectangle of it) | `Result.flux_monitors[name]` |
 | `add_ntff_box(corner_lo, corner_hi, freqs=None, n_freqs=50)` | tangential fields on a closed box, for far fields | `Result.ntff_data`, `Result.ntff_box` |
-| `run(snapshot=SnapshotSpec(...))` | field frames during the run | `Result.snapshots`, `Result.snapshot_axes` |
+| `run(snapshot=SnapshotSpec(...))` or `forward(snapshot=SnapshotSpec(...))` | field frames during the run | `Result.snapshots`, `Result.snapshot_axes` |
 
 Probe columns follow registration order. Frequencies are in Hz. Positions are
 in metres and snap to the nearest grid location.
@@ -150,6 +150,9 @@ For a lower-level call on any signal, use `matrix_pencil(signal, dt, f_min,
 f_max, ...)` or `matrix_pencil_from_probe(...)`.
 
 ## `ForwardResult`
+
+`forward(snapshot=...)` includes `snapshots` and `snapshot_axes`, with the same
+global step window as `run()`.
 
 `forward()` returns a smaller named tuple: `time_series`, `s_params` and
 `freqs` (with `port_s11_freqs=`, lumped/wire S of shape (ports, ports,
