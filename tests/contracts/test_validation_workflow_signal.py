@@ -255,6 +255,7 @@ def test_only_the_latest_jax_dispatch_switch_skips_a_job() -> None:
     assert conditions == {
         "slow-tests": ONLY_LATEST_JAX_SKIP,
         "three-device": ONLY_LATEST_JAX_SKIP,
+        "device-coverage": ONLY_LATEST_JAX_SKIP,
         "latest-jax": None,
         "docs-blocks": ONLY_LATEST_JAX_SKIP,
         "notify": "${{ always() && !inputs.only_latest_jax }}",
@@ -284,6 +285,22 @@ def test_three_device_cases_run_in_their_own_job() -> None:
     limit = job["timeout-minutes"]
     assert f"$(( {limit} * 60 * 85 / 100 ))" in check["run"]
     assert f"of a {limit} min limit" in check["run"]
+
+
+def test_device_coverage_reports_each_selection_even_after_a_failure() -> None:
+    job = _workflow("validation.yml")["jobs"]["device-coverage"]
+    assert job["strategy"]["fail-fast"] is False
+    assert not job.get("continue-on-error")
+    selections = job["strategy"]["matrix"]["include"]
+    assert {row["devices"] for row in selections} == {3, 8}
+    assert {row["devices"] for row in selections if "cpml_admission" in row["files"]} == {8}
+    run = next(step for step in job["steps"] if "pytest " in step.get("run", ""))
+    assert run["env"]["JAX_PLATFORMS"] == "cpu"
+    assert run["env"]["XLA_FLAGS"] == "--xla_force_host_platform_device_count=${{ matrix.devices }}"
+    assert not run.get("continue-on-error")
+    check = job["steps"][-1]
+    assert check["if"] == "always()"
+    assert f"$(( {job['timeout-minutes']} * 60 * 85 / 100 ))" in check["run"]
 
 
 def test_weekly_stores_and_always_uploads_durations() -> None:
