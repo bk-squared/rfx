@@ -66,7 +66,15 @@ def expand(value, box, shape):
 
 
 def correction(cc, p, box, shape):
-    return expand(jnp.sum(local_factor(cc, box) * p, axis=0), box, shape)
+    """Keep a single pole's multiply next to the E addition for fused rounding.
+
+    With several poles the reduction precedes the addition, so reduce on
+    the support before extending the result to the field.
+    """
+    weight = local_factor(cc, box)
+    if p.shape[0] == 1:
+        return expand(weight[0], box, shape) * expand(p[0], box, shape)
+    return expand(jnp.sum(weight * p, axis=0), box, shape)
 
 
 def mixed_box_component(dc, lc, comp, dt, old, curl, pd, dv, db, lb, fdtype, pdtype):
