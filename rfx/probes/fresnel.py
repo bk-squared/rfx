@@ -52,7 +52,8 @@ def extract_fresnel_from_planes(
     Computes per-cell spectral magnitude ratios across the DFT frequency
     band, then selects the best-aligned cells for accurate extraction.
     Each method excludes cells below 1e-12 of the peak in-band cell
-    power. Percentiles are computed over the full plane. An empty band
+    power. Percentiles are computed over the full plane. Only bins with
+    nonzero incident magnitude enter each cell average. An empty band
     or a plane with no usable incident power raises ValueError.
 
     Parameters
@@ -128,8 +129,12 @@ def extract_fresnel_from_planes(
             f"method must be 'best_aligned', 'bright_min', or 'median', got {method!r}"
         )
 
-    ratios = scat_mag[:, bright] / np.maximum(inc_mag[:, bright], 1e-30)
-    per_cell = np.mean(ratios, axis=0)
+    incident = inc_mag[:, bright]
+    valid = incident > 0
+    ratios = np.divide(
+        scat_mag[:, bright], incident, out=np.zeros_like(incident, dtype=float), where=valid
+    )
+    per_cell = np.sum(ratios, axis=0) / np.sum(valid, axis=0)
     return float(np.median(per_cell) if method == "median" else np.min(per_cell))
 
 
