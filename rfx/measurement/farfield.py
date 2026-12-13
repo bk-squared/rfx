@@ -21,18 +21,16 @@ from typing import TYPE_CHECKING
 if TYPE_CHECKING:
     from numpy.typing import ArrayLike
 
-from rfx.errors import RfxRefusal
-
 from typing import NamedTuple
 
 import jax.numpy as jnp
-
-from rfx._internal._precision import HIGHEST
 import numpy as np
 
-from rfx.measurement._radiated_power import integrate_radiated_power
-from rfx.grid import Grid, C0
+from rfx._internal._precision import HIGHEST
 from rfx.core.yee import EPS_0, MU_0
+from rfx.errors import RfxRefusal
+from rfx.grid import C0, Grid
+from rfx.measurement._radiated_power import integrate_radiated_power
 
 ETA_0 = float(np.sqrt(MU_0 / EPS_0))
 _LINEAR_AXIAL_RATIO_CAP = 1000.0
@@ -140,6 +138,19 @@ class FarFieldResult(NamedTuple):
     phi: np.ndarray
     freqs: np.ndarray
 
+
+
+def _refuse_traced_ntff_grid(grid):
+    """Refuse host-only NTFF geometry on any traced graded axis."""
+    from rfx._traced_refusal import TracedStructureRefusal
+    from rfx.model.graded_grid import NonUniformGrid
+
+    if isinstance(grid, NonUniformGrid) and any(grid.is_traced(a) for a in range(3)):
+        raise TracedStructureRefusal(
+            "ntff:traced-graded-axis: An NTFF box on a mesh with traced cell widths "
+            "cannot assemble its face areas and sample positions. "
+            "S-parameter gradients on the traced mesh work today; use a concrete "
+            "profile for the far field.")
 
 
 def _cell_widths(grid, axis: int):
@@ -305,6 +316,7 @@ def with_face_centre_collocation(box: NTFFBox, grid) -> NTFFBox:
     be named in metres, rather than leaving it to the index-only backstop in
     ``accumulate_ntff``.
     """
+    _refuse_traced_ntff_grid(grid)
     counts = _grid_axis_counts(grid)
     if counts is not None:
         _raise_face_centre_margin(box, counts, grid)
@@ -483,9 +495,9 @@ def _listed(names) -> str:
 
 def require_box_encloses_injected_region(
     box: NTFFBox,
-    planes: "dict[str, tuple[int, int]]",
+    planes: dict[str, tuple[int, int]],
     *,
-    context: "str | None" = None,
+    context: str | None = None,
     shape=None,
 ) -> None:
     """Refuse a Huygens box that does not enclose the injected region.
@@ -990,11 +1002,15 @@ def polarization_sense(ff: FarFieldResult) -> np.ndarray:
 
 if TYPE_CHECKING:
     from numpy.typing import ArrayLike
+
     from rfx.model.graded_grid import NonUniformGrid
 
-from rfx.grid import C0  # noqa: F811
-from rfx.grid import Grid  # noqa: F811
 import jax
+
+from rfx.grid import (
+    C0,  # noqa: F811
+    Grid,  # noqa: F811
+)
 
 
 def compute_far_field(
@@ -1034,6 +1050,7 @@ def compute_far_field(
     FarFieldResult
     """
     import jax
+
     from rfx.core.jax_utils import is_tracer
     if any(is_tracer(leaf) for leaf in
            jax.tree_util.tree_leaves((ntff_data, box, grid, theta, phi))):

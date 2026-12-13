@@ -111,7 +111,7 @@ def test_reference_substrate(monkeypatch, face, kind, inside):
     properties = {'debye': {'debye_poles': [DebyePole(delta_eps=1., tau=8e-12)]},
                   'magnetic': {'mu_r': 2.}, 'kerr': {'chi3': 1e-20}}[kind]
     sim.add_material('substrate', eps_r=2., **properties)
-    lo, hi = ((.001, .002) if face == 'top' else (.038, .039))
+    lo, hi = ((.001, .002) if face == 'top' else (.050, .051))
     if inside:
         lo, hi = (.010, .011)
     sim.add(Box((.003, .003, lo), (.009, .009, hi)), material='substrate')
@@ -140,7 +140,7 @@ def test_bore_material(monkeypatch, kind):
     elif kind == 'rlc':
         sim.add_lumped_rlc((.0075, .006, .010), R=50., topology='parallel', component='ex')
     else:
-        z = .038 if kind == 'sheet_aperture' else .010
+        z = .050 if kind == 'sheet_aperture' else .010
         sim.add_thin_conductor(Box((.005, .005, z), (.008, .008, z)),
             sigma_bulk=1e4 if kind.startswith('sheet') else 1 / (377 * 35e-6), thickness=35e-6,
             **({'surface_impedance_f0': 9e9} if kind.startswith('sheet') else {}))
@@ -346,18 +346,18 @@ def test_forward_diagnostic_arrays():
 
 def enclosed_line_scene(*, name_contact=True):
     from rfx.geometry.port_termination import resolve_terminates
-    sim = Simulation(freq_max=10e9, domain=(.012, .012, .048), dx=.0005,
+    sim = Simulation(freq_max=10e9, domain=(.012, .012, .060), dx=.0005,
                      boundary='cpml', cpml_layers=4, snap='declared')
-    bottom = Box((.003, .003, .0375), (.009, .009, .038))
-    contact = Box((.004, .0055, .040), (.008, .0065, .0405))
-    top = Box((.003, .003, .043), (.009, .009, .0435))
-    walls = (Box((.003, .003, .038), (.0035, .009, .043)),
-             Box((.0085, .003, .038), (.009, .009, .043)),
-             Box((.003, .003, .038), (.009, .0035, .043)),
-             Box((.003, .0085, .038), (.009, .009, .043)))
+    bottom = Box((.003, .003, .0495), (.009, .009, .050))
+    contact = Box((.004, .0055, .052), (.008, .0065, .0525))
+    top = Box((.003, .003, .055), (.009, .009, .0555))
+    walls = (Box((.003, .003, .050), (.0035, .009, .055)),
+             Box((.0085, .003, .050), (.009, .009, .055)),
+             Box((.003, .003, .050), (.009, .0035, .055)),
+             Box((.003, .0085, .050), (.009, .009, .055)))
     for box in (bottom, contact, top, *walls):
         sim.add(box, material='pec')
-    sim.add_coaxial_port((.006, .006, .038), face='bottom', pin_length=.002)
+    sim.add_coaxial_port((.006, .006, .050), face='bottom', pin_length=.002)
     sim._coaxial_ports[0] = sim._coaxial_ports[0]._replace(
         terminates=resolve_terminates(sim, (bottom, contact) if name_contact else (bottom,),
                                      port='enclosed line'))
@@ -369,7 +369,7 @@ def check_enclosed_line(captured, error, sim, top):
     assert captured['sources'] and captured['mag_sources']
     grid = captured['grid']
     port = sim._coaxial_ports[0]
-    tip = grid.position_to_index((.006, .006, .040))[2]
+    tip = grid.position_to_index((.006, .006, .052))[2]
     x = (np.arange(grid.shape[0]) - grid.pad_x_lo) * grid.dx - port.position[0]
     y = (np.arange(grid.shape[1]) - grid.pad_y_lo) * grid.dx - port.position[1]
     radial = x[:, None] ** 2 + y[None, :] ** 2 < port.outer_radius ** 2
@@ -397,18 +397,18 @@ def test_span_metal_refused(monkeypatch, entry):
     from rfx.model.coax_line import coax_port_layout
     from rfx.model.coax_port import stamp_coax_pin
     sim, _ = enclosed_line_scene()
-    metal = Box((.0075, .006, .0385), (.008, .0065, .039))
+    metal = Box((.0075, .006, .0505), (.008, .0065, .051))
     sim.add(metal, material='pec')
     grid = sim._build_grid()
     port = sim._coaxial_ports[0]
     pads = tuple(getattr(grid, f'pad_{a}_{s}') for a in 'xyz' for s in ('lo', 'hi'))
-    layout = coax_port_layout(grid, port, absorber_pads=pads)
+    layout = coax_port_layout(grid, port, absorber_pads=pads, freq_max=sim._freq_max)
     pin_edges = realized_pec_edge_masks(stamp_coax_pin(grid, port, layout))
     metal_edges = realized_pec_edge_masks(np.asarray(metal.mask(grid)))
     assert any(np.any(e) for e in metal_edges)
     assert not any(np.any(a & b) for a, b in zip(pin_edges, metal_edges))
     ref = layout.reference_index
-    tip = grid.position_to_index((.006, .006, .040))[2]
+    tip = grid.position_to_index((.006, .006, .052))[2]
     message = (f"add_coaxial_port(): user PEC in front of the reference plane inside the bore, "
                f"between the reference node {ref} and the pin's tip node {tip}; "
                "name the pin contact in terminates=; a named entry that also reaches the outer "
@@ -465,7 +465,7 @@ def check_realized_coax_refusal(row, error):
 def test_realized_coax_refusal_before_run(monkeypatch, entry):
     from rfx.realized_geometry import realized_geometry
     sim, _ = enclosed_line_scene()
-    sim.add(Box((.0075, .006, .0385), (.008, .0065, .039)), material='pec')
+    sim.add(Box((.0075, .006, .0505), (.008, .0065, .051)), material='pec')
     record = realized_geometry(sim)
     assert record.conductors is not None
     assert record.realization_table is not None

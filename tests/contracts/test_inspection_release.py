@@ -98,7 +98,7 @@ def _msl(*, mixed=False):
 
 
 def _coax():
-    sim = Simulation(40e9, (.008, .008, .040), dx=.0004,
+    sim = Simulation(20e9, (.008, .008, .080), dx=.0004,
                      boundary='cpml', cpml_layers=4)
     sim.add_coaxial_port((.004, .004, .020), face='top', pin_length=.005,
                          waveform=GaussianPulse(f0=8e9, bandwidth=1.2))
@@ -120,15 +120,16 @@ def _calculator(name):
         return sim, dict(n_steps=24, normalize=False)
     if name in COAX[:2]:
         return _coax(), dict(n_steps=600, freqs=np.array([6e9, 8e9, 10e9]),
-                            probe_count=3, probe_start_cells=4, probe_spacing_cells=2)
+                            probe_count=12)
     if name == 'compute_coax_msl_transition':
         from tests._coax_msl_instrument_fixture import build_instrument_junction, instrument_kwargs
         return build_instrument_junction(), instrument_kwargs(200)
     raise AssertionError(name)
 
 
-@pytest.mark.parametrize('entry', ['run', 'forward'])
-@pytest.mark.parametrize('lane', ['uniform', 'graded', 'uniform_two', 'graded_two', 'subgridded'])
+@pytest.mark.parametrize('lane,entry', [
+    (lane, entry) for entry in ('run', 'forward')
+    for lane in ('uniform', 'graded', 'uniform_two', 'graded_two', 'subgridded') if (lane, entry) != ('subgridded', 'forward')])
 def test_solve_releases_inspection(entry, lane, contexts):
     kwargs = dict(n_steps=2)
     if lane.endswith('_two'):
@@ -139,8 +140,6 @@ def test_solve_releases_inspection(entry, lane, contexts):
         if entry == 'forward':
             kwargs['distributed'] = True
     if lane == 'subgridded':
-        if entry == 'forward':
-            pytest.skip('forward() refuses refinement; there is no subgridded forward lane on CPU or GPU')
         sim = Simulation(10e9, (.008, .008, .016), dx=.002, boundary='pec')
         sim.add_refinement((0., .012), ratio=2, validation='research')
         sim.add_source((.004, .004, .004), 'ez', amplitude_kind='field')
@@ -198,13 +197,17 @@ def test_topology_optimize_releases_inspection(contexts):
 def test_calculator_releases_inspection(name, contexts):
     sim, kwargs = _calculator(name)
     _prime(sim)
+    def signature(record):
+        return tuple((e.label, e.provenance, e.axes, e.edge_counts, e.radii_m)
+                     for e in record.entities)
+    before = signature(sim.realized_geometry())
     result = getattr(sim, name)(**kwargs)
     del result
     _released(sim, contexts)
     if name in COAX:
         record = sim.realized_geometry()
         assert record.lane != 'coax'
-        assert not any(e.provenance == 'coax stamp' for e in record.entities)
+        assert signature(record) == before
         del record
         sim.clear_inspection_cache()
         _released(sim, contexts)
