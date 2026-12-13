@@ -11,6 +11,7 @@ ROOT = Path(__file__).resolve().parents[2]
 
 def test_measure_and_merge_contract_reads(tmp_path):
     sources = {
+        "README.md": "synthetic",
         "conftest.py": "",
         "docs/page.md": "page",
         "docs/fixture.md": "fixture",
@@ -67,6 +68,17 @@ def test_env(tmp_path):
     env = {"PYTHONPATH": str(Path("scripts").resolve())}
     subprocess.run([sys.executable, "-m", "runner", "-p", "plugin"], cwd=tmp_path, env=env, check=True)
 """,
+        **{f"tests/contracts/test_{name}.py": f"""
+import subprocess, sys
+def test_attached():
+    code = "assert open('READ' + 'ME.md').read() == 'synthetic'"
+    subprocess.run([sys.executable, *{flags!r}, {option!r} + code], check=True)
+""" for name, flags, option in (
+            ("isolated_command", ["-I"], "-c"),
+            ("audited_command", [], "-c"),
+            ("combined_command", [], "-Ic"),
+            ("option_command", ["-IX", "docs/page.md"], "-c"),
+        )},
         "tests/contracts/test_isolated.py": """
 import subprocess, sys
 def test_script():
@@ -215,7 +227,17 @@ def test_import():
         from select_notcode_tests import select_contracts
     finally:
         sys.path.pop(0)
+    isolated = {
+        "tests/contracts/test_isolated_command.py",
+        "tests/contracts/test_combined_command.py",
+        "tests/contracts/test_option_command.py",
+    }
+    audited = "tests/contracts/test_audited_command.py"
+    assert all("./" in readers[name] for name in isolated)
+    assert readers[audited] == ["README.md"]
+    assert isolated | {audited} <= set(select_contracts(["README.md"], tmp_path))
     selected = select_contracts(["docs/drafts/note.md"], tmp_path)
+    assert audited not in selected
     assert {"tests/contracts/test_paths.py", "tests/contracts/test_tree.py"} <= set(selected)
     assert "tests/contracts/test_shared_1.py" not in selected
     assert {args_test, "tests/contracts/test_legacy.py", "tests/contracts/test_untracked.py"} <= set(selected)
