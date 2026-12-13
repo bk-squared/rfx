@@ -148,7 +148,7 @@ def test_every_product_matches_per_slab(n, family, monkeypatch):
     """The eager reference avoids rounding changes from an outer jit."""
     s = staged_scene(n, family)
     if s.mesh.devices.flat[0].platform != 'cpu':
-        pytest.skip('GPU per-slab reference has the corner rounding defect')
+        pytest.skip('#2031: on GPU the eager per-slab reference and the traced products differ by rounding at the corners')
     actual = products(s)
     monkeypatch.setattr(setup, '_material_host_device', lambda *args, **kwargs: (None, 'traced inputs'))
     expected = products(s)

@@ -355,6 +355,8 @@ def test_the_heavy_jobs_wait_for_the_verdict(job: str) -> None:
 
 
 WORK_IF = "needs.changes.outputs.code_changed != 'false'"
+FAST_IF = WORK_IF + " && (needs.changes.outputs.code_changed != 'true' || needs.changes.outputs.test_only != 'true')"
+TEST_ONLY_IF = "needs.changes.outputs.code_changed == 'true' && needs.changes.outputs.test_only == 'true'"
 SKIP_IF = "needs.changes.outputs.code_changed == 'false'"
 
 
@@ -366,7 +368,7 @@ def _fast_suite_test_steps(fast: dict) -> list[dict]:
 
 
 def _physics_suite_step(fast: dict) -> dict:
-    steps = [step for step in _fast_suite_test_steps(fast) if step.get("if") == WORK_IF]
+    steps = [step for step in _fast_suite_test_steps(fast) if step.get("if") == FAST_IF]
     assert len(steps) == 1, steps
     return steps[0]
 
@@ -427,7 +429,7 @@ def test_every_step_after_checkout_is_gated_on_the_verdict(job: str) -> None:  #
     steps and no reason, and an ungated step that runs the fast suite would spend
     the half hour the gate exists to save.
 
-    In fast-suite exactly two test steps have complementary gates; every other
+    In fast-suite three test steps select not-code, test-only or full work; every other
     step is shared by both branches. The other job keeps its setup exceptions.
 
     The `steps[1:]` slice is only meaningful if step 0 really is the checkout, so
@@ -441,12 +443,12 @@ def test_every_step_after_checkout_is_gated_on_the_verdict(job: str) -> None:  #
     )
     if job == "fast-suite":
         test_steps = _fast_suite_test_steps({"steps": steps})
-        assert len(test_steps) == 2, test_steps
+        assert len(test_steps) == 3, test_steps
         contracts = [step for step in test_steps if "pytest tests/contracts " in step["run"]]
         assert len(contracts) == 1, contracts
         assert contracts[0].get("if") == SKIP_IF
-        physics = [step for step in test_steps if step is not contracts[0]]
-        assert physics[0].get("if") == WORK_IF
+        physics = [step for step in test_steps if step.get("if") != TEST_ONLY_IF and step is not contracts[0]]
+        assert physics[0].get("if") == FAST_IF
         for step in steps[1:]:
             if step not in test_steps and not _is_diagnostic_upload(step):
                 assert "if" not in step, step
@@ -479,7 +481,7 @@ def test_work_steps_skip_only_on_the_one_known_value(job: str) -> None:
         (step.get("name", "?"), step["if"])
         for step in steps
         if str(step.get("if", "")).strip()
-        and str(step["if"]).strip() not in (WORK_IF, SKIP_IF)
+        and str(step["if"]).strip() not in (WORK_IF, SKIP_IF, FAST_IF, TEST_ONLY_IF)
         and not _is_diagnostic_upload(step)
         and not (job == "guards-and-preflight" and (
             "scripts/ci/check_data_budget.py" in step.get("run", "")
@@ -591,6 +593,7 @@ def test_the_contract_tests_run_when_the_diff_is_not_code() -> None:
         if step.get("if") == SKIP_IF
     ]
     assert len(contracts) == 1, contracts
+    assert contracts[0]["env"]["NOTCODE_CONTRACTS"] == "${{ needs.changes.outputs.notcode_contracts }}"
     suite = contracts[0]["run"]
     assert "pytest tests/contracts " in suite
     contract_call = next(line for line in suite.splitlines() if "pytest tests/contracts " in line)
@@ -644,6 +647,10 @@ def test_notcode_contract_filter_matches_code_fast_suite_addopts() -> None:
         ],
         "contract shards": [
             step["run"] for step in _fast_suite_test_steps(fast) if step.get("if") == SKIP_IF
+        ],
+        "measurement": [
+            block for block in run_blocks(load(WORKFLOW_DIR / "regen-durations.yml")["jobs"]["readers"])
+            if "pytest tests/contracts" in block
         ],
         "local contract gate": [LOCAL_SH.read_text(encoding="utf-8")],
     }
@@ -975,6 +982,7 @@ def test_a_nested_conftest_or_durations_file_counts() -> None:
     BASENAME_CONFTEST_PATH = "gallery-deploy/conftest.py"
     assert not any(BASENAME_CONFTEST_PATH.startswith(directory) for directory in changed_paths.CODE_DIRECTORIES), 'The basename witness must be outside the code directories.'
     assert changed_paths.code_changed([BASENAME_CONFTEST_PATH]) is True
+    assert changed_paths.code_changed([".contract_readers.json"]) is True
     assert changed_paths.code_changed(["gallery-deploy/.test_durations"]) is True
     assert changed_paths.code_changed(["gallery-deploy/.test_durations_weekly"]) is True
 
@@ -1259,7 +1267,7 @@ def test_merge_group_runs_everything_even_for_empty_or_unknown_diff(tmp_path, ba
 @pytest.mark.parametrize("workflow,jobs", [
     (PR_TESTS, ("guards-and-preflight", "fast-suite")),
     (WORKFLOW_DIR / "validation.yml", ("slow-tests", "three-device", "latest-jax")),
-    (WORKFLOW_DIR / "regen-durations.yml", ("fast", "slow")),
+    (WORKFLOW_DIR / "regen-durations.yml", ("fast", "slow", "readers")),
 ])
 def test_test_jobs_raise_the_mapping_limit_before_pytest(workflow, jobs) -> None:
     """A pytest process must not start under the default 65,530 mappings.
@@ -1277,3 +1285,11 @@ def test_test_jobs_raise_the_mapping_limit_before_pytest(workflow, jobs) -> None
         assert raise_at is not None and raise_at < first_pytest, job
         value = int(runs[raise_at].split("vm.max_map_count=")[1].split()[0])
         assert value >= 262144, value
+
+
+def test_classifier_head_ref_and_test_only_outputs_are_wired():
+    changes = load(PR_TESTS)["jobs"]["changes"]
+    classify = next(step for step in changes["steps"] if step.get("id") == "classify")
+    assert classify["env"]["GITHUB_HEAD_REF"] == "${{ github.head_ref }}"
+    for name in ("test_only", "selected_tests", "notcode_contracts"):
+        assert changes["outputs"][name] == "${{ steps.classify.outputs." + name + " }}"
