@@ -60,6 +60,7 @@ class GrowingPoleJudgement(NamedTuple):
     share_per_bin: np.ndarray
     worst: tuple | None
     growing_share_per_bin: np.ndarray | None = None
+    unresolved_tail_bound: dict | None = None
 
 
 def judge_growing_poles(model, n_record, freqs, denominator, *, unit_tol=1e-6,
@@ -75,6 +76,9 @@ def judge_growing_poles(model, n_record, freqs, denominator, *, unit_tol=1e-6,
     infinity marks an inactive channel. ``horizon_denominator`` defaults to
     that denominator; supply the unmasked values to preserve the model's
     decay horizon when excluding individual entries from the tail bound.
+    ``unresolved_tail_bound`` maps each unresolved pole's index in
+    ``model.s`` to its largest tail share over bins and channels, filled only
+    when the verdict is reached by that bound (pass or refused).
     """
     from rfx.measurement.ringdown_tail import _pole_tails
     from rfx.ringdown import _static_pole
@@ -91,13 +95,14 @@ def judge_growing_poles(model, n_record, freqs, denominator, *, unit_tol=1e-6,
     H, Hd, band = int(n_record), 0.0, math.nan
     share, worst = np.zeros(freqs.size), None
     positive_share = np.zeros(freqs.size)
+    unresolved_bound: dict[int, float] = {}
     grow, exempt = (growing_poles(model, n_record * model.dt, unit_tol)
                     if len(model.s) else ((), ()))
 
     def result(status, reason):
         return GrowingPoleJudgement(status, status == "pass", reason,
                                     len(grow), len(exempt), H, Hd, band, share, worst,
-                                    positive_share)
+                                    positive_share, unresolved_bound)
 
     if (not np.isfinite(model.s).all() or not np.isfinite(model.c).all()
             or not np.isfinite(freqs).all()
@@ -161,6 +166,9 @@ def judge_growing_poles(model, n_record, freqs, denominator, *, unit_tol=1e-6,
         return result("cannot judge", f"decay horizon is longer than the identification resolves growth: H={H}, D={model.D}, band_factor={factor} > 2; H set by {setter}")
     if np.any(np.isnan(log_values) | np.isposinf(log_values)):
         return result("cannot judge", "non-finite pole tail bound from zero divisor or denominator")
+    unresolved_bound.update(
+        (int(index), float(np.max(values[:, j, :])))
+        for j, index in enumerate(growing) if classes[index] == 0)
     if log_values[f, k, ch] > np.log(bar):
         return result("refused", f"kept growing or unresolved pole {worst[0]:.12g} Hz, |lambda|-1={worst[1]:.12g} per step, tail share {worst[2]:.12g} > {bar:g} at bin {freqs[f]:.12g} Hz")
     return result("pass", f"kept growing and unresolved pole tail shares <= {bar:g} at H={H}")
