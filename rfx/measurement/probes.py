@@ -1534,15 +1534,18 @@ def extract_s_matrix(
     for p in ports:
         mats = setup_lumped_port(grid, p, mats)
 
+    state = init_state(grid.shape)
     debye = None
     if debye_spec is not None:
         debye_poles, debye_masks = debye_spec
-        debye = init_debye(debye_poles, mats, dt, mask=debye_masks, grid=grid)
+        debye = init_debye(
+            debye_poles, mats, dt, mask=debye_masks, grid=grid, field_dtype=state.ez.dtype)
 
     lorentz = None
     if lorentz_spec is not None:
         lorentz_poles, lorentz_masks = lorentz_spec
-        lorentz = init_lorentz(lorentz_poles, mats, dt, mask=lorentz_masks, grid=grid)
+        lorentz = init_lorentz(
+            lorentz_poles, mats, dt, mask=lorentz_masks, grid=grid, field_dtype=state.ez.dtype)
 
     v_all = np.zeros((n_ports, n_ports, n_freqs), dtype=np.complex128)
     i_all = np.zeros((n_ports, n_ports, n_freqs), dtype=np.complex128)
@@ -1558,7 +1561,6 @@ def extract_s_matrix(
 
     curl_boundary = _port_curl_boundary(grid, (False, False, False))
     for j in range(n_ports):
-        state = init_state(grid.shape)
         sprobes = [init_sparam_probe(grid, p, freqs, dft_total_steps=n_steps) for p in ports]
         cpml_state = cpml_state_init if use_cpml else None
         debye_state = debye[1] if debye is not None else None
@@ -1748,15 +1750,18 @@ def extract_s_matrix_wire(
     from rfx.sources.wire_radius import require_radius_update
     require_radius_update(mats, lane="dispersive wire S-matrix extraction",
                           unsupported=debye_spec is not None or lorentz_spec is not None)
+    state = init_state(grid.shape)
     debye = None
     if debye_spec is not None:
         debye_poles, debye_masks = debye_spec
-        debye = init_debye(debye_poles, mats, dt, mask=debye_masks, grid=grid)
+        debye = init_debye(
+            debye_poles, mats, dt, mask=debye_masks, grid=grid, field_dtype=state.ez.dtype)
 
     lorentz = None
     if lorentz_spec is not None:
         lorentz_poles, lorentz_masks = lorentz_spec
-        lorentz = init_lorentz(lorentz_poles, mats, dt, mask=lorentz_masks, grid=grid)
+        lorentz = init_lorentz(
+            lorentz_poles, mats, dt, mask=lorentz_masks, grid=grid, field_dtype=state.ez.dtype)
 
     v_all = np.zeros((n_ports, n_ports, n_freqs), dtype=np.complex128)
     i_all = np.zeros((n_ports, n_ports, n_freqs), dtype=np.complex128)
@@ -1777,7 +1782,6 @@ def extract_s_matrix_wire(
 
     curl_boundary = _port_curl_boundary(grid, (False, False, False))
     for j in range(n_ports):
-        state = init_state(grid.shape)
         sprobes = [
             init_wire_sparam_probe(grid, p, freqs, dft_total_steps=n_steps,
                                    pec_edge_masks=pec_edge_masks)
