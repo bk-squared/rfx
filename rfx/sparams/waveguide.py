@@ -67,7 +67,7 @@ from rfx.model.waveguide_mesh import flux_mesh_entry
 
 
 def _incident_dc(cfgs):
-    corrections = tuple(cfg.incident_dc for cfg in cfgs)
+    corrections = tuple(getattr(cfg, "incident_dc", None) for cfg in cfgs)
     return corrections if any(dc is not None for dc in corrections) else None
 
 

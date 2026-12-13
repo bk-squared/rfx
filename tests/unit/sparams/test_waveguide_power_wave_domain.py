@@ -231,6 +231,7 @@ def test_nonuniform_assemblers(normalize, manufactured, monkeypatch):
         warnings.simplefilter("always")
         result = calculator._compute_waveguide_s_matrix_nu(sim, n_steps=4, num_periods=1., normalize=normalize)
     check_warning(caught)
+    assert result.incident_dc is None
     s = np.asarray(result.s_params)
     for i in range(2):
         for j in range(2):
@@ -255,6 +256,7 @@ def test_declared_run_forward_records(entry, monkeypatch):
         warnings.simplefilter("always")
         got = package_declared_measurements(sim, Record(), entry=entry, flux_monitors=[], waveguide_cfgs=[cfg])
     check_warning(caught, ports=1)
+    assert got["waveguide_sparams"]["launch"].incident_dc is None
     for key, expected in [("s11", .5), ("s21", 1.)]:
         value = getattr(got["waveguide_sparams"]["launch"], key)
         assert np.isnan(value[:2]).all()
