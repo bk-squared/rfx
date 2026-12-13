@@ -228,7 +228,6 @@ def traced_probe_completion(plan, result, channels):
     import jax.numpy as jnp
     from rfx.ringdown import _jax as rj
     from rfx.ringdown._forward_context import report_context
-    from rfx.measurement.ringdown_resolution import completion_poles
     from rfx.measurement.ringdown_tail_jax import plain_dft
 
     bins = plan.bins
@@ -255,24 +254,27 @@ def traced_probe_completion(plan, result, channels):
 
     def identify_window(window):
         require_field(plan, window)
-        return completion_poles(rd.identify(
-            window, dt, 0, window.shape[0], freq_max=ref_hz, guard=spec.guard,
-            sv_rel=spec.sv_rel, unit_tol=spec.unit_tol), n, spec.unit_tol)
+        return rd._identify_completion_poles(
+            window, dt, 0, window.shape[0], n_record=n, freq_max=ref_hz,
+            guard=spec.guard, sv_rel=spec.sv_rel, unit_tol=spec.unit_tol)
 
     stamp = jnp.asarray(probe_stamp(plan, dt), dtype=cdt)
     plain = plain_dft(Y, dt, bins)
-    out, status, counts, budgets, poles, masks = [], [], [], [], [], []
+    out, status, counts, budgets, poles, masks, records = [], [], [], [], [], [], []
     for n0 in (plan.n_start, plan.n_long):
+        factors, _retained = rd._identification_plan(n - n0, dt, ref_hz, Y.shape[1])
         k_max = min(rd.static_pole_bound(n - n0, Y.shape[1], dt, ref_hz), rd.TRACED_POLE_BUDGET)
         s0, mask, st, tail_arg, count = rj.host_poles(
             identify_window if n0 == plan.n_start else rd._witness_identification(identify_window),
             Y[n0:], k_max, dt, bins)
         spectra, aux = rj.completion(Y, dt, bins, n0, s0, mask.astype(rdt),
-                                     tail_arg, plain=plain, return_aux=True)
+                                     tail_arg, plain=plain, return_aux=True, factors=factors)
+        st = jnp.where(st == rj.STATUS_OK, aux.get('fit_status', rj.STATUS_OK), st)
         factor = jnp.where(st == rj.STATUS_OK, 1.0, jnp.nan).astype(rdt)
         out.append(normalized(plan, spectra * stamp * factor, cdt))
         poles.append(aux["s"] * factor)
-        masks.append(mask)
+        masks.append(jnp.where(mask == 3, 0, mask))
+        records.append(aux.get("coefficient_record"))
         status.append(st)
         counts.append(count)
         budgets.append(k_max)
@@ -284,4 +286,4 @@ def traced_probe_completion(plan, result, channels):
         jnp.stack(status), consistency, jnp.stack(counts), jnp.asarray(budgets), ctx,
         poles=poles[0], poles_long=poles[1], pole_mask=masks[0], pole_mask_long=masks[1],
         probe_spectra=out[0], probe_spectra_long=out[1], cells=cells,
-        echo_index=result.settling_echo_bound)
+        echo_index=result.settling_echo_bound, coefficient_records=tuple(records))

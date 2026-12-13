@@ -123,7 +123,8 @@ def _completion(y, *, k_max=K_TEST, mutation=None, return_aux=False):
     s0, mask, _status, tail_arg, _count = rj.host_poles(_identify_window, y[N_START:], k_max,
                                                 DT, FREQS)
     return rj.completion(y, DT, FREQS, N_START, s0, mask, tail_arg, mutation=mutation,
-                         return_aux=return_aux)
+                         return_aux=return_aux,
+                         factors=rd._identification_plan(len(y)-N_START, DT, F_REF, y.shape[1])[0])
 
 
 def _jvp(y, v, **kw):
@@ -290,7 +291,8 @@ def test_capped_padding_preserves_the_noisy_record_and_residues():
                 s, mask, status, arg, count = rj.host_poles(
                     _identify_window, a[n0:], budget, DT, FREQS)
                 spectra, aux = rj.completion(
-                    a, DT, FREQS, n0, s, mask, arg, return_aux=True)
+                    a, DT, FREQS, n0, s, mask, arg, return_aux=True,
+                    factors=rd._identification_plan(len(a)-n0, DT, F_REF, a.shape[1])[0])
                 return spectra, aux["c0"], count, status
 
             outputs.append(jax.block_until_ready(jax.jit(complete)(jnp.asarray(y))))
@@ -431,7 +433,8 @@ def test_float32_keeps_its_precision_at_high_q(q, mutation):
 
     def comp(a):
         s0, mask, _st, tail_arg, _count = rj.host_poles(ident, a[n0:], k_max, HQ_DT, HQ_FREQS)
-        return rj.completion(a, HQ_DT, HQ_FREQS, n0, s0, mask, tail_arg, mutation=mutation)
+        return rj.completion(a, HQ_DT, HQ_FREQS, n0, s0, mask, tail_arg, mutation=mutation,
+                             factors=rd._identification_plan(len(a)-n0, HQ_DT, HQ_FMAX, a.shape[1])[0])
 
     C, dC = jax.jit(lambda a, b: jax.jvp(comp, (a,), (b,)))(jnp.asarray(y), jnp.asarray(v))
     ev, ej = _rel(np.asarray(C), y_inf), _rel(np.asarray(dC), dy_inf)
