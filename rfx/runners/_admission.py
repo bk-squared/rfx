@@ -809,6 +809,8 @@ for _kind in ("plane_wave", "closed_box"):
         _ADMITTED_ON[_row] = _ADMITTED_ON[_row] | {"run_distributed"}
 
 for _row, _lanes in _ADMITTED_ON.items():
+    if _row == ("_ntff_witness", "tail"):
+        continue
     _ADMITTED_ON[_row] = (_lanes - {"fwd_distributed"}) | (
         {"fwd_distributed"} if "run_distributed" in _lanes else set())
 

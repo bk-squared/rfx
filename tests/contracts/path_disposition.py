@@ -1649,6 +1649,7 @@ for _features in TABLE.values():
     for _cells in _features.values():
         if "run_distributed" in _cells:
             _cells["fwd_distributed"] = _cells["run_distributed"]
+TABLE["_ntff_witness"]["tail"]["fwd_distributed"] = refuses(raises="ntff:witness-lane")
 TABLE["_msl_ports"]["msl_port"]["fwd_distributed"] = carries(
     "laplace/uniform forward with material overrides; eigenmode refused")
 TABLE["_coaxial_ports"]["coax_port"]["fwd_distributed"] = FWD_COAX
