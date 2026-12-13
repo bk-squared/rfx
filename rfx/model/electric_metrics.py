@@ -157,11 +157,13 @@ def stage_forward_dispersion_x_slab(materials, dt, spec, sharded_grid, mesh, kin
         from rfx.stepping.slab import cut
         from rfx.runners._distributed_common import stage_slab_pole_coeffs
         poles, masks = spec
+        from rfx.model.pole_support import mask_support
+        box = mask_support(sharded_grid.global_grid.shape, masks, high_wall=sharded_grid.high_wall)
         masks = jax.tree.map(lambda mask: cut(mask, Slab.from_grid(sharded_grid),
                                              'pole_mask', mesh=mesh), masks)
         return stage_slab_pole_coeffs(poles, masks, dt, kind, mesh,
             sharded_grid.nx_per_rank, sharded_grid.nx, materials.eps_r.shape,
-            high_wall=sharded_grid.high_wall, grid=sharded_grid)
+            high_wall=sharded_grid.high_wall, grid=sharded_grid, box=box)
     from rfx.stepping.slab_setup import stage_dispersion
     return stage_dispersion(materials, dt, spec, sharded_grid.global_grid,
                             Slab.from_grid(sharded_grid), mesh, kind, debye_spec=debye_spec)

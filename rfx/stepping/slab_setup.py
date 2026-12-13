@@ -386,10 +386,12 @@ def _uniform_dispersion(inputs, dt, poles, masks, grid, layout, mesh, family):
     from rfx.stepping.rank import rank_shard_map, mesh_ranks
 
     high_wall = unpadded_high_walls(grid)
+    from rfx.model.pole_support import mask_support
+    box = mask_support(grid.shape, masks, high_wall=high_wall)
     masks = jax.tree.map(lambda a: cut(a, layout, 'pole_mask', mesh=mesh), masks)
     coeffs, state = stage_slab_pole_coeffs(
         poles, masks, dt, family, mesh, layout.nx_per_rank, layout.nx,
-        grid.shape, high_wall=high_wall)
+        grid.shape, high_wall=high_wall, box=box)
 
     def finish(coeffs, cells, *, rank):
         """Producer input windows include one extra low row beyond the step's one-ghost slab."""
@@ -491,8 +493,13 @@ def stage_dispersion(materials, dt, spec, grid, layout, mesh, family, *, debye_s
             lambda a: product_rows(a, layout, mesh, family + '_' + name,
                 dt=dt, pole_rows=name not in spatial), value)
             for name, value in zip(coeffs._fields, coeffs)))
+    from rfx.geometry.rasterize_grid import unpadded_high_walls
+    from rfx.model.pole_support import mask_support
+    from rfx.stepping.slab import slab_box
+    box = mask_support(grid.shape, masks, high_wall=unpadded_high_walls(grid))
     state = zero_pole_state(DebyeState if family == 'debye' else LorentzState,
-        len(poles), layout, tuple(grid.shape[1:]), mesh=mesh, dtype=ade_state_dtype(jnp.float32), kind=family + '_state')
+        len(poles), layout, tuple(grid.shape[1:]), mesh=mesh, dtype=ade_state_dtype(jnp.float32), kind=family + '_state',
+        box=slab_box(box, layout))
     return coeffs, state
 
 

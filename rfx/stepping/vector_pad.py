@@ -382,7 +382,7 @@ def pad_carry(carry, plan):
         elif key == "cpml":
             out[key] = pad_cpml_state(value, plan)
         elif key in ("debye", "lorentz"):
-            out[key] = pad_pole_tree(value, plan)
+            out[key] = value if value.box is not None else pad_pole_tree(value, plan)
         elif key in _CARRY_PASS:
             out[key] = value
         else:
@@ -399,7 +399,8 @@ def unpad_carry(carry, plan):
         out["cpml"] = unpad_cpml_state(out["cpml"], plan)
     for key in ("debye", "lorentz"):
         if key in out:
-            out[key] = unpad_pole_tree(out[key], plan)
+            if out[key].box is None:
+                out[key] = unpad_pole_tree(out[key], plan)
     return out
 
 

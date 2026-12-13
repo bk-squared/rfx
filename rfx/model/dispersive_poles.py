@@ -19,6 +19,7 @@ from rfx.core.yee import (
 
 from rfx.materials.relative_strength import RelativeStrength
 from rfx.errors import AccuracyWarning
+from rfx.model.pole_support import PoleBox
 
 if TYPE_CHECKING:
     from rfx.materials.debye import DebyePole
@@ -81,11 +82,12 @@ class DebyeState(NamedTuple):
     """Auxiliary polarization fields for Debye ADE.
 
     Each pole has 3 polarization components (px, py, pz).
-    Stored as (n_poles, nx, ny, nz) for each component.
+    Stored as (n_poles, *box.shape) for each component.
     """
     px: jnp.ndarray
     py: jnp.ndarray
     pz: jnp.ndarray
+    box: PoleBox | None = None
 
 
 def debye_pole_coeffs(poles, dt, shape, fractions_by_pole):
@@ -235,8 +237,9 @@ def init_debye(
                   debye_pole_coeffs(poles, dt, shape, realized.weights))
     coeffs = debye_e_coeffs((eps_c, sig_c), dt, alpha, beta)
 
-    p_zeros = jnp.zeros((n_poles,) + shape, dtype=ade_state_dtype(field_dtype))
-    state = DebyeState(px=p_zeros, py=p_zeros.copy(), pz=p_zeros.copy())
+    box = realized.box
+    p_zeros = jnp.zeros((n_poles,) + (shape if box is None else box.shape), dtype=ade_state_dtype(field_dtype))
+    state = DebyeState(px=p_zeros, py=p_zeros.copy(), pz=p_zeros.copy(), box=box)
 
     return coeffs, state
 
@@ -291,8 +294,8 @@ def pole_sets_judged(coeffs):
 class LorentzState(NamedTuple):
     """Auxiliary polarization and its per-step increment.
 
-    p_{x,y,z} : (n_poles, nx, ny, nz) — P^n
-    v_{x,y,z} : (n_poles, nx, ny, nz) — P^n - P^{n-1}
+    p_{x,y,z} : (n_poles, *box.shape) — P^n
+    v_{x,y,z} : (n_poles, *box.shape) — P^n - P^{n-1}
     """
     px: jnp.ndarray
     py: jnp.ndarray
@@ -300,6 +303,7 @@ class LorentzState(NamedTuple):
     vx: jnp.ndarray
     vy: jnp.ndarray
     vz: jnp.ndarray
+    box: PoleBox | None = None
 
 
 def _pole_underflow_check_enabled():
@@ -537,10 +541,11 @@ def init_lorentz(
     if components.pole_sets_judged:
         coeffs = mark_judged(coeffs)
 
-    zeros = jnp.zeros((n_poles,) + shape, dtype=ade_state_dtype(field_dtype))
+    box = realized.box
+    zeros = jnp.zeros((n_poles,) + (shape if box is None else box.shape), dtype=ade_state_dtype(field_dtype))
     state = LorentzState(
         px=zeros, py=zeros.copy(), pz=zeros.copy(),
-        vx=zeros.copy(), vy=zeros.copy(), vz=zeros.copy(),
+        vx=zeros.copy(), vy=zeros.copy(), vz=zeros.copy(), box=box,
     )
 
     return coeffs, state

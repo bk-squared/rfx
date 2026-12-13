@@ -286,6 +286,11 @@ def _check_slabs(actual, expected, sg):
             xa, ya = np.asarray(x.data), np.asarray(y.data)
             rank = (x.index[0].start or 0) // xa.shape[0]
             nx_owned = min(sg.nx_per_rank, sg.nx - rank * sg.nx_per_rank)
+            if path[0].idx == 1 and actual[1].box is not None:
+                assert actual[1].box == expected[1].box
+                _bits(xa, ya, label + " whole local polarization")
+                checked += 1
+                continue
             sl = (slice(1, 1 + nx_owned), slice(None), slice(None))
             if xa.ndim == 4:
                 sl = (slice(None),) + sl
