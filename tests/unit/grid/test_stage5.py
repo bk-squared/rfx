@@ -220,6 +220,20 @@ def test_hdf5_snapshots_roundtrip():
     print("\nHDF5 snapshots roundtrip OK")
 
 
+def test_snapshot_interval_takes_precedence_over_grid_step(tmp_path):
+    from rfx.checkpoint import load_snapshots, save_snapshots
+
+    grid = Grid(freq_max=10e9, domain=(0.01, 0.01, 0.01))
+    snapshots = {"ez": np.arange(6.0).reshape(3, 2)}
+    for interval in (5 * grid.dt, None):
+        path = tmp_path / "frames.h5"
+        save_snapshots(path, snapshots, grid=grid, dt=interval)
+        loaded, metadata = load_snapshots(path)
+        assert metadata["dt"] == (interval if interval is not None else grid.dt)
+        assert metadata["shape"] == grid.shape
+        np.testing.assert_array_equal(loaded["ez"], snapshots["ez"])
+
+
 def test_hdf5_materials_roundtrip():
     """Save and load materials should preserve arrays."""
     try:
