@@ -922,6 +922,20 @@ update's own coefficient on every edge: plain, smoothed and conformally cut. The
 update's permittivity on a plain edge where the four cells around the edge hold one material. The effect of these differences
 on S-parameters, fields and gradients is not measured. Measured 2026-11-15; record kept with the project.
 
+### A traced permittivity override can give a wrong waveguide gradient
+
+When a design parameter changes the permittivity of a vacuum port section,
+`compute_waveguide_s_matrix` differentiates the fields while holding the port
+medium fixed. The check at the nominal vacuum value succeeds without warning.
+In a [TE10 example](https://github.com/bk-squared/rfx/issues/3243#issuecomment-7666976577)
+at 8, 9 and 10 GHz, the magnitude of the S21 phase derivative was about 15%
+smaller than the concrete central difference for the same 1500 steps.
+At a dielectric-filled port, the traced call instead raises a section error.
+
+For vacuum ports, keep the port sections independent of the design parameter.
+To vary a homogeneous fill, use concrete solves at the perturbed values and
+check convergence with respect to both step size and record length.
+
 ### A waveguide port built without a uniform Grid is unchecked in a caller's own loop.
 
 A configuration built with scalar `dx` or a graded grid warns when the aperture exceeds the declared guide size by more than half the last cell on either transverse axis; the walls remain unchecked when stepped through `inject_waveguide_port` and `update_waveguide_port_probe` in the caller's own loop.
