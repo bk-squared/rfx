@@ -155,6 +155,7 @@ def test_import():
         path.write_text(source)
     env = {**os.environ, "PYTHONPATH": str(ROOT), "PYTEST_DISABLE_PLUGIN_AUTOLOAD": "1",
            "RFX_READER_DIR": str(tmp_path / "raw")}
+    env.pop("PYTEST_ADDOPTS", None)
     env.pop("RFX_READER_TEST", None)
 
     def run(*args):
