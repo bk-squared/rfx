@@ -289,10 +289,7 @@ def assert_class_e_bit_match(
     arr_b: jnp.ndarray,
     label: str = "",
 ) -> None:
-    """Assert exact (bit-for-bit) equality between two arrays.
-
-    Used by checkpoint bit-match tests: jax.checkpoint must not alter values.
-    """
+    """Require equal array values for exact structural comparisons."""
     tag = f" [{label}]" if label else ""
     assert jnp.array_equal(arr_a, arr_b), (
         f"Class E bit-match failed{tag}: arrays differ "
