@@ -5,7 +5,7 @@ simulation::
 
     rfx-diagnose
 
-(or ``python -m rfx.diagnostics``). It prints a readable PASS / WARN / FAIL
+(or ``python -m _rfx_diagnose``). It prints a readable PASS / WARN / FAIL
 report and exits ``0`` only when every *critical* check passes. WARN-level
 findings (missing optional extras, CPU-only backend, x64 disabled) are
 informational and never change the exit code.
