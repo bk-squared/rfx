@@ -122,6 +122,13 @@ def _inv_pair(grid, axis):
 
 
 ALL = [(name, axis) for name in sorted(FIXTURES) for axis in AXES]
+GRADED = [
+    ("api_basic", "z"), ("api_cfl_10x", "z"), ("api_dv_mixed", "z"), ("api_source", "z"),
+    ("asymmetric_pads", "z"), ("band_builder_xy", "x"), ("band_builder_xy", "y"), ("dual_2to1_padfree", "x"),
+    ("dual_2to1_padfree", "z"), ("padfree_graded_end", "z"), ("until_decay", "z"), ("xy_step", "x"),
+    ("xy_step", "y"),
+]
+CONSTANT = [case for case in ALL if case not in GRADED]
 
 
 
@@ -215,11 +222,10 @@ def test_duals_match_the_vector_helper_to_float32_roundoff(name, axis):
     np.testing.assert_allclose(vector, grid.duals(axis), rtol=1e-6, atol=0)
 
 
-@pytest.mark.parametrize("name,axis", ALL)
+@pytest.mark.parametrize("name,axis", CONSTANT)
 def test_a_constant_axis_has_dual_equal_to_primal_bit_for_bit(name, axis):
     grid = FIXTURES[name]()
-    if not grid.is_constant(axis):
-        pytest.skip("axis is graded")
+    assert grid.is_constant(axis)
     assert np.array_equal(grid.duals(axis), grid.cells(axis))
 
 
@@ -234,15 +240,14 @@ def test_node_of_reproduces_the_coordinate_spine(name, axis):
     assert grid.node_of(axis, pad_lo) == 0.0
 
 
-@pytest.mark.parametrize("name,axis", ALL)
+@pytest.mark.parametrize("name,axis", GRADED)
 def test_node_of_is_the_running_sum_of_the_cells(name, axis):
     """Written longhand in the test so the judge does not route through the
     same producer the accessor calls. A CONSTANT axis is exempt: it takes the
     closed form on purpose (#807), and the running sum differs from it in the
     last bits -- which is the point."""
     grid = FIXTURES[name]()
-    if grid.is_constant(axis):
-        pytest.skip("constant axis takes the closed form, see #807")
+    assert not grid.is_constant(axis)
     n, pad_lo, _ = _layout(grid, axis)
     cells = grid.cells(axis)
     edges = np.insert(np.cumsum(cells), 0, 0.0)
@@ -671,7 +676,7 @@ def test_lookup_at_interior_endpoint(name):
         grid.index_of("z", 1e9)
 
 
-@pytest.mark.parametrize("name,axis", ALL)
+@pytest.mark.parametrize("name,axis", CONSTANT)
 def test_a_constant_axis_takes_the_closed_form_not_a_running_sum(name, axis):
     """The #807 lane-equality branch, pinned against arithmetic written here.
 
@@ -685,8 +690,7 @@ def test_a_constant_axis_takes_the_closed_form_not_a_running_sum(name, axis):
     otherwise the comparison would pass whichever branch ran.
     """
     grid = FIXTURES[name]()
-    if not grid.is_constant(axis):
-        pytest.skip("graded axis; the closed form does not apply")
+    assert grid.is_constant(axis)
     n, pad_lo, _pad_hi = _layout(grid, axis)
     cell = float(grid.cells(axis)[0])
 
