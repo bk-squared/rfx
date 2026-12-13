@@ -922,6 +922,23 @@ update's own coefficient on every edge: plain, smoothed and conformally cut. The
 update's permittivity on a plain edge where the four cells around the edge hold one material. The effect of these differences
 on S-parameters, fields and gradients is not measured. Measured 2026-11-15; record kept with the project.
 
+### Weak waveguide reflections depend on the DFT summation order
+
+Tracker: #3358
+
+In a custom stepping loop, `update_overlap_dft` adds each complex term directly.
+The default `extract_waveguide_sparams` replays the recorded voltage and current
+in blocks. It compensates for rounding when adding the block totals, but each
+block still rounds internally. Both paths use the same samples and time stamps.
+
+When V and ZI nearly cancel, small errors in either spectrum can change the
+reflected wave by a large fraction of its amplitude. Compare the absolute
+complex S11 difference on the incident wave scale. For weak reflections,
+retain the V/I traces and use double precision for both the DFT sums and
+the wave separation V − ZI. In JAX, enable 64-bit mode before creating the
+arrays so that complex128 inputs retain their precision. A longer record
+alone need not improve agreement.
+
 ### A waveguide port built without a uniform Grid is unchecked in a caller's own loop.
 
 A configuration built with scalar `dx` or a graded grid warns when the aperture exceeds the declared guide size by more than half the last cell on either transverse axis; the walls remain unchecked when stepped through `inject_waveguide_port` and `update_waveguide_port_probe` in the caller's own loop.
