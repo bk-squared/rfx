@@ -67,7 +67,7 @@ print(result.time_series.shape)
 
 The model is a 20 mm vacuum cube with perfectly conducting (PEC) walls and 2 mm
 cells. Positions and dimensions are in metres. The waveform's centre frequency
-is in hertz, and `amplitude_kind="current"` makes the excitation a current in amperes.
+is in hertz. With `amplitude_kind="current"`, the waveform amplitude is a current moment in A·m (a current times the length it flows along).
 
 `result.time_series` has shape `(120, 1)`: one row per time step, one column per
 probe. The probe is two cells away from the source. `result.dt` is the time
