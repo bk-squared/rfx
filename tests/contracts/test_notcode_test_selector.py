@@ -460,13 +460,33 @@ def test_measured_contract_readers(tmp_path):
 
 @pytest.mark.parametrize("contents", [
     None, "{", '{"version":1,"files":{"x":42}}', '{"version":2,"files":{},"blobs":{}}',
-    '{"version":3,"files":{},"blobs":{}}',
-    '{"version":3,"files":{"x":[]},"blobs":{},"dependencies":{}}',
-    '{"version":3,"files":{"x":[]},"blobs":{},"dependencies":{"x":{"helper":"bad"}}}',
 ])
 def test_unusable_contract_map_runs_all(tmp_path, contents):
     if contents is not None:
         (tmp_path / ".contract_readers.json").write_text(contents)
+    assert selector.select_contracts(["docs/a.md"], tmp_path) is None
+
+
+@pytest.mark.parametrize("change", ["old-version", "missing-row", "bad-blob", "new-conftest"])
+def test_invalidated_reader_map_runs_all_for_covered_path(tmp_path, change):
+    name = "tests/contracts/test_reader.py"
+    (tmp_path / name).parent.mkdir(parents=True)
+    other = "tests/contracts/test_other.py"
+    (tmp_path / name).touch()
+    (tmp_path / other).touch()
+    write_map(tmp_path, {name: ["docs/a.md"], other: []})
+    assert selector.select_contracts(["docs/a.md"], tmp_path) == [name]
+    path = tmp_path / ".contract_readers.json"
+    data = json.loads(path.read_text())
+    if change == "old-version":
+        data["version"] = 3
+    elif change == "missing-row":
+        del data["dependencies"][other]
+    elif change == "bad-blob":
+        data["dependencies"][other] = {"helper": "bad"}
+    else:
+        (tmp_path / "tests/conftest.py").touch()
+    path.write_text(json.dumps(data))
     assert selector.select_contracts(["docs/a.md"], tmp_path) is None
 
 

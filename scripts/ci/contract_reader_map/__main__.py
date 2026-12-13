@@ -55,7 +55,8 @@ def merge(root, readers, *, shard=False):
         "rfx_commit": commit,
         "blobs": {
             name: blob for name, blob in blobs.items()
-            if name.startswith("tests/contracts/") and name.endswith(".py")
+            if name in ("conftest.py", "tests/conftest.py")
+            or (name.startswith("tests/contracts/") and name.endswith(".py"))
         },
         "dependencies": {
             name: {path: blobs[path] for path in paths

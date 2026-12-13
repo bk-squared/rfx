@@ -11,6 +11,7 @@ ROOT = Path(__file__).resolve().parents[2]
 
 def test_measure_and_merge_contract_reads(tmp_path):
     sources = {
+        "conftest.py": "",
         "docs/page.md": "page",
         "docs/fixture.md": "fixture",
         "docs/g.txt": "shared child",
@@ -174,8 +175,10 @@ def test_import():
     assert data["version"] == 4
     assert data["rfx_commit"] == run("git", "rev-parse", "HEAD")
     readers = data["files"]
-    assert data["blobs"] == {name: run("git", "rev-parse", f"HEAD:{name}") for name in sources
-                             if name.startswith("tests/contracts/") and name.endswith(".py")}
+    inventory = {"conftest.py"} | {
+        name for name in sources if name.startswith("tests/contracts/") and name.endswith(".py")
+    }
+    assert data["blobs"] == {name: run("git", "rev-parse", f"HEAD:{name}") for name in inventory}
     for n in range(2):
         assert {"library/bridge.py", "library/source.py", "docs/fixture.md"} <= set(
             readers[f"tests/contracts/test_shared_{n}.py"]

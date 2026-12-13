@@ -195,6 +195,7 @@ def select_contracts(paths: Iterable[str], root: Path) -> list[str] | None:
         file.relative_to(root).as_posix() for file in (root / "tests/contracts").rglob("*.py")
         if file.is_file()
     }
+    inventory.update(name for name in ("conftest.py", "tests/conftest.py") if (root / name).is_file())
     if (not inventory or inventory != blobs.keys() or not readers.keys() <= inventory
             or not all(matches(name, blob) for name, blob in blobs.items())):
         return None
