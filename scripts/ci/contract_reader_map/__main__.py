@@ -71,10 +71,24 @@ def merge(root, readers, *, shard=False):
 
 
 def compact(data, budget=TEXT_BYTE_BUDGET):
-    """Fit the repository budget by omitting whole rows, which always run."""
+    """Fit whole rows under budget. Omitted files always run.
+
+    The selector checks inventory blobs before any per-file dependencies.
+    Only a root-only row adds no coverage and cannot avoid a test run.
+    """
     def encode(value):
         return json.dumps(value, separators=(",", ":"), sort_keys=True)
 
+    full = encode(data) + "\n"
+    if len(full) <= budget:
+        return full
+
+    inventory = data["blobs"]
+    dependencies = {
+        name: {path: blob for path, blob in deps.items() if inventory.get(path) != blob}
+        for name, deps in data["dependencies"].items()
+    }
+    data = {**data, "dependencies": dependencies}
     keys = ("files", "dependencies")
     result = {**data, **{key: {} for key in keys}}
     remaining = budget - len(encode(result)) - 1
@@ -85,7 +99,7 @@ def compact(data, budget=TEXT_BYTE_BUDGET):
     def cost(name):
         return sum(len(encode(name)) + 2 + len(encode(data[key][name])) for key in keys)
 
-    rows = sorted(("./" in paths, cost(name), name) for name, paths in data["files"].items())
+    rows = sorted((paths == ["./"], cost(name), name) for name, paths in data["files"].items())
     for _, size, name in rows:
         if size <= remaining:
             for key in keys:
