@@ -82,6 +82,8 @@ def update_e_box_fields(state, curls, dt, debye=None, lorentz=None, *, e_old=Non
             l_next[name], l_next['v' + axis] = p_new, v
             dv = jnp.sum(v, axis=0)
         if ds is None:
+            if ls is None:
+                raise ValueError("A dispersive step requires a Debye or Lorentz state")
             e = lorentz_e_component(lorentz[0], c, old[c], curls[c], dv, fdtype, ls.box)
         else:
             pd = getattr(ds, name)

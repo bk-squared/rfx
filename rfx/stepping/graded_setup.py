@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from functools import partial
-from typing import Any, NamedTuple
+from typing import Any, NamedTuple, Protocol, TYPE_CHECKING
 
 import jax
 import jax.numpy as jnp
@@ -139,6 +139,16 @@ def _update_e_nu_dispersive(
     return update_e_box_fields(state, curls, dt, debye, lorentz, e_old=e_old)
 
 
+if TYPE_CHECKING:
+    from rfx.stepping.graded import GradedStepContext
+
+
+class _GradedStep(Protocol):
+    context: GradedStepContext
+
+    def __call__(self, carry, xs, invariants): ...
+
+
 class _NUScanSetup(NamedTuple):
     """Host-side bundle built by :func:`_build_nu_scan`.
 
@@ -158,7 +168,7 @@ class _NUScanSetup(NamedTuple):
     them into the program as grid-sized constants.
     """
     step_fn: object
-    step_fn_inv: object
+    step_fn_inv: _GradedStep
     invariants: dict
     carry_init: dict
     src_waveforms: jnp.ndarray

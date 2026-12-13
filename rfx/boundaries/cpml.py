@@ -700,10 +700,10 @@ def apply_cpml_e(
     owned = {} if owned is None else owned
     from rfx.boundaries.electric_coefficient import coefficient_dt
     dt = coefficient_dt(grid.dt, state.ex.dtype)
-    if isinstance(e_curl_coeff, FaceCurl):
-        _ce_ex, _ce_ey, _ce_ez = e_curl_coeff
-    elif inv_eps_r_update is not None:
+    if inv_eps_r_update is not None:
         _ce_ex, _ce_ey, _ce_ez = (_inverse_curl(v, materials, dt) for v in inv_eps_r_update)
+    elif isinstance(e_curl_coeff, FaceCurl):
+        _ce_ex, _ce_ey, _ce_ez = e_curl_coeff
     elif materials is not None:
         _ce_ex = _ce_ey = _ce_ez = si_value_eps_r_grad(
             _ce_si, _ce_eps_r, materials.eps_r, dt)
