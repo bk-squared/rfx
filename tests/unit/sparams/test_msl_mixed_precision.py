@@ -1,4 +1,5 @@
 """Mixed MSL operands retain their widest precision with x64 enabled."""
+import jax
 import jax.numpy as jnp
 import numpy as np
 import pytest
@@ -23,14 +24,33 @@ def _assert_double(actual, expected):
         np.testing.assert_allclose(a, e, rtol=1e-12, atol=1e-12)
 
 
-@pytest.mark.parametrize('wide', [1, 2])
+def _check_q_tangent(args, direction, dtype, rtol):
+    q, dq = jax.jvp(_solve_q, tuple(args), direction)
+    assert dq.dtype == dtype
+    assert np.isfinite(complex(q)) and np.isfinite(complex(dq))
+    a, b, c = map(complex, args)
+    da, db, dc = map(complex, direction)
+    slope = ((da + dc) * b - (a + c) * db) / (b * b)
+    expected = slope / (1 - 1 / complex(q)**2)
+    np.testing.assert_allclose(dq, expected, rtol=rtol, atol=0)
+
+
+@pytest.mark.parametrize('wide', [0, 1, 2])
 def test_solve_q_mixed_precision(wide):
     with enable_x64():
         v, _, _ = _inputs()
         args = [v[k] for k in range(3)]
         args[wide] = jnp.asarray(complex(args[wide]) + 1.23456789e-9j, dtype=jnp.complex128)
+        direction = tuple(jnp.asarray(d, dtype=a.dtype) for a, d in zip(args, (.13+.17j, -.41j, .31-.29j)))
+        _check_q_tangent(args, direction, jnp.complex128, 1e-12)
         ref = _solve_q(*(a.astype(jnp.complex128) for a in args))
         _assert_double([_solve_q(*args)], [ref])
+
+
+def test_solve_q_half_precision_tangent():
+    args = tuple(jnp.asarray(v, jnp.float16) for v in (1e-3, 8e-4, 5e-4))
+    direction = tuple(jnp.asarray(d, jnp.float16) for d in (0., 1., 0.))
+    _check_q_tangent(args, direction, jnp.complex64, 1e-6)
 
 
 @pytest.mark.parametrize('wide', ['x', 'beta0'])
@@ -73,3 +93,13 @@ def test_nprobe_mixed_precision(wide):
         keys = ['s11', 'z0', 'alpha', 'gamma', 'beta', 'q', 'residual', 'fit_span_phase', 'fit_amplification']
         _assert_double([actual[k] for k in keys], [ref[k] for k in keys])
         np.testing.assert_array_equal(actual['beta_railed'], ref['beta_railed'])
+
+
+@pytest.mark.filterwarnings("error::numpy.exceptions.ComplexWarning")
+def test_nprobe_sequence_inputs_and_complex_beta():
+    with enable_x64():
+        v, x, beta = _inputs()
+        current = jnp.asarray(.017 + .003j, dtype=jnp.complex128)
+        actual = extract_msl_nprobe(list(v), tuple(x), current, beta + .25j)
+        expected = extract_msl_nprobe(v, x, current, beta.real)
+        _assert_double([actual['s11'], actual['z0']], [expected['s11'], expected['z0']])

@@ -129,7 +129,7 @@ def _solve_q(v1: jnp.ndarray, v2: jnp.ndarray, v3: jnp.ndarray) -> jnp.ndarray:
     v1, v2, v3 = (jnp.asarray(v, dtype=dtype) for v in (v1, v2, v3))
     coeff = (v1 + v3) / (v2 + _Q_EPS)
     disc = coeff ** 2 - 4.0
-    sqrt_disc = jnp.sqrt(disc.astype(policy_from_array_dtype(disc.dtype).accum_complex))
+    sqrt_disc = jnp.sqrt(disc)
     q_plus = (coeff + sqrt_disc) / 2.0
     q_minus = (coeff - sqrt_disc) / 2.0
     ratio = v2 / (v1 + _Q_EPS)
@@ -139,9 +139,9 @@ def _solve_q(v1: jnp.ndarray, v2: jnp.ndarray, v3: jnp.ndarray) -> jnp.ndarray:
 
 @_solve_q.defjvp
 def _solve_q_jvp(primals, tangents):
-    v1, v2, v3 = primals
-    dv1, dv2, dv3 = tangents
-    q = _solve_q(v1, v2, v3)
+    q = _solve_q(*primals)
+    v1, v2, v3 = (jnp.asarray(v, dtype=q.dtype) for v in primals)
+    dv1, dv2, dv3 = (jnp.asarray(dv, dtype=q.dtype) for dv in tangents)
     inv_v2 = 1.0 / (v2 + _Q_EPS)
     dc = (dv1 + dv3) * inv_v2 - (v1 + v3) * dv2 * inv_v2 ** 2
     dq_dc = q * q / (q * q - 1.0 + _Q_EPS)
@@ -582,6 +582,7 @@ def extract_msl_nprobe(
     referenced to probe 0 — identical to the 3-probe extractor's
     convention.
     """
+    v, i1, x, beta0 = map(jnp.asarray, (v, i1, x, beta0))
     policy = policy_from_array_dtype(jnp.result_type(v, i1, x, beta0))
     eps = 1e-30
     v = jnp.asarray(v, dtype=policy.accum_complex)
@@ -590,7 +591,7 @@ def extract_msl_nprobe(
     x = jnp.asarray(x, dtype=policy.accum_real)
     x = x - x[0]
     i1 = jnp.asarray(i1, dtype=policy.accum_complex)
-    beta0 = jnp.asarray(beta0, dtype=policy.accum_real)
+    beta0 = jnp.asarray(jnp.real(beta0), dtype=policy.accum_real)
     if beta0.ndim == 0:
         beta0 = jnp.broadcast_to(beta0, (v.shape[0],))
 
