@@ -76,6 +76,7 @@ def test_attached():
             ("isolated_command", ["-I"], "-c"),
             ("audited_command", [], "-c"),
             ("combined_command", [], "-Ic"),
+            ("option_command", ["-IX", "docs/page.md"], "-c"),
         )},
         "tests/contracts/test_isolated.py": """
 import subprocess, sys
@@ -222,7 +223,11 @@ def test_import():
         from select_notcode_tests import select_contracts
     finally:
         sys.path.pop(0)
-    isolated = {"tests/contracts/test_isolated_command.py", "tests/contracts/test_combined_command.py"}
+    isolated = {
+        "tests/contracts/test_isolated_command.py",
+        "tests/contracts/test_combined_command.py",
+        "tests/contracts/test_option_command.py",
+    }
     audited = "tests/contracts/test_audited_command.py"
     assert all("./" in readers[name] for name in isolated)
     assert readers[audited] == ["README.md"]

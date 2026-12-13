@@ -19,16 +19,23 @@ def _import_listing():
     return False
 
 
+_PYTHON_FLAGS = r"-[bBdEhiIOPqRsStuvVx]*"
+
+
+def _takes_option_value(arg):
+    return arg == "--check-hash-based-pycs" or re.fullmatch(_PYTHON_FLAGS + "[WX]", arg) is not None
+
+
 def _python_options(args):
     """Normalize attached -c and return only the interpreter options."""
     options = iter(enumerate(args[1:], 1))
     for index, arg in options:
-        if arg in ("-W", "-X", "--check-hash-based-pycs"):
+        if _takes_option_value(arg):
             next(options, None)
             continue
         if not arg.startswith("-") or arg in ("-", "--") or arg.startswith("-m"):
             return args[1:index]
-        match = re.match(r"^(-[bBdEhiIOPqRsStuvVx]*)c", arg)
+        match = re.match(f"({_PYTHON_FLAGS})c", arg)
         if match:
             prefix = match[1]
             parts = [prefix, "-c"] if prefix != "-" else ["-c"]
@@ -160,7 +167,7 @@ class Recorder:
             return
         options = iter(args[1:])
         for arg in options:
-            if arg in ("-W", "-X", "--check-hash-based-pycs"):
+            if _takes_option_value(arg):
                 next(options, None)
                 continue
             if arg in ("-m", "-c", "-"):
