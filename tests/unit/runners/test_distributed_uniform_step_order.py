@@ -123,8 +123,7 @@ def _seam_model(boundary, devices):
     grid = sim._build_grid()
     layout = Slab(grid.nx, devices)
     indices = [i for lo, hi in layout.owned for i in (lo, hi - 1)]
-    positions = [((i - grid.pad_x_lo + .5) * grid.dx, .008, .008)
-                 for i in indices]
+    positions = [(grid.node_of(0, i), .008, .008) for i in indices]
     for i, position in zip(indices, positions):
         assert make_probe(grid, position, 'ez').i == i
         in_pad = i < grid.pad_x_lo or i >= grid.nx - grid.pad_x_hi
