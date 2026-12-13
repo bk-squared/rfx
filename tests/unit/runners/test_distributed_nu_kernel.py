@@ -609,7 +609,7 @@ def test_distributed_pec_only_2device_matches_single_device():
     )
 
     assert_class_b_parity(ts_single, ts_dist,
-                          label="phase2b_pec_only_2device_parity")
+                          n_steps=n_steps, label="phase2b_pec_only_2device_parity")
 
 
 @_PHASE2B_REQUIRES_2DEV
@@ -794,7 +794,7 @@ def test_distributed_pec_only_seam_no_double_zeroing():
     ts_dist = jnp.asarray(out["time_series"])[:, 0]
 
     assert_class_b_parity(ts_single, ts_dist,
-                          label="phase2b_seam_no_double_zeroing")
+                          n_steps=n_steps, label="phase2b_seam_no_double_zeroing")
 
 
 @_PHASE2B_REQUIRES_2DEV
@@ -857,7 +857,7 @@ def test_distributed_pec_mask_override_union_semantics():
     ts_dist = jnp.asarray(out["time_series"])[:, 0]
 
     assert_class_b_parity(ts_single, ts_dist,
-                          label="phase2b_pec_mask_override_union")
+                          n_steps=n_steps, label="phase2b_pec_mask_override_union")
 
 
 @_PHASE2B_REQUIRES_2DEV
@@ -914,7 +914,7 @@ def test_distributed_h_ghost_exchange_recovers_global_field():
     ts_dist = jnp.asarray(out["time_series"])[:, 0]
 
     assert_class_b_parity(ts_single, ts_dist,
-                          label="phase2b_h_ghost_exchange_global_field")
+                          n_steps=n_steps_run, label="phase2b_h_ghost_exchange_global_field")
 
 
 
@@ -1034,7 +1034,7 @@ def test_distributed_cpml_2device_matches_single_device():
         f"shape mismatch: dist={ts_dist.shape}, single={ts_single.shape}"
     )
     assert_class_b_parity(ts_single, ts_dist,
-                          label="phase2c_cpml_2device_parity")
+                          n_steps=n_steps, label="phase2c_cpml_2device_parity")
 
 
 @_PHASE2B_REQUIRES_2DEV
@@ -1335,7 +1335,7 @@ def test_distributed_debye_only_2device_matches_single_device():
         "Phase 2D runner must return debye_state_sharded when Debye is enabled"
     )
     assert_class_b_parity(ts_single, ts_dist,
-                          label="phase2d_debye_only_2device_parity")
+                          n_steps=n_steps, label="phase2d_debye_only_2device_parity")
 
 
 @_PHASE2B_REQUIRES_2DEV
@@ -1405,7 +1405,7 @@ def test_distributed_lorentz_only_2device_matches_single_device():
         "Phase 2D runner must return lorentz_state_sharded when Lorentz is enabled"
     )
     assert_class_b_parity(ts_single, ts_dist,
-                          label="phase2d_lorentz_only_2device_parity")
+                          n_steps=n_steps, label="phase2d_lorentz_only_2device_parity")
 
 
 @_PHASE2B_REQUIRES_2DEV
@@ -1482,7 +1482,7 @@ def test_distributed_mixed_dispersion_2device_matches_single_device():
     assert out["debye_state_sharded"] is not None
     assert out["lorentz_state_sharded"] is not None
     assert_class_b_parity(ts_single, ts_dist,
-                          label="phase2d_mixed_dispersion_2device_parity")
+                          n_steps=n_steps, label="phase2d_mixed_dispersion_2device_parity")
 
 
 @_PHASE2B_REQUIRES_2DEV
@@ -1665,7 +1665,7 @@ def test_distributed_debye_seam_ade_ordering_isolated():
 
     assert_class_b_parity(
         ts_single, ts_dist,
-        label="phase2d_debye_seam_ade_ordering_isolated",
+        n_steps=n_steps, label="phase2d_debye_seam_ade_ordering_isolated",
     )
 
 
@@ -1735,7 +1735,7 @@ def test_distributed_dispersion_drift_over_time():
 
     assert_class_d_timeseries_drift(
         ts_single, ts_dist,
-        label="phase2d_dispersion_drift_over_time",
+        n_steps=n_steps, label="phase2d_dispersion_drift_over_time",
     )
 
 
@@ -1812,7 +1812,7 @@ def test_distributed_pec_occupancy_2device_matches_single_device():
     )
 
     assert_class_b_parity(ts_single, ts_dist,
-                          label="phase2e_pec_occupancy_2device_parity")
+                          n_steps=n_steps, label="phase2e_pec_occupancy_2device_parity")
 
 
 @_PHASE2B_REQUIRES_2DEV
@@ -1896,7 +1896,7 @@ def test_distributed_pec_occupancy_seam_no_double_application():
     ts_dist = jnp.asarray(out["time_series"])[:, 0]
 
     assert_class_b_parity(ts_single, ts_dist,
-                          label="phase2e_pec_occupancy_seam_no_double_application")
+                          n_steps=n_steps, label="phase2e_pec_occupancy_seam_no_double_application")
 
 
 
