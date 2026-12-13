@@ -18,15 +18,15 @@ def cpml_context(ctx):
     return kernel_context(ctx), loss
 
 
-def scan_absorber(ctx, invariants, carry, materials, grid, *, frame=None):
+def scan_absorber(ctx, invariants, carry, grid, *, frame=None):
     """Lorentz already carries Ca and Cb. Keep the independent plain CPML
     correction on its faces so reverse scan needs no second set of grid operands.
     """
     if not ctx.use_cpml or ctx.use_debye or not ctx.use_lorentz:
         return {}
     from rfx.boundaries.cpml import face_curl
-    curl = face_curl(grid, carry["fdtd"].ex, materials, invariants["cpml_inv_eps_r"],
-                     in_loop_loss(invariants["e_loss"], ctx.dt), ctx.curl_boundary, frame)
+    curl = face_curl(grid, carry["fdtd"].ex, invariants["cpml_inv_eps_r"],
+                     invariants["e_loss"], ctx.curl_boundary, frame)
     return dict(cpml_face_curl=curl, cpml_inv_eps_r=None, e_loss=None)
 
 

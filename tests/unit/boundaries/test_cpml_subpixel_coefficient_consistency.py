@@ -280,8 +280,8 @@ def test_the_coefficient_is_threaded_exactly_when_the_e_update_is_anisotropic(
     """Check the actual psi operand against the electric update (#1043, #1260).
 
     Plain and smoothed runs pass inverse permittivity. Lorentz prepares
-    tangential curl coefficients before the scan. In this lossless guide
-    they must equal dt times the inverse edge mean divided by EPS_0 on
+    tangential operands before the scan. In this lossless guide the
+    permittivity and its inverse must come from the electric edge mean on
     every absorbing face, including the guide interfaces in the x pads.
     """
     import rfx.boundaries.cpml as _cpml
@@ -308,7 +308,7 @@ def test_the_coefficient_is_threaded_exactly_when_the_e_update_is_anisotropic(
                 window[axis] = slice(0, depth) if face.endswith("_lo") else slice(-depth, None)
                 for c, e in enumerate(eps):
                     if c != axis:
-                        faces[c, face] = grid.dt * (1.0 / e[tuple(window)]) / EPS_0
+                        faces[c, face] = e[tuple(window)]
             assert faces
             expected_faces.append(faces)
         return realize(cells, grid, periodic=periodic, **kw)
@@ -321,8 +321,11 @@ def test_the_coefficient_is_threaded_exactly_when_the_e_update_is_anisotropic(
             curl = kw.get("e_curl_coeff")
             assert isinstance(curl, _cpml.FaceCurl)
             assert kw.get("inv_eps_r_update") is None
-            matches = [jnp.array_equal(curl[c][face], target)
-                       for (c, face), target in expected_faces[-1].items()]
+            matches = []
+            for (c, face), target in expected_faces[-1].items():
+                inv, eps, sigma = curl[c][face]
+                matches.append(jnp.array_equal(inv, 1.0 / target)
+                               & jnp.array_equal(eps, target) & jnp.all(sigma == 0))
             jax.debug.callback(lambda v: edge_mean_matches.append(bool(v)), jnp.all(jnp.stack(matches)))
             seen.append(curl)
         else:

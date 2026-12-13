@@ -593,7 +593,7 @@ def _ce_from_inv_eps_r(inv, dt):
 
 
 class FaceCurl(NamedTuple):
-    """Tangential E coefficients already restricted to each absorber window."""
+    """Tangential inverse permittivity, permittivity and conductivity by face."""
 
     ex: dict
     ey: dict
@@ -608,19 +608,17 @@ def _inverse_curl(inv, materials, dt):
     return si_value_eps_r_grad(_ce_from_inv_si, _ce_from_inv_eps_r, inv, dt)
 
 
-def face_curl(grid, field, materials, inverse, loss, boundary, frame=None):
-    """Use the plain CPML formula and its exact field windows before scan."""
-    from rfx.boundaries.electric_coefficient import coefficient_dt, corrected_coefficient
-
-    dt = coefficient_dt(grid.dt, field.dtype)
+def face_curl(grid, field, inverse, loss, boundary, frame=None):
+    """Window Lorentz operands before scan, retaining the slab arithmetic in the step."""
     depths = _axis_buffer_depths(grid, grid.cpml_layers)
     periodic = boundary.periodic if boundary is not None else (False,) * 3
     _, windows, _, _ = face_windows(field.shape, depths, frame, periodic, grid)
-    components = []
-    for axis, inv, damping in zip("xyz", inverse, loss):
-        ce = corrected_coefficient(_inverse_curl(inv, materials, dt), damping)
-        components.append({name: ce[window] for name, window in windows.items() if name[0] != axis})
-    return FaceCurl(*components)
+    eps, sigma, use_inverse = loss
+    if use_inverse:
+        raise ValueError("Lorentz CPML requires the electric edge permittivity")
+    return FaceCurl(*(
+        {name: (inv[w], e[w], s[w]) for name, w in windows.items() if name[0] != axis}
+        for axis, inv, e, s in zip("xyz", inverse, eps, sigma)))
 
 
 def apply_cpml_e(
@@ -689,7 +687,7 @@ def apply_cpml_e(
     e_loss : tuple of three arrays or None
         The E update's per-component loss. Defaults to cell material loss.
     e_curl_coeff : tuple of three arrays, FaceCurl or None
-        The E update's dispersive curl coefficient; overrides all other inputs.
+        The E update's dispersive curl coefficient or its tangential face operands.
     """
     faces = selected_faces(axes, faces)
     n = grid.cpml_layers
@@ -726,7 +724,11 @@ def apply_cpml_e(
         if arr is None:
             return dt / EPS_0
         face = f"{'xyz'[axis]}_{'lo' if lo else 'hi'}"
-        return arr[face] if isinstance(e_curl_coeff, FaceCurl) else arr[windows[face]]
+        if isinstance(e_curl_coeff, FaceCurl):
+            inv, eps, sigma = arr[face]
+            loss, _ = e_coeffs_eps_r_units(eps, sigma, dt)
+            return corrected_coefficient(_inverse_curl(inv, materials, dt), loss)
+        return arr[windows[face]]
 
     if not isinstance(e_curl_coeff, FaceCurl) and (e_loss is not None or e_curl_coeff is not None):
         _ce_ex, _ce_ey, _ce_ez = tuple(

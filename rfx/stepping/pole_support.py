@@ -49,7 +49,7 @@ def prepare_uniform_poles(invariants, carry):
     ctx = invariants["ctx"]
     factors = scan_factors(ctx.debye_coeffs, ctx.lorentz_coeffs, carry, ctx.dt)
     plan = ctx.pad_plan
-    faces = scan_absorber(ctx, invariants, carry, ctx.materials, ctx.grid,
+    faces = scan_absorber(ctx, invariants, carry, ctx.grid,
                           frame=None if plan is None else plan.frame)
     invariants["ctx"] = replace(ctx, **factors)
     if faces:
