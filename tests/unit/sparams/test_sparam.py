@@ -214,3 +214,20 @@ def test_lumped_port_injects_energy():
 
     assert total_e > 0, "Lumped port did not inject any E-field energy"
     assert total_h > 0, "Lumped port did not inject any H-field energy"
+
+
+def test_lumped_dump_stores_voltage_into_dut_and_current_unchanged(monkeypatch):
+    from rfx.measurement import probes
+    from rfx.stepping import probe_loop
+
+    grid = Grid(freq_max=5e9, domain=(.004, .004, .004), dx=.001, cpml_layers=0)
+    port = LumpedPort(position=(.002, .002, .002), component='ez', impedance=50.,
+                      excitation=GaussianPulse(f0=2e9))
+    sample = probes.init_sparam_probe(grid, port, jnp.array([1e9]))
+    sample = sample._replace(v_dft=jnp.array([2.+3j]), i_dft=jnp.array([.4-.2j]),
+                             v_ref_dft=jnp.array([2.+3j]))
+    monkeypatch.setattr(probe_loop, 'run_probe_loop', lambda *a, **kw: (None, [sample]))
+    result = probes.extract_s_matrix(grid, init_materials(grid.shape), [port],
+                                     jnp.array([1e9]), 1, return_vi_dump=True)
+    np.testing.assert_array_equal(result.voltages[0, 0], [-2.-3j])
+    np.testing.assert_allclose(result.currents[0, 0], [.4-.2j], rtol=1e-6)

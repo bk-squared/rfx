@@ -177,13 +177,8 @@ def _validate_cfg_source_on_reflector_plane(
 
 def _validate_cfg_no_sources(self, _w) -> None:
     """P0.5: No sources configured."""
-    if (
-        not self._ports
-        and self._tfsf is None
-        and not self._waveguide_ports
-        and not self._floquet_ports
-        and not self._msl_ports
-    ):
+    from rfx._declarations import drives
+    if not any(True for _ in drives(self)):
         _w.warn(
             PreflightWarning(
                 "No sources, ports, TFSF, or waveguide/Floquet/MSL ports configured. "
@@ -250,25 +245,26 @@ def _validate_cfg_unresolved_pulse(self, _w, dx: float) -> None:
             return GaussianPulse(f0=f0, bandwidth=bw, amplitude=amp)
         return None
 
-    drives = []
-    for kind, group in (("source/port", self._ports), ("MSL port", self._msl_ports)):
-        for entry in group:
-            if getattr(entry, "excite", True):
-                drives.append((kind, entry, getattr(entry, "waveform", None)))
-    for entry in getattr(self, "_coaxial_ports", ()):
-        drives.append(("coaxial port", entry, getattr(entry, "excitation", None)))
-    for entry in getattr(self, "_waveguide_ports", ()):
-        drives.append(("waveguide port", entry,
-                       _class_pulse(entry, getattr(entry, "waveform", None),
-                                    waveguide=True)))
-    for entry in getattr(self, "_floquet_ports", ()):
-        drives.append(("Floquet port", entry,
-                       _class_pulse(entry, "differentiated_gaussian")))
-    if self._tfsf is not None:
-        wf = self._tfsf.waveform
-        drives.append(("TF/SF source", self._tfsf,
-                       _class_pulse(self._tfsf, wf) if isinstance(wf, str) else wf))
-    for kind, entry, wf in drives:
+    from rfx._declarations import drive_groups
+    pending = []
+    for group, entries in drive_groups(self):
+        for entry in entries:
+            if group in ("_ports", "_msl_ports"):
+                kind = "source/port" if group == "_ports" else "MSL port"
+                wf = getattr(entry, "waveform", None)
+            elif group == "_coaxial_ports":
+                kind, wf = "coaxial port", getattr(entry, "excitation", None)
+            elif group == "_waveguide_ports":
+                kind = "waveguide port"
+                wf = _class_pulse(entry, getattr(entry, "waveform", None), waveguide=True)
+            elif group == "_floquet_ports":
+                kind, wf = "Floquet port", _class_pulse(entry, "differentiated_gaussian")
+            else:
+                kind = "TF/SF source"
+                wf = entry.waveform
+                wf = _class_pulse(entry, wf) if isinstance(wf, str) else wf
+            pending.append((kind, entry, wf))
+    for kind, entry, wf in pending:
         if wf is None or isinstance(wf, str):
             continue
         try:

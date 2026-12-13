@@ -199,8 +199,6 @@ def test_cpml_box_energy(entry, dx):
 
 @pytest.mark.parametrize("entry,material", [
     ("run", "dielectric"), ("run", "debye"), ("forward", "debye"),
-    pytest.param("forward", "dielectric", marks=pytest.mark.skip(
-        reason="B1 stopped item: design requires smoothing; forward has no subpixel_smoothing argument")),
 ])
 @pytest.mark.parametrize("dx", [.001, .0005])
 def test_material_face_against_full_symmetric_domain(entry, material, dx):

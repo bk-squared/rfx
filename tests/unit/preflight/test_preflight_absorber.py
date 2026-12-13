@@ -1252,3 +1252,31 @@ def test_a_pec_face_has_no_pad_to_report():
     sim.add_material("ro4003c", eps_r=3.55)
     sim.add(_x_overshoot_box(0.0013), material="ro4003c")
     assert _absorber_issues(sim) == []
+
+
+@pytest.mark.parametrize("side,kind,offset,expected", [
+    ("lo", "box", 0.0, True), ("lo", "box", 0.25, False),
+    ("hi", "box", -0.75, True), ("hi", "box", -1.25, False),
+    ("lo", "sphere", 0.49, True), ("lo", "sphere", 0.51, False),
+    ("hi", "sphere", -0.49, True), ("hi", "sphere", -0.51, False),
+    ("lo", "sphere", -0.51, False), ("hi", "sphere", 0.51, False),
+])
+def test_flush_body_face_windows(side, kind, offset, expected):
+    dx = 1e-3
+    length = 20 * dx
+    face = 0 if side == "lo" else length
+    boundary = face + offset * dx
+    sim = Simulation(freq_max=5e9, domain=(length,) * 3, dx=dx,
+                     boundary="cpml", cpml_layers=2, snap="declared")
+    sim.add_material("dielectric", eps_r=4.0)
+    if kind == "box":
+        lo, hi = ((boundary, boundary + 4 * dx) if side == "lo"
+                  else (boundary - 4 * dx, boundary))
+        shape = Box((lo, 6 * dx, 6 * dx), (hi, 14 * dx, 14 * dx))
+    else:
+        radius = 2 * dx
+        centre = boundary + radius if side == "lo" else boundary - radius
+        shape = Sphere((centre, 10 * dx, 10 * dx), radius)
+    sim.add(shape, material="dielectric")
+    hits = sim.preflight().by_code("body_flush_on_absorber")
+    assert any(hit.loc == f"geometry[0] x-{side}" for hit in hits) is expected

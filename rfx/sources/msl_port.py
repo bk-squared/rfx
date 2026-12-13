@@ -277,10 +277,10 @@ def validate_msl_port_geometry(grid, port, *, pec_edge_masks=None,
     """
     from rfx.preflight.msl_codes import msl_geometry_error, msl_text
     from rfx.boundaries.pec import realized_wall_planes
-    from rfx.geometry.rasterize_grid import _box_axis_closed, _local_cell
+    from rfx.geometry.coverage import box_axis_sheet_nodes
     from rfx.model.conductors import SheetConductors
 
-    nodes, sizes = _msl_grid_geometry(grid)
+    nodes, _ = _msl_grid_geometry(grid)
     span = msl_cross_section_span(grid, port)
     ip, iw = span["prop_idx"], span["width_idx"]
     p, lower, upper = span["i_feed"], span["n_lo"], span["n_hi"]
@@ -311,10 +311,9 @@ def validate_msl_port_geometry(grid, port, *, pec_edge_masks=None,
         domain_planes.add(grid.shape[2]-1)
 
     width_nodes = nodes[iw]
-    local = _local_cell(width_nodes, sizes[iw], .5*(port.y_lo+port.y_hi))
     if span["width_axis"] in getattr(grid, "periodic_axes", ""):
         width_nodes = np.append(width_nodes, float(grid.domain[iw]))
-    widths = np.flatnonzero(_box_axis_closed(width_nodes, port.y_lo, port.y_hi, local))
+    widths = np.flatnonzero(box_axis_sheet_nodes(width_nodes, port.y_lo, port.y_hi))
     if not len(widths):
         raise msl_geometry_error(
             msl_text(

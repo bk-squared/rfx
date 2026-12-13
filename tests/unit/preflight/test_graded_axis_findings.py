@@ -1320,3 +1320,18 @@ def test_an_explicit_offset_is_told_what_the_automatic_one_would_be():
     assert all(token in msg for token in (
         "n_probe_offset", "None", "automatic", "λ_eff/(4π)",
         "f_max", "2.494mm", "runway", "127µm", "20 cells")), msg
+
+
+@pytest.mark.parametrize("side", ["lo", "hi"])
+@pytest.mark.parametrize("factor,expected", [(0.9, True), (1.1, False)])
+def test_absorber_proximity_uses_each_face_threshold(side, factor, expected):
+    prof = _z_graded_ends(_DX, 0.2 * _DX)
+    face_cell = float(prof[0] if side == "lo" else prof[-1])
+    distance = factor * 2 * face_cell
+    z = distance if side == "lo" else float(prof.sum()) - distance
+    sim = _z_graded_sim(prof)
+    sim.add_source((0.01, 0.01, z), "ez", amplitude_kind="current")
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        hits = sim.preflight().by_code("absorber_proximity")
+    assert bool(hits) is expected

@@ -180,3 +180,20 @@ def test_split_reduction_two_mutation_meta_check(monkeypatch):
     monkeypatch.setattr(judge, 'exact', lambda *a: None)
     with pytest.raises(pytest.fail.Exception):
         judge.rejects(control)
+
+
+@pytest.mark.parametrize('owner', [0, 1])
+def test_reference_reduction_preserves_owner_signed_zero(owner):
+    from rfx.stepping.rank import mesh_ranks
+
+    mesh = Mesh(np.asarray(devices()), ('x',))
+    partial = np.zeros((2, 2, 2), dtype=np.float32)
+    partial[owner, :, 0] = [3., -4.]
+    partial[owner, 0, 1] = -0.
+    partial[owner, 1, 1] = 2.
+    values = jax.device_put(partial, NamedSharding(mesh, P('x')))
+    actual = np.asarray(sum_partials({'sparam_time_records': (values,)}, mesh,
+                                     mesh_ranks(mesh))['sparam_time_records'][0])
+    np.testing.assert_array_equal(actual, [[3., 0.], [-4., 2.]])
+    assert np.signbit(actual[0, 1])
+    assert not np.signbit(actual[1, 1])

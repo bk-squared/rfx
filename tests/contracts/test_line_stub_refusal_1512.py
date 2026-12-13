@@ -59,7 +59,6 @@ def test_fifth_odd_resonance_alone_in_the_window_refuses():
     with pytest.raises(ValueError, match='order 5'):
         stub.require_no_resonant_line_stub(sim, band)
     EMPTY_WINDOW_HIGH_RATIO = 1.9
-    assert fq < 1.6*fq/1.5 < 1.5*EMPTY_WINDOW_HIGH_RATIO*fq < 3*fq, 'The admitted read window must lie between odd orders one and three.'
     stub.require_no_resonant_line_stub(sim, (1.6*fq, EMPTY_WINDOW_HIGH_RATIO*fq))
 
 

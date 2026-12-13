@@ -196,6 +196,13 @@ def test_2d_z_periodic_fixture_reaches_fdtd(monkeypatch):
     assert isinstance(error, _FDTDReached), f"2D z-periodic fixture was refused: {error}"
 
 
+def test_2d_scan_resolves_z_periodic_without_override():
+    from rfx.simulation import resolve_periodic
+
+    sim = _acceptance_fixture(2.0, [], [], mode="2d_tmz", boundary="pec")
+    assert resolve_periodic(sim._build_grid(), None) == (False, False, True)
+
+
 def test_ez_port_on_z_normal_pec_sheet_reaches_fdtd(monkeypatch):
     """Ez starts at z = 2 mm on a PEC sheet spanning the x-y plane."""
     def factory(eps_inf, debye_poles, lorentz_poles):

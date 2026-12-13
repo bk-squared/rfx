@@ -278,8 +278,8 @@ def main() -> None:
     coaxial = build_coaxial_port()
     coaxial_report = coaxial.preflight()
     coaxial_route = coaxial.preflight_sparameters(calculator="coaxial")
-    expected_build_only_advisory = bool(coaxial_report.by_code("no_sources"))
-    print(f"Coax build-only advisory observed: {expected_build_only_advisory}")
+    coaxial_source_detected = not bool(coaxial_report.by_code("no_sources"))
+    print(f"Coax source detected: {coaxial_source_detected}")
     print(f"Coaxial port setup ready: {not len(coaxial_route)}")
 
 

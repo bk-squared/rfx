@@ -1179,7 +1179,6 @@ def compute_coax_msl_transition(
     _line_stub_scope = _line_stub_admit(self, freqs)
     sheet_findings = None
     if not skip_preflight:
-        from rfx.geometry.csg import Box
         from rfx.preflight._common import PreflightIssue, PreflightWarning
         from rfx.preflight.pec_geometry import (
             _warn_campaign_statics_unavailable, _warn_sheet_effective_size,
@@ -1191,9 +1190,7 @@ def compute_coax_msl_transition(
             if ctx.error is not None:
                 _warn_campaign_statics_unavailable(warnings, ctx.error)
             else:
-                boxes = [e for e in ctx.interior_pec_entries()
-                         if e.kind in ("volume", "sheet") and isinstance(e.shape, Box)]
-                _warn_sheet_effective_size(warnings, ctx, boxes)
+                _warn_sheet_effective_size(warnings, ctx, ctx.interior_pec_entries())
         for finding in findings:
             if not isinstance(finding.message, PreflightWarning):
                 warnings.warn_explicit(
@@ -1207,7 +1204,7 @@ def compute_coax_msl_transition(
                        for f in findings if isinstance(f.message, PreflightWarning))
         self._run_preflight_gate(issues, context="compute_coax_msl_transition")
         if ctx.error is None:
-            sheet_findings = tuple(f for f in issues if f.code == "sheet_effective_size")
+            sheet_findings = tuple(f for f in issues if f.code in ("sheet_effective_size", "sheet_size_unjudged"))
             for sheet_finding in sheet_findings:
                 setattr(sheet_finding, "_realization_delivered", True)
 

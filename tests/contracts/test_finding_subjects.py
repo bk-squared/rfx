@@ -74,9 +74,9 @@ def test_code_completeness():
     found = {code for _, _, code in sites} - OUTSIDE_GENERAL.keys()
     assert found <= CODE_SCOPE.keys(), sorted(found - CODE_SCOPE.keys())
     assert CODE_SCOPE.keys() <= found, sorted(CODE_SCOPE.keys() - found)
-    assert len(CODE_SCOPE) == 106
+    assert len(CODE_SCOPE) == 107
     assert {scope: list(CODE_SCOPE.values()).count(scope) for scope in set(CODE_SCOPE.values())} == {
-        'object': 76, 'place': 2, 'model': 26, 'mixed': 2}
+        'object': 77, 'place': 2, 'model': 26, 'mixed': 2}
 
 
 def check_report(sim, report, *, unavailable_labels=None):
@@ -233,6 +233,19 @@ def test_scene_subjects(scene_id):
         if issue.scope == 'object':
             actual[issue.code].append(issue.subjects)
     assert dict(actual) == SCENES[scene_id]
+
+
+def test_volume_sheet_edge_mismatch_subjects():
+    from rfx import Box, Simulation
+    sim = Simulation(10e9, (.020, .020, .010), dx=.001,
+                     boundary='pec', snap='declared')
+    sim.add(Box((.0042, .0042, .002), (.0118, .0118, .005)), material='pec')
+    sim.add_thin_conductor(Box((.0042, .0042, .005), (.0118, .0118, .005)))
+    report = sim.preflight(check_ntff=False, check_resolution=False)
+    check_report(sim, report)
+    findings = report.by_code('volume_sheet_edge_mismatch')
+    assert len(findings) == 2
+    assert all(i.subjects == ('geometry[0]', 'thin_conductor[0]') for i in findings)
 
 
 def test_thin_absorber_region_one_face():

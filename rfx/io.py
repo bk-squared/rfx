@@ -911,8 +911,8 @@ def export_geometry_json(path: str | Path, sim: Simulation) -> None:
     """
     import json
 
-    from rfx.model.wall_loss import refuse_wall_loss
-    refuse_wall_loss(sim, "export_geometry_json")
+    from rfx._declarations import refuse_unexported
+    refuse_unexported(sim, "export_geometry_json")
     geo = {
         "freq_max": sim._freq_max,
         "domain": list(sim._domain),
@@ -965,8 +965,8 @@ def save_experiment_report(path: str | Path, sim: Simulation, result: Result | O
     import json
     import time
 
-    from rfx.model.wall_loss import refuse_wall_loss
-    refuse_wall_loss(sim, "save_experiment_report")
+    from rfx._declarations import refuse_unexported
+    refuse_unexported(sim, "save_experiment_report")
     grid = None
     if hasattr(result, "grid") and result.grid is not None:
         grid = result.grid
@@ -1038,8 +1038,8 @@ def save_simulation_dataset(path: str | Path, sim: Simulation, result: Result, *
     The ``dt`` attribute of the ``input`` group is the time step the solver took,
     which ``stencil_order=4`` derates below ``grid.dt``.
     """
-    from rfx.model.wall_loss import refuse_wall_loss
-    refuse_wall_loss(sim, "save_simulation_dataset")
+    from rfx._declarations import refuse_unexported
+    refuse_unexported(sim, "save_simulation_dataset")
     import h5py
 
     path = Path(path)

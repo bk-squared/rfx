@@ -506,3 +506,13 @@ def test_record_skips_only_traced_mesh_coordinates(monkeypatch, axis):
         return profile.sum()
 
     jax.make_jaxpr(traced)(jnp.ones(3))
+
+
+def test_record_replacement_preserves_metadata_outside_serialized_fields():
+    from dataclasses import fields, replace
+
+    record = _model().realized_geometry()
+    assert record.realization_table is not None
+    assert replace(record).realization_table is record.realization_table
+    assert "realization_table" not in {field.name for field in fields(record)}
+    assert "realization_table" not in vars(record)

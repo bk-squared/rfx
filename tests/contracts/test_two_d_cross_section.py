@@ -327,7 +327,7 @@ def test_other_sections(monkeypatch, kind, mode):
         mesh.apply_translation(center)
         shape = MeshShape(mesh)
     product = _capture(monkeypatch, shape, mode, "run", "off")
-    x, y = _coordinates(product.grid, 0. if kind == "mesh" else .5)
+    x, y = _coordinates(product.grid, .5)
     dx, dy = x[:, None] - center[0], y[None, :] - center[1]
     if kind == "cylinder_z":
         expected = dx**2 + dy**2 <= .005**2

@@ -16,7 +16,6 @@ from rfx.ntff_sweep import ntff_sweep
 
 def _small_sim(freqs):
     dz = np.array([0.4e-3] * 4 + [0.5e-3] * 17, dtype=np.float64)
-    assert np.isclose(np.sum(dz), 10.1e-3, rtol=0, atol=1e-14) and np.sum(dz) > 0.006, "The solved column must span 10.1 mm and extend above the NTFF box top at 6 mm."
     sim = Simulation(
         freq_max=5e9, domain=(0.02, 0.02, float(np.sum(dz))),
         dx=0.5e-3, dz_profile=dz, boundary="cpml",

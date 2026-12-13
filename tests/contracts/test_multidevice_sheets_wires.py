@@ -262,6 +262,24 @@ def test_b3_sheet_contact_wire_port(monkeypatch):
     assert np.all(delta <= 1e-3), delta
 
 
+def test_scan_dump_counts_only_live_wire_cells():
+    from rfx.probes.sparam_driver import compute_lumped_wire_s_matrix_via_scan
+    from tests.unit.runners.test_distributed_wire_ports import FREQS
+
+    sim = _port_model()
+    grid = sim._build_grid()
+    edges = C.solve_conductors(sim, grid).pec_edges
+    expected = []
+    for port in sim._ports:
+        x, y, start = grid.position_to_index(port.position)
+        stop = grid.index_of(2, port.position[2] + port.extent)
+        expected.append(sum(not bool(edges[2][x, y, k]) for k in range(start, stop)))
+    assert 0 < expected[0] < 4
+    dump = compute_lumped_wire_s_matrix_via_scan(
+        sim, FREQS, n_steps=300, skip_preflight=True, return_vi_dump=True)
+    np.testing.assert_array_equal(dump.port_cell_counts, expected)
+
+
 def _graded_forward_sheet(amplitude, distributed):
     sim = Simulation(freq_max=15e9, domain=(.015, .011, .009), dx=.001,
                      boundary='pec', cpml_layers=0,

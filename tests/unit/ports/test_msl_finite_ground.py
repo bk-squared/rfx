@@ -144,3 +144,25 @@ def test_ground_a_fraction_of_a_cell_above_the_reference_is_still_ground(rise):
         w_trace=.010, dx=DX, domain_y=.100, direction="+x",
         ground_plane=.004, ground_cell=DX)
     assert distance == pytest.approx(.046)
+
+
+@pytest.mark.parametrize('rise,excluded', [(.4 * .001, True), (.6 * .001, False)])
+def test_reflector_ground_exclusion_half_cell_boundary(rise, excluded):
+    from rfx.preflight.msl_reflector import msl_nearest_downstream_reflector
+
+    cell = .001
+    ground = .004
+    sim = Simulation(domain=(.030, .030, .010), dx=cell, freq_max=5e9,
+                     boundary='cpml', cpml_layers=3)
+    sim.add(Box((.020, .005, .002), (.023, .025, ground + rise)), material='pec')
+    sim.add_msl_port((.005, .015, ground), width=.004, height=.002,
+                     direction='+x', name='p')
+    distance, _, skipped = msl_nearest_downstream_reflector(
+        sim._geometry, x_probe=.010, x_feed=.005, y_feed=.015,
+        w_trace=.004, dx=cell, domain_y=.030, direction='+x',
+        resolve_material=sim._resolve_material, ground_plane=ground, ground_cell=cell)
+    assert not skipped
+    if excluded:
+        assert np.isinf(distance)
+    else:
+        assert distance == pytest.approx(.020 - .010)

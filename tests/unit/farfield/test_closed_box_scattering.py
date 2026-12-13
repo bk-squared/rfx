@@ -1,0 +1,159 @@
+"""User contracts for the shared phase-referenced scattering measurement."""
+
+from dataclasses import replace
+from types import SimpleNamespace
+import importlib.util
+from pathlib import Path
+
+import jax
+import jax.numpy as jnp
+import numpy as np
+import pytest
+
+from rfx import Simulation, Sphere, scattering_response
+from rfx.errors import RfxUnsupported
+from rfx.measurement.dft import transform
+from rfx.measurement.incident import measure_normal_incident_spectrum
+from rfx.sources.tfsf import tfsf_from_declaration
+
+STEPS = 160
+FREQ = 15e9
+
+
+def scene(theta=0., pol='s', body=True):
+    sim = Simulation(freq_max=30e9, domain=(.012, .012, .012), dx=.001,
+                     boundary='cpml', cpml_layers=2)
+    if body:
+        sim.add_material('sphere', eps_r=4.)
+        sim.add(Sphere((.006, .006, .006), .0018), material='sphere')
+    sim.add_tfsf_source(f0=FREQ, bandwidth=.8, margin=3, closed_box=True,
+                        theta_deg=theta, phi_deg=20., polarization=pol,
+                        direction_tol_deg=1., max_component=16)
+    sim.add_ntff_box((.001, .001, .001), (.011, .011, .011), freqs=[FREQ])
+    grid = sim._build_grid()
+    x0 = tuple(grid.node_of(a, grid.index_of(a, .006)) for a in 'xyz')
+    return sim, x0
+
+
+def response(sim, result, x0, **kwargs):
+    return scattering_response(sim, result, [0.5, 1.2, 2.], [.3, 2.3], x0, **kwargs)
+
+
+def test_run_forward_and_jvp_central_difference_plateau():
+    sim, x0 = scene(theta=30.)
+    run = response(sim, sim.run(n_steps=STEPS, skip_preflight=True), x0)
+    forward = response(sim, sim.forward(n_steps=STEPS, skip_preflight=True), x0)
+    a, b = (np.asarray([r.F_theta, r.F_phi]) for r in (run, forward))
+    assert np.max(abs(a - b)) <= 1e-4 * np.max(abs(a))
+    for field in ('k_hat', 'e_hat', 'h_hat', 'requested_k_hat', 'incident_vector', 'cross_polar_residual'):
+        np.testing.assert_array_equal(getattr(run, field), getattr(forward, field))
+    grid = sim._build_grid()
+    materials = sim._assemble_materials(grid, pec_sheets=[], pec_wires=[])[0]
+    mask = jnp.asarray(materials.eps_r > 1)
+
+    def fields(scale):
+        eps = 1 + (materials.eps_r - 1) * scale * mask
+        result = sim.forward(n_steps=STEPS, eps_override=eps, skip_preflight=True)
+        r = response(sim, result, x0)
+        return jnp.stack((r.F_theta, r.F_phi))
+
+    _, tangent = jax.jvp(fields, (jnp.asarray(1.),), (jnp.asarray(1.),))
+    tangent = np.asarray(tangent)
+    assert np.max(abs(tangent)) > 1e-8
+    for h in (.02, .01):
+        cd = np.asarray((fields(1 + h) - fields(1 - h)) / (2 * h))
+        assert np.max(abs(cd - tangent)) <= .01 * np.max(abs(tangent))
+
+
+@pytest.mark.parametrize('theta,pol', [(0., 's'), (30., 's'), (30., 'p')])
+def test_realized_incident_vector_matches_vacuum_yee_probes(theta, pol):
+    """9 ULP stepping plus 1e-4 replay DFT bar allows 2e-4 of vector peak.
+
+    Undo the measured Yee-to-primal phase to compare each physical probe.
+    This checks an independent 3D vacuum record, including zero components.
+    """
+    sim, x0 = scene(theta, pol, body=False)
+    for component in ('ex', 'ey', 'ez'):
+        sim.add_probe(x0, component=component)
+    result = sim.run(n_steps=STEPS, skip_preflight=True)
+    r = response(sim, result, x0)
+    grid = result.grid
+    cfg, state = tfsf_from_declaration(sim._tfsf, grid, sim._freq_max, n_steps=STEPS, dtype='float32')
+    from rfx.stepping.incident_line import record_incident_components
+    node = grid.position_to_index(x0)
+    base = np.floor(np.dot(cfg.m, node) + np.array(cfg.projections[:3])).astype(int) - cfg.origin
+    record = record_incident_components(cfg, state, STEPS, grid.dt, np.stack((base, base + 1), axis=1))
+    dft = np.asarray(transform(record, np.asarray(result.ntff_box.freqs), grid.dt))
+    active = np.asarray(cfg.incidence['e_hat']) != 0
+    ratio = np.ones(3, complex)
+    ratio[active] = dft[0, active, 1] / dft[0, active, 0]
+    yee_vector = np.asarray(r.incident_vector) * ratio ** np.array(cfg.projections[:3])
+    probes = np.asarray(transform(result.time_series, np.asarray(result.ntff_box.freqs), grid.dt))
+    assert np.max(abs(probes - yee_vector)) <= 2e-4 * np.max(abs(yee_vector))
+    if theta == 0:
+        expected = measure_normal_incident_spectrum(cfg, state, STEPS, np.asarray(result.ntff_box.freqs), grid.dt,
+                                                     reference_index=node[0])
+        assert np.max(abs(np.asarray(r.incident_spectrum) - expected)) <= 1e-4 * np.max(abs(expected))
+
+
+@pytest.mark.parametrize('theta,pol', [(30., 's'), (30., 'p'), (50., 'p')])
+def test_incident_vector_sits_between_the_two_yee_samples_bracketing_x0(theta, pol):
+    """The shift to x0 puts each component's phase at the mean of its two bracketing Yee probes.
+
+    A wrong shift sign or exponent moves the phase by 0.05-0.27 rad here; the
+    two-sample mean differs from the value at x0 by cos(k dx/2), at most 1.5 %.
+    """
+    sim, x0 = scene(theta, pol, body=False)
+    for axis, component in enumerate(('ex', 'ey', 'ez')):
+        sim.add_probe(tuple(x - .001 * (a == axis) for a, x in enumerate(x0)), component=component)
+        sim.add_probe(x0, component=component)
+    result = sim.run(n_steps=200, skip_preflight=True)
+    vector = np.asarray(response(sim, result, x0).incident_vector)[0]
+    probes = np.asarray(transform(result.time_series, np.asarray(result.ntff_box.freqs), result.grid.dt))[0]
+    mean = .5 * (probes[0::2] + probes[1::2])
+    active = abs(vector) > 1e-3 * np.max(abs(vector))
+    assert active.sum() >= 2
+    assert np.max(abs(np.angle(vector[active] / mean[active]))) < 1e-3
+    assert np.max(abs(abs(vector[active]) / abs(mean[active]) - 1)) < 1.5e-2
+
+
+@pytest.mark.parametrize('reason', ['source', 'closed_box', 'ntff', 'placement', 'graded', 'refinement',
+                                    '2d', 'multi-device', 'kerr', 'node', 'inside', 'frequency', 'zero', 'nonfinite'])
+def test_scattering_refuses_unsupported_requests_by_name(reason):
+    sim, x0 = scene(body=False)
+    grid = sim._build_grid()
+    from rfx.measurement.farfield import NTFFBox, init_ntff_data
+    box = NTFFBox.from_grid(grid, i_lo=3, i_hi=13, j_lo=3, j_hi=13, k_lo=3, k_hi=13, freqs=jnp.array([FREQ]))
+    result = SimpleNamespace(grid=grid, ntff_box=box, ntff_data=init_ntff_data(box), time_series=jnp.empty((STEPS, 0)))
+    kwargs = {}
+    match = {'source': 'TF/SF', 'closed_box': 'closed_box', 'ntff': 'NTFF', 'placement': 'NTFF',
+             'graded': 'graded', 'refinement': 'refinement', '2d': '2-D', 'multi-device': 'multi-device', 'kerr': 'Kerr',
+             'node': 'primal grid node', 'inside': 'strictly inside', 'frequency': 'NTFF bin',
+             'zero': 'incident spectrum', 'nonfinite': 'incident spectrum'}[reason]
+    if reason == 'source': sim._tfsf = None
+    elif reason == 'closed_box': sim._tfsf = replace(sim._tfsf, closed_box=False)
+    elif reason == 'ntff': result.ntff_box = None
+    elif reason == 'placement': result.ntff_box = box._replace(i_lo=7)
+    elif reason == 'graded': sim = SimpleNamespace(_tfsf=sim._tfsf, _uses_nonuniform_mesh=True)
+    elif reason == 'refinement': sim._refinement = object()
+    elif reason == '2d': sim._mode = '2d_tmz'
+    elif reason == 'multi-device':
+        result.ntff_data = SimpleNamespace(sharding=SimpleNamespace(device_set={0, 1}))
+    elif reason == 'kerr':
+        sim.add_material('kerr', eps_r=2., chi3=1e-18)
+        sim.add(Sphere((.006, .006, .006), .0015), material='kerr')
+    elif reason == 'node': x0 = (x0[0] + 1e-12, x0[1], x0[2])
+    elif reason == 'inside': x0 = tuple(grid.node_of(a, 5) for a in 'xyz')
+    elif reason == 'frequency': kwargs['freqs'] = [FREQ + 1e6]
+    elif reason == 'zero': sim._tfsf = replace(sim._tfsf, amplitude=0.)
+    elif reason == 'nonfinite': sim._tfsf = replace(sim._tfsf, amplitude=float('nan'))
+    with pytest.raises((ValueError, RfxUnsupported), match=match):
+        response(sim, result, x0, **kwargs)
+
+
+def test_dielectric_mie_oracle_independent_checks():
+    path = Path(__file__).parents[2] / 'fixtures/rcs_sphere_mie/dielectric_oracle.py'
+    spec = importlib.util.spec_from_file_location('dielectric_oracle', path)
+    oracle = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(oracle)
+    oracle.validate_oracle()

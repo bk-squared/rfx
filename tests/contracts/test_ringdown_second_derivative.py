@@ -66,7 +66,10 @@ def _y(p):
 
 def _completed(y):
     s0, mask, tail_arg = _record()[2]
-    return rj.completion(y, DT, BINS, N_START, s0, mask, tail_arg)
+    from rfx import ringdown as rd
+    from tests.unit.sparams.test_ringdown_completion_jax import F_REF
+    return rj.completion(y, DT, BINS, N_START, s0, mask, tail_arg,
+                         factors=rd._identification_plan(len(y)-N_START, DT, F_REF, y.shape[1])[0])
 
 
 def _parts(c):

@@ -145,8 +145,7 @@ def judge_realization(table, snap):
             quantity = "; ".join(
                 f"{a.axis} extent miss {a.miss_cells:+.12g} cells ({a.miss_percent:+.12g} %)"
                 for a in axes if a.miss_percent is not None)
-        plane_only = ((row.model == "solved sheet edges" and row.shape_name == "Box") or
-                      row.model == "cell-centre footprint; node plane")
+        plane_only = row.model in ("solved sheet edges", "cell-centre footprint; node plane")
         if plane_only:
             mismatch = False
         if not mismatch:
@@ -309,7 +308,7 @@ def admit_table(sim, conductors, *, options=None, finished=False, legacy_finding
 
 
 def admit_sheet_sizes(sim, conductors, legacy_findings, conformal):
-    """Admit the PEC sheet and Box-sheet extent rows once per table.
+    """Admit the PEC and impedance sheet size rows once per table.
 
     ``legacy_findings`` are rows a caller already formed (and may already have
     delivered); ``None`` means none were formed, so they are formed here.
@@ -326,7 +325,6 @@ def admit_sheet_sizes(sim, conductors, legacy_findings, conformal):
         return list(legacy_findings)
     from rfx.model.realization_reference import table_wide
     from rfx.core.jax_utils import is_tracer
-    from rfx.geometry.csg import Box
     traced_axes = [axis for axis, name in zip("xyz", ("dx_arr", "dy_arr", "dz"))
                    if is_tracer(getattr(conductors.grid, name, None))]
     traced_mesh = bool(traced_axes)
@@ -337,7 +335,7 @@ def admit_sheet_sizes(sim, conductors, legacy_findings, conformal):
     if traced_mesh:
         pec_sheets = any(sheet is not None for _, _, sheet, _, _ in conductors.assembly_entries)
         impedance_sheets = judge_impedance_sheets and any(
-            tc.surface_impedance_f0 is not None and isinstance(tc.shape, Box)
+            tc.surface_impedance_f0 is not None
             for tc in sim._thin_conductors)
         if not (pec_sheets or impedance_sheets):
             return []
@@ -353,7 +351,7 @@ def admit_sheet_sizes(sim, conductors, legacy_findings, conformal):
     if ctx.omitted_pec_products:
         sheets = ", ".join(f"{e.label} '{e.name}'" for e in ctx._entries
                            if e.kind == "sheet" or (judge_impedance_sheets
-                               and e.kind == "lossy" and isinstance(e.shape, Box)))
+                               and e.kind == "lossy"))
         finding = PreflightIssue(
             f"Sheet sizes were not judged for {sheets}: a traced conductor dimension "
             "prevents concrete nominal occupancy for " + ", ".join(ctx.omitted_pec_products) + ".",
@@ -382,7 +380,7 @@ def admit_sheet_sizes(sim, conductors, legacy_findings, conformal):
 
     collector = SimpleNamespace(warn=collect)
     with jax.ensure_compile_time_eval():
-        _warn_sheet_effective_size(collector, ctx, [e for e in entries if isinstance(e.shape, Box)],
+        _warn_sheet_effective_size(collector, ctx, entries,
                                    include_impedance_sheets=judge_impedance_sheets)
         if not traced_mesh:
             pec = conductors.pec_mask

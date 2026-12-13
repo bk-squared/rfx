@@ -259,3 +259,13 @@ def test_a_loaded_two_port_reads_the_device_not_the_port(capsys):
     banners = [ln for ln in capsys.readouterr().out.splitlines()
                if "S21 phase residual vs -beta*L" in ln]
     assert len(banners) == 2 and all("EMPTY or matched guide" in b for b in banners)
+
+
+def test_phase_mask_is_absolute_at_different_band_peaks():
+    for peak in (.4, .8):
+        magnitudes = np.full(FREQS.size, peak)
+        magnitudes[0] = .2
+        s21 = magnitudes * np.exp(-1j * _beta() * L_M)
+        _, meta = _residual(s21)
+        assert meta['masked_bins'] == 1
+        assert meta['n_bins'] == FREQS.size - 1

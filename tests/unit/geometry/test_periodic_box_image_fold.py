@@ -139,3 +139,44 @@ def test_zero_width_sheet_on_the_seam_runs():
     sim.add_probe((0.012, 0.01, 0.01), "ez")
     result = sim.run(n_steps=20, skip_preflight=True)
     assert np.all(np.isfinite(np.asarray(result.time_series)))
+
+
+def test_sheet_endpoint_on_periodic_seam_has_no_gap_edge():
+    from rfx.boundaries.pec import realized_pec_edge_masks
+
+    sim = _sim('sheet', (0.0, 0.0), (2 * DX, 2 * DX))
+    grid = sim._build_grid()
+    sheets = []
+    with warnings.catch_warnings():
+        warnings.simplefilter('ignore')
+        sim._assemble_materials(grid, pec_sheets=sheets, pec_wires=[])
+    assert len(sheets) == 1
+    edges = realized_pec_edge_masks(None, sheets=sheets, periodic=(False, True, True))
+    y_edges = np.asarray(edges[1])
+    assert y_edges[5, 0, 0]
+    assert y_edges[5, 1, 0]
+    assert not y_edges[5, 2, 0]
+
+
+def test_closed_image_ranges_round_one_ulp_endpoints():
+    from rfx._internal._periodic import _fill_image_range
+
+    grid = _sim('sheet', (0.0, 0.0), (DX, 2 * DX))._build_grid()
+    length = grid.domain[1]
+    for lo, hi in ((0.0, length), (np.nextafter(0.0, -np.inf),
+                                     np.nextafter(length, np.inf))):
+        box = Box((5 * DX, lo, 0.0), (5 * DX, hi, DX))
+        assert list(_fill_image_range(grid, box, 1, closed_footprint=True)) == [0]
+    box = Box((5 * DX, -length / 2, 0.0), (5 * DX, length / 2, DX))
+    assert list(_fill_image_range(grid, box, 1, closed_footprint=True)) == [-1, 0]
+
+
+def test_closed_zero_width_periodic_rim_has_one_image():
+    from rfx._internal._periodic import _fill_image_range
+
+    grid = _sim('sheet', (0.0, 0.0), (DX, 2 * DX))._build_grid()
+    length = grid.domain[1]
+    for multiple in (-1, 0, 1):
+        y = multiple * length
+        box = Box((5 * DX, y, 0.0), (5 * DX, y, DX))
+        assert list(_fill_image_range(grid, box, 1, closed_footprint=True)) == [multiple]

@@ -239,6 +239,7 @@ def test_a_sheet_spanning_the_whole_period_has_no_end_row():
     assert _rows(ctx.mask_ex, 1) == list(range(10))
     assert ctx.end_ex is None and ctx.end_ey is None
     axis = {a.axis: a for a in sim.realized_geometry().entities[0].axes}["y"]
+    assert axis.node_range == (0, 10)
     assert axis.extent_m == pytest.approx(10 * DX, rel=1e-9)
 
 
@@ -290,3 +291,14 @@ def test_traced_and_eager_graded_meshes_solve_the_same_strip():
     traced = float(jax.value_and_grad(loss)(jnp.float32(1.0))[0])
     assert eager > 0
     assert abs(traced - eager) <= 1e-4 * eager, (traced, eager)
+
+
+def test_sheet_spec_end_rows_follow_drawn_rectangle():
+    from rfx.model.conductors import realized_conductors
+
+    sim = _f0_sim(((2, 3, 5), (7, 8, 5)))
+    grid = sim._build_grid()
+    spec, = realized_conductors(sim, grid, nonuniform=False, mode="audit").sheet_impedance
+    assert np.flatnonzero(np.asarray(spec.end_rows[0])).tolist() == [2, 7]
+    assert np.flatnonzero(np.asarray(spec.end_rows[1])).tolist() == [3, 8]
+    assert spec.end_rows[2] is None

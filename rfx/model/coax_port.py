@@ -16,6 +16,7 @@ class CoaxBoreRelease:
     occupancy_cells: object
     layout: object
     z_tem_ohm: float | None = None
+    source_cells: tuple = ()
 
 
 def radial_mask(grid, port, radius):
@@ -148,7 +149,11 @@ def assemble_coax_port(sim, grid, materials, root, sources, mag_sources, *, n_st
     from rfx.model.conductors import coax_kernel_conductors
     root, layout, line, bore, edge_bore, cells, edges = coax_port_stage(
         sim, grid, materials, root, n_steps=n_steps)
-    root = replace(root, coax_bore_release=replace(root.coax_bore_release, z_tem_ohm=line.ends[0].z_tem_ohm))
+    spec = line.ends[0].source_spec
+    source_cells = tuple({(int(source.i), int(source.j), int(source.k))
+                          for source in (*spec.electric_sources, *spec.magnetic_sources)})
+    root = replace(root, coax_bore_release=replace(root.coax_bore_release,
+        z_tem_ohm=line.ends[0].z_tem_ohm, source_cells=source_cells))
     released = np.argwhere(bore | cells)
     root = replace(root, released_cells=np.unique(np.concatenate((root.released_cells, released)), axis=0))
     root = coax_kernel_conductors(sim, grid, line.materials, cells, edges,

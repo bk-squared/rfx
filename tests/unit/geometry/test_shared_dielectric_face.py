@@ -150,3 +150,81 @@ def test_cell_holding_both_walls_reads_content(traced):
         print(f'GAP traced={traced} axis={axis} z={positions[selected].tolist()} '
               f'actual={actual[4, 4].tolist()} expected={expected[4, 4].tolist()}')
         np.testing.assert_allclose(actual, expected, rtol=rtol)
+
+
+def test_traced_width_outside_content_keeps_remote_and_periodic_media():
+    from rfx.geometry.outside_content import _outside_pieces, _segment_content
+    from rfx.model.graded_grid import make_nonuniform_grid
+
+    mm = 0.001
+    profile = np.array([1, 8, .2, .2, .2, .2, .2, .4, .4, .4, .4, .4, 1]) * mm
+    grid = make_nonuniform_grid((4 * mm, float(profile.sum())), np.full(4, mm), mm,
+                                cpml_layers=0, cpml_axes='', dy_profile=profile,
+                                periodic_axes='x',
+                                domain=(4 * mm, float(profile.sum()), 4 * mm))
+
+    def evaluate(delta, periodic):
+        widths = jnp.asarray(grid.dy_arr).at[1].add(delta).at[2].add(-delta)
+        traced_grid = grid._replace(dy_arr=widths)
+        if periodic:
+            own = Box((0., 4 * mm, 0.), (.5 * mm, 6 * mm, 4 * mm))
+            other = Box((3.5 * mm, 4 * mm, 0.), (3.9 * mm, 6 * mm, 4 * mm))
+            point, normal, length = (0., 5 * mm, 2 * mm), (-1., 0., 0.), mm
+        else:
+            own = Box((mm, 4 * mm, 0.), (3 * mm, 5 * mm, 4 * mm))
+            other = Box((mm, 8.1 * mm, 0.), (3 * mm, 9 * mm, 4 * mm))
+            point, normal, length = (2 * mm, 5 * mm, 2 * mm), (0., 1., 0.), 8 * mm
+        groups = {0: (2., [own]), 1: (4., [other])}
+        coords = tuple(jnp.asarray(x) for x in point)
+        direction = tuple(jnp.asarray(x) for x in normal)
+        pieces = _outside_pieces(jnp, groups, 0, coords, jnp.asarray(0.), direction,
+                                 jnp.asarray(length), jnp.asarray(1.), {}, traced_grid,
+                                 normal_source=jnp.asarray(0),
+                                 normal_image=(0, 0, 0), best_s=jnp.asarray(0.),
+                                 nominal_h_max=mm)
+        return _segment_content(jnp, pieces, pieces.face, jnp.asarray(length / 2)).eps
+
+    remote = jax.jit(lambda d: evaluate(d, False))(jnp.float32(0.))
+    periodic = jax.jit(lambda d: evaluate(d, True))(jnp.float32(0.))
+    np.testing.assert_allclose(remote, 1 + 3 * (.9 / 4), rtol=2e-5)
+    np.testing.assert_allclose(periodic, 1 + 3 * (.4 / .5), rtol=2e-5)
+
+
+def test_overlapping_source_exit_requires_union_signed_distance():
+    from rfx.geometry.outside_content import _outside_pieces
+    from rfx.grid import Grid
+
+    grid = Grid(domain=(.004, .004, .004), dx=.001, freq_max=10e9, cpml_axes='')
+    source = Box((0., 0., 0.), (.001, .004, .004))
+    overlap = Box((-.001, 0., 0.), (.0014, .004, .004))
+    groups = {0: (4., [source, overlap])}
+    point = tuple(np.asarray(v) for v in (.0008, .002, .002))
+    normal = tuple(np.asarray(v) for v in (1., 0., 0.))
+
+    def face(distance):
+        return _outside_pieces(np, groups, 0, point, np.asarray(distance), normal,
+                               np.asarray(.001), np.asarray(1.), {}, grid,
+                               normal_source=np.asarray(0), normal_image=(0, 0, 0),
+                               best_s=np.asarray(-.0002)).face
+
+    np.testing.assert_allclose(face(-.0002), .0002, atol=1e-15)
+    np.testing.assert_allclose(face(-.0006), .0006, atol=1e-15)
+
+
+def test_clipped_and_empty_source_intervals_use_signed_distance_face():
+    from rfx.geometry.outside_content import _outside_pieces
+    from rfx.grid import Grid
+
+    grid = Grid(domain=(.004, .004, .004), dx=.001, freq_max=10e9, cpml_axes='')
+    s = 1 / np.sqrt(2.)
+    cases = [(Box((-.001, 0., 0.), (.002, .004, .004)), (1., 0., 0.)),
+             (Box((.1e-3 * s, .002 + .6e-3 * s, 0.),
+                  (.5e-3 * s, .002 + .9e-3 * s, .004)), (s, s, 0.))]
+    point = tuple(np.asarray(v) for v in (0., .002, .002))
+    for shape, direction in cases:
+        normal = tuple(np.asarray(v) for v in direction)
+        pieces = _outside_pieces(np, {0: (4., [shape])}, 0, point,
+                                 np.asarray(-.0003), normal, np.asarray(.001),
+                                 np.asarray(1.), {}, grid, normal_source=np.asarray(0),
+                                 normal_image=(0, 0, 0), best_s=np.asarray(-.0003))
+        np.testing.assert_allclose(pieces.face, .0003, atol=1e-15)

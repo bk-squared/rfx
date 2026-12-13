@@ -183,3 +183,10 @@ def test_driver_all_opted_reaches_time_loop(monkeypatch):
         compute_lumped_wire_s_matrix_via_scan(
             _build_thru(reference_plane_cells=3), _FREQS,
             n_steps=1, skip_preflight=True)
+
+
+def test_driver_refuses_dump_with_reference_planes():
+    with pytest.raises(NotImplementedError, match="return_vi_dump=True.*reference_plane_cells"):
+        compute_lumped_wire_s_matrix_via_scan(
+            _build_thru(reference_plane_cells=3), _FREQS,
+            n_steps=24, skip_preflight=True, return_vi_dump=True)

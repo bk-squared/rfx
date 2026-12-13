@@ -510,6 +510,39 @@ def _phase2b_shard_mat(materials, sharded_grid):
     )
 
 
+@_PHASE2B_REQUIRES_2DEV
+def test_legacy_x_low_current_drive_uses_real_boundary_material(monkeypatch):
+    import rfx.stepping.slab_graded_legacy_loop as legacy
+    from rfx.core.yee import EPS_0
+
+    grid = _phase2b_build_test_grid(nx_physical=16, ny=8, nz=8)
+    base = _phase2b_make_materials(grid)
+    materials = base._replace(eps_r=base.eps_r * 4., sigma=base.sigma + .02)
+    sharded_grid = build_sharded_nu_grid(grid, n_devices=2)
+    sharded_mat = _phase2b_shard_mat(materials, sharded_grid)
+    source = SourceSpec(i=0, j=4, k=4, component='ez', waveform=jnp.ones(2))
+    probe = ProbeSpec(i=0, j=4, k=4, component='ez')
+    original = legacy.material_drive_scales
+    seen = []
+
+    def capture(*args, **kwargs):
+        result = original(*args, **kwargs)
+        jax.debug.callback(lambda value: seen.append(np.asarray(value)), result)
+        return result
+
+    monkeypatch.setattr(legacy, 'material_drive_scales', capture)
+    result = run_nonuniform_distributed_pec(
+        sharded_grid, sharded_mat, None, 2, sources=[source], probes=[probe],
+        n_devices=2, devices=jax.devices()[:2], material_drive=[1e-9],
+        pmc_faces=frozenset({'x_lo'}),
+        measurement=stated_plan(sharded_grid, [probe], n_steps=2))
+    assert np.any(np.asarray(result['time_series']) != 0)
+    jax.effects_barrier()
+    assert len(seen) == 1
+    expected = grid.dt / (4 * EPS_0 + .02 * grid.dt / 2)
+    np.testing.assert_allclose(np.sum(seen[0]), expected, rtol=2e-6)
+
+
 from jax.sharding import PartitionSpec as P  # noqa: E402
 
 

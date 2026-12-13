@@ -2235,15 +2235,7 @@
           "n_cells": null
         }
       },
-      "preflight": [
-        {
-          "code": "no_sources",
-          "loc": null,
-          "numbers": [],
-          "severity": "warning",
-          "source": "_validate_cfg_no_sources"
-        }
-      ]
+      "preflight": []
     },
     "examples/tutorials/ports_and_sparams_101.py::build_generic_port_demo::add_component=False": {
       "fidelity": {

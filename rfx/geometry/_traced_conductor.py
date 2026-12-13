@@ -95,7 +95,8 @@ def _realized_lattice(sim, grid, shape, coords):
         if thin.surface_impedance_f0 is not None:
             from rfx.materials.thin_conductor import sheet_bounds, sheet_normal_axis
             normal = sheet_normal_axis(*sheet_bounds(shape))
-            return [(sheet_footprint_traced(shape, coords, normal, sizes), (False,) * 3)]
+            return [(sheet_footprint_traced(shape, coords, normal, sizes, grid=grid),
+                     (False,) * 3)]
         if thin.is_pec:
             sheet = sheet_spec_from_shape(shape, coords, sizes, grid=grid, refuse_thick=True)
             return [(sheet.footprint, (False,) * 3)]
