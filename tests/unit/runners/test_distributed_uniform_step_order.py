@@ -127,7 +127,8 @@ def _seam_model(boundary, devices):
                  for i in indices]
     for i, position in zip(indices, positions):
         assert make_probe(grid, position, 'ez').i == i
-        sim.add_probe(position, 'ez')
+        in_pad = i < grid.pad_x_lo or i >= grid.nx - grid.pad_x_hi
+        sim.add_probe(position, 'ez', allow_in_absorber=in_pad)
     sim.add_port(positions[1], 'ez', impedance=50.)
     sim.add_dft_plane_probe(axis='y', coordinate=.008, component='ez',
                             freqs=[3e9, 7e9], name='seam_y')
