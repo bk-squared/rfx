@@ -1027,20 +1027,29 @@ measurement.
 Until it is fixed, take the reference plane at the measuring plane, or correct |S| by the line's α yourself. The fix
 moves S with the complex propagation constant α + jβ for every port kind.
 
-### Port voltage, current and modal DFTs are still plain complex64 running sums
+### Long records can lose precision in direct DFT sums
 
 Tracker: #3035
 
-The coax, lumped, wire, waveguide and Floquet port DFTs, the reference-plane V and I, the drive references, the
-ringdown emulation's V and I, the far-field block sums and the adjoint design-region sums add one complex64 term per
-step without compensation. The sum's error grows faster than the record: on a synthetic four-channel record it reaches
-4.0e-6 of the spectrum's peak at 36 500 steps and 5.4e-5 at 146 000 steps. DFT planes, flux monitors, point-probe DFTs
-and the replay of kept records are compensated and stay near float32 resolution. Port spectra formed after the run by
-replaying recorded port time series (`rfx/measurement/modal.py`, `rfx/probes/sparam_driver.py`) go through that replay
-and are compensated too; the running port sums listed above are not. The coax port S11 that `run()`
-returns is formed from these port sums. What to do: on records beyond about 30 000 steps, do not compare a port
-quantity with another route at 1e-5 or tighter, and check a passive |S| read just above 1 with a power balance before
-reading it as physics. The entry stays until the last site is fixed.
+For long port records, use `Simulation.run()` or `Simulation.forward()` where available. Their running port
+spectra use compensated summation, including the coax voltage, lumped and wire channels, drive references,
+reference planes and ring-down emulation. Field planes, flux monitors and point-probe DFTs also use compensation.
+Waveguide extraction replays recorded modal voltage and current with compensation across blocks.
+
+Direct complex64 additions can accumulate rounding error over a long record. The following paths still use them
+when working in complex64.
+
+- Explicit calls to `update_floquet_dft` and `update_overlap_dft` sum the tangential fields and modal overlaps
+  directly. The simulation drivers do not call these helpers.
+- Eager lumped and wire probe updates and their drive references, `extract_s_matrix`, `extract_s_matrix_wire`,
+  `probe_loop` and `UniformSlabPorts.update` use direct sums. See the [support matrix](support_matrix.md).
+- The adjoint scan sums the local design-region E and H terms directly. Compensation on the ordinary monitor
+  planes does not extend to those local sums. The resulting gradient error on long records is unknown.
+
+NTFF time samples already use compensation. The later JAX far-field transform sums spatial blocks.
+The ring-down tail routines reduce saved records offline, with complex128 chunk products on the host.
+Neither operation is a per-step port accumulator. If a passive port appears to return more power than it
+receives, check the power balance before interpreting the result.
 
 ## Ring-down completion and the early stop
 
