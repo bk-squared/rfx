@@ -26,12 +26,14 @@ exports automatically. An explicit ``layout`` overrides detection.
 
 from __future__ import annotations
 
+from contextlib import contextmanager
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
     from numpy.typing import ArrayLike
     from rfx.farfield import FarFieldResult
-    from collections.abc import Mapping
+    import h5py
+    from collections.abc import Iterator, Mapping
     from rfx.optimize import OptimizeResult
     from rfx.api._spec import Result
     from rfx.api import Simulation
@@ -750,6 +752,39 @@ def network_quality_metrics(
     }
 
 
+@contextmanager
+def _hdf5_output(path: str | Path) -> Iterator[h5py.File]:
+    """Replace the destination only after the complete HDF5 file closes."""
+    import os
+    import stat
+    from tempfile import TemporaryDirectory
+
+    import h5py
+
+    target = Path(path).absolute()
+    if target.is_symlink():
+        target = target.resolve()
+    try:
+        mode = target.stat().st_mode
+    except FileNotFoundError:
+        mode = None
+    if mode is not None:
+        if stat.S_ISDIR(mode):
+            raise IsADirectoryError(target)
+        if not stat.S_ISREG(mode):
+            raise OSError(f"Expected a regular file: {target}")
+        if not os.access(target, os.W_OK):
+            raise PermissionError(target)
+
+    with TemporaryDirectory(dir=target.parent) as directory:
+        staged = Path(directory) / "output.h5"
+        with h5py.File(staged, "w") as f:
+            yield f
+        if mode is not None:
+            staged.chmod(mode & 0o777)
+        staged.replace(target)
+
+
 def save_optimization_result(path: str | Path, result: OptimizeResult | TopologyResult, metadata: Mapping[str, object] | None = None, *,
                              include_latent: bool = True,
                              include_density: bool = True,
@@ -769,10 +804,7 @@ def save_optimization_result(path: str | Path, result: OptimizeResult | Topology
     include_history : bool
         Save loss/beta history (default True).
     """
-    import h5py
-
-    path = Path(path)
-    with h5py.File(path, "w") as f:
+    with _hdf5_output(path) as f:
         f.create_dataset("eps_design", data=np.asarray(result.eps_design))
 
         if include_history:
@@ -826,10 +858,7 @@ def save_far_field(path: str | Path, ff_result: FarFieldResult, metadata: Mappin
     ff_result : FarFieldResult
     metadata : dict or None
     """
-    import h5py
-
-    path = Path(path)
-    with h5py.File(path, "w") as f:
+    with _hdf5_output(path) as f:
         f.create_dataset("E_theta", data=np.asarray(ff_result.E_theta))
         f.create_dataset("E_phi", data=np.asarray(ff_result.E_phi))
         f.create_dataset("theta", data=np.asarray(ff_result.theta))
@@ -1040,10 +1069,7 @@ def save_simulation_dataset(path: str | Path, sim: Simulation, result: Result, *
     """
     from rfx._declarations import refuse_unexported
     refuse_unexported(sim, "save_simulation_dataset")
-    import h5py
-
-    path = Path(path)
-    with h5py.File(path, "w") as f:
+    with _hdf5_output(path) as f:
         if include_config:
             inp = f.create_group("input")
             inp.attrs["freq_max"] = sim._freq_max
@@ -1089,14 +1115,11 @@ def save_optimization_trajectory(path, history_callback_data):
         Each entry: {"iter": int, "loss": float, "eps_design": ndarray,
                      "s_params": ndarray (optional)}
     """
-    import h5py
-
-    path = Path(path)
     n = len(history_callback_data)
     if n == 0:
         return
 
-    with h5py.File(path, "w") as f:
+    with _hdf5_output(path) as f:
         f.attrs["n_iterations"] = n
         losses = [d["loss"] for d in history_callback_data]
         f.create_dataset("losses", data=np.array(losses))
