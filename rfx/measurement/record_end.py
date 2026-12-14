@@ -1105,7 +1105,7 @@ def _record_end_attempt(records, dt, source_end, freqs, *, identification, freq_
     reasons = []
     for entry, operands in reader['entries'].items():
         error, other, kappa, floor = (np.zeros(bins.size) for _ in range(4))
-        extra = {}
+        extra: dict[str, np.ndarray] = {}
         for weights in operands:
             q = sum(w * spectra[name] for name, w in weights.items())
             numerator = sum(abs(w) * abs(aligned_tails[name][0])
