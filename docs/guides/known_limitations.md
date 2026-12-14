@@ -922,6 +922,23 @@ update's own coefficient on every edge: plain, smoothed and conformally cut. The
 update's permittivity on a plain edge where the four cells around the edge hold one material. The effect of these differences
 on S-parameters, fields and gradients is not measured. Measured 2026-11-15; record kept with the project.
 
+### Weak waveguide reflections depend on the DFT summation order
+
+Tracker: #3358
+
+In a custom stepping loop, `update_overlap_dft` adds each complex term directly.
+The default `extract_waveguide_sparams` replays the recorded voltage and current
+in blocks. It compensates for rounding when adding the block totals, but each
+block still rounds internally. Both paths use the same samples and time stamps.
+
+When V and ZI nearly cancel, small errors in either spectrum can change the
+reflected wave by a large fraction of its amplitude. Compare the absolute
+complex S11 difference on the incident wave scale. For weak reflections,
+retain the V/I traces and use double precision for both the DFT sums and
+the wave separation V − ZI. In JAX, enable 64-bit mode before creating the
+arrays so that complex128 inputs retain their precision. A longer record
+alone need not improve agreement.
+
 ### A waveguide port built without a uniform Grid is unchecked in a caller's own loop.
 
 A configuration built with scalar `dx` or a graded grid warns when the aperture exceeds the declared guide size by more than half the last cell on either transverse axis; the walls remain unchecked when stepped through `inject_waveguide_port` and `update_waveguide_port_probe` in the caller's own loop.
@@ -942,24 +959,6 @@ and the settling check fails that record (−39.7 dB against −40 dB). From
 not fall with record length: it is the a/45 mesh. Measured on an empty WR-90 at 7.0–7.9 GHz
 (f/fc 1.07–1.20) on 2026-10-28; record kept with the project.
 Give `n_steps` explicitly when the band starts below 1.2 fc.
-
-### Numerical filled-guide propagation constants disagree with the returned cutoff
-
-Tracker: #3151
-
-With a material cross-section, `solve_waveguide_modes` can return a real
-propagation constant below its own reported cutoff. For a synthetic 2 m by 1 m
-guide filled with eps_r=4 on a 32 by 16 mesh, the returned cutoff is 37.459 MHz,
-but beta at 30 MHz is real 0.9823 m^-1; the TE10 closed form is imaginary
-0.9413i m^-1. At 50 and 80 MHz the returned beta is 1.9432 and 3.2602 m^-1,
-against 1.3875 and 2.9627 m^-1. The numerical material operator already adjusts
-the cutoff for the fill, while beta applies the medium to the frequency term
-without applying it to the cutoff term. Do not use that returned beta as a
-filled-guide propagation reference. These numbers diagnose the standalone
-numerical API, not a time-domain S measurement or a material accuracy verdict;
-the no-array analytic route and Simulation port builders are separate paths.
-The homogeneous closed form is available for this case. See #3151 for the exact
-public input; heterogeneous material weighting is not judged by it.
 
 ### When two modes of a waveguide cross-section share a cutoff (for example TE10 and TE01 on a square guide, or TE20 and TE01 on a guide twice as wide as it is high), `rfx.eigenmode.solve_waveguide_modes` returns that pair in an arbitrary basis chosen by the eigensolver, which can differ between machines.
 

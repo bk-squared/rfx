@@ -4,7 +4,7 @@ from rfx.geometry.rasterize_grid import unpadded_high_walls
 
 import numpy as np
 
-from rfx.grid import Grid
+from rfx.grid import C0, Grid
 from rfx.core.yee import init_state, init_materials
 from rfx.stepping.yee import update_e, update_h
 from rfx.sources.sources import (
@@ -75,7 +75,13 @@ def test_wire_port_excites_vertical_field():
 
 
 def test_wire_port_cavity_resonance():
-    """Wire port in a PEC cavity should excite a resonance."""
+    """Identify TM110 in the post-pulse field to one unpadded FFT bin.
+
+    This checks mode identity only, without judging resonance accuracy.
+
+    Six pulse widths after the center the drive is below float32 precision.
+    Zero padding refines the peak location without improving resolution.
+    """
     grid = Grid(freq_max=8e9, domain=(0.03, 0.03, 0.01), dx=0.001, cpml_layers=0)
     materials = init_materials(grid.shape)
 
@@ -103,8 +109,13 @@ def test_wire_port_cavity_resonance():
         state = apply_wire_port(state, grid, port, t, materials)
         ez_trace[n] = float(state.ez[feed_idx])
 
-    spec = np.abs(np.fft.rfft(ez_trace, n=len(ez_trace) * 4))
-    freqs = np.fft.rfftfreq(len(ez_trace) * 4, d=grid.dt)
+    pulse = port.excitation
+    start = int(np.ceil((pulse.t0 + 6 * pulse.tau) / grid.dt))
+    tail = ez_trace[start:]
+    assert np.all(np.isfinite(ez_trace))
+    assert np.max(np.abs(tail)) > 1e-6, "Expected a post-pulse field"
+    spec = np.abs(np.fft.rfft(tail, n=len(tail) * 4))
+    freqs = np.fft.rfftfreq(len(tail) * 4, d=grid.dt)
     band = (freqs > 2e9) & (freqs < 8e9)
     peak_f = freqs[band][np.argmax(spec[band])]
 
@@ -112,9 +123,11 @@ def test_wire_port_cavity_resonance():
     print(f"  Peak freq: {peak_f/1e9:.2f} GHz")
     print(f"  Max |Ez|:  {np.max(np.abs(ez_trace)):.4e}")
 
-    assert np.max(np.abs(ez_trace)) > 1e-6, "Wire port should excite fields"
-    assert not np.any(np.isnan(ez_trace)), "No NaN allowed"
-    assert 2e9 < peak_f < 8e9, f"Peak {peak_f/1e9:.1f} GHz out of range"
+    a, b = (grid.nx - 1) * grid.dx, (grid.ny - 1) * grid.dx
+    np.testing.assert_allclose([a, b], [0.03, 0.03])
+    tm110 = 0.5 * C0 * np.hypot(1 / a, 1 / b)
+    resolution = 1 / (len(tail) * grid.dt)
+    assert abs(peak_f - tm110) < resolution, (peak_f, tm110, resolution)
 
 
 def test_wire_port_api_extent():

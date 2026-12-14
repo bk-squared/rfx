@@ -21,6 +21,7 @@ import importlib.util
 import os
 import re
 import shlex
+import shutil
 import subprocess
 import sys
 import tomllib
@@ -815,6 +816,26 @@ def test_the_ci_scripts_exist_and_are_executable(script: str) -> None:
     path = REPO / "scripts" / "ci" / script
     assert path.is_file(), f"missing {path}"
     assert os.access(path, os.X_OK), f"{path} is not executable (chmod +x)"
+
+
+@pytest.mark.parametrize(
+    ("missing", "label"),
+    [("docs/agent", "docs/agent/"), ("examples", "rfx/ and examples/")],
+)
+def test_docs_hygiene_rejects_incomplete_scan(tmp_path, missing, label):
+    script = Path("scripts/ci/docs_hygiene.sh")
+    (tmp_path / script.parent).mkdir(parents=True)
+    shutil.copy(REPO / script, tmp_path / script)
+    for folder in ("docs/agent", "rfx", "examples"):
+        if folder != missing:
+            (tmp_path / folder).mkdir(parents=True)
+
+    result = subprocess.run(
+        ["bash", str(script)], cwd=tmp_path, capture_output=True, text=True,
+    )
+    assert result.returncode != 0
+    assert missing in result.stderr
+    assert f"{label} clean" not in result.stdout
 
 
 def test_the_lint_workflow_calls_the_scripts_rather_than_inlining_them() -> None:

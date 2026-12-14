@@ -468,7 +468,7 @@ def _setup_msl_ports_nu(sim, grid, materials, materials_drive, sources,
 
 
 def run_nonuniform_path(sim, *, diagnostics=(), n_steps, compute_s_params=None, s_param_freqs=None,
-                        preflight=None, conductors=None,
+                        preflight=None, conductors=None, snapshot=None,
                         eps_override=None, sigma_override=None,
                         pec_mask_override=None, pec_occupancy_override=None,
                         pinned_sheet_layout=None,
@@ -621,6 +621,10 @@ def run_nonuniform_path(sim, *, diagnostics=(), n_steps, compute_s_params=None, 
     from rfx.runners._smoothing_admission import refuse_nonuniform_smoothing
     refuse_nonuniform_smoothing(sim, subpixel_smoothing=subpixel_smoothing,
         eps_override=eps_override, pec_occupancy=pec_occupancy_override)
+    from rfx.snapshots import admit_graded_snapshot
+    admit_graded_snapshot(snapshot, n_steps, until_decay=until_decay,
+                          report_every=report_every, stop_fn=stop_fn,
+                          checkpoint_every=checkpoint_every, n_warmup=n_warmup)
     _validate_interface_eps_nu(sim, subpixel_smoothing=subpixel_smoothing,
                                eps_override=eps_override)
 
@@ -1132,6 +1136,7 @@ def run_nonuniform_path(sim, *, diagnostics=(), n_steps, compute_s_params=None, 
             checkpoint=checkpoint,
             checkpoint_every=checkpoint_every,
             n_warmup=n_warmup,
+            snapshot=snapshot,
             **_shared_run_kwargs,
         )
 
@@ -1182,6 +1187,7 @@ def run_nonuniform_path(sim, *, diagnostics=(), n_steps, compute_s_params=None, 
         realized_geometry=(_forward_geometry(grid, geometry_record)
                            if lane == "fwd_nonuniform" else geometry_record),
         state=r["state"],
+        snapshots=r.get("snapshots"), snapshot_axes=r.get("snapshot_axes"),
         time_series=r["time_series"],
         s_params=s_params,
         freqs=freqs_out,

@@ -16,8 +16,8 @@ from tests._coax_msl_instrument_fixture import build_instrument_junction, instru
 
 
 LENGTHS = {"one": (1000, 2000, 4000), "two": (600, 1200, 2400),
-           "transition": (200, 400, 800)}
-COUNTS = {"one": (12, 1, 0), "two": (6, 2, 0), "transition": (6, 2, 9)}
+           "transition": (400, 600, 800)}
+COUNTS = {"one": (12, 1, 0), "two": (24, 2, 0), "transition": (12, 2, 9)}
 
 
 @dataclass
@@ -31,24 +31,24 @@ class Receipt:
 
 def _case(row, n, eps_scale=None):
     if row == "one":
-        sim = Simulation(freq_max=10e9, domain=(.008, .008, .030),
-                         dx=.0004, boundary="cpml")
+        sim = Simulation(freq_max=10e9, domain=(.008, .008, .060),
+                         dx=.0004, boundary="cpml", cpml_layers=4)
         sim.add_coaxial_port((.004, .004, .015), pin_radius=.000635,
                             outer_radius=.002055)
         return sim.compute_coaxial_line_reflection(
             termination="matched", n_steps=n, freqs=np.linspace(4e9, 6e9, 11),
             eps_scale=eps_scale)
     if row == "two":
-        from tests.unit.autodiff.test_coax_two_port_ad import (
-            _build_small_two_port_sim, FREQ, PROBE_COUNT, PROBE_START_CELLS,
-            PROBE_SPACING_CELLS,
-        )
-        sim = _build_small_two_port_sim()
+        from rfx import GaussianPulse
+        FREQ = np.array([6e9, 8e9, 10e9])
+        sim = Simulation(domain=(.008, .008, .100), freq_max=20e9,
+                         dx=.0004, boundary="cpml", cpml_layers=4)
+        sim.add_coaxial_port((.004, .004, .050), pin_length=.005,
+                            waveform=GaussianPulse(f0=8e9, bandwidth=1.2))
         scratch = Simulation(domain=(.008, .008, .012), freq_max=40e9, boundary="cpml")
         scratch.add_flux_monitor(axis="z", coordinate=.006, freqs=np.asarray(FREQ), name="middle")
         return sim.compute_coaxial_two_port(
-            n_steps=n, freqs=FREQ, probe_count=PROBE_COUNT,
-            probe_start_cells=PROBE_START_CELLS, probe_spacing_cells=PROBE_SPACING_CELLS,
+            n_steps=n, freqs=FREQ,
             eps_scale=eps_scale, extra_flux_monitors=scratch._flux_monitors)
     sim = build_instrument_junction()
     scratch = Simulation(freq_max=16e9, domain=(.0125, .0034, .0039), dx=.0001,
