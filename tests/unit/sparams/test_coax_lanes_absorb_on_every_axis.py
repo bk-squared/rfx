@@ -36,8 +36,8 @@ class _ReachedTheRunner(Exception):
 
 
 def _sim(lane: str, boundary="cpml") -> Simulation:
-    lz = 0.020 if lane == "compute_coaxial_line_reflection" else 0.012
-    sim = Simulation(freq_max=40e9, domain=(0.008, 0.008, lz), boundary=boundary, dx=DX)
+    lz = 0.060 if lane == "compute_coaxial_line_reflection" else 0.100
+    sim = Simulation(freq_max=20e9, domain=(0.008, 0.008, lz), boundary=boundary, dx=DX)
     sim.add_coaxial_port((0.004, 0.004, lz / 2.0), face="top", pin_length=5e-3,
                          waveform=GaussianPulse(f0=8e9, bandwidth=1.2))
     return sim
@@ -46,10 +46,9 @@ def _sim(lane: str, boundary="cpml") -> Simulation:
 def _call(sim: Simulation, lane: str, **kw):
     if lane == "compute_coaxial_line_reflection":
         return sim.compute_coaxial_line_reflection(
-            termination="open", n_steps=8, freqs=np.array([8e9]), probe_count=3, **kw)
+            termination="open", n_steps=8, freqs=np.array([8e9]), probe_count=12, **kw)
     return sim.compute_coaxial_two_port(
-        n_steps=8, freqs=np.array([8e9]), probe_count=3, probe_start_cells=4,
-        probe_spacing_cells=2, **kw)
+        n_steps=8, freqs=np.array([8e9]), probe_count=12, **kw)
 
 
 def _runner_arguments(monkeypatch, sim: Simulation, lane: str, **kw) -> dict:

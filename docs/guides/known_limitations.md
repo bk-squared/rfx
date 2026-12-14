@@ -922,6 +922,39 @@ update's own coefficient on every edge: plain, smoothed and conformally cut. The
 update's permittivity on a plain edge where the four cells around the edge hold one material. The effect of these differences
 on S-parameters, fields and gradients is not measured. Measured 2026-11-15; record kept with the project.
 
+### Weak waveguide reflections depend on the DFT summation order
+
+Tracker: #3358
+
+In a custom stepping loop, `update_overlap_dft` adds each complex term directly.
+The default `extract_waveguide_sparams` replays the recorded voltage and current
+in blocks. It compensates for rounding when adding the block totals, but each
+block still rounds internally. Both paths use the same samples and time stamps.
+
+When V and ZI nearly cancel, small errors in either spectrum can change the
+reflected wave by a large fraction of its amplitude. Compare the absolute
+complex S11 difference on the incident wave scale. For weak reflections,
+retain the V/I traces and use double precision for both the DFT sums and
+the wave separation V − ZI. In JAX, enable 64-bit mode before creating the
+arrays so that complex128 inputs retain their precision. A longer record
+alone need not improve agreement.
+
+### A traced permittivity override can give a wrong waveguide gradient
+
+When a design parameter changes the permittivity of a vacuum port section,
+`compute_waveguide_s_matrix` differentiates the fields while holding the port
+medium fixed. The check at the nominal vacuum value succeeds without warning.
+In a [TE10 example](https://github.com/bk-squared/rfx/issues/3243#issuecomment-7666976577)
+at 8, 9 and 10 GHz, the magnitude of the S21 phase derivative was about 15%
+smaller than the concrete central difference for the same 1500 steps.
+At a dielectric-filled port, the traced call instead raises a section error.
+
+For vacuum ports, keep the port sections independent of the design parameter.
+To vary a homogeneous fill, use concrete solves at the perturbed values and
+check convergence with respect to both step size and record length.
+
+Tracker: #3243
+
 ### A waveguide port built without a uniform Grid is unchecked in a caller's own loop.
 
 A configuration built with scalar `dx` or a graded grid warns when the aperture exceeds the declared guide size by more than half the last cell on either transverse axis; the walls remain unchecked when stepped through `inject_waveguide_port` and `update_waveguide_port_probe` in the caller's own loop.
@@ -942,24 +975,6 @@ and the settling check fails that record (−39.7 dB against −40 dB). From
 not fall with record length: it is the a/45 mesh. Measured on an empty WR-90 at 7.0–7.9 GHz
 (f/fc 1.07–1.20) on 2026-10-28; record kept with the project.
 Give `n_steps` explicitly when the band starts below 1.2 fc.
-
-### Numerical filled-guide propagation constants disagree with the returned cutoff
-
-Tracker: #3151
-
-With a material cross-section, `solve_waveguide_modes` can return a real
-propagation constant below its own reported cutoff. For a synthetic 2 m by 1 m
-guide filled with eps_r=4 on a 32 by 16 mesh, the returned cutoff is 37.459 MHz,
-but beta at 30 MHz is real 0.9823 m^-1; the TE10 closed form is imaginary
-0.9413i m^-1. At 50 and 80 MHz the returned beta is 1.9432 and 3.2602 m^-1,
-against 1.3875 and 2.9627 m^-1. The numerical material operator already adjusts
-the cutoff for the fill, while beta applies the medium to the frequency term
-without applying it to the cutoff term. Do not use that returned beta as a
-filled-guide propagation reference. These numbers diagnose the standalone
-numerical API, not a time-domain S measurement or a material accuracy verdict;
-the no-array analytic route and Simulation port builders are separate paths.
-The homogeneous closed form is available for this case. See #3151 for the exact
-public input; heterogeneous material weighting is not judged by it.
 
 ### When two modes of a waveguide cross-section share a cutoff (for example TE10 and TE01 on a square guide, or TE20 and TE01 on a guide twice as wide as it is high), `rfx.eigenmode.solve_waveguide_modes` returns that pair in an arbitrary basis chosen by the eigensolver, which can differ between machines.
 
@@ -1028,20 +1043,29 @@ measurement.
 Until it is fixed, take the reference plane at the measuring plane, or correct |S| by the line's α yourself. The fix
 moves S with the complex propagation constant α + jβ for every port kind.
 
-### Port voltage, current and modal DFTs are still plain complex64 running sums
+### Long records can lose precision in direct DFT sums
 
 Tracker: #3035
 
-The coax, lumped, wire, waveguide and Floquet port DFTs, the reference-plane V and I, the drive references, the
-ringdown emulation's V and I, the far-field block sums and the adjoint design-region sums add one complex64 term per
-step without compensation. The sum's error grows faster than the record: on a synthetic four-channel record it reaches
-4.0e-6 of the spectrum's peak at 36 500 steps and 5.4e-5 at 146 000 steps. DFT planes, flux monitors, point-probe DFTs
-and the replay of kept records are compensated and stay near float32 resolution. Port spectra formed after the run by
-replaying recorded port time series (`rfx/measurement/modal.py`, `rfx/probes/sparam_driver.py`) go through that replay
-and are compensated too; the running port sums listed above are not. The coax port S11 that `run()`
-returns is formed from these port sums. What to do: on records beyond about 30 000 steps, do not compare a port
-quantity with another route at 1e-5 or tighter, and check a passive |S| read just above 1 with a power balance before
-reading it as physics. The entry stays until the last site is fixed.
+For long port records, use `Simulation.run()` or `Simulation.forward()` where available. Their running port
+spectra use compensated summation, including the coax voltage, lumped and wire channels, drive references,
+reference planes and ring-down emulation. Field planes, flux monitors and point-probe DFTs also use compensation.
+Waveguide extraction replays recorded modal voltage and current with compensation across blocks.
+
+Direct complex64 additions can accumulate rounding error over a long record. The following paths still use them
+when working in complex64.
+
+- Explicit calls to `update_floquet_dft` and `update_overlap_dft` sum the tangential fields and modal overlaps
+  directly. The simulation drivers do not call these helpers.
+- Eager lumped and wire probe updates and their drive references, `extract_s_matrix`, `extract_s_matrix_wire`,
+  `probe_loop` and `UniformSlabPorts.update` use direct sums. See the [support matrix](support_matrix.md).
+- The adjoint scan sums the local design-region E and H terms directly. Compensation on the ordinary monitor
+  planes does not extend to those local sums. The resulting gradient error on long records is unknown.
+
+NTFF time samples already use compensation. The later JAX far-field transform sums spatial blocks.
+The ring-down tail routines reduce saved records offline, with complex128 chunk products on the host.
+Neither operation is a per-step port accumulator. If a passive port appears to return more power than it
+receives, check the power balance before interpreting the result.
 
 ## Ring-down completion and the early stop
 

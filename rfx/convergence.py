@@ -70,7 +70,9 @@ def richardson_extrapolation(
     Non-monotone samples select order 10 and the corresponding finest-pair
     extrapolation; that clipped fit does not establish convergence. Nonfinite
     selected data or guess, and nonpositive spacing, return (nan, nan).
-    With only two finite values the *expected_order* is used directly.
+    If either absolute difference is at most float64 epsilon times the
+    larger magnitude in its pair, the finest value and *expected_order*
+    are returned. With two finite values the *expected_order* is used directly.
     """
     values = np.asarray(values, dtype=np.float64)
     dx_values = np.asarray(dx_values, dtype=np.float64)
@@ -95,7 +97,9 @@ def richardson_extrapolation(
         diff21 = f2 - f1
         diff32 = f3 - f2
 
-        if abs(diff21) < 1e-30 or abs(diff32) < 1e-30:
+        eps = np.finfo(np.float64).eps
+        if (abs(diff21) <= eps * max(abs(f1), abs(f2))
+                or abs(diff32) <= eps * max(abs(f2), abs(f3))):
             return float(f[-1]), expected_order
 
         ratio = diff32 / diff21

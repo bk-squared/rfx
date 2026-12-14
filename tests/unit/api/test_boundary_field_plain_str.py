@@ -62,12 +62,13 @@ def test_default_boundary_dataset_round_trip(tmp_path):
 
 
 def test_yaml_example_run_and_save_writes_the_dataset(tmp_path):
-    """The path ``rfx run examples/config/microstrip_thru.yaml`` takes, on a short record."""
+    """Run the shipped record so a short S or probe window fails this smoke test."""
     from rfx.config.runner import run_and_save
 
     out = tmp_path / "thru.h5"
     with pytest.warns(UserWarning):
-        run_and_save(_EXAMPLE_YAML, out, n_steps=20)
+        result = run_and_save(_EXAMPLE_YAML, out)
+    assert result.settling_witness["status"] == "pass", result.settling_witness["reason"]
     with h5py.File(out, "r") as f:
         assert f["input"].attrs["boundary"] == "cpml"
         assert f["output"]["s_params"].shape[:2] == (2, 2)

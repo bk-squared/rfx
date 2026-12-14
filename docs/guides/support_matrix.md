@@ -83,6 +83,18 @@ tests. Optimization examples are evidence for their named objective only; they
 do not validate every result produced by the same simulation.
 
 Microstrip performance depends on the board, mesh and differentiation tape.
+The coaxial chain battery's one-port short/open/r25/r100, rung-9 double
+records and record-length invariance, pilot, identity, plane and both AD/FD
+stages are **stale under C20 (2026-12-10)**: the 40 GHz drive declaration
+exceeded the 25.1686 GHz TE11 cutoff and used the legacy layout. Their stored
+numbers and verdicts do not establish current support. The two-port thru and
+bead were re-measured on C20 on 4, 6 and 9 annulus cells (2026-12-11), S read at
+each port's own line impedance: the thru's |S11| stays below −110 dB, and from 4
+cells the bead's |S11| outside its reflection zeros is within 0.25 dB of the
+9-cell mesh, its |S21| within 0.01 dB and its zero frequency within 0.13 %, all
+converging with refinement. The other stages await re-measure or retirement.
+This does not invalidate separate C20-admitted live tests.
+
 The microstrip chain battery (`tests/fixtures/msl_chain_battery/fixture.json`;
 each entry's `provenance` names the commit it was measured at) solves a 600 µm
 strip with a 12 mm open stub as drawn, on edge-aware graded cells of 100, 50
@@ -687,8 +699,8 @@ calculator builds the line, source, DFT planes and termination; do not
 register separate geometry, RLC elements, monitors or termination helpers.
 The registered port's z position, `pin_length` and `impedance` do not set the
 line the calculator builds. Use `feed_impedance=` for the feed and `dut_impedance=` only with
-`termination="matched"`. `probe_count` must be at least three and every plane
-must fit between the load and the source.
+`termination="matched"`. The calculator uses exactly twelve voltage planes.
+Omit `probe_count` or set it to 12. All planes must fit between the load and the source.
 
 A 0.635/2.055 mm coaxial line with eps_r 2.1 ended in a matched sheet with
 open space behind it has an end capacitance of about 31.5 fF, giving a
@@ -697,15 +709,60 @@ octave and growing with the permittivity behind the end.
 
 - A short and an open are held to `|Γ|` within 0.05 of 1 on the current code
   (`tests/unit/sparams/test_coaxial_line_reflection.py`).
-- Recorded fixtures compare it with the closed form over 4–12 GHz for short,
-  open, matched and resistive loads at two line impedances, and with frozen
-  data from another solver for short and open (`tests/fixtures/coax_broad_e5/`,
-  `tests/fixtures/coax_broad_e4/`). These were taken before 2.0 changed the
-  absorber to all three axes and were not taken again.
 - Use about four or more cells across the annulus; below 3.5 the result is
   reported as under-resolved.
 - Gradients through `eps_scale` are checked against finite differences
   (`tests/unit/autodiff/test_coax_end_to_end_ad.py`).
+
+#### Coaxial reflection compared with ideal loads and Meep
+
+**Limited.** A shielded feed and CPML on all six faces were used to
+repeat the 4–12 GHz comparison with 4, 6 and 9 cells across the annulus.
+The count is `(outer_radius − pin_radius) / dx`. The earlier fixtures
+predate all-axis absorption. The new runs used
+an 8 GHz Gaussian pulse, a 20 GHz upper limit and PTFE (relative
+permittivity 2.1). The radii were 0.635/2.055 mm and 0.5/2.3 mm, giving
+smooth-line TEM impedances of 48.59 and 63.14 Ω respectively.
+
+Each entry counts frequencies where the absolute magnitude error fell
+from 4 to 6 cells and then from 6 to 9 cells. It rose at the remaining
+frequencies. The load comparison uses 81 points at 0.1 GHz intervals.
+For a nonzero reference magnitude M the error is the absolute value of
+`20 log10(|S11|/M)` in dB. Use unity for an ideal short or open and
+`|(R−Z)/(R+Z)|` for resistance R at smooth-line impedance Z. An ideal
+match has zero reflection, so its entry uses the absolute residual
+`|S11|` directly.
+
+| Reference | 48.59 Ω line, 4→6 / 6→9 | 63.14 Ω line, 4→6 / 6→9 |
+|---|---:|---:|
+| Short | 81 / 46 | 81 / 77 |
+| Open | 2 / 0 | 17 / 0 |
+| Matched sheet | 81 / 81 | 81 / 0 |
+| 25 Ω | 81 / 81 | 81 / 81 |
+| 100 Ω | 81 / 81 | 81 / 2 |
+
+Only the 25 Ω load approached its reference on both lines at every
+frequency on both refinements. On the 63.14 Ω line the 100 Ω error
+grew at 79 points on the last refinement despite staying below 0.36 dB
+on the finest mesh. These comparisons check load calibration. They
+cannot independently determine the impedance of the discretized line.
+Some refinements also changed CPU platform.
+
+For the 48.59 Ω line, compare the frozen Meep magnitudes at nine
+frequencies spaced 1 GHz apart. The gap shrank at 5 of 9 points then
+6 of 9 for the short, and at 3 of 9 on each refinement for the open. All 54 gaps were within 2 dB. Neither curve consistently
+approached Meep. Both the simulated short and the frozen data include
+numerical magnitudes above unity. The original references are in
+`tests/fixtures/coax_broad_e5/` and `tests/fixtures/coax_broad_e4/`.
+
+**Check settling separately from extraction.** On the 63.14 Ω line
+the four-cell short and open returned fits but failed the −40 dB
+pole-tail check at 5,500 steps (−24.98 and −31.03 dB respectively).
+Those rows describe the recorded values only. The runs retained worst
+tails without the per-frequency identification data needed to verify
+accuracy. No three-mesh accuracy guarantee follows from this comparison.
+
+#### Coaxial two-port calculation
 
 `compute_coaxial_two_port(...)` drives each end of one through line in turn and
 solves for the full matrix. It is validated with scope: every DUT it can

@@ -20,19 +20,18 @@ class CensusInstrumentError(RuntimeError):
 
 def _case(row, n):
     if row == "one":
-        sim = Simulation(freq_max=10e9, domain=(.008, .008, .030),
-                         dx=.0004, boundary="cpml")
+        sim = Simulation(freq_max=10e9, domain=(.008, .008, .060),
+                         dx=.0004, boundary="cpml", cpml_layers=4)
         sim.add_coaxial_port((.004, .004, .015), pin_radius=.000635,
                             outer_radius=.002055)
         return sim.compute_coaxial_line_reflection(
             termination="matched", n_steps=n, freqs=np.linspace(4e9, 6e9, 11))
-    from tests.unit.autodiff.test_coax_two_port_ad import (
-        _build_small_two_port_sim, FREQ, PROBE_COUNT, PROBE_START_CELLS,
-        PROBE_SPACING_CELLS,
-    )
-    return _build_small_two_port_sim().compute_coaxial_two_port(
-        n_steps=n, freqs=FREQ, probe_count=PROBE_COUNT,
-        probe_start_cells=PROBE_START_CELLS, probe_spacing_cells=PROBE_SPACING_CELLS)
+    from rfx import GaussianPulse
+    sim = Simulation(freq_max=20e9, domain=(.008, .008, .100),
+                     dx=.0004, boundary="cpml", cpml_layers=4)
+    sim.add_coaxial_port((.004, .004, .050), pin_length=.005,
+                        waveform=GaussianPulse(f0=8e9, bandwidth=1.2))
+    return sim.compute_coaxial_two_port(n_steps=n, freqs=np.array([6e9, 8e9, 10e9]))
 
 
 def _census(args, kw, result):
