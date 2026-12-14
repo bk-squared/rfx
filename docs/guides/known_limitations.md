@@ -745,7 +745,9 @@ passing entries lose their verdict. In a synthetic case the retry recovered a 32
 line and a 1.021% share at 7.15 GHz, above the 1% limit.
 
 The finite residual spectrum is a diagnostic. It cannot bound every missing mode.
-Weak images can still bias small reported shares. If you expect slow ringing above
+Weak images can still bias small reported shares. Near a channel null, a small
+in-record DFT still amplifies the share whenever the channel is just above its
+group's 1% cutoff. If you expect slow ringing above
 the specified band, check a longer record and a band that includes the slow modes.
 
 ### The microstrip S-matrix can come back non-passive, and says so.
