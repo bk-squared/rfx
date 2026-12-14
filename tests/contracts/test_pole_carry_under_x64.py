@@ -76,3 +76,53 @@ def test_graded_debye_decay_uses_float32_under_x64():
             products.clear()
             probe_record('M-debye', 'run', path)
             assert products == {jnp.dtype(jnp.float32)}, path
+
+
+def test_graded_lorentz_fields_on_uneven_cpu_split():
+    """Bound each E and H step by the accumulated one-device family peaks."""
+    from rfx.stepping.slab import Slab
+
+    steps = 75
+    layout = Slab(nx=39, n_devices=2)
+    scan = jax.lax.scan
+
+    def fields(path):
+        frames = {}
+
+        def save(index, *components):
+            frame = np.stack(components)
+            if path == 'multi-device-graded':
+                slabs = frame.reshape(6, layout.n_devices, layout.nx_local, 29, 23)
+                owned = slabs[:, :, 1:-1].reshape(6, layout.nx_padded, 29, 23)
+                frame = owned[:, :layout.nx]
+            frames[int(index)] = frame.reshape(2, 3 * layout.nx * 29 * 23)
+
+        def observe(step, init, xs, *args, **kwargs):
+            if not isinstance(init, dict) or 'fdtd' not in init:
+                return scan(step, init, xs, *args, **kwargs)
+
+            def capture(carry, inputs):
+                carry, out = step(carry, inputs)
+                jax.debug.callback(save, inputs[0], *carry['fdtd'][:6])
+                return carry, out
+
+            return scan(capture, init, xs, *args, **kwargs)
+
+        with jax.enable_x64(True), patch.object(jax.lax, 'scan', observe):
+            result = run_l2(BUILDERS['M-lorentz'], 'run', path, steps)
+            assert result['outcome'] == 'admitted', result
+            jax.block_until_ready(result['result'].time_series)
+            jax.effects_barrier()
+        assert len(frames) == steps
+        return frames
+
+    one = fields('graded')
+    two = fields('multi-device-graded')
+    budget = np.zeros(2)
+    for i in range(steps):
+        expected = one[i].astype(np.float64)
+        assert np.isfinite(expected).all() and np.isfinite(two[i]).all()
+        budget += 1.2e-7 * np.max(np.abs(expected), axis=1)
+        error = np.max(np.abs(two[i] - expected), axis=1)
+        assert np.all(error <= budget), (i + 1, error, budget)
+    assert np.all(budget > 0)

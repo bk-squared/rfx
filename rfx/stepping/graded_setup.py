@@ -89,11 +89,13 @@ def _waveguide_port_axis_metrics(grid, cfg):
     return float(cells[h_plane]), float(duals[e_plane])
 
 
-def _curl_h_nu(state, inv_dx, inv_dy, inv_dz, *, boundary=None, frame=None, owned=None):
+def _curl_h_nu(state, inv_dx, inv_dy, inv_dz, *, boundary=None, frame=None, owned=None,
+               wide_lorentz_drive=False):
     """ADE adapter to the shared graded E-update curl (no dtype change)."""
     from rfx.core.yee import curl_h_nu
     return curl_h_nu(state.hx, state.hy, state.hz, inv_dx, inv_dy, inv_dz,
-                     boundary=boundary, frame=frame, owned=owned)
+                     boundary=boundary, frame=frame, owned=owned,
+                     wide_lorentz_drive=wide_lorentz_drive)
 
 
 def _polarization_alpha(coeffs, p):
@@ -146,10 +148,16 @@ def _update_e_nu_dispersive(
         polarisation update uses pre-exchange E values.  See the ADE
         Ordering Contract documented in ``run_nonuniform_distributed``.
     """
-    from rfx.materials.debye import DebyeState
+    from rfx.materials.debye import DebyeState, debye_e_component, per_component
     from rfx.materials.lorentz import LorentzState
 
-    curl_x, curl_y, curl_z = _curl_h_nu(state, inv_dx, inv_dy, inv_dz, boundary=boundary, frame=frame, owned=owned)
+    wide_lorentz_drive = (
+        lorentz is not None and debye is None and state.ez.dtype == jnp.float32
+        and per_component(lorentz[0].c, "c")[2].dtype == jnp.float64
+    )
+    curl_x, curl_y, curl_z = _curl_h_nu(
+        state, inv_dx, inv_dy, inv_dz, boundary=boundary, frame=frame, owned=owned,
+        wide_lorentz_drive=wide_lorentz_drive)
     if e_old is not None:
         ex_old, ey_old, ez_old = e_old
     else:
@@ -157,7 +165,6 @@ def _update_e_nu_dispersive(
 
     _fdtype = state.ex.dtype
 
-    from rfx.materials.debye import debye_e_component, per_component
     from rfx.materials.lorentz import (
         lorentz_e_component, lorentz_p_component, mixed_e_component_coeffs,
     )
