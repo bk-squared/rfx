@@ -148,7 +148,7 @@ def _prepare_coax_msl_stub_layout(
             "compute_coax_msl_transition(): the realized coax junction is "
             "above the MSL ground plane; make both registrations refer "
             "to the same physical ground layer.")
-    from rfx.sparams._coax_calculator_layout import calculator_end
+    from rfx.model.coax_calculator_layout import calculator_end
     from rfx.sparams._coax_flux import refuse_feed_region_flux
     z_stub_lo = int(grid.pad_z_lo) + 2
     end = calculator_end(grid, port, face='bottom', cap=z_stub_lo,

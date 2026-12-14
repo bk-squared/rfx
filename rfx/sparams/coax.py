@@ -25,7 +25,7 @@ from rfx.sparams import _coax_msl_stages, _coax_oneport_record, _settling_groups
 from rfx.sparams._coax_messages import COAX_MSL_TRANSITION_REFUSAL_HINT
 from rfx.sparams._coax_status import coax_extraction_status
 from rfx.sparams._coax_flux import refuse_feed_region_flux
-from rfx.sparams._coax_calculator_layout import reflection_layout, two_port_layout, probe_count_12
+from rfx.model.coax_calculator_layout import reflection_layout, two_port_layout, probe_count_12
 
 from rfx.errors import AccuracyWarning, RfxRefusal
 from rfx.preflight.realization import release_inspection
