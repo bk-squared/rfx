@@ -1530,6 +1530,17 @@ def admit_s_request(sim, caller, *, details=()):
     return port_entries
 
 
+def admit_periodic_s_lane(sim):
+    """Raise the one-device lane's own periodic refusal before an S request is admitted."""
+    if not sim._periodic_axes:
+        return
+    if sim._refinement is not None:
+        admit(sim, "run_subgridded")
+    elif sim._uses_nonuniform_mesh:
+        from rfx.boundaries.graded_periodic import admit_graded_periodic
+        admit_graded_periodic(sim)
+
+
 def admit_forward_s_matrix(sim):
     """Check explicit forward S requests before dispatch or stepping."""
     from rfx.preflight._msl_probe_rules import admit_msl_auto_probes
