@@ -231,7 +231,7 @@ def run_uniform(
     passive_diagnostic = passive_record_diagnostic(sim)
     from rfx.measurement.prepared import attach_measurement
     if sim._coaxial_ports and compute_s_params is not False and s_param_freqs is None:
-        s_param_freqs = jnp.linspace(sim._freq_max / 10, sim._freq_max, 50, dtype=jnp.float32)
+        s_param_freqs = jnp.linspace(sim._coaxial_ports[0].freq_min or sim._freq_max / 10, sim._freq_max, 50, dtype=jnp.float32)
     attach_measurement(sim, conductors, n_steps=sizing_n, path='run_uniform',
                        frequencies=s_param_freqs if compute_s_params is None or compute_s_params or passive_diagnostic else None)
     _msl_geometry_edges = pec_edge_masks
@@ -468,10 +468,10 @@ def run_uniform(
         if not sim._tfsf.closed_box:
             sim._validate_tfsf_vacuum_boundary(materials, tfsf[0])
         from rfx.sources.tfsf import is_tfsf_2d as _is_tfsf_2d_ru
+        from rfx.snapshots import refuse_bloch_snapshot
+        refuse_bloch_snapshot(snapshot, tfsf[0])
         if _is_tfsf_2d_ru(tfsf[0]):
             _ob_unsup = []
-            if snapshot is not None:
-                _ob_unsup.append("snapshot= (read the final `state` instead)")
             if until_decay is not None:
                 _ob_unsup.append("until_decay= (use a fixed n_steps)")
             if _ob_unsup:
@@ -778,7 +778,7 @@ def run_uniform(
         waveguide_cfgs=sim_result.waveguide_ports or (),
     )
 
-    if sim._tfsf is not None:
+    if tfsf is not None:
         from rfx.sources.tfsf import is_tfsf_2d as _is_tfsf_2d_out
         if _is_tfsf_2d_out(tfsf[0]):
             sim_result = reconstruct_oblique_physical(sim_result, tfsf[0], grid, probes)

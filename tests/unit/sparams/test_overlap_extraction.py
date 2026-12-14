@@ -1,19 +1,11 @@
-"""Tests for overlap integral modal extraction (Spec 6E4).
+"""TE10 mode normalization, S11 and S21 extraction, and mid-band passivity."""
 
-Test 1: test_overlap_mode_normalization
-    Verify C_mode = ∫(e×h*)·n̂ dA is real and |C_mode| ≈ 1 for TE10
-    across all three normal axes.
-
-Test 2: test_overlap_passivity
-    Overlap S-params should match V/I extraction and satisfy
-    |S11|² + |S21|² < 1.10 in the well-resolved mid-band.
-"""
+import jax.numpy as jnp
+import numpy as np
+import pytest
 
 from rfx.geometry.rasterize_grid import unpadded_high_walls
-
-import numpy as np
-import jax.numpy as jnp
-
+from rfx.measurement.dft import phase
 from rfx.grid import C0
 from rfx.core.yee import init_state, init_materials
 from rfx.stepping.yee import update_e, update_h
@@ -175,16 +167,9 @@ def test_overlap_mode_normalization():
     assert np.isfinite(c_x), "C_mode should be finite"
 
 
-def test_overlap_passivity():
-    """Overlap S-params should match V/I and satisfy passivity in mid-band.
-
-    With the impedance-corrected overlap extraction, the overlap and V/I
-    methods produce identical S-parameters (they differ only in
-    normalization).  We verify:
-    1. Overlap S11/S21 match V/I S11/S21 (< 1e-4 relative error)
-    2. In the best-resolved mid-band frequencies, |S11|² + |S21|² < 1.10
-    The 1.15 passivity threshold matches the test_passivity_two_port_empty_waveguide gate in test_conservation_laws for consistency.
-    """
+@pytest.fixture(scope="module")
+def overlap_guide():
+    """Run one guide for both independently sampled extraction paths."""
     a_wg = 0.04
     b_wg = 0.02
     length = 0.12
@@ -195,31 +180,68 @@ def test_overlap_passivity():
     freqs = jnp.linspace(5.5e9, 7e9, 15)
     assert np.all(np.asarray(freqs) > cutoff_frequency(a_wg, b_wg, 1, 0)), "The extraction band must lie above the TE10 cutoff."
 
-    port_cfg, overlap_acc, grid = _run_waveguide_sim_overlap(
+    port_cfg, overlap_acc, _ = _run_waveguide_sim_overlap(
         a_wg, b_wg, length, f0, dx, nc, freqs,
         probe_offset=15, ref_offset=3,
         num_periods=40,
     )
 
-    f_c = cutoff_frequency(port_cfg.a, port_cfg.b, 1, 0)
+    vi = tuple(map(np.asarray, extract_waveguide_sparams(port_cfg)))
+    overlap = tuple(map(np.asarray, extract_waveguide_sparams_overlap(overlap_acc, port_cfg)))
+    for spectrum in (*vi, *overlap):
+        assert spectrum.shape == freqs.shape and np.all(np.isfinite(spectrum))
+    assert np.max(np.abs(vi[0])) > 0
+    return port_cfg, vi, overlap
 
-    s11_vi, s21_vi = extract_waveguide_sparams(port_cfg)
 
-    s11_ov, s21_ov = extract_waveguide_sparams_overlap(overlap_acc, port_cfg)
+def _s11_relative_error(overlap, vi):
+    return np.max(np.abs(overlap - vi)) / max(np.max(np.abs(vi)), 1e-10)
 
-    s11_vi_arr = np.array(s11_vi)
-    s21_vi_arr = np.array(s21_vi)
-    s11_ov_arr = np.array(s11_ov)
-    s21_ov_arr = np.array(s21_ov)
 
+def test_overlap_s11_matches_post_scan_vi(overlap_guide):
+    """Compare the default complex S11 curves, allowing for cancellation.
+
+    S11 = (V - ZI)/(V + ZI). Near a match, rounding V and ZI affects
+    S11 on the incident amplitude scale. For this guide use one unit
+    roundoff times sqrt(steps) as an absolute regression allowance for
+    the different summation orders. This empirical scale assumes weakly
+    correlated errors. The independent same-order test retains 1e-4 of peak.
+    """
+    cfg, vi, overlap = overlap_guide
+    peak = np.max(np.abs(vi[0]))
+    unit_roundoff = np.finfo(vi[0].real.dtype).eps / 2
+    allowance = unit_roundoff * np.sqrt(int(cfg.n_steps_recorded))
+    limit = max(1e-4 * peak, allowance)
+    error = np.max(np.abs(overlap[0] - vi[0]))
+    assert error < limit, f"Overlap S11 differs from post-scan V/I by {error:.3e} (limit {limit:.3e})"
+
+
+def test_overlap_s11_matches_time_ordered_vi(overlap_guide):
+    """Compare S11 converters with independent V/I samples added in streaming order."""
+    cfg, _, overlap = overlap_guide
+
+    def spectrum(samples, kind):
+        weights = phase(jnp.arange(len(samples)), cfg.freqs, cfg.dt, kind)
+        terms = np.asarray(samples[:, None] * weights)
+        return jnp.asarray(np.cumsum(terms, axis=0)[-1])
+
+    s11, _ = extract_waveguide_sparams(
+        cfg,
+        v_ref_dft=spectrum(cfg.v_ref_t, "E"),
+        i_ref_dft=spectrum(cfg.i_ref_t, "H"),
+        v_probe_dft=spectrum(cfg.v_probe_t, "E"),
+        i_probe_dft=spectrum(cfg.i_probe_t, "H"),
+    )
+    reference = np.asarray(s11)
+    assert reference.shape == overlap[0].shape and np.max(np.abs(reference)) > 0
+    error = _s11_relative_error(overlap[0], reference)
+    assert error < 1e-4, f"Overlap S11 differs from time-ordered V/I by {error:.2e}"
+
+
+def test_overlap_passivity(overlap_guide):
+    """Require S21 agreement to 1e-4 of peak and best-half power below 1.15."""
+    _, (_, s21_vi_arr), (s11_ov_arr, s21_ov_arr) = overlap_guide
     s21_rel_err = np.max(np.abs(s21_ov_arr - s21_vi_arr)) / np.max(np.abs(s21_vi_arr))
-    s11_rel_err = np.max(np.abs(s11_ov_arr - s11_vi_arr)) / max(np.max(np.abs(s11_vi_arr)), 1e-10)
-
-    print("\nOverlap passivity test:")
-    print(f"  f_cutoff = {f_c / 1e9:.2f} GHz")
-    print(f"  S21 max relative error (overlap vs V/I): {s21_rel_err:.2e}")
-    print(f"  S11 max relative error (overlap vs V/I): {s11_rel_err:.2e}")
-
     assert s21_rel_err < 1e-4, \
         f"Overlap S21 differs from V/I by {s21_rel_err:.2e}, expected < 1e-4"
 

@@ -132,7 +132,7 @@ def test_coaxial_line_refuses_registered_geometry():
 def test_coaxial_line_refuses_a_fractional_probe_count():
     sim = coax_sim()
     exc = raised(lambda: sim.compute_coaxial_line_reflection(n_steps=1, n_freqs=1, probe_count=3.5))
-    assert_moved(exc, RfxRefusal, ValueError, "probe_count must be an integer of at least 3.")
+    assert_moved(exc, RfxRefusal, ValueError, "coaxial line: probe_count must be 12; omit probe_count to use the physical layout")
 
 
 def test_coaxial_two_port_refuses_a_graded_profile():

@@ -11,6 +11,8 @@ ROOT = Path(__file__).resolve().parents[2]
 
 def test_measure_and_merge_contract_reads(tmp_path):
     sources = {
+        "README.md": "synthetic",
+        "conftest.py": "",
         "docs/page.md": "page",
         "docs/fixture.md": "fixture",
         "docs/g.txt": "shared child",
@@ -48,6 +50,12 @@ import subprocess
 def test_paths():
     subprocess.run(["git", "ls-files", "--", "docs/drafts", "docs/scratchpad"], check=True)
 """,
+        "tests/contracts/test_args.py": """
+import subprocess
+def test_args():
+    subprocess.run(["sh", "-c", "true synthetic/command", "synthetic-word",
+                    "--option=synthetic/value", "docs/page.md"], check=True)
+""",
         "tests/contracts/test_tree.py": """
 import subprocess
 def test_tree():
@@ -60,6 +68,17 @@ def test_env(tmp_path):
     env = {"PYTHONPATH": str(Path("scripts").resolve())}
     subprocess.run([sys.executable, "-m", "runner", "-p", "plugin"], cwd=tmp_path, env=env, check=True)
 """,
+        **{f"tests/contracts/test_{name}.py": f"""
+import subprocess, sys
+def test_attached():
+    code = "assert open('READ' + 'ME.md').read() == 'synthetic'"
+    subprocess.run([sys.executable, *{flags!r}, {option!r} + code], check=True)
+""" for name, flags, option in (
+            ("isolated_command", ["-I"], "-c"),
+            ("audited_command", [], "-c"),
+            ("combined_command", [], "-Ic"),
+            ("option_command", ["-IX", "docs/page.md"], "-c"),
+        )},
         "tests/contracts/test_isolated.py": """
 import subprocess, sys
 def test_script():
@@ -91,7 +110,14 @@ def test_open(content):
     assert open("docs/body.md").read() == "body"
     open("docs/output.md", "w").close()
     open("rfx/module.py").read()
+""",
+        "tests/contracts/test_untracked.py": """
+def test_untracked():
     open("untracked").read()
+""",
+        "tests/contracts/test_legacy.py": """
+def test_legacy():
+    assert open("docs/page.md").read() == "page"
 """,
         "tests/contracts/test_list.py": """
 import os
@@ -130,6 +156,7 @@ def test_import():
         path.write_text(source)
     env = {**os.environ, "PYTHONPATH": str(ROOT), "PYTEST_DISABLE_PLUGIN_AUTOLOAD": "1",
            "RFX_READER_DIR": str(tmp_path / "raw")}
+    env.pop("PYTEST_ADDOPTS", None)
     env.pop("RFX_READER_TEST", None)
 
     def run(*args):
@@ -150,12 +177,21 @@ def test_import():
     (tmp_path / "shards").mkdir()
     run(sys.executable, "-m", "scripts.ci.contract_reader_map", "raw",
         "--shard-output", "shards/reads-1.json")
+    shard = (tmp_path / "shards/reads-1.json").read_text()
+    assert "synthetic" not in shard
+    args_test = "tests/contracts/test_args.py"
+    assert {"./", "docs/page.md"} <= set(json.loads(shard)[args_test])
+    legacy = {"tests/contracts/test_legacy.py": ["legacy/argument --flag"]}
+    (tmp_path / "shards/reads-2.json").write_text(json.dumps(legacy))
     run(sys.executable, "-m", "scripts.ci.contract_reader_map", "shards")
     data = json.loads((tmp_path / ".contract_readers.json").read_text())
-    assert data["version"] == 3
+    assert data["version"] == 4
     assert data["rfx_commit"] == run("git", "rev-parse", "HEAD")
     readers = data["files"]
-    assert data["blobs"] == {name: run("git", "rev-parse", f"HEAD:{name}") for name in readers}
+    inventory = {"conftest.py"} | {
+        name for name in sources if name.startswith("tests/contracts/") and name.endswith(".py")
+    }
+    assert data["blobs"] == {name: run("git", "rev-parse", f"HEAD:{name}") for name in inventory}
     for n in range(2):
         assert {"library/bridge.py", "library/source.py", "docs/fixture.md"} <= set(
             readers[f"tests/contracts/test_shared_{n}.py"]
@@ -164,16 +200,25 @@ def test_import():
     assert all("docs/g.txt" in readers[name] for name in shared)
     assert "docs/g.txt" not in readers["tests/contracts/test_open.py"]
     assert all({"library/constants.py", "library/local.py"} <= set(readers[name]) for name in shared)
-    assert {"docs/drafts/", "docs/scratchpad/"} <= set(readers["tests/contracts/test_paths.py"])
+    raw_paths = set()
+    for raw in (tmp_path / "raw").glob("reads-*.json"):
+        raw_paths.update(json.loads(raw.read_text()).get("tests/contracts/test_paths.py", []))
+    assert {"docs/drafts/", "docs/scratchpad/"} <= raw_paths
+    assert "./" in readers["tests/contracts/test_paths.py"]
+    assert "synthetic" not in json.dumps(data)
+    assert "legacy/argument" not in json.dumps(data)
+    assert {"./", "docs/page.md"} <= set(readers[args_test])
     assert "./" in readers["tests/contracts/test_tree.py"]
     assert "docs/sub/" in readers["tests/contracts/test_cwd.py"]
     assert "docs/sub/" in readers["tests/contracts/test_walk.py"]
     assert {"scripts/", "scripts/runner.py", "scripts/plugin.py"} <= set(readers["tests/contracts/test_env.py"])
     assert "scripts/" in readers["tests/contracts/test_isolated.py"]
     assert readers["tests/contracts/test_open.py"] == [
-        "docs/body.md", "docs/fixture.md", "docs/page.md", "untracked",
+        "docs/body.md", "docs/fixture.md", "docs/page.md",
     ]
     assert readers["tests/contracts/test_list.py"] == ["scripts/"]
+    assert readers["tests/contracts/test_untracked.py"] == ["./"]
+    assert readers["tests/contracts/test_legacy.py"] == ["./", "docs/page.md"]
     assert readers["tests/contracts/test_glob.py"] == ["docs/", "docs/sub/"]
     assert readers["tests/contracts/test_child.py"] == ["docs/child.md", "scripts/run.py"]
     assert readers["tests/contracts/test_cached.py"] == ["scripts/helper.py"]
@@ -183,9 +228,21 @@ def test_import():
         from select_notcode_tests import select_contracts
     finally:
         sys.path.pop(0)
+    isolated = {
+        "tests/contracts/test_isolated_command.py",
+        "tests/contracts/test_combined_command.py",
+        "tests/contracts/test_option_command.py",
+    }
+    audited = "tests/contracts/test_audited_command.py"
+    assert all("./" in readers[name] for name in isolated)
+    assert readers[audited] == ["README.md"]
+    assert isolated | {audited} <= set(select_contracts(["README.md"], tmp_path))
     selected = select_contracts(["docs/drafts/note.md"], tmp_path)
+    assert audited not in selected
     assert {"tests/contracts/test_paths.py", "tests/contracts/test_tree.py"} <= set(selected)
     assert "tests/contracts/test_shared_1.py" not in selected
+    assert {args_test, "tests/contracts/test_legacy.py", "tests/contracts/test_untracked.py"} <= set(selected)
+    assert select_contracts(["new-file.md"], tmp_path) is None
     for path in ("tests/contracts/conftest.py", "tests/contracts/shared_mutations.py",
                  "library/constants.py", "library/local.py", "docs/g.txt"):
         blob = run("git", "rev-parse", f"HEAD:{path}")
@@ -194,6 +251,24 @@ def test_import():
     assert shared <= set(select_contracts(["docs/g.txt"], tmp_path))
     helper = tmp_path / "tests/contracts/shared_mutations.py"
     helper.write_text('VALUE = open("docs/new.md").read()')
-    assert shared <= set(select_contracts(["docs/new.md"], tmp_path))
+    assert select_contracts(["docs/new.md"], tmp_path) is None
     helper.rename(helper.with_suffix(".old"))
-    assert shared <= set(select_contracts(["docs/new.md"], tmp_path))
+    assert select_contracts(["docs/new.md"], tmp_path) is None
+
+
+def test_budget_omits_whole_rows():
+    from scripts.ci.contract_reader_map.__main__ import compact
+
+    data = {
+        "version": 4,
+        "rfx_commit": "a" * 40,
+        "files": {"small": ["docs/"], "large": ["scripts/"]},
+        "blobs": {"small": "b" * 40, "large": "c" * 40},
+        "dependencies": {"small": {}, "large": {f"script-{i}": "d" * 40 for i in range(20)}},
+    }
+    text = compact(data, budget=500)
+    assert len(text.encode()) <= 500
+    result = json.loads(text)
+    assert set(result["blobs"]) == {"small", "large"}
+    for key in ("files", "dependencies"):
+        assert result[key] == {"small": data[key]["small"]}

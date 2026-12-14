@@ -924,7 +924,7 @@ def _coax_grid_condition(sim, grid, args):
         return True
     pads = tuple(getattr(grid, f'pad_{axis}_{side}') for axis in 'xyz' for side in ('lo', 'hi'))
     try:
-        coax_port_layout(grid, sim._coaxial_ports[0], absorber_pads=pads, ntff=sim._ntff)
+        coax_port_layout(grid, sim._coaxial_ports[0], absorber_pads=pads, ntff=sim._ntff, freq_max=sim._freq_max)
     except RfxUnsupported as error:
         return str(error)
     return True
@@ -1222,6 +1222,14 @@ def admit_coax_declaration(sim, entry, args):
 
 def admit_forward_entry(sim, args) -> None:
     """Keep the forward entry checks while admitting the coax model lanes."""
+    from rfx.snapshots import validate_snapshot_spec
+    snapshot = args.get('snapshot')
+    if snapshot is not None:
+        validate_snapshot_spec(snapshot, args.get('n_steps'))
+        if args.get('gradient') == 'adjoint':
+            raise NotImplementedError("SnapshotSpec.start_step recording does not support gradient='adjoint'")
+        if args.get('ringdown') is not None:
+            raise NotImplementedError("SnapshotSpec.start_step recording does not support forward(ringdown=...)")
     refuse_forward_reference_planes(sim)
     admit_conformal_floor(sim, "fwd_uniform")
 

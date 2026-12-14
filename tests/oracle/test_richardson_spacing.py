@@ -1,10 +1,23 @@
 """Richardson limits of exact power laws must not depend on spacing units."""
 
 import math
+from types import SimpleNamespace
 
 import pytest
 
-from rfx.convergence import richardson_extrapolation
+from rfx.convergence import convergence_study, richardson_extrapolation
+
+
+@pytest.mark.parametrize("scale", [1.0, 1e-35])
+def test_cubic_order_and_relative_errors_are_independent_of_metric_units(scale):
+    study = convergence_study(
+        lambda h: SimpleNamespace(run=lambda: h),
+        [4.0, 2.0, 1.0],
+        lambda h: scale * (8 + h**3),
+    )
+    assert study.order == pytest.approx(3.0, rel=1e-12)
+    assert study.extrapolated / scale == pytest.approx(8.0, rel=1e-12)
+    assert study.errors == pytest.approx([8.0, 1.0, 0.125], rel=1e-12, abs=0.0)
 
 
 def test_micrometre_quadratic_refines_initial_order():

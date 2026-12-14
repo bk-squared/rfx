@@ -2,6 +2,7 @@
 
 import json
 import os
+import re
 import sys
 from pathlib import Path
 from uuid import uuid4
@@ -16,6 +17,33 @@ def _import_listing():
             return module.startswith(("importlib.", "_frozen_importlib"))
         frame = frame.f_back
     return False
+
+
+_PYTHON_FLAGS = r"-[bBdEhiIOPqRsStuvVx]*"
+
+
+def _takes_option_value(arg):
+    return arg == "--check-hash-based-pycs" or re.fullmatch(_PYTHON_FLAGS + "[WX]", arg) is not None
+
+
+def _python_options(args):
+    """Normalize attached -c and return only the interpreter options."""
+    options = iter(enumerate(args[1:], 1))
+    for index, arg in options:
+        if _takes_option_value(arg):
+            next(options, None)
+            continue
+        if not arg.startswith("-") or arg in ("-", "--") or arg.startswith("-m"):
+            return args[1:index]
+        match = re.match(f"({_PYTHON_FLAGS})c", arg)
+        if match:
+            prefix = match[1]
+            parts = [prefix, "-c"] if prefix != "-" else ["-c"]
+            if match.end() < len(arg):
+                parts.append(arg[match.end():])
+            args[index:index + 1] = parts
+            return args[1:index] + parts[:1]
+    return args[1:]
 
 
 class Recorder:
@@ -107,14 +135,6 @@ class Recorder:
         if program == "git":
             self.git(args[1:], base)
         self.add(executable or args[0], base)
-        for index, value in enumerate(args[1:], 1):
-            if not value.startswith("-") and args[index - 1] != "-c":
-                self.add(value, base, directory=value.endswith(os.sep))
-            for token in value.replace("=", " ").split():
-                token = token.strip("'\"")
-                if os.sep in token and not token.startswith("-"):
-                    self.add(token, base)
-
         env = os.environ if env is None else env
         pythonpath = env.get("PYTHONPATH")
         if pythonpath is None and isinstance(env, dict):
@@ -123,16 +143,31 @@ class Recorder:
         roots = [os.path.realpath(os.path.join(base, entry)) for entry in entries]
         for root in roots:
             self.add(root, directory=True)
-        if not program.startswith(("python", "pypy", "pytest")):
-            return
+        python = program.startswith(("python", "pypy"))
+        flags = _python_options(args) if python else args[1:]
         isolated = any(arg.startswith("-") and not arg.startswith("--")
-                       and any(flag in arg for flag in "ISE") for arg in args[1:])
-        if (os.path.dirname(os.path.realpath(__file__)) in roots and not isolated
-                and all(env.get(key) for key in ("RFX_READER_TEST", "RFX_READER_ROOT", "RFX_READER_DIR"))):
+                       and any(flag in arg for flag in "ISE") for arg in flags)
+        instrumented = (
+            os.path.dirname(os.path.realpath(__file__)) in roots and not isolated
+            and all(env.get(key) for key in ("RFX_READER_TEST", "RFX_READER_ROOT", "RFX_READER_DIR"))
+        )
+        for index, value in enumerate(args[1:], 1):
+            if args[index - 1] == "-c":
+                if not (index == 2 and instrumented and python):
+                    self.add(self.root, directory=True)
+                continue
+            if not value.startswith("-"):
+                self.add(value, base, directory=value.endswith(os.sep))
+            for token in value.replace("=", " ").split():
+                token = token.strip("'\"")
+                if os.sep in token and not token.startswith("-"):
+                    self.add(token, base)
+
+        if instrumented or not program.startswith(("python", "pypy", "pytest")):
             return
         options = iter(args[1:])
         for arg in options:
-            if arg in ("-W", "-X", "--check-hash-based-pycs"):
+            if _takes_option_value(arg):
                 next(options, None)
                 continue
             if arg in ("-m", "-c", "-"):

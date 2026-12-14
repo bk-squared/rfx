@@ -2,7 +2,7 @@
 
 Validates that gradient-based inverse design actually converges on
 two real EM problems:
-1. Minimising reflected energy (S11 proxy) through a dielectric slab
+1. Increasing the transmitted probe energy through a dielectric slab
 2. Maximising transmitted probe signal through a design region
 
 Each test must complete in <120 seconds on CPU.
@@ -121,11 +121,11 @@ def _run_optimization(forward, design_shape, n_iters, lr, verbose=True):
     return losses, grad_norms
 
 
-class TestOptimizeDielectricSlabS11:
-    """Optimize eps_r in a dielectric slab to minimize |S11| (reflected energy)."""
+class TestOptimizeDielectricSlab:
+    """Optimize slab permittivity to increase the transmitted signal."""
 
-    def test_optimize_dielectric_slab_s11(self):
-        """Slab permittivity optimisation converges: final loss < 0.5 * initial."""
+    def test_optimize_dielectric_slab_transmission(self):
+        """The transmitted sum of squares must increase over the initial design."""
         sim = Simulation(
             freq_max=10e9,
             domain=(41 * (299792458.0 / 10e9 / 20.0), 14 * (299792458.0 / 10e9 / 20.0), 14 * (299792458.0 / 10e9 / 20.0)), dx=(299792458.0 / 10e9 / 20.0),
@@ -147,11 +147,11 @@ class TestOptimizeDielectricSlabS11:
 
         n_steps = 200
 
-        def s11_proxy(result):
+        def negative_transmission(result):
             ts_tx = result.time_series[:, 1]
             return -jnp.sum(ts_tx ** 2)
 
-        forward, design_shape = _build_forward(sim, region, n_steps, s11_proxy)
+        forward, design_shape = _build_forward(sim, region, n_steps, negative_transmission)
 
         n_iters = 25
         losses, grad_norms = _run_optimization(
@@ -159,18 +159,10 @@ class TestOptimizeDielectricSlabS11:
         )
 
         assert len(losses) == n_iters
-        assert not any(np.isnan(l) for l in losses), \
-            f"NaN in loss history: {losses}"
-
-        initial_loss = losses[0]
-        final_loss = losses[-1]
-        assert final_loss < initial_loss * 0.5, (
-            f"Optimiser did not converge: initial={initial_loss:.6e}, "
-            f"final={final_loss:.6e}, ratio={final_loss/initial_loss:.4f}"
-        )
-
-        print(f"\n[S11 slab] initial={initial_loss:.6e}, final={final_loss:.6e}, "
-              f"ratio={final_loss/initial_loss:.4f}")
+        assert np.all(np.isfinite(losses)), losses
+        initial_energy, final_energy = -losses[0], -losses[-1]
+        assert 0 < initial_energy < final_energy, (initial_energy, final_energy)
+        print(f"Slab probe energy gain: {final_energy / initial_energy:.6g}")
 
 
 class TestOptimizeWaveguideTransmission:

@@ -72,16 +72,24 @@ def _coax_plans(plans, target):
     print(f'COAX PLAN {target}: {[(p.shape, p.padded) for p in plans]}', file=sys.stderr)
 
 
+COAX_QUIET_STEPS = 40
+
+
 def _coax_arrival(result, label):
+    """The record's coaxial peak is at least 1e6 times its peak over the steps before arrival.
+
+    On the physical plane layout the drive's leading edge passes 1e-6 of the record
+    peak at step 50, so the quiet window is the first 40 steps.
+    """
     samples = [np.asarray(r.samples) for r in result.sparam_time_records or ()
                if r.kind == 'coax']
     assert samples, f'{label}: no coaxial time records'
     peak = max(float(np.abs(a).max()) for a in samples)
-    first60 = max(float(np.abs(a[:60]).max()) for a in samples)
-    ratio = _ratio(peak, first60)
-    print(f'COAX ARRIVAL {label}: P={peak!r} P60={first60!r} P/P60={ratio!r}',
+    quiet = max(float(np.abs(a[:COAX_QUIET_STEPS]).max()) for a in samples)
+    ratio = _ratio(peak, quiet)
+    print(f'COAX ARRIVAL {label}: P={peak!r} Pquiet={quiet!r} P/Pquiet={ratio!r}',
           file=sys.stderr)
-    assert ratio >= 1e6, f'{label}: coax arrival P/P60={ratio!r} < 1e6'
+    assert ratio >= 1e6, f'{label}: coax arrival P/Pquiet={ratio!r} < 1e6'
 
 
 def _coax_run_record(target, n_steps, **extra):
