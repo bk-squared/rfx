@@ -24,3 +24,29 @@ def test_small_late_terms_survive_in_each_design_spectrum():
     actual = jax.jit(accumulate)(terms)
     reference = terms.sum(axis=0, dtype=np.complex128)
     np.testing.assert_allclose(actual, reference, rtol=2**-22, atol=0)
+
+
+def test_adjoint_scan_carries_compensation_only_for_active_spectra(monkeypatch):
+    import rfx.stepping as stepping
+    from tests.unit.autodiff.test_reciprocity_adjoint import fixture, objective
+
+    sim, eps = fixture("float32", True)
+    loss = objective(sim, steps=48, mode="adjoint")
+    recorded_scan = stepping.recorded_scan
+    carries = []
+
+    def observe(step, initial, *args, **kwargs):
+        state, electric, curl, *_ = initial
+        for group in (electric, curl):
+            for total, correction in group:
+                assert total.shape == correction.shape
+                assert total.dtype == correction.dtype == jnp.complex64
+        carries.append(("dft_planes" in state, len(electric), len(curl)))
+        return recorded_scan(step, initial, *args, **kwargs)
+
+    monkeypatch.setattr(stepping, "recorded_scan", observe)
+    jax.eval_shape(loss, eps, None)
+    assert carries == [(True, 0, 0)]
+    carries.clear()
+    jax.eval_shape(jax.grad(loss), eps, None)
+    assert carries == [(True, 3, 3), (False, 3, 0)]
