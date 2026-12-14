@@ -126,6 +126,8 @@ def run_graded_legacy_slab_loop(
             inv_dx_sharded, inv_dy_rep, inv_dz_rep = spacings[:3]
             _has_db = use_debye
             _has_lr = use_lorentz
+            db_box = db_st_in.box if _has_db else None
+            lr_box = lr_st_in.box if _has_lr else None
 
 
             db_in_count = 0
@@ -222,7 +224,7 @@ def run_graded_legacy_slab_loop(
                             DebyeCoeffs(ca=d_ca, cb=d_cb, cc=d_cc,
                                         alpha=d_alpha, beta=d_beta),
                             means, dt, nx_per, nx_real, rank=rank),
-                        DebyeState(px=d_px, py=d_py, pz=d_pz),
+                        DebyeState(px=d_px, py=d_py, pz=d_pz, box=db_box),
                     )
                 else:
                     db_local = None
@@ -262,7 +264,7 @@ def run_graded_legacy_slab_loop(
                             means, dt, nx_per, nx_real, rank=rank),
                         LorentzState(px=l_px, py=l_py, pz=l_pz,
                                      vx=l_vx, vy=l_vy,
-                                     vz=l_vz),
+                                     vz=l_vz, box=lr_box),
                     )
                 else:
                     lr_local = None
@@ -332,7 +334,7 @@ def run_graded_legacy_slab_loop(
             if _has_db:
                 from rfx.materials.debye import DebyeState
                 new_db_st = DebyeState(
-                    px=results[ridx], py=results[ridx + 1], pz=results[ridx + 2],
+                    px=results[ridx], py=results[ridx + 1], pz=results[ridx + 2], box=db_box,
                 )
                 ridx += 3
             if _has_lr:
@@ -340,7 +342,7 @@ def run_graded_legacy_slab_loop(
                 new_lr_st = LorentzState(
                     px=results[ridx], py=results[ridx + 1], pz=results[ridx + 2],
                     vx=results[ridx + 3], vy=results[ridx + 4],
-                    vz=results[ridx + 5],
+                    vz=results[ridx + 5], box=lr_box,
                 )
                 ridx += 6
 

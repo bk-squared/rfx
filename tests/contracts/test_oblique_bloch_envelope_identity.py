@@ -79,7 +79,9 @@ def test_electric_envelope_identity(branch, pol, axis, m, phase_kind):
     arrays = [(name, getattr(actual[0], name), getattr(expected[0], name)) for name in ("ex", "ey", "ez")]
     for name, got, ref in zip(("debye", "lorentz"), actual[1:], expected[1:]):
         if got is not None:
-            arrays.extend((f"{name}.{field}", a, b) for field, a, b in zip(got._fields, got, ref))
+            assert got.box == ref.box
+            arrays.extend((f"{name}.{field}", getattr(got, field), getattr(ref, field))
+                          for field in got._fields if field != "box")
     errors = {}
     for name, got, ref in arrays:
         mapped, target = np.asarray(got*mapping), np.asarray(ref)

@@ -592,6 +592,35 @@ def _ce_from_inv_eps_r(inv, dt):
     return (dt / EPS_0) * inv
 
 
+class FaceCurl(NamedTuple):
+    """Tangential inverse permittivity, permittivity and conductivity by face."""
+
+    ex: dict
+    ey: dict
+    ez: dict
+
+
+def _inverse_curl(inv, materials, dt):
+    inv = jnp.asarray(inv)
+    dtype = getattr(getattr(materials, "eps_r", None), "dtype", None)
+    if dtype is not None:
+        inv = inv.astype(dtype)
+    return si_value_eps_r_grad(_ce_from_inv_si, _ce_from_inv_eps_r, inv, dt)
+
+
+def face_curl(grid, field, inverse, loss, boundary, frame=None):
+    """Window Lorentz operands before scan, retaining the slab arithmetic in the step."""
+    depths = _axis_buffer_depths(grid, grid.cpml_layers)
+    periodic = boundary.periodic if boundary is not None else (False,) * 3
+    _, windows, _, _ = face_windows(field.shape, depths, frame, periodic, grid)
+    eps, sigma, use_inverse = loss
+    if use_inverse:
+        raise ValueError("Lorentz CPML requires the electric edge permittivity")
+    return FaceCurl(*(
+        {name: (inv[w], e[w], s[w]) for name, w in windows.items() if name[0] != axis}
+        for axis, inv, e, s in zip("xyz", inverse, eps, sigma)))
+
+
 def apply_cpml_e(
     state, cpml_params, cpml_state: CPMLState, grid,
     axes: str = "xyz", materials=None,
@@ -657,8 +686,8 @@ def apply_cpml_e(
 
     e_loss : tuple of three arrays or None
         The E update's per-component loss. Defaults to cell material loss.
-    e_curl_coeff : tuple of three arrays or None
-        The E update's dispersive curl coefficient; overrides all other inputs.
+    e_curl_coeff : tuple of three arrays, FaceCurl or None
+        The E update's dispersive curl coefficient or its tangential face operands.
     """
     faces = selected_faces(axes, faces)
     n = grid.cpml_layers
@@ -670,17 +699,9 @@ def apply_cpml_e(
     from rfx.boundaries.electric_coefficient import coefficient_dt
     dt = coefficient_dt(grid.dt, state.ex.dtype)
     if inv_eps_r_update is not None:
-        _mat_dtype = (materials.eps_r.dtype if materials is not None
-                      and hasattr(materials.eps_r, "dtype") else None)
-
-        def _ce_from_inv(inv):
-            inv = jnp.asarray(inv)
-            if _mat_dtype is not None:
-                inv = inv.astype(_mat_dtype)
-            return si_value_eps_r_grad(_ce_from_inv_si, _ce_from_inv_eps_r,
-                                       inv, dt)
-
-        _ce_ex, _ce_ey, _ce_ez = (_ce_from_inv(v) for v in inv_eps_r_update)
+        _ce_ex, _ce_ey, _ce_ez = (_inverse_curl(v, materials, dt) for v in inv_eps_r_update)
+    elif isinstance(e_curl_coeff, FaceCurl):
+        _ce_ex, _ce_ey, _ce_ez = e_curl_coeff
     elif materials is not None:
         _ce_ex = _ce_ey = _ce_ez = si_value_eps_r_grad(
             _ce_si, _ce_eps_r, materials.eps_r, dt)
@@ -702,9 +723,14 @@ def apply_cpml_e(
         """Slice a per-component coefficient to one PML face region."""
         if arr is None:
             return dt / EPS_0
-        return arr[windows[f"{'xyz'[axis]}_{'lo' if lo else 'hi'}"]]
+        face = f"{'xyz'[axis]}_{'lo' if lo else 'hi'}"
+        if isinstance(e_curl_coeff, FaceCurl):
+            inv, eps, sigma = arr[face]
+            loss, _ = e_coeffs_eps_r_units(eps, sigma, dt)
+            return corrected_coefficient(_inverse_curl(inv, materials, dt), loss)
+        return arr[windows[face]]
 
-    if e_loss is not None or e_curl_coeff is not None:
+    if not isinstance(e_curl_coeff, FaceCurl) and (e_loss is not None or e_curl_coeff is not None):
         _ce_ex, _ce_ey, _ce_ez = tuple(
             corrected_coefficient(
                 _face(None, 0, True) if ce is None else ce,

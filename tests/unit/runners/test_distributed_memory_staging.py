@@ -576,6 +576,7 @@ def _addressable_dispersion_slabs():
     reads, constructions = [], []
 
     class MaskRecorder:
+        is_fully_addressable = False
         shape = mask.shape
         ndim = mask.ndim
         dtype = mask.dtype

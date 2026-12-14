@@ -69,7 +69,7 @@ class DebyePole(NamedTuple):
 
 
 def debye_e_component(coeffs: DebyeCoeffs, c: int, e_old, curl, p,
-                      fdtype=None, pdtype=None):
+                      fdtype=None, pdtype=None, box=None):
     """One E component's Debye step: ``(E^{n+1}, P^{n+1})`` for component
     ``c`` (0, 1, 2) with its own coefficients.
 
@@ -83,10 +83,13 @@ def debye_e_component(coeffs: DebyeCoeffs, c: int, e_old, curl, p,
     cb = per_component(coeffs.cb, "cb")[c]
     cc = per_component(coeffs.cc, "cc")[c]
     beta = per_component(coeffs.beta, "beta")[c]
-    e_new = ca * e_old + cb * curl + jnp.sum(cc * p, axis=0)
+    from rfx.stepping.pole_support import correction, local_factor, region
+    s = region(box)
+    e_new = ca * e_old + cb * curl + correction(cc, p, box, e_old.shape)
     if fdtype is not None:
         e_new = e_new.astype(fdtype)
-    p_new = coeffs.alpha * p + beta * (e_new[None] + e_old[None])
+    p_new = (local_factor(coeffs.alpha, box) * p
+             + local_factor(beta, box) * (e_new[s][None] + e_old[s][None]))
     if pdtype is not None:
         p_new = p_new.astype(pdtype)
     return e_new, p_new

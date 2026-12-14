@@ -63,13 +63,14 @@ def test_multi_device_graded_carry_follows_fields_under_x64(declaration, entry):
 
 def test_graded_debye_decay_uses_float32_under_x64():
     from rfx.materials import debye
+    from rfx.stepping.pole_support import local_factor
 
     update = debye.debye_e_component
     products = set()
 
-    def observe(coeffs, c, e_old, curl, p, *args, **kwargs):
-        products.add((coeffs.alpha * p).dtype)
-        return update(coeffs, c, e_old, curl, p, *args, **kwargs)
+    def observe(coeffs, c, e_old, curl, p, fdtype=None, pdtype=None, box=None):
+        products.add((local_factor(coeffs.alpha, box) * p).dtype)
+        return update(coeffs, c, e_old, curl, p, fdtype, pdtype, box)
 
     with patch.object(debye, 'debye_e_component', observe):
         for path in ('graded', 'multi-device-graded'):
@@ -78,7 +79,8 @@ def test_graded_debye_decay_uses_float32_under_x64():
             assert products == {jnp.dtype(jnp.float32)}, path
 
 
-def test_graded_lorentz_fields_on_uneven_cpu_split():
+@pytest.mark.parametrize('x64', (False, True))
+def test_graded_lorentz_fields_on_uneven_cpu_split(x64):
     """Bound each E and H step by the accumulated one-device family peaks."""
     from rfx.stepping.slab import Slab
 
@@ -108,7 +110,7 @@ def test_graded_lorentz_fields_on_uneven_cpu_split():
 
             return scan(capture, init, xs, *args, **kwargs)
 
-        with jax.enable_x64(True), patch.object(jax.lax, 'scan', observe):
+        with jax.enable_x64(x64), patch.object(jax.lax, 'scan', observe):
             result = run_l2(BUILDERS['M-lorentz'], 'run', path, steps)
             assert result['outcome'] == 'admitted', result
             jax.block_until_ready(result['result'].time_series)

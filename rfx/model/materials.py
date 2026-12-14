@@ -338,6 +338,14 @@ def assemble_cells(
     if n_devices > 1 and lorentz_spec is not None:
         refuse_maps(lorentz_spec[0], "distributed_v2 / distributed_nu")
     lorentz_spec = sample_spec(lorentz_spec, grid, grid.shape)
+    if debye_spec is not None or lorentz_spec is not None:
+        from rfx.model.pole_support import traced_support
+        def support(spec, family):
+            bodies = [e.shape for e in sections if getattr(
+                sim._resolve_material(e.material_name), family)]
+            return traced_support(spec, bodies, grid, sim._periodic_flags(), sim)
+        debye_spec = support(debye_spec, "debye_poles")
+        lorentz_spec = support(lorentz_spec, "lorentz_poles")
 
     if not nonuniform:
         pec_mask = _optional_pec_mask(pec_mask, has_pec_cells)
@@ -404,6 +412,7 @@ class ComponentDispersion(NamedTuple):
     coefficients: object
     weights: object
     dt: object
+    box: object = None
 
 
 class KernelComponents(NamedTuple):
@@ -714,19 +723,21 @@ def _realize_poles(spec, periodic, kind, grid, shape, *, high_wall, cell_sizes=N
             raise ValueError(f"Expected {len(poles)} {kind} masks, got {len(masks)}")
     else:
         masks = [masks] * len(poles)
+    from rfx.model.pole_support import mask_support
+    box = mask_support(shape, masks, periodic, high_wall=high_wall) if view is None else None
     weights = tuple(pole_component_weights(_view_wall_cells(m, grid, view, high_wall), periodic,
                     high_wall=high_wall, cell_sizes=cell_sizes, field_dtype=field_dtype) for m in masks)
     if grid is None:
-        return ComponentDispersion(tuple(poles), None, weights, None)
+        return ComponentDispersion(tuple(poles), None, weights, None, box)
     if any(is_map(p) for p in poles):
         terms = build_map_coeffs(poles, masks, grid.dt, shape, weights, periodic=periodic,
                                  high_wall=high_wall, cell_sizes=cell_sizes)
-        return ComponentDispersion(tuple(poles), terms, None, grid.dt)
+        return ComponentDispersion(tuple(poles), terms, None, grid.dt, box)
     if kind == "Debye":
         from rfx.materials.debye import debye_pole_coeffs as build
     else:
         from rfx.materials.lorentz import lorentz_pole_coeffs as build
-    return ComponentDispersion(tuple(poles), build(poles, grid.dt, shape, weights), None, grid.dt)
+    return ComponentDispersion(tuple(poles), build(poles, grid.dt, shape, weights), None, grid.dt, box)
 
 
 def _view_wall_cells(array, grid, view, high_wall):

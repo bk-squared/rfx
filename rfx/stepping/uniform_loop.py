@@ -392,8 +392,10 @@ def run(
         snapshot_extractor=_take_snapshot if snap_in_body else None,
         pad_plan=_pad,
     )
-    _core_step = (make_core_step(_step_ctx) if measurement is None else make_core_step(
-        _step_ctx, measurement=measurement, dtype=carry_init["fdtd"].ex.dtype))
+    options = {} if measurement is None else dict(measurement=measurement, dtype=carry_init["fdtd"].ex.dtype)
+    if _step_ctx.use_debye or _step_ctx.use_lorentz:
+        options["pole_states"] = carry_init
+    _core_step = make_core_step(_step_ctx, **options)
     from rfx.model.materials import kernel_context
     if gradient != "adjoint":
         _step_ctx = kernel_context(_step_ctx)
