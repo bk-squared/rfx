@@ -10,7 +10,7 @@ from rfx._internal import _realized, _grid_metric
 from rfx.model import conductors as _conductors
 from rfx.model.overrides import apply_material_overrides
 from rfx._diagnostic_transport import merge_diagnostics
-from rfx.api._spec import ForwardResult
+from rfx.api._spec import ForwardResult, _warn_if_nonfinite_result
 
 
 def _require_wrapped_records(records, step_kind):
@@ -353,6 +353,7 @@ def dispatch_forward(self, *, plan, _solve_assembly, _call_args):
         checkpoint=True if _call_args["checkpoint"] is None else _call_args["checkpoint"],
         s_param_freqs=_call_args["port_s11_freqs"],
     )
+    _warn_if_nonfinite_result(result, context="forward")
     return with_conductivity_record(self._attach_run_settling_witness(
         result, n_steps=plan.n_steps, num_periods=_call_args["num_periods"], context="forward"),
         design_sigma=_call_args["design_sigma_override"], sigma_override=_call_args["sigma_override"],

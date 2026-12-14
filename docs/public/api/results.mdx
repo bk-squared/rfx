@@ -281,8 +281,10 @@ Some checks run automatically and warn without changing the arrays:
   lower bound where only some columns are measured). `waveguide_sparams` is
   checked on each port's `s11` only (its `s21` is not a scattering entry), and
   `compute_floquet_s_params` is not checked.
-- `run()` on one device (uniform or graded) and the uniform `forward()` also check `time_series` and lumped/wire
-  `s_params` for NaN/Inf and for any `|S| > 1.1`.
+- In eager execution, `run()` and `forward()` warn about NaN or Inf in
+  `time_series` and measured lumped/wire `s_params` on uniform and graded
+  meshes, including distributed solves. Traced arrays are skipped.
+- On one device, `run()` and uniform `forward()` also check for `|S| > 1.1`.
 - The microstrip and waveguide calculators also check column power and each
   entry.
 - Every calculator warns when its record has not rung down to −40 dB.

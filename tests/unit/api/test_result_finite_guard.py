@@ -16,6 +16,7 @@ import jax.numpy as jnp
 import numpy as np
 import pytest
 
+from rfx import AccuracyWarning, Simulation
 from rfx.api._spec import (
     Result,
     _nonfinite_fields,
@@ -69,6 +70,26 @@ def test_warn_helper_silent_when_finite():
         _warn_if_nonfinite_result(_result(np.ones((3, 1))), context="run")
 
 
+@pytest.mark.parametrize("distributed", [False, True])
+def test_graded_forward_warns_once_on_nan_probe(distributed):
+    from tests._multi_device_scene import host_devices
+
+    devices = host_devices(2) if distributed else None
+    sim = Simulation(freq_max=10e9, domain=(.012, .006, .006), dx=.001, boundary="pec",
+                     dz_profile=np.array([.0009, .0011, .001, .001, .001, .001]))
+    sim.add_source((.003, .003, .003), "ez", amplitude_kind="field")
+    sim.add_probe((.004, .003, .003), "ez")
+    eps = jnp.full(sim._build_nonuniform_grid().shape, jnp.nan)
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        result = sim.forward(n_steps=4, skip_preflight=True, distributed=distributed,
+                             devices=devices, eps_override=eps)
+    assert np.isnan(result.time_series).any()
+    hits = [w for w in caught if "[forward] result contains non-finite values in time_series" in str(w.message)]
+    assert len(hits) == 1
+    assert hits[0].category is AccuracyWarning
+
+
 def test_assert_finite_is_tracer_safe_under_jax_grad():
     """Under jax.grad the observables are tracers; assert_finite must be a
     no-op (never convert/raise), so it is safe to call inside forward()/run()
@@ -91,7 +112,6 @@ def test_optimize_nan_gradient_warns_and_returns_last_good():
 
     The domain lengths are whole multiples of dx, the lengths the grid solves.
     """
-    from rfx.api import Simulation
     from rfx.optimize import optimize, DesignRegion, OptimizeResult
 
     sim = Simulation(freq_max=5e9, domain=(6 * (299792458.0 / 5e9 / 20.0), 6 * (299792458.0 / 5e9 / 20.0), 6 * (299792458.0 / 5e9 / 20.0)), dx=(299792458.0 / 5e9 / 20.0), boundary="pec")
