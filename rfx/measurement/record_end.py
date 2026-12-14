@@ -70,32 +70,41 @@ def echo_delay_bound(grid, *, sim=None, materials=None, freqs=None, waveguide_po
 
     Production runners attach their own bound. A raw ADE coefficient tuple
     carries no physical susceptibility spec and is explicitly refused here.
-    With ``sim`` the bound reads volume cells only, so PEC sheets and wires
-    are collected and dropped; impedance ports add the run's default S bins
-    when ``freqs`` is not given. Inputs only the runner builds are refused:
-    waveguide ports without their realized ``waveguide_ports`` (group
-    factor) and coaxial ports (dielectric fill).
+    With ``sim`` the bound covers every run of the declaration: PEC sheets and
+    wires are collected and dropped (the bound reads volume cells only); with
+    impedance ports and no ``freqs`` the read band is the whole 0 to
+    ``freq_max``; explicit ``freqs`` are also read at their float32 storage
+    value; the smoothing shape term is always included. Inputs only the
+    runner builds are refused: waveguide ports without the realized
+    configuration of each one (group factor) and coaxial ports (dielectric
+    fill). A forward() material override or design box is not part of the
+    declaration; its run's ``settling_echo_bound`` is the bound for it.
     """
     from rfx.measurement.echo_bound import realized_echo_bound, runner_echo_bound
     try:
         if sim is not None:
-            if sim._waveguide_ports and not waveguide_ports:
+            configs = tuple(waveguide_ports.values() if hasattr(waveguide_ports, 'values')
+                            else waveguide_ports or ())
+            if sim._waveguide_ports and len(configs) != len(sim._waveguide_ports):
                 raise ValueError(
-                    "the waveguide ports' group factor needs their realized port configurations; "
-                    "pass waveguide_ports=, or size the record from the Result.settling_echo_bound "
-                    "that run() or forward() attaches")
+                    f"the waveguide ports' group factor needs the realized configuration of each of the "
+                    f"{len(sim._waveguide_ports)} waveguide ports ({len(configs)} given); pass them as "
+                    "waveguide_ports=, or size the record from the Result.settling_echo_bound that run() "
+                    "or forward() attaches")
             if sim._coaxial_ports:
                 raise ValueError(
                     "a coaxial port's dielectric fill is stamped only by the runner; size the record "
                     "from the Result.settling_echo_bound that run() or forward() attaches")
             materials, debye, lorentz, *_ = sim._assemble_materials(grid, pec_sheets=[], pec_wires=[])
-            from rfx.measurement.monitors import default_frequency_grid
             from rfx.measurement.read_bins import declared_read_bins
-            implicit = ((default_frequency_grid(sim._freq_max, 50),)
-                        if freqs is None and sim._port_sparameter_entries() else ())
+            if freqs is not None:
+                stored = np.asarray(freqs, dtype=np.float32).astype(np.float64)
+                freqs = np.concatenate([np.asarray(freqs, dtype=np.float64).reshape(-1), stored.reshape(-1)])
+            band = ((np.asarray([0., sim._freq_max]),)
+                    if freqs is None and sim._port_sparameter_entries() else ())
             return runner_echo_bound(sim, grid, materials,
-                freqs=declared_read_bins(sim, freqs, port_freqs=implicit, waveguide_ports=waveguide_ports),
-                debye=debye, lorentz=lorentz, waveguide_ports=waveguide_ports)
+                freqs=declared_read_bins(sim, freqs, port_freqs=band, waveguide_ports=configs),
+                debye=debye, lorentz=lorentz, smoothing=True, waveguide_ports=configs)
         if materials is None:
             raise ValueError('realized volume arrays are unavailable')
         if debye is not None or lorentz is not None:

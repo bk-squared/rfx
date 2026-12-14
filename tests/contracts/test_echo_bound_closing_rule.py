@@ -277,32 +277,65 @@ def test_sheet_scene_gets_the_bound_run_attaches(graded):
     assert bound["tau_max"] == result.settling_echo_bound["tau_max"]
 
 
-def lorentz_sheet_port():
-    """A Lorentz block, a PEC sheet, a 3 GHz plane monitor and a lumped port in a closed box."""
-    from rfx.materials.lorentz import LorentzPole
+def closed_sheet_box(*materials):
+    """A 30 mm closed PEC box with a PEC sheet; each material fills its own block."""
     sim = Simulation(freq_max=10e9, domain=(.030, .030, .015), dx=1e-3, boundary="pec",
                      snap="declared")
-    w0 = 2 * np.pi * 8e9
-    sim.add_material("m", eps_r=2., lorentz_poles=[LorentzPole(omega_0=w0, delta=2 * np.pi * 1e9,
-                                                               kappa=w0**2)])
-    sim.add(Box((.002, .002, .002), (.028, .028, .006)), material="m")
+    for i, (name, kwargs) in enumerate(materials):
+        sim.add_material(name, **kwargs)
+        x = .002 + .014 * i
+        sim.add(Box((x, .002, .002), (x + .010, .028, .006)), material=name)
     sim.add(Box((.008, .008, .010), (.022, .022, .010)), material="pec")
-    sim.add_port(position=(.015, .015, .007), component="ez", impedance=50.,
-                 waveform=GaussianPulse(f0=5e9, bandwidth=1.0))
-    sim.add_dft_plane_probe(axis="z", coordinate=.012, component="ez",
-                            freqs=np.asarray([3e9]), name="plane")
     return sim
 
 
-def test_port_scene_bound_includes_the_default_s_bins():
-    """The helper reads the S bins run() adds by default, so a monitor's bin cannot narrow the band."""
-    sim = lorentz_sheet_port()
-    bound = echo_delay_bound(sim._build_realized_grid(), sim=sim)
+def lorentz(f_pole, damping):
+    from rfx.materials.lorentz import LorentzPole
+    w0 = 2 * np.pi * f_pole
+    return dict(eps_r=2., lorentz_poles=[LorentzPole(omega_0=w0, delta=2 * np.pi * damping,
+                                                     kappa=w0**2)])
+
+
+def pole_port(f_pole, damping, monitor=None):
+    sim = closed_sheet_box(("m", lorentz(f_pole, damping)))
+    sim.add_port(position=(.015, .015, .007), component="ez", impedance=50.,
+                 waveform=GaussianPulse(f0=5e9, bandwidth=1.0))
+    if monitor is not None:
+        sim.add_dft_plane_probe(axis="z", coordinate=.012, component="ez",
+                                freqs=np.asarray([monitor]), name="plane")
+    return sim
+
+
+def eps_mu_sheet():
+    sim = closed_sheet_box(("d", dict(eps_r=9.)), ("mag", dict(mu_r=4.)))
+    sim.add_source(position=(.015, .015, .008), component="ez",
+                   waveform=GaussianPulse(f0=5e9, bandwidth=1.0))
+    sim.add_probe(position=(.010, .020, .012), component="ez")
+    return sim
+
+
+EXPLICIT = np.asarray([3e9, 8e9 - 250.])
+
+
+@pytest.mark.parametrize("scene, helper, runs", [
+    (lambda: pole_port(8e9, 1e9, monitor=3e9), {}, [{}, dict(compute_s_params=False)]),
+    (lambda: pole_port(.5e9, .05e9), {}, [{}, dict(compute_s_params=False), "forward"]),
+    (eps_mu_sheet, {}, [{}, dict(subpixel_smoothing=True)]),
+    (lambda: pole_port(8e9, 1e3), dict(freqs=EXPLICIT), [dict(s_param_freqs=EXPLICIT)]),
+], ids=["monitor-and-default-s-bins", "fallback-band", "smoothing-shape-term", "stored-bin-precision"])
+def test_sheet_scene_bound_covers_every_run(scene, helper, runs):
+    """A record sized from the helper is never shorter than the one any run of the scene judges with."""
+    sim = scene()
+    bound = echo_delay_bound(sim._build_realized_grid(), sim=sim, **helper)
     assert bound.get("reason") is None
-    with warnings.catch_warnings():
-        warnings.simplefilter("ignore")
-        result = sim.run(n_steps=40, skip_preflight=True)
-    assert bound["tau_max"] == result.settling_echo_bound["tau_max"]
+    for kwargs in runs:
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            if kwargs == "forward":
+                result = sim.forward(n_steps=4, skip_preflight=True)
+            else:
+                result = sim.run(n_steps=4, skip_preflight=True, **kwargs)
+        assert bound["tau_max"] >= result.settling_echo_bound["tau_max"], kwargs
 
 
 def test_waveguide_and_coaxial_ports_are_refused_by_name():
@@ -311,6 +344,10 @@ def test_waveguide_and_coaxial_ports_are_refused_by_name():
     guide.add_waveguide_port(.006, direction="+x", f0=11e9, probe_offset=2, ref_offset=1)
     reason = echo_delay_bound(guide._build_realized_grid(), sim=guide)["reason"]
     assert "waveguide ports' group factor" in reason and "settling_echo_bound" in reason
+    guide.add_waveguide_port(.014, direction="-x", f0=11e9, probe_offset=2, ref_offset=1)
+    reason = echo_delay_bound(guide._build_realized_grid(), sim=guide,
+                              waveguide_ports=iter([object()]))["reason"]
+    assert "each of the 2 waveguide ports (1 given)" in reason
     coax = Simulation(domain=(.008, .008, .040), freq_max=40e9, boundary="cpml", dx=1e-3)
     coax.add_coaxial_port((.004, .004, .020), face="top", pin_length=5e-3,
                           waveform=GaussianPulse(f0=8e9, bandwidth=1.2))
