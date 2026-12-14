@@ -182,7 +182,11 @@ def test_default_run_never_refuses_for_s_it_was_not_asked_for(case):
     with warnings.catch_warnings(record=True) as caught:
         warnings.simplefilter('always')
         result = sim.run(n_steps=32, skip_preflight=True)
-    assert result.s_params is None
+    if case == 'periodic':
+        assert np.asarray(result.s_params).shape == (1, 1, 50)
+        assert np.isfinite(np.asarray(result.s_params)).all()
+    else:
+        assert result.s_params is None
     isolated = [w for w in caught if 'isolated drive' in str(w.message)]
     assert bool(isolated) == (case == 'two_driven')
     plain = [w for w in caught if 'do not support plain sources' in str(w.message)]

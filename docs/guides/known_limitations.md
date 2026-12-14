@@ -94,16 +94,16 @@ shapes. The measured mapping count stayed below 23,000 when cleared every 50 sha
 rfx warns once per process (`MapCountWarning`) when the limit is below 262,144 on Linux.
 This limitation was measured on Linux. macOS, Windows and GPU backends were not measured.
 
-### Graded lumped S: mixed records, periodic run requests and the run() default
+### Graded lumped S: mixed records and the run() default
 
 Tracker: #1373
 
 Graded `run()` and `forward(port_s11_freqs=...)` use the uniform lumped wave
 decomposition for all-lumped records, with at most one driven port, and for
-equal bins and step counts return the same S and lumped spectra. `run()` with no
+equal bins and step counts return the same driven S column and lumped spectra. `run()` with no
 S argument forms lumped S on the 50 default bins, as on a uniform mesh, when the
-ports are all lumped with exactly one driven port, no plain source or 0-ohm port
-and no periodic axis; with a plain source or 0-ohm port it warns and returns
+ports are all lumped with exactly one driven port and no plain source or 0-ohm
+port, periodic axes included; with a plain source or 0-ohm port it warns and returns
 fields and S=None, as a uniform `run()` does. One row still differs from a
 uniform `run()` with no S argument: with two driven lumped ports the graded run
 returns fields and S=None with the isolated-drive warning (uniform drives each
@@ -116,8 +116,8 @@ for a default request; the per-port V, I and V_ref spectra stay in
 Records containing
 any wire port, including mixed wire/lumped records, retain the wire
 decomposition and the wire default: the remaining exception to one wave
-definition per port kind. The periodic `run()` S refusal remains; graded
-`forward()` may return S for the same periodic declaration.
+definition per port kind. On one device `run()` and `forward()` form this S
+for periodic declarations too.
 
 ### S-parameters from a run with several excited ports
 
