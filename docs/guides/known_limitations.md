@@ -446,6 +446,18 @@ series R+C loads, and the first `run()` 4.4 / 6.9 / 17.1 s; the growth is linear
 What to do: with many elements, call the solve inside one `jax.jit` (for example around `value_and_grad` of the
 objective) so that the compile is paid once.
 
+### In float32, a large lumped capacitor rounds the permittivity of its own cell on the 12 edges around it.
+
+Tracker: #3406
+
+A lumped load is added to its cell's total permittivity and conductivity, and the total is subtracted again before the
+edge mean. In float32 the cell's volume value keeps only the digits above the stamp's float spacing. In a uniform
+εr = 4.4 dielectric with one series capacitor on one Ex edge, the largest error in the realized ε on the Ey and Ez edges
+of that cell is 4.8e-7 for 1 pF on 1 mm cells, 3.9e-4 for 1 nF on 1 mm cells, 0.025 for 10 nF on 0.2 mm cells and 0.1
+(2.3 %) for 10 nF on 0.1 mm cells. It grows with C/(ε0 Δx). Its effect on an S-parameter has not been measured.
+What to do: use `precision="float64"` (with JAX 64-bit mode on) for nF capacitors on sub-millimetre cells; the
+10 nF case on 0.1 mm cells then errs by 9.3e-11.
+
 ### Under a caller's `jax.jit`, a multi-device run holds more whole-domain setup arrays on every device for dispersive materials and graded meshes
 
 Tracker: #2486
