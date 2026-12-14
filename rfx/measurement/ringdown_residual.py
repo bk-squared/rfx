@@ -22,16 +22,13 @@ class ResidualScreen:
         self.owners: dict[str, str] = {}
         self.suspect_records: set[str] = set()
 
-    def observe(self, model, window, bins, names, scale):
+    def observe(self, model, window, bins, names, scale, fit_residues):
         key = (model.n_ref, model.n_window)
         if model.D == 1 and key not in self.edges:
             return
         dt = model.dt
         edge = (model.guard or 1.) / (2 * model.D * dt)
         edge = min(edge, self.edges.setdefault(key, edge))
-        record = model.coefficient_record
-        if record is None:
-            raise ValueError("missing full-rate fit for the decimated record")
         count = (len(window) + 9) // 10
         times = np.arange(len(window) - count, len(window)) * dt
         freq = np.abs(np.fft.fftfreq(count, dt))
@@ -42,9 +39,15 @@ class ResidualScreen:
         gap = np.maximum(0., frequencies - np.max(np.abs(bins)))
         distance = np.sin(2 * np.pi * np.minimum(.25, dt * gap))
         poles = np.concatenate((model.s, model.s_growing))
+        record = model.coefficient_record
+        if record is None:
+            raw = fit_residues(window, poles, dt, column_reference=True)
+            reference = np.where(poles.real > 0, (len(window) - 1) * dt, 0.)
+        else:
+            raw, reference = record.raw, record.reference
         for col, name in enumerate(names):
             residual = window[-count:, col].astype(np.complex128, copy=True)
-            for pole, ref, coefficient in zip(poles, record.reference, record.raw[:, col]):
+            for pole, ref, coefficient in zip(poles, reference, raw[:, col]):
                 residual -= coefficient * np.exp(pole * (times - ref))
             spectrum = np.abs(np.fft.fft(residual)[high]) / count
             if not np.isfinite(spectrum).all():

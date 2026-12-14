@@ -894,7 +894,7 @@ def _channel_tail_attempt(records, dt, source_end, freqs, *, identification: Ide
                                  freq_max=max(freq_max, float(np.max(bins))))
                 from rfx.measurement.ringdown_joint import expand_model_channels
                 model = expand_model_channels(model, active, y.shape[1])
-                _screen.observe(model, centered[lo:hi], bins, channel_names, scale)
+                _screen.observe(model, centered[lo:hi], bins, channel_names, scale, identification._fit_residues)
                 unmasked = np.where(active, denom, np.inf)
                 return model, centered, np.where(dropped, np.inf, unmasked), unmasked
 

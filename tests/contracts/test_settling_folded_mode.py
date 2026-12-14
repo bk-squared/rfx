@@ -8,8 +8,16 @@ import pytest
 from rfx.sparams import _tail_witness as witness
 
 
-@pytest.mark.parametrize("sign", [-1, 1])
-def test_folded_slow_line_cannot_pass(sign):
+@pytest.mark.parametrize("sign,stored", [(-1, True), (1, True), (1, False)])
+def test_folded_slow_line_cannot_pass(monkeypatch, sign, stored):
+    if not stored:
+        base = witness._IDENTIFICATION
+
+        def poles_only(*args, **kwargs):
+            return replace(base.identify(*args, **kwargs), coefficient_record=None)
+
+        monkeypatch.setattr(witness, "_IDENTIFICATION", replace(base, identify=poles_only))
+
     dt = 5.719724608593016e-13
     n = 17484
     bins = np.array([6., 7.15, 10.]) * 1e9
