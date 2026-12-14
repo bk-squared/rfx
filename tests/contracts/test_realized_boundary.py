@@ -58,6 +58,15 @@ def periodic_graded(cell):
     return cell
 
 
+def periodic_wire_port_s(cell):
+    """Lifting run()'s periodic lumped/wire S refusal supersedes B1's refused periodic wire-fast cell with the
+    uniform run's record: the S drive steps through the same periodic time step as run()."""
+    if cell["case"] == "periodic-xy" and cell["entry"] == "wire-fast" and cell["status"] == "REFUSED":
+        reference = next(c for c in CELLS if c["case"] == cell["case"] and c["entry"] == "run")
+        return dict(cell, **{key: reference[key] for key in ("status", "faces", "departures")})
+    return cell
+
+
 def tfsf_slab_20261026(cell):
     """the TF/SF slab change supersedes B1's measured multi-device tfsf and waveguide-pec cells: the one-device fallback that produced them is removed and the request is refused by name; keep B1 immutable"""
     messages = {
@@ -70,7 +79,7 @@ def tfsf_slab_20261026(cell):
     return cell
 
 
-CELLS = [tfsf_slab_20261026(backed(magnetic_distributed(periodic_graded(c)))) for c in CELLS]
+CELLS = [tfsf_slab_20261026(backed(magnetic_distributed(periodic_wire_port_s(periodic_graded(c))))) for c in CELLS]
 BY_CELL = {(c["case"], c["entry"]): c for c in CELLS}
 
 

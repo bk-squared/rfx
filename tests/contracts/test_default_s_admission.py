@@ -169,20 +169,37 @@ def test_concrete_zero_is_passive_but_traced_amplitude_is_a_drive(kind):
     entries[0] = original
 
 
-@pytest.mark.parametrize("graded", [False, True], ids=["uniform", "graded"])
-def test_periodic_wire_default_equals_explicit_before_step(before_step, graded):
+def _periodic_wire_scene(graded):
     sim = Simulation(freq_max=10e9, domain=(.009, .008, .008), dx=.001,
                      boundary={"x": "periodic", "y": "pec", "z": "pec"},
                      **({"dz_profile": np.full(8, .001)} if graded else {}))
     sim.add_port((.003, .004, .003), "ez", extent=.002)
+    return sim
+
+
+@pytest.mark.parametrize("graded", [False, True], ids=["uniform", "graded"])
+def test_periodic_wire_multi_device_default_equals_explicit_before_step(before_step, graded):
     errors = []
     for options in ({}, {"compute_s_params": True}):
-        with pytest.raises(NotImplementedError) as caught:
-            sim.run(n_steps=1, skip_preflight=True, **options)
+        with pytest.raises((NotImplementedError, ValueError)) as caught:
+            _periodic_wire_scene(graded).run(n_steps=1, skip_preflight=True,
+                                             devices=[jax.devices()[0]] * 2, **options)
         errors.append(caught.value)
     assert type(errors[0]) is type(errors[1])
     assert str(errors[0]) == str(errors[1])
-    assert "does not honor periodic axes" in str(errors[0])
+    assert "periodic" in str(errors[0])
+
+
+@pytest.mark.parametrize("graded", [False, True], ids=["uniform", "graded"])
+def test_periodic_wire_default_forms_the_explicit_s(graded):
+    sim = _periodic_wire_scene(graded)
+    assert default_run_forms_s(sim) is True
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        default = sim.run(n_steps=60, skip_preflight=True)
+        explicit = sim.run(n_steps=60, skip_preflight=True, compute_s_params=True)
+    assert default.s_params is not None
+    np.testing.assert_array_equal(np.asarray(default.s_params), np.asarray(explicit.s_params))
 
 
 @pytest.mark.parametrize("kind", KINDS)

@@ -1328,7 +1328,7 @@ def default_run_forms_s(sim, *, devices=None):
         return False
     if not sim._uses_nonuniform_mesh or any(p.extent is not None for p in ports):
         return True
-    return not sim._periodic_axes and sum(p.excite for p in ports) == 1
+    return sum(p.excite for p in ports) == 1
 
 
 def s_drive_inventory(sim):
@@ -1400,7 +1400,7 @@ def graded_lumped_default_s(sim):
     """Graded run() with no S argument forms lumped S when one record can.
 
     Only for an all-lumped port set, with exactly one driven port, no plain
-    source or 0-ohm port and no periodic axis; otherwise the run returns
+    source or 0-ohm port; otherwise the run returns
     fields with S=None (two driven ports also warn, as forward() does; with no
     driven port there is no incident wave to form S from). A port
     set with a wire port keeps the wire default. Foreign drives must still
@@ -1408,7 +1408,7 @@ def graded_lumped_default_s(sim):
     """
     ports = [p for p in sim._ports if p.is_port]
     if (not ports or any(p.extent is not None for p in ports)
-            or any(p.is_soft_source for p in _declared_drive_groups(sim)["_ports"]) or sim._periodic_axes
+            or any(p.is_soft_source for p in _declared_drive_groups(sim)["_ports"])
             or not any(p.excite for p in ports)):
         return False
     isolated = require_isolated_s_drive(sim, implicit=True)

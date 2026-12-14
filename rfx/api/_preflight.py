@@ -167,15 +167,6 @@ class _PreflightMixin:
                     "excite flag is False."
                 )
 
-        if self._periodic_axes and port_entries:
-            raise NotImplementedError(
-                "run(compute_s_params=True) for lumped/wire add_port(...) does "
-                "not honor periodic axes: the S-parameter extraction re-run uses "
-                "non-periodic boundaries, so the returned S-matrix would silently "
-                f"ignore BoundarySpec periodic axes {self._periodic_axes!r}. Remove the "
-                "periodic axes for the S-parameter run, or use a port family that "
-                "supports periodicity (e.g. a Floquet port)."
-            )
         return compute_s_params
 
     def _validate_forward_sparameter_request(self) -> None:
