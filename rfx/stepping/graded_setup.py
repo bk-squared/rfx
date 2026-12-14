@@ -161,7 +161,7 @@ def _update_e_nu_dispersive(
     if debye is not None and lorentz is None:
         coeffs, polarization = debye
         debye = (coeffs._replace(alpha=_polarization_alpha(coeffs, polarization.px)), polarization)
-    return update_e_box_fields(state, curls, dt, debye, lorentz, e_old=e_old)
+    return update_e_box_fields(state, curls, dt, debye, lorentz, e_old=e_old, graded=True)
 
 
 if TYPE_CHECKING:

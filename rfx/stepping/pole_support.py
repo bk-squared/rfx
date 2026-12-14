@@ -89,7 +89,7 @@ def mixed_box_component(dc, lc, comp, dt, old, curl, pd, dv, db, lb, fdtype, pdt
     return e, p.astype(pdtype)
 
 
-def update_e_box_fields(state, curls, dt, debye=None, lorentz=None, *, e_old=None):
+def update_e_box_fields(state, curls, dt, debye=None, lorentz=None, *, e_old=None, graded=False):
     """One ADE component step on uniform, graded and slab grids."""
     from rfx.materials.debye import debye_e_component
     from rfx.materials.lorentz import lorentz_p_component, lorentz_e_component
@@ -109,7 +109,8 @@ def update_e_box_fields(state, curls, dt, debye=None, lorentz=None, *, e_old=Non
         if ds is None:
             if ls is None:
                 raise ValueError("A dispersive step requires a Debye or Lorentz state")
-            e = lorentz_e_component(lorentz[0], c, old[c], curls[c], dv, fdtype, ls.box)
+            e = lorentz_e_component(lorentz[0], c, old[c], curls[c], dv, fdtype, ls.box,
+                                    graded=graded)
         else:
             pd = getattr(ds, name)
             dtype = jnp.promote_types(pd.dtype, fdtype)

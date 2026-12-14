@@ -34,6 +34,7 @@ References:
 
 from __future__ import annotations
 
+import platform
 from typing import Callable, NamedTuple
 from dataclasses import dataclass
 
@@ -181,13 +182,28 @@ def lorentz_p_component(coeffs: LorentzCoeffs, comp: int, e_old, p, v,
 
 
 def lorentz_e_component(coeffs: LorentzCoeffs, comp: int, e_old, curl, dp,
-                        fdtype=None, box=None):
+                        fdtype=None, box=None, *, graded=False):
     """E^{n+1} = Ca E^n + Cb curl - Cc ΔP for E component ``comp``."""
     ca = per_component(coeffs.ca, "ca")[comp]
     cb = per_component(coeffs.cb, "cb")[comp]
     cc = per_component(coeffs.cc, "cc")[comp]
     from rfx.stepping.pole_support import expand, local_factor
-    e_new = ca * e_old + cb * curl - expand(local_factor(cc, box) * dp, box, e_old.shape)
+    base = ca * e_old + cb * curl
+    delta = local_factor(cc, box) * dp
+
+    def subtract(field, correction):
+        return field - expand(correction, box, field.shape)
+
+    if (graded and box is not None and box.shape != base.shape
+            and base.dtype == delta.dtype == jnp.float32
+            and platform.machine().lower() in ("arm64", "aarch64")):
+        def local(field, correction):
+            """Keep the Arm curl rounding independent of the polarization window."""
+            return field.at[box.slices].add(-correction)
+
+        e_new = jax.lax.platform_dependent(base, delta, cpu=local, default=subtract)
+    else:
+        e_new = subtract(base, delta)
     return e_new if fdtype is None else e_new.astype(fdtype)
 
 
