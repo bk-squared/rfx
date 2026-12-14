@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from rfx.model.terminal_readback import refuse_terminal_source_preparation
+from rfx.runners._admission import warn_unused_checkpoint
 
 from rfx._internal._precision import resolve_coefficient_dtype
 from rfx._warning_origin import user_stacklevel
@@ -510,10 +511,9 @@ def run_nonuniform_path(sim, *, diagnostics=(), n_steps, compute_s_params=None, 
         replaced by the chunked host loop that stops when the
         dV-weighted interior energy has decayed to this fraction of
         peak. The routing layer only sends this on absorbing
-        (cpml/upml) boundaries. ``checkpoint`` (the jax.checkpoint grad
-        tape flag) is accepted-and-ignored on the decay path — it is a
-        forward-only host loop (mirrors the uniform run_until_decay);
-        ``checkpoint_every`` / ``n_warmup`` raise NotImplementedError
+        (cpml/upml) boundaries. This forward-only host loop warns
+        and ignores ``checkpoint=True``, as does the ``stop_fn`` path.
+        ``checkpoint_every`` and ``n_warmup`` raise NotImplementedError
         below. Flux monitors must use the rectangular DFT window (the
         NU default) — a streaming windowed DFT needs the true total
         step count in advance, which a decay-terminated run does not
@@ -1072,6 +1072,8 @@ def run_nonuniform_path(sim, *, diagnostics=(), n_steps, compute_s_params=None, 
                            settling_echo_bound=echo_bound)
             return stop_fn(steps_done, partial)
 
+        if checkpoint:
+            warn_unused_checkpoint("graded until_identified=True")
         r = prepared_step.advance(stepping_product, run_nonuniform_until_decay,
             grid, None,
             decay_by=0.0,
@@ -1091,6 +1093,8 @@ def run_nonuniform_path(sim, *, diagnostics=(), n_steps, compute_s_params=None, 
         n_end = (drive_end(source_grid, decay_max_steps, sources=sources, tfsf=tfsf_pair,
                            waveguide_ports=waveguide_port_cfgs)
                  if until_decay > 0 else None)
+        if checkpoint:
+            warn_unused_checkpoint("graded until_decay")
         r = prepared_step.advance(stepping_product, run_nonuniform_until_decay,
             grid, None,
             decay_by=until_decay,
