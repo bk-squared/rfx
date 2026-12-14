@@ -700,8 +700,10 @@ def _forward_from_materials(
         )
 
     from rfx.sparams._record_selection import finish_forward
+    from rfx.model.wall_loss import band_centre_diagnostics
     return result_with_diagnostics(finish_forward(pack_uniform_forward_result(
-        self, grid, result, diagnostics=diagnostics, s_params=s_params_out,
+        self, grid, result, diagnostics=tuple(diagnostics) + band_centre_diagnostics(self, freqs_out, s_params_out),
+        s_params=s_params_out,
         freqs=freqs_out, current_moment_monitor=current_moments_fwd, coax_port_metadata=coax_metadata,
         realized_geometry=stepping_product._realization_record,
         settling_echo_bound=echo_bound,

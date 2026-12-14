@@ -1181,9 +1181,11 @@ def run_nonuniform_path(sim, *, diagnostics=(), n_steps, compute_s_params=None, 
     _stop = r.get("decay_stop")
     from rfx.model.design_admission import with_design_diagnostics
     from rfx.model.realization_transport import publish_forward_geometry as _forward_geometry
+    from rfx.model.wall_loss import band_centre_diagnostics
     return with_design_diagnostics(Result(
         settling_echo_bound=echo_bound,
-        diagnostics=tuple(diagnostics) + ((_stop,) if _stop is not None else ()),
+        diagnostics=(tuple(diagnostics) + ((_stop,) if _stop is not None else ())
+                     + band_centre_diagnostics(sim, freqs_out, s_params)),
         realized_geometry=(_forward_geometry(grid, geometry_record)
                            if lane == "fwd_nonuniform" else geometry_record),
         state=r["state"],
