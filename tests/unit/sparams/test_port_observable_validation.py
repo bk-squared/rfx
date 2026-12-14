@@ -54,25 +54,36 @@ def test_validate_passive_reciprocal_full_matrix_passes():
     assert report.metrics["max_reciprocity_abs_diff"] == pytest.approx(0.0)
 
 
-def test_passivity_violation_reports_column_power_diagnostic():
-    freqs = np.array([1.0e9, 2.0e9])
-    s = np.zeros((2, 2, 2), dtype=np.complex128)
-    s[0, 0, :] = [1.05, 0.8]
-    s[1, 0, :] = [0.25, 0.1]
+def test_passivity_reports_coherent_gain_at_the_worst_frequency():
+    s, freqs = _passive_reciprocal_smatrix()
+    s[:, :, 1] = 0.6
 
-    report = validate_port_smatrix(
-        s_params=s,
-        freqs=freqs,
-        port_names=("p1", "p2"),
-        passivity_tol=0.0,
-    )
+    report = validate_port_smatrix(s_params=s, freqs=freqs)
 
     assert not report.ok
-    issues = report.by_code("passivity_violation")
-    assert len(issues) == 1
-    assert issues[0].port_indices == (0,)
-    assert issues[0].frequency_index == 0
-    assert issues[0].value > 1.0
+    issue, = report.by_code("passivity_violation")
+    assert issue.port_indices is None
+    assert issue.frequency_index == 1
+    assert "frequency index 1" in issue.message
+    assert issue.value == pytest.approx(1.2)
+    assert report.metrics["max_singular_value"] == pytest.approx(1.2)
+    assert report.metrics["max_column_power"] == pytest.approx(0.72)
+
+
+def test_passivity_accepts_lossless_thru_at_the_limit():
+    report = validate_port_smatrix(
+        s_params=[[0, 1], [1, 0]], freqs=[1e9], passivity_tol=0.0,
+    )
+    assert not report.issues
+    assert report.metrics["max_singular_value"] == pytest.approx(1.0)
+
+
+def test_passivity_opt_out_keeps_single_drive_power():
+    report = validate_port_smatrix(
+        s_params=np.full((2, 2), 0.6), freqs=[1e9], check_passivity=False,
+    )
+    assert not report.issues
+    assert report.metrics["max_column_power"] == pytest.approx(0.72)
 
 
 def test_reciprocity_violation_reports_port_pair_diagnostic():
