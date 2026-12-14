@@ -277,43 +277,12 @@ def test_threading_an_equal_permittivity_is_bit_identical():
 ])
 def test_the_coefficient_is_threaded_exactly_when_the_e_update_is_anisotropic(
         monkeypatch, subpixel, dispersive, expect_threaded):
-    """Pin WHICH runs get the new coefficient, not just what it computes.
+    """Check the actual psi operand against the electric update (#1043, #1260).
 
-    The invariant is #1043's: ``apply_cpml_e``'s psi coefficient takes its
-    permittivity from the array the Yee half of the same timestep used, or the
-    two halves integrate different media and the combined update can amplify.
-    A future edit that threads the array on a DISPERSIVE run would break it
-    silently, because ``_update_e_with_optional_dispersion`` ignores the
-    anisotropic arrays there and the two halves would disagree again with the
-    sign reversed.
-
-    RE-PINNED 2026-09-23, root cause #1210: the subpixel-OFF row used to expect
-    NO threading, because the plain E update read ``materials.eps_r`` itself.
-    It no longer does — ``update_e`` builds its coefficients from the mean of
-    eps_r over each edge's four incident cells, which is ``materials.eps_r``
-    only where the pad is homogeneous. Leaving that row unthreaded would put
-    the staircase permittivity in the absorber half against the averaged one in
-    the Yee half: the same inequality #1043 measured, on every run with a
-    material interface crossing a CPML pad. The byte-identity claim survives
-    through ``test_threading_an_equal_permittivity_is_bit_identical`` above — a
-    homogeneous pad averages to itself exactly.
-
-    RE-PINNED 2026-09-26, root cause #1260: the dispersive row used to expect
-    NO threading, because the Debye/Lorentz update took ONE eps_inf per cell
-    (``materials.eps_r``) for all three components. It now builds eps_inf per
-    component from ``component_e_materials`` -- the plain update's edge mean --
-    so the psi half must take that array too, and on a dispersive run the
-    threaded array is checked to BE that mean (not an anisotropic one, which
-    the dispersive update ignores).
-
-    (The committed-geometry CPML control is NOT pinned as unchanged: its pad
-    holds ``materials.eps_r = 12`` against ``aniso_eps = 1``, so its numbers
-    move by design. cv01 Run 1 goes 0.9195301017439319 -> 0.9166511849380675;
-    the measurement lives in
-    the cv01 control investigation, removed
-    with cv01 on 2026-09-21 and kept at commit 66ed61c2.)
-
-    A handful of steps leaves "no field energy was recorded" on the record, which makes a passing spy test look like it measured nothing.
+    Plain and smoothed runs pass inverse permittivity. Lorentz prepares
+    tangential operands before the scan. In this lossless guide the
+    permittivity and its inverse must come from the electric edge mean on
+    every absorbing face, including the guide interfaces in the x pads.
     """
     import rfx.boundaries.cpml as _cpml
     from rfx.materials.lorentz import LorentzPole
@@ -324,23 +293,43 @@ def test_the_coefficient_is_threaded_exactly_when_the_e_update_is_anisotropic(
     from rfx.model import materials as material_model
     from rfx.core.yee import component_e_materials
     realize = material_model.realize_components
-    expected_eps = []
+    expected_faces = []
     def observe_cells(cells, grid, *, periodic, **kw):
         raw = cells.materials if isinstance(cells, material_model.ComponentCells) else cells
-        expected_eps.append(component_e_materials(raw, periodic, high_wall=unpadded_high_walls(grid))[0])
+        if dispersive:
+            from rfx.boundaries.axes import absorbing_face_depths
+            eps = component_e_materials(raw, periodic, high_wall=unpadded_high_walls(grid))[0]
+            faces = {}
+            for face, depth in absorbing_face_depths(grid).items():
+                if not depth:
+                    continue
+                axis = "xyz".index(face[0])
+                window = [slice(None)] * 3
+                window[axis] = slice(0, depth) if face.endswith("_lo") else slice(-depth, None)
+                for c, e in enumerate(eps):
+                    if c != axis:
+                        faces[c, face] = e[tuple(window)]
+            assert faces
+            expected_faces.append(faces)
         return realize(cells, grid, periodic=periodic, **kw)
     monkeypatch.setattr(material_model, "realize_components", observe_cells)
 
     def spy(*a, **kw):
-        inv = kw.get("inv_eps_r_update")
-        seen.append(inv)
-        if dispersive and inv is not None and kw.get("materials") is not None:
+        if dispersive:
             import jax
             import jax.numpy as jnp
-            eps_c = expected_eps[-1]
-            ok = jnp.all(jnp.stack([jnp.all(i == 1.0 / e)
-                                    for i, e in zip(inv, eps_c)]))
-            jax.debug.callback(lambda v: edge_mean_matches.append(bool(v)), ok)
+            curl = kw.get("e_curl_coeff")
+            assert isinstance(curl, _cpml.FaceCurl)
+            assert kw.get("inv_eps_r_update") is None
+            matches = []
+            for (c, face), target in expected_faces[-1].items():
+                inv, eps, sigma = curl[c][face]
+                matches.append(jnp.array_equal(inv, 1.0 / target)
+                               & jnp.array_equal(eps, target) & jnp.all(sigma == 0))
+            jax.debug.callback(lambda v: edge_mean_matches.append(bool(v)), jnp.all(jnp.stack(matches)))
+            seen.append(curl)
+        else:
+            seen.append(kw.get("inv_eps_r_update"))
         return orig(*a, **kw)
 
     monkeypatch.setattr(_cpml, "apply_cpml_e", spy)
@@ -360,7 +349,7 @@ def test_the_coefficient_is_threaded_exactly_when_the_e_update_is_anisotropic(
     threaded = [v for v in seen if v is not None]
     if expect_threaded:
         assert len(threaded) == len(seen), (
-            f"expected every CPML-E call to carry inv_eps_r_update, "
+            f"expected every CPML-E call to carry the E coefficient, "
             f"{len(seen) - len(threaded)} of {len(seen)} did not")
         if dispersive:
             assert edge_mean_matches and all(edge_mean_matches), (

@@ -56,6 +56,8 @@ BUILDERS = {
         "Stage-2 inverse-eps Ca/Cb (kottke_pec)",
     ("rfx/boundaries/cpml.py", "apply_cpml_e"):
         "the CPML psi coefficient dt/eps",
+    ("rfx/boundaries/cpml.py", "_inverse_curl"):
+        "the inverse-permittivity CPML coefficient used in the step and on prepared faces",
     ("rfx/boundaries/upml.py", "init_upml"):
         "UPML's Ca/Cb (_e_coeffs)",
 
@@ -75,10 +77,9 @@ BUILDERS = {
         "Lorentz ADE ca/cb/cc, including distributed in-loop builders",
     ("rfx/model/dispersive_poles.py", "mixed_e_component_coeffs"):
         "mixed Debye+Lorentz ca/cb/cc on every supported lane",
-    ("rfx/stepping/uniform_setup.py", "_update_e_with_optional_dispersion"):
-        "uniform mixed Debye+Lorentz update",
-    ("rfx/stepping/graded_setup.py", "_update_e_nu_dispersive"):
-        "graded mixed Debye+Lorentz update",
+    ("rfx/stepping/pole_support.py", "mixed_box_component"):
+        "the mixed Debye+Lorentz box update shared by the uniform and graded "
+        "steps (#1825)",
 }
 
 _HOST = "host arithmetic on Python/NumPy values"
@@ -375,10 +376,13 @@ def test_the_scan_sees_a_builder_put_back_in_si_units():
     """CPML's psi coefficient returned to its SI spelling through a lambda
     (no EPS_0 read left in apply_cpml_e) must be named by the route check."""
     rel = "rfx/boundaries/cpml.py"
-    fn = _parse(REPO)[rel].defs["apply_cpml_e"]
+    defs = _parse(REPO)[rel].defs
+    fn = defs["apply_cpml_e"]
     text = (REPO / rel).read_text(encoding="utf-8")
     body = "\n".join(text.splitlines()[fn.lineno - 1:fn.end_lineno])
-    assert body.count(f"{HELPER}(") == 2
+    inverse = defs["_inverse_curl"]
+    inverse_body = "\n".join(text.splitlines()[inverse.lineno - 1:inverse.end_lineno])
+    assert body.count(f"{HELPER}(") == inverse_body.count(f"{HELPER}(") == 1
     planted = _parse(REPO, {rel: text.replace(body, body.replace(
         f"{HELPER}(", "(lambda si, r, *a: si(*a))("))})
     assert unrouted(planted, BUILDERS) == [f"{rel}::apply_cpml_e"]

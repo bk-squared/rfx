@@ -191,7 +191,10 @@ def node_tensor_operands(nodes, *, periodic=(False, False, False)):
 
 def _leaves(value, name, *, periodic=(False, False, False)):
     from rfx.geometry.node_tensor import NodeTensor
+    from rfx.model.pole_support import PoleBox
 
+    if isinstance(value, PoleBox):
+        return
     if isinstance(value, NodeTensor):
         value = node_tensor_operands(value, periodic=periodic)
     if value is None:

@@ -340,9 +340,15 @@ def test_p2c_prime_fields(monkeypatch, graded):
     widths = np.asarray(grid.cells(0), float)
     nodes = np.r_[0., np.cumsum(widths[:-1])]
     nodes -= nodes[8]
-    zero_x = jnp.asarray((nodes + widths < .020) | all_zero)[None, :, None, None]
+    zero_cells = (nodes + widths < .020) | all_zero
+
     def measure(scan):
         body, initial, xs = scan
+        box = initial['lorentz'].box
+        band = zero_cells if box is None else zero_cells[box.slices[0]]
+        assert band.any() and not band.all()
+        zero_x = jnp.asarray(band)[None, :, None, None]
+
         def step(carry, x):
             carry, out = body(carry, x)
             magnitude = jnp.max(jnp.stack([jnp.max(jnp.where(zero_x, abs(v), 0.))

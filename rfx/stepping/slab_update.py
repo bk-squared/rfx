@@ -129,19 +129,10 @@ def _update_e_debye_local(state, debye_coeffs, debye_state, dt, dx, *, boundary=
     curl_y = ((hx - backward(hx, 2)) - (hz - backward(hz, 0))) / dx
     curl_z = ((hy - backward(hy, 0)) - (hx - backward(hx, 1))) / dx
 
-    ex_new, px_new = debye_e_component(debye_coeffs, 0, state.ex, curl_x,
-                                       debye_state.px, state.ex.dtype,
-                                       jnp.promote_types(debye_state.px.dtype, state.ex.dtype))
-    ey_new, py_new = debye_e_component(debye_coeffs, 1, state.ey, curl_y,
-                                       debye_state.py, state.ey.dtype,
-                                       jnp.promote_types(debye_state.py.dtype, state.ey.dtype))
-    ez_new, pz_new = debye_e_component(debye_coeffs, 2, state.ez, curl_z,
-                                       debye_state.pz, state.ez.dtype,
-                                       jnp.promote_types(debye_state.pz.dtype, state.ez.dtype))
-
-    new_fdtd = state._replace(ex=ex_new, ey=ey_new, ez=ez_new, step=state.step + 1)
-    new_debye = DebyeState(px=px_new, py=py_new, pz=pz_new)
-    return new_fdtd, new_debye
+    from rfx.stepping.pole_support import update_e_box_fields
+    result = update_e_box_fields(state, (curl_x, curl_y, curl_z), dt,
+                                 debye=(debye_coeffs, debye_state))
+    return result[0], result[1]
 
 
 def _update_e_lorentz_local(state, lorentz_coeffs, lor_state, dt, dx, *, boundary=None, frame=None, owned=None):
@@ -158,27 +149,10 @@ def _update_e_lorentz_local(state, lorentz_coeffs, lor_state, dt, dx, *, boundar
     curl_y = ((hx - backward(hx, 2)) - (hz - backward(hz, 0))) / dx
     curl_z = ((hy - backward(hy, 0)) - (hx - backward(hx, 1))) / dx
 
-    px_new, vx_new = lorentz_p_component(lorentz_coeffs, 0, state.ex, lor_state.px,
-                                 lor_state.vx, jnp.promote_types(lor_state.px.dtype, state.ex.dtype))
-    py_new, vy_new = lorentz_p_component(lorentz_coeffs, 1, state.ey, lor_state.py,
-                                 lor_state.vy, jnp.promote_types(lor_state.py.dtype, state.ey.dtype))
-    pz_new, vz_new = lorentz_p_component(lorentz_coeffs, 2, state.ez, lor_state.pz,
-                                 lor_state.vz, jnp.promote_types(lor_state.pz.dtype, state.ez.dtype))
-
-    dpx = jnp.sum(vx_new, axis=0)
-    dpy = jnp.sum(vy_new, axis=0)
-    dpz = jnp.sum(vz_new, axis=0)
-
-    ex_new = lorentz_e_component(lorentz_coeffs, 0, state.ex, curl_x, dpx, state.ex.dtype)
-    ey_new = lorentz_e_component(lorentz_coeffs, 1, state.ey, curl_y, dpy, state.ey.dtype)
-    ez_new = lorentz_e_component(lorentz_coeffs, 2, state.ez, curl_z, dpz, state.ez.dtype)
-
-    new_fdtd = state._replace(ex=ex_new, ey=ey_new, ez=ez_new, step=state.step + 1)
-    new_lor = LorentzState(
-        px=px_new, py=py_new, pz=pz_new,
-        vx=vx_new, vy=vy_new, vz=vz_new,
-    )
-    return new_fdtd, new_lor
+    from rfx.stepping.pole_support import update_e_box_fields
+    result = update_e_box_fields(state, (curl_x, curl_y, curl_z), dt,
+                                 lorentz=(lorentz_coeffs, lor_state))
+    return result[0], result[2]
 
 
 def _update_e_local_with_dispersion(state, materials, dt, dx,
@@ -218,8 +192,6 @@ def _update_e_local_with_dispersion(state, materials, dt, dx,
             state, lorentz_coeffs, lorentz_state, dt, dx, boundary=boundary, frame=frame, owned=owned)
         return new_state, None, new_lorentz
 
-    debye_coeffs, debye_state = debye
-    lorentz_coeffs, lorentz_state = lorentz
     hx, hy, hz = state.hx, state.hy, state.hz
     def backward(h, axis):
         return _h_backward(h, axis, boundary=boundary, frame=frame, owned=owned)
@@ -227,38 +199,8 @@ def _update_e_local_with_dispersion(state, materials, dt, dx,
     curl_x = ((hz - backward(hz, 1)) - (hy - backward(hy, 2))) / dx
     curl_y = ((hx - backward(hx, 2)) - (hz - backward(hz, 0))) / dx
     curl_z = ((hy - backward(hy, 0)) - (hx - backward(hx, 1))) / dx
-    e_old = (state.ex, state.ey, state.ez)
-    curls = (curl_x, curl_y, curl_z)
-    p_l = (lorentz_state.px, lorentz_state.py, lorentz_state.pz)
-    v_l = (lorentz_state.vx, lorentz_state.vy,
-                lorentz_state.vz)
-    p_d = (debye_state.px, debye_state.py, debye_state.pz)
-
-    pv_l_new = tuple(lorentz_p_component(lorentz_coeffs, c, e_old[c], p_l[c],
-                                        v_l[c], jnp.promote_types(p_l[c].dtype, e_old[c].dtype))
-                    for c in range(3))
-    p_l_new, v_l_new = zip(*pv_l_new)
-    e_new, p_d_new = [], []
-    for c in range(3):
-        dp_l = jnp.sum(v_l_new[c], axis=0)
-        ca, cb, cc_d, cc_l = mixed_e_component_coeffs(
-            debye_coeffs, lorentz_coeffs, c, dt)
-        e_c = (ca * e_old[c] + cb * curls[c]
-               + jnp.sum(cc_d * p_d[c], axis=0) - cc_l * dp_l).astype(e_old[c].dtype)
-        e_new.append(e_c)
-        beta_c = per_component(debye_coeffs.beta, "beta")[c]
-        p_d_new.append((debye_coeffs.alpha * p_d[c]
-                       + beta_c * (e_c[None] + e_old[c][None]))
-                      .astype(jnp.promote_types(p_d[c].dtype, e_old[c].dtype)))
-
-    new_fdtd = state._replace(ex=e_new[0], ey=e_new[1], ez=e_new[2],
-                              step=state.step + 1)
-    new_debye_st = DebyeState(px=p_d_new[0], py=p_d_new[1], pz=p_d_new[2])
-    new_lor_st = LorentzState(
-        px=p_l_new[0], py=p_l_new[1], pz=p_l_new[2],
-        vx=v_l_new[0], vy=v_l_new[1], vz=v_l_new[2],
-    )
-    return new_fdtd, new_debye_st, new_lor_st
+    from rfx.stepping.pole_support import update_e_box_fields
+    return update_e_box_fields(state, (curl_x, curl_y, curl_z), dt, debye, lorentz)
 
 
 def _update_h_local_nu(state, materials, dt,

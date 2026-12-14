@@ -296,7 +296,7 @@ def make_uniform_step(
                     materials=materials,
                     inv_eps_r_update=cpml_inv_eps_r,
                     e_loss=in_loop_loss(invariants["e_loss"], dt),
-                    e_curl_coeff=dispersive_curl(
+                    e_curl_coeff=invariants.get("cpml_face_curl") or dispersive_curl(
                         ctx.debye_coeffs if ctx.use_debye else None,
                         ctx.lorentz_coeffs if ctx.use_lorentz else None, dt),
                     boundary=ctx.curl_boundary)

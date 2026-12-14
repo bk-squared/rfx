@@ -166,12 +166,14 @@ def lorentz_pole(delta_eps: float, omega_0: float, delta: float, *, relative: bo
 
 
 def lorentz_p_component(coeffs: LorentzCoeffs, comp: int, e_old, p, v,
-                        pdtype=None):
+                        pdtype=None, box=None):
     """Advance P and its increment, grouping drive with damping before v."""
     c = per_component(coeffs.c, "c")[comp]
     damping = per_component(coeffs.damping, "damping")[comp] if isinstance(coeffs.damping, tuple) else coeffs.damping
     restoring = per_component(coeffs.restoring, "restoring")[comp] if isinstance(coeffs.restoring, tuple) else coeffs.restoring
-    v_new = (v + (c * e_old[None] - damping * v)) - restoring * p
+    from rfx.stepping.pole_support import local_factor, region
+    drive = local_factor(c, box) * e_old[region(box)][None]
+    v_new = (v + (drive - local_factor(damping, box) * v)) - local_factor(restoring, box) * p
     p_new = p + v_new
     if pdtype is not None:
         return p_new.astype(pdtype), v_new.astype(pdtype)
@@ -179,12 +181,13 @@ def lorentz_p_component(coeffs: LorentzCoeffs, comp: int, e_old, p, v,
 
 
 def lorentz_e_component(coeffs: LorentzCoeffs, comp: int, e_old, curl, dp,
-                        fdtype=None):
+                        fdtype=None, box=None):
     """E^{n+1} = Ca E^n + Cb curl - Cc ΔP for E component ``comp``."""
     ca = per_component(coeffs.ca, "ca")[comp]
     cb = per_component(coeffs.cb, "cb")[comp]
     cc = per_component(coeffs.cc, "cc")[comp]
-    e_new = ca * e_old + cb * curl - cc * dp
+    from rfx.stepping.pole_support import expand, local_factor
+    e_new = ca * e_old + cb * curl - expand(local_factor(cc, box) * dp, box, e_old.shape)
     return e_new if fdtype is None else e_new.astype(fdtype)
 
 

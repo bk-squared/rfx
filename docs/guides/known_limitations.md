@@ -423,18 +423,6 @@ On two RTX A6000 GPUs a 236³-cell (13 M) closed PEC box driven by a TF/SF plane
 slower (3.293 to 3.405 ms per step). Field values are unchanged. Two whole-field copies before the PEC wall write take
 most of the difference; removing them recovered only 0.043 ms per step, for a reason not yet measured.
 
-### A small Debye, Lorentz or Drude region makes every time step update the dispersion state on the whole grid.
-
-Tracker: #1825
-
-The polarization state of a dispersive material is held and updated on every cell of the grid, not only where the
-material is. On the graded path a 16³-cell Debye block in a 160³-cell box (padding included) adds 23.1 ms per step,
-69 % of the 33.7 ms bare step; Lorentz and Drude add 5.4 and 6.6 ms. The added time grows with the box, not with the
-block: a Debye block adds 2.1 / 6.4 / 23.1 ms at 72³ / 104³ / 160³ cells (uniform path: 1.7 / 4.1 / 21.0 ms). Field
-values are unchanged. A gradient run also saves this state at each checkpoint: from the array shapes (not measured as
-memory), 12 bytes per grid cell per checkpoint for a one-pole Debye material and 24 for Lorentz or Drude.
-What to do: budget step time and gradient memory for the whole grid as soon as a model has any dispersive region.
-
 ### Each lumped RLC element adds its own block to the compiled time step, so compile time grows with the number of elements.
 
 Tracker: #1946

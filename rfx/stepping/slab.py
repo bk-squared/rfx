@@ -428,6 +428,12 @@ def pole_fill(kind, dt=None, n_poles=1):
     return fill
 
 
+def split_pole_state(state, n_devices, ghost=1, *, kind):
+    """Partition by domain length even when only a few rows store polarization."""
+    nx = state.px.shape[1] if state.box is None else state.box.domain_shape[0]
+    return cut_poles(state, Slab(nx, n_devices, ghost), kind)
+
+
 def cut_poles(array, layout, kind, *, mesh=None, dt=None):
     """Pack (pole, x, ...) as (rank * pole, local x, ...) on a mesh.
 
@@ -436,6 +442,27 @@ def cut_poles(array, layout, kind, *, mesh=None, dt=None):
     """
     if array is None:
         return None
+    if getattr(array, 'box', None) is not None:
+        box = slab_box(array.box, layout)
+        lo, hi = array.box.bounds[0]
+        def pack(a):
+            x0, x1 = box.bounds[0]
+            pieces = []
+            for start, _ in layout.owned:
+                offset = start - layout.ghost_width + x0
+                left = max(lo, offset)
+                right = min(hi, offset + x1 - x0)
+                if right <= left:
+                    pieces.append(jnp.zeros((a.shape[0],) + box.shape, dtype=a.dtype))
+                else:
+                    pieces.append(jnp.pad(a[:, left-lo:right-lo],
+                        ((0, 0), (left-offset, offset+x1-x0-right), (0, 0), (0, 0))))
+            stacked = jnp.stack(pieces)
+            if mesh is None:
+                return stacked
+            sharding = mesh if isinstance(mesh, NamedSharding) else NamedSharding(mesh, P('x'))
+            return shard_stacked_poles(stacked, sharding)
+        return jax.tree.map(pack, array)._replace(box=box)
     if isinstance(array, (tuple, list, dict)):
         return jax.tree.map(lambda a: cut_poles(a, layout, kind, mesh=mesh, dt=dt), array)
     fill = pole_fill(kind, dt, array.shape[0])
@@ -473,24 +500,38 @@ def fill_pole_rows(coeffs, dt, nx_per, nx, *, rank):
         for name, field in zip(coeffs._fields, coeffs)))
 
 
-def zero_pole_state(state_type, n_poles, layout, shape, *, mesh, dtype, kind):
+def slab_box(box, layout):
+    """Smallest common local x interval containing every rank's support, ghosts included."""
+    from rfx.model.pole_support import PoleBox
+    lo, hi = box.bounds[0]
+    n = layout.nx_local
+    starts = [start - layout.ghost_width for start, _ in layout.owned]
+    active = [start for start in starts if max(start, lo) < min(start + n, hi)]
+    rows = (max(0, lo - max(active)), min(n, hi - min(active))) if active else (0, 0)
+    return PoleBox((rows,) + box.bounds[1:], (n,) + box.domain_shape[1:])
+
+
+def zero_pole_state(state_type, n_poles, layout, shape, *, mesh, dtype, kind, box=None):
     """Allocate the packed polarization carry directly on its owning devices."""
     fill = FILL[kind]
     assert fill == Fill(0., 0.)
-    zeros = jnp.zeros((layout.n_devices * n_poles, layout.nx_local) + tuple(shape),
+    spatial = (layout.nx_local,) + tuple(shape) if box is None else box.shape
+    zeros = jnp.zeros((layout.n_devices * n_poles,) + spatial,
                       dtype=dtype, device=NamedSharding(mesh, P('x')))
-    return state_type(*(zeros for _ in state_type._fields))
+    return state_type(**{name: zeros for name in state_type._fields if name != 'box'}, box=box)
 
 
-def stage_poles(build_coeffs, masks, layout, shape, *, mesh, n_poles, state_type, dtype, kind):
+def stage_poles(build_coeffs, masks, layout, shape, *, mesh, n_poles, state_type, dtype, kind, box):
     """Place locally built pole factors and their zero state in rank/pole order.
 
     The callback owns pole arithmetic on local masks; this module owns its
-    partition spec, rank data and the matching packed state layout.
+    partition spec, rank data and the matching packed state layout. The box
+    is computed from host masks before their slab cut.
     """
+    box = slab_box(box, layout) if box is not None else None
     local = rank_shard_map(build_coeffs, mesh=mesh, in_specs=P('x'),
                            out_specs=P('x'), check_rep=False)
     coeffs = jax.jit(local)(mesh_ranks(mesh), masks)
     state = zero_pole_state(state_type, n_poles, layout, shape, mesh=mesh,
-                            dtype=dtype, kind=kind + '_state')
+                            dtype=dtype, kind=kind + '_state', box=box)
     return coeffs, state

@@ -147,6 +147,14 @@ def run_nonuniform(
     del materials
     step_fn = setup.step_fn
     carry_init = setup.carry_init
+    if debye is not None or lorentz is not None:
+        from rfx.stepping.pole_support import scan_factors
+        inv = setup.invariants
+        from rfx.stepping.absorber import scan_absorber
+        ctx = setup.step_fn_inv.context
+        factors = scan_factors(inv["debye_coeffs"], inv["lorentz_coeffs"], carry_init, ctx.dt)
+        faces = scan_absorber(ctx, inv, carry_init, ctx.cpml_grid)
+        step_fn = partial(setup.step_fn_inv, invariants={**inv, **factors, **faces})
     init_plane_records(carry_init, dft_planes, record_dft, n_steps)
     init_graded_records(carry_init, n_steps, setup)
     src_waveforms = setup.src_waveforms
