@@ -731,7 +731,8 @@ were read only.
 
 ### A slow mode above the identification band can affect settling
 
-Tracker: [#2977](https://github.com/bk-squared/rfx/issues/2977)
+Tracker: #2977
+→ [#2977](https://github.com/bk-squared/rfx/issues/2977)
 
 After decimation, both windows can identify the same filtered image of a slow mode.
 Before accepting a record, the settling check screens the last tenth of each
