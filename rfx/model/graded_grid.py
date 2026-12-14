@@ -84,7 +84,7 @@ class NonUniformGrid(NamedTuple):
     dz_f64: np.ndarray | None = None
     face_layers: dict[str, int] | None = None
     nominal_cells: dict[str, np.ndarray] | None = None
-    traced_cells: dict[str, tuple[int, int]] | None = None
+    traced_cells: dict[str, tuple] | None = None
     periodic_axes: str = ""
     domain: tuple[float, float, float] | None = None
     pec_faces: frozenset[str] = frozenset()
@@ -991,19 +991,22 @@ def _assert_traced_cells_match_nominal(profile, nominal, window, axis, *, dtype)
     traced_check("graded mesh", "fixed cells", _check, jnp.any(bad), first, realized[first], nominal_store[first])
 
 
-def _assert_traced_window_total(profile, nominal, window, axis):
+def _assert_traced_window_total(profile, nominal, window, axis, *, combined=False):
     """Keep downstream waveguide planes fixed, within the declared D2 bound.
 
     This checks realized values, not tangent directions. Only tangents that
-    preserve each window's total describe planes fixed in physical metres.
+    preserve each window's total (or the combined total for a transverse
+    translation) keep downstream planes fixed in physical metres.
     """
     from rfx._traced_check import traced_check
     windows = window if isinstance(window[0], tuple) else (window,)
-    for lo, hi in windows:
-        expected = float(np.sum(nominal[lo:hi]))
-        tolerance = float(4 * np.finfo(np.float32).eps * (hi - lo)
-                          * np.max(nominal[lo:hi]))
-        realized = jnp.sum(jnp.asarray(profile, dtype=jnp.float32)[lo:hi])
+    groups = (windows,) if combined else tuple((w,) for w in windows)
+    for group in groups:
+        expected = sum(float(np.sum(nominal[lo:hi])) for lo, hi in group)
+        tolerance = sum(float(4 * np.finfo(np.float32).eps * (hi - lo)
+                              * np.max(nominal[lo:hi])) for lo, hi in group)
+        cells = jnp.asarray(profile, dtype=jnp.float32)
+        realized = sum(jnp.sum(cells[lo:hi]) for lo, hi in group)
 
         def check(total, target=expected, bound=tolerance):
             if not abs(float(total) - float(target)) <= float(bound):
