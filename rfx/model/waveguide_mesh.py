@@ -1,6 +1,7 @@
 """Admission of waveguide mesh deformations on fixed measurement cells."""
 from contextvars import ContextVar
 from functools import wraps
+from typing import NoReturn
 
 import numpy as np
 
@@ -25,7 +26,7 @@ def flux_mesh_entry(function):
 
 def admit_traced_window(sim, traced, prefix):
     """Separate run/forward (None) from flux (True) and other calculators (False)."""
-    def refuse(reason):
+    def refuse(reason: str) -> NoReturn:
         raise TracedStructureRefusal(f"{prefix}: {reason}; declare nominal_profiles= "
                                     "with a fixed-total interior x window.")
 
@@ -75,7 +76,7 @@ def _admit_translation(sim, traced, prefix):
     from rfx.model.waveguide_modes import _node_span_to_cell_span
     from rfx.runners.nonuniform import _range_to_slice_nu
 
-    def refuse(reason):
+    def refuse(reason: str) -> NoReturn:
         raise TracedStructureRefusal(f"{prefix}: run()/forward() {reason}")
 
     if len(traced) != 1 or traced[0] == "dx":
