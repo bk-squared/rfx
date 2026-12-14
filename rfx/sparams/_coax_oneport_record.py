@@ -7,8 +7,7 @@ def run_reflection_record(grid, materials, n_steps, *, spec, conductors, cpml_ax
                           planes, probes_z, center_xy, a, b, eps_scale, freqs, freq_max):
     """Return the unchanged runner result plus one settling value and witness."""
     from rfx.simulation import run as _run, ProbeSpec
-    from rfx.measurement.calculator_plan import calculator_plan, coax_plane_voltages
-    from rfx.measurement.ports import coax_owner
+    from rfx.measurement.calculator_plan import coax_plane_measurement, coax_plane_voltages
 
     dz = float(grid.dx)
     witness_probes = [ProbeSpec(
@@ -18,13 +17,10 @@ def run_reflection_record(grid, materials, n_steps, *, spec, conductors, cpml_ax
     )]
     measurement_kwargs = {}
     if eps_scale is None:
-        owner = coax_owner(
-            grid, port_id=0, plane_indices=probes_z, center_xy=center_xy,
+        owner, measurement_kwargs["measurement"] = coax_plane_measurement(
+            None, grid, int(n_steps), plane_indices=probes_z, center_xy=center_xy,
             pin_radius=a, outer_radius=b, frequencies=freqs,
-            pec_cell_mask=conductors.pec_cells)
-        measurement_kwargs["measurement"] = calculator_plan(
-            grid, int(n_steps), probes=witness_probes, planes=planes,
-            extra_owners=(owner,))
+            pec_cell_mask=conductors.pec_cells, probes=witness_probes, planes=planes)
     result = _run(
         grid, materials, int(n_steps), boundary="cpml", cpml_axes=cpml_axes,
         sources=list(spec.electric_sources), mag_sources=list(spec.magnetic_sources),

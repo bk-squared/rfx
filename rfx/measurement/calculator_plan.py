@@ -28,6 +28,25 @@ def calculator_plan(grid, n_steps, *, probes, planes, flux_monitors=(),
                            known_differences=KERNEL_KNOWN_DIFFERENCES)
 
 
+def coax_plane_measurement(sim, grid, n_steps, *, plane_indices, center_xy,
+                           pin_radius, outer_radius, frequencies, pec_cell_mask,
+                           probes, planes, flux_monitors=()):
+    """Return the coax owner and calculator plan for the supplied plane measurements."""
+    from .flux_weights import monitor_periodic_flags
+    from .ports import coax_owner
+
+    owner = coax_owner(
+        grid, port_id=0, plane_indices=plane_indices, center_xy=center_xy,
+        pin_radius=pin_radius, outer_radius=outer_radius, frequencies=frequencies,
+        pec_cell_mask=pec_cell_mask)
+    periodic = monitor_periodic_flags(sim, grid) if sim is not None else None
+    plan = calculator_plan(
+        grid, n_steps, probes=probes, planes=planes,
+        flux_monitors=flux_monitors,
+        flux_periodic=periodic, extra_owners=(owner,))
+    return owner, plan
+
+
 def coax_plane_voltages(result, owner):
     record = next((record for record in getattr(result, "sparam_time_records", None) or ()
                    if record.id == owner.id), None)

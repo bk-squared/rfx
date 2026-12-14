@@ -18,8 +18,7 @@ they do not run at import time.
 from __future__ import annotations
 
 from rfx.measurement.calculator_drive import calculator_drive
-from rfx.measurement.calculator_plan import coax_plane_voltages
-from rfx.sparams._coax_plane_measurement import coax_plane_measurement
+from rfx.measurement.calculator_plan import coax_plane_measurement, coax_plane_voltages
 
 from rfx.sparams import _coax_msl_stages, _coax_oneport_record, _settling_groups
 from rfx.sparams._coax_messages import COAX_MSL_TRANSITION_REFUSAL_HINT
