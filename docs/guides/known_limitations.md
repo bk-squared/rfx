@@ -73,7 +73,9 @@ before, at about 1.5× the build time and about 1.24× host memory. Smaller grid
 cost. This is a stopgap with an
 unproven bound: 56 independent `_linalg` sites remain concurrent in one build. If a build still hangs,
 set `PJRT_NPROC=1` before JAX starts; that workaround's cost is unmeasured. jaxlib ≥ 0.11.1 keeps full speed.
-rfx's dependency range now installs jaxlib 0.11.1 on Python 3.12+; Python 3.11 installs jax 0.10.2.
+In a fresh environment, pip selects jaxlib 0.11.1 on Python 3.12 or newer and 0.10.2 on Python 3.11.
+An rfx upgrade can leave jaxlib at 0.10.2 even on Python 3.12. This limitation still applies in that case.
+Check the version in `rfx-diagnose`.
 
 ### One Python process that compiles many distinct grids can abort inside the JAX compiler on Linux hosts with the default vm.max_map_count
 
@@ -262,8 +264,9 @@ On the GPU the write-back takes another form, and the extra copies do not appear
 An rfx-side change, a compiler barrier after each absorber update on CPU, removed the extra copies. With it, the step on 0.11.2 took 0.98 to 1.00 times jax 0.10.2's time, and the fields stayed bit-identical. It is not in 2.2; it is planned together with lifting the install cap.
 These step times come from a second CPU node; on it, the unchanged step on 0.11.2 took 1.5 to 1.7 times jax 0.10.2's time, so the size of the slowdown depends on the machine.
 No XLA flag found restores the step: `--xla_cpu_experimental_enable_tiling_propagation=false` leaves it 2.4 to 3.0 times slower, and jaxlib 0.11.2 rejects `--xla_cpu_use_fusion_emitters`.
-Workaround: keep rfx's install range; on Python 3.12 or newer it installs jax 0.11.1.
-jax 0.11 needs Python 3.12; on Python 3.11, rfx installs jax 0.10.
+Keep JAX within rfx's install range. JAX 0.11 requires Python 3.12 or newer.
+In a fresh environment, pip selects JAX 0.11.1 on Python 3.12 or newer and 0.10.2 on Python 3.11.
+When you upgrade rfx, pip can keep an installed version within the range.
 
 ### Shape-dependent GPU step rate
 
