@@ -454,9 +454,11 @@ A lumped load is added to its cell's total permittivity and conductivity, and th
 edge mean. In float32 the cell's volume value keeps only the digits above the stamp's float spacing. In a uniform
 εr = 4.4 dielectric with one series capacitor on one Ex edge, the largest error in the realized ε on the Ey and Ez edges
 of that cell is 4.8e-7 for 1 pF on 1 mm cells, 3.9e-4 for 1 nF on 1 mm cells, 0.025 for 10 nF on 0.2 mm cells and 0.1
-(2.3 %) for 10 nF on 0.1 mm cells. It grows with C/(ε0 Δx). Its effect on an S-parameter has not been measured.
-What to do: use `precision="float64"` (with JAX 64-bit mode on) for nF capacitors on sub-millimetre cells; the
-10 nF case on 0.1 mm cells then errs by 9.3e-11.
+(2.3 %) for 10 nF on 0.1 mm cells. On a cubic cell the error is at most about s·2⁻²⁶ with s = C/(ε0 Δx), in steps
+of the float spacing at s. Its effect on an S-parameter has not been measured.
+What to do: use `precision="float64"` inside a `with jax.enable_x64():` block for nF capacitors on sub-millimetre
+cells; the 10 nF case on 0.1 mm cells then errs by 9.3e-11. Float64 is refused on multi-device and subgridded runs,
+with `boundary="upml"`, with an oblique Bloch plane wave and on the Apple `mps` backend; there the error stays.
 
 ### Under a caller's `jax.jit`, a multi-device run holds more whole-domain setup arrays on every device for dispersive materials and graded meshes
 
