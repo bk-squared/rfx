@@ -399,11 +399,12 @@ def drive_end(grid, max_steps, *, sources=(), mag_sources=(), tfsf=None,
         tfsf=None if tfsf is None else tfsf[0], waveguide_ports=waveguide_ports,
         return_detail=True)
     end = 0
+    still_on = False
     for name, kind, value in rows:
         if kind == "ok":
             end = max(end, value)
         elif kind == "still_on":
-            return None
+            still_on = True
         elif name.startswith("waveguide port"):
             raise ValueError(
                 f"until_decay: {name} was initialised without dt, so "
@@ -413,7 +414,7 @@ def drive_end(grid, max_steps, *, sources=(), mag_sources=(), tfsf=None,
             raise ValueError(
                 f"until_decay: the drive end of {name} cannot be computed before the "
                 "loop (its samples are missing, traced, nonfinite or of the wrong length)")
-    return None if end > max_steps else end
+    return None if still_on or end > max_steps else end
 
 
 def _declared_drives(sim, n_steps, grid, have_configs, drives, refuse, tfsf_angle_deg):
