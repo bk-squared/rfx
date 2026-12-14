@@ -1678,11 +1678,15 @@ def guard_shape_tangents(sim, conformal=None):
 def admit_traced_run(sim, until_decay=None, decay_max_steps=None, radiated_flux_box=None, conformal=None):
     """Refuse an unused flux stop and preserve source/shape fences before dispatch."""
     from rfx.measurement.decay import refuse_radiated_flux_stop
-    if until_decay is not None and sim._waveguide_ports and any(
+    if sim._waveguide_ports and any(
             is_tracer(p) for p in (sim._dx_profile, sim._dy_profile, sim._dz_profile)):
         from rfx._traced_refusal import TracedStructureRefusal
+        from rfx.boundaries.features import refuse_traced_guide_mesh
+        refuse_traced_guide_mesh(sim, "Simulation.run")
+        names = ", ".join(repr(port.name) for port in sim._waveguide_ports)
         raise TracedStructureRefusal(
-            "Waveguide ports on a traced mesh require a fixed record. Omit until_decay.")
+            f"run() requires concrete mesh widths for the energy check of waveguide port(s) {names}. "
+            "Use forward(n_steps=...) without until_decay for transverse translation.")
     refuse_radiated_flux_stop(radiated_flux_box, until_decay, sim._boundary)
     _refuse_transformed_extended_tfsf(sim._tfsf, until_decay, decay_max_steps)
     guard_shape_tangents(sim, conformal)

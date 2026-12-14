@@ -268,7 +268,8 @@ time steps exactly. On a graded mesh it is a target segment count.
 
 To differentiate a reflection with respect to transverse position, use
 `forward(n_steps=...)` on a graded mesh with one device and read
-`result.waveguide_sparams[name].s11`. For example, to move a z-normal
+`result.waveguide_sparams[name].s11`. Use `run()` with concrete widths for
+the reference reflection and its energy check. To move a z-normal
 guide along y, declare `nominal_profiles={"y": NominalProfile(cells,
 traced_cells=((i0, i1), (j0, j1)))}` with `NominalProfile` from `rfx.model`.
 The half-open ranges count interior cells before padding. In `dy_profile`, add
