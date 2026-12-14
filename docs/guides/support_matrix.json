@@ -123,7 +123,8 @@
         "requires CPML tokens with positive thickness on all six BoundarySpec faces, cpml_axes='xyz' (the only accepted value), and no periodic boundary axes",
         "constructs its own line, source, DFT planes, and termination; separate geometry, RLC elements, monitors, and termination helpers are unsupported",
         "derives the axial layout internally; the port z position, pin_length, and impedance do not set layout or loads; use feed_impedance= and use dut_impedance= only with termination='matched'",
-        "requires an integer probe_count of at least three and enough z-domain length for every requested probe plane",
+        "omit probe_count or set it to 12. All twelve voltage planes must fit between the DUT and source",
+        "the three-mesh comparison with ideal loads and frozen Meep magnitudes has mixed trends. See the coaxial reflection table in docs/guides/support_matrix.md",
         "use only the termination, frequency, impedance, and mesh ranges in docs/guides/sparameter_support_matrix.json"
       ],
       "use": "one_top_face_port_coaxial_transmission_line_reflection"
