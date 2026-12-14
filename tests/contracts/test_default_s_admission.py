@@ -202,6 +202,60 @@ def test_periodic_wire_default_forms_the_explicit_s(graded):
     np.testing.assert_array_equal(np.asarray(default.s_params), np.asarray(explicit.s_params))
 
 
+def _graded_lumped_scene(periodic, ports=1):
+    sim = Simulation(freq_max=10e9, domain=(.009, .008, .008), dx=.001,
+                     boundary={"x": "periodic" if periodic else "pec", "y": "pec", "z": "pec"},
+                     dz_profile=np.full(8, .001))
+    for position in ((.003, .004, .003), (.006, .004, .005))[:ports]:
+        sim.add_port(position, "ez", waveform=GaussianPulse(f0=5e9))
+    return sim
+
+
+def test_periodic_graded_lumped_default_forms_the_explicit_s():
+    sim = _graded_lumped_scene(True)
+    assert default_run_forms_s(sim) is True
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        default = sim.run(n_steps=60, skip_preflight=True)
+        explicit = sim.run(n_steps=60, skip_preflight=True, compute_s_params=True)
+    assert default.s_params is not None
+    np.testing.assert_array_equal(np.asarray(default.s_params), np.asarray(explicit.s_params))
+
+
+@pytest.mark.parametrize("periodic", [False, True], ids=["walls", "periodic"])
+def test_graded_s_param_n_steps_alone_is_an_explicit_request(periodic):
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        steps_only = _graded_lumped_scene(periodic, 2).run(n_steps=70, s_param_n_steps=70, skip_preflight=True)
+        explicit = _graded_lumped_scene(periodic, 2).run(n_steps=70, compute_s_params=True, skip_preflight=True)
+    assert np.shape(explicit.s_params) == (2, 2, 50)
+    np.testing.assert_array_equal(np.asarray(steps_only.s_params), np.asarray(explicit.s_params))
+
+
+def _periodic_lane_refused(kind):
+    sim = Simulation(freq_max=10e9, domain=(.009, .008, .008), dx=.001,
+                     boundary={"x": "periodic", "y": "pec", "z": "pec"},
+                     **({"dx_profile": np.array([1.2, 1, .8, 1, 1, 1.2, 1, .8, 1]) * 1e-3}
+                        if kind == "graded" else {}))
+    sim.add_port((.003, .004, .003), "ez", extent=.002, waveform=GaussianPulse(f0=5e9))
+    if kind == "subgridded":
+        sim.add_refinement((.002, .006), ratio=2, validation="research")
+    return sim
+
+
+@pytest.mark.parametrize("kind,message", [
+    ("graded", "Graded periodic axis 'x' requires a constant profile"),
+    ("subgridded", "a periodic axis is not carried by the subgridded run() lane"),
+])
+def test_periodic_s_preflight_keeps_the_lane_refusal(before_step, kind, message):
+    with pytest.raises(ValueError) as report:
+        _periodic_lane_refused(kind).preflight_sparameters(calculator="run", strict=True)
+    assert message in str(report.value)
+    with pytest.raises((NotImplementedError, RfxUnsupported)) as caught:
+        _periodic_lane_refused(kind).run(n_steps=1, compute_s_params=True, skip_preflight=True)
+    assert message in str(caught.value)
+
+
 @pytest.mark.parametrize("kind", KINDS)
 def test_subgrid_explicit_family_refusal_before_step(before_step, kind):
     sim = _scene(False, kind)

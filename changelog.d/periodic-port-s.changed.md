@@ -2,8 +2,9 @@
 
 - `run(compute_s_params=True)`, and `run()` with no S argument where it forms
   S, no longer refuse a lumped or wire `add_port` on a model with periodic
-  axes, on one device, uniform or graded. The S drives step through the same
-  periodic time step as `forward(port_s11_freqs=...)`, and `run()` returns the
-  same S as `forward()`. A port whose current loop crosses the periodic seam
-  reads the S11 of the untranslated cell within 2e-6 of peak |S11| summed over
-  bins. Multi-device runs still refuse periodic axes by name.
+  axes, on one device, uniform or graded. Each driven column equals
+  `forward(port_s11_freqs=...)` with that port driven. On the uniform mesh a
+  port whose current loop crosses the seam reads the centred cell's S11
+  within 1e-4 of peak |S11| summed over bins (measured 1.6e-6).
+- `run(s_param_n_steps=...)` alone is an explicit S request on the graded
+  mesh too: two driven lumped ports return their S-matrix instead of S=None.

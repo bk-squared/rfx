@@ -166,8 +166,15 @@ class _PreflightMixin:
                     "turn. Pass waveform=... even for ports whose main-run "
                     "excite flag is False."
                 )
+        if self._periodic_axes and (devices is None or len(devices) <= 1):
+            if self._refinement is not None:
+                from rfx.runners._admission import admit
+                admit(self, "run_subgridded")
+            elif self._uses_nonuniform_mesh:
+                from rfx.boundaries.graded_periodic import admit_graded_periodic
+                admit_graded_periodic(self)
 
-        return compute_s_params
+        return True if requested and compute_s_params is None else compute_s_params
 
     def _validate_forward_sparameter_request(self) -> None:
         """Reject ``forward(port_s11_freqs=...)`` outside its narrow path."""

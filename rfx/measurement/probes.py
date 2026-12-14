@@ -174,10 +174,10 @@ def _bwd_h(h, idx, axis, periodic=(False, False, False), boundary=None):
       Callers on a periodic lane must pass their run's flags.
 
     The default is the NON-periodic convention, and it is the right default
-    for every shipped caller: preflight ``_validate_run_sparameter_request``
-    (``rfx/api/_preflight.py``) refuses lumped/wire S-parameters under
-    periodic axes (``NotImplementedError``), so no periodic run reaches
-    these extractors today.
+    for every shipped caller: the extractors refuse periodic grids
+    (``rfx/stepping/probe_loop.py::resolve_extractor_axes``), and run() and
+    forward() measure periodic port current through
+    ``rfx/measurement/ports.py::lumped_wire_owner``, which wraps the seam.
     """
     from rfx.core.yee import h_neighbor
     return h_neighbor(h, axis, index=idx, periodic=periodic, boundary=boundary)

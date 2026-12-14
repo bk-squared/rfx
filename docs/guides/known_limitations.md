@@ -116,8 +116,8 @@ for a default request; the per-port V, I and V_ref spectra stay in
 Records containing
 any wire port, including mixed wire/lumped records, retain the wire
 decomposition and the wire default: the remaining exception to one wave
-definition per port kind. The periodic `run()` S refusal remains; graded
-`forward()` may return S for the same periodic declaration.
+definition per port kind. On one device `run()` and `forward()` form this S
+for periodic declarations too.
 
 ### S-parameters from a run with several excited ports
 
