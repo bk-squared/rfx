@@ -79,7 +79,8 @@ def test_graded_debye_decay_uses_float32_under_x64():
             assert products == {jnp.dtype(jnp.float32)}, path
 
 
-def test_graded_lorentz_fields_on_uneven_cpu_split():
+@pytest.mark.parametrize('x64', (False, True))
+def test_graded_lorentz_fields_on_uneven_cpu_split(x64):
     """Bound each E and H step by the accumulated one-device family peaks."""
     from rfx.stepping.slab import Slab
 
@@ -109,7 +110,7 @@ def test_graded_lorentz_fields_on_uneven_cpu_split():
 
             return scan(capture, init, xs, *args, **kwargs)
 
-        with jax.enable_x64(True), patch.object(jax.lax, 'scan', observe):
+        with jax.enable_x64(x64), patch.object(jax.lax, 'scan', observe):
             result = run_l2(BUILDERS['M-lorentz'], 'run', path, steps)
             assert result['outcome'] == 'admitted', result
             jax.block_until_ready(result['result'].time_series)
