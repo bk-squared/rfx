@@ -61,6 +61,19 @@ raise SystemExit(EntryPoint("rfx-diagnose", target, "console_scripts").load()())
         assert "rfx runtime floor" in result.stdout
 
 
+def test_diagnose_module_reports_missing_jax():
+    root = Path(__file__).resolve().parents[2]
+    result = subprocess.run(
+        [sys.executable, "-S", "-m", "_rfx_diagnose"],
+        cwd=root, env=dict(os.environ, PYTHONPATH=str(root)),
+        text=True, capture_output=True, timeout=60,
+    )
+    assert result.returncode == 1
+    assert "[FAIL]" in result.stdout and "jax" in result.stdout
+    assert "critical check(s) failed" in result.stdout
+    assert "Traceback" not in result.stderr
+
+
 def test_diagnose_delegates_healthy_entry_point(monkeypatch):
     """The declared bootstrap preserves the existing checker's call and result."""
     from rfx import diagnostics

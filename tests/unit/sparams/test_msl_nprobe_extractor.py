@@ -172,10 +172,10 @@ def test_nprobe_multi_frequency_batch():
     assert np.all(np.abs(np.asarray(res["q"])) < 1.0 + 1e-5)
 
 
-def _s11_mag_loss(theta):
-    """|S11|² as a function of a real reflection-phase parameter ``theta``.
+def _s11_real(theta):
+    """Re(S11) as a function of a real reflection-phase parameter ``theta``.
 
-    The whole pipeline (planted V → SVD lstsq extractor → |S11|²) is
+    The whole pipeline (planted V → SVD lstsq extractor → Re(S11)) is
     JAX-traced; ``theta`` is a real scalar so ``jax.grad`` returns the
     ordinary real derivative — directly comparable to finite differences.
     """
@@ -192,36 +192,31 @@ def _s11_mag_loss(theta):
     beta0 = jnp.asarray([beta_true * 1.04])
 
     res = extract_msl_nprobe(v, x, i1, beta0)
-    return jnp.abs(res["s11"][0]) ** 2
+    return jnp.real(res["s11"][0])
 
 
 @pytest.mark.parametrize("theta0", [0.3, 0.9, 1.7, 2.5])
 def test_nprobe_grad_matches_finite_difference(theta0):
-    """jax.grad of |S11|² through the N-probe extractor matches FD.
+    """jax.grad of Re(S11) through the N-probe extractor matches FD.
 
     The consumer is AD inverse design — ``jnp.linalg.lstsq`` has a native
     JVP rule in JAX so no hand-written ``custom_jvp`` is needed; this
     test verifies the gradient genuinely flows and is correct.
     """
     theta = jnp.asarray(theta0, dtype=jnp.float32)
-    grad_ad = jax.grad(_s11_mag_loss)(theta)
+    grad_ad = jax.grad(_s11_real)(theta)
 
     h = 1e-3
-    fd = (_s11_mag_loss(theta + h) - _s11_mag_loss(theta - h)) / (2.0 * h)
+    fd = (_s11_real(theta + h) - _s11_real(theta - h)) / (2.0 * h)
 
-    assert jnp.isfinite(grad_ad), f"AD gradient is not finite: {grad_ad}"
+    np.testing.assert_allclose(grad_ad, -0.3 * np.sin(theta0), atol=2e-3, rtol=2e-2)
     assert jnp.allclose(grad_ad, fd, atol=2e-3, rtol=2e-2), (
         f"theta={theta0}  AD={grad_ad}  FD={fd}  diff={grad_ad - fd}"
     )
 
 
 def test_nprobe_grad_is_nonzero():
-    """Sanity: the gradient is not silently zeroed out (a dead pipeline).
-    The true derivative of |S11|^2 = 0.09 is exactly zero, so a floor on float32 fit error would
-    require the numerical error to stay large."""
-    theta = jnp.asarray(1.2, dtype=jnp.float32)
-    grad_ad = jax.grad(_s11_mag_loss)(theta)
-    assert float(grad_ad) != 0.0, (
-        f"gradient is exactly {grad_ad} — AD is not flowing through the "
-        f"lstsq/beta-refinement pipeline"
-    )
+    """At quadrature the planted reflection has its steepest real slope."""
+    theta = jnp.asarray(np.pi / 2, dtype=jnp.float32)
+    grad_ad = jax.grad(_s11_real)(theta)
+    np.testing.assert_allclose(grad_ad, -0.3, atol=2e-3, rtol=2e-2)
