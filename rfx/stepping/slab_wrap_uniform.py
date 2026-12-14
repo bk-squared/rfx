@@ -139,7 +139,7 @@ def wrap_uniform(context, layout, mesh, *, table, port_table=None, exchange_inte
 def prepare_uniform(grid, materials, pec_edges, sources, probes, layout, mesh,
                     *, n_steps, boundary, debye_spec, lorentz_spec, port_plan,
                     record_vref=True, tfsf=None, exchange_interval=1, rlc_metas=(),
-                    sheet_impedance=None, measurement=None):
+                    sheet_impedance=None, measurement=None, occupancy=None):
     """Form every spatial step operand from its owning slab's material rows."""
     from types import SimpleNamespace
     from jax.sharding import NamedSharding
@@ -187,7 +187,8 @@ def prepare_uniform(grid, materials, pec_edges, sources, probes, layout, mesh,
     owned_materials = [pole_materials]
     del pole_materials
     local_materials, inverse, loss = realize_materials(
-        owned_materials, grid, layout, mesh, cpml=use_cpml,
+        owned_materials, grid, layout, mesh,
+        cut(occupancy, layout, 'pec_occupancy', mesh=mesh, uniform=True), cpml=use_cpml,
         debye=debye is not None, lorentz=lorentz is not None, uniform=True)
     _terminal_preparation = active_terminal_preparation()
     if _terminal_preparation is not None:
@@ -209,7 +210,7 @@ def prepare_uniform(grid, materials, pec_edges, sources, probes, layout, mesh,
         use_ntff=False, use_dft_planes=False, use_flux_monitors=False,
         use_waveguide_ports=False, use_pec_faces=bool(pec_faces),
         use_pmc_faces=bool(pmc_faces), use_aniso_inv=False, aniso_inv_eps_smooth=False,
-        use_pec_edges=use_pec_edges, use_pec_occupancy=False,
+        use_pec_edges=use_pec_edges, use_pec_occupancy=occupancy is not None,
         use_sheet_impedance=sheet_impedance is not None,
         use_conformal=False, use_wire_sparams=bool(wires), use_lumped_sparams=bool(lumped),
         use_lumped_rlc=bool(rlc_metas), use_kerr=False, use_snapshot=False, use_monitor=False,
@@ -259,17 +260,25 @@ def prepare_uniform(grid, materials, pec_edges, sources, probes, layout, mesh,
                          dtype=jnp.float32)
     port_plan.use_plan_tables(tables['port_owners'], tables['port_table'])
     table = tables['probe_table']
+    source_meta = [(s.i, s.j, s.k, s.component) for s in sources]
     inputs = dict(materials=local_materials,
         pec_edge_masks=local_pec_edges,
         cpml_inv_eps_r=inverse, e_loss=loss, sheet_coeffs=sheet_coeffs,
         sheet_impedance=sheet_impedance, conformal_zero_masks=None,
-        drives=drive_layout([(s.i, s.j, s.k, s.component) for s in sources], jnp.float32),
+        drives=drive_layout(source_meta, jnp.float32),
         probe_table=table)
     port_table = port_plan.table if port_plan.specs else None
     if port_table is not None:
         inputs['port_table'] = port_table
     waves = (jnp.stack([s.waveform for s in sources], axis=-1) if sources
              else jnp.zeros((n_steps, 0), jnp.float32))
+    if occupancy is not None and sources:
+        from rfx.model.source_coefficients import weight_drive_columns
+        from rfx.stepping.rank import mesh_ranks
+        from rfx.stepping.slab import owned_values
+        nodes = [(layout.owner(s.i), layout.local_index(s.i), s.j, s.k, s.component) for s in sources]
+        weights = owned_values(local_materials.edge_keep, mesh, nodes, ranks=mesh_ranks(mesh))
+        waves = weight_drive_columns(place(waves, replicated), jnp.sum(weights, axis=0), source_meta)
     inputs, carry = split(inputs, carry, layout, mesh, waveforms=waves, dt=grid.dt, staged=True)
     if rlc_metas:
         from rfx.stepping.slab_lumped import initial
@@ -307,7 +316,7 @@ def prepare_uniform(grid, materials, pec_edges, sources, probes, layout, mesh,
 
 def run_wrapped_uniform(operands, sources, probes, layout, mesh, records, *, n_steps,
                 boundary, dispersion, port_plan, record_vref=True, tfsf=None,
-                exchange_interval=1, rlc_metas=(), sheet_impedance=None, measurement=None):
+                exchange_interval=1, rlc_metas=(), sheet_impedance=None, measurement=None, occupancy=None):
     """Transfer dense setup operands to slabs before entering the time loop."""
     grid = operands[0]
     debye_spec, lorentz_spec = dispersion
@@ -316,7 +325,7 @@ def run_wrapped_uniform(operands, sources, probes, layout, mesh, records, *, n_s
         n_steps=n_steps, boundary=boundary, debye_spec=debye_spec,
         lorentz_spec=lorentz_spec, port_plan=port_plan, record_vref=record_vref,
         tfsf=tfsf, exchange_interval=exchange_interval, rlc_metas=rlc_metas,
-        sheet_impedance=sheet_impedance,
+        sheet_impedance=sheet_impedance, occupancy=occupancy,
         measurement=measurement)
     del debye_spec, lorentz_spec
     return run_prepared(prepared, records, mesh, n_steps=n_steps)
