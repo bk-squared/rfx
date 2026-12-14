@@ -768,7 +768,7 @@ def _hdf5_output(path: str | Path) -> Iterator[h5py.File]:
         mode = target.stat().st_mode
     except FileNotFoundError:
         mode = None
-    else:
+    if mode is not None:
         if stat.S_ISDIR(mode):
             raise IsADirectoryError(target)
         if not stat.S_ISREG(mode):
