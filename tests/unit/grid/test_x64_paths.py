@@ -93,7 +93,7 @@ REFUSALS = {
     ("graded", "closed_box"): "CustomWaveform and closed_box TFSF require a uniform, 3D second-order Yee run/forward with no subgrids",
     ("graded", "oblique_open"): "TFSF oblique incidence (angle_deg != 0) is not yet supported on nonuniform z mesh — the 2D auxiliary grid is uniform-only. Use angle_deg=0 or run on the uniform lane.",
     ("graded", "oblique_bloch"): "TFSF oblique incidence (angle_deg != 0) is not yet supported on nonuniform z mesh — the 2D auxiliary grid is uniform-only. Use angle_deg=0 or run on the uniform lane.",
-    ("multi_uniform", "grad"): "Simulation.forward() refuses 2 argument(s) the uniform distributed forward lane does not implement; running on without them would not be the run that was asked for:",
+    ("multi_uniform", "grad"): "checkpoint=True: the multi-device time loop on a uniform mesh keeps no checkpoints",
     ("multi_uniform", "waveguide"): "waveguide ports (add_waveguide_port) are not supported on run_distributed; use one device",
     ("multi_uniform", "normal_open"): "open-slab normal-incidence TFSF (periodic y/z is not on slabs) is not supported on run_distributed; use one device",
     ("multi_uniform", "oblique_open"): "TFSF Method B oblique (is_tfsf_methodB) is not supported on run_distributed; use one device",

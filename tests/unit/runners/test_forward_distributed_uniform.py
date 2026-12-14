@@ -101,8 +101,7 @@ def assert_probe_records(expected, actual):
     assert np.all(np.max(np.abs(actual - expected), axis=0) <= 9 * np.spacing(peak.astype(np.float32)))
 
 
-@pytest.mark.parametrize("combined", [False, True], ids=["eps", "eps-sigma-occupancy"])
-def test_port_in_overridden_block(combined):
+def port_in_block():
     """The port sees the new medium and the block extends into both slabs."""
     sim = Simulation(freq_max=20e9, domain=(.016, .012, .010), dx=.001,
                      cpml_layers=4, boundary="cpml")
@@ -114,6 +113,29 @@ def test_port_in_overridden_block(combined):
     sim.add_probe((.010, .006, .005), "ez")
     grid = sim._build_grid()
     block = sim._assemble_materials(grid)[0].eps_r > 1
+    return sim, block
+
+
+@pytest.mark.parametrize("jvp", [False, True], ids=["plain", "jvp"])
+def test_eps_probe_records(jvp):
+    sim, block = port_in_block()
+    eps = jnp.where(block, 3.1, 1.)
+
+    def record(**lane):
+        def trace(x):
+            return sim.forward(eps_override=x, n_steps=128, skip_preflight=True,
+                               **lane).time_series
+
+        if jvp:
+            return jax.jvp(trace, (eps,), (jnp.ones_like(eps),))[0]
+        return trace(eps)
+
+    assert_probe_records(record(checkpoint=False), record(distributed=True, devices=devices()))
+
+
+@pytest.mark.parametrize("combined", [False, True], ids=["eps", "eps-sigma-occupancy"])
+def test_port_in_overridden_block(combined):
+    sim, block = port_in_block()
     values = dict(eps_override=jnp.where(block, 3.1, 1.))
     if combined:
         values.update(sigma_override=jnp.where(block, .17, 0.),

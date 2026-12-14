@@ -19,7 +19,22 @@ _COMP_CARRY = ('_wire_sparam_comp', '_lumped_sparam_comp')
 _RANK_CARRY = (*_PORT_CARRY, *_COMP_CARRY, 'rlc_states')
 
 
-def wrap_uniform(context, layout, mesh, *, table, port_table=None, exchange_interval=1):
+def _eager_cpu_linearization(materials, mesh):
+    """A concrete primal with a staged tangent identifies eager linearization.
+
+    In this form the one-device CPU scan divides by dx. Folding the slab
+    curl into multiplication by a rounded reciprocal moves a weak probe
+    beyond the cross-trace tolerance. A plain call, JVP or outer JIT keeps
+    its usual scalar spacing on both paths.
+    """
+    from rfx.core.jax_utils import is_tracer
+    return mesh.devices.flat[0].platform == 'cpu' and any(
+        is_tracer(getattr(a, 'tangent', None)) and not is_tracer(a.primal)
+        for a in jax.tree.leaves(materials))
+
+
+def wrap_uniform(context, layout, mesh, *, table, port_table=None, exchange_interval=1,
+                 preserve_division=False):
     """Attach exchanges to each local uniform step, retaining owner samples.
 
     E exchange follows the PEC mask and sources: a neighbour's next H update
@@ -67,6 +82,9 @@ def wrap_uniform(context, layout, mesh, *, table, port_table=None, exchange_inte
                 jnp.where(rank < layout.n_devices - 1, received, hx[-1])))
 
         inputs = dict(invariants)
+        if preserve_division:
+            inputs['curl_dx'] = jax.lax.optimization_barrier(
+                jnp.full_like(carry['fdtd'].ex, context.dx))
         inputs['owns_x'] = jax.tree.map(lambda a: a[0], inputs['owns_x'])
         inputs['probe_table'] = local_table(table, inputs['probe_table'])
         if port_table is not None:
@@ -309,9 +327,11 @@ def prepare_uniform(grid, materials, pec_edges, sources, probes, layout, mesh,
             update_tfsf_1d_h=update_tfsf_1d_h, update_tfsf_1d_e=update_tfsf_1d_e)
     waves = inputs['drives'].waves
     inputs['drives'] = inputs['drives']._replace(waves=None)
-    return carry, inputs, waves, wrap_uniform(ctx, layout, mesh,
-                                             table=table, port_table=port_table,
-                                             exchange_interval=exchange_interval)
+    preserve_division = (debye is None and lorentz is None
+                         and _eager_cpu_linearization(local_materials, mesh))
+    return carry, inputs, waves, wrap_uniform(
+        ctx, layout, mesh, table=table, port_table=port_table,
+        exchange_interval=exchange_interval, preserve_division=preserve_division)
 
 
 def run_wrapped_uniform(operands, sources, probes, layout, mesh, records, *, n_steps,
