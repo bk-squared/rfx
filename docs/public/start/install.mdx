@@ -76,11 +76,19 @@ pip install -e ".[dev]"
 
 ## Check the install
 
+After a PyPI upgrade, use the environment you upgraded and run both commands
+in an empty directory outside any rfx checkout. Inside an old checkout, Python
+can import the local copy even when `rfx-diagnose` reports the new version.
+
 ```bash
 rfx-diagnose
+python -c "import rfx; print(rfx.__version__, rfx.__file__)"
 ```
 
-This prints a PASS / WARN / FAIL line for Python, rfx, the JAX backend and
+Compare the version and file printed by Python with the `import rfx` line
+from `rfx-diagnose`. Both should point to the same installation.
+
+`rfx-diagnose` prints a PASS / WARN / FAIL line for Python, rfx, the JAX backend and
 devices, the core dependencies and the optional extras. It then runs a tiny
 FDTD simulation. It exits with code 0 when every critical check passes.
 
