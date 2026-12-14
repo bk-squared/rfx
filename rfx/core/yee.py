@@ -47,7 +47,7 @@ class MaterialArrays(NamedTuple):
     ``eps_r`` and ``sigma`` are VOLUME properties of the cell, and an E component takes the mean of them over the four
     cells its edge touches.
     When supplied, ``eps_r_cells_xyz`` or ``sigma_cells_xyz`` replaces that
-    cell total for each axis. Use ``electric_cells`` for the active totals.
+    cell array for each axis. Component arrays contain only volume values.
     A lumped element is not a volume: a port's 50 ohm load, an RLC resistor or
     capacitor is a device across ONE edge, folded into the cell's sigma / eps_r
     as an equivalent so that the old cell-owned update produced the right edge
@@ -56,7 +56,7 @@ class MaterialArrays(NamedTuple):
     instead of 1/3, and a lumped port in a CPML dielectric read |S11| = 1.86,
     non-physical).
 
-    So the stamp is recorded twice: inside ``eps_r`` / ``sigma``, where every
+    With one array the stamp is recorded twice: inside ``eps_r`` / ``sigma``, where every
     reader that wants the cell's total still finds it, and again in the two
     ``*_lumped`` records, PER E COMPONENT. A record is ``None`` (no
     stamp anywhere) or a 3-tuple ``(x, y, z)`` whose entry ``c`` is ``None``
@@ -97,7 +97,7 @@ class MaterialArrays(NamedTuple):
 
 
 def electric_cells(materials, name, axis=None):
-    """Authoritative cell totals, including folded stamps, before edge averaging."""
+    """Active component volumes or the single cell array with folded stamps."""
     values = getattr(materials, name + "_cells_xyz", None)
     if values is None:
         return getattr(materials, name)
@@ -105,14 +105,12 @@ def electric_cells(materials, name, axis=None):
 
 
 def volume_cells(materials, name):
-    """Remove folded edge stamps from each cell total in the original order."""
+    """Return component volumes directly or remove stamps from a scalar total."""
     cells = electric_cells(materials, name)
-    stamp = lumped_total(getattr(materials, name + "_lumped", None))
-    if stamp is None:
-        return cells
     if isinstance(cells, CellComponents):
-        return CellComponents(*(v - stamp for v in cells))
-    return cells - stamp
+        return cells
+    stamp = lumped_total(getattr(materials, name + "_lumped", None))
+    return cells if stamp is None else cells - stamp
 
 
 def component_h_materials(materials, periodic=(False, False, False), *, high_wall: tuple[bool, bool, bool], cell_sizes=None):
@@ -850,9 +848,12 @@ def cell_component_e_materials(materials, cell, component,
                 total = part[idx] if total is None else total + part[idx]
         return total
 
-    def mean4(arr, parts):
+    def mean4(name, parts):
+        cells = electric_cells(materials, name)
+        diagonal = isinstance(cells, CellComponents)
+        arr = cells[axis] if diagonal else cells
         v = [arr[i] for i in idxs]
-        if any(part is not None for part in parts):
+        if not diagonal and any(part is not None for part in parts):
             v = [a - lumped_at(parts, i) for a, i in zip(v, idxs)]
         if cell_sizes is not None and any(cell_sizes[t] is not None for t in (t1, t2)):
             fractions = []
@@ -873,8 +874,8 @@ def cell_component_e_materials(materials, cell, component,
 
     film_at = materials._replace(sigma_film=map_lumped(
         materials.sigma_film, lambda part: part[cell]))
-    sigma = mean4(electric_cells(materials, "sigma", axis), sig_parts)
-    return (mean4(electric_cells(materials, "eps_r", axis), eps_parts),
+    sigma = mean4("sigma", sig_parts)
+    return (mean4("eps_r", eps_parts),
             add_film((sigma,) * 3, film_at)[axis])
 
 

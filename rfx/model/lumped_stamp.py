@@ -145,18 +145,15 @@ def _stamp_lumped(materials, cell, value, component, total_name, record_name):
     i, j, k = (int(c) for c in cell)
     axis = lumped_axis(component)
     total = getattr(materials, total_name)
+    cells = getattr(materials, total_name + "_cells_xyz", None)
     parts = list(lumped_components(getattr(materials, record_name, None)))
     own = parts[axis]
     if own is None:
-        own = jnp.zeros_like(total)
+        own = jnp.zeros_like(total if cells is None else cells[axis])
     parts[axis] = own.at[i, j, k].add(value)
     updates = {record_name: tuple(parts)}
-    field = total_name + "_cells_xyz"
-    cells = getattr(materials, field, None)
     if cells is None:
         updates[total_name] = total.at[i, j, k].add(value)
-    else:
-        updates[field] = type(cells)(*(v.at[i, j, k].add(value) for v in cells))
     return materials._replace(**updates)
 
 
@@ -166,7 +163,8 @@ def stamp_lumped_sigma(materials, cell, value, component):
     ``component`` (``"ex"``, ``"ey"`` or ``"ez"``) is the edge the element
     sits on: the edge that starts at ``cell``'s node along that axis.
 
-    The stamp goes into ``materials.sigma`` as before -- a reader that wants
+    With component cells only the edge record receives the stamp.
+    With one array the stamp goes into ``materials.sigma`` as before -- a reader that wants
     the total conductivity at the cell still finds it there -- and into
     component ``component`` of ``materials.sigma_lumped``, which the E update
     removes before averaging over the edge's four cells and adds back at this

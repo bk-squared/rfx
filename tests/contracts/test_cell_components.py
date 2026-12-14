@@ -17,7 +17,7 @@ from rfx.model.materials import (e_update_material_at, kernel_materials, realize
 from rfx.model.overrides import apply_material_overrides
 from rfx.sources.port_drive import PortSourceQueue, port_drive_waveform
 from tests.unit.materials.test_dual_volume_edges import MetricGrid, reference
-from tests.unit.materials.test_override_routes import _model
+from tests.unit.materials.test_override_routes import _components, _model
 
 CLOSED = (False,)*3
 POINT = (2, 2, 2)
@@ -79,11 +79,12 @@ def test_identical_fields_and_jvp(graded, stamps):
         grid = sim._build_realized_grid()
     else:
         sim, grid = _model("graded" if graded else "uniform", wire=stamps == "wire")
-    ramp = jnp.arange(np.prod(grid.shape), dtype=jnp.float32).reshape(grid.shape)/np.prod(grid.shape)
+    index = jnp.arange(np.prod(grid.shape), dtype=jnp.float32).reshape(grid.shape)
+    ramp = index / (np.prod(grid.shape) if stamps == "none" else 2048)
 
     def solve(x, diagonal):
         eps = x + ramp
-        sigma = x*.03 + ramp*.001
+        sigma = x*.03 + ramp*.001 if stamps == "none" else eps/32
         return sim.forward(n_steps=8, skip_preflight=True,
                            eps_override=Cells(eps, eps, eps) if diagonal else eps,
                            sigma_override=Cells(sigma, sigma, sigma) if diagonal else sigma).time_series
@@ -96,6 +97,20 @@ def test_identical_fields_and_jvp(graded, stamps):
     for a, b in zip(records(False), records(True)):
         assert np.any(np.asarray(a) != 0)
         np.testing.assert_array_equal(np.asarray(a).view(np.uint8), np.asarray(b).view(np.uint8))
+
+
+@pytest.mark.parametrize("lane", ["uniform", "graded"])
+@pytest.mark.parametrize("wire", [False, True])
+def test_port_stamps_preserve_unrounded_component_volumes(lane, wire):
+    sim, grid = _model(lane, wire=wire)
+    ramp = jnp.arange(np.prod(grid.shape), dtype=jnp.float32).reshape(grid.shape)/np.prod(grid.shape)
+    eps, sigma = 2. + ramp, .06 + ramp*.001
+    stamped = _components(sim, dict(eps_override=Cells(eps, eps, eps),
+                                    sigma_override=Cells(sigma, sigma, sigma)))
+    bare = apply_material_overrides(init_materials(grid.shape), eps_override=eps, sigma_override=sigma)
+    reference_edges = realize_components(bare, grid, periodic=CLOSED)
+    for volume, expected in [(stamped.eps, reference_edges.eps), (stamped.sigma, reference_edges.sigma)]:
+        np.testing.assert_array_equal(volume, expected)
 
 
 @pytest.mark.parametrize("graded", [False, True])
@@ -363,3 +378,118 @@ def test_mixed_pole_drive(graded):
                          sigma_override=Cells(*(a*float(s) for s in sig)))
     expected = 1/(EPS_0*(eps+.5/3)/grid.dt + sig/2)
     np.testing.assert_allclose(result.time_series[0], expected, rtol=1e-6)
+
+
+def test_large_stamp_leaves_transverse_volumes_intact():
+    from rfx.lumped import LumpedRLCSpec, setup_rlc_materials
+    from rfx.sources.wire_radius import stamp_wire_radius
+    grid = scene()._build_realized_grid()
+    a = jnp.ones(grid.shape, dtype=jnp.float32)
+    m = apply_material_overrides(init_materials(grid.shape),
+                                 eps_override=Cells(2*a, 3*a, 4*a),
+                                 sigma_override=Cells(a, 2*a, 3*a))
+    m = setup_rlc_materials(grid, LumpedRLCSpec(position=(.004,)*3, component="ex",
+                                               C=1e-6, R=1e-6, topology="parallel"), m)
+    point = (4,)*3
+    edges = realize_components(m, grid, periodic=CLOSED)
+    for axis, expected in [(1, (3., 2.)), (2, (4., 3.))]:
+        np.testing.assert_array_equal(
+            (edges.eps_update[axis][point], edges.sigma_update[axis][point]), expected)
+        np.testing.assert_array_equal(
+            e_update_material_at(m, point, "e"+"xyz"[axis], grid=grid), expected)
+    np.testing.assert_allclose(edges.eps_update[0][point], 2 + 1e-6/(EPS_0*grid.dx), rtol=1e-7)
+    np.testing.assert_allclose(edges.sigma_update[0][point], 1 + 1/(1e-6*grid.dx), rtol=1e-7)
+    wire = stamp_wire_radius(grid, m, "ex", .00005, [point])
+    np.testing.assert_array_equal(wire.eps_r_lumped[0][4, 5, 4], 2./4)
+
+
+def test_weak_x64_identical_cells():
+    from tests._x64_compat import enable_x64
+    with enable_x64():
+        sim = scene(graded=True)
+        pos = (.004,)*3
+        sim.add_source(pos, "ez", waveform=lambda t: 1e-9 + 0*t, amplitude_kind="current")
+        sim.add_probe(pos, "ez")
+        a = jnp.full(sim._build_realized_grid().shape, 2.3)
+        def record(eps):
+            return np.asarray(sim.forward(n_steps=8, skip_preflight=True,
+                                          eps_override=eps).time_series)
+        np.testing.assert_array_equal(record(a).view(np.uint8),
+                                      record(Cells(a, a, a)).view(np.uint8))
+
+
+def test_mixed_component_leaves_keep_floating_buffers():
+    from tests._x64_compat import enable_x64
+    with enable_x64():
+        model = init_materials((2,)*3)
+        weak = jnp.full(model.eps_r.shape, 2.3)
+        single = jnp.full(model.eps_r.shape, 3., dtype=jnp.float32)
+        double = jnp.full(model.eps_r.shape, 4., dtype=jnp.float64)
+        cells = Cells(weak, single, double)
+        m = apply_material_overrides(model, eps_override=cells, sigma_override=cells)
+        for actual in (m.eps_r_cells_xyz, m.sigma_cells_xyz):
+            assert all(a is b for a, b in zip(actual, cells))
+
+
+@pytest.mark.parametrize("diagonal", [False, True])
+def test_discrete_cells_use_model_precision_on_graded_edges(diagonal):
+    grid = scene(graded=True)._build_realized_grid()
+    model = init_materials(grid.shape)
+    eps = jnp.full(grid.shape, 2, dtype=jnp.int32)
+    sig = jnp.ones(grid.shape, dtype=bool)
+    m = apply_material_overrides(model, eps_override=Cells(eps, eps+1, eps+2) if diagonal else eps,
+                                 sigma_override=Cells(sig, ~sig, sig) if diagonal else sig)
+    edges = realize_components(m, grid, periodic=CLOSED)
+    for actual, expected in [(edges.eps_update, [2, 3, 4] if diagonal else [2]*3),
+                             (edges.sigma_update, [1, 0, 1] if diagonal else [1]*3)]:
+        np.testing.assert_array_equal([a[POINT] for a in actual], expected)
+        assert all(a.dtype == model.eps_r.dtype for a in actual)
+
+
+@pytest.mark.parametrize("graded,decay,feature", [
+    (False, False, "kerr_chi3"), (False, True, "kerr_chi3"),
+    (False, False, "aniso_eps"), (False, True, "aniso_inv_eps"),
+    (True, False, "aniso_eps"), (True, True, "aniso_eps"),
+    (False, False, "subpixel_smoothing"), (False, False, "conformal_weights"),
+    (False, False, "adjoint"), (False, False, "upml"),
+    (True, False, "sheet_impedance"), (True, True, "current_moments"),
+    (False, False, "tfsf"), (False, False, "waveguide_ports"),
+    (False, False, "design_occupancy"),
+])
+def test_low_level_component_conflicts(graded, decay, feature):
+    from rfx.nonuniform import run_nonuniform, run_nonuniform_until_decay
+    grid = scene(graded)._build_realized_grid()
+    a = jnp.ones(grid.shape)
+    m = apply_material_overrides(init_materials(grid.shape),
+                                 **{"sigma_override" if decay else "eps_override": Cells(a, a, a)})
+    runners = (run_nonuniform, run_nonuniform_until_decay) if graded else (rfx.run, rfx.run_until_decay)
+    args = dict(max_steps=1, check_interval=1) if decay else dict(n_steps=1)
+    if feature == "upml":
+        args["boundary"] = "upml"
+    elif feature == "adjoint":
+        args["gradient"] = "adjoint"
+    elif feature == "waveguide_ports":
+        args[feature] = [SimpleNamespace(normal_axis="x", u_lo=1, u_hi=4, v_lo=1, v_hi=4,
+                                         direction="+x")]
+    elif feature in ("aniso_eps", "aniso_inv_eps", "conformal_weights"):
+        args[feature] = (a, a, a)
+    else:
+        args[feature] = .1*a if feature == "kerr_chi3" else True
+    with pytest.raises(rfx.RfxUnsupported, match=f"(?=.*CellComponents)(?=.*{feature})"):
+        runners[decay](grid, m, **args)
+
+
+@pytest.mark.parametrize("field", ["design_box", "sigma", "eps_r"])
+def test_low_level_design_box_rejects_component_cells(field):
+    from rfx.simulation import DesignBoxSpec
+    grid = scene()._build_realized_grid()
+    m = init_materials(grid.shape)
+    a = jnp.full((2,)*3, 4.)
+    box = DesignBoxSpec((3, 5)*3, a)
+    if field == "design_box":
+        v = jnp.full(grid.shape, 4.)
+        m = apply_material_overrides(m, eps_override=Cells(v, v, v))
+    else:
+        box = box._replace(**{field: Cells(a, a, a)})
+    with pytest.raises(rfx.RfxUnsupported, match=f"(?=.*CellComponents)(?=.*{field})"):
+        rfx.run(grid, m, n_steps=1, design_box=box)
