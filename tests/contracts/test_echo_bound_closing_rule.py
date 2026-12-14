@@ -275,3 +275,44 @@ def test_sheet_scene_gets_the_bound_run_attaches(graded):
         warnings.simplefilter("ignore")
         result = sheet.run(n_steps=40, skip_preflight=True, compute_s_params=False)
     assert bound["tau_max"] == result.settling_echo_bound["tau_max"]
+
+
+def lorentz_sheet_port():
+    """A Lorentz block, a PEC sheet, a 3 GHz plane monitor and a lumped port in a closed box."""
+    from rfx.materials.lorentz import LorentzPole
+    sim = Simulation(freq_max=10e9, domain=(.030, .030, .015), dx=1e-3, boundary="pec",
+                     snap="declared")
+    w0 = 2 * np.pi * 8e9
+    sim.add_material("m", eps_r=2., lorentz_poles=[LorentzPole(omega_0=w0, delta=2 * np.pi * 1e9,
+                                                               kappa=w0**2)])
+    sim.add(Box((.002, .002, .002), (.028, .028, .006)), material="m")
+    sim.add(Box((.008, .008, .010), (.022, .022, .010)), material="pec")
+    sim.add_port(position=(.015, .015, .007), component="ez", impedance=50.,
+                 waveform=GaussianPulse(f0=5e9, bandwidth=1.0))
+    sim.add_dft_plane_probe(axis="z", coordinate=.012, component="ez",
+                            freqs=np.asarray([3e9]), name="plane")
+    return sim
+
+
+def test_port_scene_bound_includes_the_default_s_bins():
+    """The helper reads the S bins run() adds by default, so a monitor's bin cannot narrow the band."""
+    sim = lorentz_sheet_port()
+    bound = echo_delay_bound(sim._build_realized_grid(), sim=sim)
+    assert bound.get("reason") is None
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        result = sim.run(n_steps=40, skip_preflight=True)
+    assert bound["tau_max"] == result.settling_echo_bound["tau_max"]
+
+
+def test_waveguide_and_coaxial_ports_are_refused_by_name():
+    """Inputs only the runner builds are refused with the route that has them."""
+    guide = Simulation(12e9, (.02,) * 3, dx=.002, cpml_layers=8)
+    guide.add_waveguide_port(.006, direction="+x", f0=11e9, probe_offset=2, ref_offset=1)
+    reason = echo_delay_bound(guide._build_realized_grid(), sim=guide)["reason"]
+    assert "waveguide ports' group factor" in reason and "settling_echo_bound" in reason
+    coax = Simulation(domain=(.008, .008, .040), freq_max=40e9, boundary="cpml", dx=1e-3)
+    coax.add_coaxial_port((.004, .004, .020), face="top", pin_length=5e-3,
+                          waveform=GaussianPulse(f0=8e9, bandwidth=1.2))
+    reason = echo_delay_bound(coax._build_realized_grid(), sim=coax)["reason"]
+    assert "coaxial port's dielectric fill" in reason and "settling_echo_bound" in reason
