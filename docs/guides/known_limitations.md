@@ -738,8 +738,10 @@ After decimation, both windows can identify the same filtered image of a slow mo
 Before accepting a record, the settling check screens the last tenth of each
 identification window for unexplained high-frequency content at the original
 sampling rate. If that content could change a pass, it tries a wider identification
-once. A memory refusal or a still-material residual can leave the result
-undetermined after the run. In a synthetic case the retry recovered a 32.5 GHz
+once. The retry targets frequencies that contribute most to the estimated
+residual at the read bins. A memory refusal can leave the result undetermined
+after the run. If a residual remains after a successful fit, only the affected
+passing entries lose their verdict. In a synthetic case the retry recovered a 32.5 GHz
 line and a 1.021% share at 7.15 GHz, above the 1% limit.
 
 The finite residual spectrum is a diagnostic. It cannot bound every missing mode.

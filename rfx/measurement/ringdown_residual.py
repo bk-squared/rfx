@@ -18,6 +18,9 @@ class ResidualScreen:
         self.amount: dict[str, float] = {}
         self.peak: dict[str, float] = {}
         self.retry_hz = 0.
+        self.entries: set[str] = set()
+        self.owners: dict[str, str] = {}
+        self.suspect_records: set[str] = set()
 
     def observe(self, model, window, bins, names, scale):
         key = (model.n_ref, model.n_window)
@@ -48,16 +51,30 @@ class ResidualScreen:
                 raise ValueError("non-finite full-rate ring-down residual")
             if not np.any(spectrum):
                 continue
-            high_power = spectrum > 0
             with np.errstate(divide="ignore"):
-                value = dt * scale[col] * np.sum(spectrum[high_power] / distance[high_power])
+                weighted = np.divide(spectrum, distance, out=np.zeros_like(spectrum), where=spectrum > 0)
+            value = dt * scale[col] * np.sum(weighted)
             if value > self.amount.get(name, 0.):
                 self.amount[name] = float(value)
-                self.peak[name] = float(frequencies[spectrum.argmax()] + 1 / (count * dt))
+                self.peak[name] = float(frequencies[weighted.argmax()] + 1 / (count * dt))
 
-    def request(self, names):
-        for name in names:
-            self.retry_hz = max(self.retry_hz, self.peak.get(name, 0.))
+    def request(self, name):
+        self.retry_hz = max(self.retry_hz, self.peak[name])
+        self.suspect_records.add(self.owners[name])
+
+    def check_entry(self, entry, terms, share, bar):
+        """Only contributors at a threatened bin can set the retry frequency."""
+        if not terms:
+            return
+        crossing = share + sum(terms.values()) > bar
+        if not np.any(crossing):
+            return
+        count = sum(term > 0 for term in terms.values())
+        budget = (bar - share) / np.maximum(count, 1)
+        for name, term in terms.items():
+            if np.any(crossing & (term > budget)):
+                self.entries.add(entry)
+                self.request(name)
 
     def check_channels(self, names, dropped, drive_share, raw_dft, tail, alt, scale, bar):
         for col, name in enumerate(names):
@@ -66,10 +83,10 @@ class ResidualScreen:
             remaining = ((bar - drive_share) * raw_dft[:, col]
                          - np.maximum(abs(tail[:, col]), abs(alt[:, col])) * scale[col])
             if np.any(~dropped[:, col] & (self.amount[name] > remaining)):
-                self.request((name,))
+                self.request(name)
 
 
-def check_residual(attempt, freq_max, record_results, records):
+def check_residual(attempt, freq_max, record_results):
     """Run at most one wider fit. A failed check must survive quantity readers."""
     screen = ResidualScreen()
     result = attempt(freq_max, screen)
@@ -79,14 +96,16 @@ def check_residual(attempt, freq_max, record_results, records):
     limit = max(freq_max, screen.retry_hz)
     screen = ResidualScreen(screen.edges)
     result = attempt(limit, screen)
-    if result.status == 'undetermined' or (screen.retry_hz and (
-            result.status == 'pass' or 'pass' in (result.status_per_entry or {}).values())):
-        reason = f"cannot judge: full-rate residual after ring-down identification up to {limit:.12g} Hz"
-        entries = result.status_per_entry
-        if entries:
-            entries = {key: 'undetermined' if status == 'pass' else status for key, status in entries.items()}
-        if record_results is not None:
-            record_results.update((name, float('nan')) for name, _ in records)
-        return result._replace(status='undetermined', db=float('nan'), status_per_entry=entries,
-                               reason='; '.join(filter(None, (reason, result.reason))))
-    return result
+    if not screen.retry_hz or (not screen.entries and result.status != 'pass'):
+        return result
+    entries = result.status_per_entry
+    if screen.entries:
+        entries = {key: 'undetermined' if key in screen.entries else status
+                   for key, status in entries.items()}
+    if record_results is not None:
+        record_results.update((name, float('nan')) for name in screen.suspect_records)
+    reason = f"cannot judge: full-rate residual after ring-down identification up to {limit:.12g} Hz"
+    if screen.entries:
+        reason += " for " + ", ".join(sorted(map(str, screen.entries)))
+    return result._replace(status='undetermined', db=float('nan'), status_per_entry=entries,
+                           reason='; '.join(filter(None, (reason, result.reason))))

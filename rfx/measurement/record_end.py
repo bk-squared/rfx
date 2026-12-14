@@ -860,6 +860,7 @@ def _channel_tail_attempt(records, dt, source_end, freqs, *, identification: Ide
                 filtered.append((name, array[:, active]))
                 keys.extend(key for key, keep in zip(column_keys, active) if keep)
                 channel_names.extend(value for value, keep in zip(names, active) if keep)
+                _screen.owners.update((channel, name) for channel in names)
             group = filtered
             y = np.concatenate([array for _, array in group], axis=1)
             if y.shape[1] == 0:
@@ -1034,7 +1035,7 @@ def record_end_error(records, dt, source_end, freqs, *, identification: Identifi
             known_drives=drives, n_record=n_record, scale_groups=scale_groups,
             _channel_labels=_channel_labels, reader=reader, screen=screen)
 
-    return check_residual(attempt, freq_max, _record_results, records)
+    return check_residual(attempt, freq_max, _record_results)
 
 
 _channel_tail_witness = record_end_error
@@ -1104,7 +1105,7 @@ def _record_end_attempt(records, dt, source_end, freqs, *, identification, freq_
     reasons = []
     for entry, operands in reader['entries'].items():
         error, other, kappa, floor = (np.zeros(bins.size) for _ in range(4))
-        extra = np.zeros(bins.size)
+        extra = {}
         for weights in operands:
             q = sum(w * spectra[name] for name, w in weights.items())
             numerator = sum(abs(w) * abs(aligned_tails[name][0])
@@ -1112,9 +1113,10 @@ def _record_end_attempt(records, dt, source_end, freqs, *, identification, freq_
             alternate = sum(abs(w) * abs(aligned_tails[name][1])
                             for name, w in weights.items() if name not in skip)
             with np.errstate(divide='ignore', invalid='ignore'):
-                if screen.amount:
-                    extra += sum(abs(w) * residual[name] for name, w in weights.items()
-                                 if name not in skip) / abs(q)
+                for name, w in weights.items():
+                    if name in screen.amount and name not in skip:
+                        term = np.where(np.asarray(w) != 0, abs(w) * residual[name] / abs(q), 0.)
+                        extra[name] = extra.get(name, 0.) + term
                 error += numerator / abs(q)
                 other += alternate / abs(q)
                 kappa += sum(abs(w) * abs(spectra[name]) for name, w in weights.items()) / abs(q)
@@ -1140,8 +1142,8 @@ def _record_end_attempt(records, dt, source_end, freqs, *, identification, freq_
                             'the record cannot tell an isolated port from a wave that has not arrived')
         if entry_reason:
             reasons.append(f'{entry}: {entry_reason}')
-        if status == 'pass' and np.any(np.maximum(error, other) + extra > _MINUS_40_DB_AMPLITUDE):
-            screen.request(name for weights in operands for name in weights if name not in skip)
+        if status == 'pass':
+            screen.check_entry(entry, extra, np.maximum(error, other), _MINUS_40_DB_AMPLITUDE)
         statuses[entry] = status
     if not statuses:
         return result._replace(status='undetermined', db=float('nan'), reason='no S reader entries')
