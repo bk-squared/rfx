@@ -74,6 +74,9 @@ from rfx.measurement.wavelet import _wavelet_basis, _wavelet_coefficients
 def admit_forward_adjoint(sim, *, distributed, ringdown, design_box, design_eps,
                           other_overrides, port_s11_freqs, design_sigma=None):
     """Refuse inputs outside the first implementation before lane dispatch."""
+    from rfx.core.yee import CellComponents
+    if any(isinstance(v, CellComponents) for v in other_overrides):
+        raise RfxUnsupported("gradient='adjoint' cannot take CellComponents. Use gradient='autodiff'.")
     if design_sigma is not None:
         raise NotImplementedError(
             "gradient='adjoint' refuses design_sigma_override: "

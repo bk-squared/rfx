@@ -67,6 +67,8 @@ OPERANDS = {
         ("eps_r", 1, "permittivity", (OperandKind.EPS,)),
         ("sigma", 0, "conductivity", (OperandKind.SIGMA,)),
         ("mu_r", 1, "permeability", (OperandKind.MU,)),
+        ("eps_r_cells_xyz.*", 1, "cell permittivity", (OperandKind.EPS,)),
+        ("sigma_cells_xyz.*", 0, "cell conductivity", (OperandKind.SIGMA,)),
         ("sigma_lumped.*", 0, "lumped conductivity", (OperandKind.PORT_STAMP, OperandKind.RLC)),
         ("eps_r_lumped.*", 0, "lumped permittivity", (OperandKind.PORT_STAMP, OperandKind.RLC)),
         ("mu_r_wire.*", 0, "wire permeability", (OperandKind.PEC_WIRE,)),

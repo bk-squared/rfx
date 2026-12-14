@@ -58,6 +58,9 @@
     "CWSource": {
       "kind": "class"
     },
+    "CellComponents": {
+      "kind": "class"
+    },
     "CoaxialPlaneSourceSpec": {
       "kind": "class"
     },

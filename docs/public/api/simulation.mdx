@@ -281,6 +281,28 @@ def loss(eps_slab):
 print(jax.grad(loss)(3.0))
 ```
 
+### CellComponents
+
+`rfx.CellComponents(x, y, z)` holds three arrays of shape `grid.shape`.
+In `forward()`, each E edge takes its own component's values from the
+four incident cells, weighted by their transverse areas. Use relative
+permittivity for `eps_override` and S/m for `sigma_override`.
+The two inputs are independent. Either can also take one array or be omitted.
+
+```python
+import rfx
+
+one = jnp.ones(grid.shape)
+eps = rfx.CellComponents(2.5 * one, 2.5 * one, 1.6 * one)
+sigma = rfx.CellComponents(0.02 * one, 0.02 * one, 0.01 * one)
+result = sim.forward(eps_override=eps, sigma_override=sigma, n_steps=300)
+```
+
+This named tuple is a JAX pytree. You can differentiate each array on a
+single device with a uniform or graded mesh. Bare tuples and lists are
+refused for whole-grid overrides. A `design_sigma_override` tuple supplies
+edge conductivities directly inside a design box. It skips the cell mean.
+
 | Input | What it differentiates |
 |---|---|
 | `eps_override`, `sigma_override`, `mu_r_override` | whole-grid material arrays, shape `grid.shape`; they replace the registered materials everywhere |

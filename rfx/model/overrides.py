@@ -8,7 +8,7 @@ window's held edges and explicitly per-edge conductivity are resolved by
 """
 import jax.numpy as jnp
 
-from rfx.core.yee import MaterialArrays, lumped_total, map_lumped
+from rfx.core.yee import CellComponents, MaterialArrays, lumped_total, map_lumped
 
 
 def apply_material_overrides(materials, *, eps_override=None,
@@ -25,8 +25,9 @@ def apply_material_overrides(materials, *, eps_override=None,
 
     Whole-grid callers own no stamps yet. Their replaced cell total loses
     its matching lumped record; ``keep_lumped`` preserves the waveguide
-    extractor's existing record policy. No copy or arithmetic is performed
-    on a whole-grid override, including a traced or x-sharded input.
+    extractor's existing record policy. One-array inputs retain their
+    original buffers. CellComponents uses a common dtype per property.
+    The drawn array retains shape and dtype for source and stamp allocation.
 
     ``judge=(lorentz_spec, grid[, debye_spec])`` judges pole stability on the
     overridden cells: assembly judged the declared cells, and an override can
@@ -72,9 +73,19 @@ def apply_material_overrides(materials, *, eps_override=None,
 
     if eps_override is None and sigma_override is None and mu_r_override is None:
         return materials
+
+    def replacement(name, value):
+        if value is None:
+            return {}
+        if isinstance(value, CellComponents):
+            dtype = jnp.result_type(*value)
+            return {name + "_cells_xyz": CellComponents(*(jnp.asarray(v, dtype) for v in value)),
+                    name: getattr(materials, name).astype(dtype)}
+        return {name: value, name + "_cells_xyz": None}
+
     out = materials._replace(
-        eps_r=eps_override if eps_override is not None else materials.eps_r,
-        sigma=sigma_override if sigma_override is not None else materials.sigma,
+        **replacement("eps_r", eps_override),
+        **replacement("sigma", sigma_override),
         mu_r=mu_r_override if mu_r_override is not None else materials.mu_r,
         eps_r_lumped=(None if eps_override is not None and not keep_lumped
                       else materials.eps_r_lumped),

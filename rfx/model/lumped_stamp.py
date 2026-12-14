@@ -150,9 +150,14 @@ def _stamp_lumped(materials, cell, value, component, total_name, record_name):
     if own is None:
         own = jnp.zeros_like(total)
     parts[axis] = own.at[i, j, k].add(value)
-    return materials._replace(**{
-        total_name: total.at[i, j, k].add(value),
-        record_name: tuple(parts)})
+    updates = {record_name: tuple(parts)}
+    field = total_name + "_cells_xyz"
+    cells = getattr(materials, field, None)
+    if cells is None:
+        updates[total_name] = total.at[i, j, k].add(value)
+    else:
+        updates[field] = type(cells)(*(v.at[i, j, k].add(value) for v in cells))
+    return materials._replace(**updates)
 
 
 def stamp_lumped_sigma(materials, cell, value, component):

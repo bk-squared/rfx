@@ -193,7 +193,8 @@ def refuse_subluminal_cells(materials, grid, dt=None, *, budget=None, periodic=N
                 if periodic is None else periodic)
     widths = budget.cells
     pads = tuple(getattr(grid, f'pad_{a}_lo', 0) for a in 'xyz')
-    eps = materials.eps_r
+    from rfx.core.yee import electric_cells
+    eps = electric_cells(materials, "eps_r")
     mu = getattr(materials, 'mu_r', None)
     box_eps = None if design_box is None else design_box.eps_r
     factor = 1.
@@ -539,7 +540,7 @@ def _passive_debye(record):
     return sigma >= 0 and all(de >= 0 and tau > 0 for de, tau in zip(flat[::2], flat[1::2]))
 
 
-def judge_pole_sets(records, dt, budget, *, grid_kind, in_program=True):
+def judge_pole_sets(records, dt, budget, *, grid_kind, in_program=True, component=None):
     """Judge concrete values; stage checks only in single-device programs.
 
     Out of program (multi-device) the members of an eager ``jax.vmap`` are judged
@@ -587,8 +588,11 @@ def judge_pole_sets(records, dt, budget, *, grid_kind, in_program=True):
                 names += "; " + ", ".join(
                     f"LorentzPoleMap corner {int(i)} kappa_max at {tuple(float(x) for x in position)} m"
                     for i, position in corners)
+            label = "Lorentz/Drude poles"
+            if component is not None:
+                label = f"CellComponents E{component} " + (label if n_lorentz else "Debye poles")
             raise ValueError(
-                f"Lorentz/Drude poles {names} on {count} cells, eps_low={eps:.6g}, "
+                f"{label} {names} on {count} cells, eps_low={eps:.6g}, "
                 f"sigma_low={low:.6g}, sigma_high={high:.6g}: unstable at this model's time step "
                 f"dt = {step:.6g} s; growth per step = {growth:.9g}; {limit}. To run: {remedy}.")
 
@@ -611,6 +615,15 @@ def refuse_unstable_cells(materials, lorentz_spec, dt, budget, *, grid_kind, deb
                           in_program=True):
     """Judge whole-cell pole patterns, retaining the legacy entry point."""
     if (lorentz_spec is None and debye_spec is None) or budget is None:
+        return
+    from rfx.core.yee import electric_cells
+    if any(getattr(materials, f, None) is not None for f in ("eps_r_cells_xyz", "sigma_cells_xyz")):
+        for axis in range(3):
+            pair = materials._replace(eps_r=electric_cells(materials, "eps_r", axis),
+                                      sigma=electric_cells(materials, "sigma", axis),
+                                      eps_r_cells_xyz=None, sigma_cells_xyz=None)
+            judge_pole_sets(pole_set_extremes(pair, lorentz_spec, debye_spec=debye_spec),
+                            dt, budget, grid_kind=grid_kind, in_program=in_program, component="xyz"[axis])
         return
     judge_pole_sets(pole_set_extremes(materials, lorentz_spec, debye_spec=debye_spec),
                     dt, budget, grid_kind=grid_kind, in_program=in_program)

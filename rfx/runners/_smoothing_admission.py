@@ -60,6 +60,9 @@ def refuse_forward_smoothing(sim, *, subpixel_smoothing,
                              eps_override, pec_occupancy, design_occupancy):
     """Admit smoothing only on forward lanes that carry the tensor."""
     from rfx.runners._admission import refuse_smoothing_overrides
+    if subpixel_smoothing and isinstance(eps_override, (tuple, list)):
+        raise RfxUnsupported("subpixel_smoothing cannot take CellComponents or a sequence for "
+                             "eps_override. Omit smoothing and use rfx.CellComponents.")
     admit_full_tensor(sim, subpixel_smoothing)
     from rfx.model.tensor_operands import refuse_full_tensor_conformal
     faces = sim._boundary_spec.conformal_faces()

@@ -20,7 +20,7 @@ from rfx.core.jax_utils import is_tracer
 from rfx.core.yee import (
     MaterialArrays, add_film, add_lumped_eps, cell_owned_component_materials,
     component_h_materials, edge_averaged_materials, edge_mean_components,
-    lumped_components, lumped_total, permittivity_without_lumped,
+    lumped_components, permittivity_without_lumped, volume_cells, CellComponents,
 )
 from rfx.geometry.csg import Box, _grid_coords
 from rfx.geometry.cross_section import realize_sections
@@ -773,7 +773,9 @@ def realize_components(cells, grid, *, periodic, view=None, dt=None, budget=None
         if view.globals.get("pole_sets_judged") is not True:
             raise ValueError("slab Lorentz materials require pole_set_extremes / "
                              "combine_pole_extremes / judge_pole_sets before realization")
-    if view is None and lorentz_spec is not None and (grid is not None or budget is not None):
+    diagonal = materials.eps_r_cells_xyz is not None or materials.sigma_cells_xyz is not None
+    if view is None and (lorentz_spec is not None or (diagonal and debye_spec is not None)) and (
+            grid is not None or budget is not None):
         admission_budget = courant_budget(grid) if grid is not None else budget
         refuse_unstable_cells(materials, lorentz_spec, grid.dt if grid is not None else dt,
                               admission_budget,
@@ -786,10 +788,7 @@ def realize_components(cells, grid, *, periodic, view=None, dt=None, budget=None
     materials = materials._replace(components=None)
     eps_lumped = lumped_components(materials.eps_r_lumped)
     sigma_lumped = lumped_components(materials.sigma_lumped)
-    sigma_volume = materials.sigma
-    sigma_stamp = lumped_total(sigma_lumped)
-    if sigma_stamp is not None:
-        sigma_volume = sigma_volume - sigma_stamp
+    sigma_volume = volume_cells(materials, "sigma")
     electric_widths = electric_cell_sizes(grid)
     if view is not None and electric_widths is not None:
         electric_widths = (None if electric_widths[0] is None else
@@ -815,7 +814,7 @@ def realize_components(cells, grid, *, periodic, view=None, dt=None, budget=None
     sigma_update = tuple(s if p is None else s + p for s, p in zip(sigma, sigma_lumped))
     sigma_update = add_film(sigma_update, materials)
     mu_update = tuple(m if p is None else m + p for m, p in zip(mu, mu_wire))
-    upml_eps, upml_sigma = cell_owned_component_materials(materials)
+    upml_eps, upml_sigma = ((), ()) if diagonal else cell_owned_component_materials(materials)
     return ComponentMaterials(
         eps, sigma, mu, eps_lumped, sigma_lumped, mu_wire,
         eps_update, sigma_update, mu_update, upml_eps, upml_sigma,
@@ -873,7 +872,8 @@ def validate_components(materials, *, periodic, grid=None, view=None):
     components = materials.components
     if components.periodic != tuple(periodic):
         raise ValueError("realized material periodic flags differ from the kernel")
-    for name in ("eps_r", "sigma", "mu_r", "sigma_lumped", "eps_r_lumped", "mu_r_wire", "sigma_film"):
+    for name in ("eps_r", "sigma", "mu_r", "sigma_lumped", "eps_r_lumped", "mu_r_wire", "sigma_film",
+                 "eps_r_cells_xyz", "sigma_cells_xyz"):
         if getattr(components.cells_view, name, None) is not getattr(materials, name, None):
             raise ValueError(f"stale realized material: {name} cell array changed")
     if grid is not None and components.grid_key and components.grid_key != _component_grid_key(grid, view):
@@ -1159,9 +1159,13 @@ def electric_materials_traced(materials):
     """Whether a source coefficient depends on a traced volume, film or attached tensor."""
     tensor = getattr(getattr(materials, "components", None), "tensor", None)
     return any(is_tracer(part) for part in jax.tree_util.tree_leaves(
-        (materials.eps_r, materials.sigma, materials.sigma_film, tensor)))
+        (materials.eps_r, materials.sigma, materials.sigma_film, tensor,
+         materials.eps_r_cells_xyz, materials.sigma_cells_xyz)))
 
 
 def volume_eps_mu(materials):
     """Cell eps_r * mu_r of the volume medium (a lumped capacitor stamp is not a medium)."""
-    return permittivity_without_lumped(materials) * materials.mu_r
+    eps = permittivity_without_lumped(materials)
+    if isinstance(eps, CellComponents):
+        return jnp.maximum(jnp.maximum(eps.x, eps.y), eps.z) * materials.mu_r
+    return eps * materials.mu_r
