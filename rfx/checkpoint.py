@@ -161,7 +161,8 @@ def load_snapshots(path: str | Path) -> tuple[dict[str, np.ndarray], dict]:
     -------
     snapshots : dict mapping component name to numpy array
     metadata : dict
-        File attributes; ``metadata["axes"]`` holds the
+        The saved snapshot interval takes precedence over the grid step
+        in ``metadata["dt"]``. The optional ``metadata["axes"]`` holds the
         ``{component: SnapshotAxes}`` saved with ``axes=``, when there are
         any.
     """
@@ -175,7 +176,8 @@ def load_snapshots(path: str | Path) -> tuple[dict[str, np.ndarray], dict]:
 
         if "grid" in f:
             g = f["grid"]
-            metadata.update({k: g.attrs[k] for k in g.attrs})
+            for key, value in g.attrs.items():
+                metadata.setdefault(key, value)
             if "shape" in metadata:
                 metadata["shape"] = tuple(metadata["shape"])
 

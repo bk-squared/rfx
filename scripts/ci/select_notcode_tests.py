@@ -160,7 +160,7 @@ def select_contracts(paths: Iterable[str], root: Path) -> list[str] | None:
         data = json.loads((root / ".contract_readers.json").read_text(encoding="utf-8"))
     except (OSError, ValueError, RecursionError):
         return None
-    if not isinstance(data, dict) or type(data.get("version")) is not int or data["version"] != 3:
+    if not isinstance(data, dict) or type(data.get("version")) is not int or data["version"] != 4:
         return None
     blobs = data.get("blobs")
     if not _valid_blobs(blobs):
@@ -190,22 +190,38 @@ def select_contracts(paths: Iterable[str], root: Path) -> list[str] | None:
         return digest(f"blob {len(source)}\0".encode() + source).hexdigest() == blob
 
     changed = {path for path in paths if path and not is_code_path(path)}
-    targets = set(changed)
     resolved_root = root.resolve()
+    inventory = {
+        file.relative_to(root).as_posix() for file in (root / "tests/contracts").rglob("*.py")
+        if file.is_file()
+    }
+    inventory.update(name for name in ("conftest.py", "tests/conftest.py") if (root / name).is_file())
+    if (not inventory or inventory != blobs.keys() or not readers.keys() <= inventory
+            or not all(matches(name, blob) for name, blob in blobs.items())):
+        return None
+
+    covered = {path for items in readers.values() for path in items if path != "./"}
+    targets = set()
     for path in changed:
-        resolved = (resolved_root / path).resolve()
+        aliases = {path}
+        try:
+            resolved = (resolved_root / path).resolve()
+        except (OSError, RuntimeError):
+            return None
         if resolved.is_relative_to(resolved_root):
-            targets.add(resolved.relative_to(resolved_root).as_posix())
-    targets.update({parent.as_posix() + "/" for path in targets for parent in Path(path).parents})
+            aliases.add(resolved.relative_to(resolved_root).as_posix())
+        parents = {parent.as_posix() + "/" for name in aliases for parent in Path(name).parents}
+        if covered.isdisjoint(aliases | parents):
+            return None
+        targets.update(aliases | parents)
+
     selected = []
-    for file in (root / "tests/contracts").rglob("*.py"):
-        if not file.is_file() or not (file.name.startswith("test_") or file.name.endswith("_test.py")):
+    for name in inventory:
+        file = root / name
+        if not (file.name.startswith("test_") or file.name.endswith("_test.py")):
             continue
-        name = file.relative_to(root).as_posix()
-        if name in readers and name in blobs and targets.isdisjoint(readers[name]):
-            if matches(name, blobs[name]) and all(
-                matches(path, blob) for path, blob in dependencies[name].items()
-            ):
+        if name in readers and targets.isdisjoint(readers[name]):
+            if all(matches(path, blob) for path, blob in dependencies[name].items()):
                 literals = _literal_paths(_candidates(ast.parse(file.read_bytes())), root, changed)
                 if not any(path == reader or directory and path.startswith(reader + "/")
                            for reader, directory in literals for path in changed):

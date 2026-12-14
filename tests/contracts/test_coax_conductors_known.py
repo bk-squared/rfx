@@ -53,7 +53,7 @@ def test_transition_restored_state_and_board_readers(monkeypatch, overlap, offse
     import rfx.probes.msl_wave_decomp as probe
     import tests._coax_msl_instrument_fixture as fixture
 
-    monkeypatch.setattr(fixture, 'DOMAIN', (12.5e-3, 3.6e-3, 3.9e-3))
+    monkeypatch.setattr(fixture, 'DOMAIN', (12.5e-3, 3.6e-3, fixture.DOMAIN[2]))
     sim = fixture.build_instrument_junction()
     sim._coaxial_ports[0] = sim._coaxial_ports[0]._replace(
         position=(fixture.FEED_X-offset*fixture.DX, fixture.Y_C, fixture.GROUND))
@@ -61,6 +61,7 @@ def test_transition_restored_state_and_board_readers(monkeypatch, overlap, offse
     calls = []
     declared = calculators.coax_declared_conductors
     stamp = coax.stamp_coaxial_line
+    from rfx.model.coax_shield import shield_coax_end
     resistor = coax.stamp_coaxial_annular_resistor
     source = coax.build_coaxial_tem_plane_source_specs
     setup = msl.setup_msl_port
@@ -79,10 +80,16 @@ def test_transition_restored_state_and_board_readers(monkeypatch, overlap, offse
                     junction=kwargs['z_hi_index']+1)
         return result
 
+    def shield(*args, **kwargs):
+        calls.append('shield')
+        result = shield_coax_end(*args, **kwargs)
+        seen.update(shield=result, shield_cells=result[1].copy())
+        return result
+
     def stamp_arguments(kwargs):
         assert kwargs['shell_inner_radius'] is seen['stamp'][1]
-        assert kwargs['pec_cell_mask'] is seen['stamp'][2]
-        np.testing.assert_array_equal(kwargs['pec_cell_mask'], seen['stamp_cells'])
+        assert kwargs['pec_cell_mask'] is seen['shield'][1]
+        np.testing.assert_array_equal(kwargs['pec_cell_mask'], seen['shield_cells'])
 
     def load(*args, **kwargs):
         calls.append('resistor')
@@ -116,7 +123,7 @@ def test_transition_restored_state_and_board_readers(monkeypatch, overlap, offse
         calls.append('trace')
         assert edges is seen['board'].pec_edges, 'trace reader needs board-only edges'
         result = trace(edges, *args, **kwargs)
-        TRACE_LO_AND_UPPER_PLANES = (36, 36)
+        TRACE_LO_AND_UPPER_PLANES = (211, 211)
         assert result == TRACE_LO_AND_UPPER_PLANES
         return result
 
@@ -126,18 +133,19 @@ def test_transition_restored_state_and_board_readers(monkeypatch, overlap, offse
         assert record.conductors is root
         assert kwargs['pec_edge_masks'] is root.pec_edges
         assert root.materials is materials
-        assert calls == ['stamp', 'resistor', 'source', 'validate', 'setup', 'trace']
+        assert calls == ['stamp', 'shield', 'resistor', 'source', 'validate', 'setup', 'trace']
         for field in ('eps_r', 'sigma'):
             np.testing.assert_array_equal(getattr(root.materials, field), getattr(seen['final'], field))
         k = seen['junction']
-        assert k == 33
+        assert k == 208
         entities = {e.entity_id.rsplit('/', 1)[1]: e for e in root.stamped_entities}
         recorded = {e.label.rsplit('/', 1)[1]: e for e in record.entities if e.provenance == 'coax stamp'}
-        stamped = entities['shell'].cells | entities['pin'].cells
-        np.testing.assert_array_equal(stamped, seen['stamp_cells'])
+        stamped = np.logical_or.reduce([e.cells for e in entities.values()
+            if e.entity_id.endswith(('/pin', '/shell')) or '/cap/' in e.entity_id])
+        np.testing.assert_array_equal(stamped, seen['shield_cells'])
         assert stamped[:, :, k:].sum() == 0
         i, j, _ = grid.position_to_index((fixture.FEED_X, fixture.Y_C, fixture.GROUND))
-        assert entities[overlap].cells[i, j, :k].sum() == 23
+        assert entities[overlap].cells[i, j, :k].sum() == (190 if overlap == 'pin' else 198)
         for name, entity in entities.items():
             np.testing.assert_array_equal(recorded[name].mask, entity.cells)
             assert entity.cells[:, :, k:].sum() == 0
@@ -155,6 +163,7 @@ def test_transition_restored_state_and_board_readers(monkeypatch, overlap, offse
 
     monkeypatch.setattr(calculators, 'coax_declared_conductors', board)
     monkeypatch.setattr(coax, 'stamp_coaxial_line', line)
+    monkeypatch.setattr('rfx.model.coax_shield.shield_coax_end', shield)
     monkeypatch.setattr(coax, 'stamp_coaxial_annular_resistor', load)
     monkeypatch.setattr(coax, 'build_coaxial_tem_plane_source_specs', tem)
     monkeypatch.setattr(msl, 'setup_msl_port', setup_msl)
@@ -241,8 +250,8 @@ def test_skip_preflight_forms_sheet_rows_once_and_hands_the_kernel_its_edges(mon
 def test_traced_stamp_leaves_public_geometry_and_eager_s_concrete():
     from rfx.sources.coaxial_port import stamp_coaxial_line
 
-    sim = Simulation(freq_max=10e9, domain=(.01, .01, .01), dx=.0005,
-                     boundary='cpml', snap='declared')
+    sim = Simulation(freq_max=10e9, domain=(.01, .01, .060), dx=.0005,
+                     boundary='cpml', cpml_layers=4, snap='declared')
     sim.add_coaxial_port((.005, .005, .005), face='top')
     declared = sim.realized_geometry()
     grid = declared.conductors.grid
@@ -263,7 +272,7 @@ def test_traced_stamp_leaves_public_geometry_and_eager_s_concrete():
     arrays = [*record.edge_masks, record.materials.eps_r, record.materials.sigma]
     _measure('traced', 'concrete_arrays', sum(isinstance(a, np.ndarray) for a in arrays), len(arrays))
     assert all(isinstance(a, np.ndarray) for a in arrays)
-    result = sim.compute_coaxial_line_reflection(termination='short', n_steps=16,
-        freqs=np.array([8e9]), probe_count=3, probe_start_cells=2, probe_spacing_cells=2)
+    result = sim.compute_coaxial_line_reflection(termination='short', n_steps=1200,
+        freqs=np.array([8e9]), probe_count=12)
     _measure('traced', 'eager_S11_finite', int(np.isfinite(np.asarray(result.s11)).all()), 1)
     assert np.isfinite(np.asarray(result.s11)).all()
