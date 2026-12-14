@@ -248,3 +248,30 @@ def test_each_coverage_demoted_row_uses_its_own_window():
     assert row['status_per_entry'] == {'short': 'undetermined', 'long': 'pass'}
     assert row['groups'][0]['status'] == 'undetermined'
     assert row['groups'][1]['status'] == 'pass'
+
+
+def plate_box(plate, graded):
+    """A 48 mm PEC plate in a closed 120 mm box, drawn as a sheet or one cell thick."""
+    kwargs = dict(dz_profile=np.full(40, 3e-3)) if graded else {}
+    sim = Simulation(freq_max=6e9, domain=(.12, .12, .12), dx=3e-3, boundary="pec",
+                     snap="declared", **kwargs)
+    top = .060 if plate == "sheet" else .063
+    sim.add(Box((.036, .036, .060), (.084, .084, top)), material="pec")
+    sim.add_source(position=(.06, .06, .030), component="ez",
+                   waveform=GaussianPulse(f0=3e9, bandwidth=1.0))
+    sim.add_probe(position=(.045, .06, .090), component="ez")
+    return sim
+
+
+@pytest.mark.parametrize("graded", [False, True])
+def test_sheet_scene_gets_the_bound_run_attaches(graded):
+    """A record sized from the helper on a PEC-sheet scene uses run()'s own bound."""
+    sheet = plate_box("sheet", graded)
+    bound = echo_delay_bound(sheet._build_realized_grid(), sim=sheet)
+    assert bound.get("reason") is None
+    volume = plate_box("volume", graded)
+    assert bound["tau_max"] == echo_delay_bound(volume._build_realized_grid(), sim=volume)["tau_max"]
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        result = sheet.run(n_steps=40, skip_preflight=True, compute_s_params=False)
+    assert bound["tau_max"] == result.settling_echo_bound["tau_max"]

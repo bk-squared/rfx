@@ -74,7 +74,7 @@ def echo_delay_bound(grid, *, sim=None, materials=None, freqs=None, waveguide_po
     from rfx.measurement.echo_bound import realized_echo_bound, runner_echo_bound
     try:
         if sim is not None:
-            materials, debye, lorentz, *_ = sim._assemble_materials(grid)
+            materials, debye, lorentz, *_ = sim._assemble_materials(grid, pec_sheets=[], pec_wires=[])
             from rfx.measurement.read_bins import declared_read_bins
             return runner_echo_bound(sim, grid, materials, freqs=declared_read_bins(sim, freqs, waveguide_ports=waveguide_ports),
                 debye=debye, lorentz=lorentz, waveguide_ports=waveguide_ports)
