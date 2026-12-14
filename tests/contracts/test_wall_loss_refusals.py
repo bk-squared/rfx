@@ -16,7 +16,7 @@ API_ROWS = ["selector-none", "selector-both", "sigma-zero", "sigma-negative", "f
 LANE_ROWS = ["optimize-uniform", "optimize-graded", "gradient-check", "topology", "material-fit", "vmap-scan",
              "coax-msl", "mixed-msl-junction", "ad-memory", "distributed-v2", "distributed-entry-run",
              "distributed-entry-forward", "distributed-nu-forward", "distributed-dispatch-run", "distributed-dispatch-forward",
-             "subgrid-dispatch", "subgrid-run", "waveguide-and-multimode", "lumped-scan-and-eager-port-probe",
+             "subgrid-dispatch", "subgrid-run", "waveguide-and-multimode", "distributed-lumped-scan",
              "current-moments", "upml", "kottke", "kottke-forward", "conformal", "traced-mesh", "solid-cpml-pad",
              "debye-overlap", "lorentz-overlap", "drude-overlap", "shape-sheet", "face-cpml-pad"]
 
@@ -102,9 +102,10 @@ def lane_call(row, monkeypatch):
         return lambda: sim.run(n_steps=1, compute_s_params=False, skip_preflight=True)
     if row == "waveguide-and-multimode":
         return lambda: sim.compute_waveguide_s_matrix(n_steps=1, skip_preflight=True)
-    if row == "lumped-scan-and-eager-port-probe":
+    if row == "distributed-lumped-scan":
         from rfx.probes.sparam_driver import compute_lumped_wire_s_matrix_via_scan
-        return lambda: compute_lumped_wire_s_matrix_via_scan(sim, np.array([8e9]), n_steps=1)
+        return lambda: compute_lumped_wire_s_matrix_via_scan(sim, np.array([8e9]), n_steps=1,
+                                                             devices=jax.devices())
     if row == "current-moments":
         from rfx.current_moments import monitor_for_simulation
         sim.add_current_moment_monitor((.003,)*3, (.009,)*3, .003, np.array([8e9]))
