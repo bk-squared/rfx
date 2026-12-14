@@ -113,7 +113,7 @@ def cavity(n, te, duration=3.1e-9):
     def record(values, scalar=False):
         background = jnp.where(below, values[6] if values.shape[0] > 6 else 10., 1.)
         eps = CellComponents(*(field(v, background) for v in values[:3]))
-        sigma = CellComponents(*(field(v, 0.) for v in values[3:]))
+        sigma = CellComponents(*(field(v, 0.) for v in values[3:6]))
         data = sim.forward(eps_override=eps.x if scalar else eps, sigma_override=None if scalar else sigma,
                            n_steps=steps, checkpoint=False, skip_preflight=True).time_series
         if te:
