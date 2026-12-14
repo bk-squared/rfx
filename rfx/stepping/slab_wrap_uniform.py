@@ -27,8 +27,9 @@ def _eager_cpu_linearization(materials, mesh):
     beyond the cross-trace tolerance. A plain call, JVP or outer JIT keeps
     its usual scalar spacing on both paths.
     """
+    from rfx.backend import backend_class
     from rfx.core.jax_utils import is_tracer
-    return mesh.devices.flat[0].platform == 'cpu' and any(
+    return backend_class(mesh.devices.flat[0].platform).name == 'cpu' and any(
         is_tracer(getattr(a, 'tangent', None)) and not is_tracer(a.primal)
         for a in jax.tree.leaves(materials))
 
