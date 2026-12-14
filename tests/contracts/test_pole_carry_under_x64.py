@@ -63,13 +63,14 @@ def test_multi_device_graded_carry_follows_fields_under_x64(declaration, entry):
 
 def test_graded_debye_decay_uses_float32_under_x64():
     from rfx.materials import debye
+    from rfx.stepping.pole_support import local_factor
 
     update = debye.debye_e_component
     products = set()
 
-    def observe(coeffs, c, e_old, curl, p, *args, **kwargs):
-        products.add((coeffs.alpha * p).dtype)
-        return update(coeffs, c, e_old, curl, p, *args, **kwargs)
+    def observe(coeffs, c, e_old, curl, p, fdtype=None, pdtype=None, box=None):
+        products.add((local_factor(coeffs.alpha, box) * p).dtype)
+        return update(coeffs, c, e_old, curl, p, fdtype, pdtype, box)
 
     with patch.object(debye, 'debye_e_component', observe):
         for path in ('graded', 'multi-device-graded'):
