@@ -73,6 +73,8 @@ STATUS_TRACED_POLE_STEP_RANK = 6
 STATUS_TRACED_FIT_NONFINITE = 7
 STATUS_JOINT_CAPACITY = 8
 STATUS_JOINT_BASIS_RANK = 9
+STATUS_PENCIL_MEMORY = 10
+STATUS_RESIDUE_MEMORY = 11
 
 
 def working_dtypes():
@@ -105,9 +107,9 @@ def host_poles(identify_window, window, k_max, dt, freqs):
     ``stop_gradient``-ed here. Returns ``s (k_max,)`` in the working complex
     dtype (the real poles first, then inert ones, ``lambda = 0.5`` per step),
     ``mask (k_max,)`` in int32, ``status`` (int32):
-    :data:`STATUS_OK`, :data:`STATUS_FAILED` (the identification raised) or
-    :data:`STATUS_OVER_BUDGET` (more than ``k_max`` poles), on either failure
-    with an all-zero mask; and ``tail_arg (nf, k_max)``, ``s dt + log z`` at
+    a success or failure code, with an all-zero mask on failure. A memory
+    refusal raised by the main fit propagates. One returned by the long fit
+    records its stage and count -1. ``tail_arg (nf, k_max)`` is ``s dt + log z`` at
     ``freqs`` formed in float64 on the host and then cast (see the module
     docstring, TAIL). ``count`` is the active joint count before padding or budget
     rejection, or -1 if identification raised; it survives an empty failure mask.
@@ -141,7 +143,10 @@ def host_poles(identify_window, window, k_max, dt, freqs):
         status = STATUS_OK
         try:
             identified = identify_window(w)
-            if isinstance(identified, tuple) and len(identified) == 3:
+            if isinstance(identified, IdentificationMemoryRefused):
+                status = STATUS_PENCIL_MEMORY if identified.stage == 1 else STATUS_RESIDUE_MEMORY
+                poles = ()
+            elif isinstance(identified, tuple) and len(identified) == 3:
                 poles, complete, role = identified
             else:
                 poles, complete = identified if isinstance(identified, tuple) else (identified, True)
@@ -152,7 +157,7 @@ def host_poles(identify_window, window, k_max, dt, freqs):
         except (TimeoutError,): raise
         except Exception:  # noqa: BLE001
             s, status = np.zeros(0, dtype=np.complex128), STATUS_FAILED
-        count = -1 if status == STATUS_FAILED else s.size
+        count = s.size if status == STATUS_OK else -1
         if s.size > K:
             joint = hasattr(identified, "role") or (isinstance(identified, tuple) and len(identified) == 3)
             s, status = np.zeros(0, dtype=np.complex128), STATUS_JOINT_CAPACITY if joint else STATUS_OVER_BUDGET

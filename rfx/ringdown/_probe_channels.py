@@ -205,15 +205,13 @@ def finish_probe_run(plan, result, n_user):
 
 
 def forward_probe_report(ctx, res):
+    from rfx.ringdown._forward_context import _traced_failures
+
     plan = ctx.plan
     result = SimpleNamespace(grid=ctx.grid, dt=ctx.step)
     host, report, nc = plan._host_report(result, np.asarray(res._channels), 0)
     tol = float(plan.spec.witness_tol)
-    note = "; ".join(
-        f"{window}: {rd._status_reason(code, kept_count=count, pole_budget=budget)}"
-        for window, code, count, budget in zip(
-            ("main", "early"), np.asarray(res._status),
-            np.asarray(res._pole_counts), np.asarray(res._pole_budgets)) if int(code) != 0)
+    note = _traced_failures(res)
     value = math.nan if nc is not None else relative_difference(res.probe_spectra, host, host)
     if nc is not None:
         note += f"; no float64 completion to compare: {nc.name} failed on the host"

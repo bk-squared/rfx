@@ -136,5 +136,65 @@ def test_retained_qr_refusal_only_fails_long_witness(monkeypatch):
         main = rj.host_poles(identify, y[300:], 184, 1., [.1])
         long = rj.host_poles(rd._witness_identification(identify), y, 282, 1., [.1])
         assert int(main[2]) == rj.STATUS_OK and int(main[4]) == 184
-        assert int(long[2]) == rj.STATUS_FAILED and int(long[4]) == -1
+        assert int(long[2]) == rj.STATUS_RESIDUE_MEMORY and int(long[4]) == -1
         assert not np.any(long[1])
+
+
+@pytest.mark.parametrize('probe', [False, True], ids=['port', 'probe'])
+def test_deferred_window_memory_refusals(monkeypatch, probe):
+    """A refused traced long fit and a later host fit have independent outcomes."""
+    import jax
+    from tests._x64_compat import enable_x64
+    from tests.unit.sparams.test_ringdown_probe_channels import box, spec
+
+    check = rd._check_identification_memory
+
+    def refuse_fit(n_win, shape, **kw):
+        if n_win == refused_length and kw.get('r') is not None:
+            kw['bound'] = 1
+        return check(n_win, shape, **kw)
+
+    monkeypatch.setattr(rd, '_check_identification_memory', refuse_fit)
+    with enable_x64():
+        sim = box() if probe else _box('uniform')
+        request = spec() if probe else rd.RingdownSpec()
+        ports = {} if probe else {'port_s11_freqs': FREQS}
+        refused_length = 900
+        result = jax.block_until_ready(sim.forward(
+            n_steps=1200, skip_preflight=True, ringdown=request, **ports).ringdown)
+        main = result.probe_spectra if probe else result.s_params
+        long = result.probe_spectra_long if probe else result.s_params_long
+        assert np.isfinite(main).all() and np.isnan(long).all()
+        assert not np.any(result.pole_mask_long) and int(result._pole_counts[1]) == -1
+
+        def first_read():
+            return jax.tree_util.tree_map(lambda leaf: leaf, result).report
+
+        plan = result._ctx.plan
+        monkeypatch.setattr(plan, 'source_ratio_long', 0.)
+        gradient = rd.gradient_witness(1., 1., ringdown=result)
+        assert not gradient.judged and not gradient.ok and 'stage 2' in gradient.note
+        refused_length = None
+        restored = first_read()
+        assert restored.witness('WE').judged and restored.long_rank is not None
+        assert not restored.witness('W2').judged
+
+        refused_length = 900
+        unchanged = first_read()
+        we = unchanged.witness('WE')
+        assert we.judged and not we.ok and np.isnan(we.value)
+        assert not unchanged.witness('W2').judged
+
+        monkeypatch.setattr(plan, 'source_ratio_long', 2 * request.source_off_tol)
+        overlap = first_read()
+        assert not overlap.witness('WE').judged and overlap.witness('W2').judged
+        for report in (restored, unchanged, overlap):
+            traced = report.witness('traced')
+            assert report.completed and traced.judged and np.isfinite(traced.value)
+            assert 'long' in traced.note and 'memory' in traced.note and 'stage 2' in traced.note
+            assert 'stage 2' in report.summary()
+
+        refused_length = 480
+        with pytest.raises(rd.IdentificationMemoryRefused) as short:
+            first_read()
+        assert (short.value.stage, short.value.n_win) == (2, 480)

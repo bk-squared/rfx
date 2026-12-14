@@ -131,12 +131,12 @@ def _check_run_identification_memory(plan):
 
 
 def _witness_identification(identify_window):
-    """A long-window refusal is a failed witness, preserving the main result."""
+    """Return a long-window memory refusal to the callback for stage reporting."""
     def identify_long_window(window):
         try:
             return identify_window(window)
         except IdentificationMemoryRefused as exc:
-            raise ValueError(str(exc)) from exc
+            return exc
     return identify_long_window
 
 
