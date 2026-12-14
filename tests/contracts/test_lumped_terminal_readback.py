@@ -330,8 +330,7 @@ def test_periodic_seam_uses_physical_endpoint_and_equivalence():
     sim.add_port((.014, .008, .008), 'ex', impedance=50., waveform=Unsampled())
     sim.add(PolylineWire(((0., .004, .008), (0., .012, .008)), radius=0), material='pec')
     sim.add(PolylineWire(((.014, .004, .008), (.014, .012, .008)), radius=0), material='pec')
-    with pytest.raises(NotImplementedError, match='periodic axes'):
-        sim.port_terminal_readback()
+    assert sim.port_terminal_readback().ports == sim.port_terminal_readback(execution='forward').ports
     port = sim.port_terminal_readback(execution='forward').ports[0]
     assert port.lower.node_index == [7, 4, 4]
     assert port.upper.node_index == [8, 4, 4]
