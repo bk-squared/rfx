@@ -100,7 +100,7 @@ Tracker: #1373
 
 Graded `run()` and `forward(port_s11_freqs=...)` use the uniform lumped wave
 decomposition for all-lumped records, with at most one driven port, and for
-equal bins and step counts return the same S and lumped spectra. `run()` with no
+equal bins and step counts return the same driven S column and lumped spectra. `run()` with no
 S argument forms lumped S on the 50 default bins, as on a uniform mesh, when the
 ports are all lumped with exactly one driven port and no plain source or 0-ohm
 port, periodic axes included; with a plain source or 0-ohm port it warns and returns
