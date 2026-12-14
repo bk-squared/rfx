@@ -58,3 +58,35 @@ class ResidualScreen:
     def request(self, names):
         for name in names:
             self.retry_hz = max(self.retry_hz, self.peak.get(name, 0.))
+
+    def check_channels(self, names, dropped, drive_share, raw_dft, tail, alt, scale, bar):
+        for col, name in enumerate(names):
+            if name not in self.amount:
+                continue
+            remaining = ((bar - drive_share) * raw_dft[:, col]
+                         - np.maximum(abs(tail[:, col]), abs(alt[:, col])) * scale[col])
+            if np.any(~dropped[:, col] & (self.amount[name] > remaining)):
+                self.request((name,))
+
+
+def check_residual(attempt, freq_max, record_results, records):
+    """Run at most one wider fit. A failed check must survive quantity readers."""
+    screen = ResidualScreen()
+    result = attempt(freq_max, screen)
+    if not screen.retry_hz or (result.status != 'pass' and
+                               'pass' not in (result.status_per_entry or {}).values()):
+        return result
+    limit = max(freq_max, screen.retry_hz)
+    screen = ResidualScreen(screen.edges)
+    result = attempt(limit, screen)
+    if result.status == 'undetermined' or (screen.retry_hz and (
+            result.status == 'pass' or 'pass' in (result.status_per_entry or {}).values())):
+        reason = f"cannot judge: full-rate residual after ring-down identification up to {limit:.12g} Hz"
+        entries = result.status_per_entry
+        if entries:
+            entries = {key: 'undetermined' if status == 'pass' else status for key, status in entries.items()}
+        if record_results is not None:
+            record_results.update((name, float('nan')) for name, _ in records)
+        return result._replace(status='undetermined', db=float('nan'), status_per_entry=entries,
+                               reason='; '.join(filter(None, (reason, result.reason))))
+    return result

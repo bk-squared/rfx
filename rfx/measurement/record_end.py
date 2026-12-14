@@ -943,13 +943,9 @@ def _channel_tail_attempt(records, dt, source_end, freqs, *, identification: Ide
             if not np.isfinite(per_channel).all() or not np.isfinite(err_channel).all() or not np.isfinite(other_channel).all():
                 reasons.append(f"{label}: non-finite tail or zero in-record DFT")
                 continue
-            if _identity and _screen.amount:
-                for col, name in enumerate(channel_names):
-                    amount = _screen.amount.get(name, 0.)
-                    remaining = ((_MINUS_40_DB_AMPLITUDE - drive_share) * raw_dft[:, col]
-                                 - np.maximum(abs(tail[:, col]), abs(alt[:, col])) * scale[col])
-                    if amount and np.any(~dropped[:, col] & (amount > remaining)):
-                        _screen.request((name,))
+            if _identity:
+                _screen.check_channels(channel_names, dropped, drive_share, raw_dft,
+                                       tail, alt, scale, _MINUS_40_DB_AMPLITUDE)
             share = np.maximum(share, per_channel.max(axis=1))
             error = np.maximum(error, err_channel.max(axis=1))
             uncertain = (per_channel > 1e-2) != (other_channel > 1e-2)
@@ -1026,7 +1022,7 @@ def record_end_error(records, dt, source_end, freqs, *, identification: Identifi
     formula or a float32 conversion at a ratio's null.
     Identification operations are required; measurement imports no implementation.
     """
-    from rfx.measurement.ringdown_residual import ResidualScreen
+    from rfx.measurement.ringdown_residual import check_residual
 
     records = tuple(records)
     drives = known_drives if known_drives is None or isinstance(known_drives, ValueError) else tuple(known_drives)
@@ -1038,25 +1034,7 @@ def record_end_error(records, dt, source_end, freqs, *, identification: Identifi
             known_drives=drives, n_record=n_record, scale_groups=scale_groups,
             _channel_labels=_channel_labels, reader=reader, screen=screen)
 
-    screen = ResidualScreen()
-    result = attempt(freq_max, screen)
-    if not screen.retry_hz or (result.status != 'pass' and
-                               'pass' not in (result.status_per_entry or {}).values()):
-        return result
-    limit = max(freq_max, screen.retry_hz)
-    screen = ResidualScreen(screen.edges)
-    result = attempt(limit, screen)
-    if result.status == 'undetermined' or (screen.retry_hz and (
-            result.status == 'pass' or 'pass' in (result.status_per_entry or {}).values())):
-        reason = f"cannot judge: full-rate residual after ring-down identification up to {limit:.12g} Hz"
-        entries = result.status_per_entry
-        if entries:
-            entries = {key: 'undetermined' if status == 'pass' else status for key, status in entries.items()}
-        if _record_results is not None:
-            _record_results.update((name, float('nan')) for name, _ in records)
-        return result._replace(status='undetermined', db=float('nan'), status_per_entry=entries,
-                               reason='; '.join(filter(None, (reason, result.reason))))
-    return result
+    return check_residual(attempt, freq_max, _record_results, records)
 
 
 _channel_tail_witness = record_end_error
