@@ -419,13 +419,39 @@ def test_helper_is_refused_under_a_trace_and_reads_a_custom_shape_as_the_runs_do
         jax.jit(lambda: echo_delay_bound(grid, sim=sim))()
 
 
-def test_sheet_scene_with_a_nonpositive_shape_is_refused_by_name():
-    """An overwritten eps_r -2 block leaves the smoothed bound undefined: refused, never NaN."""
-    sim = point_source(closed_sheet_box(("base", dict(eps_r=-2.))))
+@pytest.mark.parametrize("folding", ["config", "region"])
+def test_helper_refusal_holds_when_jax_folds_constants(folding):
+    """eager_constant_folding makes a constant concrete inside jit; the refusal must still fire."""
+    import jax
+
+    sim = with_port(closed_sheet_box())
+    grid = sim._build_realized_grid()
+
+    def call():
+        if folding == "region":
+            with jax.ensure_compile_time_eval():
+                return echo_delay_bound(grid, sim=sim)
+        return echo_delay_bound(grid, sim=sim)
+
+    before = jax.config.eager_constant_folding if folding == "config" else None
+    try:
+        if folding == "config":
+            jax.config.update("eager_constant_folding", True)
+        with pytest.raises(NotImplementedError, match="refused inside jax.jit"):
+            jax.jit(call)()
+    finally:
+        if folding == "config":
+            jax.config.update("eager_constant_folding", before)
+
+
+@pytest.mark.parametrize("eps", [-2., 0., float("nan")])
+def test_sheet_scene_with_a_nonpositive_shape_is_refused_by_name(eps):
+    """An overwritten block of eps_r -2, 0 or NaN leaves the smoothed bound undefined: refused, never NaN."""
+    sim = point_source(closed_sheet_box(("base", dict(eps_r=eps))))
     sim.add_material("fill", eps_r=2.)
     sim.add(Box((.002, .002, .002), (.012, .028, .006)), material="fill")
     reason = echo_delay_bound(sim._build_realized_grid(), sim=sim)["reason"]
-    assert "a shape of eps_r <= 0" in reason and "settling_echo_bound" in reason
+    assert "a shape whose eps_r is not a positive number" in reason and "settling_echo_bound" in reason
 
 
 def test_a_nan_bound_cannot_pass_a_record():
