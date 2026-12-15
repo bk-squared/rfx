@@ -9,6 +9,7 @@ executable correspondence from digests.
 from __future__ import annotations
 
 import hashlib
+import inspect
 import json
 import math
 from numbers import Integral
@@ -51,7 +52,11 @@ _MISSING_ATTR = object()
 def _read_attr(value: object, name: str, *, path: str) -> object:
     try:
         return getattr(value, name)
-    except AttributeError:
+    except AttributeError as exc:
+        if inspect.getattr_static(value, name, _MISSING_ATTR) is not _MISSING_ATTR:
+            raise TypeError(
+                f"{path}.{name} attribute read raised AttributeError: {exc}"
+            ) from exc
         return _MISSING_ATTR
     except Exception as exc:
         raise TypeError(
