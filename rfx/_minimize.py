@@ -10,6 +10,7 @@ import jax
 import jax.numpy as jnp
 import numpy as np
 
+from rfx._warning_origin import user_stacklevel
 from rfx.errors import AccuracyWarning, ConfigurationWarning, RfxRefusal
 from rfx.optimize import _run_optimizer
 from rfx.optimizers import _Adam, _GCMMA, _MMA, _ProjectedAdam, _box_in_dtype
@@ -58,7 +59,7 @@ class _RecordingMMA(_MMA):
             if largest <= 0:
                 warnings.warn(
                     f"minimize: worst_case largest entry <= 0 at iteration {state.k + 1}",
-                    AccuracyWarning, stacklevel=2,
+                    AccuracyWarning, stacklevel=user_stacklevel(),
                 )
         updated = super().tell(state, request, value, grad, cons_values, cons_grads)
         self.caps.append(updated.caps_hit - state.caps_hit)
