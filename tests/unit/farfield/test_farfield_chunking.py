@@ -284,3 +284,16 @@ def test_none_face_is_refused():
     ph = np.radians(np.linspace(0.0, 270.0, 4))
     with pytest.raises(ValueError, match="z_hi"):
         compute_far_field_jax(data._replace(z_hi=None), box, grid, th, ph)
+
+
+@pytest.mark.parametrize("budget", [float("inf"), 1e3])
+def test_face_short_of_the_box_bins_is_refused(budget):
+    """A face with fewer frequency records than the box declares is refused
+    on the single pass and on the bin-batched pass alike, never read from a
+    clamped neighbouring bin."""
+    data, box, grid = _synthetic_ntff()
+    short = data._replace(x_hi=data.x_hi[:-1])
+    th = np.radians(np.linspace(0.0, 180.0, 5))
+    ph = np.radians(np.linspace(0.0, 350.0, 6))
+    with pytest.raises(ValueError, match="frequency records"):
+        compute_far_field_jax(short, box, grid, th, ph, max_phase_bytes=budget)

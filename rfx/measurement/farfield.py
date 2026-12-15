@@ -1254,6 +1254,7 @@ def compute_far_field_jax(
     if not box.face_centre:
         _refuse_traced_ntff_grid(grid)
     static_theta, static_phi = theta, phi
+    _require_frequency_records(ntff_data, box.freqs)
     faces = [getattr(ntff_data, name) for name in
              ("x_lo", "x_hi", "y_lo", "y_hi", "z_lo", "z_hi")
              if getattr(ntff_data, name, None) is not None]
@@ -1344,6 +1345,16 @@ def compute_far_field_jax(
         phi=static_phi,
         freqs=freqs,
     )
+
+
+def _require_frequency_records(ntff_data, freqs) -> None:
+    """Refuse a face whose record count differs from the box's frequency bins."""
+    n_freqs = int(np.shape(freqs)[0])
+    for name in ("x_lo", "x_hi", "y_lo", "y_hi", "z_lo", "z_hi"):
+        face = getattr(ntff_data, name, None)
+        if face is not None and int(np.shape(face)[0]) != n_freqs:
+            raise ValueError(f"NTFFData.{name} holds {int(np.shape(face)[0])} frequency "
+                             f"records; the box declares {n_freqs} bins")
 
 
 def _stacked_face_inputs(ntff_data, box, grid, rdtype):

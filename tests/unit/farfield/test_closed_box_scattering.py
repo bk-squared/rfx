@@ -78,6 +78,23 @@ def test_scattering_transforms_only_requested_bins():
                 np.testing.assert_allclose(actual, expected, rtol=0, atol=tolerance)
 
 
+
+def test_selected_bin_refuses_a_face_short_of_the_box_bins():
+    """Selecting one bin never hides a face that lacks the box's last bin."""
+    from rfx.measurement.farfield import NTFFBox, NTFFData
+
+    sim, x0 = scene(theta=30., body=False)
+    grid = sim._build_grid()
+    bins = jnp.arange(12, 20, dtype=jnp.float32) * 1e9
+    box = NTFFBox.from_grid(grid, i_lo=3, i_hi=13, j_lo=3, j_hi=13,
+                            k_lo=3, k_hi=13, freqs=bins)
+    faces = [jnp.ones((len(bins), 10, 10, 4), jnp.complex64) for _ in range(6)]
+    faces[1] = faces[1][:-1]
+    result = SimpleNamespace(grid=grid, ntff_box=box, ntff_data=NTFFData(*faces),
+                             time_series=jnp.empty((STEPS, 0)))
+    with pytest.raises(ValueError, match="frequency records"):
+        scattering_response(sim, result, [1.1], [0.3], x0, freqs=np.asarray(bins)[[3]])
+
 def test_run_forward_and_jvp_central_difference_plateau():
     sim, x0 = scene(theta=30.)
     run = response(sim, sim.run(n_steps=STEPS, skip_preflight=True), x0)

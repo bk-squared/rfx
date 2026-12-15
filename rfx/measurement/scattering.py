@@ -56,7 +56,8 @@ def scattering_response(
     """
     from rfx.grid import Grid
     from rfx.rcs import RCSResult, ScatteringResponse
-    from rfx.measurement.farfield import compute_far_field_jax, require_box_encloses_injected_region, C0
+    from rfx.measurement.farfield import (
+        C0, _require_frequency_records, compute_far_field_jax, require_box_encloses_injected_region)
     from rfx.sources.tfsf import tfsf_from_declaration, tfsf_injection_planes
     from rfx._internal._precision import resolve_coefficient_dtype
 
@@ -114,6 +115,7 @@ def scattering_response(
             raise ValueError("zero or non-finite incident spectrum")
         residual = jnp.linalg.norm(vector - amplitude[:, None] * e_hat, axis=-1) / jnp.abs(amplitude)
     data = result.ntff_data
+    _require_frequency_records(data, bins)
     if selected != list(range(len(bins))):
         data = jax.tree.map(lambda face: jnp.asarray(face)[indices], data)
         box = box._replace(freqs=frequencies)
