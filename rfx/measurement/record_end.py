@@ -87,44 +87,13 @@ def echo_delay_bound(grid, *, sim=None, materials=None, freqs=None, waveguide_po
     ``settling_echo_bound`` is its bound. With ``sim`` the helper reads a
     concrete declaration on the host and is refused inside ``jax.jit``.
     """
-    from rfx.measurement.echo_bound import realized_echo_bound, runner_echo_bound
+    from rfx.measurement.echo_bound import (declared_echo_inputs, realized_echo_bound,
+                                            refuse_echo_bound_under_trace, runner_echo_bound)
     if sim is not None:
-        from contextlib import nullcontext
-        import jax.numpy as jnp
-        from rfx.core.jax_utils import compile_time_switch, is_tracer
-        switch = compile_time_switch()
-        with switch(False) if switch is not None else nullcontext():
-            staged = is_tracer(jnp.zeros(()))
-        if staged:
-            raise NotImplementedError(
-                "echo_delay_bound(sim=) reads a concrete declaration on the host and is refused inside "
-                "jax.jit; call it outside the trace, or read the Result.settling_echo_bound that run() "
-                "or forward() attaches")
+        refuse_echo_bound_under_trace()
     try:
         if sim is not None:
-            sheets, wires = [], []
-            materials, debye, lorentz, *_ = sim._assemble_materials(grid, pec_sheets=sheets, pec_wires=wires)
-            conductors = bool(sheets or wires)
-            if conductors:
-                inputs = [name for name, present in (
-                    ("impedance ports", sim._port_sparameter_entries()),
-                    ("waveguide ports", sim._waveguide_ports),
-                    ("coaxial ports", sim._coaxial_ports),
-                    ("microstrip ports", sim._msl_ports),
-                    ("Floquet ports", sim._floquet_ports),
-                    ("lumped RLC elements", sim._lumped_rlc),
-                    ("dispersive media", debye is not None or lorentz is not None)) if present]
-                if inputs:
-                    raise ValueError(
-                        f"a scene with a PEC sheet or wire and {', '.join(inputs)}: the run builds inputs "
-                        "to its bound that the declaration does not hold; size the record from the "
-                        "Result.settling_echo_bound that run() or forward() attaches")
-                from rfx.geometry.smoothing import smoothed_shape_pairs
-                if any(not np.all(np.asarray(eps) > 0) for _, eps in smoothed_shape_pairs(sim, grid)[0]):
-                    raise ValueError(
-                        "a scene with a PEC sheet or wire and a smoothing shape whose eps_r is not a positive number: a smoothed run's "
-                        "permittivity has no bound from the declaration; size the record from the "
-                        "Result.settling_echo_bound that run() or forward() attaches")
+            materials, debye, lorentz, conductors = declared_echo_inputs(sim, grid)
             from rfx.measurement.read_bins import declared_read_bins
             return runner_echo_bound(sim, grid, materials, freqs=declared_read_bins(sim, freqs, waveguide_ports=waveguide_ports),
                 debye=debye, lorentz=lorentz, smoothing=conductors, waveguide_ports=waveguide_ports)
