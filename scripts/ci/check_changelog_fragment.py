@@ -10,9 +10,8 @@ Four rules, all mechanical:
    ``release`` PR whose only package change modifies version assignment lines
    in ``rfx/__init__.py``. Docs, tests, scripts and records may add one; they
    are not required to.
-3. Fragment names, heading lines and bodies must be well formed. The validator
-   is the assembler's own, imported here, so CI and the release step cannot
-   drift.
+3. Fragments belong directly in ``changelog.d/``. Their names, heading lines
+   and bodies must be well formed. CI uses the release assembler's validator.
 4. A fragment the PR adds or edits is at most ``MAX_FRAGMENT_LINES`` lines,
    heading included, counted as the assembler inserts it (leading and trailing
    blank lines dropped). It says what changed for a user; measurement,
@@ -90,22 +89,25 @@ def changed_paths(base: str, head: str, repo: Path) -> List[Entry]:
     changelog entry for deleting a module.
     """
     out = subprocess.run(
-        ["git", "diff", "--name-status", f"{base}...{head}"],
-        cwd=repo, capture_output=True, text=True, check=True,
+        ["git", "diff", "--name-status", "-z", f"{base}...{head}"],
+        cwd=repo, capture_output=True, check=True,
     ).stdout
+    return parse_name_status(out)
+
+
+def parse_name_status(output: bytes | str) -> List[Entry]:
+    """Read Git's NUL-delimited status and path fields without unquoting filenames."""
+    fields = iter(os.fsdecode(output).split("\0"))
     entries: List[Entry] = []
-    for line in out.splitlines():
-        if not line.strip():
+    for field in fields:
+        if not field:
             continue
-        fields = line.split("\t")
-        status = fields[0][0]
-        if status in ("R", "C") and len(fields) >= 3:
-            source, destination = fields[1], fields[2]
-            # A rename's source is gone at head; a copy's source is still there.
-            entries.append((status, source, status == "C"))
-            entries.append((status, destination, True))
+        status, path = field[0], next(fields)
+        if status in ("R", "C"):
+            entries.append((status, path, status == "C"))
+            entries.append((status, next(fields), True))
         else:
-            entries.append((status, fields[-1], status != "D"))
+            entries.append((status, path, status != "D"))
     return entries
 
 
@@ -140,12 +142,12 @@ def _version_only_package_change(entries: Sequence[Entry], base: str, head: str,
     )
 
 
+def _direct_child(path: str) -> bool:
+    return path.rpartition("/")[0] == FRAGMENT_DIR
+
+
 def _is_fragment(path: str) -> bool:
-    return (
-        path.startswith(FRAGMENT_DIR + "/")
-        and path.endswith(".md")
-        and Path(path).name != "README.md"
-    )
+    return _direct_child(path) and path.endswith(".md") and Path(path).name != "README.md"
 
 
 def _file_at(rev: str, path: str, repo: Path) -> str:
@@ -206,6 +208,9 @@ def check(base: str, head: str, labels: Sequence[str], repo: Path,
         seen.add(path)
         name = Path(path).name
         if name == "README.md":
+            continue
+        if not _direct_child(path):
+            failures.append(f"{path}: move this fragment to {FRAGMENT_DIR}/{name}")
             continue
         try:
             text = _file_at(head, path, repo)
