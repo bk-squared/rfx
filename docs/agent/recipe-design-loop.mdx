@@ -184,8 +184,10 @@ Full contract, fence reasoning, and gates:
   percent, and agreement between AD and finite differences does not show
   this, because both differentiate the same truncated record. `tol` has no
   default; its docstring lists measured cases to choose it from. Report its
-  verdict fields by their own names: `passed`, `worst` (the largest
-  relative change of the gradient vector over the bins), `n_steps` and
+  verdict fields by their own names: `passed`, `worst` (over the bins, the larger of
+  each leaf's largest element change over its largest gradient, floored at
+  `floor_frac` of the bin's largest gradient, and the relative change of the
+  whole gradient vector; `worst_form` says which), `n_steps` and
   `n_steps_long`. `grad_rel_change` is a per-element table for locating a
   failure, not the verdict. The pattern, as used in
   [`examples/inverse_design/multilayer_ar_coating.py`](https://github.com/bk-squared/rfx/blob/main/examples/inverse_design/multilayer_ar_coating.py):
