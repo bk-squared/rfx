@@ -49,7 +49,6 @@ ALLOW_LIST = (
     ('rfx/diagnostics.py', '_check_smoke', 'recorded in report.lines'),
     ('rfx/diagnostics.py', '_check_core_deps', 'recorded in report.lines'),
     ('rfx/diagnostics.py', '_check_optional_extras', 'recorded in report.lines'),
-    ('rfx/fidelity.py', 'fidelity_report', 're-raises with context'),
     ('rfx/fidelity.py', 'fidelity_report', 'recorded in findings.exception / findings.detail'),
     ('rfx/geometry/smoothing.py', 'compute_smoothed_eps_nonuniform', 're-raises with context'),
     ('rfx/measurement/decay.py', 'dc_census', 'open user waveform; recorded in DCNotEvaluated.error; timeout propagates'),
