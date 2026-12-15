@@ -9,6 +9,7 @@ executable correspondence from digests.
 from __future__ import annotations
 
 import hashlib
+import inspect
 import json
 import math
 from numbers import Integral
@@ -406,10 +407,14 @@ def _compiled_introspection_scope(compiled: object) -> tuple[object | None, str 
     for attr in ("rfx_memory_scope", "_rfx_memory_scope", "scope_metadata"):
         try:
             value = getattr(compiled, attr)
-        except AttributeError:
-            continue
-        except (TimeoutError,): raise
+        except TimeoutError:
+            raise
         except Exception as exc:  # noqa: BLE001
+            if (
+                isinstance(exc, AttributeError)
+                and inspect.getattr_static(compiled, attr, _MISSING_ATTR) is _MISSING_ATTR
+            ):
+                continue
             return None, (
                 f"compiled object introspection attribute {attr!r} raised "
                 f"{type(exc).__name__}: {exc}"

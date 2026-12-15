@@ -664,6 +664,42 @@ def test_ad_memory_compiled_certificate_scope_failures_are_non_certifying():
     assert "shape attribute read raised RuntimeError" in raising_shape.scope_status_reason
 
 
+def test_compiled_certificate_rejects_unreadable_scope_before_fallback():
+    reads = []
+
+    class Compiled(_FakeCompiled):
+        @property
+        def rfx_memory_scope(self):
+            reads.append("primary")
+            raise AttributeError("scope lookup failed")
+
+        @property
+        def scope_metadata(self):
+            reads.append("fallback")
+            return {"n_steps": 120}
+
+    report = _uniform_sim().ad_memory_compiled_certificate(Compiled(), **_certificate_kwargs())
+    assert reads == ["primary"]
+    assert report.status == "scope_mismatch"
+    assert not report.is_valid_certificate
+    assert "rfx_memory_scope" in report.scope_status_reason
+    assert "AttributeError: scope lookup failed" in report.scope_status_reason
+
+
+def test_compiled_certificate_checks_dynamic_scope_after_missing_and_none():
+    class Compiled(_FakeCompiled):
+        _rfx_memory_scope = None
+
+        def __getattr__(self, name):
+            if name == "scope_metadata":
+                return {"n_steps": 121}
+            raise AttributeError(name)
+
+    report = _uniform_sim().ad_memory_compiled_certificate(Compiled(), **_certificate_kwargs())
+    assert report.status == "scope_mismatch"
+    assert "n_steps" in report.scope_status_reason
+
+
 def test_ad_memory_compiled_certificate_fails_closed_without_environment(monkeypatch):
     import rfx.api._compiled_memory as compiled_memory
 
