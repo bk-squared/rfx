@@ -57,12 +57,15 @@ from __future__ import annotations
 from rfx.preflight._subjects import finding_subjects
 
 from rfx.errors import AccuracyWarning
+from rfx.measurement.waveguide_power import power_wave_defined
 from rfx.model.graded_admission import host_cells
 from rfx.model.terminal_readback import refuse_terminal_source_preparation
 
 from rfx.stepping.step_count import steps_for_periods
 import math
+import warnings as _w
 
+from jax import ensure_compile_time_eval
 import jax.numpy as jnp
 import numpy as np
 
@@ -106,7 +109,6 @@ def resolve_waveguide_port_freqs(sim, entry):
 
 def resolve_shared_waveguide_port_freqs(sim, *, route):
     """Resolve declarations for a lane whose port configs share float32 bins."""
-    from jax import ensure_compile_time_eval
 
     if not sim._waveguide_ports:
         return None
@@ -131,12 +133,12 @@ def resolve_shared_waveguide_port_freqs(sim, *, route):
 
 
 def _waveguide_source_freqs(sim, entry):
-    """The bins the waveguide source builder uses on this mesh."""
+    """The bins the waveguide source builder uses, in their original dtype."""
     if any(getattr(sim, a, None) is not None
            for a in ("_dx_profile", "_dy_profile", "_dz_profile")):
-        return np.asarray(resolve_shared_waveguide_port_freqs(
-            sim, route="graded preflight for run()/forward()"), dtype=float)
-    return np.asarray(resolve_waveguide_port_freqs(sim, entry), dtype=float)
+        return resolve_shared_waveguide_port_freqs(
+            sim, route="graded preflight for run()/forward()")
+    return resolve_waveguide_port_freqs(sim, entry)
 
 
 def _transverse_cell_size(grid, axis_name) -> float:
@@ -524,7 +526,6 @@ def _waveguide_port_cutoff_reading(sim, entry, grid, spans):
     the builder on the user's behalf, and the run itself will raise them
     again for real when it builds the same port.
     """
-    import warnings as _w
     from rfx.sources.waveguide_port import cutoff_frequency
 
     normal = entry.direction[1]
@@ -724,7 +725,6 @@ def _check_waveguide_port_aperture_snap(self, grid, realized) -> None:
     ``tests/unit/api/test_api.py``, ``tests/unit/runners/test_distributed.py``) and nothing
     snapped there.
     """
-    import warnings as _w
 
     for port_index, entry in enumerate(self._waveguide_ports):
         spans = self._port_transverse_spans(entry, grid, realized)
@@ -825,13 +825,14 @@ def _emit_waveguide_port_cutoff_findings(
     which higher-order modes exist. ``guide_label`` is the
     human-readable provenance of the latter.
     """
-    import warnings as _w
     from dataclasses import replace
 
     from rfx.model.waveguide_modes import port_light_speed, solve_rectangular_modes
     refuse_terminal_source_preparation(self, 'waveguide preflight source preparation')
     m0, n0 = entry.mode
     mode_type = entry.mode_type
+    f_arr = _waveguide_source_freqs(self, entry)
+    f_min = float(np.asarray(f_arr).min())
     try:
         grid = self._build_realized_grid()
         if entry.n_modes > 1:
@@ -848,14 +849,17 @@ def _emit_waveguide_port_cutoff_findings(
         if entry.mode_profile == "discrete" and math.prod(cells.values()) > WAVEGUIDE_PREFLIGHT_DISCRETE_CELL_BUDGET:
             speed = port_light_speed(_preflight_section_medium(self, entry))
             fc_excited = (speed / 2.0) * math.sqrt((m0 / a_ap) ** 2 + (n0 / b_ap) ** 2)
+            warn_minimum = f_min <= fc_excited
             aperture = "declared" if self._uses_nonuniform_mesh else "realized"
             cutoff_basis = (f"analytic cutoff of the {aperture} aperture; "
                             "discrete cell budget exceeded")
         else:
             cfg = _preflight_entry_config(
-                self, replace(entry, n_modes=1, mode=(m0, n0), mode_type=mode_type), grid=grid)
+                self, replace(entry, n_modes=1, mode=(m0, n0), mode_type=mode_type, freqs=f_arr), grid=grid)
             speed = port_light_speed(cfg.medium)
             fc_excited = float(cfg.f_cutoff)
+            with ensure_compile_time_eval():
+                warn_minimum = not np.asarray(power_wave_defined(cfg)).all()
             cutoff_basis = f"builder {entry.mode_profile} cutoff"
     except ValueError:
         return
@@ -870,8 +874,6 @@ def _emit_waveguide_port_cutoff_findings(
     def _fc_gd(m, n, _a=a_gd, _b=b_gd):
         return (speed / 2.0) * math.sqrt((m / _a) ** 2 + (n / _b) ** 2)
 
-    f_arr = _waveguide_source_freqs(self, entry)
-    f_min = float(f_arr.min())
     f0_resolved = self._resolve_waveguide_f0(entry, f_arr)
     if f0_resolved <= fc_excited:
         _w.warn(
@@ -891,15 +893,15 @@ def _emit_waveguide_port_cutoff_findings(
             ),
             stacklevel=4,
         )
-    if f_min is not None and f_min <= fc_excited:
+    if warn_minimum:
         _w.warn(
             PreflightWarning(
                 f"Waveguide port '{entry.name}': minimum measurement "
                 f"frequency {f_min / 1e9:.3f} GHz is at or below the "
                 f"{mode_type}{m0}{n0} cutoff "
-                f"fc={fc_excited / 1e9:.3f} GHz ({cutoff_basis}). Below-cutoff bins "
-                f"produce junk S-parameters and NaN gradients under "
-                f"jax.grad. Restrict freqs to f > fc.",
+                f"fc={fc_excited / 1e9:.3f} GHz ({cutoff_basis}). "
+                f"At or below cutoff this mode carries no power wave, so "
+                f"S entries involving it are NaN. Restrict freqs to f > fc.",
                 **finding_subjects(self, objects=(entry,)),
                 code="port_freqs_below_cutoff",
                 source="_check_waveguide_port_evanescent",
@@ -922,10 +924,7 @@ def _emit_waveguide_port_cutoff_findings(
     if fc_next is None:
         return
 
-    if entry.freqs is not None:
-        f_check = float(np.max(np.asarray(entry.freqs)))
-    else:
-        f_check = self._freq_max
+    f_check = float(np.max(np.asarray(entry.freqs))) if entry.freqs is not None else self._freq_max
 
     threshold = 0.90 * fc_next
     if f_check > threshold:

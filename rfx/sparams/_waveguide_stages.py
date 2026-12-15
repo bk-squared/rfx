@@ -422,7 +422,7 @@ def _extract_waveguide_multimode(
         entry = entries[port_idx]
         port_names_mm.append(f"{entry.name}_mode{mode_idx}_{mtype}{m_n[0]}{m_n[1]}")
         port_directions_mm.append(entry.direction)
-    settling_db_mm = np.asarray([row['db'] for row in settling_details_mm])
+    settling_db_mm = np.asarray([row['db'] for row in settling_details_mm], dtype=float)
     return s_params, reference_planes, port_names_mm, port_directions_mm, settling_db_mm, settling_details_mm
 
 

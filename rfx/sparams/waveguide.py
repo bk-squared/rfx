@@ -33,6 +33,7 @@ from rfx.measurement.waveguide_power import (
 )
 from rfx.measurement.waveguide_s import (
     assemble_normalized_waveguide_column,
+    _paired_column_settling,
     _waveguide_s21_phase_residual,
 )
 from rfx.sources.waveguide_port import (
@@ -767,7 +768,6 @@ def _compute_waveguide_s_matrix_nu(
     from rfx.runners.nonuniform import run_nonuniform_path
     from rfx.sources.waveguide_port import (
         extract_waveguide_port_waves,
-        settling_db_from_port_records,
         waveguide_plane_positions,
     )
 
@@ -876,17 +876,13 @@ def _compute_waveguide_s_matrix_nu(
                 "port on both device and reference runs"
             )
 
-        _sd_dev, _detail_dev = settling_db_from_port_records(
+        value, detail = _paired_column_settling(
             [dev_wg[e.name] for e in original_entries],
-            echo_bound=dev_result.settling_echo_bound, freq_max=self._freq_max, return_detail=True)
-        _sd_ref, _detail_ref = settling_db_from_port_records(
             [ref_wg[e.name] for e in original_entries],
-            echo_bound=ref_result.settling_echo_bound, freq_max=self._freq_max, return_detail=True)
-        settling_runs.append(
-            float("nan") if (np.isnan(_sd_dev) or np.isnan(_sd_ref))
-            else max(_sd_dev, _sd_ref))
-        from rfx.sparams._tail_witness import combine_witness_details
-        settling_details.append(combine_witness_details(_detail_dev, _detail_ref))
+            drive_index=drive_idx, device_echo_bound=dev_result.settling_echo_bound,
+            reference_echo_bound=ref_result.settling_echo_bound, freq_max=self._freq_max)
+        settling_runs.append(value)
+        settling_details.append(detail)
 
         if ref_shifts is None:
             shifts = []

@@ -69,7 +69,8 @@ def warn_power_waves(cfgs, *, port_indices=None):
                 rows.append(f"{label}: bins {bad.tolist()} ({np.asarray(bins)[bad].tolist()} Hz)")
         if rows:
             warnings.warn(
-                "Waveguide S entries set to NaN: below cutoff, no power wave; " + "; ".join(rows),
+                "Waveguide S entries set to NaN at or below cutoff because there is no power wave. "
+                + "; ".join(rows),
                 WaveguideCutoffWarning, stacklevel=user_stacklevel(),
             )
 
