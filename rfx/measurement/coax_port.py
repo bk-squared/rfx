@@ -59,6 +59,12 @@ def coax_records(carry, plan, n_steps=None):
     return from_owners((carry['coax_time_records'],), owners, n_steps)
 
 
+def _band_endpoints(freq_min, freq_max, *, dtype, asarray):
+    """Resolve the closed band in the caller's bin precision."""
+    low = freq_max / 10 if freq_min is None else freq_min
+    return asarray(low, dtype=dtype), asarray(freq_max, dtype=dtype)
+
+
 def coax_port_s11(voltages, *, owner, z_tem_ohm, impedance, freq_min=None, freq_max=None):
     """Return S11 and fit metadata, with planes ordered by distance from the reference."""
     from .coax_records import coaxial_line_reflection_from_plane_voltages
@@ -73,8 +79,8 @@ def coax_port_s11(voltages, *, owner, z_tem_ohm, impedance, freq_min=None, freq_
     band_ok = jnp.ones((voltage.shape[1],), dtype=bool)
     if freq_max is not None:
         bins = jnp.asarray(owner.frequencies)
-        low = freq_max / 10 if freq_min is None else freq_min
-        band_ok = (bins >= jnp.asarray(low, dtype=bins.dtype)) & (bins <= jnp.asarray(freq_max, dtype=bins.dtype))
+        low, high = _band_endpoints(freq_min, freq_max, dtype=bins.dtype, asarray=jnp.asarray)
+        band_ok = (bins >= low) & (bins <= high)
     fits = [coaxial_line_reflection_from_plane_voltages(
         np.asarray(planes)[order], voltage[:, i], reference_plane_m=reference,
         _prefer_jnp=True, _bin_ok=band_ok[i]) for i in range(voltage.shape[1])]
@@ -142,8 +148,7 @@ def refuse_bins_outside_band(frequencies, freq_min, freq_max):
     bins = np.asarray(frequencies)
     if bins.size == 0:
         return
-    low = freq_max / 10 if freq_min is None else freq_min
-    low, high = np.asarray(low, dtype=bins.dtype), np.asarray(freq_max, dtype=bins.dtype)
+    low, high = _band_endpoints(freq_min, freq_max, dtype=bins.dtype, asarray=np.asarray)
     if np.any(~np.isfinite(bins)) or np.any(bins < low):
         raise RfxRefusal(f'coaxial line: requested bins below freq_min={float(low):.6g} Hz or non-finite')
     if np.any(bins > high):

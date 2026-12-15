@@ -52,12 +52,15 @@ def test_reflection_refuses_nonuniform_permittivity():
 
 
 @pytest.mark.parametrize('dtype',[np.float32,np.float64])
-def test_requested_bins_closed_dtype_endpoints(dtype):
-    refuse_bins_outside_band(np.array([1.5e9,4.5e9],dtype=dtype),1.5e9,4.5e9)
-    with pytest.raises(RfxRefusal,match='freq_min='):
-        refuse_bins_outside_band(np.array([1.4e9],dtype=dtype),1.5e9,4.5e9)
-    with pytest.raises(RfxRefusal,match='freq_max='):
-        refuse_bins_outside_band(np.array([4.6e9],dtype=dtype),1.5e9,4.5e9)
+@pytest.mark.parametrize("freq_min", [None, 1.5e9])
+def test_requested_bins_closed_dtype_endpoints(dtype, freq_min):
+    low = dtype(450e6 if freq_min is None else freq_min)
+    high = dtype(4.5e9)
+    refuse_bins_outside_band(np.array([low, high]), freq_min, 4.5e9)
+    with pytest.raises(RfxRefusal, match='freq_min='):
+        refuse_bins_outside_band(np.array([np.nextafter(low, dtype(-np.inf))]), freq_min, 4.5e9)
+    with pytest.raises(RfxRefusal, match='freq_max='):
+        refuse_bins_outside_band(np.array([np.nextafter(high, dtype(np.inf))]), freq_min, 4.5e9)
 
 
 def test_spacing_override_recomputes_full_rule():
