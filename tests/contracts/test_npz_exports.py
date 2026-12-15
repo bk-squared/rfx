@@ -1,12 +1,24 @@
 """Interrupted NPZ exports preserve the previous replay file."""
 
 from io import BytesIO
+from pathlib import Path
 from zipfile import ZipFile
 
 import numpy as np
 import pytest
 
 import rfx
+
+
+class _WritablePath:
+    def __init__(self, path):
+        self.path = path
+
+    def __fspath__(self):
+        return str(self.path)
+
+    def write(self, data):
+        raise AssertionError("path used as a stream")
 
 
 def _save(field, dest, scale):
@@ -30,11 +42,11 @@ def _save(field, dest, scale):
 
 
 @pytest.mark.parametrize("field", ["H_t", "currents"])
-@pytest.mark.parametrize("name", ["run.npz", "run"])
+@pytest.mark.parametrize("name, wrap", [("run.npz", Path), ("run", str), ("run.npz", _WritablePath)])
 @pytest.mark.parametrize("existing", [True, False], ids=["overwrite", "new"])
 @pytest.mark.parametrize("fault", [TimeoutError, OSError])
 def test_late_npz_failure_preserves_destination(
-    tmp_path, monkeypatch, field, name, existing, fault,
+    tmp_path, monkeypatch, field, name, wrap, existing, fault,
 ):
     target = tmp_path / "run.npz"
     if existing:
@@ -54,7 +66,7 @@ def test_late_npz_failure_preserves_destination(
 
     monkeypatch.setattr(ZipFile, "open", interrupt)
     with pytest.raises(fault) as exc:
-        _save(field, tmp_path / name, 7)
+        _save(field, wrap(tmp_path / name), 7)
     assert exc.value is error
     assert len(reached) == 1 and reached[0] > 0
     assert list(tmp_path.iterdir()) == ([target] if existing else [])

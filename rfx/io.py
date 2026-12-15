@@ -806,14 +806,15 @@ def _save_npz(path: str | Path, *, compressed: bool = False, **arrays: Any) -> N
     import os
 
     save = np.savez_compressed if compressed else np.savez
-    if hasattr(path, "write"):
+    writable = hasattr(path, "write")
+    if writable and not isinstance(path, (str, bytes, os.PathLike)):
         save(path, **arrays)
         return
     name = os.fspath(path)
-    if not name.endswith(".npz"):
+    if not writable and not name.endswith(".npz"):
         name += ".npz"
-    with _staged_output(name) as staged:
-        save(staged, **arrays)
+    with _staged_output(name) as staged, staged.open("wb") as stream:
+        save(stream, **arrays)
 
 
 def _write_json_output(path: str | Path, value: object) -> None:
