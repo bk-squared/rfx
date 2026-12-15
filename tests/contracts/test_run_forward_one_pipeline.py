@@ -1020,10 +1020,15 @@ def test_default_port_probes_equal_requests():
 
 
 @pytest.mark.parametrize('declaration', ['PW-closed-soft-first', 'PW-closed-soft-last'])
-def test_plane_wave_soft_source_equal_fields(declaration):
-    pair = equal_request_pair(declaration, 'uniform', 'b', n_steps=150)
+@pytest.mark.parametrize('path', ['uniform', 'multi-device-uniform'])
+def test_plane_wave_soft_source_equal_fields(declaration, path):
+    pair = equal_request_pair(declaration, path, 'b', n_steps=150)
     assert all(record['outcome'] == 'admitted' for record in pair.values()), pair
     a, b = [np.asarray(pair[entry]['result'].time_series) for entry in ('run', 'forward')]
+    if path == 'multi-device-uniform':
+        for item in pair.values():
+            assert all(d.code != 'distributed.one_device_fallback'
+                       for d in getattr(item['result'], 'diagnostics', ()))
     assert a.shape == b.shape == (150, 1) and a.dtype == b.dtype
     assert np.isfinite(a).all() and np.max(np.abs(a)) > 0
     assert a.tobytes() == b.tobytes()
