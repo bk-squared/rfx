@@ -35,7 +35,7 @@ def main() -> int:
     parser.add_argument(
         "--prune",
         action="store_true",
-        help="rewrite --measured keeping only entries that differ from --recorded",
+        help="keep only fresh or recovered durations in the upload, or an empty map if none survive",
     )
     parser.add_argument(
         "--log",
@@ -43,6 +43,9 @@ def main() -> int:
         help="conftest's RFX_DURATIONS_LOG file; read when pytest stored no durations",
     )
     args = parser.parse_args()
+
+    if args.prune and args.measured.exists() and args.measured.samefile(args.recorded):
+        parser.error("--prune needs separate measured and recorded files")
 
     elapsed = time.time() - args.start
     limit = args.limit_minutes * 60
@@ -77,10 +80,10 @@ def main() -> int:
     else:
         print(f"tests this shard measured: {len(ran)}")
         unpriced = len(ran.keys() - recorded.keys())
-        if args.prune:
-            args.measured.write_text(
-                json.dumps(ran, sort_keys=True, indent=4), encoding="utf-8"
-            )
+    if args.prune and (ran is not None or args.measured.exists()):
+        args.measured.write_text(
+            json.dumps(ran or {}, sort_keys=True, indent=4), encoding="utf-8"
+        )
     print(f"tests this shard ran with no recorded duration: {unpriced}")
 
     if elapsed > args.fraction * limit:
