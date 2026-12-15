@@ -1,5 +1,5 @@
 """Stage-1 node tensors and the Werner--Bauer--Cary triplet mean."""
-from dataclasses import dataclass
+from dataclasses import dataclass, field, replace
 from functools import partial
 from typing import NamedTuple
 
@@ -18,12 +18,15 @@ class NodeTensor:
     ``xi`` retains attempt 1's node tensors solely for fallback/composition.
     The update uses ``cross`` and the assembled triplet diagonal instead.
     ``guard_count`` counts replaced triplets over all material groups.
+    Concrete geometry keeps ``triplets`` on the host. A run needs only their
+    per-node identity test for TF/SF admission, never the matrices themselves.
     """
 
     xi: tuple
     bulk: tuple
     active: tuple
     triplets: object
+    triplet_identity: object = field(default=None, kw_only=True)
     cross: tuple
     guard_count: object
     pec_keep: tuple | None = None
@@ -297,7 +300,7 @@ def _assemble_edges(xp, periodic, lengths, pad, xi, triplets, guard_count, mid_b
     return SmoothedEps(cast_arrays(diagonal), NodeTensor(
         cast_arrays(xi), tuple(jnp.asarray(b) for b in edge_bulk),
         tuple(jnp.asarray(~(b | pad)) for b in edge_bulk),
-        cast_arrays((triplets,))[0], cast_arrays(cross),
+        xp.asarray(triplets, dtype=jax.dtypes.canonicalize_dtype(field_dtype)), cast_arrays(cross),
         jnp.asarray(guard_count),
         cross_reverse=None if cross_reverse is None else cast_arrays(cross_reverse)))
 
@@ -348,5 +351,6 @@ def _host_nodes(grid, shapes, coords, data, background_eps, masks, field_dtype,
                     target[(..., *dest)] = value[..., :n, :, :]
         triplets[(slice(None), *dest)] = nodes.triplets[:, :n]
     slabs.finish()
-    return jax.device_put(SmoothedEps(diagonal, NodeTensor(
-        xi, bulk, active, triplets, cross, guards, cross_reverse=reverse)))
+    result = jax.device_put(SmoothedEps(diagonal, NodeTensor(
+        xi, bulk, active, None, cross, guards, cross_reverse=reverse)))
+    return replace(result, nodes=replace(result.nodes, triplets=triplets))

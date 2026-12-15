@@ -887,16 +887,23 @@ def kernel_materials(materials, *, keep_eps=False, electric=True, magnetic=True,
     epsilon; all other step operands come from the realized components.
     """
     from rfx._internal import _realized
-    if _realized.ACTIVE is not None:
-        return materials
     c = materials.components
+    tensor = c.tensor
+    if tensor is not None and tensor.node_smoothing is not None:
+        nodes = tensor.node_smoothing
+        if nodes.triplets is not None or nodes.triplet_identity is not None:
+            tensor = replace(tensor, node_smoothing=replace(nodes, triplets=None, triplet_identity=None))
+    if _realized.ACTIVE is not None:
+        if tensor is c.tensor:
+            return materials
+        return materials._replace(components=replace(c, tensor=tensor))
     return MaterialArrays(
         materials.eps_r if keep_eps else jnp.zeros((), materials.eps_r.dtype), None, None,
         mu_r_wire=True if materials.mu_r_wire is not None else None,
         edge_keep=materials.edge_keep,
         components=KernelComponents(c.eps_update if electric and epsilon else (),
                                     c.sigma_update if electric else (),
-                                    c.mu_update if magnetic else (), c.tensor))
+                                    c.mu_update if magnetic else (), tensor))
 
 
 def kernel_context(ctx):

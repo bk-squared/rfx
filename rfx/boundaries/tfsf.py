@@ -110,6 +110,7 @@ def _leaves(value, name, *, periodic=(False, False, False)):
 
     if isinstance(value, NodeTensor):
         value = node_tensor_operands(value, periodic=periodic)
+        value.pop("triplet_identity")
     if value is None:
         return
     if hasattr(value, "shape"):
@@ -152,6 +153,8 @@ def invariant(value, axis, shape, *, periodic=(False, False, False)):
     operator and reports that invariance was not judged.
 
     ADE inputs must place the pole dimension before their spatial dimensions.
+    The triplet identity mask checks vacuum on injection planes only. The
+    periodic replacement tests the assembled update coefficients.
     """
     unjudged = ""
     for name, array in _leaves(value, "update", periodic=periodic):
@@ -425,7 +428,8 @@ def refuse_injection_plane_operands(cfg, grid, materials, updates, localized):
 
             for record, cut in operands_at(operands, select):
                 arrays.append(cut)
-                metadata.append((plane, record.name, record.vacuum, record.label))
+                name = record.name.replace(".triplet_identity", ".triplets")
+                metadata.append((plane, name, record.vacuum, record.label))
 
     def check(*values):
         for value, (plane, name, vacuum, label) in zip(values, metadata):
