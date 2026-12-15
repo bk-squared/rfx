@@ -1,5 +1,8 @@
 """Record truncation checks for complex S derivatives on one uniform mesh."""
 
+import sys
+from contextlib import redirect_stdout
+
 import jax
 import jax.numpy as jnp
 import numpy as np
@@ -63,7 +66,8 @@ def test_lumped_s11_shunt_resistance_record_length(record_property):
 def test_microstrip_s21_permittivity_record_length(record_property):
     """Vary relative permittivity under the middle of the uniform through line."""
     sim = build_scene("T1", excite_all=True).sim
-    base, blocks = parameter_blocks(sim, "T1")
+    with redirect_stdout(sys.stderr):
+        base, blocks = parameter_blocks(sim, "T1")
     freqs = np.linspace(6e9, 14e9, 5)
 
     def transmission(delta_eps, length):
