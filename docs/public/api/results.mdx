@@ -280,7 +280,9 @@ Some checks run automatically and warn without changing the arrays:
   calculators warns when its largest singular value exceeds 1.01 at any bin (a
   lower bound where only some columns are measured). `waveguide_sparams` is
   checked on each port's `s11` only (its `s21` is not a scattering entry), and
-  `compute_floquet_s_params` is not checked.
+  `compute_floquet_s_params` is not checked. Its result also carries
+  `tail_status = "cannot judge"` and `tail_reason`: its accumulated DFT planes
+  hold no time record, so whether the record was long enough cannot be judged.
 - In eager execution, `run()` and `forward()` warn about NaN or Inf in
   `time_series` and measured lumped/wire `s_params` on uniform and graded
   meshes, including distributed solves. Traced arrays are skipped.
