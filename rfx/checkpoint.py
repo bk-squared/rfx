@@ -25,6 +25,7 @@ except ImportError:
     h5py = None
 
 from rfx.core.yee import FDTDState, MaterialArrays, lumped_components
+from rfx.io import _hdf5_output
 
 
 def _require_h5py():
@@ -51,7 +52,7 @@ def save_state(path: str | Path, state: FDTDState, grid: Grid | None = None) -> 
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
 
-    with h5py.File(path, "w") as f:
+    with _hdf5_output(path) as f:
         grp = f.create_group("state")
         for name in ("ex", "ey", "ez", "hx", "hy", "hz"):
             grp.create_dataset(name, data=np.array(getattr(state, name)))
@@ -129,7 +130,7 @@ def save_snapshots(
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
 
-    with h5py.File(path, "w") as f:
+    with _hdf5_output(path) as f:
         grp = f.create_group("snapshots")
         for name, arr in snapshots.items():
             grp.create_dataset(name, data=np.array(arr))
@@ -241,7 +242,7 @@ def save_materials(path: str | Path, materials: MaterialArrays) -> None:
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
 
-    with h5py.File(path, "w") as f:
+    with _hdf5_output(path) as f:
         grp = f.create_group("materials")
         grp.create_dataset("eps_r", data=np.array(materials.eps_r))
         grp.create_dataset("sigma", data=np.array(materials.sigma))
