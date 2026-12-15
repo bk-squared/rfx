@@ -75,8 +75,10 @@ def echo_delay_bound(grid, *, sim=None, materials=None, freqs=None, waveguide_po
     smoothing shape term included, when it has no port, lumped element or
     dispersive medium; with any of those the run builds inputs the declaration
     does not hold, so it is refused and the run's ``settling_echo_bound`` is
-    the bound. A forward() material override, design box or traced cell-width
-    profile is a run input outside the declaration; that run's
+    the bound. A forward() material override, design box, traced cell-width
+    profile or traced shape dimension or position is a run input outside the
+    declaration: a compiled run decides which cells such a shape covers in
+    float32 and can realize cells the declaration does not, so that run's
     ``settling_echo_bound`` is its bound.
     """
     from rfx.measurement.echo_bound import realized_echo_bound, runner_echo_bound

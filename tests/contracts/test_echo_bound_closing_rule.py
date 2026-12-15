@@ -7,7 +7,7 @@ import warnings
 import numpy as np
 import pytest
 
-from rfx import Box, GaussianPulse, Simulation
+from rfx import Box, GaussianPulse, Simulation, Sphere
 from rfx.measurement.record_end import echo_delay_bound, echo_delay_bound_on_grid, with_echo_bound
 from rfx.ringdown import RingdownSpec
 
@@ -356,3 +356,27 @@ def test_sheet_scene_bound_equals_a_compiled_forward(eps):
         compiled = jax.jit(lambda e: scene(e).forward(n_steps=4, skip_preflight=True).settling_echo_bound)(
             np.float32(eps))
     assert bound["tau_max"] == compiled["tau_max"]
+
+
+@pytest.mark.xfail(strict=True, raises=AssertionError,
+                   reason="#3426: a traced radius realizes rim cells the declared one does not")
+def test_jit_over_a_sphere_radius_stays_within_the_helper_bound():
+    """Two mu_r 4 rim cells enter a jit forward() over the radius and not the declaration."""
+    import jax
+
+    def scene(radius):
+        sim = point_source(closed_sheet_box())
+        sim.add_material("mag", mu_r=4.)
+        sim.add_material("outer", eps_r=1.)
+        sim.add(Sphere((.006, .0055, .0055), radius), material="mag")
+        sim.add(Box((.004, .002, .002), (.008, .009, .009)), material="outer")
+        return sim
+
+    radius = np.float32(.0025)
+    sim = scene(radius)
+    bound = echo_delay_bound(sim._build_realized_grid(), sim=sim)
+    assert bound.get("reason") is None
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        compiled = jax.jit(lambda r: scene(r).forward(n_steps=4, skip_preflight=True).settling_echo_bound)(radius)
+    assert bound["tau_max"] >= compiled["tau_max"]
