@@ -3,7 +3,17 @@
 from __future__ import annotations
 
 import json
+from collections.abc import Callable
 from typing import Mapping
+
+
+def _load_context_json(to_json: Callable[[], str], label: str) -> object:
+    try:
+        return json.loads(to_json())
+    except TimeoutError:
+        raise
+    except Exception as exc:
+        raise TypeError(f"{label} did not return JSON data") from exc
 
 
 def _artifact_to_dict(value: object) -> object:
