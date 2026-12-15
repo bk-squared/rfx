@@ -41,8 +41,10 @@ Page order:
 - within a page, blocks after the first failing block are not reached.
 
 ``DIR/pages/<page path with / replaced by _>.json`` holds what
-``--only <page> --format json`` prints for that page; each is written as soon as
-its page ends, so a killed run keeps the finished pages. ``DIR/blocks.tsv`` has
+``--only <page> --format json`` prints for that page. If multiple paths give
+the same name, they get ``.1.json``, ``.2.json`` and so on in relative path
+order across the full tree, even with ``--only``. Each report is written as
+soon as its page ends, so a killed run keeps the finished pages. ``DIR/blocks.tsv`` has
 one row per python block with the columns ``page block doc_line result detail``;
 result is ``ran``, ``failed``, ``xfail``, ``xpass``, ``not reached`` or
 ``not runnable``.
@@ -598,14 +600,28 @@ def _write_atomically(path: Path, content: str) -> None:
     os.replace(partial, path)
 
 
+def _page_report_names(pages: list[Path], public_root: Path) -> dict[str, str]:
+    groups: dict[str, list[str]] = {}
+    for page in pages:
+        relative = page.relative_to(public_root).as_posix()
+        groups.setdefault(relative.replace("/", "_"), []).append(relative)
+    names = {}
+    for flat, paths in groups.items():
+        for index, relative in enumerate(sorted(paths), start=1):
+            names[relative] = f"{flat}.{index}.json" if len(paths) > 1 else f"{flat}.json"
+    return names
+
+
 def run_to_output_dir(repo_root: Path, args: argparse.Namespace) -> RunReport:
     """Run the selected pages one by one; see the module docstring for the order."""
     public_root = repo_root / "docs" / "public"
     pages_dir = args.output_dir / "pages"
     pages_dir.mkdir(parents=True, exist_ok=True)
+    all_pages = iter_doc_pages(public_root)
+    names = _page_report_names(all_pages, public_root)
     selected = [
         page
-        for page in iter_doc_pages(public_root)
+        for page in all_pages
         if not args.only or selects(page.relative_to(public_root).as_posix(), args.only)
     ]
     selected.sort(key=lambda page: page.relative_to(public_root).as_posix())
@@ -625,7 +641,7 @@ def run_to_output_dir(repo_root: Path, args: argparse.Namespace) -> RunReport:
             listed = [] if report.status == "no-python-blocks" else [report]
             single = RunReport(repo_root=str(repo_root), timeout=args.timeout, pages=listed)
             wall_seconds = round(time.monotonic() - started, 1)
-            name = report.page.replace("/", "_") + ".json"
+            name = names[report.page]
             _write_atomically(pages_dir / name, json.dumps(report_payload(single, wall_seconds), indent=2))
             for row in block_rows(report):
                 tsv.write(_tsv_line(row))
