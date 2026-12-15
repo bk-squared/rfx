@@ -177,3 +177,40 @@ def test_tone_inside_the_resolution_edge_is_named_with_height_and_tail_bound():
 def witness_decimation(dt, n):
     from rfx.ringdown import _identify
     return _identify(np.cos(2*np.pi*9e9*dt*np.arange(n))[:, None], dt, n // 2, n, freq_max=12e9).D
+
+
+def test_undamped_rows_keep_each_tones_limiting_bound_when_growth_prevents_a_verdict():
+    from rfx.measurement.ringdown_resolution import (
+        _group_undamped_poles, _static_pole, undamped_rows,
+    )
+    from rfx.ringdown import judge_growing_poles
+
+    dt = 1e-12
+    bins = np.arange(98, 103) * 1e8
+    frequencies = np.array([10.050625e9, 9.950625e9])
+    poles = -5e-7/dt + 2j*np.pi*frequencies
+    residues = [[0., 0.], [5e-7, 1.1e-6], [2.5e-7, 0.]]
+    full = np.full((len(bins), 2), dt)
+    masked = full.copy()
+    masked[:, 1] = np.inf
+
+    for n in (300_000, 400_000):
+        model = _model([0j, *poles], residues, n-900, dt)
+        for denom in (full, masked):
+            result = judge_growing_poles(model, n, bins, denom, horizon_denominator=full)
+            rows = undamped_rows(model, n*dt, ['a', 'b'], result.unresolved_tail_bound, _static_pole)
+            low, high = _group_undamped_poles(rows)
+            assert low['n_identified'] == high['n_identified'] == 1
+            assert result.status == ('cannot judge' if n == 400_000 and denom is full else 'pass')
+            assert np.all(result.growing_share_per_bin == 0.)
+            amplitude = 1.1e-6 if denom is full else 5e-7
+            rate = np.log1p(1e-6) if n == 400_000 else -5e-7
+            z = rate + 2j*np.pi*(frequencies[0] - bins)*dt
+            numerator = np.abs(np.expm1(2*n*z)) if n == 400_000 else 2.
+            peak = np.max(np.exp(900*rate)*numerator / np.abs(np.expm1(z)))
+            for row, weight in ((low, 2.5e-7), (high, amplitude)):
+                np.testing.assert_allclose(row['tail_bound'], weight*peak, rtol=1e-5, atol=0.)
+
+    unavailable = judge_growing_poles(model, n, bins, np.zeros_like(full))
+    assert unavailable.status == 'cannot judge'
+    assert not unavailable.unresolved_tail_bound
