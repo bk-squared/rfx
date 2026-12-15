@@ -724,7 +724,8 @@ def test_renaming_a_file_out_of_the_package_still_owes_a_fragment(git_repo: Path
 
 
 @pytest.mark.parametrize("quote", ["true", "false"])
-@pytest.mark.parametrize("name,move", [("café.py", False), ("한글.py", True)])
+@pytest.mark.parametrize("name,move", [("café.py", False),
+                                       ("\N{HANGUL SYLLABLE HAN}\N{HANGUL SYLLABLE GEUL}.py", True)])
 def test_non_ascii_package_changes_owe_a_fragment(git_repo: Path, quote, name, move):
     _git(git_repo, "config", "core.quotePath", quote)
     module = git_repo / "rfx" / name
