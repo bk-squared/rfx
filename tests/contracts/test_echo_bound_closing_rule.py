@@ -339,3 +339,20 @@ def test_sheet_scene_with_runner_inputs_is_refused_by_name(scene, named):
     assert f"a scene with a PEC sheet or wire and {named}" in reason
     assert "settling_echo_bound" in reason
 
+
+
+@pytest.mark.parametrize("eps", [2.2, 4.4, 9.7, 11.3])
+def test_sheet_scene_bound_equals_a_compiled_forward(eps):
+    """A jit forward() over the declared material value forms the same delay as the helper."""
+    import jax
+
+    def scene(value):
+        return point_source(closed_sheet_box(("d", dict(eps_r=value))))
+
+    sim = scene(np.float32(eps))
+    bound = echo_delay_bound(sim._build_realized_grid(), sim=sim)
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        compiled = jax.jit(lambda e: scene(e).forward(n_steps=4, skip_preflight=True).settling_echo_bound)(
+            np.float32(eps))
+    assert bound["tau_max"] == compiled["tau_max"]

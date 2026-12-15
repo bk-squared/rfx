@@ -84,8 +84,11 @@ def realized_echo_bound(grid, materials, *, freqs=(), debye=None, lorentz=None,
     compensated width sums have relative error 2u+(m+2)u**2, u=eps32/2.
     Five u plus that second-order term covers sums and the 3D norm;
     D/(1-gamma) is rounded
-    upward once. tau_max is stopped and rounded upward by four ULP to cover
-    conversion, two products and division. The host requirement therefore
+    upward once. With D and g concrete the host forms 2D/(c*g) in float64 and
+    rounds it upward to float32, so an eager and a compiled program multiply
+    the same two float32 values once and give one tau_max; with D or g traced
+    the delay is formed on the device. tau_max is stopped and rounded upward
+    by four ULP to cover conversion, two products and division. The host requirement therefore
     cannot exceed the returned requirement; its margin is these stated
     errors plus the one-ULP n_max increment.
     """
@@ -170,7 +173,11 @@ def bound_on_grid(grid, n, configs=(), *, group=None):
         distance = np.asarray(np.linalg.norm(lengths), dtype=np.float64)
     if group is None:
         group = np.asarray(echo_group_factor(configs), dtype=np.float64)
-    tau = _up(2 * distance * n / (299792458.0 * group), 4)
+    if _live(distance) or _live(group):
+        tau = _up(2 * distance * n / (299792458.0 * group), 4)
+    else:
+        delay = 2 * np.asarray(distance, np.float64) / (299792458.0 * np.asarray(group, np.float64))
+        tau = _up(_outward_leaf(delay) * n, 4)
     return dict(D=_outward_leaf(distance), g=_outward_leaf(group, lower=True),
                 n_max=jax.lax.stop_gradient(jnp.asarray(n, jnp.float32)), tau_max=tau)
 
