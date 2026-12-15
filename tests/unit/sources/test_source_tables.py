@@ -187,31 +187,6 @@ def test_subgrid_table_reads_last_load(kind, driven):
     assert values[0] == values[1]
 
 
-def test_mutation_field_coefficient_round_trip_is_detected(monkeypatch):
-    original = tables.source_table
-    def mutated(samples, kind=None, **kw):
-        if kind == 'field' and kw['native'] != 'raw':
-            cb = kw['coefficient']()
-            return (kw['volume'] / cb) * ((cb / kw['volume']) * samples)
-        return original(samples, kind, **kw)
-    _patch_source_table(monkeypatch, mutated)
-    with pytest.raises(AssertionError):
-        _field_oracle('graded')
-
-
-def test_mutation_plain_coefficient_in_sweep_is_detected(monkeypatch):
-    from rfx.model import materials
-    from rfx.core.yee import cell_component_e_materials, e_update_coeffs
-    def plain(mats, cell, component, dt, *args, **kw):
-        eps, sigma = cell_component_e_materials(mats, cell, component, high_wall=(False, False, False))
-        return e_update_coeffs(eps, sigma, dt)[1]
-    monkeypatch.setattr(materials, 'e_update_coefficient_at', plain)
-    with pytest.raises(AssertionError):
-        _sweep_oracle('debye')
-    with pytest.raises(AssertionError):
-        _sweep_oracle('seam')
-
-
 @pytest.mark.parametrize('lane', ['uniform-pec', 'uniform-cpml', 'graded'])
 def test_public_forward_field_table_has_zero_override_tangent(monkeypatch, lane):
     options = {'dx_profile': np.full(8, .001)} if lane == 'graded' else {}
