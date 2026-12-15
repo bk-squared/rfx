@@ -196,7 +196,7 @@ def simulation_state(self):
     """Copies and serialized declarations do not inherit a previous solve."""
     state = object.__getstate__(self)
     attrs = state[0] if isinstance(state, tuple) else state
-    if not attrs or "_realization_kernel_view" not in attrs:
+    if not isinstance(attrs, dict) or "_realization_kernel_view" not in attrs:
         return state
     copied = attrs.copy()
     del copied["_realization_kernel_view"]
