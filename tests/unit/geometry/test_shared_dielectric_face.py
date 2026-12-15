@@ -55,8 +55,6 @@ def test_shared_face_operands(path, traced, reverse):
             length = (widths[4] if axis == 2 and not is_node else
                       (widths[3]+widths[4])/2)
             f = np.clip(.5+(position-face)/length, 0., 1.)
-            if not is_node and axis != 2 and face == nodes[4]:
-                f = widths[4] / (widths[3] + widths[4])
             expected = 1/(f/10.2+(1-f)/3.38) if axis == 2 else f*10.2+(1-f)*3.38
             if is_node:
                 expected = 1/expected

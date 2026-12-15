@@ -251,6 +251,7 @@ def _node_region(xp, grid, groups, masks, background_eps, nominal_h_max, acc_dty
         current, guards, touched = build_triplets(
             xp, grid, supported, nodes, ns, eps, outside, matrices(xp, xi),
             signed_distance=signed_distance, cell_lengths=lengths, outside_pieces=pieces)
+        del pieces
         triplets = xp.where(touched[..., None, None], current, triplets)
         if scope is not None:
             touched = touched & ~scope.replaced

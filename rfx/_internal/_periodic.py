@@ -250,10 +250,11 @@ def periodic_sdf(grid, shape, coords, sdf_fn, *, xp, normal_fn=None,
     The non-periodic call is exactly the original SDF/normal evaluation.
     Optionally retain the winning image's coordinate-shift indices. Outside
     media lookup can exclude that image at selected samples before folding.
+    Pass the recursive step explicitly so a closure cycle cannot retain the slab's contact cache.
     """
     images = _sdf_image_ranges(grid, shape)
 
-    def fold(axis, values, image):
+    def fold(recurse, axis, values, image):
         if axis == 3:
             contact = None if contact_fn is None else contact_fn(shape, image)
             kwargs = {} if contact is None else {'contact': contact}
@@ -270,7 +271,7 @@ def periodic_sdf(grid, shape, coords, sdf_fn, *, xp, normal_fn=None,
             shifted = list(values)
             if k:
                 shifted[axis] = coords[axis] + k * float(grid.domain[axis])
-            distance, candidate, candidate_image = fold(axis + 1, shifted, image + (k,))
+            distance, candidate, candidate_image = recurse(recurse, axis + 1, shifted, image + (k,))
             if best is None:
                 best, normal, winner = distance, candidate, candidate_image
             else:
@@ -283,7 +284,7 @@ def periodic_sdf(grid, shape, coords, sdf_fn, *, xp, normal_fn=None,
                                    for n, old in zip(candidate, normal))
                 best = xp.minimum(best, distance)
         return best, normal, winner
-    distance, normal, image = fold(0, coords, ())
+    distance, normal, image = fold(fold, 0, coords, ())
     if return_image:
         return (distance, image) if normal_fn is None else (distance, normal, image)
     return distance if normal_fn is None else (distance, normal)

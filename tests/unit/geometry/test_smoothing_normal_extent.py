@@ -1,10 +1,10 @@
 """Flat eps_r=4 slab: independent Yee averaging-cell fill fractions.
 
-At a coincident face f is the fraction of the support inside the slab.
-Elsewhere f = clip(0.5 - signed_distance/L, 0, 1). eps_normal =
+The sample-centred fill is f = clip(0.5 - signed_distance/L, 0, 1).
+The effective permittivities are eps_normal =
 1/(f/4 + 1-f), eps_tangent = 4*f + 1-f. L is primal along the
-component and dual across it. Host float64 tolerance: 1e-12 absolute,
-traced float64 tolerance: 1e-12 absolute. Cubic float32 is bit-identical
+component and dual across it. The host and traced float64 tolerances
+are both 1e-12 absolute. Cubic float32 is bit-identical
 with the closed-form scalar-dx result on main (no stored oracle).
 """
 import warnings
@@ -50,15 +50,11 @@ def closed_form(profiles, axis, box, component):
     """Non-periodic grids store the high boundary node with its own last width."""
     primal = np.r_[profiles[axis], profiles[axis][-1]]
     nodes = np.r_[0., np.cumsum(profiles[axis])]
-    preceding = np.r_[primal[0], primal[:-1]]
-    dual = (preceding + primal) / 2
+    dual = np.r_[primal[0], (primal[:-1] + primal[1:]) / 2]
     position = nodes + primal / 2 if component == axis else nodes
     length = primal if component == axis else dual
     distance = np.maximum(box.corner_lo[axis] - position, position - box.corner_hi[axis])
     fill = np.clip(0.5 - distance / length, 0, 1)
-    if component != axis:
-        fill = np.where(nodes == box.corner_lo[axis], primal / (preceding + primal), fill)
-        fill = np.where(nodes == box.corner_hi[axis], preceding / (preceding + primal), fill)
     eps = 1 / (fill / 4 + (1 - fill)) if component == axis else 4 * fill + (1 - fill)
     shape = tuple(len(primal) if a == axis else 1 for a in range(3))
     return eps.reshape(shape), fill.reshape(shape), distance.reshape(shape)

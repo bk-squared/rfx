@@ -50,7 +50,6 @@ class _OwnRuns(NamedTuple):
     thin: Any
     fill: Any
     gaps: Any
-    shift: Any = None
 
 
 class _SegmentContent(NamedTuple):
@@ -61,12 +60,16 @@ class _SegmentContent(NamedTuple):
     eps_max: Any
 
 
-class _ContactSpan(NamedTuple):
-    """A stationary face only separates the sides over its own interval."""
-    lo: Any
-    hi: Any
-    hit: Any
-    radial: Any
+class _SidePaint(NamedTuple):
+    """Unmerged intervals shared by every support of the current slab."""
+    low: Any
+    high: Any
+    mid: Any
+    background: Any
+    intervals: list
+    widths: tuple
+    axes: dict
+    second: tuple
 
 
 def _slab_interval(xp, p, n, center, half, low, high, reach, plane=None):
@@ -194,7 +197,6 @@ def _outside_pieces(xp, groups, current, coords, distance, normal, length,
     declaration_groups = getattr(groups, 'declaration_groups', None)
     intervals = []
     own_lines = []
-    shift = None
     axes = {}
     face = -distance
     keys: dict = {}
@@ -230,15 +232,6 @@ def _outside_pieces(xp, groups, current, coords, distance, normal, length,
             excluded = normal_source == source_index
             for k, source in zip(image, normal_image):
                 excluded = excluded & (k == source)
-            if (own_fill and source_index >= 0 and contact is not None
-                    and hasattr(grid, 'dx_arr')):
-                for a, plane in contact.planes.items():
-                    if a == component:
-                        continue
-                    on_face = excluded & (distance == 0) & (best_s == 0) & (plane.lower | plane.upper)
-                    aligned = on_face & (xp.abs(normal[a]) == 1)
-                    offset = normal[a] * (plane.plus - plane.minus) / 4
-                    shift = xp.where(aligned, offset, 0. if shift is None else shift)
             source_end = excluded & (best_s == distance) & (hi >= lo) & (hi < reach) & (hi > -reach)
             face = xp.where(source_end, hi, face)
             lo = xp.where(excluded, reach, xp.clip(lo, -reach, reach))
@@ -252,7 +245,11 @@ def _outside_pieces(xp, groups, current, coords, distance, normal, length,
                     hit = (lower | upper) & (hi > lo)
                     if xp is np and not hit.any():
                         continue
-                    axes.setdefault(a, []).append(_ContactSpan(lo, hi, hit, wall))
+                    if isinstance(a, tuple):
+                        a = (*a, len(intervals))
+                        axes[a] = wall
+                    else:
+                        axes[a] = None
                     sides[a] = (lower, upper)
             intervals.append((lo, hi, eps, code, sides))
     broadcast = xp.broadcast_arrays(distance, background, *coords, *normal)[0]
@@ -261,28 +258,35 @@ def _outside_pieces(xp, groups, current, coords, distance, normal, length,
     ends = xp.sort(xp.stack(ends), axis=0)
     low, high = ends[:-1], ends[1:]
     mid = low + (high - low) / 2
-    own = _own_runs(xp, own_lines, length, reach, broadcast.shape, shift) if own_lines else None
+    paint = None
+    if axes:
+        widths = tuple(contacts.widths_at(component, a) for a in range(3))
+        x, y, z = (n == 0 for n in normal)
+        second = (False, x & y, (x | y) & z)
+        paint = _SidePaint(low, high, mid, background, intervals, widths, axes, second)
+    merged = _paint_line(xp, low, high, mid, background, intervals)
+    own = _own_runs(xp, own_lines, length, reach, broadcast.shape) if own_lines else None
+    return _LinePieces(*merged, face, own, paint)
 
-    def paint(signs):
-        values = xp.broadcast_to(background, mid.shape)
-        codes = xp.zeros(mid.shape, dtype=xp.int32)
-        for lo, hi, eps, code, sides in intervals:
-            inside = (lo <= mid) & (mid < hi)
-            for a, blocked in sides.items():
-                inside = inside & ~blocked[signs[a]]
-            merge_code = code
-            if _host_path(eps, background):
-                merge_code = xp.where(background == eps, 0, code)
-            values = xp.where(inside, eps, values)
-            codes = xp.where(inside, merge_code, codes)
-        return _LinePieces(*_merge_stream(xp, low, high, values, codes), face, own)
 
-    if not axes:
-        return paint({})
-    widths = tuple(contacts.widths_at(component, a) for a in range(3))
-    axes = dict(sorted(axes.items(), key=lambda item: isinstance(item[0], tuple)))
-    streams = {signs: paint(dict(zip(axes, signs))) for signs in product((0, 1), repeat=len(axes))}
-    return next(iter(streams.values()))._replace(sides=(axes, widths, streams))
+def _paint_line(xp, low, high, mid, background, intervals, signed=None, axes=None):
+    """Paint a reference line, choosing the axial side of a signed edge."""
+    values = xp.broadcast_to(background, mid.shape)
+    codes = xp.zeros(mid.shape, dtype=xp.int32)
+    for lo, hi, eps, code, sides in intervals:
+        inside = (lo <= mid) & (mid < hi)
+        for a, blocked in sides.items():
+            if signed is not None and isinstance(a, tuple):
+                positive = axes[a][signed[0]] * signed[1] > 0
+                inside = inside & ~xp.where(positive, blocked[1], blocked[0])
+            else:
+                inside = inside & ~blocked[int(signed is not None and signed == (a, 1))]
+        merge_code = code
+        if _host_path(eps, background):
+            merge_code = xp.where(background == eps, 0, code)
+        values = xp.where(inside, eps, values)
+        codes = xp.where(inside, merge_code, codes)
+    return _merge_stream(xp, low, high, values, codes)
 
 
 def _stationary_faces(xp, shape, points, normal, contact):
@@ -328,7 +332,7 @@ def _planar_line(xp, shape, points, normal, reach, lo, hi, contact=None):
     return False
 
 
-def _own_runs(xp, lines, length, reach, shape, shift=None):
+def _own_runs(xp, lines, length, reach, shape):
     """Merge the own group's intervals into runs over the support.
 
     Intervals that overlap or abut form one run; an empty interval (lo >= hi)
@@ -342,17 +346,13 @@ def _own_runs(xp, lines, length, reach, shape, shift=None):
     far = 2 * reach
     lo = xp.stack([xp.broadcast_to(a, shape) for a, _, _ in lines])
     hi = xp.stack([xp.broadcast_to(b, shape) for _, b, _ in lines])
-    if shift is not None:
-        lo, hi = lo - shift, hi - shift
     flat = xp.stack([xp.broadcast_to(xp.asarray(p), shape) for _, _, p in lines])
     valid = lo < hi
     lo, hi = xp.where(valid, lo, far), xp.where(valid, hi, far)
     order = xp.argsort(lo, axis=0)
     lo, hi, flat = (xp.take_along_axis(a, order, axis=0) for a in (lo, hi, flat))
     thin, inside, gaps = _own_stream(xp, lo, hi, flat, half, shape)
-    if shift is not None:
-        gaps = [(a + shift, b + shift) for a, b in gaps]
-    return _OwnRuns(thin, inside / length, gaps, shift)
+    return _OwnRuns(thin, inside / length, gaps)
 
 
 def _depth_cdf(xp, depth, alpha, beta):
@@ -423,74 +423,152 @@ def _support_content(xp, pieces, face, end, *, start=None, cdf=None, signed=None
             result = _select(xp, own.thin, gaps, result)
         return result
 
-    if pieces.sides is None:
+    paint = pieces.sides
+    if paint is None:
         return integrate(pieces), {}
-    axes, widths, streams = pieces.sides
-    parts = {key: integrate(line) for key, line in streams.items()}
-    weights = {}
-    generators = {}
-    empty = _portion_weight(xp, face, end, face, end, start, cdf) == 0
-    for a, spans in axes.items():
-        hit = False
-        radial = (0., 0., 0.)
-        for span in spans:
-            covered = _portion_weight(xp, span.lo, span.hi, face, end, start, cdf) > 0
-            covered = covered | (empty & (span.lo <= face) & (face < span.hi))
-            if own is not None:
-                gaps = _portion_weight(xp, span.lo, span.hi, face, end, gaps=own.gaps)
-                covered = xp.where(own.thin, gaps > 0, covered)
-            active = span.hit & covered
-            if isinstance(a, tuple):
-                radial = tuple(xp.where(active & xp.logical_not(hit), n, old)
-                               for n, old in zip(span.radial, radial))
-            hit = hit | active
-        if isinstance(a, tuple):
-            generators[a] = _Generator(radial, widths)
-            weights[a] = (hit, generators[a].inside(xp, signed, cdf is not None))
-        else:
-            minus, plus = widths[a]
-            weights[a] = (hit, minus / (minus + plus))
+    if signed is not None and (signed[0] in paint.axes or
+                               any(isinstance(k, tuple) and signed[0] in k[:2] for k in paint.axes)):
+        line = _paint_line(xp, paint.low, paint.high, paint.mid, paint.background,
+                           paint.intervals, signed, paint.axes)
+        pieces = _LinePieces(*line, face)
+    ordinary = integrate(pieces)
+    depth = _portion_weight(xp, paint.low, paint.high, face, end, start, cdf)
+    if own is not None:
+        gaps = _portion_weight(xp, paint.low, paint.high, face, end, gaps=own.gaps)
+        depth = xp.where(own.thin, gaps, depth)
+    total = xp.sum(depth, axis=0)
+    right = (paint.low <= face) & (paint.high > face)
+    depth = xp.where(total > 0, depth / xp.where(total > 0, total, 1), right)
+    return _transverse_content(xp, paint, depth, ordinary, signed, cdf is not None, mixture)
 
-    def reduce_axis(parts, a, index):
-        hit, w = weights[a]
-        reduced = {}
-        for key, minus in parts.items():
-            if key[index]:
-                continue
-            rest = key[:index] + key[index + 1:]
-            plus = parts[key[:index] + (1,) + key[index + 1:]]
-            if signed is not None and a == signed[0]:
-                value = minus if signed[1] < 0 else plus
-            else:
-                mean = w * minus.eps + (1 - w) * plus.eps
-                value = _select(xp, hit, _SegmentContent(mean, 1 / mean, True, mean, mean), minus)
-            reduced[rest] = value
-        return reduced
 
-    series = {}
+def _side_cuts(xp, paint, signed, face, positive):
+    """Area to the minus side of each plane in one transverse half.
+
+    With transverse coordinates u,v in axis order, fix the sign of v.
+    Every stationary plane then cuts the same ordered coordinate u/abs(v)
+    at one threshold. Its cumulative area is the threshold on [0, 1].
+    Opposite generators share a cut, intersecting generators retain their
+    individual cuts. A signed edge or face fixes its own axial side.
+    """
+    cuts = {}
+    fraction = float(not positive)
+    for a, (minus, plus) in enumerate(paint.widths):
+        if a not in paint.axes and not any(isinstance(k, tuple) and k[1] == a for k in paint.axes):
+            continue
+        weight = minus / (minus + plus)
+        if signed is not None and signed[0] == a:
+            weight = float(signed[1] < 0)
+        second = paint.second[a]
+        cuts[a] = xp.where(second, float(not positive), weight)
+        fraction = xp.where(second, (1 - weight) if positive else weight, fraction)
+    for a, radial in paint.axes.items():
+        if radial is not None:
+            _, c, _ = a
+            widths = list(paint.widths)
+            minus, plus = widths[c]
+            if signed is None or signed[0] != c:
+                widths[c] = (0., plus) if positive else (minus, 0.)
+            cuts[a] = _Generator(radial, widths).inside(xp, signed, face)
+    return cuts, fraction
+
+
+def _paint_half(xp, paint, cuts, fraction, depth, targets):
+    """Paint from last declaration to first, keeping only unpainted area.
+
+    In each half a Box or cylinder covers a prefix or suffix of the
+    ordered area. The remaining interval is therefore always contiguous.
+    Reduce each visible strip immediately, including its contribution to
+    the minus side of every requested series average.
+    """
+    left, right = xp.asarray(0.), xp.asarray(1.)
+    mean = 0.
+    below = dict.fromkeys(targets, 0.)
+    visible = {}
+    for lo, hi, eps, _, sides in reversed(paint.intervals):
+        inside = (lo <= paint.mid) & (paint.mid < hi)
+        start, stop = left, right
+        for a, (lower, upper) in sides.items():
+            start = xp.where(lower, xp.maximum(start, cuts[a]), start)
+            stop = xp.where(upper, xp.minimum(stop, cuts[a]), stop)
+        width = xp.where(inside, xp.maximum(stop - start, 0.), 0.)
+        active = width > 0
+        prefix = start == left
+        left = xp.where(active & prefix, stop, left)
+        right = xp.where(active & ~prefix, start, right)
+        mass = fraction * xp.sum(depth * width, axis=0)
+        mean = mean + mass * eps
+        for a, (lower, upper) in sides.items():
+            visible[a] = visible.get(a, 0.) + xp.where(lower | upper, mass, 0.)
+        for a in targets:
+            part = xp.clip(cuts[a] - start, 0., width)
+            below[a] = below[a] + fraction * xp.sum(depth * part, axis=0) * eps
+    mean = mean + fraction * xp.sum(depth * (right - left), axis=0) * paint.background
+    for a in targets:
+        part = xp.clip(cuts[a] - left, 0., right - left)
+        below[a] = below[a] + fraction * xp.sum(depth * part, axis=0) * paint.background
+    return mean, below, visible
+
+
+def _transverse_content(xp, paint, depth, ordinary, signed, face, mixture):
+    """Integrate visible contacts and apply the series rule on crossing edges."""
+    targets = []
     if mixture is not None:
-        f, eps, component = mixture
-        for a, (hit, w) in weights.items():
-            if component is not None and component != a and a not in generators:
+        component = mixture[2]
+        targets = [a for a, radial in paint.axes.items()
+                   if component is None or component == a or (radial is not None and component in a[:2])]
+    mean = 0.
+    below = dict.fromkeys(targets, 0.)
+    weights = dict.fromkeys(targets, 0.)
+    visible = dict.fromkeys(paint.axes, 0.)
+    for positive in (False, True):
+        cuts, fraction = _side_cuts(xp, paint, signed, face, positive)
+        if xp is np and not np.any(fraction):
+            continue
+        part, partial, hits = _paint_half(xp, paint, cuts, fraction, depth, targets)
+        mean = mean + part
+        for a in targets:
+            below[a] = below[a] + partial[a]
+            weights[a] = weights[a] + fraction * cuts[a]
+        for a in hits:
+            visible[a] = visible[a] + hits[a]
+    hit = False
+    for a in visible:
+        if signed is None or signed[0] != a:
+            hit = hit | (visible[a] > 0)
+    mean = xp.where(hit, mean, ordinary.eps)
+    content = _select(xp, hit, _SegmentContent(mean, 1 / mean, True, mean, mean), ordinary)
+    if not targets:
+        return content, {}
+    return content, _series_content(xp, paint, mean, weights, below, visible, mixture)
+
+
+def _series_content(xp, paint, mean, weights, below, visible, mixture):
+    """Project each plane separately and weight overlapping projections by visible area."""
+    f, eps, component = mixture
+    series = {}
+    for a, w in weights.items():
+        crossing = (visible[a] > 0) & (w > 0) & (w < 1)
+        low = xp.where(crossing, below[a], 1.) / xp.where(crossing, w, 1.)
+        high = xp.where(crossing, mean - below[a], 1.) / xp.where(crossing, 1 - w, 1.)
+        low, high = (f * eps + (1 - f) * v for v in (low, high))
+        inv = w / low + (1 - w) / high
+        radial = paint.axes[a]
+        directions = [(a, 1.)] if radial is None else [(b, radial[b]) for b in a[:2]]
+        for b, n in directions:
+            if component is not None and b != component:
                 continue
-            pair = parts
-            for i, b in reversed(list(enumerate(weights))):
-                if a != b:
-                    pair = reduce_axis(pair, b, i)
-            low, high = (f * eps + (1 - f) * pair[k,].eps for k in (0, 1))
-            inv = w / low + (1 - w) / high
-            if a in generators:
+            projected = inv
+            if radial is not None:
                 parallel = 1 / (w * low + (1 - w) * high)
-                for b, n in enumerate(generators[a].normal):
-                    old_hit, old = series.get(b, (False, parallel))
-                    projected = parallel + n * n * (inv - parallel)
-                    crossing = hit & (n != 0)
-                    series[b] = (crossing | old_hit, xp.where(crossing, projected, old))
-            else:
-                series[a] = (hit, inv)
-    for i, a in reversed(list(enumerate(weights))):
-        parts = reduce_axis(parts, a, i)
-    return parts[()], series
+                projected = parallel + n * n * (inv - parallel)
+            area = xp.where(crossing, visible[a], 0.)
+            old_area, old = series.get(b, (0., projected))
+            total = area + old_area
+            fraction = area / xp.where(total > 0, total, 1.)
+            value = xp.where(old_area > 0, old + fraction * (projected - old), projected)
+            series[b] = (total, value)
+    return {b: (area > 0, value) for b, (area, value) in series.items()}
 
 
 def _segment_content(xp, pieces, face, end, *, start=None, cdf=None, gaps=None):

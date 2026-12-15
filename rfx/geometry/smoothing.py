@@ -1386,14 +1386,11 @@ def _kottke_region(xp, groups, sample_coords, cell_len, eps, masks, grid,
                 best_s=best_s, nominal_h_max=nominal_h_max, own_fill=True,
                 contacts=contacts, component=component)
             own = pieces.own
-            end = length / 2
             if own is not None:
-                if own.shift is not None:
-                    f = f - own.shift / length
-                    end = end + own.shift
                 f = xp.where(own.thin, own.fill, f)
             content, series = _support_content(
-                xp, pieces, pieces.face, end, own=own, mixture=(f, eps_r, component))
+                xp, pieces, pieces.face, length / 2, own=own, mixture=(f, eps_r, component))
+            del pieces
             capture(grid, sdf_shapes, f, owner, ("ex", "ey", "ez").index(comp))
 
             inside = f >= 1.0

@@ -134,15 +134,67 @@ def test_concrete_jax_radius_off_plane():
         np.testing.assert_allclose(jax.jit(sample)(9.), value, rtol=0, atol=9*np.spacing(np.float32(value)))
 
 
-def test_isolated_graded_face_weights():
+def test_traced_radius_off_plane():
+    h = 1.5e-5
+    grid = Grid(1e9, (8*h,)*3, dx=h, cpml_layers=0)
+    cap = Cylinder((4.1*h, 4.12*h, 2.6*h), 10.13*h, 4.02*h)
+
+    def sample(radius):
+        glass = Cylinder((h, h, 4.13*h), radius, 12.01*h)
+        return compute_smoothed_eps(grid, [(glass, 9.), (cap, 3.)], dtype=np.float32)[2][4, 1, 4]
+
+    with jax.enable_x64(False):
+        radius = jnp.float32(3*h)
+        value, _ = jax.jvp(sample, (radius,), (jnp.float32(1),))
+        np.testing.assert_array_max_ulp(np.asarray([sample(radius), value, jax.jit(sample)(radius)]),
+                                        np.float32([4.0540543, 4.0540533, 4.0540533]), maxulp=9)
+
+
+def test_traced_graded_bound_off_plane():
+    h = .0005
+    dz = np.r_[np.full(4, .0004), np.full(4, .0006)]
+    grid = make_nonuniform_grid((8*h, 8*h), dz, h, cpml_layers=0, cpml_axes='')
+
+    def sample(z):
+        slab = Box((-.01, -.01, z), (.01, .01, .01))
+        return compute_smoothed_eps_nonuniform(
+            grid, [(slab, 10.2)], background_eps=3.38, dtype=np.float32)[0][4, 4, 4]
+
+    with jax.enable_x64(False):
+        z = jnp.float32(coords_from_nonuniform_grid(grid).z[4])
+        value, tangent = jax.jvp(sample, (z,), (jnp.float32(1),))
+        np.testing.assert_array_max_ulp(np.asarray([sample(z), value, jax.jit(sample)(z), tangent]),
+                                        np.float32([6.7900004, 6.79, 6.79, -6819.999]), maxulp=9)
+
+
+@pytest.mark.parametrize("full", [False, True])
+def test_isolated_graded_face_limits(full):
+    """The full tensor accepts shape traces for a flat cap, but refuses a traced Box."""
     h = 2.**-10
     dz = h*np.array([1., 1., .75, 1.25, 1., 1., 1.25, .75, 1., 1.])
     grid = make_nonuniform_grid((6*h, 6*h), dz, h, cpml_layers=0, cpml_axes='')
     z = coords_from_nonuniform_grid(grid).z
-    slab = Box((-1., -1., z[3]), (1., 1., z[7]))
-    yee = compute_smoothed_eps_nonuniform(grid, [(slab, 10.)], background_eps=2., dtype=np.float32)
-    for component in yee[:2]:
-        np.testing.assert_allclose(component[3, 3, np.array([3, 7])], (.75*2 + 1.25*10)/2)
+
+    def sample(t, cap=False):
+        low, high = z[3] + t*h, z[7] - t*h
+        slab = (Cylinder((3.125*h, 3.125*h, (low+high)/2), 10*h, high-low)
+                if cap else Box((-1., -1., low), (1., 1., high)))
+        shapes = [(slab, 10.)]
+        values = (compute_node_tensor_eps(grid, shapes, background_eps=2., field_dtype=np.float64)
+                  if full else compute_smoothed_eps_nonuniform(
+                      grid, shapes, background_eps=2., dtype=np.float64))
+        return jnp.stack([v[3, 3, np.array([3, 7])] for v in values[:2]])
+
+    with jax.enable_x64():
+        value, slope = jax.jvp(lambda t: sample(t, cap=full), (0.,), (1.,))
+        np.testing.assert_allclose(slope, -8., rtol=1e-9)
+        for cap in ([False, True] if full else [False]):
+            center = sample(0., cap)
+            np.testing.assert_allclose(center, 7. if full else 6., atol=1e-12, rtol=0)
+            np.testing.assert_allclose(value, center, atol=1e-12, rtol=0)
+            for delta in (-2.**-18, 2.**-18):
+                side = sample(delta, cap)
+                np.testing.assert_allclose((side-center)/delta, slope, rtol=1e-9)
 
 
 def test_contact_beyond_ex_support_preserves_harmonic_mean():
@@ -232,3 +284,60 @@ def test_opposing_oblique_generators_under_a_cap(reverse):
     shapes = (pair[::-1] if reverse else pair) + [(cap, 3.)]
     yee = compute_smoothed_eps(grid, shapes, dtype=np.float32)
     np.testing.assert_allclose(yee[2][4, 4, 4], 1/(.5/3 + .5/7), rtol=1e-6)
+
+
+def test_overwritten_contact_preserves_harmonic_mean():
+    h = 2.**-10
+    grid = Grid(1e9, (8*h,)*3, dx=h, cpml_layers=0)
+    layer = Box((-1.,)*3, (3.75*h, 1., 1.))
+    main = Box((-1.,)*3, (3.5*h, 1., 1.))
+
+    def sample(z):
+        hidden = [(Box((3.5625*h, -1., z*h), (3.6875*h, 1., 1.)), 8.)] if z else []
+        pairs = hidden + [(layer, 2.), (main, 4.)]
+        return compute_smoothed_eps(grid, pairs, background_eps=10., dtype=np.float32)
+
+    reference = sample(None)
+    np.testing.assert_allclose(reference[0][3, 3, 3], 1/(.5/4 + .25/2 + .25/10))
+    for z in (3.01, 3.):
+        np.testing.assert_allclose(sample(z), reference, rtol=1e-6)
+
+
+@pytest.mark.parametrize("full", [False, True])
+def test_noncollinear_generators_preserve_xy_symmetry(full):
+    h = 2.**-10
+    grid = Grid(1e9, (8*h,)*3, dx=h, cpml_layers=0)
+    cap = Cylinder((4*h, 4*h, 2.5*h), 10*h, 4*h)
+
+    def sample(offsets):
+        shapes = [(Cylinder(((4-x)*h, (4-y)*h, 4*h), 5*h, 12*h), eps)
+                  for (x, y), eps in zip(offsets, (9., 5.))]
+        shapes.append((cap, 3.))
+        values = (compute_node_tensor_eps(grid, shapes) if full
+                  else compute_smoothed_eps(grid, shapes, dtype=np.float32))
+        return values[2][4, 4, 4]
+
+    overlap = .25 * 3 / 4
+    outside = .5*5 + (.5-overlap)*9 + overlap
+    values = [sample([(3, 4), (3, -4)]), sample([(4, 3), (-4, 3)])]
+    np.testing.assert_allclose(values, 1/(.5/3 + .5/outside), rtol=1e-6)
+
+
+def test_slab_contact_memory():
+    """The four-body Yee setup fits the previous 20.37 MiB slab budget."""
+    import gc
+    import tracemalloc
+
+    h = 2.**-10
+    grid = Grid(1e9, (24*h, 59*h, 59*h), dx=h, cpml_layers=0)
+    box = Box((5*h,)*3, (11*h,)*3)
+    shapes = [(Cylinder((8.5*h, 8*h, 8*h), 5*h, 16*h, axis=a), 4.) for a in 'xyz']
+    compute_smoothed_eps(grid, [(box, 7.)], dtype=np.float32)
+    gc.collect()
+    tracemalloc.start()
+    try:
+        compute_smoothed_eps(grid, [*shapes, (box, 7.)], dtype=np.float32)
+        peak = tracemalloc.get_traced_memory()[1]
+    finally:
+        tracemalloc.stop()
+    assert peak / 2**20 <= 20.37

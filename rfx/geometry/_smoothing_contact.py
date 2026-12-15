@@ -2,7 +2,7 @@
 
 Uniform equality uses the smoother's node + dx/2, not the rasterizer's
 (i + 1/2)*dx. Graded equality uses the realized node and centre lines.
-Only traced coordinates or bounds require comparisons in geometry dtype.
+Only the predicates widen traced inputs. Field arithmetic keeps its dtype.
 """
 from typing import Any, NamedTuple
 
@@ -16,7 +16,9 @@ from rfx.geometry.csg import Box, Cylinder
 
 def _coordinate(value):
     """Promote the represented value before any concrete bound arithmetic."""
-    return value if is_tracer(value) else float(value)
+    if is_tracer(value):
+        return jnp.asarray(jax.lax.stop_gradient(value), dtype=jnp.float64)
+    return float(value)
 
 
 class Plane(NamedTuple):
@@ -78,8 +80,8 @@ class ContactGrid:
     def _local(self, a, values):
         if np.ndim(values) == 0:
             return values
-        return values.reshape(-1)[self.region[a]].reshape(
-            tuple(-1 if i == a else 1 for i in range(3)))
+        shape = ((-1, 1, 1), (1, -1, 1), (1, 1, -1))[a]
+        return values.reshape(-1)[self.region[a]].reshape(shape)
 
     def widths_at(self, component, a):
         minus, plus = self.widths[a]
@@ -104,7 +106,7 @@ class ContactGrid:
         for line in (p, before, after):
             for bound in (low, high):
                 ops = jnp if is_tracer(bound) else xp
-                hit = ops.asarray(line) == ops.asarray(bound)
+                hit = ops.asarray(line, dtype=np.float64) == _coordinate(bound)
                 if line is neighbour:
                     hit = hit & valid
                 hits.append(self._local(a, hit))
@@ -118,7 +120,9 @@ class ContactGrid:
             self.cache[key] = self._build(component, shape, image)
         return self.cache[key]
 
+    @jax.enable_x64()
     def _build(self, component, shape, image):
+        """Compare represented coordinates before subtraction, squaring or rounding."""
         planes = {}
         wall = None
         if isinstance(shape, Box):
@@ -134,7 +138,7 @@ class ContactGrid:
             x, y = (self._local(a, self._line(a, component == a, image[a])) for a in (b, c))
             cx, cy = center[b], center[c]
             xp = jnp if any(map(is_tracer, (x, y, cx, cy, radius))) else np
-            x, y = xp.asarray(x), xp.asarray(y)
+            x, y = (xp.asarray(v, dtype=np.float64) for v in (x, y))
             wall = xp.sqrt((x - cx)**2 + (y - cy)**2) == radius
             wall = xp.where(y == cy, (x == low[b]) | (x == high[b]), wall)
             wall = xp.where(x == cx, (y == low[c]) | (y == high[c]), wall)
