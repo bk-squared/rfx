@@ -7,6 +7,7 @@ from typing import TYPE_CHECKING
 import jax
 
 from rfx.measurement.accumulators import plane_result, flux_result
+from rfx.measurement.modal import waveguide_results
 from rfx.measurement.time_records import with_graded_records
 
 if TYPE_CHECKING:
@@ -62,19 +63,8 @@ def assemble_graded_result(setup: _NUScanSetup, final: dict, time_series, n_reco
         result["current_moment_monitor"] = setup.current_moments
 
     if use_waveguide_ports:
-        result["waveguide_ports"] = tuple(
-            cfg_meta._replace(
-                v_probe_t=accs[0],
-                v_ref_t=accs[1],
-                i_probe_t=accs[2],
-                i_ref_t=accs[3],
-                v_inc_t=accs[4],
-                n_steps_recorded=accs[5],
-            )
-            for cfg_meta, accs in zip(
-                waveguide_meta, final["waveguide_port_accs"]
-            )
-        )
+        result["waveguide_ports"] = waveguide_results(
+            waveguide_meta, final["waveguide_port_accs"])
 
     from rfx.measurement.port_s import assemble_graded_ports_result
     from types import SimpleNamespace

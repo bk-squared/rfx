@@ -59,6 +59,22 @@ def write_waveguide_record(cfg: WaveguidePortConfig, values, step, dt: float) ->
     )
 
 
+def waveguide_results(metadata, accumulators, *, get_dt=None):
+    """Attach recorded channels to each port, retaining the graded mesh clock."""
+    return tuple(
+        cfg._replace(
+            **({} if get_dt is None else {"dt": float(get_dt())}),
+            v_probe_t=accs[0],
+            v_ref_t=accs[1],
+            i_probe_t=accs[2],
+            i_ref_t=accs[3],
+            v_inc_t=accs[4],
+            n_steps_recorded=accs[5],
+        )
+        for cfg, accs in zip(metadata, accumulators)
+    )
+
+
 def recorded(cfg, name):
     """A port's time record cut to the samples written (no unwritten tail).
 
