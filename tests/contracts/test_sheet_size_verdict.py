@@ -17,10 +17,12 @@ DOMAIN = (0.02, 0.02, 0.006)
 DX = 0.001
 
 
-def _build(*, inset=0.0, aligned=False, snap="strict"):
+def _build(*, inset=0.0, aligned=False, snap="strict", graded=False):
     sheet = Box((0.005 + inset, 0.005 + inset, 0.003),
                 (0.015 - inset, 0.015 - inset, 0.003))
     profiles = edge_aware_profiles(DOMAIN, DX, sheets=[sheet]) if aligned else {}
+    if graded:
+        profiles["dz_profile"] = np.full(6, DX)
     sim = Simulation(10e9, DOMAIN, dx=DX, boundary="pec", snap=snap, **profiles)
     sim.add(sheet, material="pec")
     sim.add_source((0.002, 0.002, 0.002), component="ez")
@@ -47,9 +49,10 @@ def _stub_runners(monkeypatch):
 
 @pytest.mark.parametrize("entry", ["run", "forward"])
 @pytest.mark.parametrize("inset", [0.0, 2e-6])
-def test_strict_refuses_inset_and_on_node_sheets(monkeypatch, inset, entry):
+@pytest.mark.parametrize("graded", [False, True])
+def test_strict_refuses_inset_and_on_node_sheets(monkeypatch, inset, entry, graded, before_step):
     calls = _stub_runners(monkeypatch)
-    sim = _build(inset=inset)
+    sim = _build(inset=inset, graded=graded)
     report = sim.preflight()
     row, = report.by_code(CODE)
     assert row.severity == "error"
@@ -316,7 +319,7 @@ def test_vertical_sheet_refusal_names_z_profile_remedy():
 
 @pytest.mark.parametrize("snap,skip", [("strict", False), ("declared", False),
                                        ("strict", True), ("declared", True)])
-def test_coax_msl_sheet_verdict_before_runner(monkeypatch, snap, skip):
+def test_coax_msl_sheet_verdict_before_runner(monkeypatch, snap, skip, before_step):
     from tests._coax_msl_instrument_fixture import (
         build_instrument_junction, instrument_kwargs,
     )

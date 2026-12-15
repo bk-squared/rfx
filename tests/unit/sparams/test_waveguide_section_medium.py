@@ -6,7 +6,7 @@ import jax.numpy as jnp
 import numpy as np
 import pytest
 
-from rfx import Box, Simulation
+from rfx import Box, DebyePole, Simulation
 from rfx.boundaries.features import waveguide_segment_cells
 
 DX, A, B, L = .002, .024, .012, .12
@@ -37,6 +37,50 @@ def fill(sim, lo, hi, material="fill", **props):
     if material != "pec":
         sim.add_material(material, **(props or dict(eps_r=2.2)))
     sim.add(Box((lo, 0, 0), (hi, A, B)), material=material)
+
+
+def _section_guide(graded, route, *, n_modes=1):
+    sim = guide(graded, n_modes=n_modes)
+    if route == "compute_waveguide_s_matrix":
+        sim.add_waveguide_port(.10, direction="-x", name="receive", f0=9e9,
+                               freqs=np.array([8e9, 10e9]), n_modes=n_modes)
+    return sim
+
+
+@pytest.fixture
+def section_guard(request, route):
+    """run and forward admit the realized section inside advance, before the scan."""
+    request.getfixturevalue("before_step" if route == "compute_waveguide_s_matrix" else "before_scan")
+
+
+@pytest.mark.parametrize("graded", [False, True])
+@pytest.mark.parametrize("route,label,props", [
+    ("forward", "Debye pole medium", dict(debye_poles=[DebyePole(1., 1e-10)])),
+    ("compute_waveguide_s_matrix", "Debye pole medium", dict(debye_poles=[DebyePole(1., 1e-10)])),
+    ("compute_waveguide_s_matrix", "conductivity", dict(sigma=.1)),
+    ("compute_waveguide_s_matrix", "PEC volume", None),
+])
+def test_section_material_refused(graded, route, label, props, section_guard):
+    """The section refusal names the offending material at the launch port."""
+    sim = _section_guide(graded, route)
+    if props is None:
+        fill(sim, .022, .024, "pec")
+    else:
+        fill(sim, .022, .024, eps_r=1., **props)
+    with pytest.raises(ValueError, match=rf"launch.*section cells.*{label}.*at cell"):
+        execute(sim, route)
+
+
+@pytest.mark.parametrize("graded,route", [
+    (False, "run"), (True, "run"), (False, "forward"), (True, "forward"),
+    (False, "compute_waveguide_s_matrix"),
+])
+def test_smoothed_section_refused(graded, route, section_guard):
+    """A dielectric interface cuts the first Ex edge but leaves the section cell centres filled."""
+    sim = _section_guide(graded, route)
+    fill(sim, .0185, L)
+    with pytest.raises(ValueError, match=r"launch.*anisotropic permittivity \(aniso_eps\.0\)"):
+        execute(sim, route, subpixel_smoothing=True)
 
 
 @pytest.mark.parametrize("graded", [False, True])
@@ -155,6 +199,35 @@ def test_profiles_and_multimode(profile):
         execute(sim, "compute_waveguide_s_matrix")
 
 
+@pytest.mark.parametrize("graded,route", [
+    (False, "run"), (True, "run"), (False, "forward"), (True, "forward"),
+    (True, "compute_waveguide_s_matrix"),
+])
+def test_filled_multimode_refused_before_section(graded, route, before_step):
+    """Single-mode entries refuse the mode count before examining the fill."""
+    sim = _section_guide(graded, route, n_modes=2)
+    fill(sim, 0, L)
+    message = ("multi-mode ports (n_modes>1) are not supported"
+               if route == "compute_waveguide_s_matrix" else
+               "a waveguide port with several modes (add_waveguide_port(n_modes>1))")
+    with pytest.raises(NotImplementedError) as caught:
+        execute(sim, route)
+    assert message in str(caught.value)
+
+
+@pytest.mark.parametrize("graded", [False, True])
+def test_grad_refuses_traced_section_override(graded, before_scan):
+    """The differentiated forward entry refuses a traced change of section medium."""
+    sim = guide(graded)
+    grid = sim._build_realized_grid()
+
+    def loss(eps):
+        return execute(sim, "forward", eps_override=eps).time_series.sum()
+
+    with pytest.raises(ValueError, match="traced override over the segment cannot be judged before the run"):
+        jax.grad(loss)(jnp.full(grid.shape, 2.2))
+
+
 def test_traced_override_retains_callback():
     sim = guide()
     grid = sim._build_realized_grid()
@@ -244,7 +317,6 @@ def test_scalar_low_level_medium():
 @pytest.mark.parametrize("graded", [False, True])
 @pytest.mark.parametrize("kind", ["mu", "sigma", "debye", "lorentz", "chi3"])
 def test_other_operands(graded, kind):
-    from rfx import DebyePole
     from rfx.materials.lorentz import lorentz_pole
     properties = {
         "mu": dict(mu_r=2.), "sigma": dict(sigma=.1),
@@ -349,7 +421,8 @@ def test_injection_purity():
     from tests._filled_waveguide import measure
     from tests.oracle.test_filled_waveguide_port import dump
     empty, filled = measure('W2_empty'), measure('W2')
-    dump(empty); dump(filled)
+    dump(empty)
+    dump(filled)
     assert np.all(np.array(filled['reflection']) <= np.maximum(2*np.array(empty['reflection']), .005)), 'W2 upstream injection leakage'
 
 
@@ -397,11 +470,14 @@ def test_preflight_uses_fill_cutoff(graded):
     assert cfg.medium.eps_r == pytest.approx(2.2)
 
 
-def test_interface_between_source_and_reference_refused():
-    sim = guide()
+@pytest.mark.parametrize("graded", [False, True])
+@pytest.mark.parametrize("route", ["run", "forward", "compute_waveguide_s_matrix"])
+def test_interface_between_source_and_reference_refused(graded, route, section_guard):
+    """A dielectric interface splits the section in every single-device entry."""
+    sim = _section_guide(graded, route)
     fill(sim, .022, .026)
     with pytest.raises(ValueError, match='section cells.*eps.*cell'):
-        execute(sim)
+        execute(sim, route)
 
 
 def test_injection_coefficients_use_medium():
@@ -439,7 +515,9 @@ def test_preflight_concrete_override_is_call_local(graded):
 def test_per_component_conductivity_refused():
     from rfx.boundaries.features import resolve_waveguide_section_medium
     from rfx.core.yee import MaterialArrays
-    sim=guide();grid=sim._build_realized_grid();entry=sim._waveguide_ports[0]
+    sim = guide()
+    grid = sim._build_realized_grid()
+    entry = sim._waveguide_ports[0]
     cfg=sim._build_waveguide_port_config(entry,grid,entry.freqs,2)
     zero=jnp.zeros(grid.shape)
     materials=MaterialArrays(jnp.ones(grid.shape),(zero,zero,zero.at[cfg.ref_x,2,2].set(.1)),jnp.ones(grid.shape))
@@ -452,10 +530,13 @@ def test_per_component_permittivity_refused_by_name(field):
     """The shared operand list does not classify per-component leaves; the port names the field instead."""
     from rfx.boundaries.features import resolve_waveguide_section_medium
     from rfx.core.yee import MaterialArrays
-    sim=guide();grid=sim._build_realized_grid();entry=sim._waveguide_ports[0]
+    sim = guide()
+    grid = sim._build_realized_grid()
+    entry = sim._waveguide_ports[0]
     cfg=sim._build_waveguide_port_config(entry,grid,entry.freqs,2)
     one=jnp.ones(grid.shape)
-    fields=dict(eps_r=one,sigma=jnp.zeros(grid.shape),mu_r=one);fields[field]=(one,one,one)
+    fields = dict(eps_r=one, sigma=jnp.zeros(grid.shape), mu_r=one)
+    fields[field] = (one, one, one)
     with pytest.raises(ValueError,match=f'per-component {field} is unsupported'):
         resolve_waveguide_section_medium([cfg],grid,MaterialArrays(**fields),{},())
 
@@ -464,7 +545,8 @@ def test_per_component_permittivity_refused_by_name(field):
     (True,'flux',False),(False,'flux',True)])
 def test_filled_reference_runs_resolve_medium(graded,normalize,explicit_reference,monkeypatch):
     from rfx.measurement import waveguide_s
-    sim=guide(graded);fill(sim,-.1,.22)
+    sim = guide(graded)
+    fill(sim, -.1, .22)
     sim.add_waveguide_port(.10,direction='-x',name='receive',f0=9e9,freqs=np.array([8e9,10e9]))
     seen=[]
     original=waveguide_s._extract_global_waves
@@ -474,7 +556,8 @@ def test_filled_reference_runs_resolve_medium(graded,normalize,explicit_referenc
     monkeypatch.setattr(waveguide_s,'_extract_global_waves',observe)
     kwargs={}
     if explicit_reference:
-        reference=guide();fill(reference,-.1,.22)
+        reference = guide()
+        fill(reference, -.1, .22)
         kwargs['port_reference_sims']=[reference,reference]
     execute(sim,'compute_waveguide_s_matrix',normalize=normalize,**kwargs)
     assert len(seen)>=4
@@ -485,7 +568,8 @@ def test_filled_overlap_decomposition_and_probe_guard():
     from types import SimpleNamespace
     from rfx.measurement.waveguide_modal import extract_waveguide_sparams_overlap
     from rfx.preflight.waveguide import _preflight_entry_config
-    sim=guide();fill(sim,-.1,.22)
+    sim = guide()
+    fill(sim, -.1, .22)
     cfg=_preflight_entry_config(sim,sim._waveguide_ports[0])
     omega=2*np.pi*np.asarray(cfg.freqs,dtype=float)
     c=1/np.sqrt(8.8541878128e-12*1.25663706212e-6*float(np.float32(2.2)))
@@ -552,7 +636,8 @@ def test_traced_override_at_probe_plane_refused():
 
 def test_vacuum_reference_sim_for_filled_ports_refused():
     """A vacuum reference guide would give P_inc and a_inc at the wrong modal impedance, scaling |S|."""
-    sim=guide();fill(sim,-.1,.22)
+    sim = guide()
+    fill(sim, -.1, .22)
     sim.add_waveguide_port(.10,direction='-x',name='receive',f0=9e9,freqs=np.array([8e9,10e9]))
     reference=guide()
     with pytest.raises(ValueError,match="share its port's medium"):

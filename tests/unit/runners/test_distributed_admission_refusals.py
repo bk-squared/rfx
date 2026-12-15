@@ -15,7 +15,7 @@ import jax
 import numpy as np
 import pytest
 
-from rfx import Box, DebyePole, GaussianPulse, Result, Simulation
+from rfx import Box, DebyePole, GaussianPulse, Simulation
 from rfx.boundaries.spec import Boundary, BoundarySpec
 from rfx.runners import distributed_v2
 
@@ -114,6 +114,20 @@ def test_two_device_pole_override_is_judged_eagerly_and_refused_under_outer_jit(
     for eps in (stable, unstable):
         with pytest.raises(ValueError, match=TRACED_MULTI_DEVICE):
             compiled(eps)
+
+
+@pytest.mark.parametrize("mesh", ["uniform", "graded"])
+def test_two_device_run_refuses_traced_pole_material(mesh, before_step):
+    """Outer jit prevents a stability verdict for the distributed run's traced medium."""
+    from tests.contracts.test_multidevice_setup_boundary import scene
+
+    def run(eps):
+        sim = scene("lorentz", mesh, eps_r=eps)
+        return sim.run(n_steps=2, devices=_devices(), skip_preflight=True,
+                       compute_s_params=False).time_series
+
+    with pytest.raises(ValueError, match=TRACED_MULTI_DEVICE):
+        jax.jit(run)(3.)
 
 
 def test_two_device_traced_declared_pole_material_is_refused():

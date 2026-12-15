@@ -26,6 +26,7 @@ import pytest
 from rfx import Box, DebyePole, GaussianPulse, Simulation
 from rfx.errors import RfxRefusal
 from rfx.materials.lorentz import LorentzPole
+from tests.admission import S_PARAMS, solve
 
 
 SHEET = Box(((4 - .35) * 1e-3, (4 - .35) * 1e-3, 12e-3),
@@ -122,6 +123,9 @@ def devices2():
 
 
 ADMIT_ROWS = {
+    **{entry: lambda entry=entry: solve(cube(entry.endswith("g"), port=True), entry,
+                                        s_param_freqs=np.array([5e9]))
+       for entry in S_PARAMS},
     "run-uniform": lambda: cube(False).run(n_steps=4, skip_preflight=True),
     "run-uniform-lorentz": lambda: cube(False, poles="lorentz").run(
         n_steps=4, skip_preflight=True),
@@ -221,8 +225,8 @@ def _no_scan(monkeypatch):
 
 
 @pytest.mark.parametrize("row", sorted(ADMIT_ROWS))
-def test_sheet_dispersion_refused_at_every_entry(row, monkeypatch):
-    _no_scan(monkeypatch)
+def test_sheet_dispersion_refused_at_every_entry(row, before_step):
+    """Every solver and S entry must reject the sheet and pole pair at admission."""
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
         with pytest.raises(ValueError, match="dispersive") as exc:

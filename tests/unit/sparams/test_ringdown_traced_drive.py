@@ -29,18 +29,20 @@ def _call(sim, entry, **kwargs):
     return sim.run(compute_s_params=True, **options, **kwargs)
 
 
-@pytest.mark.parametrize("entry, transform, early_stop", [
-    pytest.param("forward", jax.grad, False, id="R1-forward-grad"),
-    pytest.param("forward", jax.jit, False, id="R2-forward-jit"),
-    pytest.param("run", jax.grad, False, id="R3-run-grad"),
-    pytest.param("run", jax.grad, True, id="R4-until-identified-grad"),
+@pytest.mark.parametrize("entry, transform, early_stop, graded", [
+    pytest.param("forward", jax.grad, False, False, id="R1-forward-grad"),
+    pytest.param("forward", jax.jit, False, False, id="R2-forward-jit"),
+    pytest.param("run", jax.grad, False, False, id="R3-run-grad"),
+    pytest.param("run", jax.grad, True, False, id="R4-until-identified-grad"),
+    pytest.param("forward", jax.grad, False, True, id="graded-forward-grad"),
+    pytest.param("run", jax.grad, False, True, id="graded-run-grad"),
 ])
-def test_traced_drive_refuses(entry, transform, early_stop):
+def test_traced_drive_refuses(entry, transform, early_stop, graded, before_step):
     """Physical anchor: identification needs free ringing after every drive is off."""
     def objective(amplitude):
         pulse = GaussianPulse(f0=PULSE.f0, bandwidth=PULSE.bandwidth,
                               cutoff=PULSE.cutoff, amplitude=amplitude)
-        sim = _wire(_open_box(), waveform=pulse)
+        sim = _wire(_open_box(graded=graded), waveform=pulse)
         options = {"until_identified": True} if early_stop else {}
         _call(sim, entry, **options)
         return amplitude * 0.0

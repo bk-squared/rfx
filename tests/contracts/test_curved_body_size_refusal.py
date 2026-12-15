@@ -32,6 +32,7 @@ from rfx.geometry.rasterize_grid import (
     centres_from_uniform_grid, coords_from_nonuniform_grid, coords_from_uniform_grid,
 )
 from rfx.sources.sources import GaussianPulse
+from tests.admission import solve
 
 H = 1e-3
 GRADED_Z = np.r_[np.full(6, 1.0e-3), np.full(6, 0.8e-3)]
@@ -162,7 +163,7 @@ WARN_ROWS = [
 
 
 @pytest.mark.parametrize('label, shape, expected, material', WARN_ROWS, ids=[row[0] for row in WARN_ROWS])
-def test_small_dielectric_body_warning(label, shape, expected, material):
+def test_small_dielectric_body_warning(label, shape, expected, material, request):
     sim = _small_body_scene(shape, material)
     with warnings.catch_warnings():
         warnings.simplefilter('ignore')
@@ -170,10 +171,21 @@ def test_small_dielectric_body_warning(label, shape, expected, material):
     warned = any(str(issue).startswith('Small dielectric body:') for issue in report)
     assert warned == (expected == 'warn')
     if expected == 'refused':
+        request.getfixturevalue('before_step')
         with pytest.raises(RfxRefusal, match=REFUSED):
             sim.run(n_steps=1, skip_preflight=True)
     else:
         sim.run(n_steps=1, skip_preflight=True)
+
+
+@pytest.mark.parametrize('entry', ['Fu', 'Rg', 'Fg', 'R2u', 'F2u', 'R2g', 'F2g'])
+def test_small_dielectric_sphere_refused_before_step(entry, before_step):
+    """An undersized sphere centred in a cell must still fail the size rule."""
+    sim = _sim(graded=entry.endswith('g'))
+    sim.add_material('d', eps_r=4.)
+    sim.add(Sphere(tuple(CELL), .0004), material='d')
+    with pytest.raises(RfxRefusal, match=REFUSED):
+        solve(sim, entry)
 
 
 def traced_sphere_mask(radius):

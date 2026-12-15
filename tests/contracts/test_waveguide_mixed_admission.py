@@ -5,6 +5,7 @@ import numpy as np
 import pytest
 
 from rfx import Simulation
+from tests.admission import solve
 
 
 MESSAGE = "Waveguide ports are not supported together with a lumped or wire port, or a soft source (add_source) or TFSF"
@@ -82,3 +83,22 @@ def test_mixed_refused_before_fields(monkeypatch, path, companion):
         assert "add_waveguide_port(...) uses compute_waveguide_s_matrix()" in str(caught.value)
     else:
         assert str(caught.value) == MESSAGE
+
+
+@pytest.mark.parametrize("entry", ["R2u", "R2g", "F2u", "F2g"])
+def test_distributed_mixed_guide_refuses_before_fields(entry, before_step):
+    """The distributed guard rejects the guide before judging the additional source."""
+    sim = _guide("graded" if entry.endswith("g") else "uniform")
+    sim.add_source((.016, .010, .006), "ez", amplitude_kind="current")
+    with pytest.raises(NotImplementedError, match=r"waveguide ports \(add_waveguide_port\) are not supported on"):
+        solve(sim, entry)
+
+
+def test_graded_waveguide_matrix_refuses_mixed_drives(before_step):
+    """The graded calculator cannot isolate a guide drive with a point source present."""
+    sim = _guide("graded")
+    sim.add_waveguide_port(.024, direction="-x", name="receive", f0=10e9,
+                           freqs=np.array([10e9, 11e9]), probe_offset=2, ref_offset=1)
+    sim.add_source((.016, .010, .006), "ez", amplitude_kind="current")
+    with pytest.raises(ValueError, match=r"compute_waveguide_s_matrix\(\).*not supported together.*soft source"):
+        sim.compute_waveguide_s_matrix(n_steps=2, normalize="flux", skip_preflight=True)

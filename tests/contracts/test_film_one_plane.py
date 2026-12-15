@@ -817,3 +817,13 @@ def test_film_through_a_cpml_face_decays(graded, rs, n_devices):
                                        skip_preflight=True, **devices).time_series)[:, 0])
     assert np.all(np.isfinite(record))
     assert record[-750:].max() < 1e-3 * record.max()
+
+
+@pytest.mark.parametrize("entry", ["R2u", "F2u", "R2g", "F2g"])
+def test_distributed_film_permittivity_refused(entry, before_step):
+    """Distributed assembly cannot assign a volume permittivity to a single plane."""
+    from tests.admission import solve
+
+    sim, _ = model("up" if entry.endswith("g") else False, eps_r=2.)
+    with pytest.raises(ValueError, match="a film on one node plane has no volume; its eps_r is not modelled"):
+        solve(sim, entry)

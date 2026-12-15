@@ -315,3 +315,19 @@ def test_waveguide_reference_fractions_follow_run_with_float64_override(monkeypa
             n_steps=4, normalize=True, eps_override=override, skip_preflight=True)
         assert np.isfinite(np.asarray(result.s_params)).all()
     assert len(captured) == 1
+
+
+@pytest.mark.parametrize("entry", ["Fg", "F2u", "R2g", "F2g", "Wu", "Wg"])
+def test_floor_requires_uniform_carrier_and_pin(entry, before_step):
+    """A graded or distributed solve cannot carry the floor, and a uniform guide needs dt."""
+    from tests.admission import solve
+
+    if entry.startswith("W"):
+        sim = _scene("waveguide_graded" if entry == "Wg" else "waveguide", "K", pec=False)
+        reason = "requires an explicit uniform pin" if entry == "Wu" else "is not implemented"
+        with pytest.raises(NotImplementedError, match=f"cut_cell_floor.*{reason}"):
+            sim.compute_waveguide_s_matrix(n_steps=1, conformal_pec="cut_cell_floor")
+    else:
+        sim = _scene("graded" if entry.endswith("g") else "run", "K", pec=False)
+        with pytest.raises(NotImplementedError, match="cut_cell_floor"):
+            solve(sim, entry, conformal_pec="cut_cell_floor")

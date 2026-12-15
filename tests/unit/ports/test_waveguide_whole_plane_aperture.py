@@ -318,7 +318,7 @@ def test_initializers_without_uniform_grid_defer_to_loop(scene, monkeypatch, axi
 
 @pytest.mark.parametrize("name", EXTRACTORS)
 @pytest.mark.parametrize("axis", ["y", "z"])
-def test_extractors_refuse_before_stepping(scene, monkeypatch, name, axis):
+def test_extractors_refuse_before_stepping(scene, monkeypatch, name, axis, before_step):
     monkeypatch.setattr(uniform_loop, "run", _no_step)
     with pytest.raises(ValueError, match=_refusal(scene[0], axis, "0 (+x)")):
         _extract(scene, name, axis)
@@ -333,7 +333,7 @@ def test_extractors_refuse_before_stepping(scene, monkeypatch, name, axis):
         pytest.param("z", True, False, id="z-True-False"),
     ],
 )
-def test_loops_refuse_prebuilt_node_plane(scene, monkeypatch, graded, decay, axis):
+def test_loops_refuse_prebuilt_node_plane(scene, monkeypatch, graded, decay, axis, before_step):
     grid, freqs, steps = scene
     if graded:
         grid = make_nonuniform_grid((0.12, 0.04), np.full(10, 0.002), 0.002,

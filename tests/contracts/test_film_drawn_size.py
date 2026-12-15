@@ -140,3 +140,16 @@ def test_t5b_2d_half_cell_end_is_refused_under_strict():
     assert float(re.search(r'A_d=([^ ]+)', message)[1]) == pytest.approx(.00375, abs=1e-18)
     assert float(re.search(r'A_r=([^ ]+)', message)[1]) == pytest.approx(.004, abs=1e-18)
     assert 'e=(A_r/A_d)^(1/1)-1=+0.0666666666667' in message
+
+
+@pytest.mark.parametrize("entry", ["Ru", "Fu", "Rg", "Fg", "R2u", "F2u", "R2g", "F2g"])
+def test_film_area_refused_before_step(entry, before_step):
+    """A 5.8 mm square film covers 6 mm on each axis, exceeding the 1% tolerance."""
+    from tests.admission import solve
+
+    profile = {"dz_profile": np.full(10, .001)} if entry.endswith("g") else {}
+    sim = Simulation(10e9, (.010,)*3, dx=.001, boundary="pec", **profile)
+    shape = Box((.0021, .0021, .005), (.0079, .0079, .005))
+    sim.add_thin_conductor(shape, sigma_bulk=100., thickness=35e-6)
+    with pytest.raises(ValueError, match=r"Box DC film: .*sqrt\(A_r/A_d\)-1=\+0\.03448"):
+        solve(sim, entry)

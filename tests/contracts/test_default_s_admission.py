@@ -39,14 +39,6 @@ def _scene(graded, kind, wire=True):
     return sim
 
 
-@pytest.fixture
-def before_step(monkeypatch):
-    def forbidden(*args, **kwargs):
-        pytest.fail("stepping started before S admission refused the declaration")
-    monkeypatch.setattr(jax.lax, "scan", forbidden)
-    monkeypatch.setattr(jax.lax, "while_loop", forbidden)
-
-
 @pytest.mark.parametrize("graded", [False, True], ids=["uniform", "graded"])
 @pytest.mark.parametrize("wire", [False, True], ids=["lumped", "wire"])
 @pytest.mark.parametrize("distributed", [False, True], ids=["single", "devices"])
@@ -107,10 +99,15 @@ def test_scan_inventory_before_step(before_step, kind):
     assert "run(compute_s_params=False)" in str(caught.value)
 
 
-@pytest.mark.parametrize("entry", ["run", "forward"])
+@pytest.mark.parametrize("entry,options", [
+    pytest.param("run", {}, id="run"),
+    pytest.param("forward", {}, id="forward"),
+    pytest.param("run", {"compute_s_params": False}, id="run-fields"),
+])
 @pytest.mark.parametrize("amplitude", [1.0, 0.0], ids=["driven_guide", "passive_guide"])
 @pytest.mark.parametrize("mesh", ["uniform", "graded"])
-def test_waveguide_microstrip_inventory_only_before_step(before_step, entry, amplitude, mesh):
+def test_waveguide_microstrip_inventory_only_before_step(before_step, entry, options, amplitude, mesh):
+    """A waveguide still forms S when run disables lumped S extraction."""
     from tests.contracts.test_waveguide_mixed_admission import _guide
     sim = _guide(mesh + "-" + entry)
     sim._waveguide_ports[0] = replace(sim._waveguide_ports[0], amplitude=amplitude)
@@ -118,7 +115,7 @@ def test_waveguide_microstrip_inventory_only_before_step(before_step, entry, amp
                      direction="-x", name="strip", n_probe_offset=None,
                      n_probe_spacing=None, n_probes=3)
     with pytest.raises(ValueError, match="isolated drive") as caught:
-        getattr(sim, entry)(n_steps=1, skip_preflight=True)
+        getattr(sim, entry)(n_steps=1, skip_preflight=True, **options)
     assert ("waveguide guide" in str(caught.value)) is (amplitude != 0.0)
     assert "microstrip strip" in str(caught.value)
     assert "compute_mixed_s_matrix()" in str(caught.value)

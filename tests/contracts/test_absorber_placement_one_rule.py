@@ -139,7 +139,7 @@ def test_grid_build_failure_preflight_without_campaign_grid(monkeypatch):
      "its fields are absorber-attenuated."),
 ], ids=["probe", "source", "lumped", "wire_endpoint"])
 @pytest.mark.parametrize("allow", [False, True])
-def test_located_pad_refusal(lane, kind, subject, message, allow):
+def test_located_pad_refusal(lane, kind, subject, message, allow, before_step):
     sim = scene(lane)
     if kind == "wire":
         sim.add_port((.005,) * 3, extent=.006, allow_in_absorber=allow)
@@ -154,6 +154,9 @@ def test_located_pad_refusal(lane, kind, subject, message, allow):
         assert finding.severity == "error"
         assert finding.subjects == (subject,)
         assert str(finding) == message
+        with pytest.raises(ValueError) as caught:
+            sim.preflight(strict=True)
+        assert message in str(caught.value)
     assert not report.by_code("assembly_refusal")
 
 
@@ -178,12 +181,13 @@ def test_located_pad_refusal_names_every_object_and_skips_internal_probes():
 @pytest.mark.parametrize("kind", ["probe", "source", "lumped", "wire"])
 @pytest.mark.parametrize("outside", [False, True], ids=["pad1", "beyond_grid"])
 @pytest.mark.parametrize("allow", [False, True])
-def test_point_placement(lane, kind, outside, allow):
+def test_point_placement(lane, kind, outside, allow, request):
     """Mesh resolution is deferred, so preflight and skip-preflight solves must give the same refusal."""
     sim = scene(lane)
     x = -.010 if outside else -.001
     add(sim, kind, x, allow)
     if outside or not allow:
+        request.getfixturevalue("before_step")
         depth = "10 cells" if outside else "1 cell"
         message = rf"{depth} into the x-lo CPML pad.*allow_in_absorber=True"
         with pytest.raises(ValueError, match=message):

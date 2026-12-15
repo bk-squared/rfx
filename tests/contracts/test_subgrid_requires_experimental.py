@@ -31,6 +31,26 @@ def test_default_refused_before_runner(monkeypatch, skip):
     assert str(exc.value) == SUBGRID_NOTICE
 
 
+@pytest.mark.parametrize("entry,reason", [
+    ("S", "The subgridded lane is unstable and unverified"),
+    ("L", "no subgridded lane"),
+    ("M", "compute_msl_s_matrix.*is not supported with SBP-SAT subgridding"),
+    ("X", "compute_mixed_s_matrix.*is not supported with SBP-SAT subgridding"),
+])
+def test_default_refinement_refuses_s_solve(entry, reason, before_step):
+    """A default refinement cannot be ignored by any port family during S extraction."""
+    from tests.admission import measure
+
+    sim = Simulation(freq_max=10e9, domain=(.012, .012, .020), dx=.002, boundary="pec")
+    sim.add_refinement((0., .014), ratio=2)
+    if entry in ("M", "X"):
+        sim.add_msl_port((.002, .006, 0.), width=.004, height=.002)
+    if entry != "M":
+        sim.add_port((.008, .006, .004), "ez")
+    with pytest.raises(NotImplementedError, match=reason):
+        measure(sim, entry, freqs=np.array([5e9]), skip_preflight=True)
+
+
 def test_sequential_material_sweep_refused_before_runner(monkeypatch):
     from rfx.runners import subgridded
     from rfx.vmap_sweep import vmap_material_sweep

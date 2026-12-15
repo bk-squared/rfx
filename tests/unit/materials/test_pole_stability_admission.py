@@ -85,8 +85,10 @@ def test_medium_above_the_limit_is_refused_with_the_stable_step(graded, gamma_dt
     assert ("pass dt=" in message) == graded
 
 
-def test_forward_refuses_the_same_medium():
-    sim = _box(0.45)
+@pytest.mark.parametrize("graded", [False, True], ids=["uniform", "graded"])
+def test_forward_refuses_the_same_medium(graded, before_step):
+    """Forward must also refuse the unstable medium on either mesh."""
+    sim = _box(0.45, graded=graded)
     with pytest.raises(ValueError, match="unstable at this model's time step"):
         with warnings.catch_warnings():
             warnings.simplefilter("ignore")
@@ -119,7 +121,6 @@ def test_what_the_refusal_prevents():
     original = module.refuse_unstable_cells
     module.refuse_unstable_cells = lambda *args, **kwargs: None
     try:
-        import rfx.model.materials
         series = _run(_box(0.45), n_steps=500)
     finally:
         module.refuse_unstable_cells = original

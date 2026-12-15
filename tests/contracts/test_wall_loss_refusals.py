@@ -164,21 +164,61 @@ def test_runner_admission_site(site):
     sim.add_wall_loss(sigma_bulk=5.8e5, f0=8e9, faces=("y_lo",))
     if site == "run-admission":
         from rfx.runners.run import run_after_admission
-        call = lambda: run_after_admission(sim, n_steps=1, subpixel_smoothing=True)
+        def call():
+            return run_after_admission(sim, n_steps=1, subpixel_smoothing=True)
         lane = "run admission"
     elif site == "uniform-run":
         from rfx.runners.uniform import run_uniform
-        call = lambda: run_uniform(sim, n_steps=1, subpixel_smoothing=True)
+        def call():
+            return run_uniform(sim, n_steps=1, subpixel_smoothing=True)
         lane = "run_uniform"
     elif site == "uniform-forward":
         from rfx.runners.uniform_forward import _forward_from_materials
         grid = sim._build_grid()
         materials = realized_conductors(sim, grid).materials
-        call = lambda: _forward_from_materials(sim, grid, materials, None, None, n_steps=1, subpixel_smoothing=True)
+        def call():
+            return _forward_from_materials(sim, grid, materials, None, None, n_steps=1, subpixel_smoothing=True)
         lane = "fwd_uniform"
     else:
         from rfx.runners.nonuniform import run_nonuniform_path
-        call = lambda: run_nonuniform_path(sim, n_steps=1, subpixel_smoothing=True)
+        def call():
+            return run_nonuniform_path(sim, n_steps=1, subpixel_smoothing=True)
         lane = "run_nonuniform"
     with pytest.raises(RfxRefusal, match=f"add_wall_loss: {lane}: Kottke"):
         call()
+
+
+@pytest.mark.parametrize("entry", ["R2u", "F2u", "R2g", "F2g", "Fsub"])
+def test_wall_loss_solve_refused(entry, before_step):
+    """Slabs and refinement must refuse the missing wall operator at public dispatch."""
+    from tests.admission import solve
+
+    sim = model(graded=entry.endswith("g"))
+    sim.add_wall_loss(sigma_bulk=5.8e5, f0=8e9, faces=("y_lo",))
+    if entry == "Fsub":
+        sim.add_refinement((.003, .009), ratio=2, validation="research")
+    with pytest.raises(RfxRefusal, match="add_wall_loss"):
+        solve(sim, entry)
+
+
+def test_wall_loss_batched_sweep_refused(before_step):
+    """The public batched material sweep cannot evolve a lossy wall."""
+    from rfx.vmap_sweep import vmap_material_sweep
+
+    sim = model()
+    sim.add_wall_loss(sigma_bulk=5.8e5, f0=8e9, faces=("y_lo",))
+    sim.add_material("slab", eps_r=2.)
+    sim.add(Box((.003,)*3, (.006,)*3), material="slab")
+    with pytest.raises(RfxRefusal, match="add_wall_loss: vmap_sweep batched kernel"):
+        vmap_material_sweep(sim, "slab.eps_r", [2., 3.], n_steps=2)
+
+
+@pytest.mark.parametrize("entry", ["Wu", "S2u", "S2g"])
+def test_wall_loss_s_measurements_refused(entry, before_step):
+    """A multimode guide and distributed S solves cannot discard a lossy wall."""
+    from tests.admission import measure, port_scene
+
+    sim = port_scene(entry, n_modes=2)
+    sim.add_wall_loss(sigma_bulk=5.8e5, f0=8e9, faces=("y_lo",))
+    with pytest.raises(RfxRefusal, match="add_wall_loss"):
+        measure(sim, entry, skip_preflight=True)

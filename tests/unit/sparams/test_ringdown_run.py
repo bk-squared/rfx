@@ -709,9 +709,10 @@ def test_a_failed_identification_returns_the_run_uncompleted(monkeypatch):
         assert np.array_equal(np.asarray(getattr(plain, f)), np.asarray(getattr(r, f)))
 
 
-def _open_box():
+def _open_box(graded=False):
     return Simulation(freq_max=20.0e9, domain=(12 * MM, 11 * MM, 5 * MM),
-                      dx=1.0 * MM, boundary="cpml", cpml_layers=4)
+                      dx=1.0 * MM, boundary="cpml", cpml_layers=4,
+                      dz_profile=np.full(5, MM) if graded else None)
 
 
 def _wire(sim, **kw):
@@ -720,11 +721,20 @@ def _wire(sim, **kw):
     return sim
 
 
-def _case_lumped():
-    sim = _open_box()
+def _case_lumped(graded=False):
+    sim = _open_box(graded=graded)
     sim.add_port(position=(4 * MM, 4 * MM, 2 * MM), component="ez", impedance=50.0,
                  waveform=PULSE)
     return sim, {}
+
+
+@pytest.mark.parametrize("entry", ["run", "forward"])
+def test_graded_lumped_ringdown_refused(entry, before_step):
+    """The wire completion refuses a one-cell lumped port on a graded mesh."""
+    sim, _ = _case_lumped(graded=True)
+    request = {"compute_s_params": True} if entry == "run" else {"port_s11_freqs": FREQS}
+    with pytest.raises(NotImplementedError, match=rf"{entry}\(ringdown=.*one-cell lumped port"):
+        getattr(sim, entry)(n_steps=400, skip_preflight=True, ringdown=RingdownSpec(), **request)
 
 
 def _case_msl():

@@ -233,6 +233,22 @@ def test_traced_mesh_without_nominal_names_entries():
     np.testing.assert_array_equal(groups, [0, 0])
 
 
+def test_forward_traced_mesh_requires_nominal_for_join(before_step):
+    """Joining two regions across another medium needs the traced mesh's nominal widths."""
+    def forward(delta):
+        widths = jnp.full(12, .001).at[4].add(delta).at[5].add(-delta)
+        sim = Simulation(freq_max=20e9, domain=(.012,) * 3, dx=.001, boundary='pec',
+                         dz_profile=widths, dt=.2 * .001 / 299792458., dt_min_cell=.0005)
+        sim.add_material('low', eps_r=4.)
+        sim.add_material('high', eps_r=10.2)
+        for shape, eps in b1_shapes():
+            sim.add(shape, material='low' if eps == 4. else 'high')
+        return sim.forward(n_steps=2, skip_preflight=True, subpixel_smoothing=True).time_series
+
+    with pytest.raises(RfxUnsupported, match=r'nominal_profiles.*entries 1 .* and 2 '):
+        jax.jit(forward)(0.)
+
+
 def test_periodic_grouping_on_both_sides_of_reach():
     grid = Grid(freq_max=20e9, domain=(.012, .020, .030), dx=.001,
                 cpml_layers=0, periodic_axes='y')

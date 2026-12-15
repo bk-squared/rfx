@@ -9,6 +9,7 @@ import pytest
 
 from rfx import Box, Simulation
 from rfx.boundaries.features import admit_waveguide
+from tests.admission import solve
 
 
 def one_bare_edge(graded, boundary="cpml"):
@@ -28,16 +29,24 @@ def one_bare_edge(graded, boundary="cpml"):
 
 
 @pytest.mark.parametrize("graded", [False, True])
-@pytest.mark.parametrize("multiple_devices", [False, True])
-def test_f3_one_bare_absorbing_edge_refuses_before_solve(graded, multiple_devices):
+@pytest.mark.parametrize("entry", ["R", "F", "R2", "F2", "W"])
+def test_f3_one_bare_absorbing_edge_refuses_before_solve(graded, entry, before_step):
     """No multi-device lane steps a waveguide port, so that refusal comes first on every entry, before the aperture is judged."""
-    if multiple_devices:
-        with pytest.raises(NotImplementedError, match="waveguide ports .* not supported on"):
-            one_bare_edge(graded).run(n_steps=2, skip_preflight=True,
-                                      devices=[jax.devices()[0]] * 2)
+    sim = one_bare_edge(graded)
+    cell = entry + ("g" if graded else "u")
+    if "2" in entry:
+        with pytest.raises(NotImplementedError, match=r"waveguide ports \(add_waveguide_port\) are not supported on"):
+            solve(sim, cell)
         return
+    if entry == "W":
+        sim.add_waveguide_port(.024, direction="-x", y_range=(.006, .014),
+                               z_range=(.004, .012), f0=25e9, freqs=[24e9, 26e9],
+                               ref_offset=1, probe_offset=2, name="receive")
     with pytest.raises(ValueError) as caught:
-        one_bare_edge(graded).run(n_steps=2, skip_preflight=True)
+        if entry == "W":
+            sim.compute_waveguide_s_matrix(n_steps=2, normalize="flux", skip_preflight=True)
+        else:
+            solve(sim, cell)
     message = str(caught.value)
     for part in ("bare-rim", "bare aperture edges", "y_hi", "node plane 14 mm",
                  "nearest conductor distance 8 mm", "Draw a PEC wall", "domain cross-section",

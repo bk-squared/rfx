@@ -203,7 +203,7 @@ def test_graded_config_preserves_declared_mode_profile(mode_profile, n_modes, mo
 
 
 @pytest.mark.parametrize("waveform", ["modulated_gaussian", "differentiated_gaussian"])
-def test_mixed_calculator_already_refuses_waveguides(waveform, monkeypatch):
+def test_mixed_calculator_already_refuses_waveguides(waveform, monkeypatch, before_step):
     sim = _guide()
     sim._waveguide_ports = [replace(e, waveform=waveform)
                             for e in sim._waveguide_ports]

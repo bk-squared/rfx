@@ -209,7 +209,8 @@ def test_graded_waveguide_s_matrix_refuses():
 _NO_SUBGRID = "no subgridded lane"
 
 
-def test_uniform_forward_refuses():
+def test_uniform_forward_refuses(before_step):
+    """The uniform forward solver must reject a refinement before stepping."""
     with pytest.raises(NotImplementedError, match=_NO_SUBGRID) as exc:
         _quiet(lambda: _box(True, graded=False).forward(n_steps=N_STEPS))
     assert "takes effect in run(), on a uniform mesh" in str(exc.value)
@@ -328,7 +329,7 @@ def test_vmap_sequential_fallback_stacks_an_auto_meshed_sweep():
     assert np.asarray(result.time_series).shape == (2, n_base, 1)
 
 
-def test_lumped_wire_scan_driver_refuses():
+def test_lumped_wire_scan_driver_refuses(before_step):
     """It calls the uniform forward lane directly, without forward(); the
     lane's own refusal covers it."""
     from rfx.probes.sparam_driver import compute_lumped_wire_s_matrix_via_scan
@@ -367,7 +368,7 @@ def test_direct_run_uniform_refuses():
         _quiet(lambda: run_uniform(_box(True, graded=False), n_steps=8))
 
 
-def test_uniform_waveguide_s_matrix_refuses():
+def test_uniform_waveguide_s_matrix_refuses(before_step):
     """The domain lengths are whole numbers of cells of dx, so the solved domain equals the declared one."""
     sim = Simulation(
         freq_max=8e9, domain=(0.06, 8 * 3e-3, 4 * 3e-3), dx=3e-3,

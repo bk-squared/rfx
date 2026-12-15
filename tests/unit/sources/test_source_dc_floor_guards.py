@@ -496,10 +496,10 @@ def _tfsf_sim(bandwidth):
     return sim
 
 
-def _hz_drive_sim(kind):
+def _hz_drive_sim(kind, *, graded=False, bandwidth=4e9):
     """One drive of ``kind`` whose bandwidth is given in Hz (issue 1668)."""
     from rfx import Box
-    hz = GaussianPulse(f0=5e9, bandwidth=4e9)
+    hz = GaussianPulse(f0=5e9, bandwidth=bandwidth)
     if kind in ("source", "lumped", "wire", "passive"):
         sim = Simulation(freq_max=10e9, domain=(0.02, 0.02, 0.02), dx=1e-3,
                          boundary="cpml", cpml_layers=4)
@@ -517,7 +517,8 @@ def _hz_drive_sim(kind):
                            waveform=GaussianPulse(f0=5e9, bandwidth=0.8))
     elif kind == "msl":
         sim = Simulation(freq_max=3e9, domain=(.024, .024, .024), dx=.001,
-                         boundary="pec", cpml_layers=0)
+                         boundary="pec", cpml_layers=0,
+                         dz_profile=np.full(24, .001) if graded else None)
         sim.add_material("sub", eps_r=2.2)
         sim.add(Box((0., 0., 0.), (.024, .024, .003)), material="sub")
         sim.add(Box((0., (10 - .35) * .001, .003), (.024, (14 + .35) * .001, .003)), material="pec")
@@ -592,3 +593,26 @@ def test_cap_advisory_lists_lossy_media_but_not_conductors():
         static_remnant_advisory(state, init_materials(grid.shape), grid, (), lossy)
     msg = [str(w.message) for w in caught if "H-share" in str(w.message)][0]
     assert "'cube'" in msg and "'copper'" not in msg, msg
+
+
+@pytest.mark.parametrize("entry", [
+    "Fu", "Rg", "Fg", "R2u", "F2u", "R2g", "F2g",
+    "Su", "Sg", "S2u", "S2g", "Lu", "Lg", "L2u", "Wu", "Wg", "Mu", "Mg", "X",
+])
+def test_absolute_bandwidth_refused_at_solve(entry, before_step):
+    """A pulse sampled to zero must be refused before any field or S measurement."""
+    from tests.admission import measure, port_scene, solve
+
+    if entry.startswith(("R", "F")):
+        profile = {"dz_profile": np.full(10, .001)} if entry.endswith("g") else {}
+        sim = Simulation(10e9, (.010,)*3, dx=.001, boundary="pec", **profile)
+        sim.add_source((.004,)*3, "ez", waveform=GaussianPulse(f0=2.2e9, bandwidth=2.64e9))
+        with pytest.raises(ValueError, match="not resolved by dt"):
+            solve(sim, entry, skip_preflight=False)
+    else:
+        if entry.startswith("M"):
+            sim = _hz_drive_sim("msl", graded=entry == "Mg", bandwidth=2.64e9)
+        else:
+            sim = port_scene(entry, bandwidth=2.64e9)
+        with pytest.raises(ValueError, match="not resolved by dt"):
+            measure(sim, entry, freqs=np.array([2e9, 2.5e9]))

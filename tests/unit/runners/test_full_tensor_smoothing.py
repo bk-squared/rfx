@@ -22,11 +22,11 @@ def test_full_tensor_run_forward_and_diagonal_differ():
 
 
 @pytest.mark.parametrize('entry', ['run', 'forward'])
-@pytest.mark.parametrize('lane', ['distributed',  'subgridded', 'upml'])
-def test_full_tensor_refused(entry, lane):
-    sim = sphere_sim(graded=lane == 'graded', solver='yee')
+@pytest.mark.parametrize('lane', ['distributed', 'distributed_graded', 'subgridded', 'upml'])
+def test_full_tensor_refused(entry, lane, before_step):
+    sim = sphere_sim(graded=lane == 'distributed_graded', solver='yee')
     options = {}
-    if lane == 'distributed':
+    if lane.startswith('distributed'):
         devices = jax.devices('cpu')[:2]
         assert len(devices) == 2
         options = dict(devices=devices) if entry == 'run' else dict(distributed=True, devices=devices)
@@ -39,10 +39,12 @@ def test_full_tensor_refused(entry, lane):
     assert str(info.value) == FULL_TENSOR_MESSAGE
 
 
-def test_waveguide_s_driver_refuses_full_tensor():
+@pytest.mark.parametrize('graded', [False, True], ids=['uniform', 'graded'])
+def test_waveguide_s_driver_refuses_full_tensor(graded, before_step):
     from tests.unit.sparams.test_waveguide_override_with_smoothing_refused import _sim
+    sim = _sim(graded=graded)
     with pytest.raises(NotImplementedError, match=re.escape(FULL_TENSOR_MESSAGE)):
-        _sim().compute_waveguide_s_matrix(n_steps=1, subpixel_smoothing='full_tensor')
+        sim.compute_waveguide_s_matrix(n_steps=1, subpixel_smoothing='full_tensor')
 
 
 def test_msl_s_driver_option_is_not_reachable():

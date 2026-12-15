@@ -15,9 +15,10 @@ A, B, LX, DX = 22.86e-3, 10.16e-3, 60e-3, 2e-3
 FREQS = np.linspace(8.5e9, 11.5e9, 3)
 
 
-def _sim():
+def _sim(graded=False):
     sim = Simulation(freq_max=12e9, domain=(LX, 0.024, 0.012), dx=DX,
-                     boundary={"x": "cpml", "y": "pec", "z": "pec"}, cpml_layers=8)
+                     boundary={"x": "cpml", "y": "pec", "z": "pec"}, cpml_layers=8,
+                     **({"dx_profile": np.full(30, DX)} if graded else {}))
     sim.add_material("slab", eps_r=2.0)
     sim.add(Box((0.026, 0, 0), (0.035, A, B)), material="slab")
     for direction, x in (("+x", 0.01), ("-x", LX - 0.01)):
@@ -42,6 +43,15 @@ def test_eps_override_with_smoothing_is_refused_before_the_solve(smoothing):
                                        subpixel_smoothing=smoothing)
     text = str(info.value)
     assert "subpixel_smoothing" in text and "eps_override would not reach the solve" in text
+
+
+def test_graded_override_refuses_smoothing(before_step):
+    """The graded calculator refuses smoothing before combining it with an override."""
+    sim = _sim(graded=True)
+    override = jnp.full(sim._build_realized_grid().shape, 3.0)
+    with pytest.raises(NotImplementedError, match="non-uniform mesh.*subpixel_smoothing is not supported"):
+        sim.compute_waveguide_s_matrix(n_steps=2, skip_preflight=True, normalize="flux",
+                                       eps_override=override, subpixel_smoothing=True)
 
 
 def test_the_refusal_comes_before_the_override_is_used():
