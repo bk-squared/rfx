@@ -177,9 +177,7 @@ def compute_rcs(
             "compute_rcs is not supported on non-uniform grids, at normal or "
             "oblique incidence: it steps the uniform Yee loop, not the graded "
             "update, and on a graded grid with a conductor that run diverges. "
-            "Use a uniform Grid, or on the graded mesh use "
-            "Simulation(dz_profile=...) with add_tfsf_source and add_ntff_box "
-            "for the far field."
+            "Use a uniform Grid; rfx has no graded RCS route."
         )
     if theta_obs is None:
         theta_obs = np.linspace(0.01, np.pi - 0.01, 37)
