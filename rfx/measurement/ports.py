@@ -12,6 +12,11 @@ import jax.numpy as jnp
 from .plan import Channel, Node, Owner, ReferencePlane, _frequencies, _phase_values, _UNSET, _concrete_nodes
 
 
+def _voltage_channel_name(index):
+    """Name a voltage by probe order, independent of its grid index."""
+    return f'V:{index}'
+
+
 def _metric_scalar(value):
     import jax
     return value if isinstance(value, jax.core.Tracer) else float(value)
@@ -178,7 +183,7 @@ def msl_owner(grid, *, port_id, direction, voltage_indices, span, trace_planes,
             idx = [0, 0, k]
             idx[prop], idx[width] = int(p), span['w_centre']
             nodes.append(Node('ez', *idx, float(cells[2][k])))
-        channels.append(Channel(f'V:{number}', 'E', tuple(nodes),
+        channels.append(Channel(_voltage_channel_name(number), 'E', tuple(nodes),
                                 e_time_offset=offset, h_time_offset=offset))
     a, b = ((1, 2) if prop == 0 else (2, 0))
     alo, ahi, blo, bhi = ((span['w_lo'], span['w_hi'], *trace_planes) if prop == 0
@@ -220,7 +225,7 @@ def coax_owner(grid, *, port_id, plane_indices, center_xy, pin_radius, outer_rad
     if isinstance(grid, NonUniformGrid) or any(not grid.is_constant(a) for a in range(3)):
         raise ValueError('coax calculators require a uniform grid')
     from .coax_voltage import coax_voltage_weights
-    channels = tuple(Channel(f'V:{n}', 'E', tuple(Node('ex', i, j, int(p), w)
+    channels = tuple(Channel(_voltage_channel_name(n), 'E', tuple(Node('ex', i, j, int(p), w)
         for i, j, w in coax_voltage_weights(grid, center_xy=center_xy,
             pec_cell_mask=pec_cell_mask, plane_index=p)),
         e_time_offset=0.0, h_time_offset=0.0) for n, p in enumerate(plane_indices))

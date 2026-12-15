@@ -29,9 +29,11 @@ def calculator_plan(grid, n_steps, *, probes, planes, flux_monitors=(),
 
 
 def coax_plane_voltages(result, owner):
+    from .ports import _voltage_channel_name
+
     record = next((record for record in getattr(result, "sparam_time_records", None) or ()
                    if record.id == owner.id), None)
     if record is None:
         return None
-    return np.stack([np.asarray(record[f"V:{i}"], dtype=np.complex128)
+    return np.stack([np.asarray(record[_voltage_channel_name(i)], dtype=np.complex128)
                      for i in range(len(owner.channels))], axis=1)
