@@ -36,6 +36,52 @@ def test_validation_api_importable_from_top_level():
     assert PortValidationReport.__name__ == "PortValidationReport"
 
 
+def test_failed_primary_matrix_cannot_validate_a_passive_alias():
+    failure = AttributeError("failed to fetch measured values")
+
+    class Output:
+        freqs = [1e9]
+        S = [0.2]
+
+        @property
+        def s_params(self):
+            raise failure
+
+    with pytest.raises(ValueError, match="s_params") as caught:
+        normalize_port_smatrix(Output())
+    assert caught.value.__cause__ is failure
+    report = validate_port_smatrix(Output())
+    assert not report.ok
+    assert report.by_code("invalid_schema")
+    assert validate_port_smatrix(Output(), s_params=[0.3]).ok
+
+
+@pytest.mark.parametrize("name", ["s_params", "S", "freqs", "port_names"])
+def test_port_properties_are_read_once_and_interruptions_propagate(name):
+    values = dict(freqs=[1e9], port_names=("input",), S=[0.2])
+    if name == "s_params":
+        values[name] = values.pop("S")
+    value = values.pop(name)
+    timeout = TimeoutError(name)
+    reads = []
+
+    def read(self):
+        reads.append(name)
+        if len(reads) > 1:
+            raise timeout
+        return value
+
+    output = type("Output", (), {**values, name: property(read)})()
+    result = normalize_port_smatrix(output)
+    assert reads == [name]
+    assert result.port_names == ("input",)
+    np.testing.assert_array_equal(result.s_params, [[[0.2]]])
+    with pytest.raises(TimeoutError) as caught:
+        validate_port_smatrix(output)
+    assert caught.value is timeout
+    assert reads == [name, name]
+
+
 def test_validate_passive_reciprocal_full_matrix_passes():
     s, freqs = _passive_reciprocal_smatrix()
 

@@ -10,6 +10,7 @@ crossval and physics test suites.
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+import inspect
 import json
 from pathlib import Path
 from typing import Any, Mapping
@@ -208,17 +209,25 @@ def _coerce_source(obj: Any, explicit: str | None) -> str:
     return type(obj).__name__
 
 
+def _read_port_attribute(obj: Any, name: str) -> Any:
+    """Read once, distinguishing a missing field from a failed descriptor."""
+    try:
+        return getattr(obj, name)
+    except AttributeError as exc:
+        try:
+            inspect.getattr_static(obj, name)
+        except AttributeError:
+            return None
+        raise ValueError(f"Could not read declared port attribute {name!r}") from exc
+
+
 def _extract_s_params(obj: Any, explicit: Any) -> Any:
     if explicit is not None:
         return explicit
     if obj is None:
         raise ValueError("s_params must be provided when no result object is passed")
-    if hasattr(obj, "s_params"):
-        s_params = getattr(obj, "s_params")
-        if s_params is not None:
-            return s_params
-    if hasattr(obj, "S"):
-        s_params = getattr(obj, "S")
+    for name in ("s_params", "S"):
+        s_params = _read_port_attribute(obj, name)
         if s_params is not None:
             return s_params
     raise ValueError(
@@ -230,8 +239,8 @@ def _extract_s_params(obj: Any, explicit: Any) -> Any:
 def _extract_freqs(obj: Any, explicit: Any) -> Any:
     if explicit is not None:
         return explicit
-    if obj is not None and hasattr(obj, "freqs"):
-        freqs = getattr(obj, "freqs")
+    if obj is not None:
+        freqs = _read_port_attribute(obj, "freqs")
         if freqs is not None:
             return freqs
     raise ValueError(
@@ -245,8 +254,8 @@ def _default_port_names(n_ports: int) -> tuple[str, ...]:
 
 def _extract_port_names(obj: Any, explicit: Any, n_ports: int) -> tuple[str, ...]:
     raw = explicit
-    if raw is None and obj is not None and hasattr(obj, "port_names"):
-        raw = getattr(obj, "port_names")
+    if raw is None and obj is not None:
+        raw = _read_port_attribute(obj, "port_names")
     if raw is None:
         return _default_port_names(n_ports)
     names = tuple(str(name) for name in raw)
@@ -301,6 +310,8 @@ def normalize_port_smatrix(
     - :class:`rfx.api.MSLSMatrixResult` / ``.S``
     - direct ``s_params=...`` and ``freqs=...`` arrays
 
+    Missing fields and ``None`` allow fallback. A declared property that raises
+    ``AttributeError`` is a schema error. Explicit inputs bypass the field read.
     It raises ``ValueError`` for schema problems.  Use
     :func:`validate_port_smatrix` when you want a non-raising report.
     """
