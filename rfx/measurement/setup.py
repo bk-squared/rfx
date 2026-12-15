@@ -56,3 +56,17 @@ def build_planes(sim, grid, n_steps, *, dft_window='rect'):
             dft_window=dft_window,
             region=getattr(sim, '_dft_plane_regions', {}).get(entry.name)))
     return probes
+
+
+def build_coax_planes(grid, n_steps, *, plane_indices, freqs):
+    """Allocate fresh Ex and Ey planes in voltage extraction order for one drive."""
+    from rfx.probes.probes import init_dft_plane_probe
+
+    return [
+        init_dft_plane_probe(
+            axis=2, index=int(z), component=component, freqs=freqs,
+            grid_shape=grid.shape, dft_total_steps=int(n_steps),
+        )
+        for z in plane_indices
+        for component in ("ex", "ey")
+    ]

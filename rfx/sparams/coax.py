@@ -239,7 +239,7 @@ def compute_coaxial_line_reflection(
             "probes, DFT planes, flux monitors, or NTFF boxes."
         )
 
-    from rfx.probes.probes import init_dft_plane_probe
+    from rfx.measurement.setup import build_coax_planes
     from rfx.sources.coaxial_port import (
         CoaxialPort as _CoaxPort,
         build_coaxial_tem_plane_source_specs,
@@ -339,15 +339,7 @@ def compute_coaxial_line_reflection(
     spec = line.ends[0].source_spec
 
     freqs = _line_frequencies(freqs, n_freqs, port.freq_min, self._freq_max)
-    planes = []
-    for z in probes_z:
-        for comp in ("ex", "ey"):
-            planes.append(
-                init_dft_plane_probe(
-                    axis=2, index=int(z), component=comp, freqs=freqs,
-                    grid_shape=grid.shape, dft_total_steps=int(n_steps),
-                )
-            )
+    planes = build_coax_planes(grid, n_steps, plane_indices=probes_z, freqs=freqs)
     conductors = coax_kernel_conductors(self, grid, materials, pec_cells,
         _coax_pec_edge_masks(pec_cells), stamp_entities)
     result, settling_db, settling_witness = _coax_oneport_record.run_reflection_record(
@@ -683,7 +675,7 @@ def compute_coaxial_two_port(
             "compute_coaxial_line_reflection)."
         )
 
-    from rfx.probes.probes import init_dft_plane_probe
+    from rfx.measurement.setup import build_coax_planes
     from rfx.probes.probes import flux_spectrum as _flux_spectrum
     from rfx.runners.uniform import build_flux_monitor_cfgs
     from rfx.simulation import run as _run, ProbeSpec
@@ -788,15 +780,7 @@ def compute_coaxial_two_port(
     settling_details = [{"status": "undetermined", "reason": "traced or unavailable S channels"} for _ in range(2)]
 
     for drive_idx, spec in enumerate((spec_top, spec_bot)):
-        planes = []
-        for z in all_probes_z:
-            for comp in ("ex", "ey"):
-                planes.append(
-                    init_dft_plane_probe(
-                        axis=2, index=int(z), component=comp, freqs=freqs,
-                        grid_shape=grid.shape, dft_total_steps=int(n_steps),
-                    )
-                )
+        planes = build_coax_planes(grid, n_steps, plane_indices=all_probes_z, freqs=freqs)
         _flux_run_kwargs = (
             {"flux_monitors": build_flux_monitor_cfgs(
                 self, grid, int(n_steps), entries=extra_flux_monitors)}
@@ -1126,6 +1110,7 @@ def compute_coax_msl_transition(
         make_msl_port_sources,
         msl_probe_x_coords_n,
     )
+    from rfx.measurement.setup import build_coax_planes
     from rfx.probes.probes import init_dft_plane_probe
     from rfx.probes.probes import flux_spectrum as _flux_spectrum
     from rfx.runners.uniform import build_flux_monitor_cfgs
@@ -1325,13 +1310,7 @@ def compute_coax_msl_transition(
             )
             mag_sources = []
 
-        planes = []
-        for z in probes_coax:
-            for comp in ("ex", "ey"):
-                planes.append(init_dft_plane_probe(
-                    axis=2, index=int(z), component=comp, freqs=freqs_jnp,
-                    grid_shape=grid.shape, dft_total_steps=int(n_steps),
-                ))
+        planes = build_coax_planes(grid, n_steps, plane_indices=probes_coax, freqs=freqs_jnp)
         n_coax_planes = len(planes)
         for x in xs_sorted:
             i_x = int(grid.position_to_index((x, y_centre, msl_z_lo))[0])
