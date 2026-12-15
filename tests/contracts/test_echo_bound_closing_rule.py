@@ -383,8 +383,8 @@ def test_jit_over_a_sphere_radius_stays_within_the_helper_bound():
     assert bound["tau_max"] >= compiled["tau_max"]
 
 
-def test_compiled_helper_reads_a_custom_shape_as_the_runs_do():
-    """A jit of the helper assembles concrete geometry eagerly, as run() and forward() do."""
+def test_helper_is_refused_under_a_trace_and_reads_a_custom_shape_as_the_runs_do():
+    """Eager, the helper covers the runs on a custom shape; under jit it is refused by name."""
     import jax
     import jax.numpy as jnp
     from rfx.geometry.csg import _grid_coords
@@ -408,12 +408,15 @@ def test_compiled_helper_reads_a_custom_shape_as_the_runs_do():
     sim.add(Ripple(), material="mag")
     sim.add(Box((.004, .004, .002), (.009, .005, .006)), material="outer")
     grid = sim._build_realized_grid()
-    compiled = jax.jit(lambda: echo_delay_bound(grid, sim=sim))()
+    bound = echo_delay_bound(grid, sim=sim)
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
-        run = sim.forward(n_steps=4, skip_preflight=True).settling_echo_bound
-    assert compiled["tau_max"] >= run["tau_max"]
-    assert compiled["tau_max"] == echo_delay_bound(grid, sim=sim)["tau_max"]
+        for compiled in (False, True):
+            entry = lambda: sim.forward(n_steps=4, skip_preflight=True).settling_echo_bound
+            run = jax.jit(entry)() if compiled else entry()
+            assert bound["tau_max"] >= run["tau_max"], compiled
+    with pytest.raises(NotImplementedError, match="refused inside jax.jit.*settling_echo_bound"):
+        jax.jit(lambda: echo_delay_bound(grid, sim=sim))()
 
 
 def test_sheet_scene_with_a_nonpositive_shape_is_refused_by_name():

@@ -75,19 +75,29 @@ def echo_delay_bound(grid, *, sim=None, materials=None, freqs=None, waveguide_po
     smoothing shape term included, when it has no port, lumped element or
     dispersive medium; with any of those the run builds inputs the declaration
     does not hold, so it is refused and the run's ``settling_echo_bound`` is
-    the bound. A forward() material override, design box, traced cell-width
-    profile or traced shape dimension or position is a run input outside the
-    declaration: with x64 off a compiled run decides which cells such a shape
-    covers in float32 and can realize cells the declaration does not, so that run's
-    ``settling_echo_bound`` is its bound.
+    the bound; a shape of eps_r <= 0 is refused the same way, since a smoothed
+    run's permittivity then has no bound from the declaration. Only a traced
+    material value keeps a run inside the declaration. A forward() material
+    override, a design box, a traced cell width, or any traced value a shape
+    reads (a dimension, position, exponent or other parameter) is a run input
+    outside it: with x64 off a compiled run can decide such a shape's cells in
+    float32 and realize cells the declaration does not, so that run's
+    ``settling_echo_bound`` is its bound. With ``sim`` the helper reads a
+    concrete declaration on the host and is refused inside ``jax.jit``.
     """
     from rfx.measurement.echo_bound import realized_echo_bound, runner_echo_bound
+    if sim is not None:
+        import jax.numpy as jnp
+        from rfx.core.jax_utils import is_tracer
+        if is_tracer(jnp.zeros(())):
+            raise NotImplementedError(
+                "echo_delay_bound(sim=) reads a concrete declaration on the host and is refused inside "
+                "jax.jit; call it outside the trace, or read the Result.settling_echo_bound that run() "
+                "or forward() attaches")
     try:
         if sim is not None:
-            import jax
             sheets, wires = [], []
-            with jax.ensure_compile_time_eval():
-                materials, debye, lorentz, *_ = sim._assemble_materials(grid, pec_sheets=sheets, pec_wires=wires)
+            materials, debye, lorentz, *_ = sim._assemble_materials(grid, pec_sheets=sheets, pec_wires=wires)
             conductors = bool(sheets or wires)
             if conductors:
                 inputs = [name for name, present in (
@@ -104,9 +114,7 @@ def echo_delay_bound(grid, *, sim=None, materials=None, freqs=None, waveguide_po
                         "to its bound that the declaration does not hold; size the record from the "
                         "Result.settling_echo_bound that run() or forward() attaches")
                 from rfx.geometry.smoothing import smoothed_shape_pairs
-                from rfx.measurement.echo_bound import _live
-                if any(not _live(eps) and np.min(np.asarray(eps)) <= 0
-                       for _, eps in smoothed_shape_pairs(sim, grid)[0]):
+                if any(np.min(np.asarray(eps)) <= 0 for _, eps in smoothed_shape_pairs(sim, grid)[0]):
                     raise ValueError(
                         "a scene with a PEC sheet or wire and a shape of eps_r <= 0: a smoothed run's "
                         "permittivity has no bound from the declaration; size the record from the "
