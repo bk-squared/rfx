@@ -2,20 +2,17 @@
 
 from __future__ import annotations
 
-from rfx.core.yee import MaterialArrays
-from rfx.farfield import FarFieldResult
-from rfx.farfield import NTFFBox
-from rfx.farfield import _ntff_face_pads
-from rfx.measurement.farfield import compute_far_field
-from rfx.grid import C0
-from rfx.grid import Grid
-from rfx.rcs import RCSResult
-from rfx.rcs import ScatteringResponse
-from rfx.stepping import run_uniform_loop as run
-from rfx.sources.tfsf import init_tfsf, is_oblique
-from rfx.measurement.incident import measure_normal_incident_spectrum
 import jax.numpy as jnp
 import numpy as np
+
+from rfx.core.yee import MaterialArrays
+from rfx.farfield import FarFieldResult, NTFFBox, _ntff_face_pads
+from rfx.grid import C0, Grid
+from rfx.measurement.farfield import compute_far_field
+from rfx.measurement.incident import measure_normal_incident_spectrum
+from rfx.rcs import RCSResult, ScatteringResponse
+from rfx.sources.tfsf import init_tfsf, is_oblique
+from rfx.stepping import run_uniform_loop as run
 
 
 def compute_rcs(
@@ -345,7 +342,7 @@ def compute_rcs(
         ntff_box, tfsf_injection_planes(tfsf_cfg), context=_ctx,
         shape=grid.shape)
 
-    _run_kw = dict(boundary=boundary, tfsf=(tfsf_cfg, tfsf_st), ntff=ntff_box)
+    _run_kw = {"boundary": boundary, "tfsf": (tfsf_cfg, tfsf_st), "ntff": ntff_box}
     if _oblique:
         _run_kw.update(cpml_axes="xy", periodic=(False, False, True))
     result = run(grid, materials, n_steps, **_run_kw)
@@ -394,6 +391,8 @@ def compute_rcs(
         raise ValueError("phase_reference cannot normalize a zero or non-finite incident spectrum")
 
 
+    from rfx.measurement.farfield import _require_numpy_far_field
+    _require_numpy_far_field(ff, "compute_rcs")
     E_theta = np.asarray(ff.E_theta, dtype=np.complex128)
     E_phi = np.asarray(ff.E_phi, dtype=np.complex128)
 
@@ -431,6 +430,7 @@ def compute_rcs(
             E_theta=ff_back.E_theta - ff_back_ref.E_theta,
             E_phi=ff_back.E_phi - ff_back_ref.E_phi,
         )
+    _require_numpy_far_field(ff_back, "compute_rcs monostatic")
     Eb_theta = np.asarray(ff_back.E_theta, dtype=np.complex128)[:, 0, 0]
     Eb_phi = np.asarray(ff_back.E_phi, dtype=np.complex128)[:, 0, 0]
     power_back = np.abs(Eb_theta) ** 2 + np.abs(Eb_phi) ** 2
@@ -439,7 +439,12 @@ def compute_rcs(
 
     from rfx.measurement.record_end import injection_end
     from types import SimpleNamespace
-    from rfx.measurement.coverage import accumulator_coverage, with_coverage, warn_uncovered
+
+    from rfx.measurement.coverage import (
+        accumulator_coverage,
+        warn_uncovered,
+        with_coverage,
+    )
     coverage = accumulator_coverage(SimpleNamespace(
         time_series=np.empty((n_steps, 0)), grid=grid, ntff_box=ntff_box), tfsf=tfsf_cfg)
     source_end = coverage.max_end()

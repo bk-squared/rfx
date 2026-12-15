@@ -17,8 +17,9 @@ from typing import NamedTuple
 import numpy as np
 
 from rfx._radiated_power import integrate_radiated_power
-from rfx.farfield import FarFieldResult
 from rfx.core.yee import EPS_0, MU_0
+from rfx.farfield import FarFieldResult
+from rfx.measurement.farfield import _require_numpy_far_field
 
 ETA_0 = float(np.sqrt(MU_0 / EPS_0))
 
@@ -34,7 +35,11 @@ def _radiation_intensity(ff: FarFieldResult) -> np.ndarray:
 
     Returns (n_freqs, n_theta, n_phi).
     """
-    return (np.abs(ff.E_theta) ** 2 + np.abs(ff.E_phi) ** 2) / (2.0 * ETA_0)
+    import jax.numpy as jnp
+
+    from rfx.core.jax_utils import is_tracer
+    xp = jnp if is_tracer(ff.E_theta) or is_tracer(ff.E_phi) else np
+    return (xp.abs(ff.E_theta) ** 2 + xp.abs(ff.E_phi) ** 2) / (2.0 * ETA_0)
 
 
 def _total_radiated_power(ff: FarFieldResult) -> np.ndarray:
@@ -73,6 +78,7 @@ def antenna_gain(
     -------
     gain : (n_freqs, n_theta, n_phi) array (linear, not dB)
     """
+    _require_numpy_far_field((ff, input_power), "antenna_gain")
     U = _radiation_intensity(ff)
     if input_power is not None:
         P_ref = np.broadcast_to(
@@ -92,6 +98,7 @@ def antenna_gain_dB(
     input_power: np.ndarray | float | None = None,
 ) -> np.ndarray:
     """Antenna gain in dBi.  Same interface as :func:`antenna_gain`."""
+    _require_numpy_far_field((ff, input_power), "antenna_gain_dB")
     G = antenna_gain(ff, input_power=input_power)
     return 10.0 * np.log10(np.maximum(G, 1e-30))
 
@@ -115,6 +122,7 @@ def antenna_efficiency(
     -------
     eta : (n_freqs,) array, values in [0, inf) theoretically in (0, 1].
     """
+    _require_numpy_far_field((ff, input_power), "antenna_efficiency")
     P_rad = _total_radiated_power(ff)
     P_in = np.broadcast_to(
         np.asarray(input_power, dtype=np.float64),
@@ -143,6 +151,7 @@ def half_power_beamwidth(
     hpbw : float, degrees.  Returns ``nan`` if the 3 dB points
         cannot be found (e.g. omnidirectional in the cut plane).
     """
+    _require_numpy_far_field(ff, "half_power_beamwidth")
     if plane.upper() == "E":
         phi_idx = 0
     elif plane.upper() == "H":
@@ -214,6 +223,7 @@ def front_to_back_ratio(
     -------
     fb_dB : float
     """
+    _require_numpy_far_field(ff, "front_to_back_ratio")
     power = (np.abs(ff.E_theta[freq_idx]) ** 2
              + np.abs(ff.E_phi[freq_idx]) ** 2)
     theta = ff.theta
@@ -363,6 +373,7 @@ def plot_antenna_summary(
     -------
     matplotlib Figure
     """
+    _require_numpy_far_field((ff, input_power), "plot_antenna_summary")
     try:
         import matplotlib
         matplotlib.use("Agg")

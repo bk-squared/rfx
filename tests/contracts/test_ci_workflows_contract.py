@@ -266,7 +266,53 @@ def test_weekly_docs_blocks_are_strict_and_reported() -> None:
     assert "--strict" in runner[0]
 
 
-def test_the_weekly_latest_jax_job_runs_python_312_on_jax_011() -> None:
+def _check_latest_jax_install(step: str, tmp_path: Path) -> None:
+    (tmp_path / "scripts").symlink_to(REPO / "scripts", target_is_directory=True)
+    (tmp_path / "pyproject.toml").symlink_to(REPO / "pyproject.toml")
+    stub = """
+    pip() {
+        if [[ $1 == install ]]; then return 0; fi
+        [[ $* == check ]] || return 2
+        printf '%s' "$REPORT"
+        if [[ $UNREADABLE == yes ]]; then mv pip-check.txt saved-report; fi
+        return "$STATUS"
+    }
+    """
+    clean = "No broken requirements found.\n"
+    project = tomllib.loads((REPO / "pyproject.toml").read_text())["project"]
+    dist = f"{project['name']} {project['version']}"
+    jax = f"{dist} has requirement jax<0.11.2,>=0.10.2, but you have jax 0.12.1.\n"
+    jaxlib = jax.replace("jax", "jaxlib")
+    other = "jax 0.12.1 has requirement ml_dtypes>=0.6, but you have ml_dtypes 0.5.0.\n"
+    for status, report, unreadable, accepted in (
+        (0, clean, False, True),
+        (1, jax, False, True),
+        (1, jaxlib, False, True),
+        (1, jax + jaxlib, False, True),
+        (1, other, False, False),
+        (1, jax + other, False, False),
+        (1, jax + jax, False, False),
+        (1, jax.replace("0.11.2", "0.11.1"), False, False),
+        (1, f"{dist} has requirement numpy<3, but you have numpy 3.0.0.\n", False, False),
+        (1, f"{dist} requires h5py, which is not installed.\n", False, False),
+        (1, jax.replace("0.12.1", "0.9.0"), False, False),
+        (1, jax.replace("have jax", "have jaxlib"), False, False),
+        (1, "", False, False),
+        (0, "", False, False),
+        (2, jax, False, False),
+        (1, clean, False, False),
+        (0, jax, False, False),
+        (0, clean, True, False),
+    ):
+        result = subprocess.run(
+            ["bash", "-e", "-c", stub + step], cwd=tmp_path, text=True, capture_output=True,
+            env={**os.environ, "PATH": f"{Path(sys.executable).parent}:{os.environ['PATH']}",
+                 "STATUS": str(status), "REPORT": report, "UNREADABLE": "yes" if unreadable else "no"},
+        )
+        assert (result.returncode == 0) == accepted, (status, report, unreadable, result)
+
+
+def test_the_weekly_latest_jax_job_runs_python_312_on_jax_011(tmp_path: Path) -> None:
     """jax 0.11 broke estimate_ad_memory on Python 3.12 while every other lane ran 3.11/jax 0.10.2.
 
     The weekly job installs the newest release of both wheels, with no upper bound, on 3.12, records what it got, runs the
@@ -282,22 +328,11 @@ def test_the_weekly_latest_jax_job_runs_python_312_on_jax_011() -> None:
     installs = [step["run"] for step in steps if "pip install" in step.get("run", "")]
     assert len(installs) == 2, installs
     assert shlex.split(installs[0], comments=True) == ["pip", "install", "-e", ".[dev]"], installs[0]
-    over, *check = installs[1].strip().splitlines()
-    over = shlex.split(over)
+    over = shlex.split(installs[1].splitlines()[0])
     assert over[:3] == ["pip", "install", "-U"] and "--no-deps" not in over, installs[1]
     pins = {r.name: str(r.specifier) for r in map(Requirement, over[3:])}
     assert pins == {"jax": ">=0.11", "jaxlib": ">=0.11"}, installs[1]
-    assert check[0].startswith("pip check > pip-check.txt"), installs[1]
-    fail = re.search(r"if grep -vE '([^']+)' pip-check.txt; then [^;]*; exit 1; fi", installs[1])
-    assert fail, installs[1]
-    allowed = re.compile(fail.group(1))
-    dist = re.search(r'^name = "([^"]+)"$', (REPO / "pyproject.toml").read_text(), re.M).group(1)
-    assert allowed.match(f"{dist} 1.9.0 has requirement jax<0.11.2,>=0.10.2, but you have jax 0.11.3.")
-    assert allowed.match("No broken requirements found.")
-    for broken in ("jax 0.11.3 has requirement ml_dtypes>=0.6, but you have ml_dtypes 0.5.0.",
-                   f"{dist} 1.9.0 has requirement numpy<3, but you have numpy 3.0.0.",
-                   f"{dist} 1.9.0 requires h5py, which is not installed."):
-        assert not allowed.match(broken), broken
+    _check_latest_jax_install(installs[1], tmp_path)
     records = [s for s in steps if s.get("name", "").startswith("Record the resolved")]
     assert len(records) == 1 and "if" not in records[0]
     for package in ("jax", "jaxlib", "numpy"):

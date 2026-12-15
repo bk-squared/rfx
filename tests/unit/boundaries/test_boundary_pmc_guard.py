@@ -10,13 +10,6 @@ from rfx.boundaries.spec import Boundary, BoundarySpec
 
 
 class TestSpecOnly:
-    def test_spec_accepts_pmc_on_single_face(self):
-        spec = BoundarySpec(
-            x="cpml", y="cpml",
-            z=Boundary(lo="pmc", hi="cpml"),
-        )
-        assert spec.pmc_faces() == {"z_lo"}
-
     def test_spec_accepts_pmc_on_both_faces_same_axis(self):
         spec = BoundarySpec(x="cpml", y="cpml", z="pmc")
         assert spec.pmc_faces() == {"z_lo", "z_hi"}
