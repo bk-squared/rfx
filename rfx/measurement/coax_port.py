@@ -112,13 +112,13 @@ def port_result(sim, product, result):
 
 def declared_drive(sim, grid, port):
     from rfx.model.coax_line import coax_port_layout
+    from rfx.model.coax_stamp import coax_incident_planes
     from rfx.sources.sources import GaussianPulse
     layout = coax_port_layout(grid, port, absorber_pads=tuple(getattr(grid, f'pad_{a}_{s}')
         for a in 'xyz' for s in ('lo', 'hi')), ntff=sim._ntff, freq_max=sim._freq_max)
     waveform = port.excitation or GaussianPulse(f0=sim._freq_max / 2, bandwidth=0.8)
-    delta = .5 * grid.dt + .5 * grid.dx * np.sqrt(2.1) / 299792458
-    e_plane = layout.source_index + (port.face == 'top')
-    h_plane = layout.source_index - (port.face == 'bottom')
+    e_plane, h_plane, delta = coax_incident_planes(
+        port.face, layout.source_index, dt=grid.dt, dz=grid.dx)
     return ((waveform, (*port.position[:2], grid.node_of(2, e_plane))),
             (lambda t: waveform(t + jnp.float32(delta)),
              (*port.position[:2], grid.node_of(2, h_plane))))

@@ -200,6 +200,15 @@ def _coaxial_tem_edge_profile(grid, port, e_plane_idx, shell_inner_radius,
     return ex, ey
 
 
+def coax_incident_planes(face, plane_index, *, dt, dz, eps_r=PTFE_EPS_R):
+    """Return the staggered E and H nodes and incident H time shift in seconds."""
+    from rfx.grid import C0
+    e_plane = plane_index + (face == "top")
+    h_plane = plane_index - (face == "bottom")
+    delta_t = 0.5 * dt + 0.5 * dz * float(np.sqrt(eps_r)) / C0
+    return e_plane, h_plane, delta_t
+
+
 def build_coaxial_tem_plane_source_specs(
     *,
     grid: "Grid",
@@ -278,13 +287,13 @@ def build_coaxial_tem_plane_source_specs(
         Poynting-balanced TEM). Kept for diagnostic ablation; production
         callers should leave it at ``1.0``.
     reference_plane_axial_index_offset:
-        Shift of the source plane (and therefore the V/I reference plane)
-        relative to ``port.pin_center`` along the port axis. ``0`` injects
-        at the pin centre plane.
+        Shift the axial index by this many cells after resolving the
+        explicit index or the pin centre.
     plane_axial_index:
-        Explicit E-plane node for a calculator's internally indexed source.
-        If supplied, bypasses the physical pin-centre lookup; the offset
-        above is still applied. Declared ports use the default lookup.
+        Base node for an internally indexed source. Defaults to the node
+        at the pin centre. After the offset, this is the H node for the
+        top face and the E node for the bottom face. The E node is always
+        one index above the H node.
     eps_r:
         Coaxial dielectric permittivity for the analytic ``Z_TEM`` and the
         Yee-half-step delay (``v_phase = c / sqrt(εr)``). Default
@@ -301,7 +310,6 @@ def build_coaxial_tem_plane_source_specs(
     """
 
     from rfx._internal._uniform_specs import MagneticSourceSpec, SourceSpec
-    from rfx.grid import C0 as _C0
     import jax
     import jax.numpy as jnp
 
@@ -314,29 +322,20 @@ def build_coaxial_tem_plane_source_specs(
             "default z-axis coaxial port (face='top'/'bottom')."
         )
 
-    forward_sign = float(direction)
-
     plane_index = (int(grid.position_to_index(pin_center)[2])
                    if plane_axial_index is None else int(plane_axial_index)) + int(
         reference_plane_axial_index_offset
     )
 
-    if forward_sign > 0:
-        h_plane_idx = plane_index - 1
-        e_plane_idx = plane_index
-        h_sign = -1.0
-        e_sign = -1.0
-    else:
-        h_plane_idx = plane_index
-        e_plane_idx = plane_index + 1
-        h_sign = +1.0
-        e_sign = -1.0
+    h_sign = -1.0 if direction > 0 else +1.0
+    e_sign = -1.0
 
     z_med = float(np.sqrt(MU_0 / (float(eps_r) * EPS_0)))
 
     dz = float(grid.dx)
     dt_step = float(grid.dt)
-    delta_t = 0.5 * dt_step + 0.5 * dz * float(np.sqrt(eps_r)) / float(_C0)
+    e_plane_idx, h_plane_idx, delta_t = coax_incident_planes(
+        port.face, plane_index, dt=dt_step, dz=dz, eps_r=eps_r)
 
     from rfx.sources._sampling import concrete_waveform_eval
     with concrete_waveform_eval(port.excitation, dt_step, delta_t):
