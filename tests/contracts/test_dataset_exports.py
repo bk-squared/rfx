@@ -49,3 +49,15 @@ def test_csv_compression_follows_requested_name_through_symlink(tmp_path):
         rows = csv.reader(stream)
         assert next(rows) == ["width", "y0", "y1"]
         np.testing.assert_array_equal(np.array(list(rows), dtype=float), [[1, 3, 4], [2, 5, 6]])
+
+
+@pytest.mark.parametrize("writer", [SimulationDataset.to_csv, SimulationDataset.to_hdf5])
+@pytest.mark.parametrize("suffix", ["/", "/."])
+def test_dataset_rejects_directory_syntax_on_regular_file(tmp_path, writer, suffix):
+    path = tmp_path / "sweep"
+    path.write_bytes(b"previous data")
+    dataset = SimulationDataset(np.array([[1.0]]), np.array([[2.0]]), ["width"])
+
+    with pytest.raises(OSError):
+        writer(dataset, str(path) + suffix)
+    assert path.read_bytes() == b"previous data"

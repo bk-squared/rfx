@@ -759,11 +759,15 @@ def _staged_output(path: str | Path) -> Iterator[Path]:
     import stat
     from tempfile import TemporaryDirectory
 
-    if hasattr(path, "write"):
+    if not isinstance(path, (str, bytes, os.PathLike)) and hasattr(path, "write"):
         yield path
         return
 
-    target = Path(os.fsdecode(path)).absolute()
+    raw = os.fsdecode(path)
+    if os.path.basename(raw) in ("", ".", ".."):
+        os.stat(raw)
+        raise IsADirectoryError(raw)
+    target = Path(raw).absolute()
     name = target.name
     if target.is_symlink():
         target = target.resolve()
@@ -799,7 +803,7 @@ def _hdf5_output(path: str | Path) -> Iterator[h5py.File]:
 def _write_json_output(path: str | Path, value: object) -> None:
     import json
 
-    with _staged_output(Path(path)) as staged, staged.open("w") as f:
+    with _staged_output(path) as staged, staged.open("w") as f:
         json.dump(value, f, indent=2, default=str)
 
 
