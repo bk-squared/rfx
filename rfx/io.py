@@ -30,6 +30,7 @@ from contextlib import contextmanager
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
+    from typing import Any
     from numpy.typing import ArrayLike
     from rfx.farfield import FarFieldResult
     import h5py
@@ -800,7 +801,7 @@ def _hdf5_output(path: str | Path) -> Iterator[h5py.File]:
         yield f
 
 
-def _save_npz(path: str | Path, *, compressed: bool = False, **arrays: object) -> None:
+def _save_npz(path: str | Path, *, compressed: bool = False, **arrays: Any) -> None:
     """Stage NumPy's effective filename, leaving caller-owned streams open."""
     import os
 
