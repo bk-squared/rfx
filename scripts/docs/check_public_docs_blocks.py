@@ -9,7 +9,8 @@ therefore checked the way a reader consumes it: top to bottom, in one process.
 What a PASS proves
 ------------------
 The page's python blocks, run in order on CPU, import cleanly and complete
-without raising. That is all.
+without raising. The script must reach a completion marker after the last
+runnable block. An early zero exit counts as a failure with no known block.
 
 What a PASS does NOT prove
 --------------------------
@@ -389,8 +390,11 @@ def concatenate(page: Path, public_root: Path, report: PageReport) -> str:
 
 def block_for_line(script: str, lineno: int) -> tuple[int | None, int | None]:
     """Map a line in the concatenated script back to (block number, doc line)."""
+    lines = script.splitlines()
+    if lineno > len(lines):
+        return None, None
     found: tuple[int | None, int | None] = (None, None)
-    for index, line in enumerate(script.splitlines(), 1):
+    for index, line in enumerate(lines, 1):
         if index > lineno:
             break
         match = MARKER_RE.match(line)
@@ -447,7 +451,9 @@ def run_page(page: Path, public_root: Path, repo_root: Path, timeout: int) -> Pa
 
     with tempfile.TemporaryDirectory(prefix="rfx-doc-blocks-") as workdir:
         script_path = Path(workdir) / "page_blocks.py"
-        script_path.write_text(script, encoding="utf-8")
+        completion = Path(workdir).resolve() / f".complete-{os.urandom(8).hex()}"
+        epilogue = f"__import__('pathlib').Path({str(completion)!r}).touch()\n"
+        script_path.write_text(script + epilogue, encoding="utf-8")
         sidecar = Path(workdir) / "terminating_line"
         if marked:
             env[XFAIL_SIDECAR_ENV] = str(sidecar)
@@ -469,12 +475,17 @@ def run_page(page: Path, public_root: Path, repo_root: Path, timeout: int) -> Pa
             report.returncode = TIMEOUT_RETURNCODE
             report.exception_head = [f"{TIMEOUT_HEAD_PREFIX} {timeout}s"]
         report.wall_seconds = round(time.monotonic() - started, 1)
+        finished = completion.is_file()
         if sidecar.exists():
             terminating_line = int(sidecar.read_text(encoding="utf-8"))
 
     report.deprecations = find_deprecations(output)
     if report.returncode == 0:
-        report.status = "XPASS" if any(b.xfail for b in report.runnable) else "PASS"
+        if finished:
+            report.status = "XPASS" if marked else "PASS"
+        else:
+            report.status = "FAIL"
+            report.exception_head = ["Page exited with code 0 before completing all runnable blocks"]
         return report
 
     report.status = "FAIL"

@@ -7,6 +7,8 @@ import subprocess
 import sys
 from pathlib import Path
 
+import pytest
+
 SCRIPT = Path(__file__).resolve().parents[2] / "scripts" / "docs" / "check_public_docs_blocks.py"
 
 HEADER = "page\tblock\tdoc_line\tresult\tdetail"
@@ -233,6 +235,57 @@ def test_undecodable_output_fails_that_page_and_the_next_page_runs(tmp_path):
 
 def page_json(out: Path, name: str) -> dict:
     return json.loads((out / "pages" / f"{name}.json").read_text(encoding="utf-8"))["pages"][0]
+
+
+@pytest.mark.parametrize("mark", ["", ' xfail="#1234 later example"'])
+def test_zero_exit_before_the_next_example_fails_the_page(tmp_path, mark):
+    marker = tmp_path / "second.txt"
+    make_tree(
+        tmp_path,
+        {
+            "p.md": (
+                "```python\nimport sys\nsys.exit(0)\n```\n\n"
+                f"```python{mark}\nopen({str(marker)!r}, 'w').close()\n```\n"
+            ),
+        },
+    )
+    out = tmp_path / "out"
+
+    done = run_job(tmp_path, out, "--strict", "--format", "json")
+
+    assert done.returncode == 1, done.stderr
+    assert not marker.exists()
+    assert json.loads(done.stdout)["pages"][0]["status"] == "FAIL"
+    page = page_json(out, "p.md")
+    assert page["status"] == "FAIL"
+    assert page["returncode"] == 0
+    assert page["first_failing_block"] is None
+    assert tsv_lines(out) == [
+        HEADER,
+        "p.md\t1\t1\tnot reached\tpage failed, block unknown: "
+        "Page exited with code 0 before completing all runnable blocks",
+        "p.md\t2\t6\tnot reached\t",
+    ]
+
+
+def test_page_completes_after_changing_directory(tmp_path):
+    make_tree(
+        tmp_path,
+        {
+            "p.md": (
+                "```python\nfrom __future__ import annotations\nimport os\nfrom pathlib import Path\n"
+                f"os.chdir({str(tmp_path)!r})\n```\n\n"
+                "```python\nPath('second.txt').touch()\n```\n"
+            ),
+        },
+    )
+    out = tmp_path / "out"
+
+    done = run_job(tmp_path, out, "--strict")
+
+    assert done.returncode == 0, done.stderr
+    assert (tmp_path / "second.txt").is_file()
+    assert page_json(out, "p.md")["status"] == "PASS"
 
 
 def test_marked_block_that_fails_is_xfail_and_not_a_failure(tmp_path):
