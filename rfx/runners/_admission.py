@@ -376,6 +376,7 @@ DETECTORS: dict[Row, Callable] = {
     ("_dft_planes", "dft_plane"): lambda sim: bool(sim._dft_planes),
     ("_flux_monitors", "flux"): lambda sim: bool(sim._flux_monitors),
     ("_ntff", "ntff_box"): lambda sim: sim._ntff is not None,
+    ("_ntff_witness", "tail"): lambda sim: getattr(sim, "_ntff_witness", None) is not None,
     ("_current_moments", "block_moments"): lambda sim: sim._current_moments is not None,
 }
 
@@ -441,6 +442,7 @@ ROW_WORDS: dict[Row, str] = {
     ("_dft_planes", "dft_plane"): "a DFT plane probe",
     ("_flux_monitors", "flux"): "a flux monitor",
     ("_ntff", "ntff_box"): "an NTFF box",
+    ("_ntff_witness", "tail"): "an NTFF tail witness",
     ("_current_moments", "block_moments"): "a current-moment monitor",
 }
 
@@ -516,6 +518,7 @@ _ADMITTED_ON: dict[Row, frozenset] = {
     ("_flux_monitors", "flux"): frozenset({"run_uniform", "run_nonuniform", "fwd_uniform",
                                           "fwd_nonuniform", "run_distributed"}),
     ("_ntff", "ntff_box"): _OTHER_RUNNERS - {"run_subgridded"},
+    ("_ntff_witness", "tail"): frozenset({"run_uniform", "run_nonuniform"}),
     ("_current_moments", "block_moments"): _NO_SHEETS | {"run_distributed"},
 }
 
@@ -565,6 +568,13 @@ for _row in _DISTRIBUTED_NU_ROWS:
 
 NTFF_UNFORMED_LANES = frozenset({"waveguide_s_matrix", "material_fit"})
 
+_OBSERVER_ROWS = (
+    ("_probes", "probe"), ("_dft_planes", "dft_plane"),
+    ("_flux_monitors", "flux"), ("_ntff", "ntff_box"),
+    ("_ntff_witness", "tail"),
+    ("_current_moments", "block_moments"),
+)
+
 for _row in (
     ("_freq_max", ""), ("_domain", ""), ("_dx", ""),
     ("_precision", ""), ("_mode", ""),
@@ -579,9 +589,7 @@ for _row in (
     ("_boundary_spec", "absorbing_lid"),
     ("_cpml_layers", "layers"), ("_cpml_kappa_max", "kappa"),
     ("_dx_profile", "graded"), ("_dy_profile", "graded"), ("_dz_profile", "graded"),
-    ("_probes", "probe"), ("_dft_planes", "dft_plane"),
-    ("_flux_monitors", "flux"), ("_ntff", "ntff_box"),
-    ("_current_moments", "block_moments"),
+    *_OBSERVER_ROWS,
 ):
     _ADMITTED_ON[_row] = _ADMITTED_ON[_row] | {"waveguide_s_matrix"}
 
@@ -629,11 +637,7 @@ _CALCULATOR_ROWS = {
         ('_periodic_axes', 'periodic'),
         ('_cpml_layers', 'layers'),
         ('_cpml_kappa_max', 'kappa'),
-        ('_probes', 'probe'),
-        ('_dft_planes', 'dft_plane'),
-        ('_flux_monitors', 'flux'),
-        ('_ntff', 'ntff_box'),
-        ('_current_moments', 'block_moments'),
+        *_OBSERVER_ROWS,
     ),
     'mixed_s_matrix': (
         ('_freq_max', ''),
@@ -668,11 +672,7 @@ _CALCULATOR_ROWS = {
         ('_periodic_axes', 'periodic'),
         ('_cpml_layers', 'layers'),
         ('_cpml_kappa_max', 'kappa'),
-        ('_probes', 'probe'),
-        ('_dft_planes', 'dft_plane'),
-        ('_flux_monitors', 'flux'),
-        ('_ntff', 'ntff_box'),
-        ('_current_moments', 'block_moments'),
+        *_OBSERVER_ROWS,
     ),
     'topology_optimize': (
         ('_freq_max', ''),
@@ -811,11 +811,7 @@ _CALCULATOR_ROWS = {
         ('_cpml_layers', 'layers'),
         ('_cpml_kappa_max', 'kappa'),
         ('_periodic_axes', 'periodic'),
-        ('_probes', 'probe'),
-        ('_dft_planes', 'dft_plane'),
-        ('_flux_monitors', 'flux'),
-        ('_ntff', 'ntff_box'),
-        ('_current_moments', 'block_moments'),
+        *_OBSERVER_ROWS,
     ),
 }
 for _calculator, _rows in _CALCULATOR_ROWS.items():

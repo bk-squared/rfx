@@ -544,6 +544,15 @@ def run_uniform(
     if sim._ntff is not None:
         corner_lo, corner_hi, freqs = sim._ntff
         ntff_box = make_ntff_box(grid, corner_lo, corner_hi, freqs)
+        if getattr(sim, '_ntff_witness', None) is not None and (until_decay is not None or stop_fn is not None):
+            from rfx.errors import RfxRefusal
+            raise RfxRefusal('ntff:witness-record: fixed-length run required')
+        from rfx.measurement.ntff_witness import prepare_for_run
+        from rfx.runners.ntff_identification import identification_settings
+        ntff_box = prepare_for_run(sim, ntff_box, grid, sizing_n,
+            materials=materials, debye=debye_spec, lorentz=lorentz_spec,
+            smoothing=subpixel_smoothing, field_dtype=field_dtype or jnp.float32,
+            **identification_settings())
 
     flux_monitors = build_flux_monitor_cfgs(sim, grid, sizing_n, periodic=_simulation.resolve_periodic(grid, periodic))
     current_moments = _cm_for_sim(sim, grid, periodic, conductors=conductors)

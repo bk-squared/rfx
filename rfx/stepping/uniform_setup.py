@@ -368,6 +368,9 @@ def _build_step_setup(
         )
         ntff, current_moments = plan_monitor_objects(measurement, grid)
         validate_monitor_presence((ntff, current_moments), (runner_ntff, runner_moments))
+        witness = getattr(runner_ntff, 'witness', None)
+        if ntff is not None and witness is not None:
+            ntff = getattr(ntff, '_replace')(witness=witness)
     use_ntff = ntff is not None
     use_current_moments = current_moments is not None
     use_dft_planes = len(dft_planes) > 0

@@ -1013,3 +1013,63 @@ the microstrip port (eigenmode mode is refused) and the lumped elements above.
 | `surface_impedance_f0` | admitted | admitted | admitted | admitted |
 | `add_msl_port` | admitted | admitted | admitted | admitted |
 | `add_lumped_rlc` (R and series RL) | admitted | admitted | admitted | admitted |
+
+## NTFF model-tail witness
+
+A passing probe can miss a mode that radiates into the requested direction.
+In the run report, `NTFF box` marked `covered` means the drive had time
+to reach the box. The probe status applies to the recorded probe signals.
+
+For a field verdict, declare `NTFFWitness` before the run and inspect
+`compute_far_field(...).witness` at the requested bin and direction.
+The E test compares the norm of the two polarization bounds with 1% of
+the complex field vector norm. A missing entry or a `None` witness means
+**cannot judge**. `compute_far_field_jax` returns no tail verdict, even
+with projection records. Neither `compute_rcs` nor `scattering_response`
+receives a scattering verdict from this check.
+
+The optional `NTFFWitness` declaration is **experimental** on concrete,
+fixed-length, single-device uniform and graded runs with an analytic source
+end (SinSquaredPulse or GaussianPulse with its envelope bound). Forward,
+multi-device and subgridded runs refuse the declaration. Topology optimization
+also refuses it because its objective receives a forward result. Design
+export and `ntff_sweep` refuse an active witness because they cannot
+preserve the selection and its projection records. The witness records
+only the selected frequency bins and (theta, phi) pairs. Before stepping,
+admission checks the larger of two estimates against IDENTIFY_MEMORY_BOUND_BYTES.
+Setup includes the retained weights and workspace for constructing one face.
+Identification includes weights, the record and the largest pencil stage.
+These estimates cover array storage and exclude compiler and runtime overhead.
+Float64 compact-dipole reproduction on both grids and
+synthetic exact-tail and named-refusal cases have regression coverage in
+`tests/unit/farfield/test_ntff_tail_witness.py`.
+
+Each E direction receives its own verdict. Power and directivity require the
+full angular grid. Revision 15 bounds the tail of the identified in-band model,
+conditional on the structure being passive once the source is off. Growing poles
+are clamped unless the record needs their growth: the largest per-channel rise
+in relative fit error must stay within tau_fit = 1e-2, individually and jointly.
+Both windows contribute their mean and per-pole Abel/direct bounds; the larger
+bound per channel is propagated to E, power and directivity. Content not
+identified, including content above the decimated edge f_e, may change the
+reported bin: full-bin convergence is not certified.
+
+Missing source-end or echo evidence, failed reproduction, required growth,
+nonseparable fits and insufficient records produce `cannot judge`. Float32
+records retain their fixed reproduction threshold. Offline evidence on one
+scene over three meshes covered the in-band short-to-long change on all three
+zero-charge pairs; all six records qualified, and all six records with the
+measured injected growing tone were refused. Smaller and slower growth tests
+refused all 54 cases, so they supply no accepted-case coverage. Aperture-cavity
+bounds covered the measured changes but no record qualified: the cavity had
+not rung down. These measurements do not validate arbitrary scenes or bound
+unidentified modes (record kept with the project).
+
+A Gaussian pulse drove a short z-directed current element in vacuum.
+At 7 GHz we normalized |Eθ| to its value at θ = 90° and compared it
+with sin θ from 10° to 170° in 5° steps at φ = 0.2 rad. For uniform
+mesh spacings of 3, 1.5 and 1 mm the largest differences were about
+0.234, 0.061 and 0.028 dB, consistent with second-order convergence.
+At 1 mm the unnormalized |Eθ| at 90° was about 0.0122 dB above the
+closed form. This single-frequency diagnostic skipped preflight and
+has no per-direction tail verdict.

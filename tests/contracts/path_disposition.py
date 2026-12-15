@@ -892,6 +892,16 @@ TABLE: dict[str, dict[str, dict[str, Cell]]] = {
         fwd_distributed_nu=carries("graded owned records through SlabRecords"),
 
     )},
+    "_ntff_witness": {"tail": lanes(
+        run_uniform=carries("fixed-length projection channels"),
+        run_nonuniform=carries("fixed-length projection channels"),
+        run_subgridded=refuses("reflecting faces", raises="an NTFF box radiates its surface currents into free space"),
+        run_distributed=refuses(raises="ntff:witness-lane"),
+        run_distributed_nu=refuses(raises="ntff:witness-lane"),
+        fwd_uniform=refuses(raises="ntff:witness-lane"),
+        fwd_nonuniform=refuses(raises="ntff:witness-lane"),
+        fwd_distributed_nu=refuses(raises="ntff:witness-lane"),
+    )},
     "_ntff": {"ntff_box": lanes(
         run_uniform=carries(),
         run_nonuniform=carries(),
@@ -929,7 +939,7 @@ ROW_CLASS: dict[str, str] = {
         "_msl_auto_probe_spacing", "_msl_auto_probe_lengths", "_boundary_model", "_boundary_explicit", "_snap",
         "_boundary_scalar_spec", "_pec_occupancy_model")},
     **{attr: OBSERVER for attr in (
-        "_probes", "_dft_planes", "_flux_monitors", "_ntff", "_current_moments")},
+        "_probes", "_dft_planes", "_flux_monitors", "_ntff", "_ntff_witness", "_current_moments")},
     **{attr: PHYSICS for attr in (
         "_materials", "_geometry", "_thin_conductors", "_pinned_sheets",
         "_ports", "_msl_ports", "_waveguide_ports", "_coaxial_ports",
@@ -1576,6 +1586,17 @@ CALCULATOR_CELLS = {
         'coax_msl_transition': refuses('admission before the scan; rfx/sparams/coax.py: compute_coax_msl_transition registered geometry assembly and TEM/MSL runs', raises='a flux monitor'),
         'vmap_sweep_batched': not_reachable("_build_full_scan_fn returns None or the mesh gate selects sequential run() before the batched entry"),
         'material_fit': ignorable('observer: existing calculator handling retained; no observer field returned'),
+    },
+    ('_ntff_witness', 'tail'): {
+        's_matrix_scan': ignorable('S-matrix drive scan returns no far field'),
+        'mixed_s_matrix': ignorable('mixed drive scan returns no far field'),
+        'topology_optimize': refuses('objective receives a forward result', raises='an NTFF tail witness'),
+        'waveguide_s_matrix': ignorable('NTFF box dropped with warning'),
+        'coaxial_line_reflection': refuses(raises='an NTFF tail witness'),
+        'coaxial_two_port': refuses(raises='an NTFF tail witness'),
+        'coax_msl_transition': refuses(raises='an NTFF tail witness'),
+        'vmap_sweep_batched': not_reachable('NTFF boxes select the sequential fallback'),
+        'material_fit': ignorable('material fit returns no far field'),
     },
     ('_ntff', 'ntff_box'): {
         's_matrix_scan': ignorable('observer: existing calculator handling retained; no observer field returned'),

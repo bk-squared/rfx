@@ -4,6 +4,7 @@ from pathlib import Path
 import pytest
 
 from .builders import BUILDERS
+from .execution import OBSERVERS
 from .generation import generate, pr_subset
 from .reporting import KnownFinding, assert_record, expectations, group, load_findings
 
@@ -18,7 +19,7 @@ def record_groups(cell):
     groups = ['realized', 'probes']
     if cell.row[0] in ('_ports', '_msl_ports', '_waveguide_ports', '_floquet_ports'):
         groups.extend(('port_samples', 'port_dft'))
-    if cell.row[0] in ('_dft_planes', '_flux_monitors', '_ntff', '_current_moments'):
+    if cell.row[0] in OBSERVERS:
         groups.append('observers')
     if cell.traced:
         groups.extend(('objective', 'gradient'))
@@ -48,6 +49,9 @@ def test_path_equivalence(cell, record, matrix_worker):
     if not cell.equivalence:
 
         assert report.get('refusal_scan_started') is False, 'refusal reached a scan'
+    if record == 'observers' and cell.row[0] == '_ntff_witness':
+        assert any(m['record'] == 'ntff_data.witness_channels' and m['peak'] > 0
+                   for m in report['measurements']), report['failures']
     unexamined = [f for f in report['failures'] if group(f) not in (*record_groups(cell), 'execution')]
     assert not unexamined, unexamined
     finding = FINDINGS.get(cell.id, {}).get(record, [])

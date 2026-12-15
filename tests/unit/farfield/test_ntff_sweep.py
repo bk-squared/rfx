@@ -55,6 +55,17 @@ def test_batched_equals_full():
             f"max abs diff {np.max(np.abs(ref_face-batch_face))}")
 
 
+def test_sweep_refuses_a_witness_before_replacing_frequencies(monkeypatch):
+    from rfx import NTFFWitness
+    from rfx.errors import RfxRefusal
+
+    sim = _small_sim([2.4e9])
+    sim.add_ntff_box(*sim._ntff, witness=NTFFWitness((0,), ((0.7, 0.2),)))
+    monkeypatch.setattr(sim, "run", lambda **kwargs: pytest.fail("started a sweep"))
+    with pytest.raises(RfxRefusal, match="ntff_sweep.*NTFFWitness"):
+        ntff_sweep(sim, [2.4e9, 3.0e9], batch_size=1)
+
+
 def test_requires_ntff_box():
     sim = Simulation(freq_max=5e9, domain=(0.01, 0.01, 0.005), dx=0.5e-3,
                      cpml_layers=4)

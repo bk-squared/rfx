@@ -20,7 +20,7 @@ import pytest
 
 import rfx
 from rfx import Simulation
-from rfx._traced_input_table import DEFAULT_PARAMETERS, ROWS, state_counts
+from rfx._traced_input_table import DEFAULT_PARAMETERS, ROWS, VALUE_TYPES, state_counts
 from rfx._traced_inputs import TracedStaticInput
 from rfx.errors import RfxError
 
@@ -34,7 +34,7 @@ VALUE_CLASSES = {
         "Box", "OrientedBox", "Cylinder", "Sphere", "PolylineWire", "CurvedPatch",
         "MeshShape", "Via", "GaussianPulse", "ModulatedGaussian", "CWSource",
         "CustomWaveform", "DebyePole", "LorentzPole", "LorentzPoleMap",
-        "RelativeStrength", "SnapshotSpec", "Grid", "NonUniformGrid",
+        "NTFFWitness", "RelativeStrength", "SnapshotSpec", "Grid", "NonUniformGrid",
     )
 }
 for name, module in (
@@ -137,6 +137,7 @@ def test_t1_every_parameter_and_value_field_has_exactly_one_state():
         fn = getattr(rfx, name)
         visit(name, fn, _parameters(fn))
     for name, cls in VALUE_CLASSES.items():
+        assert VALUE_TYPES.get(name) == cls.__module__, name
         constructor = cls.__new__ if issubclass(cls, tuple) and hasattr(cls, "_fields") else cls.__init__
         if is_dataclass(cls):
             class_fields = fields(cls)
@@ -154,8 +155,8 @@ def test_t1_every_parameter_and_value_field_has_exactly_one_state():
         fn = getattr(Simulation, owner.split(".")[1])
         assert names == tuple(p.name for p in _parameters(fn, drop_first=True))
     counts = Counter(rows.get((o, p), rows.get((o, "*")))[0].split(":", 1)[0] for o, p in covered)
-    assert len(covered) == 649
-    assert counts["static"] == 92
+    assert len(covered) == 652
+    assert counts["static"] == 95
     assert counts["undecided"] == 465
     assert state_counts() == {state: counts[state] for state in (
         "traceable", "value_only", "static", "undecided", "no_number", "forwards")}
@@ -243,6 +244,9 @@ STATIC_CASES = (
     ('Simulation.add_lumped_rlc', 'position', 'tuple', 'Simulation.add_lumped_rlc(position='),
     ('Simulation.add_ntff_box', 'corner_lo', 'tuple', 'Simulation.add_ntff_box(corner_lo='),
     ('Simulation.add_ntff_box', 'corner_hi', 'tuple', 'Simulation.add_ntff_box(corner_hi='),
+    ('Simulation.add_ntff_box', 'witness', 'scalar', 'Simulation.add_ntff_box(witness='),
+    ('NTFFWitness', 'bins', 'tuple', 'NTFFWitness(bins='),
+    ('NTFFWitness', 'directions', 'pair', 'NTFFWitness(directions='),
     ('Simulation.add_ntff_box', 'n_freqs', 'scalar', 'Simulation.add_ntff_box(n_freqs='),
     ('Simulation.add_polarized_source', 'position', 'tuple', 'Simulation.add_polarized_source(position='),
     ('Simulation.add_port', 'position', 'tuple', 'Simulation.add_port(position='),

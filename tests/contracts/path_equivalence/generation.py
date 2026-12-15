@@ -105,6 +105,7 @@ PR_CHOICES = {
     "_lumped_rlc": "_lumped_rlc:series_RL:run_uniform:run_nonuniform:constant:12",
     "_materials": "_materials:mu:run_uniform:run_distributed:constant:12",
     "_msl_ports": "_msl_ports:msl_port:run_uniform:run_nonuniform:constant:12",
+    "_ntff_witness": "_ntff_witness:tail:run_uniform:run_nonuniform:constant:12",
     "_ntff": "_ntff:ntff_box:run_uniform:run_nonuniform:constant:12",
     "_pec_faces": "_pec_faces:pec_face:run_nonuniform:run_distributed_nu:graded:12",
     "_periodic_axes": "_periodic_axes:periodic:run_uniform:run_nonuniform:constant:12",

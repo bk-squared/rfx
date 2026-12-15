@@ -20,6 +20,7 @@ Each mixin of ``Simulation`` must be used by ``Simulation`` alone, because its m
 
 from __future__ import annotations
 
+from rfx.measurement.ntff_witness import NTFFWitness
 from rfx.errors import AccuracyWarning, ConfigurationWarning, RfxRefusal
 import inspect
 import math
@@ -1910,6 +1911,7 @@ class Simulation(
         corner_hi: tuple[float, float, float],
         freqs: Sequence[float] | np.ndarray | jax.Array | None = None,
         n_freqs: int = 50,
+        *, witness: NTFFWitness | None = None,
     ) -> "Simulation":
         """Add a near-to-far-field transform box for radiation patterns.
 
@@ -1922,11 +1924,16 @@ class Simulation(
             to freq_max.
         n_freqs : int
             Number of frequencies if freqs is None.
+        witness : NTFFWitness or None
+            Select frequency bins and direction pairs for the model-tail
+            check on a concrete fixed-length run. Replacing the box without
+            this option clears the selection.
         """
         _admit_declaration("Simulation.add_ntff_box", locals())
         from rfx.measurement import default_frequency_grid
         freqs = default_frequency_grid(self._freq_max, n_freqs) if freqs is None else freqs
         self._ntff = (corner_lo, corner_hi, freqs)
+        self._ntff_witness = witness
         return self
 
     def add_current_moment_monitor(

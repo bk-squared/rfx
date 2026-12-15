@@ -184,6 +184,9 @@
     "NTFFSurface": {
       "kind": "class"
     },
+    "NTFFWitness": {
+      "kind": "class"
+    },
     "NonUniformGrid": {
       "kind": "class"
     },
@@ -275,6 +278,9 @@
       "kind": "class"
     },
     "Simulation": {
+      "kind": "class"
+    },
+    "SinSquaredPulse": {
       "kind": "class"
     },
     "SnapshotAxes": {
@@ -2563,7 +2569,8 @@
       "corner_lo",
       "corner_hi",
       "freqs",
-      "n_freqs"
+      "n_freqs",
+      "witness"
     ],
     "add_pinned_sheet": [
       "plane_index",

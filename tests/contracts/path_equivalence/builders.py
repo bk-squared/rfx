@@ -4,7 +4,7 @@ The nominal_profiles refusal row sets the attribute after construction because t
 import numpy as np
 import jax.numpy as jnp
 
-from rfx import Box, DebyePole, Simulation, PolylineWire, drude_pole, lorentz_pole
+from rfx import Box, DebyePole, NTFFWitness, Simulation, PolylineWire, drude_pole, lorentz_pole
 from rfx.boundaries.spec import Boundary, BoundarySpec
 
 DX = 1 / 1024
@@ -140,6 +140,9 @@ BUILDERS = {
     ('_probes', 'probe'): ({}, _nothing),
     ('_dft_planes', 'dft_plane'): ({}, _planes),
     ('_flux_monitors', 'flux'): _add('add_flux_monitor', axis='x', coordinate=4*DX, freqs=FREQS),
+    ('_ntff_witness', 'tail'): _add(
+        'add_ntff_box', point(1, 1, 1), point(9, 6, 5), freqs=FREQS,
+        witness=NTFFWitness((1,), ((0.7, 0.2),))),
     ('_ntff', 'ntff_box'): _add('add_ntff_box', point(1, 1, 1), point(9, 6, 5), freqs=FREQS),
     ('_current_moments', 'block_moments'): _add('add_current_moment_monitor', point(1, 1, 1), point(9, 6, 5), block_size=2*DX, freqs=FREQS),
 }

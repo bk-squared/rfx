@@ -886,6 +886,20 @@ def test_mesh_profile_is_emitted_value_by_value():
     assert not {"min", "max", "sum", "present", "shape"} & set(profile)
 
 
+def test_design_refuses_a_witness_until_the_box_is_replaced():
+    sim = Simulation(freq_max=10e9, domain=(0.03,) * 3, dx=0.003, cpml_layers=3)
+    box = ((0.006,) * 3, (0.024,) * 3)
+    sim.add_ntff_box(*box, freqs=[3e9], witness=rfx.NTFFWitness((0,), ((0.7, 0.2),)))
+    for export in (design_to_dict, design_to_json):
+        with pytest.raises(UnsupportedDesignFeature, match="NTFFWitness"):
+            export(sim)
+
+    sim.add_ntff_box(*box, freqs=[4e9])
+    rebuilt = simulation_from_design(json.loads(design_to_json(sim)))
+    np.testing.assert_array_equal(rebuilt._ntff[2], [4e9])
+    assert getattr(rebuilt, "_ntff_witness", None) is None
+
+
 def test_ntff_frequencies_are_emitted_in_full():
     """``n_freqs`` is unrecoverable from ``_ntff``, so the array is authoritative."""
     sim = _waveguide_with_dispersive_slab()

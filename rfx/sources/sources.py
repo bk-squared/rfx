@@ -405,3 +405,23 @@ class CustomWaveform:
     def __call__(self, t: float) -> float:
         """Evaluate the user-defined waveform at time *t*."""
         return self.func(t)
+
+
+@dataclass(frozen=True)
+class SinSquaredPulse:
+    """Compact carrier pulse, exactly zero outside [0, duration] seconds."""
+
+    f0: float
+    duration: float
+    amplitude: float = 1.0
+
+    def __post_init__(self):
+        if not math.isfinite(self.duration) or self.duration <= 0:
+            raise ValueError('duration must be positive and finite')
+        if not math.isfinite(self.f0) or self.f0 <= 0:
+            raise ValueError('f0 must be positive and finite')
+
+    def __call__(self, t):
+        envelope = jnp.sin(jnp.pi * t / self.duration)**2
+        return jnp.where((t > 0) & (t < self.duration),
+                         self.amplitude * envelope * jnp.sin(2*jnp.pi*self.f0*t), 0.)

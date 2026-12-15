@@ -12,7 +12,7 @@ import jax
 import jax.numpy as jnp
 import pytest
 
-from rfx import DesignRegion, GaussianPulse, Simulation, TopologyDesignRegion
+from rfx import DesignRegion, GaussianPulse, NTFFWitness, Simulation, TopologyDesignRegion
 from rfx._traced_input_table import ROWS
 from rfx._traced_inputs import TracedStaticInput, admit_traced_inputs, walk
 from rfx.ringdown import RingdownSpec
@@ -191,14 +191,20 @@ FRAME_CASES = (
     ("compute_mixed_s_matrix", "rfx/sparams/mixed.py", 0),
     ("compute_waveguide_s_matrix", "rfx/sparams/waveguide.py", 1),
     ("add_tfsf_source", "rfx/sources/tfsf_discrete_plane_wave.py", 0),
-    ("__post_init__", "rfx/ringdown/__init__.py", 0),
+    ("RingdownSpec", "rfx/ringdown/__init__.py", 0),
+    ("NTFFWitness", "rfx/measurement/ntff_witness.py", 0),
 )
 
 
 @pytest.mark.parametrize("method,source,baseline_frames", FRAME_CASES)
 def test_t9_body_warning_keeps_caller(method, source, baseline_frames):
     sim = Simulation(domain=(.01, .01, .01), dx=.001, freq_max=1e9)
-    entry = RingdownSpec().__post_init__ if method == "__post_init__" else getattr(sim, method)
+    if method == "RingdownSpec":
+        entry = RingdownSpec().__post_init__
+    elif method == "NTFFWitness":
+        entry = NTFFWitness((0,), ((.5, .5),)).__post_init__
+    else:
+        entry = getattr(sim, method)
     kwargs = {name: None for name, parameter in inspect.signature(entry).parameters.items()
               if parameter.default is inspect.Parameter.empty
               and parameter.kind not in (inspect.Parameter.VAR_POSITIONAL, inspect.Parameter.VAR_KEYWORD)}
@@ -207,7 +213,7 @@ def test_t9_body_warning_keeps_caller(method, source, baseline_frames):
         pass
 
     def trace(frame, event, arg):
-        if event == "line" and frame.f_code.co_name == method and frame.f_code.co_filename.endswith(source):
+        if event == "line" and frame.f_code.co_name == entry.__name__ and frame.f_code.co_filename.endswith(source):
             warnings.warn("entry caller diagnostic", UserWarning, stacklevel=2 + 1 + baseline_frames)
             raise ReachedEntry
         return trace
@@ -227,8 +233,7 @@ def test_t9_body_warning_keeps_caller(method, source, baseline_frames):
 
 def test_t9_every_static_owner_has_a_frame_case():
     owners = {owner for owner, _, state, _ in ROWS if state == "static"}
-    expected = {"__post_init__" if owner == "RingdownSpec" else owner.removeprefix("Simulation.")
-                for owner in owners}
+    expected = {owner.removeprefix("Simulation.") for owner in owners}
     assert expected <= {method for method, _, _ in FRAME_CASES}
 
 
