@@ -64,6 +64,7 @@ def test_graded_flux_stop_waits_for_design_box_echoes():
     expected = realized_echo_bound(grid, materials, design_box=box)
     assert float(expected['n_max']) > 3.
     assert stop.values['echo_tau_max_s'] == float(expected['tau_max'])
+    assert stop.values['stop_step'] >= min(stop.values['echo_ready_step'], 600)
     jax.clear_caches()
 
 
@@ -71,10 +72,10 @@ def test_graded_energy_stop_refuses_a_design_box():
     """The after-drive energy W does not read the design permittivity, so that stop refuses before stepping."""
     from rfx.errors import RfxRefusal
     from rfx.nonuniform import run_nonuniform_until_decay
-    from rfx.stepping import prepared
+    from rfx.stepping import graded_loop
 
     grid, materials, box, source = _graded_design_scene()
-    with patch.object(prepared, 'advance', side_effect=AssertionError('stepped')), \
+    with patch.object(graded_loop, '_build_nu_scan', side_effect=AssertionError('set up the time loop')), \
             pytest.raises(RfxRefusal, match="energy stop measures W from the background materials"):
         run_nonuniform_until_decay(grid, materials, design_box=box, decay_by=0.5, check_interval=20,
                                    min_steps=20, max_steps=600, n_end=2, sources=[source])
