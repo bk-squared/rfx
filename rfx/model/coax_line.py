@@ -213,8 +213,14 @@ def coax_port_layout(grid, port, *, absorber_pads, ntff=None, freq_max):
 def build_coax_port_line(grid, materials, port, *, absorber_pads, ntff=None, freq_max,
                          n_steps, finish_line=None):
     """Build the single uniform port with the calculator's feed and TEM drive."""
-    from rfx.sources.coaxial_port import coaxial_tem_characteristic_impedance
     layout = coax_port_layout(grid, port, absorber_pads=absorber_pads, ntff=ntff, freq_max=freq_max)
+    return layout, _stamp_coax_port_line(grid, materials, port, layout, ntff=ntff,
+                                         n_steps=n_steps, finish_line=finish_line)
+
+
+def _stamp_coax_port_line(grid, materials, port, layout, *, ntff, n_steps, finish_line=None):
+    """Stamp the admitted layout and check the shell against the NTFF box."""
+    from rfx.sources.coaxial_port import coaxial_tem_characteristic_impedance
     end = CoaxLineEnd(layout.feed_index, layout.source_index, layout.plane_indices,
                       float(coaxial_tem_characteristic_impedance(
                           port.pin_radius, port.outer_radius)), port, shielded=True)
@@ -238,4 +244,4 @@ def build_coax_port_line(grid, materials, port, *, absorber_pads, ntff=None, fre
             hi = (indices[axis].max() + 1 - pad) * grid.dx
             if lo < ntff[0][axis] or hi > ntff[1][axis]:
                 raise RfxUnsupported('add_coaxial_port(): NTFF box must contain the realized shell')
-    return layout, line
+    return line

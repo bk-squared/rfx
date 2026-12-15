@@ -388,7 +388,7 @@ def test_excluded_direct_source_factories_refuse_before_evaluation(monkeypatch, 
     if family == 'coax':
         from tests.contracts.test_coax_port_model_and_drive import scene as coax_scene
         sim = coax_scene()
-        monkeypatch.setattr('rfx.model.coax_port.build_coax_port_line', forbidden)
+        monkeypatch.setattr('rfx.model.coax_port._stamp_coax_port_line', forbidden)
     elif family.startswith('TF/SF'):
         mesh = {'dx_profile': [.002] * 8} if family == 'TF/SF graded' else {}
         sim = Simulation(freq_max=10e9, domain=(.016,) * 3, dx=.002,

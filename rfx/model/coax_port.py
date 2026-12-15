@@ -4,7 +4,12 @@ from dataclasses import dataclass, replace
 import numpy as np
 
 from rfx.errors import RfxUnsupported
-from rfx.model.coax_line import build_coax_port_line, coax_port_layout, coax_pin_cells
+from rfx.model.coax_line import (
+    _stamp_coax_port_line,
+    build_coax_port_line as build_coax_port_line,
+    coax_port_layout,
+    coax_pin_cells,
+)
 
 
 @dataclass(frozen=True)
@@ -124,8 +129,7 @@ def coax_port_stage(sim, grid, materials, root, *, n_steps):
     root = clear_coax_bore(root, bore, layout, edge_bore=edge_bore)
     from rfx.model.terminal_readback import refuse_terminal_source_preparation
     refuse_terminal_source_preparation(sim, "coax annular-load and source preparation")
-    layout, line = build_coax_port_line(grid, materials, port, absorber_pads=pads,
-        ntff=sim._ntff, freq_max=sim._freq_max, n_steps=n_steps)
+    line = _stamp_coax_port_line(grid, materials, port, layout, ntff=sim._ntff, n_steps=n_steps)
     pin = stamp_coax_pin(grid, port, layout)
     if pin.any():
         from rfx.model.coax import StampedEntity
