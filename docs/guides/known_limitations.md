@@ -1080,6 +1080,15 @@ What to do: on such a structure, compare the result with the same run at twice t
 
 Tracker: #2846
 
+### The pre-run echo-delay helper can return a shorter bound than the run judges with.
+
+`echo_delay_bound(grid, sim=sim)` rebuilds the bound's inputs from the declaration, while `run()` and `forward()` form them after stamping ports and lumped elements and with their own read bins, smoothing and compiled form; with waveguide or coaxial ports, a lumped port beside a Lorentz medium, smoothing over separate dielectric and magnetic blocks, or a large lumped capacitor, the helper's τ_max was measured up to 3.5 times below the run's.
+A record sized from it is refused by the run's own record-end check; passed as `echo_bound=` to a judgement, it can pass a record before the last echo returns.
+A scene with a PEC sheet or wire and any port, lumped RLC element or dispersive medium is refused by name.
+What to do: for such scenes size the record from the run's `settling_echo_bound`, and do not pass the helper's bound as `echo_bound=`.
+
+Tracker: #3418
+
 ### A completed forward ring-down value can have a failed lazy report without warning.
 
 Tracker: #1961
