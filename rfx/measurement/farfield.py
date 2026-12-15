@@ -1245,12 +1245,11 @@ def compute_far_field_jax(
     differentiation for far-field optimization.
 
     ``max_phase_bytes`` bounds the (n_freqs, n_directions, n_cells) phase
-    array the transform materializes per face; the direction grid is
-    split to stay under it. Splitting theta is exact in arithmetic — the
-    sum over surface cells is independent per direction — and the chunked
-    result equals the single-shot one to float rounding (the final
-    projection compiles differently). Pass ``float("inf")`` to force a
-    single pass.
+    array on the largest face. The transform batches flattened (theta, phi)
+    pairs, then frequency bins if necessary, budgeting 16 bytes per entry.
+    The smallest batch is one direction and one bin over the full face.
+    Each sum over surface cells is independent, so splitting changes only
+    floating-point rounding. Pass ``float("inf")`` to force a single pass.
     """
     if not box.face_centre:
         _refuse_traced_ntff_grid(grid)
@@ -1261,95 +1260,86 @@ def compute_far_field_jax(
     cdtype = jnp.result_type(*faces, 1j)
     rdtype = jnp.finfo(cdtype).dtype
     theta = jnp.asarray(theta, dtype=rdtype)
-    n_th_total = int(theta.shape[0])
-    chunk = max(1, n_th_total)
-    if n_th_total > 1 and np.isfinite(max_phase_bytes):
-        n_cells = 0
-        for _name in ("x_lo", "x_hi", "y_lo", "y_hi", "z_lo", "z_hi"):
-            _arr = getattr(ntff_data, _name, None)
-            _shape = getattr(_arr, "shape", None)
-            if _shape is not None and len(_shape) >= 3:
-                n_cells = max(n_cells, int(_shape[1]) * int(_shape[2]))
-        if n_cells > 0:
-            n_freqs = int(np.shape(box.freqs)[0])
-            n_ph = int(jnp.asarray(phi).shape[0])
-            per_theta = max(1.0, n_freqs * n_ph * n_cells * 16.0)
-            chunk = max(1, int(max_phase_bytes // per_theta))
-            chunk = min(chunk, n_th_total)
-    theta = jnp.asarray(theta, dtype=rdtype)
     phi = jnp.asarray(phi, dtype=rdtype)
     freqs = jnp.asarray(box.freqs, dtype=rdtype)
     nf = freqs.shape[0]
     k_arr = 2 * jnp.pi * freqs / C0
 
-    stacked = _stacked_face_inputs(ntff_data, box, grid, rdtype)
+    TH, PH = (a.ravel() for a in jnp.meshgrid(theta, phi, indexing="ij"))
+    sth, cth = jnp.sin(TH), jnp.cos(TH)
+    sph, cph = jnp.sin(PH), jnp.cos(PH)
+    r_hat = jnp.stack([sth * cph, sth * sph, cth], axis=-1)
+    th_hat = jnp.stack([cth * cph, cth * sph, -sth], axis=-1)
+    ph_hat = jnp.stack([-sph, cph, jnp.zeros_like(sth)], axis=-1)
+    nd = theta.size * phi.size
+    n_cells = max((f.shape[1] * f.shape[2] for f in faces), default=0)
+    bin_width, direction_width = nf, nd
+    if nf and nd and n_cells and np.isfinite(max_phase_bytes):
+        capacity = max(1, int(max_phase_bytes // (16 * n_cells)))
+        bin_width = min(nf, capacity)
+        direction_width = min(nd, capacity // bin_width)
 
-    def transform_chunk(theta):
-        TH, PH = jnp.meshgrid(theta, phi, indexing="ij")
-        sth, cth = jnp.sin(TH), jnp.cos(TH)
-        sph, cph = jnp.sin(PH), jnp.cos(PH)
-
-        r_hat = jnp.stack([sth * cph, sth * sph, cth], axis=-1)
-        th_hat = jnp.stack([cth * cph, cth * sph, -sth], axis=-1)
-        ph_hat = jnp.stack([-sph, cph, jnp.zeros_like(sth)], axis=-1)
-
-        n_th, n_ph = theta.shape[0], phi.shape[0]
-        r_flat = r_hat.reshape(-1, 3)
-        n_dir = r_flat.shape[0]
-
+    def transform_chunk(stacked, k, directions):
         acc_dtype = cdtype if stacked is None else jnp.result_type(
-            cdtype, r_flat, k_arr, *stacked)
-        zeros = jnp.zeros((nf, n_dir, 3), dtype=acc_dtype)
+            cdtype, directions, k, *stacked)
+        zeros = jnp.zeros((k.size, directions.shape[0], 6), dtype=acc_dtype)
 
         @jax.checkpoint
         def face_step(carry, face):
-            N_acc, L_acc = carry
             J, M, pos, w = face
-            dot = jnp.matmul(r_flat, pos.T, precision=HIGHEST)
-            phase = jnp.exp(1j * k_arr[:, None, None] * dot[None, :, :])
-            J_w = J * w[None, :, None]
-            M_w = M * w[None, :, None]
-            N_acc = N_acc + jnp.einsum("fdc,fcj->fdj", phase, J_w, precision=HIGHEST)
-            L_acc = L_acc + jnp.einsum("fdc,fcj->fdj", phase, M_w, precision=HIGHEST)
-            return (N_acc.astype(acc_dtype), L_acc.astype(acc_dtype)), None
+            dot = jnp.matmul(directions, pos.T, precision=HIGHEST)
+            phase = jnp.exp(1j * k[:, None, None] * dot[None, :, :])
+            currents = jnp.concatenate((J, M), axis=-1) * w[None, :, None]
+            contribution = jnp.einsum("fdc,fcj->fdj", phase, currents, precision=HIGHEST)
+            return (carry + contribution).astype(acc_dtype), None
 
         if stacked is None:
-            N_total, L_total = zeros, zeros
-        else:
-            (N_total, L_total), _ = jax.lax.scan(
-                face_step, (zeros, zeros), stacked, unroll=1)
+            return zeros
+        totals, _ = jax.lax.scan(face_step, zeros, stacked, unroll=1)
+        return totals
 
-        th_flat = th_hat.reshape(-1, 3)
-        ph_flat = ph_hat.reshape(-1, 3)
+    def chunks(values, width):
+        padding = -values.shape[0] % width
+        pads = ((0, padding),) + ((0, 0),) * (values.ndim - 1)
+        return jnp.pad(values, pads, mode="edge").reshape(-1, width, *values.shape[1:])
 
-        N_th = jnp.sum(N_total * th_flat[None, :, :], axis=-1)
-        N_ph = jnp.sum(N_total * ph_flat[None, :, :], axis=-1)
-        L_th = jnp.sum(L_total * th_flat[None, :, :], axis=-1)
-        L_ph = jnp.sum(L_total * ph_flat[None, :, :], axis=-1)
+    def transform_bins(stacked, k):
+        if direction_width == nd:
+            return transform_chunk(stacked, k, r_hat)
 
-        jk = 1j * k_arr[:, None]
-        E_theta = -jk / (4 * jnp.pi) * (L_ph + ETA_0 * N_th)
-        E_phi = jk / (4 * jnp.pi) * (L_th - ETA_0 * N_ph)
+        @jax.checkpoint
+        def directions(batch):
+            return transform_chunk(stacked, k, batch)
 
-        return E_theta.reshape(nf, n_th, n_ph), E_phi.reshape(nf, n_th, n_ph)
+        batches = jax.lax.map(directions, chunks(r_hat, direction_width))
+        return batches.swapaxes(0, 1).reshape(k.size, -1, 6)[:, :nd]
 
-    if chunk >= n_th_total:
-        E_theta, E_phi = transform_chunk(theta)
+    stacked = _stacked_face_inputs(ntff_data, box, grid, rdtype)
+    if bin_width == nf or stacked is None:
+        totals = transform_bins(stacked, k_arr)
     else:
-        padding = (-n_th_total) % chunk
-        theta_chunks = jnp.pad(theta, (0, padding), mode="edge").reshape(
-            (n_th_total + padding) // chunk, chunk)
-        E_theta, E_phi = jax.lax.map(jax.checkpoint(transform_chunk), theta_chunks)
+        J, M, pos, w = stacked
 
-        def unpad(field):
-            return field.transpose(1, 0, 2, 3).reshape(
-                nf, n_th_total + padding, phi.shape[0])[:, :n_th_total, :]
+        @jax.checkpoint
+        def bins(indices):
+            return transform_bins((J[:, indices], M[:, indices], pos, w), k_arr[indices])
 
-        E_theta, E_phi = unpad(E_theta), unpad(E_phi)
+        batches = jax.lax.map(bins, chunks(jnp.arange(nf), bin_width))
+        totals = batches.reshape(-1, nd, 6)[:nf]
+
+    N_total, L_total = totals[..., :3], totals[..., 3:]
+    N_th = jnp.sum(N_total * th_hat[None, :, :], axis=-1)
+    N_ph = jnp.sum(N_total * ph_hat[None, :, :], axis=-1)
+    L_th = jnp.sum(L_total * th_hat[None, :, :], axis=-1)
+    L_ph = jnp.sum(L_total * ph_hat[None, :, :], axis=-1)
+
+    jk = 1j * k_arr[:, None]
+    E_theta = -jk / (4 * jnp.pi) * (L_ph + ETA_0 * N_th)
+    E_phi = jk / (4 * jnp.pi) * (L_th - ETA_0 * N_ph)
 
     return FarFieldResult(
-        E_theta=E_theta,
-        E_phi=E_phi,
+        E_theta=E_theta.reshape(nf, theta.size, phi.size),
+        E_phi=E_phi.reshape(nf, theta.size, phi.size),
         theta=static_theta,
         phi=static_phi,
         freqs=freqs,

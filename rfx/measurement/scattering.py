@@ -105,18 +105,23 @@ def scattering_response(
             if not len(matches):
                 raise ValueError(f"requested frequency {f} is not an NTFF bin")
             selected.append(int(matches[0]))
-        vector = incident_vector(cfg, state, n_steps, bins, grid.dt, node)[jnp.asarray(selected)]
+        indices = jnp.asarray(selected)
+        frequencies = jnp.asarray(bins[selected])
+        vector = incident_vector(cfg, state, n_steps, bins, grid.dt, node)[indices]
         e_hat = jnp.asarray(cfg.incidence["e_hat"])
         amplitude = vector @ e_hat
         if not np.all(np.isfinite(vector)) or not np.all(np.isfinite(amplitude)) or np.any(np.abs(amplitude) == 0):
             raise ValueError("zero or non-finite incident spectrum")
         residual = jnp.linalg.norm(vector - amplitude[:, None] * e_hat, axis=-1) / jnp.abs(amplitude)
-    ff = compute_far_field_jax(result.ntff_data, box, grid, theta, phi)
+    data = result.ntff_data
+    if selected != list(range(len(bins))):
+        data = jax.tree.map(lambda face: jnp.asarray(face)[indices], data)
+        box = box._replace(freqs=frequencies)
+    ff = compute_far_field_jax(data, box, grid, theta, phi)
     th, ph = jnp.meshgrid(jnp.asarray(theta), jnp.asarray(phi), indexing="ij")
     s_hat = jnp.stack((jnp.sin(th) * jnp.cos(ph), jnp.sin(th) * jnp.sin(ph), jnp.cos(th)), axis=-1)
-    frequencies = jnp.asarray(bins)[jnp.asarray(selected)]
     factor = jnp.exp(-2j * jnp.pi * frequencies[:, None, None] / C0 * (s_hat @ jnp.asarray(x0))) / amplitude[:, None, None]
-    ft, fp = ff.E_theta[jnp.asarray(selected)] * factor, ff.E_phi[jnp.asarray(selected)] * factor
+    ft, fp = ff.E_theta * factor, ff.E_phi * factor
     power = 4 * jnp.pi * (jnp.abs(ft) ** 2 + jnp.abs(fp) ** 2)
     rcs = RCSResult(frequencies, jnp.asarray(theta), jnp.asarray(phi),
                     10 * jnp.log10(jnp.maximum(power, 1e-30)), power, None)
