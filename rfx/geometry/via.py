@@ -11,9 +11,17 @@ so this helper uses axis-aligned Box shapes throughout.
 
 from __future__ import annotations
 
+from typing import TYPE_CHECKING
+
 import jax.numpy as jnp
 
 from rfx.geometry.csg import Box
+
+if TYPE_CHECKING:
+    import numpy as np
+
+    from rfx.grid import Grid
+    from rfx.model.graded_grid import NonUniformGrid
 
 
 class Via:
@@ -60,7 +68,8 @@ class Via:
         self.layers = layers
         self.material = material
 
-    def bounding_box(self):
+    def bounding_box(self) -> tuple[tuple[float, float, float],
+                                    tuple[float, float, float]]:
         x, y = self.center
         r = self.pad_radius
         z_min = min(z for z, _ in self.layers)
@@ -71,14 +80,19 @@ class Via:
         """Expose child masks for the shared periodic image fold."""
         return [box for box, _ in self.to_shapes()]
 
-    def mask_on_coords(self, x, y, z):
+    def mask_on_coords(
+        self,
+        x: jnp.ndarray | np.ndarray,
+        y: jnp.ndarray | np.ndarray,
+        z: jnp.ndarray | np.ndarray,
+    ) -> jnp.ndarray:
         """Evaluate via occupancy — union of decomposed Box shapes."""
         result = jnp.zeros((len(x), len(y), len(z)), dtype=jnp.bool_)
         for box, _ in self.to_shapes():
             result = result | box.mask_on_coords(x, y, z)
         return result
 
-    def mask(self, grid):
+    def mask(self, grid: Grid | NonUniformGrid) -> jnp.ndarray:
         if getattr(grid, 'periodic_axes', ''):
             result = jnp.zeros(grid.shape, dtype=jnp.bool_)
             for box, _ in self.to_shapes():
