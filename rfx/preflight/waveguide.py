@@ -63,7 +63,7 @@ from rfx.model.terminal_readback import refuse_terminal_source_preparation
 
 from rfx.stepping.step_count import steps_for_periods
 import math
-import warnings as _w
+import warnings
 
 from jax import ensure_compile_time_eval
 import jax.numpy as jnp
@@ -374,7 +374,6 @@ def resolve_preflight_port_configs(sim, grid, cfgs, *, eps_override=None, sigma_
         overrides = {}
         for name, value in (("eps_override", eps_override), ("sigma_override", sigma_override), ("mu_r_override", mu_r_override)):
             if is_tracer(value):
-                import warnings
                 warnings.warn("Waveguide preflight reads drawn geometry; traced section overrides are judged at setup.", AccuracyWarning,
                               stacklevel=2)
             elif value is not None:
@@ -407,7 +406,6 @@ def resolve_preflight_port_configs(sim, grid, cfgs, *, eps_override=None, sigma_
 
 
 def _preflight_entry_config(sim, entry, *, grid=None):
-    import warnings
     grid = sim._build_realized_grid() if grid is None else grid
     freqs = resolve_waveguide_port_freqs(sim, entry)
     refuse_terminal_source_preparation(sim, 'waveguide preflight source preparation')
@@ -549,8 +547,8 @@ def _waveguide_port_cutoff_reading(sim, entry, grid, spans):
         skipped = "budget"
     else:
         try:
-            with _w.catch_warnings():
-                _w.simplefilter("ignore")
+            with warnings.catch_warnings():
+                warnings.simplefilter("ignore")
                 built = _preflight_entry_config(sim, entry, grid=grid)
             cfg = built if hasattr(built, "f_cutoff") else (
                 built[0] if built else None)
@@ -737,7 +735,7 @@ def _check_waveguide_port_aperture_snap(self, grid, realized) -> None:
                        if d_axis == float(host_cells(grid, "x")[0])
                        else f"d{axis_name}={d_axis * 1e3:.4f} mm")
             if rec["aperture"] is None:
-                _w.warn(
+                warnings.warn(
                     PreflightWarning(
                         f"Waveguide port '{entry.name}': declared "
                         f"{axis_name}-width {declared * 1e3:.4f} mm does "
@@ -783,7 +781,7 @@ def _check_waveguide_port_aperture_snap(self, grid, realized) -> None:
             else:
                 cutoff_clause = _waveguide_cutoff_clause(
                     reading, axis_name, rec, entry.mode_profile)
-            _w.warn(
+            warnings.warn(
                 PreflightWarning(
                     f"Waveguide port '{entry.name}': declared "
                     f"{axis_name}-width {declared * 1e3:.4f} mm is not "
@@ -864,7 +862,7 @@ def _emit_waveguide_port_cutoff_findings(
     except ValueError:
         return
     except RuntimeError as exc:
-        _w.warn(f"Waveguide preflight could not build the driven mode ({exc!r}); "
+        warnings.warn(f"Waveguide preflight could not build the driven mode ({exc!r}); "
                 "cutoff checks are unchecked for this port.", AccuracyWarning, stacklevel=2)
         return
 
@@ -876,7 +874,7 @@ def _emit_waveguide_port_cutoff_findings(
 
     f0_resolved = self._resolve_waveguide_f0(entry, f_arr)
     if f0_resolved <= fc_excited:
-        _w.warn(
+        warnings.warn(
             PreflightWarning(
                 f"Waveguide port '{entry.name}': source center "
                 f"f0={f0_resolved / 1e9:.3f} GHz is at or below the "
@@ -894,7 +892,7 @@ def _emit_waveguide_port_cutoff_findings(
             stacklevel=4,
         )
     if warn_minimum:
-        _w.warn(
+        warnings.warn(
             PreflightWarning(
                 f"Waveguide port '{entry.name}': minimum measurement "
                 f"frequency {f_min / 1e9:.3f} GHz is at or below the "
@@ -936,7 +934,7 @@ def _emit_waveguide_port_cutoff_findings(
         )
         next_label = (f"TE{mn_next[0]}{mn_next[1]}"
                       if mn_next[0] is not None else "next")
-        _w.warn(
+        warnings.warn(
             PreflightWarning(
                 f"Waveguide port '{entry.name}': max measurement frequency "
                 f"{f_check / 1e9:.3f} GHz exceeds 0.90 × fc_next="
