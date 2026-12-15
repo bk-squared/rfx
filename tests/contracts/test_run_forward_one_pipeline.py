@@ -439,6 +439,8 @@ BOTH_REFUSE_ROWS = tuple((declaration, path)
     ('PW-port-last', 'uniform'),
     ('PW-slab-soft-first', 'uniform'),
     ('PW-slab-soft-last', 'uniform'),
+    ('PW-slab-soft-first', 'graded'),
+    ('PW-slab-soft-last', 'graded'),
     ('WG-soft-first', 'uniform'),
     ('WG-soft-last', 'uniform'),
     ('P-waveguide2', 'uniform'),
@@ -790,6 +792,8 @@ DECLARATION_REFUSAL_ROWS = {
 }
 
 MESSAGE_COMPARISON_ROWS = {
+    ('PW-slab-soft-first', 'graded'): '_ports prevents an invariant periodic replacement',
+    ('PW-slab-soft-last', 'graded'): '_ports prevents an invariant periodic replacement',
     ('P-waveguide2', 'uniform'): 'One run() or forward() record supports at most one driven waveguide port',
     ('P-waveguide2', 'graded'): 'One run() or forward() record supports at most one driven waveguide port',
     ('C-full-tensor', 'multi-device-uniform'): 'is supported on a single-device Yee mesh only',
