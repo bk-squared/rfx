@@ -42,7 +42,7 @@ OPERANDS = {
         "subpixel_smoothing",
         "wire_port_sparams", "lumped_port_sparams", "wire_refplane_sparams",
         "wire_ports", "s_param_freqs", "pec_faces", "pmc_faces", "emit_time_series",
-        "rlc_states", "measurement")},
+        "rlc_states", "measurement", "gradient")},
     "materials": ("leaves", "material", frozenset()),
     "debye": ("poles", "Debye pole medium", frozenset({OperandKind.DEBYE})),
     "lorentz": ("poles", "Drude/Lorentz pole medium", frozenset({OperandKind.LORENTZ, OperandKind.DRUDE})),
