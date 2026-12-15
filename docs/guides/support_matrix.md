@@ -308,6 +308,7 @@ Left out of these tables, each for one reason:
 | A frequency-domain plane (`add_dft_plane_probe`) | `_dft_planes/dft_plane` | supported | supported | supported | — | The joined record is returned on every device, so the record must fit on one device. |
 | A flux monitor (`add_flux_monitor`) | `_flux_monitors/flux` | supported | supported | supported | — | The joined record is returned on every device, so the record must fit on one device. |
 | A far-field box (`add_ntff_box`) | `_ntff/ntff_box` | supported | supported | supported | — | The joined record is returned on every device, so the record must fit on one device. |
+| An NTFF tail witness (`add_ntff_box(..., witness=...)`) | `_ntff_witness/tail` | supported (run); refused (forward) | supported (run); refused (forward) | refused | refused (topology_optimize) | Use a fixed-length `run()` with concrete inputs on one device. Omit `devices`, even for a single device. See [NTFF model-tail witness](#ntff-model-tail-witness) for source and output limits. |
 | A current-moment monitor (`add_current_moment_monitor`) | `_current_moments/block_moments` | supported | supported | supported | refused (vmap_sweep_batched) | The batched `vmap_material_sweep` refuses it. The joined record is returned on every device, so the record must fit on one device. |
 
 #### Run settings
