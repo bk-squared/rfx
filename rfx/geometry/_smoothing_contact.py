@@ -4,6 +4,7 @@ Uniform equality uses the smoother's node + dx/2, not the rasterizer's
 (i + 1/2)*dx. Graded equality uses the realized node and centre lines.
 Only the predicates widen traced inputs. Field arithmetic keeps its dtype.
 """
+from copy import copy
 from typing import Any, NamedTuple
 
 import jax
@@ -12,6 +13,17 @@ import numpy as np
 
 from rfx.core.jax_utils import is_tracer
 from rfx.geometry.csg import Box, Cylinder
+
+
+@jax.custom_batching.custom_vmap
+def _batch_hit(hit):
+    """Keep the outer conditional scalar. The inner selection is per drawing."""
+    return hit
+
+
+@_batch_hit.def_vmap
+def _batch_hit_vmap(axis_size, in_batched, hit):
+    return _batch_hit(jnp.any(hit)), False
 
 
 def _coordinate(value):
@@ -56,6 +68,13 @@ class Plane(NamedTuple):
 class Contact(NamedTuple):
     planes: dict
     wall: Any = None
+    active: Any = None
+
+    def apply(self, calculate):
+        """Use ordinary image arithmetic when a different traced image hit."""
+        if self.active is None:
+            return calculate(self)
+        return jax.lax.cond(self.active, lambda: calculate(self), lambda: calculate(None))
 
     def masks(self):
         if self.wall is not None:
@@ -127,11 +146,11 @@ class ContactGrid:
         return self.cache[key]
 
     def evaluate(self, xp, shapes, nominal_h_max, evaluate, *, nodes=False):
-        """Keep contact painting out of the ordinary arithmetic even under jit.
+        """Resolve each shape image independently, keeping known contacts in both paths.
 
-        An eager checkpoint compiles a conditional's branches. Form the ordinary
-        result outside the conditional so remat preserves its rounding too.
-        Concrete contact and slab computations need only one evaluation.
+        Form the ordinary result outside the conditional for eager remat. Under
+        vmap a mapped predicate would turn the conditional into a select and
+        fuse the two calculations, changing rounding even in an all-miss batch.
         """
         from rfx.geometry.outside_content import _outside_images
 
@@ -140,24 +159,37 @@ class ContactGrid:
         widths = tuple(self.grid.cells(a) for a in range(3))
         h_max = nominal_h_max if any(map(is_tracer, widths)) else max(float(np.max(w)) for w in widths)
         components = (None, 0, 1, 2) if nodes else (0, 1, 2)
-        hits = []
+        fixed = set()
+        pending = {}
         for shape, _ in shapes:
             if not isinstance(shape, (Box, Cylinder)):
                 continue
             for image in _outside_images(self.grid, shape, h_max):
-                for component in components:
-                    contact = self.contact(component, shape, image)
-                    if contact is None:
-                        continue
-                    for mask in contact.masks():
-                        if is_tracer(mask):
-                            hits.append(jnp.any(mask))
-                        elif np.any(mask):
-                            return evaluate(self)
-        ordinary = evaluate(None)
-        if not hits:
-            return ordinary
-        return jax.lax.cond(jnp.any(jnp.stack(hits)), lambda: evaluate(self), lambda: ordinary)
+                key = (id(shape), image)
+                masks = [mask for component in components
+                         if (contact := self.contact(component, shape, image)) is not None
+                         for mask in contact.masks()]
+                if any(np.any(m) for m in masks if not is_tracer(m)):
+                    fixed.add(key)
+                elif masks:
+                    pending[key] = jnp.any(jnp.stack([jnp.any(m) for m in masks]))
+        if not pending:
+            return evaluate(self if fixed else None)
+        known = None
+        if fixed:
+            known = copy(self)
+            known.cache = {k: c if k[1:] in fixed else None for k, c in self.cache.items()}
+        ordinary = evaluate(known)
+        if len(pending) > 1:
+            for k, contact in self.cache.items():
+                if contact is not None and k[1:] in pending:
+                    self.cache[k] = contact._replace(active=pending[k[1:]])
+        hit = jnp.any(jnp.stack(list(pending.values())))
+
+        def corrected():
+            return jax.tree.map(lambda a, b: jnp.where(hit, a, b), evaluate(self), ordinary)
+
+        return jax.lax.cond(_batch_hit(hit), corrected, lambda: ordinary)
 
     @jax.enable_x64()
     def _build(self, component, shape, image):

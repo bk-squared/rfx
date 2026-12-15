@@ -257,9 +257,14 @@ def periodic_sdf(grid, shape, coords, sdf_fn, *, xp, normal_fn=None,
     def fold(recurse, axis, values, image):
         if axis == 3:
             contact = None if contact_fn is None else contact_fn(shape, image)
-            kwargs = {} if contact is None else {'contact': contact}
-            distance = sdf_fn(*values, shape, xp=xp, **kwargs)
-            normal = None if normal_fn is None else normal_fn(*values, shape, xp=xp, **kwargs)
+
+            def sample(hit):
+                kwargs = {} if hit is None else {'contact': hit}
+                distance = sdf_fn(*values, shape, xp=xp, **kwargs)
+                normal = None if normal_fn is None else normal_fn(*values, shape, xp=xp, **kwargs)
+                return distance, normal
+
+            distance, normal = sample(None) if contact is None else contact.apply(sample)
             if exclude_image is not None:
                 excluded = exclude_where
                 for k, source in zip(image, exclude_image):

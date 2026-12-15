@@ -232,9 +232,16 @@ def _outside_pieces(xp, groups, current, coords, distance, normal, length,
             shifted = tuple(p + k * float(grid.domain[a]) if k else p
                             for a, (p, k) in enumerate(zip(coords, image)))
             contact = None if contacts is None else contacts.contact(component, shape, image)
-            lo, hi = _line_interval(xp, shape, shifted, normal, reach, contact)
-            if own_fill and source_index >= 0:
-                own_lines.append((lo, hi, _planar_line(xp, shape, shifted, normal, reach, lo, hi, contact)))
+            own_line = own_fill and source_index >= 0
+
+            def interval(hit):
+                lo, hi = _line_interval(xp, shape, shifted, normal, reach, hit)
+                planar = _planar_line(xp, shape, shifted, normal, reach, lo, hi, hit) if own_line else None
+                return lo, hi, planar
+
+            lo, hi, planar = interval(None) if contact is None else contact.apply(interval)
+            if own_line:
+                own_lines.append((lo, hi, planar))
             excluded = normal_source == source_index
             for k, source in zip(image, normal_image):
                 excluded = excluded & (k == source)
