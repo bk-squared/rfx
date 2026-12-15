@@ -5,7 +5,7 @@ rfx.measurement.waveguide_s and the eager wire/lumped S extractors used to step 
 NonUniformGrid with the scalar dx:
 with a conductor stamp on a z-graded grid rfx.run reached max |E| 2.6e23 after
 800 steps where the flat profile gave 3.1e-5, and run_until_decay's default
-monitor failed with an AttributeError (rfx-archive census, bk-squared/rfx#3475).
+monitor failed with an AttributeError (bk-squared/rfx#3475).
 extract_s_matrix_wire read |S21| 0.0116 on the graded profile and 0.0030 on the
 flat one.
 """
