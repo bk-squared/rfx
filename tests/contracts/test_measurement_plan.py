@@ -338,9 +338,13 @@ def test_msl_calculator_setup_and_projector(mesh, direction, *, precision="float
     fields = SimpleNamespace(**{c: np.random.default_rng(i+21).normal(size=grid.shape)
                                 for i, c in enumerate(('ex', 'ey', 'ez', 'hx', 'hy', 'hz'))})
     prop = meta['prop_idx']
-    for channel in owner.channels[:-1]:
+    assert len(owner.reference_planes) == len(actual['probe_xs'][0])
+    for number, channel in enumerate(owner.channels[:-1]):
         position = actual['probe_xs'][0][int(channel.name.split(':')[1])]
         index = grid.index_of(prop, position)
+        ref = owner.reference_planes[number]
+        assert (ref.name, ref.axis, ref.index) == (f'probe:{number}', prop, index)
+        assert ref.coordinate_m == grid.node_of(prop, index)
         assert all((n.i, n.j, n.k)[prop] == index for n in channel.nodes)
         plane = np.take(fields.ez, index, axis=prop)[None]
         oracle = msl_modal_voltage(plane, j_centre=meta['j_centre'], k_lo=meta['k_lo'],
@@ -400,6 +404,10 @@ def test_coax_calculator_planes_and_voltage_weights():
     assert plan.owners == (owner,)
     from tests.contracts.measurement_oracles import judge_metadata
     judge_metadata(plan, actual)
+    assert [(p.name, p.axis, p.index) for p in owner.reference_planes] == [
+        *((f'probe:{n}', 2, k) for n, k in enumerate(indices)),
+        ('deembedding', 2, actual['z_dut']),
+    ]
     for channel, index in zip(owner.channels, indices):
         assert {n.k for n in channel.nodes} == {index}
         fields = SimpleNamespace(ex=np.random.default_rng(83).normal(size=grid.shape))

@@ -154,6 +154,16 @@ def waveguide_owner(grid, cfg, *, port_id=0, mode_id=0):
                  ('every completed step n is written at slot n-1 with its physical leapfrog stamp',))
 
 
+def _voltage_reference_planes(grid, axis, indices, reference_index):
+    """Keep probes in voltage channel order and append the optional reference."""
+    refs = [ReferencePlane(f'probe:{i}', axis, int(p), float(grid.node_of(axis, int(p))))
+            for i, p in enumerate(indices)]
+    if reference_index is not None:
+        refs.append(ReferencePlane('deembedding', axis, int(reference_index),
+                                   float(grid.node_of(axis, int(reference_index)))))
+    return tuple(refs)
+
+
 def msl_owner(grid, *, port_id, direction, voltage_indices, span, trace_planes,
               h_stencil, frequencies, reference_index=None, nonuniform=False):
     """Describe the calculator's resolved V ladder and closed I contour.
@@ -196,13 +206,9 @@ def msl_owner(grid, *, port_id, direction, voltage_indices, span, trace_planes,
                                   float(sign*s*interpolation*cells[comp][q])))
     channels.append(Channel('I', 'H', tuple(nodes), e_time_offset=offset,
                             h_time_offset=offset))
-    refs = [ReferencePlane(f'probe:{i}', prop, int(p), float(grid.node_of(prop, int(p))))
-            for i, p in enumerate(voltage_indices)]
-    if reference_index is not None:
-        refs.append(ReferencePlane('deembedding', prop, int(reference_index),
-                                   float(grid.node_of(prop, int(reference_index)))))
+    refs = _voltage_reference_planes(grid, prop, voltage_indices, reference_index)
     return Owner(f'msl_port:{port_id}:mode:0', 'msl', tuple(channels),
-                 _phase_values(frequencies), tuple(refs),
+                 _phase_values(frequencies), refs,
                  mode_profile_reference='V: primal ladder; I: PEC trace planes and H stencil',
                  known_differences=('MSL calculator projector requires PEC trace',))
 
@@ -224,13 +230,9 @@ def coax_owner(grid, *, port_id, plane_indices, center_xy, pin_radius, outer_rad
         for i, j, w in coax_voltage_weights(grid, center_xy=center_xy,
             pec_cell_mask=pec_cell_mask, plane_index=p)),
         e_time_offset=0.0, h_time_offset=0.0) for n, p in enumerate(plane_indices))
-    refs = [ReferencePlane(f'probe:{i}', 2, int(p), float(grid.node_of(2, int(p))))
-            for i, p in enumerate(plane_indices)]
-    if reference_index is not None:
-        refs.append(ReferencePlane('deembedding', 2, int(reference_index),
-                                   float(grid.node_of(2, int(reference_index)))))
+    refs = _voltage_reference_planes(grid, 2, plane_indices, reference_index)
     return Owner(f'coax_port:{port_id}:mode:0', 'coax', channels,
-                 _phase_values(frequencies), tuple(refs),
+                 _phase_values(frequencies), refs,
                  mode_profile_reference='positive-x ray, whole Yee edges between realized conductor faces',
                  known_differences=('coax voltage fit; NU refused; no H-current contour',))
 
