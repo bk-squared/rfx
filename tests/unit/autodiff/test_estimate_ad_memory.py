@@ -36,6 +36,7 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
+from types import SimpleNamespace
 
 import numpy as np
 import pytest
@@ -598,6 +599,40 @@ def test_ad_memory_compiled_certificate_summarizes_array_signature_inputs():
     }
     assert scope["static_signature"]["mode"] == "toy"
     assert scope["input_signature"]["eps_r"] != np.ones((2, 3), dtype=np.float32).tolist()
+
+
+@pytest.mark.parametrize("entry", ["preflight", "certificate"])
+@pytest.mark.parametrize("wrapper", ["direct", "to_dict", "tolist"])
+def test_memory_context_preserves_serializer_timeout(entry, wrapper):
+    sim = _uniform_sim()
+    timeout = TimeoutError("context read")
+
+    def interrupted():
+        raise timeout
+
+    value = SimpleNamespace(to_json=interrupted)
+    if wrapper == "to_dict":
+        value = SimpleNamespace(to_dict=lambda child=value: {"child": child})
+    elif wrapper == "tolist":
+        value = SimpleNamespace(tolist=lambda child=value: [child])
+    context = {"probe": value}
+    with pytest.raises(TimeoutError) as caught:
+        if entry == "preflight":
+            sim.ad_memory_preflight(120, 1.0, include_mesh_report=False, residual_context=context)
+        else:
+            sim.ad_memory_compiled_certificate(_FakeCompiled(), **_certificate_kwargs(scope_context=context))
+    assert caught.value is timeout
+
+
+def test_memory_context_distinguishes_invalid_json():
+    sim = _uniform_sim()
+    context = {"probe": SimpleNamespace(to_json=lambda: "{")}
+    with pytest.raises(TypeError, match="residual_context.probe") as caught:
+        sim.ad_memory_preflight(120, 1.0, include_mesh_report=False, residual_context=context)
+    assert isinstance(caught.value.__cause__, json.JSONDecodeError)
+    report = sim.ad_memory_compiled_certificate(_FakeCompiled(), **_certificate_kwargs(scope_context=context))
+    assert report.status == "scope_incomplete"
+    assert report.scope_status_reason == "scope_context.probe.to_json() did not return JSON data"
 
 
 def test_ad_memory_compiled_certificate_scope_failures_are_non_certifying():

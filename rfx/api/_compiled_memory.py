@@ -17,6 +17,8 @@ from typing import Mapping, NamedTuple
 import jax
 import numpy as np
 
+from rfx.api._artifact_serialization import _load_context_json
+
 
 _REQUIRED_MEMORY_FIELDS = (
     "temp_size_in_bytes",
@@ -53,6 +55,8 @@ def _read_attr(value: object, name: str, *, path: str) -> object:
         return getattr(value, name)
     except AttributeError:
         return _MISSING_ATTR
+    except TimeoutError:
+        raise
     except Exception as exc:
         raise TypeError(
             f"{path}.{name} attribute read raised {type(exc).__name__}: {exc}"
@@ -92,22 +96,19 @@ def _json_safe(value: object, *, path: str = "value") -> object:
     if to_dict is not _MISSING_ATTR and callable(to_dict):
         try:
             return _json_safe(to_dict(), path=path)
-        except (TypeError, ValueError):
+        except (TypeError, ValueError, TimeoutError):
             raise
         except Exception as exc:
             raise TypeError(f"{path}.to_dict() raised {type(exc).__name__}: {exc}") from exc
     to_json = _read_attr(value, "to_json", path=path)
     if to_json is not _MISSING_ATTR and callable(to_json):
-        try:
-            parsed = json.loads(to_json())
-        except Exception as exc:
-            raise TypeError(f"{path}.to_json() did not return JSON data") from exc
+        parsed = _load_context_json(to_json, f"{path}.to_json()")
         return _json_safe(parsed, path=path)
     tolist = _read_attr(value, "tolist", path=path)
     if tolist is not _MISSING_ATTR and callable(tolist):
         try:
             return _json_safe(tolist(), path=path)
-        except (TypeError, ValueError):
+        except (TypeError, ValueError, TimeoutError):
             raise
         except Exception as exc:
             raise TypeError(f"{path}.tolist() raised {type(exc).__name__}: {exc}") from exc
