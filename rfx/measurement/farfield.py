@@ -1347,12 +1347,18 @@ def compute_far_field_jax(
     )
 
 
+def _read_faces(ntff_data):
+    """The present faces with at least one cell, by name; the transform reads only these."""
+    return {name: face for name in ("x_lo", "x_hi", "y_lo", "y_hi", "z_lo", "z_hi")
+            if (face := getattr(ntff_data, name, None)) is not None
+            and 0 not in np.shape(face)[1:3]}
+
+
 def _require_frequency_records(ntff_data, freqs) -> None:
-    """Refuse a face whose record count differs from the box's frequency bins."""
+    """Refuse a face with cells whose record count differs from the box's frequency bins."""
     n_freqs = int(np.shape(freqs)[0])
-    for name in ("x_lo", "x_hi", "y_lo", "y_hi", "z_lo", "z_hi"):
-        face = getattr(ntff_data, name, None)
-        if face is not None and int(np.shape(face)[0]) != n_freqs:
+    for name, face in _read_faces(ntff_data).items():
+        if int(np.shape(face)[0]) != n_freqs:
             raise ValueError(f"NTFFData.{name} holds {int(np.shape(face)[0])} frequency "
                              f"records; the box declares {n_freqs} bins")
 

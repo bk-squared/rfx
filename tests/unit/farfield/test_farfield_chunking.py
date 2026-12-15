@@ -297,3 +297,17 @@ def test_face_short_of_the_box_bins_is_refused(budget):
     ph = np.radians(np.linspace(0.0, 350.0, 6))
     with pytest.raises(ValueError, match="frequency records"):
         compute_far_field_jax(short, box, grid, th, ph, max_phase_bytes=budget)
+
+
+@pytest.mark.parametrize("budget", [float("inf"), 1e3])
+def test_face_without_cells_needs_no_records(budget):
+    """A face with no cells is skipped by the transform, whatever its record count."""
+    data, box, grid = _synthetic_ntff()
+    th = np.radians(np.linspace(0.0, 180.0, 5))
+    ph = np.radians(np.linspace(0.0, 350.0, 6))
+    empty = np.zeros((len(box.freqs), 0, *np.shape(data.x_hi)[2:]), np.complex64)
+    fields = [compute_far_field_jax(data._replace(x_hi=face), box, grid, th, ph,
+                                    max_phase_bytes=budget)
+              for face in (empty, empty[:0])]
+    for name in ("E_theta", "E_phi"):
+        np.testing.assert_array_equal(getattr(fields[1], name), getattr(fields[0], name))

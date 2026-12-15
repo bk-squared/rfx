@@ -95,6 +95,35 @@ def test_selected_bin_refuses_a_face_short_of_the_box_bins():
     with pytest.raises(ValueError, match="frequency records"):
         scattering_response(sim, result, [1.1], [0.3], x0, freqs=np.asarray(bins)[[3]])
 
+
+def test_selected_bin_keeps_main_accepted_records():
+    """A face with no cells and no records, and Kahan residuals of any length,
+    which the transform never reads, give the fields of well-formed records."""
+    from rfx.measurement.farfield import NTFFBox, NTFFData
+
+    sim, x0 = scene(theta=30., body=False)
+    grid = sim._build_grid()
+    bins = jnp.arange(12, 20, dtype=jnp.float32) * 1e9
+    box = NTFFBox.from_grid(grid, i_lo=3, i_hi=13, j_lo=3, j_hi=13,
+                            k_lo=3, k_hi=13, freqs=bins)
+    rng = np.random.default_rng(3852)
+    faces = [jnp.asarray(rng.normal(size=(len(bins), 10, 10, 4)), jnp.complex64) for _ in range(6)]
+    faces[1] = jnp.zeros((len(bins), 0, 10, 4), jnp.complex64)
+
+    def fields(data):
+        result = SimpleNamespace(grid=grid, ntff_box=box, ntff_data=data,
+                                 time_series=jnp.empty((STEPS, 0)))
+        r = scattering_response(sim, result, [1.1], [0.3, 2.3], x0, freqs=np.asarray(bins)[[3]])
+        return np.asarray(r.F_theta), np.asarray(r.F_phi)
+
+    expected = fields(NTFFData(*faces))
+    empty = list(faces)
+    empty[1] = jnp.zeros((0, 0, 10, 4), jnp.complex64)
+    residuals = [jnp.zeros((n, 10, 10, 4), jnp.complex64) for n in (0, 4, 9, 8, 8, 8)]
+    for data in (NTFFData(*empty), NTFFData(*faces, *residuals)):
+        for want, got in zip(expected, fields(data)):
+            np.testing.assert_array_equal(got, want)
+
 def test_run_forward_and_jvp_central_difference_plateau():
     sim, x0 = scene(theta=30.)
     run = response(sim, sim.run(n_steps=STEPS, skip_preflight=True), x0)

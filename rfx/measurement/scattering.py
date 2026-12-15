@@ -57,7 +57,8 @@ def scattering_response(
     from rfx.grid import Grid
     from rfx.rcs import RCSResult, ScatteringResponse
     from rfx.measurement.farfield import (
-        C0, _require_frequency_records, compute_far_field_jax, require_box_encloses_injected_region)
+        C0, _read_faces, _require_frequency_records, compute_far_field_jax,
+        require_box_encloses_injected_region)
     from rfx.sources.tfsf import tfsf_from_declaration, tfsf_injection_planes
     from rfx._internal._precision import resolve_coefficient_dtype
 
@@ -117,7 +118,9 @@ def scattering_response(
     data = result.ntff_data
     _require_frequency_records(data, bins)
     if selected != list(range(len(bins))):
-        data = jax.tree.map(lambda face: jnp.asarray(face)[indices], data)
+        data = data._replace(
+            **{name: jnp.asarray(face)[indices] for name, face in _read_faces(data).items()},
+            **{f"c_{name}": None for name in ("x_lo", "x_hi", "y_lo", "y_hi", "z_lo", "z_hi")})
         box = box._replace(freqs=frequencies)
     ff = compute_far_field_jax(data, box, grid, theta, phi)
     th, ph = jnp.meshgrid(jnp.asarray(theta), jnp.asarray(phi), indexing="ij")
