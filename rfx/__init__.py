@@ -235,7 +235,7 @@ from rfx.differentiable_material_fit import (
 )
 from rfx.surrogate import export_training_data, export_geometry_sdf
 from rfx.convergence import (
-    convergence_study, ConvergenceResult, richardson_extrapolation,
+    convergence_study, ConvergenceResult, RichardsonDiagnostics, richardson_extrapolation,
     quick_convergence,
 )
 
@@ -308,7 +308,7 @@ __all__ = [
     "LumpedRLCSpec",
     "auto_configure", "SimConfig", "analyze_features",
     "MeshPlan", "plan_mesh", "plan_simulation_mesh",
-    "convergence_study", "ConvergenceResult", "richardson_extrapolation",
+    "convergence_study", "ConvergenceResult", "RichardsonDiagnostics", "richardson_extrapolation",
     "quick_convergence",
     "deembed_port_extension", "deembed_thru",
     "PortValidationIssue", "PortValidationReport",
