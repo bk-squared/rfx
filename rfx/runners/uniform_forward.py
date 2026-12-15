@@ -226,10 +226,11 @@ def _forward_from_materials(
         pec_mask_local = conductors.pec_cells
         pec_edge_masks_local = conductors.pec_edges
     from rfx.measurement.prepared import attach_measurement
+    default_probes = () if self._probes else tuple(
+        (i, p.position, p.component) for i, p in enumerate(self._ports))
     attach_measurement(self, conductors, n_steps=n_steps, path=lane or 'fwd_uniform',
                        frequencies=port_s11_freqs,
-                       default_probes=() if self._probes else tuple(
-                           (i, p.position, p.component) for i, p in enumerate(self._ports)),
+                       default_probes=default_probes,
                        overrides={**(monitor_overrides or {}), 'design_box': design_box,
                                   'design_occupancy': design_occupancy})
     _msl_geometry_edges = pec_edge_masks_local
@@ -443,9 +444,8 @@ def _forward_from_materials(
     for pe in self._probes:
         probes.append(make_probe(grid, pe.position, pe.component))
 
-    if not probes and self._ports:
-        for pe in self._ports:
-            probes.append(make_probe(grid, pe.position, pe.component))
+    for _, position, component in default_probes:
+        probes.append(make_probe(grid, position, component))
 
     from rfx.measurement.identification import read_ringdown_probes
     for pe in read_ringdown_probes(self._probes, "runners/uniform_forward.py"):
