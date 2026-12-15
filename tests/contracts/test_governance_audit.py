@@ -569,6 +569,29 @@ def _run(payload: dict, tmp_path: Path, env: dict | None = None):
     )
 
 
+def test_explicit_empty_lists_report_an_empty_week(tmp_path: Path) -> None:
+    result = _run(_payload(), tmp_path)
+    assert result.returncode == 0, result.stderr
+    assert "0 merged PRs, 0 issues opened" in result.stdout
+    assert "Nothing to look at." in result.stdout
+
+
+@pytest.mark.parametrize("key", ["merged_prs", "opened_issues"])
+@pytest.mark.parametrize("value", [pytest.param(..., id="missing"), None, False, {}, "none", 1])
+def test_incomplete_replay_stops_before_reporting(tmp_path: Path, key, value) -> None:
+    data = _payload()
+    if value is ...:
+        del data[key]
+    else:
+        data[key] = value
+    summary = tmp_path / "summary.md"
+    result = _run(data, tmp_path, {"GITHUB_STEP_SUMMARY": str(summary)})
+    assert result.returncode != 0
+    assert "--input" in result.stderr and key in result.stderr and "array" in result.stderr
+    assert result.stdout == ""
+    assert not summary.exists()
+
+
 def test_a_clean_week_exits_zero(tmp_path: Path) -> None:
     result = _run(
         _payload(

@@ -651,15 +651,18 @@ def main(argv: Optional[List[str]] = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--days", type=int, default=DEFAULT_DAYS)
     parser.add_argument(
-        "--input", help="read a previously fetched payload instead of calling gh"
+        "--input", help="read a saved payload with merged_prs and opened_issues arrays instead of calling gh"
     )
     parser.add_argument(
         "--dump", help="write the fetched payload here (for a later --input run)"
     )
     args = parser.parse_args(argv)
 
-    if args.input:
+    if args.input is not None:
         data = json.loads(Path(args.input).read_text(encoding="utf-8"))
+        for key in ("merged_prs", "opened_issues"):
+            if not isinstance(data, dict) or not isinstance(data.get(key), list):
+                parser.error(f"--input requires {key} to be a JSON array")
     else:
         data = fetch(args.days)
     if args.dump:
