@@ -177,7 +177,15 @@ def bound_on_grid(grid, n, configs=(), *, group=None):
 
 def runner_echo_bound(sim, grid, materials, *, freqs=None, debye=None, lorentz=None,
                       smoothing=False, waveguide_ports=(), valid=None, design_box=None):
-    """Use precisely the smoothing shape reader and physical pole specs."""
+    """Use precisely the smoothing shape reader and physical pole specs.
+
+    A design box whose permittivity does not have its window's shape gives no
+    bound (None) on every runner.
+    """
+    if design_box is not None:
+        b = design_box.bounds
+        if tuple(jnp.shape(design_box.eps_r)) != tuple(b[2 * d + 1] - b[2 * d] for d in range(3)):
+            return None
     shapes = ()
     if smoothing:
         from rfx.geometry.smoothing import smoothed_shape_pairs
