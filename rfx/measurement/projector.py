@@ -217,6 +217,11 @@ def plan_port_owners(plan, specs):
     return tuple(selected)
 
 
+def plan_coax_owners(plan):
+    """Select coax owners with voltage channels in plan order."""
+    return tuple(o for o in plan.owners if o.kind == 'coax' and o.channels)
+
+
 def plan_tables(plan, *, n_probes, port_specs, dtype):
     """Compile the step's probe and port tables from the attached plan's owners."""
     from dataclasses import replace
@@ -225,7 +230,7 @@ def plan_tables(plan, *, n_probes, port_specs, dtype):
         raise ValueError(f'the measurement plan has {len(probes)} probe owners; '
                          f'the runner records {n_probes} probes')
     owners = plan_port_owners(plan, port_specs)
-    coax = tuple(o for o in plan.owners if o.kind == 'coax' and o.channels)
+    coax = plan_coax_owners(plan)
     return dict(coax_table=sample_table(coax, dtype=dtype),
                 coax_freqs=coax[0].frequencies if coax else (),
                 probe_table=sample_table(probes, dtype=dtype), port_owners=owners,

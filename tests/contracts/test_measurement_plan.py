@@ -371,6 +371,28 @@ def test_msl_calculator_setup_and_projector(mesh, direction, *, precision="float
     assert {getattr(n, 'ijk'[prop]) for n in owner.channels[-1].nodes} == set(stencil['h_indices'])
 
 
+def test_inactive_coax_does_not_displace_voltage_record():
+    from rfx.measurement.coax_port import coax_records, init_coax_records
+    from rfx.measurement.plan import Channel, MeasurementPlan, Node, Owner, TimeBase
+    from rfx.measurement.projector import plan_tables, project
+
+    idle = Owner('idle', 'coax', (), np.array([9e9]))
+    channel = Channel('V:0', 'E', (Node('ex', 0, 0, 0, 0.25),))
+    active = Owner('line', 'coax', (channel,), np.array([1e9, 2e9]))
+    plan = MeasurementPlan('uniform', TimeBase(1e-12, 2), (idle, active))
+    tables = plan_tables(plan, n_probes=0, port_specs=(), dtype=np.float32)
+    np.testing.assert_array_equal(tables['coax_freqs'], [1e9, 2e9])
+    field = SimpleNamespace(ex=jnp.full((1, 1, 1), 8., dtype=jnp.float32))
+    carry = dict(fdtd=field)
+    init_coax_records(carry, plan, 2)
+    assert carry['coax_sparam_accs'].shape == (1, 2)
+    volts = project(field, tables['coax_table'])
+    carry['coax_time_records'] = carry['coax_time_records'].at[0].set(volts)
+    record, = coax_records(carry, plan, 1)
+    assert record.id == 'line' and record.channels == ('V:0',)
+    np.testing.assert_array_equal(record.samples, [[2.]])
+
+
 def test_coax_calculator_planes_and_voltage_weights():
     from rfx import Simulation
     from rfx.sources.sources import GaussianPulse

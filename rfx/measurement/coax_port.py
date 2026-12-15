@@ -4,6 +4,7 @@ import jax.numpy as jnp
 import numpy as np
 
 from rfx.measurement.dft import compensated_add
+from rfx.measurement.projector import plan_coax_owners
 
 
 def port_owner(sim, grid, conductors, frequencies):
@@ -22,7 +23,7 @@ def port_owner(sim, grid, conductors, frequencies):
 
 
 def init_coax_records(carry, plan, n_steps):
-    owners = tuple(o for o in plan.owners if o.kind == 'coax' and o.channels) if plan else ()
+    owners = plan_coax_owners(plan) if plan else ()
     if not owners:
         return
     owner, = owners
@@ -55,7 +56,7 @@ def coax_records(carry, plan, n_steps=None):
     from .time_records import from_owners
     if 'coax_time_records' not in carry:
         return ()
-    owners = tuple(o for o in plan.owners if o.kind == 'coax' and o.channels)
+    owners = plan_coax_owners(plan)
     return from_owners((carry['coax_time_records'],), owners, n_steps)
 
 
