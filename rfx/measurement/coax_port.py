@@ -6,6 +6,11 @@ import numpy as np
 from rfx.measurement.dft import compensated_add
 
 
+def full_band_frequencies(freq_min, freq_max, n_freqs, *, dtype=None):
+    """Sample the complete coax band at the requesting path's precision."""
+    return jnp.linspace(freq_min or freq_max / 10, freq_max, n_freqs, dtype=dtype)
+
+
 def port_owner(sim, grid, conductors, frequencies):
     from rfx.model.coax_line import coax_port_layout
     from .ports import coax_owner

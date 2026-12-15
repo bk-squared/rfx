@@ -1194,9 +1194,8 @@ def compute_coax_msl_transition(
     _cx_pec_edge_masks = declared_conductors.pec_edges
 
     if freqs is None:
-        freqs_arr = np.asarray(
-            jnp.linspace(port.freq_min or self._freq_max / 10, self._freq_max, n_freqs)
-        )
+        from rfx.measurement.coax_port import full_band_frequencies
+        freqs_arr = np.asarray(full_band_frequencies(port.freq_min, self._freq_max, n_freqs))
     else:
         freqs_arr = np.asarray(freqs)
     from rfx.measurement.coax_port import refuse_bins_outside_band
