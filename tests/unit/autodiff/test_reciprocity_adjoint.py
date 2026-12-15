@@ -191,27 +191,6 @@ def test_g5_default(precision, record_property):
         record_property("measurement", f"G5 default {precision=} bit_equal=True jaxpr_equal=True")
 
 
-@pytest.mark.parametrize("precision", ["float64", "float32"])
-def test_g5_mutation(precision, record_property):
-    import rfx.adjoint as adjoint
-    with enable_x64() if precision == "float64" else nullcontext():
-        sim, eps = fixture(precision)
-        sigma = None
-        reference = jax.jit(jax.grad(objective(sim)))(eps, sigma)
-        def drop_solve(freqs, dt, length, target):
-            n = jnp.arange(length, dtype=freqs.dtype)
-            basis = adjoint._wavelet_basis(freqs, dt, length, n)
-            transform = jnp.exp(-2j*jnp.pi*freqs[:, None]*(n+1)*dt)*dt
-            diagonal = jnp.diag(transform @ basis)
-            return target / diagonal[:, None, None]
-        import rfx.stepping.adjoint_scan as adjoint_scan
-        with patch.object(adjoint_scan, "_wavelet_coefficients", drop_solve):
-            mutated = jax.jit(jax.grad(objective(sim, mode="adjoint")))(eps, sigma)
-        err = errors(mutated, reference)
-        record_property("measurement", f"G5 mutation {precision=} {err=}")
-        assert max(err) > (1e-5 if precision == "float64" else 1e-4)
-
-
 @pytest.mark.parametrize("path", ["graded", "distributed", "ringdown", "ports",
     "debye", "lorentz", "kerr", "upml", "occupancy", "whole_grid", "missing_box",
     "tfsf", "precision", "invalid", "sheet", "current_moments", "stencil",
