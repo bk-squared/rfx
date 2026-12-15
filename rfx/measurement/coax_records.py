@@ -513,6 +513,20 @@ def coaxial_line_plane_voltage_jnp(
     return jnp.sum(ex[..., i, j] * jnp.asarray(length, dtype=ex.real.dtype), axis=-1)
 
 
+@jax.custom_jvp
+def _coax_acosh(h):
+    """Use the same complex branch for the coax fit and its derivative."""
+    return jnp.arccosh(h)
+
+
+@_coax_acosh.defjvp
+def _coax_acosh_jvp(primals, tangents):
+    """Differentiate cosh(a) = h on the branch selected by the primal."""
+    (h,), (dh,) = primals, tangents
+    a = _coax_acosh(h)
+    return a, dh / jnp.sinh(a)
+
+
 def _coaxial_line_reflection_jnp(
     z, plane_voltages, *, reference_plane_m, D, z0, load_below, lossy=False, _bin_ok=True
 ) -> CoaxialLineReflection:
@@ -533,7 +547,7 @@ def _coaxial_line_reflection_jnp(
     h = p / 2.0 + 0j
     prop_ok = (jnp.asarray(True) if lossy else (den > 0.0) & (jnp.abs(jnp.real(h)) <= 1.0)) & _bin_ok
     safe_h = jnp.where(prop_ok, h, 0.0 + 0j)
-    gamma = jnp.arccosh(safe_h) / D
+    gamma = _coax_acosh(safe_h) / D
     gamma = jnp.where(jnp.imag(gamma) < 0.0, jnp.conj(gamma), gamma)
     rec_arg = jnp.sum(jnp.abs((Vm + Vp) - p * Vc) ** 2) / (jnp.abs(p) ** 2 * den + 1e-300)
     rec_ok = rec_arg > 0.0
