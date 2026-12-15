@@ -500,6 +500,16 @@ def _slab_then_cylinder_sim(slab_cls):
     return sim
 
 
+def test_fidelity_report_rejects_an_incomplete_bounding_box():
+    class OneCornerBox(Box):
+        def bounding_box(self):
+            return (self.corner_lo,)
+
+    sim = _slab_then_cylinder_sim(OneCornerBox)
+    with pytest.raises(ValueError, match=r"geometry\[0\].*bounding_box.*two corners"):
+        sim.fidelity_report(print_report=False)
+
+
 def _failing_entity_mask(monkeypatch, shape_cls, exc):
     """Make fidelity_report's OWN rasterization raise for entities whose
     shape is ``shape_cls``; everything else rasterizes as before."""
