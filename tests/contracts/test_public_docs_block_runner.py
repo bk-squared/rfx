@@ -125,6 +125,7 @@ def test_only_missing_names_preserve_matches_and_obey_strict(tmp_path):
             (["guide/readme.md", "typo"], ["typo"], 0, True),
             (["/guide/", "guide/run", "guide/run.mdx"], [], 1, True),
             (["guide/run", "missing", "guide/run.mdx", "other"], ["missing", "other"], 1, True),
+            (["absent", "guide/run", "--only", "guide/readme"], ["absent"], 1, True),
             (["guide", "unknown"], ["unknown"], 1, False),
         ]):
             marker.write_text("")

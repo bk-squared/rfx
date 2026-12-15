@@ -221,6 +221,7 @@ def parse_args() -> argparse.Namespace:
     )
     parser.add_argument(
         "--only",
+        action="extend",
         nargs="+",
         default=None,
         metavar="PAGE",
