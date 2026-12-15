@@ -134,6 +134,34 @@ def test_concrete_jax_radius_off_plane():
         np.testing.assert_allclose(jax.jit(sample)(9.), value, rtol=0, atol=9*np.spacing(np.float32(value)))
 
 
+def test_off_plane_cylinder_radius_jit():
+    """Keep the two-cylinder operands and radius JVP of 4df0169b0."""
+    h = 2.**-11
+    grid = Grid(3e9, (8*h,)*3, dx=h, cpml_layers=0)
+    cut = Cylinder((4.32*h, 3.823*h, 3.65*h), .733*h, 5.38*h, axis='z')
+
+    def sample(radius, eps):
+        body = Cylinder((4.12*h, 3.71*h, 3.35*h), radius, 4.26*h, axis='x')
+        return compute_smoothed_eps(grid, [(body, eps), (cut, 1.)], dtype=np.float32)
+
+    def derivative(radius, eps):
+        return jax.jvp(sample, (radius, eps), (1., 0.))
+
+    compiled = jax.jit(derivative)
+    with jax.enable_x64(False):
+        for radius, direct_ex, compiled_ex in ((1.901, 32025.328125, 32025.34375),
+                                               (1.842, 22958.392578125, 22958.392578125)):
+            direct = derivative(radius*h, 5.32)
+            result = compiled(radius*h, 5.32)
+            for actual, expected in zip(jax.tree.leaves(result), jax.tree.leaves(direct)):
+                ulp = np.spacing(np.max(np.abs(np.asarray(expected))))
+                np.testing.assert_allclose(actual, expected, rtol=0, atol=9*ulp)
+            for (value, tangent), ey, ex in ((direct, 2.795055866241455, direct_ex),
+                                             (result, 2.795056104660034, compiled_ex)):
+                assert_bytes(np.asarray([ey, ex], np.float32),
+                             np.asarray([value[1][5, 3, 2], tangent[0][3, 3, 5]]))
+
+
 def test_traced_radius_off_plane():
     h = 1.5e-5
     grid = Grid(1e9, (8*h,)*3, dx=h, cpml_layers=0)

@@ -171,21 +171,25 @@ def compute_node_tensor_eps(grid, shapes, background_eps=1.0, *, field_dtype=Non
                 sl[axis] = slice(0, count) if side == 'lo' else slice(-count, None)
                 pad[tuple(sl)] = True
     groups = smooth._medium_groups(shapes, grid, nominal_h_max=nominal_h_max)
+    contact_grid = partial(smooth.ContactGrid, grid, coords, centres, lengths)
     evaluate = partial(_node_region, xp, grid, groups, masks, background_eps, nominal_h_max,
-                       acc_dtype, graded, partial(smooth.ContactGrid, grid, coords, centres, lengths))
+                       acc_dtype, graded)
     periodic = tuple(a in grid.periodic_axes or (a == 'z' and getattr(grid, 'is_2d', False))
                      for a in 'xyz')
     data = _NodeInputs(lengths, fill_length, samples, mid_length, pad)
     if split:
         return _host_nodes(grid, shapes, coords, data, background_eps, masks, field_dtype,
-                           width, evaluate, periodic)
-    xi, triplets, guard_count, mid_bulk, midpoint = evaluate(coords, data, scope)
-    return _assemble_edges(xp, periodic, lengths, pad, xi, triplets, guard_count,
-                           mid_bulk, midpoint, field_dtype=field_dtype)
+                           width, evaluate, periodic, contact_grid)
+
+    def assemble(contacts):
+        return _assemble_edges(xp, periodic, lengths, pad, *evaluate(contacts, coords, data, scope),
+                               field_dtype=field_dtype)
+
+    return contact_grid().evaluate(xp, shapes, nominal_h_max, assemble, nodes=True)
 
 
 def _node_region(xp, grid, groups, masks, background_eps, nominal_h_max, acc_dtype,
-                 graded, contact_grid, coords, data, scope, *, region=None, owned=None,
+                 graded, contacts, coords, data, scope, *, region=None, owned=None,
                  record=None):
     from rfx.geometry.triplet_tensor import build_triplets, matrices
     from rfx.geometry.box_content import apply_box_scope
@@ -194,7 +198,6 @@ def _node_region(xp, grid, groups, masks, background_eps, nominal_h_max, acc_dty
 
     lengths, fill_length, samples, mid_length, pad = data
     region_shape = pad.shape
-    contacts = contact_grid(region=region)
     background = smooth._background_arrays(xp, region_shape, background_eps, acc_dtype)
     midpoint = smooth._kottke_region(
         xp, groups, samples, mid_length if graded else grid.dx,
@@ -225,7 +228,8 @@ def _node_region(xp, grid, groups, masks, background_eps, nominal_h_max, acc_dty
             continue
         f, ns, signed_distance, source, source_image, best_s = _union(
             xp, grid, supported, nodes, distance=True, fill_length=fill_length,
-            normal_source=True, record=record, contact_fn=partial(contacts.contact, None))
+            normal_source=True, record=record,
+            contact_fn=None if contacts is None else partial(contacts.contact, None))
         interface = (f > 0) & (f < 1)
         length = (smooth._normal_cell_length(xp, fill_length, ns) if graded
                   else uniform_cell(grid))
@@ -263,7 +267,7 @@ def _node_region(xp, grid, groups, masks, background_eps, nominal_h_max, acc_dty
         for axis, sample in enumerate(samples.values()):
             fm, _ = _union(xp, grid, supported, sample,
                            fill_length=mid_length[('ex', 'ey', 'ez')[axis]] if graded else None,
-                           contact_fn=partial(contacts.contact, axis))
+                           contact_fn=None if contacts is None else partial(contacts.contact, axis))
             mid_bulk[axis] = xp.where(fm > 0, fm >= 1, mid_bulk[axis])
     triplets = apply_box_scope(triplets, scope)
     return xi, triplets, guard_count, mid_bulk, midpoint
@@ -304,7 +308,7 @@ def _assemble_edges(xp, periodic, lengths, pad, xi, triplets, guard_count, mid_b
 
 
 def _host_nodes(grid, shapes, coords, data, background_eps, masks, field_dtype,
-                width, evaluate, periodic):
+                width, evaluate, periodic, contact_grid):
     """Write final-precision leaves once. Only the plus-x neighbour needs a halo."""
     from rfx.geometry._smoothing_slabs import Slabs, cut
     from rfx.geometry.box_content import box_scope
@@ -338,7 +342,7 @@ def _host_nodes(grid, shapes, coords, data, background_eps, masks, field_dtype,
         scope = box_scope(grid, shapes, lines, part.lengths, background_eps, masks, host=True)
         local = _assemble_edges(
             np, periodic, part.lengths, part.pad,
-            *evaluate(lines, part, scope, region=region, owned=n, record=record))
+            *evaluate(contact_grid(region=region), lines, part, scope, region=region, owned=n, record=record))
         nodes = local.nodes
         guards += nodes.guard_count
         for targets, values in ((diagonal, local.diagonal), (xi, nodes.xi),

@@ -57,6 +57,12 @@ class Contact(NamedTuple):
     planes: dict
     wall: Any = None
 
+    def masks(self):
+        if self.wall is not None:
+            yield self.wall
+        for plane in self.planes.values():
+            yield from (plane.lower, plane.upper, *plane.before, *plane.after)
+
     def planar_sdf(self, xp, raw, distances):
         """Use the signed coordinate itself at zero, avoiding min's half JVP."""
         for a, plane in self.planes.items():
@@ -119,6 +125,39 @@ class ContactGrid:
         if key not in self.cache:
             self.cache[key] = self._build(component, shape, image)
         return self.cache[key]
+
+    def evaluate(self, xp, shapes, nominal_h_max, evaluate, *, nodes=False):
+        """Keep contact painting out of the ordinary arithmetic even under jit.
+
+        An eager checkpoint compiles a conditional's branches. Form the ordinary
+        result outside the conditional so remat preserves its rounding too.
+        Concrete contact and slab computations need only one evaluation.
+        """
+        from rfx.geometry.outside_content import _outside_images
+
+        if xp is np:
+            return evaluate(self)
+        widths = tuple(self.grid.cells(a) for a in range(3))
+        h_max = nominal_h_max if any(map(is_tracer, widths)) else max(float(np.max(w)) for w in widths)
+        components = (None, 0, 1, 2) if nodes else (0, 1, 2)
+        hits = []
+        for shape, _ in shapes:
+            if not isinstance(shape, (Box, Cylinder)):
+                continue
+            for image in _outside_images(self.grid, shape, h_max):
+                for component in components:
+                    contact = self.contact(component, shape, image)
+                    if contact is None:
+                        continue
+                    for mask in contact.masks():
+                        if is_tracer(mask):
+                            hits.append(jnp.any(mask))
+                        elif np.any(mask):
+                            return evaluate(self)
+        ordinary = evaluate(None)
+        if not hits:
+            return ordinary
+        return jax.lax.cond(jnp.any(jnp.stack(hits)), lambda: evaluate(self), lambda: ordinary)
 
     @jax.enable_x64()
     def _build(self, component, shape, image):

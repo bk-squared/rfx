@@ -1302,8 +1302,9 @@ def _kottke_smooth(xp, shapes, sample_coords, cell_len, eps, masks, *, grid, con
     groups = _medium_groups(shapes, grid, nominal_h_max=nominal_h_max)
     width = slab_width(grid.shape) if xp is np else None
     if width is None or width >= grid.shape[0]:
-        return _kottke_region(xp, groups, sample_coords, cell_len, eps, masks,
-                              grid, nominal_h_max, capture, contact_grid())
+        evaluate = partial(_kottke_region, xp, groups, sample_coords, cell_len, eps, masks,
+                           grid, nominal_h_max, capture)
+        return contact_grid().evaluate(xp, shapes, nominal_h_max, evaluate)
     slabs = Slabs(grid, shapes, sample_coords['ex'], width)
     result = None
     for region, record in slabs:
@@ -1340,7 +1341,7 @@ def _kottke_region(xp, groups, sample_coords, cell_len, eps, masks, grid,
 
         for comp, (Xc, Yc, Zc) in sample_coords.items():
             component = ("ex", "ey", "ez").index(comp)
-            contact_fn = partial(contacts.contact, component)
+            contact_fn = None if contacts is None else partial(contacts.contact, component)
             sdf_union = None
             best_abs_sdf = None
             best_nx = best_ny = best_nz = None

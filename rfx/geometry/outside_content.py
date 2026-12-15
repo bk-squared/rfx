@@ -145,6 +145,17 @@ def _line_interval(xp, shape, points, normal, reach, contact=None):
     return lo, hi
 
 
+def _outside_images(grid, shape, h_max):
+    """Images in reach of the outside support, including the SDF images."""
+    from itertools import product
+    from rfx._internal._periodic import _fill_image_range
+
+    padding = h_max if h_max is not None else max(float(grid.domain[a]) for a in range(3))
+    images = [_fill_image_range(grid, shape, a, padding=.5 * float(grid.cells(a)[0]) + padding)
+              if 'xyz'[a] in grid.periodic_axes else (0,) for a in range(3)]
+    return product(*images)
+
+
 def _outside_pieces(xp, groups, current, coords, distance, normal, length,
                     background, masks, grid, *, normal_source, normal_image,
                     best_s, nominal_h_max=None, own_fill=False,
@@ -157,17 +168,14 @@ def _outside_pieces(xp, groups, current, coords, distance, normal, length,
     With ``own_fill`` the result also carries the current group's own runs
     (:func:`_own_runs`) over the support [-length/2, length/2].
     """
-    from itertools import product
     import math
     from rfx.geometry.csg import Box, Sphere, Cylinder, declared_bounds
-    from rfx._internal._periodic import _fill_image_range
 
     widths = tuple(grid.cells(a) for a in range(3))
     concrete_widths = _host_path(*widths)
     h_max = max(float(np.max(w)) for w in widths) if concrete_widths else nominal_h_max
     reach = (h_max if concrete_widths else
              xp.maximum(xp.maximum(xp.max(widths[0]), xp.max(widths[1])), xp.max(widths[2])))
-    padding = h_max if h_max is not None else max(float(grid.domain[a]) for a in range(3))
     target_bounds = [declared_bounds(s) for s in groups[current][1]]
 
     def candidate(shape):
@@ -220,9 +228,7 @@ def _outside_pieces(xp, groups, current, coords, distance, normal, length,
                 normal_image=normal_image)
             intervals.append((xp.where(point != 0, -reach, reach), reach, eps, code, {}))
             continue
-        images = [_fill_image_range(grid, shape, a, padding=.5 * float(grid.cells(a)[0]) + padding)
-                  if 'xyz'[a] in grid.periodic_axes else (0,) for a in range(3)]
-        for image in product(*images):
+        for image in _outside_images(grid, shape, h_max):
             shifted = tuple(p + k * float(grid.domain[a]) if k else p
                             for a, (p, k) in enumerate(zip(coords, image)))
             contact = None if contacts is None else contacts.contact(component, shape, image)
