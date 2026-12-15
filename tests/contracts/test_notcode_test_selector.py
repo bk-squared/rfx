@@ -427,6 +427,35 @@ def test_contract_modes_and_stale_blobs(tmp_path):
     assert selector.select_contracts(["scripts/other.sh"], tmp_path) is None
 
 
+def test_runtime_existence_checks_survive_unrelated_measured_reads(tmp_path):
+    contracts = tmp_path / "tests/contracts"
+    contracts.mkdir(parents=True)
+    files = {}
+    for name, predicate, reads in [
+        ("dynamic", "(Path(folder) / leaf).is_file()", ["other.txt"]),
+        ("empty", "os.path.exists(os.path.join(folder, leaf))", []),
+        ("literal", 'Path("docs/page.md").is_file()', ["docs/page.md"]),
+        ("control", 'Path("docs/other.md").exists()', ["docs/other.md"]),
+        ("joined", 'os.path.exists(os.path.join("docs", "other.md"))', []),
+    ]:
+        file = contracts / f"test_{name}.py"
+        file.write_text(
+            'import os\nfrom pathlib import Path\n'
+            'def test_page():\n    folder, leaf = "docs", "page.md"\n'
+            f'    assert {predicate}\n'
+        )
+        files[file.relative_to(tmp_path).as_posix()] = reads
+    write_map(tmp_path, files)
+    dynamic = ["tests/contracts/test_dynamic.py", "tests/contracts/test_empty.py"]
+    assert selector.select_contracts(["docs/page.md"], tmp_path) == [
+        *dynamic, "tests/contracts/test_literal.py",
+    ]
+    assert selector.select_contracts(["docs/other.md"], tmp_path) == [
+        "tests/contracts/test_control.py", *dynamic, "tests/contracts/test_joined.py",
+    ]
+    assert selector.select_contracts(["uncovered.md"], tmp_path) is None
+
+
 def test_measured_contract_readers(tmp_path):
     files = {
         "tests/contracts/test_page.py": ["docs/page.md"],
