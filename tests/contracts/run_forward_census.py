@@ -487,6 +487,9 @@ def freeze(value, _active=None):
             attributes = vars(value)
         except TypeError:
             return 'UNFROZEN:' + type(value).__name__
+        if isinstance(value, Simulation) and '_realization_kernel_view' in attributes:
+            attributes = attributes.copy()
+            del attributes['_realization_kernel_view']
         return {'class': type(value).__name__, 'vars': freeze(attributes, active)}
     finally:
         active.remove(id(value))
