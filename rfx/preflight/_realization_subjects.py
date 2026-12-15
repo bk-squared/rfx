@@ -36,6 +36,8 @@ def bind_retained_subjects(finding, table):
             finding._subjects = selection.resolve()
             if isinstance(finding._region, _Region):
                 finding._region = _Region(selection, finding._region.bounds).resolve()
+        except TimeoutError:
+            raise
         except Exception as exc:
             if isinstance(finding._subjects, _Selection):
                 finding._subjects = ("<unresolved finding subject>",)
