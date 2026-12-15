@@ -20,8 +20,8 @@ The algorithm:
 1. DFT plane probes accumulate Ez(f, y, z) at multiple frequencies.
 2. For each y-cell, form the spectral magnitude ratio averaged over
    the frequency band.
-3. Select cells with the strongest incident illumination (top quartile
-   by incident DFT power).
+3. Exclude unlit cells and select the top half by incident DFT power
+   by default, or the top quartile for bright_min.
 4. Among those well-illuminated cells, take the **minimum** ratio,
    which corresponds to the cell with best phase-front alignment
    between scattered and incident measurement planes.
@@ -51,6 +51,10 @@ def extract_fresnel_from_planes(
 
     Computes per-cell spectral magnitude ratios across the DFT frequency
     band, then selects the best-aligned cells for accurate extraction.
+    Each method excludes cells below 1e-12 of the peak in-band cell
+    power. Percentiles are computed over the full plane. Only bins with
+    nonzero incident magnitude enter each cell average. An empty band
+    or a plane with no usable incident power raises ValueError.
 
     Parameters
     ----------
@@ -69,7 +73,7 @@ def extract_fresnel_from_planes(
         (top 50% by incident power), select the minimum per-cell ratio.
         This gives the cell where scattered/incident phase fronts are
         most aligned, yielding the true |R|.
-        ``"median"`` -- median of all per-cell ratios.
+        ``"median"`` -- median over illuminated cells.
         ``"bright_min"`` -- minimum ratio among top 25% illuminated cells.
     transverse_axis : int
         Which plane axis has the oblique phase variation.
@@ -88,12 +92,14 @@ def extract_fresnel_from_planes(
         f_lo, f_hi = freq_range
         band_mask = (freqs_arr >= f_lo) & (freqs_arr <= f_hi)
     else:
-        inc_power_per_freq = np.sum(np.abs(inc) ** 2, axis=tuple(range(1, inc.ndim)))
-        threshold = 0.01 * np.max(inc_power_per_freq)
+        inc_power_per_freq = np.sum(
+            np.square(np.abs(inc), dtype=np.float64), axis=tuple(range(1, inc.ndim))
+        )
+        threshold = 0.01 * np.max(inc_power_per_freq, initial=0)
         band_mask = inc_power_per_freq > threshold
 
     if not np.any(band_mask):
-        return 0.0
+        raise ValueError("No frequencies with usable incident power in the selected band")
 
     scat_band = scat[band_mask]
     inc_band = inc[band_mask]
@@ -109,40 +115,27 @@ def extract_fresnel_from_planes(
         scat_mag = np.abs(scat_band)
         inc_mag = np.abs(inc_band)
 
-    ratio_per_freq_cell = scat_mag / np.maximum(inc_mag, 1e-30)
-    R_per_cell = np.mean(ratio_per_freq_cell, axis=0)
+    power = np.sum(np.square(inc_mag, dtype=np.float64), axis=0)
+    peak = np.max(power, initial=0)
+    if not np.isfinite(peak) or peak <= 0:
+        raise ValueError("No usable incident power in the selected band")
 
-    inc_cell_power = np.sum(inc_mag ** 2, axis=0)
-
-    if method == "best_aligned":
-        threshold = np.percentile(inc_cell_power, 50)
-        bright = inc_cell_power >= threshold
-        if np.any(bright):
-            return float(np.min(R_per_cell[bright]))
-        return float(np.min(R_per_cell))
-
-    elif method == "bright_min":
-        threshold = np.percentile(inc_cell_power, 75)
-        bright = inc_cell_power >= threshold
-        if np.any(bright):
-            return float(np.min(R_per_cell[bright]))
-        return float(np.min(R_per_cell))
-
-    elif method == "median":
-        return float(np.median(R_per_cell))
-
-    else:
+    bright = (power > 0) & (power >= 1e-12 * peak)
+    if method in ("best_aligned", "bright_min"):
+        percentile = 50 if method == "best_aligned" else 75
+        bright &= power >= np.percentile(power, percentile)
+    elif method != "median":
         raise ValueError(
             f"method must be 'best_aligned', 'bright_min', or 'median', got {method!r}"
         )
 
-
-
-
-
-
-
-
+    incident = inc_mag[:, bright]
+    valid = incident > 0
+    ratios = np.divide(
+        scat_mag[:, bright], incident, out=np.zeros_like(incident, dtype=float), where=valid
+    )
+    per_cell = np.sum(ratios, axis=0) / np.sum(valid, axis=0)
+    return float(np.median(per_cell) if method == "median" else np.min(per_cell))
 
 
 def fresnel_r_te(angle_deg: float, eps_r: float) -> float:
