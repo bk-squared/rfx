@@ -70,41 +70,36 @@ def echo_delay_bound(grid, *, sim=None, materials=None, freqs=None, waveguide_po
 
     Production runners attach their own bound. A raw ADE coefficient tuple
     carries no physical susceptibility spec and is explicitly refused here.
-    With ``sim`` the bound covers every run of the declaration: PEC sheets and
-    wires are collected and dropped (the bound reads volume cells only); with
-    impedance ports and no ``freqs`` the read band is the whole 0 to
-    ``freq_max``; explicit ``freqs`` are also read at their float32 storage
-    value; the smoothing shape term is always included. Inputs only the
-    runner builds are refused: waveguide ports without the realized
-    configuration of each one (group factor) and coaxial ports (dielectric
-    fill). A forward() material override or design box is not part of the
-    declaration; its run's ``settling_echo_bound`` is the bound for it.
+    With ``sim`` the bound reads volume cells only. A scene with a PEC sheet or
+    wire gets a bound at or above every run's, smoothing shape term included,
+    when it has no port, lumped element or dispersive medium; with any of those
+    the run builds inputs the declaration does not hold, so it is refused and
+    the run's ``settling_echo_bound`` is the bound. A forward() material
+    override or design box is not part of the declaration.
     """
     from rfx.measurement.echo_bound import realized_echo_bound, runner_echo_bound
     try:
         if sim is not None:
-            configs = tuple(waveguide_ports.values() if hasattr(waveguide_ports, 'values')
-                            else waveguide_ports or ())
-            if sim._waveguide_ports and len(configs) != len(sim._waveguide_ports):
-                raise ValueError(
-                    f"the waveguide ports' group factor needs the realized configuration of each of the "
-                    f"{len(sim._waveguide_ports)} waveguide ports ({len(configs)} given); pass them as "
-                    "waveguide_ports=, or size the record from the Result.settling_echo_bound that run() "
-                    "or forward() attaches")
-            if sim._coaxial_ports:
-                raise ValueError(
-                    "a coaxial port's dielectric fill is stamped only by the runner; size the record "
-                    "from the Result.settling_echo_bound that run() or forward() attaches")
-            materials, debye, lorentz, *_ = sim._assemble_materials(grid, pec_sheets=[], pec_wires=[])
+            sheets, wires = [], []
+            materials, debye, lorentz, *_ = sim._assemble_materials(grid, pec_sheets=sheets, pec_wires=wires)
+            conductors = bool(sheets or wires)
+            if conductors:
+                inputs = [name for name, present in (
+                    ("impedance ports", sim._port_sparameter_entries()),
+                    ("waveguide ports", sim._waveguide_ports),
+                    ("coaxial ports", sim._coaxial_ports),
+                    ("microstrip ports", sim._msl_ports),
+                    ("Floquet ports", sim._floquet_ports),
+                    ("lumped RLC elements", sim._lumped_rlc),
+                    ("dispersive media", debye is not None or lorentz is not None)) if present]
+                if inputs:
+                    raise ValueError(
+                        f"a scene with a PEC sheet or wire and {', '.join(inputs)}: the run builds inputs "
+                        "to its bound that the declaration does not hold; size the record from the "
+                        "Result.settling_echo_bound that run() or forward() attaches")
             from rfx.measurement.read_bins import declared_read_bins
-            if freqs is not None:
-                stored = np.asarray(freqs, dtype=np.float32).astype(np.float64)
-                freqs = np.concatenate([np.asarray(freqs, dtype=np.float64).reshape(-1), stored.reshape(-1)])
-            band = ((np.asarray([0., sim._freq_max]),)
-                    if freqs is None and sim._port_sparameter_entries() else ())
-            return runner_echo_bound(sim, grid, materials,
-                freqs=declared_read_bins(sim, freqs, port_freqs=band, waveguide_ports=configs),
-                debye=debye, lorentz=lorentz, smoothing=True, waveguide_ports=configs)
+            return runner_echo_bound(sim, grid, materials, freqs=declared_read_bins(sim, freqs, waveguide_ports=waveguide_ports),
+                debye=debye, lorentz=lorentz, smoothing=conductors, waveguide_ports=waveguide_ports)
         if materials is None:
             raise ValueError('realized volume arrays are unavailable')
         if debye is not None or lorentz is not None:
