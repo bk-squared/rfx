@@ -195,22 +195,25 @@ def _check_optional_extras(report: _Report) -> None:
         ("PIL", "pillow", "image export"),
     ]
     for import_name, dist_name, purpose in optional:
+        status = INFO
+        operation = "import"
         try:
             importlib.import_module(import_name)
-            report.record(
-                INFO,
-                f"optional {dist_name}",
-                f"{_version_of(dist_name)} ({purpose})",
-                critical=False,
-            )
-        except (TimeoutError,): raise
-        except Exception:  # noqa: BLE001
-            report.record(
-                INFO,
-                f"optional {dist_name}",
-                f"not installed ({purpose}) — install only if needed",
-                critical=False,
-            )
+            operation = "version lookup"
+            detail = f"{_version_of(dist_name)} ({purpose})"
+        except TimeoutError:
+            raise
+        except Exception as exc:  # noqa: BLE001
+            if (
+                operation == "import"
+                and isinstance(exc, ModuleNotFoundError)
+                and exc.name == import_name
+            ):
+                detail = f"not installed ({purpose}) — install only if needed"
+            else:
+                status = WARN
+                detail = f"{operation} failed ({purpose}): {exc!r}"
+        report.record(status, f"optional {dist_name}", detail, critical=False)
 
 
 def _check_smoke(report: _Report) -> None:
