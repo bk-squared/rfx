@@ -107,6 +107,14 @@ def run_probe_loop(grid, materials, ports, driven, *, n_steps, dt, state, sprobe
     This interface accumulates directly; Simulation.run() and
     Simulation.forward() use compensated accumulation.
     """
+    if getattr(grid, "dz", None) is not None:
+        from rfx.errors import RfxUnsupported
+        raise RfxUnsupported(
+            "the eager S-parameter loop (extract_s_matrix, extract_s_matrix_wire) "
+            "steps a uniform Grid only; it was given a "
+            f"{type(grid).__name__}, whose cells it would step with the scalar dx. "
+            "Declare the ports on a Simulation, which dispatches a non-uniform mesh "
+            "to the graded update.")
     core, source_values = make_probe_step(
         grid, materials, ports, driven, use_cpml=use_cpml,
         cpml_params=cpml_params, cpml_axes=cpml_axes,
