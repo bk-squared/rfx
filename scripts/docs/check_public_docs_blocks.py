@@ -427,7 +427,21 @@ def _as_text(captured: str | bytes | None) -> str:
 
 
 def run_page(page: Path, public_root: Path, repo_root: Path, timeout: int) -> PageReport:
-    report = build_page_report(page, public_root)
+    report = None
+    try:
+        report = build_page_report(page, public_root)
+        return _execute_page(page, public_root, repo_root, timeout, report)
+    except UnicodeDecodeError as exc:
+        if report is None:
+            report = PageReport(page=page.relative_to(public_root).as_posix(), blocks=[])
+        report.status = "FAIL"
+        report.exception_head = [f"UnicodeDecodeError: {exc}"]
+        return report
+
+
+def _execute_page(
+    page: Path, public_root: Path, repo_root: Path, timeout: int, report: PageReport
+) -> PageReport:
     refusals = [b.xfail_error for b in report.blocks if b.xfail_error]
     if refusals:
         report.status = "FAIL"
@@ -616,12 +630,7 @@ def run_to_output_dir(repo_root: Path, args: argparse.Namespace) -> RunReport:
         tsv.flush()
         for page in selected:
             started = time.monotonic()
-            try:
-                report = run_page(page, public_root, repo_root, args.timeout)
-            except UnicodeDecodeError as exc:
-                report = build_page_report(page, public_root)
-                report.status = "FAIL"
-                report.exception_head = [f"UnicodeDecodeError: {exc}"]
+            report = run_page(page, public_root, repo_root, args.timeout)
             listed = [] if report.status == "no-python-blocks" else [report]
             single = RunReport(repo_root=str(repo_root), timeout=args.timeout, pages=listed)
             wall_seconds = round(time.monotonic() - started, 1)
