@@ -1512,7 +1512,7 @@ CALCULATOR_CELLS = {
         'material_fit': refuses('admission before the scan; rfx/differentiable_material_fit.py: factory assembly, sim_run and probe-spectrum loss', raises="interface_eps='dual_average'"),
     },
     ('_dx_profile', 'graded'): {
-        's_matrix_scan': refuses('admission before the scan; rfx/probes/sparam_driver.py: assembly and _forward_from_materials device scans', raises='a dx_profile (graded x mesh)'),
+        's_matrix_scan': carries('rfx/probes/sparam_driver.py: the graded branch drives each port through the graded runner on one device with an explicit n_steps; devices=, reference planes, return_vi_dump and refplane diagnostics are refused there'),
         'mixed_s_matrix': refuses('admission before the scan; rfx/sparams/mixed.py: assembly; rfx/sparams/_mixed_stages.py:_run_mixed_drive: per-drive _forward_from_materials', raises='a dx_profile (graded x mesh)'),
         'topology_optimize': refuses('admission before the scan; rfx/topology.py: base assembly and the objective forward solve', raises='a dx_profile (graded x mesh)'),
         'waveguide_s_matrix': carries('rfx/sparams/waveguide.py: device extractors; graded run_nonuniform_path, with its existing conditional guards'),
@@ -1523,7 +1523,7 @@ CALCULATOR_CELLS = {
         'material_fit': refuses('admission before the scan; rfx/differentiable_material_fit.py: factory assembly, sim_run and probe-spectrum loss', raises='a dx_profile (graded x mesh)'),
     },
     ('_dy_profile', 'graded'): {
-        's_matrix_scan': refuses('admission before the scan; rfx/probes/sparam_driver.py: assembly and _forward_from_materials device scans', raises='a dy_profile (graded y mesh)'),
+        's_matrix_scan': carries('rfx/probes/sparam_driver.py: the graded branch drives each port through the graded runner on one device with an explicit n_steps; devices=, reference planes, return_vi_dump and refplane diagnostics are refused there'),
         'mixed_s_matrix': refuses('admission before the scan; rfx/sparams/mixed.py: assembly; rfx/sparams/_mixed_stages.py:_run_mixed_drive: per-drive _forward_from_materials', raises='a dy_profile (graded y mesh)'),
         'topology_optimize': refuses('admission before the scan; rfx/topology.py: base assembly and the objective forward solve', raises='a dy_profile (graded y mesh)'),
         'waveguide_s_matrix': carries('rfx/sparams/waveguide.py: device extractors; graded run_nonuniform_path, with its existing conditional guards'),
@@ -1534,7 +1534,7 @@ CALCULATOR_CELLS = {
         'material_fit': refuses('admission before the scan; rfx/differentiable_material_fit.py: factory assembly, sim_run and probe-spectrum loss', raises='a dy_profile (graded y mesh)'),
     },
     ('_dz_profile', 'graded'): {
-        's_matrix_scan': refuses('admission before the scan; rfx/probes/sparam_driver.py: assembly and _forward_from_materials device scans', raises='a dz_profile (graded z mesh)'),
+        's_matrix_scan': carries('rfx/probes/sparam_driver.py: the graded branch drives each port through the graded runner on one device with an explicit n_steps; devices=, reference planes, return_vi_dump and refplane diagnostics are refused there'),
         'mixed_s_matrix': refuses('admission before the scan; rfx/sparams/mixed.py: assembly; rfx/sparams/_mixed_stages.py:_run_mixed_drive: per-drive _forward_from_materials', raises='a dz_profile (graded z mesh)'),
         'topology_optimize': refuses('admission before the scan; rfx/topology.py: base assembly and the objective forward solve', raises='a dz_profile (graded z mesh)'),
         'waveguide_s_matrix': carries('rfx/sparams/waveguide.py: device extractors; graded run_nonuniform_path, with its existing conditional guards'),
