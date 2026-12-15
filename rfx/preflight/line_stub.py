@@ -312,6 +312,8 @@ def read_band(sim, freqs=None):
     from rfx._diagnostic_transport import diagnostic_refusal
     try:
         values = np.asarray(freqs, dtype=float)
+    except TimeoutError:
+        raise
     except Exception as exc:
         raise diagnostic_refusal(RfxRefusal("line-port read frequencies must be concrete")) from exc
     if not values.size or not np.isfinite(values).all() or (values < 0).any():
