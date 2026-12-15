@@ -522,6 +522,29 @@ def _assert_refused(name, feature, lane, c):
 
 
 
+@pytest.mark.parametrize("attr,feature,path", [
+    ("_materials", "kerr", "uniform"),
+    ("_mode", "", "uniform"),
+    ("_thin_conductors", "surface_impedance", "uniform"),
+    ("_thin_conductors", "surface_impedance", "nonuniform"),
+    ("_cpml_kappa_max", "kappa", "uniform"),
+    ("_cpml_kappa_max", "kappa", "distributed"),
+    *(("_lumped_rlc", "R", path) for path in
+      ("uniform", "nonuniform", "distributed", "distributed_nu")),
+])
+def test_run_forward_probe_steps(attr, feature, path):
+    """Compare the two entries on the same mesh and device count."""
+    from tests.contracts.path_equivalence.comparison import compare
+
+    name = f"{attr}/{feature}"
+    spec = FEATURES[attr, feature]
+    run = _with(name, spec, f"run_{path}")
+    forward = _with(name, spec, f"fwd_{path}")
+    assert run.shape == forward.shape == (N_STEPS, 1)
+    assert np.any(run) and np.any(forward)
+    compare(run, forward, record=f"{name}/{path}", kind="step", measurements=[])
+
+
 def _observed(name, feature, lane):
     if feature.observer == "time_series":
         return bool(np.any(_without(name, feature, lane) != 0))
