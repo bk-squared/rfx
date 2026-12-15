@@ -76,7 +76,8 @@ _EARLIER_REFUSALS = {
         "_tfsf/plane_wave": "not supported together with TFSF",
         "_tfsf/closed_box": "not supported together with TFSF",
         _SLAB: "not supported with SBP-SAT subgridding",
-        **{key: "non-uniform meshes are outside the validated scope" for key in _PROFILES},
+        **{key: "non-uniform meshes are outside the validated scope"
+           for key in _PROFILES - {"_dz_profile/graded"}},
     },
     "topology_optimize": {
         key: "topology_optimize does not support the resolved non-uniform mesh" for key in _PROFILES
@@ -199,10 +200,16 @@ def _call(sim, path):
 
 @pytest.fixture
 def no_scan(monkeypatch):
+    """Fail on any time-loop entry or scan, including the slab driver's scan
+    that ``run_steps`` binds at import."""
+    from rfx.stepping import prepared, slab_wrap
+
     def forbidden(*args, **kwargs):
-        pytest.fail("lax.scan started before refusal")
+        pytest.fail("the time loop started before the refusal")
 
     monkeypatch.setattr(jax.lax, "scan", forbidden)
+    monkeypatch.setattr(prepared, "advance", forbidden)
+    monkeypatch.setitem(slab_wrap.run_steps.__kwdefaults__, "scan_loop", forbidden)
 
 
 @pytest.mark.parametrize("attr,feature,path,earlier", list(_refusals()))

@@ -40,7 +40,7 @@ GRADED = ("run_nonuniform", "run_distributed_nu", "fwd_nonuniform", "fwd_distrib
 WAVEFORM = GaussianPulse(f0=5e9, bandwidth=0.8)
 _KERNEL_MODULES = ("rfx/stepping/uniform_loop.py", "rfx/stepping/uniform_setup.py", "rfx/nonuniform.py", "rfx/stepping/graded_setup.py", "rfx/stepping/graded_loop.py", "rfx/runners/", "rfx/stepping/slab_",
                    "rfx/subgridding/", "rfx/stepping/subgrid_jit.py", "rfx/stepping/vmap_scan.py",
-                   "rfx/stepping/progress_scan.py")
+                   "rfx/stepping/progress_scan.py", "rfx/stepping/scan.py", "rfx/stepping/remat.py")
 
 
 def mm(*v):
@@ -479,7 +479,9 @@ def relative(a, b):
 
 @contextlib.contextmanager
 def _watch_kernel_scans():
-    """Record every lax.scan a time-stepping module starts."""
+    """Record every lax.scan a time-stepping module starts, including the
+    slab driver's scan, which ``run_steps`` binds at import."""
+    from rfx.stepping import slab_wrap
     real = jax.lax.scan
     started = []
 
@@ -489,7 +491,8 @@ def _watch_kernel_scans():
             started.append(caller)
         return real(*args, **kwargs)
 
-    with patch.object(jax.lax, "scan", scan):
+    with patch.object(jax.lax, "scan", scan), \
+            patch.dict(slab_wrap.run_steps.__kwdefaults__, {"scan_loop": scan}):
         yield started
 
 
