@@ -368,8 +368,8 @@ FEATURES: dict[tuple[str, str], Feature] = {
     ("_boundary_spec", "conformal_s_matrix"): Feature(
         _sphere(ports=True), read=_s_params,
         run_kwargs=lambda lane: (dict(compute_s_params=True, s_param_freqs=np.array([4e9, 5e9, 6e9]))
-                                 if lane == "run_uniform" else
-                                 dict(port_s11_freqs=np.array([4e9, 5e9, 6e9])) if lane == "fwd_uniform" else {})),
+                                 if lane.startswith("run_") and lane != "run_subgridded" else
+                                 dict(port_s11_freqs=np.array([4e9, 5e9, 6e9])) if lane.startswith("fwd_") else {})),
     ("_boundary_spec", "absorbing_lid"): Feature(_lid, steps=lambda lane: LID_STEPS),
     ("_periodic_axes", "periodic"): _boundary({"boundary": _PERIODIC_Y}, boundary={
         "run_uniform": ("periodic-xy", "run"), "fwd_uniform": ("periodic-xy", "forward")}),
@@ -515,6 +515,8 @@ def _assert_refused(name, feature, lane, c):
         exc = _refusal(name, feature, lane, _build(feature, lane, True))
         assert exc is not None, f"{name} ran on {lane}; the table says it is refused ({c.note})"
     message = str(exc.value if hasattr(exc, "value") else exc)
+    if name == "_boundary_spec/conformal_s_matrix" and lane != "run_subgridded":
+        assert "conformal_pec" in message, message
     assert c.raises in message, (
         f"{name} on {lane} was refused, but not by the refusal the table names "
         f"({c.raises!r}): {message[:300]}")
