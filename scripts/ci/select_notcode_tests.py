@@ -142,7 +142,7 @@ def select_tests(paths: Iterable[str], root: Path) -> list[str]:
         if propagated <= matched:
             break
         matched.update(propagated)
-    return sorted(file for file in matched if entries[file][2])
+    return sorted(file for file in matched if entries[file][2] or file.endswith("_test.py"))
 
 
 def _valid_blobs(blobs):

@@ -296,6 +296,17 @@ def test_literal_paths_interface(tmp_path):
     assert selector.literal_paths('ROOT / "docs" / "guide"', tmp_path, ["docs/guide/a.md"]) == {"docs/guide"}
 
 
+def test_suffix_reader_and_its_importer(tmp_path):
+    tests = tmp_path / "tests/unit"
+    tests.mkdir(parents=True)
+    (tests / "guide_test.py").write_text('PATH = "docs/guide.md"')
+    (tests / "test_user.py").write_text("from .guide_test import PATH")
+    (tests / "other_test.py").write_text('PATH = "docs/other.md"')
+    assert selector.select_tests(["docs/guide.md"], tmp_path) == [
+        "tests/unit/guide_test.py", "tests/unit/test_user.py",
+    ]
+
+
 def test_package_helpers_and_cycles(tmp_path):
     """Package initializers are helpers and cyclic imports reach a fixed point."""
     tests = tmp_path / "tests/unit"
@@ -330,6 +341,7 @@ def test_test_only_selects_changed_files_and_literal_contract_readers(tmp_path):
 @pytest.mark.parametrize("paths,event,head_ref,reduced", [
     (["tests/contracts/test_notcode_test_selector.py"], "pull_request", "feature/tests", True),
     (["tests/deleted/test_removed.py"], "pull_request", "feature/tests", True),
+    (["tests/unit/guide_test.py"], "pull_request", "feature/tests", False),
     (["tests/unit/test_a.py", "tests/conftest.py"], "pull_request", "feature/tests", False),
     (["tests/unit/test_a.py", "docs/public/run/memory-and-speed.mdx"], "pull_request", "feature/tests", False),
     (["tests/unit/test_a.py", "docs/guides/sparameter_support_matrix.json"], "pull_request", "feature/tests", False),
