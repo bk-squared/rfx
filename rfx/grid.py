@@ -200,6 +200,13 @@ class Grid:
         ``"2d_tez"`` (Hz, Ex, Ey).
     """
 
+    pad_x_lo: int
+    pad_x_hi: int
+    pad_y_lo: int
+    pad_y_hi: int
+    pad_z_lo: int
+    pad_z_hi: int
+
     def __init__(
         self,
         freq_max: float,
