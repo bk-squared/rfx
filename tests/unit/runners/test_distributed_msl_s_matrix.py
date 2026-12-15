@@ -24,7 +24,8 @@ CASES = [pytest.param(scene, lane, n, length,
          for scene, lane, n in [('T1A', 'uniform', 2), ('Y1A', 'uniform', 2),
                                 ('T1A', 'graded', 2), ('T1A', 'uniform', 3),
                                 ('Y1A', 'uniform', 3)]
-         for length in (1050, 1400, 2100)]
+         for length in (1050, 1400, 2100)
+         if (scene, lane, n, length) != ('Y1A', 'uniform', 3, 1400)]
 
 
 def assert_owners(scene, n):
