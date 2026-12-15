@@ -73,8 +73,9 @@ def test_waveguide_extractors_refuse_a_graded_grid(name):
         getattr(waveguide_s, name)(*args, ports, 40, cpml_axes="x")
 
 
+@pytest.mark.parametrize("n_steps", [40, None])
 @pytest.mark.parametrize("kind", ["wire", "lumped"])
-def test_eager_s_extractors_refuse_a_graded_grid(kind):
+def test_eager_s_extractors_refuse_a_graded_grid(kind, n_steps):
     grid = graded((0.024, 0.024, 0.024))
     materials = init_materials(grid.shape)
     pulse_5ghz = GaussianPulse(f0=5e9, bandwidth=0.8)
@@ -87,4 +88,4 @@ def test_eager_s_extractors_refuse_a_graded_grid(kind):
                             excitation=pulse_5ghz) for x in (0.008, 0.016)]
         call = extract_s_matrix
     with pytest.raises(RfxUnsupported, match="eager S-parameter loop .* steps a uniform Grid only"):
-        call(grid, materials, ports, jnp.array([5e9]), 40, boundary="cpml")
+        call(grid, materials, ports, jnp.array([5e9]), n_steps, boundary="cpml")

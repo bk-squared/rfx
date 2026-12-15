@@ -321,8 +321,9 @@ def _build_step_setup(
             "the uniform Yee loop (rfx.run, rfx.run_until_decay and the low-level "
             "waveguide extractors) steps a uniform Grid only; it was given a "
             f"{type(grid).__name__}, whose cells it would step with the scalar "
-            "dx. Step a non-uniform grid with rfx.run_nonuniform, or declare it on "
-            "a Simulation, which dispatches to the graded update.")
+            "dx. Step a non-uniform grid with rfx.run_nonuniform for a fixed number of "
+            "steps or rfx.nonuniform.run_nonuniform_until_decay to stop on decay, or "
+            "declare it on a Simulation, which dispatches to the graded update.")
     dt = grid.dt
     dx = grid.dx
     periodic = resolve_periodic(grid, periodic)
