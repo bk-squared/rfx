@@ -450,9 +450,13 @@ def test_weekly_budget_survives_a_truncated_measured_file(tmp_path: Path) -> Non
             "--limit-minutes", "180", "--fraction", "0.85", "--prune",
             "--measured", str(tmp_path / "measured.json"), "--recorded", str(tmp_path / "recorded.json")]
     under = subprocess.run([*args, "--start", str(time.time() - 7000)], capture_output=True, text=True, timeout=10, check=False)
+    assert json.loads((tmp_path / "measured.json").read_text(encoding="utf-8")) == {}
+    (tmp_path / "measured.json").write_text('{"known": 1', encoding="utf-8")
     over = subprocess.run([*args, "--start", str(time.time() - 9300)], capture_output=True, text=True, timeout=10, check=False)
     assert (under.returncode, over.returncode) == (0, 1), under.stdout + under.stderr + over.stdout + over.stderr
     assert "measured durations file unreadable" in under.stdout.splitlines()
+    assert "measured durations file unreadable" in over.stdout.splitlines()
+    assert json.loads((tmp_path / "measured.json").read_text(encoding="utf-8")) == {}
 
 
 def _crashed_shard(tmp_path: Path, log_lines: list[str] | None) -> subprocess.CompletedProcess[str]:
@@ -491,6 +495,20 @@ def test_weekly_budget_says_unknown_when_pytest_stored_nothing_and_no_log(tmp_pa
     assert "tests this shard measured: unknown (no per-test log either)" in out
     assert "tests this shard ran with no recorded duration: unknown" in out
     assert "tests this shard measured: 0" not in out
+    assert json.loads((tmp_path / "measured.json").read_text(encoding="utf-8")) == {}
+
+
+def test_weekly_budget_cannot_prune_the_recorded_file(tmp_path: Path) -> None:
+    seed = tmp_path / "recorded.json"
+    seed.write_text('{"known": 10}', encoding="utf-8")
+    result = subprocess.run(
+        [sys.executable, str(REPO_ROOT / "scripts/ci/weekly_shard_budget.py"),
+         "--start", str(time.time()), "--limit-minutes", "180", "--fraction", "0.85",
+         "--measured", str(seed), "--recorded", str(seed), "--prune"],
+        capture_output=True, text=True, timeout=10, check=False,
+    )
+    assert result.returncode == 2
+    assert json.loads(seed.read_text(encoding="utf-8")) == {"known": 10}
 
 
 def test_durations_log_survives_a_test_that_changes_directory(tmp_path: Path) -> None:
