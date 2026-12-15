@@ -6,14 +6,13 @@ from dataclasses import replace
 
 def rebuild_view(sim, solved, smoothing, conformal=None):
     import copy
+    from rfx._declarations import release_inspection
     from rfx.model.conductors import PreparedSolve, preview_port_stages
     from rfx.model.realization_table import finish_table
     from rfx.realized_geometry import record_from_conductors
 
     reader = copy.copy(sim)
-    reader._pf_campaign_ctx = None
-    reader._realized_geometry_record = None
-    reader._coax_geometry = None
+    release_inspection(reader)
     root = PreparedSolve(reader, report_only=True).take()
     if solved.lane == "run_subgridded":
         from rfx.runners.subgridded import _run_subgridded_once

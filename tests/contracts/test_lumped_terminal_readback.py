@@ -573,6 +573,20 @@ def test_drude_pole_is_a_finite_conductivity_contact_operator():
     assert any('Drude finite-conductivity' in reason for reason in lower.unavailable_reasons)
 
 
+@pytest.mark.parametrize("execution", ["run", "forward"])
+def test_readback_leaves_retained_geometry_uncopied(monkeypatch, execution):
+    sim = scene()
+    expected = sim.port_terminal_readback(execution=execution)
+    retained = sim.realized_geometry()
+
+    def reject_copy(memo):
+        raise AssertionError("readback copied the retained geometry")
+
+    monkeypatch.setitem(vars(retained), "__deepcopy__", reject_copy)
+    assert asdict(sim.port_terminal_readback(execution=execution)) == asdict(expected)
+    assert sim.realized_geometry() is retained
+
+
 def test_readback_shares_a_locked_unsampled_waveform_and_isolates_simulation():
     waveform = Unsampled()
     waveform.lock = Lock()
