@@ -574,8 +574,13 @@ def test_drude_pole_is_a_finite_conductivity_contact_operator():
 
 
 @pytest.mark.parametrize("execution", ["run", "forward"])
-def test_readback_leaves_retained_geometry_uncopied(monkeypatch, execution):
+@pytest.mark.parametrize("self_rooted", [False, True])
+def test_readback_leaves_retained_geometry_uncopied(monkeypatch, execution, self_rooted):
+    from rfx._declarations import declaration_at_dx
+
     sim = scene()
+    if self_rooted:
+        sim = declaration_at_dx(sim, caller="terminal readback")
     expected = sim.port_terminal_readback(execution=execution)
     retained = sim.realized_geometry()
 

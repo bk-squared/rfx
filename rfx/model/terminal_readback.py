@@ -702,7 +702,9 @@ def port_terminal_readback(
         if any(token in key for token in ('cache', '_pf_', '_realized_geometry', '_coax_geometry', '_realization_')):
             reader.__dict__.pop(key, None)
     release_inspection(reader)
-    reader = deepcopy(reader, _waveform_memo(self))
+    memo = _waveform_memo(self)
+    memo[id(self)] = reader
+    reader.__dict__ = deepcopy(vars(reader), memo)
     request = _Preparation(reader, execution, devices, graph)
     reader._terminal_preparation = request
     kwargs: dict[str, Any] = {} if devices is None else {'devices': devices}
