@@ -36,6 +36,7 @@ class _LinePieces(NamedTuple):
     eps: Any
     face: Any
     own: Any = None
+    sides: Any = None
 
 
 class _OwnRuns(NamedTuple):
@@ -59,30 +60,33 @@ class _SegmentContent(NamedTuple):
     eps_max: Any
 
 
-def _slab_interval(xp, p, n, center, half, low, high, reach):
+def _slab_interval(xp, p, n, center, half, low, high, reach, plane=None):
     """The interval of p + t*n between two parallel planes of one axis."""
     moving = n != 0
     a = xp.where(moving, low - p, 0) / xp.where(moving, n, 1)
     b = xp.where(moving, high - p, 0) / xp.where(moving, n, 1)
     inside = xp.abs(p - center) - half <= 0
+    if plane is not None:
+        inside = inside | plane.lower | plane.upper
     return (xp.where(moving, xp.minimum(a, b), xp.where(inside, -reach, reach)),
             xp.where(moving, xp.maximum(a, b), xp.where(inside, reach, -reach)))
 
 
-def _axial_interval(xp, shape, points, normal, reach):
+def _axial_interval(xp, shape, points, normal, reach, contact=None):
     """A Cylinder's interval between its two end caps, clipped to the window."""
     a = 'xyz'.index(shape.axis)
     center, half = shape.center[a], shape.height / 2.0
     lo, hi = _slab_interval(xp, points[a], normal[a], center, half,
-                            center - half, center + half, reach)
+                            center - half, center + half, reach,
+                            None if contact is None else contact.planes.get(a))
     return xp.maximum(lo, -reach), xp.minimum(hi, reach)
 
 
-def _line_interval(xp, shape, points, normal, reach):
+def _line_interval(xp, shape, points, normal, reach, contact=None):
     """Exact solid intersection with p + t*n, clipped to a finite window.
 
-    Parallel face tests deliberately use the SDF's arithmetic, including
-    its centre/half-size construction on the image-shifted coordinates.
+    Parallel face tests reuse the SDF's contact decision. Away from contact
+    they retain its centre/half-size arithmetic on the shifted coordinates.
     Unused divisions and square roots have finite primal and AD operands.
     """
     from rfx.geometry.csg import Box, Cylinder
@@ -94,13 +98,14 @@ def _line_interval(xp, shape, points, normal, reach):
         center, half = (low + high) / 2.0, (high - low) / 2.0
         for a in range(3):
             left, right = _slab_interval(xp, points[a], normal[a], center[a], half[a],
-                                         low[a], high[a], reach)
+                                         low[a], high[a], reach,
+                                         None if contact is None else contact.planes.get(a))
             lo, hi = xp.maximum(lo, left), xp.minimum(hi, right)
     else:
         axes = list(range(3))
         if isinstance(shape, Cylinder):
             axes.remove('xyz'.index(shape.axis))
-            lo, hi = _axial_interval(xp, shape, points, normal, reach)
+            lo, hi = _axial_interval(xp, shape, points, normal, reach, contact)
         delta = [points[a] - shape.center[a] for a in axes]
         ns = [normal[a] for a in axes]
         aa = sum(n * n for n in ns)
@@ -115,6 +120,8 @@ def _line_interval(xp, shape, points, normal, reach):
         right = xp.where(moving, -bb + root, 0) / xp.where(moving, aa, 1)
         radial = xp.where(rr > 0, xp.sqrt(xp.where(rr > 0, rr, 1)), 0) - shape.radius
         inside = radial <= 0
+        if contact is not None and contact.wall is not None:
+            inside = inside | contact.wall
         left = xp.where(moving, left, xp.where(inside, -reach, reach))
         right = xp.where(moving, right, xp.where(inside, reach, -reach))
         valid = ~moving | (discriminant >= 0)
@@ -125,7 +132,8 @@ def _line_interval(xp, shape, points, normal, reach):
 
 def _outside_pieces(xp, groups, current, coords, distance, normal, length,
                     background, masks, grid, *, normal_source, normal_image,
-                    best_s, nominal_h_max=None, own_fill=False):
+                    best_s, nominal_h_max=None, own_fill=False,
+                    contacts=None, component=None):
     """Paint and merge the normal line once, in original declaration order.
 
     Shapes are filtered only with concrete declared bounds and widths.
@@ -174,6 +182,8 @@ def _outside_pieces(xp, groups, current, coords, distance, normal, length,
     declaration_groups = getattr(groups, 'declaration_groups', None)
     intervals = []
     own_lines = []
+    axes = {}
+    radial = (0., 0., 0.)
     face = -distance
     keys: dict = {}
     source_count = 0
@@ -194,16 +204,17 @@ def _outside_pieces(xp, groups, current, coords, distance, normal, length,
                 xp, only, current, coords, distance, normal, length, _MEMBERSHIP_OUTSIDE, masks, grid,
                 normal_source=xp.where(normal_source == source_index, 0, -1),
                 normal_image=normal_image)
-            intervals.append((xp.where(point != 0, -reach, reach), reach, eps, code))
+            intervals.append((xp.where(point != 0, -reach, reach), reach, eps, code, {}))
             continue
         images = [_fill_image_range(grid, shape, a, padding=.5 * float(grid.cells(a)[0]) + padding)
                   if 'xyz'[a] in grid.periodic_axes else (0,) for a in range(3)]
         for image in product(*images):
             shifted = tuple(p + k * float(grid.domain[a]) if k else p
                             for a, (p, k) in enumerate(zip(coords, image)))
-            lo, hi = _line_interval(xp, shape, shifted, normal, reach)
+            contact = None if contacts is None else contacts.contact(component, shape, image)
+            lo, hi = _line_interval(xp, shape, shifted, normal, reach, contact)
             if own_fill and source_index >= 0:
-                own_lines.append((lo, hi, _planar_line(xp, shape, shifted, normal, reach, lo, hi)))
+                own_lines.append((lo, hi, _planar_line(xp, shape, shifted, normal, reach, lo, hi, contact)))
             excluded = normal_source == source_index
             for k, source in zip(image, normal_image):
                 excluded = excluded & (k == source)
@@ -212,28 +223,79 @@ def _outside_pieces(xp, groups, current, coords, distance, normal, length,
             lo = xp.where(excluded, reach, xp.clip(lo, -reach, reach))
             hi = xp.where(excluded, reach, xp.clip(hi, -reach, reach))
             hi = xp.maximum(lo, hi)
-            intervals.append((lo, hi, eps, code))
+            sides = {}
+            if contact is not None and not (source_index == 0 and len(supported) == 1
+                                            and not grid.periodic_axes):
+                blocked, wall = _stationary_faces(xp, shape, shifted, normal, contact)
+                for a, (lower, upper) in blocked.items():
+                    hit = (lower | upper) & (hi > lo)
+                    if xp is np and not hit.any():
+                        continue
+                    if a == 'wall':
+                        radial = tuple(xp.where(hit, n, old) for n, old in zip(wall, radial))
+                    axes[a] = hit | axes.get(a, False)
+                    sides[a] = (lower, upper)
+            intervals.append((lo, hi, eps, code, sides))
     broadcast = xp.broadcast_arrays(distance, background, *coords, *normal)[0]
     ends = [xp.full_like(broadcast, -reach), xp.full_like(broadcast, reach)]
-    ends += [xp.broadcast_to(end, broadcast.shape) for lo, hi, _, _ in intervals for end in (lo, hi)]
+    ends += [xp.broadcast_to(end, broadcast.shape) for lo, hi, _, _, _ in intervals for end in (lo, hi)]
     ends = xp.sort(xp.stack(ends), axis=0)
     low, high = ends[:-1], ends[1:]
     mid = low + (high - low) / 2
-    values = xp.broadcast_to(background, mid.shape)
-    codes = xp.zeros(mid.shape, dtype=xp.int32)
-    for lo, hi, eps, code in intervals:
-        inside = (lo <= mid) & (mid < hi)
-        merge_code = code
-        if _host_path(eps, background):
-            merge_code = xp.where(background == eps, 0, code)
-        values = xp.where(inside, eps, values)
-        codes = xp.where(inside, merge_code, codes)
-    merged_lo, merged_hi, merged_eps = _merge_stream(xp, low, high, values, codes)
     own = _own_runs(xp, own_lines, length, reach, broadcast.shape) if own_lines else None
-    return _LinePieces(merged_lo, merged_hi, merged_eps, face, own)
+
+    def paint(signs):
+        values = xp.broadcast_to(background, mid.shape)
+        codes = xp.zeros(mid.shape, dtype=xp.int32)
+        for lo, hi, eps, code, sides in intervals:
+            inside = (lo <= mid) & (mid < hi)
+            for a, blocked in sides.items():
+                inside = inside & ~blocked[signs[a]]
+            merge_code = code
+            if _host_path(eps, background):
+                merge_code = xp.where(background == eps, 0, code)
+            values = xp.where(inside, eps, values)
+            codes = xp.where(inside, merge_code, codes)
+        return _LinePieces(*_merge_stream(xp, low, high, values, codes), face, own)
+
+    if not axes:
+        return paint({})
+    weights = {}
+    widths = tuple(contacts.widths_at(component, a) for a in range(3))
+    for a in sorted(axes, key=lambda k: k == "wall"):
+        hit = axes[a]
+        if a == 'wall':
+            weights[a] = (hit, _Generator(radial, widths))
+        else:
+            minus, plus = widths[a]
+            weights[a] = (hit, minus / (minus + plus))
+    streams = {signs: paint(dict(zip(weights, signs))) for signs in product((0, 1), repeat=len(axes))}
+    return next(iter(streams.values()))._replace(sides=(weights, streams))
 
 
-def _planar_line(xp, shape, points, normal, reach, lo, hi):
+def _stationary_faces(xp, shape, points, normal, contact):
+    """For each stationary plane, which of its minus/plus sides is outside."""
+    sides = {}
+    wall = None
+    for a, plane in contact.planes.items():
+        if _host_path(plane.lower, plane.upper) and not (np.any(plane.lower) or np.any(plane.upper)):
+            continue
+        parallel = normal[a] == 0
+        sides[a] = (parallel & plane.lower, parallel & plane.upper)
+    if contact.wall is not None:
+        b, c = (a for a in range(3) if a != 'xyz'.index(shape.axis))
+        parallel = (normal[b] == 0) & (normal[c] == 0) & contact.wall
+        wall = tuple((p - shape.center[a]) / shape.radius if a in (b, c) else 0.
+                     for a, p in enumerate(points))
+        for a, other in ((b, c), (c, b)):
+            aligned = parallel & (wall[other] == 0)
+            sides[a] = (aligned & (wall[a] < 0), aligned & (wall[a] > 0))
+        oblique = parallel & (wall[b] != 0) & (wall[c] != 0)
+        sides['wall'] = (xp.zeros_like(oblique), oblique)
+    return sides, wall
+
+
+def _planar_line(xp, shape, points, normal, reach, lo, hi, contact=None):
     """Whether a body's interval on this line lies between parallel planes.
 
     A Box's does only for a normal with one nonzero component. A Cylinder's
@@ -244,7 +306,7 @@ def _planar_line(xp, shape, points, normal, reach, lo, hi):
     if isinstance(shape, Box):
         return sum((n != 0).astype(xp.int32) for n in normal) == 1
     if isinstance(shape, Cylinder):
-        cap_lo, cap_hi = _axial_interval(xp, shape, points, normal, reach)
+        cap_lo, cap_hi = _axial_interval(xp, shape, points, normal, reach, contact)
         return (lo == cap_lo) & (hi == cap_hi)
     return False
 
@@ -283,6 +345,101 @@ def _depth_cdf(xp, depth, alpha, beta):
     trapezoid = xp.where(u < -a + b, left, xp.where(u > a - b, right, middle))
     uniform = xp.clip(middle, 0, 1)
     return xp.where(a > 0, xp.where(both, trapezoid, uniform), (depth > 0).astype(u.dtype))
+
+
+class _Generator(NamedTuple):
+    """One tangent plane on a cylinder generator, including oblique radii."""
+    normal: tuple
+    widths: tuple
+
+    def inside(self, xp, signed, face):
+        mid = shift = 0.
+        spans = []
+        for a, (n, (minus, plus)) in enumerate(zip(self.normal, self.widths)):
+            if signed is not None and signed[0] == a:
+                shift = n * (plus if signed[1] > 0 else -minus) / 2
+                mid = mid + shift
+                spans.append(xp.zeros_like(n))
+            else:
+                mid = mid + n * (plus - minus) / 4
+                spans.append(xp.abs(n) * (plus + minus) / 4)
+        first = xp.maximum(spans[0], spans[1])
+        second = xp.maximum(xp.minimum(spans[0], spans[1]), spans[2])
+        fraction = _depth_cdf(xp, -mid, first, second)
+        if signed is not None and not face:
+            fraction = xp.where(shift != 0, (shift < 0).astype(fraction.dtype), fraction)
+        return fraction
+
+
+def _select(xp, mask, yes, no):
+    return _SegmentContent(*(xp.where(mask, a, b) for a, b in zip(yes, no)))
+
+
+def _support_content(xp, pieces, face, end, *, start=None, cdf=None, signed=None,
+                     own=None, mixture=None):
+    """Integrate each painted side, then read it on the requested support.
+
+    A signed edge and its dual face choose their axial side. Transverse
+    sides act in parallel. For a crossing E edge the two parallel mixtures
+    (including the source fill) act in series along that edge.
+    """
+    def integrate(line):
+        result = _segment_content(xp, line, face, end, start=start, cdf=cdf)
+        if own is not None:
+            gaps = _segment_content(xp, line, face, end, gaps=own.gaps)
+            result = _select(xp, own.thin, gaps, result)
+        return result
+
+    if pieces.sides is None:
+        return integrate(pieces), {}
+    weights, streams = pieces.sides
+    parts = {key: integrate(line) for key, line in streams.items()}
+    generator = None
+    if 'wall' in weights:
+        weights = weights.copy()
+        hit, generator = weights['wall']
+        weights['wall'] = (hit, generator.inside(xp, signed, cdf is not None))
+
+    def reduce_axis(parts, a, index):
+        hit, w = weights[a]
+        reduced = {}
+        for key, minus in parts.items():
+            if key[index]:
+                continue
+            rest = key[:index] + key[index + 1:]
+            plus = parts[key[:index] + (1,) + key[index + 1:]]
+            if signed is not None and a == signed[0]:
+                value = minus if signed[1] < 0 else plus
+            else:
+                mean = w * minus.eps + (1 - w) * plus.eps
+                value = _select(xp, hit, _SegmentContent(mean, 1 / mean, True, mean, mean), minus)
+            reduced[rest] = value
+        return reduced
+
+    series = {}
+    if mixture is not None:
+        f, eps, component = mixture
+        for a, (hit, w) in weights.items():
+            if component is not None and component != a and a != 'wall':
+                continue
+            pair = parts
+            for i, b in reversed(list(enumerate(weights))):
+                if a != b:
+                    pair = reduce_axis(pair, b, i)
+            low, high = (f * eps + (1 - f) * pair[k,].eps for k in (0, 1))
+            inv = w / low + (1 - w) / high
+            if a == 'wall':
+                parallel = 1 / (w * low + (1 - w) * high)
+                for b, n in enumerate(generator.normal):
+                    old_hit, old = series.get(b, (False, parallel))
+                    projected = parallel + n * n * (inv - parallel)
+                    crossing = hit & (n != 0)
+                    series[b] = (crossing | old_hit, xp.where(crossing, projected, old))
+            else:
+                series[a] = (hit, inv)
+    for i, a in reversed(list(enumerate(weights))):
+        parts = reduce_axis(parts, a, i)
+    return parts[()], series
 
 
 def _segment_content(xp, pieces, face, end, *, start=None, cdf=None, gaps=None):

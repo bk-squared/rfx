@@ -1,0 +1,136 @@
+"""Exact plane identities for dielectric smoothing, before field conversion.
+
+Uniform equality uses the smoother's node + dx/2, not the rasterizer's
+(i + 1/2)*dx. Graded equality uses the realized node and centre lines.
+Only traced coordinates or bounds require comparisons in geometry dtype.
+"""
+from typing import Any, NamedTuple
+
+import jax
+import jax.numpy as jnp
+import numpy as np
+
+from rfx.core.jax_utils import is_tracer
+from rfx.geometry.csg import Box, Cylinder
+
+
+class Plane(NamedTuple):
+    lower: Any
+    upper: Any
+    before: Any
+    after: Any
+    minus: Any
+    plus: Any
+
+    def distance(self, xp, raw, delta, half):
+        """Replace cancellation at the face or its adjacent staggered sample."""
+        left = delta <= 0
+        near_minus = xp.where(left, self.before[0], self.before[1])
+        near_plus = xp.where(left, self.after[0], self.after[1])
+        adjacent = xp.where(near_minus, -self.minus, self.plus) / 2
+        adjacent = xp.where(left, adjacent, -adjacent)
+        value = xp.where(self.lower | self.upper, 0., adjacent)
+        if xp is jnp:
+            oriented = xp.where(self.lower, -delta - half, delta - half)
+            tangent = xp.where(self.lower | self.upper, oriented, raw)
+            value = jax.lax.stop_gradient(value) + (tangent - jax.lax.stop_gradient(tangent))
+        return xp.where(self.lower | self.upper | near_minus | near_plus, value, raw)
+
+
+class Contact(NamedTuple):
+    planes: dict
+    wall: Any = None
+
+    def planar_sdf(self, xp, raw, distances):
+        """Use the signed coordinate itself at zero, avoiding min's half JVP."""
+        for a, plane in self.planes.items():
+            raw = xp.where((plane.lower | plane.upper) & (raw == 0), distances[a], raw)
+        return raw
+
+
+class ContactGrid:
+    """Keep global staggered neighbours even in a cropped or wrapped host slab."""
+
+    def __init__(self, grid, nodes, centres=None, widths=None, region=None):
+        self.grid = grid
+        self.region = region or (slice(None),) * 3
+        self.cache = {}
+        self.planes = {}
+        if centres is None:
+            centres = tuple(a + grid.dx * .5 for a in nodes[:3])
+        self.lines = (nodes[:3], centres[:3])
+        self.widths = widths if widths is not None else ((grid.dx, grid.dx),) * 3
+
+    def _local(self, a, values):
+        if np.ndim(values) == 0:
+            return values
+        return values.reshape(-1)[self.region[a]].reshape(
+            tuple(-1 if i == a else 1 for i in range(3)))
+
+    def widths_at(self, component, a):
+        minus, plus = self.widths[a]
+        return self._local(a, plus if component == a else minus), self._local(a, plus)
+
+    def _line(self, a, centre, k):
+        line = self.lines[int(centre)][a]
+        return line + k * float(self.grid.domain[a]) if k else line
+
+    def _plane(self, a, centre, k, low, high):
+        p = self._line(a, centre, k)
+        other = self._line(a, not centre, k)
+        xp = jnp if is_tracer(p) or is_tracer(other) else np
+        periodic = 'xyz'[a] in self.grid.periodic_axes
+        step = 1 if centre else -1
+        seam = self._line(a, not centre, k + step) if periodic else other
+        neighbour = (xp.concatenate((other[1:], seam[:1])) if centre else
+                     xp.concatenate((seam[-1:], other[:-1])))
+        valid = (xp.arange(len(p)) != (len(p) - 1 if centre else 0)) | periodic
+        before, after = (other, neighbour) if centre else (neighbour, other)
+        hits = []
+        for line in (p, before, after):
+            for bound in (low, high):
+                ops = jnp if is_tracer(bound) else xp
+                hit = ops.asarray(line) == ops.asarray(bound)
+                if line is neighbour:
+                    hit = hit & valid
+                hits.append(self._local(a, hit))
+        if not any(map(is_tracer, hits)) and not any(np.any(v) for v in hits):
+            return None
+        return Plane(*hits[:2], hits[2:4], hits[4:], *self.widths_at(a if centre else None, a))
+
+    def contact(self, component, shape, image):
+        key = (component, id(shape), image)
+        if key not in self.cache:
+            self.cache[key] = self._build(component, shape, image)
+        return self.cache[key]
+
+    def _build(self, component, shape, image):
+        planes = {}
+        wall = None
+        if isinstance(shape, Box):
+            axes = range(3)
+            low, high = shape.corner_lo, shape.corner_hi
+        elif isinstance(shape, Cylinder):
+            axis = 'xyz'.index(shape.axis)
+            axes = (axis,)
+            low, high = shape.bounding_box()
+            b, c = (a for a in range(3) if a != axis)
+            x, y = (self._local(a, self._line(a, component == a, image[a])) for a in (b, c))
+            cx, cy = shape.center[b], shape.center[c]
+            xp = jnp if any(map(is_tracer, (x, y, cx, cy, shape.radius))) else np
+            x, y = xp.asarray(x), xp.asarray(y)
+            wall = xp.sqrt((x - cx)**2 + (y - cy)**2) == shape.radius
+            wall = xp.where(y == cy, (x == low[b]) | (x == high[b]), wall)
+            wall = xp.where(x == cx, (y == low[c]) | (y == high[c]), wall)
+            if xp is np and not wall.any():
+                wall = None
+        else:
+            return None
+        for a in axes:
+            key = (id(shape), a, component == a, image[a])
+            if key not in self.planes:
+                self.planes[key] = self._plane(a, component == a, image[a], low[a], high[a])
+            plane = self.planes[key]
+            if plane is not None:
+                planes[a] = plane
+        return Contact(planes, wall) if planes or wall is not None else None
