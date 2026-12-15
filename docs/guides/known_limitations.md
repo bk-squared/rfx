@@ -1082,9 +1082,9 @@ Tracker: #2846
 
 ### The pre-run echo-delay helper can return a shorter bound than the run judges with.
 
-`echo_delay_bound(grid, sim=sim)` rebuilds the bound's inputs from the declaration, while `run()` and `forward()` form them after stamping ports and lumped elements and with their own read bins, smoothing and compiled form; with waveguide or coaxial ports, a lumped port beside a Lorentz medium, smoothing over separate dielectric and magnetic blocks, or a large lumped capacitor, the helper's τ_max was measured up to 3.5 times below the run's, and a compiled run on traced cell widths adds a rounding margin of a few float32 ULP that the helper leaves out.
+`echo_delay_bound(grid, sim=sim)` rebuilds the bound's inputs from the declaration, while `run()` and `forward()` form them after stamping ports and lumped elements and with their own read bins, smoothing and compiled form; with waveguide or coaxial ports, a lumped port beside a Lorentz medium, smoothing over separate dielectric and magnetic blocks, or a large lumped capacitor, the helper's τ_max was measured up to 3.5 times below the run's; a compiled run on a traced cell-width profile forms its diagonal with a rounding margin of a few float32 ULP and can classify a cell at a shape edge tie differently (#3418).
 A record sized from it is refused by the run's own record-end check; passed as `echo_bound=` to a judgement, it can pass a record before the last echo returns.
-A scene with a PEC sheet or wire and any port, lumped RLC element or dispersive medium is refused by name; one without them gets a bound at or above every run's, the smoothing term and the traced-width margin included.
+A scene with a PEC sheet or wire and any port, lumped RLC element or dispersive medium is refused by name; one without them gets a bound at or above every run on the same grid, the smoothing term included; a traced cell-width profile is a run input outside that grid.
 What to do: for such scenes size the record from the run's `settling_echo_bound`, and do not pass the helper's bound as `echo_bound=`.
 
 Tracker: #3418
