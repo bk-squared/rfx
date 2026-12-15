@@ -2,8 +2,8 @@
 import jax.numpy as jnp
 
 from .dft import accumulate
-from .plan import field_channel
 from .flux_weights import normal_h_neighbor
+from .plan import field_channel
 
 
 def plane_carry(probes):
@@ -84,6 +84,7 @@ def plane_metadata(probes):
 
 def flux_metadata(monitors, *, window):
     from rfx.probes.probes import _FLUX_COMPONENTS
+
     from .flux_weights import flux_regions
     return tuple((m.axis, m.index, m.freqs, tuple(field_channel(c) for c in _FLUX_COMPONENTS[m.axis]),
                   flux_regions(m), m.normal_h_zero, m.normal_h_weights, m.normal_periodic)
@@ -94,6 +95,7 @@ def validate_flux_prefix(sim, grid, plan, monitors):
     """Declared monitors precede the graded runner's waveguide witnesses."""
     import jax
     import numpy as np
+
     from rfx.model.graded_grid import NonUniformGrid
     count = len(sim._flux_monitors)
     owners = [o for o in plan.owners if o.kind == 'flux']
@@ -112,17 +114,20 @@ def validate_flux_prefix(sim, grid, plan, monitors):
             raise ValueError(f'flux_plane:{i}: runner prefix mismatch')
         for key in ('freqs', 'window', 'window_alpha'):
             a, b = getattr(actual, key), getattr(ref, key)
-            if not any(isinstance(v, jax.core.Tracer) for v in jax.tree.leaves((a, b))):
-                if not np.array_equal(a, b):
-                    raise ValueError(f'flux_plane:{i}: runner prefix mismatch')
+            if (not any(isinstance(v, jax.core.Tracer) for v in jax.tree.leaves((a, b)))
+                    and not np.array_equal(a, b)):
+                raise ValueError(f'flux_plane:{i}: runner prefix mismatch')
 
 
 def plan_accumulator_meta(plan, dtype, *, grid, dft_planes, flux_monitors, allow_flux_tail=False):
     """Compile boxes once, checking nodes and the runner-owned carry shapes."""
-    from .plan import _plane_nodes, _join_node_arrays, node_arrays, _traced
     from dataclasses import replace
+
     import numpy as np
+
     from rfx.probes.probes import _FLUX_COMPONENTS
+
+    from .plan import _join_node_arrays, _plane_nodes, _traced, node_arrays
 
     def owners(kind, prefix, count, tail=False):
         selected = sorted((o for o in plan.owners if o.kind == kind),
@@ -154,7 +159,8 @@ def plan_accumulator_meta(plan, dtype, *, grid, dft_planes, flux_monitors, allow
             for p in (_plane_nodes(grid, axis, plane, channel.name, region),)])
         actual = node_arrays(channel.nodes)
         weights = not (_traced(expanded.weight) or _traced(actual.weight))
-        if expanded.content_key(weights=weights, area=False) != actual.content_key(weights=weights, area=False):
+        if (expanded.content_key() != actual.content_key()
+                or not expanded.metrics_equal(actual, area=False)):
             raise ValueError(f'{owner.id}: box and nodes disagree')
         return axis, index, region
 
@@ -185,7 +191,8 @@ def plan_monitor_objects(plan, grid):
     """Compile retained monitors after checking their expanded stencils."""
     import jax.numpy as jnp
     import numpy as np
-    from .monitors import ntff_owner, current_moment_owner
+
+    from .monitors import current_moment_owner, ntff_owner
     from .plan import _traced, node_arrays
 
     def bits(a, b):

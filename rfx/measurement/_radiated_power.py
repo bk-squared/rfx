@@ -77,6 +77,10 @@ def integrate_radiated_power(intensity, theta, phi, *, jax_trapezoid=False):
     weights as a constant of the intensity's dtype. Angles are static NumPy
     arrays in that path; intensity may be traced.
     """
+    from rfx.core.jax_utils import is_tracer
+    if is_tracer(theta) or is_tracer(phi):
+        from rfx._traced_refusal import TracedStructureRefusal
+        raise TracedStructureRefusal('ntff:static-angles: power quadrature requires static angles')
     theta = np.asarray(theta)
     phi = np.asarray(phi)
     tol = _coverage_tol(theta, phi)
@@ -110,6 +114,11 @@ def integrate_radiated_power(intensity, theta, phi, *, jax_trapezoid=False):
     dth = np.gradient(theta)
     if phi.size > 1 and np.issubdtype(phi.dtype, np.floating):
         dph = dph.astype(phi.dtype)
+    if is_tracer(intensity):
+        import jax.numpy as jnp
+        integrand = intensity * jnp.asarray(np.sin(theta))[None, :, None]
+        return jnp.sum(integrand * jnp.asarray(dth)[None, :, None]
+                       * jnp.asarray(dph)[None, None, :], axis=(1, 2))
     integrand = intensity * np.sin(theta)[None, :, None]
     return np.sum(integrand * dth[None, :, None] * dph[None, None, :],
                   axis=(1, 2))
