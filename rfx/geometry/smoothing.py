@@ -85,7 +85,7 @@ def _interior_distance(xp, distance):
 
 
 def _box_distances(xp, points, shape, contact):
-    """Use the same exterior faces for the Box distance and nearest normal."""
+    """Return centre offsets and signed face distances for the SDF and normal."""
     lo = xp.array(shape.corner_lo)
     hi = xp.array(shape.corner_hi)
     center = (lo + hi) / 2.0
@@ -95,11 +95,6 @@ def _box_distances(xp, points, shape, contact):
     if contact is not None:
         for a, plane in contact.planes.items():
             distances[a] = plane.distance(xp, distances[a], delta[a], half[a])
-        for a, shared, low, high in contact.joins:
-            bounds = xp.asarray((low, high), dtype=center.dtype)
-            d = points[a] - (bounds[0] + bounds[1]) / 2
-            delta[a] = xp.where(shared, d, delta[a])
-            distances[a] = xp.where(shared, xp.abs(d) - (bounds[1] - bounds[0]) / 2, distances[a])
     return delta, distances
 
 
@@ -1345,7 +1340,7 @@ def _kottke_region(xp, groups, sample_coords, cell_len, eps, masks, grid,
 
         for comp, (Xc, Yc, Zc) in sample_coords.items():
             component = ("ex", "ey", "ez").index(comp)
-            contact_fn = partial(contacts.union_contact, component, sdf_shapes)
+            contact_fn = partial(contacts.contact, component)
             sdf_union = None
             best_abs_sdf = None
             best_nx = best_ny = best_nz = None

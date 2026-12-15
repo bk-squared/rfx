@@ -321,7 +321,7 @@ def _partitioned_layer(h, eps, split, upper=None, *, cylinders=False):
     main = (Cylinder((1.5*h, 3*h, 3*h), 10*h, 4*h, axis='x') if cylinders
             else Box((0.,)*3, (3.5*h, 8*h, 8*h)))
     first = ([(layer(0, split), eps), (layer(split, 8), eps if upper is None else upper)]
-             if split else [(layer(0, 8), eps)])
+             if split is not None else [(layer(0, 8), eps)])
     return [*first, (main, 4.)]
 
 
@@ -357,24 +357,96 @@ def test_partition_preserves_operands_and_slope(full):
                 np.testing.assert_allclose(a, b, rtol=1e-6, atol=1e-12)
 
 
+def _exposed_layer(h, case, cut, eps):
+    """Move one shared face while keeping the layer's outer bounds fixed."""
+    if case.startswith("x"):
+        cuts = [0., 3., cut, 3.75] if case == "x-three" else [0., cut, 3.75]
+        boxes = [(Box((a*h, 0., 0.), (b*h, 8*h, 8*h)), eps)
+                 for a, b in zip(cuts, cuts[1:])]
+        return boxes[::-1] if case == "x-upper-first" else boxes
+    if case in ("z", "cylinder"):
+        return _partitioned_layer(h, eps, cut, cylinders=case == "cylinder")[:-1]
+    if case == "cylinder-three":
+        cuts = [0., cut, 5., 8.]
+        return [(Cylinder((0., 3*h, (a+b)*h/2), 3.75*h, (b-a)*h), eps)
+                for a, b in zip(cuts, cuts[1:])]
+    y, z = (cut, 3.) if case == "three-box-y" else (3., cut)
+    return [(Box((0., a*h, 0.), (3.75*h, b*h, z*h)), eps) for a, b in ((0., y), (y, 8.))] + [
+        (Box((0., 0., z*h), (3.75*h, 8*h, 8*h)), eps)]
+
+
+@pytest.mark.parametrize("case,yee,tensor", [
+    ("z", (2., 1.), (2.5, 1.171875)),
+    ("x-lower-first", (2.5, 1.171875), (2.5, 1.171875)),
+    ("x-upper-first", (2., 1.), (2.5, 1.171875)),
+    ("x-three", (2.5, 1.171875), (2.5, 1.171875)),
+    ("cylinder", (2., 1.), (2.2222222222222223, 1.0802469135802468)),
+    ("cylinder-three", (2., 1.), (2.2222222222222223, 1.0802469135802468)),
+    ("three-box-y", (2., 1.), (2.5, 1.171875)),
+    ("three-box-z", (2., 1.), (2.5, 1.171875)),
+])
 @pytest.mark.parametrize("full", [False, True])
-def test_exposed_partition_has_no_internal_surface(full):
+def test_exposed_partition_limits(case, yee, tensor, full):
+    """Preserve the existing seam approximation and both one-sided slopes.
+
+    At a longitudinal tie the union minimum averages opposing tangents,
+    while the outside interval uses the first normal's endpoint. Check
+    that contact JVP separately from the two displaced JVPs.
+    """
+    h = 2.**-10
+    grid = Grid(1e9, (8*h,)*3, dx=h, cpml_layers=0)
+    index = (3, 1 if case.startswith("three-box") else 3, 3)
+    plane = 3.5 if case.startswith("x") else 3.
+    step = 2.**-18
+    expected, slope = tensor if full else yee
+
+    def sample(cut, eps):
+        pairs = _exposed_layer(h, case, cut, eps)
+        if full:
+            return compute_node_tensor_eps(grid, pairs, background_eps=10., field_dtype=np.float64)[0][index]
+        return compute_smoothed_eps(grid, pairs, background_eps=10., dtype=np.float64)[0][index]
+
+    with jax.enable_x64():
+        positions = (plane-step, plane, plane+step)
+        values = [float(sample(t, 2.)) for t in positions]
+        np.testing.assert_allclose(values, expected, rtol=0, atol=1e-12)
+        sides = np.diff(values) / step
+        np.testing.assert_allclose(sides, 0., atol=1e-9)
+        if case == "z":
+            np.testing.assert_allclose(sample(3.01, 2.), expected, rtol=0, atol=1e-12)
+        if full and not case.startswith("cylinder"):
+            slopes = [(sample(t, 2.+step) - sample(t, 2.-step))/(2*step) for t in positions]
+            np.testing.assert_allclose(slopes, slope, rtol=1e-9)
+            return
+        tangents = []
+        for t in positions:
+            value, push = jax.linearize(sample, t, 2.)
+            np.testing.assert_allclose([value, push(0., 1.)], [expected, slope], rtol=1e-9)
+            tangents.append(float(push(1., 0.)))
+        np.testing.assert_allclose(tangents[::2], sides, atol=1e-9)
+        if not full and case in ("x-lower-first", "x-three"):
+            np.testing.assert_allclose(tangents[1], 1.25, rtol=1e-9)
+        else:
+            np.testing.assert_allclose(tangents[1], sides, atol=1e-9)
+
+
+def test_exposed_partition_independent_permittivities():
     h = 2.**-10
     grid = Grid(1e9, (8*h,)*3, dx=h, cpml_layers=0)
 
-    def evaluate(split):
-        def sample(eps):
-            pairs = _partitioned_layer(h, eps, split)[:-1]
-            if full:
-                return compute_node_tensor_eps(grid, pairs, background_eps=10.)
-            return compute_smoothed_eps(grid, pairs, background_eps=10., dtype=np.float32)
+    def sample(lower, upper):
+        pairs = _partitioned_layer(h, lower, 3., upper=upper)[:-1]
+        return compute_smoothed_eps(grid, pairs, background_eps=10., dtype=np.float32)
 
-        return sample(2.) if full else jax.jvp(sample, (2.,), (1.,))
-
-    reference = evaluate(None)
-    for split in (3., 3.5):
-        for a, b in zip(jax.tree.leaves(evaluate(split)), jax.tree.leaves(reference)):
-            np.testing.assert_allclose(a, b, rtol=1e-6, atol=1e-12)
+    host = sample(2., 2.)
+    np.testing.assert_allclose(host[0][3, 3, 3], 2.)
+    args = (jnp.float32(2.), jnp.float32(2.))
+    primal, tangent = jax.jvp(sample, args, (jnp.float32(1.), jnp.float32(1.)))
+    np.testing.assert_allclose(tangent[0][3, 3, 3], 1.)
+    for result in (primal, jax.jit(sample)(*args)):
+        for actual, expected in zip(result, host):
+            ulp = np.spacing(np.max(np.abs(np.asarray(expected))))
+            np.testing.assert_allclose(actual, expected, rtol=0, atol=9*ulp)
 
 
 @pytest.mark.parametrize("full", [False, True])

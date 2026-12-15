@@ -225,7 +225,7 @@ def _node_region(xp, grid, groups, masks, background_eps, nominal_h_max, acc_dty
             continue
         f, ns, signed_distance, source, source_image, best_s = _union(
             xp, grid, supported, nodes, distance=True, fill_length=fill_length,
-            normal_source=True, record=record, contact_fn=partial(contacts.union_contact, None, supported))
+            normal_source=True, record=record, contact_fn=partial(contacts.contact, None))
         interface = (f > 0) & (f < 1)
         length = (smooth._normal_cell_length(xp, fill_length, ns) if graded
                   else uniform_cell(grid))
@@ -263,7 +263,7 @@ def _node_region(xp, grid, groups, masks, background_eps, nominal_h_max, acc_dty
         for axis, sample in enumerate(samples.values()):
             fm, _ = _union(xp, grid, supported, sample,
                            fill_length=mid_length[('ex', 'ey', 'ez')[axis]] if graded else None,
-                           contact_fn=partial(contacts.union_contact, axis, supported))
+                           contact_fn=partial(contacts.contact, axis))
             mid_bulk[axis] = xp.where(fm > 0, fm >= 1, mid_bulk[axis])
     triplets = apply_box_scope(triplets, scope)
     return xi, triplets, guard_count, mid_bulk, midpoint
