@@ -393,12 +393,12 @@ def _jvp_cases(dtype):
             lambda e, s: yee.precompute_coeffs(m._replace(eps_r=e, sigma=s), dt, dx, high_wall=(False, False, False)),
             m.eps_r, m.sigma),
            "update_e_aniso": (
-            lambda e, s: yee.update_e_aniso(st, m._replace(sigma=s), e, 0.5 * e + 1.0,
-                                            2.0 * e, dt, dx, high_wall=(False, False, False))[:3],
+            lambda e, s: stepping_yee.update_e_aniso(st, m._replace(sigma=s), e, 0.5 * e + 1.0,
+                                                     2.0 * e, dt, dx, high_wall=(False, False, False))[:3],
             m.eps_r, m.sigma),
            "update_e_aniso_inv": (
-            lambda e, s: yee.update_e_aniso_inv(st, m._replace(sigma=s), 1.0 / e,
-                                                0.5 / e, 1.0 / (e + 1.0), dt, dx, high_wall=(False, False, False))[:3],
+            lambda e, s: stepping_yee.update_e_aniso_inv(st, m._replace(sigma=s), 1.0 / e,
+                                                         0.5 / e, 1.0 / (e + 1.0), dt, dx, high_wall=(False, False, False))[:3],
             m.eps_r, m.sigma),
            "apply_cpml_e": (
             lambda e, s: rfx.boundaries.cpml.apply_cpml_e(
