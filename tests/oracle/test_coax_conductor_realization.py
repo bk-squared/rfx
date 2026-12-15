@@ -54,7 +54,6 @@ import pathlib
 import numpy as np
 import pytest
 
-from rfx.errors import RfxUnsupported
 from rfx.api import Simulation
 from rfx.sources.coaxial_port import (
     PTFE_EPS_R,
@@ -175,31 +174,29 @@ def test_the_resistor_calibration_agrees_with_the_declared_annulus():
 
 
 LIVE_DOMAIN = (0.008, 0.008, 0.060)
-LIVE_PROBES = dict(probe_count=12, probe_start_cells=8, probe_spacing_cells=4)
 LIVE_FREQS = np.linspace(4.0e9, 12.0e9, 81)
 LIVE_RUNG = GATE_RUNG
 TWELVE_TRAVERSAL_RECORD_STEPS = 5000
 LIVE_STEPS = TWELVE_TRAVERSAL_RECORD_STEPS
 
 
-@pytest.mark.xfail(strict=True, raises=RfxUnsupported, reason="#3454 40 GHz exceeds the TE11 cutoff")
 @pytest.mark.slow_physics
 def test_the_live_thru_reproduces_the_record_s_cheapest_rung():
     """Solve the long thru once and assert the same bars the replay does.
 
-    The replay above cannot catch a solver regression, because it reads stored
-    numbers. This can, and it is the cheapest rung so the weekly lane pays for
-    one board rather than four.
+    Keep the recorded board, mesh, step count and all 81 bins. The physical
+    layout now places the twelve planes at each end. The historical first
+    plane eight cells from the source at four-cell spacing would violate
+    source clearance.
     """
     a, b = float(SMA_PIN_RADIUS), float(SMA_OUTER_RADIUS)
     dx = (b - a) / LIVE_RUNG
-    sim = Simulation(freq_max=40.0e9, domain=LIVE_DOMAIN, boundary="cpml",
+    sim = Simulation(freq_max=20.0e9, domain=LIVE_DOMAIN, boundary="cpml",
                      cpml_layers=16, dx=dx)
     sim.add_coaxial_port((LIVE_DOMAIN[0] / 2.0, LIVE_DOMAIN[1] / 2.0,
                           LIVE_DOMAIN[2] / 2.0), face="top", pin_length=5.0e-3,
-                         waveform=GaussianPulse(f0=8.0e9, bandwidth=1.2))
-    res = sim.compute_coaxial_two_port(n_steps=LIVE_STEPS, freqs=LIVE_FREQS,
-                                       **LIVE_PROBES)
+                         freq_min=4.0e9, waveform=GaussianPulse(f0=8.0e9, bandwidth=1.2))
+    res = sim.compute_coaxial_two_port(n_steps=LIVE_STEPS, freqs=LIVE_FREQS)
     assert res.status == "passed", (
         f"the live thru did not settle: {res.status}, {res.settling_db}")
     assert abs(float(res.annulus_cells) - LIVE_RUNG) < 1e-6, (

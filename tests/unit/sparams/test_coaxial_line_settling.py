@@ -11,12 +11,12 @@ from rfx.api import Simulation
 from rfx.sources.sources import GaussianPulse
 
 
-def _run(n_steps, termination="short"):
+def _run(n_steps, termination="short", *, length=0.030):
     sim = Simulation(
-        freq_max=10e9, domain=(0.008, 0.008, 0.030), dx=0.0004, boundary="cpml",
+        freq_max=10e9, domain=(0.008, 0.008, length), dx=0.0004, boundary="cpml",
     )
     sim.add_coaxial_port(
-        (0.004, 0.004, 0.015), face="top", pin_length=0.005,
+        (0.004, 0.004, length / 2), face="top", pin_length=0.005,
         pin_radius=0.000635, outer_radius=0.002055,
         waveform=GaussianPulse(f0=5e9, bandwidth=1.2),
     )
@@ -25,15 +25,14 @@ def _run(n_steps, termination="short"):
     )
 
 
-@pytest.mark.xfail(strict=True, raises=RfxRefusal, reason="#3454 the line needs 43 more cells")
 @pytest.mark.slow_physics
 def test_short_line_settling_after_feed_absorbs_return():
-    """A short sends the pulse back; the feed resistor absorbs it over round
-    trips of 0.263 ns. At 700 steps (0.53 ns), the reflected pulse is still on
-    the planes, so the witness must not pass and settling_db must be nan.
+    """A short sends the pulse back to the feed resistor on a 48 mm domain.
+    At 700 steps (0.53 ns), the record is too short to establish settling,
+    so the witness must not pass and settling_db must be nan.
     At 3000 steps (2.29 ns), it must read at most -40 dB with status "pass".
     """
-    results = {n_steps: _run(n_steps) for n_steps in (700, 3000)}
+    results = {n_steps: _run(n_steps, length=0.048) for n_steps in (700, 3000)}
     expected_channels = {f"coax/plane{k}/V" for k in range(12)} | {"probe0"}
     for n_steps, result in results.items():
         print(
