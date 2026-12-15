@@ -101,6 +101,12 @@ def _parse_touchstone_int(token: str) -> int:
     return integer
 
 
+def _consistent_count(keyword: str, previous: int | None, count: int) -> int:
+    if previous is not None and previous != count:
+        raise ValueError(f"Conflicting [{keyword}] declarations: {previous} and {count}")
+    return count
+
+
 def _format_pair(s: complex, fmt: str) -> tuple[str, str]:
     """Format a single complex S-parameter into two string tokens."""
     if fmt == "RI":
@@ -512,10 +518,13 @@ def read_touchstone_full(filepath: str | Path, *,
                                 "[Number of Ports] does not match file extension "
                                 f"({declared_n_ports} != {ext_n_ports})"
                             )
-                        n_ports = declared_n_ports
+                        n_ports = _consistent_count("Number of Ports", n_ports, declared_n_ports)
                 elif key == "number of frequencies":
                     if rest:
-                        declared_n_freqs = _parse_touchstone_int(rest.split()[0])
+                        declared_n_freqs = _consistent_count(
+                            "Number of Frequencies", declared_n_freqs,
+                            _parse_touchstone_int(rest.split()[0]),
+                        )
                 elif key == "reference":
                     if n_ports is None:
                         raise ValueError(
