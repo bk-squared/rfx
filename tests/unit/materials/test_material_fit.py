@@ -66,6 +66,20 @@ def test_load_csv():
     assert np.real(eps[2]) == pytest.approx(3.5)
 
 
+@pytest.mark.parametrize("name", ["freq_hz", "eps_r", "eps_i", "loss"])
+def test_load_csv_rejects_duplicate_selected_column(name):
+    data = io.StringIO(f"freq_hz,eps_r,eps_i,loss,{name}\n1e9,4,0.5,0.125,2\n")
+    with pytest.raises(ValueError, match=f"Duplicate material CSV column '{name}'"):
+        load_material_csv(data, tan_delta_col="loss" if name == "loss" else None)
+
+
+def test_load_csv_ignores_duplicate_unselected_loss_columns():
+    data = io.StringIO("freq_hz,eps_r,eps_i,eps_i,loss\n1e9,4,1,2,0.125\n")
+    freqs, eps = load_material_csv(data, tan_delta_col="loss")
+    np.testing.assert_array_equal(freqs, [1e9])
+    np.testing.assert_array_equal(eps, [4 - 0.5j])
+
+
 def test_load_csv_tan_delta():
     """Load CSV with loss-tangent column."""
     csv_text = (
