@@ -10,6 +10,7 @@ import runpy
 from pathlib import Path
 
 import numpy as np
+import pytest
 
 from rfx import diagnostics
 
@@ -30,21 +31,60 @@ def test_diagnose_passes_in_this_environment(capsys):
     assert "All critical checks passed" in out
 
 
-def test_diagnose_missing_optional_package_preserves_success_text(monkeypatch, capsys):
+def test_diagnose_distinguishes_missing_and_broken_extras(monkeypatch, capsys):
     real_import = diagnostics.importlib.import_module
 
-    def missing_optax(name, *args, **kwargs):
+    def controlled_import(name, *args, **kwargs):
+        if name == "PIL":
+            raise ModuleNotFoundError("No module named 'PIL'", name=name)
         if name == "optax":
-            raise ImportError("simulated missing optax")
+            raise ModuleNotFoundError("No module named 'example_dep'", name="example_dep")
+        if name == "streamlit":
+            raise ImportError("incompatible extension")
+        if name == "pandas":
+            raise RuntimeError("initialization failed")
         return real_import(name, *args, **kwargs)
 
-    monkeypatch.setattr(diagnostics.importlib, "import_module", missing_optax)
+    monkeypatch.setattr(diagnostics.importlib, "import_module", controlled_import)
     assert diagnostics.main([]) == 0
-    lines = capsys.readouterr().out.splitlines()
-    assert [line for line in lines if "optional optax:" in line] == [
-        "  [INFO] optional optax: not installed (optional example optimizers; topology_optimize needs no optax) — install only if needed"
-    ]
-    assert "All critical checks passed" in "\n".join(lines)
+    out = capsys.readouterr().out
+    assert "[INFO] optional pillow: not installed (image export) — install only if needed" in out
+    for package, reason in (
+        ("optax", "example_dep"),
+        ("streamlit", "incompatible extension"),
+        ("pandas", "initialization failed"),
+    ):
+        line = next(line for line in out.splitlines() if f"optional {package}:" in line)
+        assert "[WARN]" in line and "import failed" in line and reason in line
+        assert "not installed" not in line
+    assert "[PASS] FDTD smoke run" in out
+    assert "All critical checks passed" in out
+
+
+def test_optional_version_failure_after_successful_import(monkeypatch):
+    def broken_version(dist):
+        raise ValueError("invalid metadata")
+
+    monkeypatch.setattr(diagnostics.importlib, "import_module", lambda name: object())
+    monkeypatch.setattr(diagnostics.metadata, "version", broken_version)
+    report = diagnostics._Report()
+    diagnostics._check_optional_extras(report)
+    assert report.critical_failures == 0
+    assert "optional optax: version lookup failed" in str(report)
+    assert "invalid metadata" in str(report)
+
+
+def test_diagnose_propagates_optional_import_timeout(monkeypatch):
+    real_import = diagnostics.importlib.import_module
+
+    def timed_import(name, *args, **kwargs):
+        if name == "optax":
+            raise TimeoutError("optional import timed out")
+        return real_import(name, *args, **kwargs)
+
+    monkeypatch.setattr(diagnostics.importlib, "import_module", timed_import)
+    with pytest.raises(TimeoutError, match="optional import timed out"):
+        diagnostics.main([])
 
 
 def test_diagnose_critical_failure_returns_nonzero_without_traceback(
