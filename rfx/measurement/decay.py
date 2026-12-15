@@ -717,7 +717,7 @@ def warn_dc_floor(sim, *, dt, n_table):
     for row in dc_census(sim, dt=dt, n_table=n_table):
         if isinstance(row, DCNotEvaluated):
             warnings.warn(f"soft source at {row.label}: waveform {row.waveform} DC not evaluated: "
-                          f"{row.error}", AccuracyWarning, stacklevel=3)
+                          f"{row.error}", AccuracyWarning, stacklevel=user_stacklevel())
             continue
         label, name, rel_dc, s_int, t_done = row
         if rel_dc <= DC_ADVISE:
