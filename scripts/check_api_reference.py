@@ -52,7 +52,7 @@ REQUIRED_HTML_SYMBOLS = ("add_msl_port", "port_s11_freqs", "distributed")
 # reference shipped without the execution / S-matrix surface for as long as the
 # mixin split existed. Anchors are now checked one-for-one against the live
 # public method list, so the reference can never silently lose a method again.
-SIMULATION_ANCHOR = 'id="Simulation.{name}"'
+SIMULATION_ANCHOR = "Simulation.{name}"
 
 
 def _params(obj) -> list[str] | None:
@@ -121,13 +121,15 @@ def check_required_gates(inv: dict) -> list[str]:
 INDEX_PAGES = ("index.html", "index-pdoc.html")
 
 
-class _HeadingParser(HTMLParser):
+class _PageParser(HTMLParser):
     def __init__(self):
         super().__init__(convert_charrefs=True)
+        self.ids: set[str] = set()
         self.headings: list[str] = []
         self._parts: list[str] | None = None
 
     def handle_starttag(self, tag, attrs):
+        self.ids.update(value for key, value in attrs if key == "id" and value is not None)
         if tag == "h1":
             self.headings.append("")
             self._parts = []
@@ -144,7 +146,7 @@ class _HeadingParser(HTMLParser):
 
 def check_page_headings(html: str, page: str) -> list[str]:
     """Require one page title, reporting all heading text on failure."""
-    parser = _HeadingParser()
+    parser = _PageParser()
     parser.feed(html)
     if len(parser.headings) != 1:
         return [f"{page}: expected exactly one h1, found {len(parser.headings)}; "
@@ -152,7 +154,17 @@ def check_page_headings(html: str, page: str) -> list[str]:
     return []
 
 
-def check_html(html_dir: Path, inv: dict, *, headings: bool = False) -> list[str]:
+def reference_ids(html_dir: Path) -> set[str]:
+    target = html_dir / "rfx.html"
+    parser = _PageParser()
+    if target.is_file():
+        parser.feed(target.read_text(errors="ignore"))
+        parser.close()
+    return parser.ids
+
+
+def check_html(html_dir: Path, inv: dict, anchors: set[str] | None = None, *,
+               headings: bool = False) -> list[str]:
     errors = []
     if not html_dir.is_dir():
         return [f"html dir not found: {html_dir}"]
@@ -173,9 +185,11 @@ def check_html(html_dir: Path, inv: dict, *, headings: bool = False) -> list[str
 
     # Every public Simulation method must have a rendered anchor, not just be
     # present on the live object (issue #1019).
+    if anchors is None:
+        anchors = reference_ids(html_dir)
     methods = sorted(inv["simulation_methods"])
     missing = [
-        m for m in methods if SIMULATION_ANCHOR.format(name=m) not in blob
+        m for m in methods if SIMULATION_ANCHOR.format(name=m) not in anchors
     ]
     if missing:
         errors.append(

@@ -399,6 +399,33 @@ def agent_index(pages: list[dict]) -> list[str]:
     ], ""]
 
 
+def claim_download(destinations: dict[str, str], name: str, source: str) -> None:
+    if name in destinations:
+        raise ValueError(f"duplicate Markdown destination {name}: {destinations[name]} and {source}")
+    destinations[name] = source
+
+
+def markdown_sources(root: Path, inputs: list[Path]) -> list[tuple[Path, str, str]]:
+    public = root / "docs/public"
+    destinations: dict[str, str] = {}
+    sources = []
+    for source in inputs:
+        if source.suffix not in {".md", ".mdx"}:
+            continue
+        if source.is_relative_to(public):
+            rel = source.relative_to(public)
+            safe_relative(rel.as_posix())
+            route = page_route(rel)
+        elif source.parent == root / "docs/agent" and source.name in PUBLIC_AGENT_PAGES:
+            route = "agent/" + source.stem
+        else:
+            continue
+        name = f"markdown/{route or 'index'}.md"
+        claim_download(destinations, name, source.relative_to(root).as_posix())
+        sources.append((source, route, name))
+    return sources
+
+
 def build(root: Path, output: Path, base_url: str, channel: str, source_sha: str | None,
           pdoc_templates: Path | None = None) -> dict:
     """Build with pdoc_templates, defaulting to this generator's docs/pdoc_templates."""
@@ -406,29 +433,19 @@ def build(root: Path, output: Path, base_url: str, channel: str, source_sha: str
     sha = check_source(root, source_sha)
     base_url = base_url.rstrip("/")
     validate_public_identity(base_url, channel)
+    inputs = source_inputs(root)
+    sources = markdown_sources(root, inputs)
     environment = toolchain()
     import pdoc
     inventory = api_inventory(root, sha, base_url, channel)
-    inputs = source_inputs(root)
     with tempfile.TemporaryDirectory(prefix="rfx-docs-bundle-") as scratch:
         files = Path(scratch) / "files"
         files.mkdir()
         pages = []
         full = []
         public = root / "docs/public"
-        for source in inputs:
-            if source.suffix not in {".md", ".mdx"}:
-                continue
-            if source.is_relative_to(public):
-                rel = source.relative_to(public)
-                safe_relative(rel.as_posix())
-                route = page_route(rel)
-            elif source.parent == root / "docs/agent" and source.name in PUBLIC_AGENT_PAGES:
-                route = "agent/" + source.stem
-            else:
-                continue
+        for source, route, name in sources:
             metadata, body = clean_markdown(source.read_text(), route=route, base_url=base_url, source_sha=sha)
-            name = f"markdown/{route or 'index'}.md"
             title = metadata.get("title", route or "rfx")
             source_path = source.relative_to(root).as_posix()
             source_url = f"{SOURCE_REPOSITORY}/blob/{sha}/{source_path}"
@@ -469,14 +486,14 @@ def build(root: Path, output: Path, base_url: str, channel: str, source_sha: str
                         "-o", str(generated), "rfx", "!rfx.dashboard"],
                        cwd=root, env=env, check=True)
         import check_api_reference
-        errors = check_api_reference.check_html(generated, check_api_reference.build_inventory())
+        anchors = check_api_reference.reference_ids(generated)
+        errors = check_api_reference.check_html(generated, check_api_reference.build_inventory(), anchors)
         if errors:
             raise ValueError("\n".join(errors))
         finish_generated_index(
             generated, has_authored_index=any(page.get("route") == "api/generated" for page in pages),
             base_url=base_url, channel=channel, package_version=inventory["package_version"], source_sha=sha,
         )
-        anchors = set(re.findall(r'id="([^"\n]+)"', (generated / "rfx.html").read_text()))
         for symbol in inventory["symbols"]:
             if symbol["name"].removeprefix("rfx.") not in anchors:
                 symbol["reference_url"] = None
@@ -558,7 +575,10 @@ def validate_bundle(bundle: Path, root: Path | None = None) -> dict:
     validate_public_identity(manifest.get("base_url"), manifest.get("channel"))
     if manifest.get("schema_version") != 1 or not re.fullmatch(r"[0-9a-f]{40}", manifest.get("source_sha", "")):
         raise ValueError("invalid docs manifest identity")
+    destinations: dict[str, str] = {}
     for page in manifest.get("pages", []):
+        if "markdown_url" in page:
+            claim_download(destinations, page["markdown_url"], page.get("source_path", "unknown source"))
         if page.get("markdown_only") is True:
             if "route" in page:
                 raise ValueError("Markdown-only page has a route")
