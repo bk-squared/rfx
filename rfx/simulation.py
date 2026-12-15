@@ -29,7 +29,7 @@ from rfx._internal._uniform_specs import (
 from rfx.measurement import init_uniform_records, uniform_records
 
 from dataclasses import dataclass, replace
-from typing import Any, Callable, NamedTuple
+from typing import TYPE_CHECKING, Any, Callable, NamedTuple
 
 from rfx._internal import _realized, _grid_metric
 
@@ -43,10 +43,7 @@ import numpy as np
 
 from rfx.grid import Grid
 from rfx.stepping import recorded_scan, update_e, update_e_aniso, update_e_aniso_inv, update_e_box, update_h, scan_with_progress
-from rfx.core.yee import (
-    FDTDState, MaterialArrays,
-    EPS_0, MU_0, CurlBoundary,
-)
+from rfx.core.yee import FDTDState, MaterialArrays, EPS_0, MU_0, CurlBoundary
 from rfx.boundaries import (
     apply_pec,  # noqa: F401
     apply_pec_edges,
@@ -60,6 +57,9 @@ from rfx.snapshots import (
     plan_snapshot_pieces, snapshot_axes, snapshot_extractor,
     validate_snapshot_spec,
 )
+
+if TYPE_CHECKING:
+    from rfx.sources.sources import LumpedPort
 
 
 
@@ -160,7 +160,7 @@ def make_j_source(grid: Grid, position, component, waveform_fn, n_steps, materia
                       component=component, waveform=waveform)
 
 
-def make_port_source(grid: Grid, port, materials: MaterialArrays, n_steps: int) -> SourceSpec:
+def make_port_source(grid: Grid, port: LumpedPort, materials: MaterialArrays, n_steps: int) -> SourceSpec:
     """Create a SourceSpec for a lumped port (Cb-corrected waveform).
 
     The port impedance must already be folded into *materials* via
