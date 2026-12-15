@@ -46,6 +46,25 @@ def test_unit_voltage_tem(dx):
                                rtol=0, atol=1e-6)
 
 
+def test_coax_voltage_uses_preceding_cells_and_keeps_leading_axes():
+    grid = Grid(10e9, (.012, .012, .003), dx=.0003, cpml_layers=4)
+    center = (.006, .006)
+    k = grid.pad_z_lo + 4
+    i, j, _ = grid.position_to_index((*center, grid.node_of(2, k)))
+    cells = np.zeros(grid.shape, dtype=bool)
+    cells[[i-3, i, i+5], j-1, k-1] = True
+    kwargs = dict(center_xy=center, pec_cell_mask=cells, plane_index=k)
+    ex = np.full((2, 3, grid.nx, grid.ny), np.nan, dtype=np.complex64)
+    levels = np.arange(6, dtype=np.float32).reshape(2, 3) + 1j
+    ex[..., i+1:i+5, j] = levels[..., None]
+    expected = levels * (4 * grid.dx)
+    eager = coaxial_line_plane_voltage(grid, ex, None, **kwargs)
+    traced = coaxial_line_plane_voltage_jnp(grid, jnp.asarray(ex), **kwargs)
+    assert eager.dtype == np.complex128 and traced.dtype == np.complex64
+    np.testing.assert_allclose(eager, expected, rtol=1e-6)
+    np.testing.assert_allclose(traced, expected, rtol=1e-6)
+
+
 def test_instrument_fixture_unit_voltage_ratio():
     from tests._coax_msl_instrument_fixture import build_instrument_junction
     sim = build_instrument_junction()

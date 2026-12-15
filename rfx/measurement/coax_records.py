@@ -484,17 +484,23 @@ class CoaxialLineReflection(NamedTuple):
     status_code: Any = STATUS_OK
 
 
+def _coax_voltage_edges(grid, *, center_xy, outer_radius, pec_cell_mask, plane_index):
+    """Pack the ordered positive-x edges after checking the aperture."""
+    from .coax_voltage import coax_voltage_weights
+    _require_coaxial_aperture(grid, (0, 1), center_xy, outer_radius)
+    weights = coax_voltage_weights(grid, center_xy=center_xy,
+                                   pec_cell_mask=pec_cell_mask, plane_index=plane_index)
+    return tuple(map(np.asarray, zip(*weights)))
+
+
 def coaxial_line_plane_voltage(
     grid: Grid, ex_dft, ey_dft, *, center_xy: tuple[float, float],
     pin_radius: float = SMA_PIN_RADIUS, outer_radius: float = SMA_OUTER_RADIUS,
     eps_r: float = PTFE_EPS_R, pec_cell_mask=None, plane_index=None,
 ):
     """Sum whole Ex edges between realized conductor faces, preserving leading axes."""
-    from .coax_voltage import coax_voltage_weights
-    _require_coaxial_aperture(grid, (0, 1), center_xy, outer_radius)
-    weights = coax_voltage_weights(grid, center_xy=center_xy,
-                                   pec_cell_mask=pec_cell_mask, plane_index=plane_index)
-    i, j, length = map(np.asarray, zip(*weights))
+    i, j, length = _coax_voltage_edges(grid, center_xy=center_xy, outer_radius=outer_radius,
+                                       pec_cell_mask=pec_cell_mask, plane_index=plane_index)
     return np.sum(np.asarray(ex_dft, dtype=np.complex128)[..., i, j] * length, axis=-1)
 
 
@@ -504,11 +510,8 @@ def coaxial_line_plane_voltage_jnp(
     pec_cell_mask=None, plane_index=None,
 ):
     """Differentiable whole-edge voltage with the same concrete geometry as NumPy."""
-    from .coax_voltage import coax_voltage_weights
-    _require_coaxial_aperture(grid, (0, 1), center_xy, outer_radius)
-    weights = coax_voltage_weights(grid, center_xy=center_xy,
-                                   pec_cell_mask=pec_cell_mask, plane_index=plane_index)
-    i, j, length = map(np.asarray, zip(*weights))
+    i, j, length = _coax_voltage_edges(grid, center_xy=center_xy, outer_radius=outer_radius,
+                                       pec_cell_mask=pec_cell_mask, plane_index=plane_index)
     ex = jnp.asarray(ex_dft)
     return jnp.sum(ex[..., i, j] * jnp.asarray(length, dtype=ex.real.dtype), axis=-1)
 
