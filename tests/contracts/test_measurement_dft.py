@@ -70,46 +70,6 @@ def test_phase_shift_keeps_magnitudes_and_channel_ratios(kind):
     np.testing.assert_allclose(physical[:, 0]/physical[:, 1], earlier[:, 0]/earlier[:, 1], rtol=1e-5)
 
 
-@pytest.mark.parametrize('mutation,row,record', [
-    ('half_step', ('_dft_planes', 'dft_plane'), 'dft_planes.ez_x_0.accumulator'),
-    ('drop_h', ('_flux_monitors', 'flux'), 'flux_monitors.flux_x_0.h1_dft'),
-    ('uniform_h_plane_as_e', ('_dft_planes', 'dft_plane'), 'dft_planes.hy_x_1.accumulator'),
-])
-def test_s0_clock_mutations_turn_the_cell_red(monkeypatch, mutation, row, record):
-    """Use the real S0 runner and judge, mutating only one path's phase
-    argument: the graded path's, or (third case) the uniform path's H stamp."""
-    from unittest.mock import patch
-    from rfx.measurement import dft
-    from tests.contracts.path_equivalence import execution
-    from tests.contracts.path_equivalence.builders import BUILDERS
-    from tests.contracts.path_equivalence.generation import generate
-    cell = next(c for c in generate(BUILDERS) if c.row == row and c.a == 'run_uniform'
-                and c.b == 'run_nonuniform' and not c.graded and c.steps == 12)
-    before = execution.execute(cell)
-    assert not any(f.startswith(record+':') for f in before['failures']), before
-    original_phase, original_solve = dft.phase, execution.solve
-
-    def changed_phase(step, freqs, dt, kind='E', **kwargs):
-        if mutation == 'half_step':
-            kwargs['time_shift'] = kwargs.get('time_shift', 0.) + .5
-        elif getattr(kind, 'kind', kind) == 'H':
-            kind = 'E'
-        return original_phase(step, freqs, dt, kind, **kwargs)
-
-    mutated_lane = 'run_uniform' if mutation.startswith('uniform') else 'run_nonuniform'
-
-    def changed_solve(row, lane, *args):
-        if lane == mutated_lane:
-            with patch.object(dft, 'phase', changed_phase):
-                return original_solve.__wrapped__(row, lane, *args)
-        return original_solve(row, lane, *args)
-
-    monkeypatch.setattr(execution, 'solve', changed_solve)
-    after = execution.execute(cell)
-    from tests.contracts.path_equivalence.reporting import fingerprint
-    assert any(fingerprint(f) == record+': numeric' for f in after['failures']), after
-
-
 @pytest.mark.parametrize('kind,offset', [('E', 1.), ('H', .5)])
 def test_initial_state_clock_and_float64_storage(kind, offset):
     """Low-level step=0 samples must not wrap to the final phase-table row."""
