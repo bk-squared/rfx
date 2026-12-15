@@ -41,6 +41,7 @@ import jax.numpy as jnp
 import numpy as np
 import pytest
 
+from rfx.errors import RfxUnsupported
 from rfx import Box, Simulation
 from rfx.boundaries.spec import Boundary, BoundarySpec
 from rfx.sources.sources import GaussianPulse
@@ -475,6 +476,7 @@ def test_msl_lane_matches_the_direct_call():
     _assert_same_result(via, direct, "S", "msl")
 
 
+@pytest.mark.xfail(strict=True, raises=RfxUnsupported, reason="#3454 40 GHz exceeds the TE11 cutoff")
 @pytest.mark.slow_physics
 def test_coaxial_two_port_lane_matches_the_direct_call():
     """The ambiguous row, driven through its ``lane=`` selector.

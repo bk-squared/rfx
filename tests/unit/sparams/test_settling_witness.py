@@ -11,6 +11,7 @@ import jax.numpy as jnp
 import numpy as np
 import pytest
 
+from rfx.errors import RfxUnsupported
 from rfx import Box, Simulation
 from rfx.api._sparams import _SETTLING_WITNESS_DB, _warn_if_ringdown_truncated
 from tests._realized_geometry import assert_sheet_planes, assert_wall_planes
@@ -293,6 +294,7 @@ def _coax_two_port_sim():
     return sim
 
 
+@pytest.mark.xfail(strict=True, raises=RfxUnsupported, reason="#3454 40 GHz exceeds the TE11 cutoff")
 @pytest.mark.slow_physics
 def test_underrun_coax_two_port_warns_instead_of_returning_it_quietly():
     """An under-run coax record reports a non-pass witness and warns."""
@@ -319,6 +321,7 @@ def test_underrun_coax_two_port_warns_instead_of_returning_it_quietly():
     assert "n_steps=400" in msg and "settling_db" in msg, msg
 
 
+@pytest.mark.xfail(strict=True, raises=RfxUnsupported, reason="#3454 40 GHz exceeds the TE11 cutoff")
 @pytest.mark.slow_physics
 def test_settled_coax_two_port_stays_silent():
     """A finite pole-tail witness at or below -40 dB does not warn."""
@@ -359,6 +362,7 @@ def test_settled_coax_control_requires_valid_contract_evidence(monkeypatch, db, 
             test_settled_coax_two_port_stays_silent()
 
 
+@pytest.mark.xfail(strict=True, raises=RfxUnsupported, reason="#3454 40 GHz exceeds the TE11 cutoff")
 @pytest.mark.slow_physics
 def test_differentiable_coax_path_leaves_the_witness_nan_and_silent():
     """The NaN path end-to-end: the ``eps_scale`` lane cannot build the

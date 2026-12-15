@@ -54,6 +54,7 @@ import pathlib
 import numpy as np
 import pytest
 
+from rfx.errors import RfxUnsupported
 from rfx.api import Simulation
 from rfx.sources.coaxial_port import (
     PTFE_EPS_R,
@@ -181,6 +182,7 @@ TWELVE_TRAVERSAL_RECORD_STEPS = 5000
 LIVE_STEPS = TWELVE_TRAVERSAL_RECORD_STEPS
 
 
+@pytest.mark.xfail(strict=True, raises=RfxUnsupported, reason="#3454 40 GHz exceeds the TE11 cutoff")
 @pytest.mark.slow_physics
 def test_the_live_thru_reproduces_the_record_s_cheapest_rung():
     """Solve the long thru once and assert the same bars the replay does.

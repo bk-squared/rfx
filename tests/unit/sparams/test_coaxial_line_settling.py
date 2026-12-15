@@ -6,6 +6,7 @@ import jax.numpy as jnp
 import numpy as np
 import pytest
 
+from rfx.errors import RfxRefusal
 from rfx.api import Simulation
 from rfx.sources.sources import GaussianPulse
 
@@ -24,6 +25,7 @@ def _run(n_steps, termination="short"):
     )
 
 
+@pytest.mark.xfail(strict=True, raises=RfxRefusal, reason="#3454 the line needs 43 more cells")
 @pytest.mark.slow_physics
 def test_short_line_settling_after_feed_absorbs_return():
     """A short sends the pulse back; the feed resistor absorbs it over round
@@ -50,6 +52,7 @@ def test_short_line_settling_after_feed_absorbs_return():
     assert settled.settling_witness["status"] == "pass"
 
 
+@pytest.mark.xfail(strict=True, raises=RfxRefusal, reason="#3454 the line needs 43 more cells")
 @pytest.mark.slow_physics
 def test_matched_line_settling_uses_source_end():
     """The 1,668-step matched load covers every coax plane and passes -40 dB.

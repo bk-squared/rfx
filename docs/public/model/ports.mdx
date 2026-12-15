@@ -438,7 +438,7 @@ waveform) and call a calculator:
   `dut_impedance=R` makes the load a resistor.
 - `compute_coaxial_two_port()`: a through line with a port at each end.
 
-```python
+```python xfail="#3454 40 GHz exceeds the TE11 cutoff"
 coax = Simulation(freq_max=40e9, domain=(0.008, 0.008, 0.040),
                   boundary="cpml", cpml_layers=8)
 coax.add_coaxial_port((0.004, 0.004, 0.020), face="top",

@@ -3,9 +3,12 @@
 import numpy as np
 import pytest
 
+from rfx.errors import RfxRefusal
+
 from tests.unit.sparams.test_coaxial_line_settling import _run
 
 
+@pytest.mark.xfail(strict=True, raises=RfxRefusal, reason="#3454 the line needs 43 more cells")
 @pytest.mark.slow_physics
 def test_short_line_voltage_null_on_a_judged_record():
     """The shortest echo-bound-accepted record is 1,668 steps.
