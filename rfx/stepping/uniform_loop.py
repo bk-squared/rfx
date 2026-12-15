@@ -34,6 +34,7 @@ import jax
 import jax.numpy as jnp
 from rfx.core.drives import StepDrives, drive_layout
 from rfx.measurement.decay import make_field_decay_stop, refuse_radiated_flux_stop, warn_unused_decay_monitor
+from rfx.measurement.port_records import uniform_port_spectra
 from rfx.measurement import AUTO_END, finish_decay, make_decay_stop, one_step_xs
 from rfx.model.source_coefficients import drive_table
 from rfx.model import with_edge_keep
@@ -666,11 +667,8 @@ def run(
             for cfg_meta, accs in zip(waveguide_meta, final_carry["waveguide_port_accs"])
         )
 
-    from rfx.measurement.port_records import pack_port_records
-    final_wire_sparams, final_lumped_sparams = pack_port_records(
-        ('wire',) * len(wire_sparam_meta) + ('lumped',) * len(lumped_sparam_meta),
-        final_carry.get("wire_sparam_accs", ()) + final_carry.get("lumped_sparam_accs", ()),
-        wire_sparam_meta + lumped_sparam_meta)
+    final_wire_sparams, final_lumped_sparams = uniform_port_spectra(
+        final_carry, wire_sparam_meta, lumped_sparam_meta)
 
     final_wire_refplanes = None
     if use_wire_refplanes:
@@ -1200,11 +1198,8 @@ def run_until_decay(
             for cfg_meta, accs in zip(waveguide_meta, carry["waveguide_port_accs"])
         )
 
-    from rfx.measurement.port_records import pack_port_records
-    final_wire_sparams, final_lumped_sparams = pack_port_records(
-        ('wire',) * len(wire_sparam_meta) + ('lumped',) * len(lumped_sparam_meta),
-        carry.get("wire_sparam_accs", ()) + carry.get("lumped_sparam_accs", ()),
-        wire_sparam_meta + lumped_sparam_meta)
+    final_wire_sparams, final_lumped_sparams = uniform_port_spectra(
+        carry, wire_sparam_meta, lumped_sparam_meta)
 
     final_flux_monitors = None
     if use_flux_monitors:

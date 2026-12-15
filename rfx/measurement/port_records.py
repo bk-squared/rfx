@@ -25,6 +25,14 @@ def pack_port_records(kinds, accumulators, metadata, *, graded=False, freqs=None
     return tuple(wire) or None, tuple(lumped) or None
 
 
+def uniform_port_spectra(carry, wire_meta, lumped_meta):
+    """Pair the joint wire-then-lumped spectra with their original metadata."""
+    return pack_port_records(
+        ('wire',) * len(wire_meta) + ('lumped',) * len(lumped_meta),
+        carry.get("wire_sparam_accs", ()) + carry.get("lumped_sparam_accs", ()),
+        wire_meta + lumped_meta)
+
+
 def graded_record_pairs(result):
     """Restore the joint wire-then-lumped order for graded S diagnostics."""
     return ((getattr(result, 'wire_port_sparams', None) or ())
