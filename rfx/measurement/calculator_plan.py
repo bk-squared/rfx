@@ -14,7 +14,8 @@ def calculator_plan(grid, n_steps, *, probes, planes, flux_monitors=(),
         probe.component, (Node(probe.component, probe.i, probe.j, probe.k, 1.0),),
         e_time_offset=0., h_time_offset=0.),)) for i, probe in enumerate(probes)]
     for i, plane in enumerate(planes):
-        channel = _dft_plane_channel(grid, plane.axis, plane.index, plane.component, plane.region)
+        channel = _dft_plane_channel(grid, component=plane.component, axis=plane.axis,
+                                     index=plane.index, region=plane.region)
         owners.append(Owner(f"dft_plane:{i}", "dft_plane", (channel,),
                             _frequencies(None, freqs=plane.freqs)))
     owners.extend(flux_owner(
