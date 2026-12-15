@@ -451,7 +451,7 @@ def test_sheet_scene_with_a_nonpositive_shape_is_refused_by_name(eps):
     sim.add_material("fill", eps_r=2.)
     sim.add(Box((.002, .002, .002), (.012, .028, .006)), material="fill")
     reason = echo_delay_bound(sim._build_realized_grid(), sim=sim)["reason"]
-    assert "a shape whose eps_r is not a positive number" in reason and "settling_echo_bound" in reason
+    assert "a smoothing shape whose eps_r is not a positive number" in reason and "settling_echo_bound" in reason
 
 
 def test_a_nan_bound_cannot_pass_a_record():

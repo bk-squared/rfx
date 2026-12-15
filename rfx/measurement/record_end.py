@@ -75,9 +75,10 @@ def echo_delay_bound(grid, *, sim=None, materials=None, freqs=None, waveguide_po
     smoothing shape term included, when it has no port, lumped element or
     dispersive medium; with any of those the run builds inputs the declaration
     does not hold, so it is refused and the run's ``settling_echo_bound`` is
-    the bound; a shape whose eps_r is not a positive number (zero, negative or
-    NaN) is refused the same way, since a smoothed
-    run's permittivity then has no bound from the declaration. Only a traced
+    the bound; a smoothing shape (one subpixel smoothing averages; a PEC
+    conductor is not one) whose eps_r is not a positive number (zero, negative
+    or NaN) is refused the same way, since a smoothed run's permittivity then
+    has no bound from the declaration. Only a traced
     material value keeps a run inside the declaration. A forward() material
     override, a design box, a traced cell width, or any traced value a shape
     reads (a dimension, position, exponent or other parameter) is a run input
@@ -121,7 +122,7 @@ def echo_delay_bound(grid, *, sim=None, materials=None, freqs=None, waveguide_po
                 from rfx.geometry.smoothing import smoothed_shape_pairs
                 if any(not np.all(np.asarray(eps) > 0) for _, eps in smoothed_shape_pairs(sim, grid)[0]):
                     raise ValueError(
-                        "a scene with a PEC sheet or wire and a shape whose eps_r is not a positive number: a smoothed run's "
+                        "a scene with a PEC sheet or wire and a smoothing shape whose eps_r is not a positive number: a smoothed run's "
                         "permittivity has no bound from the declaration; size the record from the "
                         "Result.settling_echo_bound that run() or forward() attaches")
             from rfx.measurement.read_bins import declared_read_bins
