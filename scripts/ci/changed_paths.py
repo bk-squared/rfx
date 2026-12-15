@@ -138,6 +138,14 @@ def is_code_path(path: str) -> bool:
     return False
 
 
+def is_pytest_file(path: str) -> bool:
+    """Match pytest discovery in tests/, including files outside the test-only reduction."""
+    name = path.rsplit("/", 1)[-1]
+    return path.startswith("tests/") and name.endswith(".py") and (
+        name.startswith("test_") or name.endswith("_test.py")
+    )
+
+
 def is_test_file(path: str) -> bool:
     target = normalize(path)
     return target.startswith("tests/") and fnmatch.fnmatch(target.rsplit("/", 1)[-1], "test_*.py")

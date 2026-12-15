@@ -14,8 +14,10 @@ from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 
 try:
+    from scripts.ci.changed_paths import is_pytest_file as is_test_file
     from scripts.ci.source_scan import scan_source
 except ModuleNotFoundError:
+    from changed_paths import is_pytest_file as is_test_file
     from source_scan import scan_source
 
 MAX_FILE_SECONDS = 400
@@ -39,11 +41,6 @@ CONTRACT_DIR = "tests/contracts/"
 PACKAGE_TEST_ROOT = "tests/unit/"
 # Locks and closed-form oracles pin numbers a user receives; any rfx/ change runs them.
 ALWAYS_ON_TEST_DIRS = ("tests/oracle/", "tests/locks/")
-
-
-def is_test_file(path: str) -> bool:
-    name = PurePosixPath(path)
-    return path.startswith("tests/") and name.name.startswith("test_") and name.suffix == ".py"
 
 
 def whole_file_seconds(durations: Mapping[str, float]) -> dict[str, float]:
@@ -368,6 +365,13 @@ def select_tests(
     )
 
 
+def resolve_commit(root: Path, ref: str) -> str:
+    return subprocess.check_output(
+        ["git", "rev-parse", "--verify", "--end-of-options", f"{ref}^{{commit}}"],
+        cwd=root, text=True,
+    ).strip()
+
+
 def changed_paths(base: str, head: str | None, root: Path) -> list[str]:
     """Compare merge-base to head, or to the working tree including untracked files."""
     def git(*args: str) -> str:
@@ -434,6 +438,18 @@ def main() -> int:
                 print(path)
         return 0
     root = Path(subprocess.check_output(["git", "rev-parse", "--show-toplevel"], text=True).strip())
+    if args.head is not None:
+        try:
+            requested = resolve_commit(root, args.head)
+            checkout = resolve_commit(root, "HEAD")
+        except subprocess.CalledProcessError:
+            parser.error(f"could not resolve --head {args.head!r} or the checkout to a commit")
+        if requested != checkout:
+            parser.error(
+                f"--head resolves to {requested}, but the checkout is at {checkout}. "
+                "Check out the requested head or omit --head to use the working tree."
+            )
+        args.head = requested
     paths = changed_paths(args.base, args.head, root)
     result = select_tests(
         paths, read_test_sources(root),
