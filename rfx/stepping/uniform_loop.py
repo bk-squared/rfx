@@ -27,7 +27,7 @@ from rfx.measurement import init_uniform_records, uniform_records
 from dataclasses import replace
 from typing import Callable, NamedTuple
 from rfx._internal import _realized, _grid_metric
-from rfx.measurement.plane_records import init_plane_records
+from rfx.measurement.plane_records import init_plane_records, plane_time_records
 from rfx.measurement.coax_port import init_coax_records, coax_records
 
 import jax
@@ -691,8 +691,8 @@ def run(
         lumped_port_sparams=final_lumped_sparams,
         coax_sparam_accs=final_carry.get("coax_sparam_accs"),
         sparam_time_records=uniform_records(final_carry, _step_ctx, int(final_carry["fdtd"].step) if stop_fn is not None else None) + coax_records(final_carry, measurement, int(final_carry["fdtd"].step) if stop_fn is not None else None),
-        dft_time_records=tuple(r[:int(final_carry["fdtd"].step)] if stop_fn is not None else r
-                                for r in final_carry.get("dft_time_records", ()) if r is not None),
+        dft_time_records=plane_time_records(
+            final_carry, end=(lambda: int(final_carry["fdtd"].step)) if stop_fn is not None else None),
         snapshots=snapshots,
         ntff_box=ntff,
         grid=grid,
@@ -1237,7 +1237,7 @@ def run_until_decay(
         lumped_port_sparams=final_lumped_sparams,
         coax_sparam_accs=carry.get("coax_sparam_accs"),
         sparam_time_records=uniform_records(carry, _step_ctx, actual_steps) + coax_records(carry, measurement, actual_steps),
-        dft_time_records=tuple(r[:actual_steps] for r in carry.get("dft_time_records", ()) if r is not None),
+        dft_time_records=plane_time_records(carry, end=lambda: actual_steps),
         snapshots=snapshots,
         ntff_box=ntff,
         grid=grid,

@@ -34,6 +34,12 @@ def update_plane_records(records, samples, step):
                  if record is not None else None for i, record in enumerate(records))
 
 
+def plane_time_records(carry, *, end=None):
+    """Keep selected slots in plane order, resolving the end only for retained slices."""
+    return tuple(record if end is None else record[:end()]
+                 for record in carry.get("dft_time_records", ()) if record is not None)
+
+
 def named_plane_records(sim, records):
     """Package the selected arrays without truncating or shifting plane names."""
     entries = [entry for entry, selected in zip(
