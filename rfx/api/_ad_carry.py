@@ -118,6 +118,8 @@ def read_carry(sim, grid, n_steps, *, design_box, design, shape, checkpoint,
                                   dtype=str(leaf.dtype), bytes=math.prod(leaf.shape) * leaf.dtype.itemsize,
                                   carry_index=index))
         return saved, excluded, warnings
+    except TimeoutError:
+        raise
     except Exception as error:
         raise ADMemoryUnavailable(f"AD memory carry could not be read: {error}") from error
 
