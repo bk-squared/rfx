@@ -18,6 +18,16 @@ _LONE_PROBE_NOTE = (
     "from signal)")
 
 
+def coax_settling_channels(voltages, plane_count, probe_samples, *, msl_voltages=()):
+    """Order plane voltages before field probes, omitting probes without voltages."""
+    channels = [(f"coax/plane{i}/V", voltages[:, i])
+                for i in range(plane_count)] if voltages is not None else []
+    channels.extend((f"msl/plane{i}/V", samples) for i, samples in enumerate(msl_voltages))
+    if channels:
+        channels.extend((f"probe{i}", probe_samples[:, i]) for i in range(probe_samples.shape[1]))
+    return channels
+
+
 def settling_db_from_named_records(named_records, *, dt=None, freqs=None,
                                    freq_max=None, source_end_index=None,
                                    record_noun="port records", return_detail=False,

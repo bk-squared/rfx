@@ -17,6 +17,7 @@ they do not run at import time.
 
 from __future__ import annotations
 
+from rfx.measurement.settling import coax_settling_channels
 from rfx.measurement.calculator_drive import calculator_drive
 from rfx.measurement.calculator_plan import coax_plane_voltages
 from rfx.sparams._coax_plane_measurement import coax_plane_measurement
@@ -881,10 +882,7 @@ def compute_coaxial_two_port(
                 source_end = injection_end(len(ts), grid.dt, records=witness_probes, grid=grid,
                                            sources=spec.electric_sources, mag_sources=spec.magnetic_sources)
                 voltages = coax_plane_voltages(result, owner)
-                _channels = [(f"coax/plane{pi}/V", voltages[:, pi])
-                             for pi in range(len(all_probes_z))] if voltages is not None else []
-                if _channels:
-                    _channels.extend((f"probe{i}", ts[:, i]) for i in range(ts.shape[1]))
+                _channels = coax_settling_channels(voltages, len(all_probes_z), ts)
                 settling_db[drive_idx], settling_details[drive_idx] = settling_db_from_named_records(
                     _channels, source_end_index=source_end, scale_groups=_settling_groups.coax_voltage_groups(_channels, witness_probes, n_bot),
                     dt=result.dt, freqs=freqs, freq_max=self._freq_max, return_detail=True,
@@ -1405,15 +1403,11 @@ def compute_coax_msl_transition(
             if _plane_records and len(_plane_records) == len(xs_sorted):
                 _plane_records = (None,) * n_coax_planes + tuple(_plane_records)
             voltages = coax_plane_voltages(result, owner)
-            _channels = [(f"coax/plane{pi}/V", voltages[:, pi])
-                         for pi in range(len(probes_coax))] if voltages is not None else []
-            if _plane_records:
-                _channels.extend((f"msl/plane{pi}/V", np.asarray(msl_modal_voltage(
-                    _plane_records[n_coax_planes+pi], j_centre=j_centre_msl,
-                    k_lo=k_lo_msl, k_hi=k_trace_lo, dz_arr=dz_arr, dtype=_complex_dtype)))
-                    for pi in range(len(xs_sorted)))
-            if _channels:
-                _channels.extend((f"probe{i}", ts[:, i]) for i in range(ts.shape[1]))
+            msl_voltages = (np.asarray(msl_modal_voltage(
+                _plane_records[n_coax_planes+pi], j_centre=j_centre_msl,
+                k_lo=k_lo_msl, k_hi=k_trace_lo, dz_arr=dz_arr, dtype=_complex_dtype))
+                for pi in range(len(xs_sorted))) if _plane_records else ()
+            _channels = coax_settling_channels(voltages, len(probes_coax), ts, msl_voltages=msl_voltages)
             settling_db[drive_idx], settling_details[drive_idx] = settling_db_from_named_records(
                 _channels, source_end_index=source_end, scale_groups=_settling_groups.coax_voltage_groups(_channels, witness_probes),
                 dt=result.dt, freqs=freqs_arr, freq_max=self._freq_max, return_detail=True,

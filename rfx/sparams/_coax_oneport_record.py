@@ -40,6 +40,7 @@ def run_reflection_record(grid, materials, n_steps, *, spec, conductors, cpml_ax
     if eps_scale is None:
         ts = np.asarray(result.time_series)
         if ts.ndim == 2 and ts.shape[0] >= 10 and ts.shape[1] == len(witness_probes):
+            from rfx.measurement.settling import coax_settling_channels
             from rfx.measurement.record_end import injection_end, echo_delay_bound
             from rfx.sources.waveguide_port import settling_db_from_named_records
 
@@ -48,10 +49,7 @@ def run_reflection_record(grid, materials, n_steps, *, spec, conductors, cpml_ax
                 sources=spec.electric_sources, mag_sources=spec.magnetic_sources,
             )
             voltages = coax_plane_voltages(result, owner)
-            channels = [(f"coax/plane{pi}/V", voltages[:, pi])
-                        for pi in range(len(probes_z))] if voltages is not None else []
-            if channels:
-                channels.extend((f"probe{i}", ts[:, i]) for i in range(ts.shape[1]))
+            channels = coax_settling_channels(voltages, len(probes_z), ts)
             settling_db, settling_witness = settling_db_from_named_records(
                 channels, source_end_index=source_end, dt=result.dt,
                 scale_groups={**{f"coax/plane{pi}/V": "coax/V" for pi in range(len(probes_z))},
