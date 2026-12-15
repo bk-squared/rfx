@@ -24,14 +24,14 @@ _pole_contributions = partial(_record_pole_contributions, identification=_IDENTI
 
 def tail_share_witness(records, dt, source_end, freqs, *, freq_max, rounding_groups=None,
                        _record_results=None, known_drives=None, n_record=None,
-                       scale_groups=None, _channel_labels=None, reader=None, _channel_bins=None,
+                       scale_groups=None, _channel_labels=None, reader=None, _modal_read=None,
                        echo_bound: Mapping[str, float | str | None] | None = None):
     """Delegate the record-end rule, retaining the identity reader by default."""
     result = record_end_error(
         records, dt, source_end, freqs, identification=_IDENTIFICATION, freq_max=freq_max,
         rounding_groups=rounding_groups, _record_results=_record_results,
         known_drives=known_drives, n_record=n_record, scale_groups=scale_groups,
-        _channel_labels=_channel_labels, reader=reader, _channel_bins=_channel_bins)
+        _channel_labels=_channel_labels, reader=reader, _modal_read=_modal_read)
     from rfx.measurement.record_end import with_echo_bound
     _, detail = with_echo_bound(result.db, result._asdict(), echo_bound, dt)
     return result._replace(**{key: value for key, value in detail.items() if key in result._fields})
@@ -165,7 +165,14 @@ def combine_witness_details(*rows):
     if not required:
         return {**rows[0], 'runs': rows}
     missing = [row for row in required if row['status'] in {'absent', 'undetermined'}]
-    worst = missing[0] if missing else max(required, key=lambda row: row['db'])
+    incomplete = [row for row in missing if not row.get('modal_growth_only')]
+    failures = [row for row in required if row['status'] == 'fail']
+    if incomplete:
+        worst = incomplete[0]
+    elif failures:
+        worst = max(failures, key=lambda row: row['db'])
+    else:
+        worst = missing[0] if missing else max(required, key=lambda row: row['db'])
     return {**worst, 'reason': '; '.join(row['reason'] for row in missing),
             'growing_poles': merge_growing_poles(*(row.get('growing_poles', ()) for row in rows)),
             'undamped_poles': merge_undamped_poles(*(row.get('undamped_poles', ()) for row in rows)),

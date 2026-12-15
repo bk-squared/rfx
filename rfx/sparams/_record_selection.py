@@ -169,7 +169,7 @@ def _combine_rows(rows, bins):
         return np.where(active, values.max(axis=0), 0.), active, values.argmax(axis=0)
 
     def worst(values, active):
-        if not active.any():
+        if not active.any() or detail.get('modal_growth_only'):
             return None
         if np.any(values) or detail['status'] in {'pass', 'fail'}:
             return float(bins[np.argmax(np.where(active, values, -np.inf))])

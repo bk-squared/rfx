@@ -1,5 +1,7 @@
 """Frequency coordinates of the outputs read from a time record."""
 
+from dataclasses import dataclass, field
+
 import numpy as np
 
 from rfx.core.jax_utils import is_tracer
@@ -84,3 +86,63 @@ def eligible_values(row, key):
     if values.size and 'eligible_per_bin' in row:
         return values[row['eligible_per_bin']]
     return values
+
+
+@dataclass
+class ModalRead:
+    """Delivered channel masks and a separate check for evanescent growth."""
+
+    bins: dict
+    cutoffs: dict
+    repeated: list = field(default_factory=list)
+
+    def window(self, names, active, y, scale, groups, dt):
+        from rfx.measurement.record_end import _MINUS_40_DB_AMPLITUDE as limit
+        from rfx.measurement.ringdown_tail import plain_dft
+
+        cutoff = np.array([self.cutoffs[name] for name in names])
+        evidence = []
+
+        def observe(pole, samples):
+            frequency = float(abs(pole.imag) / (2 * np.pi))
+            below = active & (frequency < cutoff)
+            if not below.any():
+                return
+            denominator = np.abs(plain_dft(y, dt, [frequency])[0])
+            physical = denominator * scale
+            peak = physical.copy()
+            for columns in groups.values():
+                peak[columns] = physical[columns].max()
+            eligible = below & (physical >= limit * peak) & (denominator > 0)
+            term = np.abs(plain_dft(samples, dt, [frequency])[0])
+            with np.errstate(divide='ignore', invalid='ignore'):
+                share = term / denominator
+            for col in np.flatnonzero(eligible & np.isfinite(share) & (share > limit)):
+                evidence.append((names[col], dict(
+                    frequency_hz=frequency, growth_per_step=float(pole.real * dt),
+                    max_share=float(share[col]), rule='discarded growing')))
+
+        return observe, evidence
+
+    def match(self, first, second):
+        from rfx.measurement.record_end import same_growing_pole
+
+        for name, a in first:
+            for other, b in second:
+                if name == other and same_growing_pole(a, b):
+                    self.repeated.extend((a, b))
+
+    def apply(self, db, detail):
+        from rfx.measurement.record_end import merge_growing_poles
+
+        if not self.repeated:
+            return db, detail
+        detail['growing_poles'] = merge_growing_poles(detail['growing_poles'], self.repeated)
+        reason = 'repeated growing term below modal cutoff in both identification windows'
+        detail['reason'] = '; '.join(filter(None, (detail['reason'], reason)))
+        if detail['status'] == 'pass':
+            db = float('nan')
+            detail.update(status='undetermined', db=db, worst_freq_hz=None, modal_growth_only=True)
+            if detail.get('status_per_entry'):
+                detail['status_per_entry'] = dict.fromkeys(detail['status_per_entry'], 'undetermined')
+        return db, detail

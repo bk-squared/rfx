@@ -606,7 +606,7 @@ class IdentificationOps:
     _fit_residue_domain: Callable | None = None
 
 
-def _pole_contributions(model, series, bins, denominator, record_s, *, identification: IdentificationOps, growth=None, growing_poles=None):
+def _pole_contributions(model, series, bins, denominator, record_s, *, identification: IdentificationOps, growth=None, growing_poles=None, observe=None):
     """Return per-bin maxima and collect above-bar growing poles when requested."""
     from rfx.measurement.ringdown_tail import plain_dft
 
@@ -660,10 +660,19 @@ def _pole_contributions(model, series, bins, denominator, record_s, *, identific
             samples = np.exp((time - time[-1]) * model.s_growing[k])[:, None] * joint[k]
             with np.errstate(divide='ignore', invalid='ignore'):
                 ratio = np.abs(plain_dft(samples, model.dt, bins)) / denominator
+            if observe is not None:
+                observe(model.s_growing[k], samples)
             collect(model.s_growing[k], np.max(ratio), rule)
             value = np.maximum(value, np.max(ratio, axis=1))
         values[rule] = value
     return values
+
+
+def same_growing_pole(pole, member):
+    f1, f2 = abs(pole['frequency_hz']), abs(member['frequency_hz'])
+    g1, g2 = pole['growth_per_step'], member['growth_per_step']
+    return (abs(f1 - f2) <= 1e-4 * max(f1, f2)
+            and abs(g1 - g2) <= 1e-2 * max(g1, g2))
 
 
 def _group_growing_poles(poles):
@@ -680,10 +689,7 @@ def _group_growing_poles(poles):
         matches = []
         for index, group in enumerate(groups):
             for member in group:
-                f1, f2 = abs(pole['frequency_hz']), abs(member['frequency_hz'])
-                g1, g2 = pole['growth_per_step'], member['growth_per_step']
-                if (abs(f1 - f2) <= 1e-4 * max(f1, f2)
-                        and abs(g1 - g2) <= 1e-2 * max(g1, g2)):
+                if same_growing_pole(pole, member):
                     matches.append(index)
                     break
         members = [pole]
@@ -737,7 +743,7 @@ class TailShareWitness(NamedTuple):
 def _channel_tail_witness(records, dt, source_end, freqs, *, identification: IdentificationOps, freq_max, rounding_groups=None,
                        _record_results=None, known_drives=None, n_record=None,
                        scale_groups=None, _channel_labels=None, _tails=None,
-                       _window_starts=None, _channel_bins=None):
+                       _window_starts=None, _modal_read=None):
     """Judge per-bin pole tails by agreement between two source-free windows.
 
     ``rounding_groups`` names co-located same-kind records whose peaks share
@@ -877,8 +883,8 @@ def _channel_tail_witness(records, dt, source_end, freqs, *, identification: Ide
             for columns in columns_by_key.values():
                 group_scale[:, columns] = raw_dft[:, columns].max(axis=1)[:, None]
             dropped = raw_dft < _MINUS_40_DB_AMPLITUDE * group_scale
-            eligible = (np.column_stack([_channel_bins[name] for name in channel_names])
-                        if _channel_bins is not None else True)
+            eligible = (np.column_stack([_modal_read.bins[name] for name in channel_names])
+                        if _modal_read is not None else True)
             dropped &= eligible
             kept_count += np.sum(eligible & ~dropped, axis=1)
             for k in range(len(bins)):
@@ -898,6 +904,7 @@ def _channel_tail_witness(records, dt, source_end, freqs, *, identification: Ide
 
             main, main_series, main_denom, main_horizon = identify_window(start, n)
             other, other_series, other_denom, other_horizon = identify_window(check_start, check_stop)
+            modal_windows = []
             for model, series, window_denom, horizon_denom in (
                     (main, main_series, main_denom, main_horizon),
                     (other, other_series, other_denom, other_horizon)):
@@ -911,7 +918,15 @@ def _channel_tail_witness(records, dt, source_end, freqs, *, identification: Ide
                     reasons.append(f"{label}: growing-pole judge {growth_status.status}: {growth_status.reason}")
                 undamped_poles.extend(undamped_rows(
                     model, n * dt, channel_names, growth_status.unresolved_tail_bound, _static_pole))
-                for rule, value in _pole_contributions(model, series, bins, window_denom, n*dt, identification=identification, growth=growth, growing_poles=growing_poles).items():
+                observe = None
+                if _modal_read is not None:
+                    observe, evidence = _modal_read.window(
+                        channel_names, np.isfinite(horizon_denom).any(axis=0),
+                        y, scale, columns_by_key, dt)
+                    modal_windows.append(evidence)
+                for rule, value in _pole_contributions(
+                        model, series, bins, window_denom, n*dt, identification=identification,
+                        growth=growth, growing_poles=growing_poles, observe=observe).items():
                     contributions[rule] = np.maximum(contributions.get(rule, np.zeros(len(bins))), value)
                     if rule == "kept non-static growing":
                         continue
@@ -920,6 +935,9 @@ def _channel_tail_witness(records, dt, source_end, freqs, *, identification: Ide
                         reasons.append(
                             f"{label}: {rule} pole at read bin {bins[k]:.12g} Hz; "
                             f"identification-window term DFT / whole-record DFT = {value[k]:.12g} {comparison}")
+            if _modal_read is not None:
+                _modal_read.match(*modal_windows)
+
             def resolved_nonstatic(model):
                 classes = pole_classes(model)
                 keep = np.array([classes[k] != 0 and not _static_pole(model.pole(k), n*dt, 1e-6)
@@ -1008,7 +1026,7 @@ def settling_verdict(settling_db) -> str:
 def record_end_error(records, dt, source_end, freqs, *, identification: IdentificationOps, freq_max,
                      rounding_groups=None, _record_results=None, known_drives=None,
                      n_record=None, scale_groups=None, _channel_labels=None, reader=None,
-                     _channel_bins=None):
+                     _modal_read=None):
     """One record-end rule, with an identity or linear/ratio quantity reader.
 
     Reader entries contain one linear operand, or (b, a) for a ratio. Each
@@ -1033,7 +1051,7 @@ def record_end_error(records, dt, source_end, freqs, *, identification: Identifi
         rounding_groups=rounding_groups if reader is None else None,
         _record_results=_record_results, known_drives=known_drives,
         n_record=n_record, scale_groups=scale_groups, _channel_labels=_channel_labels,
-        _tails=tails, _window_starts=windows, _channel_bins=_channel_bins)
+        _tails=tails, _window_starts=windows, _modal_read=_modal_read)
     result = result._replace(tails_per_channel={k: v[0] for k, v in tails.items()},
                              second_tails_per_channel={k: v[1] for k, v in tails.items()},
                              window_starts=windows)

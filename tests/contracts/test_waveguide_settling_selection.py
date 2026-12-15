@@ -184,3 +184,18 @@ def test_device_and_reference_can_limit_different_bins_of_one_column():
     assert dev['share_per_bin'][0] == 0 and ref['share_per_bin'][1] < .01
     assert (column['share_per_bin'] > .01).all()
     np.testing.assert_array_equal(column['eligible_per_port']['port0'], [False, True])
+
+
+def test_normalization_growth_cannot_hide_a_delivered_failure():
+    from rfx.sparams._record_selection import _combine_rows
+
+    bins = np.array([BETWEEN, ABOVE])
+    delivered = dict(status='fail', db=-20., share_per_bin=np.array([0., .1]),
+                     error_per_bin=np.zeros(2), reason='')
+    growth = dict(status='undetermined', db=np.nan, modal_growth_only=True,
+                  share_per_bin=np.array([0., .001]), error_per_bin=np.zeros(2),
+                  reason='growth below cutoff')
+    for pair in ((growth, delivered), (delivered, growth)):
+        report = _combine_rows(pair, bins)
+        assert report['status'] == 'fail'
+        assert report['worst_freq_hz'] == ABOVE
