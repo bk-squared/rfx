@@ -184,7 +184,6 @@ def run_uniform(
     sources = PortSourceQueue(preparation=preparation)
     mag_sources = []
     probes = []
-    dft_planes = []
     waveguide_ports = []
     periodic = None
     cpml_axes = "xyz"
@@ -427,29 +426,10 @@ def run_uniform(
     for pe in (*sim._probes, *read_ringdown_probes(sim._probes, "runners/uniform.py")):
         probes.append(_simulation.make_probe(grid, pe.position, pe.component))
 
-    axis_to_index = {"x": 0, "y": 1, "z": 2}
-    for pe in sim._dft_planes:
-        axis_idx = axis_to_index[pe.axis]
-        plane_pos = [0.0, 0.0, 0.0]
-        plane_pos[axis_idx] = pe.coordinate
-        grid_index = grid.position_to_index(tuple(plane_pos))[axis_idx]
-        from rfx.measurement import default_frequency_grid
-        freqs_arr = (
-            pe.freqs
-            if pe.freqs is not None
-            else default_frequency_grid(sim._freq_max, pe.n_freqs)
-        )
-        dft_planes.append(
-            init_dft_plane_probe(
-                axis=axis_idx,
-                index=grid_index,
-                component=pe.component,
-                freqs=freqs_arr,
-                grid_shape=grid.shape,
-                dft_total_steps=sizing_n,
-                region=getattr(sim, "_dft_plane_regions", {}).get(pe.name),
-            )
-        )
+    from rfx.measurement.setup import build_runner_planes
+    dft_planes = build_runner_planes(
+        sim, grid, sizing_n, position_to_index=grid.position_to_index,
+        init_probe=init_dft_plane_probe)
 
     if sim._waveguide_ports:
         from rfx.preflight.waveguide import resolve_shared_waveguide_port_freqs, resolve_waveguide_port_freqs

@@ -827,29 +827,10 @@ def run_nonuniform_path(sim, *, diagnostics=(), n_steps, compute_s_params=None, 
     dft_plane_probes = []
     if sim._dft_planes:
         from rfx.probes.probes import init_dft_plane_probe
-        axis_to_index = {"x": 0, "y": 1, "z": 2}
-        for pe in sim._dft_planes:
-            axis_idx = axis_to_index[pe.axis]
-            plane_pos = [0.0, 0.0, 0.0]
-            plane_pos[axis_idx] = pe.coordinate
-            grid_index = pos_to_nu_index(grid, tuple(plane_pos))[axis_idx]
-            from rfx.measurement import default_frequency_grid
-            freqs_arr = (
-                pe.freqs
-                if pe.freqs is not None
-                else default_frequency_grid(sim._freq_max, pe.n_freqs)
-            )
-            dft_plane_probes.append(
-                init_dft_plane_probe(
-                    axis=axis_idx,
-                    index=grid_index,
-                    component=pe.component,
-                    freqs=freqs_arr,
-                    grid_shape=(grid.nx, grid.ny, grid.nz),
-                    dft_total_steps=sizing_n,
-                    region=getattr(sim, "_dft_plane_regions", {}).get(pe.name),
-                )
-            )
+        from rfx.measurement.setup import build_runner_planes
+        dft_plane_probes = build_runner_planes(
+            sim, grid, sizing_n, position_to_index=lambda pos: pos_to_nu_index(grid, pos),
+            init_probe=init_dft_plane_probe)
 
     flux_monitor_objs = build_flux_monitor_cfgs_nu(sim, grid, sizing_n)
 
