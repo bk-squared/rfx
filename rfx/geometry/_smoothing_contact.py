@@ -14,6 +14,11 @@ from rfx.core.jax_utils import is_tracer
 from rfx.geometry.csg import Box, Cylinder
 
 
+def _coordinate(value):
+    """Promote the represented value before any concrete bound arithmetic."""
+    return value if is_tracer(value) else float(value)
+
+
 class Plane(NamedTuple):
     lower: Any
     upper: Any
@@ -21,6 +26,15 @@ class Plane(NamedTuple):
     after: Any
     minus: Any
     plus: Any
+
+    def offset(self, xp, raw, index):
+        """Bound minus sample, retaining the derivative of the moving bound."""
+        hit = (self.lower, self.upper)[index]
+        adjacent = xp.where(self.before[index], -self.minus, self.plus) / 2
+        value = xp.where(hit, 0., adjacent)
+        if xp is jnp:
+            value = jax.lax.stop_gradient(value) + (raw - jax.lax.stop_gradient(raw))
+        return xp.where(hit | self.before[index] | self.after[index], value, raw)
 
     def distance(self, xp, raw, delta, half):
         """Replace cancellation at the face or its adjacent staggered sample."""
@@ -113,13 +127,15 @@ class ContactGrid:
         elif isinstance(shape, Cylinder):
             axis = 'xyz'.index(shape.axis)
             axes = (axis,)
-            low, high = shape.bounding_box()
+            center = tuple(map(_coordinate, shape.center))
+            radius = _coordinate(shape.radius)
+            low, high = Cylinder(center, radius, _coordinate(shape.height), shape.axis).bounding_box()
             b, c = (a for a in range(3) if a != axis)
             x, y = (self._local(a, self._line(a, component == a, image[a])) for a in (b, c))
-            cx, cy = shape.center[b], shape.center[c]
-            xp = jnp if any(map(is_tracer, (x, y, cx, cy, shape.radius))) else np
+            cx, cy = center[b], center[c]
+            xp = jnp if any(map(is_tracer, (x, y, cx, cy, radius))) else np
             x, y = xp.asarray(x), xp.asarray(y)
-            wall = xp.sqrt((x - cx)**2 + (y - cy)**2) == shape.radius
+            wall = xp.sqrt((x - cx)**2 + (y - cy)**2) == radius
             wall = xp.where(y == cy, (x == low[b]) | (x == high[b]), wall)
             wall = xp.where(x == cx, (y == low[c]) | (y == high[c]), wall)
             if xp is np and not wall.any():

@@ -87,9 +87,14 @@ def assert_bytes(expected, actual):
         assert (a.dtype, a.shape, np.asarray(a).tobytes()) == (b.dtype, b.shape, np.asarray(b).tobytes())
 
 
-@pytest.mark.parametrize('offset', [.25, 1e-9])
-def test_off_plane_uses_uncorrected_arithmetic(monkeypatch, offset):
-    """The static inset can disappear in float32 even in a permittivity JVP."""
+@pytest.mark.parametrize('offset, expected', [
+    (.25, [[1.57219255, 3.675, 3.674995, .24999955],
+           [1.8381666, 3.1836734, 3.183669, .055532224]]),
+    (1e-9, [[1.7278912, 6.35, 6.3499947, .49999946],
+            [1.8381666, 11.7, 11.699941, .9999894]]),
+])
+def test_off_plane_uses_uncorrected_arithmetic(monkeypatch, offset, expected):
+    """Parent 4df0169b0, Ex and Ez near the hole, including a sub-float32 inset."""
     from rfx.geometry._smoothing_contact import ContactGrid
 
     grid, shapes = drawing(offset, inset=.25)
@@ -104,8 +109,67 @@ def test_off_plane_uses_uncorrected_arithmetic(monkeypatch, offset):
 
     with jax.enable_x64(False):
         actual = evaluate()
+        full, host, (value, tangent) = actual
+        outputs = (full, host, value, tangent)
+        edges = [[a[0][9, 7, 7] for a in outputs], [a[2][8, 8, 7] for a in outputs]]
+        np.testing.assert_array_equal(edges, np.asarray(expected, np.float32))
         monkeypatch.setattr(ContactGrid, 'contact', lambda *args: None)
         assert_bytes(evaluate(), actual)
+
+
+def test_concrete_jax_radius_off_plane():
+    """The represented radius exceeds 3h, even while tracing the permittivity."""
+    h = 1.5e-5
+    grid = Grid(1e9, (8*h,)*3, dx=h, cpml_layers=0)
+    glass = Cylinder((h, h, 4.13*h), jnp.float32(3*h), 12.01*h)
+    cap = Cylinder((4.1*h, 4.12*h, 2.6*h), 10.13*h, 4.02*h)
+
+    def sample(eps):
+        return compute_smoothed_eps(grid, [(glass, eps), (cap, 3.)], dtype=np.float32)[2][4, 1, 4]
+
+    with jax.enable_x64(False):
+        value, tangent = jax.jvp(sample, (9.,), (1.,))
+        np.testing.assert_array_equal([sample(9.), value, tangent],
+                                      np.float32([4.0540543, 4.0540533, .07913314]))
+        np.testing.assert_allclose(jax.jit(sample)(9.), value, rtol=0, atol=9*np.spacing(np.float32(value)))
+
+
+def test_isolated_graded_face_weights():
+    h = 2.**-10
+    dz = h*np.array([1., 1., .75, 1.25, 1., 1., 1.25, .75, 1., 1.])
+    grid = make_nonuniform_grid((6*h, 6*h), dz, h, cpml_layers=0, cpml_axes='')
+    z = coords_from_nonuniform_grid(grid).z
+    slab = Box((-1., -1., z[3]), (1., 1., z[7]))
+    yee = compute_smoothed_eps_nonuniform(grid, [(slab, 10.)], background_eps=2., dtype=np.float32)
+    for component in yee[:2]:
+        np.testing.assert_allclose(component[3, 3, np.array([3, 7])], (.75*2 + 1.25*10)/2)
+
+
+def test_contact_beyond_ex_support_preserves_harmonic_mean():
+    h = 2.**-10
+    grid = Grid(1e9, (8*h,)*3, dx=h, cpml_layers=0)
+    layer = Box((-1.,)*3, (3.75*h, 1., 1.))
+    far = Box((4.125*h, -1., 3*h), (1.,)*3)
+    main = Box((-1.,)*3, (3.5*h, 1., 1.))
+    shapes = [(layer, 2.), (far, 8.), (main, 4.)]
+    ex = compute_smoothed_eps(grid, shapes, background_eps=10., dtype=np.float32)[0]
+    np.testing.assert_allclose(ex[3, 3, 3], 1/(.5/4 + .25/2 + .25/10))
+
+
+def test_node_to_centre_interval_in_permittivity_jvp():
+    h = 1.5e-5
+    grid = Grid(1e9, (3*h, 3*h, 150*h), dx=h, cpml_layers=0)
+    low = coords_from_uniform_grid(grid).z[140]
+    slab = Box((-.1, -.1, low), (.1, .1, low+h/2))
+
+    def sample(eps):
+        return compute_smoothed_eps(grid, [(slab, eps)], dtype=np.float32)[2][1, 1, 140]
+
+    with jax.enable_x64(False):
+        host = sample(4.)
+        value, tangent = jax.jvp(sample, (4.,), (1.,))
+        np.testing.assert_allclose(host, 1.6)
+        np.testing.assert_array_max_ulp(np.asarray([value, tangent]), np.float32([host, .08]), maxulp=9)
 
 
 def test_graded_face_weights():
@@ -156,3 +220,15 @@ def test_wall_generator_under_a_cap(x, y):
     shapes = [(glass, 9.), (cap, 3.)]
     yee = compute_smoothed_eps(grid, shapes, dtype=np.float32)
     np.testing.assert_allclose(yee[2][4, 4, 4], 1/(.5/3 + .5/5), rtol=1e-6)
+
+
+@pytest.mark.parametrize('reverse', [False, True])
+def test_opposing_oblique_generators_under_a_cap(reverse):
+    h = 2.**-10
+    grid = Grid(1e9, (8*h,)*3, dx=h, cpml_layers=0)
+    pair = [(Cylinder(((4-3*s)*h, (4-4*s)*h, 4*h), 5*h, 12*h), eps)
+            for s, eps in ((1, 9.), (-1, 5.))]
+    cap = Cylinder((4*h, 4*h, 2.5*h), 10*h, 4*h)
+    shapes = (pair[::-1] if reverse else pair) + [(cap, 3.)]
+    yee = compute_smoothed_eps(grid, shapes, dtype=np.float32)
+    np.testing.assert_allclose(yee[2][4, 4, 4], 1/(.5/3 + .5/7), rtol=1e-6)
