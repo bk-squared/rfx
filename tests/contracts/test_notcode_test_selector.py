@@ -331,6 +331,8 @@ def test_test_only_selects_changed_files_and_literal_contract_readers(tmp_path):
     (["tests/contracts/test_notcode_test_selector.py"], "pull_request", "feature/tests", True),
     (["tests/deleted/test_removed.py"], "pull_request", "feature/tests", True),
     (["tests/unit/test_a.py", "tests/conftest.py"], "pull_request", "feature/tests", False),
+    (["tests/unit/test_a.py", "docs/public/run/memory-and-speed.mdx"], "pull_request", "feature/tests", False),
+    (["tests/unit/test_a.py", "docs/guides/sparameter_support_matrix.json"], "pull_request", "feature/tests", False),
     (["tests/unit/test_a.py", "pyproject.toml"], "pull_request", "feature/tests", False),
     (["tests/unit/test_a.py"], "pull_request", "merge-train/batch", False),
     (["docs/index.md"], "pull_request", "merge-train/batch", False),
