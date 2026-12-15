@@ -192,6 +192,43 @@ def test_duration_regeneration_splits_with_the_prices_the_fast_suite_splits_with
     assert "--clean-durations" in words, "regen fast would upload the seeded prices as measurements"
 
 
+@pytest.mark.parametrize("lane", ["fast", "slow"])
+def test_duration_upload_requires_a_successful_seed_and_a_real_change(tmp_path, lane):
+    steps = load(WORKFLOW_DIR / "regen-durations.yml")["jobs"][lane]["steps"]
+    measure, compare, upload = steps[-3:]
+    seed = ".test_durations" if lane == "fast" else ".test_durations_weekly"
+    (tmp_path / seed).write_text('{"case": 1}')
+    candidate = tmp_path / upload["with"]["path"].replace("${{ matrix.group }}", "1")
+    runner = tmp_path / "runner"
+    env = {"PATH": os.environ["PATH"], "RUNNER_TEMP": str(runner)}
+
+    def run(step, setup=""):
+        command = step["run"].replace("${{ matrix.group }}", "1")
+        return subprocess.run(["bash", "-e", "-c", setup + command], cwd=tmp_path, env=env).returncode
+
+    unchanged = "pytest() { return 1; }\n"
+    assert run(measure, unchanged) != 0
+    runner.mkdir()
+    assert run(measure, unchanged) == 0
+    assert run(compare) != 0
+    changed = """pytest() {
+        while [ "$#" -gt 1 ]; do
+            if [ "$1" = --durations-path ]; then
+                echo '{"case": 2}' > "$2"
+                return 1
+            fi
+            shift
+        done
+        return 1
+    }
+    """
+    assert run(measure, changed) == 0
+    assert candidate.read_text().strip() == '{"case": 2}'
+    assert run(compare) == 0
+    runner.rename(tmp_path / "unavailable")
+    assert run(compare) != 0
+
+
 def test_the_fast_suite_uses_only_python_311_on_both_events() -> None:
     matrix = load(PR_TESTS)["jobs"]["fast-suite"]["strategy"]["matrix"]
     assert matrix == {"python-version": ["3.11"], "group": list(range(1, 21))}
