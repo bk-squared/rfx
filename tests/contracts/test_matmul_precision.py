@@ -193,7 +193,7 @@ def test_current_moment_monitor_and_its_far_field():
     from rfx import Simulation, current_moment_far_field
     sim = Simulation(freq_max=12e9, domain=(12e-3, 12e-3, 12e-3), dx=1e-3,
                      boundary="cpml", cpml_layers=6)
-    sim.add_source((6e-3, 6e-3, 6e-3), "ex")
+    sim.add_source((6e-3, 6e-3, 6e-3), "ex", amplitude_kind="current")
     sim.add_current_moment_monitor((2e-3, 2e-3, 2e-3), (10e-3, 10e-3, 10e-3),
                                    block_size=4e-3, freqs=np.array([4e9, 5e9]))
     theta, phi = np.array([0.3, 1.2]), np.array([0.4])
@@ -215,7 +215,7 @@ def test_ntff_far_field():
     from rfx.measurement.farfield import compute_far_field_jax
     sim = Simulation(freq_max=12e9, domain=(12e-3, 12e-3, 12e-3), dx=1e-3,
                      boundary="cpml", cpml_layers=4)
-    sim.add_source((6e-3, 6e-3, 6e-3), "ez")
+    sim.add_source((6e-3, 6e-3, 6e-3), "ez", amplitude_kind="current")
     sim.add_ntff_box((2.5e-3, 2.5e-3, 2.5e-3), (9.5e-3, 9.5e-3, 9.5e-3),
                      freqs=np.array([5e9, 6e9]))
     grid = sim._build_grid()
