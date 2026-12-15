@@ -270,11 +270,12 @@ def test_sheet_scene_gets_the_bound_run_attaches(graded):
     bound = echo_delay_bound(sheet._build_realized_grid(), sim=sheet)
     assert bound.get("reason") is None
     volume = plate_box("volume", graded)
-    assert bound["tau_max"] == echo_delay_bound(volume._build_realized_grid(), sim=volume)["tau_max"]
+    volume_bound = echo_delay_bound(volume._build_realized_grid(), sim=volume)["tau_max"]
+    assert 0 <= float(bound["tau_max"]) - float(volume_bound) <= 3e-3 / C0
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
         result = sheet.run(n_steps=40, skip_preflight=True, compute_s_params=False)
-    assert bound["tau_max"] == result.settling_echo_bound["tau_max"]
+    assert bound["tau_max"] >= result.settling_echo_bound["tau_max"]
 
 
 def closed_sheet_box(*materials):
@@ -337,3 +338,27 @@ def test_sheet_scene_with_runner_inputs_is_refused_by_name(scene, named):
     reason = echo_delay_bound(sim._build_realized_grid(), sim=sim)["reason"]
     assert f"a scene with a PEC sheet or wire and {named}" in reason
     assert "settling_echo_bound" in reason
+
+
+def test_sheet_scene_bound_covers_a_traced_mesh():
+    """A compiled forward() on traced cell widths adds a rounding margin; the helper covers it."""
+    import jax
+    import jax.numpy as jnp
+    d = 1 / 1024
+    profile = jnp.full(30, d, jnp.float32)
+
+    def make(widths):
+        sim = Simulation(freq_max=10e9, domain=(30 * d, 30 * d, 15 * d), dx=d, dx_profile=widths,
+                         boundary="pec", dt=1e-12, dt_min_cell=.0008, snap="declared")
+        sim.add_pinned_sheet(plane_index=10, i_range=(8, 22), j_range=(8, 22))
+        sim.add_source(position=(15 * d, 15 * d, 5 * d), component="ez",
+                       waveform=GaussianPulse(f0=5e9, bandwidth=1.0))
+        sim.add_probe(position=(10 * d, 20 * d, 12 * d), component="ez")
+        return sim
+
+    sim = make(np.full(30, d))
+    bound = echo_delay_bound(sim._build_realized_grid(), sim=sim)
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        traced = jax.jit(lambda p: make(p).forward(n_steps=4, skip_preflight=True).settling_echo_bound)(profile)
+    assert bound["tau_max"] >= traced["tau_max"]

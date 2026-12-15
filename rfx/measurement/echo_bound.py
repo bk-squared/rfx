@@ -53,7 +53,8 @@ def _response(pole, frequency, lorentz):
 
 
 def realized_echo_bound(grid, materials, *, freqs=(), debye=None, lorentz=None,
-                        smoothing_eps=(), waveguide_ports=(), valid=None, design_box=None):
+                        smoothing_eps=(), waveguide_ports=(), valid=None, design_box=None,
+                        outward=False):
     """Bound the volume index over {0} union [f_lo, f_hi] for any pole count.
 
     Per cell read sqrt(abs(mu)*(abs(eps_inf) + sum(mask_p*M_p))), where
@@ -144,11 +145,15 @@ def realized_echo_bound(grid, materials, *, freqs=(), debye=None, lorentz=None,
     for shape_eps in smoothing_eps:
         n = jnp.maximum(n, jnp.sqrt(jnp.max(jnp.asarray(shape_eps, jnp.float32)) * jnp.max(mu)))
     n = _up(jnp.where(invalid, jnp.inf, n * (1 + margin)))
-    return bound_on_grid(grid, n, configs)
+    return bound_on_grid(grid, n, configs, outward=outward)
 
 
-def bound_on_grid(grid, n, configs=(), *, group=None):
-    """Geometry and time margin shared with the batched material reduction."""
+def bound_on_grid(grid, n, configs=(), *, group=None, outward=False):
+    """Geometry and time margin shared with the batched material reduction.
+
+    ``outward`` takes the traced-width branch on concrete widths, one more ULP
+    up, so the distance is at or above what a run with traced cell widths forms.
+    """
     from rfx.measurement.record_end import echo_group_factor
     lengths, count = [], 0
     for axis in 'xyz':
@@ -161,11 +166,11 @@ def bound_on_grid(grid, n, configs=(), *, group=None):
         lo, hi = getattr(grid, f'pad_{axis}_lo'), getattr(grid, f'pad_{axis}_hi')
         cells = cells[lo:len(cells) - hi]
         count += len(cells)
-        lengths.append(_compensated_sum(cells) if _live(cells) else np.sum(cells, dtype=np.float64))
-    if _live(lengths):
+        lengths.append(_compensated_sum(cells) if outward or _live(cells) else np.sum(cells, dtype=np.float64))
+    if outward or _live(lengths):
         unit = np.finfo(np.float32).eps / 2
         gamma = 5 * unit + (count + 2) * unit**2
-        distance = _up(jnp.linalg.norm(jnp.asarray(lengths)) / (1 - gamma))
+        distance = _up(jnp.linalg.norm(jnp.asarray(lengths)) / (1 - gamma), 2 if outward else 1)
     else:
         distance = np.asarray(np.linalg.norm(lengths), dtype=np.float64)
     if group is None:
@@ -176,7 +181,8 @@ def bound_on_grid(grid, n, configs=(), *, group=None):
 
 
 def runner_echo_bound(sim, grid, materials, *, freqs=None, debye=None, lorentz=None,
-                      smoothing=False, waveguide_ports=(), valid=None, design_box=None):
+                      smoothing=False, waveguide_ports=(), valid=None, design_box=None,
+                      outward=False):
     """Use precisely the smoothing shape reader and physical pole specs."""
     shapes = ()
     if smoothing:
@@ -185,7 +191,8 @@ def runner_echo_bound(sim, grid, materials, *, freqs=None, debye=None, lorentz=N
     if (freqs is None or not len(freqs)) and not waveguide_ports:
         freqs = (0., sim._freq_max)
     return realized_echo_bound(grid, materials, freqs=freqs, debye=debye, lorentz=lorentz,
-                              smoothing_eps=shapes, waveguide_ports=waveguide_ports, valid=valid, design_box=design_box)
+                              smoothing_eps=shapes, waveguide_ports=waveguide_ports, valid=valid, design_box=design_box,
+                              outward=outward)
 
 
 def sharded_echo_bound(sim, grid, materials, sharded_grid, mesh, *, freqs=None,
