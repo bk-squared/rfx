@@ -22,7 +22,7 @@ from rfx.stepping.slab import place
 from rfx.stepping.slab_moments import (snapshot_bounds, moment_operands,
                                        moment_metadata, local_monitor)
 from rfx.measurement import accumulators
-from rfx.measurement.plane_records import time_recorded_dft_selection
+from rfx.measurement.plane_records import time_recorded_dft_selection, named_plane_spectra
 
 
 def refuse_record_options(sim, options, *, run=False):
@@ -485,7 +485,7 @@ class SlabRecords:
         result = dict(ntff_box=self.ntff_box, ntff_data=values.get("ntff"),
                       current_moment_data=values.get("moments"), current_moment_monitor=self.monitor)
         if "planes" in values:
-            result["dft_planes"] = {e.name: p for e, p in zip(self.sim._dft_planes, values["planes"])}
+            result["dft_planes"] = named_plane_spectra(self.sim._dft_planes, values["planes"])
         if "time_planes" in values:
             from rfx.measurement.plane_records import named_plane_records
             result["dft_time_records"] = named_plane_records(self.sim, values["time_planes"])

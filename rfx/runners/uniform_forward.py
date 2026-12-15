@@ -22,7 +22,7 @@ from rfx.api._refplane_checks import (
     _refplane_reject_msl_ladder_in_plane_zone,
     _refplane_reject_planes_off_the_uniform_line,
 )
-from rfx.measurement.plane_records import time_recorded_dft_selection, named_plane_records
+from rfx.measurement.plane_records import time_recorded_dft_selection, named_plane_records, named_plane_spectra
 
 import jax.numpy as jnp
 import numpy as np
@@ -647,13 +647,7 @@ def _forward_from_materials(
             "wire_refplane": result.wire_refplane_sparams,
             "freqs": _raw_freqs,
             "dft_planes": (
-                {
-                    entry.name: probe
-                    for entry, probe in zip(
-                        self._dft_planes,
-                        getattr(result, "dft_planes", None) or (),
-                    )
-                }
+                named_plane_spectra(self._dft_planes, getattr(result, "dft_planes", None) or ())
                 if self._dft_planes else None
             ),
             "time_series": getattr(result, "time_series", None),

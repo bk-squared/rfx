@@ -84,7 +84,7 @@ def pack_uniform_forward_result(sim, grid, result, *, diagnostics, s_params, fre
     """
     from rfx.api._spec import ForwardResult
     from rfx.measurement import package_declared_measurements
-    from rfx.measurement.plane_records import named_plane_records
+    from rfx.measurement.plane_records import named_plane_records, named_plane_spectra
     planes = getattr(result, "dft_planes", None)
     return ForwardResult(
         settling_echo_bound=settling_echo_bound,
@@ -102,7 +102,7 @@ def pack_uniform_forward_result(sim, grid, result, *, diagnostics, s_params, fre
         sparam_time_records=result.sparam_time_records,
         dft_time_records=named_plane_records(sim, result.dft_time_records),
         wire_port_sparams=result.wire_port_sparams,
-        dft_planes=({entry.name: probe for entry, probe in zip(sim._dft_planes, planes)}
+        dft_planes=(named_plane_spectra(sim._dft_planes, planes)
                     if sim._dft_planes and planes else None),
         **package_declared_measurements(
             sim, grid, entry="forward()", flux_monitors=result.flux_monitors or (),

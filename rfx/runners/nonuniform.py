@@ -11,7 +11,7 @@ from rfx.errors import ConfigurationWarning, RfxRefusal
 from rfx.model.graded_admission import host_cells
 
 from rfx._internal._grid_metric import field_index
-from rfx.measurement.plane_records import time_recorded_dft_selection, named_plane_records
+from rfx.measurement.plane_records import time_recorded_dft_selection, named_plane_records, named_plane_spectra
 
 import warnings
 from dataclasses import replace
@@ -1164,10 +1164,7 @@ def run_nonuniform_path(sim, *, diagnostics=(), n_steps, compute_s_params=None, 
 
     dft_planes_dict = None
     if sim._dft_planes and "dft_planes" in r:
-        dft_planes_dict = {
-            entry.name: probe
-            for entry, probe in zip(sim._dft_planes, r["dft_planes"])
-        }
+        dft_planes_dict = named_plane_spectra(sim._dft_planes, r["dft_planes"])
 
     waveguide_port_flux_result = None
     if attach_waveguide_flux and wg_flux_monitors and "flux_monitors" in r:

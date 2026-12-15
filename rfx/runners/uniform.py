@@ -6,7 +6,7 @@ from rfx.model.terminal_readback import refuse_terminal_source_preparation
 
 from rfx._internal._precision import resolve_coefficient_dtype
 
-from rfx.measurement.plane_records import time_recorded_dft_selection, named_plane_records
+from rfx.measurement.plane_records import time_recorded_dft_selection, named_plane_records, named_plane_spectra
 
 import numpy as np
 import jax.numpy as jnp
@@ -800,7 +800,7 @@ def run_uniform(
         current_moment_data=sim_result.current_moment_data,
         current_moment_monitor=current_moments,
         dft_planes=(
-            {entry.name: probe for entry, probe in zip(sim._dft_planes, sim_result.dft_planes or ())}
+            named_plane_spectra(sim._dft_planes, sim_result.dft_planes or ())
             if sim._dft_planes
             else None
         ),

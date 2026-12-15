@@ -39,3 +39,8 @@ def named_plane_records(sim, records):
     entries = [entry for entry, selected in zip(
         sim._dft_planes, time_recorded_dft_selection(sim), strict=True) if selected]
     return {entry.name: record for entry, record in zip(entries, records or (), strict=True)}
+
+
+def named_plane_spectra(entries, probes):
+    """Pair returned spectra with declarations up to the shorter sequence."""
+    return {entry.name: probe for entry, probe in zip(entries, probes)}
