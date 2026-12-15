@@ -1306,7 +1306,7 @@ def _kottke_region(xp, groups, sample_coords, cell_len, eps, masks, grid,
             if mask is None:
                 continue
             if region is not None:
-                mask = np.asarray(mask)[region]
+                mask = np.broadcast_to(mask, grid.shape)[region]
             for comp in eps:
                 eps[comp] = xp.where(mask, eps_r, eps[comp])
 

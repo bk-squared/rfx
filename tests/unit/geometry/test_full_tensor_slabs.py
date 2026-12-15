@@ -11,16 +11,28 @@ from rfx.model.graded_grid import make_nonuniform_grid
 from rfx.model.realization_integrals import quantities
 
 
-SCENES = ('holes', 'box', 'periodic', 'graded', 'mask')
+SCENES = ('holes', 'box', 'periodic', 'graded', 'mask', 'reused', 'broadcast')
 
 
 def scene(name):
     if name == 'holes':
-        grid = Grid(1e12, (.00336, .00069, .00057), dx=80e-6, cpml_layers=3)
-        slab = Box((-.00024, .00024, .00024), (.0036, .00045, .00033))
-        holes = [(Cylinder((.00168 + i * .000115, .000345, .000285),
-                           29e-6, 180e-6), 1.) for i in range(-12, 13)]
+        grid = Grid(1e12, (.003, .0006, .0005), dx=80e-6, cpml_layers=3)
+        slab = Box((-.0002, .0002, .0002), (.0032, .0004, .0003))
+        holes = [(Cylinder((.0015 + i * .0001, .0003, .00025),
+                           25e-6, 160e-6), 1.) for i in range(-12, 13)]
         return grid, [(slab, 11.7), *holes]
+    if name in ('reused', 'broadcast'):
+        grid = Grid(10e9, (.032, .031, .031), dx=.001, cpml_axes='')
+        if name == 'reused':
+            s = Sphere((.016, .016, .016), .004)
+            b = Sphere((.019, .016, .016), .004)
+            return grid, [(s, 2.), (s, 3.), (b, 3.), (s, 4.)]
+
+        class Layer:
+            def mask(self, grid):
+                return (np.arange(grid.shape[2]) < 5)[None, None, :]
+
+        return grid, [(Layer(), 4.)]
     if name == 'periodic':
         grid = Grid(10e9, (.011, .008, .007), dx=.001, cpml_layers=0, periodic_axes='xyz')
         return grid, [(Sphere((.00035, .0077, .00045), .0019), 3.7)]
@@ -46,23 +58,42 @@ def operands(name, dtype):
     grid, shapes = scene(name)
     store = quantities(grid, create=True)
     store['owners'] = {id(s): i for i, (s, _) in enumerate(shapes)}
+
+    def take_report():
+        keys = ('filled', 'groups', 'smoothed_continued')
+        if name == 'broadcast':
+            assert store.keys().isdisjoint(keys)
+            return None
+        return tuple(store.pop(key) for key in keys)
+
     smoother = compute_smoothed_eps_nonuniform if name == 'graded' else compute_smoothed_eps
     diagonal = smoother(grid, shapes, dtype=dtype)
-    first = (store.pop('filled'), store.pop('groups'), store.pop('smoothed_continued'))
+    first = take_report()
     full = compute_node_tensor_eps(grid, shapes, field_dtype=dtype)
-    reports = (first, store['filled'], store['groups'], store['smoothed_continued'])
-    return (diagonal, full), reports
+    return (diagonal, full), (first, take_report())
 
 
 @pytest.mark.parametrize('name', SCENES)
 def test_host_slabs_are_exact(monkeypatch, name):
     from rfx.geometry import _smoothing_slabs as slabs
 
+    counts = []
+    iterate = slabs.Slabs.__iter__
+
+    def counted(windows):
+        count = 0
+        for window in iterate(windows):
+            count += 1
+            yield window
+        counts.append(count)
+
     with jax.enable_x64():
         monkeypatch.setattr(slabs, 'slab_width', lambda shape: shape[0])
         reference, reports = operands(name, np.float64)
         monkeypatch.setattr(slabs, 'slab_width', lambda shape: 3)
+        monkeypatch.setattr(slabs.Slabs, '__iter__', counted)
         actual, measured = operands(name, np.float64)
+    assert len(counts) == 2 and min(counts) > 1
     assert jax.tree.structure(reference) == jax.tree.structure(actual)
     for a, b in zip(jax.tree.leaves(reference), jax.tree.leaves(actual)):
         assert a.dtype == b.dtype

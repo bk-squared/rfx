@@ -1,5 +1,6 @@
 """Host work windows for the Yee and node smoothers on the original grid."""
 from functools import partial
+from itertools import count
 
 import jax
 import numpy as np
@@ -51,6 +52,8 @@ class Slabs:
 
     Summing slab totals would change NumPy's reduction order. Only the owned
     part is recorded, even when the node kernel requests a right halo.
+    Each slab repeats the same capture sequence. Its call positions distinguish
+    material groups that reuse the same shapes and overwrite earlier reports.
     """
 
     def __init__(self, grid, shapes, lines, width):
@@ -66,23 +69,23 @@ class Slabs:
         for start in range(0, nx, self.width):
             stop = min(nx, start + self.width)
             region = (slice(start, stop), *self.transverse)
-            yield region, partial(self._record, region)
+            yield region, partial(self._record, region, count())
 
-    def _record(self, region, grid, shapes, fraction, owner, component):
-        ids = tuple(map(id, shapes))
-        if owner is None or not any(i in self.owners for i in ids):
+    def _record(self, region, positions, grid, shapes, fraction, owner, component):
+        position = next(positions)
+        if owner is None or not any(id(s) in self.owners for s in shapes):
             return
         n = region[0].stop - region[0].start
         f = np.asarray(fraction[:n]).ravel()
         o = np.where(f != 0, owner[:n].ravel(), 0)
         change = (f[1:] != f[:-1]) | (o[1:] != o[:-1])
         starts = np.r_[0, np.flatnonzero(change) + 1]
-        runs = self.records.setdefault((ids, component), (shapes, []))[1]
+        _, _, runs = self.records.setdefault(position, (shapes, component, []))
         runs.append((region, np.diff(starts, append=f.size), f[starts], o[starts]))
 
     def finish(self):
         from rfx.model.realization_integrals import capture
-        for (_, component), (shapes, runs) in self.records.items():
+        for shapes, component, runs in self.records.values():
             fraction = np.zeros(self.grid.shape, dtype=runs[0][2].dtype)
             owner = np.zeros(self.grid.shape, dtype=np.int32)
             for region, sizes, fills, ids in runs:

@@ -221,7 +221,7 @@ def _node_region(xp, grid, groups, masks, background_eps, nominal_h_max, acc_dty
             if mask is None:
                 continue
             if region is not None:
-                mask = np.asarray(mask)[region]
+                mask = np.broadcast_to(mask, grid.shape)[region]
             xi = [xp.where(mask, 1.0 / eps if i < 3 else 0.0, a) for i, a in enumerate(xi)]
             triplets = xp.where(mask[None, ..., None, None], xp.eye(3) / eps, triplets)
             bulk = xp.where(mask, True, bulk)
