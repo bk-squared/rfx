@@ -203,7 +203,7 @@ def _outside_pieces(xp, groups, current, coords, distance, normal, length,
     supported = [s for s in groups[current][1] if _has_sdf(s)]
     entries = getattr(groups, 'declared', tuple((s, eps) for eps, group in groups.values() for s in group))
     declaration_groups = getattr(groups, 'declaration_groups', None)
-    intervals = []
+    intervals: list = []
     own_lines = []
     axes = {}
     face = -distance
@@ -279,7 +279,8 @@ def _outside_pieces(xp, groups, current, coords, distance, normal, length,
         paint = _SidePaint(low, high, mid, background, intervals, widths, axes, second)
     merged = _paint_line(xp, low, high, mid, background, intervals)
     own = _own_runs(xp, own_lines, length, reach, broadcast.shape) if own_lines else None
-    return _LinePieces(*merged, face, own, paint)
+    lo, hi, eps = merged
+    return _LinePieces(lo, hi, eps, face, own, paint)
 
 
 def _paint_line(xp, low, high, mid, background, intervals, signed=None, axes=None):
@@ -401,7 +402,7 @@ class _Generator(NamedTuple):
         second = xp.maximum(xp.minimum(spans[0], spans[1]), spans[2])
         fraction = _depth_cdf(xp, -mid, first, second)
         if signed is not None and not face:
-            fraction = xp.where(shift != 0, (shift < 0).astype(fraction.dtype), fraction)
+            fraction = xp.where(shift != 0, xp.asarray(shift < 0, dtype=fraction.dtype), fraction)
         return fraction
 
 
@@ -443,7 +444,8 @@ def _support_content(xp, pieces, face, end, *, start=None, cdf=None, signed=None
                                any(isinstance(k, tuple) and signed[0] in k[:2] for k in paint.axes)):
         line = _paint_line(xp, paint.low, paint.high, paint.mid, paint.background,
                            paint.intervals, signed, paint.axes)
-        pieces = _LinePieces(*line, face)
+        lo, hi, eps = line
+        pieces = _LinePieces(lo, hi, eps, face)
     ordinary = integrate(pieces)
     depth = _portion_weight(xp, paint.low, paint.high, face, end, start, cdf)
     if own is not None:
@@ -482,7 +484,7 @@ def _side_cuts(xp, paint, signed, face, positive):
             minus, plus = widths[c]
             if signed is None or signed[0] != c:
                 widths[c] = (0., plus) if positive else (minus, 0.)
-            cuts[a] = _Generator(radial, widths).inside(xp, signed, face)
+            cuts[a] = _Generator(radial, tuple(widths)).inside(xp, signed, face)
     return cuts, fraction
 
 
@@ -497,7 +499,7 @@ def _paint_half(xp, paint, cuts, fraction, depth, targets):
     left, right = xp.asarray(0.), xp.asarray(1.)
     mean = 0.
     below = dict.fromkeys(targets, 0.)
-    visible = {}
+    visible: dict = {}
     for lo, hi, eps, _, sides in reversed(paint.intervals):
         inside = (lo <= paint.mid) & (paint.mid < hi)
         start, stop = left, right
@@ -559,7 +561,7 @@ def _transverse_content(xp, paint, depth, ordinary, signed, face, mixture):
 def _series_content(xp, paint, mean, weights, below, visible, mixture):
     """Project each plane separately and weight overlapping projections by visible area."""
     f, eps, component = mixture
-    series = {}
+    series: dict = {}
     for a, w in weights.items():
         crossing = (visible[a] > 0) & (w > 0) & (w < 1)
         low = xp.where(crossing, below[a], 1.) / xp.where(crossing, w, 1.)

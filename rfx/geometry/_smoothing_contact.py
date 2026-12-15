@@ -137,7 +137,8 @@ class ContactGrid:
                 hits.append(self._local(a, hit))
         if not any(map(is_tracer, hits)) and not any(np.any(v) for v in hits):
             return None
-        return Plane(*hits[:2], hits[2:4], hits[4:], *self.widths_at(a if centre else None, a))
+        minus, plus = self.widths_at(a if centre else None, a)
+        return Plane(hits[0], hits[1], hits[2:4], hits[4:], minus, plus)
 
     def contact(self, component, shape, image):
         key = (component, id(shape), image)
@@ -197,7 +198,7 @@ class ContactGrid:
         planes = {}
         wall = None
         if isinstance(shape, Box):
-            axes = range(3)
+            axes: tuple[int, ...] = (0, 1, 2)
             low, high = shape.corner_lo, shape.corner_hi
         elif isinstance(shape, Cylinder):
             axis = 'xyz'.index(shape.axis)
