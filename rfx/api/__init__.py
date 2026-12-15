@@ -568,6 +568,8 @@ class Simulation(
             shape=shape, material_name=material))
         return self
 
+    from rfx._declarations import simulation_state as __getstate__
+
     def realized_geometry(self) -> RealizedGeometry:
         """Return the immutable host record of this configuration's built geometry.
 

@@ -747,7 +747,6 @@ def test_no_dense_array_retained_after_solve(lane, preview_first):
     traversed after solving, so no S1-added array is exempted.
     """
     import gc
-    from rfx.model.realization_reference import _kernel_views
     sim = scene('dielectric_box', lane)
     preview_arrays = ()
     if preview_first:
@@ -767,7 +766,7 @@ def test_no_dense_array_retained_after_solve(lane, preview_first):
     assert result.realized_geometry.realization_table.prepared() is None
     roots = {
         'result.realized_geometry': result.realized_geometry,
-        'sim realization store': _kernel_views.get(sim),
+        'sim realization store': vars(sim).get("_realization_kernel_view"),
         'sim._realized_geometry_record': getattr(sim, '_realized_geometry_record', None),
         'sim._pf_campaign_ctx': getattr(sim, '_pf_campaign_ctx', None),
         'sim._coax_geometry': getattr(sim, '_coax_geometry', None),
@@ -776,7 +775,7 @@ def test_no_dense_array_retained_after_solve(lane, preview_first):
         dense_shapes = [array.shape for array in reachable_arrays(root)
                         if array.size > axis_limit and id(array) not in preview_ids]
         assert not dense_shapes, (name, dense_shapes)
-    assert not list(reachable_arrays(_kernel_views.get(sim)))
+    assert not list(reachable_arrays(vars(sim).get("_realization_kernel_view")))
 
 
 def test_reporter_refuses_rows_that_changed_at_call_time(monkeypatch):
@@ -803,7 +802,6 @@ def test_reporter_refuses_rows_that_changed_at_call_time(monkeypatch):
 @pytest.mark.parametrize('edit', ('add', 'replace'))
 @pytest.mark.parametrize('reporter', ('geometry', 'fidelity'))
 def test_reporter_reads_box_changed_between_calls(solved, edit, reporter):
-    from rfx.model.realization_reference import _kernel_views
     sim = scene('dielectric_box', 'uniform_run')
     result = None
     if solved:
@@ -826,7 +824,7 @@ def test_reporter_reads_box_changed_between_calls(solved, edit, reporter):
         assert report[index + 1]['axes'][0]['realized_um'] == pytest.approx((2000., 9000.))
     assert table.rows != first.realization_table.rows
     assert len(table.rows) == (3 if edit == 'add' else 2)
-    assert sim not in _kernel_views
+    assert "_realization_kernel_view" not in vars(sim)
     if result is not None:
         assert result.realized_geometry.realization_table is first.realization_table
         assert len(result.realized_geometry.realization_table.rows) == 2
@@ -834,11 +832,10 @@ def test_reporter_reads_box_changed_between_calls(solved, edit, reporter):
 
 @pytest.mark.parametrize('lane', ('uniform_forward', 'graded_forward'))
 def test_forward_leaves_sim_report_on_pre_run_path(lane):
-    from rfx.model.realization_reference import _kernel_views
     sim = scene('dielectric_box', lane)
     before = sim.realized_geometry()
     result = sim.forward(n_steps=1, skip_preflight=True)
-    assert sim not in _kernel_views
+    assert "_realization_kernel_view" not in vars(sim)
     after = sim.realized_geometry()
     assert after.realization_table.rows == before.realization_table.rows
     assert after.realization_table is not result.realized_geometry.realization_table
