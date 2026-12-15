@@ -481,3 +481,21 @@ def test_traced_sheet_closed_face_uses_float32_node_band():
     evaluate = jax.jit(footprint)
     assert bool(evaluate(nodes, .5 * band))
     assert not bool(evaluate(nodes, 2 * band))
+
+
+@pytest.mark.parametrize("points", [
+    ((0, 1), (2, 3)),
+    ((0, 1, 2, 3), (4, 5, 6, 7)),
+    ((0, 1, 2), (3, 4)),
+    ((0, 1, 2, 3), (4, 5, 6)),
+    (0, 1),
+])
+def test_wire_bounds_refuse_non_xyz_points(points):
+    wire = PolylineWire(points, radius=0.25)
+    with pytest.raises(ValueError, match=r"PolylineWire\.points.*three coordinates"):
+        wire.bounding_box()
+
+
+def test_wire_bounds_include_radius_and_interior_extrema():
+    wire = PolylineWire(((1, 3, 2), (4, 1, 5), (0, 2, 3)), radius=0.25)
+    assert wire.bounding_box() == ((-0.25, 0.75, 1.75), (4.25, 3.25, 5.25))
