@@ -29,7 +29,7 @@ import jax.numpy as jnp
 
 from rfx.stepping.scan import recorded_scan
 from rfx.core.yee import MaterialArrays
-from rfx.measurement.decay import make_field_decay_stop, refuse_radiated_flux_stop
+from rfx.measurement.decay import make_field_decay_stop, refuse_design_box_energy_stop, refuse_radiated_flux_stop
 from rfx.measurement import (
     AUTO_END, finish_decay, init_graded_records, make_decay_stop, one_step_xs,
 )
@@ -309,6 +309,7 @@ def run_nonuniform_until_decay(
     from rfx.boundaries.axes import padded_axes, resolve_cpml_axes
     absorbing = grid.cpml_layers > 0 and padded_axes(grid, resolve_cpml_axes(grid, cpml_axes))
     refuse_radiated_flux_stop(radiated_flux_box, decay_by, "cpml" if absorbing else "pec")
+    refuse_design_box_energy_stop(design_box, radiated_flux_box)
 
     if isinstance(materials, list):
         materials = materials.pop()

@@ -338,6 +338,15 @@ class DecayStop:
         return self.stop
 
 
+def refuse_design_box_energy_stop(design_box, radiated_flux_box):
+    """The after-drive energy W reads the background materials, not a design box's permittivity."""
+    if design_box is not None and radiated_flux_box is None:
+        raise RfxRefusal(
+            "until_decay: the after-drive energy stop measures W from the background materials, "
+            "not the design box's permittivity; pass radiated_flux_box for the radiated-flux stop, "
+            "or run a fixed n_steps")
+
+
 def refuse_radiated_flux_stop(box, until_decay, boundary):
     """A flux box selects an absorbing-boundary decay stop, never a fixed-run monitor."""
     if box is None:

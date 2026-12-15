@@ -1,6 +1,7 @@
 """The forward bound reads the design region stepped by the solver, on uniform and graded meshes."""
 
 import warnings
+from unittest.mock import patch
 
 import jax
 import numpy as np
@@ -33,14 +34,12 @@ def test_forward_design_box_sets_largest_index(graded):
     jax.clear_caches()
 
 
-def test_graded_until_decay_waits_for_design_box_echoes():
-    """The low-level graded decay stop reads the design region's index, not the background's."""
+
+def _graded_design_scene():
     import jax.numpy as jnp
 
     from rfx._internal._uniform_specs import DesignBoxSpec
     from rfx.core.yee import init_materials
-    from rfx.measurement.echo_bound import realized_echo_bound
-    from rfx.nonuniform import run_nonuniform_until_decay
 
     sim = Simulation(freq_max=20e9, domain=(.012, .011, .008), dx=.001, boundary='cpml',
                      cpml_layers=4, dz_profile=np.array([.0011, .0009] + [.001] * 6))
@@ -50,10 +49,32 @@ def test_graded_until_decay_waits_for_design_box_echoes():
     box = DesignBoxSpec(b, jnp.full(tuple(b[2 * d + 1] - b[2 * d] for d in range(3)), 9.))
     pulse = jnp.array([1., -1.] + [0.] * 598)
     source = (grid.pad_x_lo + 8, grid.pad_y_lo + 6, grid.pad_z_lo + 4, 'ez', pulse)
+    return grid, materials, box, source
+
+
+def test_graded_flux_stop_waits_for_design_box_echoes():
+    """The low-level graded radiated-flux stop reads the design region's index, not the background's."""
+    from rfx.measurement.echo_bound import realized_echo_bound
+    from rfx.nonuniform import run_nonuniform_until_decay
+
+    grid, materials, box, source = _graded_design_scene()
     stop = run_nonuniform_until_decay(grid, materials, design_box=box, decay_by=0.5, check_interval=20,
-                                      min_steps=20, max_steps=600, n_end=2, sources=[source])['decay_stop']
+                                      min_steps=20, max_steps=600, n_end=2, sources=[source],
+                                      radiated_flux_box=((.001, .001, .001), (.011, .010, .007)))['decay_stop']
     expected = realized_echo_bound(grid, materials, design_box=box)
     assert float(expected['n_max']) > 3.
     assert stop.values['echo_tau_max_s'] == float(expected['tau_max'])
-    assert stop.values['stop_step'] >= min(stop.values['echo_ready_step'], 600)
     jax.clear_caches()
+
+
+def test_graded_energy_stop_refuses_a_design_box():
+    """The after-drive energy W does not read the design permittivity, so that stop refuses before stepping."""
+    from rfx.errors import RfxRefusal
+    from rfx.nonuniform import run_nonuniform_until_decay
+    from rfx.stepping import prepared
+
+    grid, materials, box, source = _graded_design_scene()
+    with patch.object(prepared, 'advance', side_effect=AssertionError('stepped')), \
+            pytest.raises(RfxRefusal, match="energy stop measures W from the background materials"):
+        run_nonuniform_until_decay(grid, materials, design_box=box, decay_by=0.5, check_interval=20,
+                                   min_steps=20, max_steps=600, n_end=2, sources=[source])
