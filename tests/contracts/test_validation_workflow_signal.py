@@ -488,6 +488,23 @@ def test_weekly_budget_reads_the_per_test_log_when_pytest_stored_nothing(tmp_pat
     assert json.loads((tmp_path / "measured.json").read_text(encoding="utf-8")) == {"known": 13.0, "new": 52.0}
 
 
+def test_weekly_recovery_excludes_only_unfinished_setups(tmp_path: Path) -> None:
+    phases = [
+        ("known", "setup", 1),
+        ("repeat", "setup", 2), ("repeat", "call", 3), ("repeat", "teardown", 1),
+        ("repeat", "setup", 4), ("repeat", "call", 5), ("repeat", "setup", 6),
+        ("no-call", "setup", 7), ("no-call", "teardown", 2),
+        ("capped", "setup", 600), ("capped", "teardown", 601),
+        ("call-only", "call", 8),
+    ]
+    lines = [json.dumps(row) for row in phases] + ['["known", "call", ']
+    result = _crashed_shard(tmp_path, lines)
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert json.loads((tmp_path / "measured.json").read_text(encoding="utf-8")) == {
+        "repeat": 15, "no-call": 9, "capped": 600, "call-only": 8,
+    }
+
+
 def test_weekly_budget_says_unknown_when_pytest_stored_nothing_and_no_log(tmp_path: Path) -> None:
     result = _crashed_shard(tmp_path, None)
     assert result.returncode == 0, result.stdout + result.stderr
