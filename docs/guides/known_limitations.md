@@ -1087,7 +1087,7 @@ A record sized from it is refused by the run's own record-end check; passed as `
 A scene with a PEC sheet or wire and any port, lumped RLC element, dispersive medium, or a smoothing shape (not a PEC conductor) whose eps_r is not a positive number, is refused by name; one without them gets a bound at or above every run on the same grid, the smoothing term included. Only a traced material value keeps a run inside that declaration: a `forward()` material override, a design box, a traced cell width, or any traced value a shape reads (a dimension, position, exponent or other parameter) is a run input outside it. With `sim=` the helper is refused inside `jax.jit`.
 What to do: for such scenes size the record from the run's `settling_echo_bound`, and do not pass the helper's bound as `echo_bound=`.
 
-Tracker: #3418
+Tracker: #3418, #3426
 
 ### A completed forward ring-down value can have a failed lazy report without warning.
 
