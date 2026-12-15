@@ -28,6 +28,17 @@ def test_the_hook_adds_a_strict_mark_from_the_entry_version(monkeypatch):
         assert again.marks == [], issue
 
 
+def test_rlc_copy_xfails_start_at_jax_0_11_2():
+    for topology in ("series", "parallel"):
+        for path in ("uniform", "graded"):
+            nodeid = (
+                "tests/contracts/test_rlc_adds_no_domain_copy.py::"
+                f"test_rlc_adds_no_domain_copy[{topology}-{path}]"
+            )
+            assert plugin.reason_for(nodeid, (0, 11, 1)) is None
+            assert plugin.reason_for(nodeid, (0, 11, 2)).startswith("#2125 ")
+
+
 def test_patch_entry_starts_at_the_patch_and_minor_entry_keeps_its_boundary():
     patch_id = "tests/contracts/test_ad_memory_tape_terms.py::test_ad_memory_tape_terms"
     assert plugin.reason_for(patch_id, (0, 12, 1)).startswith("#2896 ")
