@@ -118,6 +118,8 @@ gradient sees changes in total radiated power. See
 records the scattered field on an NTFF box, and returns
 RCS(θ, φ) = 4π r² |E_scat|² / |E_inc|². It is a functional API: you pass a
 `Grid` and `MaterialArrays` holding the target, not a `Simulation`.
+The grid must be uniform: `compute_rcs` refuses a non-uniform (graded) grid
+at every incidence.
 
 ```python
 import jax.numpy as jnp
