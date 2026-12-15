@@ -200,12 +200,12 @@ def _coaxial_tem_edge_profile(grid, port, e_plane_idx, shell_inner_radius,
     return ex, ey
 
 
-def coax_incident_planes(face, plane_index, *, dt, dz, eps_r=PTFE_EPS_R):
+def coax_incident_planes(face, plane_index, *, dt, dz, refractive_index):
     """Return the staggered E and H nodes and incident H time shift in seconds."""
     from rfx.grid import C0
     e_plane = plane_index + (face == "top")
     h_plane = plane_index - (face == "bottom")
-    delta_t = 0.5 * dt + 0.5 * dz * float(np.sqrt(eps_r)) / C0
+    delta_t = 0.5 * dt + 0.5 * dz * refractive_index / C0
     return e_plane, h_plane, delta_t
 
 
@@ -335,7 +335,7 @@ def build_coaxial_tem_plane_source_specs(
     dz = float(grid.dx)
     dt_step = float(grid.dt)
     e_plane_idx, h_plane_idx, delta_t = coax_incident_planes(
-        port.face, plane_index, dt=dt_step, dz=dz, eps_r=eps_r)
+        port.face, plane_index, dt=dt_step, dz=dz, refractive_index=float(np.sqrt(eps_r)))
 
     from rfx.sources._sampling import concrete_waveform_eval
     with concrete_waveform_eval(port.excitation, dt_step, delta_t):

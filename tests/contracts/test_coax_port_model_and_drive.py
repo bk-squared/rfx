@@ -61,6 +61,22 @@ def equal(actual, expected):
         print(f'S1 {name}: array_equal', file=sys.stderr)
 
 
+def test_declared_incident_clock_with_float32_pitch():
+    """Round the H pulse delay once, after adding both half steps."""
+    from rfx.grid import C0
+    from rfx.measurement.coax_port import declared_drive
+
+    sim = Simulation(freq_max=10e9, domain=(.012, .012, .052), dx=np.float32(.0005),
+                     boundary='cpml', cpml_layers=4, snap='declared')
+    sim.add_coaxial_port((.006, .006, .002), face='top', pin_length=0)
+    grid = sim._build_grid()
+    clock = sim._coaxial_ports[0]._replace(excitation=lambda t: t)
+    (_, _), (h_pulse, _) = declared_drive(sim, grid, clock)
+    speed = C0 / np.sqrt(2.1)
+    expected = np.float32((float(grid.dt) + float(grid.dx) / speed) / 2)
+    assert h_pulse(jnp.float32(0)) == expected
+
+
 def test_run_against_calculator(monkeypatch):
     expected = capture(monkeypatch, scene(), 'calculator')
     actual = capture(monkeypatch, scene(), 'run')
