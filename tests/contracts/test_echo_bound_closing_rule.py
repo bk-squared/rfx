@@ -358,8 +358,8 @@ def test_sheet_scene_bound_equals_a_compiled_forward(eps):
     assert bound["tau_max"] == compiled["tau_max"]
 
 
-@pytest.mark.xfail(strict=True, raises=AssertionError,
-                   reason="#3426: a traced radius realizes rim cells the declared one does not")
+@pytest.mark.xfail(not __import__("jax").config.jax_enable_x64, strict=True, raises=AssertionError,
+                   reason="#3426: with x64 off a traced radius realizes rim cells the declared one does not")
 def test_jit_over_a_sphere_radius_stays_within_the_helper_bound():
     """Two mu_r 4 rim cells enter a jit forward() over the radius and not the declaration."""
     import jax
@@ -375,8 +375,59 @@ def test_jit_over_a_sphere_radius_stays_within_the_helper_bound():
     radius = np.float32(.0025)
     sim = scene(radius)
     bound = echo_delay_bound(sim._build_realized_grid(), sim=sim)
-    assert bound.get("reason") is None
+    if bound.get("reason") is not None:
+        pytest.fail(bound["reason"])
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
         compiled = jax.jit(lambda r: scene(r).forward(n_steps=4, skip_preflight=True).settling_echo_bound)(radius)
     assert bound["tau_max"] >= compiled["tau_max"]
+
+
+def test_compiled_helper_reads_a_custom_shape_as_the_runs_do():
+    """A jit of the helper assembles concrete geometry eagerly, as run() and forward() do."""
+    import jax
+    import jax.numpy as jnp
+    from rfx.geometry.csg import _grid_coords
+
+    class Ripple:
+        def bounding_box(self):
+            return ((.0016480503, .004, .002), (.009, .005, .006))
+
+        def mask(self, grid):
+            return self.mask_on_coords(*_grid_coords(grid))
+
+        def mask_on_coords(self, x, y, z):
+            x, y, z = map(jnp.asarray, (x, y, z))
+            edge = .0046480503 + .003 * jnp.sin(y * jnp.float32(2 * np.pi / .008))
+            xy = (x[:, None] < .009) & (x[:, None] > edge[None, :]) & (y >= .004) & (y < .005)
+            return xy[:, :, None] & (z >= .002) & (z < .006)
+
+    sim = point_source(closed_sheet_box())
+    sim.add_material("mag", mu_r=4.)
+    sim.add_material("outer", eps_r=1.)
+    sim.add(Ripple(), material="mag")
+    sim.add(Box((.004, .004, .002), (.009, .005, .006)), material="outer")
+    grid = sim._build_realized_grid()
+    compiled = jax.jit(lambda: echo_delay_bound(grid, sim=sim))()
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        run = sim.forward(n_steps=4, skip_preflight=True).settling_echo_bound
+    assert compiled["tau_max"] >= run["tau_max"]
+    assert compiled["tau_max"] == echo_delay_bound(grid, sim=sim)["tau_max"]
+
+
+def test_sheet_scene_with_a_nonpositive_shape_is_refused_by_name():
+    """An overwritten eps_r -2 block leaves the smoothed bound undefined: refused, never NaN."""
+    sim = point_source(closed_sheet_box(("base", dict(eps_r=-2.))))
+    sim.add_material("fill", eps_r=2.)
+    sim.add(Box((.002, .002, .002), (.012, .028, .006)), material="fill")
+    reason = echo_delay_bound(sim._build_realized_grid(), sim=sim)["reason"]
+    assert "a shape of eps_r <= 0" in reason and "settling_echo_bound" in reason
+
+
+def test_a_nan_bound_cannot_pass_a_record():
+    """A NaN delay compares False with every window; the judgement must not read that as long enough."""
+    row = dict(status="pass", db=-60., reason="", window_starts={10: (5, 2)}, status_per_entry={"A": "pass"})
+    db, actual = with_echo_bound(-60., row, dict(tau_max=float("nan"), D=1., n_max=float("nan"), g=1.), 1.)
+    assert actual["status"] == "undetermined" and np.isnan(db)
+    assert "echo delay bound is NaN" in actual["reason"]

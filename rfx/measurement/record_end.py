@@ -77,15 +77,17 @@ def echo_delay_bound(grid, *, sim=None, materials=None, freqs=None, waveguide_po
     does not hold, so it is refused and the run's ``settling_echo_bound`` is
     the bound. A forward() material override, design box, traced cell-width
     profile or traced shape dimension or position is a run input outside the
-    declaration: a compiled run decides which cells such a shape covers in
-    float32 and can realize cells the declaration does not, so that run's
+    declaration: with x64 off a compiled run decides which cells such a shape
+    covers in float32 and can realize cells the declaration does not, so that run's
     ``settling_echo_bound`` is its bound.
     """
     from rfx.measurement.echo_bound import realized_echo_bound, runner_echo_bound
     try:
         if sim is not None:
+            import jax
             sheets, wires = [], []
-            materials, debye, lorentz, *_ = sim._assemble_materials(grid, pec_sheets=sheets, pec_wires=wires)
+            with jax.ensure_compile_time_eval():
+                materials, debye, lorentz, *_ = sim._assemble_materials(grid, pec_sheets=sheets, pec_wires=wires)
             conductors = bool(sheets or wires)
             if conductors:
                 inputs = [name for name, present in (
@@ -100,6 +102,14 @@ def echo_delay_bound(grid, *, sim=None, materials=None, freqs=None, waveguide_po
                     raise ValueError(
                         f"a scene with a PEC sheet or wire and {', '.join(inputs)}: the run builds inputs "
                         "to its bound that the declaration does not hold; size the record from the "
+                        "Result.settling_echo_bound that run() or forward() attaches")
+                from rfx.geometry.smoothing import smoothed_shape_pairs
+                from rfx.measurement.echo_bound import _live
+                if any(not _live(eps) and np.min(np.asarray(eps)) <= 0
+                       for _, eps in smoothed_shape_pairs(sim, grid)[0]):
+                    raise ValueError(
+                        "a scene with a PEC sheet or wire and a shape of eps_r <= 0: a smoothed run's "
+                        "permittivity has no bound from the declaration; size the record from the "
                         "Result.settling_echo_bound that run() or forward() attaches")
             from rfx.measurement.read_bins import declared_read_bins
             return runner_echo_bound(sim, grid, materials, freqs=declared_read_bins(sim, freqs, waveguide_ports=waveguide_ports),
@@ -160,13 +170,15 @@ def with_echo_bound(db, witness, bound, dt):
                               (tail_status == 'undetermined' and row.get('window_starts')) or
                               'pass' in (row.get('status_per_entry') or {}).values()):
         windows = row.get('window_starts') or {}
-        unavailable = bound.get('reason') or dt is None or not windows
+        undefined = not bound.get('reason') and bool(np.isnan(float(bound['tau_max'])))
+        unavailable = bound.get('reason') or dt is None or not windows or undefined
         short = unavailable or any((int(n) - starts[0]) * float(dt)
                                    < ECHO_BOUND_FACTOR * bound['tau_max']
                                    for n, starts in windows.items())
         if short:
             refused = True
-            reasons.append(echo_bound_reason(bound) if not unavailable or bound.get('reason') else
+            reasons.append('cannot judge: echo delay bound is NaN' if undefined else
+                           echo_bound_reason(bound) if not unavailable or bound.get('reason') else
                            'cannot judge: echo delay bound identification window unavailable')
     if refused:
         reason = row.get('reason') or ''
