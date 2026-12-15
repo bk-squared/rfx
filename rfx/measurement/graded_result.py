@@ -7,8 +7,8 @@ from typing import TYPE_CHECKING
 import jax
 
 from rfx.measurement.accumulators import plane_result, flux_result
-from rfx.measurement.modal import waveguide_results
 from rfx.measurement.time_records import with_graded_records
+from rfx.measurement.modal import waveguide_results
 
 if TYPE_CHECKING:
     from rfx.stepping.graded_setup import _NUScanSetup
