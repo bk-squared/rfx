@@ -2,7 +2,7 @@ import numpy as np
 
 from .plan import (
     KERNEL_KNOWN_DIFFERENCES, MeasurementPlan, Node, Owner, TimeBase,
-    _frequencies, _plane_nodes, field_channel, flux_owner,
+    _dft_plane_channel, _frequencies, field_channel, flux_owner,
 )
 
 
@@ -13,12 +13,10 @@ def calculator_plan(grid, n_steps, *, probes, planes, flux_monitors=(),
     owners = [Owner(f"witness:{i}", "probe", (field_channel(
         probe.component, (Node(probe.component, probe.i, probe.j, probe.k, 1.0),),
         e_time_offset=0., h_time_offset=0.),)) for i, probe in enumerate(probes)]
-    owners.extend(Owner(f"dft_plane:{i}", "dft_plane", (field_channel(
-        plane.component,
-        _plane_nodes(grid, plane.axis, plane.index, plane.component, plane.region),
-        box=(plane.axis, plane.index, plane.region),
-        e_time_offset=0., h_time_offset=0.),),
-        _frequencies(None, freqs=plane.freqs)) for i, plane in enumerate(planes))
+    for i, plane in enumerate(planes):
+        channel = _dft_plane_channel(grid, plane.axis, plane.index, plane.component, plane.region)
+        owners.append(Owner(f"dft_plane:{i}", "dft_plane", (channel,),
+                            _frequencies(None, freqs=plane.freqs)))
     owners.extend(flux_owner(
         grid, i, cfg, _frequencies(None, freqs=cfg.freqs),
         availability="sampled", periodic=flux_periodic)

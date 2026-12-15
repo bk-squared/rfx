@@ -355,6 +355,12 @@ def _plane_nodes(grid, axis, index, component, region=None, weights=None):
                       area=cells[0][u] * cells[1][v])
 
 
+def _dft_plane_channel(grid, axis, index, component, region):
+    nodes = _plane_nodes(grid, axis, index, component, region)
+    return field_channel(component, nodes, box=(axis, index, region),
+                         e_time_offset=0., h_time_offset=0.)
+
+
 def _pec_edges(sim, grid):
     import jax
 
@@ -473,9 +479,7 @@ def _build_measurement_plan(sim, grid, *, n_steps, path, frequencies,
         point[axis] = entry.coordinate
         index = _index(grid, tuple(point))[axis]
         region = getattr(sim, '_dft_plane_regions', {}).get(entry.name)
-        channel = field_channel(entry.component,
-                          _plane_nodes(grid, axis, index, entry.component, region), box=(axis, index, region),
-                          e_time_offset=0., h_time_offset=0.)
+        channel = _dft_plane_channel(grid, axis, index, entry.component, region)
         owners.append(Owner(f'dft_plane:{i}', 'dft_plane', (channel,),
                             _frequencies(sim, entry)))
     from rfx.boundaries.pec import resolve_wall_faces
