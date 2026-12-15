@@ -1,23 +1,12 @@
 name: labeler
 
-# Apply the owner lane to every pull request from the paths it touches.
-#
-# Lanes were a hand-applied label set with the mapping written out in a pinned
-# issue, which is a mapping that only holds while somebody re-reads it. The
-# mapping is `.github/labeler.yml` now, and this job is what makes it true of
-# every PR without anyone remembering to.
-#
-# `pull_request_target`, not `pull_request`: applying a label needs
-# `pull-requests: write`, and a `pull_request` run from a fork gets a read-only
-# token. The trigger is only safe because this job checks out NOTHING and runs
-# no code from the pull request -- `actions/labeler` reads the diff through the
-# API. Do not add a checkout step here.
-#
-# Consequence worth knowing: a `pull_request_target` run uses the workflow AND
-# the configuration from the BASE branch, so the first PR this labels is the
-# first one opened after `.github/labeler.yml` is on `main`. The PR that adds
-# this file cannot label itself; run `pytest tests/contracts/test_governance_intake_contract.py`
-# for the offline equivalent, which prints what each lane would match.
+# Apply lanes from .github/labeler.yml on same-repository pull requests.
+# GitHub blocks pull_request_target by default in public repositories.
+# pull_request uses the PR merge ref, including changes to this workflow.
+# The pinned labeler reads the map at that SHA and the changed paths via
+# the API. Keep this write-capable job free of checkouts and shell steps.
+# Fork tokens are read-only. Apply lanes manually for forks and for PRs
+# opened before the switch that have not run this workflow.
 #
 # `sync-labels: false` (2026-10-18). With `true`, actions/labeler v5 removes
 # every configured lane label the current diff does not match -- including the
@@ -29,7 +18,7 @@ name: labeler
 # body check tolerates (the `Lane:` line must name ONE of the PR's lanes).
 
 on:
-  pull_request_target:
+  pull_request:
     types: [opened, synchronize, reopened]
 
 # One run per PR: a rapid series of pushes otherwise queues a label
@@ -50,11 +39,6 @@ jobs:
     timeout-minutes: 5
     steps:
       - name: Apply the lane labels for the changed paths
-        # Pinned by commit, not by the `v5` tag. This is the only job in the
-        # repository that holds a write token under `pull_request_target`, and a
-        # tag is mutable: whoever can move `v5` can run their own code here with
-        # `pull-requests: write`. `tests/contracts/test_governance_intake_contract.py`
-        # requires a 40-hex `uses:` in every `pull_request_target` workflow.
         uses: actions/labeler@8558fd74291d67161a8a78ce36a881fa63b766a9 # v5.0.0
         with:
           configuration-path: .github/labeler.yml
