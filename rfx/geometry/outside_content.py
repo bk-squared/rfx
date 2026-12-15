@@ -478,8 +478,8 @@ def _paint_half(xp, paint, cuts, fraction, depth, targets):
 
     In each half a Box or cylinder covers a prefix or suffix of the
     ordered area. The remaining interval is therefore always contiguous.
-    Reduce each visible strip immediately, including its contribution to
-    the minus side of every requested series average.
+    Keep the area mean on each longitudinal interval. Only the plane
+    visibility and the minus-side projections can be integrated here.
     """
     left, right = xp.asarray(0.), xp.asarray(1.)
     mean = 0.
@@ -496,22 +496,22 @@ def _paint_half(xp, paint, cuts, fraction, depth, targets):
         prefix = start == left
         left = xp.where(active & prefix, stop, left)
         right = xp.where(active & ~prefix, start, right)
+        mean = mean + width * eps
         mass = fraction * xp.sum(depth * width, axis=0)
-        mean = mean + mass * eps
         for a, (lower, upper) in sides.items():
             visible[a] = visible.get(a, 0.) + xp.where(lower | upper, mass, 0.)
         for a in targets:
             part = xp.clip(cuts[a] - start, 0., width)
             below[a] = below[a] + fraction * xp.sum(depth * part, axis=0) * eps
-    mean = mean + fraction * xp.sum(depth * (right - left), axis=0) * paint.background
+    mean = mean + (right - left) * paint.background
     for a in targets:
         part = xp.clip(cuts[a] - left, 0., right - left)
         below[a] = below[a] + fraction * xp.sum(depth * part, axis=0) * paint.background
-    return mean, below, visible
+    return fraction * mean, below, visible
 
 
 def _transverse_content(xp, paint, depth, ordinary, signed, face, mixture):
-    """Integrate visible contacts and apply the series rule on crossing edges."""
+    """Average across each interval before integrating its inverse along the normal."""
     targets = []
     if mixture is not None:
         component = mixture[2]
@@ -536,11 +536,11 @@ def _transverse_content(xp, paint, depth, ordinary, signed, face, mixture):
     for a in visible:
         if signed is None or signed[0] != a:
             hit = hit | (visible[a] > 0)
-    mean = xp.where(hit, mean, ordinary.eps)
-    content = _select(xp, hit, _SegmentContent(mean, 1 / mean, True, mean, mean), ordinary)
+    transverse = _weighted_content(xp, mean, depth, ordinary.eps)
+    content = _select(xp, hit, transverse, ordinary)
     if not targets:
         return content, {}
-    return content, _series_content(xp, paint, mean, weights, below, visible, mixture)
+    return content, _series_content(xp, paint, content.eps, weights, below, visible, mixture)
 
 
 def _series_content(xp, paint, mean, weights, below, visible, mixture):
@@ -583,19 +583,24 @@ def _segment_content(xp, pieces, face, end, *, start=None, cdf=None, gaps=None):
     Portions outside the finite window may be requested only for bulk nodes whose results are discarded.
     """
     weight = _portion_weight(xp, pieces.lo, pieces.hi, face, end, start, cdf, gaps)
-    positive = weight > 0
-    total = xp.sum(weight, axis=0)
     right = (pieces.lo <= face) & (pieces.hi > face)
     fallback = xp.sum(xp.where(right, pieces.eps, 0), axis=0)
     fallback = xp.where(xp.any(right, axis=0), fallback, pieces.eps[-1])
+    return _weighted_content(xp, pieces.eps, weight, fallback)
+
+
+def _weighted_content(xp, eps, weight, fallback):
+    """Integrate both longitudinal moments of the resolved interval permittivities."""
+    positive = weight > 0
+    total = xp.sum(weight, axis=0)
     single = xp.sum(positive, axis=0) <= 1
-    operand = xp.where(total > 0, xp.sum(xp.where(positive, pieces.eps, 0), axis=0), fallback)
-    mean = xp.where(total > 0, xp.sum(weight * pieces.eps, axis=0), 0) / xp.where(total > 0, total, 1)
-    inv = xp.where(total > 0, xp.sum(weight / pieces.eps, axis=0), 0) / xp.where(total > 0, total, 1)
+    operand = xp.where(total > 0, xp.sum(xp.where(positive, eps, 0), axis=0), fallback)
+    mean = xp.where(total > 0, xp.sum(weight * eps, axis=0), 0) / xp.where(total > 0, total, 1)
+    inv = xp.where(total > 0, xp.sum(weight / eps, axis=0), 0) / xp.where(total > 0, total, 1)
     mean = xp.where(single, operand, mean)
     inv = xp.where(single, 1 / operand, inv)
-    minimum = xp.min(xp.where(positive, pieces.eps, xp.inf), axis=0)
-    maximum = xp.max(xp.where(positive, pieces.eps, -xp.inf), axis=0)
+    minimum = xp.min(xp.where(positive, eps, xp.inf), axis=0)
+    maximum = xp.max(xp.where(positive, eps, -xp.inf), axis=0)
     return _SegmentContent(mean, inv, single,
                            xp.where(total > 0, minimum, fallback),
                            xp.where(total > 0, maximum, fallback))

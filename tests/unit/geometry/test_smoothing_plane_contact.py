@@ -150,7 +150,8 @@ def test_traced_radius_off_plane():
                                         np.float32([4.0540543, 4.0540533, 4.0540533]), maxulp=9)
 
 
-def test_traced_graded_bound_off_plane():
+@pytest.mark.parametrize("dtype", [np.float32, np.float64])
+def test_traced_graded_bound_off_plane(dtype):
     h = .0005
     dz = np.r_[np.full(4, .0004), np.full(4, .0006)]
     grid = make_nonuniform_grid((8*h, 8*h), dz, h, cpml_layers=0, cpml_axes='')
@@ -158,13 +159,37 @@ def test_traced_graded_bound_off_plane():
     def sample(z):
         slab = Box((-.01, -.01, z), (.01, .01, .01))
         return compute_smoothed_eps_nonuniform(
-            grid, [(slab, 10.2)], background_eps=3.38, dtype=np.float32)[0][4, 4, 4]
+            grid, [(slab, 10.2)], background_eps=3.38, dtype=dtype)[0][4, 4, 4]
 
-    with jax.enable_x64(False):
-        z = jnp.float32(coords_from_nonuniform_grid(grid).z[4])
-        value, tangent = jax.jvp(sample, (z,), (jnp.float32(1),))
-        np.testing.assert_array_max_ulp(np.asarray([sample(z), value, jax.jit(sample)(z), tangent]),
-                                        np.float32([6.7900004, 6.79, 6.79, -6819.999]), maxulp=9)
+    with jax.enable_x64(dtype == np.float64):
+        node = coords_from_nonuniform_grid(grid).z[4]
+        z = jnp.asarray(node, dtype=dtype)
+        value, tangent = jax.jvp(sample, (z,), (jnp.ones_like(z),))
+        expected = [6.7900004, 6.79, 6.79] if dtype == np.float32 else [6.79]*3
+        np.testing.assert_array_max_ulp(np.asarray([sample(z), value, jax.jit(sample)(z)]),
+                                        np.asarray(expected, dtype=dtype), maxulp=9)
+        step = 1e-6
+        slope = (sample(dtype(node+step)) - sample(dtype(node-step))) / (2*step)
+        np.testing.assert_allclose(tangent, slope, rtol=1e-3 if dtype == np.float32 else 1e-9)
+
+
+@pytest.mark.parametrize("dtype", [np.float32, np.float64])
+def test_uniform_on_node_shape_derivative(dtype):
+    h = 2.**-11
+    grid = Grid(6e9, (8*h,)*3, dx=h, cpml_layers=0)
+
+    def sample(z):
+        slab = Box((-1., -1., z), (1., 1., 1.))
+        return compute_smoothed_eps(grid, [(slab, 10.)], background_eps=2., dtype=dtype)[0][4, 4, 4]
+
+    with jax.enable_x64(dtype == np.float64):
+        z = jnp.asarray(coords_from_uniform_grid(grid).z[4], dtype=dtype)
+        value, tangent = jax.jvp(sample, (z,), (jnp.ones_like(z),))
+        step = .01*h
+        slope = (sample(z+step) - sample(z-step)) / (2*step)
+        rtol = 1e-3 if dtype == np.float32 else 1e-9
+        np.testing.assert_allclose([value, tangent*h], [6., -8.], rtol=rtol)
+        np.testing.assert_allclose(tangent, slope, rtol=rtol)
 
 
 @pytest.mark.parametrize("full", [False, True])
@@ -284,6 +309,97 @@ def test_opposing_oblique_generators_under_a_cap(reverse):
     shapes = (pair[::-1] if reverse else pair) + [(cap, 3.)]
     yee = compute_smoothed_eps(grid, shapes, dtype=np.float32)
     np.testing.assert_allclose(yee[2][4, 4, 4], 1/(.5/3 + .5/7), rtol=1e-6)
+
+
+def _partitioned_layer(h, eps, split, upper=None, *, cylinders=False):
+    """Both drawings cut the x-directed sample line at 3.5h and 3.75h."""
+    def layer(a, b):
+        if cylinders:
+            return Cylinder((0., 3*h, (a+b)*h/2), 3.75*h, (b-a)*h)
+        return Box((0., 0., a*h), (3.75*h, 8*h, b*h))
+
+    main = (Cylinder((1.5*h, 3*h, 3*h), 10*h, 4*h, axis='x') if cylinders
+            else Box((0.,)*3, (3.5*h, 8*h, 8*h)))
+    first = ([(layer(0, split), eps), (layer(split, 8), eps if upper is None else upper)]
+             if split else [(layer(0, 8), eps)])
+    return [*first, (main, 4.)]
+
+
+@pytest.mark.parametrize("full", [False, True])
+def test_partition_preserves_operands_and_slope(full):
+    """Full tensor refuses Box traces. Check its Box slope by centred differences."""
+    h = 2.**-10
+    grid = Grid(1e9, (8*h,)*3, dx=h, cpml_layers=0)
+
+    def sample(eps, split):
+        pairs = _partitioned_layer(h, eps, split)
+        if full:
+            return compute_node_tensor_eps(grid, pairs, background_eps=10., field_dtype=np.float64)
+        return compute_smoothed_eps(grid, pairs, background_eps=10., dtype=np.float32)
+
+    def evaluate(split):
+        if full:
+            step = 2.**-16
+            plus, minus = sample(2.+step, split), sample(2.-step, split)
+            slopes = tuple((p-m)/(2*step) for p, m in zip(plus, minus))
+        else:
+            _, slopes = jax.jvp(lambda e: sample(e, split), (2.,), (1.,))
+        return sample(2., split), slopes
+
+    expected = 1/(.5/4 + .25/2 + .25/10)
+    with jax.enable_x64(full):
+        reference = evaluate(None)
+        np.testing.assert_allclose([v[0][3, 3, 3] for v in reference],
+                                   [expected, expected**2 * .25/2**2], rtol=1e-6)
+        for split in (3.01, 3.):
+            actual = evaluate(split)
+            for a, b in zip(jax.tree.leaves(actual), jax.tree.leaves(reference)):
+                np.testing.assert_allclose(a, b, rtol=1e-6, atol=1e-12)
+
+
+@pytest.mark.parametrize("full", [False, True])
+def test_exposed_partition_has_no_internal_surface(full):
+    h = 2.**-10
+    grid = Grid(1e9, (8*h,)*3, dx=h, cpml_layers=0)
+
+    def evaluate(split):
+        def sample(eps):
+            pairs = _partitioned_layer(h, eps, split)[:-1]
+            if full:
+                return compute_node_tensor_eps(grid, pairs, background_eps=10.)
+            return compute_smoothed_eps(grid, pairs, background_eps=10., dtype=np.float32)
+
+        return sample(2.) if full else jax.jvp(sample, (2.,), (1.,))
+
+    reference = evaluate(None)
+    for split in (3., 3.5):
+        for a, b in zip(jax.tree.leaves(evaluate(split)), jax.tree.leaves(reference)):
+            np.testing.assert_allclose(a, b, rtol=1e-6, atol=1e-12)
+
+
+@pytest.mark.parametrize("full", [False, True])
+def test_transverse_transition_in_series(full):
+    h = 2.**-10
+    grid = Grid(1e9, (8*h,)*3, dx=h, cpml_layers=0)
+    pairs = _partitioned_layer(h, 2., 3., upper=6.)
+    values = (compute_node_tensor_eps(grid, pairs, background_eps=10.) if full
+              else compute_smoothed_eps(grid, pairs, background_eps=10., dtype=np.float32))
+    np.testing.assert_allclose(values[0][3, 3, 3], 1/(.5/4 + .25/((2+6)/2) + .25/10))
+
+
+def test_full_tensor_partition_jvp():
+    """A cylinder wall cut by two caps exercises the supported full-tensor JVP."""
+    h = 2.**-10
+    grid = Grid(1e9, (8*h,)*3, dx=h, cpml_layers=0)
+
+    def sample(eps, split):
+        pairs = _partitioned_layer(h, eps, split, cylinders=True)
+        return compute_node_tensor_eps(grid, pairs, background_eps=10.)[0][3, 3, 3]
+
+    expected = 1/(.5/4 + .25/2 + .25/10)
+    for split in (None, 3.):
+        result = jax.jvp(lambda e: sample(e, split), (2.,), (1.,))
+        np.testing.assert_allclose(result, [expected, expected**2 * .25/2**2], rtol=1e-6)
 
 
 def test_overwritten_contact_preserves_harmonic_mean():

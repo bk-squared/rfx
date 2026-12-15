@@ -56,11 +56,13 @@ class Plane(NamedTuple):
 class Contact(NamedTuple):
     planes: dict
     wall: Any = None
+    joins: tuple = ()
 
     def planar_sdf(self, xp, raw, distances):
         """Use the signed coordinate itself at zero, avoiding min's half JVP."""
         for a, plane in self.planes.items():
-            raw = xp.where((plane.lower | plane.upper) & (raw == 0), distances[a], raw)
+            raw = xp.where((plane.lower | plane.upper) & (raw == 0) & (distances[a] == 0),
+                           distances[a], raw)
         return raw
 
 
@@ -119,6 +121,39 @@ class ContactGrid:
         if key not in self.cache:
             self.cache[key] = self._build(component, shape, image)
         return self.cache[key]
+
+    @jax.enable_x64()
+    def union_contact(self, component, group, shape, image):
+        """At a shared rectangular face the union sees only the two outer bounds.
+
+        Keep the declared solids separate for interval painting and fill ownership.
+        Only the union distance and its normal use the joined extent.
+        """
+        contact = self.contact(component, shape, image)
+        if contact is None or len(group) == 1 or not isinstance(shape, Box):
+            return contact
+        joins = []
+        for other in group:
+            if other is shape or not isinstance(other, Box):
+                continue
+            neighbour = self.contact(component, other, image)
+            if neighbour is None:
+                continue
+            for a, plane in contact.planes.items():
+                if a not in neighbour.planes:
+                    continue
+                match = True
+                for b in range(3):
+                    if b != a:
+                        match &= _coordinate(shape.corner_lo[b]) == _coordinate(other.corner_lo[b])
+                        match &= _coordinate(shape.corner_hi[b]) == _coordinate(other.corner_hi[b])
+                opposite = neighbour.planes[a]
+                for hit, first, last in ((plane.upper & opposite.lower, shape, other),
+                                         (plane.lower & opposite.upper, other, shape)):
+                    shared = hit & match
+                    if is_tracer(shared) or np.any(shared):
+                        joins.append((a, shared, first.corner_lo[a], last.corner_hi[a]))
+        return contact._replace(joins=tuple(joins)) if joins else contact
 
     @jax.enable_x64()
     def _build(self, component, shape, image):

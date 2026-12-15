@@ -79,27 +79,39 @@ def _sdf_sphere(x, y, z, shape, xp=jnp):
     return r - shape.radius
 
 
-def _sdf_box(x, y, z, shape, xp=jnp, *, contact=None):
-    """Signed distance for axis-aligned box."""
+def _interior_distance(xp, distance):
+    """At zero the exterior norm has zero tangent, so keep the full interior slope."""
+    return xp.where(distance > 0., 0., distance)
+
+
+def _box_distances(xp, points, shape, contact):
+    """Use the same exterior faces for the Box distance and nearest normal."""
     lo = xp.array(shape.corner_lo)
     hi = xp.array(shape.corner_hi)
     center = (lo + hi) / 2.0
     half = (hi - lo) / 2.0
-
-    dx = xp.abs(x - center[0]) - half[0]
-    dy = xp.abs(y - center[1]) - half[1]
-    dz = xp.abs(z - center[2]) - half[2]
-
+    delta = [p - c for p, c in zip(points, center)]
+    distances = [xp.abs(d) - h for d, h in zip(delta, half)]
     if contact is not None:
-        distances = [dx, dy, dz]
         for a, plane in contact.planes.items():
-            distances[a] = plane.distance(xp, distances[a], (x, y, z)[a] - center[a], half[a])
-        dx, dy, dz = distances
+            distances[a] = plane.distance(xp, distances[a], delta[a], half[a])
+        for a, shared, low, high in contact.joins:
+            bounds = xp.asarray((low, high), dtype=center.dtype)
+            d = points[a] - (bounds[0] + bounds[1]) / 2
+            delta[a] = xp.where(shared, d, delta[a])
+            distances[a] = xp.where(shared, xp.abs(d) - (bounds[1] - bounds[0]) / 2, distances[a])
+    return delta, distances
+
+
+def _sdf_box(x, y, z, shape, xp=jnp, *, contact=None):
+    """Signed distance for axis-aligned box."""
+    _, distances = _box_distances(xp, (x, y, z), shape, contact)
+    dx, dy, dz = distances
     ox = xp.maximum(dx, 0.0)
     oy = xp.maximum(dy, 0.0)
     oz = xp.maximum(dz, 0.0)
     outside = _exterior_norm(xp, ox, oy, oz)
-    inside = xp.minimum(xp.maximum(xp.maximum(dx, dy), dz), 0.0)
+    inside = _interior_distance(xp, xp.maximum(xp.maximum(dx, dy), dz))
     sdf = outside + inside
     return sdf if contact is None else contact.planar_sdf(xp, sdf, distances)
 
@@ -125,7 +137,7 @@ def _sdf_cylinder(x, y, z, shape, xp=jnp, *, contact=None):
         if contact.wall is not None:
             r = xp.where(contact.wall, r - jax.lax.stop_gradient(r) if xp is jnp else 0., r)
     outside = _exterior_norm(xp, xp.maximum(r, 0.0), xp.maximum(h, 0.0))
-    inside = xp.minimum(xp.maximum(r, h), 0.0)
+    inside = _interior_distance(xp, xp.maximum(r, h))
     sdf = outside + inside
     if contact is not None:
         if contact.wall is not None:
@@ -165,15 +177,7 @@ def _normal_sphere(x, y, z, shape, xp=jnp, *, tie=0.0):
 
 def _normal_box(x, y, z, shape, xp=jnp, *, tie=0.0, contact=None):
     """Nearest-face normal, bisecting all face distances within ``tie``."""
-    lo = xp.array(shape.corner_lo)
-    hi = xp.array(shape.corner_hi)
-    center = (lo + hi) / 2.0
-    half = (hi - lo) / 2.0
-    delta = (x - center[0], y - center[1], z - center[2])
-    distances = tuple(xp.abs(d) - h for d, h in zip(delta, half))
-    if contact is not None:
-        distances = tuple(contact.planes[a].distance(xp, d, delta[a], half[a]) if a in contact.planes else d
-                          for a, d in enumerate(distances))
+    delta, distances = _box_distances(xp, (x, y, z), shape, contact)
     top = xp.maximum(xp.maximum(distances[0], distances[1]), distances[2])
     normals = tuple(xp.where((r >= top - tie) & (xp.abs(d) > tie), xp.sign(d), 0.0)
                     for r, d in zip(distances, delta))
@@ -1341,7 +1345,7 @@ def _kottke_region(xp, groups, sample_coords, cell_len, eps, masks, grid,
 
         for comp, (Xc, Yc, Zc) in sample_coords.items():
             component = ("ex", "ey", "ez").index(comp)
-            contact_fn = partial(contacts.contact, component)
+            contact_fn = partial(contacts.union_contact, component, sdf_shapes)
             sdf_union = None
             best_abs_sdf = None
             best_nx = best_ny = best_nz = None
