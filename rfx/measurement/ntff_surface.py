@@ -141,9 +141,11 @@ class NTFFSurface:
 
     def save_npz(self, path) -> None:
         """Write a versioned, pickle-free archive including units and convention."""
-        np.savez_compressed(path, schema=np.array("rfx.ntff_surface.v1"),
-                            convention=np.array(self.convention), units=np.array(self.units),
-                            **{field.name: getattr(self, field.name) for field in fields(self)})
+        from rfx.io import _save_npz
+
+        _save_npz(path, compressed=True, schema=np.array("rfx.ntff_surface.v1"),
+                  convention=np.array(self.convention), units=np.array(self.units),
+                  **{field.name: getattr(self, field.name) for field in fields(self)})
 
     @classmethod
     def load_npz(cls, path) -> NTFFSurface:

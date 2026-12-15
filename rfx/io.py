@@ -800,6 +800,21 @@ def _hdf5_output(path: str | Path) -> Iterator[h5py.File]:
         yield f
 
 
+def _save_npz(path: str | Path, *, compressed: bool = False, **arrays: object) -> None:
+    """Stage NumPy's effective filename, leaving caller-owned streams open."""
+    import os
+
+    save = np.savez_compressed if compressed else np.savez
+    if hasattr(path, "write"):
+        save(path, **arrays)
+        return
+    name = os.fspath(path)
+    if not name.endswith(".npz"):
+        name += ".npz"
+    with _staged_output(name) as staged:
+        save(staged, **arrays)
+
+
 def _write_json_output(path: str | Path, value: object) -> None:
     import json
 
