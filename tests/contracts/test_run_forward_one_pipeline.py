@@ -523,6 +523,35 @@ def entry_options(declaration):
     return {'subpixel_smoothing': True} if declaration == 'C-smooth' else {}
 
 
+@pytest.mark.parametrize('path', ('uniform', 'graded', 'multi-device-uniform', 'multi-device-graded'))
+def test_run_forward_snapshots(path):
+    from rfx import SnapshotSpec
+    from tests.contracts.path_equivalence.comparison import compare as compare_step
+    from tests.contracts.run_forward_census import base_scene, invoke
+
+    spec = SnapshotSpec(interval=1, components=('ez', 'hy'))
+    steps = np.arange(1, 41)
+    run, forward = (
+        invoke(base_scene(path, boundary='pec'), entry, path, len(steps), {'snapshot': spec})
+        for entry in ('run', 'forward')
+    )
+    for result in (run, forward):
+        assert set(result.snapshots) == set(result.snapshot_axes) == set(spec.components)
+        for component in spec.components:
+            fields = np.asarray(result.snapshots[component])
+            assert fields.shape == (len(steps), *run.grid.shape)
+            assert np.any(fields)
+            axes = result.snapshot_axes[component]
+            np.testing.assert_array_equal(axes.steps, steps)
+            offset = 0.5 if component.startswith('h') else 0.
+            np.testing.assert_array_equal(axes.times_s, (steps - offset) * run.grid.dt)
+    for component in spec.components:
+        frames = zip(steps, np.asarray(run.snapshots[component]),
+                     np.asarray(forward.snapshots[component]), strict=True)
+        for step, left, right in frames:
+            compare_step(left, right, record=f'{path}/{component}/{step}', kind='step', measurements=[])
+
+
 def known(declaration, path, level, direction=None):
     return {ident: reason for d, p, lev, ident, reason in KNOWN_ROWS
             if (d, p, lev) == (declaration, path, level)
@@ -805,6 +834,34 @@ def both_refused(declaration, path, pair):
             and raised_in_rfx(construction))
 
 
+@pytest.mark.parametrize('declaration', [d for d in BUILDERS if d != 'P-wire-refplane'])
+def test_run_forward_preflight(declaration, monkeypatch):
+    """Stop after the real gate. Partial reference planes have their own entry refusals below."""
+    from rfx import Simulation
+
+    class PreflightPassed(Exception):
+        pass
+
+    gate = Simulation._run_preflight_gate
+
+    def check(self, issues, **options):
+        gate(self, issues, **options)
+        raise PreflightPassed(options['context'])
+
+    monkeypatch.setattr(Simulation, '_run_preflight_gate', check)
+    pair = equal_request_pair(declaration, 'uniform', 'b', n_steps=1,
+                              entry_options={**entry_options(declaration), 'skip_preflight': False})
+    if both_refused(declaration, 'uniform', pair):
+        if pair['run']['outcome'] == 'raised':
+            run = pair['run']['message'].removeprefix('[run] ')
+            forward = pair['forward']['message'].removeprefix('[forward] ')
+            assert run == forward
+        return
+    for entry, record in pair.items():
+        assert record['outcome'] == 'raised' and record['type'] == 'PreflightPassed', pair
+        assert record['message'] == entry
+
+
 @pytest.mark.parametrize('declaration,path,direction', parameters(BOTH_REFUSE_ROWS, 'refusal'))
 def test_both_refuse(declaration, path, direction):
     """One step bounds the cost of a call that unexpectedly passes the pre-stepping refusal."""
@@ -969,9 +1026,11 @@ def test_msl_s_devices_is_keyword_only():
     pytest.param('forward', id='P-wire-refplane-uniform-forward'),
     pytest.param('run', id='P-wire-refplane-uniform-run'),
 ])
-def test_port_s_refplane_refusals(entry):
+@pytest.mark.parametrize('skip_preflight', [True, False])
+def test_port_s_refplane_refusals(entry, skip_preflight):
     """Partial reference-plane opt-in is intentionally refused at different raising sites by the two public entries."""
-    record = run_l2(BUILDERS['P-wire-refplane'], entry, 'uniform', n_steps=1)
+    record = run_l2(BUILDERS['P-wire-refplane'], entry, 'uniform', n_steps=1,
+                    entry_options={'skip_preflight': skip_preflight})
     assert record['outcome'] == 'raised'
     assert record['type'] in ('ValueError', 'RfxRefusal')
     assert raised_in_rfx(record)
