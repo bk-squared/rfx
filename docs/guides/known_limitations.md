@@ -938,6 +938,21 @@ update's own coefficient on every edge: plain, smoothed and conformally cut. The
 update's permittivity on a plain edge where the four cells around the edge hold one material. The effect of these differences
 on S-parameters, fields and gradients is not measured. Measured 2026-11-15; record kept with the project.
 
+### A one-sample waveguide source can write nonfinite electric fields in float16
+
+Tracker: #3546
+
+When calling `init_waveguide_port` directly with `dft_total_steps=1` and
+`field_dtype=jnp.float16`, the electric update uses the pulse formula.
+Its timing calculation can round the pulse width to zero. In a 10 GHz
+TE10 example, `apply_waveguide_port_e` returned nonfinite Ez and amplitude
+derivatives at all 144 aperture sites on the first call.
+
+Use float32 for both the profiles and the fields. In the same example
+the field and amplitude derivative were finite at all 144 sites.
+The high-level graded `Simulation.run` refuses mixed precision before
+the update. The example does not test transmission accuracy.
+
 ### Weak waveguide reflections depend on the DFT summation order
 
 Tracker: #3358
