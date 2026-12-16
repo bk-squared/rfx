@@ -254,6 +254,14 @@ def floquet_port_source(grid, entry, freq_max, domain, n_steps, *, dtype):
                                      component=component, waveform=table)
 
 
+FLOQUET_TAIL_REASON = (
+    "cannot judge: the Floquet planes are accumulated DFT sums with no time "
+    "record, so no poles after the source ends can be identified and the "
+    "record-end tail cannot be bounded; a probe's record-end verdict judges "
+    "that point, not this plane's mode"
+)
+
+
 def compute_floquet_s_params(
     acc_inc: FloquetDFTAccumulator,
     acc_ref: FloquetDFTAccumulator,
@@ -305,7 +313,14 @@ def compute_floquet_s_params(
 
     Returns
     -------
-    dict with 'S11', 'S21' (if transmission plane exists), 'freqs'.
+    dict with 'S11', 'S21' (if transmission plane exists), 'freqs', and the
+    record-end tail judgement beside them: 'tail_status' is always
+    ``"cannot judge"`` and 'tail_reason' says why. The accumulators hold
+    running DFT sums, not the time record, so the poles of the signal after
+    the source ends cannot be identified and the tail beyond the record cannot
+    be bounded; the S here carries no witness that the record was long enough.
+    The two entries are Python strings: a function transformed by ``jax.jit``
+    or ``jax.vmap`` returns only the numeric entries of this dict.
     """
     inc_modes = extract_floquet_modes(
         acc_inc, dx, Lx, Ly, freqs, theta_deg, phi_deg)
@@ -326,6 +341,8 @@ def compute_floquet_s_params(
             1e-30,
         )
 
+    result['tail_status'] = 'cannot judge'
+    result['tail_reason'] = FLOQUET_TAIL_REASON
     return result
 
 
