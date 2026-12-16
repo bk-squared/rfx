@@ -1471,7 +1471,7 @@ def compute_smoothed_eps_nonuniform(
             continue
         try:
             masks[id(shape)] = _material_fallback_mask(shape, nu_grid)
-        except RfxRefusal:
+        except (RfxRefusal, TimeoutError):
             raise
         except Exception as exc:
             other = (", or run on a uniform mesh" if hasattr(shape, "mask")

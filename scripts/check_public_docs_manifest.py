@@ -53,17 +53,18 @@ def is_primary_route_slug(slug: str) -> bool:
     )
 
 
-def authored_routes(repo_root: Path) -> set[str]:
+def authored_routes(repo_root: Path) -> dict[str, list[str]]:
     """Every authored public page participates in the same navigation contract."""
     public = repo_root / "docs" / "public"
-    routes: set[str] = set()
-    for path in public.rglob("*"):
+    routes: dict[str, list[str]] = {}
+    for path in sorted(public.rglob("*")):
         if path.suffix not in {".md", ".mdx"} or "assets" in path.relative_to(public).parts:
             continue
         rel = path.relative_to(public).with_suffix("")
         if rel.name == "index":
             rel = rel.parent
-        routes.add("rfx" if str(rel) == "." else f"rfx/{rel.as_posix()}")
+        route = "rfx" if str(rel) == "." else f"rfx/{rel.as_posix()}"
+        routes.setdefault(route, []).append(path.relative_to(public).as_posix())
     return routes
 
 
@@ -88,7 +89,12 @@ def main() -> int:
             if is_primary_route_slug(slug) and not resolve_slug(repo_root, slug):
                 missing.append(slug)
 
-    unlisted = authored_routes(repo_root) - seen
+    sources = authored_routes(repo_root)
+    unlisted = sources.keys() - seen
+    collisions = {route: paths for route, paths in sources.items() if len(paths) > 1}
+
+    for route, paths in collisions.items():
+        print(f"multiple authored sources for {route}: {', '.join(paths)}")
 
     if duplicates:
         print("duplicate slugs:")
@@ -115,7 +121,7 @@ def main() -> int:
         for rel in unexpected_legacy:
             print(f"  - {rel}")
 
-    if duplicates or invalid_primary_routes or missing or unexpected_legacy or unlisted:
+    if collisions or duplicates or invalid_primary_routes or missing or unexpected_legacy or unlisted:
         return 1
 
     if quarantined_legacy:

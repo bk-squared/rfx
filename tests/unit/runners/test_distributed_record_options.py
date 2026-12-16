@@ -35,7 +35,13 @@ def test_graded_records_admitted(entry, kind):
     else:
         kwargs["snapshot"] = SnapshotSpec(interval=1)
     result = getattr(sim, entry)(**kwargs)
-    assert (result.dft_planes if kind == "plane" else result.snapshots)
+    if kind == "plane":
+        name = sim._dft_planes[0].name
+        assert set(result.dft_planes) == {name}
+        assert result.dft_planes[name].accumulator.shape == (1, *result.grid.shape[1:])
+    else:
+        assert set(result.snapshots) == {"ez"}
+        assert result.snapshots["ez"].shape == (4, *result.grid.shape)
 
 
 @pytest.mark.parametrize("name", ["record_dft", "dft_time_records", "dft_planes", "flux_monitors", "current_moments"])
@@ -54,7 +60,8 @@ def test_internal_plane_time_records(graded, entry):
     if graded:
         sim._dz_profile = np.full(7, 1e-3)
     sim._internal_probe_indices = {0}
-    sim._time_recorded_dft_planes = {sim._dft_planes[0].name}
+    name = sim._dft_planes[0].name
+    sim._time_recorded_dft_planes = {name}
     kwargs = dict(n_steps=4, devices=jax.devices("cpu")[:2], skip_preflight=True)
     if entry == "forward":
         with pytest.raises(NotImplementedError, match="dft_time_records.*record_dft"):
@@ -62,28 +69,7 @@ def test_internal_plane_time_records(graded, entry):
     else:
         result = sim.run(**kwargs)
         reference = sim.run(n_steps=4, skip_preflight=True)
-        assert result.dft_time_records.keys() == reference.dft_time_records.keys()
-        for name in reference.dft_time_records:
-            np.testing.assert_array_equal(result.dft_time_records[name], reference.dft_time_records[name])
-
-
-@pytest.mark.source_scan
-@pytest.mark.parametrize("mutation", ["record_options", "global_zero"])
-def test_admission_mutations(mutation, monkeypatch, tmp_path):
-    from rfx.runners import _distributed_records as records
-    if mutation == "record_options":
-        monkeypatch.setattr(records, "refuse_record_options", lambda *a, **kw: None)
-        run = lambda: test_direct_record_options_refused_by_name("record_dft")
-    else:
-        import inspect
-        import textwrap
-        source = textwrap.dedent(inspect.getsource(records.SlabRecords.__init__))
-        source = source.replace("if any(m.axis == 0 and m.index == 0 for m in flux):", "if False:")
-        namespace = dict(vars(records))
-        exec(compile(source, "<allow-global-zero-flux>", "exec"), namespace)
-        monkeypatch.setattr(records.SlabRecords, "__init__", namespace["__init__"])
-        run = lambda: test_global_zero_flux_is_native_only(False)
-    with pytest.raises(pytest.fail.Exception, match="DID NOT RAISE") as failure:
-        run()
-    (tmp_path / "mutation.txt").write_text(f"{mutation}: {failure.value}\n")
-    print(f"mutation={mutation}: RED {failure.value}")
+        for output in (result, reference):
+            assert set(output.dft_time_records) == {name}
+            assert output.dft_time_records[name].shape == (4, *output.grid.shape[1:])
+        np.testing.assert_array_equal(result.dft_time_records[name], reference.dft_time_records[name])

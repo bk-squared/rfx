@@ -38,11 +38,15 @@ def public_functions():
     import rfx
 
     exports = [(name, getattr(rfx, name)) for name in rfx.__all__]
-    methods = [(name, fn) for name, fn in inspect.getmembers(rfx.Simulation)
-               if not name.startswith("_")
-               and (inspect.isfunction(fn) or inspect.ismethod(fn))]
-    return ([fn for _, fn in exports if inspect.isfunction(fn)]
-            + [getattr(fn, "__func__", fn) for _, fn in methods])
+    classes = (rfx.Simulation, rfx.Grid, rfx.Box, rfx.Cylinder, rfx.Sphere)
+    methods = [
+        getattr(fn, "__func__", fn)
+        for cls in classes
+        for name, fn in inspect.getmembers(cls)
+        if not name.startswith("_") and (inspect.isfunction(fn) or inspect.ismethod(fn))
+    ]
+    methods.extend((rfx.PolylineWire.mask, rfx.PolylineWire.mask_on_coords))
+    return [fn for _, fn in exports if inspect.isfunction(fn)] + methods
 
 
 def annotation_errors(functions, sources=None):
@@ -72,5 +76,22 @@ def annotation_errors(functions, sources=None):
     return errors
 
 
+def test_composite_shape_queries_are_annotated():
+    import rfx
+
+    queries = [method for cls in (rfx.CurvedPatch, rfx.Via)
+               for method in (cls.bounding_box, cls.mask_on_coords, cls.mask)]
+    assert not (errors := annotation_errors(queries)), "\n".join(errors)
+
+
 def test_public_api_annotated():
     assert not (errors := annotation_errors(public_functions())), "\n".join(errors)
+
+
+def test_wire_bounds_have_the_shape_return_type():
+    from typing import get_type_hints
+
+    from rfx.geometry.csg import PolylineWire, Shape
+
+    required = get_type_hints(Shape.bounding_box)["return"]
+    assert get_type_hints(PolylineWire.bounding_box)["return"] == required

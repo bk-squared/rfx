@@ -19,7 +19,7 @@ import pytest
 
 JAX_XFAILS = {
     2125: (
-        (0, 11),
+        (0, 11, 2),
         "the compiled RLC step holds 26 domain copies on jaxlib 0.11.2 and later against 8 on 0.10.2 (measured in #2116)",
         (
             "tests/contracts/test_rlc_adds_no_domain_copy.py::test_rlc_adds_no_domain_copy[parallel-graded]",

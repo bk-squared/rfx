@@ -8,7 +8,8 @@
 
 See waves propagate, measure a component's response, and differentiate a design objective.
 Start with the [documentation and examples](https://remilab.ai/rfx/).
-The website identifies its source version; select the release matching your installation.
+The published guides cover rfx 2.3.0. If you already have rfx installed,
+[check which version and file Python imports](https://remilab.ai/rfx/start/install/#check-the-install).
 
 | You want to… | Start here |
 |---|---|
