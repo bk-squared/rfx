@@ -8,12 +8,12 @@ FULL_TENSOR_MESSAGE = (
 )
 
 
-def _traced_permittivities(sim):
-    """Names of declared materials, used by a geometry entry, whose eps_r is a JAX tracer."""
+def _traced_materials(sim, attribute):
+    """Names of placed materials with a traced value for the given property."""
     from rfx.core.jax_utils import is_tracer
     used = {entry.material_name for entry in getattr(sim, "_geometry", ())}
     return [name for name, spec in getattr(sim, "_materials", {}).items()
-            if name in used and is_tracer(spec.eps_r)]
+            if name in used and is_tracer(getattr(spec, attribute, None))]
 
 
 def _traced_coordinates_beside_box(sim):
@@ -35,8 +35,10 @@ def admit_full_tensor(sim, value, *, distributed=False, devices=None, unsupporte
     A traced permittivity is refused: under ``jax.jit`` / ``jax.grad``
     the node-tensor build classifies cell fractions in float32, so a face on
     grid nodes is solved as a different model than the concrete float64
-    build. A traced shape coordinate is refused when a dielectric Box is in
-    the scene: the exact box content is scoped on concrete coordinates.
+    build. Grouping by (eps_r, sigma) and building the host operands require
+    concrete conductivity.
+    A traced shape coordinate is refused when a dielectric Box is in the
+    scene: the exact box content is scoped on concrete coordinates.
     """
     if value != "full_tensor":
         return
@@ -44,7 +46,7 @@ def admit_full_tensor(sim, value, *, distributed=False, devices=None, unsupporte
             or sim._solver != "yee"
             or sim._refinement is not None or sim._boundary == "upml"):
         raise NotImplementedError(FULL_TENSOR_MESSAGE)
-    traced = _traced_permittivities(sim)
+    traced = _traced_materials(sim, "eps_r")
     if traced:
         raise RfxUnsupported(
             "subpixel_smoothing='full_tensor' with a traced permittivity (material(s) "
@@ -53,6 +55,13 @@ def admit_full_tensor(sim, value, *, distributed=False, devices=None, unsupporte
             "solves a different model from the concrete run. Use subpixel_smoothing=True "
             "or 'kottke_pec' for a gradient over eps_r; see docs/guides/known_limitations.md, "
             "full-tensor smoothing at box edges.")
+    traced = _traced_materials(sim, "sigma")
+    if traced:
+        raise RfxUnsupported(
+            "subpixel_smoothing='full_tensor' with a traced conductivity (sigma) "
+            "for material(s) " + ", ".join(repr(n) for n in traced)
+            + " is refused. Supply a concrete sigma to group materials by "
+            "(eps_r, sigma) and build the smoothing operands on the host.")
     traced = _traced_coordinates_beside_box(sim)
     if traced:
         from rfx.geometry.box_content import traced_coordinate_message

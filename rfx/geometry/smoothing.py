@@ -1234,6 +1234,50 @@ from rfx.geometry.outside_content import (  # noqa: E402
 )
 
 
+class _Media(NamedTuple):
+    """Index the painted line by both material properties, including vacuum."""
+
+    eps: object
+    sigma: object
+
+    @classmethod
+    def encode(cls, xp, shapes, sigmas, background_eps, dtype):
+        """Give a union and its outside runs the same medium identities."""
+        codes = {}
+        values: list[tuple] = []
+
+        def code(eps, sigma):
+            key = (medium_key(eps), medium_key(sigma))
+            if key not in codes:
+                codes[key] = len(values)
+                values.append((eps, sigma))
+            return codes[key]
+
+        code(background_eps, 0.)
+        encoded = [(shape, code(e, s)) for (shape, e), s in zip(shapes, sigmas, strict=True)]
+        return encoded, cls(*(xp.asarray(v, dtype=dtype) for v in zip(*values)))
+
+
+def _material_tangent(xp, function, primals, tangents):
+    """Differentiate the material law with the builder's fixed geometry and precision."""
+    if xp is np:
+        with jax.enable_x64(), jax.ensure_compile_time_eval():
+            return jax.tree.map(np.asarray, jax.jvp(function, primals, tangents)[1])
+    return jax.jvp(function, primals, tangents)[1]
+
+
+def _midpoint_value(xp, eps, pieces, length, f, normal, axis):
+    """Kottke diagonal with the same outside segments for both material laws."""
+    content = _segment_content(xp, pieces, pieces.face, length / 2)
+    own = pieces.own
+    if own is not None:
+        both_sides = _segment_content(xp, pieces, pieces.face, length / 2, gaps=own.gaps)
+        content = _SegmentContent(*(xp.where(own.thin, a, b)
+                                    for a, b in zip(both_sides, content)))
+    return _kottke_tensor_eps(f, eps, content.eps, *normal,
+                              outside_content=content, xp=xp)[axis]
+
+
 def _kottke_smooth(xp, shapes, sample_coords, cell_len, eps, masks, *, grid=None,
                    nominal_h_max=None):
     """Kottke-average ``shapes`` into the per-component permittivity arrays.
@@ -1293,10 +1337,15 @@ def _kottke_smooth(xp, shapes, sample_coords, cell_len, eps, masks, *, grid=None
 
 
 def _kottke_region(xp, groups, sample_coords, cell_len, eps, masks, grid,
-                   nominal_h_max, capture, region=None):
+                   nominal_h_max, capture, region=None, *, media=None):
+    """Paint one Yee region, optionally differentiating its encoded media."""
     eps = dict(zip(("ex", "ey", "ez"), eps))
-    background = eps.copy()
-    for key, (eps_r, group_shapes) in groups.items():
+    background = eps.copy() if media is None else dict.fromkeys(eps, 0)
+    if media is not None:
+        sigma = {name: xp.zeros_like(e) for name, e in eps.items()}
+
+    for key, (medium, group_shapes) in groups.items():
+        eps_r = medium if media is None else media.eps[medium]
         sdf_shapes = [s for s in group_shapes if _has_sdf(s)]
 
         for shape in group_shapes:
@@ -1309,6 +1358,8 @@ def _kottke_region(xp, groups, sample_coords, cell_len, eps, masks, grid,
                 mask = np.broadcast_to(mask, grid.shape)[region]
             for comp in eps:
                 eps[comp] = xp.where(mask, eps_r, eps[comp])
+                if media is not None:
+                    sigma[comp] = xp.where(mask, media.sigma[medium], sigma[comp])
 
         if not sdf_shapes:
             continue
@@ -1355,24 +1406,31 @@ def _kottke_region(xp, groups, sample_coords, cell_len, eps, masks, grid,
                 (best_nx, best_ny, best_nz), length, background[comp], masks, grid,
                 normal_source=normal_source, normal_image=normal_image,
                 best_s=best_s, nominal_h_max=nominal_h_max, own_fill=True)
-            content = _segment_content(xp, pieces, pieces.face, length / 2)
-            own = pieces.own
-            if own is not None:
-                f = xp.where(own.thin, own.fill, f)
-                both_sides = _segment_content(xp, pieces, pieces.face, length / 2, gaps=own.gaps)
-                content = _SegmentContent(*(xp.where(own.thin, a, b)
-                                            for a, b in zip(both_sides, content)))
-            capture(grid, sdf_shapes, f, owner, ("ex", "ey", "ez").index(comp))
+            if pieces.own is not None:
+                f = xp.where(pieces.own.thin, pieces.own.fill, f)
+            axis = ("ex", "ey", "ez").index(comp)
+            capture(grid, sdf_shapes, f, owner, axis)
 
             inside = f >= 1.0
             bnd = (f > 0.0) & (f < 1.0)
-
-            kt = _kottke_tensor_eps(f, eps_r, content.eps, best_nx, best_ny, best_nz,
-                                    outside_content=content, xp=xp)
-            smooth = kt[("ex", "ey", "ez").index(comp)]
-
+            normal = best_nx, best_ny, best_nz
+            if media is not None:
+                codes = pieces.eps
+                pieces = pieces._replace(eps=media.eps[codes])
+                loss = media.sigma[medium]
+                if xp is not np or np.any(bnd):
+                    def value(e, outside):
+                        return _midpoint_value(jnp, e, pieces._replace(eps=outside),
+                                               length, f, normal, axis)
+                    tangent = _material_tangent(xp, value, (eps_r, pieces.eps),
+                                                (loss, media.sigma[codes]))
+                    sigma[comp] = xp.where(bnd, tangent, sigma[comp])
+                sigma[comp] = xp.where(inside, loss, sigma[comp])
+            smooth = _midpoint_value(xp, eps_r, pieces, length, f, normal, axis)
             eps[comp] = xp.where(inside, eps_r, xp.where(bnd, smooth, eps[comp]))
 
+    if media is not None:
+        return tuple(eps.values()), tuple(sigma.values())
     return eps["ex"], eps["ey"], eps["ez"]
 
 

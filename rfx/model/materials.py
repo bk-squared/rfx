@@ -31,15 +31,12 @@ from rfx.geometry.rasterize_grid import (
     centres_from_nonuniform_grid, centres_from_uniform_grid,
     classify_pec_entry, coords_from_nonuniform_grid, extend_cpml_pad_materials,
     fine_high_walls, unpadded_high_walls,
-    refuse_vaporized_sheets, sheet_end_rows, sheet_footprint_traced, sheet_spec_from_shape,
+    refuse_vaporized_sheets,
 )
 from rfx.geometry.smoothing import continued_conductor_shape
 from rfx.materials.debye import DebyePole
 from rfx.materials.lorentz import LorentzPole
-from rfx.materials.thin_conductor import (
-    check_sheet_occupancy, sheet_bounds,
-)
-from rfx.model.graded_grid import NonUniformGrid, e_node_dual_spacings
+from rfx.model.graded_grid import NonUniformGrid
 
 
 def assembled_as_pec(sim, entry) -> bool:
@@ -739,6 +736,12 @@ def _view_wall_cells(array, grid, view, high_wall):
     return jnp.take(array, rows, axis=0)
 
 
+def finish_sigma(sigma, sigma_lumped, materials):
+    """Add each edge's own lumped stamp and then its film to the volume law."""
+    stamped = tuple(s if p is None else s + p for s, p in zip(sigma, sigma_lumped))
+    return add_film(stamped, materials)
+
+
 def realize_components(cells, grid, *, periodic, view=None, dt=None, budget=None, grid_kind="Grid", high_wall=None,
                        field_dtype=jnp.float32):
     """Realize final cells once, using the existing E/pole and H rules.
@@ -812,8 +815,7 @@ def realize_components(cells, grid, *, periodic, view=None, dt=None, budget=None
                                periodic, high_wall=high_wall, cell_sizes=widths)
     mu_wire = lumped_components(materials.mu_r_wire)
     eps_update = add_lumped_eps(eps, materials.eps_r_lumped)
-    sigma_update = tuple(s if p is None else s + p for s, p in zip(sigma, sigma_lumped))
-    sigma_update = add_film(sigma_update, materials)
+    sigma_update = finish_sigma(sigma, sigma_lumped, materials)
     mu_update = tuple(m if p is None else m + p for m, p in zip(mu, mu_wire))
     upml_eps, upml_sigma = cell_owned_component_materials(materials)
     return ComponentMaterials(
