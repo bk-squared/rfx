@@ -187,6 +187,45 @@ count; the measurement (record kept with the project)
 uses a fitted single-device baseline rather than a direct single-device timing
 for the large box.
 
+## One-device gradient checks for far fields and flux
+
+A longer record tests whether a derivative still changes as the transient
+leaves. These checks cover one material parameter per example. They do
+not establish RF accuracy or bound the omitted tail on a surface.
+
+| Output | Uniform | Graded z | What the length check covers |
+| --- | --- | --- | --- |
+| NTFF complex Eθ and Eφ | Pass | Pass | Each component at (θ, φ) = (1.1, 0.7) radians |
+| Radiated power | Pass | Pass | Full-sphere integral of squared far-field magnitude in the optimization objective's spectral normalization |
+| Linear directivity | Pass | Pass | 4π times the intensity in that direction divided by the integral, before any frequency average |
+| Finite-region flux | Pass | Pass | Signed flux through a 4 mm square on the +x plane |
+| `compute_rcs_jax` | Cannot judge | Outside this check | The cube's backscatter derivative missed 1% at 9, 10 and 11 GHz on both extensions |
+| `scattering_response` | Cannot judge | Unsupported | The sphere's 10 GHz oblique s-polarized H cut missed 1% on the finest mesh |
+
+The first four rows use an Ez current pulse centred at 30 GHz near a PEC insert in
+a 6 mm cube. In float64 `forward()`, vary **a** in εr = 2.25(1 + a)
+on eight nodes at a = 0. At 24,000,000,000, 30,000,001,024 and
+35,999,997,952 Hz, compare each derivative at 512, 768 and 1152 steps.
+Each successive change was below 1% of the shorter derivative's magnitude
+in that bin. The largest was 0.219% rounded up. Only uniform flux at
+24 GHz had an increasing relative change (0.0132% to 0.0243%).
+Preflight warned about thin absorbers, nearby NTFF faces and the lack
+of a probe. On the graded grid, z spacing also varied within four cells
+of both z absorber faces. A probe alone cannot certify the surface records.
+
+For the low-level uniform cube test, changes in dσ/dεr decreased at
+all three frequencies over 220, 330 and 495 steps. At 10 GHz they
+were 8.82% and 6.80% of the longer derivative's magnitude. The
+corresponding high-level open TF/SF declaration fails preflight
+because the transverse material varies. A finite scatterer needs
+`closed_box=True` and its own check.
+
+For the sphere, extending the record by 1.5× changed dF/dεr by
+0.61%, 0.93% and 1.07% on λ/30, λ/45 and λ/60. Each percentage
+uses the largest complex change across angles and components divided
+by the shorter record's peak derivative on the cut. Check the
+derivative separately even if the field appears stable.
+
 ## Conformal PEC: cut-cell floor opt-in (v2.1)
 
 Diagnostic: material and source gradients on conformal PEC scenes: AD consistent with finite differences on one scene; no record-length gradient check
