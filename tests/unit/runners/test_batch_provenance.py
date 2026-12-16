@@ -111,6 +111,49 @@ def test_run_batch_with_manifest_records_and_resumes_completed_cases(tmp_path: P
     assert summarize_batch_manifest(tmp_path / "manifest.json")["all_cases_completed"] is True
 
 
+@pytest.mark.parametrize("continue_on_error", [False, True])
+def test_resume_preserves_completed_case_on_artifact_timeout(tmp_path, monkeypatch, continue_on_error):
+    from rfx import batch
+
+    calls = []
+
+    def factory(width):
+        calls.append(width)
+        return _FakeSimulation(width, [])
+
+    def run():
+        return run_batch_with_manifest(
+            factory, ParameterSweep(width=[1.0]), tmp_path,
+            artifact_fn=_write_metric_artifact,
+            continue_on_error=continue_on_error, include_environment=False,
+        )
+
+    first, = run()
+    manifest = tmp_path / "manifest.json"
+    artifact = tmp_path / first.artifacts["metrics"]
+    saved_manifest = manifest.read_bytes()
+    saved_artifact = artifact.read_bytes()
+    timeout = TimeoutError("artifact read")
+    hash_file = batch._hash_file
+    reads = []
+
+    def interrupted(path):
+        reads.append(path)
+        if len(reads) == 1:
+            raise timeout
+        return hash_file(path)
+
+    monkeypatch.setattr(batch, "_hash_file", interrupted)
+    with pytest.raises(TimeoutError) as caught:
+        run()
+    assert caught.value is timeout
+    assert reads == [artifact]
+    assert manifest.read_bytes() == saved_manifest
+    assert artifact.read_bytes() == saved_artifact
+    assert run()[0].status == "skipped"
+    assert calls == [1.0]
+
+
 def test_resume_does_not_skip_completed_record_with_missing_artifact(tmp_path: Path):
     calls: list[float] = []
     sweep = ParameterSweep(width=[1.0])

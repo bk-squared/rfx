@@ -268,6 +268,8 @@ def _artifact_metadata_valid(
         return False
     try:
         current = _artifact_metadata(root, artifacts)
+    except TimeoutError:
+        raise
     except (OSError, ValueError):
         return False
     return current == artifact_metadata
@@ -383,8 +385,9 @@ def run_batch_with_manifest(
     inputs changed but ``run_kwargs`` did not.  When ``resume=True``, a case is
     skipped only if the manifest record is completed, has the expected run
     fingerprint, contains at least one metric, and all declared artifact paths
-    still exist.  With ``continue_on_error=True``, failed cases are recorded and
-    later cases continue; the default preserves the fail-fast behavior.
+    still exist. A timeout while validating saved artifacts propagates before
+    the case starts. With ``continue_on_error=True``, failures during case
+    execution are recorded and later cases continue. The default is fail-fast.
     """
     if run_kwargs is None:
         run_kwargs = {}
