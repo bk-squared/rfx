@@ -584,15 +584,19 @@ class SimulationDataset:
 
     def to_hdf5(self, path: str):
         """Save to HDF5 file."""
-        import h5py
-        with h5py.File(path, "w") as f:
+        from rfx.io import _hdf5_output
+
+        with _hdf5_output(path) as f:
             f.create_dataset("inputs", data=self.inputs)
             f.create_dataset("outputs", data=self.outputs)
             f.attrs["input_keys"] = self.input_keys
 
     def to_csv(self, path: str):
         """Save to CSV file."""
+        from rfx.io import _staged_output
+
         header = ",".join(self.input_keys +
                           [f"y{i}" for i in range(self.outputs.shape[1])])
         data = np.hstack([self.inputs, self.outputs])
-        np.savetxt(path, data, delimiter=",", header=header, comments="")
+        with _staged_output(path) as staged:
+            np.savetxt(staged, data, delimiter=",", header=header, comments="")
