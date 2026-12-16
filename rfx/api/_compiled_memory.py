@@ -54,7 +54,11 @@ _MISSING_ATTR = object()
 def _read_attr(value: object, name: str, *, path: str) -> object:
     try:
         return getattr(value, name)
-    except AttributeError:
+    except AttributeError as exc:
+        if inspect.getattr_static(value, name, _MISSING_ATTR) is not _MISSING_ATTR:
+            raise TypeError(
+                f"{path}.{name} attribute read raised AttributeError: {exc}"
+            ) from exc
         return _MISSING_ATTR
     except TimeoutError:
         raise
