@@ -272,6 +272,36 @@ def test_standard_layout_is_default_for_v1_multiport(tmp_path: Path):
     assert z0 == 50.0
 
 
+@pytest.mark.parametrize("reader", [read_touchstone, read_touchstone_full])
+@pytest.mark.parametrize("field", ["Ports", "Frequencies"])
+@pytest.mark.parametrize("first, second", [(2, 1), (1, 2)])
+def test_v2_conflicting_counts_precede_data_validation(tmp_path, reader, field, first, second):
+    path = tmp_path / "conflict.snp"
+    lines = ["[Version] 2.0", "# GHz S RI R 75"]
+    for name in ("Ports", "Frequencies"):
+        counts = (first, second) if name == field else (1,)
+        lines.extend(f"[Number of {name}] {count}" for count in counts)
+    lines.extend(["[Network Data]", "1 0.3 0.4", "[End]"])
+    path.write_text("\n".join(lines))
+
+    with pytest.raises(ValueError, match=rf"Number of {field}.*\b{first}\b.*\b{second}\b"):
+        reader(path)
+
+
+def test_v2_equivalent_count_declarations_preserve_data(tmp_path: Path):
+    path = tmp_path / "equal.snp"
+    path.write_text(
+        "[Version] 2.0\n# GHz S RI R 75\n"
+        "[Number of Ports] 1\n[Number of Ports] 1D0 ! same count\n"
+        "[Number of Frequencies] 1e0\n[Number of Frequencies] 1\n"
+        "[Network Data]\n1 0.3 0.4\n[End]\n"
+    )
+    data = read_touchstone_full(path)
+    np.testing.assert_array_equal(data.freqs, [1e9])
+    np.testing.assert_array_equal(data.s_params, [[[0.3 + 0.4j]]])
+    np.testing.assert_array_equal(data.reference, [75.0])
+
+
 def test_v2_reader_rejects_declared_frequency_count_mismatch(tmp_path: Path):
     path = tmp_path / "bad_count.s2p"
     path.write_text("\n".join([
