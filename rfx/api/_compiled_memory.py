@@ -9,6 +9,7 @@ executable correspondence from digests.
 from __future__ import annotations
 
 import hashlib
+import inspect
 import json
 import math
 from numbers import Integral
@@ -16,6 +17,8 @@ from typing import Mapping, NamedTuple
 
 import jax
 import numpy as np
+
+from rfx.api._artifact_serialization import _load_context_json
 
 
 _REQUIRED_MEMORY_FIELDS = (
@@ -51,8 +54,14 @@ _MISSING_ATTR = object()
 def _read_attr(value: object, name: str, *, path: str) -> object:
     try:
         return getattr(value, name)
-    except AttributeError:
+    except AttributeError as exc:
+        if inspect.getattr_static(value, name, _MISSING_ATTR) is not _MISSING_ATTR:
+            raise TypeError(
+                f"{path}.{name} attribute read raised AttributeError: {exc}"
+            ) from exc
         return _MISSING_ATTR
+    except TimeoutError:
+        raise
     except Exception as exc:
         raise TypeError(
             f"{path}.{name} attribute read raised {type(exc).__name__}: {exc}"
@@ -77,6 +86,8 @@ def _json_safe(value: object, *, path: str = "value") -> object:
         weak_type = _read_attr(value, "weak_type", path=path)
         try:
             shape_summary = [int(dim) for dim in tuple(shape)]
+        except TimeoutError:
+            raise
         except Exception as exc:
             raise TypeError(
                 f"{path}.shape could not be summarized as integer dimensions"
@@ -92,22 +103,19 @@ def _json_safe(value: object, *, path: str = "value") -> object:
     if to_dict is not _MISSING_ATTR and callable(to_dict):
         try:
             return _json_safe(to_dict(), path=path)
-        except (TypeError, ValueError):
+        except (TypeError, ValueError, TimeoutError):
             raise
         except Exception as exc:
             raise TypeError(f"{path}.to_dict() raised {type(exc).__name__}: {exc}") from exc
     to_json = _read_attr(value, "to_json", path=path)
     if to_json is not _MISSING_ATTR and callable(to_json):
-        try:
-            parsed = json.loads(to_json())
-        except Exception as exc:
-            raise TypeError(f"{path}.to_json() did not return JSON data") from exc
+        parsed = _load_context_json(to_json, f"{path}.to_json()")
         return _json_safe(parsed, path=path)
     tolist = _read_attr(value, "tolist", path=path)
     if tolist is not _MISSING_ATTR and callable(tolist):
         try:
             return _json_safe(tolist(), path=path)
-        except (TypeError, ValueError):
+        except (TypeError, ValueError, TimeoutError):
             raise
         except Exception as exc:
             raise TypeError(f"{path}.tolist() raised {type(exc).__name__}: {exc}") from exc
@@ -406,10 +414,14 @@ def _compiled_introspection_scope(compiled: object) -> tuple[object | None, str 
     for attr in ("rfx_memory_scope", "_rfx_memory_scope", "scope_metadata"):
         try:
             value = getattr(compiled, attr)
-        except AttributeError:
-            continue
-        except (TimeoutError,): raise
+        except TimeoutError:
+            raise
         except Exception as exc:  # noqa: BLE001
+            if (
+                isinstance(exc, AttributeError)
+                and inspect.getattr_static(compiled, attr, _MISSING_ATTR) is _MISSING_ATTR
+            ):
+                continue
             return None, (
                 f"compiled object introspection attribute {attr!r} raised "
                 f"{type(exc).__name__}: {exc}"

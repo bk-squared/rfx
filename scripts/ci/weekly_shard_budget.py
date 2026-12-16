@@ -4,20 +4,26 @@ from __future__ import annotations
 
 import argparse
 import json
-import sys
 import time
 from pathlib import Path
+
+if __name__ == "__main__" and not __package__:
+    from merge_test_durations import round_price
+else:
+    from scripts.ci.merge_test_durations import round_price
 
 # pytest-split 0.11 drops a setup or teardown phase longer than this from a stored price.
 SETUP_TEARDOWN_LIMIT_S = 600
 
 
 def valid_duration(value: object) -> bool:
-    return (
-        isinstance(value, (int, float))
-        and not isinstance(value, bool)
-        and 0 <= value <= sys.float_info.max
-    )
+    if not isinstance(value, (int, float)):
+        return False
+    try:
+        round_price(value)
+    except (ValueError, OverflowError):
+        return False
+    return True
 
 
 def parse_phase(line: bytes) -> tuple[str, str, float]:
@@ -37,15 +43,24 @@ def parse_phase(line: bytes) -> tuple[str, str, float]:
 def durations_from_log(path: Path) -> dict[str, float]:
     """Rebuild pytest-split prices, isolating damage to individual log rows."""
     durations: dict[str, float] = {}
+    pending_setup: dict[str, float] = {}
     skipped = 0
     examples = []
     with path.open("rb") as log:
         for number, line in enumerate(log, 1):
             try:
                 nodeid, when, seconds = parse_phase(line)
-                if when in ("setup", "teardown") and seconds > SETUP_TEARDOWN_LIMIT_S:
+                if when == "setup":
+                    pending_setup[nodeid] = seconds
                     continue
-                total = durations.get(nodeid, 0.0) + seconds
+                setup = pending_setup.pop(nodeid, None)
+                total = durations.get(nodeid, 0.0)
+                if setup is not None and setup <= SETUP_TEARDOWN_LIMIT_S:
+                    total += setup
+                if when == "call" or seconds <= SETUP_TEARDOWN_LIMIT_S:
+                    total += seconds
+                elif setup is None or setup > SETUP_TEARDOWN_LIMIT_S:
+                    continue
                 if not valid_duration(total):
                     raise ValueError("duration sum overflow")
                 durations[nodeid] = total
@@ -109,10 +124,11 @@ def main() -> int:
     ran = None
     try:
         measured = json.loads(args.measured.read_text(encoding="utf-8"))
+        if not isinstance(measured, dict):
+            raise ValueError("expected a duration map")
     except FileNotFoundError:
         print("measured durations file missing")
-    except json.JSONDecodeError:
-        # pytest was stopped while writing it; the time verdict below still holds.
+    except ValueError:
         print("measured durations file unreadable")
     else:
         ran = fresh_durations(measured, recorded, args.log)

@@ -200,6 +200,13 @@ class Grid:
         ``"2d_tez"`` (Hz, Ex, Ey).
     """
 
+    pad_x_lo: int
+    pad_x_hi: int
+    pad_y_lo: int
+    pad_y_hi: int
+    pad_z_lo: int
+    pad_z_hi: int
+
     def __init__(
         self,
         freq_max: float,
@@ -308,7 +315,7 @@ class Grid:
         return steps_for_periods(self.dt, self.freq_max, num_periods)
 
     def position_to_index(self, pos: tuple[float, float, float], *,
-                          allow_in_absorber=None) -> tuple[int, int, int]:
+                          allow_in_absorber: bool | None = None) -> tuple[int, int, int]:
         """Convert physical position to grid index (accounting for the
         leading per-face CPML offset ``pad_{axis}_lo``).
 
@@ -343,7 +350,11 @@ class Grid:
             return idx % self.shape[axis]
         return idx
 
-    def interval_to_indices(self, start, end):
+    def interval_to_indices(
+        self,
+        start: tuple[float, float, float] | list[float] | np.ndarray,
+        end: tuple[float, float, float] | list[float] | np.ndarray,
+    ) -> tuple[tuple[int, ...], ...]:
         """Map a cell/edge extent without wrapping its exclusive high endpoint.
 
         A constant coordinate denotes a plane and uses the point lookup.
@@ -376,7 +387,7 @@ class Grid:
         pad_lo = (self.pad_x_lo, self.pad_y_lo, self.pad_z_lo)[ax]
         return int(n), int(pad_lo)
 
-    def cells(self, axis) -> np.ndarray:
+    def cells(self, axis: str | int | np.integer) -> np.ndarray:
         """PRIMAL cell widths along ``axis``, float64, full padded length.
 
         Constant by construction: ``np.full(n, dx)``. The last entry is the
@@ -386,7 +397,7 @@ class Grid:
         n, _ = self._axis_extent(axis)
         return np.full(n, float(self.dx), dtype=np.float64)
 
-    def duals(self, axis) -> np.ndarray:
+    def duals(self, axis: str | int | np.integer) -> np.ndarray:
         """DUAL (E-node) spacings along ``axis``, float64.
 
         On a constant axis ``dual[k] = (d[k-1]+d[k])/2 = d[k]`` exactly, and
@@ -396,7 +407,7 @@ class Grid:
         """
         return _dual_spacings_from_cells(self.cells(axis))
 
-    def index_of(self, axis, x: float) -> int:
+    def index_of(self, axis: str | int | np.integer, x: float) -> int:
         """Padded index of the node nearest physical coordinate ``x``.
 
         Divides in float64 before applying the shared lower-node tie rule.
@@ -418,7 +429,7 @@ class Grid:
             )
         return idx
 
-    def node_of(self, axis, i: int) -> float:
+    def node_of(self, axis: str | int | np.integer, i: int) -> float:
         """Physical coordinate of the E node at padded index ``i``.
 
         ``(i - pad_lo) * dx`` -- the closed form ``_uniform_axis_nodes``
@@ -436,7 +447,7 @@ class Grid:
             )
         return (float(idx) - pad_lo) * self.dx
 
-    def boundary_cell(self, axis, side: str) -> float:
+    def boundary_cell(self, axis: str | int | np.integer, side: str) -> float:
         """The cell width at the ``"lo"`` or ``"hi"`` face of ``axis``.
 
         The number a CPML profile is entitled to calibrate against. Constant
@@ -447,7 +458,7 @@ class Grid:
         cells = self.cells(axis)
         return float(cells[0] if side == "lo" else cells[-1])
 
-    def is_constant(self, axis) -> bool:
+    def is_constant(self, axis: str | int | np.integer) -> bool:
         """Whether every cell on ``axis`` has the same width.
 
         Always ``True`` on this class. Decision 4 selects the uniform kernel
@@ -457,7 +468,7 @@ class Grid:
         _normalize_axis(axis)
         return True
 
-    def is_traced(self, axis) -> bool:
+    def is_traced(self, axis: str | int | np.integer) -> bool:
         """Whether ``axis``'s cell widths are a JAX tracer (decision 6).
 
         Always ``False`` here: a uniform ``Grid`` holds a Python float.

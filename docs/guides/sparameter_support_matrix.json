@@ -1,6 +1,6 @@
 {
   "version": 7,
-  "updated": "2026-11-01",
+  "updated": "2026-12-15",
   "result_convention": {
     "full_s_matrix_shape": "(n_ports, n_ports, n_freqs)",
     "frequency_shape": "(n_freqs,)",
@@ -55,7 +55,7 @@
         "one-cell feed results must not be generalized to a transmission-line mode"
       ],
       "ad_traceable": "yes",
-      "ad_evidence": "jax.grad through forward(port_s11_freqs=...) checked in tests/unit/autodiff/test_s11_at_freq.py and tests/unit/autodiff/test_minimize_s11_at_freq_physical.py"
+      "ad_evidence": "Uniform one-device forward(port_s11_freqs=...) on the shunt line. Complex dS11/dR at fixed port impedance, 8400 steps against 12600 and 16800, within 1% per bin (tests/unit/autodiff/test_uniform_s_record_length.py)."
     },
     {
       "primitive": "add_port(extent=...)",
@@ -79,7 +79,8 @@
         "wire ports are one-cell transverse feed models, not full microstrip or modal ports",
         "forward(port_s11_freqs=...) returns S11 vectors on uniform and graded meshes, on one device or with distributed=True",
         "nonuniform regression and AD coverage are not external RF validation",
-        "automatic runtime checks cover non-finite and excessive individual |S| values; they do not apply the full column-power guard"
+        "automatic runtime checks cover non-finite and excessive individual |S| values; they do not apply the full column-power guard",
+        "With reference_plane_cells=10 on both wire ports, one 16 mm thru at 0.5 mm pitch checks |S21| against rfx closed-box flux. Independent transmission accuracy remains unverified."
       ],
       "evidence_level": "E2/E3/E4-partial",
       "validation_gaps": [
@@ -90,13 +91,14 @@
         "tests/unit/sparams/test_twoport_wire_port.py",
         "tests/unit/sparams/test_wire_sparam.py",
         "tests/unit/sparams/test_wire_port_sparams_forward.py",
-        "tests/unit/sparams/test_port_dump_replay.py"
+        "tests/unit/sparams/test_port_dump_replay.py",
+        "tests/locks/test_refplane_port_waves.py"
       ],
       "numeric_metrics": [
         "same shunt-port line closed form as the lumped port, and the same complex matrix as a one-cell lumped port to 1e-6 (tests/unit/ports/test_lumped_two_port_matched_line.py)",
         "two-port V/I replay and replay/passivity/reciprocity checks (tests/unit/sparams/test_twoport_wire_port.py, tests/unit/sparams/test_wire_port_sparams_forward.py)"
       ],
-      "validated_scope": "Uniform-grid one-cell probe/wire feed in the cited resonance and two-port cases. Nonuniform use is experimental.",
+      "validated_scope": "Uniform-grid one-cell probe/wire feed in the cited resonance and two-port cases. Nonuniform use is experimental. The reference_plane_cells check is an internal consistency test only.",
       "caveats": [
         "patch resonance evidence is stronger than absolute S11 calibration evidence",
         "V/I replay validates reproducibility, not general calibrated-port accuracy",
@@ -114,16 +116,16 @@
         "Simulation.compute_msl_s_matrix(...)"
       ],
       "result_type": [
-        "MSLSMatrixResult.S / freqs / Z0 / beta / port_names / reliable / reference_impedances"
+        "MSLSMatrixResult.S / freqs / Z0 / beta / port_names / reliable / reference_impedances / line_impedances"
       ],
       "supported_configurations": [
         "uniform_yee_rf_specialized",
         "nonuniform_laplace_feed_experimental"
       ],
-      "validation_status": "E5-narrow for the uniform laplace/quasi-TEM thru and notch configurations. The committed OpenEMS notch comparison is characterized rather than tight. Nonuniform laplace/uniform mode has internal regression coverage only. Eigenmode is unsupported.",
+      "validation_status": "The uniform thru test checks band means on one mesh. The chain battery compares with its finest rfx mesh. The openEMS notch comparison uses a different board. Other graded configurations remain experimental. Eigenmode is unsupported.",
       "known_limits": [
-        "nonuniform mode=laplace or mode=uniform has no external comparison",
-        "S uses positive real analytic power-wave references exposed in reference_impedances, separately from fitted Z0 and source/load resistance; unequal-reference transmission changes from legacy voltage ratios",
+        "The 300 µm substrate chain battery compares 100, 50 and 25 µm meshes against the 25 µm result. Only the 100 µm mesh has a drift test. The 254 µm substrate openEMS case cannot establish the notch frequency or transmission accuracy of this board.",
+        "The power-wave matrix uses declared port impedances in reference_impedances. The analytic line impedances used to form waves are in line_impedances. The fitted Z0 is diagnostic.",
         "Result.s_params is not used; call compute_msl_s_matrix(...)",
         "outside JAX tracing, reliable[p,k]=false invalidates the whole slice S[:,:,k] (S is solved jointly across drives, #507); the mask covers every driven/port record the solve consumes (#522); true is not an accuracy guarantee",
         "mode=eigenmode, SBP-SAT subgridding, TFSF, and mixed port families are unsupported",
@@ -132,9 +134,9 @@
         "the auto n_probe_offset solves the upstream/downstream clearance interval at driver time and warns loudly when a short feed cannot satisfy both (#469); library witness probes are excluded from preflight advisories and the #332 tail advisory (#470)",
         "surface-impedance (surface_impedance_f0) sheets are applied on this lane's device runs (#679; realized on its node plane by the #677 per-step operator inside run()/forward()); the trace itself must remain hard PEC (a Box volume, a zero-thickness Box, or a PEC add_thin_conductor sheet) because the Ampere-loop current and V span anchor on realized PEC wall planes and an f0 sheet realizes no PEC edge; the lane finds the trace through realized_wall_planes, so a sheet-declared trace works (#931); combination refusals (dispersive, subpixel/conformal, UPML, subgridded/distributed) fire at the run-lane entry; a sheet inside a probed span biases the lossless-line N-probe Z0/q fit while the V-I S extraction stays valid; the mixed (wire+MSL junction) lane still refuses f0 sheets"
       ],
-      "evidence_level": "E5-narrow/eigenmode-blocked",
+      "evidence_level": "thru-band-means/chain-mesh-sensitivity/notch-cross-comparison/eigenmode-blocked",
       "validation_gaps": [
-        "missing external validation for nonuniform laplace/uniform mode",
+        "missing independent per-frequency transmission and impedance bounds for the uniform thru and a matching physical reference for the chain battery",
         "missing broader mesh, frequency, and substrate-cell validation outside the cited configurations"
       ],
       "evidence_artifacts": [
@@ -142,21 +144,23 @@
         "tests/unit/sparams/test_msl_null_reliability_mask.py",
         "tests/fixtures/msl_replay_accumulators.npz",
         "tests/crossval/msl_notch_filter/test_msl_notch_filter.py",
-        "tests/unit/ports/test_msl_source_fixture_static.py"
+        "tests/unit/ports/test_msl_source_fixture_static.py",
+        "tests/fixtures/msl_chain_battery/fixture.json",
+        "tests/locks/test_msl_chain_battery_drift.py"
       ],
       "numeric_metrics": [
-        "uniform thru line held to mean |S21| in (0.90, 1.05) and mean Re(Z0) in (40, 65) ohm (tests/unit/sparams/test_msl_port_integration.py)",
-        "open-stub notch filter compared with frozen data from another solver (tests/crossval/msl_notch_filter/test_msl_notch_filter.py)",
+        "one uniform thru mesh, 3.0–4.5 GHz band means only, |S21| in (0.90, 1.05) and fitted Re(Z0) at the driven port in (40, 65) ohm (tests/unit/sparams/test_msl_port_integration.py)",
+        "open-stub notch filter on a 254 µm substrate compared with frozen openEMS data (tests/crossval/msl_notch_filter/test_msl_notch_filter.py)",
         "the fitted Z0 and beta are diagnostics and do not enter S (tests/unit/sparams/test_msl_fitted_beta_does_not_enter_s.py)"
       ],
-      "validated_scope": "Uniform Yee laplace/quasi-TEM MSL calculator for the cited thru and notch configurations. Nonuniform mode is experimental and eigenmode is unsupported.",
+      "validated_scope": "The openEMS comparison applies to the specified notch filter only. Neither the uniform thru check nor the chain ladder bounds the error in a frequency curve. Other graded configurations are experimental and eigenmode is unsupported.",
       "caveats": [
         "the external notch comparison is characterized, not a tight cross-solver match",
         "low-signal mask semantics are documented in docs/public/measure/s-parameters.mdx#low-signal-msl-bins",
         "do not generalize matched/thru/notch evidence to strong reflectors or arbitrary launches"
       ],
       "ad_traceable": "yes",
-      "ad_evidence": "eps_override gradient on band-mean |S21|^2 checked against finite differences (tests/unit/autodiff/test_msl_ad_fd_converged.py); an AD acceptance check, not RF calibration"
+      "ad_evidence": "Uniform one-device through line. Complex raw S21 derivative for a local eps_override, 2100 steps against 3150 and 4200, within 1% per bin (tests/unit/autodiff/test_uniform_s_record_length.py). Separate finite-difference check on band-mean |S21|^2 (tests/unit/autodiff/test_msl_ad_fd_converged.py). Neither measures RF calibration."
     },
     {
       "primitive": "add_waveguide_port(...)",
@@ -165,37 +169,39 @@
       "support_status": "limited_uniform_experimental_nonuniform",
       "calculation_api": [
         "Simulation.compute_waveguide_s_matrix(...) for a full multi-port S-matrix",
-        "Simulation.run(...) for single-port waveguide_sparams diagnostics"
+        "Simulation.run(...) for single-port waveguide_sparams diagnostics",
+        "Simulation.run(...) or Simulation.forward(...) for a single driven column with all other amplitudes set to a concrete zero"
       ],
       "result_type": [
         "WaveguideSMatrixResult.s_params / freqs / port_names / port_directions / reference_planes",
-        "Result.waveguide_sparams[name] for run() single-port diagnostics"
+        "Result.waveguide_sparams[name] for run() single-port diagnostics",
+        "waveguide_sparams[name].s_driven for each receiver in a single driven column"
       ],
       "supported_configurations": [
         "uniform_yee_rf",
         "nonuniform_transverse_dx_dy_restricted",
         "nonuniform_dz_dispatch_wired_accuracy_pending"
       ],
-      "validation_status": "Broad magnitude evidence covers documented uniform single-mode rectangular guides: analytic fixtures across WR bands and Palace WR-90 empty, PEC-short, and slab comparisons. Issue #490 adds a reference-plane-corrected Airy PHASE envelope over the same WR bands and mesh/geometry cases, re-analyzing the npz/manifest pair that produced the committed magnitude envelope (.omx is gitignored and not present in the tree). Issue #490 also adds a near-cutoff group-delay gate on a purpose-built empty WR-340 fixture: -d(angle(S21))/d(omega) is compared against the analytic L_eff/v_g(f) oracle through the same finite-difference stencil. Junction and other-configuration phase/group-delay evidence remain narrower -- see caveats. Nonuniform single-mode normalize=True and normalize=flux run. On a graded mesh, a WR-90 dielectric slab with normalize=flux and a graded transverse mesh is checked against the closed form; there is no comparison with another solver on a graded mesh in the repository, and other nonuniform configurations remain experimental. CHAIN-CLOSURE STATUS (v1.8): chain-closed (v1.8) for the uniform single-mode guide on the normalize=False and normalize=flux lanes; forward identity and AD-vs-FD are read under x64 on the normalize=flux lane with the forward default still float32 and the float32 reading stored beside every leg; the pre-declared zero-derivative AD leg is report-only, not pass. Junctions, multimode extraction and nonuniform meshes are outside the declaration, the phase referee is analytic Airy only, and chain-closed is not supported -- the row stays limited.",
+      "validation_status": "Limited to the specified single-mode checks. The five-band uniform slab fixtures, WR-90 Palace magnitudes and near-cutoff WR-340 delay are historical. The graded WR-90 chain has separate closed-form comparisons. Other graded setups remain experimental. CHAIN-CLOSURE STATUS (v1.8): chain-closed (v1.8) for the uniform single-mode guide on the normalize=False and normalize=flux lanes; forward identity and AD-vs-FD are read under x64 on the normalize=flux lane with the forward default still float32 and the float32 reading stored beside every leg; the pre-declared zero-derivative AD leg is report-only, not pass. Junctions, multimode extraction and nonuniform meshes are outside the declaration, the phase referee is analytic Airy only, and chain-closed is not supported -- the row stays limited.",
       "known_limits": [
         "compute_waveguide_s_matrix(...) requires at least two waveguide ports",
         "multimode normalize=True is unsupported",
-        "graded-mesh evidence is limited to a WR-90 dielectric slab with normalize=flux against the closed form; no comparison with another solver on a graded mesh is in the repository",
-        "dz_profile now dispatches to the nonuniform lane under the same normalize=True/flux single-mode restrictions (#811), and no dz-graded accuracy evidence exists yet (#810) -- the nonuniform Palace evidence above is graded-dy only; the nonuniform lane carries the same settling_db ring-down witness and aggregate warning as the uniform single-mode lane (#827 waveguide instance)",
+        "On graded meshes the WR-90 battery covers the stated thru, PEC short and slab on three meshes over 8.4–11.6 GHz. The earlier graded-dy analytic and Palace replays were removed (#1388).",
+        "dz_profile dispatches under the same single-mode restrictions as the other graded axes. The path reports settling_db and the aggregate warning.",
         "nonuniform eps_override and sigma_override AD are implemented only for normalize=flux; only eps_override has a nonuniform AD-vs-FD regression test, and that test is not RF validation",
         "a lumped or wire port, or a soft source (add_source), TFSF, and manual periodic-axis overrides are incompatible",
         "branches, T-junctions, and septa require per-port matched straight-guide references and far-port placement; compact arbitrary junctions are not covered",
         "the automatic guard includes full driven-column power; passing it is not an accuracy guarantee",
-        "the E4-external leg of the rectangular_waveguide_port broad-E5 chain is current and committed, with the dielectric slab lattice-aligned and Palace slab S11 passing the committed tolerances; this is evidence for the stated uniform single-mode recipe, not a general phase/junction/nonuniform claim",
+        "The dielectric-step magnitude record covers three uniform and three graded meshes only for run(). The current tests check run() and forward() and the forward() slab derivative on one mesh of each kind. The uniform phase comparison is internal.",
         "chain-closed (v1.8) is a statement about the uniform single-mode guide on the differentiable lanes with forward identity and AD-vs-FD read under x64 on the normalize=flux lane: the float32 forward identity on that lane misses the bound due to Poynting DFT reassociation under the reverse-mode tape, so a float32 gradient pipeline on the flux lane is outside the declaration; normalize=False is bit-identical in float32 and is not declared; the pre-declared zero-derivative AD leg (PEC-short |S11|^2 under eps_override, flux) is report-only, with AD and FD outside the acceptance band",
         "power closure is BOUNDED, not demonstrated: at the coarse rung interior add_flux_monitor planes and the port route agree to within the column-power tolerance, but both sit at the float32 field-noise floor of that rung, so the witness caps the disagreement rather than resolving it. The witness is independent in the PLANE INDEX ONLY - both routes integrate the same transverse window with the same uniform dA through the same flux kernel, so an area-weighting or shared-kernel error cancels in both ratios, and neither route sees the reference-plane de-embedding, which is phase-only. That measurement landed on main in PR #870",
-        "accuracy statement for the normalize=False lane (issue #873, closed as a stated accuracy, not a defect): on an EMPTY WR-90 guide its column-power error falls with mesh refinement (fixture_v18_close.json, the gated artifact). The flux lane's empty-guide reading is a construction (its reference run is the device run), so the comparisons that carry weight are the dielectric slab in the same artifact and the interior monitors. Mechanism measured on the same artifact: the templates are cell-centred while Ez and Hy are node-registered in the broad-wall direction; the half-cell offset launches a TE20 near field at the driven port and reads it back as TE10, second order in dx; TE20's decay matches the attenuation constant tabulated before the run; the note's pre-declared rule came out NOT CONFIRMED because it named TE30. Not gated"
+        "accuracy statement for the normalize=False lane (issue #873, closed as a stated accuracy, not a defect): on an EMPTY WR-90 guide its column-power error falls with mesh refinement (historical fixture_v18_close.json). The flux lane's empty-guide reading is a construction (its reference run is the device run), so the comparisons that carry weight are the dielectric slab in the same artifact and the interior monitors. Mechanism measured on the same artifact: the templates are cell-centred while Ez and Hy are node-registered in the broad-wall direction; the half-cell offset launches a TE20 near field at the driven port and reads it back as TE10, second order in dx; TE20's decay matches the attenuation constant tabulated before the run; the note's pre-declared rule came out NOT CONFIRMED because it named TE30. Not gated"
       ],
-      "evidence_level": "E5-broad-magnitude/E4-external/phase-e5-slab-broad/group-delay-e2-near-cutoff",
+      "evidence_level": "limited-single-mode/WR-90-chain",
       "validation_gaps": [
         "broader external comparisons for other nonuniform profiles, bands, modes, phase, and junctions",
-        "phase evidence covers only the single-dielectric-slab configuration across the WR bands; PEC-short, T-junction, nonuniform, and multimode phase remain uncharacterized",
-        "group delay is gated only on the WR-340 empty-guide near-cutoff oracle; other bands, obstacles, and multimode group delay are not covered",
+        "no current three-mesh phase or magnitude verdict across the five slab bands or for the WR-90 Palace comparison",
+        "no current three-mesh group-delay verdict for the empty WR-340 guide near cutoff",
         "missing multimode and arbitrary-junction validation",
         "chain closure: closed (v1.8) for the uniform single-mode battery only; power closure is bounded at the float32 noise floor rather than resolved, by a witness independent in the plane index only; the normalize=False extractor's empty-guide column power is a stated accuracy of that lane (issue #873, closed); nonuniform, junction and multimode gradient chains are not measured"
       ],
@@ -216,37 +222,31 @@
         "tests/fixtures/waveguide_broad_e5/waveguide_wr10_wband_broad_e5_phase_envelope.json",
         "tests/fixtures/waveguide_broad_e5/phase_falsifier_and_domain_invariance.json",
         "tests/fixtures/waveguide_group_delay/wr340_near_cutoff_group_delay_envelope.json",
-        "tests/crossval/test_waveguide_broad_e5.py",
-        "tests/crossval/test_waveguide_broad_e5.py",
-        "tests/oracle/test_waveguide_group_delay_near_cutoff.py",
-        "tests/oracle/test_waveguide_group_delay_tolerance_envelope.py",
         "tests/fixtures/waveguide_nu_broad_e5/waveguide_wr90_nu_flux_broad_e5_envelope.json",
-        "tests/fixtures/waveguide_nu_broad_e4/waveguide_wr90_nu_flux_broad_e4_comparison.json",
         "tests/fixtures/waveguide_tjunction_e4/waveguide_tjunction_meep_external_comparison.json",
         "tests/unit/autodiff/test_waveguide_nu_flux_ad.py",
-        "tests/oracle/test_waveguide_chain_battery.py",
-        "tests/unit/geometry/test_waveguide_chain_battery_geometry.py",
-        "tests/fixtures/waveguide_chain_battery/fixture.json",
-        "tests/oracle/test_waveguide_chain_battery_guide_cell_aperture.py",
         "tests/oracle/test_waveguide_chain_battery_v18_close.py",
-        "tests/fixtures/waveguide_chain_battery/fixture_guide_cell_aperture.json",
-        "tests/fixtures/waveguide_chain_battery/fixture_v18_close.json",
         "tests/fixtures/waveguide_chain_battery/README.md",
-        "tests/_waveguide_chain_battery_gates.py"
+        "tests/_waveguide_chain_battery_gates.py",
+        "tests/oracle/test_waveguide_one_driven_column.py",
+        "tests/unit/ports/test_waveguide_one_driven.py",
+        "tests/fixtures/waveguide_chain_battery/fixture_931_realized_pec_forward2_run369367259427.json",
+        "tests/fixtures/waveguide_chain_battery/fixture_1012_cpml_half_cell_run369367264100.json"
       ],
       "numeric_metrics": [
         "port validation battery: column power with a reflecting obstacle below 1.02; PEC short |S11| at least 0.99 (tests/oracle/test_waveguide_port_validation_battery.py)",
-        "dielectric slabs in five bands (WR-340, WR-62, WR-28, WR-15, WR-10) against the closed form and the WR-90 empty guide, PEC short and slab against frozen data from another solver, magnitude and phase (tests/fixtures/waveguide_broad_e5/)",
-        "near-cutoff group delay on an empty WR-340 guide (tests/oracle/test_waveguide_group_delay_near_cutoff.py)",
+        "s_driven dielectric step, |S11| and |S21| over 7.0–7.9 GHz against the closed form. The run() mesh series is separate from the one-mesh-per-kind tests (tests/oracle/test_waveguide_one_driven_column.py)",
+        "historical uniform slab comparisons against the closed form at two pitches per band (WR-340, WR-62, WR-28, WR-15, WR-10) and WR-90 Palace magnitudes at one pitch (tests/fixtures/waveguide_broad_e5/)",
+        "historical empty WR-340 near-cutoff group delay from a finite difference of phase on one mesh (tests/fixtures/waveguide_group_delay/wr340_near_cutoff_group_delay_envelope.json)",
         "WR-90 chain: single-mode S on a uniform mesh, three meshes, thru / PEC short / slab, with gradients (tests/oracle/test_waveguide_chain_battery_v18_close.py)",
-        "graded mesh: WR-90 dielectric slab with normalize=flux and a graded transverse mesh against the closed form over 8.2-12.4 GHz (tests/fixtures/waveguide_nu_broad_e5/); no comparison with another solver on a graded mesh"
+        "graded WR-90 thru, PEC short and slab on three meshes against closed forms over 8.4–11.6 GHz"
       ],
-      "validated_scope": "Uniform single-mode rectangular-guide magnitude for the documented WR-band setups. Phase is validated for the single-dielectric-slab configuration across the same WR bands (issue #490). Group delay is validated only for the WR-340 empty-guide near-cutoff oracle (issue #490). On a graded mesh only a WR-90 dielectric slab with normalize=flux is checked, against the closed form. Other nonuniform profiles, bands, multimode, and arbitrary junctions require separate evidence. Nonuniform eps_override and sigma_override AD are available only with normalize=flux.",
+      "validated_scope": "Single-mode checks for the WR-90 battery and dielectric step as described in support_matrix.md. No extension to other bands, arbitrary graded meshes, junctions or multimode extraction. Graded eps_override and sigma_override AD require normalize=flux.",
       "caveats": [
-        "phase evidence matches the magnitude envelope's breadth for the single-dielectric-slab configuration across the same WR bands; PEC-short, T-junction, nonuniform, and multimode phase remain uncharacterized -- do not infer phase accuracy for those configurations",
+        "The historical slab phase records do not establish current phase accuracy across bands.",
         "d_left equals d_right in all slab fixtures (the slab sits centered between symmetric reference planes), so the phase evidence cannot distinguish the S21 formula's d_left and d_right terms separately -- only their sum is exercised",
-        "group delay is gated only on a purpose-built WR-340 empty-guide fixture near cutoff; other bands, obstacles, dielectric slabs, and multimode group delay are not covered",
-        "the stored nonuniform Palace result validates only its stated magnitude configurations; AD regression is not RF validation",
+        "The WR-340 finite-difference delay record does not bound the fitted phase slope near cutoff.",
+        "The retired graded Palace comparison provides no current validation. AD regression addresses a separate question.",
         "junction results require the documented matched-reference geometry and far-port clearance",
         "choose slab length and frequencies away from analytic reflection nulls and make slab length an integer number of cells",
         "chain-closed (v1.8) is not supported: it says the contract criteria hold on the uniform single-mode WR-90 battery with forward identity and AD-vs-FD read under x64 on the normalize=flux lane; it does not extend to junctions, multimode, nonuniform meshes, the normalize=True reference-run lane, or a float32 gradient pipeline on the flux lane"
@@ -291,7 +291,8 @@
         "compute_coaxial_s_matrix(...) has been removed; do not use it as evidence for either the 1-port compute_coaxial_line_reflection(...) or the 2-port compute_coaxial_two_port(...) result",
         "nonuniform, Floquet, TFSF, SBP-SAT, arbitrary launches, and mixed-port combinations are unsupported",
         "compute_coaxial_line_reflection(...) has no shared automatic passivity guard; status and residual diagnostics do not replace RF validation",
-        "compute_coaxial_two_port(...) drives each end of one through line and is VALIDATED WITH SCOPE (issue #489): an external openEMS referee brackets -- it does not judge -- this method's own |S21| and, via the port's own measured beta, its phase on the through-line class; a mesh-refinement convergence witness and the GRAD_SAFE eps_scale AD channel check that scope (tests/unit/autodiff/test_ad_surface_contract.py). NOT covered: every DUT it can currently gate against (none, a matched feed, or a coaxial dielectric plug) is azimuthally symmetric and excites only TM0n modes, while the transition discontinuities issue #489 targets excite TE11, evanescently surviving to the first probe plane -- coax<->planar transitions use the SEPARATE compute_coax_msl_transition(...) primitive/lane (own entry, own status); nor does this evidence generalize to other coax geometry families; unlike compute_coaxial_line_reflection(...) its result IS routed through the shared automatic passivity guard"
+        "compute_coaxial_two_port(...) drives each end of one through line and is VALIDATED WITH SCOPE (issue #489): an external openEMS referee brackets -- it does not judge -- this method's own |S21| and, via the port's own measured beta, its phase on the through-line class; a mesh-refinement convergence witness and the GRAD_SAFE eps_scale AD channel check that scope (tests/unit/autodiff/test_ad_surface_contract.py). NOT covered: every DUT it can currently gate against (none, a matched feed, or a coaxial dielectric plug) is azimuthally symmetric and excites only TM0n modes, while the transition discontinuities issue #489 targets excite TE11, evanescently surviving to the first probe plane -- coax<->planar transitions use the SEPARATE compute_coax_msl_transition(...) primitive/lane (own entry, own status); nor does this evidence generalize to other coax geometry families; unlike compute_coaxial_line_reflection(...) its result IS routed through the shared automatic passivity guard",
+        "The C20 thru and bead ladder compares 4 and 6 annulus cells with rfx at 9 cells at the built line impedances. The drift test checks the four-cell mesh only. The bead records include a realized-length TEM comparison but lack settling results at all three pitches."
       ],
       "evidence_level": "E5-broad/E4-broad/differentiable",
       "validation_gaps": [
@@ -309,13 +310,15 @@
         "rfx/api/_sparams.py::Simulation.compute_coaxial_two_port",
         "rfx/api/_spec.py::CoaxialTwoPortResult",
         "tests/unit/sparams/test_coax_two_port_smatrix.py",
-        "tests/unit/autodiff/test_coax_two_port_ad.py"
+        "tests/unit/autodiff/test_coax_two_port_ad.py",
+        "tests/fixtures/coax_chain_battery/fixture.json",
+        "tests/locks/test_coax_chain_battery_drift.py"
       ],
       "numeric_metrics": [
         "compute_coaxial_line_reflection: short and open held to |Gamma| within 0.05 of 1, at least 3.5 annulus cells (tests/unit/sparams/test_coaxial_line_reflection.py); closed-form and other-solver fixtures in tests/fixtures/coax_broad_e5/ and tests/fixtures/coax_broad_e4/, taken before the absorber moved to all three axes",
         "compute_coaxial_two_port: one through-line family, axially symmetric (TM0n) DUTs only (tests/unit/sparams/test_coax_two_port_smatrix.py, tests/unit/autodiff/test_coax_two_port_ad.py)"
       ],
-      "validated_scope": "The self-contained TEM coaxial-line model using the documented Simulation, port, and method arguments, in float32 precision on a three-dimensional, second-order uniform Yee grid with CPML tokens with positive thickness on all six BoundarySpec faces, cpml_axes='xyz' (the only accepted value), no periodic boundary axes, exactly one face='top' coaxial port, exactly twelve voltage planes that fit before the source, and the termination, frequency, characteristic-impedance, and mesh ranges in the committed fixtures. Separately registered geometry, sources, monitors, termination helpers, arbitrary launches, face='bottom', and mixed port families are outside this result; this 1-port broad-E5/E4 evidence does not itself cover multi-port networks -- it describes compute_coaxial_line_reflection(...) only. compute_coaxial_two_port(...) (issue #489, validated with scope) has its OWN, separate and narrower validated scope on the same port primitive: the two-drive through-line class on one SMA-class coax geometry family with PTFE, bracketed -- not judged -- by an external openEMS referee plus a mesh-refinement convergence witness and a GRAD_SAFE eps_scale AD gate; see its own known_limits entry above for the full statement. Neither this field's 1-port scope nor compute_coaxial_two_port(...)'s own scope covers arbitrary multi-port coaxial networks, coax<->planar transitions, or other coax geometry families. The original fixtures predate all-axis absorption (#1218). A separate shielded-feed comparison with cpml_axes='xyz' over 4–12 GHz used 4, 6 and 9 cells across the annulus. Only the 25 Ω load approached the ideal magnitude on both lines at every frequency on both refinements. The four-cell short and open on the 63.14 Ω line failed settling. The stored curves do not establish general accuracy.",
+      "validated_scope": "The self-contained TEM coaxial-line model using the documented Simulation, port, and method arguments, in float32 precision on a three-dimensional, second-order uniform Yee grid with CPML tokens with positive thickness on all six BoundarySpec faces, cpml_axes='xyz' (the only accepted value), no periodic boundary axes, exactly one face='top' coaxial port, exactly twelve voltage planes that fit before the source, and the termination, frequency, characteristic-impedance, and mesh ranges in the committed fixtures. Separately registered geometry, sources, monitors, termination helpers, arbitrary launches, face='bottom', and mixed port families are outside this result; this 1-port broad-E5/E4 evidence does not itself cover multi-port networks -- it describes compute_coaxial_line_reflection(...) only. compute_coaxial_two_port(...) (issue #489, validated with scope) has its OWN, separate and narrower validated scope on the same port primitive: the two-drive through-line class on one SMA-class coax geometry family with PTFE, bracketed -- not judged -- by an external openEMS referee plus a mesh-refinement convergence witness and a GRAD_SAFE eps_scale AD gate; see its own known_limits entry above for the full statement. Neither this field's 1-port scope nor compute_coaxial_two_port(...)'s own scope covers arbitrary multi-port coaxial networks, coax<->planar transitions, or other coax geometry families. The original fixtures predate all-axis absorption (#1218). A separate shielded-feed comparison with cpml_axes='xyz' over 4–12 GHz used 4, 6 and 9 cells across the annulus. Only the 25 Ω load approached the ideal magnitude on both lines at every frequency on both refinements. The four-cell short and open on the 63.14 Ω line failed settling. The stored curves do not establish general accuracy. The separate C20 thru and bead ladder measures mesh sensitivity only. It gives no absolute accuracy verdict.",
       "caveats": [
         "do not use removed compute_coaxial_s_matrix(...) as evidence for the documented line-reflection result",
         "the matched fixture is characterized but excluded from the method-magnitude gate because of the single-cell annular resistor",

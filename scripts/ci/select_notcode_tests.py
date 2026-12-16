@@ -145,6 +145,45 @@ def select_tests(paths: Iterable[str], root: Path) -> list[str]:
     return sorted(file for file in matched if entries[file][2])
 
 
+def _dynamic_existence_check(tree: ast.AST) -> bool:
+    """Keep runtime existence checks that leave no file-open audit event."""
+    def literal(node):
+        return isinstance(node, ast.Constant) and isinstance(node.value, str)
+
+    predicates = {"is_file", "is_dir", "exists", "isfile", "isdir", "lexists"}
+    aliases = {
+        alias.asname or alias.name
+        for node in ast.walk(tree)
+        if isinstance(node, ast.ImportFrom) and node.module == "os.path"
+        for alias in node.names if alias.name in predicates
+    }
+    for call in ast.walk(tree):
+        if not isinstance(call, ast.Call):
+            continue
+        func = call.func
+        if isinstance(func, ast.Attribute) and func.attr in predicates:
+            path = call.args[0] if call.args else func.value
+        elif isinstance(func, ast.Name) and func.id in aliases:
+            if not call.args:
+                return True
+            path = call.args[0]
+        else:
+            continue
+        while isinstance(path, ast.BinOp) and isinstance(path.op, ast.Div):
+            if not literal(path.right):
+                return True
+            path = path.left
+        if (isinstance(path, ast.Call) and ast.unparse(path.func) in ("Path", "pathlib.Path")
+                and len(path.args) == 1 and not path.keywords):
+            path = path.args[0]
+        if (isinstance(path, ast.Call) and ast.unparse(path.func) == "os.path.join"
+                and path.args and not path.keywords and all(map(literal, path.args))):
+            continue
+        if not literal(path):
+            return True
+    return False
+
+
 def _valid_blobs(blobs):
     return isinstance(blobs, dict) and all(
         path and "\0" not in path and not Path(path).is_absolute() and ".." not in Path(path).parts
@@ -222,9 +261,12 @@ def select_contracts(paths: Iterable[str], root: Path) -> list[str] | None:
             continue
         if name in readers and targets.isdisjoint(readers[name]):
             if all(matches(path, blob) for path, blob in dependencies[name].items()):
-                literals = _literal_paths(_candidates(ast.parse(file.read_bytes())), root, changed)
-                if not any(path == reader or directory and path.startswith(reader + "/")
-                           for reader, directory in literals for path in changed):
+                tree = ast.parse(file.read_bytes())
+                literals = _literal_paths(_candidates(tree), root, changed)
+                if not _dynamic_existence_check(tree) and not any(
+                    path == reader or directory and path.startswith(reader + "/")
+                    for reader, directory in literals for path in changed
+                ):
                     continue
         if any(char.isspace() for char in name):
             return None

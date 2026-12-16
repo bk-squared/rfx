@@ -181,3 +181,30 @@ def test_invalid_explicit_reader_layout_lists_accepted_names(tmp_path, n_ports):
         read_touchstone_full(path, layout="invalid")
     for name in (*LAYOUTS, "auto"):
         assert repr(name) in str(error.value)
+
+
+@pytest.mark.parametrize("reader", [read_touchstone, read_touchstone_full])
+@pytest.mark.parametrize("version_two", [False, True])
+@pytest.mark.parametrize("options, token", [("THz S RI R 75", "THz"), ("Hz S RX R 75", "RX")])
+def test_unknown_option_cannot_select_a_default(tmp_path, reader, version_two, options, token):
+    path = tmp_path / "input.s1p"
+    lines = ["[Version] 2.0"] if version_two else []
+    lines.append(f"# {options}")
+    if version_two:
+        lines.extend(["[Number of Ports] 1", "[Number of Frequencies] 1", "[Network Data]"])
+    lines.append("1 0.3 0.4")
+    if version_two:
+        lines.append("[End]")
+    path.write_text("\n".join(lines) + "\n")
+
+    with pytest.raises(ValueError, match=token):
+        reader(path)
+
+
+def test_omitted_unit_and_commented_tokens_keep_defaults(tmp_path):
+    path = tmp_path / "input.s1p"
+    path.write_text("# s rI R 75 ! THz RX\n1 0.3 0.4\n")
+    s, freqs, z0 = read_touchstone(path)
+    np.testing.assert_array_equal(freqs, [1e9])
+    np.testing.assert_array_equal(s, [[[0.3 + 0.4j]]])
+    assert z0 == 75

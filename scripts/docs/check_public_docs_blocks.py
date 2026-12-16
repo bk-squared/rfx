@@ -9,7 +9,8 @@ therefore checked the way a reader consumes it: top to bottom, in one process.
 What a PASS proves
 ------------------
 The page's python blocks, run in order on CPU, import cleanly and complete
-without raising. That is all.
+without raising. The script must reach a completion marker after the last
+runnable block. An early zero exit counts as a failure with no known block.
 
 What a PASS does NOT prove
 --------------------------
@@ -41,8 +42,10 @@ Page order:
 - within a page, blocks after the first failing block are not reached.
 
 ``DIR/pages/<page path with / replaced by _>.json`` holds what
-``--only <page> --format json`` prints for that page; each is written as soon as
-its page ends, so a killed run keeps the finished pages. ``DIR/blocks.tsv`` has
+``--only <page> --format json`` prints for that page. If multiple paths give
+the same name, they get ``.1.json``, ``.2.json`` and so on in relative path
+order across the full tree, even with ``--only``. Each report is written as
+soon as its page ends, so a killed run keeps the finished pages. ``DIR/blocks.tsv`` has
 one row per python block with the columns ``page block doc_line result detail``;
 result is ``ran``, ``failed``, ``xfail``, ``xpass``, ``not reached`` or
 ``not runnable``.
@@ -389,8 +392,11 @@ def concatenate(page: Path, public_root: Path, report: PageReport) -> str:
 
 def block_for_line(script: str, lineno: int) -> tuple[int | None, int | None]:
     """Map a line in the concatenated script back to (block number, doc line)."""
+    lines = script.splitlines()
+    if lineno > len(lines):
+        return None, None
     found: tuple[int | None, int | None] = (None, None)
-    for index, line in enumerate(script.splitlines(), 1):
+    for index, line in enumerate(lines, 1):
         if index > lineno:
             break
         match = MARKER_RE.match(line)
@@ -427,7 +433,21 @@ def _as_text(captured: str | bytes | None) -> str:
 
 
 def run_page(page: Path, public_root: Path, repo_root: Path, timeout: int) -> PageReport:
-    report = build_page_report(page, public_root)
+    report = None
+    try:
+        report = build_page_report(page, public_root)
+        return _execute_page(page, public_root, repo_root, timeout, report)
+    except UnicodeDecodeError as exc:
+        if report is None:
+            report = PageReport(page=page.relative_to(public_root).as_posix(), blocks=[])
+        report.status = "FAIL"
+        report.exception_head = [f"UnicodeDecodeError: {exc}"]
+        return report
+
+
+def _execute_page(
+    page: Path, public_root: Path, repo_root: Path, timeout: int, report: PageReport
+) -> PageReport:
     refusals = [b.xfail_error for b in report.blocks if b.xfail_error]
     if refusals:
         report.status = "FAIL"
@@ -447,7 +467,9 @@ def run_page(page: Path, public_root: Path, repo_root: Path, timeout: int) -> Pa
 
     with tempfile.TemporaryDirectory(prefix="rfx-doc-blocks-") as workdir:
         script_path = Path(workdir) / "page_blocks.py"
-        script_path.write_text(script, encoding="utf-8")
+        completion = Path(workdir).resolve() / f".complete-{os.urandom(8).hex()}"
+        epilogue = f"__import__('pathlib').Path({str(completion)!r}).touch()\n"
+        script_path.write_text(script + epilogue, encoding="utf-8")
         sidecar = Path(workdir) / "terminating_line"
         if marked:
             env[XFAIL_SIDECAR_ENV] = str(sidecar)
@@ -469,12 +491,17 @@ def run_page(page: Path, public_root: Path, repo_root: Path, timeout: int) -> Pa
             report.returncode = TIMEOUT_RETURNCODE
             report.exception_head = [f"{TIMEOUT_HEAD_PREFIX} {timeout}s"]
         report.wall_seconds = round(time.monotonic() - started, 1)
+        finished = completion.is_file()
         if sidecar.exists():
             terminating_line = int(sidecar.read_text(encoding="utf-8"))
 
     report.deprecations = find_deprecations(output)
     if report.returncode == 0:
-        report.status = "XPASS" if any(b.xfail for b in report.runnable) else "PASS"
+        if finished:
+            report.status = "XPASS" if marked else "PASS"
+        else:
+            report.status = "FAIL"
+            report.exception_head = ["Page exited with code 0 before completing all runnable blocks"]
         return report
 
     report.status = "FAIL"
@@ -598,14 +625,28 @@ def _write_atomically(path: Path, content: str) -> None:
     os.replace(partial, path)
 
 
+def _page_report_names(pages: list[Path], public_root: Path) -> dict[str, str]:
+    groups: dict[str, list[str]] = {}
+    for page in pages:
+        relative = page.relative_to(public_root).as_posix()
+        groups.setdefault(relative.replace("/", "_"), []).append(relative)
+    names = {}
+    for flat, paths in groups.items():
+        for index, relative in enumerate(sorted(paths), start=1):
+            names[relative] = f"{flat}.{index}.json" if len(paths) > 1 else f"{flat}.json"
+    return names
+
+
 def run_to_output_dir(repo_root: Path, args: argparse.Namespace) -> RunReport:
     """Run the selected pages one by one; see the module docstring for the order."""
     public_root = repo_root / "docs" / "public"
     pages_dir = args.output_dir / "pages"
     pages_dir.mkdir(parents=True, exist_ok=True)
+    all_pages = iter_doc_pages(public_root)
+    names = _page_report_names(all_pages, public_root)
     selected = [
         page
-        for page in iter_doc_pages(public_root)
+        for page in all_pages
         if not args.only or selects(page.relative_to(public_root).as_posix(), args.only)
     ]
     selected.sort(key=lambda page: page.relative_to(public_root).as_posix())
@@ -616,16 +657,11 @@ def run_to_output_dir(repo_root: Path, args: argparse.Namespace) -> RunReport:
         tsv.flush()
         for page in selected:
             started = time.monotonic()
-            try:
-                report = run_page(page, public_root, repo_root, args.timeout)
-            except UnicodeDecodeError as exc:
-                report = build_page_report(page, public_root)
-                report.status = "FAIL"
-                report.exception_head = [f"UnicodeDecodeError: {exc}"]
+            report = run_page(page, public_root, repo_root, args.timeout)
             listed = [] if report.status == "no-python-blocks" else [report]
             single = RunReport(repo_root=str(repo_root), timeout=args.timeout, pages=listed)
             wall_seconds = round(time.monotonic() - started, 1)
-            name = report.page.replace("/", "_") + ".json"
+            name = names[report.page]
             _write_atomically(pages_dir / name, json.dumps(report_payload(single, wall_seconds), indent=2))
             for row in block_rows(report):
                 tsv.write(_tsv_line(row))

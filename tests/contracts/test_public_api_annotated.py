@@ -38,11 +38,15 @@ def public_functions():
     import rfx
 
     exports = [(name, getattr(rfx, name)) for name in rfx.__all__]
-    methods = [(name, fn) for name, fn in inspect.getmembers(rfx.Simulation)
-               if not name.startswith("_")
-               and (inspect.isfunction(fn) or inspect.ismethod(fn))]
-    return ([fn for _, fn in exports if inspect.isfunction(fn)]
-            + [getattr(fn, "__func__", fn) for _, fn in methods])
+    classes = (rfx.Simulation, rfx.Grid, rfx.Box, rfx.Cylinder, rfx.Sphere)
+    methods = [
+        getattr(fn, "__func__", fn)
+        for cls in classes
+        for name, fn in inspect.getmembers(cls)
+        if not name.startswith("_") and (inspect.isfunction(fn) or inspect.ismethod(fn))
+    ]
+    methods.extend((rfx.PolylineWire.mask, rfx.PolylineWire.mask_on_coords))
+    return [fn for _, fn in exports if inspect.isfunction(fn)] + methods
 
 
 def annotation_errors(functions, sources=None):

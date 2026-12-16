@@ -305,13 +305,22 @@ def test_device_coverage_reports_each_selection_even_after_a_failure(tmp_path: P
     command = next(line for line in script.splitlines() if line.startswith("pytest "))
     assert "-ra" in shlex.split(command)
     stub = 'pytest() { echo "$SUMMARY"; return "$STATUS"; }\n'
-    for status, summary in [(0, "1 passed"), (1, "1 failed"), (5, "no tests ran"),
-                            (0, "SKIPPED [1] requires 3 devices")]:
+    cases = [
+        ("pass", 0, "1 passed", ""),
+        ("failure", 1, "1 failed", ""),
+        ("empty selection", 5, "no tests ran", ""),
+        ("skip", 0, "SKIPPED [1] requires 3 devices", ""),
+        ("write error", 0, "1 passed", 'tee() { command tee "$@"; return 1; }\n'),
+        ("missing report", 0, "1 passed", "tee() { cat; }\n"),
+    ]
+    for name, status, summary, tee in cases:
+        workdir = tmp_path / name
+        workdir.mkdir()
         result = subprocess.run(
-            ["bash", "-c", stub + script], cwd=tmp_path,
+            ["bash", "-c", stub + tee + script], cwd=workdir,
             env=dict(os.environ, FILES="case.py", KEYWORD="", STATUS=str(status), SUMMARY=summary),
         )
-        assert (result.returncode == 0) == (summary == "1 passed"), summary
+        assert (result.returncode == 0) == (name == "pass"), name
     check = job["steps"][-1]
     assert check["if"] == "always()"
     assert f"$(( {job['timeout-minutes']} * 60 * 85 / 100 ))" in check["run"]
@@ -459,10 +468,12 @@ def test_weekly_budget_survives_a_truncated_measured_file(tmp_path: Path) -> Non
     assert json.loads((tmp_path / "measured.json").read_text(encoding="utf-8")) == {}
 
 
-def _crashed_shard(tmp_path: Path, log_lines: list[str] | None) -> subprocess.CompletedProcess[str]:
+def _crashed_shard(
+    tmp_path: Path, log_lines: list[str] | None, *, measured: str | None = None
+) -> subprocess.CompletedProcess[str]:
     recorded = {"known": 10.0, "not-run": 20.0}
     (tmp_path / "recorded.json").write_text(json.dumps(recorded), encoding="utf-8")
-    (tmp_path / "measured.json").write_text(json.dumps(recorded), encoding="utf-8")
+    (tmp_path / "measured.json").write_text(json.dumps(recorded) if measured is None else measured, encoding="utf-8")
     log = tmp_path / "weekly.log"
     if log_lines is not None:
         log.write_text("".join(line + "\n" for line in log_lines), encoding="utf-8")
@@ -473,6 +484,13 @@ def _crashed_shard(tmp_path: Path, log_lines: list[str] | None) -> subprocess.Co
          "--log", str(log), "--prune"],
         capture_output=True, text=True, timeout=10, check=False,
     )
+
+
+def test_weekly_budget_recovers_a_logged_call_when_json_is_not_a_map(tmp_path: Path) -> None:
+    result = _crashed_shard(tmp_path, ['["known", "call", 8]'], measured="[1]")
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "measured durations file unreadable" in result.stdout.splitlines()
+    assert json.loads((tmp_path / "measured.json").read_text(encoding="utf-8")) == {"known": 8}
 
 
 def test_weekly_budget_reads_the_per_test_log_when_pytest_stored_nothing(tmp_path: Path) -> None:
@@ -486,6 +504,23 @@ def test_weekly_budget_reads_the_per_test_log_when_pytest_stored_nothing(tmp_pat
     assert "tests this shard measured: 2" in out
     assert "tests this shard ran with no recorded duration: 1" in out
     assert json.loads((tmp_path / "measured.json").read_text(encoding="utf-8")) == {"known": 13.0, "new": 52.0}
+
+
+def test_weekly_recovery_excludes_only_unfinished_setups(tmp_path: Path) -> None:
+    phases = [
+        ("known", "setup", 1),
+        ("repeat", "setup", 2), ("repeat", "call", 3), ("repeat", "teardown", 1),
+        ("repeat", "setup", 4), ("repeat", "call", 5), ("repeat", "setup", 6),
+        ("no-call", "setup", 7), ("no-call", "teardown", 2),
+        ("capped", "setup", 600), ("capped", "teardown", 601),
+        ("call-only", "call", 8),
+    ]
+    lines = [json.dumps(row) for row in phases] + ['["known", "call", ']
+    result = _crashed_shard(tmp_path, lines)
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert json.loads((tmp_path / "measured.json").read_text(encoding="utf-8")) == {
+        "repeat": 15, "no-call": 9, "capped": 600, "call-only": 8,
+    }
 
 
 def test_weekly_budget_says_unknown_when_pytest_stored_nothing_and_no_log(tmp_path: Path) -> None:
