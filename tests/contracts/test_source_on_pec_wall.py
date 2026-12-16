@@ -380,10 +380,10 @@ def test_traced_position_warns_without_classification():
         jax.make_jaxpr(traced)(0.)
 
 
-def test_falsifier_a_conductor_only_is_red(monkeypatch):
+def test_falsifier_a_conductor_only_is_red(monkeypatch, before_step):
     monkeypatch.setattr(admission, 'declared_pec_faces', lambda sim: ())
-    with pytest.raises(pytest.fail.Exception, match='DID NOT RAISE'):
-        test_b3_soft_wall('uniform_run', WALL_CASES[0], 'current')
+    with pytest.raises(pytest.fail.Exception, match='the time loop started before the refusal'):
+        test_b3_soft_wall('uniform_run', WALL_CASES[0], 'current', before_step)
 
 
 def test_falsifier_b_missing_rims_is_red(monkeypatch):
