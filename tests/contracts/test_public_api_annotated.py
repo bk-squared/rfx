@@ -76,6 +76,14 @@ def annotation_errors(functions, sources=None):
     return errors
 
 
+def test_composite_shape_queries_are_annotated():
+    import rfx
+
+    queries = [method for cls in (rfx.CurvedPatch, rfx.Via)
+               for method in (cls.bounding_box, cls.mask_on_coords, cls.mask)]
+    assert not (errors := annotation_errors(queries)), "\n".join(errors)
+
+
 def test_public_api_annotated():
     assert not (errors := annotation_errors(public_functions())), "\n".join(errors)
 
