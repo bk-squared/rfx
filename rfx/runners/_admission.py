@@ -1241,6 +1241,7 @@ def _refuse_ntff_traced_lane(sim, *, distributed=False):
 def admit_forward_entry(sim, args) -> None:
     """Keep the forward entry checks while admitting the coax model lanes."""
     from rfx.snapshots import validate_snapshot_spec
+    from rfx.runners._smoothing_admission import refuse_smoothing_overrides
     refuse_smoothing_overrides(subpixel_smoothing=args.get("subpixel_smoothing"),
                                sigma_override=args.get("sigma_override"))
     snapshot = args.get('snapshot')
@@ -1708,28 +1709,6 @@ def admit_traced_run(sim, until_decay=None, decay_max_steps=None, radiated_flux_
     refuse_radiated_flux_stop(radiated_flux_box, until_decay, sim._boundary)
     _refuse_transformed_extended_tfsf(sim._tfsf, until_decay, decay_max_steps)
     guard_shape_tangents(sim, conformal)
-
-
-def refuse_smoothing_overrides(*, subpixel_smoothing, eps_override=None, sigma_override=None,
-                               pec_occupancy=None, design_occupancy=None):
-    """Reject cell overrides that conflict with the smoothed edge materials."""
-    if not subpixel_smoothing:
-        return
-    if eps_override is not None:
-        raise RfxUnsupported(
-            "subpixel_smoothing builds the permittivity tensor from declared shapes; "
-            "eps_override would not reach the solve. Omit smoothing or eps_override.")
-    if subpixel_smoothing == "full_tensor" and sigma_override is not None:
-        raise RfxUnsupported(
-            "subpixel_smoothing='full_tensor' cannot combine with sigma_override: "
-            "a cell array has no material fill fractions. Declare sigma on each material "
-            "or omit full_tensor smoothing.")
-    if pec_occupancy is not None or design_occupancy is not None:
-        raise RfxUnsupported(
-            "subpixel_smoothing cannot combine with pec_occupancy / design_occupancy: "
-            "they supply a second inverse-permittivity operator.")
-
-
 
 
 def _refuse_conformal_boundary(self, path_name: str, *, entry: str,

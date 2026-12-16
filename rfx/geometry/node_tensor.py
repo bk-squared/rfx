@@ -8,6 +8,7 @@ import jax.numpy as jnp
 import numpy as np
 
 from rfx.geometry import smoothing as smooth
+from rfx.geometry._smoothing_media import Media, material_tangent
 
 
 @jax.tree_util.register_dataclass
@@ -241,7 +242,7 @@ def compute_node_tensor_eps(grid, shapes, background_eps=1.0, *, field_dtype=Non
     acc_dtype = np.float64 if host else field_dtype
     painted, media = shapes, None
     if sigmas is not None:
-        painted, media = smooth._Media.encode(xp, shapes, sigmas, background_eps, acc_dtype)
+        painted, media = Media.encode(xp, shapes, sigmas, background_eps, acc_dtype)
     if graded:
         centres = centres_from_nonuniform_grid(grid, coords)
         nodes_1d = [xp.asarray(a).reshape(tuple(len(a) if b == axis else 1 for b in range(3)))
@@ -271,7 +272,10 @@ def compute_node_tensor_eps(grid, shapes, background_eps=1.0, *, field_dtype=Non
     if split:
         return _host_nodes(grid, shapes, coords, data, background_eps, masks, field_dtype,
                            width, evaluate, periodic, media is not None)
-    return _assemble_edges(xp, periodic, lengths, pad, *evaluate(coords, data, scope),
+    (xi, triplets, guard_count, mid_bulk, midpoint, midpoint_sigma, dtriplets,
+     box_tangent) = evaluate(coords, data, scope)
+    return _assemble_edges(xp, periodic, lengths, pad, xi, triplets, guard_count, mid_bulk,
+                           midpoint, midpoint_sigma, dtriplets, box_tangent,
                            field_dtype=field_dtype)
 
 
@@ -349,7 +353,7 @@ def _node_region(xp, grid, groups, masks, background_eps, nominal_h_max, acc_dty
                 fallback, tensors, _, _ = planar(jnp, e, outside, old)
                 return fallback, jnp.diagonal(tensors, axis1=-2, axis2=-1)
 
-            dxi, dcurrent = smooth._material_tangent(
+            dxi, dcurrent = material_tangent(
                 xp, diagonals,
                 (eps, pieces.eps, previous), (media.sigma[medium], media.sigma[codes], dxi))
             dtriplets = xp.where(touched[..., None], dcurrent, dtriplets)

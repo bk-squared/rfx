@@ -59,7 +59,6 @@ def warn_kottke_pec_volume(sim, subpixel_smoothing):
 def refuse_forward_smoothing(sim, *, subpixel_smoothing,
                              eps_override, pec_occupancy, design_occupancy):
     """Admit smoothing only on forward lanes that carry the tensor."""
-    from rfx.runners._admission import refuse_smoothing_overrides
     admit_full_tensor(sim, subpixel_smoothing)
     from rfx.model.tensor_operands import refuse_full_tensor_conformal
     faces = sim._boundary_spec.conformal_faces()
@@ -81,6 +80,25 @@ def refuse_forward_smoothing(sim, *, subpixel_smoothing,
 
 def refuse_nonuniform_smoothing(sim, **options):
     """Apply the shared tensor admission and material-override fences."""
-    from rfx.runners._admission import refuse_smoothing_overrides
     admit_full_tensor(sim, options['subpixel_smoothing'])
     refuse_smoothing_overrides(**options)
+
+
+def refuse_smoothing_overrides(*, subpixel_smoothing, eps_override=None, sigma_override=None,
+                               pec_occupancy=None, design_occupancy=None):
+    """Reject cell overrides that conflict with the smoothed edge materials."""
+    if not subpixel_smoothing:
+        return
+    if eps_override is not None:
+        raise RfxUnsupported(
+            "subpixel_smoothing builds the permittivity tensor from declared shapes; "
+            "eps_override would not reach the solve. Omit smoothing or eps_override.")
+    if subpixel_smoothing == "full_tensor" and sigma_override is not None:
+        raise RfxUnsupported(
+            "subpixel_smoothing='full_tensor' cannot combine with sigma_override: "
+            "a cell array has no material fill fractions. Declare sigma on each material "
+            "or omit full_tensor smoothing.")
+    if pec_occupancy is not None or design_occupancy is not None:
+        raise RfxUnsupported(
+            "subpixel_smoothing cannot combine with pec_occupancy / design_occupancy: "
+            "they supply a second inverse-permittivity operator.")

@@ -1234,38 +1234,6 @@ from rfx.geometry.outside_content import (  # noqa: E402
 )
 
 
-class _Media(NamedTuple):
-    """Index the painted line by both material properties, including vacuum."""
-
-    eps: object
-    sigma: object
-
-    @classmethod
-    def encode(cls, xp, shapes, sigmas, background_eps, dtype):
-        """Give a union and its outside runs the same medium identities."""
-        codes = {}
-        values: list[tuple] = []
-
-        def code(eps, sigma):
-            key = (medium_key(eps), medium_key(sigma))
-            if key not in codes:
-                codes[key] = len(values)
-                values.append((eps, sigma))
-            return codes[key]
-
-        code(background_eps, 0.)
-        encoded = [(shape, code(e, s)) for (shape, e), s in zip(shapes, sigmas, strict=True)]
-        return encoded, cls(*(xp.asarray(v, dtype=dtype) for v in zip(*values)))
-
-
-def _material_tangent(xp, function, primals, tangents):
-    """Differentiate the material law with the builder's fixed geometry and precision."""
-    if xp is np:
-        with jax.enable_x64(), jax.ensure_compile_time_eval():
-            return jax.tree.map(np.asarray, jax.jvp(function, primals, tangents)[1])
-    return jax.jvp(function, primals, tangents)[1]
-
-
 def _midpoint_value(xp, eps, pieces, length, f, normal, axis):
     """Kottke diagonal with the same outside segments for both material laws."""
     content = _segment_content(xp, pieces, pieces.face, length / 2)
@@ -1339,6 +1307,7 @@ def _kottke_smooth(xp, shapes, sample_coords, cell_len, eps, masks, *, grid=None
 def _kottke_region(xp, groups, sample_coords, cell_len, eps, masks, grid,
                    nominal_h_max, capture, region=None, *, media=None):
     """Paint one Yee region, optionally differentiating its encoded media."""
+    from rfx.geometry._smoothing_media import material_tangent
     eps = dict(zip(("ex", "ey", "ez"), eps))
     background = eps.copy() if media is None else dict.fromkeys(eps, 0)
     if media is not None:
@@ -1422,7 +1391,7 @@ def _kottke_region(xp, groups, sample_coords, cell_len, eps, masks, grid,
                     def value(e, outside):
                         return _midpoint_value(jnp, e, pieces._replace(eps=outside),
                                                length, f, normal, axis)
-                    tangent = _material_tangent(xp, value, (eps_r, pieces.eps),
+                    tangent = material_tangent(xp, value, (eps_r, pieces.eps),
                                                 (loss, media.sigma[codes]))
                     sigma[comp] = xp.where(bnd, tangent, sigma[comp])
                 sigma[comp] = xp.where(inside, loss, sigma[comp])
