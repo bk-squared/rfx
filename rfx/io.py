@@ -753,15 +753,22 @@ def network_quality_metrics(
 
 
 @contextmanager
-def _hdf5_output(path: str | Path) -> Iterator[h5py.File]:
-    """Replace the destination only after the complete HDF5 file closes."""
+def _staged_output(path: str | Path) -> Iterator[Path]:
+    """Publish a completed path with its requested name and compression suffix."""
     import os
     import stat
     from tempfile import TemporaryDirectory
 
-    import h5py
+    if not isinstance(path, (str, bytes, os.PathLike)) and hasattr(path, "write"):
+        yield path
+        return
 
-    target = Path(path).absolute()
+    raw = os.fsdecode(path)
+    if os.path.basename(raw) in ("", ".", ".."):
+        os.stat(raw)
+        raise IsADirectoryError(raw)
+    target = Path(raw).absolute()
+    name = target.name
     if target.is_symlink():
         target = target.resolve()
     try:
@@ -777,12 +784,27 @@ def _hdf5_output(path: str | Path) -> Iterator[h5py.File]:
             raise PermissionError(target)
 
     with TemporaryDirectory(dir=target.parent) as directory:
-        staged = Path(directory) / "output.h5"
-        with h5py.File(staged, "w") as f:
-            yield f
+        staged = Path(directory) / name
+        yield staged
         if mode is not None:
             staged.chmod(mode & 0o777)
         staged.replace(target)
+
+
+@contextmanager
+def _hdf5_output(path: str | Path) -> Iterator[h5py.File]:
+    """Replace the destination only after the complete HDF5 file closes."""
+    import h5py
+
+    with _staged_output(path) as staged, h5py.File(staged, "w") as f:
+        yield f
+
+
+def _write_json_output(path: str | Path, value: object) -> None:
+    import json
+
+    with _staged_output(path) as staged, staged.open("w") as f:
+        json.dump(value, f, indent=2, default=str)
 
 
 def save_optimization_result(path: str | Path, result: OptimizeResult | TopologyResult, metadata: Mapping[str, object] | None = None, *,
@@ -938,8 +960,6 @@ def export_geometry_json(path: str | Path, sim: Simulation) -> None:
     path : str or Path
     sim : Simulation
     """
-    import json
-
     from rfx._declarations import refuse_unexported
     refuse_unexported(sim, "export_geometry_json")
     geo = {
@@ -973,9 +993,7 @@ def export_geometry_json(path: str | Path, sim: Simulation) -> None:
         ],
     }
 
-    path = Path(path)
-    with open(path, "w") as f:
-        json.dump(geo, f, indent=2, default=str)
+    _write_json_output(path, geo)
 
 
 def save_experiment_report(path: str | Path, sim: Simulation, result: Result | OptimizeResult | TopologyResult, extra: Mapping[str, object] | None = None) -> None:
@@ -991,7 +1009,6 @@ def save_experiment_report(path: str | Path, sim: Simulation, result: Result | O
     extra : dict or None
         Additional metadata (GPU info, notes, etc.)
     """
-    import json
     import time
 
     from rfx._declarations import refuse_unexported
@@ -1033,9 +1050,7 @@ def save_experiment_report(path: str | Path, sim: Simulation, result: Result | O
     if extra:
         report["extra"] = extra
 
-    path = Path(path)
-    with open(path, "w") as f:
-        json.dump(report, f, indent=2, default=str)
+    _write_json_output(path, report)
 
 
 def save_simulation_dataset(path: str | Path, sim: Simulation, result: Result, *,

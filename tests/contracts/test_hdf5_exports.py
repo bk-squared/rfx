@@ -1,4 +1,4 @@
-"""Destination preservation and reader-visible data across rfx.io exports."""
+"""Destination preservation and reader-visible data across HDF5 exports."""
 
 from types import SimpleNamespace
 
@@ -6,7 +6,8 @@ import h5py
 import numpy as np
 import pytest
 
-from rfx import Simulation, io
+from rfx import Simulation, io, save_materials, save_snapshots, save_state
+from rfx.core.yee import FDTDState, MaterialArrays
 
 
 def _simulation():
@@ -41,6 +42,38 @@ def test_failed_export_preserves_destination(tmp_path, existing, writer, error):
     with pytest.raises(error):
         writer(path, *args[writer])
 
+    assert list(tmp_path.iterdir()) == ([path] if existing else [])
+    if existing:
+        assert path.read_bytes() == before
+
+
+@pytest.mark.parametrize("writer", [save_state, save_snapshots, save_materials])
+@pytest.mark.parametrize("existing", [True, False], ids=["overwrite", "new"])
+@pytest.mark.parametrize("failure", [TimeoutError, TypeError])
+def test_failed_checkpoint_preserves_destination(tmp_path, writer, existing, failure):
+    path = tmp_path / "checkpoint.h5"
+    fields = np.ones((2, 3, 4), dtype=np.float32)
+    timeout = TimeoutError("interrupted checkpoint")
+
+    class Interrupted:
+        def __array__(self, dtype=None, copy=None):
+            raise timeout
+
+    def payload(last):
+        if writer is save_state:
+            return FDTDState(fields, fields, fields, fields, fields, last, np.int32(1))
+        if writer is save_snapshots:
+            return {"ez": fields, "hy": last}
+        return MaterialArrays(fields, fields, last)
+
+    if existing:
+        writer(path, payload(fields))
+        before = path.read_bytes()
+    bad = Interrupted() if failure is TimeoutError else np.array([object()])
+    with pytest.raises(failure) as caught:
+        writer(path, payload(bad))
+    if failure is TimeoutError:
+        assert caught.value is timeout
     assert list(tmp_path.iterdir()) == ([path] if existing else [])
     if existing:
         assert path.read_bytes() == before

@@ -131,6 +131,9 @@ def test_lower_count_passes(run_gate, summary, count, returncode):
 @pytest.mark.parametrize("output,returncode", [
     ("Traceback: crashed\n", 1),
     ("No summary\n", 0),
+    ("Success: no issues found in 1 source file\n", 1),
+    ("Found 1 error in 1 file\n", 0),
+    ("Found 0 errors in 1 file\n", 1),
     ("Found 1 error in 1 file (checked 1 source file)\n", 2),
     ("Found 1 error in 1 file\ninternal error\n", 1),
 ])

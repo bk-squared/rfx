@@ -239,12 +239,13 @@ class Box:
     corner_lo: tuple[float, float, float]
     corner_hi: tuple[float, float, float]
 
-    def footprint_area(self, normal):
+    def footprint_area(self, normal: int) -> float:
         """Declared rectangle area transverse to the supplied normal axis."""
         return float(np.prod([self.corner_hi[a] - self.corner_lo[a]
                               for a in range(3) if a != normal]))
 
-    def bounding_box(self):
+    def bounding_box(self) -> tuple[tuple[float, float, float],
+                                    tuple[float, float, float]]:
         return (self.corner_lo, self.corner_hi)
 
     def _axis_masks_on_coords(self, x, y, z):
@@ -297,7 +298,10 @@ class Box:
         mz = _axis_mask(z, self.corner_lo[2], self.corner_hi[2])
         return mx, my, mz
 
-    def mask_on_coords(self, x, y, z):
+    def mask_on_coords(
+        self, x: jax.Array | np.ndarray, y: jax.Array | np.ndarray,
+        z: jax.Array | np.ndarray,
+    ) -> jnp.ndarray:
         mx, my, mz = self._axis_masks_on_coords(x, y, z)
         return jnp.asarray(
             mx[:, None, None] & my[None, :, None] & mz[None, None, :])
@@ -390,11 +394,12 @@ class Cylinder:
     height: float
     axis: str = "z"
 
-    def footprint_area(self, normal):
+    def footprint_area(self, normal: int) -> float | None:
         """Area of an axial disc; other normals do not describe this film."""
         return float(np.pi * self.radius**2) if normal == 'xyz'.index(self.axis) else None
 
-    def bounding_box(self):
+    def bounding_box(self) -> tuple[tuple[float, float, float],
+                                    tuple[float, float, float]]:
         r = self.radius
         h = self.height / 2
         cx, cy, cz = self.center
@@ -405,7 +410,10 @@ class Cylinder:
         else:
             return ((cx - h, cy - r, cz - r), (cx + h, cy + r, cz + r))
 
-    def mask_on_coords(self, x, y, z):
+    def mask_on_coords(
+        self, x: jax.Array | np.ndarray, y: jax.Array | np.ndarray,
+        z: jax.Array | np.ndarray,
+    ) -> jnp.ndarray:
         traced = any(is_tracer(c) for c in (x, y, z))
         xp = jnp if traced else np
         if not traced:
@@ -444,12 +452,16 @@ class Sphere:
     center: tuple[float, float, float]
     radius: float
 
-    def bounding_box(self):
+    def bounding_box(self) -> tuple[tuple[float, float, float],
+                                    tuple[float, float, float]]:
         r = self.radius
         cx, cy, cz = self.center
         return ((cx - r, cy - r, cz - r), (cx + r, cy + r, cz + r))
 
-    def mask_on_coords(self, x, y, z):
+    def mask_on_coords(
+        self, x: jax.Array | np.ndarray, y: jax.Array | np.ndarray,
+        z: jax.Array | np.ndarray,
+    ) -> jnp.ndarray:
         if not any(is_tracer(c) for c in (x, y, z)):
             x = np.asarray(x, dtype=np.float64)
             y = np.asarray(y, dtype=np.float64)
@@ -493,7 +505,10 @@ class PolylineWire:
         hi = tuple(float(v) for v in pts.max(axis=0) + self.radius)
         return (lo, hi)
 
-    def mask_on_coords(self, x, y, z):
+    def mask_on_coords(
+        self, x: jax.Array | np.ndarray, y: jax.Array | np.ndarray,
+        z: jax.Array | np.ndarray,
+    ) -> jnp.ndarray:
         from rfx.model.wire_mask import polyline_tube_mask
         return polyline_tube_mask(self.points, self.radius, x, y, z)
 
