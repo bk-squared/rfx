@@ -582,6 +582,9 @@ def replay_smatrix_from_vi_dump(
 ) -> PortSMatrixObservable:
     """Replay an S-matrix from raw V/I phasors.
 
+    Each drive record must identify a unique port in ``driven_port_indices``.
+    Records may cover a subset of ports in any order.
+
     This is an independent post-processor for E3 evidence.  It uses the
     power-wave split, role-selected per port to mirror the production
     lumped decomposer:
@@ -704,6 +707,8 @@ def replay_smatrix_from_vi_dump(
         )
     if any(idx < 0 or idx >= n_ports for idx in driven):
         raise ValueError(f"driven_port_indices out of range for {n_ports} ports: {driven}")
+    if len(set(driven)) != n_driven:
+        raise ValueError(f"driven_port_indices must be unique, got {driven}")
 
     s = np.zeros((n_ports, n_ports, n_freqs), dtype=np.complex128)
     for drive_i, driven_port in enumerate(driven):

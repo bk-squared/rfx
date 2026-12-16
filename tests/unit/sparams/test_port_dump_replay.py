@@ -7,6 +7,7 @@ claim additional solver physics validation by themselves.
 from __future__ import annotations
 
 import numpy as np
+import pytest
 from pathlib import Path
 
 _FIXTURE_DIR = Path(__file__).resolve().parents[2] / "fixtures"
@@ -64,6 +65,19 @@ def test_replay_smatrix_from_vi_phasors_matches_known_smatrix():
         rtol=1e-12,
     )
     assert comparison.ok, comparison.summary()
+
+
+def test_replay_requires_unique_driven_ports_but_allows_a_subset():
+    freqs, z0, production, voltages, currents = _synthetic_two_port_dump()
+    options = dict(freqs=freqs, port_impedances=z0)
+    with pytest.raises(ValueError, match="driven_port_indices must be unique"):
+        replay_smatrix_from_vi_dump(voltages, currents, driven_port_indices=(1, 1), **options)
+
+    partial = replay_smatrix_from_vi_dump(
+        voltages[1:], currents[1:], driven_port_indices=(1,), **options
+    )
+    np.testing.assert_allclose(partial.s_params[:, 1], production[:, 1], rtol=1e-12, atol=1e-12)
+    np.testing.assert_array_equal(partial.s_params[:, 0], 0)
 
 
 def test_replay_accepts_positive_out_current_convention():
