@@ -444,7 +444,7 @@ class Cylinder:
         return jnp.asarray(
             (r2 <= self.radius**2) & (xp.abs(h) <= self.height / 2))
 
-    def mask(self, grid: Grid) -> jnp.ndarray:
+    def mask(self, grid: Grid | NonUniformGrid) -> jnp.ndarray:
         return _periodic_grid_mask(self, grid)
 
 
@@ -475,7 +475,7 @@ class Sphere:
         r2 = xc[:, None, None]**2 + yc[None, :, None]**2 + zc[None, None, :]**2
         return jnp.asarray(r2 <= self.radius**2)
 
-    def mask(self, grid: Grid) -> jnp.ndarray:
+    def mask(self, grid: Grid | NonUniformGrid) -> jnp.ndarray:
         return _periodic_grid_mask(self, grid)
 
 
@@ -523,7 +523,7 @@ class PolylineWire:
         from rfx.model.wire_mask import polyline_tube_mask
         return polyline_tube_mask(self.points, self.radius, x, y, z)
 
-    def mask(self, grid: Grid) -> jnp.ndarray:
+    def mask(self, grid: Grid | NonUniformGrid) -> jnp.ndarray:
         return _periodic_grid_mask(self, grid)
 
 
