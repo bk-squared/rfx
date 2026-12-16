@@ -18,6 +18,7 @@ Friday.
 from __future__ import annotations
 
 import importlib.util
+import json
 import os
 import re
 import shlex
@@ -647,6 +648,40 @@ def test_every_required_gate_has_a_collect_count_floor() -> None:
         assert re.search(r'-lt\s+"?\d+', run), (
             f"{step.get('name')!r} counts but never compares the count: {run}"
         )
+
+
+def test_collection_floors_count_only_successfully_collected_items(tmp_path):
+    docs = load(WORKFLOW_DIR / "docs-consistency.yml")["jobs"]["docs-consistency"]
+    steps = _gate_pytest_steps() + [s for s in docs["steps"] if "--collect-only" in s.get("run", "")]
+    assert len(steps) == 3
+    commands = r"""
+    python() {
+        if [ "$1" != -m ]; then "$PYTHON" "$@"; return; fi
+        if [[ "$*" != *--collect-only* ]]; then echo second-run; return 0; fi
+        for ((i=0; i<COUNT; i++)); do echo "tests/demo.py::test_$i"; done
+        echo 'warning from tests/other.py::test_case'
+        if [ -f "$RUNNER_TEMP/nodes" ]; then
+            cp "$RUNNER_TEMP/nodes" "$RFX_GATE_COLLECTION_DIR/1.json"
+        fi
+        return "$STATUS"
+    }
+    """
+    for step in steps:
+        floor = {WORK_IF: 100, SKIP_IF: 500, None: 50}[step.get("if")]
+        for count, status, expected in [(floor, 0, 0), (floor - 1, 0, 1), (floor, 2, 2), (0, 0, 1)]:
+            directory = tmp_path / f"{floor}-{count}-{status}"
+            directory.mkdir()
+            if count:
+                nodes = [f"tests/demo.py::test_{i}" for i in range(count)]
+                (directory / "nodes").write_text(json.dumps(nodes), encoding="utf-8")
+            result = subprocess.run(
+                ["bash", "-e", "-c", commands + step["run"]], cwd=REPO,
+                env=dict(os.environ, RUNNER_TEMP=str(directory), COUNT=str(count),
+                         STATUS=str(status), PYTHON=sys.executable),
+                capture_output=True, text=True,
+            )
+            assert result.returncode == expected, (floor, count, status, result)
+            assert ("second-run" in result.stdout) == (expected == 0 and floor != 500)
 
 
 def test_the_contract_tests_run_when_the_diff_is_not_code() -> None:
