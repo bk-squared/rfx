@@ -493,6 +493,7 @@ def test_is_reader(path: str, reader: bool) -> None:
 
 
 @pytest.mark.parametrize("reader_path,counts", [
+    ("tests/unit/example_test.py", True),
     ("tests/fixtures/sweep/_index.py", False),
     ("tests/fixtures/_index.py", False),
     ("tests/unit/helpers.py", False),
