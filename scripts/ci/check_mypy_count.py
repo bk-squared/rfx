@@ -49,11 +49,11 @@ def run_mypy(tree: Path) -> tuple[int, list[tuple[str, str]]]:
     summary = lines[-1] if lines else ""
     errors = ERROR_SUMMARY.fullmatch(summary)
     success = SUCCESS_SUMMARY.fullmatch(summary)
-    if result.returncode not in (0, 1) or not (errors or success):
+    count = int(errors[1]) if errors else 0
+    if not ((result.returncode == 0 and success) or (result.returncode == 1 and count > 0)):
         print(result.stdout, end="", file=sys.stderr)
         raise ValueError("no valid summary or unexpected exit code")
 
-    count = int(errors[1]) if errors else 0
     error_lines = []
     for line in lines:
         match = ERROR_LINE.fullmatch(line)
