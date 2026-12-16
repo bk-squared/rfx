@@ -70,6 +70,7 @@ def operands(name, dtype):
     diagonal = smoother(grid, shapes, dtype=dtype)
     first = take_report()
     full = compute_node_tensor_eps(grid, shapes, field_dtype=dtype)
+    assert isinstance(full.nodes.triplets, np.ndarray)
     return (diagonal, full), (first, take_report())
 
 

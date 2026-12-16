@@ -97,6 +97,7 @@ OPERANDS = {
     **{f"materials.components.tensor.node_smoothing.{name}*": (value, "node tensor", frozenset(kinds))
        for name, value, kinds in (("xi", "symmetric_identity", (OperandKind.EPS,)),
                                   ("triplets", "identity", (OperandKind.EPS,)),
+                                  ("triplet_identity", 1, (OperandKind.EPS,)),
                                   ("bulk", 1, (OperandKind.EPS,)), ("active", None, ()),
                                   ("masked_cross", 0, (OperandKind.EPS,)),
                                   ("cross", 0, (OperandKind.EPS,)), ("pec_keep", 1, (OperandKind.PEC_VOLUME,)),

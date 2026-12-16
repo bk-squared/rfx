@@ -758,8 +758,8 @@ def run_nonuniform_path(sim, *, diagnostics=(), n_steps, compute_s_params=None, 
             warn_unextendable_shapes([u for u in _unextendable if not u.conductor])
             if shape_eps_pairs:
                 if subpixel_smoothing == "full_tensor":
-                    from rfx.model.tensor_operands import full_tensor_eps
-                    aniso_eps = full_tensor_eps(sim, grid, materials, shape_eps_pairs)
+                    from rfx.model.tensor_operands import run_full_tensor_eps
+                    aniso_eps = run_full_tensor_eps(sim, grid, materials, shape_eps_pairs)
                 else:
                     from rfx.model.tensor_operands import smoothing_nominal_h_max
                     aniso_eps = compute_smoothed_eps_nonuniform(

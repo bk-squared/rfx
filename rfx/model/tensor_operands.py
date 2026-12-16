@@ -131,6 +131,34 @@ def full_tensor_eps(sim, grid, materials, shape_eps_pairs):
         field_dtype=resolve_coefficient_dtype(sim._precision))
 
 
+def _triplet_identity(raw):
+    """Match the host comparison after rounding, including signed zeros.
+
+    A floating-point comparison inside a trace can flush subnormal entries
+    to zero. Compare their bits instead, treating only -0 as +0.
+    """
+    import numpy as np
+
+    if isinstance(raw, np.ndarray):
+        eye = np.eye(3, dtype=raw.dtype)
+        identity = np.ones(raw.shape[1:-2], dtype=bool)
+        for matrices in raw:
+            identity &= np.all(matrices == eye, axis=(-2, -1))
+        return identity
+    word = jnp.int64 if raw.dtype == jnp.float64 else jnp.int32
+    bits = jax.lax.bitcast_convert_type(jax.lax.stop_gradient(raw), word)
+    bits = jnp.where(bits == jnp.iinfo(word).min, 0, bits)
+    eye = jax.lax.bitcast_convert_type(jnp.eye(3, dtype=raw.dtype), word)
+    return jnp.all(bits == eye, axis=(0, -2, -1))
+
+
+def run_full_tensor_eps(sim, grid, materials, shape_eps_pairs):
+    """Keep the exact vacuum test even for a TF/SF drive built after assembly."""
+    eps = full_tensor_eps(sim, grid, materials, shape_eps_pairs)
+    nodes = replace(eps.nodes, triplets=None, triplet_identity=_triplet_identity(eps.nodes.triplets))
+    return replace(eps, nodes=nodes)
+
+
 def form_tensor_operands(sim, grid, materials, *, subpixel_smoothing,
                          conformal, conformal_min_weight, pec_shapes,
                          zero_inverse_on=None):
@@ -177,7 +205,7 @@ def form_tensor_operands(sim, grid, materials, *, subpixel_smoothing,
             warn_curved_high_contrast(shape_eps_pairs, sim=sim)
         if shape_eps_pairs:
             if subpixel_smoothing == "full_tensor":
-                aniso_eps = full_tensor_eps(sim, grid, materials, shape_eps_pairs)
+                aniso_eps = run_full_tensor_eps(sim, grid, materials, shape_eps_pairs)
             else:
                 from rfx.geometry.smoothing import compute_smoothed_eps
                 aniso_eps = compute_smoothed_eps(

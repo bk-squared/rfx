@@ -132,13 +132,13 @@ def test_device_material_arrays_match_base(lane, monkeypatch):
                 for a in range(3)
             }
         )
-        expected["aniso_eps.nodes.triplets"] = ((8, *shape, 3, 3), "float32")
         expected.update(
             {
                 f"aniso_eps.nodes.cross.{a}": ((2, 2, *shape), "float32")
                 for a in range(3)
             }
         )
+        expected["aniso_eps.nodes.triplet_identity"] = (shape, "bool")
         expected["aniso_eps.nodes.guard_count"] = ((), "int32")
     expected = {_attached_name(key): value for key, value in expected.items()}
     calls = []
@@ -164,6 +164,8 @@ def test_device_material_arrays_match_base(lane, monkeypatch):
                 }
             )
             observed = arrays(mats)
+            if lane == "full_tensor":
+                assert mats["materials"].components.tensor.node_smoothing.triplets is None
             attached = [k for k in observed if k.startswith(_TENSOR + ".")]
             assert not (separate and attached), (lane, separate, attached)
             observed.update(separate)

@@ -66,6 +66,17 @@ def test_box_extent_table(monkeypatch, extent, path, mode, entry):
         with pytest.raises(NotImplementedError, match=re.escape(message)):
             _capture(monkeypatch, shape, mode, entry, path)
         return
+    if path == "full":
+        from rfx.geometry import node_tensor
+        build = node_tensor.compute_node_tensor_eps
+        triplets = []
+
+        def observe(*args, **kwargs):
+            eps = build(*args, **kwargs)
+            triplets.append(eps.nodes.triplets)
+            return eps
+
+        monkeypatch.setattr(node_tensor, "compute_node_tensor_eps", observe)
     product = _capture(monkeypatch, shape, mode, entry, path)
     components = product.materials.components
     values = (components.eps_update if path == "off" else
@@ -77,7 +88,9 @@ def test_box_extent_table(monkeypatch, extent, path, mode, entry):
     np.testing.assert_allclose([v[index] for v in values], expected, rtol=1e-6)
     if path == "full":
         nodes = components.tensor.node_smoothing
-        np.testing.assert_allclose(nodes.triplets[(slice(None),) + index],
+        assert nodes.triplets is None
+        assert isinstance(triplets[-1], np.ndarray)
+        np.testing.assert_allclose(triplets[-1][(slice(None),) + index],
                                    np.broadcast_to(np.eye(3) / 4, (8, 3, 3)), rtol=1e-6)
         np.testing.assert_array_equal([v[index] for v in nodes.cross], 0.)
 
