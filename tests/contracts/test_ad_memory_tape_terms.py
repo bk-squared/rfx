@@ -5,6 +5,7 @@ import sys
 import time
 import math
 from collections import Counter
+from unittest.mock import Mock
 
 import pytest
 
@@ -160,6 +161,26 @@ def _carry_scene(feature, graded):
     return sim
 
 
+@pytest.mark.parametrize("method", ("estimate_ad_memory", "explain_ad_memory"))
+@pytest.mark.parametrize("fault, expected", ((TimeoutError, TimeoutError),
+                                             (RuntimeError, ADMemoryUnavailable)))
+def test_carry_trace_failure(monkeypatch, method, fault, expected):
+    sim = _carry_scene("core", False)
+    failure = fault("forward trace stopped")
+    forward = Mock(side_effect=failure)
+    monkeypatch.setattr(sim, "forward", forward)
+
+    with pytest.raises(expected, match="forward trace stopped") as error:
+        getattr(sim, method)(4, checkpoint=False)
+
+    forward.assert_called_once()
+    if expected is TimeoutError:
+        assert error.value is failure
+    else:
+        assert error.value.__cause__ is failure
+        assert "carry could not be read" in str(error.value)
+
+
 @pytest.mark.parametrize("graded", (False, True), ids=("uniform", "graded"))
 @pytest.mark.parametrize("feature", ("core", "tfsf", "method-b", "periodic", "pec-face",
                                      "debye", "lorentz", "ports-rlc", "monitors", "ntff",
@@ -175,6 +196,8 @@ def test_carry_contract(feature, graded):
         return result.time_series, result.ntff_data
     try:
         traced = jax.make_jaxpr(observations)(*inputs)
+    except TimeoutError:
+        raise
     except Exception as cause:
         with pytest.raises(ADMemoryUnavailable, match="carry could not be read") as error:
             sim.estimate_ad_memory(4, checkpoint=False)
