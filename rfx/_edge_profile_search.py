@@ -54,6 +54,7 @@ class _State:
     cost: int = 0
     parent: _State | None = None
     count: int = 0
+    event: int = 0
 
 
 def _solve(objective, inequalities, limits, equalities, targets, bounds, *, allow_unbounded=False):
@@ -123,7 +124,7 @@ def _events(lo, hi, dx, faces, edges, boundary_cell, edge_offset):
     return sorted(events, key=order)
 
 
-def _count_window(left, right, state, floor, ratio):
+def _count_window(left, right, state, floor, ratio, *, ramp_floor=_WINDOW_FLOOR):
     """Shortest/longest residual fills, plus a full floor-to-cap ramp per end."""
     gap = right.position - left.position
     right_low, right_high = _bounds(right, floor)
@@ -131,7 +132,7 @@ def _count_window(left, right, state, floor, ratio):
     if not np.isfinite(_CEILING):
         return range(max(0, int(np.floor(longest / max(floor, _WINDOW_FLOOR) + 1e-9))) + 1)
     shortest = gap - left.right * state.high - right.left * right_high
-    ramp = ceil(log(_CEILING / _WINDOW_FLOOR) / log(ratio))
+    ramp = ceil(log(_CEILING / ramp_floor) / log(ratio))
 
     def fewest(length):
         count = max(0, ceil(length / _CEILING - 1e-12))
