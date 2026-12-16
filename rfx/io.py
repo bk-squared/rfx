@@ -33,7 +33,7 @@ if TYPE_CHECKING:
     from numpy.typing import ArrayLike
     from rfx.farfield import FarFieldResult
     import h5py
-    from collections.abc import Iterator, Mapping
+    from collections.abc import Iterable, Iterator, Mapping
     from rfx.optimize import OptimizeResult
     from rfx.api._spec import Result
     from rfx.api import Simulation
@@ -160,6 +160,22 @@ def _uniform_reference_or_none(reference: np.ndarray) -> float | None:
     return None
 
 
+def _marked_layout(comments: Iterable[str], expected: str | None = None) -> str | None:
+    """Resolve full-line layout markers, including aliases for the same order."""
+    selected = expected
+    for comment in comments:
+        if not comment.lower().startswith("rfx layout:"):
+            continue
+        name = comment.partition(":")[2].strip().lower()
+        layout = _TOUCHSTONE_LAYOUTS.get(name)
+        if layout is None:
+            raise ValueError(f"Unknown rfx layout marker {name!r}")
+        if selected is not None and selected != layout:
+            raise ValueError(f"Conflicting rfx layout markers {selected!r} and {name!r}")
+        selected = layout
+    return selected
+
+
 def _pair_indices(n_ports: int, *, layout: str,
                   two_port_order: str) -> list[tuple[int, int]]:
     """Return ``(receiver, driven)`` order for one frequency block."""
@@ -262,6 +278,7 @@ def write_touchstone(
     freq_unit : "Hz", "kHz", "MHz", or "GHz"
     fmt : "RI" (real/imag), "MA" (mag/angle), or "DB" (dB/angle)
     comments : optional comment lines
+        Any ``rfx layout:`` markers must agree with the output layout.
     version : "1.0" or "2.0"
         ``"1.0"`` preserves the historical rfx writer shape.  ``"2.0"``
         writes Touchstone 2.0 metadata keywords for the supported S-parameter
@@ -346,6 +363,14 @@ def write_touchstone(
     except KeyError as exc:
         raise ValueError("freq_unit must be 'Hz', 'kHz', 'MHz', or 'GHz'") from exc
     option_z0 = uniform_z0 if uniform_z0 is not None else float(refs[0])
+
+    emitted_comments = (
+        line.lstrip()[1:].strip()
+        for text in comment_lines
+        for line in text.replace("\r", "\n").split("\n")
+        if line.lstrip().startswith("!")
+    )
+    _marked_layout(emitted_comments, expected=_TOUCHSTONE_LAYOUTS[layout])
 
     with open(filepath, "w") as f:
         f.write("! rfx Touchstone export\n")
@@ -445,9 +470,10 @@ def read_touchstone_full(filepath: str | Path, *,
     - Full matrix data only
 
     ``layout="auto"`` detects legacy column-major order for unmarked rfx
-    v1 exports with 3+ ports. Marked exports use the header's accepted layout
-    name, including aliases; other files use standard order. Two-port order
-    remains controlled by its metadata; explicit layouts override detection.
+    v1 exports with 3+ ports. Other unmarked files use standard order.
+    Auto detection accepts equivalent aliases and rejects unknown or
+    conflicting ``rfx layout:`` markers. Explicit layouts override detection.
+    Two-port order remains controlled by its metadata.
 
     A file without an option line is read as RI data, while an option line
     without a format token means MA.
@@ -655,10 +681,9 @@ def read_touchstone_full(filepath: str | Path, *,
     freqs = np.array(freqs_list)
 
     if layout.lower() == "auto":
-        marked = [c.split(":", 1)[1].strip().lower() for c in comments
-                  if c.lower().startswith("rfx layout:")]
-        if marked:
-            resolved_layout = _TOUCHSTONE_LAYOUTS.get(marked[-1], "standard")
+        marked = _marked_layout(comments)
+        if marked is not None:
+            resolved_layout = marked
         else:
             legacy_export = (
                 version == "1.0" and n_ports >= 3
