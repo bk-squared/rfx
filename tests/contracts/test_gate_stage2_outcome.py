@@ -143,7 +143,65 @@ def test_invalid_xml(tmp_path):
 
 
 def test_nothing(tmp_path):
-    assert outcome.classify(5, tmp_path / "missing", tmp_path / "absent")["outcome"] == "NOTHING"
+    directory = collection(tmp_path, [])
+    (directory / "second.json").write_text("[]")
+    path = report(tmp_path, [])
+    assert outcome.classify(5, path, directory)["outcome"] == "NOTHING"
+    retry = outcome.classify(5, path, directory, [NODE])
+    assert retry["outcome"] == "FAIL"
+    assert retry["never_executed"] == [NODE]
+
+
+@pytest.mark.parametrize("workers,kinds", [
+    ([], None), ([], []), ([[]], None), ([[NODE]], []), ([[], [NODE]], []),
+    ([None], []), ([[]], ["pass"]), ([[]], ["failure"]), ([[]], ["skip"]),
+])
+def test_exit_five_needs_consistent_empty_evidence(tmp_path, workers, kinds):
+    directory = tmp_path / "collection"
+    directory.mkdir()
+    for index, nodes in enumerate(workers):
+        (directory / f"{index}.json").write_text(json.dumps(nodes))
+    path = tmp_path / "missing" if kinds is None else report(tmp_path, kinds)
+    result = outcome.classify(5, path, directory)
+    assert result["outcome"] == "FAIL"
+    assert result["diagnostics"]
+
+
+@pytest.mark.parametrize("reason", ["optional dependency", "different reason"])
+def test_exit_five_reconciles_collection_skips(tmp_path, reason):
+    directory = recorded_collection(tmp_path, [], [["test_optional.py", reason]])
+    path = tmp_path / "junit.xml"
+    path.write_text('<testsuite tests="1" skipped="1"><testcase classname="" name="test_optional">'
+                    '<skipped message="collection skipped">optional dependency</skipped>'
+                    '</testcase></testsuite>')
+    result = outcome.classify(5, path, directory)
+    if reason == "optional dependency":
+        assert result["outcome"] == "NOTHING"
+        assert result["skipped_collectors"] == ["test_optional.py"]
+    else:
+        assert result["outcome"] == "FAIL"
+        assert result["diagnostics"]
+
+
+@pytest.mark.parametrize("payload", [
+    None, "{", "[]", "{}", *[json.dumps({"must_run": value}) for value in (
+        None, False, [], NODE, {}, [1], [{}], ["bad"], [NODE, NODE + "\n"], [NODE + "\r"],
+    )],
+])
+def test_invalid_retry_file_fails_with_outputs(tmp_path, payload):
+    request = tmp_path / "first.json"
+    if payload is not None:
+        request.write_text(payload)
+    run = subprocess.run([sys.executable, str(HELPER), "0", str(report(tmp_path, ["pass"])),
+                          str(collection(tmp_path)), str(tmp_path / "retry"), "--must-run", str(request)],
+                         capture_output=True, text=True, timeout=10)
+    assert run.returncode == 1
+    result = json.loads((tmp_path / "retry.json").read_text())
+    assert result["outcome"] == "FAIL"
+    assert "--must-run" in result["diagnostics"][0]
+    assert result["diagnostics"][0] in run.stdout
+    assert (tmp_path / "retry.files").read_text() == ""
+    assert (tmp_path / "retry.mode").read_text() == "serial"
 
 
 def run_fragment(tmp_path, workers="2", fake=False, first=0, retry=0, kinds=None):
@@ -184,9 +242,11 @@ log.write_text(json.dumps(calls))
 status = int(os.environ["FIRST" if len(calls) == 1 else "RETRY"])
 d = pathlib.Path(os.environ["RFX_GATE_COLLECTION_DIR"])
 d.mkdir()
-(d / "worker.json").write_text(json.dumps(["test_fake.py::test_crash"]))
+(d / "worker.json").write_text(json.dumps([] if status == 5 else ["test_fake.py::test_crash"]))
 xml = '<testsuite failures="0" errors="0"><testcase classname="test_fake" name="test_crash"/></testsuite>'
-if status == 1:
+if status == 5:
+    xml = '<testsuite tests="0" failures="0" errors="0"/>'
+elif status == 1:
     xml = (p / "crash.xml").read_text()
 pathlib.Path(next(a.split("=", 1)[1] for a in sys.argv if a.startswith("--junitxml="))).write_text(xml)
 sys.exit(status)

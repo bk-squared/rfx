@@ -28,30 +28,55 @@ def junit_key(node: str) -> tuple[str, str]:
     return ".".join(names[:-1]), names[-1]
 
 
+def valid_nodeid(node: object) -> bool:
+    return isinstance(node, str) and "::" in node and "\n" not in node and "\r" not in node
+
+
+def read_required(path: Path) -> list[str]:
+    data = json.loads(path.read_text())
+    if not isinstance(data, dict) or "must_run" not in data:
+        raise ValueError("expected an object with a must_run field")
+    nodes = data["must_run"]
+    if not isinstance(nodes, list) or not nodes:
+        raise ValueError("must_run must be a nonempty list")
+    for node in nodes:
+        if not valid_nodeid(node):
+            raise ValueError(f"invalid must_run nodeid: {node!r}")
+    return nodes
+
+
+def failed_result() -> dict:
+    return dict(outcome="FAIL", files=[], nodes=[], must_run=[], never_executed=[],
+                collected=0, reported=0, parallel=False, collection_skips=0, skipped_collectors=[],
+                diagnostics=[])
+
+
 def classify(status: int, report: Path, collection: Path, must_run: list[str] | None = None) -> dict:
-    result = dict(outcome="FAIL", files=[], nodes=[], must_run=[], never_executed=[],
-                  collected=0, reported=0, parallel=False, collection_skips=0, skipped_collectors=[],
-                  diagnostics=[])
+    result = failed_result()
     required = set(must_run or [])
     result["never_executed"] = sorted(required)
-    if status == 5:
-        result["outcome"] = "FAIL" if required else "NOTHING"
+    if status == 5 and required:
+        result["diagnostics"].append("no tests collected on mandatory retry")
         return result
     try:
         paths = sorted(collection.glob("*.json"))
         records = [json.loads(p.read_text()) for p in paths]
-        if not records or not records[0]:
-            return result
+        if not records:
+            raise ValueError("missing collection records")
         if any(not isinstance(r, list) or r != records[0] for r in records):
-            return result
+            raise ValueError("invalid or inconsistent collection records")
         nodes = records[0]
-        if any(not isinstance(n, str) or "::" not in n or "\n" in n or "\r" in n for n in nodes):
-            return result
+        if not all(map(valid_nodeid, nodes)):
+            raise ValueError("invalid collected nodeid")
+        result["collected"] = len(nodes)
+        if status == 5 and nodes:
+            raise ValueError("exit 5 with collected tests")
+        if status != 5 and not nodes:
+            raise ValueError("empty collection")
         keys = {junit_key(n): n for n in nodes}
         if len(keys) != len(nodes):
             result["diagnostics"].append(f"ambiguous collected nodeids: {nodes!r}")
             return result  # Ambiguous JUnit names cannot prove execution coverage.
-        result["collected"] = len(nodes)
         skip_records = [json.loads(p.with_suffix(".skips").read_text())
                         if p.with_suffix(".skips").exists() else [] for p in paths]
         if any(not isinstance(r, list) or r != skip_records[0] for r in skip_records):
@@ -73,11 +98,19 @@ def classify(status: int, report: Path, collection: Path, must_run: list[str] | 
         root = ET.parse(report).getroot()
         suites = list(root.iter("testsuite"))
         if not suites:
-            return result
+            raise ValueError("missing JUnit testsuite")
         problems = list(root.iter("failure")) + list(root.iter("error"))
         declared = sum(int(s.get("failures", "0")) + int(s.get("errors", "0")) for s in suites)
         if declared != len(problems):
-            return result
+            raise ValueError("inconsistent JUnit problem count")
+        if status == 5:
+            if problems:
+                raise ValueError("exit 5 with JUnit failures or errors")
+            for suite in suites:
+                count = len(suite.findall("testcase"))
+                expected = dict(tests=count, skipped=count, failures=0, errors=0)
+                if any(int(suite.get(k, str(v))) != v for k, v in expected.items()):
+                    raise ValueError("exit 5 with inconsistent JUnit counts")
         seen = set()
         seen_skips = set()
         not_passed = set()
@@ -119,6 +152,9 @@ def classify(status: int, report: Path, collection: Path, must_run: list[str] | 
             result["diagnostics"].append(f"unreported collection skip: {key!r}")
         if result["diagnostics"]:
             return result
+        if status == 5:
+            result["outcome"] = "NOTHING"
+            return result
         if status == 0:
             if not problems and seen == set(nodes) and not result["never_executed"]:
                 result["outcome"] = "PASS"
@@ -158,8 +194,13 @@ def main() -> int:
     parser.add_argument("output", type=Path)
     parser.add_argument("--must-run", type=Path, help="First execution outcome JSON")
     args = parser.parse_args()
-    must_run = json.loads(args.must_run.read_text())["must_run"] if args.must_run else None
-    result = classify(args.status, args.report, args.collection, must_run)
+    try:
+        must_run = read_required(args.must_run) if args.must_run else None
+    except (OSError, ValueError) as error:
+        result = failed_result()
+        result["diagnostics"].append(f"invalid --must-run: {error}")
+    else:
+        result = classify(args.status, args.report, args.collection, must_run)
     args.output.with_suffix(".json").write_text(json.dumps(result))
     args.output.with_suffix(".files").write_text("".join(f"{p}\n" for p in result["files"]))
     args.output.with_suffix(".mode").write_text("parallel" if result["parallel"] else "serial")
