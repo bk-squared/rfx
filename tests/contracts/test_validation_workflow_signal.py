@@ -305,13 +305,22 @@ def test_device_coverage_reports_each_selection_even_after_a_failure(tmp_path: P
     command = next(line for line in script.splitlines() if line.startswith("pytest "))
     assert "-ra" in shlex.split(command)
     stub = 'pytest() { echo "$SUMMARY"; return "$STATUS"; }\n'
-    for status, summary in [(0, "1 passed"), (1, "1 failed"), (5, "no tests ran"),
-                            (0, "SKIPPED [1] requires 3 devices")]:
+    cases = [
+        ("pass", 0, "1 passed", ""),
+        ("failure", 1, "1 failed", ""),
+        ("empty selection", 5, "no tests ran", ""),
+        ("skip", 0, "SKIPPED [1] requires 3 devices", ""),
+        ("write error", 0, "1 passed", 'tee() { command tee "$@"; return 1; }\n'),
+        ("missing report", 0, "1 passed", "tee() { cat; }\n"),
+    ]
+    for name, status, summary, tee in cases:
+        workdir = tmp_path / name
+        workdir.mkdir()
         result = subprocess.run(
-            ["bash", "-c", stub + script], cwd=tmp_path,
+            ["bash", "-c", stub + tee + script], cwd=workdir,
             env=dict(os.environ, FILES="case.py", KEYWORD="", STATUS=str(status), SUMMARY=summary),
         )
-        assert (result.returncode == 0) == (summary == "1 passed"), summary
+        assert (result.returncode == 0) == (name == "pass"), name
     check = job["steps"][-1]
     assert check["if"] == "always()"
     assert f"$(( {job['timeout-minutes']} * 60 * 85 / 100 ))" in check["run"]
