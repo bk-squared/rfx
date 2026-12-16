@@ -38,14 +38,16 @@ def public_functions():
     import rfx
 
     exports = [(name, getattr(rfx, name)) for name in rfx.__all__]
-    classes = (rfx.Simulation, rfx.Grid, rfx.Box, rfx.Cylinder, rfx.Sphere)
+    classes = (
+        rfx.Simulation, rfx.Grid, rfx.Box, rfx.Cylinder, rfx.Sphere,
+        rfx.PolylineWire, rfx.CurvedPatch, rfx.Via,
+    )
     methods = [
         getattr(fn, "__func__", fn)
         for cls in classes
         for name, fn in inspect.getmembers(cls)
         if not name.startswith("_") and (inspect.isfunction(fn) or inspect.ismethod(fn))
     ]
-    methods.extend((rfx.PolylineWire.mask, rfx.PolylineWire.mask_on_coords))
     return [fn for _, fn in exports if inspect.isfunction(fn)] + methods
 
 
@@ -74,14 +76,6 @@ def annotation_errors(functions, sources=None):
             label = path.relative_to(ROOT) if path.is_relative_to(ROOT) else path
             errors.append(f"{label}:{node.lineno}: {node.name}: missing {', '.join(missing)}")
     return errors
-
-
-def test_composite_shape_queries_are_annotated():
-    import rfx
-
-    queries = [method for cls in (rfx.CurvedPatch, rfx.Via)
-               for method in (cls.bounding_box, cls.mask_on_coords, cls.mask)]
-    assert not (errors := annotation_errors(queries)), "\n".join(errors)
 
 
 def test_public_api_annotated():
