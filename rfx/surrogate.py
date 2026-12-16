@@ -61,6 +61,8 @@ def export_training_data(
     ----------
     sweep_result : SweepResult or VmapSweepResult
         Output of ``parametric_sweep`` or ``vmap_material_sweep``.
+        Each parameter value must have one output sample. A missing sample
+        axis or mismatched count raises ``ValueError`` before writing.
     output_path : str or Path
         Destination file path.
     format : ``"npz"``
@@ -128,6 +130,15 @@ def export_training_data(
     else:
         raise ValueError(
             f"Unrecognised sweep_result type: {type(sweep_result).__name__}"
+        )
+
+    outputs = save_dict["outputs"]
+    if outputs.ndim == 0:
+        raise ValueError("Sweep outputs must have a sample axis")
+    if outputs.shape[0] != inputs.shape[0]:
+        raise ValueError(
+            f"Sweep sample count mismatch (parameter values={inputs.shape[0]}, "
+            f"output samples={outputs.shape[0]})"
         )
 
     np.savez(str(output_path), **save_dict)
