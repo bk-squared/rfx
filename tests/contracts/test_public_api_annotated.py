@@ -76,5 +76,22 @@ def annotation_errors(functions, sources=None):
     return errors
 
 
+def test_composite_shape_queries_are_annotated():
+    import rfx
+
+    queries = [method for cls in (rfx.CurvedPatch, rfx.Via)
+               for method in (cls.bounding_box, cls.mask_on_coords, cls.mask)]
+    assert not (errors := annotation_errors(queries)), "\n".join(errors)
+
+
 def test_public_api_annotated():
     assert not (errors := annotation_errors(public_functions())), "\n".join(errors)
+
+
+def test_wire_bounds_have_the_shape_return_type():
+    from typing import get_type_hints
+
+    from rfx.geometry.csg import PolylineWire, Shape
+
+    required = get_type_hints(Shape.bounding_box)["return"]
+    assert get_type_hints(PolylineWire.bounding_box)["return"] == required
