@@ -50,13 +50,13 @@ one row per python block with the columns ``page block doc_line result detail``;
 result is ``ran``, ``failed``, ``xfail``, ``xpass``, ``not reached`` or
 ``not runnable``.
 
-A timed-out process leaves no record of the block it was in, so every runnable
-block of a timed-out page is ``not reached`` and the first carries the detail
-``page timed out``. A page that fails with no traceback frame in its script
-(``sys.exit(1)``, a crash of the interpreter) is reported the same way, with
-``page failed, block unknown: ...`` as the detail. So is a page whose output
-cannot be decoded. A failing block is the one whose top-level statement raised,
-even when the exception came from a function an earlier block defined.
+After a timeout every runnable block is ``not reached`` and the first carries
+``page timed out``. If a child exits unsuccessfully without a located exception,
+a printed traceback can establish progress only. Confirmed blocks retain
+``ran`` or ``xpass``. For compatibility other runnable rows use ``not reached``
+with a detail explaining that execution is unconfirmed. The page reports the
+child exit even when every row was reached. Undecodable output is a page failure
+with an unknown block.
 
 Marking a block broken by a code defect
 ---------------------------------------
@@ -78,13 +78,10 @@ issue number, whitespace, a non-empty reason. The contract is that of
 Limit: blocks after a marked failing block on its page are not reached, so a mark
 hides them until the defect is fixed.
 
-On a page with a mark, the failing block comes from the exception that ended the
-process: one prelude line before the first block installs a ``sys.excepthook``
-that records the line of that exception's last top-level frame in a sidecar file.
-No record (``sys.exit``, an abort, a timeout) means no located exception, so the
-mark excuses nothing and the page is ``FAIL``; a block up to the last traceback
-the page printed is then reported as having been reached. A page with no mark
-runs its blocks with no prelude.
+The child records exceptions outside the page module so docstrings
+and future imports retain their normal meaning. The terminating traceback
+identifies the top-level call for TSV and the innermost page frame for JSON.
+A compile-time syntax error can identify a source line but no block ran.
 
 Usage::
 
@@ -119,16 +116,32 @@ XFAIL_ATTR_RE = re.compile(r'(?<=\s)xfail="([^"]*)"(?=\s|$)')
 XFAIL_VALUE_RE = re.compile(r"(#\d+)\s+(\S.*)")
 PLACEHOLDER_RE = re.compile(r"<[a-z_][a-z0-9_]*>", re.IGNORECASE)
 EXC_RE = re.compile(r"^[A-Za-z_][\w.]*(?:Error|Exception|Exit|Interrupt|Warning)\b")
-XFAIL_SIDECAR_ENV = "RFX_DOC_BLOCK_EXCEPTION_LINE_FILE"
-XFAIL_PRELUDE = (
-    '(lambda sys, walk_tb, Path, script, sink, previous: setattr(sys, "excepthook", '
-    "lambda kind, value, tb: (lambda lines: (lines and Path(sink).write_text(str(lines[0])), "
-    "previous(kind, value, tb)))("
-    '[line for frame, line in walk_tb(tb) if frame.f_code.co_filename == script '
-    'and frame.f_code.co_name == "<module>"])))'
-    '(__import__("sys"), __import__("traceback").walk_tb, __import__("pathlib").Path, __file__, '
-    f'__import__("os").environ["{XFAIL_SIDECAR_ENV}"], __import__("sys").excepthook)'
-)
+PAGE_LAUNCHER = """
+import json
+import runpy
+import sys
+import traceback
+from pathlib import Path
+
+_, script, sink = sys.argv
+sys.argv = [script]
+try:
+    runpy.run_path(script, run_name="__main__")
+except SystemExit:
+    raise
+except BaseException as value:
+    frames = [(frame.f_code.co_name, line) for frame, line in traceback.walk_tb(value.__traceback__)
+              if frame.f_code.co_filename == script]
+    caller = next((line for name, line in frames if name == "<module>"), None)
+    source = frames[-1][1] if frames else None
+    if not frames and isinstance(value, SyntaxError) and value.filename == script:
+        source = value.lineno
+    message = "".join(traceback.format_exception_only(type(value), value))
+    pending = Path(sink).with_suffix(".partial")
+    pending.write_text(json.dumps([caller, source, message]), encoding="utf-8")
+    pending.replace(sink)
+    raise
+"""
 TIMEOUT_RETURNCODE = 124
 TIMEOUT_HEAD_PREFIX = "TimeoutExpired: exceeded --timeout"
 
@@ -162,8 +175,6 @@ class PageReport:
     deprecations: list[str] = field(default_factory=list)
     # The block whose top-level statement raised, for blocks.tsv. Not part of the JSON.
     raising_top_level_block: int | None = None
-    # On a marked page with no located exception: the last block a printed traceback
-    # shows was reached, for blocks.tsv. Not part of the JSON.
     last_seen_block: int | None = None
 
     @property
@@ -390,8 +401,7 @@ def concatenate(page: Path, public_root: Path, report: PageReport) -> str:
         BLOCK_MARKER.format(number=b.number, line=b.doc_line) + "\n" + codes[b.number]
         for b in report.runnable
     ]
-    prelude = [XFAIL_PRELUDE] if any(b.xfail for b in report.runnable) else []
-    return "\n".join(prelude + parts) + "\n"
+    return "\n".join(parts) + "\n"
 
 
 def block_for_line(script: str, lineno: int) -> tuple[int | None, int | None]:
@@ -466,21 +476,19 @@ def _execute_page(
     env["PYTHONPATH"] = str(repo_root)
     env["JAX_PLATFORMS"] = "cpu"
     env["MPLBACKEND"] = "Agg"
-    marked = any(b.xfail for b in report.runnable)
-    terminating_line: int | None = None
-
-    with tempfile.TemporaryDirectory(prefix="rfx-doc-blocks-") as workdir:
+    with (
+        tempfile.TemporaryDirectory(prefix="rfx-doc-blocks-") as workdir,
+        tempfile.TemporaryDirectory(prefix="rfx-doc-report-") as report_dir,
+    ):
         script_path = Path(workdir) / "page_blocks.py"
         completion = Path(workdir).resolve() / f".complete-{os.urandom(8).hex()}"
         epilogue = f"__import__('pathlib').Path({str(completion)!r}).touch()\n"
         script_path.write_text(script + epilogue, encoding="utf-8")
-        sidecar = Path(workdir) / "terminating_line"
-        if marked:
-            env[XFAIL_SIDECAR_ENV] = str(sidecar)
+        sidecar = Path(report_dir) / "exception.json"
         started = time.monotonic()
         try:
             completed = subprocess.run(
-                [sys.executable, str(script_path)],
+                [sys.executable, "-c", PAGE_LAUNCHER, str(script_path), str(sidecar)],
                 cwd=workdir,
                 env=env,
                 capture_output=True,
@@ -496,34 +504,28 @@ def _execute_page(
             report.exception_head = [f"{TIMEOUT_HEAD_PREFIX} {timeout}s"]
         report.wall_seconds = round(time.monotonic() - started, 1)
         finished = completion.is_file()
-        if sidecar.exists():
-            terminating_line = int(sidecar.read_text(encoding="utf-8"))
+        if report.returncode and not _timed_out(report) and sidecar.is_file():
+            caller, source, message = json.loads(sidecar.read_text(encoding="utf-8"))
+            if caller is not None:
+                report.raising_top_level_block = block_for_line(script, caller)[0]
+            if source is not None:
+                report.first_failing_block, report.first_failing_doc_line = block_for_line(script, source)
+                report.exception_head = exception_head(message)
 
     report.deprecations = find_deprecations(output)
     if report.returncode == 0:
         if finished:
-            report.status = "XPASS" if marked else "PASS"
+            report.status = "XPASS" if any(b.xfail for b in report.runnable) else "PASS"
         else:
             report.status = "FAIL"
             report.exception_head = ["Page exited with code 0 before completing all runnable blocks"]
         return report
 
-    report.status = "FAIL"
     if not report.exception_head:
-        report.exception_head = exception_head(output)
-    frames = re.findall(rf'File "{re.escape(str(script_path))}", line (\d+)', output)
-    if frames:
-        report.first_failing_block, report.first_failing_doc_line = block_for_line(
-            script, int(frames[-1])
-        )
-    top_level = re.findall(rf'File "{re.escape(str(script_path))}", line (\d+), in <module>', output)
-    if marked:
-        if terminating_line is not None:
-            report.raising_top_level_block = block_for_line(script, terminating_line)[0]
-        elif top_level and not _timed_out(report):
+        report.exception_head = [f"child exit {report.returncode}, failing block unknown"]
+        top_level = re.findall(rf'File "{re.escape(str(script_path))}", line (\d+), in <module>', output)
+        if top_level:
             report.last_seen_block = block_for_line(script, int(top_level[-1]))[0]
-    elif top_level:
-        report.raising_top_level_block = block_for_line(script, int(top_level[-1]))[0]
     report.status = _nonzero_exit_status(report)
     return report
 
@@ -588,6 +590,7 @@ def block_rows(page: PageReport) -> list[tuple[str, int, int, str, str]]:
         pending_note = f"page failed, block unknown: {head}"
 
     rows: list[tuple[str, int, int, str, str]] = []
+    unlocated_exit = page.returncode and block_unknown and not timed_out and page.first_failing_block is None
     reached = not block_unknown
     seen_through = page.last_seen_block or 0
     for block in page.blocks:
@@ -602,6 +605,8 @@ def block_rows(page: PageReport) -> list[tuple[str, int, int, str, str]]:
             )
         else:
             result, detail, pending_note = "not reached", pending_note, ""
+            if unlocated_exit:
+                detail = f"execution unconfirmed ({head})"
         rows.append((page.page, block.number, block.doc_line, result, detail))
     return rows
 
