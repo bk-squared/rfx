@@ -94,8 +94,9 @@ signals an empty window, not a matched design. See the split-window rule in
 
 A resonance that is still ringing when the record ends barely changes the loss
 value, but it can change the gradient a lot. `gradient_record_length_witness`
-differentiates your objective at `n_steps` and at `factor * n_steps` (default
-2x) and reports how much the gradient vector moved:
+differentiates your objective at `n_steps` and at `factor * n_steps` (1.5x to
+2x, default 2x) and reports how much the gradient moved, per parameter and over
+the whole vector:
 
 ```python
 for n in (100, 200):

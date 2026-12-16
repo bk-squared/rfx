@@ -1406,9 +1406,11 @@ against its peak, which is a statement about the value. AD against a finite
 difference agrees to the precision floor at every simulation time, because both
 sides differentiate the same truncated record. Score a gradient you intend to
 report or optimize with `gradient_record_length_witness(objective, params,
-n_steps, tol=...)`: it takes the same gradient from a record `factor` times
-longer (default 2) and reports, per frequency bin,
-`‖g_long − g_short‖ / ‖g_long‖` over the whole parameter vector together with
+n_steps, tol=...)`: it takes the same gradient from a record 1.5 to 2 times
+longer (`factor`, default 2) and judges, per frequency bin, the larger of each
+parameter leaf's largest element change over that leaf's largest gradient
+(floored at `floor_frac` of the bin's largest gradient) and
+`‖g_long − g_short‖ / ‖g_long‖` over the whole parameter vector, reporting
 the cosine between the two — so a change of step length reads differently from a
 turn of the descent direction. Complex observables (an S-parameter, a DFT
 phasor) are compared as complex sensitivities, since a parameter that rotates a
