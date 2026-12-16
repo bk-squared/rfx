@@ -220,3 +220,63 @@ def test_mask_only_shape_uses_the_same_edges_as_epsilon():
     sigma = np.asarray(result.sigma)
     np.testing.assert_array_equal(sigma[..., :4], 0.25)
     np.testing.assert_array_equal(sigma[..., 4:], 0.)
+
+
+def mixed_scene():
+    """Box, sphere and cylinder faces, overlaps and a lossless layer on one 10 mm grid."""
+    return [
+        (Box((0.0013, 0.0021, 0.0017), (0.0067, 0.0079, 0.00535)), 4.0, 0.3),
+        (Sphere((0.0062, 0.0049, 0.0062), 0.0021), 2.5, 0.1),
+        (Cylinder((0.0031, 0.0052, 0.0071), 0.0016, 0.0023, axis="z"), 3.1, 0.2),
+        (Box((0.0005, 0.0005, 0.0080), (0.0095, 0.0095, 0.00925)), 6.0, 0.0),
+    ]
+
+
+def mixed_grid(graded):
+    from rfx.grid import Grid
+
+    if not graded:
+        return Grid(domain=(0.010,) * 3, dx=0.001, freq_max=10e9, cpml_axes="")
+    profile = np.array([1, 1, 1, 1, 1.25, 1, 0.8, 0.75, 1, 1.2]) * 1e-3
+    return Simulation(freq_max=10e9, domain=(0.010,) * 3, dx=0.001, boundary="pec",
+                      dz_profile=profile)._build_nonuniform_grid()
+
+
+def mixed_build(grid, shift=0.0, loss=True):
+    from rfx.geometry.node_tensor import compute_node_tensor_eps
+
+    pairs = [(shape, eps + shift * sigma) for shape, eps, sigma in mixed_scene()]
+    sigmas = tuple(sigma for *_, sigma in mixed_scene()) if loss else None
+    return compute_node_tensor_eps(grid, pairs, sigmas=sigmas, field_dtype=np.float64)
+
+
+@pytest.mark.parametrize("graded", [False, True])
+def test_sigma_is_the_derivative_of_the_edge_permittivity(graded):
+    """Each edge's sigma equals a central difference of the lossless edge permittivity.
+
+    Every material's eps moves by ±h times its own sigma; the difference
+    reads only the eps build, so it judges interface, bulk, Box blend and
+    guard-fallback edges by the rule itself.
+    """
+    grid = mixed_grid(graded)
+    h = 1e-6
+    with jax.enable_x64():
+        sigma = np.asarray(mixed_build(grid).sigma)
+        plus, minus = (np.asarray(mixed_build(grid, s * h, loss=False).diagonal) for s in (1, -1))
+    difference = (plus - minus) / (2 * h)
+    assert np.count_nonzero((sigma > 0) & (sigma < 0.3)) > 100
+    np.testing.assert_allclose(sigma, difference, rtol=0, atol=1e-8)
+
+
+def test_slab_split_of_curved_faces(monkeypatch):
+    """Slabs change a curved face's float64 sigma by at most rounding, never the eps diagonal."""
+    from rfx.geometry import _smoothing_slabs as slabs
+
+    grid = mixed_grid(False)
+    with jax.enable_x64():
+        whole = mixed_build(grid)
+        monkeypatch.setattr(slabs, "slab_width", lambda shape: 3)
+        split = mixed_build(grid)
+    assert np.asarray(whole.diagonal).tobytes() == np.asarray(split.diagonal).tobytes()
+    np.testing.assert_allclose(np.asarray(split.sigma), np.asarray(whole.sigma),
+                               rtol=0, atol=8 * np.spacing(0.3))
