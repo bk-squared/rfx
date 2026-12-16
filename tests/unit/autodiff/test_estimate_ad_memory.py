@@ -567,6 +567,30 @@ def test_ad_memory_compiled_certificate_budget_boundary_and_estimate_framing():
     assert over_budget.to_dict()["status_reason"] == over_budget.status_reason
 
 
+@pytest.mark.parametrize("introspection", [False, True], ids=["signature", "compiled"])
+@pytest.mark.parametrize("operation", ["iterate", "integer"])
+def test_compiled_certificate_propagates_shape_timeout(introspection, operation):
+    timeout = TimeoutError("dimension read interrupted")
+
+    class Interrupted:
+        def __iter__(self):
+            raise timeout
+
+        def __int__(self):
+            raise timeout
+
+    class Array:
+        dtype = "float32"
+        shape = Interrupted() if operation == "iterate" else (Interrupted(), 3)
+
+    signature = {"eps_r": Array()}
+    compiled = _FakeCompiled(scope={"input_signature": signature} if introspection else None)
+    kwargs = _certificate_kwargs() if introspection else _certificate_kwargs(input_signature=signature)
+    with pytest.raises(TimeoutError) as error:
+        _uniform_sim().ad_memory_compiled_certificate(compiled, **kwargs)
+    assert error.value is timeout
+
+
 def test_ad_memory_compiled_certificate_summarizes_array_signature_inputs():
     sim = _uniform_sim()
     report = sim.ad_memory_compiled_certificate(

@@ -81,6 +81,8 @@ def _json_safe(value: object, *, path: str = "value") -> object:
         weak_type = _read_attr(value, "weak_type", path=path)
         try:
             shape_summary = [int(dim) for dim in tuple(shape)]
+        except TimeoutError:
+            raise
         except Exception as exc:
             raise TypeError(
                 f"{path}.shape could not be summarized as integer dimensions"
