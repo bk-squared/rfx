@@ -486,6 +486,17 @@ def test_member_touching_rfx_without_fragment_is_rejected(tmp_path):
     assert_rejected(batch.run("fragments"), "#11: this PR changes rfx/ but adds no changelog fragment")
 
 
+def test_member_with_a_nested_fragment_is_rejected_even_with_a_direct_entry(tmp_path):
+    batch = Batch(tmp_path, member_changes={11: {
+        "rfx/first.py": "value = 11\n",
+        "changelog.d/11.fixed.md": Batch.fragment(11),
+        "changelog.d/sub/77.fixed.md": Batch.fragment(77),
+    }})
+    result = batch.run("fragments")
+    assert_rejected(result, "#11: changelog.d/sub/77.fixed.md")
+    assert "changelog.d/77.fixed.md" in result.stderr
+
+
 def test_thirteen_line_fragment_is_rejected(tmp_path):
     batch = Batch(tmp_path, member_changes={11: {
         "changelog.d/11.fixed.md": "### Fixed — member change (#11)\n" + "- Detail.\n" * 12,
