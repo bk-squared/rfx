@@ -98,8 +98,7 @@ def test_plane_wave_decay_step_edges(monkeypatch):
         return original(ctx, **kwargs)
 
     monkeypatch.setattr(uniform_loop, "core_step_invariants", capture)
-    _scene().run(n_steps=40, until_decay=1e-3, decay_monitor_component="ez",
-                 decay_monitor_position=(0.030, 0.005, 0.005))
+    _scene().run(n_steps=40, until_decay=1e-3)
     assert captured
     ny, nz = captured[0][0].shape[1:]
     for edges in captured:
