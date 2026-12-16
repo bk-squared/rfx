@@ -6,6 +6,7 @@ from pathlib import Path
 import subprocess
 import sys
 from types import SimpleNamespace
+from unittest.mock import Mock
 
 import jax
 import jax.numpy as jnp
@@ -162,6 +163,22 @@ def test_1_refusals(harness, monkeypatch, case, message):
     with pytest.raises(ADMemoryUnavailable, match=message):
         sim.estimate_ad_memory(4, **options)
     assert harness.compiles == 0
+
+
+@pytest.mark.parametrize("read", [1, 2], ids=["before-compile", "after-compile"])
+@pytest.mark.parametrize("stage", ["memory_stats", "bytes_in_use"])
+def test_resident_read_timeout(harness, read, stage):
+    timeout = TimeoutError("allocator read interrupted")
+    failure = timeout if stage == "memory_stats" else SimpleNamespace(get=Mock(side_effect=timeout))
+    stats = Mock(side_effect=[{"bytes_in_use": 0}] * (read - 1) + [failure])
+    harness.device.memory_stats = stats
+
+    with pytest.raises(TimeoutError) as error:
+        harness.sim.estimate_ad_memory(4, compiled=True, checkpoint_every=2)
+
+    assert error.value is timeout
+    assert stats.call_count == read
+    assert harness.compiles == read - 1
 
 
 def test_1_path_refusals_precede_cpu_backend():
