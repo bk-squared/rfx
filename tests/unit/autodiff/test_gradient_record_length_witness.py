@@ -402,9 +402,10 @@ def test_the_verdict_is_norm_level_not_the_worst_element():
     One dominant element that does not move, and three elements at 1 % of it
     that triple. Every one of those three reads a 67 % change on its own scale
     -- this is the shape of a per-cell permittivity leaf -- while the gradient
-    vector moved 3.5 % and its direction turned by less than a twentieth of a
-    degree. The verdict is the vector; the element table locates where the
-    change sits once the verdict has already failed.
+    vector moved 3.5 % and its direction turned by about two degrees. Against
+    the leaf's largest gradient the three read 2 %, so the vector reading
+    decides; the element table locates where the change sits once the verdict
+    has already failed.
     """
     from tests._x64_compat import enable_x64
 
@@ -425,6 +426,8 @@ def test_the_verdict_is_norm_level_not_the_worst_element():
     assert witness.worst == pytest.approx(0.03459, abs=1e-4)
     assert witness.passed, witness.summary()
 
+    assert witness.leaf_rel_by_bin["<root>"][0] == pytest.approx(0.02, rel=1e-9)
+    assert witness.worst_form == "norm"
     assert witness.worst_elementwise == pytest.approx(2.0 / 3.0, rel=1e-6)
     assert witness.worst_elementwise > 10.0 * witness.worst
     assert witness.cosine_by_bin[0] > 0.999
@@ -459,12 +462,159 @@ def test_the_verdict_concatenates_every_leaf_not_the_first():
     g_s = np.concatenate([np.asarray(short_a)[0], np.asarray(short_b)[0]])
     g_l = np.concatenate([np.asarray(long_a)[0], np.asarray(long_b)[0]])
     expected = np.linalg.norm(g_l - g_s) / np.linalg.norm(g_l)
-    assert witness.worst == pytest.approx(expected, rel=1e-9)
-    assert witness.worst == pytest.approx(0.2638, abs=1e-3)
+    assert witness.rel_by_bin[0] == pytest.approx(expected, rel=1e-9)
+    assert witness.rel_by_bin[0] == pytest.approx(0.2638, abs=1e-3)
+    assert witness.leaf_rel_by_bin["['a']"][0] == pytest.approx(0.01 / 1.01, rel=1e-9)
+    assert witness.worst == pytest.approx(0.4 / 1.4, rel=1e-9)
+    assert witness.worst_form == "leaf"
+    assert witness.worst_leaf == "['b']"
     assert not witness.passed, witness.summary()
     assert witness.cosine_by_bin[0] < 0.9999
     assert witness.cosine_by_bin[0] == pytest.approx(
         float(g_s @ g_l / (np.linalg.norm(g_s) * np.linalg.norm(g_l))), rel=1e-9)
+
+
+def _leaf_objective(short, long, n_short):
+    """Prescribed per-leaf gradients: ``y = sum_leaf A_leaf @ p_leaf``."""
+    short = {k: np.asarray(v, dtype=np.float64) for k, v in short.items()}
+    long = {k: np.asarray(v, dtype=np.float64) for k, v in long.items()}
+
+    def objective(params, n_steps):
+        a = short if n_steps == n_short else long
+        return sum(jnp.asarray(a[k]) @ params[k] for k in sorted(a))
+
+    return objective
+
+
+def test_one_moved_element_of_a_large_leaf_fails_where_the_norm_passes():
+    """One element of a 1000-element leaf moves 5 % of the leaf's largest.
+
+    The whole vector reads 0.05 / sqrt(1000) -- about 0.16 % -- and would pass a
+    1 % bar; the leaf reads 0.05 / 1.05 and fails it. A weak second leaf,
+    at 1 % of the first and moving 0.5 % of itself, reads 0.5 % on its own
+    scale: a global maximum would have read it at 0.005 %. An all-zero leaf
+    reads 0.
+    """
+    from tests._x64_compat import enable_x64
+
+    n_short = 100
+    big_s = np.ones(1000)
+    big_l = big_s.copy()
+    big_l[0] = 1.05
+    short = {"big": big_s, "weak": np.full(4, 1.0e-2), "zero": np.zeros(3)}
+    long = {"big": big_l, "weak": np.full(4, 1.005e-2), "zero": np.zeros(3)}
+    with enable_x64():
+        params = {k: jnp.zeros(v.shape, dtype=jnp.float64) for k, v in short.items()}
+        witness = gradient_record_length_witness(
+            _leaf_objective(short, long, n_short), params, n_short, tol=1e-2)
+
+    g_s = np.concatenate([short[k] for k in sorted(short)])
+    g_l = np.concatenate([long[k] for k in sorted(long)])
+    norm = np.linalg.norm(g_l - g_s) / np.linalg.norm(g_l)
+    assert witness.rel_by_bin[0] == pytest.approx(norm, rel=1e-9)
+    assert witness.rel_by_bin[0] < 1e-2
+    assert witness.leaf_rel_by_bin["['big']"][0] == pytest.approx(0.05 / 1.05, rel=1e-9)
+    assert witness.leaf_rel_by_bin["['weak']"][0] == pytest.approx(5.0e-5 / 1.005e-2, rel=1e-9)
+    assert witness.leaf_rel_by_bin["['zero']"][0] == 0.0
+    assert witness.worst == pytest.approx(0.05 / 1.05, rel=1e-9)
+    assert witness.worst_form == "leaf"
+    assert witness.worst_leaf == "['big']"
+    assert not witness.passed, witness.summary()
+    assert "on leaf ['big']" in witness.summary()
+
+
+def test_a_uniform_small_change_passes_both_readings():
+    """Every element moves 0.5 %: per leaf and over the vector, 0.5 / 100.5."""
+    from tests._x64_compat import enable_x64
+
+    n_short = 100
+    short = {"big": np.ones(1000)}
+    long = {"big": np.full(1000, 1.005)}
+    with enable_x64():
+        witness = gradient_record_length_witness(
+            _leaf_objective(short, long, n_short),
+            {"big": jnp.zeros((1000,), dtype=jnp.float64)}, n_short, tol=1e-2)
+
+    assert witness.rel_by_bin[0] == pytest.approx(0.005 / 1.005, rel=1e-9)
+    assert witness.worst == pytest.approx(0.005 / 1.005, rel=1e-9)
+    assert witness.passed, witness.summary()
+
+
+def test_the_floor_judges_an_insensitive_leaf_against_the_bins_scale():
+    """A leaf at 1e-6 of the dominant one doubles between the records.
+
+    Against the default floor (1e-3 of the bin's largest gradient) it reads
+    1e-6 / 1e-3 and passes; with ``floor_frac=0`` it is judged on its own
+    scale, reads 50 %, and fails.
+    """
+    from tests._x64_compat import enable_x64
+
+    n_short = 100
+    short = {"main": np.array([1.0, 0.5]), "tiny": np.array([1.0e-6])}
+    long = {"main": np.array([1.0, 0.5]), "tiny": np.array([2.0e-6])}
+    with enable_x64():
+        params = {k: jnp.zeros(v.shape, dtype=jnp.float64) for k, v in short.items()}
+        objective = _leaf_objective(short, long, n_short)
+        floored = gradient_record_length_witness(objective, params, n_short, tol=1e-2)
+        own = gradient_record_length_witness(
+            objective, params, n_short, tol=1e-2, floor_frac=0.0)
+
+    assert floored.leaf_rel_by_bin["['tiny']"][0] == pytest.approx(1.0e-6 / 1.0e-3, rel=1e-9)
+    assert floored.passed, floored.summary()
+    assert own.leaf_rel_by_bin["['tiny']"][0] == pytest.approx(0.5, rel=1e-9)
+    assert own.worst_leaf == "['tiny']"
+    assert not own.passed, own.summary()
+
+
+@pytest.mark.parametrize("bad", [np.nan, np.inf])
+def test_a_non_finite_gradient_fails_without_a_number(bad):
+    from tests._x64_compat import enable_x64
+
+    n_short = 100
+    objective = _prescribed_gradients([[1.0, 1.0]], [[1.0, bad]], n_short)
+    with enable_x64(), np.errstate(all="raise"):
+        witness = gradient_record_length_witness(
+            objective, jnp.zeros((2,), dtype=jnp.float64), n_short, tol=0.05)
+    assert math.isnan(witness.worst)
+    assert witness.worst_form == "nonfinite"
+    assert not witness.passed
+    assert "non-finite" in witness.summary()
+
+
+def test_the_leaf_and_the_vector_readings_win_in_different_bins():
+    """Bin 0: one of 400 elements moves 3 %, a leaf change the vector dilutes.
+    Bin 1: every element moves 2 %, a vector change. The verdict is the larger
+    over both bins, and its bin, leaf and form agree.
+    """
+    from tests._x64_compat import enable_x64
+
+    n_short = 100
+    short = np.ones((2, 400))
+    long = np.ones((2, 400))
+    long[0, 0] = 1.03
+    long[1, :] = 1.02
+    objective = _prescribed_gradients(short, long, n_short)
+    with enable_x64():
+        witness = gradient_record_length_witness(
+            objective, jnp.zeros((400,), dtype=jnp.float64), n_short, tol=0.025)
+
+    leaf = witness.leaf_rel_by_bin["<root>"]
+    assert leaf[0] == pytest.approx(0.03 / 1.03, rel=1e-9)
+    assert witness.rel_by_bin[0] < 2e-3
+    assert witness.rel_by_bin[1] == pytest.approx(0.02 / 1.02, rel=1e-9)
+    assert witness.worst == pytest.approx(0.03 / 1.03, rel=1e-9)
+    assert witness.worst_bin == 0
+    assert witness.worst_form == "leaf"
+    assert witness.worst_leaf == "<root>"
+    assert not witness.passed, witness.summary()
+
+
+@pytest.mark.parametrize("factor", [1.2, 1.49, 2.5, 3.0])
+def test_a_record_ratio_outside_one_and_a_half_to_two_is_refused(factor):
+    objective = _prescribed_gradients([[1.0]], [[1.0]], 100)
+    with pytest.raises(ValueError, match="1.5 to 2 times longer"):
+        gradient_record_length_witness(
+            objective, jnp.zeros((1,)), 100, tol=0.05, factor=factor)
 
 
 def test_a_gradient_that_vanishes_on_the_long_record_is_not_a_small_change():

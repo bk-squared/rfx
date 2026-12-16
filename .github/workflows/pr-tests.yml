@@ -219,7 +219,14 @@ jobs:
           echo 'still run: they pin docs/, scripts/ and these workflows, which'
           echo 'IS what this diff changed. The changes job above lists the'
           echo 'paths; the classifier is scripts/ci/changed_paths.py.'
-          collected=$(python -m pytest --collect-only -q -o addopts="" -m "not gpu and not slow and not slow_physics and not docs_consistency" tests/contracts | grep -c "::" || true)
+          collection="$RUNNER_TEMP/collection-$$"
+          mkdir "$collection"
+          RFX_GATE_COLLECTION_DIR="$collection" python -m pytest --collect-only -q -p scripts.ci.rfx_gate_collection -o addopts="" -m "not gpu and not slow and not slow_physics and not docs_consistency" tests/contracts > "$collection/log" || {
+            status=$?
+            cat "$collection/log"
+            exit "$status"
+          }
+          collected=$(python scripts/ci/rfx_gate_collection.py "$collection")
           echo "collected $collected contract tests"
           if [ "$collected" -lt 500 ]; then
             echo "FAIL: tests/contracts collected only $collected tests (<500) — silent deselection?"
@@ -249,7 +256,14 @@ jobs:
             tests/unit/ports/test_msl_port_preflight.py
             tests/unit/preflight/test_inverse_design_preflight.py
             tests/unit/api/test_api.py"
-          collected=$(python -m pytest --collect-only -q -o addopts="" -m "not gpu and not docs_consistency" $FILES | grep -c "::" || true)
+          collection="$RUNNER_TEMP/collection-$$"
+          mkdir "$collection"
+          RFX_GATE_COLLECTION_DIR="$collection" python -m pytest --collect-only -q -p scripts.ci.rfx_gate_collection -o addopts="" -m "not gpu and not docs_consistency" $FILES > "$collection/log" || {
+            status=$?
+            cat "$collection/log"
+            exit "$status"
+          }
+          collected=$(python scripts/ci/rfx_gate_collection.py "$collection")
           echo "collected $collected guard tests"
           if [ "$collected" -lt 100 ]; then
             echo "FAIL: guard suite collected only $collected tests (<100) — silent deselection?"

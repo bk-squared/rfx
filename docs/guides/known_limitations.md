@@ -109,7 +109,7 @@ and no periodic axis; with a plain source or 0-ohm port it warns and returns
 fields and S=None, as a uniform `run()` does. One row still differs from a
 uniform `run()` with no S argument: with two driven lumped ports the graded run
 returns fields and S=None with the isolated-drive warning (uniform drives each
-port in its own scan). The uniform and graded `run()` drive scans drive each
+port in its own scan). On one device, the uniform and graded `run()` drive scans drive each
 port in turn, so a passive port still gets its S column.
 `forward(port_s11_freqs=...)` and the single-wire path read one record and,
 with every port passive, refuse an explicit S request or warn and return no S
@@ -120,6 +120,20 @@ any wire port, including mixed wire/lumped records, retain the wire
 decomposition and the wire default: the remaining exception to one wave
 definition per port kind. The periodic `run()` S refusal remains; graded
 `forward()` may return S for the same periodic declaration.
+
+### A passive lumped port on a graded mesh split across devices
+
+Tracker: #3271
+
+With one driven lumped port and another declared with `excite=False`,
+a single record supplies only the driven column. The passive receiver
+still contributes to that column. An explicit `run(compute_s_params=True,
+devices=...)` refuses the full matrix because the passive port needs its
+own drive. With the default request, `run()` warns and returns
+`s_params=None`. On the same devices, `forward(distributed=True,
+port_s11_freqs=...)` returns the driven column and fills the undriven
+column with NaN. Exclude that column from objectives. To obtain all
+columns, use `run()` on one device if the model fits.
 
 ### S-parameters from a run with several excited ports
 
@@ -1392,9 +1406,11 @@ against its peak, which is a statement about the value. AD against a finite
 difference agrees to the precision floor at every simulation time, because both
 sides differentiate the same truncated record. Score a gradient you intend to
 report or optimize with `gradient_record_length_witness(objective, params,
-n_steps, tol=...)`: it takes the same gradient from a record `factor` times
-longer (default 2) and reports, per frequency bin,
-`‖g_long − g_short‖ / ‖g_long‖` over the whole parameter vector together with
+n_steps, tol=...)`: it takes the same gradient from a record 1.5 to 2 times
+longer (`factor`, default 2) and judges, per frequency bin, the larger of each
+parameter leaf's largest element change over that leaf's largest gradient
+(floored at `floor_frac` of the bin's largest gradient) and
+`‖g_long − g_short‖ / ‖g_long‖` over the whole parameter vector, reporting
 the cosine between the two — so a change of step length reads differently from a
 turn of the descent direction. Complex observables (an S-parameter, a DFT
 phasor) are compared as complex sensitivities, since a parameter that rotates a

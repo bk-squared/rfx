@@ -9,6 +9,7 @@ from numbers import Integral
 
 import numpy as np
 
+from rfx.api._artifact_serialization import _load_context_json
 from rfx._traced_inputs import admit_traced_inputs
 from rfx._traced_refusal import TracedStructureRefusal
 from rfx.core.jax_utils import is_tracer
@@ -93,11 +94,9 @@ def _preflight_json_safe(value: object, *, path: str = "residual_context") -> ob
         return value
     if hasattr(value, "to_dict") and callable(value.to_dict):
         return _preflight_json_safe(value.to_dict(), path=path)
-    if hasattr(value, "to_json") and callable(value.to_json):
-        try:
-            parsed = json.loads(value.to_json())
-        except Exception as exc:
-            raise TypeError(f"{path} to_json() did not return JSON data") from exc
+    to_json = getattr(value, "to_json", None)
+    if callable(to_json):
+        parsed = _load_context_json(to_json, f"{path} to_json()")
         return _preflight_json_safe(parsed, path=path)
     if hasattr(value, "tolist") and callable(value.tolist):
         return _preflight_json_safe(value.tolist(), path=path)

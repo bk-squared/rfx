@@ -55,7 +55,7 @@
         "one-cell feed results must not be generalized to a transmission-line mode"
       ],
       "ad_traceable": "yes",
-      "ad_evidence": "jax.grad through forward(port_s11_freqs=...) checked in tests/unit/autodiff/test_s11_at_freq.py and tests/unit/autodiff/test_minimize_s11_at_freq_physical.py"
+      "ad_evidence": "Uniform one-device forward(port_s11_freqs=...) on the shunt line. Complex dS11/dR at fixed port impedance, 8400 steps against 12600 and 16800, within 1% per bin (tests/unit/autodiff/test_uniform_s_record_length.py)."
     },
     {
       "primitive": "add_port(extent=...)",
@@ -156,7 +156,7 @@
         "do not generalize matched/thru/notch evidence to strong reflectors or arbitrary launches"
       ],
       "ad_traceable": "yes",
-      "ad_evidence": "eps_override gradient on band-mean |S21|^2 checked against finite differences (tests/unit/autodiff/test_msl_ad_fd_converged.py); an AD acceptance check, not RF calibration"
+      "ad_evidence": "Uniform one-device through line. Complex raw S21 derivative for a local eps_override, 2100 steps against 3150 and 4200, within 1% per bin (tests/unit/autodiff/test_uniform_s_record_length.py). Separate finite-difference check on band-mean |S21|^2 (tests/unit/autodiff/test_msl_ad_fd_converged.py). Neither measures RF calibration."
     },
     {
       "primitive": "add_waveguide_port(...)",

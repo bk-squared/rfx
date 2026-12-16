@@ -583,15 +583,17 @@ _POLE_RULE = (
     "Unresolved poles of either sign use the judge's tail bound, never an aggregate tail. "
     "Kept non-static growing poles use judge_growing_poles: tail share through "
     "twice the model decay horizon (at least the record length), bar 1e-2, "
-    "with (1 + unit_tol)^(2H/D) <= 2. For each discarded growing or non-decaying "
+    "with a bound over rates within the resolution edge of zero or the fit "
+    "when (1 + unit_tol)^(2H/D) > 2. For each discarded growing or non-decaying "
     "sinusoidal pole: abs(DFT of its fitted term inside the identification "
     "window) / abs(whole-record plain DFT), per read bin and channel; "
     "> 1e-2 is undetermined. Static poles are exempt from these checks. "
     "undamped_poles names every non-static pole inside the resolution edge "
     "(undamped within resolution): |frequency|, decay per step, Q, |residue| per "
     "channel at the window start over that channel's whole-record max(|Re|, |Im|), "
-    "and the tail bound judge_growing_poles judged it by (None when its verdict "
-    "did not rest on that bound); it is a label and judges nothing."
+    "and the larger of its fitted and applicable growth bounds, including a "
+    "finite bound that prevents a verdict (None if unavailable). This label "
+    "does not affect the verdict."
 )
 
 

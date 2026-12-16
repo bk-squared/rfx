@@ -264,6 +264,26 @@ class TestExportGeometrySDF:
         )):
             export_geometry_sdf(sim)
 
+    @pytest.mark.parametrize("stage", ["callback", "conversion"])
+    def test_sdf_propagates_mask_timeout(self, stage):
+        timeout = TimeoutError("mask sampling interrupted")
+
+        class InterruptedShape:
+            def mask_on_coords(self, x, y, z):
+                if stage == "callback":
+                    raise timeout
+                return self
+
+            def __array__(self, dtype=None, copy=None):
+                raise timeout
+
+        sim = Simulation(freq_max=5e9, dx=0.001, domain=(0.01,) * 3, boundary="pec")
+        sim.add(Box((0.001,) * 3, (0.004,) * 3), material="pec")
+        sim.add(InterruptedShape(), material="pec")
+        with pytest.raises(TimeoutError) as caught:
+            export_geometry_sdf(sim)
+        assert caught.value is timeout
+
     def test_sdf_refuses_pinned_sheet(self):
         sim = Simulation(freq_max=5e9, domain=(0.03, 0.03, 0.03), boundary="pec")
         sim.add_pinned_sheet(plane_index=5, i_range=(2, 8), j_range=(2, 8))

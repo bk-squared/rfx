@@ -126,6 +126,22 @@ def test_only_restricts_the_job(tmp_path):
     assert [path.name for path in (out / "pages").iterdir()] == ["b_passing.md.json"]
 
 
+def test_colliding_page_reports_keep_distinct_names_with_and_without_only(tmp_path):
+    make_tree(tmp_path, {"a/b.md": PAGES["a_failing.md"], "a_b.md": PAGES["b_passing.md"]})
+    full = tmp_path / "full"
+    filtered = tmp_path / "filtered"
+
+    assert run_job(tmp_path, full, "--strict").returncode == 1
+    assert run_job(tmp_path, filtered, "--strict", "--only", "a/b.md").returncode == 1
+    assert run_job(tmp_path, filtered, "--strict", "--only", "a_b.md").returncode == 0
+
+    for out in (full, filtered):
+        first = page_json(out, "a_b.md.1")
+        second = page_json(out, "a_b.md.2")
+        assert (first["page"], first["status"]) == ("a/b.md", "FAIL")
+        assert (second["page"], second["status"]) == ("a_b.md", "PASS")
+
+
 def test_pages_sort_by_relative_path_as_a_string(tmp_path):
     """Relative-path string ordering puts '-' before '/'."""
     make_tree(
@@ -236,6 +252,57 @@ def test_undecodable_output_fails_that_page_and_the_next_page_runs(tmp_path):
 
 def page_json(out: Path, name: str) -> dict:
     return json.loads((out / "pages" / f"{name}.json").read_text(encoding="utf-8"))["pages"][0]
+
+
+@pytest.mark.parametrize("mark", ["", ' xfail="#1234 later example"'])
+def test_zero_exit_before_the_next_example_fails_the_page(tmp_path, mark):
+    marker = tmp_path / "second.txt"
+    make_tree(
+        tmp_path,
+        {
+            "p.md": (
+                "```python\nimport sys\nsys.exit(0)\n```\n\n"
+                f"```python{mark}\nopen({str(marker)!r}, 'w').close()\n```\n"
+            ),
+        },
+    )
+    out = tmp_path / "out"
+
+    done = run_job(tmp_path, out, "--strict", "--format", "json")
+
+    assert done.returncode == 1, done.stderr
+    assert not marker.exists()
+    assert json.loads(done.stdout)["pages"][0]["status"] == "FAIL"
+    page = page_json(out, "p.md")
+    assert page["status"] == "FAIL"
+    assert page["returncode"] == 0
+    assert page["first_failing_block"] is None
+    assert tsv_lines(out) == [
+        HEADER,
+        "p.md\t1\t1\tnot reached\tpage failed, block unknown: "
+        "Page exited with code 0 before completing all runnable blocks",
+        "p.md\t2\t6\tnot reached\t",
+    ]
+
+
+def test_page_completes_after_changing_directory(tmp_path):
+    make_tree(
+        tmp_path,
+        {
+            "p.md": (
+                "```python\nfrom __future__ import annotations\nimport os\nfrom pathlib import Path\n"
+                f"os.chdir({str(tmp_path)!r})\n```\n\n"
+                "```python\nPath('second.txt').touch()\n```\n"
+            ),
+        },
+    )
+    out = tmp_path / "out"
+
+    done = run_job(tmp_path, out, "--strict")
+
+    assert done.returncode == 0, done.stderr
+    assert (tmp_path / "second.txt").is_file()
+    assert page_json(out, "p.md")["status"] == "PASS"
 
 
 def test_marked_block_that_fails_is_xfail_and_not_a_failure(tmp_path):

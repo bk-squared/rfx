@@ -18,11 +18,14 @@ pip install rfx-fdtd
 ```
 
 If you already have an older version such as 2.1.0, pip can leave it in place.
-To update it, run
+To upgrade it, even if you installed it in editable mode, run
 
 ```bash
 pip install --upgrade rfx-fdtd
 ```
+
+If your editable checkout already reports 2.3.0, pip can keep it even with
+`--upgrade`. [Check which copy Python imports](#check-the-install).
 
 You can also install 2.3.0 from its GitHub tag with
 `pip install "git+https://github.com/bk-squared/rfx.git@v2.3.0"`.
@@ -97,9 +100,17 @@ python -c "import rfx; print(rfx.__version__, rfx.__file__)"
 Compare the version and file printed by Python with the `import rfx` line
 from `rfx-diagnose`. Both should point to the same installation.
 
+The PyPI wheel and an editable checkout can both report 2.3.0. For the
+wheel, look for `site-packages/rfx/__init__.py` in your environment.
+If `rfx.__file__` points to `rfx/__init__.py` directly under the checkout
+root, Python is using your local source.
+
 `rfx-diagnose` prints a PASS / WARN / FAIL line for Python, rfx, the JAX backend and
-devices, the core dependencies and the optional extras. It then runs a tiny
-FDTD simulation. It exits with code 0 when every critical check passes.
+devices, and core dependencies. It reports optax, streamlit, pandas and
+pillow on `INFO` lines, then runs a tiny FDTD simulation.
+
+Exit code 0 means all critical checks passed. Optional packages can still
+be missing. For example, the diagnostic does not check the CAD dependencies.
 
 Two warnings are normal:
 

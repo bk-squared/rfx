@@ -242,6 +242,8 @@ def export_geometry_sdf(
             if mask.shape != occupied.shape:
                 raise ValueError(
                     f"mask shape {mask.shape} does not match {occupied.shape}")
+        except TimeoutError:
+            raise
         except Exception as exc:
             raise ValueError(
                 f"geometry[{gi}] ({type(shape).__name__}) cannot be "

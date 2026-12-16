@@ -34,6 +34,8 @@ def _resident_bytes(device):
     try:
         stats = device.memory_stats()
         value = None if stats is None else stats.get("bytes_in_use")
+    except TimeoutError:
+        raise
     except Exception as error:
         raise ADMemoryUnavailable("device memory_stats bytes_in_use unavailable") from error
     if not isinstance(value, Integral) or isinstance(value, bool) or value < 0:

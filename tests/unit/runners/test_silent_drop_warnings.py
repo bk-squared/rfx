@@ -571,6 +571,28 @@ def test_nu_smoothing_places_a_shape_without_mask_or_sdf():
     assert np.max(np.abs(smoothed - vacuum)) > 1e-3 * np.max(np.abs(vacuum))
 
 
+@pytest.mark.parametrize("entry", ["run", "forward"])
+@pytest.mark.parametrize("fault", [TimeoutError, RuntimeError])
+def test_nu_smoothing_mask_failure(monkeypatch, entry, fault):
+    from rfx.geometry import smoothing
+
+    failure = fault("interrupted material sampling")
+
+    def fail_mask(shape, grid):
+        raise failure
+
+    sim = _nu_mask_only_sim()
+    monkeypatch.setattr(smoothing, "_material_fallback_mask", fail_mask)
+    expected = TimeoutError if fault is TimeoutError else NotImplementedError
+    with pytest.raises(expected) as caught:
+        getattr(sim, entry)(n_steps=20, subpixel_smoothing=True, skip_preflight=True)
+    if fault is TimeoutError:
+        assert caught.value is failure
+    else:
+        assert caught.value.__cause__ is failure
+        assert "cannot place _MaskOnlyOnCoords" in str(caught.value)
+
+
 def _upml_sim(boundary):
     def build():
         cell = 1e-3

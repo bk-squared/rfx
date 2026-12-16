@@ -439,6 +439,8 @@ BOTH_REFUSE_ROWS = tuple((declaration, path)
     ('PW-port-last', 'uniform'),
     ('PW-slab-soft-first', 'uniform'),
     ('PW-slab-soft-last', 'uniform'),
+    ('PW-slab-soft-first', 'graded'),
+    ('PW-slab-soft-last', 'graded'),
     ('WG-soft-first', 'uniform'),
     ('WG-soft-last', 'uniform'),
     ('P-waveguide2', 'uniform'),
@@ -790,6 +792,8 @@ DECLARATION_REFUSAL_ROWS = {
 }
 
 MESSAGE_COMPARISON_ROWS = {
+    ('PW-slab-soft-first', 'graded'): '_ports prevents an invariant periodic replacement',
+    ('PW-slab-soft-last', 'graded'): '_ports prevents an invariant periodic replacement',
     ('P-waveguide2', 'uniform'): 'One run() or forward() record supports at most one driven waveguide port',
     ('P-waveguide2', 'graded'): 'One run() or forward() record supports at most one driven waveguide port',
     ('C-full-tensor', 'multi-device-uniform'): 'is supported on a single-device Yee mesh only',
@@ -1079,10 +1083,15 @@ def test_default_port_probes_equal_requests():
 
 
 @pytest.mark.parametrize('declaration', ['PW-closed-soft-first', 'PW-closed-soft-last'])
-def test_plane_wave_soft_source_equal_fields(declaration):
-    pair = equal_request_pair(declaration, 'uniform', 'b', n_steps=150)
+@pytest.mark.parametrize('path', ['uniform', 'multi-device-uniform'])
+def test_plane_wave_soft_source_equal_fields(declaration, path):
+    pair = equal_request_pair(declaration, path, 'b', n_steps=150)
     assert all(record['outcome'] == 'admitted' for record in pair.values()), pair
     a, b = [np.asarray(pair[entry]['result'].time_series) for entry in ('run', 'forward')]
+    if path == 'multi-device-uniform':
+        for item in pair.values():
+            assert all(d.code != 'distributed.one_device_fallback'
+                       for d in getattr(item['result'], 'diagnostics', ()))
     assert a.shape == b.shape == (150, 1) and a.dtype == b.dtype
     assert np.isfinite(a).all() and np.max(np.abs(a)) > 0
     assert a.tobytes() == b.tobytes()

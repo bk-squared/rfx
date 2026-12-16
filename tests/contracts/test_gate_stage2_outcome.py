@@ -41,7 +41,9 @@ def report(tmp_path, kinds):
             ET.SubElement(case, "error", message=f'failed on setup with "{text}"').text = text
         elif kind == "failure":
             ET.SubElement(case, "failure", message="assert False").text = "assert False"
-        elif kind in ("skip", "xfail"):
+        elif kind == "xfail_element":
+            ET.SubElement(case, "xfail")
+        elif kind in ("skip", "xfail", "pytest.xfail", "pytest.skip"):
             ET.SubElement(case, "skipped", type=kind)
     ET.ElementTree(suite).write(path)
     return path
@@ -50,6 +52,23 @@ def report(tmp_path, kinds):
 @pytest.mark.parametrize("kind", ["pass", "skip", "xfail"])
 def test_pass(tmp_path, kind):
     assert outcome.classify(0, report(tmp_path, [kind]), collection(tmp_path))["outcome"] == "PASS"
+
+
+@pytest.mark.parametrize("kind", ["pytest.skip", "pytest.xfail", "xfail_element"])
+def test_mandatory_retry_requires_a_pass(tmp_path, kind):
+    first = tmp_path / "first.json"
+    first.write_text(json.dumps({"must_run": [NODE]}))
+    run = subprocess.run(
+        [sys.executable, str(HELPER), "0", str(report(tmp_path, [kind])),
+         str(collection(tmp_path)), str(tmp_path / "retry"), "--must-run", str(first)],
+        capture_output=True, text=True, timeout=10,
+    )
+    assert run.returncode == 1, run.stdout + run.stderr
+    result = json.loads((tmp_path / "retry.json").read_text())
+    assert result["outcome"] == "FAIL"
+    assert result["never_executed"] == [NODE]
+    reason = "skip" if kind == "pytest.skip" else "xfail"
+    assert f"{reason} on a mandatory retry: {NODE}" in run.stdout
 
 
 def test_exit_zero_missing_results(tmp_path):
@@ -311,6 +330,8 @@ def test_real_collection_after_deselection(tmp_path, workers):
     assert len(records) == (1 if workers == "0" else 2)
     assert all(len(json.loads(p.read_text())) == 3 for p in records)
     assert outcome.classify(0, tmp_path / "junit.xml", directory)["outcome"] == "PASS"
+    required = ["test_sample.py::test_parameter[a.b::c]"]
+    assert outcome.classify(0, tmp_path / "junit.xml", directory, required)["outcome"] == "PASS"
 
 
 def test_junit_case_outside_collection(tmp_path):
