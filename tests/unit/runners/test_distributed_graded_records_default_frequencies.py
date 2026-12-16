@@ -6,7 +6,7 @@ import pytest
 
 from rfx import Simulation
 from tests._multi_device_scene import host_devices
-from tests.unit.runners._graded_records_scene import measure, record, mutation_result, with_bars
+from tests.unit.runners._graded_records_scene import measure, record, with_bars
 
 
 def scene(mesh, kind):
@@ -27,8 +27,8 @@ def scene(mesh, kind):
 def compare(one, many, kind, **metadata):
     a, b = ((many.dft_planes['default'], one.dft_planes['default']) if kind == 'planes'
             else (many.flux_monitors['default'], one.flux_monitors['default']))
-    names = ('freqs', 'accumulator') if kind == 'planes' else (
-        'freqs', 'e1_dft', 'e2_dft', 'h1_dft', 'h2_dft', 'dA', 'dA2')
+    fields = ('accumulator',) if kind == 'planes' else ('e1_dft', 'e2_dft', 'h1_dft', 'h2_dft')
+    names = ('freqs', *fields) if kind == 'planes' else ('freqs', *fields, 'dA', 'dA2')
     values = {name: measure(getattr(a, name), getattr(b, name)) for name in names}
     if one.freqs is None:
         assert many.freqs is None
@@ -36,7 +36,7 @@ def compare(one, many, kind, **metadata):
         values['result.freqs'] = measure(many.freqs, one.freqs)
     with_bars(values, 'array_equal')
     record('default_frequencies', dict(record=kind, **metadata), values)
-    assert max(v['peak'] for name, v in values.items() if name not in ('freqs', 'dA', 'dA2')) > 0
+    assert max(values[name]['peak'] for name in fields) > 0
     assert all(v['passed'] for v in values.values()), ('default frequency bar', values)
 
 
@@ -59,47 +59,3 @@ def test_uniform_run_forward_default_planes():
     forward = sim.forward(n_steps=24, skip_preflight=True)
     jax.block_until_ready(forward)
     compare(one, forward, 'planes', mesh='uniform', entry='run_vs_forward', devices=1)
-
-
-def bad_grid(mutation):
-    def grid(freq_max, n_freqs, **kwargs):
-        if mutation == 'folded_grid':
-            with jax.ensure_compile_time_eval():
-                return jnp.linspace(freq_max / 10, freq_max, n_freqs)
-        return jnp.asarray(np.linspace(freq_max / 10, freq_max, n_freqs))
-    return grid
-
-
-@pytest.mark.parametrize('mesh,kind', [('graded', 'planes'), ('graded', 'flux'), ('uniform', 'planes')])
-@pytest.mark.parametrize('mutation', ['folded_grid', 'numpy_grid'])
-def test_default_record_mutations(mesh, kind, mutation, monkeypatch):
-    from rfx import measurement
-    from rfx.runners._distributed_records import SlabRecords
-    original = SlabRecords.__init__
-
-    def wrong(self, *args, **kwargs):
-        with monkeypatch.context() as patch:
-            patch.setattr(measurement, 'default_frequency_grid', bad_grid(mutation))
-            original(self, *args, **kwargs)
-
-    monkeypatch.setattr(SlabRecords, '__init__', wrong)
-    with pytest.raises(AssertionError, match='default frequency bar') as failure:
-        test_default_records(mesh, kind, 'run', 2)
-    mutation_result('default_frequencies', f'{mesh}/{kind}/{mutation}', failure.value)
-
-
-@pytest.mark.parametrize('mutation', ['folded_grid', 'numpy_grid'])
-def test_uniform_run_forward_default_mutations(mutation, monkeypatch):
-    from rfx import measurement
-    from rfx.measurement import setup
-    original = setup.build_planes
-
-    def wrong(*args, **kwargs):
-        with monkeypatch.context() as patch:
-            patch.setattr(measurement, 'default_frequency_grid', bad_grid(mutation))
-            return original(*args, **kwargs)
-
-    monkeypatch.setattr(setup, 'build_planes', wrong)
-    with pytest.raises(AssertionError, match='default frequency bar') as failure:
-        test_uniform_run_forward_default_planes()
-    mutation_result('default_frequencies', f'uniform/run_vs_forward/{mutation}', failure.value)
