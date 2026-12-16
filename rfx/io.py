@@ -586,9 +586,12 @@ def read_touchstone_full(filepath: str | Path, *,
                             raise ValueError("Only Touchstone S-parameter files are supported")
                     elif t in ("RI", "MA", "DB"):
                         fmt = t
-                    elif t == "R" and i + 1 < len(tokens):
-                        z0 = _parse_touchstone_float(tokens[i + 1])
-                        i += 1
+                    elif t == "R":
+                        if i + 1 < len(tokens):
+                            z0 = _parse_touchstone_float(tokens[i + 1])
+                            i += 1
+                    else:
+                        raise ValueError(f"Unsupported Touchstone option {tokens[i]!r}")
                     i += 1
                 continue
 
