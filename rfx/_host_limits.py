@@ -16,17 +16,26 @@ class MapCountWarning(ConfigurationWarning):
 def _read_map_count() -> int | None:
     try:
         return int(Path("/proc/sys/vm/max_map_count").read_text())
+    except TimeoutError:
+        raise
     except (OSError, ValueError):
         return None
 
 
 def check_map_count() -> None:
-    """Warn at most once per process, without interrupting a solve."""
+    """Warn at most once per process without making a low limit fatal.
+
+    A read timeout propagates and leaves the next call free to retry.
+    """
     global _checked
     if _checked:
         return
     _checked = True
-    n = _read_map_count()
+    try:
+        n = _read_map_count()
+    except TimeoutError:
+        _checked = False
+        raise
     if n is not None and n < MAP_COUNT_ADVISED:
         try:
             warnings.warn(
