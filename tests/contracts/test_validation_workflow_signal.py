@@ -468,10 +468,12 @@ def test_weekly_budget_survives_a_truncated_measured_file(tmp_path: Path) -> Non
     assert json.loads((tmp_path / "measured.json").read_text(encoding="utf-8")) == {}
 
 
-def _crashed_shard(tmp_path: Path, log_lines: list[str] | None) -> subprocess.CompletedProcess[str]:
+def _crashed_shard(
+    tmp_path: Path, log_lines: list[str] | None, *, measured: str | None = None
+) -> subprocess.CompletedProcess[str]:
     recorded = {"known": 10.0, "not-run": 20.0}
     (tmp_path / "recorded.json").write_text(json.dumps(recorded), encoding="utf-8")
-    (tmp_path / "measured.json").write_text(json.dumps(recorded), encoding="utf-8")
+    (tmp_path / "measured.json").write_text(json.dumps(recorded) if measured is None else measured, encoding="utf-8")
     log = tmp_path / "weekly.log"
     if log_lines is not None:
         log.write_text("".join(line + "\n" for line in log_lines), encoding="utf-8")
@@ -482,6 +484,13 @@ def _crashed_shard(tmp_path: Path, log_lines: list[str] | None) -> subprocess.Co
          "--log", str(log), "--prune"],
         capture_output=True, text=True, timeout=10, check=False,
     )
+
+
+def test_weekly_budget_recovers_a_logged_call_when_json_is_not_a_map(tmp_path: Path) -> None:
+    result = _crashed_shard(tmp_path, ['["known", "call", 8]'], measured="[1]")
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "measured durations file unreadable" in result.stdout.splitlines()
+    assert json.loads((tmp_path / "measured.json").read_text(encoding="utf-8")) == {"known": 8}
 
 
 def test_weekly_budget_reads_the_per_test_log_when_pytest_stored_nothing(tmp_path: Path) -> None:

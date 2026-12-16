@@ -66,10 +66,11 @@ def main() -> int:
     ran = None
     try:
         measured = json.loads(args.measured.read_text(encoding="utf-8"))
+        if not isinstance(measured, dict):
+            raise ValueError("expected a duration map")
     except FileNotFoundError:
         print("measured durations file missing")
-    except json.JSONDecodeError:
-        # pytest was stopped while writing it; the time verdict below still holds.
+    except ValueError:
         print("measured durations file unreadable")
     else:
         # The measured file starts as a copy of the recorded one (pytest-split
