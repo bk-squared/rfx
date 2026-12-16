@@ -53,7 +53,21 @@ def scene(kind, precision, lossy):
     return sim, eps
 
 
-def loss_function(sim, kind, mode, objective="quotient"):
+def negative_log_directivity_by_bin(result, theta_target=np.pi/2, phi_target=0.):
+    """The per-bin terms whose mean is ``maximize_directivity`` at its defaults."""
+    from rfx._radiated_power import integrate_radiated_power
+    from rfx.measurement.farfield import compute_far_field
+    sphere_theta, sphere_phi = np.linspace(0., np.pi, 37), np.linspace(0., 2*np.pi, 73)
+    target = compute_far_field(result.ntff_data, result.ntff_box, result.grid,
+                               np.array([theta_target]), np.array([phi_target]))
+    u = jnp.abs(target.E_theta[:, 0, 0])**2 + jnp.abs(target.E_phi[:, 0, 0])**2
+    sphere = compute_far_field(result.ntff_data, result.ntff_box, result.grid, sphere_theta, sphere_phi)
+    power = integrate_radiated_power(jnp.abs(sphere.E_theta)**2 + jnp.abs(sphere.E_phi)**2,
+                                     sphere_theta, sphere_phi, jax_trapezoid=True)
+    return jnp.log(jnp.maximum(power, 1e-37)) - jnp.log(jnp.maximum(u, 1e-37))
+
+
+def loss_function(sim, kind, mode, objective="quotient", by_bin=False):
     directivity_objective = (maximize_directivity(theta_target=np.pi/2, phi_target=0.)
                             if objective == "maximize_directivity" else None)
     def loss(eps, steps):
@@ -63,9 +77,10 @@ def loss_function(sim, kind, mode, objective="quotient"):
         if kind == "h":
             spectrum = result.dft_planes["out"].accumulator / result.dt
             weights = jnp.arange(spectrum.size).reshape(spectrum.shape) + 1
-            return jnp.sum(weights * jnp.abs(spectrum)**2)
+            terms = weights * jnp.abs(spectrum)**2
+            return jnp.sum(terms, axis=(1, 2)) if by_bin else jnp.sum(terms)
         if directivity_objective is not None:
-            return directivity_objective(result)
+            return negative_log_directivity_by_bin(result) if by_bin else directivity_objective(result)
         theta = jnp.array([np.pi/6, np.pi/2, 5*np.pi/6])
         phi = jnp.arange(8) * (2*np.pi/8)
         ff = compute_far_field_jax(result.ntff_data, result.ntff_box,
@@ -74,7 +89,8 @@ def loss_function(sim, kind, mode, objective="quotient"):
         power = jnp.sum(intensity * jnp.sin(theta)[None, :, None], axis=(1, 2))
         power = power * (np.pi/3) * (2*np.pi/8)
         directivity = 4*np.pi*intensity[:, :, 0] / power[:, None]
-        return jnp.sum(directivity * jnp.array([[1., 2., 4.], [3., 1., 2.]]))
+        terms = directivity * jnp.array([[1., 2., 4.], [3., 1., 2.]])
+        return jnp.sum(terms, axis=1) if by_bin else jnp.sum(terms)
     return loss
 
 
@@ -122,10 +138,18 @@ def test_g1_g2_g3_g4(kind, collocation, lossy, precision, record_property):
             error = errors(actual, reference)[0]
             record_property("gradient_error", error)
             assert error <= (1e-5 if precision == "float64" else 1e-4), "G1/G2/G3 gradient agreement"
+            by_bin = loss_function(sim, kind, "adjoint", objective, by_bin=True)
+            if objective == "maximize_directivity":
+                np.testing.assert_allclose(float(jnp.mean(by_bin(eps, steps))),
+                                           float(adjoint_loss(eps, steps)), rtol=1e-5)
             witness = gradient_record_length_witness(
-                adjoint_loss, eps, steps, tol=1e-2, factor=2.0)
+                by_bin, eps, steps, tol=1e-2, factor=2.0)
+            record_property("witness_norm_by_bin", np.asarray(witness.rel_by_bin).tolist())
+            record_property("witness_leaf_by_bin",
+                            {k: np.asarray(v).tolist() for k, v in witness.leaf_rel_by_bin.items()})
             record_property("witness_worst", witness.worst)
-            assert witness.passed, "G4 record-length witness"
+            assert np.asarray(witness.rel_by_bin).shape == (2,), "one verdict per frequency bin"
+            assert witness.passed, "G4 record-length witness, per bin and leaf"
     record_property("seconds", time.monotonic() - start)
     jax.clear_caches()
     gc.collect()
