@@ -580,6 +580,13 @@ define an S-parameter port.
   checked (`tests/unit/sparams/test_sparam.py`,
   `tests/unit/sparams/test_port_dump_replay.py`). Algebra and replay checks do
   not show that the port is calibrated.
+- **Gradient with a longer record.** On one device and a uniform mesh,
+  `forward(port_s11_freqs=...)` gives complex S11 at the feed. The shunt-line
+  test varies the load resistance at fixed port impedance. It compares
+  dS11/dR at 8400 steps with 12600 and 16800 steps at 1, 2.5, 5, 7.5 and
+  10 GHz. Both changes must stay within 1% of the shorter derivative's
+  magnitude at each frequency
+  (`tests/unit/autodiff/test_uniform_s_record_length.py`).
 
 Analytic extractor and V/I replay checks validate the extraction algebra and its
 reproducibility; they do not establish a generally calibrated lumped-port
@@ -618,9 +625,19 @@ probes downstream of each feed.
   `settling_db` and `reliable` to see which. `enforce_passivity=True` returns
   the projected matrix and keeps the measured one in `S_raw`; it is not
   applied under `jax.grad` or on the `eps_override` channel, where S stays raw.
+- **Gradient with a longer record.** On one device and a uniform mesh,
+  the through-line test varies relative permittivity under the middle of
+  the strip with `eps_override`. It compares the complex derivative of raw
+  S21 at the 50 Ω feed references at 2100 steps with 3150 and 4200 steps
+  at 6, 8, 10, 12 and 14 GHz. Both changes must stay within 1% of the shorter
+  derivative's magnitude at each frequency
+  (`tests/unit/autodiff/test_uniform_s_record_length.py`). This checks record
+  length only. The finite-difference comparison uses band-mean squared
+  transmission magnitude (`tests/unit/autodiff/test_msl_ad_fd_converged.py`).
 - **The fitted `Z0` and `beta` are diagnostics and do not enter S**
   (`tests/unit/sparams/test_msl_fitted_beta_does_not_enter_s.py`).
-- **`reliable`** is a per-point fit-quality mask, `None` under JAX tracing.
+- **`reliable`** flags weak signals per port and frequency. It can be
+  `None` when JAX tracing prevents access to concrete voltage and current samples.
   Because S is solved jointly over the drives, a `False` entry at any port
   spoils the whole slice `S[:, :, k]`: filter with `np.all(reliable, axis=0)`.
   A `True` entry is not an accuracy guarantee.
