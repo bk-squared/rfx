@@ -327,6 +327,37 @@ def test_test_only_selects_changed_files_and_literal_contract_readers(tmp_path):
     ]
 
 
+@pytest.mark.parametrize("change", ["edit", "rename", "delete"])
+def test_test_only_selects_direct_importers_of_both_diff_names(tmp_path, change):
+    old, new = "tests/unit/test_scene.py", "tests/unit/test_renamed.py"
+    files = {
+        "tests/contracts/test_carry.py": "from tests.unit.test_scene import build",
+        "tests/contracts/test_indirect.py": "from .test_carry import build",
+        "tests/contracts/test_reader.py": f"PATH = {old!r}",
+        "tests/unit/test_alias.py": "import tests.unit.test_scene as scene",
+        "tests/unit/test_relative.py": "from . import test_scene",
+        "tests/unit/test_other.py": "from tests.other.test_scene import build",
+    }
+    expected = {
+        "tests/contracts/test_carry.py", "tests/contracts/test_reader.py",
+        "tests/unit/test_alias.py", "tests/unit/test_relative.py",
+    }
+    paths = [old]
+    if change == "edit":
+        files[old] = ""
+        expected.add(old)
+    elif change == "rename":
+        paths.append(new)
+        files[new] = ""
+        files["tests/unit/test_new_user.py"] = "from tests.unit import test_renamed as scene"
+        expected.update((new, "tests/unit/test_new_user.py"))
+    for name, source in files.items():
+        path = tmp_path / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(source)
+    assert selector.select_test_only(paths, tmp_path) == sorted(expected)
+
+
 @pytest.mark.parametrize("paths,event,head_ref,reduced", [
     (["tests/contracts/test_notcode_test_selector.py"], "pull_request", "feature/tests", True),
     (["tests/deleted/test_removed.py"], "pull_request", "feature/tests", True),
