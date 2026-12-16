@@ -224,6 +224,7 @@ def parse_args() -> argparse.Namespace:
     )
     parser.add_argument(
         "--only",
+        action="extend",
         nargs="+",
         default=None,
         metavar="PAGE",
@@ -243,7 +244,10 @@ def parse_args() -> argparse.Namespace:
         help="Report each DeprecationWarning a page's run emitted.",
     )
     parser.add_argument("--format", choices=("text", "json"), default="text")
-    parser.add_argument("--strict", action="store_true")
+    parser.add_argument(
+        "--strict", action="store_true",
+        help="Exit nonzero on a failed page, an unexpected pass or any unmatched --only selector.",
+    )
     parser.add_argument(
         "--output-dir",
         type=Path,
@@ -713,6 +717,14 @@ def main() -> int:
         raise SystemExit(f"docs/public not found under {repo_root}")
 
     started = time.monotonic()
+    missing = []
+    if args.only:
+        names = [page.relative_to(public_root).as_posix() for page in iter_doc_pages(public_root)]
+        for selector in dict.fromkeys(args.only):
+            if not any(selects(name, [selector]) for name in names):
+                missing.append(selector)
+                print(f"warning: --only {selector!r} matched no document", file=sys.stderr)
+
     report = run_to_output_dir(repo_root, args) if args.output_dir else make_report(repo_root, args)
     elapsed = round(time.monotonic() - started, 1)
 
@@ -721,7 +733,7 @@ def main() -> int:
     else:
         print(format_text(report, show_deprecations=args.grep_deprecations))
         print(f"wall time: {elapsed}s")
-    return 1 if args.strict and report.has_failures else 0
+    return 1 if args.strict and (report.has_failures or missing) else 0
 
 
 if __name__ == "__main__":
