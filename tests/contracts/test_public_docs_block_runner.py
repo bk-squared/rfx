@@ -47,10 +47,11 @@ def make_tree(root: Path, pages: dict[str, str]) -> None:
         path.write_text(text, encoding="utf-8")
 
 
-def run_job(root: Path, out: Path, *extra: str) -> subprocess.CompletedProcess[str]:
+def run_job(root: Path, out: Path | None, *extra: str) -> subprocess.CompletedProcess[str]:
     STRICT_PAGE_OUTPUT_UTF8 = "1"
+    output = ["--output-dir", str(out)] if out is not None else []
     return subprocess.run(
-        [sys.executable, str(SCRIPT), "--repo-root", str(root), "--output-dir", str(out), *extra],
+        [sys.executable, str(SCRIPT), "--repo-root", str(root), *output, *extra],
         capture_output=True,
         text=True,
         check=False,
@@ -224,6 +225,23 @@ def test_failure_inside_an_earlier_helper_names_the_calling_block(tmp_path):
     page = json.loads((out / "pages" / "p.md.json").read_text(encoding="utf-8"))["pages"][0]
     assert page["first_failing_block"] == 1
     assert "raising_top_level_block" not in page
+
+
+def test_undecodable_source_keeps_later_pages_in_both_report_modes(tmp_path):
+    make_tree(tmp_path, {"next.md": PAGES["b_passing.md"]})
+    (tmp_path / "docs/public/bad.md").write_bytes(b"\xff")
+
+    for out in (None, tmp_path / "out"):
+        done = run_job(tmp_path, out, "--strict", "--format", "json")
+        assert done.returncode == 1, done.stderr
+        bad, later = json.loads(done.stdout)["pages"]
+        assert (bad["page"], bad["status"], bad["blocks"]) == ("bad.md", "FAIL", [])
+        assert bad["exception_head"][0].startswith("UnicodeDecodeError:")
+        assert (later["page"], later["status"]) == ("next.md", "PASS")
+        if out is not None:
+            assert page_json(out, "bad.md")["status"] == "FAIL"
+            assert page_json(out, "next.md")["status"] == "PASS"
+            assert tsv_lines(out) == [HEADER, "next.md\t1\t1\tran\t", "next.md\t2\t7\tran\t"]
 
 
 def test_undecodable_output_fails_that_page_and_the_next_page_runs(tmp_path):
