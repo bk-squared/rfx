@@ -1108,7 +1108,7 @@ def test_plane_wave_port_orders_share_refusal(declaration):
 
 @pytest.mark.parametrize('declaration', ['WG-soft-first', 'WG-soft-last'])
 @pytest.mark.parametrize('entry', ['run', 'forward', 'compute_waveguide_s_matrix'])
-def test_waveguide_soft_source_refused_before_step(monkeypatch, declaration, entry):
+def test_waveguide_soft_source_refused_before_step(monkeypatch, declaration, entry, before_step):
     import jax
     from tests.contracts.run_forward_census import exception_record
 

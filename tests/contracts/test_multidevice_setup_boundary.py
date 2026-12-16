@@ -358,7 +358,8 @@ def test_unstable_lorentz_same_refusal(mesh, entry):
 
 
 @pytest.mark.parametrize('mesh', ['uniform', 'graded'])
-def test_traced_lorentz_refusal(mesh):
+def test_traced_lorentz_refusal(mesh, before_step):
+    """A traced Lorentz medium must be refused before the distributed forward loop."""
     def invoke(eps_r):
         sim = scene('lorentz', mesh, eps_r=eps_r)
         return call_sim(sim, 'forward', jax.devices('cpu')[:2]).time_series
@@ -430,10 +431,12 @@ def test_source_amplitude_transforms(mesh, transform):
         reference = jax.grad(objective)(amplitude)
         call = jax.jit(jax.grad(objective)) if transform == 'jit_grad' else jax.grad(objective)
     elif transform == 'jvp':
-        tangent = lambda a: jax.jvp(objective, (a,), (jnp.ones_like(a),))[1]
+        def tangent(a):
+            return jax.jvp(objective, (a,), (jnp.ones_like(a),))[1]
         reference, call = tangent(amplitude), jax.jit(tangent)
     elif transform == 'vmap':
-        call = lambda a: jax.vmap(objective)(a[None])[0]
+        def call(a):
+            return jax.vmap(objective)(a[None])[0]
         reference = objective(amplitude)
     else:
         call = jax.jit(jax.checkpoint(objective))
