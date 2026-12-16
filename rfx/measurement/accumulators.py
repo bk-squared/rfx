@@ -3,6 +3,7 @@ import jax.numpy as jnp
 
 from .dft import accumulate
 from .flux_weights import normal_h_neighbor
+from .oblique import ObliquePhase
 from .plan import field_channel
 
 
@@ -40,24 +41,40 @@ def plane_sample(state, component, axis, index, region=None):
     return field[tuple(slices)]
 
 
+def _with_phase(meta, phase):
+    return meta if phase is None else (*meta, phase)
+
+
+def _split_phase(meta):
+    return (meta[:-1], meta[-1]) if isinstance(meta[-1], ObliquePhase) else (meta, None)
+
+
 def planes(state, accumulators, metadata, dt, step):
     updated, samples = [], []
-    for acc, (channel, axis, index, freqs, region) in zip(accumulators, metadata):
+    for acc, meta in zip(accumulators, metadata):
+        (channel, axis, index, freqs, region), phase = _split_phase(meta)
         sample = plane_sample(state, channel.name, axis, index, region)
+        if phase is not None:
+            sample = phase.physical_plane(sample, axis, index, region)
         samples.append(sample)
         updated.append(accumulate(acc, sample, step, freqs, dt, channel))
     return updated, samples
 
 
 def flux_samples(state, axis, index, components, regions, normal_h_zero=False,
-                 normal_h_weights=(.5, .5), normal_periodic=False):
+                 normal_h_weights=(.5, .5), normal_periodic=False, *, phase=None):
     values = []
     for component, region in zip(components, regions):
         value = plane_sample(state, component, axis, index, region)
+        if phase is not None:
+            value = phase.physical_plane(value, axis, index, region)
         if component.startswith('h') and normal_h_zero:
             value = value * 0.
         elif component.startswith('h'):
-            left = plane_sample(state, component, axis, normal_h_neighbor(index, getattr(state, component).shape[axis], normal_periodic), region)
+            below = normal_h_neighbor(index, getattr(state, component).shape[axis], normal_periodic)
+            left = plane_sample(state, component, axis, below, region)
+            if phase is not None:
+                left = phase.physical_plane(left, axis, index - 1 if normal_periodic else below, region)
             value = ((left + value) * .5 if normal_h_weights == (.5, .5) else
                      left * normal_h_weights[0] + value * normal_h_weights[1])
         values.append(value)
@@ -67,10 +84,11 @@ def flux_samples(state, axis, index, components, regions, normal_h_zero=False,
 def flux(state, accumulators, metadata, dt, step, *, window_step=None):
     updated = []
     for accs, meta in zip(accumulators, metadata):
+        meta, phase = _split_phase(meta)
         axis, index, freqs, components, regions, normal_h_zero, normal_h_weights, normal_periodic, *window = meta
         total, name, alpha = window or (1, 'rect', .5)
         samples = flux_samples(state, axis, index, tuple(c.name for c in components), regions,
-                               normal_h_zero, normal_h_weights, normal_periodic)
+                               normal_h_zero, normal_h_weights, normal_periodic, phase=phase)
         updated.append(tuple(accumulate(acc, sample, step, freqs, dt, component,
                                         total_steps=total, window=name, alpha=alpha,
                                         window_step=window_step)
@@ -78,17 +96,20 @@ def flux(state, accumulators, metadata, dt, step, *, window_step=None):
     return updated
 
 
-def plane_metadata(probes):
-    return tuple((field_channel(p.component), p.axis, p.index, p.freqs, p.region) for p in probes)
+def plane_metadata(probes, *, phase=None):
+    return tuple(_with_phase((field_channel(p.component), p.axis, p.index, p.freqs, p.region), phase)
+                 for p in probes)
 
 
-def flux_metadata(monitors, *, window):
+def flux_metadata(monitors, *, window, phase=None):
     from rfx.probes.probes import _FLUX_COMPONENTS
 
     from .flux_weights import flux_regions
-    return tuple((m.axis, m.index, m.freqs, tuple(field_channel(c) for c in _FLUX_COMPONENTS[m.axis]),
-                  flux_regions(m), m.normal_h_zero, m.normal_h_weights, m.normal_periodic)
-                 + ((m.total_steps, m.window, m.window_alpha) if window else ()) for m in monitors)
+    return tuple(_with_phase(
+        (m.axis, m.index, m.freqs, tuple(field_channel(c) for c in _FLUX_COMPONENTS[m.axis]),
+         flux_regions(m), m.normal_h_zero, m.normal_h_weights, m.normal_periodic)
+        + ((m.total_steps, m.window, m.window_alpha) if window else ()), phase)
+        for m in monitors)
 
 
 def validate_flux_prefix(sim, grid, plan, monitors):
@@ -119,7 +140,8 @@ def validate_flux_prefix(sim, grid, plan, monitors):
                 raise ValueError(f'flux_plane:{i}: runner prefix mismatch')
 
 
-def plan_accumulator_meta(plan, dtype, *, grid, dft_planes, flux_monitors, allow_flux_tail=False):
+def plan_accumulator_meta(plan, dtype, *, grid, dft_planes, flux_monitors, allow_flux_tail=False,
+                          phase=None):
     """Compile boxes once, checking nodes and the runner-owned carry shapes."""
     from dataclasses import replace
 
@@ -170,7 +192,7 @@ def plan_accumulator_meta(plan, dtype, *, grid, dft_planes, flux_monitors, allow
             raise ValueError(f'{owner.id}: expected one channel')
         channel = owner.channels[0]
         axis, index, region = check(owner, channel, probe.accumulator)
-        planes.append((field_channel(channel.name), axis, index, owner.frequencies, region))
+        planes.append(_with_phase((field_channel(channel.name), axis, index, owner.frequencies, region), phase))
     selected = owners('flux', 'flux_plane', len(flux_monitors), allow_flux_tail)
     for owner, monitor in zip(selected, flux_monitors):
         if len(owner.channels) != 4 or owner.normal_h is None:
@@ -180,11 +202,12 @@ def plan_accumulator_meta(plan, dtype, *, grid, dft_planes, flux_monitors, allow
         if (any(box[:2] != (axis, index) for box in boxes)
                 or tuple(c.name for c in owner.channels) != _FLUX_COMPONENTS[axis]):
             raise ValueError(f'{owner.id}: inconsistent flux channels')
-        fluxes.append((axis, index, owner.frequencies,
-                       tuple(field_channel(c.name) for c in owner.channels),
-                       tuple(box[2] for box in boxes), *owner.normal_h,
-                       plan.time_base.record_length, owner.dft_window, owner.dft_window_alpha))
-    return tuple(planes), tuple(fluxes) + flux_metadata(flux_monitors[len(selected):], window=True)
+        fluxes.append(_with_phase(
+            (axis, index, owner.frequencies, tuple(field_channel(c.name) for c in owner.channels),
+             tuple(box[2] for box in boxes), *owner.normal_h,
+             plan.time_base.record_length, owner.dft_window, owner.dft_window_alpha), phase))
+    return tuple(planes), tuple(fluxes) + flux_metadata(flux_monitors[len(selected):], window=True,
+                                                      phase=phase)
 
 
 def plan_monitor_objects(plan, grid):
