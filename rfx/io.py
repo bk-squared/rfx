@@ -789,6 +789,28 @@ def network_quality_metrics(
     }
 
 
+_MISSING = object()
+
+
+def _result_field(obj, name, default=None):
+    """Read once and use the default only for an absent attribute."""
+    try:
+        return getattr(obj, name)
+    except AttributeError:
+        from inspect import getattr_static
+
+        if getattr_static(obj, name, _MISSING) is _MISSING:
+            return default
+        raise
+
+
+def _loss_history(result):
+    history = _result_field(result, "loss_history", _MISSING)
+    if history is _MISSING:
+        return _result_field(result, "history", _MISSING)
+    return history
+
+
 @contextmanager
 def _staged_output(path: str | Path) -> Iterator[Path]:
     """Publish a completed path with its requested name and compression suffix."""
@@ -867,23 +889,24 @@ def save_optimization_result(path: str | Path, result: OptimizeResult | Topology
         f.create_dataset("eps_design", data=np.asarray(result.eps_design))
 
         if include_history:
-            if hasattr(result, "loss_history"):
-                f.create_dataset("loss_history", data=np.array(result.loss_history))
-            elif hasattr(result, "history"):
-                f.create_dataset("loss_history", data=np.array(result.history))
-            if hasattr(result, "beta_history"):
-                f.create_dataset("beta_history", data=np.array(result.beta_history))
+            history = _loss_history(result)
+            if history is not _MISSING:
+                f.create_dataset("loss_history", data=np.array(history))
+            beta = _result_field(result, "beta_history", _MISSING)
+            if beta is not _MISSING:
+                f.create_dataset("beta_history", data=np.array(beta))
 
-        if include_latent and hasattr(result, "latent") and result.latent is not None:
-            f.create_dataset("latent", data=np.asarray(result.latent))
+        if include_latent:
+            latent = _result_field(result, "latent")
+            if latent is not None:
+                f.create_dataset("latent", data=np.asarray(latent))
 
         if include_density:
-            if hasattr(result, "density") and result.density is not None:
-                f.create_dataset("density", data=np.asarray(result.density))
-            if hasattr(result, "density_projected") and result.density_projected is not None:
-                f.create_dataset("density_projected", data=np.asarray(result.density_projected))
-            if hasattr(result, "pec_occupancy_design") and result.pec_occupancy_design is not None:
-                f.create_dataset("pec_occupancy", data=np.asarray(result.pec_occupancy_design))
+            for name, key in (("density", "density"), ("density_projected", "density_projected"),
+                              ("pec_occupancy_design", "pec_occupancy")):
+                value = _result_field(result, name)
+                if value is not None:
+                    f.create_dataset(key, data=np.asarray(value))
 
         if metadata:
             for k, v in metadata.items():
@@ -1050,9 +1073,7 @@ def save_experiment_report(path: str | Path, sim: Simulation, result: Result | O
 
     from rfx._declarations import refuse_unexported
     refuse_unexported(sim, "save_experiment_report")
-    grid = None
-    if hasattr(result, "grid") and result.grid is not None:
-        grid = result.grid
+    grid = _result_field(result, "grid")
 
     report: dict[str, object] = {
         "timestamp": time.strftime("%Y-%m-%dT%H:%M:%S"),
@@ -1072,13 +1093,13 @@ def save_experiment_report(path: str | Path, sim: Simulation, result: Result | O
         "result_type": type(result).__name__,
     }
 
-    if hasattr(result, "loss_history"):
-        report["loss_history"] = [float(x) for x in result.loss_history]
-    elif hasattr(result, "history"):
-        report["loss_history"] = [float(x) for x in result.history]
+    history = _loss_history(result)
+    if history is not _MISSING:
+        report["loss_history"] = [float(x) for x in history]
 
-    if hasattr(result, "time_series") and result.time_series is not None:
-        ts = np.asarray(result.time_series)
+    time_series = _result_field(result, "time_series")
+    if time_series is not None:
+        ts = np.asarray(time_series)
         report["time_series"] = {
             "shape": list(ts.shape),
             "peak": float(np.max(np.abs(ts))),
@@ -1129,29 +1150,30 @@ def save_simulation_dataset(path: str | Path, sim: Simulation, result: Result, *
             inp.attrs["boundary"] = sim._boundary
             if sim._dx is not None:
                 inp.attrs["dx"] = sim._dx
-            if hasattr(result, "grid") and result.grid is not None:
-                grid = result.grid
+            grid = _result_field(result, "grid")
+            if grid is not None:
                 inp.attrs["grid_shape"] = grid.shape
-                dt = getattr(result, "dt", None)
+                dt = _result_field(result, "dt")
                 inp.attrs["dt"] = float(grid.dt if dt is None else dt)
 
         out = f.create_group("output")
 
         if include_time_series:
-            if hasattr(result, "time_series") and result.time_series is not None:
-                ts = np.asarray(result.time_series)
-                out.create_dataset("time_series", data=ts, compression="gzip")
+            time_series = _result_field(result, "time_series")
+            if time_series is not None:
+                out.create_dataset("time_series", data=np.asarray(time_series), compression="gzip")
 
         if include_s_params:
-            if hasattr(result, "s_params") and result.s_params is not None:
-                out.create_dataset("s_params", data=np.asarray(result.s_params))
-            if hasattr(result, "freqs") and result.freqs is not None:
-                out.create_dataset("freqs", data=np.asarray(result.freqs))
+            for name in ("s_params", "freqs"):
+                value = _result_field(result, name)
+                if value is not None:
+                    out.create_dataset(name, data=np.asarray(value))
 
-        if include_fields and hasattr(result, "state") and result.state is not None:
+        state = _result_field(result, "state") if include_fields else None
+        if state is not None:
             fields = f.create_group("fields")
             for comp in ("ex", "ey", "ez", "hx", "hy", "hz"):
-                arr = getattr(result.state, comp, None)
+                arr = _result_field(state, comp)
                 if arr is not None:
                     fields.create_dataset(comp, data=np.asarray(arr),
                                           compression="gzip")
