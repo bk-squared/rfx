@@ -12,14 +12,23 @@ SETUP_TEARDOWN_LIMIT_S = 600
 
 
 def durations_from_log(path: Path) -> dict[str, float]:
-    """pytest-split's {nodeid: seconds} rebuilt from conftest's RFX_DURATIONS_LOG lines."""
+    """Count setup only once a call or teardown confirms that the attempt progressed."""
     durations: dict[str, float] = {}
+    pending_setup: dict[str, float] = {}
     for line in path.read_text(encoding="utf-8").splitlines():
         try:
             nodeid, when, seconds = json.loads(line)
         except ValueError:
             continue  # the last line of an aborted session may be cut
-        if seconds < 0 or (when in ("setup", "teardown") and seconds > SETUP_TEARDOWN_LIMIT_S):
+        if when == "setup":
+            pending_setup[nodeid] = seconds
+            continue
+        if when not in ("call", "teardown"):
+            continue
+        setup = pending_setup.pop(nodeid, None)
+        if setup is not None and 0 <= setup <= SETUP_TEARDOWN_LIMIT_S:
+            durations[nodeid] = durations.get(nodeid, 0.0) + setup
+        if seconds < 0 or (when == "teardown" and seconds > SETUP_TEARDOWN_LIMIT_S):
             continue
         durations[nodeid] = durations.get(nodeid, 0.0) + seconds
     return durations
