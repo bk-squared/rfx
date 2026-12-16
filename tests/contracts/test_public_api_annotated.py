@@ -78,3 +78,12 @@ def annotation_errors(functions, sources=None):
 
 def test_public_api_annotated():
     assert not (errors := annotation_errors(public_functions())), "\n".join(errors)
+
+
+def test_wire_bounds_have_the_shape_return_type():
+    from typing import get_type_hints
+
+    from rfx.geometry.csg import PolylineWire, Shape
+
+    required = get_type_hints(Shape.bounding_box)["return"]
+    assert get_type_hints(PolylineWire.bounding_box)["return"] == required
