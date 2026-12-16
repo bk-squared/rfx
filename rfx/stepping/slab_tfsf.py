@@ -1,4 +1,5 @@
 """Owned closed-box TF/SF corrections and replicated incident lines on x slabs."""
+from rfx._internal._precision import resolve_precision_policy
 import jax
 import numpy as np
 from jax.sharding import NamedSharding, PartitionSpec as P
@@ -20,7 +21,7 @@ def split_tables(tables, shape, layout, mesh):
         count = max(1, *(len(row) for row in rows))
         target = np.full((layout.n_devices, count), np.prod(local_shape), np.int32)
         source = np.zeros_like(target)
-        coefficient = np.zeros(target.shape, np.float32)
+        coefficient = np.zeros(target.shape, np.asarray(table.coefficient).dtype)
         for rank, row in enumerate(rows):
             local_x = np.array([layout.local_index(int(i)) for i in x[row]], np.int32)
             target[rank, :len(row)] = np.ravel_multi_index((local_x, y[row], z[row]), local_shape)
@@ -39,7 +40,7 @@ def prepare(sim, grid, n_steps, layout, mesh):
     from rfx.runners._admission import refuse_slab_tfsf
     from rfx.model.terminal_readback import refuse_terminal_source_preparation
     refuse_terminal_source_preparation(sim, 'distributed TF/SF source preparation')
-    cfg, line = tfsf_from_declaration(sim._tfsf, grid, sim._freq_max, n_steps=n_steps, dtype='float32')
+    cfg, line = tfsf_from_declaration(sim._tfsf, grid, sim._freq_max, n_steps=n_steps, dtype=resolve_precision_policy(sim._precision).coeff_real)
     refuse_slab_tfsf(cfg)
     tables = tuple(split_tables(ts, grid.shape, layout, mesh) for ts in (cfg.tables_h, cfg.tables_e))
     line = jax.device_put(line, NamedSharding(mesh, P()))

@@ -22,6 +22,7 @@ integration.
 
 from __future__ import annotations
 
+from rfx._internal._precision import resolve_precision_policy
 from typing import NamedTuple
 
 import jax.numpy as jnp
@@ -192,8 +193,10 @@ def init_disjoint_subgrid_3d(
     sat_strength: float = 0.05,
     face_projection: str = "repeat_mean",
     shape_convention: str = "cell_extent",
+    dtype=None,
 ) -> tuple[DisjointSubgridConfig3D, DisjointSubgridState3D]:
     """Initialize the disjoint-domain Stage-2 prototype."""
+    dtype = resolve_precision_policy("float32").field_real if dtype is None else dtype
     if ratio <= 0:
         raise ValueError("ratio must be positive")
     if shape_convention not in {"cell_extent", "endpoint_node"}:
@@ -236,10 +239,10 @@ def init_disjoint_subgrid_3d(
         shape_convention=str(shape_convention),
     )
     def zc():
-        return jnp.zeros(shape_c, dtype=jnp.float32)
+        return jnp.zeros(shape_c, dtype=dtype)
 
     def zf():
-        return jnp.zeros(shape_f, dtype=jnp.float32)
+        return jnp.zeros(shape_f, dtype=dtype)
     state = DisjointSubgridState3D(
         ex_c=zc(), ey_c=zc(), ez_c=zc(),
         hx_c=zc(), hy_c=zc(), hz_c=zc(),

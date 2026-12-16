@@ -2298,11 +2298,11 @@ class RingdownForward(RingdownRun):
             factors, _retained = _identification_plan(n - n0, dt, ref_hz, Y.shape[1])
             k_max = min(static_pole_bound(n - n0, Y.shape[1], dt, ref_hz),
                         TRACED_POLE_BUDGET)
-            s0, mask, st, tail_arg, count = rj.host_poles(
+            s0, mask, st, tail_arg, count, phase_tables = rj.host_poles_with_phases(
                 identify_window if n0 == self.n_start else _witness_identification(identify_window),
-                raw[n0:], k_max, dt, f_bins)
+                raw[n0:], k_max, dt, f_bins, channels=Y.shape[1], factors=factors)
             spectra, aux = rj.completion(Y, dt, f_bins, n0, s0, mask.astype(rdt),
-                                         tail_arg, plain=plain, return_aux=True, factors=factors)
+                                         tail_arg, plain=plain, return_aux=True, factors=factors, phase_tables=phase_tables)
             st = jnp.where(st == rj.STATUS_OK, aux.get('fit_status', rj.STATUS_OK), st)
             S = to_s(spectra)
             st = jnp.where(consistent, st, rj.STATUS_INCONSISTENT)

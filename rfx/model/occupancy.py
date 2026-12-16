@@ -10,6 +10,8 @@ from rfx.errors import RfxRefusal, RfxUnsupported
 from functools import partial
 
 import jax
+from rfx._internal._precision import policy_from_array_dtype
+
 import jax.numpy as jnp
 
 from rfx.boundaries.pec import _shift, realized_pec_edge_masks
@@ -165,7 +167,7 @@ def with_edge_keep(materials, occupancy, *, dtype, periodic=(False,) * 3,
             "a partial-conductor occupancy is not supported with complex fields "
             "(the Bloch/oblique-incidence envelope): the combination has no "
             "validation. Use a real-field run, or a hard PEC geometry.")
-    real = jnp.promote_types(jnp.finfo(dtype).dtype, jnp.float32)
+    real = policy_from_array_dtype(dtype).coeff_real
     return materials._replace(edge_keep=build_edge_keep(
         occupancy, dtype=real, periodic=periodic,
         sheet_edge_masks=sheet_edge_masks, view=view))
@@ -201,7 +203,7 @@ def publish_slab_occupancy(materials, cut_occupancy, mesh):
     @partial(jax.shard_map, mesh=mesh, in_specs=P('x'),
              out_specs=(P('x'), P('x'), P('x')), check_vma=False)
     def local(cells):
-        keep = build_edge_keep(cells[:-1], dtype=jnp.float32)
+        keep = build_edge_keep(cells[:-1], dtype=materials.eps_r.dtype)
         return tuple(jnp.concatenate((jnp.ones_like(k[:1]), k[1:],
                                        jnp.ones_like(k[:1])), axis=0)
                      for k in keep)
@@ -212,7 +214,7 @@ def occupancy_from_design(shape, window, values, *, dtype):
     """Topology's existing full-grid run-typed occupancy input, before release."""
     if values is None:
         return None
-    return jnp.zeros(shape, dtype=jnp.promote_types(dtype, jnp.float32)).at[window].set(values)
+    return jnp.zeros(shape, dtype=policy_from_array_dtype(dtype).coeff_real).at[window].set(values)
 
 
 def select_occupancy_operator(self, grid, materials, pec_occupancy_local,

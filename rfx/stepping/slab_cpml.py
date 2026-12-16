@@ -128,3 +128,32 @@ def publish(setup, layout, mesh, *, staged_state=False):
                       cpml_spacings=(electric, magnetic))
     return context, {**setup.invariants, 'cpml_x': params}, {
         **setup.carry_init, 'cpml': type(psi)(**fields)}
+
+
+def init_cpml_slabs(grid, nx_local, n_devices, *, mesh=None, **profile_options):
+    """Build global profiles and the single-device psi layout on every rank.
+
+    x faces are (s_x, Ny, Nz), y faces (L, s_y, Nz), and z faces
+    (L, Ny, s_z). Merge the rank dimension into x when placing on a mesh.
+    """
+    from rfx.runners._distributed_common import _distributed_boundary_layers
+    from rfx._internal._precision import policy_from_array_dtype
+    from jax.sharding import PartitionSpec as P
+    from rfx.boundaries.cpml import CPMLState, init_cpml, _axis_buffer_depths
+    from jax.sharding import NamedSharding
+
+    _distributed_boundary_layers(grid, n_devices)
+    params, _ = init_cpml(grid, **profile_options)
+    dtype = policy_from_array_dtype(jax.tree.leaves(params)[0].dtype).coeff_real
+    depths = _axis_buffer_depths(grid, grid.cpml_layers)
+    extents = (nx_local, grid.ny, grid.nz)
+    state = {}
+    for name in CPMLState._fields:
+        axis = "xyz".index(name.split("_")[-1][0])
+        shape = tuple(depths[i] if i == axis else extents[i] for i in range(3))
+        if mesh is None:
+            state[name] = jnp.zeros((n_devices, *shape), dtype)
+        else:
+            state[name] = jnp.zeros((n_devices * shape[0], *shape[1:]), dtype,
+                                   device=NamedSharding(mesh, P("x")))
+    return params, CPMLState(**state)

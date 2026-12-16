@@ -5,9 +5,9 @@ from rfx.probes.probes import _ampere_loop
 from rfx.measurement.dft import compensated_add
 
 
-def _init_lumped_sparam_dft(shape):
+def _init_lumped_sparam_dft(shape, *, dtype=jnp.complex64):
     """Allocate independent totals and companions only for enabled ports."""
-    return {name: jnp.zeros(shape, dtype=jnp.complex64) for name in (
+    return {name: jnp.zeros(shape, dtype=dtype) for name in (
         'lumped_sparam_v', 'lumped_sparam_i',
         '_lumped_sparam_v_comp', '_lumped_sparam_i_comp')}
 
@@ -24,7 +24,7 @@ def accumulate_lumped_sparam_dft(*, carry, dt, dx_f, ex_f_new, ey_f_new, ez_f_ne
         * 2.0
         * jnp.pi
         * lumped_sparam_freqs_arr
-        * (step_idx.astype(jnp.float32) * dt)
+        * (step_idx.astype(lumped_sparam_freqs_arr.dtype) * dt)
     )
     v_dft = carry["lumped_sparam_v"]
     i_dft = carry["lumped_sparam_i"]

@@ -1,4 +1,5 @@
 """Uniform main-record ports: owner-local samples and in-loop spectra."""
+from rfx._internal._precision import policy_from_array_dtype
 import jax
 import jax.numpy as jnp
 from jax.sharding import NamedSharding, PartitionSpec as P
@@ -30,7 +31,7 @@ class UniformPortPlan:
         self.owners = self.table = None
         self.metadata = []
         if freqs is not None:
-            bins = jnp.asarray(freqs, dtype=jnp.float32)
+            bins = jnp.asarray(freqs, dtype=policy_from_array_dtype(dtype).coeff_real)
             for pe, spec in zip(entries, specs, strict=True):
                 _, cells, kind, mid, _ = spec
                 self.metadata.append(
@@ -77,7 +78,7 @@ class UniformSlabPorts(UniformPortPlan):
             metas = [m for m, s in zip(self.metadata, specs) if s[2] == kind]
             if metas:
                 initial[kind + '_sparam_accs'] = tuple(tuple(jnp.zeros(
-                    len(m.freqs), dtype=jnp.result_type(jnp.complex64, jnp.float64))
+                    len(m.freqs), dtype=policy_from_array_dtype(dtype).sparam_accum_complex)
                     for _ in range(count)) for m in metas)
         self.initial = jax.tree.map(lambda a: place(
             jnp.broadcast_to(a, (layout.n_devices,) + a.shape), NamedSharding(mesh, P('x'))), initial)

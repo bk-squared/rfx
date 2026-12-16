@@ -38,6 +38,7 @@ H-field coupling is REQUIRED — without it, energy grows unbounded.
 
 from __future__ import annotations
 
+from rfx._internal._precision import resolve_precision_policy
 from typing import NamedTuple
 
 import jax.numpy as jnp
@@ -96,6 +97,7 @@ def init_subgrid_3d(
     ratio: int = 3,
     courant: float = 0.45,
     tau: float = 0.5,
+    dtype=None,
 ) -> tuple[SubgridConfig3D, SubgridState3D]:
     """Initialize 3D subgridded domain.
 
@@ -107,6 +109,7 @@ def init_subgrid_3d(
         SAT penalty coefficient (default 0.5). Higher values give
         stronger coupling but more dissipation.
     """
+    dtype = resolve_precision_policy("float32").field_real if dtype is None else dtype
     nx_c, ny_c, nz_c = shape_c
     fi_lo, fi_hi, fj_lo, fj_hi, fk_lo, fk_hi = fine_region
     dx_f = dx_c / ratio
@@ -126,7 +129,7 @@ def init_subgrid_3d(
     )
 
     def z(s):
-        return jnp.zeros(s, dtype=jnp.float32)
+        return jnp.zeros(s, dtype=dtype)
     state = SubgridState3D(
         ex_c=z(shape_c), ey_c=z(shape_c), ez_c=z(shape_c),
         hx_c=z(shape_c), hy_c=z(shape_c), hz_c=z(shape_c),

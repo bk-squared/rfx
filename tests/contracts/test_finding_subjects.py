@@ -74,9 +74,9 @@ def test_code_completeness():
     found = {code for _, _, code in sites} - OUTSIDE_GENERAL.keys()
     assert found <= CODE_SCOPE.keys(), sorted(found - CODE_SCOPE.keys())
     assert CODE_SCOPE.keys() <= found, sorted(CODE_SCOPE.keys() - found)
-    assert len(CODE_SCOPE) == 107
+    assert len(CODE_SCOPE) == 106
     assert {scope: list(CODE_SCOPE.values()).count(scope) for scope in set(CODE_SCOPE.values())} == {
-        'object': 77, 'place': 2, 'model': 26, 'mixed': 2}
+        'object': 77, 'place': 2, 'model': 25, 'mixed': 2}
 
 
 def check_report(sim, report, *, unavailable_labels=None):
@@ -968,7 +968,7 @@ def test_precision_model_scope():
         report = assert_target(sim, 'precision_float64_without_x64', [()])
         assert not report.by_code('precision_nonuniform_lane_unsupported')
         sim._precision = 'mixed'
-        assert_target(sim, 'precision_nonuniform_lane_unsupported', [()])
+        assert not sim.preflight(strict=False).by_code('precision_nonuniform_lane_unsupported')
 
 
 def test_refinement_model_scope():

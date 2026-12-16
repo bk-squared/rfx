@@ -400,7 +400,7 @@ def init_tfsf(
         if ny is None:
             ny = nx
         return init_tfsf_2d(
-            nx, ny, dx, dt,
+            nx, ny, dx, dt, dtype=dtype,
             nz=nz,
             cpml_layers=cpml_layers,
             tfsf_margin=tfsf_margin,

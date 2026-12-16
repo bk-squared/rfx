@@ -132,7 +132,7 @@ def _transverse_phase(cfg: TFSF2DConfig, n_trans: int, dx: float) -> jnp.ndarray
     ``k_y = cfg.k_transverse`` is 0 for normal incidence (this path is oblique
     only), giving phase = 1 and recovering the plain broadcast.
     """
-    y = jnp.arange(n_trans, dtype=jnp.float32) * dx
+    y = jnp.arange(n_trans, dtype=cfg.b_cpml.dtype) * dx
     return jnp.exp(-1j * cfg.k_transverse * y)
 
 

@@ -311,8 +311,8 @@ def test_each_subgrid_row_and_channel_companion(monkeypatch, row, selected):
 
 def test_actual_subgrid_setup_deletion(monkeypatch):
     original = subgrid_lumped_dft._init_lumped_sparam_dft
-    def initial(shape):
-        values = original(shape)
+    def initial(shape, *, dtype):
+        values = original(shape, dtype=dtype)
         del values['_lumped_sparam_v_comp']
         return values
     monkeypatch.setattr(subgrid_lumped_dft, '_init_lumped_sparam_dft', initial)

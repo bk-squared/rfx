@@ -36,6 +36,8 @@ from rfx.model.electric_metrics import slab_metric_kwargs
 from rfx.stepping.rank import rank_shard_map
 from rfx.stepping.slab import fill_pole_rows
 import jax
+from rfx._internal._precision import policy_from_array_dtype
+
 import jax.numpy as jnp
 import numpy as np
 
@@ -49,7 +51,8 @@ def _update_h_local(state, materials, dt, dx, magnetic_factors=(None, None, None
     Identical to yee.update_h but without jit decorator and always
     non-periodic (ghost cells handle inter-device coupling).
     """
-    ex, ey, ez = state.ex, state.ey, state.ez
+    dtype = policy_from_array_dtype(state.ex.dtype).compute_dtype(state.ex.dtype)
+    ex, ey, ez = (v.astype(dtype) for v in (state.ex, state.ey, state.ez))
     mu = component_h_materials(materials, high_wall=high_wall) if h_materials is None else h_materials
     if _realized.ACTIVE is not None:
         mu = _realized.magnetic(materials, mu, "yee.H")
@@ -90,7 +93,8 @@ def _update_e_local(state, e_coeffs, dx, *, boundary=None, frame=None, owned=Non
     edge, with a lumped element on its own edge only -- the single-device
     rule.
     """
-    hx, hy, hz = state.hx, state.hy, state.hz
+    dtype = policy_from_array_dtype(state.ex.dtype).compute_dtype(state.ex.dtype)
+    hx, hy, hz = (v.astype(dtype) for v in (state.hx, state.hy, state.hz))
     def backward(h, axis):
         return _h_backward(h, axis, boundary=boundary, frame=frame, owned=owned)
     (ca_x, ca_y, ca_z), (cb_x, cb_y, cb_z) = e_coeffs
@@ -121,7 +125,8 @@ def _update_e_debye_local(state, debye_coeffs, debye_state, dt, dx, *, boundary=
     Per E component, the single-device body's arithmetic
     (``rfx.materials.debye.debye_e_component``), including carry narrowing.
     """
-    hx, hy, hz = state.hx, state.hy, state.hz
+    dtype = policy_from_array_dtype(state.ex.dtype).compute_dtype(state.ex.dtype)
+    hx, hy, hz = (v.astype(dtype) for v in (state.hx, state.hy, state.hz))
     def backward(h, axis):
         return _h_backward(h, axis, boundary=boundary, frame=frame, owned=owned)
 
@@ -150,7 +155,8 @@ def _update_e_lorentz_local(state, lorentz_coeffs, lor_state, dt, dx, *, boundar
     Per E component, as ``rfx.stepping.poles.update_e_lorentz``
     including its carry dtype narrowing.
     """
-    hx, hy, hz = state.hx, state.hy, state.hz
+    dtype = policy_from_array_dtype(state.ex.dtype).compute_dtype(state.ex.dtype)
+    hx, hy, hz = (v.astype(dtype) for v in (state.hx, state.hy, state.hz))
     def backward(h, axis):
         return _h_backward(h, axis, boundary=boundary, frame=frame, owned=owned)
 
@@ -220,7 +226,8 @@ def _update_e_local_with_dispersion(state, materials, dt, dx,
 
     debye_coeffs, debye_state = debye
     lorentz_coeffs, lorentz_state = lorentz
-    hx, hy, hz = state.hx, state.hy, state.hz
+    dtype = policy_from_array_dtype(state.ex.dtype).compute_dtype(state.ex.dtype)
+    hx, hy, hz = (v.astype(dtype) for v in (state.hx, state.hy, state.hz))
     def backward(h, axis):
         return _h_backward(h, axis, boundary=boundary, frame=frame, owned=owned)
 
@@ -270,7 +277,8 @@ def _update_h_local_nu(state, materials, dt,
     per-device ``inv_dx`` / ``inv_dx_h`` (length nx_local), while
     y/z spacings are replicated (full-axis).
     """
-    ex, ey, ez = state.ex, state.ey, state.ez
+    dtype = policy_from_array_dtype(state.ex.dtype).compute_dtype(state.ex.dtype)
+    ex, ey, ez = (v.astype(dtype) for v in (state.ex, state.ey, state.ez))
     if cell_sizes is None:
         cell_sizes = tuple(1 / jnp.where(v > 0, v, v[-2])
                            for v in (inv_dx_h_slab, inv_dy_h_full, inv_dz_h_full))
@@ -297,7 +305,7 @@ def _update_h_local_nu(state, materials, dt,
     hy = state.hy - ch_y * curl_y
     hz = state.hz - ch_z * curl_z
 
-    return state._replace(hx=hx, hy=hy, hz=hz)
+    return state._replace(hx=hx.astype(state.hx.dtype), hy=hy.astype(state.hy.dtype), hz=hz.astype(state.hz.dtype))
 
 
 def _update_e_local_nu(state, e_coeffs,
@@ -307,7 +315,8 @@ def _update_e_local_nu(state, e_coeffs,
     Mirrors ``rfx/core/yee.py::update_e_nu``. ``e_coeffs`` is the slab's
     per-component ``((ca_x, ca_y, ca_z), (cb_x, cb_y, cb_z))`` (:func:`slab_e_coeffs` / :func:`component_e_coeffs`).
     """
-    hx, hy, hz = state.hx, state.hy, state.hz
+    dtype = policy_from_array_dtype(state.ex.dtype).compute_dtype(state.ex.dtype)
+    hx, hy, hz = (v.astype(dtype) for v in (state.hx, state.hy, state.hz))
     def backward(h, axis):
         return _h_backward(h, axis, boundary=boundary, frame=frame, owned=owned)
     (ca_x, ca_y, ca_z), (cb_x, cb_y, cb_z) = e_coeffs
@@ -325,9 +334,9 @@ def _update_e_local_nu(state, e_coeffs,
         - (hx - backward(hx, 1)) * inv_dy_full[None, :, None]
     )
 
-    ex = ca_x * state.ex + cb_x * curl_x
-    ey = ca_y * state.ey + cb_y * curl_y
-    ez = ca_z * state.ez + cb_z * curl_z
+    ex = (ca_x * state.ex + cb_x * curl_x).astype(state.ex.dtype)
+    ey = (ca_y * state.ey + cb_y * curl_y).astype(state.ey.dtype)
+    ez = (ca_z * state.ez + cb_z * curl_z).astype(state.ez.dtype)
 
     return state._replace(ex=ex, ey=ey, ez=ez, step=state.step + 1)
 
@@ -650,7 +659,7 @@ def sample_probes_shmap(st, mesh, n_prb, prb_local_specs, prb_device_ids,
     """
     if n_prb == 0:
         shape = (0,) if reduce_devices else (mesh.size, 0)
-        return jnp.zeros(shape, dtype=jnp.float32)
+        return jnp.zeros(shape, dtype=st.ex.dtype)
 
     @partial(
         rank_shard_map,

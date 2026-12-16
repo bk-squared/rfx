@@ -77,11 +77,9 @@ STATUS_JOINT_BASIS_RANK = 9
 
 def working_dtypes():
     """``(real, complex)`` dtypes of the map: float64 only if the caller enabled x64."""
-    import jax
-    import jax.numpy as jnp
-    if bool(jax.config.read("jax_enable_x64")):
-        return jnp.float64, jnp.complex128
-    return jnp.float32, jnp.complex64
+    from rfx._internal._precision import ambient_precision_policy
+    policy = ambient_precision_policy()
+    return policy.accum_real, policy.accum_complex
 
 
 def _callback_keywords():
@@ -94,7 +92,7 @@ def _callback_keywords():
 
 
 
-def host_poles(identify_window, window, k_max, dt, freqs):
+def host_poles(identify_window, window, k_max, dt, freqs, *, _phases=False, _phase_channels=None, _factors=()):
     """``(s, mask, status, tail_arg, count)`` from the host, traced constants.
 
     ``identify_window(w)`` gets the window as a numpy array of the traced
@@ -127,6 +125,14 @@ def host_poles(identify_window, window, k_max, dt, freqs):
     inert = complex(np.log(INERT_LAMBDA)) / dt
     logz = -2j * np.pi * np.asarray(freqs, dtype=np.float64) * dt
     nf = int(logz.size)
+    if _phases:
+        from rfx.measurement.ringdown_blocked import _block_plan
+        retained, stride = shape[0], 1
+        for q in _factors:
+            retained = (retained + q - 1) // q - 20
+            stride *= q
+        plan = _block_plan(retained, 2 * K + (shape[1] if _phase_channels is None else _phase_channels), cdt)
+        block_size = max(stop - start for start, stop in plan)
 
     def words(z):
         """Complex float64 values as uint32 words of their working-precision parts."""
@@ -160,8 +166,22 @@ def host_poles(identify_window, window, k_max, dt, freqs):
         if s.size:
             mask[:s.size] = np.where(np.asarray(role) == 1, 3, np.where(complete, 1, 2))
         arg = s_out[None, :] * dt + logz[:, None]
-        return (words(s_out), mask, np.asarray(status, dtype=np.int32), words(arg),
-                np.asarray(count, dtype=np.int32))
+        result = (words(s_out), mask, np.asarray(status, dtype=np.int32), words(arg),
+                  np.asarray(count, dtype=np.int32))
+        if not _phases:
+            return result
+        starts = np.asarray([start for start, _ in plan], dtype=np.float64)
+        offsets = np.arange(block_size, dtype=np.float64)
+        if _factors:
+            reference = np.where(s_out.real > 0, retained - 1, 0)
+            rate = 1j * s_out.imag * (stride * dt)
+            block_base = np.exp((starts[:, None] - reference) * rate)
+        else:
+            rate = np.where(mask == 3, 0, s_out) * dt
+            block_base = np.exp(starts[:, None] * rate)
+        in_block = np.exp(offsets[:, None] * rate)
+        tail_amp = np.exp(np.where(mask == 1, s_out, 0) * (dt * shape[0]))
+        return result + (words(block_base), words(in_block), words(tail_amp))
 
     w_in = jax.lax.bitcast_convert_type(jax.lax.stop_gradient(window), jnp.uint32)
     shapes = (jax.ShapeDtypeStruct((K, 2, n_words), jnp.uint32),
@@ -169,17 +189,40 @@ def host_poles(identify_window, window, k_max, dt, freqs):
               jax.ShapeDtypeStruct((), jnp.int32),
               jax.ShapeDtypeStruct((nf, K, 2, n_words), jnp.uint32),
               jax.ShapeDtypeStruct((), jnp.int32))
-    s_words, mask_i, status, arg_words, count = jax.pure_callback(
-        host, shapes, w_in, **_callback_keywords())
+    if _phases:
+        shapes += (jax.ShapeDtypeStruct((len(plan), K, 2, n_words), jnp.uint32),
+                   jax.ShapeDtypeStruct((block_size, K, 2, n_words), jnp.uint32),
+                   jax.ShapeDtypeStruct((K, 2, n_words), jnp.uint32))
+    result = jax.pure_callback(host, shapes, w_in, **_callback_keywords())
+    s_words, mask_i, status, arg_words, count = result[:5]
 
     def from_words(x):
         parts = jax.lax.bitcast_convert_type(x[..., 0] if n_words == 1 else x, rdt)
         return jax.lax.complex(parts[..., 0], parts[..., 1]).astype(cdt)
 
-    return from_words(s_words), mask_i, status, from_words(arg_words), count
+    values = from_words(s_words), mask_i, status, from_words(arg_words), count
+    if not _phases:
+        return values
+    return values + (dict(zip(("block_base", "in_block", "tail_amp"),
+                              (from_words(value) for value in result[5:]))),)
 
 
 
+
+
+_HOST_POLES = host_poles
+
+
+def host_poles_with_phases(identify_window, window, k_max, dt, freqs, *, channels=None, factors=()):
+    """Transport host-synthesized blocked phases alongside the five pole outputs.
+
+    A patched five-argument host_poles remains authoritative and uses the
+    device phase fallback, preserving identification test doubles.
+    """
+    if host_poles is not _HOST_POLES:
+        return (*host_poles(identify_window, window, k_max, dt, freqs), None)
+    return _HOST_POLES(identify_window, window, k_max, dt, freqs, _phases=True,
+                       _phase_channels=channels, _factors=factors)
 
 
 def _basis(s, M, dt):
@@ -290,7 +333,7 @@ def _pole_step_jvp(primals, tangents):
 
 
 def completion(y, dt, freqs, n_start, s0, mask, tail_arg, *, plain=None,
-               mutation=None, return_aux=False, factors=()):
+               mutation=None, return_aux=False, factors=(), phase_tables=None):
     """Completed spectra of the record ``y (n, C)`` (samples 0..n-1).
 
     ``s0, mask, tail_arg`` come from :func:`host_poles` for the window
@@ -345,7 +388,8 @@ def completion(y, dt, freqs, n_start, s0, mask, tail_arg, *, plain=None,
 
     fit_poles = jnp.where(mask > 0, s0, jnp.log(INERT_LAMBDA)/dt)
     fitted = fit_window(Yw, fit_poles, dt, mask_c, pole_step=_pole_step,
-                        constant_poles=mutation == "poles_constant", factors=factors, return_bounded=bool(factors))
+                        constant_poles=mutation == "poles_constant", factors=factors, return_bounded=bool(factors),
+                        phase_tables=phase_tables)
     if factors:
         s, c, c0, ds, fit_status = fitted[:5]
     else:
@@ -370,7 +414,8 @@ def completion(y, dt, freqs, n_start, s0, mask, tail_arg, *, plain=None,
     if plain is None:
         plain = plain_dft(y, dt, freqs)
     spectra = plain + tail_dft(s, c, n_start, n - 1, dt, freqs,
-                               None if mutation == "device_tail_arg" else tail_arg, mask=tail_mask)
+                               None if mutation == "device_tail_arg" else tail_arg, mask=tail_mask,
+                               tail_amp=None if phase_tables is None else phase_tables["tail_amp"])
     if factors:
         completion_finite = jnp.all(jnp.isfinite(plain)) & ((fit_status != STATUS_OK) | jnp.all(jnp.isfinite(spectra)))
         fit_status = jnp.where(~completion_finite,

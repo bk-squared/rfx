@@ -29,6 +29,7 @@ Energy guarantee:
 
 from __future__ import annotations
 
+from rfx._internal._precision import resolve_precision_policy
 from typing import NamedTuple
 
 import jax.numpy as jnp
@@ -163,6 +164,7 @@ def init_subgrid_1d(
     ratio: int = 3,
     dt: float | None = None,
     courant: float = 0.5,
+    dtype=None,
 ) -> tuple[SubgridConfig1D, SubgridState1D]:
     """Initialize a 1D subgridded domain.
 
@@ -179,13 +181,14 @@ def init_subgrid_1d(
     dt : fine-grid timestep (if None, derived from *courant*)
     courant : Courant number for fine grid
     """
+    dtype = resolve_precision_policy("float32").field_real if dtype is None else dtype
     dx_f = dx_c / ratio
     if dt is None:
         dt = courant * dx_f / C0
 
     tau = 0.5
-    p_c = jnp.array(build_sbp_norm(n_c, dx_c), dtype=jnp.float32)
-    p_f = jnp.array(build_sbp_norm(n_f, dx_f), dtype=jnp.float32)
+    p_c = jnp.array(build_sbp_norm(n_c, dx_c), dtype=dtype)
+    p_f = jnp.array(build_sbp_norm(n_f, dx_f), dtype=dtype)
 
     config = SubgridConfig1D(
         n_c=n_c, n_f=n_f, dx_c=dx_c, dx_f=dx_f,
@@ -193,10 +196,10 @@ def init_subgrid_1d(
         p_c=p_c, p_f=p_f,
     )
     state = SubgridState1D(
-        e_c=jnp.zeros(n_c, dtype=jnp.float32),
-        h_c=jnp.zeros(n_c - 1, dtype=jnp.float32),
-        e_f=jnp.zeros(n_f, dtype=jnp.float32),
-        h_f=jnp.zeros(n_f - 1, dtype=jnp.float32),
+        e_c=jnp.zeros(n_c, dtype=dtype),
+        h_c=jnp.zeros(n_c - 1, dtype=dtype),
+        e_f=jnp.zeros(n_f, dtype=dtype),
+        h_f=jnp.zeros(n_f - 1, dtype=dtype),
         step=0,
     )
     return config, state

@@ -118,14 +118,15 @@ def stage_dispersion_slabs(materials, dt, debye_spec, lorentz_spec,
             masks)
         out.append(stage_slab_pole_coeffs(
             poles, masks, dt, kind, sharding.mesh, nx_per, nx,
-            (n_devices * (nx_per + 2 * ghost),) + materials.eps_r.shape[1:], high_wall=high_wall))
+            (n_devices * (nx_per + 2 * ghost),) + materials.eps_r.shape[1:], high_wall=high_wall,
+            field_dtype=materials.eps_r.dtype))
     return tuple(out)
 
 
 from rfx.model.electric_metrics import slab_cell_sizes, slab_metric_kwargs
 
 
-def stage_slab_pole_coeffs(poles, masks, dt, kind, mesh, nx_per, nx, shape, *, high_wall, grid=None):
+def stage_slab_pole_coeffs(poles, masks, dt, kind, mesh, nx_per, nx, shape, *, high_wall, grid=None, field_dtype=jnp.float32):
     """Fixed ADE terms and zero carry; E coefficient slots stay ``None``.
 
     The compiled setup contains only pole-mask means and their fixed ADE
@@ -150,7 +151,7 @@ def stage_slab_pole_coeffs(poles, masks, dt, kind, mesh, nx_per, nx, shape, *, h
     state_type = DebyeState if kind == "debye" else LorentzState
     return stage_poles(local, masks, Slab(nx, mesh.size), shape[1:], mesh=mesh,
                        n_poles=len(poles), state_type=state_type,
-                       dtype=ade_state_dtype(jnp.float32), kind=kind)
+                       dtype=ade_state_dtype(field_dtype), kind=kind)
 
 
 
@@ -409,29 +410,7 @@ def _distributed_boundary_layers(grid, n_devices, *, pec_faces=None,
 
 
 
-def init_cpml_slabs(grid, nx_local, n_devices, *, mesh=None, **profile_options):
-    """Build global profiles and the single-device psi layout on every rank.
-
-    x faces are (s_x, Ny, Nz), y faces (L, s_y, Nz), and z faces
-    (L, Ny, s_z). Merge the rank dimension into x when placing on a mesh.
-    """
-    from rfx.boundaries.cpml import CPMLState, init_cpml, _axis_buffer_depths
-    from jax.sharding import NamedSharding
-
-    _distributed_boundary_layers(grid, n_devices)
-    params, _ = init_cpml(grid, **profile_options)
-    depths = _axis_buffer_depths(grid, grid.cpml_layers)
-    extents = (nx_local, grid.ny, grid.nz)
-    state = {}
-    for name in CPMLState._fields:
-        axis = "xyz".index(name.split("_")[-1][0])
-        shape = tuple(depths[i] if i == axis else extents[i] for i in range(3))
-        if mesh is None:
-            state[name] = jnp.zeros((n_devices, *shape), jnp.float32)
-        else:
-            state[name] = jnp.zeros((n_devices * shape[0], *shape[1:]), jnp.float32,
-                                   device=NamedSharding(mesh, P("x")))
-    return params, CPMLState(**state)
+from rfx.stepping.slab_cpml import init_cpml_slabs
 
 
 from rfx.stepping.slab_update import cpml_h_materials

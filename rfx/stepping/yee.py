@@ -3,6 +3,8 @@ from __future__ import annotations
 
 from functools import partial
 
+from rfx._internal._precision import policy_from_array_dtype
+
 import jax
 import jax.numpy as jnp
 
@@ -51,10 +53,7 @@ def update_h(state: FDTDState, materials: MaterialArrays, dt: float, dx: float,
         )
 
     _fdtype = state.ex.dtype
-    _cdtype = (
-        jnp.complex64 if jnp.iscomplexobj(state.ex)
-        else jnp.promote_types(state.ex.dtype, jnp.float32)
-    )
+    _cdtype = policy_from_array_dtype(state.ex.dtype).compute_dtype(state.ex.dtype)
     ex = state.ex.astype(_cdtype)
     ey = state.ey.astype(_cdtype)
     ez = state.ez.astype(_cdtype)
@@ -149,10 +148,7 @@ def update_e_box(state: FDTDState, prev: FDTDState, box: tuple,
     sl = (slice(i0, i1), slice(j0, j1), slice(k0, k1))
 
     _fdtype = state.ex.dtype
-    _cdtype = (
-        jnp.complex64 if jnp.iscomplexobj(state.ex)
-        else jnp.promote_types(state.ex.dtype, jnp.float32)
-    )
+    _cdtype = policy_from_array_dtype(state.ex.dtype).compute_dtype(state.ex.dtype)
     if inv_d is None:
         curl_x, curl_y, curl_z = curl_h(
             prev.hx.astype(_cdtype), prev.hy.astype(_cdtype),
@@ -220,10 +216,7 @@ def update_e(state: FDTDState, materials: MaterialArrays, dt: float, dx: float,
         )
 
     _fdtype = state.ex.dtype
-    _cdtype = (
-        jnp.complex64 if jnp.iscomplexobj(state.ex)
-        else jnp.promote_types(state.ex.dtype, jnp.float32)
-    )
+    _cdtype = policy_from_array_dtype(state.ex.dtype).compute_dtype(state.ex.dtype)
     hx = state.hx.astype(_cdtype)
     hy = state.hy.astype(_cdtype)
     hz = state.hz.astype(_cdtype)
@@ -261,7 +254,7 @@ def update_h_nu(state: FDTDState, materials: MaterialArrays, dt: float,
         ``rfx.nonuniform._profile_to_inv_arrays`` (second return value).
     """
     _fdtype = state.ex.dtype
-    _cdtype = jnp.promote_types(_fdtype, jnp.float32)
+    _cdtype = policy_from_array_dtype(_fdtype).compute_dtype(_fdtype)
     ex = state.ex.astype(_cdtype)
     ey = state.ey.astype(_cdtype)
     ez = state.ez.astype(_cdtype)
@@ -312,7 +305,7 @@ def update_e_nu(state: FDTDState, materials: MaterialArrays, dt: float,
         ``rfx.nonuniform._profile_to_inv_arrays`` (first return value).
     """
     _fdtype = state.ex.dtype
-    _cdtype = jnp.promote_types(_fdtype, jnp.float32)
+    _cdtype = policy_from_array_dtype(_fdtype).compute_dtype(_fdtype)
     hx = state.hx.astype(_cdtype)
     hy = state.hy.astype(_cdtype)
     hz = state.hz.astype(_cdtype)
@@ -337,7 +330,7 @@ def update_h_fast(state: FDTDState, ch: jnp.ndarray | tuple) -> FDTDState:
     Non-periodic boundaries only (uses ``_shift_fwd``).
     """
     _fdtype = state.ex.dtype
-    _cdtype = jnp.promote_types(_fdtype, jnp.float32)
+    _cdtype = policy_from_array_dtype(_fdtype).compute_dtype(_fdtype)
     ex = state.ex.astype(_cdtype)
     ey = state.ey.astype(_cdtype)
     ez = state.ez.astype(_cdtype)
@@ -363,7 +356,7 @@ def update_e_fast(
     Non-periodic boundaries only (uses ``_shift_bwd``).
     """
     _fdtype = state.ex.dtype
-    _cdtype = jnp.promote_types(_fdtype, jnp.float32)
+    _cdtype = policy_from_array_dtype(_fdtype).compute_dtype(_fdtype)
     hx = state.hx.astype(_cdtype)
     hy = state.hy.astype(_cdtype)
     hz = state.hz.astype(_cdtype)
@@ -394,7 +387,7 @@ def update_e_nu_aniso(state: FDTDState, materials: MaterialArrays,
     weighted by the local cell sizes.
     """
     _fdtype = state.ex.dtype
-    _cdtype = jnp.promote_types(_fdtype, jnp.float32)
+    _cdtype = policy_from_array_dtype(_fdtype).compute_dtype(_fdtype)
     hx = state.hx.astype(_cdtype)
     hy = state.hy.astype(_cdtype)
     hz = state.hz.astype(_cdtype)
@@ -472,7 +465,7 @@ def update_e_aniso_inv(state: FDTDState, materials: MaterialArrays,
     periodic : tuple of 3 bools
     """
     _fdtype = state.ex.dtype
-    _cdtype = jnp.promote_types(_fdtype, jnp.float32)
+    _cdtype = policy_from_array_dtype(_fdtype).compute_dtype(_fdtype)
     hx = state.hx.astype(_cdtype)
     hy = state.hy.astype(_cdtype)
     hz = state.hz.astype(_cdtype)
@@ -523,7 +516,7 @@ def update_e_aniso(state: FDTDState, materials: MaterialArrays,
     periodic : tuple of 3 bools
     """
     _fdtype = state.ex.dtype
-    _cdtype = jnp.promote_types(_fdtype, jnp.float32)
+    _cdtype = policy_from_array_dtype(_fdtype).compute_dtype(_fdtype)
     hx = state.hx.astype(_cdtype)
     hy = state.hy.astype(_cdtype)
     hz = state.hz.astype(_cdtype)

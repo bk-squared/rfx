@@ -11,6 +11,7 @@ Arbitrary Grid Ratio"
 
 from __future__ import annotations
 
+from rfx._internal._precision import resolve_precision_policy
 from typing import NamedTuple
 
 import jax.numpy as jnp
@@ -65,7 +66,9 @@ def init_subgrid_2d(
     fine_region: tuple[int, int, int, int] = (20, 40, 20, 40),
     ratio: int = 3,
     courant: float = 0.45,
+    dtype=None,
 ) -> tuple[SubgridConfig2D, SubgridState2D]:
+    dtype = resolve_precision_policy("float32").field_real if dtype is None else dtype
     fi_lo, fi_hi, fj_lo, fj_hi = fine_region
     dx_f = dx_c / ratio
     dt = courant * dx_f / (C0 * np.sqrt(2))
@@ -82,12 +85,12 @@ def init_subgrid_2d(
     )
 
     state = SubgridState2D(
-        ez_c=jnp.zeros((nx_c, ny_c), dtype=jnp.float32),
-        hx_c=jnp.zeros((nx_c, ny_c - 1), dtype=jnp.float32),
-        hy_c=jnp.zeros((nx_c - 1, ny_c), dtype=jnp.float32),
-        ez_f=jnp.zeros((nx_f, ny_f), dtype=jnp.float32),
-        hx_f=jnp.zeros((nx_f, ny_f - 1), dtype=jnp.float32),
-        hy_f=jnp.zeros((nx_f - 1, ny_f), dtype=jnp.float32),
+        ez_c=jnp.zeros((nx_c, ny_c), dtype=dtype),
+        hx_c=jnp.zeros((nx_c, ny_c - 1), dtype=dtype),
+        hy_c=jnp.zeros((nx_c - 1, ny_c), dtype=dtype),
+        ez_f=jnp.zeros((nx_f, ny_f), dtype=dtype),
+        hx_f=jnp.zeros((nx_f, ny_f - 1), dtype=dtype),
+        hy_f=jnp.zeros((nx_f - 1, ny_f), dtype=dtype),
         step=0,
     )
 

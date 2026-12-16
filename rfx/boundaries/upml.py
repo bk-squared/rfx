@@ -29,6 +29,8 @@ from __future__ import annotations
 
 from typing import NamedTuple
 
+from rfx._internal._precision import policy_from_array_dtype
+
 import jax.numpy as jnp
 import numpy as np
 
@@ -96,11 +98,11 @@ def _sigma_profile_1d(
     return sigma_E.astype(np.float64), sigma_H.astype(np.float64)
 
 
-def _axis_sigma_E_H(grid, axis: str) -> tuple[jnp.ndarray, jnp.ndarray]:
+def _axis_sigma_E_H(grid, axis: str, policy) -> tuple[jnp.ndarray, jnp.ndarray]:
     """Return (σ_E, σ_H) graded profiles for one axis over the full grid."""
     n = grid.cpml_layers
     if n <= 0:
-        z = jnp.zeros(grid.shape, dtype=jnp.float32)
+        z = jnp.zeros(grid.shape, dtype=policy.coeff_real)
         return z, z
 
     dx_x, _, dx_y, _, dz_lo, dz_hi = _get_axis_cell_sizes(grid)
@@ -109,10 +111,10 @@ def _axis_sigma_E_H(grid, axis: str) -> tuple[jnp.ndarray, jnp.ndarray]:
 
     def _build(dx_cell, pad_lo, pad_hi, lo_face, hi_face, set_axis):
         sig_E_1d, sig_H_1d = _sigma_profile_1d(n, grid.dt, dx_cell)
-        sE = jnp.zeros(grid.shape, dtype=jnp.float32)
-        sH = jnp.zeros(grid.shape, dtype=jnp.float32)
-        sE_lo = jnp.array(sig_E_1d, dtype=jnp.float32)
-        sH_lo = jnp.array(sig_H_1d, dtype=jnp.float32)
+        sE = jnp.zeros(grid.shape, dtype=policy.coeff_real)
+        sH = jnp.zeros(grid.shape, dtype=policy.coeff_real)
+        sE_lo = jnp.array(sig_E_1d, dtype=policy.coeff_real)
+        sH_lo = jnp.array(sig_H_1d, dtype=policy.coeff_real)
         sE_hi = jnp.flip(sE_lo)
         sH_hi = jnp.flip(sH_lo)
         if (pad_lo > 0 and lo_face not in pec_faces
@@ -137,26 +139,26 @@ def _axis_sigma_E_H(grid, axis: str) -> tuple[jnp.ndarray, jnp.ndarray]:
                       "y_lo", "y_hi", set_y)
     if axis == "z":
         if grid.pad_z_lo <= 0 and grid.pad_z_hi <= 0:
-            z = jnp.zeros(grid.shape, dtype=jnp.float32)
+            z = jnp.zeros(grid.shape, dtype=policy.coeff_real)
             return z, z
         sig_E_lo, sig_H_lo = _sigma_profile_1d(n, grid.dt, dz_lo)
         sig_E_hi, sig_H_hi = _sigma_profile_1d(n, grid.dt, dz_hi)
-        sE = jnp.zeros(grid.shape, dtype=jnp.float32)
-        sH = jnp.zeros(grid.shape, dtype=jnp.float32)
+        sE = jnp.zeros(grid.shape, dtype=policy.coeff_real)
+        sH = jnp.zeros(grid.shape, dtype=policy.coeff_real)
         if (grid.pad_z_lo > 0 and "z_lo" not in pec_faces
                 and "z_lo" not in pmc_faces):
             _nlo = grid.pad_z_lo
             sE = sE.at[:, :, :_nlo].set(
-                jnp.array(sig_E_lo, dtype=jnp.float32)[-_nlo:][None, None, :])
+                jnp.array(sig_E_lo, dtype=policy.coeff_real)[-_nlo:][None, None, :])
             sH = sH.at[:, :, :_nlo].set(
-                jnp.array(sig_H_lo, dtype=jnp.float32)[-_nlo:][None, None, :])
+                jnp.array(sig_H_lo, dtype=policy.coeff_real)[-_nlo:][None, None, :])
         if (grid.pad_z_hi > 0 and "z_hi" not in pec_faces
                 and "z_hi" not in pmc_faces):
             _nhi = grid.pad_z_hi
             sE = sE.at[:, :, -_nhi:].set(
-                jnp.flip(jnp.array(sig_E_hi, dtype=jnp.float32))[:_nhi][None, None, :])
+                jnp.flip(jnp.array(sig_E_hi, dtype=policy.coeff_real))[:_nhi][None, None, :])
             sH = sH.at[:, :, -_nhi:].set(
-                jnp.flip(jnp.array(sig_H_hi, dtype=jnp.float32))[:_nhi][None, None, :])
+                jnp.flip(jnp.array(sig_H_hi, dtype=policy.coeff_real))[:_nhi][None, None, :])
         return sE, sH
     raise ValueError(f"Unsupported axis {axis!r}")
 
@@ -168,15 +170,16 @@ def _upml_e_coeffs_si(sigma_perp, eps_r, sigma_mat, dt):
     ``sigma_perp*dt/(2*EPS_0)``, material-independent), ``eps_r`` and
     ``sigma_mat`` the material's. ``dt`` is a float32 scalar.
     """
-    eps_0 = jnp.float32(EPS_0)
+    dtype = policy_from_array_dtype(jnp.asarray(eps_r).dtype).coeff_real
+    eps_0 = dtype(EPS_0)
     eps_abs = eps_r * eps_0
-    loss_pml = sigma_perp * dt / (jnp.float32(2.0) * eps_0)
-    loss_mat = sigma_mat * dt / (jnp.float32(2.0) * eps_abs)
+    loss_pml = sigma_perp * dt / (dtype(2.0) * eps_0)
+    loss_mat = sigma_mat * dt / (dtype(2.0) * eps_abs)
     loss = loss_pml + loss_mat
-    denom = jnp.float32(1.0) + loss
-    ca = (jnp.float32(1.0) - loss) / denom
+    denom = dtype(1.0) + loss
+    ca = (dtype(1.0) - loss) / denom
     cb = (dt / eps_abs) / denom
-    return ca.astype(jnp.float32), cb.astype(jnp.float32)
+    return ca.astype(dtype), cb.astype(dtype)
 
 
 def _upml_e_coeffs_eps_r(sigma_perp, eps_r, sigma_mat, dt):
@@ -187,13 +190,14 @@ def _upml_e_coeffs_eps_r(sigma_perp, eps_r, sigma_mat, dt):
     ``(dt/eps_abs)/(1 + loss)`` with ``eps_abs = eps_r*EPS_0`` cancelled, so
     no SI-sized factor multiplies a cotangent.
     """
+    dtype = policy_from_array_dtype(jnp.asarray(eps_r).dtype).coeff_real
     k = dt / (2.0 * EPS_0)
     loss_pml = sigma_perp * k
     loss_mat = sigma_mat * k / eps_r
     loss = loss_pml + loss_mat
     ca = (1.0 - loss) / (1.0 + loss)
     cb = (dt / EPS_0) / (eps_r * (1.0 + loss_pml) + sigma_mat * k)
-    return ca.astype(jnp.float32), cb.astype(jnp.float32)
+    return ca.astype(dtype), cb.astype(dtype)
 
 
 def init_upml(
@@ -203,6 +207,7 @@ def init_upml(
     axes: str = "xyz",
     aniso_eps=None,
     periodic=None,
+    policy=None,
 ) -> UPMLCoeffs:
     """Build static UPML coefficients for uniform-grid Yee updates.
 
@@ -215,11 +220,12 @@ def init_upml(
             "cpml_kappa_max != 1 is not supported when building the UPML absorber: "
             "UPML does not read kappa. Use boundary='cpml', or set cpml_kappa_max=1."
         )
-    z32 = jnp.zeros(grid.shape, dtype=jnp.float32)
+    policy = policy or policy_from_array_dtype(materials.eps_r.dtype)
+    z32 = jnp.zeros(grid.shape, dtype=policy.coeff_real)
 
     def _get_sigma(axis):
         if getattr(grid, f"pad_{axis}", 0) > 0 and axis in axes:
-            return _axis_sigma_E_H(grid, axis)
+            return _axis_sigma_E_H(grid, axis, policy)
         return z32, z32
 
     sEx, sHx = _get_sigma("x")
@@ -233,13 +239,13 @@ def init_upml(
     if periodic is None:
         periodic = tuple(a in getattr(grid, "periodic_axes", "") for a in "xyz")
     components = with_components(materials, grid,
-        periodic=resolve_periodic(grid, periodic)).components
-    mu_abs = tuple(m * jnp.float32(MU_0) for m in components.mu_update)
+        periodic=resolve_periodic(grid, periodic), field_dtype=policy.coeff_real).components
+    mu_abs = tuple(m * policy.coeff_real(MU_0) for m in components.mu_update)
     eps_r_c, sigma_c = components.upml_eps, components.upml_sigma
-    sigma_mat_c = tuple(s_.astype(jnp.float32) for s_ in sigma_c)
-    dt = jnp.float32(grid.dt)
+    sigma_mat_c = tuple(s_.astype(policy.coeff_real) for s_ in sigma_c)
+    dt = policy.coeff_real(grid.dt)
 
-    _fallback_inv = jnp.float32(1.0) / jnp.float32(grid.dx)
+    _fallback_inv = policy.coeff_real(1.0) / policy.coeff_real(grid.dx)
 
     def _inv_broadcast(arr_attr: str, axis: int):
         arr = getattr(grid, arr_attr, None)
@@ -247,7 +253,7 @@ def init_upml(
             return _fallback_inv
         shape = [1, 1, 1]
         shape[axis] = -1
-        return jnp.asarray(arr, dtype=jnp.float32).reshape(tuple(shape))
+        return jnp.asarray(arr, dtype=policy.coeff_real).reshape(tuple(shape))
 
     inv_dx = _inv_broadcast("inv_dx", 0)
     inv_dy = _inv_broadcast("inv_dy", 1)
@@ -257,7 +263,7 @@ def init_upml(
     inv_dz_h = _inv_broadcast("inv_dz_h", 2)
 
     if aniso_eps is not None:
-        eps_ex, eps_ey, eps_ez = (e_.astype(jnp.float32) for e_ in aniso_eps)
+        eps_ex, eps_ey, eps_ez = (e_.astype(policy.coeff_real) for e_ in aniso_eps)
     else:
         eps_ex, eps_ey, eps_ez = eps_r_c
 
@@ -278,12 +284,12 @@ def init_upml(
     sigma_perp_hz = sHx + sHy
 
     def _h_coeffs(sigma_perp, mu):
-        eps_0 = jnp.float32(EPS_0)
-        loss = sigma_perp * dt / (jnp.float32(2.0) * eps_0)
-        denom = jnp.float32(1.0) + loss
-        da = (jnp.float32(1.0) - loss) / denom
+        eps_0 = policy.coeff_real(EPS_0)
+        loss = sigma_perp * dt / (policy.coeff_real(2.0) * eps_0)
+        denom = policy.coeff_real(1.0) + loss
+        da = (policy.coeff_real(1.0) - loss) / denom
         db = (dt / mu) / denom
-        return da.astype(jnp.float32), db.astype(jnp.float32)
+        return da.astype(policy.coeff_real), db.astype(policy.coeff_real)
 
     da_hx, db_hx = _h_coeffs(sigma_perp_hx, mu_abs[0])
     da_hy, db_hy = _h_coeffs(sigma_perp_hy, mu_abs[1])
@@ -319,9 +325,10 @@ def apply_upml_h(
         return _shift_fwd(arr, axis)
 
     _fdtype = state.ex.dtype
-    ex = state.ex.astype(jnp.float32)
-    ey = state.ey.astype(jnp.float32)
-    ez = state.ez.astype(jnp.float32)
+    _cdtype = policy_from_array_dtype(_fdtype).compute_dtype(_fdtype)
+    ex = state.ex.astype(_cdtype)
+    ey = state.ey.astype(_cdtype)
+    ez = state.ez.astype(_cdtype)
 
     curl_x = ((fwd(ez, 1) - ez) * coeffs.inv_dy_h
               - (fwd(ey, 2) - ey) * coeffs.inv_dz_h)
@@ -330,9 +337,9 @@ def apply_upml_h(
     curl_z = ((fwd(ey, 0) - ey) * coeffs.inv_dx_h
               - (fwd(ex, 1) - ex) * coeffs.inv_dy_h)
 
-    hx = (coeffs.da_hx * state.hx.astype(jnp.float32) - coeffs.db_hx * curl_x).astype(_fdtype)
-    hy = (coeffs.da_hy * state.hy.astype(jnp.float32) - coeffs.db_hy * curl_y).astype(_fdtype)
-    hz = (coeffs.da_hz * state.hz.astype(jnp.float32) - coeffs.db_hz * curl_z).astype(_fdtype)
+    hx = (coeffs.da_hx * state.hx.astype(_cdtype) - coeffs.db_hx * curl_x).astype(_fdtype)
+    hy = (coeffs.da_hy * state.hy.astype(_cdtype) - coeffs.db_hy * curl_y).astype(_fdtype)
+    hz = (coeffs.da_hz * state.hz.astype(_cdtype) - coeffs.db_hz * curl_z).astype(_fdtype)
 
     return state._replace(hx=hx, hy=hy, hz=hz)
 
@@ -345,16 +352,17 @@ def apply_upml_e(
 ) -> FDTDState:
     """E-field update using precomputed UPML coefficients."""
     _fdtype = state.ex.dtype
-    hx = state.hx.astype(jnp.float32)
-    hy = state.hy.astype(jnp.float32)
-    hz = state.hz.astype(jnp.float32)
+    _cdtype = policy_from_array_dtype(_fdtype).compute_dtype(_fdtype)
+    hx = state.hx.astype(_cdtype)
+    hy = state.hy.astype(_cdtype)
+    hz = state.hz.astype(_cdtype)
 
     curl_x, curl_y, curl_z = curl_h(
         hx, hy, hz, None, periodic, boundary=boundary,
         inv_spacing=(coeffs.inv_dx, coeffs.inv_dy, coeffs.inv_dz))
 
-    ex = (coeffs.ca_ex * state.ex.astype(jnp.float32) + coeffs.cb_ex * curl_x).astype(_fdtype)
-    ey = (coeffs.ca_ey * state.ey.astype(jnp.float32) + coeffs.cb_ey * curl_y).astype(_fdtype)
-    ez = (coeffs.ca_ez * state.ez.astype(jnp.float32) + coeffs.cb_ez * curl_z).astype(_fdtype)
+    ex = (coeffs.ca_ex * state.ex.astype(_cdtype) + coeffs.cb_ex * curl_x).astype(_fdtype)
+    ey = (coeffs.ca_ey * state.ey.astype(_cdtype) + coeffs.cb_ey * curl_y).astype(_fdtype)
+    ez = (coeffs.ca_ez * state.ez.astype(_cdtype) + coeffs.cb_ez * curl_z).astype(_fdtype)
 
     return state._replace(ex=ex, ey=ey, ez=ez, step=state.step + 1)
