@@ -73,6 +73,11 @@ class EdgeAwareProfile(NamedTuple):
     metal_end_nodes: tuple
     edge_cells: tuple
 
+    @property
+    def demoted_edges(self) -> tuple:
+        """Requested offsets that the returned cells could not retain."""
+        return getattr(self.cells, "demoted_edges", ())
+
 
 def _edge_lines(edge: SheetEdge, res: float, offset: float):
     s = float(edge.metal_side)
@@ -271,6 +276,7 @@ def edge_aware_profile(
     max_ratio: float = 1.3,
     boundary_cell: float | None = None,
     edge_offset: float = EDGE_OFFSET,
+    min_cell: float | None = None,
 ) -> EdgeAwareProfile:
     """Cell sizes for one axis with a node ``edge_offset`` cell inside every
     sheet edge and a node ON every face.
@@ -290,6 +296,13 @@ def edge_aware_profile(
         Passed to :func:`rfx.nonuniform.make_band_profile`.
     edge_offset : float
         Fraction of the edge cell between the last PEC node and the edge.
+
+    min_cell : float, optional
+        Smallest permitted cell in metres. Pins both ends to boundary_cell
+        or dx. Keep as many edge offsets as possible and warn about each
+        remaining edge. The result's demoted_edges lists its axis, position,
+        metal_side, terminal node coordinate and realized offset in cells.
+        Omit for the original construction and search described below.
 
     Each edge gets ONE protected cell that straddles it, of size ``dx``
     unless a neighbouring constraint is closer than that, in which case the
@@ -353,6 +366,10 @@ def edge_aware_profile(
             raise ValueError(f"face at {face:g} m is outside ({lo:g}, {hi:g})")
 
     _chain_pairs(edges, fixed, edge_offset)
+    if min_cell is not None:
+        from rfx._edge_floor import build_with_floor
+
+        return build_with_floor(lo, hi, dx, fixed, edges, cap, boundary_cell, edge_offset, min_cell)
     try:
         return _today_profile(lo, hi, dx, fixed, edges, max_ratio, boundary_cell, edge_offset)
     except ValueError as exc:
@@ -366,12 +383,13 @@ def edge_aware_profile(
         return _fallback(lo, hi, dx, fixed, edges, cap, boundary_cell, edge_offset)
 
 
-def _today_profile(lo, hi, dx, fixed, edges, max_ratio, boundary_cell, edge_offset):
+def _today_profile(lo, hi, dx, fixed, edges, max_ratio, boundary_cell, edge_offset, *,
+                   scales=(1.0, 0.95, 0.9, 0.85, 0.8, 0.75)):
     """The original construction, including all partner toggles, runs first."""
     def _profile(partner_edges):
         best = None
         last_error = None
-        for scale in (1.0, 0.95, 0.9, 0.85, 0.8, 0.75):
+        for scale in scales:
             res = [dx * scale] * len(edges)
             try:
                 for _ in range(8):
@@ -472,6 +490,7 @@ def edge_aware_profiles(
     max_ratio: float = 1.3,
     boundary_cell: float | None = None,
     edge_offset: float = EDGE_OFFSET,
+    min_cell: float | dict[str, float] | None = None,
 ) -> dict:
     """Profiles for ``Simulation(dx_profile=..., dy_profile=..., dz_profile=...)``
     straight from the drawing.
@@ -509,6 +528,13 @@ def edge_aware_profiles(
     boundary_cell : float, optional
         Pinned first/last cell (default ``dx``; the x/y absorber contract
         needs the two end cells equal).
+    min_cell : float or dict, optional
+        Lower bound in metres on all requested axes or only on named axes
+        such as {"x": 0.2e-3}. Omitted axes retain the original construction.
+        Each opted-in array exposes demoted_edges and each lost placement
+        emits a ConfigurationWarning. Inspect these on the returned arrays
+        before slicing or converting them. The usual sheet size preflight
+        checks the realized footprint. Use snap="strict" to enforce it.
 
     Returns
     -------
@@ -553,6 +579,10 @@ def edge_aware_profiles(
     names = {"x": 0, "y": 1, "z": 2}
     if not axes or any(a not in names for a in axes):
         raise ValueError("axes must be a non-empty subset of 'xyz'")
+    floors = min_cell if isinstance(min_cell, dict) else {a: min_cell for a in axes}
+    for axis, value in floors.items():
+        if axis not in set(axes) or (isinstance(min_cell, dict) and value is None):
+            raise ValueError(f"invalid min_cell for axis {axis!r}: {value!r}")
     extra = {k: [float(v) for v in vals] for k, vals in (faces or {}).items()}
     pin = float(dx) if boundary_cell is None else float(boundary_cell)
     drawings = []
@@ -608,9 +638,20 @@ def edge_aware_profiles(
                     "of the two ends by at least a cell, or let the sheets "
                     "overlap.")
             edge_pos[key] = e
+        if floors.get(a) is not None:
+            from rfx._edge_floor import validate_floor
+
+            required = sorted({0.0, hi_dom, *(f for f in axis_faces + declared if 0 < f < hi_dom)})
+            validate_floor(a, required, float(dx), floors[a])
         for f in declared:
             e = edge_pos.get(round(f / tol))
-            if e is not None:
+            if e is not None and floors.get(a) is not None:
+                warnings.warn(
+                    f"edge_aware_profiles: the declared {a} face at {f:.6g} m "
+                    "coincides with a sheet edge. Sheet placement takes precedence. "
+                    "Inspect the realized mesh nodes for the final position.",
+                    ConfigurationWarning, stacklevel=2)
+            elif e is not None:
                 warnings.warn(
                     f"edge_aware_profiles: the declared {a} face at {f:.6g} m "
                     "coincides with a sheet edge. No mesh line is put ON a "
@@ -629,7 +670,8 @@ def edge_aware_profiles(
             with _axis_call(a):
                 prof = edge_aware_profile(
                     lo, hi, dx, faces=axis_faces, sheet_edges=cast(Sequence[SheetEdge], axis_edges),
-                    max_ratio=max_ratio, boundary_cell=pin, edge_offset=edge_offset)
+                    max_ratio=max_ratio, boundary_cell=pin, edge_offset=edge_offset,
+                    min_cell=floors.get(a))
         except EdgeAwareProfileRefusal as exc:
             raise _complete_refusal(exc, drawings, float(dx), float(max_ratio),
                                     boundary_cell, edge_offset) from None
