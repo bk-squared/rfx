@@ -233,6 +233,27 @@ uses the largest complex change across angles and components divided
 by the shorter record's peak derivative on the cut. Check the
 derivative separately even if the field appears stable.
 
+## Design-box gradients, judged per element and bin
+
+`gradient_record_length_witness` compares the gradient from a record with
+the one from a record 1.5–2× longer. In each frequency bin it judges every
+element against the largest magnitude of its own parameter (floor 1e-3 of
+the bin's largest) and the whole vector against its norm, and passes only
+if both are within the tolerance. The four design-box cases:
+
+| Case | Records | Worst change, any bin and element | Tolerance | Verdict |
+| --- | --- | --- | --- | --- |
+| Probe-fed patch showcase (`scripts/showcase/patch_sensitivity.py`): 66 × 78 × 4-cell design box, one bin at 2.356 GHz | 9912 against 14868 steps | 2.10e-4 | 0.05 | Pass |
+| Weighted \|H_y\|² on a DFT plane ([`test_g1_g2_g3_g4`](../../tests/unit/autodiff/test_adjoint_farfield.py), `h`), two bins | doubled | 8.9e-9 in float64, 3.4e-6 in float32 | 1e-2 | Pass |
+| NTFF quotient, same test, two bins | doubled | 3.8e-8 in float64 | 1e-2 | Pass |
+| Log directivity toward θ = 90°, φ = 0 (`maximize_directivity`), same test, two bins | doubled | 2.1e-6 in float32 | 1e-2 | Pass |
+
+Per element, the change read 0.69 to 2.1 times its whole-vector reading
+(1.02 times on the patch), so no case that passed as a whole vector fails
+per element. Like the far-field checks above, these bound the record-length
+sensitivity of these discrete models only, not their RF accuracy. The
+patch record is kept with the project.
+
 ## Conformal PEC: cut-cell floor opt-in (v2.1)
 
 Diagnostic: material and source gradients on conformal PEC scenes: AD consistent with finite differences on one scene; no record-length gradient check
