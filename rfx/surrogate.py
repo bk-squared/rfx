@@ -53,6 +53,10 @@ def export_training_data(
       with ports), an ``s_params`` array is also stored.
     - **metadata** : parameter name and frequency array (when available).
 
+    The archive has one shared frequency axis. Supplied vectors must agree
+    in value and order. When exporting S-parameters, provide a matching
+    vector for every sample or omit frequencies for all samples.
+
     Parameters
     ----------
     sweep_result : SweepResult or VmapSweepResult
@@ -70,7 +74,8 @@ def export_training_data(
     Raises
     ------
     ValueError
-        If format is unsupported or sweep_result type is unrecognised.
+        If the format or sweep result type is unsupported, or the samples
+        cannot share one frequency axis.
     """
     if format != "npz":
         raise ValueError(f"Unsupported format {format!r}; use 'npz'")
@@ -89,18 +94,30 @@ def export_training_data(
         ts_list = []
         s_params_list = []
         freqs = None
-        for r in sweep_result.results:
+        missing_freqs = None
+        for index, r in enumerate(sweep_result.results):
             ts_list.append(np.asarray(r.time_series))
             sp = getattr(r, "s_params", None)
             if sp is not None:
                 s_params_list.append(np.asarray(sp))
             f = getattr(r, "freqs", None)
-            if f is not None:
-                freqs = np.asarray(f)
+            if f is None:
+                missing_freqs = index
+                continue
+            axis = np.asarray(f)
+            if axis.ndim != 1:
+                raise ValueError(f"results[{index}].freqs must be one-dimensional")
+            if sp is not None and s_params_list[-1].shape[-1:] != axis.shape:
+                raise ValueError(f"results[{index}].freqs length does not match s_params")
+            if freqs is not None and not np.array_equal(axis, freqs):
+                raise ValueError(f"results[{index}].freqs differs from the shared frequency axis")
+            freqs = axis
 
         save_dict["outputs"] = np.stack(ts_list, axis=0)
 
-        if s_params_list and len(s_params_list) == len(sweep_result.results):
+        if s_params_list and len(s_params_list) == len(ts_list):
+            if freqs is not None and missing_freqs is not None:
+                raise ValueError(f"results[{missing_freqs}].freqs is missing for a shared frequency axis")
             save_dict["s_params"] = np.stack(s_params_list, axis=0)
 
         if freqs is not None:
