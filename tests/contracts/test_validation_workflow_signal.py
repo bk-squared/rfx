@@ -198,6 +198,50 @@ def _slow_shards(job: dict[str, Any]) -> dict[str, Any]:
             "-k": bool(re.search(r"(?:^|\s)-k(?:\s|=|$)", run))}
 
 
+def _check_weekly_field_peers(expression: str) -> None:
+    removed, selected = [], []
+
+    class Selection:
+        def pytest_deselected(self, items):
+            removed.extend(item for item in items if item.get_closest_marker("weekly_field_duplicate"))
+
+        def pytest_collection_finish(self, session):
+            selected.extend(session.items)
+
+    args = ["--collect-only", "-q", "-p", "no:cacheprovider", "-o", "addopts=",
+            "--strict-markers", "-m", expression,
+            "tests/contracts/test_run_forward_one_pipeline.py"]
+    status = pytest.main(args, plugins=[Selection()])
+    assert status == pytest.ExitCode.OK
+    assert removed
+    assert not any(item.get_closest_marker("weekly_field_duplicate") for item in selected)
+    fields = [item for item in selected if item.originalname in ("test_fields", "test_fields_slow")]
+    import jax
+
+    devices = len(jax.devices("cpu"))
+    for item in removed:
+        assert item.originalname in ("test_fields_slow", "test_admission"), item.nodeid
+        params = item.callspec.params
+        peers = [f for f in fields if f.callspec.params == params]
+        assert len(peers) == 1, item.nodeid
+        peer = peers[0]
+        d, p, direction = params["declaration"], params["path"], params["direction"]
+        pipeline = item.module
+        field_ids = pipeline.known(d, p, "L2", direction).keys()
+        assert not field_ids, (peer.nodeid, field_ids)
+        if item.originalname == "test_fields_slow":
+            assert peer.originalname == "test_fields", item.nodeid
+        else:
+            assert not pipeline.uses_port_s_pair(d, p, direction), item.nodeid
+            assert (d, p, direction) not in pipeline.EQUAL_S_REFUSAL_ROWS, item.nodeid
+            assert pipeline.known(d, p, "admission", direction).keys() == field_ids, item.nodeid
+        for mark in ("skip", "skipif", "xfail"):
+            assert item.get_closest_marker(mark) is None, item.nodeid
+            assert peer.get_closest_marker(mark) is None, peer.nodeid
+        if p.startswith("multi-device"):
+            assert devices >= 2, peer.nodeid
+
+
 def test_the_durations_regeneration_prices_what_the_slow_shards_run() -> None:
     """The prices are measured with modules kept together."""
     weekly = _slow_shards(_workflow("validation.yml")["jobs"]["slow-tests"])
@@ -219,6 +263,15 @@ def test_the_durations_regeneration_prices_what_the_slow_shards_run() -> None:
     assert regen_upload["with"]["path"] == ".test_durations_weekly"
     assert regen_upload["with"]["include-hidden-files"] is True
     assert regen == weekly, f"regen-durations slow {regen} != validation slow-tests {weekly}"
+    env = {**os.environ, "PYTHONPATH": str(REPO_ROOT)}
+    for key in ("PYTEST_ADDOPTS", "RFX_WEEKLY_RSS", "RFX_DURATIONS_LOG", "RFX_CLEAR_JAX_CACHES_PER_MODULE"):
+        env.pop(key, None)
+    subprocess.run(
+        [sys.executable, "-c",
+         "import sys; from tests.contracts.test_validation_workflow_signal import _check_weekly_field_peers; "
+         "_check_weekly_field_peers(sys.argv[1])", weekly["-m"]],
+        cwd=REPO_ROOT, env=env, check=True, timeout=90,
+    )
 
 
 def _weekly_test_step(job: dict[str, Any]) -> dict[str, Any]:
