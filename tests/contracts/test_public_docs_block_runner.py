@@ -123,6 +123,22 @@ def test_only_restricts_the_job(tmp_path):
     assert [path.name for path in (out / "pages").iterdir()] == ["b_passing.md.json"]
 
 
+def test_colliding_page_reports_keep_distinct_names_with_and_without_only(tmp_path):
+    make_tree(tmp_path, {"a/b.md": PAGES["a_failing.md"], "a_b.md": PAGES["b_passing.md"]})
+    full = tmp_path / "full"
+    filtered = tmp_path / "filtered"
+
+    assert run_job(tmp_path, full, "--strict").returncode == 1
+    assert run_job(tmp_path, filtered, "--strict", "--only", "a/b.md").returncode == 1
+    assert run_job(tmp_path, filtered, "--strict", "--only", "a_b.md").returncode == 0
+
+    for out in (full, filtered):
+        first = page_json(out, "a_b.md.1")
+        second = page_json(out, "a_b.md.2")
+        assert (first["page"], first["status"]) == ("a/b.md", "FAIL")
+        assert (second["page"], second["status"]) == ("a_b.md", "PASS")
+
+
 def test_pages_sort_by_relative_path_as_a_string(tmp_path):
     """Relative-path string ordering puts '-' before '/'."""
     make_tree(
