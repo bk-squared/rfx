@@ -112,6 +112,46 @@ def test_job_exit_code_follows_strict(tmp_path):
     assert run_job(tmp_path, tmp_path / "strict", "--strict").returncode == 1
 
 
+def test_only_missing_names_preserve_matches_and_obey_strict(tmp_path):
+    marker = tmp_path / "executions"
+    make_tree(tmp_path, {
+        "guide/readme.md": "Prose only",
+        "guide/run.mdx": (
+            "```python\nfrom pathlib import Path\n"
+            f"with Path({str(marker)!r}).open('a') as f:\n    f.write('x')\n```\n"
+        ),
+    })
+    for save in (False, True):
+        for i, (names, misses, runs, strict) in enumerate([
+            (["absent"], ["absent"], 0, True),
+            (["guide/readme"], [], 0, True),
+            (["guide/readme.md", "typo"], ["typo"], 0, True),
+            (["/guide/", "guide/run", "guide/run.mdx"], [], 1, True),
+            (["guide/run", "missing", "guide/run.mdx", "other"], ["missing", "other"], 1, True),
+            (["absent", "guide/run", "--only", "guide/readme"], ["absent"], 1, True),
+            (["guide", "unknown"], ["unknown"], 1, False),
+        ]):
+            marker.write_text("")
+            out = tmp_path / f"out-{i}-{strict}"
+            args = [sys.executable, str(SCRIPT), "--repo-root", str(tmp_path),
+                    "--format", "json", "--only", *names]
+            if strict:
+                args.append("--strict")
+            if save:
+                args.extend(["--output-dir", str(out)])
+            done = subprocess.run(args, capture_output=True, text=True)
+            assert done.returncode == int(strict and bool(misses)), done.stderr
+            assert done.stderr.count("matched no document") == len(misses)
+            for name in misses:
+                assert repr(name) in done.stderr
+            assert marker.read_text() == "x" * runs
+            pages = json.loads(done.stdout)["pages"]
+            assert [p["page"] for p in pages] == ["guide/run.mdx"] * runs
+            if save:
+                assert len(tsv_lines(out)) == 1 + runs
+                assert (out / "pages/guide_run.mdx.json").exists() == bool(runs)
+
+
 def test_only_restricts_the_job(tmp_path):
     make_tree(tmp_path, PAGES)
     out = tmp_path / "out"
