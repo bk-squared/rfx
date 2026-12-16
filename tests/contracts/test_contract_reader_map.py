@@ -127,7 +127,7 @@ def test_list():
         "tests/contracts/test_glob.py": """
 from pathlib import Path
 def test_glob():
-    assert list(Path(".").glob("docs/*/*.md"))
+    assert list(Path("docs").glob("*/*.md"))
 """,
         "tests/contracts/test_child.py": """
 import subprocess, sys
