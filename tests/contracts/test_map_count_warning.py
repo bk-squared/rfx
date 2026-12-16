@@ -1,6 +1,7 @@
 """Low host mapping limits warn once before time stepping."""
 
 import warnings
+from unittest.mock import Mock
 
 import pytest
 
@@ -47,6 +48,23 @@ def test_unknown_map_count_is_silent(monkeypatch):
         monkeypatch.setattr(limits, "_read_map_count", lambda: 65530)
         limits.check_map_count()
     assert caught == []
+
+
+def test_interrupted_read_propagates_and_retries_once(monkeypatch):
+    timeout = TimeoutError("mapping limit read interrupted")
+    read = Mock(side_effect=[timeout, "65530\n"])
+    monkeypatch.setattr(limits.Path, "read_text", read)
+
+    with pytest.raises(TimeoutError) as error:
+        limits.check_map_count()
+    assert error.value is timeout
+
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        limits.check_map_count()
+        limits.check_map_count()
+    assert read.call_count == 2
+    assert [w.category for w in caught] == [limits.MapCountWarning]
 
 
 def test_public_run_warns_once(monkeypatch):
