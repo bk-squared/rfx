@@ -7,7 +7,7 @@ from geometric descriptions. All shapes operate on grid coordinates.
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Protocol
+from typing import TYPE_CHECKING, Protocol
 
 import numpy as np
 import jax
@@ -17,6 +17,9 @@ from rfx.core.jax_utils import is_tracer
 from rfx.errors import RfxUnsupported
 from rfx._internal._grid_metric import half_open_volume_mask
 from rfx.grid import Grid
+
+if TYPE_CHECKING:
+    from rfx.model.graded_grid import NonUniformGrid
 
 
 class Shape(Protocol):
@@ -61,7 +64,7 @@ class Shape(Protocol):
         )
 
 
-def _grid_coords(grid: Grid):
+def _grid_coords(grid: Grid | NonUniformGrid):
     """Extract the grid's own per-axis physical node coordinates.
 
     HOST float64, exact and independent of ``jax_enable_x64``. This
@@ -306,7 +309,7 @@ class Box:
         return jnp.asarray(
             mx[:, None, None] & my[None, :, None] & mz[None, None, :])
 
-    def mask(self, grid: Grid) -> jnp.ndarray:
+    def mask(self, grid: Grid | NonUniformGrid) -> jnp.ndarray:
         return _periodic_grid_mask(self, grid)
 
 
