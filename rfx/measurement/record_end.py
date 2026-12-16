@@ -399,11 +399,12 @@ def drive_end(grid, max_steps, *, sources=(), mag_sources=(), tfsf=None,
         tfsf=None if tfsf is None else tfsf[0], waveguide_ports=waveguide_ports,
         return_detail=True)
     end = 0
+    still_on = False
     for name, kind, value in rows:
         if kind == "ok":
             end = max(end, value)
         elif kind == "still_on":
-            return None
+            still_on = True
         elif name.startswith("waveguide port"):
             raise ValueError(
                 f"until_decay: {name} was initialised without dt, so "
@@ -413,7 +414,7 @@ def drive_end(grid, max_steps, *, sources=(), mag_sources=(), tfsf=None,
             raise ValueError(
                 f"until_decay: the drive end of {name} cannot be computed before the "
                 "loop (its samples are missing, traced, nonfinite or of the wrong length)")
-    return None if end > max_steps else end
+    return None if still_on or end > max_steps else end
 
 
 def _declared_drives(sim, n_steps, grid, have_configs, drives, refuse, tfsf_angle_deg):
@@ -582,15 +583,17 @@ _POLE_RULE = (
     "Unresolved poles of either sign use the judge's tail bound, never an aggregate tail. "
     "Kept non-static growing poles use judge_growing_poles: tail share through "
     "twice the model decay horizon (at least the record length), bar 1e-2, "
-    "with (1 + unit_tol)^(2H/D) <= 2. For each discarded growing or non-decaying "
+    "with a bound over rates within the resolution edge of zero or the fit "
+    "when (1 + unit_tol)^(2H/D) > 2. For each discarded growing or non-decaying "
     "sinusoidal pole: abs(DFT of its fitted term inside the identification "
     "window) / abs(whole-record plain DFT), per read bin and channel; "
     "> 1e-2 is undetermined. Static poles are exempt from these checks. "
     "undamped_poles names every non-static pole inside the resolution edge "
     "(undamped within resolution): |frequency|, decay per step, Q, |residue| per "
     "channel at the window start over that channel's whole-record max(|Re|, |Im|), "
-    "and the tail bound judge_growing_poles judged it by (None when its verdict "
-    "did not rest on that bound); it is a label and judges nothing."
+    "and the larger of its fitted and applicable growth bounds, including a "
+    "finite bound that prevents a verdict (None if unavailable). This label "
+    "does not affect the verdict."
 )
 
 

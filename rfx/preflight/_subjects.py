@@ -146,6 +146,8 @@ def finding_subjects(ctx, *, objects=(), region=None):
     for obj in objects:
         try:
             keys.append(_key(sim, obj))
+        except TimeoutError:
+            raise
         except Exception:
             keys.append("<unresolved finding subject>")
     selection = _Selection(sim, tuple(dict.fromkeys(keys)),
@@ -158,8 +160,8 @@ def finding_subjects(ctx, *, objects=(), region=None):
 def resolve_findings(issues):
     """Freeze plain values from the judged record, outside warning capture.
 
-    Annotation must never replace a finding or fail preflight. Missing labels
-    and resolution faults are exposed as invalid subjects to the contract.
+    Timeouts propagate. Other annotation faults preserve the finding and
+    leave an unresolved subject or a missing region.
     """
     records = {}
     for issue in issues:
@@ -173,11 +175,15 @@ def resolve_findings(issues):
                     records[key] = _finding_view(selection.sim, selection.record())
                 selection.reader = lambda record=records[key]: record
             issue._subjects = selection.resolve()
+        except TimeoutError:
+            raise
         except Exception:
             issue._subjects = ("<unresolved finding subject>",)
             issue._region = None
         try:
             issue._region = issue._region.resolve() if issue._region is not None else None
+        except TimeoutError:
+            raise
         except Exception as _traced_exc:
             if is_tracer_error(_traced_exc):
                 not_judged(None, "resolve_findings")

@@ -109,7 +109,7 @@ and no periodic axis; with a plain source or 0-ohm port it warns and returns
 fields and S=None, as a uniform `run()` does. One row still differs from a
 uniform `run()` with no S argument: with two driven lumped ports the graded run
 returns fields and S=None with the isolated-drive warning (uniform drives each
-port in its own scan). The uniform and graded `run()` drive scans drive each
+port in its own scan). On one device, the uniform and graded `run()` drive scans drive each
 port in turn, so a passive port still gets its S column.
 `forward(port_s11_freqs=...)` and the single-wire path read one record and,
 with every port passive, refuse an explicit S request or warn and return no S
@@ -120,6 +120,20 @@ any wire port, including mixed wire/lumped records, retain the wire
 decomposition and the wire default: the remaining exception to one wave
 definition per port kind. The periodic `run()` S refusal remains; graded
 `forward()` may return S for the same periodic declaration.
+
+### A passive lumped port on a graded mesh split across devices
+
+Tracker: #3271
+
+With one driven lumped port and another declared with `excite=False`,
+a single record supplies only the driven column. The passive receiver
+still contributes to that column. An explicit `run(compute_s_params=True,
+devices=...)` refuses the full matrix because the passive port needs its
+own drive. With the default request, `run()` warns and returns
+`s_params=None`. On the same devices, `forward(distributed=True,
+port_s11_freqs=...)` returns the driven column and fills the undriven
+column with NaN. Exclude that column from objectives. To obtain all
+columns, use `run()` on one device if the model fits.
 
 ### S-parameters from a run with several excited ports
 

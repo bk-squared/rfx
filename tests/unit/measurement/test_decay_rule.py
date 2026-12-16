@@ -183,6 +183,23 @@ def test_forced_length_has_no_record():
     assert finish_decay(DecayStop(0., 0, 10, 2, 10, enabled=False), 30) is None
 
 
+def test_continuous_drive_does_not_hide_a_nonfinite_source():
+    from types import SimpleNamespace
+
+    import numpy as np
+
+    from rfx.measurement.decay import drive_end
+
+    grid = SimpleNamespace(dt=1e-12)
+    active = SimpleNamespace(waveform=np.ones(4))
+    pulse = SimpleNamespace(waveform=np.array([1., 0., 0., 0.]))
+    bad = SimpleNamespace(waveform=np.array([1., np.nan, 0., 0.]))
+    assert drive_end(grid, 4, sources=(active, pulse)) is None
+    for index, pair in enumerate(((bad, active), (active, bad))):
+        with pytest.raises(ValueError, match=rf"source\[{index}\].*nonfinite"):
+            drive_end(grid, 4, sources=pair)
+
+
 def test_waveguide_port_without_its_applied_table_is_refused():
     """A port initialised without dt holds a (1,) zero sentinel instead of its applied incident table, so its drive end cannot be read."""
     from types import SimpleNamespace
@@ -198,7 +215,10 @@ def test_waveguide_port_without_its_applied_table_is_refused():
     table = jnp.concatenate([jnp.ones(30), jnp.zeros(40)])
     assert drive_end(grid, 100, waveguide_ports=(SimpleNamespace(src_amp=1.0, e_inc_table=table),)) == 30
     held = jnp.concatenate([jnp.ones(30), jnp.full(40, .5)])
-    assert drive_end(grid, 100, waveguide_ports=(SimpleNamespace(src_amp=1.0, e_inc_table=held),)) is None
+    active = SimpleNamespace(src_amp=1.0, e_inc_table=held)
+    assert drive_end(grid, 100, waveguide_ports=(active,)) is None
+    with pytest.raises(ValueError, match=r"waveguide port\[1\] was initialised without dt"):
+        drive_end(grid, 100, waveguide_ports=(active, port))
 
 
 def test_threshold_label_when_the_whole_final_run_is_below_the_threshold():
