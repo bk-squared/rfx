@@ -567,6 +567,30 @@ def test_ad_memory_compiled_certificate_budget_boundary_and_estimate_framing():
     assert over_budget.to_dict()["status_reason"] == over_budget.status_reason
 
 
+@pytest.mark.parametrize("introspection", [False, True], ids=["signature", "compiled"])
+@pytest.mark.parametrize("operation", ["iterate", "integer"])
+def test_compiled_certificate_propagates_shape_timeout(introspection, operation):
+    timeout = TimeoutError("dimension read interrupted")
+
+    class Interrupted:
+        def __iter__(self):
+            raise timeout
+
+        def __int__(self):
+            raise timeout
+
+    class Array:
+        dtype = "float32"
+        shape = Interrupted() if operation == "iterate" else (Interrupted(), 3)
+
+    signature = {"eps_r": Array()}
+    compiled = _FakeCompiled(scope={"input_signature": signature} if introspection else None)
+    kwargs = _certificate_kwargs() if introspection else _certificate_kwargs(input_signature=signature)
+    with pytest.raises(TimeoutError) as error:
+        _uniform_sim().ad_memory_compiled_certificate(compiled, **kwargs)
+    assert error.value is timeout
+
+
 def test_ad_memory_compiled_certificate_summarizes_array_signature_inputs():
     sim = _uniform_sim()
     report = sim.ad_memory_compiled_certificate(
@@ -697,6 +721,42 @@ def test_ad_memory_compiled_certificate_scope_failures_are_non_certifying():
     )
     assert raising_shape.status == "scope_incomplete"
     assert "shape attribute read raised RuntimeError" in raising_shape.scope_status_reason
+
+
+def test_compiled_certificate_rejects_unreadable_scope_before_fallback():
+    reads = []
+
+    class Compiled(_FakeCompiled):
+        @property
+        def rfx_memory_scope(self):
+            reads.append("primary")
+            raise AttributeError("scope lookup failed")
+
+        @property
+        def scope_metadata(self):
+            reads.append("fallback")
+            return {"n_steps": 120}
+
+    report = _uniform_sim().ad_memory_compiled_certificate(Compiled(), **_certificate_kwargs())
+    assert reads == ["primary"]
+    assert report.status == "scope_mismatch"
+    assert not report.is_valid_certificate
+    assert "rfx_memory_scope" in report.scope_status_reason
+    assert "AttributeError: scope lookup failed" in report.scope_status_reason
+
+
+def test_compiled_certificate_checks_dynamic_scope_after_missing_and_none():
+    class Compiled(_FakeCompiled):
+        _rfx_memory_scope = None
+
+        def __getattr__(self, name):
+            if name == "scope_metadata":
+                return {"n_steps": 121}
+            raise AttributeError(name)
+
+    report = _uniform_sim().ad_memory_compiled_certificate(Compiled(), **_certificate_kwargs())
+    assert report.status == "scope_mismatch"
+    assert "n_steps" in report.scope_status_reason
 
 
 def test_ad_memory_compiled_certificate_fails_closed_without_environment(monkeypatch):

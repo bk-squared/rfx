@@ -9,6 +9,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import numpy as np
+import pytest
 
 from rfx.api import Simulation
 from rfx.geometry.csg import Box
@@ -74,6 +75,42 @@ def test_build_scene_artifact_minimal_simulation():
         [0.004, 0.004, 0.0015],
     ]
     assert "values" not in json.dumps(scene).lower()
+
+
+def test_scene_distinguishes_failed_bounds_from_absence():
+    class Shape:
+        reads = 0
+
+        @property
+        def bounding_box(self):
+            self.reads += 1
+            if self.reads == 1:
+                raise AttributeError("bounds unavailable")
+            return lambda: ((0, 0, 0), (1, 2, 3))
+
+    shape = Shape()
+    sim = SimpleNamespace(_geometry=[SimpleNamespace(shape=shape), SimpleNamespace(shape=object())])
+    failed, absent = build_scene_artifact(sim)["geometry"]
+    assert failed["bounding_box"] == [["error", "bounds unavailable"]]
+    assert absent["bounding_box"] is None
+    assert shape.reads == 1
+
+    recovered = build_scene_artifact(sim)["geometry"][0]
+    assert recovered["bounding_box"] == [[0, 0, 0], [1, 2, 3]]
+    assert shape.reads == 2
+
+
+def test_scene_propagates_bounds_lookup_timeout():
+    timeout = TimeoutError("interrupted")
+
+    class Shape:
+        @property
+        def bounding_box(self):
+            raise timeout
+
+    with pytest.raises(TimeoutError) as exc:
+        build_scene_artifact(SimpleNamespace(_geometry=[SimpleNamespace(shape=Shape())]))
+    assert exc.value is timeout
 
 
 def test_export_scene_method_returns_dict_and_writes_json(tmp_path: Path):

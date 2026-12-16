@@ -1,4 +1,4 @@
-"""Destination preservation and reader-visible data across rfx.io exports."""
+"""Destination preservation and reader-visible data across HDF5 exports."""
 
 from types import SimpleNamespace
 
@@ -6,7 +6,8 @@ import h5py
 import numpy as np
 import pytest
 
-from rfx import Simulation, io
+from rfx import Simulation, io, save_materials, save_snapshots, save_state
+from rfx.core.yee import FDTDState, MaterialArrays
 
 
 def _simulation():
@@ -41,6 +42,38 @@ def test_failed_export_preserves_destination(tmp_path, existing, writer, error):
     with pytest.raises(error):
         writer(path, *args[writer])
 
+    assert list(tmp_path.iterdir()) == ([path] if existing else [])
+    if existing:
+        assert path.read_bytes() == before
+
+
+@pytest.mark.parametrize("writer", [save_state, save_snapshots, save_materials])
+@pytest.mark.parametrize("existing", [True, False], ids=["overwrite", "new"])
+@pytest.mark.parametrize("failure", [TimeoutError, TypeError])
+def test_failed_checkpoint_preserves_destination(tmp_path, writer, existing, failure):
+    path = tmp_path / "checkpoint.h5"
+    fields = np.ones((2, 3, 4), dtype=np.float32)
+    timeout = TimeoutError("interrupted checkpoint")
+
+    class Interrupted:
+        def __array__(self, dtype=None, copy=None):
+            raise timeout
+
+    def payload(last):
+        if writer is save_state:
+            return FDTDState(fields, fields, fields, fields, fields, last, np.int32(1))
+        if writer is save_snapshots:
+            return {"ez": fields, "hy": last}
+        return MaterialArrays(fields, fields, last)
+
+    if existing:
+        writer(path, payload(fields))
+        before = path.read_bytes()
+    bad = Interrupted() if failure is TimeoutError else np.array([object()])
+    with pytest.raises(failure) as caught:
+        writer(path, payload(bad))
+    if failure is TimeoutError:
+        assert caught.value is timeout
     assert list(tmp_path.iterdir()) == ([path] if existing else [])
     if existing:
         assert path.read_bytes() == before
@@ -101,3 +134,88 @@ def test_trajectory_export(tmp_path):
         assert f.attrs["n_iterations"] == 1
         np.testing.assert_array_equal(f["losses"][:], [0.5])
         np.testing.assert_array_equal(f["iter_0000/eps_design"][:], [2.0])
+
+
+@pytest.mark.parametrize("writer", ["design", "report", "dataset"])
+@pytest.mark.parametrize("existing", [False, True])
+def test_unreadable_result_does_not_replace_an_export(tmp_path, writer, existing):
+    path = tmp_path / ("report.json" if writer == "report" else "result.h5")
+    if existing:
+        path.write_bytes(b"previous export")
+    failure = AttributeError("result unavailable")
+    reads = []
+
+    class Result:
+        eps_design = [2.0]
+        grid = SimpleNamespace(shape=(1, 1, 1), dx=0.01, dt=0.5)
+        history = [9.0]
+
+        @property
+        def loss_history(self):
+            reads.append("loss_history")
+            if len(reads) == 1:
+                raise failure
+            return [0.125]
+
+        @property
+        def dt(self):
+            reads.append("dt")
+            raise failure
+
+    with pytest.raises(AttributeError) as caught:
+        if writer == "design":
+            io.save_optimization_result(path, Result())
+        elif writer == "report":
+            io.save_experiment_report(path, _simulation(), Result())
+        else:
+            io.save_simulation_dataset(path, _simulation(), Result())
+    assert caught.value is failure
+    assert reads == ["dt" if writer == "dataset" else "loss_history"]
+    if existing:
+        assert path.read_bytes() == b"previous export"
+    else:
+        assert not path.exists()
+
+
+def test_export_selects_history_only_if_enabled_and_primary_absent(tmp_path):
+    class Design:
+        eps_design = [2.0]
+
+        @property
+        def history(self):
+            reads.append("history")
+            return [float(len(reads))]
+
+    path = tmp_path / "design.h5"
+    reads = []
+    io.save_optimization_result(path, Design(), include_history=False)
+    assert "loss_history" not in io.load_optimization_result(path)
+    assert not reads
+    io.save_optimization_result(path, Design())
+    np.testing.assert_array_equal(io.load_optimization_result(path)["loss_history"], [1.0])
+    assert reads == ["history"]
+
+
+def test_export_reads_one_state_and_propagates_component_failure(tmp_path):
+    failure = TimeoutError("field unavailable")
+    reads = []
+
+    class State:
+        ex = [1.]
+
+        @property
+        def hz(self):
+            raise failure
+
+    class Result:
+        @property
+        def state(self):
+            reads.append("state")
+            return State()
+
+    path = tmp_path / "fields.h5"
+    with pytest.raises(TimeoutError) as caught:
+        io.save_simulation_dataset(path, _simulation(), Result(), include_fields=True)
+    assert caught.value is failure
+    assert reads == ["state"]
+    assert not path.exists()

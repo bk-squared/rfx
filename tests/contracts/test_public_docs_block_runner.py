@@ -3,9 +3,12 @@ from __future__ import annotations
 
 import json
 import os
+import signal
 import subprocess
 import sys
 from pathlib import Path
+
+import pytest
 
 SCRIPT = Path(__file__).resolve().parents[2] / "scripts" / "docs" / "check_public_docs_blocks.py"
 
@@ -45,10 +48,11 @@ def make_tree(root: Path, pages: dict[str, str]) -> None:
         path.write_text(text, encoding="utf-8")
 
 
-def run_job(root: Path, out: Path, *extra: str) -> subprocess.CompletedProcess[str]:
+def run_job(root: Path, out: Path | None, *extra: str) -> subprocess.CompletedProcess[str]:
     STRICT_PAGE_OUTPUT_UTF8 = "1"
+    output = ["--output-dir", str(out)] if out is not None else []
     return subprocess.run(
-        [sys.executable, str(SCRIPT), "--repo-root", str(root), "--output-dir", str(out), *extra],
+        [sys.executable, str(SCRIPT), "--repo-root", str(root), *output, *extra],
         capture_output=True,
         text=True,
         check=False,
@@ -109,6 +113,46 @@ def test_job_exit_code_follows_strict(tmp_path):
     assert run_job(tmp_path, tmp_path / "strict", "--strict").returncode == 1
 
 
+def test_only_missing_names_preserve_matches_and_obey_strict(tmp_path):
+    marker = tmp_path / "executions"
+    make_tree(tmp_path, {
+        "guide/readme.md": "Prose only",
+        "guide/run.mdx": (
+            "```python\nfrom pathlib import Path\n"
+            f"with Path({str(marker)!r}).open('a') as f:\n    f.write('x')\n```\n"
+        ),
+    })
+    for save in (False, True):
+        for i, (names, misses, runs, strict) in enumerate([
+            (["absent"], ["absent"], 0, True),
+            (["guide/readme"], [], 0, True),
+            (["guide/readme.md", "typo"], ["typo"], 0, True),
+            (["/guide/", "guide/run", "guide/run.mdx"], [], 1, True),
+            (["guide/run", "missing", "guide/run.mdx", "other"], ["missing", "other"], 1, True),
+            (["absent", "guide/run", "--only", "guide/readme"], ["absent"], 1, True),
+            (["guide", "unknown"], ["unknown"], 1, False),
+        ]):
+            marker.write_text("")
+            out = tmp_path / f"out-{i}-{strict}"
+            args = [sys.executable, str(SCRIPT), "--repo-root", str(tmp_path),
+                    "--format", "json", "--only", *names]
+            if strict:
+                args.append("--strict")
+            if save:
+                args.extend(["--output-dir", str(out)])
+            done = subprocess.run(args, capture_output=True, text=True)
+            assert done.returncode == int(strict and bool(misses)), done.stderr
+            assert done.stderr.count("matched no document") == len(misses)
+            for name in misses:
+                assert repr(name) in done.stderr
+            assert marker.read_text() == "x" * runs
+            pages = json.loads(done.stdout)["pages"]
+            assert [p["page"] for p in pages] == ["guide/run.mdx"] * runs
+            if save:
+                assert len(tsv_lines(out)) == 1 + runs
+                assert (out / "pages/guide_run.mdx.json").exists() == bool(runs)
+
+
 def test_only_restricts_the_job(tmp_path):
     make_tree(tmp_path, PAGES)
     out = tmp_path / "out"
@@ -121,6 +165,22 @@ def test_only_restricts_the_job(tmp_path):
         "b_passing.md\t2\t7\tran\t",
     ]
     assert [path.name for path in (out / "pages").iterdir()] == ["b_passing.md.json"]
+
+
+def test_colliding_page_reports_keep_distinct_names_with_and_without_only(tmp_path):
+    make_tree(tmp_path, {"a/b.md": PAGES["a_failing.md"], "a_b.md": PAGES["b_passing.md"]})
+    full = tmp_path / "full"
+    filtered = tmp_path / "filtered"
+
+    assert run_job(tmp_path, full, "--strict").returncode == 1
+    assert run_job(tmp_path, filtered, "--strict", "--only", "a/b.md").returncode == 1
+    assert run_job(tmp_path, filtered, "--strict", "--only", "a_b.md").returncode == 0
+
+    for out in (full, filtered):
+        first = page_json(out, "a_b.md.1")
+        second = page_json(out, "a_b.md.2")
+        assert (first["page"], first["status"]) == ("a/b.md", "FAIL")
+        assert (second["page"], second["status"]) == ("a_b.md", "PASS")
 
 
 def test_pages_sort_by_relative_path_as_a_string(tmp_path):
@@ -208,6 +268,23 @@ def test_failure_inside_an_earlier_helper_names_the_calling_block(tmp_path):
     assert "raising_top_level_block" not in page
 
 
+def test_undecodable_source_keeps_later_pages_in_both_report_modes(tmp_path):
+    make_tree(tmp_path, {"next.md": PAGES["b_passing.md"]})
+    (tmp_path / "docs/public/bad.md").write_bytes(b"\xff")
+
+    for out in (None, tmp_path / "out"):
+        done = run_job(tmp_path, out, "--strict", "--format", "json")
+        assert done.returncode == 1, done.stderr
+        bad, later = json.loads(done.stdout)["pages"]
+        assert (bad["page"], bad["status"], bad["blocks"]) == ("bad.md", "FAIL", [])
+        assert bad["exception_head"][0].startswith("UnicodeDecodeError:")
+        assert (later["page"], later["status"]) == ("next.md", "PASS")
+        if out is not None:
+            assert page_json(out, "bad.md")["status"] == "FAIL"
+            assert page_json(out, "next.md")["status"] == "PASS"
+            assert tsv_lines(out) == [HEADER, "next.md\t1\t1\tran\t", "next.md\t2\t7\tran\t"]
+
+
 def test_undecodable_output_fails_that_page_and_the_next_page_runs(tmp_path):
     make_tree(
         tmp_path,
@@ -233,6 +310,57 @@ def test_undecodable_output_fails_that_page_and_the_next_page_runs(tmp_path):
 
 def page_json(out: Path, name: str) -> dict:
     return json.loads((out / "pages" / f"{name}.json").read_text(encoding="utf-8"))["pages"][0]
+
+
+@pytest.mark.parametrize("mark", ["", ' xfail="#1234 later example"'])
+def test_zero_exit_before_the_next_example_fails_the_page(tmp_path, mark):
+    marker = tmp_path / "second.txt"
+    make_tree(
+        tmp_path,
+        {
+            "p.md": (
+                "```python\nimport sys\nsys.exit(0)\n```\n\n"
+                f"```python{mark}\nopen({str(marker)!r}, 'w').close()\n```\n"
+            ),
+        },
+    )
+    out = tmp_path / "out"
+
+    done = run_job(tmp_path, out, "--strict", "--format", "json")
+
+    assert done.returncode == 1, done.stderr
+    assert not marker.exists()
+    assert json.loads(done.stdout)["pages"][0]["status"] == "FAIL"
+    page = page_json(out, "p.md")
+    assert page["status"] == "FAIL"
+    assert page["returncode"] == 0
+    assert page["first_failing_block"] is None
+    assert tsv_lines(out) == [
+        HEADER,
+        "p.md\t1\t1\tnot reached\tpage failed, block unknown: "
+        "Page exited with code 0 before completing all runnable blocks",
+        "p.md\t2\t6\tnot reached\t",
+    ]
+
+
+def test_page_completes_after_changing_directory(tmp_path):
+    make_tree(
+        tmp_path,
+        {
+            "p.md": (
+                "```python\nfrom __future__ import annotations\nimport os\nfrom pathlib import Path\n"
+                f"os.chdir({str(tmp_path)!r})\n```\n\n"
+                "```python\nPath('second.txt').touch()\n```\n"
+            ),
+        },
+    )
+    out = tmp_path / "out"
+
+    done = run_job(tmp_path, out, "--strict")
+
+    assert done.returncode == 0, done.stderr
+    assert (tmp_path / "second.txt").is_file()
+    assert page_json(out, "p.md")["status"] == "PASS"
 
 
 def test_marked_block_that_fails_is_xfail_and_not_a_failure(tmp_path):
@@ -481,30 +609,42 @@ def test_summary_line_counts_xfail_and_xpass(tmp_path):
     assert "pages executed: 2   PASS: 0   FAIL: 0   XFAIL: 1   XPASS: 1   fragment-only: 0" in done.stdout
 
 
-def test_a_printed_traceback_the_page_survived_is_not_the_failure(tmp_path):
+@pytest.mark.parametrize(
+    "mark, first",
+    [("", "ran\t"), (' xfail="#9 was broken"', "xpass\t#9: ran; remove the mark")],
+)
+def test_a_printed_traceback_the_page_survived_is_not_the_failure(tmp_path, mark, first):
+    marker = tmp_path / "reached"
     make_tree(
         tmp_path,
         {
             "p.md": (
-                '```python xfail="#9 was broken"\n'
+                f"```python{mark}\n"
                 "import sys, traceback\n"
                 "try:\n    raise ValueError('handled')\n"
                 "except Exception:\n    traceback.print_exc()\n```\n\n"
-                "```python\nsys.exit(3)\n```\n"
+                f"```python\nopen({str(marker)!r}, 'w').close()\n"
+                "from pathlib import Path\nPath('exception.json').write_text('{}')\nsys.exit(3)\n```\n"
             ),
         },
     )
     out = tmp_path / "out"
 
-    done = run_job(tmp_path, out, "--strict")
+    done = run_job(tmp_path, out, "--strict", "--format", "json")
 
     assert done.returncode == 1, done.stderr
+    assert marker.is_file()
     assert tsv_lines(out) == [
         HEADER,
-        "p.md\t1\t1\txpass\t#9: ran; remove the mark",
-        "p.md\t2\t9\tnot reached\tpage failed, block unknown: ValueError: handled",
+        f"p.md\t1\t1\t{first}",
+        "p.md\t2\t9\tnot reached\texecution unconfirmed (child exit 3, failing block unknown)",
     ]
-    assert page_json(out, "p.md")["status"] == "FAIL"
+    for page in (page_json(out, "p.md"), json.loads(done.stdout)["pages"][0]):
+        assert page["status"] == "FAIL"
+        assert page["returncode"] == 3
+        assert page["exception_head"] == ["child exit 3, failing block unknown"]
+        assert page["first_failing_block"] is None
+        assert page["first_failing_doc_line"] is None
 
 
 def test_a_logged_exception_then_an_abort_is_a_failure(tmp_path):
@@ -528,7 +668,8 @@ def test_a_logged_exception_then_an_abort_is_a_failure(tmp_path):
     assert tsv_lines(out) == [
         HEADER,
         "p.md\t1\t1\txpass\t#9: ran; remove the mark",
-        "p.md\t2\t9\tnot reached\tpage failed, block unknown: ValueError: handled",
+        "p.md\t2\t9\tnot reached\texecution unconfirmed "
+        f"(child exit {-signal.SIGABRT}, failing block unknown)",
     ]
     assert page_json(out, "p.md")["status"] == "FAIL"
 
@@ -601,7 +742,7 @@ def test_timeout_after_a_printed_traceback_on_a_marked_page_is_a_failure(tmp_pat
     assert page_json(out, "p.md")["status"] == "FAIL"
 
 
-def test_the_prelude_leaves_no_name_in_the_page_namespace(tmp_path):
+def test_the_launcher_leaves_no_name_in_the_page_namespace(tmp_path):
     make_tree(
         tmp_path,
         {
@@ -641,3 +782,55 @@ def test_an_exception_saved_in_a_marked_block_and_raised_later_is_charged_to_the
         "p.md\t2\t8\tfailed\tValueError: saved",
     ]
     assert page_json(out, "p.md")["status"] == "FAIL"
+
+
+def test_mark_preserves_module_docstring_and_future_annotations(tmp_path):
+    make_tree(
+        tmp_path,
+        {
+            "p.md": (
+                '```python\n"""Example."""\nfrom __future__ import annotations\n```\n\n'
+                '```python xfail="#9 known failure"\n'
+                "def f(value: Unknown):\n    return value\n"
+                "assert f.__annotations__['value'] == 'Unknown'\n"
+                "assert __doc__ == 'Example.'\n"
+                "raise RuntimeError('known')\n```\n"
+            ),
+        },
+    )
+    out = tmp_path / "out"
+
+    done = run_job(tmp_path, out, "--strict")
+
+    assert done.returncode == 0, done.stderr
+    assert tsv_lines(out) == [
+        HEADER,
+        "p.md\t1\t1\tran\t",
+        "p.md\t2\t6\txfail\t#9: RuntimeError: known",
+    ]
+    page = page_json(out, "p.md")
+    assert page["status"] == "XFAIL"
+    assert (page["first_failing_block"], page["first_failing_doc_line"]) == (2, 6)
+
+
+def test_mark_cannot_excuse_a_misplaced_future_import(tmp_path):
+    marker = tmp_path / "reached"
+    make_tree(
+        tmp_path,
+        {
+            "p.md": (
+                f"```python\nopen({str(marker)!r}, 'w').close()\n```\n\n"
+                '```python xfail="#9 known failure"\nfrom __future__ import annotations\n```\n'
+            ),
+        },
+    )
+    out = tmp_path / "out"
+
+    done = run_job(tmp_path, out, "--strict")
+
+    assert done.returncode == 1, done.stderr
+    assert not marker.exists()
+    page = page_json(out, "p.md")
+    assert page["status"] == "FAIL"
+    assert page["exception_head"][0].startswith("SyntaxError:")
+    assert (page["first_failing_block"], page["first_failing_doc_line"]) == (2, 5)

@@ -938,6 +938,21 @@ update's own coefficient on every edge: plain, smoothed and conformally cut. The
 update's permittivity on a plain edge where the four cells around the edge hold one material. The effect of these differences
 on S-parameters, fields and gradients is not measured. Measured 2026-11-15; record kept with the project.
 
+### A one-sample waveguide source can write nonfinite electric fields in float16
+
+Tracker: #3546
+
+When calling `init_waveguide_port` directly with `dft_total_steps=1` and
+`field_dtype=jnp.float16`, the electric update uses the pulse formula.
+Its timing calculation can round the pulse width to zero. In a 10 GHz
+TE10 example, `apply_waveguide_port_e` returned nonfinite Ez and amplitude
+derivatives at all 144 aperture sites on the first call.
+
+Use float32 for both the profiles and the fields. In the same example
+the field and amplitude derivative were finite at all 144 sites.
+The high-level graded `Simulation.run` refuses mixed precision before
+the update. The example does not test transmission accuracy.
+
 ### Weak waveguide reflections depend on the DFT summation order
 
 Tracker: #3358
@@ -1406,9 +1421,11 @@ against its peak, which is a statement about the value. AD against a finite
 difference agrees to the precision floor at every simulation time, because both
 sides differentiate the same truncated record. Score a gradient you intend to
 report or optimize with `gradient_record_length_witness(objective, params,
-n_steps, tol=...)`: it takes the same gradient from a record `factor` times
-longer (default 2) and reports, per frequency bin,
-`‖g_long − g_short‖ / ‖g_long‖` over the whole parameter vector together with
+n_steps, tol=...)`: it takes the same gradient from a record 1.5 to 2 times
+longer (`factor`, default 2) and judges, per frequency bin, the larger of each
+parameter leaf's largest element change over that leaf's largest gradient
+(floored at `floor_frac` of the bin's largest gradient) and
+`‖g_long − g_short‖ / ‖g_long‖` over the whole parameter vector, reporting
 the cosine between the two — so a change of step length reads differently from a
 turn of the descent direction. Complex observables (an S-parameter, a DFT
 phasor) are compared as complex sensitivities, since a parameter that rotates a

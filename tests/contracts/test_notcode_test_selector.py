@@ -327,6 +327,37 @@ def test_test_only_selects_changed_files_and_literal_contract_readers(tmp_path):
     ]
 
 
+@pytest.mark.parametrize("change", ["edit", "rename", "delete"])
+def test_test_only_selects_direct_importers_of_both_diff_names(tmp_path, change):
+    old, new = "tests/unit/test_scene.py", "tests/unit/test_renamed.py"
+    files = {
+        "tests/contracts/test_carry.py": "from tests.unit.test_scene import build",
+        "tests/contracts/test_indirect.py": "from .test_carry import build",
+        "tests/contracts/test_reader.py": f"PATH = {old!r}",
+        "tests/unit/test_alias.py": "import tests.unit.test_scene as scene",
+        "tests/unit/test_relative.py": "from . import test_scene",
+        "tests/unit/test_other.py": "from tests.other.test_scene import build",
+    }
+    expected = {
+        "tests/contracts/test_carry.py", "tests/contracts/test_reader.py",
+        "tests/unit/test_alias.py", "tests/unit/test_relative.py",
+    }
+    paths = [old]
+    if change == "edit":
+        files[old] = ""
+        expected.add(old)
+    elif change == "rename":
+        paths.append(new)
+        files[new] = ""
+        files["tests/unit/test_new_user.py"] = "from tests.unit import test_renamed as scene"
+        expected.update((new, "tests/unit/test_new_user.py"))
+    for name, source in files.items():
+        path = tmp_path / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(source)
+    assert selector.select_test_only(paths, tmp_path) == sorted(expected)
+
+
 @pytest.mark.parametrize("paths,event,head_ref,reduced", [
     (["tests/contracts/test_notcode_test_selector.py"], "pull_request", "feature/tests", True),
     (["tests/deleted/test_removed.py"], "pull_request", "feature/tests", True),
@@ -425,6 +456,35 @@ def test_contract_modes_and_stale_blobs(tmp_path):
     assert selector.select_contracts(["scripts/other.sh"], tmp_path) == [stale]
     (tmp_path / stale).write_text("VALUE = 2")
     assert selector.select_contracts(["scripts/other.sh"], tmp_path) is None
+
+
+def test_runtime_existence_checks_survive_unrelated_measured_reads(tmp_path):
+    contracts = tmp_path / "tests/contracts"
+    contracts.mkdir(parents=True)
+    files = {}
+    for name, predicate, reads in [
+        ("dynamic", "(Path(folder) / leaf).is_file()", ["other.txt"]),
+        ("empty", "os.path.exists(os.path.join(folder, leaf))", []),
+        ("literal", 'Path("docs/page.md").is_file()', ["docs/page.md"]),
+        ("control", 'Path("docs/other.md").exists()', ["docs/other.md"]),
+        ("joined", 'os.path.exists(os.path.join("docs", "other.md"))', []),
+    ]:
+        file = contracts / f"test_{name}.py"
+        file.write_text(
+            'import os\nfrom pathlib import Path\n'
+            'def test_page():\n    folder, leaf = "docs", "page.md"\n'
+            f'    assert {predicate}\n'
+        )
+        files[file.relative_to(tmp_path).as_posix()] = reads
+    write_map(tmp_path, files)
+    dynamic = ["tests/contracts/test_dynamic.py", "tests/contracts/test_empty.py"]
+    assert selector.select_contracts(["docs/page.md"], tmp_path) == [
+        *dynamic, "tests/contracts/test_literal.py",
+    ]
+    assert selector.select_contracts(["docs/other.md"], tmp_path) == [
+        "tests/contracts/test_control.py", *dynamic, "tests/contracts/test_joined.py",
+    ]
+    assert selector.select_contracts(["uncovered.md"], tmp_path) is None
 
 
 def test_measured_contract_readers(tmp_path):

@@ -9,6 +9,7 @@ executable correspondence from digests.
 from __future__ import annotations
 
 import hashlib
+import inspect
 import json
 import math
 from numbers import Integral
@@ -53,7 +54,11 @@ _MISSING_ATTR = object()
 def _read_attr(value: object, name: str, *, path: str) -> object:
     try:
         return getattr(value, name)
-    except AttributeError:
+    except AttributeError as exc:
+        if inspect.getattr_static(value, name, _MISSING_ATTR) is not _MISSING_ATTR:
+            raise TypeError(
+                f"{path}.{name} attribute read raised AttributeError: {exc}"
+            ) from exc
         return _MISSING_ATTR
     except TimeoutError:
         raise
@@ -81,6 +86,8 @@ def _json_safe(value: object, *, path: str = "value") -> object:
         weak_type = _read_attr(value, "weak_type", path=path)
         try:
             shape_summary = [int(dim) for dim in tuple(shape)]
+        except TimeoutError:
+            raise
         except Exception as exc:
             raise TypeError(
                 f"{path}.shape could not be summarized as integer dimensions"
@@ -407,10 +414,14 @@ def _compiled_introspection_scope(compiled: object) -> tuple[object | None, str 
     for attr in ("rfx_memory_scope", "_rfx_memory_scope", "scope_metadata"):
         try:
             value = getattr(compiled, attr)
-        except AttributeError:
-            continue
-        except (TimeoutError,): raise
+        except TimeoutError:
+            raise
         except Exception as exc:  # noqa: BLE001
+            if (
+                isinstance(exc, AttributeError)
+                and inspect.getattr_static(compiled, attr, _MISSING_ATTR) is _MISSING_ATTR
+            ):
+                continue
             return None, (
                 f"compiled object introspection attribute {attr!r} raised "
                 f"{type(exc).__name__}: {exc}"
