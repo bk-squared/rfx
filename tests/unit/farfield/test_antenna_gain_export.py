@@ -174,3 +174,36 @@ def test_valid_sphere_uses_periodic_phi_weights(dtype, grid):
 def test_sphere_coverage_step_limits(theta, phi):
     with pytest.raises(ValueError, match="full-sphere coverage"):
         _total_radiated_power(_dipole(theta, phi))
+
+
+@pytest.mark.parametrize("existing", [True, False])
+@pytest.mark.parametrize("suffix", [".csv", ".csv.gz"])
+@pytest.mark.parametrize("error_type", [OSError, TimeoutError])
+def test_interrupted_radiation_export_preserves_destination(
+    tmp_path, monkeypatch, existing, suffix, error_type,
+):
+    ff = _dipole(np.linspace(0, np.pi, 5), np.array([0.0]))
+    path = tmp_path / ("pattern" + suffix)
+    if existing:
+        export_radiation_pattern(path, ff)
+        before = path.read_bytes()
+
+    save = np.savetxt
+    error = error_type("interrupted after first row")
+    calls = 0
+
+    def interrupted(destination, rows, **options):
+        nonlocal calls
+        calls += 1
+        save(destination, rows[:1], **options)
+        raise error
+
+    monkeypatch.setattr(np, "savetxt", interrupted)
+    with pytest.raises(error_type) as caught:
+        export_radiation_pattern(path, ff, input_power=1.0)
+
+    assert caught.value is error
+    assert calls == 1
+    assert list(tmp_path.iterdir()) == ([path] if existing else [])
+    if existing:
+        assert path.read_bytes() == before
