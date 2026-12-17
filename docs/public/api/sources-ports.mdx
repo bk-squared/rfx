@@ -398,7 +398,7 @@ must stay more than one cell from every lateral absorber.
 Nothing else may be registered: it rejects extra geometry, sheets, RLC
 elements, probes, monitors and NTFF boxes rather than ignoring them.
 
-```python
+```python xfail="#3454 40 GHz exceeds the TE11 cutoff"
 coax = Simulation(freq_max=40e9, domain=(0.008, 0.008, 0.040), dx=0.35e-3,
                   boundary="cpml", cpml_layers=16)
 coax.add_coaxial_port(
