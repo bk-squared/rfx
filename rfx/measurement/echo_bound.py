@@ -95,7 +95,7 @@ def realized_echo_bound(grid, materials, *, freqs=(), debye=None, lorentz=None,
     if design_box is not None:
         b = design_box.bounds
         window = tuple(slice(b[2*d], b[2*d+1]) for d in range(3))
-        eps = eps.at[window].set(jax.lax.stop_gradient(design_box.eps_r))
+        eps = eps.at[window].set(jax.lax.stop_gradient(jnp.asarray(design_box.eps_r, eps.dtype)))
     dp, lp = _poles(debye), _poles(lorentz)
     configs = tuple(waveguide_ports.values() if hasattr(waveguide_ports, 'values')
                     else waveguide_ports or ())
