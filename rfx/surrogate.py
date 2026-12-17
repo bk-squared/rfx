@@ -53,6 +53,7 @@ def export_training_data(
       with ports), an ``s_params`` array is also stored.
     - **metadata** : parameter name and frequency array (when available).
 
+    Supply S-parameters for every sweep sample or omit them for all samples.
     The archive has one shared frequency axis. Supplied vectors must agree
     in value and order. When exporting S-parameters, provide a matching
     vector for every sample or omit frequencies for all samples.
@@ -76,7 +77,8 @@ def export_training_data(
     Raises
     ------
     ValueError
-        If the format or sweep result type is unsupported, or the samples
+        If the format or sweep result type is unsupported, sample counts
+        disagree, only some samples have S-parameters, or the samples
         cannot share one frequency axis.
     """
     if format != "npz":
@@ -117,7 +119,12 @@ def export_training_data(
 
         save_dict["outputs"] = np.stack(ts_list, axis=0)
 
-        if s_params_list and len(s_params_list) == len(ts_list):
+        if s_params_list:
+            if len(s_params_list) != len(ts_list):
+                raise ValueError(
+                    f"Sweep has s_params for {len(s_params_list)} of {len(ts_list)} samples. "
+                    "Provide s_params for every sample or omit them for all samples."
+                )
             if freqs is not None and missing_freqs is not None:
                 raise ValueError(f"results[{missing_freqs}].freqs is missing for a shared frequency axis")
             save_dict["s_params"] = np.stack(s_params_list, axis=0)
