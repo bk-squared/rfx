@@ -30,8 +30,8 @@ each formerly its own file:
 
 The ``CoaxialPort`` primitive and the TEM reference-plane V/I helpers stay in
 ``tests/unit/ports/test_coaxial_port.py`` (port primitive → ports, tier-4b
-rule). Every assertion, tolerance, fixture value and parametrisation of the
-absorbed files is kept verbatim.
+rule). The calibration mesh pitches are explicit so the physical layout
+uses the judged frequency band.
 """
 from rfx.boundaries.spec import Boundary, BoundarySpec
 import numpy as np
@@ -39,9 +39,9 @@ import jax
 import jax.numpy as jnp
 import pytest
 
-from rfx.errors import RfxRefusal, RfxUnsupported
 from rfx import Box
 from rfx.api import Simulation
+from rfx.grid import C0
 from rfx.sources.sources import GaussianPulse
 from rfx.sources.coaxial_port import (
     coaxial_tem_characteristic_impedance, SMA_PIN_RADIUS, SMA_OUTER_RADIUS,
@@ -53,15 +53,14 @@ from rfx.sources.coaxial_port import (
 BAND = jnp.asarray([4.0e9, 6.0e9, 8.0e9, 10.0e9, 12.0e9])
 
 
-def _run(termination, freq_max=40.0e9, n_steps=5000, **kwargs):
-    sim = Simulation(domain=(0.008, 0.008, 0.040), freq_max=freq_max, boundary="cpml")
+def _run(termination, dx=C0 / 40.0e9 / 20, n_steps=5000, **kwargs):
+    sim = Simulation(domain=(0.008, 0.008, 0.040), freq_max=12.0e9, dx=dx, boundary="cpml")
     sim.add_coaxial_port((0.004, 0.004, 0.020), face="top", pin_length=5.0e-3,
-                         waveform=GaussianPulse(f0=8.0e9, bandwidth=1.2))
+                         freq_min=4.0e9, waveform=GaussianPulse(f0=8.0e9, bandwidth=1.2))
     return sim.compute_coaxial_line_reflection(
         termination=termination, n_steps=n_steps, freqs=BAND, **kwargs)
 
 
-@pytest.mark.xfail(strict=True, raises=RfxUnsupported, reason="#3454 40 GHz exceeds the TE11 cutoff")
 @pytest.mark.slow_physics
 def test_short_reflects_minus_one_full_band():
     res = _run("short")
@@ -73,7 +72,6 @@ def test_short_reflects_minus_one_full_band():
     assert np.all(res.recurrence_residual < 0.02), res.recurrence_residual
 
 
-@pytest.mark.xfail(strict=True, raises=RfxUnsupported, reason="#3454 40 GHz exceeds the TE11 cutoff")
 @pytest.mark.slow_physics
 def test_open_reflects_unity_magnitude_full_band():
     res = _run("open")
@@ -83,7 +81,6 @@ def test_open_reflects_unity_magnitude_full_band():
     assert np.all(res.recurrence_residual < 0.02), res.recurrence_residual
 
 
-@pytest.mark.xfail(strict=True, raises=RfxUnsupported, reason="#3454 40 GHz exceeds the TE11 cutoff")
 @pytest.mark.slow_physics
 def test_matched_reflects_near_zero_and_recovers_z0():
     res = _run("matched")
@@ -95,26 +92,20 @@ def test_matched_reflects_near_zero_and_recovers_z0():
     assert np.all(np.abs(z0_num - z0_an) / z0_an < 0.15), (z0_num, z0_an)
 
 
-@pytest.mark.xfail(strict=True, raises=RfxUnsupported, reason="#3454 40 GHz exceeds the TE11 cutoff")
 @pytest.mark.slow_physics
 def test_resistive_load_reflection_magnitude():
     DUT_RESISTANCE_OHM = 25.0
-    sim = Simulation(domain=(0.008, 0.008, 0.040), freq_max=40.0e9, boundary="cpml")
-    sim.add_coaxial_port((0.004, 0.004, 0.020), face="top", pin_length=5.0e-3,
-                         waveform=GaussianPulse(f0=8.0e9, bandwidth=1.2))
-    res = sim.compute_coaxial_line_reflection(
-        termination="matched", dut_impedance=DUT_RESISTANCE_OHM, n_steps=5000, freqs=BAND)
+    res = _run("matched", dut_impedance=DUT_RESISTANCE_OHM)
     assert res.status == "passed"
     z0 = coaxial_tem_characteristic_impedance(SMA_PIN_RADIUS, SMA_OUTER_RADIUS)
     g_an = abs((DUT_RESISTANCE_OHM - z0) / (DUT_RESISTANCE_OHM + z0))
     assert np.all(np.abs(np.abs(res.s11) - g_an) < 0.05), (np.abs(res.s11), g_an)
 
 
-@pytest.mark.xfail(strict=True, raises=RfxRefusal, reason="#3454 the layout requires twelve probes")
 @pytest.mark.slow_physics
 def test_under_resolved_annulus_is_flagged():
-    """At the 20 GHz mesh size the z domain fits 9 of the default 12 probe planes."""
-    res = _run("short", freq_max=20.0e9, n_steps=1500, probe_count=9)
+    """A coarser transverse mesh leaves the annulus under-resolved."""
+    res = _run("short", dx=C0 / 20.0e9 / 20, n_steps=1500)
     assert res.annulus_cells < 3.5
     assert res.status == "under_resolved"
 

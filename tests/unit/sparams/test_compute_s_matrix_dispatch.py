@@ -41,9 +41,9 @@ import jax.numpy as jnp
 import numpy as np
 import pytest
 
-from rfx.errors import RfxUnsupported
 from rfx import Box, Simulation
 from rfx.boundaries.spec import Boundary, BoundarySpec
+from rfx.grid import C0
 from rfx.sources.sources import GaussianPulse
 
 
@@ -116,10 +116,11 @@ def _coax_sim() -> Simulation:
     ``compute_coaxial_line_reflection`` registration. The two lanes are
     indistinguishable from here; that is the ambiguity this file pins.
     """
-    sim = Simulation(domain=(0.008, 0.008, 0.060), freq_max=40.0e9,
-                     boundary="cpml")
+    original_pitch = C0 / 40.0e9 / 20.0
+    sim = Simulation(domain=(0.008, 0.008, 0.060), freq_max=20.0e9,
+                     dx=original_pitch, boundary="cpml")
     sim.add_coaxial_port((0.004, 0.004, 0.020), face="top", pin_length=5.0e-3,
-                         waveform=GaussianPulse(f0=8.0e9, bandwidth=1.2))
+                         freq_min=4.0e9, waveform=GaussianPulse(f0=8.0e9, bandwidth=1.2))
     return sim
 
 
@@ -476,7 +477,6 @@ def test_msl_lane_matches_the_direct_call():
     _assert_same_result(via, direct, "S", "msl")
 
 
-@pytest.mark.xfail(strict=True, raises=RfxUnsupported, reason="#3454 40 GHz exceeds the TE11 cutoff")
 @pytest.mark.slow_physics
 def test_coaxial_two_port_lane_matches_the_direct_call():
     """The ambiguous row, driven through its ``lane=`` selector.
