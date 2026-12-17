@@ -204,6 +204,20 @@ def test_edited_test_module_selects_three_replay_importers():
     assert "test-module importers added: 3 files, recorded 9.000000 s" in result.summary()
 
 
+@pytest.mark.parametrize("module", ["test_example", "example_test"])
+def test_edited_pytest_file_and_importer_are_selected(module):
+    edited = f"tests/unit/{module}.py"
+    importer = "tests/unit/test_importer.py"
+    sources = {
+        edited: "def build(): pass",
+        importer: f"from tests.unit.{module} import build",
+        "tests/unit/test_control.py": "",
+        "tests/unit/helper.py": f"from tests.unit.{module} import build",
+    }
+    result = selector.select_tests([edited], sources, {f"{edited}::test_example": 401})
+    assert result.files == (edited, importer)
+
+
 def test_test_helper_selects_direct_importer_only():
     result = selector.select_tests(["tests/_fixture.py"], {
         "tests/_fixture.py": "def build(): pass",
@@ -587,6 +601,52 @@ def test_deleted_test_and_contract_are_not_selected(sources):
 ])
 def test_other_central_paths(path, sources, durations):
     assert "tests/unit/runners/test_light.py" in selector.select_tests([path], sources, durations, central_paths=True).files
+
+
+@pytest.fixture
+def selector_checkout(tmp_path):
+    def git(*args):
+        return subprocess.check_output(
+            ["git", "-c", "user.name=test", "-c", "user.email=test@example.invalid", *args],
+            cwd=tmp_path, text=True, timeout=10,
+        ).strip()
+
+    git("init", "-q")
+    (tmp_path / ".test_durations").write_text("{}")
+    git("add", ".")
+    git("commit", "-qm", "base")
+    base = git("rev-parse", "HEAD")
+    (tmp_path / "tests").mkdir()
+    (tmp_path / "tests/test_new.py").write_text("def test_new(): pass")
+    git("add", ".")
+    git("commit", "-qm", "add test")
+    git("tag", "selected")
+    head = git("rev-parse", "HEAD")
+
+    def run(*options):
+        return subprocess.run(
+            [sys.executable, str(ROOT / "scripts/ci/select_gate_tests.py"), "--base", base, *options],
+            cwd=tmp_path, capture_output=True, text=True, timeout=10,
+        )
+
+    return run, base, head
+
+
+def test_selector_refuses_head_outside_checkout(selector_checkout):
+    run, base, head = selector_checkout
+    result = run("--head", base)
+    assert result.returncode != 0
+    assert result.stdout == ""
+    assert base in result.stderr and head in result.stderr
+    assert "checkout" in result.stderr and "omit --head" in result.stderr
+
+
+def test_selector_accepts_same_commit_alias(selector_checkout):
+    run, _, _ = selector_checkout
+    alias = run("--head", "selected")
+    working = run()
+    assert alias.returncode == working.returncode == 0
+    assert alias.stdout == working.stdout == "tests/test_new.py\n"
 
 
 def test_git_diff_arguments_and_untracked_worktree(monkeypatch):
@@ -1015,6 +1075,7 @@ def test_t4_cli_over_limit_files_is_static(monkeypatch, tmp_path, capsys):
     durations.write_text(json.dumps({
         "tests/unit/test_z.py::fast": 10, "tests/unit/test_z.py::heavy": 1000,
         "tests/locks/test_x.py::test_x": 401,
+        "tests/unit/example_test.py::test_example": 401,
         "tests/unit/test_boundary.py::test_x": 400,
         "tests/unit/test_light.py::test_x": 20,
         "rfx/test_other.py::test_x": 1000, "tests/helper.py::test_x": 1000,
@@ -1029,7 +1090,7 @@ def test_t4_cli_over_limit_files_is_static(monkeypatch, tmp_path, capsys):
     monkeypatch.setattr(selector, "read_test_sources", unexpected)
     assert selector.main() == 0
     output = capsys.readouterr()
-    assert output.out == "tests/locks/test_x.py\ntests/unit/test_z.py\n"
+    assert output.out == "tests/locks/test_x.py\ntests/unit/example_test.py\ntests/unit/test_z.py\n"
     assert output.err == ""
 
 

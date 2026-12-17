@@ -6,10 +6,16 @@ into thin rectangular slices along the curvature axis.
 
 from __future__ import annotations
 
+from typing import TYPE_CHECKING
+
 import numpy as np
 import jax.numpy as jnp
 
 from rfx.geometry.csg import Box
+
+if TYPE_CHECKING:
+    from rfx.grid import Grid
+    from rfx.model.graded_grid import NonUniformGrid
 
 
 class CurvedPatch:
@@ -40,7 +46,8 @@ class CurvedPatch:
         self.radius = radius
         self.axis = axis
 
-    def bounding_box(self):
+    def bounding_box(self) -> tuple[tuple[float, float, float],
+                                    tuple[float, float, float]]:
         cx, cy, cz = self.center
         hl = self.length / 2
         hw = self.width / 2
@@ -55,7 +62,12 @@ class CurvedPatch:
         """Expose child masks for the shared periodic image fold."""
         return self.to_staircase(dx)
 
-    def mask_on_coords(self, x, y, z):
+    def mask_on_coords(
+        self,
+        x: jnp.ndarray | np.ndarray,
+        y: jnp.ndarray | np.ndarray,
+        z: jnp.ndarray | np.ndarray,
+    ) -> jnp.ndarray:
         """Evaluate curved patch occupancy via staircase decomposition."""
         dx_est = float(x[1] - x[0]) if len(x) > 1 else 1e-3
         result = jnp.zeros((len(x), len(y), len(z)), dtype=jnp.bool_)
@@ -63,7 +75,7 @@ class CurvedPatch:
             result = result | box.mask_on_coords(x, y, z)
         return result
 
-    def mask(self, grid):
+    def mask(self, grid: Grid | NonUniformGrid) -> jnp.ndarray:
         if getattr(grid, 'periodic_axes', ''):
             result = jnp.zeros(grid.shape, dtype=jnp.bool_)
             for box in self.to_staircase(grid.cells(0)[0]):

@@ -1228,7 +1228,8 @@ def _bulk_outside(xp, groups, current, coords, distance, normal, length,
 
 
 from rfx.geometry.outside_content import (  # noqa: E402
-    _LinePieces, _SegmentContent, _line_interval, _outside_pieces, _depth_cdf,
+    _LinePieces as _LinePieces, _SegmentContent, _line_interval as _line_interval,
+    _outside_pieces, _depth_cdf as _depth_cdf,
     _segment_content,
 )
 
@@ -1270,10 +1271,31 @@ def _kottke_smooth(xp, shapes, sample_coords, cell_len, eps, masks, *, grid=None
         Pre-evaluated staircase masks for the shapes without an SDF (see
         :func:`_fallback_masks`); ``None`` skips that shape.
     """
+    from rfx.geometry._smoothing_slabs import Slabs, cut, slab_width
+    from rfx.model.realization_integrals import capture
+
+    groups = _medium_groups(shapes, grid, nominal_h_max=nominal_h_max)
+    width = slab_width(grid.shape) if xp is np else None
+    if width is None or width >= grid.shape[0]:
+        return _kottke_region(xp, groups, sample_coords, cell_len, eps, masks,
+                              grid, nominal_h_max, capture)
+    slabs = Slabs(grid, shapes, sample_coords['ex'], width)
+    result = None
+    for region, record in slabs:
+        local = _kottke_region(np, groups, cut(sample_coords, region), cut(cell_len, region),
+                               cut(eps, region), masks, grid, nominal_h_max, record, region)
+        if result is None:
+            result = tuple(a.astype(values.dtype, copy=True) for a, values in zip(eps, local))
+        for out, values in zip(result, local):
+            out[region] = values
+    slabs.finish()
+    return result
+
+
+def _kottke_region(xp, groups, sample_coords, cell_len, eps, masks, grid,
+                   nominal_h_max, capture, region=None):
     eps = dict(zip(("ex", "ey", "ez"), eps))
     background = eps.copy()
-    groups = _medium_groups(shapes, grid, nominal_h_max=nominal_h_max)
-
     for key, (eps_r, group_shapes) in groups.items():
         sdf_shapes = [s for s in group_shapes if _has_sdf(s)]
 
@@ -1283,6 +1305,8 @@ def _kottke_smooth(xp, shapes, sample_coords, cell_len, eps, masks, *, grid=None
             mask = masks[id(shape)]
             if mask is None:
                 continue
+            if region is not None:
+                mask = np.broadcast_to(mask, grid.shape)[region]
             for comp in eps:
                 eps[comp] = xp.where(mask, eps_r, eps[comp])
 
@@ -1338,7 +1362,6 @@ def _kottke_smooth(xp, shapes, sample_coords, cell_len, eps, masks, *, grid=None
                 both_sides = _segment_content(xp, pieces, pieces.face, length / 2, gaps=own.gaps)
                 content = _SegmentContent(*(xp.where(own.thin, a, b)
                                             for a, b in zip(both_sides, content)))
-            from rfx.model.realization_integrals import capture
             capture(grid, sdf_shapes, f, owner, ("ex", "ey", "ez").index(comp))
 
             inside = f >= 1.0
@@ -1364,11 +1387,17 @@ def _uniform_sample_coords(xp, coords, dx):
     return {"ex": (X + half, Y, Z), "ey": (X, Y + half, Z), "ez": (X, Y, Z + half)}
 
 
+def _background_arrays(xp, shape, value, dtype):
+    if xp is np:
+        return (np.broadcast_to(np.asarray(value, dtype=dtype), shape),) * 3
+    return tuple(xp.full(shape, value, dtype=dtype) for _ in range(3))
+
+
 def _smoothed_eps_uniform(xp, grid, coords, shapes, background_eps, masks, *,
                           nominal_h_max=None, dtype):
     """``compute_smoothed_eps`` body on backend ``xp``; returns ``xp`` arrays."""
     acc_dtype = np.float64 if xp is np else jnp.promote_types(jnp.float32, dtype)
-    eps = tuple(xp.full(grid.shape, background_eps, dtype=acc_dtype) for _ in range(3))
+    eps = _background_arrays(xp, grid.shape, background_eps, acc_dtype)
     return _kottke_smooth(
         xp, shapes, _uniform_sample_coords(xp, coords, grid.dx), grid.dx, eps, masks,
         grid=grid, nominal_h_max=nominal_h_max,
@@ -1410,7 +1439,7 @@ def compute_smoothed_eps_nonuniform(
             continue
         try:
             masks[id(shape)] = _material_fallback_mask(shape, nu_grid)
-        except RfxRefusal:
+        except (RfxRefusal, TimeoutError):
             raise
         except Exception as exc:
             other = (", or run on a uniform mesh" if hasattr(shape, "mask")
@@ -1440,8 +1469,7 @@ def compute_smoothed_eps_nonuniform(
     }
 
     acc_dtype = np.float64 if host else jnp.promote_types(jnp.float32, dtype)
-    eps = tuple(xp.full(tuple(nu_grid.shape), background_eps, dtype=acc_dtype)
-                for _ in range(3))
+    eps = _background_arrays(xp, tuple(nu_grid.shape), background_eps, acc_dtype)
     eps = _kottke_smooth(xp, shapes, sample, extents, eps, masks, grid=nu_grid,
                          nominal_h_max=nominal_h_max)
     return _to_jax(eps, host=host, promoted=any(_has_sdf(s) for s, _ in shapes), dtype=dtype)

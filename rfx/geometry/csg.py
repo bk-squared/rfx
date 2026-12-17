@@ -7,7 +7,7 @@ from geometric descriptions. All shapes operate on grid coordinates.
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Protocol
+from typing import TYPE_CHECKING, Protocol
 
 import numpy as np
 import jax
@@ -17,6 +17,9 @@ from rfx.core.jax_utils import is_tracer
 from rfx.errors import RfxUnsupported
 from rfx._internal._grid_metric import half_open_volume_mask
 from rfx.grid import Grid
+
+if TYPE_CHECKING:
+    from rfx.model.graded_grid import NonUniformGrid
 
 
 class Shape(Protocol):
@@ -61,7 +64,7 @@ class Shape(Protocol):
         )
 
 
-def _grid_coords(grid: Grid):
+def _grid_coords(grid: Grid | NonUniformGrid):
     """Extract the grid's own per-axis physical node coordinates.
 
     HOST float64, exact and independent of ``jax_enable_x64``. This
@@ -239,12 +242,13 @@ class Box:
     corner_lo: tuple[float, float, float]
     corner_hi: tuple[float, float, float]
 
-    def footprint_area(self, normal):
+    def footprint_area(self, normal: int) -> float:
         """Declared rectangle area transverse to the supplied normal axis."""
         return float(np.prod([self.corner_hi[a] - self.corner_lo[a]
                               for a in range(3) if a != normal]))
 
-    def bounding_box(self):
+    def bounding_box(self) -> tuple[tuple[float, float, float],
+                                    tuple[float, float, float]]:
         return (self.corner_lo, self.corner_hi)
 
     def _axis_masks_on_coords(self, x, y, z):
@@ -297,12 +301,15 @@ class Box:
         mz = _axis_mask(z, self.corner_lo[2], self.corner_hi[2])
         return mx, my, mz
 
-    def mask_on_coords(self, x, y, z):
+    def mask_on_coords(
+        self, x: jax.Array | np.ndarray, y: jax.Array | np.ndarray,
+        z: jax.Array | np.ndarray,
+    ) -> jnp.ndarray:
         mx, my, mz = self._axis_masks_on_coords(x, y, z)
         return jnp.asarray(
             mx[:, None, None] & my[None, :, None] & mz[None, None, :])
 
-    def mask(self, grid: Grid) -> jnp.ndarray:
+    def mask(self, grid: Grid | NonUniformGrid) -> jnp.ndarray:
         return _periodic_grid_mask(self, grid)
 
 
@@ -390,11 +397,12 @@ class Cylinder:
     height: float
     axis: str = "z"
 
-    def footprint_area(self, normal):
+    def footprint_area(self, normal: int) -> float | None:
         """Area of an axial disc; other normals do not describe this film."""
         return float(np.pi * self.radius**2) if normal == 'xyz'.index(self.axis) else None
 
-    def bounding_box(self):
+    def bounding_box(self) -> tuple[tuple[float, float, float],
+                                    tuple[float, float, float]]:
         r = self.radius
         h = self.height / 2
         cx, cy, cz = self.center
@@ -405,7 +413,10 @@ class Cylinder:
         else:
             return ((cx - h, cy - r, cz - r), (cx + h, cy + r, cz + r))
 
-    def mask_on_coords(self, x, y, z):
+    def mask_on_coords(
+        self, x: jax.Array | np.ndarray, y: jax.Array | np.ndarray,
+        z: jax.Array | np.ndarray,
+    ) -> jnp.ndarray:
         traced = any(is_tracer(c) for c in (x, y, z))
         xp = jnp if traced else np
         if not traced:
@@ -444,12 +455,16 @@ class Sphere:
     center: tuple[float, float, float]
     radius: float
 
-    def bounding_box(self):
+    def bounding_box(self) -> tuple[tuple[float, float, float],
+                                    tuple[float, float, float]]:
         r = self.radius
         cx, cy, cz = self.center
         return ((cx - r, cy - r, cz - r), (cx + r, cy + r, cz + r))
 
-    def mask_on_coords(self, x, y, z):
+    def mask_on_coords(
+        self, x: jax.Array | np.ndarray, y: jax.Array | np.ndarray,
+        z: jax.Array | np.ndarray,
+    ) -> jnp.ndarray:
         if not any(is_tracer(c) for c in (x, y, z)):
             x = np.asarray(x, dtype=np.float64)
             y = np.asarray(y, dtype=np.float64)
@@ -487,13 +502,24 @@ class PolylineWire:
     points: tuple[tuple[float, float, float], ...]
     radius: float
 
-    def bounding_box(self):
-        pts = np.array(self.points)
-        lo = tuple(float(v) for v in pts.min(axis=0) - self.radius)
-        hi = tuple(float(v) for v in pts.max(axis=0) + self.radius)
-        return (lo, hi)
+    def bounding_box(self) -> tuple[tuple[float, float, float],
+                                    tuple[float, float, float]]:
+        message = "PolylineWire.points must contain exactly three coordinates per point"
+        try:
+            pts = np.array(self.points)
+        except ValueError as exc:
+            raise ValueError(message) from exc
+        if pts.ndim != 2 or pts.shape[1] != 3:
+            raise ValueError(message)
+        x0, y0, z0 = pts.min(axis=0) - self.radius
+        x1, y1, z1 = pts.max(axis=0) + self.radius
+        return ((float(x0), float(y0), float(z0)),
+                (float(x1), float(y1), float(z1)))
 
-    def mask_on_coords(self, x, y, z):
+    def mask_on_coords(
+        self, x: jax.Array | np.ndarray, y: jax.Array | np.ndarray,
+        z: jax.Array | np.ndarray,
+    ) -> jnp.ndarray:
         from rfx.model.wire_mask import polyline_tube_mask
         return polyline_tube_mask(self.points, self.radius, x, y, z)
 

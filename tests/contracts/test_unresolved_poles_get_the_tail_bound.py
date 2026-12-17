@@ -54,8 +54,8 @@ def case(rates, frequencies, residues, *, decimation=D):
     ('T2b', [-7.4e-11], [10e9], [1e-6], 15, 'refused', N),
     ('T2c-positive', [7.4e-11], [10.05e9], [1e-6], 15, 'pass', N),
     ('T2c-negative', [-7.4e-11], [10.05e9], [1e-6], 15, 'pass', N),
-    ('T3', [-5e-7, 3e-8], [10e9, 11e9], [1e-3, 1e-9], 16, 'cannot judge', 9210341),
-    ('T4', [-5e-7, -3e-8], [10e9, 11e9], [1e-3, 1e-9], 16, 'cannot judge', 9210341),
+    ('T3', [-5e-7, 3e-8], [10e9, 11e9], [1e-3, 1e-9], 16, 'pass', 9210341),
+    ('T4', [-5e-7, -3e-8], [10e9, 11e9], [1e-3, 1e-9], 16, 'pass', 9210341),
     ('T5', [-1e-5, 3e-8], [10e9, 11e9], [1e-3, 1e-9], 15, 'pass', 460518),
     ('T7', [1e-6], [10e9], [1e-3], 15, 'refused', N),
 ])
@@ -222,3 +222,25 @@ def test_zero_divisor_with_negative_unresolved_pole_cannot_judge():
     result = rd.judge_growing_poles(model, 100_000, [.125], [1.])
     assert result.status == 'cannot judge' and not result.ok
     assert result.reason == 'non-finite pole tail bound from zero divisor or denominator'
+
+
+@pytest.mark.parametrize('rate, residue, expected', [
+    (3e-8, 1e-9, 'pass'),
+    (3e-8, 1e-2, 'cannot judge'),
+    (-3e-8, 4e-8, 'cannot judge'),
+])
+def test_failed_band_condition_is_judged_on_the_growth_inclusive_tail(rate, residue, expected):
+    model, _, denominator = case([-5e-7, rate], [10e9, 11e9], [1e-3, residue], decimation=16)
+    result = rd.judge_growing_poles(model, N, BINS, denominator)
+    assert result.band_factor > 2 and result.horizon_steps == 9210341
+    edge = np.log1p(1e-6)/16
+    k = 2
+    worst = np.zeros(len(BINS))
+    for r in np.linspace(min(model.s[k].real*DT - edge, -edge), max(rate, 0) + edge, 81):
+        w = r + 1j*(model.s[k].imag - 2*np.pi*BINS)*DT
+        tail = (DT*abs(model.c[k, 0])*np.exp(r*(N-model.n_ref))
+                * np.abs(np.expm1(2*result.horizon_steps*w)/np.expm1(w)))
+        worst = np.maximum(worst, tail/denominator[:, 0])
+    assert np.all(result.edge_share_per_bin >= worst)
+    assert result.status == expected, result.reason
+    assert (worst.max() > 1e-2) == (expected == 'cannot judge')

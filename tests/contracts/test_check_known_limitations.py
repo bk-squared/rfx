@@ -81,6 +81,36 @@ def test_missing_tracker_fails_cli(tmp_path):
     assert run_check(tmp_path, '## A\nMissing\n').returncode == 1
 
 
+@pytest.mark.parametrize('opener,closer', [
+    ('```text', '```'), ('```', '````'), ('  ```', '   ```\t'), ('   ~~~`', '~~~~'),
+])
+def test_fenced_examples_do_not_supply_trackers_or_headings(tmp_path, opener, closer):
+    example = f'{opener}\nTracker: #7\n### Example\n**Old subject**\n{closer}\n'
+    body = ('## A\n' + example + 'Tracker: #8\n## What this page is not\n' + example)
+    result = run_check(tmp_path, body, opened='8', sweep=True)
+    assert result.returncode == 0, result.stdout
+
+
+def test_short_mismatched_and_annotated_fences_do_not_close_an_example(tmp_path):
+    body = '## A\n````\n```\n~~~~\n```` text\nTracker: #8\n````\n'
+    result = run_check(tmp_path, body, opened='8')
+    assert result.returncode == 1
+    assert 'A: expected exactly one Tracker line' in result.stdout
+
+
+def test_backtick_in_backtick_info_leaves_tracker_visible(tmp_path):
+    result = run_check(tmp_path, '## A\n```text`\nTracker: #7\n')
+    assert 'A: PR closes [7]' in result.stdout
+
+
+@pytest.mark.parametrize('sweep', [False, True])
+def test_unclosed_example_reports_original_opening_line(tmp_path, sweep):
+    body = '## A\nTracker: #8\n<!--\n~~~\n-->\n  ```text\n### Hidden\n'
+    result = run_check(tmp_path, body, opened='8', sweep=sweep)
+    assert result.returncode == 1
+    assert 'Unclosed code fence opened on line 7' in result.stdout
+
+
 def workflow():
     return yaml.safe_load((ROOT / '.github/workflows/pr-body.yml').read_text())
 
