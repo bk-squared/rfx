@@ -456,11 +456,12 @@ def save_field_vtk(
     Parameters
     ----------
     state : FDTDState
-    grid : Grid
+    grid : Grid or NonUniformGrid
     filename : str
         Output filename (without extension).
     components : tuple of str
-        Field components to export.
+        Field components to export. Each must have the grid shape or be a
+        flat vector of all points in VTK order (x varying fastest).
     scale : float
         Coordinate scale factor.
 
@@ -471,15 +472,26 @@ def save_field_vtk(
     from rfx.io import _staged_output
     from rfx.visualize import _slice_coords
 
-    nx, ny, nz = grid.shape
+    shape = grid.shape
+    nx, ny, nz = shape
+    count = nx * ny * nz
+    fields = []
+    for comp in components:
+        field = np.asarray(getattr(state, comp))
+        if field.shape not in (shape, (count,)):
+            raise ValueError(
+                f"Field {comp} has shape {field.shape}, expected grid shape {shape} "
+                f"or ({count},) in VTK point order"
+            )
+        fields.append((comp, field))
+
     axes = [axis * scale for axis in _slice_coords(None, grid)]
 
     pv = _pyvista()
     if pv is not None:
         mesh = pv.RectilinearGrid(*axes)
 
-        for comp in components:
-            field = np.asarray(getattr(state, comp))
+        for comp, field in fields:
             mesh.point_data[comp] = field.ravel(order="F")
 
         out_path = f"{filename}.vtk"
@@ -499,9 +511,8 @@ def save_field_vtk(
             f.write(f"{axis_label}_COORDINATES {coords.size} float\n")
             f.write(" ".join(f"{c:.6g}" for c in coords) + "\n")
 
-        f.write(f"POINT_DATA {nx * ny * nz}\n")
-        for comp in components:
-            field = np.asarray(getattr(state, comp))
+        f.write(f"POINT_DATA {count}\n")
+        for comp, field in fields:
             f.write(f"SCALARS {comp} float 1\n")
             f.write("LOOKUP_TABLE default\n")
             for val in field.ravel(order="F"):
