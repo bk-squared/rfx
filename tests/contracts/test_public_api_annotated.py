@@ -24,10 +24,7 @@ def public_functions():
     import rfx
 
     exports = [(name, getattr(rfx, name)) for name in rfx.__all__]
-    classes = (
-        rfx.Simulation, rfx.Grid, rfx.Box, rfx.Cylinder, rfx.Sphere,
-        rfx.PolylineWire, rfx.CurvedPatch, rfx.Via, rfx.OrientedBox, rfx.MeshShape,
-    )
+    classes = (rfx.Simulation, rfx.Grid, *public_shapes())
     methods = [
         getattr(fn, "__func__", fn)
         for cls in classes
@@ -68,10 +65,22 @@ def test_public_api_annotated():
     assert not (errors := annotation_errors(public_functions())), "\n".join(errors)
 
 
-def test_wire_bounds_have_the_shape_return_type():
+def public_shapes():
+    import rfx
+
+    return (
+        rfx.Box, rfx.Cylinder, rfx.Sphere, rfx.PolylineWire,
+        rfx.CurvedPatch, rfx.Via, rfx.OrientedBox, rfx.MeshShape,
+    )
+
+
+def test_shape_bounds_are_two_three_coordinate_corners():
     from typing import get_type_hints
 
-    from rfx.geometry.csg import PolylineWire, Shape
+    from rfx.geometry.csg import Shape
 
+    corner = tuple[float, float, float]
     required = get_type_hints(Shape.bounding_box)["return"]
-    assert get_type_hints(PolylineWire.bounding_box)["return"] == required
+    assert required == tuple[corner, corner]
+    for shape in public_shapes():
+        assert get_type_hints(shape.bounding_box)["return"] == required, shape.__name__
