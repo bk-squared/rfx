@@ -607,6 +607,7 @@ class IdentificationOps:
     _fit_residues: Callable
     RingdownPole: Callable
     _fit_residue_domain: Callable | None = None
+    memory_bound: Callable | None = None
 
 
 def _pole_contributions(model, series, bins, denominator, record_s, *, identification: IdentificationOps, growth=None, growing_poles=None):
@@ -737,6 +738,31 @@ class TailShareWitness(NamedTuple):
     undamped_poles: tuple = ()
 
 
+_WITNESS_RECORD_COPIES = 5
+
+
+def _check_witness_memory(n_samples, n_channels, identification):
+    """Refuse the witness's own record copies from their shapes before any is made.
+
+    At its peak the witness holds five complex128 arrays of the recorded
+    samples by channels: the normalized record, the two centred
+    identification windows, the active-channel selection passed to
+    identification, and identification's own window copy. They are checked
+    against the identification memory bound read through ``identification``,
+    so a record over the bound reads ``undetermined`` with the estimate and
+    allocates none of them.
+    """
+    if identification.memory_bound is None:
+        return
+    bound = identification.memory_bound()
+    needed = _WITNESS_RECORD_COPIES * 16 * int(n_samples) * int(n_channels)
+    if needed > bound:
+        raise ValueError(
+            f"identification would need {needed / 2**30:.2f} GiB ({needed} bytes) at stage 0 "
+            f"(record copies, samples={n_samples}, C={n_channels}), above the {bound / 2**30:.2f} GiB bound; "
+            f"record fewer steps or channels, or raise rfx.ringdown.IDENTIFY_MEMORY_BOUND_BYTES")
+
+
 def _channel_tail_witness(records, dt, source_end, freqs, *, identification: IdentificationOps, freq_max, rounding_groups=None,
                        _record_results=None, known_drives=None, n_record=None,
                        scale_groups=None, _channel_labels=None, _tails=None,
@@ -830,7 +856,7 @@ def _channel_tail_witness(records, dt, source_end, freqs, *, identification: Ide
             y = np.asarray(raw)
             if y.ndim == 0 or not y.size or not np.isfinite(y).all():
                 raise ValueError("empty or non-finite record")
-            y = y.reshape(y.shape[0], -1).astype(np.complex128)
+            y = y.reshape(y.shape[0], -1)
             groups.setdefault(len(y), []).append((name, y))
         except (ValueError, FloatingPointError) as exc:
             reasons.append(f"{name}: {exc}")
@@ -857,11 +883,17 @@ def _channel_tail_witness(records, dt, source_end, freqs, *, identification: Ide
                 if _tails is not None:
                     for channel in names:
                         _tails[channel] = (np.zeros(bins.size, complex), np.zeros(bins.size, complex))
-                filtered.append((name, array[:, active]))
+                filtered.append((name, array, active))
                 keys.extend(key for key, keep in zip(column_keys, active) if keep)
                 channel_names.extend(value for value, keep in zip(names, active) if keep)
-            group = filtered
-            y = np.concatenate([array for _, array in group], axis=1)
+            _check_witness_memory(n, len(channel_names), identification)
+            y = np.empty((n, len(channel_names)), dtype=np.complex128)
+            column = 0
+            for _, array, active in filtered:
+                width = int(np.count_nonzero(active))
+                y[:, column:column + width] = array[:, active]
+                column += width
+            group = [(name, int(np.count_nonzero(active))) for name, _, active in filtered]
             if y.shape[1] == 0:
                 zero_reasons.append(f"{label}: no post-source variation")
                 if _record_results is not None:
@@ -869,7 +901,7 @@ def _channel_tail_witness(records, dt, source_end, freqs, *, identification: Ide
                         _record_results[name] = float("-inf")
                 continue
             scale = np.max(np.maximum(np.abs(y.real), np.abs(y.imag)), axis=0)
-            y = y / scale
+            y /= scale
             denom = np.abs(plain_dft(y, dt, bins))
             raw_dft = denom * scale
             group_scale = raw_dft.copy()
@@ -889,7 +921,7 @@ def _channel_tail_witness(records, dt, source_end, freqs, *, identification: Ide
                 active = np.any(centered[lo:hi] != 0, axis=0)
                 if not np.any(active):
                     raise ValueError("no post-source variation in identification window only")
-                model = identify(centered[:, active], dt, lo, hi,
+                model = identify(centered if active.all() else centered[:, active], dt, lo, hi,
                                  freq_max=max(freq_max, float(np.max(bins))))
                 from rfx.measurement.ringdown_joint import expand_model_channels
                 model = expand_model_channels(model, active, y.shape[1])
@@ -947,15 +979,15 @@ def _channel_tail_witness(records, dt, source_end, freqs, *, identification: Ide
             uncertain = (per_channel > 1e-2) != (other_channel > 1e-2)
             if _record_results is not None and len(reasons) == n_reasons:
                 offset = 0
-                for name, array in group:
-                    if array.shape[1] == 0:
+                for name, width in group:
+                    if width == 0:
                         _record_results[name] = float('-inf')
                         continue
-                    columns = slice(offset, offset + array.shape[1])
+                    columns = slice(offset, offset + width)
                     peak = np.max(per_channel[:, columns])
                     if np.any(~dropped[:, columns]) and not np.any(uncertain[:, columns]):
                         _record_results[name] = float(20*np.log10(max(peak, np.finfo(float).tiny)))
-                    offset += array.shape[1]
+                    offset += width
             if np.any(uncertain):
                 for k in np.flatnonzero(np.any(uncertain, axis=1)):
                     reasons.append(f"{label}: identification windows disagree at {bins[k]:.12g} Hz")
