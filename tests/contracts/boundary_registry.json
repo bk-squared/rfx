@@ -333,6 +333,11 @@
     },
     {
       "file": "rfx/core/yee.py",
+      "function": "_hy_x_difference",
+      "kind": "roll/diff"
+    },
+    {
+      "file": "rfx/core/yee.py",
       "function": "_material_bwd_neighbour",
       "kind": "roll/diff"
     },
@@ -346,6 +351,11 @@
       "function": "curl_h.component",
       "kind": "neighbour",
       "count": 2
+    },
+    {
+      "file": "rfx/core/yee.py",
+      "function": "curl_h.component.backward",
+      "kind": "neighbour"
     },
     {
       "file": "rfx/core/yee.py",
