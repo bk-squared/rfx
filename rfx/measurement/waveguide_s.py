@@ -10,7 +10,7 @@ from rfx.measurement.calculator_drive import calculator_drive
 
 from rfx.model.waveguide_aperture import validate_uniform_waveguide_ports
 
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
     from numpy.typing import DTypeLike
@@ -831,7 +831,7 @@ def extract_waveguide_s_matrix_flux(
             h2_dft=mon.h2_dft.astype(complex_dtype),
         ) for mon in monitors]
 
-    common_run_kw = dict(
+    common_run_kw: dict[str, Any] = dict(
         boundary=boundary,
         cpml_axes=cpml_axes,
         pec_axes=pec_axes,
@@ -1119,7 +1119,7 @@ def extract_waveguide_s_params_normalized(
             n_steps_recorded=jnp.zeros((), dtype=jnp.int32),
         )
 
-    common_run_kw = dict(
+    common_run_kw: dict[str, Any] = dict(
         boundary=boundary,
         cpml_axes=cpml_axes,
         pec_axes=pec_axes,
@@ -1503,7 +1503,7 @@ def extract_multimode_s_matrix_flux(
             n_steps_recorded=jnp.zeros((), dtype=jnp.int32),
         )
 
-    common_run_kw = dict(
+    common_run_kw: dict[str, Any] = dict(
         boundary=boundary,
         cpml_axes=cpml_axes,
         pec_axes=pec_axes,
