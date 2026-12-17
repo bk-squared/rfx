@@ -1024,6 +1024,55 @@ def _s2_subject_scene(snap='declared', *, sheet=False, lumped=False):
     return sim
 
 
+@pytest.mark.parametrize('code', ['lossless_q', 'sheet_effective_size'])
+@pytest.mark.parametrize('stage', ['key', 'subject', 'region'])
+def test_annotation_propagates_timeout_and_preserves_other_findings(monkeypatch, code, stage):
+    from rfx import Box, Simulation
+    from rfx.preflight import _subjects
+
+    def report():
+        if code == 'sheet_effective_size':
+            sim = _s2_subject_scene('strict', sheet=True)
+        else:
+            sim = Simulation(10e9, (.012, .011, .010), dx=.001, boundary='cpml')
+            sim.add_material('d', eps_r=2.)
+            sim.add(Box((.003, .003, .003), (.007, .007, .007)), material='d')
+        return sim.preflight(check_ntff=False, check_resolution=False)
+
+    owner, name = {
+        'key': (_subjects, '_key'),
+        'subject': (_subjects._Selection, 'resolve'),
+        'region': (_subjects._Region, 'resolve'),
+    }[stage]
+    original = getattr(owner, name)
+
+    def interrupt_once(error):
+        """Allow later table reads to succeed even if the first failure was swallowed."""
+        def fail(*args):
+            monkeypatch.setattr(owner, name, original)
+            raise error
+
+        monkeypatch.setattr(owner, name, fail)
+        return report()
+
+    clean, = report().by_code(code)
+    assert clean.subjects == ('geometry[0]',) and clean.region is not None
+    fallback = interrupt_once(RuntimeError('annotation unavailable'))
+    hit, = fallback.by_code(code)
+    assert (hit.severity, str(hit)) == (clean.severity, str(clean))
+    assert hit.region is None
+    if stage == 'region':
+        assert hit.subjects == clean.subjects
+    else:
+        assert '<unresolved finding subject>' in hit.subjects
+    assert not fallback.by_code('not_judged_traced')
+
+    timeout = TimeoutError('annotation timed out')
+    with pytest.raises(TimeoutError) as caught:
+        interrupt_once(timeout)
+    assert caught.value is timeout
+
+
 @pytest.mark.parametrize('snap,severity', [('strict', 'error'), ('declared', 'warning')])
 def test_s2_table_route_subjects(snap, severity):
     sim = _s2_subject_scene(snap)

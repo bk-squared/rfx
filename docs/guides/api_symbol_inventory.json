@@ -259,6 +259,9 @@
     "RfxWarning": {
       "kind": "class"
     },
+    "RichardsonDiagnostics": {
+      "kind": "class"
+    },
     "ScatteringResponse": {
       "kind": "class"
     },
@@ -1873,7 +1876,8 @@
       "params": [
         "values",
         "dx_values",
-        "expected_order"
+        "expected_order",
+        "return_diagnostics"
       ]
     },
     "run": {

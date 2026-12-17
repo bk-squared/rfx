@@ -1,5 +1,6 @@
 """Closed-form witnesses for the public few-parameter minimiser."""
 
+import inspect
 from types import SimpleNamespace
 import warnings
 
@@ -246,9 +247,6 @@ def test_evaluated_result_and_nonfinite():
                                else dict(forward=stopped.nfev, reverse=stopped.nfev, forward_mode=0))
             assert stopped.solves == expected_counts
             assert stopped.setup_forwards == int(worst_case)
-    with pytest.warns(rfx.AccuracyWarning, match="largest entry <= 0 at iteration 2"):
-        rfx.minimize(lambda x: x + 0.05, [0.5], bounds=[(-1, 1)],
-                     method="mma", worst_case=True, n_iters=2, jit=False)
     with pytest.warns(rfx.ConfigurationWarning, match="float64 to float32"):
         converted = rfx.minimize(fun, np.array([1.0], dtype=np.float64), n_iters=1, jit=False)
     assert converted.x.dtype == jnp.float32
@@ -256,6 +254,22 @@ def test_evaluated_result_and_nonfinite():
         warnings.simplefilter("always")
         rfx.minimize(fun, [1.0], n_iters=1, jit=False)
     assert not caught
+
+
+def test_worst_case_warning_names_each_minimize_site():
+    def objective(x):
+        return x + 0.05
+
+    options = dict(bounds=[(-1, 1)], method="mma", worst_case=True, n_iters=2, jit=False)
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("default")
+        first = inspect.currentframe().f_lineno + 1
+        rfx.minimize(objective, [0.5], **options)
+        second = inspect.currentframe().f_lineno + 1
+        rfx.minimize(objective, [0.5], **options)
+    signs = [w for w in caught if w.category is rfx.AccuracyWarning]
+    assert [(w.filename, w.lineno) for w in signs] == [(__file__, first), (__file__, second)]
+    assert all("largest entry <= 0 at iteration 2" in str(w.message) for w in signs)
 
 
 @pytest.mark.parametrize("n,m,mode", [(3, 15, "forward"), (4, 3, "forward"), (5, 3, "reverse"), (40, 3, "reverse")])

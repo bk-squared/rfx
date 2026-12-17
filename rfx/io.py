@@ -33,7 +33,7 @@ if TYPE_CHECKING:
     from numpy.typing import ArrayLike
     from rfx.farfield import FarFieldResult
     import h5py
-    from collections.abc import Iterator, Mapping
+    from collections.abc import Iterable, Iterator, Mapping
     from rfx.optimize import OptimizeResult
     from rfx.api._spec import Result
     from rfx.api import Simulation
@@ -101,6 +101,12 @@ def _parse_touchstone_int(token: str) -> int:
     return integer
 
 
+def _consistent_count(keyword: str, previous: int | None, count: int) -> int:
+    if previous is not None and previous != count:
+        raise ValueError(f"Conflicting [{keyword}] declarations: {previous} and {count}")
+    return count
+
+
 def _format_pair(s: complex, fmt: str) -> tuple[str, str]:
     """Format a single complex S-parameter into two string tokens."""
     if fmt == "RI":
@@ -152,6 +158,22 @@ def _uniform_reference_or_none(reference: np.ndarray) -> float | None:
     if np.allclose(refs, refs[0], rtol=0.0, atol=0.0):
         return float(refs[0])
     return None
+
+
+def _marked_layout(comments: Iterable[str], expected: str | None = None) -> str | None:
+    """Resolve full-line layout markers, including aliases for the same order."""
+    selected = expected
+    for comment in comments:
+        if not comment.lower().startswith("rfx layout:"):
+            continue
+        name = comment.partition(":")[2].strip().lower()
+        layout = _TOUCHSTONE_LAYOUTS.get(name)
+        if layout is None:
+            raise ValueError(f"Unknown rfx layout marker {name!r}")
+        if selected is not None and selected != layout:
+            raise ValueError(f"Conflicting rfx layout markers {selected!r} and {name!r}")
+        selected = layout
+    return selected
 
 
 def _pair_indices(n_ports: int, *, layout: str,
@@ -256,6 +278,7 @@ def write_touchstone(
     freq_unit : "Hz", "kHz", "MHz", or "GHz"
     fmt : "RI" (real/imag), "MA" (mag/angle), or "DB" (dB/angle)
     comments : optional comment lines
+        Any ``rfx layout:`` markers must agree with the output layout.
     version : "1.0" or "2.0"
         ``"1.0"`` preserves the historical rfx writer shape.  ``"2.0"``
         writes Touchstone 2.0 metadata keywords for the supported S-parameter
@@ -340,6 +363,14 @@ def write_touchstone(
     except KeyError as exc:
         raise ValueError("freq_unit must be 'Hz', 'kHz', 'MHz', or 'GHz'") from exc
     option_z0 = uniform_z0 if uniform_z0 is not None else float(refs[0])
+
+    emitted_comments = (
+        line.lstrip()[1:].strip()
+        for text in comment_lines
+        for line in text.replace("\r", "\n").split("\n")
+        if line.lstrip().startswith("!")
+    )
+    _marked_layout(emitted_comments, expected=_TOUCHSTONE_LAYOUTS[layout])
 
     with open(filepath, "w") as f:
         f.write("! rfx Touchstone export\n")
@@ -439,9 +470,10 @@ def read_touchstone_full(filepath: str | Path, *,
     - Full matrix data only
 
     ``layout="auto"`` detects legacy column-major order for unmarked rfx
-    v1 exports with 3+ ports. Marked exports use the header's accepted layout
-    name, including aliases; other files use standard order. Two-port order
-    remains controlled by its metadata; explicit layouts override detection.
+    v1 exports with 3+ ports. Other unmarked files use standard order.
+    Auto detection accepts equivalent aliases and rejects unknown or
+    conflicting ``rfx layout:`` markers. Explicit layouts override detection.
+    Two-port order remains controlled by its metadata.
 
     A file without an option line is read as RI data, while an option line
     without a format token means MA.
@@ -512,10 +544,13 @@ def read_touchstone_full(filepath: str | Path, *,
                                 "[Number of Ports] does not match file extension "
                                 f"({declared_n_ports} != {ext_n_ports})"
                             )
-                        n_ports = declared_n_ports
+                        n_ports = _consistent_count("Number of Ports", n_ports, declared_n_ports)
                 elif key == "number of frequencies":
                     if rest:
-                        declared_n_freqs = _parse_touchstone_int(rest.split()[0])
+                        declared_n_freqs = _consistent_count(
+                            "Number of Frequencies", declared_n_freqs,
+                            _parse_touchstone_int(rest.split()[0]),
+                        )
                 elif key == "reference":
                     if n_ports is None:
                         raise ValueError(
@@ -586,9 +621,12 @@ def read_touchstone_full(filepath: str | Path, *,
                             raise ValueError("Only Touchstone S-parameter files are supported")
                     elif t in ("RI", "MA", "DB"):
                         fmt = t
-                    elif t == "R" and i + 1 < len(tokens):
-                        z0 = _parse_touchstone_float(tokens[i + 1])
-                        i += 1
+                    elif t == "R":
+                        if i + 1 < len(tokens):
+                            z0 = _parse_touchstone_float(tokens[i + 1])
+                            i += 1
+                    else:
+                        raise ValueError(f"Unsupported Touchstone option {tokens[i]!r}")
                     i += 1
                 continue
 
@@ -643,10 +681,9 @@ def read_touchstone_full(filepath: str | Path, *,
     freqs = np.array(freqs_list)
 
     if layout.lower() == "auto":
-        marked = [c.split(":", 1)[1].strip().lower() for c in comments
-                  if c.lower().startswith("rfx layout:")]
-        if marked:
-            resolved_layout = _TOUCHSTONE_LAYOUTS.get(marked[-1], "standard")
+        marked = _marked_layout(comments)
+        if marked is not None:
+            resolved_layout = marked
         else:
             legacy_export = (
                 version == "1.0" and n_ports >= 3
@@ -752,16 +789,45 @@ def network_quality_metrics(
     }
 
 
+_MISSING = object()
+
+
+def _result_field(obj, name, default=None):
+    """Read once and use the default only for an absent attribute."""
+    try:
+        return getattr(obj, name)
+    except AttributeError:
+        from inspect import getattr_static
+
+        if getattr_static(obj, name, _MISSING) is _MISSING:
+            return default
+        raise
+
+
+def _loss_history(result):
+    history = _result_field(result, "loss_history", _MISSING)
+    if history is _MISSING:
+        return _result_field(result, "history", _MISSING)
+    return history
+
+
 @contextmanager
-def _hdf5_output(path: str | Path) -> Iterator[h5py.File]:
-    """Replace the destination only after the complete HDF5 file closes."""
+def _staged_output(path: str | Path) -> Iterator[Path]:
+    """Publish a completed path with its requested name and compression suffix."""
     import os
     import stat
     from tempfile import TemporaryDirectory
 
-    import h5py
+    if not isinstance(path, (str, bytes, os.PathLike)) and hasattr(path, "write"):
+        yield path
+        return
 
-    target = Path(path).absolute()
+    raw = os.fsdecode(path)
+    if os.path.basename(raw) in ("", ".", ".."):
+        os.stat(raw)
+        raise IsADirectoryError(raw)
+    target = Path(raw).absolute()
+    name = target.name
     if target.is_symlink():
         target = target.resolve()
     try:
@@ -777,12 +843,27 @@ def _hdf5_output(path: str | Path) -> Iterator[h5py.File]:
             raise PermissionError(target)
 
     with TemporaryDirectory(dir=target.parent) as directory:
-        staged = Path(directory) / "output.h5"
-        with h5py.File(staged, "w") as f:
-            yield f
+        staged = Path(directory) / name
+        yield staged
         if mode is not None:
             staged.chmod(mode & 0o777)
         staged.replace(target)
+
+
+@contextmanager
+def _hdf5_output(path: str | Path) -> Iterator[h5py.File]:
+    """Replace the destination only after the complete HDF5 file closes."""
+    import h5py
+
+    with _staged_output(path) as staged, h5py.File(staged, "w") as f:
+        yield f
+
+
+def _write_json_output(path: str | Path, value: object) -> None:
+    import json
+
+    with _staged_output(path) as staged, staged.open("w") as f:
+        json.dump(value, f, indent=2, default=str)
 
 
 def save_optimization_result(path: str | Path, result: OptimizeResult | TopologyResult, metadata: Mapping[str, object] | None = None, *,
@@ -808,23 +889,24 @@ def save_optimization_result(path: str | Path, result: OptimizeResult | Topology
         f.create_dataset("eps_design", data=np.asarray(result.eps_design))
 
         if include_history:
-            if hasattr(result, "loss_history"):
-                f.create_dataset("loss_history", data=np.array(result.loss_history))
-            elif hasattr(result, "history"):
-                f.create_dataset("loss_history", data=np.array(result.history))
-            if hasattr(result, "beta_history"):
-                f.create_dataset("beta_history", data=np.array(result.beta_history))
+            history = _loss_history(result)
+            if history is not _MISSING:
+                f.create_dataset("loss_history", data=np.array(history))
+            beta = _result_field(result, "beta_history", _MISSING)
+            if beta is not _MISSING:
+                f.create_dataset("beta_history", data=np.array(beta))
 
-        if include_latent and hasattr(result, "latent") and result.latent is not None:
-            f.create_dataset("latent", data=np.asarray(result.latent))
+        if include_latent:
+            latent = _result_field(result, "latent")
+            if latent is not None:
+                f.create_dataset("latent", data=np.asarray(latent))
 
         if include_density:
-            if hasattr(result, "density") and result.density is not None:
-                f.create_dataset("density", data=np.asarray(result.density))
-            if hasattr(result, "density_projected") and result.density_projected is not None:
-                f.create_dataset("density_projected", data=np.asarray(result.density_projected))
-            if hasattr(result, "pec_occupancy_design") and result.pec_occupancy_design is not None:
-                f.create_dataset("pec_occupancy", data=np.asarray(result.pec_occupancy_design))
+            for name, key in (("density", "density"), ("density_projected", "density_projected"),
+                              ("pec_occupancy_design", "pec_occupancy")):
+                value = _result_field(result, name)
+                if value is not None:
+                    f.create_dataset(key, data=np.asarray(value))
 
         if metadata:
             for k, v in metadata.items():
@@ -938,8 +1020,6 @@ def export_geometry_json(path: str | Path, sim: Simulation) -> None:
     path : str or Path
     sim : Simulation
     """
-    import json
-
     from rfx._declarations import refuse_unexported
     refuse_unexported(sim, "export_geometry_json")
     geo = {
@@ -973,9 +1053,7 @@ def export_geometry_json(path: str | Path, sim: Simulation) -> None:
         ],
     }
 
-    path = Path(path)
-    with open(path, "w") as f:
-        json.dump(geo, f, indent=2, default=str)
+    _write_json_output(path, geo)
 
 
 def save_experiment_report(path: str | Path, sim: Simulation, result: Result | OptimizeResult | TopologyResult, extra: Mapping[str, object] | None = None) -> None:
@@ -991,14 +1069,11 @@ def save_experiment_report(path: str | Path, sim: Simulation, result: Result | O
     extra : dict or None
         Additional metadata (GPU info, notes, etc.)
     """
-    import json
     import time
 
     from rfx._declarations import refuse_unexported
     refuse_unexported(sim, "save_experiment_report")
-    grid = None
-    if hasattr(result, "grid") and result.grid is not None:
-        grid = result.grid
+    grid = _result_field(result, "grid")
 
     report: dict[str, object] = {
         "timestamp": time.strftime("%Y-%m-%dT%H:%M:%S"),
@@ -1018,13 +1093,13 @@ def save_experiment_report(path: str | Path, sim: Simulation, result: Result | O
         "result_type": type(result).__name__,
     }
 
-    if hasattr(result, "loss_history"):
-        report["loss_history"] = [float(x) for x in result.loss_history]
-    elif hasattr(result, "history"):
-        report["loss_history"] = [float(x) for x in result.history]
+    history = _loss_history(result)
+    if history is not _MISSING:
+        report["loss_history"] = [float(x) for x in history]
 
-    if hasattr(result, "time_series") and result.time_series is not None:
-        ts = np.asarray(result.time_series)
+    time_series = _result_field(result, "time_series")
+    if time_series is not None:
+        ts = np.asarray(time_series)
         report["time_series"] = {
             "shape": list(ts.shape),
             "peak": float(np.max(np.abs(ts))),
@@ -1033,9 +1108,7 @@ def save_experiment_report(path: str | Path, sim: Simulation, result: Result | O
     if extra:
         report["extra"] = extra
 
-    path = Path(path)
-    with open(path, "w") as f:
-        json.dump(report, f, indent=2, default=str)
+    _write_json_output(path, report)
 
 
 def save_simulation_dataset(path: str | Path, sim: Simulation, result: Result, *,
@@ -1077,29 +1150,30 @@ def save_simulation_dataset(path: str | Path, sim: Simulation, result: Result, *
             inp.attrs["boundary"] = sim._boundary
             if sim._dx is not None:
                 inp.attrs["dx"] = sim._dx
-            if hasattr(result, "grid") and result.grid is not None:
-                grid = result.grid
+            grid = _result_field(result, "grid")
+            if grid is not None:
                 inp.attrs["grid_shape"] = grid.shape
-                dt = getattr(result, "dt", None)
+                dt = _result_field(result, "dt")
                 inp.attrs["dt"] = float(grid.dt if dt is None else dt)
 
         out = f.create_group("output")
 
         if include_time_series:
-            if hasattr(result, "time_series") and result.time_series is not None:
-                ts = np.asarray(result.time_series)
-                out.create_dataset("time_series", data=ts, compression="gzip")
+            time_series = _result_field(result, "time_series")
+            if time_series is not None:
+                out.create_dataset("time_series", data=np.asarray(time_series), compression="gzip")
 
         if include_s_params:
-            if hasattr(result, "s_params") and result.s_params is not None:
-                out.create_dataset("s_params", data=np.asarray(result.s_params))
-            if hasattr(result, "freqs") and result.freqs is not None:
-                out.create_dataset("freqs", data=np.asarray(result.freqs))
+            for name in ("s_params", "freqs"):
+                value = _result_field(result, name)
+                if value is not None:
+                    out.create_dataset(name, data=np.asarray(value))
 
-        if include_fields and hasattr(result, "state") and result.state is not None:
+        state = _result_field(result, "state") if include_fields else None
+        if state is not None:
             fields = f.create_group("fields")
             for comp in ("ex", "ey", "ez", "hx", "hy", "hz"):
-                arr = getattr(result.state, comp, None)
+                arr = _result_field(state, comp)
                 if arr is not None:
                     fields.create_dataset(comp, data=np.asarray(arr),
                                           compression="gzip")

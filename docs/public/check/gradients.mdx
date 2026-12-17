@@ -89,9 +89,11 @@ What to pass and read:
   sees ringing that the longer run resolves: a run too short by more than
   `factor` can pass, because both runs carry a similar leftover. That is why
   the page reads it over three simulation times.
-- `check.passed` and `check.worst` give the result. `check.rel_by_bin` gives it
-  per frequency, `check.cosine_by_bin` says whether the direction of the
-  gradient turned (below 1) or only its length changed (1),
+- `check.passed` and `check.worst` give the result: over the frequencies, the
+  larger of each leaf's reading (`check.leaf_rel_by_bin`, per leaf and
+  frequency) and the whole-vector reading (`check.rel_by_bin`, per frequency);
+  `check.worst_form` says which decided. `check.cosine_by_bin` says whether the
+  direction of the gradient turned (below 1) or only its length changed (1),
   `check.worst_value_rel_change` shows the value's change beside it.
 - The objective may return a scalar or one value per frequency, real or
   complex. Parameters may be any JAX tree of real floating-point leaves.
@@ -272,13 +274,19 @@ Limits:
 
 ## How the checks work
 
-**The gradient check from a longer run** (`gradient_record_length_witness`). Per frequency, the
-relative change of the whole gradient vector, over every element of every
-parameter: ‖g_long − g‖ / ‖g_long‖. There is no floor in it, so an element with
-almost no sensitivity cannot decide it. `grad_rel_change` holds the
-per-element changes, floored at `floor_frac` of the largest gradient; use it to
-find where a failed check sits, not as the result. The number depends on how
-you parameterize, so check the parameters you optimize.
+**The gradient check from a longer run** (`gradient_record_length_witness`). The longer run is 1.5 to 2
+times the checked one, and it is the reference. Per frequency, the result is the larger of two readings:
+- per parameter leaf, the largest change of any element over that leaf's largest gradient,
+  max|g_long − g| / max(max|g_long|, floor) (`leaf_rel_by_bin`);
+- over the whole gradient vector, ‖g_long − g‖ / ‖g_long‖ (`rel_by_bin`).
+
+The leaf reading catches a change on a few elements of a large leaf, which the vector reading dilutes by the
+square root of the leaf size. The vector reading catches a change spread thinly over many elements.
+`worst_form` says which reading decided the result. The floor is `floor_frac` (default 1e-3) of the bin's
+largest gradient across all leaves, so a leaf with almost no sensitivity is judged against that scale rather
+than its own; this makes a failure on rounding alone less likely but does not exclude it. `floor_frac=0` judges
+each leaf on its own scale. `grad_rel_change` holds the per-element changes; use it to
+find where a failed check sits, not as the result. A non-finite gradient fails the check.
 
 **The tail-extrapolation check** (`rfx.ringdown.gradient_witness`). Per
 parameter leaf, the largest difference between the two gradients over that
@@ -291,6 +299,7 @@ leaf's largest gradient, against 1 %. A NaN in either gradient fails it.
 | a complex parameter leaf in `gradient_record_length_witness` | `ValueError` with the reason | pass the real and imaginary parts as separate real leaves |
 | an integer or boolean parameter leaf | `ValueError`: it carries no gradient | cast it to a float |
 | `gradient_record_length_witness` without `tol` | `TypeError` | state the tolerance |
+| `gradient_record_length_witness` with a record ratio `ceil(factor * n_steps) / n_steps` outside 1.5–2 | `ValueError` | use `factor` between 1.5 and 2 |
 | `forward(ringdown=...)` with `distributed=True` | refused | run on one device |
 | `forward(ringdown=...)` with `emit_time_series=False` | refused: the port signals are recorded as probe series | keep the time series |
 | `forward(ringdown=...)` without `port_s11_freqs=`, on either mesh | refused | pass the frequencies |

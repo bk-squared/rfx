@@ -10,6 +10,7 @@ crossval and physics test suites.
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+import inspect
 import json
 from pathlib import Path
 from typing import Any, Mapping
@@ -208,17 +209,25 @@ def _coerce_source(obj: Any, explicit: str | None) -> str:
     return type(obj).__name__
 
 
+def _read_port_attribute(obj: Any, name: str) -> Any:
+    """Read once, distinguishing a missing field from a failed descriptor."""
+    try:
+        return getattr(obj, name)
+    except AttributeError as exc:
+        try:
+            inspect.getattr_static(obj, name)
+        except AttributeError:
+            return None
+        raise ValueError(f"Could not read declared port attribute {name!r}") from exc
+
+
 def _extract_s_params(obj: Any, explicit: Any) -> Any:
     if explicit is not None:
         return explicit
     if obj is None:
         raise ValueError("s_params must be provided when no result object is passed")
-    if hasattr(obj, "s_params"):
-        s_params = getattr(obj, "s_params")
-        if s_params is not None:
-            return s_params
-    if hasattr(obj, "S"):
-        s_params = getattr(obj, "S")
+    for name in ("s_params", "S"):
+        s_params = _read_port_attribute(obj, name)
         if s_params is not None:
             return s_params
     raise ValueError(
@@ -230,8 +239,8 @@ def _extract_s_params(obj: Any, explicit: Any) -> Any:
 def _extract_freqs(obj: Any, explicit: Any) -> Any:
     if explicit is not None:
         return explicit
-    if obj is not None and hasattr(obj, "freqs"):
-        freqs = getattr(obj, "freqs")
+    if obj is not None:
+        freqs = _read_port_attribute(obj, "freqs")
         if freqs is not None:
             return freqs
     raise ValueError(
@@ -245,8 +254,8 @@ def _default_port_names(n_ports: int) -> tuple[str, ...]:
 
 def _extract_port_names(obj: Any, explicit: Any, n_ports: int) -> tuple[str, ...]:
     raw = explicit
-    if raw is None and obj is not None and hasattr(obj, "port_names"):
-        raw = getattr(obj, "port_names")
+    if raw is None and obj is not None:
+        raw = _read_port_attribute(obj, "port_names")
     if raw is None:
         return _default_port_names(n_ports)
     names = tuple(str(name) for name in raw)
@@ -301,6 +310,8 @@ def normalize_port_smatrix(
     - :class:`rfx.api.MSLSMatrixResult` / ``.S``
     - direct ``s_params=...`` and ``freqs=...`` arrays
 
+    Missing fields and ``None`` allow fallback. A declared property that raises
+    ``AttributeError`` is a schema error. Explicit inputs bypass the field read.
     It raises ``ValueError`` for schema problems.  Use
     :func:`validate_port_smatrix` when you want a non-raising report.
     """
@@ -337,6 +348,12 @@ def normalize_port_smatrix(
     )
 
 
+def _peak_column_power(s: np.ndarray) -> tuple[float, int, int]:
+    powers = np.sum(np.abs(s) ** 2, axis=0)
+    port, freq = np.unravel_index(np.argmax(powers), powers.shape)
+    return float(powers[port, freq]), int(port), int(freq)
+
+
 def validate_port_smatrix(
     obj: Any | None = None,
     *,
@@ -354,6 +371,15 @@ def validate_port_smatrix(
     require_strictly_increasing_freqs: bool = True,
 ) -> PortValidationReport:
     """Validate schema and selected invariants for an RF port observable.
+
+    For power-normalized waves, passivity requires the largest singular
+    value of S at each frequency to be at most one. A value above
+    ``passivity_limit + passivity_tol`` triggers ``passivity_violation`` at
+    the worst frequency, even when each input column alone passes.
+    The limit and tolerance apply to amplitude. The report records
+    ``max_singular_value`` and the largest single-drive power
+    ``max_column_power``. Set ``check_passivity=False`` to skip the singular
+    value check and retain the column power for your own comparison.
 
     Thresholds are caller-controlled.  Defaults are intentionally strict for
     synthetic/unit checks; integration tests may pass looser tolerances that
@@ -450,24 +476,24 @@ def validate_port_smatrix(
         ))
 
     data_is_checkable = bool(np.all(finite_s) and n_ports > 0 and n_freqs > 0)
+    if data_is_checkable:
+        metrics["max_column_power"] = _peak_column_power(s)[0]
+
     if data_is_checkable and check_passivity:
-        col_power = np.sum(np.abs(s) ** 2, axis=0)
-        max_idx = np.unravel_index(int(np.argmax(col_power)), col_power.shape)
-        max_power = float(col_power[max_idx])
+        sigma_max = np.linalg.svd(np.moveaxis(s, -1, 0), compute_uv=False)[:, 0]
+        freq_i = int(np.argmax(sigma_max))
+        peak = float(sigma_max[freq_i])
+        metrics["max_singular_value"] = peak
         limit = float(passivity_limit + passivity_tol)
-        metrics["max_column_power"] = max_power
-        if max_power > limit:
-            port_i, freq_i = int(max_idx[0]), int(max_idx[1])
+        if peak > limit:
             issues.append(PortValidationIssue(
                 code="passivity_violation",
                 message=(
-                    f"max column power {max_power:.6g} exceeds "
-                    f"limit {limit:.6g} at driven port {port_i}, "
-                    f"frequency index {freq_i}"
+                    f"largest singular value {peak:.6g} exceeds "
+                    f"limit {limit:.6g} at frequency index {freq_i}"
                 ),
                 frequency_index=freq_i,
-                port_indices=(port_i,),
-                value=max_power,
+                value=peak,
                 limit=limit,
             ))
 
@@ -566,6 +592,9 @@ def replay_smatrix_from_vi_dump(
     source: str = "vi_dump_replay",
 ) -> PortSMatrixObservable:
     """Replay an S-matrix from raw V/I phasors.
+
+    Each drive record must identify a unique port in ``driven_port_indices``.
+    Records may cover a subset of ports in any order.
 
     This is an independent post-processor for E3 evidence.  It uses the
     power-wave split, role-selected per port to mirror the production
@@ -689,6 +718,8 @@ def replay_smatrix_from_vi_dump(
         )
     if any(idx < 0 or idx >= n_ports for idx in driven):
         raise ValueError(f"driven_port_indices out of range for {n_ports} ports: {driven}")
+    if len(set(driven)) != n_driven:
+        raise ValueError(f"driven_port_indices must be unique, got {driven}")
 
     s = np.zeros((n_ports, n_ports, n_freqs), dtype=np.complex128)
     for drive_i, driven_port in enumerate(driven):
