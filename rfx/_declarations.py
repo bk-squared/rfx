@@ -184,6 +184,13 @@ def declaration_key(sim):
     return tuple(key)
 
 
+def release_inspection(sim):
+    """Release the model-owned inspection products."""
+    sim._pf_campaign_ctx = None
+    sim._realized_geometry_record = None
+    sim._coax_geometry = None
+
+
 def release_declaration_caches(sim):
     """Release declaration-derived products before a new declaration or solve."""
     for attr, reason in NOT_DECLARATIONS:
