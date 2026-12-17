@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from rfx.model.terminal_readback import refuse_terminal_source_preparation
+from rfx.runners._admission import warn_unused_checkpoint
 
 from rfx._internal._precision import resolve_coefficient_dtype
 
@@ -632,6 +633,8 @@ def run_uniform(
         n_end = (drive_end(grid, decay_max_steps, sources=sources, mag_sources=mag_sources,
                            tfsf=tfsf, waveguide_ports=waveguide_ports)
                  if until_decay > 0 else None)
+        if checkpoint:
+            warn_unused_checkpoint("uniform until_decay")
         sim_result = prepared_step.advance(stepping_product, _simulation.run_until_decay,
             grid, None,
             decay_by=until_decay,
