@@ -104,6 +104,25 @@ def test_graded_dual_average_reads_update_permittivity():
         assert abs(stop_w - start_w + work) <= 1e-10 * start_w
 
 
+@pytest.mark.parametrize("path", ["uniform", "graded"])
+def test_lumped_port_load_is_not_label_loss(path):
+    with jax.enable_x64():
+        options = {"dx_profile": PROFILE} if path == "graded" else {}
+        sim = Simulation(freq_max=10e9, domain=(.010, .008, .006), dx=.001, boundary="pec",
+                         precision="float64", **options)
+        sim.add_material("block", sigma=.75)
+        sim.add(Box((.002, .002, .001), (.007, .006, .005)), material="block")
+        sim.add_port((.004, .004, .003), "ez", impedance=50.)
+        sim.add_energy_windows("m", [(1, N, None)], ("block",))
+        _, unstamped = realized(sim)
+        result = sim.run(n_steps=N, skip_preflight=True, compute_s_params=False,
+                         snapshot=SnapshotSpec(interval=1, components=FIELDS))
+        _, loss = dense(result, unstamped)
+        assert loss[:, 2].sum() > 0
+        np.testing.assert_allclose(result.energy_windows["m"].loss["block"][0], loss.sum(0),
+                                   rtol=1e-12, atol=0)
+
+
 def test_zero_weight_keeps_its_derivative():
     def solve(weights):
         sim = cavity("uniform", 2.9e3, precision="float64")

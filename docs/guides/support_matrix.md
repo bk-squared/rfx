@@ -396,7 +396,9 @@ absorber pad, UPML, PMC faces, surface-impedance sheets, wall loss, Debye
 and Lorentz poles, Kerr media, lumped RLC, smoothing, conformal PEC,
 fourth-order stencils, Bloch incidence, subgrids and adjoint gradients.
 In `forward()`, omit `eps_override`, `sigma_override`, `mu_r_override`,
-`design_box`, `pec_occupancy_override` and `design_occupancy_override`.
+`design_box`, `pec_mask_override`, `pec_occupancy_override` and
+`design_occupancy_override`. A loss label whose conductivity a port stamp
+replaced with another value is refused.
 
 #### Run settings
 

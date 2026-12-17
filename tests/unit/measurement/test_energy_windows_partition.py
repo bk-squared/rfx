@@ -42,7 +42,7 @@ def test_label_partition(graded):
         np.testing.assert_allclose(block + film + remainder, full, rtol=1e-14, atol=0)
 
 
-def test_conductivity_rewritten_after_rasterization_is_refused():
+def test_conductivity_replaced_by_another_value_is_refused():
     from dataclasses import replace
     from rfx.errors import RfxUnsupported
     sim = Simulation(freq_max=10e9, domain=(.010, .008, .006), dx=.001, boundary="pec")
@@ -51,9 +51,23 @@ def test_conductivity_rewritten_after_rasterization_is_refused():
     sim.add_energy_windows("parts", [(0, 1, None)], ("block",))
     root = prepare_solve(sim).realized()
     assert prepare(sim, root).losses["block"]
-    stamped = replace(root, materials=root.materials._replace(sigma=root.materials.sigma.at[3, 3, 2].set(0.)))
+    stamped = replace(root, materials=root.materials._replace(sigma=root.materials.sigma.at[3, 3, 2].set(.3)))
     with pytest.raises(RfxUnsupported, match="rewritten"):
         prepare(sim, stamped)
+
+
+def test_coaxial_feed_load_does_not_restore_cleared_loss():
+    from rfx.sources.coaxial_port import coaxial_tem_characteristic_impedance
+    dx, a, b = .0005, .000635, .002055
+    sim = Simulation(freq_max=10e9, domain=(.012, .012, .052), dx=dx,
+                     boundary="cpml", cpml_layers=4, snap="declared")
+    sim.add_coaxial_port((.006, .006, .002), face="top", pin_length=0)
+    sigma = float(np.log(b / a)) / (np.pi * dx * coaxial_tem_characteristic_impedance(a, b))
+    sim.add_material("block", sigma=sigma)
+    sim.add(Box((.007, .006, .048), (.0075, .0065, .0485)), material="block")
+    sim.add_energy_windows("m", [(0, 2, None)], loss=("block",))
+    with pytest.raises(ValueError, match="empty realized loss label"):
+        sim.run(n_steps=2, skip_preflight=True, compute_s_params=False)
 
 
 def test_float32_neumaier_retains_small_terms():
