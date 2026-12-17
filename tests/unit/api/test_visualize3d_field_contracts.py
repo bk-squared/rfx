@@ -61,6 +61,30 @@ def test_screenshot_retains_geometry_and_field_on_same_axes(scene, monkeypatch, 
         assert saved == [[(1, 1, 1)] * 3], "each slice must retain the domain and port overlay"
 
 
+@pytest.mark.parametrize("three_d", [True, False])
+@pytest.mark.parametrize("shape", [(6, 4, 3), (5, 3, 3), (4, 5, 3)])
+def test_screenshot_rejects_slices_from_a_different_grid(tmp_path, monkeypatch, three_d, shape):
+    sim = Simulation(freq_max=10e9, domain=(0.004, 0.003, 0.002), dx=0.001, boundary="pec")
+    grid = sim._build_realized_grid()
+    assert grid.shape == (5, 4, 3)
+    if not three_d:
+        monkeypatch.setattr(visual, "_mpl3d", lambda: None)
+    stem = tmp_path / "view.v2"
+    target = tmp_path / "view.v2.png"
+    if three_d:
+        target.write_bytes(b"previous")
+    state = SimpleNamespace(hx=np.ones(shape))
+    prior = plt.get_fignums()
+    with pytest.raises(ValueError, match="hx") as exc:
+        visual.save_screenshot(sim, state, str(stem), component="hx", dpi=40)
+    assert str(shape) in str(exc.value)
+    assert str(grid.shape) in str(exc.value)
+    assert plt.get_fignums() == prior
+    assert list(tmp_path.iterdir()) == ([target] if three_d else [])
+    if three_d:
+        assert target.read_bytes() == b"previous"
+
+
 @pytest.mark.parametrize("existing", [True, False])
 @pytest.mark.parametrize("stage", ["component", "overlay", "save"])
 def test_failed_screenshot_preserves_file_and_open_figures(scene, tmp_path, monkeypatch, existing, stage):

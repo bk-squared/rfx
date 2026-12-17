@@ -343,6 +343,10 @@ def _plot_field_mpl(field, grid, component, threshold, title, figsize, cmap, sca
     plt = _pyplot()
 
     nx, ny, nz = field.shape
+    if field.shape != grid.shape:
+        raise ValueError(
+            f"Field {component} has shape {field.shape}, expected grid shape {grid.shape}"
+        )
     from rfx.visualize import _slice_coords
     coords = [values * scale for values in _slice_coords(None, grid)]
     vmax = float(np.max(np.abs(field))) or 1.0
