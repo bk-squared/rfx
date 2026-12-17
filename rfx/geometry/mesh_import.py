@@ -25,10 +25,21 @@ inside on a lower face, outside on an upper face.
 """
 from __future__ import annotations
 
+from typing import TYPE_CHECKING
+
 import numpy as np
 import jax.numpy as jnp
 
 from rfx.geometry.csg import _grid_coords
+
+if TYPE_CHECKING:
+    from collections.abc import Iterable, Iterator, Sequence
+    from pathlib import Path
+
+    from rfx.grid import Grid
+    from rfx.model.graded_grid import NonUniformGrid
+
+    _ProjectedRows = Iterator[list[tuple[float | jnp.ndarray, float | jnp.ndarray]]]
 
 
 _TIE_BREAK_EPS_M = 1e-12
@@ -119,7 +130,13 @@ class MeshShape:
         return self._ray
 
     @classmethod
-    def from_file(cls, path: str, *, scale: float, translate=(0.0, 0.0, 0.0)) -> "MeshShape":
+    def from_file(
+        cls,
+        path: str | Path,
+        *,
+        scale: float,
+        translate: Sequence[float] | np.ndarray | jnp.ndarray = (0.0, 0.0, 0.0),
+    ) -> "MeshShape":
         """Load a mesh/CAD file and return a validated ``MeshShape``.
 
         Supported: **STL / OBJ / PLY** (native trimesh) and **STEP / STP** (via the optional
@@ -200,7 +217,12 @@ class MeshShape:
         tangents = [a for a in range(3) if a != normal_axis]
         return np.asarray(self._mesh.triangles, dtype=float)[:, :, tangents]
 
-    def projected_segments_on_plane(self, normal_axis, u_coords, v_coords):
+    def projected_segments_on_plane(
+        self,
+        normal_axis: int | np.integer,
+        u_coords: Iterable[float] | jnp.ndarray,
+        v_coords: Iterable[float] | jnp.ndarray,
+    ) -> tuple[_ProjectedRows, _ProjectedRows]:
         """Return merged intervals of the projected mesh on each Yee line."""
         triangles = self._projected_triangles(normal_axis)
 
@@ -229,7 +251,12 @@ class MeshShape:
 
         return intervals(v_coords, triangles), intervals(u_coords, triangles[:, :, ::-1])
 
-    def projected_edge_coverage(self, normal_axis, u_coords, v_coords):
+    def projected_edge_coverage(
+        self,
+        normal_axis: int | np.integer,
+        u_coords: np.ndarray | jnp.ndarray,
+        v_coords: np.ndarray | jnp.ndarray,
+    ) -> tuple[np.ndarray, np.ndarray]:
         """Mark edges with their whole length in the projected mesh."""
         from rfx._internal._grid_metric import node_tie_tol
 
@@ -248,7 +275,7 @@ class MeshShape:
         along_u, along_v = self.projected_segments_on_plane(normal_axis, u_coords, v_coords)
         return cover(u_coords, along_u), cover(v_coords, along_v).T
 
-    def footprint_area(self, normal_axis):
+    def footprint_area(self, normal_axis: int | np.integer) -> float:
         """Integrate projected interval unions exactly between topology changes.
 
         Vertices and every segment intersection partition the scan axis into
@@ -284,7 +311,12 @@ class MeshShape:
         lengths = np.asarray([sum(hi - lo for lo, hi in row) for row in intervals])
         return float(np.dot(np.diff(breaks), lengths))
 
-    def mask_on_coords(self, x, y, z):
+    def mask_on_coords(
+        self,
+        x: Sequence[float] | np.ndarray | jnp.ndarray,
+        y: Sequence[float] | np.ndarray | jnp.ndarray,
+        z: Sequence[float] | np.ndarray | jnp.ndarray,
+    ) -> jnp.ndarray:
         """(Nx, Ny, Nz) bool occupancy at cell centres via point-in-mesh containment.
 
         Watertight meshes use scanline parity within the bounding box. With
@@ -337,6 +369,6 @@ class MeshShape:
         self._mask_cache[key] = result
         return result
 
-    def mask(self, grid) -> jnp.ndarray:
+    def mask(self, grid: Grid | NonUniformGrid) -> jnp.ndarray:
         from rfx.geometry.csg import _periodic_grid_mask
         return _periodic_grid_mask(self, grid)
