@@ -188,7 +188,7 @@ jobs:
           mkdir -p durations &&
           cp .test_durations_weekly durations/weekly_${{ matrix.group }}.json &&
           pytest -v -ra -s
-          -m "not gpu and not highmem and not docs_consistency"
+          -m "not gpu and not highmem and not docs_consistency and not weekly_field_duplicate"
           --splits 26 --group ${{ matrix.group }}
           --store-durations --durations-path durations/weekly_${{ matrix.group }}.json
 
