@@ -41,13 +41,25 @@ def observe_placement(monkeypatch):
     monkeypatch.setattr(slab, '_placement_map', checked_map)
 
 
+CASES = [('pec', 'planes'), ('pec', 'flux'), ('cpml', 'planes'), ('cpml', 'flux'),
+         ('cpml', 'ntff'), ('cpml', 'moments')]
+OUTPUTS = {
+    'planes': {'plane'},
+    'flux': {'e1_dft', 'e2_dft', 'h1_dft', 'h2_dft'},
+    'ntff': {'x_lo', 'x_hi', 'y_lo', 'y_hi', 'z_lo', 'z_hi'},
+    'moments': {'moments'},
+}
+
+
+def check_shapes(kind, actual, expected, leading=()):
+    assert actual.keys() == expected.keys() == OUTPUTS[kind]
+    for name, reference in expected.items():
+        shape = leading + reference.shape
+        assert actual[name].shape == shape, (name, actual[name].shape, shape)
+
+
 def problem(kind, boundary, monkeypatch):
-    """The public radiation guards refuse PEC witnesses whose record surfaces or volumes exclude the reflecting domain walls."""
     observe_placement(monkeypatch)
-    if boundary == 'pec' and kind == 'ntff':
-        monkeypatch.setattr('rfx.boundaries.features.refuse_ntff_reflecting_faces', lambda *a, **kw: None)
-    if boundary == 'pec' and kind == 'moments':
-        monkeypatch.setattr('rfx.measurement.current_moments.refuse_current_the_monitor_cannot_see', lambda *a, **kw: None)
 
     def build(amplitude):
         """An Ez-only dipole leaves Hz at cancellation noise even off its source plane."""
@@ -100,20 +112,3 @@ def compare(actual, expected, *, kind, boundary, transform):
     assert all(np.isfinite(a).all() for a in jax.tree.leaves((actual, expected))), 'batching finite'
     assert max(v['peak'] for v in values.values()) > 0, 'batching nonzero'
     assert all(v['passed'] for v in values.values()), ('batching bar', values)
-
-
-def mutate(monkeypatch, mutation):
-    if mutation == 'raw_placement':
-        from rfx.stepping import slab
-        monkeypatch.setattr(slab, '_placement_map', lambda sharding: lambda a: jax.device_put(a, sharding))
-    else:
-        from rfx.runners._distributed_records import SlabRecords
-        original = SlabRecords.assemble
-
-        def doubled(self, *args, **kwargs):
-            result = original(self, *args, **kwargs)
-            for kind, value in result.items():
-                if kind in ('dft_planes', 'flux_monitors', 'ntff_data', 'current_moment_data') and value is not None:
-                    result[kind] = jax.tree.map(lambda a: 2*a if hasattr(a, 'dtype') else a, value)
-            return result
-        monkeypatch.setattr(SlabRecords, 'assemble', doubled)

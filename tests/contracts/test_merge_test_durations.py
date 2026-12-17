@@ -4,6 +4,7 @@ from __future__ import annotations
 import importlib.util
 import json
 from pathlib import Path
+import sys
 
 import pytest
 
@@ -25,7 +26,27 @@ def test_round_price_keeps_two_significant_figures(seconds, price):
 
 def test_merged_file_holds_rounded_prices_and_later_inputs_win(tmp_path):
     a, b, out = tmp_path / "a.json", tmp_path / "b.json", tmp_path / "out.json"
-    a.write_text(json.dumps({"t.py::x": 0.0004567, "t.py::y": 3.14159}))
+    empty = tmp_path / "empty.json"
+    a.write_text(json.dumps({"t.py::z": 0, "t.py::x": 0.0004567, "t.py::y": 3.14159}))
     b.write_text(json.dumps({"t.py::y": 27.777}))
-    assert merge.main(["merge", str(out), str(a), str(b)]) == 0
-    assert json.loads(out.read_text()) == {"t.py::x": 0.00046, "t.py::y": 28.0}
+    empty.write_text("{}")
+    assert merge.main(["merge", str(out), str(a), str(b), str(empty)]) == 0
+    assert list(json.loads(out.read_text()).items()) == [
+        ("t.py::x", 0.00046), ("t.py::y", 28.0), ("t.py::z", 0.0),
+    ]
+
+
+@pytest.mark.parametrize("seconds", [
+    True, False, None, "3.14", -1, float("nan"), float("inf"), -float("inf"),
+    pytest.param(10**400, id="conversion-overflow"),
+    pytest.param(sys.float_info.max, id="rounding-overflow"),
+])
+def test_invalid_later_duration_leaves_destination_unchanged(tmp_path, seconds):
+    a, b, out = tmp_path / "a.json", tmp_path / "b.json", tmp_path / "out.json"
+    a.write_text(json.dumps({"t.py::x": 3.14}))
+    b.write_text(json.dumps({"t.py::x": seconds}))
+    original = b'{"t.py::old": 42}\n'
+    out.write_bytes(original)
+    with pytest.raises(SystemExit, match="invalid seconds for 't.py::x'"):
+        merge.main(["merge", str(out), str(a), str(b)])
+    assert out.read_bytes() == original

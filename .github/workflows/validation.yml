@@ -527,7 +527,11 @@ jobs:
           set -euo pipefail
           read -ra paths <<< "$FILES"
           pytest -v -ra -p no:cacheprovider -o addopts="" "${paths[@]}" -k "$KEYWORD" | tee results.log
-          if grep -q '^SKIPPED ' results.log; then exit 1; fi
+          if grep -q '^SKIPPED ' results.log; then
+            exit 1
+          else
+            test "$?" -eq 1
+          fi
       - name: Job time against the job limit
         if: always()
         run: |

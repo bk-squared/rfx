@@ -99,7 +99,7 @@ def load_material_csv(
         Frequencies in Hz.
     eps_complex : ndarray, shape (N,), dtype complex128
         Complex relative permittivity ``eps' - j*eps''``.
-    Positive input ``eps_imag`` denotes loss."""
+    Positive input ``eps_imag`` denotes loss. Each selected header must be unique."""
     import csv
     import io
 
@@ -120,14 +120,19 @@ def load_material_csv(
     if not rows:
         raise ValueError("CSV file contains no data rows")
 
-    freqs = np.array([float(row[freq_col]) for row in rows])
-    eps_real = np.array([float(row[eps_real_col]) for row in rows])
+    headers = reader.fieldnames or []
 
+    def column(name: str) -> np.ndarray:
+        if headers.count(name) > 1:
+            raise ValueError(f"Duplicate material CSV column {name!r}")
+        return np.array([float(row[name]) for row in rows])
+
+    freqs = column(freq_col)
+    eps_real = column(eps_real_col)
     if tan_delta_col is not None:
-        tan_d = np.array([float(row[tan_delta_col]) for row in rows])
-        eps_imag = eps_real * tan_d
+        eps_imag = eps_real * column(tan_delta_col)
     else:
-        eps_imag = np.array([float(row[eps_imag_col]) for row in rows])
+        eps_imag = column(eps_imag_col)
 
     eps_complex = eps_real - 1j * eps_imag
 

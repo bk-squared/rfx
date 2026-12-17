@@ -347,7 +347,7 @@ def _material_cell_mask(shape, coords: GridCoords, centres: GridCoords, *,
 
 
 
-            corners = ()
+            corners: tuple[float, ...] = ()
             if isinstance(shape, (Box, Sphere, Cylinder)):
                 lo, hi = shape.bounding_box()
                 corners = (*lo, *hi)
