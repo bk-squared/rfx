@@ -1263,7 +1263,7 @@ class _ExecuteMixin:
         so the jitted value and gradient agree with a plain call to float32
         rounding, not necessarily bit for bit.
         """
-        if self._energy_windows:
+        if getattr(self, "_energy_windows", ()):
             from rfx.measurement import admit_energy_windows
             admit_energy_windows(self, locals())
         _call_args = dict(locals()); del _call_args["self"], _call_args["_removed_kwargs"]
@@ -1772,11 +1772,11 @@ class _ExecuteMixin:
         -------
         Result
         """
-        if self._energy_windows:
-            from rfx.measurement import admit_energy_windows
-            admit_energy_windows(self, locals())
         from rfx._traced_inputs import admit_traced_inputs
         admit_traced_inputs("Simulation.run", locals())
+        if getattr(self, "_energy_windows", ()):
+            from rfx.measurement import admit_energy_windows
+            admit_energy_windows(self, locals())
         self._resolve_field_dtype()
         admit_traced_run(self, until_decay, decay_max_steps, radiated_flux_box, conformal_pec)
         from rfx.runners.run import run_after_admission

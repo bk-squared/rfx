@@ -575,7 +575,7 @@ def run_nonuniform_path(sim, *, diagnostics=(), n_steps, compute_s_params=None, 
     from rfx.model.occupancy import refuse_graded_occupancy_model
     refuse_graded_occupancy_model(sim, pec_occupancy_override)
     from rfx.measurement.decay import refuse_radiated_flux_stop
-    if sim._energy_windows and stop_fn is not None:
+    if getattr(sim, "_energy_windows", ()) and stop_fn is not None:
         raise ValueError("energy_windows does not support stop_fn")
     refuse_radiated_flux_stop(radiated_flux_box, until_decay, sim._boundary)
 
@@ -1109,7 +1109,7 @@ def run_nonuniform_path(sim, *, diagnostics=(), n_steps, compute_s_params=None, 
             report_label=report_label,
             **_shared_run_kwargs,
         )
-    elif (report_every is not None and not sim._energy_windows and not checkpoint
+    elif (report_every is not None and not getattr(sim, "_energy_windows", ()) and not checkpoint
           and checkpoint_every is None and not n_warmup):
         from rfx.progress import validate_report_every
         _re = validate_report_every(report_every, n_steps=n_steps)
@@ -1125,7 +1125,7 @@ def run_nonuniform_path(sim, *, diagnostics=(), n_steps, compute_s_params=None, 
             **_shared_run_kwargs,
         )
     else:
-        progress = (sim._energy_windows and report_every is not None and not checkpoint
+        progress = (getattr(sim, "_energy_windows", ()) and report_every is not None and not checkpoint
                     and checkpoint_every is None and not n_warmup)
         if report_every is not None and not progress:
             import warnings

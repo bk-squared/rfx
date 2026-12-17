@@ -9,6 +9,7 @@ from rfx._host_limits import check_map_count
 
 if TYPE_CHECKING:
     from numpy.typing import DTypeLike
+    from rfx.measurement.energy_windows import EnergyPlan
 
 from rfx._internal._uniform_specs import (
     DesignBoxSpec,
@@ -108,7 +109,7 @@ def run(
     stop_interval: int = 250,
     record_dft: bool | tuple[bool, ...] = False,
     port_record_specs: tuple | None = None,
-    energy_plan=None,
+    energy_plan: EnergyPlan | None = None,
     measurement: object | None = None,
 ) -> SimResult:
     """Run a compiled FDTD simulation via ``jax.lax.scan``.

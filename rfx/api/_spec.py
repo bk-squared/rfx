@@ -574,8 +574,8 @@ class Result(NamedTuple):
     sparam_read_ids: object = None
     dft_time_records: object = None
     settling_echo_bound: object = None
-    diagnostics: tuple[Diagnostic, ...] = ()
     energy_windows: dict | None = None
+    diagnostics: tuple[Diagnostic, ...] = ()
 
     def find_resonances(self, freq_range=None, probe_idx=0,
                          source_decay_time=None, bandpass=None,
@@ -954,8 +954,8 @@ class ForwardResult(NamedTuple):
     settling_echo_bound: object = None
     snapshots: object = None
     snapshot_axes: object = None
-    diagnostics: tuple[Diagnostic, ...] = ()
     energy_windows: dict | None = None
+    diagnostics: tuple[Diagnostic, ...] = ()
 
 
     @property

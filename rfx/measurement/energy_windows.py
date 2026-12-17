@@ -65,7 +65,7 @@ def _window(window):
 def declare_energy_windows(sim, name, windows, loss):
     if not isinstance(name, str) or not name:
         raise ValueError("energy_windows needs a nonempty observer name")
-    if any(entry.name == name for entry in sim._energy_windows):
+    if any(entry.name == name for entry in getattr(sim, "_energy_windows", ())):
         raise ValueError(f"duplicate energy_windows observer name {name!r}")
     if isinstance(loss, str) or loss is None:
         raise ValueError("energy_windows loss must be a sequence of labels")
@@ -85,6 +85,8 @@ def declare_energy_windows(sim, name, windows, loss):
         raise ValueError("energy_windows windows must be a sequence of (start, stop, weights)") from error
     if not rows:
         raise ValueError("energy_windows needs at least one window")
+    if not hasattr(sim, "_energy_windows"):
+        sim._energy_windows = []
     sim._energy_windows.append(WindowSpec(name, rows, labels))
     return sim
 
@@ -121,7 +123,7 @@ def _validate_label(sim, label):
 
 def admit_energy_windows(sim, options):
     """Check the complete declaration, including physics added after the observer."""
-    if not sim._energy_windows:
+    if not getattr(sim, "_energy_windows", ()):
         return
     from rfx.sources.tfsf import is_oblique
 

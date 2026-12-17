@@ -12,6 +12,7 @@ if TYPE_CHECKING:
     from numpy.typing import ArrayLike, DTypeLike
     from rfx.current_moments import CurrentMomentMonitor
     from rfx._internal._uniform_specs import DesignBoxSpec, SnapshotSpec
+    from rfx.measurement.energy_windows import EnergyPlan
     from rfx.farfield import NTFFBox
     from rfx.farfield import NTFFData
     from collections.abc import Sequence
@@ -79,8 +80,8 @@ def run_nonuniform(
     sheet_impedance: SheetImpedanceCtx | None = None,
     design_box: DesignBoxSpec | None = None,
     record_dft: bool | tuple[bool, ...] = False,
-    energy_plan=None,
-    progress=None,
+    energy_plan: EnergyPlan | None = None,
+    progress: tuple[int, str] | None = None,
     measurement: object | None = None,
     field_dtype: DTypeLike | None = None,
 ) -> dict:

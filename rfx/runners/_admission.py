@@ -371,7 +371,7 @@ DETECTORS: dict[Row, Callable] = {
     ("_dz_profile", "graded"): lambda sim: sim._dz_profile is not None,
     ("_probes", "probe"): lambda sim: bool(sim._probes),
     ("_dft_planes", "dft_plane"): lambda sim: bool(sim._dft_planes),
-    ("_energy_windows", "energy"): lambda sim: bool(sim._energy_windows),
+    ("_energy_windows", "energy"): lambda sim: bool(getattr(sim, "_energy_windows", ())),
     ("_flux_monitors", "flux"): lambda sim: bool(sim._flux_monitors),
     ("_ntff", "ntff_box"): lambda sim: sim._ntff is not None,
     ("_current_moments", "block_moments"): lambda sim: sim._current_moments is not None,
