@@ -211,6 +211,12 @@ def _planar_triplets(xp, grid, supported, nodes, ns, f, length, signed_distance,
     return xi, current, guards, touched
 
 
+def _planar_diagonals(planar, medium, codes, table, old):
+    """Node fallback and triplet diagonals of one painted line under a medium table."""
+    fallback, tensors, _, _ = planar(jnp, table[medium], decode(codes, table), old)
+    return fallback, jnp.diagonal(tensors, axis1=-2, axis2=-1)
+
+
 def compute_node_tensor_eps(grid, shapes, background_eps=1.0, *, field_dtype=None,
                             nominal_h_max=None, sigmas=None):
     """Host-float64 concrete geometry, or the smoother's traced JAX path.
@@ -346,9 +352,9 @@ def _node_region(xp, grid, groups, masks, background_eps, nominal_h_max, acc_dty
             background_eps if media is None else 0, masks, grid, normal_source=source,
             normal_image=source_image, best_s=best_s, nominal_h_max=nominal_h_max,
             contacts=contacts)
-        codes = pieces
+        codes = None
         if media is not None:
-            pieces = decode(codes, media.eps)
+            codes, pieces = pieces, decode(pieces, media.eps)
 
         def planar(module, e, line, previous):
             return _planar_triplets(module, grid, supported, nodes, ns, f, length,
@@ -358,12 +364,9 @@ def _node_region(xp, grid, groups, masks, background_eps, nominal_h_max, acc_dty
         xi, current, guards, touched = planar(xp, eps, pieces, previous)
         del pieces
         if dtriplets is not None:
-            def diagonals(table, old):
-                fallback, tensors, _, _ = planar(jnp, table[medium], decode(codes, table), old)
-                return fallback, jnp.diagonal(tensors, axis1=-2, axis2=-1)
-
             dxi, dcurrent = material_tangent(
-                xp, diagonals, (media.eps, previous), (media.sigma, dxi))
+                xp, partial(_planar_diagonals, planar, medium, codes),
+                (media.eps, previous), (media.sigma, dxi))
             dtriplets = xp.where(touched[..., None], dcurrent, dtriplets)
         del codes
         triplets = xp.where(touched[..., None, None], current, triplets)

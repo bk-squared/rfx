@@ -386,7 +386,8 @@ SIGMA_READS = {
     ('rfx/runners/_admission.py', '', 'm'): (1, 'explicit sigma operand; see classified constructor and shared realization reach'),
 
     ('rfx/geometry/smoothing.py', 'warn_curved_high_contrast', 'sim._resolve_material(e.material_name)'): (1, 'declared material returned by _resolve_material: PEC-threshold test that skips conductors in the advisory; not assembled cells'),
-    ('rfx/geometry/smoothing.py', '_kottke_region', 'media'): (3, 'full-tensor edge sigma: the encoded medium conductivity (declared sigma by medium code) on bulk edges and as the direction of the Kottke midpoint tangent on boundary edges; not assembled cells'),
+    ('rfx/geometry/_smoothing_media.py', 'MidpointSigma.paint', 'self.media'): (1, 'full-tensor edge sigma: the encoded medium conductivity on the edges a mask-only shape fills; not assembled cells'),
+    ('rfx/geometry/_smoothing_media.py', 'MidpointSigma.cut', 'media'): (2, 'full-tensor edge sigma: the encoded medium conductivity on bulk edges and as the direction of the Kottke midpoint tangent on cut edges; not assembled cells'),
     ('rfx/geometry/node_tensor.py', '_box_tangent.support', 'media'): (2, 'full-tensor edge sigma on exact Box content: the encoded medium conductivity weighted by slice area, or its -sigma/eps**2 slope on a single medium; not assembled cells'),
     ('rfx/geometry/node_tensor.py', '_node_region', 'media'): (2, 'full-tensor edge sigma: the encoded medium conductivity table as the material direction of the node-triplet tangent, and its single-medium slope; not assembled cells'),
     ('rfx/geometry/node_tensor.py', '_host_nodes', 'local'): (1, 'one x-slab result of the full-tensor build copied into the whole-grid edge sigma; not assembled cells'),

@@ -1255,20 +1255,8 @@ def _bulk_outside(xp, groups, current, coords, distance, normal, length,
 from rfx.geometry.outside_content import (  # noqa: E402
     _LinePieces as _LinePieces, _SegmentContent as _SegmentContent, _line_interval as _line_interval,
     _outside_pieces, _depth_cdf as _depth_cdf,
-    _segment_content as _segment_content, _support_content,
+    _segment_content as _segment_content, _support_content as _support_content,
 )
-
-
-def _midpoint_value(xp, eps, pieces, length, f, normal, axis):
-    """Kottke diagonal, or its series value across a contact plane, for both material laws."""
-    content, series = _support_content(
-        xp, pieces, pieces.face, length / 2, own=pieces.own, mixture=(f, eps, axis))
-    smooth = _kottke_tensor_eps(f, eps, content.eps, *normal,
-                                outside_content=content, xp=xp)[axis]
-    if axis in series:
-        hit, inv = series[axis]
-        smooth = xp.where(hit, 1 / inv, smooth)
-    return smooth
 
 
 def _kottke_smooth(xp, shapes, sample_coords, cell_len, eps, masks, *, grid, contact_grid,
@@ -1333,14 +1321,13 @@ def _kottke_smooth(xp, shapes, sample_coords, cell_len, eps, masks, *, grid, con
 def _kottke_region(xp, groups, sample_coords, cell_len, eps, masks, grid,
                    nominal_h_max, capture, contacts, region=None, *, media=None):
     """Paint one Yee region, optionally differentiating its encoded media."""
-    from rfx.geometry._smoothing_media import decode, material_tangent
+    from rfx.geometry._smoothing_media import MidpointSigma, midpoint_value
     eps = dict(zip(("ex", "ey", "ez"), eps))
-    background = eps.copy() if media is None else dict.fromkeys(eps, 0)
-    if media is not None:
-        sigma = {name: xp.zeros_like(e) for name, e in eps.items()}
+    sigma = MidpointSigma(xp, media, eps)
+    background = sigma.background(eps)
 
     for key, (medium, group_shapes) in groups.items():
-        eps_r = medium if media is None else media.eps[medium]
+        eps_r = sigma.permittivity(medium)
         sdf_shapes = [s for s in group_shapes if _has_sdf(s)]
 
         for shape in group_shapes:
@@ -1353,8 +1340,7 @@ def _kottke_region(xp, groups, sample_coords, cell_len, eps, masks, grid,
                 mask = np.broadcast_to(mask, grid.shape)[region]
             for comp in eps:
                 eps[comp] = xp.where(mask, eps_r, eps[comp])
-                if media is not None:
-                    sigma[comp] = xp.where(mask, media.sigma[medium], sigma[comp])
+                sigma.paint(comp, mask, medium)
 
         if not sdf_shapes:
             continue
@@ -1411,27 +1397,15 @@ def _kottke_region(xp, groups, sample_coords, cell_len, eps, masks, grid,
 
             inside = f >= 1.0
             bnd = (f > 0.0) & (f < 1.0)
-            normal = best_nx, best_ny, best_nz
-            if media is not None:
-                codes = pieces
-                pieces = decode(codes, media.eps)
-                loss = media.sigma[medium]
-                if xp is not np or np.any(bnd):
-                    def value(table):
-                        return _midpoint_value(jnp, table[medium], decode(codes, table),
-                                               length, f, normal, component)
-                    tangent = material_tangent(xp, value, (media.eps,), (media.sigma,))
-                    sigma[comp] = xp.where(bnd, tangent, sigma[comp])
-                sigma[comp] = xp.where(inside, loss, sigma[comp])
-                del codes
-            smooth = _midpoint_value(xp, eps_r, pieces, length, f, normal, component)
+            midpoint = partial(midpoint_value, length=length, f=f,
+                               normal=(best_nx, best_ny, best_nz), axis=component)
+            pieces = sigma.cut(comp, medium, pieces, bnd, inside, midpoint)
+            smooth = midpoint(xp, eps_r, pieces)
             del pieces
 
             eps[comp] = xp.where(inside, eps_r, xp.where(bnd, smooth, eps[comp]))
 
-    if media is not None:
-        return tuple(eps.values()), tuple(sigma.values())
-    return eps["ex"], eps["ey"], eps["ez"]
+    return sigma.result(eps)
 
 
 def _uniform_sample_coords(xp, coords, dx):
