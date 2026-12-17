@@ -997,7 +997,8 @@ def export_radiation_pattern(path: str | Path, ff_result: FarFieldResult, freq_i
             ])
 
     header = "theta_deg,phi_deg,E_theta_mag,E_theta_phase_deg,E_phi_mag,E_phi_phase_deg,gain_dBi"
-    np.savetxt(path, rows, delimiter=",", header=header, comments="", fmt="%.6e")
+    with _staged_output(path) as staged:
+        np.savetxt(staged, rows, delimiter=",", header=header, comments="", fmt="%.6e")
 
 
 def _geometry_json_bounds(shape):
