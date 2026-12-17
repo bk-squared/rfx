@@ -18,7 +18,7 @@ N = 18
 PROFILE = .001 * np.array([1., 1., 1., 1., 1., .9, 1.1, 1., 1., 1.])
 
 
-def cavity(path, sigma, **options):
+def cavity(path, sigma, slab=False, **options):
     if path == "graded":
         options.setdefault("dx_profile", PROFILE)
     flat = path.startswith("2d")
@@ -26,6 +26,10 @@ def cavity(path, sigma, **options):
                      mode=path if flat else "3d", **options)
     film = Box((.005, .002, -.0005 if flat else .001), (.005, .006, .001 if flat else .005))
     sim.add_thin_conductor(film, sigma_bulk=sigma, thickness=35e-6)
+    if slab:
+        sim.add_material("slab", eps_r=4., mu_r=2.)
+        sim.add(Box((.006, .001, -.0005 if flat else .001), (.009, .007, .001 if flat else .005)),
+                material="slab")
     return sim.add_source((.004, .004, 0. if flat else .003), "ey" if path == "2d_tez" else "ez",
                           waveform=lambda t: jnp.where(t < 4e-12, 1., 0.), amplitude_kind="field")
 
@@ -61,7 +65,7 @@ def dense(result, components):
 @pytest.mark.parametrize("sigma", [2.9e3, 8.0e4])
 def test_dense_and_work_identity(path, sigma):
     with jax.enable_x64():
-        sim = cavity(path, sigma, precision="float64")
+        sim = cavity(path, sigma, slab=True, precision="float64")
         rows = [(1, 9, np.linspace(.2, 1., 8)), (6, N, np.linspace(1., .2, N-6))]
         assert sim.add_energy_windows("weighted", rows, loss=(FILM,)) is sim
         sim.add_energy_windows("balance", [(5, 6, None), (16, 17, None), (5, 16, None)], (FILM,))
@@ -82,6 +86,44 @@ def test_dense_and_work_identity(path, sigma):
         work = result.dt * balance.loss[FILM][2].sum()
         assert start_w > 0 and work > 0
         assert abs(stop_w - start_w + work) <= 1e-10 * start_w
+
+
+def test_graded_dual_average_reads_update_permittivity():
+    with jax.enable_x64():
+        sim = Simulation(freq_max=10e9, domain=(.010, .008, .006), dx=.001, boundary="pec",
+                         dx_profile=PROFILE, interface_eps="dual_average", precision="float64")
+        sim.add_material("lossy", eps_r=4., mu_r=2., sigma=.5)
+        sim.add(Box((.005, .001, .001), (.009, .007, .005)), material="lossy")
+        sim.add_source((.003, .004, .003), "ez", waveform=lambda t: jnp.where(t < 4e-12, 1., 0.),
+                       amplitude_kind="field")
+        sim.add_energy_windows("balance", [(5, 6, None), (16, 17, None), (5, 16, None)], ("lossy",))
+        balance = sim.run(n_steps=N, skip_preflight=True)
+        start_w, stop_w = balance.energy_windows["balance"].stored[:2]
+        work = balance.dt * balance.energy_windows["balance"].loss["lossy"][2].sum()
+        assert start_w > 0 and work > 0
+        assert abs(stop_w - start_w + work) <= 1e-10 * start_w
+
+
+def test_zero_weight_keeps_its_derivative():
+    def solve(weights):
+        sim = cavity("uniform", 2.9e3, precision="float64")
+        sim.add_energy_windows("weighted", [(5, 7, weights)])
+        sim.add_energy_windows("single", [(5, 6, None)])
+        result = sim.forward(n_steps=N, skip_preflight=True).energy_windows
+        return result["weighted"].stored[0], result["single"].stored[0]
+
+    with jax.enable_x64():
+        gradient, single = jax.grad(solve, has_aux=True)(jnp.array([0., 1.]))
+        assert single > 0
+        np.testing.assert_allclose(gradient[0], single, rtol=1e-12, atol=0)
+
+
+def test_s_parameter_drive_scans_leave_the_observer_on_the_main_record():
+    sim = Simulation(freq_max=10e9, domain=(.010, .008, .006), dx=.001, boundary="pec")
+    sim.add_port((.004, .004, .003), "ez", impedance=50.)
+    sim.add_energy_windows("late", [(12, N, None)])
+    result = sim.run(n_steps=N, compute_s_params=True, s_param_n_steps=10, skip_preflight=True)
+    assert result.s_params is not None and result.energy_windows["late"].stored[0] > 0
 
 
 @pytest.mark.parametrize("path", ["uniform", "graded"])

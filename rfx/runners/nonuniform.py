@@ -1142,6 +1142,7 @@ def run_nonuniform_path(sim, *, diagnostics=(), n_steps, compute_s_params=None, 
             n_warmup=n_warmup,
             snapshot=snapshot,
             **(dict(progress=(report_every, report_label)) if progress else {}),
+            _observe_energy=not _drive_scan,
             **_shared_run_kwargs,
         )
 

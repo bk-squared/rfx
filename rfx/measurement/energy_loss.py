@@ -14,6 +14,9 @@ from rfx.model.thin_conductors import _fold_dc_plane, dc_film_plane
 def _volume_sigma(sim, product, label):
     """Replay volume ownership including the high-pad vacuum fallback.
 
+    A cell the label owns whose realized conductivity differs was rewritten
+    after rasterization (a coaxial port's dielectric stamp); it is reported so
+    the observer refuses rather than counting loss the update does not have.
     The continuation decision tests only whether both relative properties
     are one and conductivity is zero. The vacuum flag preserves that test
     for cells owned by other materials when their conductivity is omitted.
@@ -32,10 +35,11 @@ def _volume_sigma(sim, product, label):
         if vacuum is not None:
             empty = (material.eps_r == 1) & (material.mu_r == 1) & (material.sigma == 0)
             vacuum = jnp.where(mask, empty, vacuum)
+    rewritten = jnp.any((cells != 0) & (cells != product.materials.sigma))
     if vacuum is not None:
         cells = extend_cpml_pad_materials(vacuum, cells, vacuum, *pads)[1]
     return edge_mean_components(cells, product.periodic, high_wall=unpadded_high_walls(grid),
-                                cell_sizes=electric_cell_sizes(grid))
+                                cell_sizes=electric_cell_sizes(grid)), rewritten
 
 
 def _support_box(sigma, region):
@@ -55,8 +59,9 @@ def _support_box(sigma, region):
 def loss_support(sim, product, label, film_index, region):
     """Average a single paint or fold a single film before cropping its support."""
     grid = product.grid
+    rewritten = False
     if film_index is None:
-        contributions = _volume_sigma(sim, product, label)
+        contributions, rewritten = _volume_sigma(sim, product, label)
     else:
         film = sim._thin_conductors[film_index]
         normal, plane = dc_film_plane(film.shape, grid)
@@ -64,7 +69,9 @@ def loss_support(sim, product, label, film_index, region):
                                    product.geometry_masks[id(film)], normal)
         contributions = folded.sigma_film
 
-    def check(empty, padded):
+    def check(empty, padded, rewritten):
+        if rewritten:
+            raise RfxUnsupported(f"energy_windows loss {label!r} has conductivity rewritten by a port stamp")
         if padded:
             raise RfxUnsupported(f"energy_windows loss {label!r} reaches an absorber pad")
         if empty:
@@ -91,5 +98,5 @@ def loss_support(sim, product, label, film_index, region):
             empty = False
             padded |= any(b.start < r.start or b.stop > r.stop for b, r in zip(box, region))
         support.append((axis, box, sigma[box]))
-    traced_check("energy_windows", label, check, empty, padded)
+    traced_check("energy_windows", label, check, empty, padded, rewritten)
     return tuple(support)

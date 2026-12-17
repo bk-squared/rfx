@@ -42,6 +42,20 @@ def test_label_partition(graded):
         np.testing.assert_allclose(block + film + remainder, full, rtol=1e-14, atol=0)
 
 
+def test_conductivity_rewritten_after_rasterization_is_refused():
+    from dataclasses import replace
+    from rfx.errors import RfxUnsupported
+    sim = Simulation(freq_max=10e9, domain=(.010, .008, .006), dx=.001, boundary="pec")
+    sim.add_material("block", sigma=.75)
+    sim.add(Box((.002, .002, .001), (.006, .006, .005)), material="block")
+    sim.add_energy_windows("parts", [(0, 1, None)], ("block",))
+    root = prepare_solve(sim).realized()
+    assert prepare(sim, root).losses["block"]
+    stamped = replace(root, materials=root.materials._replace(sigma=root.materials.sigma.at[3, 3, 2].set(0.)))
+    with pytest.raises(RfxUnsupported, match="rewritten"):
+        prepare(sim, stamped)
+
+
 def test_float32_neumaier_retains_small_terms():
     import jax.numpy as jnp
     values = jnp.asarray([1., 1.e8, -1.e8], jnp.float32)

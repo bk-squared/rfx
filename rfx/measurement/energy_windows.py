@@ -67,16 +67,22 @@ def declare_energy_windows(sim, name, windows, loss):
         raise ValueError("energy_windows needs a nonempty observer name")
     if any(entry.name == name for entry in sim._energy_windows):
         raise ValueError(f"duplicate energy_windows observer name {name!r}")
-    if isinstance(loss, str):
+    if isinstance(loss, str) or loss is None:
         raise ValueError("energy_windows loss must be a sequence of labels")
-    labels = tuple(loss)
+    try:
+        labels = tuple(loss)
+    except TypeError as error:
+        raise ValueError("energy_windows loss must be a sequence of labels") from error
     if any(not isinstance(label, str) or not label for label in labels):
         raise ValueError("energy_windows needs nonempty loss labels")
     if len(set(labels)) != len(labels):
         raise ValueError("duplicate energy_windows loss label")
     if windows is None:
         raise ValueError("energy_windows needs at least one window")
-    rows = tuple(_window(window) for window in windows)
+    try:
+        rows = tuple(_window(window) for window in windows)
+    except TypeError as error:
+        raise ValueError("energy_windows windows must be a sequence of (start, stop, weights)") from error
     if not rows:
         raise ValueError("energy_windows needs at least one window")
     sim._energy_windows.append(WindowSpec(name, rows, labels))
@@ -123,7 +129,8 @@ def admit_energy_windows(sim, options):
         raise RfxUnsupported(f"energy_windows does not support {reason}")
 
     for key in ("until_decay", "stop_fn", "eps_override", "sigma_override", "mu_r_override",
-                "design_box", "pec_occupancy_override", "design_occupancy_override"):
+                "design_box", "pec_mask_override", "pec_occupancy_override",
+                "design_occupancy_override"):
         if options.get(key) is not None:
             refuse(key)
     for key in ("until_identified", "subpixel_smoothing", "conformal_pec", "distributed"):
@@ -168,18 +175,21 @@ def _dtype():
 
 
 def _weights(spec, count):
+    """Weights per step and window, with membership kept apart so a zero weight stays differentiable."""
     from rfx._traced_check import traced_check
     traced = any(isinstance(w, jax.core.Tracer) for _, _, w in spec.windows)
     xp = jnp if traced else np
     columns = []
-    for start, stop, weight in spec.windows:
+    member = np.zeros((count, len(spec.windows)), dtype=bool)
+    for i, (start, stop, weight) in enumerate(spec.windows):
         if stop > count:
             raise ValueError(f"energy_windows {spec.name!r} stop {stop} exceeds n_steps={count}")
         values = xp.ones(stop - start, dtype=_dtype()) if weight is None else xp.asarray(weight, _dtype())
         columns.append(xp.pad(values, (start, count - stop)))
+        member[start:stop, i] = True
     table = xp.stack(columns, axis=1)
     traced_check("energy_windows", "weights", _finite, xp.isfinite(table).all())
-    return jnp.asarray(table)
+    return jnp.asarray(table), jnp.asarray(member)
 
 
 def _integral(values, widths, region):
@@ -216,6 +226,12 @@ class EnergyPlan:
         carry["energy_windows"] = tuple(
             (t, None if jax.config.x64_enabled else jnp.zeros_like(t)) for t in totals)
         eps, mu = components.eps_update, components.mu_update
+        tensor = components.tensor
+        if not eps and tensor is not None and tensor.inv_eps is None and tensor.conformal_weights is None \
+                and tensor.node_smoothing is None:
+            eps = tensor.eps
+        if not eps or not mu:
+            raise RfxUnsupported("energy_windows cannot read the permittivity or permeability this update uses")
         region = self.region
         e_axes, h_axes = self.axes
         ve, vh = self.widths
@@ -243,8 +259,8 @@ class EnergyPlan:
             following, output = step(previous, row[:-1])
             values = observe(previous["fdtd"], following["fdtd"])
             following["energy_windows"] = tuple(
-                _add(acc, jnp.where(w[:, None] != 0, w[:, None] * value, 0))
-                for acc, w, value in zip(previous["energy_windows"], row[-1], values))
+                _add(acc, jnp.where(m[:, None], w[:, None] * value, 0))
+                for acc, (w, m), value in zip(previous["energy_windows"], row[-1], values))
             return following, output
 
         return measured, (*xs, weights)

@@ -31,6 +31,12 @@ def test_bad_windows(windows):
         scene().add_energy_windows("bad", windows)
 
 
+@pytest.mark.parametrize("windows, loss", [(1, ()), (WINDOW, None), (WINDOW, 1)])
+def test_bad_outer_arguments(windows, loss):
+    with pytest.raises(ValueError, match="energy_windows"):
+        scene().add_energy_windows("bad", windows, loss)
+
+
 def test_traced_bounds():
     sim = scene()
     with pytest.raises(ValueError, match="concrete integers"):
@@ -108,7 +114,8 @@ def test_execution_options(entry, options, reason):
 
 
 @pytest.mark.parametrize("option", ["eps_override", "sigma_override", "mu_r_override", "design_box",
-                                    "pec_occupancy_override", "design_occupancy_override"])
+                                    "pec_mask_override", "pec_occupancy_override",
+                                    "design_occupancy_override"])
 def test_overrides(option):
     sim = scene().add_energy_windows("a", WINDOW)
     with pytest.raises(ValueError, match=f"energy_windows.*{option}"):
