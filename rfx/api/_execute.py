@@ -1603,7 +1603,11 @@ class _ExecuteMixin:
         num_periods : float
             Number of periods at freq_max for auto timestep count.
         checkpoint : bool
-            Enable gradient checkpointing for reverse-mode AD.
+            Enable gradient checkpointing for reverse-mode AD on fixed-length
+            scans. The uniform ``until_identified`` scan also uses this flag.
+            The forward-only host loops for ``until_decay`` on either mesh and
+            ``until_identified`` on a graded mesh ignore ``checkpoint=True``
+            and emit one ``ConfigurationWarning`` per run.
         compute_s_params : bool or None
             run() computes the port S-matrix by default where its path supports it (pass compute_s_params=False to skip it; graded lumped ports return none yet); forward() computes it only when port_s11_freqs is given.
         s_param_freqs : array or None
