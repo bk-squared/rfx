@@ -14,13 +14,15 @@ from rfx.model.thin_conductors import _fold_dc_plane, dc_film_plane
 def _volume_sigma(sim, product, label):
     """Replay volume ownership including the high-pad vacuum fallback.
 
-    The label's cells take the volume conductivity the update averages: the
-    realized cell value less the edge-owned lumped loads, as
-    ``with_components`` subtracts them. A cell a stamp cleared (a coaxial
-    port's dielectric) carries no loss. A cell left at the label's value up
-    to the rounding of that subtraction keeps the realized value. A cell
-    rewritten to any other value is reported, so the observer refuses rather
-    than attribute another value to the label.
+    Each owned cell is judged by the volume conductivity the update
+    averages, the realized cell value less the edge-owned lumped loads, as
+    ``with_components`` subtracts them. Within rounding of the label's value
+    it keeps the declared value, so the residual of that subtraction never
+    enters, and a passive label never reads negative. At zero within rounding
+    (a coaxial port's cleared dielectric) it carries no loss. Any other value
+    is reported, so the observer refuses rather than attribute it to the
+    label. The rounding allowance covers about sixty sequential stamps on one
+    cell, each adding at most one unit in the last place of the running sum.
     The continuation decision tests only whether both relative properties
     are one and conductivity is zero. The vacuum flag preserves that test
     for cells owned by other materials when their conductivity is omitted.
@@ -44,10 +46,11 @@ def _volume_sigma(sim, product, label):
     loads = lumped_total(lumped_components(product.materials.sigma_lumped))
     if loads is not None:
         volume = volume - loads
-    slack = 4 * jnp.finfo(volume.dtype).eps * (jnp.abs(cells) + (0 if loads is None else jnp.abs(loads)))
+    slack = 64 * jnp.finfo(volume.dtype).eps * (jnp.abs(cells) + (0 if loads is None else jnp.abs(loads)))
     kept = owned & (jnp.abs(volume - cells) <= slack)
-    rewritten = jnp.any(owned & ~kept & (volume != 0))
-    cells = jnp.where(kept, volume, 0)
+    cleared = owned & ~kept & (jnp.abs(volume) <= slack)
+    rewritten = jnp.any(owned & ~kept & ~cleared)
+    cells = jnp.where(kept, cells, 0)
     if vacuum is not None:
         cells = extend_cpml_pad_materials(vacuum, cells, vacuum, *pads)[1]
     return edge_mean_components(cells, product.periodic, high_wall=unpadded_high_walls(grid),

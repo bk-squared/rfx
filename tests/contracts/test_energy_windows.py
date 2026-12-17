@@ -123,6 +123,22 @@ def test_lumped_port_load_is_not_label_loss(path):
                                    rtol=1e-12, atol=0)
 
 
+@pytest.mark.parametrize("sigma, ports", [
+    (1e-7, (("ez", 50.), ("ey", 51.), ("ex", 51.))),
+    (1e3, (("ez", 52.),) * 12),
+])
+def test_colocated_port_loads_keep_the_declared_label(sigma, ports):
+    sim = Simulation(freq_max=10e9, domain=(.010, .008, .006), dx=.001, boundary="pec")
+    sim.add_material("block", sigma=sigma)
+    sim.add(Box((.004, .004, .003), (.005, .005, .004)), material="block")
+    for i, (component, impedance) in enumerate(ports):
+        sim.add_port((.004, .004, .003), component, impedance=impedance, excite=i == 0)
+    sim.add_energy_windows("m", [(0, 3, None)], ("block",))
+    loss = np.asarray(sim.run(n_steps=3, skip_preflight=True, compute_s_params=False)
+                      .energy_windows["m"].loss["block"])
+    assert np.all(loss >= 0) and loss.sum() > 0
+
+
 def test_zero_weight_keeps_its_derivative():
     def solve(weights):
         sim = cavity("uniform", 2.9e3, precision="float64")
