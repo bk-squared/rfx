@@ -468,6 +468,7 @@ def save_field_vtk(
     -------
     str : path to the written file
     """
+    from rfx.io import _staged_output
     from rfx.visualize import _slice_coords
 
     nx, ny, nz = grid.shape
@@ -482,11 +483,12 @@ def save_field_vtk(
             mesh.point_data[comp] = field.ravel(order="F")
 
         out_path = f"{filename}.vtk"
-        mesh.save(out_path)
+        with _staged_output(out_path) as staged:
+            mesh.save(str(staged))
         return out_path
 
     out_path = f"{filename}.vtk"
-    with open(out_path, "w") as f:
+    with _staged_output(out_path) as staged, staged.open("w") as f:
         f.write("# vtk DataFile Version 3.0\n")
         f.write("rfx FDTD field data\n")
         f.write("ASCII\n")
@@ -536,14 +538,19 @@ def save_screenshot(
     -------
     str : path to saved image
     """
+    from rfx.io import _staged_output
+
     fig = plot_geometry_3d(sim, figsize=figsize, scale=scale,
                            backend="matplotlib")
-    if state is not None:
-        field = np.asarray(getattr(state, component))
-        _plot_field_mpl(field, sim._build_realized_grid(), component, 0.1,
-                        None, figsize, "RdBu_r", scale, "mm", figure=fig)
+    try:
+        if state is not None:
+            field = np.asarray(getattr(state, component))
+            _plot_field_mpl(field, sim._build_realized_grid(), component, 0.1,
+                            None, figsize, "RdBu_r", scale, "mm", figure=fig)
 
-    out_path = f"{filename}.png"
-    fig.savefig(out_path, dpi=dpi, bbox_inches="tight")
-    _pyplot().close(fig)
-    return out_path
+        out_path = f"{filename}.png"
+        with _staged_output(out_path) as staged:
+            fig.savefig(str(staged), dpi=dpi, bbox_inches="tight")
+        return out_path
+    finally:
+        _pyplot().close(fig)

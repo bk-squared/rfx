@@ -997,7 +997,16 @@ def export_radiation_pattern(path: str | Path, ff_result: FarFieldResult, freq_i
             ])
 
     header = "theta_deg,phi_deg,E_theta_mag,E_theta_phase_deg,E_phi_mag,E_phi_phase_deg,gain_dBi"
-    np.savetxt(path, rows, delimiter=",", header=header, comments="", fmt="%.6e")
+    with _staged_output(path) as staged:
+        np.savetxt(staged, rows, delimiter=",", header=header, comments="", fmt="%.6e")
+
+
+def _geometry_json_bounds(shape):
+    read_bounds = _result_field(shape, "bounding_box", _MISSING)
+    if read_bounds is _MISSING:
+        return None
+    bounds = read_bounds()
+    return [list(bounds[0]), list(bounds[1])]
 
 
 def export_geometry_json(path: str | Path, sim: Simulation) -> None:
@@ -1008,6 +1017,8 @@ def export_geometry_json(path: str | Path, sim: Simulation) -> None:
     a ``Box`` with the same bounds are indistinguishable here, and materials are
     reduced to scalar ``eps_r``/``sigma``/``mu_r`` (dispersion poles are
     dropped). Sources are recorded as position + component only.
+    Bounds are read once per entry. A missing method gives a null box.
+    Errors reading or calling a declared method propagate before writing.
 
     This output therefore **cannot round-trip** and is not a design description:
     do not drive an external solver from it. For a round-trip-complete design
@@ -1037,9 +1048,7 @@ def export_geometry_json(path: str | Path, sim: Simulation) -> None:
             {
                 "material": e.material_name,
                 "type": type(e.shape).__name__,
-                "bbox": [list(e.shape.bounding_box()[0]),
-                         list(e.shape.bounding_box()[1])]
-                if hasattr(e.shape, "bounding_box") else None,
+                "bbox": _geometry_json_bounds(e.shape),
             }
             for e in sim._geometry
         ],

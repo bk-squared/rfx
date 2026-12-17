@@ -277,8 +277,12 @@ def test_override_pole_edge_refuses_before_staging(kind, monkeypatch):
 def test_two_excited_wire_ports_refuse_run_s_before_staging(monkeypatch):
     """Several devices read one record, so two excited ports cannot supply isolated drives."""
     from rfx.model import electric_metrics
+    from tests.admission import forbid_steps, two_devices
+
+    devices = two_devices()
+
     def two_excited():
-        sim = scene('C2', len(jax.devices()))
+        sim = scene('C2', len(devices))
         grid = sim._build_nonuniform_grid()
         cell = (4, grid.ny // 2 - 1, grid.nz // 2 - 1)
         pos = tuple(_axis_node_position(grid, a, i) for a, i in enumerate(cell))
@@ -291,9 +295,11 @@ def test_two_excited_wire_ports_refuse_run_s_before_staging(monkeypatch):
     def staging(*args, **kwargs):
         pytest.fail('refusal reached material staging')
     monkeypatch.setattr(electric_metrics, 'stage_forward_materials', staging)
+    forbid_steps(monkeypatch)
+    sim = two_excited()
     with pytest.raises(ValueError, match='isolated drive'):
-        two_excited().run(n_steps=8, devices=jax.devices(), compute_s_params=True,
-            s_param_freqs=BINS, skip_preflight=True)
+        sim.run(n_steps=8, devices=devices, compute_s_params=True,
+                s_param_freqs=BINS, skip_preflight=True)
 
 
 @pytest.mark.parametrize('case,n,entry', [
@@ -302,7 +308,6 @@ def test_two_excited_wire_ports_refuse_run_s_before_staging(monkeypatch):
 def test_model_drives_and_cut(case, n, entry, monkeypatch):
     import rfx.stepping.graded_loop as nu
     from rfx.runners import _distributed_nu_wrapped as wrapped
-    from rfx.stepping import slab_setup
     from rfx.stepping.slab import cut
     from rfx.model.materials import e_update_coefficient_at
     from rfx.model.source_coefficients import current_source_cb

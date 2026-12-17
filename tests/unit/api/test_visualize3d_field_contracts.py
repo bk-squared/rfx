@@ -1,5 +1,6 @@
 """Synthetic field rendering preserves geometry and amplitude selection."""
 
+from pathlib import Path
 from types import SimpleNamespace
 import sys
 
@@ -48,7 +49,9 @@ def test_screenshot_retains_geometry_and_field_on_same_axes(scene, monkeypatch, 
         return original(fig, *args, **kwargs)
 
     monkeypatch.setattr(Figure, "savefig", capture)
+    prior = plt.get_fignums()
     path = visual.save_screenshot(sim, state, str(tmp_path / "overlay"), dpi=120)
+    assert plt.get_fignums() == prior
     assert (tmp_path / "overlay.png").stat().st_size > 100
     assert path.endswith("overlay.png")
     print(f"screenshot three_d={three_d}: artists={saved}", file=sys.stderr)
@@ -56,6 +59,50 @@ def test_screenshot_retains_geometry_and_field_on_same_axes(scene, monkeypatch, 
         assert saved == [(1, 6, 4)], "domain, port and three field slices must share one axes"
     else:
         assert saved == [[(1, 1, 1)] * 3], "each slice must retain the domain and port overlay"
+
+
+@pytest.mark.parametrize("existing", [True, False])
+@pytest.mark.parametrize("stage", ["component", "overlay", "save"])
+def test_failed_screenshot_preserves_file_and_open_figures(scene, tmp_path, monkeypatch, existing, stage):
+    from matplotlib.figure import Figure
+
+    sim, _, state = scene
+    stem = tmp_path / "view.v2"
+    target = tmp_path / "view.v2.png"
+    if existing:
+        visual.save_screenshot(sim, filename=str(stem), dpi=40)
+        before = target.read_bytes()
+
+    error = TimeoutError(stage)
+    calls = []
+
+    def interrupt(*args, **kwargs):
+        calls.append(stage)
+        if stage == "save":
+            Path(args[1]).write_bytes(b"partial")
+        raise error
+
+    if stage == "component":
+        state = type("UnreadableField", (), {"ez": property(interrupt)})()
+    elif stage == "overlay":
+        monkeypatch.setattr(visual, "_plot_field_mpl", interrupt)
+    else:
+        monkeypatch.setattr(Figure, "savefig", interrupt)
+
+    caller = plt.figure()
+    try:
+        prior = plt.get_fignums()
+        with pytest.raises(TimeoutError) as caught:
+            visual.save_screenshot(sim, state, str(stem), dpi=40)
+        assert caught.value is error
+        assert calls == [stage]
+        assert plt.get_fignums() == prior
+        assert plt.figure(caller.number) is caller
+        assert list(tmp_path.iterdir()) == ([target] if existing else [])
+        if existing:
+            assert target.read_bytes() == before
+    finally:
+        plt.close(caller)
 
 
 def _pyvista_double(monkeypatch):

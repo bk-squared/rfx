@@ -58,3 +58,16 @@ def test_supported_boundary_field_storage_dtype(monkeypatch):
         result = sim.run(n_steps=2, skip_preflight=True, compute_s_params=False)
     assert all(np.asarray(getattr(result.state, c)).dtype == np.dtype('float64')
                for c in ('ex', 'ey', 'ez', 'hx', 'hy', 'hz'))
+
+
+@pytest.mark.parametrize("entry", ["Rg", "Fg"])
+def test_graded_float64_upml_refused(entry, before_step):
+    """Graded meshes refuse UPML before checking the update's precision."""
+    import numpy as np
+    from tests.admission import solve
+
+    with enable_x64():
+        sim = Simulation(10e9, (.010,)*3, dx=.001, boundary="upml", cpml_layers=2,
+                         precision="float64", dz_profile=np.full(10, .001))
+        with pytest.raises(ValueError, match="boundary='upml' does not support.*non-uniform"):
+            solve(sim, entry)

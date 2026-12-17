@@ -124,7 +124,7 @@ jobs:
         run: |
           cp .test_durations_weekly "$RUNNER_TEMP/weekly-seed"
           pytest -v -ra -p no:cacheprovider \
-            -m "not gpu and not highmem and not docs_consistency" \
+            -m "not gpu and not highmem and not docs_consistency and not weekly_field_duplicate" \
             --splits 26 --group ${{ matrix.group }} \
             --store-durations --clean-durations --durations-path .test_durations_weekly || true
       # pytest-split writes the file only when the session ends: a killed session leaves the seed,

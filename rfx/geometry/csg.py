@@ -19,6 +19,8 @@ from rfx._internal._grid_metric import half_open_volume_mask
 from rfx.grid import Grid
 
 if TYPE_CHECKING:
+    from collections.abc import Sequence
+
     from rfx.model.graded_grid import NonUniformGrid
 
 
@@ -361,7 +363,8 @@ class OrientedBox:
             object.__setattr__(self, name, tuple(float(v) for v in arrays[name]))
         object.__setattr__(self, "rotation", tuple(tuple(float(v) for v in row) for row in rotation))
 
-    def bounding_box(self):
+    def bounding_box(self) -> tuple[tuple[float, float, float],
+                                    tuple[float, float, float]]:
         half = np.abs(np.asarray(self.rotation)) @ (np.asarray(self.size) / 2)
         center = np.asarray(self.center)
         return tuple(center - half), tuple(center + half)
@@ -369,7 +372,12 @@ class OrientedBox:
     def min_feature_size(self) -> float:
         return min(self.size)
 
-    def mask_on_coords(self, x, y, z):
+    def mask_on_coords(
+        self,
+        x: Sequence[float] | np.ndarray | jnp.ndarray,
+        y: Sequence[float] | np.ndarray | jnp.ndarray,
+        z: Sequence[float] | np.ndarray | jnp.ndarray,
+    ) -> jnp.ndarray:
         if any(is_tracer(c) for c in (x, y, z)):
             raise NotImplementedError("OrientedBox requires concrete mesh coordinates")
         axes = [np.asarray(c, dtype=np.float64) for c in (x, y, z)]
@@ -384,7 +392,7 @@ class OrientedBox:
             inside &= (distance >= -length / 2) & (distance < length / 2)
         return jnp.asarray(inside)
 
-    def mask(self, grid: Grid) -> jnp.ndarray:
+    def mask(self, grid: Grid | NonUniformGrid) -> jnp.ndarray:
         return _periodic_grid_mask(self, grid)
 
 
@@ -444,7 +452,7 @@ class Cylinder:
         return jnp.asarray(
             (r2 <= self.radius**2) & (xp.abs(h) <= self.height / 2))
 
-    def mask(self, grid: Grid) -> jnp.ndarray:
+    def mask(self, grid: Grid | NonUniformGrid) -> jnp.ndarray:
         return _periodic_grid_mask(self, grid)
 
 
@@ -475,7 +483,7 @@ class Sphere:
         r2 = xc[:, None, None]**2 + yc[None, :, None]**2 + zc[None, None, :]**2
         return jnp.asarray(r2 <= self.radius**2)
 
-    def mask(self, grid: Grid) -> jnp.ndarray:
+    def mask(self, grid: Grid | NonUniformGrid) -> jnp.ndarray:
         return _periodic_grid_mask(self, grid)
 
 
@@ -523,7 +531,7 @@ class PolylineWire:
         from rfx.model.wire_mask import polyline_tube_mask
         return polyline_tube_mask(self.points, self.radius, x, y, z)
 
-    def mask(self, grid: Grid) -> jnp.ndarray:
+    def mask(self, grid: Grid | NonUniformGrid) -> jnp.ndarray:
         return _periodic_grid_mask(self, grid)
 
 

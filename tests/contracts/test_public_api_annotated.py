@@ -16,20 +16,6 @@ pytestmark = pytest.mark.source_scan
 PARAMETER_ALLOWLIST = {
     ('rfx.simulation.make_port_source', 'port'):
         "capped file at its limit; no import line for LumpedPort",
-    ('rfx.measurement.probes.wire_port_voltage', 'state'):
-        "capped file at its limit; no import line for FDTDState",
-    ('rfx.measurement.probes.wire_port_voltage', 'grid'):
-        "capped file at its limit; no import line for NonUniformGrid",
-    ('rfx.measurement.probes.wire_port_voltage', 'pec_edge_masks'):
-        "capped file at its limit; no import line for np.ndarray",
-    ('rfx.measurement.probes.wire_port_current', 'state'):
-        "capped file at its limit; no import line for FDTDState",
-    ('rfx.measurement.probes.wire_port_current', 'grid'):
-        "capped file at its limit; no import line for NonUniformGrid",
-    ('rfx.measurement.probes.wire_port_current', 'pec_edge_masks'):
-        "capped file at its limit; no import line for np.ndarray",
-    ('rfx.measurement.probes.extract_s_matrix_wire', 'materials'):
-        "capped file at its limit; no import line for MaterialArrays",
 }
 
 
@@ -38,11 +24,7 @@ def public_functions():
     import rfx
 
     exports = [(name, getattr(rfx, name)) for name in rfx.__all__]
-    classes = (
-        rfx.NonUniformGrid,
-        rfx.Simulation, rfx.Grid, rfx.Box, rfx.Cylinder, rfx.Sphere,
-        rfx.PolylineWire, rfx.CurvedPatch, rfx.Via,
-    )
+    classes = (rfx.NonUniformGrid, rfx.Simulation, rfx.Grid, *public_shapes())
     methods = [
         getattr(fn, "__func__", fn)
         for cls in classes
@@ -83,13 +65,25 @@ def test_public_api_annotated():
     assert not (errors := annotation_errors(public_functions())), "\n".join(errors)
 
 
-def test_wire_bounds_have_the_shape_return_type():
+def public_shapes():
+    import rfx
+
+    return (
+        rfx.Box, rfx.Cylinder, rfx.Sphere, rfx.PolylineWire,
+        rfx.CurvedPatch, rfx.Via, rfx.OrientedBox, rfx.MeshShape,
+    )
+
+
+def test_shape_bounds_are_two_three_coordinate_corners():
     from typing import get_type_hints
 
-    from rfx.geometry.csg import PolylineWire, Shape
+    from rfx.geometry.csg import Shape
 
+    corner = tuple[float, float, float]
     required = get_type_hints(Shape.bounding_box)["return"]
-    assert get_type_hints(PolylineWire.bounding_box)["return"] == required
+    assert required == tuple[corner, corner]
+    for shape in public_shapes():
+        assert get_type_hints(shape.bounding_box)["return"] == required, shape.__name__
 
 
 def test_graded_grid_layout_and_traced_returns():

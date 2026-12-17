@@ -521,6 +521,17 @@ A `jax.jit`-traced ε or μr on several devices, or on a backend without host ca
 
 ## Ports and extraction
 
+### A finite coax reflection can have an incorrect automatic derivative.
+
+Tracker: #3491
+
+The traced coax voltage fit uses complex `arccosh` to determine the propagation constant.
+On CPU with JAX 0.10.2 and x64 enabled, a complex recurrence input with a negative real part
+can give the opposite derivative sign for this operation. Rounding near the imaginary axis
+can move a bin into the affected region. The reflection itself can still look correct.
+Before using a coax reflection gradient for optimization, check the fit derivative on the
+same plane voltages against an independent derivative. Exclude bins whose derivatives disagree.
+
 ### The staircased coax line can be 40–44 ohm for a drawn 48.6-ohm line.
 
 Tracker: #1958
