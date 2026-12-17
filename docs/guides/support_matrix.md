@@ -1003,18 +1003,6 @@ max|S_compensated - S_direct| was 5.96e-8 to 3.13e-7 across measured active
 lumped, wire, voltage-lock (uniform/graded wire/lumped), and no-RLC
 golden-forward cases.
 
-## Features admitted on several devices
-
-These three declarations run on several devices on both meshes. Their
-combination limits are in the rows for the sheet (`_thin_conductors/surface_impedance`),
-the microstrip port (eigenmode mode is refused) and the lumped elements above.
-
-| Feature | `run(devices=...)`, uniform mesh | `forward(distributed=True)`, uniform mesh | `run(devices=...)`, graded mesh | `forward(distributed=True)`, graded mesh |
-|---|---|---|---|---|
-| `surface_impedance_f0` | admitted | admitted | admitted | admitted |
-| `add_msl_port` | admitted | admitted | admitted | admitted |
-| `add_lumped_rlc` (R and series RL) | admitted | admitted | admitted | admitted |
-
 ## NTFF model-tail witness
 
 A passing probe can miss a mode that radiates into the requested direction.
@@ -1074,3 +1062,15 @@ mesh spacings of 3, 1.5 and 1 mm the largest differences were about
 At 1 mm the unnormalized |Eθ| at 90° was about 0.0122 dB above the
 closed form. This single-frequency diagnostic skipped preflight and
 has no per-direction tail verdict.
+
+## Features admitted on several devices
+
+These three declarations run on several devices on both meshes. Their
+combination limits are in the rows for the sheet (`_thin_conductors/surface_impedance`),
+the microstrip port (eigenmode mode is refused) and the lumped elements above.
+
+| Feature | `run(devices=...)`, uniform mesh | `forward(distributed=True)`, uniform mesh | `run(devices=...)`, graded mesh | `forward(distributed=True)`, graded mesh |
+|---|---|---|---|---|
+| `surface_impedance_f0` | admitted | admitted | admitted | admitted |
+| `add_msl_port` | admitted | admitted | admitted | admitted |
+| `add_lumped_rlc` (R and series RL) | admitted | admitted | admitted | admitted |
