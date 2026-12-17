@@ -30,6 +30,7 @@ from contextlib import contextmanager
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
+    from typing import Any
     from numpy.typing import ArrayLike
     from rfx.farfield import FarFieldResult
     import h5py
@@ -857,6 +858,22 @@ def _hdf5_output(path: str | Path) -> Iterator[h5py.File]:
 
     with _staged_output(path) as staged, h5py.File(staged, "w") as f:
         yield f
+
+
+def _save_npz(path: str | Path, *, compressed: bool = False, **arrays: Any) -> None:
+    """Stage NumPy's effective filename, leaving caller-owned streams open."""
+    import os
+
+    save = np.savez_compressed if compressed else np.savez
+    writable = hasattr(path, "write")
+    if writable and not isinstance(path, (str, bytes, os.PathLike)):
+        save(path, **arrays)
+        return
+    name = os.fspath(path)
+    if not writable and not name.endswith(".npz"):
+        name += ".npz"
+    with _staged_output(name) as staged, staged.open("wb") as stream:
+        save(stream, **arrays)
 
 
 def _write_json_output(path: str | Path, value: object) -> None:

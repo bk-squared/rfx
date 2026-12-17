@@ -835,7 +835,9 @@ def save_port_vi_dump_npz(
         payload["reference_plane_offsets_m"] = np.asarray(reference_plane_offsets_m, dtype=np.float64)
     if propagation_constants is not None:
         payload["propagation_constants"] = np.asarray(propagation_constants, dtype=np.complex128)
-    np.savez(path, **payload)
+    from rfx.io import _save_npz
+
+    _save_npz(path, **payload)
 
 
 def load_port_vi_dump_npz(path: str | Path) -> PortVIDump:
