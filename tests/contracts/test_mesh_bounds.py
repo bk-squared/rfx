@@ -26,6 +26,13 @@ def test_mesh_bounds_reject_wrong_shape(wrapped_mesh, shape):
     assert f"got {shape}" in str(error.value)
 
 
+def test_mesh_bounds_report_shape_even_if_values_are_not_numeric(wrapped_mesh):
+    mesh = wrapped_mesh(np.full((2, 4), "bad"))
+    with pytest.raises(ValueError, match=r"MeshShape\.bounds.*got \(2, 4\)") as error:
+        mesh.bounding_box()
+    assert isinstance(error.value.__cause__, ValueError)
+
+
 def test_mesh_bounds_name_ragged_corners(wrapped_mesh):
     mesh = wrapped_mesh([[1, 2], [3, 4, 5]])
     with pytest.raises(ValueError, match=r"MeshShape\.bounds"):

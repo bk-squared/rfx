@@ -173,8 +173,14 @@ class MeshShape:
         raw = self._mesh.bounds
         try:
             bounds = np.asarray(raw, dtype=np.float64)
-        except ValueError as exc:
-            raise ValueError(f"MeshShape.bounds requires a (2, 3) array: {exc}") from exc
+        except (TypeError, ValueError) as exc:
+            try:
+                shape = np.shape(raw)
+            except (TypeError, ValueError):
+                raise ValueError("MeshShape.bounds must have shape (2, 3), got ragged bounds") from exc
+            if shape == (2, 3):
+                raise
+            raise ValueError(f"MeshShape.bounds must have shape (2, 3), got {shape}") from exc
         if bounds.shape != (2, 3):
             raise ValueError(f"MeshShape.bounds must have shape (2, 3), got {bounds.shape}")
         lo, hi = bounds
