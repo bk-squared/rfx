@@ -4,7 +4,7 @@ from __future__ import annotations
 from collections.abc import Iterator, Sequence
 from contextlib import contextmanager
 from contextvars import ContextVar
-from copy import deepcopy
+from copy import copy, deepcopy
 from dataclasses import fields, is_dataclass, replace
 from itertools import product
 import hashlib
@@ -696,13 +696,15 @@ def port_terminal_readback(
     structural = (self._dx_profile, self._dy_profile, self._dz_profile, self._ports)
     if traced_structure(structural):
         raise TracedStructureRefusal("port_terminal_readback requires concrete mesh and ports")
-    reader = deepcopy(self, _waveform_memo(self))
+    from rfx._declarations import release_inspection
+    reader = copy(self)
     for key in tuple(vars(reader)):
         if any(token in key for token in ('cache', '_pf_', '_realized_geometry', '_coax_geometry', '_realization_')):
             reader.__dict__.pop(key, None)
-    reader._pf_campaign_ctx = None
-    reader._realized_geometry_record = None
-    reader._coax_geometry = None
+    release_inspection(reader)
+    memo = _waveform_memo(self)
+    memo[id(self)] = reader
+    reader.__dict__ = deepcopy(vars(reader), memo)
     request = _Preparation(reader, execution, devices, graph)
     reader._terminal_preparation = request
     kwargs: dict[str, Any] = {} if devices is None else {'devices': devices}
