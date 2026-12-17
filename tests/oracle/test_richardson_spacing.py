@@ -5,7 +5,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from rfx.convergence import convergence_study, richardson_extrapolation
+from rfx import RichardsonDiagnostics, convergence_study, richardson_extrapolation
 
 
 @pytest.mark.parametrize("scale", [1.0, 1e-35])
@@ -142,3 +142,88 @@ def test_millimetre_quartic_refines_a_far_guess():
     )
     assert extrapolated == pytest.approx(7.0, rel=0.0, abs=1e-12)
     assert order == pytest.approx(4.0, rel=0.0, abs=1e-12)
+
+
+@pytest.mark.parametrize("values, order, source, monotone, clipped", [
+    ([1, 2, 1], 10.0, "bound", False, True),
+    ([4**10, 2**10, 1], 10.0, "fit", True, False),
+    ([4**12, 2**12, 1], 10.0, "bound", True, True),
+    ([4**0.25, 2**0.25, 1], 0.5, "bound", True, True),
+])
+def test_endpoint_diagnostics_distinguish_a_fit_from_a_bound(values, order, source, monotone, clipped):
+    _, p, info = richardson_extrapolation(values, [4, 2, 1], return_diagnostics=True)
+    assert p == order
+    assert info == RichardsonDiagnostics(source, monotone, clipped)
+
+
+def test_diagnostics_use_the_finest_triple_and_ignore_clipping_of_the_initial_guess():
+    estimate, order, info = richardson_extrapolation(
+        [1, 4, 16, 0], [1, 2, 4, 8], 12, return_diagnostics=True,
+    )
+    assert estimate == pytest.approx(0.0, rel=0.0, abs=1e-12)
+    assert order == pytest.approx(2.0, rel=0.0, abs=1e-12)
+    assert info == RichardsonDiagnostics("fit", True, False)
+
+
+@pytest.mark.parametrize("values, spacings, guess, order, source, clipped", [
+    ([8, 1], [2, 1], 3, 3, "two_point", False),
+    ([2**12, 1], [2, 1], 12, 12, "two_point", False),
+    ([7, 7, 7], [4, 2, 1], 12, 12, "roundoff", False),
+    ([7, 7, 1], [4, 4, 1], 12, 12, "roundoff", False),
+    ([16, 4, 1], [4, 4, 1], 12, 10, "repeated_spacing", True),
+    ([16, 4, 1], [4, 4, 1], 2, 2, "repeated_spacing", False),
+])
+def test_diagnostics_identify_assumed_orders(values, spacings, guess, order, source, clipped):
+    _, p, info = richardson_extrapolation(values, spacings, guess, return_diagnostics=True)
+    assert p == order
+    assert info == RichardsonDiagnostics(source, None, clipped)
+
+
+@pytest.mark.parametrize("values, spacings, source", [
+    ([4, 1], [1, 1], "two_point"),
+    ([16, 4, 1], [4, 1, 1], "repeated_spacing"),
+])
+def test_tied_finest_pair_keeps_assumed_order_source_when_estimate_is_nonfinite(values, spacings, source):
+    with pytest.warns(RuntimeWarning, match="divide by zero"):
+        estimate, order, info = richardson_extrapolation(values, spacings, 2, return_diagnostics=True)
+    assert math.isinf(estimate)
+    assert order == 2
+    assert info == RichardsonDiagnostics(source, None, False)
+
+
+def test_diagnostics_report_invalid_data_before_the_two_point_fallback():
+    estimate, order, info = richardson_extrapolation([4, math.nan], [2, 1], return_diagnostics=True)
+    assert math.isnan(estimate)
+    assert math.isnan(order)
+    assert info == RichardsonDiagnostics("invalid", None, None)
+
+
+def test_overflow_in_the_fit_can_leave_a_finite_order():
+    with pytest.warns(RuntimeWarning):
+        estimate, order, info = richardson_extrapolation(
+            [-1e308, 1e308, -1e308], [4, 2, 1], return_diagnostics=True,
+        )
+    assert not math.isfinite(estimate)
+    assert math.isfinite(order)
+    assert info == RichardsonDiagnostics("invalid", None, None)
+
+
+def test_overflow_in_a_difference_cannot_pass_as_a_finite_bound():
+    with pytest.warns(RuntimeWarning, match="overflow"):
+        estimate, order, info = richardson_extrapolation(
+            [-1e308, 1e308, 5e307], [4, 2, 1], return_diagnostics=True,
+        )
+    assert math.isfinite(estimate)
+    assert order == 10
+    assert info == RichardsonDiagnostics("invalid", None, None)
+
+
+def test_overflow_in_the_extrapolated_limit_invalidates_a_finite_fit():
+    """The differences halve, but the linear limit 2e308 exceeds float64."""
+    with pytest.warns(RuntimeWarning, match="overflow"):
+        estimate, order, info = richardson_extrapolation(
+            [0.0, 1e308, 1.5e308], [4, 2, 1], return_diagnostics=True,
+        )
+    assert estimate == math.inf
+    assert order == pytest.approx(1.0, rel=0.0, abs=1e-12)
+    assert info == RichardsonDiagnostics("invalid", None, None)

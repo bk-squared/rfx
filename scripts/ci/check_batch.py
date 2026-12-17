@@ -237,20 +237,11 @@ def check_body(repo: Path, base: str, head: str, env: dict[str, str]) -> list[st
 
 def fragment_paths(base: str, head: str, repo: Path) -> list[check_changelog_fragment.Entry]:
     ancestor = run(repo, "git", "merge-base", base, head).strip()
-    fields = iter(run(
+    output = run(
         repo, "git", "diff-tree", "--no-commit-id", "-r", "-M", "--name-status", "-z", ancestor, head,
-    ).rstrip("\0").split("\0"))
-    entries = []
-    for field in fields:
-        if not field:
-            continue
-        status, path = field[0], next(fields)
-        if status in ("R", "C"):
-            entries.append((status, path, status == "C"))
-            entries.append((status, next(fields), True))
-        else:
-            entries.append((status, path, status != "D"))
-    return entries
+        binary=True,
+    )
+    return check_changelog_fragment.parse_name_status(output)
 
 
 def fragment_at(rev: str, path: str, repo: Path) -> str:

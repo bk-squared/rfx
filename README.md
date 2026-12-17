@@ -8,7 +8,8 @@
 
 See waves propagate, measure a component's response, and differentiate a design objective.
 Start with the [documentation and examples](https://remilab.ai/rfx/).
-The website identifies its source version; select the release matching your installation.
+The published guides cover rfx 2.3.0. If you already have rfx installed,
+[check which version and file Python imports](https://remilab.ai/rfx/start/install/#check-the-install).
 
 | You want to… | Start here |
 |---|---|
@@ -35,7 +36,12 @@ What the 2.x release line changes for a user:
   model. What is supported, and within which limits, is in the
   [support matrix](https://github.com/bk-squared/rfx/blob/main/docs/guides/support_matrix.md); what is currently wrong is in
   [known limitations](https://github.com/bk-squared/rfx/blob/main/docs/guides/known_limitations.md).
-- **Python 3.11 or newer**, with JAX and jaxlib from 0.10.2 up to, not including, 0.11.2: pip installs 0.11.1 on Python 3.12 or newer and 0.10.2 on Python 3.11 (jaxlib 0.11.2 and 0.12.0 run the CPU time step 2.3–3× slower). Python 3.10 users stay on 1.x (1.7.0 on PyPI, 1.8.0 on the GitHub releases).
+- **Python 3.11 or newer**, with JAX and jaxlib at least 0.10.2 and below
+  0.11.2. In a fresh environment, pip selects 0.11.1 on Python 3.12 or newer
+  and 0.10.2 on Python 3.11. When you upgrade rfx, pip can keep your
+  existing JAX and jaxlib versions if they meet the requirements.
+  jaxlib 0.11.2 and 0.12.0 run the CPU time step 2.3–3× slower.
+  Python 3.10 users stay on 1.x (1.7.0 on PyPI, 1.8.0 on the GitHub releases).
 - **Multi-device runs are supported within the limits in the support matrix.**
   `run(devices=...)` and `forward(distributed=True)` cut the grid into equal slabs along x
   and are compared with a one-device run of the same model. Lumped RLC elements and

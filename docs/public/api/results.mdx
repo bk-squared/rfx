@@ -280,7 +280,9 @@ Some checks run automatically and warn without changing the arrays:
   calculators warns when its largest singular value exceeds 1.01 at any bin (a
   lower bound where only some columns are measured). `waveguide_sparams` is
   checked on each port's `s11` only (its `s21` is not a scattering entry), and
-  `compute_floquet_s_params` is not checked.
+  `compute_floquet_s_params` is not checked. Its result also carries
+  `tail_status = "cannot judge"` and `tail_reason`: its accumulated DFT planes
+  hold no time record, so whether the record was long enough cannot be judged.
 - In eager execution, `run()` and `forward()` warn about NaN or Inf in
   `time_series` and measured lumped/wire `s_params` on uniform and graded
   meshes, including distributed solves. Traced arrays are skipped.
@@ -296,12 +298,13 @@ convergence result.
 For your own regression checks, `validate_port_smatrix(obj, *,
 check_passivity=True, passivity_tol=1e-9, check_reciprocity=False, ...)`
 returns a `PortValidationReport` for any S-matrix result, and
-`assert_port_smatrix_valid(...)` raises instead. On multi-port matrices,
-`check_passivity=True` tests each input column's summed power
-(`sum_i |S_ij|^2 <= 1 + passivity_tol`) separately rather than the matrix's
-largest singular value `sigma_max(S)`; check `np.linalg.svd(S, compute_uv=False)`
-(or `sigma_max_excess` on `MSLSMatrixResult`) when you need full matrix
-passivity across simultaneous drives.
+`assert_port_smatrix_valid(...)` raises instead. For a full power-normalized
+S-matrix, the largest singular value at each frequency gives the maximum
+amplitude gain over all simultaneous drives. A value above
+`passivity_limit + passivity_tol` triggers `passivity_violation` at the worst
+frequency index. The report includes `max_singular_value` and
+`max_column_power`. Set `check_passivity=False` to skip the singular value
+check and compare `max_column_power` with your previous power limit.
 
 ```python
 from rfx import validate_port_smatrix
@@ -312,6 +315,42 @@ report = validate_port_smatrix(s_params=fake, freqs=np.array([1e9, 2e9, 3e9]),
                                check_reciprocity=True)
 print(report.summary())
 ```
+
+## How Richardson chose the order
+
+`richardson_extrapolation(values, dx_values, expected_order=2.0, *, return_diagnostics=False)`
+returns an estimate and an order. Set `return_diagnostics=True` to also get a
+frozen `RichardsonDiagnostics` object. For example, two different sequences
+can give order 10 on the same three meshes.
+
+```python
+from rfx import richardson_extrapolation
+
+h = [4.0, 2.0, 1.0]
+estimate, order = richardson_extrapolation([1.0, 2.0, 1.0], h)
+for values in ([1.0, 2.0, 1.0], [x**10 for x in h]):
+    estimate, order, info = richardson_extrapolation(values, h, return_diagnostics=True)
+    print(order, info.order_source, info.monotone, info.clipped)
+```
+
+The first series reverses direction and gives `10.0 bound False True`.
+The second fits the upper endpoint exactly and gives `10.0 fit True False`.
+The function sorts by spacing and takes the finest three samples, keeping
+ties. With distinct spacings, `monotone` compares the signs of the two
+resolved differences. It is `None` when unavailable.
+
+| `order_source` | How the order was chosen | `clipped` |
+|---|---|---|
+| `fit` | The order fits within [0.5, 10], including equality in either endpoint comparison. | `False` |
+| `bound` | A reversal or zero ratio selects 10. A positive ratio outside the supported range selects the nearer endpoint. | `True` |
+| `two_point` | Two points use the supplied order, even with equal spacings. | `False` |
+| `roundoff` | A difference at roundoff returns the finest value and supplied order. | `False` |
+| `repeated_spacing` | A tie in the selected triple after the roundoff check uses the supplied order limited to [0.5, 10]. | Whether that limit changed the order |
+| `invalid` | Invalid selected inputs or nonfinite arithmetic during a fit. The order may still be finite. | `None` |
+
+Limiting the initial guess alone does not count as clipping a fitted order.
+Check the estimate separately for finiteness, especially with repeated
+spacings. A fit alone cannot establish mesh convergence.
 
 ## Saving results
 

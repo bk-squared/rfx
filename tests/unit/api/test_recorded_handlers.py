@@ -243,7 +243,7 @@ def test_g5_failure_is_recorded(case, monkeypatch):
         assert result == STATUS_FAILED
     elif case == "optional_deps":
         assert len(result) == 4
-        assert all("not installed (" in line for line in result)
+        assert all("RuntimeError" in line and MESSAGE in line for line in result)
     elif case == "invariance":
         assert "RuntimeError: invariance unavailable" in result
     else:

@@ -463,6 +463,16 @@ def test_inject_floquet_source():
     assert np.max(np.abs(ex_plane)) > 0, "Source injection produced no field"
 
 
+@pytest.mark.parametrize("theta, phi", [(30.0, 0.0), (0.0, -15.0)])
+def test_inject_floquet_source_rejects_scan_angles(theta, phi):
+    state = init_state((3, 3, 3))
+    with pytest.raises(NotImplementedError, match="normal incidence"):
+        inject_floquet_source(
+            state, 1, axis=2, dt=1e-12, dx=1e-3, step=50,
+            f0=5e9, bandwidth=0.5, amplitude=1.0, theta_deg=theta, phi_deg=phi,
+        )
+
+
 def test_inject_floquet_source_tm():
     """TM source injection should add Ey at z-normal port."""
     grid = Grid(freq_max=10e9, domain=(0.015, 0.015, 0.03),

@@ -28,16 +28,19 @@ def test_default_lorentz_poles_have_stated_strength_and_quality():
         assert pole.kappa / pole.omega_0 ** 2 == pytest.approx(1.0)
 
 
+@pytest.mark.filterwarnings("error:scatter inputs have incompatible types:FutureWarning")
 def test_reference_normalization_floors_small_spectra_and_preserves_phase():
+    """Float32 probe records yield complex64 spectra even with x64 enabled."""
     import jax
 
     floor = 1e-30
     with jax.enable_x64(True):
         raw = jnp.asarray([[floor, floor, 1 + 1j, 0],
-                           [0.5 * floor, 2j * floor, 1j, 0]], dtype=jnp.complex128)
+                           [0.5 * floor, 2j * floor, 1j, 0]], dtype=jnp.complex64)
         result = _normalize_probe_spectra(
             raw, 1, (1, 1, 4), normalization="reference_probe", reference_probe=1
         )
+        assert result.dtype == jnp.complex64
         np.testing.assert_allclose(np.asarray(result)[0, 0], [1, -0.5j, 1 - 1j, 0], rtol=1e-6)
 
 

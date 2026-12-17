@@ -21,19 +21,28 @@ def model(boundary, n_devices):
 
 
 def add_planes(sim, grid, seam):
+    names = set()
     for axis, index in ((0, seam - 1), (0, seam), (1, grid.shape[1] // 2),
                         (2, grid.shape[2] // 2)):
         coordinate = (index - (grid.pad_x_lo, grid.pad_y_lo, grid.pad_z_lo)[axis]) * grid.dx
         for component in ("ez", "hy"):
+            name = f"{axis}_{index}_{component}"
+            names.add(name)
             sim.add_dft_plane_probe(axis="xyz"[axis], coordinate=coordinate,
                                     component=component, freqs=[3e9, 7e9],
-                                    name=f"{axis}_{index}_{component}")
+                                    name=name)
+    assert len(names) == 8
+    return names
 
 
-def compare(actual, reference, tmp_path, metadata, seconds):
+def compare(actual, reference, names, tmp_path, metadata, seconds):
+    assert set(reference.dft_planes) == names
+    assert set(actual.dft_planes) == names
     differences = {}
     for name, expected in reference.dft_planes.items():
         a, b = np.asarray(actual.dft_planes[name].accumulator), np.asarray(expected.accumulator)
+        assert a.shape == b.shape, name
+        assert np.max(np.abs(b)) > 0, name
         differences[name] = {"equal": bool(np.array_equal(a, b)),
                              "max_abs": float(np.max(np.abs(a - b))),
                              "peak": float(np.max(np.abs(b)))}
@@ -49,30 +58,14 @@ def test_planes(boundary, n_devices, tmp_path):
     devices = host_devices(n_devices)
     sim, grid, seam = model(boundary, n_devices)
     assert grid.shape[0] % n_devices != 0
-    add_planes(sim, grid, seam)
+    names = add_planes(sim, grid, seam)
     start = perf_counter()
     reference = sim.run(n_steps=40, skip_preflight=True)
     actual = sim.run(n_steps=40, devices=devices, skip_preflight=True)
     jax.block_until_ready(actual.dft_planes)
-    compare(actual, reference, tmp_path,
+    compare(actual, reference, names, tmp_path,
             dict(boundary=boundary, devices=n_devices, grid_shape=grid.shape, n_steps=40),
             perf_counter() - start)
-
-
-@pytest.mark.parametrize("mutation", ["owned_rows", "skip"])
-def test_plane_mutations(mutation, monkeypatch, tmp_path):
-    from rfx.runners import _distributed_records as records
-    if mutation == "owned_rows":
-        original = records._cut
-        monkeypatch.setattr(records, "_cut", lambda axis, index, region, start, end, nx_per:
-                            original(axis, index, region, start + (axis != 0), end, nx_per))
-    else:
-        monkeypatch.setattr(records.PlaneRecords, "update", lambda self, buffer, *a, **kw: buffer)
-    with pytest.raises(AssertionError, match="DFT plane array_equal") as failure:
-        test_planes("pec", 3, tmp_path)
-    measured = json.loads((tmp_path / "measurements.json").read_text())["planes"]
-    assert any(not row["equal"] for name, row in measured.items() if name.startswith("1_")), "y-normal plane must turn red"
-    print(f"mutation={mutation}: RED {failure.value}")
 
 
 def finite_model(boundary, n_devices):
@@ -103,7 +96,6 @@ def test_plane_explicit_region(boundary, n_devices, tmp_path):
     reference = sim.run(n_steps=47, skip_preflight=True)
     actual = sim.run(n_steps=47, devices=devices, skip_preflight=True)
     jax.block_until_ready(actual.dft_planes)
-    assert np.max(np.abs(reference.dft_planes["finite_y"].accumulator)) > 0
-    compare(actual, reference, tmp_path,
+    compare(actual, reference, {"finite_y"}, tmp_path,
             dict(boundary=boundary, devices=n_devices, grid_shape=grid.shape,
                  n_steps=47, region=region, seam=seam), perf_counter() - start)

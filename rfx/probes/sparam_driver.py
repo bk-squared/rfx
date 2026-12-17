@@ -137,8 +137,9 @@ def compute_lumped_wire_s_matrix_via_scan(
     Lumped replay-bundle voltages and currents are positive into the DUT.
     """
     resolve_field_dtype(sim._precision)
-    from rfx.model.wall_loss import refuse_wall_loss
-    refuse_wall_loss(sim, "lumped/wire S-matrix scan and eager port probes")
+    if devices is not None:
+        from rfx.model.wall_loss import refuse_wall_loss
+        refuse_wall_loss(sim, "distributed lumped/wire S-matrix scan (devices=)")
     from rfx.runners._admission import refuse_plain_sources_s_matrix
     refuse_plain_sources_s_matrix(sim, main_record=_main_wire_record)
     from rfx.runners._admission import refuse_foreign_s_drives, require_isolated_s_drive

@@ -133,6 +133,18 @@ def test_every_entry_refuses_before_assembly(method, frequency_argument, skip):
         getattr(sim, method)(**kwargs)
 
 
+def test_msl_frequency_read_propagates_timeout_before_stub_refusal():
+    timeout = TimeoutError('frequency read interrupted')
+
+    class Frequencies:
+        def __array__(self, dtype=None, copy=None):
+            raise timeout
+
+    with pytest.raises(TimeoutError) as caught:
+        line().compute_msl_s_matrix(freqs=Frequencies())
+    assert caught.value is timeout
+
+
 def test_far_tail_is_advisory_and_zero_tail_has_no_finding():
     sim = line(.0005)
     sim._freq_max = 20e9

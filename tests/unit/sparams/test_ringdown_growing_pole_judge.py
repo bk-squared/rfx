@@ -181,6 +181,13 @@ def test_far_outside_band_growth_avoids_exponential_overflow():
     assert judge.share_per_bin[0] == pytest.approx(1., rel=1e-10)
 
 
+def test_failed_band_extreme_growth_cannot_report_zero_edge_share():
+    model = _model([(800. + 2j*np.pi*10e9*DT)/DT], [[1.]])
+    judge = rd.judge_growing_poles(model, 400_000, [10e9], [DT])
+    assert judge.status == 'cannot judge'
+    assert judge.edge_share_per_bin[0] > 1e-2
+
+
 def test_zero_residue_and_inactive_channel_do_not_hide_invalid_denominator():
     pole = (0.5*UNIT_TOL + 2j*np.pi*10e9*DT)/DT
     model = _model([pole], [[0., 1., 1.]])
