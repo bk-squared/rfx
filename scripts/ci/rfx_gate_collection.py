@@ -2,6 +2,7 @@
 import json
 import os
 from pathlib import Path
+import sys
 
 
 _skipped = []
@@ -26,3 +27,13 @@ def pytest_collection_finish(session):
     # Collection skips have JUnit cases but are not runnable session.items.
     # Keep their evidence separate so they never satisfy retry coverage.
     target.with_suffix(".skips").write_text(json.dumps(_skipped), encoding="utf-8")
+
+
+if __name__ == "__main__":
+    reports = list(Path(sys.argv[1]).glob("*.json"))
+    if len(reports) != 1:
+        sys.exit(f"Expected one collection report, found {len(reports)}")
+    nodes = json.loads(reports[0].read_text(encoding="utf-8"))
+    if not isinstance(nodes, list) or not all(isinstance(node, str) and node for node in nodes):
+        sys.exit("Invalid collection report")
+    print(len(nodes))

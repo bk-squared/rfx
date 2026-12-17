@@ -21,6 +21,31 @@ from rfx.geometry.csg import Box
 C = 2.998e8
 
 
+def test_ntff_public_preflight_integer_hz_above_int32():
+    import jax
+    import numpy as np
+
+    def check(freqs):
+        sim = Simulation(freq_max=10e9, domain=(0.040,) * 3, dx=0.002,
+                         boundary="cpml", cpml_layers=2, snap="declared")
+        sim.add(Box((0.016,) * 3, (0.024,) * 3), material="pec")
+        sim.add_ntff_box((0.006,) * 3, (0.034,) * 3, freqs=freqs)
+        return sim.preflight(strict=False, check_ntff=True, check_ad_memory=False)
+
+    with jax.enable_x64(False):
+        reference = check([8.55e9])
+        assert reference.ok
+        faces = [issue for issue in reference if issue.code == "ntff_near_field"]
+        assert len(faces) == 6
+        assert all("f_max=8.55GHz" in str(issue) for issue in faces)
+        assert check([8_550_000_000]).to_dict() == reference.to_dict()
+        bins = np.array([1_000_000_000, 8_550_000_000, 2_000_000_000], dtype=np.int64)
+        assert check(bins).to_dict() == check(bins.astype(float)).to_dict()
+        unsigned = check([np.uint32(2_505_000_001)])
+        assert any(issue.code == "ntff_near_field" and "f_max=2.51GHz" in str(issue)
+                   for issue in unsigned)
+
+
 def test_ntff_public_preflight_traced_frequency_list_uses_declared_maximum():
     import jax
     import jax.numpy as jnp

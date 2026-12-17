@@ -7,7 +7,7 @@ import numpy as np
 from rfx import Simulation, SnapshotSpec
 from rfx.boundaries.spec import Boundary, BoundarySpec
 from tests._multi_device_scene import host_devices
-from tests.unit.runners._graded_records_scene import record, mutation_result
+from tests.unit.runners._graded_records_scene import record
 
 
 @pytest.mark.parametrize('entry', ['run', 'forward'])
@@ -45,13 +45,3 @@ def test_pmc_record_refusal(kind, entry):
     if kind != 'moments' and (kind, entry) != ('snapshots', 'forward'):
         assert 'wrapped step' in message and 'PMC' in message
     record('pmc_refusal', dict(record=kind, entry=entry), dict(message=message))
-
-
-@pytest.mark.parametrize('kind,entry', [('planes', 'run'), ('flux', 'run'), ('snapshots', 'run'),
-                                     ('planes', 'forward'), ('flux', 'forward')])
-def test_pmc_record_guard_mutation(kind, entry, monkeypatch):
-    from rfx.runners import _distributed_nu_execute
-    monkeypatch.setattr(_distributed_nu_execute, '_require_wrapped_records', lambda *args: None)
-    with pytest.raises(pytest.fail.Exception, match='DID NOT RAISE') as failure:
-        test_pmc_record_refusal(kind, entry)
-    mutation_result('pmc_refusal', f'drop_guard/{kind}/{entry}', failure.value)

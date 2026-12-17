@@ -182,6 +182,10 @@ def test_compute_floquet_s_params_real_fdtd_runs():
 
     assert np.all(np.abs(s11) <= 1e-2), f"empty-cell reflection S11: {s11}"
 
+    assert res["tail_status"] == "cannot judge"
+    assert res["tail_reason"].startswith("cannot judge: ")
+    assert "no time record" in res["tail_reason"]
+
     print("\n[real-FDTD drive] |S11| =", np.abs(s11))
     print("[real-FDTD drive] |S21| =", np.abs(s21))
     print("[real-FDTD drive] |S11|^2+|S21|^2 =",
@@ -255,6 +259,7 @@ def test_compute_floquet_s_params_empty_reflection_is_small():
         theta_deg=0.0, phi_deg=0.0,
     )
     assert "S21" not in res, "S21 must be absent when acc_trans is None"
+    assert res["tail_status"] == "cannot judge", "S11 alone also carries the tail status"
     s11 = np.array(res["S11"])
     assert np.all(np.isfinite(s11))
     assert np.all(np.abs(s11) <= 1.05), f"|S11| not bounded: {np.abs(s11)}"

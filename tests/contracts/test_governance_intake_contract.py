@@ -4,7 +4,7 @@ Three pieces of configuration decide who owns a change and whether a finding
 becomes an issue at all. None of them runs in a test suite by itself, and each
 fails SILENTLY when it drifts: a glob that stops matching owns nothing and says
 nothing; a renamed form field leaves the lane parser reading a heading that is
-no longer there; a `pull_request_target` job that grows a checkout step becomes
+no longer there; a labeler job that grows a checkout step becomes
 a way to run pull-request code with a write token.
 
 So the shapes are pinned here rather than discovered the week somebody notices
@@ -25,6 +25,7 @@ import yaml
 REPO = Path(__file__).resolve().parents[2]
 LABELER = REPO / ".github" / "labeler.yml"
 WORKFLOWS = REPO / ".github" / "workflows"
+LABELER_WORKFLOW = WORKFLOWS / "labeler.yml"
 FORM_DIR = REPO / ".github" / "ISSUE_TEMPLATE"
 
 _SPEC = importlib.util.spec_from_file_location(
@@ -179,27 +180,25 @@ def test_the_lane_plan_label_has_no_paths() -> None:
     assert "lane:plan" not in load(LABELER)
 
 
-def test_the_labeler_workflow_runs_on_pull_request_target_with_write() -> None:
-    data = load(WORKFLOWS / "labeler.yml")
-    assert set(triggers(data)["pull_request_target"]["types"]) == {
-        "opened", "synchronize", "reopened",
-    }
-    assert data["permissions"]["pull-requests"] == "write"
-    assert data["permissions"]["contents"] == "read"
+def test_the_labeler_workflow_runs_on_pull_request_with_write() -> None:
+    """Public repositories block pull_request_target by default."""
+    data = load(LABELER_WORKFLOW)
+    events = triggers(data)
+    assert set(events) == {"pull_request"}
+    assert set(events["pull_request"]["types"]) == {"opened", "synchronize", "reopened"}
+    assert data["permissions"] == {"pull-requests": "write", "contents": "read"}
+    assert "permissions" not in data["jobs"]["lane-label"]
 
 
-def test_the_labeler_workflow_checks_out_nothing() -> None:
-    """`pull_request_target` runs with a write token in the BASE repo's context.
-
-    Checking out the pull request's head and running anything from it -- a
-    setup script, a dependency install, a test -- is remote code execution with
-    that token. The job is safe only because it reads the diff through the API
-    and never materializes the branch.
-    """
-    steps = load(WORKFLOWS / "labeler.yml")["jobs"]["lane-label"]["steps"]
-    uses = [str(step.get("uses", "")) for step in steps]
-    assert not any(u.startswith("actions/checkout") for u in uses), uses
-    assert not any("run" in step for step in steps), steps
+def test_the_labeler_only_adds_lanes_without_checkout() -> None:
+    """Only the pinned labeler may run with the same-repository write token."""
+    jobs = load(LABELER_WORKFLOW)["jobs"]
+    assert set(jobs) == {"lane-label"}
+    (step,) = jobs["lane-label"]["steps"]
+    assert step["uses"].startswith("actions/labeler@")
+    assert "run" not in step
+    assert step["with"]["sync-labels"] is False
+    assert step["with"]["configuration-path"] == ".github/labeler.yml"
 
 
 def test_the_pr_body_gate_keeps_the_permission_its_live_label_read_needs() -> None:
@@ -239,57 +238,27 @@ def _uses_entries(workflow: dict) -> list[str]:
     return found
 
 
-def pull_request_target_workflows() -> list[Path]:
-    return [
-        path for path in sorted(WORKFLOWS.glob("*.yml"))
-        if "pull_request_target" in (triggers(load(path)) or {})
-    ]
-
-
-def test_at_least_one_workflow_uses_pull_request_target() -> None:
-    """Otherwise the SHA-pinning test below silently checks nothing."""
-    assert pull_request_target_workflows()
-
-
 @pytest.mark.parametrize(
-    "path", pull_request_target_workflows(), ids=lambda p: p.name
+    "path",
+    [
+        path for path in sorted(WORKFLOWS.glob("*.y*ml"))
+        if path == LABELER_WORKFLOW or "pull_request_target" in (triggers(load(path)) or {})
+    ],
+    ids=lambda p: p.name,
 )
-def test_every_action_in_a_write_token_workflow_is_pinned_by_sha(path: Path) -> None:
-    """A `pull_request_target` job runs in the base repo's context with a token.
-
-    `@v5` is a mutable tag: whoever can move it runs their own code here with
-    whatever permissions the job holds, and for the labeler that is
-    `pull-requests: write`. A 40-hex commit cannot be moved. The repository
-    already pins this way in validation.yml.
-    """
+def test_every_action_in_the_labeler_or_a_target_workflow_is_pinned(path: Path) -> None:
+    """A mutable tag could give new code the workflow's write permissions."""
     unpinned = [
         entry for entry in _uses_entries(load(path))
         if not re.fullmatch(r"[^@]+@[0-9a-f]{40}", entry)
     ]
-    assert not unpinned, (
-        f"{path.name} runs under pull_request_target; pin these by commit SHA "
-        f"with the version in a trailing comment -- {unpinned}"
-    )
+    assert not unpinned, f"{path.name}: pin actions to full commit SHAs: {unpinned}"
 
 
 def test_the_pinned_labeler_still_says_which_version_it_is() -> None:
     """A bare 40-hex is unreadable; the trailing comment is how it gets bumped."""
-    text = (WORKFLOWS / "labeler.yml").read_text(encoding="utf-8")
+    text = LABELER_WORKFLOW.read_text(encoding="utf-8")
     assert re.search(r"uses: actions/labeler@[0-9a-f]{40} # v\d+\.\d+\.\d+", text), text
-
-
-def test_the_labeler_workflow_keeps_hand_applied_lanes() -> None:
-    """With `sync-labels: true` the labeler removed the author's own lane on every push.
-
-    actions/labeler v5 removes every configured label the diff does not match, whoever
-    added it; the train's update-branch is a push, so the `Lane:` line then failed
-    pr-body-contract (2026-10-17, three PRs). The labeler must only add labels.
-    """
-    steps = load(WORKFLOWS / "labeler.yml")["jobs"]["lane-label"]["steps"]
-    labeler = [s for s in steps if str(s.get("uses", "")).startswith("actions/labeler@")]
-    assert len(labeler) == 1, steps
-    assert labeler[0]["with"]["sync-labels"] is False
-    assert labeler[0]["with"]["configuration-path"] == ".github/labeler.yml"
 
 
 def test_blank_issues_are_disabled() -> None:

@@ -4,8 +4,8 @@
 Measured on 2026-09-18: three pull requests that changed no file under `rfx/`,
 `tests/` or `validation/` still ran the six-shard fast suite on every push --
 ten `pr-tests` runs of roughly 35 minutes each for changes confined to
-`.github/`, `scripts/` and `docs/agent/`. The shards cannot see those files, so
-the runs bought nothing.
+`.github/`, `scripts/` and `docs/agent/`. Some tests import Python modules under
+`scripts/`, so changing such a module alongside a test requires the full suite.
 
 This module is the decision, kept away from the workflow yaml so it can be read,
 run and unit-tested locally. `scripts/ci/classify_changes.sh` supplies the diff
@@ -138,6 +138,14 @@ def is_code_path(path: str) -> bool:
     return False
 
 
+def is_pytest_file(path: str) -> bool:
+    """Match pytest discovery in tests/, including files outside the test-only reduction."""
+    name = path.rsplit("/", 1)[-1]
+    return path.startswith("tests/") and name.endswith(".py") and (
+        name.startswith("test_") or name.endswith("_test.py")
+    )
+
+
 def is_test_file(path: str) -> bool:
     target = normalize(path)
     return target.startswith("tests/") and fnmatch.fnmatch(target.rsplit("/", 1)[-1], "test_*.py")
@@ -146,6 +154,8 @@ def is_test_file(path: str) -> bool:
 def test_only_changed(paths: Iterable[str]) -> bool:
     targets = [path for path in paths if path]
     if any(path != normalize(path) for path in targets):
+        return False
+    if any(path.startswith("scripts/") and path.endswith(".py") for path in targets):
         return False
     return any(is_test_file(path) for path in targets) and all(
         is_test_file(path) or not is_code_path(path) for path in targets

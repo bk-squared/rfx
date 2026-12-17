@@ -149,7 +149,7 @@ def test_we_reads_the_completion_error_on_the_normalized_scale():
 
 
 @lru_cache(maxsize=None)
-def scaled_forward():
+def scaled_forward(n_steps=N):
     """``forward`` on the slotted box with two ez channels, the fill's permittivity scaled."""
     sim, probes, inner = slotted_box(channels=EZ_EZ)
     eps = jnp.asarray(np.asarray(sim.realized_geometry().materials.eps_r), jnp.float32)
@@ -158,7 +158,7 @@ def scaled_forward():
     fill = jnp.asarray(mask)
 
     def evaluate(scale):
-        return sim.forward(n_steps=N, ringdown=spec(probes), skip_preflight=True,
+        return sim.forward(n_steps=n_steps, ringdown=spec(probes), skip_preflight=True,
                            eps_override=jnp.where(fill, eps * scale, eps)).ringdown
     return evaluate
 
@@ -198,3 +198,35 @@ def test_a_traced_forward_returns_the_untraced_normalized_spectra(transform):
         error = channel_error(spectra, untraced(scale).probe_spectra)
         print(f"{transform} at {scale}: {error}", file=sys.stderr)
         assert np.all(error <= 1e-4), (scale, error)
+
+
+@pytest.fixture(scope="module")
+def short_fill_results():
+    evaluate = scaled_forward(4000)
+    plain = [evaluate(jnp.float32(scale)) for scale in SCALES]
+    batch = jax.jit(jax.vmap(evaluate))(jnp.asarray(SCALES, jnp.float32))
+    return plain, batch
+
+
+def test_short_fill_refuses_completion_under_both_traces(short_fill_results):
+    plain, batch = short_fill_results
+    for result in plain:
+        assert "echo_bound" in result.report.failure
+    for result in (*plain, batch):
+        assert np.all(np.asarray(result._status) == 0)
+        assert np.isnan(result.probe_spectra).all()
+        assert np.isnan(result.probe_spectra_long).all()
+
+
+@pytest.mark.xfail(strict=True, raises=AssertionError, reason=(
+    "#2848: batching the field solve changes the samples and the retained "
+    "pole counts before the short-record echo refusal"))
+def test_short_fill_retains_the_same_pole_counts_under_vmap(short_fill_results):
+    """Compare both identification windows on independently stepped records."""
+    plain, batch = short_fill_results
+
+    def counts(result):
+        return np.stack([np.count_nonzero(mask, axis=-1)
+                         for mask in (result.pole_mask, result.pole_mask_long)], axis=-1)
+
+    np.testing.assert_array_equal(counts(batch), np.stack([counts(result) for result in plain]))

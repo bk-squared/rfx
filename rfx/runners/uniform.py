@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from rfx.model.terminal_readback import refuse_terminal_source_preparation
-from rfx.runners._admission import warn_unused_checkpoint
+from rfx.runners._host_loop_warnings import warn_unused_checkpoint
 
 from rfx._internal._precision import resolve_coefficient_dtype
 
@@ -787,9 +787,11 @@ def run_uniform(
             sim_result = reconstruct_oblique_physical(sim_result, tfsf[0], grid, probes)
 
     _stop = getattr(sim_result, "decay_stop", None)
+    from rfx.model.wall_loss import band_centre_diagnostics
     return Result(
         settling_echo_bound=echo_bound,
-        diagnostics=tuple(diagnostics) + ((_stop,) if _stop is not None else ()),
+        diagnostics=(tuple(diagnostics) + ((_stop,) if _stop is not None else ())
+                     + band_centre_diagnostics(sim, freqs_out, s_params)),
         realized_geometry=geometry_record,
         state=sim_result.state,
         time_series=sim_result.time_series,

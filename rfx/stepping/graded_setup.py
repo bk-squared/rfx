@@ -96,6 +96,18 @@ def _curl_h_nu(state, inv_dx, inv_dy, inv_dz, *, boundary=None, frame=None, owne
                      boundary=boundary, frame=frame, owned=owned)
 
 
+def _polarization_alpha(coeffs, p):
+    """Keep a weak Debye decay at the precision of its graded update.
+
+    Slab placement can strengthen a weak float64 alpha. The coupling
+    (1 - alpha) / gamma was built before placement, so an explicitly
+    wide alpha already has wide cc. Keep that precision and wide P.
+    """
+    if p.dtype == jnp.float32 and coeffs.cc[0].dtype == jnp.float32:
+        return coeffs.alpha.astype(p.dtype)
+    return coeffs.alpha
+
+
 def _update_e_nu_dispersive(
     state: FDTDState,
     materials: MaterialArrays,
@@ -156,6 +168,7 @@ def _update_e_nu_dispersive(
         debye_coeffs, debye_state = debye
         _pdtype = jnp.promote_types(debye_state.px.dtype, _fdtype)
         p_d = (debye_state.px, debye_state.py, debye_state.pz)
+        debye_coeffs = debye_coeffs._replace(alpha=_polarization_alpha(debye_coeffs, debye_state.px))
         out = [debye_e_component(debye_coeffs, c, e_old3[c], curls[c], p_d[c],
                                  _fdtype, _pdtype) for c in range(3)]
         (ex_new, px_new), (ey_new, py_new), (ez_new, pz_new) = out

@@ -25,11 +25,15 @@ imported from ``rfx.preflight._common``.
 
 from __future__ import annotations
 
+from collections.abc import Iterable, Sequence
+
 from rfx.preflight._not_judged import is_tracer_error, not_judged
 
 from rfx.preflight._subjects import finding_subjects
 
+import jax
 import jax.numpy as jnp
+import numpy as np
 
 from rfx.core.jax_utils import is_tracer
 from rfx.grid import C0
@@ -39,6 +43,26 @@ from rfx.preflight._common import (
     PreflightConfigError,
     PreflightWarning,
 )
+
+
+def _ntff_frequency_array(freqs):
+    """Promote integer Hz only when the inferred JAX dtype would overflow."""
+    if jax.config.x64_enabled:
+        return jnp.asarray(freqs)
+    values: Iterable[int]
+    if isinstance(freqs, np.ndarray) and freqs.dtype.kind in "iu" and freqs.size:
+        dtype = jnp.result_type(freqs)
+        values = (int(freqs.min()), int(freqs.max()))
+    elif isinstance(freqs, Sequence) and len(freqs):
+        dtype = jnp.result_type(*freqs)
+        values = (int(f) for f in freqs if isinstance(f, (int, np.integer)))
+    else:
+        return jnp.asarray(freqs)
+    if dtype.kind in "iu":
+        limits = np.iinfo(dtype)
+        if any(not limits.min <= value <= limits.max for value in values):
+            return jnp.asarray(freqs, dtype=float)
+    return jnp.asarray(freqs)
 
 
 def _validate_ntff_inverse_design(
@@ -136,7 +160,7 @@ def _validate_ntff_inverse_design(
                     source="_validate_ntff_inverse_design",
                 )
 
-    arr = None if freqs is None else jnp.asarray(freqs)
+    arr = None if freqs is None else _ntff_frequency_array(freqs)
     if freqs is None or is_tracer(arr) or arr.size == 0:
         f_max = float(self._freq_max)
     else:

@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from rfx.model.terminal_readback import refuse_terminal_source_preparation
-from rfx.runners._admission import warn_unused_checkpoint
+from rfx.runners._host_loop_warnings import warn_unused_checkpoint
 
 from rfx._internal._precision import resolve_coefficient_dtype
 from rfx._warning_origin import user_stacklevel
@@ -1185,9 +1185,11 @@ def run_nonuniform_path(sim, *, diagnostics=(), n_steps, compute_s_params=None, 
     _stop = r.get("decay_stop")
     from rfx.model.design_admission import with_design_diagnostics
     from rfx.model.realization_transport import publish_forward_geometry as _forward_geometry
+    from rfx.model.wall_loss import band_centre_diagnostics
     return with_design_diagnostics(Result(
         settling_echo_bound=echo_bound,
-        diagnostics=tuple(diagnostics) + ((_stop,) if _stop is not None else ()),
+        diagnostics=(tuple(diagnostics) + ((_stop,) if _stop is not None else ())
+                     + band_centre_diagnostics(sim, freqs_out, s_params)),
         realized_geometry=(_forward_geometry(grid, geometry_record)
                            if lane == "fwd_nonuniform" else geometry_record),
         state=r["state"],

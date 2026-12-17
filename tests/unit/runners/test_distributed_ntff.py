@@ -19,9 +19,9 @@ BAR = PER_ARRAY_PEAK_RELATIVE_BAR
 
 
 def _model(case, n_devices=2):
-    length_x = 12e-3 if case == "x_hi_padded" else 11e-3
+    length_x = {"x_hi_padded": 12e-3, "cpml_padded": 24e-3}.get(case, 11e-3)
     sim = Simulation(freq_max=15e9, domain=(length_x, 9e-3, 7e-3),
-                     dx=1e-3, boundary="cpml" if case == "cpml" else "pec",
+                     dx=1e-3, boundary="cpml" if case in ("cpml", "cpml_padded") else "pec",
                      cpml_layers=2)
     sim.add_source((5e-3, 5e-3, 4e-3), "ez")
     sim.add_source((7e-3, 4e-3, 3e-3), "ey")
@@ -36,7 +36,7 @@ def _model(case, n_devices=2):
         lo = (((grid.shape[0] + n_devices - 1) // n_devices - grid.pad_x_lo) * grid.dx,
               3e-3, 2e-3)
     hi = (9e-3, 7e-3, 6e-3)
-    if case == "x_hi_padded":
+    if case in ("x_hi_padded", "cpml_padded"):
         grid = sim._build_grid()
         assert grid.shape[0] % n_devices != 0
         seam = (grid.shape[0] + n_devices - 1) // n_devices

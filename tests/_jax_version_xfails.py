@@ -19,7 +19,7 @@ import pytest
 
 JAX_XFAILS = {
     2125: (
-        (0, 11),
+        (0, 11, 2),
         "the compiled RLC step holds 26 domain copies on jaxlib 0.11.2 and later against 8 on 0.10.2 (measured in #2116)",
         (
             "tests/contracts/test_rlc_adds_no_domain_copy.py::test_rlc_adds_no_domain_copy[parallel-graded]",
@@ -42,15 +42,12 @@ JAX_XFAILS = {
         (
             "tests/contracts/test_ad_memory_tape_terms.py::test_ad_memory_tape_terms",
             "tests/contracts/test_ad_memory_tape_terms.py::test_closed_box_record_memory_slope[record-chosen]",
-            "tests/contracts/test_cpml_writeback_backend.py::test_selected_backend_probe_plain_vs_jit[120-graded]",
             "tests/contracts/test_cpml_writeback_backend.py::test_selected_backend_probe_plain_vs_jit[240-graded]",
             "tests/contracts/test_cpml_writeback_backend.py::test_selected_backend_probe_plain_vs_jit[480-graded]",
             "tests/contracts/test_design_box_constant_ca.py::test_observation_residuals_match_box_estimate[2-combined-9]",
             "tests/contracts/test_design_box_constant_ca.py::test_observation_residuals_match_box_estimate[2-flux-4]",
             "tests/contracts/test_design_box_constant_ca.py::test_observation_residuals_match_box_estimate[2-ntff-4]",
             "tests/contracts/test_design_box_constant_ca.py::test_observation_residuals_match_box_estimate[5-combined-9]",
-            "tests/contracts/test_design_box_constant_ca.py::test_observation_residuals_match_box_estimate[5-flux-4]",
-            "tests/contracts/test_design_box_constant_ca.py::test_observation_residuals_match_box_estimate[5-ntff-4]",
             "tests/contracts/test_field_index_high_face.py::test_c2_c2b[i-2-pmc-graded_forward]",
             "tests/contracts/test_field_index_high_face.py::test_c2_c2b[i-2-pmc-graded_run]",
             "tests/contracts/test_field_index_high_face.py::test_c2_c2b[i-2-pmc-two_graded_forward]",
@@ -61,17 +58,13 @@ JAX_XFAILS = {
             "tests/contracts/test_field_index_high_face.py::test_c2_c2b[ii-2-pec-uniform_run]",
             "tests/contracts/test_field_index_high_face.py::test_c2_c2b[ii-2-pmc-graded_forward]",
             "tests/contracts/test_field_index_high_face.py::test_c2_c2b[ii-2-pmc-graded_run]",
-            "tests/contracts/test_measurement_plan_accumulators.py::test_b1_bits[hann-uniform-forward]",
             "tests/contracts/test_multidevice_one_setup_region.py::test_caller_jit_equals_eager[wire_port-graded-report_every-2]",
             "tests/contracts/test_multidevice_one_setup_region.py::test_caller_jit_equals_eager[wire_port-graded-report_every-3]",
             "tests/contracts/test_multidevice_one_setup_region.py::test_caller_jit_equals_eager[wire_port-graded-run-2]",
             "tests/contracts/test_multidevice_one_setup_region.py::test_caller_jit_equals_eager[wire_port-graded-run-3]",
             "tests/contracts/test_multidevice_wire_radius.py::test_probe_records[graded-pec-R1]",
-            "tests/contracts/test_multidevice_wire_radius.py::test_probe_records[graded-pec-R3]",
             "tests/contracts/test_multidevice_wire_radius.py::test_probe_records[graded-pec-R4]",
-            "tests/contracts/test_multidevice_wire_radius.py::test_probe_records[uniform-pec-R1]",
             "tests/contracts/test_multidevice_wire_radius.py::test_probe_records[uniform-pec-R3]",
-            "tests/contracts/test_multidevice_wire_radius.py::test_probe_records[uniform-pec-R4]",
             "tests/contracts/test_oblique_bloch_material_admission.py::test_supported_probe_record_bytes_unchanged[debye-ez-0-f09bc39f1e0095e1e585cdfe5dd05e4afa593b5c8cad3c5547022f0b93b73efe]",
             "tests/contracts/test_oblique_bloch_material_admission.py::test_supported_probe_record_bytes_unchanged[diagonal-ez-0-a537be2179a2fd5d1f44280478427dea6ab14625e2a7b463df98021cc56c64b8]",
             "tests/contracts/test_oblique_bloch_material_admission.py::test_supported_probe_record_bytes_unchanged[plain-ey-30-5c0b0fa223c360448be858d0298a30f4bb0e6a645b9f947433fea5d850e30f27]",
