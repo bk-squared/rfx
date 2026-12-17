@@ -39,7 +39,7 @@ def public_functions():
 
     exports = [(name, getattr(rfx, name)) for name in rfx.__all__]
     classes = (
-        rfx.Simulation, rfx.Grid, rfx.Box, rfx.Cylinder, rfx.Sphere,
+        rfx.Simulation, rfx.Grid, rfx.NonUniformGrid, rfx.Box, rfx.Cylinder, rfx.Sphere,
         rfx.PolylineWire, rfx.CurvedPatch, rfx.Via,
     )
     methods = [
@@ -89,3 +89,18 @@ def test_wire_bounds_have_the_shape_return_type():
 
     required = get_type_hints(Shape.bounding_box)["return"]
     assert get_type_hints(PolylineWire.bounding_box)["return"] == required
+
+
+def test_graded_grid_layout_and_traced_returns():
+    from typing import get_type_hints
+
+    import jax
+    import numpy as np
+    from rfx import NonUniformGrid
+
+    for layout in (NonUniformGrid.shape, NonUniformGrid.axis_pads):
+        assert get_type_hints(layout.fget)["return"] == tuple[int, int, int]
+    for metric in (NonUniformGrid.cells, NonUniformGrid.duals):
+        assert get_type_hints(metric)["return"] == np.ndarray | jax.Array
+    for value in (NonUniformGrid.node_of, NonUniformGrid.boundary_cell):
+        assert get_type_hints(value)["return"] == float | jax.Array
