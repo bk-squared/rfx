@@ -468,6 +468,7 @@ def save_field_vtk(
     -------
     str : path to the written file
     """
+    from rfx.io import _staged_output
     from rfx.visualize import _slice_coords
 
     nx, ny, nz = grid.shape
@@ -482,11 +483,12 @@ def save_field_vtk(
             mesh.point_data[comp] = field.ravel(order="F")
 
         out_path = f"{filename}.vtk"
-        mesh.save(out_path)
+        with _staged_output(out_path) as staged:
+            mesh.save(str(staged))
         return out_path
 
     out_path = f"{filename}.vtk"
-    with open(out_path, "w") as f:
+    with _staged_output(out_path) as staged, staged.open("w") as f:
         f.write("# vtk DataFile Version 3.0\n")
         f.write("rfx FDTD field data\n")
         f.write("ASCII\n")
