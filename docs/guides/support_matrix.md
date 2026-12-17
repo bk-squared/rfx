@@ -397,10 +397,11 @@ and Lorentz poles, Kerr media, lumped RLC, smoothing, conformal PEC,
 fourth-order stencils, Bloch incidence, subgrids and adjoint gradients.
 In `forward()`, omit `eps_override`, `sigma_override`, `mu_r_override`,
 `design_box`, `pec_mask_override`, `pec_occupancy_override` and
-`design_occupancy_override`. Cells of a loss label that a port stamp clears,
-such as a coaxial port's dielectric, carry no loss for the label; a label
-with no cell left is refused as empty, and a label whose conductivity a stamp
-replaced with another nonzero value is refused.
+`design_occupancy_override`. Cells of a loss label inside a coaxial port's
+cleared dielectric carry no loss for the label, and a label with no cell left
+is refused as empty. A lumped load on a label's cell is not counted as the
+label's loss. A label whose conductivity is otherwise changed on a cell
+without a lumped load is refused.
 
 #### Run settings
 

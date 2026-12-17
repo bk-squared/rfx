@@ -42,7 +42,8 @@ def test_label_partition(graded):
         np.testing.assert_allclose(block + film + remainder, full, rtol=1e-14, atol=0)
 
 
-def test_conductivity_replaced_by_another_value_is_refused():
+@pytest.mark.parametrize("replacement", [.3, 4e-6, .750004])
+def test_conductivity_replaced_by_another_value_is_refused(replacement):
     from dataclasses import replace
     from rfx.errors import RfxUnsupported
     sim = Simulation(freq_max=10e9, domain=(.010, .008, .006), dx=.001, boundary="pec")
@@ -51,18 +52,19 @@ def test_conductivity_replaced_by_another_value_is_refused():
     sim.add_energy_windows("parts", [(0, 1, None)], ("block",))
     root = prepare_solve(sim).realized()
     assert prepare(sim, root).losses["block"]
-    stamped = replace(root, materials=root.materials._replace(sigma=root.materials.sigma.at[3, 3, 2].set(.3)))
+    stamped = replace(root, materials=root.materials._replace(sigma=root.materials.sigma.at[3, 3, 2].set(replacement)))
     with pytest.raises(RfxUnsupported, match="rewritten"):
         prepare(sim, stamped)
 
 
-def test_coaxial_feed_load_does_not_restore_cleared_loss():
+@pytest.mark.parametrize("matched", [True, False])
+def test_coaxial_feed_load_does_not_restore_cleared_loss(matched):
     from rfx.sources.coaxial_port import coaxial_tem_characteristic_impedance
     dx, a, b = .0005, .000635, .002055
     sim = Simulation(freq_max=10e9, domain=(.012, .012, .052), dx=dx,
                      boundary="cpml", cpml_layers=4, snap="declared")
     sim.add_coaxial_port((.006, .006, .002), face="top", pin_length=0)
-    sigma = float(np.log(b / a)) / (np.pi * dx * coaxial_tem_characteristic_impedance(a, b))
+    sigma = float(np.log(b / a)) / (np.pi * dx * coaxial_tem_characteristic_impedance(a, b)) if matched else 5e-5
     sim.add_material("block", sigma=sigma)
     sim.add(Box((.007, .006, .048), (.0075, .0065, .0485)), material="block")
     sim.add_energy_windows("m", [(0, 2, None)], loss=("block",))
