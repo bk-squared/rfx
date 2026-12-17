@@ -1797,6 +1797,18 @@ def refuse_forward_floor():
     raise RfxUnsupported('forward() refuses conformal_pec="cut_cell_floor"; use uniform run()')
 
 
+def warn_unused_checkpoint(path: str) -> None:
+    import warnings
+
+    from rfx._warning_origin import user_stacklevel
+
+    warnings.warn(
+        f"Simulation.run ignores checkpoint=True on the {path} path. "
+        "This forward-only host loop runs without gradient checkpointing.",
+        ConfigurationWarning, stacklevel=user_stacklevel(),
+    )
+
+
 def refuse_tfsf_decay_without_source_off(sim, until_decay):
     """Require a known TFSF source-off time for decay stopping."""
     if until_decay is not None and sim._tfsf is not None:

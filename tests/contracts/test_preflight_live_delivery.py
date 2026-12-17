@@ -548,6 +548,7 @@ CENSUS_ALLOWANCES = (
     ('rfx/ringdown/_jax.py', '_first_order_only_jvp', 1, 'non-preflight runtime warning'),
     ('rfx/ringdown/_probe_channels.py', 'finish_probe_run', 2, 'non-preflight runtime warning'),
     ('rfx/runners/_admission.py', '_warn_implicit_s', 1, 'non-preflight runtime warning'),
+    ('rfx/runners/_admission.py', 'warn_unused_checkpoint', 1, 'runtime ConfigurationWarning at the host loop handoff'),
     ('rfx/runners/_distributed_nu_execute.py', 'execute_from_materials', 1, 'non-preflight runtime warning'),
     ('rfx/runners/_smoothing_admission.py', 'warn_kottke_pec_volume', 1, 'non-preflight runtime warning'),
     ('rfx/runners/nonuniform.py', '_nu_flux_tangential_bounds', 1, 'non-preflight runtime warning'),

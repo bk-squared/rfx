@@ -282,9 +282,9 @@ def run_nonuniform_until_decay(
     On a lossless closed domain the energy does not decay, so this reaches
     ``max_steps``; ``run()`` refuses ``until_decay`` there.
 
-    Forward-only: a host loop, not reachable from ``forward()``/``optimize()``,
-    no AD tape contract; ``checkpoint`` / ``checkpoint_every`` / ``n_warmup``
-    are absent from the signature (the caller raises before dispatching here).
+    This forward-only host loop has no AD tape contract. The caller warns
+    and ignores ``checkpoint=True`` and refuses ``checkpoint_every`` and
+    ``n_warmup`` before dispatch. None of these options enters the loop.
 
     ``stop_fn`` (``run(..., until_identified=True)``), when
     given, is called at every chunk boundary after the energy check as
