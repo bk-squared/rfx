@@ -512,7 +512,7 @@ _ADMITTED_ON: dict[Row, frozenset] = {
     ("_dz_profile", "graded"): _MESH_PINNED - _DISTRIBUTED_NU,
     ("_probes", "probe"): _OTHER_RUNNERS,
     ("_dft_planes", "dft_plane"): _NO_SHEETS | {"run_distributed"},
-    ("_energy_windows", "energy"): _NO_SHEETS | frozenset(CALCULATORS),
+    ("_energy_windows", "energy"): _NO_SHEETS | (frozenset(CALCULATORS) - {"topology_optimize"}),
     ("_flux_monitors", "flux"): _NO_SHEETS | {"run_distributed"},
     ("_ntff", "ntff_box"): _OTHER_RUNNERS - {"run_subgridded"},
     ("_current_moments", "block_moments"): _NO_SHEETS | {"run_distributed"},

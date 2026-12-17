@@ -376,7 +376,7 @@ Left out of these tables, each for one reason:
 | Input | Row key | Uniform | Graded | Multi-device | Calculators | What to do instead |
 |---|---|---|---|---|---|---|
 | A frequency-domain plane (`add_dft_plane_probe`) | `_dft_planes/dft_plane` | supported | supported | supported | — | The joined record is returned on every device, so the record must fit on one device. |
-| Stored energy and Ohmic loss (`add_energy_windows`) | `_energy_windows/energy` | supported | supported | refused | — | Use fixed-step, single-device `run()` or `forward()`. Uniform meshes support 3-D, TMz and TEz. Graded meshes support 3-D. Use staircase PEC or CPML and second-order Yee updates. See the restrictions below. |
+| Stored energy and Ohmic loss (`add_energy_windows`) | `_energy_windows/energy` | supported | supported | refused | refused (topology_optimize) | Use fixed-step, single-device `run()` or `forward()`. Uniform meshes support 3-D, TMz and TEz. Graded meshes support 3-D. Use staircase PEC or CPML and second-order Yee updates. See the restrictions below. |
 | A flux monitor (`add_flux_monitor`) | `_flux_monitors/flux` | supported | supported | supported | — | The joined record is returned on every device, so the record must fit on one device. |
 | A far-field box (`add_ntff_box`) | `_ntff/ntff_box` | supported | supported | supported | — | The joined record is returned on every device, so the record must fit on one device. |
 | A current-moment monitor (`add_current_moment_monitor`) | `_current_moments/block_moments` | supported | supported | supported | refused (vmap_sweep_batched) | The batched `vmap_material_sweep` refuses it. The joined record is returned on every device, so the record must fit on one device. |

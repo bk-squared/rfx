@@ -10,7 +10,7 @@ from rfx.measurement.calculator_drive import calculator_drive
 
 from rfx.model.waveguide_aperture import validate_uniform_waveguide_ports
 
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, TypedDict
 
 if TYPE_CHECKING:
     from numpy.typing import DTypeLike
@@ -39,6 +39,15 @@ from rfx.measurement.settling import (
 WAVEGUIDE_PHASE_MAG_FLOOR = 0.30
 
 WAVEGUIDE_PHASE_BETA_CONVENTION = "yee_discrete_at_port_f_cutoff"
+
+
+class _BoundaryKw(TypedDict):
+    """The boundary keywords of ``rfx.stepping.uniform_loop.run``, shared by every drive's runs."""
+
+    boundary: str
+    cpml_axes: str | None
+    pec_axes: str | None
+    periodic: tuple[bool, bool, bool] | None
 
 
 def s21_phase_residual_deg_rms(
@@ -831,7 +840,7 @@ def extract_waveguide_s_matrix_flux(
             h2_dft=mon.h2_dft.astype(complex_dtype),
         ) for mon in monitors]
 
-    common_run_kw: dict[str, Any] = dict(
+    common_run_kw = _BoundaryKw(
         boundary=boundary,
         cpml_axes=cpml_axes,
         pec_axes=pec_axes,
@@ -1119,7 +1128,7 @@ def extract_waveguide_s_params_normalized(
             n_steps_recorded=jnp.zeros((), dtype=jnp.int32),
         )
 
-    common_run_kw: dict[str, Any] = dict(
+    common_run_kw = _BoundaryKw(
         boundary=boundary,
         cpml_axes=cpml_axes,
         pec_axes=pec_axes,
@@ -1503,7 +1512,7 @@ def extract_multimode_s_matrix_flux(
             n_steps_recorded=jnp.zeros((), dtype=jnp.int32),
         )
 
-    common_run_kw: dict[str, Any] = dict(
+    common_run_kw = _BoundaryKw(
         boundary=boundary,
         cpml_axes=cpml_axes,
         pec_axes=pec_axes,

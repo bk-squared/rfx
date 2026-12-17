@@ -146,7 +146,7 @@ ROWS = (
     ('Simulation.add_dft_plane_probe', 'name', 'no_number', 'annotation str | None; rfx/api/__init__.py:1957'),
     ('Simulation.add_dft_plane_probe', 'region', 'static', 'S2: SHAPE-61,SHAPE-74,SHAPE-82; INDEX/STRUCTURE with VALIDITY only; no nominal twin or traced metric use'),
     ('Simulation.add_energy_windows', 'name', 'no_number', 'annotation str; rfx/api/__init__.py:1837'),
-    ('Simulation.add_energy_windows', 'windows', 'traceable', 'grad and jit of the weights, uniform mesh, skip_preflight=True; start and stop are concrete integers and a traced bound is refused by name: tests/contracts/test_energy_windows.py::test_zero_weight_keeps_its_derivative, tests/contracts/test_energy_windows.py::test_source_on_film_and_traced_weights, tests/unit/measurement/test_energy_windows_refusals.py::test_traced_bounds'),
+    ('Simulation.add_energy_windows', 'windows', 'traceable', 'forward() only: grad and jit of the weights, uniform mesh, skip_preflight=True; start and stop are concrete integers and a traced bound is refused by name: tests/contracts/test_energy_windows.py::test_zero_weight_keeps_its_derivative, tests/contracts/test_energy_windows.py::test_source_on_film_and_traced_weights, tests/unit/measurement/test_energy_windows_refusals.py::test_traced_bounds'),
     ('Simulation.add_energy_windows', 'loss', 'no_number', 'annotation Sequence[str]; rfx/api/__init__.py:1837'),
     ('Simulation.add_floquet_port', 'position', 'static', 'S2: SHAPE-116; INDEX/STRUCTURE with VALIDITY only; no nominal twin or traced metric use'),
     ('Simulation.add_floquet_port', 'axis', 'no_number', 'annotation str; rfx/api/__init__.py:1812'),

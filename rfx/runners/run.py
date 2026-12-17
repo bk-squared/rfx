@@ -54,6 +54,9 @@ def run_after_admission(
     admit_run_snapshot(snapshot, n_steps, refinement=self._refinement)
     from rfx.runners._admission import admit_coax_declaration
     admit_coax_declaration(self, 'run', locals())
+    if getattr(self, "_energy_windows", ()):
+        from rfx.measurement import admit_energy_windows
+        admit_energy_windows(self, locals())
     from rfx.model.wall_loss import admit_wall_loss
     admit_wall_loss(self, "run admission", smoothing=subpixel_smoothing, conformal=conformal_pec)
     validate_exchange_interval(exchange_interval)

@@ -1,4 +1,5 @@
 """One-pass energy and loss against dense fields and the discrete work identity."""
+import warnings
 from collections import Counter
 
 import jax
@@ -159,6 +160,58 @@ def test_s_parameter_drive_scans_leave_the_observer_on_the_main_record():
     sim.add_energy_windows("late", [(12, N, None)])
     result = sim.run(n_steps=N, compute_s_params=True, s_param_n_steps=10, skip_preflight=True)
     assert result.s_params is not None and result.energy_windows["late"].stored[0] > 0
+
+
+def test_graded_waveguide_s_matrix_leaves_the_declaration():
+    """A drive run that observed the window would refuse it: it stops after the run's 4 steps."""
+    from tests.unit.sparams.test_waveguide_solver_precision import _guide
+
+    def solve(sim):
+        return sim.compute_waveguide_s_matrix(n_steps=4, normalize=True, skip_preflight=True).s_params
+
+    plain = solve(_guide(nonuniform=True))
+    sim = _guide(nonuniform=True).add_energy_windows("past_the_record", [(0, 8, None)])
+    windows = sim._energy_windows
+    declared = list(windows)
+    s_params = solve(sim)
+    assert s_params.shape == (2, 2, 2)
+    np.testing.assert_array_equal(s_params, plain)
+    assert sim._energy_windows is windows and windows == declared
+
+
+def test_msl_s_matrix_leaves_the_declaration():
+    """A drive run that observed the window would refuse it: it stops after the drives' record."""
+    from tests.contracts.path_equivalence.test_msl_constant_profile import FREQS, STEPS, _line
+
+    def solve(sim):
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            return np.asarray(sim.compute_msl_s_matrix(freqs=FREQS, n_steps=STEPS).S)
+
+    plain = solve(_line("uniform", False))
+    sim = _line("uniform", False).add_energy_windows("past_the_record", [(0, 2 * STEPS, None)])
+    windows = sim._energy_windows
+    declared = list(windows)
+    np.testing.assert_array_equal(solve(sim), plain)
+    assert sim._energy_windows is windows and windows == declared
+
+
+def test_vmap_sweep_fallback_leaves_the_declaration():
+    """The graded sweep runs every value through run(), which would refuse a window past the record."""
+    from rfx.vmap_sweep import vmap_material_sweep
+
+    def sweep(sim):
+        sim.add_probe((.007, .004, .003), "ez")
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            return vmap_material_sweep(sim, "slab.eps_r", [3., 4.], n_steps=N).time_series
+
+    plain = sweep(cavity("graded", 2.9e3, slab=True))
+    sim = cavity("graded", 2.9e3, slab=True).add_energy_windows("past_the_record", [(0, 2 * N, None)])
+    windows = sim._energy_windows
+    declared = list(windows)
+    np.testing.assert_array_equal(sweep(sim), plain)
+    assert sim._energy_windows is windows and windows == declared
 
 
 @pytest.mark.parametrize("path", ["uniform", "graded"])

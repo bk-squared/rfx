@@ -173,7 +173,7 @@ NOT_A_TRACED_EPS_COEFFICIENT = {
     ("rfx/subgridding/sbp_sat_3d.py", "compute_energy_3d"): _ENERGY,
 }
 
-ALLOWLIST_CEILING = 53
+ALLOWLIST_CEILING = 52
 
 HELPER = "si_value_eps_r_grad"
 SHARED_ROUTES = {

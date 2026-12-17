@@ -75,7 +75,10 @@ Folded into the lane columns, because they call ``sim.run()`` or
 ``optimize`` (``forward(eps_override=...)``), ``profile_forward``, the
 sequential fallback of ``vmap_material_sweep``, ``compute_s_matrix`` (it
 dispatches to the calculators above or to ``run()``), ``compute_msl_s_matrix``
-(``forward()`` or ``run()`` per drive) and ``run(ringdown=...)``.
+(``forward()`` or ``run()`` per drive) and ``run(ringdown=...)``. The
+``compute_msl_s_matrix`` drives and the sequential fallback of
+``vmap_material_sweep`` run without the caller's energy windows: neither result
+has an energy field.
 
 Not ``Simulation`` paths, because they take a ``Grid``: ``rfx.run``,
 ``rfx.run_until_decay``, ``compute_rcs``, the eager
@@ -1574,7 +1577,11 @@ CALCULATOR_CELLS = {
         'material_fit': ignorable('observer: existing calculator handling retained; no observer field returned'),
     },
     ('_energy_windows', 'energy'): {
-        lane: ignorable('observer: no energy result on a calculator') for lane in CALCULATORS
+        **{lane: ignorable('observer: its scans build no energy plan and its result has no energy field')
+           for lane in CALCULATORS},
+        's_matrix_scan': ignorable('observer: the drive scans build no energy plan; run() returns energy_windows from its own record'),
+        'topology_optimize': refuses('admission before the scan; rfx/topology.py: the objective forward solve observes energy over the design eps, sigma and PEC occupancy that forward() refuses with it', raises='energy_windows'),
+        'waveguide_s_matrix': ignorable('observer: the uniform extractors build no energy plan, and the graded device and reference variants carry no energy windows'),
     },
     ('_flux_monitors', 'flux'): {
         's_matrix_scan': ignorable('observer: existing calculator handling retained; no observer field returned'),

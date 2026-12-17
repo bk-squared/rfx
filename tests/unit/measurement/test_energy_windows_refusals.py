@@ -122,6 +122,37 @@ def test_overrides(option):
         sim.forward(n_steps=2, skip_preflight=True, **{option: jnp.ones((11, 9, 7))})
 
 
+def test_topology_optimize():
+    from rfx.topology import TopologyDesignRegion, topology_optimize
+    sim = scene().add_energy_windows("a", WINDOW)
+    region = TopologyDesignRegion((.002, .002, .002), (.004, .004, .004))
+    with pytest.raises(NotImplementedError) as refusal:
+        topology_optimize(sim, region, lambda result: 0., n_iterations=1, verbose=False, skip_preflight=True)
+    assert str(refusal.value) == (
+        "topology_optimize() does not carry these declared inputs and refuses them before the first "
+        "time step:\n  - energy_windows\nUse run() / forward() on a model those paths support.")
+
+
+def test_coaxial_gate_precedes_loss_labels():
+    """Both entries refuse the coaxial port by its own gate before judging the loss labels."""
+    from rfx.errors import RfxUnsupported
+    from tests.contracts.test_coax_port_model_and_drive import scene as coaxial
+    sim = coaxial()
+    sim._boundary_spec = BoundarySpec(x="pec", y="cpml", z="cpml")
+    sim.add_material("block", sigma=5e-5)
+    sim.add(Box((.007, .006, .048), (.0075, .0065, .0485)), material="block")
+    sim.add_energy_windows("m", WINDOW, ("block",))
+    refusals = []
+    for entry in ("run", "forward"):
+        with pytest.raises(NotImplementedError) as refusal:
+            getattr(sim, entry)(n_steps=2, skip_preflight=True)
+        refusals.append(refusal.value)
+    ran, forwarded = refusals
+    words = "a coaxial port (add_coaxial_port) requires CPML on all six faces"
+    assert type(ran) is type(forwarded) is RfxUnsupported
+    assert (str(ran), str(forwarded)) == (f"run_uniform: {words}", f"fwd_uniform: {words}")
+
+
 @pytest.mark.parametrize("runner", ["uniform", "graded"])
 def test_internal_stop_fn(runner):
     from rfx.runners.nonuniform import run_nonuniform_path
