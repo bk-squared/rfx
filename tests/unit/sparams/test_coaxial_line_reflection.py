@@ -39,6 +39,7 @@ import jax
 import jax.numpy as jnp
 import pytest
 
+from rfx.errors import RfxRefusal, RfxUnsupported
 from rfx import Box
 from rfx.api import Simulation
 from rfx.sources.sources import GaussianPulse
@@ -60,6 +61,7 @@ def _run(termination, freq_max=40.0e9, n_steps=5000, **kwargs):
         termination=termination, n_steps=n_steps, freqs=BAND, **kwargs)
 
 
+@pytest.mark.xfail(strict=True, raises=RfxUnsupported, reason="#3454 40 GHz exceeds the TE11 cutoff")
 @pytest.mark.slow_physics
 def test_short_reflects_minus_one_full_band():
     res = _run("short")
@@ -71,6 +73,7 @@ def test_short_reflects_minus_one_full_band():
     assert np.all(res.recurrence_residual < 0.02), res.recurrence_residual
 
 
+@pytest.mark.xfail(strict=True, raises=RfxUnsupported, reason="#3454 40 GHz exceeds the TE11 cutoff")
 @pytest.mark.slow_physics
 def test_open_reflects_unity_magnitude_full_band():
     res = _run("open")
@@ -80,6 +83,7 @@ def test_open_reflects_unity_magnitude_full_band():
     assert np.all(res.recurrence_residual < 0.02), res.recurrence_residual
 
 
+@pytest.mark.xfail(strict=True, raises=RfxUnsupported, reason="#3454 40 GHz exceeds the TE11 cutoff")
 @pytest.mark.slow_physics
 def test_matched_reflects_near_zero_and_recovers_z0():
     res = _run("matched")
@@ -91,6 +95,7 @@ def test_matched_reflects_near_zero_and_recovers_z0():
     assert np.all(np.abs(z0_num - z0_an) / z0_an < 0.15), (z0_num, z0_an)
 
 
+@pytest.mark.xfail(strict=True, raises=RfxUnsupported, reason="#3454 40 GHz exceeds the TE11 cutoff")
 @pytest.mark.slow_physics
 def test_resistive_load_reflection_magnitude():
     DUT_RESISTANCE_OHM = 25.0
@@ -105,6 +110,7 @@ def test_resistive_load_reflection_magnitude():
     assert np.all(np.abs(np.abs(res.s11) - g_an) < 0.05), (np.abs(res.s11), g_an)
 
 
+@pytest.mark.xfail(strict=True, raises=RfxRefusal, reason="#3454 the layout requires twelve probes")
 @pytest.mark.slow_physics
 def test_under_resolved_annulus_is_flagged():
     """At the 20 GHz mesh size the z domain fits 9 of the default 12 probe planes."""
