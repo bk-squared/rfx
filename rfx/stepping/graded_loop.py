@@ -29,7 +29,7 @@ import jax.numpy as jnp
 
 from rfx.stepping.scan import recorded_scan
 from rfx.core.yee import MaterialArrays
-from rfx.measurement.decay import make_field_decay_stop, refuse_radiated_flux_stop
+from rfx.measurement.decay import make_field_decay_stop, refuse_design_box_energy_stop, refuse_radiated_flux_stop
 from rfx.measurement import (
     AUTO_END, finish_decay, init_graded_records, make_decay_stop, one_step_xs,
 )
@@ -309,6 +309,7 @@ def run_nonuniform_until_decay(
     from rfx.boundaries.axes import padded_axes, resolve_cpml_axes
     absorbing = grid.cpml_layers > 0 and padded_axes(grid, resolve_cpml_axes(grid, cpml_axes))
     refuse_radiated_flux_stop(radiated_flux_box, decay_by, "cpml" if absorbing else "pec")
+    refuse_design_box_energy_stop(design_box, radiated_flux_box)
 
     if isinstance(materials, list):
         materials = materials.pop()
@@ -383,6 +384,7 @@ def run_nonuniform_until_decay(
     energy_stop, energy = make_decay_stop(
         measurement_grid, materials, dt=measurement_grid.dt, thr=decay_by, min_steps=min_steps, interval=check_interval,
         consecutive=decay_energy_consecutive, n_end=n_end, criterion=not use_flux_stop, echo_bound=echo_bound, debye=debye, lorentz=lorentz,
+        design_box=design_box,
         rows=True, max_steps=max_steps, sources=sources, tfsf=tfsf, absorbing=bool(absorbing),
         waveguide_ports=waveguide_ports, side_step=(lambda c, xs, inv: _stop_side_step(c, xs, inv)[0],
                                                     lambda n: one_step_xs(n, src_waveforms), inv_args))
@@ -393,7 +395,7 @@ def run_nonuniform_until_decay(
             thr=decay_by, min_steps=min_steps, interval=check_interval,
             max_steps=max_steps, consecutive=decay_energy_consecutive,
             env_checks=flux_env_checks, n_end=n_end, sources=sources,
-            echo_bound=echo_bound, debye=debye, lorentz=lorentz,
+            echo_bound=echo_bound, debye=debye, lorentz=lorentz, design_box=design_box,
             tfsf=tfsf, waveguide_ports=waveguide_ports)
     materials = materials._replace(
         sigma_lumped=None, eps_r_lumped=None, components=None, edge_keep=None, sigma_film=None)

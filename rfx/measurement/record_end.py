@@ -65,7 +65,7 @@ def echo_group_factor(configs):
 
 
 def echo_delay_bound(grid, *, sim=None, materials=None, freqs=None, waveguide_ports=(),
-                     debye=None, lorentz=None):
+                     debye=None, lorentz=None, design_box=None):
     """Compatibility entry: realize cells before reading the device quantity.
 
     Production runners attach their own bound. A raw ADE coefficient tuple
@@ -76,13 +76,17 @@ def echo_delay_bound(grid, *, sim=None, materials=None, freqs=None, waveguide_po
         if sim is not None:
             materials, debye, lorentz, *_ = sim._assemble_materials(grid)
             from rfx.measurement.read_bins import declared_read_bins
-            return runner_echo_bound(sim, grid, materials, freqs=declared_read_bins(sim, freqs, waveguide_ports=waveguide_ports),
-                debye=debye, lorentz=lorentz, waveguide_ports=waveguide_ports)
+            bound = runner_echo_bound(sim, grid, materials, freqs=declared_read_bins(sim, freqs, waveguide_ports=waveguide_ports),
+                debye=debye, lorentz=lorentz, waveguide_ports=waveguide_ports, design_box=design_box)
+            if bound is None:
+                raise ValueError("the design permittivity does not have its window's shape")
+            return bound
         if materials is None:
             raise ValueError('realized volume arrays are unavailable')
         if debye is not None or lorentz is not None:
             raise ValueError('low-level dispersive physical pole specs are unavailable')
-        return realized_echo_bound(grid, materials, freqs=freqs, waveguide_ports=waveguide_ports)
+        return realized_echo_bound(grid, materials, freqs=freqs, waveguide_ports=waveguide_ports,
+                                   design_box=design_box)
     except (TypeError, ValueError, AttributeError, OverflowError) as exc:
         return dict(tau_max=None, D=None, n_max=None, g=None,
                     reason=_echo_bound_unavailable_reason(exc))

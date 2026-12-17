@@ -338,6 +338,15 @@ class DecayStop:
         return self.stop
 
 
+def refuse_design_box_energy_stop(design_box, radiated_flux_box):
+    """The after-drive energy W reads the background materials, not a design box's permittivity."""
+    if design_box is not None and radiated_flux_box is None:
+        raise RfxRefusal(
+            "until_decay: the after-drive energy stop measures W from the background materials, "
+            "not the design box's permittivity; pass radiated_flux_box for the radiated-flux stop, "
+            "or run a fixed n_steps")
+
+
 def refuse_radiated_flux_stop(box, until_decay, boundary):
     """A flux box selects an absorbing-boundary decay stop, never a fixed-run monitor."""
     if box is None:
@@ -399,12 +408,13 @@ def echo_stop_ready(rule, count):
             >= ECHO_BOUND_FACTOR * float(rule.echo_bound['tau_max']))
 
 
-def _decay_echo_bound(grid, materials, waveguide_ports, echo_bound, debye, lorentz):
+def _decay_echo_bound(grid, materials, waveguide_ports, echo_bound, debye, lorentz, design_box=None):
     """Refuse an enabled decay stop when its global-domain bound is unavailable."""
     from rfx.measurement.record_end import echo_delay_bound
 
     bound = (echo_bound if echo_bound is not None else echo_delay_bound(
-        grid, materials=materials, waveguide_ports=waveguide_ports, debye=debye, lorentz=lorentz))
+        grid, materials=materials, waveguide_ports=waveguide_ports, debye=debye, lorentz=lorentz,
+        design_box=design_box))
     if bound.get('reason'):
         raise RfxRefusal(f"until_decay: {bound['reason']}; use fixed n_steps")
     tau_max = float(bound['tau_max'])
@@ -417,7 +427,7 @@ def make_field_decay_stop(grid, *, thr, min_steps, interval, max_steps,
                           consecutive=2, env_checks=4, n_end=AUTO_END,
                           sources=(), mag_sources=(), tfsf=None, waveguide_ports=(), materials=None,
                           echo_bound: Mapping[str, float | str | None] | None = None,
-                          debye=None, lorentz=None, dt=None):
+                          debye=None, lorentz=None, dt=None, design_box=None):
     """Resolve the applied-drive end for the radiated-flux stop."""
     drives = dict(sources=sources, mag_sources=mag_sources, tfsf=tfsf,
                   waveguide_ports=waveguide_ports)
@@ -427,7 +437,8 @@ def make_field_decay_stop(grid, *, thr, min_steps, interval, max_steps,
     common = dict(thr=thr, min_steps=min_steps, interval=interval, n_end=n_end, n_d=n_d)
     rule = FluxStop(**common, consecutive=consecutive, env_checks=env_checks)
     if thr > 0 and materials is not None:
-        rule.echo_bound = _decay_echo_bound(grid, materials, waveguide_ports, echo_bound, debye, lorentz)
+        rule.echo_bound = _decay_echo_bound(grid, materials, waveguide_ports, echo_bound, debye, lorentz,
+                                            design_box)
         rule.dt = float(grid.dt if dt is None else dt)
     if n_end is None and thr > 0:
         from rfx.measurement.record_end import injection_end
@@ -442,7 +453,7 @@ def make_decay_stop(grid, materials, *, thr, min_steps, interval, consecutive,
                     sources=(), mag_sources=(), tfsf=None, waveguide_ports=(),
                     periodic=(False, False, False),
                     echo_bound: Mapping[str, float | str | None] | None = None,
-                    debye=None, lorentz=None, dt=None):
+                    debye=None, lorentz=None, dt=None, design_box=None):
     """The rule and its W measurement for one loop.
 
     ``criterion``: the energy criterion is this run's stop rule (no flux
@@ -466,7 +477,8 @@ def make_decay_stop(grid, materials, *, thr, min_steps, interval, consecutive,
     rule = DecayStop(thr, min_steps, interval, consecutive, n_end, enabled)
     if enabled:
         rule.n_d = known_drive_ready_step(waveguide_ports, interval)
-        rule.echo_bound = _decay_echo_bound(grid, materials, waveguide_ports, echo_bound, debye, lorentz)
+        rule.echo_bound = _decay_echo_bound(grid, materials, waveguide_ports, echo_bound, debye, lorentz,
+                                            design_box)
         rule.dt = float(grid.dt if dt is None else dt)
     measure = (boundary_energy(grid, materials, side_step, dx=dx,
                                absorbing=absorbing, periodic=periodic)
