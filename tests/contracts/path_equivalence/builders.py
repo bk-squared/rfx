@@ -139,6 +139,7 @@ BUILDERS = {
     ('_dz_profile', 'graded'): ({}, _nothing),
     ('_probes', 'probe'): ({}, _nothing),
     ('_dft_planes', 'dft_plane'): ({}, _planes),
+    ('_energy_windows', 'energy'): _add('add_energy_windows', 'w', [(1, 10, None)]),
     ('_flux_monitors', 'flux'): _add('add_flux_monitor', axis='x', coordinate=4*DX, freqs=FREQS),
     ('_ntff', 'ntff_box'): _add('add_ntff_box', point(1, 1, 1), point(9, 6, 5), freqs=FREQS),
     ('_current_moments', 'block_moments'): _add('add_current_moment_monitor', point(1, 1, 1), point(9, 6, 5), block_size=2*DX, freqs=FREQS),

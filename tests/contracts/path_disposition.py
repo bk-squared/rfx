@@ -880,6 +880,13 @@ TABLE: dict[str, dict[str, dict[str, Cell]]] = {
         fwd_distributed_nu=carries("graded owned records through SlabRecords"),
 
     )},
+    "_energy_windows": {"energy": lanes(
+        run_uniform=carries(), run_nonuniform=carries(),
+        fwd_uniform=carries(), fwd_nonuniform=carries(),
+        run_subgridded=refuses("one Yee lattice required", raises="energy_windows"),
+        run_distributed=refuses("no cross-device reduction", raises="energy_windows"),
+        fwd_distributed_nu=refuses("no cross-device reduction", raises="energy_windows"),
+    )},
     "_flux_monitors": {"flux": lanes(
         run_uniform=carries(),
         run_nonuniform=carries(),
@@ -929,7 +936,7 @@ ROW_CLASS: dict[str, str] = {
         "_msl_auto_probe_spacing", "_msl_auto_probe_lengths", "_boundary_model", "_boundary_explicit", "_snap",
         "_boundary_scalar_spec", "_pec_occupancy_model")},
     **{attr: OBSERVER for attr in (
-        "_probes", "_dft_planes", "_flux_monitors", "_ntff", "_current_moments")},
+        "_probes", "_dft_planes", "_flux_monitors", "_energy_windows", "_ntff", "_current_moments")},
     **{attr: PHYSICS for attr in (
         "_materials", "_geometry", "_thin_conductors", "_pinned_sheets",
         "_ports", "_msl_ports", "_waveguide_ports", "_coaxial_ports",
@@ -1565,6 +1572,9 @@ CALCULATOR_CELLS = {
         'coax_msl_transition': refuses('admission before the scan; rfx/sparams/coax.py: compute_coax_msl_transition registered geometry assembly and TEM/MSL runs', raises='a DFT plane probe'),
         'vmap_sweep_batched': carries('rfx/vmap_sweep.py: _build_full_scan_fn and rfx/stepping/vmap_scan.py: _build_vmap_scan_fn'),
         'material_fit': ignorable('observer: existing calculator handling retained; no observer field returned'),
+    },
+    ('_energy_windows', 'energy'): {
+        lane: ignorable('observer: no energy result on a calculator') for lane in CALCULATORS
     },
     ('_flux_monitors', 'flux'): {
         's_matrix_scan': ignorable('observer: existing calculator handling retained; no observer field returned'),

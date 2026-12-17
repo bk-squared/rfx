@@ -62,6 +62,10 @@ def advance(product, stepper, *args, _operand_layout="grid", **kwargs):
             from rfx.measurement.accumulators import validate_flux_prefix
             validate_flux_prefix(product._prepared_solve.sim, product.grid, plan,
                                  kwargs.get("flux_monitors") or ())
+        sim = getattr(getattr(product, "_prepared_solve", None), "sim", None)
+        if getattr(sim, "_energy_windows", ()):
+            from rfx.measurement.energy_windows import prepare
+            kwargs["energy_plan"] = prepare(sim, product)
         from rfx.model.source_admission import LumpedRLCInputs
         admissions = [value for value in (*operands, *kwargs.values())
                       if isinstance(value, LumpedRLCInputs)]

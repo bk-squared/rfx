@@ -46,16 +46,13 @@ from rfx.runners._smoothing_admission import refuse_forward_smoothing  # noqa: F
 
 Row = tuple[str, str]
 
-LANES = (
-    "run_uniform", "run_nonuniform", "run_subgridded",
-    "run_distributed", "run_distributed_nu", "fwd_distributed", "fwd_uniform", "fwd_nonuniform", "fwd_distributed_nu",
-)
+LANES = ("run_uniform", "run_nonuniform", "run_subgridded", "run_distributed", "run_distributed_nu",
+         "fwd_distributed", "fwd_uniform", "fwd_nonuniform", "fwd_distributed_nu")
 
 CALCULATORS = (
     "s_matrix_scan", "mixed_s_matrix", "topology_optimize",
     "waveguide_s_matrix", "coaxial_line_reflection", "coaxial_two_port",
-    "coax_msl_transition", "vmap_sweep_batched",
-    "material_fit",
+    "coax_msl_transition", "vmap_sweep_batched", "material_fit",
 )
 
 CALCULATOR_WORDS = {
@@ -374,6 +371,7 @@ DETECTORS: dict[Row, Callable] = {
     ("_dz_profile", "graded"): lambda sim: sim._dz_profile is not None,
     ("_probes", "probe"): lambda sim: bool(sim._probes),
     ("_dft_planes", "dft_plane"): lambda sim: bool(sim._dft_planes),
+    ("_energy_windows", "energy"): lambda sim: bool(sim._energy_windows),
     ("_flux_monitors", "flux"): lambda sim: bool(sim._flux_monitors),
     ("_ntff", "ntff_box"): lambda sim: sim._ntff is not None,
     ("_current_moments", "block_moments"): lambda sim: sim._current_moments is not None,
@@ -439,6 +437,7 @@ ROW_WORDS: dict[Row, str] = {
     ("_dz_profile", "graded"): "a dz_profile (graded z mesh)",
     ("_probes", "probe"): "a point probe",
     ("_dft_planes", "dft_plane"): "a DFT plane probe",
+    ("_energy_windows", "energy"): "energy_windows",
     ("_flux_monitors", "flux"): "a flux monitor",
     ("_ntff", "ntff_box"): "an NTFF box",
     ("_current_moments", "block_moments"): "a current-moment monitor",
@@ -513,8 +512,8 @@ _ADMITTED_ON: dict[Row, frozenset] = {
     ("_dz_profile", "graded"): _MESH_PINNED - _DISTRIBUTED_NU,
     ("_probes", "probe"): _OTHER_RUNNERS,
     ("_dft_planes", "dft_plane"): _NO_SHEETS | {"run_distributed"},
-    ("_flux_monitors", "flux"): frozenset({"run_uniform", "run_nonuniform", "fwd_uniform",
-                                          "fwd_nonuniform", "run_distributed"}),
+    ("_energy_windows", "energy"): _NO_SHEETS | frozenset(CALCULATORS),
+    ("_flux_monitors", "flux"): _NO_SHEETS | {"run_distributed"},
     ("_ntff", "ntff_box"): _OTHER_RUNNERS - {"run_subgridded"},
     ("_current_moments", "block_moments"): _NO_SHEETS | {"run_distributed"},
 }

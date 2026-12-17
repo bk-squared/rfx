@@ -72,6 +72,7 @@ class _ExecuteMixin:
     """
 
     _dft_plane_regions: dict[str, tuple[int, int, int, int]]
+    _energy_windows: list
 
     def _resolve_field_dtype(self):
         """Resolve the requested field dtype before any allocation."""
@@ -1262,6 +1263,9 @@ class _ExecuteMixin:
         so the jitted value and gradient agree with a plain call to float32
         rounding, not necessarily bit for bit.
         """
+        if self._energy_windows:
+            from rfx.measurement import admit_energy_windows
+            admit_energy_windows(self, locals())
         _call_args = dict(locals()); del _call_args["self"], _call_args["_removed_kwargs"]
         refuse_conformal_occupancy_overrides(self, pec_occupancy_override, design_occupancy_override)
         self, pinned_sheet_layout = _conductors.prepare_sheet_layout(
@@ -1768,6 +1772,9 @@ class _ExecuteMixin:
         -------
         Result
         """
+        if self._energy_windows:
+            from rfx.measurement import admit_energy_windows
+            admit_energy_windows(self, locals())
         from rfx._traced_inputs import admit_traced_inputs
         admit_traced_inputs("Simulation.run", locals())
         self._resolve_field_dtype()

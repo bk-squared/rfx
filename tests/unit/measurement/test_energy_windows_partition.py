@@ -1,0 +1,50 @@
+"""Label ownership includes incident cells on both sides of a material face."""
+import jax
+import numpy as np
+import pytest
+
+from rfx import Box, Simulation
+from rfx.measurement.energy_windows import prepare, _add
+from rfx.model.conductors import prepare_solve
+from rfx.model.materials import with_components
+
+
+@pytest.mark.parametrize("graded", [False, True])
+def test_label_partition(graded):
+    def model(labelled):
+        options = {"dx_profile": .001 * np.array([1., 1., 1., 1., .9, 1.1, 1., 1., 1., 1.])} if graded else {}
+        sim = Simulation(freq_max=10e9, domain=(.010, .008, .006), dx=.001, boundary="pec", precision="float64", **options)
+        sim.add_material("block", sigma=.75 if labelled else 0.)
+        sim.add_material("other", sigma=.25)
+        sim.add(Box((.002, .002, .001), (.006, .006, .005)), material="block")
+        sim.add(Box((.002, .002, .001), (.004, .004, .003)), material="other")
+        if labelled:
+            sim.add_thin_conductor(Box((.006, .002, .001), (.006, .006, .005)), sigma_bulk=2.9e3)
+            sim.add_energy_windows("parts", [(0, 1, None)], ("block", "thin_conductor[0]"))
+        root = prepare_solve(sim).realized()
+        components = with_components(root.materials, root.grid, periodic=root.periodic).components
+        return sim, root, np.stack(components.sigma_update)
+
+    with jax.enable_x64():
+        sim, root, full = model(True)
+        _, _, remainder = model(False)
+        plan = prepare(sim, root)
+        parts = {}
+        for label, slices in plan.losses.items():
+            parts[label] = np.zeros_like(full)
+            for axis, box, sigma in slices:
+                assert sigma.size < np.prod(root.grid.shape)
+                parts[label][axis][box] = sigma
+        block, film = parts["block"], parts["thin_conductor[0]"]
+        assert np.all(block[1:, 6, 4, 3] > 0)
+        assert np.all(film[1:, 6, 4, 3] > 0) and not film[0].any()
+        assert not block[:, 3, 3, 2].any() and np.all(remainder[:, 3, 3, 2] > 0)
+        np.testing.assert_allclose(block + film + remainder, full, rtol=1e-14, atol=0)
+
+
+def test_float32_neumaier_retains_small_terms():
+    import jax.numpy as jnp
+    values = jnp.asarray([1., 1.e8, -1.e8], jnp.float32)
+    zero = jnp.zeros((), jnp.float32)
+    (total, correction), _ = jax.lax.scan(lambda c, x: (_add(c, x), None), (zero, zero), values)
+    assert total + correction == 1.

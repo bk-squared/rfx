@@ -372,6 +372,7 @@ class Simulation(
         self._tfsf: _TFSFEntry | None = None
         self._dft_planes: list[_DFTPlaneEntry] = []
         self._flux_monitors: list[_FluxMonitorEntry] = []
+        self._energy_windows: list = []
         self._waveguide_ports: list[_WaveguidePortEntry] = []
         self._msl_ports: list[_MSLPortEntry] = []
         self._msl_auto_offset_min: dict[str, int] = {}
@@ -1833,6 +1834,27 @@ class Simulation(
         _admit_declaration("Simulation.add_dft_plane_probe", locals())
         from rfx.measurement import register_plane
         return register_plane(self, axis, coordinate, component, freqs, n_freqs, name, region)
+
+    def add_energy_windows(self, name: str, windows, loss=()) -> "Simulation":
+        """Accumulate weighted stored energy and Ohmic loss in a single scan.
+
+        Each window is (start, stop, weights) with 0 <= start < stop <= n_steps.
+        Weights are a finite real vector of length stop - start, or None for
+        ones. Windows may overlap each other and the drive. In both run() and
+        forward(), energy_windows[name].stored holds one sum per window in
+        joules. Each loss[label] holds one row of Ex, Ey, Ez sums in watts.
+        Use a placed material name or thin_conductor[i] for the zero-based
+        index of a DC film in declaration order. Omit loss for energy alone.
+
+        W is sampled at nΔt using the two adjacent H half steps. P is sampled
+        at (n+1/2)Δt using E averaged across the step after source injection.
+        In a closed cavity with no drive in the window and all losses counted,
+        W^{stop} − W^{start} = −Δt·ΣP for unit weights. An absorbing boundary
+        also carries power out of the measured interior.
+        """
+        from rfx.measurement import declare_energy_windows
+        _admit_declaration("Simulation.add_energy_windows", locals())
+        return declare_energy_windows(self, name, windows, loss)
 
     def add_flux_monitor(
         self,

@@ -101,6 +101,7 @@ def cases():
         "_lumped_rlc": call(lambda s: s.add_lumped_rlc((.010, .008, .006), "ez", R=50.)),
         "_probes": call(lambda s: s.add_probe((.012, .010, .008), "ex")),
         "_dft_planes": call(lambda s: s.add_dft_plane_probe(axis="z", coordinate=.006, n_freqs=5)),
+        "_energy_windows": call(lambda s: s.add_energy_windows("w", [(0, 2, None)])),
         "_flux_monitors": call(lambda s: s.add_flux_monitor(axis="x", coordinate=.010, n_freqs=5)),
         "_materials": call(lambda s: s.add_material("contract_material", eps_r=3.)),
         "_dx_profile": kw("dx_profile", PX, classification="REFUSED", public="dx_profile="),
@@ -283,7 +284,7 @@ def test_t4_refusal_precedes_study(monkeypatch, name):
 RESET_NAMES = {
     "_geometry", "_thin_conductors", "_pinned_sheets", "_wall_losses", "_ports",
     "_waveguide_ports", "_msl_ports", "_coaxial_ports", "_floquet_ports", "_lumped_rlc",
-    "_probes", "_dft_planes", "_flux_monitors", "_materials", "_refinement", "_tfsf",
+    "_probes", "_dft_planes", "_flux_monitors", "_energy_windows", "_materials", "_refinement", "_tfsf",
     "_ntff", "_current_moments", "_dft_plane_regions", "_time_recorded_dft_planes",
     "_internal_probe_indices",
     "_msl_auto_offset_min", "_msl_auto_probe_spacing", "_msl_auto_probe_lengths",

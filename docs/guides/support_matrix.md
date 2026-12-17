@@ -376,9 +376,27 @@ Left out of these tables, each for one reason:
 | Input | Row key | Uniform | Graded | Multi-device | Calculators | What to do instead |
 |---|---|---|---|---|---|---|
 | A frequency-domain plane (`add_dft_plane_probe`) | `_dft_planes/dft_plane` | supported | supported | supported | — | The joined record is returned on every device, so the record must fit on one device. |
+| Stored energy and Ohmic loss (`add_energy_windows`) | `_energy_windows/energy` | supported | supported | refused | — | Use fixed-step, single-device `run()` or `forward()`. Uniform meshes support 3-D, TMz and TEz. Graded meshes support 3-D. Use staircase PEC or CPML and second-order Yee updates. See the restrictions below. |
 | A flux monitor (`add_flux_monitor`) | `_flux_monitors/flux` | supported | supported | supported | — | The joined record is returned on every device, so the record must fit on one device. |
 | A far-field box (`add_ntff_box`) | `_ntff/ntff_box` | supported | supported | supported | — | The joined record is returned on every device, so the record must fit on one device. |
 | A current-moment monitor (`add_current_moment_monitor`) | `_current_moments/block_moments` | supported | supported | supported | refused (vmap_sweep_batched) | The batched `vmap_material_sweep` refuses it. The joined record is returned on every device, so the record must fit on one device. |
+
+`sim.add_energy_windows("periods", [(10, 30, None)], loss=("film", "thin_conductor[0]"))`
+sums steps 10 through 29. Supply one finite real weight per step in place of
+`None` for a weighted sum. Windows can overlap the source and one another.
+`result.energy_windows["periods"].stored` gives one sum of interior energy
+in joules per window at integer steps. Each `.loss[label]` gives an array
+of shape `(n_windows, 3)` in watts, sampled at the intervening half steps
+in Ex, Ey, Ez order. Use `loss=()` for stored energy alone. A loss label
+names a placed conductive material or a DC film by its zero-based
+`add_thin_conductor` index. Names must be unique and unambiguous.
+
+The observer refuses early stopping, empty or PEC loss regions, loss in an
+absorber pad, UPML, PMC faces, surface-impedance sheets, wall loss, Debye
+and Lorentz poles, Kerr media, lumped RLC, smoothing, conformal PEC,
+fourth-order stencils, Bloch incidence, subgrids and adjoint gradients.
+In `forward()`, omit `eps_override`, `sigma_override`, `mu_r_override`,
+`design_box`, `pec_occupancy_override` and `design_occupancy_override`.
 
 #### Run settings
 
