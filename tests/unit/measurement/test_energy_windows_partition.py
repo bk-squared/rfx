@@ -57,8 +57,21 @@ def test_conductivity_replaced_by_another_value_is_refused(replacement):
         prepare(sim, stamped)
 
 
+def test_float32_rounded_assembly_keeps_the_label():
+    with jax.enable_x64():
+        sim = Simulation(freq_max=10e9, domain=(.010, .008, .006), dx=.001, boundary="pec")
+        sim.add_material("first", sigma=.1)
+        sim.add_material("second", sigma=np.float64(.25))
+        sim.add(Box((.002, .002, .001), (.004, .004, .003)), material="first")
+        sim.add(Box((.006, .004, .003), (.008, .006, .005)), material="second")
+        sim.add_energy_windows("parts", [(0, 1, None)], ("first", "second"))
+        root = prepare_solve(sim).realized()
+        plan = prepare(sim, root)
+        assert plan.losses["first"] and plan.losses["second"]
+
+
 @pytest.mark.parametrize("matched", [True, False])
-def test_coaxial_feed_load_does_not_restore_cleared_loss(matched):
+def test_coaxial_ports_refuse_loss_labels(matched):
     from rfx.sources.coaxial_port import coaxial_tem_characteristic_impedance
     dx, a, b = .0005, .000635, .002055
     sim = Simulation(freq_max=10e9, domain=(.012, .012, .052), dx=dx,
@@ -68,7 +81,7 @@ def test_coaxial_feed_load_does_not_restore_cleared_loss(matched):
     sim.add_material("block", sigma=sigma)
     sim.add(Box((.007, .006, .048), (.0075, .0065, .0485)), material="block")
     sim.add_energy_windows("m", [(0, 2, None)], loss=("block",))
-    with pytest.raises(ValueError, match="empty realized loss label"):
+    with pytest.raises(ValueError, match="energy_windows.*coaxial"):
         sim.run(n_steps=2, skip_preflight=True, compute_s_params=False)
 
 

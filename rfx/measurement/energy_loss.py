@@ -14,13 +14,14 @@ from rfx.model.thin_conductors import _fold_dc_plane, dc_film_plane
 def _volume_sigma(sim, product, label):
     """Replay volume ownership including the high-pad vacuum fallback.
 
-    Owned cells take the label's declared value, except the cells a
-    coaxial port's stamp records as its cleared dielectric, which carry no
-    loss. Lumped loads are added to a cell's total and kept apart by
-    ``with_components``, so a loaded cell keeps the label's value. On a cell
-    without loads the realized value must equal the declared one exactly;
-    any other value is reported, so the observer refuses rather than
-    attribute it to the label.
+    Owned cells take the label's declared value. Lumped loads are added to
+    a cell's total and kept apart by ``with_components``, so a loaded cell
+    keeps the label's value. On a cell without loads the realized value must
+    equal the declared one at float32 resolution (assembly may round a value
+    to float32 before a later float64 entry promotes the array); any other
+    value is reported, so the observer refuses rather than attribute it to
+    the label. Coaxial ports, whose stamps clear and trim conductivity, are
+    refused with loss labels at admission.
     The continuation decision tests only whether both relative properties
     are one and conductivity is zero. The vacuum flag preserves that test
     for cells owned by other materials when their conductivity is omitted.
@@ -39,16 +40,12 @@ def _volume_sigma(sim, product, label):
         if vacuum is not None:
             empty = (material.eps_r == 1) & (material.mu_r == 1) & (material.sigma == 0)
             vacuum = jnp.where(mask, empty, vacuum)
-    cleared = np.zeros(grid.shape, dtype=bool)
-    for entity in getattr(product, "stamped_entities", ()):
-        if entity.entity_id.endswith("/dielectric"):
-            cleared |= np.asarray(entity.cells, dtype=bool)
-    cells = jnp.where(cleared, 0, cells)
     checked = cells != 0
     loads = lumped_total(lumped_components(product.materials.sigma_lumped))
     if loads is not None:
         checked &= loads == 0
-    rewritten = jnp.any(checked & (product.materials.sigma != cells))
+    resolution = np.finfo(np.float32).eps * jnp.abs(cells)
+    rewritten = jnp.any(checked & (jnp.abs(product.materials.sigma - cells) > resolution))
     if vacuum is not None:
         cells = extend_cpml_pad_materials(vacuum, cells, vacuum, *pads)[1]
     return edge_mean_components(cells, product.periodic, high_wall=unpadded_high_walls(grid),

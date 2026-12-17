@@ -163,6 +163,8 @@ def admit_energy_windows(sim, options):
             refuse("Debye or Lorentz poles")
         if material.chi3:
             refuse("Kerr (chi3)")
+    if sim._coaxial_ports and any(spec.loss for spec in sim._energy_windows):
+        refuse("loss labels with coaxial ports")
     for spec in sim._energy_windows:
         for label in spec.loss:
             _validate_label(sim, label)
