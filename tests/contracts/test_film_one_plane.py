@@ -388,7 +388,7 @@ SIGMA_READS = {
     ('rfx/geometry/smoothing.py', 'warn_curved_high_contrast', 'sim._resolve_material(e.material_name)'): (1, 'declared material returned by _resolve_material: PEC-threshold test that skips conductors in the advisory; not assembled cells'),
     ('rfx/geometry/smoothing.py', '_kottke_region', 'media'): (3, 'full-tensor edge sigma: the encoded medium conductivity (declared sigma by medium code) on bulk edges and as the direction of the Kottke midpoint tangent on boundary edges; not assembled cells'),
     ('rfx/geometry/node_tensor.py', '_box_tangent.support', 'media'): (2, 'full-tensor edge sigma on exact Box content: the encoded medium conductivity weighted by slice area, or its -sigma/eps**2 slope on a single medium; not assembled cells'),
-    ('rfx/geometry/node_tensor.py', '_node_region', 'media'): (3, 'full-tensor edge sigma: the encoded medium conductivity as the material direction of the node-triplet tangent and its single-medium slope; not assembled cells'),
+    ('rfx/geometry/node_tensor.py', '_node_region', 'media'): (2, 'full-tensor edge sigma: the encoded medium conductivity table as the material direction of the node-triplet tangent, and its single-medium slope; not assembled cells'),
     ('rfx/geometry/node_tensor.py', '_host_nodes', 'local'): (1, 'one x-slab result of the full-tensor build copied into the whole-grid edge sigma; not assembled cells'),
     ('rfx/model/tensor_operands.py', 'TensorOperands.of', 'eps'): (1, 'SmoothedEps edge sigma carried as volume_sigma until attach_tensor replaces the component sigma'),
     ('rfx/model/tensor_operands.py', 'full_tensor_eps', 'sim._resolve_material(entry.material_name)'): (1, 'declared material returned by _resolve_material: each smoothed shape sigma handed to the node-tensor builder; not assembled cells'),
@@ -824,3 +824,13 @@ def test_film_through_a_cpml_face_decays(graded, rs, n_devices):
                                        skip_preflight=True, **devices).time_series)[:, 0])
     assert np.all(np.isfinite(record))
     assert record[-750:].max() < 1e-3 * record.max()
+
+
+@pytest.mark.parametrize("entry", ["R2u", "F2u", "R2g", "F2g"])
+def test_distributed_film_permittivity_refused(entry, before_step):
+    """Distributed assembly cannot assign a volume permittivity to a single plane."""
+    from tests.admission import solve
+
+    sim, _ = model("up" if entry.endswith("g") else False, eps_r=2.)
+    with pytest.raises(ValueError, match="a film on one node plane has no volume; its eps_r is not modelled"):
+        solve(sim, entry)

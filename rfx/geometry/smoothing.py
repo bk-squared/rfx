@@ -40,6 +40,7 @@ import numpy as np
 
 from rfx.grid import Grid
 from rfx.geometry.csg import Shape
+from rfx.geometry._smoothing_contact import ContactGrid
 
 
 
@@ -78,26 +79,39 @@ def _sdf_sphere(x, y, z, shape, xp=jnp):
     return r - shape.radius
 
 
-def _sdf_box(x, y, z, shape, xp=jnp):
-    """Signed distance for axis-aligned box."""
+def _interior_distance(xp, distance):
+    """At zero the exterior norm has zero tangent, so keep the full interior slope."""
+    return xp.where(distance > 0., 0., distance)
+
+
+def _box_distances(xp, points, shape, contact):
+    """Return centre offsets and signed face distances for the SDF and normal."""
     lo = xp.array(shape.corner_lo)
     hi = xp.array(shape.corner_hi)
     center = (lo + hi) / 2.0
     half = (hi - lo) / 2.0
+    delta = [p - c for p, c in zip(points, center)]
+    distances = [xp.abs(d) - h for d, h in zip(delta, half)]
+    if contact is not None:
+        for a, plane in contact.planes.items():
+            distances[a] = plane.distance(xp, distances[a], delta[a], half[a])
+    return delta, distances
 
-    dx = xp.abs(x - center[0]) - half[0]
-    dy = xp.abs(y - center[1]) - half[1]
-    dz = xp.abs(z - center[2]) - half[2]
 
+def _sdf_box(x, y, z, shape, xp=jnp, *, contact=None):
+    """Signed distance for axis-aligned box."""
+    _, distances = _box_distances(xp, (x, y, z), shape, contact)
+    dx, dy, dz = distances
     ox = xp.maximum(dx, 0.0)
     oy = xp.maximum(dy, 0.0)
     oz = xp.maximum(dz, 0.0)
     outside = _exterior_norm(xp, ox, oy, oz)
-    inside = xp.minimum(xp.maximum(xp.maximum(dx, dy), dz), 0.0)
-    return outside + inside
+    inside = _interior_distance(xp, xp.maximum(xp.maximum(dx, dy), dz))
+    sdf = outside + inside
+    return sdf if contact is None else contact.planar_sdf(xp, sdf, distances)
 
 
-def _sdf_cylinder(x, y, z, shape, xp=jnp):
+def _sdf_cylinder(x, y, z, shape, xp=jnp, *, contact=None):
     """Signed distance for a cylinder along a given axis."""
     cx, cy, cz = shape.center
 
@@ -111,9 +125,20 @@ def _sdf_cylinder(x, y, z, shape, xp=jnp):
         r = xp.sqrt((y - cy)**2 + (z - cz)**2) - shape.radius
         h = xp.abs(x - cx) - shape.height / 2.0
 
+    if contact is not None:
+        a = "xyz".index(shape.axis)
+        if a in contact.planes:
+            h = contact.planes[a].distance(xp, h, (x, y, z)[a] - shape.center[a], shape.height / 2)
+        if contact.wall is not None:
+            r = xp.where(contact.wall, r - jax.lax.stop_gradient(r) if xp is jnp else 0., r)
     outside = _exterior_norm(xp, xp.maximum(r, 0.0), xp.maximum(h, 0.0))
-    inside = xp.minimum(xp.maximum(r, h), 0.0)
-    return outside + inside
+    inside = _interior_distance(xp, xp.maximum(r, h))
+    sdf = outside + inside
+    if contact is not None:
+        if contact.wall is not None:
+            sdf = xp.where(contact.wall & (h <= 0), r, sdf)
+        sdf = contact.planar_sdf(xp, sdf, {a: h})
+    return sdf
 
 
 def _get_sdf_fn(shape: Shape):
@@ -145,14 +170,9 @@ def _normal_sphere(x, y, z, shape, xp=jnp, *, tie=0.0):
     return dx / r, dy / r, dz / r
 
 
-def _normal_box(x, y, z, shape, xp=jnp, *, tie=0.0):
+def _normal_box(x, y, z, shape, xp=jnp, *, tie=0.0, contact=None):
     """Nearest-face normal, bisecting all face distances within ``tie``."""
-    lo = xp.array(shape.corner_lo)
-    hi = xp.array(shape.corner_hi)
-    center = (lo + hi) / 2.0
-    half = (hi - lo) / 2.0
-    delta = (x - center[0], y - center[1], z - center[2])
-    distances = tuple(xp.abs(d) - h for d, h in zip(delta, half))
+    delta, distances = _box_distances(xp, (x, y, z), shape, contact)
     top = xp.maximum(xp.maximum(distances[0], distances[1]), distances[2])
     normals = tuple(xp.where((r >= top - tie) & (xp.abs(d) > tie), xp.sign(d), 0.0)
                     for r, d in zip(distances, delta))
@@ -166,7 +186,7 @@ def _normal_box(x, y, z, shape, xp=jnp, *, tie=0.0):
     return tuple(n / mag for n in normals)
 
 
-def _normal_cylinder(x, y, z, shape, xp=jnp, *, tie=0.0):
+def _normal_cylinder(x, y, z, shape, xp=jnp, *, tie=0.0, contact=None):
     """Side/cap normal, with their normalized sum at a face-distance tie."""
     axis = "xyz".index(shape.axis)
     delta = tuple(p - c for p, c in zip((x, y, z), shape.center))
@@ -174,6 +194,11 @@ def _normal_cylinder(x, y, z, shape, xp=jnp, *, tie=0.0):
     r = xp.sqrt(sum(delta[a] ** 2 for a in radial) + 1e-30)
     dh = xp.abs(delta[axis]) - shape.height / 2.0
     dr = r - shape.radius
+    if contact is not None:
+        if axis in contact.planes:
+            dh = contact.planes[axis].distance(xp, dh, delta[axis], shape.height / 2)
+        if contact.wall is not None:
+            dr = xp.where(contact.wall, 0., dr)
     top = xp.maximum(dh, dr)
     on_cap = dh >= top - tie
     on_side = dr >= top - tie
@@ -1228,25 +1253,25 @@ def _bulk_outside(xp, groups, current, coords, distance, normal, length,
 
 
 from rfx.geometry.outside_content import (  # noqa: E402
-    _LinePieces as _LinePieces, _SegmentContent, _line_interval as _line_interval,
+    _LinePieces as _LinePieces, _SegmentContent as _SegmentContent, _line_interval as _line_interval,
     _outside_pieces, _depth_cdf as _depth_cdf,
-    _segment_content,
+    _segment_content as _segment_content, _support_content,
 )
 
 
 def _midpoint_value(xp, eps, pieces, length, f, normal, axis):
-    """Kottke diagonal with the same outside segments for both material laws."""
-    content = _segment_content(xp, pieces, pieces.face, length / 2)
-    own = pieces.own
-    if own is not None:
-        both_sides = _segment_content(xp, pieces, pieces.face, length / 2, gaps=own.gaps)
-        content = _SegmentContent(*(xp.where(own.thin, a, b)
-                                    for a, b in zip(both_sides, content)))
-    return _kottke_tensor_eps(f, eps, content.eps, *normal,
-                              outside_content=content, xp=xp)[axis]
+    """Kottke diagonal, or its series value across a contact plane, for both material laws."""
+    content, series = _support_content(
+        xp, pieces, pieces.face, length / 2, own=pieces.own, mixture=(f, eps, axis))
+    smooth = _kottke_tensor_eps(f, eps, content.eps, *normal,
+                                outside_content=content, xp=xp)[axis]
+    if axis in series:
+        hit, inv = series[axis]
+        smooth = xp.where(hit, 1 / inv, smooth)
+    return smooth
 
 
-def _kottke_smooth(xp, shapes, sample_coords, cell_len, eps, masks, *, grid=None,
+def _kottke_smooth(xp, shapes, sample_coords, cell_len, eps, masks, *, grid, contact_grid,
                    nominal_h_max=None):
     """Kottke-average ``shapes`` into the per-component permittivity arrays.
 
@@ -1289,13 +1314,14 @@ def _kottke_smooth(xp, shapes, sample_coords, cell_len, eps, masks, *, grid=None
     groups = _medium_groups(shapes, grid, nominal_h_max=nominal_h_max)
     width = slab_width(grid.shape) if xp is np else None
     if width is None or width >= grid.shape[0]:
-        return _kottke_region(xp, groups, sample_coords, cell_len, eps, masks,
-                              grid, nominal_h_max, capture)
+        evaluate = partial(_kottke_region, xp, groups, sample_coords, cell_len, eps, masks,
+                           grid, nominal_h_max, capture)
+        return contact_grid().evaluate(xp, shapes, nominal_h_max, evaluate)
     slabs = Slabs(grid, shapes, sample_coords['ex'], width)
     result = None
     for region, record in slabs:
         local = _kottke_region(np, groups, cut(sample_coords, region), cut(cell_len, region),
-                               cut(eps, region), masks, grid, nominal_h_max, record, region)
+                               cut(eps, region), masks, grid, nominal_h_max, record, contact_grid(region=region), region)
         if result is None:
             result = tuple(a.astype(values.dtype, copy=True) for a, values in zip(eps, local))
         for out, values in zip(result, local):
@@ -1305,9 +1331,9 @@ def _kottke_smooth(xp, shapes, sample_coords, cell_len, eps, masks, *, grid=None
 
 
 def _kottke_region(xp, groups, sample_coords, cell_len, eps, masks, grid,
-                   nominal_h_max, capture, region=None, *, media=None):
+                   nominal_h_max, capture, contacts, region=None, *, media=None):
     """Paint one Yee region, optionally differentiating its encoded media."""
-    from rfx.geometry._smoothing_media import material_tangent
+    from rfx.geometry._smoothing_media import decode, material_tangent
     eps = dict(zip(("ex", "ey", "ez"), eps))
     background = eps.copy() if media is None else dict.fromkeys(eps, 0)
     if media is not None:
@@ -1334,6 +1360,8 @@ def _kottke_region(xp, groups, sample_coords, cell_len, eps, masks, grid,
             continue
 
         for comp, (Xc, Yc, Zc) in sample_coords.items():
+            component = ("ex", "ey", "ez").index(comp)
+            contact_fn = None if contacts is None else partial(contacts.contact, component)
             sdf_union = None
             best_abs_sdf = None
             best_nx = best_ny = best_nz = None
@@ -1344,7 +1372,8 @@ def _kottke_region(xp, groups, sample_coords, cell_len, eps, masks, grid,
                 from rfx._internal._periodic import periodic_sdf
                 s, (n_x, n_y, n_z), image = periodic_sdf(
                     grid, shape, (Xc, Yc, Zc), _get_sdf_fn(shape), xp=xp,
-                    normal_fn=_grid_normal_fn(grid, shape), return_image=True)
+                    normal_fn=_grid_normal_fn(grid, shape), return_image=True,
+                    contact_fn=contact_fn)
 
                 if sdf_union is None:
                     owner = host_owner(s)
@@ -1374,28 +1403,30 @@ def _kottke_region(xp, groups, sample_coords, cell_len, eps, masks, grid,
                 xp, groups, key, (Xc, Yc, Zc), sdf_union,
                 (best_nx, best_ny, best_nz), length, background[comp], masks, grid,
                 normal_source=normal_source, normal_image=normal_image,
-                best_s=best_s, nominal_h_max=nominal_h_max, own_fill=True)
+                best_s=best_s, nominal_h_max=nominal_h_max, own_fill=True,
+                contacts=contacts, component=component)
             if pieces.own is not None:
                 f = xp.where(pieces.own.thin, pieces.own.fill, f)
-            axis = ("ex", "ey", "ez").index(comp)
-            capture(grid, sdf_shapes, f, owner, axis)
+            capture(grid, sdf_shapes, f, owner, component)
 
             inside = f >= 1.0
             bnd = (f > 0.0) & (f < 1.0)
             normal = best_nx, best_ny, best_nz
             if media is not None:
-                codes = pieces.eps
-                pieces = pieces._replace(eps=media.eps[codes])
+                codes = pieces
+                pieces = decode(codes, media.eps)
                 loss = media.sigma[medium]
                 if xp is not np or np.any(bnd):
-                    def value(e, outside):
-                        return _midpoint_value(jnp, e, pieces._replace(eps=outside),
-                                               length, f, normal, axis)
-                    tangent = material_tangent(xp, value, (eps_r, pieces.eps),
-                                                (loss, media.sigma[codes]))
+                    def value(table):
+                        return _midpoint_value(jnp, table[medium], decode(codes, table),
+                                               length, f, normal, component)
+                    tangent = material_tangent(xp, value, (media.eps,), (media.sigma,))
                     sigma[comp] = xp.where(bnd, tangent, sigma[comp])
                 sigma[comp] = xp.where(inside, loss, sigma[comp])
-            smooth = _midpoint_value(xp, eps_r, pieces, length, f, normal, axis)
+                del codes
+            smooth = _midpoint_value(xp, eps_r, pieces, length, f, normal, component)
+            del pieces
+
             eps[comp] = xp.where(inside, eps_r, xp.where(bnd, smooth, eps[comp]))
 
     if media is not None:
@@ -1427,7 +1458,7 @@ def _smoothed_eps_uniform(xp, grid, coords, shapes, background_eps, masks, *,
     eps = _background_arrays(xp, grid.shape, background_eps, acc_dtype)
     return _kottke_smooth(
         xp, shapes, _uniform_sample_coords(xp, coords, grid.dx), grid.dx, eps, masks,
-        grid=grid, nominal_h_max=nominal_h_max,
+        grid=grid, nominal_h_max=nominal_h_max, contact_grid=partial(ContactGrid, grid, coords),
     )
 
 
@@ -1487,7 +1518,8 @@ def compute_smoothed_eps_nonuniform(
 
     node_x, node_y, node_z = (xp.asarray(a) for a in coords[:3])
     centre_x, centre_y, centre_z = (xp.asarray(a) for a in centres[:3])
-    extents = _yee_cell_extents(_cell_width_pairs(xp, cell_sizes, nu_grid.periodic_axes))
+    lengths = _cell_width_pairs(xp, cell_sizes, nu_grid.periodic_axes)
+    extents = _yee_cell_extents(lengths)
 
     sample = {
         "ex": (centre_x[:, None, None], node_y[None, :, None], node_z[None, None, :]),
@@ -1498,6 +1530,7 @@ def compute_smoothed_eps_nonuniform(
     acc_dtype = np.float64 if host else jnp.promote_types(jnp.float32, dtype)
     eps = _background_arrays(xp, tuple(nu_grid.shape), background_eps, acc_dtype)
     eps = _kottke_smooth(xp, shapes, sample, extents, eps, masks, grid=nu_grid,
+                         contact_grid=partial(ContactGrid, nu_grid, coords, centres, lengths),
                          nominal_h_max=nominal_h_max)
     return _to_jax(eps, host=host, promoted=any(_has_sdf(s) for s, _ in shapes), dtype=dtype)
 

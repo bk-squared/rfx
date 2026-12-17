@@ -32,6 +32,17 @@ class Media(NamedTuple):
         return encoded, cls(*(xp.asarray(v, dtype=dtype) for v in zip(*values)))
 
 
+def decode(pieces, table):
+    """Read the merged line and its unmerged contact paint through one medium table."""
+    paint = pieces.sides
+    if paint is not None:
+        paint = paint._replace(
+            background=table[paint.background],
+            intervals=[(lo, hi, table[medium], code, sides)
+                       for lo, hi, medium, code, sides in paint.intervals])
+    return pieces._replace(eps=table[pieces.eps], sides=paint)
+
+
 def material_tangent(xp, function, primals, tangents):
     """Differentiate the material law with the builder's fixed geometry and precision."""
     if xp is np:

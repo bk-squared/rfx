@@ -168,9 +168,24 @@ class MeshShape:
         mesh.apply_translation(np.asarray(translate, dtype=np.float64))
         return cls(mesh)
 
-    def bounding_box(self):
-        lo, hi = np.asarray(self._mesh.bounds, dtype=np.float64)
-        return (tuple(float(v) for v in lo), tuple(float(v) for v in hi))
+    def bounding_box(self) -> tuple[tuple[float, float, float],
+                                    tuple[float, float, float]]:
+        raw = self._mesh.bounds
+        try:
+            bounds = np.asarray(raw, dtype=np.float64)
+        except (TypeError, ValueError) as exc:
+            try:
+                shape = np.shape(raw)
+            except (TypeError, ValueError):
+                raise ValueError("MeshShape.bounds must have shape (2, 3), got ragged bounds") from exc
+            if shape == (2, 3):
+                raise
+            raise ValueError(f"MeshShape.bounds must have shape (2, 3), got {shape}") from exc
+        if bounds.shape != (2, 3):
+            raise ValueError(f"MeshShape.bounds must have shape (2, 3), got {bounds.shape}")
+        lo, hi = bounds
+        return ((float(lo[0]), float(lo[1]), float(lo[2])),
+                (float(hi[0]), float(hi[1]), float(hi[2])))
 
     def min_feature_size(self) -> float:
         """Thinnest bounding-box extent (metres) — a tessellation-INDEPENDENT proxy for the

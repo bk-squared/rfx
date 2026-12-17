@@ -20,7 +20,8 @@ DOMAIN = (20 * DX, 16 * DX, 12 * DX)
 FACES = tuple(f'{a}_{side}' for a in 'xyz' for side in ('lo', 'hi'))
 PATHS = ('uniform_run', 'uniform_forward', 'graded_run', 'graded_forward',
          'distributed_run', 'distributed_graded_run', 'distributed_graded_forward',
-           'subgrid_run')
+         'subgrid_run')
+REFUSAL_PATHS = PATHS + ('distributed_forward',)
 WALL_CASES = (
     ('x_lo', (0, 7, 5), 'ez'), ('x_lo', (0, 7, 5), 'ey'),
     ('x_hi', (20, 7, 5), 'ez'), ('y_lo', (6, 0, 5), 'ez'),
@@ -119,11 +120,10 @@ def test_b2_path_zero_sets(path, record_property):
     assert all(equal_sets), f'B2 {path}: {differences}'
 
 
-@pytest.mark.parametrize('path', PATHS)
+@pytest.mark.parametrize('path', REFUSAL_PATHS)
 @pytest.mark.parametrize('case', WALL_CASES)
 @pytest.mark.parametrize('amplitude_kind', ('current', 'field'))
-def test_b3_soft_wall(path, case, amplitude_kind):
-    pass
+def test_b3_soft_wall(path, case, amplitude_kind, before_step):
     face, position, component = case
     sim = model(path)
     pos = tuple(v * DX for v in position)
@@ -137,10 +137,9 @@ def test_b3_soft_wall(path, case, amplitude_kind):
         assert text in str(exc.value)
 
 
-@pytest.mark.parametrize('path', ('uniform_run', 'uniform_forward', 'graded_run',
-                                  'graded_forward', 'distributed_run', 'subgrid_run'))
+@pytest.mark.parametrize('path', REFUSAL_PATHS)
 @pytest.mark.parametrize('extent', (None, 4 * DX))
-def test_b3_port_wall(path, extent):
+def test_b3_port_wall(path, extent, before_step):
     sim = model(path)
     sim.add_port((0, 7 * DX, 4 * DX), 'ez', impedance=50, extent=extent)
     with pytest.raises(ValueError, match=r'port _ports\[0\].*x_lo'):
@@ -381,10 +380,10 @@ def test_traced_position_warns_without_classification():
         jax.make_jaxpr(traced)(0.)
 
 
-def test_falsifier_a_conductor_only_is_red(monkeypatch):
+def test_falsifier_a_conductor_only_is_red(monkeypatch, before_step):
     monkeypatch.setattr(admission, 'declared_pec_faces', lambda sim: ())
-    with pytest.raises(pytest.fail.Exception, match='DID NOT RAISE'):
-        test_b3_soft_wall('uniform_run', WALL_CASES[0], 'current')
+    with pytest.raises(pytest.fail.Exception, match='the time loop started before the refusal'):
+        test_b3_soft_wall('uniform_run', WALL_CASES[0], 'current', before_step)
 
 
 def test_falsifier_b_missing_rims_is_red(monkeypatch):

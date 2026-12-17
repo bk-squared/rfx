@@ -8,7 +8,7 @@ import jax.numpy as jnp
 import numpy as np
 
 from rfx.geometry import smoothing as smooth
-from rfx.geometry._smoothing_media import Media, material_tangent
+from rfx.geometry._smoothing_media import Media, decode, material_tangent
 
 
 @jax.tree_util.register_dataclass
@@ -69,7 +69,7 @@ def node_metrics(grid):
 
 
 def _union(xp, grid, shapes, coords, *, distance=False, fill_length=None,
-           normal_source=False, record=None):
+           normal_source=False, record=None, contact_fn=None):
     from rfx._internal._periodic import periodic_sdf
 
     from rfx.model.realization_integrals import host_owner
@@ -78,7 +78,8 @@ def _union(xp, grid, shapes, coords, *, distance=False, fill_length=None,
     for shape_index, shape in enumerate(shapes):
         sdf, ns, image = periodic_sdf(
             grid, shape, coords, smooth._get_sdf_fn(shape), xp=xp,
-            normal_fn=smooth._grid_normal_fn(grid, shape), return_image=True)
+            normal_fn=smooth._grid_normal_fn(grid, shape), return_image=True,
+            contact_fn=contact_fn)
         if union is None or normal is None:
             owner = host_owner(sdf) if distance else None
             union, nearest, normal = sdf, xp.abs(sdf), ns
@@ -190,13 +191,16 @@ def _planar_triplets(xp, grid, supported, nodes, ns, f, length, signed_distance,
     from rfx.geometry.triplet_tensor import build_triplets, matrices
 
     interface = (f > 0) & (f < 1)
-    content = smooth._segment_content(xp, pieces, pieces.face, length / 2)
+    content, series = smooth._support_content(
+        xp, pieces, pieces.face, length / 2, mixture=(f, eps, None))
     outside = content.eps
     inv_perp = xp.where(content.single,
                         f / eps + (1.0 - f) / (outside + 1e-30),
                         f / eps + (1.0 - f) * content.inv)
     inv_par = 1.0 / (f * eps + (1.0 - f) * outside + 1e-30)
     entries = [n * n * inv_perp + (1 - n * n) * inv_par for n in ns]
+    for a, (hit, inv) in series.items():
+        entries[a] = xp.where(hit, inv, entries[a])
     entries += [ns[i] * ns[j] * (inv_perp - inv_par) for i, j in ((0, 1), (0, 2), (1, 2))]
     xi = [xp.where(f >= 1, 1.0 / eps if i < 3 else 0.0,
                    xp.where(interface, value, old))
@@ -243,6 +247,7 @@ def compute_node_tensor_eps(grid, shapes, background_eps=1.0, *, field_dtype=Non
     painted, media = shapes, None
     if sigmas is not None:
         painted, media = Media.encode(xp, shapes, sigmas, background_eps, acc_dtype)
+    centres = None
     if graded:
         centres = centres_from_nonuniform_grid(grid, coords)
         nodes_1d = [xp.asarray(a).reshape(tuple(len(a) if b == axis else 1 for b in range(3)))
@@ -253,7 +258,7 @@ def compute_node_tensor_eps(grid, shapes, background_eps=1.0, *, field_dtype=Non
                    for a, name in enumerate(('ex', 'ey', 'ez'))}
         mid_length = smooth._yee_cell_extents(lengths)
     else:
-        samples = smooth._uniform_sample_coords(xp, coords, grid.dx)
+        samples = smooth._uniform_sample_coords(xp, coords, uniform_cell(grid))
         mid_length = None
     pad = np.zeros(grid.shape, dtype=bool)
     for axis, a in enumerate('xyz'):
@@ -264,6 +269,7 @@ def compute_node_tensor_eps(grid, shapes, background_eps=1.0, *, field_dtype=Non
                 sl[axis] = slice(0, count) if side == 'lo' else slice(-count, None)
                 pad[tuple(sl)] = True
     groups = smooth._medium_groups(painted, grid, nominal_h_max=nominal_h_max)
+    contact_grid = partial(smooth.ContactGrid, grid, coords, centres, lengths)
     evaluate = partial(_node_region, xp, grid, groups, masks, background_eps, nominal_h_max,
                        acc_dtype, graded, media)
     periodic = tuple(a in grid.periodic_axes or (a == 'z' and getattr(grid, 'is_2d', False))
@@ -271,16 +277,17 @@ def compute_node_tensor_eps(grid, shapes, background_eps=1.0, *, field_dtype=Non
     data = _NodeInputs(lengths, fill_length, samples, mid_length, pad)
     if split:
         return _host_nodes(grid, shapes, coords, data, background_eps, masks, field_dtype,
-                           width, evaluate, periodic, media is not None)
-    (xi, triplets, guard_count, mid_bulk, midpoint, midpoint_sigma, dtriplets,
-     box_tangent) = evaluate(coords, data, scope)
-    return _assemble_edges(xp, periodic, lengths, pad, xi, triplets, guard_count, mid_bulk,
-                           midpoint, midpoint_sigma, dtriplets, box_tangent,
-                           field_dtype=field_dtype)
+                           width, evaluate, periodic, contact_grid, media is not None)
+
+    def assemble(contacts):
+        return _assemble_edges(xp, periodic, lengths, pad, *evaluate(contacts, coords, data, scope),
+                               field_dtype=field_dtype)
+
+    return contact_grid().evaluate(xp, shapes, nominal_h_max, assemble, nodes=True)
 
 
 def _node_region(xp, grid, groups, masks, background_eps, nominal_h_max, acc_dtype,
-                 graded, media, coords, data, scope, *, region=None, owned=None,
+                 graded, media, contacts, coords, data, scope, *, region=None, owned=None,
                  record=None):
     from rfx.geometry.triplet_tensor import matrices
     from rfx.geometry.box_content import apply_box_scope, is_exact_box
@@ -288,11 +295,11 @@ def _node_region(xp, grid, groups, masks, background_eps, nominal_h_max, acc_dty
 
     lengths, fill_length, samples, mid_length, pad = data
     region_shape = pad.shape
-    mid_dtype = acc_dtype if graded or xp is np else jnp.promote_types(jnp.float32, acc_dtype)
-    background = smooth._background_arrays(xp, region_shape, background_eps, mid_dtype)
+    background = smooth._background_arrays(xp, region_shape, background_eps, acc_dtype)
     midpoint = smooth._kottke_region(
-        xp, groups, samples, mid_length if graded else grid.dx, background, masks, grid,
-        nominal_h_max, capture if record is None else record, region, media=media)
+        xp, groups, samples, mid_length if graded else grid.dx,
+        background, masks, grid, nominal_h_max, capture if record is None else record,
+        contacts, region, media=media)
     x, y, z = (xp.asarray(a, dtype=acc_dtype) for a in coords[:3])
     nodes = (x[:, None, None], y[None, :, None], z[None, None, :])
     xi = [xp.full(region_shape, 1.0 / background_eps, dtype=acc_dtype) for _ in range(3)]
@@ -329,34 +336,36 @@ def _node_region(xp, grid, groups, masks, background_eps, nominal_h_max, acc_dty
             continue
         f, ns, signed_distance, source, source_image, best_s = _union(
             xp, grid, supported, nodes, distance=True, fill_length=fill_length,
-            normal_source=True, record=record)
+            normal_source=True, record=record,
+            contact_fn=None if contacts is None else partial(contacts.contact, None))
         interface = (f > 0) & (f < 1)
         length = (smooth._normal_cell_length(xp, fill_length, ns) if graded
                   else uniform_cell(grid))
         pieces = smooth._outside_pieces(
             xp, groups, key, nodes, signed_distance, ns, length,
             background_eps if media is None else 0, masks, grid, normal_source=source,
-            normal_image=source_image, best_s=best_s, nominal_h_max=nominal_h_max)
+            normal_image=source_image, best_s=best_s, nominal_h_max=nominal_h_max,
+            contacts=contacts)
+        codes = pieces
         if media is not None:
-            codes = pieces.eps
-            pieces = pieces._replace(eps=media.eps[codes])
+            pieces = decode(codes, media.eps)
 
-        def planar(module, e, outside, previous):
+        def planar(module, e, line, previous):
             return _planar_triplets(module, grid, supported, nodes, ns, f, length,
-                                    signed_distance, lengths, pieces._replace(eps=outside),
-                                    e, previous)
+                                    signed_distance, lengths, line, e, previous)
 
         previous = xi
-        xi, current, guards, touched = planar(xp, eps, pieces.eps, previous)
+        xi, current, guards, touched = planar(xp, eps, pieces, previous)
+        del pieces
         if dtriplets is not None:
-            def diagonals(e, outside, old):
-                fallback, tensors, _, _ = planar(jnp, e, outside, old)
+            def diagonals(table, old):
+                fallback, tensors, _, _ = planar(jnp, table[medium], decode(codes, table), old)
                 return fallback, jnp.diagonal(tensors, axis1=-2, axis2=-1)
 
             dxi, dcurrent = material_tangent(
-                xp, diagonals,
-                (eps, pieces.eps, previous), (media.sigma[medium], media.sigma[codes], dxi))
+                xp, diagonals, (media.eps, previous), (media.sigma, dxi))
             dtriplets = xp.where(touched[..., None], dcurrent, dtriplets)
+        del codes
         triplets = xp.where(touched[..., None, None], current, triplets)
         if scope is not None:
             touched = touched & ~scope.replaced
@@ -367,7 +376,8 @@ def _node_region(xp, grid, groups, masks, background_eps, nominal_h_max, acc_dty
         bulk = xp.where(f > 0, ~interface, bulk)
         for axis, sample in enumerate(samples.values()):
             fm, _ = _union(xp, grid, supported, sample,
-                           fill_length=mid_length[('ex', 'ey', 'ez')[axis]] if graded else None)
+                           fill_length=mid_length[('ex', 'ey', 'ez')[axis]] if graded else None,
+                           contact_fn=None if contacts is None else partial(contacts.contact, axis))
             mid_bulk[axis] = xp.where(fm > 0, fm >= 1, mid_bulk[axis])
     triplets = apply_box_scope(triplets, scope)
     if media is not None and scope is not None and scope.written.any():
@@ -441,7 +451,7 @@ def _assemble_edges(xp, periodic, lengths, pad, xi, triplets, guard_count, mid_b
 
 
 def _host_nodes(grid, shapes, coords, data, background_eps, masks, field_dtype,
-                width, evaluate, periodic, with_sigma):
+                width, evaluate, periodic, contact_grid, with_sigma):
     """Write final-precision leaves once. Only the plus-x neighbour needs a halo."""
     from rfx.geometry._smoothing_slabs import Slabs, cut
     from rfx.geometry.box_content import box_scope
@@ -476,7 +486,7 @@ def _host_nodes(grid, shapes, coords, data, background_eps, masks, field_dtype,
         scope = box_scope(grid, shapes, lines, part.lengths, background_eps, masks, host=True)
         local = _assemble_edges(
             np, periodic, part.lengths, part.pad,
-            *evaluate(lines, part, scope, region=region, owned=n, record=record))
+            *evaluate(contact_grid(region=region), lines, part, scope, region=region, owned=n, record=record))
         nodes = local.nodes
         guards += nodes.guard_count
         for targets, values in ((diagonal, local.diagonal), (sigma, local.sigma),
