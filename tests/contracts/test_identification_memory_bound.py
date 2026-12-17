@@ -54,7 +54,7 @@ def stage2_record(n_win=60):
 
 
 def test_witness_refuses_its_record_copies_before_allocation(monkeypatch):
-    """Five complex128 copies of 40,000 samples x 1 channel exceed a 1-byte bound before any pencil."""
+    """Eight complex128 copies of 40,000 samples x 1 channel exceed a 1-byte bound before any pencil."""
     pencil = Mock(wraps=rd._pencil)
     fit = Mock(wraps=rd._fit_residues)
     monkeypatch.setattr(rd, '_pencil', pencil)
@@ -64,31 +64,29 @@ def test_witness_refuses_its_record_copies_before_allocation(monkeypatch):
     pencil.assert_not_called()
     fit.assert_not_called()
     assert result.status == 'undetermined'
-    assert '0.00 GiB (3200000 bytes) at stage 0 (record copies, samples=40000, C=1)' in result.reason
+    assert '0.00 GiB (5120000 bytes) at stage 0 (record copies; 8 x 40000 complex samples)' in result.reason
     assert 'raise rfx.ringdown.IDENTIFY_MEMORY_BOUND_BYTES' in result.reason
 
 
 @pytest.mark.parametrize('stage,bound,needed', [
-    (2, FACTOR1_BOUND, FACTOR1_STAGE2),
-], ids=['stage2'])
+    (1, FACTOR1_STAGE1 / 2, FACTOR1_STAGE1), (2, FACTOR1_BOUND, FACTOR1_STAGE2),
+], ids=['stage1', 'stage2'])
 def test_witness_refuses_before_stage_allocation(monkeypatch, stage, bound, needed):
-    """Stage1 uses Nd178/C1/L58/M120/k58; factor1 stage2 uses Nd60/C1/L19/M41/r19."""
+    """Factor1 uses Nd60/C1/L19/M41, k19 at stage1 and r19 at stage2; its 120 samples pass stage 0."""
     assert STAGE1 < (STAGE1 + STAGE2)/2 < STAGE2
     pencil = Mock(wraps=rd._pencil)
     fit = Mock(wraps=rd._fit_residues)
     monkeypatch.setattr(rd, '_pencil', pencil)
     monkeypatch.setattr(rd, '_fit_residues', fit)
     monkeypatch.setattr(rd, 'IDENTIFY_MEMORY_BOUND_BYTES', bound)
-    result = (witness(record()) if stage == 1 else
-              tail_share_witness([('mode', stage2_record())], 1., 0, [.4], freq_max=.5))
+    result = tail_share_witness([('mode', stage2_record())], 1., 0, [.4], freq_max=.5)
     fit.assert_not_called()
     assert pencil.call_count == stage - 1
     assert result.status == 'undetermined'
     assert f'{needed / 2**30:.2f} GiB at stage {stage}' in result.reason
     assert f'above the {bound / 2**30:.2f} GiB bound' in result.reason
-    assert ('n_win=20000, Nd=178, C=1, L=58' if stage == 1 else
-            'n_win=60, Nd=60, C=1, L=19') in result.reason
-    assert ('k=58' if stage == 1 else 'rank=19') in result.reason
+    assert 'n_win=60, Nd=60, C=1, L=19' in result.reason
+    assert ('k=19' if stage == 1 else 'rank=19') in result.reason
     assert 'shorten the identification window, identify on fewer channels' in result.reason
     assert 'raise rfx.ringdown.IDENTIFY_MEMORY_BOUND_BYTES' in result.reason
 
@@ -404,5 +402,5 @@ def test_run_settling_warning_retains_memory_remedies(monkeypatch):
         if 'S-parameters' in row.get('reads', ()) and row['status'] != 'pass':
             assert row['reason'] in message
     assert 'bytes) at stage 0 (record copies' in message and 'GiB bound' in message
-    assert 'record fewer steps or channels, or raise rfx.ringdown.IDENTIFY_MEMORY_BOUND_BYTES' in message
+    assert 'record fewer steps or probes, or raise rfx.ringdown.IDENTIFY_MEMORY_BOUND_BYTES' in message
     assert 'increase n_steps' not in message.lower()
