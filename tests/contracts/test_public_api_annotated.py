@@ -39,7 +39,8 @@ def public_functions():
 
     exports = [(name, getattr(rfx, name)) for name in rfx.__all__]
     classes = (
-        rfx.Simulation, rfx.Grid, rfx.NonUniformGrid, rfx.Box, rfx.Cylinder, rfx.Sphere,
+        rfx.NonUniformGrid,
+        rfx.Simulation, rfx.Grid, rfx.Box, rfx.Cylinder, rfx.Sphere,
         rfx.PolylineWire, rfx.CurvedPatch, rfx.Via,
     )
     methods = [
