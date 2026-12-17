@@ -24,7 +24,7 @@ def public_functions():
     import rfx
 
     exports = [(name, getattr(rfx, name)) for name in rfx.__all__]
-    classes = (rfx.Simulation, rfx.Grid, *public_shapes())
+    classes = (rfx.NonUniformGrid, rfx.Simulation, rfx.Grid, *public_shapes())
     methods = [
         getattr(fn, "__func__", fn)
         for cls in classes
@@ -84,3 +84,18 @@ def test_shape_bounds_are_two_three_coordinate_corners():
     assert required == tuple[corner, corner]
     for shape in public_shapes():
         assert get_type_hints(shape.bounding_box)["return"] == required, shape.__name__
+
+
+def test_graded_grid_layout_and_traced_returns():
+    from typing import get_type_hints
+
+    import jax
+    import numpy as np
+    from rfx import NonUniformGrid
+
+    for layout in (NonUniformGrid.shape, NonUniformGrid.axis_pads):
+        assert get_type_hints(layout.fget)["return"] == tuple[int, int, int]
+    for metric in (NonUniformGrid.cells, NonUniformGrid.duals):
+        assert get_type_hints(metric)["return"] == np.ndarray | jax.Array
+    for value in (NonUniformGrid.node_of, NonUniformGrid.boundary_cell):
+        assert get_type_hints(value)["return"] == float | jax.Array
