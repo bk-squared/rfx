@@ -1713,23 +1713,6 @@ def admit_traced_run(sim, until_decay=None, decay_max_steps=None, radiated_flux_
     guard_shape_tangents(sim, conformal)
 
 
-def refuse_smoothing_overrides(*, subpixel_smoothing, eps_override=None,
-                               pec_occupancy=None, design_occupancy=None):
-    """A geometry tensor cannot be combined with another eps operator."""
-    if not subpixel_smoothing:
-        return
-    if eps_override is not None:
-        raise RfxUnsupported(
-            "subpixel_smoothing builds the permittivity tensor from declared shapes; "
-            "eps_override would not reach the solve. Omit smoothing or eps_override.")
-    if pec_occupancy is not None or design_occupancy is not None:
-        raise RfxUnsupported(
-            "subpixel_smoothing cannot combine with pec_occupancy / design_occupancy: "
-            "they supply a second inverse-permittivity operator.")
-
-
-
-
 def _refuse_conformal_boundary(self, path_name: str, *, entry: str,
                                instead: str) -> None:
     """Refuse ``Boundary(conformal=True)`` on a path with no Dey-Mittra update.
