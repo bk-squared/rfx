@@ -13,12 +13,6 @@ ROOT = Path(__file__).resolve().parents[2]
 pytestmark = pytest.mark.source_scan
 
 
-PARAMETER_ALLOWLIST = {
-    ('rfx.simulation.make_port_source', 'port'):
-        "capped file at its limit; no import line for LumpedPort",
-}
-
-
 def public_functions():
     """Resolve lazy exports and inherited methods before scanning definitions."""
     import rfx
@@ -51,8 +45,7 @@ def annotation_errors(functions, sources=None):
         args = [*node.args.posonlyargs, *node.args.args, *node.args.kwonlyargs,
                 node.args.vararg, node.args.kwarg]
         missing = [a.arg for a in args if a is not None
-                   and a.arg not in {"self", "cls"} and a.annotation is None
-                   and (f"{fn.__module__}.{fn.__qualname__}", a.arg) not in PARAMETER_ALLOWLIST]
+                   and a.arg not in {"self", "cls"} and a.annotation is None]
         if node.returns is None:
             missing.append("return")
         if missing:
