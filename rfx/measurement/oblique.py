@@ -1,5 +1,36 @@
 """Physical-field reconstruction for oblique Bloch measurements."""
 
+from typing import NamedTuple
+
+import jax.numpy as jnp
+
+
+class ObliquePhase(NamedTuple):
+    """Phase of P at integer transverse indices, including periodic images."""
+
+    k_t: float
+    axis: int
+    spacing: float
+
+    def factor(self, indices):
+        return jnp.exp(-1j * self.k_t * indices * self.spacing)
+
+    def physical_plane(self, value, normal, index, region):
+        if normal == self.axis:
+            indices = index
+        else:
+            dim = self.axis - int(normal < self.axis)
+            start = 0 if region is None else region[2 * dim]
+            indices = start + jnp.arange(value.shape[dim])
+            if dim == 0:
+                indices = indices[:, None]
+        return jnp.real(value * self.factor(indices))
+
+
+def oblique_phase(cfg, grid):
+    axis = cfg.transverse_axis
+    return ObliquePhase(cfg.k_transverse, "xyz".index(axis), float(grid.cells(axis)[0]))
+
 
 def reconstruct_oblique_physical(sim_result, tfsf_cfg, grid, probes):
     """convert the complex Bloch envelope P back to the physical real field
@@ -7,35 +38,32 @@ def reconstruct_oblique_physical(sim_result, tfsf_cfg, grid, probes):
 
     Reconstructs the final ``state`` (per-cell transverse phase ramp along the
     periodic axis) and point-probe ``time_series`` (fixed phase at each probe's
-    transverse cell). Other outputs are fenced upstream. The sign convention is
+    transverse cell). Plane and flux samples use the same phase before their DFT.
+    The sign convention is
     ``cfg.k_transverse`` — the same one the 2D-aux injection and the hand-rolled
     acceptance tests use (``exp(-1j·k_transverse·y)``).
     """
-    import jax.numpy as _jnp
-    k_t = tfsf_cfg.k_transverse
-    taxis = 1 if tfsf_cfg.transverse_axis == "y" else 2
-    d_t = float(grid.cells("y")[0]) if taxis == 1 \
-        else float(grid.cells("z")[0])
+    phase = oblique_phase(tfsf_cfg, grid)
+    taxis = phase.axis
     n_t = grid.shape[taxis]
-    ramp = _jnp.exp(-1j * k_t * _jnp.arange(n_t) * d_t)
+    ramp = phase.factor(jnp.arange(n_t))
 
     new_state = sim_result.state
-    if new_state is not None and _jnp.iscomplexobj(new_state.ex):
+    if new_state is not None and jnp.iscomplexobj(new_state.ex):
         shp = [1, 1, 1]
         shp[taxis] = n_t
         ramp3 = ramp.reshape(shp)
         new_state = new_state._replace(**{
-            f: _jnp.real(getattr(new_state, f) * ramp3)
+            f: jnp.real(getattr(new_state, f) * ramp3)
             for f in ("ex", "ey", "ez", "hx", "hy", "hz")
         })
 
     new_ts = sim_result.time_series
-    if new_ts is not None and _jnp.iscomplexobj(new_ts):
+    if new_ts is not None and jnp.iscomplexobj(new_ts):
         if probes:
-            idxs = _jnp.array([(p.j if taxis == 1 else p.k) for p in probes])
-            ph = _jnp.exp(-1j * k_t * idxs * d_t)
-            new_ts = _jnp.real(new_ts * ph[None, :])
+            idxs = jnp.array([(p.j if taxis == 1 else p.k) for p in probes])
+            new_ts = jnp.real(new_ts * phase.factor(idxs)[None, :])
         else:
-            new_ts = _jnp.real(new_ts)
+            new_ts = jnp.real(new_ts)
 
     return sim_result._replace(state=new_state, time_series=new_ts)

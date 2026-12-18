@@ -1365,6 +1365,20 @@ time. rfx warns when the pulse level at f_c is above −60 dB of its level at f0
 bandwidth, f_c and level. Narrow the bandwidth, or taper the tail of the time series
 before the DFT.
 
+### An oblique Bloch plane wave is read by flux monitors and DFT planes only on a uniform mesh with one device, and never by an NTFF box.
+
+Tracker: none — accepted limitation (refused at default: tests/contracts/test_oblique_bloch_flux_planes.py::test_ntff_still_refused)
+
+On a uniform mesh with one device, `run()` and `forward()` accept
+`add_flux_monitor` and `add_dft_plane_probe` with oblique Bloch incidence.
+Both accumulate the physical field. The source fixes the transverse
+wavenumber, so each propagating bin sees `sin θ(f) = sin θ₀ · f₀ / f`.
+For a periodic slab, subtract the empty-cell monitor with
+`subtract_flux_monitors` before computing reflected power. Use the same
+fixed `n_steps` in both runs. NTFF and `until_decay` remain unavailable
+on this path. Graded meshes, distributed runs and the adjoint scan refuse
+this source.
+
 ## Gradients and optimization
 
 ### A multi-device `forward()` on a uniform mesh takes no override or design argument

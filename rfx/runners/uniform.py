@@ -478,8 +478,8 @@ def run_uniform(
                 raise NotImplementedError(
                     "Oblique (angle_deg != 0) TFSF uses the complex Bloch "
                     "path; not yet supported on it: " + "; ".join(_ob_unsup)
-                    + ". Supported: final `state` and `add_probe` time series "
-                    "(returned as physical fields), or `compute_rcs` for "
+                    + ". Supported: final `state`, `add_probe` time series, flux "
+                    "monitors and DFT plane probes (physical fields), or `compute_rcs` for "
                     "open-domain oblique scattering."
                 )
 
