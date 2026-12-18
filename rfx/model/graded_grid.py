@@ -92,12 +92,12 @@ class NonUniformGrid(NamedTuple):
     boundary_depths: tuple[FaceDepth, ...] | None = None
 
     @property
-    def shape(self):
+    def shape(self) -> tuple[int, int, int]:
         """Grid shape (nx, ny, nz) — duck-typing compatible with Grid."""
         return (self.nx, self.ny, self.nz)
 
     @property
-    def axis_pads(self):
+    def axis_pads(self) -> tuple[int, int, int]:
         """Leading (``lo``) per-axis pad — the number coordinate-offset
         callers subtract from array indices to recover user coords."""
         return (self.pad_x_lo, self.pad_y_lo, self.pad_z_lo)
@@ -120,7 +120,7 @@ class NonUniformGrid(NamedTuple):
         return (self.dx_arr_f64, self.dy_arr_f64,
                 self.dz_f64)[_normalize_axis(axis)]
 
-    def is_traced(self, axis) -> bool:
+    def is_traced(self, axis: str | int | np.integer) -> bool:
         """Whether ``axis``'s cell widths are a JAX tracer (decision 6).
 
         True on the mesh-as-design-variable path, where the profile is a
@@ -130,7 +130,7 @@ class NonUniformGrid(NamedTuple):
         """
         return bool(is_tracer(self._axis_store(axis)))
 
-    def cells(self, axis) -> np.ndarray:
+    def cells(self, axis: str | int | np.integer) -> np.ndarray | jax.Array:
         """PRIMAL cell widths along ``axis``, full padded length ``n``.
 
         float64 on the host for a concrete axis -- the float64 spine, which
@@ -185,7 +185,7 @@ class NonUniformGrid(NamedTuple):
             return np.asarray(store, dtype=np.float64)
         return np.asarray(exact, dtype=np.float64)
 
-    def duals(self, axis) -> np.ndarray:
+    def duals(self, axis: str | int | np.integer) -> np.ndarray | jax.Array:
         """DUAL (E-node) spacings along ``axis``.
 
         ``dual[0] = d[0]``, ``dual[k] = (d[k-1]+d[k])/2`` -- the control
@@ -203,7 +203,7 @@ class NonUniformGrid(NamedTuple):
             return e_node_dual_spacings(d)
         return _dual_spacings_from_cells(d)
 
-    def index_of(self, axis, x: float) -> int:
+    def index_of(self, axis: str | int | np.integer, x: float) -> int:
         """Padded index of the node nearest physical coordinate ``x``.
 
         Refuses on a traced axis (decision 6, closes G9). The existing
@@ -291,7 +291,7 @@ class NonUniformGrid(NamedTuple):
         nodes = _axis_node_positions(d, pad_lo)[pad_lo:n - pad_hi]
         return nodes, interior_cells(d, pad_lo, pad_hi, periodic=_axis_name(ax) in self.periodic_axes)
 
-    def node_of(self, axis, i: int):
+    def node_of(self, axis: str | int | np.integer, i: int) -> float | jax.Array:
         """Physical coordinate of the E node at padded index ``i``.
 
         Origin at the first interior node, so ``node_of(axis, pad_lo) ==
@@ -327,7 +327,7 @@ class NonUniformGrid(NamedTuple):
         from rfx.geometry.rasterize_grid import _axis_node_positions
         return float(_axis_node_positions(d, pad_lo)[idx])
 
-    def boundary_cell(self, axis, side: str):
+    def boundary_cell(self, axis: str | int | np.integer, side: str) -> float | jax.Array:
         """The cell width at the ``"lo"`` or ``"hi"`` face of ``axis``.
 
         The number a CPML profile is entitled to calibrate against, per face.
@@ -344,7 +344,7 @@ class NonUniformGrid(NamedTuple):
         entry = d[0] if side == "lo" else d[-1]
         return entry if is_tracer(d) else float(entry)
 
-    def is_constant(self, axis) -> bool:
+    def is_constant(self, axis: str | int | np.integer) -> bool:
         """Whether every cell on ``axis`` has the same width.
 
         The predicate decision 4 selects the uniform kernel on, instead of

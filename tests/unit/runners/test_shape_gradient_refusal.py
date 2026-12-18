@@ -39,7 +39,7 @@ def test_a_declared_dimension_gradient_refuses(entry, shape, dimension):
 
 
 @pytest.mark.parametrize("entry", ["run", "forward"])
-def test_a_graded_shape_gradient_refuses(entry):
+def test_a_graded_shape_gradient_refuses(entry, before_step):
     with pytest.raises(NotImplementedError, match="declared shape dimension"):
         jax.grad(lambda r: objective(r, entry, graded=True))(.0023)
 
@@ -62,9 +62,12 @@ def test_b_gradient_of_jitted_shape_refuses(entry):
         jax.grad(jax.jit(lambda r: objective(r, entry)))(.0023)
 
 
-def test_b_jacfwd_shape_refuses():
+@pytest.mark.parametrize("entry", ["run", "forward"])
+@pytest.mark.parametrize("graded", [False, True], ids=["uniform", "graded"])
+def test_b_jacfwd_shape_refuses(entry, graded, before_step):
+    """Both meshes refuse a sphere radius tangent under forward-mode AD."""
     with pytest.raises(NotImplementedError, match="declared shape dimension"):
-        jax.jacfwd(objective)(.0023)
+        jax.jacfwd(lambda r: objective(r, entry, graded=graded))(.0023)
 
 
 @pytest.mark.parametrize("entry", ["run", "forward"])

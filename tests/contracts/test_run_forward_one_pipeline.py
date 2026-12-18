@@ -504,10 +504,22 @@ OPEN_CAUSE_REFUSALS = {
 }
 
 
+def uses_port_s_pair(declaration, path, direction):
+    return (direction == 'a' and declaration in ('P-lumped', 'P-lumped2', 'P-wire-driven')
+            and path in ('uniform', 'graded'))
+
+
 def parameters(rows, level, *, slow=False):
-    def marks(d, p):
+    def marks(d, p, direction):
         found = [pytest.mark.slow] if (
             slow or (level == 'L1' and p == 'multi-device-graded' and DISTRIBUTED_L1_SLOW)) else []
+        if slow and level == 'L2' and (d, p) in ALWAYS_ON_FIELDS:
+            found.append(pytest.mark.weekly_field_duplicate)
+        if (slow and level == 'admission' and (d, p) in FIELD_ROWS
+                and not uses_port_s_pair(d, p, direction)
+                and (d, p, direction) not in EQUAL_S_REFUSAL_ROWS
+                and known(d, p, level, direction).keys() == known(d, p, 'L2', direction).keys()):
+            found.append(pytest.mark.weekly_field_duplicate)
         if level == 'refusal' and (d, p) in TWO_GUARD_REFUSALS:
             found.append(pytest.mark.xfail(strict=True, reason=TWO_GUARD_REFUSALS[d, p]))
         if level == 'refusal' and (d, p) in OPEN_CAUSE_REFUSALS:
@@ -515,7 +527,7 @@ def parameters(rows, level, *, slow=False):
                                            reason=OPEN_CAUSE_REFUSALS[d, p]))
         return found
     return [pytest.param(d, p, direction, id=f'{d}-{p}' + (f'-{direction}' if direction else ''),
-                         marks=marks(d, p)) for d, p in rows for direction in directions(d)
+                         marks=marks(d, p, direction)) for d, p in rows for direction in directions(d)
             if not (level in ('L1', 'L2') and (d, p, direction) in EQUAL_S_REFUSAL_ROWS)]
 
 
@@ -680,7 +692,7 @@ def test_assembly(declaration, path, direction):
 
 def check_fields(declaration, path, direction=None):
     assert_graded_conductor_plane(declaration, path)
-    port_s = direction == 'a' and declaration in ('P-lumped', 'P-lumped2', 'P-wire-driven') and path in ('uniform', 'graded')
+    port_s = uses_port_s_pair(declaration, path, direction)
     if port_s:
         pair = port_s_pair(declaration, path)
     elif direction:
@@ -1108,7 +1120,7 @@ def test_plane_wave_port_orders_share_refusal(declaration):
 
 @pytest.mark.parametrize('declaration', ['WG-soft-first', 'WG-soft-last'])
 @pytest.mark.parametrize('entry', ['run', 'forward', 'compute_waveguide_s_matrix'])
-def test_waveguide_soft_source_refused_before_step(monkeypatch, declaration, entry):
+def test_waveguide_soft_source_refused_before_step(monkeypatch, declaration, entry, before_step):
     import jax
     from tests.contracts.run_forward_census import exception_record
 

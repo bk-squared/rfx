@@ -439,10 +439,10 @@ waveform) and call a calculator:
 - `compute_coaxial_two_port()`: a through line with a port at each end.
 
 ```python
-coax = Simulation(freq_max=40e9, domain=(0.008, 0.008, 0.040),
+coax = Simulation(freq_max=20e9, domain=(0.008, 0.008, 0.040), dx=0.35e-3,
                   boundary="cpml", cpml_layers=8)
 coax.add_coaxial_port((0.004, 0.004, 0.020), face="top",
-                      pin_radius=0.635e-3, outer_radius=2.055e-3,
+                      pin_radius=0.635e-3, outer_radius=2.055e-3, freq_min=4e9,
                       waveform=GaussianPulse(f0=8e9, bandwidth=1.2))
 
 refl = coax.compute_coaxial_line_reflection(
@@ -469,12 +469,11 @@ Getting an accurate result:
 
 - **Use at least 4 cells across the annulus** (between pin and outer
   conductor). `status` reports `"under_resolved"` below about 3.5. The example
-  above passes no `dx`, so the cell is a twentieth of the wavelength at
-  `freq_max`, 0.375 mm at 40 GHz: 3.8 cells across the 1.42 mm annulus, for
-  speed. Pass a smaller `dx`, or raise `freq_max`, to shrink the cell.
-- **Keep the probe span physical.** Probe planes are placed in cells
-  (`probe_start_cells`, `probe_spacing_cells`), so refining the mesh shortens
-  the length the phase fit sees. Scale the spacing up when you refine.
+  uses `dx = 0.35 mm` for just over four cells across the 1.42 mm annulus.
+- **Keep the declared band below the TE11 cutoff.** The calculator places
+  twelve planes using the grid and the band from the port's `freq_min`
+  to the simulation's `freq_max` (4–20 GHz here). Choosing a narrower
+  readout band in `freqs` leaves those limits unchanged.
 - **Leave room around the line.** Both coax calculators absorb on all three
   axes, so an open end radiates instead of ringing in a closed can. A line
   whose outer wall comes within one cell of a lateral absorber is refused.

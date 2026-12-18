@@ -27,7 +27,7 @@ Six rules over the PR's diff against its merge base, all mechanical:
    work stops meaning anything. ``SIZE_EXEMPT`` names the one exception.
 3. A data file newly placed in a frozen-data home -- ``tests/fixtures/``,
    ``tests/data/``, ``tests/crossval/<case>/reference/`` -- must be named by a
-   reader (``is_reader``): a tracked ``test_*.py``, ``conftest.py`` or ``_*.py``
+   reader (``is_reader``): a tracked ``test_*.py``, ``*_test.py``, ``conftest.py`` or ``_*.py``
    helper under ``tests/``, or any ``.py`` under ``rfx/``; never a file inside a
    frozen-data home, and never a test of this gate. Named means its file name, or its name without its data
    suffixes (``f"{case}.json"`` readers), appears in the reader as a whole
@@ -144,6 +144,7 @@ def _load(path: Path, name: str):
 
 # Imported, not reimplemented: both gates read PR_LABELS_JSON the same way.
 parse_labels = _load(_CHANGELOG_CHECK, "rfx_check_changelog_fragment").parse_labels
+is_pytest_file = _load(Path(__file__).with_name("changed_paths.py"), "rfx_changed_paths").is_pytest_file
 
 
 def _glob_regex(pattern: str) -> "re.Pattern[str]":
@@ -324,7 +325,7 @@ def is_reader(path: str) -> bool:
     if not path.startswith("tests/"):
         return False
     name = PurePosixPath(path).name
-    return name.startswith("test_") or name.startswith("_") or name == "conftest.py"
+    return is_pytest_file(path) or name.startswith("_") or name == "conftest.py"
 
 
 def reader_sources(head: str, repo: Path) -> List[str]:

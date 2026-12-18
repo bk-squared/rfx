@@ -521,6 +521,17 @@ A `jax.jit`-traced ε or μr on several devices, or on a backend without host ca
 
 ## Ports and extraction
 
+### A finite coax reflection can have an incorrect automatic derivative.
+
+Tracker: #3491
+
+The traced coax voltage fit uses complex `arccosh` to determine the propagation constant.
+On CPU with JAX 0.10.2 and x64 enabled, a complex recurrence input with a negative real part
+can give the opposite derivative sign for this operation. Rounding near the imaginary axis
+can move a bin into the affected region. The reflection itself can still look correct.
+Before using a coax reflection gradient for optimization, check the fit derivative on the
+same plane voltages against an independent derivative. Exclude bins whose derivatives disagree.
+
 ### The staircased coax line can be 40–44 ohm for a drawn 48.6-ohm line.
 
 Tracker: #1958
@@ -1122,6 +1133,15 @@ On dispersive media the echo bound covers the phase index; the group delay near 
 What to do: on such a structure, compare the result with the same run at twice the record length; that comparison does not depend on the pole fit.
 
 Tracker: #2846
+
+### The pre-run echo-delay helper can return a shorter bound than the run judges with.
+
+`echo_delay_bound(grid, sim=sim)` rebuilds the bound's inputs from the declaration, while `run()` and `forward()` form them after stamping ports and lumped elements and with their own read bins, smoothing and compiled form; with waveguide or coaxial ports, a lumped port beside a Lorentz medium, smoothing over separate dielectric and magnetic blocks, or a large lumped capacitor, the helper's τ_max was measured up to 3.5 times below the run's; a compiled run on a traced cell-width profile, or over any traced value a shape reads, decides with x64 off which cells a shape covers in float32 where the declaration decides in float64, and can realize other cells (#3426): a Box face near a cell centre, or two mu_r 4 cells at the rim of a Sphere whose radius is traced, which doubled that run's τ_max against the helper's and an eager run's (0.600 against 0.300 ns).
+A record sized from it is refused by the run's own record-end check; passed as `echo_bound=` to a judgement, it can pass a record before the last echo returns.
+A scene with a PEC sheet or wire and any port, lumped RLC element, dispersive medium, or a smoothing shape (not a PEC conductor) whose eps_r is not a positive number, is refused by name; one without them gets a bound at or above every run on the same grid, the smoothing term included. Only a traced material value keeps a run inside that declaration: a `forward()` material override, a design box, a traced cell width, or any traced value a shape reads (a dimension, position, exponent or other parameter) is a run input outside it. With `sim=` the helper is refused inside `jax.jit`.
+What to do: for such scenes size the record from the run's `settling_echo_bound`, and do not pass the helper's bound as `echo_bound=`.
+
+Tracker: #3418, #3426
 
 ### A completed forward ring-down value can have a failed lazy report without warning.
 

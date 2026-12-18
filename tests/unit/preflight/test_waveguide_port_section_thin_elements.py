@@ -74,6 +74,13 @@ def test_inside_refused(element, label):
             _execute(sim)
 
 
+def test_graded_run_refuses_section_rlc(before_scan):
+    """The graded solver detects the lumped RLC element in the reference section."""
+    sim = _guide("lumped_rlc", graded=True)
+    with pytest.raises(ValueError, match=r"Waveguide port 'right': section cells .*: lumped RLC element"):
+        _execute(sim)
+
+
 @pytest.mark.parametrize("element,label", ELEMENTS, ids=[row[0] for row in ELEMENTS])
 def test_beyond_reference_admitted(element, label):
     with warnings.catch_warnings():
