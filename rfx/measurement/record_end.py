@@ -70,14 +70,33 @@ def echo_delay_bound(grid, *, sim=None, materials=None, freqs=None, waveguide_po
 
     Production runners attach their own bound. A raw ADE coefficient tuple
     carries no physical susceptibility spec and is explicitly refused here.
+    With ``sim`` the bound reads volume cells only. A scene with a PEC sheet or
+    wire gets a bound at or above every run of the declaration on this grid,
+    smoothing shape term included, when it has no port, lumped element or
+    dispersive medium; with any of those the run builds inputs the declaration
+    does not hold, so it is refused and the run's ``settling_echo_bound`` is
+    the bound; a smoothing shape (one subpixel smoothing averages; a PEC
+    conductor is not one) whose eps_r is not a positive number (zero, negative
+    or NaN) is refused the same way, since a smoothed run's permittivity then
+    has no bound from the declaration. Only a traced
+    material value keeps a run inside the declaration. A forward() material
+    override, a design box, a traced cell width, or any traced value a shape
+    reads (a dimension, position, exponent or other parameter) is a run input
+    outside it: with x64 off a compiled run can decide such a shape's cells in
+    float32 and realize cells the declaration does not, so that run's
+    ``settling_echo_bound`` is its bound. With ``sim`` the helper reads a
+    concrete declaration on the host and is refused inside ``jax.jit``.
     """
-    from rfx.measurement.echo_bound import realized_echo_bound, runner_echo_bound
+    from rfx.measurement.echo_bound import (declared_echo_inputs, realized_echo_bound,
+                                            refuse_echo_bound_under_trace, runner_echo_bound)
+    if sim is not None:
+        refuse_echo_bound_under_trace()
     try:
         if sim is not None:
-            materials, debye, lorentz, *_ = sim._assemble_materials(grid)
+            materials, debye, lorentz, conductors = declared_echo_inputs(sim, grid)
             from rfx.measurement.read_bins import declared_read_bins
             return runner_echo_bound(sim, grid, materials, freqs=declared_read_bins(sim, freqs, waveguide_ports=waveguide_ports),
-                debye=debye, lorentz=lorentz, waveguide_ports=waveguide_ports)
+                debye=debye, lorentz=lorentz, smoothing=conductors, waveguide_ports=waveguide_ports)
         if materials is None:
             raise ValueError('realized volume arrays are unavailable')
         if debye is not None or lorentz is not None:
@@ -134,13 +153,15 @@ def with_echo_bound(db, witness, bound, dt):
                               (tail_status == 'undetermined' and row.get('window_starts')) or
                               'pass' in (row.get('status_per_entry') or {}).values()):
         windows = row.get('window_starts') or {}
-        unavailable = bound.get('reason') or dt is None or not windows
+        undefined = not bound.get('reason') and bool(np.isnan(float(bound['tau_max'])))
+        unavailable = bound.get('reason') or dt is None or not windows or undefined
         short = unavailable or any((int(n) - starts[0]) * float(dt)
                                    < ECHO_BOUND_FACTOR * bound['tau_max']
                                    for n, starts in windows.items())
         if short:
             refused = True
-            reasons.append(echo_bound_reason(bound) if not unavailable or bound.get('reason') else
+            reasons.append('cannot judge: echo delay bound is NaN' if undefined else
+                           echo_bound_reason(bound) if not unavailable or bound.get('reason') else
                            'cannot judge: echo delay bound identification window unavailable')
     if refused:
         reason = row.get('reason') or ''
