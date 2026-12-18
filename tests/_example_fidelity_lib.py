@@ -341,6 +341,12 @@ CLASSIFICATION: dict[str, Entry] = {
         "no_simulation",
         "gmsh mesh-generation utility for the Palace comparator -- no rfx "
         "import at all"),
+    "validation/crossval/patch_xband/rfx_tier1_shielded.py": Entry(
+        "audited",
+        "`build(n_sub)` returns Simulation with no solve call; `run(n_sub)` "
+        "solves it. The audited variant is the coarsest of the record's three "
+        "meshes, 4 cells across the substrate",
+        (Builder("build", None, (_v("n4", n_sub=4),)),)),
 
 
 

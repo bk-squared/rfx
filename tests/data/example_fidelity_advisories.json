@@ -698,6 +698,62 @@
    "ref": "examples/tutorials/rcs_scattering.py:62-81",
    "rows": 1,
    "variant": "examples/tutorials/rcs_scattering.py::build_preflight_model::default"
+  },
+  {
+   "anchor": [
+    [
+     "edges on every mesh. The prong and feed ends that butt into the patch body are seams",
+     "do not apply to the joined conductor."
+    ],
+    [
+     "xi = XP0 + D",
+     "]"
+    ]
+   ],
+   "code": "realization",
+   "disposition": "defect-open",
+   "issue": 3637,
+   "reason": "The three rows are the two inset prongs and the feed (thin_conductor[1], [2] and [3]), whose x-hi ends butt into the patch body at x = XP0 + D; the docstring calls these seams inside one conductor. rfx joins touching sheets, so on this mesh every Ex edge across each seam is metal, and the area check already treats those ends as not free. The centroid check still measures each joined end against the drawn seam and reads -0.32, -0.32 and -0.31 cell. A strip drawn as one box and as two butted boxes on one mesh solves identical edges and fields, with this warning on the two-box drawing only, so the row should not be emitted; the issue tracks the fix.",
+   "ref": "https://github.com/bk-squared/rfx/issues/3637|validation/crossval/patch_xband/rfx_tier1_shielded.py:10-12,41-47",
+   "rows": 3,
+   "variant": "validation/crossval/patch_xband/rfx_tier1_shielded.py::build::n4"
+  },
+  {
+   "anchor": [
+    [
+     "xi = XP0 + D",
+     "]"
+    ]
+   ],
+   "code": "off_lattice_design_edges",
+   "disposition": "defect-open",
+   "issue": 3637,
+   "reason": "The advisory lists the two prongs and the feed, each with a worst face residual of 119.5 um: the distance from the drawn seam at x = XP0 + D to the sheet's solved end, its last node before the patch body. Those ends are joined to the body, so they are not edges of the solved conductor, while the free edges placed by edge_aware_profiles are not listed. The advisory compares a joined end with its drawing in the same way as the centroid check, and the same issue tracks both.",
+   "ref": "https://github.com/bk-squared/rfx/issues/3637|validation/crossval/patch_xband/rfx_tier1_shielded.py:41-47",
+   "rows": 1,
+   "variant": "validation/crossval/patch_xband/rfx_tier1_shielded.py::build::n4"
+  },
+  {
+   "anchor": [
+    [
+     "The structure of docs/crossval/patch_xband_4solver.md, section 1, in the all-PEC box",
+     "of section 2: lossless RO4003C, zero-thickness PEC sheets, the feed shorted to the"
+    ],
+    [
+     "for sheet in metal:",
+     "sim.add_thin_conductor(sheet)"
+    ],
+    [
+     "# --- metal (zero-thickness surfaces at z = H_SUB) ---",
+     "rflank = occ.addRectangle(X_EDGE, YN_HI, H_SUB, INSET_D, YP_HI - YN_HI)"
+    ]
+   ],
+   "code": "thin_conductor_thickness_unmodelled",
+   "disposition": "intended",
+   "reason": "The script solves the copper as zero-thickness PEC sheets, as its docstring states, because the record's Tier-1 references model the metal the same way: Palace meshes the patch, feed and flanks as zero-thickness surfaces (its mesh script), openEMS used sheet or one-cell metal, and CST alone used t = 35 um. The four rows report that the API's default 35 um on the 0.787 mm substrate (t/h 4.45 %) is not in the model and that a microstrip would read about +0.45 % electrically long. That is true of a real board and is the known limitation 'Conductor thickness is not solved'; the comparison here is sheet against sheet.",
+   "ref": "validation/crossval/patch_xband/rfx_tier1_shielded.py:3-4,68-69|validation/crossval/palace/mesh_patch.py:107-114",
+   "rows": 4,
+   "variant": "validation/crossval/patch_xband/rfx_tier1_shielded.py::build::n4"
   }
  ]
 }
