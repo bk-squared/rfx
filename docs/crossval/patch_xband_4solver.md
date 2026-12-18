@@ -4,16 +4,31 @@ This document is the complete, self-contained record of the four-solver patch
 cross-validation summarized in Sec. III-A of the T-MTT paper *"rfx: An
 End-to-End Differentiable 3-D FDTD Simulator for RF and Microwave
 Engineering"* (Fig. 2 and the X-band rows of Table II there). The paper keeps
-only the conclusions; everything needed to verify or reproduce them is here.
+only the conclusions; this record gives what each solver was set up with and
+what it found.
 
-> **Post-campaign note (2026-09-01, issue #782).** Every rfx number in this
-> record is a pre-#702 measurement. The #702 sheet-node material fix
-> (2026-08) moves the rfx patch legs down about 12% on today's tree (the
-> edge-fed fixture's fed TM010: 9.32 → 8.16 GHz), so the rfx rows are not
-> reproducible on current main. The other solvers' rows and the
-> CST-internal port-swap control are unaffected. Whether the guided-feed
-> cluster in Sec. 4 survives with a post-#702 rfx leg is a re-run question;
-> this document stands as the dated campaign record.
+> **rfx re-measured, December 2026.** The rfx rows below, except the one
+> marked December 2026, were computed with rfx as of July 2026. rfx's
+> sheet-conductor model has changed since, so those rows are a dated record.
+> On the shielded tier, current rfx gives the fundamental at 9.2668, 9.2758
+> and 9.2785 GHz on meshes with 4, 6 and 8 cells across the substrate (cells
+> up to 197, 131 and 98 µm). Each mesh has a node 0.35 of a cell inside every
+> free metal edge (`rfx.mesh_edges.edge_aware_profiles`), so the sheets'
+> effective edges lie close to the drawn edges and the three meshes solve
+> nearly the same board. The values rise monotonically as the step shrinks,
+> by 9.0 and then 2.6 MHz: an observed order of 2.5 with the largest cell as
+> the step (2.4 to 3.3 with the smallest cell along x, y or z), at or above
+> the scheme's second order, extrapolating to 9.281 GHz (9.2807 to 9.2813 GHz
+> over those step measures). The finest mesh is 0.9 % above
+> Palace and openEMS and 0.6 % above CST (extrapolated: 0.9 % and 0.7 %).
+> The second mode reads 10.799, 10.800 and 10.801 GHz, between Palace's
+> 10.797 and 10.806 GHz and within 0.02 % of openEMS. It is weakly excited
+> and not cleanly identified (a fitted Q of about 500 in a lossless box), and
+> it may be the pair Palace finds 9 MHz apart, which this census cannot
+> report as two modes because it merges poles closer than 0.2 % (about
+> 22 MHz); this agreement is diagnostic. Script:
+> `validation/crossval/patch_xband/rfx_tier1_shielded.py`. The radiating
+> (Tier-2) rfx rows have not been re-measured.
 
 Campaigns: 2026-07-04 → 2026-07-07 (rfx / openEMS / Palace), 2026-07-12 (CST,
 run independently within REMI Lab from the dimensional specification below,
@@ -59,8 +74,9 @@ The study deliberately separates **geometry fidelity** from **feed modeling**:
 | openEMS | FDTD ring-down | 9.194 | 10.799 |
 | Palace | FEM eigenmode | 9.199 | 10.797 / 10.806 |
 | CST | eigenmode solver | 9.221 | 10.777 |
+| rfx, December 2026 (98 µm, edge-offset mesh) | FDTD + matrix pencil | 9.278 | 10.801 |
 
-**Four-solver spread: 1.0 %.** Known systematic residuals: CST's adaptive
+**Four-solver spread (July 2026 rows): 1.0 %.** Known systematic residuals: CST's adaptive
 mesh was still rising ≈ +0.6 %/pass at pass 5, and CST alone modeled the
 metal at its physical t = 35 µm (the others use sheet/one-cell metal) — both
 push CST slightly high and account for its position at the top of the band.
@@ -91,27 +107,25 @@ non-comparable across solvers wherever loss models differ).
 the paper's Fig. 2) for a **configuration** reason that is clean: its record was
 produced with a pre-correction `LossTan = 1e-3` setting. Palace corroborates the
 study at the shielded tier, where the same mesh's eigenmode agrees with the FDTD
-legs at 9.199 GHz.
+runs at 9.199 GHz.
 
-The leg also used a tight (~10 mm) radiation box with a first-order absorbing
+The Palace run also used a tight (~10 mm) radiation box with a first-order absorbing
 boundary, and an earlier reading of this campaign made that the explanation for
 its low dip. **The CST port swap demoted it**: the same downshift-and-deepen is
 produced inside CST alone by changing only the feed model, so the ABC is at most
-a secondary term, not the cause (falsification ledger, row
-`level2-radiating-s11`). The exclusion stands on the loss-model setting; do not
-cite the ABC as the reason.
+a secondary term, not the cause. The exclusion stands on the loss-model setting;
+do not cite the ABC as the reason.
 
-**Excluded rfx leg.** An rfx dx = 98.5 µm refinement leg exists but shows
+**Excluded rfx run.** An rfx dx = 98.5 µm refinement run exists but shows
 max\|S11\| = 1.3579 — an unresolved fine-mesh passivity violation. Recorded, not
 hidden, and must not be used in comparisons.
 
 ## 5. Data and reproduction
 
-- **Scripts, falsification ledger, evidence** (including both CST Touchstone
-  files, `cst_s11_{waveguide,discrete}_port_t35um_hw260712.s1p`): this
-  repository, branch `research/calibration-inverse`, under
-  `scripts/research/calibration/crossval/` (start with `verdicts.json` and
-  `REPRODUCE.md`).
+- **Campaign scripts and evidence** (including both
+  CST Touchstone files) are not part of this repository. The current rfx
+  Tier-1 numbers reproduce from
+  `validation/crossval/patch_xband/rfx_tier1_shielded.py`.
 - **Figure-source copies** used by the paper's Fig. 2 ship with the paper's
   figure script (`figures/generate_patch4solver_figure.py` +
   `figures/data/patch4solver/` in the paper repository).

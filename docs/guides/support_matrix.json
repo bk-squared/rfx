@@ -29,7 +29,10 @@
         "conductive",
         "validated_dispersive_subsets"
       ],
-      "sparameter_contract": "docs/guides/sparameter_support_matrix.json"
+      "sparameter_contract": "docs/guides/sparameter_support_matrix.json",
+      "evidence_limits": {
+        "edge_fed_patch_resonance": "The regression checks the isolated TM010 offset from the Balanis estimate on the realized grid. The quoted openEMS frequency is for the isolated patch. Fed-mode identification and feed shift are expected failures (#1512). No edge-fed accuracy verdict (tests/locks/test_patch_edgefed_resonance_harminv.py)."
+      }
     },
     "nonuniform_mesh": {
       "status": "limited_by_feature",
@@ -66,7 +69,7 @@
         },
         "waveguide_port": {
           "status": "experimental",
-          "limits": "experimental single-mode normalize=True or normalize='flux'; a passed Palace magnitude comparison covers normalize='flux', graded-dy ratio 2, WR-90 empty/PEC-short/dielectric-slab cases, and 8.2--12.4 GHz; other profiles, bands, phase, modes, and junctions are unvalidated; eps_override and sigma_override AD are available only for normalize='flux', but only eps_override has a nonuniform AD-vs-FD regression test"
+          "limits": "Single-mode normalize=True and normalize='flux' run. The WR-90 thru, PEC short and slab battery compares s_driven and flux with closed forms on three graded meshes over 8.4–11.6 GHz. The older graded-dy analytic and Palace replays were removed (#1388) and provide no current evidence. Other profiles, bands and junctions remain experimental. eps_override and sigma_override AD are available only for normalize='flux', but only eps_override has a nonuniform AD-vs-FD regression test"
         },
         "lumped_rlc": {
           "status": "limited",
@@ -78,7 +81,7 @@
         },
         "msl_s_matrix": {
           "status": "experimental",
-          "limits": "experimental for mode='laplace'/'uniform' with internal settled-S11 coverage only; mode='eigenmode' hard_fail"
+          "limits": "Experimental for mode='laplace' or mode='uniform'. The 254 µm substrate notch comparison does not cover the 300 µm chain battery. See the S-parameter contract for the individual checks. The eigenmode path is refused."
         },
         "coaxial_port": {
           "status": "unsupported",

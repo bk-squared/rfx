@@ -16,6 +16,7 @@ from __future__ import annotations
 import argparse
 import ast
 import hashlib
+import io
 import json
 import sys
 import subprocess
@@ -23,7 +24,7 @@ from functools import lru_cache
 from pathlib import Path
 from collections.abc import Iterable, Sequence
 
-from changed_paths import is_code_path, is_test_file, normalize
+from changed_paths import is_code_path, is_pytest_file, is_test_file, normalize
 
 
 def _candidates(tree: ast.AST) -> set[tuple[str, bool]]:
@@ -97,6 +98,20 @@ def literal_paths(source: str, root: Path, changed: Iterable[str] = ()) -> set[s
     return {path for path, _ in _literal_paths(_candidates(ast.parse(source)), root, set(changed))}
 
 
+def _imports(tree: ast.AST, module: str) -> set[str]:
+    imports = set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            imports.update(alias.name for alias in node.names)
+        elif isinstance(node, ast.ImportFrom):
+            base = node.module or ""
+            if node.level:
+                base = ".".join(module.split(".")[:-node.level] + ([base] if base else []))
+            imports.add(base)
+            imports.update((base + "." if base else "") + alias.name for alias in node.names)
+    return imports
+
+
 @lru_cache(maxsize=None)
 def _scan(root: Path):
     """Cache candidates and module imports once per repository root."""
@@ -110,16 +125,7 @@ def _scan(root: Path):
         module = relative[:-3].replace("/", ".")
         modules.setdefault(module.removesuffix(".__init__"), set()).add(relative)
         modules.setdefault(file.stem, set()).add(relative)
-        imports = set()
-        for node in ast.walk(tree):
-            if isinstance(node, ast.Import):
-                imports.update(alias.name for alias in node.names)
-            elif isinstance(node, ast.ImportFrom):
-                base = node.module or ""
-                if node.level:
-                    base = ".".join(module.split(".")[:-node.level] + ([base] if base else []))
-                imports.add(base)
-                imports.update((base + "." if base else "") + alias.name for alias in node.names)
+        imports = _imports(tree, module)
         entries[relative] = (_candidates(tree), imports, file.name.startswith("test_"))
     return {
         file: (candidates, {target for name in imports for target in modules.get(name, ())}, test)
@@ -142,7 +148,7 @@ def select_tests(paths: Iterable[str], root: Path) -> list[str]:
         if propagated <= matched:
             break
         matched.update(propagated)
-    return sorted(file for file in matched if entries[file][2])
+    return sorted(file for file in matched if is_pytest_file(file))
 
 
 def _dynamic_existence_check(tree: ast.AST) -> bool:
@@ -257,7 +263,7 @@ def select_contracts(paths: Iterable[str], root: Path) -> list[str] | None:
     selected = []
     for name in inventory:
         file = root / name
-        if not (file.name.startswith("test_") or file.name.endswith("_test.py")):
+        if not is_pytest_file(name):
             continue
         if name in readers and targets.isdisjoint(readers[name]):
             if all(matches(path, blob) for path, blob in dependencies[name].items()):
@@ -274,23 +280,50 @@ def select_contracts(paths: Iterable[str], root: Path) -> list[str] | None:
     return sorted(selected)
 
 
+def _test_sources(root: Path, head: str | None):
+    """Read the requested revision in one batch, including tests outside contracts."""
+    if not head:
+        for file in (root / "tests").rglob("*.py"):
+            name = file.relative_to(root).as_posix()
+            if is_pytest_file(name) and file.is_file():
+                yield name, file.read_bytes()
+        return
+    tree = subprocess.check_output(["git", "ls-tree", "-r", "-z", head, "--", "tests/"], cwd=root)
+    entries = []
+    for record in tree.split(b"\0"):
+        if record:
+            meta, raw_path = record.split(b"\t", 1)
+            path = raw_path.decode()
+            _, kind, oid = meta.split()
+            if kind == b"blob" and is_pytest_file(path):
+                entries.append((path, oid))
+    objects = io.BytesIO(subprocess.check_output(
+        ["git", "cat-file", "--batch"], cwd=root, input=b"".join(oid + b"\n" for _, oid in entries),
+    ))
+    for name, oid in entries:
+        header = objects.readline().split()
+        if header[:2] != [oid, b"blob"]:
+            raise ValueError(f"Missing test source for {name}")
+        source = objects.read(int(header[2]))
+        if objects.read(1) != b"\n":
+            raise ValueError(f"Incomplete test source for {name}")
+        yield name, source
+
+
 def select_test_only(paths: Iterable[str], root: Path, head: str | None = None) -> list[str]:
+    """Select surviving changes, their direct test importers and literal contract readers."""
     changed = {normalize(path) for path in paths if is_test_file(path)}
-    if head:
-        files = set(subprocess.check_output(
-            ["git", "ls-tree", "-r", "--name-only", "-z", head], cwd=root, text=True,
-        ).split("\0"))
-        def source(path):
-            return subprocess.check_output(["git", "show", f"{head}:{path}"], cwd=root, text=True)
-    else:
-        files = {file.relative_to(root).as_posix() for file in (root / "tests").rglob("*.py")}
-        def source(path):
-            return (root / path).read_text(encoding="utf-8")
-    selected = changed & files
-    for file in sorted(files):
-        if not file.startswith("tests/contracts/") or not is_test_file(file):
+    modules = {path[:-3].replace("/", ".") for path in changed}
+    modules.update(Path(path).stem for path in changed)
+    selected = set()
+    for file, source in _test_sources(root, head):
+        tree = ast.parse(source, filename=file)
+        if file in changed or modules & _imports(tree, file[:-3].replace("/", ".")):
+            selected.add(file)
             continue
-        readers = _literal_paths(_candidates(ast.parse(source(file))), root, changed, True)
+        if not file.startswith("tests/contracts/"):
+            continue
+        readers = _literal_paths(_candidates(tree), root, changed, True)
         if any(path == reader or directory and path.startswith(reader + "/")
                for reader, directory in readers for path in changed):
             selected.add(file)

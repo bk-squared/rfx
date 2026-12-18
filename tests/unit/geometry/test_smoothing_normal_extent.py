@@ -1,9 +1,10 @@
 """Flat eps_r=4 slab: independent Yee averaging-cell fill fractions.
 
-FACT: f = clip(0.5 - signed_distance/L, 0, 1); eps_normal =
+The sample-centred fill is f = clip(0.5 - signed_distance/L, 0, 1).
+The effective permittivities are eps_normal =
 1/(f/4 + 1-f), eps_tangent = 4*f + 1-f. L is primal along the
-component and dual across it. Host float64 tolerance: 1e-12 absolute;
-traced float64 tolerance: 1e-12 absolute. Cubic float32 is bit-identical
+component and dual across it. The host and traced float64 tolerances
+are both 1e-12 absolute. Cubic float32 is bit-identical
 with the closed-form scalar-dx result on main (no stored oracle).
 """
 import warnings

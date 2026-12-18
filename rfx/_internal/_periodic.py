@@ -237,7 +237,8 @@ def _sdf_image_ranges(grid, shape, *, padding=None):
 
 
 def periodic_sdf(grid, shape, coords, sdf_fn, *, xp, normal_fn=None,
-                 return_image=False, exclude_image=None, exclude_where=False):
+                 return_image=False, exclude_image=None, exclude_where=False,
+                 contact_fn=None):
     """Minimum signed distance over fill images, with the winning normal.
 
     Images are reduced one axis at a time; only base-grid arrays are held.
@@ -249,13 +250,21 @@ def periodic_sdf(grid, shape, coords, sdf_fn, *, xp, normal_fn=None,
     The non-periodic call is exactly the original SDF/normal evaluation.
     Optionally retain the winning image's coordinate-shift indices. Outside
     media lookup can exclude that image at selected samples before folding.
+    Pass the recursive step explicitly so a closure cycle cannot retain the slab's contact cache.
     """
     images = _sdf_image_ranges(grid, shape)
 
-    def fold(axis, values, image):
+    def fold(recurse, axis, values, image):
         if axis == 3:
-            distance = sdf_fn(*values, shape, xp=xp)
-            normal = None if normal_fn is None else normal_fn(*values, shape, xp=xp)
+            contact = None if contact_fn is None else contact_fn(shape, image)
+
+            def sample(hit):
+                kwargs = {} if hit is None else {'contact': hit}
+                distance = sdf_fn(*values, shape, xp=xp, **kwargs)
+                normal = None if normal_fn is None else normal_fn(*values, shape, xp=xp, **kwargs)
+                return distance, normal
+
+            distance, normal = sample(None) if contact is None else contact.apply(sample)
             if exclude_image is not None:
                 excluded = exclude_where
                 for k, source in zip(image, exclude_image):
@@ -267,7 +276,7 @@ def periodic_sdf(grid, shape, coords, sdf_fn, *, xp, normal_fn=None,
             shifted = list(values)
             if k:
                 shifted[axis] = coords[axis] + k * float(grid.domain[axis])
-            distance, candidate, candidate_image = fold(axis + 1, shifted, image + (k,))
+            distance, candidate, candidate_image = recurse(recurse, axis + 1, shifted, image + (k,))
             if best is None:
                 best, normal, winner = distance, candidate, candidate_image
             else:
@@ -280,7 +289,7 @@ def periodic_sdf(grid, shape, coords, sdf_fn, *, xp, normal_fn=None,
                                    for n, old in zip(candidate, normal))
                 best = xp.minimum(best, distance)
         return best, normal, winner
-    distance, normal, image = fold(0, coords, ())
+    distance, normal, image = fold(fold, 0, coords, ())
     if return_image:
         return (distance, image) if normal_fn is None else (distance, normal, image)
     return distance if normal_fn is None else (distance, normal)

@@ -1,5 +1,7 @@
 """Stage-1 node tensors and the Werner--Bauer--Cary triplet mean."""
 from dataclasses import dataclass
+from functools import partial
+from typing import NamedTuple
 
 import jax
 import jax.numpy as jnp
@@ -65,7 +67,7 @@ def node_metrics(grid):
 
 
 def _union(xp, grid, shapes, coords, *, distance=False, fill_length=None,
-           normal_source=False):
+           normal_source=False, record=None, contact_fn=None):
     from rfx._internal._periodic import periodic_sdf
 
     from rfx.model.realization_integrals import host_owner
@@ -73,8 +75,9 @@ def _union(xp, grid, shapes, coords, *, distance=False, fill_length=None,
     for shape_index, shape in enumerate(shapes):
         sdf, ns, image = periodic_sdf(
             grid, shape, coords, smooth._get_sdf_fn(shape), xp=xp,
-            normal_fn=smooth._grid_normal_fn(grid, shape), return_image=True)
-        if union is None:
+            normal_fn=smooth._grid_normal_fn(grid, shape), return_image=True,
+            contact_fn=contact_fn)
+        if union is None or normal is None:
             owner = host_owner(sdf) if distance else None
             union, nearest, normal = sdf, xp.abs(sdf), ns
             best_s = sdf
@@ -95,7 +98,7 @@ def _union(xp, grid, shapes, coords, *, distance=False, fill_length=None,
     result = (xp.clip(0.5 - union / h, 0.0, 1.0), normal)
     if distance:
         from rfx.model.realization_integrals import capture
-        capture(grid, shapes, result[0], owner, 3)
+        (capture if record is None else record)(grid, shapes, result[0], owner, 3)
         distance_result = result + (union,)
         return distance_result + (source, source_image, best_s) if normal_source else distance_result
     return result + (source, source_image, best_s) if normal_source else result
@@ -105,6 +108,14 @@ def _next(xp, a, axis, periodic):
     if periodic[axis]:
         return xp.roll(a, -1, axis)
     return xp.take(a, xp.minimum(xp.arange(a.shape[axis]) + 1, a.shape[axis] - 1), axis)
+
+
+class _NodeInputs(NamedTuple):
+    lengths: tuple | None
+    fill_length: tuple | None
+    samples: dict
+    mid_length: dict | None
+    pad: np.ndarray
 
 
 def compute_node_tensor_eps(grid, shapes, background_eps=1.0, *, field_dtype=None,
@@ -118,25 +129,27 @@ def compute_node_tensor_eps(grid, shapes, background_eps=1.0, *, field_dtype=Non
     from rfx.geometry.rasterize_grid import (
         coords_from_uniform_grid, coords_from_nonuniform_grid, centres_from_nonuniform_grid,
     )
-    from rfx.geometry.triplet_tensor import (
-        SIGNS, build_triplets, coefficients, matrices, triplet_weights,
-    )
+    from rfx.geometry._smoothing_slabs import slab_width
     from rfx.model.graded_grid import NonUniformGrid
-    from rfx.geometry.box_content import apply_box_scope, box_scope
+    from rfx.geometry.box_content import box_scope
 
     graded = isinstance(grid, NonUniformGrid)
     coords = coords_from_nonuniform_grid(grid) if graded else coords_from_uniform_grid(grid)
     lengths, fill_length = node_metrics(grid) if graded else (None, None)
-    cell_lengths = fill_length if graded else (uniform_cell(grid),)
+    cell_lengths = fill_length if fill_length is not None else (uniform_cell(grid),)
     masks = smooth._fallback_masks([s for s, _ in shapes], lambda s: smooth._material_fallback_mask(s, grid))
     host = smooth._host_path(*coords[:3], *cell_lengths, background_eps,
                             *(e for _, e in shapes),
                             *(p for s, _ in shapes for p in smooth._shape_parameters(s)),
                             *masks.values())
     xp = np if host else jnp
-    scope = box_scope(grid, shapes, coords, lengths, background_eps, masks, host=host)
+    width = slab_width(grid.shape) if host else None
+    split = width is not None and width < grid.shape[0]
+    if not split:
+        scope = box_scope(grid, shapes, coords, lengths, background_eps, masks, host=host)
     field_dtype = jnp.float32 if field_dtype is None else field_dtype
     acc_dtype = np.float64 if host else field_dtype
+    centres = None
     if graded:
         centres = centres_from_nonuniform_grid(grid, coords)
         nodes_1d = [xp.asarray(a).reshape(tuple(len(a) if b == axis else 1 for b in range(3)))
@@ -146,73 +159,9 @@ def compute_node_tensor_eps(grid, shapes, background_eps=1.0, *, field_dtype=Non
         samples = {name: tuple(centres_1d[b] if b == a else nodes_1d[b] for b in range(3))
                    for a, name in enumerate(('ex', 'ey', 'ez'))}
         mid_length = smooth._yee_cell_extents(lengths)
-        midpoint = smooth._kottke_smooth(
-            xp, shapes, samples, mid_length,
-            tuple(xp.full(grid.shape, background_eps, dtype=acc_dtype) for _ in range(3)),
-            masks, grid=grid, nominal_h_max=nominal_h_max)
     else:
-        midpoint = smooth._smoothed_eps_uniform(
-            xp, grid, coords, shapes, background_eps, masks, nominal_h_max=nominal_h_max, dtype=field_dtype)
         samples = smooth._uniform_sample_coords(xp, coords, uniform_cell(grid))
         mid_length = None
-    x, y, z = (xp.asarray(a, dtype=acc_dtype) for a in coords[:3])
-    nodes = (x[:, None, None], y[None, :, None], z[None, None, :])
-    xi = [xp.full(grid.shape, 1.0 / background_eps, dtype=acc_dtype) for _ in range(3)]
-    xi += [xp.zeros(grid.shape, dtype=acc_dtype) for _ in range(3)]
-    triplets = xp.broadcast_to(matrices(xp, xi), (8,) + grid.shape + (3, 3))
-    guard_count = xp.asarray(0, dtype=xp.int32)
-    bulk = xp.ones(grid.shape, dtype=bool)
-    mid_bulk = [bulk.copy() for _ in range(3)]
-    groups = smooth._medium_groups(shapes, grid, nominal_h_max=nominal_h_max)
-    for key, (eps, group) in groups.items():
-        for shape in group:
-            if smooth._has_sdf(shape):
-                continue
-            mask = masks[id(shape)]
-            if mask is None:
-                continue
-            xi = [xp.where(mask, 1.0 / eps if i < 3 else 0.0, a) for i, a in enumerate(xi)]
-            triplets = xp.where(mask[None, ..., None, None], xp.eye(3) / eps, triplets)
-            bulk = xp.where(mask, True, bulk)
-        supported = [s for s in group if smooth._has_sdf(s)]
-        if not supported:
-            continue
-        f, ns, signed_distance, source, source_image, best_s = _union(
-            xp, grid, supported, nodes, distance=True, fill_length=fill_length,
-            normal_source=True)
-        interface = (f > 0) & (f < 1)
-        length = (smooth._normal_cell_length(xp, fill_length, ns) if graded
-                  else uniform_cell(grid))
-        pieces = smooth._outside_pieces(
-            xp, groups, key, nodes, signed_distance, ns, length,
-            background_eps, masks, grid, normal_source=source,
-            normal_image=source_image, best_s=best_s, nominal_h_max=nominal_h_max)
-        content = smooth._segment_content(xp, pieces, pieces.face, length / 2)
-        outside = content.eps
-        inv_perp = xp.where(content.single,
-                            f / eps + (1.0 - f) / (outside + 1e-30),
-                            f / eps + (1.0 - f) * content.inv)
-        inv_par = 1.0 / (f * eps + (1.0 - f) * outside + 1e-30)
-        entries = [n * n * inv_perp + (1 - n * n) * inv_par for n in ns]
-        entries += [ns[i] * ns[j] * (inv_perp - inv_par) for i, j in ((0, 1), (0, 2), (1, 2))]
-        xi = [xp.where(f >= 1, 1.0 / eps if i < 3 else 0.0,
-                       xp.where(interface, value, old))
-              for i, (value, old) in enumerate(zip(entries, xi))]
-        current, guards, touched = build_triplets(
-            xp, grid, supported, nodes, ns, eps, outside, matrices(xp, xi),
-            signed_distance=signed_distance, cell_lengths=lengths, outside_pieces=pieces)
-        triplets = xp.where(touched[..., None, None], current, triplets)
-        if scope is not None:
-            touched = touched & ~scope.replaced
-        guard_count = guard_count + xp.sum(guards & touched, dtype=xp.int32)
-        bulk = xp.where(f > 0, ~interface, bulk)
-        for axis, sample in enumerate(samples.values()):
-            fm, _ = _union(xp, grid, supported, sample,
-                           fill_length=mid_length[('ex', 'ey', 'ez')[axis]] if graded else None)
-            mid_bulk[axis] = xp.where(fm > 0, fm >= 1, mid_bulk[axis])
-    triplets = apply_box_scope(triplets, scope)
-    periodic = tuple(a in grid.periodic_axes or (a == 'z' and getattr(grid, 'is_2d', False))
-                     for a in 'xyz')
     pad = np.zeros(grid.shape, dtype=bool)
     for axis, a in enumerate('xyz'):
         for side in ('lo', 'hi'):
@@ -221,6 +170,114 @@ def compute_node_tensor_eps(grid, shapes, background_eps=1.0, *, field_dtype=Non
                 sl = [slice(None)] * 3
                 sl[axis] = slice(0, count) if side == 'lo' else slice(-count, None)
                 pad[tuple(sl)] = True
+    groups = smooth._medium_groups(shapes, grid, nominal_h_max=nominal_h_max)
+    contact_grid = partial(smooth.ContactGrid, grid, coords, centres, lengths)
+    evaluate = partial(_node_region, xp, grid, groups, masks, background_eps, nominal_h_max,
+                       acc_dtype, graded)
+    periodic = tuple(a in grid.periodic_axes or (a == 'z' and getattr(grid, 'is_2d', False))
+                     for a in 'xyz')
+    data = _NodeInputs(lengths, fill_length, samples, mid_length, pad)
+    if split:
+        return _host_nodes(grid, shapes, coords, data, background_eps, masks, field_dtype,
+                           width, evaluate, periodic, contact_grid)
+
+    def assemble(contacts):
+        return _assemble_edges(xp, periodic, lengths, pad, *evaluate(contacts, coords, data, scope),
+                               field_dtype=field_dtype)
+
+    return contact_grid().evaluate(xp, shapes, nominal_h_max, assemble, nodes=True)
+
+
+def _node_region(xp, grid, groups, masks, background_eps, nominal_h_max, acc_dtype,
+                 graded, contacts, coords, data, scope, *, region=None, owned=None,
+                 record=None):
+    from rfx.geometry.triplet_tensor import build_triplets, matrices
+    from rfx.geometry.box_content import apply_box_scope
+
+    from rfx.model.realization_integrals import capture
+
+    lengths, fill_length, samples, mid_length, pad = data
+    region_shape = pad.shape
+    background = smooth._background_arrays(xp, region_shape, background_eps, acc_dtype)
+    midpoint = smooth._kottke_region(
+        xp, groups, samples, mid_length if graded else grid.dx,
+        background, masks, grid, nominal_h_max, capture if record is None else record,
+        contacts, region)
+    x, y, z = (xp.asarray(a, dtype=acc_dtype) for a in coords[:3])
+    nodes = (x[:, None, None], y[None, :, None], z[None, None, :])
+    xi = [xp.full(region_shape, 1.0 / background_eps, dtype=acc_dtype) for _ in range(3)]
+    xi += [xp.zeros(region_shape, dtype=acc_dtype) for _ in range(3)]
+    triplets = xp.broadcast_to(matrices(xp, xi), (8,) + region_shape + (3, 3))
+    guard_count = xp.asarray(0, dtype=xp.int32)
+    bulk = xp.ones(region_shape, dtype=bool)
+    mid_bulk = [bulk.copy() for _ in range(3)]
+    for key, (eps, group) in groups.items():
+        for shape in group:
+            if smooth._has_sdf(shape):
+                continue
+            mask = masks[id(shape)]
+            if mask is None:
+                continue
+            if region is not None:
+                mask = np.broadcast_to(mask, grid.shape)[region]
+            xi = [xp.where(mask, 1.0 / eps if i < 3 else 0.0, a) for i, a in enumerate(xi)]
+            triplets = xp.where(mask[None, ..., None, None], xp.eye(3) / eps, triplets)
+            bulk = xp.where(mask, True, bulk)
+        supported = [s for s in group if smooth._has_sdf(s)]
+        if not supported:
+            continue
+        f, ns, signed_distance, source, source_image, best_s = _union(
+            xp, grid, supported, nodes, distance=True, fill_length=fill_length,
+            normal_source=True, record=record,
+            contact_fn=None if contacts is None else partial(contacts.contact, None))
+        interface = (f > 0) & (f < 1)
+        length = (smooth._normal_cell_length(xp, fill_length, ns) if graded
+                  else uniform_cell(grid))
+        pieces = smooth._outside_pieces(
+            xp, groups, key, nodes, signed_distance, ns, length,
+            background_eps, masks, grid, normal_source=source,
+            normal_image=source_image, best_s=best_s, nominal_h_max=nominal_h_max,
+            contacts=contacts)
+        content, series = smooth._support_content(
+            xp, pieces, pieces.face, length / 2, mixture=(f, eps, None))
+        outside = content.eps
+        inv_perp = xp.where(content.single,
+                            f / eps + (1.0 - f) / (outside + 1e-30),
+                            f / eps + (1.0 - f) * content.inv)
+        inv_par = 1.0 / (f * eps + (1.0 - f) * outside + 1e-30)
+        entries = [n * n * inv_perp + (1 - n * n) * inv_par for n in ns]
+        for a, (hit, inv) in series.items():
+            entries[a] = xp.where(hit, inv, entries[a])
+        entries += [ns[i] * ns[j] * (inv_perp - inv_par) for i, j in ((0, 1), (0, 2), (1, 2))]
+        xi = [xp.where(f >= 1, 1.0 / eps if i < 3 else 0.0,
+                       xp.where(interface, value, old))
+              for i, (value, old) in enumerate(zip(entries, xi))]
+        current, guards, touched = build_triplets(
+            xp, grid, supported, nodes, ns, eps, outside, matrices(xp, xi),
+            signed_distance=signed_distance, cell_lengths=lengths, outside_pieces=pieces)
+        del pieces
+        triplets = xp.where(touched[..., None, None], current, triplets)
+        if scope is not None:
+            touched = touched & ~scope.replaced
+        counted = guards & touched
+        if region is not None:
+            counted = counted[:, :owned]
+        guard_count = guard_count + xp.sum(counted, dtype=xp.int32)
+        bulk = xp.where(f > 0, ~interface, bulk)
+        for axis, sample in enumerate(samples.values()):
+            fm, _ = _union(xp, grid, supported, sample,
+                           fill_length=mid_length[('ex', 'ey', 'ez')[axis]] if graded else None,
+                           contact_fn=None if contacts is None else partial(contacts.contact, axis))
+            mid_bulk[axis] = xp.where(fm > 0, fm >= 1, mid_bulk[axis])
+    triplets = apply_box_scope(triplets, scope)
+    return xi, triplets, guard_count, mid_bulk, midpoint
+
+
+def _assemble_edges(xp, periodic, lengths, pad, xi, triplets, guard_count, mid_bulk,
+                    midpoint, *, field_dtype=None):
+    """Combine the incident triplets before narrowing the assembled operands."""
+    from rfx.geometry.triplet_tensor import SIGNS, coefficients, triplet_weights
+
     triplet_bulk = xp.all(triplets == triplets[..., :1, :1] * xp.eye(3), axis=(-2, -1))
     bulk_ends = tuple(tuple(xp.all(xp.stack([
         triplet_bulk[t] for t, signs in enumerate(SIGNS) if signs[a] == s]), axis=0)
@@ -228,13 +285,18 @@ def compute_node_tensor_eps(grid, shapes, background_eps=1.0, *, field_dtype=Non
     edge_bulk = tuple(bulk_ends[a][0] & _next(xp, bulk_ends[a][1], a, periodic)
                       & mid_bulk[a] for a in range(3))
     cross_reverse = None
-    if graded:
+    if lengths is not None:
         ends, cross, cross_reverse = coefficients(xp, triplets, triplet_weights(xp, lengths))
     else:
         ends, cross = coefficients(xp, triplets)
     diagonal = tuple(xp.where(edge_bulk[a] | pad, midpoint[a],
                              1.0 / (ends[a][0] + _next(xp, ends[a][1], a, periodic)))
                      for a in range(3))
+    if field_dtype is None:
+        return SmoothedEps(diagonal, NodeTensor(
+            tuple(xi), edge_bulk, tuple(~(b | pad) for b in edge_bulk),
+            triplets, cross, guard_count, cross_reverse=cross_reverse))
+
     def cast_arrays(arrays):
         return tuple(jnp.asarray(a, dtype=field_dtype) for a in arrays)
     return SmoothedEps(cast_arrays(diagonal), NodeTensor(
@@ -243,3 +305,53 @@ def compute_node_tensor_eps(grid, shapes, background_eps=1.0, *, field_dtype=Non
         cast_arrays((triplets,))[0], cast_arrays(cross),
         jnp.asarray(guard_count),
         cross_reverse=None if cross_reverse is None else cast_arrays(cross_reverse)))
+
+
+def _host_nodes(grid, shapes, coords, data, background_eps, masks, field_dtype,
+                width, evaluate, periodic, contact_grid):
+    """Write final-precision leaves once. Only the plus-x neighbour needs a halo."""
+    from rfx.geometry._smoothing_slabs import Slabs, cut
+    from rfx.geometry.box_content import box_scope
+
+    slabs = Slabs(grid, shapes, coords, width)
+    dtype = jax.dtypes.canonicalize_dtype(field_dtype)
+    shape = grid.shape
+    inv = 1.0 / background_eps
+    diagonal = tuple(np.full(shape, background_eps, dtype=dtype) for _ in range(3))
+    xi = tuple(np.full(shape, inv if a < 3 else 0., dtype=dtype) for a in range(6))
+    bulk = tuple(np.ones(shape, dtype=bool) for _ in range(3))
+    active = tuple(np.zeros(shape, dtype=bool) for _ in range(3))
+    triplets = np.empty((8,) + shape + (3, 3), dtype=dtype)
+    triplets[...] = np.diag([inv] * 3)
+
+    def couplings():
+        return tuple(np.zeros((2, 2) + shape, dtype=dtype) for _ in range(3))
+
+    cross = couplings()
+    reverse = None if data.lengths is None else couplings()
+    guards = np.int32(0)
+    for dest, record in slabs:
+        x = dest[0]
+        n = x.stop - x.start
+        indices = np.arange(x.start, x.stop + 1)
+        if x.stop == shape[0]:
+            indices[-1] = 0 if 'x' in grid.periodic_axes else x.stop - 1
+        region = (indices, *dest[1:])
+        lines = tuple(a[s] for a, s in zip(coords[:3], region))
+        part = cut(data, region)
+        scope = box_scope(grid, shapes, lines, part.lengths, background_eps, masks, host=True)
+        local = _assemble_edges(
+            np, periodic, part.lengths, part.pad,
+            *evaluate(contact_grid(region=region), lines, part, scope, region=region, owned=n, record=record))
+        nodes = local.nodes
+        guards += nodes.guard_count
+        for targets, values in ((diagonal, local.diagonal), (xi, nodes.xi),
+                                (bulk, nodes.bulk), (active, nodes.active),
+                                (cross, nodes.cross), (reverse, nodes.cross_reverse)):
+            if targets is not None:
+                for target, value in zip(targets, values):
+                    target[(..., *dest)] = value[..., :n, :, :]
+        triplets[(slice(None), *dest)] = nodes.triplets[:, :n]
+    slabs.finish()
+    return jax.device_put(SmoothedEps(diagonal, NodeTensor(
+        xi, bulk, active, triplets, cross, guards, cross_reverse=reverse)))

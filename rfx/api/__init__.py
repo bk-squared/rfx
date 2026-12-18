@@ -38,6 +38,7 @@ from rfx.geometry.csg import Box, Shape  # noqa: F401
 from rfx.nonuniform import NonUniformGrid  # noqa: F401
 from rfx.sources.sources import GaussianPulse, ModulatedGaussian
 from rfx.sources import tfsf_discrete_plane_wave as _discrete_plane_wave
+from rfx._declarations import simulation_state as _simulation_state
 from rfx.realized_geometry import realized_geometry as _realized_geometry_fn, RealizedGeometry
 from rfx.model import port_terminal_readback as _port_terminal_readback
 from rfx.fidelity import fidelity_report as _fidelity_report
@@ -567,6 +568,8 @@ class Simulation(
         self._geometry.append(_GeometryEntry(
             shape=shape, material_name=material))
         return self
+
+    __getstate__ = _simulation_state
 
     def realized_geometry(self) -> RealizedGeometry:
         """Return the immutable host record of this configuration's built geometry.

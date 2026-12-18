@@ -84,8 +84,11 @@ def realized_echo_bound(grid, materials, *, freqs=(), debye=None, lorentz=None,
     compensated width sums have relative error 2u+(m+2)u**2, u=eps32/2.
     Five u plus that second-order term covers sums and the 3D norm;
     D/(1-gamma) is rounded
-    upward once. tau_max is stopped and rounded upward by four ULP to cover
-    conversion, two products and division. The host requirement therefore
+    upward once. With D and g concrete the host forms 2D/(c*g) in float64 and
+    rounds it upward to float32, so an eager and a compiled program multiply
+    the same two float32 values once and give one tau_max; with D or g traced
+    the delay is formed on the device. tau_max is stopped and rounded upward
+    by four ULP to cover conversion, two products and division. The host requirement therefore
     cannot exceed the returned requirement; its margin is these stated
     errors plus the one-ULP n_max increment.
     """
@@ -170,7 +173,11 @@ def bound_on_grid(grid, n, configs=(), *, group=None):
         distance = np.asarray(np.linalg.norm(lengths), dtype=np.float64)
     if group is None:
         group = np.asarray(echo_group_factor(configs), dtype=np.float64)
-    tau = _up(2 * distance * n / (299792458.0 * group), 4)
+    if _live(distance) or _live(group):
+        tau = _up(2 * distance * n / (299792458.0 * group), 4)
+    else:
+        delay = 2 * np.asarray(distance, np.float64) / (299792458.0 * np.asarray(group, np.float64))
+        tau = _up(_outward_leaf(delay) * n, 4)
     return dict(D=_outward_leaf(distance), g=_outward_leaf(group, lower=True),
                 n_max=jax.lax.stop_gradient(jnp.asarray(n, jnp.float32)), tau_max=tau)
 
@@ -220,6 +227,49 @@ def sharded_echo_bound(sim, grid, materials, sharded_grid, mesh, *, freqs=None,
     valid = stage(np.ones(grid.shape, dtype=bool), 'pole_mask').astype(bool)
     return runner_echo_bound(sim, grid, materials, freqs=freqs,
         debye=spec(debye), lorentz=spec(lorentz), valid=valid)
+
+
+def refuse_echo_bound_under_trace():
+    """Refuse the sim= helper inside jax.jit, whatever JAX's constant-folding setting."""
+    from contextlib import nullcontext
+    from rfx.core.jax_utils import compile_time_switch, is_tracer
+    switch = compile_time_switch()
+    with switch(False) if switch is not None else nullcontext():
+        staged = is_tracer(jnp.zeros(()))
+    if staged:
+        raise NotImplementedError(
+            "echo_delay_bound(sim=) reads a concrete declaration on the host and is refused inside "
+            "jax.jit; call it outside the trace, or read the Result.settling_echo_bound that run() "
+            "or forward() attaches")
+
+
+def declared_echo_inputs(sim, grid):
+    """The declaration's volume materials, refusing a sheet or wire scene whose run builds other inputs."""
+    sheets: list = []
+    wires: list = []
+    materials, debye, lorentz, *_ = sim._assemble_materials(grid, pec_sheets=sheets, pec_wires=wires)
+    conductors = bool(sheets or wires)
+    if conductors:
+        inputs = [name for name, present in (
+            ("impedance ports", sim._port_sparameter_entries()),
+            ("waveguide ports", sim._waveguide_ports),
+            ("coaxial ports", sim._coaxial_ports),
+            ("microstrip ports", sim._msl_ports),
+            ("Floquet ports", sim._floquet_ports),
+            ("lumped RLC elements", sim._lumped_rlc),
+            ("dispersive media", debye is not None or lorentz is not None)) if present]
+        if inputs:
+            raise ValueError(
+                f"a scene with a PEC sheet or wire and {', '.join(inputs)}: the run builds inputs "
+                "to its bound that the declaration does not hold; size the record from the "
+                "Result.settling_echo_bound that run() or forward() attaches")
+        from rfx.geometry.smoothing import smoothed_shape_pairs
+        if any(not np.all(np.asarray(eps) > 0) for _, eps in smoothed_shape_pairs(sim, grid)[0]):
+            raise ValueError(
+                "a scene with a PEC sheet or wire and a smoothing shape whose eps_r is not a positive "
+                "number: a smoothed run's permittivity has no bound from the declaration; size the "
+                "record from the Result.settling_echo_bound that run() or forward() attaches")
+    return materials, debye, lorentz, conductors
 
 
 def sweep_echo_bounds(grid, materials):

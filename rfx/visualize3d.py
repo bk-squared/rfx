@@ -343,6 +343,10 @@ def _plot_field_mpl(field, grid, component, threshold, title, figsize, cmap, sca
     plt = _pyplot()
 
     nx, ny, nz = field.shape
+    if field.shape != grid.shape:
+        raise ValueError(
+            f"Field {component} has shape {field.shape}, expected grid shape {grid.shape}"
+        )
     from rfx.visualize import _slice_coords
     coords = [values * scale for values in _slice_coords(None, grid)]
     vmax = float(np.max(np.abs(field))) or 1.0
@@ -456,11 +460,12 @@ def save_field_vtk(
     Parameters
     ----------
     state : FDTDState
-    grid : Grid
+    grid : Grid or NonUniformGrid
     filename : str
         Output filename (without extension).
     components : tuple of str
-        Field components to export.
+        Field components to export. Each must have the grid shape or be a
+        flat vector of all points in VTK order (x varying fastest).
     scale : float
         Coordinate scale factor.
 
@@ -468,25 +473,38 @@ def save_field_vtk(
     -------
     str : path to the written file
     """
+    from rfx.io import _staged_output
     from rfx.visualize import _slice_coords
 
-    nx, ny, nz = grid.shape
+    shape = grid.shape
+    nx, ny, nz = shape
+    count = nx * ny * nz
+    fields = []
+    for comp in components:
+        field = np.asarray(getattr(state, comp))
+        if field.shape not in (shape, (count,)):
+            raise ValueError(
+                f"Field {comp} has shape {field.shape}, expected grid shape {shape} "
+                f"or ({count},) in VTK point order"
+            )
+        fields.append((comp, field))
+
     axes = [axis * scale for axis in _slice_coords(None, grid)]
 
     pv = _pyvista()
     if pv is not None:
         mesh = pv.RectilinearGrid(*axes)
 
-        for comp in components:
-            field = np.asarray(getattr(state, comp))
+        for comp, field in fields:
             mesh.point_data[comp] = field.ravel(order="F")
 
         out_path = f"{filename}.vtk"
-        mesh.save(out_path)
+        with _staged_output(out_path) as staged:
+            mesh.save(str(staged))
         return out_path
 
     out_path = f"{filename}.vtk"
-    with open(out_path, "w") as f:
+    with _staged_output(out_path) as staged, staged.open("w") as f:
         f.write("# vtk DataFile Version 3.0\n")
         f.write("rfx FDTD field data\n")
         f.write("ASCII\n")
@@ -497,9 +515,8 @@ def save_field_vtk(
             f.write(f"{axis_label}_COORDINATES {coords.size} float\n")
             f.write(" ".join(f"{c:.6g}" for c in coords) + "\n")
 
-        f.write(f"POINT_DATA {nx * ny * nz}\n")
-        for comp in components:
-            field = np.asarray(getattr(state, comp))
+        f.write(f"POINT_DATA {count}\n")
+        for comp, field in fields:
             f.write(f"SCALARS {comp} float 1\n")
             f.write("LOOKUP_TABLE default\n")
             for val in field.ravel(order="F"):
@@ -536,14 +553,19 @@ def save_screenshot(
     -------
     str : path to saved image
     """
+    from rfx.io import _staged_output
+
     fig = plot_geometry_3d(sim, figsize=figsize, scale=scale,
                            backend="matplotlib")
-    if state is not None:
-        field = np.asarray(getattr(state, component))
-        _plot_field_mpl(field, sim._build_realized_grid(), component, 0.1,
-                        None, figsize, "RdBu_r", scale, "mm", figure=fig)
+    try:
+        if state is not None:
+            field = np.asarray(getattr(state, component))
+            _plot_field_mpl(field, sim._build_realized_grid(), component, 0.1,
+                            None, figsize, "RdBu_r", scale, "mm", figure=fig)
 
-    out_path = f"{filename}.png"
-    fig.savefig(out_path, dpi=dpi, bbox_inches="tight")
-    _pyplot().close(fig)
-    return out_path
+        out_path = f"{filename}.png"
+        with _staged_output(out_path) as staged:
+            fig.savefig(str(staged), dpi=dpi, bbox_inches="tight")
+        return out_path
+    finally:
+        _pyplot().close(fig)

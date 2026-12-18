@@ -10,3 +10,5 @@ Remaining files:
 - `comparators/spectral_features.py` estimates sub-bin spectral extrema.
 - `_issue812_phase_identity/regate_evidence.json` is a frozen phase-witness record.
 - `palace/` contains the patch mesh generator and FEM configurations; see `palace/README.md`.
+- `patch_xband/rfx_tier1_shielded.py` solves the shielded Tier-1 resonances of the X-band
+  patch record, `docs/crossval/patch_xband_4solver.md`.
