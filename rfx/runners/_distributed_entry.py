@@ -76,7 +76,8 @@ def execute_distributed(self, *, plan, _solve_assembly, _diagnostics,
         )
     from rfx.api._dispatch import _staged_by_an_outer_trace
     from rfx.core.jax_utils import _REGION
-    if (plan.lane != "run_distributed_nu" and compute_s_params
+    _graded = plan.lane == "run_distributed_nu"
+    if (not _graded and compute_s_params
             and (_REGION.get() is not None or _staged_by_an_outer_trace())):
         if _forward_port_s11:
             raise NotImplementedError(
@@ -89,17 +90,20 @@ def execute_distributed(self, *, plan, _solve_assembly, _diagnostics,
             "(or another JAX trace that stages it): the S-parameters are measured from a second "
             "multi-device run outside the trace. Pass compute_s_params=False for the fields and "
             "probe records, call run() directly, or run on one device (omit devices=).")
+    _dist_ports = [pe for pe in self._ports if pe.is_port]
+    _single_wire = len(_dist_ports) == 1 and _dist_ports[0].extent is not None
+    if _graded or (compute_s_params and _single_wire):
+        if _single_wire:
+            path = f"{'graded' if _graded else 'uniform'} single-wire-port S-parameter"
+            reason = "this lane reads S11 from the main run's wire-port record"
+        else:
+            path = "graded multi-device S-parameter"
+            reason = "this lane reads S-parameters from the main run's port record of length n_steps"
+        self._refuse_unsupported_run_kwargs(
+            path, {"s_param_n_steps": self._s_param_n_steps_off_record(
+                s_param_n_steps, n_steps, until_decay)},
+            instead=None, reason_overrides={"s_param_n_steps": reason})
     if compute_s_params:
-        _dist_ports = [pe for pe in self._ports if pe.is_port]
-        if len(_dist_ports) == 1 and _dist_ports[0].extent is not None:
-            _graded = plan.lane == "run_distributed_nu"
-            self._refuse_unsupported_run_kwargs(
-                f"{'graded' if _graded else 'uniform'} single-wire-port S-parameter", {
-                    "s_param_n_steps": self._s_param_n_steps_off_record(
-                        s_param_n_steps, n_steps, until_decay),
-                }, instead=None,
-                reason_overrides={"s_param_n_steps":
-                    "this lane reads S11 from the main run's wire-port record"})
         from rfx.probes.sparam_driver import refuse_distributed_lumped_s_pmc
         refuse_distributed_lumped_s_pmc(self, entry=entry)
 
@@ -118,7 +122,7 @@ def execute_distributed(self, *, plan, _solve_assembly, _diagnostics,
     from rfx.runners._admission import admit_run_s_matrix
     admit_run_s_matrix(self, compute_s_params=compute_s_params,
                        conformal_pec=conformal_pec, distributed=True)
-    if plan.lane == "run_distributed_nu":
+    if _graded:
         if (compute_s_params is not False
                 and any(p.impedance > 0 for p in self._ports)):
             from rfx.runners._admission import require_isolated_s_drive
@@ -176,7 +180,7 @@ def execute_distributed(self, *, plan, _solve_assembly, _diagnostics,
             snapshot=snapshot,
             s_param_freqs=s_param_freqs, compute_s_params=compute_s_params,
         )
-    if compute_s_params and not _forward_port_s11 and plan.lane != "run_distributed_nu":
+    if compute_s_params and not _forward_port_s11 and not _graded:
         from rfx.measurement.port_s import main_record_port_s
         main_s = main_record_port_s(
             self, _res, compute_s_params=compute_s_params,
@@ -194,8 +198,7 @@ def execute_distributed(self, *, plan, _solve_assembly, _diagnostics,
                 self, s_param_freqs, skip_preflight=True,
                 n_steps=s_param_n_steps if s_param_n_steps is not None else n_steps,
                 devices=devices,
-                **({"_main_wire_record": True} if len(_dist_ports) == 1
-                   and _dist_ports[0].extent is not None else {}),
+                **({"_main_wire_record": True} if _single_wire else {}),
                 **({"_forward_port_s11": True} if _forward_port_s11 else {}),
             )
             _res = _res._replace(s_params=_s_params, freqs=np.asarray(s_param_freqs))
