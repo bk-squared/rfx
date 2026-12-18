@@ -82,7 +82,7 @@ against a longer run ([Checking a gradient](/rfx/check/gradients/)).
 | | `run()` | `forward()` |
 |---|---|---|
 | returns | `Result`: `time_series`, `s_params` and `freqs`, `dft_planes`, `flux_monitors`, far-field data, `waveguide_ports` and `waveguide_sparams`, `snapshots`, `settling_witness`, `state`, `ringdown` | `ForwardResult`: the same records (`time_series`, `s_params` and `freqs`, `dft_planes`, `flux_monitors`, far-field data, `waveguide_ports` and `waveguide_sparams`, `snapshots`, `snapshot_axes`, `ringdown`), with `settling_db` / `settling_witness` computed once the arrays are concrete; no `state` |
-| differentiable | on one device, under `jax.grad`, `jax.jit` and `jax.vmap`, when a material value in the declaration (such as `eps_r` or `sigma`) or a source amplitude is traced. A shape's size or position is never a gradient input: a gradient with respect to it raises. Without a gradient, `jax.jit` and `jax.vmap` accept a traced radius or height of a dielectric `Sphere` or `Cylinder`; a traced `Box` corner or PEC `Sphere` radius is refused. `run()` takes no override or design arguments, and `report_every` raises under a transform | yes, with respect to `eps_override`, `sigma_override`, `pec_occupancy_override` and the design box (`design_box`, `design_eps_override`, `design_sigma_override`) on either mesh on one device; `design_occupancy_override`, `rlc_values_override` and `mu_r_override` on a uniform mesh on one device; a graded mesh over several devices takes the permittivity, conductivity and PEC overrides |
+| differentiable | on one device, under `jax.grad`, `jax.jit` and `jax.vmap`, when a material value in the declaration (such as `eps_r` or `sigma`) or a source amplitude is traced. A shape's size or position is never a gradient input: a gradient with respect to it raises. Without a gradient, `jax.jit` and `jax.vmap` accept a traced radius or height of a dielectric `Sphere` or `Cylinder`; a traced `Box` corner or PEC `Sphere` radius is refused. `run()` takes no override or design arguments, and `report_every` raises under a transform | yes, with respect to `eps_override`, `sigma_override`, `pec_occupancy_override` and the design box (`design_box`, `design_eps_override`, `design_sigma_override`) on either mesh on one device; `design_occupancy_override`, `rlc_values_override` and `mu_r_override` on a uniform mesh on one device; both meshes over several devices take whole-grid permittivity, conductivity and PEC overrides |
 | S-parameters | the S-matrix of the lumped and wire ports (`add_port`) at `s_param_freqs`, default 50 points from `freq_max/10` to `freq_max`; a waveguide port gives `waveguide_sparams`. On a graded mesh, without an S argument, lumped S is formed only for lumped ports with exactly one driven; otherwise S is `None` | with `port_s11_freqs`: `s_params` of shape (ports, ports, frequencies) with the driven port's column filled and the others NaN, one driven port per run; that column equals `run()`'s S |
 | stops on decay | `until_decay=` | no: a fixed number of steps |
 | progress, snapshots | `report_every=`, `snapshot=` | `snapshot=` |
@@ -110,8 +110,9 @@ Where the two calls still differ:
 - `forward()` refuses `add_refinement`.
 - `run()` forms S by default; `forward()` forms the driven port's column, and
   only when `port_s11_freqs` is given.
-- `forward(distributed=True)` on a uniform mesh runs the declared model as it
-  is: it refuses override and design arguments, checkpoint arguments,
+- On either mesh, `forward(distributed=True)` accepts whole-grid permittivity,
+  conductivity, Boolean PEC mask and relaxed PEC occupancy arrays. It refuses
+  permeability overrides, design boxes and RLC overrides. A uniform mesh also refuses checkpoint arguments,
   `n_warmup`, `emit_time_series=False`, port S inside an enclosing `jax.jit`
   and a gradient through its port S.
 
@@ -196,7 +197,7 @@ finds them equal for every combination both calls accept
 | `precision="float64"` outside `jax.enable_x64()` | all | build and run inside the block |
 | `precision="float64"` | multi-device, subgridded | one device, on a uniform or graded mesh |
 | `until_decay` | multi-device, subgridded, a graded mesh with closed boundaries, a plane wave at an angle | `n_steps` |
-| `forward(distributed=True)` with override or design arguments, checkpoint arguments, `n_warmup`, `emit_time_series=False`, port S inside `jax.jit`, or with a gradient through port S | multi-device on a uniform mesh | one device, or a graded mesh with `distributed=True` for the permittivity, conductivity and PEC overrides |
+| `forward(distributed=True)` with checkpoint arguments, `n_warmup`, `emit_time_series=False`, port S inside `jax.jit`, or with a gradient through port S | multi-device on a uniform mesh | one device |
 | conformal PEC (`Boundary(conformal=True)`, or `run(conformal_pec=True)`) | graded mesh, multi-device, subgridded | a uniform mesh on one device |
 | `snapshot=...` | subgridded, an oblique plane wave on the Bloch path | a fixed-length run on one device without an oblique Bloch wave |
 | `add_refinement` without `validation="research"` or `"off"` | uniform mesh, `run()` | a graded mesh |

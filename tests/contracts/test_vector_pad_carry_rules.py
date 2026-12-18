@@ -120,6 +120,8 @@ INVARIANT_RULES = {
     'waveguide_table': ('pass', ''),
     'coax_table': ('pass', ''),
     'coax_freqs': ('pass', ''),
+    'curl_dx': ('unpadded path',
+                'slab_wrap_uniform.wrap_uniform supplies the local CPU divisor only on unpadded slabs'),
     'owns_x': ('unpadded path',
                'slab_setup.finish and slab_wrap.split; make_uniform_step refuses a padded slab step'),
     'cpml_x': ('unpadded path',

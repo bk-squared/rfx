@@ -1661,16 +1661,20 @@ def test_accepts_the_same_structures_one_cell_further_in():
     assert res.current_moment_data is not None
 
 
-def test_refuses_a_traced_whole_grid_override():
+@pytest.mark.parametrize("distributed", [False, True])
+def test_refuses_a_traced_whole_grid_override(distributed):
     """A traced ``eps_override`` could put material anywhere; a design box is
     the way to hand a design variable in (the gradient test above uses one)."""
+    if distributed and len(jax.devices()) < 2:
+        pytest.skip("needs two devices")
+    options = dict(distributed=True, devices=jax.devices()[:2]) if distributed else {}
     sim = _guard_sim()
     shape = sim._build_grid().shape
 
     def f(a):
         eps = jnp.ones(shape) + a * jnp.zeros(shape).at[12, 12, 12].set(1.0)
         return jnp.sum(sim.forward(eps_override=eps, n_steps=4,
-                                   skip_preflight=True).time_series)
+                                   skip_preflight=True, **options).time_series)
 
     with pytest.raises(NotImplementedError, match="traced whole-grid"):
         jax.grad(f)(1.0)

@@ -80,11 +80,12 @@ What to know:
   `port_s11_freqs`, DFT planes, flux, the far field and current moments, and
   differentiates them with respect to the permittivity, conductivity and PEC
   overrides.
-- On a uniform mesh, `forward(distributed=True)` runs the declared model as it
-  is: it takes no override or design arguments and gives no gradient through
-  its port S. It runs inside a user `jax.jit` and returns the same probe
-  records as a direct call; port S-parameters (`port_s11_freqs`) inside
-  `jax.jit` are refused by name.
+- On a uniform mesh, pass whole-grid arrays of shape `grid.shape` to
+  `forward(distributed=True)`. Probe gradients are available for
+  `eps_override`, `sigma_override` and `pec_occupancy_override` with the
+  default `edge_keep` model. The Boolean `pec_mask_override` adds metal
+  to the declared conductors. Port S requires a direct call outside
+  `jax.jit` and cannot be differentiated on this path.
 - `exchange_interval` must be 1 (the default): the slabs exchange fields every
   step.
 - Splitting is along x only. A domain whose x size does not divide evenly is
@@ -142,7 +143,7 @@ step. These are refused:
 | a microstrip port with `mode="eigenmode"` | all multi-device | the default `mode="laplace"`, or one device |
 | a surface-impedance sheet with a TF/SF source or `exchange_interval` other than 1 | uniform mesh | no TF/SF source and `exchange_interval=1`, or one device |
 | a surface-impedance sheet with a PMC face | graded mesh | no PMC face, or one device |
-| a surface-impedance sheet with `pec_occupancy_override` (a design region) | graded `forward(distributed=True)` | one device |
+| a surface-impedance sheet with `pec_occupancy_override` (a design region) | `forward(distributed=True)` on either mesh | one device |
 | a passive port (`excite=False`) | uniform mesh | a graded mesh, or one device |
 | a wire port with `reference_plane_cells` | all multi-device | one device |
 | a PMC face with a wire port or lumped-port S, or, on a graded mesh, with any port or frequency-domain record | all multi-device | one device |
@@ -154,7 +155,8 @@ step. These are refused:
 | `precision` other than float32, `stencil_order=4`, UPML | all multi-device | float32, second order, CPML |
 | conformal PEC (`conformal_pec=True`, or a `Boundary(..., conformal=True)` face) | all multi-device | one device on a uniform mesh |
 | `until_decay`, `checkpoint`, `subpixel_smoothing`, `ringdown` | `run(devices=...)` | a fixed `n_steps`; one device for the rest |
-| override, design or checkpoint arguments, `n_warmup`, `emit_time_series=False`, `ringdown`, a gradient through port S | `forward(distributed=True)` on a uniform mesh | a graded mesh for the material overrides, or one device |
+| `mu_r_override`, design boxes or `rlc_values_override` | `forward(distributed=True)` on either mesh | one device on a uniform mesh |
+| checkpoint arguments, `n_warmup`, `emit_time_series=False`, `ringdown`, a gradient through port S | `forward(distributed=True)` on a uniform mesh | one device |
 | `exchange_interval` other than 1 | all multi-device | 1 |
 | a graded mesh whose largest cell on an axis is more than 5 times its smallest (both `run(devices=...)` and `forward(distributed=True)` apply this check with or without `skip_preflight`, warn above 3 times, and raise `TracedStructureRefusal` on a traced cell-size profile) | graded mesh | a gentler grading (or concrete cell sizes) |
 | `interface_eps="dual_average"` | all multi-device | the default interface rule |

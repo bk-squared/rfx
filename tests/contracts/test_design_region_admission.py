@@ -246,20 +246,26 @@ def test_path_graded_box_refuses(kind):
 
 
 @pytest.mark.parametrize('kind', ['r', 'sheet', 'none'])
-@pytest.mark.parametrize('path', ['distributed',  'subgrid', 'run'])
+@pytest.mark.parametrize('path', ['subgrid', 'run'])
 def test_path_existing_refusals(kind, path):
     sim, grid = model(kind=kind)
     options = dict(n_steps=2, pec_occupancy_override=jnp.zeros(grid.shape), skip_preflight=True)
     if path == 'run':
         with pytest.raises(TypeError, match='pec_occupancy_override'):
             sim.run(**options)
-    elif path == 'distributed':
-        with pytest.raises(NotImplementedError, match='pec_occupancy_override'):
-            sim.forward(distributed=True, **options)
     else:
         sim.add_refinement(z_range=(.003,.007), ratio=2)
         with pytest.raises(NotImplementedError, match='refinement|subgrid'):
             sim.forward(**options)
+
+
+@pytest.mark.parametrize('occupancy', [0., .5])
+def test_path_two_device_uniform_sheet_refuses(occupancy):
+    from rfx.errors import RfxRefusal
+    sim, grid = model('uniform', 'sheet')
+    with pytest.raises(RfxRefusal, match='surface_impedance_f0.*pec_occupancy_override'):
+        sim.forward(n_steps=2, pec_occupancy_override=jnp.full(grid.shape, occupancy),
+            distributed=True, devices=jax.devices('cpu')[:2], skip_preflight=True)
 
 
 @pytest.mark.parametrize('kind', ['sheet'])
@@ -274,13 +280,16 @@ def test_path_two_device_graded_refuses(kind, occupancy):
                for frame in exc.traceback)
 
 
-@pytest.mark.parametrize('padded', [False, True], ids=['grid', 'padded'])
-def test_path_two_device_graded_rlc_occupancy(padded):
+@pytest.mark.parametrize('lane,kind,padded', [
+    ('graded', 'r', False), ('graded', 'r', True),
+    ('uniform', 'r', False), ('uniform', 'none', False),
+])
+def test_path_two_device_occupancy(lane, kind, padded):
     devices = jax.devices('cpu')[:2]
     assert len(devices) == 2, 'set XLA_FLAGS before starting Python'
     records, messages = [], []
     for distributed in (False, True):
-        sim, grid = model('graded', 'r')
+        sim, grid = model(lane, kind)
         occupancy = jnp.full(grid.shape, .5)
         if distributed and padded:
             occupancy = sim.shard_distributed_override(occupancy, devices, pad_value=.5)
@@ -300,7 +309,10 @@ def test_path_two_device_graded_rlc_occupancy(padded):
     ulp = np.spacing(peak).astype(np.float64)
     error = np.max(np.abs(two.astype(np.float64) - one.astype(np.float64)), axis=0)
     assert np.all(error <= 9 * ulp), ('B1', error / ulp)
-    assert len(messages[0]) == 1 and 'lumped_rlc[0]' in messages[0][0]
+    if kind == 'r':
+        assert len(messages[0]) == 1 and 'lumped_rlc[0]' in messages[0][0]
+    else:
+        assert not messages[0]
     assert messages[0] == messages[1]
 
 

@@ -1641,10 +1641,10 @@ for _features in TABLE.values():
         if "run_distributed" in _cells:
             _cells["fwd_distributed"] = _cells["run_distributed"]
 TABLE["_msl_ports"]["msl_port"]["fwd_distributed"] = carries(
-    "laplace/uniform forward fields; uniform overrides and eigenmode refused")
+    "laplace/uniform forward with material overrides; eigenmode refused")
 TABLE["_coaxial_ports"]["coax_port"]["fwd_distributed"] = FWD_COAX
 TABLE["_pec_occupancy_model"]["kottke"]["fwd_distributed"] = refuses(
-    "uniform distributed forward refuses the occupancy override", raises="pec_occupancy_override")
+    "uniform slabs support edge_keep only", raises="pec_occupancy_override")
 
 
 COAX_MSL_MODE_REFUSAL = refuses(
