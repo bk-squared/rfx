@@ -126,6 +126,8 @@ def _tree(a, b, name, kind, report, peak=None, *, paired_impedance=None):
                 continue
             if key not in a or key not in b:
                 report['failures'].append(f"{name}.{key}: record missing on {'A' if key not in a else 'B'}")
+            elif name == 'ntff_data' and key == 'witness_channels':
+                _comparison(a[key], b[key], f'{name}.{key}', 'step', report)
             elif packed and key in faces and a[key] is not None and b[key] is not None:
                 for field, sl in (('E', slice(0, 2)), ('H', slice(2, 4))):
                     _comparison(np.asarray(a[key])[..., sl], np.asarray(b[key])[..., sl],
@@ -193,7 +195,7 @@ def _kernel_materials(capture):
 
 OBSERVERS = {
     '_dft_planes': 'dft_planes', '_flux_monitors': 'flux_monitors',
-    '_ntff': 'ntff_data', '_current_moments': 'current_moment_data',
+    '_ntff': 'ntff_data', '_ntff_witness': 'ntff_data', '_current_moments': 'current_moment_data',
 }
 RECORDS = ('time_series', 'sparam_time_records', 'dft_planes', 'flux_monitors',
            'ntff_data', 'current_moment_data', 'lumped_port_sparams', 'wire_port_sparams', 's_params')

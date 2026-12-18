@@ -101,3 +101,16 @@ def test_compute_far_field_jax_under_jit_of_the_gradient_with_numpy_freqs():
     assert float(g) > 0.0
     assert _rel_at_peak(v, vj) <= MAX_REL_SUMMED
     assert _rel_at_peak(g, gj) <= MAX_REL_SUMMED
+
+
+def test_empty_face_preserves_other_faces_on_host_and_jax():
+    from rfx.measurement.farfield import compute_far_field, compute_far_field_jax
+
+    grid, _, _, box, data = _far_field_inputs()
+    padded = data._replace(x_lo=jnp.zeros_like(data.x_lo), z_hi=jnp.zeros_like(data.z_hi))
+    partial = data._replace(x_lo=data.x_lo[:, :0], z_hi=data.z_hi[:, :, :0])
+    expected = compute_far_field(padded, box, grid, THETA, PHI)
+    for transform in (compute_far_field, compute_far_field_jax):
+        actual = transform(partial, box, grid, THETA, PHI)
+        assert _rel_at_peak(expected.E_theta, actual.E_theta) <= MAX_REL_SUMMED
+        assert _rel_at_peak(expected.E_phi, actual.E_phi) <= MAX_REL_SUMMED

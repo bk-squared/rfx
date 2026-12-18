@@ -23,7 +23,7 @@ import numpy as np
 import pytest
 
 
-from rfx import (Box, DebyePole, GaussianPulse, PolylineWire, Simulation,
+from rfx import (Box, DebyePole, GaussianPulse, NTFFWitness, PolylineWire, Simulation,
                  Sphere, drude_pole, lorentz_pole)
 from rfx.runners import _admission as A
 from rfx.boundaries.spec import Boundary, BoundarySpec
@@ -386,6 +386,10 @@ FEATURES: dict[tuple[str, str], Feature] = {
         lambda s, _: s.add_dft_plane_probe(axis="x", coordinate=6e-3, n_freqs=3), "dft_planes"),
     ("_flux_monitors", "flux"): _observer(
         lambda s, _: s.add_flux_monitor(axis="x", coordinate=6e-3, n_freqs=3), "flux_monitors"),
+    ("_ntff_witness", "tail"): _observer(
+        lambda s, _: s.add_ntff_box(mm(2, 2, 2), mm(10, 10, 8), [5e9],
+                                     witness=NTFFWitness((0,), ((.7, .2),))),
+        "ntff_data", boundary="cpml"),
     ("_ntff", "ntff_box"): _observer(
         lambda s, _: s.add_ntff_box(mm(2, 2, 2), mm(10, 10, 8), n_freqs=3), "ntff_data", boundary="cpml"),
     ("_current_moments", "block_moments"): _observer(
@@ -555,6 +559,9 @@ def _observed(name, feature, lane):
         return bool(np.any(_without(name, feature, lane) != 0))
     result = _run(_build(feature, lane, True), lane, feature)
     value = getattr(result, feature.observer, None)
+    if name == "_ntff_witness/tail":
+        channels = getattr(value, "witness_channels", None)
+        return channels is not None and channels.shape == (feature.steps(lane), 1, 1, 2)
     return value is not None and (len(value) > 0 if isinstance(value, dict) else True)
 
 

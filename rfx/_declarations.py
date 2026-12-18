@@ -55,6 +55,7 @@ DECLARATIONS = (
     ("_refinement", "value"),
     ("_tfsf", "value"),
     ("_ntff", "value"),
+    ("_ntff_witness", "value"),
     ("_current_moments", "value"),
     ("_dft_plane_regions", "value"),
     ("_time_recorded_dft_planes", "value"),
@@ -77,6 +78,9 @@ EXPORT_REFUSALS = {
         "export_geometry_json": "add_wall_loss: export_geometry_json: the wall operator is not joined to this lane; use uniform or graded run()/forward() with staircase PEC walls",
         "save_experiment_report": "add_wall_loss: save_experiment_report: the wall operator is not joined to this lane; use uniform or graded run()/forward() with staircase PEC walls",
         "save_simulation_dataset": "add_wall_loss: save_simulation_dataset: the wall operator is not joined to this lane; use uniform or graded run()/forward() with staircase PEC walls",
+    },
+    "_ntff_witness": {
+        "design": "add_ntff_box(witness=...) requests an NTFFWitness the design document cannot preserve",
     },
     "_time_recorded_dft_planes": {
         "design": "a time-recorded DFT plane selection is driver state the design document does not carry",
@@ -226,7 +230,7 @@ def declaration_variant(sim, **replacements):
 DEVICE_DECLARATIONS = frozenset(
     name for name, form in DECLARATIONS if form in {"entries", "mapping"}
 ) | {
-    "_refinement", "_tfsf", "_ntff", "_current_moments", "_dft_plane_regions",
+    "_refinement", "_tfsf", "_ntff", "_ntff_witness", "_current_moments", "_dft_plane_regions",
     "_time_recorded_dft_planes",
     "_internal_probe_indices", "_msl_auto_offset_min", "_msl_auto_probe_spacing",
     "_msl_auto_probe_lengths",

@@ -382,6 +382,8 @@ def _build_nu_scan(
         with jax.ensure_compile_time_eval():
             ntff_box, current_moments = plan_monitor_objects(measurement, grid)
         validate_monitor_presence((ntff_box, current_moments), (runner_ntff, runner_moments))
+        if ntff_box is not None and runner_ntff.witness is not None:
+            ntff_box = ntff_box._replace(witness=runner_ntff.witness)
     use_ntff = ntff_box is not None and ntff_data is not None
     use_current_moments = current_moments is not None
     use_waveguide_ports = len(waveguide_ports) > 0

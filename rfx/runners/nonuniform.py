@@ -964,6 +964,15 @@ def run_nonuniform_path(sim, *, diagnostics=(), n_steps, compute_s_params=None, 
     if sim._ntff is not None:
         from rfx.farfield import make_ntff_box, init_ntff_data
         ntff_box = make_ntff_box(grid, *sim._ntff)
+        if getattr(sim, '_ntff_witness', None) is not None and (until_decay is not None or stop_fn is not None):
+            from rfx.errors import RfxRefusal
+            raise RfxRefusal('ntff:witness-record: fixed-length run required')
+        from rfx.measurement.ntff_witness import prepare_for_run
+        from rfx.runners.ntff_identification import identification_settings
+        ntff_box = prepare_for_run(sim, ntff_box, grid, n_steps,
+            materials=materials, debye=debye_spec, lorentz=lorentz_spec,
+            smoothing=subpixel_smoothing, field_dtype=field_dtype or jnp.float32,
+            **identification_settings())
         ntff_data_init = init_ntff_data(ntff_box, field_dtype=field_dtype)
 
     from rfx.current_moments import monitor_for_simulation as _cm_for_sim

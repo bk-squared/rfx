@@ -251,8 +251,12 @@ def validate_monitor_carries(box, monitor, carry):
         ni, nj, nk = box.i_hi-box.i_lo, box.j_hi-box.j_lo, box.k_hi-box.k_lo
         shapes = ((nf, nj, nk, 4),)*2 + ((nf, ni, nk, 4),)*2 + ((nf, ni, nj, 4),)*2
         data = carry.get('ntff')
-        if data is None or tuple(a.shape for a in data) != shapes*2:
+        if data is None or tuple(a.shape for a in data[:12]) != shapes*2:
             raise ValueError('ntff_box:0: carry shape mismatch')
+        expected = None if box.witness is None else (box.witness.n_steps, len(box.witness.declaration.bins), len(box.witness.declaration.directions), 2)
+        actual = None if data.witness_channels is None else data.witness_channels.shape
+        if actual != expected:
+            raise ValueError('ntff_box:0: witness carry shape mismatch')
     if monitor is not None:
         shape = (len(monitor.freqs), monitor.n_blocks, 3, monitor.n_weights)
         data = carry.get('current_moments')

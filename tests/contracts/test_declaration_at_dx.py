@@ -10,7 +10,7 @@ from math import floor
 import numpy as np
 import pytest
 
-from rfx import Box, Simulation
+from rfx import Box, NTFFWitness, Simulation
 from rfx import _declarations as declarations
 from rfx.boundaries.spec import Boundary, BoundarySpec
 from rfx.sparams.waveguide import _empty_waveguide_reference
@@ -133,6 +133,9 @@ def cases():
         "_tfsf": call(lambda s: s.add_tfsf_source(f0=4e9, bandwidth=.5, amplitude=1., margin=3),
                       lambda: Simulation(freq_max=8e9, domain=(.080, .006, .006), boundary="cpml", cpml_layers=8, dx=DX)),
         "_ntff": call(lambda s: s.add_ntff_box((.003,) * 3, (.017, .013, .009), n_freqs=5)),
+        "_ntff_witness": call(lambda s: s.add_ntff_box(
+            (.003,) * 3, (.017, .013, .009), freqs=[4e9],
+            witness=NTFFWitness((0,), ((.5, .5),)))),
         "_current_moments": call(lambda s: s.add_current_moment_monitor((.004, .004, .005), (.016, .012, .007), .002, np.array([5e9]))),
         "_dft_plane_regions": call(lambda s: s.add_dft_plane_probe(axis="z", coordinate=.006, n_freqs=5, region=(2, 8, 2, 8)),
                                    classification="REFUSED", public="add_dft_plane_probe(region=)"),
@@ -284,7 +287,7 @@ RESET_NAMES = {
     "_geometry", "_thin_conductors", "_pinned_sheets", "_wall_losses", "_ports",
     "_waveguide_ports", "_msl_ports", "_coaxial_ports", "_floquet_ports", "_lumped_rlc",
     "_probes", "_dft_planes", "_flux_monitors", "_materials", "_refinement", "_tfsf",
-    "_ntff", "_current_moments", "_dft_plane_regions", "_time_recorded_dft_planes",
+    "_ntff", "_ntff_witness", "_current_moments", "_dft_plane_regions", "_time_recorded_dft_planes",
     "_internal_probe_indices",
     "_msl_auto_offset_min", "_msl_auto_probe_spacing", "_msl_auto_probe_lengths",
 }

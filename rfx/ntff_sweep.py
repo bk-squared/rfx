@@ -19,6 +19,7 @@ from rfx._internal._precision import resolve_field_dtype
 
 import numpy as np
 
+from rfx.errors import RfxRefusal
 from rfx.farfield import NTFFData
 
 
@@ -74,6 +75,11 @@ def ntff_sweep(sim, freqs, *, batch_size: int | None = None,
         raise ValueError(
             "ntff_sweep requires sim.add_ntff_box(...) first — it "
             "inherits the box corners but overrides the freq list."
+        )
+    if getattr(sim, "_ntff_witness", None) is not None:
+        raise RfxRefusal(
+            "ntff_sweep cannot preserve NTFFWitness bins and projection records. "
+            "Use sim.run() with the declared frequencies."
         )
     freqs = np.asarray(freqs, dtype=np.float64)
     if freqs.ndim != 1 or freqs.size == 0:
