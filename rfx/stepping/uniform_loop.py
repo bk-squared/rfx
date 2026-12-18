@@ -320,6 +320,7 @@ def run(
         sheet_impedance=sheet_impedance,
         design_box=design_box,
         design_occupancy=design_occupancy,
+        gradient=gradient,
     )
     carry_init = _setup.carry_init
     init_coax_records(carry_init, measurement, n_steps)

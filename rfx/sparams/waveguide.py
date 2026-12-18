@@ -276,6 +276,8 @@ def compute_waveguide_s_matrix(
         Material rasterization is a cell-centre step test on realized nodes.
         ``run()`` and ``forward()`` still refuse traced waveguide meshes.
     """
+    from rfx.runners._component_admission import refuse_component_calculator
+    refuse_component_calculator("compute_waveguide_s_matrix", eps_override, sigma_override)
     admit_traced_inputs("Simulation.compute_waveguide_s_matrix", locals())
     conformal_pec = _waveguide_stages._admit_waveguide_options(
         RfxUnsupported, conformal_pec, port_reference_sims, resolve_field_dtype, self, subpixel_smoothing,

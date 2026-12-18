@@ -292,7 +292,6 @@ CONSTRUCTOR_EXCEPTIONS = {
 
 
 
-    ('rfx/checkpoint.py', 'load_materials'): (1, '**records loads sigma_film per component from HDF5'),
     ('rfx/core/yee.py', 'init_materials'): (1, 'initial cell construction precedes the shared film fold'),
     ('rfx/geometry/rasterize_grid.py', 'rasterize_geometry'): (1, 'initial cell construction precedes the shared film fold'),
     ('rfx/model/electric_metrics.py', 'stage_forward_materials'): (1, '**staged includes sigma_film with the lumped cut policy'),
@@ -335,7 +334,6 @@ SIGMA_READS = {
     ('rfx/boundaries/cpml.py', '_pad_profile_at_end', 'p'): (2, 'CPMLParams profile record, returned explicitly as CPMLParams in this function'),
     ('rfx/boundaries/cpml.py', '_pad_profile_at_start', 'p'): (2, 'CPMLParams profile record, returned explicitly as CPMLParams in this function'),
     ('rfx/checkpoint.py', 'save_materials', 'materials'): (1, 'passing on to HDF5 sigma dataset'),
-    ('rfx/core/yee.py', 'cell_component_e_materials', 'materials'): (1, 'arithmetic: one-edge mean and own-component stamp'),
     ('rfx/core/yee.py', 'cell_owned_component_materials', 'materials'): (1, 'arithmetic: own-component cell conductivity'),
     ('rfx/core/yee.py', 'component_e_materials', 'materials'): (1, 'arithmetic: subtract lumped mirror, edge mean, add own-edge stamp'),
     ('rfx/fidelity.py', '_declared_material', 'spec'): (1, 'declared material returned by _resolve_material / specification mapping in this file; not assembled cells'),
@@ -348,6 +346,7 @@ SIGMA_READS = {
     ('rfx/boundaries/cpml.py', 'apply_cpml_e', 'materials'): (3, 'fallback when a caller passes no step loss: the subgridded lanes, which refuse thin conductors; the uniform and graded steps pass the component loss'),
     ('rfx/measurement/decay.py', 'advisory_inputs', 'spec'): (2, 'declared material returned by _resolve_material; names lossy materials in the until_decay cap advisory (text only, no result reads it)'),
     ('rfx/measurement/decay.py', 'array_lossy', 'materials'): (1, 'names lossy cells in the until_decay cap advisory for direct loop calls (text only); a film sheet loss is not named'),
+    ('rfx/model/pole_stability.py', 'refuse_unstable_cells', 'materials'): (1, 'refusal only: one component\'s cell conductivity passed to pole_set_extremes per axis'),
     ('rfx/model/pole_stability.py', 'pole_set_extremes', 'materials'): (3, 'refusal only: pole-medium time-step judgement at the cell conductivity extremes; a film on a pole-medium face is not included (not measured; reported to the materials lane)'),
     ('rfx/stepping/slab_graded_legacy_loop.py', 'run_graded_legacy_slab_loop.run_fn', 'invariants[0]'): (1, 'carrier staged or passed alongside volume sigma to the shared edge reader'),
     ('rfx/model/materials.py', '_design_box_edge_coeffs', 'materials'): (1, 'slicing/passing on to window MaterialArrays'),
@@ -357,7 +356,7 @@ SIGMA_READS = {
     ('rfx/model/materials.py', 'assemble_cells', 'sim._resolve_material(entry.material_name)'): (1, 'declared material returned by _resolve_material / specification mapping in this file; not assembled cells'),
     ('rfx/model/materials.py', 'electric_materials_traced', 'materials'): (1, 'source trace detection includes the film record'),
     ('rfx/model/materials.py', 'realize_components', 'materials'): (1, 'arithmetic: volume sigma / lumped subtraction and edge averaging'),
-    ('rfx/model/overrides.py', 'apply_material_overrides', 'materials'): (2, 'slicing/passing on or retaining unoverridden cell sigma'),
+    ('rfx/model/overrides.py', 'apply_material_overrides', 'materials'): (1, 'slicing the design window of the cell sigma'),
     ('rfx/model/overrides.py', 'apply_material_overrides', 'out'): (1, 'slicing the grid rows of a padded override for the pole-stability judge, which reads no film carrier'),
     ('rfx/model/terminal_readback.py', '_Preparation.complete', 'components'): (1, 'final owning-slab ComponentCells bulk sigma combined alongside components.sigma_lumped and components.cells_view.sigma_film'),
     ('rfx/model/terminal_readback.py', '_graph', 'material'): (1, 'declared material returned by _resolve_material; finite-conductivity contact-unavailable test, not assembled cells'),
@@ -453,7 +452,8 @@ def test_c2_carrier_and_cell_read_census():
                         assert 'sigma_film' in [getattr(k, 'value', None) for k in kind.keys], (file, scope(node))
                     elif isinstance(kind, ast.Call) and ast.unparse(kind.func) == 'dict':
                         assert any(k.arg == 'sigma_film' for k in kind.keywords), (file, scope(node))
-                if name == 'getattr' and len(node.args) > 1 and isinstance(node.args[1], ast.Constant) and node.args[1].value == 'sigma':
+                if (name == 'getattr' or name.split('.')[-1] in ('electric_cells', 'volume_cells')) and len(node.args) > 1 \
+                        and isinstance(node.args[1], ast.Constant) and node.args[1].value == 'sigma':
                     reads[file, scope(node), ast.unparse(node.args[0])] += 1
             if isinstance(node, ast.Attribute) and node.attr == 'sigma' and isinstance(node.ctx, ast.Load):
                 reads[file, scope(node), ast.unparse(node.value)] += 1

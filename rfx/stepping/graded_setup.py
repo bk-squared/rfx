@@ -346,7 +346,11 @@ def _build_nu_scan(
     from rfx.model.materials import kernel_materials, with_components
     from rfx.model.tensor_operands import TensorOperands, step_tensor
     from rfx.geometry.rasterize_grid import unpadded_high_walls
+    from rfx.model.overrides import admit_component_step
     tensor = step_tensor(materials, TensorOperands.of(aniso_eps))
+    admit_component_step(materials, tensor=tensor, design_box=design_box, tfsf=tfsf,
+                         waveguide_ports=waveguide_ports, current_moments=current_moments,
+                         sheet_impedance=sheet_impedance, measurement=measurement)
     materials = with_components(materials, grid, periodic=tuple(a in grid.periodic_axes for a in "xyz"),
                                 high_wall=unpadded_high_walls(grid), tensor=tensor)
     aniso_eps = tensor.eps if tensor is not None else None

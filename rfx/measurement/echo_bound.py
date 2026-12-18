@@ -92,8 +92,11 @@ def realized_echo_bound(grid, materials, *, freqs=(), debye=None, lorentz=None,
     cannot exceed the returned requirement; its margin is these stated
     errors plus the one-ULP n_max increment.
     """
-    from rfx.core.yee import permittivity_without_lumped
-    eps = jax.lax.stop_gradient(jnp.asarray(permittivity_without_lumped(materials), jnp.float32))
+    from rfx.core.yee import CellComponents, permittivity_without_lumped
+    cells = permittivity_without_lumped(materials)
+    eps = jax.lax.stop_gradient(jnp.asarray(cells, jnp.float32))
+    if isinstance(cells, CellComponents):
+        eps = jnp.max(jnp.abs(eps), axis=0)
     mu = jax.lax.stop_gradient(jnp.asarray(materials.mu_r, jnp.float32))
     if design_box is not None:
         b = design_box.bounds

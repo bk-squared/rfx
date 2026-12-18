@@ -30,11 +30,25 @@ class FDTDState(NamedTuple):
     step: jnp.ndarray
 
 
+class CellComponents(NamedTuple):
+    """Diagonal cell values for Ex, Ey and Ez in Simulation.forward.
+
+    Each array has grid.shape. Each E edge averages its own component's
+    values over the incident cells, including on a graded mesh.
+    """
+
+    x: jnp.ndarray
+    y: jnp.ndarray
+    z: jnp.ndarray
+
+
 class MaterialArrays(NamedTuple):
     """Material property arrays on the grid.
 
     ``eps_r`` and ``sigma`` are VOLUME properties of the cell, and an E component takes the mean of them over the four
     cells its edge touches.
+    When supplied, ``eps_r_cells_xyz`` or ``sigma_cells_xyz`` replaces that
+    cell array for each axis. Component arrays contain only volume values.
     A lumped element is not a volume: a port's 50 ohm load, an RLC resistor or
     capacitor is a device across ONE edge, folded into the cell's sigma / eps_r
     as an equivalent so that the old cell-owned update produced the right edge
@@ -43,7 +57,7 @@ class MaterialArrays(NamedTuple):
     instead of 1/3, and a lumped port in a CPML dielectric read |S11| = 1.86,
     non-physical).
 
-    So the stamp is recorded twice: inside ``eps_r`` / ``sigma``, where every
+    With one array the stamp is recorded twice: inside ``eps_r`` / ``sigma``, where every
     reader that wants the cell's total still finds it, and again in the two
     ``*_lumped`` records, PER E COMPONENT. A record is ``None`` (no
     stamp anywhere) or a 3-tuple ``(x, y, z)`` whose entry ``c`` is ``None``
@@ -79,6 +93,25 @@ class MaterialArrays(NamedTuple):
     components: object = None
     edge_keep: object = None
     sigma_film: object = None
+    eps_r_cells_xyz: CellComponents | None = None
+    sigma_cells_xyz: CellComponents | None = None
+
+
+def electric_cells(materials, name, axis=None):
+    """Active component volumes or the single cell array with folded stamps."""
+    values = getattr(materials, name + "_cells_xyz", None)
+    if values is None:
+        return getattr(materials, name)
+    return values if axis is None else values[axis]
+
+
+def volume_cells(materials, name):
+    """Return component volumes directly or remove stamps from a scalar total."""
+    cells = electric_cells(materials, name)
+    if isinstance(cells, CellComponents):
+        return cells
+    stamp = lumped_total(getattr(materials, name + "_lumped", None))
+    return cells if stamp is None else cells - stamp
 
 
 def component_h_materials(materials, periodic=(False, False, False), *, high_wall: tuple[bool, bool, bool], cell_sizes=None):
@@ -176,8 +209,7 @@ def lumped_total(record):
 
 def permittivity_without_lumped(materials):
     """Volume relative permittivity with every recorded capacitor removed."""
-    stamp = lumped_total(getattr(materials, "eps_r_lumped", None))
-    return materials.eps_r if stamp is None else materials.eps_r - stamp
+    return volume_cells(materials, "eps_r")
 
 
 def add_lumped_eps(eps_components, record, *, inverse=False):
@@ -230,6 +262,8 @@ def cell_owned_component_materials(materials):
     belong to the OTHER two components: the volume stays cell-owned (that lane's rule) and each lumped element loads its
     own edge only. With no record it returns ``(eps_r,)*3, (sigma,)*3``.
     """
+    if any(getattr(materials, f, None) is not None for f in ("eps_r_cells_xyz", "sigma_cells_xyz")):
+        raise ValueError("CellComponents needs edge averaging. Use component_e_materials.")
     eps_parts = lumped_components(getattr(materials, "eps_r_lumped", None))
     sig_parts = lumped_components(getattr(materials, "sigma_lumped", None))
 
@@ -746,10 +780,11 @@ def edge_mean_components(arr, periodic=(False, False, False), *, high_wall: tupl
     the same primal-area fractions as epsilon and sigma. ``cell_sizes`` is
     a tuple of one-dimensional widths, with None for constant axes.
     """
-    def mean4(t1, t2):
-        return _edge_mean_component(arr, t1, t2, periodic, cell_sizes, array_module, high_wall=high_wall)
+    def mean4(c, t1, t2):
+        values = arr[c] if isinstance(arr, CellComponents) else arr
+        return _edge_mean_component(values, t1, t2, periodic, cell_sizes, array_module, high_wall=high_wall)
 
-    return tuple(mean4(*[t for t in range(3) if t != c]) for c in range(3))
+    return tuple(mean4(c, *[t for t in range(3) if t != c]) for c in range(3))
 
 
 def component_e_materials(materials, periodic=(False, False, False), *, high_wall: tuple[bool, bool, bool], cell_sizes=None):
@@ -766,11 +801,8 @@ def component_e_materials(materials, periodic=(False, False, False), *, high_wal
     ``materials.eps_r`` and ``materials.sigma`` and nothing else.
     """
     eps_v = permittivity_without_lumped(materials)
-    sig_v = materials.sigma
+    sig_v = volume_cells(materials, "sigma")
     sig_parts = lumped_components(getattr(materials, "sigma_lumped", None))
-    sig_l = lumped_total(sig_parts)
-    if sig_l is not None:
-        sig_v = sig_v - sig_l
     eps_c, sig_c = edge_averaged_materials(
         eps_v, sig_v, periodic, high_wall=high_wall, **({} if cell_sizes is None else dict(cell_sizes=cell_sizes)))
     eps_c = add_lumped_eps(eps_c, getattr(materials, "eps_r_lumped", None))
@@ -836,9 +868,12 @@ def cell_component_e_materials(materials, cell, component,
                 total = part[idx] if total is None else total + part[idx]
         return total
 
-    def mean4(arr, parts):
+    def mean4(name, parts):
+        cells = electric_cells(materials, name)
+        diagonal = isinstance(cells, CellComponents)
+        arr = cells[axis] if diagonal else cells
         v = [arr[i] for i in idxs]
-        if any(part is not None for part in parts):
+        if not diagonal and any(part is not None for part in parts):
             v = [a - lumped_at(parts, i) for a, i in zip(v, idxs)]
         if cell_sizes is not None and any(cell_sizes[t] is not None for t in (t1, t2)):
             fractions = []
@@ -859,8 +894,8 @@ def cell_component_e_materials(materials, cell, component,
 
     film_at = materials._replace(sigma_film=map_lumped(
         materials.sigma_film, lambda part: part[cell]))
-    sigma = mean4(materials.sigma, sig_parts)
-    return (mean4(materials.eps_r, eps_parts),
+    sigma = mean4("sigma", sig_parts)
+    return (mean4("eps_r", eps_parts),
             add_film((sigma,) * 3, film_at)[axis])
 
 

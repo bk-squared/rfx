@@ -600,6 +600,8 @@ def resolve_waveguide_section_medium(waveguide_ports, grid, materials, updates,
     wall_masks = wall_edge_masks(grid.shape, resolve_wall_faces(
         grid, tuple(a in getattr(grid, "periodic_axes", "") for a in "xyz"))[0])
 
+    if materials.eps_r_cells_xyz is not None or materials.sigma_cells_xyz is not None:
+        raise ValueError("A waveguide section cannot use CellComponents. Use scalar cell arrays.")
     scalar = ("materials.eps_r", "materials.sigma", "materials.mu_r")
     updates_scalar = ("debye", "lorentz", "kerr_chi3", "pec_mask", "pec_occupancy")
     split = tuple(f for f in ("eps_r", "sigma", "mu_r")

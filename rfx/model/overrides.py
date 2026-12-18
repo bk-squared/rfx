@@ -8,7 +8,43 @@ window's held edges and explicitly per-edge conductivity are resolved by
 """
 import jax.numpy as jnp
 
-from rfx.core.yee import MaterialArrays, lumped_total, map_lumped
+from rfx.core.yee import CellComponents, MaterialArrays, lumped_total, map_lumped
+from rfx.errors import RfxUnsupported
+
+
+def admit_component_step(materials, *, tensor, design_box, tfsf, waveguide_ports,
+                         current_moments, sheet_impedance, measurement, boundary=None,
+                         kerr_chi3=None, subpixel_smoothing=False, design_occupancy=None,
+                         gradient="autodiff"):
+    if design_box is not None:
+        for name in ("eps_r", "sigma"):
+            if isinstance(getattr(design_box, name), CellComponents):
+                raise RfxUnsupported(f"DesignBoxSpec.{name} cannot take CellComponents. "
+                                     "Supply a box-shaped cell array.")
+    if materials.eps_r_cells_xyz is None and materials.sigma_cells_xyz is None:
+        return
+    owners = {o.kind for o in measurement.owners} if measurement is not None else set()
+    conflicts = (
+        (gradient == "adjoint", "gradient='adjoint'"),
+        (design_box is not None, "design_box"),
+        (design_occupancy is not None, "design_occupancy"),
+        (boundary == "upml", "boundary='upml' (UPML)"),
+        (kerr_chi3 is not None, "Kerr (kerr_chi3)"),
+        (subpixel_smoothing or (tensor and tensor.node_smoothing is not None), "subpixel_smoothing"),
+        (tensor and tensor.eps is not None, "aniso_eps"),
+        (tensor and tensor.inv_eps is not None, "aniso_inv_eps"),
+        (tensor and tensor.conformal_weights is not None, "conformal PEC (conformal_weights)"),
+        (sheet_impedance is not None, "sheet_impedance (surface-impedance sheet or wall loss)"),
+        (tfsf is not None, "TF/SF (tfsf)"),
+        (waveguide_ports or "waveguide" in owners, "waveguide_ports"),
+        ("coax" in owners, "coaxial port"),
+        ("msl" in owners, "microstrip port"),
+        (current_moments is not None or "current_moment" in owners, "current_moments"),
+    )
+    for active, feature in conflicts:
+        if active:
+            raise RfxUnsupported(f"CellComponents cannot be used with {feature}. "
+                                 "Omit this feature or remove the component overrides.")
 
 
 def apply_material_overrides(materials, *, eps_override=None,
@@ -25,8 +61,9 @@ def apply_material_overrides(materials, *, eps_override=None,
 
     Whole-grid callers own no stamps yet. Their replaced cell total loses
     its matching lumped record; ``keep_lumped`` preserves the waveguide
-    extractor's existing record policy. No copy or arithmetic is performed
-    on a whole-grid override, including a traced or x-sharded input.
+    extractor's existing record policy. Integer and boolean electric inputs
+    use the model's floating dtype. Floating arrays retain their original
+    buffers and JAX weak typing, including individual CellComponents leaves.
 
     ``judge=(lorentz_spec, grid[, debye_spec])`` judges pole stability on the
     overridden cells: assembly judged the declared cells, and an override can
@@ -72,9 +109,25 @@ def apply_material_overrides(materials, *, eps_override=None,
 
     if eps_override is None and sigma_override is None and mu_r_override is None:
         return materials
+
+    def replacement(name, value):
+        if value is None:
+            return {}
+        drawn = getattr(materials, name)
+
+        def floating(leaf):
+            if jnp.issubdtype(leaf.dtype, jnp.integer) or jnp.issubdtype(leaf.dtype, jnp.bool_):
+                return jnp.asarray(leaf, dtype=drawn.dtype)
+            return leaf
+
+        if isinstance(value, CellComponents):
+            cells = CellComponents(*(floating(v) for v in value))
+            return {name + "_cells_xyz": cells, name: drawn.astype(jnp.result_type(*cells))}
+        return {name: floating(value), name + "_cells_xyz": None}
+
     out = materials._replace(
-        eps_r=eps_override if eps_override is not None else materials.eps_r,
-        sigma=sigma_override if sigma_override is not None else materials.sigma,
+        **replacement("eps_r", eps_override),
+        **replacement("sigma", sigma_override),
         mu_r=mu_r_override if mu_r_override is not None else materials.mu_r,
         eps_r_lumped=(None if eps_override is not None and not keep_lumped
                       else materials.eps_r_lumped),

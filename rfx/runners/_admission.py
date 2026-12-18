@@ -43,6 +43,7 @@ import numpy as np
 from rfx.core.jax_utils import is_tracer
 from rfx.errors import ConfigurationWarning, RfxRefusal, RfxUnsupported
 from rfx.runners._smoothing_admission import refuse_forward_smoothing  # noqa: F401
+from rfx.runners._component_admission import admit_component_cells
 
 Row = tuple[str, str]
 
@@ -157,11 +158,8 @@ def _wire_lattice(sim):
     """The grid the lanes build, with the node axes and cell sizes the
     assembler classifies a wire against, or None when the mesh is traced."""
     from rfx.geometry.rasterize_grid import (
-        cell_sizes_from_nonuniform_grid,
-        cell_sizes_from_uniform_grid,
-        coords_from_nonuniform_grid,
-        coords_from_uniform_grid,
-    )
+        cell_sizes_from_nonuniform_grid, cell_sizes_from_uniform_grid,
+        coords_from_nonuniform_grid, coords_from_uniform_grid)
     grid = sim._build_realized_grid()
     if hasattr(grid, "dx_arr"):
         coords, sizes = coords_from_nonuniform_grid(grid), cell_sizes_from_nonuniform_grid(grid)
@@ -270,11 +268,8 @@ def _guarded_lid(sim, grid) -> bool:
     if refinement is None or sim._uses_nonuniform_mesh:
         return False
     from rfx.subgridding.validation import (
-        _guarded_boundary_production_allowed,
-        _one_sided_physical_z_boundary,
-        _slab_overlaps_absorber,
-        build_subgrid_region,
-    )
+        _guarded_boundary_production_allowed, _one_sided_physical_z_boundary,
+        _slab_overlaps_absorber, build_subgrid_region)
     grid = sim._build_grid() if grid is None else grid
     region = build_subgrid_region(sim, grid)
     if region is None:
@@ -1197,6 +1192,8 @@ def admit_coax_declaration(sim, entry, args):
     """Refuse declared coax incompatibilities before any mesh inspection."""
     if not sim._coaxial_ports:
         return
+    if entry == "forward":
+        admit_component_cells(sim, args)
     prefix = 'run' if entry == 'run' else 'fwd'
     mesh = sim.__dict__.get('_frozen_mesh') or sim._declared_mesh
     graded = any(mesh[name] is not None for name in ('_dx_profile', '_dy_profile', '_dz_profile'))
@@ -1235,6 +1232,7 @@ def _refuse_ntff_traced_lane(sim, *, distributed=False):
 
 def admit_forward_entry(sim, args) -> None:
     """Keep the forward entry checks while admitting the coax model lanes."""
+    admit_component_cells(sim, args)
     from rfx.snapshots import validate_snapshot_spec
     snapshot = args.get('snapshot')
     if snapshot is not None:

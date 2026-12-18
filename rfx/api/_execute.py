@@ -13,6 +13,7 @@ LEAF mixin module — it must NEVER do ``from rfx.api import ...`` or
 """
 from __future__ import annotations
 
+from rfx.core.yee import CellComponents
 from rfx.errors import AccuracyWarning, ConfigurationWarning, RfxUnsupported
 
 from rfx.stepping import steps_for_periods
@@ -845,8 +846,8 @@ class _ExecuteMixin:
         self,
         *,
         tfsf_angle_override: object = None,
-        eps_override: jnp.ndarray | None = None,
-        sigma_override: jnp.ndarray | None = None,
+        eps_override: jnp.ndarray | CellComponents | None = None,
+        sigma_override: jnp.ndarray | CellComponents | None = None,
         mu_r_override: jnp.ndarray | None = None,
         design_box: tuple | object | None = None,
         design_eps_override: jnp.ndarray | None = None,
@@ -901,14 +902,20 @@ class _ExecuteMixin:
             Use ``gradient_record_length_witness`` to witness an adjoint gradient.
             Uniform Yee design_box only; unsupported paths raise. Checkpoint
             options are unused by the adjoint (its storage does not depend on them).
-        eps_override : jnp.ndarray or None
-            Replacement permittivity array with shape ``grid.shape``.
+        eps_override : jnp.ndarray or rfx.CellComponents or None
+            Relative permittivity at cells. Use one array of shape ``grid.shape``
+            or ``rfx.CellComponents(x, y, z)`` of three such arrays on a
+            uniform or graded mesh on one device. Each E edge averages its own component
+            over incident cells. Entries may be traced. A design-box
+            conductivity tuple instead supplies edge values directly.
             With ``distributed=True``, eps/sigma/occupancy overrides also accept
             x-sharded global arrays from :meth:`distributed_override_layout`.
             That form is required across processes; gradients keep its sharding.
             Use :meth:`shard_distributed_override` for a concrete local initializer.
-        sigma_override : jnp.ndarray or None
-            Replacement conductivity array with shape ``grid.shape``.
+        sigma_override : jnp.ndarray or rfx.CellComponents or None
+            Conductivity in S/m, independently using the same cell inputs
+            and edge mean as ``eps_override``. A bare tuple is reserved for
+            the edge values of ``design_sigma_override``.
         mu_r_override : jnp.ndarray or None
             Replacement relative permeability array with shape ``grid.shape``.
             Differentiable (the H-update coefficient is ``dt/(mu_r*MU_0*dx)``), so
@@ -987,8 +994,8 @@ class _ExecuteMixin:
             background inside the box is carried exactly rather than
             silently replaced by a lossless one. A 3-tuple
             ``(sigma_x, sigma_y, sigma_z)`` gives each E component its own
-            conductivity — what a conducting SHEET needs, whose current runs
-            along its two in-plane edges only. See
+            edge conductivity directly. Whole-grid ``CellComponents`` instead
+            supplies cells that contribute to neighbouring edges. See
             :class:`~rfx.simulation.DesignBoxSpec`.
         design_occupancy_override : jnp.ndarray or None
             Relaxed-conductor occupancy in ``[0, 1]`` at the

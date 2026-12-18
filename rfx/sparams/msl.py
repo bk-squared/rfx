@@ -439,6 +439,8 @@ def compute_msl_s_matrix(
         cannot run on a tracer, so the solve result is taken as-is — see
         ``cond_a``).
     """
+    from rfx.runners._component_admission import refuse_component_calculator
+    refuse_component_calculator("compute_msl_s_matrix", eps_override)
     admit_traced_inputs("Simulation.compute_msl_s_matrix", locals())
     if devices is not None:
         for name, value, reason in (
