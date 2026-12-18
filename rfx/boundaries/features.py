@@ -349,7 +349,7 @@ def _admit_graded_guide(sim, lane, edges=True):
 
 
 def refuse_traced_guide_mesh(sim, lane):
-    """Admit only fixed-plane windowed x meshes in the flux S-matrix scope."""
+    """Check the waveguide deformation against the active measurement entry."""
     from rfx.core.jax_utils import is_tracer
     profiles = (sim._dx_profile, sim._dy_profile, sim._dz_profile)
     traced = [axis for axis, profile in zip("xyz", profiles) if is_tracer(profile)]

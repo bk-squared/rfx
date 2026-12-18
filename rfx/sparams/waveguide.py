@@ -274,7 +274,10 @@ def compute_waveguide_s_matrix(
         derivatives with the port planes fixed in physical metres; a tangent
         changing that total instead moves downstream nodes with the mesh.
         Material rasterization is a cell-centre step test on realized nodes.
-        ``run()`` and ``forward()`` still refuse traced waveguide meshes.
+        For transverse guide translation, use ``forward(n_steps=...)`` with
+        two interior windows straddling the aperture on one transverse axis.
+        It refuses traced port-normal widths. ``run()`` requires concrete
+        mesh widths for waveguide ports.
     """
     admit_traced_inputs("Simulation.compute_waveguide_s_matrix", locals())
     conformal_pec = _waveguide_stages._admit_waveguide_options(

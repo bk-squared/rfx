@@ -257,14 +257,39 @@ differentiation with `normalize=False` or `"flux"`, single-mode only. On a
 graded mesh, `normalize="flux"` also differentiates S with respect to the widths
 of a declared window of x cells, `nominal_profiles={"x": NominalProfile(cells,
 traced_cells=(i0, i1))}`: the window's cells grow and the air cells after it
-shrink by the same total, so both port planes stay fixed. Traced y or z widths,
-a window touching a port's planes or the absorber, a window whose total width
-changes, a time step that follows the traced widths (pin it with `dt=` and
-`dt_min_cell=`), and `run()` or `forward()` with a waveguide port on a traced mesh are
-refused. For
-long runs under `jax.grad`, `checkpoint_segments=K` trades compute for memory.
-On a uniform mesh `K` must divide the number of time steps exactly; on a
-graded mesh it is a target segment count.
+shrink by the same total, so both port planes stay fixed. Pin the time step
+with `dt=` and `dt_min_cell=`. This calculator refuses traced y or z widths,
+a window touching a port's planes or the absorber, and any change in the
+window's total width. For long runs under `jax.grad`, `checkpoint_segments=K`
+trades compute for memory. On a uniform mesh `K` must divide the number of
+time steps exactly. On a graded mesh it is a target segment count.
+
+### Moving a guide across the mesh
+
+To differentiate a reflection with respect to transverse position, use
+`forward(n_steps=...)` on a graded mesh with one device and read
+`result.waveguide_sparams[name].s11`. Use `run()` with concrete widths for
+the reference reflection and its energy check. To move a z-normal
+guide along y, declare `nominal_profiles={"y": NominalProfile(cells,
+traced_cells=((i0, i1), (j0, j1)))}` with `NominalProfile` from `rfx.model`.
+The half-open ranges count interior cells before padding. In `dy_profile`, add
+`d / (i1 - i0)` to each width in the first range and subtract
+`d / (j1 - j0)` from each width in the second. Differentiate with respect
+to the displacement `d` in metres. The solver checks the combined width at
+the evaluation point. Your two width changes must also cancel in the tangent.
+
+Use one traced axis transverse to every guide. The two windows must straddle
+every aperture, leaving at least one fixed cell between each aperture edge
+and its window. Keep the first and last interior cells fixed. Pin the walls
+with `add_pinned_sheet` so they move with the aperture. Other features on
+the moving nodes will move too. Keep the load interfaces outside that region
+to isolate feed motion.
+
+Pin the step with `dt=` and `dt_min_cell=` and use a fixed record length.
+Set the nominal widths to the current profile at each operating point.
+Keep port coordinates concrete and check that the snapped aperture nodes
+stay the same. Compare the derivative with a longer record before using it.
+The [support matrix](https://github.com/bk-squared/rfx/blob/main/docs/guides/support_matrix.md) reports the measured WR340 errors.
 
 ## Limits
 

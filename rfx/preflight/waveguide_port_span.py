@@ -148,6 +148,10 @@ def _validate_cfg_waveguide_port_span(self, _w):
             self._geometry or self._thin_conductors or self._pinned_sheets):
         return
     grid = self._build_realized_grid()
+    if hasattr(grid, "is_traced") and any(
+            grid.is_traced(a) for e in self._waveguide_ports for a in "xyz" if a != e.direction[1]):
+        from rfx._traced_inputs import nominal_geometry_grid
+        grid = nominal_geometry_grid(grid)
     tol = 1e-6
     for p, entry in enumerate(self._waveguide_ports):
         axis = "xyz".index(entry.direction[1])

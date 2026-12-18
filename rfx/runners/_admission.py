@@ -1697,26 +1697,18 @@ def admit_traced_run(sim, until_decay=None, decay_max_steps=None, radiated_flux_
     """Refuse an unused flux stop and preserve source/shape fences before dispatch."""
     _refuse_ntff_traced_lane(sim)
     from rfx.measurement.decay import refuse_radiated_flux_stop
+    if sim._waveguide_ports and any(
+            is_tracer(p) for p in (sim._dx_profile, sim._dy_profile, sim._dz_profile)):
+        from rfx._traced_refusal import TracedStructureRefusal
+        from rfx.boundaries.features import refuse_traced_guide_mesh
+        refuse_traced_guide_mesh(sim, "Simulation.run")
+        names = ", ".join(repr(port.name) for port in sim._waveguide_ports)
+        raise TracedStructureRefusal(
+            f"run() requires concrete mesh widths for the energy check of waveguide port(s) {names}. "
+            "Use forward(n_steps=...) without until_decay for transverse translation.")
     refuse_radiated_flux_stop(radiated_flux_box, until_decay, sim._boundary)
     _refuse_transformed_extended_tfsf(sim._tfsf, until_decay, decay_max_steps)
     guard_shape_tangents(sim, conformal)
-
-
-def refuse_smoothing_overrides(*, subpixel_smoothing, eps_override=None,
-                               pec_occupancy=None, design_occupancy=None):
-    """A geometry tensor cannot be combined with another eps operator."""
-    if not subpixel_smoothing:
-        return
-    if eps_override is not None:
-        raise RfxUnsupported(
-            "subpixel_smoothing builds the permittivity tensor from declared shapes; "
-            "eps_override would not reach the solve. Omit smoothing or eps_override.")
-    if pec_occupancy is not None or design_occupancy is not None:
-        raise RfxUnsupported(
-            "subpixel_smoothing cannot combine with pec_occupancy / design_occupancy: "
-            "they supply a second inverse-permittivity operator.")
-
-
 
 
 def _refuse_conformal_boundary(self, path_name: str, *, entry: str,
