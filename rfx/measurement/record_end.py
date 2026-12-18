@@ -712,44 +712,6 @@ def merge_growing_poles(*groups):
     return _group_growing_poles(tuple(pole for group in groups for pole in group))
 
 
-_WITNESS_RECORD_COPIES = 8
-
-
-def _record_copies_refusal(records, identification):
-    """Stage 0: refuse the witness's complex128 record storage from shapes, before any copy.
-
-    Every record is held cast to complex128; a length group adds its active
-    columns, its scaled concatenation, two centred windows and the selection
-    identification receives, which copies its window once more: seven copies
-    of every sample. The eighth covers what the first window's identification
-    leaves alive, measured below 0.3 of a copy.
-    """
-    from rfx.core.jax_utils import is_tracer
-
-    if identification.memory_bound is None:
-        return None
-    try:
-        bound = identification.memory_bound()
-    except ValueError as exc:
-        return str(exc)
-    samples = 0
-    for _, raw in records:
-        if is_tracer(raw):
-            continue
-        shape = getattr(raw, "shape", None)
-        if shape is None:
-            shape = np.shape(raw)
-        if len(shape):
-            samples += int(np.prod(shape, dtype=np.int64))
-    needed = _WITNESS_RECORD_COPIES * 16 * samples
-    if needed <= bound:
-        return None
-    return (f"identification would need {needed / 2**30:.2f} GiB ({needed} bytes) at stage 0 "
-            f"(record copies; {_WITNESS_RECORD_COPIES} x {samples} complex samples), "
-            f"above the {bound / 2**30:.2f} GiB bound; record fewer steps or probes, "
-            "or raise rfx.ringdown.IDENTIFY_MEMORY_BOUND_BYTES")
-
-
 class TailShareWitness(NamedTuple):
     db: float
     share_per_bin: np.ndarray
@@ -797,6 +759,7 @@ def _channel_tail_witness(records, dt, source_end, freqs, *, identification: Ide
 
     from rfx.core.jax_utils import is_tracer
     from rfx.measurement.ringdown_tail import plain_dft, tail_dft
+    from rfx.measurement.record_storage import record_copies_refusal
     from rfx.sparams._settling_groups import column_metadata
 
     identify = identification.identify
@@ -804,7 +767,7 @@ def _channel_tail_witness(records, dt, source_end, freqs, *, identification: Ide
     _static_pole = identification._static_pole
 
     records = tuple(records)
-    refusal = None if is_tracer(freqs) else _record_copies_refusal(records, identification)
+    refusal = record_copies_refusal(records, identification)
     skipped = () if refusal is not None else _rounding_only_records(records, rounding_groups or {})
     skipped_names = {row['name'] for row in skipped}
     if _record_results is not None:
@@ -905,6 +868,7 @@ def _channel_tail_witness(records, dt, source_end, freqs, *, identification: Ide
                 filtered.append((name, array[:, active]))
                 keys.extend(key for key, keep in zip(column_keys, active) if keep)
                 channel_names.extend(value for value, keep in zip(names, active) if keep)
+            del array
             group = filtered
             y = np.concatenate([array for _, array in group], axis=1)
             if y.shape[1] == 0:

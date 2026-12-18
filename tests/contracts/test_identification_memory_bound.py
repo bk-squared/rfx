@@ -54,7 +54,7 @@ def stage2_record(n_win=60):
 
 
 def test_witness_refuses_its_record_copies_before_allocation(monkeypatch):
-    """Eight complex128 copies of 40,000 samples x 1 channel exceed a 1-byte bound before any pencil."""
+    """Nine complex128 copies of 40,000 samples x 1 channel exceed a 1-byte bound before any pencil."""
     pencil = Mock(wraps=rd._pencil)
     fit = Mock(wraps=rd._fit_residues)
     monkeypatch.setattr(rd, '_pencil', pencil)
@@ -64,7 +64,7 @@ def test_witness_refuses_its_record_copies_before_allocation(monkeypatch):
     pencil.assert_not_called()
     fit.assert_not_called()
     assert result.status == 'undetermined'
-    assert '0.00 GiB (5120000 bytes) at stage 0 (record copies; 8 x 40000 complex samples)' in result.reason
+    assert '0.01 GiB (5760000 bytes) at stage 0 (record copies; 9 x 40000 complex samples)' in result.reason
     assert 'raise rfx.ringdown.IDENTIFY_MEMORY_BOUND_BYTES' in result.reason
 
 
