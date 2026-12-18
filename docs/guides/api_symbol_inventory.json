@@ -2669,7 +2669,8 @@
       "name",
       "n_modes",
       "waveform",
-      "mode_profile"
+      "mode_profile",
+      "incident_table_tol"
     ],
     "artifact_report": [
       "result",

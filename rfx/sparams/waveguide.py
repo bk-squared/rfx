@@ -66,6 +66,11 @@ if TYPE_CHECKING:  # pragma: no cover
 from rfx.model.waveguide_mesh import flux_mesh_entry
 
 
+def _incident_dc(cfgs):
+    corrections = tuple(getattr(cfg, "incident_dc", None) for cfg in cfgs)
+    return corrections if any(dc is not None for dc in corrections) else None
+
+
 def _refused_waveguide_positions(cfgs):
     """Entry refusals from modal cutoffs, never from numerical NaNs in S."""
     defined = jnp.stack([power_wave_defined(cfg) for cfg in cfgs])
@@ -452,7 +457,7 @@ def compute_waveguide_s_matrix(
     need_unify = any(
         c.src_t0 != ref_t0 or c.src_tau != ref_tau for c in flat0[1:]
     )
-    if need_unify:
+    if need_unify and _incident_dc(flat0) is None:
         raw_cfgs = [
             cfg._replace(src_t0=ref_t0, src_tau=ref_tau)
             if not isinstance(cfg, list)
@@ -524,6 +529,7 @@ def compute_waveguide_s_matrix(
             s_params=s_params,
             freqs=jnp.asarray(freqs),
             port_names=tuple(port_names_mm),
+            incident_dc=_incident_dc(flat0),
             port_directions=tuple(port_directions_mm),
             reference_planes=reference_planes,
             settling_db=settling_db_mm, settling_witness=tuple(settling_details_mm),
@@ -664,6 +670,7 @@ def compute_waveguide_s_matrix(
         s_params=s_params,
         freqs=jnp.asarray(freqs),
         port_names=_port_names,
+        incident_dc=_incident_dc(cfgs),
         port_directions=tuple(entry.direction for entry in entries),
         reference_planes=reference_planes,
         settling_db=settling_db, settling_witness=tuple(settling_details),
@@ -987,6 +994,7 @@ def _compute_waveguide_s_matrix_nu(
         s_params=_s_params_nu,
         freqs=jnp.asarray(port_freqs),
         port_names=tuple(e.name for e in original_entries),
+        incident_dc=_incident_dc(medium_cfgs),
         port_directions=tuple(e.direction for e in original_entries),
         reference_planes=_reference_planes_nu,
         settling_db=settling_db, settling_witness=tuple(settling_details),

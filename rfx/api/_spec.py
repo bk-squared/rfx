@@ -1085,6 +1085,7 @@ class _WaveguidePortEntry:
     n_modes: int = 1
     waveform: str = "modulated_gaussian"
     mode_profile: str = "analytic"
+    incident_table_tol: float | None = None
 
 
 @dataclass(frozen=True)

@@ -259,6 +259,7 @@ ROWS = (
     ('Simulation.add_wall_loss', 'f0', 'undecided', 'step 2 decides; rules did not decide; rfx/api/_wall_loss.py:24'),
     ('Simulation.add_wall_loss', 'shape', 'undecided', 'step 2 decides; rules did not decide; rfx/api/_wall_loss.py:24'),
     ('Simulation.add_wall_loss', 'faces', 'no_number', 'annotation Iterable[str] | str | None; rfx/api/_wall_loss.py:24'),
+    ('Simulation.add_waveguide_port', 'incident_table_tol', 'static', 'S1: host threshold rfx/model/waveguide_modes.py::_converged_incident_tables'),
     ('Simulation.add_waveguide_port', 'x_position', 'undecided', 'step 2 decides; SHAPE-97,SHAPE-98,SHAPE-99,SHAPE-100,SHAPE-101; tests/contracts/test_traced_input_classification.py::test_named_waveguide_plane_refusals_are_preserved'),
     ('Simulation.add_waveguide_port', 'x_range', 'undecided', 'step 2 decides; rules did not decide; rfx/api/__init__.py:1570'),
     ('Simulation.add_waveguide_port', 'y_range', 'undecided', 'step 2 decides; SHAPE-97,SHAPE-98,SHAPE-99,SHAPE-100,SHAPE-101; tests/contracts/test_traced_input_classification.py::test_named_waveguide_plane_refusals_are_preserved'),
