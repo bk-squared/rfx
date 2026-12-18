@@ -877,6 +877,9 @@ def admit_conformal_floor(sim, lane, conformal=None, *, smoothing=False, grid=No
 
 
 def resolve_run_conformal(sim, conformal_pec, devices, smoothing):
+    """Admit run geometry options before preflight classifies PEC materials."""
+    from rfx.model.smoothing_admission import admit_full_tensor
+    admit_full_tensor(sim, smoothing, devices=devices)
     if conformal_pec is None:
         conformal_pec = bool(sim._boundary_spec.conformal_faces())
     lane = ("run_distributed" if devices is not None and len(devices) > 1 else
@@ -1238,6 +1241,9 @@ def _refuse_ntff_traced_lane(sim, *, distributed=False):
 def admit_forward_entry(sim, args) -> None:
     """Keep the forward entry checks while admitting the coax model lanes."""
     from rfx.snapshots import validate_snapshot_spec
+    from rfx.runners._smoothing_admission import refuse_smoothing_overrides
+    refuse_smoothing_overrides(subpixel_smoothing=args.get("subpixel_smoothing"),
+                               sigma_override=args.get("sigma_override"))
     snapshot = args.get('snapshot')
     if snapshot is not None:
         validate_snapshot_spec(snapshot, args.get('n_steps'))
@@ -1316,8 +1322,9 @@ def _warn_implicit_s(message):
     """Attribute implicit S warnings to the first caller outside rfx."""
     import sys
     import warnings
+    from types import FrameType
     stacklevel = 2
-    frame = sys._getframe(1)
+    frame: FrameType | None = sys._getframe(1)
     try:
         while frame is not None and (
             frame.f_globals.get("__name__", "") == "rfx"
@@ -1702,23 +1709,6 @@ def admit_traced_run(sim, until_decay=None, decay_max_steps=None, radiated_flux_
     refuse_radiated_flux_stop(radiated_flux_box, until_decay, sim._boundary)
     _refuse_transformed_extended_tfsf(sim._tfsf, until_decay, decay_max_steps)
     guard_shape_tangents(sim, conformal)
-
-
-def refuse_smoothing_overrides(*, subpixel_smoothing, eps_override=None,
-                               pec_occupancy=None, design_occupancy=None):
-    """A geometry tensor cannot be combined with another eps operator."""
-    if not subpixel_smoothing:
-        return
-    if eps_override is not None:
-        raise RfxUnsupported(
-            "subpixel_smoothing builds the permittivity tensor from declared shapes; "
-            "eps_override would not reach the solve. Omit smoothing or eps_override.")
-    if pec_occupancy is not None or design_occupancy is not None:
-        raise RfxUnsupported(
-            "subpixel_smoothing cannot combine with pec_occupancy / design_occupancy: "
-            "they supply a second inverse-permittivity operator.")
-
-
 
 
 def _refuse_conformal_boundary(self, path_name: str, *, entry: str,

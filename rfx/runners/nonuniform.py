@@ -14,7 +14,6 @@ from rfx._internal._grid_metric import field_index
 from rfx.measurement.plane_records import time_recorded_dft_selection, named_plane_records
 
 import warnings
-from dataclasses import replace
 
 import jax
 import numpy as np
@@ -22,7 +21,7 @@ import jax.numpy as jnp
 
 from rfx.grid import C0
 from rfx.core.jax_utils import is_tracer
-from rfx.core.yee import MaterialArrays, add_lumped_eps, permittivity_without_lumped
+from rfx.core.yee import MaterialArrays, permittivity_without_lumped
 from rfx.stepping.graded_precision import field_grid, field_poles, init_graded_dispersion
 from rfx.model.overrides import apply_material_overrides
 from rfx.model.waveguide_modes import _node_span_to_cell_span
@@ -620,7 +619,8 @@ def run_nonuniform_path(sim, *, diagnostics=(), n_steps, compute_s_params=None, 
     admit_wall_loss(sim, lane, smoothing=subpixel_smoothing, conformal=conformal_pec)
     from rfx.runners._smoothing_admission import refuse_nonuniform_smoothing
     refuse_nonuniform_smoothing(sim, subpixel_smoothing=subpixel_smoothing,
-        eps_override=eps_override, pec_occupancy=pec_occupancy_override)
+        eps_override=eps_override, sigma_override=sigma_override,
+        pec_occupancy=pec_occupancy_override)
     from rfx.snapshots import admit_graded_snapshot
     admit_graded_snapshot(snapshot, n_steps, until_decay=until_decay,
                           report_every=report_every, stop_fn=stop_fn,
@@ -673,9 +673,10 @@ def run_nonuniform_path(sim, *, diagnostics=(), n_steps, compute_s_params=None, 
 
     grid = conductors.grid if conductors is not None else sim._build_nonuniform_grid()
     _sheet_specs: list = []
-    _pec_sheets: list = []
-    _pec_wires: list = []
-    _geometry_masks, _assembly_entries = ([], []) if lane == "run_nonuniform" else (None, None)
+    _pec_sheets: list | tuple = []
+    _pec_wires: list | tuple = []
+    _geometry_masks: list | None = [] if lane == "run_nonuniform" else None
+    _assembly_entries: list | None = [] if lane == "run_nonuniform" else None
     from rfx.model.conductors import assembled_materials, solve_conductors, kernel_conductors, prepare_port_occupancy, at_kernel
     if conductors is None:
         conductors = solve_conductors(sim, grid, nonuniform=True)
@@ -803,7 +804,7 @@ def run_nonuniform_path(sim, *, diagnostics=(), n_steps, compute_s_params=None, 
     if scan:
         for spec in wire_port_specs:
             spec['record_s'] = False
-    drives_by_port = {}
+    drives_by_port: dict[int, list] = {}
     for port_index, drive in ports.drives:
         drives_by_port.setdefault(port_index, []).append(drive)
     for port_index, pe in enumerate(sim._ports):

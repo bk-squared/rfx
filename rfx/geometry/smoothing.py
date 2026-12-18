@@ -1255,7 +1255,7 @@ def _bulk_outside(xp, groups, current, coords, distance, normal, length,
 from rfx.geometry.outside_content import (  # noqa: E402
     _LinePieces as _LinePieces, _SegmentContent as _SegmentContent, _line_interval as _line_interval,
     _outside_pieces, _depth_cdf as _depth_cdf,
-    _segment_content as _segment_content, _support_content,
+    _segment_content as _segment_content, _support_content as _support_content,
 )
 
 
@@ -1319,10 +1319,15 @@ def _kottke_smooth(xp, shapes, sample_coords, cell_len, eps, masks, *, grid, con
 
 
 def _kottke_region(xp, groups, sample_coords, cell_len, eps, masks, grid,
-                   nominal_h_max, capture, contacts, region=None):
+                   nominal_h_max, capture, contacts, region=None, *, media=None):
+    """Paint one Yee region, optionally differentiating its encoded media."""
+    from rfx.geometry._smoothing_media import MidpointSigma, midpoint_value
     eps = dict(zip(("ex", "ey", "ez"), eps))
-    background = eps.copy()
-    for key, (eps_r, group_shapes) in groups.items():
+    sigma = MidpointSigma(xp, media, eps)
+    background = sigma.background(eps)
+
+    for key, (medium, group_shapes) in groups.items():
+        eps_r = sigma.permittivity(medium)
         sdf_shapes = [s for s in group_shapes if _has_sdf(s)]
 
         for shape in group_shapes:
@@ -1335,6 +1340,7 @@ def _kottke_region(xp, groups, sample_coords, cell_len, eps, masks, grid,
                 mask = np.broadcast_to(mask, grid.shape)[region]
             for comp in eps:
                 eps[comp] = xp.where(mask, eps_r, eps[comp])
+                sigma.paint(comp, mask, medium)
 
         if not sdf_shapes:
             continue
@@ -1385,27 +1391,21 @@ def _kottke_region(xp, groups, sample_coords, cell_len, eps, masks, grid,
                 normal_source=normal_source, normal_image=normal_image,
                 best_s=best_s, nominal_h_max=nominal_h_max, own_fill=True,
                 contacts=contacts, component=component)
-            own = pieces.own
-            if own is not None:
-                f = xp.where(own.thin, own.fill, f)
-            content, series = _support_content(
-                xp, pieces, pieces.face, length / 2, own=own, mixture=(f, eps_r, component))
-            del pieces
-            capture(grid, sdf_shapes, f, owner, ("ex", "ey", "ez").index(comp))
+            if pieces.own is not None:
+                f = xp.where(pieces.own.thin, pieces.own.fill, f)
+            capture(grid, sdf_shapes, f, owner, component)
 
             inside = f >= 1.0
             bnd = (f > 0.0) & (f < 1.0)
-
-            kt = _kottke_tensor_eps(f, eps_r, content.eps, best_nx, best_ny, best_nz,
-                                    outside_content=content, xp=xp)
-            smooth = kt[component]
-            if component in series:
-                hit, inv = series[component]
-                smooth = xp.where(hit, 1 / inv, smooth)
+            midpoint = partial(midpoint_value, length=length, f=f,
+                               normal=(best_nx, best_ny, best_nz), axis=component)
+            pieces = sigma.cut(comp, medium, pieces, bnd, inside, midpoint)
+            smooth = midpoint(xp, eps_r, pieces)
+            del pieces
 
             eps[comp] = xp.where(inside, eps_r, xp.where(bnd, smooth, eps[comp]))
 
-    return eps["ex"], eps["ey"], eps["ez"]
+    return sigma.result(eps)
 
 
 def _uniform_sample_coords(xp, coords, dx):

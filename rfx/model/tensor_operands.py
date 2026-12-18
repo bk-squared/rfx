@@ -25,17 +25,21 @@ class TensorOperands:
     inv_eps_smooth: bool = field(default=False, metadata={"static": True})
 
     node_smoothing: object = field(default=None, kw_only=True)
+    volume_sigma: tuple | None = field(default=None, kw_only=True)
 
     @classmethod
     def of(cls, eps=None, inv_eps=None, conformal_weights=None, inv_eps_smooth=False,
            *, node_smoothing=None):
         """Represent an absent tensor by None, never an empty operand set."""
         from rfx.geometry.node_tensor import SmoothedEps
+        volume_sigma = None
         if isinstance(eps, SmoothedEps):
+            volume_sigma = eps.sigma
             node_smoothing, eps = eps.nodes, eps.diagonal
         if eps is None and inv_eps is None and conformal_weights is None and node_smoothing is None:
             return None
-        return cls(eps, inv_eps, conformal_weights, inv_eps_smooth, node_smoothing=node_smoothing)
+        return cls(eps, inv_eps, conformal_weights, inv_eps_smooth,
+                   node_smoothing=node_smoothing, volume_sigma=volume_sigma)
 
 
 def attach_tensor(materials, operands):
@@ -45,6 +49,12 @@ def attach_tensor(materials, operands):
         raise ValueError("tensor operands require realized material components")
     if components.tensor is not None and components.tensor is not operands:
         raise ValueError("two tensor operand sets for one model")
+    if operands is not None and operands.volume_sigma is not None:
+        from rfx.model.materials import finish_sigma
+        sigma = operands.volume_sigma
+        components = replace(components, sigma=sigma,
+                             sigma_update=finish_sigma(sigma, components.sigma_lumped, materials))
+        operands = replace(operands, volume_sigma=None)
     return materials._replace(components=replace(components, tensor=operands))
 
 
@@ -77,6 +87,8 @@ def step_tensor(materials, operands):
             and _same_operand(attached.inv_eps, operands.inv_eps)
             and _same_operand(attached.conformal_weights, operands.conformal_weights)
             and _same_operand(attached.node_smoothing, operands.node_smoothing)
+            and (operands.volume_sigma is None or
+                 _same_operand(materials.components.sigma, operands.volume_sigma))
             and bool(attached.inv_eps_smooth) == bool(operands.inv_eps_smooth))
     if not same:
         raise ValueError("two tensor operand sets for one model")
@@ -122,11 +134,44 @@ def smoothing_nominal_h_max(sim, grid):
     return max(maxima)
 
 
+def _constant_conductivity(grid, pairs, sigmas):
+    """Keep the original edge arithmetic for zero loss or a single medium filling the domain."""
+    import numpy as np
+    from rfx.geometry.box_content import is_exact_box
+    from rfx.geometry.csg import Box
+    from rfx.geometry.smoothing import _host_path, medium_key
+    from rfx.model.realization_integrals import _drawn_union_volume
+
+    if not _host_path(*sigmas):
+        return False
+    if not any(sigmas):
+        return True
+    if any(s != sigmas[0] for s in sigmas) or len({medium_key(e) for _, e in pairs}) != 1:
+        return False
+    boxes = [s for s, _ in pairs if is_exact_box(s)]
+    if not boxes or not _host_path(*(x for b in boxes for x in (*b.corner_lo, *b.corner_hi))):
+        return False
+    if not _host_path(*grid.domain):
+        return False
+    domain = np.array(grid.domain, dtype=float)
+    if getattr(grid, "is_2d", False):
+        domain[2] = grid.dx
+    clipped = [Box(tuple(np.clip(b.corner_lo, 0., domain)), tuple(np.clip(b.corner_hi, 0., domain)))
+               for b in boxes]
+    return bool(np.isclose(_drawn_union_volume(clipped), np.prod(domain), rtol=1e-14, atol=0.))
+
+
 def full_tensor_eps(sim, grid, materials, shape_eps_pairs):
     """Build node tensors at the realized permittivity precision on either mesh."""
     from rfx.geometry.node_tensor import compute_node_tensor_eps
+    from rfx.geometry.cross_section import section_entries
+    from rfx.model.materials import assembled_as_pec
+
+    sigmas = tuple(sim._resolve_material(entry.material_name).sigma
+                   for entry in section_entries(sim, grid) if not assembled_as_pec(sim, entry))
+    constant = _constant_conductivity(grid, shape_eps_pairs, sigmas)
     return compute_node_tensor_eps(
-        grid, shape_eps_pairs, background_eps=1.0,
+        grid, shape_eps_pairs, background_eps=1.0, sigmas=None if constant else sigmas,
         nominal_h_max=smoothing_nominal_h_max(sim, grid),
         field_dtype=resolve_coefficient_dtype(sim._precision))
 
@@ -209,9 +254,9 @@ def form_tensor_operands(sim, grid, materials, *, subpixel_smoothing,
 def finish_tensor_operands(materials, aniso_eps, conformal_weights):
     """Merge conformal volume eps, then add edge-owned lumped capacitors."""
     from rfx.geometry.node_tensor import SmoothedEps
-    nodes = aniso_eps.nodes if isinstance(aniso_eps, SmoothedEps) else None
-    if nodes is not None:
-        aniso_eps = aniso_eps.diagonal
+    smoothed = aniso_eps if isinstance(aniso_eps, SmoothedEps) else None
+    if smoothed is not None:
+        aniso_eps = smoothed.diagonal
     if conformal_weights is not None:
         w_ex, w_ey, w_ez = conformal_weights
         eps_mean = materials.components.eps
@@ -226,7 +271,7 @@ def finish_tensor_operands(materials, aniso_eps, conformal_weights):
 
     aniso_eps = add_lumped_eps(aniso_eps, materials.eps_r_lumped)
 
-    return SmoothedEps(aniso_eps, nodes) if nodes is not None else aniso_eps
+    return replace(smoothed, diagonal=aniso_eps) if smoothed is not None else aniso_eps
 
 
 def form_reference_operands(grid, materials, *, dtype, subpixel_smoothing,

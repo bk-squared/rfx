@@ -309,6 +309,34 @@ Kerr and declared-shape gradients remain refused for every smoothing option.
 The full_tensor diagonal can jump where an interface enters an absorber pad (triplet interior, Kottke midpoint pad); oblique TFSF refuses a noninvariant padded periodic axis; use a closed box (#1632).
 Tracker: #1632
 
+### Full-tensor smoothing keeps only diagonal dielectric conductivity
+
+Tracker: #1632
+
+With `subpixel_smoothing="full_tensor"`, the conductivity of each E edge is
+the directional derivative of its effective ε along the material conductivities.
+This first-order approximation is frequency independent. On a flat face the
+tangential value is ⟨σ⟩ and the normal value is εₙ²⟨σ/ε²⟩. The normal value
+can differ from a common σ when the two permittivities differ.
+
+Off-diagonal conductivity vanishes on axis-aligned faces. The solver also
+omits it on oblique and curved faces, where it can matter. The guarded
+triplet diagonal can decrease as a constituent ε increases, giving negative
+edge conductivity even with passive materials. In a 16 mm cube with 1 mm
+cells, a sphere of radius 5.1 mm centred at (8.1, 7.9, 8.3) mm with εr 4 and
+σ 0.25 S/m gave 30 negative edges. The minimum was −3.4e−5 S/m, about
+1.4e−4 of the material σ in magnitude. Check decay under mesh refinement
+before interpreting Q in such a geometry.
+
+### Full-tensor smoothing refuses traced conductivity and `sigma_override`
+
+Tracker: none — accepted limitation (refused at default: tests/contracts/test_full_tensor_sigma_follows_fill.py::test_no_cell_sigma_override)
+
+Declare a concrete σ on each material. With `subpixel_smoothing="full_tensor"`,
+grouping shapes by (ε, σ) and building the smoothing operands on the host
+require concrete σ. A cell array supplied through `forward(sigma_override=...)`
+has no subcell fill. Lumped conductances and films remain on their own edges.
+
 ### Under a trace, preflight does not judge a traced permittivity, and two traced materials are smoothed as two media.
 
 Tracker: #2436
