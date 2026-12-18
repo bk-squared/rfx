@@ -76,6 +76,7 @@ rfx = ["py.typed"]
 testpaths = ["tests"]
 addopts = "-m 'not gpu and not slow and not slow_physics and not docs_consistency'"
 markers = [
+    "weekly_field_duplicate: the combined weekly selection covers this request in a retained field comparison",
     "source_scan: reads rfx source files as text; the local gate runs every such test for any change under rfx/ (scripts/ci/select_gate_tests.py)",
     "slow: marks tests as slow (deselect with '-m \"not slow\"')",
     "gpu: tests that need GPU — too slow on CPU or GPU-specific (select with '-m gpu')",

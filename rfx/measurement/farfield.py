@@ -141,14 +141,14 @@ class FarFieldResult(NamedTuple):
 
 
 def _refuse_traced_ntff_grid(grid):
-    """Refuse host-only NTFF geometry on any traced graded axis."""
+    """Refuse legacy node transforms on a traced graded axis."""
     from rfx._traced_refusal import TracedStructureRefusal
     from rfx.model.graded_grid import NonUniformGrid
 
     if isinstance(grid, NonUniformGrid) and any(grid.is_traced(a) for a in range(3)):
         raise TracedStructureRefusal(
             "ntff:traced-graded-axis: An NTFF box on a mesh with traced cell widths "
-            "cannot assemble its face areas and sample positions. "
+            "requires face-centre collocation on one device without subgridding. "
             "S-parameter gradients on the traced mesh work today; use a concrete "
             "profile for the far field.")
 
@@ -158,14 +158,15 @@ def _cell_widths(grid, axis: int):
 
     Returns None when the axis is uniform (a plain ``Grid``), in which case
     the half-cell interpolation weights are 1/2 and nothing has to be read
-    off the grid at all. JIT safety: this runs at box-construction time, on
-    the host, and its output reaches the scan as Python floats.
+    off the grid at all. Traced widths retain their tangent; concrete widths
+    keep the historical float64 host arithmetic.
     """
     name = ("dx_arr", "dy_arr", "dz")[axis]
     arr = getattr(grid, name, None)
     if arr is None:
         return None
-    return np.asarray(arr, dtype=np.float64)
+    from rfx.core.jax_utils import is_tracer
+    return jnp.asarray(arr) if is_tracer(arr) else np.asarray(arr, dtype=np.float64)
 
 
 def _normal_weight(widths, idx: int) -> float:
@@ -182,6 +183,10 @@ def _normal_weight(widths, idx: int) -> float:
         return 0.5
     if idx < 1 or idx >= len(widths):
         return 0.5
+    from rfx.core.jax_utils import is_tracer
+    if is_tracer(widths):
+        d_lo, d_hi = widths[idx - 1], widths[idx]
+        return jnp.where(d_lo + d_hi > 0, d_hi / (d_lo + d_hi), 0.5)
     d_lo = float(widths[idx - 1])
     d_hi = float(widths[idx])
     total = d_lo + d_hi
@@ -246,6 +251,10 @@ def _axis_node_positions(grid, axis: int, cpml_lo: int, n: int):
     """
     widths = _cell_widths(grid, axis)
     if widths is not None:
+        from rfx.core.jax_utils import is_tracer
+        if is_tracer(widths):
+            from rfx.model.graded_admission import nominal_cells
+            widths = nominal_cells(grid, axis, padded=True)
         edges = np.concatenate([[0.0], np.cumsum(widths)])
         return edges[:n + 1] - edges[min(cpml_lo, len(edges) - 1)]
     dx = float(getattr(grid, "dx", 0.0) or 0.0)
@@ -316,7 +325,6 @@ def with_face_centre_collocation(box: NTFFBox, grid) -> NTFFBox:
     be named in metres, rather than leaving it to the index-only backstop in
     ``accumulate_ntff``.
     """
-    _refuse_traced_ntff_grid(grid)
     counts = _grid_axis_counts(grid)
     if counts is not None:
         _raise_face_centre_margin(box, counts, grid)
@@ -899,11 +907,23 @@ def _face_positions(axis, idx, other_ranges, dx, cpml_lo_x, cpml_lo_y, cpml_lo_z
 
 
 
+def _require_numpy_far_field(ff, operation):
+    """Name unsupported host post-processing before NumPy reads a tracer."""
+    import jax
+
+    from rfx._traced_refusal import TracedStructureRefusal
+    from rfx.core.jax_utils import is_tracer
+    if any(is_tracer(x) for x in jax.tree_util.tree_leaves(ff)):
+        raise TracedStructureRefusal(
+            f'ntff:numpy-postprocessing: {operation} requires concrete far-field inputs')
+
+
 def radiation_pattern(ff: FarFieldResult) -> np.ndarray:
     """Normalized radiation pattern in dB.
 
     Returns (n_freqs, n_theta, n_phi) array.
     """
+    _require_numpy_far_field(ff, "radiation_pattern")
     power = np.abs(ff.E_theta) ** 2 + np.abs(ff.E_phi) ** 2
     peak = np.max(power, axis=(1, 2), keepdims=True)
     safe_peak = np.where(peak > 0, peak, 1.0)
@@ -921,14 +941,16 @@ def directivity(ff: FarFieldResult) -> np.ndarray:
 
     Returns (n_freqs,) array.
     """
-    power = np.abs(ff.E_theta) ** 2 + np.abs(ff.E_phi) ** 2
+    from rfx.core.jax_utils import is_tracer
+    xp = jnp if is_tracer(ff.E_theta) or is_tracer(ff.E_phi) else np
+    power = xp.abs(ff.E_theta) ** 2 + xp.abs(ff.E_phi) ** 2
     P_rad = integrate_radiated_power(power, ff.theta, ff.phi)
 
-    U_max = np.max(power, axis=(1, 2))
-    safe_P = np.where(P_rad > 0, P_rad, 1.0)
+    U_max = xp.max(power, axis=(1, 2))
+    safe_P = xp.where(P_rad > 0, P_rad, 1.0)
 
     D = 4 * np.pi * U_max / safe_P
-    return 10 * np.log10(np.maximum(D, 1e-10))
+    return 10 * xp.log10(xp.maximum(D, 1e-10))
 
 
 def axial_ratio(ff: FarFieldResult) -> np.ndarray:
@@ -938,6 +960,7 @@ def axial_ratio(ff: FarFieldResult) -> np.ndarray:
 
     Returns (n_freqs, n_theta, n_phi) array.
     """
+    _require_numpy_far_field(ff, "axial_ratio")
     E_th = ff.E_theta
     E_ph = ff.E_phi
 
@@ -964,6 +987,7 @@ def axial_ratio(ff: FarFieldResult) -> np.ndarray:
 
 def axial_ratio_dB(ff: FarFieldResult) -> np.ndarray:
     """Axial ratio in dB. 0 dB = circular, large = linear."""
+    _require_numpy_far_field(ff, "axial_ratio_dB")
     return 20 * np.log10(axial_ratio(ff))
 
 
@@ -972,6 +996,7 @@ def polarization_tilt(ff: FarFieldResult) -> np.ndarray:
 
     Returns (n_freqs, n_theta, n_phi) array.
     """
+    _require_numpy_far_field(ff, "polarization_tilt")
     E_th = ff.E_theta
     E_ph = ff.E_phi
 
@@ -990,6 +1015,7 @@ def polarization_sense(ff: FarFieldResult) -> np.ndarray:
 
     Returns (n_freqs, n_theta, n_phi) array of integers.
     """
+    _require_numpy_far_field(ff, "polarization_sense")
     E_th = ff.E_theta
     E_ph = ff.E_phi
     S3 = 2 * np.imag(E_th * np.conj(E_ph))
@@ -1051,6 +1077,8 @@ def compute_far_field(
     """
     import jax
 
+    if not box.face_centre:
+        _refuse_traced_ntff_grid(grid)
     from rfx.core.jax_utils import is_tracer
     if any(is_tracer(leaf) for leaf in
            jax.tree_util.tree_leaves((ntff_data, box, grid, theta, phi))):
@@ -1224,6 +1252,9 @@ def compute_far_field_jax(
     projection compiles differently). Pass ``float("inf")`` to force a
     single pass.
     """
+    if not box.face_centre:
+        _refuse_traced_ntff_grid(grid)
+    static_theta, static_phi = theta, phi
     faces = [getattr(ntff_data, name) for name in
              ("x_lo", "x_hi", "y_lo", "y_hi", "z_lo", "z_hi")
              if getattr(ntff_data, name, None) is not None]
@@ -1319,8 +1350,8 @@ def compute_far_field_jax(
     return FarFieldResult(
         E_theta=E_theta,
         E_phi=E_phi,
-        theta=theta,
-        phi=phi,
+        theta=static_theta,
+        phi=static_phi,
         freqs=freqs,
     )
 

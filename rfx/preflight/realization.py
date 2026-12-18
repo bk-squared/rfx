@@ -64,6 +64,7 @@ edge here reds most of the corpus rather than one line of one report.
 
 from __future__ import annotations
 
+from rfx._declarations import release_inspection as release_inspection
 from rfx.preflight._not_judged import is_tracer_error, not_judged
 
 from contextlib import contextmanager
@@ -844,13 +845,6 @@ def _port_pec_mask(self, grid):
 def context_from_conductors(sim, conductors):
     from rfx.model.realization_context import context_from_conductors as prepared_context
     return prepared_context(sim, conductors)
-
-
-def release_inspection(sim):
-    """Release the model-owned inspection products."""
-    sim._pf_campaign_ctx = None
-    sim._realized_geometry_record = None
-    sim._coax_geometry = None
 
 
 def clear_inspection_cache(self) -> None:

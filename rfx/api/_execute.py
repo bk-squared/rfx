@@ -1469,6 +1469,7 @@ class _ExecuteMixin:
             if _nu_design_spec is not None:
                 result = result._replace(
                     design_box_held_edges=_nu_design_spec.held_edges)
+            _warn_if_nonfinite_result(result, context="forward")
             return with_conductivity_record(self._attach_run_settling_witness(
                 result, n_steps=plan.n_steps, num_periods=num_periods, context="forward"),
                 design_sigma=design_sigma_override, sigma_override=sigma_override, design_eps=design_eps_override, n_steps=plan.n_steps, dt=_nu_grid.dt)

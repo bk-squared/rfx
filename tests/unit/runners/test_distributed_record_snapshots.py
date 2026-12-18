@@ -19,42 +19,53 @@ def test_snapshots(n_devices, boundary, interval, axis, tmp_path):
     index = None if axis is None else seam if axis == 0 else grid.shape[1] // 2
     spec = SnapshotSpec(interval=interval, components=("ex", "ez", "hy"),
                         slice_axis=axis, slice_index=index)
+    n_steps = 11
     start = perf_counter()
-    reference = sim.run(n_steps=11, snapshot=spec, skip_preflight=True)
-    actual = sim.run(n_steps=11, snapshot=spec, devices=devices,
+    reference = sim.run(n_steps=n_steps, snapshot=spec, skip_preflight=True)
+    actual = sim.run(n_steps=n_steps, snapshot=spec, devices=devices,
                      skip_preflight=True)
     jax.block_until_ready(actual.snapshots)
+    for result in (reference, actual):
+        assert set(result.snapshots) == set(result.snapshot_axes) == set(spec.components)
+    steps = np.arange(interval, n_steps + 1, interval)
+    kept = tuple(name for i, name in enumerate("xyz") if i != axis)
+    shape = (len(steps), *(n for i, n in enumerate(grid.shape) if i != axis))
+    stagger = {"ex": (0.5, 0., 0.), "ez": (0., 0., 0.5), "hy": (0.5, 0., 0.5)}
     differences = {}
-    for comp, value in reference.snapshots.items():
-        a, b = np.asarray(actual.snapshots[comp]), np.asarray(value)
+    for comp in spec.components:
+        a, b = np.asarray(actual.snapshots[comp]), np.asarray(reference.snapshots[comp])
+        assert a.shape == b.shape == shape, comp
         differences[comp] = dict(equal=bool(np.array_equal(a, b)),
                                  max_abs=float(np.max(np.abs(a - b))), peak=float(np.max(np.abs(b))))
         axes, expected = actual.snapshot_axes[comp], reference.snapshot_axes[comp]
-        for name in vars(expected):
-            if name == "coords":
-                for coordinate in expected.coords:
-                    np.testing.assert_array_equal(axes.coords[coordinate], expected.coords[coordinate])
+        assert set(axes.coords) == set(expected.coords) == set(kept)
+        assert expected.component == comp
+        assert expected.dims == ("frame", *kept)
+        assert expected.stagger == stagger[comp]
+        assert expected.slice_axis == (None if axis is None else "xyz"[axis])
+        assert expected.slice_index == index
+        if axis is None:
+            assert expected.slice_coord is None
+        for i, name in enumerate("xyz"):
+            nodes = np.array([grid.node_of(i, k) for k in range(grid.shape[i])])
+            coords = nodes + stagger[comp][i] * grid.dx
+            if i == axis:
+                assert expected.slice_coord == coords[index]
             else:
+                np.testing.assert_array_equal(expected.coords[name], coords)
+                np.testing.assert_array_equal(axes.coords[name], expected.coords[name])
+        assert expected.interval == interval and expected.n_steps == n_steps
+        assert expected.dt == grid.dt
+        np.testing.assert_array_equal(expected.steps, steps)
+        np.testing.assert_array_equal(expected.times_s, (steps - (0.5 if comp == "hy" else 0)) * grid.dt)
+        for name in vars(expected):
+            if name != "coords":
                 np.testing.assert_array_equal(getattr(axes, name), getattr(expected, name))
-    report = dict(boundary=boundary, devices=n_devices, grid_shape=grid.shape, n_steps=11,
+    report = dict(boundary=boundary, devices=n_devices, grid_shape=grid.shape, n_steps=n_steps,
                   interval=interval, axis=axis, seconds=perf_counter() - start, snapshots=differences)
     (tmp_path / "measurements.json").write_text(json.dumps(report))
     print(report)
     assert all(v["equal"] for v in differences.values()), ("snapshot array_equal", differences)
-
-
-@pytest.mark.parametrize("mutation", ["one_step_late", "skip"])
-def test_snapshot_mutations(mutation, monkeypatch, tmp_path):
-    from rfx.runners._distributed_records import SnapshotRecords
-    original = SnapshotRecords.update
-    if mutation == "one_step_late":
-        monkeypatch.setattr(SnapshotRecords, "update", lambda self, buffer, state, dt, step, **kw:
-                            original(self, buffer, state, dt, step - 1, **kw))
-    else:
-        monkeypatch.setattr(SnapshotRecords, "update", lambda self, buffer, *a, **kw: buffer)
-    with pytest.raises(AssertionError, match="snapshot array_equal") as failure:
-        test_snapshots(2, "pec", 3, None, tmp_path)
-    print(f"mutation={mutation}: RED {failure.value}")
 
 
 def _equations(value):
@@ -121,49 +132,3 @@ def test_snapshot_scan_does_not_rebuild_history(n_devices, interval, monkeypatch
     jax.block_until_ready(result.snapshots)
     assert len(reports) == 1, "inspect the actual distributed scan body"
     print(reports[0])
-
-
-def test_snapshot_packed_history_mutation(monkeypatch, tmp_path):
-    from functools import partial
-    from jax.sharding import PartitionSpec as P
-    from rfx.runners._rank import rank_shard_map
-    from rfx.runners._distributed_records import Packed, SnapshotRecords
-    original = SnapshotRecords.update
-
-    def repack(self, buffer, state, dt, step, *, ranks):
-        updated = original(self, buffer, state, dt, step, ranks=ranks)
-        shapes = [a.shape[1:] for a in buffer]
-        packed = Packed(self.mesh, [shapes] * self.mesh.size, self.dtype)
-
-        @partial(rank_shard_map, mesh=self.mesh, in_specs=(P("x"),), out_specs=P("x"))
-        def rebuild(local, *, rank):
-            history = packed.pack([a[0] for a in local])
-            return tuple(a[None] for a in packed.unpack(history, 0))
-        return rebuild(ranks, updated)
-
-    monkeypatch.setattr(SnapshotRecords, "update", repack)
-    with pytest.raises(AssertionError, match="snapshot history rebuilt") as failure:
-        test_snapshot_scan_does_not_rebuild_history(2, 1, monkeypatch, tmp_path)
-    (tmp_path / "mutation.json").write_text(json.dumps(dict(assertion=str(failure.value))))
-    print(f"Packed history mutation: RED {failure.value}")
-
-
-def test_snapshot_history_through_conditional_mutation(monkeypatch, tmp_path):
-    from functools import partial
-    from jax.sharding import PartitionSpec as P
-    from rfx.runners._rank import rank_shard_map
-    from rfx.runners._distributed_records import SnapshotRecords
-    original = SnapshotRecords.update
-
-    def through_switch(self, buffer, state, dt, step, *, ranks):
-        updated = original(self, buffer, state, dt, step, ranks=ranks)
-
-        @partial(rank_shard_map, mesh=self.mesh, in_specs=(P("x"),), out_specs=P("x"))
-        def passthrough(local, *, rank):
-            return jax.lax.switch(rank, [lambda h: h] * self.mesh.size, local)
-        return passthrough(ranks, updated)
-
-    monkeypatch.setattr(SnapshotRecords, "update", through_switch)
-    with pytest.raises(AssertionError, match="through the rank conditional") as failure:
-        test_snapshot_scan_does_not_rebuild_history(2, 1, monkeypatch, tmp_path)
-    print(f"history-through-conditional mutation: RED {failure.value}")

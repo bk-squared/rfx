@@ -30,19 +30,19 @@ Owner-only magnetic-field writers supply the right Hx ghost consumed by NTFF.
 
 from __future__ import annotations
 
-from rfx.errors import ConfigurationWarning, RfxRefusal, RfxUnsupported
-
 import functools
 import inspect
 import threading
+from collections.abc import Callable
 from dataclasses import fields, is_dataclass, replace
 from types import SimpleNamespace
-from typing import Callable
 
 import jax
 import numpy as np
 
 from rfx.core.jax_utils import is_tracer
+from rfx.errors import ConfigurationWarning, RfxRefusal, RfxUnsupported
+from rfx.runners._smoothing_admission import refuse_forward_smoothing  # noqa: F401
 from rfx.runners._component_admission import admit_component_cells
 
 Row = tuple[str, str]
@@ -110,7 +110,7 @@ def slab_tfsf_refusal(entry) -> str | None:
 
 
 
-@functools.lru_cache(maxsize=None)
+@functools.cache
 def _defaults() -> dict:
     """The defaults of rfx's own ``Simulation`` constructor, read once. Not
     ``type(sim)``'s: a subclass may take ``**kwargs``."""
@@ -1223,6 +1223,15 @@ def admit_coax_declaration(sim, entry, args):
         raise RfxUnsupported(f'{lane}: {ROW_WORDS[row]} requires {failure}')
 
 
+def _refuse_ntff_traced_lane(sim, *, distributed=False):
+    """Only the single-device graded face-centre solve carries mesh tangents."""
+    profiles = (sim._dx_profile, sim._dy_profile, sim._dz_profile)
+    if (sim._ntff is not None and (distributed or sim._refinement is not None)
+            and any(is_tracer(x) for x in jax.tree_util.tree_leaves(profiles))):
+        from rfx._traced_refusal import TracedStructureRefusal
+        raise TracedStructureRefusal('ntff:traced-graded-axis: traced NTFF requires one device without subgridding')
+
+
 def admit_forward_entry(sim, args) -> None:
     """Keep the forward entry checks while admitting the coax model lanes."""
     admit_component_cells(sim, args)
@@ -1234,6 +1243,8 @@ def admit_forward_entry(sim, args) -> None:
             raise NotImplementedError("SnapshotSpec.start_step recording does not support gradient='adjoint'")
         if args.get('ringdown') is not None:
             raise NotImplementedError("SnapshotSpec.start_step recording does not support forward(ringdown=...)")
+    _refuse_ntff_traced_lane(sim, distributed=bool(args.get('distributed'))
+                            or len(args.get('devices') or ()) > 1)
     refuse_forward_reference_planes(sim)
     admit_conformal_floor(sim, "fwd_uniform")
 
@@ -1432,7 +1443,10 @@ def refuse_plain_sources_s_matrix(sim, *, main_record=False, implicit=False):
     """
     ports = [p for p in sim._ports if p.is_port]
     if main_record and ports:
-        from rfx.measurement.port_s_contract import record_ports, require_driven_record_s
+        from rfx.measurement.port_s_contract import (
+            record_ports,
+            require_driven_record_s,
+        )
         if not require_driven_record_s(
                 (p.excite for p in record_ports(sim, default=implicit)), implicit=implicit):
             return False
@@ -1488,15 +1502,15 @@ def resolve_plain_source_s_request(sim, compute_s_params, *, requested, devices=
 
 
 _S_REQUEST_FAMILIES = (
-    ("_coaxial_ports", "add_coaxial_port(...): S11 on uniform single-device run() and forward(); "
-     "the coaxial line calculators remain available"),
-    ("_msl_ports", "add_msl_port(...): MSL ports use compute_msl_s_matrix(); "
-     "run(compute_s_params=True) does not include MSL ports in Result.s_params"),
-    ("_waveguide_ports", "add_waveguide_port(...) uses compute_waveguide_s_matrix() "
+    ("_coaxial_ports", ("add_coaxial_port(...): S11 on uniform single-device run() and forward(); "
+     "the coaxial line calculators remain available")),
+    ("_msl_ports", ("add_msl_port(...): MSL ports use compute_msl_s_matrix(); "
+     "run(compute_s_params=True) does not include MSL ports in Result.s_params")),
+    ("_waveguide_ports", ("add_waveguide_port(...) uses compute_waveguide_s_matrix() "
      "for the full S-matrix; run() may return per-port result.waveguide_sparams "
-     "but not Result.s_params"),
-    ("_floquet_ports", "add_floquet_port(...): Floquet ports are experimental and "
-     "have no forward S11 path or claims-bearing run(compute_s_params=True) S-matrix path"),
+     "but not Result.s_params")),
+    ("_floquet_ports", ("add_floquet_port(...): Floquet ports are experimental and "
+     "have no forward S11 path or claims-bearing run(compute_s_params=True) S-matrix path")),
     ("_tfsf", "add_tfsf_source(...): TFSF is a plane-wave source, not a port"),
 )
 
@@ -1681,6 +1695,7 @@ def guard_shape_tangents(sim, conformal=None):
 
 def admit_traced_run(sim, until_decay=None, decay_max_steps=None, radiated_flux_box=None, conformal=None):
     """Refuse an unused flux stop and preserve source/shape fences before dispatch."""
+    _refuse_ntff_traced_lane(sim)
     from rfx.measurement.decay import refuse_radiated_flux_stop
     refuse_radiated_flux_stop(radiated_flux_box, until_decay, sim._boundary)
     _refuse_transformed_extended_tfsf(sim._tfsf, until_decay, decay_max_steps)
@@ -1702,7 +1717,6 @@ def refuse_smoothing_overrides(*, subpixel_smoothing, eps_override=None,
             "they supply a second inverse-permittivity operator.")
 
 
-from rfx.runners._smoothing_admission import refuse_forward_smoothing
 
 
 def _refuse_conformal_boundary(self, path_name: str, *, entry: str,

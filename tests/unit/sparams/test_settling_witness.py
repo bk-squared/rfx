@@ -13,6 +13,7 @@ import pytest
 
 from rfx import Box, Simulation
 from rfx.api._sparams import _SETTLING_WITNESS_DB, _warn_if_ringdown_truncated
+from rfx.grid import C0
 from tests._realized_geometry import assert_sheet_planes, assert_wall_planes
 
 
@@ -280,16 +281,15 @@ _BAND = np.array([4.0e9, 6.0e9, 8.0e9, 10.0e9, 12.0e9])
 
 
 def _coax_two_port_sim():
-    """The committed through-line fixture from
-    tests/unit/sparams/test_coax_two_port_smatrix.py (domain 8x8x60 mm,
-    freq_max 40 GHz)."""
+    """Keep the 60 mm thru and its original cell pitch below TE11 cutoff."""
     from rfx.api import Simulation
     from rfx.sources.sources import GaussianPulse
 
-    sim = Simulation(domain=(0.008, 0.008, 0.060), freq_max=40.0e9,
-                     boundary="cpml")
+    original_pitch = C0 / 40.0e9 / 20.0
+    sim = Simulation(domain=(0.008, 0.008, 0.060), freq_max=20.0e9,
+                     dx=original_pitch, boundary="cpml")
     sim.add_coaxial_port((0.004, 0.004, 0.020), face="top", pin_length=5.0e-3,
-                         waveform=GaussianPulse(f0=8.0e9, bandwidth=1.2))
+                         freq_min=4.0e9, waveform=GaussianPulse(f0=8.0e9, bandwidth=1.2))
     return sim
 
 

@@ -7,6 +7,7 @@ No hidden mutable state.
 
 from __future__ import annotations
 
+import platform
 from functools import partial, wraps
 from typing import NamedTuple
 
@@ -518,9 +519,18 @@ def h_neighbor(h, axis, *, boundary=None, periodic=(False, False, False),
     return h[tuple(back)]
 
 
+def _hy_x_difference(hy):
+    """Separate the zero extension so Arm CPU vector and scalar Ez loops
+    round the same product first. On a slab the leading plane is the halo,
+    so the first owned difference still uses the exchanged neighbour.
+    """
+    return jnp.concatenate((hy[:1], jnp.diff(hy, axis=0)), axis=0)
+
+
 def curl_h(hx, hy, hz, dx: float | None, periodic: tuple,
            stencil_order: int = 2, bloch: tuple | None = None, *,
-           boundary=None, scale_after=False, inv_spacing=None, frame=None, owned=None):
+           boundary=None, scale_after=False, inv_spacing=None, frame=None, owned=None,
+           wide_lorentz_drive=False):
     """The uniform E-update curl, with the realized terminal boundary.
 
     ``scale_after`` preserves ADE's subtraction-before-division arithmetic;
@@ -533,8 +543,16 @@ def curl_h(hx, hy, hz, dx: float | None, periodic: tuple,
         periodic = boundary.periodic
 
     def component(ha, a, hb, b):
-        da = _diff_bwd_o(ha, a, periodic, stencil_order, bloch, boundary=boundary,
-                         frame=None if frame is None else frame.get("xyz"[a]), owned=owned)
+        def backward(h):
+            return _diff_bwd_o(h, a, periodic, stencil_order, bloch, boundary=boundary,
+                               frame=None if frame is None else frame.get("xyz"[a]), owned=owned)
+
+        if (wide_lorentz_drive and a == 0 and stencil_order == 2 and not periodic[a]
+                and not (boundary and boundary.pmc_faces)
+                and platform.machine().lower() in ("arm64", "aarch64")):
+            da = jax.lax.platform_dependent(ha, cpu=_hy_x_difference, default=backward)
+        else:
+            da = backward(ha)
         db = _diff_bwd_o(hb, b, periodic, stencil_order, bloch, boundary=boundary,
                          frame=None if frame is None else frame.get("xyz"[b]), owned=owned)
         if inv_spacing is not None:
@@ -549,13 +567,15 @@ def curl_h(hx, hy, hz, dx: float | None, periodic: tuple,
             component(hy, 0, hx, 1))
 
 
-def curl_h_nu(hx, hy, hz, inv_dx, inv_dy, inv_dz, *, boundary=None, frame=None, owned=None):
+def curl_h_nu(hx, hy, hz, inv_dx, inv_dy, inv_dz, *, boundary=None, frame=None, owned=None,
+              wide_lorentz_drive=False):
     """Graded E-update curl using the same boundary neighbour convention.
 
     Inverse spacings are the E-update dual metrics, unchanged by B3a.
     """
     return curl_h(
         hx, hy, hz, None, (False, False, False), boundary=boundary, frame=frame, owned=owned,
+        wide_lorentz_drive=wide_lorentz_drive,
         inv_spacing=(inv_dx[:, None, None], inv_dy[None, :, None],
                      inv_dz[None, None, :]))
 

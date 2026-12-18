@@ -57,20 +57,25 @@ jobs:
         # durations path splits by test count instead: on 2026-10-28 job 10 held the heavy
         # distributed tests together, priced several at about half their fast-suite time, and
         # hit the 120-min limit. --clean-durations uploads only this job's measurements.
-        run: >
-          mkdir -p durations &&
-          cp .test_durations durations/fast_${{ matrix.group }}.json &&
-          cp .test_durations "$RUNNER_TEMP/fast-seed" &&
-          pytest -v -ra -p no:cacheprovider
-          --splits 20 --group ${{ matrix.group }}
-          --store-durations --clean-durations --durations-path durations/fast_${{ matrix.group }}.json
-          || true
+        run: |
+          mkdir -p durations
+          cp .test_durations durations/fast_${{ matrix.group }}.json
+          cp .test_durations "$RUNNER_TEMP/fast-seed"
+          pytest -v -ra -p no:cacheprovider \
+            --splits 20 --group ${{ matrix.group }} \
+            --store-durations --clean-durations --durations-path durations/fast_${{ matrix.group }}.json || true
       # pytest-split writes the file only when the session ends: a killed session leaves the seed,
       # which must not be uploaded as a measurement.
       - name: Refuse an unmeasured price file
         run: |
           if cmp -s durations/fast_${{ matrix.group }}.json "$RUNNER_TEMP/fast-seed"; then
             echo "durations file unchanged from its seed: the session did not finish"; exit 1
+          else
+            comparison=$?
+            if [ "$comparison" -ne 1 ]; then
+              echo "could not compare durations with the seed" >&2
+              exit "$comparison"
+            fi
           fi
       - uses: actions/upload-artifact@v4
         with:
@@ -116,19 +121,24 @@ jobs:
           RFX_S0_FULL: "1"
           # As in validation.yml, so the prices are measured as the shards run.
           RFX_CLEAR_JAX_CACHES_PER_MODULE: "1"
-        run: >
-          cp .test_durations_weekly "$RUNNER_TEMP/weekly-seed" &&
-          pytest -v -ra -p no:cacheprovider
-          -m "not gpu and not highmem and not docs_consistency"
-          --splits 26 --group ${{ matrix.group }}
-          --store-durations --clean-durations --durations-path .test_durations_weekly
-          || true
+        run: |
+          cp .test_durations_weekly "$RUNNER_TEMP/weekly-seed"
+          pytest -v -ra -p no:cacheprovider \
+            -m "not gpu and not highmem and not docs_consistency and not weekly_field_duplicate" \
+            --splits 26 --group ${{ matrix.group }} \
+            --store-durations --clean-durations --durations-path .test_durations_weekly || true
       # pytest-split writes the file only when the session ends: a killed session leaves the seed,
       # which must not be uploaded as a measurement (review P2).
       - name: Refuse an unmeasured price file
         run: |
           if cmp -s .test_durations_weekly "$RUNNER_TEMP/weekly-seed"; then
             echo "durations file unchanged from its seed: the session did not finish"; exit 1
+          else
+            comparison=$?
+            if [ "$comparison" -ne 1 ]; then
+              echo "could not compare durations with the seed" >&2
+              exit "$comparison"
+            fi
           fi
       - uses: actions/upload-artifact@v4
         with:

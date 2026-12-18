@@ -46,7 +46,15 @@ times in `Result.snapshot_axes`. It also generates the
 [dielectric interface](/rfx/examples/teaching/dielectric-interface/) and
 [cavity standing wave](/rfx/examples/teaching/cavity-standing-wave/).
 
-For the solver version used here:
+To keep your current rfx installation, activate a separate Python environment
+before running these commands. They install the solver used for all three
+examples (rfx 1.8.0) in editable mode. The checkout pins the solver source,
+but pip may select different dependency versions from those in the case
+manifest.
+
+Run the downloaded `field_movies.py` from the root of the rfx checkout.
+Use the `--case` value shown on your example’s page. To write the MP4,
+install an FFmpeg build that includes the `libx264` encoder.
 
 ```bash
 git clone https://github.com/bk-squared/rfx.git

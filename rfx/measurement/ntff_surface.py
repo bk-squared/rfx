@@ -8,11 +8,17 @@ from typing import ClassVar
 
 import numpy as np
 
-from rfx.measurement.farfield import (
-    NTFFBox, NTFFData, _face_positions, _require_face_centre_margin,
-    _ntff_face_pads, _surface_currents, with_face_centre_collocation,
-)
 from rfx.geometry.rasterize_grid import _axis_node_positions
+from rfx.measurement.farfield import (
+    NTFFBox,
+    NTFFData,
+    _face_positions,
+    _ntff_face_pads,
+    _require_face_centre_margin,
+    _require_numpy_far_field,
+    _surface_currents,
+    with_face_centre_collocation,
+)
 
 
 def _integer(value, name, minimum):
@@ -63,6 +69,8 @@ class NTFFSurface:
     units: ClassVar[str] = "freqs:Hz; positions:m; areas:m^2; E_t,M_s:V*s/m; H_t,J_s:A*s/m"
 
     def __post_init__(self):
+        _require_numpy_far_field(tuple(getattr(self, field.name) for field in fields(self)),
+                                "NTFFSurface")
         for name in ("freqs", "positions", "normals", "areas", "E_t", "H_t", "face_offsets"):
             raw = np.asarray(getattr(self, name))
             if name == "face_offsets" and raw.dtype.kind not in "iu":
@@ -82,7 +90,7 @@ class NTFFSurface:
         object.__setattr__(self, "n_steps", _integer(self.n_steps, "n_steps", 1))
         object.__setattr__(self, "step_start", _integer(self.step_start, "step_start", 0))
         if not isinstance(self.reference_subtracted, (bool, np.bool_)):
-            raise ValueError("reference_subtracted must be boolean")
+            raise ValueError("reference_subtracted must be boolean")  # noqa: TRY004
         object.__setattr__(self, "reference_subtracted", bool(self.reference_subtracted))
         if self.freqs.ndim != 1 or not self.freqs.size or np.any(self.freqs <= 0) or np.any(self.freqs * self.dt >= 0.5):
             raise ValueError("freqs must be a nonempty vector in (0, Nyquist)")
@@ -133,9 +141,11 @@ class NTFFSurface:
 
     def save_npz(self, path) -> None:
         """Write a versioned, pickle-free archive including units and convention."""
-        np.savez_compressed(path, schema=np.array("rfx.ntff_surface.v1"),
-                            convention=np.array(self.convention), units=np.array(self.units),
-                            **{field.name: getattr(self, field.name) for field in fields(self)})
+        from rfx.io import _save_npz
+
+        _save_npz(path, compressed=True, schema=np.array("rfx.ntff_surface.v1"),
+                  convention=np.array(self.convention), units=np.array(self.units),
+                  **{field.name: getattr(self, field.name) for field in fields(self)})
 
     @classmethod
     def load_npz(cls, path) -> NTFFSurface:
@@ -171,6 +181,17 @@ def export_ntff_surface(data: NTFFData, box: NTFFBox, grid, *, dt: float,
     """
     if not isinstance(data, NTFFData) or not isinstance(box, NTFFBox):
         raise TypeError("data and box must be NTFFData and NTFFBox")
+    from jax.tree_util import tree_leaves
+
+    from rfx._traced_refusal import TracedStructureRefusal
+    from rfx.core.jax_utils import is_tracer
+
+    if any(is_tracer(grid.cells(axis)) for axis in range(3)):
+        raise TracedStructureRefusal(
+            "ntff-surface:traced-graded-axis: surface export needs a concrete profile")
+    if any(is_tracer(value) for value in tree_leaves((data, box, dt, n_steps, step_start))):
+        raise TracedStructureRefusal(
+            "ntff-surface:numpy-postprocessing: surface export needs concrete face DFT data and metadata")
     if hasattr(grid, "_shape_override"):
         raise ValueError("subgrid NTFF export needs global-origin metadata; use a domain-level uniform or graded grid")
     if not box.face_centre:

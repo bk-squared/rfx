@@ -73,7 +73,9 @@ before, at about 1.5× the build time and about 1.24× host memory. Smaller grid
 cost. This is a stopgap with an
 unproven bound: 56 independent `_linalg` sites remain concurrent in one build. If a build still hangs,
 set `PJRT_NPROC=1` before JAX starts; that workaround's cost is unmeasured. jaxlib ≥ 0.11.1 keeps full speed.
-rfx's dependency range now installs jaxlib 0.11.1 on Python 3.12+; Python 3.11 installs jax 0.10.2.
+In a fresh environment, pip selects jaxlib 0.11.1 on Python 3.12 or newer and 0.10.2 on Python 3.11.
+An rfx upgrade can leave jaxlib at 0.10.2 even on Python 3.12. This limitation still applies in that case.
+Check the version in `rfx-diagnose`.
 
 ### One Python process that compiles many distinct grids can abort inside the JAX compiler on Linux hosts with the default vm.max_map_count
 
@@ -107,7 +109,7 @@ and no periodic axis; with a plain source or 0-ohm port it warns and returns
 fields and S=None, as a uniform `run()` does. One row still differs from a
 uniform `run()` with no S argument: with two driven lumped ports the graded run
 returns fields and S=None with the isolated-drive warning (uniform drives each
-port in its own scan). The uniform and graded `run()` drive scans drive each
+port in its own scan). On one device, the uniform and graded `run()` drive scans drive each
 port in turn, so a passive port still gets its S column.
 `forward(port_s11_freqs=...)` and the single-wire path read one record and,
 with every port passive, refuse an explicit S request or warn and return no S
@@ -118,6 +120,20 @@ any wire port, including mixed wire/lumped records, retain the wire
 decomposition and the wire default: the remaining exception to one wave
 definition per port kind. The periodic `run()` S refusal remains; graded
 `forward()` may return S for the same periodic declaration.
+
+### A passive lumped port on a graded mesh split across devices
+
+Tracker: #3271
+
+With one driven lumped port and another declared with `excite=False`,
+a single record supplies only the driven column. The passive receiver
+still contributes to that column. An explicit `run(compute_s_params=True,
+devices=...)` refuses the full matrix because the passive port needs its
+own drive. With the default request, `run()` warns and returns
+`s_params=None`. On the same devices, `forward(distributed=True,
+port_s11_freqs=...)` returns the driven column and fills the undriven
+column with NaN. Exclude that column from objectives. To obtain all
+columns, use `run()` on one device if the model fits.
 
 ### S-parameters from a run with several excited ports
 
@@ -262,8 +278,9 @@ On the GPU the write-back takes another form, and the extra copies do not appear
 An rfx-side change, a compiler barrier after each absorber update on CPU, removed the extra copies. With it, the step on 0.11.2 took 0.98 to 1.00 times jax 0.10.2's time, and the fields stayed bit-identical. It is not in 2.2; it is planned together with lifting the install cap.
 These step times come from a second CPU node; on it, the unchanged step on 0.11.2 took 1.5 to 1.7 times jax 0.10.2's time, so the size of the slowdown depends on the machine.
 No XLA flag found restores the step: `--xla_cpu_experimental_enable_tiling_propagation=false` leaves it 2.4 to 3.0 times slower, and jaxlib 0.11.2 rejects `--xla_cpu_use_fusion_emitters`.
-Workaround: keep rfx's install range; on Python 3.12 or newer it installs jax 0.11.1.
-jax 0.11 needs Python 3.12; on Python 3.11, rfx installs jax 0.10.
+Keep JAX within rfx's install range. JAX 0.11 requires Python 3.12 or newer.
+In a fresh environment, pip selects JAX 0.11.1 on Python 3.12 or newer and 0.10.2 on Python 3.11.
+When you upgrade rfx, pip can keep an installed version within the range.
 
 ### Shape-dependent GPU step rate
 
@@ -446,6 +463,20 @@ series R+C loads, and the first `run()` 4.4 / 6.9 / 17.1 s; the growth is linear
 What to do: with many elements, call the solve inside one `jax.jit` (for example around `value_and_grad` of the
 objective) so that the compile is paid once.
 
+### In float32, a large lumped capacitor rounds the permittivity of its own cell on the 12 edges around it.
+
+Tracker: #3406
+
+A lumped load is added to its cell's total permittivity and conductivity, and the total is subtracted again before the
+edge mean. In float32 the cell's volume value keeps only the digits above the stamp's float spacing. In a uniform
+εr = 4.4 dielectric with one series capacitor on one Ex edge, the largest error in the realized ε on the Ey and Ez edges
+of that cell is 4.8e-7 for 1 pF on 1 mm cells, 3.9e-4 for 1 nF on 1 mm cells, 0.025 for 10 nF on 0.2 mm cells and 0.1
+(2.3 %) for 10 nF on 0.1 mm cells. On a cubic cell the error is at most about s·2⁻²⁶ with s = C/(ε0 Δx), in steps
+of the float spacing at s. Its effect on an S-parameter has not been measured.
+What to do: use `precision="float64"` inside a `with jax.enable_x64():` block for nF capacitors on sub-millimetre
+cells; the 10 nF case on 0.1 mm cells then errs by 9.3e-11. Float64 is refused on multi-device and subgridded runs,
+with `boundary="upml"`, with an oblique Bloch plane wave and on the Apple `mps` backend; there the error stays.
+
 ### Under a caller's `jax.jit`, a multi-device run holds more whole-domain setup arrays on every device for dispersive materials and graded meshes
 
 Tracker: #2486
@@ -490,20 +521,16 @@ A `jax.jit`-traced ε or μr on several devices, or on a backend without host ca
 
 ## Ports and extraction
 
-### The port-matrix passivity check tests each input column separately
+### A finite coax reflection can have an incorrect automatic derivative.
 
-Tracker: #3167
+Tracker: #3491
 
-`validate_port_smatrix(..., check_passivity=True)` computes
-`sum_i |S_ij|^2` for each driven port and frequency and compares it with
-`passivity_limit + passivity_tol`. It does not check every simultaneous
-combination of input waves. For the symmetric two-port matrix whose entries
-are all 0.6, each column power is 0.72, so the default check passes, while the
-largest singular value is 1.2 (equal-phase input has a power gain of 1.44).
-A passing check therefore does not establish that a power-normalized S matrix
-is passive. Assess multi-port passivity using the largest singular value of
-the raw, power-normalized S matrix at each frequency. Amplitude rescaling for
-a reciprocity comparison is not a passivity measurement.
+The traced coax voltage fit uses complex `arccosh` to determine the propagation constant.
+On CPU with JAX 0.10.2 and x64 enabled, a complex recurrence input with a negative real part
+can give the opposite derivative sign for this operation. Rounding near the imaginary axis
+can move a bin into the affected region. The reflection itself can still look correct.
+Before using a coax reflection gradient for optimization, check the fit derivative on the
+same plane voltages against an independent derivative. Exclude bins whose derivatives disagree.
 
 ### The staircased coax line can be 40–44 ohm for a drawn 48.6-ohm line.
 
@@ -921,6 +948,21 @@ Lumped, wire and MSL port drives and lumped RLC elements (`add_port`, `add_msl_p
 update's own coefficient on every edge: plain, smoothed and conformally cut. The sheet and the Kerr term read the
 update's permittivity on a plain edge where the four cells around the edge hold one material. The effect of these differences
 on S-parameters, fields and gradients is not measured. Measured 2026-11-15; record kept with the project.
+
+### A one-sample waveguide source can write nonfinite electric fields in float16
+
+Tracker: #3546
+
+When calling `init_waveguide_port` directly with `dft_total_steps=1` and
+`field_dtype=jnp.float16`, the electric update uses the pulse formula.
+Its timing calculation can round the pulse width to zero. In a 10 GHz
+TE10 example, `apply_waveguide_port_e` returned nonfinite Ez and amplitude
+derivatives at all 144 aperture sites on the first call.
+
+Use float32 for both the profiles and the fields. In the same example
+the field and amplitude derivative were finite at all 144 sites.
+The high-level graded `Simulation.run` refuses mixed precision before
+the update. The example does not test transmission accuracy.
 
 ### Weak waveguide reflections depend on the DFT summation order
 
@@ -1390,9 +1432,11 @@ against its peak, which is a statement about the value. AD against a finite
 difference agrees to the precision floor at every simulation time, because both
 sides differentiate the same truncated record. Score a gradient you intend to
 report or optimize with `gradient_record_length_witness(objective, params,
-n_steps, tol=...)`: it takes the same gradient from a record `factor` times
-longer (default 2) and reports, per frequency bin,
-`‖g_long − g_short‖ / ‖g_long‖` over the whole parameter vector together with
+n_steps, tol=...)`: it takes the same gradient from a record 1.5 to 2 times
+longer (`factor`, default 2) and judges, per frequency bin, the larger of each
+parameter leaf's largest element change over that leaf's largest gradient
+(floored at `floor_frac` of the bin's largest gradient) and
+`‖g_long − g_short‖ / ‖g_long‖` over the whole parameter vector, reporting
 the cosine between the two — so a change of step length reads differently from a
 turn of the descent direction. Complex observables (an S-parameter, a DFT
 phasor) are compared as complex sensitivities, since a parameter that rotates a

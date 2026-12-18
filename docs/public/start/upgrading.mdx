@@ -16,12 +16,23 @@ page lists them by what you see. The full list of changes is the
 
 ## Before you start
 
-- **Python 3.11 or newer**, with JAX and jaxlib from 0.10.2 up to, not including,
-  0.11.2: pip installs 0.11.1 on Python 3.12 or newer and 0.10.2 on Python 3.11. Python 3.10
-  users stay on rfx 1.x: 1.7.0 from PyPI, or 1.8.0 from the GitHub releases.
-- **`pip install --upgrade rfx-fdtd`** installs v2.3.0 from PyPI (also a
+- **Python 3.11 or newer**, with JAX and jaxlib at least 0.10.2 and below
+  0.11.2. In a fresh environment, pip selects 0.11.1 on Python 3.12 or
+  newer and 0.10.2 on Python 3.11. Python 3.10 users stay on rfx 1.x
+  (1.7.0 from PyPI or 1.8.0 from the GitHub releases).
+- From an older version, including an editable 2.1.0 install,
+  **`pip install --upgrade rfx-fdtd`** installs 2.3.0 from PyPI (also a
   [GitHub release](https://github.com/bk-squared/rfx/releases/tag/v2.3.0)).
-  To stay on 1.x, pin `"rfx-fdtd<2"`.
+  If your JAX and jaxlib versions already meet the requirements, pip can
+  keep them. For example, both can stay at 0.10.2 on Python 3.12.
+  If jaxlib is below 0.11.1, see the
+  [CPU limitation for traced full-tensor builds](https://github.com/bk-squared/rfx/blob/main/docs/guides/known_limitations.md#traced-full-tensor-cpu-builds-on-older-jaxlib-issue-pieces-serially).
+  To stay on rfx 1.x, pin `"rfx-fdtd<2"`.
+- If your editable checkout already reports 2.3.0, pip can keep it.
+  From an empty directory outside the checkout,
+  [check the version and file path](/rfx/start/install/#check-the-install).
+  If the path points to `rfx/__init__.py` directly under the checkout root,
+  Python still imports your local source.
 - Run your script once and read the preflight output before you compare any
   number with a 1.x result. Most of what follows shows up there first, with
   the input, the reason and what to do instead.

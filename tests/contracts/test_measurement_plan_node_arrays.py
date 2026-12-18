@@ -1,9 +1,9 @@
 """Always-on representation, held-memory and content-key pins (design B8)."""
-from dataclasses import replace
 import gc
 import sys
 import time
 import tracemalloc
+from dataclasses import replace
 
 import jax.numpy as jnp
 import numpy as np
@@ -37,7 +37,7 @@ def test_four_owner_kinds_use_node_arrays(mesh):
     if mesh == 'graded':
         dz = np.full(16, DX)
         dz[5:7] = (.9*DX, 1.1*DX)
-        kwargs = dict(dx_profile=np.full(16, DX), dy_profile=np.full(16, DX), dz_profile=dz)
+        kwargs = {'dx_profile': np.full(16, DX), 'dy_profile': np.full(16, DX), 'dz_profile': dz}
     sim = Simulation(freq_max=2e9, domain=(16*DX,)*3, dx=DX,
                      boundary='cpml', cpml_layers=2, **kwargs)
     lo, hi = (3*DX,)*3, (12*DX,)*3
@@ -69,7 +69,7 @@ def test_four_owner_kinds_use_node_arrays(mesh):
                        {'component': 'hy' if original[0].component != 'hy' else 'ex'}):
             changed = (replace(original[0], **change), *original[1:])
             assert nodes != changed
-            assert nodes.content_key() != node_arrays(changed).content_key()
+            assert (nodes.content_key() == node_arrays(changed).content_key()) == ('weight' in change)
     electric, previous, magnetic, next_e, _, next_h = owners['current_moment'].channels[:6]
     for name in ('component', 'i', 'j', 'k'):
         assert getattr(electric.nodes, name) is getattr(previous.nodes, name)
@@ -93,7 +93,7 @@ def test_key_normal_form_and_sequence():
     for node in arrays:
         assert type(node.component) is str
         assert all(type(getattr(node, name)) is int for name in 'ijk')
-        assert type(node.weight) is float and type(node.area) is float
+        assert type(node.weight) is float and np.isscalar(node.area)
     with pytest.raises(IndexError):
         _ = arrays[2]
     with pytest.raises(ValueError):

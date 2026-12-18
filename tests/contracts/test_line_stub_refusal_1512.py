@@ -114,7 +114,7 @@ def test_short_stub_decision_counts_the_open_end(length, band, old_refuses, new_
     ('compute_msl_s_matrix', 'freqs'), ('compute_mixed_s_matrix', 'freqs'),
     ('compute_coax_msl_transition', 'freqs'),
 ])
-def test_every_entry_refuses_before_assembly(method, frequency_argument, skip):
+def test_every_entry_refuses_before_assembly(method, frequency_argument, skip, before_step):
     """Direct MSL solves do not accept lumped S11 requests."""
     sim = line()
     kwargs = {frequency_argument: [12e9, 13e9]}
@@ -131,6 +131,18 @@ def test_every_entry_refuses_before_assembly(method, frequency_argument, skip):
         sim.add_port((.012, .002, .001), 'ez', impedance=50., extent=(0, 0, .001))
     with pytest.raises(ValueError, match='start the signal strip at that coordinate'):
         getattr(sim, method)(**kwargs)
+
+
+def test_msl_frequency_read_propagates_timeout_before_stub_refusal():
+    timeout = TimeoutError('frequency read interrupted')
+
+    class Frequencies:
+        def __array__(self, dtype=None, copy=None):
+            raise timeout
+
+    with pytest.raises(TimeoutError) as caught:
+        line().compute_msl_s_matrix(freqs=Frequencies())
+    assert caught.value is timeout
 
 
 def test_far_tail_is_advisory_and_zero_tail_has_no_finding():
@@ -175,7 +187,7 @@ def test_fallback_and_nested_calculator_scope():
 
 
 @pytest.mark.parametrize('method', ['compute_coax_msl_transition'])
-def test_coax_declared_pin_tail_is_guarded(method):
+def test_coax_declared_pin_tail_is_guarded(method, before_step):
     sim = Simulation(domain=(.012, .012, .020), dx=.001,
                      freq_max=20e9, boundary='cpml', cpml_layers=2, snap='declared')
     sim.add(Box((.0055, .0055, .002), (.0065, .0065, .0082)), material='pec')

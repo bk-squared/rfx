@@ -434,9 +434,10 @@ def fidelity_report(sim, print_report: bool = True):
 
     for kind_src, i, entry in entries:
         label = f"{kind_src}[{i}]"
-        if table_rows[label].status.startswith("not represented:"):
+        row = table_rows[label]
+        if row.status.startswith("not represented:"):
             report.append(dict(entity=label, findings=[dict(
-                kind="not-represented", detail=table_rows[label].status,
+                kind="not-represented", detail=row.status,
                 remedy="use a solver lane that carries these material declarations")]))
             continue
         geometry = rows[label]
@@ -448,9 +449,8 @@ def fidelity_report(sim, print_report: bool = True):
         else:
             name = f"geometry[{i}] '{entry.material_name}'"
             mat_name = entry.material_name
-        try:
-            lo, hi = table_rows[geometry.label].declared_bounds_m
-        except Exception:
+        bounds = row.declared_bounds_m
+        if bounds is None:
             nb_item = dict(entity=name, findings=[dict(
                 kind="no-analytic-bounds",
                 detail="shape exposes no bounding_box(); declared-vs-realized "
@@ -484,6 +484,11 @@ def fidelity_report(sim, print_report: bool = True):
                     pec_before |= nb_mask
                     pec_cells_by_entity[i] = np.flatnonzero(nb_mask)
             continue
+        if len(bounds) != 2:
+            raise ValueError(
+                f"{label}: bounding_box() must return two corners (lo, hi), got {len(bounds)}"
+            )
+        lo, hi = bounds
         boxlike = type(entry.shape).__name__ == "Box"
         pec_assembled = kind_src == "geometry" and assembled_as_pec(sim, entry)
         sheet_spec = geometry.sheet
@@ -493,8 +498,7 @@ def fidelity_report(sim, print_report: bool = True):
         item = dict(entity=name, material=_declared_material(sim, mat_name),
                     declared_lo=tuple(float(v) for v in lo),
                     declared_hi=tuple(float(v) for v in hi),
-                    n_cells=table_rows[geometry.label].occupancy_count, findings=[])
-        row = table_rows[label]
+                    n_cells=row.occupancy_count, findings=[])
         area_sheet = row.model == "solved sheet edges" and not boxlike
         if area_sheet:
             item.update(declared_area_m2=row.declared_area_m2,
@@ -517,10 +521,10 @@ def fidelity_report(sim, print_report: bool = True):
                 item["findings"].append(dict(kind=code, severity=severity,
                                              detail=detail, remedy=remedy))
         if (pec_assembled and i not in refused) or kind_src == "thin_conductor":
-            item["continued_faces"] = list(table_rows[geometry.label].continued_faces)
+            item["continued_faces"] = list(row.continued_faces)
         if sheet_fp is not None:
             item["n_cells"] = 0
-            item["n_sheet_nodes"] = table_rows[geometry.label].occupancy_count
+            item["n_sheet_nodes"] = row.occupancy_count
         if item["n_cells"] == 0 and sheet_fp is None:
             item["findings"].append(dict(
                 kind="absent",
@@ -655,7 +659,7 @@ def fidelity_report(sim, print_report: bool = True):
                 pec_before |= mask
                 pec_cells_by_entity[i] = np.flatnonzero(mask)
             else:
-                normal = int(table_rows[geometry.label].plane[0])
+                normal = int(row.plane[0])
                 pec_faces_by_entity[i] = (
                     normal, _sheet_contact_faces_flat(sheet_fp, normal))
         pad_hit = []
@@ -667,7 +671,7 @@ def fidelity_report(sim, print_report: bool = True):
                     and getattr(grid, f"pad_{'xyz'[a]}_hi") > 0))
             if len(idx) and (drawn_in_pad
                              or nodes[a][idx.min()] < -1e-12
-                             or nodes[a][idx.max() + (table_rows[geometry.label].record_axes[a].cell_range is not None)]
+                             or nodes[a][idx.max() + (row.record_axes[a].cell_range is not None)]
                              > domain[a] + 1e-12):
                 pad_hit.append(_axis_names()[a])
         if pad_hit:

@@ -18,6 +18,7 @@ Friday.
 from __future__ import annotations
 
 import importlib.util
+import json
 import os
 import re
 import shlex
@@ -192,6 +193,43 @@ def test_duration_regeneration_splits_with_the_prices_the_fast_suite_splits_with
     assert "--clean-durations" in words, "regen fast would upload the seeded prices as measurements"
 
 
+@pytest.mark.parametrize("lane", ["fast", "slow"])
+def test_duration_upload_requires_a_successful_seed_and_a_real_change(tmp_path, lane):
+    steps = load(WORKFLOW_DIR / "regen-durations.yml")["jobs"][lane]["steps"]
+    measure, compare, upload = steps[-3:]
+    seed = ".test_durations" if lane == "fast" else ".test_durations_weekly"
+    (tmp_path / seed).write_text('{"case": 1}')
+    candidate = tmp_path / upload["with"]["path"].replace("${{ matrix.group }}", "1")
+    runner = tmp_path / "runner"
+    env = {"PATH": os.environ["PATH"], "RUNNER_TEMP": str(runner)}
+
+    def run(step, setup=""):
+        command = step["run"].replace("${{ matrix.group }}", "1")
+        return subprocess.run(["bash", "-e", "-c", setup + command], cwd=tmp_path, env=env).returncode
+
+    unchanged = "pytest() { return 1; }\n"
+    assert run(measure, unchanged) != 0
+    runner.mkdir()
+    assert run(measure, unchanged) == 0
+    assert run(compare) != 0
+    changed = """pytest() {
+        while [ "$#" -gt 1 ]; do
+            if [ "$1" = --durations-path ]; then
+                echo '{"case": 2}' > "$2"
+                return 1
+            fi
+            shift
+        done
+        return 1
+    }
+    """
+    assert run(measure, changed) == 0
+    assert candidate.read_text().strip() == '{"case": 2}'
+    assert run(compare) == 0
+    runner.rename(tmp_path / "unavailable")
+    assert run(compare) != 0
+
+
 def test_the_fast_suite_uses_only_python_311_on_both_events() -> None:
     matrix = load(PR_TESTS)["jobs"]["fast-suite"]["strategy"]["matrix"]
     assert matrix == {"python-version": ["3.11"], "group": list(range(1, 21))}
@@ -266,7 +304,53 @@ def test_weekly_docs_blocks_are_strict_and_reported() -> None:
     assert "--strict" in runner[0]
 
 
-def test_the_weekly_latest_jax_job_runs_python_312_on_jax_011() -> None:
+def _check_latest_jax_install(step: str, tmp_path: Path) -> None:
+    (tmp_path / "scripts").symlink_to(REPO / "scripts", target_is_directory=True)
+    (tmp_path / "pyproject.toml").symlink_to(REPO / "pyproject.toml")
+    stub = """
+    pip() {
+        if [[ $1 == install ]]; then return 0; fi
+        [[ $* == check ]] || return 2
+        printf '%s' "$REPORT"
+        if [[ $UNREADABLE == yes ]]; then mv pip-check.txt saved-report; fi
+        return "$STATUS"
+    }
+    """
+    clean = "No broken requirements found.\n"
+    project = tomllib.loads((REPO / "pyproject.toml").read_text())["project"]
+    dist = f"{project['name']} {project['version']}"
+    jax = f"{dist} has requirement jax<0.11.2,>=0.10.2, but you have jax 0.12.1.\n"
+    jaxlib = jax.replace("jax", "jaxlib")
+    other = "jax 0.12.1 has requirement ml_dtypes>=0.6, but you have ml_dtypes 0.5.0.\n"
+    for status, report, unreadable, accepted in (
+        (0, clean, False, True),
+        (1, jax, False, True),
+        (1, jaxlib, False, True),
+        (1, jax + jaxlib, False, True),
+        (1, other, False, False),
+        (1, jax + other, False, False),
+        (1, jax + jax, False, False),
+        (1, jax.replace("0.11.2", "0.11.1"), False, False),
+        (1, f"{dist} has requirement numpy<3, but you have numpy 3.0.0.\n", False, False),
+        (1, f"{dist} requires h5py, which is not installed.\n", False, False),
+        (1, jax.replace("0.12.1", "0.9.0"), False, False),
+        (1, jax.replace("have jax", "have jaxlib"), False, False),
+        (1, "", False, False),
+        (0, "", False, False),
+        (2, jax, False, False),
+        (1, clean, False, False),
+        (0, jax, False, False),
+        (0, clean, True, False),
+    ):
+        result = subprocess.run(
+            ["bash", "-e", "-c", stub + step], cwd=tmp_path, text=True, capture_output=True,
+            env={**os.environ, "PATH": f"{Path(sys.executable).parent}:{os.environ['PATH']}",
+                 "STATUS": str(status), "REPORT": report, "UNREADABLE": "yes" if unreadable else "no"},
+        )
+        assert (result.returncode == 0) == accepted, (status, report, unreadable, result)
+
+
+def test_the_weekly_latest_jax_job_runs_python_312_on_jax_011(tmp_path: Path) -> None:
     """jax 0.11 broke estimate_ad_memory on Python 3.12 while every other lane ran 3.11/jax 0.10.2.
 
     The weekly job installs the newest release of both wheels, with no upper bound, on 3.12, records what it got, runs the
@@ -282,22 +366,11 @@ def test_the_weekly_latest_jax_job_runs_python_312_on_jax_011() -> None:
     installs = [step["run"] for step in steps if "pip install" in step.get("run", "")]
     assert len(installs) == 2, installs
     assert shlex.split(installs[0], comments=True) == ["pip", "install", "-e", ".[dev]"], installs[0]
-    over, *check = installs[1].strip().splitlines()
-    over = shlex.split(over)
+    over = shlex.split(installs[1].splitlines()[0])
     assert over[:3] == ["pip", "install", "-U"] and "--no-deps" not in over, installs[1]
     pins = {r.name: str(r.specifier) for r in map(Requirement, over[3:])}
     assert pins == {"jax": ">=0.11", "jaxlib": ">=0.11"}, installs[1]
-    assert check[0].startswith("pip check > pip-check.txt"), installs[1]
-    fail = re.search(r"if grep -vE '([^']+)' pip-check.txt; then [^;]*; exit 1; fi", installs[1])
-    assert fail, installs[1]
-    allowed = re.compile(fail.group(1))
-    dist = re.search(r'^name = "([^"]+)"$', (REPO / "pyproject.toml").read_text(), re.M).group(1)
-    assert allowed.match(f"{dist} 1.9.0 has requirement jax<0.11.2,>=0.10.2, but you have jax 0.11.3.")
-    assert allowed.match("No broken requirements found.")
-    for broken in ("jax 0.11.3 has requirement ml_dtypes>=0.6, but you have ml_dtypes 0.5.0.",
-                   f"{dist} 1.9.0 has requirement numpy<3, but you have numpy 3.0.0.",
-                   f"{dist} 1.9.0 requires h5py, which is not installed."):
-        assert not allowed.match(broken), broken
+    _check_latest_jax_install(installs[1], tmp_path)
     records = [s for s in steps if s.get("name", "").startswith("Record the resolved")]
     assert len(records) == 1 and "if" not in records[0]
     for package in ("jax", "jaxlib", "numpy"):
@@ -575,6 +648,40 @@ def test_every_required_gate_has_a_collect_count_floor() -> None:
         assert re.search(r'-lt\s+"?\d+', run), (
             f"{step.get('name')!r} counts but never compares the count: {run}"
         )
+
+
+def test_collection_floors_count_only_successfully_collected_items(tmp_path):
+    docs = load(WORKFLOW_DIR / "docs-consistency.yml")["jobs"]["docs-consistency"]
+    steps = _gate_pytest_steps() + [s for s in docs["steps"] if "--collect-only" in s.get("run", "")]
+    assert len(steps) == 3
+    commands = r"""
+    python() {
+        if [ "$1" != -m ]; then "$PYTHON" "$@"; return; fi
+        if [[ "$*" != *--collect-only* ]]; then echo second-run; return 0; fi
+        for ((i=0; i<COUNT; i++)); do echo "tests/demo.py::test_$i"; done
+        echo 'warning from tests/other.py::test_case'
+        if [ -f "$RUNNER_TEMP/nodes" ]; then
+            cp "$RUNNER_TEMP/nodes" "$RFX_GATE_COLLECTION_DIR/1.json"
+        fi
+        return "$STATUS"
+    }
+    """
+    for step in steps:
+        floor = {WORK_IF: 100, SKIP_IF: 500, None: 50}[step.get("if")]
+        for count, status, expected in [(floor, 0, 0), (floor - 1, 0, 1), (floor, 2, 2), (0, 0, 1)]:
+            directory = tmp_path / f"{floor}-{count}-{status}"
+            directory.mkdir()
+            if count:
+                nodes = [f"tests/demo.py::test_{i}" for i in range(count)]
+                (directory / "nodes").write_text(json.dumps(nodes), encoding="utf-8")
+            result = subprocess.run(
+                ["bash", "-e", "-c", commands + step["run"]], cwd=REPO,
+                env=dict(os.environ, RUNNER_TEMP=str(directory), COUNT=str(count),
+                         STATUS=str(status), PYTHON=sys.executable),
+                capture_output=True, text=True,
+            )
+            assert result.returncode == expected, (floor, count, status, result)
+            assert ("second-run" in result.stdout) == (expected == 0 and floor != 500)
 
 
 def test_the_contract_tests_run_when_the_diff_is_not_code() -> None:

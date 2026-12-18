@@ -30,8 +30,8 @@ each formerly its own file:
 
 The ``CoaxialPort`` primitive and the TEM reference-plane V/I helpers stay in
 ``tests/unit/ports/test_coaxial_port.py`` (port primitive → ports, tier-4b
-rule). Every assertion, tolerance, fixture value and parametrisation of the
-absorbed files is kept verbatim.
+rule). The calibration mesh pitches are explicit so the physical layout
+uses the judged frequency band.
 """
 from rfx.boundaries.spec import Boundary, BoundarySpec
 import numpy as np
@@ -41,6 +41,7 @@ import pytest
 
 from rfx import Box
 from rfx.api import Simulation
+from rfx.grid import C0
 from rfx.sources.sources import GaussianPulse
 from rfx.sources.coaxial_port import (
     coaxial_tem_characteristic_impedance, SMA_PIN_RADIUS, SMA_OUTER_RADIUS,
@@ -52,10 +53,10 @@ from rfx.sources.coaxial_port import (
 BAND = jnp.asarray([4.0e9, 6.0e9, 8.0e9, 10.0e9, 12.0e9])
 
 
-def _run(termination, freq_max=40.0e9, n_steps=5000, **kwargs):
-    sim = Simulation(domain=(0.008, 0.008, 0.040), freq_max=freq_max, boundary="cpml")
+def _run(termination, dx=C0 / 40.0e9 / 20, n_steps=5000, **kwargs):
+    sim = Simulation(domain=(0.008, 0.008, 0.040), freq_max=12.0e9, dx=dx, boundary="cpml")
     sim.add_coaxial_port((0.004, 0.004, 0.020), face="top", pin_length=5.0e-3,
-                         waveform=GaussianPulse(f0=8.0e9, bandwidth=1.2))
+                         freq_min=4.0e9, waveform=GaussianPulse(f0=8.0e9, bandwidth=1.2))
     return sim.compute_coaxial_line_reflection(
         termination=termination, n_steps=n_steps, freqs=BAND, **kwargs)
 
@@ -94,11 +95,7 @@ def test_matched_reflects_near_zero_and_recovers_z0():
 @pytest.mark.slow_physics
 def test_resistive_load_reflection_magnitude():
     DUT_RESISTANCE_OHM = 25.0
-    sim = Simulation(domain=(0.008, 0.008, 0.040), freq_max=40.0e9, boundary="cpml")
-    sim.add_coaxial_port((0.004, 0.004, 0.020), face="top", pin_length=5.0e-3,
-                         waveform=GaussianPulse(f0=8.0e9, bandwidth=1.2))
-    res = sim.compute_coaxial_line_reflection(
-        termination="matched", dut_impedance=DUT_RESISTANCE_OHM, n_steps=5000, freqs=BAND)
+    res = _run("matched", dut_impedance=DUT_RESISTANCE_OHM)
     assert res.status == "passed"
     z0 = coaxial_tem_characteristic_impedance(SMA_PIN_RADIUS, SMA_OUTER_RADIUS)
     g_an = abs((DUT_RESISTANCE_OHM - z0) / (DUT_RESISTANCE_OHM + z0))
@@ -107,8 +104,8 @@ def test_resistive_load_reflection_magnitude():
 
 @pytest.mark.slow_physics
 def test_under_resolved_annulus_is_flagged():
-    """At the 20 GHz mesh size the z domain fits 9 of the default 12 probe planes."""
-    res = _run("short", freq_max=20.0e9, n_steps=1500, probe_count=9)
+    """A coarser transverse mesh leaves the annulus under-resolved."""
+    res = _run("short", dx=C0 / 20.0e9 / 20, n_steps=1500)
     assert res.annulus_cells < 3.5
     assert res.status == "under_resolved"
 
