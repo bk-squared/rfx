@@ -72,6 +72,7 @@ class _ExecuteMixin:
     """
 
     _dft_plane_regions: dict[str, tuple[int, int, int, int]]
+    _lumped_rlc: list
 
     def _resolve_field_dtype(self):
         """Resolve the requested field dtype before any allocation."""
@@ -1195,7 +1196,12 @@ class _ExecuteMixin:
             registered floats — e.g.
             ``forward(rlc_values_override={0: {"R": R, "C": C}}, ...)`` makes R
             and C of the first RLC element differentiable.  A missing element
-            index or key falls back to the registered spec float.  ``None``
+            index or key falls back to the registered spec float.  An index no
+            element has, a key other than R, L and C, a component the element was
+            declared without (R is accepted on a series element solved with its
+            edge), and a concrete value that is negative, non-finite or zero
+            (zero is accepted only for that series R) are refused before
+            stepping.  ``None``
             (default) uses the registered floats for every element.  Only wired
             on the uniform single-device path.  NOTE: on this path a registered
             lumped RLC element now correctly affects ``forward()`` even without
@@ -1375,6 +1381,9 @@ class _ExecuteMixin:
                 "path (non-uniform / distributed forward do not process "
                 "add_lumped_rlc elements)."
             )
+        if rlc_values_override is not None:
+            from rfx.lumped import refuse_unapplied_rlc_override
+            refuse_unapplied_rlc_override(self._lumped_rlc, rlc_values_override)
 
         if (plan.lane != "fwd_uniform"
                 and any(getattr(m, "chi3", 0.0) != 0.0 for m in self._materials.values())):
