@@ -185,6 +185,7 @@ def test_t1_declaration_at_both_factors(name):
 
 
 STATE_RULES = {
+    "_realization_kernel_view": "removed",
     "_realization_early_outcomes": "removed",
     "_pf_campaign_ctx": "released",
     "_realized_geometry_record": "released",
