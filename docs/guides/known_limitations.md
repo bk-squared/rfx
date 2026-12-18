@@ -1134,6 +1134,15 @@ What to do: on such a structure, compare the result with the same run at twice t
 
 Tracker: #2846
 
+### The pre-run echo-delay helper can return a shorter bound than the run judges with.
+
+`echo_delay_bound(grid, sim=sim)` rebuilds the bound's inputs from the declaration, while `run()` and `forward()` form them after stamping ports and lumped elements and with their own read bins, smoothing and compiled form; with waveguide or coaxial ports, a lumped port beside a Lorentz medium, smoothing over separate dielectric and magnetic blocks, or a large lumped capacitor, the helper's τ_max was measured up to 3.5 times below the run's; a compiled run on a traced cell-width profile, or over any traced value a shape reads, decides with x64 off which cells a shape covers in float32 where the declaration decides in float64, and can realize other cells (#3426): a Box face near a cell centre, or two mu_r 4 cells at the rim of a Sphere whose radius is traced, which doubled that run's τ_max against the helper's and an eager run's (0.600 against 0.300 ns).
+A record sized from it is refused by the run's own record-end check; passed as `echo_bound=` to a judgement, it can pass a record before the last echo returns.
+A scene with a PEC sheet or wire and any port, lumped RLC element, dispersive medium, or a smoothing shape (not a PEC conductor) whose eps_r is not a positive number, is refused by name; one without them gets a bound at or above every run on the same grid, the smoothing term included. Only a traced material value keeps a run inside that declaration: a `forward()` material override, a design box, a traced cell width, or any traced value a shape reads (a dimension, position, exponent or other parameter) is a run input outside it. With `sim=` the helper is refused inside `jax.jit`.
+What to do: for such scenes size the record from the run's `settling_echo_bound`, and do not pass the helper's bound as `echo_bound=`.
+
+Tracker: #3418, #3426
+
 ### A completed forward ring-down value can have a failed lazy report without warning.
 
 Tracker: #1961
