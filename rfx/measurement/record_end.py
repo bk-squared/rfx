@@ -737,10 +737,10 @@ class TailShareWitness(NamedTuple):
     undamped_poles: tuple = ()
 
 
-def _channel_tail_witness(records, dt, source_end, freqs, *, identification: IdentificationOps, freq_max, rounding_groups=None,
+def _channel_tail_attempt(records, dt, source_end, freqs, *, identification: IdentificationOps, freq_max, rounding_groups=None,
                        _record_results=None, known_drives=None, n_record=None,
                        scale_groups=None, _channel_labels=None, _tails=None,
-                       _window_starts=None):
+                       _window_starts=None, _screen, _identity):
     """Judge per-bin pole tails by agreement between two source-free windows.
 
     ``rounding_groups`` names co-located same-kind records whose peaks share
@@ -860,6 +860,7 @@ def _channel_tail_witness(records, dt, source_end, freqs, *, identification: Ide
                 filtered.append((name, array[:, active]))
                 keys.extend(key for key, keep in zip(column_keys, active) if keep)
                 channel_names.extend(value for value, keep in zip(names, active) if keep)
+                _screen.owners.update((channel, name) for channel in names)
             group = filtered
             y = np.concatenate([array for _, array in group], axis=1)
             if y.shape[1] == 0:
@@ -893,6 +894,7 @@ def _channel_tail_witness(records, dt, source_end, freqs, *, identification: Ide
                                  freq_max=max(freq_max, float(np.max(bins))))
                 from rfx.measurement.ringdown_joint import expand_model_channels
                 model = expand_model_channels(model, active, y.shape[1])
+                _screen.observe(model, centered[lo:hi], bins, channel_names, scale, identification._fit_residues)
                 unmasked = np.where(active, denom, np.inf)
                 return model, centered, np.where(dropped, np.inf, unmasked), unmasked
 
@@ -942,6 +944,9 @@ def _channel_tail_witness(records, dt, source_end, freqs, *, identification: Ide
             if not np.isfinite(per_channel).all() or not np.isfinite(err_channel).all() or not np.isfinite(other_channel).all():
                 reasons.append(f"{label}: non-finite tail or zero in-record DFT")
                 continue
+            if _identity:
+                _screen.check_channels(channel_names, dropped, drive_share, raw_dft,
+                                       tail, alt, scale, _MINUS_40_DB_AMPLITUDE)
             share = np.maximum(share, per_channel.max(axis=1))
             error = np.maximum(error, err_channel.max(axis=1))
             uncertain = (per_channel > 1e-2) != (other_channel > 1e-2)
@@ -1018,6 +1023,27 @@ def record_end_error(records, dt, source_end, freqs, *, identification: Identifi
     formula or a float32 conversion at a ratio's null.
     Identification operations are required; measurement imports no implementation.
     """
+    from rfx.measurement.ringdown_residual import check_residual
+
+    records = tuple(records)
+    drives = known_drives if known_drives is None or isinstance(known_drives, ValueError) else tuple(known_drives)
+
+    def attempt(limit, screen):
+        return _record_end_attempt(
+            records, dt, source_end, freqs, identification=identification, freq_max=limit,
+            rounding_groups=rounding_groups, _record_results=_record_results,
+            known_drives=drives, n_record=n_record, scale_groups=scale_groups,
+            _channel_labels=_channel_labels, reader=reader, screen=screen)
+
+    return check_residual(attempt, freq_max, _record_results)
+
+
+_channel_tail_witness = record_end_error
+
+
+def _record_end_attempt(records, dt, source_end, freqs, *, identification, freq_max,
+                        rounding_groups, _record_results, known_drives, n_record,
+                        scale_groups, _channel_labels, reader, screen):
     from rfx.core.jax_utils import is_tracer
     from rfx.sparams._settling_groups import column_metadata
     from rfx.measurement.dft import host_stamp
@@ -1026,12 +1052,12 @@ def record_end_error(records, dt, source_end, freqs, *, identification: Identifi
     records = tuple(records)
     tails: dict[str, tuple] = {}
     windows: dict[int, tuple] = {}
-    result = _channel_tail_witness(
+    result = _channel_tail_attempt(
         records, dt, source_end, freqs, identification=identification, freq_max=freq_max,
         rounding_groups=rounding_groups if reader is None else None,
         _record_results=_record_results, known_drives=known_drives,
         n_record=n_record, scale_groups=scale_groups, _channel_labels=_channel_labels,
-        _tails=tails, _window_starts=windows)
+        _tails=tails, _window_starts=windows, _screen=screen, _identity=reader is None)
     result = result._replace(tails_per_channel={k: v[0] for k, v in tails.items()},
                              second_tails_per_channel={k: v[1] for k, v in tails.items()},
                              window_starts=windows)
@@ -1061,11 +1087,12 @@ def record_end_error(records, dt, source_end, freqs, *, identification: Identifi
              for name, y in columns.items()}
     largest = {key: max(peaks[name] for name in columns if groups[name] == key)
                for key in groups.values()}
-    spectra, aligned_tails, sigma = {}, {}, {}
+    spectra, aligned_tails, sigma, residual = {}, {}, {}, {}
     for name, y in columns.items():
         kind, factor = reader['sampling'].get(name, ('E', 1.))
         stamp = factor * host_stamp(bins, dt, (kind,))[:, 0]
         spectra[name] = stamp * plain_dft(y, dt, bins)
+        residual[name] = abs(stamp) * screen.amount.get(name, 0.)
         pair = tails.get(name, (np.zeros(bins.size, complex),) * 2)
         aligned_tails[name] = tuple(stamp * t for t in pair)
         eps = np.finfo(y.real.dtype).eps
@@ -1078,6 +1105,7 @@ def record_end_error(records, dt, source_end, freqs, *, identification: Identifi
     reasons = []
     for entry, operands in reader['entries'].items():
         error, other, kappa, floor = (np.zeros(bins.size) for _ in range(4))
+        extra: dict[str, np.ndarray] = {}
         for weights in operands:
             q = sum(w * spectra[name] for name, w in weights.items())
             numerator = sum(abs(w) * abs(aligned_tails[name][0])
@@ -1085,6 +1113,10 @@ def record_end_error(records, dt, source_end, freqs, *, identification: Identifi
             alternate = sum(abs(w) * abs(aligned_tails[name][1])
                             for name, w in weights.items() if name not in skip)
             with np.errstate(divide='ignore', invalid='ignore'):
+                for name, w in weights.items():
+                    if name in screen.amount and name not in skip:
+                        term = np.where(np.asarray(w) != 0, abs(w) * residual[name] / abs(q), 0.)
+                        extra[name] = extra.get(name, 0.) + term
                 error += numerator / abs(q)
                 other += alternate / abs(q)
                 kappa += sum(abs(w) * abs(spectra[name]) for name, w in weights.items()) / abs(q)
@@ -1110,6 +1142,8 @@ def record_end_error(records, dt, source_end, freqs, *, identification: Identifi
                             'the record cannot tell an isolated port from a wave that has not arrived')
         if entry_reason:
             reasons.append(f'{entry}: {entry_reason}')
+        if status == 'pass':
+            screen.check_entry(entry, extra, np.maximum(error, other), _MINUS_40_DB_AMPLITUDE)
         statuses[entry] = status
     if not statuses:
         return result._replace(status='undetermined', db=float('nan'), reason='no S reader entries')
