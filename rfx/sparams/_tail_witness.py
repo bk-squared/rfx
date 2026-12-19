@@ -24,20 +24,20 @@ _pole_contributions = partial(_record_pole_contributions, identification=_IDENTI
 
 def tail_share_witness(records, dt, source_end, freqs, *, freq_max, rounding_groups=None,
                        _record_results=None, known_drives=None, n_record=None,
-                       scale_groups=None, _channel_labels=None, reader=None,
+                       scale_groups=None, _channel_labels=None, reader=None, _modal_read=None,
                        echo_bound: Mapping[str, float | str | None] | None = None):
     """Delegate the record-end rule, retaining the identity reader by default."""
     result = record_end_error(
         records, dt, source_end, freqs, identification=_IDENTIFICATION, freq_max=freq_max,
         rounding_groups=rounding_groups, _record_results=_record_results,
         known_drives=known_drives, n_record=n_record, scale_groups=scale_groups,
-        _channel_labels=_channel_labels, reader=reader)
+        _channel_labels=_channel_labels, reader=reader, _modal_read=_modal_read)
     from rfx.measurement.record_end import with_echo_bound
     _, detail = with_echo_bound(result.db, result._asdict(), echo_bound, dt)
     return result._replace(**{key: value for key, value in detail.items() if key in result._fields})
 
 
-def result_read_bins(result):
+def result_read_bins(result, *, fields_only=False):
     """Collect the frequency bins stored by a result's spectral channels."""
     from rfx.core.jax_utils import is_tracer
 
@@ -47,12 +47,17 @@ def result_read_bins(result):
         if value is not None and not is_tracer(value):
             values.extend(np.asarray(value, dtype=float).reshape(-1))
 
-    add(getattr(result, 'freqs', None))
+    if not fields_only:
+        add(getattr(result, 'freqs', None))
     for field in ('ntff_box', 'current_moment_monitor'):
         add(getattr(getattr(result, field, None), 'freqs', None))
-    for field in ('dft_planes', 'flux_monitors', 'waveguide_ports'):
+    for field in ('dft_planes', 'flux_monitors'):
         for obj in (getattr(result, field, None) or {}).values():
             add(getattr(obj, 'freqs', None))
+    if fields_only:
+        return np.unique(values)
+    for port in (getattr(result, 'waveguide_ports', None) or {}).values():
+        add(getattr(port, 'freqs', None))
     for field in ('wire_port_sparams', 'lumped_port_sparams'):
         for meta, _ in (getattr(result, field, None) or ()):
             add(getattr(meta, 'freqs', None))
@@ -156,8 +161,18 @@ def msl_time_channels(plane_records, voltage_names, current_names, stencils,
 
 def combine_witness_details(*rows):
     """Combine witnesses for spectra assembled from multiple runs."""
-    missing = [row for row in rows if row['status'] in {'absent', 'undetermined'}]
-    worst = missing[0] if missing else max(rows, key=lambda row: row['db'])
+    required = [row for row in rows if row.get('selection') != 'withheld']
+    if not required:
+        return {**rows[0], 'runs': rows}
+    missing = [row for row in required if row['status'] in {'absent', 'undetermined'}]
+    incomplete = [row for row in missing if not row.get('modal_growth_only')]
+    failures = [row for row in required if row['status'] == 'fail']
+    if incomplete:
+        worst = incomplete[0]
+    elif failures:
+        worst = max(failures, key=lambda row: row['db'])
+    else:
+        worst = missing[0] if missing else max(required, key=lambda row: row['db'])
     return {**worst, 'reason': '; '.join(row['reason'] for row in missing),
             'growing_poles': merge_growing_poles(*(row.get('growing_poles', ()) for row in rows)),
             'undamped_poles': merge_undamped_poles(*(row.get('undamped_poles', ()) for row in rows)),
