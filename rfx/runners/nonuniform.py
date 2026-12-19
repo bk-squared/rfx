@@ -575,6 +575,8 @@ def run_nonuniform_path(sim, *, diagnostics=(), n_steps, compute_s_params=None, 
     from rfx.model.occupancy import refuse_graded_occupancy_model
     refuse_graded_occupancy_model(sim, pec_occupancy_override)
     from rfx.measurement.decay import refuse_radiated_flux_stop
+    if getattr(sim, "_energy_windows", ()) and stop_fn is not None:
+        raise ValueError("energy_windows does not support stop_fn")
     refuse_radiated_flux_stop(radiated_flux_box, until_decay, sim._boundary)
 
     from rfx.runners._admission import _s_matrix_ports, graded_lumped_default_s
@@ -1107,7 +1109,7 @@ def run_nonuniform_path(sim, *, diagnostics=(), n_steps, compute_s_params=None, 
             report_label=report_label,
             **_shared_run_kwargs,
         )
-    elif (report_every is not None and not checkpoint
+    elif (report_every is not None and not getattr(sim, "_energy_windows", ()) and not checkpoint
           and checkpoint_every is None and not n_warmup):
         from rfx.progress import validate_report_every
         _re = validate_report_every(report_every, n_steps=n_steps)
@@ -1123,7 +1125,9 @@ def run_nonuniform_path(sim, *, diagnostics=(), n_steps, compute_s_params=None, 
             **_shared_run_kwargs,
         )
     else:
-        if report_every is not None:
+        progress = (getattr(sim, "_energy_windows", ()) and report_every is not None and not checkpoint
+                    and checkpoint_every is None and not n_warmup)
+        if report_every is not None and not progress:
             import warnings
             warnings.warn(
                 f"report_every={report_every} is ignored on this non-uniform "
@@ -1137,6 +1141,8 @@ def run_nonuniform_path(sim, *, diagnostics=(), n_steps, compute_s_params=None, 
             checkpoint_every=checkpoint_every,
             n_warmup=n_warmup,
             snapshot=snapshot,
+            **(dict(progress=(report_every, report_label)) if progress else {}),
+            _observe_energy=not _drive_scan,
             **_shared_run_kwargs,
         )
 
@@ -1189,6 +1195,7 @@ def run_nonuniform_path(sim, *, diagnostics=(), n_steps, compute_s_params=None, 
         realized_geometry=(_forward_geometry(grid, geometry_record)
                            if lane == "fwd_nonuniform" else geometry_record),
         state=r["state"],
+        energy_windows=r.get("energy_windows"),
         snapshots=r.get("snapshots"), snapshot_axes=r.get("snapshot_axes"),
         time_series=r["time_series"],
         s_params=s_params,

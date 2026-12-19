@@ -37,6 +37,7 @@ RULES = {
     'sparam_time_records': ('pass', ''),
     'coax_sparam_accs': ('pass', ''),
     'coax_time_records': ('pass', ''),
+    'energy_windows': ('pass', ''),
     'tfsf': ('refused', 'TFSF plane-wave source'),
     'wire_sparams': ('unpadded path',
                      'graded_accumulators: graded_setup._build_nu_scan; slab_ports.setup_ports'),

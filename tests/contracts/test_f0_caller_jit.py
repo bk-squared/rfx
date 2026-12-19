@@ -30,6 +30,7 @@ ALWAYS_ON_WRITERS = {
     "add_dft_plane_probe": ("_dft_planes", "dft_plane"),
     "add_current_moment_monitor": ("_current_moments", "block_moments"),
     "add_floquet_port": ("_floquet_ports", "floquet_port"),
+    "add_energy_windows": ("_energy_windows", "energy"),
     "add_flux_monitor": ("_flux_monitors", "flux"),
     "add_lumped_rlc": ("_lumped_rlc", "series_RL"),
     "add_material": "concrete_f0",

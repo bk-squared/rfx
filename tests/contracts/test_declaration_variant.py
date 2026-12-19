@@ -19,6 +19,7 @@ from tests.locks import test_sparams_split_bit_identity as locks
 def test_variant_in_place_append_is_private(attr, form):
     sim = model()
     declare(sim, "add_wall_loss")
+    declare(sim, "add_energy_windows")
     original = getattr(sim, attr)
     token = object()
     if form == "mapping":

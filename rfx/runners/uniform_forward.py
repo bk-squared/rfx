@@ -626,6 +626,7 @@ def _forward_from_materials(
         gradient=gradient,
         design_occupancy=design_occupancy,
         field_dtype=self._resolve_field_dtype(),
+        _observe_energy=not _return_raw_port_sparams,
     )
 
     from rfx.measurement import reconstruct_oblique_physical

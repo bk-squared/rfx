@@ -115,6 +115,8 @@ def run_uniform(
     """
     from rfx.api import Result
 
+    if getattr(sim, "_energy_windows", ()) and stop_fn is not None:
+        raise ValueError("energy_windows does not support stop_fn")
     refuse_radiated_flux_stop(radiated_flux_box, until_decay, sim._boundary)
 
     sizing_n = int(decay_max_steps) if until_decay is not None else n_steps
@@ -806,6 +808,7 @@ def run_uniform(
         ),
         **declared_measurements,
         snapshots=sim_result.snapshots,
+        energy_windows=sim_result.energy_windows,
         snapshot_axes=sim_result.snapshot_axes,
         grid=grid,
         dt=sim_result.dt,

@@ -42,7 +42,7 @@ BOX_LO = (.0143, .0072, .0033)
 BOX_HI = (.0197, .0138, .0086)
 
 MEASUREMENT_ROOTS = {
-    'time_series', 'dft_planes', 'dft_time_records', 'flux_monitors',
+    'time_series', 'dft_planes', 'dft_time_records', 'flux_monitors', 'energy_windows',
     'ntff_data', 'ntff_box', 's_params', 'freqs', 'freqs_hz',
     'lumped_port_sparams', 'wire_port_sparams', 'sparam_time_records',
     'waveguide_ports', 'waveguide_sparams', 'waveguide_port_flux',
@@ -355,6 +355,11 @@ def build_o_dft(path):
     return base_scene(path).add_dft_plane_probe(axis='x', coordinate=.020, freqs=np.array([10e9]), name='census')
 
 
+def build_o_energy(path):
+    return build_m_lossy(path).add_energy_windows(
+        'periods', [(0, 8, None), (4, 18, np.arange(14))], loss=('box',))
+
+
 def build_o_flux(path):
     return base_scene(path).add_flux_monitor(axis='x', coordinate=.020, freqs=np.array([10e9]), name='census')
 
@@ -404,7 +409,7 @@ BUILDERS = {
     'C-full-tensor': build_c_full_tensor,
     'C-conformal': build_c_conformal, 'P-conformal': build_p_conformal,
     'R-rlc': build_r_rlc, 'O-dft': build_o_dft, 'O-flux': build_o_flux,
-    'O-ntff': build_o_ntff, 'O-vector': build_o_vector, 'O-cm': build_o_cm,
+    'O-energy': build_o_energy, 'O-ntff': build_o_ntff, 'O-vector': build_o_vector, 'O-cm': build_o_cm,
 }
 
 

@@ -11,6 +11,10 @@ from rfx.measurement.decay import (
 from rfx.measurement.declared import (
     package_declared_measurements,
 )
+from rfx.measurement.energy_windows import (
+    admit_energy_windows,
+    declare_energy_windows,
+)
 from rfx.measurement.flux_weights import (
     grid_flux_monitor,
 )
@@ -95,6 +99,7 @@ from rfx.measurement.waveguide_s import (
 )
 
 __all__ = [
+    "admit_energy_windows",
     "admit_waveguide_entries",
     "admit_waveguide_planes",
     "assemble_graded_result",
@@ -102,6 +107,7 @@ __all__ = [
     "AUTO_END",
     "build_measurement_plan",
     "decay_stop_first",
+    "declare_energy_windows",
     "default_frequency_grid",
     "exp_j",
     "extract_multimode_s_matrix",

@@ -18,7 +18,7 @@ def record_groups(cell):
     groups = ['realized', 'probes']
     if cell.row[0] in ('_ports', '_msl_ports', '_waveguide_ports', '_floquet_ports'):
         groups.extend(('port_samples', 'port_dft'))
-    if cell.row[0] in ('_dft_planes', '_flux_monitors', '_ntff', '_current_moments'):
+    if cell.row[0] in ('_energy_windows', '_dft_planes', '_flux_monitors', '_ntff', '_current_moments'):
         groups.append('observers')
     if cell.traced:
         groups.extend(('objective', 'gradient'))

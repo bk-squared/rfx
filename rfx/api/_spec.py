@@ -524,6 +524,8 @@ class Result(NamedTuple):
         NTFF box specification (needed for ``compute_far_field``).
     dft_planes : dict[str, DFTPlaneProbe] or None
         Frequency-domain plane probes keyed by name.
+    energy_windows : dict or None
+        Weighted stored energy and component losses keyed by observer name.
     waveguide_ports : dict[str, WaveguidePortConfig] or None
         Final accumulated waveguide-port configs keyed by name.
     waveguide_sparams : dict[str, WaveguideSParamResult] or None
@@ -572,6 +574,7 @@ class Result(NamedTuple):
     sparam_read_ids: object = None
     dft_time_records: object = None
     settling_echo_bound: object = None
+    energy_windows: dict | None = None
     diagnostics: tuple[Diagnostic, ...] = ()
 
     def find_resonances(self, freq_range=None, probe_idx=0,
@@ -951,6 +954,7 @@ class ForwardResult(NamedTuple):
     settling_echo_bound: object = None
     snapshots: object = None
     snapshot_axes: object = None
+    energy_windows: dict | None = None
     diagnostics: tuple[Diagnostic, ...] = ()
 
 
