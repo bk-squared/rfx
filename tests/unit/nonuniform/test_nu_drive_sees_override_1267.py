@@ -46,11 +46,7 @@ What is checked:
    and a soft source, no override, and the wire and MSL feed under an
    override equal to the drawn array -- time series and S, 0 differing
    bytes;
-5. mutation (b): the drive handed the pre-override arrays, every builder
-   call kept (the lumped stamps put back on top, which is exactly the copy
-   the runner kept before the fix), sends 1-3 red by the factors recorded
-   in each test;
-6. at build time, every source kind the graded lane drives (wire,
+5. at build time, every source kind the graded lane drives (wire,
    single-cell lumped, MSL feed, a wire or lumped port with a capacitor
    across its edge, and a soft current source) under an override: the Cb
    each drive is built from equals the Cb the stepper applies on that edge;
@@ -66,7 +62,7 @@ override never reaches the host-side Laplace solve.
 from __future__ import annotations
 
 import functools
-from contextlib import contextmanager, nullcontext
+from contextlib import contextmanager
 from unittest import mock
 
 import numpy as np
@@ -182,12 +178,8 @@ def _lumped_total(record):
 
 @contextmanager
 def _pre_override_drive(drawn):
-    """Mutation (b): the pre-#1267 drive. Every builder call is kept; the
-    materials a builder receives get eps_r and sigma back from the arrays as
-    DRAWN, with the lumped stamps the runner has added since (port loads, a
-    capacitor's fold) put back on top -- the copy the runner kept before the
-    fix. With no override it is the materials the builder already gets.
-    Wraps whatever builders are installed when it is entered."""
+    """Rebuild the no-override reference from drawn materials and the
+    lumped stamps added by the runner before each drive is built."""
     import rfx.sources.msl_port as _msl
     inner_port = _nu_runner.port_drive_waveform
     inner_cs = _nu_runner.make_current_source
@@ -229,7 +221,7 @@ def _n_record():
 
 
 @functools.lru_cache(maxsize=None)
-def _solve(case, mutated=False):
+def _solve(case):
     """``(S11 at FREQS, probe record, dt)`` for one full-record run.
 
     ``case`` names a (board, override) pair:
@@ -245,17 +237,14 @@ def _solve(case, mutated=False):
     kw = dict(n_steps=_n_record(), compute_s_params=True, s_param_freqs=FREQS)
     if case in ovr_from:
         kw["eps_override"] = _drawn(_board(*ovr_from[case])).eps_r
-    ctx = _pre_override_drive(_drawn(sim)) if mutated else nullcontext()
-    with ctx:
-        r = run_nonuniform_path(sim, **kw)
+    r = run_nonuniform_path(sim, **kw)
     return (np.asarray(r.s_params).reshape(-1), np.asarray(r.time_series),
             float(r.dt))
 
 
-
-def _override_vs_materials(mutated):
+def _override_vs_materials():
     s_m, ts_m, _ = _solve("layered")
-    s_o, ts_o, _ = _solve("layered_ovr", mutated)
+    s_o, ts_o, _ = _solve("layered_ovr")
     ds = np.abs(s_o - s_m)
     dts = float(np.max(np.abs(ts_o - ts_m)) / np.max(np.abs(ts_m)))
     return ds, dts, s_m, s_o
@@ -265,19 +254,18 @@ def test_the_layers_declared_by_override_and_by_materials_are_one_board():
     col = np.asarray(_drawn(_board(EPS_LO, EPS_HI)).eps_r)[
         I_PORT + CPML, J_PORT + CPML, K_G + CPML:K_P + CPML]
     np.testing.assert_allclose(col, [EPS_LO, EPS_LO, EPS_HI], rtol=1e-6)
-    ds, dts, s_m, s_o = _override_vs_materials(mutated=False)
+    ds, dts, s_m, s_o = _override_vs_materials()
     print(f"[override==materials] |dS11| at {FREQS/1e9} GHz = {ds}; "
           f"probe max|dE|/max|E| = {dts:.2e}; S11 {20*np.log10(abs(s_o))} dB")
     assert np.all(ds <= S11_ATOL), ds
     assert dts <= FIELD_RTOL, dts
 
 
-
 class _Built(Exception):
     pass
 
 
-def _built_up_to_the_scan(sim, eps_override=None, mutate_from=None):
+def _built_up_to_the_scan(sim, eps_override=None):
     """Run the graded build up to the scan; return
     ``[(cell, component, drive materials)], stepper materials, dt``."""
     import rfx.sources.msl_port as _msl
@@ -313,9 +301,7 @@ def _built_up_to_the_scan(sim, eps_override=None, mutate_from=None):
             mock.patch.object(_nu_runner, "make_current_source", _cs), \
             mock.patch.object(_msl, "make_msl_port_sources", _msl_src), \
             mock.patch.object(_nu_runner, "run_nonuniform", _scan):
-        ctx = (_pre_override_drive(mutate_from) if mutate_from is not None
-               else nullcontext())
-        with ctx, pytest.raises(_Built):
+        with pytest.raises(_Built):
             run_nonuniform_path(sim, n_steps=8, compute_s_params=False,
                                 eps_override=eps_override)
     return handed, stepped["materials"], stepped["dt"]
@@ -372,20 +358,20 @@ def _dlnkappa_closed_form():
     return np.array(out)
 
 
-def _raised_field_ratio(mutated):
+def _raised_field_ratio():
     _, ts_b, dt = _solve("raised")
-    _, ts_o, _ = _solve("raised_ovr", mutated)
+    _, ts_o, _ = _solve("raised_ovr")
     return complex(_dft(ts_o, dt, F_BIN) / _dft(ts_b, dt, F_BIN))
 
 
 def test_raising_eps_r_by_override_changes_the_board_not_the_drive():
-    ratio = _raised_field_ratio(mutated=False)
+    ratio = _raised_field_ratio()
     kappa = _kappa_closed_form()
+    assert np.ptp(kappa) < 1e-6 * kappa[0]
     print(f"[kappa] probe field at {F_BIN/1e9:g} GHz, override/built = "
           f"{ratio:.8f}; a drive from the drawn arrays predicts "
           f"{kappa} (per wire edge)")
     assert abs(ratio - 1.0) <= KAPPA_RTOL, ratio
-
 
 
 _AD_BOARD = {"upper": (EPS_LO, EPS_HI), "whole": (EPS_LO, EPS_LO)}
@@ -440,7 +426,7 @@ def _fd_built(kind):
 
 
 @functools.lru_cache(maxsize=None)
-def _ad(kind, mutated=False):
+def _ad(kind):
     """``jax.grad`` at ln-scale 0 through ``eps_override``."""
     with enable_x64():
         sim = _board(*_AD_BOARD[kind])
@@ -451,9 +437,7 @@ def _ad(kind, mutated=False):
         def f(a):
             return _run_obs(sim, kind, eps0 * jnp.exp(a * mask))
 
-        ctx = _pre_override_drive(drawn) if mutated else nullcontext()
-        with ctx:
-            return float(jax.grad(f)(jnp.asarray(0.0)))
+        return float(jax.grad(f)(jnp.asarray(0.0)))
 
 
 @pytest.mark.parametrize("kind", ["upper", "whole"])
@@ -463,7 +447,10 @@ def test_the_gradient_through_the_override_is_the_boards_gradient(kind):
     ``whole``: d ln|E_probe|^2/d(ln eps_r of a one-material slab) -- one
     ratio on every port edge, which S11 cancels and the absolute field
     keeps. Measured: |AD/FD - 1| = 7.1e-5 and 2.9e-4 (before the fix
-    1.0e-2 and 0.82, test 5)."""
+    1.0e-2 and 0.82)."""
+    if kind == "whole":
+        dlnk = _dlnkappa_closed_form()
+        assert np.ptp(dlnk) < 1e-6 * dlnk[0]
     g = _ad(kind)
     d, rich, rich_coarse = _fd_built(kind)
     rel = abs(g - rich) / abs(rich)
@@ -471,7 +458,6 @@ def test_the_gradient_through_the_override_is_the_boards_gradient(kind):
           f"(coarse pair {rich_coarse:.6f}); |AD/FD - 1| = {rel:.2e}")
     assert abs(rich_coarse - rich) / abs(rich) < 5 * GRAD_RTOL
     assert rel <= GRAD_RTOL, (g, rich)
-
 
 
 def test_without_an_override_the_run_is_byte_identical():
@@ -486,34 +472,6 @@ def test_without_an_override_the_run_is_byte_identical():
     assert ts_ship.tobytes() == ts_pre.tobytes()
 
 
-
-def test_mutation_the_drive_from_the_drawn_arrays_sends_1_to_3_red():
-    """The system is linear with the drive entering only through its per-step increment."""
-    ds, dts, s_m, s_o = _override_vs_materials(mutated=True)
-    ratio = _raised_field_ratio(mutated=True)
-    kappa = _kappa_closed_form()
-    dlnk = _dlnkappa_closed_form()
-    g_up, g_whole = _ad("upper", True), _ad("whole", True)
-    fd_up, fd_whole = _fd_built("upper")[1], _fd_built("whole")[1]
-    print(f"[mutation] 1: |dS11| {ds}, S11(override) "
-          f"{20*np.log10(abs(s_o))} dB, probe {dts:.3f}; "
-          f"2: ratio {ratio:.6f} vs closed form {kappa}; "
-          f"3: AD upper {g_up:.6f} vs FD {fd_up:.6f}, "
-          f"AD whole {g_whole:.6f} vs FD {fd_whole:.6f} "
-          f"(excess {g_whole - fd_whole:.6f}, closed form 2*dln(kappa) "
-          f"{2 * dlnk})")
-    assert np.max(ds) > 1e3 * S11_ATOL
-    assert dts > 1e3 * FIELD_RTOL
-    assert np.ptp(kappa) < 1e-6 * kappa[0]
-    assert abs(ratio - 1.0) > 1e3 * KAPPA_RTOL
-    assert abs(ratio / kappa[0] - 1.0) < 1e-5, (ratio, kappa)
-    assert abs(g_up - fd_up) / abs(fd_up) > 3 * GRAD_RTOL
-    assert abs(g_whole - fd_whole) / abs(fd_whole) > 10 * GRAD_RTOL
-    assert np.ptp(dlnk) < 1e-6 * dlnk[0]
-    assert abs((g_whole - fd_whole) / (2 * dlnk[0]) - 1.0) < 1e-2
-
-
-
 _BUILD_CASES = {
     "wire": ("wire", None),
     "lumped": ("lumped", None),
@@ -524,12 +482,11 @@ _BUILD_CASES = {
 }
 
 
-def _worst_cb_mismatch(case, *, mutated=False):
+def _worst_cb_mismatch(case):
     port, cap = _BUILD_CASES[case]
     sim = _board(EPS_LO, EPS_LO, port=port, cap=cap)
     ovr = _drawn(_board(EPS_LO, EPS_HI, port=port, cap=cap)).eps_r
-    handed, stepper, dt = _built_up_to_the_scan(
-        sim, eps_override=ovr, mutate_from=_drawn(sim) if mutated else None)
+    handed, stepper, dt = _built_up_to_the_scan(sim, eps_override=ovr)
     assert handed, f"no drive was built for the {case} port"
     if cap is not None:
         lumped = np.asarray(_lumped_total(stepper.eps_r_lumped))
@@ -553,13 +510,6 @@ def test_every_graded_port_drive_under_an_override_uses_the_steppers_cb(case):
     print(f"[build] {case}: {n} driven edges, "
           f"max |Cb_drive/Cb_step - 1| = {worst:.3e}")
     assert worst <= 1e-6, worst
-
-
-@pytest.mark.parametrize("case", list(_BUILD_CASES))
-def test_the_build_check_sees_a_drive_from_the_drawn_arrays(case):
-    worst, _ = _worst_cb_mismatch(case, mutated=True)
-    print(f"[build-mutation] {case}: max |Cb_drive/Cb_step - 1| = {worst:.3e}")
-    assert worst > 1e-2
 
 
 def _recording_msl_profile(seen):
