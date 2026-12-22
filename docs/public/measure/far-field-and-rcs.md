@@ -112,6 +112,46 @@ bound memory; the result is the same. For a directivity objective use
 gradient sees changes in total radiated power. See
 [Inverse Design](/rfx/design/optimization/).
 
+## Realized gain and efficiency
+
+For a single driven antenna, use the source's available power for realized
+gain. Use the power accepted at the feed for radiation efficiency. Both
+arrays are in watts with the same time-sum convention as `compute_far_field`,
+and both describe the one port you select, not an array of driven ports.
+
+```python
+import numpy as np
+import rfx
+
+sim = rfx.Simulation(freq_max=5e9, domain=(.20,) * 3, dx=.004,
+                     boundary="cpml", cpml_layers=8)
+for lo, hi in [(.080, .096), (.104, .120)]:
+    sim.add(rfx.PolylineWire(((.10, .10, lo), (.10, .10, hi)), radius=0.), material="pec")
+sim.add_port((.10, .10, .096), "ez", extent=.008, impedance=50.,
+             waveform=rfx.GaussianPulse(f0=3e9, bandwidth=.5))
+sim.add_probe((.12, .10, .10), "ez")
+sim.add_ntff_box((.024,) * 3, (.176,) * 3, freqs=np.array([3e9]))
+meter = rfx.port_power(sim, port=0)
+result = sim.run(n_steps=1000, compute_s_params=False)
+theta = np.linspace(0, np.pi, 91)
+phi = np.linspace(0, 2 * np.pi, 72, endpoint=False)
+ff = rfx.compute_far_field(result.ntff_data, result.ntff_box, result.grid, theta, phi)
+p = meter(result, ff.freqs)
+gain = rfx.antenna_gain(ff, input_power=p.available)
+efficiency = rfx.antenna_efficiency(ff, p.accepted)
+```
+
+Attach the meter last, before `run()` or `forward()`. It appends one E probe
+per live lumped or wire port cell after your `time_series` columns and sums
+the power of those cells. A model without probes first gets one at each
+declared port and source, the columns `forward()` records by default. The
+example declares a probe away from the feed so that `settling_db` judges the
+ring-down there; a record at the feed alone is marked source-dominated. Keep the
+structure, mesh, ports and probes fixed: the meter refuses a result when they
+changed, or when metal passed to the run covers a cell of a wire port. With
+`excite=False`, available power is zero and accepted power is negative
+when the port resistor absorbs energy from the structure.
+
 ## Radar cross section
 
 `compute_rcs` illuminates a target with a plane wave travelling along +x,

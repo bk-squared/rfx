@@ -1766,6 +1766,13 @@
         "ff"
       ]
     },
+    "port_power": {
+      "kind": "function",
+      "params": [
+        "sim",
+        "port"
+      ]
+    },
     "progressive_optimize": {
       "kind": "function",
       "params": [
