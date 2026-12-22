@@ -26,10 +26,8 @@ def inject_waveguide_port(state, cfg: WaveguidePortConfig,
     """Legacy soft-E source (superseded by TFSF-style pair in scan body).
 
     Retained for backwards compatibility — direct callers still get a soft
-    E source. The simulation scan body no longer invokes this function;
-    it now uses ``apply_waveguide_port_h`` and ``apply_waveguide_port_e``
-    together, which form a one-sided TFSF boundary and launch a
-    unidirectional mode wave (no spurious backward emission).
+    E source. The paired update also uses this pulse when there is no
+    usable incident table. With a full table it uses the TFSF correction.
 
     Dispatches on ``cfg.waveform`` so a user who built the port with
     ``waveform="modulated_gaussian"`` sees a consistent pulse shape
@@ -49,8 +47,10 @@ def inject_waveguide_port(state, cfg: WaveguidePortConfig,
     field_v = getattr(state, cfg.e_v_component)
     indexer = _plane_indexer(cfg)
 
-    field_u = field_u.at[indexer].add(src_val * cfg.ey_profile)
-    field_v = field_v.at[indexer].add(src_val * cfg.ez_profile)
+    updated_u = field_u[indexer] + src_val * cfg.ey_profile
+    updated_v = field_v[indexer] + src_val * cfg.ez_profile
+    field_u = field_u.at[indexer].set(updated_u.astype(field_u.dtype))
+    field_v = field_v.at[indexer].set(updated_v.astype(field_v.dtype))
 
     return state._replace(**{cfg.e_u_component: field_u, cfg.e_v_component: field_v})
 
@@ -122,25 +122,9 @@ def apply_waveguide_port_e(state, cfg: WaveguidePortConfig,
     table = cfg.h_inc_table
     table_size = table.shape[0]
     if table_size <= 1:
-        t = jnp.asarray(step, dtype=cfg.ey_profile.dtype) * dt
-        arg = (t - cfg.src_t0) / cfg.src_tau
-        if cfg.waveform == "modulated_gaussian":
-            tt = t - cfg.src_t0
-            src_val = cfg.src_amp * jnp.cos(
-                2.0 * jnp.pi * cfg.src_fcen * tt
-            ) * jnp.exp(-(arg ** 2))
-            src_val = jnp.where(jnp.abs(tt) > cfg.src_t0, 0.0, src_val)
-        else:
-            src_val = cfg.src_amp * (-2.0 * arg) * jnp.exp(-(arg ** 2))
-        field_u = getattr(state, cfg.e_u_component)
-        field_v = getattr(state, cfg.e_v_component)
-        indexer = _plane_indexer(cfg)
-        field_u = field_u.at[indexer].add(src_val * cfg.ey_profile)
-        field_v = field_v.at[indexer].add(src_val * cfg.ez_profile)
-        return state._replace(**{
-            cfg.e_u_component: field_u,
-            cfg.e_v_component: field_v,
-        })
+        clock_dtype = jnp.promote_types(cfg.ey_profile.dtype, jnp.float32)
+        t = jnp.asarray(step, dtype=clock_dtype) * dt
+        return inject_waveguide_port(state, cfg, t, dt, dx)
 
     safe_step = jnp.clip(jnp.asarray(step, dtype=jnp.int32), 0, table_size - 1)
     h_inc_scalar = cfg.src_amp * table[safe_step]
