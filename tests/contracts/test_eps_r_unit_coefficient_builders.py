@@ -133,6 +133,9 @@ NOT_A_TRACED_EPS_COEFFICIENT = {
     ("rfx/runners/subgridded.py", "_run_subgridded_once"): _C0,
     ("rfx/api/_gradient_witness.py", "conductivity_gradient_record"): _HOST,
     ("rfx/measurement/decay.py", "static_remnant_advisory"): _ENERGY,
+    ("rfx/measurement/energy_windows.py", "EnergyPlan.attach.observe"):
+        "the energy_windows stored energy: EPS_0 multiplies eps_update * E^2 and divides nothing; "
+        "it builds no E coefficient",
     ("rfx/model/coax_stamp.py", "build_coaxial_tem_plane_source_specs"):
         _HOST + " (float(eps_r))",
     ("rfx/sources/coaxial_port.py", "coaxial_tem_capacitance_per_m"): _HOST,

@@ -493,7 +493,7 @@ def compute_msl_s_matrix(
     )
 
     observers = declaration_variant(
-        self, _internal_probe_indices=set(self._internal_probe_indices))
+        self, _internal_probe_indices=set(self._internal_probe_indices), _energy_windows=[])
     plane_records = []
 
     _witness_base, _witness_total, settling_db_runs, settling_details, observers = _msl_stages._prepare_msl_witnesses(

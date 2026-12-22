@@ -89,6 +89,7 @@ def _forward_nonuniform_from_materials(
         lane="fwd_nonuniform",
     )
     return self._pack_nu_forward_result(
+        energy_windows=result.energy_windows,
         snapshots=result.snapshots, snapshot_axes=result.snapshot_axes,
         diagnostics=result.diagnostics,
         time_series=result.time_series,

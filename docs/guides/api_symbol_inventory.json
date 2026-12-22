@@ -1933,6 +1933,7 @@
         "stop_interval",
         "record_dft",
         "port_record_specs",
+        "energy_plan",
         "measurement"
       ]
     },
@@ -1992,6 +1993,8 @@
         "sheet_impedance",
         "design_box",
         "record_dft",
+        "energy_plan",
+        "progress",
         "measurement",
         "field_dtype"
       ]
@@ -2500,6 +2503,11 @@
       "n_freqs",
       "name",
       "region"
+    ],
+    "add_energy_windows": [
+      "name",
+      "windows",
+      "loss"
     ],
     "add_floquet_port": [
       "position",

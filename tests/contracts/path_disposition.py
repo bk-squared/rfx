@@ -75,7 +75,10 @@ Folded into the lane columns, because they call ``sim.run()`` or
 ``optimize`` (``forward(eps_override=...)``), ``profile_forward``, the
 sequential fallback of ``vmap_material_sweep``, ``compute_s_matrix`` (it
 dispatches to the calculators above or to ``run()``), ``compute_msl_s_matrix``
-(``forward()`` or ``run()`` per drive) and ``run(ringdown=...)``.
+(``forward()`` or ``run()`` per drive) and ``run(ringdown=...)``. The
+``compute_msl_s_matrix`` drives and the sequential fallback of
+``vmap_material_sweep`` run without the caller's energy windows: neither result
+has an energy field.
 
 Not ``Simulation`` paths, because they take a ``Grid``: ``rfx.run``,
 ``rfx.run_until_decay``, ``compute_rcs``, the eager
@@ -880,6 +883,13 @@ TABLE: dict[str, dict[str, dict[str, Cell]]] = {
         fwd_distributed_nu=carries("graded owned records through SlabRecords"),
 
     )},
+    "_energy_windows": {"energy": lanes(
+        run_uniform=carries(), run_nonuniform=carries(),
+        fwd_uniform=carries(), fwd_nonuniform=carries(),
+        run_subgridded=refuses("one Yee lattice required", raises="energy_windows"),
+        run_distributed=refuses("no cross-device reduction", raises="energy_windows"),
+        fwd_distributed_nu=refuses("no cross-device reduction", raises="energy_windows"),
+    )},
     "_flux_monitors": {"flux": lanes(
         run_uniform=carries(),
         run_nonuniform=carries(),
@@ -929,7 +939,7 @@ ROW_CLASS: dict[str, str] = {
         "_msl_auto_probe_spacing", "_msl_auto_probe_lengths", "_boundary_model", "_boundary_explicit", "_snap",
         "_boundary_scalar_spec", "_pec_occupancy_model")},
     **{attr: OBSERVER for attr in (
-        "_probes", "_dft_planes", "_flux_monitors", "_ntff", "_current_moments")},
+        "_probes", "_dft_planes", "_flux_monitors", "_energy_windows", "_ntff", "_current_moments")},
     **{attr: PHYSICS for attr in (
         "_materials", "_geometry", "_thin_conductors", "_pinned_sheets",
         "_ports", "_msl_ports", "_waveguide_ports", "_coaxial_ports",
@@ -1565,6 +1575,13 @@ CALCULATOR_CELLS = {
         'coax_msl_transition': refuses('admission before the scan; rfx/sparams/coax.py: compute_coax_msl_transition registered geometry assembly and TEM/MSL runs', raises='a DFT plane probe'),
         'vmap_sweep_batched': carries('rfx/vmap_sweep.py: _build_full_scan_fn and rfx/stepping/vmap_scan.py: _build_vmap_scan_fn'),
         'material_fit': ignorable('observer: existing calculator handling retained; no observer field returned'),
+    },
+    ('_energy_windows', 'energy'): {
+        **{lane: ignorable('observer: its scans build no energy plan and its result has no energy field')
+           for lane in CALCULATORS},
+        's_matrix_scan': ignorable('observer: the drive scans build no energy plan; run() returns energy_windows from its own record'),
+        'topology_optimize': refuses('admission before the scan; rfx/topology.py: the objective forward solve observes energy over the design eps, sigma and PEC occupancy that forward() refuses with it', raises='energy_windows'),
+        'waveguide_s_matrix': ignorable('observer: the uniform extractors build no energy plan, and the graded device and reference variants carry no energy windows'),
     },
     ('_flux_monitors', 'flux'): {
         's_matrix_scan': ignorable('observer: existing calculator handling retained; no observer field returned'),

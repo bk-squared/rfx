@@ -384,6 +384,8 @@ FEATURES: dict[tuple[str, str], Feature] = {
     ("_probes", "probe"): Feature(_added(lambda s, _: None), observer="time_series", off="base"),
     ("_dft_planes", "dft_plane"): _observer(
         lambda s, _: s.add_dft_plane_probe(axis="x", coordinate=6e-3, n_freqs=3), "dft_planes"),
+    ("_energy_windows", "energy"): _observer(
+        lambda s, _: s.add_energy_windows("w", [(1, 5, None)]), "energy_windows"),
     ("_flux_monitors", "flux"): _observer(
         lambda s, _: s.add_flux_monitor(axis="x", coordinate=6e-3, n_freqs=3), "flux_monitors"),
     ("_ntff", "ntff_box"): _observer(
