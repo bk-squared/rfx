@@ -11,6 +11,7 @@ import pytest
 ALLOW_LIST = (
     ('rfx/ringdown/_jax.py', 'host_poles', 'recorded in status (STATUS_FAILED)'),
     ('rfx/api/_ad_carry.py', 'read_carry', 're-raises with context'),
+    ('rfx/api/_ad_carry.py', 'load_step_bytes', 're-raises with context'),
     ('rfx/api/_ad_carry.py', 'linear_accumulators', 'recorded in warnings'),
     ('rfx/api/_ad_memory.py', '_ad_memory_static_accounting', 'recorded in grid_source'),
     ('rfx/api/_ad_memory.py', 'estimate_ad_memory', 'recorded in warning'),

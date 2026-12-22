@@ -226,6 +226,16 @@ class _AdMemoryMixin:
         Adjoint fields and backward working arrays remain whole-grid with a
         design box; the same workspace there is an unmeasured estimate.
 
+        ``design="loads"`` counts a gradient in the R, L and C of
+        ``add_lumped_rlc`` alone (``forward(rlc_values_override=...)``).
+        The other choices assume a traced material array, whose tape
+        keeps full fields at every step. An inductor, or two components in
+        series, keeps a few numbers per step, so the run without checkpointing
+        needs the least memory. A lone R or C, or R and C in parallel, is added into the
+        material arrays and keeps full fields; the estimate reads which holds
+        from a gradient in every R, L and C the model declares, so one lone
+        R or C brings full fields even if only another element is traced.
+
         The far-field transform adds at most one face-chunk phase factor under the gradient, outside this pre-solve estimate.
 
         Segments save one carry per active boundary and one live segment,
@@ -544,6 +554,8 @@ class _AdMemoryMixin:
                 checkpoint=estimate.checkpoint, fit_safety_factor=safety,
                 selected_estimate=estimate, full_ad_fits=full_fits, segmented_fits=segmented_fits,
                 recommendation=f"{advice}; estimate {_format_memory_with_safety(memory, safety)}, target {_format_memory_gb(target)}"
+                + ("; counted for a traced material array: pass design='loads' for a gradient in lumped R, L or C alone"
+                   if getattr(self, "_lumped_rlc", ()) and design != "loads" and design_box is None and not graded else "")
                 + (f"; {estimate.warning}" if isinstance(estimate.checkpoint_every, tuple) else ""))
 
         if checkpoint_every is not None:
@@ -863,8 +875,8 @@ class _AdMemoryMixin:
             raise ValueError("target_fraction must be in the interval (0, 1]")
 
         validate_counts(n_steps_i, n_warmup_i, checkpoint_every_i, checkpoint_segments_i)
-        if design not in ("permittivity", "occupancy"):
-            raise ValueError("design must be 'permittivity' or 'occupancy'")
+        if design not in ("permittivity", "occupancy", "loads"):
+            raise ValueError("design must be 'permittivity', 'occupancy' or 'loads'")
         if not isinstance(checkpoint, bool):
             raise ValueError("checkpoint must be a bool")
         box_bounds = None
