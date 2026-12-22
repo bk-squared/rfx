@@ -110,13 +110,15 @@ sim.add_polarized_source((0.025, 0.025, 0.010), polarization="slant45",
                          amplitude_kind="current")
 sim.add_polarized_source((0.025, 0.025, 0.010), polarization=(1.0, -0.5),
                          waveform=GaussianPulse(f0=3e9), amplitude_kind="current")
+sim.add_polarized_source((0.025, 0.025, 0.010), polarization="rhcp",
+                         waveform=ModulatedGaussian(f0=3e9), amplitude_kind="current")
 ```
 
 `"ex"`, `"ey"`, `"ez"`, `"slant45"` and real `(Ex, Ey)` tuples give linear
-polarization. `"circular"`, `"rhcp"`, `"lhcp"` and complex tuples are accepted,
-but their phasing is wrong: the wave is linear at the waveform's `f0`
-([#3661](https://github.com/bk-squared/rfx/issues/3661)). Do not use them; the
-[sources page](/rfx/model/sources/#polarized-source) gives a way that works.
+polarization. `"rhcp"` (or `"circular"`) and `"lhcp"` give circular
+polarization, named after the wave that leaves toward +z, and a complex tuple
+gives any other ellipse. These need a waveform with a carrier; see the
+[sources page](/rfx/model/sources/#polarized-source).
 
 ## Plane waves (TFSF)
 
