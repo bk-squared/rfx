@@ -95,10 +95,7 @@ size: the model has no source yet (`no_sources`), the copper's thickness is not
 modelled (`thin_conductor_thickness_unmodelled`), a lossless resonator in an
 open domain has an infinite Q (`lossless_q`), and the graded in-plane mesh
 reaches the absorber faces (`nu_grading_reaches_absorber`, in the table below).
-On this graded mesh the substrate, drawn to the domain edge, is also reported
-in the absorber (`geometry_in_absorber`) by 3.5×10⁻¹⁸ m: rounding in the summed
-cell sizes, not a modelling problem; the uniform mesh does not report it. The
-patch's lines in the report now read (abridged):
+The patch's lines in the report now read (abridged):
 
 ```text
 thin_conductor[0] ... PEC sheet on node plane z = 5000.00 um
@@ -147,7 +144,7 @@ Preflight's findings that compare the drawing with the grid:
 | a PEC shape that covers no cell (error) | Metal would vanish. | Make it larger than a cell, or use a wire. |
 | a sheet drawn on a plane that is not a node plane, such as a dielectric face that falls between nodes (`sheet_plane_realized`, info; warning on an exact half-cell tie; `realization` error under `snap="strict"` when the plane miss exceeds 1 % of the thinner adjacent layer) | The plane is not a node plane, so the sheet or lossy film lands on the nearest node plane, up to half a cell away; a tie goes to the lower plane. On every mesh (an explicit `dx=` included), a plane miss above 1 % of the thinner adjacent layer is refused under `snap="strict"` (a warning under `snap="declared"`). | Put the face on a node plane (or pass `snap="declared"` to accept the warning). |
 | body flush on an absorber (`body_flush_on_absorber`, warning) | A body lies within half a cell of an absorbing face, and its size along that face's normal is its smallest dimension, such as a slab lying flat against the face. The absorber continues the body's material outward, so the thin body is solved as a half-space. | Leave free space between the body and the face, or declare that half-space on purpose. PEC and vacuum bodies are excluded. |
-| geometry in the absorber, grading that reaches the absorber (`geometry_in_absorber`, `nu_grading_reaches_absorber`, warnings) | The absorber no longer sees a uniform medium in the direction normal to its face. | Keep the structure clear of the absorber, and keep the cells next to each absorbing face uniform over as many cells as the face has absorber layers. |
+| geometry in the absorber, grading that reaches the absorber (`geometry_in_absorber`, `nu_grading_reaches_absorber`, warnings) | The absorber may no longer see a uniform medium in the direction normal to its face. The first warning says what the layers hold instead of the drawn body. | Keep the structure clear of the absorber, and keep the cells next to each absorbing face uniform over as many cells as the face has absorber layers. |
 
 Other findings are about the setup rather than the grid: cell size against
 wavelength, a lossless resonator in an open domain (its Q is infinite), a model
