@@ -114,8 +114,9 @@ sim.add_polarized_source((0.025, 0.025, 0.010), polarization=(1.0, -0.5),
 
 `"ex"`, `"ey"`, `"ez"`, `"slant45"` and real `(Ex, Ey)` tuples give linear
 polarization. `"circular"`, `"rhcp"`, `"lhcp"` and complex tuples are accepted,
-but their time-domain phasing has not been verified. Do not rely on them for
-axial ratio or handedness.
+but their phasing is wrong: the wave is linear at the waveform's `f0`
+([#3661](https://github.com/bk-squared/rfx/issues/3661)). Do not use them; the
+[sources page](/rfx/model/sources/#polarized-source) gives a way that works.
 
 ## Plane waves (TFSF)
 
@@ -485,7 +486,8 @@ Getting an accurate result:
 - **One port family per calculation.** Mixed lumped + microstrip is experimental.
   The coax-to-microstrip calculator is refused by default (deprecated; removed after 2.3).
   Measure each line with its own calculator instead.
-- **Circular polarization** from `add_polarized_source` is unverified.
+- **Circular polarization** from `add_polarized_source` is wrong: the wave is
+  linear at `f0` ([#3661](https://github.com/bk-squared/rfx/issues/3661)).
 - **Lumped/wire ports**: start from about 60 cells per wavelength; no current
   test measures S11's accuracy there, so a mesh series decides it.
   `forward(port_s11_freqs=...)` works on either mesh; over
