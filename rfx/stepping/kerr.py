@@ -63,12 +63,14 @@ def apply_kerr_ade(state, e_prev, chi3_arr, eps_r_arr):
 
     **Range.** For χ³ ≥ 0 the cubic has one real root at every field strength and this returns it.
     For χ³ < 0 the medium has a largest displacement, reached at |E|² = ε_r/(3|χ³|); a step that asks for
-    more has no solution and the cell becomes NaN. The time step gives out earlier. A small change of the
-    field sees the permittivity ε_r + 3χ³|E|², and a step of 0.99 of the vacuum limit is stable while that
-    is at least 0.99² = 0.9801, so up to |E|² = (ε_r − 0.981)/(3|χ³|).
+    more has no solution and the cell becomes NaN. The time step can give out earlier. A small change along
+    the field sees the permittivity ε_r + 3χ³|E|², and a step of 0.99 of the vacuum limit is stable while
+    that is at least 0.99² = 0.9801, so inside the material up to |E|² = (ε_r − 0.981)/(3|χ³|). On a surface
+    facing a lower permittivity the limit is lower: the linear update divides by the mean ε_e of the four
+    cells around the edge, this solve by the ε_r of one cell, and a small change sees ε_e(1 + 3χ³|E|²/ε_r).
 
-    What the absorber, an incident wave and sources add to E in the same step comes after this solve and is
-    scaled by 1/ε_r, not by 1/(ε_r + 3χ³|E|²): exact only where χ³|E|² is small in those cells.
+    What the absorber, an incident wave and a current source add to E in the same step comes after this
+    solve and is scaled by 1/ε_r, not by 1/(ε_r + 3χ³|E|²): exact only where χ³|E|² is small in those cells.
 
     Parameters
     ----------

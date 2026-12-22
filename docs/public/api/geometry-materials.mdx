@@ -53,7 +53,7 @@ sim.add_material("plasma",                              # 10 GHz plasma frequenc
 | `mu_r` | relative permeability |
 | `debye_poles` | list of `DebyePole(delta_eps, tau)`: Δε = εs − ε∞, τ in seconds |
 | `lorentz_poles` | list of `LorentzPole`. Build them with `lorentz_pole(delta_eps, omega_0, delta)` or `drude_pole(omega_p, gamma)` (all rates in rad/s) rather than by hand. A pole adds κ / (ω0² − ω² + 2jδω) to ε (time convention exp(+jωt)): `lorentz_pole` sets κ = Δε·ω0², so `delta` is half the damping rate; `drude_pole` sets ω0 = 0, κ = ωp² and δ = γ/2. A pole set above its own time-step limit on the model's cells is refused when the model is assembled (an optical-frequency metal such as gold always is on RF cells). |
-| `chi3` | Kerr (third-order) nonlinearity, D = ε0(ε_r + χ³\|E\|²)E. Positive: solved at any field strength. Negative: stable only up to \|E\|² = (ε_r − 0.981)/(3\|χ³\|); past it the field can grow to NaN, and a run that ends sooner is finite and wrong. Keep the material clear of the absorber and of sources: a strong field there is not checked |
+| `chi3` | Kerr (third-order) nonlinearity, D = ε0(ε_r + χ³\|E\|²)E. Positive: solved at any field strength. Negative: stable inside the material up to \|E\|² = (ε_r − 0.981)/(3\|χ³\|), and up to less on a surface facing a lower permittivity; past the limit the field can grow to NaN, and a run that ends sooner can be finite and wrong. Keep the material clear of the absorber and of sources: a strong field there is not checked |
 
 **Library materials** need no `add_material` call: `"vacuum"`, `"air"`,
 `"fr4"`, `"rogers4003c"`, `"rogers4350b"`, `"rt_duroid_5880"`, `"alumina"`,
