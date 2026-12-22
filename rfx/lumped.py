@@ -464,14 +464,14 @@ def build_rlc_meta(grid, spec: LumpedRLCSpec, materials, *,
         materials, (i, j, k), spec.component, dt, periodic, as_float=not traced, grid=grid)
 
     if has_inductor:
-        gamma = dt * d_par / (L * dual_area)
+        gamma = dt * d_par / dual_area / L
         dt_dx_over_L = dt * d_par / L
     else:
         gamma = 0.0
         dt_dx_over_L = 0.0
 
     if has_capacitor:
-        dt_over_C_dx = dt / (C * d_par)
+        dt_over_C_dx = dt / d_par / C
     else:
         dt_over_C_dx = 0.0
 
