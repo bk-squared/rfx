@@ -208,6 +208,16 @@ Touchstone export.
   ([Is the mesh fine enough?](/rfx/check/mesh-convergence/)).
 - **Know the reference plane.** A one-cell port reads its voltage at the port
   node and its current half a cell toward the line.
+- **Refine where curved metal meets a port at a point.** An edge that touches
+  the port tangentially, such as the bottom of an upright disc, meets it at one
+  grid node. The port's current then crosses a contact one cell wide, which adds
+  a series inductance that shrinks in step with the cell. For a disc of 20 mm
+  radius, 1 mm above its ground, it was 0.39 nH with 1 mm cells and 0.14 nH with
+  0.33 mm cells (median over 2 to 6 GHz). Leave the shape as drawn and refine, or
+  extrapolate over a mesh series. Widening the disc's lowest row to the width of
+  the next one gave an error of about the same size with the opposite sign.
+  Declare the port's `radius` for the series, at most 0.2 of the finest mesh's
+  cell, so that the port itself does not change with the cell.
 
 ### Completing a short record
 
