@@ -2,7 +2,30 @@
 
 from __future__ import annotations
 
-from rfx.materials.nonlinear import _KERR_FIXED_POINT_ITERS
+import jax
+import jax.numpy as jnp
+
+
+def _index_strength(drive):
+    """Solve ``u (1 + u)^2 = drive`` for ``u = chi3 |E|^2 / eps_r``, on the branch that starts at ``u = 0``.
+
+    ``drive`` is ``chi3 |D|^2 / eps_r^3``, a pure number. With ``u = t^2`` (chi3 >= 0) the equation is
+    ``t^3 + t = sqrt(drive)`` and has one real root; with ``u = -t^2`` (chi3 < 0) it is ``t - t^3 = sqrt(-drive)``
+    and the branch ends at ``u = -1/3``, ``drive = -4/27``. A drive below that by more than
+    rounding has no root on the branch: NaN.
+
+    The closed form is a constant start for two Newton steps. The steps remove its rounding and carry the
+    first and second derivatives, which the square root alone would make infinite at zero field.
+    """
+    fixed = jax.lax.stop_gradient(drive)
+    scale, reach = 2.0 / 3.0 ** 0.5, 1.5 * 3.0 ** 0.5
+    q = reach * jnp.sqrt(jnp.abs(fixed))
+    rising = (scale * jnp.sinh(jnp.arcsinh(q) / 3.0)) ** 2
+    falling = -(scale * jnp.sin(jnp.arcsin(jnp.where(fixed < 0, q, 0.0)) / 3.0)) ** 2
+    u = jnp.where(fixed < 0, falling, rising)
+    for _ in range(2):
+        u = u - (u * (1.0 + u) ** 2 - drive) / ((1.0 + u) * (1.0 + 3.0 * u))
+    return u
 
 
 def apply_kerr_ade(state, e_prev, chi3_arr, eps_r_arr):
@@ -18,7 +41,7 @@ def apply_kerr_ade(state, e_prev, chi3_arr, eps_r_arr):
     pre-update field and advanced linearly, then E is recovered by solving the cubic::
 
         D_target/ε0 = ε_r·E_lin + χ³·|E^n|²·E^n           (advance D linearly)
-        solve  ε_r·E^{n+1} + χ³·|E^{n+1}|²·E^{n+1} = D_target   (fixed-point)
+        solve  ε_r·E^{n+1} + χ³·|E^{n+1}|²·E^{n+1} = D_target   (its real root, to rounding)
 
     where ``E_lin`` is the linear (ε_r) E-update the scan already produced.  This is
     STATELESS — D^n is exactly reconstructable from E^n since E^n itself solved the
@@ -36,7 +59,16 @@ def apply_kerr_ade(state, e_prev, chi3_arr, eps_r_arr):
     2.8× relative gain, but its absolute scale was biased low by the pulsed-⟨E²⟩ ambiguity that the CW oracle resolves.)
     The scaling form ``E → E/(1+factor)`` was worse still — a nonlinear
     ABSORBER (phase-neutral to first order). χ³=0 ⇒ D_target=ε_r·E_lin, denom=ε_r ⇒
-    E=E_lin (byte-identical). Stable and lossless up to strong χ³ (verified χ³≤4).
+    E=E_lin (byte-identical).
+
+    **Range.** For χ³ ≥ 0 the cubic has one real root at every field strength and this returns it.
+    For χ³ < 0 the medium has a largest displacement, reached at |E|² = ε_r/(3|χ³|); a step that asks for
+    more has no solution and the cell becomes NaN. The time step gives out earlier. A small change of the
+    field sees the permittivity ε_r + 3χ³|E|², and a step of 0.99 of the vacuum limit is stable while that
+    is at least 0.99² = 0.9801, so up to |E|² = (ε_r − 0.981)/(3|χ³|).
+
+    What the absorber, an incident wave and sources add to E in the same step comes after this solve and is
+    scaled by 1/ε_r, not by 1/(ε_r + 3χ³|E|²): exact only where χ³|E|² is small in those cells.
 
     Parameters
     ----------
@@ -60,11 +92,7 @@ def apply_kerr_ade(state, e_prev, chi3_arr, eps_r_arr):
     dtx = eps_r_arr * state.ex + chi3_arr * e_sq_p * ex_p
     dty = eps_r_arr * state.ey + chi3_arr * e_sq_p * ey_p
     dtz = eps_r_arr * state.ez + chi3_arr * e_sq_p * ez_p
-    ex, ey, ez = state.ex, state.ey, state.ez
-    for _ in range(_KERR_FIXED_POINT_ITERS):
-        denom = eps_r_arr + chi3_arr * (ex ** 2 + ey ** 2 + ez ** 2)
-        ex = dtx / denom
-        ey = dty / denom
-        ez = dtz / denom
+    drive = chi3_arr * ((dtx / eps_r_arr) ** 2 + (dty / eps_r_arr) ** 2 + (dtz / eps_r_arr) ** 2) / eps_r_arr
+    denom = eps_r_arr * (1.0 + _index_strength(drive))
 
-    return state._replace(ex=ex, ey=ey, ez=ez)
+    return state._replace(ex=dtx / denom, ey=dty / denom, ez=dtz / denom)

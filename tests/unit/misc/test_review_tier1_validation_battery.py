@@ -128,7 +128,7 @@ def test_geoc1_kerr_ade_selfconsistent_solve():
     displacement linearly and recovers E from the cubic::
 
         D_target/ε0 = ε_r·E_lin + χ³·|E^n|²·E^n
-        solve  ε_r·E^{n+1} + χ³·|E^{n+1}|²·E^{n+1} = D_target      (fixed-point)
+        solve  ε_r·E^{n+1} + χ³·|E^{n+1}|²·E^{n+1} = D_target
 
     This is the rigorous reactive Kerr; the earlier increment scaling
     E^n + (E_lin-E^n)/(1+factor) UNDERESTIMATES the SPM (~2.8×; #446). This pins the
@@ -142,10 +142,7 @@ def test_geoc1_kerr_ade_selfconsistent_solve():
     chi3 = float(np.asarray(chi3_arr)[0, 0, 0])
     eps_r = float(np.asarray(eps_r_arr)[0, 0, 0])
     D_target = eps_r * E_lin + chi3 * E0 ** 3
-    E = E_lin
-    for _ in range(4):
-        E = D_target / (eps_r + chi3 * E ** 2)
-    assert got == pytest.approx(E, rel=1e-3)
+    assert eps_r * got + chi3 * got ** 3 == pytest.approx(D_target, rel=1e-6)
     increment = E0 + (E_lin - E0) / (1.0 + factor)
     assert abs(got - increment) > 0.01 * E_lin
 

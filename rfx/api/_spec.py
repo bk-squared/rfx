@@ -473,7 +473,8 @@ from rfx.api._result_health import _nonfinite_fields
 _NONFINITE_CAUSE_HINT = (
     "the FDTD likely diverged. Common causes: dt above CFL, conformal=True "
     "at fine dx (a known NaN), "
-    "PEC inside the CPML region, or a sub-cell PEC feature."
+    "PEC inside the CPML region, a sub-cell PEC feature, or a Kerr material "
+    "with negative chi3 driven past |E|^2 = (eps_r - 0.981) / (3 |chi3|)."
 )
 
 
