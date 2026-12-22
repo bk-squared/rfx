@@ -44,9 +44,10 @@ as depth increases from 4 to 8 to 16 cells. Subtracting a longer-domain
 run isolates the echo. Accuracy against the discrete PML reflection curve
 across mesh refinements remains unverified
 (`tests/unit/boundaries/test_cpml_reflection_coefficient.py`).
-`upml` absorbs (interior energy decays, `tests/oracle/test_pml_reflectivity_upml.py`),
-but no plane-wave reflection of it is measured in this repository; its parallel-E
-component is attenuated only indirectly through curl coupling (`rfx/boundaries/upml.py`).
+`upml` is not an equal alternative: with 12 layers its low faces return 18 to 23 % of
+a normally incident wave and its high faces 17 % of one at 45 degrees, on every mesh
+([known limitations](known_limitations.md), #3671). The committed test checks only
+that the energy inside decays (`tests/oracle/test_pml_reflectivity_upml.py`).
 Documented sources
 include point/current sources and the port families listed under
 [S-parameters](#s-parameters).
