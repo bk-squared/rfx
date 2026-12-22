@@ -834,6 +834,7 @@ def _sequential_fallback(
     for _i, val in enumerate(param_values):
         import copy
         sim_copy = copy.deepcopy(sim)
+        sim_copy._energy_windows = []
         if mat_name is not None:
             mat = sim_copy._resolve_material(mat_name)
             sim_copy._materials[mat_name] = replace(

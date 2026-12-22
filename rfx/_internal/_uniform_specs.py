@@ -274,6 +274,7 @@ class SimResult(NamedTuple):
     sparam_time_records: tuple | None = None
     dft_time_records: tuple | None = None
     decay_stop: object = None
+    energy_windows: dict | None = None
 
 
 class SnapshotSpec(NamedTuple):

@@ -855,7 +855,7 @@ def _compute_waveguide_s_matrix_nu(
             _ck = _nearest_divisor(n_steps, max(1, n_steps // int(checkpoint_segments)))
             if 0 < _ck < n_steps:
                 _ckpt_every = _ck
-        device = declaration_variant(self, _waveguide_ports=run_entries, _ntff=None)
+        device = declaration_variant(self, _waveguide_ports=run_entries, _ntff=None, _energy_windows=[])
         dev_result = run_nonuniform_path(
             device, n_steps=n_steps,
             eps_override=eps_override,

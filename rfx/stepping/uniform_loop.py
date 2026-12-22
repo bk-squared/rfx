@@ -9,6 +9,7 @@ from rfx._host_limits import check_map_count
 
 if TYPE_CHECKING:
     from numpy.typing import DTypeLike
+    from rfx.measurement.energy_windows import EnergyPlan
 
 from rfx._internal._uniform_specs import (
     DesignBoxSpec,
@@ -108,6 +109,7 @@ def run(
     stop_interval: int = 250,
     record_dft: bool | tuple[bool, ...] = False,
     port_record_specs: tuple | None = None,
+    energy_plan: EnergyPlan | None = None,
     measurement: object | None = None,
 ) -> SimResult:
     """Run a compiled FDTD simulation via ``jax.lax.scan``.
@@ -509,6 +511,8 @@ def run(
         _make_recorder = _make_full_recorder
 
     xs = (jnp.arange(n_steps, dtype=jnp.int32), src_waveforms, mag_src_waveforms)
+    if energy_plan is not None:
+        step_fn, xs = energy_plan.attach(step_fn, carry_init, xs, materials.components)
 
     if stop_fn is not None and (use_snapshot or checkpoint_segments is not None):
         raise NotImplementedError(
@@ -681,6 +685,7 @@ def run(
         )
 
     return SimResult(
+        energy_windows=energy_plan.result(final_carry) if energy_plan is not None else None,
         state=final_carry["fdtd"] if return_state else None,
         time_series=time_series,
         ntff_data=final_carry.get("ntff"),
