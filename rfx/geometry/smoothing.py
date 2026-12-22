@@ -1531,7 +1531,12 @@ def compute_smoothed_eps(
     ----------
     grid : Grid
     shapes : list of (shape, eps_r) pairs
-        Applied in order; later shapes overwrite earlier ones.
+        Applied in order; later shapes overwrite earlier ones. A shape with
+        no signed distance function is painted as its cell-centre mask at
+        each component's own index, half a cell off along that component's
+        two transverse axes; a ``Simulation`` refuses such a dielectric on
+        its smoothing lanes
+        (:func:`rfx.geometry._smoothing_refusal.refuse_unsmoothable_dielectrics`).
     background_eps : float
         Background relative permittivity.
 

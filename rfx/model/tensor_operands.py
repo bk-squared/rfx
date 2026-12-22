@@ -148,10 +148,12 @@ def form_tensor_operands(sim, grid, materials, *, subpixel_smoothing,
     aniso_inv_eps = None
     use_kottke_pec = (subpixel_smoothing == "kottke_pec")
     if use_kottke_pec:
+        from rfx.geometry._smoothing_refusal import refuse_unsmoothable_dielectrics
         from rfx.geometry.smoothing import (
             compute_inv_eps_tensor_diag, smoothed_shape_pairs, warn_curved_high_contrast,
         )
         shape_eps_pairs, _unextendable = smoothed_shape_pairs(sim, grid)
+        refuse_unsmoothable_dielectrics(shape_eps_pairs)
         begin(sim, grid, shapes=shape_eps_pairs)
         warn_curved_high_contrast(shape_eps_pairs, sim=sim)
         aniso_inv_eps = compute_inv_eps_tensor_diag(
@@ -168,10 +170,12 @@ def form_tensor_operands(sim, grid, materials, *, subpixel_smoothing,
             inv_zz = jnp.where(zero_inverse_on, 0.0, inv_zz)
             aniso_inv_eps = (inv_xx, inv_yy, inv_zz)
     elif subpixel_smoothing:
+        from rfx.geometry._smoothing_refusal import refuse_unsmoothable_dielectrics
         from rfx.geometry.smoothing import (
             smoothed_shape_pairs, warn_curved_high_contrast,
         )
         shape_eps_pairs, _unextendable = smoothed_shape_pairs(sim, grid)
+        refuse_unsmoothable_dielectrics(shape_eps_pairs)
         begin(sim, grid, shapes=shape_eps_pairs)
         if subpixel_smoothing != "full_tensor":
             warn_curved_high_contrast(shape_eps_pairs, sim=sim)

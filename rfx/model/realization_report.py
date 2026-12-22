@@ -50,10 +50,13 @@ def _integrals(sim, root, table, smoothing, conformal=None):
         return
     mode = {0: False, 1: True, 2: "full_tensor", 3: "kottke_pec"}[smoothing]
     if root.lane == "nonuniform":
+        from rfx.geometry._smoothing_refusal import refuse_unsmoothable_dielectrics
         from rfx.geometry.smoothing import smoothed_shape_pairs, compute_smoothed_eps_nonuniform
         from rfx.model.realization_integrals import begin
         from rfx.model.tensor_operands import full_tensor_eps, smoothing_nominal_h_max
         pairs, _ = smoothed_shape_pairs(sim, root.grid)
+        if smoothing:
+            refuse_unsmoothable_dielectrics(pairs)
         begin(sim, root.grid, shapes=pairs, smoothing=mode)
         if mode == "full_tensor":
             full_tensor_eps(sim, root.grid, root.materials, pairs)

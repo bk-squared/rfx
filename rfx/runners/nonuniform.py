@@ -749,10 +749,12 @@ def run_nonuniform_path(sim, *, diagnostics=(), n_steps, compute_s_params=None, 
                     "would get scalar eps"},
             )
         else:
+            from rfx.geometry._smoothing_refusal import refuse_unsmoothable_dielectrics
             from rfx.geometry.smoothing import (
                 smoothed_shape_pairs, warn_unextendable_shapes, warn_curved_high_contrast,
             )
             shape_eps_pairs, _unextendable = smoothed_shape_pairs(sim, grid)
+            refuse_unsmoothable_dielectrics(shape_eps_pairs)
             from rfx.model.realization_integrals import begin
             begin(sim, grid, shapes=shape_eps_pairs, smoothing=subpixel_smoothing)
             if subpixel_smoothing != "full_tensor":
