@@ -2,17 +2,6 @@
   "preflight": {
     "issues": [
       {
-        "code": "mesh_resolution",
-        "loc": null,
-        "numbers": [
-          2.0,
-          1.0,
-          1.0
-        ],
-        "severity": "warning",
-        "source": "_validate_mesh_quality"
-      },
-      {
         "code": "pec_box_one_cell",
         "loc": null,
         "numbers": [
@@ -73,7 +62,7 @@
       }
     ],
     "n_errors": 0,
-    "n_issues": 4,
+    "n_issues": 3,
     "ok": true
   }
 }
