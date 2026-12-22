@@ -12,6 +12,7 @@ if TYPE_CHECKING:
     from numpy.typing import ArrayLike, DTypeLike
     from rfx.current_moments import CurrentMomentMonitor
     from rfx._internal._uniform_specs import DesignBoxSpec, SnapshotSpec
+    from rfx.measurement.energy_windows import EnergyPlan
     from rfx.farfield import NTFFBox
     from rfx.farfield import NTFFData
     from collections.abc import Sequence
@@ -79,6 +80,8 @@ def run_nonuniform(
     sheet_impedance: SheetImpedanceCtx | None = None,
     design_box: DesignBoxSpec | None = None,
     record_dft: bool | tuple[bool, ...] = False,
+    energy_plan: EnergyPlan | None = None,
+    progress: tuple[int, str] | None = None,
     measurement: object | None = None,
     field_dtype: DTypeLike | None = None,
 ) -> dict:
@@ -152,23 +155,21 @@ def run_nonuniform(
     src_waveforms = setup.src_waveforms
 
     xs = (jnp.arange(n_steps, dtype=jnp.int32), src_waveforms)
+    if energy_plan is not None:
+        step_fn, xs = energy_plan.attach(step_fn, carry_init, xs, setup.invariants["materials"].components)
 
     if n_warmup > 0:
         if n_warmup >= n_steps:
             raise ValueError(
                 f"n_warmup ({n_warmup}) must be < n_steps ({n_steps})"
             )
-        warmup_steps = jnp.arange(n_warmup, dtype=jnp.int32)
-        warmup_xs = (warmup_steps, src_waveforms[:n_warmup])
+        warmup_xs = jax.tree.map(lambda x: x[:n_warmup], xs)
         warmup_final, warmup_ys = recorded_scan(step_fn, carry_init, warmup_xs)
         carry_init = jax.tree_util.tree_map(
             jax.lax.stop_gradient, warmup_final
         )
         warmup_ys = jax.lax.stop_gradient(warmup_ys)
-        xs = (
-            jnp.arange(n_warmup, n_steps, dtype=jnp.int32),
-            src_waveforms[n_warmup:],
-        )
+        xs = jax.tree.map(lambda x: x[n_warmup:], xs)
         n_steps_opt = n_steps - n_warmup
     else:
         warmup_ys = None
@@ -185,6 +186,10 @@ def run_nonuniform(
         from rfx.stepping.snapshot_window import bounded_snapshot_scan
         body = jax.checkpoint(step_fn) if checkpoint else step_fn
         final, opt_ys, snapshots = bounded_snapshot_scan(body, carry_init, xs, snapshot)
+    elif progress is not None:
+        from rfx.stepping.progress_scan import scan_with_progress
+        final, opt_ys = scan_with_progress(step_fn, carry_init, xs, n_steps=n_steps,
+                                           report_every=progress[0], label=progress[1])
     elif use_segmented:
         final, opt_ys = segmented_scan(
             step_fn, carry_init, xs, chunk, scan=recorded_scan
@@ -198,6 +203,8 @@ def run_nonuniform(
         time_series = opt_ys
 
     result = _assemble_nu_result(setup, final, time_series)
+    if energy_plan is not None:
+        result["energy_windows"] = energy_plan.result(final)
     if snapshot is not None:
         result.update(snapshots=snapshots, snapshot_axes=snapshot_axes(
             grid, snapshot, n_steps, dt=grid.dt))

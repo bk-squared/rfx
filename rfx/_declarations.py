@@ -27,6 +27,7 @@ DECLARATIONS = (
     ("_probes", "entries"),
     ("_dft_planes", "entries"),
     ("_flux_monitors", "entries"),
+    ("_energy_windows", "entries"),
     ("_materials", "mapping"),
     ("_dx_profile", "array"),
     ("_dy_profile", "array"),
@@ -71,6 +72,9 @@ DRIVE_DECLARATIONS = (
 )
 
 EXPORT_REFUSALS = {
+    "_energy_windows": {
+        "design": "add_energy_windows is not carried by the design document",
+    },
     "_wall_losses": {
         "design": "add_wall_loss is not carried by the design document",
         "scene artifact export": "add_wall_loss: scene artifact export: the wall operator is not joined to this lane; use uniform or graded run()/forward() with staircase PEC walls",

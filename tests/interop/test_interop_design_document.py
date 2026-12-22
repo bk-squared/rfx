@@ -612,7 +612,7 @@ def test_every_builder_method_is_covered_by_the_document():
         for name in dir(Simulation)
         if name == "add" or name.startswith("add_")
     }
-    refused = {"add_wall_loss": "_wall_losses"}
+    refused = {"add_wall_loss": "_wall_losses", "add_energy_windows": "_energy_windows"}
     assert all(REFUSED_SIMULATION_ATTRS[attr] == "refused" for attr in refused.values())
     desugaring = {
         "add_polarized_source",
