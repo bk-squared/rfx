@@ -38,10 +38,6 @@ class KerrMaterial(NamedTuple):
 
 
 
-_KERR_FIXED_POINT_ITERS = 4
-
-
-
 def apply_kerr_update(materials, state, kerr_regions):
     """Update eps_r based on instantaneous E-field intensity.
 
