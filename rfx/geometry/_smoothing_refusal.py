@@ -4,7 +4,7 @@ from rfx.geometry.smoothing import _get_sdf_fn
 
 
 def refuse_unsmoothable_dielectrics(pairs):
-    """Refuse a declared dielectric that subpixel smoothing cannot place (#3633).
+    """Refuse a declared dielectric that subpixel smoothing cannot place.
 
     Called where a ``Simulation``'s declarations become smoothing operands. A
     shape with no signed distance function gives smoothing no surface: the bare
