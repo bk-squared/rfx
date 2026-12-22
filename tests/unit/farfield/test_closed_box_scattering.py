@@ -39,6 +39,91 @@ def response(sim, result, x0, **kwargs):
     return scattering_response(sim, result, [0.5, 1.2, 2.], [.3, 2.3], x0, **kwargs)
 
 
+def test_scattering_transforms_only_requested_bins():
+    """One bin from an eight-bin record costs as much as storing just that bin."""
+    from rfx.measurement.farfield import NTFFBox, NTFFData
+
+    with jax.default_device(jax.devices("cpu")[0]):
+        sim, x0 = scene(theta=30., body=False)
+        grid = sim._build_grid()
+        bins = jnp.arange(12, 20, dtype=jnp.float32) * 1e9
+        box = NTFFBox.from_grid(grid, i_lo=3, i_hi=13, j_lo=3, j_hi=13,
+                                k_lo=3, k_hi=13, freqs=bins)
+        rng = np.random.default_rng(3558)
+        shape = (len(bins), 10, 10, 4)
+        data = NTFFData(*(jnp.asarray(rng.normal(size=shape) + 1j * rng.normal(size=shape),
+                                     jnp.complex64) for _ in range(6)))
+        phi = np.radians(np.arange(360.))
+
+        def measure(records, surface, requested=None):
+            def fields(values):
+                result = SimpleNamespace(grid=grid, ntff_box=surface, ntff_data=values,
+                                         time_series=jnp.empty((STEPS, 0)))
+                r = scattering_response(sim, result, [1.1], phi, x0, freqs=requested)
+                return r.F_theta, r.F_phi, r.rcs.rcs_linear, r.incident_spectrum
+
+            compiled = jax.jit(fields).lower(records).compile()
+            return compiled.memory_analysis().temp_size_in_bytes, compiled(records)
+
+        full_temp, full = measure(data, box)
+        one_temp, _ = measure(jax.tree.map(lambda x: x[3:4], data), box._replace(freqs=bins[3:4]))
+        for selection in ([3], [6, 2, 6]):
+            temp, partial = measure(data, box, np.asarray(bins)[selection])
+            if len(selection) == 1:
+                assert abs(temp - one_temp) <= max(4096, 0.05 * one_temp)
+                assert temp < full_temp / 2
+            for all_bins, actual in zip(full, partial):
+                expected = np.asarray(all_bins)[selection]
+                tolerance = 1e-4 * np.max(np.abs(expected))
+                np.testing.assert_allclose(actual, expected, rtol=0, atol=tolerance)
+
+
+
+def test_selected_bin_refuses_a_face_short_of_the_box_bins():
+    """Selecting one bin never hides a face that lacks the box's last bin."""
+    from rfx.measurement.farfield import NTFFBox, NTFFData
+
+    sim, x0 = scene(theta=30., body=False)
+    grid = sim._build_grid()
+    bins = jnp.arange(12, 20, dtype=jnp.float32) * 1e9
+    box = NTFFBox.from_grid(grid, i_lo=3, i_hi=13, j_lo=3, j_hi=13,
+                            k_lo=3, k_hi=13, freqs=bins)
+    faces = [jnp.ones((len(bins), 10, 10, 4), jnp.complex64) for _ in range(6)]
+    faces[1] = faces[1][:-1]
+    result = SimpleNamespace(grid=grid, ntff_box=box, ntff_data=NTFFData(*faces),
+                             time_series=jnp.empty((STEPS, 0)))
+    with pytest.raises(ValueError, match="frequency records"):
+        scattering_response(sim, result, [1.1], [0.3], x0, freqs=np.asarray(bins)[[3]])
+
+
+def test_selected_bin_keeps_main_accepted_records():
+    """A face with no cells and no records, and Kahan residuals of any length,
+    which the transform never reads, give the fields of well-formed records."""
+    from rfx.measurement.farfield import NTFFBox, NTFFData
+
+    sim, x0 = scene(theta=30., body=False)
+    grid = sim._build_grid()
+    bins = jnp.arange(12, 20, dtype=jnp.float32) * 1e9
+    box = NTFFBox.from_grid(grid, i_lo=3, i_hi=13, j_lo=3, j_hi=13,
+                            k_lo=3, k_hi=13, freqs=bins)
+    rng = np.random.default_rng(3852)
+    faces = [jnp.asarray(rng.normal(size=(len(bins), 10, 10, 4)), jnp.complex64) for _ in range(6)]
+    faces[1] = jnp.zeros((len(bins), 0, 10, 4), jnp.complex64)
+
+    def fields(data):
+        result = SimpleNamespace(grid=grid, ntff_box=box, ntff_data=data,
+                                 time_series=jnp.empty((STEPS, 0)))
+        r = scattering_response(sim, result, [1.1], [0.3, 2.3], x0, freqs=np.asarray(bins)[[3]])
+        return np.asarray(r.F_theta), np.asarray(r.F_phi)
+
+    expected = fields(NTFFData(*faces))
+    empty = list(faces)
+    empty[1] = jnp.zeros((0, 0, 10, 4), jnp.complex64)
+    residuals = [jnp.zeros((n, 10, 10, 4), jnp.complex64) for n in (0, 4, 9, 8, 8, 8)]
+    for data in (NTFFData(*empty), NTFFData(*faces, *residuals)):
+        for want, got in zip(expected, fields(data)):
+            np.testing.assert_array_equal(got, want)
+
 def test_run_forward_and_jvp_central_difference_plateau():
     sim, x0 = scene(theta=30.)
     run = response(sim, sim.run(n_steps=STEPS, skip_preflight=True), x0)
