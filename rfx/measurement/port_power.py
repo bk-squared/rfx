@@ -1,6 +1,8 @@
 """Available source power and signed power delivered through a port."""
 
-from typing import NamedTuple
+from __future__ import annotations
+
+from typing import TYPE_CHECKING, Any, NamedTuple
 
 import jax
 import jax.numpy as jnp
@@ -14,6 +16,11 @@ from rfx.measurement.dft import host_stamp, transform
 from rfx.measurement.plan import build_measurement_plan
 from rfx.measurement.ringdown_tail import plain_dft
 from rfx.sources._sampling import concrete_waveform_eval
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
+
+    from rfx.api import Simulation
 
 
 class _Power(NamedTuple):
@@ -97,7 +104,7 @@ def _power(series, freqs, dt, weights, entry, dtype):
     return _Power(xp.asarray(bins), xp.abs(vs) ** 2 / (8 * entry.impedance * average), accepted)
 
 
-def port_power(sim, port=0):
+def port_power(sim: Simulation, port: int = 0) -> Callable[[Any, Any], _Power]:
     """Attach a power meter after completing the model, before run() or forward().
 
     The zero-based index counts add_port and add_source declarations in order.
