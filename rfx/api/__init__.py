@@ -519,8 +519,11 @@ class Simulation(
             less on a surface facing a lower permittivity. Past the limit the
             field can grow to NaN, and a run that ends sooner can be finite
             and wrong.
-            A strong field where the material meets the absorber or a
-            source is not checked.
+            Next to a CPML face it continues into the absorber, which
+            reflects more as 3|chi3| |E|^2 / eps_r grows (2 % at 0.5).
+            Conductivity (also a port's or resistor's), an impedance sheet
+            and a solved lumped element act as in a linear material of
+            eps_r; an oblique Bloch plane wave is refused.
         """
         self._materials[name] = MaterialSpec(
             eps_r=eps_r, sigma=sigma, mu_r=mu_r,
@@ -630,7 +633,7 @@ class Simulation(
               ``dV`` = local cell volume). Resolution-independent injected
               power; Meep's convention; the declaration default.
             - ``'field'``: the amplitude is a raw E-field increment per
-              step, ``E += w(t)`` on every path and boundary.
+              step, ``E += w(t)`` on every path (Kerr: eps_r w(t) of D).
 
             Cell-volume convention: ``dV = dx * dy * dz`` at the source
             cell; a 2D grid is treated as ONE CELL DEEP (``dz`` one cell,

@@ -421,7 +421,7 @@ def _build_step_setup(
                                  subpixel_smoothing=subpixel_smoothing,
                                  node_smoothing=tensor is not None and tensor.node_smoothing is not None,
                                  pec_present=use_pec_edges or use_pec_occupancy,
-                                 use_upml=use_upml)
+                                 use_upml=use_upml, use_kerr=use_kerr)
 
     from rfx.boundaries.tfsf import admit_setup
     waveguide_ports = admit_setup(grid=grid, tfsf=tfsf, materials=materials, waveguide_ports=waveguide_ports,
@@ -508,6 +508,9 @@ def _build_step_setup(
         cpml_params = field_operands(cpml_params, _field_dtype)
         carry_init["cpml"] = cpml_state
     elif use_upml:
+        if use_kerr:
+            from rfx.boundaries.setup import refuse_kerr_in_upml
+            refuse_kerr_in_upml(kerr_chi3, grid, cpml_axes)
         from rfx.boundaries.upml import init_upml
         from rfx.boundaries.upml import apply_upml_e, apply_upml_h
         upml_coeffs = init_upml(grid, materials, axes=cpml_axes,

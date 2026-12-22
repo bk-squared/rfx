@@ -30,6 +30,9 @@ soft: it adds to the field there and leaves the field free to pass through.
 | `"current"` | a current moment I·l in A·m, the strength of a short current element | you want the radiated field to stay the same when you change the mesh |
 | `"field"` | an increment of E added at the cell every time step | you need a raw field kick |
 
+Inside a Kerr material (`chi3`) either increment goes through the Kerr law, so
+with a positive `chi3` E rises by less than it would in a linear material.
+
 Leaving `amplitude_kind` out means `"current"` and gives one
 `DeprecationWarning` per simulation. Pass it explicitly.
 
