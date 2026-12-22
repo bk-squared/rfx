@@ -65,8 +65,9 @@ kind explicitly to silence that warning.
 Tested in `tests/unit/sources/test_source_amplitude_kind.py`.
 
 `add_polarized_source` also accepts `"rhcp"`, `"lhcp"` and complex tuples, but
-circular polarization from this source has not been verified. Don't use it to
-report axial ratio or sense.
+their phasing is wrong: the wave is linear at the waveform's `f0`
+([#3661](https://github.com/bk-squared/rfx/issues/3661)). Don't use them for
+circular polarization.
 
 For the plane wave on a graded mesh, only normal incidence along `+x` or `-x`
 is valid. x may be graded: the incident line is built on the realized x cells.
