@@ -331,15 +331,6 @@ Where a later Box of one permittivity sits inside an earlier Box of another, the
 A traced permittivity with `"full_tensor"` is refused by name in any scene. With a Box in the scene a traced shape coordinate or mesh profile is also refused by name: the scope of the exact content is decided on concrete coordinates and realized cell sizes, and under a trace the build runs in float32 (plain and `jax.jit` losses 9.7×10⁻⁴ apart with a traced sphere radius beside a concrete εr 2 box, 8.8×10⁻³ with a traced permittivity on an εr 4 box). This is a capability change: main admitted a traced Box coordinate, and its build equalled the host build in shared-face scenes and moved a plain-versus-jit loss by up to 9.65×10⁻⁴ elsewhere (a traced sphere radius beside a Box); restoring it with the exact content formed on traced coordinates is #2473. More than eight boxes meeting one edge support are refused by name. Use `subpixel_smoothing=True` or `"kottke_pec"` for a gradient over `eps_r`.
 → [#2473](https://github.com/bk-squared/rfx/issues/2473)
 
-### Fixed — Subpixel smoothing refuses a dielectric shape with no signed distance (#3633)
-
-`subpixel_smoothing=True`, `"kottke_pec"` and `"full_tensor"` refuse a dielectric shape with no signed distance function. That covers `MeshShape`, `Via`, `PolylineWire`, `CurvedPatch` and a custom shape that gives only a mask. Smoothing has no surface for such a body.
-Before the refusal, the body's cell staircase was written at each E component's own index, so each component saw the body half a cell off along its two transverse axes.
-An εr 2.5 sphere declared as an icosphere mesh shows the cost: radius 25 mm, 1 mm cells, monostatic RCS at 8–12 GHz against Mie. The band-mean error was +0.88 dB with smoothing, against −0.41 dB for the same mesh with `subpixel_smoothing=False` and −0.11 dB for a smoothed `Sphere`.
-Use `subpixel_smoothing=False` for such a scene, or declare the body as a `Box`, `Sphere` or `Cylinder`. The refusal is made where a `Simulation`'s declarations become smoothing operands; `compute_smoothed_eps` and its graded and inverse forms, called with bare pairs, still paint such a body as its cell-centre mask.
-
-Tracker: #3633
-
 ### A metal face resting on a dielectric between grid nodes makes `subpixel_smoothing=True` and `"kottke_pec"` worse than no smoothing.
 
 Tracker: none — accepted limitation (warns at default: tests/contracts/test_kottke_pec_warning.py::test_kottke_pec_volume_warning)

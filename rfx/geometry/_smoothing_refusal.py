@@ -19,5 +19,4 @@ def refuse_unsmoothable_dielectrics(pairs):
                 "no signed distance function, so smoothing has no surface for it, and its cell "
                 "staircase would sit half a cell off on each E component. Use "
                 "subpixel_smoothing=False for this scene, or declare the body as a Box, Sphere "
-                "or Cylinder; see docs/guides/known_limitations.md, \"Subpixel smoothing refuses "
-                "a dielectric shape with no signed distance\".")
+                "or Cylinder; see docs/guides/support_matrix.md, \"Refused inputs\".")
