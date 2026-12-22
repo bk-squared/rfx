@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import functools
+
 import numpy as np
 
 from rfx.measurement._block_plan import block_plan
@@ -76,6 +78,121 @@ def _decimate(Y: np.ndarray, factors, *, decimate_fn) -> np.ndarray:
     return np.stack(cols, axis=1)
 
 
+NOISE_BLOCK_SAMPLES = 2048
+NOISE_RAMP = 4.0
+_TOP_ITERATIONS = 50
+_TOP_RTOL = 1e-3
+
+
+@functools.lru_cache(maxsize=64)
+def _white_statistics(n_samples: int, columns: int, is_complex: bool,
+                      block: int) -> tuple[float, float]:
+    """Bottom-decile median on the block and top singular value on the full shape.
+
+    Both are for a unit-variance white sequence, so a channel's own values,
+    divided by these, read as its noise level relative to its RMS.
+    """
+    rng = np.random.default_rng(0)
+    g = rng.standard_normal(n_samples)
+    if is_complex:
+        g = (g + 1j*rng.standard_normal(n_samples)) / np.sqrt(2.0)
+    median, top = _block_statistics(g, block, columns)
+    if block < n_samples:
+        top = _top_singular_value(g, columns)
+    return median, top
+
+
+def _block_statistics(y: np.ndarray, block: int, columns: int) -> tuple[float, float]:
+    """Bottom-decile median and top singular value of the trailing block's Hankel.
+
+    The smallest tenth of the singular values stays a noise reading until a
+    channel's own modes fill nine tenths of them; a Hankel with more columns
+    than rows has as many singular values as rows.
+    """
+    from numpy.lib.stride_tricks import sliding_window_view
+
+    tail = y[y.shape[0] - block:]
+    width = columns if block == y.shape[0] else _block_columns(block, columns, y.shape[0])
+    sv = np.linalg.svd(sliding_window_view(tail, width)[:block - width],
+                       compute_uv=False)
+    return float(np.median(sv[sv.size - max(1, sv.size // 10):])), float(sv[0])
+
+
+def _block_columns(block: int, columns: int, n_samples: int) -> int:
+    """The pencil's column fraction, applied to the trailing block."""
+    return max(4, min(int(block * columns / n_samples), block - 2))
+
+
+def _top_singular_value(y: np.ndarray, columns: int) -> float:
+    """Power iteration on the FFT Hankel products of one channel."""
+    from rfx.measurement._hankel_svd import _Hankel
+
+    op = _Hankel(np.asarray(y, dtype=np.complex128)[:, None], columns)
+    x = np.random.default_rng(1).standard_normal((columns, 1)) + 0j
+    x /= np.linalg.norm(x)
+    top = 0.0
+    for _ in range(_TOP_ITERATIONS):
+        u = op.product(x)
+        x = op.product(u / np.linalg.norm(u), adjoint=True)
+        value = float(np.linalg.norm(x))
+        x /= value
+        if abs(value - top) <= _TOP_RTOL * value:
+            return value
+        top = value
+    return top
+
+
+def _divisors_from_noise(nu: np.ndarray, x_cut: float, rms: np.ndarray) -> np.ndarray:
+    """Divisors from each channel's noise ``nu``, relative to its RMS, and the cut ``x_cut``.
+
+    A channel at or below the cut keeps its RMS. Above it, a log ramp over
+    [x_cut, NOISE_RAMP x_cut] scales the channel toward the reference noise,
+    the largest ``nu**(1 - ramp) * m**ramp`` over the channels, with ``m`` the
+    smallest ``nu``: the noise of the channels at unit RMS, falling
+    geometrically to ``m`` as a channel ramps. Every log-divisor is then
+    Lipschitz in the log-noise readings, so no divisor jumps when any
+    channel's noise crosses the cut or the end of its ramp.
+    """
+    ramp = np.clip(np.log(np.maximum(nu, x_cut) / x_cut) / np.log(NOISE_RAMP), 0.0, 1.0)
+    floor = max(float(np.min(nu)), 2.0 ** -52)
+    log_nu = np.log(np.maximum(nu, floor))
+    log_reference = float(np.max((1.0 - ramp) * log_nu + ramp * np.log(floor)))
+    kappa = np.exp(ramp * np.minimum(log_reference - log_nu, 0.0))
+    return np.where(kappa < 1.0, rms / kappa, rms)
+
+
+def _channel_divisors(Yd: np.ndarray, rms: np.ndarray, columns: int,
+                      sv_rel: float) -> np.ndarray:
+    """Per-channel divisors of the stacked pencil.
+
+    Unit RMS makes the poles independent of each channel's unit. A channel
+    whose own noise would reach the rank cut at unit RMS (a weak channel
+    carrying another channel's rounding) is scaled down toward the noise of
+    the channels kept at unit RMS (:func:`_divisors_from_noise`). Its own
+    modes stay in the pencil while they stand clear of its noise by more
+    than the cut's ratio. A record where no channel's noise reaches the cut
+    keeps exactly ``rms``. Complex records with a zero imaginary part are
+    read against the real white-noise reference.
+    """
+    Nd, C = Yd.shape
+    if C == 1 or not sv_rel > 0:
+        return rms
+    block = min(Nd, NOISE_BLOCK_SAMPLES)
+    is_complex = bool(np.iscomplexobj(Yd) and np.any(np.imag(Yd)))
+    white_median, white_top = _white_statistics(Nd, columns, is_complex, block)
+    nu = np.empty(C)
+    top = np.empty(C)
+    for ch in range(C):
+        y = Yd[:, ch] / rms[ch]
+        median, block_top = _block_statistics(y, block, columns)
+        nu[ch] = median / white_median
+        top[ch] = block_top if block == Nd else _top_singular_value(y, columns)
+    x_cut = sv_rel * float(np.max(top)) / white_top
+    if not np.any(nu > x_cut):
+        return rms
+    return _divisors_from_noise(nu, x_cut, rms)
+
+
 def _pencil(Yd: np.ndarray, sv_rel: float, unit_tol: float, *,
             pencil_parameter: float, max_rank=None, svd="full", fits=None):
     """Side-by-side stacked matrix pencil on ``Yd (Nd, C)``."""
@@ -93,10 +210,11 @@ def _pencil(Yd: np.ndarray, sv_rel: float, unit_tol: float, *,
         raise ValueError(
             f"a channel has zero or non-finite RMS over the window ({rms}); "
             "the identification channel saw no ringing to identify")
+    divisors = _channel_divisors(Yd, rms, L, sv_rel)
     if svd == "partial":
         from rfx.measurement._hankel_svd import _partial_svd
 
-        result = _partial_svd(Yd.astype(np.complex128) / rms, L, sv_rel, fits)
+        result = _partial_svd(Yd.astype(np.complex128) / divisors, L, sv_rel, fits)
         if result.cause:
             return result
         U, sv, Vh = result.u, result.s, result.vh
@@ -104,7 +222,7 @@ def _pencil(Yd: np.ndarray, sv_rel: float, unit_tol: float, *,
         b0: list[np.ndarray] = []
         b1: list[np.ndarray] = []
         for ch in range(C):
-            y = Yd[:, ch].astype(np.complex128) / rms[ch]
+            y = Yd[:, ch].astype(np.complex128) / divisors[ch]
             b0.append(sliding_window_view(y, L)[:M])
             b1.append(sliding_window_view(y[1:], L)[:M])
         Y0 = np.concatenate(b0, axis=1)
