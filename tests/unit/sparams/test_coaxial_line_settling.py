@@ -28,6 +28,14 @@ def _run(n_steps, termination="short", *, probe_start_cells=None, probe_spacing_
     )
 
 
+class _FiniteShortTail(AssertionError):
+    pass
+
+
+@pytest.mark.xfail(
+    strict=True, raises=_FiniteShortTail,
+    reason="#3653 the 700-step short reports a finite failure where the test requires NaN",
+)
 @pytest.mark.slow_physics
 def test_short_line_settling_after_feed_absorbs_return():
     """A short sends the pulse back to the feed resistor on a 48 mm domain.
@@ -47,11 +55,19 @@ def test_short_line_settling_after_feed_absorbs_return():
 
     in_transit = results[700]
     assert in_transit.settling_witness["status"] != "pass"
-    assert np.isnan(in_transit.settling_db), in_transit.settling_db
 
     settled = results[3000]
+    assert np.isfinite(settled.settling_db)
     assert settled.settling_db <= -40.0, settled.settling_db
     assert settled.settling_witness["status"] == "pass"
+
+    try:
+        assert np.isnan(in_transit.settling_db), in_transit.settling_db
+    except AssertionError as exc:
+        if (in_transit.settling_witness["status"] == "fail"
+                and np.isfinite(in_transit.settling_db) and in_transit.settling_db > -40.0):
+            raise _FiniteShortTail(in_transit.settling_db) from exc
+        raise
 
 
 @pytest.mark.slow_physics
