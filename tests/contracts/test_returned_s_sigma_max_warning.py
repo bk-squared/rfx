@@ -232,7 +232,9 @@ def _new_exit(monkeypatch, exit_name, s):
         plan = object.__new__(cls)
         plan.probe_keys, plan.n_steps = ("internal",), 2
         if exit_name == "ringdown-run":
-            monkeypatch.setattr(plan, "_host_report", lambda *a: (s, SimpleNamespace(ok=True), None))
+            plan.lane, plan.n_start, plan.n_long, plan.n_split = "uniform", 0, 0, 1
+            report = SimpleNamespace(ok=True, witnesses=(), failure=None, dt=1.0)
+            monkeypatch.setattr(plan, "_host_report", lambda *a: (s, report, None))
             completed = plan._finish(result, 0)
         else:
             value = RingdownForwardResult(s, s, FREQS, None, (), result.s_params,

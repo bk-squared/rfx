@@ -9,7 +9,6 @@ import pytest
 
 
 ALLOW_LIST = (
-    ('rfx/ringdown/_jax.py', 'host_poles', 'recorded in status (STATUS_FAILED)'),
     ('rfx/api/_ad_carry.py', 'read_carry', 're-raises with context'),
     ('rfx/api/_ad_carry.py', 'load_step_bytes', 're-raises with context'),
     ('rfx/api/_ad_carry.py', 'linear_accumulators', 'recorded in warnings'),
@@ -77,6 +76,8 @@ ALLOW_LIST = (
     ('rfx/realized_placement.py', '_probes', 'recorded in ProbeGeometry.error'),
     ('rfx/ringdown/__init__.py', '_judge_record', 'recorded in note'),
     ('rfx/ringdown/__init__.py', '_error_witnesses', 'recorded in RingdownWitness.note'),
+    ('rfx/ringdown/_identification_record.py', '_host_identify', 'recorded in capture.status and re-raised'),
+    ('rfx/ringdown/_jax.py', '_host_poles_callback', 'recorded in status (STATUS_FAILED)'),
     ('rfx/ringdown/_probe_channels.py', '_error_witnesses', 'recorded in RingdownWitness.note'),
     ('rfx/stepping/rank.py', '_staged_by_enclosing_program', 'fails closed: a probe failure refuses the run'),
     ('rfx/surrogate.py', 'export_geometry_sdf', 're-raises with context'),
