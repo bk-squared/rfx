@@ -1834,8 +1834,7 @@ class Simulation(
         from rfx.measurement import register_plane
         return register_plane(self, axis, coordinate, component, freqs, n_freqs, name, region)
 
-    def add_energy_windows(self, name: str, windows: Sequence[tuple[int, int, Sequence[float] | np.ndarray | jax.Array | None]],
-                           loss: Sequence[str] = ()) -> "Simulation":
+    def add_energy_windows(self, name: str, windows: Sequence[tuple[int, int, Any]], loss: Sequence[str] = ()) -> "Simulation":
         """Accumulate weighted stored energy and Ohmic loss in a single scan.
 
         Each window is (start, stop, weights) with 0 <= start < stop <= n_steps.
