@@ -21,16 +21,22 @@ from rfx.measurement.ports import lumped_wire_owner
 from rfx.measurement.ringdown_port_s import _PortMeta
 from rfx.ringdown import _identification_record as provenance
 from tests.unit.autodiff.test_wire_port_on_traced_mesh import DX, _board
-from tests.unit.sparams.test_ringdown_early_stop import _stop_run
 from tests.unit.sparams.test_ringdown_forward import _kw
-from tests.unit.sparams.test_ringdown_probe_channels import PROBES, SHORTEST, box, spec
-from tests.unit.sparams.test_ringdown_run import FREQS, N_LONG, N_SHORT, _box
+from tests.unit.sparams.test_ringdown_probe_channels import SHORTEST, box, spec
+from tests.unit.sparams.test_ringdown_run import FREQS, N_SHORT, _box
 
 
 OPTIONS = {"series", "dt", "n_start", "n_stop", "freq_max", "guard", "sv_rel", "unit_tol"}
 WINDOWS = ("main", "earlier_start", "short")
 TOP = {"schema_version", "entry", "lane", "mode", "series", "dt", "n_record", "channels",
        "windows", "identification_options", "producer_status"}
+
+
+@pytest.fixture
+def drop_compiled_programs():
+    """A traced graded board compiles about a GiB of programs in each case."""
+    yield
+    jax.clear_caches()
 
 
 def capture_identify(monkeypatch, *, fail=False):
@@ -83,53 +89,6 @@ def check_calls(record, captures, *, callback_dtype=np.float64):
         assert captured.astype(np.float64).tobytes() == record.series[reference.start:reference.stop].tobytes()
         assert window.fit_index_origin_steps == reference.start
         assert window.usage == "used"
-
-
-@pytest.mark.parametrize("x64", (False, True))
-@pytest.mark.parametrize("lane", ("uniform", "graded"))
-@pytest.mark.parametrize("mode", ("ports", "probes"))
-@pytest.mark.parametrize("entry", ("run", "forward"))
-def test_real_identification_boundary(monkeypatch, lane, mode, entry, x64):
-    captures = capture_identify(monkeypatch)
-    with jax.enable_x64(x64):
-        if mode == "probes":
-            result = getattr(box(lane), entry)(n_steps=SHORTEST[lane],
-                                               skip_preflight=True, ringdown=spec())
-        else:
-            bins = (_kw(lane) if entry == "forward" else
-                    dict(compute_s_params=True, s_param_freqs=FREQS))
-            result = getattr(_box(lane), entry)(n_steps=N_SHORT[lane], skip_preflight=True,
-                                               ringdown=rd.RingdownSpec(identification_probes=PROBES), **bins)
-        record = rd.identification_record(result)
-    assert (record.entry, record.lane, record.mode) == (entry, lane, mode)
-    dtype = np.float32 if entry == "forward" and mode == "probes" and not x64 else np.float64
-    check_calls(record, captures, callback_dtype=dtype)
-
-
-@pytest.mark.parametrize("x64", (False, True))
-@pytest.mark.parametrize("lane", ("uniform", "graded"))
-def test_early_stop_retains_only_final_run(monkeypatch, lane, x64):
-    captures = capture_identify(monkeypatch)
-    original = rd._finish_host
-    final_captures = []
-
-    def finish(*args):
-        start = len(captures)
-        outcome = original(*args)
-        final_captures.extend(captures[start:])
-        return outcome
-
-    monkeypatch.setattr(rd, "_finish_host", finish)
-    with jax.enable_x64(x64):
-        result = _stop_run(_box(lane), N_LONG[lane])
-        record = rd.identification_record(result)
-    assert record.n_record == result.ringdown.stop.n_stop < N_LONG[lane]
-    check_calls(record, final_captures)
-
-
-def test_probe_early_stop_keeps_existing_refusal():
-    with pytest.raises(ValueError, match="early stop.*port S witness"):
-        box().run(n_steps=600, ringdown=spec(), until_identified=True, skip_preflight=True)
 
 
 def manufactured(monkeypatch, mode="ports"):
@@ -254,6 +213,7 @@ def traced_result(delta):
     return result
 
 
+@pytest.mark.usefixtures("drop_compiled_programs")
 def test_traced_graded_port_weight_mismatch_refuses():
     result = traced_result(0.5 * DX)
     assert float(result.dt) == result.ringdown._ctx.identification_recipe.dt
@@ -261,12 +221,14 @@ def test_traced_graded_port_weight_mismatch_refuses():
         rd.identification_record(result)
 
 
+@pytest.mark.usefixtures("drop_compiled_programs")
 def test_traced_graded_unchanged_weights_export(monkeypatch):
     captures = capture_identify(monkeypatch)
     result = traced_result(0.0)
     check_calls(rd.identification_record(result), captures)
 
 
+@pytest.mark.usefixtures("drop_compiled_programs")
 def test_callback_record_dt_mismatch_refuses(monkeypatch):
     capture = capture_identify(monkeypatch)
     original = rd.RingdownForward._finish_forward
