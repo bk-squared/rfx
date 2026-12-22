@@ -532,6 +532,19 @@ can move a bin into the affected region. The reflection itself can still look co
 Before using a coax reflection gradient for optimization, check the fit derivative on the
 same plane voltages against an independent derivative. Exclude bins whose derivatives disagree.
 
+### A lumped port's S11 gradient is NaN in float32 when the port current is very small.
+
+Tracker: #3655
+
+Reverse-mode gradients through a lumped port's `s_params` come back NaN, with no warning, while S11 and the objective are finite and correct.
+It happens in float32 when the magnitude of the port current's spectrum falls below 1.08e-19 at any requested bin.
+One such bin makes the gradient NaN in every design cell its field reaches, even if the objective does not use that bin.
+S11 is formed by dividing the port voltage by the current, and the derivative of that division needs the squared current, which underflows.
+With the default source amplitude this occurs in short records of a few tens of steps on any structure, and in complete records of very small ones:
+a synthetic 2.1 µm-cell box driven at 180 GHz gives NaN, and the same box scaled to 9 or 90 GHz does not.
+A longer record does not help the small structure. What to do: raise the source amplitude (S does not depend on it), or use
+`precision="float64"`. Check that a gradient is finite before using it.
+
 ### The staircased coax line can be 40–44 ohm for a drawn 48.6-ohm line.
 
 Tracker: #1958
