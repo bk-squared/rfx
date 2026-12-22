@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+import heapq
 import operator
 import re
 from typing import NamedTuple
@@ -178,22 +179,47 @@ def _dtype():
     return jnp.float64 if jax.config.x64_enabled else jnp.float32
 
 
+def _columns(windows):
+    """Share columns between windows that do not overlap: as many columns as windows that hold one step."""
+    columns: list[list[int]] = []
+    busy: list[tuple[int, int]] = []
+    for i in sorted(range(len(windows)), key=lambda i: windows[i][0]):
+        start, stop, _ = windows[i]
+        if busy and busy[0][0] <= start:
+            _, column = heapq.heappop(busy)
+        else:
+            column = len(columns)
+            columns.append([])
+        columns[column].append(i)
+        heapq.heappush(busy, (stop, column))
+    return columns
+
+
 def _weights(spec, count):
-    """Weights per step and window, with membership kept apart so a zero weight stays differentiable."""
+    """Return the window each column serves at each step and its weight.
+
+    A column that serves no window at a step points past the windows, to a row of its own.
+    """
     from rfx._traced_check import traced_check
-    traced = any(isinstance(w, jax.core.Tracer) for _, _, w in spec.windows)
-    xp = jnp if traced else np
-    columns = []
-    member = np.zeros((count, len(spec.windows)), dtype=bool)
-    for i, (start, stop, weight) in enumerate(spec.windows):
+    for _, stop, _ in spec.windows:
         if stop > count:
             raise ValueError(f"energy_windows {spec.name!r} stop {stop} exceeds n_steps={count}")
-        values = xp.ones(stop - start, dtype=_dtype()) if weight is None else xp.asarray(weight, _dtype())
-        columns.append(xp.pad(values, (start, count - stop)))
-        member[start:stop, i] = True
-    table = xp.stack(columns, axis=1)
+    xp = jnp if any(isinstance(w, jax.core.Tracer) for _, _, w in spec.windows) else np
+    columns = _columns(spec.windows)
+    served = np.tile(len(spec.windows) + np.arange(len(columns), dtype=np.int32), (count, 1))
+    table = []
+    for column, members in enumerate(columns):
+        parts, filled = [], 0
+        for i in members:
+            start, stop, weight = spec.windows[i]
+            served[start:stop, column] = i
+            parts.append(np.zeros(start - filled, _dtype()))
+            parts.append(np.ones(stop - start, _dtype()) if weight is None else xp.asarray(weight, _dtype()))
+            filled = stop
+        table.append(xp.concatenate([*parts, np.zeros(count - filled, _dtype())]))
+    table = xp.stack(table, axis=1)
     traced_check("energy_windows", "weights", _finite, xp.isfinite(table).all())
-    return jnp.asarray(table), jnp.asarray(member)
+    return jnp.asarray(served), jnp.asarray(table)
 
 
 def _integral(values, widths, region):
@@ -214,6 +240,14 @@ def _add(carry, term):
     return updated, correction
 
 
+def _accumulate(carry, served, weights, value, windows):
+    """Add one step's value to the rows of the windows it belongs to."""
+    term = jnp.where((served < windows)[:, None], weights[:, None] * value, 0)
+    rows = _add(tuple(None if part is None else part[served] for part in carry), term)
+    return tuple(None if part is None else part.at[served].set(row, unique_indices=True)
+                 for part, row in zip(carry, rows))
+
+
 @dataclass(frozen=True)
 class EnergyPlan:
     specs: tuple[WindowSpec, ...]
@@ -226,7 +260,8 @@ class EnergyPlan:
         """Augment only a declared scan, after the same source injection as snapshots."""
         dtype = _dtype()
         weights = tuple(_weights(s, xs[0].shape[0]) for s in self.specs)
-        totals = tuple(jnp.zeros((len(s.windows), 1 + 3 * len(s.loss)), dtype) for s in self.specs)
+        totals = tuple(jnp.zeros((len(s.windows) + table.shape[1], 1 + 3 * len(s.loss)), dtype)
+                       for s, (_, table) in zip(self.specs, weights))
         carry["energy_windows"] = tuple(
             (t, None if jax.config.x64_enabled else jnp.zeros_like(t)) for t in totals)
         eps, mu = components.eps_update, components.mu_update
@@ -263,8 +298,9 @@ class EnergyPlan:
             following, output = step(previous, row[:-1])
             values = observe(previous["fdtd"], following["fdtd"])
             following["energy_windows"] = tuple(
-                _add(acc, jnp.where(m[:, None], w[:, None] * value, 0))
-                for acc, (w, m), value in zip(previous["energy_windows"], row[-1], values))
+                _accumulate(acc, served, w, value, len(s.windows))
+                for s, acc, (served, w), value in zip(
+                    self.specs, previous["energy_windows"], row[-1], values))
             return following, output
 
         return measured, (*xs, weights)
@@ -274,6 +310,7 @@ class EnergyPlan:
         for spec, (total, correction) in zip(self.specs, carry["energy_windows"]):
             if correction is not None:
                 total = total + correction
+            total = total[:len(spec.windows)]
             result[spec.name] = EnergyWindows(total[:, 0], {
                 label: total[:, 1 + 3*i:4 + 3*i] for i, label in enumerate(spec.loss)})
         return result
