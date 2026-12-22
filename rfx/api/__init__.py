@@ -511,9 +511,16 @@ class Simulation(
         Parameters
         ----------
         chi3 : float
-            Third-order (Kerr) susceptibility in m^2/V^2.  When
-            non-zero, an ADE correction is applied after each E-field
-            update inside the scan body.
+            Third-order (Kerr) susceptibility in m^2/V^2: the material
+            follows D = eps0 (eps_r + chi3 |E|^2) E, solved for E in every
+            cell at every step. A positive value is solved at any field
+            strength. With a negative one the time step is stable inside the
+            material up to |E|^2 = (eps_r - 0.981) / (3 |chi3|), and up to
+            less on a surface facing a lower permittivity. Past the limit the
+            field can grow to NaN, and a run that ends sooner can be finite
+            and wrong.
+            A strong field where the material meets the absorber or a
+            source is not checked.
         """
         self._materials[name] = MaterialSpec(
             eps_r=eps_r, sigma=sigma, mu_r=mu_r,
