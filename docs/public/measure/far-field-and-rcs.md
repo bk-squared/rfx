@@ -152,6 +152,12 @@ changed, or when metal passed to the run covers a cell of a wire port. With
 `excite=False`, available power is zero and accepted power is negative
 when the port resistor absorbs energy from the structure.
 
+Realized gain contains the mismatch at the feed. A wire port without a
+`radius` acts as a wire whose radius is about a fifth of a cell, so its reactance
+grows each time you refine the mesh, and realized gain drifts with it. Give the port its
+real wire radius (`add_port(..., radius=...)`, at most 0.2 cell) before you
+compare meshes. Radiation efficiency and gain on accepted power leave the mismatch out.
+
 ## Radar cross section
 
 `compute_rcs` illuminates a target with a plane wave travelling along +x,
