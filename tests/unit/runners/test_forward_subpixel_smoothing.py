@@ -164,6 +164,15 @@ def test_kerr_smoothing_refusal_matches_run():
     assert messages[0] == messages[1]
 
 
+@pytest.mark.parametrize("entry", ["run", "forward"])
+@pytest.mark.parametrize("given,same", [(None, False), (0, False), (np.False_, False), (1, True), (np.True_, True)],
+                         ids=["None", "0", "np.False_", "1", "np.True_"])
+def test_graded_mesh_reads_off_and_on_by_truth(entry, given, same):
+    given, same = (np.asarray(getattr(sphere_sim(True), entry)(
+        n_steps=20, skip_preflight=True, subpixel_smoothing=mode).time_series) for mode in (given, same))
+    np.testing.assert_array_equal(given, same)
+
+
 def test_graded_stage2_refusal_matches_run():
     messages = []
     for entry in ("run", "forward"):

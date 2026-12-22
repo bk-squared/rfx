@@ -201,15 +201,8 @@ class _ExecuteMixin:
                                                      compute_s_params)
         if self._interface_eps == "dual_average" and subpixel_smoothing:
             raise ValueError("interface_eps='dual_average' cannot combine with subpixel_smoothing")
-        if subpixel_smoothing == "kottke_pec":
-            raise NotImplementedError(
-                "subpixel_smoothing='kottke_pec' (Stage 2 unified PEC) "
-                "is not supported on the non-uniform mesh path. "
-                "Drop the dx/dy/dz profile or use the legacy "
-                "``Boundary(conformal=True)`` Stage 1 path on a "
-                "uniform mesh. Tracked at "
-                "https://github.com/bk-squared/rfx/issues."
-            )
+        from rfx.runners._smoothing_admission import _require_nonuniform_mode
+        _require_nonuniform_mode(subpixel_smoothing)
         from rfx.runners.nonuniform import run_nonuniform_path
         return run_nonuniform_path(
             self,

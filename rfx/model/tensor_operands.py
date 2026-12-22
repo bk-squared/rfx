@@ -228,6 +228,11 @@ def finish_tensor_operands(materials, aniso_eps, conformal_weights):
             eps_ez_c = jnp.where(w_ez < 1.0, eps_ez_c, s_ez)
         aniso_eps = (eps_ex_c, eps_ey_c, eps_ez_c)
 
+    if materials.mu_r_wire is not None and aniso_eps is not None:
+        from rfx.sources.wire_radius import require_radius_tensor
+        unloaded = TensorOperands.of(aniso_eps, conformal_weights=conformal_weights,
+                                     node_smoothing=nodes)
+        require_radius_tensor(materials, materials.mu_r_wire, unloaded=unloaded)
     aniso_eps = add_lumped_eps(aniso_eps, materials.eps_r_lumped)
 
     return SmoothedEps(aniso_eps, nodes) if nodes is not None else aniso_eps

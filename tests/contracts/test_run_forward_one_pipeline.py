@@ -232,6 +232,8 @@ ASSEMBLY_ROWS = (
     ('P-wire', 'uniform'),
     ('P-wire-driven', 'graded'),
     ('P-wire-driven', 'uniform'),
+    ('P-wire-radius-smooth', 'graded'),
+    ('P-wire-radius-smooth', 'uniform'),
     ('PW-A', 'graded'),
     ('PW-A', 'uniform'),
     ('PW-B', 'uniform'),
@@ -369,6 +371,8 @@ FIELD_ROWS = (
     ('P-wire-driven', 'graded'),
     ('P-wire-driven', 'multi-device-uniform'),
     ('P-wire-driven', 'uniform'),
+    ('P-wire-radius-smooth', 'graded'),
+    ('P-wire-radius-smooth', 'uniform'),
     ('PW-A', 'uniform'),
     ('PW-B', 'uniform'),
     ('PW-closed', 'multi-device-uniform'),
@@ -505,7 +509,8 @@ OPEN_CAUSE_REFUSALS = {
 
 
 def uses_port_s_pair(declaration, path, direction):
-    return (direction == 'a' and declaration in ('P-lumped', 'P-lumped2', 'P-wire-driven')
+    return (direction == 'a' and declaration in ('P-lumped', 'P-lumped2', 'P-wire-driven',
+                                                 'P-wire-radius-smooth')
             and path in ('uniform', 'graded'))
 
 
@@ -534,7 +539,8 @@ def parameters(rows, level, *, slow=False):
 def entry_options(declaration):
     if declaration == 'C-full-tensor':
         return {'subpixel_smoothing': 'full_tensor'}
-    return {'subpixel_smoothing': True} if declaration == 'C-smooth' else {}
+    return ({'subpixel_smoothing': True}
+            if declaration in ('C-smooth', 'P-wire-radius-smooth') else {})
 
 
 @pytest.mark.parametrize('path', ('uniform', 'graded', 'multi-device-uniform', 'multi-device-graded'))
@@ -668,7 +674,8 @@ def test_assembly(declaration, path, direction):
             {'arguments', 'result'} if capture_path == 'graded' and level == 'b' else {'arguments'})
         for cap in pair.values():
             assert set(cap['value']) == required, cap['seam_sites']
-        if path == 'graded' and declaration in ('P-lumped', 'P-lumped2', 'P-wire-driven', 'C-full-tensor'):
+        if path == 'graded' and declaration in ('P-lumped', 'P-lumped2', 'P-wire-driven',
+                                                'P-wire-radius-smooth', 'C-full-tensor'):
             for cap in pair.values():
                 arguments = cap['value']['arguments']
                 freqs = arguments.get('s_param_freqs')
@@ -694,7 +701,7 @@ def check_fields(declaration, path, direction=None):
     assert_graded_conductor_plane(declaration, path)
     port_s = uses_port_s_pair(declaration, path, direction)
     if port_s:
-        pair = port_s_pair(declaration, path)
+        pair = port_s_pair(declaration, path, entry_options=entry_options(declaration))
     elif direction:
         pair = equal_request_pair(declaration, path, direction,
                                   entry_options=entry_options(declaration))
@@ -741,6 +748,8 @@ ALWAYS_ON_FIELDS = tuple(row for row in FIELD_ROWS if row[0] in ('B-cpml', 'C-co
     ('C-full-tensor', 'uniform'),
     ('P-wire-driven', 'uniform'),
     ('P-wire-driven', 'multi-device-uniform'),
+    ('P-wire-radius-smooth', 'graded'),
+    ('P-wire-radius-smooth', 'uniform'),
     ('P-coax', 'uniform'),
     ('O-dft', 'uniform'), ('O-ntff', 'uniform'), ('O-cm', 'uniform'), ('P-msl', 'uniform'),
     ('B-closed', 'uniform'), ('P-lumped', 'multi-device-uniform'), ('P-lumped2', 'uniform')) or any(

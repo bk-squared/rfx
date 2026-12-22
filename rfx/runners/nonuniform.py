@@ -620,6 +620,8 @@ def run_nonuniform_path(sim, *, diagnostics=(), n_steps, compute_s_params=None, 
 
     from rfx.model.wall_loss import admit_wall_loss, build_wall_operator
     admit_wall_loss(sim, lane, smoothing=subpixel_smoothing, conformal=conformal_pec)
+    _validate_interface_eps_nu(sim, subpixel_smoothing=subpixel_smoothing,
+                               eps_override=eps_override)
     from rfx.runners._smoothing_admission import refuse_nonuniform_smoothing
     refuse_nonuniform_smoothing(sim, subpixel_smoothing=subpixel_smoothing,
         eps_override=eps_override, pec_occupancy=pec_occupancy_override)
@@ -627,8 +629,6 @@ def run_nonuniform_path(sim, *, diagnostics=(), n_steps, compute_s_params=None, 
     admit_graded_snapshot(snapshot, n_steps, until_decay=until_decay,
                           report_every=report_every, stop_fn=stop_fn,
                           checkpoint_every=checkpoint_every, n_warmup=n_warmup)
-    _validate_interface_eps_nu(sim, subpixel_smoothing=subpixel_smoothing,
-                               eps_override=eps_override)
 
     if design_box is not None:
         if sim._waveguide_ports:
@@ -784,9 +784,6 @@ def run_nonuniform_path(sim, *, diagnostics=(), n_steps, compute_s_params=None, 
                    if preparation is not None else {}))
             materials_drive = setup_rlc_materials(grid, spec, materials_drive)
 
-    from rfx.model.tensor_operands import finish_tensor_operands
-    aniso_eps = finish_tensor_operands(materials, aniso_eps, None)
-
     from rfx.sources.port_drive import PortSourceQueue
     sources = PortSourceQueue(preparation=preparation)
     source_grid = grid._replace(dt=field_grid(grid, field_dtype).dt)
@@ -890,7 +887,8 @@ def run_nonuniform_path(sim, *, diagnostics=(), n_steps, compute_s_params=None, 
     materials = with_components(materials, grid, periodic=tuple(a in grid.periodic_axes for a in "xyz"),
         debye_spec=debye_spec, lorentz_spec=lorentz_spec, field_dtype=field_dtype)
     materials = field_poles(materials, source_grid, debye_spec, lorentz_spec, field_dtype)
-    from rfx.model.tensor_operands import attach_run_tensor
+    from rfx.model.tensor_operands import attach_run_tensor, finish_tensor_operands
+    aniso_eps = finish_tensor_operands(materials, aniso_eps, None)
     materials = attach_run_tensor(materials, aniso_eps)
     sources = sources.resolve(materials)
 
