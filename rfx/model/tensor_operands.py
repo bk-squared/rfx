@@ -238,6 +238,23 @@ def finish_tensor_operands(materials, aniso_eps, conformal_weights):
     return SmoothedEps(aniso_eps, nodes) if nodes is not None else aniso_eps
 
 
+def thin_metal_in_tensor(edge_masks, aniso_inv_eps, sheets=(), wires=(),
+                         periodic=(False, False, False)):
+    """``(edge masks, inverse permittivity)``, both holding the sheet and wire edges at zero.
+
+    For a caller that hands the kernel edge masks without the sheets and wires
+    behind them: :func:`rfx.boundaries.pec.kottke_fenced_edge_masks` then keeps an edge only where
+    the tensor is zero, and a filament has no volume the tensor could hold.
+    Without thin metal the masks are ``None`` and the tensor is returned as it is.
+    """
+    if edge_masks is None or not (sheets or wires):
+        return None, aniso_inv_eps
+    from rfx.boundaries.pec import realized_pec_edge_masks
+    owned = realized_pec_edge_masks(None, sheets=sheets, wires=wires, periodic=periodic)
+    thin = tuple(jnp.asarray(m, dtype=bool) & o for m, o in zip(edge_masks, owned))
+    return thin, tuple(jnp.where(m, jnp.zeros((), v.dtype), v) for v, m in zip(aniso_inv_eps, thin))
+
+
 def form_reference_operands(grid, materials, *, dtype, subpixel_smoothing,
                             conformal_weights, boundary_pec_shapes, reference_eps=1.0, conformal_pec=None):
     """Form waveguide reference operands using the resolved reference medium."""

@@ -483,14 +483,15 @@ def compute_waveguide_s_matrix(
     if subpixel_smoothing:
         from rfx.geometry.smoothing import warn_unextendable_shapes
         warn_unextendable_shapes(_unextendable)
+    from rfx.simulation import resolve_periodic
     if conformal_weights is not None:
         from rfx.model.materials import with_components
-        from rfx.simulation import resolve_periodic
         materials = with_components(materials, grid, periodic=resolve_periodic(grid, None))
     materials = finish_conformal_mu(materials, conformal_areas)
     aniso_eps = finish_tensor_operands(materials, aniso_eps, conformal_weights)
-    _wg_pec_edge_masks, _wg_geometry_pec_edges, _wg_sheet_ctx = _waveguide_stages._prepare_waveguide_conductors(
-        conductors, subpixel_smoothing, conformal_weights)
+    _wg_pec_edge_masks, _wg_geometry_pec_edges, _wg_sheet_ctx, aniso_inv_eps = _waveguide_stages._prepare_waveguide_conductors(
+        conductors, subpixel_smoothing, conformal_weights, aniso_inv_eps,
+        _wg_pec_sheets, _wg_pec_wires, resolve_periodic(grid, None))
     ref_aniso_eps, ref_aniso_inv_eps, ref_conformal = form_reference_operands(
         grid, materials, subpixel_smoothing=subpixel_smoothing,
         conformal_weights=conformal_weights, boundary_pec_shapes=boundary_pec_shapes,
