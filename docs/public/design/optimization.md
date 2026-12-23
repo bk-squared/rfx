@@ -22,8 +22,9 @@ the background (and how this relates to adjoint solvers), see
 | a custom loss, several kinds of variable, or your own optimizer | `jax.grad` over `sim.forward(...)` |
 | tune a lumped R, L or C value | `forward(rlc_values_override=...)` |
 
-The examples use coarse 2 mm meshes and a few hundred steps so the page runs in
-under a minute on a CPU. A real design uses a mesh that resolves the geometry,
+The examples use coarse 2 mm meshes, a six-layer absorber that preflight reports
+as thin, and a few hundred steps, so the page runs in under a minute on a CPU. A
+real design uses a mesh that resolves the geometry,
 runs long enough to capture the response you optimize, and ends with a
 verification run of the final design.
 
@@ -65,12 +66,12 @@ print("eps range in the design:",
 
 <figure data-rfx="media">
   <img src="/rfx/design/assets/optimization/structure.png" loading="lazy" alt="Section through an open domain surrounded by an absorber, with a rectangular design region between the source and the probe." />
-  <figcaption>The model cut at y = 14 mm: <code>corner_lo</code> and <code>corner_hi</code> are each rounded to the nearest grid node, and on each axis the region also takes in the cell just beyond the rounded <code>corner_hi</code>, so the region declared as 20 × 14 × 14 mm is solved as 11 × 8 × 8 cells of 2 mm, which is 22 × 16 × 16 mm. The absorber has six layers on every face, and preflight warns that this is thin.</figcaption>
+  <figcaption>Model cut at y = 14 mm. Red dashes: the region as declared, 20 × 14 × 14 mm. Green: the region as solved, 22 × 16 × 16 mm, because each corner is rounded to a node and the cell beyond the upper corner is included. Dimensions are in millimeters.</figcaption>
 </figure>
 
 <figure data-rfx="media">
-  <img src="/rfx/design/assets/optimization/loss.png" loading="lazy" alt="The loss plotted as five points against the number of updates: it is −3.10×10¹¹ before the first update and falls to −5.10×10¹¹ after the fourth." />
-  <figcaption>The five values of <code>result.loss_history</code> from this run on a single mesh: entry n is minus the sum of the squared probe samples for the design after n updates, with n from 0 to 4. The returned <code>eps_design</code> has had a fifth update, and the history does not contain its loss.</figcaption>
+  <img src="/rfx/design/assets/optimization/loss.png" loading="lazy" alt="Left: the permittivity of the designed cells, cell by cell. Right: the energy at the probe after each update, rising to 1.65 times its starting value after four." />
+  <figcaption>(a) Permittivity the run returns, in the cells around y = 15 mm. (b) Energy at the probe after each update, over its starting value: 1.65 times after four. The returned design has had a fifth update, whose energy the history does not contain.</figcaption>
 </figure>
 
 `result` is an `OptimizeResult` with `eps_design` (the permittivity in the

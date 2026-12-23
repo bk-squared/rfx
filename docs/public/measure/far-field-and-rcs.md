@@ -49,12 +49,12 @@ pattern_db = radiation_pattern(ff)   # (n_freqs, n_theta, n_phi), peak = 0 dB
 
 <figure data-rfx="media">
   <img src="/rfx/measure/assets/far-field-and-rcs/structure.png" loading="lazy" alt="Section through a point source and a probe inside a square far-field box, which stays clear of the surrounding absorber." />
-  <figcaption>The model as built, cut at y = 100 mm: on each axis the box was requested from 45 to 155 mm and is built from 44 to 156 mm. The source and the probe are Ez samples, which sit half a cell above the grid node at z = 100 mm, so at z = 102 mm.</figcaption>
+  <figcaption>Model as built, cut at y = 100 mm. Blue dashes: the far-field surface, requested from 45 to 155 mm and built from 44 to 156 mm. Dimensions are in millimeters.</figcaption>
 </figure>
 
 <figure data-rfx="media">
-  <img src="/rfx/measure/assets/far-field-and-rcs/pattern.png" loading="lazy" alt="Two polar plots of the far field: two lobes with nulls along z in the x-z plane, and a circle in the x-y plane." />
-  <figcaption>The pattern this run returns at 3 GHz in two planes, in dB relative to its peak, on a radial scale that ends at −20 dB at the centre. It comes from one 4 mm mesh.</figcaption>
+  <img src="/rfx/measure/assets/far-field-and-rcs/pattern.png" loading="lazy" alt="Two polar plots. In the plane of the source the pattern has two lobes on the closed-form curve; in the plane across it the pattern is a circle." />
+  <figcaption>Far field at 3 GHz over the closed form of a short dipole, in dB below the peak; the center is −20 dB. (a) x-z plane, angle θ from z. (b) x-y plane, angle φ. One 4 mm mesh.</figcaption>
 </figure>
 
 `compute_far_field` returns a `FarFieldResult` with `E_theta`, `E_phi`,

@@ -292,11 +292,11 @@ board.fidelity_report()
 
 <figure data-rfx="media">
   <img src="/rfx/model/assets/conductors/board.png" loading="lazy" alt="Section through a board inside absorber: a thin foil on the bottom face of a laminate layer, reaching very slightly past the laminate at both ends." />
-  <figcaption>The board this code builds, cut at y = 19.97 mm: the laminate fills z = 3.935 to 4.722 mm, and the foil lies on the node plane at the laminate's bottom face. The foil's last nodes are on the laminate's end faces, and the figure draws the foil where preflight predicts its edges, 0.35 cell (0.069 mm) beyond them; on a dielectric face, as here, that offset has not been measured.</figcaption>
+  <figcaption>Board this code builds, cut at y = 19.97 mm. (a) The laminate, 0.787 mm thick, with the foil on its bottom face. (b) The right end with the 0.197 mm mesh. The foil's last node lies on the laminate's end face; the foil is drawn to where preflight predicts its edge, 0.35 cell (0.069 mm) further out. On a dielectric face, as here, that offset has not been measured. Dimensions are in millimeters.</figcaption>
 </figure>
 
 `fidelity_report()` lists no findings. Preflight predicts the foil 0.14 mm (0.47 %)
-longer than drawn on each in-plane axis, inside its 1 % limit. The z rows read:
+longer than declared on each in-plane axis, inside its 1 % limit. The z rows read:
 
 ```text
   geometry[0] 'rogers4003c'

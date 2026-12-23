@@ -54,7 +54,7 @@ def peak_probe(result):
 
 <figure data-rfx="media">
   <img src="/rfx/design/assets/sweeps/structure.png" loading="lazy" alt="Top view of a domain surrounded by absorber: a rectangular insert in the middle, the source to its left and the probe to its right." />
-  <figcaption>The model <code>make_insert_sim()</code> builds with its default 12 mm width, cut at z = 15 mm: the insert fills y = 14 to 26 mm between the source at x = 14 mm and the probe at x = 46 mm. The absorber has six cells on every face.</figcaption>
+  <figcaption>Model of <code>make_insert_sim()</code> with its default 12 mm insert, cut at z = 15 mm. Dimensions are in millimeters.</figcaption>
 </figure>
 
 ## One parameter
@@ -74,8 +74,8 @@ for w, result in zip(sweep1.param_values, sweep1.results):
 ```
 
 <figure data-rfx="media">
-  <img src="/rfx/design/assets/sweeps/peak.png" loading="lazy" alt="Three markers of the largest probe |Ez| against insert width, at 8, 12 and 16 mm, at about 5.0, 4.8 and 4.7 × 10⁴ on an axis from 0 to 6 × 10⁴." />
-  <figcaption>The largest |Ez| at the probe over the 300 steps of each <code>sweep1</code> run (4.97, 4.84 and 4.74 × 10⁴), against the realized insert width on the grid (8, 12 and 16 mm). All three runs use one 2 mm mesh.</figcaption>
+  <img src="/rfx/design/assets/sweeps/peak.png" loading="lazy" alt="Two plots of the field at the probe for three insert widths. The second enlarges the first peak, where the three curves reach slightly different heights at the same instant." />
+  <figcaption>Field at the probe for three insert widths. (a) Whole record. (b) The first peak; circles mark the values <code>peak_probe</code> returns, 49.7, 48.4 and 47.4 kV/m.</figcaption>
 </figure>
 
 `n_steps=` and `until_decay=` go to each `run()`; anything else goes in

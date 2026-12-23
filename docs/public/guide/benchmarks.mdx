@@ -39,9 +39,9 @@ solver, version and mesh produced them.
 | Test | `tests/crossval/rt5880_patch/test_rt5880_patch.py` |
 
 The case judges the resonance and the input resistance, not the `|S11|`
-curve, because the two solvers' probe models differ. It says the cavity, its
-fringing and its radiation loss agree with openEMS on this board. It does not
-say a patch on a different board or mesh is within 1 %.
+curve, because the two solvers' probe models differ. A pass would say that the cavity,
+its fringing and its radiation loss agree with openEMS on this board, not that a
+patch on a different board or mesh is within 1 %.
 
 
 ## More comparisons
@@ -82,7 +82,7 @@ meshes.
 
 - **One board is not every patch.** The patch case covers one board and one
   probe feed. For your own patch, run a convergence study and compare with a
-  reference, as in [Your First Patch Antenna](/rfx/examples/first-patch/).
+  reference, as in [Patch Antenna Design](/rfx/examples/patch-antenna/).
 - **Magnitude comparisons do not cover phase.** The filter case compares
   `|S21|` only. On the notch filter, rfx also runs shorter feed lines than the
   reference, which moves the phase but not the magnitude.

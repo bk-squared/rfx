@@ -50,12 +50,12 @@ print(np.abs(S[1, 0]).round(3))   # |S21| of the empty guide: 1.0 across the ban
 
 <figure data-rfx="media">
   <img src="/rfx/guide/assets/waveguide-ports/structure.png" loading="lazy" alt="Long empty guide seen from above, with a port line across its width near each end and an absorber beyond each end." />
-  <figcaption>The guide this code builds, cut at z = 9 mm, with the ports at x = 10 and 90 mm across the whole 40 mm width. The absorber, 16 cells of 2 mm, lies only beyond the two x ends, and the code declares the four side faces PEC.</figcaption>
+  <figcaption>Guide this code builds, cut at z = 9 mm. Blue: the two port planes, with their inward directions. The absorber lies only beyond the two ends. Thick lines are metal (PEC) walls. Dimensions are in millimeters.</figcaption>
 </figure>
 
 <figure data-rfx="media">
-  <img src="/rfx/guide/assets/waveguide-ports/s21.png" loading="lazy" alt="Seven markers of S21 magnitude from 5 to 6.5 GHz, all at 1.0 on an axis that runs from 0 to 1.1." />
-  <figcaption>|S21| at the seven frequencies of this run, on a single 2 mm mesh with <code>normalize="flux"</code>. The largest of the seven values is 1.000001.</figcaption>
+  <img src="/rfx/guide/assets/waveguide-ports/s21.png" loading="lazy" alt="Left: the phase of S21 from 5 to 6.5 GHz, rfx's points on the closed-form line. Right: the size of Ez across the guide, on a half sine that is zero at both walls." />
+  <figcaption>Empty 40 × 20 mm guide between two ports 80 mm apart. (a) Phase of S21 over the TE10 value −βL. (b) Magnitude of Ez across the guide at 6 GHz over sin(πy/a). 2 mm cells. The code above prints only |S21|; these two curves were computed separately.</figcaption>
 </figure>
 
 The first argument is the port plane's coordinate along its normal axis, the

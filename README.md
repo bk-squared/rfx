@@ -14,7 +14,7 @@ The published guides cover rfx 2.3.0. If you already have rfx installed,
 | You want to… | Start here |
 |---|---|
 | See results computed with the current code | [Showcase](https://remilab.ai/rfx/showcase/) |
-| Run a first model | [First run](https://remilab.ai/rfx/guide/first-run/) · [runnable examples](https://github.com/bk-squared/rfx/blob/main/examples/README.md) |
+| Run a first model | [Quick Start](https://remilab.ai/rfx/start/first-simulation/#check-your-install-with-a-small-run) · [runnable examples](https://github.com/bk-squared/rfx/blob/main/examples/README.md) |
 | Look up an argument or result | [API reference](https://remilab.ai/rfx/api/) |
 | Use rfx with a coding assistant | [Machine-readable documentation](https://remilab.ai/rfx/llms.txt) |
 | Check whether a result is supported | [Support matrix](https://github.com/bk-squared/rfx/blob/main/docs/guides/support_matrix.md) · [S-parameter limits](https://github.com/bk-squared/rfx/blob/main/docs/guides/support_matrix.md#s-parameters) · [known limitations](https://github.com/bk-squared/rfx/blob/main/docs/guides/known_limitations.md) |

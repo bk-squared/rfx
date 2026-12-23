@@ -53,7 +53,6 @@ FOLDER_SHARES = {
     "patch-calibration": OCTOBER_SHARE,
     "waveguide-filter": OCTOBER_SHARE,
     "grin-lens": LENS_SHARE,
-    "grin-lens-fan": LENS_SHARE,
 }
 SCHEMA = "rfx-showcase-catalog/1"
 SUPERSCRIPT = str.maketrans("-0123456789", "⁻⁰¹²³⁴⁵⁶⁷⁸⁹")
@@ -64,7 +63,7 @@ HOME, INDEX = "/rfx/", "/rfx/showcase/"
 CASES = {
     "patch-calibration": ("docs/public/showcase/patch-calibration.mdx", ("patch-calibration",)),
     "waveguide-filter": ("docs/public/showcase/waveguide-filter.mdx", ("waveguide-filter",)),
-    "grin-lens": ("docs/public/showcase/grin-lens.mdx", ("grin-lens", "grin-lens-fan")),
+    "grin-lens": ("docs/public/showcase/grin-lens.mdx", ("grin-lens",)),
 }
 
 
