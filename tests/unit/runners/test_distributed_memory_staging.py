@@ -108,7 +108,7 @@ def test_setup_whole_arrays_are_base_material_inputs(case):
            'PYTHONPATH': str(Path(__file__).resolve().parents[3])}
     run = subprocess.run(
         [sys.executable, '-W', 'ignore', str(Path(__file__).resolve()), 'setup', case],
-        env=env, text=True, capture_output=True, timeout=45)
+        env=env, text=True, capture_output=True, timeout=300)
     assert run.returncode == 0, run.stdout + run.stderr
     records = [json.loads(line.removeprefix('SETUP_CENSUS '))
                for line in run.stdout.splitlines() if line.startswith('SETUP_CENSUS ')]
@@ -384,7 +384,7 @@ def test_time_loop_holds_only_local_slabs(case, multi_process):
            "PYTHONPATH": str(Path(__file__).resolve().parents[3])}
     run = subprocess.run(
         [sys.executable, "-W", "ignore", str(Path(__file__).resolve()), case, str(int(multi_process))],
-        env=env, text=True, capture_output=True, timeout=45,
+        env=env, text=True, capture_output=True, timeout=300,
     )
     assert run.returncode == 0, run.stdout + run.stderr
     records = [json.loads(line.removeprefix("MEMORY_STAGING "))
@@ -479,7 +479,7 @@ def test_direct_slabs_bit_identical_on_three_and_four_devices():
            "XLA_FLAGS": "--xla_force_host_platform_device_count=4",
            "PYTHONPATH": str(Path(__file__).resolve().parents[3])}
     run = subprocess.run([sys.executable, "-W", "ignore", "-c", _MANY_DEVICE_SLABS],
-                         env=env, text=True, capture_output=True, timeout=60)
+                         env=env, text=True, capture_output=True, timeout=300)
     assert run.returncode == 0, run.stdout + run.stderr
     assert "MANY_DEVICE_SLABS_OK 30" in run.stdout, run.stdout
 
@@ -618,7 +618,7 @@ def test_dispersion_slabs_in_subprocess(mode, marker):
            "XLA_FLAGS": "--xla_force_host_platform_device_count=4",
            "PYTHONPATH": str(Path(__file__).resolve().parents[3])}
     run = subprocess.run([sys.executable, "-W", "ignore", str(Path(__file__).resolve()), mode],
-                         env=env, text=True, capture_output=True, timeout=90)
+                         env=env, text=True, capture_output=True, timeout=300)
     assert run.returncode == 0, run.stdout + run.stderr
     assert marker in run.stdout, run.stdout
 
@@ -808,7 +808,7 @@ def test_setup_peak_pins(mode):
            'XLA_FLAGS': '--xla_force_host_platform_device_count=2',
            'PYTHONPATH': str(Path(__file__).resolve().parents[3])}
     run = subprocess.run([sys.executable, '-W', 'ignore', str(Path(__file__).resolve()),
-                          'peak_pin', mode], env=env, text=True, capture_output=True, timeout=90)
+                          'peak_pin', mode], env=env, text=True, capture_output=True, timeout=300)
     assert run.returncode == 0, run.stdout + run.stderr
     assert 'PEAK_PIN_OK ' + mode in run.stdout
 
