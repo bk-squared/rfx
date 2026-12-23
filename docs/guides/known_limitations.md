@@ -222,6 +222,31 @@ too little and 61 % too much is left.
 Read the loss of a strip declared this way as an upper estimate, and take the loss of a line from a closed form or a
 measurement. On a ground plane with the field on one side, the resistance of one face is the right one.
 
+### A surface-impedance strip conducts over another width than drawn when its edge or the cell outside it does not fit the mesh
+
+Tracker: #3677
+
+The outermost row of an `add_thin_conductor(..., surface_impedance_f0=...)` strip carries the sheet's conductance over
+half of its grid cell when the row lies on the drawn edge, and over the whole cell when the drawn edge lies beyond it.
+Neither follows the drawing in general, the loss follows the difference, and no message says so.
+
+Where the drawn edge lies beyond the last mesh line, as `edge_aware_profiles` places it (0.35 cell), a strip with 8
+cells between its outermost lines conducts over 9 cells wherever its edges lie between two lines. Against the closed
+form of a parallel-plate line, a resistive strip is 12 % wider than drawn at 0.005 cell, 3.5 % wider at 0.35 cell and
+6.2 % narrower at 0.8 cell. On metal the current crowds in that row: the loss of a gold strip reads 22 % too low at 8
+cells across 70 µm and 20 % too low at 16 cells across 350 µm, against the converged loss of the same sheet (100 µm of
+relative permittivity 12.9, 22.4 GHz). With the drawn edges on the same mesh lines it reads 24 % and 8 % too high. So
+drawing a strip slightly wider, past a mesh line, can lower its loss by a third with no change of its grid edges. The
+size check does not catch this for a strip of about 70 or more cells across, nor for a sheet above 3.77 ohm per square.
+
+Where the drawn edge lies on a mesh line, the first cell outside must be as wide as the strip's own. With 8 cells across
+a resistive strip, an outside cell of half a strip cell gives a strip 3.1 % narrower than drawn, and one of two strip
+cells a strip 6.2 % wider. The attenuation of a microstrip with 16 cells across moves by +13.2 % and -10.6 %.
+
+The impedance of a strip on the edge-aware mesh is not affected. Take the loss of a line from a closed form or a
+measurement; if you compare losses in rfx, keep the mesh and the strip's place on it the same. A strip drawn on mesh
+lines with equal cells on both sides of its edge conducts over its drawn width.
+
 ### Conductors join by drawn extents pair by pair: three cases a gap can still close
 
 Tracker: #1958
