@@ -133,6 +133,13 @@ normal to the sheet):
 | `sigma_bulk < 1e6` (resistive film, ink) | lossy sheet with conductivity `sigma_bulk * thickness / d`, preserving the sheet resistance 1/(σ·t) |
 | `surface_impedance_f0=f0` | resistive sheet with Rs = √(π f0 μ0 / σ_bulk), same footprint and edges as the PEC sheet |
 
+Rs is the resistance of one metal face. A real strip carries current on both
+faces, and its thickness spreads the current at its edges, so a strip declared
+with `surface_impedance_f0` reads too much conductor loss on any mesh: 1.6 to 3
+times that of a 17.5 or 35 µm copper foil on three microstrips calculated at 10
+and 20 GHz. Take its loss as an upper estimate. On a ground plane with the field
+on one side, Rs is right.
+
 A lossy film covers the squares the grid draws in its node plane (the cell
 faces in that plane) whose centres lie inside its drawing. It gets no edge
 offset: its edges are the sides of those squares, and a film whose squares

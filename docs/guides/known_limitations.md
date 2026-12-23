@@ -208,6 +208,20 @@ front of a PEC face that must carry loss for every field orientation, put the lo
 Preflight warns when realized conductors bound both sides, or realized PEC owns the sheet's tangential edges away
 from its footprint boundary rows; domain PEC faces contribute only to the two-sided conductor check.
 
+### A metal strip declared as a surface-impedance sheet loses 1.6 to 3 times as much as a copper foil
+
+Tracker: #3676
+
+`add_thin_conductor(..., surface_impedance_f0=...)` gives the sheet the surface resistance of one metal face and no
+thickness. A strip carries current on both faces, and its thickness spreads the current at its edges. The sheet carries
+both currents together and crowds them at its edges, so the strip's conductor loss reads too high on any mesh.
+Against solid copper foils of 17.5 and 35 µm, the strip alone loses 1.9 and 2.1 times as much at 1.016 mm width on
+0.508 mm (10 GHz), 1.6 and 1.7 times at 0.4 mm on 0.05 mm (20 GHz), and 2.4 and 3.0 times at 0.1 mm on 0.2 mm (20 GHz),
+all calculated from the cross-section at relative permittivity 3.5. Half the resistance does not correct it: between 15 %
+too little and 61 % too much is left.
+Read the loss of a strip declared this way as an upper estimate, and take the loss of a line from a closed form or a
+measurement. On a ground plane with the field on one side, the resistance of one face is the right one.
+
 ### Conductors join by drawn extents pair by pair: three cases a gap can still close
 
 Tracker: #1958
