@@ -20,8 +20,6 @@ from rfx.sources._sampling import concrete_waveform_eval
 if TYPE_CHECKING:
     from collections.abc import Callable
 
-    from rfx.api import Simulation
-
 
 class _Power(NamedTuple):
     freqs: np.ndarray | jax.Array
@@ -104,7 +102,7 @@ def _power(series, freqs, dt, weights, entry, dtype):
     return _Power(xp.asarray(bins), xp.abs(vs) ** 2 / (8 * entry.impedance * average), accepted)
 
 
-def port_power(sim: Simulation, port: int = 0) -> Callable[[Any, Any], _Power]:
+def port_power(sim: Any, port: int = 0) -> Callable[[Any, Any], _Power]:
     """Attach a power meter after completing the model, before run() or forward().
 
     The zero-based index counts add_port and add_source declarations in order.
