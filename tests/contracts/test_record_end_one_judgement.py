@@ -1352,16 +1352,46 @@ def test_s4_spg_s11_lengthening_reduces_error(s4_spg_records):
     print(f'SP-g S11 at 8 GHz: P30 e_Q={e30:.12g}, P99 e_Q={e99:.12g}', file=sys.stderr)
 
 
-def test_s4_spg_s22_windows_disagree(s4_spg_records):
-    result = s4_spg_records[30][0]
-    witness = result.settling_witness[1]
-    main = np.asarray(witness['record_end_error_per_entry']['S22'])
-    second = np.asarray(witness['record_end_error_second_per_entry']['S22'])
-    straddles = (main > 1e-2) != (second > 1e-2)
-    assert np.any(straddles), (
-        f'SP-g P30 S22 scene no longer straddles 1e-2: main={main}, second={second}')
-    k = int(np.flatnonzero(straddles)[0])
-    print(f'SP-g P30 S22 at {float(result.freqs[k]):.12g} Hz: '
-          f'main e_Q={main[k]:.12g}, second e_Q={second[k]:.12g}')
+def test_s4_spg_short_record_does_not_judge_s22(s4_spg_records):
+    """Thirty periods end before a second round trip, so S22 cannot pass."""
+    witness = s4_spg_records[30][0].settling_witness[1]
     assert witness['status_per_entry']['S22'] == 'undetermined', witness
-    assert 'S22: windows disagree' in witness['reason'], witness
+    assert 'cannot judge: the record ends less than' in witness['reason'], witness
+
+
+@pytest.mark.parametrize('scales, status', [
+    ((1., 1.), 'pass'), ((2., 1.), 'undetermined'),
+    ((1., 2.), 'undetermined'), ((2., 2.), 'fail')])
+def test_s4_entry_windows_disagree(scales, status):
+    """The two windows are compared on the S entry, not on its channels.
+
+    Both channels ring in one pole whose tail is z**N/(1-z**N) = 1e-3 of the
+    in-record DFT. They cancel to 1 - .75, so the entry's error is
+    1e-3*(1+.75)/(1-.75) = 7e-3. Doubling the coefficients that one window
+    identifies puts that window's entry at 1.4e-2 and leaves every channel at
+    2e-3, below the bar in both windows.
+    """
+    from rfx.measurement.record_end import record_end_error
+    from rfx.sparams._tail_witness import _IDENTIFICATION
+
+    n, dt, bins = 1500, 1e-12, np.array([9e9])
+    pole = np.array([-np.log(1001)/(n*dt) + 2j*np.pi*bins[0]])
+    x, _, _ = _s4_closed_record(n, dt, pole, np.array([1.]), bins)
+    starts = []
+
+    def identify(series, step, lo, hi, **kwargs):
+        model = _IDENTIFICATION.identify(series, step, lo, hi, **kwargs)
+        starts.append(lo)
+        return dataclasses.replace(model, c=model.c*scales[len(starts) - 1])
+
+    actual = record_end_error([('x', x), ('y', -.75*x)], dt, 0, bins,
+        identification=dataclasses.replace(_IDENTIFICATION, identify=identify), freq_max=12e9,
+        scale_groups={'x': 'E', 'y': 'E'},
+        reader={'entries': {'Q': ({'x': 1., 'y': 1.},)},
+                'sampling': {'x': ('E', 1.), 'y': ('E', 1.)}})
+    assert starts == [n//2, n//4]
+    np.testing.assert_allclose(actual.record_end_error_per_entry['Q'], 7e-3*scales[0], rtol=2e-4)
+    np.testing.assert_allclose(actual.record_end_error_second_per_entry['Q'], 7e-3*scales[1], rtol=2e-4)
+    np.testing.assert_allclose(actual.share_per_bin, 1e-3*scales[0], rtol=2e-4)
+    assert actual.status_per_entry['Q'] == status, actual
+    assert ('Q: windows disagree' in actual.reason) == (status == 'undetermined'), actual
