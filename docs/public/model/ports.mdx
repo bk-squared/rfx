@@ -110,13 +110,15 @@ sim.add_polarized_source((0.025, 0.025, 0.010), polarization="slant45",
                          amplitude_kind="current")
 sim.add_polarized_source((0.025, 0.025, 0.010), polarization=(1.0, -0.5),
                          waveform=GaussianPulse(f0=3e9), amplitude_kind="current")
+sim.add_polarized_source((0.025, 0.025, 0.010), polarization="rhcp",
+                         waveform=ModulatedGaussian(f0=3e9), amplitude_kind="current")
 ```
 
 `"ex"`, `"ey"`, `"ez"`, `"slant45"` and real `(Ex, Ey)` tuples give linear
-polarization. `"circular"`, `"rhcp"`, `"lhcp"` and complex tuples are accepted,
-but their phasing is wrong: the wave is linear at the waveform's `f0`
-([#3661](https://github.com/bk-squared/rfx/issues/3661)). Do not use them; the
-[sources page](/rfx/model/sources/#polarized-source) gives a way that works.
+polarization. `"rhcp"` (or `"circular"`) and `"lhcp"` give circular
+polarization, named after the wave that leaves toward +z, and a complex tuple
+gives any other ellipse. These need a waveform with a carrier; see the
+[sources page](/rfx/model/sources/#polarized-source).
 
 ## Plane waves (TFSF)
 
@@ -206,6 +208,16 @@ Touchstone export.
   ([Is the mesh fine enough?](/rfx/check/mesh-convergence/)).
 - **Know the reference plane.** A one-cell port reads its voltage at the port
   node and its current half a cell toward the line.
+- **Refine where curved metal meets a port at a point.** An edge that touches
+  the port tangentially, such as the bottom of an upright disc, meets it at one
+  grid node. The port's current then crosses a contact one cell wide, which adds
+  a series inductance that shrinks in step with the cell. For a disc of 20 mm
+  radius, 1 mm above its ground, it was 0.39 nH with 1 mm cells and 0.14 nH with
+  0.33 mm cells (median over 2 to 6 GHz). Leave the shape as drawn and refine, or
+  extrapolate over a mesh series. Widening the disc's lowest row to the width of
+  the next one gave an error of about the same size with the opposite sign.
+  Declare the port's `radius` for the series, at most 0.2 of the finest mesh's
+  cell, so that the port itself does not change with the cell.
 
 ### Completing a short record
 

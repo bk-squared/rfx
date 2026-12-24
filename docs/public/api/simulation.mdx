@@ -387,6 +387,10 @@ results); `conductor_mask`.
   model.
 - `precision="mixed"` raises the CPML reflection floor. Don't use it for
   S-parameters or low-reflection work.
+- `precision="mixed"` stores the fields in float16, which ends at 65,504 V/m.
+  A point source in small cells can pass that; the run then returns non-finite
+  values and warns. Lower the source amplitude or use `"float32"`. A field
+  thousands of times weaker than the one near the source is lost in rounding.
 - A completed run is not a converged run. Check `result.settling_db` and do a
   [convergence study](/rfx/check/mesh-convergence/) before you quote a
   number.

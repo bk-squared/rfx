@@ -108,14 +108,17 @@ def _local_cell(profile, lo, hi, fallback):
     positions from the padded array's origin; ``lo``/``hi`` are the body's
     physical bounds. Returns ``fallback`` when there is no profile or the
     span selects no cell, so callers keep their previous behaviour on a
-    uniform axis.
+    uniform axis. A body face within the summed nodes' rounding of a node
+    (1e-9 of the column, at least 1e-12 m) is on that node, so a
+    node-aligned body does not count the cell beyond its face.
     """
     if profile is None:
         return fallback
     import numpy as _np
     d = _np.asarray(profile, dtype=float)
     edges = _np.concatenate([[0.0], _np.cumsum(d)])
-    inside = (edges[1:] > min(lo, hi)) & (edges[:-1] < max(lo, hi))
+    tol = max(1e-12, 1e-9 * float(edges[-1]))
+    inside = (edges[1:] > min(lo, hi) + tol) & (edges[:-1] < max(lo, hi) - tol)
     if not inside.any():
         return fallback
     return float(d[inside].max())
@@ -275,7 +278,7 @@ def _validate_mesh_quality(self) -> None:
                     ),
                     stacklevel=3,
                 )
-            elif dim < cell:
+            elif dim < cell * (1.0 - 1e-9):
                 cells_count = dim / cell
                 hint = (
                     " A PEC shape passed to sim.add() is a VOLUME "

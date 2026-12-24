@@ -186,8 +186,12 @@ class ModulatedGaussian:
     def t0(self) -> float:
         return self.cutoff * self.tau
 
+    def envelope(self, t: float) -> float:
+        """The unit-amplitude Gaussian that multiplies the carrier."""
+        return jnp.exp(-((t - self.t0) / self.tau) ** 2)
+
     def __call__(self, t: float) -> float:
-        envelope = jnp.exp(-((t - self.t0) / self.tau) ** 2)
+        envelope = self.envelope(t)
         carrier = jnp.sin(2.0 * jnp.pi * self.f0 * t)
         return self.amplitude * carrier * envelope
 
@@ -378,15 +382,17 @@ class CWSource:
     amplitude: float = 1.0
     ramp_steps: int = 50
 
+    def envelope(self, t: float) -> float:
+        """The onset ramp, from 0 to 1, that multiplies the sine."""
+        if self.ramp_steps <= 0:
+            return 1.0
+        n_cycles = t * self.f0
+        progress = jnp.clip(n_cycles / self.ramp_steps, 0.0, 1.0)
+        return 0.5 * (1.0 - jnp.cos(jnp.pi * progress))
+
     def __call__(self, t: float) -> float:
         """Evaluate CW source at time *t* (seconds)."""
-        if self.ramp_steps <= 0:
-            envelope = 1.0
-        else:
-            n_cycles = t * self.f0
-            progress = jnp.clip(n_cycles / self.ramp_steps, 0.0, 1.0)
-            envelope = 0.5 * (1.0 - jnp.cos(jnp.pi * progress))
-        return self.amplitude * jnp.sin(2.0 * jnp.pi * self.f0 * t) * envelope
+        return self.amplitude * jnp.sin(2.0 * jnp.pi * self.f0 * t) * self.envelope(t)
 
 
 @dataclass(frozen=True)

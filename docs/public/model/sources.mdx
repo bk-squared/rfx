@@ -85,13 +85,37 @@ you happened to choose.
 amplitude_kind=...)` drives Ex and Ey at one point with fixed weights; a single
 component (`"ez"`) is the same as `add_source` with that component.
 `polarization` is a component (`"ez"`), a name (`"slant45"`, `"rhcp"`,
-`"lhcp"`, `"circular"`), or a Jones vector `(Ex, Ey)`, normalized for you. A
-complex weight should set the phase of Ey relative to Ex, but it does not yet:
-`"rhcp"`, `"lhcp"` and `"circular"` radiate a wave that is linear at the
-waveform's `f0` ([#3661](https://github.com/bk-squared/rfx/issues/3661)).
-For circular polarization, call `add_source` twice at the same point, on `"ex"`
-and `"ey"`, with two `CustomWaveform`s that share one envelope and have carriers
-a quarter period apart.
+`"lhcp"`, `"circular"`), or two weights `(Ex, Ey)`, normalized for you. Each
+component gets your waveform times its weight.
+
+- **Real weights** (`"slant45"` is `(1, 1)`) give linear polarization, with any
+  waveform.
+- **Complex weights** also shift the phase of that component's carrier, so they
+  need a `ModulatedGaussian` or a `CWSource`; rfx refuses other waveforms.
+  `"rhcp"`, also called `"circular"`, is `(1, -1j)` and `"lhcp"` is `(1, 1j)`.
+
+```python
+sim = Simulation(freq_max=6e9, domain=(0.06, 0.06, 0.06), dx=2e-3,
+                 boundary="cpml", cpml_layers=8)
+sim.add_polarized_source((0.03, 0.03, 0.03), polarization="rhcp",
+                         waveform=ModulatedGaussian(f0=3e9, bandwidth=0.5),
+                         amplitude_kind="current")
+```
+
+The name is the IEEE hand of the wave that leaves toward +z. The wave toward −z
+has the other hand. Away from the z axis the wave is elliptical, and in the x-y
+plane it is linear. `axial_ratio_dB` and `polarization_sense` read the shape and
+the hand from a far field; a sense of +1 is right-handed.
+`tests/unit/sources/test_polarized_source.py` checks both along ±z on a 2 mm mesh
+with bandwidth 0.35: the axial ratio stays below 0.01 dB from 2.4 to 3.6 GHz. With
+the bandwidth of 0.5 used here it is 0.09 to 0.11 dB, also on a 1 mm mesh. So short
+a pulse has a small part at zero frequency, which leaves a static charge at the
+source, and the far field picks up the field of that charge. A wider pulse is also
+less circular at its low end: with a
+`ModulatedGaussian` of bandwidth B, the drive's own axial ratio passes 0.1 dB
+below about 1.3·B²·`f0`, which is 0.33 `f0` for B = 0.5 and 0.83 `f0` for B = 0.8.
+Without a waveform, a complex weight gets a `ModulatedGaussian` at `freq_max/2`
+with bandwidth 0.5.
 
 ### Plane wave
 

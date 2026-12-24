@@ -59,6 +59,7 @@ from __future__ import annotations
 
 import inspect
 import warnings
+from hashlib import sha256
 
 import jax
 import numpy as np
@@ -93,7 +94,6 @@ def _callback_keywords():
     return {"vectorized": False}
 
 
-
 def host_poles(identify_window, window, k_max, dt, freqs):
     """``(s, mask, status, tail_arg, count)`` from the host, traced constants.
 
@@ -112,6 +112,19 @@ def host_poles(identify_window, window, k_max, dt, freqs):
     docstring, TAIL). ``count`` is the active joint count before padding or budget
     rejection, or -1 if identification raised; it survives an empty failure mask.
     """
+    return _host_poles_callback(identify_window, window, k_max, dt, freqs, with_digest=False)
+
+
+_DEFAULT_HOST_POLES = host_poles
+
+
+def _host_poles_with_digest(identify_window, window, k_max, dt, freqs):
+    if host_poles is not _DEFAULT_HOST_POLES:
+        return (*host_poles(identify_window, window, k_max, dt, freqs), None)
+    return _host_poles_callback(identify_window, window, k_max, dt, freqs, with_digest=True)
+
+
+def _host_poles_callback(identify_window, window, k_max, dt, freqs, *, with_digest):
     import jax
     import jax.numpy as jnp
 
@@ -136,6 +149,10 @@ def host_poles(identify_window, window, k_max, dt, freqs):
     def host(words_in):
         w = np.ascontiguousarray(np.asarray(words_in, dtype=np.uint32)).view(in_dtype)
         w = w.reshape(shape)
+        digest = (
+            (np.frombuffer(sha256(memoryview(w).cast("B")).digest(), dtype=np.uint32),)
+            if with_digest else ()
+        )
         s_out = np.full(K, inert, dtype=np.complex128)
         mask = np.zeros(K, dtype=np.int32)
         status = STATUS_OK
@@ -161,22 +178,26 @@ def host_poles(identify_window, window, k_max, dt, freqs):
             mask[:s.size] = np.where(np.asarray(role) == 1, 3, np.where(complete, 1, 2))
         arg = s_out[None, :] * dt + logz[:, None]
         return (words(s_out), mask, np.asarray(status, dtype=np.int32), words(arg),
-                np.asarray(count, dtype=np.int32))
+                np.asarray(count, dtype=np.int32)) + digest
 
     w_in = jax.lax.bitcast_convert_type(jax.lax.stop_gradient(window), jnp.uint32)
-    shapes = (jax.ShapeDtypeStruct((K, 2, n_words), jnp.uint32),
-              jax.ShapeDtypeStruct((K,), jnp.int32),
-              jax.ShapeDtypeStruct((), jnp.int32),
-              jax.ShapeDtypeStruct((nf, K, 2, n_words), jnp.uint32),
-              jax.ShapeDtypeStruct((), jnp.int32))
-    s_words, mask_i, status, arg_words, count = jax.pure_callback(
+    shapes: tuple = (
+        jax.ShapeDtypeStruct((K, 2, n_words), jnp.uint32),
+        jax.ShapeDtypeStruct((K,), jnp.int32),
+        jax.ShapeDtypeStruct((), jnp.int32),
+        jax.ShapeDtypeStruct((nf, K, 2, n_words), jnp.uint32),
+        jax.ShapeDtypeStruct((), jnp.int32),
+    )
+    if with_digest:
+        shapes += (jax.ShapeDtypeStruct((8,), jnp.uint32),)
+    s_words, mask_i, status, arg_words, count, *digest = jax.pure_callback(
         host, shapes, w_in, **_callback_keywords())
 
     def from_words(x):
         parts = jax.lax.bitcast_convert_type(x[..., 0] if n_words == 1 else x, rdt)
         return jax.lax.complex(parts[..., 0], parts[..., 1]).astype(cdt)
 
-    return from_words(s_words), mask_i, status, from_words(arg_words), count
+    return (from_words(s_words), mask_i, status, from_words(arg_words), count, *digest)
 
 
 

@@ -95,6 +95,8 @@ class _ForwardReportContext:
         self.traced_axes = tuple(traced_axes)
         self.ports = tuple(ports)
         self.meta_traced = meta_traced
+        self.identification_recipe = None
+        self.identification_failure = None
 
     def _realized(self, res):
         """The template grid and metas with the traced cells set to ``res._cells``.

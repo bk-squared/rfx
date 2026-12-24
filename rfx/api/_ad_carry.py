@@ -74,17 +74,53 @@ def _scans(jaxpr):
                 yield from _scans(value)
 
 
+def load_values(sim):
+    """One abstract scalar for each R, L and C a lumped element declares."""
+    return {index: {name: jax.ShapeDtypeStruct((), jnp.float32)
+                    for name in ("R", "L", "C") if getattr(spec, name) > 0}
+            for index, spec in enumerate(sim._lumped_rlc)}
+
+
+def load_step_bytes(sim, steps=(16, 32)):
+    """Bytes one unsegmented step keeps when only load values are traced.
+
+    An element solved on its own edge keeps a few numbers per step. An R or C
+    added into the material arrays makes the whole array traced, and each
+    step then keeps full fields. The pullbacks of two short records are
+    traced, never run; what grows with the record is the per-step tape.
+    """
+    def held(n_steps):
+        def forward(values):
+            result = sim.forward(n_steps=n_steps, checkpoint=False, skip_preflight=True,
+                                 rlc_values_override=values)
+            return result.time_series, result.ntff_data
+
+        pullback = jax.eval_shape(lambda values: jax.vjp(forward, values)[1], load_values(sim))
+        return sum(math.prod(leaf.shape) * leaf.dtype.itemsize
+                   for leaf in jax.tree_util.tree_leaves(pullback))
+
+    try:
+        short, long = steps
+        return math.ceil((held(long) - held(short)) / (long - short))
+    except TimeoutError:
+        raise
+    except Exception as error:
+        raise ADMemoryUnavailable(f"AD memory load tape could not be read: {error}") from error
+
+
 def read_carry(sim, grid, n_steps, *, design_box, design, shape, checkpoint,
                checkpoint_every, checkpoint_segments, n_warmup, replay_tables=None):
     """Trace the requested forward with abstract overrides, without executing it."""
     try:
         if grid is None:
             raise ValueError("grid could not be built")
-        names = (("design_occupancy_override",) if design_box is not None and design == "occupancy"
+        names = (("rlc_values_override",) if design == "loads"
+                 else ("design_occupancy_override",) if design_box is not None and design == "occupancy"
                  else ("pec_occupancy_override",) if design == "occupancy"
                  else ("design_eps_override", "design_sigma_override") if design_box is not None
                  else ("eps_override", "sigma_override"))
-        inputs = tuple(jax.ShapeDtypeStruct(shape, jnp.float32) for _ in names)
+        inputs = ((load_values(sim),) if design == "loads"
+                  else tuple(jax.ShapeDtypeStruct(shape, jnp.float32) for _ in names))
 
         def forward(*values):
             result = sim.forward(n_steps=n_steps, checkpoint=checkpoint,
