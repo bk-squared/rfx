@@ -149,11 +149,15 @@ too high. The strip's impedance on the edge-aware mesh is not affected. Take the
 loss of a line from a closed form or a measurement.
 
 A lossy film covers the squares the grid draws in its node plane (the cell
-faces in that plane) whose centres lie inside its drawing. It gets no edge
-offset: its edges are the sides of those squares, and a film whose squares
-miss its drawn area by more than 1 % in equivalent length is
+faces in that plane) whose centres lie inside its drawing. A film whose
+squares miss its drawn area by more than 1 % in equivalent length is
 refused (see [Inputs rfx refuses](#inputs-rfx-refuses)) unless
-`snap="declared"`. A gap drawn between two lossy films on one plane stays open
+`snap="declared"`. That check compares the area only. Where the film's current
+ends at an edge, as on a resistive patch, a film of low sheet resistance acts
+about 0.4 cell longer than drawn, as a metal sheet does, and no message says
+so: the reflection dip of a square film of 10 or 35 ohm per square reads about
+7 % low with 12 cells across it, 3.5 % with 24 and 1.8 % with 48. Refine the
+in-plane mesh until the result settles. A gap drawn between two lossy films on one plane stays open
 at any width, as between metal sheets: where both films reach the same row of
 cells along the gap, the film that covers less of that row gives it up, so the
 gap is solved at least one cell wide. When the cell widths or the film

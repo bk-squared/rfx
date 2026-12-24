@@ -175,6 +175,20 @@ preflight. Its drawn rectangle is clipped to the sampled tangential extent, incl
 on periodic axes). Non-Box films retain their existing admission rule. Surface-impedance sheets use the same
 `sheet_effective_size` check and solved-edge model as PEC sheets.
 
+### A resistive film acts about 0.4 cell longer than drawn at each edge where its current ends
+
+Tracker: #3678
+
+A resistive film (`add_thin_conductor` below 1e6 S/m) covers its drawn area, and its size check compares that area only.
+Where its current ends at an edge, as on a resistive patch, a film of low sheet resistance acts longer than drawn, as a
+metal sheet does. No message says so. A square film of 6 mm, one per 10 mm period, on 2 mm of relative permittivity 3
+over a metal plate, with its edges on mesh lines, was solved at normal incidence. At 10 and 35 ohm per square its
+reflection dip near 11.5 GHz reads 6.9 and 6.6 % low with 12 cells across, 3.6 and 3.5 % with 24, and 1.8 % with 48,
+against the value extrapolated to zero cell size. That is 0.42 cell at each edge. At 100 ohm per square the dip is
+another, flatter one, and no offset was drawn from it.
+Refine the in-plane mesh until the result settles; halving the cell halves the error. A film that the current runs
+along conducts over its drawn width when its edges lie on mesh lines.
+
 ### A curved lossy film's absorption still changes with the mesh at its rim
 
 Tracker: #1958
