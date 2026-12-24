@@ -733,6 +733,17 @@ Tracker: #3054
 
 The coax port reads its line voltage on planes that start a few millimetres from the junction, where the evanescent TE11 mode has not yet decayed, and its extractor fits two TEM waves without checking that the fitted propagation constant propagates. On a closed lossless cavity fed by a coax port (1 / 6 mm, εr 2.1, uniform float32 `run()`, 1.5–4.5 GHz), where the exact |S11| is 1, the worst |S11| is 1.00063, 5.21 and 695.66 at dx = 1.0, 0.5 and 0.25 mm. At 0.25 mm, some bins beside the resonance also read 0.012–0.976. `run()`'s passivity warning names only the bins above 1 + 1e-2; when it warns on a coax port, treat the neighbouring bins as wrong too. Until the fix lands, do not read a coax port's S11 near a resonance on a fine mesh as a result.
 
+### The load inside a coax port reflects, so a Q read from ringing changes with the drawn line length.
+
+Tracker: #3680
+
+`add_coaxial_port()` in `run()` and `forward()` ends its line in a ring resistor in front of a metal cap, and that load sends
+part of the wave back. An air-filled metal box of 20 x 15 x 5 mm, fed near 12.2 GHz by the default line on 0.5 mm cells,
+gives Q = 37, 42 and 83 from `find_resonances` with lines of 33.5, 35.5 and 37.5 mm. A load that returns 0.34 of the
+wave (-9.3 dB) explains all three; on 0.25 mm cells it returns 0.23 (-12.6 dB). The cause is not established. S11 is not
+affected, since the port separates the two waves. What to do: read the coupling or the bandwidth of a coax-fed resonator from
+S11, not from its decay (near a resonance on a fine mesh, see #3054), and give the run longer to settle.
+
 ### On an open device end, `compute_coaxial_line_reflection`'s S11 changes with the line length by up to 4.9e-3.
 
 Tracker: #2975
