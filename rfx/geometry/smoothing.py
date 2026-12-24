@@ -1531,7 +1531,12 @@ def compute_smoothed_eps(
     ----------
     grid : Grid
     shapes : list of (shape, eps_r) pairs
-        Applied in order; later shapes overwrite earlier ones.
+        Applied in order; later shapes overwrite earlier ones. A shape with
+        no signed distance function is painted as its cell-centre mask at
+        each component's own index, half a cell off along that component's
+        two transverse axes; a ``Simulation`` refuses such a dielectric on
+        its smoothing lanes
+        (:func:`rfx.geometry._smoothing_refusal.refuse_unsmoothable_dielectrics`).
     background_eps : float
         Background relative permittivity.
 
@@ -1638,7 +1643,9 @@ def compute_inv_eps_tensor_diag(
         Same as ``compute_smoothed_eps`` — applied first.
     pec_shapes : list of Shape, optional
         PEC objects. Each is folded in via elementwise minimum on the
-        per-component inverse-eps tensor.
+        per-component inverse-eps tensor. A zero-radius ``PolylineWire``
+        is a filament with no volume: it writes no zero here, and its
+        realized PEC edges hold it, as without smoothing.
 
         **Precondition (Stage 2 v1)**: ``pec_shapes`` must be
         **non-overlapping** in space. Two overlapping PEC bodies with
@@ -1666,9 +1673,9 @@ def compute_inv_eps_tensor_diag(
     """
     if dielectric_shapes is None:
         dielectric_shapes = []
-    if pec_shapes is None:
-        pec_shapes = []
     from rfx.geometry.rasterize_grid import coords_from_uniform_grid
+    from rfx.model.wire_mask import is_filament
+    pec_shapes = [s for s in pec_shapes or () if not is_filament(s)]
 
     coords = coords_from_uniform_grid(grid)
     diel_masks = _fallback_masks([s for s, _ in dielectric_shapes], lambda s: _material_fallback_mask(s, grid))

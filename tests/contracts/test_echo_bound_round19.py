@@ -39,7 +39,7 @@ def declared_index(name):
         omega = 2 * np.pi * old_bins
         old_response = 4. + strength / (w0**2 - omega**2 + 2j*delta*omega)
         return np.sqrt(4. + maximum), float(np.max(np.sqrt(np.abs(old_response))))
-    if name.startswith('M-') or name in ('C-smooth', 'C-full-tensor'):
+    if name.startswith('M-') or name in ('C-smooth', 'C-full-tensor', 'P-wire-radius-smooth'):
         return 2., 2.
     return 1., 1.
 
@@ -50,7 +50,7 @@ def declared_index(name):
 ])
 def test_census_equal_values_and_conservative_requirement(name, path, direction, capsys):
     options = ({'subpixel_smoothing': 'full_tensor'} if name == 'C-full-tensor' else
-               {'subpixel_smoothing': True} if name == 'C-smooth' else {})
+               {'subpixel_smoothing': True} if name in ('C-smooth', 'P-wire-radius-smooth') else {})
     pair = equal_request_pair(name, path, direction, n_steps=1, entry_options=options)
     for entry, record in pair.items():
         failure = record.get('construction', record)

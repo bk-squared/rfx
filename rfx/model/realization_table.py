@@ -62,6 +62,7 @@ class RealizationRow:
     domain_face_cells_m: tuple = ()
     edge_note: str | None = None
     node_check_inputs: tuple = ()
+    filled_extents_m: tuple | None = None
 
 
 @dataclass(frozen=True)

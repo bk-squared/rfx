@@ -41,6 +41,16 @@ from rfx.stepping.remat import active_levels, checkpoint_lengths
 from rfx.stepping.graded_setup import _build_nu_scan
 
 
+def _refuse_uniform_grid(grid, entry):
+    if getattr(grid, "dz", None) is None:
+        from rfx.errors import RfxUnsupported
+        raise RfxUnsupported(
+            f"{entry} steps a NonUniformGrid only; it was given a "
+            f"{type(grid).__name__}, which carries no per-cell widths for the graded "
+            "update. Step a uniform Grid with rfx.run or rfx.run_until_decay, or "
+            "declare it on a Simulation, which dispatches to the uniform update.")
+
+
 def run_nonuniform(
     grid: NonUniformGrid,
     materials: MaterialArrays,
@@ -109,6 +119,7 @@ def run_nonuniform(
     -----
     ``n_warmup`` counts leading steps excluded from reverse-mode differentiation.
     """
+    _refuse_uniform_grid(grid, "rfx.run_nonuniform")
     from rfx.snapshots import admit_graded_snapshot, snapshot_axes
     admit_graded_snapshot(snapshot, n_steps, checkpoint_every=checkpoint_every,
                           n_warmup=n_warmup)
@@ -307,6 +318,7 @@ def run_nonuniform_until_decay(
         ``max(min_steps, n_end)`` on, on this dict only (not on ``Result``),
         for a caller verifying the fire condition (rule R5).
     """
+    _refuse_uniform_grid(grid, "rfx.nonuniform.run_nonuniform_until_decay")
     check_map_count()
     if check_interval < 1:
         raise ValueError(

@@ -1507,6 +1507,7 @@ def extend_cpml_pad_materials(
     ply: int, phy: int,
     plz: int, phz: int,
     dispersion_pole_mask: jnp.ndarray | None = None,
+    chi3: jnp.ndarray | None = None,
 ):
     """Extend eps_r/sigma/mu_r into the CPML padding so guided modes see an
     impedance-matched absorber, equivalent to UPML. Each CPML face copies
@@ -1633,15 +1634,21 @@ def extend_cpml_pad_materials(
         pads would promote the lo-pad chimera copy and realize a state
         the pinned pipeline never had.
 
+    chi3 : float array or None
+        Kerr susceptibility on the same grid, continued by the same rule: a Kerr
+        body that ends on a face then meets no step from chi3 to a linear medium
+        there. A cell with ``chi3 != 0`` does not count as vacuum.
+
     Returns
     -------
-    (eps_r, sigma, mu_r)
+    (eps_r, sigma, mu_r), followed by chi3 when it is given
     """
-    arrays = [eps_r, sigma, mu_r]
+    arrays = [eps_r, sigma, mu_r] + ([] if chi3 is None else [chi3])
     poleish = dispersion_pole_mask
 
-    def _vacuum(e, s, m):
-        return (e == 1.0) & (s == 0.0) & (m == 1.0)
+    def _vacuum(e, s, m, *kerr):
+        empty = (e == 1.0) & (s == 0.0) & (m == 1.0)
+        return empty & (kerr[0] == 0.0) if kerr else empty
 
     def _extend_lo(arrays, poleish, pad_lo, lo_src, lo_dst):
         if pad_lo <= 0:
@@ -1655,11 +1662,10 @@ def extend_cpml_pad_materials(
                    outer_sl, inner_sl, dst_sl):
         if pad_hi <= 0:
             return arrays, poleish
-        e, s, m = arrays[0], arrays[1], arrays[2]
-        outer_vac = _vacuum(e[outer_sl], s[outer_sl], m[outer_sl])
+        outer_vac = _vacuum(*(a[outer_sl] for a in arrays))
         use_inner = None
         if n - pad_lo - pad_hi >= 2:
-            inner_vac = _vacuum(e[inner_sl], s[inner_sl], m[inner_sl])
+            inner_vac = _vacuum(*(a[inner_sl] for a in arrays))
             use_inner = outer_vac & (~inner_vac)
             if poleish is not None:
 
@@ -1741,8 +1747,7 @@ def extend_cpml_pad_materials(
         np.s_[:, :, nz - phz:nz],
     )
 
-    eps_r, sigma, mu_r = arrays[0], arrays[1], arrays[2]
-    return eps_r, sigma, mu_r
+    return tuple(arrays)
 
 
 def unpadded_high_walls(grid):

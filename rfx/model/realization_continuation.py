@@ -2,19 +2,21 @@
 import numpy as np
 
 
-def retain_continuation(sim, grid, geometry_masks, eps_r, sigma, mu_r, pole_mask):
+def retain_continuation(sim, grid, geometry_masks, eps_r, sigma, mu_r, pole_mask, chi3=None):
     from rfx.core.jax_utils import is_tracer
     pads = [(getattr(grid, f"pad_{a}_lo"), getattr(grid, f"pad_{a}_hi")) for a in "xyz"]
     masks = dict(geometry_masks or ())
     if not masks or not any(lo or hi for lo, hi in pads):
         return
-    if any(is_tracer(a) for a in (eps_r, sigma, mu_r, pole_mask, *masks.values())):
+    if any(is_tracer(a) for a in (eps_r, sigma, mu_r, pole_mask, chi3, *masks.values())):
         return
     owner = np.full(grid.shape, -1, dtype=np.int32)
     for index, entry in enumerate(sim._geometry):
         if id(entry) in masks:
             np.copyto(owner, index, where=np.asarray(masks[id(entry)]))
     vacuum = (np.asarray(eps_r) == 1) & (np.asarray(sigma) == 0) & (np.asarray(mu_r) == 1)
+    if chi3 is not None:
+        vacuum &= np.asarray(chi3) == 0
     pole = None if pole_mask is None else np.array(pole_mask, dtype=bool, copy=True)
     arrays = [owner, vacuum] + ([] if pole is None else [pole])
     for axis, (lo, hi) in enumerate(pads):
