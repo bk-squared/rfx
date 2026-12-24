@@ -236,6 +236,20 @@ too little and 61 % too much is left.
 Read the loss of a strip declared this way as an upper estimate, and take the loss of a line from a closed form or a
 measurement. On a ground plane with the field on one side, the resistance of one face is the right one.
 
+### `add_wall_loss` on a metal solid gives too little loss, at its outer edges and on cells near the skin depth.
+
+Tracker: #3682, #3695
+
+Two causes, both of `add_wall_loss(shape=...)`. First, a mesh row on an outer edge of the solid is counted for each of
+its two faces, so the edge shows half its resistance. A microstrip's current is largest there, and the strip's loss
+reads 20 to 34 % too low: 0.66 to 0.69, 0.73 to 0.77 and 0.77 to 0.80 of the reference with 3, 6 and 9 cells through the
+substrate. Second, the first cell of the solid stores magnetic field. With a cell of size d normal to the wall and a
+skin depth s, the wall shows 0.50, 0.80, 0.94 and 0.97 of its resistance at d/s of 0.5, 1, 2 and 3, and refining makes it
+worse. At a fixed resistance the error grows towards low frequency.
+Keep the cells normal to the wall three skin depths or larger, and take the loss of a strip from a closed form or a
+measurement. Neither affects a lossy face of the domain (`faces=...`); the inside walls of a cavity cut into a solid see
+only the second.
+
 ### A surface-impedance strip conducts over another width than drawn when its edge or the cell outside it does not fit the mesh
 
 Tracker: #3677
@@ -516,6 +530,16 @@ values are unchanged. A gradient run also saves this state at each checkpoint: f
 memory), 12 bytes per grid cell per checkpoint for a one-pole Debye material and 24 for Lorentz or Drude.
 What to do: budget step time and gradient memory for the whole grid as soon as a model has any dispersive region.
 
+### A current source on the edge of a series RLC or an inductor does not see the element in the same step.
+
+Tracker: #3697
+
+With `add_source(..., amplitude_kind="current")` on the edge of a series RLC, a series RC or an inductor, source and
+probe are not interchangeable, and the derivative with respect to the resistance can have the wrong sign: +0.038 instead
+of -0.050 for d ln P / d ln R in a box with 25 ohm, 0.8 nH and 0.4 pF at 2.75 GHz. A finite difference and a longer run
+give the same wrong sign. Place the source at least one cell from the element. Exchanging source and probe shows the
+error. A lone resistor or capacitor is not affected.
+
 ### Each lumped RLC element adds its own block to the compiled time step, so compile time grows with the number of elements.
 
 Tracker: #1946
@@ -781,6 +805,16 @@ wave (-9.3 dB) explains all three; on 0.25 mm cells it returns 0.23 (-12.6 dB). 
 affected, since the port separates the two waves. What to do: read the coupling or the bandwidth of a coax-fed resonator from
 S11, not from its decay (near a resonance on a fine mesh, see #3054), and give the run longer to settle.
 
+### `half_power_beamwidth()` gives half the width of a beam along z, and counts side lobes.
+
+Tracker: #3688
+
+The function takes one half of the cut, from theta 0 to pi at one azimuth. A beam along z, such as a patch antenna's,
+lies on both halves, so its width reads half of what it is: 45 degrees for a cos² pattern whose width is 90. Side lobes
+above half power are counted into the width, and `"E"` reads the first azimuth of `phi`, whatever its angle. Read the
+width from the pattern itself: join the cuts at phi and phi + 180 degrees and take the two half-power points next to
+the peak.
+
 ### On an open device end, `compute_coaxial_line_reflection`'s S11 changes with the line length by up to 4.9e-3.
 
 Tracker: #2975
@@ -1036,6 +1070,16 @@ The field increment a source adds on its edge is the update's coefficient times 
 
 Until a fix lands, read absolute amplitudes from a port beside a conformal wall as high by these amounts, or put the walls on mesh nodes. Measured 2026-11-03 on the cut-cell conformal model; record kept with the project.
 
+### A current source that lies on a surface-impedance sheet radiates thousands of times too much.
+
+Tracker: #3690
+
+A source with `amplitude_kind="current"` on an edge of a sheet declared with `add_thin_conductor(...,
+surface_impedance_f0=...)`, and directed along the sheet, is added with the coefficient of the material around the sheet
+instead of the sheet's. On copper at 3 GHz the field is 15 000 times too large, on a film of 1.4e6 S/m 2 300 times, on
+every mesh and without a warning. Place such a source at least one cell off the sheet. A port that stands on the sheet
+drives edges normal to it and is not affected.
+
 ### Surface-impedance sheets and the Kerr term read a different permittivity on their edge than the field update.
 
 Tracker: #1961
@@ -1060,8 +1104,12 @@ one device; `run()` and `forward()` give the same value).
 
 Lumped, wire and MSL port drives and lumped RLC elements (`add_port`, `add_msl_port`, `add_lumped_rlc`) read the
 update's own coefficient on every edge: plain, smoothed and conformally cut. The sheet and the Kerr term read the
-update's permittivity on a plain edge where the four cells around the edge hold one material. The effect of these differences
-on S-parameters, fields and gradients is not measured. Measured 2026-11-15; record kept with the project.
+update's permittivity on a plain edge where the four cells around the edge hold one material. The effect of these differences,
+where it was measured: a 377 ohm sheet on a grounded board of εr 4.4 has its frequency of no reflection 6.3, 3.2 and
+1.6 % too low on 6, 12 and 24 cells through the board (declared as a film with `sigma_bulk=` and `thickness=` it is
+right); in a slab of εr 2.25, 10 mm thick, at 5 GHz, the phase that a weak χ³ adds in transmission is 9.1, 5.1 and 2.7 %
+too small on 5, 10 and 20 cells. A good conductor is not affected: its loss does not depend on the permittivity.
+Measured 2026-11-15 and 2026-12-25; record kept with the project.
 
 ### A one-sample waveguide source can write nonfinite electric fields in float16
 
@@ -1387,6 +1435,22 @@ where the two agree.
 
 ## Absorbing boundaries
 
+### A Debye material that touches the absorber makes it reflect, and a current source inside one radiates too little.
+
+Tracker: #3687
+
+Water, tissue or a board with a relaxation pole does not store the polarization of what the step adds to the electric
+field after the curl: the absorber's correction, a source, a lumped element. With `water_20c` running into 16 CPML
+layers of 1 mm the absorber returns -8, -12, -17, -28 and -4 dB at 0.5, 1, 1.5, 2 and 2.5 GHz, where a plain dielectric
+of the same static permittivity returns -46 to -66 dB. More layers do not cure it. A current source inside water leaves
+39, 45 and 55 % of its charge on 1, 0.75 and 0.5 mm cells, and its field is too weak by as much.
+Until this is fixed, keep three or more cells of a plain dielectric with the body's static permittivity between the
+body and the absorber, and draw both past the domain's face, through the absorber. With a dielectric of 79 the water
+line above then returns -44, -39, -37, -36 and -42 dB. That is the step from water to the dielectric, and more cells do
+not lower it.
+Do not read an absolute field or power from a current source inside a Debye body. S11 of a lumped port inside water is
+not affected, nor are Lorentz and Drude materials.
+
 ### A dielectric near a CPML face can hold a field that grows after the source ends
 
 Tracker: #3034
@@ -1480,6 +1544,15 @@ bandwidth, f_c and level. Narrow the bandwidth, or taper the tail of the time se
 before the DFT.
 
 ## Gradients and optimization
+
+### The gradient of a Drude or Lorentz pole map is wrong where the density is zero.
+
+Tracker: #3691
+
+With `drude_pole_map` or `LorentzPoleMap` the field is right at zero density, but its derivative is zero when the whole
+map is empty, and uses the damping of the strongest cell of the map where only the cells around an edge are empty. An
+optimization that starts from an empty profile then sees no direction to go. Start from a small density, for example
+1e-7 of the reference: there the derivative is right. The scalar declaration `drude_pole(..., density=)` is right at zero.
 
 ### A multi-device `forward()` on a uniform mesh takes no override or design argument
 
