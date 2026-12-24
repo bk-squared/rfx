@@ -117,6 +117,49 @@ is far above that limit on any RF cell, and no stable step is found. Model RF
 metal as a conductor (`material="pec"`, a thin conductor, or a finite `sigma`)
 instead.
 
+A Drude medium is a gas of free electrons. A short current pulse displaces
+them; the charge they leave behind pulls them back, and they oscillate at the
+plasma frequency f_p. Collisions, at the rate ν, damp the oscillation as
+exp(−νt/2). For rfx's per-cell update the oscillation's frequency has a closed
+form, the update's own eigenfrequency, a few parts in 10⁷ from f_p here. So
+the frequency checks the reactive part of the dispersive update and the decay
+its loss, the two numbers a metal or plasma model rests on.
+
+A closed PEC box filled with Drude plasma (f_p = 1 GHz, 25 µm cells, float32)
+is kicked by a Gaussian current pulse on Ez and left to ring. At collision
+rates of 1.000×10⁷, 1.063×10⁷ and 1.126×10⁷ s⁻¹, read from records of 8, 12
+and 16 periods, the resonance is within 3.5×10⁻⁷ of the closed form. On the
+16-period records the pole the matrix pencil identifies after the source ends
+decays within 0.09 % of ν/2 at all three rates. The test checks the frequency
+to 0.1 %, not the decay, so if the decay rate is your result, check it yourself. Test:
+`tests/oracle/test_drude_plasma_resonance.py`, which checks the middle rate
+over 8 periods.
+
+<figure data-rfx="media">
+  <img src="/rfx/model/assets/materials/drude-structure.png" loading="lazy" alt="The closed metal box filled with plasma, with the source and the probe." />
+  <figcaption>PEC box filled with a Drude plasma. Dimensions are in micrometers; the box is 300 µm deep along y.</figcaption>
+</figure>
+
+The next two figures use collision rates of up to 2×10⁸ s⁻¹, so that the decay
+shows within a few periods.
+
+<figure data-rfx="media">
+  <img src="/rfx/model/assets/materials/drude-agreement.png" loading="lazy" alt="Ez against time after the source ends: a 1 GHz oscillation that dies out. rfx's points lie on the closed-form curve." />
+  <figcaption>Ez at the probe after the source ends, for a collision rate of 2 × 10⁸ s⁻¹.</figcaption>
+</figure>
+
+With the closed form's size and phase fitted to it, the record stays within
+0.04 % of its peak of the closed form.
+
+<figure data-rfx="media">
+  <img src="/rfx/model/assets/materials/drude-decay.png" loading="lazy" alt="Peaks of the oscillation against time for three collision rates, each on its exponential curve." />
+  <figcaption>Decay of Ez at the probe for collision rates of 1 × 10⁷, 5 × 10⁷ and 2 × 10⁸ s⁻¹.</figcaption>
+</figure>
+
+The identified decay is within 0.09, 0.002 and 0.005 % of ν/2 at the three
+rates. Read from the largest value of each period instead, the weakest decay
+comes out 0.5 % slow; why the two readings differ is not known.
+
 ## Shapes
 
 Coordinates are in metres. Shapes are rasterized onto the grid when the
