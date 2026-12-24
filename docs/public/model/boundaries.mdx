@@ -105,7 +105,8 @@ What an absorber needs from the model:
   warning and decide.
 - **CPML for most uses.** UPML is accepted on a uniform mesh on one device
   only, is refused with a plane wave, and does
-  not read `cpml_kappa_max`. Use CPML unless you have a reason not to.
+  not read `cpml_kappa_max`. Its faces also return a large part of a wave that
+  should leave, up to 38 % measured, on any mesh, so use CPML for every open domain.
 
 ### How the domain becomes cells
 

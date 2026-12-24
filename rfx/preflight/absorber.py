@@ -79,7 +79,7 @@ import math
 
 import numpy as np
 
-from rfx._internal._grid_metric import NODE_TIE_REL
+from rfx._internal._grid_metric import NODE_TIE_REL, node_tie_tol
 from rfx.core.jax_utils import is_tracer
 from rfx.errors import RfxRefusal
 from rfx.geometry.csg import Box
@@ -802,6 +802,32 @@ def _validate_cfg_absorber_placement(
                     break
 
 
+def _absorber_faces(self, cpml_thick_lo, cpml_thick_hi, check=None):
+    """``(axis, side, interior face coordinate, interior cell at the face)``
+    of every absorber face on the realized grid. A traced axis is left out,
+    and ``check``, when given, is recorded as not judged on it."""
+    grid = self._build_realized_grid()
+    faces = []
+    for ax, axis in enumerate("xyz"):
+        cells = grid.cells(axis)
+        if is_tracer(cells):
+            if check is not None:
+                not_judged(None, check)
+            continue
+        start = getattr(grid, f"pad_{axis}_lo")
+        stop = grid.shape[ax] - getattr(grid, f"pad_{axis}_hi") - 1
+        interior = np.asarray(cells)[start:stop]
+        if not len(interior):
+            continue
+        length = float(np.sum(interior))
+        for side, depth, bound, width in (
+                ("lo", cpml_thick_lo[ax], 0.0, interior[0]),
+                ("hi", cpml_thick_hi[ax], length, interior[-1])):
+            if depth > 0:
+                faces.append((ax, side, bound, float(width)))
+    return faces
+
+
 def _validate_cfg_geometry_in_cpml(
     self,
     _w,
@@ -810,11 +836,11 @@ def _validate_cfg_geometry_in_cpml(
     cpml_thick_hi: list[float],
     absorber_label: str,
 ) -> None:
-    """P1.9: Geometry (dielectric OR PEC) extending into CPML region.
+    """P1.9: Geometry extending past an absorber face, and what is built there.
 
-    CPML modifies field-update equations with absorbing coefficients;
-    any structure placed there is effectively eaten by the absorber
-    and produces physically meaningless results.
+    The pad continues the boundary node's eps_r, sigma, mu_r and PEC, so a
+    solid body is not built as drawn past the face. PEC wires, curved shapes,
+    pole materials and conductors a port ends on can keep their drawn part.
     Periodic axes have no CPML (see _build_grid), so
     the per-axis thresholds above already carry `cpml_thick_xyz[ax]
     == 0` on those axes and the check naturally skips.
@@ -822,12 +848,17 @@ def _validate_cfg_geometry_in_cpml(
     Every rfx grid builder pads CPML exterior to the requested domain (see :func:`_absorber_boundary_for_axis`). A Box
     entirely within ``[0, d]`` does not stand inside the absorber. This check reports a bounding box extending to a
     negative coordinate or past ``domain_extent``, into the exterior pad.
+    A face within :func:`node_tie_tol` of the absorber boundary, the band in
+    which the rasterizer takes a face as on its node, ends on that boundary
+    and is not past it; on a traced axis the band is zero.
 
     reporting change: one warning per crossed AXIS naming the
     entry count, the worst offender and its overshoot distance, instead of
     one message per geometry entry that named neither.
     """
-    if cpml_thickness > 0:
+    if cpml_thickness > 0 and self._geometry:
+        face_cell = {(ax, side): width for ax, side, _, width in _absorber_faces(
+            self, cpml_thick_lo, cpml_thick_hi)}
         per_axis: dict[int, list[tuple]] = {}
         for idx, entry in enumerate(self._geometry):
             if hasattr(entry.shape, "bounding_box"):
@@ -840,13 +871,17 @@ def _validate_cfg_geometry_in_cpml(
                             continue
                         d = self._domain[ax] if ax < len(self._domain) else self._domain[-1]
                         lo_b, hi_b = _absorber_boundary_for_axis(d, thick_lo, thick_hi)
+                        tie_lo = (node_tie_tol(lo_b, face_cell[ax, "lo"])
+                                  if lo_b is not None and (ax, "lo") in face_cell else 0.0)
+                        tie_hi = (node_tie_tol(hi_b, face_cell[ax, "hi"])
+                                  if hi_b is not None and (ax, "hi") in face_cell else 0.0)
                         over_lo = (
                             lo_b - c1[ax]
-                            if (lo_b is not None and c1[ax] < lo_b) else None
+                            if (lo_b is not None and c1[ax] < lo_b - tie_lo) else None
                         )
                         over_hi = (
                             c2[ax] - hi_b
-                            if (hi_b is not None and c2[ax] > hi_b) else None
+                            if (hi_b is not None and c2[ax] > hi_b + tie_hi) else None
                         )
                         if over_lo is None and over_hi is None:
                             continue
@@ -882,8 +917,11 @@ def _validate_cfg_geometry_in_cpml(
                     f"overshoot in this finding's loc."
                 )
             msg += (
-                f" {absorber_label} modifies field updates — geometry "
-                f"inside the absorber is physically meaningless."
+                f" The {absorber_label} layers do not hold the body as drawn. They continue the "
+                f"material of the boundary nodes outward, so a solid body that fills those nodes goes on "
+                f"beyond the face; a PEC wire, a curved shape, a dispersive or Kerr material or a "
+                f"conductor that a port ends on can differ from that. Leave free space between "
+                f"the body and the face, or declare that continuation on purpose."
             )
             _w.warn(
                 PreflightWarning(
@@ -907,8 +945,8 @@ def _validate_cfg_body_flush_on_absorber(
     The pad continues a body's static eps_r/sigma/mu_r at a lo face
     (``_extend_lo``, ``rfx/geometry/rasterize_grid.py:1579``) and, for a body
     ending at a hi face, through the promotion (``_extend_hi``,
-    ``:1587``); ``rfx/model/materials.py:353`` calls them. PEC is not
-    continued and no field lies behind it, so PEC is skipped. A pole-carrying
+    ``:1587``); ``rfx/model/materials.py:353`` calls them. PEC is continued
+    too, but no field lies behind it, so PEC is skipped. A pole-carrying
     body is skipped too: its hi pad stays background and its lo pad
     carries the statics without the poles, which
     ``dispersive_pole_at_absorber_face`` reports with that mechanism. Face
@@ -917,24 +955,8 @@ def _validate_cfg_body_flush_on_absorber(
     """
     if cpml_thickness <= 0 or not self._geometry:
         return
-    grid = self._build_realized_grid()
-    faces = []
-    for ax, axis in enumerate("xyz"):
-        cells = grid.cells(axis)
-        if is_tracer(cells):
-            not_judged(None, "_validate_cfg_body_flush_on_absorber")
-            continue
-        start = getattr(grid, f"pad_{axis}_lo")
-        stop = grid.shape[ax] - getattr(grid, f"pad_{axis}_hi") - 1
-        interior = np.asarray(cells)[start:stop]
-        if not len(interior):
-            continue
-        length = float(np.sum(interior))
-        for side, depth, bound, width in (
-                ("lo", cpml_thick_lo[ax], 0.0, interior[0]),
-                ("hi", cpml_thick_hi[ax], length, interior[-1])):
-            if depth > 0:
-                faces.append((ax, side, bound, float(width)))
+    faces = _absorber_faces(self, cpml_thick_lo, cpml_thick_hi,
+                            "_validate_cfg_body_flush_on_absorber")
     per_face = {}
     for idx, entry in enumerate(self._geometry):
         mat = self._resolve_material(entry.material_name)
@@ -991,7 +1013,8 @@ def _validate_cfg_dielectric_at_absorber_seam(self, _w) -> None:
     smoothed lane by continuing the SHAPE. A shape with no continuation
     across the reached face (a sphere, a cylinder reached across its axis, an
     imported mesh) gets neither on the smoothed lane and is then solved with
-    vacuum in its own pad: an end facet measured as ``|B/A| ~ 0.53`` on
+    vacuum, or only the part drawn past the face, in its own pad: an end
+    facet measured as ``|B/A| ~ 0.53`` on
     a straight guide, WORSENING with absorber depth.
 
     **It asks the continuation itself**, rather than re-deriving "reaches a
@@ -1057,9 +1080,10 @@ def _validate_cfg_dielectric_at_absorber_seam(self, _w) -> None:
                 f"Material '{mat_name}' (geometry entry #{idx}, "
                 f"{type(u.shape).__name__}) reaches the {axis_name}-{u.side} "
                 f"absorber seam, and {u.reason}. With subpixel smoothing the "
-                f"pad there is solved at eps_r = 1.0, not the declared "
-                f"{u.eps_r:g}, so the structure is terminated by an end facet "
-                f"at the interior/pad boundary. Move it clear "
+                f"pad there is not continued: it holds eps_r = 1.0, or only "
+                f"the part of the shape drawn past the face, not the declared "
+                f"{u.eps_r:g}, so the structure ends in a facet at or near the "
+                f"interior/pad boundary. Move it clear "
                 f"of the face, or declare it as a Box / axis-aligned "
                 f"Cylinder, which are continued.")
         _w.warn(

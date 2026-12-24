@@ -213,7 +213,6 @@ SCENES = {
         'wire_port_midpoint_in_pec': [('geometry[0]', 'port[0]')],
         'pec_box_one_cell': [('geometry[0]',)], 'wire_port_no_radius': [('port[0]',)]},
     'wire_port_end_gap': {
-        'mesh_resolution': [('geometry[1]',)],
         'wire_port_end_gap_to_conductor': [('geometry[0]', 'port[0]')],
         'pec_box_one_cell': [('geometry[0]', 'geometry[1]')], 'wire_port_no_radius': [('port[0]',)]},
 }

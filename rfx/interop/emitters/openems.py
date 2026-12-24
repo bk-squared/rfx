@@ -133,6 +133,8 @@ from dataclasses import dataclass, field
 from typing import Any, Sequence
 
 from rfx.interop._errors import UnsupportedDesignFeature, _refuse, refuse_openems_floor
+from rfx.interop.emitters._openems_mesh import (
+    LINE_TOL_REL, UNIT_M, axis_lines_mm, mm as _mm, on_mesh_lines, pin)
 
 __all__ = [
     "OPENEMS_EMITTER_VERSION",
@@ -143,13 +145,9 @@ __all__ = [
 
 OPENEMS_EMITTER_VERSION = "rfx-openems-emitter/v1"
 
-UNIT_M = 1.0e-3
-
 PEC_SIGMA_THRESHOLD = 1.0e6
 
 _ABSORBING = ("cpml", "upml")
-
-_LINE_TOL_REL = 1.0e-9
 
 _AXES = ("x", "y", "z")
 _COMPONENT_AXIS = {"ex": 0, "ey": 1, "ez": 2}
@@ -254,10 +252,6 @@ def _get(payload: dict, key: str, what: str) -> Any:
     return payload[key]
 
 
-def _mm(value_m: float) -> float:
-    return float(value_m) / UNIT_M
-
-
 def _mm3(values_m: Sequence[float]) -> tuple[float, float, float]:
     return (_mm(values_m[0]), _mm(values_m[1]), _mm(values_m[2]))
 
@@ -347,51 +341,6 @@ def _face_plan(
             for record in resolve_face_depths(boundary_spec, budget=cpml_layers)}
     return pads, strings, upml_faces
 
-
-def _axis_lines_mm(
-    n_cells: int, pad_lo: int, pad_hi: int, dx_m: float
-) -> tuple[float, ...]:
-    """Mesh lines for one axis, in mm, spanning the pads as well as the domain.
-
-    **D1 — the highest-severity divergence.**  rfx's grid is
-    ``n_cells + 1 + pad_lo + pad_hi`` nodes and user coordinates are
-    ``(idx - pad_lo) * dx``, i.e. index 0 lies *outside* the user domain.
-    openEMS's ``PML_<N>`` instead consumes ``N`` cells of whatever mesh it is
-    given.  So the emitted mesh runs from ``-pad_lo * dx`` to
-    ``(n_cells + pad_hi) * dx`` and the declared ``PML_<N>`` eats exactly the
-    added margin, leaving ``[0, n_cells*dx]`` as the clear region — the same
-    clear volume rfx simulates.  Meshing only ``[0, L]`` (what the repo's
-    hand-written comparators do) buries ``pad * dx`` of the structure in the
-    absorber at each absorbing face.
-    """
-    return tuple(
-        _mm(index * dx_m) for index in range(-pad_lo, n_cells + pad_hi + 1)
-    )
-
-
-def _pin(
-    lines_mm: tuple[float, ...], required_mm: float, dx_m: float
-) -> tuple[tuple[float, ...], bool]:
-    """Guarantee *required_mm* is exactly a mesh line (D5).
-
-    openEMS drops an excitation whose edges fall between mesh lines — it logs
-    "Unused primitive", ``uf_inc`` stays 0 and every S value comes back NaN.
-    One committed fixture records a whole wasted solver run to that cause.
-    Port coordinates are snapped the way ``Grid.position_to_index`` snaps them
-    so this is normally a no-op assertion; the return flag says whether a line
-    actually had to be inserted, which would mean the mesh is no longer the
-    uniform mesh rfx used.
-    """
-    tol = _LINE_TOL_REL * _mm(dx_m)
-    best = min(range(len(lines_mm)), key=lambda i: abs(lines_mm[i] - required_mm))
-    if abs(lines_mm[best] - required_mm) <= tol:
-        if lines_mm[best] != required_mm:
-            patched = list(lines_mm)
-            patched[best] = required_mm
-            return tuple(patched), False
-        return lines_mm, False
-    merged = tuple(sorted(set(lines_mm) | {required_mm}))
-    return merged, True
 
 
 
@@ -741,7 +690,7 @@ def _plan_ports(
         from rfx._internal._grid_metric import nearest_uniform_index
         cells = nearest_uniform_index(value_m / dx_m)
         snapped = cells * dx_m
-        if abs(snapped - value_m) > _LINE_TOL_REL * dx_m:
+        if abs(snapped - value_m) > LINE_TOL_REL * dx_m:
             snap_shifts.append(
                 f"{label}: {value_m!r} m → {snapped!r} m "
                 f"({(snapped - value_m) / dx_m:+.3f} cells)"
@@ -1182,17 +1131,18 @@ def plan_openems_projection(
     pad_lo = tuple(pads[f"{ax}_lo"] for ax in _AXES)
     pad_hi = tuple(pads[f"{ax}_hi"] for ax in _AXES)
     lines: dict[str, tuple[float, ...]] = {
-        ax: _axis_lines_mm(n_cells[i], pad_lo[i], pad_hi[i], dx_m)
+        ax: axis_lines_mm(n_cells[i], pad_lo[i], pad_hi[i], dx_m)
         for i, ax in enumerate(_AXES)
     }
 
     inserted: list[str] = []
     for axis_name, coordinate_m in required_lines:
-        lines[axis_name], did_insert = _pin(
+        lines[axis_name], did_insert = pin(
             lines[axis_name], _mm(coordinate_m), dx_m
         )
         if did_insert:
             inserted.append(f"{axis_name}={_mm(coordinate_m)!r} mm")
+    geometry, ports = (tuple(on_mesh_lines(item, lines, dx_m) for item in items) for items in (geometry, ports))
 
     notes: list[str] = []
     notes.append(

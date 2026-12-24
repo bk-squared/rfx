@@ -386,6 +386,27 @@ def test_mixed_precision_refuses_oversized_current_before_stepping(boundary, lan
     assert np.max(np.abs(result.time_series)) > 0
 
 
+def test_field_past_the_float16_range_warns_with_that_cause():
+    def run(precision, amplitude):
+        sim = Simulation(freq_max=20e9, domain=(0.012, 0.008, 0.008), dx=1e-3, boundary="pec", precision=precision)
+        sim.add_source((0.004, 0.004, 0.004), "ez", amplitude_kind="current",
+                       waveform=GaussianPulse(f0=10e9, amplitude=amplitude))
+        sim.add_probe((0.004, 0.004, 0.004), "ez")
+        with warnings.catch_warnings(record=True) as caught:
+            warnings.simplefilter("always")
+            series = np.asarray(sim.run(n_steps=300, skip_preflight=True).time_series, float)
+        return series, [str(w.message) for w in caught if "non-finite" in str(w.message)]
+
+    unit = np.abs(run("float32", 1.0)[0]).max()
+    series, told = run("float32", 1e5 / unit)
+    assert np.isfinite(series).all() and not told
+    series, told = run("mixed", 1e5 / unit)
+    assert not np.isfinite(series).all()
+    assert len(told) == 1 and "65,504 V/m" in told[0] and "precision='float32'" in told[0]
+    series, told = run("mixed", 1e4 / unit)
+    assert np.isfinite(series).all() and not told
+
+
 def test_vmap_mixed_forward_field_source():
     import jax
     import jax.numpy as jnp

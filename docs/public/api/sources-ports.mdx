@@ -50,7 +50,7 @@ sim.add_polarized_source((0.010, 0.020, 0.015), polarization="slant45",
 | Method | Signature | Notes |
 |---|---|---|
 | `add_source` | `add_source(position, component="ez", *, waveform=None, amplitude_kind=None)` | soft source on one E component at one grid edge; no load, so it suits resonance work (`find_resonances`) |
-| `add_polarized_source` | `add_polarized_source(position, *, polarization="ez", waveform=None, amplitude_kind=None)` | linear polarization: `"ex"`, `"ey"`, `"ez"`, `"slant45"` or a real `(Ex, Ey)` tuple. For `"slant45"` or a tuple, each component gets a `GaussianPulse` with the waveform's `f0` and `bandwidth`, so pass a `GaussianPulse` |
+| `add_polarized_source` | `add_polarized_source(position, *, polarization="ez", waveform=None, amplitude_kind=None)` | `"ex"`, `"ey"`, `"ez"`, `"slant45"`, `"rhcp"` (or `"circular"`), `"lhcp"`, or an `(Ex, Ey)` tuple of weights. Each component gets the waveform times its weight; a complex weight needs a `ModulatedGaussian` or a `CWSource` |
 | `add_tfsf_source` | `add_tfsf_source(*, f0=None, bandwidth=0.5, amplitude=1.0, margin=3, polarization="ez", direction="+x", angle_deg=0.0, waveform=None, method="bloch", closed_box=False, theta_deg=0.0, phi_deg=0.0, direction_tol_deg=0.1, max_component=100)` | plane wave travelling along x, for scattering, with CPML along x. Runs in a 3-D or a 2-D simulation (`Simulation(mode="2d_tmz")` or `"2d_tez"`); a closed box and a `CustomWaveform` need 3-D. `angle_deg` tilts the two-plane wave (`closed_box=False`) away from x, toward +y for `"ez"` and toward +z for `"ey"` (toward −y or −z with `direction="-x"`); `theta_deg` and `phi_deg` give a closed box's direction |
 | `add_floquet_port` | see the [generated reference](/rfx/api/generated/) | experimental; no documented S-parameter API |
 
@@ -64,10 +64,10 @@ update.
 kind explicitly to silence that warning.
 Tested in `tests/unit/sources/test_source_amplitude_kind.py`.
 
-`add_polarized_source` also accepts `"rhcp"`, `"lhcp"` and complex tuples, but
-their phasing is wrong: the wave is linear at the waveform's `f0`
-([#3661](https://github.com/bk-squared/rfx/issues/3661)). Don't use them for
-circular polarization.
+**Circular polarization.** `"rhcp"` is `(1, -1j)` and `"lhcp"` is `(1, 1j)`: the
+IEEE hand of the wave that leaves toward +z, as `polarization_sense` reads it.
+The wave toward −z has the other hand.
+Tested in `tests/unit/sources/test_polarized_source.py`.
 
 For the plane wave on a graded mesh, only normal incidence along `+x` or `-x`
 is valid. x may be graded: the incident line is built on the realized x cells.

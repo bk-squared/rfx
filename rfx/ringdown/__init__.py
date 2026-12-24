@@ -103,6 +103,9 @@ if TYPE_CHECKING:
     from rfx.measurement.ringdown_tail import plain_dft, tail_dft
 
 from rfx._internal._grid_metric import field_index
+from rfx.ringdown._identification_record import (
+    identification_record, _finish_host, _forward_recipe, _host_identify, _identify_kwargs,
+)
 from rfx.ringdown._pole_output import RingdownForwardResult, select_pole, pole_selection_reason
 from rfx.ringdown._witness_records import _read_witness_records, _check_witness_records
 from rfx._gradient_witness_registry import GRADIENT_WITNESS_BAR, _GRADIENT_WITNESSES
@@ -160,6 +163,7 @@ __all__ = [
     "RingdownWitness",
     "RingdownReport",
     "RingdownResult",
+    "identification_record",
     "identify",
     "decimation_plan",
     "IdentificationMemoryRefused",
@@ -597,8 +601,11 @@ def two_window_witness(series, dt, freqs, n_record, n_start, *, freq_max,
     Y, _ = _as_2d(series)
     Y = Y[:n_record]
     kw = dict(freq_max=freq_max, guard=guard, sv_rel=sv_rel, unit_tol=unit_tol)
-    model = identify(Y, dt, n_start, n_record, **kw)
-    model_short = identify(Y, dt, n_start, n_split, **kw)
+    main, short = (Y, dt, n_start, n_record), (Y, dt, n_start, n_split)
+    with _host_identify("main", identify, *main, **kw):
+        model = identify(*main, **kw)
+    with _host_identify("short", identify, *short, **kw):
+        model_short = identify(*short, **kw)
     if plain is None:
         plain = plain_dft(Y, dt, freqs)
     else:
@@ -656,10 +663,13 @@ def early_start_witness(series, dt, freqs, n_record, window_start, *, freq_max,
         plain = _given_spectra(plain, np.size(freqs), Y.shape[1], "plain")
     if spectra is not None:
         spectra = _given_spectra(spectra, np.size(freqs), Y.shape[1], "spectra")
+    main, earlier = (Y, dt, n_start, n_record), (Y, dt, n_long, n_record)
     if spectra is None:
-        spectra = plain + tail_dft(identify(Y, dt, n_start, n_record, **kw),
-                                   n_record - 1, freqs, unit_tol=unit_tol)
-    model_long = identify(Y, dt, n_long, n_record, **kw)
+        with _host_identify("main", identify, *main, **kw):
+            model = identify(*main, **kw)
+        spectra = plain + tail_dft(model, n_record - 1, freqs, unit_tol=unit_tol)
+    with _host_identify("earlier_start", identify, *earlier, **kw):
+        model_long = identify(*earlier, **kw)
     spectra_long = plain + tail_dft(model_long, n_record - 1, freqs, unit_tol=unit_tol)
     obs = (lambda a: a) if observable is None else observable
     value = float(np.max(np.abs(np.asarray(obs(spectra), dtype=np.complex128)
@@ -1043,7 +1053,7 @@ class RingdownRun:
         stripped = _user_geometry(result._replace(
             time_series=full[:, :n_user]),
             n_user, n_int)
-        S, report, nc = self._host_report(result, ts_all, n_user)
+        S, report, nc = _finish_host(self, result, ts_all, n_user)
         if nc is not None:
             refused_s = (np.full_like(np.asarray(result.s_params), np.nan)
                          if nc.name == 'echo_bound' else None)
@@ -2216,7 +2226,8 @@ class RingdownForward(RingdownRun):
             pms = self._read_metas_checked(result, result.grid)
             layouts = self._layouts_checked(
                 pms, {key: j for j, key in enumerate(self.probe_keys)})
-        except _NotCompleted:
+        except _NotCompleted as exc:
+            _forward_recipe(ctx, channels, failure=exc.message)
             nan = result.s_params * jnp.nan
             pole_nan = jnp.reshape(jnp.sum(result.s_params) * jnp.nan, (1,)).astype(rj.working_dtypes()[1])
             empty_mask = jnp.zeros(1, jnp.int32)
@@ -2260,14 +2271,17 @@ class RingdownForward(RingdownRun):
         cols += [raw[:, j].astype(rdt) for j in identification_cols]
         Y = jnp.stack(cols, axis=1)
 
+        _forward_recipe(ctx, channels, dt=dt, raw=raw, pms=host_pms, used=used, local=local,
+                        columns=identification_cols, arguments=_identify_kwargs(spec, ref_hz),
+                        callee=identify)
+
         def identify_window(w_raw):
             arrays = [_port_arrays(w_raw, lay) for lay in local]
             Yw = _rebuild_channels(lane, host_pms, [a[0] for a in arrays],
                                    [a[1] for a in arrays])
             Yw = np.concatenate((Yw, np.asarray(w_raw[:, identification_cols], dtype=np.float64)), axis=1)
             return _identify_completion_poles(
-                Yw, dt, 0, Yw.shape[0], n_record=n, freq_max=ref_hz,
-                guard=spec.guard, sv_rel=spec.sv_rel, unit_tol=spec.unit_tol)
+                Yw, dt, 0, Yw.shape[0], n_record=n, **_identify_kwargs(spec, ref_hz))
 
         half = jnp.asarray(np.asarray(half_step_current_phase(f_bins, dt))
                            .astype(np.complex128), dtype=cdt)
@@ -2293,12 +2307,12 @@ class RingdownForward(RingdownRun):
         consistency = jax.lax.stop_gradient(jnp.max(jnp.stack(worst)))
         consistent = consistency <= CONSISTENCY_BAR
         out, status, pole_counts, pole_budgets = [], [], [], []
-        poles, masks, records = [], [], []
+        poles, masks, records, digests = [], [], [], []
         for n0 in (self.n_start, self.n_long):
             factors, _retained = _identification_plan(n - n0, dt, ref_hz, Y.shape[1])
             k_max = min(static_pole_bound(n - n0, Y.shape[1], dt, ref_hz),
                         TRACED_POLE_BUDGET)
-            s0, mask, st, tail_arg, count = rj.host_poles(
+            s0, mask, st, tail_arg, count, digest = rj._host_poles_with_digest(
                 identify_window if n0 == self.n_start else _witness_identification(identify_window),
                 raw[n0:], k_max, dt, f_bins)
             spectra, aux = rj.completion(Y, dt, f_bins, n0, s0, mask.astype(rdt),
@@ -2313,6 +2327,7 @@ class RingdownForward(RingdownRun):
             status.append(st)
             pole_counts.append(count)
             pole_budgets.append(k_max)
+            digests.append(digest)
         from rfx.ringdown._echo import forward_closing_factor
         closing = forward_closing_factor(self, dt, result.settling_echo_bound, dtype=rdt)
         out = [value * closing for value in out]
@@ -2322,7 +2337,7 @@ class RingdownForward(RingdownRun):
                                      poles=poles[0], poles_long=poles[1],
                                      pole_mask=masks[0], pole_mask_long=masks[1],
                                      cells=cells, echo_index=result.settling_echo_bound,
-                                     coefficient_records=tuple(records))
+                                     coefficient_records=tuple(records))._with_window_digests(digests)
 
 
 _LAZY_EXPORTS = {

@@ -975,6 +975,33 @@ def test_emitted_box_preserves_sheet_thickness():
     assert sheet.stop_mm == pytest.approx((20, 15, 5))
 
 
+@pytest.mark.parametrize("port", ["lumped", "msl"])
+def test_corners_on_mesh_lines_equal_them_exactly(port):
+    """At this dx the lumped port's end (line 10) and the MSL port's end (line 13) round off ``index * dx``."""
+    dx = 0.26e-3
+    sim = Simulation(freq_max=10e9, domain=(60 * dx, 60 * dx, 60 * dx), dx=dx,
+                     boundary="pec", cpml_layers=0)
+    for k in range(1, 59):
+        z = round(0.26 * k, 2) * 1e-3
+        sim.add(Box((3.38e-3, 1.3e-3, z), (13.0e-3, 13.0e-3, z)), material="pec")
+    sim.add(Cylinder(center=(7.02e-3, 7.02e-3, 7.02e-3), radius=0.6e-3, height=0.52e-3, axis="z"),
+            material="pec")
+    sim.add(Box((0.1e-3, 0.1e-3, 0.1e-3), (7.1e-3, 7.1e-3, 7.1e-3)), material="pec")
+    if port == "lumped":
+        sim.add_port(position=(30 * dx, 30 * dx, 9 * dx), component="ez", impedance=50.0, waveform=_PULSE)
+    else:
+        sim.add_msl_port((7 * dx, 30 * dx, 0.0), width=4 * dx, height=5 * dx, direction="+x", waveform=_PULSE)
+    plan = plan_openems_projection(design_to_dict(sim), msl_port_w_cells=6)
+    *aligned, off = plan.geometry
+    for shape in (*aligned, *plan.ports):
+        for corner in (shape.start_mm, shape.stop_mm):
+            for axis, value in zip("xyz", corner):
+                assert value in plan.mesh_lines_mm[axis], f"{shape} {axis}={value!r}"
+    assert [len(plan.mesh_lines_mm[axis]) for axis in "xyz"] == [61, 61, 61]
+    assert off.start_mm == pytest.approx((0.1, 0.1, 0.1), rel=1e-12)
+    assert off.stop_mm == pytest.approx((7.1, 7.1, 7.1), rel=1e-12)
+
+
 @pytest.mark.parametrize("axis,start,stop", [
     ("x", (4, 7, 6), (6, 7, 6)),
     ("y", (5, 6, 6), (5, 8, 6)),

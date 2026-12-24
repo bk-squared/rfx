@@ -770,7 +770,7 @@ def test_issue660_single_shape_overshoot_still_warns():
     assert "geometry entries cross" not in msg, (
         f"no plural aggregate clause for a single entry; got: {msg}"
     )
-    assert "geometry inside the absorber is physically meaningless" in msg, f"the physics explanation must survive; got: {msg}"
+    assert "layers do not hold the body as drawn" in msg, f"the built-model explanation must survive; got: {msg}"
 
 
 def test_issue660_geometry_fully_inside_the_domain_stays_silent():
