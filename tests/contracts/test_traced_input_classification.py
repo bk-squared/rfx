@@ -156,7 +156,7 @@ def test_t1_every_parameter_and_value_field_has_exactly_one_state():
     counts = Counter(rows.get((o, p), rows.get((o, "*")))[0].split(":", 1)[0] for o, p in covered)
     assert len(covered) == 652
     assert counts["static"] == 92
-    assert counts["undecided"] == 465
+    assert counts["undecided"] == 464
     assert state_counts() == {state: counts[state] for state in (
         "traceable", "value_only", "static", "undecided", "no_number", "forwards")}
 

@@ -407,7 +407,7 @@ ROWS = (
     ('Simulation.forward', 'devices', 'undecided', 'step 2 decides; annotation admits a number; step 2 decides'),
     ('Simulation.forward', 'exchange_interval', 'undecided', 'step 2 decides; rules did not decide; rfx/api/_execute.py:989'),
     ('Simulation.forward', 'port_s11_freqs', 'traceable', 'jit/vmap, concrete mesh, skip_preflight=True: tests/unit/autodiff/test_measurement_traced_inputs.py::test_jit_and_vmap_over_port_bins_equal_the_concrete_bins'),
-    ('Simulation.forward', 'rlc_values_override', 'undecided', 'step 2 decides; rules did not decide; rfx/api/_execute.py:989'),
+    ('Simulation.forward', 'rlc_values_override', 'traceable', 'grad, uniform mesh, one device; an index, key or component no element reads is refused: tests/unit/autodiff/test_lumped_rlc_ad.py::test_dS11_dR_dC_ad_matches_fd, tests/contracts/test_rlc_override_applied_or_refused.py::test_unapplied_entry_is_refused_before_stepping'),
     ('Simulation.forward', 'ringdown', 'undecided', 'step 2 decides; rules did not decide; rfx/api/_execute.py:989'),
     ('Simulation.forward', 'tfsf_angle_override', 'traceable', 'grad, uniform mesh, oblique Bloch plane wave: tests/unit/autodiff/test_forward_tfsf_angle_gradient.py::test_transmission_angle_gradient_matches_jitted_gradient'),
     ('Simulation.forward', 'snapshot', 'undecided', 'step 2 decides; snapshot frame schedule is validated before stepping'),

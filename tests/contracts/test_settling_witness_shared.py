@@ -116,8 +116,12 @@ def test_two_port_drive_witnesses_tell_driven_from_passive():
     for key in ('db', 'error_per_bin', 'share_per_bin'):
         np.testing.assert_array_equal(row[key], worst[key])
         np.testing.assert_array_equal(forward_row[key], driven[key])
-        if 'per_drive' in run.settling_witness:
-            np.testing.assert_array_equal(run.settling_witness[key], worst[key])
+    top = run.settling_witness
+    if 'per_drive' in top:
+        np.testing.assert_array_equal(top['db'], worst['db'])
+        for key in ('error_per_bin', 'share_per_bin'):
+            np.testing.assert_array_equal(top[key], np.maximum.reduce([r[key] for r in top['runs']]))
+            assert np.all(top[key] >= worst[key]), key
     assert row['db'] != forward_row['db']
     witness = deepcopy(run.settling_witness)
     for holder in [witness] + [r for r in witness['runs'] if r.get('route') == 's_channels']:
