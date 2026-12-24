@@ -100,6 +100,34 @@ The estimate is multiplied by a safety factor (`plan.fit_safety_factor`,
 default 1.15) before the fit flags are set, so a plan near the limit stays
 conservative.
 
+### A gradient in lumped values alone
+
+The plan counts a traced material array unless you say otherwise. If only the
+R, L or C of `add_lumped_rlc` elements is traced, pass `design="loads"` and
+use the `checkpoint` flag the plan returns:
+
+```python
+sim.add_lumped_rlc((0.016, 0.014, 0.005), "ez", R=50.0, L=2e-9, topology="series")
+plan = sim.plan_ad_memory(n_steps=N, available_memory_gb=BUDGET_GB, design="loads")
+
+
+def load_loss(L):
+    out = sim.forward(n_steps=N, checkpoint=plan.checkpoint,
+                      rlc_values_override={0: {"L": L}})
+    return jnp.sum(out.time_series ** 2)
+
+
+print(plan.checkpoint, jax.grad(load_loss)(2e-9))
+```
+
+An inductor, or two components in series, is solved on its own edge and keeps
+almost nothing per step. A lone R or C, or R and C in parallel, is added into
+the material arrays, and its gradient keeps full fields at every step. The plan
+counts every R, L and C declared in the model as traced: one lone R or C brings
+full fields into the plan even if you trace only another element. On one
+card, two loads in 1.03 million cells over 2,000 steps took 0.13 GB for R and L
+in series without checkpointing, and 4.3 GB for a lone C with 20 segments.
+
 ## The one-call preflight
 
 `ad_memory_preflight(...)` runs the planner together with

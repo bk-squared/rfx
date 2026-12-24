@@ -120,7 +120,18 @@ def judge_realization(table, snap):
             axes = tuple(a for a in axes if a not in absorbing)
         if row.volume_miss_percent is not None or row.open_area_m2 is not None:
             centroid = False
-        if row.integral_comparison is not None:
+        extents = tuple((a, row.filled_extents_m["xyz".index(a.axis)]) for a in axes
+                        if row.filled_extents_m is not None and a.declared_span_m > 0)
+        if extents:
+            misses = tuple((a.axis, 100*(filled/a.declared_span_m-1),
+                            (filled-a.declared_span_m)/a.cell_size_m) for a, filled in extents)
+            mismatch = any(abs(percent) > 1. for _, percent, _ in misses)
+            quantity = "; ".join(f"{axis} filled extent miss {cells:+.12g} cells ({percent:+.12g} %)"
+                                 for axis, percent, cells in misses)
+            if row.volume_miss_percent is not None:
+                quantity += (f"; filled volume-equivalent length {row.volume_miss_percent:+.12g} % "
+                             "(reported only)")
+        elif row.integral_comparison is not None:
             measure, declared, realized, dimension = row.integral_comparison
             cell = sum(a.cell_size_m for a in axes)/len(axes) if axes else 1.
             percent = 100*((realized/declared)**(1/dimension)-1)
@@ -172,6 +183,11 @@ def judge_realization(table, snap):
                   if dielectric else
                   "Move the edge to a node, refine, or use rfx.mesh_edges.edge_aware_profiles "
                   "to place nodes on the drawn edges.")
+        if dielectric and not extents and row.integral_comparison is None and row.volume_miss_percent is None:
+            remedy += (" With run(subpixel_smoothing=...), the check uses each Box's filled "
+                       "extent per axis when exact dual supports or fully filled interior "
+                       "lines give separate extents. Otherwise it uses volume-equivalent "
+                       "length where a reference exists.")
         if getattr(table, "automatic_dx", None) is not None and not dielectric:
             bad_axes = {"xyz"[a] for a, m in node_misses if m.refused}
             if not plane_only and row.integral_comparison is None and row.area_miss_percent is None:

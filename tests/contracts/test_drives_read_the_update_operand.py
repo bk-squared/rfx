@@ -535,17 +535,17 @@ def test_graded_conformal_and_kottke_are_refused(entry, branch, name):
 
 
 _RADIUS_REFUSAL = (
-    'wire-port radius material records are not implemented on uniform Yee with '
-    'UPML/tensor or design-box updates; resolve the pin geometrically '
-    '(for example a coax feed or a volume wire).')
+    r'wire-port radius at port\[0\]: subpixel smoothing gives stamped ez edge '
+    r'\(\d+, \d+, \d+\) the permittivity \S+, while the radius stamp assumes the plain \S+\. '
+    r'Move the pin at least one averaging cell from the dielectric face')
 
 
 @pytest.mark.parametrize('entry', ('run', 'forward'))
 def test_wire_radius_on_a_tensor_run_is_refused(entry):
-    """The wire radius update reads no tensor: a radius on a smoothed run is refused."""
-    import re
+    """O2's sphere surface crosses the radius stencil: the smoothed operand there
+    is not the plain one the stamp assumes, so the radius is refused by name."""
     sim = _scene('wire', 'smooth', radius=1e-4)
-    with pytest.raises(NotImplementedError, match=re.escape(_RADIUS_REFUSAL)):
+    with pytest.raises(NotImplementedError, match=_RADIUS_REFUSAL):
         getattr(sim, entry)(**_entry_options('smooth', entry))
 
 

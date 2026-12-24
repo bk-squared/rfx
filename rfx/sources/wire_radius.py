@@ -146,23 +146,134 @@ def require_radius_pole_clearance(sim, grid, component, cells, *, port):
 
 @jax.tree_util.register_pytree_node_class
 class _RadiusContours(tuple):
-    """Carry stamped E-edge indices and declaration clearance with H arrays."""
+    """Carry stamped E-edge indices, declaration clearance and port owners with H arrays."""
 
     edges: tuple
     cleared: bool
+    ports: tuple
 
-    def __new__(cls, parts, edges=(), cleared=False):
+    def __new__(cls, parts, edges=(), cleared=False, ports=()):
         result = super().__new__(cls, parts)
         result.edges = edges
         result.cleared = cleared
+        result.ports = ports
         return result
 
     def tree_flatten(self):
-        return tuple(self), (self.edges, self.cleared)
+        return tuple(self), (self.edges, self.cleared, self.ports)
 
     @classmethod
     def tree_unflatten(cls, metadata, parts):
         return cls(parts, *metadata)
+
+
+def _index(cell):
+    return tuple(int(i) for i in cell)
+
+
+_PLAIN_STENCIL_REMEDY = (
+    "Move the pin at least one averaging cell from the dielectric face, "
+    "declare radius=None, or turn subpixel smoothing off.")
+
+
+def _coupled_edge(nodes, axis, cell, periodic):
+    """Read the two endpoint rows used by core.node_tensor.off_diagonal."""
+    from rfx.geometry.triplet_tensor import PAIRS
+    if nodes is None or not np.asarray(nodes.active[axis])[cell]:
+        return False
+    reverse = nodes.cross if nodes.cross_reverse is None else nodes.cross_reverse
+    for end in (0, 1):
+        node = list(cell)
+        node[axis] += end
+        if node[axis] == nodes.active[axis].shape[axis]:
+            if not periodic[axis]:
+                continue
+            node[axis] = 0
+        for pair, (a, b) in enumerate(PAIRS):
+            if axis == a:
+                row = np.asarray(nodes.cross[pair])[(end, slice(None)) + tuple(node)]
+            elif axis == b:
+                row = np.asarray(reverse[pair])[(slice(None), end) + tuple(node)]
+            else:
+                continue
+            if np.any(row != 0):
+                return True
+    return False
+
+
+def require_radius_tensor(materials, contours, *, unloaded=None):
+    """Check the volume means before loading and the finished operands at setup.
+
+    Addition can round distinct means to the same value. Only the pre-load
+    check can establish the four-ULP bound. At setup the loaded edge must
+    still lie in the rounded image of that interval.
+    """
+    components = getattr(materials, "components", None)
+    tensor = unloaded if unloaded is not None else getattr(components, "tensor", None)
+    if components is None or tensor is None:
+        return
+    if tensor.inv_eps is not None:
+        raise NotImplementedError(
+            "wire-port radius is not implemented with an inverse-permittivity operand "
+            "(subpixel_smoothing='kottke_pec' or pec_occupancy_model='kottke'): "
+            "the inverse is formed before the radius stamps, so the step would not "
+            "read them. Use subpixel_smoothing=True, radius=None, or no smoothing.")
+    if tensor.conformal_weights is not None:
+        raise NotImplementedError(
+            "wire-port radius is not implemented with conformal PEC: the conformal "
+            "update rescales the permeability on the H edges the radius stamp "
+            "writes. Turn conformal PEC off (conformal_pec and conformal domain "
+            "faces) or declare radius=None.")
+    if tensor.eps is None:
+        return
+    edges = getattr(contours, "edges", None)
+    if edges is None:
+        raise NotImplementedError(
+            "wire-port radius with a permittivity tensor needs its stamped edge "
+            "indices; rebuild the port with setup_wire_port")
+    owners: dict = {}
+    for label, owned in getattr(contours, "ports", ()):
+        for edge in owned:
+            owners.setdefault(edge, label)
+    names = ", ".join(dict.fromkeys(owners.values())) or "the wire port"
+    nodes = tensor.node_smoothing
+    with jax.ensure_compile_time_eval():
+        operands = (tensor.eps, components.eps,
+                    components.eps_lumped if unloaded is None else None,
+                    None if nodes is None else (nodes.active, nodes.cross, nodes.cross_reverse))
+        if any(is_tracer(value) for value in jax.tree.leaves(operands)):
+            raise NotImplementedError(
+                f"wire-port radius at {names}: the permittivity tensor is traced "
+                "(for example a traced eps_r under subpixel smoothing), so its stamped "
+                "edges cannot be shown to equal the plain operand the radius stamp "
+                "assumes. Declare a concrete eps_r, radius=None, or no smoothing.")
+        for axis, cell in edges:
+            if _coupled_edge(nodes, axis, cell, components.periodic):
+                raise NotImplementedError(
+                    f"wire-port radius at {owners.get((axis, cell), names)}: "
+                    f"subpixel_smoothing='full_tensor' couples stamped "
+                    f"{('ex', 'ey', 'ez')[axis]} edge {_index(cell)} to the other "
+                    "components through an interface node; the radius model is "
+                    "validated on a diagonal update. " + _PLAIN_STENCIL_REMEDY)
+        for axis, cell in edges:
+            smoothed = float(np.asarray(tensor.eps[axis])[cell])
+            plain = float(np.asarray(components.eps[axis])[cell])
+            tol = 4 * float(np.spacing(np.float32(abs(plain))))
+            if unloaded is None and components.eps_lumped[axis] is not None:
+                stamp = float(np.asarray(components.eps_lumped[axis])[cell])
+                low, high = np.asarray([plain - tol + stamp, plain + tol + stamp],
+                                       dtype=tensor.eps[axis].dtype)
+                if not low <= smoothed <= high:
+                    raise NotImplementedError(
+                        f"wire-port radius at {owners.get((axis, cell), names)}: "
+                        f"loaded {('ex', 'ey', 'ez')[axis]} edge {_index(cell)} is "
+                        "inconsistent with the radius stamp. " + _PLAIN_STENCIL_REMEDY)
+            elif not abs(smoothed - plain) <= tol:
+                raise NotImplementedError(
+                    f"wire-port radius at {owners.get((axis, cell), names)}: subpixel "
+                    f"smoothing gives stamped {('ex', 'ey', 'ez')[axis]} edge "
+                    f"{_index(cell)} the permittivity {smoothed:.9g}, while the radius "
+                    f"stamp assumes the plain {plain:.9g}. " + _PLAIN_STENCIL_REMEDY)
 
 
 def require_radius_update(materials, *, lane, unsupported=False, debye=None, lorentz=None):
@@ -172,6 +283,8 @@ def require_radius_update(materials, *, lane, unsupported=False, debye=None, lor
             f"wire-port radius material records are not implemented on {lane}; "
             "resolve the pin geometrically (for example a coax feed or a volume wire).")
     contours = getattr(materials, "mu_r_wire", None)
+    if contours is not None:
+        require_radius_tensor(materials, contours)
     if contours is None or (debye is None and lorentz is None):
         return
     terms = tuple(poles[0].beta if kind == "Debye" else poles[0].c
@@ -198,7 +311,7 @@ def require_radius_update(materials, *, lane, unsupported=False, debye=None, lor
                 "medium's ε(ω); per-pole quarter stamps are not implemented")
 
 
-def stamp_wire_radius(grid, materials, component, radius, cells, *, pole_clearance=False):
+def stamp_wire_radius(grid, materials, component, radius, cells, *, pole_clearance=False, port=None):
     """Stamp live probe edges once, before sources/coefficients are built.
 
     The transverse mesh must be locally square and uniform; spacing along
@@ -276,8 +389,9 @@ def stamp_wire_radius(grid, materials, component, radius, cells, *, pole_clearan
     eps = [e_update_material_at(materials, c, component,
             tuple(a in getattr(grid, "periodic_axes", "") for a in "xyz"), grid=grid)[0]
            - (0 if own_eps is None else own_eps[c]) for c in cells]
+    owned = set()
     for cell, eps_c in zip(cells, eps):
-        edges.add((axis, tuple(cell)))
+        owned.add((axis, tuple(cell)))
         local = []
         for t in transverse:
             i = cell[t]
@@ -308,6 +422,9 @@ def stamp_wire_radius(grid, materials, component, radius, cells, *, pole_clearan
             for offset in (-1, 1):
                 e_cell = list(cell)
                 e_cell[t] += offset
-                edges.add((axis, tuple(e_cell)))
+                owned.add((axis, tuple(e_cell)))
                 materials = stamp_lumped_eps(materials, tuple(e_cell), eps_c / 4, component)
-    return materials._replace(mu_r_wire=_RadiusContours(h_parts, tuple(sorted(edges)), cleared))
+    label = port or f"the {component} wire port at cell {_index(cells[0]) if len(cells) else ()}"
+    ports = tuple(getattr(contours, "ports", ())) + ((label, tuple(sorted(owned))),)
+    return materials._replace(mu_r_wire=_RadiusContours(
+        h_parts, tuple(sorted(edges | owned)), cleared, ports))

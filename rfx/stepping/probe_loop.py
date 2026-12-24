@@ -92,6 +92,14 @@ def make_probe_step(grid, materials, ports, driven, *, use_cpml,
 
 def resolve_extractor_axes(grid, cpml_axes):
     """The eager extractors have only the non-periodic curl operator."""
+    if getattr(grid, "dz", None) is not None:
+        from rfx.errors import RfxUnsupported
+        raise RfxUnsupported(
+            "the eager S-parameter loop (extract_s_matrix, extract_s_matrix_wire) "
+            "steps a uniform Grid only; it was given a "
+            f"{type(grid).__name__}, whose cells it would step with the scalar dx. "
+            "Declare the ports on a Simulation, which dispatches a non-uniform mesh "
+            "to the graded update.")
     from rfx.boundaries.axes import resolve_cpml_axes
     if getattr(grid, "periodic_axes", ""):
         raise NotImplementedError("the S-parameter extractors do not wrap periodic axes")

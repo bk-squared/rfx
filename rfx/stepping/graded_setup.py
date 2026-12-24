@@ -352,9 +352,9 @@ def _build_nu_scan(
     aniso_eps = tensor.eps if tensor is not None else None
     from rfx.sources.wire_radius import require_radius_update
     require_radius_update(
-        materials, lane="non-uniform Yee with tensor or design-box updates",
+        materials, lane="non-uniform Yee with design-box updates",
         debye=debye, lorentz=lorentz,
-        unsupported=(aniso_eps is not None or design_box is not None))
+        unsupported=design_box is not None)
     sources = sources or []
     if _realized.ACTIVE is not None:
         _realized.sources(grid, materials, sources, "graded.sources")

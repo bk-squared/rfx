@@ -315,6 +315,15 @@ def _build_step_setup(
     with its own driver-specific ``_StepContext`` fields before constructing
     the context.
     """
+    if getattr(grid, "dz", None) is not None:
+        from rfx.errors import RfxUnsupported
+        raise RfxUnsupported(
+            "the uniform Yee loop (rfx.run, rfx.run_until_decay and the low-level "
+            "waveguide extractors) steps a uniform Grid only; it was given a "
+            f"{type(grid).__name__}, whose cells it would step with the scalar "
+            "dx. Step a non-uniform grid with rfx.run_nonuniform for a fixed number of "
+            "steps or rfx.nonuniform.run_nonuniform_until_decay to stop on decay, or "
+            "declare it on a Simulation, which dispatches to the graded update.")
     dt = grid.dt
     dx = grid.dx
     periodic = resolve_periodic(grid, periodic)
@@ -341,10 +350,9 @@ def _build_step_setup(
     aniso_inv_eps_smooth = tensor.inv_eps_smooth if tensor else False
     from rfx.sources.wire_radius import require_radius_update
     require_radius_update(
-        materials, lane="uniform Yee with UPML/tensor or design-box updates",
+        materials, lane="uniform Yee with UPML, Kerr, higher-order or design-box updates",
         debye=debye, lorentz=lorentz,
         unsupported=(boundary == "upml"
-                     or aniso_eps is not None or aniso_inv_eps is not None
                      or stencil_order != 2 or design_box is not None
                      or design_occupancy is not None or kerr_chi3 is not None))
     cpml_axes = drop_periodic_axes(cpml_axes, periodic)
@@ -413,7 +421,7 @@ def _build_step_setup(
                                  subpixel_smoothing=subpixel_smoothing,
                                  node_smoothing=tensor is not None and tensor.node_smoothing is not None,
                                  pec_present=use_pec_edges or use_pec_occupancy,
-                                 use_upml=use_upml)
+                                 use_upml=use_upml, use_kerr=use_kerr)
 
     from rfx.boundaries.tfsf import admit_setup
     waveguide_ports = admit_setup(grid=grid, tfsf=tfsf, materials=materials, waveguide_ports=waveguide_ports,
@@ -500,6 +508,9 @@ def _build_step_setup(
         cpml_params = field_operands(cpml_params, _field_dtype)
         carry_init["cpml"] = cpml_state
     elif use_upml:
+        if use_kerr:
+            from rfx.boundaries.setup import refuse_kerr_in_upml
+            refuse_kerr_in_upml(kerr_chi3, grid, cpml_axes)
         from rfx.boundaries.upml import init_upml
         from rfx.boundaries.upml import apply_upml_e, apply_upml_h
         upml_coeffs = init_upml(grid, materials, axes=cpml_axes,

@@ -279,11 +279,8 @@ def make_uniform_step(
             frame.st, frame.design_record = design_hook(frame.st_prev_design, frame.st)
 
     def e_boundary(frame: UniformFrame):
-        """Apply nonlinear/incident E corrections and the electric absorber."""
+        """Apply incident E and the electric absorber, then solve the Kerr law for their sum."""
         if not ctx.use_fast_he:
-            if ctx.use_kerr:
-                frame.st = ctx.apply_kerr_ade(frame.st, frame.e_prev_kerr, ctx.kerr_chi3, materials.eps_r)
-
             if ctx.use_tfsf:
                 frame.st = ctx.apply_tfsf_e(frame.st, ctx.tfsf_cfg, frame.tfsf_h_state, dx, dt)
             if ctx.use_waveguide_ports:
@@ -300,6 +297,8 @@ def make_uniform_step(
                         ctx.debye_coeffs if ctx.use_debye else None,
                         ctx.lorentz_coeffs if ctx.use_lorentz else None, dt),
                     boundary=ctx.curl_boundary)
+            if ctx.use_kerr:
+                frame.st = ctx.apply_kerr_ade(frame.st, frame.e_prev_kerr, ctx.kerr_chi3, materials.eps_r)
 
     def pec(frame: UniformFrame):
         """Enforce frozen cells, realized edges and occupancy before sheets."""
@@ -390,11 +389,20 @@ def make_uniform_step(
                 frame.new_refplane_accs.append(totals)
                 frame.new_refplane_comps.append(comps)
 
+    kerr_drive_nodes = None
+    if ctx.use_kerr and drives is not None and drives.nodes:
+        from rfx.stepping.kerr import apply_at_nodes, drive_nodes
+        kerr_drive_nodes = drive_nodes(drives)
+
     def sources(frame: UniformFrame):
-        """Inject the realized electric drives into E."""
+        """Inject the realized electric drives into E, through the Kerr law where the node has one."""
         if drives is not None:
             inject = ctx.electric_injector or core_drives.inject_drives
+            before = frame.st
             frame.st = inject(frame.st, drives, frame.src_vals)
+            if kerr_drive_nodes is not None:
+                frame.st = apply_at_nodes(ctx.apply_kerr_ade, frame.st, before, ctx.kerr_chi3,
+                                          materials.eps_r, kerr_drive_nodes)
 
     from rfx.measurement.projector import port_table, project
     from rfx.measurement.time_records import uniform_specs

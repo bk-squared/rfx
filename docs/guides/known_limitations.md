@@ -309,6 +309,17 @@ The former 2.2-times advice was exceeded by the measured 16-output row (2.25 tim
 Since rfx 2.0, on a single-device graded run on a GPU, `estimate_ad_memory(..., compiled=True)` compiles the gradient program without running it and returns its device peak in `compiled_total_bytes`: 0.992 to 1.000 of the measured peak on four graded rows on two GPU models, for one compile of 9 to 31 s.
 It refuses wherever it was not measured: uniform, multi-device and subgridded runs, other backends, a preallocated GPU memory pool (`XLA_PYTHON_CLIENT_PREALLOCATE` must be "false"), design boxes, float64, warmup steps, plans that do not segment the run, and outputs other than probe and waveguide-port records.
 
+### With `boundary="upml"`, the domain faces return up to 38 % of the wave, on every mesh.
+
+Tracker: #3671
+
+The low z face returns 18 % of a normally incident wave in vacuum, 20 % in a medium of eps_r 2 and 23 % at eps_r 4 (12 layers, worst of 2 to 10 GHz; the same on 1, 0.5 and 0.25 mm cells). The low x and y layers use the same loss profile.
+The high face returns 0.04 % or less there, and `boundary="cpml"` 0.01 % or less on both.
+At 45 degrees the high face returns 17 %, and the low face 1 to 2 % or 33 to 34 % depending on the polarization. At 50 degrees the low face reaches 38 %. CPML returns 0.01 % or less at both angles (one mode between two metal walls, the same three meshes).
+There are two causes. The low layers carry their magnetic loss one cell too deep, and in every layer the field component along the face's normal is not stretched. The wave impedance is then mismatched in every cell of the layer.
+More layers help only slowly: a one-dimensional model that matches these runs gives 27, 18 and 9 % at normal incidence with 8, 12 and 24 layers. No warning is given.
+Use `boundary="cpml"`, the default.
+
 ### jax 0.11.2 and 0.12.0 run the time step slower than jax 0.10.2, on CPU at every measured size and on GPU on a large grid
 
 Tracker: #2125
@@ -653,7 +664,33 @@ the local thin-probe model, within `radius <= 0.20 * dx` and a locally uniform
 square transverse stencil and uniform spacing along the pin. Axial grading
 across the port refuses this model. It is carried by 3-D
 second-order Yee `run()` and `forward()`, on one device or several; other solvers,
-tensor/design-box updates and unsupported traced mesh metrics refuse it.
+design-box updates and unsupported traced mesh metrics refuse it.
+On one device, `subpixel_smoothing=True` and `"full_tensor"` require the
+smoothed permittivity on each pin edge and its four parallel neighbours to
+agree with the plain edge mean within 4 float32 ULP of that mean. The check
+and its diagnostic use both values before adding the quarter-area ε stamps
+or any other lumped capacitance. On an active `"full_tensor"` edge, any nonzero
+incoming cross coefficient at either endpoint is refused. A planar face with
+zero cross coefficients can pass. If the check fails, move the pin at least
+one averaging cell from the dielectric face. Smoothing a remote scatterer can
+change S11 even when the feed operands agree. The 1e-4 peak S tolerance in
+the parallel-plate comparison applies only to its uniform εr 4 domain.
+
+Graded runs and direct graded S-matrix scans accept only `False`, `True` or
+`"full_tensor"`, with or without a radius. A radius also excludes `"kottke_pec"`
+on uniform meshes because the inverse precedes the stamps, conformal PEC
+because it rescales H-edge permeability, and traced permittivity because the
+edge comparison needs concrete values.
+
+The 1 % size check uses per-axis fill for a single Box in a smoothing group
+or for separate Boxes in a nonperiodic group of disjoint Boxes. It integrates
+lines containing fully filled samples for each component. In a nonperiodic
+3-D scene with only Box dielectrics, `"full_tensor"` integrates the actual
+dual subintervals for each isolated Box, including one-cell slabs and unequal
+cell widths. When separate extents are unavailable, the check uses the
+volume-equivalent length of the shape or material union if a reference exists.
+Standalone `preflight()` checks the cell mask.
+
 Debye, Lorentz and Drude material cells may lie outside its electric stencil.
 They are refused when they reach a live pin edge, one of its four parallel
 neighbours, or a cell supplying those edges' material means: the electric

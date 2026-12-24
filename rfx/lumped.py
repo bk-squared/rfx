@@ -464,14 +464,14 @@ def build_rlc_meta(grid, spec: LumpedRLCSpec, materials, *,
         materials, (i, j, k), spec.component, dt, periodic, as_float=not traced, grid=grid)
 
     if has_inductor:
-        gamma = dt * d_par / (L * dual_area)
+        gamma = dt * d_par / dual_area / L
         dt_dx_over_L = dt * d_par / L
     else:
         gamma = 0.0
         dt_dx_over_L = 0.0
 
     if has_capacitor:
-        dt_over_C_dx = dt / (C * d_par)
+        dt_over_C_dx = dt / d_par / C
     else:
         dt_over_C_dx = 0.0
 
@@ -498,6 +498,68 @@ def _describe_spec(n, spec: LumpedRLCSpec) -> str:
     pos = ", ".join(f"{float(p):g}" for p in spec.position)
     return (f"add_lumped_rlc #{n} ({vals}, topology={spec.topology!r}, "
             f"component={spec.component!r}, position=({pos}))")
+
+
+def refuse_unapplied_rlc_override(specs, override) -> None:
+    """Refuse an ``rlc_values_override`` entry the uniform forward would not apply.
+
+    The element's topology is static: ``setup_rlc_materials`` folds R and C
+    and ``build_rlc_meta`` sets ``has_inductor`` / ``has_capacitor`` from the
+    registered floats, so a value for a component declared 0 never enters the
+    run, except R of a series element solved with its edge (``meta.R`` is a
+    term of ``z_step``). Both forward loops read ``override.get(index, {})``
+    and the keys R, L and C only, so another index or key is never read.
+    Any of these would leave the fields, and the gradient with respect to
+    that value, unchanged. ``None`` keeps the declared value. A concrete value
+    is held to the declaration's range, and is nonzero unless the declared
+    topology reads it at zero (R of a solved series element).
+    """
+    from collections.abc import Mapping
+    from numbers import Integral
+
+    if not isinstance(override, Mapping):
+        raise RfxRefusal(
+            "rlc_values_override must map a lumped RLC element index to a dict "
+            f"of 'R', 'L' or 'C' values, got {type(override).__name__}.")
+    count = len(specs)
+    for index, values in override.items():
+        if isinstance(index, bool) or not isinstance(index, Integral) or not 0 <= int(index) < count:
+            raise RfxRefusal(
+                f"rlc_values_override index {index!r} names no lumped RLC element: "
+                f"the model has {count}, indexed 0 to {count - 1} in add_lumped_rlc "
+                "order. An entry no element reads would leave the run and its "
+                "gradient unchanged.")
+        if not isinstance(values, Mapping):
+            raise RfxRefusal(
+                f"rlc_values_override[{index}] must map 'R', 'L' or 'C' to a value, "
+                f"got {type(values).__name__}.")
+        spec = specs[index]
+        solved_r = spec.topology == "series" and _series_needs_ade(spec)
+        for key, value in values.items():
+            if key not in ("R", "L", "C"):
+                raise RfxRefusal(
+                    f"rlc_values_override[{index}] key {key!r} is not 'R', 'L' or 'C'; "
+                    "the element reads only those three, so this value would leave "
+                    "the run and its gradient unchanged.")
+            if value is None:
+                continue
+            applied_at_zero = key == "R" and solved_r
+            if getattr(spec, key) == 0 and not applied_at_zero:
+                raise RfxUnsupported(
+                    f"rlc_values_override[{index}][{key!r}] sets a component that "
+                    f"{_describe_spec(index, spec)} was declared without ({key}=0). "
+                    "The element's topology is fixed when it is declared, so this "
+                    "value would not enter the run and its gradient would be 0. "
+                    f"Declare the element with a nonzero {key} to make it differentiable.")
+            if is_tracer(value):
+                continue
+            number = float(value)
+            if not math.isfinite(number) or number < 0 or (number == 0 and not applied_at_zero):
+                bound = ("non-negative" if applied_at_zero else
+                         "positive: zero would remove a component the element was declared with")
+                raise RfxRefusal(
+                    f"rlc_values_override[{index}][{key!r}] = {number:g}: the value "
+                    f"must be finite and {bound}.")
 
 
 def refuse_stacked_solved_elements(specs, metas) -> None:

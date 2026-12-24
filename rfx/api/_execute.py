@@ -73,6 +73,7 @@ class _ExecuteMixin:
 
     _dft_plane_regions: dict[str, tuple[int, int, int, int]]
     _energy_windows: list
+    _lumped_rlc: list
 
     def _resolve_field_dtype(self):
         """Resolve the requested field dtype before any allocation."""
@@ -201,15 +202,8 @@ class _ExecuteMixin:
                                                      compute_s_params)
         if self._interface_eps == "dual_average" and subpixel_smoothing:
             raise ValueError("interface_eps='dual_average' cannot combine with subpixel_smoothing")
-        if subpixel_smoothing == "kottke_pec":
-            raise NotImplementedError(
-                "subpixel_smoothing='kottke_pec' (Stage 2 unified PEC) "
-                "is not supported on the non-uniform mesh path. "
-                "Drop the dx/dy/dz profile or use the legacy "
-                "``Boundary(conformal=True)`` Stage 1 path on a "
-                "uniform mesh. Tracked at "
-                "https://github.com/bk-squared/rfx/issues."
-            )
+        from rfx.runners._smoothing_admission import _require_nonuniform_mode
+        _require_nonuniform_mode(subpixel_smoothing)
         from rfx.runners.nonuniform import run_nonuniform_path
         return run_nonuniform_path(
             self,
@@ -1196,7 +1190,12 @@ class _ExecuteMixin:
             registered floats — e.g.
             ``forward(rlc_values_override={0: {"R": R, "C": C}}, ...)`` makes R
             and C of the first RLC element differentiable.  A missing element
-            index or key falls back to the registered spec float.  ``None``
+            index or key falls back to the registered spec float.  An index no
+            element has, a key other than R, L and C, a component the element was
+            declared without (R is accepted on a series element solved with its
+            edge), and a concrete value that is negative, non-finite or zero
+            (zero is accepted only for that series R) are refused before
+            stepping.  ``None``
             (default) uses the registered floats for every element.  Only wired
             on the uniform single-device path.  NOTE: on this path a registered
             lumped RLC element now correctly affects ``forward()`` even without
@@ -1379,6 +1378,9 @@ class _ExecuteMixin:
                 "path (non-uniform / distributed forward do not process "
                 "add_lumped_rlc elements)."
             )
+        if rlc_values_override is not None:
+            from rfx.lumped import refuse_unapplied_rlc_override
+            refuse_unapplied_rlc_override(self._lumped_rlc, rlc_values_override)
 
         if (plan.lane != "fwd_uniform"
                 and any(getattr(m, "chi3", 0.0) != 0.0 for m in self._materials.values())):

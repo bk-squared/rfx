@@ -99,7 +99,8 @@ class RingdownForwardResult:
     __slots__ = ("s_params", "s_params_long", "freqs", "_channels", "_accs",
                  "_s_plain", "_status", "_consistency", "_pole_counts", "_pole_budgets",
                  "_ctx", "_report", "_poles", "_poles_long", "_pole_mask", "_pole_mask_long",
-                 "probe_spectra", "probe_spectra_long", "_cells", "_echo_index", "_coefficient_records")
+                 "probe_spectra", "probe_spectra_long", "_cells", "_echo_index", "_coefficient_records",
+                 "_channel_digest")
 
     def __init__(self, s_params, s_params_long, freqs, channels, accs, s_plain,
                  status, consistency, pole_counts, pole_budgets, ctx, *, poles=None, poles_long=None,
@@ -129,20 +130,33 @@ class RingdownForwardResult:
         self._cells = tuple(cells)
         self._echo_index = echo_index
         self._coefficient_records = coefficient_records
+        self._channel_digest = None
+
+    def _with_window_digests(self, digests):
+        import jax.numpy as jnp
+
+        if len(digests) == 2 and all(digest is not None for digest in digests):
+            self._channel_digest = jnp.stack(digests)
+        return self
 
     def tree_flatten(self):
-        return ((self.s_params, self.s_params_long, self.freqs, self._channels,
-                 self._accs, self._s_plain, self._status, self._consistency,
-                 self._pole_counts, self._pole_budgets, self.poles, self.poles_long,
-                 self.pole_mask, self.pole_mask_long, self.probe_spectra, self.probe_spectra_long,
-                 self._cells, self._echo_index, self._coefficient_records), self._ctx)
+        children = (self.s_params, self.s_params_long, self.freqs, self._channels,
+                    self._accs, self._s_plain, self._status, self._consistency,
+                    self._pole_counts, self._pole_budgets, self.poles, self.poles_long,
+                    self.pole_mask, self.pole_mask_long, self.probe_spectra, self.probe_spectra_long,
+                    self._cells, self._echo_index, self._coefficient_records)
+        digest = getattr(self, "_channel_digest", None)
+        return (children if digest is None else (*children, digest)), self._ctx
 
     @classmethod
     def tree_unflatten(cls, ctx, children):
-        return cls(*children[:10], ctx, poles=children[10], poles_long=children[11],
-                   pole_mask=children[12], pole_mask_long=children[13],
-                   probe_spectra=children[14], probe_spectra_long=children[15],
-                   cells=children[16], echo_index=children[17], coefficient_records=children[18])
+        result = cls(*children[:10], ctx, poles=children[10], poles_long=children[11],
+                     pole_mask=children[12], pole_mask_long=children[13],
+                     probe_spectra=children[14], probe_spectra_long=children[15],
+                     cells=children[16], echo_index=children[17], coefficient_records=children[18])
+        if len(children) == 20:
+            result._channel_digest = children[19]
+        return result
 
     @property
     def poles(self):

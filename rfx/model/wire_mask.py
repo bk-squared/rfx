@@ -7,6 +7,13 @@ import jax.numpy as jnp
 from rfx.core.jax_utils import is_tracer
 
 
+def is_filament(shape):
+    """A ``PolylineWire`` of radius 0: a filament whose realized edges are all of its metal."""
+    from rfx.geometry.csg import PolylineWire
+    return (isinstance(shape, PolylineWire) and not is_tracer(shape.radius)
+            and float(shape.radius) == 0.0)
+
+
 def polyline_tube_mask(points, radius, x, y, z):
     """Traced coordinates carry the run dtype, with a float32 floor."""
     r2_thresh = radius ** 2

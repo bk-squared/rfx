@@ -8,6 +8,7 @@ The bounds below come from array shapes, independently of transform helpers.
 import jax
 import jax.numpy as jnp
 import numpy as np
+import pytest
 
 from rfx.farfield import NTFFBox, NTFFData
 from rfx.grid import Grid
@@ -27,6 +28,29 @@ def _fixture(side):
     box = NTFFBox(1, side + 1, 1, side + 1, 1, side + 1,
                   jnp.asarray([20e9, 30e9, 40e9], dtype=jnp.float32))
     return faces, box, grid
+
+
+def test_farfield_cut_memory_bound():
+    """A phi cut and a theta cut have the same number of directions."""
+    with jax.default_device(jax.devices("cpu")[0]):
+        faces, box, grid = _fixture(20)
+        cut = np.radians(np.arange(360.0))
+        fixed = np.array([np.pi / 2])
+
+        def temp(theta, phi, budget):
+            def field(data):
+                return compute_far_field_jax(
+                    data, box, grid, theta, phi, max_phase_bytes=budget,
+                ).E_theta
+
+            compiled = jax.jit(field).lower(NTFFData(*faces)).compile()
+            return compiled.memory_analysis().temp_size_in_bytes
+
+        theta_cut = temp(cut, fixed, 1e6)
+        phi_cut = temp(fixed, cut, 1e6)
+        unbounded = temp(fixed, cut, float("inf"))
+        assert abs(phi_cut - theta_cut) <= max(4096, 0.05 * theta_cut)
+        assert max(phi_cut, theta_cut) < unbounded / 2
 
 
 def test_farfield_grad_memory_bound():
@@ -141,14 +165,13 @@ def test_stacked_face_inputs_are_finite_and_padded_with_zero():
             assert bool(jnp.all(w[index, :nc] > 0)), f"face {index}: real cell weight"
 
 
-def test_farfield_transform_compositions():
-    DIRECTION_CHUNK_ROWS = 3
+@pytest.mark.parametrize("capacity", [3 * 15, 2])
+def test_farfield_transform_compositions(capacity):
     with jax.default_device(jax.devices("cpu")[0]):
         faces, box, grid = _fixture(3)
         theta = jnp.linspace(0.1, 3.0, 7, dtype=jnp.float32)
         phi = jnp.linspace(0.2, 6.0, 5, dtype=jnp.float32)
-        budget = DIRECTION_CHUNK_ROWS * 3 * phi.size * 9 * PHASE_ENTRY_BYTES
-        assert theta.size % DIRECTION_CHUNK_ROWS != 0, "Direction rows must exercise partial-chunk padding"
+        budget = capacity * 9 * PHASE_ENTRY_BYTES
 
         def fields(scale, frequencies, th, ph):
             data = NTFFData(*(scale * face for face in faces))

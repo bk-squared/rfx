@@ -620,6 +620,8 @@ def run_nonuniform_path(sim, *, diagnostics=(), n_steps, compute_s_params=None, 
 
     from rfx.model.wall_loss import admit_wall_loss, build_wall_operator
     admit_wall_loss(sim, lane, smoothing=subpixel_smoothing, conformal=conformal_pec)
+    _validate_interface_eps_nu(sim, subpixel_smoothing=subpixel_smoothing,
+                               eps_override=eps_override)
     from rfx.runners._smoothing_admission import refuse_nonuniform_smoothing
     refuse_nonuniform_smoothing(sim, subpixel_smoothing=subpixel_smoothing,
         eps_override=eps_override, pec_occupancy=pec_occupancy_override)
@@ -627,8 +629,6 @@ def run_nonuniform_path(sim, *, diagnostics=(), n_steps, compute_s_params=None, 
     admit_graded_snapshot(snapshot, n_steps, until_decay=until_decay,
                           report_every=report_every, stop_fn=stop_fn,
                           checkpoint_every=checkpoint_every, n_warmup=n_warmup)
-    _validate_interface_eps_nu(sim, subpixel_smoothing=subpixel_smoothing,
-                               eps_override=eps_override)
 
     if design_box is not None:
         if sim._waveguide_ports:
@@ -749,10 +749,12 @@ def run_nonuniform_path(sim, *, diagnostics=(), n_steps, compute_s_params=None, 
                     "would get scalar eps"},
             )
         else:
+            from rfx.geometry._smoothing_refusal import refuse_unsmoothable_dielectrics
             from rfx.geometry.smoothing import (
                 smoothed_shape_pairs, warn_unextendable_shapes, warn_curved_high_contrast,
             )
             shape_eps_pairs, _unextendable = smoothed_shape_pairs(sim, grid)
+            refuse_unsmoothable_dielectrics(shape_eps_pairs)
             from rfx.model.realization_integrals import begin
             begin(sim, grid, shapes=shape_eps_pairs, smoothing=subpixel_smoothing)
             if subpixel_smoothing != "full_tensor":
@@ -781,9 +783,6 @@ def run_nonuniform_path(sim, *, diagnostics=(), n_steps, compute_s_params=None, 
                 **({"_terminal_preparation": preparation, "_terminal_owner": f"lumped_rlc[{_terminal_rlc_index}]"}
                    if preparation is not None else {}))
             materials_drive = setup_rlc_materials(grid, spec, materials_drive)
-
-    from rfx.model.tensor_operands import finish_tensor_operands
-    aniso_eps = finish_tensor_operands(materials, aniso_eps, None)
 
     from rfx.sources.port_drive import PortSourceQueue
     sources = PortSourceQueue(preparation=preparation)
@@ -888,7 +887,8 @@ def run_nonuniform_path(sim, *, diagnostics=(), n_steps, compute_s_params=None, 
     materials = with_components(materials, grid, periodic=tuple(a in grid.periodic_axes for a in "xyz"),
         debye_spec=debye_spec, lorentz_spec=lorentz_spec, field_dtype=field_dtype)
     materials = field_poles(materials, source_grid, debye_spec, lorentz_spec, field_dtype)
-    from rfx.model.tensor_operands import attach_run_tensor
+    from rfx.model.tensor_operands import attach_run_tensor, finish_tensor_operands
+    aniso_eps = finish_tensor_operands(materials, aniso_eps, None)
     materials = attach_run_tensor(materials, aniso_eps)
     sources = sources.resolve(materials)
 

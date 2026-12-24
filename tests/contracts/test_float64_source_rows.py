@@ -127,8 +127,20 @@ def test_e5_inverse_baseline(realized):
 
 
 @pytest.mark.parametrize('label', ['U-stair', 'G-stair'])
-def test_e6_staircase(realized, label):
-    rows = [(local, value) for local, value in realized(label)['_to_jax']
+def test_e6_staircase(label):
+    """A Simulation refuses smoothing for the dielectric polyline, which has
+    no SDF (#3633); the bare builder's host staircase rows stay float64."""
+    from rfx import PolylineWire
+    from rfx.errors import RfxUnsupported
+    from rfx.geometry.smoothing import compute_smoothed_eps, compute_smoothed_eps_nonuniform
+    sim, options = scene(label)
+    with pytest.raises(RfxUnsupported, match='no signed distance function'):
+        sim.run(**options)
+    grid = sim._build_realized_grid()
+    builder = compute_smoothed_eps_nonuniform if label == 'G-stair' else compute_smoothed_eps
+    with observe() as captured:
+        builder(grid, [(PolylineWire(POINTS, radius=.0021), 3.7)], dtype=jnp.float64)
+    rows = [(local, value) for local, value in captured['_to_jax']
             if local['host'] and not local['promoted']]
     assert rows, 'precondition: the dielectric polyline has no SDF'
     for local, arrays in rows:

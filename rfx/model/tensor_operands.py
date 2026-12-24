@@ -148,10 +148,12 @@ def form_tensor_operands(sim, grid, materials, *, subpixel_smoothing,
     aniso_inv_eps = None
     use_kottke_pec = (subpixel_smoothing == "kottke_pec")
     if use_kottke_pec:
+        from rfx.geometry._smoothing_refusal import refuse_unsmoothable_dielectrics
         from rfx.geometry.smoothing import (
             compute_inv_eps_tensor_diag, smoothed_shape_pairs, warn_curved_high_contrast,
         )
         shape_eps_pairs, _unextendable = smoothed_shape_pairs(sim, grid)
+        refuse_unsmoothable_dielectrics(shape_eps_pairs)
         begin(sim, grid, shapes=shape_eps_pairs)
         warn_curved_high_contrast(shape_eps_pairs, sim=sim)
         aniso_inv_eps = compute_inv_eps_tensor_diag(
@@ -168,10 +170,12 @@ def form_tensor_operands(sim, grid, materials, *, subpixel_smoothing,
             inv_zz = jnp.where(zero_inverse_on, 0.0, inv_zz)
             aniso_inv_eps = (inv_xx, inv_yy, inv_zz)
     elif subpixel_smoothing:
+        from rfx.geometry._smoothing_refusal import refuse_unsmoothable_dielectrics
         from rfx.geometry.smoothing import (
             smoothed_shape_pairs, warn_curved_high_contrast,
         )
         shape_eps_pairs, _unextendable = smoothed_shape_pairs(sim, grid)
+        refuse_unsmoothable_dielectrics(shape_eps_pairs)
         begin(sim, grid, shapes=shape_eps_pairs)
         if subpixel_smoothing != "full_tensor":
             warn_curved_high_contrast(shape_eps_pairs, sim=sim)
@@ -224,9 +228,31 @@ def finish_tensor_operands(materials, aniso_eps, conformal_weights):
             eps_ez_c = jnp.where(w_ez < 1.0, eps_ez_c, s_ez)
         aniso_eps = (eps_ex_c, eps_ey_c, eps_ez_c)
 
+    if materials.mu_r_wire is not None and aniso_eps is not None:
+        from rfx.sources.wire_radius import require_radius_tensor
+        unloaded = TensorOperands.of(aniso_eps, conformal_weights=conformal_weights,
+                                     node_smoothing=nodes)
+        require_radius_tensor(materials, materials.mu_r_wire, unloaded=unloaded)
     aniso_eps = add_lumped_eps(aniso_eps, materials.eps_r_lumped)
 
     return SmoothedEps(aniso_eps, nodes) if nodes is not None else aniso_eps
+
+
+def thin_metal_in_tensor(edge_masks, aniso_inv_eps, sheets=(), wires=(),
+                         periodic=(False, False, False)):
+    """``(edge masks, inverse permittivity)``, both holding the sheet and wire edges at zero.
+
+    For a caller that hands the kernel edge masks without the sheets and wires
+    behind them: :func:`rfx.boundaries.pec.kottke_fenced_edge_masks` then keeps an edge only where
+    the tensor is zero, and a filament has no volume the tensor could hold.
+    Without thin metal the masks are ``None`` and the tensor is returned as it is.
+    """
+    if edge_masks is None or not (sheets or wires):
+        return None, aniso_inv_eps
+    from rfx.boundaries.pec import realized_pec_edge_masks
+    owned = realized_pec_edge_masks(None, sheets=sheets, wires=wires, periodic=periodic)
+    thin = tuple(jnp.asarray(m, dtype=bool) & o for m, o in zip(edge_masks, owned))
+    return thin, tuple(jnp.where(m, jnp.zeros((), v.dtype), v) for v, m in zip(aniso_inv_eps, thin))
 
 
 def form_reference_operands(grid, materials, *, dtype, subpixel_smoothing,

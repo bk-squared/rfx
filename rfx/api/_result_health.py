@@ -2,6 +2,27 @@
 import numpy as np
 
 
+_NONFINITE_CAUSE_HINT = (
+    "the FDTD likely diverged. Common causes: dt above CFL, conformal=True "
+    "at fine dx (a known NaN), "
+    "PEC inside the CPML region, a sub-cell PEC feature, or a Kerr material "
+    "with negative chi3 driven past |E|^2 = (eps_r - 0.981) / (3 |chi3|), "
+    "or past less at its surface."
+)
+
+
+def _nonfinite_cause(result) -> str:
+    """Return the cause hint, led by the float16 range when the run stored float16 fields."""
+    ex = getattr(getattr(result, "state", None), "ex", None)
+    if getattr(ex, "dtype", None) != np.float16:
+        return _NONFINITE_CAUSE_HINT
+    return (
+        "precision='mixed' stores the fields in float16, which ends at 65,504 V/m; a point source in small "
+        "cells can pass it. Lower the source amplitude or use precision='float32'. If the fields stay below "
+        f"that, {_NONFINITE_CAUSE_HINT}"
+    )
+
+
 def _nonfinite_fields(result) -> list[tuple[str, int]]:
     """Return ``[(field_name, nonfinite_count), ...]`` for the numeric array
     observables on a ``Result`` / ``ForwardResult``.

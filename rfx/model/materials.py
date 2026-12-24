@@ -282,11 +282,14 @@ def assemble_cells(
             _pole_mask_any = (_pmask if _pole_mask_any is None
                               else (_pole_mask_any | _pmask))
         from rfx.model.realization_continuation import retain_continuation
-        retain_continuation(sim, grid, geometry_masks, eps_r, sigma, mu_r, _pole_mask_any)
-        eps_r, sigma, mu_r = extend_cpml_pad_materials(
+        retain_continuation(sim, grid, geometry_masks, eps_r, sigma, mu_r, _pole_mask_any,
+                            chi3_arr if has_kerr else None)
+        eps_r, sigma, mu_r, *kerr = extend_cpml_pad_materials(
             eps_r, sigma, mu_r, plx, phx, ply, phy, plz, phz,
-            dispersion_pole_mask=_pole_mask_any,
+            dispersion_pole_mask=_pole_mask_any, chi3=chi3_arr if has_kerr else None,
         )
+        if kerr:
+            chi3_arr = kerr[0]
 
     materials = MaterialArrays(eps_r=eps_r, sigma=sigma, mu_r=mu_r)
 

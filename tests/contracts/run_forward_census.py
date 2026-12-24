@@ -161,6 +161,17 @@ def build_p_wire_driven(path):
     return base_scene(path, source=False).add_port(SOURCE, 'ez', impedance=50., extent=.003)
 
 
+def build_p_wire_radius_smooth(path):
+    """A driven radius port beside a smoothed εr 4 Box whose faces stay off its stencil.
+
+    The port spans the two equal 0.6 mm z cells of the graded profile.
+    """
+    sim = base_scene(path, source=False)
+    sim.add_material('box', eps_r=4.)
+    sim.add(Box(BOX_LO, BOX_HI), material='box')
+    return sim.add_port((.011, .009, .0057), 'ez', impedance=50., extent=.0012, radius=1e-4)
+
+
 def build_p_wire_refplane(path):
     """One opted-in port isolates the per-cell versus whole-port S frame."""
     if path != 'uniform':
@@ -395,6 +406,7 @@ BUILDERS = {
     'PW-closed': build_pw_closed, 'P-lumped': build_p_lumped,
     'P-lumped2': build_p_lumped2, 'P-wire': build_p_wire,
     'P-wire-driven': build_p_wire_driven,
+    'P-wire-radius-smooth': build_p_wire_radius_smooth,
     'P-wire-refplane': build_p_wire_refplane,
     'P-coax': build_p_coax, 'P-msl': build_p_msl,
     'P-waveguide': build_p_waveguide, 'P-waveguide-2mode': build_p_waveguide_2mode,
@@ -937,28 +949,29 @@ def port_drive_witness_leaves(sim, run, forward):
     return tuple(leaves)
 
 
-def port_s_pair(declaration, path, *, n_steps=150):
+def port_s_pair(declaration, path, *, n_steps=150, entry_options=None):
     """Equal bin requests; run is the independent reference for measured columns.
     Independent drive solves make columns of non-excited ports run-only."""
+    options = dict(entry_options or {})
     sim = BUILDERS[declaration](path)
     RUN_ONLY_PORT_COLUMNS = tuple(k for k, port in enumerate(
         pe for pe in sim._ports if pe.impedance != 0) if not port.excite)
     if path == 'multi-device-graded' and RUN_ONLY_PORT_COLUMNS:
         with pytest.raises(NotImplementedError, match='needs a drive of its own'):
-            invoke(sim, 'run', path, n_steps, dict(compute_s_params=True))
+            invoke(sim, 'run', path, n_steps, dict(options, compute_s_params=True))
         return {'run': {'outcome': 'refused'}, 'forward': {'outcome': 'not compared'}}
-    run = invoke(sim, 'run', path, n_steps)
+    run = invoke(sim, 'run', path, n_steps, options)
     if run.s_params is None:
         freqs = np.array([2e9, 5e9, 8e9])
         explicit = invoke(sim, 'run', path, n_steps,
-                          dict(compute_s_params=True, s_param_freqs=freqs))
+                          dict(options, compute_s_params=True, s_param_freqs=freqs))
         forward = invoke(BUILDERS[declaration](path), 'forward', path, n_steps,
-                         dict(port_s11_freqs=freqs))
+                         dict(options, port_s11_freqs=freqs))
         np.testing.assert_array_equal(explicit.s_params, forward.s_params)
         assert np.asarray(explicit.s_params).tobytes() == np.asarray(forward.s_params).tobytes()
         return None
     forward = invoke(BUILDERS[declaration](path), 'forward', path, n_steps,
-                     dict(port_s11_freqs=np.asarray(run.freqs)))
+                     dict(options, port_s11_freqs=np.asarray(run.freqs)))
     expected, actual = np.asarray(run.s_params), np.asarray(forward.s_params)
     assert actual.shape == expected.shape
     np.testing.assert_array_equal(forward.freqs, run.freqs)

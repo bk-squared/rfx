@@ -311,6 +311,9 @@ print(f"|S11|^2 = {float(value):.4f}, AD dL/dR = {float(dloss_dR):.3e}, "
       f"FD dL/dR = {float(fd):.3e}")
 ```
 
+For the memory of such a gradient, plan with `design="loads"`
+([memory and speed](/rfx/run/memory-and-speed/#a-gradient-in-lumped-values-alone)).
+
 The gradient is taken at the value the element was registered with. Check that
 the loss and gradient are finite at every value you evaluate, as the `assert`
 does, and keep an optimizer's R inside a physical range (for example, optimize

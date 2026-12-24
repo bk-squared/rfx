@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import jax
 import jax.numpy as jnp
+import numpy as np
 
 
 def _index_strength(drive):
@@ -69,16 +70,20 @@ def apply_kerr_ade(state, e_prev, chi3_arr, eps_r_arr):
     facing a lower permittivity the limit is lower: the linear update divides by the mean ε_e of the four
     cells around the edge, this solve by the ε_r of one cell, and a small change sees ε_e(1 + 3χ³|E|²/ε_r).
 
-    What the absorber, an incident wave and a current source add to E in the same step comes after this
-    solve and is scaled by 1/ε_r, not by 1/(ε_r + 3χ³|E|²): exact only where χ³|E|² is small in those cells.
+    **Place in the step.** An incident wave, a waveguide port and the absorber add to E after the curl, each as
+    a change of displacement over ε_r, so the time step calls this once they have. The law keeps no state, so
+    two solves in a row equal one with the summed displacement: the sources come later and are solved again at
+    their own nodes (:func:`apply_at_nodes`). A surface-impedance sheet and a solved lumped element (a series
+    one, or a parallel one with an inductor) still act on E through the linear permittivity, and conductivity
+    is divided out before the solve as if the cell were linear.
 
     Parameters
     ----------
     state : FDTDState
-        State **after** the linear ε_r E-update (contains ``E_lin``).
+        State **after** every linear contribution to E (contains ``E_lin``).
     e_prev : tuple(jnp.ndarray, jnp.ndarray, jnp.ndarray)
-        The E-field components (ex, ey, ez) **before** the linear update (``E^n``),
-        used to reconstruct D^n and form the co-located pre-update intensity.
+        The E-field components (ex, ey, ez) **before** those contributions: ``E^n`` for the whole grid, the
+        field just before injection at the drive nodes. Used to reconstruct D and form the co-located intensity.
     chi3_arr : jnp.ndarray, shape (Nx, Ny, Nz)
         Third-order susceptibility at each cell (m^2/V^2). Zero where linear ⇒ the
         cubic reduces to E=E_lin (byte-identical).
@@ -98,3 +103,23 @@ def apply_kerr_ade(state, e_prev, chi3_arr, eps_r_arr):
     denom = eps_r_arr * (1.0 + _index_strength(drive))
 
     return state._replace(ex=dtx / denom, ey=dty / denom, ez=dtz / denom)
+
+
+def drive_nodes(drives):
+    """Each node that an electric drive writes, once, as one index array per axis."""
+    return tuple(np.unique(np.concatenate([np.stack(n) for n in drives.nodes.values()], axis=1), axis=1))
+
+
+def apply_at_nodes(solve, state, before, chi3_arr, eps_r_arr, nodes):
+    """Solve the Kerr law again at ``nodes``, for what was added to E since ``before``.
+
+    All three components of a node change, because the law couples them through |E|². A node without χ³ keeps
+    its bits.
+    """
+    chi3 = chi3_arr[nodes]
+    added = state._replace(ex=state.ex[nodes], ey=state.ey[nodes], ez=state.ez[nodes])
+    solved = solve(added, (before.ex[nodes], before.ey[nodes], before.ez[nodes]), chi3, eps_r_arr[nodes])
+    keep = lambda new, old: jnp.where(chi3 != 0, new, old).astype(old.dtype)
+    return state._replace(ex=state.ex.at[nodes].set(keep(solved.ex, added.ex)),
+                          ey=state.ey.at[nodes].set(keep(solved.ey, added.ey)),
+                          ez=state.ez.at[nodes].set(keep(solved.ez, added.ez)))

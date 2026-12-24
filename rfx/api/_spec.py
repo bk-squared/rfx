@@ -467,16 +467,7 @@ class ADCompiledMemoryCertificate(NamedTuple):
         return json.dumps(self.to_dict(), **options)
 
 
-from rfx.api._result_health import _nonfinite_fields
-
-
-_NONFINITE_CAUSE_HINT = (
-    "the FDTD likely diverged. Common causes: dt above CFL, conformal=True "
-    "at fine dx (a known NaN), "
-    "PEC inside the CPML region, a sub-cell PEC feature, or a Kerr material "
-    "with negative chi3 driven past |E|^2 = (eps_r - 0.981) / (3 |chi3|), "
-    "or past less at its surface."
-)
+from rfx.api._result_health import _nonfinite_cause, _nonfinite_fields
 
 
 def _warn_if_nonfinite_result(result, *, context: str) -> None:
@@ -490,7 +481,7 @@ def _warn_if_nonfinite_result(result, *, context: str) -> None:
     import warnings as _w
 
     _w.warn(
-        f"[{context}] result contains non-finite values in {detail} — {_NONFINITE_CAUSE_HINT}",
+        f"[{context}] result contains non-finite values in {detail} — {_nonfinite_cause(result)}",
         AccuracyWarning, stacklevel=user_stacklevel(),
     )
 
@@ -670,7 +661,7 @@ class Result(NamedTuple):
         detail = ", ".join(f"{n} ({c} value(s))" for n, c in bad)
         msg = (
             f"Result contains non-finite values in {detail} — "
-            f"{_NONFINITE_CAUSE_HINT}"
+            f"{_nonfinite_cause(self)}"
         )
         if raise_on_nonfinite:
             raise ValueError(msg)

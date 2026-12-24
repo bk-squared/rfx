@@ -56,7 +56,9 @@ def scattering_response(
     """
     from rfx.grid import Grid
     from rfx.rcs import RCSResult, ScatteringResponse
-    from rfx.measurement.farfield import compute_far_field_jax, require_box_encloses_injected_region, C0
+    from rfx.measurement.farfield import (
+        C0, _read_faces, _require_frequency_records, compute_far_field_jax,
+        require_box_encloses_injected_region)
     from rfx.sources.tfsf import tfsf_from_declaration, tfsf_injection_planes
     from rfx._internal._precision import resolve_coefficient_dtype
 
@@ -105,18 +107,26 @@ def scattering_response(
             if not len(matches):
                 raise ValueError(f"requested frequency {f} is not an NTFF bin")
             selected.append(int(matches[0]))
-        vector = incident_vector(cfg, state, n_steps, bins, grid.dt, node)[jnp.asarray(selected)]
+        indices = jnp.asarray(selected)
+        frequencies = jnp.asarray(bins[selected])
+        vector = incident_vector(cfg, state, n_steps, bins, grid.dt, node)[indices]
         e_hat = jnp.asarray(cfg.incidence["e_hat"])
         amplitude = vector @ e_hat
         if not np.all(np.isfinite(vector)) or not np.all(np.isfinite(amplitude)) or np.any(np.abs(amplitude) == 0):
             raise ValueError("zero or non-finite incident spectrum")
         residual = jnp.linalg.norm(vector - amplitude[:, None] * e_hat, axis=-1) / jnp.abs(amplitude)
-    ff = compute_far_field_jax(result.ntff_data, box, grid, theta, phi)
+    data = result.ntff_data
+    _require_frequency_records(data, bins)
+    if selected != list(range(len(bins))):
+        data = data._replace(
+            **{name: jnp.asarray(face)[indices] for name, face in _read_faces(data).items()},
+            **{f"c_{name}": None for name in ("x_lo", "x_hi", "y_lo", "y_hi", "z_lo", "z_hi")})
+        box = box._replace(freqs=frequencies)
+    ff = compute_far_field_jax(data, box, grid, theta, phi)
     th, ph = jnp.meshgrid(jnp.asarray(theta), jnp.asarray(phi), indexing="ij")
     s_hat = jnp.stack((jnp.sin(th) * jnp.cos(ph), jnp.sin(th) * jnp.sin(ph), jnp.cos(th)), axis=-1)
-    frequencies = jnp.asarray(bins)[jnp.asarray(selected)]
     factor = jnp.exp(-2j * jnp.pi * frequencies[:, None, None] / C0 * (s_hat @ jnp.asarray(x0))) / amplitude[:, None, None]
-    ft, fp = ff.E_theta[jnp.asarray(selected)] * factor, ff.E_phi[jnp.asarray(selected)] * factor
+    ft, fp = ff.E_theta * factor, ff.E_phi * factor
     power = 4 * jnp.pi * (jnp.abs(ft) ** 2 + jnp.abs(fp) ** 2)
     rcs = RCSResult(frequencies, jnp.asarray(theta), jnp.asarray(phi),
                     10 * jnp.log10(jnp.maximum(power, 1e-30)), power, None)

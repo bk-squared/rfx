@@ -273,9 +273,9 @@ def test_lowered_carry(wide):
         base, plain = scan_shapes(sim)
         sim.add_energy_windows("m", [(0, 1, None), (1, 5, None), (3, N, None)], (FILM, "block"))
         carry, lowered = scan_shapes(sim)
-        assert carry == base + Counter({(3, 7): 1 if wide else 2})
+        assert carry == base + Counter({(5, 7): 1 if wide else 2})
         extra = lowered - plain
-        assert extra[(3, 7)] == (1 if wide else 2)
+        assert extra[(5, 7)] == (1 if wide else 2)
         assert all(np.prod(shape) < np.prod(sim._build_grid().shape) for shape in extra)
 
 def test_source_on_film_and_traced_weights():

@@ -165,9 +165,11 @@ def nominal_record(sim, conductors, lane, *, compact):
         from rfx.model.realization_integrals import quantities
         mode = quantities(conductors.grid).get("smoothing", 0)
         if mode:
+            from rfx.geometry._smoothing_refusal import refuse_unsmoothable_dielectrics
             from rfx.geometry.smoothing import smoothed_shape_pairs, compute_smoothed_eps_nonuniform
             from rfx.model.realization_integrals import begin
             pairs, _ = smoothed_shape_pairs(reference, grid)
+            refuse_unsmoothable_dielectrics(pairs)
             begin(reference, grid, shapes=pairs)
             if mode == 2:
                 from rfx.model.tensor_operands import full_tensor_eps
