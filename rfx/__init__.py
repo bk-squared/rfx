@@ -107,6 +107,7 @@ from rfx.measurement.farfield import (
     compute_far_field_jax,
 )
 from rfx.current_moments import current_moment_far_field
+from rfx.measurement.port_power import port_power
 from rfx.measurement.rcs import compute_rcs
 from rfx.rcs import compute_rcs_jax, RCSResult, ScatteringResponse
 from rfx.measurement.scattering import scattering_response
@@ -285,7 +286,7 @@ __all__ = [
     "NTFFBox", "NTFFData", "FarFieldResult", "make_ntff_box",
     "compute_far_field", "compute_far_field_jax", "radiation_pattern", "directivity",
     "axial_ratio", "axial_ratio_dB", "polarization_tilt", "polarization_sense",
-    "antenna_gain", "antenna_gain_dB", "antenna_efficiency",
+    "antenna_gain", "antenna_gain_dB", "antenna_efficiency", "port_power",
     "half_power_beamwidth", "front_to_back_ratio",
     "antenna_bandwidth", "BandwidthResult", "plot_antenna_summary",
     "DesignRegion", "OptimizeResult", "optimize",

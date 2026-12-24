@@ -1,7 +1,7 @@
 """Reduce the fill fractions and open areas already formed by the solver.
 
 Equal-material unions are partitioned by their minimum signed-distance owner.
-The reduction never evaluates a shape or introduces another sampling rule.
+Exact Box supports use their dual subintervals in place of the preliminary node fill.
 """
 from typing import Any
 from weakref import ReferenceType
@@ -34,6 +34,14 @@ def begin(sim, grid, *, shapes=(), conformal_shapes=(), smoothing=None, conforma
     if smoothing is not None:
         store["smoothing"] = (2 if smoothing == "full_tensor" else 3 if smoothing == "kottke_pec"
                               else int(bool(smoothing)))
+    if shapes and store.get("smoothing") == 2:
+        from rfx.core.jax_utils import is_tracer
+        from rfx.geometry.box_content import is_exact_box
+        boxes = [shape for shape, _ in shapes]
+        if (not grid.periodic_axes and not getattr(grid, "is_2d", False)
+                and all(is_exact_box(s) for s in boxes)
+                and not any(is_tracer(x) for s in boxes for x in (*s.corner_lo, *s.corner_hi))):
+            store["exact_boxes"] = {id(s) for s in boxes if _separate_box(s, boxes)}
     owners = {id(entry.shape): i for i, entry in enumerate(section_entries(sim, grid))}
     store.setdefault("owners", {}).update({id(shape): owners[id(shape)]
         for shape in (*[s for s, _ in shapes], *conformal_shapes) if id(shape) in owners})
@@ -41,6 +49,55 @@ def begin(sim, grid, *, shapes=(), conformal_shapes=(), smoothing=None, conforma
 
 def _weights(grid, component, *, face=False):
     """Clip the primal/dual integration cells to the physical domain."""
+    x, y, z = _axis_weights(grid, component, face=face)
+    return x * y * z
+
+
+def _separate_box(shape, group):
+    """Overlapping or touching members need a union verdict."""
+    from rfx.geometry.csg import Box
+    return all(isinstance(other, Box) and any(
+        shape.corner_hi[a] < other.corner_lo[a] or other.corner_hi[a] < shape.corner_lo[a]
+        for a in range(3)) for other in group if other is not shape)
+
+
+def _box_dual_extents(grid, shape):
+    """Integrate exact Box content over the physical halves of the node supports."""
+    from rfx.geometry.cell_table.nodes import _axis_node_positions
+    extents = []
+    for a, axis in enumerate("xyz"):
+        d = np.asarray(grid.cells(a), dtype=float)
+        lo = getattr(grid, f"pad_{axis}_lo")
+        end = len(d) - 1 - getattr(grid, f"pad_{axis}_hi")
+        nodes = _axis_node_positions(d, lo)[lo:end + 1]
+        left = nodes - np.r_[0., d[lo:end]] / 2
+        right = nodes + np.r_[d[lo:end], 0.] / 2
+        inside = np.minimum(right, shape.corner_hi[a]) - np.maximum(left, shape.corner_lo[a])
+        extents.append(float(np.sum(np.maximum(inside, 0.))))
+    return tuple(extents)
+
+
+def _line_extents(fraction, axis_weights):
+    """Per-axis fill integral, averaged over the transverse samples that reach full fill.
+
+    Along each axis, every line with a fully filled sample inside the domain is
+    an interior line of the shape; its integral of f is weighted by the
+    transverse cell area of the line.
+    """
+    f = np.asarray(fraction, dtype=float)
+    extents: list[float | None] = []
+    for a, w in enumerate(axis_weights):
+        b, c = (axis_weights[k] for k in range(3) if k != a)
+        across = b * c
+        interior = np.any((f >= 1.) & (w > 0), axis=a, keepdims=True) & (across > 0)
+        area = np.where(interior, across, 0.)
+        total = float(np.sum(area))
+        extents.append(float(np.sum(np.sum(f * w, axis=a, keepdims=True) * area)) / total
+                       if total > 0 else None)
+    return tuple(extents)
+
+
+def _axis_weights(grid, component, *, face=False):
     result = []
     for a, axis in enumerate("xyz"):
         d = np.asarray(grid.cells(a), dtype=float)
@@ -56,7 +113,7 @@ def _weights(grid, component, *, face=False):
         if face and a == component:
             w = (w > 0).astype(float)
         result.append(w.reshape(tuple(len(w) if b == a else 1 for b in range(3))))
-    return result[0] * result[1] * result[2]
+    return result
 
 
 def host_owner(sdf, index=0, owner=None, union=None):
@@ -73,6 +130,7 @@ def host_owner(sdf, index=0, owner=None, union=None):
 
 def capture(grid, shapes, fraction, owner, component, *, face=False):
     from rfx.core.jax_utils import is_tracer
+    from rfx.geometry.csg import Box
     store = quantities(grid)
     if owner is None or not store or is_tracer(fraction) or any(is_tracer(grid.cells(a)) for a in range(3)):
         return
@@ -82,7 +140,8 @@ def capture(grid, shapes, fraction, owner, component, *, face=False):
     group = tuple(ids[id(s)] for s in shapes if id(s) in ids)
     for key in group:
         store.setdefault("groups", {})[key] = group
-    weights = _weights(grid, component, face=face)
+    axis_weights = _axis_weights(grid, component, face=face)
+    weights = axis_weights[0] * axis_weights[1] * axis_weights[2]
     values = np.asarray(fraction) * weights
     reference = None
     if face:
@@ -94,6 +153,16 @@ def capture(grid, shapes, fraction, owner, component, *, face=False):
         selected = np.asarray(owner) == index
         total = float(np.sum(np.where(selected, values, 0.)))
         key = ids[id(shape)]
+        if not face and isinstance(shape, Box):
+            if component == 3 and id(shape) in store.get("exact_boxes", ()):
+                extents = _box_dual_extents(grid, shape)
+                total = float(np.prod(extents))
+            elif len(shapes) == 1 or (not grid.periodic_axes and _separate_box(shape, shapes)):
+                extents = _line_extents(np.where(selected, fraction, 0.), axis_weights)
+            else:
+                extents = None
+            if extents is not None:
+                store.setdefault("extents", {}).setdefault(key, {})[component] = extents
         store.setdefault("open" if face else "filled", {}).setdefault(key, {})[component] = total
         if face and reference is not None:
             store.setdefault("drawn_open", {}).setdefault(key, {})[component] = float(
@@ -145,6 +214,12 @@ def read_rows(rows, grid, sim):
                     row = replace(row, integral_comparison=("filled volume", reference, total, 3))
                 else:
                     row = replace(row, status="not judged: no reference")
+                extents = store.get("extents", {}).get(index, {})
+                samplings = [extents[3]] if 3 in extents else [extents[c] for c in range(3) if c in extents]
+                if (row.family == "material" and samplings
+                        and all(s[a] is not None for s in samplings for a in range(3))):
+                    row = replace(row, filled_extents_m=tuple(
+                        float(np.mean([s[a] for s in samplings])) for a in range(3)))
                 row = replace(row, continued_faces=tuple(
                     f"{'xyz'[face//2]}-{'hi' if face%2 else 'lo'}" for face in
                     sorted(store.get("smoothed_continued", {}).get(index, ()))))

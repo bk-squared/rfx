@@ -100,7 +100,9 @@ def test_periodic_eager_extractors_refuse(graded, wire):
             if wire else LumpedPort(position=(.004, .003, .004), component="ez",
                                     impedance=50., excitation=GaussianPulse(f0=10e9)))
     extract = extract_s_matrix_wire if wire else extract_s_matrix
-    with pytest.raises(NotImplementedError, match="the S-parameter extractors do not wrap periodic axes"):
+    message = (r"the eager S-parameter loop \(extract_s_matrix, extract_s_matrix_wire\) steps a uniform Grid only"
+               if graded else "the S-parameter extractors do not wrap periodic axes")
+    with pytest.raises(NotImplementedError, match=message):
         extract(grid, init_materials(grid.shape), [port], jnp.array([10e9]), n_steps=4)
 
 

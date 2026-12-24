@@ -56,6 +56,14 @@ def warn_kottke_pec_volume(sim, subpixel_smoothing):
         _warned_kottke_pec.add(sim)
 
 
+def _require_nonuniform_mode(mode):
+    if not mode or mode in (True, "full_tensor"):
+        return
+    raise RfxUnsupported(
+        f"subpixel_smoothing={mode!r} is not supported on the non-uniform mesh path. "
+        "Use False, True or 'full_tensor', or drop the dx/dy/dz profile.")
+
+
 def refuse_forward_smoothing(sim, *, subpixel_smoothing,
                              eps_override, pec_occupancy, design_occupancy):
     """Admit smoothing only on forward lanes that carry the tensor."""
@@ -66,14 +74,8 @@ def refuse_forward_smoothing(sim, *, subpixel_smoothing,
     refuse_full_tensor_conformal(subpixel_smoothing, bool(faces), faces)
     if not subpixel_smoothing:
         return
-    if sim._uses_nonuniform_mesh and subpixel_smoothing == "kottke_pec":
-        raise RfxUnsupported(
-            "subpixel_smoothing='kottke_pec' (Stage 2 unified PEC) "
-            "is not supported on the non-uniform mesh path. "
-            "Drop the dx/dy/dz profile or use the legacy "
-            "``Boundary(conformal=True)`` Stage 1 path on a "
-            "uniform mesh. Tracked at "
-            "https://github.com/bk-squared/rfx/issues.")
+    if sim._uses_nonuniform_mesh:
+        _require_nonuniform_mode(subpixel_smoothing)
     refuse_smoothing_overrides(subpixel_smoothing=subpixel_smoothing,
         eps_override=eps_override, pec_occupancy=pec_occupancy,
         design_occupancy=design_occupancy)
@@ -82,5 +84,6 @@ def refuse_forward_smoothing(sim, *, subpixel_smoothing,
 def refuse_nonuniform_smoothing(sim, **options):
     """Apply the shared tensor admission and material-override fences."""
     from rfx.runners._admission import refuse_smoothing_overrides
+    _require_nonuniform_mode(options['subpixel_smoothing'])
     admit_full_tensor(sim, options['subpixel_smoothing'])
     refuse_smoothing_overrides(**options)

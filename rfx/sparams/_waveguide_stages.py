@@ -205,8 +205,10 @@ def _validate_waveguide_materials(
 
 
 def _prepare_waveguide_conductors(
-    conductors, subpixel_smoothing, conformal_weights,
+    conductors, subpixel_smoothing, conformal_weights, aniso_inv_eps, sheets, wires, periodic,
 ):
+    """Under ``kottke_pec`` the tensor holds volume metal; sheets and wires stay on their own edges."""
+    from rfx.model.tensor_operands import thin_metal_in_tensor
     from rfx.model.conductors import stepped_conductors
     conductors = stepped_conductors(conductors, conformal_operands=conformal_weights)
     _wg_pec_edge_masks = conductors.pec_edges
@@ -218,10 +220,10 @@ def _prepare_waveguide_conductors(
             "supported with subpixel_smoothing / conformal on the "
             "waveguide S-matrix method: the sheet operator "
             "assumes the plain isotropic E update at its edges.")
-    _use_kottke_pec_early = (subpixel_smoothing == "kottke_pec")
-    if _use_kottke_pec_early:
-        _wg_pec_edge_masks = None
-    return _wg_pec_edge_masks, _wg_geometry_pec_edges, _wg_sheet_ctx
+    if subpixel_smoothing == "kottke_pec":
+        _wg_pec_edge_masks, aniso_inv_eps = thin_metal_in_tensor(
+            _wg_pec_edge_masks, aniso_inv_eps, sheets, wires, periodic)
+    return _wg_pec_edge_masks, _wg_geometry_pec_edges, _wg_sheet_ctx, aniso_inv_eps
 
 
 def _prepare_waveguide_references(
