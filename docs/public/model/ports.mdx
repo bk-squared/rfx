@@ -336,12 +336,12 @@ print(np.abs(msl.S[1, 0]))     # |S21| across the band
 
 <figure data-rfx="media">
   <img src="/rfx/model/assets/ports/structure.png" loading="lazy" alt="Top view and side section of a short microstrip board inside an absorber, with a feed at each port, drawn across the trace, and a bracket for each port's probe planes between the two feeds." />
-  <figcaption>The board <code>build_microstrip_ports()</code> builds, seen from above and cut along the trace: a line drawn 18.5 mm long and 1 mm wide on 1 mm of substrate, with the substrate and the ground ending inside the domain. The feeds are at x = 16 and 28 mm, each bracket spans the x range of one port's probe planes, and the line continues past each feed to an open end.</figcaption>
+  <figcaption>Board built by <code>build_microstrip_ports()</code>, on 1 mm of substrate inside an open domain of 44 × 34 × 4 mm. (a) Top view of the board. Blue: the two feeds, with the direction each port sends its wave. The brackets mark each port's five probe planes, 5 to 8 mm from its feed, between the two feeds. (b) Section along the line. The line continues past each feed to an open end. Dimensions are in millimeters.</figcaption>
 </figure>
 
 <figure data-rfx="media">
-  <img src="/rfx/model/assets/ports/microstrip-s.png" loading="lazy" alt="S21 magnitude between −1.04 and −0.55 dB from 2 to 6 GHz, and S11 magnitude between −9.4 and −6.8 dB, highest at 4 GHz; the two highest frequencies are marked as ‘low signal’." />
-  <figcaption>|S21| and |S11| returned by this run on a single mesh, referred to 50 Ω. The open circles are the two highest frequencies, where <code>msl.reliable</code> is False.</figcaption>
+  <img src="/rfx/model/assets/ports/microstrip-s.png" loading="lazy" alt="Left: the sizes of S21 and S11 from 2 to 6 GHz, S11 largest near 4 GHz. Right: the fitted line impedance, near the closed form's 81.6 ohm at every frequency." />
+  <figcaption>Microstrip line of the drawing above, one mesh. (a) |S21| and |S11| referred to 50 Ω. The line is 82 Ω, so it reflects most where its 12 mm are a quarter wave, at 4.0 GHz. Open markers: the two highest frequencies, where <code>msl.reliable</code> is False. (b) Line impedance fitted from the fields at the probe planes over the closed form (Hammerstad and Jensen) for the drawn 1 mm width, 81.6 Ω; every marker is open here, and the same two frequencies are the unreliable ones.</figcaption>
 </figure>
 
 On this board the edge-aware mesh puts the line's last nodes 0.35 cell inside
@@ -418,7 +418,10 @@ behind its source through its reference plane, must hold one homogeneous, isotro
 medium: an empty guide, or a fill that spans it wall to wall, whose cutoff,
 propagation constant and impedance the port then uses. Anything else there
 (a partial or lossy fill, metal, a sheet, a lumped element, a design region)
-is refused; start it beyond the reference plane.
+is refused; start it beyond the reference plane. With `normalize="flux"` a loss
+before the probe plane, 10 cells inside the port by default, is reported as
+reflection: start a lossy device beyond that plane too, or set `probe_offset`
+equal to `ref_offset`.
 
 Compute the matrix with `guide.compute_waveguide_s_matrix(normalize=...)`.
 `waveform="differentiated_gaussian"` is refused on waveguide ports. The port
@@ -435,7 +438,7 @@ calibration planes and junctions.
 
 A coaxial port is used in two ways, and its arguments mean different things in each.
 
-**In `run()` and `forward()` (experimental).** `add_coaxial_port(...)` builds a coax line, matched feed, TEM drive and voltage planes in uniform single-device `run()` and `forward()`. `position` is the reference plane; `face="top"` or `"bottom"` selects the feed side and `pin_length` extends the pin toward the device. `run(compute_s_params=True, s_param_freqs=...)` and `forward(port_s11_freqs=...)` read S11 at that plane using the built line impedance, then renormalize it to `impedance`. The radii, `pin_length` and `impedance` are static declarations; PEC occupancy elsewhere can be differentiated. The coaxial calculators remain available with their own line layouts and limits.
+**In `run()` and `forward()` (experimental).** `add_coaxial_port(...)` builds a coax line, a feed with a resistive load, a TEM drive and voltage planes in uniform single-device `run()` and `forward()`. `position` is the reference plane; `face="top"` or `"bottom"` selects the feed side and `pin_length` extends the pin toward the device. `run(compute_s_params=True, s_param_freqs=...)` and `forward(port_s11_freqs=...)` read S11 at that plane using the built line impedance, then renormalize it to `impedance`. The load behind the feed reflects part of the wave (0.34 near 12 GHz on 0.5 mm cells, 0.23 on 0.25 mm): S11 is not affected, but a Q read from ringing changes with the drawn line length, so read the coupling from S11. The radii, `pin_length` and `impedance` are static declarations; PEC occupancy elsewhere can be differentiated. The coaxial calculators remain available with their own line layouts and limits.
 
 Uniform mesh, one device, one coax port and no other S-port family; face top or bottom, float32, three-dimensional second-order Yee, CPML on all six faces, no periodic axis or TF/SF. The shell needs at least one whole cell from every lateral absorber, enough axial room for the line, and an NTFF box, when declared, containing the whole port. No conformal PEC, subpixel smoothing, eps_override or sigma_override.
 

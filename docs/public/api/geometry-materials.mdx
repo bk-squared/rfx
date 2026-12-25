@@ -149,7 +149,9 @@ sim.add_thin_conductor(patch, surface_impedance_f0=3e9)
 - `surface_impedance_f0=f0` adds conductor loss as a surface resistance
   matched at `f0`. The sheet keeps exactly the same footprint, so `f0` changes
   the loss and never the geometry. Combinations the loss model does not
-  support raise.
+  support raise. The sheet has the resistance of one metal face: right for a
+  ground plane with the field on one side, but a strip reads 1.6 to 3 times the
+  loss of a copper foil. Take its loss as an upper estimate.
 - `sigma_bulk < 1e6` makes a resistive sheet whose sheet conductance is
   `sigma_bulk * thickness`.
 
