@@ -15,7 +15,8 @@ objects of the analysis functions (`FarFieldResult`, `RCSResult`).
 ## A result to work with
 
 The examples below share one small run: two lumped ports, a probe and an NTFF
-box. The mesh is coarse so the page runs quickly.
+box. The mesh is coarse so the page runs quickly, and preflight warns that the
+six-layer absorber is thin.
 
 ```python
 import numpy as np
@@ -36,7 +37,7 @@ result = sim.run(n_steps=800, compute_s_params=True)
 
 <figure data-rfx="media">
   <img src="/rfx/measure/assets/plots-and-export/structure.png" loading="lazy" alt="Top view of two ports side by side and a probe offset from them in the +y direction, inside a dashed far-field box, inside absorber." />
-  <figcaption>The shared model, cut at z = 30.75 mm, where the Ez samples of the ports and the probe sit: the ports requested at x = 28 and 32 mm are built at 28.5 and 31.5 mm. The far-field box spans 12 to 48 mm on each axis, and preflight warns that the six-layer absorber is thin.</figcaption>
+  <figcaption>Shared model, cut at z = 30.75 mm, where the Ez samples requested at 30 mm lie. The ports requested at x = 28 and 32 mm are built at 28.5 and 31.5 mm. Blue dashes: the far-field surface. Dimensions are in millimeters.</figcaption>
 </figure>
 
 ## Plots
@@ -124,8 +125,8 @@ x_m, y_m = axes.coords["x"], axes.coords["y"]     # sample positions (m)
 ```
 
 <figure data-rfx="media">
-  <img src="/rfx/measure/assets/plots-and-export/snapshot.png" loading="lazy" alt="Ez map on a dark background, where dark means zero: one bright positive cell at the centre and a few faint positive cells around it." />
-  <figcaption><code>frames[14]</code> of this run, which is Ez after step 150 (0.286 ns) in the plane z = 10.5 mm. The colour scale is linear and symmetric about zero, with limits set by the largest |Ez| in this frame.</figcaption>
+  <img src="/rfx/measure/assets/plots-and-export/snapshot.png" loading="lazy" alt="Three field maps, largest at the source, with a dark ring that moves outwards in the last two, and the same three frames along a line over the closed-form curves." />
+  <figcaption>|Ez| of the short pulse in the plane z = 10.5 mm. (a)-(c) Frames 14, 16 and 18. The dark ring in (b) and (c) is where Ez changes sign; it moves outwards. (d) The same frames along x from the source over the closed form.</figcaption>
 </figure>
 
 Use `axes.times_s` and `axes.coords` for your plot axes rather than working

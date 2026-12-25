@@ -49,12 +49,12 @@ pattern_db = radiation_pattern(ff)   # (n_freqs, n_theta, n_phi), peak = 0 dB
 
 <figure data-rfx="media">
   <img src="/rfx/measure/assets/far-field-and-rcs/structure.png" loading="lazy" alt="Section through a point source and a probe inside a square far-field box, which stays clear of the surrounding absorber." />
-  <figcaption>The model as built, cut at y = 100 mm: on each axis the box was requested from 45 to 155 mm and is built from 44 to 156 mm. The source and the probe are Ez samples, which sit half a cell above the grid node at z = 100 mm, so at z = 102 mm.</figcaption>
+  <figcaption>Model as built, cut at y = 100 mm. Blue dashes: the far-field surface, requested from 45 to 155 mm and built from 44 to 156 mm. Dimensions are in millimeters.</figcaption>
 </figure>
 
 <figure data-rfx="media">
-  <img src="/rfx/measure/assets/far-field-and-rcs/pattern.png" loading="lazy" alt="Two polar plots of the far field: two lobes with nulls along z in the x-z plane, and a circle in the x-y plane." />
-  <figcaption>The pattern this run returns at 3 GHz in two planes, in dB relative to its peak, on a radial scale that ends at −20 dB at the centre. It comes from one 4 mm mesh.</figcaption>
+  <img src="/rfx/measure/assets/far-field-and-rcs/pattern.png" loading="lazy" alt="Two polar plots. In the plane of the source the pattern has two lobes on the closed-form curve; in the plane across it the pattern is a circle." />
+  <figcaption>Far field at 3 GHz over the closed form of a short dipole, in dB below the peak; the center is −20 dB. (a) x-z plane, angle θ from z. (b) x-y plane, angle φ. One 4 mm mesh.</figcaption>
 </figure>
 
 `compute_far_field` returns a `FarFieldResult` with `E_theta`, `E_phi`,
@@ -298,6 +298,49 @@ Both helpers return a matplotlib figure for one frequency and one φ cut. See
 [Visualization & Result Analysis](/rfx/measure/plots-and-export/)
 for the other helpers.
 
+## Accuracy
+
+A current element short against the wavelength has an exact far field. A
+current I over a length l radiates the power P = η(kIl)²/(12π), in the
+pattern sin²θ: nothing along its own axis, most broadside. Every far-field
+number rfx gives, a gain, an efficiency or an RCS, is read from the same DFT
+box. The power below checks the level of the fields on that box; the pattern
+and the directivity check the shape of the transform. An RCS also rests on the
+transform's absolute level, which the comparison with Mie on this page checks.
+
+Two elements in vacuum, each driven by a current pulse, were checked against
+the closed form for a uniform current segment of the same length and moment,
+and against Meep on the same cells. The power is read as the outward flux
+through a closed box of DFT planes. The moment is the one the run actually
+carried, read back from the fields, not the one requested.
+
+- A 3 mm filament of three 1 mm edges at 9–11 GHz, in float32: within 0.61 %
+  of the closed form at all 21 frequencies, and within 0.21 % of Meep.
+- A one-cell edge element of λ/24 at 2.28–2.52 GHz, in float64: within 0.88 %
+  of the closed form at all 9 frequencies, and within 0.29 % of Meep.
+
+Both solvers read slightly above the closed form: rfx by 0.41–0.61 % and
+0.72–0.88 %, Meep by 0.28–0.41 % and 0.48–0.58 %.
+
+<figure data-rfx="media">
+  <img src="/rfx/measure/assets/far-field-and-rcs/element-structure-power.png" loading="lazy" alt="Left: the 3 mm current element inside the box of recording planes. Right: radiated power from 9 to 11 GHz, with rfx and Meep on the closed-form curve." />
+  <figcaption>The 3 mm current element. (a) Section through the element, with dimensions in millimeters. (b) Radiated power computed with the closed form, Meep, and rfx.</figcaption>
+</figure>
+
+The filament's pattern at 10 GHz, from rfx's far-field transform, follows the
+closed form for a uniform segment, sin²θ·[sin(½kl·cosθ)/(½kl·cosθ)]², to
+0.30 % of the peak. At this length that closed form differs from sin²θ by
+0.99 % of the peak. The directivity rfx integrates from its own pattern is
+1.811 dBi, against 1.789 dBi from the closed form.
+
+<figure data-rfx="media">
+  <img src="/rfx/measure/assets/far-field-and-rcs/element-pattern.png" loading="lazy" alt="Polar plot with two lobes, zero along the element and largest broadside. rfx's points lie on the closed-form curve." />
+  <figcaption>E-plane pattern of the 3 mm element at 10 GHz, normalized to its peak.</figcaption>
+</figure>
+
+Each case uses one mesh, and both were measured with scripts that are not
+part of this repository.
+
 ## Limits
 
 - **Pattern changes when you run longer** → the record was cut. The
@@ -331,8 +374,10 @@ for the other helpers.
   20 cells per wavelength and 0.09 rad at 40, falling as the square of the
   cell size. Keep the box close to the scatterer, refine until the forward
   phase converges, or multiply by exp(+j(k_num − k)·L).
-- **RCS of a new target** → only the monostatic sphere case is checked
-  against Mie. Run your own convergence study and compare with a reference.
+- **RCS of a new target** → the checks against Mie here cover one staircased
+  PEC sphere and one polarization, backscatter and the two principal cuts; a conformal PEC sphere off the mesh nodes is on the
+  [Conductors](/rfx/model/conductors/#accuracy) page. Run your own
+  convergence study and compare with a reference.
 - **Oblique incidence refuses your setup** → it needs `polarization="ez"`, a
   uniform grid, a z-invariant target and `ntff_offset <= tfsf_margin - 2`.
 - **Reporting an RCS** → state the incident direction, polarization,

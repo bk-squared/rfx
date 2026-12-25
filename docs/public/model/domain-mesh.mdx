@@ -126,7 +126,7 @@ print(report.format())
 
 <figure data-rfx="media">
   <img src="/rfx/model/assets/domain-mesh/structure.png" loading="lazy" alt="Section through a wide substrate on a ground plane inside absorber, with horizontal z mesh lines that crowd together at the substrate and spread out in the air." />
-  <figcaption>The model this code builds, cut at y = 40 mm, with its z node lines: six cells fill the substrate from z = 20 to 21.6 mm, and the cells grow in the air on both sides. The figure shows the ground between its declared edges, 80 mm apart, and its last nodes lie 0.35 cell inside each edge.</figcaption>
+  <figcaption>Model this code builds, cut at y = 40 mm. (a) Section with its z node lines. (b) Close-up of the marked part: six cells across the 1.6 mm substrate, growing in the air on both sides. The ground and the substrate are drawn between their declared edges; the ground's last nodes and the substrate's side faces lie 0.35 cell inside them. Dimensions are in millimeters.</figcaption>
 </figure>
 
 `domain[2] = 0` tells rfx to use `sum(dz_profile)` as the height. A positive
@@ -304,6 +304,38 @@ print(f"{mesh_report.cell_savings_factor:.1f}x fewer cells than uniform-fine")
 finest cell size of the profile.
 
 These are planning numbers. They say nothing about accuracy.
+
+## Checked against a closed form
+
+An air-filled PEC cavity, 40 × 35 mm on 1 mm cells in x and y, is graded in
+z: 1 mm cells with a 2 mm band of 0.25 mm cells in the middle (4:1), smoothed
+to a step ratio of at most 1.3. A Gaussian pulse on Ez at a quarter of the
+height excites it. Its TM111 mode varies as cos(πz/d) along the height, so
+the wave crosses the fine band and the graded steps, and its frequency,
+(c/2)·√((1/a)² + (1/b)² + (1/d)²), depends on the height d. If the graded
+update gave the wave a wrong speed in the fine or the stepped cells, this
+resonance would move. Every frequency you read on a mesh graded around a
+thin layer passes through such cells.
+
+Against the closed form for the realized height (d = 41.375 mm, the sum of
+the profile), the run reads 6.7444 GHz against 6.7461 GHz, 0.025 % low. A
+profile with two such fine bands separated by coarse cells (d = 41.749 mm)
+reads 6.7271 GHz against 6.7287 GHz, 0.024 % low. This is one mesh: it
+checks the graded update, not convergence. Test:
+`tests/oracle/test_nonuniform_cavity_accuracy.py`.
+
+<figure data-rfx="media">
+  <img src="/rfx/model/assets/domain-mesh/cavity-structure.png" loading="lazy" alt="Two sections of the cavity with every mesh line drawn: one fine band in the middle of the height, and two fine bands." />
+  <figcaption>Section y = b/3 of the PEC cavity with the mesh as built. (a) One fine band. (b) Two fine bands. The probe is at y = 2b/3 and is projected onto the section.</figcaption>
+</figure>
+
+<figure data-rfx="media">
+  <img src="/rfx/model/assets/domain-mesh/cavity-agreement.png" loading="lazy" alt="Ez along the height for both meshes. rfx's points, one per cell, lie on the cosine of the closed form through the fine bands." />
+  <figcaption>Ez of the TM111 mode along the height at the center of the cavity. (a) One fine band. (b) Two fine bands.</figcaption>
+</figure>
+
+At every cell the field is within 0.04 % of its peak of cos(πz/d), and it does
+not bend where the cell size changes.
 
 ## What runs on a graded mesh
 

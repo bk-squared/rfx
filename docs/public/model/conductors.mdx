@@ -133,12 +133,31 @@ normal to the sheet):
 | `sigma_bulk < 1e6` (resistive film, ink) | lossy sheet with conductivity `sigma_bulk * thickness / d`, preserving the sheet resistance 1/(σ·t) |
 | `surface_impedance_f0=f0` | resistive sheet with Rs = √(π f0 μ0 / σ_bulk), same footprint and edges as the PEC sheet |
 
+Rs is the resistance of one metal face. A real strip carries current on both
+faces, and its thickness spreads the current at its edges, so a strip declared
+with `surface_impedance_f0` reads too much conductor loss on any mesh: 1.6 to 3
+times that of a 17.5 or 35 µm copper foil on three microstrips calculated at 10
+and 20 GHz. Take its loss as an upper estimate. On a ground plane with the field
+on one side, Rs is right.
+
+The strip's loss also depends on where its drawn edge lies on the mesh, because
+the outermost row of grid edges conducts over half of its cell or over all of
+it, not over the drawn width. On an `edge_aware_profiles` mesh the loss of gold
+strips with 8 and 16 cells across read 20 to 22 % too low against the converged
+loss of the same sheet; with the drawn edges on the mesh lines it read 8 to 24 %
+too high. The strip's impedance on the edge-aware mesh is not affected. Take the
+loss of a line from a closed form or a measurement.
+
 A lossy film covers the squares the grid draws in its node plane (the cell
-faces in that plane) whose centres lie inside its drawing. It gets no edge
-offset: its edges are the sides of those squares, and a film whose squares
-miss its drawn area by more than 1 % in equivalent length is
+faces in that plane) whose centres lie inside its drawing. A film whose
+squares miss its drawn area by more than 1 % in equivalent length is
 refused (see [Inputs rfx refuses](#inputs-rfx-refuses)) unless
-`snap="declared"`. A gap drawn between two lossy films on one plane stays open
+`snap="declared"`. That check compares the area only. Where the film's current
+ends at an edge, as on a resistive patch, a film of low sheet resistance acts
+about 0.4 cell longer than drawn, as a metal sheet does, and no message says
+so: the reflection dip of a square film of 10 or 35 ohm per square reads about
+7 % low with 12 cells across it, 3.5 % with 24 and 1.8 % with 48. Refine the
+in-plane mesh until the result settles. A gap drawn between two lossy films on one plane stays open
 at any width, as between metal sheets: where both films reach the same row of
 cells along the gap, the film that covers less of that row gives it up, so the
 gap is solved at least one cell wide. When the cell widths or the film
@@ -292,11 +311,11 @@ board.fidelity_report()
 
 <figure data-rfx="media">
   <img src="/rfx/model/assets/conductors/board.png" loading="lazy" alt="Section through a board inside absorber: a thin foil on the bottom face of a laminate layer, reaching very slightly past the laminate at both ends." />
-  <figcaption>The board this code builds, cut at y = 19.97 mm: the laminate fills z = 3.935 to 4.722 mm, and the foil lies on the node plane at the laminate's bottom face. The foil's last nodes are on the laminate's end faces, and the figure draws the foil where preflight predicts its edges, 0.35 cell (0.069 mm) beyond them; on a dielectric face, as here, that offset has not been measured.</figcaption>
+  <figcaption>Board this code builds, cut at y = 19.97 mm. (a) The laminate, 0.787 mm thick, with the foil on its bottom face. (b) The right end with the 0.197 mm mesh. The foil's last node lies on the laminate's end face; the foil is drawn to where preflight predicts its edge, 0.35 cell (0.069 mm) further out. On a dielectric face, as here, that offset has not been measured. Dimensions are in millimeters.</figcaption>
 </figure>
 
 `fidelity_report()` lists no findings. Preflight predicts the foil 0.14 mm (0.47 %)
-longer than drawn on each in-plane axis, inside its 1 % limit. The z rows read:
+longer than declared on each in-plane axis, inside its 1 % limit. The z rows read:
 
 ```text
   geometry[0] 'rogers4003c'
@@ -418,6 +437,87 @@ The solver paths refuse what they do not implement:
   transmits and absorbs 0.25, 0.25 and 0.5 of a normally incident wave at
   8–12 GHz, within 0.001 of the closed form for an ideal resistive sheet
   (`tests/oracle/test_sheet_film_rta_analytic.py`).
+
+### A resistive disk under an oblique plane wave
+
+A free-standing, zero-thickness disk of 500 Ω/sq, radius 2λ (60 mm), is lit
+by a TM plane wave at 30° and 10 GHz. The sheet carries the current
+J = E_tan/R that the tangential field drives through it. Far from the rim it
+carries what an infinite sheet of the same R would,
+J/H_inc = 2η cosθ/(2R + η cosθ) = 0.492. Waves diffracted at the rim cross
+the disk and ripple the current about that value; just inside the rim they
+add in phase and the current peaks, and across the rim it falls. This current
+is what a resistive card or an absorber is for: it sets what the sheet
+absorbs and what it scatters.
+
+The reference is openEMS given the same discrete sheet. Each solver
+normalises the current by its own incident field, and the half-covered rim
+edges carry 1000 Ω in both. Along the cut through the centre, rfx is within
+0.14 % of openEMS inside the disk and 0.16 % near the rim on λ/20 cells, and
+within 0.10 % and 0.08 % on λ/40 cells. The outermost edge cells, where the
+current falls, differ by at most 0.22 % and 0.07 %. That is two meshes, and
+the agreement improves with the cell. Both solvers have the same staircased
+rim, so this checks the sheet itself, not how well the rim stands for a circle:
+check the absorption of a curved film on three meshes. It was measured with
+scripts that are not part of this repository.
+
+<figure data-rfx="media">
+  <img src="/rfx/model/assets/conductors/disk-structure.png" loading="lazy" alt="A flat disk of 60 mm radius seen from the front, and from the side with the plane wave arriving at 30 degrees." />
+  <figcaption>Resistive disk under oblique plane-wave incidence. (a) Front view, with the radius in millimeters. (b) Side view.</figcaption>
+</figure>
+
+<figure data-rfx="media">
+  <img src="/rfx/model/assets/conductors/disk-cut.png" loading="lazy" alt="Current over the incident field along the diameter. rfx's points lie on the openEMS curve, which ripples about the dashed infinite-sheet value and falls at both rims." />
+  <figcaption>Current along the diameter computed with openEMS and rfx. The dashed line is the current on an infinite sheet.</figcaption>
+</figure>
+
+<figure data-rfx="media">
+  <img src="/rfx/model/assets/conductors/disk-map.png" loading="lazy" alt="Map of the size of the current over the whole disk, with arcs of the diffracted waves." />
+  <figcaption>Magnitude of the current on the disk computed with rfx.</figcaption>
+</figure>
+
+### A PEC sphere off the mesh nodes
+
+A PEC sphere of radius 9.1 mm, its centre off the mesh nodes so that its
+surface cuts the cells at every angle, is lit by a plane wave at 8–12 GHz
+(ka = 1.5–2.3) and run with `conformal_pec=True`. Its backscatter is the sum
+of the reflection from its front and the creeping wave that travels around
+its back. Where the two arrive out of phase, near 9.1 GHz here, the
+backscatter dips. Its extinction cross-section, the power it takes out of the
+incident wave, grows with its size. The Mie series gives both exactly, so the
+two curves check whether conformal PEC puts a curved surface at its true
+radius between the nodes: a radius read too large shows as extinction read
+high.
+
+Against the Mie series at 21 frequencies on 0.75, 0.5 and 0.375 mm cells, rfx
+follows the backscatter dip on every mesh, within 0.510, 0.345 and 0.265 dB.
+It reads extinction above Mie at every frequency, by at most 0.151, 0.102 and
+0.078 dB. Both errors fall first order with the cell, as stated under
+[Curved metal](#curved-metal). Read from its extinction, the sphere is about
+0.19 cell too large in radius on every mesh. This was measured with scripts
+that are not part of this repository.
+
+<figure data-rfx="media">
+  <img src="/rfx/model/assets/conductors/sphere-structure.png" loading="lazy" alt="A sphere of 9.1 mm radius under a plane wave, and a close-up of its surface cutting the cells of the mesh." />
+  <figcaption>PEC sphere under plane-wave incidence. (a) Geometry, with the radius in millimeters. (b) Part of the surface on the 0.75 mm mesh.</figcaption>
+</figure>
+
+<figure data-rfx="media">
+  <img src="/rfx/model/assets/conductors/sphere-agreement.png" loading="lazy" alt="Extinction and backscatter of the sphere from 8 to 12 GHz. rfx's extinction lies just above the Mie curve. Its backscatter follows the Mie curve through the dip near 9.1 GHz." />
+  <figcaption>Scattering by the PEC sphere computed with the Mie series and rfx. (a) Extinction. (b) Backscatter.</figcaption>
+</figure>
+
+The surface treatment decides how far to trust this. With rfx's default
+staircase surface on the same 0.375 mm cells, the sphere's extinction reads
+0.73 cell too large in radius. Backscatter is off by up to 1.27 dB instead of
+0.27 dB, extinction by up to 0.29 dB instead of 0.08 dB, and the dip lies at
+8.95 GHz, against 9.10 GHz with the conformal surface and 9.14 GHz in the Mie
+series. This comparison was made on one mesh.
+
+<figure data-rfx="media">
+  <img src="/rfx/model/assets/conductors/sphere-surface.png" loading="lazy" alt="Backscatter from 8 to 12 GHz. The conformal sphere's circles lie on the Mie curve; the staircase sphere's triangles are shifted to lower frequency and lie up to 1.3 dB away." />
+  <figcaption>Backscatter of the PEC sphere on the 0.375 mm mesh with the conformal and the staircase surface.</figcaption>
+</figure>
 
 ## See also
 
