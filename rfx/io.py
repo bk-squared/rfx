@@ -963,8 +963,9 @@ def save_far_field(path: str | Path, ff_result: FarFieldResult, metadata: Mappin
         f.create_dataset("theta", data=np.asarray(ff_result.theta))
         f.create_dataset("phi", data=np.asarray(ff_result.phi))
         f.create_dataset("freqs", data=np.asarray(ff_result.freqs))
-        if ff_result.array_lobes is not None:
-            for name, values in ff_result.array_lobes._asdict().items():
+        lobes = getattr(ff_result, "array_lobes", None)
+        if lobes is not None:
+            for name, values in lobes._asdict().items():
                 f.create_dataset(f"array_lobes_{name}", data=np.asarray(values))
 
         E_th = np.asarray(ff_result.E_theta)

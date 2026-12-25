@@ -190,8 +190,8 @@ def build_simulation(case: CaseSpec, geo: dict, *, snap: str | None = None) -> S
 
 
 
-    from rfx.microstrip import _open_end_extension
-    stub_m = geo["port_margin"] + _open_end_extension(geo["w_m"], sub.h_sub_m, geo["eps_eff"])
+    from rfx.preflight.line_stub import open_end_extension
+    stub_m = geo["port_margin"] + open_end_extension(geo["w_m"], sub.h_sub_m, geo["eps_eff"])
     fq = C0 / (4 * stub_m * np.sqrt(geo["eps_eff"]))
     first_order = max(1, 2 * int(np.ceil((band.freq_lo_hz / 1.5 / fq - 1) / 2)) + 1)
     trim = geo["port_margin"] if first_order * fq <= 1.5 * band.freq_hi_hz else 0.0

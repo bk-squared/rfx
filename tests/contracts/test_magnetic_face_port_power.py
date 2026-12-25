@@ -39,9 +39,9 @@ def _mixed_scene(wire):
                          x='cpml', y=Boundary('pmc', 'cpml'), z=Boundary('pec', 'cpml')))
     sim.add_material('substrate', eps_r=3.)
     sim.add(Box((0., 0., 0.), (.024, .016, .002)), material='substrate')
-    sim.add(Box((0., (7 - .35) * .001, .002), (.014, (9 + .35) * .001, .002)), material='pec')
+    sim.add(Box((0., 0., .002), (.014, (1 + .35) * .001, .002)), material='pec')
     sim.add_port((.008, .00049, 0.), 'ez', extent=.002 if wire else None)
-    sim.add_msl_port(position=(.014, .008, 0.), width=.002, height=.002,
+    sim.add_msl_port(position=(.014, 0., 0.), width=.002, height=.002,
                      direction='-x', impedance=50., n_probe_offset=3, n_probe_spacing=2)
     return sim
 
@@ -68,7 +68,7 @@ def test_mixed_flux_refuses_before_monitor_or_step(monkeypatch, wire):
     from rfx.diagnostic_records import Diagnostic
     prior = Diagnostic('contract.preflight', 'advisory', 'port 0', 'Prior observation', {})
     monkeypatch.setattr(sim, '_auto_preflight', lambda **kw: SimpleNamespace(diagnostics=(prior,)))
-    with pytest.raises(ValueError, match='port 0.*magnetic face y_lo') as caught:
+    with pytest.raises(ValueError, match="MSL port 'msl_0' is centred on a magnetic face") as caught:
         sim.compute_mixed_s_matrix(freqs=np.array([8e9, 10e9]), n_steps=4,
                                    skip_preflight=False, magnitude_channel='flux')
     assert caught.value.diagnostics[0] == prior
