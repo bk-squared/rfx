@@ -11,6 +11,256 @@ This page summarizes user-visible changes: what moved, and what to change in
 your scripts. The repository's `CHANGELOG.md` has the full detail, including
 the measurements behind each entry.
 
+## v2.3.1 — December 26, 2026
+
+2.3.1 corrects results. Run a model again if it has one of these:
+
+- **A Kerr material** (`chi3`). Each step now solves the material's cubic (#3667),
+  with CPML, the incident wave and `add_source` included (#3670). In the
+  strong-field examples the old phase shift reached 1.84 times the converged one,
+  and a current sheet drove a field 43 % too strong on 0.25 mm cells.
+  Conductivity, impedance sheets and solved lumped elements still use the linear
+  update. For a negative `chi3`, check the stability limit in
+  [Geometry and materials](/rfx/api/geometry-materials/) even if the run stays finite.
+- **`add_polarized_source`** (#3661) with a circular preset or complex weights, and
+  with `"slant45"` or a real pair given a `ModulatedGaussian`. The circular presets
+  were linear at `f0`. Toward +z, `"rhcp"` and `"circular"` now use `(1, -1j)` and
+  `"lhcp"` uses `(1, 1j)`. Custom weights set the relative amplitude and phase. Real
+  pairs now keep the waveform you supplied.
+- **Thin PEC metal with `"kottke_pec"`** (#3650).
+  `compute_waveguide_s_matrix` ignored sheets from `add_pinned_sheet`, and
+  a PEC `PolylineWire` of zero radius could have gaps or a feed gap one cell too
+  short. Metal in `port_reference_sims` is not part of this correction.
+- **PEC or PMC faces on a graded mesh** (#3223). The declared faces are now kept
+  in films, flux monitors, wall masks and multi-device runs.
+- **Zero-thickness conductors drawn as a `Cylinder`, an imported mesh or a custom
+  shape** (#3206). An axial `Cylinder` and an imported sheet now need the whole
+  tangential edge inside the outline, as `Box` sheets already did. For a custom
+  mask rfx checks both ends and the middle of the edge.
+- **A PEC `Cylinder` that ends flush on a PEC or PMC wall, or slightly past it, with
+  conformal PEC** (#3194). In a test cavity its resonance read 0.9 to 1.7 % low.
+- **Smoothed dielectric faces that lie on a sample plane** (#3521). Symmetric
+  structures are now smoothed symmetrically.
+- **Filled guides in `solve_waveguide_modes`** (#3151). For relative permittivity 4,
+  the propagation constant became real at a quarter of the vacuum cutoff instead of
+  at half.
+- **Coaxial ports** (#3326). The measurement planes now start where the higher modes
+  have decayed, not at a fixed number of cells. On fine meshes the old planes stood
+  inside that decay: in a closed lossless cavity |S11|, which is 1, read up to 5.2 on
+  0.5 mm cells and 696 on 0.25 mm. The line must be longer for it. With the default
+  radii and `freq_max=10e9` it needs 46 mm on 0.5 mm cells and 44 mm on 0.25 mm, where
+  2.3.0 took 33.5 and 17.75 mm; a higher `freq_min` shortens it. Set
+  `layout_tolerance` on the port; a value given to the calculator must match it.
+  Check the default sweep when `freq_min` is at least 60 % of `freq_max`.
+- **`extract_fresnel_from_planes` where some cells were dark** (#3367). Cells below
+  1e-12 of the peak incident power in the band no longer count. With 60 % dark
+  cells the example changed from 0 to 0.3. An empty band or a dark plane raises
+  `ValueError`.
+- **S-parameters completed with `ringdown=`** (#3174, #3645). In a long record that rfx
+  thins out before the fit, the tail now comes from the same filtered signal as the
+  poles. A weak channel that carries another channel's rounding no longer shifts the
+  poles. Settling verdicts can change too.
+- **An exported openEMS script** (#3658). At some cell sizes openEMS dropped metal
+  that sits on a mesh line, up to a whole ground plane. Export the script again
+  before you rerun it.
+
+`run()` and `forward()` now compensate rounding in port spectra (#3198). In the
+float32 cases measured, the largest change in S was 3.13e-7.
+
+Some requests are now refused by name instead of giving a wrong or incomplete
+result. They are listed under "Refused requests" below.
+
+### Added
+
+- **Realized gain and radiation efficiency from a lumped or wire port** (#3675).
+  Attach `meter = rfx.port_power(sim, port=0)` last, before the run. For one driven
+  antenna, `p = meter(result, ff.freqs)` gives powers in watts, and
+  `rfx.antenna_gain(ff, input_power=p.available)` the realized gain and
+  `rfx.antenna_efficiency(ff, p.accepted)` the radiation efficiency. Across the
+  −10 dB band of a probe-fed patch they agree with openEMS within 0.22 dB and
+  0.006. To compare meshes, declare `radius` on the wire feed (it needs `extent`).
+- **Stored energy and Ohmic loss over step windows in one run** (#3607, #3673).
+  Declare them with `Simulation.add_energy_windows` for a run of fixed length and
+  read `result.energy_windows[name].stored` in joules and `.loss[label]` in watts.
+- **`scattering_response`: the complex far-field amplitude of a closed
+  total-field box at any incidence** (#3235). It is referred to a phase centre you
+  choose, and `jax.jvp` through `forward(eps_override=...)` gives its permittivity
+  derivative.
+- **Conductor loss in lumped and wire S-matrix scans on one device** (#3324).
+  The scans accept `add_wall_loss(...)`. The surface resistance stays at its
+  value at `f0`, and `wall_loss_band_centre_rs` reports how far that is from the
+  resistance at the band ends.
+- **Lumped-port contact check** (#3193). For a one-cell lumped port,
+  `Simulation.port_terminal_readback()` shows which PEC edges or walls touch each
+  terminal. Preflight warns about missing or uncertain contact. The check is advisory.
+- **More control over edge-aware meshes.** `min_cell` bounds the smallest cell
+  (#3362). `uniform_blocks` keeps a run of equal cells whole, for example around a
+  wire port (#3643). Use either `min_cell` or `uniform_blocks` in one call, even if they
+  apply to different axes.
+- **`SnapshotSpec(start_step=...)`** keeps the frames of the global interval after
+  that completed step (#3222).
+- **Traced radiated power and directivity on graded meshes** (#3270), from
+  face-centre far fields, with a fixed topology and a pinned `dt` on one device. The
+  gain helpers built on NumPy still refuse traced input.
+- **`rfx.ringdown.identification_record(result)`** (#3674) returns what pole
+  identification read from one concrete `run()` or `forward()` with `ringdown=`: the
+  series at its original rate (`.series`) and the final windows (`.windows`). For
+  `forward()`, only the callback windows are verified.
+- **`undamped_poles` in the settling report** (#3304) lists tones whose decay the
+  record cannot resolve. Such a tone can make a gradient drift with record length
+  even when the settling check passes.
+- **`richardson_extrapolation(return_diagnostics=True)`** reports how the order was
+  chosen (#3148).
+- **`design="loads"` in the memory planners** (#3663) counts a gradient in lumped R,
+  L and C alone. For a series R–L load without checkpointing the old plan read
+  65 GB where the measured peak was 0.13 GB. A lone R or C still keeps full fields.
+
+### Changed
+
+- **`gradient_record_length_witness` judges every parameter leaf** (#3459). A 5 %
+  change in one of 1000 comparable elements used to pass a 1 % limit and now fails.
+  The check on the whole gradient stays. The longer record must be 1.5 to 2 times
+  the first one.
+- **`validate_port_smatrix` checks simultaneous drives** (#3369). A matrix whose
+  largest singular value exceeds `passivity_limit + passivity_tol` fails even when
+  each column alone passes. Use `check_passivity=False` to skip the check.
+- **Settling checks and pole identification.** A weak channel no longer fills the
+  identification with another channel's rounding (#3645). For decimated records a
+  joint fit of the filtered record completes the signal for the poles kept, and a
+  separate fit of the raw window measures the growing poles that were discarded
+  (#3174). A slow pole alone no longer prevents a verdict (#3309). `run()` and
+  `forward()` apply the same memory limit to both fits (#3335).
+- **`echo_delay_bound(sim=)`** covers PEC sheets and wires, and is refused inside
+  `jax.jit`; read `result.settling_echo_bound` there. A bound that is NaN gives an
+  undetermined verdict (#3439).
+- **`compute_floquet_s_params` states that its record end cannot be judged**
+  (#3461), in `tail_status` and `tail_reason`. Its S-parameters are unchanged. The two
+  new fields are text, so under `jax.jit` or `jax.vmap` return the numeric entries
+  only.
+- **The waveguide absorber advisory counts cells** (#3301) on the absorbing faces
+  along the guide's axis. It warns below 8 graded cells and no longer asks for half a guide wavelength.
+- **Preflight wording for bodies at the absorber** (#3651, #3644). The report says
+  what the absorber continues beyond its face, and a face one rounding step past
+  the domain no longer warns. A node-aligned body one cell thick on a graded axis
+  no longer reads as thinner than a cell (#3642).
+- **Known limit: `boundary="upml"` can return up to 38 % of the wave** (#3674). With
+  12 layers its low z face returned 18 to 23 % at normal incidence and up to 38 % at
+  50° on the meshes tested. Use `boundary="cpml"`, at most 0.01 % in those tests.
+  The UPML itself is unchanged; the fix is tracked in #3671.
+- **Known limit: lumped parts and ports beside a curved dielectric with
+  `subpixel_smoothing="full_tensor"`** (#3773, #3774, #3775). A capacitor, resistor or
+  inductor on an edge at the surface can make the field grow without a source, and
+  S21 and S12 of ports there differ. Nothing warns. 2.3.0 does the same. Use
+  `subpixel_smoothing=True`, or keep parts, ports and current sources two cells away from
+  the curved surface. A model with only `Box` shapes is not affected.
+
+- **Shorter documentation.** First Run now opens Quick Start. Both patch tutorials
+  are in Patch Antenna Design. The three teaching-film pages and the second lens
+  design have been removed. Their scripts remain in the repository.
+- **Seven accuracy examples** compare rfx with a closed form or another solver on the
+  same axes, on the pages for [benchmarks](/rfx/guide/benchmarks/),
+  [validation](/rfx/guide/validation/), [conductors](/rfx/model/conductors/),
+  [mesh](/rfx/model/domain-mesh/), [materials](/rfx/model/materials/) and
+  [far field](/rfx/measure/far-field-and-rcs/).
+- **Known limits now stated.** [Known limitations](/rfx/support/known-limitations/)
+  has about 80 new entries. Each names the case, what comes out wrong and a way
+  around it if there is one. Four of them: a strip with `surface_impedance_f0` reads 1.6 to 3
+  times the loss of a copper foil (#3676) and can conduct over another width than
+  drawn (#3677). A film of low sheet resistance acts about 0.4 cell longer at each
+  edge where its current ends (#3678). The load inside `add_coaxial_port()`
+  reflects, so read a coupling from S11 and not from the ring-down (#3680).
+
+### Fixed
+
+- **Gradients.** The derivative in L or series C of a solved lumped element stays
+  finite for larger objectives in raw field units (#3662). A waveguide pulse in float16 no longer
+  gives NaN with a one-entry incident table (#3546).
+- **float32 runs with JAX x64 enabled** keep Debye and Lorentz polarization in
+  float32 on every path (#3282, #3307, #3320). The graded Debye-only and Lorentz
+  test traces agree between one and two CPU devices (#3334, #3394).
+- **Wire ports with a radius run with subpixel smoothing** (#3675). On one device,
+  `run()` and `forward()` accept a wire `radius` with smoothing set to `True` or
+  `"full_tensor"` when the pin and its four parallel neighbours keep their plain edge
+  permittivity and no cross term enters an active edge. Keep the pin at least one
+  averaging cell from a dielectric interface. See
+  [Lumped and wire ports](/rfx/model/ports/#lumped-and-wire-ports).
+- **Host and device memory.** Geometry reports with many sheets (#3196), smoothing
+  setup (#3509), energy windows (#3673) and far-field cuts along phi (#3558) need
+  much less. On a box of 3.27 million cells with 192 sheets, `preflight()` went
+  from 9.38 GiB to 0.65 GiB.
+- **Warnings that were missing or misleading.** Graded `forward()` warns on NaN and
+  Inf in probe samples or S-parameters when it runs eagerly (#3352). On a uniform
+  mesh with `precision="mixed"`, the warning for non-finite values names the float16
+  limit of 65,504 V/m (#3674): reduce the source amplitude or use
+  `precision="float32"`. Coaxial and Floquet drives are recognised (#3219), and
+  warnings point to the calling line (#3527, #3530).
+- **Failed saves leave the earlier file intact** for results, checkpoints, datasets,
+  far fields, VTK, PNG, JSON and CSV files (#3127, #3502, #3510, #3586, #3613,
+  #3620, #3622). A save needs write access to the folder and room for both copies.
+- **Timeouts reach the caller** instead of being reported as another problem (#3422,
+  #3425, #3438, #3440, #3443, #3444, #3446, #3447, #3457, #3474, #3485).
+- **`rfx-diagnose` runs without JAX** (#3348) and separates a broken optional
+  package from a missing one (#3423).
+- **A failed property read is reported** by result exports, port validation and
+  geometry exports (#3570, #3538, #3550, #3604).
+- **Reports.** `fidelity_report(sim, print_report=True)` no longer stops at a sheet that
+  is not a `Box` (#3292). Far-field preflight accepts integer frequencies above
+  2.1 GHz (#3175).
+- **Small metrics and saved intervals.** `convergence_study` no longer reads a very
+  small metric as flat, and `load_snapshots` returns the saved interval (#3355).
+- **Type annotations** cover more grid, shape and port helpers (#3526, #3541, #3543,
+  #3544, #3596, #3601, #3603, #3610, #3618).
+- **Documentation** states that sheets with surface impedance and microstrip ports run
+  on several devices (#3207), that lumped and wire S scans run on graded meshes on one
+  device with an explicit `n_steps` (#3501), and that current sources take a current moment in A·m (#3315).
+
+### Refused requests
+
+Most of these used to run and return a wrong or incomplete result.
+
+- **Smoothing a dielectric shape without a signed distance**: `MeshShape`, `Via`,
+  `PolylineWire`, `CurvedPatch` or a custom one (#3633). Use
+  `subpixel_smoothing=False`, or a `Box`, `Sphere` or `Cylinder`.
+- **A coaxial line too short for its planes, or S11 bins outside `freq_min` to
+  `freq_max`** (#3326). `freq_min` is `freq_max / 10` unless you set it. If the
+  line is too short, lengthen it by the length the message gives, or raise `freq_min`.
+  For a bin below `freq_min`, set a lower `freq_min`; the line may then have to be
+  longer. A bin where the line's wave does not propagate returns NaN.
+- **Material outside the total-field box** of a closed-box plane wave (#3646). Keep
+  every object inside the box and clear of its faces.
+- **A Kerr material that reaches or ends on a UPML face, or a traced `chi3` with
+  UPML** (#3670). Use CPML. Under an oblique Bloch plane wave, use normal incidence
+  or remove the Kerr term.
+- **`add_polarized_source` with other than two weights, or a phase shift with a
+  waveform that has no carrier** (#3661). For a phase shift omit the waveform or pass
+  `ModulatedGaussian` or `CWSource`.
+- **A graded grid in the low-level uniform functions** (#3475), and a uniform grid
+  in the low-level graded ones (#3481).
+- **PEC and PMC on one face, or either on a periodic axis, in `make_nonuniform_grid`**
+  (#3223).
+- **`"kottke_pec"` on a graded mesh in lumped and wire S-matrix scans** (#3675). It
+  ran as diagonal smoothing. Use `False`, `True` or `"full_tensor"`.
+- **A different S-parameter record length on graded multi-device runs** (#3400). Set
+  `n_steps` to the length you want and omit `s_param_n_steps`, or set both equal.
+- **`rlc_values_override` entries that match no declared component** (#3571), are
+  negative or not finite, or are a zero that would remove the component. A zero R
+  stays valid in a solved series element.
+- **A nonzero `theta_deg` or `phi_deg` in the low-level `inject_floquet_source`**
+  (#3367). Simulation ports are unchanged.
+- **Traced frequencies in `add_current_moment_monitor`** (#3212).
+- **An AD memory certificate whose scope or signature data cannot be read** (#3503,
+  #3515).
+- **Points of a `PolylineWire` or corners of a `MeshShape` bounding box without three
+  coordinates** (#3542, #3600).
+- **A drive whose end cannot be read**, also when a continuous drive stands beside it in
+  a decay run (#3398).
+- **Material arrays in `solve_waveguide_modes` that are not uniform, real, finite and
+  positive** (#3151).
+- **Contradictory input files**: unknown Touchstone options, conflicting counts or
+  port orders (#3512, #3514, #3539), repeated headers among the material CSV columns the reader uses (#3533) and
+  repeated driven ports in V/I replay (#3534).
+- **Exports and plots with mismatched data** (#3569, #3577, #3602, #3626, #3628).
+
 ## v2.3.0 — December 7, 2026
 
 2.3 moves results for float64 runs, which now build material coefficients, grid

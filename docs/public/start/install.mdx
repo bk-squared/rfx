@@ -8,8 +8,8 @@ sidebar:
 ## Install
 
 rfx needs Python 3.11 or newer. The PyPI package is `rfx-fdtd`, and the import
-name is `rfx`. Version 2.3.0 is on PyPI and is published as a
-[GitHub release](https://github.com/bk-squared/rfx/releases/tag/v2.3.0).
+name is `rfx`. Version 2.3.1 is on PyPI and is published as a
+[GitHub release](https://github.com/bk-squared/rfx/releases/tag/v2.3.1).
 
 In a fresh Python environment, run
 
@@ -24,24 +24,25 @@ To upgrade it, even if you installed it in editable mode, run
 pip install --upgrade rfx-fdtd
 ```
 
-If your editable checkout already reports 2.3.0, pip can keep it even with
-`--upgrade`. [Check which copy Python imports](#check-the-install).
+If `python -m pip show rfx-fdtd` already lists version 2.3.1 for your editable
+install, pip can keep that checkout even with `--upgrade`. From an empty directory
+outside the checkout, [check the version and file Python imports](#check-the-install).
 
-You can also install 2.3.0 from its GitHub tag with
-`pip install "git+https://github.com/bk-squared/rfx.git@v2.3.0"`.
+You can also install 2.3.1 from its GitHub tag with
+`pip install "git+https://github.com/bk-squared/rfx.git@v2.3.1"`.
 
-These pages describe rfx 2.3.0 (the 2.x release line).
+These pages describe rfx 2.3.1 (the 2.x release line).
 rfx 1.x (1.7.0 on PyPI) stays installable as
 `pip install "rfx-fdtd<2"`; these pages do not describe it.
 
 pip installs JAX and jaxlib (CPU), NumPy, SciPy, matplotlib, h5py and PyYAML.
-rfx 2.3.0 requires JAX and jaxlib versions of at least 0.10.2 and below
+rfx 2.3.1 requires JAX and jaxlib versions of at least 0.10.2 and below
 0.11.2. In a fresh environment, pip selects 0.11.1 on Python 3.12 or newer
 and 0.10.2 on Python 3.11.
 
 When you upgrade rfx, pip can keep compatible versions of JAX and jaxlib.
 On Python 3.12, for example, both can stay at 0.10.2. If both are at
-0.12.1, pip must replace them to meet the 2.3.0 requirements.
+0.12.1, pip must replace them to meet the 2.3.1 requirements.
 Check the versions with `rfx-diagnose`. If jaxlib is below 0.11.1, see the
 [CPU limitation for traced full-tensor builds](https://github.com/bk-squared/rfx/blob/main/docs/guides/known_limitations.md#traced-full-tensor-cpu-builds-on-older-jaxlib-issue-pieces-serially).
 
@@ -70,10 +71,10 @@ Replace `<extra>` below with `optimization`, `visualization`, `cad`,
 pip install "rfx-fdtd[<extra>]"
 ```
 
-To use the development tools with the 2.3.0 release, check out `v2.3.0`:
+To use the development tools with the 2.3.1 release, check out `v2.3.1`:
 
 ```bash
-git clone --branch v2.3.0 https://github.com/bk-squared/rfx.git
+git clone --branch v2.3.1 https://github.com/bk-squared/rfx.git
 cd rfx
 pip install -e ".[dev]"
 ```
@@ -100,14 +101,18 @@ python -c "import rfx; print(rfx.__version__, rfx.__file__)"
 Compare the version and file printed by Python with the `import rfx` line
 from `rfx-diagnose`. Both should point to the same installation.
 
-The PyPI wheel and an editable checkout can both report 2.3.0. For the
+If rfx cannot import, `rfx-diagnose` reports the failure and exits with status 1.
+For optax, streamlit, pandas and pillow, an absent package is INFO, and a failed
+import or version lookup of an installed one is WARN.
+
+The PyPI wheel and an editable checkout can both report 2.3.1. For the
 wheel, look for `site-packages/rfx/__init__.py` in your environment.
 If `rfx.__file__` points to `rfx/__init__.py` directly under the checkout
 root, Python is using your local source.
 
 `rfx-diagnose` prints a PASS / WARN / FAIL line for Python, rfx, the JAX backend and
-devices, and core dependencies. It reports optax, streamlit, pandas and
-pillow on `INFO` lines, then runs a tiny FDTD simulation.
+devices, and core dependencies. It then runs a tiny FDTD
+simulation.
 
 Exit code 0 means all critical checks passed. Optional packages can still
 be missing. For example, the diagnostic does not check the CAD dependencies.
@@ -138,7 +143,7 @@ the scoped block.
 ## Development install
 
 To work on rfx itself, clone `main`, the development branch. It can be ahead of
-2.3.0, the release these pages describe.
+2.3.1, the release these pages describe.
 
 ```bash
 git clone https://github.com/bk-squared/rfx.git

@@ -8,7 +8,7 @@
 
 See waves propagate, measure a component's response, and differentiate a design objective.
 Start with the [documentation and examples](https://remilab.ai/rfx/).
-The published guides cover rfx 2.3.0. If you already have rfx installed,
+The published guides cover rfx 2.3.1. If you already have rfx installed,
 [check which version and file Python imports](https://remilab.ai/rfx/start/install/#check-the-install).
 
 | You want to… | Start here |
@@ -19,10 +19,10 @@ The published guides cover rfx 2.3.0. If you already have rfx installed,
 | Use rfx with a coding assistant | [Machine-readable documentation](https://remilab.ai/rfx/llms.txt) |
 | Check whether a result is supported | [Support matrix](https://github.com/bk-squared/rfx/blob/main/docs/guides/support_matrix.md) · [S-parameter limits](https://github.com/bk-squared/rfx/blob/main/docs/guides/support_matrix.md#s-parameters) · [known limitations](https://github.com/bk-squared/rfx/blob/main/docs/guides/known_limitations.md) |
 
-## Release status: 2.3.0
+## Release status: 2.3.1
 
-rfx 2.3.0 is the current release, on PyPI as `rfx-fdtd` and as a
-[GitHub release](https://github.com/bk-squared/rfx/releases/tag/v2.3.0).
+rfx 2.3.1 is the current release, on PyPI as `rfx-fdtd` and as a
+[GitHub release](https://github.com/bk-squared/rfx/releases/tag/v2.3.1).
 What the 2.x release line changes for a user:
 
 - **An input a solver path does not implement is refused, never dropped.** If `run()`,
@@ -63,8 +63,8 @@ To update it, run
 pip install --upgrade rfx-fdtd
 ```
 
-You can also install 2.3.0 from its GitHub tag with
-`pip install "git+https://github.com/bk-squared/rfx.git@v2.3.0"`.
+You can also install 2.3.1 from its GitHub tag with
+`pip install "git+https://github.com/bk-squared/rfx.git@v2.3.1"`.
 
 For NVIDIA GPU execution with CUDA 12, use a compatible JAX/CUDA installation:
 
