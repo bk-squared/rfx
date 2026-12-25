@@ -18,8 +18,6 @@ from scipy.sparse.linalg import ArpackError, eigsh
 from rfx.model.waveguide_modes import _te_mode_profiles, _tm_mode_profiles
 from rfx.sources.waveguide_port import cutoff_frequency, C0_LOCAL
 
-_ZERO_MODE_MAX_EIGENVALUE = 1e-6
-
 
 class WaveguideMode(NamedTuple):
     """A single waveguide eigenmode on the cross-section grid.
@@ -408,7 +406,13 @@ def _numerical_modes(a: float, b: float, dx: float,
                      eps_cross: np.ndarray | None,
                      mu_cross: np.ndarray | None,
                      ) -> list[WaveguideMode]:
-    """Both scalar operators give lambda = kc²/eps_r for a uniform fill."""
+    """Both scalar operators give lambda = kc²/eps_r for a uniform fill.
+
+    The Neumann null field is constant. Positive TE modes are orthogonal
+    to it. Keep vectors closer to that orthogonal subspace than to the
+    constants, independent of the guide size and eigenvalue roundoff.
+    The Dirichlet TM problem has no such null field.
+    """
     ny = max(1, int(round(a / dx)))
     nz = max(1, int(round(b / dx)))
     dy = a / ny
@@ -435,7 +439,10 @@ def _numerical_modes(a: float, b: float, dx: float,
                 f"k={count}: {exc}"
             ) from exc
 
-        valid = values > _ZERO_MODE_MAX_EIGENVALUE
+        valid = values > 0
+        if family == "TE":
+            constant_energy = vectors.sum(axis=0)**2 / vectors.shape[0]
+            valid &= 2 * constant_energy < np.sum(vectors**2, axis=0)
         profiles = _scalar_eigenmodes_to_vector(
             values[valid], vectors[:, valid], ny, nz, dy, dz, family, a, b
         )

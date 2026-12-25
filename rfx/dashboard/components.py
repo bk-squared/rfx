@@ -270,7 +270,7 @@ def display_smith_chart(s11: np.ndarray, freqs: np.ndarray) -> None:
         import matplotlib
         matplotlib.use("Agg")
         from rfx.smith import plot_smith
-        fig = plot_smith(s11, freqs)
+        fig = plot_smith(s11, freqs).figure
         st.pyplot(fig)
         import matplotlib.pyplot as plt
         plt.close(fig)
@@ -347,12 +347,20 @@ def display_time_series(time_series: np.ndarray, dt: float, components=None) -> 
             st.line_chart(df)
 
 
-def export_touchstone(s_params: np.ndarray, freqs: np.ndarray) -> bytes:
-    """Generate Touchstone file content as bytes for download."""
+def export_touchstone(s_params: np.ndarray, freqs: np.ndarray, port_z0) -> bytes:
+    """Generate Touchstone file content as bytes for download.
+
+    ``port_z0`` holds the reference impedance (ohm) of each port. Ports that
+    share one give a Touchstone 1.0 file, different ones a 2.0 file with
+    ``[Reference]``.
+    """
     import tempfile
     from pathlib import Path
 
     n_ports = s_params.shape[0]
+    port_z0 = np.asarray(port_z0, dtype=float).reshape(-1)
+    if port_z0.size != n_ports:
+        raise ValueError(f"port_z0 holds {port_z0.size} reference impedances for {n_ports} ports.")
     suffix = f".s{n_ports}p"
 
     with tempfile.NamedTemporaryFile(suffix=suffix, delete=False) as tmp:
@@ -360,7 +368,10 @@ def export_touchstone(s_params: np.ndarray, freqs: np.ndarray) -> bytes:
 
     try:
         from rfx.io import write_touchstone
-        write_touchstone(tmp_path, s_params, freqs)
+        if np.all(port_z0 == port_z0[0]):
+            write_touchstone(tmp_path, s_params, freqs, z0=float(port_z0[0]))
+        else:
+            write_touchstone(tmp_path, s_params, freqs, version="2.0", port_z0=port_z0)
         return tmp_path.read_bytes()
     finally:
         tmp_path.unlink(missing_ok=True)

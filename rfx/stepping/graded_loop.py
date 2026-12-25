@@ -66,6 +66,7 @@ def run_nonuniform(
     pec_occupancy: jax.Array | None = None,
     pinned_sheet_layout: tuple[tuple[int, PinnedSheet, tuple[jax.Array, jax.Array]], ...] | None = None,
     sources: list = None,
+    mag_sources: list | None = None,
     probes: list = None,
     wire_ports: list = None,
     s_param_freqs: ArrayLike | None = None,
@@ -124,7 +125,7 @@ def run_nonuniform(
     loop = prepare_loop(
         grid, materials, n_steps, snapshot=snapshot, cpml_axes=cpml_axes, pec_mask=pec_mask,
         pec_sheets=pec_sheets, pec_wires=pec_wires, pec_edge_masks=pec_edge_masks,
-        pec_occupancy=pec_occupancy, pinned_sheet_layout=pinned_sheet_layout, sources=sources,
+        pec_occupancy=pec_occupancy, pinned_sheet_layout=pinned_sheet_layout, sources=sources, mag_sources=mag_sources,
         probes=probes, wire_ports=wire_ports, s_param_freqs=s_param_freqs, debye=debye,
         lorentz=lorentz, pec_faces=pec_faces, pmc_faces=pmc_faces, dft_planes=dft_planes,
         rlc_metas=rlc_metas, rlc_states=rlc_states, ntff_box=ntff_box, ntff_data=ntff_data,
@@ -171,6 +172,7 @@ def prepare_loop(
     pec_occupancy: jax.Array | None = None,
     pinned_sheet_layout: tuple[tuple[int, PinnedSheet, tuple[jax.Array, jax.Array]], ...] | None = None,
     sources: list | None = None,
+    mag_sources: list | None = None,
     probes: list | None = None,
     wire_ports: list | None = None,
     s_param_freqs: ArrayLike | None = None,
@@ -216,7 +218,7 @@ def prepare_loop(
         pec_edge_masks=pec_edge_masks,
         pec_occupancy=pec_occupancy,
         pinned_sheet_layout=pinned_sheet_layout,
-        sources=sources,
+        sources=sources, mag_sources=mag_sources,
         probes=probes,
         wire_ports=wire_ports,
         s_param_freqs=s_param_freqs,
@@ -353,6 +355,7 @@ def run_nonuniform_until_decay(
     pec_occupancy=None,
     pinned_sheet_layout=None,
     sources: list = None,
+    mag_sources: list | None = None,
     probes: list = None,
     wire_ports: list = None,
     s_param_freqs=None,
@@ -449,7 +452,7 @@ def run_nonuniform_until_decay(
         pec_edge_masks=pec_edge_masks,
         pec_occupancy=pec_occupancy,
         pinned_sheet_layout=pinned_sheet_layout,
-        sources=sources,
+        sources=sources, mag_sources=mag_sources,
         probes=probes,
         wire_ports=wire_ports,
         s_param_freqs=s_param_freqs,
@@ -510,7 +513,7 @@ def run_nonuniform_until_decay(
     energy_stop, energy = make_decay_stop(
         measurement_grid, materials, dt=measurement_grid.dt, thr=decay_by, min_steps=min_steps, interval=check_interval,
         consecutive=decay_energy_consecutive, n_end=n_end, criterion=not use_flux_stop, echo_bound=echo_bound, debye=debye, lorentz=lorentz,
-        rows=True, max_steps=max_steps, sources=sources, tfsf=tfsf, absorbing=bool(absorbing),
+        rows=True, max_steps=max_steps, sources=sources, mag_sources=mag_sources, tfsf=tfsf, absorbing=bool(absorbing),
         waveguide_ports=waveguide_ports, side_step=(lambda c, xs, inv: _stop_side_step(c, xs, inv)[0],
                                                     lambda n: one_step_xs(n, src_waveforms), inv_args))
     stop_rule = energy_stop
@@ -519,7 +522,7 @@ def run_nonuniform_until_decay(
             measurement_grid, materials=materials, dt=measurement_grid.dt,
             thr=decay_by, min_steps=min_steps, interval=check_interval,
             max_steps=max_steps, consecutive=decay_energy_consecutive,
-            env_checks=flux_env_checks, n_end=n_end, sources=sources,
+            env_checks=flux_env_checks, n_end=n_end, sources=sources, mag_sources=mag_sources,
             echo_bound=echo_bound, debye=debye, lorentz=lorentz,
             tfsf=tfsf, waveguide_ports=waveguide_ports)
     materials = materials._replace(

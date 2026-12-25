@@ -74,9 +74,9 @@ def test_code_completeness():
     found = {code for _, _, code in sites} - OUTSIDE_GENERAL.keys()
     assert found <= CODE_SCOPE.keys(), sorted(found - CODE_SCOPE.keys())
     assert CODE_SCOPE.keys() <= found, sorted(CODE_SCOPE.keys() - found)
-    assert len(CODE_SCOPE) == 107
+    assert len(CODE_SCOPE) == 110
     assert {scope: list(CODE_SCOPE.values()).count(scope) for scope in set(CODE_SCOPE.values())} == {
-        'object': 77, 'place': 2, 'model': 26, 'mixed': 2}
+        'object': 80, 'place': 2, 'model': 26, 'mixed': 2}
 
 
 def check_report(sim, report, *, unavailable_labels=None):
@@ -137,7 +137,8 @@ SCENES = {
                                         'realization': [('geometry[0]',)]},
     'guards_upml_refinement': {},
     'nu_source_on_graded_node': {'source_on_graded_node': [('port[0]',)]},
-    'nu_thin_conductor_graded_node': {'thin_conductor_graded_node': [('thin_conductor[0]',)]},
+    'nu_thin_conductor_graded_node': {'thin_conductor_graded_node': [('thin_conductor[0]',)],
+                                      'sheet_effective_size': [('thin_conductor[0]',)]},
     'nu_wire_port_on_graded_node': {'wire_port_on_graded_node': [('port[0]',)] * 2,
                                    'lumped.terminal_missing_contact': [('port[0]',)]},
     'nu_grading_beyond_cap': {},
@@ -245,6 +246,16 @@ def test_volume_sheet_edge_mismatch_subjects():
     findings = report.by_code('volume_sheet_edge_mismatch')
     assert len(findings) == 2
     assert all(i.subjects == ('geometry[0]', 'thin_conductor[0]') for i in findings)
+
+
+def test_film_edge_loss_subjects():
+    from rfx import Cylinder, Simulation
+    sim = Simulation(4e9, (.020, .020, .010), dx=.0005, boundary='pec', snap='declared')
+    sim.add_thin_conductor(Cylinder((.010, .010, .005), .004, 0.), sigma_bulk=1 / (150 * 1e-5), thickness=1e-5)
+    report = sim.preflight(check_ntff=False, check_resolution=False)
+    check_report(sim, report)
+    finding, = report.by_code('film_edge_loss')
+    assert finding.subjects == ('thin_conductor[0]',)
 
 
 def test_thin_absorber_region_one_face():
@@ -875,6 +886,33 @@ def test_ntff_nearest_owner_is_port():
     check_report(sim, report)
     assert [(i.severity, i.subjects) for i in report.by_code('ntff_near_field')] == [
         ('warning', ('port[0]', 'ntff'))]
+
+
+def test_a_body_beyond_the_far_field_box_is_named_with_the_box():
+    from rfx import Box, Simulation
+    sim = Simulation(10e9, (.06,) * 3, dx=.002, boundary='cpml', cpml_layers=8)
+    sim.add_material('board', eps_r=2.2)
+    sim.add(Box((.02, .02, .028), (.056, .04, .032)), material='board')
+    sim.add_source((.03, .03, .04), 'ez')
+    sim.add_ntff_box((.01,) * 3, (.05,) * 3)
+    report = sim.preflight()
+    check_report(sim, report)
+    assert [(i.severity, i.subjects) for i in report.by_code('ntff_body_outside')] == [
+        ('warning', ('geometry[0]', 'ntff'))]
+
+
+def test_a_body_past_the_far_field_box_in_a_periodic_cell_is_named_with_the_box():
+    from rfx import Box, Simulation
+    sim = Simulation(10e9, (.06, .03, .03), dx=.002, cpml_layers=8,
+                     boundary={'x': 'cpml', 'y': 'periodic', 'z': 'periodic'})
+    sim.add_material('board', eps_r=2.2)
+    sim.add(Box((.028, .004, .01), (.032, .028, .02)), material='board')
+    sim.add_source((.03, .014, .014), 'ez')
+    sim.add_ntff_box((.01, .006, .0), (.05, .024, .03))
+    report = sim.preflight()
+    check_report(sim, report)
+    assert [(i.severity, i.subjects) for i in report.by_code('ntff_cell_cut')] == [
+        ('warning', ('geometry[0]', 'ntff'))]
 
 
 def test_thickness_nearest_dielectric_is_second():

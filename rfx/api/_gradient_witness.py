@@ -91,19 +91,23 @@ def conductivity_gradient_record(design_sigma, sigma_override, design_eps, n_ste
         return ()
     sigma = design_sigma if design_sigma is not None else sigma_override
     components = sigma if isinstance(sigma, tuple) else (sigma,)
-    record_time, definition = (None if dt is None else n_steps * dt), X_PER_CELL
-    if record_time is None:
+    definition = X_PER_CELL
+    if dt is None:
         record_time = x_min = "not available (no time step)"
-    elif any(is_tracer(component) for component in components) or is_tracer(design_eps):
-        x_min = "not evaluated (traced)"
-    elif design_eps is None:
-        x_min = "not evaluated (no permittivity)"
-    elif len(components) == 1 and np.shape(components[0]) == np.shape(design_eps):
-        x_min = float(record_time * np.min(np.asarray(components[0]) / np.asarray(design_eps)) / EPS_0)
+    elif is_tracer(dt):
+        record_time = x_min = "not evaluated (traced)"
     else:
-        definition = X_LOWER_BOUND
-        x_min = float(record_time * min(float(np.min(np.asarray(component))) for component in components)
-                      / (EPS_0 * float(np.max(np.asarray(design_eps)))))
+        record_time = n_steps * dt
+        if any(is_tracer(component) for component in components) or is_tracer(design_eps):
+            x_min = "not evaluated (traced)"
+        elif design_eps is None:
+            x_min = "not evaluated (no permittivity)"
+        elif len(components) == 1 and np.shape(components[0]) == np.shape(design_eps):
+            x_min = float(record_time * np.min(np.asarray(components[0]) / np.asarray(design_eps)) / EPS_0)
+        else:
+            definition = X_LOWER_BOUND
+            x_min = float(record_time * min(float(np.min(np.asarray(component))) for component in components)
+                          / (EPS_0 * float(np.max(np.asarray(design_eps)))))
     return (Diagnostic(
         code="conductivity_gradient_record_length", severity="advisory",
         subject="design conductivity",
@@ -342,6 +346,13 @@ class GradientRecordLengthWitness:
 
     def __str__(self) -> str:  # pragma: no cover
         return self.summary()
+
+
+def _relative_change(change, reference):
+    """``change / reference``; an unchanged zero reads 0, a change against a reference of zero reads infinity."""
+    ratio = change / np.where(reference > 0.0, reference, 1.0)
+    unbounded = np.where(change > 0.0, math.inf, ratio)
+    return np.where(reference > 0.0, ratio, unbounded)
 
 
 def gradient_record_length_witness(
@@ -597,9 +608,7 @@ def gradient_record_length_witness(
             den = np.maximum(
                 np.abs(g_l), floor.reshape((n_bins,) + (1,) * (g_l.ndim - 1))
             )
-            rel = np.where(
-                den > 0.0, np.abs(g_l - g_s) / np.where(den > 0.0, den, 1.0), 0.0
-            )
+            rel = _relative_change(np.abs(g_l - g_s), den)
             grad_rel_change[path] = rel
             if rel.size:
                 flat = rel.reshape(n_bins, -1)
@@ -617,9 +626,7 @@ def gradient_record_length_witness(
         float(max(np.abs(v_l).max(), np.abs(v_s).max())) if v_l.size else 0.0
     )
     v_den = np.maximum(np.abs(v_l), floor_frac * v_scale)
-    value_rel_change = np.where(
-        v_den > 0.0, np.abs(v_l - v_s) / np.where(v_den > 0.0, v_den, 1.0), 0.0
-    )
+    value_rel_change = _relative_change(np.abs(v_l - v_s), v_den)
 
     return GradientRecordLengthWitness(
         n_steps=n_steps,

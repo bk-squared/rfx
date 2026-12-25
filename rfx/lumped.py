@@ -18,7 +18,8 @@ series ADE handles R, L, and C together, and it is solved TOGETHER
 with the field on the element's edge:
 
     Ampere at the edge (d = edge length, A = dual face, D0 = 1/Cb the
-    edge's own E-update denominator, e_std = Ca*E^n + Cb*curl H):
+    edge's own E-update denominator, e_std = Ca*E^n + Cb*curl H plus the
+    drive of a source on the same edge):
         E^{n+1} = e_std - I_avg / (D0*A)
     element, trapezoidal in time (I_avg = (I^{n+1} + I^n)/2):
         d*(E^{n+1} + E^n)/2 = R*I_avg + L*(I^{n+1} - I^n)/dt
@@ -47,8 +48,8 @@ Parallel topology (inductor ADE only)
 R and C are folded into the edge's sigma and eps, which the Yee E update
 already treats time-centred (sigma*(E^{n+1}+E^n)/2).  The inductor is
 solved together with the edge field, time-centred the same way.
-At the edge (d = edge length, A = dual face, D0 = eps/dt + sigma/2
-of the edge = 1/Cb, e_std = Ca*E^n + Cb*curl H):
+At the edge (d = edge length, A = dual face, D0 = 1/Cb of the edge,
+eps/dt + sigma/2 without poles, e_std as above, a source's drive included):
 
     Ampere:    D0*(E^{n+1} - e_std) = -I_avg/A,  I_avg = (I^{n+1} + I^n)/2
     inductor:  L*(I^{n+1} - I^n)/dt = d*(E^{n+1} + E^n)/2
@@ -265,9 +266,21 @@ def edge_update_denominator(materials, cell, component, dt,
     ``eps/dt + sigma/2`` as before. ``D0 = 1/Cb`` holds on interior edges;
     an element on an absorber pad edge is refused before it is built
     (:func:`refuse_rlc_in_absorber_pad`).
+
+    On an edge that an impedance sheet steps ``D0`` is ``1/B``, ``B`` the
+    sheet's own curl coefficient.
+
+    Debye poles on the edge add their ``sum(beta)/dt``
+    (:func:`rfx.model.materials.debye_share_at`).
     """
     from rfx.model.materials import (
-        e_update_material_at, tensor_operand_at, upml_operands_at, upml_update_cb)
+        debye_share_at, e_update_material_at, sheet_law_of, tensor_operand_at, upml_operands_at, upml_update_cb)
+    on, b, bare = sheet_law_of(materials, cell, component, dt, periodic, grid)
+    if bare is not None:
+        if on is True:
+            return 1.0 / float(b) if as_float and not is_tracer(b) else 1.0 / b
+        plain = edge_update_denominator(bare, cell, component, dt, periodic, as_float=as_float, grid=grid)
+        return plain if on is False else jnp.where(on, 1.0 / b, plain)
     operand = tensor_operand_at(materials, cell, component)
     if getattr(getattr(materials, "components", None), "source_upml", False):
         eps_r, sigma = upml_operands_at(materials, cell, component)
@@ -291,9 +304,12 @@ def edge_update_denominator(materials, cell, component, dt,
                                    inv, sigma, dt)
     eps_r, sigma = e_update_material_at(materials, cell, component, periodic, grid=grid)
     if as_float and not (is_tracer(eps_r) or is_tracer(sigma)):
-        return _denominator_si(float(eps_r), float(sigma), dt)
-    return si_value_eps_r_grad(_denominator_si, _denominator_eps_r,
-                               eps_r, sigma, dt)
+        plain = _denominator_si(float(eps_r), float(sigma), dt)
+    else:
+        plain = si_value_eps_r_grad(_denominator_si, _denominator_eps_r,
+                                    eps_r, sigma, dt)
+    poles = debye_share_at(materials, cell, component, dt)
+    return plain if poles is None else plain + poles
 
 
 def _denominator_si(eps_r, sigma, dt):

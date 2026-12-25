@@ -9,6 +9,7 @@ from __future__ import annotations
 import numpy as np
 import pytest
 from pathlib import Path
+from types import SimpleNamespace
 
 _FIXTURE_DIR = Path(__file__).resolve().parents[2] / "fixtures"
 
@@ -17,6 +18,7 @@ from rfx import (
     load_port_vi_dump_npz,
     replay_smatrix_from_port_vi_dump,
     replay_smatrix_from_vi_dump,
+    save_port_vi_dump_npz,
 )
 
 
@@ -206,3 +208,34 @@ def test_driven_terminal_column_uses_driven_incident_and_port_shifts():
     )
     np.testing.assert_allclose(replayed.s_params[0, 0, 0], 0.5 * np.exp(0.4j))
     np.testing.assert_allclose(replayed.s_params[1, 0, 0], 0.375 * np.exp(0.8j))
+
+
+@pytest.mark.parametrize("reference", [50.0 + 30.0j, -50.0, 0.0, np.nan, np.inf])
+def test_replay_refuses_a_reference_whose_waves_do_not_carry_the_power(reference, tmp_path):
+    """At the conjugate match of 50 + 30j ohm the split would read a reflection of 0.6 where all power is absorbed."""
+    voltages, currents = np.array([[[0.5 - 0.3j]]]), np.array([[[0.01]]])
+    with pytest.raises(ValueError, match="finite positive real references"):
+        replay_smatrix_from_vi_dump(voltages, currents, port_impedances=reference)
+    with pytest.raises(ValueError, match="finite positive real references"):
+        save_port_vi_dump_npz(tmp_path / "dump.npz", voltages=voltages, currents=currents, freqs=[1e9], port_impedances=reference)
+
+
+def test_a_real_reference_stored_as_complex_replays_as_the_real_one():
+    voltages, currents = np.array([[[0.3 - 0.4j]]]), np.array([[[0.01]]])
+    as_complex = replay_smatrix_from_vi_dump(voltages, currents, port_impedances=np.array([50.0 + 0.0j]))
+    np.testing.assert_allclose(as_complex.s_params[0, 0, 0], -0.5j, atol=1e-15)
+
+
+_BIG = 1.5e308
+
+
+@pytest.mark.parametrize("ours, theirs", [
+    (0.0, np.inf), (0.0, -np.inf), (np.inf, np.inf), (0.0, np.nan), (_BIG * (1 + 1j), _BIG),
+])
+def test_comparison_fails_where_a_difference_or_its_allowance_is_not_finite(ours, theirs):
+    def record(value):
+        return SimpleNamespace(freqs=np.array([1e9, 2e9]), s_params=np.array([[[0.5, value]]], dtype=complex))
+
+    with np.errstate(over="ignore", invalid="ignore"):
+        assert not compare_replayed_smatrix(record(ours), record(theirs)).ok
+        assert not compare_replayed_smatrix(record(theirs), record(ours)).ok

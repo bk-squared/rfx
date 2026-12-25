@@ -47,14 +47,14 @@ def port_drive_waveform(grid, cell, component, excitation, n_steps, materials,
     """
     if dtype is None:
         dtype = materials.eps_r.dtype if materials is not None else jnp.float32
-    cb = e_update_coefficient_at(materials, cell, component, grid.dt, **electric_grid_kwargs(grid))
+    from rfx.model.source_coefficients import periodic_flags, source_table
+    cb = e_update_coefficient_at(materials, cell, component, grid.dt, periodic_flags(grid), **electric_grid_kwargs(grid))
     if n_steps is None:
         samples = excitation(time)
     else:
         with concrete_waveform_eval(excitation, grid.dt):
             times = jnp.arange(n_steps, dtype=jnp.promote_types(dtype, jnp.float32)) * grid.dt
             samples = jax.vmap(excitation)(times)
-    from rfx.model.source_coefficients import source_table
     return source_table(samples, native="cb", coefficient=cb * sigma_port * unit_field)
 
 
@@ -100,7 +100,7 @@ def soft_source(grid, position, component, waveform, n_steps, *, materials,
     from rfx.api._source_semantics import (
         SOURCE_AMPLITUDE_KINDS, guard_float16_source_increment)
     from rfx.model.source_coefficients import uniform_source_table
-    from rfx._internal._uniform_specs import SourceSpec
+    from rfx._internal._uniform_specs import FieldSourceSpec, SourceSpec
     if amplitude_kind not in SOURCE_AMPLITUDE_KINDS:
         raise ValueError(
             f"a declared soft source needs amplitude_kind 'field' or 'current' "
@@ -108,9 +108,9 @@ def soft_source(grid, position, component, waveform, n_steps, *, materials,
     cell = field_index(grid, position, component)
     table = uniform_source_table(grid, cell, component, waveform, n_steps,
                                  materials, amplitude_kind, dtype=field_dtype or jnp.float32)
-    return SourceSpec(i=cell[0], j=cell[1], k=cell[2], component=component,
-                      waveform=guard_float16_source_increment(
-                          table, field_dtype, amplitude_kind))
+    kind = FieldSourceSpec if amplitude_kind == "field" else SourceSpec
+    return kind(i=cell[0], j=cell[1], k=cell[2], component=component,
+                waveform=guard_float16_source_increment(table, field_dtype, amplitude_kind))
 
 
 def defer_soft_source(sources, grid, entry, n_steps, *, field_dtype):

@@ -482,7 +482,7 @@ _ADMITTED_ON: dict[Row, frozenset] = {
     ("_msl_ports", "msl_port"): _NO_SHEETS | {"run_distributed"},
     ("_waveguide_ports", "waveguide_port"): _NO_SHEETS - {"fwd_distributed"},
     ("_waveguide_ports", "n_modes"): frozenset(),
-    ("_coaxial_ports", "coax_port"): frozenset({"run_uniform", "fwd_uniform"}),
+    ("_coaxial_ports", "coax_port"): frozenset({"run_uniform", "fwd_uniform", "run_nonuniform", "fwd_nonuniform"}),
     ("_floquet_ports", "floquet_port"): _UNIFORM_YEE,
     ("_floquet_ports", "scan_angle"): frozenset(),
     ("_lumped_rlc", "R"): _NO_SHEETS | {"run_distributed", "fwd_distributed"},
@@ -964,9 +964,9 @@ LANE_GATES: dict[str, dict[Row, Callable | dict]] = {
         'no sigma_override': lambda sim, grid, args: args.get('sigma_override') is None,
         'no mu_r_override': lambda sim, grid, args: args.get('mu_r_override') is None,
         'grid layout': _coax_grid_condition,
-    }} for lane in ('run_uniform', 'fwd_uniform')},
-    **{lane: {("_precision", ""): lambda sim, grid: sim._precision == "float64"}
-       for lane in ("run_nonuniform", "fwd_nonuniform")},
+    }, **({("_precision", ""): lambda sim, grid: sim._precision == "float64"}
+          if lane.endswith('_nonuniform') else {})}
+       for lane in ('run_uniform', 'fwd_uniform', 'run_nonuniform', 'fwd_nonuniform')},
     "run_subgridded": {
         **{row: _guarded_lid for row in _LID_ROWS},
         ("_refinement", "slab"): lambda sim, grid: (
@@ -1016,7 +1016,7 @@ LANE_SELECTORS = frozenset({("_solver", ""), ("_dx_profile", "graded"), ("_dy_pr
 
 def _coax_lane_refusal(lane):
     label = LANE_WORDS.get(lane, lane)
-    return f'The {label} lane ({lane}): {ROW_WORDS[("_coaxial_ports", "coax_port")]} is not carried; add_coaxial_port() runs on the uniform single-device run() and forward() lanes'
+    return f'The {label} lane ({lane}): {ROW_WORDS[("_coaxial_ports", "coax_port")]} is not carried; add_coaxial_port() runs on single-device run() and forward() with uniform cells throughout the feed'
 
 
 def message(lane: str, rows, sim, run_args=None, grid=None) -> str:
@@ -1328,19 +1328,19 @@ def _warn_implicit_s(message):
 def default_run_forms_s(sim, *, devices=None):
     """Whether the default lumped/wire request forms S on this declaration."""
     if sim._coaxial_ports:
-        return not sim._uses_nonuniform_mesh and sim._refinement is None and (devices is None or len(devices) == 1)
+        return sim._refinement is None and (devices is None or len(devices) == 1)
     ports = [p for p in sim._ports if p.is_port]
     if (not ports or sim._refinement is not None
             or any(p.is_soft_source for p in _declared_drive_groups(sim)["_ports"])):
         return False
     if devices is not None and len(devices) > 1:
-        if sim._uses_nonuniform_mesh and any(not p.excite for p in ports):
+        if sim._uses_nonuniform_mesh and len(ports) == 1 and not ports[0].excite:
             return False
     elif len(ports) == 1 and ports[0].extent is not None and not ports[0].excite:
         return False
     if not sim._uses_nonuniform_mesh or any(p.extent is not None for p in ports):
         return True
-    return not sim._periodic_axes and sum(p.excite for p in ports) == 1
+    return sum(p.excite for p in ports) == 1
 
 
 def s_drive_inventory(sim):
@@ -1412,7 +1412,7 @@ def graded_lumped_default_s(sim):
     """Graded run() with no S argument forms lumped S when one record can.
 
     Only for an all-lumped port set, with exactly one driven port, no plain
-    source or 0-ohm port and no periodic axis; otherwise the run returns
+    source or 0-ohm port; otherwise the run returns
     fields with S=None (two driven ports also warn, as forward() does; with no
     driven port there is no incident wave to form S from). A port
     set with a wire port keeps the wire default. Foreign drives must still
@@ -1420,7 +1420,7 @@ def graded_lumped_default_s(sim):
     """
     ports = [p for p in sim._ports if p.is_port]
     if (not ports or any(p.extent is not None for p in ports)
-            or any(p.is_soft_source for p in _declared_drive_groups(sim)["_ports"]) or sim._periodic_axes
+            or any(p.is_soft_source for p in _declared_drive_groups(sim)["_ports"])
             or not any(p.excite for p in ports)):
         return False
     isolated = require_isolated_s_drive(sim, implicit=True)
@@ -1434,19 +1434,21 @@ def refuse_plain_sources_s_matrix(sim, *, main_record=False, implicit=False):
     multi-device S, subgridding) drive EVERY impedance port, passive ones too,
     so any plain source fires in every drive: refused whenever an impedance port
     exists. Routes that read S from the main run's own record (``main_record``:
-    forward(port_s11_freqs=), the single-wire fast path on either mesh)
-    require a driven impedance port, regardless of other excitations.
-    Passive records remain available as termination diagnostics, without S.
+    forward(port_s11_freqs=), the single-wire fast path on either mesh) require a
+    driven impedance port, regardless of other excitations. Passive records stay
+    available as termination diagnostics, without S.
     """
     ports = [p for p in sim._ports if p.is_port]
     if main_record and ports:
-        from rfx.measurement.port_s_contract import (
-            record_ports,
-            require_driven_record_s,
-        )
-        if not require_driven_record_s(
-                (p.excite for p in record_ports(sim, default=implicit)), implicit=implicit):
+        from rfx.measurement.port_s_contract import record_ports, require_driven_record_s
+        if not require_driven_record_s((p.excite for p in record_ports(sim, default=implicit)), implicit=implicit):
             return False
+    from rfx.boundaries.wall_ports import drive_beside_a_port_wall
+    if beside := drive_beside_a_port_wall(sim, strips=False, driven_only=main_record):
+        if implicit:
+            _warn_implicit_s(beside + " Pass compute_s_params=False for fields only; returning no S-parameters.")
+            return False
+        raise RfxUnsupported("Lumped/wire S-parameters: " + beside)
     if not ports or not any(p.is_soft_source for p in _declared_drive_groups(sim)["_ports"]):
         return True
     reason = (
@@ -1482,7 +1484,7 @@ def resolve_plain_source_s_request(sim, compute_s_params, *, requested, devices=
     _main_record = (
         _one_device and sim._refinement is None
         and not _s_matrix_ports(sim))
-    if (not _one_device and sim._uses_nonuniform_mesh
+    if (not _one_device and sim._uses_nonuniform_mesh and not graded_port_matrix(sim)
             and any(p.is_port and not getattr(p, "excite", True) for p in _declared_drive_groups(sim)["_ports"])):
         reason = ("A passive port's S column needs a drive of its own: graded run() drives each "
                   "port in turn on one device; on several devices it reads S from one record. ")
@@ -1499,7 +1501,7 @@ def resolve_plain_source_s_request(sim, compute_s_params, *, requested, devices=
 
 
 _S_REQUEST_FAMILIES = (
-    ("_coaxial_ports", ("add_coaxial_port(...): S11 on uniform single-device run() and forward(); "
+    ("_coaxial_ports", ("add_coaxial_port(...): S11 on single-device run() and forward() with uniform feed cells; "
      "the coaxial line calculators remain available")),
     ("_msl_ports", ("add_msl_port(...): MSL ports use compute_msl_s_matrix(); "
      "run(compute_s_params=True) does not include MSL ports in Result.s_params")),
@@ -1545,12 +1547,21 @@ def admit_s_request(sim, caller, *, details=()):
     return port_entries
 
 
-def admit_forward_s_matrix(sim):
+def graded_port_matrix(sim):
+    """A graded S scan can isolate every impedance port, even a passive load."""
+    return sim._uses_nonuniform_mesh and sum(p.is_port for p in sim._ports) > 1
+
+
+def admit_forward_s_matrix(sim, *, isolated=True):
     """Check explicit forward S requests before dispatch or stepping."""
     from rfx.preflight._msl_probe_rules import admit_msl_auto_probes
     admit_msl_auto_probes(sim)
     from rfx.measurement import admit_waveguide_entries
     admit_waveguide_entries(sim)
+    if isolated and graded_port_matrix(sim) and not _s_request_family_messages(sim):
+        refuse_plain_sources_s_matrix(sim)
+        refuse_foreign_s_drives(sim)
+        return
     refuse_plain_sources_s_matrix(sim, main_record=True)
     if not _s_request_family_messages(sim):
         require_isolated_s_drive(sim)
@@ -1559,7 +1570,7 @@ def admit_forward_s_matrix(sim):
 def admit_run_s_matrix(sim, *, compute_s_params=None, conformal_pec=None,
                        distributed=False, subpixel_smoothing=False):
     """Check the requested scan extraction before run() starts its field solve."""
-    uses_scan = (False if distributed and sim._uses_nonuniform_mesh else
+    uses_scan = (graded_port_matrix(sim) if distributed and sim._uses_nonuniform_mesh else
                  any(p.is_port for p in _declared_drive_groups(sim)["_ports"]) if distributed else _s_matrix_ports(sim))
     if compute_s_params is not False:
         refuse_plain_sources_s_matrix(sim, main_record=not uses_scan)
@@ -1567,7 +1578,7 @@ def admit_run_s_matrix(sim, *, compute_s_params=None, conformal_pec=None,
             refuse_foreign_s_drives(sim)
         elif any(p.is_port for p in _declared_drive_groups(sim)["_ports"]):
             require_isolated_s_drive(sim)
-    if compute_s_params is False or not uses_scan:
+    if compute_s_params is False or not uses_scan or (distributed and sim._uses_nonuniform_mesh):
         return
     try:
         admit(sim, "s_matrix_scan", run_args={"conformal_pec": conformal_pec,

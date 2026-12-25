@@ -541,8 +541,8 @@ def test_realized_raster_agrees_with_the_public_fidelity_report():
 
     ``_realized_extent`` counts the nodes a shape rasterizes to (43 * dx for the patch)
     and is the anchor Leg A was measured with, while ``fidelity_report`` gives a sheet's
-    solved extent, its wall planes (42 * dx) plus EDGE_OFFSET of a cell at each free
-    edge, and a dielectric volume's node count.
+    solved extent, its wall planes (42 * dx) plus sqrt(2)/4 of a cell at each free
+    edge of this cubic mesh, and a dielectric volume's node count.
     """
     sim, patch, substrate = _build(fed=True)
     if not hasattr(sim, "fidelity_report"):
@@ -563,9 +563,8 @@ def test_realized_raster_agrees_with_the_public_fidelity_report():
             seen["substrate"] = axes
     assert "patch" in seen and "substrate" in seen, (
         f"fidelity_report() did not report the patch and substrate entities: {seen}")
-    from rfx.mesh_edges import EDGE_OFFSET
     dx_um = DX * 1e6
-    overhang_um = 2 * EDGE_OFFSET * dx_um
+    overhang_um = 2 * (2**0.5 / 4) * dx_um
     assert abs(seen["patch"]["x"]["realized_extent_um"]
                - (l_real * 1e6 - dx_um + overhang_um)) < 1e-3, seen["patch"]["x"]
     assert abs(seen["patch"]["y"]["realized_extent_um"]

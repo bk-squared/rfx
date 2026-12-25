@@ -21,6 +21,7 @@ from rfx.model import graded_conductor_masks, with_graded_edge_keep
 from rfx.model.graded_grid import NonUniformGrid
 from rfx.model.source_coefficients import drive_table
 from rfx.model.terminal_readback import active_terminal_preparation
+from rfx.stepping.lumped import coupled_drive_columns, element_columns
 
 
 def _waveguide_port_axis_metrics(grid, cfg):
@@ -308,6 +309,7 @@ def _build_nu_scan(
     pec_occupancy=None,
     pinned_sheet_layout=None,
     sources: list | None = None,
+    mag_sources: list | None = None,
     probes: list | None = None,
     wire_ports: list | None = None,
     s_param_freqs=None,
@@ -353,6 +355,8 @@ def _build_nu_scan(
                          sheet_impedance=sheet_impedance, measurement=measurement)
     materials = with_components(materials, grid, periodic=tuple(a in grid.periodic_axes for a in "xyz"),
                                 high_wall=unpadded_high_walls(grid), tensor=tensor)
+    from rfx.model.wall_loss import hold_inner_field
+    materials = hold_inner_field(materials, sheet_impedance)
     aniso_eps = tensor.eps if tensor is not None else None
     from rfx.sources.wire_radius import require_radius_update
     require_radius_update(
@@ -426,9 +430,13 @@ def _build_nu_scan(
 
     use_sheet_impedance = sheet_impedance is not None
     if use_sheet_impedance:
-        from rfx.materials.thin_conductor import sheet_update_coeffs
-        sheet_coeffs = sheet_update_coeffs(
-            sheet_impedance.sigma_sheet, materials, dt)
+        from rfx.materials.thin_conductor import sheet_edge_coeffs, sheet_meets_absorber
+        sheet_coeffs = sheet_edge_coeffs(
+            sheet_impedance, materials.components, dt,
+            added=(use_tfsf or use_waveguide_ports or use_cpml
+                   and sheet_meets_absorber(sheet_impedance, grid, cpml_axes_eff)))
+        from rfx.stepping.conductors import sheet_step_masks
+        sheet_impedance = sheet_step_masks(sheet_impedance)
 
     _terminal_preparation = active_terminal_preparation()
     if _terminal_preparation is not None:
@@ -522,8 +530,15 @@ def _build_nu_scan(
     else:
         flux_meta = ()
 
+    rlc_columns = None
     if use_lumped_rlc:
         carry_init["rlc_states"] = tuple(rlc_states)
+        if not (use_debye or use_lorentz):
+            rlc_columns = element_columns(rlc_metas, materials, dt, periodic=curl_boundary.periodic,
+                                          boundary=curl_boundary)
+    src_carried: tuple = ()
+    if not (use_debye or use_lorentz):
+        src_carried = coupled_drive_columns(sources, materials, dt, periodic=curl_boundary.periodic, boundary=curl_boundary, grid=grid)
 
     if use_ntff:
         carry_init["ntff"] = ntff_data
@@ -584,7 +599,7 @@ def _build_nu_scan(
         "inv_dx": inv_dx,
         "inv_dx_h": inv_dx_h,
         "dx_arr": step_grid.dx_arr,
-        "drives": drive_layout(src_meta, src_waveforms.dtype),
+        "drives": drive_layout(src_meta, src_waveforms.dtype, carried=src_carried),
         "probe_table": graded_probe_table(prb_meta, grid.shape, dtype=state.ex.dtype),
         "materials": kernel_materials(materials, electric=not (use_debye or use_lorentz), epsilon=aniso_eps is None),
         "pec_edge_masks": pec_edge_masks,
@@ -599,6 +614,11 @@ def _build_nu_scan(
         "sheet_coeffs": sheet_coeffs if use_sheet_impedance else None,
         "design_box_coeffs": design_box_coeffs,
     }
+    if mag_sources:
+        mag_meta = [(s.i, s.j, s.k, s.component) for s in mag_sources]
+        invariants["mag_drives"] = drive_layout(mag_meta, src_waveforms.dtype)
+        waves = jnp.stack([s.waveform for s in mag_sources], axis=-1)
+        src_waveforms = jnp.concatenate((src_waveforms, waves), axis=-1)
     if use_waveguide_ports:
         from rfx.measurement.waveguide_records import compile_waveguide_table
         with jax.ensure_compile_time_eval():
@@ -614,6 +634,10 @@ def _build_nu_scan(
                 flux_monitors=flux_monitors, allow_flux_tail=True)
             tables = plan_tables(measurement, n_probes=len(prb_meta),
                                  port_specs=graded_specs(wire_ports), dtype=state.ex.dtype)
+        if tables["coax_table"].n_channels:
+            from rfx.measurement.coax_port import init_coax_records
+            init_coax_records(carry_init, measurement, n_steps)
+            invariants.update(coax_table=tables["coax_table"], coax_freqs=tables["coax_freqs"])
         invariants["probe_table"] = tables["probe_table"]
         if wire_ports:
             invariants["port_table"] = tables["port_table"]
@@ -622,6 +646,7 @@ def _build_nu_scan(
     ctx = GradedStepContext(
         use_lumped_rlc=use_lumped_rlc,
         rlc_metas=rlc_metas,
+        rlc_columns=rlc_columns,
         use_current_moments=use_current_moments,
         _slab_e_snapshot=_slab_e_snapshot if use_current_moments else None,
         current_moments=current_moments,
@@ -667,7 +692,9 @@ def _build_nu_scan(
         _accumulate_cm=_accumulate_cm if use_current_moments else None,
         emit_time_series=emit_time_series,
     )
-    step: Any = make_graded_step(ctx)
+    step: Any = make_graded_step(ctx, magnetic_count=len(mag_sources or ()))
+    if 'coax_table' in invariants:
+        step.coax_plan = measurement
     if plan_owners is not None:
         step.port_owners = plan_owners
 

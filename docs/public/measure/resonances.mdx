@@ -159,16 +159,13 @@ deprecated aliases in the `rfx.harminv` module (see [Upgrading to 2.0](/rfx/star
   moves frequency by at most 0.2 % and Q by at most 10 % against a fit of
   every sample
   (`tests/unit/misc/test_harminv_decimation.py`).
-- **Records that hold nothing in the band.** A record of zeros returns no
-  modes, nor does a short window holding only a tone outside the band, and
+- **No modes the record does not hold.** A record of zeros returns no modes,
+  nor does a short window holding only a tone outside the band, and
   `find_resonances` returns the same modes as a direct `matrix_pencil` call on
   the same window
-  (`tests/contracts/test_find_resonances_window_adds_no_modes.py`). A long
-  record is different: it is resampled, and the filter before that lets about
-  1/500 of the amplitude of the modes above the band through. A band that
-  holds no mode, or only weak ones, can then list one that is not there. To
-  check a band below the strong modes, ask for the whole range the pulse
-  excites, up to `freq_max`, and read your band out of that list.
+  (`tests/contracts/test_find_resonances_window_adds_no_modes.py`). A mode
+  more than about 50 dB weaker than the ringing above the band can be missing
+  from a long record, which is resampled before the fit.
 - **Graded meshes.** Stored records of PEC cavities graded along z return
   exactly the modes in the band
   (`tests/oracle/test_harminv_retained_cavity_records.py`).

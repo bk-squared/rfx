@@ -1,4 +1,4 @@
-"""Host-side tensor-lattice parity for watertight triangle meshes.
+"""Host-side tensor-lattice occupancy for watertight triangle meshes.
 
 Edges use exact signs (filtered float64, rational fallback) and canonical
 endpoint order. Zero signs use the symbolic displacement (+epsilon, +epsilon²)
@@ -102,7 +102,55 @@ def _crossing_ranks(triangles, points, x):
     return ranks
 
 
-def scanline_mask(triangles, x, y, z):
+def _separated(a, b):
+    """Certify a gap between two triangles, treating uncertain contact as ambiguous."""
+    u = np.roll(a, -1, axis=0) - a
+    v = np.roll(b, -1, axis=0) - b
+    axes = np.vstack((np.cross(u[0], u[1]), np.cross(v[0], v[1]),
+                      np.cross(u[:, None], v[None, :]).reshape(-1, 3)))
+    pa, pb = a @ axes.T, b @ axes.T
+    gap = np.maximum(pa.min(axis=0) - pb.max(axis=0),
+                     pb.min(axis=0) - pa.max(axis=0))
+    scale = max(np.abs(a).max(), np.abs(b).max())
+    return np.any(gap > 16 * np.finfo(float).eps * scale * np.abs(axes).sum(axis=1))
+
+
+def use_shell_winding(mesh):
+    """Single shells retain parity. Oppositely directed shells must never cross."""
+    from scipy.sparse import coo_matrix
+    from scipy.sparse.csgraph import connected_components
+
+    n = len(mesh.faces)
+    edges = mesh.face_adjacency
+    graph = coo_matrix((np.ones(len(edges), dtype=bool), edges.T), shape=(n, n))
+    count, labels = connected_components(graph, directed=False)
+    if count < 2:
+        return False
+    if not mesh.is_winding_consistent:
+        raise ValueError("MeshShape requires consistent winding on each closed shell. "
+                         "Repair the face orientations or import each solid separately.")
+
+    triangles = np.asarray(mesh.triangles)
+    first = np.unique(labels, return_index=True)[1]
+    a, b, c = (triangles - triangles[first[labels], :1]).transpose(1, 0, 2)
+    volumes = np.bincount(labels, weights=np.einsum('ij,ij->i', a, np.cross(b, c)))
+    if not np.all(np.isfinite(volumes)) or np.any(volumes == 0):
+        raise ValueError("MeshShape cannot orient a shell with zero or invalid volume. "
+                         "Repair the solid before import.")
+    negative = volumes[labels] < 0
+    if negative.any() and not negative.all():
+        tree = mesh.triangles_tree
+        for tri in triangles[negative]:
+            bounds = np.concatenate([tri.min(axis=0), tri.max(axis=0)])
+            for other in tree.intersection(bounds):
+                if not negative[other] and not _separated(tri, triangles[other]):
+                    raise ValueError("MeshShape cannot resolve touching or crossing shells "
+                                     "of opposite winding. Export a Boolean union or "
+                                     "import each solid separately.")
+    return True
+
+
+def scanline_mask(triangles, x, y, z, *, winding=False):
     """Return occupancy on already nudged coordinates, including unsorted axes.
 
     Candidate storage scales with projected triangle footprints, not volume
@@ -111,6 +159,8 @@ def scanline_mask(triangles, x, y, z):
     """
     triangles = np.asarray(triangles, dtype=np.float64)
     order = np.lexsort((triangles[:, :, 2], triangles[:, :, 1], triangles[:, :, 0]), axis=1)
+    if winding:
+        parity = np.where((order[:, 0] + 1) % 3 == order[:, 1], 1, -1)
     triangles = np.take_along_axis(triangles, order[:, :, None], axis=1)
     a, b, c = triangles.transpose(1, 0, 2)
     _, orientation = _orient(a[:, 1:], b[:, 1:], c[:, 1:])
@@ -139,11 +189,18 @@ def scanline_mask(triangles, x, y, z):
     ranks = _crossing_ranks(triangles[ids[hit]], p[hit], x[sx])
     lines = sy[yi[hit]] * len(z) + sz[zi[hit]]
     order = np.lexsort((ranks, lines))
+    if winding:
+        signs = (direction[hit] * parity[keep][ids[hit]])[order]
     lines, ranks = lines[order], ranks[order]
     unique, starts, sizes = np.unique(lines, return_index=True, return_counts=True)
     out = np.zeros((len(x), len(y) * len(z)), dtype=bool)
     for line, start, size in zip(unique, starts, sizes):
         crossings = ranks[start:start + size]
-        beyond = size - np.searchsorted(crossings, np.arange(len(x)), side="right")
-        out[sx, line] = beyond % 2 == 1
+        first = np.searchsorted(crossings, np.arange(len(x)), side="right")
+        if winding:
+            suffix = np.zeros(size + 1, dtype=np.int64)
+            suffix[:-1] = np.cumsum(signs[start:start + size][::-1])[::-1]
+            out[sx, line] = suffix[first] != 0
+        else:
+            out[sx, line] = (size - first) % 2 == 1
     return out.reshape(len(x), len(y), len(z))

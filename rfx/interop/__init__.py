@@ -39,6 +39,11 @@ from rfx.interop._shapes import (
     shape_to_dict,
     SUPPORTED_SHAPE_KINDS,
 )
+from rfx.interop.emitters.meep import (
+    emit_meep_script,
+    MEEP_EMITTER_VERSION,
+    plan_meep_projection,
+)
 from rfx.interop.emitters.openems import (
     emit_openems_script,
     OPENEMS_EMITTER_VERSION,
@@ -49,12 +54,15 @@ __all__ = [
     "DESIGN_SCHEMA_VERSION",
     "design_to_dict",
     "design_to_json",
+    "emit_meep_script",
     "emit_openems_script",
     "material_from_dict",
     "material_to_dict",
     "materials_from_dict",
     "materials_to_dict",
+    "MEEP_EMITTER_VERSION",
     "OPENEMS_EMITTER_VERSION",
+    "plan_meep_projection",
     "plan_openems_projection",
     "shape_field_names",
     "shape_from_dict",

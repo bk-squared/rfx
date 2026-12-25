@@ -129,6 +129,7 @@ import inspect
 import math
 import warnings
 from dataclasses import dataclass, field, replace as _dc_replace
+from functools import partial
 from importlib import import_module
 from typing import Any, NamedTuple
 
@@ -430,7 +431,11 @@ from rfx.measurement.ringdown_tail import _given_spectra
 
 
 def complete_spectra(series, dt, freqs, model: RingdownModel, n_record: int, *, unit_tol=1e-6) -> np.ndarray:
-    """Plain DFT of samples ``0 .. n_record - 1`` plus the closed-form tail after them."""
+    """Plain DFT of samples ``0 .. n_record - 1`` plus the closed-form tail after them.
+
+    ``series`` holds the channels ``model`` was identified from, in the same
+    order; another number of channels raises. Select a channel afterwards.
+    """
     from rfx.measurement.ringdown_tail import plain_dft, completion_tail as tail_dft
     Y, one_d = _as_2d(series)
     n_record = int(n_record)
@@ -438,6 +443,10 @@ def complete_spectra(series, dt, freqs, model: RingdownModel, n_record: int, *, 
         raise ValueError(f"n_record={n_record} outside a series of {Y.shape[0]} samples")
     if float(dt) != float(model.dt):
         raise ValueError(f"dt={dt} differs from the model's dt={model.dt}")
+    if Y.shape[1] != model.c.shape[1]:
+        raise ValueError(
+            f"the series has {Y.shape[1]} channel(s) and the model {model.c.shape[1]}: pass every "
+            "channel the model was identified from, in the same order, and select afterwards")
     out = plain_dft(Y[:n_record], dt, freqs) + tail_dft(model, n_record - 1, freqs, unit_tol=unit_tol)
     return out[:, 0] if one_d else out
 
@@ -910,6 +919,7 @@ class RingdownRun:
         self.n_start = int(round(float(spec.window_start) * self.n_steps))
         self.n_split = int(round(float(spec.split) * self.n_steps))
         self.n_long = _long_window_start(self.n_steps, spec.window_start)
+        self.n_long_stop = self.n_long + self.n_steps - self.n_start
         if not (0 < self.n_start < self.n_split < self.n_steps):
             raise ValueError(
                 f"a record of {self.n_steps} steps is too short for the windows "
@@ -1957,9 +1967,13 @@ def gradient_witness(grad, grad_other, *, against: str = "early_start",
     the SAME objective through
 
     * ``against="early_start"`` (the witness):
-      ``ringdown.s_params_long`` of the same call, the completion from the
-      window that starts twice as early -- WE on the gradient, one extra
-      backward pass. ``ringdown`` must be that call's
+      ``ringdown.s_params_long`` of the same call, the completion that uses
+      the record only up to ``(1 - window_start/2) T``, with a window of the
+      main one's length -- one extra backward pass. A mode that the record does
+      not hold and its derivative does (a source or a probe on a node of the
+      mode, before the design breaks the symmetry) is missing from both
+      completed tails; the two gradients then differ because they end at
+      different samples. ``ringdown`` must be that call's
       ``ForwardResult.ringdown`` (traced or concrete): WE is formed only when
       every source is off (at or below ``source_off_tol`` of its peak) over
       ``[window_start/2 T, T]``, and, when its status is concrete, only
@@ -1977,6 +1991,12 @@ def gradient_witness(grad, grad_other, *, against: str = "early_start",
     With ``pole_target`` set, a concrete early-start result must select a
     unique pole in BOTH windows. Otherwise the witness cannot judge: its
     value is NaN, ``judged`` and ``ok`` are False, and the note names why.
+    The slopes of a selected pole's f and 1/Q have no completed tail. When a
+    mode is missing from the record they are wrong in both windows, by different
+    amounts: the witness then fails, except at record lengths where the two
+    happen to agree. On a structure with a symmetry plane that the parameter
+    breaks, add an identification probe off the plane, or repeat the witness at
+    a second record length.
     With ``against="longer_record"``, pass ``ringdown=(res_T, res_2T)`` in
     gradient order. Both results must be concrete and unbatched. Each main
     window must complete and, with ``pole_target``, select a unique pole.
@@ -2067,13 +2087,14 @@ def gradient_witness(grad, grad_other, *, against: str = "early_start",
                                        "cannot judge: " + "; ".join(reasons), judged=False)
         if not is_tracer(status):
             st = np.asarray(status).ravel()
-            failed = [w for w, code in zip(("[window_start T, T]", "[window_start/2 T, T]"), st)
+            windows = ("[window_start T, T]", "[window_start/2 T, (1 - window_start/2) T]")
+            failed = [w for w, code in zip(windows, st)
                       if int(code) != rj.STATUS_OK]
             if failed:
                 reasons = "; ".join(
                     f"{w}: {_status_reason(code, kept_count=count, pole_budget=budget)}"
                     for w, code, count, budget in zip(
-                        ("[window_start T, T]", "[window_start/2 T, T]"), st,
+                        windows, st,
                         np.asarray(ringdown._pole_counts), np.asarray(ringdown._pole_budgets))
                     if int(code) != rj.STATUS_OK)
                 return RingdownWitness(
@@ -2328,13 +2349,13 @@ class RingdownForward(RingdownRun):
                         columns=identification_cols, arguments=_identify_kwargs(spec, ref_hz),
                         callee=identify)
 
-        def identify_window(w_raw):
+        def identify_window(w_raw, n_record=n):
             arrays = [_port_arrays(w_raw, lay) for lay in local]
             Yw = _rebuild_channels(lane, host_pms, [a[0] for a in arrays],
                                    [a[1] for a in arrays])
             Yw = np.concatenate((Yw, np.asarray(w_raw[:, identification_cols], dtype=np.float64)), axis=1)
             return _identify_completion_poles(
-                Yw, dt, 0, Yw.shape[0], n_record=n, **_identify_kwargs(spec, ref_hz))
+                Yw, dt, 0, Yw.shape[0], n_record=n_record, **_identify_kwargs(spec, ref_hz))
 
         half = jnp.asarray(np.asarray(half_step_current_phase(f_bins, dt))
                            .astype(np.complex128), dtype=cdt)
@@ -2361,16 +2382,16 @@ class RingdownForward(RingdownRun):
         consistent = consistency <= CONSISTENCY_BAR
         out, status, pole_counts, pole_budgets = [], [], [], []
         poles, masks, records, digests, derivative_status = [], [], [], [], []
-        for n0 in (self.n_start, self.n_long):
-            factors, _retained = _identification_plan(n - n0, dt, ref_hz, Y.shape[1])
-            k_max = min(static_pole_bound(n - n0, Y.shape[1], dt, ref_hz),
+        for n0, n1 in ((self.n_start, n), (self.n_long, self.n_long_stop)):
+            factors, _retained = _identification_plan(n1 - n0, dt, ref_hz, Y.shape[1])
+            k_max = min(static_pole_bound(n1 - n0, Y.shape[1], dt, ref_hz),
                         TRACED_POLE_BUDGET)
             s0, mask, st, tail_arg, count, *guard, digest = rj._host_poles_with_digest(
-                identify_window if n0 == self.n_start else _witness_identification(identify_window),
-                raw[n0:], k_max, dt, f_bins, guard=True)
-            spectra, aux = rj.completion(Y, dt, f_bins, n0, s0, mask.astype(rdt),
-                                         tail_arg, plain=plain, return_aux=True, factors=factors,
-                                         guard=guard)
+                identify_window if n1 == n else _witness_identification(partial(identify_window, n_record=n1)),
+                raw[n0:n1], k_max, dt, f_bins, guard=True)
+            spectra, aux = rj.completion(Y[:n1], dt, f_bins, n0, s0, mask.astype(rdt),
+                                         tail_arg, plain=plain if n1 == n else plain_dft(Y[:n1], dt, f_bins),
+                                         return_aux=True, factors=factors, guard=guard)
             derivative_status.append(aux.get("derivative_status", jnp.int32(rj.STATUS_OK)))
             st = jnp.where(st == rj.STATUS_OK, aux.get('fit_status', rj.STATUS_OK), st)
             S = to_s(spectra)

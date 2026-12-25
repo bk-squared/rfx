@@ -166,7 +166,7 @@
    ],
    "code": "ntff_near_field",
    "disposition": "intended",
-   "reason": "The NTFF box keeps lambda/2 from the superstrate edge (cx_min = cpml + margin + half + lambda/2); the reflector's solved edge lies EDGE_OFFSET (0.35) of a cell beyond the superstrate width, so each lateral box face is 47.05 mm (0.47 lambda) from the plate on the SMOKE mesh. That has been the solved geometry since the plate was snapped to whole cells; the advisory became visible when the plate was drawn at its solved size instead of being run with snap='declared' and skip_preflight=True. The far-field numbers are unchanged by the redraw (bare +4.92, optimized +7.20 dBi on SMOKE).",
+   "reason": "The NTFF box keeps lambda/2 from the superstrate edge (cx_min = cpml + margin + half + lambda/2); the reflector's solved edge lies 0.354 of a cell (the edge rule on cubic cells) beyond the superstrate width, so each lateral box face is 47.02 mm (0.47 lambda) from the plate on the SMOKE mesh. That has been the solved geometry since the plate was snapped to whole cells; the advisory became visible when the plate was drawn at its solved size instead of being run with snap='declared' and skip_preflight=True. The far-field numbers are unchanged by the redraw (bare +4.92, optimized +7.20 dBi on SMOKE).",
    "ref": "validation/tmtt_paper/beam_steering_superstrate.py:196-210,248-276",
    "rows": 4,
    "variant": "validation/tmtt_paper/beam_steering_superstrate.py::build_problem::default"
@@ -243,7 +243,7 @@
    ],
    "code": "off_lattice_design_edges",
    "disposition": "intended",
-   "reason": "Disclosed in the source with the arithmetic that makes it unavoidable: 'The residual +5.8% width error is NOT fixable by redrawing: W_TRACE / DX = 4.72 is not an integer, and gcd(254 um, 600 um) = 2 um, so no sane uniform dx puts both the substrate top and both trace edges on node lines. That is disclosed here, not absorbed.' The substrate face, which the port checks key off, IS on a node (H_SUB / DX = 2 exactly). Measured at the solved edges (#1375): geometry[1] 'pec' (sheet) y: extent 600\u00b5m, worst face residual 47.55\u00b5m (7.92% of the extent); the strip drawn 1524-2124 um is solved 1479.55-2076.45 um (596.9 um, -0.52 %), so sheet_effective_size is silent and this row is its placement.",
+   "reason": "Disclosed in the source with the arithmetic that makes it unavoidable: 'The residual +5.8% width error is NOT fixable by redrawing: W_TRACE / DX = 4.72 is not an integer, and gcd(254 um, 600 um) = 2 um, so no sane uniform dx puts both the substrate top and both trace edges on node lines. That is disclosed here, not absorbed.' The substrate face, which the port checks key off, IS on a node (H_SUB / DX = 2 exactly). Measured at the solved edges (#1375): geometry[1] 'pec' (sheet) y: extent 600\u00b5m, worst face residual 47.1\u00b5m (7.85% of the extent); the strip drawn 1524-2124 um is solved 1479.10-2076.90 um (597.8 um, -0.37 %), so sheet_effective_size is silent and this row is its placement.",
    "ref": "validation/tmtt_paper/msl_stub_notch_tuning.py:252-269",
    "rows": 1,
    "variant": "validation/tmtt_paper/msl_stub_notch_tuning.py::build_sim::f_target"
@@ -634,7 +634,7 @@
    ],
    "code": "realization",
    "disposition": "intended",
-   "reason": "true positive on the substrate overhang; the patch metal is on nodes. x: realized 62 cells (0.05937 m), declared 62.6579080344 cells (0.06 m).",
+   "reason": "true positive on the substrate overhang; the patch metal is on nodes. x: realized 62 cells (0.0593 m), declared 62.7318718381 cells (0.06 m).",
    "ref": "examples/tutorials/nonuniform_patch_demo.py:271-272,295",
    "rows": 1,
    "variant": "examples/tutorials/nonuniform_patch_demo.py::build_simulation::default"
@@ -666,7 +666,7 @@
    ],
    "code": "realization",
    "disposition": "intended",
-   "reason": "true positive on the substrate; strip and ports silent. y: realized 36 cells (0.00835125 m), declared 36.641221374 cells (0.0085 m).",
+   "reason": "true positive on the substrate; strip and ports silent. y: realized 36 cells (0.008325 m), declared 36.7567567568 cells (0.0085 m).",
    "ref": "examples/tutorials/ports_and_sparams_101.py:110-117,146-149",
    "rows": 1,
    "variant": "examples/tutorials/ports_and_sparams_101.py::build_microstrip_ports::default"

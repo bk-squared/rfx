@@ -63,6 +63,13 @@ class RealizationRow:
     edge_note: str | None = None
     node_check_inputs: tuple = ()
     filled_extents_m: tuple | None = None
+    edge_offsets: tuple = ()
+
+    @property
+    def edge_offsets_text(self) -> str:
+        """Per axis, how far past its last node each free sheet edge is solved."""
+        texts = [(a.axis, getattr(a, "edge_offsets_text", "")) for a in self.record_axes]
+        return "; ".join(f"{axis}: {text}" for axis, text in texts if text)
 
 
 @dataclass(frozen=True)
@@ -194,7 +201,7 @@ def realization_table(prepared) -> RealizationTable:
             area_equivalent_length_m=None if realized is None else float(np.sqrt(realized)),
             area_miss_percent=None if not declared or realized is None else
             100 * (float(np.sqrt(realized / declared)) - 1),
-            record_axes=entity.axes,
+            record_axes=entity.axes, edge_offsets=entity.edge_offsets,
             declared_area_equivalent_length_m=None if declared is None else float(np.sqrt(declared)),
             area_miss_cells=None if declared is None or realized is None or not area_cell else
             (float(np.sqrt(realized)) - float(np.sqrt(declared))) / area_cell,

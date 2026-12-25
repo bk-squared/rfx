@@ -28,7 +28,7 @@ import jax
 import jax.numpy as jnp
 import numpy as np
 
-from rfx._internal._grid_metric import field_index
+from rfx._internal._grid_metric import field_index, plane_index
 from rfx.model.graded_admission import host_cells
 
 
@@ -469,9 +469,7 @@ def _build_measurement_plan(sim, grid, *, n_steps, path, frequencies,
                                      e_time_offset=0., h_time_offset=0.),)))
     for i, entry in enumerate(sim._dft_planes):
         axis = 'xyz'.index(entry.axis)
-        point = [0.0, 0.0, 0.0]
-        point[axis] = entry.coordinate
-        index = _index(grid, tuple(point))[axis]
+        index = plane_index(grid, axis, entry.coordinate, entry.component)
         region = getattr(sim, '_dft_plane_regions', {}).get(entry.name)
         channel = field_channel(entry.component,
                           _plane_nodes(grid, axis, index, entry.component, region), box=(axis, index, region),
@@ -558,7 +556,7 @@ def _build_measurement_plan(sim, grid, *, n_steps, path, frequencies,
     from .ports import waveguide_owners
     owners.extend(waveguide_owners(sim, grid, n_steps, nu))
     supplied = {owner.id: owner for owner in calculator_owners}
-    if sim._coaxial_ports and path in ('run_uniform', 'fwd_uniform') and conductors is not None:
+    if sim._coaxial_ports and path in ('run_uniform', 'fwd_uniform', 'run_nonuniform', 'fwd_nonuniform') and conductors is not None:
         from .coax_port import port_owner
         owner = port_owner(sim, grid, conductors, frequencies)
         supplied.setdefault(owner.id, owner)

@@ -86,13 +86,109 @@ def periodic_shape(grid, shape):
     return shape
 
 
+def host_cells(grid, axis):
+    """Cell widths of an axis, from the host copy where there is one: under jit the solver's store is a tracer."""
+    exact = grid._axis_exact(axis) if hasattr(grid, "_axis_exact") else None
+    return grid.cells(axis) if exact is None else exact
+
+
+def _largest_cell(grid):
+    """The largest cell over all axes. A traced axis counts with twice its nominal cells, else with its declared length.
+
+    None where neither is known.
+    """
+    import numpy as np
+    from rfx.core.jax_utils import is_tracer
+    from rfx.model.graded_admission import nominal_cells
+    if not hasattr(grid, "cells"):
+        return None
+    largest = []
+    for axis in range(3):
+        widths = host_cells(grid, axis)
+        if is_tracer(widths):
+            nominal = nominal_cells(grid, axis, padded=True)
+            widths = (2 * nominal if nominal is not None else
+                      None if grid.domain is None else grid.domain[axis])
+            if widths is None or is_tracer(widths) or not np.all(np.asarray(widths) > 0):
+                return None
+        largest.append(float(np.max(widths)))
+    return max(largest)
+
+
+def _seam_reach(grid):
+    """Three of the largest cells: beyond any point outside the cell that smoothing and conformal readers sample."""
+    largest = _largest_cell(grid)
+    return None if largest is None else 3 * largest
+
+
+def seamless(grid, shapes):
+    """Extend each Box and axial Cylinder that spans a whole period past both ends of the cell.
+
+    The images of such a body meet face to face, and a face inside the union is no surface.
+    The nearest-face rule would still take its normal there and miss the body's real faces.
+    """
+    from dataclasses import replace
+    from rfx.core.jax_utils import is_tracer
+    from rfx.geometry.csg import Box, Cylinder
+    from rfx.model.realization_integrals import quantities
+    reach = _seam_reach(grid) if getattr(grid, "periodic_axes", "") else None
+    if reach is None:
+        return list(shapes)
+
+    def spans(axis, start, end):
+        if "xyz"[axis] not in grid.periodic_axes or any(map(is_tracer, (start, end, grid.domain[axis]))):
+            return None
+        length = float(grid.domain[axis])
+        margin = length + 2 * reach
+        return None if float(end) - float(start) < length * (1 - 1e-9) else (
+            min(float(start), -margin), max(float(end), length + margin))
+
+    def extended(shape):
+        if type(shape) is Box:
+            lo, hi = list(shape.corner_lo), list(shape.corner_hi)
+            for axis in range(3):
+                ends = spans(axis, lo[axis], hi[axis])
+                if ends is not None:
+                    lo[axis], hi[axis] = ends
+            changed = tuple(lo) != tuple(shape.corner_lo) or tuple(hi) != tuple(shape.corner_hi)
+            return replace(shape, corner_lo=(lo[0], lo[1], lo[2]), corner_hi=(hi[0], hi[1], hi[2])) if changed else shape
+        if type(shape) is Cylinder and not is_tracer(shape.height):
+            axis = "xyz".index(shape.axis)
+            centre = shape.center[axis]
+            if is_tracer(centre) and not is_tracer(grid.domain[axis]):
+                middle = float(grid.domain[axis]) / 2
+                centre = middle if float(shape.height) >= 2 * middle * (1 - 1e-9) else centre
+            ends = spans(axis, centre - shape.height / 2, centre + shape.height / 2)
+            if ends is not None:
+                centres = list(shape.center)
+                centres[axis] = (ends[0] + ends[1]) / 2
+                return replace(shape, center=(centres[0], centres[1], centres[2]), height=ends[1] - ends[0])
+        return shape
+
+    result = [extended(shape) for shape in shapes]
+    store = quantities(grid)
+    owners = store.get("owners", {})
+    for old, new in zip(shapes, result):
+        if new is not old and id(old) in owners:
+            owners[id(new)] = owners[id(old)]
+            store.setdefault("seamless", []).append(new)
+    return result
+
+
+def seamless_pairs(grid, pairs):
+    """The declared (shape, value) pairs with each shape as ``seamless`` returns it."""
+    return list(zip(seamless(grid, [s for s, _ in pairs]), (e for _, e in pairs), strict=True))
+
+
 def _fill_image_range(grid, shape, axis, *, closed_footprint=False, padding=0.):
     """Static image indices whose declared bounds meet the base period.
 
     An unpadded concrete zero-width closed footprint on a multiple of the period represents one rim at node 0.
+    Of a body with one cross-section along the axis, an image that covers the cell and every reader's reach
+    beyond it stands for all.
     """
     from rfx.core.jax_utils import is_tracer
-    from rfx.geometry.csg import Box, declared_bounds
+    from rfx.geometry.csg import Box, Cylinder, declared_bounds
     bounds = declared_bounds(shape)
     if bounds is None:
         return (-1, 0, 1)
@@ -122,6 +218,13 @@ def _fill_image_range(grid, shape, axis, *, closed_footprint=False, padding=0.):
                     "example [-9.77, 0.1] mm with L = 10 mm; the same shift admits them.")
         traced_check("periodic geometry", "fill bounds", validate, lo, hi, ordered=True)
         return (-1, 0, 1)
+    if not closed_footprint and (type(shape) is Box or type(shape) is Cylinder and shape.axis == "xyz"[axis]):
+        reach = _seam_reach(grid)
+        if reach is not None:
+            reach = max(reach, padding)
+            first, last = math.ceil((float(lo) + reach) / length), math.floor((float(hi) - reach) / length) - 1
+            if first <= last:
+                return (min(max(0, first), last),)
     lo, hi = float(lo) - padding, float(hi) + padding
     if closed_footprint:
         def period_quotient(x):
@@ -228,10 +331,11 @@ def _sdf_image_ranges(grid, shape, *, padding=None):
     including it leaves the maximum over the physical axes unchanged.
     Readers with a wider support may supply their own ``padding``.
     """
-    import numpy as np
     periodic = getattr(grid, 'periodic_axes', '')
     if padding is None and periodic:
-        padding = max(float(np.max(grid.cells(a))) for a in range(3))
+        padding = _largest_cell(grid)
+        if padding is None:
+            padding = max(float(grid.domain[a]) for a in range(3))
     return [_fill_image_range(grid, shape, a, padding=padding)
             if 'xyz'[a] in periodic else (0,) for a in range(3)]
 

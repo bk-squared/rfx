@@ -134,8 +134,9 @@ With `forward(..., ringdown=RingdownSpec())` the completed S-parameters
 (`out.ringdown.s_params`, see
 [tail extrapolation](/rfx/check/simulation-time/#tail-extrapolation-by-matrix-pencil))
 are differentiable, and their gradient has its own check: the same gradient
-through the completion fitted on a window that starts twice as early
-(`out.ringdown.s_params_long`). One forward pass gives both gradients:
+through a second completion that uses only the first three quarters of the
+record (`out.ringdown.s_params_long`; the share is `1 - window_start/2`). One
+forward pass gives both gradients:
 
 ```text
 import jax
@@ -167,6 +168,12 @@ On a weakly coupled high-Q resonator, add
 `RingdownSpec(identification_probes=...)` with a probe inside the resonator. A
 fit from the port alone can get the value right and the gradient of that
 resonance wrong.
+
+The same happens on a symmetric structure whose parameter breaks the symmetry.
+A mode with its node at the probe leaves nothing in the record, so it is not
+fitted, but its derivative is there. The check above then fails. Add an
+identification probe away from the node. If the source itself sits on the node,
+no probe can show the mode: use a longer record without the extrapolation.
 
 ### Frequency and Q of one resonance, per cell
 
@@ -264,6 +271,11 @@ Limits:
 - **No unique pole cannot be judged.** With `pole_target`, `gradient_witness`
   needs a unique pole in both windows. Otherwise `check.judged` and `check.ok`
   are False, `check.value` is NaN and `check.note` starts `cannot judge:`.
+- **A missing mode can pass by chance.** On a symmetric structure whose parameter
+  breaks the symmetry, the slopes of f and 1/Q are wrong when a mode has its node at
+  the probe. Both windows then give wrong slopes, which agree at a few record
+  lengths. Add an identification probe away from the node, and repeat the check at a
+  second record length.
 - **The two windows are matched by frequency only.** The match assumes isolated
   neighbours. `gradient_witness` is the check for a wrong match.
 - **Plain and `jax.jit` gradients agree once the witnesses pass.** On the 1.0 mm box above the pole

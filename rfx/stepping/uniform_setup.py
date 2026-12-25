@@ -17,7 +17,8 @@ from rfx._internal._uniform_specs import (
 
 from rfx.measurement import init_uniform_records, uniform_records
 from dataclasses import replace
-from typing import Callable, NamedTuple
+from functools import partial
+from typing import Any, Callable, NamedTuple
 from rfx._internal import _realized, _grid_metric
 import jax
 import jax.numpy as jnp
@@ -198,6 +199,7 @@ class _SimSetup(NamedTuple):
     carry_init: dict
     ctx_kwargs: dict
     src_meta: list
+    src_carried: tuple
     mag_src_meta: list
     prb_meta: list
     dft_meta: tuple
@@ -346,6 +348,8 @@ def _build_step_setup(
                          design_occupancy=design_occupancy, gradient=gradient)
     materials = with_components(materials, grid, periodic=periodic,
         high_wall=unpadded_high_walls(grid), tensor=tensor)
+    from rfx.model.wall_loss import hold_inner_field
+    materials = hold_inner_field(materials, sheet_impedance)
     tensor = materials.components.tensor
     if tensor is not None and (debye is not None or lorentz is not None):
         from rfx.errors import RfxUnsupported
@@ -422,7 +426,6 @@ def _build_step_setup(
 
     from rfx.boundaries.setup import oblique_bloch
     _oblique_bloch = oblique_bloch(tfsf, use_ntff=use_ntff,
-                                 use_dft_planes=use_dft_planes, use_flux_monitors=use_flux_monitors,
                                  aniso_eps=aniso_eps, aniso_inv_eps=aniso_inv_eps,
                                  conformal_weights=conformal_weights,
                                  aniso_inv_eps_smooth=aniso_inv_eps_smooth,
@@ -484,9 +487,10 @@ def _build_step_setup(
     _tfsf_is_2d = False
     tfsf_cfg = None
     _bloch = None
+    measurement_phase = None
     init_ntff_data_fn = accumulate_ntff_fn = None
     apply_kerr_ade = None
-    update_rlc_elements = None
+    update_rlc_elements: Any = None
     debye_coeffs = lorentz_coeffs = None
 
     _field_dtype = field_dtype if field_dtype is not None else jnp.float32
@@ -547,7 +551,9 @@ def _build_step_setup(
         if _tfsf_is_2d:
             from rfx.sources.tfsf_2d import update_tfsf_2d_h, update_tfsf_2d_e
             from rfx.stepping.tfsf_2d import bloch_phase_tuple
+            from rfx.measurement.oblique import oblique_phase
             _bloch = bloch_phase_tuple(tfsf_cfg, grid.dx)
+            measurement_phase = oblique_phase(tfsf_cfg, grid)
 
     if use_ntff:
         from rfx.farfield import init_ntff_data as _init_ntff_data
@@ -632,18 +638,27 @@ def _build_step_setup(
     flux_meta_11: tuple = ()
     if use_flux_monitors:
         from rfx.measurement.accumulators import flux_metadata
-        flux_meta_8 = flux_metadata(flux_monitors, window=False)
-        flux_meta_11 = flux_metadata(flux_monitors, window=True)
+        flux_meta_8 = flux_metadata(flux_monitors, window=False, phase=measurement_phase)
+        flux_meta_11 = flux_metadata(flux_monitors, window=True, phase=measurement_phase)
         carry_init["flux_monitors"] = flux_carry(flux_monitors)
 
     rlc_meta: tuple = ()
+    rlc_columns = None
     if use_lumped_rlc:
         from rfx.lumped import init_rlc_state, rlc_carry_dtype
-        from rfx.stepping.lumped import update_rlc_elements
+        from rfx.stepping.lumped import element_columns, update_rlc_elements
         _rlc_dtype = rlc_carry_dtype(lumped_rlc, _field_dtype)
         carry_init["rlc_states"] = tuple(
             init_rlc_state(dtype=_rlc_dtype) for _ in lumped_rlc)
         rlc_meta = tuple(lumped_rlc)
+        if not (use_debye or use_lorentz):
+            rlc_columns = element_columns(rlc_meta, materials, dt, periodic=periodic,
+                                          boundary=CurlBoundary(_pec_faces_frozen, _pmc_faces_frozen, periodic))
+    src_carried: tuple = ()
+    if not (use_debye or use_lorentz):
+        from rfx.stepping.lumped import coupled_drive_columns
+        src_carried = coupled_drive_columns(sources, materials, dt, periodic=periodic, grid=grid,
+                                    boundary=CurlBoundary(_pec_faces_frozen, _pmc_faces_frozen, periodic))
 
     if use_kerr:
         from rfx.stepping.kerr import apply_kerr_ade
@@ -652,12 +667,13 @@ def _build_step_setup(
     mag_src_meta = [(s.i, s.j, s.k, s.component) for s in mag_sources]
     prb_meta = [(p.i, p.j, p.k, p.component) for p in probes]
     from rfx.measurement.accumulators import plane_metadata
-    dft_meta = plane_metadata(dft_planes)
+    dft_meta = plane_metadata(dft_planes, phase=measurement_phase)
     if measurement is not None:
         from rfx.measurement.accumulators import plan_accumulator_meta
         dft_meta, flux_meta_11 = plan_accumulator_meta(
-            measurement, _field_dtype, grid=grid, dft_planes=dft_planes, flux_monitors=flux_monitors)
-        flux_meta_8 = tuple(meta[:8] for meta in flux_meta_11)
+            measurement, _field_dtype, grid=grid, dft_planes=dft_planes, flux_monitors=flux_monitors,
+            phase=measurement_phase)
+        flux_meta_8 = tuple(meta[:8] + meta[11:] for meta in flux_meta_11)
     waveguide_meta = tuple(waveguide_ports)
 
     design_box_coeffs = None
@@ -783,7 +799,7 @@ def _build_step_setup(
         accumulate_ntff=accumulate_ntff_fn,
         accumulate_current_moments=accumulate_current_moments_fn,
         apply_kerr_ade=apply_kerr_ade if use_kerr else None,
-        update_rlc_elements=update_rlc_elements if use_lumped_rlc else None,
+        update_rlc_elements=partial(update_rlc_elements, columns=rlc_columns) if use_lumped_rlc else None,
     )
 
     lumped_rlc_admission = getattr(lumped_rlc, 'admission', None)
@@ -796,6 +812,7 @@ def _build_step_setup(
         carry_init=carry_init,
         ctx_kwargs=ctx_kwargs,
         src_meta=src_meta,
+        src_carried=src_carried,
         mag_src_meta=mag_src_meta,
         prb_meta=prb_meta,
         dft_meta=dft_meta,
@@ -870,11 +887,15 @@ def core_step_invariants(ctx: _StepContext, *, measurement=None, dtype=None,
 
     _sheet_coeffs = None
     if ctx.use_sheet_impedance:
-        from rfx.materials.thin_conductor import (
-            sheet_update_coeffs as _sheet_update_coeffs,
-        )
-        _sheet_coeffs = _sheet_update_coeffs(
-            ctx.sheet_impedance.sigma_sheet, materials, ctx.dt)
+        from rfx.materials.thin_conductor import sheet_edge_coeffs, sheet_meets_absorber
+        from rfx.measurement.decay import field_axes
+        from rfx.stepping.conductors import sheet_step_masks
+        _sheet_coeffs = sheet_edge_coeffs(
+            ctx.sheet_impedance, materials.components, ctx.dt,
+            added=(ctx.use_tfsf or ctx.use_waveguide_ports or ctx.use_cpml
+                   and sheet_meets_absorber(ctx.sheet_impedance, ctx.grid, ctx.cpml_axes)),
+            electric=field_axes(ctx.grid)[0] if getattr(ctx.grid, "is_2d", False) else (0, 1, 2))
+        ctx = replace(ctx, sheet_impedance=sheet_step_masks(ctx.sheet_impedance))
     from rfx.stepping.absorber import cpml_context
     ctx, e_loss = cpml_context(ctx)
     from rfx.boundaries.pmc import high_face_row_factors, magnetic_update_factors

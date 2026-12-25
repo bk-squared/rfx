@@ -564,8 +564,12 @@ def _impedance_vector(raw: Any, n_ports: int) -> np.ndarray:
         raise ValueError(
             f"port_impedances must be scalar or shape ({n_ports},); got {z.shape}"
         )
-    if np.any(z == 0):
-        raise ValueError("port_impedances must be nonzero")
+    if not np.all(np.isfinite(z)) or np.any(z.imag != 0) or np.any(z.real <= 0):
+        raise ValueError(
+            "port_impedances must be finite positive real references: with a complex reference "
+            "(V - Z0 I) / (V + Z0 I) is no power wave, and a conjugate match would read a reflection. "
+            f"Replay with the real reference the waves were defined with; got {z.tolist()}"
+        )
     return z
 
 
@@ -754,7 +758,10 @@ def compare_replayed_smatrix(
     atol: float = 1e-9,
     rtol: float = 1e-6,
 ) -> PortReplayComparison:
-    """Compare an independent replay against production S-matrix output."""
+    """Compare an independent replay against production S-matrix output.
+
+    An entry whose difference or allowance is not a finite number fails.
+    """
 
     replay_obs = (
         replayed
@@ -776,7 +783,7 @@ def compare_replayed_smatrix(
     scale = np.maximum(np.abs(replay_obs.s_params), np.abs(prod_obs.s_params))
     allowed = float(atol) + float(rtol) * scale
     return PortReplayComparison(
-        ok=bool(np.all(diff <= allowed)),
+        ok=bool(np.all(np.isfinite(allowed) & (diff <= allowed))),
         max_abs_diff=float(np.max(diff)) if diff.size else 0.0,
         max_allowed=float(np.max(allowed)) if allowed.size else float(atol),
         n_ports=int(replay_obs.s_params.shape[0]),

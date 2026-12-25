@@ -34,6 +34,29 @@ verification run of the final design.
 The region is a box in metres plus an `eps_range`; the optimizer works on an
 unbounded latent variable that a sigmoid maps into that range.
 
+With a cone radius of at least half a cell, `topology_optimize()` excludes
+the storage plane at an unpadded high wall. For example, a 12 mm wide PEC
+cavity with 1 mm spacing has 12 material cells across its width. A filtered
+region from 0 to 12 mm uses indices 0 through 11. Use that width in
+`init_density` and expect it in the returned arrays. A region confined to
+the wall raises an error. The same rule applies when `min_feature_size`
+sets the diameter. Unfiltered designs keep their previous shape.
+
+`progressive_optimize()` transfers the latent at physical cell centres
+on each axis, including on graded meshes. For example, a region from
+4 to 10 mm includes seven cells at 1 mm spacing and thirteen at 0.5 mm.
+The centres run from 4.5 to 10.5 mm and from 4.25 to 10.25 mm, respectively.
+The first new cell takes the old left endpoint value. The other new cells
+use the chosen interpolation method at their own positions. Linear is the
+default. Nearest selects the higher centre on a tie. Cubic uses Hermite
+interpolation with slopes computed from the neighbouring centres.
+
+The returned arrays keep their inclusive sizes. For the full PEC cavity
+above, refinement from 1 mm to 0.5 mm gives widths of 13 and 25. Only the
+12 old material cells supply values to the 24 new ones. The new wall slot
+copies the nearest inside value. Each stage in a multistage schedule
+must include at least one material cell on every axis.
+
 This toy model puts a dielectric region between a source and a probe and
 maximizes the energy that reaches the probe:
 
@@ -183,6 +206,10 @@ obj_s21 = maximize_s21(freqs=jnp.linspace(4e9, 6e9, 20))
 obj_z = target_impedance(freq=5e9, z_target=50.0)
 obj_bw = maximize_bandwidth(f_center=5e9, f_bw=2e9, s11_threshold=-10)
 ```
+
+`target_impedance` converts S11 with the impedance the first port was declared
+with. A result without port records, such as one from a coaxial port, needs that
+impedance as `z0=`.
 
 An objective is only as good as the S-parameter extraction behind it. Check the
 port's status in the
@@ -339,6 +366,10 @@ design region.
 - `worst_case=True`, with `method="mma"` only: `fun` returns a vector of
   nonnegative quantities, for example \|S11\|² at several frequencies as linear
   power (not dB), and MMA minimizes its largest entry.
+  Each entry is divided by the largest entry at the starting point.
+  The host solver lowers its barrier to `1e-12` in these units unless it
+  reaches a solver cap. Very deep suppression can still run into this
+  fixed tolerance. Inspect the history and replay the returned point.
 - `n_iters`: the number of iterates at which the gradient is evaluated. There
   is no convergence test; read `history`.
 - `best_iterate=True` returns the finite iterate with the lowest objective

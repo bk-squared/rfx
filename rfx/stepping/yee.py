@@ -416,7 +416,7 @@ def update_e_nu_aniso(state: FDTDState, materials: MaterialArrays,
     if tensor is not None and tensor.node_smoothing is not None:
         from rfx.core.node_tensor import add_node_increment
         ex, ey, ez = add_node_increment(
-            (ex, ey, ez), (curl_x, curl_y, curl_z), tensor.node_smoothing,
+            (ex, ey, ez), (state.ex, state.ey, state.ez), (curl_x, curl_y, curl_z), tensor.node_smoothing,
             (eps_ex, eps_ey, eps_ez), (sigma_ex, sigma_ey, sigma_ez), dt,
             periodic=boundary.periodic if boundary is not None else (False,) * 3,
             boundary=boundary)
@@ -551,7 +551,7 @@ def update_e_aniso(state: FDTDState, materials: MaterialArrays,
     if tensor is not None and tensor.node_smoothing is not None:
         from rfx.core.node_tensor import add_node_increment
         ex, ey, ez = add_node_increment(
-            (ex, ey, ez), (curl_x, curl_y, curl_z), tensor.node_smoothing,
+            (ex, ey, ez), (state.ex, state.ey, state.ez), (curl_x, curl_y, curl_z), tensor.node_smoothing,
             (eps_ex, eps_ey, eps_ez), (sigma_ex, sigma_ey, sigma_ez), dt,
             periodic=periodic, boundary=boundary)
 

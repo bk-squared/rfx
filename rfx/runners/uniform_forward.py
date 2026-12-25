@@ -504,8 +504,10 @@ def _forward_from_materials(
     from rfx.model.source_admission import refuse_frozen_drive_edges
     _run_tensor = getattr(materials.components, "tensor", None)
     refuse_frozen_drive_edges(_run_tensor, frozen_drive_requests)
+    from rfx.runners.uniform import assemble_wall_loss
+    drive_sheet = assemble_wall_loss(self, conductors, sheet_impedance, lane=lane or "fwd_uniform")
     from rfx.model.source_coefficients import resolve_run_sources, drive_materials
-    sources = resolve_run_sources(sources, materials, self, grid)
+    sources = resolve_run_sources(sources, materials, self, grid, drive_sheet)
 
     if self._floquet_ports:
         from rfx.floquet import floquet_port_source
@@ -522,7 +524,7 @@ def _forward_from_materials(
         for _rlc_idx, _rlc_spec in enumerate(self._lumped_rlc):
             _v = _rlc_ov.get(_rlc_idx, {})
             rlc_metas.append(build_rlc_meta(
-                grid, _rlc_spec, drive_materials(materials, self, grid),
+                grid, _rlc_spec, drive_materials(materials, self, grid, drive_sheet),
                 r_val=_v.get("R"), l_val=_v.get("L"), c_val=_v.get("C"),
                 periodic=_rlc_periodic,
             ))
@@ -568,8 +570,7 @@ def _forward_from_materials(
     if self._lumped_rlc:
         from rfx.model.source_admission import LumpedRLCInputs
         rlc_metas = LumpedRLCInputs(rlc_metas, self, stepping_product)
-    from rfx.runners.uniform import assemble_wall_loss
-    sheet_impedance = assemble_wall_loss(self, conductors, sheet_impedance, lane=lane or "fwd_uniform")
+    sheet_impedance = drive_sheet
     conductors, pec_edge_masks_local, sheet_impedance = _conductors.forward_kernel_inputs(
         self, conductors, lane or "fwd_uniform", pec_edge_masks_local, sheet_impedance,
         realization_options=(subpixel_smoothing, _conformal))
@@ -647,6 +648,7 @@ def _forward_from_materials(
             "dft_time_records": named_plane_records(self, result.dft_time_records),
             "wire_refplane": result.wire_refplane_sparams,
             "freqs": _raw_freqs,
+            "ntff_data": result.ntff_data, "ntff_box": ntff_box,
             "dft_planes": (
                 {
                     entry.name: probe

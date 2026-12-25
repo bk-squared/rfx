@@ -274,8 +274,8 @@ def test_we_refusal_keeps_cavity_main_s(monkeypatch, entry):
     result = call()
     assert np.asarray(result.s_params).tobytes() == reference.tobytes()
     if entry == 'forward':
-        assert np.isnan(np.asarray(result.s_params_long)).all()
-        assert np.array_equal(np.asarray(result._status), [rj.STATUS_OK, rj.STATUS_FAILED])
+        assert np.isfinite(np.asarray(result.s_params_long)).all(), "its window is as long as the main one"
+        assert np.array_equal(np.asarray(result._status), [rj.STATUS_OK, rj.STATUS_OK])
     we = next(w for w in result.report.witnesses if w.name == 'WE')
     assert np.isnan(we.value) and not we.ok
     assert f'{long / 2**30:.2f} GiB at stage 1' in we.note

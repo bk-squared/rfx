@@ -208,6 +208,9 @@ def judge_realization(table, snap):
             severity = "error"
             remedy = ("A periodic or Bloch length is the solved period; use a length "
                       "that is a whole number of cells.")
+        solved_edges = getattr(row, "edge_offsets_text", "")
+        if solved_edges:
+            detail += f"; solved past the last node: {solved_edges}"
         for a in axes:
             if a.declared_intervals_m:
                 detail += (f"; {a.axis} periodic union declared {a.declared_intervals_m} m, "

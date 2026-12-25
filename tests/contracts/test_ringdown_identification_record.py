@@ -114,7 +114,7 @@ def manufactured(monkeypatch, mode="ports"):
     plan = SimpleNamespace(lane="graded", probe_mode=mode == "probes", probe_keys=keys,
                            identification_keys=probes, _identification_columns=lambda: [
                                by_key[key] for key in probes], port_boundary=None,
-                           wire_port_ids=(3, 11), n_start=64, n_long=32, n_split=112, n_steps=n)
+                           wire_port_ids=(3, 11), n_start=64, n_long=32, n_long_stop=n - 32, n_split=112, n_steps=n)
 
     def host_report(*_):
         report = rd.RingdownReport(n, dt, (64, n), (64 * dt, n * dt), (64, 112), 1., (),
@@ -397,11 +397,12 @@ def test_forward_records_exactly_the_passed_options(monkeypatch):
                            ringdown=spec(guard=0.85, sv_rel=2e-6, unit_tol=3e-6))
     record = rd.identification_record(result)
     assert len(received) == 2
-    by_length = {length: (horizon, passed) for length, horizon, passed in received}
+    by_horizon = {horizon: (length, passed) for length, horizon, passed in received}
     assert [call.window_name for call in record.identification_options] == ["main", "earlier_start"]
+    assert record.windows[0].stop == record.n_record == SHORTEST["uniform"]
     for call, window in zip(record.identification_options, record.windows[:2], strict=True):
-        horizon, passed = by_length[window.stop - window.start]
-        assert horizon == record.n_record == SHORTEST["uniform"]
+        length, passed = by_horizon[window.stop]
+        assert length == window.stop - window.start
         assert set(passed) == OPTIONS - {"series"}
         assert dict(call.arguments) == dict(series=provenance.SeriesReference(window.start, window.stop), **passed)
 
@@ -633,14 +634,17 @@ def test_run_and_forward_identification_records_agree(lane, mode, request):
     r_run = rd.identification_record(run)
     r_fwd = rd.identification_record(forward)
     assert r_run.channels == r_fwd.channels
+    main = r_fwd.windows[0]
     for run_window, fwd_window in zip(r_run.windows[:2], r_fwd.windows[:2], strict=True):
         assert run_window.fit_index_origin_steps == 0
+        assert run_window.stop == r_run.n_record
         assert fwd_window.fit_index_origin_steps == fwd_window.start
-        assert replace(run_window, fit_index_origin_steps=fwd_window.start) == fwd_window
+        assert fwd_window.stop - fwd_window.start == main.stop - main.start
+        assert replace(run_window, fit_index_origin_steps=fwd_window.start, stop=fwd_window.stop) == fwd_window
     assert r_run.dt == r_fwd.dt
     run_calls = {call.window_name: call for call in r_run.identification_options}
     fwd_calls = {call.window_name: call for call in r_fwd.identification_options}
-    bounds = {w.name: (w.start, w.stop) for w in r_run.windows}
+    run_bounds, fwd_bounds = ({w.name: (w.start, w.stop) for w in r.windows} for r in (r_run, r_fwd))
     special = {"series", "n_start", "n_stop"}
     for name in ("main", "earlier_start"):
         run_call, fwd_call = run_calls[name], fwd_calls[name]
@@ -648,9 +652,10 @@ def test_run_and_forward_identification_records_agree(lane, mode, request):
         assert run_call.arguments.keys() == fwd_call.arguments.keys()
         assert {k: v for k, v in run_call.arguments.items() if k not in special} == {
             k: v for k, v in fwd_call.arguments.items() if k not in special}
-        a, b = bounds[name]
+        a, b = run_bounds[name]
         assert {k: run_call.arguments[k] for k in special} == {
             "series": provenance.SeriesReference(0, r_run.n_record), "n_start": a, "n_stop": b}
+        a, b = fwd_bounds[name]
         assert {k: fwd_call.arguments[k] for k in special} == {
             "series": provenance.SeriesReference(a, b), "n_start": 0, "n_stop": b - a}
     assert r_run.series.tobytes() == r_fwd.series.tobytes()

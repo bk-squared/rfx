@@ -801,14 +801,6 @@ class ProgressiveOptimizeResult:
     stage_boundaries: list[int]
 
 
-def _resize_latent(latent: jnp.ndarray, new_shape: tuple[int, int, int],
-                   method: str = "linear") -> jnp.ndarray:
-    """Resize a 3D latent tensor to ``new_shape`` via ``jax.image.resize``."""
-    if tuple(latent.shape) == tuple(new_shape):
-        return latent
-    return jax.image.resize(latent, shape=tuple(new_shape), method=method)
-
-
 def progressive_optimize(
     sim_factory: Callable[[float], Simulation],
     region: DesignRegion,
@@ -865,19 +857,20 @@ def progressive_optimize(
 
     Notes
     -----
-    The design variable basis is the per-stage latent (not a stage-
-    independent per-wavelength grid). ``jax.image.resize`` bridges
-    stages, which is adequate when the mesh refinement is modest.
-    For dramatic resolution jumps, consider a dedicated per-wavelength
-    basis.
+    Each stage transfers its latent to the next grid's physical material
+    cell centres. Outside the previous range the closest endpoint is
+    held constant. High-wall storage takes the nearest inside value
+    after interpolation and never contributes to a later stage.
     """
     if not schedule:
         raise ValueError("progressive_optimize: schedule must be non-empty")
 
+    from rfx.model.design_transfer import design_centres, transfer_latent
+
     stage_results: list[OptimizeResult] = []
     loss_history: list[float] = []
     stage_boundaries: list[int] = [0]
-    current_latent = init_latent
+    previous_centres = None
 
     for stage_idx, stage in enumerate(schedule):
         if verbose:
@@ -916,12 +909,17 @@ def progressive_optimize(
                 f"collapses after CPML clamping at dx={stage.dx}"
             )
 
-        if current_latent is None:
-            stage_init = None
+        centres = design_centres(grid, lo_idx, stage_shape) if len(schedule) > 1 else None
+        if previous_centres is None:
+            stage_init = init_latent
+            if stage_init is not None and stage_init.shape != stage_shape:
+                stage_init = jax.image.resize(stage_init, shape=stage_shape, method=interp_method)
         else:
-            stage_init = _resize_latent(
-                current_latent, stage_shape, method=interp_method,
-            ).astype(jnp.float32)
+            stage_init = transfer_latent(
+                stage_results[-1].latent, previous_centres, centres, stage_shape, interp_method,
+            )
+        if stage_init is not None:
+            stage_init = stage_init.astype(jnp.float32)
 
         stage_result = optimize(
             sim, region, objective,
@@ -942,7 +940,7 @@ def progressive_optimize(
         stage_results.append(stage_result)
         loss_history.extend(stage_result.loss_history)
         stage_boundaries.append(stage_boundaries[-1] + len(stage_result.loss_history))
-        current_latent = stage_result.latent
+        previous_centres = centres
 
     return ProgressiveOptimizeResult(
         stages=stage_results,

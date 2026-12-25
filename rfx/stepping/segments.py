@@ -250,7 +250,7 @@ def prepare_uniform(
         port_record_specs=port_record_specs,
         **_setup.ctx_kwargs,
         drives=StepDrives(
-            drive_layout(_setup.src_meta, src_waveforms.dtype),
+            drive_layout(_setup.src_meta, src_waveforms.dtype, carried=_setup.src_carried),
             drive_layout(_setup.mag_src_meta, mag_src_waveforms.dtype)),
         use_fast_he=use_fast_he,
         use_snapshot=snap_in_body,

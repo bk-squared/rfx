@@ -182,10 +182,10 @@ def _bwd_h(h, idx, axis, periodic=(False, False, False), boundary=None):
       Callers on a periodic lane must pass their run's flags.
 
     The default is the NON-periodic convention, and it is the right default
-    for every shipped caller: preflight ``_validate_run_sparameter_request``
-    (``rfx/api/_preflight.py``) refuses lumped/wire S-parameters under
-    periodic axes (``NotImplementedError``), so no periodic run reaches
-    these extractors today.
+    for every shipped caller: the extractors refuse periodic grids
+    (``rfx/stepping/probe_loop.py::resolve_extractor_axes``), and run() and
+    forward() measure periodic port current through
+    ``rfx/measurement/ports.py::lumped_wire_owner``, which wraps the seam.
     """
     from rfx.core.yee import h_neighbor
     return h_neighbor(h, axis, index=idx, periodic=periodic, boundary=boundary)
@@ -573,6 +573,9 @@ class DFTPlaneProbe(NamedTuple):
     region : tuple[int, int, int, int] or None
         Optional static crop ``(lo1, hi1, lo2, hi2)`` in the two
         transverse plane axes. ``None`` retains the full plane.
+    image : int
+        Cells between the declared coordinate and ``index``: one period on the upper face of a periodic
+        axis, else 0.
     """
     accumulator: jnp.ndarray
     freqs: jnp.ndarray
@@ -584,6 +587,7 @@ class DFTPlaneProbe(NamedTuple):
     window_alpha: float
     region: tuple[int, int, int, int] | None = None
     compensation: jnp.ndarray | None = None
+    image: int = 0
 
 
 def init_dft_plane_probe(
@@ -596,6 +600,7 @@ def init_dft_plane_probe(
     dft_window: str = "rect",
     dft_window_alpha: float = 0.25,
     region: tuple[int, int, int, int] | None = None,
+    image: int = 0,
 ) -> DFTPlaneProbe:
     """Create a DFT plane probe.
 
@@ -612,6 +617,8 @@ def init_dft_plane_probe(
     grid_shape : (nx, ny, nz)
     region : (lo1, hi1, lo2, hi2), optional
         Static half-open crop in the transverse plane axes.
+    image : int
+        Cells between the declared coordinate and ``index``.
     """
     if axis == 0:
         plane_shape = (grid_shape[1], grid_shape[2])
@@ -639,7 +646,7 @@ def init_dft_plane_probe(
         total_steps=int(dft_total_steps),
         window=dft_window,
         window_alpha=float(dft_window_alpha),
-        region=region,
+        region=region, image=int(image),
     )
 
 
@@ -820,23 +827,19 @@ def flux_spectrum(mon: FluxMonitor, *, exact_f64: bool = False) -> jnp.ndarray:
 
     Notes
     -----
-    With x64 disabled the accumulators are complex64, and per-cell E×H*
-    products below the float32 minimum normal (~1.18e-38) are flushed to
-    zero by XLA — a physically tiny-but-nonzero flux then returns EXACTLY
-    0.0 at every frequency with healthy field accumulators (single-cell fixed-amplitude sources
-    radiate P ~ dx^6, so fine grids hit
-    this readily). Eager calls detect that state with a float64 NumPy
-    recompute of the identical sum and emit a UserWarning; under
-    jit/grad the check is skipped entirely (tracer-safe, off the AD tape).
+    The per-cell E×H* products of weak fields on fine cells lie below the
+    float32 minimum normal (~1.18e-38), where XLA flushes them to zero. The
+    sum is therefore formed from fields scaled to order one at each frequency
+    and the scale goes back in afterwards, also under jit/grad.
 
-    ``exact_f64=True`` performs that float64 NumPy recompute AS the result
-    (eager-only; raises under tracing): the per-cell products and the sum
-    run in complex128 from the (healthy) float32 accumulators, which is
-    the warning's own sanctioned remedy. Absolute-scale energy
-    consumers (the flux-adjudication witness channel) use this path —
-    partial subnormal flushing corrupts small-magnitude sums well before
-    they reach exact zero, so the warning alone is not sufficient there.
-    The default path is unchanged.
+    With x64 disabled a power that is itself below ~1.18e-38 still returns
+    0.0. Eager calls compare the zeros with a float64 NumPy recompute of the
+    identical sum and emit a UserWarning; under jit/grad that check is skipped.
+
+    ``exact_f64=True`` returns the float64 NumPy recompute itself
+    (eager-only; raises under tracing), from the float32 accumulators. The
+    absolute-scale energy consumers (the flux-adjudication witness channel)
+    use this path.
     """
     if exact_f64:
         import numpy as np
@@ -857,23 +860,18 @@ def flux_spectrum(mon: FluxMonitor, *, exact_f64: bool = False) -> jnp.ndarray:
         dA2 = np.asarray(mon.dA2, dtype=np.float64)
         return np.real(np.sum(e1 * np.conj(h2) * dA, axis=(-2, -1))
                        - np.sum(e2 * np.conj(h1) * dA2, axis=(-2, -1)))
-    if mon.dA2 is None:
-        flux = jnp.real(jnp.sum((mon.e1_dft * jnp.conj(mon.h2_dft)
-                                 - mon.e2_dft * jnp.conj(mon.h1_dft)) * mon.dA, axis=(-2, -1)))
-    else:
-        flux = jnp.real(jnp.sum(mon.e1_dft * jnp.conj(mon.h2_dft) * mon.dA, axis=(-2, -1))
-                        - jnp.sum(mon.e2_dft * jnp.conj(mon.h1_dft) * mon.dA2, axis=(-2, -1)))
+    from rfx.measurement.flux_weights import flux_integral
+    flux = flux_integral(mon.e1_dft, mon.e2_dft, mon.h1_dft, mon.h2_dft, mon.dA, mon.dA2)
     _warn_if_flux_subnormal_flush(mon, flux)
     return flux
 
 
 def _warn_if_flux_subnormal_flush(mon: FluxMonitor, flux) -> None:
-    """eager-only detector for float32 subnormal-flushed flux.
+    """eager-only detector for a power too small for float32.
 
-    Warns when ``flux`` is exactly 0.0 at every frequency, the field
-    accumulators are nonzero, AND a float64 recompute of the identical sum
-    is nonzero — the decisive witness that the zeros are an underflow
-    artefact, not physics. Never fires under tracing (imitates the
+    Warns when ``flux`` is exactly 0.0 at a frequency where a float64
+    recompute of the identical sum is not — the decisive witness that the
+    zero is an underflow artefact, not physics. Never fires under tracing (imitates the
     ``warn_if_nonpassive_lumped_s11`` tracer-safety pattern) and never
     changes the returned value.
     """
@@ -884,7 +882,8 @@ def _warn_if_flux_subnormal_flush(mon: FluxMonitor, flux) -> None:
         return
     import numpy as np
     f32 = np.asarray(flux)
-    if f32.size == 0 or np.any(f32 != 0.0):
+    zero = f32 == 0.0
+    if not np.any(zero):
         return
     e1 = np.asarray(mon.e1_dft)
     e2 = np.asarray(mon.e2_dft)
@@ -898,19 +897,16 @@ def _warn_if_flux_subnormal_flush(mon: FluxMonitor, flux) -> None:
     area2 = dA if mon.dA2 is None else np.asarray(mon.dA2, dtype=np.float64)
     f64 = np.real(np.sum(term1 * dA, axis=(-2, -1))
                   - np.sum(term2 * area2, axis=(-2, -1)))
-    if not np.any(f64 != 0.0):
+    lost = zero & (f64 != 0.0) & (np.abs(f64) < np.finfo(np.float32).tiny)
+    if not np.any(lost):
         return
     import warnings
-    peak = float(np.max(np.abs(f64)))
+    peak = float(np.max(np.abs(f64[lost])))
     warnings.warn(
-        f"flux_spectrum returned exactly 0.0 at all {f32.size} frequencies, "
-        f"but the DFT accumulators are healthy and a float64 recompute of "
-        f"the same sum gives nonzero flux (peak |flux| = {peak:.3e}). The "
-        f"per-cell E x H* products underflowed the float32 minimum normal "
-        f"(~1.18e-38) and were flushed to zero. Remedies: "
-        f"enable x64 in a scoped context for the flux computation, increase "
-        f"the source amplitude, or recompute from the (healthy) "
-        f"accumulators in float64 as done for this check.",
+        f"flux_spectrum returned exactly 0.0 at {int(lost.sum())} of {f32.size} frequencies "
+        f"where a float64 recompute of the same sum gives a power (up to {peak:.3e}). It is "
+        f"below the smallest normal float32 (~1.18e-38). Remedies: "
+        f"flux_spectrum(monitor, exact_f64=True), or a larger source amplitude.",
         AccuracyWarning, stacklevel=3,
     )
 

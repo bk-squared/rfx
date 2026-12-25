@@ -13,7 +13,7 @@ import jax.numpy as jnp
 import numpy as np
 
 from rfx.grid import Grid
-from rfx.core.yee import EPS_0, MU_0
+from rfx.core.yee import EPS_0, MAGNETIC_WALL_MU_R, MU_0
 from rfx.geometry.csg import Cylinder
 from rfx.sources._laplace import _solve_laplace_2d
 from rfx.sources.coax_impedance import coaxial_built_line_impedance
@@ -55,6 +55,43 @@ def _require_coaxial_aperture(grid, axes, center, radius):
                 f"Coaxial node-inclusive aperture on periodic axis {'xyz'[axis]!r}: "
                 f"interval [{lo}, {hi}] m touches the seam of period "
                 f"L={grid.domain[axis]} m; radial sampling requires an interior aperture.")
+
+
+def coax_cross_section(grid: Grid, center_xy, radius: float) -> np.ndarray:
+    """The cells, in x and y, whose centres lie within ``radius`` of the axis.
+
+    Pin, bore, wall and cap all use this rule, the one a declared metal
+    volume follows. A cylinder drawn on the port's axis is concentric with them.
+    """
+    from .coax_mesh import transverse_coordinates
+    x = transverse_coordinates(grid, 0, centres=True) - float(center_xy[0])
+    y = transverse_coordinates(grid, 1, centres=True) - float(center_xy[1])
+    return x[:, None] ** 2 + y[None, :] ** 2 <= float(radius) ** 2 * (1.0 + 1e-9)
+
+
+def coax_pin_cross_section(grid: Grid, center_xy, pin_radius: float) -> np.ndarray:
+    """The pin's cells, refusing a mesh on which the pin holds no cell centre."""
+    from rfx.errors import RfxUnsupported
+
+    pin = coax_cross_section(grid, center_xy, pin_radius)
+    i, j = (int(v) for v in grid.position_to_index((*center_xy, 0.0))[:2])
+    if not pin[max(i - 1, 0):i + 1, max(j - 1, 0):j + 1].any():
+        raise RfxUnsupported(
+            f"coaxial line: the centre pin (radius {float(pin_radius) * 1e3:.4g} mm) holds no "
+            f"cell centre on {float(grid.dx) * 1e3:.4g} mm cells, so no pin would be built; "
+            f"use dx <= {2 ** 0.5 * float(pin_radius) * 1e3:.4g} mm or put the axis on a cell centre")
+    return pin
+
+
+def coax_interior_edges(cross: np.ndarray) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """Ex, Ey and Ez edges, in x and y, whose adjoining cells all lie in ``cross``."""
+    left = np.zeros_like(cross)
+    left[1:, :] = cross[:-1, :]
+    below = np.zeros_like(cross)
+    below[:, 1:] = cross[:, :-1]
+    corner = np.zeros_like(cross)
+    corner[1:, 1:] = cross[:-1, :-1]
+    return cross & below, cross & left, cross & left & below & corner
 
 
 def _coaxial_port_geometry(grid: Grid, port: CoaxialPort):
@@ -139,17 +176,12 @@ def _coaxial_tem_edge_profile(grid, port, e_plane_idx, shell_inner_radius,
     The TEM profile assumes a homogeneous dielectric fill.
     """
     from rfx.boundaries.pec import realized_pec_edge_masks
-    from rfx.geometry.rasterize_grid import coords_from_uniform_grid
 
     with jax.ensure_compile_time_eval():
         if pec_cell_mask is None:
-            coords = coords_from_uniform_grid(grid)
-            center = (float(port.position[0]), float(port.position[1]), 0.0)
-            pin = Cylinder(center, float(port.pin_radius), 1.0, axis="z")
-            bore = Cylinder(center, float(shell_inner_radius), 1.0, axis="z")
-            pin_cells = np.asarray(pin.mask_on_coords(coords.x, coords.y, np.array([0.0])))
-            bore_cells = np.asarray(bore.mask_on_coords(coords.x, coords.y, np.array([0.0])))
-            cells = pin_cells | ~bore_cells
+            pin_cells = coax_pin_cross_section(grid, port.position[:2], port.pin_radius)
+            bore_cells = coax_cross_section(grid, port.position[:2], shell_inner_radius)
+            cells = (pin_cells | ~bore_cells)[:, :, None]
             edge_plane = 0
         else:
             cells = np.asarray(pec_cell_mask, dtype=bool)
@@ -198,6 +230,20 @@ def _coaxial_tem_edge_profile(grid, port, e_plane_idx, shell_inner_radius,
     ex[:-1, :] = -np.diff(phi, axis=0) / dx
     ey[:, :-1] = -np.diff(phi, axis=1) / dx
     return ex, ey
+
+
+def _tem_incident_tables(excitation, n_steps, dt_step, dz, eps_r, z_med):
+    """Sample both incident fields before the float32 per-edge stamps."""
+    from rfx.grid import C0
+    from rfx.sources._sampling import concrete_waveform_eval
+
+    delta_t = 0.5 * dt_step + 0.5 * dz * float(np.sqrt(eps_r)) / float(C0)
+    with concrete_waveform_eval(excitation, dt_step, delta_t):
+        times_e = jnp.arange(int(n_steps), dtype=jnp.float32) * jnp.float32(dt_step)
+        times_h = times_e + jnp.float32(delta_t)
+        e_inc_table = jax.vmap(excitation)(times_e)
+        h_samples = jax.vmap(excitation)(times_h)
+    return e_inc_table, h_samples / jnp.float32(z_med)
 
 
 def build_coaxial_tem_plane_source_specs(
@@ -301,9 +347,6 @@ def build_coaxial_tem_plane_source_specs(
     """
 
     from rfx._internal._uniform_specs import MagneticSourceSpec, SourceSpec
-    from rfx.grid import C0 as _C0
-    import jax
-    import jax.numpy as jnp
 
     axis, direction, _component, pin_center, _pin_tip, _gap_idx = (
         _coaxial_port_geometry(grid, port)
@@ -336,15 +379,8 @@ def build_coaxial_tem_plane_source_specs(
 
     dz = float(grid.dx)
     dt_step = float(grid.dt)
-    delta_t = 0.5 * dt_step + 0.5 * dz * float(np.sqrt(eps_r)) / float(_C0)
-
-    from rfx.sources._sampling import concrete_waveform_eval
-    with concrete_waveform_eval(port.excitation, dt_step, delta_t):
-        times_e = jnp.arange(int(n_steps), dtype=jnp.float32) * jnp.float32(dt_step)
-        times_h = times_e + jnp.float32(delta_t)
-        e_inc_table = jax.vmap(port.excitation)(times_e)
-        h_samples = jax.vmap(port.excitation)(times_h)
-    h_inc_table = h_samples / jnp.float32(z_med)
+    e_inc_table, h_inc_table = _tem_incident_tables(
+        port.excitation, n_steps, dt_step, dz, eps_r, z_med)
 
     from rfx.core.yee import MaterialArrays, component_h_materials
     mu_abs = component_h_materials(MaterialArrays(None, None, 1.0), high_wall=(False, False, False))[0] * MU_0
@@ -476,8 +512,8 @@ def stamp_coaxial_line(
     _require_coaxial_aperture(grid, (0, 1), center_xy, outer_radius + shell_thickness_m)
     refuse_traced_materials(materials)
     dz = float(grid.dx)
-    z_lo = (int(z_lo_index) - grid.pad_z_lo) * dz
-    z_hi = (int(z_hi_index) - grid.pad_z_lo) * dz
+    z_lo = grid.node_of(2, z_lo_index)
+    z_hi = grid.node_of(2, z_hi_index)
     zc = 0.5 * (z_lo + z_hi)
     height = (z_hi - z_lo) + dz
     center = (float(center_xy[0]), float(center_xy[1]), zc)
@@ -494,8 +530,8 @@ def stamp_coaxial_line(
     nx, ny = int(grid.shape[0]), int(grid.shape[1])
     pad_x_lo, pad_x_hi = int(grid.pad_x_lo), int(grid.pad_x_hi)
     pad_y_lo, pad_y_hi = int(grid.pad_y_lo), int(grid.pad_y_hi)
-    span_x = (nx - 1 - pad_x_lo - pad_x_hi) * dz
-    span_y = (ny - 1 - pad_y_lo - pad_y_hi) * dz
+    span_x = grid.node_of(0, nx - 1 - pad_x_hi)
+    span_y = grid.node_of(1, ny - 1 - pad_y_hi)
     room = []
     if pad_x_lo:
         room.append(("x-lo", pad_x_lo, cx))
@@ -524,11 +560,13 @@ def stamp_coaxial_line(
     shell_inner_radius = b
     shell_outer_radius = b + thickness
 
-    outer_mask = Cylinder(center=center, radius=shell_outer_radius, height=height,
-                          axis="z").mask(grid)
-    shell_inner_mask = Cylinder(center=center, radius=shell_inner_radius, height=height,
-                                axis="z").mask(grid)
-    pin_mask = Cylinder(center=center, radius=a, height=height, axis="z").mask(grid)
+    length = np.zeros(int(grid.shape[2]), dtype=bool)
+    length[max(int(z_lo_index), 0):int(z_hi_index) + 1] = True
+    outer_mask, shell_inner_mask, pin_mask = (
+        cross[:, :, None] & length for cross in (
+            coax_cross_section(grid, center_xy, shell_outer_radius),
+            coax_cross_section(grid, center_xy, shell_inner_radius),
+            coax_pin_cross_section(grid, center_xy, a)))
 
     shell = outer_mask & ~shell_inner_mask
     if not shell.any():
@@ -594,16 +632,9 @@ def stamp_coaxial_short_plane(
 
     _require_coaxial_aperture(grid, (0, 1), center_xy, outer_radius)
     eps = np.array(materials.eps_r)
-    cx, cy = float(center_xy[0]), float(center_xy[1])
-    z = int(z_index)
     mask = np.zeros(tuple(int(n) for n in (grid.nx, grid.ny, grid.nz)), dtype=bool)
-    for i in range(grid.nx):
-        x = (i - grid.pad_x_lo) * grid.dx
-        for j in range(grid.ny):
-            y = (j - grid.pad_y_lo) * grid.dx
-            if np.hypot(x - cx, y - cy) <= float(outer_radius):
-                mask[i, j, z] = True
-                eps[i, j, z] = 1.0
+    mask[:, :, int(z_index)] = coax_cross_section(grid, center_xy, outer_radius)
+    eps[mask] = 1.0
     if not mask.any():
         raise ValueError(
             "stamp_coaxial_short_plane stamped 0 cells; check geometry/resolution")
@@ -624,7 +655,7 @@ def stamp_coaxial_annular_resistor(
 ):
     """Stamp a radial annular resistor (``Γ → 0`` match) at one z-plane.
 
-    Each Ex and Ey edge in the annulus at this node plane receives
+    Each live Ex and Ey edge between pin and shell at this node plane receives
     ``σ = log(b'/a) / (2π·dz·Z)`` so the radial pin-to-shell resistance matches
     ``target_impedance``. The edge-owned load is not averaged into adjacent
     planes or Ez. Used both for the matched feed termination and a matched DUT.
@@ -632,7 +663,7 @@ def stamp_coaxial_annular_resistor(
     the host permittivity.
 
     ``pec_cell_mask`` is the conductor mask :func:`stamp_coaxial_line` returns;
-    cells in it are skipped. It replaces the old test ``sigma >= PEC_SIGMA/2``,
+    the edges it shorts are skipped. It replaces the old test ``sigma >= PEC_SIGMA/2``,
     which stopped finding the conductor when the conductor stopped being a
     conductivity. Passing nothing falls back to that test, which is correct only
     for a caller that still stamps its conductors into ``sigma``.
@@ -647,25 +678,62 @@ def stamp_coaxial_annular_resistor(
     dz = float(grid.dx)
     if shell_inner_radius is None:
         shell_inner_radius = float(outer_radius)
-    pec = None if pec_cell_mask is None else np.asarray(pec_cell_mask)
+    from rfx.boundaries.pec import realized_pec_edge_masks
+
     sigma_load = float(np.log(shell_inner_radius / float(pin_radius))) / (
         2.0 * np.pi * dz * float(target_impedance)
     )
-    sig = np.array(materials.sigma)
-    cx, cy = float(center_xy[0]), float(center_xy[1])
     z = int(z_index)
+    conductor = (np.asarray(materials.sigma) >= 0.5 * PEC_SIGMA if pec_cell_mask is None
+                 else np.asarray(pec_cell_mask, dtype=bool))
+    with jax.ensure_compile_time_eval():
+        shorted = tuple(np.asarray(edge) for edge in realized_pec_edge_masks(conductor))
+    from .coax_mesh import transverse_coordinates
+    x = transverse_coordinates(grid, 0, centres=False) - float(center_xy[0])
+    y = transverse_coordinates(grid, 1, centres=False) - float(center_xy[1])
+    limit = float(shell_inner_radius) ** 2 * (1.0 + 1e-9)
     stamped = 0
-    for i in range(grid.nx):
-        x = (i - grid.pad_x_lo) * grid.dx
-        for j in range(grid.ny):
-            y = (j - grid.pad_y_lo) * grid.dx
-            r = float(np.hypot(x - cx, y - cy))
-            occupied = (bool(pec[i, j, z]) if pec is not None
-                        else sig[i, j, z] >= 0.5 * PEC_SIGMA)
-            if float(pin_radius) <= r <= shell_inner_radius and not occupied:
-                materials = stamp_lumped_sigma(materials, (i, j, z), sigma_load, "ex")
-                materials = stamp_lumped_sigma(materials, (i, j, z), sigma_load, "ey")
-                stamped += 1
+    for component, dead, half_x, half_y in (("ex", shorted[0], 0.5 * dz, 0.0),
+                                            ("ey", shorted[1], 0.0, 0.5 * dz)):
+        inside = (x[:, None] + half_x) ** 2 + (y[None, :] + half_y) ** 2 <= limit
+        for i, j in np.argwhere(inside & ~dead[:, :, z]):
+            materials = stamp_lumped_sigma(materials, (int(i), int(j), z), sigma_load, component)
+            stamped += 1
     if stamped == 0:
         raise ValueError("stamp_coaxial_annular_resistor stamped 0 cells; check geometry/resolution")
     return materials
+
+
+def stamp_coaxial_feed_match(
+    grid: Grid,
+    materials,
+    *,
+    center_xy: tuple[float, float],
+    z_index: int,
+    toward_line: int,
+    outer_radius: float = SMA_OUTER_RADIUS,
+    eps_r: float = PTFE_EPS_R,
+):
+    """Close the tube behind a feed resistor so that it ends the line matched.
+
+    ``toward_line`` is +1 when the line lies on the resistor's +z side, else
+    -1. The pin's stub and its open end behind the resistor hold charge, which
+    is a capacitor across the resistor that a finer mesh does not remove. The
+    cell layer behind the resistor gets a very large permeability, so no field
+    enters, and vacuum permittivity. The resistor's edges then still hold
+    ``0.5 / eps_r`` of a cell of line capacitance more than the line's half
+    cell; the layer in front gets the same excess of permeability, which keeps
+    the ratio of inductance to capacitance that of the line.
+    """
+
+    if toward_line not in (-1, 1):
+        raise ValueError(f"toward_line must be +1 or -1, got {toward_line!r}")
+    bore = coax_cross_section(grid, center_xy, outer_radius)
+    front, back = ((int(z_index), int(z_index) - 1) if toward_line > 0
+                   else (int(z_index) - 1, int(z_index)))
+    eps = np.array(materials.eps_r)
+    mu = np.array(np.broadcast_to(np.asarray(materials.mu_r), eps.shape))
+    eps[bore, back] = 1.0
+    mu[bore, back] = MAGNETIC_WALL_MU_R
+    mu[bore, front] = 1.0 + 0.5 / float(eps_r)
+    return materials._replace(eps_r=jnp.asarray(eps), mu_r=jnp.asarray(mu, dtype=eps.dtype))

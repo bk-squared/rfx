@@ -27,7 +27,7 @@ from scipy.signal import decimate as scipy_decimate
 from rfx.measurement.matrix_pencil import (
     DECIMATION_GUARD, _MAX_DECIMATION_STAGE, _FIR_HALF_OUTPUT_SAMPLES,
     _MIN_PENCIL_SAMPLES, _pencil_columns, _decimation_factors, _decimation_plan,
-    _decimate, _pencil, _to_original_rate, _fit_residues,
+    _band_decimate, _band_leak, _decimate, _pencil, _to_original_rate, _fit_residues,
 )
 
 
@@ -147,6 +147,10 @@ def matrix_pencil(
         direction for rank selection. If the original pencil is smaller,
         its existing capacity is preserved instead. This is a dimension
         safeguard, not a guarantee that noisy/nearby modes are identifiable.
+        Of the content above the band at most 1e-5 folds into it, and nothing
+        below that level is reported: a band without a mode gives an empty
+        list. A mode more than about 50 dB weaker than the content the
+        resampling removes can be missing.
         Set to ``False`` to retain every input sample. Decimation avoids
         redundant work because the estimator scales approximately as
         :math:`O(N^{2.7})`.
@@ -173,14 +177,14 @@ def matrix_pencil(
     factors, _ = _decimation_plan(len(y), dt, f_max, decimate,
                                  pencil_parameter=pencil_parameter,
                                  max_modes=max_modes)
-    Yd = _decimate(y[:, None], factors, decimate_fn=scipy_decimate)
+    Yd = _decimate(y[:, None], factors, decimate_fn=_band_decimate)
     if len(Yd) < _MIN_PENCIL_SAMPLES:
         return []
     D = int(np.prod(factors)) if factors else 1
     try:
         kept, _, growing, _, _ = _pencil(
             Yd, sv_threshold, 0, pencil_parameter=pencil_parameter,
-            max_rank=max_modes)
+            max_rank=max_modes, leak=_band_leak(y, factors, pencil_parameter))
         poles, _, eigenvalues = _to_original_rate(
             np.concatenate([kept, growing]), D, dt, 0.9)
         amplitudes = _fit_mode_amplitudes(amplitude_signal, poles, amplitude_dt)

@@ -16,7 +16,7 @@ Use `rfx.PortDumpMetadata` plus `save_port_vi_dump_npz(...)` to write a compact
 | `freqs_hz` | yes | Frequency grid, shape `(n_freqs,)` |
 | `voltages` | yes | Raw complex V phasors, shape `(n_driven, n_ports, n_freqs)` |
 | `currents` | yes | Raw complex I phasors, same shape as `voltages` |
-| `port_impedances_ohm` | yes | Scalar or per-port impedance vector |
+| `port_impedances_ohm` | yes | Reference per port, or one for all: finite, positive and real. The replay refuses a complex reference |
 | `port_names` | yes | Port names in S-matrix order |
 | `driven_port_indices` | yes | Which physical port was driven for each raw dump row |
 | `production_smatrix` | recommended | Production output to compare against, shape `(n_ports, n_ports, n_freqs)` |

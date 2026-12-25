@@ -79,6 +79,7 @@ from __future__ import annotations
 from rfx.preflight._not_judged import current_check, is_tracer_error, not_judged
 
 from rfx.preflight._subjects import finding_subjects, runway_region
+from rfx.preflight._mesh_import import warn_lost_mesh_features
 
 import math
 
@@ -88,6 +89,7 @@ from rfx.grid import C0
 from rfx._internal._grid_metric import is_one_cell_size
 from rfx.core.jax_utils import is_tracer
 from rfx.geometry.csg import Box, Cylinder, Sphere
+from rfx.geometry.mesh_import import MeshShape
 
 from rfx.preflight._common import (
     _fmt_freq,
@@ -214,6 +216,9 @@ def _validate_mesh_quality(self) -> None:
     for entry in self._geometry:
         shape = entry.shape
         mat_name = entry.material_name
+
+        if isinstance(shape, MeshShape) and not self._periodic_axes and self._mode == "3d":
+            warn_lost_mesh_features(self, entry, _realized_cell_samples(self, realized_cells)[0])
 
         if hasattr(shape, "min_feature_size"):
             try:
@@ -1009,14 +1014,14 @@ def _validate_cfg_nonuniform_limitations(
                 raise PreflightConfigError(
                     "TFSF z-directed incidence is not yet supported on "
                     "a nonuniform mesh. Axis-aligned incidence along x "
-                    "(direction='+x' or '-x') is supported only when x is uniform.",
+                    "(direction='+x' or '-x') is supported, with x uniform or graded.",
                     code="nonuniform_tfsf",
                     source="_validate_cfg_nonuniform_limitations",
                 )
             if is_oblique(self._tfsf.angle_deg):
                 raise PreflightConfigError(
                     "TFSF oblique incidence is not yet supported on "
-                    "a nonuniform mesh. Use angle_deg=0 with a uniform x axis.",
+                    "a nonuniform mesh. Use angle_deg=0, or a uniform mesh.",
                     code="nonuniform_tfsf",
                     source="_validate_cfg_nonuniform_limitations",
                 )

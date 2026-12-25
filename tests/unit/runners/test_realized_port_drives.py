@@ -358,14 +358,12 @@ UNREACHABLE = {}
 
 _O2_XFAIL_REL = {
     ('waveguide', 'conformal'): .666666605,
-    ('sheet', 'plain'): .562499985,
     ('kerr', 'plain'): 1.285714286, ('kerr', 'conformal'): .0692840508,
 }
 
 
 _O2_XFAIL_AT_EDGE = {
     ('waveguide', 'conformal'): ('ez', (6, 0, 6), 1.0, 1.6666666269302368, 0.0, 0.6000000238418579, True),
-    ('sheet', 'plain'): ('ez', (6, 6, 6), 4.0, 1.75, 0.0, None, None),
     ('kerr', 'plain'): ('ez', (5, 7, 7), 4.0, 1.75, 0.0, None, None),
     ('kerr', 'conformal'): ('ez', (5, 5, 7), 4.0, 4.29776668548584, 0.0, 0.9307159185409546, False),
 }
@@ -382,16 +380,15 @@ def _o2_parameter(operator, branch):
         update = ('components.eps_update' if branch == 'plain' else 'components.tensor.eps')
         reads = f'{reads} = {operand:.12g}'
         update = f'{update} = {effective:.12g}'
-        if operator in ('lumped', 'wire', 'msl', 'rlc', 'sheet'):
-            sigma_read = 'materials.sigma' if operator == 'sheet' else 'components.sigma_update'
-            reads += f' and {sigma_read} = {sigma:.12g}'
+        if operator in ('lumped', 'wire', 'msl', 'rlc'):
+            reads += f' and components.sigma_update = {sigma:.12g}'
             update += f' and components.sigma_update = {sigma:.12g}'
         at = f'{component}({edge[0]},{edge[1]},{edge[2]})'
         if weight is not None:
             geometry = 'cut along its length' if cut else 'not cut along its length (SC clamp)'
             at += f', w={weight:.12g}, {geometry}'
         quantity = ('of the update denominator ε·ε0/dt + σ/2' if operator == 'rlc' else
-                    'of x2' if operator == 'sheet' else 'of the ε argument' if operator == 'kerr' else
+                    'of the ε argument' if operator == 'kerr' else
                     '|a−b|/|b| of the update coefficient Cb')
         rel = _O2_XFAIL_REL[operator, branch]
         marks.append(pytest.mark.xfail(strict=True, raises=AssertionError, reason=(
@@ -538,7 +535,7 @@ def _o2_measure_impl(operator, branch, entry, change, mixed_section, seen):
     original_drive = port_drive.port_drive_waveform
     original_denominator = lumped.edge_update_denominator
     original_invariants = uniform_setup.core_step_invariants
-    original_sheet = thin_conductor.sheet_update_coeffs
+    original_sheet = thin_conductor.sheet_edge_coeffs
     original_waveguide = waveguide_source.apply_waveguide_port_e
     original_entry = getattr(sim, entry)
 
@@ -567,10 +564,11 @@ def _o2_measure_impl(operator, branch, entry, change, mixed_section, seen):
         calls.append(dict(axis=('ex', 'ey', 'ez').index(component), edge=tuple(cell), value=float(value)))
         return value
 
-    def sheet(sigma_sheet, materials, dt):
-        result = original_sheet(sigma_sheet, materials, dt)
-        seen['sheet_a'] = np.asarray(result[0] if isinstance(result, tuple) else result.a)
-        seen['sheet_sigma'] = np.asarray(sigma_sheet)
+    def sheet(context, components, dt, **kwargs):
+        """Read the weighted Ez operands, including edges along the drawn rim."""
+        result = original_sheet(context, components, dt, **kwargs)
+        seen['sheet_a'] = np.asarray(result[2][0])
+        seen['sheet_sigma'] = np.asarray(context.sigma_sheet[2])
         return result
 
     def invariants(ctx, **kwargs):
@@ -601,7 +599,7 @@ def _o2_measure_impl(operator, branch, entry, change, mixed_section, seen):
         patch.setattr(prepared, 'advance', advance)
         patch.setattr(port_drive, 'port_drive_waveform', drive)
         patch.setattr(lumped, 'edge_update_denominator', denominator)
-        patch.setattr(thin_conductor, 'sheet_update_coeffs', sheet)
+        patch.setattr(thin_conductor, 'sheet_edge_coeffs', sheet)
         patch.setattr(uniform_setup, 'core_step_invariants', invariants)
         patch.setattr(uniform_loop, 'core_step_invariants', invariants)
         patch.setattr(kerr, 'apply_kerr_ade', nonlinear)
@@ -621,9 +619,6 @@ def _o2_measure_impl(operator, branch, entry, change, mixed_section, seen):
         eps, sigma = _o2_operands(materials, branch, axis)
         if operator == 'sheet':
             eligible = np.asarray(seen['ctx'].sheet_impedance.mask_ez).copy()
-            end = seen['ctx'].sheet_impedance.end_ez
-            if end is not None:
-                eligible &= ~np.asarray(end)
         elif operator == 'kerr':
             eligible = seen['chi3'] != 0
         else:

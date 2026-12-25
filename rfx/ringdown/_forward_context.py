@@ -185,7 +185,7 @@ class _ForwardReportContext:
             nan_note = "the traced completion is NaN: " + "; ".join(
                 f"{w}: {_status_reason(code, c_now, kept_count=count, pole_budget=budget)}"
                 for w, code, count, budget in zip(
-                    ("[window_start T, T]", "[window_start/2 T, T]"), status,
+                    ("[window_start T, T]", "[window_start/2 T, (1 - window_start/2) T]"), status,
                     np.asarray(res._pole_counts), np.asarray(res._pole_budgets))
                 if int(code) != 0) if np.any(status != 0) else "the traced completion is NaN"
         tol = float(plan.spec.witness_tol)

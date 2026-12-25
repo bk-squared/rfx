@@ -153,6 +153,24 @@ with zero layers: a half model cut by a magnetic symmetry plane would give a
 pattern 6 dB wrong, not only a scale factor. For a far field, draw a finite
 ground plane as geometry and keep every face absorbing.
 
+A port may stand on a `"pmc"` wall, so half of a symmetric structure gives the
+S of the whole. Declare the port as in the whole model:
+
+- `add_msl_port`: the trace centre on the wall, with the `width` and `impedance`
+  of the whole trace. A trace that touches the wall off its centre is refused.
+- `add_port(..., extent=..., radius=...)`: the pin on the wall or on the edge of
+  two walls, with the `radius` and `impedance` of the whole pin.
+- `compute_mixed_s_matrix` needs `magnitude_channel="wave"`.
+
+A port that stands beside the wall has a mirror image, and driving it drives
+both. When another port stands on that wall, rfx refuses such a drive: the S
+column would add the responses to the two images. Then solve the whole
+structure. With `add_port` ports on a uniform mesh the half model still gives
+the column of the port on the wall: declare `excite=False` on the others, and
+`forward(port_s11_freqs=...)` returns S11, and S21 into one of the two images.
+With every port beside the wall, S is that of the pairs driven in phase, not of
+one port of the whole structure.
+
 ### Periodic walls and a phase across the cell
 
 A `"periodic"` axis joins its two faces: the field leaving one face enters the
@@ -169,6 +187,12 @@ array) is not set on the boundary itself but by the source that needs it:
   path today; at normal incidence it runs on a uniform mesh on one device.
 - A plane wave (`add_tfsf_source(..., angle_deg=..., method="bloch")`) applies
   the phase across a periodic transverse axis.
+  A point probe at the upper end of that axis reads the periodic image
+  with its Bloch phase. The same holds for a position that rounds to this
+  node. At a phase of π the two endpoints give opposite real traces.
+  With zero phase the endpoint traces agree.
+  The saved field array holds one period, without the upper end: index zero is the
+  lower end, so read the upper end with a point probe.
 
 ### Rules that ports and plane waves put on the boundary
 
@@ -214,7 +238,7 @@ the solver path checks that it implements every face (refusals, below).
 | `"pmc"` face | subgridded | refused | a uniform or graded mesh, on one device or several |
 | `"pmc"` face with a wire port or lumped-port S (on a graded mesh, with any port or frequency-domain record) | several devices, either mesh | refused | run on one device |
 | `"periodic"` axis | multi-device, subgridded | refused | run on one device |
-| on a periodic axis: a graded cell profile along it, a plane wave, `interface_eps="dual_average"` or Bloch phases | graded mesh | refused | keep the cell size constant along the axis; run plane waves on a periodic cell on a uniform mesh |
+| on a periodic axis: a graded cell profile along it, a plane wave with only one of y and z periodic, `interface_eps="dual_average"` or Bloch phases | graded mesh | refused | keep the cell size constant along the axis; for a plane wave at normal incidence declare both y and z periodic |
 | `extract_s_matrix` or `extract_s_matrix_wire` on a model with a periodic axis | all | refused: they solved six PEC walls | `run(compute_s_params=True)` |
 | a far-field box (`add_ntff_box`) with a PEC, PMC or zero-depth absorbing face | all | refused | a finite ground plane drawn as geometry, every face absorbing |
 | `"upml"` | graded mesh, multi-device, subgridded | refused | use `"cpml"` |

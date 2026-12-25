@@ -57,7 +57,7 @@ def test_forced_loss_names_each_actual_terminal_and_reaches_preflight():
     assert not report.by_code("assembly_refusal") and not report.by_code("assembly_fault")
     finding, = report.by_code("sheet_effective_size")
     assert finding.severity == "error"
-    assert str(finding).count("solved as 1.35mm") == 2
+    assert str(finding).count("solved as 1.354mm") == 2
 
 
 def test_skip_only_an_impossible_edge_next_to_a_pinned_end():

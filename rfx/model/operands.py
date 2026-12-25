@@ -85,7 +85,8 @@ OPERANDS = {
         ("sigma_update", 0, "component conductivity", (OperandKind.SIGMA,)),
         ("mu_update", 1, "component permeability", (OperandKind.MU,)),
         ("upml_eps", 1, "component permittivity", (OperandKind.EPS,)),
-        ("upml_sigma", 0, "component conductivity", (OperandKind.SIGMA,)))},
+        ("upml_sigma", 0, "component conductivity", (OperandKind.SIGMA,)),
+        ("sheet", None, "surface-impedance sheet, checked through sheet_impedance", ()))},
     **{f"materials.components.lorentz.coefficients.{index}":
        (1, "Drude/Lorentz pole medium", frozenset({OperandKind.LORENTZ, OperandKind.DRUDE}))
        for index in (0, 1)},

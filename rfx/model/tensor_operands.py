@@ -10,7 +10,7 @@ from dataclasses import dataclass, field, replace
 import jax
 import jax.numpy as jnp
 
-from rfx.core.yee import add_lumped_eps
+from rfx.core.yee import add_lumped_eps, lumped_components
 from rfx.geometry import conformal as conformal_module
 
 
@@ -153,7 +153,7 @@ def form_tensor_operands(sim, grid, materials, *, subpixel_smoothing,
             compute_inv_eps_tensor_diag, smoothed_shape_pairs, warn_curved_high_contrast,
         )
         shape_eps_pairs, _unextendable = smoothed_shape_pairs(sim, grid)
-        refuse_unsmoothable_dielectrics(shape_eps_pairs)
+        refuse_unsmoothable_dielectrics(shape_eps_pairs, sim, grid)
         begin(sim, grid, shapes=shape_eps_pairs)
         warn_curved_high_contrast(shape_eps_pairs, sim=sim)
         aniso_inv_eps = compute_inv_eps_tensor_diag(
@@ -175,7 +175,7 @@ def form_tensor_operands(sim, grid, materials, *, subpixel_smoothing,
             smoothed_shape_pairs, warn_curved_high_contrast,
         )
         shape_eps_pairs, _unextendable = smoothed_shape_pairs(sim, grid)
-        refuse_unsmoothable_dielectrics(shape_eps_pairs)
+        refuse_unsmoothable_dielectrics(shape_eps_pairs, sim, grid)
         begin(sim, grid, shapes=shape_eps_pairs)
         if subpixel_smoothing != "full_tensor":
             warn_curved_high_contrast(shape_eps_pairs, sim=sim)
@@ -233,6 +233,9 @@ def finish_tensor_operands(materials, aniso_eps, conformal_weights):
         unloaded = TensorOperands.of(aniso_eps, conformal_weights=conformal_weights,
                                      node_smoothing=nodes)
         require_radius_tensor(materials, materials.mu_r_wire, unloaded=unloaded)
+    if nodes is not None:
+        from rfx.core.node_tensor import load_couplings
+        nodes = load_couplings(nodes, aniso_eps, lumped_components(materials.eps_r_lumped))
     aniso_eps = add_lumped_eps(aniso_eps, materials.eps_r_lumped)
 
     return SmoothedEps(aniso_eps, nodes) if nodes is not None else aniso_eps

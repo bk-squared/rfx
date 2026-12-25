@@ -80,14 +80,14 @@ whole grid's fields every step and hides the memory the box saves.
 
 | Argument | Shape and meaning | Differentiable on |
 |---|---|---|
-| `eps_override` | the whole grid's relative permittivity, absorber included (`grid.shape`) | uniform, graded, multi-device graded |
-| `sigma_override` | the whole grid's conductivity in S/m | uniform, graded, multi-device graded |
+| `eps_override` | the whole grid's relative permittivity, absorber included (`grid.shape`) | uniform and graded, on one or several devices |
+| `sigma_override` | the whole grid's conductivity in S/m | uniform and graded, on one or several devices |
 | `mu_r_override` | the whole grid's relative permeability | uniform mesh on one device only |
 | `design_box` with `design_eps_override` | `design_box=(corner_lo, corner_hi)` in metres; the box's relative permittivity, one entry per realized cell | uniform, graded |
 | `design_sigma_override` | the box's conductivity in S/m, one array, or three (x, y, z) for edge conductivities; needs `design_eps_override` | uniform, graded |
 | `design_occupancy_override` | how much of each box cell is metal, 0 to 1 | uniform mesh on one device |
-| `pec_occupancy_override` | the same for the whole grid | uniform, graded, multi-device graded |
-| `pec_mask_override` | a boolean mask added to the declared metal; not differentiable | uniform, graded, multi-device graded |
+| `pec_occupancy_override` | the same for the whole grid | uniform and graded, on one or several devices |
+| `pec_mask_override` | a boolean mask added to the declared metal; not differentiable | uniform and graded, on one or several devices |
 | `rlc_values_override` | `{element_index: {"R": ..., "L": ..., "C": ...}}` in Ω, H, F, replacing the declared values of those lumped elements | uniform mesh on one device |
 
 On a graded mesh a whole-grid array has one entry per node of the padded grid
@@ -154,6 +154,23 @@ cell next to it. A flux monitor cannot form its area weights from traced cell
 widths and is refused on such a mesh, and so is a graded multi-device solve
 with a traced mesh: read probes on such a mesh, and run it on one device.
 
+For a microstrip line on one device, `compute_msl_s_matrix` can differentiate
+the widths in an interior window beyond the last probe plane. The line
+itself may run on through the window. Pin `dt` and `dt_min_cell`. Give each
+port an explicit `n_probe_offset` and `n_probe_spacing`. Keep the launch, any
+rear stub, the line to the last probe and the neighbouring cells used to
+measure current outside the window. Declare `traced_cells` on each moving
+axis and preserve each window's total length, including in the derivative
+direction. For example, vary two adjacent widths as `h + delta` and
+`h - delta`. The nominal mesh locates the fixed planes. The field update uses
+the varying widths.
+
+A coaxial port on such a mesh gives S11 of `forward(port_s11_freqs=...)` and its
+derivative under the same rules: the moving window stays clear of the pin, the
+shield, the line and the voltage planes, and keeps its total length. The port's
+own position is not a variable. Metal and dielectric edges that sit on a moving node
+move with it. A magnetic material (`mu_r` other than 1) in the port's bore is refused.
+
 `forward(pinned_sheet_layout=...)` switches a pinned sheet's metal edge by edge
 without compiling again. It is a switch for searching layouts, not a
 sensitivity: it cannot be differentiated (see
@@ -171,7 +188,7 @@ run is long enough for it is a separate check
 
 | Input | Solver path | Instead |
 |---|---|---|
-| `forward(distributed=True)` on a uniform mesh with any override or design input (`eps_override`, `sigma_override`, `mu_r_override`, the PEC overrides, `design_box`, `rlc_values_override`) | multi-device | one device, or a graded mesh; without overrides it runs |
+| `design_box` and its arguments | multi-device | one device, or whole-grid arrays with `forward(distributed=True)` |
 | `mu_r_override`, `rlc_values_override`, `design_occupancy_override` | graded mesh, multi-device | a uniform mesh on one device |
 | `design_box` | multi-device | one device |
 | a permittivity box (`design_eps_override`) with a dispersive or Kerr material, anisotropy or subpixel smoothing, UPML, `stencil_order=4`, oblique periodic incidence, `eps_override`, `sigma_override`, `mu_r_override` or `pec_occupancy_override` | all | the box alone, or the whole-grid overrides alone |

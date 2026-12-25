@@ -148,6 +148,11 @@
       "kind": "roll/diff"
     },
     {
+      "file": "rfx/antenna.py",
+      "function": "half_power_beamwidth",
+      "kind": "roll/diff"
+    },
+    {
       "file": "rfx/api/_mesh.py",
       "function": "_MeshMixin._resolve_conductor_z",
       "kind": "roll/diff"
@@ -291,6 +296,11 @@
     },
     {
       "file": "rfx/core/node_tensor.py",
+      "function": "load_couplings",
+      "kind": "roll/diff"
+    },
+    {
+      "file": "rfx/core/node_tensor.py",
       "function": "off_diagonal",
       "kind": "neighbour"
     },
@@ -392,6 +402,16 @@
       "kind": "roll/diff"
     },
     {
+      "file": "rfx/geometry/_mesh_scanline.py",
+      "function": "_separated",
+      "kind": "difference"
+    },
+    {
+      "file": "rfx/geometry/_mesh_scanline.py",
+      "function": "_separated",
+      "kind": "roll/diff"
+    },
+    {
       "file": "rfx/geometry/_smoothing_slabs.py",
       "function": "Slabs._record",
       "kind": "roll/diff"
@@ -408,12 +428,22 @@
     },
     {
       "file": "rfx/geometry/coverage.py",
+      "function": "_judged_fringe",
+      "kind": "roll/diff"
+    },
+    {
+      "file": "rfx/geometry/coverage.py",
       "function": "box_axis_sheet_nodes",
       "kind": "roll/diff"
     },
     {
       "file": "rfx/geometry/csg.py",
       "function": "Box._axis_masks_on_coords._axis_mask",
+      "kind": "roll/diff"
+    },
+    {
+      "file": "rfx/geometry/mesh_import.py",
+      "function": "MeshShape._unsampled_intervals",
       "kind": "roll/diff"
     },
     {
@@ -448,11 +478,6 @@
     },
     {
       "file": "rfx/geometry/rasterize_grid.py",
-      "function": "_node_tie_band",
-      "kind": "roll/diff"
-    },
-    {
-      "file": "rfx/geometry/rasterize_grid.py",
       "function": "axis_cell_sizes",
       "kind": "roll/diff"
     },
@@ -464,6 +489,11 @@
     {
       "file": "rfx/geometry/rasterize_grid.py",
       "function": "sheet_footprint_traced",
+      "kind": "roll/diff"
+    },
+    {
+      "file": "rfx/geometry/sheet_width.py",
+      "function": "_axis_weights",
       "kind": "roll/diff"
     },
     {
@@ -522,6 +552,26 @@
       "kind": "difference"
     },
     {
+      "file": "rfx/measurement/farfield.py",
+      "function": "accumulate_ntff._ahead",
+      "kind": "roll/diff"
+    },
+    {
+      "file": "rfx/measurement/farfield.py",
+      "function": "accumulate_ntff._x_face",
+      "kind": "neighbour"
+    },
+    {
+      "file": "rfx/measurement/farfield.py",
+      "function": "accumulate_ntff._y_face",
+      "kind": "neighbour"
+    },
+    {
+      "file": "rfx/measurement/farfield.py",
+      "function": "accumulate_ntff._z_face",
+      "kind": "neighbour"
+    },
+    {
       "file": "rfx/measurement/flux_weights.py",
       "function": "axis_weights",
       "kind": "roll/diff"
@@ -577,6 +627,21 @@
       "file": "rfx/measurement/probes.py",
       "function": "extract_s_matrix_wire",
       "kind": "boundary"
+    },
+    {
+      "file": "rfx/measurement/sheet_current.py",
+      "function": "_widths",
+      "kind": "roll/diff"
+    },
+    {
+      "file": "rfx/measurement/slab.py",
+      "function": "_air_phase",
+      "kind": "roll/diff"
+    },
+    {
+      "file": "rfx/measurement/slab.py",
+      "function": "slab_coefficients",
+      "kind": "roll/diff"
     },
     {
       "file": "rfx/mesh_edges.py",
@@ -656,6 +721,21 @@
     {
       "file": "rfx/model/realization_integrals.py",
       "function": "_drawn_union_volume",
+      "kind": "roll/diff"
+    },
+    {
+      "file": "rfx/model/sheet_surroundings.py",
+      "function": "SheetSurroundings.__init__",
+      "kind": "roll/diff"
+    },
+    {
+      "file": "rfx/model/wall_loss.py",
+      "function": "_outer_row_share",
+      "kind": "boundary"
+    },
+    {
+      "file": "rfx/model/wall_loss.py",
+      "function": "_outer_row_share",
       "kind": "roll/diff"
     },
     {

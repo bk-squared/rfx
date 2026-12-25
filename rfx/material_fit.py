@@ -17,13 +17,14 @@ complex permittivity.
 
 from __future__ import annotations
 
+import itertools
 from typing import NamedTuple
 import warnings
 
 import numpy as np
-from scipy.optimize import lsq_linear, minimize
+from scipy.optimize import lsq_linear, minimize, nnls
 
-from rfx.errors import AccuracyWarning
+from rfx.errors import AccuracyWarning, RfxRefusal
 from rfx.materials.debye import DebyePole
 from rfx.materials.lorentz import LorentzPole
 
@@ -186,6 +187,64 @@ def _warn_fit_bounds(eps_inf, *, free_eps_inf=True, flags=(), suggest_placed=Fal
         warnings.warn("; ".join(messages), AccuracyWarning, stacklevel=3)
 
 
+def _debye_peak_start(freqs, eps_measured, eps_inf, x0, bounds):
+    """Seed a single relaxation from loss and, when known, the real excess."""
+    index = np.argmin(eps_measured.imag)
+    f = freqs[index]
+    loss = -eps_measured.imag[index]
+    if not (np.isfinite(f) and f > 0 and np.isfinite(loss) and loss > 0):
+        return None
+
+    rate, strength = f, 2 * loss
+    if eps_inf is not None:
+        excess = eps_measured.real[index] - eps_inf
+        estimate = f * excess / loss
+        if max(freqs.min(), 1.0) <= estimate <= freqs.max():
+            rate = estimate
+            strength = loss * (rate / f + f / rate)
+
+    start = x0.copy()
+    if eps_inf is None:
+        start[0] = max(start[0], _EPS_INF_FLOOR)
+    start[-2] = np.clip(np.log10(strength), *bounds[-2])
+    start[-1] = np.clip(-np.log10(2 * np.pi * rate), *bounds[-1])
+    return start
+
+
+def _debye_grid_start(freqs, eps_measured, n_poles, eps_inf, weights, bounds):
+    """Best set of ``n_poles`` relaxation times on a log grid, with its nonnegative strengths."""
+    if not (np.all(np.isfinite(freqs)) and np.all(np.isfinite(eps_measured))):
+        return None
+    w_re, w_im = weights
+    lo, hi = bounds[-1]
+    taus = np.logspace(lo, hi, max(12, n_poles))
+    columns = 1 / (1 + 2j * np.pi * freqs[:, None] * taus[None, :])
+    target = eps_measured - (_EPS_INF_FLOOR if eps_inf is None else eps_inf)
+    first = 0
+    if eps_inf is None:
+        columns = np.column_stack([np.ones(len(freqs)), columns])
+        first = 1
+    table = np.column_stack([columns, target])
+    table = np.linalg.qr(np.vstack([table.real / w_re, table.imag / w_im]), mode="r")
+    best = None
+    for chosen in itertools.combinations(range(len(taus)), n_poles):
+        picked = [*range(first), *(first + k for k in chosen)]
+        try:
+            solution, residual = nnls(table[:, picked], table[:, -1])
+        except RuntimeError:
+            continue
+        if best is None or residual < best[0]:
+            best = residual, chosen, solution
+    if best is None:
+        return None
+    _, chosen, solution = best
+    start = [_EPS_INF_FLOOR + solution[0]] if eps_inf is None else []
+    for k, strength in zip(chosen, solution[first:]):
+        start += [np.log10(max(strength, 1e-6)), np.log10(taus[k])]
+    return np.clip(start, [-np.inf if b[0] is None else b[0] for b in bounds],
+                   [np.inf if b[1] is None else b[1] for b in bounds])
+
+
 def fit_debye(
     freqs: np.ndarray,
     eps_measured: np.ndarray,
@@ -220,6 +279,10 @@ def fit_debye(
         retained with an AccuracyWarning about the required time step.
     tau : {"free", "placed"}
         "free" (default) optimizes relaxation times with L-BFGS-B.
+        A one-pole fit also starts from the largest measured loss, a fit
+        with more poles from the best set of 12 log-spaced times. Each
+        search restarts once from its own result. Free fits warn if the
+        weighted RMS residual remains above 0.1.
         "placed" uses log-spaced times including both span ends (the
         geometric centre for one pole) and bounded linear least squares
         for eps_inf and nonnegative pole strengths.
@@ -333,15 +396,34 @@ def fit_debye(
         return float(np.sqrt(np.mean((residual.real / w_re) ** 2
                                      + (residual.imag / w_im) ** 2)))
 
-    result = minimize(_objective, x0, method="L-BFGS-B", bounds=bounds,
-                      options={"maxiter": 5000, "ftol": 1e-14})
+    def _fit(start):
+        return minimize(_objective, start, method="L-BFGS-B", bounds=bounds,
+                        options={"maxiter": 5000, "ftol": 1e-14}).x
 
-    ei_opt, poles_opt = _unpack(result.x)
+    def _score(x):
+        value = _objective(x) if np.all(np.isfinite(x)) else np.inf
+        return value if np.isfinite(value) else np.inf
+
+    def _search(start):
+        found = _fit(start)
+        return (start, found, _fit(found)) if np.all(np.isfinite(found)) else (start, found)
+
+    if n_poles == 1:
+        start = _debye_peak_start(freqs, eps_measured, eps_inf, x0, bounds)
+    else:
+        start = _debye_grid_start(freqs, eps_measured, n_poles, eps_inf, (w_re, w_im), bounds)
+    candidates = [*_search(x0)[1:], *(() if start is None else _search(start))]
+    score, best = min(((_score(x), x) for x in candidates), key=lambda pair: pair[0])
+
+    ei_opt, poles_opt = _unpack(best)
     debye_poles = [DebyePole(delta_eps=de, tau=tau) for de, tau in poles_opt]
 
     flags = [f"pole {k + 1} delta_eps={p.delta_eps:g} is at its floor; "
              "fewer poles fit this table as well"
              for k, p in enumerate(debye_poles) if p.delta_eps / 1e-6 - 1 <= 1e-6]
+    if score > 0.1:
+        flags.append(f"Debye weighted RMS residual {score:.3g} exceeds 0.1; "
+                     "compare eval_debye with the measured permittivity and loss")
     _warn_fit_bounds(ei_opt, free_eps_inf=fit_eps_inf, flags=flags,
                      suggest_placed=True)
 
@@ -350,6 +432,160 @@ def fit_debye(
 
     return DebyeFitResult(eps_inf=float(ei_opt), poles=debye_poles,
                           fit_error=fit_err)
+
+
+_CONSTANT_LOSS_POLES_PER_DECADE = 2
+_CONSTANT_LOSS_MARGIN_DECADES = 0.5
+_CONSTANT_LOSS_FIT_POINTS = 400
+_CONSTANT_LOSS_CHECK_POINTS = 1601
+_CONSTANT_LOSS_TAN_DELTA_TOL = 1e-2
+_CONSTANT_LOSS_EPS_REAL_TOL = 5e-3
+
+
+def _constant_q_permittivity(freqs, eps_r, tan_delta, f_ref):
+    """Exact constant-tan-delta permittivity, causal, with eps' = eps_r at f_ref."""
+    gamma = np.arctan(tan_delta) / np.pi
+    return eps_r * (freqs / f_ref) ** (-2.0 * gamma) * (1.0 - 1j * tan_delta)
+
+
+def constant_loss_tangent(eps_r: float, tan_delta: float, *, f_ref: float,
+                          band: tuple[float, float]) -> DebyeFitResult:
+    """Debye poles for a dielectric with a constant loss tangent over a band.
+
+    Use it to give a dielectric its datasheet permittivity and loss tangent
+    over a band, in place of a constant ``sigma`` (whose loss tangent falls
+    as 1/f)::
+
+        m = constant_loss_tangent(4.04, 0.021, f_ref=2e9, band=(2e9, 5e9))
+        sim.add_material("fr4", eps_r=m.eps_inf, debye_poles=m.poles)
+
+    Target: the causal constant-Q model
+    ``eps(f) = eps_r / cos(pi*g) * (f/f_ref)**(-2*g) * exp(-1j*pi*g)``
+    with ``g = arctan(tan_delta)/pi``. Its loss tangent is ``tan_delta`` at
+    every frequency, and ``eps'`` equals ``eps_r`` at ``f_ref``. By
+    Kramers-Kronig ``eps'`` cannot then be constant: it falls by a factor
+    ``10**(-2*g)``, about ``1 - 1.47*tan_delta``, per decade.
+
+    Relaxation frequencies are log-spaced at 2 per decade from
+    ``f_lo/sqrt(10)`` to ``f_hi*sqrt(10)``, so the fit holds at the band
+    edges. ``eps_inf >= 1`` and nonnegative pole strengths are solved by
+    bounded linear least squares, each part weighted by the target's own
+    size (``fit_debye`` weights by the table's RMS instead). Poles of zero
+    strength are dropped. A band of D decades takes ``ceil(2*(D+1)) + 1``
+    poles.
+
+    Limits. Each pole adds about ten full-grid arrays to a run. With cell
+    occupancy traced under ``jax.jit`` or ``jax.vmap``, more than 8 distinct
+    poles in one model are refused, which a band wider than 2.5 decades
+    alone exceeds. A pole material touching an absorbing face draws the
+    absorber-pad advisory, because the pad carries ``eps_inf`` without the
+    poles: keep at least one cell of background between it and the face.
+
+    Parameters
+    ----------
+    eps_r : float
+        Real permittivity at ``f_ref``, at least 1.
+    tan_delta : float
+        Loss tangent, greater than 0.
+    f_ref : float
+        Frequency in Hz at which ``eps_r`` is given, greater than 0.
+    band : (f_lo, f_hi)
+        Band in Hz over which the fit must hold, with 0 < f_lo < f_hi.
+        ``f_ref`` and ``band`` are keyword-only.
+
+    Returns
+    -------
+    DebyeFitResult
+        ``eps_inf``, ``poles`` (list of DebyePole) and ``fit_error``, the RMS
+        complex residual divided by the RMS target magnitude on the check
+        frequencies, as in ``fit_debye``. ``fit_error`` is not the tolerance
+        measure: ``eps'`` dominates it, so a 1 % loss-tangent miss on a
+        low-loss laminate adds only about 2e-4.
+
+    Raises
+    ------
+    RfxRefusal
+        For an argument outside the ranges above, for a traced argument
+        (the fit runs on the host), and when the fit misses its tolerance at
+        any of 1601 log-spaced frequencies over the band, a grid distinct
+        from the 400 points it is fitted on: the loss tangent within 1 %
+        (relative) and ``eps'`` within 0.5 % of the target's
+        Kramers-Kronig ``eps'(f)``, not of the datasheet ``eps_r``. A target
+        whose ``eps'`` nears 1 in or above the band, such as a large loss
+        tangent over many decades, cannot be met.
+    """
+    from rfx.core.jax_utils import is_tracer
+
+    traced = [name for name, value in
+              (("eps_r", eps_r), ("tan_delta", tan_delta), ("f_ref", f_ref))
+              if is_tracer(value)]
+    try:
+        band_items: tuple = tuple(band)
+    except TypeError:
+        band_items = (band,)
+    traced += ["band"] if is_tracer(band) or any(map(is_tracer, band_items)) else []
+    if traced:
+        raise RfxRefusal(
+            f"constant_loss_tangent received a traced {', '.join(traced)}: the "
+            "fit runs on the host with scipy and cannot be traced; call it with "
+            "concrete numbers outside jax.jit, jax.grad or jax.vmap")
+    try:
+        eps_r = float(eps_r)
+        tan_delta = float(tan_delta)
+        f_ref = float(f_ref)
+    except (TypeError, ValueError) as exc:
+        raise RfxRefusal("eps_r, tan_delta and f_ref must be real numbers") from exc
+    try:
+        f_lo, f_hi = (float(f) for f in band)
+    except (TypeError, ValueError) as exc:
+        raise RfxRefusal("band must be a pair (f_lo, f_hi) in Hz") from exc
+    if not (np.isfinite(eps_r) and eps_r >= _EPS_INF_FLOOR):
+        raise RfxRefusal(f"eps_r={eps_r:g} must be at least {_EPS_INF_FLOOR:g}")
+    if not (np.isfinite(tan_delta) and tan_delta > 0):
+        raise RfxRefusal(f"tan_delta={tan_delta:g} must be greater than 0; "
+                         "for a lossless dielectric use add_material(name, eps_r=...)")
+    if not (np.isfinite(f_ref) and f_ref > 0):
+        raise RfxRefusal(f"f_ref={f_ref:g} Hz must be greater than 0")
+    if not (np.isfinite(f_lo) and np.isfinite(f_hi) and 0 < f_lo < f_hi):
+        raise RfxRefusal(f"band=({f_lo:g}, {f_hi:g}) Hz must satisfy 0 < f_lo < f_hi")
+
+    freqs = np.geomspace(f_lo, f_hi, _CONSTANT_LOSS_FIT_POINTS)
+    target = _constant_q_permittivity(freqs, eps_r, tan_delta, f_ref)
+    margin = 10.0 ** _CONSTANT_LOSS_MARGIN_DECADES
+    p_lo, p_hi = f_lo / margin, f_hi * margin
+    n_poles = int(np.ceil(np.log10(p_hi / p_lo) * _CONSTANT_LOSS_POLES_PER_DECADE)) + 1
+    taus = 1.0 / (2.0 * np.pi * np.geomspace(p_lo, p_hi, n_poles))
+    design = np.column_stack([np.ones(len(freqs)),
+                              1.0 / (1.0 + 2j * np.pi * freqs[:, None] * taus[None, :])])
+    w_re = target.real[:, None]
+    w_im = np.abs(target.imag)[:, None]
+    solution = lsq_linear(
+        np.vstack([design.real / w_re, design.imag / w_im]),
+        np.r_[np.ones(len(freqs)), -np.ones(len(freqs))],
+        bounds=(np.r_[_EPS_INF_FLOOR, np.zeros(n_poles)], np.inf), method="bvls")
+    eps_inf = float(solution.x[0])
+    poles = [DebyePole(float(d), float(t))
+             for d, t in zip(solution.x[1:], taus) if d > 0]
+
+    freqs = np.geomspace(f_lo, f_hi, _CONSTANT_LOSS_CHECK_POINTS)
+    target = _constant_q_permittivity(freqs, eps_r, tan_delta, f_ref)
+    fitted = _debye_model(freqs, eps_inf, [(p.delta_eps, p.tau) for p in poles])
+    tan_error = float(np.max(np.abs((fitted.imag / fitted.real)
+                                    / (target.imag / target.real) - 1)))
+    real_error = float(np.max(np.abs(fitted.real / target.real - 1)))
+    if (tan_error > _CONSTANT_LOSS_TAN_DELTA_TOL
+            or real_error > _CONSTANT_LOSS_EPS_REAL_TOL):
+        raise RfxRefusal(
+            f"constant_loss_tangent(eps_r={eps_r:g}, tan_delta={tan_delta:g}, "
+            f"f_ref={f_ref:g}, band=({f_lo:g}, {f_hi:g})) misses its tolerance: "
+            f"worst loss-tangent error {100 * tan_error:.3g} % (limit 1 %), worst "
+            f"eps' error {100 * real_error:.3g} % (limit 0.5 %); the target's eps' "
+            f"spans {target.real.min():.4g} to {target.real.max():.4g} and keeps "
+            "falling above the band, while a Debye medium keeps eps' at or above "
+            "eps_inf >= 1; narrow the band or give eps_r at a frequency inside it")
+    norm = float(np.sqrt(np.mean(np.abs(target) ** 2)))
+    error = float(np.sqrt(np.mean(np.abs(fitted - target) ** 2)) / norm)
+    return DebyeFitResult(eps_inf, poles, error)
 
 
 def _lorentz_model(freqs: np.ndarray, eps_inf: float,
@@ -374,6 +610,31 @@ def _lorentz_model(freqs: np.ndarray, eps_inf: float,
     return eps
 
 
+def _single_lorentz_estimate(freqs, susceptibility, f_max):
+    """Solve χ(a − u² + i b u) = c with u = f/f_max and c = a Δε.
+
+    The coefficients a = (f₀/f_max)² and b = γ/(2π f_max) are real.
+    Return log10(Δε, ω₀, γ) only for an identifiable passive oscillator.
+    """
+    u = freqs / f_max
+    chi = susceptibility
+    design = np.column_stack((chi, 1j * u * chi, -np.ones_like(u)))
+    rhs = u**2 * chi
+    if not (np.isfinite(design).all() and np.isfinite(rhs).all()):
+        return None
+    try:
+        coeffs, _, rank, _ = np.linalg.lstsq(
+            np.vstack((design.real, design.imag)),
+            np.concatenate((rhs.real, rhs.imag)), rcond=None)
+    except np.linalg.LinAlgError:
+        return None
+    if rank != 3 or not np.all(np.isfinite(coeffs) & (coeffs > 0)):
+        return None
+    log_a, log_b, log_c = np.log10(coeffs)
+    scale = np.log10(2 * np.pi * f_max)
+    return np.array([log_c - log_a, scale + log_a / 2, scale + log_b])
+
+
 def fit_lorentz(
     freqs: np.ndarray,
     eps_measured: np.ndarray,
@@ -392,6 +653,10 @@ def fit_lorentz(
     A comb of log-spaced resonances covers the span with
     max(1, ceil(ln(f_hi/f_lo)/(2*ln(1.1)))) starts; the lowest objective
     wins, with relative ties within 1e-12 retaining the first start.
+    With one pole and fixed ``eps_inf``, the fit also tests a bounded
+    estimate from the full complex table before and after refinement.
+    An AccuracyWarning reports when the bounds prevent recovery of
+    an otherwise exact single pole.
 
     Model:
         eps(f) = eps_inf + sum_k delta_eps_k * omega_k^2 /
@@ -498,6 +763,10 @@ def fit_lorentz(
         return float(np.sqrt(np.mean((residual.real / w_re) ** 2
                                      + (residual.imag / w_im) ** 2)))
 
+    def _fit(start):
+        return minimize(_objective, start, method="L-BFGS-B", bounds=bounds,
+                        options={"maxiter": 5000, "ftol": 1e-14})
+
     starts = max(1, int(np.ceil(np.log(f_max / f_min) / (2 * np.log(1.1)))))
     results = []
     for k in range(starts):
@@ -506,27 +775,40 @@ def fit_lorentz(
             w0 = omega_min * (omega_max / omega_min) ** ((j + (k + 0.5) / starts) / n_poles)
             idx = int(fit_eps_inf) + 3 * j
             x_init[idx:idx + 3] = [np.log10(1.0), np.log10(w0), np.log10(w0 * 0.1)]
-        res = minimize(_objective, x_init, method="L-BFGS-B", bounds=bounds,
-                       options={"maxiter": 5000, "ftol": 1e-14})
-        results.append(res)
+        results.append(_fit(x_init))
 
-    best = 0
-    for i in range(1, len(results)):
-        a, b = results[i].fun, results[best].fun
-        if a < b and abs(a - b) > 1e-12 * max(abs(a), abs(b)):
-            best = i
-    best_result = results[best]
+    estimate = None
+    outside = None
+    if n_poles == 1 and eps_inf is not None:
+        estimate = _single_lorentz_estimate(freqs, eps_measured - eps_inf, f_max)
+    if estimate is None:
+        candidates = [(res.x, res.fun) for res in results]
+    else:
+        start = np.clip(estimate, *np.asarray(bounds).T)
+        if not np.array_equal(start, estimate):
+            outside = estimate
+        points = [res.x for res in results] + [start, _fit(start).x]
+        candidates = [(x, _objective(x)) for x in points]
 
-    ei_opt, poles_opt = _unpack(best_result.x)
+    best_x, best_score = None, np.inf
+    for x, score in candidates:
+        if np.isfinite(score) and (best_x is None or score < best_score * (1 - 1e-12)):
+            best_x, best_score = x, score
+    if best_x is None:
+        raise ValueError("Lorentz fit failed to find a finite residual")
+
+    ei_opt, poles_opt = _unpack(best_x)
 
     lorentz_poles = [
         LorentzPole(omega_0=w0, delta=gam / 2.0, kappa=de * w0 ** 2)
         for de, w0, gam in poles_opt
     ]
 
-    flags = [f"pole {k + 1} delta_eps={de:g} is at its floor; "
-             "fewer poles fit this table as well"
+    flags = [f"pole {k + 1} delta_eps={de:g} is at its floor. "
+             "Check the fitted loss against the measured table"
              for k, (de, _, _) in enumerate(poles_opt) if de / 1e-4 - 1 <= 1e-6]
+    if outside is not None and best_score > 1e-8 and _objective(outside) <= 1e-8:
+        flags.append("Lorentz fit failed to recover the single pole within the fit bounds")
     _warn_fit_bounds(ei_opt, free_eps_inf=fit_eps_inf, flags=flags)
 
     eps_fitted = _lorentz_model(freqs, ei_opt, poles_opt)

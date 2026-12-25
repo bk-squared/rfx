@@ -50,6 +50,14 @@ from rfx.stepping.uniform_setup import (
     make_core_step,
 )
 
+
+def _guard_field_transpose(carry, *records):
+    if carry["fdtd"].ex.dtype == jnp.float16:
+        from rfx.stepping.mixed_precision import mixed_outputs
+        return mixed_outputs((carry, *records))
+    return (carry, *records)
+
+
 def run(
     grid: Grid,
     materials: MaterialArrays,
@@ -282,6 +290,7 @@ def run(
     if loop.pad is not None:
         from rfx.stepping import vector_pad
         final_carry = vector_pad.unpad_carry(final_carry, loop.pad)
+    final_carry, outputs = _guard_field_transpose(final_carry, outputs)
     return assemble_loop(loop, final_carry, outputs)
 
 
@@ -625,7 +634,7 @@ def run_until_decay(
         port_record_specs=port_record_specs,
         **_setup.ctx_kwargs,
         drives=StepDrives(
-            drive_layout(_setup.src_meta, src_waveforms.dtype),
+            drive_layout(_setup.src_meta, src_waveforms.dtype, carried=_setup.src_carried),
             drive_layout(_setup.mag_src_meta, mag_src_waveforms.dtype)),
         use_fast_he=False,
         use_snapshot=False,
@@ -658,7 +667,6 @@ def run_until_decay(
             raise NotImplementedError("SnapshotSpec.start_step > 0 is not supported with until_decay")
         _take_snapshot = vector_pad.physical_reader(snapshot_extractor(snapshot), _pad)
         snap_shapes = jax.eval_shape(_take_snapshot, carry["fdtd"])
-        snap_chunks = []
 
     def step_fn(carry_in, xs, inv_args=_inv_args):
         step_idx, src_vals, mag_src_vals = xs
@@ -740,6 +748,7 @@ def run_until_decay(
         materials = materials._replace(sigma=None)
     decayed_fired = False
     probe_chunks = []
+    snap_chunks = []
     actual_steps = 0
 
     _reporter = None
@@ -811,6 +820,8 @@ def run_until_decay(
 
     if _pad is not None:
         carry = vector_pad.unpad_carry(carry, _pad)
+
+    carry, probe_chunks, snap_chunks = _guard_field_transpose(carry, probe_chunks, snap_chunks)
 
     decay_stop = finish_decay(
         stop_rule, actual_steps, fired=decayed_fired, reporter=_reporter,

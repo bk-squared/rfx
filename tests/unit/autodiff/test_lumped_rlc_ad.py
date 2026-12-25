@@ -160,6 +160,14 @@ def test_run_series_rlc_byte_identity():
     passes 1e-3 of the peak at step 25, has 1494 of 1500 samples outside
     and grows to 7.5e3x the golden's peak; the current update reads 0.
     The 1e-5-of-peak tolerance is about ten times the earlier measured 1.06e-6-of-peak move from float64 drive samples.
+
+    Re-recorded when a source on the element's own edge became part of the
+    element's solve. The earlier golden had the source added after the solve,
+    as if the element drew nothing from it, and its peak was 45 % higher. On
+    the first driven step the field with the element over the field without it
+    is 1/(1 + dt/(2 eps0 d Z)), Z = R + 2L/dt + dt/(2C): 0.9705802029868775 by
+    that formula and in a float64 run, 0.9705802 in this float32 golden. The
+    float32 and float64 records differ by at most 1.5e-6 of the peak.
     """
     golden = np.load(os.path.join(_FIXTURE_DIR, "golden_lumped_rlc_run_series.npy"))
     R, L, C = 50.0, 10e-9, 1e-12

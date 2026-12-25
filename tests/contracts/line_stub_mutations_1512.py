@@ -16,7 +16,7 @@ def main():
      'vacuum_eps': ('port.width, port.height, eps)[1]', 'port.width, port.height, eps)[1]; eps = 1.0'),
      'declared_first': ('result = None', 'result = None\n    if explicit is not None:\n        return float(explicit)'),
      'fundamental_only': ('return (2 * first - 1, 2 * last - 1) if first <= last else None', 'return (1, 1) if lo <= 1 <= hi else None'),
-     'no_end_extension': ('extension = open_end_extension(port.width, port.height, eps)', 'extension = 0.0'),
+     'no_end_extension': ('extension = _open_end_extension(port.width, port.height, eps)', 'extension = 0.0'),
      'order_cap': ('    last = math.floor((hi + tol + 1) / 2)\n', '    last = min(math.floor((hi + tol + 1) / 2), 2)\n'),
      'coax_centre_eps': ('    if axis is not None:\n', '    if False:\n'),
      'silent_skip': ('        if skipped:\n            _warn_uninspectable(skipped)\n', ''),

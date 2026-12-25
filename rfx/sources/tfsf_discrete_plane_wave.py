@@ -627,8 +627,9 @@ def add_tfsf_source(
     method : {"bloch", "methodB"}
         Oblique-incidence engine (ignored for ``angle_deg=0``, which always
         uses the normal 1D-aux path). ``"bloch"`` (default) is the narrowband
-        complex-Bloch 2D-aux path (fields go complex64; frequency-domain
-        monitors are not transform-aware — see ``tfsf_2d.py``). ``"methodB"``
+        complex-Bloch 2D-aux path (fields go complex64; on a uniform mesh and
+        one device, flux monitors and DFT plane probes sample the physical
+        field; NTFF is refused — see ``tfsf_2d.py``). ``"methodB"``
         is the open-domain oblique path (real ``float32``, 1D-aux-along-k̂ +
         4-edge box): the transverse axis becomes OPEN/CPML, z stays thin
         periodic (2.5-D, z-invariant far field), and NTFF/DFT/flux monitors

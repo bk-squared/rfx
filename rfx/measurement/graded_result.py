@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 import jax
 
@@ -78,8 +78,13 @@ def assemble_graded_result(setup: _NUScanSetup, final: dict, time_series, n_reco
 
     from rfx.measurement.port_s import assemble_graded_ports_result
     from types import SimpleNamespace
-    request = SimpleNamespace(context=setup, port_owners=setup.step_fn_inv.port_owners,
-                              port_acc_indices=setup.step_fn_inv.port_acc_indices)
+    step: Any = setup.step_fn_inv
+    request = SimpleNamespace(context=setup, port_owners=step.port_owners,
+                              port_acc_indices=step.port_acc_indices)
     result.update(assemble_graded_ports_result(final.get('wire_sparams'), wp_meta,
         tuple(r[:n_record] for r in final.get('sparam_time_records', ())), request))
+    if 'coax_sparam_accs' in final:
+        from .coax_port import coax_records
+        result['coax_sparam_accs'] = final['coax_sparam_accs']
+        result['sparam_time_records'] = coax_records(final, step.coax_plan, n_record)
     return result

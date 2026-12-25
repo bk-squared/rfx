@@ -203,17 +203,27 @@ def attach_run_settling_witness(sim, result, *, n_steps=None,
                      reason='cannot judge: runner supplied no realized echo bound')
     result = result._replace(settling_echo_bound=bound)
     if forward_result:
+        from rfx.api._settling import settling_source_end
         from rfx.core.jax_utils import is_tracer
+        from rfx.measurement.record_end import TRACED_WAVEFORM
         from rfx.sparams._record_selection import s_read_records
+        port_end = sim._settling_source_end(
+            result, records=sim._ports if s_read_records(result) else None)
+        probe_end, reason, _ = settling_source_end(sim, result, return_detail=True)
+        if reason.startswith(TRACED_WAVEFORM):
+            import warnings
+            from rfx.diagnostic_records import Diagnostic
+            warnings.warn(f"settling witness {reason}", AccuracyWarning, stacklevel=user_stacklevel())
+            diagnostic = Diagnostic("settling.traced_waveform", "warning", None, reason, {})
+            result = result._replace(diagnostics=(*result.diagnostics, diagnostic))
         result = result._replace(
             settling_probe_info=sim._settling_probe_selection(result),
             settling_freq_max=sim._freq_max,
             settling_echo_bound=bound,
             settling_accumulator_end_index=coverage.max_end(),
             settling_coverage=coverage,
-            settling_source_end_index=sim._settling_source_end(
-                result, records=sim._ports if s_read_records(result) else None),
-            settling_probe_source_end_index=sim._settling_source_end(result))
+            settling_source_end_index=port_end,
+            settling_probe_source_end_index=probe_end)
         if is_tracer(result.time_series) or is_tracer(bound.get('tau_max')):
             return result
     from types import SimpleNamespace

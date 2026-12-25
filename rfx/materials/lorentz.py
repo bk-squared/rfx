@@ -103,7 +103,12 @@ class LorentzPoleMap:
 
 def drude_pole_map(omega_p: float | Callable, gamma: float | Callable, *,
                    density: float | Callable | None = None) -> LorentzPoleMap:
-    """Declare a plasma-frequency and collision-rate profile in physical metres."""
+    """Declare a plasma-frequency and collision-rate profile in physical metres.
+
+    The gradient holds at zero density too. Where an edge has only empty cells
+    that declare different collision rates, no single derivative covers every
+    way of filling them; the gradient is then the one for filling them equally.
+    """
     kappa: float | Callable | RelativeStrength
     if density is not None:
         if callable(omega_p) or isinstance(omega_p, jax.core.Tracer):

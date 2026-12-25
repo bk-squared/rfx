@@ -23,6 +23,9 @@ class AxisGeometry:
 
     Sheet in-plane axes also expose ``comparison_bounds_m`` (the drawing
     with non-free ends replaced by their solved coordinates) and ``free_ends`` for size verdicts.
+    ``edge_offsets`` holds the :class:`rfx.mesh_edges.EdgeOffset` of the lower and upper end,
+    None at an end that is not free: how far past its last node that edge is solved, and whether
+    the edge rule, an estimate by it or the fixed 0.35 cell was used.
     ``declared_bounds_m`` and ``face_residual_m`` retain the original drawing.
     """
 
@@ -37,6 +40,13 @@ class AxisGeometry:
     comparison_bounds_m: tuple[float, float] | None = None
     free_ends: tuple[bool, bool] | None = None
     occupied_intervals_m: tuple = ()
+    edge_offsets: tuple | None = None
+
+    @property
+    def edge_offsets_text(self) -> str:
+        """Which offset each free sheet edge used, "" when the axis has none."""
+        from rfx.mesh_edges import edge_offsets_text
+        return edge_offsets_text(*(self.edge_offsets or (None, None)))
 
 
 @dataclass(frozen=True)
@@ -63,12 +73,15 @@ class EntityGeometry:
     edge_ranges: tuple = ()
     radii_m: tuple[float, float] | None = None
     declared_radii_m: tuple[float, float] | None = None
+    axis_m: tuple[float, float] | None = None
+    declared_axis_m: tuple[float, float] | None = None
     provenance: str | None = None
     port_id: str | None = None
     sampling: str | None = None
     realized_footprint_area_m2: float | None = None
     declared_footprint_area_m2: float | None = None
     edge_note: str | None = None
+    edge_offsets: tuple = ()
 
     def __eq__(self, other):
         return _entity_eq(self, other)
@@ -373,6 +386,10 @@ def _build_record(sim, ctx, *, compact=False):
                         for i, e in enumerate(sim._thin_conductors))
     entities = []
     f0_specs = _f0_specs_by_conductor(sim, assembled, refused_tc)
+    from rfx.model.film_edges import film_sheets
+    from rfx.model.sheet_surroundings import SheetSurroundings
+    films = {film.entry: film.sheet for film in film_sheets(ctx)}
+    around = SheetSurroundings.of(assembled, nodes, sim._domain)
     for index, (label, name, shape) in enumerate(declarations):
         mask_error = None
         node_based = traced_f0 = False
@@ -427,7 +444,8 @@ def _build_record(sim, ctx, *, compact=False):
             raw_edges = _realized_edges_np(None, (impedance_sheet,), (), ctx.periodic, ctx.grid.shape)
         axes = []
         if mask is not None and mask.any() and not traced_f0:
-            widths = assembled.width_axes(sim, mask, kind=kind, sheet=sheet,
+            widths = assembled.width_axes(sim, mask, kind=kind,
+                sheet=films.get(index - len(sim._geometry), sheet) if index >= len(sim._geometry) else sheet,
                 node_based=node_based, f0_spec=f0_spec, bounds=bounds,
                 sizes=sizes, nodes=nodes, interior=sheet_neighbors, wire_edges=raw_edges)
             for a, width in enumerate(widths):
@@ -449,7 +467,8 @@ def _build_record(sim, ctx, *, compact=False):
                 axes.append(AxisGeometry(
                     'xyz'[a], (i0, i1 if cell_range is None else i1 + 1), cell_range,
                     declared, (rlo, rhi), rhi - rlo, residual,
-                    float(np.mean(sizes[a][i0:i1 + 1])), comparison, free_ends, intervals))
+                    float(np.mean(sizes[a][i0:i1 + 1])), comparison, free_ends, intervals,
+                    width.edge_offsets))
         edge_counts = tuple(int(m.sum()) for m in raw_edges)
         edge_ranges = tuple(_mask_ranges(m) for m in raw_edges)
         edges = () if compact else tuple(_readonly(m) for m in raw_edges)
@@ -476,6 +495,7 @@ def _build_record(sim, ctx, *, compact=False):
                                   for a in range(3) for side in (0, 1)
                                   if section_bounds[side][a] != solved_bounds[side][a])
         areas = (None, None)
+        area_offsets: tuple = ()
         tc_index = index - len(sim._geometry)
         if tc_index >= 0:
             tc = sim._thin_conductors[tc_index]
@@ -493,8 +513,8 @@ def _build_record(sim, ctx, *, compact=False):
         area_spec = sheet if sheet is not None else f0_spec
         if area_spec is not None and not isinstance(shape, Box):
             metrics = realized_sheet_size_metrics(
-                shape, area_spec, ctx.grid, normal_axis=area_spec.normal_axis)
-            areas = metrics.realized_area, metrics.declared_area
+                shape, area_spec, ctx.grid, normal_axis=area_spec.normal_axis, surroundings=around)
+            areas, area_offsets = (metrics.realized_area, metrics.declared_area), metrics.edge_offsets
         from rfx.model.conductors import f0_edge_note
         entities.append(EntityGeometry(
             label, name, kind, tuple(axes),
@@ -506,7 +526,8 @@ def _build_record(sim, ctx, *, compact=False):
             int(mask.sum()) if mask is not None and kind in ("sheet", "wire") else 0,
             edge_counts, edge_ranges, realized_footprint_area_m2=areas[0],
             declared_footprint_area_m2=areas[1],
-            edge_note=None if f0_spec is None else f0_edge_note(f0_spec)))
+            edge_note=None if f0_spec is None else f0_edge_note(f0_spec),
+            edge_offsets=area_offsets))
         if compact and e is not None:
             e._edges = None
     domain = []
@@ -567,8 +588,10 @@ def _pinned_entities(sim, ctx, assembled, nodes, sizes, *, compact=False):
         for a in range(3):
             lo, hi = ranges[a]
             bounds = (float(nodes[a][lo]), float(nodes[a][hi]))
+            span = getattr(sheet, "solved_spans", (None, None, None))[a]
             axes.append(AxisGeometry('xyz'[a], (lo, hi), None, None, bounds,
-                                     bounds[1] - bounds[0], None, float(sizes[a][lo])))
+                                     bounds[1] - bounds[0], None, float(sizes[a][lo]),
+                                     edge_offsets=None if span is None else (span.offset_lo, span.offset_hi)))
         a, k = int(sheet.normal_axis), int(sheet.plane)
         edges = (sheet_sparse_edge_masks(sheet, ctx.grid.shape, ctx.periodic)
                  if (isinstance(sheet.footprint, SheetFootprint)

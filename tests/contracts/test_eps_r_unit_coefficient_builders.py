@@ -121,7 +121,7 @@ NOT_A_TRACED_EPS_COEFFICIENT = {
     ("rfx/measurement/current_moments.py", "accumulate_current_moments"):
         "EPS_0/dt multiplies a field difference (displacement current)",
     ("rfx/measurement/current_moments.py", "end_of_record_moments"): _HOST,
-    ("rfx/floquet.py", "extract_floquet_modes"): _C0,
+    ("rfx/floquet.py", "_specular_te_waves"): _C0,
     ("rfx/lumped.py", "setup_rlc_materials"):
         "a capacitor's eps_r stamp C*d/(EPS_0*A): EPS_0 divides a capacitance",
     ("rfx/model/conductors.py", "f0_uses_solved_span"):
@@ -171,9 +171,17 @@ NOT_A_TRACED_EPS_COEFFICIENT = {
     ("rfx/subgridding/sbp_sat_2d.py", "_update_ez_interior_2d"): _VACUUM,
     ("rfx/subgridding/sbp_sat_2d.py", "compute_energy_2d"): _ENERGY,
     ("rfx/subgridding/sbp_sat_3d.py", "compute_energy_3d"): _ENERGY,
+    ("rfx/measurement/energy_loss.py", "sheet_storage"):
+        "the stored energy read out of A and B; EPS_0 only scales the result",
+    ("rfx/preflight/film_edge_loss.py", "_judge"):
+        "the loss estimate of a film's stepped edge, a warning text on the host",
+    ("rfx/interop/emitters/_meep_edges.py", "_targets"):
+        "unit conversion of concrete solved coefficients into Meep's conductivity, on the host",
+    ("rfx/interop/emitters/meep.py", "_plan_media"):
+        "unit conversion of a concrete declared conductivity into Meep's D-conductivity, on the host",
 }
 
-ALLOWLIST_CEILING = 52
+ALLOWLIST_CEILING = 54
 
 HELPER = "si_value_eps_r_grad"
 SHARED_ROUTES = {

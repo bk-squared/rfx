@@ -71,6 +71,15 @@ at one point every step. `sim.add_vector_probe(position)` adds all six.
 `result.time_series` has one row per step and one column per probe, in the
 order you declared them.
 
+For `rfx.probes.oblique_reflection_coefficient`, keep each x cell index
+paired with its incident and total columns. The estimator orders the
+phasors by position before unwrapping. You can record adjacent probes in
+separate channel banks. Use a dense line with a resolved incident wave.
+The phase follows the convention of the port S-parameters and of
+`fresnel_reflection_coefficient`: an echo from farther away has a more
+negative phase.
+
+
 - A probe reads the component stored at the index of the nearest grid node;
   it does not interpolate. That component sits half a cell from the node along
   its own axis (E) or across it (H), as on any Yee grid.
@@ -79,6 +88,12 @@ order you declared them.
 - A probe at a point source or a lumped or wire port measures the source, not
   the structure. The [settling check](/rfx/check/simulation-time/) ignores it
   when other probes exist.
+
+For a small reflected signal, use float64 in both simulations and keep JAX
+x64 enabled during extraction too. The Fresnel readers subtract the gated
+histories before transforming them. Use the same excitation and time gate
+in both records. A common change in field units cancels from the ratio.
+Each complex ratio needs a resolved incident wave at that probe.
 
 ### DFT planes
 
@@ -91,6 +106,13 @@ spectral density in field units times seconds, not a phasor amplitude.
 `region=` crops the plane to an index range. Name it with `name=`; the default
 is `{component}_{axis}_{index}`, where `index` counts the DFT planes declared
 before this one.
+
+For a real field on a uniform yz plane, pass one frequency slice to
+`rfx.probes.extract_fresnel_coefficient`. A positive angle selects propagation
+toward increasing indices on the chosen transverse axis. The returned complex
+amplitude uses the first retained sample as phase origin and keeps the DFT
+units. At zero angle it is the complex mean. If you previously negated the
+angle to compensate for reversed orders, remove that workaround.
 
 ### Flux monitors
 
@@ -126,13 +148,57 @@ grid nodes including the absorber; convert a coordinate with
 `result.grid.position_to_index(position)[axis]`. `result.state` holds the
 fields at the end of the run.
 
+### Surface current on a metal sheet
+
+`rfx.sheet_current` reads the current that flows on a zero-thickness PEC sheet or
+on a PEC domain face: an antenna patch, a strip, a ground plane.
+
+```python
+import numpy as np
+import rfx
+from rfx import Box, GaussianPulse, Simulation
+
+sim = Simulation(freq_max=6e9, domain=(0.05, 0.05, 0.03), dx=1e-3, boundary="cpml")
+sim.add(Box((0.01565, 0.02065, 0.015), (0.03435, 0.02935, 0.015)), material="pec")
+sim.add_source((0.025, 0.025, 0.020), "ex",
+               waveform=GaussianPulse(f0=4e9, bandwidth=0.8), amplitude_kind="current")
+
+reader = rfx.sheet_current(sim, "geometry[0]", freqs=np.array([4e9]))   # before the run
+current = reader(sim.run(n_steps=900, compute_s_params=False))
+jx, jy = current.density                        # (n_freqs, nu, nv), per unit width
+along_x = current.current[0][0].sum(axis=-1)    # total x current at each section
+snapshot = current.at_phase(0.0)                # the real map at one phase
+```
+
+- Name the sheet by its label in `sim.realized_geometry()`, by its number in
+  `add_thin_conductor` order, or name a PEC face such as `"z_lo"`.
+- The values are sums over time, like DFT planes: A·s/m for `density` and A·s for
+  `current`. Divide by a source or port spectrum taken the same way.
+- The reader works with `run()` and `forward()`, on uniform and graded meshes. It
+  is tested on one device.
+- It refuses a resistive or surface-impedance sheet, a face with `add_wall_loss`, a
+  solid conductor, a sheet in the absorber, a pinned sheet whose metal
+  `forward(pinned_sheet_layout=...)` switched, a subgridded model and `stencil_order=4`.
+
+**How far to trust it.** On an endless sheet under a plane wave at normal
+incidence, the current is within 0.07, 0.02 and 0.005 dB of twice the incident H
+on 1, 0.5 and 0.25 mm cells.
+
+**Three things that are not errors of the reader.** The density at an outer edge of
+the metal grows as the mesh is refined, because the true current is singular there:
+compare the current summed across a section, or the density away from the edges. The current of a strip equals the
+port current only at the port: a mismatched line carries a standing wave. A ground
+plane shows only what flows inside the domain: part of the return current of a strip
+flows outside a narrow one.
+
 ### What runs where
 
 | Output | `run()` | `forward()` | Not available on |
 |---|---|---|---|
 | point probes | yes | yes | — |
-| DFT planes | yes | yes | subgridded, a plane wave at `angle_deg` |
-| flux monitors | yes | yes | subgridded, a plane wave at `angle_deg` |
+| DFT planes | yes | yes | subgridded |
+| flux monitors | yes | yes | subgridded |
+| `sheet_current` | yes | yes | subgridded, `stencil_order=4`, a plane wave at `angle_deg` |
 | snapshots | yes | no | graded mesh on one device, subgridded, a plane wave at `angle_deg` |
 | final fields (`state`) | yes | no | — |
 
@@ -148,7 +214,7 @@ that does not implement an output, the run is refused before the first step.
 | a DFT plane | subgridded | the standard solver, on one device or several |
 | a flux monitor | subgridded | the standard solver, on one device or several |
 | `snapshot=` | graded mesh on one device, subgridded | a uniform mesh, or several devices on either mesh |
-| a DFT plane, a flux monitor or `snapshot=` with a plane wave at an angle (`angle_deg`) | uniform mesh | probes and the final `state`, or `compute_rcs` for scattering ([Sources](/rfx/model/sources/)) |
+| `snapshot=` with a plane wave at an angle (`angle_deg`) | uniform mesh | probes and the final `state`, or `compute_rcs` for scattering ([Sources](/rfx/model/sources/)) |
 | a flux monitor with `dft_window="hann"` or `"tukey"` in a run stopped by `until_decay` | uniform and graded mesh | the default `dft_window="rect"`, or a fixed `n_steps`: a window needs the run's length in advance |
 
 [Refused inputs](/rfx/check/refusals/) explains how refusals read; the

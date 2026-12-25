@@ -51,6 +51,10 @@ def _validate_msl_family(
             "compute_msl_s_matrix() is not supported with SBP-SAT "
             "subgridding."
         ), _diagnostics)
+    from rfx.boundaries.wall_ports import drive_beside_a_port_wall
+    beside = drive_beside_a_port_wall(self, pins=False)
+    if beside:
+        raise diagnostic_refusal(RfxUnsupported("compute_msl_s_matrix(): " + beside), _diagnostics)
     return is_nonuniform
 
 
@@ -107,7 +111,7 @@ def _prepare_msl_geometry(
             prop_idx=span["prop_idx"], width_idx=span["width_idx"],
             normal_idx=span["normal_idx"],
             a_axis=a_ax, b_axis=b_ax,
-            a_is_width=(a_ax == span["width_axis"]),
+            a_is_width=(a_ax == span["width_axis"]), half=span["half"],
             a_arr=_prof(a_ax), b_arr=_prof(b_ax),
             h_a=f"h{a_ax}", h_b=f"h{b_ax}",
         ))
@@ -200,6 +204,11 @@ def _prepare_msl_geometry(
                 "sheets for auxiliary lossy metal only."
             )
         trace_k_per_port.append((_k_lo_tr, _k_hi_tr))
+    from rfx.measurement.msl_planes import warn_msl_line_materials
+    warn_msl_line_materials(
+        "compute_msl_s_matrix", entries, port_idx_meta, _msl_materials,
+        _msl_assembled[1], _msl_assembled[2], trace_k_per_port, eps_override=eps_override,
+    )
     return dz_arr, port_idx_meta, beta0_per_port, z0_hj_per_port, eps_r_ref_per_port, line_eps_per_port, declared_refs, trace_k_per_port
 
 
@@ -282,7 +291,7 @@ def _prepare_msl_drive(
             ez_probe_names[p_idx].append(nm)
         _k_tr_lo, _k_tr_hi = trace_k_per_port[p_idx]
         _h_crop_region = (
-            _meta_p["j_lo"] - 1,
+            _meta_p["j_lo"] - (0 if _meta_p["half"] == "lo" else 1),
             _meta_p["j_hi"] + 1,
             _k_tr_lo - 1,
             _k_tr_hi + 1,
@@ -415,7 +424,7 @@ def _integrate_msl_port(
         j_lo=_a_lo, j_hi=_a_hi,
         k_trace_lo=_b_lo, k_trace_hi=_b_hi,
         dy_arr=_a_arr, dz_arr=_b_arr,
-        direction=msl_ports[p_idx].direction,
+        direction=msl_ports[p_idx].direction, half=meta["half"],
     )
     if raw_3probe_dump_path is not None:
         assert raw_i1_left is not None and raw_i1_same_index is not None
@@ -430,7 +439,7 @@ def _integrate_msl_port(
                 side_a, side_b, j_lo=_a_lo, j_hi=_a_hi,
                 k_trace_lo=_b_lo, k_trace_hi=_b_hi,
                 dy_arr=_a_arr, dz_arr=_b_arr,
-                direction=msl_ports[p_idx].direction,
+                direction=msl_ports[p_idx].direction, half=meta["half"],
             ))
         raw_i1_left = raw_i1_left.at[driven, p_idx, :].set(side_currents[0])
         raw_i1_same_index = raw_i1_same_index.at[driven, p_idx, :].set(side_currents[1])
@@ -575,6 +584,8 @@ def _dump_msl_record(
         import json
         from pathlib import Path
 
+        from rfx.io import _save_npz
+
         path = Path(raw_3probe_dump_path)
         path.parent.mkdir(parents=True, exist_ok=True)
         metadata = {
@@ -671,7 +682,7 @@ def _dump_msl_record(
                 for pe in entries
             ],
         }
-        np.savez(
+        _save_npz(
             path,
             metadata_json=np.asarray(json.dumps(metadata)),
             freqs_hz=np.asarray(freqs_arr, dtype=np.float64),

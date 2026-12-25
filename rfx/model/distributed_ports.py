@@ -69,6 +69,9 @@ def assemble(sim, grid, materials, conductors, cells, sheets, wires, *,
         lane='fwd_nonuniform' if lane == 'fwd_distributed_nu' else 'run_nonuniform',
         s_param_freqs=s_param_freqs, msl=True, msl_drawn_eps=drawn_eps)
     materials, conductors = ports.materials, ports.conductors
+    from rfx.model.materials import with_sheet_law
+    sheet = conductors.sheet_context(conductors.pec_edges)
+    drive_model = with_sheet_law(drive_model, sheet, grid)
     drives = {}
     for index, drive in ports.drives:
         drives.setdefault(index, []).append(drive)
@@ -129,14 +132,14 @@ def assemble(sim, grid, materials, conductors, cells, sheets, wires, *,
     else:
         final_drive_model = materials
     sources = [SourceSpec(int(i), int(j), int(k), component, jnp.asarray(waveform))
-               for i, j, k, component, waveform in queue.resolve(final_drive_model)]
+               for i, j, k, component, waveform in queue.resolve(with_sheet_law(final_drive_model, sheet, grid))]
     conductors, pec_occupancy_override = conductor_model.prepare_port_occupancy(
         conductors, (), pec_occupancy_override, None, sim=sim, occupancy_mesh=mesh)
     from rfx.stepping.prepared import stage
     conductors = stage(conductors, materials=materials)
     conductors, record = conductor_model.at_kernel(sim, conductors,
         lane=lane, pec_edges=conductors.pec_edges,
-        sheet_operator=conductors.sheet_context(conductors.pec_edges))
+        sheet_operator=sheet)
     return conductors._prepared_owner or conductors, materials, cells, conductors.pec_edges, conductors.sheet_operator, record, sources, tuple(material_drive), ports.port_specs, pec_occupancy_override
 
 

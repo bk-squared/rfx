@@ -588,11 +588,11 @@ def _no_pencil(*_a, **_k):
 
 
 def _long_window_fails(monkeypatch):
-    """The identification on [T/4, T] raises; the one on [T/2, T] runs."""
+    """The identification on [T/4, 3T/4] raises; the one on [T/2, T] runs."""
     orig = rd._identify_completion_poles
 
     def ident(series, dt, n_start, n_stop, **kw):
-        if int(n_stop) - int(n_start) > 0.6 * N_GRAD_SHORT:
+        if kw["n_record"] < N_GRAD_SHORT:
             raise ValueError("a window of 3 decimated samples is too short")
         return orig(series, dt, n_start, n_stop, **kw)
 
@@ -639,11 +639,11 @@ def test_the_gradient_witness_is_not_formed_when_both_completions_failed(monkeyp
     print(f"\n[both failed] {w.note}")
     assert not w.judged and not w.ok and math.isnan(w.value)
     assert w.note.startswith("not formed") and "against='longer_record'" in w.note
-    assert "[window_start T, T]" in w.note and "[window_start/2 T, T]" in w.note
+    assert "[window_start T, T]" in w.note and "[window_start/2 T, (1 - window_start/2) T]" in w.note
 
 
 def test_the_gradient_witness_is_not_formed_when_the_long_completion_failed(monkeypatch):
-    """Only [T/4, T] fails. The witness says which window and the fallback.
+    """Only [T/4, 3T/4] fails. The witness says which window and the fallback.
     An objective on ``s_params`` alone keeps a finite gradient (the long window
     is not in its program). The two-cotangent pattern of the witness (jacrev,
     or vjp with (1, 0) and (0, 1)) reads NaN in both gradients: the failed
@@ -661,7 +661,7 @@ def test_the_gradient_witness_is_not_formed_when_the_long_completion_failed(monk
     w = gradient_witness(float(jac[0]), float(jac[1]), ringdown=rd_out)
     print(f"\n[long window failed] {w.note}")
     assert not w.judged and not w.ok and math.isnan(w.value)
-    assert "[window_start/2 T, T]: the host identification failed" in w.note
+    assert "[window_start/2 T, (1 - window_start/2) T]: the host identification failed" in w.note
     assert "[window_start T, T]:" not in w.note and "against='longer_record'" in w.note
 
 
@@ -919,7 +919,7 @@ def test_forward_caps_the_pole_count_for_both_long_windows(monkeypatch):
     jax.eval_shape(lambda p: sim.forward(
         n_steps=140000, skip_preflight=True, eps_override=eps * p,
         ringdown=RingdownSpec(), **_kw("graded")).ringdown, jnp.float32(1.0))
-    assert [m for m, _k in seen] == [70000, 105000]
+    assert [m for m, _k in seen] == [70000, 70000]
     assert all(0 < k <= rd.TRACED_POLE_BUDGET for _m, k in seen), seen
 
 

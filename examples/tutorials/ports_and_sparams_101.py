@@ -126,7 +126,7 @@ def build_microstrip_ports() -> Simulation:
         (domain[0] - 2 * pad, domain[1] - 2 * pad, domain[2]), 0.25e-3, boundary_cell=edge_dx,
         sheets=[interior_box(ground), interior_box(trace)],
         solids=[interior_box(substrate)],
-        faces={"x": [4e-3 + margin - pad, 16e-3 + margin - pad], "y": [5e-3 + margin - pad]}, axes="xy",
+        faces={"x": [4e-3 + margin - pad, 16e-3 + margin - pad], "y": [5e-3 + margin - pad]}, axes="xy", normal_cell=dx,
     )
     profiles = {key: np.concatenate((np.full(8, edge_dx), cells, np.full(8, edge_dx)))
                 for key, cells in profiles.items()}

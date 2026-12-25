@@ -16,6 +16,7 @@ if TYPE_CHECKING:
 
 from pathlib import Path
 
+import jax
 import jax.numpy as jnp
 import numpy as np
 
@@ -24,6 +25,7 @@ try:
 except ImportError:
     h5py = None
 
+from rfx._internal._precision import resolve_field_dtype
 from rfx.core.yee import FDTDState, MaterialArrays, lumped_components
 from rfx.io import _hdf5_output
 
@@ -68,8 +70,24 @@ def save_state(path: str | Path, state: FDTDState, grid: Grid | None = None) -> 
             g.attrs["cpml_layers"] = grid.cpml_layers
 
 
+def _read_checkpoint_array(dataset):
+    dtype = dataset.dtype.newbyteorder("=")
+    target = jax.dtypes.canonicalize_dtype(dtype)
+    if target != dtype:
+        raise ValueError(
+            f"Checkpoint dataset {dataset.name} stores {dtype}, but JAX would "
+            f"load it as {target}. Read the file inside `with jax.enable_x64():` "
+            "on a backend that supports 64-bit values."
+        )
+    resolve_field_dtype("float64" if dtype in (np.float64, np.complex128) else "float32")
+    return jnp.array(dataset[:])
+
+
 def load_state(path: str | Path) -> tuple[FDTDState, dict]:
     """Load FDTD state from an HDF5 file.
+
+    Read double-precision fields inside ``with jax.enable_x64():``.
+    A read that would narrow a saved field raises ``ValueError``.
 
     Returns
     -------
@@ -82,7 +100,7 @@ def load_state(path: str | Path) -> tuple[FDTDState, dict]:
 
     with h5py.File(path, "r") as f:
         grp = f["state"]
-        fields = {name: jnp.array(grp[name][:]) for name in
+        fields = {name: _read_checkpoint_array(grp[name]) for name in
                   ("ex", "ey", "ez", "hx", "hy", "hz")}
         step = int(grp.attrs.get("step", 0))
 
@@ -237,11 +255,22 @@ def _read_snapshot_axes(grp):
 
 
 def save_materials(path: str | Path, materials: MaterialArrays) -> None:
-    """Save material arrays to an HDF5 file."""
+    """Save cell material arrays and component stamps to HDF5.
+
+    An attached tensor cannot be recovered from these arrays. Saving such
+    a material raises ``RfxUnsupported`` before creating or replacing a file.
+    """
+    from rfx.errors import RfxUnsupported
+    from rfx.model.tensor_operands import step_tensor
     if materials.eps_r_cells_xyz is not None or materials.sigma_cells_xyz is not None:
         raise ValueError("save_materials cannot store CellComponents. Save the override arrays "
                          "separately and supply them again to forward().")
     _require_h5py()
+    if step_tensor(materials, None) is not None:
+        raise RfxUnsupported(
+            "save_materials cannot store attached tensor operands in HDF5. "
+            "Reuse the original material or rebuild it with the same grid and tensor inputs."
+        )
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
 
@@ -261,7 +290,11 @@ def save_materials(path: str | Path, materials: MaterialArrays) -> None:
 
 
 def load_materials(path: str | Path) -> MaterialArrays:
-    """Load material arrays from an HDF5 file."""
+    """Load material arrays from an HDF5 file.
+
+    Read double-precision materials inside ``with jax.enable_x64():``.
+    A read that would narrow a saved array raises ``ValueError``.
+    """
     _require_h5py()
     path = Path(path)
 
@@ -273,15 +306,15 @@ def load_materials(path: str | Path) -> MaterialArrays:
                                  ("sigma_film", ("ex", "ey", "ez")),
                                  ("mu_r_wire", ("hx", "hy", "hz"))):
             parts = tuple(
-                jnp.array(grp[f"{name}_{comp}"][:])
+                _read_checkpoint_array(grp[f"{name}_{comp}"])
                 if f"{name}_{comp}" in grp else None
                 for comp in components)
             records[name] = (None if all(p is None for p in parts)
                              else parts)
         return MaterialArrays(
-            eps_r=jnp.array(grp["eps_r"][:]),
-            sigma=jnp.array(grp["sigma"][:]),
-            mu_r=jnp.array(grp["mu_r"][:]),
+            eps_r=_read_checkpoint_array(grp["eps_r"]),
+            sigma=_read_checkpoint_array(grp["sigma"]),
+            mu_r=_read_checkpoint_array(grp["mu_r"]),
             sigma_lumped=records["sigma_lumped"], eps_r_lumped=records["eps_r_lumped"],
             sigma_film=records["sigma_film"], mu_r_wire=records["mu_r_wire"],
         )

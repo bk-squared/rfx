@@ -30,8 +30,8 @@ def model(graded, boundary, placement, count, *, sheet=True, drive=True):
     per = (grid.shape[0] + count - 1) // count
     seam = grid.node_of(0, per)
     plane = grid.node_of(0, per + (placement == 'beside'))
-    if placement == 'end_rows':
-        shape = Box((grid.node_of(0, 5), grid.node_of(1, 5), .004),
+    if placement == 'rim':
+        shape = Box((grid.node_of(0, 5) - .00035, grid.node_of(1, 5), .004),
                     (grid.node_of(0, grid.shape[0] - 5), grid.node_of(1, 10), .004))
     elif placement == 'span':
         shape = Box((.00035, .00235, .004), (.02365, .00765, .004))
@@ -167,11 +167,12 @@ def test_v4_forward_carries_sheet(graded):
 
 
 @pytest.mark.parametrize('graded', [False, True], ids=['uniform', 'graded'])
-def test_v1_end_rows(graded, monkeypatch):
+def test_v1_slab_preserves_graded_and_off_node_rim_conductance(graded, monkeypatch):
     from rfx.materials import thin_conductor
 
     need_devices(2)
-    sim = model(graded, 'cpml', 'end_rows', 2)
+    sim = model(graded, 'cpml', 'rim', 2)
+    grid = sim._build_realized_grid()
     contexts = []
     build = thin_conductor.build_sheet_impedance_ctx
 
@@ -185,12 +186,14 @@ def test_v1_end_rows(graded, monkeypatch):
         patch.setattr(thin_conductor, 'build_sheet_impedance_ctx', capture)
         reference = record(sim, 1)
     assert contexts
-    counts = [0 if getattr(contexts[-1], 'end_' + c) is None else
-              int(np.count_nonzero(getattr(contexts[-1], 'end_' + c))) for c in CHANNELS[:3]]
-    print('F0_END_ROWS ' + json.dumps(dict(graded=graded, counts=counts)), flush=True)
-    assert any(counts), 'end-row fixture has no end-row edges on the one-device context'
+    ex, ey, _ = contexts[-1].sigma_sheet
+    dy = np.asarray(grid.cells(1))
+    k = grid.pad_z_lo + 4
+    assert ex[6, 6, k] > 0 and ey[6, 6, k] > 0
+    assert float(ex[6, 5, k] / ex[6, 6, k]) == pytest.approx(dy[5] / (dy[4] + dy[5]))
+    assert float(ey[5, 6, k] / ey[6, 6, k]) == pytest.approx(.85)
     compare(reference, record(sim, 2),
-            ['graded' if graded else 'uniform', 'cpml', 'end_rows', 2], source_cells(sim))
+            ['graded' if graded else 'uniform', 'cpml', 'rim', 2], source_cells(sim))
 
 
 @pytest.mark.parametrize('entry', ['run', 'forward'])

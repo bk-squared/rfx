@@ -1100,7 +1100,7 @@ def test_adjacent_same_normal_sheets_leave_the_gap_edge_unloaded():
     assert bool(jnp.all(ctx.mask_ex == (ax | bx)))
     assert bool(jnp.all(ctx.mask_ey == (ay | by)))
 
-    sig = np.asarray(ctx.sigma_sheet)
+    sig = np.asarray(ctx.sigma_sheet[0])
     assert np.isclose(sig[2, 2, 3], 1.0 / DX)
     assert np.isclose(sig[2, 2, 4], 2.0 / DX)
 
@@ -1136,7 +1136,7 @@ def test_coincident_same_normal_sheets_still_add_conductance():
         _spec(FOOT, FOOT, [3], 2, g=2.0),
     ])
     assert _counts(ctx) == (12, 12, 0), _counts(ctx)
-    assert np.isclose(float(np.asarray(ctx.sigma_sheet)[2, 2, 3]), 3.0 / DX)
+    assert np.isclose(float(np.asarray(ctx.sigma_sheet[0])[2, 2, 3]), 3.0 / DX)
 
 
 def test_coplanar_abutting_one_cell_strips_keep_both_in_plane_components():

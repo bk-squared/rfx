@@ -1,5 +1,5 @@
 """skip_preflight drops advisories only: a sheet-size refusal stays on every lane.
-EDGE is the solved PEC sheet edge beyond its last node, in cells (measured rule).
+EDGE is the solved PEC sheet edge beyond its last node, in cells, on cubic cells: 1/4*sqrt(2).
 """
 import warnings
 
@@ -10,7 +10,7 @@ from rfx import Box, GaussianPulse, Simulation
 from tests._coax_msl_instrument_fixture import DX, build_instrument_junction, instrument_kwargs
 
 D = 1e-3
-EDGE = .35
+EDGE = .25*2**.5
 
 
 def solved(nodes, lo, hi, free_ends):
@@ -24,7 +24,7 @@ def solved(nodes, lo, hi, free_ends):
 
 def scan_scene(snap):
     sim = Simulation(freq_max=1e9, domain=(10*D,)*3, dx=D, boundary="pec", snap=snap)
-    half = 4.7*D/1.05/2
+    half = (4 + 2*EDGE)*D/1.05/2
     sim.add(Box((5*D-half, 5*D-half, 5*D), (5*D+half, 5*D+half, 5*D)), material="pec")
     sim.add_port((2*D, 2*D, 2*D), "ez", impedance=50.,
                  waveform=GaussianPulse(f0=5e8, bandwidth=.9))
@@ -33,11 +33,11 @@ def scan_scene(snap):
 
 def scan_expected(half):
     covered, eff, drawn = solved(np.arange(11)*D, 5*D-half, 5*D+half, 2)
-    assert covered == pytest.approx(4*D) and eff == pytest.approx(4.7*D)
+    assert covered == pytest.approx(4*D) and eff == pytest.approx((4 + 2*EDGE)*D)
     rel = (eff - drawn)/drawn
     line = (f"drawn {drawn/D:.4g}mm, nodes cover {covered/D:.4g}mm, "
             f"solved as {eff/D:.4g}mm ({rel:+.2%})")
-    assert line == "drawn 4.476mm, nodes cover 4mm, solved as 4.7mm (+5.00%)"
+    assert line == "drawn 4.483mm, nodes cover 4mm, solved as 4.707mm (+5.00%)"
     return [f"geometry[0] 'pec' {axis}: {line}" for axis in "xy"]
 
 
@@ -57,7 +57,7 @@ def coax_expected():
         if abs(rel) > .01:
             listed.append(f"{label} 'pec' {axis}:")
             listed.append(f"({rel:+.2%})")
-    assert listed[-1] == "(+11.67%)" and len(listed) == 8
+    assert listed[-1] == "(+11.79%)" and len(listed) == 8
     return listed
 
 

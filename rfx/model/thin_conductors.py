@@ -14,7 +14,7 @@ from rfx.core.jax_utils import is_tracer
 from rfx.geometry.csg import Box, _grid_coords
 from rfx.geometry.rasterize_grid import (
     GridCoords, cell_sizes_from_nonuniform_grid, cell_sizes_from_uniform_grid,
-    footprint_sample_coords, sheet_end_rows, sheet_footprint_traced, sheet_spec_from_shape,
+    footprint_sample_coords, sheet_footprint_traced, sheet_spec_from_shape,
 )
 from rfx.materials.thin_conductor import (
     _PEC_SIGMA_THRESHOLD, ThinConductor,
@@ -224,7 +224,7 @@ def dc_footprint_areas(shape, grid, mask, normal):
     return realized, declared_area(shape, normal)
 
 
-def admit_dc_film(shape, grid, *, snap='strict', emit=True, judge_area=True):
+def admit_dc_film(shape, grid, *, snap='strict', emit=True, judge_area=True, ohms=None):
     """DC area admission using cell-centred in-plane occupancy samples.
 
     The Box DC sampler owns layer selection. Only its normal-axis occupancy
@@ -233,6 +233,9 @@ def admit_dc_film(shape, grid, *, snap='strict', emit=True, judge_area=True):
     Box drawings are clipped to the sampled tangential extent (one period
     on periodic axes). A Box on traced coordinates keeps its existing fold
     without a new refusal; preflight judges the concrete realized grid.
+    ``ohms`` is the film's sheet resistance, None when it is not known. Up to
+    ``rfx.mesh_edges.CHECKED_FILM_OHMS`` a Box whose solved edges fit its
+    drawing passes with fewer covered cells.
     """
     from rfx._internal._periodic import periodic_mask, plane_coordinate
     from rfx.preflight._not_judged import not_judged
@@ -256,7 +259,8 @@ def admit_dc_film(shape, grid, *, snap='strict', emit=True, judge_area=True):
                 return DCFilmGeometry(mask, normal, None, None)
             realized, declared = dc_footprint_areas(shape, host_grid, host_mask, normal)
         if judge_area:
-            _check_dc_area(shape, host_grid, normal, realized, declared, snap=snap, emit=emit)
+            _check_dc_area(shape, host_grid, normal, realized, declared, snap=snap, emit=emit,
+                           ohms=ohms, mask=host_mask)
         return DCFilmGeometry(mask, normal, realized, declared)
     if lo is None or hi is None:
         raise DCFilmAdmissionError(
@@ -331,17 +335,38 @@ def admit_dc_film(shape, grid, *, snap='strict', emit=True, judge_area=True):
     return DCFilmGeometry(jnp.asarray(mask), normal, realized, declared)
 
 
-def _check_dc_area(shape, grid, normal, realized, declared, *, snap, emit):
+def _covered_area_error(shape, grid, normal, realized, declared):
+    """The covered area against the drawn one, as a relative length."""
+    coords = _grid_coords(grid)
+    k = sum(len(coords[a]) > 1 for a in range(3) if a != normal) if isinstance(shape, Box) else 2
+    error = (None if declared is None or declared <= 0 or k == 0 else
+             np.sqrt(realized / declared) - 1 if k == 2 else (realized / declared)**(1 / k) - 1)
+    return k, error
+
+
+def covered_area_mismatch(shape, grid, mask, normal):
+    """Whether the covered cells alone miss the drawn size by more than 1 %."""
+    from rfx.preflight.pec_geometry import _SHEET_EFFECTIVE_SIZE_TOL
+    realized, declared = dc_footprint_areas(shape, grid, mask, normal)
+    return legacy_mismatch(_covered_area_error(shape, grid, normal, realized, declared)[1],
+                           _SHEET_EFFECTIVE_SIZE_TOL)
+
+
+def _check_dc_area(shape, grid, normal, realized, declared, *, snap, emit, ohms=None, mask=None):
+    from rfx.mesh_edges import CHECKED_FILM_OHMS
     from rfx.preflight._common import PreflightWarning
     from rfx.preflight.pec_geometry import _SHEET_EFFECTIVE_SIZE_TOL
     name = type(shape).__name__
     lo, hi = sheet_bounds(shape)
     coords = _grid_coords(grid)
-    k = sum(len(coords[a]) > 1 for a in range(3) if a != normal) if isinstance(shape, Box) else 2
+    k, error = _covered_area_error(shape, grid, normal, realized, declared)
     exponent = 'sqrt(A_r/A_d)' if k == 2 else f'(A_r/A_d)^(1/{k})'
-    error = (None if declared is None or declared <= 0 or k == 0 else
-             np.sqrt(realized / declared) - 1 if k == 2 else (realized / declared)**(1 / k) - 1)
     if legacy_mismatch(error, _SHEET_EFFECTIVE_SIZE_TOL):
+        if (error is not None and mask is not None and isinstance(shape, Box)
+                and ohms is not None and ohms <= CHECKED_FILM_OHMS * (1 + 1e-9)):
+            from rfx.model.film_edges import solved_area_fits
+            if solved_area_fits(shape, grid, mask, normal, _SHEET_EFFECTIVE_SIZE_TOL):
+                return
         clipped = any(
             'xyz'[a] not in getattr(grid, 'periodic_axes', '')
             and (lo[a] < float(coords[a][0]) or hi[a] > float(coords[a][-1]))
@@ -461,6 +486,7 @@ def _fold_dc_plane(grid, conductor, materials, mask, normal):
 
 def dc_film_refusals(sim, grid):
     """Audit the same admission without dropping a refused declaration's identity."""
+    from rfx.model.film_edges import film_ohms
     from rfx.model.film_geometry import diagnostic_film_footprints, check_film_area
     conductors, films = diagnostic_film_footprints(sim, grid)
     refused = {}
@@ -470,9 +496,9 @@ def dc_film_refusals(sim, grid):
         try:
             admit_dc_plane(tc, grid, pmc_faces=sim._boundary_spec.pmc_faces(), mode=sim._mode)
             if i in films:
-                check_film_area(tc.shape, grid, films[i], snap=sim._snap, emit=False)
+                check_film_area(tc.shape, grid, films[i], snap=sim._snap, emit=False, ohms=film_ohms(tc))
             else:
-                admit_dc_film(tc.shape, grid, snap=sim._snap, emit=False)
+                admit_dc_film(tc.shape, grid, snap=sim._snap, emit=False, ohms=film_ohms(tc))
         except DCFilmAdmissionError as exc:
             refused[i] = str(exc)
     return refused
@@ -488,6 +514,7 @@ def warn_dc_films(sim, warn):
     grid = sim._build_realized_grid()
     from rfx.model.realization_verdict import legacy_table_ready
     prepared = legacy_table_ready(sim._campaign_ctx())
+    from rfx.model.film_edges import film_ohms
     from rfx.model.film_geometry import diagnostic_film_footprints, check_film_area
     from rfx.preflight._subjects import finding_subjects
     from rfx.preflight._realization_subjects import retained_subjects
@@ -507,9 +534,9 @@ def warn_dc_films(sim, warn):
                                 **retained_subjects(finding),
                                 severity=finding.severity, source=finding.source, loc=finding.loc))
                 elif i in films:
-                    check_film_area(tc.shape, grid, films[i], snap=sim._snap)
+                    check_film_area(tc.shape, grid, films[i], snap=sim._snap, ohms=film_ohms(tc))
                 else:
-                    admit_dc_film(tc.shape, grid, snap=sim._snap)
+                    admit_dc_film(tc.shape, grid, snap=sim._snap, ohms=film_ohms(tc))
         except DCFilmAdmissionError as exc:
             warn.warn(PreflightWarning(str(exc), code=exc.code, severity='error',
                                        **finding_subjects(sim, objects=(("_thin_conductors", i), "domain") if exc.code == "dc_film_pmc" else (("_thin_conductors", i),)),
@@ -583,10 +610,9 @@ def fold_thin_conductor(grid, conductor, materials, pec_mask=None, *,
             normal = sheet_normal_axis(lo, hi)
         traced = any(is_tracer(c) for c in coords[:3])
         if f0 is not None and traced:
-            mask, drawn, edge_u, edge_v = sheet_footprint_traced(
+            mask, drawn, edge_u, edge_v, unwrapped = sheet_footprint_traced(
                 conductor.shape, coords, normal, sizes, with_edges=True, grid=grid)
-            plane, unwrapped = None, None
-            end_rows = sheet_end_rows(conductor.shape, coords, normal)
+            plane = None
         else:
             spec = sheet_spec_from_shape(
                 conductor.shape, coords, sizes, name='thin_conductor',
@@ -615,7 +641,6 @@ def fold_thin_conductor(grid, conductor, materials, pec_mask=None, *,
                     "or add_wall_loss(shape=...).")
             unwrapped = (None if spec.unwrapped_footprint is None
                          else np.asarray(spec.unwrapped_footprint))
-            end_rows = spec.end_rows
             drawn = spec.drawn
             edge_u, edge_v = spec.edge_u, spec.edge_v
         check_sheet_occupancy(mask, normal, lane=lane)
@@ -626,11 +651,12 @@ def fold_thin_conductor(grid, conductor, materials, pec_mask=None, *,
                 "is not implemented (its footprint would get no seam image); use a concrete mesh profile")
         admit_dc_plane(conductor, grid)
         film = film_geometry
+        from rfx.model.film_edges import film_ohms
         if film is None:
-            film = admit_dc_film(conductor.shape, grid, snap=snap)
+            film = admit_dc_film(conductor.shape, grid, snap=snap, ohms=film_ohms(conductor))
         else:
             from rfx.model.film_geometry import check_film_area
-            check_film_area(conductor.shape, grid, film, snap=snap)
+            check_film_area(conductor.shape, grid, film, snap=snap, ohms=film_ohms(conductor))
         if geometry_key is not None:
             from rfx.model.realization_verdict import early_outcomes
             from copy import copy
@@ -660,10 +686,12 @@ def fold_thin_conductor(grid, conductor, materials, pec_mask=None, *,
             if nonuniform:
                 density = density * jnp.ones_like(materials.sigma)
             sigma_sheet = jnp.where(mask, density, 0.0)
+            from rfx.geometry.sheet_width import sheet_row_weights
+            weights, rims = sheet_row_weights(conductor.shape, normal, coords, sizes, mask, grid)
             sheet_specs.append(SheetImpedanceSpec(
                 mask=mask, normal_axis=normal, g_sheet=conductance,
                 sigma_sheet=sigma_sheet, plane=plane,
-                unwrapped_footprint=unwrapped, end_rows=end_rows, drawn=drawn,
+                unwrapped_footprint=unwrapped, row_weights=weights, rim_rows=rims, drawn=drawn,
                 edge_u=edge_u, edge_v=edge_v,
                 join_by_bounds=isinstance(conductor.shape, Box)))
         return materials, pec_mask

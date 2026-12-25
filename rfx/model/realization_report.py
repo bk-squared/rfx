@@ -56,7 +56,7 @@ def _integrals(sim, root, table, smoothing, conformal=None):
         from rfx.model.tensor_operands import full_tensor_eps, smoothing_nominal_h_max
         pairs, _ = smoothed_shape_pairs(sim, root.grid)
         if smoothing:
-            refuse_unsmoothable_dielectrics(pairs)
+            refuse_unsmoothable_dielectrics(pairs, sim, root.grid)
         begin(sim, root.grid, shapes=pairs, smoothing=mode)
         if mode == "full_tensor":
             full_tensor_eps(sim, root.grid, root.materials, pairs)
@@ -72,8 +72,8 @@ def _integrals(sim, root, table, smoothing, conformal=None):
 
 
 def preview_coax_port(sim, root, lane):
-    """Assemble uniform diagnostic ports without publishing calculator caches."""
-    if sim._coaxial_ports and lane in ('run_uniform', 'fwd_uniform'):
+    """Assemble diagnostic ports without publishing calculator caches."""
+    if sim._coaxial_ports and lane in ('run_uniform', 'fwd_uniform', 'run_nonuniform', 'fwd_nonuniform', 'nonuniform'):
         import copy
         from rfx.model.coax_port import assemble_coax_port
         from rfx.sources.port_drive import PortSourceQueue

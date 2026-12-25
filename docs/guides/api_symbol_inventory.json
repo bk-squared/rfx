@@ -190,6 +190,9 @@
     "NonUniformGrid": {
       "kind": "class"
     },
+    "OpenStubResonance": {
+      "kind": "class"
+    },
     "OptimizeResult": {
       "kind": "class"
     },
@@ -278,6 +281,9 @@
       "kind": "class"
     },
     "Simulation": {
+      "kind": "class"
+    },
+    "SlabCoefficients": {
       "kind": "class"
     },
     "SnapshotAxes": {
@@ -708,6 +714,15 @@
         "theta",
         "phi",
         "e_inc_amplitude"
+      ]
+    },
+    "constant_loss_tangent": {
+      "kind": "function",
+      "params": [
+        "eps_r",
+        "tan_delta",
+        "f_ref",
+        "band"
       ]
     },
     "convergence_study": {
@@ -1493,6 +1508,14 @@
         "eps_r"
       ]
     },
+    "microstrip_open_end_extension": {
+      "kind": "function",
+      "params": [
+        "width",
+        "height",
+        "eps_r"
+      ]
+    },
     "microstrip_width": {
       "kind": "function",
       "params": [
@@ -1545,6 +1568,17 @@
         "freqs",
         "port_names",
         "source"
+      ]
+    },
+    "open_stub_resonances": {
+      "kind": "function",
+      "params": [
+        "length",
+        "width",
+        "height",
+        "eps_r",
+        "through_width",
+        "count"
       ]
     },
     "optimize": {
@@ -1802,7 +1836,8 @@
         "dx_factors",
         "n_steps",
         "until_decay",
-        "run_kwargs"
+        "run_kwargs",
+        "resonance_band"
       ]
     },
     "radiation_pattern": {
@@ -1978,6 +2013,7 @@
         "pec_occupancy",
         "pinned_sheet_layout",
         "sources",
+        "mag_sources",
         "probes",
         "wire_ports",
         "s_param_freqs",
@@ -2218,6 +2254,24 @@
         "atol"
       ]
     },
+    "sheet_current": {
+      "kind": "function",
+      "params": [
+        "sim",
+        "sheet",
+        "freqs"
+      ]
+    },
+    "slab_coefficients": {
+      "kind": "function",
+      "params": [
+        "sample",
+        "reference",
+        "transmitted",
+        "reflected",
+        "faces"
+      ]
+    },
     "smooth_grading": {
       "kind": "function",
       "params": [
@@ -2290,7 +2344,8 @@
       "kind": "function",
       "params": [
         "freq",
-        "z_target"
+        "z_target",
+        "z0"
       ]
     },
     "topology_optimize": {

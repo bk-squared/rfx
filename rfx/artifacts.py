@@ -237,11 +237,13 @@ def _mesh_profiles(sim: Any) -> dict[str, Any]:
 
 
 def _simulation_summary(sim: Any) -> dict[str, Any]:
+    from rfx.boundaries.serialization import face_label
+
     return {
         "freq_max": _safe_float(getattr(sim, "_freq_max", None)),
         "domain": _jsonable(getattr(sim, "_domain", None), array_values=True),
         "mode": getattr(sim, "_mode", None),
-        "boundary": getattr(sim, "_boundary", None),
+        "boundary": face_label(sim)[0] if hasattr(sim, "_boundary_spec") else None,
         "boundary_spec": _jsonable(getattr(sim, "_boundary_spec", None)),
         "cpml_layers": getattr(sim, "_cpml_layers", None),
         "cpml_kappa_max": _safe_float(getattr(sim, "_cpml_kappa_max", None)),
@@ -686,6 +688,8 @@ def build_runtime_report(
             "No CAD import or external CAD parser is implemented in this feature",
             "No GUI/AppCSXCAD equivalent is implemented",
             "No body-fitted meshing or solver-loop rewrite is implemented",
+            "The scene summary leaves out lumped R, L and C parts, thin conductors, dispersive pole values and "
+            "the stencil order; a bundle holds them in design.json",
             "Artifacts are provenance/report bundles and do not provide deterministic replay in v1",
         ],
     }
@@ -848,8 +852,15 @@ def validate_artifact_report(report: dict[str, Any], *, bundle_root: str | Path 
     return errors
 
 
+def _write_text(path: Path, text: str) -> None:
+    from rfx.io import _staged_output
+
+    with _staged_output(path) as staged:
+        staged.write_text(text)
+
+
 def _write_json(path: Path, data: Any) -> None:
-    path.write_text(json.dumps(data, indent=2, sort_keys=True, default=str) + "\n")
+    _write_text(path, json.dumps(data, indent=2, sort_keys=True, default=str) + "\n")
 
 
 def _sha256(path: Path) -> str:
@@ -917,6 +928,18 @@ def export_artifact_bundle(
         export_geometry_json(geometry_path, sim)
         declared_files.append({"path": "geometry.json", "role": "legacy-geometry-json"})
 
+    from rfx.interop import UnsupportedDesignFeature, design_to_json
+
+    try:
+        design = design_to_json(sim)
+    except UnsupportedDesignFeature as refusal:
+        report["limitations"].append(
+            "design.json was not written, so this record does not hold every input of the model: "
+            f"{refusal}")
+    else:
+        _write_text(root / "design.json", design + "\n")
+        declared_files.append({"path": "design.json", "role": "design-document"})
+
     if include_field_vtk:
         state = field_state if field_state is not None else getattr(result, "state", None)
         grid = field_grid if field_grid is not None else getattr(result, "grid", None)
@@ -952,7 +975,7 @@ def export_artifact_bundle(
     }
     _write_json(report_path, report)
     if markdown_path is not None:
-        markdown_path.write_text(render_artifact_markdown(report))
+        _write_text(markdown_path, render_artifact_markdown(report))
     _write_json(manifest_path, _manifest(root, declared_files))
 
     validation_errors = validate_artifact_report(report, bundle_root=root)
@@ -961,7 +984,7 @@ def export_artifact_bundle(
         report["bundle"]["validation_errors"] = validation_errors
     _write_json(report_path, report)
     if markdown_path is not None:
-        markdown_path.write_text(render_artifact_markdown(report))
+        _write_text(markdown_path, render_artifact_markdown(report))
     _write_json(manifest_path, _manifest(root, declared_files))
 
     files = tuple(

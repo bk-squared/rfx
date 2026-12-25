@@ -33,8 +33,8 @@ sim.add(Box((0.005, 0.005, 0.005), (0.045, 0.045, 0.005)), material="pec")
 | `vacuum` | 1.0 | 0 | |
 | `air` | 1.0006 | 0 | |
 | `fr4` | 4.4 | 0.025 | lossy PCB laminate |
-| `rogers4003c` | 3.55 | 2.67×10⁻³ | σ from tan δ 0.0027 at 5 GHz |
-| `rogers4350b` | 3.48 | 7.16×10⁻³ | σ from tan δ 0.0037 at 10 GHz |
+| `rogers4003c` | 3.55 | 5.33×10⁻³ | design ε_r; σ from tan δ 0.0027 at 10 GHz |
+| `rogers4350b` | 3.66 | 7.53×10⁻³ | design ε_r; σ from tan δ 0.0037 at 10 GHz |
 | `rt_duroid_5880` | 2.20 | 1.10×10⁻³ | σ from tan δ 0.0009 at 10 GHz |
 | `alumina` | 9.8 | 0 | |
 | `silicon` | 11.9 | 0.01 | lightly doped |
@@ -46,7 +46,13 @@ sim.add(Box((0.005, 0.005, 0.005), (0.045, 0.045, 0.005)), material="pec")
 
 The laminate σ values are a constant conductivity that matches the datasheet
 loss tangent at one frequency. Loss away from that frequency scales as 1/f, so
-it is not a frequency-dependent loss model.
+it is not a frequency-dependent loss model. For a loss tangent that holds over
+a band, use `constant_loss_tangent` (API reference, geometry and materials).
+
+The two Rogers entries hold the data sheet's design permittivity, which is
+measured on a line from 8 to 40 GHz. The sheet's process values, 3.38 for
+RO4003C and 3.48 for RO4350B, come from a clamped stripline and serve to
+control the laminate. To use one, declare it with `add_material`.
 
 When you omit `dx`, rfx picks the mesh from your geometry and materials, and
 `preflight()`, `fidelity_report()` and `run()` all use that same mesh. Adding

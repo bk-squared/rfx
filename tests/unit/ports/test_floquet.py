@@ -839,3 +839,23 @@ def test_specular_mode_averages_plane_and_splits_waves():
                                    freqs=jnp.array([1e9, 2e9]))
     np.testing.assert_allclose(result["forward_amplitude"], [2.0, 0.0], atol=1e-6)
     np.testing.assert_allclose(result["backward_amplitude"], [0.0, 3.0], atol=1e-6)
+
+
+def test_the_field_source_of_a_port_sets_its_own_edge_only():
+    """On a tilted dielectric face the full tensor couples a current to Ey and Ez; the port drives a field."""
+    from rfx import Sphere
+    from tests._x64_compat import enable_x64
+    dx = 1e-3
+    with enable_x64():
+        sim = Simulation(freq_max=10e9, domain=(16 * dx,) * 3, dx=dx, cpml_layers=8, precision="float64",
+                         boundary=BoundarySpec(x="periodic", y="periodic", z="cpml"))
+        sim.add_material("m", eps_r=6.0)
+        sim.add(Sphere((6 * dx,) * 3, 2 * 3**0.5 * dx), material="m")
+        sim.add_floquet_port(8 * dx, axis="z", f0=5e9, freqs=np.array([5e9]))
+        for component in ("ex", "ey", "ez"):
+            sim.add_probe((8 * dx,) * 3, component)
+        series = np.asarray(sim.run(n_steps=40, subpixel_smoothing="full_tensor", skip_preflight=True).time_series)
+    assert series[:, 0].any()
+    first = int(np.argmax(series[:, 0] != 0))
+    np.testing.assert_array_equal(series[first, 1:], 0.0)
+    assert series[first + 5:, 1:].any()

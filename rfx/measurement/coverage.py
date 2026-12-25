@@ -42,7 +42,8 @@ def accumulator_records(result):
                        ("current_moment_monitor", "current-moment monitor")):
         box = getattr(result, attr, None)
         if box is not None:
-            spans = [(getattr(box, a + "_lo"), getattr(box, a + "_hi")) for a in "ijk"]
+            spans = [(getattr(box, a + "_lo"), min(getattr(box, a + "_hi"), size - 1))
+                     for a, size in zip("ijk", grid.shape)]
             if attr == "current_moment_monitor":
                 spans[:2] = [(lo, hi - 1) for lo, hi in spans[:2]]
             rows.append((name, _corners(grid, spans)))

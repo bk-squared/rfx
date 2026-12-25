@@ -23,6 +23,7 @@ import numpy as np
 from rfx.boundaries.pec import apply_edge_keep, apply_pec_edges, apply_pec_faces
 from rfx.core.drives import inject_drives
 from rfx.core.yee import CurlBoundary
+from rfx.materials.debye import close_debye_polarization
 from rfx.stepping.yee import update_e_nu, update_h_nu
 from .sequence import HookPoint, Kernel, compose
 
@@ -87,6 +88,8 @@ class GradedStepContext:
     cpml_spacings: tuple | None = None
     wall_loss_faces: frozenset = frozenset()
     slab_rlc: tuple | None = None
+    _record_port_s: bool = True
+    rlc_columns: tuple | None = None
 
 
 @dataclass
@@ -113,8 +116,8 @@ class GradedFrame:
     tfsf_h_state: Any = None
     cpml_new: Any = None
     e_prev_sheet: Any = None
+    e_added: Any = None
     st_prev_design: Any = None
-    debye_new: Any = None
     lorentz_new: Any = None
     new_rlc_states: Any = None
     new_waveguide_port_accs: Any = None
@@ -135,6 +138,7 @@ class GradedFrame:
 def make_graded_step(
     ctx: GradedStepContext,
     *,
+    magnetic_count: int = 0,
     hooks: Mapping[HookPoint, tuple[Callable[[GradedFrame], None], ...]] | None = None,
 ) -> Callable:
     """Bind graded kernels and measurements, then user hooks at each point."""
@@ -218,14 +222,17 @@ def make_graded_step(
             from rfx.sources.tfsf import update_tfsf_1d_h
             frame.tfsf_h_state = update_tfsf_1d_h(ctx.tfsf_cfg, frame.carry["tfsf"], ctx.grid.dx, ctx.dt)
 
+    def magnetic_drives(frame: GradedFrame):
+        frame.st = inject_drives(frame.st, frame.invariants["mag_drives"],
+                                 frame.src_vals[-magnetic_count:])
+
     def e_update(frame: GradedFrame):
         frame.e_prev_sheet = (frame.st.ex, frame.st.ey, frame.st.ez) if ctx.use_sheet_impedance else None
         frame.st_prev_design = frame.st if ctx.use_design_box else None
 
-        frame.debye_new = None
         frame.lorentz_new = None
         if ctx.use_debye or ctx.use_lorentz:
-            frame.st, frame.debye_new, frame.lorentz_new = _update_e_nu_dispersive(
+            frame.st, _, frame.lorentz_new = _update_e_nu_dispersive(
                 frame.st, frame.materials, ctx.dt, frame.invariants["inv_dx"], ctx.inv_dy, ctx.inv_dz,
                 debye=(frame.debye_coeffs, frame.carry["debye"]) if ctx.use_debye else None,
                 lorentz=(frame.lorentz_coeffs, frame.carry["lorentz"]) if ctx.use_lorentz else None,
@@ -252,6 +259,7 @@ def make_graded_step(
             )
 
     def e_boundary(frame: GradedFrame):
+        updated = frame.st
         if ctx.use_tfsf:
             from rfx.stepping.tfsf import apply_tfsf_e
             frame.st = apply_tfsf_e(frame.st, ctx.tfsf_cfg, frame.tfsf_h_state, ctx.grid.dx, ctx.dt)
@@ -283,6 +291,10 @@ def make_graded_step(
                                          materials=frame.materials, e_loss=frame.invariants["e_loss"],
                                          inv_eps_r_update=frame._cpml_inv_eps_r,
                                          boundary=ctx.curl_boundary, debye=frame.debye_coeffs, lorentz=frame.lorentz_coeffs)
+        if ctx.use_sheet_impedance:
+            from rfx.stepping.conductors import added_e, sheet_takes_added
+            if sheet_takes_added(frame.sheet_coeffs):
+                frame.e_added = added_e(updated, frame.st)
 
     def pec(frame: GradedFrame):
         """Enforce realized conductor edges and occupancy before sheets."""
@@ -292,7 +304,7 @@ def make_graded_step(
             frame.st = apply_edge_keep(frame.st, frame.materials.edge_keep)
 
     def constitutive(frame: GradedFrame):
-        """Apply sheets, then domain faces, then lumped constitutive laws."""
+        """Apply sheets, then domain faces."""
         if ctx.use_sheet_impedance:
             frame.st = apply_pec_faces(frame.st, ctx.wall_loss_faces)
             from rfx.core.yee import curl_h_nu as _curl_h_nu
@@ -303,12 +315,15 @@ def make_graded_step(
                 frame.st.hx.astype(_scd), frame.st.hy.astype(_scd), frame.st.hz.astype(_scd),
                 frame.invariants["inv_dx"], ctx.inv_dy, ctx.inv_dz, boundary=ctx.curl_boundary)
             frame.st = _apply_sheet_e(frame.st, frame.e_prev_sheet, _curls,
-                                frame.sheet_impedance, frame.sheet_coeffs)
+                                frame.sheet_impedance, frame.sheet_coeffs, frame.e_added)
 
         frame.st = apply_pec_faces(frame.st, ctx._pec_faces_frozen,
                                    frame=ctx.x_face_frame, owned=frame.invariants.get("owns_x"),
                                    normal_ghost_faces=ctx.wall_loss_faces)
 
+    def sources(frame: GradedFrame):
+        """Inject the electric drives, then solve the lumped elements with the field that includes them."""
+        frame.st = inject_drives(frame.st, frame.invariants["drives"], frame.src_vals)
         frame.new_rlc_states = None
         if ctx.use_lumped_rlc:
             from rfx.stepping.lumped import update_rlc_elements
@@ -316,10 +331,7 @@ def make_graded_step(
             solve = update_rlc_elements if ctx.slab_rlc is None else update
             frame.st, frame.new_rlc_states = solve(
                 frame.st, frame.carry["rlc_states"], ctx.rlc_metas, frame.rlc_e_prev,
-                *(() if ctx.slab_rlc is None else ctx.slab_rlc))
-
-    def sources(frame: GradedFrame):
-        frame.st = inject_drives(frame.st, frame.invariants["drives"], frame.src_vals)
+                *((ctx.rlc_columns,) if ctx.slab_rlc is None else ctx.slab_rlc))
 
     def after_sources(frame: GradedFrame):
         frame.new_waveguide_port_accs = None
@@ -398,6 +410,10 @@ def make_graded_step(
 
     def finish(frame: GradedFrame):
         new_carry = {"fdtd": frame.st}
+        if "coax_table" in frame.invariants:
+            from rfx.measurement.coax_port import update_coax
+            new_carry.update(update_coax(frame.carry, frame.st, frame.step_idx, ctx.dt,
+                frame.invariants["coax_table"], frame.invariants["coax_freqs"]))
         if "dft_time_records" in frame.carry:
             new_carry["dft_time_records"] = update_plane_records(
                 frame.carry["dft_time_records"], frame.plane_samples, frame.step_idx)
@@ -408,8 +424,12 @@ def make_graded_step(
                 for record, sample in zip(frame.carry["sparam_time_records"], frame.port_samples))
         if ctx.use_cpml:
             new_carry["cpml"] = frame.cpml_new
-        if ctx.use_debye and frame.debye_new is not None:
-            new_carry["debye"] = frame.debye_new
+        if ctx.use_debye:
+            from rfx.stepping.graded_setup import _polarization_alpha
+            coeffs = frame.debye_coeffs if ctx.use_lorentz else frame.debye_coeffs._replace(
+                alpha=_polarization_alpha(frame.debye_coeffs, frame.carry["debye"].px))
+            new_carry["debye"] = close_debye_polarization(
+                coeffs, frame.carry["debye"], frame.carry["fdtd"], frame.st)
         if ctx.use_lorentz and frame.lorentz_new is not None:
             new_carry["lorentz"] = frame.lorentz_new
         if ctx.use_wire_ports and frame.new_wire_sp is not None:
@@ -431,7 +451,8 @@ def make_graded_step(
             new_carry["tfsf"] = frame.tfsf_new
         return new_carry, frame.probe_out
 
-    attachments = {point: () for point in HookPoint}
+    attachments: dict[HookPoint, tuple] = {point: () for point in HookPoint}
+    attachments[HookPoint.AFTER_H] = (magnetic_drives,) if magnetic_count else ()
     attachments[HookPoint.BEFORE_SOURCES] = (before_sources,) if port_specs else ()
     slab = ctx.x_face_frame is not None
     attachments[HookPoint.AFTER_SOURCES] = () if slab else (after_sources,)

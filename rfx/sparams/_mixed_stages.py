@@ -91,6 +91,10 @@ def _validate_mixed_family(
             "compute_mixed_s_matrix() is not supported with SBP-SAT "
             "subgridding."
         ), _diagnostics)
+    from rfx.boundaries.wall_ports import drive_beside_a_port_wall
+    beside = drive_beside_a_port_wall(self)
+    if beside:
+        raise diagnostic_refusal(RfxUnsupported("compute_mixed_s_matrix(): " + beside), _diagnostics)
     return lw_entries, wire_mode
 
 
@@ -181,9 +185,9 @@ def _prepare_mixed_indices(
     for mp in msl_ports:
         span = msl_cross_section_span(grid, mp, require_contiguous_width=True)
         port_idx_meta.append(dict(
-            j_lo=span["w_lo"], j_hi=span["w_hi"],
+            i_feed=span["i_feed"], j_lo=span["w_lo"], j_hi=span["w_hi"],
             k_lo=span["n_lo"], k_hi=span["n_hi"],
-            j_centre=span["w_centre"], k_top=span["n_hi"],
+            j_centre=span["w_centre"], k_top=span["n_hi"], half=span["half"],
         ))
     return dy_arr, dz_arr, port_idx_meta
 

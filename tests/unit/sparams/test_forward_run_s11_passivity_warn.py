@@ -122,6 +122,33 @@ def test_run_passivity_warns_on_band_edge_after_consolidation():
     assert _warned_nonpassive(rec), "run()-lumped should warn on the band-edge |S11|>1"
 
 
+def _worst(sim, **kwargs):
+    with warnings.catch_warnings(record=True) as rec:
+        warnings.simplefilter("always")
+        s = np.asarray(sim.run(compute_s_params=True, **kwargs).s_params)
+    return s, [str(w.message).split(". S is")[0] for w in rec if "worst sigma_max" in str(w.message)]
+
+
+def test_run_judges_the_columns_of_every_port_it_scanned():
+    """S of a box cut off while it rings exceeds 1; the declared drive must not change what is said about it."""
+    def box(second_driven):
+        sim = Simulation(freq_max=10e9, domain=(0.03, 0.024, 0.004), dx=1e-3, boundary="pec")
+        sim.add_material("d", eps_r=4.0, sigma=0.005)
+        sim.add(Box((0.0, 0.0, 0.0), (0.03, 0.024, 0.004)), material="d")
+        for x, y, driven in ((0.008, 0.009, True), (0.020, 0.015, second_driven)):
+            sim.add_port((x, y, 0.0), "ez", extent=0.004, impedance=50.0, radius=1e-4, excite=driven,
+                         waveform=GaussianPulse(f0=6e9, bandwidth=1.0))
+        return sim
+
+    options = dict(n_steps=2098, s_param_freqs=np.linspace(3e9, 9e9, 25))
+    both, told = _worst(box(True), **options)
+    one, told_one = _worst(box(False), **options)
+    peak = np.linalg.svd(np.moveaxis(both, -1, 0), compute_uv=False)[:, 0].max()
+    np.testing.assert_array_equal(one, both)
+    assert peak > 1.05 and len(told) == 1
+    assert told_one == told
+
+
 def test_passivity_check_is_tracer_safe_under_grad():
     """Under jax.grad the check must be skipped (no warn, finite grad, no crash)."""
     sim = _cavity(eps_r=10.0)

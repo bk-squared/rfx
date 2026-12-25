@@ -38,6 +38,7 @@ import jax
 import jax.numpy as jnp
 import numpy as np
 
+from rfx._internal._periodic import seamless, seamless_pairs
 from rfx.grid import Grid
 from rfx.geometry.csg import Shape
 from rfx.geometry._smoothing_contact import ContactGrid
@@ -1464,6 +1465,7 @@ def compute_smoothed_eps_nonuniform(
     coords = coords_from_nonuniform_grid(nu_grid)
     centres = centres_from_nonuniform_grid(nu_grid, coords)
     cell_sizes = cell_sizes_from_nonuniform_grid(nu_grid)
+    shapes = seamless_pairs(nu_grid, shapes)
 
     masks = {}
     for shape, _ in shapes:
@@ -1548,6 +1550,7 @@ def compute_smoothed_eps(
     from rfx.geometry.rasterize_grid import coords_from_uniform_grid
 
     coords = coords_from_uniform_grid(grid)
+    shapes = seamless_pairs(grid, shapes)
     masks = _fallback_masks([s for s, _ in shapes], lambda s: _material_fallback_mask(s, grid))
     host = _host_path(*coords[:3], grid.dx, background_eps,
                       *(e for _, e in shapes),
@@ -1671,11 +1674,10 @@ def compute_inv_eps_tensor_diag(
         shape ``grid.shape``, dtype ``float32``. Feed directly into
         ``update_e_aniso_inv`` (Stage 2 Step 2).
     """
-    if dielectric_shapes is None:
-        dielectric_shapes = []
     from rfx.geometry.rasterize_grid import coords_from_uniform_grid
     from rfx.model.wire_mask import is_filament
-    pec_shapes = [s for s in pec_shapes or () if not is_filament(s)]
+    pec_shapes = seamless(grid, [s for s in pec_shapes or () if not is_filament(s)])
+    dielectric_shapes = seamless_pairs(grid, dielectric_shapes or [])
 
     coords = coords_from_uniform_grid(grid)
     diel_masks = _fallback_masks([s for s, _ in dielectric_shapes], lambda s: _material_fallback_mask(s, grid))
@@ -1745,8 +1747,9 @@ def kottke_inv_eps_from_occupancy(
     :func:`compute_inv_eps_tensor_diag`, built from the lattice ownership
     contract's own rule rather than from a cell-centred Kottke fill: each E
     edge is conductor to the degree that the four cells sharing it are
-    occupied (``_volume_occupancy_masks``, hard occupancy / §1.6 relaxed occupancy),
-    ``inv_c = (1 - M_c) * baseline_c``. At binary occupancy the zeros are
+    occupied (``rfx.model.occupancy._edge_factors``, hard occupancy / §1.6 relaxed occupancy),
+    ``inv_c = keep_c * baseline_c`` with ``keep_c`` the product of ``1 - o`` over those cells,
+    formed directly: as ``1 - M_c`` it is lost to rounding near full occupancy. At binary occupancy the zeros are
     ``realized_pec_edge_masks`` bit for bit; a fractional cell is a lossless
     interpolation (a static high-permittivity cell), exact at 0 and 1 and a
     continuation in between -- it still shifts a resonance (measured -3.6 %
@@ -1783,21 +1786,20 @@ def kottke_inv_eps_from_occupancy(
         ``simulation.run(aniso_inv_eps=...)`` or
         ``update_e_aniso_inv``.
     """
-    from rfx.boundaries.pec import _volume_occupancy_masks
-    from rfx.model.occupancy import clip_occupancy
+    from rfx.model.occupancy import _edge_factors, clip_occupancy
 
     dtype = jnp.promote_types(jnp.float32, dtype)
     f = clip_occupancy(pec_occupancy.astype(dtype))
     f = jnp.where(f < 1e-3, jnp.zeros_like(f), f)
-    m_x, m_y, m_z = _volume_occupancy_masks(f, tuple(bool(p) for p in periodic))
+    keep_x, keep_y, keep_z = _edge_factors(f, None, dtype=dtype, periodic=tuple(bool(p) for p in periodic))
     if aniso_inv_eps_baseline is not None:
         inv_xx_b, inv_yy_b, inv_zz_b = aniso_inv_eps_baseline
     else:
         bg = 1.0 / jnp.asarray(background_eps, dtype=jnp.float32)
         inv_xx_b = inv_yy_b = inv_zz_b = bg
-    inv_xx = ((1.0 - m_x) * inv_xx_b).astype(dtype)
-    inv_yy = ((1.0 - m_y) * inv_yy_b).astype(dtype)
-    inv_zz = ((1.0 - m_z) * inv_zz_b).astype(dtype)
+    inv_xx = (keep_x * inv_xx_b).astype(dtype)
+    inv_yy = (keep_y * inv_yy_b).astype(dtype)
+    inv_zz = (keep_z * inv_zz_b).astype(dtype)
     return inv_xx, inv_yy, inv_zz
 
 

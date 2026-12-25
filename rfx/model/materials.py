@@ -13,13 +13,14 @@ from typing import Any, NamedTuple, cast
 import jax
 
 import jax.numpy as jnp
+import numpy as np
 
 from rfx._internal._precision import resolve_field_dtype
 from rfx.model.tensor_operands import TensorOperands
 from rfx.core.jax_utils import is_tracer
 from rfx.core.yee import (
     MaterialArrays, add_film, add_lumped_eps, cell_owned_component_materials,
-    component_h_materials, edge_averaged_materials, edge_mean_components,
+    component_h_materials, edge_averaged_materials, edge_mean_components, entered_permeability,
     lumped_components, permittivity_without_lumped, volume_cells, CellComponents,
 )
 from rfx.geometry.csg import Box, _grid_coords
@@ -31,7 +32,7 @@ from rfx.geometry.rasterize_grid import (
     centres_from_nonuniform_grid, centres_from_uniform_grid,
     classify_pec_entry, coords_from_nonuniform_grid, extend_cpml_pad_materials,
     fine_high_walls, unpadded_high_walls,
-    refuse_vaporized_sheets, sheet_end_rows, sheet_footprint_traced, sheet_spec_from_shape,
+    refuse_vaporized_sheets, sheet_footprint_traced, sheet_spec_from_shape,
 )
 from rfx.geometry.smoothing import continued_conductor_shape
 from rfx.materials.debye import DebyePole
@@ -448,6 +449,7 @@ class ComponentMaterials:
     source_upml: bool = field(default=False, metadata={"static": True})
     tensor: TensorOperands | None = None
     pole_sets_judged: bool = field(default=False, metadata={"static": True})
+    sheet: Any = None
 
 
 from types import SimpleNamespace  # noqa: E402
@@ -464,6 +466,7 @@ class EdgePoles:
     lorentz_spec: tuple[Any, Any] | None
     grid: Any = None
     field_dtype: object = field(kw_only=True)
+    sheet: Any = None
 
     def at(self, cell, dt):
         lo = tuple(max(int(i) - 1, 0) for i in cell)
@@ -508,6 +511,29 @@ def _ade_cb(eps, sigma, dt, axis, debye_terms, lorentz_terms):
     if dc is not None and lc is not None:
         return mixed_e_component_coeffs(dc, lc, axis, dt)[1]
     return cast(Any, dc if dc is not None else lc).cb[axis]
+
+
+def debye_share_at(materials, cell, component, dt):
+    """``sum(beta)/dt`` on one edge: what its Debye poles add to ``1/Cb``. None without poles.
+
+    The polarization answers the field a step ends with, so a current that is solved together with
+    the field meets this share too. Lorentz and Drude poles answer the field before the step and add nothing.
+    """
+    c = getattr(materials, "components", None)
+    axis, cell = {"ex": 0, "ey": 1, "ez": 2}[str(component).lower()], tuple(cell)
+    if isinstance(c, EdgePoles):
+        if c.debye_spec is None:
+            return None
+        with jax.ensure_compile_time_eval():
+            beta = c.at(cell, dt)[0][1][axis]
+    else:
+        poles = getattr(c, "debye", None)
+        if poles is None:
+            return None
+        beta = poles.coefficients[1][axis][(slice(None),) + cell]
+    if is_tracer(beta):
+        return jnp.sum(beta) / dt
+    return float(np.sum(np.asarray(beta, dtype=float))) / dt
 
 
 def tensor_operand_at(materials, cell, component):
@@ -570,6 +596,41 @@ def upml_update_cb(eps, sigma, dt):
         jnp.asarray(sigma).astype(jnp.float32), jnp.float32(dt))[1]
 
 
+def with_sheet_law(materials, context, grid=None):
+    """The view of ``materials`` that drives and lumped elements read when impedance sheets step some edges.
+
+    ``context`` is the run's sheet operator, or None for no sheet. Only the drive builders read this view:
+    the kernels apply the sheet themselves. ``grid`` serves materials without a realization.
+    """
+    if context is None:
+        return materials
+    components: Any = materials.components
+    if components is None:
+        components = EdgePoles(None, None, grid, field_dtype=jnp.float32)
+    return materials._replace(components=replace(components, sheet=context))
+
+
+def sheet_law_of(materials, cell, component, dt, periodic, grid):
+    """``(on, B, bare)``: the sheet's law at one edge, and the materials without it.
+
+    ``bare`` is None when ``materials`` carries no sheet (:func:`with_sheet_law`).
+    """
+    components: Any = getattr(materials, "components", None)
+    sheet = getattr(components, "sheet", None)
+    if sheet is None:
+        return False, None, None
+    from rfx.materials.thin_conductor import sheet_law_at
+    bare = materials._replace(components=replace(components, sheet=None))
+    axis, cell = {"ex": 0, "ey": 1, "ez": 2}[str(component).lower()], tuple(cell)
+
+    def operands():
+        if isinstance(components, EdgePoles):
+            return e_update_material_at(bare, cell, component, periodic, grid=grid)
+        return components.eps_update[axis][cell], components.sigma_update[axis][cell]
+
+    return (*sheet_law_at(sheet, axis, cell, operands, dt), bare)
+
+
 def e_update_material_at(materials, cell, component, periodic=(False, False, False), *, grid=None, cell_sizes=None, high_wall=None):
     """Relative epsilon and conductivity of the realized E update at one edge.
 
@@ -619,8 +680,15 @@ def e_update_coefficient_at(materials, cell, component, dt,
     With an attached tensor the coefficient is formed from the operand the
     step reads at the edge (:func:`tensor_operand_at`): the diagonal, the
     UPML form, or the inverse form through the wrapper ``update_e_aniso_inv``
-    uses.
+    uses. On an edge that an impedance sheet steps (:func:`with_sheet_law`)
+    it is the sheet's own ``B``.
     """
+    on, b, bare = sheet_law_of(materials, cell, component, dt, periodic, grid)
+    if bare is not None:
+        if on is True:
+            return b
+        plain = e_update_coefficient_at(bare, cell, component, dt, periodic, host=host, grid=grid)
+        return plain if on is False else jnp.where(on, b, plain)
     c = getattr(materials, "components", None)
     axis = {"ex": 0, "ey": 1, "ez": 2}[str(component).lower()]
     if isinstance(c, EdgePoles):
@@ -1168,7 +1236,7 @@ def electric_materials_traced(materials):
 
 def volume_eps_mu(materials):
     """Cell eps_r * mu_r of the volume medium (a lumped capacitor stamp is not a medium)."""
-    eps = permittivity_without_lumped(materials)
+    eps, mu = permittivity_without_lumped(materials), entered_permeability(materials)
     if isinstance(eps, CellComponents):
-        return jnp.maximum(jnp.maximum(eps.x, eps.y), eps.z) * materials.mu_r
-    return eps * materials.mu_r
+        return jnp.maximum(jnp.maximum(eps.x, eps.y), eps.z) * mu
+    return eps * mu

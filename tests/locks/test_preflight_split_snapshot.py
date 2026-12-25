@@ -52,11 +52,23 @@ SNAPSHOT CHANGE, 2026-12-06. floating_port.json,
 nu_wire_port_on_graded_node.json, and ad_memory_sane.json each gain one
 lumped.terminal_missing_contact warning from _validate_cfg_lumped_terminal_contact.
 
+SNAPSHOT CHANGE, 2026-12-25 (#3788). Written before the regeneration. ntff_pec_overlap gains one
+ntff_body_outside warning: its metal block, 5-35 mm in x and y and 10-40 mm in z, passes all six faces of the
+far-field box, 10-30 mm and 24-35 mm. That scene asks for the advisory tier, which leaves the refusal of metal on
+a face out; ntff_pec_overlap_full stops at that refusal and is unchanged.
+
 SNAPSHOT CHANGE, 2026-12-08. sheet_congruence_off_lattice.json: every sheet
 primitive now has its size judged by the one sheet-size verdict, so the two
 custom patterned sheets, which declare no footprint area, gain one
 sheet_size_unjudged warning each, and their realization items carry only the
 0.25-cell centroid threshold instead of an area-equivalent miss.
+
+SNAPSHOT CHANGE, 2026-12-25, the edge rule. Messages on the solved size of a sheet now name the offset of each
+free edge and how it was found, so their numbers gain that text's tokens. Where the cells above and below the sheet
+are equal the offset is the rule's: 3.7 becomes 3.7071 mm in sheet_congruence_off_lattice, and in
+wire_port_dead_cell_nu 0.35 becomes 0.335 cell (567.3 to 564.7 um). nu_thin_conductor_graded_node gains one
+sheet_effective_size error: its film, 6 cells wide with its edges on nodes, is solved 5.83 % too wide, which only
+metal sheets were refused for before. Codes, counts and severities of the other cases are unchanged.
 
 Structured snapshot policy
 --------------------------

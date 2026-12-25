@@ -176,6 +176,76 @@ def readable_values(x):
     return None
 
 
+def warn_msl_line_materials(calculator, entries, spans, materials, debye_spec,
+                            lorentz_spec, trace_planes, *, eps_override=None):
+    """Inspect the realized substrate and the cells touching the upper trace face."""
+    import warnings
+
+    from rfx._warning_origin import user_stacklevel
+    from rfx.errors import AccuracyWarning
+    from rfx.materials.relative_strength import RelativeStrength
+    from rfx.sources.msl_port import msl_axis_roles
+
+    eps = materials.eps_r if eps_override is None else jnp.asarray(eps_override)
+    for port, span, (_, top) in zip(entries, spans, trace_planes, strict=True):
+        prop, width, normal, sign = msl_axis_roles(port.direction)
+        feed = int(span["i_feed"])
+        end = feed + int(sign) * int(port.n_probe_offset)
+        section = {
+            prop: slice(min(feed, end), max(feed, end) + 1),
+            width: slice(span["j_lo"], span["j_hi"] + 1),
+            normal: slice(span["k_lo"], span["k_hi"]),
+        }
+        cells = tuple(section[axis] for axis in "xyz")
+        cover = dict(section)
+        cover[normal] = slice(top, top + 1)
+        cover[prop] = slice(min(feed, end), max(feed, end))
+        cover[width] = slice(span["j_lo"], max(span["j_lo"] + 1, span["j_hi"]))
+        above = eps[tuple(cover[axis] for axis in "xyz")]
+        covered = readable_values(jnp.any(above != 1))
+        if covered is None or np.any(covered):
+            reason = ("cannot check for a dielectric cover while tracing" if covered is None
+                      else "has a dielectric cover (eps_r != 1) directly above the trace")
+            warnings.warn(
+                f"{calculator}: MSL port {port.name!r} {reason} between the feed "
+                "and the first probe. The reference impedance and phase shift "
+                "assume air above the trace. Both magnitude and phase of S can "
+                "be biased. A scalar eps_r_sub does not model a cover.",
+                AccuracyWarning, stacklevel=user_stacklevel(),
+            )
+        checks = {"mu_r != 1": jnp.any(materials.mu_r[cells] != 1)}
+        for label, spec in (("Debye", debye_spec), ("Lorentz/Drude", lorentz_spec)):
+            if spec is None:
+                continue
+            active = jnp.asarray(False)
+            for pole, mask in zip(*spec):
+                strength = pole.delta_eps if label == "Debye" else pole.kappa
+                if isinstance(strength, RelativeStrength):
+                    strength = strength.value
+                if jnp.ndim(strength):
+                    strength = strength[cells]
+                occupied = True if mask is None else mask[cells]
+                active = active | jnp.any(occupied & (strength != 0))
+            checks[label] = active
+        flags = readable_values(jnp.stack(tuple(checks.values())))
+        if flags is None:
+            reason = "cannot check permeability and dispersion while tracing"
+        else:
+            found = [k for k, v in zip(checks, flags.reshape(-1, len(checks)).any(axis=0)) if v]
+            if not found:
+                continue
+            reason = "found " + ", ".join(found)
+        warnings.warn(
+            f"{calculator}: MSL port {port.name!r} {reason} in the substrate "
+            "from the feed through the first probe. The closed-form line impedance "
+            "and phase shift assume mu_r=1 and omit material poles. This can bias "
+            "both magnitude and phase of S. A scalar eps_r_sub cannot represent "
+            "magnetic or frequency-dependent material response. Use a uniform, "
+            "nonmagnetic, nondispersive line up to the probes.",
+            AccuracyWarning, stacklevel=user_stacklevel(),
+        )
+
+
 def msl_line_permittivity(eps_override, *, port_name: str, direction: str,
                           i_feed: int, sign: int, n_probe_offset: int,
                           j_centre: int, k_lo: int, k_hi: int):
@@ -265,12 +335,13 @@ def msl_feed_to_probe0_distance(grid, port, n_probe_offset: int,
         _msl_position_to_index,
         msl_axis_roles,
         msl_physical_point,
+        msl_solved_width,
     )
     prop, _w, _n, sign_f = msl_axis_roles(port.direction)
     sign = int(sign_f)
     idx = _msl_position_to_index(
-        grid, msl_physical_point(port.direction, port.feed_x, port.y_lo,
-                                 port.z_lo))
+        grid, msl_physical_point(port.direction, port.feed_x,
+                                 msl_solved_width(grid, port)[0], port.z_lo))
     i_feed = int(idx[_MSL_AXIS_INDEX[prop]])
     x_feed = float(_msl_coord_for_index(grid, prop, i_feed))
     x_probe0 = float(_msl_coord_for_index(

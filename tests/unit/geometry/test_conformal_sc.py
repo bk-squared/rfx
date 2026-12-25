@@ -7,7 +7,7 @@ import jax.numpy as jnp
 import numpy as np
 import pytest
 
-from rfx import Box, Sphere, Simulation, GaussianPulse
+from rfx import Box, Cylinder, ModulatedGaussian, Sphere, Simulation, GaussianPulse
 from rfx.boundaries.spec import Boundary, BoundarySpec
 from rfx.geometry.conformal import compute_conformal_fractions, clamp_conformal_weights
 from rfx.geometry.conformal_cells import sc_clamp
@@ -327,3 +327,106 @@ def test_conformal_operand_dtype_follows_run(precision, field_dtype, expected_dt
                 assert all(array.dtype == expected_dtype for array in components)
                 assert any(np.any((np.asarray(array) > 0) & (np.asarray(array) < 1))
                            for array in components)
+
+
+@pytest.mark.parametrize("mode", ["3d", "2d_tez"])
+def test_conformal_diagonal_rod_gap_remains_bounded(mode):
+    mm = 1e-3
+    z = 8 * mm if mode == "3d" else 0.
+    rods = []
+    sim = Simulation(domain=(16 * mm,) * 3, dx=mm, freq_max=15e9,
+                     boundary="pec", snap="declared", mode=mode)
+    for sign in (-1, 1):
+        center = (8.5 + sign * 2.8 / np.sqrt(2)) * mm
+        rod = Cylinder((center, center, z), 2.5 * mm, 16 * mm, "z")
+        rods.append(rod)
+        sim.add(rod, material="pec")
+    sim.add_source((3 * mm, 12 * mm, z), "ex", amplitude_kind="current",
+                   waveform=ModulatedGaussian(f0=10e9, bandwidth=.8, cutoff=4.5))
+    sim.add_probe((12 * mm, 4 * mm, z), "ex")
+    weights, areas = compute_conformal_fractions(sim.freeze_mesh(), rods, field_dtype=np.float32)
+    site = (8, 8, 8 if mode == "3d" else 0)
+    assert 0 < float(weights[0][site]) < 1
+    assert 0 < float(areas[2][site]) < 1
+    trace = np.asarray(sim.run(n_steps=600, conformal_pec=True).time_series)
+    assert np.isfinite(trace).all()
+    assert 0 < np.abs(trace).max() < 10 * np.abs(trace[:200]).max()
+
+
+@pytest.mark.parametrize("radius_mm", [2.0, 2.5, 3.0])
+@pytest.mark.parametrize("gap_mm", [0.4, 0.5, 0.6])
+def test_diagonal_posts_with_absorbing_sides_keep_ordinary_step(radius_mm, gap_mm):
+    """The gap cuts opposite corners of one cell between the PEC end walls."""
+    from rfx.grid import Grid
+
+    mm = 1e-3
+    sim = Simulation(domain=(20 * mm, 20 * mm, 4 * mm), dx=mm, freq_max=15e9,
+                     boundary=BoundarySpec(x="cpml", y="cpml", z="pec"), cpml_layers=8)
+    offset = (2 * radius_mm * mm + gap_mm * mm) / np.sqrt(8)
+    for sign in (-1, 1):
+        xy = 10.5 * mm + sign * offset
+        sim.add(Cylinder((xy, xy, 2 * mm), radius_mm * mm, 4 * mm, "z"), material="pec")
+    sim.add_source((3 * mm, 15 * mm, 2 * mm), "ex", amplitude_kind="current",
+                   waveform=GaussianPulse(f0=10e9, bandwidth=.8))
+    sim.add_probe((17 * mm, 5 * mm, 2 * mm), "ex")
+    result = sim.run(n_steps=629, conformal_pec=True)
+    assert result.dt == Grid.courant_dt(mm, 3)
+    trace = np.abs(np.asarray(result.time_series))
+    assert trace.shape == (629, 1)
+    assert np.isfinite(trace).all()
+    assert 0 < trace.max() < 10 * trace[:200].max()
+    for component in ("ex", "ey", "ez", "hx", "hy", "hz"):
+        assert np.isfinite(np.asarray(getattr(result.state, component))).all(), component
+
+
+@pytest.mark.parametrize("periodic", [False, True])
+def test_cut_face_at_end_of_lattice_limits_shared_edges(periodic):
+    from rfx.model.conformal_stability import limit_cut_cells
+
+    grid = RectGrid(shape=(4, 4, 1))
+    grid.is_2d = True
+    grid.periodic_axes = "x" if periodic else ""
+    lengths = [np.ones(grid.shape) for _ in range(3)]
+    areas = [np.ones(grid.shape) for _ in range(3)]
+    areas[2][-1, 1, 0] = .2
+    areas[2][-1, 2, 0] = .1
+    limit_cut_cells(lengths, areas, grid)
+    x, y, z = lengths
+    count = 4 if periodic else 3
+    assert x[-1, 2, 0] == pytest.approx(.4 / count)
+    assert y[0, 1, 0] == pytest.approx(.2 if periodic else 1.)
+    assert y[-1, 1, 0] == pytest.approx(.8 / count)
+    np.testing.assert_array_equal(z, np.ones(grid.shape))
+
+
+def test_single_curved_body_keeps_sc_weights():
+    from rfx.geometry.cell_table import build_cell_table
+
+    grid = RectGrid(shape=(12, 12, 12), widths=(.001,) * 3,
+                    pad_x_lo=0, pad_y_lo=0, pad_z_lo=0)
+    shapes = [Sphere((.0057, .006, .0055), .0031)]
+    table = build_cell_table(grid, shapes)
+    lengths, areas = (tuple(a[table.sc_lattice_slice] for a in arrays)
+                      for arrays in (table.lengths, table.areas))
+    expected = sc_clamp(lengths, areas)
+    actual, _ = compute_conformal_fractions(grid, shapes, field_dtype=np.float32)
+    for weight, old in zip(actual, expected):
+        np.testing.assert_array_equal(weight, old[table.sc_physical_slice].astype(np.float32))
+
+
+@pytest.mark.parametrize("axis", range(3))
+def test_cut_cube_across_periodic_seam_matches_interior(axis):
+    from rfx.model.conformal_stability import limit_cut_cells
+
+    grid = RectGrid(shape=(6, 6, 6))
+    grid.periodic_axes = "xyz"[axis]
+    areas = [np.ones(grid.shape) for _ in range(3)]
+    areas[(axis + 1) % 3][2, 2, 2] = .22
+    original = [np.ones(grid.shape) for _ in range(3)]
+    lengths = sc_clamp(original, areas)
+    moved = [np.roll(a, 3, axis=axis) for a in lengths]
+    limit_cut_cells(lengths, areas, grid)
+    limit_cut_cells(moved, [np.roll(a, 3, axis=axis) for a in areas], grid)
+    assert 0 < lengths[axis][2, 2, 2] < .44
+    for a, b in zip(lengths, moved):
+        np.testing.assert_allclose(np.roll(a, 3, axis=axis), b, rtol=1e-12, atol=0)

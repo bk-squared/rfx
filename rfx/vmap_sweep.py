@@ -43,7 +43,7 @@ from rfx.errors import ConfigurationWarning
 from rfx._internal._precision import resolve_field_dtype
 from rfx.stepping.vmap_scan import _build_vmap_scan_fn
 
-from rfx._internal._grid_metric import field_index
+from rfx._internal._grid_metric import field_index, plane_index
 from dataclasses import dataclass, replace
 
 import jax
@@ -481,9 +481,7 @@ def _build_full_scan_fn(
     dft_names: list[str] = []
     for pe in getattr(sim, "_dft_planes", []) or []:
         axis_idx = axis_to_index[pe.axis]
-        plane_pos = [0.0, 0.0, 0.0]
-        plane_pos[axis_idx] = pe.coordinate
-        grid_index = grid.position_to_index(tuple(plane_pos))[axis_idx]
+        grid_index = plane_index(grid, axis_idx, pe.coordinate, pe.component)
         from rfx.measurement import default_frequency_grid
         freqs_arr = (
             pe.freqs
@@ -653,13 +651,10 @@ def vmap_material_sweep(
     be batched by vmap. Route general illumination sweeps to ``parametric_sweep()``
     instead: it already returns full ``Result`` objects including
     ``dft_planes`` for each swept value. Caveat there too: oblique-Bloch
-    TFSF (``angle_deg != 0``, ``method='bloch'``, the default) combined
-    with DFT planes/flux monitors/NTFF raises ``NotImplementedError`` by
-    design (rfx/simulation.py:728-745) because the accumulated envelope is
-    not the physical spectrum — DFT-plane tensors from a TFSF-illuminated
-    ``parametric_sweep`` are obtainable only at normal incidence
-    (``angle_deg=0``) or with ``method='methodB'`` (open-domain, real
-    fields). A MATERIAL sweep on a sim carrying a FIXED (non-swept) TFSF
+    TFSF (``angle_deg != 0``, ``method='bloch'``, the default) gives DFT
+    planes and flux monitors the physical field only on a uniform mesh
+    with one device; with an NTFF box, or on another path, it raises.
+    A MATERIAL sweep on a sim carrying a FIXED (non-swept) TFSF
     source takes this function's sequential
     fallback (TFSF is not fast-path-eligible), and that fallback
     carries ``dft_planes`` through, so per-material DFT tensors at fixed

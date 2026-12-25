@@ -14,7 +14,6 @@ if TYPE_CHECKING:
     from rfx.api._spec import ForwardResult
     from rfx.api._spec import Result
 
-import json
 from pathlib import Path
 from typing import Any
 
@@ -30,14 +29,14 @@ class _ArtifactsMixin:
         returned.
         """
 
-        from rfx.artifacts import build_scene_artifact
+        from rfx.artifacts import _write_json, build_scene_artifact
 
         scene = build_scene_artifact(self, **kwargs)
         if path is None:
             return scene
         out = Path(path)
         out.parent.mkdir(parents=True, exist_ok=True)
-        out.write_text(json.dumps(scene, indent=2, sort_keys=True, default=str) + "\n")
+        _write_json(out, scene)
         return out
 
     def artifact_report(self, result: Result | ForwardResult | None = None, **kwargs: Any) -> dict[str, object]:

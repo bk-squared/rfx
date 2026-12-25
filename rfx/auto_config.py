@@ -331,7 +331,7 @@ class SimConfig:
             f"  dx = {self.dx*1e3:.3f} mm ({self.cells_per_wavelength:.0f} cells/λ_min)",
             f"  domain = {self.domain[0]*1e3:.1f} × {self.domain[1]*1e3:.1f} × {self.domain[2]*1e3:.1f} mm",
             f"  offset = {self.offset[0]*1e3:.3f} × {self.offset[1]*1e3:.3f} × {self.offset[2]*1e3:.3f} mm",
-            f"  cpml = {self.cpml_layers} layers ({self.cpml_layers*self.dx*1e3:.1f} mm)",
+            f"  absorber budget = {self.cpml_layers} layers (boundary={self.boundary})",
             f"  n_steps = {self.n_steps} ({self.sim_time_ns:.1f} ns)",
             f"  freq = {self.freq_range[0]/1e9:.2f} – {self.freq_range[1]/1e9:.2f} GHz",
             f"  source = {self.source_type} ({self.source_info})" if self.source_info else f"  source = {self.source_type}",

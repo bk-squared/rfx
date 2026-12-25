@@ -11,13 +11,14 @@ import jax
 class SReadPorts:
     """Static ids of ports whose same-run accumulators formed returned S."""
     ids: tuple[str, ...] = ()
+    drives: tuple = ()
 
     def tree_flatten(self):
-        return (), self.ids
+        return self.drives, self.ids
 
     @classmethod
     def tree_unflatten(cls, ids, leaves):
-        return cls(ids)
+        return cls(ids, tuple(leaves))
 
 
 def read_ids(records, kind=None):
@@ -41,9 +42,8 @@ def s_read_records(result):
         return ()
     records = tuple(r for r in getattr(result, 'sparam_time_records', None) or () if r.id in ids.ids)
     if hasattr(getattr(result, 'grid', None), 'dx_arr'):
-        from dataclasses import replace
-        records = tuple(replace(r, channels=r.channels[:-1], samples=r.samples[..., :-1])
-                        if r.channels[-1:] == ('V_ref',) else r for r in records)
+        from rfx.measurement.time_records import _without_v_ref
+        records = _without_v_ref(records)
     return records
 
 
@@ -53,6 +53,55 @@ def record_selection_detail(result):
     return {'scored_port_record_ids': scored,
             'skipped_port_records': [{'id': r.id, 'reason': 'S not read'}
                                      for r in records if r.id not in scored]}
+
+
+def prior_drive_rows(result, bins, prior=None):
+    """Score the isolated drives only on concrete reads, including after jit."""
+    import numpy as np
+    from rfx.measurement.record_readers import port_s_reader
+    from rfx.sparams._tail_witness import port_record_witness
+
+    drives = getattr(getattr(result, 'sparam_read_ids', None), 'drives', ())
+    if drives:
+        scores = []
+        for records, metadata, end, echo in drives:
+            reader = port_s_reader(records, metadata, whole_port=True)
+            scores.append(port_record_witness(
+                records, result.dt, end, np.asarray(result.freqs, dtype=float),
+                freq_max=result.settling_freq_max, reader=reader, echo_bound=echo))
+        prior = drive_summary(scores)
+    rows = []
+    if prior:
+        prior_bins = np.asarray(getattr(result, "freqs", None), dtype=float).reshape(-1)
+        if len(prior['share_per_bin']) != bins.size:
+            aligned: dict = {}
+            for key in ('share_per_bin', 'error_per_bin', 'drive_share_per_bin',
+                        'record_end_error_per_bin', 'kappa_per_bin', 'record_end_floor_per_bin'):
+                if key not in ('share_per_bin', 'error_per_bin') and not len(prior.get(key, ())):
+                    aligned[key] = ()
+                    continue
+                values = np.zeros(bins.size)
+                if len(prior.get(key, ())):
+                    np.maximum.at(values, np.searchsorted(bins, prior_bins), prior[key])
+                aligned[key] = values
+            for key in ('record_end_error_per_entry', 'record_end_error_second_per_entry',
+                        'tails_per_channel', 'second_tails_per_channel'):
+                if prior.get(key):
+                    aligned[key] = {}
+                    for name, samples in prior[key].items():
+                        values = np.zeros(bins.size, dtype=np.asarray(samples).dtype)
+                        values[np.searchsorted(bins, prior_bins)] = samples
+                        aligned[key][name] = values
+            prior = {**prior, **aligned}
+        rows.append(prior)
+    return rows
+
+
+def drive_summary(scores):
+    import numpy as np
+    missing = [score for score in scores if not np.isfinite(score[0])]
+    db, detail = missing[0] if missing else max(scores, key=lambda score: score[0])
+    return {**detail, "db": db, "per_drive": [row for _, row in scores]}
 
 
 def forward_settling_witness(result):
@@ -74,11 +123,15 @@ def forward_settling_witness(result):
         source_end=(result.settling_probe_source_end_index
                     if result.settling_probe_source_end_index is not None
                     else result.settling_source_end_index),
-        port_source_end=result.settling_source_end_index, warn=False)
+        port_source_end=result.settling_source_end_index, warn=False,
+        prior_rows=prior_drive_rows(result, bins))
     from rfx.measurement.coverage import AccumulatorCoverage, with_coverage
     from rfx.measurement.record_end import with_echo_bound
     db, witness = with_coverage(db, witness, result.settling_coverage or AccumulatorCoverage())
     db, witness = with_echo_bound(db, witness, result.settling_echo_bound, result.dt)
+    for diagnostic in result.diagnostics:
+        if diagnostic.code == "settling.traced_waveform":
+            witness = {**witness, "reason": diagnostic.message}
     return db, {key: value for key, value in witness.items() if key != 'groups'}
 
 

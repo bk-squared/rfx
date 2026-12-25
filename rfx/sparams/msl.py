@@ -221,6 +221,13 @@ def compute_msl_s_matrix(
     meshes. With ``eps_override`` it is refused: a gradient through
     compute_msl_s_matrix with devices has no parity bar. Per-step settling records retain stop_gradient.
 
+    On a graded mesh, differentiate a remote window of cell widths on one
+    device. Supply nominal_profiles with interior, fixed-total traced_cells,
+    pin dt and dt_min_cell, and set n_probe_offset and n_probe_spacing.
+    The feed, its rear stub, the line to the last probe and the sampling
+    stencils must remain fixed. Only perturbations preserving each window's
+    total width describe this geometry.
+
     Returned S uses power waves referenced to each port's declared
     ``impedance=`` (default 50 ohm): a=(V+R*I)/(2*sqrt(R)),
     b=(V-R*I)/(2*sqrt(R)) with R the declared impedance. The waves
@@ -320,7 +327,10 @@ def compute_msl_s_matrix(
     distance (``reference_plane_offsets_m``) and ``β_p`` the closed-form
     β (Hammerstad-Jensen ε_eff(0) with Kirschning-Jansen dispersion, from
     the port's width, height and substrate εr; ``shift_beta``). β is
-    real, so the shift moves phase only. Measured against the simulated
+    real, so the shift moves phase only. The line assumes unit relative
+    permeability and omits substrate poles. A warning names affected
+    ports even with explicit ``eps_r_sub`` or ``eps_override``.
+    Measured against the simulated
     line's two-line β on the resolved boards measured (chain-battery thru
     at 100 µm, 50 µm and z-graded, and an εr 10.2 / h 0.6 mm board, all
     with snap="declared", which solves the drawn 600 µm strip 670 µm wide
@@ -476,23 +486,38 @@ def compute_msl_s_matrix(
     n_ports = len(entries)
 
     _line_stub_scope = _line_stub_admit(self, freqs)
-    grid = self._build_realized_grid()
+    from rfx.model.msl_mesh import msl_layout_declaration
+    layout = msl_layout_declaration(self)
+    moving = layout is not self
+    if moving and devices is not None:
+        raise RfxUnsupported("compute_msl_s_matrix on a traced mesh needs a single device.")
+    if moving and raw_3probe_dump_path is not None:
+        raise RfxUnsupported("compute_msl_s_matrix on a traced mesh cannot dump raw probes.")
+    if moving and enforce_passivity:
+        raise RfxUnsupported("compute_msl_s_matrix on a traced mesh cannot enforce passivity.")
+    from contextlib import nullcontext
+    with jax.ensure_compile_time_eval() if moving else nullcontext():
+        grid = layout._build_realized_grid()
 
-    if freqs is None:
-        freqs_arr = np.asarray(jnp.linspace(self._freq_max / 10, self._freq_max, n_freqs))
-    else:
-        freqs_arr = np.asarray(freqs)
+        if freqs is None:
+            freqs_arr = np.asarray(jnp.linspace(layout._freq_max / 10, layout._freq_max, n_freqs))
+        else:
+            freqs_arr = np.asarray(freqs)
 
-    entries = self._resolve_msl_probe_entries(grid)
+        entries = layout._resolve_msl_probe_entries(grid)
 
-    msl_ports, n_probes_per_port, probe_xs, h_stencils, probe_clearance = _msl_stages._prepare_msl_probes(
-        entries, grid, msl_h_plane_stencil, msl_port_from_entry, msl_probe_x_coords_n, self,
-    )
-    dz_arr, port_idx_meta, beta0_per_port, z0_hj_per_port, eps_r_ref_per_port, line_eps_per_port, declared_refs, trace_k_per_port = _msl_stages._prepare_msl_geometry(
-        _msl_cell_profile, entries, eps_override, freqs_arr, grid, hammerstad_jensen_z0_eps_eff, is_nonuniform,
-        jax, msl_ampere_pair, msl_cell, msl_cross_section_span, msl_ports, n_ports,
-        self,
-    )
+        msl_ports, n_probes_per_port, probe_xs, h_stencils, probe_clearance = _msl_stages._prepare_msl_probes(
+            entries, grid, msl_h_plane_stencil, msl_port_from_entry, msl_probe_x_coords_n, layout,
+        )
+        dz_arr, port_idx_meta, beta0_per_port, z0_hj_per_port, eps_r_ref_per_port, line_eps_per_port, declared_refs, trace_k_per_port = _msl_stages._prepare_msl_geometry(
+            _msl_cell_profile, entries, eps_override, freqs_arr, grid, hammerstad_jensen_z0_eps_eff, is_nonuniform,
+            jax, msl_ampere_pair, msl_cell, msl_cross_section_span, msl_ports, n_ports,
+            layout,
+        )
+
+    if moving:
+        from rfx.model.msl_mesh import admit_msl_current_loop
+        admit_msl_current_loop(self, entries, port_idx_meta, trace_k_per_port)
 
     observers = declaration_variant(
         self, _internal_probe_indices=set(self._internal_probe_indices), _energy_windows=[])
@@ -503,18 +528,19 @@ def compute_msl_s_matrix(
     )
 
     for driven in range(n_ports):
-        variant, ez_probe_names, h_probe_names = _msl_stages._prepare_msl_drive(
-            GaussianPulse, _MSLPortEntry, _register_msl_h_planes, declaration_variant, driven, entries, freqs_arr,
-            h_stencils, jnp, msl_ports, n_ports, observers, port_idx_meta, probe_xs,
-            self, trace_k_per_port,
-        )
+        with jax.ensure_compile_time_eval() if moving else nullcontext():
+            variant, ez_probe_names, h_probe_names = _msl_stages._prepare_msl_drive(
+                GaussianPulse, _MSLPortEntry, _register_msl_h_planes, declaration_variant, driven, entries, freqs_arr,
+                h_stencils, jnp, msl_ports, n_ports, observers, port_idx_meta, probe_xs,
+                self, trace_k_per_port,
+            )
 
-        if eps_override is not None:
+        if eps_override is not None or moving:
             if report_every is not None:
                 import warnings as _w667
                 _w667.warn(
                     "report_every is ignored on the "
-                    "compute_msl_s_matrix(eps_override=...) channel: "
+                    "compute_msl_s_matrix differentiable channel: "
                     "that channel routes through forward(), which is "
                     "the differentiable (traced) path, and host-side "
                     "wall-clock progress reporting cannot run under a "
@@ -609,11 +635,23 @@ def compute_msl_s_matrix(
         fit_span_phase = None
         fit_amplification = None
 
-    _msl_stages._check_msl_extraction(
-        RfxRefusal, S, _diagnostics, diagnostic_refusal, entries, freqs_arr,
-        jax, n_ports, probe_clearance, raw_z0, reliable, strict_extractor,
-        z0_hj_per_port,
-    )
+    if moving and is_tracer(jax.lax.stop_gradient(S)):
+        from rfx._traced_check import traced_check
+
+        def check_extraction(reflection, impedance):
+            _msl_stages._check_msl_extraction(
+                RfxRefusal, reflection, _diagnostics, diagnostic_refusal, entries, freqs_arr,
+                jax, n_ports, probe_clearance, impedance, reliable, strict_extractor,
+                z0_hj_per_port,
+            )
+
+        traced_check("compute_msl_s_matrix", "MSL extraction", check_extraction, S, raw_z0)
+    else:
+        _msl_stages._check_msl_extraction(
+            RfxRefusal, S, _diagnostics, diagnostic_refusal, entries, freqs_arr,
+            jax, n_ports, probe_clearance, raw_z0, reliable, strict_extractor,
+            z0_hj_per_port,
+        )
 
     _msl_stages._dump_msl_record(
         S, Z0_per_run, _reported, beta_first, declared_refs, entries, freqs_arr,

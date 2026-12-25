@@ -12,6 +12,7 @@ from __future__ import annotations
 from rfx._internal._uniform_specs import (
     DesignBoxSpec,
     DesignOccupancySpec,
+    FieldSourceSpec,
     LumpedPortSParamSpec,
     MagneticSourceSpec,
     ProbeSpec,
@@ -113,8 +114,8 @@ def make_source(grid: Grid, position: tuple[float, ...] | list[float], component
             "for the Cb normalization at the source cell")
     waveform = uniform_source_table(
         grid, idx, component, waveform_fn, n_steps, materials, amplitude_kind)
-    return SourceSpec(i=idx[0], j=idx[1], k=idx[2],
-                      component=component, waveform=waveform)
+    kind = SourceSpec if amplitude_kind == "current" else FieldSourceSpec
+    return kind(i=idx[0], j=idx[1], k=idx[2], component=component, waveform=waveform)
 
 
 def make_j_source(grid: Grid, position, component, waveform_fn, n_steps, materials,
@@ -156,8 +157,8 @@ def make_j_source(grid: Grid, position, component, waveform_fn, n_steps, materia
     waveform = uniform_source_table(
         grid, idx, component, waveform_fn, n_steps, materials, amplitude_kind,
         native="cb")
-    return SourceSpec(i=i, j=j, k=k,
-                      component=component, waveform=waveform)
+    kind = FieldSourceSpec if amplitude_kind == "field" else SourceSpec
+    return kind(i=i, j=j, k=k, component=component, waveform=waveform)
 
 
 def make_port_source(grid: Grid, port: LumpedPort, materials: MaterialArrays, n_steps: int) -> SourceSpec:
@@ -212,7 +213,7 @@ def make_wire_port_sources(grid, port, materials, n_steps, pec_edge_masks=None):
 def make_probe(grid: Grid, position: tuple[float, ...] | list[float], component: str) -> ProbeSpec:
     """Create a ProbeSpec from a physical position."""
     idx = _grid_metric.field_index(grid, position, component)
-    return ProbeSpec(i=idx[0], j=idx[1], k=idx[2], component=component)
+    return ProbeSpec(i=idx[0], j=idx[1], k=idx[2], component=component, image=_grid_metric.image_offsets(grid, position))
 
 
 

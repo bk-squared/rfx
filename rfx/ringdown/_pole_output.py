@@ -55,10 +55,12 @@ class RingdownForwardResult:
     """``ForwardResult.ringdown``: the completed S-parameters, traced and differentiable.
 
     ``s_params`` is the completion from the main window
-    ``[window_start T, T]`` and ``s_params_long`` the one from the window that
-    starts twice as early, ``[window_start/2 T, T]`` (the two ``WE``
-    compares); both have the shape and dtype of ``ForwardResult.s_params`` and
-    its bins ``freqs``. Their VALUE is ``run(ringdown=...)``'s completion of
+    ``[window_start T, T]``. ``s_params_long`` is a second completion for
+    :func:`rfx.ringdown.gradient_witness`: the same model from the samples up to
+    ``(1 - window_start/2) T`` only, with the window
+    ``[window_start/2 T, (1 - window_start/2) T]``. Both have the shape and
+    dtype of ``ForwardResult.s_params`` and its bins ``freqs``. The VALUE of
+    ``s_params`` is ``run(ringdown=...)``'s completion of
     the same record, computed in the working precision; their DERIVATIVE is
     that of the infinite-record spectrum (poles by the frozen Gauss-Newton
     implicit derivative, residues re-fitted). When the host identification

@@ -1,5 +1,7 @@
 """Flux quadrature on realized nodes, including full-plane storage conventions."""
 
+import jax
+import jax.numpy as jnp
 import numpy as np
 
 from rfx.model.graded_admission import host_cells, refuse_window_cells
@@ -41,6 +43,53 @@ def flux_weights(nodes, bounds, tangential, components,
                    zip(nodes, bounds, tangential, extrusions)]
         areas.append(weights[0][:, None] * weights[1][None, :])
     return tuple(areas)
+
+
+def _power(e1, e2, h1, h2, area1, area2):
+    if area2 is None:
+        return jnp.real(jnp.sum((e1 * jnp.conj(h2) - e2 * jnp.conj(h1)) * area1, axis=(-2, -1)))
+    return jnp.real(jnp.sum(e1 * jnp.conj(h2) * area1, axis=(-2, -1))
+                    - jnp.sum(e2 * jnp.conj(h1) * area2, axis=(-2, -1)))
+
+
+def _over_power_of_two(first, second):
+    """Both fields over one power of two per frequency, and that power.
+
+    It is at least the largest part of the two fields. A power of two does not round,
+    so a sum whose products did not underflow keeps every bit.
+    """
+    top = jnp.zeros((), dtype=first.real.dtype)
+    for field in (first, second):
+        size = jnp.maximum(jnp.abs(jnp.real(field)), jnp.abs(jnp.imag(field)))
+        top = jnp.maximum(top, jnp.max(size, axis=(-2, -1), keepdims=True))
+    _, exponent = jnp.frexp(jax.lax.stop_gradient(top))
+    scale = jnp.ldexp(jnp.ones_like(top), exponent)
+    return first / scale, second / scale, scale[..., 0, 0]
+
+
+@jax.custom_jvp
+def flux_integral(e1, e2, h1, h2, area1, area2):
+    """Power through the window, Re of the sum of E x H* times the cell areas, per frequency.
+
+    The products of weak fields lie below the smallest normal number of their precision.
+    They are therefore formed from scaled fields, in the value and in its derivative.
+    """
+    e1, e2, e_scale = _over_power_of_two(e1, e2)
+    h1, h2, h_scale = _over_power_of_two(h1, h2)
+    return _power(e1, e2, h1, h2, area1, area2) * e_scale * h_scale
+
+
+@flux_integral.defjvp
+def _flux_integral_jvp(primals, tangents):
+    e1, e2, h1, h2, area1, area2 = primals
+    de1, de2, dh1, dh2, d_area1, d_area2 = tangents
+    e1, e2, e_scale = _over_power_of_two(e1, e2)
+    h1, h2, h_scale = _over_power_of_two(h1, h2)
+    value = _power(e1, e2, h1, h2, area1, area2) * e_scale * h_scale
+    change = (_power(de1, de2, h1, h2, area1, area2) * h_scale
+              + _power(e1, e2, dh1, dh2, area1, area2) * e_scale
+              + _power(e1, e2, h1, h2, d_area1, d_area2) * e_scale * h_scale)
+    return value, change
 
 
 def normal_weights(nodes, index, *, uniform=False):
@@ -135,7 +184,6 @@ def build_flux_monitor_cfgs(sim, grid, n_steps, entries=None, *, periodic=None):
     entries here while the registered-monitor guard stays intact. ``sim``
     is still consulted for ``_freq_max``/``_domain``.
     """
-    import jax.numpy as jnp
     periodic = monitor_periodic_flags(sim, grid) if periodic is None else periodic
     axis_to_index = {"x": 0, "y": 1, "z": 2}
     from rfx.probes.flux_region import resolve_flux_region

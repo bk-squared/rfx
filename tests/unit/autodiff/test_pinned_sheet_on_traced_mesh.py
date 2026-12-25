@@ -198,6 +198,7 @@ def test_drawn_sheet_matches_pinned_bitwise(kind, joint):
 
 
 def test_T3_traced_sheet_spec_equals_concrete_nominal():
+    """The pinned PEC edges stay on the nominal nodes as f0 weights follow the live mesh."""
     from rfx.geometry.rasterize_grid import (
         cell_sizes_from_nonuniform_grid, coords_from_nonuniform_grid, sheet_spec_from_shape)
     _assert_nominal_differs_from_fallback(True)
@@ -223,8 +224,8 @@ def test_T3_traced_sheet_spec_equals_concrete_nominal():
         assert np.asarray(concrete.footprint).dtype == np.asarray(traced.footprint).dtype
         assert np.asarray(concrete.footprint).tobytes() == np.asarray(traced.footprint).tobytes()
         assert concrete.drawn == traced.drawn
-        for a, b in zip(concrete.end_rows, traced.end_rows, strict=True):
-            np.testing.assert_array_equal(a, b)
+        np.testing.assert_array_equal(concrete.edge_u, traced.edge_u)
+        np.testing.assert_array_equal(concrete.edge_v, traced.edge_v)
 
 
 def test_T4_drawn_sheet_refuses_traced_normal():
@@ -243,7 +244,7 @@ def test_T4_drawn_sheet_refuses_traced_normal():
 
 @pytest.mark.parametrize("kind", ["box", "thin"])
 def test_T6_traced_sheet_size_refusal_matches_concrete(kind):
-    """The original T1 drawing keeps the concrete rule's +11.67% y refusal."""
+    """The original T1 drawing keeps the concrete rule's +11.79% y refusal."""
     def run(dx):
         sim = _nominal_sheet_board(dx, nominal_x=_prof_x(0.5 * DX))
         sim._pinned_sheets.clear()
@@ -258,7 +259,7 @@ def test_T6_traced_sheet_size_refusal_matches_concrete(kind):
 
     with pytest.raises(ValueError, match="solved more than 1% off") as concrete:
         run(_prof_x(0.5 * DX))
-    assert "y: drawn 3mm, nodes cover 3mm, solved as 3.35mm (+11.67%)" in str(concrete.value)
+    assert "y: drawn 3mm, nodes cover 3mm, solved as 3.354mm (+11.79%)" in str(concrete.value)
     with pytest.raises(ValueError, match="solved more than 1% off") as traced:
         jax.jvp(run, (jnp.asarray(_prof_x(0.5 * DX), dtype=jnp.float32),),
                 (jnp.ones(N_X),))

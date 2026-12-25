@@ -738,7 +738,7 @@ class Simulation(
         Parameters
         ----------
         position : (x, y, z) — center of port on cavity wall (metres)
-        face : "top", "bottom", "front", "back", "left", "right"
+        face : "top" or "bottom"
         pin_length : float — pin protrusion into cavity (default 5mm)
         pin_radius : float — center pin radius (default 0.635mm, SMA)
         outer_radius : float — outer conductor radius (default 2.055mm)
@@ -812,15 +812,16 @@ class Simulation(
             (the thick-conductor surface resistance at ``f0``), realized
             NODE-THIN: a per-step operator applies an exact
             exponential-stepping resistive update ``E = A*E + B*curlH``
-            with sheet conductivity ``sigma_sheet = (1/Rs0)/d_norm`` on
-            exactly the tangential E edges a PEC sheet on the same cells
-            would zero — so toggling ``surface_impedance_f0`` on a metal
-            changes LOSS, never the conductor's surface position. ``d_norm`` is the local
+            on the tangential E edges a PEC sheet would zero. The interior
+            conductivity is ``sigma_sheet = (1/Rs0)/d_norm``. At a rectangular
+            strip's free edge this is scaled by the distance from the last
+            interior cell centre to the drawn edge divided by the local
+            transverse dual width. ``d_norm`` is the local
             spacing normal to the sheet: the cell size on a uniform grid,
             and on a graded one the E-node DUAL spacing ``(d[k-1]+d[k])/2``. Both the uniform and
             the non-uniform (``dz_profile``)
             ``run()``/S-parameter lanes apply the operator; lanes that do
-            not (distributed, subgridded, UPML, dispersive-overlap,
+            not (subgridded, UPML, dispersive-overlap,
             multimode-waveguide, MSL-junction/mixed, optimize/topology
             drivers) refuse f0 sheets loudly rather than silently dropping
             them; ``compute_msl_s_matrix`` applies the sheet through its
@@ -1132,6 +1133,13 @@ class Simulation(
             ``z`` is the substrate bottom. So a ``"+x"`` port reads it as
             ``(x_feed, y_centre, z_lo)`` and a ``"+y"`` port as
             ``(x_centre, y_feed, z_lo)``.
+
+            A trace centre on a magnetic wall (a PMC face) makes the half
+            model of a line that is symmetric about that wall. Keep ``width``
+            and ``impedance`` of the whole trace: the wall supplies the other
+            half, and S is that of the whole line. A trace that reaches a PMC
+            face without being centred on it is refused, and so is an S request
+            that drives another port beside that wall.
         width : float
             Trace width in metres, spanning the in-board axis that is NOT
             the propagation axis (y for an x-directed port, x for a
@@ -1813,7 +1821,8 @@ class Simulation(
         forward(), energy_windows[name].stored holds one sum per window in
         joules. Each loss[label] holds one row of Ex, Ey, Ez sums in watts.
         Use a placed material name or thin_conductor[i] for the zero-based
-        index of a DC film in declaration order. Omit loss for energy alone.
+        index of a thin conductor in declaration order, a DC film or a
+        surface_impedance_f0 sheet. Omit loss for energy alone.
 
         W is sampled at nΔt using the two adjacent H half steps. P is sampled
         at (n+1/2)Δt using E averaged across the step after source injection.
@@ -1979,6 +1988,15 @@ class Simulation(
         and blocks with k·|delta| > 0.5 at the top frequency (|delta|: edge to
         block centre, slab thickness included): use smaller blocks or NTFF.
 
+        A port ``radius`` below 0.2 of the cell ``d`` puts a permeability
+        above 1 on the four magnetic edges around the port, and the current
+        summed here does not hold the magnetic current on them. The field of
+        that port reads low by about ``(k d)**2 ln(0.2 d / radius) / (2 pi)``:
+        2 % at 9 GHz for 5 um on 1 mm cells, 0.4 % on 0.5 mm. Where the fields
+        of several ports nearly cancel, the same error is a large part of the
+        remainder; read a deep null or a cancelled pattern from
+        :meth:`add_ntff_box`.
+
         The named arguments here are the whole public surface. The low-level
         builder additionally takes deliberately wrong metrics, centres, curl
         signs and time stamps so the mutation harness can measure what the
@@ -2046,7 +2064,8 @@ class Simulation(
             "domain": tuple(float(v) for v in self._domain),
             "boundary": str(self._boundary),
             "cpml_layers": int(self._cpml_layers),
-            "pec_faces": tuple(sorted(getattr(self, "_pec_faces", set()))),
+            "absorber_thickness": self._validate_cfg_compute_cpml_thickness(
+                self._cpml_layers * grid.dx)[:2],
             "dx": None if self._dx is None else float(self._dx),
             "dx_profile": self._dx_profile,
             "dy_profile": self._dy_profile,

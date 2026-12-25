@@ -227,15 +227,16 @@ the result can be reproduced.
 ## Export the model setup
 
 The functions above save results. To save the model itself (geometry,
-materials, sources, ports), rfx has five exports. Only the design document
+materials, sources, ports), rfx has six exports. Only the design document
 can rebuild the simulation.
 
 | Function | What it writes | Rebuilds the simulation | Use it for |
 |---|---|---|---|
 | `rfx.interop.design_to_json(sim)` (or `design_to_dict`) | the design document `rfx-design-ir/v2`: the constructor parameters of every shape, material, source and port, as canonical JSON | yes: `rfx.interop.simulation_from_design(document)` | keeping or sharing a design; comparing two designs |
 | `rfx.interop.emit_openems_script(document)` | an openEMS script projected from a design document | no | a cross-check against openEMS |
+| `rfx.interop.emit_meep_script(document)` | a Meep script of the same mesh, absorber thickness and time step | no | a cross-check against Meep |
 | `rfx.export_geometry_json(path, sim)` | a geometry index: the shape class and bounding box of each entry, scalar material values | no | indexing a dataset; a quick review |
-| `rfx.export_artifact_bundle(path, sim, result)` | a folder with `report.json`, `report.md`, the scene summary, the geometry index and, on request, a field VTK file | no | a record of one run: setup summary, versions, results |
+| `rfx.export_artifact_bundle(path, sim, result)` | a folder with `report.json`, `report.md`, the scene summary, the geometry index, the design document `design.json` and, on request, a field VTK file | from `design.json` | a record of one run: setup, versions, results |
 | `rfx.export_geometry_sdf(sim, resolution=...)` | a NumPy array: the signed distance to the nearest shape boundary on a regular grid, negative inside | no | input to a geometry-conditioned neural network |
 
 - The design document is provisional. Its shape codec is round-trip tested;
@@ -243,6 +244,14 @@ can rebuild the simulation.
   built. `simulation_from_design` exports the rebuilt simulation again and
   compares it with the document, and a difference raises
   `UnsupportedDesignFeature` instead of returning a different model.
+- `export_geometry_json`, `save_experiment_report` and
+  `save_simulation_dataset` write the kind of every face as `boundary_faces`
+  (a JSON object), as the run solves it: the side faces of an open plane wave
+  read `periodic`, and the z faces of a 2-D model `invariant`. `boundary`
+  beside it names the kind all faces share, or says `mixed`.
+- `export_artifact_bundle` writes no `design.json` for a model that the design
+  document cannot describe, such as one with a waveform of your own. `limitations`
+  in `report.json` then names the reason.
 - `export_geometry_json` keeps bounding boxes only: a cylinder and a box with
   the same bounds look the same, and dispersive poles are dropped. Do not
   drive another solver from it.
@@ -250,6 +259,8 @@ can rebuild the simulation.
 - `export_geometry_sdf` approximates the distance from the sampled shapes. A
   shape that covers no sample point raises `ValueError`; use a finer
   `resolution`.
+  A shape that ends at a metal or magnetic wall has a face there. At an
+  absorbing or periodic face it goes on, as in a run, and has none.
 - To write a setup by hand, use YAML: `rfx.config.simulation_from_yaml(path)`
   builds a `Simulation` from a YAML file. rfx reads this format but does not
   write it.

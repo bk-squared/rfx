@@ -19,6 +19,7 @@ class PortPlan:
     sp_freqs: object
     use_wire_ports: bool
     initial: dict
+    _record_s: bool
 
 
 def global_plan(sim, grid, specs, lane, freqs, compute_s_params):
@@ -35,7 +36,8 @@ def global_plan(sim, grid, specs, lane, freqs, compute_s_params):
             freqs = default_frequency_grid(sim._freq_max, 50, host=True)
     initial = {}
     bins, meta, use = graded_accumulators(specs, grid, freqs, initial)
-    return PortPlan(graded_specs(specs), graded_acc_indices(specs), meta, bins, use, initial)
+    return PortPlan(graded_specs(specs), graded_acc_indices(specs), meta, bins, use, initial,
+                    all(p.get('record_s', True) for p in specs))
 
 
 def setup_ports(context, carry, invariants, plan, layout, mesh, n_steps, *,
@@ -50,6 +52,7 @@ def setup_ports(context, carry, invariants, plan, layout, mesh, n_steps, *,
     if plan is None:
         return context
     context = replace(context, port_record_specs=plan.specs,
+        _record_port_s=plan._record_s,
         port_acc_indices=plan.acc_indices, wp_meta=plan.wp_meta,
         sp_freqs=None if plan.sp_freqs is None else place(plan.sp_freqs, NamedSharding(mesh, P())),
         use_wire_ports=plan.use_wire_ports)

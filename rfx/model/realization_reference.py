@@ -160,6 +160,9 @@ def nominal_record(sim, conductors, lane, *, compact):
         try:
             root = realized_conductors(reference, grid, nonuniform=True)
             root = preview_port_stages(reference, root)
+            if reference._coaxial_ports:
+                from .realization_report import preview_coax_port
+                root = preview_coax_port(reference, root, lane)
         except RfxRefusal:
             return None
         from rfx.model.realization_integrals import quantities
@@ -169,7 +172,7 @@ def nominal_record(sim, conductors, lane, *, compact):
             from rfx.geometry.smoothing import smoothed_shape_pairs, compute_smoothed_eps_nonuniform
             from rfx.model.realization_integrals import begin
             pairs, _ = smoothed_shape_pairs(reference, grid)
-            refuse_unsmoothable_dielectrics(pairs)
+            refuse_unsmoothable_dielectrics(pairs, reference, grid)
             begin(reference, grid, shapes=pairs)
             if mode == 2:
                 from rfx.model.tensor_operands import full_tensor_eps

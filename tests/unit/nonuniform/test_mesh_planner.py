@@ -245,3 +245,50 @@ def test_simulation_planner_refuses_profiles_the_solver_cannot_build():
                      dx=.005, dx_profile=np.array([.001, .002, .003]))
     with pytest.raises(ValueError, match=r"dx_profile\[0\].*boundary"):
         plan_simulation_mesh(sim, n_steps=4)
+
+
+def _absorber_widths(grid):
+    expected = {}
+    for face in grid.boundary_depths:
+        axis, side = face.name.split("_")
+        cells = np.asarray(grid.cells(axis))
+        n = face.realized
+        pad = cells[:n] if side == "lo" else cells[-1-n:-1]
+        expected[face.name] = float(pad.sum())
+    return expected
+
+
+def test_graded_absorber_report_uses_both_endpoint_cells_and_face_depths():
+    h = 1e-3
+    z = np.r_[.5, .5, .5, .5, .6, .8, np.ones(8), .8, .6, .5, .5, .5, .5] * h
+    sim = Simulation(freq_max=10e9, domain=(12*h, 12*h, z.sum()), dx=h,
+                     dz_profile=z, snap="declared")
+    plan = plan_simulation_mesh(sim)
+    assert plan.absorber["physical_thickness"]["z"] == pytest.approx(.008)
+    assert plan.absorber["physical_thickness_by_face"] == pytest.approx(
+        _absorber_widths(sim.freeze_mesh()), abs=1e-12)
+
+    z = z.copy()
+    z[-4:] = .75 * h
+    boundary = {
+        "x": "pec",
+        "y": {"lo": "pmc", "hi": "cpml", "hi_thickness": 10},
+        "z": {"lo": "cpml", "hi": "cpml", "lo_thickness": 12, "hi_thickness": 6},
+    }
+    sim = Simulation(freq_max=10e9, domain=(12*h, 12*h, z.sum()), dx=h,
+                     dz_profile=z, boundary=boundary, snap="declared")
+    absorber = json.loads(sim.plan_mesh().to_json())["absorber"]
+    assert absorber["physical_thickness_by_face"] == pytest.approx(
+        _absorber_widths(sim.freeze_mesh()), abs=1e-12)
+    assert absorber["physical_thickness"] == pytest.approx(
+        {"x": 0., "y": .010, "z": .0045}, abs=1e-12)
+    assert set(absorber["disabled_faces"]) == {"x_lo", "x_hi", "y_lo"}
+
+
+@pytest.mark.parametrize("boundary", ["cpml", "pec"])
+def test_geometry_plan_absorber_matches_constructed_pad(boundary):
+    plan = plan_mesh(_geometry(), (1e9, 3e9), materials=_materials(), boundary=boundary,
+                     dx_override=.001, margin_override=0.)
+    grid = Simulation(**plan.to_sim_kwargs(), snap="declared").freeze_mesh()
+    assert plan.absorber["physical_thickness_by_face"] == pytest.approx(
+        _absorber_widths(grid), abs=1e-12)

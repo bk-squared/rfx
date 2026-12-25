@@ -55,6 +55,12 @@ def _microstrip(sim):
                      direction='+x', impedance=50., waveform=waveform)
 
 
+def _coax(sim):
+    """The pin fills one cell, and the third probe reads the bore's field beside the drive at the far end."""
+    sim.add_coaxial_port(point(5.45, 5.45, 5), face='top', pin_length=2*DX, waveform=waveform)
+    sim.add_probe(point(6.4, 5, 48), 'ex')
+
+
 def _metal(sim, *, volume=False, thin=False, f0=False):
     graded = sim._dy_profile is not None and sim._dy_profile[3] != DX
     top = (5 + .9 - 2) if graded else 4
@@ -102,7 +108,8 @@ BUILDERS = {
     ('_geometry', 'pec_volume'): ({}, lambda sim: _metal(sim, volume=True)),
     ('_geometry', 'pec_sheet'): ({}, _metal),
     ('_geometry', 'pec_wire'): ({}, _wire),
-    ('_thin_conductors', 'lossy_sheet'): _add('add_thin_conductor', Box(point(5, 2, 1), point(5, 5, 5)), sigma_bulk=1e3, thickness=DX/10),
+    ('_thin_conductors', 'lossy_sheet'): ({'snap': 'declared'}, _add(
+        'add_thin_conductor', Box(point(5, 2, 1), point(5, 5, 5)), sigma_bulk=1e3, thickness=DX/10)[1]),
     ('_thin_conductors', 'pec_sheet'): ({}, lambda sim: _metal(sim, thin=True)),
     ('_thin_conductors', 'surface_impedance'): ({}, lambda sim: _metal(sim, thin=True, f0=True)),
     ('_pinned_sheets', 'pec_sheet'): _add('add_pinned_sheet', plane_index=6, i_range=(3, 5), j_range=(3, 6), normal_axis=0),
@@ -114,7 +121,7 @@ BUILDERS = {
     ('_msl_ports', 'msl_port'): ({}, _microstrip),
     ('_waveguide_ports', 'waveguide_port'): _add('add_waveguide_port', 3*DX, direction='+x', mode=(1, 0), mode_type='TE', freqs=FREQS, f0=5e9, bandwidth=0.5, probe_offset=2, ref_offset=1),
     ('_waveguide_ports', 'n_modes'): _add('add_waveguide_port', 3*DX, direction='+x', mode=(1, 0), mode_type='TE', freqs=np.array([ABOVE_CUTOFF_LOW_HZ, ABOVE_CUTOFF_HIGH_HZ], dtype=np.float32), f0=40e9, bandwidth=0.5, probe_offset=2, ref_offset=1, n_modes=2),
-    ('_coaxial_ports', 'coax_port'): _add('add_coaxial_port', point(5, 3, 0), face='bottom', pin_length=3*DX),
+    ('_coaxial_ports', 'coax_port'): ({'domain': point(10.3, 10.2, 57.4)}, _coax),
     ('_floquet_ports', 'floquet_port'): _add('add_floquet_port', 3*DX, axis='z', f0=5e9),
     ('_floquet_ports', 'scan_angle'): _add('add_floquet_port', 3*DX, axis='z', f0=5e9, scan_theta=30.),
     ('_lumped_rlc', 'R'): _add('add_lumped_rlc', point(5, 3, 3), 'ez', R=10.),

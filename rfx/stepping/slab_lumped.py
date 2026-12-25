@@ -9,6 +9,7 @@ from jax.sharding import NamedSharding, PartitionSpec as P
 from rfx.core.yee import FDTDState
 from rfx.lumped import (build_rlc_meta, init_rlc_state, refuse_stacked_solved_elements,
                         rlc_carry_dtype, rlc_element_values, setup_rlc_materials)
+from rfx.model.materials import EdgePoles
 from rfx.stepping.rank import rank_shard_map
 
 
@@ -24,8 +25,10 @@ def fold(sim, grid, materials, *, observe_terminal=True):
     return materials
 
 
-def metadata(sim, grid, materials, *, pec_edges=None, uniform=False):
-    """Read final global coefficients after every load has been folded."""
+def metadata(sim, grid, materials, *, debye_spec=None, pec_edges=None, uniform=False):
+    """Read final global coefficients after every load has been folded, the Debye poles of each edge included."""
+    if sim._lumped_rlc and debye_spec is not None:
+        materials = materials._replace(components=EdgePoles(debye_spec, None, grid, field_dtype=jnp.float32))
     metas = tuple(build_rlc_meta(grid, spec, materials, periodic=sim._periodic_flags())
                   for spec in sim._lumped_rlc)
     refuse_stacked_solved_elements(sim._lumped_rlc, metas)

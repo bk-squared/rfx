@@ -4,7 +4,8 @@ Each E edge cut by a PEC surface gets permittivity eps/lbar, lbar its PEC-free l
 two end nodes); each H face gets permeability mu*sbar, sbar its PEC-free area (marching squares on its corner nodes);
 edges with lbar = 0 are metal. This is the partially-filled-cell form of Dey and Mittra (Zagorodnov, Schuhmann and
 Weiland, JCP 225 (2007) eq. 12). The SC clamp lbar <= 2 min(sbar of the four faces at the edge) (ibid. eqs. 25-26)
-keeps the ordinary time step. Measured: a flat wall sits at its drawn plane within 1e-2 cell; on a PEC sphere the
+is followed by a local curl bound on cut cells at the ordinary time step.
+Measured: a flat wall sits at its drawn plane within 1e-2 cell; on a PEC sphere the
 error is first order, a radius about 0.2 cell large against the staircase's 0.7.
 """
 
@@ -56,7 +57,8 @@ def _signed_distance_cylinder(x, y, z, center, radius, height, axis="z"):
 
 CONFORMAL_MODEL_ADVISORY = (
     "conformal PEC uses partially filled cells (eps/lbar on cut E edges, mu*sbar on cut H "
-    "faces, the SC clamp): a flat wall sits at its drawn plane, but a curved body converges "
+    "faces, the SC clamp and a local curl bound). Resolve narrow gaps by refinement. "
+    "A flat wall sits at its drawn plane, but a curved body converges "
     "only first order, solved about 0.2 cell larger in radius on a PEC sphere (staircase "
     "0.7); judge a curved body by a mesh series (docs/guides/known_limitations.md).")
 

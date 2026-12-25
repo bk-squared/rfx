@@ -123,6 +123,13 @@ def scene(family, lane):
     return sim
 
 
+def edge_length(across, below, above):
+    """How far past its last node a sheet's free edge is solved, in metres."""
+    if max(below, above) > 1.01*min(below, above):
+        return .35*across
+    return .25*np.hypot(across, .5*(below + above))
+
+
 def expected(family, record):
     """Write the family rules out; use only public node/cell arrays as inputs."""
     nodes = tuple(np.asarray(axis) for axis in record.nodes)
@@ -156,7 +163,11 @@ def expected(family, record):
         indices = np.flatnonzero(mask)
         lo, hi = indices[0], indices[-1]
         if family == "sheet":
-            result.append((n[lo] - .35*(n[lo]-n[lo-1]), n[hi] + .35*(n[hi+1]-n[hi])))
+            z = nodes[2]
+            k = np.argmin(abs(z - 4.27*D))
+            normal = z[k]-z[k-1], z[k+1]-z[k]
+            result.append((n[lo] - edge_length(n[lo]-n[lo-1], *normal),
+                           n[hi] + edge_length(n[hi+1]-n[hi], *normal)))
         else:
             result.append((n[lo], n[hi+1]))
     return np.array(result)
@@ -1022,7 +1033,9 @@ def test_verdict_boundary(family, lane, miss, snap):
     elif family == "pec_sphere":
         sim.add(Sphere(tuple(centre), length/2), material="pec")
     elif family in ("sheet", "f0_film"):
-        length = 4.7*D/(1+miss)
+        k = np.argmin(abs(nodes[2]-centre[2]))
+        normal = cells[2][k-1], cells[2][k]
+        length = (4*D + 2*edge_length(D, *normal))/(1+miss)
         low, high = centre-length/2, centre+length/2
         low[2] = high[2] = centre[2]
         if family == "sheet":
@@ -1062,7 +1075,8 @@ def test_verdict_boundary(family, lane, miss, snap):
             sample = nodes[a][:-1] if family in ("sheet", "f0_film") else nodes[a][:-1]+cells[a]/2
             occupied = np.flatnonzero((sample >= low[a]) & (sample < high[a]))
             first, last = occupied[0], occupied[-1]
-            physical = (nodes[a][last]-nodes[a][first]+.35*(cells[a][first-1]+cells[a][last])
+            physical = (nodes[a][last]-nodes[a][first]
+                        + edge_length(cells[a][first-1], *normal) + edge_length(cells[a][last], *normal)
                         if family in ("sheet", "f0_film") else nodes[a][last+1]-nodes[a][first])
             spans.append(physical)
         expected_miss = (np.sqrt(np.prod(spans))/length-1
@@ -1427,7 +1441,7 @@ def test_wire_span_includes_the_last_stepped_edge(case, monkeypatch):
 
 
 def test_port_built_conductors_leave_user_wire_verdict_intact(monkeypatch):
-    """The shell wall is 1 mm = 4dx: radius 11.75dx, nodes 9..31 span faces 9..32."""
+    """The shell wall is 1 mm = 4dx: radius 11.75dx, cell centres 8.5..31.5 span faces 8..32."""
     import warnings
     from rfx import GaussianPulse
     from rfx.errors import RfxRefusal
@@ -1465,7 +1479,7 @@ def test_port_built_conductors_leave_user_wire_verdict_intact(monkeypatch):
     assert port.axes[2].declared_span_m == pytest.approx(4.38*dx)
     assert port.axes[2].realized_span_m == pytest.approx(5*dx)
     for name, drawn, realized in (("pin", 4.26*dx, PIN_REALIZED_WIDTH_CELLS*dx),
-                                  ("shell", 23.5*dx, 23*dx)):
+                                  ("shell", 23.5*dx, 24*dx)):
         row = tables[1].row(f"coaxial_port[0]/{name}")
         for axis in row.axes[:2]:
             assert axis.declared_span_m == pytest.approx(drawn)

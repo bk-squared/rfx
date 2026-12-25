@@ -33,7 +33,9 @@ def execute_distributed(self, *, plan, _solve_assembly, _diagnostics,
                         s_param_freqs=None, s_param_n_steps=None,
                         conformal_pec=False, subpixel_smoothing=False,
                         checkpoint=False, snapshot=None, until_decay=None,
-                        report_every=None, _forward_port_s11=False):
+                        report_every=None, _forward_port_s11=False,
+                        eps_override=None, sigma_override=None,
+                        pec_mask_override=None, pec_occupancy_override=None):
     """Use the run entry's admission, execution and S-matrix path."""
     from rfx.stepping.vector_pad import refuse_if_forced
     refuse_if_forced("distributed non-uniform" if plan.lane.endswith("_nu") else "distributed uniform")
@@ -62,9 +64,10 @@ def execute_distributed(self, *, plan, _solve_assembly, _diagnostics,
             from rfx.runners._admission import graded_lumped_default_s
             compute_s_params = any(pe.is_port and pe.extent is not None
                                    for pe in self._ports)
-            if not compute_s_params and graded_lumped_default_s(self):
+            if not compute_s_params:
+                compute_s_params = graded_lumped_default_s(self)
+            if compute_s_params and s_param_freqs is None:
                 from rfx.measurement.monitors import default_frequency_grid
-                compute_s_params = True
                 s_param_freqs = default_frequency_grid(self._freq_max, 50, host=True)
         else:
             compute_s_params = any(pe.is_port for pe in self._ports)
@@ -92,13 +95,15 @@ def execute_distributed(self, *, plan, _solve_assembly, _diagnostics,
             "probe records, call run() directly, or run on one device (omit devices=).")
     _dist_ports = [pe for pe in self._ports if pe.is_port]
     _single_wire = len(_dist_ports) == 1 and _dist_ports[0].extent is not None
+    graded_matrix = _graded and compute_s_params and len(_dist_ports) > 1
     if _graded or (compute_s_params and _single_wire):
         if _single_wire:
             path = f"{'graded' if _graded else 'uniform'} single-wire-port S-parameter"
             reason = "this lane reads S11 from the main run's wire-port record"
         else:
             path = "graded multi-device S-parameter"
-            reason = "this lane reads S-parameters from the main run's port record of length n_steps"
+            reason = ("each isolated port drive uses n_steps" if graded_matrix else
+                      "this lane reads S-parameters from the main run's port record of length n_steps")
         self._refuse_unsupported_run_kwargs(
             path, {"s_param_n_steps": self._s_param_n_steps_off_record(
                 s_param_n_steps, n_steps, until_decay)},
@@ -122,8 +127,9 @@ def execute_distributed(self, *, plan, _solve_assembly, _diagnostics,
     from rfx.runners._admission import admit_run_s_matrix
     admit_run_s_matrix(self, compute_s_params=compute_s_params,
                        conformal_pec=conformal_pec, distributed=True)
+    fields: list | None = [] if self._ntff is not None and not _forward_port_s11 else None
     if _graded:
-        if (compute_s_params is not False
+        if (not graded_matrix and compute_s_params is not False
                 and any(p.impedance > 0 for p in self._ports)):
             from rfx.runners._admission import require_isolated_s_drive
             require_isolated_s_drive(self, fields_only=True)
@@ -146,6 +152,7 @@ def execute_distributed(self, *, plan, _solve_assembly, _diagnostics,
             diagnostics=_diagnostics,
             s_param_freqs=s_param_freqs,
             compute_s_params=compute_s_params,
+            _matrix_main=graded_matrix,
         )
         _res = Result(
             settling_echo_bound=result['settling_echo_bound'],
@@ -166,6 +173,14 @@ def execute_distributed(self, *, plan, _solve_assembly, _diagnostics,
                 "ntff_data", "ntff_box", "current_moment_data", "current_moment_monitor",
                 "snapshots", "snapshot_axes")},
         )
+        if graded_matrix:
+            from rfx.probes.sparam_driver import compute_lumped_wire_s_matrix_via_scan
+            matrix, _, settling = compute_lumped_wire_s_matrix_via_scan(
+                self, _res.freqs, n_steps=n_steps, devices=devices,
+                skip_preflight=True, return_settling=True, _exchange_interval=exchange_interval,
+                _drive_fields=fields)
+            _res = _res._replace(s_params=matrix, settling_db=settling["db"],
+                                settling_witness=settling)
     else:
         from rfx.runners.distributed_v2 import run_distributed
         _res = run_distributed(
@@ -176,6 +191,8 @@ def execute_distributed(self, *, plan, _solve_assembly, _diagnostics,
             diagnostics=_diagnostics,
             exchange_interval=exchange_interval,
             assembly=_solve_assembly,
+            eps_override=eps_override, sigma_override=sigma_override,
+            pec_mask_override=pec_mask_override, pec_occupancy_override=pec_occupancy_override,
             conformal_pec=conformal_pec,
             snapshot=snapshot,
             s_param_freqs=s_param_freqs, compute_s_params=compute_s_params,
@@ -197,11 +214,17 @@ def execute_distributed(self, *, plan, _solve_assembly, _diagnostics,
             _s_params, _ = compute_lumped_wire_s_matrix_via_scan(
                 self, s_param_freqs, skip_preflight=True,
                 n_steps=s_param_n_steps if s_param_n_steps is not None else n_steps,
-                devices=devices,
+                devices=devices, _drive_fields=fields,
                 **({"_main_wire_record": True} if _single_wire else {}),
                 **({"_forward_port_s11": True} if _forward_port_s11 else {}),
             )
             _res = _res._replace(s_params=_s_params, freqs=np.asarray(s_param_freqs))
+    if fields is not None and _res.s_params is not None:
+        if not fields:
+            from rfx.measurement.drive_fields import main_drive_field
+            fields.append(main_drive_field(
+                self, _res, _res.ntff_data, _res.ntff_box, _res.dt, n_steps, _res.freqs))
+        _res = _res._replace(drive_fields=tuple(fields))
     _res = self._attach_run_settling_witness(
         _res, n_steps=n_steps, num_periods=num_periods, context=entry)
     import jax
@@ -218,23 +241,19 @@ def execute_distributed(self, *, plan, _solve_assembly, _diagnostics,
 
 
 
-_NO_DESIGN_VARIABLE = ("a multi-device forward() on a uniform mesh takes none of "
-                       "forward()'s override or design arguments")
 _ONE_DEVICE = "run on one device (omit distributed=True)"
-_ON_A_GRADED_MESH = "use a graded mesh, where forward(distributed=True) takes this override"
-_GRADED_TOO = ("eps_override", "sigma_override", "pec_mask_override", "pec_occupancy_override")
 _ONE_DEVICE_ONLY = ("mu_r_override", "design_box", "design_eps_override", "design_sigma_override",
                     "design_occupancy_override", "design_box_holds_ports", "rlc_values_override")
 _CHECKPOINTS = ("checkpoint", "checkpoint_every", "checkpoint_segments")
 FORWARD_REFUSALS = {
-    **{name: _NO_DESIGN_VARIABLE for name in _GRADED_TOO + _ONE_DEVICE_ONLY},
-    **{name: "the multi-device time loop on a uniform mesh keeps no checkpoints, and with no "
-             "design variable there is no gradient to save memory for" for name in _CHECKPOINTS},
+    **{name: "multi-device forward() supports only whole-grid permittivity, conductivity "
+             "and PEC overrides" for name in _ONE_DEVICE_ONLY},
+    **{name: "the multi-device time loop on a uniform mesh keeps no checkpoints"
+       for name in _CHECKPOINTS},
     "n_warmup": "every step of a multi-device forward() on a uniform mesh is recorded",
     "emit_time_series": "a multi-device forward() on a uniform mesh always returns the probe records",
 }
 FORWARD_REMEDIES = {
-    **{name: _ON_A_GRADED_MESH for name in _GRADED_TOO},
     **{name: "omit the checkpoint arguments" for name in _CHECKPOINTS},
     "n_warmup": "omit n_warmup",
     "emit_time_series": "omit emit_time_series",
@@ -244,8 +263,10 @@ FORWARD_REMEDIES = {
 def forward_distributed(sim, *, plan, assembly, devices, exchange_interval,
                         num_periods, port_s11_freqs, skip_preflight,
                         checkpoint, emit_time_series, n_warmup,
-                        design_box_holds_ports, subpixel_smoothing=False, snapshot=None, **overrides):
-    """Admit the fixed-model forward request, execute once, and pack observables."""
+                        design_box_holds_ports, subpixel_smoothing=False, snapshot=None,
+                        eps_override=None, sigma_override=None, pec_mask_override=None,
+                        pec_occupancy_override=None, **overrides):
+    """Admit the uniform forward request, execute once, and pack observables."""
     from rfx.stepping.vector_pad import refuse_if_forced
     refuse_if_forced("distributed non-uniform" if plan.lane.endswith("_nu") else "distributed uniform")
     import jax
@@ -263,6 +284,8 @@ def forward_distributed(sim, *, plan, assembly, devices, exchange_interval,
     devices = jax.devices() if devices is None else devices
     call_args = dict(n_steps=plan.n_steps, snapshot=snapshot, num_periods=num_periods,
                      subpixel_smoothing=subpixel_smoothing,
+                     eps_override=eps_override, sigma_override=sigma_override,
+                     pec_mask_override=pec_mask_override, pec_occupancy_override=pec_occupancy_override,
                      compute_s_params=port_s11_freqs is not None,
                      s_param_freqs=port_s11_freqs, skip_preflight=skip_preflight)
     try:
@@ -310,7 +333,9 @@ def forward_distributed(sim, *, plan, assembly, devices, exchange_interval,
     packed = sim._attach_run_settling_witness(
         packed, n_steps=plan.n_steps, num_periods=num_periods, context="forward")
     warn_if_singular_value_exceeds_one(packed.s_params, packed.freqs, extractor="forward(distributed)")
-    return packed
+    from rfx.api._gradient_witness import with_conductivity_record
+    return with_conductivity_record(packed, design_sigma=None, sigma_override=sigma_override,
+                                    design_eps=None, n_steps=plan.n_steps, dt=result.dt)
 
 
 def refuse_sheet_layout():

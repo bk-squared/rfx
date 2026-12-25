@@ -60,15 +60,15 @@ print(result.snapshots["ez"].shape, axes.dims, axes.times_s[:2])
   frequency. For transmission, divide by the same monitor in a reference run
   without the structure; `subtract_flux_monitors(sample, ref)` removes the
   incident field at field level, so `flux_spectrum` of the result is the
-  scattered power. On fine cells or with a weak source pass `exact_f64=True` (see
-  [S-parameters](/rfx/measure/s-parameters/)).
+  scattered power.
 - A snapshot's `slice_index` counts grid cells including the absorber pad.
   Read positions and times from `result.snapshot_axes[component]` (`coords`,
   `times_s`, `steps`) rather than working them out. Frames are `interval` steps
   apart.
 - Far fields: `compute_far_field(result.ntff_data, result.ntff_box,
   result.grid, theta, phi)` returns a `FarFieldResult`; `directivity(ff)` and
-  `radiation_pattern(ff)` read it. RCS uses `compute_rcs(...)`. Both are
+  `radiation_pattern(ff)` read it. In a model with periodic faces `ff.array_lobes`
+  holds what one cell radiates inside the infinite array. RCS uses `compute_rcs(...)`. Both are
   covered in [Far-Field & Radar Cross Section](/rfx/measure/far-field-and-rcs/).
 
 `scattering_response(sim, result, theta, phi, phase_reference, freqs=None)`
@@ -80,6 +80,15 @@ box. The same function accepts `run()` and `forward()` results; differentiate
 `forward(eps_override=...)` with `jax.jvp` for permittivity sensitivities.
 Requested frequencies must be stored NTFF bins. The response reports the
 realized incidence vectors and cross-polar residual.
+
+`slab_coefficients(sample, reference, transmitted=..., reflected=..., faces=(x0, x1))`
+returns the complex insertion `transmission` and the `reflection` at the front
+face of a slab under normal incidence, from a run with the slab and a run
+without it, both on one mesh, which may be graded along the wave. With
+`subpixel_smoothing=True`, keep the cells on the two sides of each face equal: across
+unequal ones the error falls at first order only. `transmitted` and `reflected` name DFT planes
+of the incident E component, one behind the slab and one before it, and `faces`
+holds the coordinates of its two faces. It accepts `run()` and `forward()` results.
 
 ## `Result`
 
@@ -103,12 +112,44 @@ is a separately normalized visualization, not the stored probe value.
 | `ringdown` | ring-down completion, when `run(ringdown=...)` was used |
 | `dft_planes` | `{name: DFTPlaneProbe}` |
 | `flux_monitors` | `{name: FluxMonitor}` |
-| `ntff_data`, `ntff_box` | far-field accumulation and its box |
+| `ntff_data`, `ntff_box` | far-field accumulation and its box for the declared excitations |
+| `drive_fields` | completed NTFF faces and incident waves in S column order for lumped and wire port scans, empty without a box or port S |
 | `waveguide_ports`, `waveguide_sparams`, `waveguide_port_flux` | per-port waveguide data from `run()`; for the full matrix use `compute_waveguide_s_matrix()` |
 | `snapshots`, `snapshot_axes` | `{component: frames}` and their coordinates and times |
 | `grid` | the grid the run used |
 | `freq_range` | the analysis range used by `find_resonances()` |
 | `state` | final field state, for inspection or `save_state` |
+
+### Far field of each feed
+
+With a registered box, `run(compute_s_params=True)` retains the tangential
+fields from each isolated lumped or wire port drive. Leave every load in
+place. For a port with `excite=False`, the main record still treats it as
+a load. The scan drives it for its own column. For example, after registering
+a box and ports, use the same frequencies for the box and S.
+
+```python
+from rfx.measurement.drive_fields import normalized_far_fields
+
+result = sim.run(n_steps=steps, compute_s_params=True, s_param_freqs=freqs)
+patterns = normalized_far_fields(result.drive_fields, result.grid, theta, phi)
+for drive, pattern in zip(result.drive_fields, patterns):
+    print(drive.port_id, drive.column, drive.n_steps, pattern.E_theta)
+```
+
+`drive.column` is zero-based. On graded meshes the matrix lists wires
+before lumped ports. `port_id` uses the declaration index. Use
+`compute_far_field(drive.ntff_data, drive.ntff_box, result.grid, theta, phi)`
+for the raw drive. The host helper above gives complex fields per unit
+incident power wave, in V/√W with the distance factor omitted. It matches
+box bins to unique realized S frequencies and uses the full incident matrix
+for coupled wire reference planes. Missing or ambiguous bins, zero incident
+waves at whole gaps or a singular plane basis prevent normalization.
+The raw faces remain available. Check settling and source strength separately.
+
+Each additional surface stores eight complex values per frequency per
+cell summed over the three distinct face orientations. Compensation buffers
+are omitted. These records cannot resume a run. No extra field solve is used.
 
 Helpers on `Result`:
 
@@ -173,7 +214,11 @@ numbers and NumPy arrays) stays as computed during the trace.
 
 - On a graded mesh with traced cell widths and no pinned time step, `dt` and
   `grid.dt` are arrays, the float64 width copies of traced axes are `None`, and
-  host fields come from the declared widths.
+  host fields come from the declared widths. When the conductivity
+  gradient advisory is present and the time step is traced, its
+  `record_time_s` and `x_min` both read `"not evaluated (traced)"`.
+  The step count remains available. To get the duration inside the
+  differentiated function, multiply `n_steps` by `result.dt`.
 - `freqs` is batched by `jax.vmap` when it is a JAX array and stays unbatched
   when the lane returns a NumPy array.
 - Read a vmapped result one element at a time, after
@@ -194,7 +239,8 @@ With `forward(..., ringdown=RingdownSpec())`, `out.ringdown` is a
 `rfx.ringdown.RingdownForwardResult`, a JAX pytree. Beside `s_params`,
 `s_params_long`, `freqs` and `report`, it holds the poles of the fit, traced with
 the same derivative as the completion. The main window is
-`[window_start T, T]`. The long window starts twice as early.
+`[window_start T, T]`. The long window has the same length and starts and ends
+`window_start/2 T` earlier; `s_params_long` is completed from its own end.
 
 | Member | Contents |
 |---|---|

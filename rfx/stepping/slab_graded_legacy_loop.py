@@ -534,6 +534,17 @@ def run_graded_legacy_slab_loop(
         )
         return new_st, new_cs
 
+    def _close_debye_shmap(coeffs, p_old, before, after, *, ranks):
+        """Close the polarization slab by slab: the pole arrays pack the slabs along their pole axis."""
+        from rfx.materials.debye import close_debye_polarization
+
+        def close(coeffs, p_old, before, after, *, rank):
+            old, new = (SimpleNamespace(ex=e[0], ey=e[1], ez=e[2]) for e in (before, after))
+            return close_debye_polarization(coeffs, p_old, old, new)
+
+        return rank_shard_map(close, mesh=mesh, in_specs=(P("x"),) * 4, out_specs=P("x"), check_rep=False)(
+            ranks, coeffs, p_old, before, (after.ex, after.ey, after.ez))
+
     def step_fn(carry, xs, invariants, e_materials=None, *, ranks):
         (sharded_materials, sharded_pec_mask, edge_keep,
          debye_coeffs, lorentz_coeffs, cpml_params, spacings) = invariants
@@ -600,7 +611,8 @@ def run_graded_legacy_slab_loop(
         if use_cpml:
             new_carry["cpml"] = cs
         if use_debye:
-            new_carry["debye"] = db_st
+            new_carry["debye"] = _close_debye_shmap(
+                debye_coeffs, carry["debye"], (ex_old_snapshot, ey_old_snapshot, ez_old_snapshot), st, ranks=ranks)
         if use_lorentz:
             new_carry["lorentz"] = lr_st
         return new_carry, probe_out

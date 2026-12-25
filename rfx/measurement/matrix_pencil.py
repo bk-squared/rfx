@@ -13,6 +13,8 @@ DECIMATION_GUARD = 8
 _MAX_DECIMATION_STAGE = 13
 _FIR_HALF_OUTPUT_SAMPLES = 10
 _MIN_PENCIL_SAMPLES = 10
+_BAND_STOP_DB = 110.0
+_BAND_LEAK = 1e-5
 
 
 def _pencil_columns(n_samples: int, pencil_parameter: float) -> int:
@@ -76,6 +78,85 @@ def _decimate(Y: np.ndarray, factors, *, decimate_fn) -> np.ndarray:
                                         zero_phase=True)[half:-half]
         cols.append(y)
     return np.stack(cols, axis=1)
+
+
+@functools.lru_cache(maxsize=16)
+def _band_taps(factor: int) -> np.ndarray:
+    """Low-pass of one stage: flat to 0.32 of the output rate, 110 dB down beyond 0.68 of it.
+
+    The plan keeps the output rate at four times the upper band edge or more,
+    so whatever folds into a reported band (up to 0.275 of the rate) comes
+    from beyond 0.725 of it. The length is that of the Hamming design it replaces.
+    """
+    from scipy.signal import firwin, kaiser_beta
+
+    return firwin(2 * _FIR_HALF_OUTPUT_SAMPLES * factor + 1, 1.0 / factor,
+                  window=("kaiser", kaiser_beta(_BAND_STOP_DB)))
+
+
+def _band_decimate(signal: np.ndarray, factor: int, **_unused) -> np.ndarray:
+    """One zero-phase stage for a band whose upper edge the output rate exceeds fourfold."""
+    from scipy.signal import resample_poly
+
+    return resample_poly(signal, 1, factor, window=_band_taps(factor))
+
+
+@functools.lru_cache(maxsize=16)
+def _fold_taps(factor: int) -> np.ndarray:
+    """Low-pass that holds everything below 0.53 of the output rate and nothing above 0.71 of it, to 60 dB."""
+    from scipy.signal import firwin, kaiser_beta
+
+    return firwin(2 * _FIR_HALF_OUTPUT_SAMPLES * factor + 1, 1.24 / factor,
+                  window=("kaiser", kaiser_beta(60.0)))
+
+
+def _folding_power(y: np.ndarray, factor: int) -> np.ndarray:
+    """Mean power, per output sample, of the content one stage would fold into the band.
+
+    Within the filter's reach of either end it is continued with the growth
+    seen between the two halves of the record, at most the total power there.
+    """
+    from scipy.signal import oaconvolve
+
+    half = _FIR_HALF_OUTPUT_SAMPLES
+    starts = np.arange(0, len(y), factor)
+    counts = np.minimum(len(y) - starts, factor)
+    mean = lambda x: np.add.reduceat(np.abs(x) ** 2, starts) / counts
+    total = mean(y)
+    if len(total) < 2 * half + 4:
+        return total
+    power = mean(y - oaconvolve(y, _fold_taps(factor), mode="same"))
+    inner = power[half:len(total) - half - 1]
+    middle = len(inner) // 2
+    early, late = float(inner[:middle].max()), float(inner[middle:].max())
+    if early > 0:
+        early *= max(early / max(late, 1e-300), 1.0) ** min(half / middle, 2.0)
+    power[:half] = np.minimum(total[:half], early)
+    power[len(total) - half - 1:] = np.minimum(total[len(total) - half - 1:], late)
+    return power
+
+
+def _band_leak(y: np.ndarray, factors, pencil_parameter: float) -> float:
+    """Bound on the pencil's Frobenius norm of what the stages fold into the band.
+
+    Each stage passes at most its stopband gain times the largest amplitude,
+    within the filter's reach, of the content that folds. Content the stage
+    keeps below the output's Nyquist rate stays a mode of its own and sets no bound.
+    """
+    from scipy.ndimage import maximum_filter1d
+
+    if not factors:
+        return 0.0
+    half = _FIR_HALF_OUTPUT_SAMPLES
+    leak = np.zeros(len(y))
+    for q in factors:
+        starts = np.arange(0, len(y), q)
+        passed = np.sqrt(np.add.reduceat(leak ** 2, starts) / np.minimum(len(y) - starts, q))
+        leak = maximum_filter1d(passed + _BAND_LEAK * np.sqrt(_folding_power(y, q)), 2 * half + 1)[half:-half]
+        y = _band_decimate(y, q)[half:-half]
+    columns = _pencil_columns(len(leak), pencil_parameter)
+    rows = np.convolve(leak ** 2, np.ones(columns), "valid")[:len(leak) - columns]
+    return float(np.sqrt(rows.sum()))
 
 
 NOISE_BLOCK_SAMPLES = 2048
@@ -194,8 +275,12 @@ def _channel_divisors(Yd: np.ndarray, rms: np.ndarray, columns: int,
 
 
 def _pencil(Yd: np.ndarray, sv_rel: float, unit_tol: float, *,
-            pencil_parameter: float, max_rank=None, svd="full", fits=None):
-    """Side-by-side stacked matrix pencil on ``Yd (Nd, C)``."""
+            pencil_parameter: float, max_rank=None, svd="full", fits=None, leak: float = 0.0):
+    """Side-by-side stacked matrix pencil on ``Yd (Nd, C)``.
+
+    ``leak`` is the norm below which a singular value cannot be told from
+    content folded into the band; with nothing above it no pole is returned.
+    """
     from numpy.lib.stride_tricks import sliding_window_view
 
     Nd, C = Yd.shape
@@ -230,7 +315,11 @@ def _pencil(Yd: np.ndarray, sv_rel: float, unit_tol: float, *,
         U, sv, Vh = np.linalg.svd(Y0, full_matrices=False)
     if not sv[0] > 0:
         raise ValueError("the stacked Hankel matrix of the window is zero")
-    rank = max(int(np.sum(sv > sv_rel * sv[0])), 1)
+    rank = int(np.sum(sv > max(sv_rel * sv[0], leak / float(np.min(divisors)))))
+    if not rank and leak > 0:
+        none = np.zeros(0, dtype=np.complex128)
+        return none, 0, none, 0, sv
+    rank = max(rank, 1)
     if max_rank is not None:
         rank = min(rank, max_rank)
     Ur, sr, Vr = U[:, :rank], sv[:rank], Vh[:rank].conj().T

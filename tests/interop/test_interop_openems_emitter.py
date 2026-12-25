@@ -137,7 +137,8 @@ def test_mesh_span_reproduces_rfx_grid_shape(cpml_layers, boundary):
                  impedance=50.0, waveform=_PULSE)
 
     plan = plan_openems_projection(design_to_dict(sim))
-    assert plan.grid_shape == sim._build_grid().shape
+    walls = [plan.boundary[2 * a:2 * a + 2].count("PMC") for a in range(3)]
+    assert plan.grid_shape == tuple(n + w for n, w in zip(sim._build_grid().shape, walls))
 
 
 def test_mesh_extends_outside_the_user_domain_by_the_pads():
@@ -1033,3 +1034,26 @@ def test_msl_width_parameter_changes_only_propagation_span():
         assert b.stop_mm[0] - b.start_mm[0] == pytest.approx(sign * 7 * _THRU_DX / UNIT_M)
         assert a.start_mm[1:] == b.start_mm[1:]
         assert a.stop_mm[1:] == b.stop_mm[1:]
+
+
+@pytest.mark.parametrize("axis", [0, 1, 2])
+@pytest.mark.parametrize("inside", [0.0, 0.45])
+def test_port_at_a_high_wall_is_written_on_the_edge_rfx_drives(axis, inside):
+    """Seven cells between electric walls: rfx drives the last cell for a port placed on the high wall."""
+    from rfx._internal._grid_metric import field_index
+
+    def plan(cells):
+        sim = Simulation(freq_max=10e9, domain=(0.007,) * 3, boundary="pec", dx=1e-3)
+        position = [0.003] * 3
+        position[axis] = cells * 1e-3
+        component = ("ex", "ey", "ez")[axis]
+        sim.add_port(tuple(position), component, impedance=50.0, waveform=GaussianPulse(f0=5e9, bandwidth=0.8))
+        plan = plan_openems_projection(design_to_dict(sim))
+        (port,), grid = plan.ports, sim._build_grid()
+        assert port.start_mm[axis] == pytest.approx(field_index(grid, position, component)[axis])
+        assert tuple(len(plan.mesh_lines_mm[a]) for a in "xyz") == grid.shape
+        return port
+
+    at_wall, last_cell, low = plan(7 - inside), plan(6), plan(0)
+    assert (at_wall.start_mm, at_wall.stop_mm) == (last_cell.start_mm, last_cell.stop_mm)
+    assert (low.start_mm[axis], low.stop_mm[axis]) == pytest.approx((0.0, 1.0))

@@ -421,6 +421,7 @@ def test_port_layout_fraction_gap(face):
         proxy.position_to_index=grid.position_to_index
         proxy.is_constant=grid.is_constant
         proxy.cells=grid.cells
+        proxy.node_of=grid.node_of
         realized=coax_port_layout(proxy,sim._coaxial_ports[0],absorber_pads=pads,freq_max=sim._freq_max)
         far=grid.shape[2]-grid.pad_z_hi-2 if face=='top' else grid.pad_z_lo+1
         direction=1 if face=='top' else -1

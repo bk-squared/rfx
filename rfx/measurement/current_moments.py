@@ -1111,26 +1111,17 @@ def refuse_current_the_monitor_cannot_see(sim, grid, monitor, *,
                 region[i0:i1, j0:j1, k0:k1] = True
                 check(_cells_to_edges(region, periodic, high_wall=high_wall), what)
 
-    if nonuniform:
-        from rfx.model.graded_grid import position_to_index as _index
-    else:
-        def _index(g, pos):
-            return g.position_to_index(pos)
+    from rfx.sources.sources import _wire_port_cells, wire_port_from_entry
     fed = [np.zeros(tuple(int(v) for v in grid.shape), bool) for _ in range(3)]
     for pe in list(getattr(sim, "_ports", ()) or ()):
         c = "xyz".index(str(pe.component)[-1])
-        start = (_index(grid, tuple(pe.position)) if pe.extent is not None else
-                 field_index(grid, tuple(pe.position), pe.component))
-        stop = start
-        if getattr(pe, "extent", None) is not None:
-            end = list(pe.position)
-            end[c] = end[c] + float(pe.extent)
-            from rfx._internal._periodic import interval_indices
-            start, stop = interval_indices(grid, tuple(pe.position), tuple(end))
-        idx = list(start)
-        for n in range(start[c], max(stop[c], start[c] + 1)):
-            idx[c] = n
-            fed[c][tuple(idx)] = True
+        driven = (_wire_port_cells(grid, wire_port_from_entry(pe)) if pe.extent is not None else
+                  [field_index(grid, tuple(pe.position), pe.component)])
+        if pe.extent is not None and pe.radius is not None:
+            driven = driven + [tuple(v + s * (a == t) for a, v in enumerate(edge))
+                               for edge in driven for t in range(3) if t != c for s in (-1, 1)]
+        for edge in driven:
+            fed[c][tuple(edge)] = True
     for spec_rlc in list(getattr(sim, "_lumped_rlc", ()) or ()):
         c = "xyz".index(str(spec_rlc.component)[-1])
         fed[c][tuple(field_index(grid, tuple(spec_rlc.position), spec_rlc.component))] = True

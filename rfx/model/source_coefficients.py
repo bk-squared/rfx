@@ -28,12 +28,14 @@ from rfx.grid import Grid
 from rfx.model.graded_grid import NonUniformGrid, e_node_dual_spacing_at
 
 
-def drive_columns(eps, sigma, keep, cells, owned, samples, volumes, dt, *, cb=None, dtype=jnp.float32):
+def drive_columns(eps, sigma, keep, cells, owned, samples, volumes, dt, *, cb=None, sheet=None, dtype=jnp.float32):
     """Build graded increments from local realized edges in source order.
 
     Run eagerly (including eager vmap over ranks): compiling these products
     may replace division by a constant with reciprocal multiplication.
     ``cb`` supplies the unchanged ADE coefficients on dispersive edges.
+    ``sheet`` holds, per source, whether an impedance sheet steps the edge
+    and the sheet's own coefficient there.
     A None volume denotes an already resolved field increment.
     """
     import jax.numpy as jnp
@@ -50,6 +52,8 @@ def drive_columns(eps, sigma, keep, cells, owned, samples, volumes, dt, *, cb=No
                     jnp.where(owned[n], s + pole, 0.), dt)
             else:
                 coefficient = cb[n]
+            if sheet is not None:
+                coefficient = jnp.where(sheet[0][n], sheet[1][n], coefficient)
             if isinstance(volume, tuple) and len(volume) == 4:
                 scale = jnp.where(owned[n], coefficient * volume[2] * volume[3], 0.)
                 column = scale * samples[:, n]
@@ -132,8 +136,11 @@ def source_table(samples, kind=None, *, native="raw", coefficient=None, volume=1
 
 
 def uniform_source_table(grid, cell, component, waveform, n_steps, materials,
-                         kind=None, *, native="raw", periodic=(False,) * 3, dtype=None):
+                         kind=None, *, native="raw", periodic=None, dtype=None):
     """Uniform and sweep adapters share samples, edge reads and product order.
+
+    ``periodic=None`` takes the axes that the grid declares periodic, so an edge on the
+    cut of a periodic axis reads the cells on both of its sides.
 
     ``dtype=None`` takes the materials' dtype, because the frozen
     ``simulation.make_source``, ``make_j_source``, ``make_port_source`` and
@@ -152,8 +159,14 @@ def uniform_source_table(grid, cell, component, waveform, n_steps, materials,
         samples, kind, native=native,
         volume=_uniform_cell_volume(grid),
         coefficient=lambda: e_update_coefficient_at(
-            materials, cell, component, grid.dt, periodic,
+            materials, cell, component, grid.dt, periodic_flags(grid) if periodic is None else periodic,
             **electric_grid_kwargs(grid)))
+
+
+def periodic_flags(grid):
+    """Per axis, whether the grid declares it periodic."""
+    axes = getattr(grid, "periodic_axes", "")
+    return tuple(axis in axes for axis in "xyz")
 
 
 def vacuum_source_table(samples, kind, dt, volume):
@@ -274,6 +287,9 @@ def make_current_source(grid: NonUniformGrid, position_ijk: Sequence[int], compo
             materials, (i, j, k), component, grid.dt, periodic=tuple(a in grid.periodic_axes for a in "xyz"), host=True, grid=grid))
 
     waveform_out = waveform if any_traced or is_tracer(waveform) else np.array(waveform)
+    if amplitude_kind == "field":
+        from rfx._internal._uniform_specs import FieldSourceSpec
+        return FieldSourceSpec(i, j, k, component, waveform_out)
     return (i, j, k, component, waveform_out)
 
 
@@ -391,22 +407,26 @@ def upml_active(sim, grid):
     return sim._boundary == "upml" and grid.cpml_layers > 0
 
 
-def drive_materials(materials, sim, grid):
+def drive_materials(materials, sim, grid, sheet=None):
     """The materials a drive or element reads its edge coefficient from.
 
     Under UPML the step's E coefficient is the UPML form on every edge, so
     the readers take that branch (``source_upml``), with the attached
-    tensor's float32 diagonal when there is one. Elsewhere the materials
-    are returned unchanged.
+    tensor's float32 diagonal when there is one. ``sheet`` is the run's
+    impedance-sheet operator: its edges are stepped by the sheet's law, and
+    the readers take the coefficient from there. Elsewhere the materials are
+    returned unchanged.
     """
+    from rfx.model.materials import with_sheet_law
+    materials = with_sheet_law(materials, sheet)
     if not upml_active(sim, grid):
         return materials
     return materials._replace(components=replace(
         materials.components, source_upml=True))
 
 
-def resolve_run_sources(queue, materials, sim, grid):
-    """Resolve after all stamps and after the run's tensor operands are attached."""
+def resolve_run_sources(queue, materials, sim, grid, sheet=None):
+    """Resolve after all stamps, and after the run's tensor operands and sheet operator are known."""
     upml = upml_active(sim, grid)
     undriven = set()
     if upml:
@@ -432,7 +452,7 @@ def resolve_run_sources(queue, materials, sim, grid):
             position["xyz".index(port.axis)] = port.position
             _refuse_pad_edge(grid, grid.position_to_index(tuple(position)),
                              f"floquet_port[{n}]")
-    sources = queue.resolve(drive_materials(materials, sim, grid))
+    sources = queue.resolve(drive_materials(materials, sim, grid, sheet))
     if upml:
         for source in sources:
             cell = (int(source.i), int(source.j), int(source.k))

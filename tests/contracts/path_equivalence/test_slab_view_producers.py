@@ -478,19 +478,18 @@ def test_view_without_local_conductors_keeps_shape_dtype_and_container():
 
 
 def test_view_cuts_sheet_metadata():
+    """The slab slices PEC ownership while the f0 solve cuts its weighted coefficients separately."""
     import rfx.boundaries.pec as pec
     scene = SCENES["material_seam"]
     view = slab_views(scene.grid, 3)[1]
     sheet = _conductors(scene)[0][0]
     sheet = replace(sheet, unwrapped_footprint=sheet.footprint,
-                    end_rows=(np.arange(view.nx) % 2 == 0, None, None),
                     drawn=((.001, .017, 1e-9), (.001, .002, 1e-9), None))
     end = min(view.hi + 1, view.nx)
     cut, = pec._slab_sheets([sheet], view, end)
     assert cut.drawn is sheet.drawn
     for name in ("footprint", "unwrapped_footprint"):
         np.testing.assert_array_equal(getattr(cut, name), getattr(sheet, name)[view.lo:end])
-    np.testing.assert_array_equal(cut.end_rows[0], sheet.end_rows[0][view.lo:end])
     whole = realized_pec_edge_masks(None, [sheet])
     local = realized_pec_edge_masks(None, [sheet], view=view)
     for w, m in zip(whole, local):

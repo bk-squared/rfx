@@ -291,7 +291,9 @@ def refuse_unsupported_distributed_features(sim, *, lane, bloch=None, diagnostic
 
 def run_distributed(sim, *, diagnostics=(), n_steps, devices=None, exchange_interval=1, lane='run_distributed',
                     _source_port_indices=None, _record_probes=None, preflight=None, assembly=None,
-                    snapshot=None, _record_vref=True, s_param_freqs=None, compute_s_params=False, **kwargs):
+                    eps_override=None, sigma_override=None, pec_mask_override=None,
+                    pec_occupancy_override=None, snapshot=None, _record_vref=True,
+                    s_param_freqs=None, compute_s_params=False, **kwargs):
     """Run FDTD simulation distributed across multiple devices.
 
     Uses 1D slab decomposition along the x-axis.  Supports PEC and
@@ -407,6 +409,26 @@ def run_distributed(sim, *, diagnostics=(), n_steps, devices=None, exchange_inte
                                    geometry_masks=_geometry_masks, assembly_entries=_assembly_entries)
     )
     del _assembly_rest
+    from rfx.model.overrides import apply_material_overrides
+    from rfx.runners._admission import merge_forward_pec_mask
+    overrides = dict(eps_r=eps_override, sigma=sigma_override,
+                     pec_mask=pec_mask_override, pec_occupancy=pec_occupancy_override)
+    for name, value in overrides.items():
+        if value is not None and np.shape(value) != grid.shape:
+            keyword = "eps" if name == "eps_r" else name
+            raise ValueError(f"{keyword}_override has shape {np.shape(value)}, expected {grid.shape}")
+    if pec_occupancy_override is not None:
+        from rfx.materials.thin_conductor import refuse_f0_sheets
+        from rfx.errors import RfxUnsupported
+        if sim._pec_occupancy_model == "kottke":
+            raise RfxUnsupported("pec_occupancy_model='kottke' with pec_occupancy_override "
+                                 "requires single-device uniform forward(). Use edge_keep on several devices.")
+        refuse_f0_sheets(sim._thin_conductors, "uniform multi-device pec_occupancy_override")
+    drawn_eps = base_materials.eps_r if sim._msl_ports else None
+    base_materials = apply_material_overrides(base_materials,
+        eps_override=eps_override, sigma_override=sigma_override,
+        judge=(lorentz_spec, grid, debye_spec), in_program=n_devices < 2)
+    pec_mask = merge_forward_pec_mask(sim, pec_mask, pec_mask_override)
     conductors = kernel_conductors(sim, grid, base_materials, pec_mask,
         _d_pec_sheets, _d_pec_wires, periodic=sim._periodic_flags(), root=conductors,
         sheet_specs=conductors.sheet_impedance)
@@ -433,7 +455,7 @@ def run_distributed(sim, *, diagnostics=(), n_steps, devices=None, exchange_inte
     mesh = _make_mesh(devices)
 
     from rfx.measurement.prepared import attach_measurement
-    attach_measurement(sim, conductors, n_steps=n_steps, path=lane,
+    attach_measurement(sim, conductors, n_steps=n_steps, path=lane, overrides=overrides,
                        frequencies=s_param_freqs if compute_s_params else None)
     from rfx._internal._grid_metric import field_index
     preparation = getattr(sim, "_terminal_preparation", None)
@@ -495,11 +517,9 @@ def run_distributed(sim, *, diagnostics=(), n_steps, devices=None, exchange_inte
                               amplitude_kind=pe.amplitude_kind)
     if sim._msl_ports:
         from rfx.model.msl_stamp import realize_msl_ports
-        from rfx.model.conductors import drawn_launch_eps
         forward_msl = lane == "fwd_distributed"
         msl = realize_msl_ports(sim, grid, materials, conductors,
-            eps_source=(drawn_launch_eps(sim, grid, base_materials)
-                        if forward_msl else materials.eps_r), stamp_drive_materials=None,
+            eps_source=drawn_eps if forward_msl else materials.eps_r, stamp_drive_materials=None,
             edge_release="forward_uniform" if forward_msl else "run", eigenmode=lane,
             geometry_edges=msl_geometry_edges, sources=sources, n_steps=n_steps)
         materials, conductors = msl.materials, msl.conductors
@@ -510,8 +530,15 @@ def run_distributed(sim, *, diagnostics=(), n_steps, devices=None, exchange_inte
     else:
         probes.extend(_record_probes)
 
-    rlc_metas = slab_lumped.metadata(sim, grid, materials,
-                                     pec_edges=conductors.pec_edges, uniform=True)
+    if pec_occupancy_override is not None:
+        from rfx.model.conductors import prepare_port_occupancy
+        conductors, pec_occupancy_override = prepare_port_occupancy(
+            conductors, (), pec_occupancy_override, None, sim=sim, occupancy_mesh=mesh)
+        diagnostics = merge_diagnostics(diagnostics, conductors.design_findings)
+    from rfx.model.materials import with_sheet_law
+    sheet_impedance = conductors.sheet_context(conductors.pec_edges)
+    rlc_metas = slab_lumped.metadata(sim, grid, with_sheet_law(materials, sheet_impedance, grid),
+                                     debye_spec=debye_spec, pec_edges=conductors.pec_edges, uniform=True)
     from rfx.stepping.uniform_slab_ports import UniformPortPlan
     order = sorted(range(len(port_specs)), key=lambda k: port_specs[k][2] != 'wire')
     if compute_s_params and s_param_freqs is None:
@@ -530,6 +557,7 @@ def run_distributed(sim, *, diagnostics=(), n_steps, devices=None, exchange_inte
     drive_materials = dispersive_drive_model(materials, debye_spec, lorentz_spec, grid=grid,
         in_program=mesh.devices.size < 2,
         field_dtype=resolve_field_dtype(sim._precision) or jnp.float32)
+    drive_materials = with_sheet_law(drive_materials, sheet_impedance, grid)
     sources = sources.resolve(drive_materials)
     del wire_edges, drive_materials, msl_geometry_edges
 
@@ -538,7 +566,6 @@ def run_distributed(sim, *, diagnostics=(), n_steps, devices=None, exchange_inte
     from rfx.stepping import prepared as prepared_step
     conductors = prepared_step.stage(conductors, grid=grid, materials=materials)
     stepping_product = conductors
-    sheet_impedance = conductors.sheet_context(conductors.pec_edges)
     conductors, geometry_record = at_kernel(sim, conductors, lane="run_distributed",
         pec_edges=conductors.pec_edges, sheet_operator=sheet_impedance)
     pec_edges = conductors.pec_edges
@@ -549,8 +576,9 @@ def run_distributed(sim, *, diagnostics=(), n_steps, devices=None, exchange_inte
         validate_realized_vacuum_boundary(
             sim, grid, materials, box_bounds(grid.shape, grid.cpml_layers, sim._tfsf.margin),
             pec_edge_masks=pec_edges, debye_spec=debye_spec, lorentz_spec=lorentz_spec,
+            extra_masks=(pec_occupancy_override,),
             rlc_indices=((m.i, m.j, m.k) for m in rlc_metas))
-    del conductors, base_materials
+    del conductors, base_materials, drawn_eps
 
     from rfx.runners._distributed_records import SlabRecords
     from rfx.measurement.prepared import finish_measurement
@@ -572,14 +600,14 @@ def run_distributed(sim, *, diagnostics=(), n_steps, devices=None, exchange_inte
         freqs=declared_read_bins(sim, port_freqs if compute_s_params else None), debye=debye_spec, lorentz=lorentz_spec)
     del echo_materials
     del materials, pec_edges, pec_mask, pec_shapes, debye_spec, lorentz_spec
-    records = SlabRecords(sim, grid, nx_per, mesh, jnp.float32, n_steps, snapshot)
+    records = SlabRecords(sim, grid, nx_per, mesh, jnp.float32, n_steps, snapshot, overrides=overrides)
     finish_measurement(stepping_product)
     final_carry, probe_ts, final_state_sharded, records = prepared_step.advance(
         stepping_product, run_wrapped_uniform, sources, probes, layout, mesh, records,
         _operand_layout="wrapped_uniform_slab", n_steps=n_steps,
         boundary=sim._boundary, dispersion=dispersion, port_plan=ports,
         record_vref=_record_vref, tfsf=tfsf, exchange_interval=exchange_interval,
-        rlc_metas=rlc_metas, sheet_impedance=sheet_impedance)
+        rlc_metas=rlc_metas, sheet_impedance=sheet_impedance, occupancy=pec_occupancy_override)
 
     if multi_process:
         from jax.experimental import multihost_utils

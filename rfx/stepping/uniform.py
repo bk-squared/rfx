@@ -25,6 +25,7 @@ from rfx.boundaries.pec import (
     apply_edge_keep,
     apply_pec_occupancy_box,
 )
+from rfx.materials.debye import close_debye_polarization
 from rfx.probes import probes as observers
 from .sequence import HookPoint, Kernel, compose
 
@@ -54,10 +55,10 @@ class UniformFrame:
     mag_src_vals: jax.Array
     cm_new: Any = None
     cpml_new: Any = None
-    debye_new: Any = None
     design_record: Any = None
     e_prev_kerr: Any = None
     e_prev_sheet: Any = None
+    e_added: Any = None
     e_prev_slab: Any = None
     extras: Any = None
     lorentz_new: Any = None
@@ -117,6 +118,7 @@ def make_uniform_step(
     materials = ctx.materials
     dt = ctx.dt
     dx = ctx.dx
+    curl_dx = invariants.get("curl_dx", dx)
     periodic = ctx.periodic
     from rfx.core.jax_utils import is_tracer
     bloch_args = (dict(bloch=None, bloch_operand=ctx.bloch)
@@ -151,8 +153,9 @@ def make_uniform_step(
 
     if ctx.use_sheet_impedance:
         from rfx.stepping.conductors import (
-            apply_sheet_impedance_e as _apply_sheet_e,
+            added_e as _added_e, apply_sheet_impedance_e as _apply_sheet_e, sheet_takes_added,
         )
+    _sheet_takes_added = ctx.use_sheet_impedance and sheet_takes_added(_sheet_coeffs)
 
     if ctx.use_current_moments:
         from rfx.current_moments import slab_e_snapshot as _slab_e_snapshot
@@ -180,7 +183,7 @@ def make_uniform_step(
             if ctx.use_upml:
                 frame.st = ctx.apply_upml_h(frame.st, ctx.upml_coeffs, periodic=periodic)
             else:
-                frame.st = update_h(frame.st, materials, dt, dx, periodic=periodic,
+                frame.st = update_h(frame.st, materials, dt, curl_dx, periodic=periodic,
                     high_wall=high_wall, stencil_order=ctx.stencil_order, **bloch_args,
                     magnetic_factors=invariants["magnetic_factors"],
                     h_row_factors=invariants["h_row_factors"])
@@ -242,14 +245,13 @@ def make_uniform_step(
                     raise ValueError("boundary='upml' does not yet support dispersion")
                 frame.st = ctx.apply_upml_e(frame.st, ctx.upml_coeffs, periodic=periodic,
                                       boundary=ctx.curl_boundary)
-                frame.debye_new = None
                 frame.lorentz_new = None
             else:
-                frame.st, frame.debye_new, frame.lorentz_new = _update_e_with_optional_dispersion(
+                frame.st, _, frame.lorentz_new = _update_e_with_optional_dispersion(
                     frame.st,
                     materials,
                     dt,
-                    dx,
+                    curl_dx,
                     debye=(ctx.debye_coeffs, frame.carry["debye"]) if ctx.use_debye else None,
                     lorentz=(ctx.lorentz_coeffs, frame.carry["lorentz"]) if ctx.use_lorentz else None,
                     periodic=periodic,
@@ -281,6 +283,7 @@ def make_uniform_step(
     def e_boundary(frame: UniformFrame):
         """Apply incident E and the electric absorber, then solve the Kerr law for their sum."""
         if not ctx.use_fast_he:
+            updated = frame.st
             if ctx.use_tfsf:
                 frame.st = ctx.apply_tfsf_e(frame.st, ctx.tfsf_cfg, frame.tfsf_h_state, dx, dt)
             if ctx.use_waveguide_ports:
@@ -297,6 +300,8 @@ def make_uniform_step(
                         ctx.debye_coeffs if ctx.use_debye else None,
                         ctx.lorentz_coeffs if ctx.use_lorentz else None, dt),
                     boundary=ctx.curl_boundary)
+            if _sheet_takes_added:
+                frame.e_added = _added_e(updated, frame.st)
             if ctx.use_kerr:
                 frame.st = ctx.apply_kerr_ade(frame.st, frame.e_prev_kerr, ctx.kerr_chi3, materials.eps_r)
 
@@ -328,7 +333,7 @@ def make_uniform_step(
                     ctx.design_occupancy.keep)
 
     def constitutive(frame: UniformFrame):
-        """Apply sheets, then domain faces, then lumped constitutive laws."""
+        """Apply sheets, then domain faces."""
         if not ctx.use_fast_he:
             if ctx.use_sheet_impedance:
                 frame.st = apply_pec_faces(frame.st, ctx.wall_loss_faces)
@@ -340,7 +345,7 @@ def make_uniform_step(
                     ctx.stencil_order, ctx.bloch, boundary=ctx.curl_boundary)
                 frame.st = _apply_sheet_e(
                     frame.st, frame.e_prev_sheet, _curls, ctx.sheet_impedance,
-                    _sheet_coeffs)
+                    _sheet_coeffs, frame.e_added)
 
             if ctx.use_pec_faces:
                 if slab:
@@ -349,10 +354,6 @@ def make_uniform_step(
                 else:
                     frame.st = apply_pec_faces(frame.st, ctx.pec_faces_frozen,
                                                normal_ghost_faces=ctx.wall_loss_faces, **pad_frame)
-
-        if ctx.use_lumped_rlc:
-            frame.st, frame.new_rlc_states = ctx.update_rlc_elements(
-                frame.st, frame.carry["rlc_states"], ctx.rlc_meta, frame.rlc_e_prev)
 
     def before_sources(frame: UniformFrame):
         """Sample drive references before electric source injection."""
@@ -376,26 +377,14 @@ def make_uniform_step(
                 frame.new_lumped_refs.append(_ref_dft_update_compensated(
                     accs[2], comps[2], v_ref_l, frame.step_idx, lp_meta.freqs, dt))
 
-        if ctx.use_wire_refplanes:
-            from rfx.probes.refplane import wire_refplane_step_vi
-            frame.new_refplane_accs, frame.new_refplane_comps = [], []
-            frame.refplane_samples = []
-            for accs, comps, rp_meta in zip(frame.carry["wire_refplane_accs"],
-                    frame.carry["_wire_refplane_comp"], ctx.wire_refplane_meta):
-                values = wire_refplane_step_vi(view(frame.st), rp_meta, dx)
-                frame.refplane_samples.append(jnp.stack(values))
-                totals, comps = _refplane_dft_update_compensated(
-                    accs, comps, values, frame.step_idx, rp_meta.freqs, dt)
-                frame.new_refplane_accs.append(totals)
-                frame.new_refplane_comps.append(comps)
-
     kerr_drive_nodes = None
     if ctx.use_kerr and drives is not None and drives.nodes:
         from rfx.stepping.kerr import apply_at_nodes, drive_nodes
         kerr_drive_nodes = drive_nodes(drives)
 
     def sources(frame: UniformFrame):
-        """Inject the realized electric drives into E, through the Kerr law where the node has one."""
+        """Inject the electric drives into E, through the Kerr law where the node has one, then solve the lumped
+        elements: an element's voltage holds the field that the step ends with, its edge's own drive included."""
         if drives is not None:
             inject = ctx.electric_injector or core_drives.inject_drives
             before = frame.st
@@ -403,6 +392,9 @@ def make_uniform_step(
             if kerr_drive_nodes is not None:
                 frame.st = apply_at_nodes(ctx.apply_kerr_ade, frame.st, before, ctx.kerr_chi3,
                                           materials.eps_r, kerr_drive_nodes)
+        if ctx.use_lumped_rlc:
+            frame.st, frame.new_rlc_states = ctx.update_rlc_elements(
+                frame.st, frame.carry["rlc_states"], ctx.rlc_meta, frame.rlc_e_prev)
 
     from rfx.measurement.projector import port_table, project
     from rfx.measurement.time_records import uniform_specs
@@ -416,6 +408,19 @@ def make_uniform_step(
     def after_sources(frame: UniformFrame):
         """Read the completed physical fields for ports and observers."""
         st = view(frame.st)
+        if ctx.use_wire_refplanes:
+            from rfx.probes.refplane import wire_refplane_step_vi
+            frame.new_refplane_accs, frame.new_refplane_comps = [], []
+            frame.refplane_samples = []
+            for accs, comps, rp_meta in zip(frame.carry["wire_refplane_accs"],
+                    frame.carry["_wire_refplane_comp"], ctx.wire_refplane_meta):
+                values = wire_refplane_step_vi(st, rp_meta, dx)
+                frame.refplane_samples.append(jnp.stack(values))
+                totals, comps = _refplane_dft_update_compensated(
+                    accs, comps, values, frame.step_idx, rp_meta.freqs, dt)
+                frame.new_refplane_accs.append(totals)
+                frame.new_refplane_comps.append(comps)
+
         frame.port_samples = []
         if port_specs:
             dtype = st.ex.dtype
@@ -538,7 +543,8 @@ def make_uniform_step(
         if ctx.use_cpml:
             new_carry["cpml"] = frame.cpml_new
         if ctx.use_debye:
-            new_carry["debye"] = frame.debye_new
+            new_carry["debye"] = close_debye_polarization(
+                ctx.debye_coeffs, frame.carry["debye"], frame.carry["fdtd"], frame.st)
         if ctx.use_lorentz:
             new_carry["lorentz"] = frame.lorentz_new
         if ctx.use_tfsf:
@@ -572,7 +578,7 @@ def make_uniform_step(
     attachments = {
         HookPoint.AFTER_H: (magnetic_drives,) if mag_drives is not None else (),
         HookPoint.AFTER_E_UPDATE: (design,) if design_hook is not None else (),
-        HookPoint.BEFORE_SOURCES: ((before_sources,) if (port_specs or ctx.use_wire_refplanes) else ()),
+        HookPoint.BEFORE_SOURCES: ((before_sources,) if port_specs else ()),
         HookPoint.AFTER_SOURCES: () if slab else (after_sources,),
         HookPoint.STEP_END: (after_sources, step_end) if slab else (step_end,),
     }

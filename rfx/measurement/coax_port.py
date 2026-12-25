@@ -1,8 +1,9 @@
-"""Uniform coax voltage spectra, reference-plane reflection and record witnesses."""
+"""Coax voltage spectra, reference-plane reflection and record witnesses."""
 import jax
 import jax.numpy as jnp
 import numpy as np
 
+from rfx.model.coax_mesh import feed_mesh
 from rfx.measurement.dft import compensated_add
 
 
@@ -10,6 +11,7 @@ def port_owner(sim, grid, conductors, frequencies):
     from rfx.model.coax_line import coax_port_layout
     from .ports import coax_owner
     port = sim._coaxial_ports[0]
+    grid = feed_mesh(grid, port)
     refuse_bins_outside_band(frequencies, port.freq_min, sim._freq_max)
     release = getattr(conductors, 'coax_bore_release', None)
     layout = release.layout if release is not None else coax_port_layout(
@@ -18,7 +20,16 @@ def port_owner(sim, grid, conductors, frequencies):
     return coax_owner(grid, port_id=0, plane_indices=layout.plane_indices,
         center_xy=port.position[:2], pin_radius=port.pin_radius,
         outer_radius=port.outer_radius, frequencies=() if frequencies is None else frequencies,
-        reference_index=layout.reference_index, pec_cell_mask=conductors.pec_cells)
+        reference_index=layout.reference_index, pec_cell_mask=_line_metal(conductors))
+
+
+def _line_metal(conductors):
+    """The metal the voltage planes cross; traced user metal never enters the cleared bore."""
+    from rfx.core.jax_utils import is_tracer
+    if not is_tracer(conductors.pec_cells):
+        return conductors.pec_cells
+    return np.logical_or.reduce([np.asarray(e.cells, dtype=bool) for e in conductors.stamped_entities
+                                 if e.kind != 'material'])
 
 
 def init_coax_records(carry, plan, n_steps):
@@ -98,14 +109,16 @@ def port_result(sim, product, result):
     owner, = (o for o in plan.owners if o.kind == 'coax')
     if not len(owner.frequencies):
         return None, None, None
-    if result.coax_sparam_accs is None:
+    accs = result.get('coax_sparam_accs') if isinstance(result, dict) else result.coax_sparam_accs
+    if accs is None:
         raise ValueError('coax port has no in-scan voltage accumulators')
     z_tem = product.coax_bore_release.z_tem_ohm
-    s11, metadata = coax_port_s11(result.coax_sparam_accs, owner=owner,
+    s11, metadata = coax_port_s11(accs, owner=owner,
         z_tem_ohm=z_tem, impedance=sim._coaxial_ports[0].impedance,
         freq_min=sim._coaxial_ports[0].freq_min, freq_max=sim._freq_max)
+    grid = feed_mesh(product.grid, sim._coaxial_ports[0])
     metadata['voltage_node_positions_m'] = tuple(
-        tuple(product.grid.node_of(a, v) for a, v in enumerate((n.i, n.j, n.k)))
+        tuple(grid.node_of(a, v) for a, v in enumerate((n.i, n.j, n.k)))
         for channel in owner.channels for n in channel.nodes)
     return s11, owner.frequencies, {owner.id: metadata}
 
@@ -113,6 +126,7 @@ def port_result(sim, product, result):
 def declared_drive(sim, grid, port):
     from rfx.model.coax_line import coax_port_layout
     from rfx.sources.sources import GaussianPulse
+    grid = feed_mesh(grid, port)
     layout = coax_port_layout(grid, port, absorber_pads=tuple(getattr(grid, f'pad_{a}_{s}')
         for a in 'xyz' for s in ('lo', 'hi')), ntff=sim._ntff, freq_max=sim._freq_max)
     waveform = port.excitation or GaussianPulse(f0=sim._freq_max / 2, bandwidth=0.8)

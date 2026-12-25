@@ -50,7 +50,7 @@ before or after the driver call.
 
 Mesh reads resolve auto-configuration from the current static declaration.
 Export therefore records the same resolved dx/profile/domain before or after
-run or preflight. The resolution cache is derived state, never serialized.
+run or preflight, with an automatic dx as fitted to the walls and periods. The resolution cache is derived state, never serialized.
 
 Relationship to the other rfx setup serialisers
 -----------------------------------------------
@@ -109,8 +109,10 @@ from __future__ import annotations
 
 from rfx.sources.tfsf_discrete_plane_wave import document_fields
 
+import copy
 import dataclasses
 import json
+import warnings
 from typing import Any, NamedTuple
 
 import jax
@@ -764,6 +766,11 @@ _SOFT_SOURCE_PINNED_DEFAULTS: dict[str, Any] = {
 }
 
 
+def _default_port_order(soft: list, lumped: list) -> list[str]:
+    """The order a document means when it does not name one."""
+    return ["soft_sources"] * len(soft) + ["lumped_ports"] * len(lumped)
+
+
 def _dump_ports(sim: Any) -> tuple[list[dict], list[dict]]:
     """Split ``_ports`` into soft sources and lumped/wire ports.
 
@@ -1006,6 +1013,19 @@ def _dump_material_library(sim: Any) -> dict[str, Any]:
     return out
 
 
+def _solved_dx(sim: Any) -> float | None:
+    """The cell size of the solved grid; building it fits an automatic one."""
+    dx = sim._dx
+    if dx is not None and sim._declared_mesh["_dx"] is None:
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            try:
+                dx = float(copy.copy(sim)._build_realized_grid().dx)
+            except ValueError:
+                pass
+    return None if dx is None else check_number(dx, what="_dx")
+
+
 def design_to_dict(sim: Any) -> dict[str, Any]:
     """Serialise the complete design state of *sim* to a JSON-ready mapping.
 
@@ -1039,6 +1059,7 @@ def design_to_dict(sim: Any) -> dict[str, Any]:
     """
     refuse_unexported(sim, "design")
     soft_sources, lumped_ports = _dump_ports(sim)
+    port_order = ["soft_sources" if entry.impedance == 0.0 else "lumped_ports" for entry in sim._ports]
 
     ntff = None
     if sim._ntff is not None:
@@ -1103,7 +1124,7 @@ def design_to_dict(sim: Any) -> dict[str, Any]:
             "mode": check_text(sim._mode, what="_mode"),
         },
         "mesh": {
-            "dx": None if sim._dx is None else check_number(sim._dx, what="_dx"),
+            "dx": _solved_dx(sim),
             "dx_profile": (
                 None
                 if sim._dx_profile is None
@@ -1153,6 +1174,8 @@ def design_to_dict(sim: Any) -> dict[str, Any]:
         "excitations": {
             "soft_sources": soft_sources,
             "lumped_ports": lumped_ports,
+            **({} if port_order == _default_port_order(soft_sources, lumped_ports)
+               else {"port_and_source_order": port_order}),
             "msl_ports": _dump_list(
                 _ports_with_termination_indices(sim, _msl_ports_with_resolved_offsets(sim)),
                 _MSL_PORT_FIELDS,
@@ -1250,6 +1273,7 @@ _EXCITATION_KEYS = {
     "tfsf",
     "lumped_rlc",
 }
+_OPTIONAL_EXCITATION_KEYS = {"port_and_source_order"}
 
 _OBSERVABLE_KEYS = {"probes", "dft_planes", "flux_monitors", "ntff"}
 _OPTIONAL_OBSERVABLE_KEYS = {"current_moments"}
@@ -1368,7 +1392,10 @@ def simulation_from_design(document: Any) -> Any:
     )
 
     excitations = _section(document, "excitations", what="design document")
-    _require_exact_keys(excitations, _EXCITATION_KEYS, what="excitations")
+    _require_exact_keys(
+        excitations,
+        _EXCITATION_KEYS | (_OPTIONAL_EXCITATION_KEYS & set(excitations)),
+        what="excitations")
     _refuse_removed_coaxial_terminations(excitations)
 
     observables = _section(document, "observables", what="design document")
@@ -1490,37 +1517,44 @@ def simulation_from_design(document: Any) -> Any:
             terminates=_termination_inputs(sim, values["terminates"]),
         )
 
-    for index, payload in enumerate(
-        _entry_list(excitations, "soft_sources", what="excitations")
-    ):
-        values = _load_entry(
-            payload,
-            _SOFT_SOURCE_FIELDS,
-            what=f"excitations.soft_sources[{index}]",
-            defaults={"allow_in_absorber": False},
-        )
-        sim.add_source(
-            values["position"], values["component"], waveform=values["waveform"],
-            amplitude_kind=values["amplitude_kind"],
-            allow_in_absorber=values["allow_in_absorber"],
-        )
-        payload["amplitude_kind"] = sim._ports[-1].amplitude_kind
-
-    for index, payload in enumerate(
-        _entry_list(excitations, "lumped_ports", what="excitations")
-    ):
-        values = _load_entry(
-            payload,
-            _LUMPED_PORT_FIELDS,
-            what=f"excitations.lumped_ports[{index}]",
-            defaults={"radius": None, "allow_in_absorber": False},
-        )
-        values["terminates"] = _termination_inputs(sim, values["terminates"])
-        sim.add_port(
-            values.pop("position"),
-            values.pop("component"),
-            **values,
-        )
+    soft_sources = _entry_list(excitations, "soft_sources", what="excitations")
+    lumped_ports = _entry_list(excitations, "lumped_ports", what="excitations")
+    default_order = _default_port_order(soft_sources, lumped_ports)
+    port_order = excitations.get("port_and_source_order", default_order)
+    if not isinstance(port_order, (list, tuple)) or sorted(map(str, port_order)) != sorted(default_order):
+        raise _refuse(
+            "excitations.port_and_source_order must name 'soft_sources' "
+            f"{len(soft_sources)} times and 'lumped_ports' {len(lumped_ports)} times, "
+            f"in declaration order; got {port_order!r}")
+    remaining = {"soft_sources": enumerate(soft_sources), "lumped_ports": enumerate(lumped_ports)}
+    for family in port_order:
+        index, payload = next(remaining[family])
+        if family == "soft_sources":
+            values = _load_entry(
+                payload,
+                _SOFT_SOURCE_FIELDS,
+                what=f"excitations.soft_sources[{index}]",
+                defaults={"allow_in_absorber": False},
+            )
+            sim.add_source(
+                values["position"], values["component"], waveform=values["waveform"],
+                amplitude_kind=values["amplitude_kind"],
+                allow_in_absorber=values["allow_in_absorber"],
+            )
+            payload["amplitude_kind"] = sim._ports[-1].amplitude_kind
+        else:
+            values = _load_entry(
+                payload,
+                _LUMPED_PORT_FIELDS,
+                what=f"excitations.lumped_ports[{index}]",
+                defaults={"radius": None, "allow_in_absorber": False},
+            )
+            values["terminates"] = _termination_inputs(sim, values["terminates"])
+            sim.add_port(
+                values.pop("position"),
+                values.pop("component"),
+                **values,
+            )
 
     for index, payload in enumerate(
         _entry_list(excitations, "msl_ports", what="excitations")
@@ -1632,6 +1666,10 @@ def _assert_round_trip(sim: Any, document: dict) -> None:
                 {"allow_in_absorber": False, **entry}
                 for entry in document[section][family]
             ]
+    excitations = document["excitations"]
+    if excitations.get("port_and_source_order") == _default_port_order(
+            excitations["soft_sources"], excitations["lumped_ports"]):
+        del excitations["port_and_source_order"]
     document["excitations"]["coaxial_ports"] = [
         {**_COAXIAL_PORT_DEFAULTS, **entry}
         for entry in document["excitations"]["coaxial_ports"]

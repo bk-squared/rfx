@@ -45,7 +45,7 @@ sim = Simulation(
 | `cpml_layers` | Absorber thickness in cells (default 16). rfx adds the absorber **outside** `domain` on each CPML face, so the whole domain is interior. Keep sources and structures a few cells from its edge. |
 | `dx_profile`, `dy_profile`, `dz_profile` | Cell sizes along an axis, for a graded mesh. See [Non-Uniform Mesh](/rfx/model/domain-mesh/). |
 | `mode` | `"3d"` (default), `"2d_tmz"` (Ez, Hx, Hy) or `"2d_tez"` (Hz, Ex, Ey). |
-| `precision` | `"float32"` (default), `"float64"` (enable JAX x64 first) or `"mixed"` (float16 fields). Float64 runs on one device, on a uniform or graded mesh; mixed on a uniform mesh on one device. |
+| `precision` | `"float32"` (default), `"float64"` (enable JAX x64 first) or `"mixed"` (float16 fields). Float64 runs on one device on a uniform or graded mesh. Mixed supports ordinary runs and forward-mode derivatives on a uniform mesh on one device. Use `"float32"` for reverse mode. |
 | `pec_occupancy_model` | How a relaxed metal occupancy (`pec_occupancy_override` in `forward()`) enters the update. `"edge_keep"` (default) scales the E-edge update; `"kottke"` converts occupancy to an inverse-permittivity tensor on single-device uniform `forward()` and `topology_optimize()`. Graded `forward()` (including distributed) refuses `"kottke"` with an occupancy input. Uniform distributed `forward()` refuses occupancy overrides; `run()` has no occupancy input. |
 | `solver` | `"yee"` (default). `"adi"` was removed in 2.1 and is refused by name. |
 | `stencil_order` | `2` (default) or `4`. Order 4 only runs on a uniform, PEC or periodic, non-dispersive model. |
@@ -184,12 +184,16 @@ study, give the same physical record length on every mesh: the same `num_periods
 | `snapshot=SnapshotSpec(interval=10, components=("ez",), slice_axis=None, slice_index=None, start_step=0)` | Record global interval frames after `start_step`, with memory sized to the kept frames. See [Visualization & Result Analysis](/rfx/measure/plots-and-export/). |
 | `report_every=N` | Print progress (steps, rate, ETA) every N steps. Does not change the result. |
 | `subpixel_smoothing=True` | Smoothed permittivity at dielectric interfaces. Only the diagonal of the averaged tensor is kept, so a curved interface converges first order (measured: on graded meshes the three lowest modes of an εr 4 sphere in a PEC box converge at slopes 0.99–1.01, and an εr 38 cylinder's TE01δ resonance reads about 1 % high at 0.5 mm cells; records kept with the project). |
-| `subpixel_smoothing="full_tensor"` | The full averaged tensor, off-diagonal terms included: second order at a curved dielectric interface (measured on the same εr 4 sphere; not measured on high-contrast rods), on uniform and graded meshes, one device. It refuses some inputs that `True` runs on a uniform mesh (`boundary="upml"`, `compute_waveguide_s_matrix`, conformal PEC, a traced `eps_r`); see [Support](/rfx/support/). Keep lumped parts, ports and current sources two cells away from a curved dielectric surface with it (see [Known limitations](/rfx/support/known-limitations/)). |
+| `subpixel_smoothing="full_tensor"` | The full averaged tensor, off-diagonal terms included: second order at a curved dielectric interface (measured on the same εr 4 sphere; not measured on high-contrast rods), on uniform and graded meshes, one device. It refuses some inputs that `True` runs on a uniform mesh (`boundary="upml"`, `compute_waveguide_s_matrix`, conformal PEC, a traced `eps_r`); see [Support](/rfx/support/). |
 | `subpixel_smoothing="kottke_pec"` | Experimental. Also smooths metal faces, but it is not recommended for metal: on every measured case with a metal face off the grid it was farther from the reference than the staircase. A run that uses it with a PEC volume warns. It requires a uniform mesh, also for lumped and wire S scans. For curved metal use `conformal_pec=True`. |
 | `conformal_pec=True` | Cut-cell updates at curved metal: each cut edge and face uses its PEC-free length and area. On a PEC sphere it is closer to Mie than the staircase, but the error falls only first order with the cell size, and every run with it warns. Judge a curved body by a mesh series. |
 | `ringdown=RingdownSpec(...)` | Complete a wire port's S-parameters, or the spectra of field probes, when the record was cut while the structure still rings. See below. |
 | `devices=[...]` | Run across several devices (x-slab decomposition). `exchange_interval` must stay 1. |
 | `skip_preflight=True` | Skip preflight, its errors included, for both `run()` and `forward()`. Refusals outside preflight still apply, such as those about the realized geometry and those of inputs the solver path does not implement; `snap='declared'` warns on geometry size misses. |
+
+All smoothing modes average only permittivity. For `mu_r != 1`, place the
+magnetic body and any inclusion cutting it on grid-aligned `Box` faces.
+Otherwise use `subpixel_smoothing=False` on `run()` and `forward()`.
 
 A run argument that the selected solver path does not implement **raises
 before the first step**, for example a positive snapshot `start_step` on several devices. The one exception is `report_every`, which only prints
@@ -247,9 +251,13 @@ bound, and `until_identified=True` is refused with it
 `forward()` runs the same physics with only the outputs a loss function needs,
 so it can sit inside `jax.grad`, `jax.value_and_grad` or `jax.jit`. It
 returns a `ForwardResult` with `time_series`, `s_params`/`freqs` (with `port_s11_freqs=`,
-the lumped/wire S-matrix of shape (ports, ports, frequencies), with the driven
-port's column filled and the others NaN), `ntff_data`, `dft_planes`, `grid`
-and `dt`.
+the lumped/wire S-matrix of shape (ports, ports, frequencies)), `ntff_data`,
+`dft_planes`, `grid` and `dt`. On a graded mesh, an explicit multi-port
+request without ringdown drives each port separately, including those with
+`excite=False`. Both matrix axes list wire ports first, then lumped ports,
+in declaration order within each family. The main record keeps the original
+drive flags. Uniform forward fills the driven column and leaves the other
+columns NaN.
 
 ```text
 forward(*, eps_override=None, sigma_override=None, mu_r_override=None,
@@ -400,8 +408,9 @@ results); `conductor_mask`.
 
 ## Limits
 
-- A graded mesh accepts fewer features than a uniform one. Coaxial ports,
-  UPML and Floquet ports require a uniform mesh and one device. See [Support](/rfx/support/).
+- A graded mesh accepts fewer features than a uniform one. UPML and Floquet
+  ports require a uniform mesh and one device. A coaxial port requires one device
+  and uniform cells throughout its feed. See [Support](/rfx/support/).
 - `add_refinement` is refused by default (`validation="production"`); with
   `validation="research"` only `run()` on a uniform mesh accepts it, with a
   warning. `forward()`, `optimize()` and `topology_optimize()` refuse a refined

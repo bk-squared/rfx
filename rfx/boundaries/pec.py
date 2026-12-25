@@ -228,7 +228,6 @@ class SheetSpec:
     footprint: object
     name: str | None = None
     unwrapped_footprint: object | None = None
-    end_rows: tuple = (None, None, None)
     drawn: tuple | None = None
     edge_u: np.ndarray | None = None
     edge_v: np.ndarray | None = None
@@ -790,9 +789,7 @@ def _slab_sheets(sheets, view, end):
             unwrapped_footprint=(None if sheet.unwrapped_footprint is None
                 else sheet.unwrapped_footprint.slab(view.lo, end)
                 if isinstance(sheet.unwrapped_footprint, SheetFootprint)
-                else sheet.unwrapped_footprint[view.lo:end]),
-            end_rows=(None if sheet.end_rows[0] is None
-                      else sheet.end_rows[0][view.lo:end],) + sheet.end_rows[1:]))
+                else sheet.unwrapped_footprint[view.lo:end])))
     return cut
 
 
@@ -1189,8 +1186,9 @@ def apply_pec_occupancy(state, pec_occupancy, periodic=(False, False, False),
     """Differentiable PEC: relaxed occupancy on the §1.2 incident rule (§1.6).
 
     ``pec_occupancy`` is a float CELL field in ``[0, 1]``.  Each E component
-    is scaled by ``1 - M`` with ``M`` the noisy-OR of its four incident
-    cells, ``M = 1 - Π(1 - o_c)``, under the same shifts as the hard
+    is scaled by the product ``Π(1 - o_c)`` over its four incident cells,
+    formed directly (``1 - M`` loses it to rounding near full occupancy),
+    under the same shifts as the hard
     rule — so at binary occupancy this is bit-identical to
     :func:`apply_pec_mask` (pinned on a battery that includes bodies on
     faces 0 and n-1 of a non-periodic axis and the periodic seam).  Sheets
@@ -1198,20 +1196,11 @@ def apply_pec_occupancy(state, pec_occupancy, periodic=(False, False, False),
     :func:`realized_pec_edge_masks`) OR'd in; a sheet's plane is not a
     traced quantity.
     """
-    from rfx.model.occupancy import clip_occupancy
+    from rfx.model.occupancy import _edge_factors
 
-    occ = clip_occupancy(pec_occupancy.astype(state.ex.dtype))
-    m_ex, m_ey, m_ez = _volume_occupancy_masks(occ, periodic)
-    if sheet_edge_masks is not None:
-        sx, sy, sz = sheet_edge_masks
-        m_ex = jnp.maximum(m_ex, sx.astype(m_ex.dtype))
-        m_ey = jnp.maximum(m_ey, sy.astype(m_ey.dtype))
-        m_ez = jnp.maximum(m_ez, sz.astype(m_ez.dtype))
-    return state._replace(
-        ex=state.ex * (1.0 - m_ex),
-        ey=state.ey * (1.0 - m_ey),
-        ez=state.ez * (1.0 - m_ez),
-    )
+    keep_x, keep_y, keep_z = _edge_factors(
+        pec_occupancy, sheet_edge_masks, dtype=state.ex.dtype, periodic=periodic)
+    return state._replace(ex=state.ex * keep_x, ey=state.ey * keep_y, ez=state.ez * keep_z)
 
 
 def pec_occupancy_box_keep(box, design_occupancy, *, shape, dtype,
@@ -1269,7 +1258,7 @@ def pec_occupancy_box_keep(box, design_occupancy, *, shape, dtype,
     inner = tuple(slice(a - c, b - c)
                   for a, b, c in zip(lo, c_hi, c_lo))
 
-    from rfx.model.occupancy import clip_occupancy
+    from rfx.model.occupancy import _edge_factors, clip_occupancy
 
     if pec_occupancy is None:
         occ = jnp.zeros(tuple(b - a for a, b in zip(c_lo, c_hi)), dtype)
@@ -1279,8 +1268,7 @@ def pec_occupancy_box_keep(box, design_occupancy, *, shape, dtype,
     occ = occ.at[box_local].set(
         clip_occupancy(jnp.asarray(design_occupancy).astype(dtype)))
 
-    masks = _volume_occupancy_masks(occ, (False, False, False))
-    return write, tuple(1.0 - m[inner] for m in masks)
+    return write, tuple(k[inner] for k in _edge_factors(occ, None, dtype=dtype, periodic=(False,) * 3))
 
 
 def apply_pec_occupancy_box(state, prev, write, keep):

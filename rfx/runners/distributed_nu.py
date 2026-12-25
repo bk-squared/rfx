@@ -435,7 +435,7 @@ def run_nonuniform_distributed_pec(
     material_drive=None,
     port_plan=None, msl_ports=False, rlc_metas=(),
     prepare_only=False, slab_records=None, measurement=None,
-    sheet_impedance=None, sheet_coeffs=None,
+    sheet_impedance=None,
 ) -> dict:
     """Phase 2B/2C/2D sharded NU scan body — hard PEC, ghost exchange,
     optional CPML, and optional Debye/Lorentz dispersion on x-slabs.
@@ -514,13 +514,14 @@ def run_nonuniform_distributed_pec(
          field update.
       2. Ghost-exchange H.
       3. Compute ``ex_new, ey_new, ez_new`` using exchanged H.  When
-         dispersion is active, the ADE polarisation update inside
-         ``_update_e_nu_dispersive`` receives the snapshotted
-         ``e_old`` tuple via the ``e_old=`` keyword — NOT
+         dispersion is active, ``_update_e_nu_dispersive`` receives the
+         snapshotted ``e_old`` tuple via the ``e_old=`` keyword — NOT
          ``state.ex/ey/ez`` (which would be post-exchange E from the
          previous step's ninth stage).
-      4. Continue with CPML-E, sources, PEC, and LAST the E ghost
+      4. Continue with CPML-E, sources, elements, PEC, and LAST the E ghost
          exchange (see the ordering note above).
+      5. Close the Debye polarisation from the snapshot and the final E of
+         the step (``close_debye_polarization``).
 
     The snapshot lives only as a Python local within ``step_fn``; it
     costs nothing to carry (just three ``jnp.array`` references), and
@@ -721,7 +722,7 @@ def run_nonuniform_distributed_pec(
             emit_time_series=emit_time_series, gather_final_state=gather_final_state,
             material_drive=material_drive, debye=debye, lorentz=lorentz, cpml=use_cpml, cpml_state=cpml_state, port_plan=port_plan,
             prepare_only=prepare_only, slab_records=slab_records, rlc_metas=rlc_metas,
-            sheet_impedance=sheet_impedance, sheet_coeffs=sheet_coeffs,
+            sheet_impedance=sheet_impedance,
             measurement=measurement)
 
     from jax.sharding import Mesh, NamedSharding

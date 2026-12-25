@@ -271,8 +271,9 @@ def _rebuild(lane, pms, layouts, raw, columns):
 
 
 def _windows(plan):
+    forward = getattr(plan, "caller", "run") == "forward"
     return (("main", plan.n_start, plan.n_steps),
-            ("earlier_start", plan.n_long, plan.n_steps),
+            ("earlier_start", plan.n_long, plan.n_long_stop if forward else plan.n_steps),
             ("short", plan.n_start, plan.n_split))
 
 

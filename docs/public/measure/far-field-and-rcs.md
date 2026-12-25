@@ -99,15 +99,10 @@ print(f"Directivity: {D[0]:.2f} dBi")   # a short dipole is about 1.76 dBi
 (D = 4π U_max / P_rad). Sample `theta` over [0, π] and `phi` over [0, 2π), as
 above. A single cut gives the wrong P_rad.
 
-Space `phi` evenly and leave out 2π (`endpoint=False`). The integral weights
-each φ sample by its spacing to its neighbours, so with `endpoint=True` the
-seam at 0 and 2π counts twice: N evenly spaced samples carry a total φ weight
-of 2π·N/(N − 1). For a pattern that does not change with φ, `directivity()`
-and `antenna_gain()` without `input_power` then read 10·log10(N/(N − 1)) dB
-low (0.35 dB at N = 13, 0.09 dB at N = 49), and `antenna_efficiency()` reads
-N/(N − 1) times high. Unevenly spaced φ samples also give a total weight other
-than 2π. Realized gain (`antenna_gain(..., input_power=...)`) does not
-integrate over the sphere and is unaffected.
+Let `phi` cover a full turn; the spacing may vary, and a sample at 2π that
+repeats the one at 0 is counted once. A single φ sample stands for a pattern
+that does not change with φ. Realized gain (`antenna_gain(..., input_power=...)`)
+does not integrate over the sphere and takes any angles.
 
 For optimization, `compute_far_field_jax(..., max_phase_bytes=4e9)` is the
 differentiable version. The byte budget splits the theta grid into chunks to
@@ -164,6 +159,61 @@ compare meshes, and draw the arms as `Box` bars of their real cross-section, at 
 two cells wide and with their faces on nodes of every mesh: filament arms, as in the
 example above, get thinner with every refinement. Radiation efficiency and gain on
 accepted power leave the mismatch out.
+
+## Arrays: one cell with periodic faces
+
+A model with periodic faces is one cell of an infinite array whose cells are fed
+in phase. Such an array radiates only toward broadside and, above one wavelength
+of pitch, toward its grating lobes. rfx sums the power of the cell over these
+directions, so `antenna_efficiency(ff, p.accepted)` is the efficiency of the array
+and not that of one cell alone.
+
+```python
+import numpy as np
+import rfx
+
+pitch, freqs = 0.018, np.arange(6e9, 12.5e9, 1e9)
+sim = rfx.Simulation(freq_max=15e9, domain=(.060, pitch, pitch), dx=1.5e-3, cpml_layers=12,
+                     boundary=dict(x="cpml", y="periodic", z="periodic"))
+sim.add_material("board", eps_r=2.2, sigma=0.05)
+sim.add(rfx.Box((.021, 0, 0), (.024, pitch, pitch)), material="pec")
+sim.add(rfx.Box((.024, 0, 0), (.030, pitch, pitch)), material="board")
+for lo, hi in ((.003, .006), (.012, .015)):
+    sim.add(rfx.Box((.030, .006, lo), (.033, .012, hi)), material="pec")
+sim.add_port((.030, .009, .006), "ez", extent=.006, impedance=50., radius=1e-4,
+             waveform=rfx.GaussianPulse(f0=10e9, bandwidth=.45))
+sim.add_probe((.045, .009, .009), "ez")
+sim.add_ntff_box((.012, 0, 0), (.048, pitch, pitch), freqs=freqs)
+meter = rfx.port_power(sim, port=0)
+result = sim.run(n_steps=5000, compute_s_params=False)
+broadside = np.array([np.pi / 2]), np.array([0.0])          # the open side is +x here
+ff = rfx.compute_far_field(result.ntff_data, result.ntff_box, result.grid, *broadside)
+p = meter(result, freqs)
+efficiency = rfx.antenna_efficiency(ff, p.accepted)
+realized_gain_per_cell = rfx.antenna_gain(ff, input_power=p.available)[:, 0, 0]
+```
+
+- **Let the box span the whole period**, from 0 to the end of the cell, when a board
+  or a ground plane runs through the periodic faces. A box inside the cell counts
+  only what it encloses; `ntff_cell_cut` names what it leaves out.
+- **Gain is per cell**: the gain of the array divided by its number of cells. It holds
+  toward broadside and the grating lobes. In other directions `E_theta` and
+  `E_phi` are the pattern of one cell with its currents in the array, and the array
+  itself does not radiate there.
+- `directivity(ff)` is taken toward the strongest lobe. No full sphere of angles is needed.
+- `ff.array_lobes` holds the lobes one by one: `direction`, `solid_angle`, `E_theta`
+  and `E_phi`. The share of a lobe in the radiated power is
+  `intensity * solid_angle / power` of it.
+- With one periodic axis the model is a row of feeds, and each lobe is a cone around it.
+- A frequency where a grating lobe just appears (pitch equal to the wavelength at
+  normal incidence) needs a long record: the wave along the array leaves it slowly.
+  The mesh also moves that frequency a little, so judge the efficiency a few
+  percent away from it, or refine the cells. At 14 cells per wavelength the new
+  lobe's own power reads 5 % high at 5 % above it and 2 % at 15 %.
+
+A lossless array of short feeds, with and without grating lobes, and one on a
+grounded board read an efficiency within 2 % of 1 on cells of 1.5, 1 and 0.75 mm
+from 6 to 14 GHz (`tests/oracle/test_array_lobes.py`).
 
 ## Radar cross section
 
@@ -272,6 +322,9 @@ run otherwise, naming the faces that don't clear it.
   The oblique model is 2.5-D (periodic in z), so the returned RCS
   belongs to a strip of height 2 `dx`; scale by (L_z / (2 dx))² for a strip
   of height L_z.
+
+The wave always comes along +x, tilted by `theta_inc`. `phi_inc` is refused
+unless it is 0: to light the target from another side, turn the target.
 
 If you build an `NTFFBox` yourself around a plane-wave source, it too must
 surround the injected region; rfx refuses a box that doesn't.

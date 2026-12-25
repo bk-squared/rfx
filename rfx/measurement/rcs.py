@@ -6,13 +6,65 @@ import jax.numpy as jnp
 import numpy as np
 
 from rfx.core.yee import MaterialArrays
+from rfx.errors import RfxRefusal
 from rfx.farfield import FarFieldResult, NTFFBox, _ntff_face_pads
 from rfx.grid import C0, Grid
-from rfx.measurement.farfield import compute_far_field
+from rfx.measurement.farfield import _face_sample_offsets, compute_far_field
 from rfx.measurement.incident import measure_normal_incident_spectrum
 from rfx.rcs import RCSResult, ScatteringResponse
 from rfx.sources.tfsf import init_tfsf, is_oblique
 from rfx.stepping import run_uniform_loop as run
+
+
+def _target_cells(materials) -> dict[str, tuple[int, int]]:
+    """First and last cell of everything that is not vacuum, per axis; empty for a vacuum model."""
+    from rfx._traced_refusal import TracedStructureRefusal
+    from rfx.core.jax_utils import is_tracer
+    if any(is_tracer(getattr(materials, name)) for name in ("eps_r", "sigma", "mu_r")):
+        raise TracedStructureRefusal(
+            "ntff:numpy-postprocessing: compute_rcs requires concrete materials; "
+            "compute_rcs_jax takes traced surface data")
+    arrays = [(np.asarray(getattr(materials, name)), vacuum)
+              for name, vacuum in (("eps_r", 1.0), ("sigma", 0.0), ("mu_r", 1.0))]
+    target = np.logical_or.reduce([values != vacuum for values, vacuum in arrays])
+    if not target.any():
+        return {}
+    spans = (np.flatnonzero(target.any(axis=other)) for other in ((1, 2), (0, 2), (0, 1)))
+    return {axis: (int(cells[0]), int(cells[-1])) for axis, cells in zip("xyz", spans)}
+
+
+def _require_lit_target(cells, planes, *, tfsf_margin: int) -> None:
+    """Refuse a target that reaches out of the total field, where there is no incident wave."""
+    for axis, (lo, hi) in planes.items():
+        if cells and (cells[axis][0] < lo or cells[axis][1] + 1 > hi):
+            raise RfxRefusal(
+                f"compute_rcs: the incident wave exists only between cells {lo} and {hi - 1} along {axis}, and the "
+                f"target reaches from cell {cells[axis][0]} to cell {cells[axis][1]}. A part outside is not lit, "
+                f"and its scattering would be missing from the result. Lower tfsf_margin (now {tfsf_margin}) or "
+                "enlarge the domain, so that the target lies between these cells with one vacuum cell on each side."
+            )
+
+
+def _require_enclosed_target(cells, box, axes, *, ntff_offset: int) -> None:
+    """Refuse a surface that cuts or misses the target: each of its samples lies outside the target's edges."""
+    low, high = _face_sample_offsets(box)
+    moves = {}
+    for axis in axes if cells else "":
+        first, last = cells[axis]
+        lo, hi = (int(getattr(box, f"{'ijk'['xyz'.index(axis)]}_{side}")) for side in ("lo", "hi"))
+        moves.update({f"{axis}_lo": lo + high - (first - 1), f"{axis}_hi": last + 1 - (hi + low)})
+    cut = {face: cells_in for face, cells_in in moves.items() if cells_in > 0}
+    if cut:
+        largest = ntff_offset - max(cut.values())
+        remedy = (f"Use ntff_offset={largest} or smaller" if largest > 0 else
+                  "Enlarge the domain: no ntff_offset leaves room between the target and the absorber")
+        spans = ", ".join(f"{axis} {first} to {last}" for axis, (first, last) in cells.items())
+        raise RfxRefusal(
+            "compute_rcs: the surface that collects the scattered field does not enclose the target. Faces that cut "
+            f"or miss it at ntff_offset={ntff_offset}: {', '.join(cut)} (target cells: {spans}). What lies outside "
+            f"the surface is missing from the cross section. {remedy}. A larger ntff_offset moves the x faces away "
+            "from the target and the y and z faces towards it."
+        )
 
 
 def compute_rcs(
@@ -84,7 +136,8 @@ def compute_rcs(
         Requires ``polarization='ez'`` and a uniform
         grid; other combos raise ``NotImplementedError``.
     phi_inc : float
-        Incident azimuth in degrees (reserved for future oblique support).
+        Not implemented: any value but 0 raises ``NotImplementedError``. Turn
+        the target instead.
     polarization : str
         Electric field polarization: "ez" or "ey".
     theta_obs : array or None
@@ -98,11 +151,15 @@ def compute_rcs(
     cpml_layers : int
         Number of CPML layers (must match grid.cpml_layers).
     tfsf_margin : int
-        Cells between CPML edge and TFSF boundary.
+        Cells between CPML edge and TFSF boundary. A target that reaches
+        out of the total field, where there is no incident wave, is refused.
     ntff_offset : int
         Cells between TFSF boundary and NTFF box (NTFF must be in the
         scattered-field region, i.e., outside the TFSF box). The default
         (1) places the Huygens surface deep in the reactive near field.
+        On y and z it is the inset from the absorber, so a larger value
+        moves those faces towards the target; a surface that does not
+        enclose the target is refused.
         See "Bistatic pattern caveat" below: this default is validated
         for the backscatter/monostatic bin, but is NOT a validated
         bistatic setup, and increasing it does not close the oblique gap
@@ -218,6 +275,11 @@ def compute_rcs(
                 or not np.all(np.isfinite(freqs_arr)) or np.any(freqs_arr <= 0)
                 or np.any(freqs_arr >= 0.5 / float(dt))):
             raise ValueError("phase_reference needs positive n_steps and frequencies below Nyquist")
+    if float(phi_inc) != 0.0:
+        raise NotImplementedError(
+            f"compute_rcs(phi_inc={phi_inc}): the incident wave travels along +x, tilted in the x-y plane "
+            "by theta_inc; an azimuth is not implemented. Leave phi_inc at 0 and turn the target instead."
+        )
     if _oblique:
         if polarization != "ez":
             raise NotImplementedError(
@@ -243,6 +305,12 @@ def compute_rcs(
                     "z-invariant targets. Make the target z-invariant or use "
                     "theta_inc=0.0."
                 )
+        if grid.nz < 4:
+            raise RfxRefusal(
+                f"compute_rcs(theta_inc={theta_inc}): the surface that collects the "
+                "scattered field is two cells high on the periodic z axis and needs one "
+                f"cell on each side, so the grid needs at least 4 cells along z; it has "
+                f"{grid.nz}. The target is z-invariant, so more cells change nothing else.")
 
     tfsf_cfg, tfsf_st = init_tfsf(
         nx=grid.nx,
@@ -275,6 +343,10 @@ def compute_rcs(
         from rfx.sources.tfsf_oblique_open import validate_vacuum_boundary
 
         validate_vacuum_boundary(materials, tfsf_cfg)
+    from rfx.sources.tfsf import tfsf_injection_planes
+
+    target = _target_cells(materials)
+    _require_lit_target(target, tfsf_injection_planes(tfsf_cfg), tfsf_margin=tfsf_margin)
 
     fl = _ntff_face_pads(grid)
     ntff_i_lo = tfsf_cfg.x_lo - ntff_offset
@@ -293,8 +365,9 @@ def compute_rcs(
     ntff_i_hi = min(ntff_i_hi, grid.nx - 2)
     ntff_j_lo = max(ntff_j_lo, 1)
     ntff_j_hi = min(ntff_j_hi, grid.ny - 2)
-    ntff_k_lo = max(ntff_k_lo, 1)
-    ntff_k_hi = min(ntff_k_hi, grid.nz - 2)
+    if not _oblique:
+        ntff_k_lo = max(ntff_k_lo, 1)
+        ntff_k_hi = min(ntff_k_hi, grid.nz - 2)
 
     ntff_box = NTFFBox.from_grid(
         grid,
@@ -308,7 +381,6 @@ def compute_rcs(
     )
 
     from rfx.farfield import require_box_encloses_injected_region
-    from rfx.sources.tfsf import tfsf_injection_planes
 
     _clamped = [
         name for name, wanted, got in (
@@ -341,6 +413,7 @@ def compute_rcs(
     require_box_encloses_injected_region(
         ntff_box, tfsf_injection_planes(tfsf_cfg), context=_ctx,
         shape=grid.shape)
+    _require_enclosed_target(target, ntff_box, "y" if _oblique else "yz", ntff_offset=ntff_offset)
 
     _run_kw = {"boundary": boundary, "tfsf": (tfsf_cfg, tfsf_st), "ntff": ntff_box}
     if _oblique:

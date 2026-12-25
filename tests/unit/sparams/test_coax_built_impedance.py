@@ -98,7 +98,7 @@ def test_sma_built_impedance_against_independent_laplace():
     actual = coaxial_built_line_impedance(grid, ex, ey, 2.1)
     print(f"SMA built Z={actual:.12f}, independent Jacobi Z={expected:.12f}")
     assert actual == pytest.approx(expected, rel=1e-4)
-    assert actual == pytest.approx(40.546, abs=1e-3)
+    assert actual == pytest.approx(31.995, abs=1e-3)
 
 
 def test_small_coax_refinement_approaches_closed_form():

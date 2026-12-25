@@ -552,6 +552,16 @@
             }
           }
         },
+        "port_and_source_order": {
+          "type": "array",
+          "description": "Declaration order across soft_sources and lumped_ports, one family name per entry. Present only when a lumped port was declared before a soft source; without it every soft source comes first. port_power(port=...) and the default forward() columns count in this order.",
+          "items": {
+            "enum": [
+              "soft_sources",
+              "lumped_ports"
+            ]
+          }
+        },
         "msl_ports": {
           "type": "array",
           "description": "n_probe_offset and n_probe_spacing are CELL COUNTS derived from dx at registration time, not physical lengths; they appear in non_portable.",

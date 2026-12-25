@@ -84,6 +84,8 @@ def compute_mixed_s_matrix(
     declared ``impedance=`` (``z0_ref``): MSL waves are formed at
     the analytic line Z0 (``line_impedances``) and the matrix is then
     referred to ``z0_ref`` by ``renormalize_power_waves``.
+    The microstrip line assumes unit relative permeability and omits
+    substrate poles. An AccuracyWarning names affected microstrip ports.
 
     MAGNITUDE CHANNEL (``magnitude_channel``, default ``"flux"``):
     the mixed-family falsifier battery + an independent Poynting-flux referee
@@ -268,6 +270,11 @@ def compute_mixed_s_matrix(
         grid, hammerstad_jensen_z0_eps_eff, lw_entries, materials, msl_ports, n_lw, n_msl,
         port_idx_meta, self, wire_mode,
     )
+    from rfx.measurement.msl_planes import warn_msl_line_materials
+    warn_msl_line_materials(
+        "compute_mixed_s_matrix", entries, port_idx_meta, materials, debye_spec, lorentz_spec,
+        trace_k_per_port,
+    )
 
     if not skip_preflight:
         _diagnostics = report_diagnostics(self._auto_preflight(context="compute_mixed_s_matrix", check_ntff="advisory"))
@@ -347,7 +354,7 @@ def compute_mixed_s_matrix(
                 j_lo=meta["j_lo"], j_hi=meta["j_hi"],
                 k_trace_lo=k_tr_lo, k_trace_hi=k_tr_hi,
                 dy_arr=dy_arr, dz_arr=dz_arr,
-                direction=msl_ports[p_idx].direction,
+                direction=msl_ports[p_idx].direction, half=meta["half"],
             )
             v0_msl[run_idx, p_idx, :] = np.asarray(v_f)
             i_msl[run_idx, p_idx, :] = np.asarray(i_f)

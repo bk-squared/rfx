@@ -249,7 +249,7 @@ def _builder_cases():
                 st, mats, 1.0 / e, 1.0 / e, 1.0 / e, dt, dx, high_wall=(False, False, False)).ez, mats.eps_r, 1e28),
            "sheet_update_coeffs": (
             lambda e: rfx.materials.thin_conductor.sheet_update_coeffs(
-                sheet, mats._replace(eps_r=e), dt), mats.eps_r, 1e24),
+                sheet, e, mats.sigma, dt), mats.eps_r, 1e24),
            "edge_update_denominator": (
 
             lambda e: rfx.lumped.edge_update_denominator(
@@ -412,7 +412,7 @@ def _jvp_cases(dtype):
             mc.eps_r, mc.sigma),
            "sheet_update_coeffs": (
             lambda e, s: rfx.materials.thin_conductor.sheet_update_coeffs(
-                sheet, m._replace(eps_r=e, sigma=s), dt), m.eps_r, sheet_sigma),
+                sheet, e, s, dt), m.eps_r, sheet_sigma),
            "edge_update_denominator": (
 
             lambda e, s: rfx.lumped.edge_update_denominator(

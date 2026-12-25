@@ -31,6 +31,22 @@ def export_spec(sim):
     return resolved_guide_spec(sim) if sim._boundary_explicit is False else sim._boundary_spec
 
 
+def face_label(sim):
+    """The kind that all faces share, else ``"mixed"``, and the kind of each face, as the run solves them.
+
+    A plane wave or a Floquet port turns undeclared side faces periodic, and an undeclared
+    waveguide wall is metal. A 2-D model has no z faces: they read ``"invariant"``.
+    """
+    from rfx.boundaries.depths import Kind, simulation_face_depths
+    absorber = {f"{axis}_{side}": kind for axis, side, kind in sim._boundary_spec.faces()}
+    faces = {face.name: absorber[face.name] if face.kind is Kind.ABSORBER else face.kind.value.lower()
+             for face in simulation_face_depths(sim)}
+    if sim._mode != "3d":
+        faces.update(z_lo="invariant", z_hi="invariant")
+    kinds = set(faces.values()) - {"invariant"}
+    return (kinds.pop() if len(kinds) == 1 else "mixed"), faces
+
+
 def restore_legacy_boundary(sim):
     """Main's documents cannot say whether cpml was explicitly passed.
 
