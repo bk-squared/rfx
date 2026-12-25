@@ -231,3 +231,30 @@ def test_traced_mesh_without_nominal_names_entries():
         jax.jit(lambda d: mesh_arrays(d, True, nominal=False))(0.)
     groups, _ = jax.jit(lambda d: mesh_arrays(d, True, nominal=False, adjacent=True))(0.)
     np.testing.assert_array_equal(groups, [0, 0])
+
+
+def test_forward_traced_mesh_requires_nominal_for_join(before_step):
+    """Joining two regions across another medium needs the traced mesh's nominal widths."""
+    def forward(delta):
+        widths = jnp.full(12, .001).at[4].add(delta).at[5].add(-delta)
+        sim = Simulation(freq_max=20e9, domain=(.012,) * 3, dx=.001, boundary='pec',
+                         dz_profile=widths, dt=.2 * .001 / 299792458., dt_min_cell=.0005)
+        sim.add_material('low', eps_r=4.)
+        sim.add_material('high', eps_r=10.2)
+        for shape, eps in b1_shapes():
+            sim.add(shape, material='low' if eps == 4. else 'high')
+        return sim.forward(n_steps=2, skip_preflight=True, subpixel_smoothing=True).time_series
+
+    with pytest.raises(RfxUnsupported, match=r'nominal_profiles.*entries 1 .* and 2 '):
+        jax.jit(forward)(0.)
+
+
+def test_periodic_grouping_on_both_sides_of_reach():
+    grid = Grid(freq_max=20e9, domain=(.012, .020, .030), dx=.001,
+                cpml_layers=0, periodic_axes='y')
+    a = (Box((.002, .008, .002), (.004, .009, .004)), 4.)
+    b = (Box((.002, .019, .002), (.004, .020, .004)), 10.2)
+    reach = 2 * .001
+    for gap, expected in ((.95 * reach, 3), (1.05 * reach, 2)):
+        c = (Box((.002, gap, .002), (.004, gap + .001, .004)), 4.)
+        assert len(smoothing._medium_groups([a, b, c], grid)) == expected

@@ -154,3 +154,25 @@ def test_graded_region_uses_all_actual_interior_cells_on_each_plane(axis):
     np.testing.assert_allclose(region["realized_bounds_m"], [[0., length], [0., length]],
                                rtol=0, atol=1e-14)
     assert region["tangential_axes"] == [a for a in "xyz" if a != axis]
+
+
+@pytest.mark.parametrize("axis,component", [("x", "ey"), ("y", "ez"), ("z", "ex")])
+def test_real_finite_monitor_uses_declared_axes_and_tukey_alpha(axis, component):
+    sim = Simulation(freq_max=10e9, domain=(.010,) * 3, dx=.001, boundary="pec")
+    sim.add_source((.004,) * 3, component, waveform=lambda t: jnp.cos(t * 1e10),
+                   amplitude_kind="field")
+    sim.add_probe((.004,) * 3, component)
+    sim.add_flux_monitor(axis=axis, coordinate=.004, freqs=np.array([3e9]),
+                         size=(.002, .004), center=(.004, .005), name="finite",
+                         dft_window="tukey", dft_window_alpha=1.)
+    result = sim.run(n_steps=8, compute_s_params=False, skip_preflight=True)
+    monitor = result.flux_monitors["finite"]
+    assert (monitor.lo1, monitor.hi1, monitor.lo2, monitor.hi2) == (3, 5, 3, 7)
+    np.testing.assert_allclose(np.sum(monitor.dA), .002 * .004, rtol=2e-6)
+    np.testing.assert_allclose(np.sum(monitor.dA2), .002 * .004, rtol=2e-6)
+    n = np.arange(1, 9)
+    weights = .5 * (1 - np.cos(2 * np.pi * n / 7))
+    expected = np.sum(np.asarray(result.time_series)[:, 0] * weights
+                      * np.exp(-2j * np.pi * 3e9 * n * result.grid.dt)) * result.grid.dt
+    assert abs(expected) > 0
+    assert abs(np.asarray(monitor.e1_dft)[0, 1, 1] - expected) <= 1e-4 * abs(expected)

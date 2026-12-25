@@ -182,7 +182,7 @@ def finish_probe_run(plan, result, n_user):
     if np.shape(full) != (plan.n_steps, n_user + n_int):
         raise RuntimeError(f"run(ringdown=...): unexpected probe series shape {np.shape(full)}")
     stripped = _user_geometry(result._replace(time_series=full[:, :n_user]), n_user, n_int)
-    spectra, report, nc = plan._host_report(result, np.asarray(full), n_user)
+    spectra, report, nc = rd._finish_host(plan, result, np.asarray(full), n_user)
     if nc is not None:
         if nc.name == 'echo_bound':
             spectra = np.full((len(plan.bins), len(plan._identification_columns())),
@@ -228,7 +228,6 @@ def traced_probe_completion(plan, result, channels):
     import jax.numpy as jnp
     from rfx.ringdown import _jax as rj
     from rfx.ringdown._forward_context import report_context
-    from rfx.measurement.ringdown_resolution import completion_poles
     from rfx.measurement.ringdown_tail_jax import plain_dft
 
     bins = plan.bins
@@ -238,7 +237,8 @@ def traced_probe_completion(plan, result, channels):
     consistency = jnp.asarray(jnp.nan, dtype=jnp.real(channels).dtype)
     try:
         plan._check_solver_step(result)
-    except rd._NotCompleted:
+    except rd._NotCompleted as exc:
+        rd._forward_recipe(ctx, channels, failure=exc.message)
         nan = jnp.sum(channels) * jnp.nan
         spectra = jnp.broadcast_to(nan, (len(bins), len(plan.identification_keys))).astype(cdt)
         pole_nan = jnp.reshape(nan, (1,)).astype(cdt)
@@ -249,33 +249,40 @@ def traced_probe_completion(plan, result, channels):
             jnp.full(2, -1, jnp.int32), jnp.zeros(2, jnp.int32), ctx,
             poles=pole_nan, poles_long=pole_nan, pole_mask=mask, pole_mask_long=mask,
             probe_spectra=spectra, probe_spectra_long=spectra, cells=cells)
-    Y = channels[:, np.asarray(plan._identification_columns())].astype(rdt)
+    columns = plan._identification_columns()
+    Y = channels[:, np.asarray(columns)].astype(rdt)
     dt, n, spec = float(result.grid.dt), plan.n_steps, plan.spec
     ref_hz = probe_reference(plan)
 
+    rd._forward_recipe(ctx, channels, dt=dt, raw=Y, columns=columns,
+                       arguments=rd._identify_kwargs(spec, ref_hz), callee=rd.identify)
+
     def identify_window(window):
         require_field(plan, window)
-        return completion_poles(rd.identify(
-            window, dt, 0, window.shape[0], freq_max=ref_hz, guard=spec.guard,
-            sv_rel=spec.sv_rel, unit_tol=spec.unit_tol), n, spec.unit_tol)
+        return rd._identify_completion_poles(
+            window, dt, 0, window.shape[0], n_record=n, **rd._identify_kwargs(spec, ref_hz))
 
     stamp = jnp.asarray(probe_stamp(plan, dt), dtype=cdt)
     plain = plain_dft(Y, dt, bins)
-    out, status, counts, budgets, poles, masks = [], [], [], [], [], []
+    out, status, counts, budgets, poles, masks, records, digests = [], [], [], [], [], [], [], []
     for n0 in (plan.n_start, plan.n_long):
+        factors, _retained = rd._identification_plan(n - n0, dt, ref_hz, Y.shape[1])
         k_max = min(rd.static_pole_bound(n - n0, Y.shape[1], dt, ref_hz), rd.TRACED_POLE_BUDGET)
-        s0, mask, st, tail_arg, count = rj.host_poles(
+        s0, mask, st, tail_arg, count, digest = rj._host_poles_with_digest(
             identify_window if n0 == plan.n_start else rd._witness_identification(identify_window),
             Y[n0:], k_max, dt, bins)
         spectra, aux = rj.completion(Y, dt, bins, n0, s0, mask.astype(rdt),
-                                     tail_arg, plain=plain, return_aux=True)
+                                     tail_arg, plain=plain, return_aux=True, factors=factors)
+        st = jnp.where(st == rj.STATUS_OK, aux.get('fit_status', rj.STATUS_OK), st)
         factor = jnp.where(st == rj.STATUS_OK, 1.0, jnp.nan).astype(rdt)
         out.append(normalized(plan, spectra * stamp * factor, cdt))
         poles.append(aux["s"] * factor)
-        masks.append(mask)
+        masks.append(jnp.where(mask == 3, 0, mask))
+        records.append(aux.get("coefficient_record"))
         status.append(st)
         counts.append(count)
         budgets.append(k_max)
+        digests.append(digest)
     from rfx.ringdown._echo import forward_closing_factor
     closing = forward_closing_factor(plan, dt, result.settling_echo_bound, dtype=rdt)
     out = [value * closing for value in out]
@@ -284,4 +291,5 @@ def traced_probe_completion(plan, result, channels):
         jnp.stack(status), consistency, jnp.stack(counts), jnp.asarray(budgets), ctx,
         poles=poles[0], poles_long=poles[1], pole_mask=masks[0], pole_mask_long=masks[1],
         probe_spectra=out[0], probe_spectra_long=out[1], cells=cells,
-        echo_index=result.settling_echo_bound)
+        echo_index=result.settling_echo_bound, coefficient_records=tuple(records)
+    )._with_window_digests(digests)

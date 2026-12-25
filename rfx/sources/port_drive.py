@@ -66,11 +66,17 @@ class PortSourceQueue(list):
     pre-clearing wire masks) are captured at registration time.
     """
 
+    def __init__(self, *, preparation=None):
+        super().__init__()
+        self._preparation = preparation
+
     def defer(self, builder, *args, **kwargs):
         from functools import partial
         self.append(partial(builder, *args, **kwargs))
 
     def resolve(self, materials):
+        if self._preparation is not None:
+            return self._preparation.sources(self)
         from functools import partial
         sources = []
         for entry in self:

@@ -85,13 +85,15 @@ def test_filament_without_radius_port_refuses_on_dispersive_board(lane, kind, mo
         sim.run(n_steps=1, skip_preflight=True)
 
 
-@pytest.mark.parametrize("entry", [  "subgridded",
-                                   "distributed_v2", "distributed_nu", "upml"])
-def test_other_filament_paths_refuse_before_scan(entry, monkeypatch):
+@pytest.mark.parametrize("entry", ["subgridded", "distributed_v2", "upml",
+                                   "R2u", "F2u", "R2g", "F2g"])
+def test_other_filament_paths_refuse_before_scan(entry, before_step):
+    """Every two-device solve must refuse an unresolved positive PEC radius by name."""
     from rfx import Simulation
     from rfx.runners.distributed_v2 import run_distributed
+    from tests.admission import DISTRIBUTED, solve
     opts = {}
-    if entry == "distributed_nu":
+    if entry in ("R2g", "F2g"):
         opts["dx_profile"] = np.full(12, .0005)
     sim = Simulation(freq_max=30e9, domain=(.006,)*3, dx=.0005,
                      boundary="upml" if entry == "upml" else "pec", **opts)
@@ -99,12 +101,13 @@ def test_other_filament_paths_refuse_before_scan(entry, monkeypatch):
             material="pec")
     if entry == "subgridded":
         sim.add_refinement(z_range=(.001, .004), ratio=2)
-    monkeypatch.setattr(jax.lax, "scan", lambda *a, **k: pytest.fail("stepped"))
+    if entry in DISTRIBUTED:
+        with pytest.raises(ValueError, match=REFUSAL):
+            solve(sim, entry, n_steps=1)
+        return
     with pytest.raises((NotImplementedError, ValueError), match="(?i)(radius|wire|PEC)"):
         if entry == "distributed_v2":
             run_distributed(sim, n_steps=1, devices=jax.devices("cpu")[:2])
-        elif entry == "distributed_nu":
-            sim.forward(n_steps=1, distributed=True, devices=jax.devices("cpu")[:2], skip_preflight=True)
         else:
             sim.run(n_steps=1, skip_preflight=True)
 

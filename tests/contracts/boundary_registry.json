@@ -239,6 +239,11 @@
     },
     {
       "file": "rfx/boundaries/pec.py",
+      "function": "sheet_sparse_edge_masks",
+      "kind": "neighbour"
+    },
+    {
+      "file": "rfx/boundaries/pec.py",
       "function": "undriven_h_masks.forward",
       "kind": "roll/diff"
     },
@@ -328,6 +333,11 @@
     },
     {
       "file": "rfx/core/yee.py",
+      "function": "_hy_x_difference",
+      "kind": "roll/diff"
+    },
+    {
+      "file": "rfx/core/yee.py",
       "function": "_material_bwd_neighbour",
       "kind": "roll/diff"
     },
@@ -341,6 +351,11 @@
       "function": "curl_h.component",
       "kind": "neighbour",
       "count": 2
+    },
+    {
+      "file": "rfx/core/yee.py",
+      "function": "curl_h.component.backward",
+      "kind": "neighbour"
     },
     {
       "file": "rfx/core/yee.py",
@@ -377,6 +392,11 @@
       "kind": "roll/diff"
     },
     {
+      "file": "rfx/geometry/_smoothing_slabs.py",
+      "function": "Slabs._record",
+      "kind": "roll/diff"
+    },
+    {
       "file": "rfx/geometry/cell_table/body.py",
       "function": "face_fraction.polygon",
       "kind": "roll/diff"
@@ -387,19 +407,39 @@
       "kind": "roll/diff"
     },
     {
+      "file": "rfx/geometry/coverage.py",
+      "function": "box_axis_sheet_nodes",
+      "kind": "roll/diff"
+    },
+    {
       "file": "rfx/geometry/csg.py",
       "function": "Box._axis_masks_on_coords._axis_mask",
       "kind": "roll/diff"
     },
     {
-      "file": "rfx/geometry/node_tensor.py",
-      "function": "_next",
+      "file": "rfx/geometry/mesh_import.py",
+      "function": "MeshShape.footprint_area",
+      "kind": "difference"
+    },
+    {
+      "file": "rfx/geometry/mesh_import.py",
+      "function": "MeshShape.footprint_area",
+      "kind": "roll/diff"
+    },
+    {
+      "file": "rfx/geometry/mesh_import.py",
+      "function": "MeshShape.projected_segments_on_plane.intervals",
       "kind": "roll/diff"
     },
     {
       "file": "rfx/geometry/node_tensor.py",
-      "function": "compute_node_tensor_eps",
+      "function": "_assemble_edges",
       "kind": "neighbour"
+    },
+    {
+      "file": "rfx/geometry/node_tensor.py",
+      "function": "_next",
+      "kind": "roll/diff"
     },
     {
       "file": "rfx/geometry/port_termination.py",
@@ -544,6 +584,11 @@
       "kind": "difference"
     },
     {
+      "file": "rfx/model/coax_planes.py",
+      "function": "_fit_reflection",
+      "kind": "roll/diff"
+    },
+    {
       "file": "rfx/model/coax_stamp.py",
       "function": "_coaxial_tem_edge_profile",
       "kind": "roll/diff"
@@ -647,6 +692,11 @@
       "file": "rfx/preflight/realization.py",
       "function": "_wall_nodes_on_plane",
       "kind": "neighbour"
+    },
+    {
+      "file": "rfx/preflight/volume_sheet.py",
+      "function": "warn_volume_sheet_edge_mismatch",
+      "kind": "roll/diff"
     },
     {
       "file": "rfx/probes/flux_region.py",

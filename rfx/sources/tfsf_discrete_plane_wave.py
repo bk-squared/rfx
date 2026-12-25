@@ -398,11 +398,12 @@ def normal_incident_record(cfg, state, n_steps, dt, reference_index):
     Row n is the value after the E update of step n, in the line's own dtype.
     Normal incidence only; the plane must lie inside the line's slab
     ``x_lo..x_hi`` and ``n_steps`` within the line's step-count bound.
+    Oblique incidence is measured by ``scattering_response``.
     """
     from rfx.stepping.incident_line import record_incident_line
 
     if cfg.m not in ((1, 0, 0), (-1, 0, 0)):
-        raise NotImplementedError("oblique incident spectrum requires O1b")
+        raise NotImplementedError("oblique incident spectrum requires O1b; use scattering_response")
     if n_steps > cfg.n_steps:
         raise ValueError("incident replay exceeds the closed-box line's step-count bound")
     x = cfg.x_lo if reference_index is None else reference_index
@@ -583,8 +584,8 @@ def add_tfsf_source(
         faces, uniform 3D Yee with cubic cells only. Normal or oblique
         incidence (``theta_deg``/``phi_deg``, ``s`` or ``p``): the box
         carries the lattice plane wave along the realized rational
-        direction. No incident spectrum is formed for an oblique box
-        (``measure_normal_incident_spectrum`` refuses it). The default keeps
+        direction. ``scattering_response`` measures the oblique incident
+        vector at a primal reference node. The default keeps
         the historical x slab with periodic y/z. Read the realized
         inclusive node bounds with :meth:`tfsf_box_indices`.
     waveform : {"differentiated_gaussian", "modulated_gaussian", "continuous_wave"}

@@ -314,3 +314,19 @@ def test_default_none_probe_info_without_time_series_keeps_passing_s_port(monkey
     assert result.settling_witness['status'] == 'pass'
     assert result.settling_db == pytest.approx(port_db)
 
+
+
+def test_real_run_does_not_split_rounded_port_bins():
+    from tests.contracts.test_graded_port_reference import constant_scene
+    from tests._x64_compat import enable_x64
+
+    bins = np.array([3000000001., 7000000003.], dtype=np.float64)
+    assert np.all(bins.astype(np.float32).astype(np.float64) != bins)
+    with enable_x64(False):
+        result = constant_scene(False, 'lumped').run(
+            n_steps=32, skip_preflight=True, s_param_freqs=bins)
+    np.testing.assert_array_equal(result.freqs, bins)
+    np.testing.assert_array_equal(result.lumped_port_sparams[0][0].freqs,
+                                  bins.astype(np.float32))
+    assert np.asarray(result.settling_witness['share_per_bin']).shape == (2,)
+    assert np.asarray(result.settling_witness['error_per_bin']).shape == (2,)

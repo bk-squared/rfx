@@ -19,10 +19,6 @@
 /researchnote*/
 /superpowers/
 
-# Private AI-native notes. Keep these local and out of the public repo.
-/design_notes/ai-native-*.md
-/design_notes/ai_native_*.md
-
 # docs/agent/** is Git-repository public for external LLM agents, but excluded from
 # remilab.ai navigation, export, deployment snapshots, and gitops. Keep it trackable.
 !/agent/

@@ -4,19 +4,13 @@ UTC: 2026-09-22T02:07:14.424621+00:00. Branch `agent/distributed-exchange-interv
 
 ## Reproduction
 
-```sh
-cd <workspace>/Documents/rfx-worktrees/dist-exchange-interval
-JAX_PLATFORMS=cpu XLA_FLAGS=--xla_force_host_platform_device_count=4 PYTHONPATH=$PWD .venv/bin/python scripts/diagnostics/measure_exchange_interval_error.py
-JAX_PLATFORMS=cpu XLA_FLAGS=--xla_force_host_platform_device_count=4 PYTHONPATH=$PWD .venv/bin/python scripts/diagnostics/measure_exchange_interval_error.py --case M3 --device-count 4
-```
+The investigation command is retired; the recorded conditions and results follow.
 
 These are the recorded measurement invocations. The final script's first command alone runs all 18 configurations; the second command appended the 4-device M3 batch to the initial measurements.
 
 Analysis-only command:
 
-```sh
-JAX_PLATFORMS=cpu XLA_FLAGS=--xla_force_host_platform_device_count=4 PYTHONPATH=$PWD .venv/bin/python scripts/diagnostics/measure_exchange_interval_error.py --analyze-only --output /tmp/rfx-K
-```
+The investigation command is retired; the recorded conditions and results follow.
 
 ## Configuration and definitions
 
@@ -267,7 +261,7 @@ All analytic TE/TM modes in 8–16 GHz:
 
 ## Files and completion
 
-- Script: `scripts/diagnostics/measure_exchange_interval_error.py` (uncommitted).
+- Script: the measure exchange interval error investigation (uncommitted).
 - All trace samples and FFT magnitudes: `/tmp/rfx-K/traces.npz`.
   Keys M1/M2/M3_single and M1/M2/M3_dN_KK hold first timed repeats; suffixes _warmup and _repeat1 through _repeat5 hold every run. _time_s arrays use index×dt; M3_frequency_Hz and _fft_magnitude_V_per_m hold spectra.
 - Full metrics: `/tmp/rfx-K/results.json`; run provenance: `/tmp/rfx-K/run_manifest.json`.

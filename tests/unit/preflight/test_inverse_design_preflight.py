@@ -21,6 +21,31 @@ from rfx.geometry.csg import Box
 C = 2.998e8
 
 
+def test_ntff_public_preflight_integer_hz_above_int32():
+    import jax
+    import numpy as np
+
+    def check(freqs):
+        sim = Simulation(freq_max=10e9, domain=(0.040,) * 3, dx=0.002,
+                         boundary="cpml", cpml_layers=2, snap="declared")
+        sim.add(Box((0.016,) * 3, (0.024,) * 3), material="pec")
+        sim.add_ntff_box((0.006,) * 3, (0.034,) * 3, freqs=freqs)
+        return sim.preflight(strict=False, check_ntff=True, check_ad_memory=False)
+
+    with jax.enable_x64(False):
+        reference = check([8.55e9])
+        assert reference.ok
+        faces = [issue for issue in reference if issue.code == "ntff_near_field"]
+        assert len(faces) == 6
+        assert all("f_max=8.55GHz" in str(issue) for issue in faces)
+        assert check([8_550_000_000]).to_dict() == reference.to_dict()
+        bins = np.array([1_000_000_000, 8_550_000_000, 2_000_000_000], dtype=np.int64)
+        assert check(bins).to_dict() == check(bins.astype(float)).to_dict()
+        unsigned = check([np.uint32(2_505_000_001)])
+        assert any(issue.code == "ntff_near_field" and "f_max=2.51GHz" in str(issue)
+                   for issue in unsigned)
+
+
 def test_ntff_public_preflight_traced_frequency_list_uses_declared_maximum():
     import jax
     import jax.numpy as jnp
@@ -101,7 +126,6 @@ def test_ntff_near_field_gap_warns():
     src_z = 0.020
     sim.add_port((0.020, 0.020, src_z), "ez")
     sim.add_probe((0.025, 0.020, src_z), "ez")
-    assert 2 * dx < C / freq_max / 4, 'The two-cell NTFF gap must be below a quarter wavelength.'
     sim.add_ntff_box(
         corner_lo=(0.010, 0.010, src_z + 2 * dx),
         corner_hi=(0.030, 0.030, src_z + 3 * dx),
@@ -453,3 +477,48 @@ def test_wire_midpoint_and_other_cell_dead_fires_both():
     assert "2/4" in dead[0] and "25.0" in dead[0], (
         "dead-extent live count must include the dead midpoint cell "
         f"(n_live/n = 2/4; historical pre-fix citation 25.0 ohm): {dead[0]}")
+
+
+@pytest.mark.parametrize("kind,wall", [("volume", 0.004), ("volume", 0.008),
+                                       ("sheet", 0.006)])
+def test_ntff_face_on_realized_conductor_wall(kind, wall):
+    sim = Simulation(freq_max=10e9, domain=(0.016,) * 3, dx=0.001,
+                     boundary="cpml", cpml_layers=2, snap="declared")
+    lo = (0.0042, 0.0042, 0.0042) if kind == "volume" else (0.006, 0.0042, 0.0042)
+    hi = (0.0082, 0.0082, 0.0082) if kind == "volume" else (0.006, 0.0082, 0.0082)
+    sim.add(Box(lo, hi), material="pec")
+    sim.add_ntff_box((wall, 0.0081, 0.003), (0.013, 0.013, 0.013), n_freqs=2)
+    assert sim.preflight().by_code("ntff_pec_overlap")
+
+
+def test_ntff_traced_mesh_uses_declared_conductor_bounds():
+    import jax
+    import jax.numpy as jnp
+
+    findings = []
+
+    def check(profile):
+        sim = Simulation(freq_max=10e9, domain=(0.016,) * 3, dx=0.001,
+                         dz_profile=profile, boundary="cpml", cpml_layers=2,
+                         snap="declared")
+        sim.add(Box((0.0042,) * 3, (0.0082,) * 3), material="pec")
+        sim.add_ntff_box((0.004, 0.0081, 0.003), (0.013,) * 3, n_freqs=2)
+        assert sim._campaign_ctx().error == "traced-mesh"
+        findings.extend(sim.preflight().by_code("ntff_pec_overlap"))
+        return jnp.sum(profile)
+
+    jax.jit(check)(jnp.full(16, 1e-3))
+    assert len(findings) == 1
+    message = str(findings[0])
+    assert "NTFF face y_lo at 8.10mm" in message
+    assert "y walls at [4.200, 8.200] mm" in message
+    assert "NTFF face x_lo" not in message
+
+
+def test_passive_probe_near_ntff_does_not_cause_near_field_warning():
+    sim = Simulation(freq_max=10e9, domain=(0.020,) * 3, dx=0.001,
+                     boundary="cpml", cpml_layers=2)
+    sim.add_probe((0.0041, 0.010, 0.010), "ez")
+    sim.add_ntff_box((0.004,) * 3, (0.016,) * 3, n_freqs=2)
+    assert sim.preflight().by_code("ntff_near_field") == []
+

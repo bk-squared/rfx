@@ -41,7 +41,7 @@ primitive.
 
 The runner is ~6 s for all five cases, so this stays in the default lane.
 The standalone script, with the ``main`` column, is
-``scripts/diagnostics/lattice_ownership_witness/cavity_witness.py``.
+the cavity witness investigation.
 The 0.15 % gate is a few times the earlier measured empty-box numerical dispersion of -0.050 %, so a one-cell placement error cannot hide inside it.
 """
 from __future__ import annotations

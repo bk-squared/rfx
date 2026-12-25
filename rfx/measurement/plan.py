@@ -20,9 +20,6 @@ an availability explanation, never invented run() channels.
 """
 from __future__ import annotations
 
-from rfx.model.graded_admission import host_cells
-
-from rfx._internal._grid_metric import field_index
 from dataclasses import dataclass, field, replace
 from hashlib import blake2b
 from operator import index as integer_index
@@ -30,6 +27,9 @@ from operator import index as integer_index
 import jax
 import jax.numpy as jnp
 import numpy as np
+
+from rfx._internal._grid_metric import field_index
+from rfx.model.graded_admission import host_cells
 
 
 @dataclass(frozen=True)
@@ -50,15 +50,15 @@ class NodeArrays:
     """Read-only node columns; materialize a Node only at the sequence boundary.
 
     Keys normalize values in bounded chunks, independently of storage dtype.
-    Traced comparisons omit weights on both sides. As with the old monitor
-    check, these compare geometry while the weights belong to the trace.
+    Keys contain topology only. Comparisons also check each metric when
+    both columns are concrete; traced weights and areas belong to the trace.
     """
     component: np.ndarray
     i: np.ndarray
     j: np.ndarray
     k: np.ndarray
     weight: np.ndarray | jax.Array
-    area: np.ndarray | None = None
+    area: np.ndarray | jax.Array | None = None
     _keys: dict = field(default_factory=dict, init=False, compare=False, repr=False)
 
     def __post_init__(self):
@@ -68,7 +68,7 @@ class NodeArrays:
             value = getattr(self, name)
             if value is None and name == 'area':
                 continue
-            if name == 'weight' and _traced(value):
+            if name in ('weight', 'area') and _traced(value):
                 column = value
             else:
                 column = np.asarray(value, dtype=dtype)
@@ -91,33 +91,34 @@ class NodeArrays:
         return Node(_COMPONENTS[int(self.component[item])],
                     int(self.i[item]), int(self.j[item]), int(self.k[item]),
                     weight if _traced(weight) else float(weight),
-                    None if self.area is None else float(self.area[item]))
+                    None if self.area is None else self.area[item])
 
     def __iter__(self):
         for item in range(len(self)):
             yield self[item]
 
     def content_key(self, *, weights=True, area=True):
-        weights = weights and not _traced(self.weight)
-        mode = weights, area
+        mode = 'topology'
         if mode not in self._keys:
             digest = blake2b(digest_size=32)
             digest.update(np.asarray([len(self)], dtype='<i8').tobytes())
-            for name, dtype in (('component', 'i1'), ('i', '<i8'),
-                                ('j', '<i8'), ('k', '<i8'),
-                                ('weight', '<f8'), ('area', '<f8')):
-                if (name == 'weight' and not weights) or (name == 'area' and not area):
-                    continue
-                column = getattr(self, name)
+            for name, dtype in (('component', 'i1'), ('i', '<i8'), ('j', '<i8'), ('k', '<i8')):
                 digest.update(name.encode())
-                if column is None:
-                    if len(self):
-                        digest.update(b'None')
-                else:
-                    for start in range(0, len(self), 8192):
-                        digest.update(np.asarray(column[start:start+8192], dtype=dtype).tobytes())
+                column = getattr(self, name)
+                for start in range(0, len(self), 8192):
+                    digest.update(np.asarray(column[start:start+8192], dtype=dtype).tobytes())
             self._keys[mode] = digest.digest()
         return self._keys[mode]
+
+    def metrics_equal(self, other, *, area=True):
+        for name in ('weight', 'area') if area else ('weight',):
+            a, b = getattr(self, name), getattr(other, name)
+            if a is None or b is None:
+                if a is not b and len(self):
+                    return False
+            elif not (_traced(a) or _traced(b)) and not np.array_equal(a, b):
+                return False
+        return True
 
     def __eq__(self, other):
         if isinstance(other, tuple):
@@ -126,8 +127,7 @@ class NodeArrays:
             other = node_arrays(other)
         if not isinstance(other, NodeArrays):
             return NotImplemented
-        weights = not (_traced(self.weight) or _traced(other.weight))
-        return self.content_key(weights=weights) == other.content_key(weights=weights)
+        return self.content_key() == other.content_key() and self.metrics_equal(other)
 
     def __hash__(self):
         """Hash the content key; an equal Node tuple keeps Python's own tuple hash."""
@@ -147,17 +147,18 @@ def node_arrays(nodes):
         component=np.asarray([_COMPONENTS.index(n.component) for n in nodes], dtype=np.int8),
         i=i, j=j, k=k,
         weight=jnp.stack(weights) if _traced(weights) else np.asarray(weights, dtype=np.float64),
-        area=None if all(n.area is None for n in nodes) else np.asarray([n.area for n in nodes], dtype=np.float64))
+        area=None if all(n.area is None for n in nodes) else (jnp.stack([n.area for n in nodes]) if _traced(tuple(n.area for n in nodes))
+              else np.asarray([n.area for n in nodes], dtype=np.float64)))
 
 
 def _join_node_arrays(parts):
     """Concatenate the small number of planes in a channel, column by column."""
     if len(parts) == 1:
         return parts[0]
-    component, i, j, k, weight = (np.concatenate([getattr(p, name) for p in parts])
+    component, i, j, k, weight = ((jnp.concatenate if _traced(tuple(getattr(p, name) for p in parts)) else np.concatenate)([getattr(p, name) for p in parts])
                                 for name in ('component', 'i', 'j', 'k', 'weight'))
     return NodeArrays(component=component, i=i, j=j, k=k, weight=weight,
-                      area=None if parts[0].area is None else np.concatenate([p.area for p in parts]))
+                      area=None if parts[0].area is None else (jnp.concatenate if _traced(tuple(p.area for p in parts)) else np.concatenate)([p.area for p in parts]))
 
 
 @dataclass(frozen=True)
@@ -356,6 +357,7 @@ def _plane_nodes(grid, axis, index, component, region=None, weights=None):
 
 def _pec_edges(sim, grid):
     import jax
+
     from rfx.boundaries.pec import realized_pec_edge_masks
     sheets, wires = [], []
     assemble = sim._assemble_materials_nu if sim._uses_nonuniform_mesh else sim._assemble_materials
@@ -370,6 +372,7 @@ def _pec_edges(sim, grid):
 
 def flux_owner(grid, i, cfg, frequencies, *, availability, periodic):
     from rfx.probes.probes import _FLUX_COMPONENTS
+
     from .flux_weights import flux_regions, normal_h_neighbor
     axis, index = cfg.axis, cfg.index
     areas = (np.asarray(cfg.dA), np.asarray(cfg.dA2))
@@ -475,10 +478,11 @@ def _build_measurement_plan(sim, grid, *, n_steps, path, frequencies,
                           e_time_offset=0., h_time_offset=0.)
         owners.append(Owner(f'dft_plane:{i}', 'dft_plane', (channel,),
                             _frequencies(sim, entry)))
-    from rfx.probes.flux_region import resolve_flux_region
-    from .flux_weights import grid_flux_monitor, monitor_periodic_flags
     from rfx.boundaries.pec import resolve_wall_faces
     from rfx.boundaries.pmc import magnetic_image_faces
+    from rfx.probes.flux_region import resolve_flux_region
+
+    from .flux_weights import grid_flux_monitor, monitor_periodic_flags
     flux_periodic = (periodic if periodic is not None else
                      monitor_periodic_flags(sim, grid) if sim._flux_monitors else (False, False, False))
     for i, entry in enumerate(sim._flux_monitors):
@@ -509,6 +513,7 @@ def _build_measurement_plan(sim, grid, *, n_steps, path, frequencies,
              None if pec_edges is _UNSET else pec_edges)
     _concrete_nodes(sim, edges if any(p.is_port and p.extent is not None for p in sim._ports) else None)
     from rfx.sources.sources import WirePort, _wire_port_live_cells
+
     from .ports import lumped_wire_owner
     for i, entry in enumerate(sim._ports):
         if entry.is_soft_source:

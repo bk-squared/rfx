@@ -21,18 +21,16 @@ from typing import TYPE_CHECKING
 if TYPE_CHECKING:
     from numpy.typing import ArrayLike
 
-from rfx.errors import RfxRefusal
-
 from typing import NamedTuple
 
 import jax.numpy as jnp
-
-from rfx._internal._precision import HIGHEST
 import numpy as np
 
-from rfx.measurement._radiated_power import integrate_radiated_power
-from rfx.grid import Grid, C0
+from rfx._internal._precision import HIGHEST
 from rfx.core.yee import EPS_0, MU_0
+from rfx.errors import RfxRefusal
+from rfx.grid import C0, Grid
+from rfx.measurement._radiated_power import integrate_radiated_power
 
 ETA_0 = float(np.sqrt(MU_0 / EPS_0))
 _LINEAR_AXIAL_RATIO_CAP = 1000.0
@@ -142,19 +140,33 @@ class FarFieldResult(NamedTuple):
 
 
 
+def _refuse_traced_ntff_grid(grid):
+    """Refuse legacy node transforms on a traced graded axis."""
+    from rfx._traced_refusal import TracedStructureRefusal
+    from rfx.model.graded_grid import NonUniformGrid
+
+    if isinstance(grid, NonUniformGrid) and any(grid.is_traced(a) for a in range(3)):
+        raise TracedStructureRefusal(
+            "ntff:traced-graded-axis: An NTFF box on a mesh with traced cell widths "
+            "requires face-centre collocation on one device without subgridding. "
+            "S-parameter gradients on the traced mesh work today; use a concrete "
+            "profile for the far field.")
+
+
 def _cell_widths(grid, axis: int):
     """Per-cell widths along ``axis`` as a NumPy float64 array, or None.
 
     Returns None when the axis is uniform (a plain ``Grid``), in which case
     the half-cell interpolation weights are 1/2 and nothing has to be read
-    off the grid at all. JIT safety: this runs at box-construction time, on
-    the host, and its output reaches the scan as Python floats.
+    off the grid at all. Traced widths retain their tangent; concrete widths
+    keep the historical float64 host arithmetic.
     """
     name = ("dx_arr", "dy_arr", "dz")[axis]
     arr = getattr(grid, name, None)
     if arr is None:
         return None
-    return np.asarray(arr, dtype=np.float64)
+    from rfx.core.jax_utils import is_tracer
+    return jnp.asarray(arr) if is_tracer(arr) else np.asarray(arr, dtype=np.float64)
 
 
 def _normal_weight(widths, idx: int) -> float:
@@ -171,6 +183,10 @@ def _normal_weight(widths, idx: int) -> float:
         return 0.5
     if idx < 1 or idx >= len(widths):
         return 0.5
+    from rfx.core.jax_utils import is_tracer
+    if is_tracer(widths):
+        d_lo, d_hi = widths[idx - 1], widths[idx]
+        return jnp.where(d_lo + d_hi > 0, d_hi / (d_lo + d_hi), 0.5)
     d_lo = float(widths[idx - 1])
     d_hi = float(widths[idx])
     total = d_lo + d_hi
@@ -235,6 +251,10 @@ def _axis_node_positions(grid, axis: int, cpml_lo: int, n: int):
     """
     widths = _cell_widths(grid, axis)
     if widths is not None:
+        from rfx.core.jax_utils import is_tracer
+        if is_tracer(widths):
+            from rfx.model.graded_admission import nominal_cells
+            widths = nominal_cells(grid, axis, padded=True)
         edges = np.concatenate([[0.0], np.cumsum(widths)])
         return edges[:n + 1] - edges[min(cpml_lo, len(edges) - 1)]
     dx = float(getattr(grid, "dx", 0.0) or 0.0)
@@ -483,9 +503,9 @@ def _listed(names) -> str:
 
 def require_box_encloses_injected_region(
     box: NTFFBox,
-    planes: "dict[str, tuple[int, int]]",
+    planes: dict[str, tuple[int, int]],
     *,
-    context: "str | None" = None,
+    context: str | None = None,
     shape=None,
 ) -> None:
     """Refuse a Huygens box that does not enclose the injected region.
@@ -887,11 +907,23 @@ def _face_positions(axis, idx, other_ranges, dx, cpml_lo_x, cpml_lo_y, cpml_lo_z
 
 
 
+def _require_numpy_far_field(ff, operation):
+    """Name unsupported host post-processing before NumPy reads a tracer."""
+    import jax
+
+    from rfx._traced_refusal import TracedStructureRefusal
+    from rfx.core.jax_utils import is_tracer
+    if any(is_tracer(x) for x in jax.tree_util.tree_leaves(ff)):
+        raise TracedStructureRefusal(
+            f'ntff:numpy-postprocessing: {operation} requires concrete far-field inputs')
+
+
 def radiation_pattern(ff: FarFieldResult) -> np.ndarray:
     """Normalized radiation pattern in dB.
 
     Returns (n_freqs, n_theta, n_phi) array.
     """
+    _require_numpy_far_field(ff, "radiation_pattern")
     power = np.abs(ff.E_theta) ** 2 + np.abs(ff.E_phi) ** 2
     peak = np.max(power, axis=(1, 2), keepdims=True)
     safe_peak = np.where(peak > 0, peak, 1.0)
@@ -909,14 +941,16 @@ def directivity(ff: FarFieldResult) -> np.ndarray:
 
     Returns (n_freqs,) array.
     """
-    power = np.abs(ff.E_theta) ** 2 + np.abs(ff.E_phi) ** 2
+    from rfx.core.jax_utils import is_tracer
+    xp = jnp if is_tracer(ff.E_theta) or is_tracer(ff.E_phi) else np
+    power = xp.abs(ff.E_theta) ** 2 + xp.abs(ff.E_phi) ** 2
     P_rad = integrate_radiated_power(power, ff.theta, ff.phi)
 
-    U_max = np.max(power, axis=(1, 2))
-    safe_P = np.where(P_rad > 0, P_rad, 1.0)
+    U_max = xp.max(power, axis=(1, 2))
+    safe_P = xp.where(P_rad > 0, P_rad, 1.0)
 
     D = 4 * np.pi * U_max / safe_P
-    return 10 * np.log10(np.maximum(D, 1e-10))
+    return 10 * xp.log10(xp.maximum(D, 1e-10))
 
 
 def axial_ratio(ff: FarFieldResult) -> np.ndarray:
@@ -926,6 +960,7 @@ def axial_ratio(ff: FarFieldResult) -> np.ndarray:
 
     Returns (n_freqs, n_theta, n_phi) array.
     """
+    _require_numpy_far_field(ff, "axial_ratio")
     E_th = ff.E_theta
     E_ph = ff.E_phi
 
@@ -952,6 +987,7 @@ def axial_ratio(ff: FarFieldResult) -> np.ndarray:
 
 def axial_ratio_dB(ff: FarFieldResult) -> np.ndarray:
     """Axial ratio in dB. 0 dB = circular, large = linear."""
+    _require_numpy_far_field(ff, "axial_ratio_dB")
     return 20 * np.log10(axial_ratio(ff))
 
 
@@ -960,6 +996,7 @@ def polarization_tilt(ff: FarFieldResult) -> np.ndarray:
 
     Returns (n_freqs, n_theta, n_phi) array.
     """
+    _require_numpy_far_field(ff, "polarization_tilt")
     E_th = ff.E_theta
     E_ph = ff.E_phi
 
@@ -978,6 +1015,7 @@ def polarization_sense(ff: FarFieldResult) -> np.ndarray:
 
     Returns (n_freqs, n_theta, n_phi) array of integers.
     """
+    _require_numpy_far_field(ff, "polarization_sense")
     E_th = ff.E_theta
     E_ph = ff.E_phi
     S3 = 2 * np.imag(E_th * np.conj(E_ph))
@@ -990,11 +1028,15 @@ def polarization_sense(ff: FarFieldResult) -> np.ndarray:
 
 if TYPE_CHECKING:
     from numpy.typing import ArrayLike
+
     from rfx.model.graded_grid import NonUniformGrid
 
-from rfx.grid import C0  # noqa: F811
-from rfx.grid import Grid  # noqa: F811
 import jax
+
+from rfx.grid import (
+    C0,  # noqa: F811
+    Grid,  # noqa: F811
+)
 
 
 def compute_far_field(
@@ -1034,6 +1076,9 @@ def compute_far_field(
     FarFieldResult
     """
     import jax
+
+    if not box.face_centre:
+        _refuse_traced_ntff_grid(grid)
     from rfx.core.jax_utils import is_tracer
     if any(is_tracer(leaf) for leaf in
            jax.tree_util.tree_leaves((ntff_data, box, grid, theta, phi))):
@@ -1200,112 +1245,122 @@ def compute_far_field_jax(
     differentiation for far-field optimization.
 
     ``max_phase_bytes`` bounds the (n_freqs, n_directions, n_cells) phase
-    array the transform materializes per face; the direction grid is
-    split to stay under it. Splitting theta is exact in arithmetic — the
-    sum over surface cells is independent per direction — and the chunked
-    result equals the single-shot one to float rounding (the final
-    projection compiles differently). Pass ``float("inf")`` to force a
-    single pass.
+    array on the largest face. The transform batches flattened (theta, phi)
+    pairs, then frequency bins if necessary, budgeting 16 bytes per entry.
+    The smallest batch is one direction and one bin over the full face.
+    Each sum over surface cells is independent, so splitting changes only
+    floating-point rounding. Pass ``float("inf")`` to force a single pass.
     """
+    if not box.face_centre:
+        _refuse_traced_ntff_grid(grid)
+    static_theta, static_phi = theta, phi
+    _require_frequency_records(ntff_data, box.freqs)
     faces = [getattr(ntff_data, name) for name in
              ("x_lo", "x_hi", "y_lo", "y_hi", "z_lo", "z_hi")
              if getattr(ntff_data, name, None) is not None]
     cdtype = jnp.result_type(*faces, 1j)
     rdtype = jnp.finfo(cdtype).dtype
     theta = jnp.asarray(theta, dtype=rdtype)
-    n_th_total = int(theta.shape[0])
-    chunk = max(1, n_th_total)
-    if n_th_total > 1 and np.isfinite(max_phase_bytes):
-        n_cells = 0
-        for _name in ("x_lo", "x_hi", "y_lo", "y_hi", "z_lo", "z_hi"):
-            _arr = getattr(ntff_data, _name, None)
-            _shape = getattr(_arr, "shape", None)
-            if _shape is not None and len(_shape) >= 3:
-                n_cells = max(n_cells, int(_shape[1]) * int(_shape[2]))
-        if n_cells > 0:
-            n_freqs = int(np.shape(box.freqs)[0])
-            n_ph = int(jnp.asarray(phi).shape[0])
-            per_theta = max(1.0, n_freqs * n_ph * n_cells * 16.0)
-            chunk = max(1, int(max_phase_bytes // per_theta))
-            chunk = min(chunk, n_th_total)
-    theta = jnp.asarray(theta, dtype=rdtype)
     phi = jnp.asarray(phi, dtype=rdtype)
     freqs = jnp.asarray(box.freqs, dtype=rdtype)
     nf = freqs.shape[0]
     k_arr = 2 * jnp.pi * freqs / C0
 
-    stacked = _stacked_face_inputs(ntff_data, box, grid, rdtype)
+    TH, PH = (a.ravel() for a in jnp.meshgrid(theta, phi, indexing="ij"))
+    sth, cth = jnp.sin(TH), jnp.cos(TH)
+    sph, cph = jnp.sin(PH), jnp.cos(PH)
+    r_hat = jnp.stack([sth * cph, sth * sph, cth], axis=-1)
+    th_hat = jnp.stack([cth * cph, cth * sph, -sth], axis=-1)
+    ph_hat = jnp.stack([-sph, cph, jnp.zeros_like(sth)], axis=-1)
+    nd = theta.size * phi.size
+    n_cells = max((f.shape[1] * f.shape[2] for f in faces), default=0)
+    bin_width, direction_width = nf, nd
+    if nf and nd and n_cells and np.isfinite(max_phase_bytes):
+        capacity = max(1, int(max_phase_bytes // (16 * n_cells)))
+        bin_width = min(nf, capacity)
+        direction_width = min(nd, capacity // bin_width)
 
-    def transform_chunk(theta):
-        TH, PH = jnp.meshgrid(theta, phi, indexing="ij")
-        sth, cth = jnp.sin(TH), jnp.cos(TH)
-        sph, cph = jnp.sin(PH), jnp.cos(PH)
-
-        r_hat = jnp.stack([sth * cph, sth * sph, cth], axis=-1)
-        th_hat = jnp.stack([cth * cph, cth * sph, -sth], axis=-1)
-        ph_hat = jnp.stack([-sph, cph, jnp.zeros_like(sth)], axis=-1)
-
-        n_th, n_ph = theta.shape[0], phi.shape[0]
-        r_flat = r_hat.reshape(-1, 3)
-        n_dir = r_flat.shape[0]
-
+    def transform_chunk(stacked, k, directions):
         acc_dtype = cdtype if stacked is None else jnp.result_type(
-            cdtype, r_flat, k_arr, *stacked)
-        zeros = jnp.zeros((nf, n_dir, 3), dtype=acc_dtype)
+            cdtype, directions, k, *stacked)
+        zeros = jnp.zeros((k.size, directions.shape[0], 6), dtype=acc_dtype)
 
         @jax.checkpoint
         def face_step(carry, face):
-            N_acc, L_acc = carry
             J, M, pos, w = face
-            dot = jnp.matmul(r_flat, pos.T, precision=HIGHEST)
-            phase = jnp.exp(1j * k_arr[:, None, None] * dot[None, :, :])
-            J_w = J * w[None, :, None]
-            M_w = M * w[None, :, None]
-            N_acc = N_acc + jnp.einsum("fdc,fcj->fdj", phase, J_w, precision=HIGHEST)
-            L_acc = L_acc + jnp.einsum("fdc,fcj->fdj", phase, M_w, precision=HIGHEST)
-            return (N_acc.astype(acc_dtype), L_acc.astype(acc_dtype)), None
+            dot = jnp.matmul(directions, pos.T, precision=HIGHEST)
+            phase = jnp.exp(1j * k[:, None, None] * dot[None, :, :])
+            currents = jnp.concatenate((J, M), axis=-1) * w[None, :, None]
+            contribution = jnp.einsum("fdc,fcj->fdj", phase, currents, precision=HIGHEST)
+            return (carry + contribution).astype(acc_dtype), None
 
         if stacked is None:
-            N_total, L_total = zeros, zeros
-        else:
-            (N_total, L_total), _ = jax.lax.scan(
-                face_step, (zeros, zeros), stacked, unroll=1)
+            return zeros
+        totals, _ = jax.lax.scan(face_step, zeros, stacked, unroll=1)
+        return totals
 
-        th_flat = th_hat.reshape(-1, 3)
-        ph_flat = ph_hat.reshape(-1, 3)
+    def chunks(values, width):
+        padding = -values.shape[0] % width
+        pads = ((0, padding),) + ((0, 0),) * (values.ndim - 1)
+        return jnp.pad(values, pads, mode="edge").reshape(-1, width, *values.shape[1:])
 
-        N_th = jnp.sum(N_total * th_flat[None, :, :], axis=-1)
-        N_ph = jnp.sum(N_total * ph_flat[None, :, :], axis=-1)
-        L_th = jnp.sum(L_total * th_flat[None, :, :], axis=-1)
-        L_ph = jnp.sum(L_total * ph_flat[None, :, :], axis=-1)
+    def transform_bins(stacked, k):
+        if direction_width == nd:
+            return transform_chunk(stacked, k, r_hat)
 
-        jk = 1j * k_arr[:, None]
-        E_theta = -jk / (4 * jnp.pi) * (L_ph + ETA_0 * N_th)
-        E_phi = jk / (4 * jnp.pi) * (L_th - ETA_0 * N_ph)
+        @jax.checkpoint
+        def directions(batch):
+            return transform_chunk(stacked, k, batch)
 
-        return E_theta.reshape(nf, n_th, n_ph), E_phi.reshape(nf, n_th, n_ph)
+        batches = jax.lax.map(directions, chunks(r_hat, direction_width))
+        return batches.swapaxes(0, 1).reshape(k.size, -1, 6)[:, :nd]
 
-    if chunk >= n_th_total:
-        E_theta, E_phi = transform_chunk(theta)
+    stacked = _stacked_face_inputs(ntff_data, box, grid, rdtype)
+    if bin_width == nf or stacked is None:
+        totals = transform_bins(stacked, k_arr)
     else:
-        padding = (-n_th_total) % chunk
-        theta_chunks = jnp.pad(theta, (0, padding), mode="edge").reshape(
-            (n_th_total + padding) // chunk, chunk)
-        E_theta, E_phi = jax.lax.map(jax.checkpoint(transform_chunk), theta_chunks)
+        J, M, pos, w = stacked
 
-        def unpad(field):
-            return field.transpose(1, 0, 2, 3).reshape(
-                nf, n_th_total + padding, phi.shape[0])[:, :n_th_total, :]
+        @jax.checkpoint
+        def bins(indices):
+            return transform_bins((J[:, indices], M[:, indices], pos, w), k_arr[indices])
 
-        E_theta, E_phi = unpad(E_theta), unpad(E_phi)
+        batches = jax.lax.map(bins, chunks(jnp.arange(nf), bin_width))
+        totals = batches.reshape(-1, nd, 6)[:nf]
+
+    N_total, L_total = totals[..., :3], totals[..., 3:]
+    N_th = jnp.sum(N_total * th_hat[None, :, :], axis=-1)
+    N_ph = jnp.sum(N_total * ph_hat[None, :, :], axis=-1)
+    L_th = jnp.sum(L_total * th_hat[None, :, :], axis=-1)
+    L_ph = jnp.sum(L_total * ph_hat[None, :, :], axis=-1)
+
+    jk = 1j * k_arr[:, None]
+    E_theta = -jk / (4 * jnp.pi) * (L_ph + ETA_0 * N_th)
+    E_phi = jk / (4 * jnp.pi) * (L_th - ETA_0 * N_ph)
 
     return FarFieldResult(
-        E_theta=E_theta,
-        E_phi=E_phi,
-        theta=theta,
-        phi=phi,
+        E_theta=E_theta.reshape(nf, theta.size, phi.size),
+        E_phi=E_phi.reshape(nf, theta.size, phi.size),
+        theta=static_theta,
+        phi=static_phi,
         freqs=freqs,
     )
+
+
+def _read_faces(ntff_data):
+    """The present faces with at least one cell, by name; the transform reads only these."""
+    return {name: face for name in ("x_lo", "x_hi", "y_lo", "y_hi", "z_lo", "z_hi")
+            if (face := getattr(ntff_data, name, None)) is not None
+            and 0 not in np.shape(face)[1:3]}
+
+
+def _require_frequency_records(ntff_data, freqs) -> None:
+    """Refuse a face with cells whose record count differs from the box's frequency bins."""
+    n_freqs = int(np.shape(freqs)[0])
+    for name, face in _read_faces(ntff_data).items():
+        if int(np.shape(face)[0]) != n_freqs:
+            raise ValueError(f"NTFFData.{name} holds {int(np.shape(face)[0])} frequency "
+                             f"records; the box declares {n_freqs} bins")
 
 
 def _stacked_face_inputs(ntff_data, box, grid, rdtype):

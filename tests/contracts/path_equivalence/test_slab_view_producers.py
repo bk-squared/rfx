@@ -924,3 +924,12 @@ def test_cut_drives_form_is_declared_not_guessed(n_devices):
         cut_drives(drives, layout, mesh, waveforms=jnp.ones((3, 2), jnp.float32), per_rank=True)
     replicated = cut_drives(drives, layout, mesh, waveforms=jnp.ones((3, n_devices * 2), jnp.float32)[:, :2])
     assert np.asarray(replicated.waves).shape[0] == 3
+
+
+def test_slab_view_owned_rows_and_asymmetric_halos():
+    views = slab_views(SimpleNamespace(nx=12), 3, halo_lo=2, halo_hi=1)
+    rows = np.arange(12)
+    assert [(v.x0, v.x1, v.lo, v.hi) for v in views] == [
+        (0, 4, 0, 5), (4, 8, 2, 9), (8, 12, 6, 12)]
+    for view, expected in zip(views, (rows[:4], rows[4:8], rows[8:]), strict=True):
+        np.testing.assert_array_equal(view.own(view.rows(rows)), expected)

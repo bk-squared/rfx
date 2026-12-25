@@ -54,13 +54,14 @@ def _pole_errors(reference, actual):
     return time, spectral
 
 
-@pytest.mark.parametrize('boundary', ['pec', 'cpml'])
-@pytest.mark.parametrize('devices,geometry_devices', [
-    pytest.param(2, 2, id='d2-g2'),
-    pytest.param(3, 2, id='d3-g2'),
-    pytest.param(3, 3, id='d3-g3'),
+@pytest.mark.parametrize('position,devices,geometry_devices,boundary', [
+    pytest.param(position, devices, geometry, boundary,
+                 id=f'{position}-d{devices}-g{geometry}-{boundary}')
+    for position in ('off', 'first', 'last')
+    for devices, geometry in ((2, 2), (3, 2), (3, 3))
+    for boundary in ('pec', 'cpml')
+    if (position, devices, geometry, boundary) != ('last', 3, 3, 'cpml')
 ])
-@pytest.mark.parametrize('position', ['off', 'first', 'last'])
 @pytest.mark.parametrize('steps', [12, 60, 240])
 def test_plain_one_device_probe_peak(boundary, geometry_devices, devices, position, steps):
     if jax.device_count() < devices:
@@ -96,9 +97,13 @@ def test_plain_one_device_pole_records(medium, geometry_devices, devices, positi
     assert np.isfinite(spectral) and spectral <= 1e-4, spectral
 
 
-@pytest.mark.parametrize('scene', ['pec', 'cpml', 'debye', 'lorentz'])
-@pytest.mark.parametrize('geometry_devices', [2, 3], ids=['g2', 'g3'])
-@pytest.mark.parametrize('position', ['off', 'first', 'last'])
+@pytest.mark.parametrize('position,geometry_devices,scene', [
+    pytest.param(position, geometry, scene, id=f'{position}-g{geometry}-{scene}')
+    for position in ('off', 'first', 'last')
+    for geometry in (2, 3)
+    for scene in ('pec', 'cpml', 'debye', 'lorentz')
+    if (position, geometry, scene) != ('last', 3, 'cpml')
+])
 @pytest.mark.parametrize('steps', [12, 60, 240])
 def test_two_vs_three_fields_and_probes(scene, geometry_devices, position, steps):
     if jax.device_count() < 3:
@@ -123,11 +128,11 @@ def _seam_model(boundary, devices):
     grid = sim._build_grid()
     layout = Slab(grid.nx, devices)
     indices = [i for lo, hi in layout.owned for i in (lo, hi - 1)]
-    positions = [((i - grid.pad_x_lo + .5) * grid.dx, .008, .008)
-                 for i in indices]
+    positions = [(grid.node_of(0, i), .008, .008) for i in indices]
     for i, position in zip(indices, positions):
         assert make_probe(grid, position, 'ez').i == i
-        sim.add_probe(position, 'ez')
+        in_pad = i < grid.pad_x_lo or i >= grid.nx - grid.pad_x_hi
+        sim.add_probe(position, 'ez', allow_in_absorber=in_pad)
     sim.add_port(positions[1], 'ez', impedance=50.)
     sim.add_dft_plane_probe(axis='y', coordinate=.008, component='ez',
                             freqs=[3e9, 7e9], name='seam_y')

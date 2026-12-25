@@ -20,27 +20,27 @@ cd "$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 
 status=0
 
-# `grep` exits 1 on no match, which is the PASSING case here, hence `|| true`.
-hits=$(grep -rn 'research_notes\|agent-memory\|CLAUDE\.md\|AGENTS\.md\|\.claude/' docs/agent/ || true)
-if [ -n "$hits" ]; then
-  echo "docs/agent/ must not reference gitignored internal paths:"
-  echo "$hits"
-  status=1
-else
-  echo "docs/agent/ clean"
-fi
+scan_paths() {
+  local label=$1 hits rc=0
+  shift
+  hits=$(grep -rn "$@") || rc=$?
+  case "$rc" in
+    0)
+      echo "$label must not reference gitignored internal paths:"
+      echo "$hits"
+      status=1
+      ;;
+    1) echo "$label clean" ;;
+    *) exit "$rc" ;;
+  esac
+}
+
+scan_paths "docs/agent/" 'research_notes\|agent-memory\|CLAUDE\.md\|AGENTS\.md\|\.claude/' docs/agent/
 
 # research_notes is deliberately absent from this second scan: two examples have
 # functional research_notes paths (the multilayer_ar_coating optional Meep
 # reference loader, and the research subgrid material example's ARTIFACT_PATH).
 # The docs/agent/ scan above still forbids it in exported agent pages.
-hits=$(grep -rn 'agent-memory\|CLAUDE\.md\|AGENTS\.md\|\.claude/' rfx/ examples/ || true)
-if [ -n "$hits" ]; then
-  echo "rfx/ and examples/ must not reference gitignored internal paths:"
-  echo "$hits"
-  status=1
-else
-  echo "rfx/ and examples/ clean"
-fi
+scan_paths "rfx/ and examples/" 'agent-memory\|CLAUDE\.md\|AGENTS\.md\|\.claude/' rfx/ examples/
 
 exit "$status"

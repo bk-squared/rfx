@@ -438,3 +438,69 @@ def test_a_traced_axis_still_refuses_a_node_that_moved():
     profile = np.r_[np.full(10, 1.3 * cell), np.full(10, cell)]
     profile[0] = cell
     assert _traced_half_nodes_refused(cell, n, profile) >= 16
+
+
+def test_graded_waveguide_aperture_uses_cumulative_cell_widths():
+    from rfx.runners.nonuniform import _range_to_slice_nu
+
+    widths = np.array([1., 2., 1., 2., 1., 2., 1., 1.]) * 1e-3
+    sim = Simulation(freq_max=20e9, domain=(.012, .011, .008), dx=1e-3,
+                     boundary='pec', dy_profile=widths)
+    grid = sim._build_nonuniform_grid()
+    aperture, span = _range_to_slice_nu(grid, 'y', (.003, .006))
+    assert aperture == (2, 5)
+    np.testing.assert_allclose(span, .003, rtol=1e-6)
+
+
+def test_graded_port_uses_cell_span_and_snapped_source_coordinate():
+    import jax.numpy as jnp
+    from rfx.runners.nonuniform import _build_waveguide_port_config_nu
+
+    x = np.array([1., 2.] * 15) * 1e-3
+    y = np.array([1., 2.] * 24) * 1e-3
+    x[-1] = y[-1] = 1e-3
+    sim = Simulation(freq_max=20e9, domain=(.044, .071, .013), dx=1e-3,
+                     boundary='cpml', cpml_layers=8, dx_profile=x, dy_profile=y)
+    freqs = jnp.linspace(8e9, 12e9, 3)
+    sim.add_waveguide_port(.0102, y_range=(.003, .051), z_range=(.001, .011),
+                           direction='+x', freqs=freqs)
+    grid = sim._build_nonuniform_grid()
+    cfg = _build_waveguide_port_config_nu(sim, sim._waveguide_ports[0], grid, freqs, 2)
+    assert (cfg.u_lo, cfg.u_hi) == (10, 42)
+    assert (cfg.v_lo, cfg.v_hi) == (9, 19)
+    np.testing.assert_allclose((cfg.a, cfg.b), (.048, .010), rtol=1e-6)
+    np.testing.assert_allclose(cfg.source_x_m, .010, rtol=1e-6)
+
+
+def test_graded_waveguide_port_flux_uses_aperture_quadrature(monkeypatch):
+    import jax.numpy as jnp
+    import rfx.measurement.flux_weights as weights
+    from rfx.runners.nonuniform import run_nonuniform_path
+
+    captured = []
+    original = weights.grid_flux_monitor
+
+    def capture(*args, **kwargs):
+        monitor = original(*args, **kwargs)
+        captured.append(monitor)
+        return monitor
+
+    monkeypatch.setattr(weights, 'grid_flux_monitor', capture)
+    y = np.array([1., 2.] * 24) * 1e-3
+    y[-1] = 1e-3
+    sim = Simulation(freq_max=20e9, domain=(.044, .071, .013), dx=1e-3,
+                     boundary='cpml', cpml_layers=8, dy_profile=y)
+    for lo, hi in (((0, 0, 0), (.044, .003, .013)), ((0, .051, 0), (.044, .071, .013)),
+                   ((0, 0, 0), (.044, .071, .001)), ((0, 0, .011), (.044, .071, .013))):
+        sim.add(Box(lo, hi), material='pec')
+    sim.add_waveguide_port(.0102, y_range=(.003, .051), z_range=(.001, .011),
+                           direction='+x', freqs=jnp.linspace(8e9, 12e9, 3))
+    run_nonuniform_path(sim, n_steps=2, compute_s_params=False, attach_waveguide_flux=True)
+    assert len(captured) == 1
+    mon = captured[0]
+    assert (mon.lo1, mon.hi1, mon.lo2, mon.hi2) == (10, 42, 9, 19)
+    dy = y[2:34]
+    wy = np.r_[dy[0] / 2, (dy[:-1] + dy[1:]) / 2, dy[-1] / 2]
+    wz = np.r_[.0005, np.full(9, .001), .0005]
+    np.testing.assert_allclose(mon.dA, np.outer(dy, wz), rtol=1e-5)
+    np.testing.assert_allclose(mon.dA2, np.outer(wy, np.full(10, .001)), rtol=1e-5)

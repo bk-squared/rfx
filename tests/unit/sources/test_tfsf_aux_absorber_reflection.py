@@ -48,9 +48,6 @@ is what keeps the claim from widening by accident. The 1-D depth law is a
 different case and is not covered by it: ``measure_aux_echo_1d`` integrates
 cv04's 3-15 GHz band, roughly 20 to 100 cells per wavelength.
 
-Historical derivation: ``docs/design_notes/20260904_aux_absorber_depth_derivation.md``.
-That dated note retains its original measurements; the comments below record
-each #1234 re-pin at the final configuration.
 """
 
 from __future__ import annotations

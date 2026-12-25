@@ -13,6 +13,8 @@ def refuse_run_request(sim, spec, *, devices, until_decay, compute_s_params,
     ``caller`` names the entry point in the messages (``"run"`` or
     ``"forward"``); the checks are the same.
     """
+    from rfx._declarations import drive_groups
+    groups = dict(drive_groups(sim, include_passive=True))
     if not isinstance(spec, RingdownSpec):
         raise TypeError(
             f"ringdown= takes a rfx.ringdown.RingdownSpec, got {type(spec).__name__}")
@@ -46,7 +48,7 @@ def refuse_run_request(sim, spec, *, devices, until_decay, compute_s_params,
         raise RfxUnsupported(
             f"{caller}(ringdown=...) is not supported with periodic axes: rfx refuses "
             "wire-port S-parameters there.")
-    if getattr(sim, "_tfsf", None) is not None:
+    if groups["_tfsf"]:
         _refuse_plane_wave(sim, spec, caller)
     if any(float(getattr(m, "chi3", 0.0) or 0.0) != 0.0
            for m in getattr(sim, "_materials", {}).values()):
@@ -55,8 +57,8 @@ def refuse_run_request(sim, spec, *, devices, until_decay, compute_s_params,
             "after the pulse the update is not linear, so the record is not a "
             "sum of fixed damped oscillations.")
     if spec.probe_freqs is not None:
-        if (any(not pe.is_soft_source for pe in sim._ports)
-                or any(getattr(sim, attr, None) for attr in
+        if (any(not pe.is_soft_source for pe in groups["_ports"])
+                or any(groups[attr] for attr in
                        ("_msl_ports", "_waveguide_ports", "_coaxial_ports", "_floquet_ports"))):
             raise RfxUnsupported(
                 "completed probe channels and port S-parameters in one call are not "
@@ -75,7 +77,7 @@ def refuse_run_request(sim, spec, *, devices, until_decay, compute_s_params,
                        ("_waveguide_ports", "waveguide (add_waveguide_port)"),
                        ("_coaxial_ports", "coaxial (add_coaxial_port)"),
                        ("_floquet_ports", "Floquet (add_floquet_port)")):
-        if getattr(sim, attr, None):
+        if groups[attr]:
             raise RfxUnsupported(
                 f"{caller}(ringdown=...) completes wire-port S-parameters only; this "
                 f"model has a {what} port.")

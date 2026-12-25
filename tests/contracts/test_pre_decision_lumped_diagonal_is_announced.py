@@ -1,7 +1,7 @@
 """A lane still on the pre-decision lumped diagonal has to say so.
 
 The uniform lumped lane moved to the driven terminal reflection on 2026-09-21
-(scripts/diagnostics/lumped_port_known_load_line.py). One lane did not: the
+(the lumped known-load measurement). One lane did not: the
 experimental subgridded runner, whose sampling slot depends on the runtime
 ``inject_sources_before_e_coupling`` flag, so no single dt/2 offset is
 derivable there. It still returns a lumped S-matrix built the old way — on a

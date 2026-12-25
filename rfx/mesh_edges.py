@@ -4,7 +4,7 @@ A flat PEC wall (a face) is exact on a node plane. The in-plane EDGE of a
 PEC sheet is not: on the Yee grid the sheet behaves as if it ended about
 0.35 of a cell BEYOND its last PEC node. Measured on a 2-D PEC box with a
 thin fin, against a fine-mesh reference, for both polarizations and at two
-cell sizes (``scripts/diagnostics/pec_sheet_edge_offset.py``): +0.34 ...
+cell sizes (the sheet-edge offset measurement): +0.34 ...
 +0.35 cell. The reference itself -- the fin tip ON a node -- converges at
 FIRST order in the cell size (measured on four grids, order 0.94 ... 1.01),
 which is the same fact read another way: an on-node edge is always a fixed
@@ -72,6 +72,11 @@ class EdgeAwareProfile(NamedTuple):
     nodes: np.ndarray
     metal_end_nodes: tuple
     edge_cells: tuple
+
+    @property
+    def demoted_edges(self) -> tuple:
+        """Requested offsets that the returned cells could not retain."""
+        return getattr(self.cells, "demoted_edges", ())
 
 
 def _edge_lines(edge: SheetEdge, res: float, offset: float):
@@ -180,7 +185,7 @@ def _face_pairs(edges, fixed, res, edge_offset, partner_edges):
 
 
 def _build(lo, hi, dx, fixed, edges, res, edge_offset, max_ratio,
-           boundary_cell, partner_edges=frozenset()):
+           boundary_cell, partner_edges=frozenset(), blocks=()):
     """Lines for the given edge-cell sizes, then the cells between them."""
     res = list(res)
     face_pairs = _face_pairs(edges, fixed, res, edge_offset, partner_edges)
@@ -247,7 +252,12 @@ def _build(lo, hi, dx, fixed, edges, res, edge_offset, max_ratio,
                  and b <= max(ends[i], ends[i + 1]) + 1e-12]
         inner.extend(c for left, right, c in face_inner
                      if left - 1e-12 <= a and b <= right + 1e-12)
-        if is_edge_cell:
+        block = next((u for u in blocks if abs(a - u.lo) <= 1e-12
+                      and abs(b - u.hi) <= 1e-12), None) if blocks else None
+        if block is not None:
+            sizes.append(block.cell)
+            prot.append(True)
+        elif is_edge_cell:
             sizes.append(b - a)
             prot.append(True)
         elif inner:
@@ -261,6 +271,111 @@ def _build(lo, hi, dx, fixed, edges, res, edge_offset, max_ratio,
     return cells, merged, ends, res
 
 
+class _UniformBlock(NamedTuple):
+    lo: float
+    hi: float
+    cell: float
+
+    @property
+    def count(self):
+        return round((self.hi - self.lo) / self.cell)
+
+    def covers(self, face):
+        return self.lo - 1e-12 <= face <= self.hi + 1e-12
+
+    def __str__(self):
+        return f"uniform block {tuple(self)!r} m"
+
+
+def _validate_blocks(request, lo, hi, dx, fixed, edges, min_cell):
+    """Check all requested planes before combining them into uniform runs."""
+    blocks = []
+    for raw in request:
+        try:
+            a, b, size = map(float, raw)
+        except (TypeError, ValueError) as exc:
+            raise ValueError(f"uniform block {raw!r} needs (lo, hi, cell)") from exc
+        block = _UniformBlock(a, b, size)
+        if min_cell is not None:
+            raise ValueError(f"{block} cannot be combined with min_cell")
+        if not 0 < size <= dx or not np.isfinite(size):
+            raise ValueError(f"{block} needs 0 < cell <= dx")
+        if not lo <= a < b <= hi:
+            raise ValueError(f"{block} must lie inside [{lo}, {hi}] m")
+        count = (b - a) / size
+        if (not np.isfinite(count) or block.count < 1
+                or abs(count - block.count) > 1e-9 * count):
+            raise ValueError(f"{block} needs an integer number of cells")
+        for edge in edges:
+            if a <= edge.position <= b:
+                raise ValueError(f"{block} touches the sheet edge at {edge.position} m")
+        for face in fixed:
+            if a < face < b:
+                node = a + round((face - a) / size) * size
+                if abs(face - node) > 1e-12:
+                    raise ValueError(f"{block} has no node at face {face} m")
+        blocks.append(block)
+    blocks.sort()
+    for left, right in zip(blocks, blocks[1:]):
+        if right.lo < left.hi:
+            raise ValueError(f"{right} overlaps {left}")
+    return blocks
+
+
+def _whole_blocks(trial, lo, dx, fixed, edges, cap, pin, offset, blocks):
+    """Restore exact widths, then check the resulting nodes and edge cells."""
+    cells = trial.cells.copy()
+    for block in blocks:
+        i = int(np.argmin(abs(trial.nodes - block.lo)))
+        j = int(np.argmin(abs(trial.nodes - block.hi)))
+        if j - i != block.count:
+            return None
+        cells[i:j] = block.cell
+    nodes = lo + np.r_[0., np.cumsum(cells)]
+    inner = cells if pin is None else cells[1:-1]
+    ratios = cells[1:] / cells[:-1]
+    if (np.any(inner > dx * (1 + 1e-9))
+            or (pin is not None and not cells[0] == cells[-1] == pin)
+            or np.any(np.maximum(ratios, 1 / ratios) > cap + 1e-9)
+            or any(np.min(abs(nodes - f)) > 1e-12 for f in fixed)):
+        return None
+    ends, widths = [], []
+    used = set()
+    for edge, terminal in zip(edges, trial.metal_end_nodes):
+        i = int(np.argmin(abs(nodes - terminal)))
+        k = i - int(edge.metal_side == 1)
+        if not 0 <= k < len(cells) or k in used:
+            return None
+        used.add(k)
+        drawn = nodes[i] - edge.metal_side * offset * cells[k]
+        if abs(drawn - edge.position) > 1e-9 * dx:
+            return None
+        ends.append(float(nodes[i]))
+        widths.append(float(cells[k]))
+    return EdgeAwareProfile(cells, nodes, tuple(ends), tuple(widths))
+
+
+def _block_profile(lo, hi, dx, faces, edges, cap, pin, offset, blocks):
+    """Accept a band construction only after checking its realized cells."""
+    from rfx._edge_profile_search import _check_ceiling, _fallback
+
+    _check_ceiling(lo, hi, dx, pin, minimum=sum(u.count for u in blocks))
+    outside = {f for f in faces if not any(u.covers(f) for u in blocks)}
+    ends = {x for u in blocks for x in (u.lo, u.hi)}
+    fixed = sorted(outside | {lo, hi} | ends)
+    band_pin = None if blocks[0].lo == lo and blocks[-1].hi == hi else pin
+    try:
+        trial = _today_profile(lo, hi, dx, fixed, edges, cap, band_pin, offset,
+                               blocks=blocks)
+    except ValueError:
+        pass
+    else:
+        profile = _whole_blocks(trial, lo, dx, fixed, edges, cap, pin, offset, blocks)
+        if profile is not None:
+            return profile
+    return _fallback(lo, hi, dx, faces, edges, cap, pin, offset, blocks=blocks)
+
+
 def edge_aware_profile(
     lo: float,
     hi: float,
@@ -271,6 +386,8 @@ def edge_aware_profile(
     max_ratio: float = 1.3,
     boundary_cell: float | None = None,
     edge_offset: float = EDGE_OFFSET,
+    min_cell: float | None = None,
+    uniform_blocks: Sequence[tuple[float, float, float]] = (),
 ) -> EdgeAwareProfile:
     """Cell sizes for one axis with a node ``edge_offset`` cell inside every
     sheet edge and a node ON every face.
@@ -290,6 +407,19 @@ def edge_aware_profile(
         Passed to :func:`rfx.nonuniform.make_band_profile`.
     edge_offset : float
         Fraction of the edge cell between the last PEC node and the edge.
+    uniform_blocks : sequence of (lo, hi, cell), optional
+        Intervals in metres tiled with exactly the requested cell size.
+        Interior faces must coincide with block nodes to 1e-12 m. Blocks
+        cannot overlap, contain sheet edges or be combined with min_cell.
+        The search enforces both seams of each block at every ratio.
+        A refusal names the conflicting constraints and offers no dx route.
+
+    min_cell : float, optional
+        Smallest permitted cell in metres. Pins both ends to boundary_cell
+        or dx. Keep as many edge offsets as possible and warn about each
+        remaining edge. The result's demoted_edges lists its axis, position,
+        metal_side, terminal node coordinate and realized offset in cells.
+        Omit for the original construction and search described below.
 
     Each edge gets ONE protected cell that straddles it, of size ``dx``
     unless a neighbouring constraint is closer than that, in which case the
@@ -353,6 +483,14 @@ def edge_aware_profile(
             raise ValueError(f"face at {face:g} m is outside ({lo:g}, {hi:g})")
 
     _chain_pairs(edges, fixed, edge_offset)
+    if len(uniform_blocks):
+        blocks = _validate_blocks(uniform_blocks, lo, hi, dx, fixed, edges, min_cell)
+        return _block_profile(lo, hi, dx, fixed, edges, cap, boundary_cell,
+                              edge_offset, blocks)
+    if min_cell is not None:
+        from rfx._edge_floor import build_with_floor
+
+        return build_with_floor(lo, hi, dx, fixed, edges, cap, boundary_cell, edge_offset, min_cell)
     try:
         return _today_profile(lo, hi, dx, fixed, edges, max_ratio, boundary_cell, edge_offset)
     except ValueError as exc:
@@ -366,18 +504,19 @@ def edge_aware_profile(
         return _fallback(lo, hi, dx, fixed, edges, cap, boundary_cell, edge_offset)
 
 
-def _today_profile(lo, hi, dx, fixed, edges, max_ratio, boundary_cell, edge_offset):
+def _today_profile(lo, hi, dx, fixed, edges, max_ratio, boundary_cell, edge_offset, *,
+                   scales=(1.0, 0.95, 0.9, 0.85, 0.8, 0.75), blocks=()):
     """The original construction, including all partner toggles, runs first."""
     def _profile(partner_edges):
         best = None
         last_error = None
-        for scale in (1.0, 0.95, 0.9, 0.85, 0.8, 0.75):
+        for scale in scales:
             res = [dx * scale] * len(edges)
             try:
                 for _ in range(8):
                     cells, merged, ends, res = _build(
                         lo, hi, dx, fixed, edges, res, edge_offset, max_ratio,
-                        boundary_cell, partner_edges=partner_edges)
+                        boundary_cell, partner_edges=partner_edges, blocks=blocks)
                     nodes = lo + np.concatenate([[0.0], np.cumsum(cells)])
                     realized = []
                     for e in edges:
@@ -472,6 +611,8 @@ def edge_aware_profiles(
     max_ratio: float = 1.3,
     boundary_cell: float | None = None,
     edge_offset: float = EDGE_OFFSET,
+    min_cell: float | dict[str, float] | None = None,
+    uniform_blocks: dict[str, Sequence[tuple[float, float, float]]] | None = None,
 ) -> dict:
     """Profiles for ``Simulation(dx_profile=..., dy_profile=..., dz_profile=...)``
     straight from the drawing.
@@ -506,9 +647,20 @@ def edge_aware_profiles(
         declared face ON a sheet edge cannot be honoured and warns.
     axes : str
         Which profiles to build, any of ``"x"``, ``"y"``, ``"z"``.
+    uniform_blocks : dict, optional
+        Per-axis lists of (lo, hi, cell) in metres, as in edge_aware_profile.
+        A block request cannot be combined with min_cell. Refusals for
+        drawings with blocks do not suggest alternate group calls.
     boundary_cell : float, optional
         Pinned first/last cell (default ``dx``; the x/y absorber contract
         needs the two end cells equal).
+    min_cell : float or dict, optional
+        Lower bound in metres on all requested axes or only on named axes
+        such as {"x": 0.2e-3}. Omitted axes retain the original construction.
+        Each opted-in array exposes demoted_edges and each lost placement
+        emits a ConfigurationWarning. Inspect these on the returned arrays
+        before slicing or converting them. The usual sheet size preflight
+        checks the realized footprint. Use snap="strict" to enforce it.
 
     Returns
     -------
@@ -553,6 +705,17 @@ def edge_aware_profiles(
     names = {"x": 0, "y": 1, "z": 2}
     if not axes or any(a not in names for a in axes):
         raise ValueError("axes must be a non-empty subset of 'xyz'")
+    blocks = {a: v for a, v in (uniform_blocks or {}).items() if len(v)}
+    for axis, values in blocks.items():
+        label = f"uniform block {values[0]!r}"
+        if axis not in set(axes):
+            raise ValueError(f"{label} on unrequested axis {axis!r}")
+        if min_cell is not None:
+            raise ValueError(f"{label} cannot be combined with min_cell")
+    floors = min_cell if isinstance(min_cell, dict) else {a: min_cell for a in axes}
+    for axis, value in floors.items():
+        if axis not in set(axes) or (isinstance(min_cell, dict) and value is None):
+            raise ValueError(f"invalid min_cell for axis {axis!r}: {value!r}")
     extra = {k: [float(v) for v in vals] for k, vals in (faces or {}).items()}
     pin = float(dx) if boundary_cell is None else float(boundary_cell)
     drawings = []
@@ -608,9 +771,20 @@ def edge_aware_profiles(
                     "of the two ends by at least a cell, or let the sheets "
                     "overlap.")
             edge_pos[key] = e
+        if floors.get(a) is not None:
+            from rfx._edge_floor import validate_floor
+
+            required = sorted({0.0, hi_dom, *(f for f in axis_faces + declared if 0 < f < hi_dom)})
+            validate_floor(a, required, float(dx), floors[a])
         for f in declared:
             e = edge_pos.get(round(f / tol))
-            if e is not None:
+            if e is not None and floors.get(a) is not None:
+                warnings.warn(
+                    f"edge_aware_profiles: the declared {a} face at {f:.6g} m "
+                    "coincides with a sheet edge. Sheet placement takes precedence. "
+                    "Inspect the realized mesh nodes for the final position.",
+                    ConfigurationWarning, stacklevel=2)
+            elif e is not None:
                 warnings.warn(
                     f"edge_aware_profiles: the declared {a} face at {f:.6g} m "
                     "coincides with a sheet edge. No mesh line is put ON a "
@@ -629,8 +803,14 @@ def edge_aware_profiles(
             with _axis_call(a):
                 prof = edge_aware_profile(
                     lo, hi, dx, faces=axis_faces, sheet_edges=cast(Sequence[SheetEdge], axis_edges),
-                    max_ratio=max_ratio, boundary_cell=pin, edge_offset=edge_offset)
+                    max_ratio=max_ratio, boundary_cell=pin, edge_offset=edge_offset,
+                    min_cell=floors.get(a), uniform_blocks=blocks.get(a, ()))
         except EdgeAwareProfileRefusal as exc:
+            if blocks:
+                if not exc.args:
+                    exc.args = (f"Axis {a} cannot close runs {exc.blocked_runs!r} "
+                                f"for uniform blocks {blocks!r}",)
+                raise
             raise _complete_refusal(exc, drawings, float(dx), float(max_ratio),
                                     boundary_cell, edge_offset) from None
         out[f"d{a}_profile"] = prof.cells
@@ -715,9 +895,24 @@ def solved_sheet_span(footprint, axis: int, nodes, declared_lo: float,
     index-declared continuation semantics. Report callers supply edge tuples.
     Returns ``None`` when the footprint is empty.
     """
-    fp = np.asarray(footprint, dtype=bool)
+    from rfx.boundaries.pec import SheetFootprint, SparsePlaneMask
+    sparse = isinstance(footprint, (SheetFootprint, SparsePlaneMask))
+    if sparse and footprint.normal_axis is None:
+        return None
+    if sparse:
+        fp_plane_axis = int(footprint.normal_axis)
+        sparse = (axis != fp_plane_axis and
+                  (normal_axis is None or int(normal_axis) == fp_plane_axis))
+    if sparse:
+        fp = footprint
+        k = int(fp.plane)
+        plane_2d = fp.mask if isinstance(fp, SheetFootprint) else fp.plane_2d(fp_plane_axis, k)
+        plane_axes = tuple(t for t in range(3) if t != fp_plane_axis)
+    else:
+        fp = np.asarray(footprint, dtype=bool)
     other = tuple(i for i in range(fp.ndim) if i != axis)
-    idx = np.flatnonzero(fp.any(axis=other))
+    idx = (np.flatnonzero(plane_2d.any(axis=1 - plane_axes.index(axis))) if sparse
+           else np.flatnonzero(fp.any(axis=other)))
     if idx.size == 0:
         return None
     nodes = np.asarray(nodes, dtype=float)[:fp.shape[axis]]
@@ -729,17 +924,50 @@ def solved_sheet_span(footprint, axis: int, nodes, declared_lo: float,
     i0, i1 = int(idx[0]), int(idx[-1])
 
     if normal_axis is None:
-        occupied = np.where(fp)
-        candidates = [a for a in other if np.unique(occupied[a]).size == 1]
-        if len(candidates) == 1 and all(
-                np.unique(occupied[a]).size > 1 for a in other if a != candidates[0]):
-            normal_axis = candidates[0]
+        if sparse:
+            other_inplane = next(t for t in plane_axes if t != axis)
+            if np.count_nonzero(plane_2d.any(axis=1 - plane_axes.index(other_inplane))) > 1:
+                normal_axis = fp_plane_axis
+        else:
+            occupied = np.where(fp)
+            candidates = [a for a in other if np.unique(occupied[a]).size == 1]
+            if len(candidates) == 1 and all(
+                    np.unique(occupied[a]).size > 1 for a in other if a != candidates[0]):
+                normal_axis = candidates[0]
 
     def _joined(i_end, i_next):
         edge_index = min(i_end, i_next)
         if periodic:
             i_end, i_next = i_end % fp.shape[axis], i_next % fp.shape[axis]
             edge_index %= fp.shape[axis]
+        if sparse:
+            end = np.take(plane_2d, i_end, axis=plane_axes.index(axis))
+            joined = np.zeros_like(end)
+
+            def line(mask, index, normal=k):
+                selection = [slice(None)] * 3
+                selection[fp_plane_axis] = normal
+                selection[axis] = index
+                return np.asarray(mask[tuple(selection)], dtype=bool)
+
+            if normal_axis is not None and fp.shape[normal_axis] > 1:
+                for edges in (union if isinstance(union, (tuple, list)) else None, volume_edges):
+                    if edges is not None and edges[normal_axis] is not None:
+                        if k < fp.shape[normal_axis] - 1:
+                            joined |= line(edges[normal_axis], i_end)
+                        if k > 0:
+                            joined |= line(edges[normal_axis], i_end, k - 1)
+            if union is not None:
+                if isinstance(union, (tuple, list)):
+                    if union[axis] is not None:
+                        joined |= line(union[axis], edge_index)
+                else:
+                    joined |= line(union, i_next)
+            if volume_edges is not None:
+                joined |= line(volume_edges[axis], edge_index)
+            if fed is not None:
+                joined |= line(fed, i_end)
+            return bool(end.any()) and bool(joined[end].all())
         end = np.take(fp, i_end, axis=axis)
         joined = np.zeros_like(end)
         if normal_axis is not None and fp.shape[normal_axis] > 1:

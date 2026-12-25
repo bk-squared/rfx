@@ -18,6 +18,7 @@ probe in open space, on a coarse 2 mm mesh so each check runs in seconds. The
 design variable `eps0` is passed as `eps_override`, which replaces the
 permittivity of every cell, so the solved model is εr 4 everywhere and the
 block differs from its surroundings only by its conductivity, σ = 0.01 S/m.
+Preflight warns that the six-layer absorber is thin.
 
 ```python
 import jax
@@ -42,11 +43,6 @@ def objective(eps_r, n_steps=200):
     out = sim.forward(eps_override=eps_r, n_steps=n_steps)
     return jnp.sum(out.time_series ** 2)
 ```
-
-<figure data-rfx="media">
-  <img src="/rfx/guide/assets/gradient-behavior/structure.png" loading="lazy" alt="Section in which one medium of εr = 4 fills the domain and the absorber around it; a square conductive region lies in the middle, with one cell inside it outlined as the checked cell." />
-  <figcaption>The model as solved, cut at y = 25 mm through the checked cell: because <code>eps_override</code> sets εr = 4 in every cell, absorber included, the slab differs from its surroundings only by σ = 0.01 S/m. The slab, declared from y = 19 to 31 mm, is built from 18 to 30 mm, and preflight warns that the six-layer absorber is thin.</figcaption>
-</figure>
 
 ### 1. Autodiff against finite differences
 
@@ -94,8 +90,9 @@ signals an empty window, not a matched design. See the split-window rule in
 
 A resonance that is still ringing when the record ends barely changes the loss
 value, but it can change the gradient a lot. `gradient_record_length_witness`
-differentiates your objective at `n_steps` and at `factor * n_steps` (default
-2x) and reports how much the gradient vector moved:
+differentiates your objective at `n_steps` and at `factor * n_steps` (1.5x to
+2x, default 2x) and reports how much the gradient moved, per parameter and over
+the whole vector:
 
 ```python
 for n in (100, 200):

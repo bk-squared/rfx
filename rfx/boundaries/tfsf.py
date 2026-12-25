@@ -425,13 +425,32 @@ def refuse_injection_plane_operands(cfg, grid, materials, updates, localized):
 
             for record, cut in operands_at(operands, select):
                 arrays.append(cut)
-                metadata.append((plane, record.name, record.vacuum, record.label))
+                metadata.append((prefix, plane, record.name, record.vacuum, record.label))
+    if closed:
+        outside = ("closed_box TFSF requires vacuum outside the total-field box, in the scattered-field "
+                   "margin and the CPML, where an object sees no incident wave; non-vacuum material found at ")
+        for axis, (lo, hi) in bounds.items():
+            d = "xyz".index(axis)
+            for start, stop, plane in ((0, lo - 1, f"{axis}<{lo - 1}"), (hi + 2, grid.shape[d], f"{axis}>{hi + 1}")):
+                if start >= stop:
+                    continue
+                region = [slice(None)] * 3
+                region[d] = slice(start, stop)
+
+                def select_outside(record, region=tuple(region)):
+                    if record.kinds and all(rule[kind] == "accept" for kind in record.kinds):
+                        return None
+                    return region
+
+                for record, cut in operands_at(operands, select_outside):
+                    arrays.append(cut)
+                    metadata.append((outside, plane, record.name, record.vacuum, record.label))
 
     def check(*values):
-        for value, (plane, name, vacuum, label) in zip(values, metadata):
+        for value, (head, plane, name, vacuum, label) in zip(values, metadata):
             expected = np.eye(3) if vacuum == "identity" else vacuum
             if not np.all(np.asarray(value) == expected):
-                raise RfxRefusal(f"{prefix}{plane}: {label} ({name})")
+                raise RfxRefusal(f"{head}{plane}: {label} ({name})")
 
     traced_check(feature, check_name, check, *arrays, ordered=True)
 

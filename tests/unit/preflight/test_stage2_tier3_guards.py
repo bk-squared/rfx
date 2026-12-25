@@ -17,7 +17,9 @@ PR #81 owns that file; see the execution log.)
 
 from __future__ import annotations
 
-import dataclasses
+from unittest.mock import patch
+
+import numpy as np
 
 import pytest
 
@@ -48,19 +50,18 @@ def test_position_to_index_raises_on_out_of_bounds():
 
 
 def test_vmap_sequential_fallback_material_rebuild_keeps_chi3():
-    """The vmap sequential fallback rebuilds a swept material with
-    dataclasses.replace, which carries chi3. The pre-fix explicit
-    eps_r/sigma/mu_r/debye_poles/lorentz_poles dict dropped it."""
-    from rfx.api import MaterialSpec
+    """The swept simulation must still carry the Kerr susceptibility at run time."""
+    from rfx.api import Simulation
+    from rfx.vmap_sweep import _sequential_fallback
 
-    mat = MaterialSpec(eps_r=2.0, sigma=0.1, chi3=1e-18)
+    sim = Simulation(freq_max=5e9, domain=(0.01,) * 3, dx=1e-3, boundary="pec")
+    sim.add_material("kerr", eps_r=2.0, sigma=0.1, chi3=1e-18)
+    sim.add_source((0.005,) * 3, "ez")
+    sim.add_probe((0.005,) * 3, "ez")
+    with patch.object(Simulation, "run", autospec=True, side_effect=Simulation.run) as run:
+        _sequential_fallback(sim, "kerr.eps_r", np.array([5.0]), n_steps=2)
 
-    swept = dataclasses.replace(mat, eps_r=5.0)
+    swept = run.call_args.args[0]._resolve_material("kerr")
     assert swept.eps_r == 5.0
     assert swept.chi3 == 1e-18
-
-    pre_fix = MaterialSpec(
-        eps_r=5.0, sigma=mat.sigma, mu_r=mat.mu_r,
-        debye_poles=mat.debye_poles, lorentz_poles=mat.lorentz_poles,
-    )
-    assert pre_fix.chi3 == 0.0
+    assert sim._resolve_material("kerr").eps_r == 2.0

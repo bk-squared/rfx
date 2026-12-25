@@ -39,7 +39,7 @@ GATE_CASES = (
     ('face', "face='top' or 'bottom'"), ('mixed', 'other S-port family'),
     ('conformal_pec', 'conformal_pec'), ('subpixel_smoothing', 'subpixel_smoothing'),
     ('eps_override', 'eps_override'), ('sigma_override', 'sigma_override'),
-    ('short', '67 line cells for the shielded source end'), ('lateral', 'absorber.*1 cell'),
+    ('short', 'domain too short; needs at least 92 line cells'), ('lateral', 'absorber.*1 cell'),
     ('ntff_shell', 'NTFF box.*shell'), ('ntff_pin', 'NTFF box.*reference and pin'),
     ('nonuniform', 'add_coaxial_port'), ('distributed', 'add_coaxial_port'),
     ('distributed_nu', 'add_coaxial_port'), ('subgridded', 'add_coaxial_port'),
@@ -53,15 +53,14 @@ def check_refusal(sim, lane, options, pattern):
     assert 'add_coaxial_port' in str(caught.value)
 
 
-@pytest.mark.parametrize('entry', ['run', 'forward'])
-@pytest.mark.parametrize('gate,pattern', GATE_CASES)
+@pytest.mark.parametrize('gate,pattern,entry', [
+    (gate, pattern, entry) for entry in ('run', 'forward') for gate, pattern in GATE_CASES
+    if (gate, entry) != ('subgridded', 'forward')])
 def test_admission_conditions(entry, gate, pattern):
     sim = scene()
     options = {}
     lane = ('run' if entry == 'run' else 'fwd') + '_uniform'
     if gate in ('nonuniform', 'distributed', 'distributed_nu', 'subgridded'):
-        if gate == 'subgridded' and entry == 'forward':
-            pytest.skip('forward() has no subgridded lane')
         lane = ('run' if entry == 'run' else 'fwd') + '_' + gate
     elif gate in ('precision', 'stencil_order', 'mode', 'periodic', 'boundary', 'zero_cpml'):
         attribute, value = {'precision': ('_precision', 'float64'), 'stencil_order': ('_stencil_order', 4),

@@ -100,7 +100,9 @@ def test_periodic_eager_extractors_refuse(graded, wire):
             if wire else LumpedPort(position=(.004, .003, .004), component="ez",
                                     impedance=50., excitation=GaussianPulse(f0=10e9)))
     extract = extract_s_matrix_wire if wire else extract_s_matrix
-    with pytest.raises(NotImplementedError, match="the S-parameter extractors do not wrap periodic axes"):
+    message = (r"the eager S-parameter loop \(extract_s_matrix, extract_s_matrix_wire\) steps a uniform Grid only"
+               if graded else "the S-parameter extractors do not wrap periodic axes")
+    with pytest.raises(NotImplementedError, match=message):
         extract(grid, init_materials(grid.shape), [port], jnp.array([10e9]), n_steps=4)
 
 
@@ -225,3 +227,18 @@ def test_dc_film_on_a_traced_periodic_mesh_refuses(film):
 
     with pytest.raises(NotImplementedError, match="lossy thin-conductor film on a traced graded mesh with periodic"):
         jax.jit(fold)(jnp.asarray(dz))
+
+
+@pytest.mark.parametrize("axis", list("xyz"))
+def test_periodic_grid_metrics_include_the_seam(axis):
+    from tests.unit.boundaries.graded_periodic_cases import grid
+
+    mesh = grid(True, 20e9, (.012, .012, .012), dx=.001, periodic_axes=axis)
+    a = "xyz".index(axis)
+    e = (mesh.inv_dx, mesh.inv_dy, mesh.inv_dz)[a]
+    h = (mesh.inv_dx_h, mesh.inv_dy_h, mesh.inv_dz_h)[a]
+    assert mesh.shape[a] == 12
+    assert (getattr(mesh, f"pad_{axis}_lo"), getattr(mesh, f"pad_{axis}_hi")) == (0, 0)
+    np.testing.assert_allclose(mesh.cells(axis), np.full(12, .001))
+    np.testing.assert_allclose(e, np.full(12, 1000.))
+    np.testing.assert_allclose(h, np.full(12, 1000.))

@@ -150,10 +150,6 @@ def test_measurement_plan_multidevice_counter(path, kind, report):
     assert measured == (kind in baseline[path]), (path, kind, measured, baseline[path])
 
 
-def test_measurement_plan_multidevice_legacy():
-    pytest.skip('multi-device-graded legacy slab loop: 0 kinds; runner-owned sampler; report only')
-
-
 @pytest.mark.parametrize('path', PATHS)
 @pytest.mark.parametrize('n', (2, 3))
 def test_measurement_plan_multidevice_seam(path, n, report):

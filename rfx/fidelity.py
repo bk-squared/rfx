@@ -57,7 +57,7 @@ def _entity_mask(entry, sim, grid, nonuniform, *, pec_volume: bool = False, reco
                if row.label == f"{prefix}[{index}]")
     if row.mask_error is not None:
         raise ValueError(row.mask_error)
-    return row.mask
+    return vars(row)['mask']
 
 
 def _declared_material(sim, name):
@@ -128,6 +128,233 @@ def _max_run_length(mask, axis):
     return best
 
 
+def _report_domain_axes(
+    dom_item, domain, is_2d, table_rows,
+):
+    for a in range(3):
+        axis_name = _axis_names()[a]
+        n_int = table_rows["domain"].domain_geometry[a].n_cells
+        mesh_extent = table_rows["domain"].axes[a].realized_span_m
+        declared = float(domain[a]) if a < len(domain) else 0.0
+        axis_not_solved = is_2d and _axis_names()[a] == "z"
+        eff_lo = 0.0
+        eff_hi = mesh_extent
+        realized = eff_hi - eff_lo
+        cell_lo, cell_hi = table_rows["domain"].domain_face_cells_m[a]
+        ax = dict(axis=axis_name, n_cells=int(n_int),
+                  declared_um=(0.0, declared * 1e6),
+                  mesh_extent_um=mesh_extent * 1e6,
+                  realized_um=(eff_lo * 1e6, eff_hi * 1e6),
+                  face_residual_um=(_zero_tie(eff_lo, cell_lo) * 1e6,
+                                    _zero_tie(abs(eff_hi - declared), cell_hi) * 1e6),
+                  declared_extent_um=declared * 1e6,
+                  realized_extent_um=realized * 1e6)
+        if axis_not_solved:
+            ax["note"] = (
+                "axis-not-solved — 2D mode (grid.nz == 1): the declared "
+                f"Lz = {declared * 1e6:.1f} um is IGNORED by the solve and "
+                "the realized 0.0 um above is not a discrepancy to fix. "
+                "Read this row as 'not compared', not as a pass")
+        dom_item["axes"].append(ax)
+        if (not axis_not_solved and declared > 0
+                and abs(mesh_extent - declared) > 0.005 * declared):
+            dom_item["findings"].append(dict(
+                kind="domain-extent-quantized", axis=ax["axis"],
+                detail=f"declared {declared * 1e6:.1f} um realized "
+                       f"{mesh_extent * 1e6:.1f} um over {n_int} cells "
+                       f"({(mesh_extent - declared) * 1e6:+.1f} um, "
+                       f"{100 * (mesh_extent - declared) / declared:+.2f}%) — "
+                       "the cell size does not divide the declared length",
+                remedy="choose a cell size that divides this length, or "
+                       "accept and quote the REALIZED length (for a "
+                       "PEC/PMC-walled model the realized length is the "
+                       "cavity/guide dimension the solve actually has)"))
+    return dom_item
+
+
+def _report_entity_axes(
+    area_sheet, boxlike, domain, geometry, hi, item, lo, sheet_fp, table_rows,
+):
+    axes = []
+    clipped_axes = []
+    for a, comparison in enumerate(table_rows[geometry.label].record_axes):
+        r_lo, r_hi = comparison.bounds_m
+        d_lo, d_hi = float(lo[a]), float(hi[a])
+        dom_hi = float(domain[a]) if a < len(domain) else 0.0
+        if dom_hi > 0 and (d_lo < -1e-12 or d_hi > dom_hi + 1e-12):
+            clipped_axes.append(_axis_names()[a])
+            d_lo, d_hi = max(d_lo, 0.0), min(d_hi, dom_hi)
+        cell_m = comparison.cell_size_m
+        cell_um = cell_m * 1e6
+        residual = comparison.face_residual_m
+        if (d_lo, d_hi) != comparison.declared_bounds_m:
+            residual = (r_lo - d_lo, r_hi - d_hi)
+        ax = dict(axis=_axis_names()[a],
+                  declared_um=(d_lo * 1e6, d_hi * 1e6),
+                  realized_um=(r_lo * 1e6, r_hi * 1e6),
+                  face_residual_um=(_zero_tie(abs(residual[0]), cell_m) * 1e6,
+                                    _zero_tie(abs(residual[1]), cell_m) * 1e6),
+                  declared_extent_um=(d_hi - d_lo) * 1e6,
+                  realized_extent_um=comparison.extent_m * 1e6)
+        ext = ax["declared_extent_um"]
+        ax["cell_um"] = cell_um
+        ax["sub_cell"] = bool(ext < cell_um * (1.0 - _SUB_CELL_TIE_REL))
+        if ext > 0:
+            worst = max(ax["face_residual_um"])
+            if ax["sub_cell"]:
+                if worst > 0.25 * cell_um:
+                    item["findings"].append(dict(
+                        kind="sub-cell-placement", axis=ax["axis"],
+                        detail=f"declared extent {ext:.1f} um is smaller "
+                               f"than the local cell {cell_um:.1f} um; the "
+                               f"body lands {worst:.1f} um "
+                               f"({worst / cell_um:.2f} cell) from its "
+                               "declared face. Placement quantizes to the "
+                               "lattice — a percentage of the declared "
+                               "extent is not a meaningful measure here",
+                        remedy="place a mesh node on the declared face, or "
+                               "resolve the body with >= 1 cell, if this "
+                               "placement is load-bearing"))
+                axes.append(ax)
+                continue
+            if worst > 0.005 * ext:
+                d_ext = ax["realized_extent_um"] - ext
+                size_txt = (f"SIZE {ax['realized_extent_um']:.1f} um "
+                            f"({d_ext:+.1f} um, "
+                            f"{100 * d_ext / ext:+.2f}%)")
+                if abs(d_ext) <= 1e-9:
+                    size_txt = "SIZE preserved"
+                if boxlike:
+                    item["findings"].append(dict(
+                        kind="off-lattice-face", axis=ax["axis"],
+                        detail=f"PLACEMENT off by {worst:.1f} um "
+                               f"({100 * worst / ext:.2f}% of the declared "
+                               f"{ext:.1f} um extent); {size_txt}",
+                        remedy=(
+                            "a sheet's in-plane edge is solved about 0.35 "
+                            "cell beyond its last node, so a node ON the "
+                            "edge is not the fix: put a node 0.35 cell "
+                            "INSIDE the metal with "
+                            "rfx.mesh_edges.edge_aware_profile "
+                            "(non-uniform profile for this axis)"
+                            if sheet_fp is not None else
+                            "place a mesh node on this face "
+                            "(non-uniform profile) or choose the cell "
+                            "size / origin commensurate with it")))
+                elif not area_sheet:
+                    d_mid = (ax["declared_um"][0] + ax["declared_um"][1]) / 2
+                    r_mid = (ax["realized_um"][0] + ax["realized_um"][1]) / 2
+                    item["findings"].append(dict(
+                        kind="bbox-offset", axis=ax["axis"],
+                        midpoint_shift_um=r_mid - d_mid,
+                        detail=f"PLACEMENT off by {worst:.1f} um "
+                               f"({100 * worst / ext:.2f}% of the declared "
+                               f"{ext:.1f} um extent); {size_txt}. Curved "
+                               f"boundary sampled cell-wise; midpoint "
+                               f"shift {r_mid - d_mid:+.1f} um "
+                               f"({(r_mid - d_mid) / cell_um:+.2f} cell). "
+                               "A non-Box mask samples NODE coordinates "
+                               "while these bounds are cell EDGES, so up "
+                               "to half a cell of the offset is a readout "
+                               "convention, not a displacement — the "
+                               "midpoint shift is the convention-free "
+                               "number",
+                        remedy="refine the local cell size if either the "
+                               "placement or the realized size is "
+                               "load-bearing for the comparison"))
+        axes.append(ax)
+    item["axes"] = axes
+    if clipped_axes:
+        item["findings"].append(dict(
+            kind="clipped-by-domain", axis=",".join(clipped_axes),
+            detail="declared past the domain on "
+                   f"{','.join(clipped_axes)}; the rasterizer clips it, so "
+                   "the residuals above are measured against the CLIPPED "
+                   "declaration (this is a common deliberate idiom, not "
+                   "necessarily a defect)",
+            remedy="none if the overhang is intentional; otherwise draw "
+                   "the body to its physical bounds"))
+    return item
+
+
+def _report_entity_material(
+    eps, geometry, item, mask, mat_name, pec_mask, sigma_arr, table_rows,
+):
+    pec_frac_self = float(np.mean(pec_mask[mask]))
+    realized_conductor = pec_frac_self > 0.5
+    declared_sigma = float(item["material"].get("sigma", 0.0) or 0.0)
+    if realized_conductor and mat_name != "pec" and declared_sigma >= 1e6:
+        item["findings"].append(dict(
+            kind="declared-lossy-realized-pec",
+            detail=f"declared as material '{mat_name}' with sigma "
+                   f"{item['material'].get('sigma', 0.0):.4g} S/m, but "
+                   f"{100 * pec_frac_self:.0f}% of its cells are realized "
+                   "as PEC — the solve has a LOSSLESS perfect conductor, "
+                   "not the declared finite conductivity",
+            remedy="if conductor loss matters, use the surface-impedance "
+                   "path (add_thin_conductor(..., surface_impedance_f0=) "
+                   "or the sheet operator); if not, declare 'pec' so the "
+                   "model states what it solves"))
+    if realized_conductor:
+        item["realized_wall_planes"] = {
+            _axis_names()[a]: dict(planes=list(planes),
+                                  planes_um=[v * 1e6 for v in table_rows[geometry.label].wall_positions_m[a]])
+            for a, planes in enumerate(table_rows[geometry.label].wall_planes)}
+        runs = [_max_run_length(mask, a) for a in range(3)]
+        thin_axes = [a for a, r in enumerate(runs) if r == 1]
+        if not thin_axes:
+            item["realization"] = "volumetric PEC (>= 2 cells on every axis)"
+        else:
+            aname = "+".join(_axis_names()[a] for a in thin_axes)
+            item["realization"] = (
+                f"one-cell PEC volume (thin along {aname}): electric "
+                "walls on BOTH bounding node planes, interior shorted")
+    else:
+        m = item["material"]
+        if m["kind"] == "dielectric":
+            inside = eps[mask]
+            frac = float(np.mean(np.isclose(inside, m["eps_r"], rtol=1e-6)))
+            item["assembled_eps_r"] = (float(inside.min()),
+                                       float(inside.max()))
+            item["assembled_matches_declared_frac"] = frac
+            s_in = sigma_arr[mask]
+            item["assembled_sigma"] = (float(s_in.min()), float(s_in.max()))
+            s_frac = float(np.mean(np.isclose(s_in, m["sigma"], rtol=1e-6,
+                                              atol=1e-12)))
+            item["assembled_sigma_matches_declared_frac"] = s_frac
+            if s_frac < 0.999:
+                item["findings"].append(dict(
+                    kind="sigma-mismatch",
+                    detail=f"only {100 * s_frac:.1f}% of the cells carry "
+                           f"the declared sigma {m['sigma']:.4g} S/m "
+                           f"(assembled {item['assembled_sigma'][0]:.4g}.."
+                           f"{item['assembled_sigma'][1]:.4g} S/m)",
+                    remedy="check for a later entity overwriting these "
+                           "cells, or a material path that drops sigma"))
+            if m["n_debye"] or m["n_lorentz"]:
+                item["findings"].append(dict(
+                    kind="dispersion-not-audited",
+                    detail=f"material declares {m['n_debye']} Debye and "
+                           f"{m['n_lorentz']} Lorentz pole(s); this report "
+                           "audits the instantaneous eps/sigma only, so "
+                           "pole realization is NOT verified here",
+                    remedy="verify the dispersive response separately "
+                           "(a two-run R/T measurement or the material's "
+                           "own oracle test)"))
+            if frac < 0.999:
+                item["findings"].append(dict(
+                    kind="materialization-overridden",
+                    detail=f"only {100 * frac:.1f}% of this entity's cells "
+                           f"carry the declared eps_r {m['eps_r']:.3f} "
+                           f"(assembled range {item['assembled_eps_r'][0]:.3f}"
+                           f"..{item['assembled_eps_r'][1]:.3f})",
+                    remedy="a later entity overwrites these cells "
+                           "(assembly is declaration-ordered) — check the "
+                           "overlap, or reorder if the overlap is "
+                           "unintended"))
+    return item
+
+
 def fidelity_report(sim, print_report: bool = True):
     """Per-entity declared-vs-realized audit; returns a list of dicts.
 
@@ -196,44 +423,8 @@ def fidelity_report(sim, print_report: bool = True):
     dom_item["realization_table"] = record.realization_table
     if nonuniform and getattr(sim, "_interface_eps", "sampled") == "dual_average":
         dom_item["interface_eps_rule"] = sim._interface_eps
-    for a in range(3):
-        axis_name = _axis_names()[a]
-        n_int = table_rows["domain"].domain_geometry[a].n_cells
-        mesh_extent = table_rows["domain"].axes[a].realized_span_m
-        declared = float(domain[a]) if a < len(domain) else 0.0
-        axis_not_solved = is_2d and _axis_names()[a] == "z"
-        eff_lo = 0.0
-        eff_hi = mesh_extent
-        realized = eff_hi - eff_lo
-        cell_lo, cell_hi = table_rows["domain"].domain_face_cells_m[a]
-        ax = dict(axis=axis_name, n_cells=int(n_int),
-                  declared_um=(0.0, declared * 1e6),
-                  mesh_extent_um=mesh_extent * 1e6,
-                  realized_um=(eff_lo * 1e6, eff_hi * 1e6),
-                  face_residual_um=(_zero_tie(eff_lo, cell_lo) * 1e6,
-                                    _zero_tie(abs(eff_hi - declared), cell_hi) * 1e6),
-                  declared_extent_um=declared * 1e6,
-                  realized_extent_um=realized * 1e6)
-        if axis_not_solved:
-            ax["note"] = (
-                "axis-not-solved — 2D mode (grid.nz == 1): the declared "
-                f"Lz = {declared * 1e6:.1f} um is IGNORED by the solve and "
-                "the realized 0.0 um above is not a discrepancy to fix. "
-                "Read this row as 'not compared', not as a pass")
-        dom_item["axes"].append(ax)
-        if (not axis_not_solved and declared > 0
-                and abs(mesh_extent - declared) > 0.005 * declared):
-            dom_item["findings"].append(dict(
-                kind="domain-extent-quantized", axis=ax["axis"],
-                detail=f"declared {declared * 1e6:.1f} um realized "
-                       f"{mesh_extent * 1e6:.1f} um over {n_int} cells "
-                       f"({(mesh_extent - declared) * 1e6:+.1f} um, "
-                       f"{100 * (mesh_extent - declared) / declared:+.2f}%) — "
-                       "the cell size does not divide the declared length",
-                remedy="choose a cell size that divides this length, or "
-                       "accept and quote the REALIZED length (for a "
-                       "PEC/PMC-walled model the realized length is the "
-                       "cavity/guide dimension the solve actually has)"))
+    dom_item = _report_domain_axes(
+        dom_item, domain, is_2d, table_rows)
     report.append(dom_item)
 
     pec_before = np.zeros(eps.shape, dtype=bool)
@@ -243,9 +434,10 @@ def fidelity_report(sim, print_report: bool = True):
 
     for kind_src, i, entry in entries:
         label = f"{kind_src}[{i}]"
-        if table_rows[label].status.startswith("not represented:"):
+        row = table_rows[label]
+        if row.status.startswith("not represented:"):
             report.append(dict(entity=label, findings=[dict(
-                kind="not-represented", detail=table_rows[label].status,
+                kind="not-represented", detail=row.status,
                 remedy="use a solver lane that carries these material declarations")]))
             continue
         geometry = rows[label]
@@ -257,9 +449,8 @@ def fidelity_report(sim, print_report: bool = True):
         else:
             name = f"geometry[{i}] '{entry.material_name}'"
             mat_name = entry.material_name
-        try:
-            lo, hi = table_rows[geometry.label].declared_bounds_m
-        except Exception:
+        bounds = row.declared_bounds_m
+        if bounds is None:
             nb_item = dict(entity=name, findings=[dict(
                 kind="no-analytic-bounds",
                 detail="shape exposes no bounding_box(); declared-vs-realized "
@@ -293,22 +484,47 @@ def fidelity_report(sim, print_report: bool = True):
                     pec_before |= nb_mask
                     pec_cells_by_entity[i] = np.flatnonzero(nb_mask)
             continue
+        if len(bounds) != 2:
+            raise ValueError(
+                f"{label}: bounding_box() must return two corners (lo, hi), got {len(bounds)}"
+            )
+        lo, hi = bounds
         boxlike = type(entry.shape).__name__ == "Box"
         pec_assembled = kind_src == "geometry" and assembled_as_pec(sim, entry)
         sheet_spec = geometry.sheet
-        sheet_fp = (np.asarray(sheet_spec.footprint, dtype=bool)
-                    if sheet_spec is not None else None)
+        sheet_fp = sheet_spec.footprint if sheet_spec is not None else None
         mask = _entity_mask(entry, sim, grid, nonuniform, record=record)
         mask = mask if mask is not None else np.zeros(eps.shape, bool)
         item = dict(entity=name, material=_declared_material(sim, mat_name),
                     declared_lo=tuple(float(v) for v in lo),
                     declared_hi=tuple(float(v) for v in hi),
-                    n_cells=table_rows[geometry.label].occupancy_count, findings=[])
+                    n_cells=row.occupancy_count, findings=[])
+        area_sheet = row.model == "solved sheet edges" and not boxlike
+        if area_sheet:
+            item.update(declared_area_m2=row.declared_area_m2,
+                        realized_area_m2=row.realized_area_m2,
+                        area_miss_percent=row.area_miss_percent)
+            from rfx.geometry.coverage import SheetSizeMetrics, sheet_area_finding
+            from rfx.preflight.pec_geometry import _SHEET_EFFECTIVE_SIZE_TOL
+
+            verdict = sheet_area_finding(
+                SheetSizeMetrics(row.realized_area_m2, row.declared_area_m2),
+                sim._snap, _SHEET_EFFECTIVE_SIZE_TOL)
+            if verdict is not None:
+                code, severity, detail = verdict
+                remedy = ("refine the local cell size across the sheet so its "
+                          "enclosed faces follow the drawn outline"
+                          if code == "sheet_effective_size" else
+                          "the sheet encloses no face of the mesh, or its shape reports "
+                          "no drawn area: refine the local cell size or enlarge the sheet "
+                          "until it encloses a face, or draw it as an axial Cylinder or a mesh")
+                item["findings"].append(dict(kind=code, severity=severity,
+                                             detail=detail, remedy=remedy))
         if (pec_assembled and i not in refused) or kind_src == "thin_conductor":
-            item["continued_faces"] = list(table_rows[geometry.label].continued_faces)
+            item["continued_faces"] = list(row.continued_faces)
         if sheet_fp is not None:
             item["n_cells"] = 0
-            item["n_sheet_nodes"] = table_rows[geometry.label].occupancy_count
+            item["n_sheet_nodes"] = row.occupancy_count
         if item["n_cells"] == 0 and sheet_fp is None:
             item["findings"].append(dict(
                 kind="absent",
@@ -344,10 +560,10 @@ def fidelity_report(sim, print_report: bool = True):
                         "declared span — rfx.grid.cells_spanning absorbs "
                         "float dust in domain/dx, so a shortfall with that "
                         "in place has another cause")))
-        if mat_name not in ("pec", "lossy-sheet"):
+        _declared_sigma = float(item["material"].get("sigma", 0.0) or 0.0)
+        if mat_name not in ("pec", "lossy-sheet") and _declared_sigma < 1e6 and sheet_fp is None:
             pec_frac = float(np.mean(pec_mask[mask]))
-            _declared_sigma = float(item["material"].get("sigma", 0.0) or 0.0)
-            if pec_frac > 1e-9 and _declared_sigma < 1e6:
+            if pec_frac > 1e-9:
                 item["findings"].append(dict(
                     kind="claimed-by-conductor",
                     detail=f"{100 * pec_frac:.1f}% of this dielectric's cells "
@@ -443,9 +659,9 @@ def fidelity_report(sim, print_report: bool = True):
                 pec_before |= mask
                 pec_cells_by_entity[i] = np.flatnonzero(mask)
             else:
-                normal = int(table_rows[geometry.label].plane[0])
+                normal = int(row.plane[0])
                 pec_faces_by_entity[i] = (
-                    normal, np.flatnonzero(_sheet_contact_faces(sheet_fp, normal)))
+                    normal, _sheet_contact_faces_flat(sheet_fp, normal))
         pad_hit = []
         for a in range(3):
             idx = np.where(mask.any(axis=tuple(x for x in range(3) if x != a)))[0]
@@ -455,7 +671,7 @@ def fidelity_report(sim, print_report: bool = True):
                     and getattr(grid, f"pad_{'xyz'[a]}_hi") > 0))
             if len(idx) and (drawn_in_pad
                              or nodes[a][idx.min()] < -1e-12
-                             or nodes[a][idx.max() + (table_rows[geometry.label].record_axes[a].cell_range is not None)]
+                             or nodes[a][idx.max() + (row.record_axes[a].cell_range is not None)]
                              > domain[a] + 1e-12):
                 pad_hit.append(_axis_names()[a])
         if pad_hit:
@@ -467,108 +683,11 @@ def fidelity_report(sim, print_report: bool = True):
                 remedy="keep the body inside the domain, or enlarge the "
                        "domain so the absorber stays empty"))
 
-        axes = []
-        clipped_axes = []
-        for a, comparison in enumerate(table_rows[geometry.label].record_axes):
-            r_lo, r_hi = comparison.bounds_m
-            d_lo, d_hi = float(lo[a]), float(hi[a])
-            dom_hi = float(domain[a]) if a < len(domain) else 0.0
-            if dom_hi > 0 and (d_lo < -1e-12 or d_hi > dom_hi + 1e-12):
-                clipped_axes.append(_axis_names()[a])
-                d_lo, d_hi = max(d_lo, 0.0), min(d_hi, dom_hi)
-            cell_m = comparison.cell_size_m
-            cell_um = cell_m * 1e6
-            residual = comparison.face_residual_m
-            if (d_lo, d_hi) != comparison.declared_bounds_m:
-                residual = (r_lo - d_lo, r_hi - d_hi)
-            ax = dict(axis=_axis_names()[a],
-                      declared_um=(d_lo * 1e6, d_hi * 1e6),
-                      realized_um=(r_lo * 1e6, r_hi * 1e6),
-                      face_residual_um=(_zero_tie(abs(residual[0]), cell_m) * 1e6,
-                                        _zero_tie(abs(residual[1]), cell_m) * 1e6),
-                      declared_extent_um=(d_hi - d_lo) * 1e6,
-                      realized_extent_um=comparison.extent_m * 1e6)
-            ext = ax["declared_extent_um"]
-            ax["cell_um"] = cell_um
-            ax["sub_cell"] = bool(ext < cell_um * (1.0 - _SUB_CELL_TIE_REL))
-            if ext > 0:
-                worst = max(ax["face_residual_um"])
-                if ax["sub_cell"]:
-                    if worst > 0.25 * cell_um:
-                        item["findings"].append(dict(
-                            kind="sub-cell-placement", axis=ax["axis"],
-                            detail=f"declared extent {ext:.1f} um is smaller "
-                                   f"than the local cell {cell_um:.1f} um; the "
-                                   f"body lands {worst:.1f} um "
-                                   f"({worst / cell_um:.2f} cell) from its "
-                                   "declared face. Placement quantizes to the "
-                                   "lattice — a percentage of the declared "
-                                   "extent is not a meaningful measure here",
-                            remedy="place a mesh node on the declared face, or "
-                                   "resolve the body with >= 1 cell, if this "
-                                   "placement is load-bearing"))
-                    axes.append(ax)
-                    continue
-                if worst > 0.005 * ext:
-                    d_ext = ax["realized_extent_um"] - ext
-                    size_txt = (f"SIZE {ax['realized_extent_um']:.1f} um "
-                                f"({d_ext:+.1f} um, "
-                                f"{100 * d_ext / ext:+.2f}%)")
-                    if abs(d_ext) <= 1e-9:
-                        size_txt = "SIZE preserved"
-                    if boxlike:
-                        item["findings"].append(dict(
-                            kind="off-lattice-face", axis=ax["axis"],
-                            detail=f"PLACEMENT off by {worst:.1f} um "
-                                   f"({100 * worst / ext:.2f}% of the declared "
-                                   f"{ext:.1f} um extent); {size_txt}",
-                            remedy=(
-                                "a sheet's in-plane edge is solved about 0.35 "
-                                "cell beyond its last node, so a node ON the "
-                                "edge is not the fix: put a node 0.35 cell "
-                                "INSIDE the metal with "
-                                "rfx.mesh_edges.edge_aware_profile "
-                                "(non-uniform profile for this axis)"
-                                if sheet_fp is not None else
-                                "place a mesh node on this face "
-                                "(non-uniform profile) or choose the cell "
-                                "size / origin commensurate with it")))
-                    else:
-                        d_mid = (ax["declared_um"][0] + ax["declared_um"][1]) / 2
-                        r_mid = (ax["realized_um"][0] + ax["realized_um"][1]) / 2
-                        item["findings"].append(dict(
-                            kind="bbox-offset", axis=ax["axis"],
-                            midpoint_shift_um=r_mid - d_mid,
-                            detail=f"PLACEMENT off by {worst:.1f} um "
-                                   f"({100 * worst / ext:.2f}% of the declared "
-                                   f"{ext:.1f} um extent); {size_txt}. Curved "
-                                   f"boundary sampled cell-wise; midpoint "
-                                   f"shift {r_mid - d_mid:+.1f} um "
-                                   f"({(r_mid - d_mid) / cell_um:+.2f} cell). "
-                                   "A non-Box mask samples NODE coordinates "
-                                   "while these bounds are cell EDGES, so up "
-                                   "to half a cell of the offset is a readout "
-                                   "convention, not a displacement — the "
-                                   "midpoint shift is the convention-free "
-                                   "number",
-                            remedy="refine the local cell size if either the "
-                                   "placement or the realized size is "
-                                   "load-bearing for the comparison"))
-            axes.append(ax)
-        item["axes"] = axes
-        if clipped_axes:
-            item["findings"].append(dict(
-                kind="clipped-by-domain", axis=",".join(clipped_axes),
-                detail="declared past the domain on "
-                       f"{','.join(clipped_axes)}; the rasterizer clips it, so "
-                       "the residuals above are measured against the CLIPPED "
-                       "declaration (this is a common deliberate idiom, not "
-                       "necessarily a defect)",
-                remedy="none if the overhang is intentional; otherwise draw "
-                       "the body to its physical bounds"))
+        item = _report_entity_axes(
+            area_sheet, boxlike, domain, geometry, hi, item, lo, sheet_fp, table_rows)
 
         if kind_src == "geometry" and i in refused:
-            item["realization"] = "REFUSED by the lattice ownership contract"
+            item["realization"] = "REFUSED by the lattice ownership contract (docs/public/model/conductors.mdx)"
             item["findings"].append(dict(
                 kind="refused-by-contract",
                 detail=refused[i],
@@ -584,13 +703,13 @@ def fidelity_report(sim, print_report: bool = True):
         if sheet_spec is not None:
             a, k = sheet_spec.normal_axis, sheet_spec.plane
             z_k = float(nodes[a][k])
-            n_nodes = int(np.asarray(sheet_spec.footprint).sum())
+            n_nodes = int(sheet_spec.footprint.sum())
             mid = 0.5 * (item["declared_lo"][a] + item["declared_hi"][a])
             from rfx._internal._periodic import plane_coordinate
             matched_mid = plane_coordinate(grid, a, mid)
             item["realization"] = (
                 f"PEC sheet on node plane {_axis_names()[a]} = "
-                f"{z_k * 1e6:.2f} um ({n_nodes} nodes, closed footprint, "
+                f"{z_k * 1e6:.2f} um ({n_nodes} nodes, tangential edge coverage, "
                 "zero thickness, no cell; in-plane E zeroed on that plane, "
                 "normal E live)")
             item["realized_plane"] = dict(axis=_axis_names()[a], index=int(k),
@@ -599,78 +718,8 @@ def fidelity_report(sim, print_report: bool = True):
                                           offset_um=(z_k - matched_mid) * 1e6)
             report.append(item)
             continue
-        pec_frac_self = float(np.mean(pec_mask[mask]))
-        realized_conductor = pec_frac_self > 0.5
-        declared_sigma = float(item["material"].get("sigma", 0.0) or 0.0)
-        if realized_conductor and mat_name != "pec" and declared_sigma >= 1e6:
-            item["findings"].append(dict(
-                kind="declared-lossy-realized-pec",
-                detail=f"declared as material '{mat_name}' with sigma "
-                       f"{item['material'].get('sigma', 0.0):.4g} S/m, but "
-                       f"{100 * pec_frac_self:.0f}% of its cells are realized "
-                       "as PEC — the solve has a LOSSLESS perfect conductor, "
-                       "not the declared finite conductivity",
-                remedy="if conductor loss matters, use the surface-impedance "
-                       "path (add_thin_conductor(..., surface_impedance_f0=) "
-                       "or the sheet operator); if not, declare 'pec' so the "
-                       "model states what it solves"))
-        if realized_conductor:
-            item["realized_wall_planes"] = {
-                _axis_names()[a]: dict(planes=list(planes),
-                                      planes_um=[v * 1e6 for v in table_rows[geometry.label].wall_positions_m[a]])
-                for a, planes in enumerate(table_rows[geometry.label].wall_planes)}
-            runs = [_max_run_length(mask, a) for a in range(3)]
-            thin_axes = [a for a, r in enumerate(runs) if r == 1]
-            if not thin_axes:
-                item["realization"] = "volumetric PEC (>= 2 cells on every axis)"
-            else:
-                aname = "+".join(_axis_names()[a] for a in thin_axes)
-                item["realization"] = (
-                    f"one-cell PEC volume (thin along {aname}): electric "
-                    "walls on BOTH bounding node planes, interior shorted")
-        else:
-            m = item["material"]
-            if m["kind"] == "dielectric":
-                inside = eps[mask]
-                frac = float(np.mean(np.isclose(inside, m["eps_r"], rtol=1e-6)))
-                item["assembled_eps_r"] = (float(inside.min()),
-                                           float(inside.max()))
-                item["assembled_matches_declared_frac"] = frac
-                s_in = sigma_arr[mask]
-                item["assembled_sigma"] = (float(s_in.min()), float(s_in.max()))
-                s_frac = float(np.mean(np.isclose(s_in, m["sigma"], rtol=1e-6,
-                                                  atol=1e-12)))
-                item["assembled_sigma_matches_declared_frac"] = s_frac
-                if s_frac < 0.999:
-                    item["findings"].append(dict(
-                        kind="sigma-mismatch",
-                        detail=f"only {100 * s_frac:.1f}% of the cells carry "
-                               f"the declared sigma {m['sigma']:.4g} S/m "
-                               f"(assembled {item['assembled_sigma'][0]:.4g}.."
-                               f"{item['assembled_sigma'][1]:.4g} S/m)",
-                        remedy="check for a later entity overwriting these "
-                               "cells, or a material path that drops sigma"))
-                if m["n_debye"] or m["n_lorentz"]:
-                    item["findings"].append(dict(
-                        kind="dispersion-not-audited",
-                        detail=f"material declares {m['n_debye']} Debye and "
-                               f"{m['n_lorentz']} Lorentz pole(s); this report "
-                               "audits the instantaneous eps/sigma only, so "
-                               "pole realization is NOT verified here",
-                        remedy="verify the dispersive response separately "
-                               "(a two-run R/T measurement or the material's "
-                               "own oracle test)"))
-                if frac < 0.999:
-                    item["findings"].append(dict(
-                        kind="materialization-overridden",
-                        detail=f"only {100 * frac:.1f}% of this entity's cells "
-                               f"carry the declared eps_r {m['eps_r']:.3f} "
-                               f"(assembled range {item['assembled_eps_r'][0]:.3f}"
-                               f"..{item['assembled_eps_r'][1]:.3f})",
-                        remedy="a later entity overwrites these cells "
-                               "(assembly is declaration-ordered) — check the "
-                               "overlap, or reorder if the overlap is "
-                               "unintended"))
+        item = _report_entity_material(
+            eps, geometry, item, mask, mat_name, pec_mask, sigma_arr, table_rows)
         report.append(item)
 
     for j, ps in enumerate(getattr(sim, "_pinned_sheets", ()) or ()):
@@ -744,7 +793,6 @@ def fidelity_report(sim, print_report: bool = True):
                         ("_waveguide_ports", "waveguide port"),
                         ("_coaxial_ports", "coaxial port (pin/shield/caps)"),
                         ("_floquet_ports", "Floquet port"),
-                        ("_sources", "source"),
                         ("_lumped_rlc", "lumped RLC")):
         n = len(getattr(sim, attr, ()) or ())
         if n:
@@ -840,3 +888,13 @@ def _sheet_contact_faces(footprint, normal):
         shifted[tuple(low)] = metal[tuple(high)]
         metal &= shifted
     return metal
+
+
+def _sheet_contact_faces_flat(footprint, normal):
+    """C-order metal face indices from four plane corners without a grid copy."""
+    from rfx.boundaries.pec import SheetFootprint, SparsePlaneMask
+    if isinstance(footprint, SheetFootprint) and footprint.normal_axis == normal:
+        return SparsePlaneMask.from_footprint(footprint).contact_faces_flat(normal)
+    if isinstance(footprint, SparsePlaneMask):
+        return footprint.contact_faces_flat(normal)
+    return np.flatnonzero(_sheet_contact_faces(footprint, normal))

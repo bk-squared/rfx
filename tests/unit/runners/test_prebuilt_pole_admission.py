@@ -9,12 +9,14 @@ import jax.numpy as jnp
 from rfx.core.yee import init_materials
 from rfx.materials.lorentz import LorentzCoeffs, drude_pole, init_lorentz, mark_judged, pole_sets_judged
 from rfx.simulation import run
+from tests.admission import forbid_steps
 from tests.unit.materials.test_pole_stability_admission import _box
 
 
 @pytest.mark.parametrize("graded", [False, True])
 @pytest.mark.parametrize("decay", [False, True])
-def test_prebuilt_lorentz_is_judged(graded, decay):
+def test_prebuilt_lorentz_is_judged(graded, decay, monkeypatch):
+    """Only the stable prebuilt medium may enter the field loop."""
     sim = _box(.25, graded=graded)
     grid = sim._build_realized_grid()
     materials = init_materials(grid.shape)
@@ -33,6 +35,7 @@ def test_prebuilt_lorentz_is_judged(graded, decay):
     stable = init_lorentz([drude_pole(.25 / grid.dt, 0.)], materials, grid.dt, high_wall=unpadded_high_walls(grid))
     runner(grid, materials, lorentz=stable, **kwargs)
     unstable = init_lorentz([drude_pole(.45 / grid.dt, 0.)], materials, grid.dt, high_wall=unpadded_high_walls(grid))
+    forbid_steps(monkeypatch)
     with pytest.raises(ValueError, match="unstable at this model's time step"):
         runner(grid, materials, lorentz=unstable, **kwargs)
 

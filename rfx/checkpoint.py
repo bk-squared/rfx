@@ -25,6 +25,7 @@ except ImportError:
     h5py = None
 
 from rfx.core.yee import FDTDState, MaterialArrays, lumped_components
+from rfx.io import _hdf5_output
 
 
 def _require_h5py():
@@ -51,7 +52,7 @@ def save_state(path: str | Path, state: FDTDState, grid: Grid | None = None) -> 
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
 
-    with h5py.File(path, "w") as f:
+    with _hdf5_output(path) as f:
         grp = f.create_group("state")
         for name in ("ex", "ey", "ez", "hx", "hy", "hz"):
             grp.create_dataset(name, data=np.array(getattr(state, name)))
@@ -129,7 +130,7 @@ def save_snapshots(
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
 
-    with h5py.File(path, "w") as f:
+    with _hdf5_output(path) as f:
         grp = f.create_group("snapshots")
         for name, arr in snapshots.items():
             grp.create_dataset(name, data=np.array(arr))
@@ -161,7 +162,8 @@ def load_snapshots(path: str | Path) -> tuple[dict[str, np.ndarray], dict]:
     -------
     snapshots : dict mapping component name to numpy array
     metadata : dict
-        File attributes; ``metadata["axes"]`` holds the
+        The saved snapshot interval takes precedence over the grid step
+        in ``metadata["dt"]``. The optional ``metadata["axes"]`` holds the
         ``{component: SnapshotAxes}`` saved with ``axes=``, when there are
         any.
     """
@@ -175,7 +177,8 @@ def load_snapshots(path: str | Path) -> tuple[dict[str, np.ndarray], dict]:
 
         if "grid" in f:
             g = f["grid"]
-            metadata.update({k: g.attrs[k] for k in g.attrs})
+            for key, value in g.attrs.items():
+                metadata.setdefault(key, value)
             if "shape" in metadata:
                 metadata["shape"] = tuple(metadata["shape"])
 
@@ -239,7 +242,7 @@ def save_materials(path: str | Path, materials: MaterialArrays) -> None:
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
 
-    with h5py.File(path, "w") as f:
+    with _hdf5_output(path) as f:
         grp = f.create_group("materials")
         grp.create_dataset("eps_r", data=np.array(materials.eps_r))
         grp.create_dataset("sigma", data=np.array(materials.sigma))

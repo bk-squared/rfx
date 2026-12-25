@@ -434,7 +434,9 @@ def test_zero_cell_material_is_refused(monkeypatch, lane, thickness):
     from dataclasses import replace
     sim._geometry[0] = replace(sim._geometry[0], shape=Box(
         (2 * DX, 2 * DX, 3.1 * DX), (6 * DX, 6 * DX, (3.1 + thickness) * DX)))
-    assert all(not np.any((centres >= sim._geometry[0].shape.corner_lo[2]) & (centres <= sim._geometry[0].shape.corner_hi[2])) for centres in (np.arange(12) * DX + DX / 2, np.arange(24) * DX / 2 + DX / 4)), "zero-cell drawing must contain no coarse or half-size z centre"
+    grid = sim._build_nonuniform_grid() if graded else sim._build_grid()
+    centres = centres_from_nonuniform_grid(grid) if graded else centres_from_uniform_grid(grid)
+    assert not np.any((np.asarray(centres.z) >= 3.1 * DX) & (np.asarray(centres.z) <= (3.1 + thickness) * DX)), "zero-cell drawing must contain no realized coarse z centre"
     sim.add_source((DX,) * 3, 'ez', amplitude_kind='current')
     sim.add_probe((2 * DX,) * 3, 'ez')
     if lane == 'subgrid-coarse':

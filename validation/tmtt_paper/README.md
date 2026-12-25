@@ -1,6 +1,7 @@
 # rfx inverse-design examples (T-MTT paper)
 
-These scripts reproduce the inverse-design results of the paper
+This folder holds examples from the earlier published T-MTT paper (tag
+`paper-tmtt-2026`):
 
 > **rfx: An End-to-End Differentiable 3-D FDTD Simulator for RF and Microwave
 > Engineering**, B. Kim, *IEEE Transactions on Microwave Theory and
@@ -22,14 +23,15 @@ paper's scene no longer exercises the gradient (see that script's header).
 
 ## Paper materials map (start here)
 
-Everything the paper and its response letter reference lives in five places:
+The retained examples and related material are:
 
 | Material | Location |
 |---|---|
 | Worked inverse-design examples (notch, taper, beam steering, gradient check) | this directory |
-| Solver cross-validation suite (18 numbered studies with embedded Meep/openEMS configs; Palace setups in `palace/`) | [`validation/crossval/`](../crossval/) |
+| Current solver comparisons | [`tests/crossval/`](../../tests/crossval/) |
+| Retained comparison helpers, phase record and Palace setups | [`validation/crossval/`](../crossval/) |
 | Four-solver X-band patch record (geometry + port figure, protocol, results, exclusions) | [`docs/crossval/patch_xband_4solver.md`](../../docs/crossval/patch_xband_4solver.md) |
-| Raw patch-campaign data (CST Touchstone files, falsification ledger, `REPRODUCE.md`) | branch [`research/calibration-inverse`](https://github.com/bk-squared/rfx/tree/research/calibration-inverse/scripts/research/calibration/crossval), `scripts/research/calibration/crossval/` |
+| Raw patch-campaign data and reproduction guide | no longer published |
 | Release accompanying the paper | tag [`paper-tmtt-2026`](https://github.com/bk-squared/rfx/tree/paper-tmtt-2026) |
 
 Each script is self-contained and runs a real reverse-mode FDTD gradient.
@@ -42,7 +44,11 @@ The smoke/full split differs per script — check before running:
 | `msl_stub_notch_tuning.py` | **not implemented — always runs its full multi-start workload** | ~12–15 min on a fast workstation; can exceed 45 min on slower CPUs |
 | `lumped_port_gradient_check.py` | not used (float32 adjoint against float64 finite differences) | about 20 min |
 
-`SMOKE=1` does not reproduce the headline numbers; `SMOKE=0` reproduces the
+On main, `waveguide_dielectric_taper.py` currently stops at setup: its right port's
+section holds both the taper and the eps_r = 9 load, and rfx refuses a waveguide port
+section that is not one medium (example credibility, #737). The tag runs it.
+
+`SMOKE=1` does not reproduce the headline numbers; `SMOKE=0` at the paper tag reproduces the
 paper's headline numbers and is GPU-backed in practice for the taper and the
 beam-steering superstrate.
 
@@ -56,16 +62,14 @@ beam-steering superstrate.
 > `optax`). From the clone root:
 >
 > ```bash
-> python3 -m venv .venv
-> .venv/bin/python -m pip install -e '.[optimization]'
-> source .venv/bin/activate
+> python -m pip install -e '.[optimization]'
 > ```
 >
-> (or `pip install rfx-fdtd[optimization]` with the repo on `PYTHONPATH`).
+> (or `pip install "rfx-fdtd[optimization]"` with the repo on `PYTHONPATH`).
 
 > **Notch filter (Example 1)** is `msl_stub_notch_tuning.py` in this directory
 > (cross-validation companion:
-> `validation/crossval/06b_msl_notch_filter_uniform.py`).
+> `tests/crossval/msl_notch_filter/test_msl_notch_filter.py`).
 
 > **GPU note.** `SMOKE=0` for the dielectric taper and the beam-steering
 > superstrate runs a long, full-resolution reverse-mode scan and is impractical
@@ -79,7 +83,7 @@ single-variable descent reaches a -46.1 dB in-band objective, and the validated
 optimized null is -55.7 dB at 5.924 GHz, within 3.1% of the analytic
 quarter-wave length. Not duplicated here; see
 `validation/tmtt_paper/msl_stub_notch_tuning.py` (cross-validation companion:
-`validation/crossval/06b_msl_notch_filter_uniform.py`).
+`tests/crossval/msl_notch_filter/test_msl_notch_filter.py`).
 
 > The -46.1 dB and -55.7 dB figures are the paper's, produced at tag
 > `paper-tmtt-2026`. On `main` the descent reaches a different minimum; see
@@ -97,8 +101,8 @@ budget, particle-swarm and genetic search trail the gradient by at least
 0.25 mm meshes rasterize (23.00 x 10.50 and 23.00 x 10.25 mm), not on WR-90;
 decided 2026-09-19 in #1122, disclosed rather than corrected. The default SMOKE lane
 meshes at a commensurate dx = 1.27 mm and does solve WR-90 exactly. Run:
-`SMOKE=1 JAX_PLATFORMS=cpu python validation/tmtt_paper/waveguide_dielectric_taper.py`
-(CPU, ~1-3 min); `SMOKE=0 python validation/tmtt_paper/waveguide_dielectric_taper.py`
+`SMOKE=1 JAX_PLATFORMS=cpu PYTHONPATH=. python validation/tmtt_paper/waveguide_dielectric_taper.py`
+(CPU, ~1-3 min); `SMOKE=0 PYTHONPATH=. python validation/tmtt_paper/waveguide_dielectric_taper.py`
 (full, GPU).
 
 **Example 3 - Beam-steering superstrate (441-param latent / 2883-cell).**
@@ -111,8 +115,8 @@ superstrate, a +3.6 dB gain over the 5.9 dBi bare plate-backed dipole. A
 laterally uniform slab of the same aperture reaches at most 5.4 dBi toward
 30 deg. An independent openEMS run corroborates the steered direction (8.9 dBi
 toward 30 deg, with the pattern peak near 30 deg). Run:
-`SMOKE=1 JAX_PLATFORMS=cpu python validation/tmtt_paper/beam_steering_superstrate.py`
-(CPU, ~1-3 min); `SMOKE=0 python validation/tmtt_paper/beam_steering_superstrate.py`
+`SMOKE=1 JAX_PLATFORMS=cpu PYTHONPATH=. python validation/tmtt_paper/beam_steering_superstrate.py`
+(CPU, ~1-3 min); `SMOKE=0 PYTHONPATH=. python validation/tmtt_paper/beam_steering_superstrate.py`
 (full, GPU).
 
 ## Gradient verification

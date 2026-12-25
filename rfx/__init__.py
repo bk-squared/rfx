@@ -4,7 +4,7 @@ The runtime guard must execute before the public JAX-dependent imports.
 """
 # ruff: noqa: F401, E402
 
-__version__ = "2.3.0"
+__version__ = "2.3.1"
 
 import sys as _sys
 
@@ -107,8 +107,10 @@ from rfx.measurement.farfield import (
     compute_far_field_jax,
 )
 from rfx.current_moments import current_moment_far_field
+from rfx.measurement.port_power import port_power
 from rfx.measurement.rcs import compute_rcs
 from rfx.rcs import compute_rcs_jax, RCSResult, ScatteringResponse
+from rfx.measurement.scattering import scattering_response
 from rfx.antenna import (
     antenna_gain, antenna_gain_dB, antenna_efficiency,
     half_power_beamwidth, front_to_back_ratio,
@@ -234,7 +236,7 @@ from rfx.differentiable_material_fit import (
 )
 from rfx.surrogate import export_training_data, export_geometry_sdf
 from rfx.convergence import (
-    convergence_study, ConvergenceResult, richardson_extrapolation,
+    convergence_study, ConvergenceResult, RichardsonDiagnostics, richardson_extrapolation,
     quick_convergence,
 )
 
@@ -273,7 +275,7 @@ __all__ = [
     "extract_waveguide_s_matrix", "extract_waveguide_sparams",
     "extract_waveguide_s11", "extract_waveguide_s21",
     "extract_s_matrix_wire", "compute_floquet_s_params",
-    "compute_rcs", "compute_rcs_jax", "RCSResult", "ScatteringResponse",
+    "compute_rcs", "compute_rcs_jax", "RCSResult", "ScatteringResponse", "scattering_response",
     "DebyePole", "LorentzPole", "RelativeStrength", "drude_pole", "lorentz_pole",
     "LorentzPoleMap", "drude_pole_map", "lorentz_pole_map",
     "ThinConductor", "MATERIAL_LIBRARY",
@@ -284,7 +286,7 @@ __all__ = [
     "NTFFBox", "NTFFData", "FarFieldResult", "make_ntff_box",
     "compute_far_field", "compute_far_field_jax", "radiation_pattern", "directivity",
     "axial_ratio", "axial_ratio_dB", "polarization_tilt", "polarization_sense",
-    "antenna_gain", "antenna_gain_dB", "antenna_efficiency",
+    "antenna_gain", "antenna_gain_dB", "antenna_efficiency", "port_power",
     "half_power_beamwidth", "front_to_back_ratio",
     "antenna_bandwidth", "BandwidthResult", "plot_antenna_summary",
     "DesignRegion", "OptimizeResult", "optimize",
@@ -307,7 +309,7 @@ __all__ = [
     "LumpedRLCSpec",
     "auto_configure", "SimConfig", "analyze_features",
     "MeshPlan", "plan_mesh", "plan_simulation_mesh",
-    "convergence_study", "ConvergenceResult", "richardson_extrapolation",
+    "convergence_study", "ConvergenceResult", "RichardsonDiagnostics", "richardson_extrapolation",
     "quick_convergence",
     "deembed_port_extension", "deembed_thru",
     "PortValidationIssue", "PortValidationReport",

@@ -121,3 +121,4 @@ def test_tensor_audit_predicate_is_edge_specific(inverse):
         'aniso_inv_eps' if inverse else 'aniso_eps': tensors})
     assert [int(jnp.sum(part)) for part in mask] == [0, 1, 0]
     assert bool(mask[1][1, 1, 1])
+

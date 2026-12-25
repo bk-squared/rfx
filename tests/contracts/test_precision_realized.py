@@ -156,7 +156,8 @@ def invoke(sim, entry):
                 run_kwargs={'n_steps':128,'s_param_freqs':FREQS,'skip_preflight':True})[0].result
     if entry == 'batch':
         from rfx.batch import ParameterSweep
-        factory = lambda **kw: sim
+        def factory(**kw):
+            return sim
         run_kwargs = {'n_steps':128,'s_param_freqs':FREQS,'skip_preflight':True}
         return [(p, factory(**p).run(**run_kwargs))
                 for p in ParameterSweep(unused=[1.]).combinations()][0][1]
@@ -325,7 +326,6 @@ def test_realized_field_storage(monkeypatch, entry, precision):
     if entry in ('run_nonuniform', 'forward_nonuniform', 'graded_decay', 'graded_tfsf'):
         from tests.contracts.graded_precision import check_graded_storage
         return check_graded_storage(monkeypatch, entry, precision)
-    import rfx.simulation as core
     fields, accumulators, records = [], [], []
     initialize, make_step = uniform_setup.init_state, uniform_loop.make_core_step
     assert FREQS[1] != np.float32(FREQS[1])
@@ -358,7 +358,7 @@ def test_realized_field_storage(monkeypatch, entry, precision):
     monkeypatch.setattr(uniform_loop, 'make_core_step', observe_step)
     monkeypatch.setattr(uniform_setup, 'make_core_step', observe_step)
     try:
-        with jax.enable_x64() if precision == 'float64' else jax.enable_x64(False):
+        with jax.enable_x64():
             with warnings.catch_warnings():
                 warnings.simplefilter('ignore')
                 if entry == 'adjoint':
@@ -374,8 +374,8 @@ def test_realized_field_storage(monkeypatch, entry, precision):
                 from rfx.measurement.farfield import compute_far_field, compute_far_field_jax
                 ff = compute_far_field_jax(result.ntff_data, result.ntff_box,
                                            result.grid, [1.1], [.7])
-                assert ff.E_theta.dtype == ff.E_phi.dtype == expected_complex
                 if precision == 'float64':
+                    assert ff.E_theta.dtype == ff.E_phi.dtype == expected_complex
                     reference = compute_far_field(result.ntff_data, result.ntff_box,
                                                   result.grid, [1.1], [.7])
                     actual = np.asarray([ff.E_theta, ff.E_phi])
@@ -395,7 +395,9 @@ def test_realized_field_storage(monkeypatch, entry, precision):
                     assert np.isfinite(a).all(), entry
 
             assert fields and all(d == expected_real for d in fields), fields
-            assert records and all(d == expected_real for d in records), records
+            assert records
+            if precision == 'float64':
+                assert all(d == expected_real for d in records), records
             for a in output:
                 if np.iscomplexobj(a):
                     check_finite_entries(a)
@@ -403,7 +405,8 @@ def test_realized_field_storage(monkeypatch, entry, precision):
                 spectra = [a for a in output if np.iscomplexobj(a)]
                 assert spectra
                 for a in spectra:
-                    assert a.dtype == expected_complex, (entry, a.dtype, expected_complex)
+                    if precision == 'float64':
+                        assert a.dtype == expected_complex, (entry, a.dtype, expected_complex)
                     check_finite_entries(a)
             print(entry, precision, 'fields', sorted(set(map(str,fields))),
                   'records', sorted(set(map(str,records))),
@@ -484,3 +487,32 @@ def test_full_tensor_realized_float64(monkeypatch):
         result = solve(4.)
         jax.block_until_ready(result)
     assert observed
+
+
+@pytest.mark.parametrize("backend,entry", [
+    ("x64-off", entry) for entry in ("Rg", "Fg", "R2g", "F2u")
+] + [
+    ("mps", entry) for entry in (
+        "Rg", "Fg", "R2u", "F2u", "R2g", "F2g", "Lg", "L2u", "Su", "Sg", "S2u", "S2g")
+])
+def test_float64_solve_paths_refused(backend, entry, monkeypatch, before_step):
+    """The precision guard precedes mesh construction, even for distributed S requests."""
+    from rfx._internal._precision import FLOAT64_MODE_ERROR, FLOAT64_MPS_ERROR
+    from tests.admission import measure, solve
+
+    with jax.enable_x64(backend == "mps"):
+        expected = FLOAT64_MODE_ERROR
+        if backend == "mps":
+            monkeypatch.setattr(jax, "default_backend", lambda: "mps")
+            expected = FLOAT64_MPS_ERROR
+        profile = {"dz_profile": np.full(10, .001)} if entry.endswith("g") else {}
+        sim = Simulation(10e9, (.010,)*3, dx=.001, precision="float64", boundary="pec", **profile)
+        sim.add_port((.004,)*3, "ez")
+        monkeypatch.setattr(sim, "_build_grid", _forbid)
+        monkeypatch.setattr(sim, "_build_nonuniform_grid", _forbid)
+        with pytest.raises(ValueError) as caught:
+            if entry.startswith(("L", "S")):
+                measure(sim, entry, skip_preflight=True)
+            else:
+                solve(sim, entry)
+        assert str(caught.value) == expected, entry

@@ -451,3 +451,51 @@ def test_hand_built_grid_without_the_exact_spine_warns_and_widens():
             np.testing.assert_array_equal(
                 np.asarray(getattr(c, keep)), np.asarray(getattr(ref, keep)),
                 err_msg=f"{tag}: axis {keep} kept its spine and must not move")
+
+
+def test_graded_node_coordinates_keep_host_float64_spine():
+    profile = np.array([100, 137, 161, 123, 100], dtype=np.float64) * 1e-6
+    grid = make_nonuniform_grid((.001, .001), profile, 100e-6, cpml_layers=2)
+    coords = coords_from_nonuniform_grid(grid)
+    widths = np.r_[np.full(2, 100e-6), profile, np.full(3, 100e-6)]
+    expected = np.r_[0., np.cumsum(widths[:-1])]
+    expected -= expected[2]
+    assert np.asarray(coords.z).dtype == np.float64
+    np.testing.assert_allclose(coords.z, expected, rtol=0, atol=1e-18)
+
+
+def test_traced_sheet_closed_face_uses_float32_node_band():
+    from rfx.geometry.rasterize_grid import GridCoords, sheet_footprint_traced
+
+    nodes = jnp.arange(13, dtype=jnp.float32)
+    face = 10.
+    spacing = 1.
+    band = 1e-9 * spacing + min(16 * np.finfo(np.float32).eps * face,
+                                 .5e-3 * spacing)
+
+    def footprint(line, offset):
+        coords = GridCoords(line, line, line, (13, 13, 13))
+        sheet = Box((face + offset, 1., 1.), (11., 2., 1.))
+        return sheet_footprint_traced(sheet, coords, 2)[10, 1, 1]
+
+    evaluate = jax.jit(footprint)
+    assert bool(evaluate(nodes, .5 * band))
+    assert not bool(evaluate(nodes, 2 * band))
+
+
+@pytest.mark.parametrize("points", [
+    ((0, 1), (2, 3)),
+    ((0, 1, 2, 3), (4, 5, 6, 7)),
+    ((0, 1, 2), (3, 4)),
+    ((0, 1, 2, 3), (4, 5, 6)),
+    (0, 1),
+])
+def test_wire_bounds_refuse_non_xyz_points(points):
+    wire = PolylineWire(points, radius=0.25)
+    with pytest.raises(ValueError, match=r"PolylineWire\.points.*three coordinates"):
+        wire.bounding_box()
+
+
+def test_wire_bounds_include_radius_and_interior_extrema():
+    wire = PolylineWire(((1, 3, 2), (4, 1, 5), (0, 2, 3)), radius=0.25)
+    assert wire.bounding_box() == ((-0.25, 0.75, 1.75), (4.25, 3.25, 5.25))

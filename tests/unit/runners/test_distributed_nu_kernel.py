@@ -510,6 +510,39 @@ def _phase2b_shard_mat(materials, sharded_grid):
     )
 
 
+@_PHASE2B_REQUIRES_2DEV
+def test_legacy_x_low_current_drive_uses_real_boundary_material(monkeypatch):
+    import rfx.stepping.slab_graded_legacy_loop as legacy
+    from rfx.core.yee import EPS_0
+
+    grid = _phase2b_build_test_grid(nx_physical=16, ny=8, nz=8)
+    base = _phase2b_make_materials(grid)
+    materials = base._replace(eps_r=base.eps_r * 4., sigma=base.sigma + .02)
+    sharded_grid = build_sharded_nu_grid(grid, n_devices=2)
+    sharded_mat = _phase2b_shard_mat(materials, sharded_grid)
+    source = SourceSpec(i=0, j=4, k=4, component='ez', waveform=jnp.ones(2))
+    probe = ProbeSpec(i=0, j=4, k=4, component='ez')
+    original = legacy.material_drive_scales
+    seen = []
+
+    def capture(*args, **kwargs):
+        result = original(*args, **kwargs)
+        jax.debug.callback(lambda value: seen.append(np.asarray(value)), result)
+        return result
+
+    monkeypatch.setattr(legacy, 'material_drive_scales', capture)
+    result = run_nonuniform_distributed_pec(
+        sharded_grid, sharded_mat, None, 2, sources=[source], probes=[probe],
+        n_devices=2, devices=jax.devices()[:2], material_drive=[1e-9],
+        pmc_faces=frozenset({'x_lo'}),
+        measurement=stated_plan(sharded_grid, [probe], n_steps=2))
+    assert np.any(np.asarray(result['time_series']) != 0)
+    jax.effects_barrier()
+    assert len(seen) == 1
+    expected = grid.dt / (4 * EPS_0 + .02 * grid.dt / 2)
+    np.testing.assert_allclose(np.sum(seen[0]), expected, rtol=2e-6)
+
+
 from jax.sharding import PartitionSpec as P  # noqa: E402
 
 
@@ -576,7 +609,7 @@ def test_distributed_pec_only_2device_matches_single_device():
     )
 
     assert_class_b_parity(ts_single, ts_dist,
-                          label="phase2b_pec_only_2device_parity")
+                          n_steps=n_steps, label="phase2b_pec_only_2device_parity")
 
 
 @_PHASE2B_REQUIRES_2DEV
@@ -717,8 +750,7 @@ def test_distributed_pec_only_seam_no_double_zeroing():
     seam_k = nz // 2
     pec_mask = jnp.zeros((nx, ny, nz), dtype=jnp.bool_)
     pec_mask = pec_mask.at[seam_i, seam_j, seam_k].set(True)
-    assert (np.count_nonzero(np.asarray(pec_mask)) == 1 and bool(pec_mask[seam_i, seam_j, seam_k])
-            and Slab(grid.nx, n_devices).owner(seam_i) == 1
+    assert (Slab(grid.nx, n_devices).owner(seam_i) == 1
             and Slab(grid.nx, n_devices).owner(seam_i - 1) == 0), (
         "The hard PEC mask must contain one occupied cell exactly at the slab seam."
     )
@@ -762,7 +794,7 @@ def test_distributed_pec_only_seam_no_double_zeroing():
     ts_dist = jnp.asarray(out["time_series"])[:, 0]
 
     assert_class_b_parity(ts_single, ts_dist,
-                          label="phase2b_seam_no_double_zeroing")
+                          n_steps=n_steps, label="phase2b_seam_no_double_zeroing")
 
 
 @_PHASE2B_REQUIRES_2DEV
@@ -825,7 +857,7 @@ def test_distributed_pec_mask_override_union_semantics():
     ts_dist = jnp.asarray(out["time_series"])[:, 0]
 
     assert_class_b_parity(ts_single, ts_dist,
-                          label="phase2b_pec_mask_override_union")
+                          n_steps=n_steps, label="phase2b_pec_mask_override_union")
 
 
 @_PHASE2B_REQUIRES_2DEV
@@ -882,7 +914,7 @@ def test_distributed_h_ghost_exchange_recovers_global_field():
     ts_dist = jnp.asarray(out["time_series"])[:, 0]
 
     assert_class_b_parity(ts_single, ts_dist,
-                          label="phase2b_h_ghost_exchange_global_field")
+                          n_steps=n_steps_run, label="phase2b_h_ghost_exchange_global_field")
 
 
 
@@ -1002,7 +1034,7 @@ def test_distributed_cpml_2device_matches_single_device():
         f"shape mismatch: dist={ts_dist.shape}, single={ts_single.shape}"
     )
     assert_class_b_parity(ts_single, ts_dist,
-                          label="phase2c_cpml_2device_parity")
+                          n_steps=n_steps, label="phase2c_cpml_2device_parity")
 
 
 @_PHASE2B_REQUIRES_2DEV
@@ -1303,7 +1335,7 @@ def test_distributed_debye_only_2device_matches_single_device():
         "Phase 2D runner must return debye_state_sharded when Debye is enabled"
     )
     assert_class_b_parity(ts_single, ts_dist,
-                          label="phase2d_debye_only_2device_parity")
+                          n_steps=n_steps, label="phase2d_debye_only_2device_parity")
 
 
 @_PHASE2B_REQUIRES_2DEV
@@ -1373,7 +1405,7 @@ def test_distributed_lorentz_only_2device_matches_single_device():
         "Phase 2D runner must return lorentz_state_sharded when Lorentz is enabled"
     )
     assert_class_b_parity(ts_single, ts_dist,
-                          label="phase2d_lorentz_only_2device_parity")
+                          n_steps=n_steps, label="phase2d_lorentz_only_2device_parity")
 
 
 @_PHASE2B_REQUIRES_2DEV
@@ -1450,7 +1482,7 @@ def test_distributed_mixed_dispersion_2device_matches_single_device():
     assert out["debye_state_sharded"] is not None
     assert out["lorentz_state_sharded"] is not None
     assert_class_b_parity(ts_single, ts_dist,
-                          label="phase2d_mixed_dispersion_2device_parity")
+                          n_steps=n_steps, label="phase2d_mixed_dispersion_2device_parity")
 
 
 @_PHASE2B_REQUIRES_2DEV
@@ -1633,7 +1665,7 @@ def test_distributed_debye_seam_ade_ordering_isolated():
 
     assert_class_b_parity(
         ts_single, ts_dist,
-        label="phase2d_debye_seam_ade_ordering_isolated",
+        n_steps=n_steps, label="phase2d_debye_seam_ade_ordering_isolated",
     )
 
 
@@ -1703,7 +1735,7 @@ def test_distributed_dispersion_drift_over_time():
 
     assert_class_d_timeseries_drift(
         ts_single, ts_dist,
-        label="phase2d_dispersion_drift_over_time",
+        n_steps=n_steps, label="phase2d_dispersion_drift_over_time",
     )
 
 
@@ -1780,7 +1812,7 @@ def test_distributed_pec_occupancy_2device_matches_single_device():
     )
 
     assert_class_b_parity(ts_single, ts_dist,
-                          label="phase2e_pec_occupancy_2device_parity")
+                          n_steps=n_steps, label="phase2e_pec_occupancy_2device_parity")
 
 
 @_PHASE2B_REQUIRES_2DEV
@@ -1864,7 +1896,7 @@ def test_distributed_pec_occupancy_seam_no_double_application():
     ts_dist = jnp.asarray(out["time_series"])[:, 0]
 
     assert_class_b_parity(ts_single, ts_dist,
-                          label="phase2e_pec_occupancy_seam_no_double_application")
+                          n_steps=n_steps, label="phase2e_pec_occupancy_seam_no_double_application")
 
 
 

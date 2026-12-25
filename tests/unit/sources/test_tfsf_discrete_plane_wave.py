@@ -517,3 +517,17 @@ def test_v14_max_component_pair(pol, record_property):
     ratio = np.abs(spectra[1]) / np.abs(spectra[0])
     record_property('ratio_100_over_40', ratio.tolist())
     assert np.all(np.abs(ratio - 1) <= .01), ratio
+
+
+@pytest.mark.parametrize('angles', ((0, 0), (30, 0), (45, 30)))
+@pytest.mark.parametrize('direction', ('+x', '-x'))
+def test_launch_support_precedes_box_samples(angles, direction):
+    cfg, _ = line(*angles, direction=direction)
+    corners = np.array(list(itertools.product(*[(getattr(cfg, a + '_lo'),
+                                                  getattr(cfg, a + '_hi'))
+                                                 for a in 'xyz'])))
+    box_min = np.min((corners[:, None, :] + OFFSETS[None, :, :]) @ np.array(cfg.m))
+    sources = [np.asarray(cfg.source_nodes) + cfg.origin + np.asarray(cfg.fractions[:3])]
+    sources.extend(w.nodes + cfg.origin + cfg.fractions[i]
+                   for i, w in enumerate(cfg.source_windows))
+    assert max(np.max(nodes) for nodes in sources) < box_min

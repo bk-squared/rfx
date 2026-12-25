@@ -65,7 +65,7 @@ source, and every dump written before the key existed — omits the key and
 replays with `b/a`, which is what its recorded production S used. The
 off-diagonal channel is the same either way.
 
-On the known-load line `scripts/diagnostics/lumped_port_known_load_line.py`,
+On the known-load line the lumped known-load measurement,
 reading a driven lumped port with `b/a` gives `|S11| = 4.757` where the closed
 form is `0.333` — the reciprocal of the physical reflection.
 
@@ -128,11 +128,8 @@ report = compare_replayed_smatrix(replayed, type("P", (), {
 })())
 ```
 
-Command-line replay:
-
-```bash
-python scripts/diagnostics/replay_port_vi_dump.py port_dump.npz --write-json replay.json
-```
+Replay is available through `load_port_vi_dump_npz` and
+`replay_smatrix_from_port_vi_dump`, as shown above.
 
 ## Promotion rule
 

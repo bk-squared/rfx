@@ -522,6 +522,21 @@ def test_package_change_with_a_fragment_passes(git_repo: Path):
     assert _run_check(git_repo, base, head) == []
 
 
+@pytest.mark.parametrize("sibling", [False, True])
+def test_nested_fragment_cannot_be_assembled(git_repo: Path, sibling):
+    base = _git(git_repo, "rev-parse", "HEAD")
+    (git_repo / "rfx/simulation.py").write_text("x = 2\n", encoding="utf-8")
+    nested = git_repo / "changelog.d/sub/77.fixed.md"
+    nested.parent.mkdir()
+    nested.write_text(_fragment(77, "fixed", "Fixed"), encoding="utf-8")
+    if sibling:
+        (git_repo / "changelog.d/78.fixed.md").write_text(_fragment(78, "fixed", "Fixed"), encoding="utf-8")
+    head = _commit(git_repo, "add a nested entry")
+    failures = _run_check(git_repo, base, head)
+    assert any("changelog.d/sub/77.fixed.md" in f and "changelog.d/77.fixed.md" in f for f in failures)
+    assert any("adds no changelog fragment" in f for f in failures) == (not sibling)
+
+
 def test_a_modified_fragment_does_not_satisfy_the_rule(git_repo: Path):
     """Only an ADDED fragment counts -- editing someone else's is not an entry."""
     (git_repo / "changelog.d" / "50.fixed.md").write_text(
@@ -704,6 +719,23 @@ def test_renaming_a_file_out_of_the_package_still_owes_a_fragment(git_repo: Path
     head = _commit(git_repo, "move a module out of rfx/")
     statuses = _git(git_repo, "diff", "--name-status", f"{base}...{head}")
     assert statuses.startswith("R")
+    failures = _run_check(git_repo, base, head)
+    assert len(failures) == 1 and "adds no changelog fragment" in failures[0]
+
+
+@pytest.mark.parametrize("quote", ["true", "false"])
+@pytest.mark.parametrize("name,move", [("café.py", False),
+                                       ("\N{HANGUL SYLLABLE HAN}\N{HANGUL SYLLABLE GEUL}.py", True)])
+def test_non_ascii_package_changes_owe_a_fragment(git_repo: Path, quote, name, move):
+    _git(git_repo, "config", "core.quotePath", quote)
+    module = git_repo / "rfx" / name
+    module.write_text("x = 1\n", encoding="utf-8")
+    base = _commit(git_repo, "add module")
+    if move:
+        _git(git_repo, "mv", f"rfx/{name}", "docs/moved.py")
+    else:
+        module.write_text("x = 2\n", encoding="utf-8")
+    head = _commit(git_repo, "change module")
     failures = _run_check(git_repo, base, head)
     assert len(failures) == 1 and "adds no changelog fragment" in failures[0]
 

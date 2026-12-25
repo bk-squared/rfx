@@ -1,6 +1,8 @@
 """_forward_from_materials moved from rfx/api/_execute.py in Block E1, a pure move; the body is unchanged."""
 from __future__ import annotations
 
+from rfx.model.terminal_readback import refuse_terminal_source_preparation
+
 from rfx._internal._precision import resolve_coefficient_dtype
 from rfx.measurement.calculator_drive import calculator_drive
 
@@ -40,6 +42,7 @@ def _forward_from_materials(
     pec_shapes=None,
     diagnostics=(),
     n_steps: int,
+    snapshot=None,
     conductors=None,
     _setup_inputs=None,
     tfsf_angle_override=None,
@@ -147,6 +150,7 @@ def _forward_from_materials(
         materials = _setup_inputs.pop()
 
     rlc_metas = None
+    preparation = getattr(self, "_terminal_preparation", None)
     if self._lumped_rlc:
         from rfx.lumped import (
             setup_rlc_materials,
@@ -158,6 +162,8 @@ def _forward_from_materials(
             materials = setup_rlc_materials(
                 grid, _rlc_spec, materials,
                 r_val=_v.get("R"), c_val=_v.get("C"),
+                **({"_terminal_preparation": preparation, "_terminal_owner": f"lumped_rlc[{_rlc_idx}]"}
+                   if preparation is not None else {}),
             )
 
     aniso_eps, aniso_inv_eps, conformal_weights, unextendable, conformal_areas = form_tensor_operands(
@@ -171,7 +177,7 @@ def _forward_from_materials(
         warn_unextendable_shapes([u for u in unextendable if not u.conductor])
 
     from rfx.sources.port_drive import PortSourceQueue
-    sources = PortSourceQueue()
+    sources = PortSourceQueue(preparation=preparation)
     mag_sources: list = []
     probes = []
     periodic_bool = resolve_periodic(grid, self._periodic_flags())
@@ -182,9 +188,12 @@ def _forward_from_materials(
     tfsf_run = None
     if self._tfsf is not None:
         from rfx.sources.tfsf import tfsf_from_declaration
+        from rfx.snapshots import refuse_bloch_snapshot
+        refuse_terminal_source_preparation(self, "TF/SF source preparation")
         tfsf_run = tfsf_from_declaration(
             self._tfsf, grid, self._freq_max, n_steps=n_steps,
         dtype=resolve_coefficient_dtype(self._precision))
+        refuse_bloch_snapshot(snapshot, tfsf_run[0])
         if tfsf_angle_override is not None:
             from rfx.sources.tfsf_2d import with_angle
             tfsf_run = (with_angle(tfsf_run[0], tfsf_angle_override), tfsf_run[1])
@@ -277,7 +286,9 @@ def _forward_from_materials(
             materials = setup_wire_port(
                 grid, wp, materials,
                 pec_edge_masks=pec_edge_masks_local,
-                radius_sim=self, radius_port=f"port[{_port_index}]")
+                radius_sim=self, radius_port=f"port[{_port_index}]",
+                **({"_terminal_preparation": preparation, "_terminal_owner": f"port[{_port_index}]"}
+                   if preparation is not None else {}))
             if _drive_this_port:
                 sources.defer(make_wire_port_sources,
                     grid, wp, n_steps=n_steps,
@@ -354,7 +365,9 @@ def _forward_from_materials(
             excitation=_drive_waveform,
             allow_in_absorber=pe.allow_in_absorber,
         )
-        materials = setup_lumped_port(grid, lp, materials)
+        materials = setup_lumped_port(grid, lp, materials,
+                **({"_terminal_preparation": preparation, "_terminal_owner": f"port[{_port_index}]"}
+                   if preparation is not None else {}))
         if _drive_this_port:
             sources.defer(make_port_source, grid, lp, n_steps=n_steps)
             frozen_drive_requests.append((
@@ -447,6 +460,7 @@ def _forward_from_materials(
     _, debye, lorentz = self._init_dispersion(
         materials, grid.dt, debye_spec, lorentz_spec,
         periodic=periodic_bool, grid=grid,
+        field_dtype=self._resolve_field_dtype() or jnp.float32,
     )
 
     ntff_box = None
@@ -472,6 +486,7 @@ def _forward_from_materials(
     waveguide_ports = []
     if self._waveguide_ports:
         for pe in self._waveguide_ports:
+            refuse_terminal_source_preparation(self, "waveguide source preparation")
             waveguide_ports.append(
                 self._build_waveguide_port_config(pe, grid, wg_freqs, n_steps))
 
@@ -495,6 +510,7 @@ def _forward_from_materials(
     if self._floquet_ports:
         from rfx.floquet import floquet_port_source
         for fpe in self._floquet_ports:
+            refuse_terminal_source_preparation(self, "Floquet source preparation")
             sources.append(floquet_port_source(grid, fpe, self._freq_max, self._domain, n_steps, dtype=resolve_coefficient_dtype(self._precision))[1])
 
     if self._lumped_rlc:
@@ -587,6 +603,7 @@ def _forward_from_materials(
         current_moments=current_moments_fwd,
         checkpoint=checkpoint,
         checkpoint_segments=checkpoint_segments,
+        snapshot=snapshot,
         pec_mask=pec_mask_local,
         pec_edge_masks=pec_edge_masks_local,
         pec_sheets=pec_sheets,
@@ -609,6 +626,7 @@ def _forward_from_materials(
         gradient=gradient,
         design_occupancy=design_occupancy,
         field_dtype=self._resolve_field_dtype(),
+        _observe_energy=not _return_raw_port_sparams,
     )
 
     from rfx.measurement import reconstruct_oblique_physical
@@ -683,8 +701,10 @@ def _forward_from_materials(
         )
 
     from rfx.sparams._record_selection import finish_forward
+    from rfx.model.wall_loss import band_centre_diagnostics
     return result_with_diagnostics(finish_forward(pack_uniform_forward_result(
-        self, grid, result, diagnostics=diagnostics, s_params=s_params_out,
+        self, grid, result, diagnostics=tuple(diagnostics) + band_centre_diagnostics(self, freqs_out, s_params_out),
+        s_params=s_params_out,
         freqs=freqs_out, current_moment_monitor=current_moments_fwd, coax_port_metadata=coax_metadata,
         realized_geometry=stepping_product._realization_record,
         settling_echo_bound=echo_bound,

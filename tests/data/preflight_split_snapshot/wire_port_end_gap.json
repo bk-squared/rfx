@@ -2,18 +2,6 @@
   "preflight": {
     "issues": [
       {
-        "code": "mesh_resolution",
-        "loc": null,
-        "numbers": [
-          1000.0,
-          1.0,
-          1.0,
-          20260906.0
-        ],
-        "severity": "warning",
-        "source": "_validate_mesh_quality"
-      },
-      {
         "code": "wire_port_end_gap_to_conductor",
         "loc": null,
         "numbers": [
@@ -38,7 +26,6 @@
         "loc": null,
         "numbers": [
           2.0,
-          20260906.0,
           0.0,
           2.0,
           3.0,
@@ -87,7 +74,7 @@
       }
     ],
     "n_errors": 0,
-    "n_issues": 4,
+    "n_issues": 3,
     "ok": true
   }
 }

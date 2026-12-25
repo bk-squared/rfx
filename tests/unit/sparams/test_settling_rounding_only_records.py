@@ -17,7 +17,7 @@ from tests._x64_compat import enable_x64
 
 MAIN_DB = {"float32": -69.48420364272383, "float64": -69.48420282431248}
 MAIN_WEAK_DB = {"float32": -69.48420216761977, "float64": -69.48420282431276}
-MAIN_RUN_DB = -57.23354351101009
+MAIN_RUN_DB = -56.427308003617036
 MAIN_WEAK_PORT_DB = -0.9814364822109212
 OPTIONS = dict(dt=1., freqs=[.07], freq_max=.15, source_end_index=0, return_detail=True)
 

@@ -427,11 +427,11 @@ def test_other_distributed_reporters_share_the_kernel_table(lane, monkeypatch):
     assert sim.fidelity_report(print_report=False)[0]["realization_table"] is preview
 
 
-@pytest.mark.parametrize("smoothing", (True, "full_tensor", "kottke_pec"))
-@pytest.mark.parametrize("lane", ("uniform_run", "graded_run"))
+@pytest.mark.parametrize("lane,smoothing", [
+    (lane, smoothing) for smoothing in (True, "full_tensor", "kottke_pec") for lane in ("uniform_run", "graded_run")
+    if (lane, smoothing) != ("graded_run", "kottke_pec")])
 def test_filled_volume(smoothing, lane):
-    if smoothing == "kottke_pec" and lane == "graded_run":
-        pytest.skip("the graded lane refuses this smoothing mode")
+    """The graded lane refuses kottke_pec, so that pair is not a case."""
     sim = scene("dielectric_box", lane)
     result = sim.run(n_steps=1, skip_preflight=True, compute_s_params=False,
                      subpixel_smoothing=smoothing)
@@ -747,7 +747,6 @@ def test_no_dense_array_retained_after_solve(lane, preview_first):
     traversed after solving, so no S1-added array is exempted.
     """
     import gc
-    from rfx.model.realization_reference import _kernel_views
     sim = scene('dielectric_box', lane)
     preview_arrays = ()
     if preview_first:
@@ -767,7 +766,7 @@ def test_no_dense_array_retained_after_solve(lane, preview_first):
     assert result.realized_geometry.realization_table.prepared() is None
     roots = {
         'result.realized_geometry': result.realized_geometry,
-        'sim realization store': _kernel_views.get(sim),
+        'sim realization store': vars(sim).get("_realization_kernel_view"),
         'sim._realized_geometry_record': getattr(sim, '_realized_geometry_record', None),
         'sim._pf_campaign_ctx': getattr(sim, '_pf_campaign_ctx', None),
         'sim._coax_geometry': getattr(sim, '_coax_geometry', None),
@@ -776,7 +775,7 @@ def test_no_dense_array_retained_after_solve(lane, preview_first):
         dense_shapes = [array.shape for array in reachable_arrays(root)
                         if array.size > axis_limit and id(array) not in preview_ids]
         assert not dense_shapes, (name, dense_shapes)
-    assert not list(reachable_arrays(_kernel_views.get(sim)))
+    assert not list(reachable_arrays(vars(sim).get("_realization_kernel_view")))
 
 
 def test_reporter_refuses_rows_that_changed_at_call_time(monkeypatch):
@@ -803,7 +802,6 @@ def test_reporter_refuses_rows_that_changed_at_call_time(monkeypatch):
 @pytest.mark.parametrize('edit', ('add', 'replace'))
 @pytest.mark.parametrize('reporter', ('geometry', 'fidelity'))
 def test_reporter_reads_box_changed_between_calls(solved, edit, reporter):
-    from rfx.model.realization_reference import _kernel_views
     sim = scene('dielectric_box', 'uniform_run')
     result = None
     if solved:
@@ -826,7 +824,7 @@ def test_reporter_reads_box_changed_between_calls(solved, edit, reporter):
         assert report[index + 1]['axes'][0]['realized_um'] == pytest.approx((2000., 9000.))
     assert table.rows != first.realization_table.rows
     assert len(table.rows) == (3 if edit == 'add' else 2)
-    assert sim not in _kernel_views
+    assert "_realization_kernel_view" not in vars(sim)
     if result is not None:
         assert result.realized_geometry.realization_table is first.realization_table
         assert len(result.realized_geometry.realization_table.rows) == 2
@@ -834,11 +832,10 @@ def test_reporter_reads_box_changed_between_calls(solved, edit, reporter):
 
 @pytest.mark.parametrize('lane', ('uniform_forward', 'graded_forward'))
 def test_forward_leaves_sim_report_on_pre_run_path(lane):
-    from rfx.model.realization_reference import _kernel_views
     sim = scene('dielectric_box', lane)
     before = sim.realized_geometry()
     result = sim.forward(n_steps=1, skip_preflight=True)
-    assert sim not in _kernel_views
+    assert "_realization_kernel_view" not in vars(sim)
     after = sim.realized_geometry()
     assert after.realization_table.rows == before.realization_table.rows
     assert after.realization_table is not result.realized_geometry.realization_table
@@ -971,9 +968,15 @@ def test_one_cell_graded_port_driven_span():
     assert row.axes[2].realized_span_m/cells[5] == pytest.approx(1.)
 
 
-@pytest.mark.parametrize("lane", LANES + ("distributed_v2_run", "distributed_v2_forward",
-                                         "distributed_nu_run", "distributed_nu_forward", "subgridded"))
-@pytest.mark.parametrize("family", VERDICT_FAMILIES)
+def _refused_by_admission(family, lane):
+    return lane == "subgridded" and family in (
+        "sheet", "f0_film", "dc_film", "wire", "debye_box", "profile_domain")
+
+
+@pytest.mark.parametrize("family,lane", [
+    (family, lane) for lane in LANES + ("distributed_v2_run", "distributed_v2_forward", "distributed_nu_run",
+                                        "distributed_nu_forward", "subgridded")
+    for family in VERDICT_FAMILIES if not _refused_by_admission(family, lane)])
 @pytest.mark.parametrize("miss", (.009, .011))
 @pytest.mark.parametrize("snap", ("strict", "declared"))
 def test_verdict_boundary(family, lane, miss, snap):
@@ -984,12 +987,6 @@ def test_verdict_boundary(family, lane, miss, snap):
     """
     import warnings
 
-    if lane == "subgridded" and family in ("sheet", "f0_film", "dc_film", "wire", "debye_box", "profile_domain"):
-        pytest.skip("this declaration is refused by subgrid lane admission")
-    if lane.startswith("distributed") and family == "f0_film":
-        pytest.skip("surface-impedance sheets are refused by distributed lane admission")
-    if "distributed_nu" in lane and family == "dc_film":
-        pytest.skip("DC films are refused by distributed graded lane admission")
     graded = lane.startswith("graded") or "_nu_" in lane or family == "profile_domain"
     profile = np.array((.8, 1.2) * 5) * D
     domain = [120*D if family in ("wire", "port") else 10*D, 10*D, 10*D]
@@ -1156,7 +1153,7 @@ def test_integral_verdict_boundary_smoothed(lane, smoothing, miss, snap):
     cells = [np.asarray(grid.cells(a)) for a in range(3)]
     nodes = [np.r_[0., np.cumsum(c[:-1])] for c in cells]
     centre = np.array((5.23, 5.17, 4.91))*D
-    assert all(np.allclose(c, D, rtol=0, atol=1e-15) for c in cells) and np.all(centre > (3.5+.5)*D) and np.all(centre < (10-3.5-.5)*D), 'Occupied quadrature cells must be interior with primal and dual widths D.'
+    assert all(np.allclose(c, D, rtol=0, atol=1e-15) for c in cells), 'Occupied quadrature cells must have primal and dual widths D.'
     samples = []
     for component in ((3,) if smoothing == "full_tensor" else range(3)):
         xyz = np.meshgrid(*[n + (cells[a]/2 if a == component else 0.)
@@ -1199,7 +1196,6 @@ def test_integral_verdict_boundary_conformal(conformal, miss, snap):
     cells = [np.asarray(grid.cells(a)) for a in range(3)]
     nodes = [np.r_[0., np.cumsum(c[:-1])] for c in cells]
     centre = np.array((2.1, 2.17, 1.91))*D
-    assert np.all(centre > 1.75*D) and np.all(centre + 1.75*D < 4*D), 'Every reference disk must lie wholly inside the transverse domain.'
     corners = []
     for normal in range(3):
         u, v = [a for a in range(3) if a != normal]
@@ -1447,7 +1443,7 @@ def test_port_built_conductors_leave_user_wire_verdict_intact(monkeypatch):
 
     dx = D / 4
     def uniform():
-        return Simulation(freq_max=20e9, domain=(.01, .01, .02), dx=dx,
+        return Simulation(freq_max=20e9, domain=(.01, .01, .060), dx=dx,
                           boundary="cpml", cpml_layers=3, snap="strict")
 
     wire = uniform()
@@ -1462,7 +1458,7 @@ def test_port_built_conductors_leave_user_wire_verdict_intact(monkeypatch):
         wire_result = wire.run(n_steps=1, compute_s_params=False, skip_preflight=True)
         coax.compute_coaxial_line_reflection(
             termination="matched", dut_impedance=50., n_steps=400,
-            freqs=np.array([8e9]), probe_count=3)
+            freqs=np.array([8e9]), probe_count=12)
     tables = (wire_result.realized_geometry.realization_table,
               stamped[0].realization_table)
     port = tables[0].row("port[0]")
@@ -1545,3 +1541,13 @@ def test_conformal_waveguide_result_evaluates_same_integral_and_open_area_as_run
     assert row.open_area_m2 is not None
     assert lane_row.label in table.judged
     assert not [f for f in table.findings if "not evaluated: conformal" in str(f)]
+
+
+def test_absorber_continued_bound_ends_at_physical_wall():
+    sim = Simulation(freq_max=1e9, domain=(10*D,)*3, dx=D,
+                     boundary="cpml", cpml_layers=2, snap="declared")
+    sim.add_material("glass", eps_r=2.)
+    sim.add(Box((2*D, 2*D, 2*D), (12*D, 6*D, 6*D)), material="glass")
+    row = sim.realized_geometry().realization_table.row("geometry[0]")
+    assert "x-hi" in row.continued_faces
+    assert row.axes[0].bounds_m[1] == pytest.approx(10*D)

@@ -220,16 +220,8 @@ def dc_footprint_areas(shape, grid, mask, normal):
         realized = float(np.sum(footprint * widths[0][:, None] * widths[1][None, :]))
         return realized, float(np.prod(spans))
     realized = float(np.sum(footprint * widths[0][:, None] * widths[1][None, :]))
-    area = getattr(shape, 'footprint_area', None)
-    try:
-        declared = None if area is None else area(normal)
-    except NotImplementedError:
-        declared = None
-    if declared is not None:
-        declared = float(declared)
-        if not np.isfinite(declared) or declared <= 0:
-            declared = None
-    return realized, declared
+    from rfx.geometry.coverage import declared_area
+    return realized, declared_area(shape, normal)
 
 
 def admit_dc_film(shape, grid, *, snap='strict', emit=True, judge_area=True):
@@ -252,13 +244,19 @@ def admit_dc_film(shape, grid, *, snap='strict', emit=True, judge_area=True):
         normal = sheet_normal_axis(lo, hi)
         with jax.ensure_compile_time_eval():
             mask = dc_cell_mask(shape, grid)
-            if any(is_tracer(v) for v in jax.tree_util.tree_leaves(
-                    (lo, hi, _grid_coords(grid), mask))):
+            from rfx._traced_inputs import NotJudgedTraced, host_read, nominal_geometry_grid
+            try:
+                host_read((("Box", "corner_lo"), ("Box", "corner_hi")), (lo, hi))
+                host_grid = nominal_geometry_grid(grid) if hasattr(grid, "_axis_store") else grid
+                host_mask = dc_cell_mask(shape, host_grid) if host_grid is not grid else mask
+                host_read((("Box", "corner_lo"), ("Box", "corner_hi")),
+                          (_grid_coords(host_grid), host_mask))
+            except NotJudgedTraced:
                 not_judged(None, "warn_dc_films")
                 return DCFilmGeometry(mask, normal, None, None)
-            realized, declared = dc_footprint_areas(shape, grid, mask, normal)
+            realized, declared = dc_footprint_areas(shape, host_grid, host_mask, normal)
         if judge_area:
-            _check_dc_area(shape, grid, normal, realized, declared, snap=snap, emit=emit)
+            _check_dc_area(shape, host_grid, normal, realized, declared, snap=snap, emit=emit)
         return DCFilmGeometry(mask, normal, realized, declared)
     if lo is None or hi is None:
         raise DCFilmAdmissionError(
@@ -585,8 +583,8 @@ def fold_thin_conductor(grid, conductor, materials, pec_mask=None, *,
             normal = sheet_normal_axis(lo, hi)
         traced = any(is_tracer(c) for c in coords[:3])
         if f0 is not None and traced:
-            mask, drawn = sheet_footprint_traced(
-                conductor.shape, coords, normal, sizes, with_drawn=True)
+            mask, drawn, edge_u, edge_v = sheet_footprint_traced(
+                conductor.shape, coords, normal, sizes, with_edges=True, grid=grid)
             plane, unwrapped = None, None
             end_rows = sheet_end_rows(conductor.shape, coords, normal)
         else:
@@ -619,6 +617,7 @@ def fold_thin_conductor(grid, conductor, materials, pec_mask=None, *,
                          else np.asarray(spec.unwrapped_footprint))
             end_rows = spec.end_rows
             drawn = spec.drawn
+            edge_u, edge_v = spec.edge_u, spec.edge_v
         check_sheet_occupancy(mask, normal, lane=lane)
     else:
         if getattr(grid, 'periodic_axes', '') and any(is_tracer(c) for c in coords[:3]):
@@ -664,7 +663,9 @@ def fold_thin_conductor(grid, conductor, materials, pec_mask=None, *,
             sheet_specs.append(SheetImpedanceSpec(
                 mask=mask, normal_axis=normal, g_sheet=conductance,
                 sigma_sheet=sigma_sheet, plane=plane,
-                unwrapped_footprint=unwrapped, end_rows=end_rows, drawn=drawn))
+                unwrapped_footprint=unwrapped, end_rows=end_rows, drawn=drawn,
+                edge_u=edge_u, edge_v=edge_v,
+                join_by_bounds=isinstance(conductor.shape, Box)))
         return materials, pec_mask
 
 

@@ -159,6 +159,15 @@ def _waves_from(S, gamma_passive):
     return wave_a, wave_b
 
 
+def test_multi_drive_solve_does_not_clip_inconsistent_reflection():
+    wave_a = [[np.array([1.0]), np.array([0.0])],
+              [np.array([0.0]), np.array([1.0])]]
+    wave_b = [[np.array([1.3]), np.array([0.2])],
+              [np.array([0.1]), np.array([0.4])]]
+    result, _ = msl_solve_s_from_waves(wave_a, wave_b)
+    np.testing.assert_allclose(np.asarray(result)[:, :, 0], [[1.3, 0.1], [0.2, 0.4]], rtol=1e-6)
+
+
 @pytest.mark.parametrize("gamma", [0.0, 0.07, 0.2, 0.51])
 def test_multi_drive_solve_recovers_the_planted_s(gamma):
     """Exact recovery at every passive-port reflection.
@@ -614,9 +623,6 @@ def _fake_run_drive_dependent(nz_markers, scale_by_run):
     Distinct drives make A non-singular, so the multi-drive solve is the
     branch under test. ``scale_by_run[i]`` scales run i's ez plane.
     """
-    assert _MIX_E != _MIX_H, (
-        'E and H mixing must differ to expose transpose and dropped-transmission errors'
-    )
     import re
     name_re = re.compile(r"_msl_run(?P<run>\d+)_p(?P<port>\d+)_(?P<kind>ez\d+|hy|hz)(?:_left)?")
 

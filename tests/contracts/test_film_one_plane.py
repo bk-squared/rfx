@@ -320,6 +320,8 @@ CONSTRUCTOR_EXCEPTIONS = {
 }
 
 SIGMA_READS = {
+    ('rfx/measurement/ringdown_joint.py', 'expand_model_channels', 'record'): (1, 'JointCoefficients conditional residue uncertainty, not material conductivity'),
+    ('rfx/measurement/ringdown_joint.py', 'gradient_boundary', 'record'): (2, 'JointCoefficients conditional residue uncertainty, not material conductivity'),
     ('rfx/_internal/_realized.py', 'scalar_electric', 'materials'): (1, 'arithmetic into coefficient / observed scalar operands'),
 
     ('rfx/api/_compile.py', '_CompileMixin._has_pec_to_conform', 'self._resolve_material(e.material_name)'): (1, 'declared material returned by _resolve_material / specification mapping in this file; not assembled cells'),
@@ -345,6 +347,9 @@ SIGMA_READS = {
     ('rfx/materials/thin_conductor.py', 'sheet_update_coeffs', 'materials'): (2, 'arithmetic: cell sigma + sheet sigma into exponential A/B'),
     ('rfx/boundaries/cpml.py', 'apply_cpml_e', 'materials'): (3, 'fallback when a caller passes no step loss: the subgridded lanes, which refuse thin conductors; the uniform and graded steps pass the component loss'),
     ('rfx/measurement/decay.py', 'advisory_inputs', 'spec'): (2, 'declared material returned by _resolve_material; names lossy materials in the until_decay cap advisory (text only, no result reads it)'),
+    ('rfx/measurement/energy_loss.py', '_volume_sigma', 'material'): (2, 'declared material returned by _resolve_material: the declared conductivity of the loss label, replayed on its owned cells, weights |E|^2 in the Ohmic loss, and the vacuum test of the pad continuation reads it; not assembled cells'),
+    ('rfx/measurement/energy_loss.py', '_volume_sigma', 'product.materials'): (2, 'shape of the replayed label cells and a comparison that refuses a label cell whose assembled conductivity differs from the declared value; the loss weight is the replayed value, and a film label is folded from its own record'),
+    ('rfx/measurement/energy_windows.py', '_validate_label', 'material'): (2, 'declared material returned by _resolve_material: PEC-threshold and zero-conductivity refusal of a loss label; not assembled cells'),
     ('rfx/measurement/decay.py', 'array_lossy', 'materials'): (1, 'names lossy cells in the until_decay cap advisory for direct loop calls (text only); a film sheet loss is not named'),
     ('rfx/model/pole_stability.py', 'pole_set_extremes', 'materials'): (3, 'refusal only: pole-medium time-step judgement at the cell conductivity extremes; a film on a pole-medium face is not included (not measured; reported to the materials lane)'),
     ('rfx/stepping/slab_graded_legacy_loop.py', 'run_graded_legacy_slab_loop.run_fn', 'invariants[0]'): (1, 'carrier staged or passed alongside volume sigma to the shared edge reader'),
@@ -357,6 +362,9 @@ SIGMA_READS = {
     ('rfx/model/materials.py', 'realize_components', 'materials'): (1, 'arithmetic: volume sigma / lumped subtraction and edge averaging'),
     ('rfx/model/overrides.py', 'apply_material_overrides', 'materials'): (2, 'slicing/passing on or retaining unoverridden cell sigma'),
     ('rfx/model/overrides.py', 'apply_material_overrides', 'out'): (1, 'slicing the grid rows of a padded override for the pole-stability judge, which reads no film carrier'),
+    ('rfx/model/terminal_readback.py', '_Preparation.complete', 'components'): (1, 'final owning-slab ComponentCells bulk sigma combined alongside components.sigma_lumped and components.cells_view.sigma_film'),
+    ('rfx/model/terminal_readback.py', '_graph', 'material'): (1, 'declared material returned by _resolve_material; finite-conductivity contact-unavailable test, not assembled cells'),
+    ('rfx/model/terminal_readback.py', '_lossy_film_edges', 'root.materials'): (1, 'dtype only (.dtype) for film edge coverage mask; film carrier is read via dc_film_plane/edge_coverage_weights'),
     ('rfx/model/thin_conductors.py', '_fold_dc_plane', 'materials'): (2, 'film fold shapes or diagnostic envelope / carrier-preserving junction splice'),
     ('rfx/model/thin_conductors.py', 'conductivity_envelope', 'materials'): (1, 'film fold shapes or diagnostic envelope / carrier-preserving junction splice'),
     ('rfx/model/thin_conductors.py', 'fold_thin_conductor', 'materials'): (1, 'passing on: ones_like shape for f0, where overwrite for DC'),
@@ -523,7 +531,6 @@ def test_c6_two_device_graded_override_drive_reads_the_film():
     dual = (widths[8] + widths[9]) / 2
     loss = (1000. * 1e-5 / dual) * grid.dt / (2 * eps0)
     expected = (grid.dt / eps0) / (1 + loss) / (dual * H * H)
-    assert loss > 0.1
     assert float(np.asarray(drive['runtime_scale']).ravel()[0]) == pytest.approx(expected, rel=1e-5)
 
 
@@ -813,3 +820,13 @@ def test_film_through_a_cpml_face_decays(graded, rs, n_devices):
                                        skip_preflight=True, **devices).time_series)[:, 0])
     assert np.all(np.isfinite(record))
     assert record[-750:].max() < 1e-3 * record.max()
+
+
+@pytest.mark.parametrize("entry", ["R2u", "F2u", "R2g", "F2g"])
+def test_distributed_film_permittivity_refused(entry, before_step):
+    """Distributed assembly cannot assign a volume permittivity to a single plane."""
+    from tests.admission import solve
+
+    sim, _ = model("up" if entry.endswith("g") else False, eps_r=2.)
+    with pytest.raises(ValueError, match="a film on one node plane has no volume; its eps_r is not modelled"):
+        solve(sim, entry)

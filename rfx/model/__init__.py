@@ -62,6 +62,7 @@ from rfx.model.source_coefficients import (
     source_table,
     uniform_source_table,
 )
+from rfx.model.terminal_readback import port_terminal_readback
 from rfx.model.thin_conductors import (
     admit_thin_conductor,
     refuse_design_films,
@@ -113,6 +114,7 @@ __all__ = [
     "make_nonuniform_grid",
     "make_z_profile",
     "NominalProfile",
+    "port_terminal_readback",
     "PortMedium",
     "position_to_index",
     "prepare_port_occupancy",

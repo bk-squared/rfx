@@ -463,6 +463,16 @@ def test_inject_floquet_source():
     assert np.max(np.abs(ex_plane)) > 0, "Source injection produced no field"
 
 
+@pytest.mark.parametrize("theta, phi", [(30.0, 0.0), (0.0, -15.0)])
+def test_inject_floquet_source_rejects_scan_angles(theta, phi):
+    state = init_state((3, 3, 3))
+    with pytest.raises(NotImplementedError, match="normal incidence"):
+        inject_floquet_source(
+            state, 1, axis=2, dt=1e-12, dx=1e-3, step=50,
+            f0=5e9, bandwidth=0.5, amplitude=1.0, theta_deg=theta, phi_deg=phi,
+        )
+
+
 def test_inject_floquet_source_tm():
     """TM source injection should add Ey at z-normal port."""
     grid = Grid(freq_max=10e9, domain=(0.015, 0.015, 0.03),
@@ -795,3 +805,37 @@ def test_floquet_broadside_vs_tfsf():
     print(f"  TFSF peak:    {peak_tfsf:.4e}")
     print(f"  Peak ratio:   {ratio:.4f}")
     print("  (Amplitude difference expected: soft source vs hard TFSF correction)")
+
+
+def test_y_normal_floquet_stores_both_magnetic_signs():
+    state = init_state((3, 3, 3))
+    state = state._replace(hx=jnp.full((3, 3, 3), 2.), hz=jnp.full((3, 3, 3), 5.))
+    acc = update_floquet_dft(init_floquet_dft(1, (3, 3)), state, 1, 1,
+                             jnp.array([0.]), 1., 0)
+    np.testing.assert_array_equal(np.asarray(acc.h_tang1_dft), -2.)
+    np.testing.assert_array_equal(np.asarray(acc.h_tang2_dft), -5.)
+
+
+def test_z_normal_accumulator_preserves_tangential_components():
+    state = init_state((3, 3, 3))._replace(
+        ex=jnp.full((3, 3, 3), 1.0), ey=jnp.full((3, 3, 3), 2.0),
+        hx=jnp.full((3, 3, 3), 3.0), hy=jnp.full((3, 3, 3), 4.0))
+    acc = update_floquet_dft(init_floquet_dft(1, (3, 3)), state, 1, 2,
+                             jnp.array([0.0]), 1e-12, 0)
+    for field, value in zip(acc, (1.0, 2.0, 3.0, 4.0)):
+        np.testing.assert_allclose(field, value, rtol=0, atol=1e-6)
+
+
+def test_specular_mode_averages_plane_and_splits_waves():
+    from rfx.core.yee import EPS_0, MU_0
+
+    eta = np.sqrt(MU_0 / EPS_0)
+    spatial = jnp.array([[1.0, -1.0], [-1.0, 1.0]])
+    ex = jnp.stack([2.0 + spatial, 3.0 + spatial])
+    hy = jnp.stack([jnp.full((2, 2), 2.0 / eta),
+                    jnp.full((2, 2), -3.0 / eta)])
+    acc = init_floquet_dft(2, (2, 2))._replace(e_tang1_dft=ex, h_tang2_dft=hy)
+    result = extract_floquet_modes(acc, dx=1e-3, Lx=2e-3, Ly=2e-3,
+                                   freqs=jnp.array([1e9, 2e9]))
+    np.testing.assert_allclose(result["forward_amplitude"], [2.0, 0.0], atol=1e-6)
+    np.testing.assert_allclose(result["backward_amplitude"], [0.0, 3.0], atol=1e-6)

@@ -352,3 +352,12 @@ def test_auto_configure_budget_still_coarsens_a_uniform_board():
     tight = auto_configure(geom, (1e9, 3e9), max_memory_mb=budget)
     assert tight.dx > loose.dx
     assert tight.estimated_memory_mb <= budget
+
+
+def test_uniform_estimate_names_the_built_grid():
+    sim = Simulation(freq_max=10e9, domain=(.006, .005, .004), dx=.001,
+                     boundary="pec")
+    estimate = sim.estimate_ad_memory(8)
+    assert estimate.grid_kind == "uniform"
+    assert estimate.grid_source == "built"
+    assert tuple(estimate.grid_shape) == (7, 6, 5)

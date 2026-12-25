@@ -1,12 +1,8 @@
 """Numerical eigenmode solver for rectangular waveguide cross-sections.
 
-Provides both analytical (uniform fill) and numerical (inhomogeneous fill)
-eigenmode solvers for rectangular waveguides with PEC walls.
-
-For uniform fills, delegates to the existing analytical formulas in
-``rfx.sources.waveguide_port``.  For inhomogeneous cross-sections
-(non-uniform eps_cross / mu_cross), solves the 2D scalar Helmholtz
-eigenvalue problem on a Yee-like grid using ``scipy.sparse.linalg.eigsh``.
+Without material arrays the solver uses analytical vacuum modes. With
+uniform material arrays it solves the TE and TM scalar eigenproblems on
+the cross-section using SciPy. Both paths assume PEC walls.
 
 This is a one-time precomputation (SciPy/NumPy, not JAX).
 """
@@ -22,7 +18,7 @@ from scipy.sparse.linalg import ArpackError, eigsh
 from rfx.model.waveguide_modes import _te_mode_profiles, _tm_mode_profiles
 from rfx.sources.waveguide_port import cutoff_frequency, C0_LOCAL
 
-_TRIVIAL_TE_MODE_MAX_EIGENVALUE = 1e-6
+_ZERO_MODE_MAX_EIGENVALUE = 1e-6
 
 
 class WaveguideMode(NamedTuple):
@@ -59,20 +55,10 @@ class WaveguideMode(NamedTuple):
 
 
 def _compute_beta_numpy(freqs: np.ndarray, f_cutoff: float,
-                        eps_r_eff: float = 1.0, mu_r_eff: float = 1.0,
+                        eps_r: float = 1.0, mu_r: float = 1.0,
                         ) -> np.ndarray:
-    """Propagation constant beta(f) for each frequency.
-
-    beta = sqrt( (2*pi*f/c)^2 * eps_r * mu_r - kc^2 )
-    where kc = 2*pi*f_cutoff / c.
-
-    Returns complex array: real above cutoff, imaginary below.
-    """
-    omega = 2 * np.pi * freqs
-    k = omega / C0_LOCAL
-    kc = 2 * np.pi * f_cutoff / C0_LOCAL
-
-    beta_sq = k**2 * eps_r_eff * mu_r_eff - kc**2
+    """Use the cutoff in the medium, with an exact zero at f_cutoff."""
+    beta_sq = eps_r * mu_r * (2 * np.pi / C0_LOCAL)**2 * (freqs - f_cutoff) * (freqs + f_cutoff)
     result = np.zeros_like(beta_sq, dtype=complex)
     above = beta_sq >= 0
     result[above] = np.sqrt(beta_sq[above])
@@ -136,9 +122,9 @@ def _analytical_modes(a: float, b: float, dx: float,
 def _build_laplacian_2d_neumann(ny: int, nz: int, dy: float, dz: float,
                                  eps: np.ndarray | None = None,
                                  ) -> sparse.csr_matrix:
-    """2D negative Laplacian with Neumann BC (for TE / Hz scalar problem).
+    """2D negative Laplacian with Neumann BC (for TE / Hx scalar problem).
 
-    Solves: -div(1/eps * grad(Hz)) = kc^2 * Hz  (TE modes)
+    Solves: -div(1/eps * grad(Hx)) = lambda * Hx  (TE modes)
 
     When eps is uniform this reduces to the standard 5-point Laplacian.
     For inhomogeneous eps, the finite-difference stencil incorporates
@@ -224,9 +210,9 @@ def _build_laplacian_2d_neumann(ny: int, nz: int, dy: float, dz: float,
 def _build_laplacian_2d_dirichlet(ny: int, nz: int, dy: float, dz: float,
                                    eps: np.ndarray | None = None,
                                    ) -> sparse.csr_matrix:
-    """2D negative Laplacian with Dirichlet BC (for TM / Ez scalar problem).
+    """2D negative Laplacian with Dirichlet BC (for TM / Ex scalar problem).
 
-    Solves: -div(1/eps * grad(Ez)) = kc^2 * Ez  with Ez=0 on boundary.
+    Solves: -div(1/eps * grad(Ex)) = lambda * Ex  with Ex=0 on boundary.
 
     Samples lie at cell centres, with the PEC wall halfway to the ghost
     centre. An odd ghost reflection enforces zero field at that wall:
@@ -330,36 +316,21 @@ def _scalar_eigenmodes_to_vector(
 ) -> list[tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray, float]]:
     """Convert scalar eigenmodes to transverse (Ey, Ez, Hy, Hz) profiles.
 
-    For TE modes, the scalar eigenfunction is Hz (longitudinal H).
-    Transverse E is derived from: E_t = (-1/kc^2) * z_hat x grad(Hz)
-        Ey = -(1/kc^2) * d(Hz)/dz   ... wait, careful with convention.
-
-    Actually, following Pozar convention for propagation along x:
-    TE modes: scalar eigenfunction psi = Hz.
-        Ey = -(1/kc^2) * (d psi / dz) * (something)  — but for the
-        eigenmode profile (not the full propagating field), the transverse
-        E components from the scalar potential are:
-
-    For TE (Neumann, psi = Hz):
-        Ey_profile ~ -d(psi)/dz
-        Ez_profile ~ +d(psi)/dy
-
-    For TM (Dirichlet, psi = Ez):
-        Ey_profile ~ +d(psi)/dy
-        Ez_profile ~ +d(psi)/dz
+    For propagation along x, use the rotated transverse gradient of Hx
+    for TE modes and the transverse gradient of Ex for TM modes.
 
     Boundary gradients use centred differences with odd TM and even TE ghost
     reflections at the physical wall. Singleton-axis derivatives are zero.
 
     Then H_t for forward propagation: hy = -ez, hz = ey (same as analytical).
 
-    Returns list of (ey, ez, hy, hz, kc_squared) tuples.
+    Returns list of (ey, ez, hy, hz, eigenvalue) tuples.
     """
     results = []
     n_modes = len(eigenvalues)
 
     for idx in range(n_modes):
-        kc_sq = eigenvalues[idx]
+        eigenvalue = eigenvalues[idx]
         psi = eigenvectors[:, idx].reshape(ny, nz)
 
         if mode_type == "TE":
@@ -407,9 +378,29 @@ def _scalar_eigenmodes_to_vector(
             hy = hy / norm
             hz = hz / norm
 
-        results.append((ey, ez, hy, hz, kc_sq))
+        results.append((ey, ez, hy, hz, eigenvalue))
 
     return results
+
+
+def _uniform_material(name: str, values: np.ndarray | None, shape: tuple[int, int]) -> float:
+    """Read a constant relative material parameter without averaging interfaces."""
+    if values is None:
+        return 1.0
+    array = np.asarray(values)
+    if array.shape != shape:
+        raise ValueError(f"{name} shape {array.shape} does not match grid {shape}")
+    if np.iscomplexobj(array):
+        raise ValueError(f"{name} must be real")
+    array = np.asarray(array, dtype=np.float64)
+    if not np.all(np.isfinite(array) & (array > 0)):
+        raise ValueError(f"{name} must be finite and positive")
+    if np.any(array != array[0, 0]):
+        reason = ("the scalar TM operator cannot enforce dielectric interface conditions"
+                  if name == "eps_cross" else
+                  "the scalar operators do not include spatially varying permeability")
+        raise ValueError(f"Non-uniform {name} is unsupported because {reason}")
+    return float(array[0, 0])
 
 
 def _numerical_modes(a: float, b: float, dx: float,
@@ -417,116 +408,49 @@ def _numerical_modes(a: float, b: float, dx: float,
                      eps_cross: np.ndarray | None,
                      mu_cross: np.ndarray | None,
                      ) -> list[WaveguideMode]:
-    """Solve eigenmodes numerically for potentially inhomogeneous fill.
-
-    Solves both the TE (Neumann) and TM (Dirichlet) scalar eigenvalue
-    problems, collects all modes, sorts by cutoff frequency, and returns
-    the lowest ``n_modes``.
-    """
+    """Both scalar operators give lambda = kc²/eps_r for a uniform fill."""
     ny = max(1, int(round(a / dx)))
     nz = max(1, int(round(b / dx)))
     dy = a / ny
     dz = b / nz
+    eps_r = _uniform_material("eps_cross", eps_cross, (ny, nz))
+    mu_r = _uniform_material("mu_cross", mu_cross, (ny, nz))
+    eps = np.full((ny, nz), eps_r) if eps_cross is not None else None
 
-    if eps_cross is None:
-        eps = None
-        eps_r_eff = 1.0
-    else:
-        eps = np.asarray(eps_cross, dtype=np.float64)
-        if eps.shape != (ny, nz):
-            raise ValueError(
-                f"eps_cross shape {eps.shape} does not match grid ({ny}, {nz})"
-            )
-        eps_r_eff = float(np.mean(eps))
-
-    if mu_cross is None:
-        mu_r_eff = 1.0
-    else:
-        mu_arr = np.asarray(mu_cross, dtype=np.float64)
-        if mu_arr.shape != (ny, nz):
-            raise ValueError(
-                f"mu_cross shape {mu_arr.shape} does not match grid ({ny}, {nz})"
-            )
-        mu_r_eff = float(np.mean(mu_arr))
-
-    n_request = min(n_modes + 4, ny * nz - 1)
-    n_request = max(n_request, 1)
-
+    n_request = max(1, min(n_modes + 4, ny * nz - 1))
     all_modes: list[WaveguideMode] = []
-
-    L_te = _build_laplacian_2d_neumann(ny, nz, dy, dz, eps)
-    n_te_req = min(n_request + 1, ny * nz - 1)
-    if n_te_req >= 1:
+    for family, builder, extra in (
+        ("TE", _build_laplacian_2d_neumann, 1),
+        ("TM", _build_laplacian_2d_dirichlet, 0),
+    ):
+        count = min(n_request + extra, ny * nz - 1)
+        if count < 1:
+            continue
+        operator = builder(ny, nz, dy, dz, eps)
         try:
-            te_vals, te_vecs = eigsh(L_te, k=n_te_req, which='SM')
+            values, vectors = eigsh(operator, k=count, which="SM")
         except ArpackError as exc:
             raise RuntimeError(
-                f"TE eigenmode solve failed for cross-section {ny} x {nz}, "
-                f"k={n_te_req}: {exc}"
+                f"{family} eigenmode solve failed for cross-section {ny} x {nz}, "
+                f"k={count}: {exc}"
             ) from exc
 
-        valid_mask = te_vals > _TRIVIAL_TE_MODE_MAX_EIGENVALUE
-        te_vals = te_vals[valid_mask]
-        te_vecs = te_vecs[:, valid_mask]
-
-        if len(te_vals) > 0:
-            te_profiles = _scalar_eigenmodes_to_vector(
-                te_vals, te_vecs, ny, nz, dy, dz, "TE", a, b
-            )
-            for ey, ez, hy, hz, kc_sq in te_profiles:
-                kc = np.sqrt(max(kc_sq, 0.0))
-                fc = kc * C0_LOCAL / (2 * np.pi)
-                beta = _compute_beta_numpy(freqs, fc, eps_r_eff, mu_r_eff)
-
-                m_n = _identify_mode_indices(kc_sq, a, b)
-
-                all_modes.append(WaveguideMode(
-                    ey_profile=ey,
-                    ez_profile=ez,
-                    hy_profile=hy,
-                    hz_profile=hz,
-                    beta=beta,
-                    f_cutoff=fc,
-                    mode_type="TE",
-                    mode_indices=m_n,
-                ))
-
-    L_tm = _build_laplacian_2d_dirichlet(ny, nz, dy, dz, eps)
-    n_tm_req = min(n_request, ny * nz - 1)
-    if n_tm_req >= 1:
-        try:
-            tm_vals, tm_vecs = eigsh(L_tm, k=n_tm_req, which='SM')
-        except ArpackError as exc:
-            raise RuntimeError(
-                f"TM eigenmode solve failed for cross-section {ny} x {nz}, "
-                f"k={n_tm_req}: {exc}"
-            ) from exc
-
-        valid_mask = tm_vals > 1e-6
-        tm_vals = tm_vals[valid_mask]
-        tm_vecs = tm_vecs[:, valid_mask]
-
-        if len(tm_vals) > 0:
-            tm_profiles = _scalar_eigenmodes_to_vector(
-                tm_vals, tm_vecs, ny, nz, dy, dz, "TM", a, b
-            )
-            for ey, ez, hy, hz, kc_sq in tm_profiles:
-                kc = np.sqrt(max(kc_sq, 0.0))
-                fc = kc * C0_LOCAL / (2 * np.pi)
-                beta = _compute_beta_numpy(freqs, fc, eps_r_eff, mu_r_eff)
-
-                m_n = _identify_mode_indices(kc_sq, a, b)
-
-                all_modes.append(WaveguideMode(
-                    ey_profile=ey,
-                    ez_profile=ez,
-                    hy_profile=hy,
-                    hz_profile=hz,
-                    beta=beta,
-                    f_cutoff=fc,
-                    mode_type="TM",
-                    mode_indices=m_n,
-                ))
+        valid = values > _ZERO_MODE_MAX_EIGENVALUE
+        profiles = _scalar_eigenmodes_to_vector(
+            values[valid], vectors[:, valid], ny, nz, dy, dz, family, a, b
+        )
+        for ey, ez, hy, hz, eigenvalue in profiles:
+            fc = C0_LOCAL * np.sqrt(eigenvalue / mu_r) / (2 * np.pi)
+            all_modes.append(WaveguideMode(
+                ey_profile=ey,
+                ez_profile=ez,
+                hy_profile=hy,
+                hz_profile=hz,
+                beta=_compute_beta_numpy(freqs, fc, eps_r, mu_r),
+                f_cutoff=fc,
+                mode_type=family,
+                mode_indices=_identify_mode_indices(eps_r * eigenvalue, a, b),
+            ))
 
     return _order_numerical_modes(all_modes)[:n_modes]
 
@@ -603,11 +527,16 @@ def solve_waveguide_modes(
     n_modes : int
         Number of lowest-cutoff modes to return.
     eps_cross : ndarray, shape (ny, nz), optional
-        Relative permittivity on the cross-section grid.  ``None`` means
-        uniform vacuum (eps_r = 1).
+        Uniform relative permittivity. ``None`` means eps_r = 1.
     mu_cross : ndarray, shape (ny, nz), optional
-        Relative permeability on the cross-section grid.  ``None`` means
-        uniform (mu_r = 1).
+        Uniform relative permeability. ``None`` means mu_r = 1.
+
+    Raises
+    ------
+    ValueError
+        Material arrays must match the grid and contain a single real,
+        finite, positive value. The scalar solver cannot model material
+        interfaces across the guide.
 
     Returns
     -------

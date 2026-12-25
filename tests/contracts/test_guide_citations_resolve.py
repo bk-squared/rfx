@@ -16,9 +16,7 @@ rule:
   its own slugs, so a relative target there is not a repo path) and
   ``docs/agent/`` (same, for the agent-facing site). ``docs/research_notes/``
   is ignored by design and so is never scanned -- it is the tree being linked
-  INTO, not a scanned source. The first version scanned only ``docs/guides/``
-  and missed two ``docs/design_notes/931_migration/`` pages doing the same
-  thing.
+  INTO, not a scanned source.
 * Markdown LINKS with a relative target, inline ``[t](p)`` and reference-style
   ``[id]: p`` alike -- the thing a reader clicks. A path
   NAMED in prose or backticks is out of scope on purpose: naming an
@@ -209,12 +207,6 @@ def test_every_relative_link_is_in_the_repository(page: Path) -> None:
     )
 
 
-def test_the_scan_covers_design_notes_too() -> None:
-    """The first version scanned only docs/guides/ and missed two pages."""
-    names = {p.relative_to(REPO).as_posix() for p in GUIDES}
-    assert "docs/guides/msl_geometry_diagnostics.md" in names
-    assert "docs/design_notes/931_migration/T6-RECOMPUTE.md" in names
-    assert not any(n.startswith(_EXCLUDED) for n in names)
 
 
 def test_a_reference_style_link_does_not_slip_the_gate() -> None:

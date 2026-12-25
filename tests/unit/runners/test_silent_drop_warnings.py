@@ -95,7 +95,6 @@ LANES = {
 }
 
 REFUSED = [
-    ("non-uniform", "snapshot"),
     ("non-uniform", "until_decay"),
     ("non-uniform", "conformal_pec"),
     *[(lane, kw) for lane in ("distributed", "subgridded")
@@ -542,33 +541,61 @@ class _MaskOnlyOnCoords:
         return self._b.bounding_box()
 
 
-def _nu_mask_only_sim():
+def _nu_mask_only_sim(slab=True):
     def build():
         sim = Simulation(freq_max=10e9, domain=(0.008, 0.008, 0.0), dx=1e-3,
                          dz_profile=np.array([1e-3] * 4 + [0.5e-3] * 4
                                              + [1e-3] * 4),
                          boundary="pec", cpml_layers=0)
         sim.add_material("diel", eps_r=6.0)
-        sim.add(_MaskOnlyOnCoords((0.002, 0.002, 0.004),
-                                  (0.006, 0.006, 0.008)), material="diel")
+        if slab:
+            sim.add(_MaskOnlyOnCoords((0.002, 0.002, 0.004),
+                                      (0.006, 0.006, 0.008)), material="diel")
         sim.add_source((0.002, 0.004, 0.003), "ez")
         sim.add_probe((0.006, 0.004, 0.007), "ez")
         return sim
     return _quiet(build)
 
 
-def test_nu_smoothing_refuses_a_shape_it_cannot_place():
+def test_nu_smoothing_refuses_a_shape_without_mask_or_sdf():
     """Before 2.0 the slab vanished from the smoothed solve (the probe
-    matched the vacuum run); now the run is refused, and the remedy offers
-    no uniform mesh, whose builder needs mask() too."""
-    with pytest.raises(NotImplementedError, match="_MaskOnlyOnCoords") as info:
-        _nu_mask_only_sim().run(n_steps=20, subpixel_smoothing=True,
-                                skip_preflight=True)
-    msg = str(info.value)
-    assert msg.endswith("Instead: drop subpixel_smoothing."), msg
-    res = _quiet(lambda: _nu_mask_only_sim().run(n_steps=20,
-                                                 skip_preflight=True))
-    assert np.all(np.isfinite(np.asarray(res.time_series)))
+    matched the vacuum run). Until #3633 smoothing painted it at primal cell
+    centres, half a cell off on each E component. Smoothing now refuses it
+    by name, and the staircase keeps the slab in the solve."""
+    from rfx.errors import RfxUnsupported
+    with pytest.raises(RfxUnsupported, match="no signed distance function"):
+        _nu_mask_only_sim().run(n_steps=20, subpixel_smoothing=True, skip_preflight=True)
+    smoothed = _quiet(lambda: _nu_mask_only_sim().run(
+        n_steps=20, subpixel_smoothing=False, skip_preflight=True))
+    vacuum = _quiet(lambda: _nu_mask_only_sim(slab=False).run(
+        n_steps=20, subpixel_smoothing=False, skip_preflight=True))
+    smoothed, vacuum = np.asarray(smoothed.time_series), np.asarray(vacuum.time_series)
+    assert np.all(np.isfinite(smoothed))
+    assert np.max(np.abs(smoothed - vacuum)) > 1e-3 * np.max(np.abs(vacuum))
+
+
+@pytest.mark.parametrize("fault", [TimeoutError, RuntimeError])
+def test_nu_smoothing_mask_failure(monkeypatch, fault):
+    """The bare graded builder reports a failed mask; a Simulation refuses
+    the shape before sampling it (#3633)."""
+    from rfx.geometry import smoothing
+
+    failure = fault("interrupted material sampling")
+
+    def fail_mask(shape, grid):
+        raise failure
+
+    grid = _nu_mask_only_sim()._build_nonuniform_grid()
+    shape = _MaskOnlyOnCoords((0.002, 0.002, 0.004), (0.006, 0.006, 0.008))
+    monkeypatch.setattr(smoothing, "_material_fallback_mask", fail_mask)
+    expected = TimeoutError if fault is TimeoutError else NotImplementedError
+    with pytest.raises(expected) as caught:
+        smoothing.compute_smoothed_eps_nonuniform(grid, [(shape, 6.0)], dtype="float32")
+    if fault is TimeoutError:
+        assert caught.value is failure
+    else:
+        assert caught.value.__cause__ is failure
+        assert "cannot place _MaskOnlyOnCoords" in str(caught.value)
 
 
 def _upml_sim(boundary):

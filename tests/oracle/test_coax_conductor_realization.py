@@ -40,9 +40,8 @@ either direction, so it carries no bar here and its numbers live in the
 diagnostic record instead.
 
 BEFORE, on the same fixtures, from
-``scripts/diagnostics/coax_conductor_mutation.py`` — the sigma realization put
-back with every helper call left in place — is quoted in that script and in
-``docs/design_notes/coax_conductor_realization.md``. The two sets of
+the coax conductor mutation investigation — the sigma realization put
+back with every helper call left in place — is quoted in that script. The two sets of
 before-numbers are NOT interchangeable and each is labelled with its board.
 A lossless PTFE line between matched ports must not lose more than 0.22 dB.
 """
@@ -79,7 +78,7 @@ GATE_RUNG = 3.789288121451007
 def _record() -> dict:
     if not RECORD.exists():
         pytest.skip(f"no committed record at {RECORD}; produce it with "
-                    "scripts/diagnostics/coax_conductor_oracle_ladder.py "
+                    "the coax conductor oracle ladder investigation "
                     "--assemble")
     return json.loads(RECORD.read_text())
 
@@ -128,7 +127,7 @@ def test_the_resistor_calibration_agrees_with_the_declared_annulus():
     off-node moved the realized line 3.7 % (40.36 -> 38.88 ohm by an
     electrostatic solve on the edge masks) and moved this number 0.002 %.
     (Reviewer's measurement; the 40.36 is reproduced by
-    ``scripts/diagnostics/coax_realized_impedance_static.py``, the 38.88 is
+    the coax realized impedance static investigation, the 38.88 is
     not.)
 
     What it DOES pin is worth keeping: that the resistor's sigma calibration and
@@ -140,7 +139,7 @@ def test_the_resistor_calibration_agrees_with_the_declared_annulus():
     needs a live solve with the pre-fix wall placement put back, where the same
     quantity reads 40.78 ohm against a declared 48.59. That is the blind
     reviewer's measurement (VESSL 369367263452), not reproduced by anything in
-    this repository: ``scripts/diagnostics/coax_conductor_mutation.py`` revives
+    this repository: the coax conductor mutation investigation revives
     the per-node conductor, not the wall placement.
 
     The realized cross-section's own impedance is measured by
@@ -175,7 +174,6 @@ def test_the_resistor_calibration_agrees_with_the_declared_annulus():
 
 
 LIVE_DOMAIN = (0.008, 0.008, 0.060)
-LIVE_PROBES = dict(probe_count=12, probe_start_cells=8, probe_spacing_cells=4)
 LIVE_FREQS = np.linspace(4.0e9, 12.0e9, 81)
 LIVE_RUNG = GATE_RUNG
 TWELVE_TRAVERSAL_RECORD_STEPS = 5000
@@ -186,19 +184,19 @@ LIVE_STEPS = TWELVE_TRAVERSAL_RECORD_STEPS
 def test_the_live_thru_reproduces_the_record_s_cheapest_rung():
     """Solve the long thru once and assert the same bars the replay does.
 
-    The replay above cannot catch a solver regression, because it reads stored
-    numbers. This can, and it is the cheapest rung so the weekly lane pays for
-    one board rather than four.
+    Keep the recorded board, mesh, step count and all 81 bins. The physical
+    layout now places the twelve planes at each end. The historical first
+    plane eight cells from the source at four-cell spacing would violate
+    source clearance.
     """
     a, b = float(SMA_PIN_RADIUS), float(SMA_OUTER_RADIUS)
     dx = (b - a) / LIVE_RUNG
-    sim = Simulation(freq_max=40.0e9, domain=LIVE_DOMAIN, boundary="cpml",
+    sim = Simulation(freq_max=20.0e9, domain=LIVE_DOMAIN, boundary="cpml",
                      cpml_layers=16, dx=dx)
     sim.add_coaxial_port((LIVE_DOMAIN[0] / 2.0, LIVE_DOMAIN[1] / 2.0,
                           LIVE_DOMAIN[2] / 2.0), face="top", pin_length=5.0e-3,
-                         waveform=GaussianPulse(f0=8.0e9, bandwidth=1.2))
-    res = sim.compute_coaxial_two_port(n_steps=LIVE_STEPS, freqs=LIVE_FREQS,
-                                       **LIVE_PROBES)
+                         freq_min=4.0e9, waveform=GaussianPulse(f0=8.0e9, bandwidth=1.2))
+    res = sim.compute_coaxial_two_port(n_steps=LIVE_STEPS, freqs=LIVE_FREQS)
     assert res.status == "passed", (
         f"the live thru did not settle: {res.status}, {res.settling_db}")
     assert abs(float(res.annulus_cells) - LIVE_RUNG) < 1e-6, (

@@ -3,21 +3,22 @@ and held to its stored S.
 
 The battery (``tests/fixtures/coax_chain_battery/fixture.json``) is a PTFE-filled
 coaxial line — pin radius 0.635 mm, outer conductor 2.055 mm, 48.6 ohm — with
-its two feeds 58.6 mm apart. The thru is the bare line: it reflects nothing, so
+its rung-4 reference planes 73.485 mm apart (207 cells at 0.355 mm). The thru is the bare line: it reflects nothing, so
 |S11| is a deep null at every bin and |S21| is 0 dB. The bead multiplies the
 fill's permittivity by 4 over four annulus widths (5.68 mm) midway along the
 line: a section of half the line's impedance that reflects about -4 dB at its
 worst and passes everything where it is half a wavelength long, near 9.1 GHz.
 
-Its replay test (``tests/oracle/test_coax_chain_battery.py``) reads the stored S
-only. This file builds the 4-annulus-cell mesh (0.355 mm cells) of both lines
+The former replay test (``tests/oracle/test_coax_chain_battery.py``) is absent.
+The fixture still retains its historical stages with stale_under_c20 markers;
+this lock refuses such entries before any solve. This file builds the 4-annulus-cell mesh (0.355 mm cells) of both lines
 again with the battery's own driver, refuses to solve unless the realized
 cross-section, feeds, probes and bead are the recorded ones and the record is
 as long, solves them, and holds the live S to the stored S with the bar the
 battery is judged by:
 
 * |S21| within 2 dB at every bin, on both lines, and its phase turning the same
-  way with frequency as in the record (falling, 14-16 rad across the band). A
+  way with frequency as in the record (falling across the band). A
   conjugated S (the other time convention) keeps every magnitude and the
   reflection zero and flips only the phase direction;
 * the electrical length of both lines within 1 % of the record's: the
@@ -39,17 +40,15 @@ A red here means the stored battery describes a different solver from the one
 under test. The remedy is to measure the battery again, not to move anything in
 this file.
 
-Lane: slow_physics, the weekly CPU lane (validation.yml, slow-tests). Wall
-time: 98 s for the thru and 94 s for the bead on four VESSL CPU cores (run
-369367264074); 66 and 68 s on an A6000 (run 369367264076).
+Lane: slow_physics, the weekly CPU lane.
 """
 LOCK_PROVENANCE = {
     "fixture": "tests/fixtures/coax_chain_battery/fixture.json",
-    "generator": "scripts/diagnostics/coax_chain_battery_measure.py",
-    "commit": "36f7fd00",
-    "date": "2026-10-01",
-    "run_id": "369367266483 (bead), 369367266492 (thru)",
-    "host": "VESSL gpu, jax 0.10.2 cuda, float32",
+    "generator": "tests/_coax_chain_battery.py",
+    "commit": "b240e16dd",
+    "date": "2026-12-10",
+    "run_id": "layers-c20-battery-bead-r4-fh57m, layers-c20-battery-thru-r4-qx7bc",
+    "host": "CPU, jax 0.10.2, float32",
     "pinned_until": "2027-03-25",
 }
 
@@ -64,12 +63,10 @@ from tests._msl_probe0 import line_s
 FAMILY = "coaxial"
 DRIVER = LOCK_PROVENANCE["generator"]
 FIXTURE = drift.REPO / LOCK_PROVENANCE["fixture"]
-REMEASURE = (f"`PYTHONPATH=. python {DRIVER} --stage solve --dut <dut> --rung <4|6|9> "
-             "--out <dir> --run-id <id>` for every DUT and rung, then `--assemble`")
+REMEASURE = "Measure thru and bead at rungs 4, 6 and 9 again at the solved line impedances."
 
 RUNG = 4
 DUTS = ("thru", "bead")
-RECORD_COMMITS = {"thru": LOCK_PROVENANCE["commit"], "bead": LOCK_PROVENANCE["commit"]}
 
 
 @pytest.fixture(scope="module")
@@ -85,17 +82,18 @@ def driver():
 @pytest.mark.slow_physics
 @pytest.mark.parametrize("dut", DUTS)
 def test_the_coarsest_mesh_still_solves_to_its_stored_s(fixture, driver, dut):
-    """The stored S is at the line's analytic TEM impedance (48.59 ohm) and the solved S at
-    the declared impedance= (50 ohm), so the live S is read back at the line before
-    comparing; at 50 ohm the 1.4 ohm reference step alone moves the bead's |S11| zero
-    from 9.091 to 8.987 GHz.
+    """The stored S is at each port's own line impedance (the TEM impedance the source
+    solves on the realized cross-section, 40.36 ohm at this rung) and the solved S at the
+    declared impedance= (50 ohm), so the live S is read back at the line before comparing;
+    read at 50 ohm, this rung's thru alone shows |S11| up to -13.5 dB.
     """
     key = f"{dut}_rung{RUNG}"
-    entry = fixture["solves"][key]
-    assert entry["provenance"]["commit"].startswith(RECORD_COMMITS[dut]), (
-        f"{key} was measured at {entry['provenance']['commit']}, but this guard names "
-        f"{RECORD_COMMITS[dut]}: the battery was measured again and the guard was "
-        "not moved to the new records")
+    entry = driver.require_current(fixture["solves"][key], key)
+    commit = entry["provenance"]["commit"]
+    assert commit.startswith(LOCK_PROVENANCE["commit"]), f"{key}: unexpected solve revision {commit}"
+    stage_file = f"solve_{key}.json"
+    assert stage_file in fixture["record_provenance"]["record_commits"].get(commit, []), (
+        f"{key}: solve provenance is absent from the current record set")
 
     sim = driver.build_sim(RUNG, dut, drive=entry["drive"])
     live_geometry = driver.assert_realized(sim, RUNG, dut)

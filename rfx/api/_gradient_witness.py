@@ -21,39 +21,53 @@ differentiate the SAME truncated record and agree to the precision floor at
 every record length.
 
 The check that does see it is here: take the same gradient from a record
-``factor`` times longer and compare, per frequency bin.
+1.5 to 2 times longer and compare, per frequency bin. The longer record is the
+reference.
 
 How the two arms are compared
 -----------------------------
-The VERDICT is one number per bin and it is norm-level: the whole gradient
-vector over every parameter element, ``||g_long - g_short|| / ||g_long||``, with
-no floor in it. A per-element ratio cannot be the verdict, because a element
-whose gradient is a millionth of the dominant one moves by 100 % on its own
-rounding and says nothing about the descent direction; a per-cell permittivity
-leaf produced a 366 % headline that way while the cells that had really moved
-read 4 %. The direction is reported beside it as the cosine between the two
-arms' gradient vectors.
+The VERDICT is one number per bin: the larger of two readings of the same
+change, so it judges each parameter and also the vector as a whole.
 
-The per-element table is still reported, floored against the dominant element
-so rounding does not dominate it, but it is there to LOCATE where a change sits
-once the verdict has already failed. It is not the verdict.
+* Per leaf: the leaf's largest element change over the leaf's largest
+  long-record magnitude, ``max|g_long - g_short| / max(max|g_long|, floor)``,
+  where ``floor`` is ``floor_frac`` times the bin's largest ``|gradient|``
+  across all leaves at either length. A change that sits on a few elements of
+  a large leaf reads at its own size here; under the norm alone one element of
+  N comparable ones moving by ``d`` reads about ``d / sqrt(N)``. The floor
+  judges a leaf with little sensitivity against the bin's scale rather than its
+  own, because an adjoint gradient's rounding error is absolute and set by the
+  largest terms of its sum; it makes a failure on rounding alone less likely,
+  it does not exclude one. ``floor_frac=0`` judges every leaf on its own
+  scale.
+* Norm-level: ``||g_long - g_short|| / ||g_long||`` over every parameter
+  element of every leaf. A change spread over many small elements that turns
+  the descent direction reads here and not per leaf.
 
-Two cautions on reading the verdict. Each bin is normalised by its own norm, so
+Elements are never judged on their own scale: an element whose gradient is a
+millionth of its leaf's largest moves by 100 % on its own rounding and says
+nothing about the descent direction; a per-cell permittivity leaf produced a
+366 % headline that way while the cells that had really moved read 4 %. The
+per-element table is reported, floored like the verdict, to LOCATE where a
+change sits; it is not the verdict. The direction is reported beside it as the
+cosine between the two arms' gradient vectors.
+
+Two cautions on reading the verdict. Each bin is normalised by its own size, so
 a bin whose gradient is negligible against the other bins' -- a bin at a null,
 or one sitting exactly on a stationary point of the observable -- reads large on
 its own rounding; read the worst bin together with its absolute size. And the
-number is taken in the metric of the parameters handed in: the same two records
-read 11 % on (eps_global, eps_local) and 1.8 % on the 1936 per-cell leaf of the
-same board, because the projection onto two scalars concentrates the change.
-Witness the parameters you actually optimise; a finer parameterisation gives
-the more permissive answer.
+norm-level reading is taken in the metric of the parameters handed in: the same
+two records read 11 % on (eps_global, eps_local) and 1.8 % on the 1936 per-cell
+leaf of the same board, because the projection onto two scalars concentrates
+the change. The per-leaf reading is what keeps a fine parameterisation from
+passing that change.
 """
 
 from __future__ import annotations
 
 import math
 from collections.abc import Callable, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any
 
 import jax
@@ -199,18 +213,20 @@ class GradientRecordLengthWitness:
         ``worst <= tol``. A gradient whose witness did not pass is not
         reportable, whatever the shorter record's settling level says.
     worst : float
-        THE VERDICT. The largest ``rel_by_bin`` over the bins -- a norm-level
-        relative change of the whole gradient vector, with no floor in it.
+        THE VERDICT. Over the bins, the largest of ``rel_by_bin`` and of every
+        leaf's ``leaf_rel_by_bin`` (module docstring). ``nan`` when either
+        record's gradient holds a non-finite entry, which fails.
     worst_bin : int or None
         Bin index holding ``worst``.
     worst_leaf : str or None
-        Within ``worst_bin``, the leaf contributing the largest
-        ``||g_long - g_short||``. Where the change sits, not a second verdict.
+        Within ``worst_bin``, the leaf holding ``worst`` when ``worst_form`` is
+        ``"leaf"``, else the leaf contributing the largest
+        ``||g_long - g_short||``.
     rel_by_bin : numpy.ndarray
         ``||g_long - g_short|| / ||g_long||`` per bin, over every parameter
         element of every leaf concatenated, shaped ``(n_bins,)``. ``inf`` where
         the long record's gradient is identically zero and the short one's is
-        not; ``0.0`` where both are.
+        not; ``0.0`` where both are. One of the verdict's two readings.
     cosine_by_bin : numpy.ndarray
         Per bin, the cosine between the two arms' gradient vectors (the real
         part of the Hermitian inner product, normalised). ``1.0`` means the
@@ -246,11 +262,18 @@ class GradientRecordLengthWitness:
         them. ``None`` means the objective did not report one, never that the
         record settled.
     floor_frac : float
-        The floor used in ``grad_rel_change`` only, as a fraction of the
-        largest ``|gradient|`` across leaves in that bin, at either record
-        length.
+        The floor in ``leaf_rel_by_bin`` and ``grad_rel_change``, as a fraction
+        of the largest ``|gradient|`` across leaves in that bin, at either
+        record length.
     observable_is_scalar, observable_is_complex : bool
         What the objective returned.
+    leaf_rel_by_bin : dict
+        Leaf path -> ``max|g_long - g_short| / max(max|g_long|, floor)`` over
+        the leaf's elements, shaped ``(n_bins,)``. The verdict's per-parameter
+        reading.
+    worst_form : str
+        ``"leaf"`` or ``"norm"``: which reading gave ``worst``;
+        ``"nonfinite"`` when a gradient entry was not finite.
     """
 
     n_steps: int
@@ -278,26 +301,41 @@ class GradientRecordLengthWitness:
     floor_frac: float
     observable_is_scalar: bool
     observable_is_complex: bool
+    leaf_rel_by_bin: dict[str, np.ndarray] = field(default_factory=dict)
+    worst_form: str = "norm"
 
     def summary(self) -> str:
         """One line for a log or a PR body."""
         verdict = "PASS" if self.passed else "FAIL"
+        if self.worst_form == "nonfinite":
+            return (
+                f"gradient record-length witness {verdict}: "
+                f"{self.n_steps} -> {self.n_steps_long} steps gave a non-finite "
+                f"gradient entry (tol {self.tol * 100:.2f}%)"
+            )
         where = ""
         if self.worst_bin is not None and not self.observable_is_scalar:
             where = f" in bin {self.worst_bin}"
+        form = ""
+        if self.worst_form == "leaf" and self.worst_leaf is not None:
+            form = f" on leaf {self.worst_leaf}"
         cosine = ""
+        norm = ""
         if self.worst_bin is not None:
             value = float(self.cosine_by_bin[self.worst_bin])
             if math.isfinite(value):
                 cosine = f", direction cos {value:.4f}"
+            if self.worst_form == "leaf":
+                norm = (f", whole vector "
+                        f"{float(self.rel_by_bin[self.worst_bin]) * 100:.2f}%")
         settle = ""
         if self.settling_db is not None:
             settle = f", record settled to {self.settling_db:.1f} dB"
         return (
             f"gradient record-length witness {verdict}: "
             f"{self.n_steps} -> {self.n_steps_long} steps moved the gradient "
-            f"by {self.worst * 100:.2f}%{where} (tol {self.tol * 100:.2f}%)"
-            f"{cosine}, the value by "
+            f"by {self.worst * 100:.2f}%{form}{where} (tol {self.tol * 100:.2f}%)"
+            f"{norm}{cosine}, the value by "
             f"{self.worst_value_rel_change * 100:.3f}%{settle}"
         )
 
@@ -324,12 +362,13 @@ def gradient_record_length_witness(
     moves ``w_r`` spins that phase, and the spin enters the derivative
     multiplied by ``T``. The value hides it, the gradient does not.
 
-    The verdict is ``||g_long - g_short|| / ||g_long||`` per bin, over every
-    parameter element of every leaf, with no floor in it, and the cosine
-    between the two arms is reported beside it so a change of step LENGTH can
-    be told from a change of DIRECTION. The per-element table
-    (``grad_rel_change``) is a report for locating a failure, not the verdict --
-    see the class docstring.
+    The verdict per bin is the larger of each leaf's
+    ``max|g_long - g_short| / max(max|g_long|, floor)`` and the norm-level
+    ``||g_long - g_short|| / ||g_long||`` over every element of every leaf
+    (module docstring), and the cosine between the two arms is reported beside
+    it so a change of step LENGTH can be told from a change of DIRECTION. The
+    per-element table (``grad_rel_change``) is a report for locating a failure,
+    not the verdict.
 
     Parameters
     ----------
@@ -374,23 +413,27 @@ def gradient_record_length_witness(
         A bar of a few percent is what the -75 dB rows above support; tighten
         or loosen it against your own sweep, and record which.
     factor : float, default 2.0
-        Record-length ratio of the long arm. Must be greater than 1. The
-        witness only sees ringing that the LONGER record resolves: a record
-        too short by more than ``factor`` can still pass, because both arms
-        then carry a similar leftover. Pair this with the -40 dB settling rule
-        (``settling_verdict``); it does not replace it.
+        Record-length ratio of the long arm. The realized ratio
+        ``ceil(factor * n_steps) / n_steps`` must lie in [1.5, 2]: the witness
+        is the same gradient from a record 1.5 to 2 times longer, and a closer
+        pair agrees while both still ring. The witness only sees ringing that
+        the LONGER record resolves: a record too short by more than ``factor``
+        can still pass, because both arms then carry a similar leftover. Pair
+        this with the -40 dB settling rule (``settling_verdict``); it does not
+        replace it.
     has_aux : bool, default False
         Whether ``objective`` returns ``(observable, aux)``. The witness reads
         exactly one thing out of ``aux``: if it is a mapping with a finite
         numeric ``"settling_db"``, that value is recorded as the record's
         ring-down level. Anything else is accepted and reported as ``None``.
     floor_frac : float, default 1e-3
-        Applies to the per-element REPORT table only, never to the verdict. It
-        is the floor in that table's denominator, as a fraction of the largest
-        ``|gradient|`` across all leaves in that bin at either record length,
-        so an element carrying no sensitivity does not fill the table with
-        ratios off its own rounding. The verdict is a ratio of norms and needs
-        no floor.
+        The floor in the per-leaf reading's denominator and in the per-element
+        report table, as a fraction of the largest ``|gradient|`` across all
+        leaves in that bin at either record length, so a leaf or element
+        carrying little sensitivity is judged against the bin's scale rather
+        than its own rounding (less likely to fail on rounding alone, not
+        immune). ``0`` judges every leaf on its own scale. The norm-level
+        reading is a ratio of norms and has no floor.
 
     Returns
     -------
@@ -435,10 +478,12 @@ def gradient_record_length_witness(
         )
 
     n_steps_long = int(math.ceil(factor * n_steps))
-    if n_steps_long <= n_steps:
+    ratio = n_steps_long / n_steps
+    if not 1.5 <= ratio <= 2.0:
         raise ValueError(
-            f"ceil(factor * n_steps) = {n_steps_long} is not longer than "
-            f"n_steps = {n_steps}; raise factor or n_steps."
+            f"factor gives a record ratio ceil(factor * n_steps) / n_steps = "
+            f"{n_steps_long}/{n_steps} = {ratio:.4g}; the witness is the same "
+            "gradient from a record 1.5 to 2 times longer."
         )
 
     short = _differentiate(objective, params, n_steps, has_aux=has_aux)
@@ -464,73 +509,106 @@ def gradient_record_length_witness(
     g_short = {k: np.asarray(v, dtype=dtype) for k, v in short.grads.items()}
     g_long = {k: np.asarray(v, dtype=dtype) for k, v in long.grads.items()}
 
-    rel_by_bin = np.zeros(n_bins, dtype=np.float64)
-    cosine_by_bin = np.full(n_bins, np.nan, dtype=np.float64)
-    leaf_delta_norm = np.zeros((n_bins, len(short.paths)), dtype=np.float64)
-    for i in range(n_bins):
-        vec_s = _bin_vector(g_short, short.paths, i, dtype)
-        vec_l = _bin_vector(g_long, short.paths, i, dtype)
-        delta = float(np.linalg.norm(vec_l - vec_s))
-        norm_l = float(np.linalg.norm(vec_l))
-        norm_s = float(np.linalg.norm(vec_s))
-        if delta == 0.0:
-            rel_by_bin[i] = 0.0
-        elif norm_l == 0.0:
-            rel_by_bin[i] = math.inf
-        else:
-            rel_by_bin[i] = delta / norm_l
-        if norm_l > 0.0 and norm_s > 0.0:
-            cosine_by_bin[i] = float(
-                np.real(np.vdot(vec_s, vec_l)) / (norm_s * norm_l)
-            )
-        for j, path in enumerate(short.paths):
-            leaf_delta_norm[i, j] = float(
-                np.linalg.norm(
-                    np.asarray(g_long[path][i], dtype=dtype).ravel()
-                    - np.asarray(g_short[path][i], dtype=dtype).ravel()
+    nonfinite = not all(
+        np.all(np.isfinite(arr)) for arrs in (g_short, g_long) for arr in arrs.values()
+    )
+    with np.errstate(all="ignore"):
+        rel_by_bin = np.zeros(n_bins, dtype=np.float64)
+        cosine_by_bin = np.full(n_bins, np.nan, dtype=np.float64)
+        leaf_delta_norm = np.zeros((n_bins, len(short.paths)), dtype=np.float64)
+        for i in range(n_bins):
+            vec_s = _bin_vector(g_short, short.paths, i, dtype)
+            vec_l = _bin_vector(g_long, short.paths, i, dtype)
+            delta = float(np.linalg.norm(vec_l - vec_s))
+            norm_l = float(np.linalg.norm(vec_l))
+            norm_s = float(np.linalg.norm(vec_s))
+            if delta == 0.0:
+                rel_by_bin[i] = 0.0
+            elif norm_l == 0.0:
+                rel_by_bin[i] = math.inf
+            else:
+                rel_by_bin[i] = delta / norm_l
+            if norm_l > 0.0 and norm_s > 0.0:
+                cosine_by_bin[i] = float(
+                    np.real(np.vdot(vec_s, vec_l)) / (norm_s * norm_l)
                 )
+            for j, path in enumerate(short.paths):
+                leaf_delta_norm[i, j] = float(
+                    np.linalg.norm(
+                        np.asarray(g_long[path][i], dtype=dtype).ravel()
+                        - np.asarray(g_short[path][i], dtype=dtype).ravel()
+                    )
+                )
+
+        scale = np.zeros(n_bins, dtype=np.float64)
+        for arrs in (g_long, g_short):
+            for arr in arrs.values():
+                mag = np.abs(arr).reshape(n_bins, -1)
+                if mag.size:
+                    scale = np.maximum(scale, mag.max(axis=1))
+        floor = floor_frac * scale
+
+        leaf_rel_by_bin: dict[str, np.ndarray] = {}
+        for path in short.paths:
+            change = np.abs(g_long[path] - g_short[path]).reshape(n_bins, -1)
+            if change.shape[1] == 0:
+                leaf_rel_by_bin[path] = np.zeros(n_bins, dtype=np.float64)
+                continue
+            change_max = change.max(axis=1)
+            den = np.maximum(np.abs(g_long[path]).reshape(n_bins, -1).max(axis=1), floor)
+            leaf_rel_by_bin[path] = np.where(
+                change_max == 0.0, 0.0,
+                np.where(den > 0.0, change_max / np.where(den > 0.0, den, 1.0), math.inf),
             )
 
-    worst_bin: int | None = None
-    worst = 0.0
-    worst_leaf: str | None = None
-    if n_bins:
-        worst_bin = int(np.argmax(rel_by_bin))
-        worst = float(rel_by_bin[worst_bin])
+        leaf_worst_by_bin = np.zeros(n_bins, dtype=np.float64)
+        leaf_worst_index = np.zeros(n_bins, dtype=np.intp)
         if short.paths:
-            worst_leaf = short.paths[int(np.argmax(leaf_delta_norm[worst_bin]))]
+            stacked = np.stack([leaf_rel_by_bin[path] for path in short.paths], axis=1)
+            leaf_worst_index = np.argmax(stacked, axis=1)
+            leaf_worst_by_bin = stacked[np.arange(n_bins), leaf_worst_index]
 
-    scale = np.zeros(n_bins, dtype=np.float64)
-    for arrs in (g_long, g_short):
-        for arr in arrs.values():
-            mag = np.abs(arr).reshape(n_bins, -1)
-            if mag.size:
-                scale = np.maximum(scale, mag.max(axis=1))
-    floor = floor_frac * scale
+        worst_bin: int | None = None
+        worst = 0.0
+        worst_leaf: str | None = None
+        worst_form = "norm"
+        if nonfinite:
+            worst = math.nan
+            worst_form = "nonfinite"
+        elif n_bins:
+            verdict_by_bin = np.maximum(rel_by_bin, leaf_worst_by_bin)
+            worst_bin = int(np.argmax(verdict_by_bin))
+            worst = float(verdict_by_bin[worst_bin])
+            if short.paths:
+                if leaf_worst_by_bin[worst_bin] > rel_by_bin[worst_bin]:
+                    worst_form = "leaf"
+                    worst_leaf = short.paths[int(leaf_worst_index[worst_bin])]
+                else:
+                    worst_leaf = short.paths[int(np.argmax(leaf_delta_norm[worst_bin]))]
 
-    grad_rel_change: dict[str, np.ndarray] = {}
-    worst_elementwise = 0.0
-    worst_elementwise_leaf: str | None = None
-    worst_elementwise_bin: int | None = None
-    for path in short.paths:
-        g_s = g_short[path]
-        g_l = g_long[path]
-        den = np.maximum(
-            np.abs(g_l), floor.reshape((n_bins,) + (1,) * (g_l.ndim - 1))
-        )
-        rel = np.where(
-            den > 0.0, np.abs(g_l - g_s) / np.where(den > 0.0, den, 1.0), 0.0
-        )
-        grad_rel_change[path] = rel
-        if rel.size:
-            flat = rel.reshape(n_bins, -1)
-            leaf_worst = float(flat.max())
-            if leaf_worst > worst_elementwise or worst_elementwise_leaf is None:
-                worst_elementwise = leaf_worst
-                worst_elementwise_leaf = path
-                worst_elementwise_bin = int(
-                    np.unravel_index(int(flat.argmax()), flat.shape)[0]
-                )
+        grad_rel_change: dict[str, np.ndarray] = {}
+        worst_elementwise = 0.0
+        worst_elementwise_leaf: str | None = None
+        worst_elementwise_bin: int | None = None
+        for path in short.paths:
+            g_s = g_short[path]
+            g_l = g_long[path]
+            den = np.maximum(
+                np.abs(g_l), floor.reshape((n_bins,) + (1,) * (g_l.ndim - 1))
+            )
+            rel = np.where(
+                den > 0.0, np.abs(g_l - g_s) / np.where(den > 0.0, den, 1.0), 0.0
+            )
+            grad_rel_change[path] = rel
+            if rel.size:
+                flat = rel.reshape(n_bins, -1)
+                leaf_worst = float(flat.max())
+                if leaf_worst > worst_elementwise or worst_elementwise_leaf is None:
+                    worst_elementwise = leaf_worst
+                    worst_elementwise_leaf = path
+                    worst_elementwise_bin = int(
+                        np.unravel_index(int(flat.argmax()), flat.shape)[0]
+                    )
 
     v_s = np.asarray(short.value, dtype=dtype)
     v_l = np.asarray(long.value, dtype=dtype)
@@ -570,6 +648,8 @@ def gradient_record_length_witness(
         floor_frac=floor_frac,
         observable_is_scalar=short.is_scalar,
         observable_is_complex=is_complex,
+        leaf_rel_by_bin=leaf_rel_by_bin,
+        worst_form=worst_form,
     )
 
 

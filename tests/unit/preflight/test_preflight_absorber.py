@@ -2,7 +2,7 @@
 dispersive pole at an absorbing face.
 
 One file per preflight stage (tier 3b of the 2026-09 test-corpus
-reorganisation, see ``docs/design_notes/20260903_test_reorg_tier3b_consolidation.md``).
+reorganisation).
 Sections, each formerly its own file:
 
 1. **Absorber-overlap validator frame (issue #500)** — was
@@ -770,7 +770,7 @@ def test_issue660_single_shape_overshoot_still_warns():
     assert "geometry entries cross" not in msg, (
         f"no plural aggregate clause for a single entry; got: {msg}"
     )
-    assert "geometry inside the absorber is physically meaningless" in msg, f"the physics explanation must survive; got: {msg}"
+    assert "layers do not hold the body as drawn" in msg, f"the built-model explanation must survive; got: {msg}"
 
 
 def test_issue660_geometry_fully_inside_the_domain_stays_silent():
@@ -812,7 +812,6 @@ def _touching_box():
 
 
 def _inset_box():
-    assert min(NA - 10, NB - 8, NZ - 7) >= 2, 'Inset box requires at least two vacuum cells before every face.'
     return Box((3 * DP_DX, 3 * DP_DX, 3 * DP_DX), (10 * DP_DX, 8 * DP_DX, 7 * DP_DX))
 
 
@@ -847,6 +846,11 @@ def test_inset_structure_stays_quiet():
                      lorentz_poles=[LorentzPole(omega_0=W0, delta=W0 / 120.0,
                                                 kappa=3.0 * W0 ** 2)])
     sim.add(_inset_box(), material="slab")
+    grid = sim._build_grid()
+    box = sim._geometry[-1].shape
+    lo = grid.position_to_index(box.corner_lo)
+    hi = grid.position_to_index(box.corner_hi)
+    assert lo == (11, 11, 11) and hi == (18, 16, 15), "Inset box leaves vacuum before all six faces."
     assert _findings(sim) == []
 
 
@@ -885,8 +889,7 @@ def test_debye_touching_face_warns():
     face-toucher, and the regression it took (recovery 11% -> 32% error
     when the pad surround changed under it) is exactly what the original
     "warning on every lossy PCB substrate would be noise" scoping said
-    could not matter. Written rationale:
-    docs/design_notes/issue808_debye_pad_predeclaration.md.
+    could not matter.
     The background-pad wording is truthful for a box ending exactly at x-hi."""
     sim = _dp_sim()
     sim.add_material("fr4ish", eps_r=4.0,
@@ -1249,3 +1252,31 @@ def test_a_pec_face_has_no_pad_to_report():
     sim.add_material("ro4003c", eps_r=3.55)
     sim.add(_x_overshoot_box(0.0013), material="ro4003c")
     assert _absorber_issues(sim) == []
+
+
+@pytest.mark.parametrize("side,kind,offset,expected", [
+    ("lo", "box", 0.0, True), ("lo", "box", 0.25, False),
+    ("hi", "box", -0.75, True), ("hi", "box", -1.25, False),
+    ("lo", "sphere", 0.49, True), ("lo", "sphere", 0.51, False),
+    ("hi", "sphere", -0.49, True), ("hi", "sphere", -0.51, False),
+    ("lo", "sphere", -0.51, False), ("hi", "sphere", 0.51, False),
+])
+def test_flush_body_face_windows(side, kind, offset, expected):
+    dx = 1e-3
+    length = 20 * dx
+    face = 0 if side == "lo" else length
+    boundary = face + offset * dx
+    sim = Simulation(freq_max=5e9, domain=(length,) * 3, dx=dx,
+                     boundary="cpml", cpml_layers=2, snap="declared")
+    sim.add_material("dielectric", eps_r=4.0)
+    if kind == "box":
+        lo, hi = ((boundary, boundary + 4 * dx) if side == "lo"
+                  else (boundary - 4 * dx, boundary))
+        shape = Box((lo, 6 * dx, 6 * dx), (hi, 14 * dx, 14 * dx))
+    else:
+        radius = 2 * dx
+        centre = boundary + radius if side == "lo" else boundary - radius
+        shape = Sphere((centre, 10 * dx, 10 * dx), radius)
+    sim.add(shape, material="dielectric")
+    hits = sim.preflight().by_code("body_flush_on_absorber")
+    assert any(hit.loc == f"geometry[0] x-{side}" for hit in hits) is expected

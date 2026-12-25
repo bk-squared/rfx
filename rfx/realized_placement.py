@@ -56,6 +56,8 @@ def _sources(sim, ctx):
 def _tfsf_row(sim, ctx):
     from rfx.realized_geometry import SourceGeometry
     from rfx.sources.tfsf import tfsf_from_declaration, tfsf_injection_planes
+    from rfx.model.terminal_readback import refuse_terminal_source_preparation
+    refuse_terminal_source_preparation(sim, 'TF/SF realized placement source preparation')
     entry, grid = sim._tfsf, ctx.grid
     try:
         if ctx.lane == "nonuniform":

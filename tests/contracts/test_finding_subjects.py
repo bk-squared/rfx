@@ -69,14 +69,14 @@ def emitting_sites():
 
 
 def test_code_completeness():
-    """Traced advisory skips add one model code; every existing code keeps its class."""
+    """Every emitted preflight code has a declared scope."""
     sites = emitting_sites()
     found = {code for _, _, code in sites} - OUTSIDE_GENERAL.keys()
     assert found <= CODE_SCOPE.keys(), sorted(found - CODE_SCOPE.keys())
     assert CODE_SCOPE.keys() <= found, sorted(CODE_SCOPE.keys() - found)
-    assert len(CODE_SCOPE) == 104
+    assert len(CODE_SCOPE) == 107
     assert {scope: list(CODE_SCOPE.values()).count(scope) for scope in set(CODE_SCOPE.values())} == {
-        'object': 74, 'place': 2, 'model': 26, 'mixed': 2}
+        'object': 77, 'place': 2, 'model': 26, 'mixed': 2}
 
 
 def check_report(sim, report, *, unavailable_labels=None):
@@ -138,7 +138,8 @@ SCENES = {
     'guards_upml_refinement': {},
     'nu_source_on_graded_node': {'source_on_graded_node': [('port[0]',)]},
     'nu_thin_conductor_graded_node': {'thin_conductor_graded_node': [('thin_conductor[0]',)]},
-    'nu_wire_port_on_graded_node': {'wire_port_on_graded_node': [('port[0]',)] * 2},
+    'nu_wire_port_on_graded_node': {'wire_port_on_graded_node': [('port[0]',)] * 2,
+                                   'lumped.terminal_missing_contact': [('port[0]',)]},
     'nu_grading_beyond_cap': {},
     'nu_grading_reaches_absorber': {},
     'nu_cpml_thin': {},
@@ -147,7 +148,8 @@ SCENES = {
     'absorber_budget_over_axis': {},
     'floquet_nonuniform_automesh': {},
     'subgrid_unsupported_feature': {},
-    'ad_memory_sane': {'realization': [('domain',)]},
+    'ad_memory_sane': {'realization': [('domain',)],
+                       'lumped.terminal_missing_contact': [('port[0]',)]},
     'pec_zero_cells': {'pec_zero_cells': [('geometry[0]',)]},
     'pec_realization_refused': {'pec_realization_refused': [('geometry[0]',)]},
     'pec_box_subcell': {'mesh_resolution': [('geometry[0]',)], 'pec_box_subcell': [('geometry[0]',)]},
@@ -168,7 +170,8 @@ SCENES = {
                                       'port_aperture_snap': [('waveguide_port[0]',)]},
     'ntff_absorber_overlap': {'absorber_overlap': [('ntff',)]},
     'floating_port': {'floating_port': [('geometry[0]', 'port[0]')],
-                      'lossless_q': [('geometry[0]',)]},
+                      'lossless_q': [('geometry[0]',)],
+                      'lumped.terminal_missing_contact': [('port[0]',)]},
     'off_lattice_edges': {'mesh_resolution': [('geometry[0]',)] * 2,
                           'realization': [('geometry[0]',)],
                           'off_lattice_design_edges': [('geometry[0]',)]},
@@ -210,7 +213,6 @@ SCENES = {
         'wire_port_midpoint_in_pec': [('geometry[0]', 'port[0]')],
         'pec_box_one_cell': [('geometry[0]',)], 'wire_port_no_radius': [('port[0]',)]},
     'wire_port_end_gap': {
-        'mesh_resolution': [('geometry[1]',)],
         'wire_port_end_gap_to_conductor': [('geometry[0]', 'port[0]')],
         'pec_box_one_cell': [('geometry[0]', 'geometry[1]')], 'wire_port_no_radius': [('port[0]',)]},
 }
@@ -230,6 +232,19 @@ def test_scene_subjects(scene_id):
         if issue.scope == 'object':
             actual[issue.code].append(issue.subjects)
     assert dict(actual) == SCENES[scene_id]
+
+
+def test_volume_sheet_edge_mismatch_subjects():
+    from rfx import Box, Simulation
+    sim = Simulation(10e9, (.020, .020, .010), dx=.001,
+                     boundary='pec', snap='declared')
+    sim.add(Box((.0042, .0042, .002), (.0118, .0118, .005)), material='pec')
+    sim.add_thin_conductor(Box((.0042, .0042, .005), (.0118, .0118, .005)))
+    report = sim.preflight(check_ntff=False, check_resolution=False)
+    check_report(sim, report)
+    findings = report.by_code('volume_sheet_edge_mismatch')
+    assert len(findings) == 2
+    assert all(i.subjects == ('geometry[0]', 'thin_conductor[0]') for i in findings)
 
 
 def test_thin_absorber_region_one_face():
@@ -1008,6 +1023,55 @@ def _s2_subject_scene(snap='declared', *, sheet=False, lumped=False):
     return sim
 
 
+@pytest.mark.parametrize('code', ['lossless_q', 'sheet_effective_size'])
+@pytest.mark.parametrize('stage', ['key', 'subject', 'region'])
+def test_annotation_propagates_timeout_and_preserves_other_findings(monkeypatch, code, stage):
+    from rfx import Box, Simulation
+    from rfx.preflight import _subjects
+
+    def report():
+        if code == 'sheet_effective_size':
+            sim = _s2_subject_scene('strict', sheet=True)
+        else:
+            sim = Simulation(10e9, (.012, .011, .010), dx=.001, boundary='cpml')
+            sim.add_material('d', eps_r=2.)
+            sim.add(Box((.003, .003, .003), (.007, .007, .007)), material='d')
+        return sim.preflight(check_ntff=False, check_resolution=False)
+
+    owner, name = {
+        'key': (_subjects, '_key'),
+        'subject': (_subjects._Selection, 'resolve'),
+        'region': (_subjects._Region, 'resolve'),
+    }[stage]
+    original = getattr(owner, name)
+
+    def interrupt_once(error):
+        """Allow later table reads to succeed even if the first failure was swallowed."""
+        def fail(*args):
+            monkeypatch.setattr(owner, name, original)
+            raise error
+
+        monkeypatch.setattr(owner, name, fail)
+        return report()
+
+    clean, = report().by_code(code)
+    assert clean.subjects == ('geometry[0]',) and clean.region is not None
+    fallback = interrupt_once(RuntimeError('annotation unavailable'))
+    hit, = fallback.by_code(code)
+    assert (hit.severity, str(hit)) == (clean.severity, str(clean))
+    assert hit.region is None
+    if stage == 'region':
+        assert hit.subjects == clean.subjects
+    else:
+        assert '<unresolved finding subject>' in hit.subjects
+    assert not fallback.by_code('not_judged_traced')
+
+    timeout = TimeoutError('annotation timed out')
+    with pytest.raises(TimeoutError) as caught:
+        interrupt_once(timeout)
+    assert caught.value is timeout
+
+
 @pytest.mark.parametrize('snap,severity', [('strict', 'error'), ('declared', 'warning')])
 def test_s2_table_route_subjects(snap, severity):
     sim = _s2_subject_scene(snap)
@@ -1215,6 +1279,19 @@ def test_f0_sheet_backed_gap_subjects():
     check_report(sim, report)
     assert [i.subjects for i in report.by_code('f0_sheet_backed_gap')] == [
         ('thin_conductor[0]',), ('thin_conductor[1]',)]
+
+
+def test_lumped_terminal_contact_unavailable_subject():
+    from rfx import Box, Simulation
+    d = 1 / 1024
+    sim = Simulation(10e9, (8*d, 8*d, 8*d), dx=d, boundary='pec')
+    sim.add_material('lossy', eps_r=2., sigma=0.025)
+    sim.add(Box((2*d, 2*d, 2*d), (6*d, 6*d, 4*d)), material='lossy')
+    sim.add_port((4*d, 4*d, 4*d), 'ez', impedance=50., excite=False)
+    report = sim.preflight(check_ntff=False, check_resolution=False)
+    check_report(sim, report)
+    finding, = report.by_code('lumped.terminal_contact_unavailable')
+    assert (finding.scope, finding.subjects) == ('object', ('port[0]',))
 
 
 def test_scene_code_coverage(request):

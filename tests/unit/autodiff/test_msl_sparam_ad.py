@@ -533,7 +533,7 @@ def test_compute_msl_s_matrix_end_to_end_matches_historical_base():
     Full base values, source hashes, named reports/run IDs, per-entry
     comparisons and offline base/confirmation verification are recorded in
     tests/fixtures/msl_s_matrix_golden.json. The transfer uses
-    scripts/diagnostics/import_931_msl_golden.py; capture_msl_e2e_golden.py
+    the import 931 msl golden investigation; capture_msl_e2e_golden.py
     --write-golden would run a new solve and was not used for this import.
 
     RE-BASELINED 2026-07-30 (PR #516; decision required by that PR's review,

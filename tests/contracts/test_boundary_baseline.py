@@ -11,7 +11,7 @@ from tests.contracts.boundary_cases import build
 from tests.contracts.boundary_compare import compare_values
 
 
-BASELINE = json.loads((ROOT / "scripts/diagnostics/boundary_model/B1/MATRIX.json").read_text())
+BASELINE = json.loads((ROOT / "tests/fixtures/boundary_model/B1/MATRIX.json").read_text())
 
 
 @pytest.mark.parametrize("quantity,before,after,direction", [

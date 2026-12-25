@@ -9,6 +9,8 @@ Every domain length written as ``6 * (299792458.0 / 5e9 / 20.0)`` is a whole num
 so the solved domain equals the declared one.
 """
 
+import math
+
 import pytest
 
 import jax
@@ -60,11 +62,11 @@ def test_gradient_matches_finite_diff():
         fd = (float(objective(eps_p)) - float(objective(eps_m))) / (2 * h)
         ad = float(ad_grad[ci, cj, ck])
 
-        if abs(fd) > 1e-12:
-            rel_err = abs(ad - fd) / abs(fd)
-            print(f"  Cell ({ci},{cj},{ck}): AD={ad:.6e}, FD={fd:.6e}, err={rel_err:.4e}")
-            assert rel_err < 0.05, \
-                f"Gradient mismatch at ({ci},{cj},{ck}): rel_err={rel_err:.4f}"
+        assert math.isfinite(fd) and abs(fd) > 1e-12, (ci, cj, ck, fd)
+        rel_err = abs(ad - fd) / abs(fd)
+        print(f"  Cell ({ci},{cj},{ck}): AD={ad:.6e}, FD={fd:.6e}, err={rel_err:.4e}")
+        assert rel_err < 0.05, \
+            f"Gradient mismatch at ({ci},{cj},{ck}): rel_err={rel_err:.4f}"
 
     assert float(jnp.max(jnp.abs(ad_grad))) > 1e-15, "Gradient is all zeros"
     print(f"\nGradient validated at {len(test_cells)} cells (< 5% relative error)")

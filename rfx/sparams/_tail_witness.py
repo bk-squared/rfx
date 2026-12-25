@@ -9,13 +9,16 @@ from collections.abc import Mapping
 from functools import partial
 from typing import NamedTuple
 
-from rfx.ringdown import _identify, judge_growing_poles, _static_pole, _fit_residues, RingdownPole
+from rfx.ringdown import (_identify, judge_growing_poles, _static_pole,
+                          _fit_residues, _fit_host_residue_domain, RingdownPole)
 from rfx.measurement.record_end import (IdentificationOps, TailShareWitness,
                                          _pole_contributions as _record_pole_contributions,
                                          _rounding_only_records, merge_growing_poles, record_end_error)
+from rfx.measurement.ringdown_resolution import merge_undamped_poles
 
 _IDENTIFICATION = IdentificationOps(
-    partial(_identify, svd="partial"), judge_growing_poles, _static_pole, _fit_residues, RingdownPole)
+    partial(_identify, svd="partial"), judge_growing_poles, _static_pole, _fit_residues,
+    RingdownPole, _fit_host_residue_domain)
 _pole_contributions = partial(_record_pole_contributions, identification=_IDENTIFICATION)
 
 
@@ -157,4 +160,5 @@ def combine_witness_details(*rows):
     worst = missing[0] if missing else max(rows, key=lambda row: row['db'])
     return {**worst, 'reason': '; '.join(row['reason'] for row in missing),
             'growing_poles': merge_growing_poles(*(row.get('growing_poles', ()) for row in rows)),
+            'undamped_poles': merge_undamped_poles(*(row.get('undamped_poles', ()) for row in rows)),
             'runs': rows}

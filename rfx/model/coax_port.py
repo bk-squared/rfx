@@ -4,7 +4,7 @@ from dataclasses import dataclass, replace
 import numpy as np
 
 from rfx.errors import RfxUnsupported
-from rfx.model.coax_line import build_coax_port_line, coax_port_layout
+from rfx.model.coax_line import build_coax_port_line, coax_port_layout, coax_pin_cells
 
 
 @dataclass(frozen=True)
@@ -16,6 +16,7 @@ class CoaxBoreRelease:
     occupancy_cells: object
     layout: object
     z_tem_ohm: float | None = None
+    source_cells: tuple = ()
 
 
 def radial_mask(grid, port, radius):
@@ -39,7 +40,7 @@ def clear_coax_bore(root, bore, layout, *, edge_bore=None):
 
 
 def _pin_tip_node(grid, port, layout):
-    return layout.reference_index + (-1 if port.face == 'top' else 1) * int(round(float(port.pin_length) / float(grid.dx)))
+    return layout.reference_index + (-1 if port.face == 'top' else 1) * coax_pin_cells(port.pin_length, grid.dx)
 
 
 def stamp_coax_pin(grid, port, layout):
@@ -111,7 +112,7 @@ def coax_port_stage(sim, grid, materials, root, *, n_steps):
     from rfx.boundaries.pec import realized_pec_edge_masks
     port = sim._coaxial_ports[0]
     pads = tuple(getattr(grid, f'pad_{a}_{s}') for a in 'xyz' for s in ('lo', 'hi'))
-    layout = coax_port_layout(grid, port, absorber_pads=pads, ntff=sim._ntff)
+    layout = coax_port_layout(grid, port, absorber_pads=pads, ntff=sim._ntff, freq_max=sim._freq_max)
     bore = np.zeros(grid.shape, bool)
     bore[:, :, layout.z_lo_index:layout.z_hi_index + 1] = radial_mask(grid, port, port.outer_radius)[:, :, None]
     edge_bore = [bore.copy() for _ in range(3)]
@@ -121,8 +122,10 @@ def coax_port_stage(sim, grid, materials, root, *, n_steps):
     refuse_bore_materials(sim, root, materials, bore, edge_bore)
     _refuse_front_pec(sim, root, port, layout)
     root = clear_coax_bore(root, bore, layout, edge_bore=edge_bore)
+    from rfx.model.terminal_readback import refuse_terminal_source_preparation
+    refuse_terminal_source_preparation(sim, "coax annular-load and source preparation")
     layout, line = build_coax_port_line(grid, materials, port, absorber_pads=pads,
-        ntff=sim._ntff, n_steps=n_steps)
+        ntff=sim._ntff, freq_max=sim._freq_max, n_steps=n_steps)
     pin = stamp_coax_pin(grid, port, layout)
     if pin.any():
         from rfx.model.coax import StampedEntity
@@ -146,7 +149,11 @@ def assemble_coax_port(sim, grid, materials, root, sources, mag_sources, *, n_st
     from rfx.model.conductors import coax_kernel_conductors
     root, layout, line, bore, edge_bore, cells, edges = coax_port_stage(
         sim, grid, materials, root, n_steps=n_steps)
-    root = replace(root, coax_bore_release=replace(root.coax_bore_release, z_tem_ohm=line.ends[0].z_tem_ohm))
+    spec = line.ends[0].source_spec
+    source_cells = tuple({(int(source.i), int(source.j), int(source.k))
+                          for source in (*spec.electric_sources, *spec.magnetic_sources)})
+    root = replace(root, coax_bore_release=replace(root.coax_bore_release,
+        z_tem_ohm=line.ends[0].z_tem_ohm, source_cells=source_cells))
     released = np.argwhere(bore | cells)
     root = replace(root, released_cells=np.unique(np.concatenate((root.released_cells, released)), axis=0))
     root = coax_kernel_conductors(sim, grid, line.materials, cells, edges,

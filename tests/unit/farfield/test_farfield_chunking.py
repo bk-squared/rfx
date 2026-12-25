@@ -1,41 +1,46 @@
-"""compute_far_field_jax must chunk its direction grid without changing the
-answer (issue #727).
+"""The far-field phase array is bounded across directions and frequency bins.
 
-The transform materializes a (n_freqs, n_directions, n_cells) phase array
-per face. On a board-scale box with a full sphere that reached 214 GB and
-killed a run AFTER an 8-hour solve. The sum over surface cells is
-independent per direction, so splitting theta changes no term of any
-direction's sum. Split and unsplit calls compile the final projection onto
-E_theta, E_phi differently (fused inside the chunk map, op by op without
-it), so the two agree to rounding, not bitwise: each component's largest
-difference is held within 1e-4 of the field peak (the larger of max |E_theta|
-and max |E_phi| of the unsplit result), the scale the cross-trace bar uses
-for a summed quantity. This file also pins the memory bound as a real
-behaviour (a chunk actually happens when the budget is small).
+Each summed component must agree with the single pass within 1e-4 of its
+own peak. Only the FDTD fixture uses the larger peak for its cross-polar null.
 """
 from __future__ import annotations
 
+import jax
 import numpy as np
+import pytest
 
 from rfx import Box, Simulation, compute_far_field_jax
 from rfx.sources import GaussianPulse
 
 
-_REL_TOL = 1e-4
+def _assert_fields_match(whole, chunked, *, cross_polar_null=False):
+    for name in ("E_theta", "E_phi"):
+        reference = np.asarray(getattr(whole, name))
+        actual = np.asarray(getattr(chunked, name))
+        assert actual.shape == reference.shape
+        assert actual.dtype == reference.dtype
+        peak = np.max(np.abs(reference))
+        if cross_polar_null and name == "E_phi":
+            peak = max(peak, np.max(np.abs(whole.E_theta)))
+        assert peak > 0
+        relative_error = np.max(np.abs(actual - reference)) / peak
+        assert relative_error <= 1e-4, (name, reference.dtype, relative_error)
 
 
-def _assert_fields_match(whole, chunked):
-    """|whole - chunked| <= 1e-4 x field peak of whole, E_theta and E_phi."""
-    w_th, c_th = np.asarray(whole.E_theta), np.asarray(chunked.E_theta)
-    w_ph, c_ph = np.asarray(whole.E_phi), np.asarray(chunked.E_phi)
-    assert w_th.shape == c_th.shape and w_ph.shape == c_ph.shape
-    scale = max(float(np.max(np.abs(w_th))), float(np.max(np.abs(w_ph))))
-    assert scale > 0.0
-    for name, w, c in (("E_theta", w_th, c_th), ("E_phi", w_ph, c_ph)):
-        ratio = float(np.max(np.abs(w - c))) / scale
-        assert ratio <= _REL_TOL, (
-            f"chunking changed {name}: max |delta| / field peak = "
-            f"{ratio:.3e} > {_REL_TOL:.0e}")
+def _equations(program, primitive):
+    if hasattr(program, "jaxpr"):
+        yield from _equations(program.jaxpr, primitive)
+    elif hasattr(program, "eqns"):
+        for equation in program.eqns:
+            if equation.primitive.name == primitive:
+                yield equation
+            yield from _equations(equation.params, primitive)
+    elif isinstance(program, dict):
+        for value in program.values():
+            yield from _equations(value, primitive)
+    elif isinstance(program, (tuple, list)):
+        for value in program:
+            yield from _equations(value, primitive)
 
 
 def _run():
@@ -61,12 +66,14 @@ def test_chunked_matches_single_shot_to_rounding():
     whole = compute_far_field_jax(res.ntff_data, res.ntff_box, res.grid,
                                   th, ph, max_phase_bytes=float("inf"))
     SPLIT_PHASE_BUDGET_BYTES = 1e4
-    assert len(th) * len(ph) * len(res.ntff_box.freqs) * max(np.prod(np.shape(getattr(res.ntff_data, face))[1:3]) for face in ("x_lo", "x_hi", "y_lo", "y_hi", "z_lo", "z_hi")) * 16 > SPLIT_PHASE_BUDGET_BYTES, "The phase budget must force more than one theta chunk."
+    cells = max(f.shape[1] * f.shape[2] for f in res.ntff_data[:6])
+    assert len(th) * len(ph) * len(res.ntff_box.freqs) * cells * 16 > SPLIT_PHASE_BUDGET_BYTES
     chunked = compute_far_field_jax(res.ntff_data, res.ntff_box, res.grid,
                                     th, ph, max_phase_bytes=SPLIT_PHASE_BUDGET_BYTES)
 
-    _assert_fields_match(whole, chunked)
-    assert np.array_equal(np.asarray(whole.theta), np.asarray(chunked.theta))
+    _assert_fields_match(whole, chunked, cross_polar_null=True)
+    np.testing.assert_array_equal(chunked.theta, th)
+    np.testing.assert_array_equal(chunked.phi, ph)
 
 
 def test_default_budget_leaves_small_problems_single_shot():
@@ -94,17 +101,14 @@ def test_default_budget_chunks_a_large_problem():
     214 GB allocation this function exists to prevent, after an 8.5-hour
     solve.
 
-    Observe the realized scan length and theta chunk width in the traced
+    Observe the realized scan length and direction chunk width in the traced
     program: a mapped split no longer re-enters the public function. The
-    split result then matches the unsplit one to rounding at the field peak
-    (the projection is compiled differently on the two paths; see the module
-    docstring).
+    split result then matches the unsplit one to rounding at the field peak.
     """
     res = _run()
     th = np.radians(np.linspace(0.0, 180.0, 61))
     ph = np.radians(np.linspace(0.0, 350.0, 24))
 
-    import jax
     import rfx.measurement.farfield as _ff
     real = _ff.compute_far_field_jax
 
@@ -112,32 +116,14 @@ def test_default_budget_chunks_a_large_problem():
                   * int(getattr(res.ntff_data, f).shape[2])
                   for f in ("x_lo", "x_hi", "y_lo", "y_hi", "z_lo", "z_hi"))
     n_freqs = int(np.asarray(res.ntff_box.freqs).shape[0])
-    per_theta = n_freqs * len(ph) * n_cells * 16.0
-    assert per_theta > 0
-
-    budget = per_theta * 5
-    assert int(budget // per_theta) == 5 and int(budget // per_theta) < len(th), "The phase budget must fit five directions and split the sixty-one-direction input."
-    expected_width = max(1, int(budget // per_theta))
-    expected_length = (len(th) + expected_width - 1) // expected_width
+    per_direction = n_freqs * n_cells * 16
+    expected_width = 5 * len(ph) - 1
+    budget = per_direction * expected_width
+    expected_length = -(-(len(th) * len(ph)) // expected_width)
     traced = jax.make_jaxpr(
         lambda theta: real(res.ntff_data, res.ntff_box, res.grid, theta, ph,
                            max_phase_bytes=budget)
     )(th)
-
-    def scan_equations(program):
-        if hasattr(program, "jaxpr"):
-            yield from scan_equations(program.jaxpr)
-        elif hasattr(program, "eqns"):
-            for equation in program.eqns:
-                if equation.primitive.name == "scan":
-                    yield equation
-                yield from scan_equations(equation.params)
-        elif isinstance(program, dict):
-            for value in program.values():
-                yield from scan_equations(value)
-        elif isinstance(program, (tuple, list)):
-            for value in program:
-                yield from scan_equations(value)
 
     def direction_chunk_maps(program):
         """The scans whose scanned operand is built from theta.
@@ -165,7 +151,7 @@ def test_default_budget_chunks_a_large_problem():
                        if not hasattr(v, "val"))
 
         found = []
-        for scan in scan_equations(program):
+        for scan in _equations(program, "scan"):
             first_x = scan.params["num_consts"] + scan.params["num_carry"]
             if any(from_theta(v, set()) for v in scan.invars[first_x:]
                    if not hasattr(v, "val")):
@@ -177,23 +163,32 @@ def test_default_budget_chunks_a_large_problem():
     scan = scans[0]
     assert scan.params["length"] == expected_length, (
         f"realized {scan.params['length']} chunks; expected {expected_length}")
-    theta_operand = scan.invars[scan.params["num_consts"] + scan.params["num_carry"]]
-    chunk_shape = theta_operand.aval.shape[1:]
-    assert chunk_shape == (expected_width,), (
-        f"realized theta chunk shape {chunk_shape}; expected {(expected_width,)}")
+    direction_operand = scan.invars[scan.params["num_consts"] + scan.params["num_carry"]]
+    chunk_shape = direction_operand.aval.shape[1:]
+    assert chunk_shape == (expected_width, 3), (
+        f"realized direction chunk shape {chunk_shape}; expected {(expected_width, 3)}")
 
     unsplit = jax.make_jaxpr(
         lambda theta: real(res.ntff_data, res.ntff_box, res.grid, theta, ph,
                            max_phase_bytes=float("inf"))
     )(th)
+    default = jax.make_jaxpr(
+        lambda theta: real(res.ntff_data, res.ntff_box, res.grid, theta, ph)
+    )(th)
+    assert direction_chunk_maps(default) == []
     assert direction_chunk_maps(unsplit) == [], (
         "an unsplit budget entered a direction-chunk map")
+    large = jax.make_jaxpr(
+        lambda t, p: real(res.ntff_data, res.ntff_box, res.grid, t, p)
+    )(jax.ShapeDtypeStruct((1,), np.float32),
+      jax.ShapeDtypeStruct((4_000_000_000 // per_direction + 1,), np.float32))
+    assert [eq.params["length"] for eq in direction_chunk_maps(large)] == [2]
     chunked = real(res.ntff_data, res.ntff_box, res.grid, th, ph,
                    max_phase_bytes=budget)
 
     whole = real(res.ntff_data, res.ntff_box, res.grid, th, ph,
                  max_phase_bytes=float("inf"))
-    _assert_fields_match(whole, chunked)
+    _assert_fields_match(whole, chunked, cross_polar_null=True)
 
 
 def test_chunking_block_is_code_not_docstring():
@@ -226,7 +221,7 @@ def test_chunking_block_is_code_not_docstring():
     )
 
 
-def _synthetic_ntff(seed=7271):
+def _synthetic_ntff(seed=7271, dtype=np.float32):
     """Random complex faces on a 4 x 5 x 6-cell box, no FDTD.
 
     Random tangential E and H on every face drive both polarizations, so
@@ -244,76 +239,75 @@ def _synthetic_ntff(seed=7271):
         shape = (3, *spans[axis], 4)
         faces.append(jnp.asarray((rng.normal(size=shape)
                                   + 1j * rng.normal(size=shape))
-                                 .astype(np.complex64)))
+                                 .astype(np.result_type(dtype, np.complex64))))
     grid = Grid(freq_max=40e9,
                 domain=tuple((n + 2) * 0.0005 for n in (nx, ny, nz)),
                 dx=0.0005, cpml_layers=0)
     box = NTFFBox(1, nx + 1, 1, ny + 1, 1, nz + 1,
-                  jnp.asarray([20e9, 30e9, 40e9], dtype=jnp.float32))
+                  jnp.asarray([20e9, 30e9, 40e9], dtype=dtype))
     return NTFFData(*faces), box, grid
 
 
-def test_split_matches_unsplit_with_both_polarizations_present():
-    """The far field in one direction is a sum over surface cells for that
-    direction alone, for E_theta and for E_phi; splitting theta into
-    chunks changes no term of either sum. On ``_run()``'s fixture E_phi is
-    a -110 dB cross-polar null, so an E_phi error on the split path is
-    invisible against the field-peak bar; here E_phi is within 20 dB of
-    E_theta (ratio asserted), so the same bar sees both components. 13
-    theta rows in chunks of 4 leave 3 padded rows."""
-    import jax
+@pytest.mark.parametrize("dtype", [np.float32, np.float64])
+def test_split_matches_unsplit_with_both_polarizations_present(dtype):
+    """Exercise a split inside a row and a partial final bin batch."""
+    with jax.enable_x64(dtype == np.float64):
+        data, box, grid = _synthetic_ntff(dtype=dtype)
+        th = np.radians(np.linspace(0.0, 180.0, 13))
+        ph = np.radians(np.linspace(0.0, 350.0, 18))
+        n_cells = max(face.shape[1] * face.shape[2] for face in data[:6])
 
-    data, box, grid = _synthetic_ntff()
-    th = np.radians(np.linspace(3.0, 177.0, 13))
-    ph = np.radians(np.linspace(0.0, 340.0, 18))
+        def fields(records, budget):
+            return compute_far_field_jax(records, box, grid, th, ph, max_phase_bytes=budget)
 
-    n_cells = max(int(getattr(data, f).shape[1]) * int(getattr(data, f).shape[2])
-                  for f in ("x_lo", "x_hi", "y_lo", "y_hi", "z_lo", "z_hi"))
-    per_theta = 3 * len(ph) * n_cells * 16.0
-    width = 4
-    budget = width * per_theta
-    n_chunks = -(-len(th) // width)
-    assert len(th) % width != 0
+        whole = fields(data, float("inf"))
+        assert whole.E_theta.real.dtype == dtype
+        assert np.max(np.abs(whole.E_phi)) >= 0.1 * np.max(np.abs(whole.E_theta))
+        for capacity in (17 * len(box.freqs), 2, 1):
+            budget = capacity * n_cells * 16
+            _assert_fields_match(whole, fields(data, budget))
 
-    whole = compute_far_field_jax(data, box, grid, th, ph,
-                                  max_phase_bytes=float("inf"))
-    chunked = compute_far_field_jax(data, box, grid, th, ph,
-                                    max_phase_bytes=budget)
-
-    ratio = (float(np.max(np.abs(np.asarray(whole.E_phi))))
-             / float(np.max(np.abs(np.asarray(whole.E_theta)))))
-    assert ratio >= 0.1, f"E_phi/E_theta peak ratio {ratio:.3f} < 0.1"
-
-    def scan_lengths(program):
-        if hasattr(program, "jaxpr"):
-            yield from scan_lengths(program.jaxpr)
-        elif hasattr(program, "eqns"):
-            for equation in program.eqns:
-                if equation.primitive.name == "scan":
-                    yield equation.params["length"]
-                yield from scan_lengths(equation.params)
-        elif isinstance(program, dict):
-            for value in program.values():
-                yield from scan_lengths(value)
-        elif isinstance(program, (tuple, list)):
-            for value in program:
-                yield from scan_lengths(value)
-
-    traced = jax.make_jaxpr(lambda t: compute_far_field_jax(
-        data, box, grid, t, ph, max_phase_bytes=budget))(th)
-    assert n_chunks in set(scan_lengths(traced)), (
-        f"no {n_chunks}-step theta map; the budget did not split theta")
-
-    _assert_fields_match(whole, chunked)
+        for angles in ((th, ph), (th[:1], ph[:1])):
+            traced = jax.make_jaxpr(lambda d: compute_far_field_jax(
+                d, box, grid, *angles, max_phase_bytes=2 * n_cells * 16,
+            ))(data)
+            shapes = [eq.outvars[0].aval.shape for eq in _equations(traced, "exp")]
+            assert shapes == [(2, 1, n_cells)]
 
 
 def test_none_face_is_refused():
     """A face given as None is refused: dropping it would transform an
     open surface and return a far field missing that face's radiation."""
-    import pytest
 
     data, box, grid = _synthetic_ntff()
     th = np.radians(np.linspace(0.0, 180.0, 5))
     ph = np.radians(np.linspace(0.0, 270.0, 4))
     with pytest.raises(ValueError, match="z_hi"):
         compute_far_field_jax(data._replace(z_hi=None), box, grid, th, ph)
+
+
+@pytest.mark.parametrize("budget", [float("inf"), 1e3])
+def test_face_short_of_the_box_bins_is_refused(budget):
+    """A face with fewer frequency records than the box declares is refused
+    on the single pass and on the bin-batched pass alike, never read from a
+    clamped neighbouring bin."""
+    data, box, grid = _synthetic_ntff()
+    short = data._replace(x_hi=data.x_hi[:-1])
+    th = np.radians(np.linspace(0.0, 180.0, 5))
+    ph = np.radians(np.linspace(0.0, 350.0, 6))
+    with pytest.raises(ValueError, match="frequency records"):
+        compute_far_field_jax(short, box, grid, th, ph, max_phase_bytes=budget)
+
+
+@pytest.mark.parametrize("budget", [float("inf"), 1e3])
+def test_face_without_cells_needs_no_records(budget):
+    """A face with no cells is skipped by the transform, whatever its record count."""
+    data, box, grid = _synthetic_ntff()
+    th = np.radians(np.linspace(0.0, 180.0, 5))
+    ph = np.radians(np.linspace(0.0, 350.0, 6))
+    empty = np.zeros((len(box.freqs), 0, *np.shape(data.x_hi)[2:]), np.complex64)
+    fields = [compute_far_field_jax(data._replace(x_hi=face), box, grid, th, ph,
+                                    max_phase_bytes=budget)
+              for face in (empty, empty[:0])]
+    for name in ("E_theta", "E_phi"):
+        np.testing.assert_array_equal(getattr(fields[1], name), getattr(fields[0], name))

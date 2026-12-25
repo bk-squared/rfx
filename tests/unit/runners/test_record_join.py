@@ -124,6 +124,21 @@ def test_empty_snapshot():
         assert a.shape == b.shape and a.dtype == b.dtype and a.size == 0
 
 
+def test_flux_unequal_endpoints_keep_empty_product_order():
+    from rfx.measurement.probes import init_flux_monitor
+    from rfx.runners._distributed_records import PlaneRecords
+    mesh = Mesh(np.asarray(host_devices(2)), ('x',))
+    monitor = init_flux_monitor(1, 2, jnp.array([1e9]), (16, 5, 5), 1., 1.,
+                                lo1=7, hi1=8, lo2=1, hi2=3)
+    layout = PlaneRecords(mesh, (monitor,), (16, 5, 5), 8, flux=True)
+    assert len(layout.parts[1]) == 1
+    number, meta, destinations = layout.parts[1][0]
+    assert number == 0
+    assert meta[4] == ((1, 2, 1, 3), (1, 1, 1, 4),
+                       (1, 1, 1, 4), (1, 2, 1, 3))
+    assert [(s.start, s.stop) for s in destinations] == [(1, 2), (0, 0), (0, 0), (1, 2)]
+
+
 @pytest.mark.parametrize('multi_process', [False, True])
 def test_moments_keep_carry_dtype(multi_process):
     layout = layout_for('moments')

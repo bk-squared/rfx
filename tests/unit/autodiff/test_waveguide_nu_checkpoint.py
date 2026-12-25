@@ -173,3 +173,20 @@ def test_nu_checkpoint_invalid_raises():
     with pytest.raises(ValueError):
         _nu_sim().compute_waveguide_s_matrix(
             num_periods=_NP, normalize="flux", checkpoint_segments=0)
+
+
+def test_nu_checkpoint_segments_reach_only_device_runs(monkeypatch):
+    import rfx.runners.nonuniform as nonuniform
+
+    seen = []
+    original = nonuniform.run_nonuniform_path
+
+    def observe(*args, **kwargs):
+        seen.append(kwargs.get('checkpoint_every'))
+        return original(*args, **kwargs)
+
+    monkeypatch.setattr(nonuniform, 'run_nonuniform_path', observe)
+    with warnings.catch_warnings():
+        warnings.simplefilter('ignore')
+        _nu_sim().compute_waveguide_s_matrix(n_steps=16, normalize='flux', checkpoint_segments=3)
+    assert seen == [4, None, 4, None]

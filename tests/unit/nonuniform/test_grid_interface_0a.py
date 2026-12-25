@@ -8,8 +8,7 @@ and re-deriving the rule, or -- the defect step 0 exists to close -- by
 reading the scalar ``grid.dx``, which is the BOUNDARY cell and not the cell
 at the site.
 
-This file is judge (ii) and judge (iv) of the design note
-(``docs/design_notes/20260922_nu_grid_core_predeclaration.md``): on every
+On every
 fixture shape the non-uniform test suite builds, the new accessors reproduce
 the arrays the solver already carries -- ``inv_dx``/``inv_dx_h`` through
 ``_profile_to_inv_arrays`` and ``e_node_dual_spacing_at`` at every node --
@@ -123,6 +122,13 @@ def _inv_pair(grid, axis):
 
 
 ALL = [(name, axis) for name in sorted(FIXTURES) for axis in AXES]
+GRADED = [
+    ("api_basic", "z"), ("api_cfl_10x", "z"), ("api_dv_mixed", "z"), ("api_source", "z"),
+    ("asymmetric_pads", "z"), ("band_builder_xy", "x"), ("band_builder_xy", "y"), ("dual_2to1_padfree", "x"),
+    ("dual_2to1_padfree", "z"), ("padfree_graded_end", "z"), ("until_decay", "z"), ("xy_step", "x"),
+    ("xy_step", "y"),
+]
+CONSTANT = [case for case in ALL if case not in GRADED]
 
 
 
@@ -216,11 +222,10 @@ def test_duals_match_the_vector_helper_to_float32_roundoff(name, axis):
     np.testing.assert_allclose(vector, grid.duals(axis), rtol=1e-6, atol=0)
 
 
-@pytest.mark.parametrize("name,axis", ALL)
+@pytest.mark.parametrize("name,axis", CONSTANT)
 def test_a_constant_axis_has_dual_equal_to_primal_bit_for_bit(name, axis):
     grid = FIXTURES[name]()
-    if not grid.is_constant(axis):
-        pytest.skip("axis is graded")
+    assert grid.is_constant(axis)
     assert np.array_equal(grid.duals(axis), grid.cells(axis))
 
 
@@ -235,15 +240,14 @@ def test_node_of_reproduces_the_coordinate_spine(name, axis):
     assert grid.node_of(axis, pad_lo) == 0.0
 
 
-@pytest.mark.parametrize("name,axis", ALL)
+@pytest.mark.parametrize("name,axis", GRADED)
 def test_node_of_is_the_running_sum_of_the_cells(name, axis):
     """Written longhand in the test so the judge does not route through the
     same producer the accessor calls. A CONSTANT axis is exempt: it takes the
     closed form on purpose (#807), and the running sum differs from it in the
     last bits -- which is the point."""
     grid = FIXTURES[name]()
-    if grid.is_constant(axis):
-        pytest.skip("constant axis takes the closed form, see #807")
+    assert not grid.is_constant(axis)
     n, pad_lo, _ = _layout(grid, axis)
     cells = grid.cells(axis)
     edges = np.insert(np.cumsum(cells), 0, 0.0)
@@ -672,7 +676,7 @@ def test_lookup_at_interior_endpoint(name):
         grid.index_of("z", 1e9)
 
 
-@pytest.mark.parametrize("name,axis", ALL)
+@pytest.mark.parametrize("name,axis", CONSTANT)
 def test_a_constant_axis_takes_the_closed_form_not_a_running_sum(name, axis):
     """The #807 lane-equality branch, pinned against arithmetic written here.
 
@@ -686,8 +690,7 @@ def test_a_constant_axis_takes_the_closed_form_not_a_running_sum(name, axis):
     otherwise the comparison would pass whichever branch ran.
     """
     grid = FIXTURES[name]()
-    if not grid.is_constant(axis):
-        pytest.skip("graded axis; the closed form does not apply")
+    assert grid.is_constant(axis)
     n, pad_lo, _pad_hi = _layout(grid, axis)
     cell = float(grid.cells(axis)[0])
 
@@ -791,3 +794,13 @@ def test_a_spine_whose_length_disagrees_with_the_axis_is_refused(axis):
             broken.cells(axis)
 
     assert grid.cells(axis).shape == full.shape
+
+
+def test_padded_spine_preserves_declared_float64_widths():
+    profile = np.array([.00031, .00047, .00029, .00053], dtype=np.float64)
+    grid = make_nonuniform_grid((.002, .002), profile, .0005, cpml_layers=2)
+    expected = np.array([profile[0], profile[0], *profile,
+                         profile[-1], profile[-1], profile[-1]])
+    assert grid.dz_f64.dtype == np.float64
+    np.testing.assert_array_equal(grid.dz_f64, expected)
+    assert np.any(grid.dz_f64 != np.asarray(grid.dz, dtype=np.float64))

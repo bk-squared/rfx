@@ -40,8 +40,6 @@ def _graded_rig(monkeypatch):
 @pytest.mark.parametrize('skip_preflight', [False, True])
 def test_solve_refuses_shortfall(monkeypatch, graded, distributed, method, skip_preflight):
     """A flat-ended cylinder retains shortfall outside the Box domain-face clause."""
-    if method == 'forward' and distributed and not graded:
-        pytest.skip('Uniform distributed forward is not implemented by the API')
     _size_by_plain_ceil(monkeypatch)
     sim = _graded_rig(monkeypatch) if graded else _rig(10, cylinder=True)
     kwargs = dict(n_steps=1, skip_preflight=skip_preflight)
@@ -89,8 +87,6 @@ def test_audits_report_same_shortfall(monkeypatch, graded):
 @pytest.mark.parametrize('method', ['run', 'forward'])
 def test_exact_face_runs(graded, distributed, method):
     """The exact-face Box's documented half-open one-node gap is repaired."""
-    if method == 'forward' and distributed and not graded:
-        pytest.skip('Uniform distributed forward is not implemented by the API')
     profiles = {}
     if graded:
         for axis, n in zip('xyz', (12, 8, 8)):

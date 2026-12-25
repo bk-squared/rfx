@@ -16,7 +16,6 @@
         "rfx/guide",
         "rfx/start/install",
         "rfx/start/first-simulation",
-        "rfx/guide/first-run",
         "rfx/start/concepts",
         "rfx/start/terms",
         "rfx/start/upgrading",
@@ -39,7 +38,8 @@
       "label": "Check the model on the grid",
       "items": [
         "rfx/check/model-on-grid",
-        "rfx/check/refusals"
+        "rfx/check/refusals",
+        "rfx/check/port-terminal-readback"
       ]
     },
     {
@@ -102,10 +102,6 @@
       "label": "Examples",
       "items": [
         "rfx/examples",
-        "rfx/examples/teaching/boundary-reflection",
-        "rfx/examples/teaching/dielectric-interface",
-        "rfx/examples/teaching/cavity-standing-wave",
-        "rfx/examples/first-patch",
         "rfx/examples/patch-antenna"
       ]
     },

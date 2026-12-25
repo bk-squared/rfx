@@ -376,7 +376,7 @@ def test_coax_calculator_planes_and_voltage_weights():
     from rfx.sources.sources import GaussianPulse
     from rfx.sources.coaxial_port import coaxial_line_plane_voltage
     from rfx.measurement.ports import coax_owner
-    sim = Simulation(domain=(.008, .008, .040), freq_max=40e9, boundary='cpml')
+    sim = Simulation(domain=(.008, .008, .060), freq_max=20e9, boundary='cpml')
     sim.add_coaxial_port((.004, .004, .020), face='top', pin_length=.005,
                          waveform=GaussianPulse(f0=8e9, bandwidth=1.2))
     actual = {}
@@ -390,8 +390,7 @@ def test_coax_calculator_planes_and_voltage_weights():
         raise SetupCaptured
 
     with patch('rfx.simulation.run', stop), pytest.raises(SetupCaptured):
-        sim.compute_coaxial_line_reflection(n_steps=12, freqs=FREQS, probe_count=3,
-                                            probe_start_cells=3, probe_spacing_cells=2)
+        sim.compute_coaxial_line_reflection(n_steps=12, freqs=FREQS)
     grid = actual['grid']
     indices = tuple(p.index for p in actual['dft_planes'][::2])
     owner = coax_owner(grid, port_id=0, plane_indices=indices, center_xy=actual['center_xy'],

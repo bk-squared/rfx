@@ -36,8 +36,9 @@ KINDS = ["point", "interval", "wire_vertex", "wire_radius", "sheet",
          "disjoint_point", "preflight_node"]
 
 
-@pytest.mark.parametrize("lane", ["uniform", "graded"])
-@pytest.mark.parametrize("kind", KINDS)
+@pytest.mark.parametrize("kind,lane", [
+    (kind, lane) for lane in ("uniform", "graded") for kind in KINDS
+    if lane == "uniform" or kind not in ("subgrid_bound", "disjoint_bound", "disjoint_point")])
 def test_declared_half_node_is_lower_and_colocated(kind, lane, monkeypatch):
     """Decimal 10.5 mm is a few ULP nearer node 11."""
     sim, grid, coords, sizes = model(lane)
@@ -164,8 +165,6 @@ def test_declared_half_node_is_lower_and_colocated(kind, lane, monkeypatch):
                 sim.run(n_steps=1, skip_preflight=True)
             assert captured == [3]
     elif kind in ("subgrid_bound", "disjoint_bound", "disjoint_point"):
-        if lane == "graded":
-            pytest.skip("subgrid runners require a uniform coarse grid")
         if kind == "disjoint_point":
             from rfx.subgridding.disjoint_runner_contract import _map_position
             mapping = _map_position(name="tie", component="ez", position=(.0035,) * 3,

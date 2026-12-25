@@ -42,8 +42,9 @@ The method (every rule fixed here, none tuned per board)
    (no in-band content) and its original-rate frequency lies on the branch cut
    of ``log(lambda) / (D dt)``, so which side it maps to is decided by rounding
    and the completed spectrum would jump with it.
-5. Residues per channel by linear least squares at the ORIGINAL rate over the
-   window, poles fixed, columns normalised (harminv's amplitude fit).
+5. Host residues per channel use the same filtered window and exponential
+   basis as identification, transported to the original window reference.
+   Undecimated windows keep the original residue fit.
 6. Completion by the closed form above, per channel.
 
 The error witness ``WE`` identifies the poles a second time on a window that
@@ -102,6 +103,9 @@ if TYPE_CHECKING:
     from rfx.measurement.ringdown_tail import plain_dft, tail_dft
 
 from rfx._internal._grid_metric import field_index
+from rfx.ringdown._identification_record import (
+    identification_record, _finish_host, _forward_recipe, _host_identify, _identify_kwargs,
+)
 from rfx.ringdown._pole_output import RingdownForwardResult, select_pole, pole_selection_reason
 from rfx.ringdown._witness_records import _read_witness_records, _check_witness_records
 from rfx._gradient_witness_registry import GRADIENT_WITNESS_BAR, _GRADIENT_WITNESSES
@@ -159,6 +163,7 @@ __all__ = [
     "RingdownWitness",
     "RingdownReport",
     "RingdownResult",
+    "identification_record",
     "identify",
     "decimation_plan",
     "IdentificationMemoryRefused",
@@ -305,8 +310,9 @@ class RingdownReport:
     names the check and its number, ``completed`` is False, and the fields that
     need a model stay ``None``. ``s_accumulator_roundoff`` is information, not
     a check: ``max |S of the float64 DFT of the rebuilt record - Result.s_params|``,
-    the run's own complex64 accumulator round-off in ``Result.s_params``,
-    which grows with the record. ``w0_relative`` holds W0's judged number per
+    the arithmetic discrepancy between compensated live running sums and
+    the float64 sum of the same record. It is not physical accuracy and may
+    increase or decrease. ``w0_relative`` holds W0's judged number per
     array (``max |rebuilt - run| / max |run|``); ``w0_ulps`` the same
     differences in ULPs at each array's peak, as information.
     ``identification_channels`` lists the extra (component, snapped index)
@@ -444,16 +450,82 @@ def identify(series, dt, n_start, n_stop, *, freq_max, guard=0.9,
     Method steps 2-5 of the module docstring. ``guard=None`` turns the
     transition-band guard off (for tests of the guard itself). The poles the
     pencil discards as growing are kept aside (``s_growing``) and sized by a
-    residue fit made jointly with the kept poles (``growing_amplitude``); the
-    completion itself uses the kept poles' own fit.
+    raw joint fit (``growing_amplitude``); above factor 1 completion uses
+    the kept slice of the filtered joint fit over the same columns.
     """
     return _identify(series, dt, n_start, n_stop, freq_max=freq_max, guard=guard,
                      sv_rel=sv_rel, unit_tol=unit_tol, svd="full")
 
 
-def _identify(series, dt, n_start, n_stop, *, freq_max, guard=0.9,
-              sv_rel=1.0e-6, unit_tol=1.0e-6, svd="full") -> RingdownModel:
-    """Shared identification; only post-run settling requests the partial SVD."""
+def _fit_host_residue_domain(window, s, dt, *, factors, n_ref, retained=None,
+                             column_reference=False, fit=None):
+    """One private host operation for kept, joint and record-end fits.
+
+    The injected raw callable remains coefficient-only. Model constructors
+    and traced completion do not receive this context or its diagnostics.
+    """
+    from rfx.measurement.residue_domain import (
+        _ResidueDomain, _diagnostic_memory_bytes, _host_memory_components)
+
+    factors = tuple(factors)
+    raw_fit = _fit_residues if fit is None else fit
+    diagnostics = False
+    if factors:
+        nd = len(window)
+        for q in factors:
+            nd = (nd + q - 1)//q - 20
+        itemsize = 8 if np.isrealobj(window) else 16
+        _check_identification_memory(
+            len(window), (nd, window.shape[1]), r=len(s),
+            bound=IDENTIFY_MEMORY_BOUND_BYTES, pencil_parameter=PENCIL_PARAMETER,
+            factors=factors)
+        window = np.asarray(window, dtype=np.float64 if itemsize == 8 else np.complex128)
+        if retained is None:
+            retained = _decimate(window, factors)
+        parts = _host_memory_components(
+            len(window), (nd, window.shape[1]), len(s), factors, itemsize,
+            pencil_parameter=PENCIL_PARAMETER)
+        source_visible = sum(value for name, value in parts.items()
+                             if not name.startswith('diagnostic_'))
+        diagnostics = (source_visible + parts['diagnostic_rows']
+                       + _diagnostic_memory_bytes(window.shape[1])
+                       <= IDENTIFY_MEMORY_BOUND_BYTES)
+    elif retained is None:
+        retained = window
+    return _ResidueDomain(window, retained, factors, float(dt), int(n_ref)).fit(
+        s, raw_fit, column_reference=column_reference, diagnostics=diagnostics)
+
+
+class _IdentificationWindow(NamedTuple):
+    """Pole extraction context, with no host residue fit or public result."""
+
+    window: np.ndarray
+    retained: np.ndarray
+    factors: tuple
+    D: int
+    dt: float
+    freq_max: float
+    n_ref: int
+    extracted: tuple
+
+
+class _CompletionPoleView(NamedTuple):
+    """Only the pole metadata read by the shared completion-mask operation."""
+
+    s: np.ndarray
+    dt: float
+    D: int
+
+    def pole(self, k):
+        """Use the model's pole-row arithmetic; amplitude is not a mask input."""
+        return RingdownModel._pole_row(
+            int(k), self.s.imag / (2.0 * np.pi), -self.s.real,
+            np.abs(np.exp(self.s * self.dt)), np.full(self.s.size, np.nan))
+
+
+def _extract_identification(series, dt, n_start, n_stop, *, freq_max, guard,
+                            sv_rel, unit_tol, svd="full"):
+    """Share the base normalization, planning and pencil-check order."""
     Y, _ = _as_2d(series)
     n_start, n_stop = int(n_start), int(n_stop)
     if not (0 <= n_start < n_stop <= Y.shape[0]):
@@ -480,30 +552,21 @@ def _identify(series, dt, n_start, n_stop, *, freq_max, guard=0.9,
         extracted = _pencil(Yd, float(sv_rel), float(unit_tol))
     else:
         extracted = _pencil(Yd, float(sv_rel), float(unit_tol), svd=svd, n_win=win.shape[0])
-    lam_dec, rank, lam_grow, n_invalid, sv = extracted
-    _check_identification_memory(
-        win.shape[0], Yd.shape, r=rank, bound=IDENTIFY_MEMORY_BOUND_BYTES,
-        pencil_parameter=PENCIL_PARAMETER)
-    s, n_guard = _to_original_rate(lam_dec, D, dt, guard)
-    c = _fit_residues(win, s, dt)
-    rms = np.sqrt(np.mean(np.abs(win) ** 2, axis=0))
-    rms_safe = np.where(rms > 0, rms, 1.0)
-    amplitude = (np.max(np.abs(c) / rms_safe[None, :], axis=1) if s.size
-                 else np.zeros(0))
-    s_grow = np.log(np.asarray(lam_grow, dtype=np.complex128)) / (D * dt)
-    g = np.zeros(s_grow.size)
-    if s_grow.size:
-        c_joint = _fit_residues(
-            win, np.concatenate([s, s_grow]), dt, column_reference=True)[s.size:]
-        at_end = np.abs(c_joint)
-        g = np.max(at_end / rms_safe[None, :], axis=1)
-    return RingdownModel(
-        s=s, c=c, n_ref=n_start, dt=dt, freq_max=freq_max,
-        guard=None if guard is None else float(guard), factors=factors, D=D,
-        rank=int(rank), n_window=int(win.shape[0]), n_decimated=int(Yd.shape[0]),
-        n_growing_discarded=int(s_grow.size), n_invalid=int(n_invalid),
-        n_guard_dropped=n_guard, singular_values=sv, amplitude=amplitude,
-        s_growing=s_grow, growing_amplitude=g, window_rms=rms)
+    return _IdentificationWindow(win, Yd, factors, D, dt, freq_max, n_start, extracted)
+
+
+def _identify_completion_poles(*args, **kwargs):
+    """Canonical extracted joint poles, completion mask and roles."""
+    from rfx.measurement.ringdown_joint import identify_completion_poles
+    import sys
+    return identify_completion_poles(*args, context=sys.modules[__name__], **kwargs)
+
+
+def _identify(*args, **kwargs):
+    """Shared identification and role-specific joint coefficient tables."""
+    from rfx.measurement.ringdown_joint import identify
+    import sys
+    return identify(*args, context=sys.modules[__name__], **kwargs)
 
 
 class TwoWindowWitness(NamedTuple):
@@ -538,8 +601,11 @@ def two_window_witness(series, dt, freqs, n_record, n_start, *, freq_max,
     Y, _ = _as_2d(series)
     Y = Y[:n_record]
     kw = dict(freq_max=freq_max, guard=guard, sv_rel=sv_rel, unit_tol=unit_tol)
-    model = identify(Y, dt, n_start, n_record, **kw)
-    model_short = identify(Y, dt, n_start, n_split, **kw)
+    main, short = (Y, dt, n_start, n_record), (Y, dt, n_start, n_split)
+    with _host_identify("main", identify, *main, **kw):
+        model = identify(*main, **kw)
+    with _host_identify("short", identify, *short, **kw):
+        model_short = identify(*short, **kw)
     if plain is None:
         plain = plain_dft(Y, dt, freqs)
     else:
@@ -597,10 +663,13 @@ def early_start_witness(series, dt, freqs, n_record, window_start, *, freq_max,
         plain = _given_spectra(plain, np.size(freqs), Y.shape[1], "plain")
     if spectra is not None:
         spectra = _given_spectra(spectra, np.size(freqs), Y.shape[1], "spectra")
+    main, earlier = (Y, dt, n_start, n_record), (Y, dt, n_long, n_record)
     if spectra is None:
-        spectra = plain + tail_dft(identify(Y, dt, n_start, n_record, **kw),
-                                   n_record - 1, freqs, unit_tol=unit_tol)
-    model_long = identify(Y, dt, n_long, n_record, **kw)
+        with _host_identify("main", identify, *main, **kw):
+            model = identify(*main, **kw)
+        spectra = plain + tail_dft(model, n_record - 1, freqs, unit_tol=unit_tol)
+    with _host_identify("earlier_start", identify, *earlier, **kw):
+        model_long = identify(*earlier, **kw)
     spectra_long = plain + tail_dft(model_long, n_record - 1, freqs, unit_tol=unit_tol)
     obs = (lambda a: a) if observable is None else observable
     value = float(np.max(np.abs(np.asarray(obs(spectra), dtype=np.complex128)
@@ -984,7 +1053,7 @@ class RingdownRun:
         stripped = _user_geometry(result._replace(
             time_series=full[:, :n_user]),
             n_user, n_int)
-        S, report, nc = self._host_report(result, ts_all, n_user)
+        S, report, nc = _finish_host(self, result, ts_all, n_user)
         if nc is not None:
             refused_s = (np.full_like(np.asarray(result.s_params), np.nan)
                          if nc.name == 'echo_bound' else None)
@@ -2011,6 +2080,12 @@ def gradient_witness(grad, grad_other, *, against: str = "early_start",
                 "witness of this gradient is the same gradient from a record "
                 "1.5-2x longer: gradient_witness(g, g_longer, against='longer_record')",
                 judged=False)
+    from rfx.measurement.ringdown_joint import gradient_boundary
+    boundary = gradient_boundary(ringdown) if against == "early_start" else None
+    if boundary is not None:
+        return RingdownWitness(name, math.nan, float(bar), False, rule,
+            f"not formed: {boundary}; use the same gradient from a record 1.5-2x longer",
+            judged=False)
     leaves_a, tree_a = jax.tree_util.tree_flatten(grad)
     leaves_b, tree_b = jax.tree_util.tree_flatten(grad_other)
     if tree_a != tree_b:
@@ -2057,6 +2132,16 @@ def _status_reason(code: int, consistency=None, *, kept_count, pole_budget) -> s
     code = int(code)
     if code == rj.STATUS_FAILED:
         return "the host identification failed"
+    if code == rj.STATUS_TRACED_FIT_RANK:
+        return "the traced filtered residue basis is numerically rank deficient at the working precision"
+    if code == rj.STATUS_TRACED_POLE_STEP_RANK:
+        return "the traced filtered pole-derivative system is numerically rank deficient at the working precision"
+    if code == rj.STATUS_TRACED_FIT_NONFINITE:
+        return "the traced filtered residue fit produced non-finite evidence or overflow at the working precision"
+    if code == rj.STATUS_JOINT_BASIS_RANK:
+        return "joint-basis-rank-loss: the raw joint residue basis is numerically rank deficient"
+    if code == rj.STATUS_JOINT_CAPACITY:
+        return f"joint-pole-capacity: J has {int(kept_count)} columns for {int(pole_budget)} slots"
     if code == rj.STATUS_OVER_BUDGET:
         return (f"the identification kept {int(kept_count)} poles, more than the "
                 f"{int(pole_budget)} slots the traced completion reserves for this window "
@@ -2141,7 +2226,8 @@ class RingdownForward(RingdownRun):
             pms = self._read_metas_checked(result, result.grid)
             layouts = self._layouts_checked(
                 pms, {key: j for j, key in enumerate(self.probe_keys)})
-        except _NotCompleted:
+        except _NotCompleted as exc:
+            _forward_recipe(ctx, channels, failure=exc.message)
             nan = result.s_params * jnp.nan
             pole_nan = jnp.reshape(jnp.sum(result.s_params) * jnp.nan, (1,)).astype(rj.working_dtypes()[1])
             empty_mask = jnp.zeros(1, jnp.int32)
@@ -2185,14 +2271,17 @@ class RingdownForward(RingdownRun):
         cols += [raw[:, j].astype(rdt) for j in identification_cols]
         Y = jnp.stack(cols, axis=1)
 
+        _forward_recipe(ctx, channels, dt=dt, raw=raw, pms=host_pms, used=used, local=local,
+                        columns=identification_cols, arguments=_identify_kwargs(spec, ref_hz),
+                        callee=identify)
+
         def identify_window(w_raw):
-            from rfx.measurement.ringdown_resolution import completion_poles
             arrays = [_port_arrays(w_raw, lay) for lay in local]
             Yw = _rebuild_channels(lane, host_pms, [a[0] for a in arrays],
                                    [a[1] for a in arrays])
             Yw = np.concatenate((Yw, np.asarray(w_raw[:, identification_cols], dtype=np.float64)), axis=1)
-            return completion_poles(identify(Yw, dt, 0, Yw.shape[0], freq_max=ref_hz, guard=spec.guard,
-                            sv_rel=spec.sv_rel, unit_tol=spec.unit_tol), n, spec.unit_tol)
+            return _identify_completion_poles(
+                Yw, dt, 0, Yw.shape[0], n_record=n, **_identify_kwargs(spec, ref_hz))
 
         half = jnp.asarray(np.asarray(half_step_current_phase(f_bins, dt))
                            .astype(np.complex128), dtype=cdt)
@@ -2218,23 +2307,27 @@ class RingdownForward(RingdownRun):
         consistency = jax.lax.stop_gradient(jnp.max(jnp.stack(worst)))
         consistent = consistency <= CONSISTENCY_BAR
         out, status, pole_counts, pole_budgets = [], [], [], []
-        poles, masks = [], []
+        poles, masks, records, digests = [], [], [], []
         for n0 in (self.n_start, self.n_long):
+            factors, _retained = _identification_plan(n - n0, dt, ref_hz, Y.shape[1])
             k_max = min(static_pole_bound(n - n0, Y.shape[1], dt, ref_hz),
                         TRACED_POLE_BUDGET)
-            s0, mask, st, tail_arg, count = rj.host_poles(
+            s0, mask, st, tail_arg, count, digest = rj._host_poles_with_digest(
                 identify_window if n0 == self.n_start else _witness_identification(identify_window),
                 raw[n0:], k_max, dt, f_bins)
             spectra, aux = rj.completion(Y, dt, f_bins, n0, s0, mask.astype(rdt),
-                                         tail_arg, plain=plain, return_aux=True)
+                                         tail_arg, plain=plain, return_aux=True, factors=factors)
+            st = jnp.where(st == rj.STATUS_OK, aux.get('fit_status', rj.STATUS_OK), st)
             S = to_s(spectra)
             st = jnp.where(consistent, st, rj.STATUS_INCONSISTENT)
             out.append(S * jnp.where(st == rj.STATUS_OK, 1.0, jnp.nan).astype(S.real.dtype))
             poles.append(aux["s"] * jnp.where(st == rj.STATUS_OK, 1., jnp.nan))
-            masks.append(mask)
+            masks.append(jnp.where(mask == 3, 0, mask))
+            records.append(aux.get("coefficient_record"))
             status.append(st)
             pole_counts.append(count)
             pole_budgets.append(k_max)
+            digests.append(digest)
         from rfx.ringdown._echo import forward_closing_factor
         closing = forward_closing_factor(self, dt, result.settling_echo_bound, dtype=rdt)
         out = [value * closing for value in out]
@@ -2243,7 +2336,8 @@ class RingdownForward(RingdownRun):
                                      jnp.stack(pole_counts), jnp.asarray(pole_budgets), ctx,
                                      poles=poles[0], poles_long=poles[1],
                                      pole_mask=masks[0], pole_mask_long=masks[1],
-                                     cells=cells, echo_index=result.settling_echo_bound)
+                                     cells=cells, echo_index=result.settling_echo_bound,
+                                     coefficient_records=tuple(records))._with_window_digests(digests)
 
 
 _LAZY_EXPORTS = {

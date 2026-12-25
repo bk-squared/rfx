@@ -123,3 +123,91 @@ def test_real_pyvista_export_readback(field_case, tmp_path):
     for comp in ("ez", "hx"):
         np.testing.assert_array_equal(mesh.point_data[comp], getattr(state, comp).ravel(order="F"))
     print(f"PyVista {pv.__version__}: real exported-file readback passed", file=sys.stderr)
+
+
+@pytest.mark.parametrize("existing", [False, True])
+@pytest.mark.parametrize("route", ["manual", "pyvista"])
+def test_interrupted_vtk_export_preserves_destination(field_case, monkeypatch, tmp_path, existing, route):
+    grid, state, _ = field_case
+    stem = tmp_path / "samples.v2"
+    target = tmp_path / "samples.v2.vtk"
+    monkeypatch.setattr(visual, "_pyvista", lambda **kwargs: None)
+    if existing:
+        visual.save_field_vtk(state, grid, str(stem), components=("ez", "hx"))
+        before = target.read_bytes()
+
+    failure = TimeoutError("second component or writer interrupted")
+    attempts = []
+
+    if route == "manual":
+        class PartialState:
+            ez = state.ez
+
+            @property
+            def hx(self):
+                attempts.append("manual")
+                raise failure
+
+        source = PartialState()
+    else:
+        pyvista_double(monkeypatch)
+
+        def interrupted(self, path):
+            attempts.append("pyvista")
+            Path(path).write_bytes(b"partial")
+            raise failure
+
+        monkeypatch.setattr(visual._pyvista().RectilinearGrid, "save", interrupted)
+        source = state
+
+    with pytest.raises(TimeoutError) as caught:
+        visual.save_field_vtk(source, grid, str(stem), components=("ez", "hx"))
+
+    assert caught.value is failure
+    assert attempts == [route]
+    assert list(tmp_path.iterdir()) == ([target] if existing else [])
+    if existing:
+        assert target.read_bytes() == before
+
+
+@pytest.mark.parametrize("route", ["manual", "pyvista"])
+@pytest.mark.parametrize("layout", ["short", "long", "transposed"])
+def test_vtk_rejects_mismatched_field_before_staging(monkeypatch, tmp_path, route, layout):
+    import rfx.io
+
+    grid = Grid(freq_max=10e9, domain=(0.004, 0.003, 0.002), dx=0.001, cpml_layers=0)
+    values = np.arange(np.prod(grid.shape)).reshape(grid.shape)
+    invalid = {
+        "short": values.ravel()[:-1],
+        "long": np.arange(values.size + 1),
+        "transposed": values.T,
+    }[layout]
+    state = SimpleNamespace(ez=values, hx=invalid)
+    stem = tmp_path / "fields.v2"
+    target = tmp_path / "fields.v2.vtk"
+    if route == "manual":
+        monkeypatch.setattr(visual, "_pyvista", lambda **kwargs: None)
+        target.write_bytes(b"prior")
+    else:
+        pyvista_double(monkeypatch)
+
+    monkeypatch.setattr(rfx.io, "_staged_output", lambda path: pytest.fail("started a file"))
+    with pytest.raises(ValueError, match="hx") as exc:
+        visual.save_field_vtk(state, grid, str(stem), components=("ez", "hx"))
+    assert str(invalid.shape) in str(exc.value)
+    assert str(grid.shape) in str(exc.value)
+    if route == "manual":
+        assert target.read_bytes() == b"prior"
+    else:
+        assert not target.exists()
+
+
+def test_vtk_preserves_flat_point_order(field_case, monkeypatch, tmp_path):
+    grid, state, _ = field_case
+    points = state.ez.ravel(order="F")
+    monkeypatch.setattr(visual, "_pyvista", lambda **kwargs: None)
+    path = visual.save_field_vtk(SimpleNamespace(ez=points), grid, str(tmp_path / "flat"),
+                                 components=("ez",))
+    lines = Path(path).read_text().splitlines()
+    start = lines.index("LOOKUP_TABLE default") + 1
+    np.testing.assert_array_equal(np.asarray(lines[start:], dtype=float), points)

@@ -59,6 +59,9 @@ SITES = {
         'rfx/model/thin_conductors.py:372: literal warning severity', 'dc_film_area'),
     'realization': Site('rfx/model/realization_verdict.py', 'deliver_findings', 1, 'run (model admission)',
         'rfx/model/realization_verdict.py:384 deliver_findings forwards the judge at :154 and sheet-size findings from rfx/preflight/pec_geometry.py:1103,1467 through realization_verdict.py:348 and rfx/model/conductors.py:290; all warning or error', 'realization'),
+    'volume_sheet': Site('rfx/preflight/volume_sheet.py', 'warn_volume_sheet_edge_mismatch', 1,
+        'preflight', 'Coincident drawn spans with different realized edges are a warning',
+        'volume_sheet_edge_mismatch'),
     'line_stub': Site('rfx/preflight/line_stub.py', '_warn_uninspectable', 1, 'require_no_resonant_line_stub',
         'rfx/preflight/line_stub.py:340: diagnostic msl.line_stub_inspection_unavailable is warning',
         'line_stub_inspection_unavailable'),
@@ -164,6 +167,14 @@ def capture_other(name, monkeypatch):
         elif name == 'realization':
             from tests.contracts.test_realization_one_rule import scene
             scene('pec_box', 'uniform_run').run(n_steps=1, skip_preflight=True, compute_s_params=False)
+        elif name == 'volume_sheet':
+            from rfx import Box
+            sim = Simulation(10e9, (.020, .020, .010), dx=.001,
+                             boundary='pec', snap='declared')
+            sim.add(Box((.0042, .0042, .002), (.0118, .0118, .005)), material='pec')
+            sim.add_thin_conductor(Box((.0042, .0042, .005), (.0118, .0118, .005)))
+            sim.add_source((.002, .002, .007), component='ex', amplitude_kind='current')
+            sim.run(n_steps=1, compute_s_params=False)
         elif name == 'line_stub':
             from tests.contracts.test_line_stub_admission_order import uninspectable
             from rfx.preflight.line_stub import require_no_resonant_line_stub
@@ -457,6 +468,7 @@ CENSUS_ALLOWANCES = (
     ('rfx/preflight/waveguide.py', '_check_waveguide_port_aperture_snap', 2, 'config checks collected by _impl.py:85'),
     ('rfx/preflight/waveguide.py', '_emit_waveguide_port_cutoff_findings', 4, 'config checks collected by _impl.py:85'),
     ('rfx/sparams/coax.py', 'compute_coax_msl_transition', 2, 'sheet findings collected at :1256 before the gate'),
+    ('rfx/_edge_floor.py', 'build_with_floor', 1, 'ConfigurationWarning for a displaced sheet edge during mesh construction'),
     ('rfx/_host_limits.py', 'check_map_count', 1, 'non-preflight runtime warning'),
     ('rfx/_minimize.py', '_RecordingMMA.tell', 1, 'non-preflight runtime warning'),
     ('rfx/_minimize.py', 'minimize', 1, 'non-preflight runtime warning'),
@@ -508,12 +520,11 @@ CENSUS_ALLOWANCES = (
     ('rfx/measurement/sparam_advisories.py', '_warn_if_sigma_max_excess', 1, 'non-preflight runtime warning'),
     ('rfx/measurement/sparam_advisories.py', '_warn_if_passivity_projected', 1, 'non-preflight runtime warning'),
     ('rfx/measurement/sparam_advisories.py', '_warn_if_nonpassive_smatrix', 3, 'non-preflight runtime warning'),
-    ('rfx/measurement/sparam_advisories.py', '_warn_junction_cpml_thickness', 1, 'non-preflight runtime warning'),
     ('rfx/measurement/sparam_advisories.py', '_warn_ntff_box_dropped', 1, 'non-preflight runtime warning'),
     ('rfx/measurement/sparam_advisories.py', '_warn_thin_absorber_vs_guide_wavelength', 1, 'non-preflight runtime warning'),
     ('rfx/measurement/waveguide_power.py', 'warn_power_waves.emit', 1, 'non-preflight runtime warning'),
     ('rfx/measurement/waveguide_power.py', 'warn_power_waves', 1, 'non-preflight runtime warning'),
-    ('rfx/mesh_edges.py', 'edge_aware_profiles', 1, 'non-preflight runtime warning'),
+    ('rfx/mesh_edges.py', 'edge_aware_profiles', 2, 'ConfigurationWarning for a coincident face with and without a cell floor'),
     ('rfx/microstrip.py', 'microstrip_width', 1, 'non-preflight runtime warning'),
     ('rfx/model/conductors.py', 'release_port_occupancy', 1, 'non-preflight runtime warning'),
     ('rfx/model/dispersive_poles.py', '_report_pole_underflow', 1, 'non-preflight runtime warning'),

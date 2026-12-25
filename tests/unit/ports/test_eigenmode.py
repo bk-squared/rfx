@@ -85,43 +85,25 @@ class TestEigenmodeTE10ProfileShape:
 
         fc = mode.f_cutoff
         above_cutoff = FREQS > fc * 1.1
-        if np.any(above_cutoff):
-            beta_above = mode.beta[above_cutoff]
-            assert np.all(np.imag(beta_above) < 1e-10), (
-                "Beta should be real above cutoff"
-            )
-            assert np.all(np.real(beta_above) > 0), (
-                "Beta should be positive above cutoff"
-            )
-
-
-class TestEigenmodePartiallyFilled:
-    """Partially dielectric-filled waveguide."""
-
-    def test_eigenmode_partially_filled(self):
-        """Half-filled (eps_r=4 left, eps_r=1 right): cutoff between bounds."""
-        ny = max(1, int(round(A / DX)))
-        nz = max(1, int(round(B / DX)))
-
-        eps_cross = np.ones((ny, nz), dtype=np.float64)
-        eps_cross[:ny // 2, :] = 4.0
-
-        modes_partial = solve_waveguide_modes(
-            A, B, DX, FREQS, n_modes=1, eps_cross=eps_cross
+        assert np.any(above_cutoff)
+        beta_above = mode.beta[above_cutoff]
+        assert np.all(np.abs(np.imag(beta_above)) < 1e-10), (
+            "Beta should be real above cutoff"
         )
-        assert len(modes_partial) >= 1
-        fc_partial = modes_partial[0].f_cutoff
-
-        fc_vacuum = cutoff_frequency(A, B, 1, 0)
-
-        fc_full_diel = fc_vacuum / np.sqrt(4.0)
-
-        assert fc_partial < fc_vacuum, (
-            f"Partial fill cutoff {fc_partial:.6e} should be < vacuum {fc_vacuum:.6e}"
+        assert np.all(np.real(beta_above) > 0), (
+            "Beta should be positive above cutoff"
         )
-        assert fc_partial > fc_full_diel, (
-            f"Partial fill cutoff {fc_partial:.6e} should be > full dielectric {fc_full_diel:.6e}"
-        )
+
+
+@pytest.mark.parametrize("name,reason", [
+    ("eps_cross", "dielectric interface"),
+    ("mu_cross", "varying permeability"),
+])
+def test_eigenmode_partially_filled(name, reason):
+    material = np.ones((round(A / DX), round(B / DX)))
+    material[:material.shape[0] // 2] = 4.0
+    with pytest.raises(ValueError, match=f"{name}.*{reason}"):
+        solve_waveguide_modes(A, B, DX, FREQS, **{name: material})
 
 
 class TestEigenmodeTM11:
@@ -156,7 +138,6 @@ class TestEigenmodeTM11:
 def test_eigenmode_solver_failure(monkeypatch, family, fail_call, k, error_type):
     ny, nz = round(A / DX), round(B / DX)
     eps_cross = np.ones((ny, nz))
-    eps_cross[:ny // 2, :] = 4.0
     if error_type is ArpackNoConvergence:
         error = error_type("forced", eigenvalues=np.array([]),
                            eigenvectors=np.zeros((ny * nz, 0)))

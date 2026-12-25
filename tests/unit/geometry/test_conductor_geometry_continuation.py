@@ -398,3 +398,23 @@ def test_traced_grid_nodes_use_concrete_profile_edges(axis, side, device_array):
     coords = centres_from_nonuniform_grid(grid)
     np.testing.assert_array_equal(traced(getattr(grid, field)),
                                   solved.mask_on_coords(coords.x, coords.y, coords.z))
+
+
+@pytest.mark.parametrize('periodic', [False, True])
+def test_dc_film_continuation_uses_declared_cell_footprint(periodic):
+    from rfx.boundaries.spec import BoundarySpec
+    from rfx.geometry.rasterize_grid import coords_from_uniform_grid
+    from rfx.geometry.smoothing import _declared_conductor_lattice
+
+    boundary = BoundarySpec(x='cpml', y='periodic' if periodic else 'pec', z='pec')
+    sim = Simulation(20e9, (.008, .010, .008), dx=.001, cpml_layers=2, boundary=boundary)
+    ylo, yhi = ((.008, .012) if periodic else (.003, .007))
+    shape = Box((0., ylo, .004), (.004, yhi, .004))
+    sim.add_thin_conductor(shape, sigma_bulk=1e3, thickness=1e-4)
+    grid = sim._build_grid()
+    lattice = _declared_conductor_lattice(sim, grid, shape, coords_from_uniform_grid(grid))
+    actual = np.asarray(lattice[0][0])
+    expected = np.zeros(grid.shape, dtype=bool)
+    rows = [0, 1, 8, 9] if periodic else [3, 4, 5, 6]
+    expected[grid.pad_x_lo:grid.pad_x_lo + 4, rows, 4] = True
+    np.testing.assert_array_equal(actual, expected)

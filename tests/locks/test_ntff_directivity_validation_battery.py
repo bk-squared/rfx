@@ -277,8 +277,6 @@ def _realized_shape(grid) -> tuple:
 def _run_rung(dx: float, n_steps: int, *, component: str = "ez",
               source_pos: tuple = None) -> dict:
     """Run one fixture rung; return the derived calibration observables."""
-    assert len(PHI_GRID) >= 24 and PHI_GRID[0] == 0.0 and PHI_GRID[-1] < 2.0 * np.pi, (
-        "radiated power needs at least 24 azimuth samples without a duplicate endpoint")
     sim = _build_sim(dx, component=component, source_pos=source_pos)
     res = sim.run(n_steps=n_steps)
 

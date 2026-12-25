@@ -14,6 +14,7 @@ from datetime import datetime, timezone
 import contextlib
 import hashlib
 import importlib.metadata
+import inspect
 import io
 import json
 import platform
@@ -272,10 +273,16 @@ def _material_summary(material: Any) -> dict[str, Any]:
 
 
 def _bbox(shape: Any) -> list[list[Any]] | None:
-    if not hasattr(shape, "bounding_box"):
-        return None
     try:
-        lo, hi = shape.bounding_box()
+        read_bounds = shape.bounding_box
+    except AttributeError as exc:
+        try:
+            inspect.getattr_static(shape, "bounding_box")
+        except AttributeError:
+            return None
+        return [["error", str(exc)]]
+    try:
+        lo, hi = read_bounds()
         return [_jsonable(lo, array_values=True), _jsonable(hi, array_values=True)]
     except (TimeoutError,): raise
     except Exception as exc:  # noqa: BLE001
@@ -332,8 +339,8 @@ def build_scene_artifact(sim: Any, *, include_private: bool = False) -> dict[str
     dumping large arrays or arbitrary private object state by default.
     """
 
-    from rfx.model.wall_loss import refuse_wall_loss
-    refuse_wall_loss(sim, "scene artifact export")
+    from rfx._declarations import refuse_unexported
+    refuse_unexported(sim, "scene artifact export")
     simulation = _simulation_summary(sim)
     materials = {
         str(name): _material_summary(material)

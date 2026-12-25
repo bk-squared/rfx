@@ -11,7 +11,9 @@ Tests:
 The additional 509 steps keep the oblique snapshot about 3.7 tau after the Bloch pulse peak at 5 tau.
 """
 
+import jax
 import jax.numpy as jnp
+import numpy as np
 import pytest
 from rfx.sources.tfsf import (
     init_tfsf,
@@ -229,3 +231,91 @@ class TestObliqueTFSFCoverage:
         assert cfg.electric_component == "ey"
         assert cfg.magnetic_component == "hz"
         assert cfg.n2y == 80
+
+
+@pytest.mark.parametrize('direction', ['+x', '-x'])
+def test_normal_incidence_pulse_propagation_direction(direction):
+    c = 299792458.0
+    dx, f0 = 1e-3, 20e9
+    dt = 0.5 * dx / c
+    shape = (80, 3, 3)
+    probes = (22, 58)
+    with jax.default_device(jax.devices('cpu')[0]):
+        cfg, incident = init_tfsf(
+            shape[0], dx, dt, ny=shape[1], nz=shape[2], cpml_layers=4,
+            tfsf_margin=3, f0=f0, bandwidth=0.5, polarization='ey',
+            direction=direction, angle_deg=0.0, waveform='modulated_gaussian',
+            dtype='float32',
+        )
+        assert cfg.x_lo < probes[0] < probes[1] < cfg.x_hi
+        materials = init_materials(shape)
+        state = init_state(shape)
+
+        def step(carry, n):
+            state, incident = carry
+            state = update_h(state, materials, dt, dx, periodic=(False, True, True),
+                             high_wall=(False, False, False))
+            state = apply_tfsf_h(state, cfg, incident, dx, dt)
+            incident = update_tfsf_1d_h(cfg, incident, dx, dt)
+            state = update_e(state, materials, dt, dx, periodic=(False, True, True),
+                             high_wall=(False, False, False))
+            state = apply_tfsf_e(state, cfg, incident, dx, dt)
+            incident = update_tfsf_1d_e(cfg, incident, dx, dt, n * dt)
+            return (state, incident), state.ey[jnp.array(probes), 1, 1]
+
+        _, traces = jax.lax.scan(step, (state, incident), jnp.arange(220))
+        traces = np.asarray(traces)
+
+    peak_steps = np.argmax(np.abs(traces), axis=0)
+    upstream, downstream = (0, 1) if direction == '+x' else (1, 0)
+    transit_time = (probes[1] - probes[0]) * dx / c
+    assert np.min(np.max(np.abs(traces), axis=0)) > 1e-4
+    assert peak_steps[downstream] > peak_steps[upstream]
+    assert (peak_steps[downstream] - peak_steps[upstream]) * dt >= transit_time - 1 / f0
+
+
+def test_normal_incidence_face_corrections():
+    from rfx.core.yee import EPS_0, MU_0, init_state
+    from rfx.stepping.tfsf import apply_tfsf_e, apply_tfsf_h
+
+    dx, dt = 1e-3, 1e-12
+    cfg, incident = init_tfsf(32, dx, dt, cpml_layers=4, tfsf_margin=3,
+                              dtype='float32')
+    incident = incident._replace(e1d=jnp.ones_like(incident.e1d),
+                                 h1d=jnp.ones_like(incident.h1d))
+    state = init_state((32, 2, 2))
+    electric = np.asarray(apply_tfsf_e(state, cfg, incident, dx, dt).ez)[:, 0, 0]
+    magnetic = np.asarray(apply_tfsf_h(state, cfg, incident, dx, dt).hy)[:, 0, 0]
+    expected_e = np.zeros(32)
+    expected_h = np.zeros(32)
+    expected_e[[7, 25]] = [-dt / (EPS_0 * dx), dt / (EPS_0 * dx)]
+    expected_h[[6, 24]] = [-dt / (MU_0 * dx), dt / (MU_0 * dx)]
+    np.testing.assert_allclose(electric, expected_e, rtol=1e-6, atol=0)
+    np.testing.assert_allclose(magnetic, expected_h, rtol=1e-6, atol=0)
+
+
+def test_normal_incidence_graded_face_widths():
+    cells = np.full(32, 1e-3)
+    cells[6:9] = [1.1e-3, 1.2e-3, 1.3e-3]
+    cells[24:27] = [1.4e-3, 1.5e-3, 1.6e-3]
+    cfg, _ = init_tfsf(32, 1e-3, 1e-12, cpml_layers=4, tfsf_margin=3,
+                       x_cells=cells, dtype='float32')
+    np.testing.assert_allclose(cfg.e_face_widths, (1.15e-3, 1.45e-3))
+    np.testing.assert_allclose(cfg.h_face_widths, (1.1e-3, 1.4e-3))
+
+
+@pytest.mark.parametrize('direction,sign', [('+x', 1), ('-x', -1)])
+@pytest.mark.parametrize('angle', [-30., 30.])
+@pytest.mark.parametrize('polarization,axis', [('ez', 1), ('ey', 2)])
+def test_oblique_bloch_phase_from_incidence(direction, sign, angle, polarization, axis):
+    from rfx.core.yee import EPS_0, MU_0
+
+    dx, dt, f0 = 1e-3, 1e-12, 5e9
+    cfg, _ = init_tfsf(32, dx, dt, ny=6, nz=8, cpml_layers=4,
+                       tfsf_margin=3, f0=f0, polarization=polarization,
+                       direction=direction, angle_deg=angle, dtype='float32')
+    phase = bloch_phase_tuple(cfg, dx)
+    wave_number = 2 * np.pi * f0 * np.sqrt(EPS_0 * MU_0)
+    expected = np.exp(1j * sign * wave_number * np.sin(np.deg2rad(angle)) * dx)
+    np.testing.assert_allclose(phase[axis], expected, rtol=1e-6, atol=1e-7)
+    assert all(phase[i] == 1 for i in range(3) if i != axis)

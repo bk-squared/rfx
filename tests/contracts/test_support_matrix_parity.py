@@ -87,9 +87,9 @@ review ran into before landing):
   keeps the original whole-entry behavior (still correct for a lane with
   only one status-bearing sub-API).
 - The section map (json ``primitive`` -> .md "## " header) is explicit and
-  asserted complete in both directions for the lanes it covers. Lanes not
-  yet mapped must be named in ``UNMAPPED_LANES_TODO``; a new json primitive
-  in neither dict fails ``test_lane_map_is_complete_in_both_directions``
+  asserted complete in both directions for the lanes it covers. Sources and
+  observables are named in ``NON_PORT_PRIMITIVES``; a new json primitive
+  in neither fails ``test_lane_map_is_complete_in_both_directions``
   loudly instead of silently escaping the gate.
 
 - The "## API summary" table is a THIRD in-file copy of the same per-lane
@@ -133,8 +133,9 @@ import pytest
 
 pytestmark = pytest.mark.docs_consistency
 
-MATRIX_JSON_PATH = Path("docs/guides/sparameter_support_matrix.json")
-MATRIX_MD_PATH = Path("docs/guides/support_matrix.md")
+ROOT = Path(__file__).resolve().parents[2]
+MATRIX_JSON_PATH = ROOT / "docs/guides/sparameter_support_matrix.json"
+MATRIX_MD_PATH = ROOT / "docs/guides/support_matrix.md"
 
 
 
@@ -151,14 +152,11 @@ LANE_SECTION_MAP: dict[str, str] = {
         "### Mixed port families — experimental",
 }
 
-UNMAPPED_LANES_TODO: dict[str, str] = {
-    "add_source(...) / add_polarized_source(...)":
-        "not_a_port family: numeric_metrics carries no numeric tokens (issue #586 kept it deferred)",
-    "add_tfsf_source(...)":
-        "not_a_port family: numeric_metrics carries no numeric tokens (issue #586 kept it deferred)",
-    "add_probe(...) / add_dft_plane_probe(...) / add_flux_monitor(...)":
-        "not_a_port family: numeric_metrics carries no numeric tokens (issue #586 kept it deferred)",
-}
+NON_PORT_PRIMITIVES: frozenset[str] = frozenset({
+    "add_source(...) / add_polarized_source(...)",
+    "add_tfsf_source(...)",
+    "add_probe(...) / add_dft_plane_probe(...) / add_flux_monitor(...)",
+})
 
 NUMBER_FREE_LANES: frozenset[str] = frozenset({
     "add_floquet_port(...)",
@@ -483,13 +481,13 @@ def matrix_md_sections() -> dict[str, str]:
 
 def test_lane_map_is_complete_in_both_directions(matrix_json_by_primitive):
     """Every json port_families primitive must be either actively checked
-    (LANE_SECTION_MAP) or explicitly deferred (UNMAPPED_LANES_TODO). A new
-    primitive in neither dict fails here loudly instead of silently escaping
-    the parity gate (issue #554).
-    The not-a-port families stay deferred because their numeric_metrics value carries no numeric token to check."""
+    (LANE_SECTION_MAP) or a source or observable (NON_PORT_PRIMITIVES), which
+    has no S-parameter section and no gradient claim of its own
+    (ad_traceable 'not_applicable'). A new primitive in neither fails here
+    instead of silently escaping the parity gate."""
     json_primitives = set(matrix_json_by_primitive)
     mapped = set(LANE_SECTION_MAP)
-    todo = set(UNMAPPED_LANES_TODO)
+    todo = set(NON_PORT_PRIMITIVES)
 
     overlap = mapped & todo
     assert not overlap, f"primitive(s) listed as BOTH mapped and TODO: {overlap}"
@@ -498,14 +496,17 @@ def test_lane_map_is_complete_in_both_directions(matrix_json_by_primitive):
     missing = json_primitives - accounted_for
     assert not missing, (
         "json port_families primitive(s) not present in LANE_SECTION_MAP or "
-        f"UNMAPPED_LANES_TODO -- add a mapping or a named TODO: {sorted(missing)}"
+        f"NON_PORT_PRIMITIVES -- add a mapping: {sorted(missing)}"
     )
 
     stale = accounted_for - json_primitives
     assert not stale, (
-        "LANE_SECTION_MAP/UNMAPPED_LANES_TODO reference primitive(s) no "
+        "LANE_SECTION_MAP/NON_PORT_PRIMITIVES reference primitive(s) no "
         f"longer present in the json: {sorted(stale)}"
     )
+    claims = {p: matrix_json_by_primitive[p].get("ad_traceable") for p in todo & json_primitives}
+    assert all(value == "not_applicable" for value in claims.values()), (
+        f"a non-port primitive carries a gradient claim; map it to a section: {claims}")
 
 
 @pytest.mark.docs_consistency
@@ -735,17 +736,23 @@ def test_api_summary_status_cell_agrees_with_section_status(
     )
 
 
-@pytest.mark.parametrize("primitive,header", sorted(LANE_SECTION_MAP.items()))
-@pytest.mark.docs_consistency
-def test_ad_traceable_no_is_not_overclaimed_in_markdown(
-    primitive, header, matrix_json_by_primitive, matrix_md_sections
-):
-    """If the json says ad_traceable: 'no' for a lane, its mapped .md section
-    must not carry an unqualified differentiability overclaim."""
-    entry = matrix_json_by_primitive[primitive]
-    if entry.get("ad_traceable") != "no":
-        pytest.skip(f"{primitive}: ad_traceable != 'no', overclaim check not applicable")
+NOT_TRACEABLE_LANES = sorted(
+    (entry["primitive"], LANE_SECTION_MAP[entry["primitive"]])
+    for entry in json.loads(MATRIX_JSON_PATH.read_text())["port_families"]
+    if entry.get("ad_traceable") == "no" and entry["primitive"] in LANE_SECTION_MAP)
 
+
+@pytest.mark.docs_consistency
+def test_some_lane_is_marked_not_traceable():
+    """The overclaim check below has lanes to read."""
+    assert NOT_TRACEABLE_LANES
+
+
+@pytest.mark.parametrize("primitive,header", NOT_TRACEABLE_LANES)
+@pytest.mark.docs_consistency
+def test_ad_traceable_no_is_not_overclaimed_in_markdown(primitive, header, matrix_md_sections):
+    """A lane the json marks ad_traceable 'no' carries no unqualified
+    differentiability claim in its .md section."""
     md_text = matrix_md_sections[header].lower()
     hits = [phrase for phrase in _OVERCLAIM_PHRASES if phrase in md_text]
     assert not hits, (

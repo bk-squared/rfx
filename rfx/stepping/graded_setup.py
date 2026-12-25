@@ -5,6 +5,7 @@ from __future__ import annotations
 from functools import partial
 from typing import Any, NamedTuple
 
+import jax
 import jax.numpy as jnp
 
 from rfx.measurement.accumulators import plane_carry, flux_carry
@@ -19,6 +20,7 @@ from rfx.measurement import (
 from rfx.model import graded_conductor_masks, with_graded_edge_keep
 from rfx.model.graded_grid import NonUniformGrid
 from rfx.model.source_coefficients import drive_table
+from rfx.model.terminal_readback import active_terminal_preparation
 
 
 def _waveguide_port_axis_metrics(grid, cfg):
@@ -87,11 +89,25 @@ def _waveguide_port_axis_metrics(grid, cfg):
     return float(cells[h_plane]), float(duals[e_plane])
 
 
-def _curl_h_nu(state, inv_dx, inv_dy, inv_dz, *, boundary=None, frame=None, owned=None):
+def _curl_h_nu(state, inv_dx, inv_dy, inv_dz, *, boundary=None, frame=None, owned=None,
+               wide_lorentz_drive=False):
     """ADE adapter to the shared graded E-update curl (no dtype change)."""
     from rfx.core.yee import curl_h_nu
     return curl_h_nu(state.hx, state.hy, state.hz, inv_dx, inv_dy, inv_dz,
-                     boundary=boundary, frame=frame, owned=owned)
+                     boundary=boundary, frame=frame, owned=owned,
+                     wide_lorentz_drive=wide_lorentz_drive)
+
+
+def _polarization_alpha(coeffs, p):
+    """Keep a weak Debye decay at the precision of its graded update.
+
+    Slab placement can strengthen a weak float64 alpha. The coupling
+    (1 - alpha) / gamma was built before placement, so an explicitly
+    wide alpha already has wide cc. Keep that precision and wide P.
+    """
+    if p.dtype == jnp.float32 and coeffs.cc[0].dtype == jnp.float32:
+        return coeffs.alpha.astype(p.dtype)
+    return coeffs.alpha
 
 
 def _update_e_nu_dispersive(
@@ -132,10 +148,16 @@ def _update_e_nu_dispersive(
         polarisation update uses pre-exchange E values.  See the ADE
         Ordering Contract documented in ``run_nonuniform_distributed``.
     """
-    from rfx.materials.debye import DebyeState
+    from rfx.materials.debye import DebyeState, debye_e_component, per_component
     from rfx.materials.lorentz import LorentzState
 
-    curl_x, curl_y, curl_z = _curl_h_nu(state, inv_dx, inv_dy, inv_dz, boundary=boundary, frame=frame, owned=owned)
+    wide_lorentz_drive = (
+        lorentz is not None and debye is None and state.ez.dtype == jnp.float32
+        and per_component(lorentz[0].c, "c")[2].dtype == jnp.float64
+    )
+    curl_x, curl_y, curl_z = _curl_h_nu(
+        state, inv_dx, inv_dy, inv_dz, boundary=boundary, frame=frame, owned=owned,
+        wide_lorentz_drive=wide_lorentz_drive)
     if e_old is not None:
         ex_old, ey_old, ez_old = e_old
     else:
@@ -143,7 +165,6 @@ def _update_e_nu_dispersive(
 
     _fdtype = state.ex.dtype
 
-    from rfx.materials.debye import debye_e_component, per_component
     from rfx.materials.lorentz import (
         lorentz_e_component, lorentz_p_component, mixed_e_component_coeffs,
     )
@@ -154,6 +175,7 @@ def _update_e_nu_dispersive(
         debye_coeffs, debye_state = debye
         _pdtype = jnp.promote_types(debye_state.px.dtype, _fdtype)
         p_d = (debye_state.px, debye_state.py, debye_state.pz)
+        debye_coeffs = debye_coeffs._replace(alpha=_polarization_alpha(debye_coeffs, debye_state.px))
         out = [debye_e_component(debye_coeffs, c, e_old3[c], curls[c], p_d[c],
                                  _fdtype, _pdtype) for c in range(3)]
         (ex_new, px_new), (ey_new, py_new), (ez_new, pz_new) = out
@@ -330,9 +352,9 @@ def _build_nu_scan(
     aniso_eps = tensor.eps if tensor is not None else None
     from rfx.sources.wire_radius import require_radius_update
     require_radius_update(
-        materials, lane="non-uniform Yee with tensor or design-box updates",
+        materials, lane="non-uniform Yee with design-box updates",
         debye=debye, lorentz=lorentz,
-        unsupported=(aniso_eps is not None or design_box is not None))
+        unsupported=design_box is not None)
     sources = sources or []
     if _realized.ACTIVE is not None:
         _realized.sources(grid, materials, sources, "graded.sources")
@@ -354,7 +376,6 @@ def _build_nu_scan(
     use_lumped_rlc = len(rlc_metas) > 0
     runner_ntff, runner_moments = ntff_box, current_moments
     if measurement is not None:
-        import jax
         from rfx.measurement.accumulators import (
             plan_monitor_objects, validate_monitor_presence, validate_monitor_carries,
         )
@@ -405,6 +426,18 @@ def _build_nu_scan(
         sheet_coeffs = sheet_update_coeffs(
             sheet_impedance.sigma_sheet, materials, dt)
 
+    _terminal_preparation = active_terminal_preparation()
+    if _terminal_preparation is not None:
+        element_edges = tuple((i, m.component, (int(m.i), int(m.j), int(m.k)))
+                              for i, m in enumerate(rlc_metas)) if pinned_sheet_layout else ()
+        materials = with_graded_edge_keep(materials, pec_occupancy, pinned_sheet_layout,
+            grid=grid, sources=sources, waveguide_ports=waveguide_ports,
+            dtype=field_dtype or jnp.float32, sheet_edge_masks=pec_static_edge_masks,
+            periodic=tuple(a in grid.periodic_axes for a in "xyz"), cells=pec_mask,
+            sheets=pec_sheets, wires=pec_wires, element_edges=element_edges)
+        from rfx.model.pole_stability import refuse_subluminal_cells
+        refuse_subluminal_cells(materials, grid, step_grid.dt, design_box=design_box)
+        _terminal_preparation.complete(grid, materials, pec_edge_masks, _pec_faces_frozen)
     state = init_state((grid.nx, grid.ny, grid.nz), field_dtype=field_dtype)
     src_meta = [(s[0], s[1], s[2], s[3]) for s in sources]
     element_edges = tuple((i, m.component, (int(m.i), int(m.j), int(m.k)))
@@ -468,6 +501,8 @@ def _build_nu_scan(
         carry_init["lorentz"] = lorentz_state
 
     sp_freqs, wp_meta, use_wire_ports = graded_accumulators(wire_ports, grid, s_param_freqs, carry_init)
+    if 'wire_sparams' in carry_init:
+        carry_init['_graded_sparam_comp'] = jax.tree.map(jnp.zeros_like, carry_init['wire_sparams'])
 
     if use_dft_planes:
         carry_init["dft_planes"] = plane_carry(dft_planes)
@@ -561,14 +596,12 @@ def _build_nu_scan(
         "design_box_coeffs": design_box_coeffs,
     }
     if use_waveguide_ports:
-        import jax
         from rfx.measurement.waveguide_records import compile_waveguide_table
         with jax.ensure_compile_time_eval():
             invariants['waveguide_table'] = compile_waveguide_table(
                 grid, waveguide_meta, measurement=measurement, dtype=state.ex.dtype)
     plan_owners = None
     if measurement is not None:
-        import jax
         from rfx.measurement.projector import plan_tables
         from rfx.measurement.accumulators import plan_accumulator_meta
         with jax.ensure_compile_time_eval():

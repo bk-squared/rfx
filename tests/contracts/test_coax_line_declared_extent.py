@@ -76,17 +76,16 @@ def test_coax_line_fills_its_declared_range(monkeypatch, lane, rung):
             return sim.compute_coax_msl_transition(**instrument_kwargs(1))
     else:
         dx = (coaxial_port.SMA_OUTER_RADIUS - coaxial_port.SMA_PIN_RADIUS) / rung
-        sim = Simulation(freq_max=40e9, domain=(0.008, 0.008, 0.020),
+        sim = Simulation(freq_max=20e9, domain=(0.008, 0.008, 0.080),
                          boundary="cpml", dx=dx)
         sim.add_coaxial_port((0.004, 0.004, 0.010), face="top", pin_length=5e-3)
         if lane == "reflection":
             def call():
                 return sim.compute_coaxial_line_reflection(
-                    termination="open", n_steps=1, freqs=np.array([8e9]), probe_count=3)
+                    termination="open", n_steps=1, freqs=np.array([8e9]), probe_count=12)
         else:
             def call():
                 return sim.compute_coaxial_two_port(
-                    n_steps=1, freqs=np.array([8e9]), probe_count=3,
-                    probe_start_cells=4, probe_spacing_cells=2)
+                    n_steps=1, freqs=np.array([8e9]), probe_count=12)
     with pytest.raises(_Stamped):
         call()

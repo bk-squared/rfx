@@ -24,11 +24,9 @@ def sphere_sim(graded=False, radius=.0023, *, debye=False, chi3=0.0, solver="yee
     return sim
 
 
-@pytest.mark.parametrize("graded", [False, True], ids=["uniform", "graded"])
-@pytest.mark.parametrize("smoothing", [True, "kottke_pec"])
+@pytest.mark.parametrize("smoothing,graded", [(True, False), ("kottke_pec", False), (True, True)],
+                         ids=["True-uniform", "kottke_pec-uniform", "True-graded"])
 def test_smoothed_forward_matches_run_and_changes_fields(graded, smoothing):
-    if graded and smoothing == "kottke_pec":
-        pytest.skip("Stage 2 is refused on graded meshes")
     kwargs = dict(n_steps=40, skip_preflight=True, subpixel_smoothing=smoothing)
     expected = np.asarray(sphere_sim(graded).run(**kwargs).time_series)
     actual = np.asarray(sphere_sim(graded).forward(checkpoint=False, **kwargs).time_series)
@@ -164,6 +162,15 @@ def test_kerr_smoothing_refusal_matches_run():
                 n_steps=10, subpixel_smoothing=True, skip_preflight=True)
         messages.append(str(info.value))
     assert messages[0] == messages[1]
+
+
+@pytest.mark.parametrize("entry", ["run", "forward"])
+@pytest.mark.parametrize("given,same", [(None, False), (0, False), (np.False_, False), (1, True), (np.True_, True)],
+                         ids=["None", "0", "np.False_", "1", "np.True_"])
+def test_graded_mesh_reads_off_and_on_by_truth(entry, given, same):
+    given, same = (np.asarray(getattr(sphere_sim(True), entry)(
+        n_steps=20, skip_preflight=True, subpixel_smoothing=mode).time_series) for mode in (given, same))
+    np.testing.assert_array_equal(given, same)
 
 
 def test_graded_stage2_refusal_matches_run():

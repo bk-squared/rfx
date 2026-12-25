@@ -36,6 +36,7 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
+from types import SimpleNamespace
 
 import numpy as np
 import pytest
@@ -566,6 +567,30 @@ def test_ad_memory_compiled_certificate_budget_boundary_and_estimate_framing():
     assert over_budget.to_dict()["status_reason"] == over_budget.status_reason
 
 
+@pytest.mark.parametrize("introspection", [False, True], ids=["signature", "compiled"])
+@pytest.mark.parametrize("operation", ["iterate", "integer"])
+def test_compiled_certificate_propagates_shape_timeout(introspection, operation):
+    timeout = TimeoutError("dimension read interrupted")
+
+    class Interrupted:
+        def __iter__(self):
+            raise timeout
+
+        def __int__(self):
+            raise timeout
+
+    class Array:
+        dtype = "float32"
+        shape = Interrupted() if operation == "iterate" else (Interrupted(), 3)
+
+    signature = {"eps_r": Array()}
+    compiled = _FakeCompiled(scope={"input_signature": signature} if introspection else None)
+    kwargs = _certificate_kwargs() if introspection else _certificate_kwargs(input_signature=signature)
+    with pytest.raises(TimeoutError) as error:
+        _uniform_sim().ad_memory_compiled_certificate(compiled, **kwargs)
+    assert error.value is timeout
+
+
 def test_ad_memory_compiled_certificate_summarizes_array_signature_inputs():
     sim = _uniform_sim()
     report = sim.ad_memory_compiled_certificate(
@@ -598,6 +623,40 @@ def test_ad_memory_compiled_certificate_summarizes_array_signature_inputs():
     }
     assert scope["static_signature"]["mode"] == "toy"
     assert scope["input_signature"]["eps_r"] != np.ones((2, 3), dtype=np.float32).tolist()
+
+
+@pytest.mark.parametrize("entry", ["preflight", "certificate"])
+@pytest.mark.parametrize("wrapper", ["direct", "to_dict", "tolist"])
+def test_memory_context_preserves_serializer_timeout(entry, wrapper):
+    sim = _uniform_sim()
+    timeout = TimeoutError("context read")
+
+    def interrupted():
+        raise timeout
+
+    value = SimpleNamespace(to_json=interrupted)
+    if wrapper == "to_dict":
+        value = SimpleNamespace(to_dict=lambda child=value: {"child": child})
+    elif wrapper == "tolist":
+        value = SimpleNamespace(tolist=lambda child=value: [child])
+    context = {"probe": value}
+    with pytest.raises(TimeoutError) as caught:
+        if entry == "preflight":
+            sim.ad_memory_preflight(120, 1.0, include_mesh_report=False, residual_context=context)
+        else:
+            sim.ad_memory_compiled_certificate(_FakeCompiled(), **_certificate_kwargs(scope_context=context))
+    assert caught.value is timeout
+
+
+def test_memory_context_distinguishes_invalid_json():
+    sim = _uniform_sim()
+    context = {"probe": SimpleNamespace(to_json=lambda: "{")}
+    with pytest.raises(TypeError, match="residual_context.probe") as caught:
+        sim.ad_memory_preflight(120, 1.0, include_mesh_report=False, residual_context=context)
+    assert isinstance(caught.value.__cause__, json.JSONDecodeError)
+    report = sim.ad_memory_compiled_certificate(_FakeCompiled(), **_certificate_kwargs(scope_context=context))
+    assert report.status == "scope_incomplete"
+    assert report.scope_status_reason == "scope_context.probe.to_json() did not return JSON data"
 
 
 def test_ad_memory_compiled_certificate_scope_failures_are_non_certifying():
@@ -662,6 +721,42 @@ def test_ad_memory_compiled_certificate_scope_failures_are_non_certifying():
     )
     assert raising_shape.status == "scope_incomplete"
     assert "shape attribute read raised RuntimeError" in raising_shape.scope_status_reason
+
+
+def test_compiled_certificate_rejects_unreadable_scope_before_fallback():
+    reads = []
+
+    class Compiled(_FakeCompiled):
+        @property
+        def rfx_memory_scope(self):
+            reads.append("primary")
+            raise AttributeError("scope lookup failed")
+
+        @property
+        def scope_metadata(self):
+            reads.append("fallback")
+            return {"n_steps": 120}
+
+    report = _uniform_sim().ad_memory_compiled_certificate(Compiled(), **_certificate_kwargs())
+    assert reads == ["primary"]
+    assert report.status == "scope_mismatch"
+    assert not report.is_valid_certificate
+    assert "rfx_memory_scope" in report.scope_status_reason
+    assert "AttributeError: scope lookup failed" in report.scope_status_reason
+
+
+def test_compiled_certificate_checks_dynamic_scope_after_missing_and_none():
+    class Compiled(_FakeCompiled):
+        _rfx_memory_scope = None
+
+        def __getattr__(self, name):
+            if name == "scope_metadata":
+                return {"n_steps": 121}
+            raise AttributeError(name)
+
+    report = _uniform_sim().ad_memory_compiled_certificate(Compiled(), **_certificate_kwargs())
+    assert report.status == "scope_mismatch"
+    assert "n_steps" in report.scope_status_reason
 
 
 def test_ad_memory_compiled_certificate_fails_closed_without_environment(monkeypatch):
@@ -1899,3 +1994,16 @@ def test_plan_ad_memory_records_warmup_metadata():
     assert baseline.full_ad_fits is False
     assert warm_only.selected_estimate.ad_active_steps == 1_000
     assert warm_only.checkpoint_every is None or warm_only.checkpoint_every < baseline.checkpoint_every
+
+
+def test_static_accounting_float32_fields_and_ntff_faces():
+    sim = _graded_uniform_sim()
+    grid = sim._build_nonuniform_grid()
+    nx, ny, nz = grid.shape
+    sim.add_ntff_box((1e-3, 1e-3, 1e-3), (9e-3, 9e-3, 4e-3), n_freqs=3)
+    accounting = sim._ad_memory_static_accounting()
+    assert accounting['field_bytes'] == nx * ny * nz * 6 * 4
+    assert accounting['material_bytes'] == nx * ny * nz * 6 * 4
+    expected = 2 * (nx * ny + ny * nz + nx * nz) * 3 * 6 * 8
+    assert accounting['ntff_bytes'] == expected
+    assert sim.estimate_ad_memory(n_steps=120).ntff_dft_gb == expected * 1e-9

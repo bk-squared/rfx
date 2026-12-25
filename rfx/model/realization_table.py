@@ -62,6 +62,7 @@ class RealizationRow:
     domain_face_cells_m: tuple = ()
     edge_note: str | None = None
     node_check_inputs: tuple = ()
+    filled_extents_m: tuple | None = None
 
 
 @dataclass(frozen=True)
@@ -93,7 +94,7 @@ class RealizationTable:
 
 
 def _restore_table(rows, lane):
-    # Execution identity is process-local; restored metadata owns no assembly.
+    """Restored metadata has no process-local assembly identity."""
     owner = PreparedRealization(None, None, lane, None)
     return RealizationTable(rows, lane, weakref.ref(owner))
 
@@ -148,7 +149,6 @@ def realization_table(prepared) -> RealizationTable:
                         axes = tuple(_axis(a.axis, (section_bounds[0][i], section_bounds[1][i]),
                                            a.bounds_m, a.cell_size_m) if i < 2 else a
                                      for i, a in enumerate(axes))
-                # Preserve the reporter's analytic-bounds availability contract.
                 try:
                     declared_bounds = tuple(tuple(float(v) for v in side)
                                             for side in declaration.bounding_box())
@@ -171,14 +171,14 @@ def realization_table(prepared) -> RealizationTable:
             normal, _, position = entity.plane
             axes = tuple(_axis(a.axis, a.declared_bounds_m, (position, position), a.cell_size_m)
                          if i == normal else a for i, a in enumerate(axes))
-            model = "cell-centre footprint; node plane"
+            model = "solved sheet edges" if entity.edge_note is not None else "cell-centre footprint; node plane"
         if entity.kind == "sheet":
             model = "solved sheet edges"
         if entity.edge_note is not None:
-            model = ("node span" if entity.edge_note == "edge not measured" else "solved sheet edges")
+            model = "solved sheet edges" if shape != "Box" or entity.edge_note != "edge not measured" else "node span"
         tangent = [a for i, a in enumerate(axes) if entity.plane is not None and i != entity.plane[0]]
         area_cell = float(np.sqrt(np.prod([a.cell_size_m for a in tangent]))) if len(tangent) == 2 else None
-        if (entity.kind in ("sheet", "lossy") and realized is None and len(tangent) == 2
+        if (entity.kind in ("sheet", "lossy") and shape == "Box" and realized is None and len(tangent) == 2
                 and all(a.declared_span_m is not None for a in tangent)):
             comparison = [getattr(a, "comparison_bounds_m", None) or a.declared_bounds_m
                           for i, a in enumerate(entity.axes) if i != entity.plane[0]]
@@ -287,7 +287,6 @@ def bind_table(sim, conductors, *, lane, compact=True):
         reader._geometry, reader._thin_conductors = [], []
     record = (None if table_traced_inputs(sim, conductors.grid) or (not compact and _traced_product(conductors))
               else record_from_conductors(reader, conductors, lane=lane, compact=compact))
-    # With a record, a traced f0 sheet marks only its own row (realization_table).
     inputs = inputs if record is None else ()
     nominal = False
     if record is None and inputs:
@@ -345,7 +344,10 @@ def _refined_rows(table, refinements, sim):
 
 
 def finish_table(sim, conductors, *, lane, realization_options=None):
-    """Complete the existing prepared table with stage-owned rows."""
+    """Complete the existing prepared table with stage-owned rows.
+
+    Reference metrics remain nominal or absent during finalization.
+    """
     record = bind_table(sim, conductors, lane=lane)
     if record is None:
         return None
@@ -353,8 +355,6 @@ def finish_table(sim, conductors, *, lane, realization_options=None):
     object.__setattr__(table, "lane", lane)
     from rfx.model.realization_reference import table_wide
     if table_wide(table.rows):
-        # The reference record already holds nominal values, or no values.
-        # Finalization must not replace them with live traced metrics.
         record = replace(record, lane=lane)
         object.__setattr__(conductors, "_realization_record", record)
         return record

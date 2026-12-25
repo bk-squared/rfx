@@ -259,17 +259,13 @@ class TestSTConversion:
         for _ in range(10):
             s = rng.standard_normal((2, 2)) + 1j * rng.standard_normal((2, 2))
             s[1, 0] = max(abs(s[1, 0]), 0.1) * np.exp(1j * np.angle(s[1, 0]))
-            assert s[1, 0] != 0, (
-                'the planted S21 must be nonzero for T-matrix invertibility'
-            )
             t = _s_to_t(s)
             s_back = _t_to_s(t)
             np.testing.assert_allclose(s_back, s, atol=1e-12)
 
 
 class TestDeembedSeriesImpedance:
-    """Series-element (feed-post) removal — the thru-deembed lane
-    (docs/design_notes/thru_feedpost_deembed_predeclaration.md).
+    """Series-element (feed-post) removal — the thru-deembed lane.
 
     The embed side below is written with INDEPENDENT ABCD arithmetic
     (not the module's own T helpers) so the round-trip is not a
@@ -370,8 +366,7 @@ class TestDeembedSeriesImpedance:
 
 
 class TestDeembedLineSegment:
-    """Two-segment feed-post removal — the thru-deembed attempt-3 lane
-    (docs/design_notes/thru_feedpost_twoseg_predeclaration.md).
+    """Two-segment feed-post removal — the thru-deembed attempt-3 lane.
 
     The embed side is written with INDEPENDENT ABCD arithmetic (not the
     module's own T helpers) so the round-trip is not a tautology.

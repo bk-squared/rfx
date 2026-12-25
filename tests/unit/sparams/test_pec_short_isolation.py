@@ -1,7 +1,6 @@
 """Exact disconnected-network coverage, not reflection-accuracy qualification.
 
-The advisory fixture's old (2.25, 3] power target is retired; see T12 in
-docs/design_notes/931_migration. A full PEC plate separates the Maxwell
+The advisory fixture's old (2.25, 3] power target is retired. A full PEC plate separates the Maxwell
 update into two uncoupled regions. With zero initial fields, the undriven
 region stays exactly zero. This needs neither a fitted tolerance nor decay.
 """

@@ -22,7 +22,7 @@ HELD_FACES = {
     "validation/crossval/06b_msl_notch_filter_uniform.py": [(1, "x-lo"), (1, "x-hi")],
     "validation/crossval/07_sheen_lpf.py": [(1, "x-lo"), (3, "x-hi")],
     "validation/tmtt_paper/msl_stub_notch_tuning.py": [(1, "x-lo"), (1, "x-hi")],
-    "validation/research/multiband_nu/msl_notch_graded.py": [(1, "x-lo"), (1, "x-hi")],
+    "tests/unit/nonuniform/_multiband/msl_notch_graded.py": [(1, "x-lo"), (1, "x-hi")],
 }
 
 

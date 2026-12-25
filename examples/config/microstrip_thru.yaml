@@ -15,11 +15,10 @@
 # pre-#931 rule realized each as a single wall on its LOWER face — so the
 # ground's wall sat 0.5 mm below the substrate it was supposed to bound.
 #
-# The grid is intentionally tiny (~57 x 41 x 29 cells, dx = 0.5 mm) so the
-# whole run finishes in a few seconds on CPU. This is a structural / API
-# smoke example, not a calibrated S-parameter reference. At this coarse mesh
-# the 1 mm substrate is only ~2 cells thick. Refine `dx` for a quantitative
-# run, and lower each port's `radius` to at most 0.2 x the new `dx`.
+# This API smoke example uses a small grid (57 x 41 x 29 cells, dx = 0.5 mm)
+# to keep CPU time short. The 1 mm substrate spans only two cells, so the
+# S-parameters are uncalibrated. For a quantitative run, refine `dx` and
+# lower each port's `radius` to at most 0.2 x the new `dx`.
 #
 # Preflight on this file prints one advisory (checked 2026-11-09): the 35 µm
 # trace is solved with zero thickness (t/h = 3.5 %; the line reads about
@@ -98,9 +97,11 @@ probes:
   - {position: [0.010, 0.006, 0.0025], component: ez}
 
 execution:
-  n_steps: 1200
+  # The second half of each record spans 0.715 ns on this grid. The settling
+  # check needs 0.691 ns (2.05 longest round trips) to see late reflections.
+  n_steps: 1500
   compute_s_params: true
   s_param_freq_start: 2e9
   s_param_freq_end: 10e9
   s_param_n_freqs: 81
-  s_param_n_steps: 1200
+  s_param_n_steps: 1500

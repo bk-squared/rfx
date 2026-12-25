@@ -39,9 +39,7 @@ def msl_source_near_field_standoff_cells(h_sub_m: float, dx_m: float) -> int:
     explicit offsets and method-level ladders that under-provision it.
 
     Derivation (measured on the settled attempt-3 witness run VESSL
-    369367257533; committed dump ``scripts/diagnostics/
-    _coax_msl_transition_settled_run_logs/
-    witnesses_369367257533_attempt3_x64-0_ladders.npz``, reproduced by
+    369367257533; committed ladder dump, reproduced by
     ``tests/unit/sparams/test_msl_ladder_standoff.py::
     test_near_field_decay_length_matches_the_substrate_transverse_resonance``)
     ------------------------------------------------------------------------

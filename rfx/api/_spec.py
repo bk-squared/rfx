@@ -467,14 +467,7 @@ class ADCompiledMemoryCertificate(NamedTuple):
         return json.dumps(self.to_dict(), **options)
 
 
-from rfx.api._result_health import _nonfinite_fields
-
-
-_NONFINITE_CAUSE_HINT = (
-    "the FDTD likely diverged. Common causes: dt above CFL, conformal=True "
-    "at fine dx (a known NaN), "
-    "PEC inside the CPML region, or a sub-cell PEC feature."
-)
+from rfx.api._result_health import _nonfinite_cause, _nonfinite_fields
 
 
 def _warn_if_nonfinite_result(result, *, context: str) -> None:
@@ -488,7 +481,7 @@ def _warn_if_nonfinite_result(result, *, context: str) -> None:
     import warnings as _w
 
     _w.warn(
-        f"[{context}] result contains non-finite values in {detail} — {_NONFINITE_CAUSE_HINT}",
+        f"[{context}] result contains non-finite values in {detail} — {_nonfinite_cause(result)}",
         AccuracyWarning, stacklevel=user_stacklevel(),
     )
 
@@ -524,14 +517,16 @@ class Result(NamedTuple):
         NTFF box specification (needed for ``compute_far_field``).
     dft_planes : dict[str, DFTPlaneProbe] or None
         Frequency-domain plane probes keyed by name.
+    energy_windows : dict or None
+        Weighted stored energy and component losses keyed by observer name.
     waveguide_ports : dict[str, WaveguidePortConfig] or None
         Final accumulated waveguide-port configs keyed by name.
     waveguide_sparams : dict[str, WaveguideSParamResult] or None
         High-level calibrated waveguide S-parameters keyed by port name.
     snapshots : dict[str, ndarray] or None
         Field snapshots keyed by component name, each
-        ``(n_steps // interval, ...)``: frame ``k`` holds the fields after
-        step ``(k + 1) * interval`` (see ``SnapshotSpec``). Indexed on the
+        ``(n_kept_frames, ...)``. Frames follow global interval multiples
+        greater than ``start_step`` (see ``SnapshotSpec``). Indexed on the
         padded lattice, like ``state``.
     grid : Grid or None
         Grid metadata for post-processing helpers and advanced objectives.
@@ -572,6 +567,7 @@ class Result(NamedTuple):
     sparam_read_ids: object = None
     dft_time_records: object = None
     settling_echo_bound: object = None
+    energy_windows: dict | None = None
     diagnostics: tuple[Diagnostic, ...] = ()
 
     def find_resonances(self, freq_range=None, probe_idx=0,
@@ -665,7 +661,7 @@ class Result(NamedTuple):
         detail = ", ".join(f"{n} ({c} value(s))" for n, c in bad)
         msg = (
             f"Result contains non-finite values in {detail} — "
-            f"{_NONFINITE_CAUSE_HINT}"
+            f"{_nonfinite_cause(self)}"
         )
         if raise_on_nonfinite:
             raise ValueError(msg)
@@ -949,6 +945,9 @@ class ForwardResult(NamedTuple):
     waveguide_ports: object = None
     waveguide_sparams: object = None
     settling_echo_bound: object = None
+    snapshots: object = None
+    snapshot_axes: object = None
+    energy_windows: dict | None = None
     diagnostics: tuple[Diagnostic, ...] = ()
 
 

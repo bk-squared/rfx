@@ -171,3 +171,13 @@ def test_traced_mask_pattern_cap(n_poles, transform):
             call()
     else:
         call()
+
+
+@pytest.mark.parametrize("sigma,debye", [
+    (0., ((1., 1e-10),)),
+    (.01, ((2., 2e-12), (.5, 1e-10))),
+])
+def test_passive_debye_spectral_radius_under_courant_bound(sigma, debye):
+    from rfx.model.pole_stability import largest_growth
+
+    assert largest_growth(2., sigma, (), 1e-12, 7.5, debye=debye) <= 1. + 1e-12

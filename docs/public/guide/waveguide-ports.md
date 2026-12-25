@@ -50,12 +50,12 @@ print(np.abs(S[1, 0]).round(3))   # |S21| of the empty guide: 1.0 across the ban
 
 <figure data-rfx="media">
   <img src="/rfx/guide/assets/waveguide-ports/structure.png" loading="lazy" alt="Long empty guide seen from above, with a port line across its width near each end and an absorber beyond each end." />
-  <figcaption>The guide this code builds, cut at z = 9 mm, with the ports at x = 10 and 90 mm across the whole 40 mm width. The absorber, 16 cells of 2 mm, lies only beyond the two x ends, and the code declares the four side faces PEC.</figcaption>
+  <figcaption>Guide this code builds, cut at z = 9 mm. Blue: the two port planes, with their inward directions. The absorber lies only beyond the two ends. Thick lines are metal (PEC) walls. Dimensions are in millimeters.</figcaption>
 </figure>
 
 <figure data-rfx="media">
-  <img src="/rfx/guide/assets/waveguide-ports/s21.png" loading="lazy" alt="Seven markers of S21 magnitude from 5 to 6.5 GHz, all at 1.0 on an axis that runs from 0 to 1.1." />
-  <figcaption>|S21| at the seven frequencies of this run, on a single 2 mm mesh with <code>normalize="flux"</code>. The largest of the seven values is 1.000001.</figcaption>
+  <img src="/rfx/guide/assets/waveguide-ports/s21.png" loading="lazy" alt="Left: the phase of S21 from 5 to 6.5 GHz, rfx's points on the closed-form line. Right: the size of Ez across the guide, on a half sine that is zero at both walls." />
+  <figcaption>Empty 40 × 20 mm guide between two ports 80 mm apart. (a) Phase of S21 over the TE10 value −βL. (b) Magnitude of Ez across the guide at 6 GHz over sin(πy/a). 2 mm cells. The code above prints only |S21|; these two curves were computed separately.</figcaption>
 </figure>
 
 The first argument is the port plane's coordinate along its normal axis, the
@@ -76,14 +76,16 @@ see the same grid.
 |---|---|---|---|
 | `False` (default) | one per port | nothing; magnitudes carry a few-percent Yee impedance error | \|S11\| of strong reflectors (shorts, high-Q loads) on a uniform mesh |
 | `True` | two per port | the empty guide's own reflection at the driven port (subtracted from the driven port's diagonal entry), and device reflection leaking into the incident wave (taken from the reference run) | modal S with the empty guide's port reflection removed, when no gradient is needed. Not for \|S11\| of strong reflectors (use `False`). |
-| `"flux"` | two per port | magnitude from Poynting flux, phase from the mode | general use; recommended on a graded mesh (`normalize=False` is refused there) |
+| `"flux"` | two per port | magnitude from Poynting flux, phase from the mode | general use; recommended on a graded mesh (`normalize=False` is refused there). A loss before a port's probe plane is reported as reflection: keep the guide lossless up to `probe_offset`, or set it equal to `ref_offset` |
 
 `normalize=True` divides every entry by the incident wave of an empty-guide
 reference run at the driven port, so reflection and transmission share the
 declared planes. S21 keeps the one-way grid dispersion between the planes, as
 with `normalize=False`. For an insertion ratio, divide S21 by S21 of the same
 guide without the device, at the same planes. `normalize=True` cannot be
-differentiated; `False` and `"flux"` can.
+differentiated; `False` and `"flux"` can. With `"flux"` the slope of S11 reads 0 at
+an exact match, so do not start an optimization from an empty guide with it (see
+[Known limitations](/rfx/support/known-limitations/)).
 
 With `normalize=False`, a passive strong reflector can read slightly above
 |S| = 1. Every S-matrix is checked for a largest singular value above 1.01,
@@ -230,8 +232,7 @@ depth. A physical junction S-matrix also needs:
 
 - each probe plane at least 5 decay lengths of the next higher mode away from
   the junction;
-- an absorber at least about 0.5 guide wavelengths deep at the lowest
-  frequency;
+- at least 8 graded absorber cells on each port's axis;
 - a converged mesh.
 
 The walls here are PEC volumes, so the guide width the solver sees is the
@@ -240,11 +241,16 @@ width you drew. See
 
 ## Absorber depth
 
-A waveguide port's absorber must swallow the guided wave, and CPML does that
-worse near cutoff, where the guide wavelength is long. rfx warns when the
-absorber on a port's axis is thinner than 0.5 λ_g at the lowest measured
-frequency. Treat that as a floor, and end every guide at a port rather
-than running it into the absorber.
+A waveguide port's absorber must swallow the guided wave. rfx warns when the
+absorber on a port's axis has fewer than 8 graded cells. For one TE10 mode in
+WR-90 from 7 to 12 GHz, empty and filled with εr 2.598, on meshes of at least
+10.3 cells per wavelength in the guide's medium, 8 cells kept the absorber's
+reflection below −48 dB; 6 cells gave −31.6 to −47.7 dB. A depth counted in
+guide wavelengths did not carry from one mesh to another. The measured f/fc
+range is each fill's own (1.07-1.83 empty, 1.72-2.95 filled). Outside it, for
+another fill, closer to cutoff, for higher modes or on a coarser mesh the depth
+is not measured, and the warning says so. End every guide at a port rather than running it into the
+absorber.
 
 ## Gradients and memory
 

@@ -60,7 +60,7 @@ on an RTX A6000 (the stage records' solve wall time, not the job's).
 """
 LOCK_PROVENANCE = {
     "fixture": "tests/fixtures/msl_chain_battery/fixture.json",
-    "generator": "scripts/diagnostics/msl_chain_battery_measure.py",
+    "generator": "tests/_msl_chain_battery.py",
     "commit": "f26760e288",
     "date": "2026-11-26",
     "run_id": "absorber-battery-ea-settle-f2rhs (notch), absorber-battery-ea-p40-100-50-47mmr (thru)",

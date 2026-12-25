@@ -186,6 +186,10 @@ def compute_mixed_s_matrix(
     Returns
     -------
     MixedSMatrixResult
+
+    Notes
+    -----
+    Lumped and wire box flux is outward-positive and microstrip plane flux is positive along x.
     """
     admit_traced_inputs("Simulation.compute_mixed_s_matrix", locals())
     refuse_mixed_traced_entry(self, locals())
@@ -238,14 +242,11 @@ def compute_mixed_s_matrix(
         _msl_cell_profile, grid, msl_cross_section_span, msl_ports,
     )
 
-    # One materials assembly shared by the HJ eps anchor AND every
-    # drive run (materials do not depend on excite flags).
     _mx_pec_sheets: list = []
     _mx_pec_wires: list = []
     materials, debye_spec, lorentz_spec, pec_mask, _, _, _ = \
         self._assemble_materials(
             grid, pec_sheets=_mx_pec_sheets, pec_wires=_mx_pec_wires)
-    # realized wall planes locate the trace, not cells.
     from rfx.boundaries.pec import (
         realized_pec_edge_masks as _rpem_mx,
     )
@@ -269,8 +270,6 @@ def compute_mixed_s_matrix(
     )
 
     if not skip_preflight:
-        # One preflight for the full registration (run() would fire it
-        # per drive run — 2*n_ports repeats of the same advisories).
         _diagnostics = report_diagnostics(self._auto_preflight(context="compute_mixed_s_matrix", check_ntff="advisory"))
 
     _mixed_stages._check_mixed_flux(
@@ -302,9 +301,6 @@ def compute_mixed_s_matrix(
     )
     settling_db_runs = np.full(n_runs, np.nan)
     settling_details = [{"status": "undetermined", "reason": "traced or unavailable S channels"} for _ in range(n_runs)]
-    # Signed per-run flux accountings (magnitude_channel="flux"):
-    # box_lw[run, p]  = net OUTWARD box flux at lumped/wire port p
-    # plane_msl[run, p] = raw +x-directed flux at MSL port p's plane
     box_lw = np.zeros((n_runs, n_lw, n_freqs_used))
     plane_msl = np.zeros((n_runs, n_msl, n_freqs_used))
 
@@ -328,16 +324,12 @@ def compute_mixed_s_matrix(
         )
 
 
-        # MSL planes already carry physical E/H stamps from the shared DFT.
         for p_idx, meta in enumerate(port_idx_meta):
             nm = names[p_idx]
             for q_idx in range(len(probe_xs[p_idx])):
                 ez_plane = jnp.asarray(
                     planes[nm + f"_ez{q_idx}"].accumulator
                 )
-                # Anchor the V-span top on the rasterized trace
-                # node, not round(h_sub/dx) — see the sibling
-                # comment in compute_msl_s_matrix.
                 v_q = msl_modal_voltage(
                     ez_plane, j_centre=meta["j_centre"],
                     k_lo=meta["k_lo"],
@@ -360,7 +352,6 @@ def compute_mixed_s_matrix(
             v0_msl[run_idx, p_idx, :] = np.asarray(v_f)
             i_msl[run_idx, p_idx, :] = np.asarray(i_f)
 
-    # ---- Power-wave assembly (pure; unit-tested separately) ----
     S, s21_power = _assemble_mixed_power_wave_s(
         v_lw, i_lw, v0_msl, i_msl,
         np.asarray([pe.impedance for pe in lw_entries]),
@@ -374,11 +365,6 @@ def compute_mixed_s_matrix(
         beta0_per_port, entries, i_msl, jax, jnp, n_freqs_used,
         n_lw, n_msl, probe_xs, v_lad, z0_hj_per_port,
     )
-    # β-scan rail flags for the diagnostic N-probe fit: a railed bin's |Zc|/β above
-    # are the ±35% scan-window
-    # limit, not a measurement. S is unaffected (the MSL diagonal
-    # uses the analytic HJ anchor; the feed-plane shift below uses
-    # the closed-form beta, never the fit).
     _warn_msl_beta_scan_railed(
         beta_railed_msl, freqs_arr,
         tuple(pe.name for pe in entries),
@@ -434,8 +420,6 @@ def compute_mixed_s_matrix(
         n_lw, n_msl, probe_xs, s_wave_full,
     )
 
-    # MSL standing-wave-null reliability from each MSL port's own
-    # driven run (mirrors compute_msl_s_matrix).
     reliable = None
     try:
         v_port = np.stack([
@@ -459,10 +443,6 @@ def compute_mixed_s_matrix(
         [("wire" if wire_mode else "lumped")] * n_lw
         + ["msl"] * n_msl
     )
-    # S is referenced to every port's declared impedance=. The
-    # MSL waves were formed at the analytic line Z0 (line_impedances);
-    # lumped/wire ports already use their declared impedance, so only
-    # the MSL rows and columns move, once, before the projection.
     line_impedances = np.asarray(
         [float(pe.impedance) for pe in lw_entries]
         + z0_hj_per_port
@@ -530,25 +510,6 @@ def compute_mixed_s_matrix(
     warn_if_singular_value_exceeds_one(
         result.S, result.freqs, extractor="compute_mixed_s_matrix",
     )
-    # RECIPROCITY WITNESS — the only independent runtime check on
-    # the flux channel (review finding: the shared passivity audit
-    # above is structurally inert here, because column power is an
-    # identity under the flux normalization; and
-    # validate_port_smatrix's own reciprocity option compares
-    # COMPLEX S, which would misfire on this lane where
-    # cross-family phase is provisional by construction).
-    # S_ij and S_ji come from different drive runs with different
-    # normalizations, so their MAGNITUDE agreement is real
-    # evidence — and it is exactly the check that would have
-    # caught a wrong diagonal feeding the flux normalization.
-    #
-    # Audited on the RAW (unprojected) matrix for the same reason
-    # the passivity self-check above is: `_project_passive` is a
-    # joint SVD clip, so it moves entries TOWARD each other and
-    # would understate the disagreement actually measured. It
-    # also rewrites diagonals as a side effect (measured on the
-    # test fixture: a shipped MSL diagonal ~4x its raw value),
-    # which is precisely what this witness exists to surface.
     _rec = _mixed_reciprocity_deviation(
         S if s_raw is None else s_raw
     )
@@ -572,18 +533,11 @@ def compute_mixed_s_matrix(
                 stacklevel=2,
             )
     if return_diagnostics:
-        # R5 inspection surface: the raw per-run phasors behind
-        # every wave, so a suspicious |S| can be traced to V/I
-        # health (e.g. a broken Ampere loop shows as v0/i far
-        # from the line Z0) without re-running.
         diagnostics = {
             "v_lw": v_lw, "i_lw": i_lw,
             "v0_msl": v0_msl, "i_msl": i_msl,
             "drive_plan": drive_plan,
             "z0_hj_msl": np.asarray(z0_hj_per_port),
-            # |Zc| from the N-probe fit — DIAGNOSTIC ONLY, never
-            # substituted into S (sign unstable; see the block
-            # above). Magnitude only: no sign claim is made.
             "z0_msl_fit_abs": z0_msl_fit,
             "fit_span_phase": fit_span_phase,
             "fit_amplification": fit_amplification,
@@ -597,19 +551,4 @@ def compute_mixed_s_matrix(
 
 
 
-# ---------------------------------------------------------------------------
-# Pre-move ``__qualname__``, restored explicitly.
-#
-# ``compute_mixed_s_matrix`` was a ``def`` in the ``_SparamMixin`` class body,
-# so its ``__qualname__`` read ``_SparamMixin.compute_mixed_s_matrix``; a
-# module-level ``def`` gets the bare name instead. ``rfx/api/__init__.py``
-# rewrites exactly ``_SparamMixin.<name>`` -> ``Simulation.<name>`` at
-# class-composition time so that a bad keyword argument reports
-# ``Simulation.compute_mixed_s_matrix() got an unexpected keyword
-# argument``, and it SKIPS any function whose qualname does not match that
-# pattern. Leaving the bare name here would therefore change that TypeError
-# message -- a user-visible behaviour change in a pure code-motion step.
-# ``tests/unit/autodiff/test_design_mask_removed.py
-# ::test_no_public_simulation_method_leaks_a_mixin_class_name`` pins it.
-# ---------------------------------------------------------------------------
 compute_mixed_s_matrix.__qualname__ = "_SparamMixin.compute_mixed_s_matrix"

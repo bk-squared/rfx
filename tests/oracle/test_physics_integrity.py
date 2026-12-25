@@ -54,8 +54,9 @@ def test_maxwell_residual_vacuum():
     print(f"  Max:  {max_residual:.2e}")
     print(f"  Mean: {mean_residual:.2e}")
 
-    field_scale = float(jnp.max(jnp.abs(ez_init)))
-    rel_residual = max_residual / (field_scale / dx * MU_0 / grid.dt + 1e-30)
+    curl_scale = float(jnp.max(jnp.abs(dez_dy[2:-2, 2:-2, 2:-2])))
+    assert np.isfinite(curl_scale) and curl_scale > 0
+    rel_residual = max_residual / curl_scale
     print(f"  Relative: {rel_residual:.2e}")
     assert rel_residual < 1e-4, f"Maxwell residual too large: {rel_residual:.2e}"
 
@@ -147,18 +148,19 @@ def test_energy_decay_lossy():
 
     energies = np.array(energies)
     non_zero = energies > 1e-30
-    if np.sum(non_zero) > 10:
-        diffs = np.diff(energies[non_zero])
-        increasing = np.sum(diffs > SIGNIFICANT_INCREASE_FRACTION * np.max(energies))
-        total_points = len(diffs)
-        frac_increasing = increasing / max(total_points, 1)
-        print("\nLossy energy decay:")
-        print(f"  Initial: {energies[0]:.6e}")
-        print(f"  Final:   {energies[-1]:.6e}")
-        print(f"  Ratio:   {energies[-1] / (energies[0] + 1e-30):.4f}")
-        print(f"  Significant increases: {increasing}/{total_points} ({frac_increasing:.1%})")
-        assert frac_increasing < 0.3, f"Energy increased in {frac_increasing:.0%} of steps"
-        assert energies[-1] < energies[0] * 0.99, "Lossy medium should dissipate energy"
+    assert np.all(np.isfinite(energies))
+    assert np.count_nonzero(non_zero) > 10
+    diffs = np.diff(energies[non_zero])
+    increasing = np.sum(diffs > SIGNIFICANT_INCREASE_FRACTION * np.max(energies))
+    total_points = len(diffs)
+    frac_increasing = increasing / total_points
+    print("\nLossy energy decay:")
+    print(f"  Initial: {energies[0]:.6e}")
+    print(f"  Final:   {energies[-1]:.6e}")
+    print(f"  Ratio:   {energies[-1] / (energies[0] + 1e-30):.4f}")
+    print(f"  Significant increases: {increasing}/{total_points} ({frac_increasing:.1%})")
+    assert frac_increasing < 0.3, f"Energy increased in {frac_increasing:.0%} of steps"
+    assert energies[-1] < energies[0] * 0.99, "Lossy medium should dissipate energy"
 
 
 

@@ -129,7 +129,7 @@ def test_distributed_run_default_bins_return_lumped_s():
 
 
 @pytest.mark.distributed
-def test_distributed_two_driven_lumped_ports_refused_before_the_solve():
+def test_distributed_two_driven_lumped_ports_refused_before_the_solve(before_step):
     devices = jax.devices('cpu')
     if len(devices) < 2:
         pytest.skip('requires two virtual CPU devices')

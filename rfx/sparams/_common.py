@@ -21,7 +21,7 @@ from rfx._internal._grid_metric import cells_crossed, distinct_cell_sizes
 from rfx.core.jax_utils import complex_solve, is_tracer
 from rfx.measurement.phasors import exp_j
 from rfx.sparams._mixed_checks import _mixed_reciprocity_deviation, _warn_partial_nonpassive
-from rfx.sparams._grid_metrics import absorber_depth, junction_absorber_depth, node_distance
+from rfx.sparams._grid_metrics import absorber_depth, node_distance
 
 from rfx.model.graded_grid import NonUniformGrid, interior_cells
 
@@ -61,8 +61,7 @@ from rfx.measurement.sparam_advisories import (
     _finalize_sparam_result,
     _C0_SPARAMS,
     _warn_junction_probe_clearance,
-    _warn_junction_cpml_thickness,
     _warn_ntff_box_dropped,
-    _FAR_PORT_LAMBDA_G_FRACTION,
+    _WAVEGUIDE_ABSORBER_MIN_CELLS,
     _warn_thin_absorber_vs_guide_wavelength,
 )

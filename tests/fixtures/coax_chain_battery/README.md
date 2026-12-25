@@ -1,18 +1,15 @@
 # coax_chain_battery — what is in `fixture.json`
 
-One artifact, one replay test (`tests/oracle/test_coax_chain_battery.py`), one
-pre-declaration (`docs/design_notes/coax_chain_battery_predeclaration.md`). The
+One artifact, `fixture.json`; its current drift lock is
+`tests/locks/test_coax_chain_battery_drift.py`. The
 reduced v2.0 battery for the coaxial family, run against
 `Simulation.compute_coaxial_two_port` (dielectric bead, thru) and
 `Simulation.compute_coaxial_line_reflection` (short, open, 25 and 100 ohm
 loads), both through the `eps_scale` design channel.
 
-The measurement is `scripts/diagnostics/coax_chain_battery_measure.py`; the job
-specifications that ran it are in `scripts/vessl_coax_chain_battery/`. The
-tolerances are not in this directory: they are the v2.0 bar in
-`docs/design_notes/chain_closure_contract.md`, carried in the fixture's `bar`
-block so the replay test reads them from the artifact rather than from a
-literal.
+The live measurement helper is `tests/_coax_chain_battery.py`. The
+tolerances are the v2.0 bar, carried in the fixture's `bar`
+block for reference.
 
 ## Top-level keys
 
@@ -80,3 +77,17 @@ reconciling them.
 The fixture holds measurements and the pre-declared thresholds beside them, plus
 a boolean per comparison. What the numbers mean is written where a person signs
 it, not in the artifact.
+
+On 2026-12-11 the two-port thru and bead were re-measured on C20 at rungs
+4/6/9, with their ladders; their S is stored at each port's own line impedance
+(`s_reference: "line"`, `line_impedances_ohm`). All other entries are **stale under C20**: one-port solves/ladders,
+rung-9 double records and record-length invariance, pilot, identity, plane,
+both AD/FD stages, line witnesses and the fixed-step control. Their values
+are retained unchanged. The reason is the old 40 GHz drive declaration above
+the 25.1686 GHz TE11 cutoff and the legacy layout. The sections above describe
+the historical contents, not current verdicts. Readers must refuse entries
+with `stale_under_c20`; re-measure or retirement is deferred to a later change.
+
+The optional stale marker extends schema version 1 without changing numeric fields.
+The six unmarked thru/bead solves are the C20 re-measure of 2026-12-11; the live
+lock rebuilds the rung-4 line and solves it again against them.

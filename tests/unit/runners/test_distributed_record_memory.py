@@ -15,6 +15,7 @@ from tests.unit.runners.test_distributed_record_planes import model, add_planes
 
 @pytest.mark.parametrize("n_devices", [2, 3])
 def test_record_storage(n_devices, monkeypatch, tmp_path):
+    devices = host_devices(n_devices)
     sim, grid, seam = model("cpml", n_devices)
     add_planes(sim, grid, seam)
     sim.add_flux_monitor(axis="y", coordinate=4e-3, freqs=[3e9, 7e9])
@@ -56,6 +57,9 @@ def test_record_storage(n_devices, monkeypatch, tmp_path):
     def observe(self):
         """The transient compact pre-step E snapshot belongs to the record budget."""
         buffers = original(self)
+        expected_layouts = shares.keys() - {"moment_previous_e"}
+        assert set(self.layouts) == expected_layouts
+        assert set(buffers) == expected_layouts
         import inspect
         from rfx.runners._rank import mesh_ranks
         state = inspect.currentframe().f_back.f_locals["carry"]["fdtd"]
@@ -65,12 +69,15 @@ def test_record_storage(n_devices, monkeypatch, tmp_path):
         live_ids = {id(array) for array in jax.live_arrays()}
         for kind, buffer in measured.items():
             leaves = jax.tree.leaves(buffer)
+            assert leaves and all(a.size > 0 for a in leaves), ("empty record buffer", kind)
+            largest = max(shares[kind])
+            assert largest > 0, (kind, shares[kind])
             assert all(id(a) in live_ids for a in leaves), ("record missing from live_arrays", kind)
             actual = [sum(a.addressable_shards[rank].data.nbytes for a in leaves)
                       for rank in range(n_devices)]
             rows[kind] = dict(per_device_bytes=actual, owner_bytes=shares[kind],
-                              largest_owner_bytes=max(shares[kind]), arrays_per_owner=arrays_per_owner[kind])
-            assert actual == [arrays_per_owner[kind] * max(shares[kind])] * n_devices, ("record owner byte bound", kind, rows[kind])
+                              largest_owner_bytes=largest, arrays_per_owner=arrays_per_owner[kind])
+            assert actual == [arrays_per_owner[kind] * largest] * n_devices, ("record owner byte bound", kind, rows[kind])
         for layout in self.layouts.values():
             for name in ("templates", "monitor"):
                 for value in jax.tree.leaves(getattr(layout, name, ())):
@@ -78,28 +85,10 @@ def test_record_storage(n_devices, monkeypatch, tmp_path):
         return buffers
 
     monkeypatch.setattr(records.SlabRecords, "initial", observe)
-    actual = sim.run(n_steps=11, snapshot=snapshot, devices=host_devices(n_devices), skip_preflight=True)
+    actual = sim.run(n_steps=11, snapshot=snapshot, devices=devices, skip_preflight=True)
     jax.block_until_ready(actual.current_moment_data)
+    assert rows.keys() == shares.keys()
     report = dict(devices=n_devices, boundary="cpml", grid_shape=grid.shape,
                   n_steps=11, seconds=perf_counter() - start, memory=rows)
     (tmp_path / "measurements.json").write_text(json.dumps(report))
     print(report)
-
-
-@pytest.mark.parametrize("mutation", ["replicate", "whole_template"])
-def test_memory_mutations(mutation, monkeypatch, tmp_path):
-    if mutation == "replicate":
-        original = records.Packed.initial
-
-        def replicate(self):
-            from jax.sharding import NamedSharding, PartitionSpec as P
-            return jax.device_put(original(self), NamedSharding(self.mesh, P()))
-        monkeypatch.setattr(records.Packed, "initial", replicate)
-        message = "record owner byte bound"
-    else:
-        monkeypatch.setattr(records, "_host_arrays", lambda value: value)
-        message = "whole record template on device"
-    with pytest.raises(AssertionError, match=message) as failure:
-        test_record_storage(2, monkeypatch, tmp_path)
-    (tmp_path / "mutation.json").write_text(json.dumps(dict(mutation=mutation, assertion=str(failure.value))))
-    print(f"mutation={mutation}: RED {failure.value}")

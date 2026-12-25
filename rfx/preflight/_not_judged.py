@@ -13,6 +13,7 @@ import warnings
 
 from jax import errors
 
+from rfx._traced_inputs import NotJudgedTraced
 from rfx.core.jax_utils import is_tracer
 from rfx.errors import RfxError
 
@@ -31,6 +32,7 @@ CONTAINER_METHODS = {
     "_current_moments": "add_current_moment_monitor",
     "_dft_planes": "add_dft_plane_probe",
     "_flux_monitors": "add_flux_monitor",
+    "_energy_windows": "add_energy_windows",
     "_waveguide_ports": "add_waveguide_port",
     "_msl_ports": "add_msl_port",
     "_msl_auto_offset_min": "add_msl_port",
@@ -69,6 +71,7 @@ _POSITIONAL_FIELDS = {
     "_current_moments": ("corner_lo", "corner_hi", "block_size", "freqs", "order", "extra"),
 }
 TRACER_ERRORS = (
+    NotJudgedTraced,
     errors.ConcretizationTypeError,
     errors.TracerArrayConversionError,
     errors.TracerBoolConversionError,

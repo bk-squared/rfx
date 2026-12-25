@@ -119,6 +119,7 @@ class GradedFrame:
     new_rlc_states: Any = None
     new_waveguide_port_accs: Any = None
     new_wire_sp: Any = None
+    new_wire_comp: Any = None
     port_samples: Any = None
     port_refs: Any = None
     new_port_refs: Any = None
@@ -147,7 +148,8 @@ def make_graded_step(
     acc_indices = ctx.port_acc_indices if ctx.port_record_specs is not None else tuple(range(len(ctx.wp_meta)))
     widths = tuple(3 if p[2] == 'wire' else 2 for p in port_specs)
     from rfx.measurement.port_sampler import (
-        pre_injection_samples, ref_dft_update, wire_dft_update, stack_samples)
+        pre_injection_samples, _ref_dft_update_compensated,
+        _wire_dft_update_compensated, stack_samples)
     port_tables = {}
 
     def graded_port_table(frame: GradedFrame):
@@ -161,8 +163,8 @@ def make_graded_step(
 
     def before_sources(frame: GradedFrame):
         frame.port_refs = pre_injection_samples(frame.st, port_specs, None, table=graded_port_table(frame))
-        frame.new_port_refs = [ref_dft_update(
-            accs[4], frame.port_refs[acc_indices[p]], frame.step_idx, ctx.sp_freqs, ctx.dt)
+        frame.new_port_refs = [_ref_dft_update_compensated(
+            accs[4], frame.carry['_graded_sparam_comp'][p][4], frame.port_refs[acc_indices[p]], frame.step_idx, ctx.sp_freqs, ctx.dt)
             for p, accs in enumerate(frame.carry.get('wire_sparams', ()))]
 
     def prepare(frame: GradedFrame):
@@ -349,7 +351,7 @@ def make_graded_step(
 
         frame.new_wire_sp = None
         if port_specs:
-            frame.new_wire_sp = []
+            frame.new_wire_sp, frame.new_wire_comp = [], []
             frame.port_samples = []
             port_values = project(frame.st, graded_port_table(frame))
             frame.port_samples = stack_samples(port_values, port_specs, frame.port_refs)
@@ -357,9 +359,12 @@ def make_graded_step(
                 sample = frame.port_samples[acc_indices[p]]
                 v, i_val = sample[:2]
                 v_port = sample[2] if widths[acc_indices[p]] == 3 else v
-                v_ref, phase = frame.new_port_refs[p]
-                frame.new_wire_sp.append((*wire_dft_update(
-                    accs, (v, i_val, v_port), frame.step_idx, ctx.sp_freqs, ctx.dt, phase), v_ref))
+                v_ref, ref_comp, phase = frame.new_port_refs[p]
+                totals, comps = _wire_dft_update_compensated(
+                    accs, frame.carry['_graded_sparam_comp'][p], (v, i_val, v_port),
+                    frame.step_idx, ctx.sp_freqs, ctx.dt, phase)
+                frame.new_wire_sp.append((*totals, v_ref))
+                frame.new_wire_comp.append((*comps, ref_comp))
 
         from rfx.measurement.accumulators import planes, flux
         frame.new_dft_planes = frame.new_flux_monitors = None
@@ -409,6 +414,7 @@ def make_graded_step(
             new_carry["lorentz"] = frame.lorentz_new
         if ctx.use_wire_ports and frame.new_wire_sp is not None:
             new_carry["wire_sparams"] = tuple(frame.new_wire_sp)
+            new_carry["_graded_sparam_comp"] = tuple(frame.new_wire_comp)
         if ctx.use_dft_planes and frame.new_dft_planes is not None:
             new_carry["dft_planes"] = tuple(frame.new_dft_planes)
         if ctx.use_flux_monitors and frame.new_flux_monitors is not None:

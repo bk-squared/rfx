@@ -7,7 +7,7 @@ from tests import _chain_battery_drift as drift
 
 def test_battery_board_is_solved_as_drawn():
     """Pin free sheet bounds and the whole seam independently of the driver guard."""
-    driver = drift.load_driver("scripts/diagnostics/msl_chain_battery_measure.py")
+    driver = drift.load_driver("tests/_msl_chain_battery.py")
     profiles = []
     for dut, ladder in (("notch", (27, 3)), ("thru", (18, 39))):
         sim = driver.build_sim(100e-6, dut)

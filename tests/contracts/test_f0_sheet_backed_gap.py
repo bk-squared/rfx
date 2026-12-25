@@ -126,7 +126,8 @@ def test_s4_pec_domain_face_admission(graded, entry, position, monkeypatch):
 
     monkeypatch.setattr(thin_conductors, "fold_thin_conductor", build_only)
     kwargs = {"compute_s_params": False} if entry == "run" else {}
-    call = lambda: getattr(sim, entry)(n_steps=1, skip_preflight=True, **kwargs)
+    def call():
+        return getattr(sim, entry)(n_steps=1, skip_preflight=True, **kwargs)
     if position == MM:
         with pytest.raises(Admitted):
             call()
@@ -211,21 +212,43 @@ def test_traced_f0_conductivity_still_warns_without_stepping():
     assert "thin_conductor[0]" in str(hit)
 
 
-def test_traced_mesh_skips_without_a_concrete_footprint():
+@pytest.mark.parametrize("declared", [False, True], ids=["without-nominal", "with-nominal"])
+def test_traced_mesh_judges_nominal_footprint_or_skips_without_it(declared):
     import jax
     import jax.numpy as jnp
 
+    nominal = np.full(10, MM)
     observed = []
 
     def build(profile):
+        options = ({"nominal_profiles": {"y": nominal}}
+                   if declared and isinstance(profile, jax.core.Tracer) else {})
         sim = Simulation(freq_max=10e9, domain=(10*MM,)*3, dx=MM,
                          boundary="pec", snap="declared", dy_profile=profile,
-                         nominal_profiles={"y": np.full(10, MM)},
-                         dt=1e-13, dt_min_cell=MM/2)
+                         dt=1e-13, dt_min_cell=MM/2, **options)
         _sheet(sim, 1, 5*MM)
         report = sim.preflight()
-        observed.append((sim._campaign_ctx().error, report.by_code(CODE)))
+        observed.append((sim._campaign_ctx().error,
+                         [(hit.severity, hit.scope, str(hit)) for hit in report.by_code(CODE)]))
         return jnp.sum(profile)
 
-    jax.jvp(build, (jnp.full(10, MM),), (jnp.ones(10),))
-    assert observed == [("traced-mesh", [])]
+    build(nominal)
+    expected_error, expected_findings = observed.pop()
+    assert expected_error is None
+    assert expected_findings
+    jax.jvp(build, (jnp.asarray(nominal),), (jnp.ones(10),))
+    if declared:
+        assert observed == [(expected_error, expected_findings)]
+    else:
+        assert observed == [("traced-mesh", [])]
+
+
+@pytest.mark.parametrize("entry", ["Wu", "Wg", "Mu", "Mg", "Lu", "Lg", "Su", "Sg"])
+def test_pec_face_loss_refused_for_s_measurements(entry, before_step):
+    """Folding an f0 sheet into a PEC face would silently discard its loss."""
+    from tests.admission import measure, port_scene
+
+    sim = port_scene(entry)
+    _sheet(sim, 2, 0., lo=(.012, .004, 0.), hi=(.018, .008, 0.))
+    with pytest.raises(RfxRefusal, match=r"thin_conductor\[0\] \(z_lo\): an f0 surface-impedance sheet"):
+        measure(sim, entry, skip_preflight=True)

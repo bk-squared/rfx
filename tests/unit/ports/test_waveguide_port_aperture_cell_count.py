@@ -201,3 +201,56 @@ def test_genuinely_overlapping_apertures_still_overlap_as_cell_spans():
         dx, [(0.0, 12 * dx), (8 * dx, A_WR90)])
     overlap = min(lo_cfg.u_hi, hi_cfg.u_hi) - max(lo_cfg.u_lo, hi_cfg.u_lo)
     assert overlap == 4, (lo_cfg.u_lo, lo_cfg.u_hi, hi_cfg.u_lo, hi_cfg.u_hi)
+
+
+def test_waveguide_source_pulse_width_and_peak():
+    _, cfg = _cfg(_sim(0.00254))
+    fwidth = 10e9 * 0.5
+    assert cfg.src_tau == pytest.approx(np.sqrt(2) / fwidth, rel=1e-12)
+    assert cfg.src_t0 == pytest.approx(5 / fwidth, rel=1e-12)
+
+
+def test_legacy_aperture_area_uses_transverse_widths():
+    from rfx.model.waveguide_modes import _aperture_dA
+
+    _, cfg = _cfg(_sim(LADDER[0][1]))
+    cfg = cfg._replace(u_widths=jnp.array([0.2, 0.3]),
+                       v_widths=jnp.array([0.4, 0.5, 0.6]),
+                       aperture_dA=jnp.zeros((0, 0)))
+    np.testing.assert_allclose(_aperture_dA(cfg), [[0.08, 0.10, 0.12],
+                                                   [0.12, 0.15, 0.18]])
+
+
+def test_forward_analytic_te_has_positive_flux():
+    from rfx.model.waveguide_modes import _te_mode_profiles
+
+    u = (np.arange(12) + .5) * .002
+    v = (np.arange(6) + .5) * .002
+    ey, ez, hy, hz = _te_mode_profiles(.024, .012, 1, 1, u, v)
+    np.testing.assert_allclose(hy, -ez)
+    np.testing.assert_allclose(hz, ey)
+    assert np.sum((ey * hz - ez * hy) * .002**2) == pytest.approx(1.)
+
+
+def test_discrete_te_forward_power_is_positive():
+    from rfx.model.waveguide_modes import _discrete_te_mode_profiles
+
+    widths_u = np.full(12, .002)
+    widths_v = np.full(6, .002)
+    ey, ez, hy, hz, _ = _discrete_te_mode_profiles(.024, .012, 1, 0, widths_u, widths_v)
+    assert np.sum((ey * hz - ez * hy) * .002**2) == pytest.approx(1.)
+
+
+def test_incident_table_uses_the_discrete_guide_cutoff():
+    from rfx.model.waveguide_modes import _incident_tables
+
+    dx = LADDER[0][1]
+    _, cfg = _cfg(_sim(dx))
+    fc = C0 / (np.pi * dx) * np.sin(np.pi / (2 * LADDER[0][0]))
+    _, expected_h = _incident_tables(
+        f_c=fc, medium=cfg.medium, dt=cfg.dt, dx=cfg.dx,
+        dft_total_steps=cfg.dft_total_steps, t0=cfg.src_t0, tau=cfg.src_tau,
+        f0=cfg.src_fcen, waveform=cfg.waveform, mode_profile=cfg.mode_profile,
+        mode_type=cfg.mode_type, field_dtype=cfg.h_inc_table.dtype)
+    np.testing.assert_allclose(cfg.h_inc_table, expected_h, rtol=1e-6, atol=0.)
+    assert np.max(np.abs(np.asarray(expected_h))) > 0.

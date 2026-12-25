@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "rfx-fdtd"
-version = "2.3.0"
+version = "2.3.1"
 description = "JAX-native 3D FDTD electromagnetic simulator for RF engineering"
 readme = "README.md"
 license = {text = "MIT"}
@@ -54,7 +54,7 @@ dashboard = ["streamlit>=1.30", "pandas"]
 # code-visible signal.
 # pytest below 9.2: 9.2 turns a crashed xdist worker into INTERNALERROR, which tests/contracts/test_gate_stage2_outcome.py
 # catches; lifted after 2.0 (#2143).
-dev = ["pytest>=7.0,<9.2", "pytest-xdist", "pytest-split>=0.11,<0.12", "ruff>=0.15,<0.16", "mypy>=1.10,<2", "build>=1,<2"]
+dev = ["pytest>=7.0,<9.2", "pytest-xdist", "pytest-split>=0.11,<0.12", "ruff>=0.15,<0.16", "mypy>=1.10,<2", "build>=1,<2", "jsonschema>=4"]
 all = ["rfx-fdtd[optimization,visualization,dashboard,cad,dev]"]
 
 [project.urls]
@@ -76,6 +76,7 @@ rfx = ["py.typed"]
 testpaths = ["tests"]
 addopts = "-m 'not gpu and not slow and not slow_physics and not docs_consistency'"
 markers = [
+    "weekly_field_duplicate: the combined weekly selection covers this request in a retained field comparison",
     "source_scan: reads rfx source files as text; the local gate runs every such test for any change under rfx/ (scripts/ci/select_gate_tests.py)",
     "slow: marks tests as slow (deselect with '-m \"not slow\"')",
     "gpu: tests that need GPU — too slow on CPU or GPU-specific (select with '-m gpu')",

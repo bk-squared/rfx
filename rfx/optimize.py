@@ -28,6 +28,7 @@ from rfx.errors import AccuracyWarning, ConfigurationWarning
 from rfx.stepping.step_count import steps_for_periods
 from rfx._internal._precision import resolve_field_dtype
 from rfx._traced_refusal import TracedStructureRefusal
+from rfx._traced_inputs import NotJudgedTraced
 from rfx.optimizers import _Adam
 
 import math
@@ -114,6 +115,7 @@ def _jit_with_fallback(eager: Callable, jit: bool, caller: str):
         try:
             return compiled(*args, **kwargs)
         except (TracedStructureRefusal,
+                NotJudgedTraced,
                 jax.errors.ConcretizationTypeError,
                 jax.errors.TracerArrayConversionError,
                 jax.errors.TracerBoolConversionError,

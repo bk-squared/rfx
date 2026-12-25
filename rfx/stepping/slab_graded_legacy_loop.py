@@ -93,6 +93,7 @@ def run_graded_legacy_slab_loop(
     use_dispersion,
     use_lorentz,
 ):
+    """Local CPML kernels require concrete Python cell sizes."""
     check_map_count()
     from rfx.stepping.slab import Slab
     from rfx.stepping.slab_setup import refuse_slab_cells
@@ -101,10 +102,6 @@ def run_graded_legacy_slab_loop(
     def _update_h_shmap(st, mat, spacings, *, ranks):
         (inv_dx_sharded, inv_dy_rep, inv_dz_rep,
          inv_dx_h_sharded, inv_dy_h_rep, inv_dz_h_rep) = spacings[:6]
-        # body is defined in
-        # _distributed_common.update_h_nu_shmap, which distributed_v2.py's
-        # `if is_nu:` branch also calls now. The eight locals this closure read
-        # are passed explicitly; the call sites below did not move.
         return update_h_nu_shmap(
             st, mat, mesh, dt,
             inv_dx_sharded, inv_dy_rep, inv_dz_rep,
@@ -113,69 +110,43 @@ def run_graded_legacy_slab_loop(
 
     def _update_e_shmap(st, mat, spacings, e_materials, *, ranks):
         inv_dx_sharded, inv_dy_rep, inv_dz_rep = spacings[:3]
-        # body is defined in
-        # _distributed_common.update_e_nu_shmap, shared with the `is_nu`
-        # branch of distributed_v2.run_distributed. This lane hands it
-        # the four-cell means run_fn built once, before the loop.
         return update_e_nu_shmap(
             st, mat, mesh, dt,
             inv_dx_sharded, inv_dy_rep, inv_dz_rep,
             nx_per, nx_real, e_materials=e_materials,
             ranks=ranks, high_wall=high_wall, boundary=curl_boundary, ghost=ghost, pad_x=pad_x)
 
-    # ------------------------------------------------------------------
-    # Phase 2D: dispersive E shmap helper
-    # ------------------------------------------------------------------
-    # Mirrors ``_update_e_shmap`` but routes the local update through
-    # :func:`_update_e_dispersive_local_nu` (which delegates to
-    # :func:`rfx.nonuniform._update_e_nu_dispersive`).  Critical: the
-    # caller MUST pass the pre-snapshot ``e_old_*`` arrays so the ADE
-    # polarisation update reads pre-exchange E values (see ADE
-    # Ordering Contract in the docstring of
-    # ``run_nonuniform_distributed_pec``).
-    #
-    # Pole arrays use the (n_devices*n_poles, nx_local, ny, nz) layout
-    # documented on ``shard_debye_*`` / ``shard_lorentz_*``.  Inside
-    # ``shard_map`` each device sees ``(n_poles, nx_local, ny, nz)``.
     if use_dispersion:
         def _update_e_dispersive_shmap(
             st, mat, db_st_in, lr_st_in, e_old_ex, e_old_ey, e_old_ez,
             debye_coeffs, lorentz_coeffs, spacings, e_materials,
             *, ranks,
         ):
+            """ADE polarisation reads electric fields snapshotted before exchange."""
             inv_dx_sharded, inv_dy_rep, inv_dz_rep = spacings[:3]
-            # Static booleans captured by closure: which poles are active.
             _has_db = use_debye
             _has_lr = use_lorentz
 
-            # Build the in_specs / out_specs based on which dispersion
-            # branches are active so we never wire dummy poles into
-            # shard_map (keeps the JIT graph honest).
 
             db_in_count = 0
             if _has_db:
-                # 5 coeff arrays + 3 state arrays = 8 P("x") inputs
                 db_in_count = 8
             lr_in_count = 0
             if _has_lr:
-                # 6 coeff arrays + 6 state arrays = 12 P("x") inputs
                 lr_in_count = 12
 
-            # Build in_specs as a flat tuple
             base_in = (
-                P("x"), P("x"), P("x"),       # ex, ey, ez (current)
-                P("x"), P("x"), P("x"),       # hx, hy, hz (curl source)
-                P(),                          # step
-                P("x"), P("x"), P("x"),       # eps_r, sigma, mu_r
-                P("x"), P(None), P(None),     # inv_dx, inv_dy, inv_dz
-                P("x"), P("x"), P("x"),       # ex_old, ey_old, ez_old (snapshots)
-                P("x"),                      # shared component materials
+                P("x"), P("x"), P("x"),
+                P("x"), P("x"), P("x"),
+                P(),
+                P("x"), P("x"), P("x"),
+                P("x"), P(None), P(None),
+                P("x"), P("x"), P("x"),
+                P("x"),
             )
             disp_in = tuple(P("x") for _ in range(db_in_count + lr_in_count))
             in_specs_full = base_in + disp_in
 
-            # Out: ex, ey, ez, step, [+ db_px, db_py, db_pz if Debye]
-            #      [+ lr_px, lr_py, lr_pz, lr_pxp, lr_pyp, lr_pzp if Lorentz]
             base_out = (P("x"), P("x"), P("x"), P())
             db_out = (P("x"), P("x"), P("x")) if _has_db else ()
             lr_out = (
@@ -192,7 +163,6 @@ def run_graded_legacy_slab_loop(
                 check_rep=False,
             )
             def _e_disp(*args, rank):
-                # Unpack base inputs
                 idx = 0
                 ex = args[idx]
                 idx += 1
@@ -229,7 +199,6 @@ def run_graded_legacy_slab_loop(
                 means = args[idx]
                 idx += 1
 
-                # Debye
                 if _has_db:
                     from rfx.materials.debye import DebyeCoeffs, DebyeState
                     d_ca = args[idx]
@@ -323,7 +292,6 @@ def run_graded_legacy_slab_loop(
                     )
                 return outs + (absorber_curl,)
 
-            # Build flat input tuple matching in_specs_full ordering
             call_args = [
                 st.ex, st.ey, st.ez,
                 st.hx, st.hy, st.hz,
@@ -381,8 +349,6 @@ def run_graded_legacy_slab_loop(
             return new_state, new_db_st, new_lr_st, results[-1]
 
     def _inject_sources_shmap(st, src_vals_step, *, ranks):
-        # Construct host constants while tracing: the outer scan closes over
-        # Python metadata only, never concrete device or NumPy arrays.
         source_drives = drive_layout(src_local_specs, src_vals_step.dtype,
                                      electric_only_path="distributed_nu")
         return inject_sources_shmap(
@@ -396,13 +362,8 @@ def run_graded_legacy_slab_loop(
             reduce_devices=False,
             ranks=ranks)
 
-    # ------------------------------------------------------------------
-    # Phase 2C: shmap-wrapped CPML helpers (no-op when CPML disabled)
-    # ------------------------------------------------------------------
     global_grid = cpml_grid_metadata(sharded_grid.global_grid)
 
-    # The face profiles are dynamic jit inputs; only the Python cell sizes
-    # remain static, as required by the local kernels' float conversions.
     from rfx.boundaries.cpml import CPMLAxisParams
 
     cpml_spacings = {}
@@ -427,22 +388,19 @@ def run_graded_legacy_slab_loop(
             rank_shard_map,
             mesh=mesh,
             in_specs=(
-                P("x"), P("x"), P("x"),  # ex, ey, ez
-                P("x"), P("x"), P("x"),  # hx, hy, hz
-                # x-face psi (rank-conditional inside)
+                P("x"), P("x"), P("x"),
+                P("x"), P("x"), P("x"),
                 P("x"), P("x"), P("x"), P("x"),
-                # y-face psi (sliced per rank)
                 P("x"), P("x"), P("x"), P("x"),
-                # z-face psi (sliced per rank)
                 P("x"), P("x"), P("x"), P("x"),
-                P("x"),  # mu_r slab (material-aware CPML coeff)
+                P("x"),
                 (P("x"), P(None), P(None)),
             ),
             out_specs=(
-                P("x"), P("x"), P("x"),               # hx, hy, hz
-                P("x"), P("x"), P("x"), P("x"),       # x-face psi
-                P("x"), P("x"), P("x"), P("x"),       # y-face psi
-                P("x"), P("x"), P("x"), P("x"),       # z-face psi
+                P("x"), P("x"), P("x"),
+                P("x"), P("x"), P("x"), P("x"),
+                P("x"), P("x"), P("x"), P("x"),
+                P("x"), P("x"), P("x"), P("x"),
             ),
             check_rep=False,
         )
@@ -502,27 +460,25 @@ def run_graded_legacy_slab_loop(
         return new_st, new_cs
 
     def _apply_cpml_e_shmap(st, cs, cpml_params, materials, e_materials, e_curl_coeff, *, ranks):
-        # The psi coefficient takes the permittivity the E update of this
-        # step used: each component's four-cell edge mean -- the one
-        # run_fn built before the loop, including dispersive models.
+        """CPML permittivity uses each electric component's four-cell edge mean."""
         @partial(
             rank_shard_map,
             mesh=mesh,
             in_specs=(
                 P("x"), P("x"), P("x"),
                 P("x"), P("x"), P("x"),
-                P("x"), P("x"), P("x"), P("x"),  # x-face psi
-                P("x"), P("x"), P("x"), P("x"),  # y-face psi
-                P("x"), P("x"), P("x"), P("x"),  # z-face psi
-                P("x"),  # materials (material-aware CPML coeff)
-                P("x"),  # the four-cell eps/sigma means
-                P("x"),  # the E update's in-loop dispersive curl coefficient
+                P("x"), P("x"), P("x"), P("x"),
+                P("x"), P("x"), P("x"), P("x"),
+                P("x"), P("x"), P("x"), P("x"),
+                P("x"),
+                P("x"),
+                P("x"),
             ),
             out_specs=(
-                P("x"), P("x"), P("x"),               # ex, ey, ez
-                P("x"), P("x"), P("x"), P("x"),       # x-face psi
-                P("x"), P("x"), P("x"), P("x"),       # y-face psi
-                P("x"), P("x"), P("x"), P("x"),       # z-face psi
+                P("x"), P("x"), P("x"),
+                P("x"), P("x"), P("x"), P("x"),
+                P("x"), P("x"), P("x"), P("x"),
+                P("x"), P("x"), P("x"), P("x"),
             ),
             check_rep=False,
         )
@@ -578,9 +534,6 @@ def run_graded_legacy_slab_loop(
         )
         return new_st, new_cs
 
-    # ------------------------------------------------------------------
-    # Per-step scan body (Phase 2B/2C/2D ordering — see docstring)
-    # ------------------------------------------------------------------
     def step_fn(carry, xs, invariants, e_materials=None, *, ranks):
         (sharded_materials, sharded_pec_mask, edge_keep,
          debye_coeffs, lorentz_coeffs, cpml_params, spacings) = invariants
@@ -595,33 +548,19 @@ def run_graded_legacy_slab_loop(
         db_st = carry.get("debye")
         lr_st = carry.get("lorentz")
 
-        # 0. Phase 2D ADE Ordering Contract — snapshot E BEFORE any
-        #    ghost exchange / field update.  These references stay valid
-        #    even when ``st`` is replaced because jnp arrays are
-        #    immutable.  When dispersion is inactive the snapshot is
-        #    unused (and the JIT will dead-code-eliminate it).
         ex_old_snapshot = st.ex
         ey_old_snapshot = st.ey
         ez_old_snapshot = st.ez
 
-        # 1. H update (NU)
         st = _update_h_shmap(st, sharded_materials, spacings, ranks=ranks)
 
-        # 2. Phase 2C: CPML H correction (after H, before E exchange).
         if use_cpml:
             st, cs = _apply_cpml_h_shmap(st, cs, cpml_params, sharded_materials.mu_r,
                                         spacings[6:], ranks=ranks)
 
 
-        # 3. Ghost exchange of H so the upcoming E update sees the
-        #    neighbour rank's H at the seam.
         st = _exchange_h_ghosts_nu(st, mesh, n_devices, ranks=ranks)
 
-        # 4. E update — Phase 2D dispatch:
-        #    - no dispersion: standard NU E update (Phase 2B path)
-        #    - Debye-only / Lorentz-only / mixed: dispersive NU ADE
-        #      with the snapshotted ex_old/ey_old/ez_old (NEVER the
-        #      post-ghost-exchange E from the previous step's stage 9).
         absorber_curl = None
         if use_dispersion:
             st, db_st, lr_st, absorber_curl = _update_e_dispersive_shmap(
@@ -632,46 +571,26 @@ def run_graded_legacy_slab_loop(
         else:
             st = _update_e_shmap(st, sharded_materials, spacings, e_materials, ranks=ranks)
 
-        # 5. Phase 2C: CPML E correction (after E, before sources/PEC).
         if use_cpml:
             st, cs = _apply_cpml_e_shmap(
                 st, cs, cpml_params, sharded_materials,
                 e_materials, absorber_curl, ranks=ranks)
 
-        # 5b. Published soft-PEC factors; both ghost rows carry one.
         if edge_keep is not None:
             keep_x, keep_y, keep_z = edge_keep
             st = st._replace(ex=st.ex * keep_x, ey=st.ey * keep_y,
                              ez=st.ez * keep_z)
 
-        # 6. Source injection (rank-conditional via shard_map)
         st = _inject_sources_shmap(st, src_vals, ranks=ranks)
 
-        # 8. PEC mask zeroing (geometry + override union).  No-op when
-        #    sharded_pec_mask is None.
         if sharded_pec_mask is not None:
             st = _apply_pec_mask_nu_shmap(
                 st, sharded_pec_mask, mesh, n_devices, nx_local, ranks=ranks)
 
-        # 7. PEC on physical domain faces (X-faces are rank-conditional).
         st = _apply_pec_face_nu_shmap(st, mesh, n_devices, nx_local, pad_x=pad_x, pec_faces=e_wall_faces, ranks=ranks)
 
-        # 9. Ghost exchange of E so the next step's H update sees the
-        #    neighbour rank's E at the seam.  LAST in the E half-step, after
-        #    the PEC stages: the H update at a rank's last real cell reads
-        #    Ey/Ez on its right ghost plane, and that plane's PEC edges are
-        #    zeroed by the OWNER rank (stages 7/8 impose the hard conductors).
-        #    Exchanging before the PEC stages handed the ghost the
-        #    un-zeroed value — the seam-cell divergence (2.107e-01
-        #    final-step error on a one-cell body at rank 1's first real
-        #    cell; see the docstring).
         st = _exchange_e_ghosts_nu(st, mesh, n_devices, ranks=ranks)
 
-        # 10. Owner-masked samples; reduce devices once after all scans.
-        #     Phase 2F emit_time_series=False: skip the probe-sample
-        #     accumulation entirely so the AD tape is not loaded with
-        #     per-step probe entries.  ``probe_out`` becomes a 0-length
-        #     array (still a valid scan output, just empty).
         if emit_time_series:
             probe_out = _sample_probes_shmap(st, ranks=ranks)
         else:
@@ -686,22 +605,6 @@ def run_graded_legacy_slab_loop(
             new_carry["lorentz"] = lr_st
         return new_carry, probe_out
 
-    # ------------------------------------------------------------------
-    # JIT-compiled scan over n_steps
-    # ------------------------------------------------------------------
-    # Composition note (Phase 2F / M5 spike): an eager
-    # ``jax.checkpoint(shard_map(...))`` raises
-    # ``NotImplementedError: Eager evaluation of closed_call inside
-    # shard_map isn't yet supported``.  The fix is to keep the outer
-    # ``jax.jit`` boundary so that ``jax.checkpoint(segment_body)``
-    # composes cleanly inside JIT (the shard_map calls live inside
-    # ``step_fn``, which is reached via the ``lax.scan(seg_body, ...)``
-    # call inside the JIT'd ``run_fn``).  Both Pattern D
-    # ``jit(checkpoint(shard_map))`` and Pattern E
-    # ``checkpoint(jit(shard_map))`` were verified to work; we use
-    # Pattern D (jit-around-checkpoint) because the outer ``jax.jit``
-    # boundary is already required for the scan dispatch and adding it
-    # avoids re-jitting the shard_map step body once per call.
     step_indices = _concrete_on_mesh(np.arange(n_steps, dtype=np.int32), rep)
     xs_full = (step_indices, src_waveforms_rep)
 
@@ -713,12 +616,6 @@ def run_graded_legacy_slab_loop(
     if use_lorentz:
         carry_init["lorentz"] = lorentz_state_init
 
-    # Phase 2F warmup split: first ``n_warmup`` steps run with
-    # ``stop_gradient`` carry boundary so AD never sees that transient.
-    # The optimize phase (``n_steps - n_warmup`` steps) runs afterwards
-    # and may itself be segmented via ``checkpoint_every``.  When
-    # ``n_warmup == 0`` this branch reduces to the prior single-scan
-    # path (Phase 2A-2E semantics preserved).
     if n_warmup > 0:
         warmup_xs = (
             xs_full[0][:n_warmup],
@@ -739,9 +636,6 @@ def run_graded_legacy_slab_loop(
         and 0 < int(checkpoint_every) < n_opt
     )
 
-    # Per-cell arrays must enter the jit as arguments: captured concrete
-    # arrays become whole-domain compiled constants on every device. Keep
-    # their tracer-valued counterparts shared by all scans, including remat.
     def _drive_xs(xs, scales, ranks, weights=None):
         from rfx.model.source_coefficients import slab_drive_table
         return slab_drive_table(xs, mesh, src_device_ids, src_local_specs,
@@ -755,17 +649,14 @@ def run_graded_legacy_slab_loop(
 
     @jax.jit
     def run_fn(c0, invariants, warmup_xs, opt_xs, *, ranks, e_cell_sizes):
+        """Source normalisation uses the electric update's overridden material operands."""
         electric_grid = SlabElectricMetrics(e_cell_sizes, nx_real, nx_per, nx_local, high_wall)
         scales = None
         if drives:
-            # the drive sees the materials the E update sees -- the
-            # override, on the tape when traced -- read in the program.
             scales = material_drive_scales(invariants[0].eps_r, invariants[0].sigma, mesh, drives, dt,
                 ranks=ranks, grid=electric_grid, sigma_film=invariants[0].sigma_film)
             if _realized.ACTIVE is not None:
                 scales = jnp.broadcast_to(_realized.runtime_drive(jnp.sum(scales, axis=0), tuple(drive_columns), volumes=tuple(d[4] for d in drives)), scales.shape)
-        # Occupancy is the last float32 drive factor, read slab-locally on the
-        # source's owner; scans only add the stored samples.
         weights = None
         edge_keep = invariants[2]
         if edge_keep is not None and n_src:
@@ -773,17 +664,9 @@ def run_graded_legacy_slab_loop(
         if warmup_xs is not None:
             warmup_xs = _drive_xs(warmup_xs, scales, ranks, weights)
         opt_xs = _drive_xs(opt_xs, scales, ranks, weights)
-        # each component's four-cell mean, built once for the
-        # warm-up and the optimize scans (and every remat segment) -- see
-        # slab_e_materials_shmap for why not inside the loop. Dispersive E
-        # coefficients are finished from these same means inside the loop.
         e_materials = slab_e_materials_shmap(
             invariants[0], mesh, nx_per, nx_real, ranks=ranks, grid=electric_grid, high_wall=high_wall)
         scan_step = partial(step_fn, invariants=invariants, e_materials=e_materials, ranks=ranks)
-        # Optional warmup scan: stop_gradient the carry at boundary so
-        # AD does not see the warmup steps.  Probe samples from the
-        # warmup phase are also stop_gradient'd (they're just metadata
-        # at this point — gradient through them would be a tape leak).
         if warmup_xs is not None:
             warmup_final, warmup_ys = lax.scan(scan_step, c0, warmup_xs)
             c0_opt = jax.tree_util.tree_map(lax.stop_gradient, warmup_final)
@@ -792,7 +675,6 @@ def run_graded_legacy_slab_loop(
             c0_opt = c0
             warmup_ys = None
 
-        # Checkpoint full segments and the real, unpadded tail.
         if use_segmented:
             final_, opt_ys = segmented_scan(
                 scan_step, c0_opt, opt_xs, int(checkpoint_every), scan=lax.scan
@@ -805,8 +687,6 @@ def run_graded_legacy_slab_loop(
         else:
             full_ys = opt_ys
         if emit_time_series:
-            # (time, device, probe) -> replicated (time, probe), including
-            # empty probes. Keep warmup stop_gradient above.
             full_ys = jnp.sum(full_ys, axis=1)
         return final_, full_ys
 

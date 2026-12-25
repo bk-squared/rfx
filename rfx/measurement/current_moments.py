@@ -415,7 +415,8 @@ def build_current_moment_monitor(
     return CurrentMomentMonitor(
         i_lo=i0, i_hi=i1, j_lo=j0, j_hi=j1, k_lo=k0, k_hi=k1,
         order=order, n_blocks=n_blocks, block_cells=d,
-        freqs=jnp.asarray(np.asarray(freqs, dtype=np.float64)),
+        freqs=(jnp.asarray(freqs) if isinstance(freqs, jax.core.Tracer)
+               else jnp.asarray(np.asarray(freqs, dtype=np.float64))),
         w_ex=jnp.asarray(w_ex, dtype=dtype),
         w_ey=jnp.asarray(w_ey, dtype=dtype),
         w_ez=jnp.asarray(w_ez, dtype=dtype),
@@ -881,6 +882,13 @@ def refuse_blocks_too_large(monitor, freqs) -> None:
     ``freqs`` is the declared list (host values; the monitor's own copy is a
     device array, traced inside ``jit``).
     """
+    from rfx._traced_inputs import NotJudgedTraced, host_read
+    from rfx._traced_refusal import TracedStructureRefusal
+    try:
+        freqs = host_read((("Simulation.add_current_moment_monitor", "freqs"),), freqs)
+    except NotJudgedTraced as exc:
+        raise TracedStructureRefusal(
+            "Simulation.add_current_moment_monitor(freqs=...) must be concrete for the block-size check") from exc
     f_max = float(np.max(np.asarray(freqs, dtype=np.float64)))
     k_offset = 2.0 * np.pi * f_max / C0 * float(monitor.max_offset)
     if k_offset > MAX_K_OFFSET:
@@ -988,6 +996,8 @@ def refuse_current_the_monitor_cannot_see(sim, grid, monitor, *,
             f"slab; a PEC domain face ({', '.join(sorted(spec.pec_faces()))}) "
             "is a conductor outside it whose current is never read. Use "
             "absorbing boundaries while this monitor is on.")
+    from rfx._declarations import drive_groups
+    groups = dict(drive_groups(sim, include_passive=True))
     for attr, what, unseen in (
             ("_waveguide_ports", "waveguide",
              "its mode launch corrects H across the port plane, a magnetic "
@@ -999,14 +1009,14 @@ def refuse_current_the_monitor_cannot_see(sim, grid, monitor, *,
              "it makes its two transverse axes periodic, so the radiator is "
              "one cell of an infinite array, whose current no finite slab "
              "holds")):
-        if getattr(sim, attr, None):
+        if groups[attr]:
             raise RfxUnsupported(
                 f"the current-moment monitor is not supported with a {what} "
                 f"port: {unseen}, and the monitor reads only the electric "
                 "current J = curl_h H - eps0 dE/dt inside its slab. Feed the "
                 "structure with add_port(), add_source() or "
                 "add_msl_port(mode='laplace') inside the slab.")
-    for pe in list(getattr(sim, "_msl_ports", ()) or ()):
+    for pe in groups["_msl_ports"]:
         if getattr(pe, "mode", "laplace") == "eigenmode":
             raise RfxUnsupported(
                 f"the current-moment monitor is not supported with the "

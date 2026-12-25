@@ -197,7 +197,6 @@ NAMED_EXCEPTIONS = (
     ('.github/workflows/lint.yml', '# A public clone does not contain docs/agent-memory/, docs/research_notes/,',
      'States that the private folders are absent from a public clone, not a pointer into their content.'),
     ('scripts/memory_reduction_planning_artifact.py', 'default=Path(', "an argparse default into the repository's gitignored note folder; behaviour"),
-    ('scripts/diagnostics/build_msl_openems_sparameter_comparison.py', 'DEFAULT_REFERENCE =', "an argparse default into the repository's gitignored note folder; behaviour"),
     ('tests/contracts/test_public_text_has_no_pi_or_agent_traces.py', '', 'The pin holds the patterns and synthetic cases, and its only hits are such text.'),
     ('tests/contracts/test_research_notes_are_not_tracked.py', 'docs/research_notes/', 'The contract proves the research-note directory is untracked.'),
     ('tests/contracts/test_research_notes_are_not_tracked.py', 'docs/agent-memory', 'The contract proves the local-only ledger directory is untracked.'),

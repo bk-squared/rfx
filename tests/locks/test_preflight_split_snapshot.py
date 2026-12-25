@@ -48,6 +48,16 @@ wire_port_dead_cell_nu: declared 0.254 mm, solved 0.2262 mm; δ 27.8 µm, L 0.25
 
 SNAPSHOT CHANGE, 2026-11-29. coax_declared_short adds one info item for the named pin-to-shell disc contact.
 
+SNAPSHOT CHANGE, 2026-12-06. floating_port.json,
+nu_wire_port_on_graded_node.json, and ad_memory_sane.json each gain one
+lumped.terminal_missing_contact warning from _validate_cfg_lumped_terminal_contact.
+
+SNAPSHOT CHANGE, 2026-12-08. sheet_congruence_off_lattice.json: every sheet
+primitive now has its size judged by the one sheet-size verdict, so the two
+custom patterned sheets, which declare no footprint area, gain one
+sheet_size_unjudged warning each, and their realization items carry only the
+0.25-cell centroid threshold instead of an area-equivalent miss.
+
 Structured snapshot policy
 --------------------------
 Pin report codes, locations, counts, severity, source and emission order.
@@ -55,6 +65,11 @@ Keep each message's numeric tokens in order, but omit its wording so editorial
 changes do not rewrite committed snapshots. Numeric token counts are exact;
 values are compared with tests._structured_snapshot's numeric tolerance.
 The baseline data below retains the historical code-motion coverage.
+
+SNAPSHOT CHANGE, 2026-12-11 (#3237). Preflight messages no longer cite internal note paths, so the
+numbers parsed from their text lose 20260906 (61 issues), 636 and 808 (one each), the digits of those paths,
+and pec_box_subcell loses 1.5, a section number of the removed note.
+No other field moves; regenerated with RFX_PREFLIGHT_SNAPSHOT_UPDATE=1.
 
 Update with RFX_PREFLIGHT_SNAPSHOT_UPDATE=1 only after an intentional change
 to those structured observables; each updated case skips visibly.
@@ -383,6 +398,12 @@ and would red every same-process pytest-split shard.
 The ``ad_memory_sane`` fixture pins ``available_memory_gb`` at 0.5 GB, below its 1.47 GB
 non-checkpointed estimate, so the ad_memory advisory fires on every host instead of
 depending on the device's ``bytes_limit``.
+
+SNAPSHOT CHANGE, 2026-12-11. coax_msl_instrument's coaxial line now has the
+physical plane layout, so the fixture's ground sits 200 cells up (20 mm) instead
+of 25: the MSL port geometry advisory reads ground 20 mm and trace 20.3 mm, the
+mesh-resolution rows report the taller realized solids, and one of them is gone.
+The advisories' sources and the other cases are unchanged.
 """
 
 from __future__ import annotations
@@ -1191,7 +1212,7 @@ def _source_decoupled_whole_boundary_sim():
     the commonest way, the scalar ``boundary="pec"``, which populates nothing
     and used to make ``_validate_cfg_source_on_reflector_plane`` skip its
     whole loop. Measured on the pre-fix tree
-    (``scripts/diagnostics/issue1075_source_on_face.py``, arm A): this exact
+    (the issue1075 source on face investigation, arm A): this exact
     placement rendered "All checks passed". ``ez`` on the ``x_lo`` plane is
     tangential, so this is the same arm of the four-way component rule as the
     sibling -- what the fixture witnesses is the FACE SET, not the rule, and

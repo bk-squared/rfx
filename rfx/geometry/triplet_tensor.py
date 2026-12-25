@@ -258,7 +258,7 @@ def build_triplets(xp, grid, shapes, nodes, normal, eps, outside, fallback,
     ns = xp.stack(xp.broadcast_arrays(*normal), axis=-1)
     portions = None
     if outside_pieces is not None:
-        from rfx.geometry.smoothing import _segment_content, _depth_cdf
+        from rfx.geometry.outside_content import _support_content, _depth_cdf
         from rfx.geometry.node_tensor import uniform_cell
         widths = cell_lengths
         if widths is None:
@@ -275,11 +275,12 @@ def build_triplets(xp, grid, shapes, nodes, normal, eps, outside, fallback,
             for sign in (1, -1):
                 h = widths[a][1 if sign == 1 else 0]
                 end = sign * h * normal[a]
-                edge = _segment_content(xp, outside_pieces, outside_pieces.face,
-                                        xp.maximum(0, end), start=xp.minimum(0, end))
+                edge, _ = _support_content(
+                    xp, outside_pieces, outside_pieces.face, xp.maximum(0, end),
+                    start=xp.minimum(0, end), signed=(a, sign))
                 mid = end / 2 + normal[b] * (bp - bm) / 4 + normal[c] * (cp - cm) / 4
-                face = _segment_content(
-                    xp, outside_pieces, outside_pieces.face, outside_pieces.hi[-1],
+                face, _ = _support_content(
+                    xp, outside_pieces, outside_pieces.face, outside_pieces.hi[-1], signed=(a, sign),
                     cdf=lambda t: _depth_cdf(xp, t - mid, alpha, beta))
                 rows.append((edge, face))
             portions.append(rows)

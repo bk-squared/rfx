@@ -2,14 +2,11 @@
 
 from rfx._internal._precision import resolve_coefficient_dtype
 from dataclasses import fields, is_dataclass
-from weakref import WeakKeyDictionary, ref
-
-
-_kernel_views = WeakKeyDictionary()
+from weakref import ref
 
 
 def forget_kernel(sim):
-    _kernel_views.pop(sim, None)
+    vars(sim).pop("_realization_kernel_view", None)
 
 
 class _DeclaredDomain(tuple):
@@ -37,13 +34,15 @@ def remember_kernel(sim, root, record):
     if record.lane.startswith("fwd_") or any(row.traced_inputs for row in record.realization_table.rows):
         return
     store = quantities(root.grid)
-    _kernel_views[sim] = record, store.get("smoothing", 0), declaration_key(sim), store.get("conformal")
+    sim._realization_kernel_view = (
+        record, store.get("smoothing", 0), declaration_key(sim), store.get("conformal")
+    )
 
 
 def kernel_view(sim):
     """Prepare requested arrays afresh and verify the solved table's rows."""
     from rfx._declarations import declaration_key
-    cached = _kernel_views.get(sim)
+    cached = vars(sim).get("_realization_kernel_view")
     if cached is None:
         return None
     record, smoothing, key, conformal = cached
@@ -166,9 +165,11 @@ def nominal_record(sim, conductors, lane, *, compact):
         from rfx.model.realization_integrals import quantities
         mode = quantities(conductors.grid).get("smoothing", 0)
         if mode:
+            from rfx.geometry._smoothing_refusal import refuse_unsmoothable_dielectrics
             from rfx.geometry.smoothing import smoothed_shape_pairs, compute_smoothed_eps_nonuniform
             from rfx.model.realization_integrals import begin
             pairs, _ = smoothed_shape_pairs(reference, grid)
+            refuse_unsmoothable_dielectrics(pairs)
             begin(reference, grid, shapes=pairs)
             if mode == 2:
                 from rfx.model.tensor_operands import full_tensor_eps

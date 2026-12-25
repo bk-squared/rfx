@@ -531,12 +531,16 @@ def differentiable_material_fit(
         debye = None
         if debye_spec is not None:
             debye_poles_spec, debye_masks = debye_spec
-            debye = init_debye(debye_poles_spec, materials, dt, mask=debye_masks, periodic=periodic)
+            debye = init_debye(
+                debye_poles_spec, materials, dt, mask=debye_masks,
+                periodic=periodic, field_dtype=field_dtype)
 
         lorentz = None
         if lorentz_spec is not None:
             lorentz_poles_spec, lorentz_masks = lorentz_spec
-            lorentz = init_lorentz(lorentz_poles_spec, materials, dt, mask=lorentz_masks, periodic=periodic)
+            lorentz = init_lorentz(
+                lorentz_poles_spec, materials, dt, mask=lorentz_masks,
+                periodic=periodic, field_dtype=field_dtype)
 
         sources = []
         for lp in loaded_ports:

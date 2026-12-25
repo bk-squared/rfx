@@ -1,0 +1,1162 @@
+from __future__ import annotations
+
+from typing import NamedTuple
+
+import jax.numpy as jnp
+
+import numpy as np
+
+from rfx.core.yee import _shift_fwd, _shift_bwd, EPS_0, MU_0
+
+from rfx.core.jax_utils import is_tracer
+
+class CPMLParams(NamedTuple):
+    """CPML profile parameters for one axis direction."""
+
+
+    sigma: jnp.ndarray
+
+    kappa: jnp.ndarray
+
+    alpha: jnp.ndarray
+
+    b: jnp.ndarray
+    c: jnp.ndarray
+
+class CPMLAxisParams(NamedTuple):
+    """Per-face CPML profiles (6 faces) for anisotropic grids.
+
+    T7 Phase 2 PR1 refactor (2026-04): promoted the ``x`` / ``y`` axis-level
+    profiles to explicit ``x_lo`` / ``x_hi`` / ``y_lo`` / ``y_hi`` fields.
+    The hi-face profile arrays are pre-flipped so the scan body no longer
+    calls ``jnp.flip`` at every step.
+
+    On uniform grids the six profiles are computed from the same
+    ``(dt, dx)`` input so their (σ, κ, α) arrays are identical up to
+    the hi-face flip. On non-uniform z the z-lo and z-hi faces already
+    use independent cell sizes.
+
+    Cell sizes are stored as Python floats (not traced) so they
+    can be used inside JIT-compiled scan bodies.
+
+    ``magnetic`` contains separately sampled half-cell profiles. Its high
+    faces are not simple reversals of its low faces because both are
+    applied in the existing integer-indexed face buffers. Legacy explicit
+    constructors may omit it. One-active-layer faces retain their legacy
+    single-sample coefficients; stagger-matching claims require >=2 layers.
+    """
+    x_lo: CPMLParams
+    x_hi: CPMLParams
+    y_lo: CPMLParams
+    y_hi: CPMLParams
+    z_lo: CPMLParams
+    z_hi: CPMLParams
+    dx_x_lo: float = 0.0
+    dx_x_hi: float = 0.0
+    dx_y_lo: float = 0.0
+    dx_y_hi: float = 0.0
+    dz_lo: float = 0.0
+    dz_hi: float = 0.0
+    magnetic: CPMLAxisParams | None = None
+
+class CPMLState(NamedTuple):
+    """Auxiliary CPML fields (psi) for all 6 faces."""
+
+
+    psi_ex_ylo: jnp.ndarray
+    psi_ex_yhi: jnp.ndarray
+    psi_ex_zlo: jnp.ndarray
+    psi_ex_zhi: jnp.ndarray
+    psi_ey_xlo: jnp.ndarray
+    psi_ey_xhi: jnp.ndarray
+    psi_ey_zlo: jnp.ndarray
+    psi_ey_zhi: jnp.ndarray
+    psi_ez_xlo: jnp.ndarray
+    psi_ez_xhi: jnp.ndarray
+    psi_ez_ylo: jnp.ndarray
+    psi_ez_yhi: jnp.ndarray
+
+    psi_hx_ylo: jnp.ndarray
+    psi_hx_yhi: jnp.ndarray
+    psi_hx_zlo: jnp.ndarray
+    psi_hx_zhi: jnp.ndarray
+    psi_hy_xlo: jnp.ndarray
+    psi_hy_xhi: jnp.ndarray
+    psi_hy_zlo: jnp.ndarray
+    psi_hy_zhi: jnp.ndarray
+    psi_hz_xlo: jnp.ndarray
+    psi_hz_xhi: jnp.ndarray
+    psi_hz_ylo: jnp.ndarray
+    psi_hz_yhi: jnp.ndarray
+
+def _cpml_profile(
+    n_layers: int,
+    dt,
+    dx,
+    order: int = 3,
+    kappa_max: float = 1.0,
+    R_asymptotic: float = 1e-15,
+    sample_offset: float = 0.0,
+) -> CPMLParams:
+    """Compute graded CPML profile using polynomial grading.
+
+    Parameters
+    ----------
+    n_layers : int
+        Number of CPML layers.
+    dt : float
+        Timestep (seconds).
+    dx : float
+        Cell size (meters).
+    order : int
+        Polynomial grading order.  Default 2 (quadratic, matching Meep).
+    kappa_max : float
+        Maximum κ stretching parameter. 1.0 = standard CPML (no stretching).
+        Values > 1 improve evanescent wave absorption.
+    R_asymptotic : float
+        Target asymptotic reflection coefficient.  σ_max is derived from
+        this value using the Meep formula:
+        ``σ_max = -ln(R) * (m+1) / (2 * η * d)``
+        where ``d = n_layers * dx``.  Default 1e-15 (matching Meep).
+    sample_offset : float
+        Offset in cell units from the integer E sample. H uses +0.5 on
+        low faces and -0.5 before high-face reversal. Zero preserves the
+        original E profile exactly. Single-sample legacy profiles are
+        unchanged because they have no resolved grading interval.
+    """
+
+
+
+
+
+
+
+
+    traced = is_tracer(dt) or is_tracer(dx)
+    xp = jnp if traced else np
+    work_dtype = jnp.float32 if traced else np.float64
+
+    eta = float(np.sqrt(MU_0 / EPS_0))
+    d = n_layers * dx
+
+
+
+    sigma_max = -float(np.log(R_asymptotic)) * (order + 1) / (2.0 * eta * d)
+
+    sigma_max = sigma_max * kappa_max
+
+
+
+
+    rho = 1.0 - xp.arange(n_layers, dtype=work_dtype) / max(n_layers - 1, 1)
+
+
+
+    if sample_offset != 0.0 and n_layers > 1:
+
+
+
+        rho = xp.clip(
+            (n_layers - 1 - xp.arange(n_layers, dtype=work_dtype) - sample_offset)
+            / max(n_layers - 1, 1), 0.0, 1.0,
+        )
+    sigma = sigma_max * rho**order
+
+    kappa = 1.0 + (kappa_max - 1.0) * rho**order
+    alpha = 0.05 * (1.0 - rho)
+
+
+    denom = sigma * kappa + kappa**2 * alpha
+    b = xp.exp(-(sigma / kappa + alpha) * dt / EPS_0)
+    c = xp.where(denom > 1e-30, sigma * (b - 1.0) / denom, 0.0)
+
+    return CPMLParams(
+        sigma=jnp.asarray(sigma, dtype=jnp.float32),
+        kappa=jnp.asarray(kappa, dtype=jnp.float32),
+        alpha=jnp.asarray(alpha, dtype=jnp.float32),
+        b=jnp.asarray(b, dtype=jnp.float32),
+        c=jnp.asarray(c, dtype=jnp.float32),
+    )
+
+def _get_axis_cell_sizes(grid):
+    """Extract per-axis cell sizes from Grid or NonUniformGrid.
+
+    Returns (dx, dy, dz_lo, dz_hi) where dz_lo/dz_hi are the constant
+    cell sizes in the z-lo and z-hi CPML padding regions.  For uniform
+    grids all four values equal grid.dx.
+
+    On the mesh-as-design-variable path, ``dz_arr`` may be a JAX tracer;
+    indexed reads are preserved in-trace (no ``float()`` cast).
+    """
+    dx = float(grid.dx)
+    dy = float(getattr(grid, 'dy', dx))
+    dz_arr = getattr(grid, 'dz', None)
+    if dz_arr is not None and len(dz_arr) > 0:
+        if is_tracer(dz_arr):
+            dz_lo = dz_arr[0]
+            dz_hi = dz_arr[-1]
+        else:
+            dz_lo = float(dz_arr[0])
+            dz_hi = float(dz_arr[-1])
+    else:
+        dz_lo = dx
+        dz_hi = dx
+    return dx, dy, dz_lo, dz_hi
+
+def _pad_profile_at_end(p: CPMLParams, n_active: int, n_alloc: int) -> CPMLParams:
+    """Extend a lo-face profile from ``n_active`` to ``n_alloc`` by
+    appending no-op entries (σ=0, κ=1, α=0, b=1, c=0) at the end.
+
+    Used by T7 Phase 2 PR2 when the user requests a lo-face CPML
+    thickness below the allocation budget. The padded region (indices
+    ``[n_active:n_alloc]``) produces identity updates — no absorption,
+    no field modification — so the cells between the active CPML and
+    the simulation interior behave like plain Yee cells.
+    """
+    if n_active >= n_alloc:
+        return p
+    pad = n_alloc - n_active
+    return CPMLParams(
+        sigma=jnp.concatenate([p.sigma, jnp.zeros(pad, dtype=p.sigma.dtype)]),
+        kappa=jnp.concatenate([p.kappa, jnp.ones(pad, dtype=p.kappa.dtype)]),
+        alpha=jnp.concatenate([p.alpha, jnp.zeros(pad, dtype=p.alpha.dtype)]),
+        b=jnp.concatenate([p.b, jnp.ones(pad, dtype=p.b.dtype)]),
+        c=jnp.concatenate([p.c, jnp.zeros(pad, dtype=p.c.dtype)]),
+    )
+
+def _pad_profile_at_start(p: CPMLParams, n_active: int, n_alloc: int) -> CPMLParams:
+    """Prepend no-op entries to bring a hi-face (pre-flipped) profile
+    up to ``n_alloc``. The active cells stay at the outer boundary end
+    of the array (index ``n_alloc - 1``), and the front padding
+    corresponds to interior cells that see no absorption.
+    """
+    if n_active >= n_alloc:
+        return p
+    pad = n_alloc - n_active
+    return CPMLParams(
+        sigma=jnp.concatenate([jnp.zeros(pad, dtype=p.sigma.dtype), p.sigma]),
+        kappa=jnp.concatenate([jnp.ones(pad, dtype=p.kappa.dtype), p.kappa]),
+        alpha=jnp.concatenate([jnp.zeros(pad, dtype=p.alpha.dtype), p.alpha]),
+        b=jnp.concatenate([jnp.ones(pad, dtype=p.b.dtype), p.b]),
+        c=jnp.concatenate([jnp.zeros(pad, dtype=p.c.dtype), p.c]),
+    )
+
+def _flip_profile(p: CPMLParams) -> CPMLParams:
+    """Return the hi-face profile for a lo-oriented CPMLParams.
+
+    Pre-computes the flipped (σ, κ, α, b, c) arrays so the scan body
+    can access hi-face coefficients via direct field read instead of
+    calling ``jnp.flip`` at every step (T7 Phase 2 PR1).
+    """
+    return CPMLParams(
+        sigma=jnp.flip(p.sigma),
+        kappa=jnp.flip(p.kappa),
+        alpha=jnp.flip(p.alpha),
+        b=jnp.flip(p.b),
+        c=jnp.flip(p.c),
+    )
+
+def _cpml_noop_profile(n_layers: int) -> CPMLParams:
+    """Return a no-op CPML profile (identity: no absorption).
+
+    Used for faces where PEC boundary is desired instead of CPML.
+    With b=1, c=0, kappa=1, the CPML update becomes a no-op and
+    the natural PEC boundary condition takes effect.
+    """
+    return CPMLParams(
+        sigma=jnp.zeros(n_layers, dtype=jnp.float32),
+        kappa=jnp.ones(n_layers, dtype=jnp.float32),
+        alpha=jnp.zeros(n_layers, dtype=jnp.float32),
+        b=jnp.ones(n_layers, dtype=jnp.float32),
+        c=jnp.zeros(n_layers, dtype=jnp.float32),
+    )
+
+def _grid_extents(grid) -> tuple[int, int, int]:
+    """``(nx, ny, nz)`` for both ``Grid`` and ``NonUniformGrid``."""
+    if hasattr(grid, "shape"):
+        nx, ny, nz = grid.shape
+    else:
+        nx, ny, nz = grid.nx, grid.ny, grid.nz
+    return int(nx), int(ny), int(nz)
+
+def _axis_buffer_depths(grid, n_alloc: int) -> tuple[int, int, int]:
+    """Per-axis CPML scratch-buffer depth: the axis's ACTIVE absorber depth.
+
+    ``min(n_alloc, extent, max(pad_lo, pad_hi))``, floored at 1, on any grid
+    that DESCRIBES its per-face absorber; ``min(n_alloc, extent)`` on one
+    that does not.
+
+    ``grid.cpml_layers`` is an ALLOCATION BUDGET, not a per-face absorber
+    thickness: every face profile is built with its OWN active layer count
+    and then no-op-padded up to the budget (``_pad_profile_at_end`` /
+    ``_pad_profile_at_start``), and a face with no absorber at all gets the
+    all-no-op ``_cpml_noop_profile``. An axis narrower than the budget
+    cannot hold that buffer — the face slices ``[:n]`` / ``[-n:]`` silently
+    shrink to the axis extent while the length-``n`` profile does not, and
+    the scan dies on ``mul got incompatible shapes for broadcasting``
+    (issue #647). Reachable two ways, both with a per-face ``BoundarySpec``:
+    an axis whose faces are all PEC/PMC (no padding at all, so its extent is
+    just the interior), or an absorbing axis whose per-face
+    ``lo_thickness`` / ``hi_thickness`` is well below the budget.
+
+    Clamping is exact rather than a quiet degradation, and that is WHY it is
+    a clamp and not a raise. A face's ACTIVE layer count equals the pad the
+    grid builder allocated for it (``Grid._face_pad``: ``face_layers[face]``
+    on an absorbing face, ``0`` on PEC/PMC/periodic), and every builder sizes
+    an axis as ``interior(>= 2) + pad_lo + pad_hi``. So
+    ``min(n_alloc, extent) >= max(pad_lo, pad_hi)`` always, and the entries
+    this drops — the tail of a lo profile, the head of a pre-flipped hi
+    profile — are exactly the no-op padding. Nothing absorbing is removed,
+    and the configuration the user asked for is fully realized. Raising
+    would instead reject a legitimate cavity-with-one-open-face.
+
+    Precedent for clamping over raising: the non-uniform runner already
+    drops non-absorbing axes from the applied set
+    (``rfx/nonuniform.py``: ``cpml_axes_eff`` keeps only axes with
+    ``pad_lo + pad_hi > 0``), which is why the #647 fixture survives the NU
+    lane and dies on the uniform one. ``_assert_absorber_fits`` below covers
+    the case this reasoning does NOT license.
+
+    Issue #876: the clamp goes all the way down to the ACTIVE absorber depth
+    ``max(pad_lo, pad_hi)`` rather than stopping at the axis extent. Every
+    layer between the active depth and the budget is no-op padding
+    (``b=1, c=0, kappa=1``), so dropping it cannot change the physics — but
+    it does change the EMITTED PROGRAM: with the old clamp, budget 8 and
+    budget 9 over the same 4-layer absorber compiled to two different XLA
+    fusions, and on arm64 the fusion emitter contracted ``ey + cb*(d1*inv -
+    d2*inv)`` one way at depth 8 and the other way at depth 9, so the two
+    runs disagreed by 1 ulp on three cells from step 6 onwards. Clamping to
+    the active depth makes every budget at or above saturation compile to
+    the SAME program, which is what
+    ``test_result_saturates_once_the_budget_covers_the_narrowest_axis``
+    asserts (buffer shapes AND compiled HLO, not just the field digest).
+    What the depth still tracks is the ABSORBER: thinning a face's
+    ``lo_thickness`` / ``hi_thickness`` thins the buffer with it, so a
+    genuinely different absorber is still a different answer. (A budget
+    BELOW a face's allocated pad is not a thinner buffer, it is a request
+    that cannot be honoured, and ``_assert_absorber_fits`` rejects it —
+    before this change as well as after.)
+
+    The floor of 1 is not physics, it is slicing: the hi-face slices are
+    written ``arr[-depth:]``, and ``arr[-0:]`` is the WHOLE axis rather than
+    an empty edge, so a face that allocates nothing keeps a single no-op
+    layer instead of a zero-length one. Its profile is
+    ``_cpml_noop_profile``, so that layer contributes exactly ``psi = 1*0 +
+    0*curl = 0``.
+
+    The active-depth clamp is only licensed on a grid that says what each
+    FACE allocated, i.e. one carrying ``pad_<axis>_lo`` / ``pad_<axis>_hi``
+    (``rfx.grid.Grid`` and ``rfx.nonuniform.NonUniformGrid`` both do). This
+    function is also called with duck-typed grids that carry only a whole-
+    axis ``pad_<axis>`` and drive ``apply_cpml_e/h`` with the LEGACY
+    single-``CPMLParams`` path, where every face gets a real absorbing
+    profile of length ``n_alloc`` irrespective of any pad — there, reading
+    an absent ``pad_x_lo`` as "no absorber" would thin a real 10-layer
+    absorber to one layer (measured on
+    ``tests/unit/sparams/test_overlap_extraction.py``: overlap-vs-V/I S21
+    went from < 1e-4 to 1.3e-2). So an axis whose per-face pads are not
+    stated keeps the pre-#876 ``min(n_alloc, extent)`` clamp: nothing is
+    known to be no-op there, so nothing is dropped.
+
+    The same reasoning applies to an axis the GRID excludes from
+    ``cpml_axes``, and that half was missing when this landed. ``Grid``
+    gives such an axis ``pad_lo = pad_hi = 0`` (``Grid._face_pad`` returns
+    0 for ``axis not in self.cpml_axes``), but ``init_cpml`` does not read
+    ``cpml_axes`` at all: unless the face is PEC/PMC it still builds a
+    REAL absorbing profile of length ``n_alloc`` there, and
+    ``rfx.simulation.run`` applies it whenever its own ``cpml_axes``
+    argument — a separate knob, defaulting to ``"xyz"`` — names the axis.
+    So "pads of 0" on such an axis means "the grid allocates no padding
+    cells", not "there is no absorber", and clamping on it thinned a real
+    8-layer absorber to 1. Measured on
+    ``rfx.run(Grid(freq_max=10e9, domain=(0.02,)*3, cpml_axes="z"), …)``
+    for 200 steps: field digest ``d5ffa08245a4cb82`` before this guard's
+    second clause and ``4da793698805a454`` with the one-sided guard, with
+    residual E energy dropping 1.6401e+01 -> 8.3653e+00 (-49%). Both
+    clauses are therefore the same rule: clamp only where the grid
+    positively states that the face allocated nothing AND that the axis is
+    one this grid absorbs on.
+    """
+    extents = _grid_extents(grid)
+    depths = []
+    for axis_idx, axis in enumerate("xyz"):
+        pad_lo = getattr(grid, f"pad_{axis}_lo", None)
+        pad_hi = getattr(grid, f"pad_{axis}_hi", None)
+        if (pad_lo is None and pad_hi is None) or\
+                axis not in getattr(grid, "cpml_axes", "xyz"):
+
+
+
+            depths.append(min(int(n_alloc), extents[axis_idx]))
+            continue
+        active = max(int(pad_lo or 0), int(pad_hi or 0))
+        depths.append(max(1, min(int(n_alloc), extents[axis_idx], active)))
+    return depths[0], depths[1], depths[2]
+
+def _assert_absorber_fits(grid, depths: tuple[int, int, int]) -> None:
+    """Reject a grid whose ALLOCATED absorber is wider than its own axis.
+
+    The clamp in :func:`_axis_buffer_depths` is only exact while every
+    face's allocated pad fits inside its axis. That invariant holds for
+    ``rfx.grid.Grid`` and ``rfx.nonuniform.NonUniformGrid`` by construction
+    (an axis is ``interior + pad_lo + pad_hi``), so this cannot fire from
+    any public constructor today — it exists so a future grid builder
+    cannot reintroduce a SILENTLY thinned absorber through the clamp. A
+    request that genuinely cannot be honoured is an error, not something to
+    round down.
+    """
+    for axis_idx, axis in enumerate("xyz"):
+        depth = depths[axis_idx]
+        for side in ("lo", "hi"):
+            pad = int(getattr(grid, f"pad_{axis}_{side}", 0) or 0)
+            if pad > depth:
+                raise ValueError(
+                    f"CPML face {axis}_{side} allocates {pad} absorbing "
+                    f"layers but the {axis} axis is only {depth} cell(s) "
+                    f"wide, so the absorber cannot be applied at its "
+                    f"requested thickness. Reduce cpml_layers (or that "
+                    f"face's lo_thickness/hi_thickness) or enlarge the "
+                    f"domain on {axis}."
+                )
+
+def init_cpml(grid, *, kappa_max: float | None = None,
+              pec_faces: set[str] | None = None,
+              pmc_faces: set[str] | None = None,
+              field_dtype=jnp.float32) -> tuple[CPMLAxisParams, CPMLState]:
+    """Initialize CPML parameters and zero-valued auxiliary fields.
+
+    Creates per-axis CPML profiles so that each face uses the correct
+    cell size for its sigma_max and curl scaling.  On uniform grids
+    (dx=dy=dz) all profiles are identical (backward compatible).
+
+    Parameters
+    ----------
+    grid : Grid or NonUniformGrid (duck-typed)
+        Simulation grid.  Reads ``dx``, optionally ``dy`` and ``dz``.
+    kappa_max : float or None
+        Maximum κ stretching parameter for CFS-CPML.
+    pec_faces : set of str or None
+        Faces to force PEC (no absorption).  Valid names:
+        ``"x_lo"``, ``"x_hi"``, ``"y_lo"``, ``"y_hi"``,
+        ``"z_lo"``, ``"z_hi"``.  Default: None (CPML on all faces).
+    pmc_faces : set of str or None
+        Faces carrying a PMC reflector (per-face padding, 2026-04 — puts
+        ``pad=0`` cells on that side of the axis). Like ``pec_faces``
+        these faces receive a no-op CPML profile — otherwise the
+        ``apply_cpml_e/h`` slices ``[:, :n, :]`` etc. would apply
+        absorber coefficients to the first ``n`` *interior* cells on
+        the PMC side and dissipate energy that should reflect.
+    """
+    if kappa_max is None:
+        kappa_max = getattr(grid, "kappa_max", None) or 1.0
+    if pec_faces is None:
+        pec_faces = getattr(grid, "pec_faces", None) or set()
+    if pmc_faces is None:
+        pmc_faces = getattr(grid, "pmc_faces", None) or set()
+
+
+
+    noop_faces = set(pec_faces) | set(pmc_faces)
+    n = grid.cpml_layers
+    dx, dy, dz_lo, dz_hi = _get_axis_cell_sizes(grid)
+
+    noop = _cpml_noop_profile(n)
+
+
+
+
+
+    face_layers = getattr(grid, "face_layers", None) or {
+        f: n for f in ("x_lo", "x_hi", "y_lo", "y_hi", "z_lo", "z_hi")
+    }
+
+    def _lo_face_profile(is_noop: bool, cell_size, face_name: str,
+                         sample_offset: float = 0.0) -> CPMLParams:
+        if is_noop:
+            return noop
+        n_active = int(face_layers.get(face_name, n))
+        p = _cpml_profile(n_active, grid.dt, cell_size, kappa_max=kappa_max,
+                          sample_offset=sample_offset)
+        return _pad_profile_at_end(p, n_active, n)
+
+    def _hi_face_profile(is_noop: bool, cell_size, face_name: str,
+                         sample_offset: float = 0.0) -> CPMLParams:
+        if is_noop:
+            return noop
+        n_active = int(face_layers.get(face_name, n))
+        base = _cpml_profile(n_active, grid.dt, cell_size, kappa_max=kappa_max,
+                             sample_offset=sample_offset)
+        return _pad_profile_at_start(_flip_profile(base), n_active, n)
+
+    prof_x_lo = _lo_face_profile("x_lo" in noop_faces, dx, "x_lo")
+    prof_x_hi = _hi_face_profile("x_hi" in noop_faces, dx, "x_hi")
+    prof_y_lo = _lo_face_profile("y_lo" in noop_faces, dy, "y_lo")
+    prof_y_hi = _hi_face_profile("y_hi" in noop_faces, dy, "y_hi")
+    prof_z_lo = _lo_face_profile("z_lo" in noop_faces, dz_lo, "z_lo")
+    prof_z_hi = _hi_face_profile("z_hi" in noop_faces, dz_hi, "z_hi")
+
+    params = CPMLAxisParams(
+        x_lo=prof_x_lo, x_hi=prof_x_hi,
+        y_lo=prof_y_lo, y_hi=prof_y_hi,
+        z_lo=prof_z_lo, z_hi=prof_z_hi,
+        dx_x_lo=dx, dx_x_hi=dx,
+        dx_y_lo=dy, dx_y_hi=dy,
+        dz_lo=dz_lo, dz_hi=dz_hi,
+        magnetic=CPMLAxisParams(
+            x_lo=_lo_face_profile("x_lo" in noop_faces, dx, "x_lo", .5),
+            x_hi=_hi_face_profile("x_hi" in noop_faces, dx, "x_hi", -.5),
+            y_lo=_lo_face_profile("y_lo" in noop_faces, dy, "y_lo", .5),
+            y_hi=_hi_face_profile("y_hi" in noop_faces, dy, "y_hi", -.5),
+            z_lo=_lo_face_profile("z_lo" in noop_faces, dz_lo, "z_lo", .5),
+            z_hi=_hi_face_profile("z_hi" in noop_faces, dz_hi, "z_hi", -.5),
+            dx_x_lo=dx, dx_x_hi=dx, dx_y_lo=dy, dx_y_hi=dy,
+            dz_lo=dz_lo, dz_hi=dz_hi,
+        ),
+    )
+
+    nx, ny, nz = _grid_extents(grid)
+
+
+
+
+
+
+
+    n_x, n_y, n_z = _axis_buffer_depths(grid, n)
+    _assert_absorber_fits(grid, (n_x, n_y, n_z))
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+    psi_dtype = jnp.promote_types(field_dtype, jnp.float32)
+
+    def _zeros(dim_size: int, perp1: int, perp2: int) -> jnp.ndarray:
+        return jnp.zeros((dim_size, perp1, perp2), dtype=psi_dtype)
+
+    state = CPMLState(
+
+
+        psi_ex_ylo=_zeros(n_y, nx, nz), psi_ex_yhi=_zeros(n_y, nx, nz),
+        psi_ex_zlo=_zeros(n_z, nx, ny), psi_ex_zhi=_zeros(n_z, nx, ny),
+        psi_ey_xlo=_zeros(n_x, ny, nz), psi_ey_xhi=_zeros(n_x, ny, nz),
+        psi_ey_zlo=_zeros(n_z, ny, nx), psi_ey_zhi=_zeros(n_z, ny, nx),
+        psi_ez_xlo=_zeros(n_x, nz, ny), psi_ez_xhi=_zeros(n_x, nz, ny),
+        psi_ez_ylo=_zeros(n_y, nz, nx), psi_ez_yhi=_zeros(n_y, nz, nx),
+
+        psi_hx_ylo=_zeros(n_y, nx, nz), psi_hx_yhi=_zeros(n_y, nx, nz),
+        psi_hx_zlo=_zeros(n_z, nx, ny), psi_hx_zhi=_zeros(n_z, nx, ny),
+        psi_hy_xlo=_zeros(n_x, ny, nz), psi_hy_xhi=_zeros(n_x, ny, nz),
+        psi_hy_zlo=_zeros(n_z, ny, nx), psi_hy_zhi=_zeros(n_z, ny, nx),
+        psi_hz_xlo=_zeros(n_x, nz, ny), psi_hz_xhi=_zeros(n_x, nz, ny),
+        psi_hz_ylo=_zeros(n_y, nz, nx), psi_hz_yhi=_zeros(n_y, nz, nx),
+    )
+
+    return params, state
+
+def _clip_lo(arr, depth: int, n_alloc: int):
+    """Front ``depth`` entries of a lo-face profile (#647).
+
+    Returns the array UNCHANGED on the common ``depth == n_alloc`` path so
+    the emitted graph — and therefore every currently-working field byte —
+    is untouched. When the axis is narrower than the allocation budget the
+    dropped tail is no-op padding (see :func:`_axis_buffer_depths`).
+    """
+    return arr if depth >= n_alloc else arr[:depth]
+
+def _clip_hi(arr, depth: int, n_alloc: int):
+    """Trailing ``depth`` entries of a PRE-FLIPPED hi-face profile (#647).
+
+    Hi profiles are stored outermost-cell-last, so the active layers live at
+    the END and the head is the no-op padding — the mirror of
+    :func:`_clip_lo`.
+    """
+    return arr if depth >= n_alloc else arr[n_alloc - depth:]
+
+def apply_cpml_e(
+    state, cpml_params, cpml_state: CPMLState, grid,
+    axes: str = "xyz", materials=None,
+) -> tuple:
+    """Apply CPML correction to E-field update on all 6 faces.
+
+    Accepts either legacy ``CPMLParams`` (single profile, backward
+    compatible) or ``CPMLAxisParams`` (per-axis profiles for
+    anisotropic grids).
+    """
+    n = grid.cpml_layers
+    n_x, n_y, n_z = _axis_buffer_depths(grid, n)
+
+
+
+
+
+
+    dt = grid.dt if is_tracer(grid.dt) else float(grid.dt)
+
+
+
+    if materials is not None:
+        _ce_full = dt / (materials.eps_r * EPS_0)
+
+        ce_xlo = _ce_full[:n_x, :, :]
+        ce_xhi = _ce_full[-n_x:, :, :]
+        ce_ylo = _ce_full[:, :n_y, :]
+        ce_yhi = _ce_full[:, -n_y:, :]
+        ce_zlo = _ce_full[:, :, :n_z]
+        ce_zhi = _ce_full[:, :, -n_z:]
+    else:
+        ce_xlo = ce_xhi = ce_ylo = ce_yhi = ce_zlo = ce_zhi = dt / EPS_0
+
+
+    if isinstance(cpml_params, CPMLAxisParams):
+        px_lo, px_hi = cpml_params.x_lo, cpml_params.x_hi
+        py_lo, py_hi = cpml_params.y_lo, cpml_params.y_hi
+        pz_lo, pz_hi = cpml_params.z_lo, cpml_params.z_hi
+        dx_x_lo, dx_x_hi = cpml_params.dx_x_lo, cpml_params.dx_x_hi
+        dx_y_lo, dx_y_hi = cpml_params.dx_y_lo, cpml_params.dx_y_hi
+        dz_lo, dz_hi = cpml_params.dz_lo, cpml_params.dz_hi
+    else:
+
+
+        px_lo = py_lo = pz_lo = cpml_params
+        px_hi = py_hi = pz_hi = _flip_profile(cpml_params)
+        dx_x_lo = dx_x_hi = dx_y_lo = dx_y_hi = dz_lo = dz_hi = float(grid.dx)
+
+
+    b_x_lo = _clip_lo(px_lo.b, n_x, n)[:, None, None]
+    c_x_lo = _clip_lo(px_lo.c, n_x, n)[:, None, None]
+    k_x_lo = _clip_lo(px_lo.kappa, n_x, n)[:, None, None]
+    b_x_hi = _clip_hi(px_hi.b, n_x, n)[:, None, None]
+    c_x_hi = _clip_hi(px_hi.c, n_x, n)[:, None, None]
+    k_x_hi = _clip_hi(px_hi.kappa, n_x, n)[:, None, None]
+
+    b_y_lo = _clip_lo(py_lo.b, n_y, n)[:, None, None]
+    c_y_lo = _clip_lo(py_lo.c, n_y, n)[:, None, None]
+    k_y_lo = _clip_lo(py_lo.kappa, n_y, n)[:, None, None]
+    b_y_hi = _clip_hi(py_hi.b, n_y, n)[:, None, None]
+    c_y_hi = _clip_hi(py_hi.c, n_y, n)[:, None, None]
+    k_y_hi = _clip_hi(py_hi.kappa, n_y, n)[:, None, None]
+
+    b_zl = _clip_lo(pz_lo.b, n_z, n)[:, None, None]
+    c_zl = _clip_lo(pz_lo.c, n_z, n)[:, None, None]
+    k_zl = _clip_lo(pz_lo.kappa, n_z, n)[:, None, None]
+    b_zh = _clip_hi(pz_hi.b, n_z, n)[:, None, None]
+    c_zh = _clip_hi(pz_hi.c, n_z, n)[:, None, None]
+    k_zh = _clip_hi(pz_hi.kappa, n_z, n)[:, None, None]
+
+
+
+
+
+
+
+
+
+
+
+
+    _fdtype = state.ex.dtype
+    _work = jnp.promote_types(_fdtype, jnp.float32)
+    ex = state.ex.astype(_work)
+    ey = state.ey.astype(_work)
+    ez = state.ez.astype(_work)
+
+
+
+
+
+    if "x" in axes:
+
+        hz_xlo = state.hz[:n_x, :, :]
+        hz_shifted_xlo = _shift_bwd(state.hz, 0)[:n_x, :, :]
+        curl_hz_dx_xlo = (hz_xlo - hz_shifted_xlo) / dx_x_lo
+
+        new_psi_ey_xlo = b_x_lo * cpml_state.psi_ey_xlo + c_x_lo * curl_hz_dx_xlo
+        ey = ey.at[:n_x, :, :].add(-ce_xlo * new_psi_ey_xlo)
+        ey = ey.at[:n_x, :, :].add(-ce_xlo * (1.0 / k_x_lo - 1.0) * curl_hz_dx_xlo)
+
+
+        hz_xhi = state.hz[-n_x:, :, :]
+        hz_shifted_xhi = _shift_bwd(state.hz, 0)[-n_x:, :, :]
+        curl_hz_dx_xhi = (hz_xhi - hz_shifted_xhi) / dx_x_hi
+
+        new_psi_ey_xhi = b_x_hi * cpml_state.psi_ey_xhi + c_x_hi * curl_hz_dx_xhi
+        ey = ey.at[-n_x:, :, :].add(-ce_xhi * new_psi_ey_xhi)
+        ey = ey.at[-n_x:, :, :].add(-ce_xhi * (1.0 / k_x_hi - 1.0) * curl_hz_dx_xhi)
+
+
+        hy_xlo = state.hy[:n_x, :, :]
+        hy_shifted_xlo = _shift_bwd(state.hy, 0)[:n_x, :, :]
+        curl_hy_dx_xlo = (hy_xlo - hy_shifted_xlo) / dx_x_lo
+        curl_hy_dx_xlo_t = jnp.transpose(curl_hy_dx_xlo, (0, 2, 1))
+
+        new_psi_ez_xlo = b_x_lo * cpml_state.psi_ez_xlo + c_x_lo * curl_hy_dx_xlo_t
+        correction_ez_xlo = jnp.transpose(new_psi_ez_xlo, (0, 2, 1))
+        ez = ez.at[:n_x, :, :].add(ce_xlo * correction_ez_xlo)
+        ez = ez.at[:n_x, :, :].add(ce_xlo * (1.0 / k_x_lo - 1.0) * curl_hy_dx_xlo)
+
+
+        hy_xhi = state.hy[-n_x:, :, :]
+        hy_shifted_xhi = _shift_bwd(state.hy, 0)[-n_x:, :, :]
+        curl_hy_dx_xhi = (hy_xhi - hy_shifted_xhi) / dx_x_hi
+        curl_hy_dx_xhi_t = jnp.transpose(curl_hy_dx_xhi, (0, 2, 1))
+
+        new_psi_ez_xhi = b_x_hi * cpml_state.psi_ez_xhi + c_x_hi * curl_hy_dx_xhi_t
+        correction_ez_xhi = jnp.transpose(new_psi_ez_xhi, (0, 2, 1))
+        ez = ez.at[-n_x:, :, :].add(ce_xhi * correction_ez_xhi)
+        ez = ez.at[-n_x:, :, :].add(ce_xhi * (1.0 / k_x_hi - 1.0) * curl_hy_dx_xhi)
+    else:
+        new_psi_ey_xlo = cpml_state.psi_ey_xlo
+        new_psi_ey_xhi = cpml_state.psi_ey_xhi
+        new_psi_ez_xlo = cpml_state.psi_ez_xlo
+        new_psi_ez_xhi = cpml_state.psi_ez_xhi
+
+
+
+
+
+    if "y" in axes:
+
+        hz_ylo = state.hz[:, :n_y, :]
+        hz_shifted_ylo = _shift_bwd(state.hz, 1)[:, :n_y, :]
+        curl_hz_dy_ylo = (hz_ylo - hz_shifted_ylo) / dx_y_lo
+
+        curl_hz_dy_ylo_t = jnp.transpose(curl_hz_dy_ylo, (1, 0, 2))
+
+        new_psi_ex_ylo = b_y_lo * cpml_state.psi_ex_ylo + c_y_lo * curl_hz_dy_ylo_t
+        correction_ex_ylo = jnp.transpose(new_psi_ex_ylo, (1, 0, 2))
+        ex = ex.at[:, :n_y, :].add(ce_ylo * correction_ex_ylo)
+        kappa_corr_ylo = jnp.transpose((1.0 / k_y_lo - 1.0) * curl_hz_dy_ylo_t, (1, 0, 2))
+        ex = ex.at[:, :n_y, :].add(ce_ylo * kappa_corr_ylo)
+
+
+        hz_yhi = state.hz[:, -n_y:, :]
+        hz_shifted_yhi = _shift_bwd(state.hz, 1)[:, -n_y:, :]
+        curl_hz_dy_yhi = (hz_yhi - hz_shifted_yhi) / dx_y_hi
+
+        curl_hz_dy_yhi_t = jnp.transpose(curl_hz_dy_yhi, (1, 0, 2))
+
+        new_psi_ex_yhi = b_y_hi * cpml_state.psi_ex_yhi + c_y_hi * curl_hz_dy_yhi_t
+        correction_ex_yhi = jnp.transpose(new_psi_ex_yhi, (1, 0, 2))
+        ex = ex.at[:, -n_y:, :].add(ce_yhi * correction_ex_yhi)
+        kappa_corr_yhi = jnp.transpose((1.0 / k_y_hi - 1.0) * curl_hz_dy_yhi_t, (1, 0, 2))
+        ex = ex.at[:, -n_y:, :].add(ce_yhi * kappa_corr_yhi)
+
+
+        hx_ylo = state.hx[:, :n_y, :]
+        hx_shifted_ylo = _shift_bwd(state.hx, 1)[:, :n_y, :]
+        curl_hx_dy_ylo = (hx_ylo - hx_shifted_ylo) / dx_y_lo
+
+        curl_hx_dy_ylo_t = jnp.transpose(curl_hx_dy_ylo, (1, 2, 0))
+
+        new_psi_ez_ylo = b_y_lo * cpml_state.psi_ez_ylo + c_y_lo * curl_hx_dy_ylo_t
+        correction_ez_ylo = jnp.transpose(new_psi_ez_ylo, (2, 0, 1))
+        ez = ez.at[:, :n_y, :].add(-ce_ylo * correction_ez_ylo)
+        kappa_corr_ez_ylo = jnp.transpose((1.0 / k_y_lo - 1.0) * curl_hx_dy_ylo_t, (2, 0, 1))
+        ez = ez.at[:, :n_y, :].add(-ce_ylo * kappa_corr_ez_ylo)
+
+
+        hx_yhi = state.hx[:, -n_y:, :]
+        hx_shifted_yhi = _shift_bwd(state.hx, 1)[:, -n_y:, :]
+        curl_hx_dy_yhi = (hx_yhi - hx_shifted_yhi) / dx_y_hi
+
+        curl_hx_dy_yhi_t = jnp.transpose(curl_hx_dy_yhi, (1, 2, 0))
+
+        new_psi_ez_yhi = b_y_hi * cpml_state.psi_ez_yhi + c_y_hi * curl_hx_dy_yhi_t
+        correction_ez_yhi = jnp.transpose(new_psi_ez_yhi, (2, 0, 1))
+        ez = ez.at[:, -n_y:, :].add(-ce_yhi * correction_ez_yhi)
+        kappa_corr_ez_yhi = jnp.transpose((1.0 / k_y_hi - 1.0) * curl_hx_dy_yhi_t, (2, 0, 1))
+        ez = ez.at[:, -n_y:, :].add(-ce_yhi * kappa_corr_ez_yhi)
+    else:
+        new_psi_ex_ylo = cpml_state.psi_ex_ylo
+        new_psi_ex_yhi = cpml_state.psi_ex_yhi
+        new_psi_ez_ylo = cpml_state.psi_ez_ylo
+        new_psi_ez_yhi = cpml_state.psi_ez_yhi
+
+
+
+
+
+    if "z" in axes:
+
+        hy_zlo = state.hy[:, :, :n_z]
+        hy_shifted_zlo = _shift_bwd(state.hy, 2)[:, :, :n_z]
+        curl_hy_dz_zlo = (hy_zlo - hy_shifted_zlo) / dz_lo
+
+        curl_hy_dz_zlo_t = jnp.transpose(curl_hy_dz_zlo, (2, 0, 1))
+
+        new_psi_ex_zlo = b_zl * cpml_state.psi_ex_zlo + c_zl * curl_hy_dz_zlo_t
+        correction_ex_zlo = jnp.transpose(new_psi_ex_zlo, (1, 2, 0))
+        ex = ex.at[:, :, :n_z].add(-ce_zlo * correction_ex_zlo)
+
+        kappa_corr_ex_zlo = jnp.transpose((1.0 / k_zl - 1.0) * curl_hy_dz_zlo_t, (1, 2, 0))
+        ex = ex.at[:, :, :n_z].add(-ce_zlo * kappa_corr_ex_zlo)
+
+
+        hy_zhi = state.hy[:, :, -n_z:]
+        hy_shifted_zhi = _shift_bwd(state.hy, 2)[:, :, -n_z:]
+        curl_hy_dz_zhi = (hy_zhi - hy_shifted_zhi) / dz_hi
+
+        curl_hy_dz_zhi_t = jnp.transpose(curl_hy_dz_zhi, (2, 0, 1))
+
+        new_psi_ex_zhi = b_zh * cpml_state.psi_ex_zhi + c_zh * curl_hy_dz_zhi_t
+        correction_ex_zhi = jnp.transpose(new_psi_ex_zhi, (1, 2, 0))
+        ex = ex.at[:, :, -n_z:].add(-ce_zhi * correction_ex_zhi)
+        kappa_corr_ex_zhi = jnp.transpose((1.0 / k_zh - 1.0) * curl_hy_dz_zhi_t, (1, 2, 0))
+        ex = ex.at[:, :, -n_z:].add(-ce_zhi * kappa_corr_ex_zhi)
+
+
+        hx_zlo = state.hx[:, :, :n_z]
+        hx_shifted_zlo = _shift_bwd(state.hx, 2)[:, :, :n_z]
+        curl_hx_dz_zlo = (hx_zlo - hx_shifted_zlo) / dz_lo
+
+        curl_hx_dz_zlo_t = jnp.transpose(curl_hx_dz_zlo, (2, 1, 0))
+
+        new_psi_ey_zlo = b_zl * cpml_state.psi_ey_zlo + c_zl * curl_hx_dz_zlo_t
+        correction_ey_zlo = jnp.transpose(new_psi_ey_zlo, (2, 1, 0))
+        ey = ey.at[:, :, :n_z].add(ce_zlo * correction_ey_zlo)
+        kappa_corr_ey_zlo = jnp.transpose((1.0 / k_zl - 1.0) * curl_hx_dz_zlo_t, (2, 1, 0))
+        ey = ey.at[:, :, :n_z].add(ce_zlo * kappa_corr_ey_zlo)
+
+
+        hx_zhi = state.hx[:, :, -n_z:]
+        hx_shifted_zhi = _shift_bwd(state.hx, 2)[:, :, -n_z:]
+        curl_hx_dz_zhi = (hx_zhi - hx_shifted_zhi) / dz_hi
+
+        curl_hx_dz_zhi_t = jnp.transpose(curl_hx_dz_zhi, (2, 1, 0))
+
+        new_psi_ey_zhi = b_zh * cpml_state.psi_ey_zhi + c_zh * curl_hx_dz_zhi_t
+        correction_ey_zhi = jnp.transpose(new_psi_ey_zhi, (2, 1, 0))
+        ey = ey.at[:, :, -n_z:].add(ce_zhi * correction_ey_zhi)
+        kappa_corr_ey_zhi = jnp.transpose((1.0 / k_zh - 1.0) * curl_hx_dz_zhi_t, (2, 1, 0))
+        ey = ey.at[:, :, -n_z:].add(ce_zhi * kappa_corr_ey_zhi)
+    else:
+        new_psi_ex_zlo = cpml_state.psi_ex_zlo
+        new_psi_ex_zhi = cpml_state.psi_ex_zhi
+        new_psi_ey_zlo = cpml_state.psi_ey_zlo
+        new_psi_ey_zhi = cpml_state.psi_ey_zhi
+
+
+
+    state = state._replace(ex=ex.astype(_fdtype), ey=ey.astype(_fdtype),
+                           ez=ez.astype(_fdtype))
+    cpml_state = cpml_state._replace(
+
+        psi_ey_xlo=new_psi_ey_xlo,
+        psi_ey_xhi=new_psi_ey_xhi,
+        psi_ez_xlo=new_psi_ez_xlo,
+        psi_ez_xhi=new_psi_ez_xhi,
+
+        psi_ex_ylo=new_psi_ex_ylo,
+        psi_ex_yhi=new_psi_ex_yhi,
+        psi_ez_ylo=new_psi_ez_ylo,
+        psi_ez_yhi=new_psi_ez_yhi,
+
+        psi_ex_zlo=new_psi_ex_zlo,
+        psi_ex_zhi=new_psi_ex_zhi,
+        psi_ey_zlo=new_psi_ey_zlo,
+        psi_ey_zhi=new_psi_ey_zhi,
+    )
+
+    return state, cpml_state
+
+def apply_cpml_h(
+    state, cpml_params, cpml_state: CPMLState, grid,
+    axes: str = "xyz", materials=None,
+) -> tuple:
+    """Apply CPML correction to H-field update on all 6 faces.
+
+    Accepts either legacy ``CPMLParams`` or ``CPMLAxisParams``.
+    When *materials* is provided, uses local mu_r for impedance-matched
+    guided-mode absorption (equivalent to UPML).
+    """
+    n = grid.cpml_layers
+    n_x, n_y, n_z = _axis_buffer_depths(grid, n)
+
+
+
+
+
+
+    dt = grid.dt if is_tracer(grid.dt) else float(grid.dt)
+
+
+
+
+    from rfx.core.yee import MaterialArrays, component_h_materials
+    from rfx.geometry.rasterize_grid import unpadded_high_walls
+    _mag = materials if hasattr(materials, "mu_r") else None
+    _periodic = tuple(a in getattr(grid, "periodic_axes", "") for a in "xyz")
+    _mu = component_h_materials(
+        _mag if _mag is not None else MaterialArrays(None, None, 1.0),
+        periodic=_periodic, high_wall=unpadded_high_walls(grid),
+        cell_sizes=(grid.dx_arr, grid.dy_arr, grid.dz) if hasattr(grid, "dx_arr") else None)
+    _ch = tuple(dt / (m * MU_0) for m in _mu)
+
+    def _h_face(component, axis, lo):
+        arr = _ch[component]
+        if jnp.ndim(arr) == 0:
+            return arr
+        n_face = (n_x, n_y, n_z)[axis]
+        sl = [slice(None)] * 3
+        sl[axis] = slice(None, n_face) if lo else slice(-n_face, None)
+        return arr[tuple(sl)]
+
+
+
+    if isinstance(cpml_params, CPMLAxisParams) and cpml_params.magnetic is not None:
+        cpml_params = cpml_params.magnetic
+
+    if isinstance(cpml_params, CPMLAxisParams):
+        px_lo, px_hi = cpml_params.x_lo, cpml_params.x_hi
+        py_lo, py_hi = cpml_params.y_lo, cpml_params.y_hi
+        pz_lo, pz_hi = cpml_params.z_lo, cpml_params.z_hi
+        dx_x_lo, dx_x_hi = cpml_params.dx_x_lo, cpml_params.dx_x_hi
+        dx_y_lo, dx_y_hi = cpml_params.dx_y_lo, cpml_params.dx_y_hi
+        dz_lo, dz_hi = cpml_params.dz_lo, cpml_params.dz_hi
+    else:
+        px_lo = py_lo = pz_lo = cpml_params
+        px_hi = py_hi = pz_hi = _flip_profile(cpml_params)
+        dx_x_lo = dx_x_hi = dx_y_lo = dx_y_hi = dz_lo = dz_hi = float(grid.dx)
+
+
+    b_x_lo = _clip_lo(px_lo.b, n_x, n)[:, None, None]
+    c_x_lo = _clip_lo(px_lo.c, n_x, n)[:, None, None]
+    k_x_lo = _clip_lo(px_lo.kappa, n_x, n)[:, None, None]
+    b_x_hi = _clip_hi(px_hi.b, n_x, n)[:, None, None]
+    c_x_hi = _clip_hi(px_hi.c, n_x, n)[:, None, None]
+    k_x_hi = _clip_hi(px_hi.kappa, n_x, n)[:, None, None]
+
+    b_y_lo = _clip_lo(py_lo.b, n_y, n)[:, None, None]
+    c_y_lo = _clip_lo(py_lo.c, n_y, n)[:, None, None]
+    k_y_lo = _clip_lo(py_lo.kappa, n_y, n)[:, None, None]
+    b_y_hi = _clip_hi(py_hi.b, n_y, n)[:, None, None]
+    c_y_hi = _clip_hi(py_hi.c, n_y, n)[:, None, None]
+    k_y_hi = _clip_hi(py_hi.kappa, n_y, n)[:, None, None]
+
+    b_zl = _clip_lo(pz_lo.b, n_z, n)[:, None, None]
+    c_zl = _clip_lo(pz_lo.c, n_z, n)[:, None, None]
+    k_zl = _clip_lo(pz_lo.kappa, n_z, n)[:, None, None]
+    b_zh = _clip_hi(pz_hi.b, n_z, n)[:, None, None]
+    c_zh = _clip_hi(pz_hi.c, n_z, n)[:, None, None]
+    k_zh = _clip_hi(pz_hi.kappa, n_z, n)[:, None, None]
+
+
+
+    _fdtype = state.hx.dtype
+    _work = jnp.promote_types(_fdtype, jnp.float32)
+    hx = state.hx.astype(_work)
+    hy = state.hy.astype(_work)
+    hz = state.hz.astype(_work)
+
+
+
+
+
+    if "x" in axes:
+
+        ez_xlo = state.ez[:n_x, :, :]
+        ez_shifted_xlo = _shift_fwd(state.ez, 0)[:n_x, :, :]
+        curl_ez_dx_xlo = (ez_shifted_xlo - ez_xlo) / dx_x_lo
+
+        new_psi_hy_xlo = b_x_lo * cpml_state.psi_hy_xlo + c_x_lo * curl_ez_dx_xlo
+        hy = hy.at[:n_x, :, :].add(_h_face(1, 0, True) * new_psi_hy_xlo)
+        hy = hy.at[:n_x, :, :].add(_h_face(1, 0, True) * (1.0 / k_x_lo - 1.0) * curl_ez_dx_xlo)
+
+
+        ez_xhi = state.ez[-n_x:, :, :]
+        ez_shifted_xhi = _shift_fwd(state.ez, 0)[-n_x:, :, :]
+        curl_ez_dx_xhi = (ez_shifted_xhi - ez_xhi) / dx_x_hi
+
+        new_psi_hy_xhi = b_x_hi * cpml_state.psi_hy_xhi + c_x_hi * curl_ez_dx_xhi
+        hy = hy.at[-n_x:, :, :].add(_h_face(1, 0, False) * new_psi_hy_xhi)
+        hy = hy.at[-n_x:, :, :].add(_h_face(1, 0, False) * (1.0 / k_x_hi - 1.0) * curl_ez_dx_xhi)
+
+
+        ey_xlo = state.ey[:n_x, :, :]
+        ey_shifted_xlo = _shift_fwd(state.ey, 0)[:n_x, :, :]
+        curl_ey_dx_xlo = (ey_shifted_xlo - ey_xlo) / dx_x_lo
+        curl_ey_dx_xlo_t = jnp.transpose(curl_ey_dx_xlo, (0, 2, 1))
+
+        new_psi_hz_xlo = b_x_lo * cpml_state.psi_hz_xlo + c_x_lo * curl_ey_dx_xlo_t
+        correction_hz_xlo = jnp.transpose(new_psi_hz_xlo, (0, 2, 1))
+        hz = hz.at[:n_x, :, :].add(-_h_face(2, 0, True) * correction_hz_xlo)
+        hz = hz.at[:n_x, :, :].add(-_h_face(2, 0, True) * (1.0 / k_x_lo - 1.0) * curl_ey_dx_xlo)
+
+
+        ey_xhi = state.ey[-n_x:, :, :]
+        ey_shifted_xhi = _shift_fwd(state.ey, 0)[-n_x:, :, :]
+        curl_ey_dx_xhi = (ey_shifted_xhi - ey_xhi) / dx_x_hi
+        curl_ey_dx_xhi_t = jnp.transpose(curl_ey_dx_xhi, (0, 2, 1))
+
+        new_psi_hz_xhi = b_x_hi * cpml_state.psi_hz_xhi + c_x_hi * curl_ey_dx_xhi_t
+        correction_hz_xhi = jnp.transpose(new_psi_hz_xhi, (0, 2, 1))
+        hz = hz.at[-n_x:, :, :].add(-_h_face(2, 0, False) * correction_hz_xhi)
+        hz = hz.at[-n_x:, :, :].add(-_h_face(2, 0, False) * (1.0 / k_x_hi - 1.0) * curl_ey_dx_xhi)
+    else:
+        new_psi_hy_xlo = cpml_state.psi_hy_xlo
+        new_psi_hy_xhi = cpml_state.psi_hy_xhi
+        new_psi_hz_xlo = cpml_state.psi_hz_xlo
+        new_psi_hz_xhi = cpml_state.psi_hz_xhi
+
+
+
+
+
+    if "y" in axes:
+
+        ez_ylo = state.ez[:, :n_y, :]
+        ez_shifted_ylo = _shift_fwd(state.ez, 1)[:, :n_y, :]
+        curl_ez_dy_ylo = (ez_shifted_ylo - ez_ylo) / dx_y_lo
+
+        curl_ez_dy_ylo_t = jnp.transpose(curl_ez_dy_ylo, (1, 0, 2))
+
+        new_psi_hx_ylo = b_y_lo * cpml_state.psi_hx_ylo + c_y_lo * curl_ez_dy_ylo_t
+        correction_hx_ylo = jnp.transpose(new_psi_hx_ylo, (1, 0, 2))
+        hx = hx.at[:, :n_y, :].add(-_h_face(0, 1, True) * correction_hx_ylo)
+        kappa_corr_hx_ylo = jnp.transpose((1.0 / k_y_lo - 1.0) * curl_ez_dy_ylo_t, (1, 0, 2))
+        hx = hx.at[:, :n_y, :].add(-_h_face(0, 1, True) * kappa_corr_hx_ylo)
+
+
+        ez_yhi = state.ez[:, -n_y:, :]
+        ez_shifted_yhi = _shift_fwd(state.ez, 1)[:, -n_y:, :]
+        curl_ez_dy_yhi = (ez_shifted_yhi - ez_yhi) / dx_y_hi
+
+        curl_ez_dy_yhi_t = jnp.transpose(curl_ez_dy_yhi, (1, 0, 2))
+
+        new_psi_hx_yhi = b_y_hi * cpml_state.psi_hx_yhi + c_y_hi * curl_ez_dy_yhi_t
+        correction_hx_yhi = jnp.transpose(new_psi_hx_yhi, (1, 0, 2))
+        hx = hx.at[:, -n_y:, :].add(-_h_face(0, 1, False) * correction_hx_yhi)
+        kappa_corr_hx_yhi = jnp.transpose((1.0 / k_y_hi - 1.0) * curl_ez_dy_yhi_t, (1, 0, 2))
+        hx = hx.at[:, -n_y:, :].add(-_h_face(0, 1, False) * kappa_corr_hx_yhi)
+
+
+        ex_ylo = state.ex[:, :n_y, :]
+        ex_shifted_ylo = _shift_fwd(state.ex, 1)[:, :n_y, :]
+        curl_ex_dy_ylo = (ex_shifted_ylo - ex_ylo) / dx_y_lo
+
+        curl_ex_dy_ylo_t = jnp.transpose(curl_ex_dy_ylo, (1, 2, 0))
+
+        new_psi_hz_ylo = b_y_lo * cpml_state.psi_hz_ylo + c_y_lo * curl_ex_dy_ylo_t
+        correction_hz_ylo = jnp.transpose(new_psi_hz_ylo, (2, 0, 1))
+        hz = hz.at[:, :n_y, :].add(_h_face(2, 1, True) * correction_hz_ylo)
+        kappa_corr_hz_ylo = jnp.transpose((1.0 / k_y_lo - 1.0) * curl_ex_dy_ylo_t, (2, 0, 1))
+        hz = hz.at[:, :n_y, :].add(_h_face(2, 1, True) * kappa_corr_hz_ylo)
+
+
+        ex_yhi = state.ex[:, -n_y:, :]
+        ex_shifted_yhi = _shift_fwd(state.ex, 1)[:, -n_y:, :]
+        curl_ex_dy_yhi = (ex_shifted_yhi - ex_yhi) / dx_y_hi
+
+        curl_ex_dy_yhi_t = jnp.transpose(curl_ex_dy_yhi, (1, 2, 0))
+
+        new_psi_hz_yhi = b_y_hi * cpml_state.psi_hz_yhi + c_y_hi * curl_ex_dy_yhi_t
+        correction_hz_yhi = jnp.transpose(new_psi_hz_yhi, (2, 0, 1))
+        hz = hz.at[:, -n_y:, :].add(_h_face(2, 1, False) * correction_hz_yhi)
+        kappa_corr_hz_yhi = jnp.transpose((1.0 / k_y_hi - 1.0) * curl_ex_dy_yhi_t, (2, 0, 1))
+        hz = hz.at[:, -n_y:, :].add(_h_face(2, 1, False) * kappa_corr_hz_yhi)
+    else:
+        new_psi_hx_ylo = cpml_state.psi_hx_ylo
+        new_psi_hx_yhi = cpml_state.psi_hx_yhi
+        new_psi_hz_ylo = cpml_state.psi_hz_ylo
+        new_psi_hz_yhi = cpml_state.psi_hz_yhi
+
+
+
+
+
+    if "z" in axes:
+
+        ey_zlo = state.ey[:, :, :n_z]
+        ey_shifted_zlo = _shift_fwd(state.ey, 2)[:, :, :n_z]
+        curl_ey_dz_zlo = (ey_shifted_zlo - ey_zlo) / dz_lo
+
+        curl_ey_dz_zlo_t = jnp.transpose(curl_ey_dz_zlo, (2, 0, 1))
+
+        new_psi_hx_zlo = b_zl * cpml_state.psi_hx_zlo + c_zl * curl_ey_dz_zlo_t
+        correction_hx_zlo = jnp.transpose(new_psi_hx_zlo, (1, 2, 0))
+        hx = hx.at[:, :, :n_z].add(_h_face(0, 2, True) * correction_hx_zlo)
+        kappa_corr_hx_zlo = jnp.transpose((1.0 / k_zl - 1.0) * curl_ey_dz_zlo_t, (1, 2, 0))
+        hx = hx.at[:, :, :n_z].add(_h_face(0, 2, True) * kappa_corr_hx_zlo)
+
+
+        ey_zhi = state.ey[:, :, -n_z:]
+        ey_shifted_zhi = _shift_fwd(state.ey, 2)[:, :, -n_z:]
+        curl_ey_dz_zhi = (ey_shifted_zhi - ey_zhi) / dz_hi
+
+        curl_ey_dz_zhi_t = jnp.transpose(curl_ey_dz_zhi, (2, 0, 1))
+
+        new_psi_hx_zhi = b_zh * cpml_state.psi_hx_zhi + c_zh * curl_ey_dz_zhi_t
+        correction_hx_zhi = jnp.transpose(new_psi_hx_zhi, (1, 2, 0))
+        hx = hx.at[:, :, -n_z:].add(_h_face(0, 2, False) * correction_hx_zhi)
+        kappa_corr_hx_zhi = jnp.transpose((1.0 / k_zh - 1.0) * curl_ey_dz_zhi_t, (1, 2, 0))
+        hx = hx.at[:, :, -n_z:].add(_h_face(0, 2, False) * kappa_corr_hx_zhi)
+
+
+        ex_zlo = state.ex[:, :, :n_z]
+        ex_shifted_zlo = _shift_fwd(state.ex, 2)[:, :, :n_z]
+        curl_ex_dz_zlo = (ex_shifted_zlo - ex_zlo) / dz_lo
+
+        curl_ex_dz_zlo_t = jnp.transpose(curl_ex_dz_zlo, (2, 1, 0))
+
+        new_psi_hy_zlo = b_zl * cpml_state.psi_hy_zlo + c_zl * curl_ex_dz_zlo_t
+        correction_hy_zlo = jnp.transpose(new_psi_hy_zlo, (2, 1, 0))
+        hy = hy.at[:, :, :n_z].add(-_h_face(1, 2, True) * correction_hy_zlo)
+        kappa_corr_hy_zlo = jnp.transpose((1.0 / k_zl - 1.0) * curl_ex_dz_zlo_t, (2, 1, 0))
+        hy = hy.at[:, :, :n_z].add(-_h_face(1, 2, True) * kappa_corr_hy_zlo)
+
+
+        ex_zhi = state.ex[:, :, -n_z:]
+        ex_shifted_zhi = _shift_fwd(state.ex, 2)[:, :, -n_z:]
+        curl_ex_dz_zhi = (ex_shifted_zhi - ex_zhi) / dz_hi
+
+        curl_ex_dz_zhi_t = jnp.transpose(curl_ex_dz_zhi, (2, 1, 0))
+
+        new_psi_hy_zhi = b_zh * cpml_state.psi_hy_zhi + c_zh * curl_ex_dz_zhi_t
+        correction_hy_zhi = jnp.transpose(new_psi_hy_zhi, (2, 1, 0))
+        hy = hy.at[:, :, -n_z:].add(-_h_face(1, 2, False) * correction_hy_zhi)
+        kappa_corr_hy_zhi = jnp.transpose((1.0 / k_zh - 1.0) * curl_ex_dz_zhi_t, (2, 1, 0))
+        hy = hy.at[:, :, -n_z:].add(-_h_face(1, 2, False) * kappa_corr_hy_zhi)
+    else:
+        new_psi_hx_zlo = cpml_state.psi_hx_zlo
+        new_psi_hx_zhi = cpml_state.psi_hx_zhi
+        new_psi_hy_zlo = cpml_state.psi_hy_zlo
+        new_psi_hy_zhi = cpml_state.psi_hy_zhi
+
+    state = state._replace(hx=hx.astype(_fdtype), hy=hy.astype(_fdtype),
+                           hz=hz.astype(_fdtype))
+    cpml_state = cpml_state._replace(
+
+        psi_hy_xlo=new_psi_hy_xlo,
+        psi_hy_xhi=new_psi_hy_xhi,
+        psi_hz_xlo=new_psi_hz_xlo,
+        psi_hz_xhi=new_psi_hz_xhi,
+
+        psi_hx_ylo=new_psi_hx_ylo,
+        psi_hx_yhi=new_psi_hx_yhi,
+        psi_hz_ylo=new_psi_hz_ylo,
+        psi_hz_yhi=new_psi_hz_yhi,
+
+        psi_hx_zlo=new_psi_hx_zlo,
+        psi_hx_zhi=new_psi_hx_zhi,
+        psi_hy_zlo=new_psi_hy_zlo,
+        psi_hy_zhi=new_psi_hy_zhi,
+    )
+
+    return state, cpml_state

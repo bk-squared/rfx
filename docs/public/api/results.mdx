@@ -20,7 +20,7 @@ result objects of the S-parameter calculators. For worked examples see
 | `add_dft_plane_probe(*, axis, coordinate, component="ez", freqs=None, n_freqs=50, name=None)` | one component on a whole plane, at chosen frequencies | `Result.dft_planes[name]` |
 | `add_flux_monitor(*, axis, coordinate, freqs=None, n_freqs=50, size=None, center=None, name=None, dft_window="rect", dft_window_alpha=0.25)` | power through a plane (or a `size` rectangle of it) | `Result.flux_monitors[name]` |
 | `add_ntff_box(corner_lo, corner_hi, freqs=None, n_freqs=50)` | tangential fields on a closed box, for far fields | `Result.ntff_data`, `Result.ntff_box` |
-| `run(snapshot=SnapshotSpec(...))` | field frames during the run | `Result.snapshots`, `Result.snapshot_axes` |
+| `run(snapshot=SnapshotSpec(...))` or `forward(snapshot=SnapshotSpec(...))` | field frames during the run | `Result.snapshots`, `Result.snapshot_axes` |
 
 Probe columns follow registration order. Frequencies are in Hz. Positions are
 in metres and snap to the nearest grid location.
@@ -60,7 +60,8 @@ print(result.snapshots["ez"].shape, axes.dims, axes.times_s[:2])
   frequency. For transmission, divide by the same monitor in a reference run
   without the structure; `subtract_flux_monitors(sample, ref)` removes the
   incident field at field level, so `flux_spectrum` of the result is the
-  scattered power.
+  scattered power. On fine cells or with a weak source pass `exact_f64=True` (see
+  [S-parameters](/rfx/measure/s-parameters/)).
 - A snapshot's `slice_index` counts grid cells including the absorber pad.
   Read positions and times from `result.snapshot_axes[component]` (`coords`,
   `times_s`, `steps`) rather than working them out. Frames are `interval` steps
@@ -69,6 +70,16 @@ print(result.snapshots["ez"].shape, axes.dims, axes.times_s[:2])
   result.grid, theta, phi)` returns a `FarFieldResult`; `directivity(ff)` and
   `radiation_pattern(ff)` read it. RCS uses `compute_rcs(...)`. Both are
   covered in [Far-Field & Radar Cross Section](/rfx/measure/far-field-and-rcs/).
+
+`scattering_response(sim, result, theta, phi, phase_reference, freqs=None)`
+returns complex `F_theta`, `F_phi` in metres, normalized to the realized
+incident field at the physical primal grid node `phase_reference`. Angles
+are in radians in the global spherical basis. Use a uniform single-device
+3-D closed-box TF/SF scene with its NTFF surface outside the total-field
+box. The same function accepts `run()` and `forward()` results; differentiate
+`forward(eps_override=...)` with `jax.jvp` for permittivity sensitivities.
+Requested frequencies must be stored NTFF bins. The response reports the
+realized incidence vectors and cross-polar residual.
 
 ## `Result`
 
@@ -140,6 +151,9 @@ For a lower-level call on any signal, use `matrix_pencil(signal, dt, f_min,
 f_max, ...)` or `matrix_pencil_from_probe(...)`.
 
 ## `ForwardResult`
+
+`forward(snapshot=...)` includes `snapshots` and `snapshot_axes`, with the same
+global step window as `run()`.
 
 `forward()` returns a smaller named tuple: `time_series`, `s_params` and
 `freqs` (with `port_s11_freqs=`, lumped/wire S of shape (ports, ports,
@@ -267,9 +281,13 @@ Some checks run automatically and warn without changing the arrays:
   calculators warns when its largest singular value exceeds 1.01 at any bin (a
   lower bound where only some columns are measured). `waveguide_sparams` is
   checked on each port's `s11` only (its `s21` is not a scattering entry), and
-  `compute_floquet_s_params` is not checked.
-- `run()` on one device (uniform or graded) and the uniform `forward()` also check `time_series` and lumped/wire
-  `s_params` for NaN/Inf and for any `|S| > 1.1`.
+  `compute_floquet_s_params` is not checked. Its result also carries
+  `tail_status = "cannot judge"` and `tail_reason`: its accumulated DFT planes
+  hold no time record, so whether the record was long enough cannot be judged.
+- In eager execution, `run()` and `forward()` warn about NaN or Inf in
+  `time_series` and measured lumped/wire `s_params` on uniform and graded
+  meshes, including distributed solves. Traced arrays are skipped.
+- On one device, `run()` and uniform `forward()` also check for `|S| > 1.1`.
 - The microstrip and waveguide calculators also check column power and each
   entry.
 - Every calculator warns when its record has not rung down to −40 dB.
@@ -281,12 +299,13 @@ convergence result.
 For your own regression checks, `validate_port_smatrix(obj, *,
 check_passivity=True, passivity_tol=1e-9, check_reciprocity=False, ...)`
 returns a `PortValidationReport` for any S-matrix result, and
-`assert_port_smatrix_valid(...)` raises instead. On multi-port matrices,
-`check_passivity=True` tests each input column's summed power
-(`sum_i |S_ij|^2 <= 1 + passivity_tol`) separately rather than the matrix's
-largest singular value `sigma_max(S)`; check `np.linalg.svd(S, compute_uv=False)`
-(or `sigma_max_excess` on `MSLSMatrixResult`) when you need full matrix
-passivity across simultaneous drives.
+`assert_port_smatrix_valid(...)` raises instead. For a full power-normalized
+S-matrix, the largest singular value at each frequency gives the maximum
+amplitude gain over all simultaneous drives. A value above
+`passivity_limit + passivity_tol` triggers `passivity_violation` at the worst
+frequency index. The report includes `max_singular_value` and
+`max_column_power`. Set `check_passivity=False` to skip the singular value
+check and compare `max_column_power` with your previous power limit.
 
 ```python
 from rfx import validate_port_smatrix
@@ -297,6 +316,42 @@ report = validate_port_smatrix(s_params=fake, freqs=np.array([1e9, 2e9, 3e9]),
                                check_reciprocity=True)
 print(report.summary())
 ```
+
+## How Richardson chose the order
+
+`richardson_extrapolation(values, dx_values, expected_order=2.0, *, return_diagnostics=False)`
+returns an estimate and an order. Set `return_diagnostics=True` to also get a
+frozen `RichardsonDiagnostics` object. For example, two different sequences
+can give order 10 on the same three meshes.
+
+```python
+from rfx import richardson_extrapolation
+
+h = [4.0, 2.0, 1.0]
+estimate, order = richardson_extrapolation([1.0, 2.0, 1.0], h)
+for values in ([1.0, 2.0, 1.0], [x**10 for x in h]):
+    estimate, order, info = richardson_extrapolation(values, h, return_diagnostics=True)
+    print(order, info.order_source, info.monotone, info.clipped)
+```
+
+The first series reverses direction and gives `10.0 bound False True`.
+The second fits the upper endpoint exactly and gives `10.0 fit True False`.
+The function sorts by spacing and takes the finest three samples, keeping
+ties. With distinct spacings, `monotone` compares the signs of the two
+resolved differences. It is `None` when unavailable.
+
+| `order_source` | How the order was chosen | `clipped` |
+|---|---|---|
+| `fit` | The order fits within [0.5, 10], including equality in either endpoint comparison. | `False` |
+| `bound` | A reversal or zero ratio selects 10. A positive ratio outside the supported range selects the nearer endpoint. | `True` |
+| `two_point` | Two points use the supplied order, even with equal spacings. | `False` |
+| `roundoff` | A difference at roundoff returns the finest value and supplied order. | `False` |
+| `repeated_spacing` | A tie in the selected triple after the roundoff check uses the supplied order limited to [0.5, 10]. | Whether that limit changed the order |
+| `invalid` | Invalid selected inputs or nonfinite arithmetic during a fit. The order may still be finite. | `None` |
+
+Limiting the initial guess alone does not count as clipping a fitted order.
+Check the estimate separately for finiteness, especially with repeated
+spacings. A fit alone cannot establish mesh convergence.
 
 ## Saving results
 

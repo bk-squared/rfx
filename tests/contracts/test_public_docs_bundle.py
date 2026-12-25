@@ -328,7 +328,7 @@ print("hello")
 {/* intro-snippet:end */}
 """
     _, markdown = bundle.clean_markdown(
-        source, route="guide/first-run", base_url="https://remilab.ai/rfx", source_sha="a" * 40,
+        source, route="start/first-simulation", base_url="https://remilab.ai/rfx", source_sha="a" * 40,
     )
     assert "intro-snippet" not in markdown
     assert '{/*' not in markdown and '*/}' not in markdown
@@ -656,3 +656,73 @@ def test_manifest_routes_resolve_to_exported_pages(built_bundle, tmp_path):
             assert (output / 'files' / page['markdown_url'].removeprefix(prefix)).is_file()
     assert len(agents) == len(bundle.PUBLIC_AGENT_PAGES)
     assert set(agents) == bundle.PUBLIC_AGENT_PAGES
+
+
+def test_manifest_disambiguates_authored_sources_and_navigation(tmp_path):
+    import subprocess
+    import check_public_docs_manifest
+
+    public = tmp_path / "docs/public"
+    (public / "guide/demo").mkdir(parents=True)
+    (public / "guide/demo.md").write_text("first")
+    (public / "guide/demo/index.mdx").write_text("second")
+    (public / "site_map.json").write_text(json.dumps({"groups": [{"items": ["rfx/guide/demo"]}]}))
+    script = tmp_path / "scripts/check_public_docs_manifest.py"
+    script.parent.mkdir()
+    script.write_bytes(Path(check_public_docs_manifest.__file__).read_bytes())
+    result = subprocess.run([sys.executable, str(script)], capture_output=True, text=True)
+    assert result.returncode == 1
+    assert "rfx/guide/demo" in result.stdout
+    assert "guide/demo.md" in result.stdout and "guide/demo/index.mdx" in result.stdout
+    assert "duplicate slugs" not in result.stdout
+
+
+@pytest.mark.parametrize("other", ["demo.mdx", "demo/index.md"])
+def test_builder_refuses_a_shared_download_before_writing(tmp_path, other):
+    guide = tmp_path / "docs/public/guide"
+    with pytest.raises(ValueError) as exc:
+        bundle.markdown_sources(tmp_path, [guide / "demo.md", guide / other])
+    message = str(exc.value)
+    assert "markdown/guide/demo.md" in message
+    assert "docs/public/guide/demo.md" in message and f"docs/public/guide/{other}" in message
+
+
+def test_verify_rejects_shared_downloads_including_markdown_only_records(tmp_path):
+    root = fixture_bundle(tmp_path)
+    path = root / "files/docs-manifest.json"
+    manifest = json.loads(path.read_text())
+    name = "markdown/agent/overview.md"
+    download = root / "files" / name
+    download.parent.mkdir(parents=True)
+    download.write_text("Overview")
+    manifest["files"][name] = bundle.digest(download)
+    url = manifest["base_url"] + "/" + name
+    manifest["pages"] = [{"markdown_only": True, "url": url, "markdown_url": url}]
+    bundle.write_json(path, manifest)
+    bundle.validate_bundle(root)
+    manifest["pages"].append({"route": "overview", "markdown_url": url})
+    bundle.write_json(path, manifest)
+    with pytest.raises(ValueError, match="duplicate Markdown destination"):
+        bundle.validate_bundle(root)
+
+
+@pytest.mark.parametrize("markup,elsewhere,valid", [
+    ('<section id="Simulation.forward"></section>', False, True),
+    ("<section id='Simulation.forward'></section>", False, True),
+    ('<section data-id="Simulation.forward"></section>', False, False),
+    ('<!-- id="Simulation.forward" -->', False, False),
+    ("", True, False),
+    ("", False, False),
+])
+def test_method_link_requires_an_element_on_the_destination(tmp_path, markup, elsewhere, valid):
+    import check_api_reference as reference
+
+    required = " ".join(reference.REQUIRED_HTML_SYMBOLS)
+    (tmp_path / "rfx.html").write_text(f"<h1>Reference</h1>{required}{markup}")
+    if elsewhere:
+        (tmp_path / "other.html").write_text('<h1>Other</h1><div id="Simulation.forward"></div>')
+    errors = reference.check_html(tmp_path, {"simulation_methods": {"forward": []}}, headings=True)
+    if valid:
+        assert not errors
+    else:
+        assert len(errors) == 1 and "forward" in errors[0]

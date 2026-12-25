@@ -140,7 +140,11 @@ def test_p4_concrete_issues_frozen_on_main(scene):
     frozen = json.loads(path.read_text())
     assert frozen["base_commit"] == "084b5032b7d014f12b65b4b947cf61a840970bf4"
     actual = json.loads(json.dumps(issue_rows(build_scene(scene).preflight())))
-    assert actual == frozen["scenes"][scene]
+    terminal = [row for row in actual if row["code"].startswith("lumped.terminal_")]
+    existing = [row for row in actual if not row["code"].startswith("lumped.terminal_")]
+    assert existing == frozen["scenes"][scene]
+    expected_terminal = ["lumped.terminal_missing_contact"] if scene == "thin_absorber_wire_port" else []
+    assert [row["code"] for row in terminal] == expected_terminal
 
 
 def test_p5_forward_override_reaches_advisory(monkeypatch):

@@ -4,8 +4,8 @@
 Measured on 2026-09-18: three pull requests that changed no file under `rfx/`,
 `tests/` or `validation/` still ran the six-shard fast suite on every push --
 ten `pr-tests` runs of roughly 35 minutes each for changes confined to
-`.github/`, `scripts/` and `docs/agent/`. The shards cannot see those files, so
-the runs bought nothing.
+`.github/`, `scripts/` and `docs/agent/`. Some tests import Python modules under
+`scripts/`, so changing such a module alongside a test requires the full suite.
 
 This module is the decision, kept away from the workflow yaml so it can be read,
 run and unit-tested locally. `scripts/ci/classify_changes.sh` supplies the diff
@@ -79,6 +79,7 @@ CODE_DIRECTORIES: tuple[str, ...] = (
 #: A changed file at exactly one of these paths is code.
 CODE_FILES: frozenset[str] = frozenset(
     {
+        ".contract_readers.json",
         "pyproject.toml",
         "conftest.py",
         "MANIFEST.in",
@@ -137,6 +138,24 @@ def is_code_path(path: str) -> bool:
     return False
 
 
+def is_pytest_file(path: str) -> bool:
+    """Match pytest discovery in tests/, including files outside the test-only reduction."""
+    name = path.rsplit("/", 1)[-1]
+    return path.startswith("tests/") and name.endswith(".py") and (
+        name.startswith("test_") or name.endswith("_test.py")
+    )
+
+
+def is_test_file(path: str) -> bool:
+    target = normalize(path)
+    return target.startswith("tests/") and fnmatch.fnmatch(target.rsplit("/", 1)[-1], "test_*.py")
+
+
+def test_only_changed(paths: Iterable[str]) -> bool:
+    targets = [path for path in paths if path]
+    return bool(targets) and all(path == normalize(path) and is_test_file(path) for path in targets)
+
+
 def code_changed(paths: Iterable[str]) -> bool:
     """True when ANY of `paths` is code the test lanes can observe.
 
@@ -160,6 +179,7 @@ def _read_stdin(nul_separated: bool) -> list[str]:
 
 def main(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser.add_argument("--test-only", action="store_true")
     parser.add_argument("paths", nargs="*", help="changed paths, repo-relative")
     parser.add_argument(
         "--stdin",
@@ -193,7 +213,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     if args.stdin:
         paths += _read_stdin(args.null)
 
-    verdict = code_changed(paths)
+    verdict = test_only_changed(paths) if args.test_only else code_changed(paths)
     if args.explain:
         matched = matching_paths(paths)
         if matched:

@@ -7,6 +7,7 @@ import numpy as np
 from jax.sharding import PartitionSpec as P
 
 from rfx.core.drives import StepDrives
+from rfx.model.terminal_readback import active_terminal_preparation
 from rfx.stepping.rank import rank_shard_map
 from rfx.stepping.sequence import HookPoint
 from rfx.stepping.slab_exchange import exchange_e_yee_shmap, exchange_h_yee_shmap
@@ -14,7 +15,8 @@ from rfx.stepping.uniform import make_uniform_step
 
 
 _PORT_CARRY = ('wire_sparam_accs', 'lumped_sparam_accs', 'sparam_time_records')
-_RANK_CARRY = (*_PORT_CARRY, 'rlc_states')
+_COMP_CARRY = ('_wire_sparam_comp', '_lumped_sparam_comp')
+_RANK_CARRY = (*_PORT_CARRY, *_COMP_CARRY, 'rlc_states')
 
 
 def wrap_uniform(context, layout, mesh, *, table, port_table=None, exchange_interval=1):
@@ -34,8 +36,6 @@ def wrap_uniform(context, layout, mesh, *, table, port_table=None, exchange_inte
                 frame.st = kernel(frame.st, mesh, layout.n_devices, ranks=rank, local=True)
                 return
 
-            # Entry validation refuses this branch; retain the skipped-exchange
-            # negative control with its original all-component halo copies.
             def full(state):
                 fields = {}
                 for name in components:
@@ -59,8 +59,7 @@ def wrap_uniform(context, layout, mesh, *, table, port_table=None, exchange_inte
             exchange(frame, exchange_e_yee_shmap, ('ex', 'ey', 'ez'))
 
         def tfsf_hx(frame):
-            # Transverse TF/SF faces correct owned Hx only. NTFF also reads
-            # the right ghost, which the minimal Yee exchange does not send.
+            """NTFF sampling requires the right Hx ghost in addition to the owned transverse TF/SF correction."""
             hx = frame.st.hx
             received = jax.lax.ppermute(hx[1], 'x',
                 [(r, r - 1) for r in range(1, layout.n_devices)])
@@ -88,8 +87,6 @@ def wrap_uniform(context, layout, mesh, *, table, port_table=None, exchange_inte
                 return slab_lumped.update(
                     state, states, context.rlc_meta, previous, layout, rank)
 
-            # The canonical prepare/constitutive slots retain E^n and solve
-            # before drive references, sources and the final E exchange.
             ctx = replace(ctx, rlc_meta=tuple(
                 slab_lumped.local_meta(meta, layout, rank)[0]
                 for meta in context.rlc_meta), update_rlc_elements=update_rlc)
@@ -192,6 +189,12 @@ def prepare_uniform(grid, materials, pec_edges, sources, probes, layout, mesh,
     local_materials, inverse, loss = realize_materials(
         owned_materials, grid, layout, mesh, cpml=use_cpml,
         debye=debye is not None, lorentz=lorentz is not None, uniform=True)
+    _terminal_preparation = active_terminal_preparation()
+    if _terminal_preparation is not None:
+        faces, _ = resolve_wall_faces(grid, (False,) * 3, None)
+        _terminal_preparation.device_count = layout.n_devices
+        _terminal_preparation.complete(grid, local_materials, local_pec_edges, faces,
+            layout=layout, inverse=inverse, loss=loss)
     local_materials = kernel_materials(local_materials,
         electric=debye is None and lorentz is None)
     pec_faces, pmc_faces = resolve_wall_faces(grid, (False,) * 3, None)
@@ -246,6 +249,9 @@ def prepare_uniform(grid, materials, pec_edges, sources, probes, layout, mesh,
                 (layout.n_devices, len(m.freqs)),
                 jnp.result_type(jnp.complex64, jnp.float64), device=sharding)
                 for _ in range(count)) for m in metas)
+            carry['_' + kind + '_sparam_comp'] = jax.tree.map(
+                lambda a: jnp.zeros(a.shape, a.dtype, device=sharding),
+                carry[kind + '_sparam_accs'])
     if measurement is None:
         raise ValueError('the wrapped uniform step reads its probe and port tables '
                          'from the attached measurement plan; none was given')
@@ -339,5 +345,7 @@ def run_prepared(prepared, records, mesh, *, n_steps):
     final, samples = run_steps(carry, invariants, waves, ranks, advance,
         n_steps=n_steps, n_warmup=0, checkpoint_every=None)
     final = sum_partials(final, mesh, ranks)
+    for key in _COMP_CARRY:
+        final.pop(key, None)
     ports = {key: final[key] for key in _PORT_CARRY if key in final}
     return dict(final, ports=ports), jnp.sum(samples, axis=1), final['fdtd'], records

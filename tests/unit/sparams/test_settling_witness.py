@@ -13,6 +13,7 @@ import pytest
 
 from rfx import Box, Simulation
 from rfx.api._sparams import _SETTLING_WITNESS_DB, _warn_if_ringdown_truncated
+from rfx.grid import C0
 from tests._realized_geometry import assert_sheet_planes, assert_wall_planes
 
 
@@ -20,11 +21,12 @@ def _msl_thru(domain_y=0.008, y_c=0.004):
     """The strip spans the two port nodes (2 and 10 mm) to avoid open stubs whose effective quarter wave (23.8 GHz) is within 1.5x of the 2-18 GHz read."""
     SUBSTRATE_FACE_METRES = 0.0008
     MESH_CELL_METRES = 2e-4
-    assert SUBSTRATE_FACE_METRES / MESH_CELL_METRES == 4, "The substrate face must land on node four of the mesh."
     sim = Simulation(snap="declared", freq_max=20e9, domain=(0.012, domain_y, 0.0032),
                      dx=MESH_CELL_METRES, boundary="cpml", cpml_layers=8)
     sim.add_material("sub", eps_r=2.2)
     sim.add(Box((0, 0, 0), (0.012, domain_y, SUBSTRATE_FACE_METRES)), material="sub")
+    grid = sim._build_grid()
+    assert grid.position_to_index(sim._geometry[-1].shape.corner_hi)[2] == 12, "The substrate face must land on physical node four (with eight CPML rows)."
     sim.add(Box((0, 0, 0), (0.012, domain_y, 0)), material="pec")
     sim.add(Box((0.002, y_c - 0.0006, SUBSTRATE_FACE_METRES),
                 (0.010, y_c + 0.0006, SUBSTRATE_FACE_METRES)), material="pec")
@@ -279,16 +281,15 @@ _BAND = np.array([4.0e9, 6.0e9, 8.0e9, 10.0e9, 12.0e9])
 
 
 def _coax_two_port_sim():
-    """The committed through-line fixture from
-    tests/unit/sparams/test_coax_two_port_smatrix.py (domain 8x8x60 mm,
-    freq_max 40 GHz)."""
+    """Keep the 60 mm thru and its original cell pitch below TE11 cutoff."""
     from rfx.api import Simulation
     from rfx.sources.sources import GaussianPulse
 
-    sim = Simulation(domain=(0.008, 0.008, 0.060), freq_max=40.0e9,
-                     boundary="cpml")
+    original_pitch = C0 / 40.0e9 / 20.0
+    sim = Simulation(domain=(0.008, 0.008, 0.060), freq_max=20.0e9,
+                     dx=original_pitch, boundary="cpml")
     sim.add_coaxial_port((0.004, 0.004, 0.020), face="top", pin_length=5.0e-3,
-                         waveform=GaussianPulse(f0=8.0e9, bandwidth=1.2))
+                         freq_min=4.0e9, waveform=GaussianPulse(f0=8.0e9, bandwidth=1.2))
     return sim
 
 

@@ -3,7 +3,7 @@ thresholds, false-positive refinements, structured records + setup guards,
 TFSF + lumped RLC.
 
 One file per preflight stage (tier 3b of the 2026-09 test-corpus
-reorganisation, see ``docs/design_notes/20260903_test_reorg_tier3b_consolidation.md``).
+reorganisation).
 This file replaces three entries of the ``guards-and-preflight`` PR lane
 (``.github/workflows/pr-tests.yml``). Sections, each formerly its own file:
 
@@ -261,8 +261,8 @@ def test_compute_waveguide_s_matrix_rejects_unnormalized_nu():
 def test_compute_waveguide_s_matrix_dispatches_nu_when_normalized():
     """With ``normalize=True`` and single-mode ports, the NU lane runs
     end-to-end (CPML-on-PEC-axis fix lands).  This is the regression
-    that locks in the dispatch wiring; numeric accuracy is exercised
-    by ``scripts/nu_vs_uniform_slab_cost_accuracy.py``.
+    that locks in the dispatch wiring; numeric accuracy is not checked
+    here.
     """
     sim = _build_wr90_slab_nu_sim(dx_fine=0.5e-3)
     res = sim.compute_waveguide_s_matrix(num_periods=2, normalize=True)
@@ -419,9 +419,13 @@ def test_thin_pec_strip_with_4_cell_y_silent_on_volume_warning():
     sim = Simulation(freq_max=10e9, domain=(LX, LY, LZ), dx=DX,
                      cpml_layers=4)
     sim.add_source((LX/2, LY/2, 0.0005), "ez")
-    assert np.allclose(np.array((LX, 0.0035 - 0.0015, 0.0015 - 0.001)) / DX, (60, 4, 1)), "The strip occupies 60 by 4 by 1 cells."
     sim.add(Box((0.0, 0.0015, 0.001), (LX, 0.0035, 0.0015)),
             material="pec")
+    grid = sim._build_grid()
+    strip = sim._geometry[-1].shape
+    lo = grid.position_to_index(strip.corner_lo)
+    hi = grid.position_to_index(strip.corner_hi)
+    assert tuple(b - a for a, b in zip(lo, hi)) == (60, 4, 1), "The strip occupies 60 by 4 by 1 cells."
     issues = _issues(sim)
     assert not _has(issues, "volume under-resolved"), (
         f"thin PEC strip (1 cell in z) must not fire volume warning; "
@@ -1033,3 +1037,50 @@ def test_tfsf_plane_wave_on_a_lumped_rlc_decays(l_h, topology):
     assert tail <= _TFSF_RLC_DECAY * peak, (
         f"TFSF + {topology} 50 ohm, L={l_h}, 0.2 pF: last 400 steps reach "
         f"{tail:.3e} against a peak of {peak:.3e}")
+
+
+@pytest.mark.parametrize("rotation,component", [(0, "hx"), (1, "hy"), (2, "hz")])
+def test_h_curl_loop_requires_each_physical_edge(rotation, component):
+    from rfx import PolylineWire
+    from rfx.model.conductors import realized_conductors
+    from rfx.preflight._common import _component_is_dead
+
+    dx = 1 / 1024
+    edges = [((6, 4, 4), (6, 5, 4)), ((6, 4, 5), (6, 5, 5)),
+             ((6, 4, 4), (6, 4, 5)), ((6, 5, 4), (6, 5, 5))]
+
+    def rotate(p):
+        return tuple(p[(i - rotation) % 3] for i in range(3))
+
+    for omitted in (None, 0, 1, 2, 3):
+        sim = Simulation(freq_max=15e9, domain=(12 * dx,) * 3, dx=dx,
+                         boundary="pec")
+        for n, (start, end) in enumerate(edges):
+            if n != omitted:
+                sim.add(PolylineWire(tuple(tuple(v * dx for v in rotate(p))
+                                           for p in (start, end)), radius=0),
+                        material="pec")
+        grid = sim._build_grid()
+        conductors = realized_conductors(sim, grid)
+        assert _component_is_dead(conductors.pec_edges, component, rotate((6, 4, 4))) == (omitted is None)
+
+
+def test_numerical_dispersion_uses_discrete_vacuum_relation():
+    import math
+
+    c = 299792458.0
+    dx = 1e-3
+    widths = (dx, 2 * dx, 3 * dx)
+    for frequency in (5e9, 25e9):
+        sim = Simulation(freq_max=frequency, domain=tuple(12 * d for d in widths),
+                         dx=dx, dy_profile=np.full(12, widths[1]),
+                         dz_profile=np.full(12, widths[2]), boundary="pec")
+        dt = 0.99 / (c * math.sqrt(sum(1 / d**2 for d in widths)))
+        omega = 2 * math.pi * frequency
+        errors = [abs(omega * d / (2 * math.asin(d * math.sin(omega * dt / 2) / (c * dt))) / c - 1)
+                  for d in widths]
+        hits = sim.preflight().by_code("numerical_dispersion")
+        assert bool(hits) is (max(errors) > 0.02)
+        if hits:
+            for axis, error in zip("xyz", errors):
+                assert f"{axis}={100 * error:.1f}%" in str(hits[0])

@@ -4,7 +4,8 @@
 appended to the same `## [Unreleased]` block of one 5500-line file, so any two
 concurrent PRs conflicted on text adjacency alone (#934). Entries are written
 here instead — one file per PR, so two PRs never touch the same file — and
-assembled into `CHANGELOG.md` at release time.
+assembled into `CHANGELOG.md` at release time. The Markdown fragments in this
+folder (other than this README) are the pending release entries.
 
 ## Naming
 
@@ -24,7 +25,7 @@ Non-release `pull_request` runs also accept topics; release PRs and all other CI
 ## Content
 
 Exactly the text you would have pasted under `## [Unreleased]`: a heading line
-and its bullets, nothing else. No version heading, no date. `changelog.d/934.changed.md`:
+and its bullets, nothing else. No version heading, no date. Example fragment content:
 
 ```markdown
 ### Changed — changelog entries are written as `changelog.d/` fragments, not appended to `CHANGELOG.md` (#934)
@@ -47,8 +48,7 @@ is the one thing this design exists to make impossible.
 A fragment is at most 12 lines, heading included, and says what changed for a
 user: the new behaviour, the number a user now gets, what to change in their
 script. Measurement, falsifiers and review history belong in the PR body, and
-the records behind them in the record repository under
-`<record root>/<YYYYMMDD>-<topic>/`. Blank lines between bullets count; blank
+the records behind them in the lab's private records. Blank lines between bullets count; blank
 lines at the start and end do not, since the assembler drops them.
 
 ## Assembling

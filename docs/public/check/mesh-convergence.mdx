@@ -36,7 +36,9 @@ changes from mesh to mesh as faces snap to different planes.
 
 Here the cavity is 80 × 64 × 40 mm with a 16 × 16 × 8 mm dielectric insert.
 Every dimension and position is a multiple of 8 mm, so cells of 2.0, 1.6 and
-1.0 mm all land on them exactly.
+1.0 mm put every face on a grid plane. The source and the probe act on Ez samples,
+which sit half a cell from the grid planes along z: at most 1 mm from the height
+you ask for on these meshes.
 
 ```python
 from rfx import Box, GaussianPulse, Simulation
@@ -56,7 +58,7 @@ def make_case(dx: float) -> Simulation:
 
 <figure data-rfx="media">
   <img src="/rfx/check/assets/mesh-convergence/structure.png" loading="lazy" alt="Section through a closed box: a rectangular insert in the middle, the source to its left and the probe to its right, both below the insert." />
-  <figcaption>The 2 mm case of <code>make_case</code>, cut at y = 32 mm: a box of 40 × 32 × 20 cells whose six faces the code declares PEC. The insert fills x = 32 to 48 mm and z = 16 to 24 mm; the source drives and the probe reads the Ez samples at x = 24 and 56 mm, z = 9 mm, half a cell above the requested 8 mm.</figcaption>
+  <figcaption>2 mm model of <code>make_case</code>, cut at y = 32 mm: a metal box with a dielectric insert. Source and probe use the Ez samples at z = 9 mm, half a cell above the requested 8 mm. Thick lines are metal (PEC) walls. Dimensions are in millimeters.</figcaption>
 </figure>
 
 For geometry that can't be aligned at every size, run
@@ -164,9 +166,10 @@ analytic result or a measurement. See
   usually set by the substrate thickness. Coax needs at least 4 cells across
   the annulus. See
   [Probes and S-Parameters](/rfx/measure/s-parameters/).
-- **Coaxial probes are placed in cells.** A coaxial port's probes are spaced
-  in cells, so refining the mesh shortens the physical span they cover. Give
-  the probe array enough span at the finest mesh.
+- **Coaxial probes.** Leave `probe_start_cells` and `probe_spacing_cells` unset.
+  The coaxial calculators then place twelve planes from the declared band,
+  `layout_tolerance` and the realized grid. Leave room for the array on every
+  mesh.
 - **Domain and absorber.** A fine mesh does not fix an absorber that is too
   close. Vary the air margin and `cpml_layers` as a separate check.
 

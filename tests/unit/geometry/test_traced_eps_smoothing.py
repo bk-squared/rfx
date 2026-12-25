@@ -16,7 +16,7 @@ import numpy as np
 import pytest
 
 from rfx import Box, GaussianPulse, Simulation, Sphere
-from rfx.errors import RfxUnsupported
+from rfx.errors import AccuracyWarning, RfxUnsupported
 from rfx.core.jax_utils import is_tracer
 from rfx.geometry import smoothing
 from rfx.geometry.rasterize_grid import coords_from_uniform_grid
@@ -26,7 +26,7 @@ BOX_A = Box((.0031, .0035, .0036), (.0063, .0083, .0084))
 BOX_B = Box((.0063, .0035, .0036), (.0093, .0083, .0084))
 
 
-def _sphere_loss(eps, mode, graded=False):
+def _sphere_loss(eps, mode, graded=False, *, skip_preflight=True):
     profile = np.array([.001] * 4 + [.0008] * 5 + [.001] * 4) if graded else None
     sim = Simulation(freq_max=20e9, domain=(.012, .012, .012), dx=DX, boundary="pec",
                      dz_profile=profile)
@@ -35,8 +35,18 @@ def _sphere_loss(eps, mode, graded=False):
     sim.add_source((.0031, .0042, .0043), "ez", waveform=GaussianPulse(f0=10e9, bandwidth=.8),
                    amplitude_kind="current")
     sim.add_probe((.0072, .0051, .0064), "ez")
-    result = sim.forward(n_steps=20, skip_preflight=True, subpixel_smoothing=mode)
+    result = sim.forward(n_steps=20, skip_preflight=skip_preflight, subpixel_smoothing=mode)
     return jnp.sum(jnp.asarray(result.time_series) ** 2)
+
+
+@pytest.mark.parametrize("smoothing", [False, True])
+def test_preflight_warns_and_preserves_traced_eps_gradient(smoothing):
+    gradient = jax.grad(_sphere_loss)
+    reference = gradient(4.0, smoothing, skip_preflight=True)
+    assert np.isfinite(reference) and reference != 0
+    with pytest.warns(AccuracyWarning, match=r"not judged: _validate_mesh_quality.*add_material\(eps_r\)"):
+        checked = gradient(4.0, smoothing, skip_preflight=False)
+    np.testing.assert_array_equal(checked, reference, strict=True)
 
 
 def test_traced_eps_gradient_matches_central_difference():

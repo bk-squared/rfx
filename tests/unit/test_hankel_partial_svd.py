@@ -10,6 +10,7 @@ from scipy.optimize import linear_sum_assignment
 
 from rfx import ringdown as rd
 from rfx.measurement import _hankel_svd as hs
+from rfx.measurement.matrix_pencil import _channel_divisors as channel_divisors
 from rfx.measurement.matrix_pencil import _pencil as core_pencil
 from rfx.sparams import _tail_witness as tw
 from rfx.sparams._settling_warning import _memory_only_reason
@@ -132,8 +133,9 @@ def test_T4_cost_stop_and_bit_exact_fallback(monkeypatch, wide):
     assert result.b <= k
     monkeypatch.setattr(rd, 'IDENTIFY_MEMORY_BOUND_BYTES', np.inf)
     actual = rd._pencil(y, 1e-6, 1e-6, svd='partial', n_win=len(y))
-    matrix = formed(normalized, columns)
-    shifted = formed(normalized, columns, 1)
+    weighted = y/channel_divisors(y, np.sqrt(np.mean(np.abs(y)**2, axis=0)), columns, 1e-6)
+    matrix = formed(weighted, columns)
+    shifted = formed(weighted, columns, 1)
     u, s, vh = np.linalg.svd(matrix, full_matrices=False)
     rank = max(int(np.count_nonzero(s > 1e-6*s[0])), 1)
     lam = np.linalg.eigvals((u[:, :rank].conj().T @ shifted @ vh[:rank].conj().T)/s[:rank, None])

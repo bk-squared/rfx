@@ -401,7 +401,11 @@ _PINNED_SHEET_FIELDS: dict[str, _F] = {
     "name": _opt(_STR),
 }
 
+_COAXIAL_PORT_DEFAULTS = {"freq_min": None, "layout_tolerance": 1e-2}
+
 _COAXIAL_PORT_FIELDS: dict[str, _F] = {
+    "freq_min": _opt(_NUM),
+    "layout_tolerance": _NUM,
     "terminates": _TERMINATES,
     "position": _vec(3),
     "face": _STR,
@@ -594,7 +598,9 @@ from rfx.interop._design_state import EXCLUDED_SIMULATION_ATTRS, EXPORTED_LAZY_S
 
 TRACED_ONLY_SIMULATION_ATTRS: tuple[str, ...] = ("_nominal_profiles",)
 
-REFUSED_SIMULATION_ATTRS = {"_wall_losses": "refused", "_time_recorded_dft_planes": "refused"}
+from rfx._declarations import EXPORT_REFUSALS, refuse_unexported
+
+REFUSED_SIMULATION_ATTRS = {name: "refused" for name, exports in EXPORT_REFUSALS.items() if "design" in exports}
 
 
 def _msl_ports_with_resolved_offsets(sim: Any) -> list[Any]:
@@ -943,7 +949,7 @@ def _non_portable(document: dict[str, Any]) -> list[dict[str, str]]:
     if document["refinement"] is not None:
         note(
             "refinement",
-            "SBP-SAT subgridding is an rfx research prototype, falsified in 3D (docs/design_notes/geometry_setup_interop.md)"
+            "SBP-SAT subgridding is an rfx research prototype, falsified in 3D"
             " and outside the public support scope; it must not be "
             "exported to another solver, where its presence would read as a "
             "validated capability",
@@ -1030,10 +1036,7 @@ def design_to_dict(sim: Any) -> dict[str, Any]:
     function detect the situation, so the responsibility is the caller's.  See
     the module docstring.
     """
-    if getattr(sim, "_wall_losses", ()):
-        raise UnsupportedDesignFeature("add_wall_loss is not carried by the design document")
-    if getattr(sim, "_time_recorded_dft_planes", None):
-        raise UnsupportedDesignFeature("a time-recorded DFT plane selection is driver state the design document does not carry")
+    refuse_unexported(sim, "design")
     soft_sources, lumped_ports = _dump_ports(sim)
 
     ntff = None
@@ -1330,7 +1333,7 @@ def simulation_from_design(document: Any) -> Any:
         if schema == "rfx-design-ir/v1":
             legacy = (
                 "; v1 geometry entries carried the per-entry 'two-plane' "
-                "realization flag, which the lattice ownership contract in docs/design_notes/20260906_plan_realign_lattice_ownership.md "
+                "realization flag, which the lattice ownership contract (docs/public/model/conductors.mdx) "
                 "removed — a "
                 "one-cell PEC Box is a volume with both faces now, and a "
                 "zero-thickness Box is a sheet. Re-export the design from "
@@ -1472,6 +1475,7 @@ def simulation_from_design(document: Any) -> Any:
             payload,
             _COAXIAL_PORT_FIELDS,
             what=f"excitations.coaxial_ports[{index}]",
+            defaults=_COAXIAL_PORT_DEFAULTS,
         )
         sim.add_coaxial_port(
             values["position"],
@@ -1481,6 +1485,7 @@ def simulation_from_design(document: Any) -> Any:
             outer_radius=values["outer_radius"],
             impedance=values["impedance"],
             waveform=values["excitation"],
+            freq_min=values["freq_min"], layout_tolerance=values["layout_tolerance"],
             terminates=_termination_inputs(sim, values["terminates"]),
         )
 
@@ -1625,6 +1630,10 @@ def _assert_round_trip(sim: Any, document: dict) -> None:
                 {"allow_in_absorber": False, **entry}
                 for entry in document[section][family]
             ]
+    document["excitations"]["coaxial_ports"] = [
+        {**_COAXIAL_PORT_DEFAULTS, **entry}
+        for entry in document["excitations"]["coaxial_ports"]
+    ]
     _normalize_dft_planes(document)
     document = {**document, "solver": {**_OPTIONAL_SOLVER_DEFAULTS, **document["solver"]}}
     if document["solver"]["solver"] == "yee" and "adi_cfl_factor" in document["solver"]:

@@ -13,7 +13,11 @@ from .sequence import HookPoint
 def make_probe_step(grid, materials, ports, driven, *, use_cpml,
                     cpml_params, cpml_axes, debye, lorentz, pec_edge_masks,
                     curl_boundary, wire=False):
-    """Keep eager port source arithmetic and probe objects around a uniform step."""
+    """Keep eager port source arithmetic and probe objects around a uniform step.
+
+    This interface accumulates directly; Simulation.run() and
+    Simulation.forward() use compensated accumulation.
+    """
     from rfx.stepping.vector_pad import refuse_if_forced
     refuse_if_forced("eager port-probe loop")
     from rfx._internal._uniform_specs import _StepContext
@@ -88,6 +92,14 @@ def make_probe_step(grid, materials, ports, driven, *, use_cpml,
 
 def resolve_extractor_axes(grid, cpml_axes):
     """The eager extractors have only the non-periodic curl operator."""
+    if getattr(grid, "dz", None) is not None:
+        from rfx.errors import RfxUnsupported
+        raise RfxUnsupported(
+            "the eager S-parameter loop (extract_s_matrix, extract_s_matrix_wire) "
+            "steps a uniform Grid only; it was given a "
+            f"{type(grid).__name__}, whose cells it would step with the scalar dx. "
+            "Declare the ports on a Simulation, which dispatches a non-uniform mesh "
+            "to the graded update.")
     from rfx.boundaries.axes import resolve_cpml_axes
     if getattr(grid, "periodic_axes", ""):
         raise NotImplementedError("the S-parameter extractors do not wrap periodic axes")
@@ -98,7 +110,11 @@ def run_probe_loop(grid, materials, ports, driven, *, n_steps, dt, state, sprobe
                    cpml_state, debye_state, lorentz_state, use_cpml,
                    cpml_params, cpml_axes, debye, lorentz, pec_edge_masks,
                    curl_boundary, wire=False):
-    """Build and run the legacy eager loop, preserving its source schedule."""
+    """Build and run the legacy eager loop, preserving its source schedule.
+
+    This interface accumulates directly; Simulation.run() and
+    Simulation.forward() use compensated accumulation.
+    """
     core, source_values = make_probe_step(
         grid, materials, ports, driven, use_cpml=use_cpml,
         cpml_params=cpml_params, cpml_axes=cpml_axes,

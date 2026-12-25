@@ -24,7 +24,7 @@ def untraced(row, lane):
     multi-device forward takes no ``design_box``, which the current-moment
     monitor needs. Their records come from a plain forward() on both lanes.
     """
-    return lane == 'fwd_distributed' or (lane == 'fwd_distributed_nu' and row[0] == '_current_moments')
+    return row[0] == '_energy_windows' or lane == 'fwd_distributed' or (lane == 'fwd_distributed_nu' and row[0] == '_current_moments')
 
 
 @dataclass(frozen=True)
@@ -99,6 +99,7 @@ PR_CHOICES = {
     "_dx_profile": "_dx_profile:graded:run_nonuniform:run_distributed_nu:graded:12",
     "_dy_profile": "_dy_profile:graded:run_nonuniform:run_distributed_nu:graded:12",
     "_dz_profile": "_dz_profile:graded:run_nonuniform:run_distributed_nu:graded:12",
+    "_energy_windows": "_energy_windows:energy:run_uniform:run_nonuniform:constant:12",
     "_flux_monitors": "_flux_monitors:flux:run_uniform:run_nonuniform:constant:12",
     "_freq_max": "_freq_max::run_uniform:run_nonuniform:constant:12",
     "_geometry": "_geometry:pec_wire:run_uniform:run_nonuniform:constant:12",

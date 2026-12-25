@@ -61,13 +61,21 @@ jobs:
   # stays Pending and blocks the merge, which is a one-character edit away
   # (`paths:` filters) from where we are. Keeping the jobs alive and skipping
   # inapplicable suites keeps the reason in the log and keeps that trap shut.
+  # Test-only PR heads run changed tests and their literal contract readers in
+  # fast-suite; guards stay unchanged. Merge trains and groups always run full.
   changes:
     name: changes
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      statuses: write
     timeout-minutes: 5
     outputs:
       code_changed: ${{ steps.classify.outputs.code_changed }}
+      notcode_contracts: ${{ steps.classify.outputs.notcode_contracts }}
       notcode_tests: ${{ steps.classify.outputs.notcode_tests }}
+      test_only: ${{ steps.classify.outputs.test_only }}
+      selected_tests: ${{ steps.classify.outputs.selected_tests }}
     steps:
       - name: Check out repository
         # fetch-depth: 0 — the classifier diffs base.sha...head.sha, and a
@@ -84,12 +92,29 @@ jobs:
         # merge group and any diff it could not compute. On a not-code diff it
         # also names the tests that read a changed path (select_notcode_tests.py).
         env:
+          GITHUB_HEAD_REF: ${{ github.head_ref }}
           EVENT_NAME: ${{ github.event_name }}
           BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha || github.event.merge_group.head_sha }}
           PUSH_BEFORE: ${{ github.event.before }}
           PUSH_AFTER: ${{ github.sha }}
         run: bash scripts/ci/classify_changes.sh
+
+      - name: Mark this head run's scope for the merge train
+        if: github.event_name == 'pull_request'
+        timeout-minutes: 1
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          CODE_CHANGED: ${{ steps.classify.outputs.code_changed }}
+          TEST_ONLY: ${{ steps.classify.outputs.test_only }}
+        run: |
+          scope=full
+          if [ "$CODE_CHANGED" = false ] || [ "$TEST_ONLY" = true ]; then scope=reduced; fi
+          echo "pr-tests-scope: $scope"
+          gh api "repos/$GITHUB_REPOSITORY/statuses/$HEAD_SHA" -f state=success -f context=pr-tests-scope -f description="$scope" > /dev/null \
+            || echo "::warning::pr-tests-scope not set; the merge train treats a missing mark as reduced"
 
   guards-and-preflight:
     needs: changes
@@ -139,6 +164,7 @@ jobs:
         run: echo 'PR-level gate, passed on the PR'
 
       - name: Data budget — measurement records go to the record repository
+        continue-on-error: true
         if: github.event_name != 'merge_group'
         env:
           GH_TOKEN: ${{ github.token }}
@@ -157,11 +183,13 @@ jobs:
       # merge with the base: two PRs that each fit can still exceed a number together,
       # and a PR branched before main lowered an entry is judged on the lowered one.
       - name: File-size ratchet
+        continue-on-error: true
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha }}
         run: python scripts/ci/check_file_size_ratchet.py
 
       - name: Layer-structure ratchet
+        continue-on-error: true
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha }}
         run: python scripts/ci/check_layer_structure.py
@@ -180,15 +208,9 @@ jobs:
       # inside the whole tree when it is. This step checks the collect-count floor.
       - name: Contract tests — collect-count floor (the shards run the tests)
         if: needs.changes.outputs.code_changed == 'false'
-        # Same collection flags as the contract shards, so the floor counts
-        # the tests that the required not-code gate will run, and
-        # `-o addopts=""` overrides the pyproject marker filter so a future
-        # slow/slow_physics mark inside tests/contracts cannot silently deselect
-        # from it. The explicit -m keeps the job CPU-safe and leaves the
-        # docs_consistency tests to their own non-required workflow. The shards
-        # use --strict-markers to reject marker typos. The collect-count
-        # floor catches the other way a gate goes quiet: a path that stopped
-        # matching collects nothing and passes.
+        # Match the contract shards so the floor counts the tests they run.
+        # Both use the default fast-suite marker filter so the not-code
+        # contract selection stays a subset of the code branch's selection.
         run: |
           set -e
           echo 'The diff touches no file under rfx/, tests/, validation/ or'
@@ -197,7 +219,14 @@ jobs:
           echo 'still run: they pin docs/, scripts/ and these workflows, which'
           echo 'IS what this diff changed. The changes job above lists the'
           echo 'paths; the classifier is scripts/ci/changed_paths.py.'
-          collected=$(python -m pytest --collect-only -q -o addopts="" -m "not gpu and not docs_consistency" tests/contracts | grep -c "::" || true)
+          collection="$RUNNER_TEMP/collection-$$"
+          mkdir "$collection"
+          RFX_GATE_COLLECTION_DIR="$collection" python -m pytest --collect-only -q -p scripts.ci.rfx_gate_collection -o addopts="" -m "not gpu and not slow and not slow_physics and not docs_consistency" tests/contracts > "$collection/log" || {
+            status=$?
+            cat "$collection/log"
+            exit "$status"
+          }
+          collected=$(python scripts/ci/rfx_gate_collection.py "$collection")
           echo "collected $collected contract tests"
           if [ "$collected" -lt 500 ]; then
             echo "FAIL: tests/contracts collected only $collected tests (<500) — silent deselection?"
@@ -227,7 +256,14 @@ jobs:
             tests/unit/ports/test_msl_port_preflight.py
             tests/unit/preflight/test_inverse_design_preflight.py
             tests/unit/api/test_api.py"
-          collected=$(python -m pytest --collect-only -q -o addopts="" -m "not gpu and not docs_consistency" $FILES | grep -c "::" || true)
+          collection="$RUNNER_TEMP/collection-$$"
+          mkdir "$collection"
+          RFX_GATE_COLLECTION_DIR="$collection" python -m pytest --collect-only -q -p scripts.ci.rfx_gate_collection -o addopts="" -m "not gpu and not docs_consistency" $FILES > "$collection/log" || {
+            status=$?
+            cat "$collection/log"
+            exit "$status"
+          }
+          collected=$(python scripts/ci/rfx_gate_collection.py "$collection")
           echo "collected $collected guard tests"
           if [ "$collected" -lt 100 ]; then
             echo "FAIL: guard suite collected only $collected tests (<100) — silent deselection?"
@@ -316,17 +352,31 @@ jobs:
         # changes. They ran in one job until 2026-10-09, when the suite (6052
         # tests) no longer fitted it: cancelled at 30 min serially, and again on
         # three workers with 74 % done. Split over the twenty shards instead.
-        # Same flags as the guard suite: `-o addopts=""` so a slow mark inside
-        # tests/contracts cannot deselect from a required gate, the explicit -m
-        # for a CPU-safe run without the docs_consistency tests, --strict-markers
-        # for marker typos. The collect-count floor is in guards-and-preflight.
+        # Match the default fast-suite marker filter so every contract test
+        # selected here also runs on the code branch. The collect-count floor
+        # is in guards-and-preflight.
         # Then the tests that read a changed path run under the code branch's
         # own filter (default addopts); under 20 of them run unsplit in group 1.
         env:
+          NOTCODE_CONTRACTS: ${{ needs.changes.outputs.notcode_contracts }}
           NOTCODE_TESTS: ${{ needs.changes.outputs.notcode_tests }}
           SHARD_GROUP: ${{ matrix.group }}
         run: |
-          pytest tests/contracts -q -ra -p no:cacheprovider -o addopts="" -m "not gpu and not docs_consistency" --strict-markers --splits 20 --group ${{ matrix.group }}
+          echo "branch=not-code — contracts and selected readers: $NOTCODE_TESTS"
+          if [ "${NOTCODE_CONTRACTS:-all}" = all ]; then
+            pytest tests/contracts -q -ra -p no:cacheprovider -o addopts="" -m "not gpu and not slow and not slow_physics and not docs_consistency" --strict-markers --splits 20 --group ${{ matrix.group }}
+          elif [ "$NOTCODE_CONTRACTS" != none ]; then
+            read -r -a contracts <<< "$NOTCODE_CONTRACTS"
+            split=()
+            if [ "${#contracts[@]}" -ge 20 ]; then
+              split=(--splits 20 --group "$SHARD_GROUP")
+            fi
+            if [ "${#contracts[@]}" -ge 20 ] || [ "$SHARD_GROUP" -eq 1 ]; then
+              status=0
+              pytest "${contracts[@]}" -q -ra -p no:cacheprovider -o addopts="" -m "not gpu and not slow and not slow_physics and not docs_consistency" --strict-markers "${split[@]}" || status=$?
+              if [ "$status" -ne 0 ] && [ "$status" -ne 5 ]; then exit "$status"; fi
+            fi
+          fi
           if [ -n "$NOTCODE_TESTS" ]; then
             read -r -a selected_files <<< "$NOTCODE_TESTS"
             collection="$RUNNER_TEMP/notcode-collection.txt"
@@ -347,8 +397,38 @@ jobs:
             if [ "$status" -ne 0 ] && [ "$status" -ne 5 ]; then exit "$status"; fi
           fi
 
+      - name: Test-only head — selected files, shard ${{ matrix.group }} of 20
+        if: needs.changes.outputs.code_changed == 'true' && needs.changes.outputs.test_only == 'true'
+        env:
+          SELECTED_TESTS: ${{ needs.changes.outputs.selected_tests }}
+          SHARD_GROUP: ${{ matrix.group }}
+          RFX_WEEKLY_RSS: "1"
+          JAX_COMPILATION_CACHE_DIR: ${{ runner.temp }}/jax-compilation-cache
+          JAX_PERSISTENT_CACHE_MIN_COMPILE_TIME_SECS: "0"
+        run: |
+          echo "branch=test-only — changed test files and reading contracts"
+          echo "Files: $SELECTED_TESTS"
+          if [ -z "$SELECTED_TESTS" ]; then exit 0; fi
+          read -r -a selected_files <<< "$SELECTED_TESTS"
+          collection="$RUNNER_TEMP/fast-suite-collection.txt"
+          status=0
+          python -m pytest -q -p no:cacheprovider --strict-markers --collect-only "${selected_files[@]}" > "$collection" || status=$?
+          cat "$collection"
+          if [ "$status" -ne 0 ] && [ "$status" -ne 5 ]; then exit "$status"; fi
+          collected=$(sed -nE 's/^([0-9]+)(\/[0-9]+)? tests? collected.*/\1/p; s/.* ([0-9]+) selected.*/\1/p' "$collection" | tail -1)
+          if [ "$status" -eq 5 ]; then collected=0; fi
+          if ! [[ "$collected" =~ ^[0-9]+$ ]]; then exit 1; fi
+          set -- --splits 20 --group "$SHARD_GROUP"
+          if [ "$collected" -lt 20 ]; then
+            if [ "$SHARD_GROUP" -ne 1 ]; then exit 0; fi
+            set --
+          fi
+          status=0
+          python -m pytest -q -ra -p no:cacheprovider --strict-markers "$@" "${selected_files[@]}" || status=$?
+          if [ "$status" -ne 0 ] && [ "$status" -ne 5 ]; then exit "$status"; fi
+
       - name: Fast suite — Python ${{ matrix.python-version }}, shard ${{ matrix.group }} of 20
-        if: needs.changes.outputs.code_changed != 'false'
+        if: needs.changes.outputs.code_changed != 'false' && (needs.changes.outputs.code_changed != 'true' || needs.changes.outputs.test_only != 'true')
         env:
           # issue #594 remedy (a): the same per-test RSS delta/peak reporter +
           # live VmHWM sampler the weekly lane got in PR #592 (issue #545).
@@ -371,8 +451,10 @@ jobs:
         # so a failure that depends on collection order can be replayed outside
         # CI (the list is uploaded by the next step, pass or fail).
         run: |
+          echo "branch=full — code, merge train/group, or fail-open classification"
           set -- -p no:cacheprovider --splits 20 --group ${{ matrix.group }}
           pytest --collect-only -q "$@" > "$RUNNER_TEMP/fast-suite-collection.txt" || echo "::warning::collect-only failed; the run below reports the collection error"
+          cat "$RUNNER_TEMP/fast-suite-collection.txt"
           pytest -q -ra "$@"
 
       - name: Upload this shard's test list

@@ -74,7 +74,6 @@ def test_msl_yz_cells_covers_full_cross_section():
 def test_setup_msl_port_total_resistance():
     dx = dy = 1e-4
     dz = 5e-5
-    assert dz != dx, "Unequal dz and dx exercise axis-aware sigma computation"
     grid = Grid(freq_max=10e9, domain=(2e-3, 2e-3, 5e-4),
                 dx=dx, cpml_layers=0)
     grid.dz_profile = np.full(grid.nz, dz, dtype=float)

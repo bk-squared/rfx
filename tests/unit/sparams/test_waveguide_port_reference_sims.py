@@ -453,3 +453,28 @@ def test_tj_walls_are_realized_where_they_are_drawn():
                        what="T-junction guide walls")
     inner_lo, inner_hi = pad + 20, pad + 40
     assert (inner_hi - inner_lo) * rz.grid.dx == pytest.approx(0.040, rel=1e-12)
+
+
+@pytest.mark.parametrize('normalize', [True, 'flux'])
+def test_waveguide_vacuum_reference_omits_device_sheet(monkeypatch, normalize):
+    from dataclasses import replace
+    from rfx.stepping import uniform_loop
+    from tests.unit.materials.test_sheet_impedance import _wr90
+
+    sim = _wr90(solved_domain=True)
+    sim._thin_conductors = [replace(tc, shape=Box((0.02, 0, 0.005), (0.036, 0.02286, 0.005)))
+                            for tc in sim._thin_conductors]
+    calls = []
+    original = uniform_loop.run
+
+    def observe(*args, **kwargs):
+        calls.append(kwargs.get('sheet_impedance'))
+        return original(*args, **kwargs)
+
+    monkeypatch.setattr(uniform_loop, 'run', observe)
+    with warnings.catch_warnings():
+        warnings.simplefilter('ignore')
+        sim.compute_waveguide_s_matrix(n_steps=16, normalize=normalize, skip_preflight=True)
+    assert len(calls) == 4
+    assert calls[0] is None and calls[2] is None
+    assert calls[1] is not None and calls[3] is not None

@@ -6,14 +6,13 @@ from dataclasses import replace
 
 def rebuild_view(sim, solved, smoothing, conformal=None):
     import copy
+    from rfx._declarations import release_inspection
     from rfx.model.conductors import PreparedSolve, preview_port_stages
     from rfx.model.realization_table import finish_table
     from rfx.realized_geometry import record_from_conductors
 
     reader = copy.copy(sim)
-    reader._pf_campaign_ctx = None
-    reader._realized_geometry_record = None
-    reader._coax_geometry = None
+    release_inspection(reader)
     root = PreparedSolve(reader, report_only=True).take()
     if solved.lane == "run_subgridded":
         from rfx.runners.subgridded import _run_subgridded_once
@@ -51,10 +50,13 @@ def _integrals(sim, root, table, smoothing, conformal=None):
         return
     mode = {0: False, 1: True, 2: "full_tensor", 3: "kottke_pec"}[smoothing]
     if root.lane == "nonuniform":
+        from rfx.geometry._smoothing_refusal import refuse_unsmoothable_dielectrics
         from rfx.geometry.smoothing import smoothed_shape_pairs, compute_smoothed_eps_nonuniform
         from rfx.model.realization_integrals import begin
         from rfx.model.tensor_operands import full_tensor_eps, smoothing_nominal_h_max
         pairs, _ = smoothed_shape_pairs(sim, root.grid)
+        if smoothing:
+            refuse_unsmoothable_dielectrics(pairs)
         begin(sim, root.grid, shapes=pairs, smoothing=mode)
         if mode == "full_tensor":
             full_tensor_eps(sim, root.grid, root.materials, pairs)

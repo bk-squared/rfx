@@ -10,7 +10,7 @@ from rfx._internal import _realized, _grid_metric
 from rfx.model import conductors as _conductors
 from rfx.model.overrides import apply_material_overrides
 from rfx._diagnostic_transport import merge_diagnostics
-from rfx.api._spec import ForwardResult
+from rfx.api._spec import ForwardResult, _warn_if_nonfinite_result
 
 
 def _require_wrapped_records(records, step_kind):
@@ -64,8 +64,6 @@ def execute_from_materials(
     refuse_distributed_periodic(self, lane="distributed non-uniform forward()")
     if self._interface_eps == "dual_average":
         raise ValueError("interface_eps='dual_average' is not supported on the distributed NU lane")
-    # Defense-in-depth: the distributed-NU runner does not honour
-    # stencil_order (both distributed and non-uniform are unsupported).
     self._check_stencil_order_supported(distributed=True)
     from rfx.runners._distributed_records import refuse_record_options
     refuse_record_options(self, {}, run=is_run)
@@ -86,25 +84,17 @@ def execute_from_materials(
     from rfx.api._source_semantics import needs_scale as _needs_scale
     from rfx.simulation import ProbeSpec, SourceSpec
 
-    # ---- Resolve devices (V3 §5 semantics) ----
     if devices is None:
         devices = list(jax.devices())
     else:
         call = "run(devices=...)" if is_run else "forward(distributed=True, devices=...)"
         available = list(jax.devices())
-        # Reject lists longer than the available device count.  This
-        # catches both "more devices than exist" and the duplicate-
-        # entry case (a 4-element list built from 2 real devices)
-        # before JAX errors out deep inside ``device_put`` with an
-        # opaque ``safe_zip`` traceback.
         if len(devices) > len(available):
             raise ValueError(
                 f"{call}: requested "
                 f"{len(devices)} devices but only {len(available)} are "
                 "available in jax.devices()."
             )
-        # Reject duplicate entries — jax.sharding.Mesh requires each
-        # device to appear at most once.
         if len(set(map(id, devices))) != len(devices):
             raise ValueError(
                 f"{call}: duplicate "
@@ -120,7 +110,6 @@ def execute_from_materials(
                 )
     n_devices = len(devices)
 
-    # ---- Build the NU grid up front for preflight metrics ----
     grid = self._build_nonuniform_grid()
     if self._current_moments is not None and any(value is not None for value in
             (eps_override, sigma_override, pec_mask_override, pec_occupancy_override)):
@@ -130,7 +119,6 @@ def execute_from_materials(
             "pec_occupancy": pec_occupancy_override})
 
     if not skip_preflight:
-        # Check 1 — device count.
         if n_devices < 2:
             raise ValueError(
                 f"forward(distributed=True) requires at least 2 "
@@ -139,8 +127,6 @@ def execute_from_materials(
                 "explicit devices list with len>=2."
             )
 
-        # Check 3 — ghost width vs local slab.  Mirror
-        # ``ShardedNUGrid`` arithmetic for nx_per_rank.
         nx = grid.nx
         pad_x = 0
         if nx % n_devices != 0:
@@ -156,10 +142,7 @@ def execute_from_materials(
                     "reduce exchange_interval or increase nx."
                 )
 
-        # CPML width is an unconditional admission check in the shared
-        # initializer, using each active face and the last rank's padding.
 
-        # Check 5 — segmented remat overhead warning.
         if (
             n_warmup == 0
             and checkpoint_every is not None
@@ -187,9 +170,6 @@ def execute_from_materials(
         if override is not None:
             sharded = is_forward_sharded_override(override, sharded_grid, mesh)
             if not sharded and tuple(override.shape) != tuple(grid.shape):
-                # A padded-layout array in any form but the x-sharded one
-                # would feed its pad row in as a real cell (eps 0 there
-                # gives a NaN gradient); only the grid shape is local.
                 raise ValueError(
                     f"{name} has shape {tuple(override.shape)}: a local override "
                     f"must have the grid shape {tuple(grid.shape)}; the padded "
@@ -203,7 +183,6 @@ def execute_from_materials(
                     "Simulation.distributed_override_layout(devices). "
                     "Local whole-domain overrides are supported only in one process.")
 
-    # ---- Assemble full-domain materials ----
     (
         conductors,
         (materials, debye_spec, lorentz_spec, pec_mask),
@@ -231,11 +210,6 @@ def execute_from_materials(
     from rfx.stepping.slab_ports import global_plan
     port_plan = global_plan(self, grid, port_specs, lane, s_param_freqs, compute_s_params)
 
-    # Stage one input at a time. The source normalization above has
-    # consumed concrete cell scalars (a material-driven source reads its
-    # Cb from the staged slabs in the runner instead); no second
-    # MaterialArrays may keep the original whole-domain eps/sigma alive
-    # during the scan.
     if _realized.ACTIVE is not None:
         _realized.sources(grid, materials, sources, "distributed_nu.sources")
     from rfx.model.electric_metrics import stage_forward_materials
@@ -263,7 +237,6 @@ def execute_from_materials(
     )
     del lorentz_spec, debye_spec
 
-    # ---- CPML init + sharding (Phase 2C). ----
     cpml_params = None
     cpml_state_sharded = None
     cpml_layers = int(getattr(self, "_cpml_layers", 0) or 0)
@@ -289,7 +262,6 @@ def execute_from_materials(
     from rfx.measurement.prepared import finish_measurement
     finish_measurement(stepping_product)
 
-    # ---- Launch the sharded NU runner. ----
     prepared_step.stage(stepping_product, grid=sharded_grid, materials=sharded_materials, pec_edges=sharded_pec_mask)
     result = prepared_step.advance(stepping_product, run_nonuniform_distributed_pec,
         sharded_grid,
@@ -357,7 +329,7 @@ def forward_from_materials(
         sparam_read_ids=result.get('sparam_read_ids'),
         dft_planes=result.get('dft_planes'),
         **{key: result.get(key) for key in ('flux_monitors', 'ntff_data', 'ntff_box',
-            'current_moment_data', 'current_moment_monitor')})
+            'current_moment_data', 'current_moment_monitor', 'snapshots', 'snapshot_axes')})
 
 
 def dispatch_forward(self, *, plan, _solve_assembly, _call_args):
@@ -374,13 +346,14 @@ def dispatch_forward(self, *, plan, _solve_assembly, _call_args):
         **{name: _call_args[name] for name in (
             "subpixel_smoothing", "eps_override", "sigma_override", "pec_mask_override",
             "pec_occupancy_override", "emit_time_series", "checkpoint_every", "n_warmup",
-            "devices", "exchange_interval", "skip_preflight")},
+            "devices", "exchange_interval", "skip_preflight", "snapshot")},
         diagnostics=_solve_assembly.diagnostics,
         assembly=_solve_assembly,
         n_steps=plan.n_steps,
         checkpoint=True if _call_args["checkpoint"] is None else _call_args["checkpoint"],
         s_param_freqs=_call_args["port_s11_freqs"],
     )
+    _warn_if_nonfinite_result(result, context="forward")
     return with_conductivity_record(self._attach_run_settling_witness(
         result, n_steps=plan.n_steps, num_periods=_call_args["num_periods"], context="forward"),
         design_sigma=_call_args["design_sigma_override"], sigma_override=_call_args["sigma_override"],

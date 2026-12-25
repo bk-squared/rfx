@@ -52,7 +52,6 @@ def _monitor_fixture():
     return sim
 
 
-# M cells execute three 2500-step traces; pytest reports each cell's duration.
 @pytest.mark.parametrize('lane', ['run_uniform', 'run_nonuniform', 'fwd_uniform',
                                    'fwd_nonuniform', 'run_periodic', 'fwd_periodic'])
 def test_measured_finite_resistance_width(lane):
@@ -136,7 +135,7 @@ def test_refused_cells_and_distributed_dc_record(lane, model):
             admit(sim, lane)
 
 
-@pytest.mark.slow
+@pytest.mark.source_scan
 def test_only_conductors_builds_sheet_contexts():
     root = Path(__file__).resolve().parents[2] / 'rfx'
     offenders = []
@@ -261,13 +260,10 @@ def test_graded_periodic_declaration_keeps_grid_axis_width(span):
     axis = sim.realized_geometry().entities[0].axes[1]
     expected = (span[1]-span[0])*1e-3
     if span == (5, 10):
-        # |Z_s| = 1.885 ohm/sq < 3.767 ohm/sq.
-        # The rule reports the solved span: nodes + 0.35 cell per free edge.
         grid = sim._build_nonuniform_grid()
         nodes = np.r_[0., np.cumsum(np.asarray(grid.cells(1), dtype=float))]
-        # The upper free edge wraps at node 10; its outside cell starts at node 0.
         expected = nodes[10] - nodes[5] + .35 * (
-            nodes[5] - nodes[4] + nodes[1] - nodes[0])  # 0.0057 m
+            nodes[5] - nodes[4] + nodes[1] - nodes[0])
     assert axis.extent_m == pytest.approx(expected)
 
 
@@ -285,7 +281,8 @@ def _assert_context_equal(actual, expected):
 
 
 def _extractor_context_cell(monkeypatch, lane, model):
-    """Reach production consumers; stop scan extractors at their kernel handoff."""
+    """Reach production consumers; stop scan extractors at their kernel handoff.
+    The film ends before the reference section because a thin element in that section is refused."""
     import sys
     from rfx.current_moments import monitor_for_simulation, refuse_current_the_monitor_cannot_see
     from rfx.sources.msl_port import msl_port_from_entry, validate_msl_port_geometry
@@ -325,18 +322,13 @@ def _extractor_context_cell(monkeypatch, lane, model):
             with pytest.raises(HandoffReached):
                 compute_lumped_wire_s_matrix_via_scan(sim, np.array([F0]), n_steps=4)
         elif lane == 'waveguide_s_matrix':
-            # f0 sheet size is not this test's subject (sheet_effective_size)
-            # _wr90 declares its snap policy; this cell stops at kernel handoff.
             sim = set_model(_wr90(solved_domain=True))
             if model == 'pec':
-                # This context/ownership cell pins no S value: align the cavity.
                 sim._domain = (0.06, 0.024, 0.012)
                 sim._thin_conductors = [replace(
                     tc, shape=Box((0.02, 0, 0.006), (0.04, 0.024, 0.006)))
                     for tc in sim._thin_conductors]
             else:
-                # A film edge on port 'r''s reference-plane node (x = 42 mm) is a
-                # thin element in its section, refused since #2054; end it a cell short.
                 sim._thin_conductors = [replace(
                     tc, shape=Box((0.02, 0.0, 0.005), (0.036, 0.02286, 0.005)))
                     for tc in sim._thin_conductors]
@@ -344,8 +336,6 @@ def _extractor_context_cell(monkeypatch, lane, model):
             with pytest.raises(HandoffReached):
                 sim.compute_waveguide_s_matrix(n_steps=4)
         else:
-            # Capture the context local after the real validator has consumed it.
-            # A value overwritten/dropped after the owner call must also fail.
             if lane == 'msl_validator':
                 sim, _ = _model(trace_kind='f0' if model == 'f0' else 'pec')
                 if model == 'dc':
@@ -399,12 +389,10 @@ def test_kernel_only_monitor_censuses_sim_not_caller_arrays(nonuniform):
                                    block_size=6e-3, freqs=np.array([3e9]))
     grid = sim._build_nonuniform_grid() if nonuniform else sim._build_grid()
     root = realized_conductors(sim, grid, nonuniform=nonuniform)
-    # Bare callers (including mixed S-matrix) lend solve arrays, not the census.
     caller = root.materials._replace(mu_r=root.materials.mu_r * 2)
     kernel = kernel_conductors(sim, grid, caller, root.pec_cells, periodic=root.periodic)
     assert len(kernel.assembly) == 4
     assert monitor_for_simulation(sim, grid, conductors=kernel) is not None
-    # The reverse direction must still see a material in the sim declaration.
     sim.add_material('magnetic', mu_r=2.)
     sim.add(Box((10e-3,)*3, (14e-3,)*3), material='magnetic')
     kernel = kernel_conductors(sim, grid, root.materials, root.pec_cells, periodic=root.periodic)

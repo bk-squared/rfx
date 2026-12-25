@@ -38,8 +38,21 @@ def advance(product, stepper, *args, _operand_layout="grid", **kwargs):
     One-device and wrapped slab steps sample from the attached plan; the
     subgridded plan carries no channels (its runner owns sampling).
     """
+    observer = getattr(getattr(product, "_prepared_solve", None), "sim", None)
+    observer = getattr(observer, "_terminal_preparation", None)
+    if observer is not None:
+        from rfx.model.terminal_readback import (
+            _ports, active_terminal_scope, refuse_terminal_source_preparation,
+        )
+        if not _ports(observer.sim):
+            refuse_terminal_source_preparation(observer.sim, 'an invocation without one-cell lumped ports')
     operands = list(args)
     layout = _operand_layout
+    observe_energy = kwargs.pop("_observe_energy", True) and getattr(
+        getattr(getattr(product, "_prepared_solve", None), "sim", None), "_energy_windows", ())
+    if observe_energy and layout != "grid":
+        from rfx.errors import RfxUnsupported
+        raise RfxUnsupported(f"energy_windows does not support the {layout!r} scan layout")
     plan = getattr(getattr(product, "_prepared_solve", None), "measurement", None)
     attached = plan is not None and plan.path != "run_subgridded"
     if attached and layout in ("grid", "wrapped_uniform_slab", "graded_slab"):
@@ -54,6 +67,9 @@ def advance(product, stepper, *args, _operand_layout="grid", **kwargs):
             from rfx.measurement.accumulators import validate_flux_prefix
             validate_flux_prefix(product._prepared_solve.sim, product.grid, plan,
                                  kwargs.get("flux_monitors") or ())
+        if observe_energy:
+            from rfx.measurement.energy_windows import prepare
+            kwargs["energy_plan"] = prepare(product._prepared_solve.sim, product)
         from rfx.model.source_admission import LumpedRLCInputs
         admissions = [value for value in (*operands, *kwargs.values())
                       if isinstance(value, LumpedRLCInputs)]
@@ -72,4 +88,7 @@ def advance(product, stepper, *args, _operand_layout="grid", **kwargs):
         operands[:3] = product.grid, product.materials, product.pec_edges
     elif layout == "disjoint":
         operands[1] = product.kernel_context[0]
+    if observer is not None:
+        with active_terminal_scope(observer):
+            return stepper(*operands, **kwargs)
     return stepper(*operands, **kwargs)

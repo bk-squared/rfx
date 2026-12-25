@@ -37,6 +37,23 @@ What is pinned here:
   through the [T/4, T] completion against the one through [T/2, T]) reads the
   actual gradient error, and says when it cannot be formed;
 * what the completion does not cover is refused.
+
+Bars. ``BAR_VALUE_F32``: the traced float32 completion against run()'s float64
+one, max |S| over every bin and entry, measured 3.0e-6 / 1.7e-6 (uniform, 1500
+steps; JAX 0.10.2 / 0.4.33), 1.5e-6 / 1.8e-6 (graded, 2500 steps) and at most
+3.0e-6 on a three-cell port, where run()'s own complex64 accumulator round-off
+in Result.s_params is 2.4e-6 (uniform) and 4.7e-6 (graded); the bar is 5x the
+largest. ``BAR_VALUE_F32_INCIDENT``: the same difference per bin in units of the
+peak incident wave, |S_fwd - S_run| |a| / max|a| with a = V_port + Z0 I
+(float32 rounding in V and I divided by the incident wave), measured 6.7e-8 .. 2.4e-7 on the bandwidth-0.42 pulse (a bin driven at 3.6e-4 of
+the peak); the bar is about 6x. ``WEAK_BIN_K``: K in the weak-bin bar
+max(own, K eps32 / a_rel), twice the measured maximum of err a_rel / eps32
+(1.416), rounded up. ``BAR_VALUE_X64``: the same under scoped x64 (the map in
+complex128) on 600-step records, measured 3.8e-8 on the uniform lane (the
+complex64 rounding of run()'s (1, 1, nf) S container) and 0.0 on the graded
+lane; the bar is about 5x. ``N_GRAD_SHORT``, ``N_GRAD_LONG``: the completed
+gradient's short record and its reference record. ``DENSE``: bins across TM110
+(12.42 GHz), where the port accumulators are largest.
 """
 
 from __future__ import annotations
@@ -55,27 +72,12 @@ from rfx import ringdown as rd
 from rfx.ringdown import RingdownSpec, gradient_witness
 from rfx.sources.sources import CWSource
 from tests._x64_compat import enable_x64
-from tests.unit.sparams.test_ringdown_run import FREQS, MM, N_SHORT, _box, _digest
+from tests.unit.sparams.test_ringdown_run import FREQS, MM, N_SHORT, _box, _digest, _run_captured
 
-#: The traced float32 completion against run()'s float64 one, max |S| over
-#: every bin and entry: measured 3.0e-6 / 1.7e-6 (uniform, 1500 steps; JAX
-#: 0.10.2 / 0.4.33), 1.5e-6 / 1.8e-6 (graded, 2500 steps) and at most 3.0e-6
-#: on a three-cell port, where run()'s own complex64 accumulator round-off in
-#: Result.s_params is 2.4e-6 (uniform) and 4.7e-6 (graded). Bar: 5x the largest.
 BAR_VALUE_F32 = 1.5e-5
-#: The same difference per bin in units of the peak incident wave,
-#: |S_fwd - S_run| |a| / max|a| with a = V_port + Z0 I: float32 rounding in V
-#: and I divided by the incident wave. Measured 6.7e-8 .. 2.4e-7 on the
-#: bandwidth-0.42 pulse (a bin driven at 3.6e-4 of the peak). Bar: about 6x.
 BAR_VALUE_F32_INCIDENT = 1.5e-6
-#: K in the weak-bin bar max(own, K eps32 / a_rel): twice the measured maximum
-#: of err a_rel / eps32 (1.416), rounded up; see the test using it
 WEAK_BIN_K = 3
-#: The same under scoped x64 (the map in complex128), 600-step records:
-#: measured 3.8e-8 on the uniform lane (the complex64 rounding of run()'s
-#: (1, 1, nf) S container there) and 0.0 on the graded lane. Bar: about 5x.
 BAR_VALUE_X64 = 2.0e-7
-#: The completed gradient's reference record and the short one.
 N_GRAD_SHORT, N_GRAD_LONG = 1500, 4000
 
 
@@ -92,10 +94,6 @@ def _as_run_layout(lane, s):
     s = np.asarray(s)
     return s
 
-
-# ---------------------------------------------------------------------------
-# The value: run()'s completion, and nothing else moves
-# ---------------------------------------------------------------------------
 
 @functools.lru_cache(maxsize=None)
 def _pair(lane):
@@ -122,8 +120,7 @@ def test_the_completed_value_is_run_s(lane):
     print(f"\n[{lane}, {N_SHORT[lane]} steps] |S_forward - S_run| = {d:.2e}; run()'s "
           f"accumulator round-off {rep_r.s_accumulator_roundoff:.2e}; WE {rep_f.witness('WE').value:.2e}")
     assert d <= BAR_VALUE_F32, d
-    # one identification: the host saw the same channels run() saw
-    assert rep_f.poles == rep_r.poles
+    assert rep_f.poles == rep_r.poles, "one identification: forward()'s host saw the channels run() saw"
     for name in ("W0", "W1", "WE", "W2"):
         assert rep_f.witness(name).value == rep_r.witness(name).value, name
     assert rep_f.witness("traced").value == pytest.approx(d, rel=1e-12)
@@ -220,10 +217,6 @@ def test_ringdown_none_stages_the_same_program(lane):
     assert j_ring.count("callback") > j_none.count("callback")
 
 
-# ---------------------------------------------------------------------------
-# The report
-# ---------------------------------------------------------------------------
-
 def test_the_report_is_none_while_traced():
     sim = _box("uniform")
     seen = {}
@@ -240,7 +233,6 @@ def test_the_report_is_none_while_traced():
     assert seen["report"] is None
 
 
-#: Bins across TM110 (12.42 GHz), where the port accumulators are largest.
 DENSE = np.linspace(12.30e9, 12.55e9, 101)
 
 
@@ -270,14 +262,10 @@ def test_a_jitted_long_record_reads_w0_ok(lane, bins, n):
     w0 = rep.witness("W0")
     print(f"\n[{lane}, {bins}, jitted, {n} steps] W0 {w0.value:.3g} of the peak; ULPs "
           f"{ {k: round(v, 1) for k, v in rep.w0_ulps.items()} }")
-    assert out.report is rep                             # computed once
+    assert out.report is rep, "the report is computed once"
     assert rep.completed and w0.ok and w0.value <= rd.W0_REL_BAR
     assert rep.witness("W1").ok and rep.witness("traced").ok
 
-
-# ---------------------------------------------------------------------------
-# In-program consistency: a rebuild that is not the port's V and I is NaN
-# ---------------------------------------------------------------------------
 
 def _wrong_h_loop(monkeypatch):
     """The Ez port's Ampere-loop legs differenced along the swapped axes."""
@@ -356,6 +344,30 @@ def _loss_and_grad(sim, n, *, jit, bins=FREQS):
     return float(v), float(g), rd_out
 
 
+@pytest.mark.parametrize("fraction", [0.8, 1.2])
+def test_channel_consistency_threshold_on_each_side(fraction, monkeypatch):
+    original = rd.RingdownForward._traced
+    ratio = fraction * rd.CONSISTENCY_BAR
+
+    def traced(self, result, channels):
+        entries = list(result.wire_port_sparams)
+        meta, accumulators = entries[0]
+        accumulators = list(accumulators)
+        accumulators[3] = accumulators[3] / (1.0 - ratio)
+        entries[0] = (meta, tuple(accumulators))
+        return original(self, result._replace(wire_port_sparams=tuple(entries)), channels)
+
+    monkeypatch.setattr(rd.RingdownForward, "_traced", traced)
+    value, grad, result = _loss_and_grad(_box("uniform"), 1500, jit=False)
+    assert float(result._consistency) == pytest.approx(ratio, abs=rd.CONSISTENCY_BAR * 0.05)
+    if fraction < 1:
+        assert np.all(np.asarray(result._status) == rj.STATUS_OK)
+        assert np.isfinite(value) and np.isfinite(grad)
+    else:
+        assert np.all(np.asarray(result._status) == rj.STATUS_INCONSISTENT)
+        assert np.isnan(value) and np.isnan(grad)
+
+
 @pytest.mark.parametrize("jit", [False, True])
 def test_missing_h_column_refuses_before_traced_identification(jit, monkeypatch):
     _wrong_h_loop(monkeypatch)
@@ -413,52 +425,72 @@ def test_a_common_one_step_delay_is_refused_by_w0_too(monkeypatch):
     assert "W0 failed on the host" in wt.note
 
 
+def _plain_accumulator_floor(captured):
+    """Compare the same captured Y in float64 and ordered complex64 arithmetic.
+
+    Accumulate physical E/H stamps, then undo the observable's stamp factors
+    so its unchanged measured-column extractor reads those physical totals.
+    """
+    from rfx.core.dft_utils import port_dft_phase, half_step_current_phase
+    Y, dt, freqs, n, _ = captured["args"]
+    to_s = captured["kw"]["observable"]
+    samples = jnp.asarray(np.asarray(Y)[:n], dtype=jnp.float32)
+    bins = np.asarray(freqs)
+    zero = jnp.zeros((len(bins), samples.shape[1]), dtype=jnp.complex64)
+
+    def body(total, item):
+        step, sample = item
+        e = port_dft_phase(step, bins, dt, dtype=jnp.complex64)
+        h = port_dft_phase(step, bins, dt, 'H', dtype=jnp.complex64)
+        weights = jnp.stack([e if k % 2 == 0 else h
+                             for k in range(samples.shape[1])], axis=1)
+        return total + sample[None, :] * weights, None
+
+    total, _ = jax.lax.scan(body, zero, (jnp.arange(n, dtype=jnp.int32), samples))
+    physical = np.asarray(total).astype(np.complex128)
+    stamp = np.exp(-2j * np.pi * bins * float(dt))
+    half = np.asarray(half_step_current_phase(bins, dt)).astype(np.complex128)
+    base = physical / stamp[:, None]
+    base[:, 1::2] /= half[:, None]
+    S_direct32 = to_s(base).astype(np.complex128)
+    S_plain64 = to_s(captured["kw"]["plain"]).astype(np.complex128)
+    return float(np.max(np.abs(S_plain64 - S_direct32))), (physical[:, 0], physical[:, 1])
+
+
 def test_a_weakly_driven_bin_is_completed_as_run_completes_it():
-    """The pulse narrowed to bandwidth 0.42 around 13 GHz drives the 18 GHz
-    bin at 3.6e-4 of its peak (reviewer's case, 3000 steps, 8-18 GHz bins).
-    There the S-level comparison divided float32 rounding by a small incident
-    wave (1.0e-3, NaN on all 101 bins) while run() completes the record with
-    every check ok; at the channel level the reading is 3.4e-6, and the traced
-    value is run()'s completion to float32 rounding. At a weakly driven bin
-    that rounding is itself divided by the incident wave a = V + Z0 I: the
-    traced S is 3.9e-4 off at 18 GHz, 6.7e-8 .. 2.4e-7 in units of the peak
-    incident wave (|S_fwd - S_run| |a| / max|a|) across the band -- and run()'s
-    own complex64 Result.s_params is 1.0e-3 off its float64 rebuild there."""
+    """Complete a narrow-pulse record over strong and weak incident bins.
+
+    Status and consistency precede the finite comparison. Strong bins use
+    an independent sequential complex64 floor from the same captured Y as
+    the float64 observable. Weak bins retain the declared incident-scaled bar.
+    """
     pulse = GaussianPulse(f0=13.0e9, bandwidth=0.42, cutoff=4.5)
-    r = _box("uniform", pulse=pulse).run(n_steps=3000, compute_s_params=True,
-                                         skip_preflight=True, ringdown=RingdownSpec(),
-                                         s_param_freqs=FREQS)
+    r, captured = _run_captured(_box("uniform", pulse=pulse), 3000,
+                                ringdown=RingdownSpec())
     f = _box("uniform", pulse=pulse).forward(n_steps=3000, skip_preflight=True,
                                              port_s11_freqs=FREQS, ringdown=RingdownSpec())
     c = float(f.ringdown._consistency)
     S = np.asarray(f.ringdown.s_params)[0, 0].astype(np.complex128)
+    assert r.ringdown.report.ok
+    assert np.all(np.isfinite(S)) and c <= rd.CONSISTENCY_BAR
     err = np.abs(S - r.ringdown.s_params[0, 0].astype(np.complex128))
     vp, ii = (np.asarray(f.wire_port_sparams[0][1][k]).astype(np.complex128) for k in (3, 1))
     a_rel = np.abs(vp + 50.0 * ii) / np.max(np.abs(vp + 50.0 * ii))
     weighted = float(np.max(err * a_rel))
-    own = r.ringdown.report.s_accumulator_roundoff
+    O_plain, direct_vi = _plain_accumulator_floor(captured)
     print(f"\n[bandwidth 0.42, 3000 steps] channel consistency {c:.3g}; |S_forward - "
           f"S_run| {err.max():.3g} at {FREQS[err.argmax()] / 1e9:.1f} GHz (|a| "
           f"{a_rel[err.argmax()]:.2e} of its peak); in units of the peak incident wave "
-          f"{weighted:.3g}; run()'s own accumulator round-off {own:.3g}")
-    assert r.ringdown.report.ok
-    assert np.all(np.isfinite(S)) and c <= rd.CONSISTENCY_BAR
+          f"{weighted:.3g}; independent direct-sum floor {O_plain:.3g}")
     assert weighted <= BAR_VALUE_F32_INCIDENT, weighted
-    # Where the bar is judged (S2 pre-declaration, decision record 2026-10-07):
-    # at bins whose incident wave is within 40 dB of its band peak the bar is
-    # unchanged, run()'s own accumulator round-off. At a weaker bin the
-    # float32 sums of terms of the order of the peak leave an absolute error of
-    # the order of eps32 x peak, that is eps32 / a_rel of that bin, so the bar
-    # there is max(own, K eps32 / a_rel). Measured err a_rel / eps32 over the
-    # 33 weak bins: 0.084 / 0.56 / 1.416 (min / median / max, the max at
-    # 17.5 GHz, a_rel 6.2e-4), the same before and after S2 M2; K = 3 is the
-    # smallest integer at least twice that maximum. M2 did not move the
-    # difference (2.72e-4 at 17.5 GHz, 7.2e-6 over the 68 strong bins, both
-    # sides); it lowered run()'s own round-off from 1.10e-3 to 1.95e-4.
     strong = a_rel >= 1.0e-2
     assert strong.any() and (~strong).any()
-    assert err[strong].max() <= own, (err[strong].max(), own)
-    weak_bar = np.maximum(own, WEAK_BIN_K * np.finfo(np.float32).eps / a_rel[~strong])
+    direct_v, direct_i = direct_vi
+    old_a = np.abs(direct_v + 50.0 * direct_i)
+    old_strong = old_a / np.max(old_a) >= 1.0e-2
+    print(f"strong masks: direct={old_strong.tolist()} live={strong.tolist()}")
+    assert err[strong].max() <= O_plain, (err[strong].max(), O_plain)
+    weak_bar = np.maximum(O_plain, WEAK_BIN_K * np.finfo(np.float32).eps / a_rel[~strong])
     assert np.all(err[~strong] <= weak_bar), float(np.max(err[~strong] / weak_bar))
 
 
@@ -556,14 +588,14 @@ def _no_pencil(*_a, **_k):
 
 def _long_window_fails(monkeypatch):
     """The identification on [T/4, T] raises; the one on [T/2, T] runs."""
-    orig = rd.identify
+    orig = rd._identify_completion_poles
 
     def ident(series, dt, n_start, n_stop, **kw):
         if int(n_stop) - int(n_start) > 0.6 * N_GRAD_SHORT:
             raise ValueError("a window of 3 decimated samples is too short")
         return orig(series, dt, n_start, n_stop, **kw)
 
-    monkeypatch.setattr(rd, "identify", ident)
+    monkeypatch.setattr(rd, "_identify_completion_poles", ident)
 
 
 def _value_and_grads(sim, n, *, jit=True):
@@ -632,10 +664,6 @@ def test_the_gradient_witness_is_not_formed_when_the_long_completion_failed(monk
     assert "[window_start T, T]:" not in w.note and "against='longer_record'" in w.note
 
 
-# ---------------------------------------------------------------------------
-# Refusals
-# ---------------------------------------------------------------------------
-
 def _case_distributed():
     return _box("graded"), {"distributed": True}, "distributed=True"
 
@@ -649,8 +677,7 @@ def _case_uniform_without_bins():
 
 
 def _case_graded_without_bins():
-    # forward() computes port S only on request on both meshes (#1373), so the
-    # graded completion has no bins of its own either.
+    """forward() computes port S only on request on both meshes, so the graded completion has no bins of its own."""
     return _box("graded"), {"port_s11_freqs": None}, "needs port_s11_freqs"
 
 
@@ -709,7 +736,6 @@ def test_a_run_that_stepped_at_another_dt_is_not_completed(monkeypatch):
     print(f"\n[stencil_order=4, refusal removed] {rep.failure}")
     assert not rep.completed and rep.failure.startswith("solver_dt")
     assert rep.witness("solver_dt").value == pytest.approx(float(f.dt) / float(f.grid.dt))
-    # and its gradient is NaN, not 0.0
     sim = _box("uniform", stencil_order=4)
     eps = jnp.full(tuple(sim._build_grid().shape), 2.2, jnp.float32)
     g = jax.jit(jax.grad(lambda p: _loss(sim.forward(
@@ -717,10 +743,6 @@ def test_a_run_that_stepped_at_another_dt_is_not_completed(monkeypatch):
         ringdown=RingdownSpec()).ringdown.s_params)))(jnp.float32(1.0))
     assert np.isnan(float(g)), float(g)
 
-
-# ---------------------------------------------------------------------------
-# Gradients
-# ---------------------------------------------------------------------------
 
 def _loss(S):
     return jnp.sum(jnp.abs(S) ** 2)
@@ -878,8 +900,10 @@ def test_the_gradient_is_the_derivative_of_the_completed_value():
 
 
 def test_forward_caps_the_pole_count_for_both_long_windows(monkeypatch):
-    """A 140,000-step one-port record never traces more than the pole budget."""
-    # Shape-only tracing allocates no pencil; test the pole cap independently.
+    """A 140,000-step one-port record never traces more than the pole budget.
+
+    Shape-only tracing allocates no pencil, so the memory bound is lifted and the pole cap is tested alone.
+    """
     monkeypatch.setattr(rd, "IDENTIFY_MEMORY_BOUND_BYTES", math.inf)
     sim = _box("graded")
     eps = jnp.full(tuple(sim._build_nonuniform_grid().shape), 2.2, jnp.float32)

@@ -28,8 +28,10 @@ ports take `f0` and `bandwidth` only.
 | `CWSource` | `CWSource(f0, amplitude=1.0, ramp_steps=50)` | single frequency, ramped on over `ramp_steps` cycles of `f0` (not time steps), for steady-state fields |
 | `CustomWaveform` | `CustomWaveform(func)` | your own `func(t) -> amplitude`, with `t` in seconds |
 
-`bandwidth` is a fraction of `f0`. If you omit `waveform`, rfx uses a
-`GaussianPulse` at `freq_max / 2`.
+`bandwidth` is a fraction of `f0`. If you omit `waveform`, rfx uses
+`GaussianPulse(f0=freq_max/2, bandwidth=0.8)`. For `add_polarized_source` with complex weights,
+including the circular presets, the default is
+`ModulatedGaussian(f0=freq_max/2, bandwidth=0.5)`.
 
 ## Sources
 
@@ -50,23 +52,26 @@ sim.add_polarized_source((0.010, 0.020, 0.015), polarization="slant45",
 | Method | Signature | Notes |
 |---|---|---|
 | `add_source` | `add_source(position, component="ez", *, waveform=None, amplitude_kind=None)` | soft source on one E component at one grid edge; no load, so it suits resonance work (`find_resonances`) |
-| `add_polarized_source` | `add_polarized_source(position, *, polarization="ez", waveform=None, amplitude_kind=None)` | linear polarization: `"ex"`, `"ey"`, `"ez"`, `"slant45"` or a real `(Ex, Ey)` tuple. For `"slant45"` or a tuple, each component gets a `GaussianPulse` with the waveform's `f0` and `bandwidth`, so pass a `GaussianPulse` |
+| `add_polarized_source` | `add_polarized_source(position, *, polarization="ez", waveform=None, amplitude_kind=None)` | `"ex"`, `"ey"`, `"ez"`, `"slant45"`, `"rhcp"` (or `"circular"`), `"lhcp"`, or an `(Ex, Ey)` tuple of weights. Each component gets the waveform times its weight; a complex weight needs a `ModulatedGaussian` or a `CWSource` |
 | `add_tfsf_source` | `add_tfsf_source(*, f0=None, bandwidth=0.5, amplitude=1.0, margin=3, polarization="ez", direction="+x", angle_deg=0.0, waveform=None, method="bloch", closed_box=False, theta_deg=0.0, phi_deg=0.0, direction_tol_deg=0.1, max_component=100)` | plane wave travelling along x, for scattering, with CPML along x. Runs in a 3-D or a 2-D simulation (`Simulation(mode="2d_tmz")` or `"2d_tez"`); a closed box and a `CustomWaveform` need 3-D. `angle_deg` tilts the two-plane wave (`closed_box=False`) away from x, toward +y for `"ez"` and toward +z for `"ey"` (toward −y or −z with `direction="-x"`); `theta_deg` and `phi_deg` give a closed box's direction |
-| `add_floquet_port` | see the [generated reference](/rfx/api/generated/) | experimental; no documented S-parameter API |
+| `add_floquet_port` | see the [generated reference](/rfx/api/generated/) | experimental; no documented S-parameter API. In `run()` and `forward()` it drives one edge of its plane (see [Known limitations](/rfx/support/known-limitations/)) |
 
 **`amplitude_kind`.** The default is `"current"`: the waveform amplitude is
 a current moment I in A·m, injected as the current density I/dV over the
 source cell (dV is the cell's volume), so E gains `Cb * I / dV` each step,
 where Cb is the coefficient that also multiplies the curl of H in the E
 update.
-`"field"` adds the waveform directly to E each step. The signature sentinel
+`"field"` adds the waveform directly to E each step. Inside a Kerr material
+(`chi3`) either kind adds ε_r times its increment to D/ε0, and E follows from
+the Kerr law. The signature sentinel
 `None` also resolves to `"current"` and warns once per simulation; pass the
 kind explicitly to silence that warning.
 Tested in `tests/unit/sources/test_source_amplitude_kind.py`.
 
-`add_polarized_source` also accepts `"rhcp"`, `"lhcp"` and complex tuples, but
-circular polarization from this source has not been verified. Don't use it to
-report axial ratio or sense.
+**Circular polarization.** `"rhcp"` is `(1, -1j)` and `"lhcp"` is `(1, 1j)`: the
+IEEE hand of the wave that leaves toward +z, as `polarization_sense` reads it.
+The wave toward −z has the other hand.
+Tested in `tests/unit/sources/test_polarized_source.py`.
 
 For the plane wave on a graded mesh, only normal incidence along `+x` or `-x`
 is valid. x may be graded: the incident line is built on the realized x cells.
@@ -96,6 +101,12 @@ add_port(position, component="ez", *, impedance=50.0, waveform=None,
 - `radius`: the physical probe-pin radius for a wire port, subject to the
   local thin-probe mesh restrictions. With `radius=None`, the effective pin
   radius follows the mesh, so refining changes its series inductance.
+  With `radius` on one device, `run()` and `forward()` also
+  take `subpixel_smoothing=True` or `"full_tensor"`, if the pin and the four
+  parallel edges next to it keep the plain permittivity (within four float32 ULP)
+  and no cross term enters an active edge. Keep the pin at least one averaging cell
+  from a dielectric interface, and avoid `"kottke_pec"`, conformal PEC and a traced
+  permittivity with a smoothed pin.
 - `excite=False`: a matched load only, no source. Use it for ports that only
   receive.
 - `direction`: outward normal of the port (`"+x"`, `"-x"`, `"+y"`, `"-y"`),
@@ -106,6 +117,11 @@ add_port(position, component="ez", *, impedance=50.0, waveform=None,
   absorber.
 - `reference_plane_cells=N`: opt-in reference planes for a wire port's
   off-diagonal terms. See the [generated reference](/rfx/api/generated/).
+
+For a one-cell lumped port, use `sim.port_terminal_readback()` to inspect its
+PEC contacts and discrete load. Preflight reports
+`lumped.terminal_missing_contact` when a supported check finds a terminal
+without incident PEC. See [Port terminal readback](/rfx/check/port-terminal-readback/).
 
 ```python
 lp = Simulation(freq_max=6e9, domain=(0.03, 0.03, 0.03), dx=1e-3,
@@ -283,7 +299,7 @@ planes and `normalize`.
 
 ### Coaxial ports
 
-`add_coaxial_port(...)` builds a coax line, matched feed, TEM drive and voltage planes in experimental uniform single-device `run()` and `forward()`. `position` is the reference plane; `face="top"` or `"bottom"` selects the feed side and `pin_length` extends the pin toward the device. `run(compute_s_params=True, s_param_freqs=...)` and `forward(port_s11_freqs=...)` read S11 at that plane using the built line impedance, then renormalize it to `impedance`. The radii, `pin_length` and `impedance` are static declarations; PEC occupancy elsewhere can be differentiated. The coaxial calculators remain available with their own line layouts and limits.
+`add_coaxial_port(...)` builds a coax line, a feed with a resistive load, a TEM drive and voltage planes in experimental uniform single-device `run()` and `forward()`. `position` is the reference plane; `face="top"` or `"bottom"` selects the feed side and `pin_length` extends the pin toward the device. `run(compute_s_params=True, s_param_freqs=...)` and `forward(port_s11_freqs=...)` read S11 at that plane using the built line impedance, then renormalize it to `impedance`. The load behind the feed reflects part of the wave (0.34 near 12 GHz on 0.5 mm cells, 0.23 on 0.25 mm): S11 is not affected, but a Q read from ringing changes with the drawn line length, so read the coupling from S11. The radii, `pin_length` and `impedance` are static declarations; PEC occupancy elsewhere can be differentiated. The coaxial calculators remain available with their own line layouts and limits.
 
 Uniform mesh, one device, one coax port and no other S-port family; face top or bottom, float32, three-dimensional second-order Yee, CPML on all six faces, no periodic axis or TF/SF. The shell needs at least one whole cell from every lateral absorber, enough axial room for the line, and an NTFF box, when declared, containing the whole port. No conformal PEC, subpixel smoothing, eps_override or sigma_override.
 
@@ -292,7 +308,8 @@ Experimental uniform coax ports: same-line calculator equality, run()/forward() 
 ```text
 add_coaxial_port(position, face="top", *, pin_length=0.005,
                  pin_radius=0.000635, outer_radius=0.002055, impedance=50.0,
-                 waveform=None, terminates=None) -> Simulation
+                 waveform=None, terminates=None, freq_min=None,
+                 layout_tolerance=1e-2) -> Simulation
 ```
 
 The coaxial calculators build their own line, TEM source, probe planes and
@@ -311,8 +328,8 @@ See the complete example below.
 | lumped/wire, differentiable | `forward(..., port_s11_freqs=freqs)` | `ForwardResult.s_params`, shape (ports, ports, frequencies); only the driven port's column is filled (one driven port per run; a record with two or more is refused), the others are complex NaN |
 | microstrip | `compute_msl_s_matrix(*, n_steps=None, num_periods=40.0, freqs=None, n_freqs=100, enforce_passivity=False, eps_override=None, ...)` | `MSLSMatrixResult` |
 | waveguide | `compute_waveguide_s_matrix(*, n_steps=None, num_periods=20.0, normalize=False, eps_override=None, sigma_override=None, strict_passivity=False, ...)` | `WaveguideSMatrixResult` |
-| coax, one-port | `compute_coaxial_line_reflection(*, termination="short", n_steps=6000, freqs=None, n_freqs=11, cpml_axes=None, probe_count=12, probe_start_cells=8, probe_spacing_cells=4, feed_impedance=None, dut_impedance=None, eps_scale=None, ...)` | `CoaxialLineReflectionResult` |
-| coax, two-port | `compute_coaxial_two_port(*, n_steps=6000, freqs=None, n_freqs=11, cpml_axes=None, probe_count=12, feed_impedance=None, eps_scale=None, ...)` | `CoaxialTwoPortResult` |
+| coax, one-port | `compute_coaxial_line_reflection(*, termination="short", n_steps=6000, freqs=None, n_freqs=11, cpml_axes=None, probe_count=None, probe_start_cells=None, probe_spacing_cells=None, feed_impedance=None, dut_impedance=None, eps_scale=None, ...)` | `CoaxialLineReflectionResult` |
+| coax, two-port | `compute_coaxial_two_port(*, n_steps=6000, freqs=None, n_freqs=11, cpml_axes=None, probe_count=None, probe_start_cells=None, probe_spacing_cells=None, feed_impedance=None, eps_scale=None, ...)` | `CoaxialTwoPortResult` |
 
 Result fields are listed on [Results & Observables](/rfx/api/results/#s-parameter-results).
 `run(compute_s_params=True)` handles lumped and wire ports only. It does not
@@ -394,13 +411,14 @@ Nothing else may be registered: it rejects extra geometry, sheets, RLC
 elements, probes, monitors and NTFF boxes rather than ignoring them.
 
 ```python
-coax = Simulation(freq_max=40e9, domain=(0.008, 0.008, 0.040), dx=0.35e-3,
+coax = Simulation(freq_max=20e9, domain=(0.008, 0.008, 0.040), dx=0.35e-3,
                   boundary="cpml", cpml_layers=16)
 coax.add_coaxial_port(
     (0.004, 0.004, 0.020),          # x, y are used; z is derived internally
     face="top",
     pin_radius=0.635e-3,
     outer_radius=2.055e-3,
+    freq_min=4e9,
     waveform=GaussianPulse(f0=8e9, bandwidth=1.2),
 )
 refl = coax.compute_coaxial_line_reflection(
@@ -418,15 +436,15 @@ print(np.abs(refl.s11))
   otherwise.
 - `feed_impedance`: the feed resistor. `None` uses the line's analytic TEM
   impedance.
-- `probe_count` must be at least 3, and every probe plane must fit between the
-  load and the source; otherwise the call raises before running. The probe
-  planes are placed in cells, so refining the mesh shortens the span it covers.
-  Give it enough physical length.
+- Keep `freq_max` below the line's TE11 cutoff. Here the layout uses the
+  declared 4–20 GHz band even though the readout stops at 12 GHz.
+- Omit `probe_count` or set it to 12. Leave `probe_start_cells` and
+  `probe_spacing_cells` unset for automatic placement. The line must fit
+  all twelve planes between the load and the source.
 - `dx = 0.35 mm` puts about 4 cells across the 1.42 mm annulus. Keep at least
   4. `status` reads `"under_resolved"` below about 3.5 and `"contaminated"`
   when the field is not a clean single TEM mode at some frequency. Check that it reads `"passed"`.
-- The result does not pass through the shared passivity check. Inspect
-  `status`, `recurrence_residual` and `s11` yourself.
+- rfx warns when |S11| is above 1.01. Below that, inspect `status`, `recurrence_residual` and `s11` yourself.
 
 ## Limits
 

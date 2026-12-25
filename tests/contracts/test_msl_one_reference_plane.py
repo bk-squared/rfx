@@ -30,6 +30,7 @@ import warnings
 
 import jax.numpy as jnp
 import numpy as np
+import pytest
 
 from rfx import Box, Simulation
 from rfx.sparams._port_reference import renormalize_power_waves
@@ -42,6 +43,19 @@ _DX = 2e-4
 _OFFSET = 12
 _FREQS = jnp.linspace(2e9, 18e9, 4)
 _PERIODS = 3.0
+
+
+def test_real_feed_shift_preserves_magnitudes_and_singular_values():
+    from rfx.measurement.msl_planes import apply_feed_plane_shift
+
+    matrix = np.array([[[0.2 + 0.1j], [0.3 - 0.5j]],
+                       [[0.7 + 0.2j], [-0.1 + 0.4j]]])
+    shifted = np.asarray(apply_feed_plane_shift(
+        jnp.asarray(matrix), np.array([0.003, 0.005]), np.array([[80.0], [120.0]])))
+    np.testing.assert_allclose(abs(shifted), abs(matrix), rtol=1e-6)
+    np.testing.assert_allclose(np.linalg.svd(shifted[:, :, 0], compute_uv=False),
+                               np.linalg.svd(matrix[:, :, 0], compute_uv=False), rtol=1e-6)
+    assert np.linalg.cond(shifted[:, :, 0]) == pytest.approx(np.linalg.cond(matrix[:, :, 0]), rel=1e-6)
 
 
 def _thru(n_probe_offset=_OFFSET):

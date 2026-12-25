@@ -47,18 +47,18 @@ Subgridding is outside the 2.0 supported scope:
 |---|---|---|
 | Uniform Cartesian Yee grid | **supported** | The baseline. Each source and observable still has its own limits. |
 | `boundary="cpml"` / `"pec"` | **supported** | Use CPML for open domains. Its plane-wave reflection is measured per face, depth and frequency (`tests/unit/boundaries/test_cpml_reflection_coefficient.py`). |
-| `boundary="upml"` | **limited** | It absorbs, but its plane-wave reflection is not measured in this repository. Refused on a graded mesh and on several devices. Prefer CPML. |
+| `boundary="upml"` | **limited** | With 12 layers its low z face returned 18–23 % of a plane wave at normal incidence and up to 38 % at 50° on the tested meshes. Refused on a graded mesh and on several devices. Prefer CPML. |
 | `precision="float32"` | **supported** | The default. |
 | `precision="float64"` / `"mixed"` | **limited** | `"float64"`: one device, uniform or graded mesh; refused unless JAX 64-bit mode is on. `"mixed"`: uniform mesh, one device. `"mixed"` stores fields in float16 and raises the CPML reflection floor; do not use it for S-parameters. |
 | Isotropic, conductive and Debye/Lorentz materials | **supported** | Dispersive models within their tested subsets. A Kerr (χ³) material is solved on a single-device uniform mesh only. |
 | Metal sheets (`add_thin_conductor`) | **supported** | A lossless sheet on one grid plane. |
-| Lossy sheets and films (`surface_impedance_f0=`, `sigma_bulk` below the metal threshold) | **limited** | A sheet on one node plane, no thicker than one cell, on uniform and graded meshes. A lossy film is also solved on several devices. Not a general dispersive conductor model. |
+| Lossy sheets and films (`surface_impedance_f0=`, `sigma_bulk` below the metal threshold) | **limited** | A sheet on one node plane, no thicker than one cell, on uniform and graded meshes. Surface-impedance sheets and lossy films are also solved on several devices. A strip declared with `surface_impedance_f0=` reads 1.6 to 3 times the conductor loss of a copper foil. Not a general dispersive conductor model. |
 | Probes and flux monitors | **supported** | On a uniform grid. See [graded meshes](#graded-meshes). |
 | Resonances (`find_resonances`) | **supported** | A matrix pencil fit of a probe signal from after the source ends. It reads the frequency of lossy and lossless modes alike. A Q needs real loss in the structure: the fitted Q of a lossless mode only measures the record length. |
 | Far field / RCS (NTFF) | **limited** | The cases in [Far-Field & Radar Cross Section](/rfx/measure/far-field-and-rcs/). |
 | Plane wave (`add_tfsf_source`) | **limited** | Propagation along x, in 3-D or 2-D (TMz/TEz), with CPML. Oblique incidence only in the plane set by the polarization. |
 | Graded meshes | **limited** | Per feature; see [graded meshes](#graded-meshes). |
-| Multi-device runs (`devices=`) | **supported** | Within the limits of the support matrix. Each record is compared with a one-device run of the same model. Inputs a multi-device run does not carry are refused by name, never dropped: surface-impedance sheets, waveguide, coaxial and Floquet ports, microstrip ports in `forward(distributed=True)`, periodic axes, Kerr materials, an open-slab plane wave on a uniform mesh and any plane wave on a graded mesh. See the refused-input tables. |
+| Multi-device runs (`devices=`) | **supported** | Within the limits of the support matrix. Each record is compared with a one-device run of the same model. Inputs a multi-device run does not carry are refused by name, never dropped: waveguide, coaxial and Floquet ports, periodic axes, Kerr materials, an open-slab plane wave on a uniform mesh and any plane wave on a graded mesh. See the refused-input tables. |
 | Subgridding (`add_refinement`) | **refused** | Refused by default. `validation="research"` runs it on a uniform mesh with a warning, outside the 2.0 scope; see [solver paths](#solver-paths). |
 | Floquet / Bloch ports | **experimental** | Normal incidence on a single-device uniform mesh. No high-level S-parameter API. |
 
@@ -73,7 +73,7 @@ you, except for a model with only lumped or wire ports, which it refuses (call
 | Port | Calculator | Status | Limit |
 |---|---|---|---|
 | lumped `add_port(...)` | `run(compute_s_params=True)` | **limited** | A one-cell feed model, not a calibrated transmission-line mode. Refused together with a plain source or a 0 Ω port. |
-| wire `add_port(..., extent=...)` | `run(compute_s_params=True)` | **limited** | A pin radius (`radius=`) is accepted up to 0.2 of the transverse cell; a larger one is refused (`tests/unit/ports/test_wire_port_radius.py`). |
+| wire `add_port(..., extent=...)` | `run(compute_s_params=True)` | **limited** | A pin radius (`radius=`) is accepted up to 0.2 of the transverse cell; a larger one is refused (`tests/unit/ports/test_wire_port_radius.py`). With subpixel smoothing see [the conditions on the pin](/rfx/model/ports/). |
 | lumped / wire | `forward(port_s11_freqs=...)` | **limited** | S11 at the requested frequencies, uniform or graded mesh, on one device or several. |
 | `add_msl_port(...)` | `compute_msl_s_matrix()` | **limited** | Quasi-TEM (`mode="laplace"`), directions ±x and ±y. The strip is a zero-thickness sheet. A strip drawn behind a port is an open stub; it is refused when its quarter-wave resonance falls near the band. Graded mesh experimental; `mode="eigenmode"` outside scope. |
 | `add_waveguide_port(...)` | `compute_waveguide_s_matrix()` | **limited** | Single-mode magnitude on a uniform mesh is tested on the WR-90 chain (`tests/oracle/test_waveguide_chain_battery_v18_close.py`); phase, junctions and multimode are checked less. A full-aperture port needs PEC transverse walls. S is a power-wave S only when all ports share one cross-section. Graded mesh experimental. |

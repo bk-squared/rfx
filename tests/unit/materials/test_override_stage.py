@@ -167,3 +167,16 @@ def test_whole_grid_override_preserves_the_input_buffer_for_slab_staging():
     assert result.sigma is cells.sigma and result.mu_r is cells.mu_r
     assert result.components is None
     assert apply_material_overrides(cells) is cells
+
+
+def test_whole_grid_override_removes_the_replaced_lumped_records():
+    grid = _grid()
+    cell = (2, 2, 2)
+    cells = _stamp(_stamp(_cells(grid.shape), "eps_r", 2, cell, 2.),
+                   "sigma", 2, cell, 3.)
+    changed = apply_material_overrides(cells, eps_override=jnp.full(grid.shape, 4.),
+                                       sigma_override=jnp.full(grid.shape, .25))
+    assert changed.eps_r_lumped is None and changed.sigma_lumped is None
+    realized = realize_components(changed, grid, periodic=(False,) * 3)
+    np.testing.assert_allclose(realized.eps_update[2], 4.)
+    np.testing.assert_allclose(realized.sigma_update[2], .25)

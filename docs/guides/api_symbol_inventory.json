@@ -259,6 +259,9 @@
     "RfxWarning": {
       "kind": "class"
     },
+    "RichardsonDiagnostics": {
+      "kind": "class"
+    },
     "ScatteringResponse": {
       "kind": "class"
     },
@@ -1763,6 +1766,13 @@
         "ff"
       ]
     },
+    "port_power": {
+      "kind": "function",
+      "params": [
+        "sim",
+        "port"
+      ]
+    },
     "progressive_optimize": {
       "kind": "function",
       "params": [
@@ -1873,7 +1883,8 @@
       "params": [
         "values",
         "dx_values",
-        "expected_order"
+        "expected_order",
+        "return_diagnostics"
       ]
     },
     "run": {
@@ -1929,6 +1940,7 @@
         "stop_interval",
         "record_dft",
         "port_record_specs",
+        "energy_plan",
         "measurement"
       ]
     },
@@ -1954,6 +1966,7 @@
         "grid",
         "materials",
         "n_steps",
+        "snapshot",
         "cpml_axes",
         "pec_mask",
         "pec_sheets",
@@ -1987,6 +2000,8 @@
         "sheet_impedance",
         "design_box",
         "record_dft",
+        "energy_plan",
+        "progress",
         "measurement",
         "field_dtype"
       ]
@@ -2177,6 +2192,17 @@
         "path",
         "state",
         "grid"
+      ]
+    },
+    "scattering_response": {
+      "kind": "function",
+      "params": [
+        "sim",
+        "result",
+        "theta",
+        "phi",
+        "phase_reference",
+        "freqs"
       ]
     },
     "select_epsilon_constrained": {
@@ -2463,7 +2489,9 @@
       "outer_radius",
       "impedance",
       "waveform",
-      "terminates"
+      "terminates",
+      "freq_min",
+      "layout_tolerance"
     ],
     "add_current_moment_monitor": [
       "corner_lo",
@@ -2482,6 +2510,11 @@
       "n_freqs",
       "name",
       "region"
+    ],
+    "add_energy_windows": [
+      "name",
+      "windows",
+      "loss"
     ],
     "add_floquet_port": [
       "position",
@@ -2680,7 +2713,8 @@
       "strict_passivity",
       "skip_preflight",
       "extra_flux_monitors",
-      "return_ladder_voltages"
+      "return_ladder_voltages",
+      "layout_tolerance"
     ],
     "compute_coaxial_line_reflection": [
       "termination",
@@ -2695,7 +2729,8 @@
       "probe_spacing_cells",
       "feed_impedance",
       "dut_impedance",
-      "eps_scale"
+      "eps_scale",
+      "layout_tolerance"
     ],
     "compute_coaxial_two_port": [
       "n_steps",
@@ -2710,7 +2745,8 @@
       "cond_warn",
       "strict_passivity",
       "eps_scale",
-      "extra_flux_monitors"
+      "extra_flux_monitors",
+      "layout_tolerance"
     ],
     "compute_mixed_s_matrix": [
       "n_steps",
@@ -2829,6 +2865,7 @@
       "port_s11_freqs",
       "rlc_values_override",
       "ringdown",
+      "snapshot",
       "_removed_kwargs"
     ],
     "freeze_mesh": [],
@@ -2861,6 +2898,11 @@
       "available_memory_gb",
       "sparameter_calculator",
       "artifact_root"
+    ],
+    "port_terminal_readback": [
+      "execution",
+      "devices",
+      "graph"
     ],
     "preflight": [
       "strict",

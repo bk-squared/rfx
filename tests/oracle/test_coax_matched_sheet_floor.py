@@ -5,8 +5,8 @@ capacitance, cancelling part of the end reflection. The independent reference is
 31.49 fF across a 48.5914 ohm line: |Gamma| = x / sqrt(4 + x**2), x = omega C Z.
 Its 11-bin 4–6 GHz median is -32.386 dB; the declared mesh allowance is 0.717 dB.
 
-The resumed layout uses an 8 x 8 x 30 mm board, 0.4 mm cells, all
-12 default probes and the default end offset, with a 3000-step record.
+The resumed layout uses an 8 x 8 x 60 mm board, 0.4 mm cells, all
+12 default probes and the default end offset, with a 6000-step record.
 """
 from __future__ import annotations
 
@@ -23,12 +23,12 @@ def test_matched_sheet_keeps_the_physical_end_capacitance():
     x = 2 * np.pi * freqs * 31.49e-15 * 48.5914
     expected_magnitude = x / np.sqrt(4 + x**2)
     expected_floor = 20 * np.log10(np.median(expected_magnitude))
-    sim = Simulation(freq_max=10e9, domain=(0.008, 0.008, 0.030),
+    sim = Simulation(freq_max=10e9, domain=(0.008, 0.008, 0.060),
                      dx=0.0004, boundary="cpml")
     sim.add_coaxial_port((0.004, 0.004, 0.015),
                         pin_radius=0.000635, outer_radius=0.002055)
     result = sim.compute_coaxial_line_reflection(
-        termination="matched", n_steps=3000, freqs=freqs)
+        termination="matched", n_steps=6000, freqs=freqs)
     magnitude = np.abs(np.asarray(result.s11))
     floor = float(20 * np.log10(np.median(magnitude)))
     slope = float(20 * np.log10(magnitude[-1] / magnitude[0]))

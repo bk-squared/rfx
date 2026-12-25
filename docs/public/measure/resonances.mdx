@@ -57,12 +57,12 @@ Q      rfx 200          closed form 200
 
 <figure data-rfx="media">
   <img src="/rfx/measure/assets/resonances/structure.png" loading="lazy" alt="Section of a rectangular cavity filled with a lossy dielectric inside PEC walls, with the source and the probe at two different points." />
-  <figcaption>The 30 × 24 × 12 mm cavity as built, cut at z = 6.5 mm, where the Ez source and probe samples sit. The lossy fill reaches all six PEC walls.</figcaption>
+  <figcaption>Cavity of 30 × 24 × 12 mm as built, cut at z = 6.5 mm. The lossy fill reaches all six metal walls. Thick lines are metal (PEC) walls. Dimensions are in millimeters.</figcaption>
 </figure>
 
 <figure data-rfx="media">
-  <img src="/rfx/measure/assets/resonances/ringdown.png" loading="lazy" alt="Ez at the probe against time up to 5.7 ns, still oscillating at the end, with the fitted part shaded from 0.45 ns on." />
-  <figcaption>The probe's whole record; the shaded band marks the part the fit reads, from 0.446 ns on. Fitted over 4–7 GHz, it gives the 5.390 GHz mode with Q = 200 that the example's output shows.</figcaption>
+  <img src="/rfx/measure/assets/resonances/ringdown.png" loading="lazy" alt="Three plots: the decaying record at the probe, its spectrum with peaks on the lines of the closed-form mode frequencies, and the mode's amplitude on the closed-form decay." />
+  <figcaption>Resonance of a filled cavity from a 5.7 ns record. (a) Ez at the probe; the fit reads the shaded part. (b) Spectrum of the shaded part (dashed) with the closed-form mode frequencies (solid lines); the band given to the fit is shaded. (c) Amplitude of the TM110 mode over the closed-form decay for Q = 200.</figcaption>
 </figure>
 
 The record is 5.7 ns, about half of this mode's amplitude decay time
@@ -86,8 +86,8 @@ the first unless you pass `probe_idx=`, and returns a list of
   and rfx skips twice the pulse's peak time `t0`; another waveform object
   falls back to the estimate below. Pass
   `source_decay_time=` in seconds to set it yourself. With neither, rfx
-  assumes a `GaussianPulse` with fractional bandwidth 0.8 centred in
-  `freq_range`; it does not look at your source, so a longer pulse is fitted
+  assumes a `GaussianPulse` with bandwidth 0.8 and `f0` at the centre
+  of `freq_range`; it does not look at your source, so a longer pulse is fitted
   while it is still driving.
   The window starts at `ceil(source_decay_time / dt)` and must contain at
   least 20 samples before centering or resampling. Zero selects the whole
@@ -159,11 +159,16 @@ deprecated aliases in the `rfx.harminv` module (see [Upgrading to 2.0](/rfx/star
   moves frequency by at most 0.2 % and Q by at most 10 % against a fit of
   every sample
   (`tests/unit/misc/test_harminv_decimation.py`).
-- **No modes the record does not hold.** A record of zeros returns no modes,
-  nor does a short window holding only a tone outside the band, and
+- **Records that hold nothing in the band.** A record of zeros returns no
+  modes, nor does a short window holding only a tone outside the band, and
   `find_resonances` returns the same modes as a direct `matrix_pencil` call on
   the same window
-  (`tests/contracts/test_find_resonances_window_adds_no_modes.py`).
+  (`tests/contracts/test_find_resonances_window_adds_no_modes.py`). A long
+  record is different: it is resampled, and the filter before that lets about
+  1/500 of the amplitude of the modes above the band through. A band that
+  holds no mode, or only weak ones, can then list one that is not there. To
+  check a band below the strong modes, ask for the whole range the pulse
+  excites, up to `freq_max`, and read your band out of that list.
 - **Graded meshes.** Stored records of PEC cavities graded along z return
   exactly the modes in the band
   (`tests/oracle/test_harminv_retained_cavity_records.py`).

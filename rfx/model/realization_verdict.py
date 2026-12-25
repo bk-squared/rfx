@@ -120,7 +120,18 @@ def judge_realization(table, snap):
             axes = tuple(a for a in axes if a not in absorbing)
         if row.volume_miss_percent is not None or row.open_area_m2 is not None:
             centroid = False
-        if row.integral_comparison is not None:
+        extents = tuple((a, row.filled_extents_m["xyz".index(a.axis)]) for a in axes
+                        if row.filled_extents_m is not None and a.declared_span_m > 0)
+        if extents:
+            misses = tuple((a.axis, 100*(filled/a.declared_span_m-1),
+                            (filled-a.declared_span_m)/a.cell_size_m) for a, filled in extents)
+            mismatch = any(abs(percent) > 1. for _, percent, _ in misses)
+            quantity = "; ".join(f"{axis} filled extent miss {cells:+.12g} cells ({percent:+.12g} %)"
+                                 for axis, percent, cells in misses)
+            if row.volume_miss_percent is not None:
+                quantity += (f"; filled volume-equivalent length {row.volume_miss_percent:+.12g} % "
+                             "(reported only)")
+        elif row.integral_comparison is not None:
             measure, declared, realized, dimension = row.integral_comparison
             cell = sum(a.cell_size_m for a in axes)/len(axes) if axes else 1.
             percent = 100*((realized/declared)**(1/dimension)-1)
@@ -145,8 +156,7 @@ def judge_realization(table, snap):
             quantity = "; ".join(
                 f"{a.axis} extent miss {a.miss_cells:+.12g} cells ({a.miss_percent:+.12g} %)"
                 for a in axes if a.miss_percent is not None)
-        plane_only = ((row.model == "solved sheet edges" and row.shape_name == "Box") or
-                      row.model == "cell-centre footprint; node plane")
+        plane_only = row.model in ("solved sheet edges", "cell-centre footprint; node plane")
         if plane_only:
             mismatch = False
         if not mismatch:
@@ -173,6 +183,11 @@ def judge_realization(table, snap):
                   if dielectric else
                   "Move the edge to a node, refine, or use rfx.mesh_edges.edge_aware_profiles "
                   "to place nodes on the drawn edges.")
+        if dielectric and not extents and row.integral_comparison is None and row.volume_miss_percent is None:
+            remedy += (" With run(subpixel_smoothing=...), the check uses each Box's filled "
+                       "extent per axis when exact dual supports or fully filled interior "
+                       "lines give separate extents. Otherwise it uses volume-equivalent "
+                       "length where a reference exists.")
         if getattr(table, "automatic_dx", None) is not None and not dielectric:
             bad_axes = {"xyz"[a] for a, m in node_misses if m.refused}
             if not plane_only and row.integral_comparison is None and row.area_miss_percent is None:
@@ -309,7 +324,7 @@ def admit_table(sim, conductors, *, options=None, finished=False, legacy_finding
 
 
 def admit_sheet_sizes(sim, conductors, legacy_findings, conformal):
-    """Admit the PEC sheet and Box-sheet extent rows once per table.
+    """Admit the PEC and impedance sheet size rows once per table.
 
     ``legacy_findings`` are rows a caller already formed (and may already have
     delivered); ``None`` means none were formed, so they are formed here.
@@ -326,7 +341,6 @@ def admit_sheet_sizes(sim, conductors, legacy_findings, conformal):
         return list(legacy_findings)
     from rfx.model.realization_reference import table_wide
     from rfx.core.jax_utils import is_tracer
-    from rfx.geometry.csg import Box
     traced_axes = [axis for axis, name in zip("xyz", ("dx_arr", "dy_arr", "dz"))
                    if is_tracer(getattr(conductors.grid, name, None))]
     traced_mesh = bool(traced_axes)
@@ -337,7 +351,7 @@ def admit_sheet_sizes(sim, conductors, legacy_findings, conformal):
     if traced_mesh:
         pec_sheets = any(sheet is not None for _, _, sheet, _, _ in conductors.assembly_entries)
         impedance_sheets = judge_impedance_sheets and any(
-            tc.surface_impedance_f0 is not None and isinstance(tc.shape, Box)
+            tc.surface_impedance_f0 is not None
             for tc in sim._thin_conductors)
         if not (pec_sheets or impedance_sheets):
             return []
@@ -353,7 +367,7 @@ def admit_sheet_sizes(sim, conductors, legacy_findings, conformal):
     if ctx.omitted_pec_products:
         sheets = ", ".join(f"{e.label} '{e.name}'" for e in ctx._entries
                            if e.kind == "sheet" or (judge_impedance_sheets
-                               and e.kind == "lossy" and isinstance(e.shape, Box)))
+                               and e.kind == "lossy"))
         finding = PreflightIssue(
             f"Sheet sizes were not judged for {sheets}: a traced conductor dimension "
             "prevents concrete nominal occupancy for " + ", ".join(ctx.omitted_pec_products) + ".",
@@ -382,7 +396,7 @@ def admit_sheet_sizes(sim, conductors, legacy_findings, conformal):
 
     collector = SimpleNamespace(warn=collect)
     with jax.ensure_compile_time_eval():
-        _warn_sheet_effective_size(collector, ctx, [e for e in entries if isinstance(e.shape, Box)],
+        _warn_sheet_effective_size(collector, ctx, entries,
                                    include_impedance_sheets=judge_impedance_sheets)
         if not traced_mesh:
             pec = conductors.pec_mask

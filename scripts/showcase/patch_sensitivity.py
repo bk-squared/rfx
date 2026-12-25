@@ -5,9 +5,8 @@ The board is the RT/Duroid 5880 probe-fed patch of the cross-validation case
 ``build(dx)`` at dx = h/4 (imported by path, never edited).  One reverse-mode
 pass through the 3-D FDTD solve gives dJ/d(eps_r) for every cell of a design box
 in the substrate, J = |S11(f_t)|^2 at one frequency f_t just above the rfx
-resonance.  The rules, steps and thresholds are pre-declared in
-``docs/design_notes/20260927_showcase_predeclaration.md``; this script only
-carries them out.
+resonance. The rules, steps and thresholds were fixed before the first run;
+this script carries them out.
 
 Stages (each writes its arrays before the next starts)::
 
@@ -51,7 +50,6 @@ QUESTION = ("Which substrate cells of a probe-fed RT/Duroid 5880 patch move "
 PATCH_MODULE = REPO / "tests" / "crossval" / "rt5880_patch" / "test_rt5880_patch.py"
 
 # ------------------------------------------------------------ pre-declared
-# docs/design_notes/20260927_showcase_predeclaration.md, section "Patch".
 N_PER_H = 4                    # dx = H_SUB / 4
 FT_FACTOR = 1.01               # f_t = FT_FACTOR * f_r
 F_R_ESTIMATOR = "s11_minimum"  # "s11_minimum": the module's resonance(); "remax": refined_remax
@@ -381,7 +379,7 @@ def stage_main(out: Path) -> None:
     # the base record and 1.5 x it, through rfx's own record-length witness
     from rfx import gradient_record_length_witness
     _log(f"(c) gradient_record_length_witness, design box, {n_steps} steps and "
-         f"{WITNESS_PERIOD_FACTOR} x (tol {WITNESS_TOL}, the helper's norm verdict)")
+         f"{WITNESS_PERIOD_FACTOR} x (tol {WITNESS_TOL}, the helper's per-leaf and norm verdict)")
 
     def witness_objective(p, n):
         return make_objective(board, "design", f_t, n_steps=n)(p)
@@ -402,13 +400,15 @@ def stage_main(out: Path) -> None:
     _save_json(out / "gradient_summary.json", grads)
     wit = {"helper": "rfx.gradient_record_length_witness", "tol": w.tol, "factor": w.factor,
            "n_steps": w.n_steps, "n_steps_long": w.n_steps_long,
-           "norm_rel_change": float(w.worst), "cosine": float(w.cosine_by_bin[0]),
+           "norm_rel_change": float(w.rel_by_bin[0]), "verdict": float(w.worst),
+           "verdict_form": w.worst_form, "cosine": float(w.cosine_by_bin[0]),
            "helper_passed": bool(w.passed), "value": float(np.real(w.value[0])),
            "value_long": float(np.real(w.value_long[0])),
            "worst_value_rel_change": float(w.worst_value_rel_change),
            "worst_elementwise_floored": float(w.worst_elementwise)}
     _save_json(out / "record_length_witness.json", wit)
-    _log(f"    helper: ||g_1.5 - g_1.0|| / ||g_1.5|| = {wit['norm_rel_change']:.3e}, cosine "
+    _log(f"    helper: verdict {wit['verdict']:.3e} ({wit['verdict_form']}), "
+         f"||g_1.5 - g_1.0|| / ||g_1.5|| = {wit['norm_rel_change']:.3e}, cosine "
          f"{wit['cosine']:.8f}, J {wit['value']:.6e} -> {wit['value_long']:.6e}, "
          f"peak {mem['peak_bytes_in_use']/1e9:.2f} GB")
     J_full = make_objective(board, "design", f_t, n_steps=n_steps)

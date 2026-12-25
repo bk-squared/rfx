@@ -24,13 +24,8 @@ from tests.contracts.run_forward_census import (
 
 KNOWN_ROWS = ()
 
-# Declarations with ports compare equal S requests in both directions:
-# (a) run's default against forward(port_s11_freqs=run's bins);
-# (b) run(compute_s_params=False) against forward's default.
 PORTED = tuple(d for d in BUILDERS if d.startswith('P-') or d == 'C-full-tensor')
 KNOWN_DIRECTIONS = {}
-# Under (a) both entries refuse the S request with the same error: a plain
-# source fires in every port drive.
 EQUAL_S_REFUSAL_ROWS = tuple(('P-wire', path, 'a') for path in (
     'uniform', 'graded', 'multi-device-uniform', 'multi-device-graded'))
 
@@ -237,6 +232,8 @@ ASSEMBLY_ROWS = (
     ('P-wire', 'uniform'),
     ('P-wire-driven', 'graded'),
     ('P-wire-driven', 'uniform'),
+    ('P-wire-radius-smooth', 'graded'),
+    ('P-wire-radius-smooth', 'uniform'),
     ('PW-A', 'graded'),
     ('PW-A', 'uniform'),
     ('PW-B', 'uniform'),
@@ -244,7 +241,6 @@ ASSEMBLY_ROWS = (
     ('PW-closed', 'uniform'),
     ('PW-oblique', 'uniform'),
     ('R-rlc', 'graded'),
-    # RLC now pins admitted run/forward assembly on both multi-device meshes.
     ('R-rlc', 'multi-device-graded'),
     ('R-rlc', 'multi-device-uniform'),
     ('R-rlc', 'uniform'),
@@ -375,13 +371,14 @@ FIELD_ROWS = (
     ('P-wire-driven', 'graded'),
     ('P-wire-driven', 'multi-device-uniform'),
     ('P-wire-driven', 'uniform'),
+    ('P-wire-radius-smooth', 'graded'),
+    ('P-wire-radius-smooth', 'uniform'),
     ('PW-A', 'uniform'),
     ('PW-B', 'uniform'),
     ('PW-closed', 'multi-device-uniform'),
     ('PW-closed', 'uniform'),
     ('PW-oblique', 'uniform'),
     ('R-rlc', 'graded'),
-    # Equal requests now compare admitted RLC records on both slab pipelines.
     ('R-rlc', 'multi-device-graded'),
     ('R-rlc', 'multi-device-uniform'),
     ('R-rlc', 'uniform'),
@@ -446,6 +443,8 @@ BOTH_REFUSE_ROWS = tuple((declaration, path)
     ('PW-port-last', 'uniform'),
     ('PW-slab-soft-first', 'uniform'),
     ('PW-slab-soft-last', 'uniform'),
+    ('PW-slab-soft-first', 'graded'),
+    ('PW-slab-soft-last', 'graded'),
     ('WG-soft-first', 'uniform'),
     ('WG-soft-last', 'uniform'),
     ('P-waveguide2', 'uniform'),
@@ -482,12 +481,8 @@ BOTH_REFUSE_ROWS = tuple((declaration, path)
     ('PW-oblique', 'graded'),
     ('PW-oblique', 'multi-device-graded'),
     ('PW-oblique', 'multi-device-uniform'),
-    # RLC moved to the admitted assembly/field comparisons above.
 )
 
-# Item 20: only common time_series differences on this L2 pair
-# are consequences. Other measurements, outcomes, and L1 remain exact;
-# O-flux has equal fields and is not a consequence pair.
 CONSEQUENCE_PAIRS = (
 )
 ID_PATTERNS = {
@@ -505,9 +500,6 @@ def directions(declaration):
     return ('a', 'b') if declaration in PORTED else (None,)
 
 
-# Both entries refuse, but from two guards, not one check both call.
-# MSL and coaxial port refusals now share one
-# check; RLC is admitted and compared in the tables above.
 TWO_GUARD_REFUSALS = {
 }
 
@@ -516,10 +508,23 @@ OPEN_CAUSE_REFUSALS = {
 }
 
 
+def uses_port_s_pair(declaration, path, direction):
+    return (direction == 'a' and declaration in ('P-lumped', 'P-lumped2', 'P-wire-driven',
+                                                 'P-wire-radius-smooth')
+            and path in ('uniform', 'graded'))
+
+
 def parameters(rows, level, *, slow=False):
-    def marks(d, p):
+    def marks(d, p, direction):
         found = [pytest.mark.slow] if (
             slow or (level == 'L1' and p == 'multi-device-graded' and DISTRIBUTED_L1_SLOW)) else []
+        if slow and level == 'L2' and (d, p) in ALWAYS_ON_FIELDS:
+            found.append(pytest.mark.weekly_field_duplicate)
+        if (slow and level == 'admission' and (d, p) in FIELD_ROWS
+                and not uses_port_s_pair(d, p, direction)
+                and (d, p, direction) not in EQUAL_S_REFUSAL_ROWS
+                and known(d, p, level, direction).keys() == known(d, p, 'L2', direction).keys()):
+            found.append(pytest.mark.weekly_field_duplicate)
         if level == 'refusal' and (d, p) in TWO_GUARD_REFUSALS:
             found.append(pytest.mark.xfail(strict=True, reason=TWO_GUARD_REFUSALS[d, p]))
         if level == 'refusal' and (d, p) in OPEN_CAUSE_REFUSALS:
@@ -527,14 +532,44 @@ def parameters(rows, level, *, slow=False):
                                            reason=OPEN_CAUSE_REFUSALS[d, p]))
         return found
     return [pytest.param(d, p, direction, id=f'{d}-{p}' + (f'-{direction}' if direction else ''),
-                         marks=marks(d, p)) for d, p in rows for direction in directions(d)
+                         marks=marks(d, p, direction)) for d, p in rows for direction in directions(d)
             if not (level in ('L1', 'L2') and (d, p, direction) in EQUAL_S_REFUSAL_ROWS)]
 
 
 def entry_options(declaration):
     if declaration == 'C-full-tensor':
         return {'subpixel_smoothing': 'full_tensor'}
-    return {'subpixel_smoothing': True} if declaration == 'C-smooth' else {}
+    return ({'subpixel_smoothing': True}
+            if declaration in ('C-smooth', 'P-wire-radius-smooth') else {})
+
+
+@pytest.mark.parametrize('path', ('uniform', 'graded', 'multi-device-uniform', 'multi-device-graded'))
+def test_run_forward_snapshots(path):
+    from rfx import SnapshotSpec
+    from tests.contracts.path_equivalence.comparison import compare as compare_step
+    from tests.contracts.run_forward_census import base_scene, invoke
+
+    spec = SnapshotSpec(interval=1, components=('ez', 'hy'))
+    steps = np.arange(1, 41)
+    run, forward = (
+        invoke(base_scene(path, boundary='pec'), entry, path, len(steps), {'snapshot': spec})
+        for entry in ('run', 'forward')
+    )
+    for result in (run, forward):
+        assert set(result.snapshots) == set(result.snapshot_axes) == set(spec.components)
+        for component in spec.components:
+            fields = np.asarray(result.snapshots[component])
+            assert fields.shape == (len(steps), *run.grid.shape)
+            assert np.any(fields)
+            axes = result.snapshot_axes[component]
+            np.testing.assert_array_equal(axes.steps, steps)
+            offset = 0.5 if component.startswith('h') else 0.
+            np.testing.assert_array_equal(axes.times_s, (steps - offset) * run.grid.dt)
+    for component in spec.components:
+        frames = zip(steps, np.asarray(run.snapshots[component]),
+                     np.asarray(forward.snapshots[component]), strict=True)
+        for step, left, right in frames:
+            compare_step(left, right, record=f'{path}/{component}/{step}', kind='step', measurements=[])
 
 
 def known(declaration, path, level, direction=None):
@@ -571,7 +606,6 @@ def outcomes(declaration, path, level, pair, direction=None):
                     ok = ok and record.get('type') == pattern[1] and pattern[2] in record.get('message', '')
                 if not ok:
                     matches = False
-                    # The original cause disappearing is reported separately.
                     if record['outcome'] != success:
                         unexplained.append({entry: {k: v for k, v in record.items() if k != 'value'}})
             if matches:
@@ -623,9 +657,6 @@ def assert_graded_conductor_plane(declaration, path):
 @pytest.mark.parametrize('declaration,path,direction', parameters(ASSEMBLY_ROWS, 'L1'))
 def test_assembly(declaration, path, direction):
     assert_graded_conductor_plane(declaration, path)
-    # Uniform seam spelling resolves before the step. Compare the complete ctx,
-    # effective invariants, setup carry, actual scan init and xs. Graded compares
-    # its scan builder, not the outer seam's conductor maps.
     differences = []
     for level in (('a', 'b') if path == 'multi-device-graded' else ('b',)):
         if direction:
@@ -643,19 +674,13 @@ def test_assembly(declaration, path, direction):
             {'arguments', 'result'} if capture_path == 'graded' and level == 'b' else {'arguments'})
         for cap in pair.values():
             assert set(cap['value']) == required, cap['seam_sites']
-        if path == 'graded' and declaration in ('P-lumped', 'P-lumped2', 'P-wire-driven', 'C-full-tensor'):
-            # run's default bins arrive as the float64 host grid, forward's
-            # request as float32; the runner solves on float32 bins either way
-            # (result/sp_freqs is compared exactly below).
+        if path == 'graded' and declaration in ('P-lumped', 'P-lumped2', 'P-wire-driven',
+                                                'P-wire-radius-smooth', 'C-full-tensor'):
             for cap in pair.values():
                 arguments = cap['value']['arguments']
                 freqs = arguments.get('s_param_freqs')
                 if isinstance(freqs, FrozenArray):
                     arguments['s_param_freqs'] = freeze(freqs.array().astype(np.float32))
-            # Stated fact: a graded run() that asks for S (direction
-            # a) on two ports takes it from its drive scan, so its main record's port
-            # specs say record_s=False; forward's one record forms S and carries no
-            # such key. One excited lumped port reads its main record, as on uniform.
             for section in ('arguments', 'result'):
                 ran = pair['run']['value'].get(section, {}).get('wire_ports') or ()
                 fwd = pair['forward']['value'].get(section, {}).get('wire_ports') or ()
@@ -665,8 +690,6 @@ def test_assembly(declaration, path, direction):
                     else [None] * len(ran))
                 assert all('record_s' not in port for port in fwd)
         if level == 'a' and capture_path == 'graded':
-            # Judge a full-domain fallback at the same scan-builder seam as
-            # a direct graded call, after driver defaults are resolved.
             continue
         comparison_path = path if level == 'a' else capture_path
         differences.extend(compare(normalize_inputs(pair['run']['value'], comparison_path),
@@ -676,9 +699,9 @@ def test_assembly(declaration, path, direction):
 
 def check_fields(declaration, path, direction=None):
     assert_graded_conductor_plane(declaration, path)
-    port_s = direction == 'a' and declaration in ('P-lumped', 'P-lumped2', 'P-wire-driven') and path in ('uniform', 'graded')
+    port_s = uses_port_s_pair(declaration, path, direction)
     if port_s:
-        pair = port_s_pair(declaration, path)
+        pair = port_s_pair(declaration, path, entry_options=entry_options(declaration))
     elif direction:
         pair = equal_request_pair(declaration, path, direction,
                                   entry_options=entry_options(declaration))
@@ -701,7 +724,6 @@ def check_fields(declaration, path, direction=None):
                     assert np.isfinite(a).all()
     values = {entry: observables(value['result']) for entry, value in pair.items()}
     if port_s:
-        # S was checked above on its measured column, with the cross-trace bar.
         for value in values.values():
             value['arrays'].pop('s_params', None)
         if declaration == 'P-lumped2':
@@ -726,6 +748,8 @@ ALWAYS_ON_FIELDS = tuple(row for row in FIELD_ROWS if row[0] in ('B-cpml', 'C-co
     ('C-full-tensor', 'uniform'),
     ('P-wire-driven', 'uniform'),
     ('P-wire-driven', 'multi-device-uniform'),
+    ('P-wire-radius-smooth', 'graded'),
+    ('P-wire-radius-smooth', 'uniform'),
     ('P-coax', 'uniform'),
     ('O-dft', 'uniform'), ('O-ntff', 'uniform'), ('O-cm', 'uniform'), ('P-msl', 'uniform'),
     ('B-closed', 'uniform'), ('P-lumped', 'multi-device-uniform'), ('P-lumped2', 'uniform')) or any(
@@ -778,7 +802,6 @@ def test_admission(declaration, path, direction):
     finish(declaration, path, 'admission', ids, set(), [])
 
 
-# These rows refuse at declaration, before either entry can be called.
 DECLARATION_REFUSAL_ROWS = {
     ('PW-port-first', 'uniform'): 'A TF/SF plane wave is not supported together with a lumped or wire port',
     ('PW-port-last', 'uniform'): 'A TF/SF plane wave is not supported together with a lumped or wire port',
@@ -790,6 +813,8 @@ DECLARATION_REFUSAL_ROWS = {
 }
 
 MESSAGE_COMPARISON_ROWS = {
+    ('PW-slab-soft-first', 'graded'): '_ports prevents an invariant periodic replacement',
+    ('PW-slab-soft-last', 'graded'): '_ports prevents an invariant periodic replacement',
     ('P-waveguide2', 'uniform'): 'One run() or forward() record supports at most one driven waveguide port',
     ('P-waveguide2', 'graded'): 'One run() or forward() record supports at most one driven waveguide port',
     ('C-full-tensor', 'multi-device-uniform'): 'is supported on a single-device Yee mesh only',
@@ -799,10 +824,6 @@ MESSAGE_COMPARISON_ROWS = {
 }
 
 
-#: The exception classes rfx raises to refuse a request it does not solve
-#: (admission rows and lane refusals: NotImplementedError; configuration
-#: guards, PreflightConfigError included: ValueError).
-# RfxRefusal subclasses ValueError and RfxUnsupported subclasses NotImplementedError.
 REFUSAL_TYPES = ('NotImplementedError', 'RfxUnsupported', 'ValueError', 'RfxRefusal')
 
 
@@ -813,8 +834,6 @@ def raised_in_rfx(record):
 
 
 def same_raising_line(run, forward):
-    # One refusal both entries call raises from one line; two guards with
-    # the same text do not.
     return (Path(run['raising_site'].rsplit(':', 1)[0]).resolve(),
             run['raising_site'].rsplit(':', 1)[1]) == (
         Path(forward['raising_site'].rsplit(':', 1)[0]).resolve(),
@@ -822,8 +841,6 @@ def same_raising_line(run, forward):
 
 
 def both_refused(declaration, path, pair):
-    # A crash on both entries is not a refusal: both must raise the same
-    # refusal type from the same line inside rfx. Messages are not compared.
     run, forward = pair['run'], pair['forward']
     if run['outcome'] == forward['outcome'] == 'raised':
         return (run['type'] == forward['type'] and run['type'] in REFUSAL_TYPES
@@ -842,9 +859,37 @@ def both_refused(declaration, path, pair):
             and raised_in_rfx(construction))
 
 
+@pytest.mark.parametrize('declaration', [d for d in BUILDERS if d != 'P-wire-refplane'])
+def test_run_forward_preflight(declaration, monkeypatch):
+    """Stop after the real gate. Partial reference planes have their own entry refusals below."""
+    from rfx import Simulation
+
+    class PreflightPassed(Exception):
+        pass
+
+    gate = Simulation._run_preflight_gate
+
+    def check(self, issues, **options):
+        gate(self, issues, **options)
+        raise PreflightPassed(options['context'])
+
+    monkeypatch.setattr(Simulation, '_run_preflight_gate', check)
+    pair = equal_request_pair(declaration, 'uniform', 'b', n_steps=1,
+                              entry_options={**entry_options(declaration), 'skip_preflight': False})
+    if both_refused(declaration, 'uniform', pair):
+        if pair['run']['outcome'] == 'raised':
+            run = pair['run']['message'].removeprefix('[run] ')
+            forward = pair['forward']['message'].removeprefix('[forward] ')
+            assert run == forward
+        return
+    for entry, record in pair.items():
+        assert record['outcome'] == 'raised' and record['type'] == 'PreflightPassed', pair
+        assert record['message'] == entry
+
+
 @pytest.mark.parametrize('declaration,path,direction', parameters(BOTH_REFUSE_ROWS, 'refusal'))
 def test_both_refuse(declaration, path, direction):
-    # Refusals occur before stepping; one step bounds an unexpectedly admitted call.
+    """One step bounds the cost of a call that unexpectedly passes the pre-stepping refusal."""
     if direction and (declaration, path) not in DECLARATION_REFUSAL_ROWS:
         pair = equal_request_pair(declaration, path, direction, n_steps=1,
                                   entry_options=entry_options(declaration))
@@ -877,7 +922,6 @@ def test_both_refuse(declaration, path, direction):
         print(json.dumps(dict(declaration=declaration, path=path, direction=direction,
                               dispositions=pair)), file=sys.stderr)
     if declaration == 'P-waveguide-2mode':
-        # Pin the refusal's text too.
         expected = ('waveguide ports (add_waveguide_port) are not supported on'
                     if path.startswith('multi-device') else 'compute_waveguide_s_matrix()')
         for record in pair.values():
@@ -951,9 +995,9 @@ def test_port_s_equal_requests(declaration, path):
 
 @pytest.mark.parametrize('path', ('uniform', 'graded'))
 def test_msl_s_equal_requests(path):
+    """The 150-step S record is transient because the test checks request equivalence rather than physical S accuracy."""
     import jax.numpy as jnp
 
-    # At 150 steps S is transient: this checks equal requests, not physical S.
     pair = {}
     with warnings.catch_warnings():
         warnings.simplefilter('ignore')
@@ -1003,13 +1047,15 @@ def test_msl_s_devices_is_keyword_only():
         p.kind != inspect.Parameter.VAR_KEYWORD for p in params.values())
 
 
-# Both entries refuse partial opt-in for their own reason (forward() forms no reference-plane S; run() needs every wire port opted in), so raising lines differ by design and both_refused is not used.
 @pytest.mark.parametrize('entry', [
     pytest.param('forward', id='P-wire-refplane-uniform-forward'),
     pytest.param('run', id='P-wire-refplane-uniform-run'),
 ])
-def test_port_s_refplane_refusals(entry):
-    record = run_l2(BUILDERS['P-wire-refplane'], entry, 'uniform', n_steps=1)
+@pytest.mark.parametrize('skip_preflight', [True, False])
+def test_port_s_refplane_refusals(entry, skip_preflight):
+    """Partial reference-plane opt-in is intentionally refused at different raising sites by the two public entries."""
+    record = run_l2(BUILDERS['P-wire-refplane'], entry, 'uniform', n_steps=1,
+                    entry_options={'skip_preflight': skip_preflight})
     assert record['outcome'] == 'raised'
     assert record['type'] in ('ValueError', 'RfxRefusal')
     assert raised_in_rfx(record)
@@ -1058,10 +1104,15 @@ def test_default_port_probes_equal_requests():
 
 
 @pytest.mark.parametrize('declaration', ['PW-closed-soft-first', 'PW-closed-soft-last'])
-def test_plane_wave_soft_source_equal_fields(declaration):
-    pair = equal_request_pair(declaration, 'uniform', 'b', n_steps=150)
+@pytest.mark.parametrize('path', ['uniform', 'multi-device-uniform'])
+def test_plane_wave_soft_source_equal_fields(declaration, path):
+    pair = equal_request_pair(declaration, path, 'b', n_steps=150)
     assert all(record['outcome'] == 'admitted' for record in pair.values()), pair
     a, b = [np.asarray(pair[entry]['result'].time_series) for entry in ('run', 'forward')]
+    if path == 'multi-device-uniform':
+        for item in pair.values():
+            assert all(d.code != 'distributed.one_device_fallback'
+                       for d in getattr(item['result'], 'diagnostics', ()))
     assert a.shape == b.shape == (150, 1) and a.dtype == b.dtype
     assert np.isfinite(a).all() and np.max(np.abs(a)) > 0
     assert a.tobytes() == b.tobytes()
@@ -1078,7 +1129,7 @@ def test_plane_wave_port_orders_share_refusal(declaration):
 
 @pytest.mark.parametrize('declaration', ['WG-soft-first', 'WG-soft-last'])
 @pytest.mark.parametrize('entry', ['run', 'forward', 'compute_waveguide_s_matrix'])
-def test_waveguide_soft_source_refused_before_step(monkeypatch, declaration, entry):
+def test_waveguide_soft_source_refused_before_step(monkeypatch, declaration, entry, before_step):
     import jax
     from tests.contracts.run_forward_census import exception_record
 

@@ -2136,11 +2136,6 @@ def test_concrete_pec_overrides_are_measured(override, inside):
     sim = _guard_sim()
     shape = sim._build_grid().shape
     cell = (12, 12, 13) if inside else (5, 12, 12)
-    assert (
-        cell != (12, 12, 12)
-        and (not inside or cell == (12, 12, 13))
-    ), (
-        'The inside PEC cell must be one cell above the source and off its Ez edge')
     if override == "pec_mask_override":
         arr = np.zeros(shape, dtype=bool)
         arr[cell] = True
@@ -2367,3 +2362,47 @@ def test_weight_dtype_follows_the_runs_precision():
         b = np.asarray(m32.w_ex, dtype=np.float64)
         scale = np.abs(a).max(axis=(1, 2, 3), keepdims=True)
         assert float(np.max(np.abs(a - b) / scale)) < 1e-6
+
+
+def test_block_extent_uses_the_farthest_yee_edge_and_highest_frequency():
+    from rfx.measurement.current_moments import refuse_blocks_too_large
+
+    cells = [np.array([.001, .002, .003, .004, .005]) for _ in range(3)]
+    nodes = [np.r_[0., np.cumsum(c[:-1])] for c in cells]
+    m = build_current_moment_monitor(
+        node_x=nodes[0], node_y=nodes[1], node_z=nodes[2],
+        cell_x=cells[0], cell_y=cells[1], cell_z=cells[2],
+        i_range=(1, 3), j_range=(1, 3), k_node_range=(1, 3),
+        block_cells=2, freqs=[1e9])
+    positions = []
+    for i in (1, 2):
+        for j in (1, 2):
+            for k in (1, 2, 3):
+                positions.extend([(nodes[0][i] + cells[0][i]/2, nodes[1][j], nodes[2][k]),
+                                  (nodes[0][i], nodes[1][j] + cells[1][j]/2, nodes[2][k])])
+            for k in (1, 2):
+                positions.append((nodes[0][i], nodes[1][j], nodes[2][k] + cells[2][k]/2))
+    positions = np.asarray(positions)
+    centre = positions.mean(axis=0)
+    distance = np.linalg.norm(positions - centre, axis=1).max()
+    np.testing.assert_allclose(m.max_offset, distance, rtol=1e-12)
+    limit = .5 * 299792458. / (2 * np.pi * distance)
+    refuse_blocks_too_large(m, [limit*.9, limit*.99])
+    with pytest.raises(NotImplementedError, match='blocks are too large'):
+        refuse_blocks_too_large(m, [limit*.9, limit*1.01])
+
+
+def test_real_result_has_declared_block_and_weight_axes():
+    from rfx import Simulation
+
+    sim = Simulation(freq_max=1e9, domain=(.008,) * 3, dx=.001,
+                     boundary="cpml", cpml_layers=2)
+    sim.add_source((.003,) * 3, "ez", waveform=lambda t: jnp.ones_like(t),
+                   amplitude_kind="field")
+    sim.add_current_moment_monitor((.001,) * 3, (.007,) * 3,
+                                   block_size=.002, freqs=np.array([1e8, 2e8]))
+    result = sim.run(n_steps=4, skip_preflight=True, compute_s_params=False)
+    assert np.asarray(result.current_moment_data[0]).shape == (2, 16, 3, 10)
+    np.testing.assert_array_equal(result.current_moment_monitor.block_key,
+                                  [(i, j) for i in range(4) for j in range(4)])
+    assert np.any(np.asarray(result.current_moment_data[0]) != 0)

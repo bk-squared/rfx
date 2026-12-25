@@ -485,3 +485,10 @@ def test_abutting_boxes_of_two_pec_materials_admitted():
     sim.add(Box((17 * DX, 0, 0), (28 * DX, 3 * DX, 7 * DX)), material="pec")
     sim.add(Box((28 * DX, 0, 0), (37 * DX, 3 * DX, 7 * DX)), material="pec_b")
     assert not _findings(sim)
+
+
+@pytest.mark.parametrize("face,reported", [(0.090, False), (0.081, True)])
+def test_sheet_at_source_and_reference_endpoints(face, reported):
+    sim = _guide(one_port=True)
+    sim.add(Box((face, 0, 0), (face, A, B)), material="pec")
+    assert bool(_findings(sim)) == reported

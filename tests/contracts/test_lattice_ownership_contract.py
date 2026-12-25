@@ -1,6 +1,5 @@
 """#931 lattice ownership contract — the pre-declared battery (design note §5).
 
-Normative source: ``docs/design_notes/20260906_plan_realign_lattice_ownership.md``.
 One sentence covers every conductor: **an E component is PEC iff its own
 location is inside the closed conductor region**, evaluated for a 3-D
 (volume), 2-D (sheet) and 1-D (wire) region on the Yee lattice.
@@ -170,12 +169,13 @@ def test_volume_box_through_the_api_has_walls_on_both_drawn_planes():
                      boundary="pec", dx=dx)
     lo = (0.002, 0.003, 0.004)
     hi = (0.006, 0.007, 0.005)
-    assert hi[2] - lo[2] == pytest.approx(dx), "The volume box is one cell thick in z"
     sim.add(Box(lo, hi), material="pec")
     grid = sim._build_grid()
     pec_mask = sim._assemble_materials(grid)[3]
     assert pec_mask is not None
     masks = realized_pec_edge_masks(pec_mask)
+    z_planes = realized_wall_planes(masks, 2)
+    assert z_planes[-1] - z_planes[0] == 1, "The realized volume box is one cell thick in z"
     i_lo = grid.position_to_index(lo)
     i_hi = grid.position_to_index(hi)
     for ax in range(3):
@@ -547,7 +547,7 @@ def test_zero_thickness_pec_box_via_add_is_a_sheet_declaration():
     ``sim.add`` is a SHEET — zero thickness is a statement of intent, not an
     inference — and realizes exactly what ``add_thin_conductor`` realizes for
     the same Box. This is what keeps the documented five-line patch workflow
-    and ``first-patch.mdx`` valid."""
+    and ``patch-antenna.mdx`` valid."""
     from rfx import Box, Simulation
     from rfx.boundaries.pec import realized_pec_edge_masks
 

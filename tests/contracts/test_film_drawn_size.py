@@ -83,8 +83,8 @@ def test_t3_f0_sheet_effective_size(snap, severity):
 
 
 @pytest.mark.parametrize('f0', [None, 5e9])
-def test_t6_non_box_sheet_gets_no_size_finding_as_a_pec_sheet_gets_none(f0):
-    """The size check reads Box sheets only, PEC or f0 alike (no analytic faces)."""
+def test_t6_non_box_pec_and_f0_sheets_get_area_size_verdict(f0):
+    """Non-Box PEC and f0 sheets receive the area-based size verdict."""
     from rfx.geometry.csg import Cylinder
     sim = Simulation(10e9, (.024, .016, .012), dx=.001, boundary='pec', snap="declared")
     disc = Cylinder(center=(.012, .008, .005), radius=.004, height=0.)
@@ -93,7 +93,9 @@ def test_t6_non_box_sheet_gets_no_size_finding_as_a_pec_sheet_gets_none(f0):
         warnings.simplefilter('ignore')
         sim.add_thin_conductor(disc, sigma_bulk=5.8e7, **options)
     report = sim.preflight(check_ntff=False, check_resolution=False)
-    assert [i for i in report if i.code == 'sheet_effective_size'] == []
+    findings = [i for i in report if i.code == 'sheet_effective_size']
+    assert len(findings) == 1
+    assert findings[0].severity == 'warning'
 
 @pytest.mark.parametrize('graded', [False, True])
 def test_t4_whole_plane_on_cpml_grid(graded):
@@ -138,3 +140,16 @@ def test_t5b_2d_half_cell_end_is_refused_under_strict():
     assert float(re.search(r'A_d=([^ ]+)', message)[1]) == pytest.approx(.00375, abs=1e-18)
     assert float(re.search(r'A_r=([^ ]+)', message)[1]) == pytest.approx(.004, abs=1e-18)
     assert 'e=(A_r/A_d)^(1/1)-1=+0.0666666666667' in message
+
+
+@pytest.mark.parametrize("entry", ["Ru", "Fu", "Rg", "Fg", "R2u", "F2u", "R2g", "F2g"])
+def test_film_area_refused_before_step(entry, before_step):
+    """A 5.8 mm square film covers 6 mm on each axis, exceeding the 1% tolerance."""
+    from tests.admission import solve
+
+    profile = {"dz_profile": np.full(10, .001)} if entry.endswith("g") else {}
+    sim = Simulation(10e9, (.010,)*3, dx=.001, boundary="pec", **profile)
+    shape = Box((.0021, .0021, .005), (.0079, .0079, .005))
+    sim.add_thin_conductor(shape, sigma_bulk=100., thickness=35e-6)
+    with pytest.raises(ValueError, match=r"Box DC film: .*sqrt\(A_r/A_d\)-1=\+0\.03448"):
+        solve(sim, entry)

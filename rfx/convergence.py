@@ -17,26 +17,117 @@ Usage
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING
+import math
+from dataclasses import dataclass
+from typing import TYPE_CHECKING, Any, Callable, Literal, overload
+
+import numpy as np
 
 if TYPE_CHECKING:
     from numpy.typing import ArrayLike
 
 from rfx._internal._precision import resolve_field_dtype
-
-from dataclasses import dataclass
-from typing import Callable, Any
-
-import numpy as np
-
 from rfx._plotting import _pyplot
+
+
+@dataclass(frozen=True)
+class RichardsonDiagnostics:
+    """How the order was chosen on the finest selected samples.
+
+    ``monotone`` compares the signs of two resolved differences at distinct
+    spacings. It is None when that comparison is unavailable. ``clipped``
+    describes the returned order, independent of any initial guess used
+    to start a fit. Both flags are None for invalid input or fit arithmetic.
+    """
+
+    order_source: Literal["fit", "bound", "two_point", "roundoff", "repeated_spacing", "invalid"]
+    monotone: bool | None
+    clipped: bool | None
+
+
+_INVALID = RichardsonDiagnostics("invalid", None, None)
+
+
+def _richardson_order(h1, h2, h3, diff21, diff32, expected_order) -> tuple[float, RichardsonDiagnostics]:
+    """Choose the order after both adjacent differences pass the roundoff guard."""
+    ratio = diff32 / diff21
+    lower_order, upper_order = 0.5, 10.0
+    p = float(np.clip(expected_order, lower_order, upper_order))
+    if not h1 > h2 > h3:
+        return p, RichardsonDiagnostics("repeated_spacing", None, bool(p != expected_order))
+
+    log21 = np.log(h2 / h1)
+    log32 = np.log(h3 / h2)
+    finite = all(map(math.isfinite, (diff21, diff32, ratio, log21, log32)))
+
+    def log_difference_ratio(order):
+        """Evaluate the spacing-power ratio without dimensional powers."""
+        return (order * log21 + np.log(-np.expm1(order * log32))
+                - np.log(-np.expm1(order * log21)))
+
+    if ratio <= 0:
+        p = upper_order
+        clipped = True
+    else:
+        log_ratio = np.log(ratio)
+        lower_limit = log_difference_ratio(lower_order)
+        finite = finite and math.isfinite(log_ratio) and math.isfinite(lower_limit)
+        if log_ratio >= lower_limit:
+            p = lower_order
+            clipped = bool(log_ratio > lower_limit)
+        else:
+            upper_limit = log_difference_ratio(upper_order)
+            finite = finite and math.isfinite(upper_limit)
+            if log_ratio <= upper_limit:
+                p = upper_order
+                clipped = bool(log_ratio < upper_limit)
+            else:
+                clipped = False
+                for _ in range(50):
+                    residual = log_difference_ratio(p) - log_ratio
+                    finite = finite and math.isfinite(residual)
+                    if residual == 0:
+                        break
+                    if residual > 0:
+                        lower_order = p
+                    else:
+                        upper_order = p
+                    p = (lower_order + upper_order) / 2
+
+    if not finite or not math.isfinite(p):
+        return p, _INVALID
+    monotone = bool((diff21 > 0) == (diff32 > 0))
+    return p, RichardsonDiagnostics("bound" if clipped else "fit", monotone, clipped)
+
+
+@overload
+def richardson_extrapolation(
+    values: ArrayLike, dx_values: ArrayLike, expected_order: float = 2.0,
+    *, return_diagnostics: Literal[False] = False,
+) -> tuple[float, float]: ...
+
+
+@overload
+def richardson_extrapolation(
+    values: ArrayLike, dx_values: ArrayLike, expected_order: float = 2.0,
+    *, return_diagnostics: Literal[True],
+) -> tuple[float, float, RichardsonDiagnostics]: ...
+
+
+@overload
+def richardson_extrapolation(
+    values: ArrayLike, dx_values: ArrayLike, expected_order: float = 2.0,
+    *, return_diagnostics: bool,
+) -> tuple[float, float] | tuple[float, float, RichardsonDiagnostics]: ...
 
 
 def richardson_extrapolation(
     values: ArrayLike,
     dx_values: ArrayLike,
     expected_order: float = 2.0,
-) -> tuple[float, float]:
+    *,
+    return_diagnostics: bool = False,
+) -> tuple[float, float] | tuple[float, float, RichardsonDiagnostics]:
     """Richardson extrapolation to estimate the grid-independent value.
 
     Uses the three finest grid points to estimate both the converged value
@@ -51,11 +142,24 @@ def richardson_extrapolation(
         Cell sizes corresponding to *values* (same length).
     expected_order : float
         Initial guess for the convergence order (default 2 for Yee).
+    return_diagnostics : bool, keyword-only
+        Append a RichardsonDiagnostics instance when True (default False).
 
     Returns
     -------
     (extrapolated, order) : (float, float)
-        Estimated grid-independent value and observed convergence order.
+        Estimated grid-independent value and order used for extrapolation.
+    (extrapolated, order, info) : (float, float, RichardsonDiagnostics)
+        With diagnostics enabled, ``info.order_source`` distinguishes a fit
+        (including exact endpoint equality) from a bound, a supplied order
+        (two_point, roundoff or repeated_spacing) or invalid input or fit
+        arithmetic. A fit alone does not establish convergence. Check the
+        estimate separately for finiteness even with a supplied order.
+
+    Raises
+    ------
+    ValueError
+        Fewer than two values or unequal input lengths, in either mode.
 
     Notes
     -----
@@ -70,8 +174,15 @@ def richardson_extrapolation(
     Non-monotone samples select order 10 and the corresponding finest-pair
     extrapolation; that clipped fit does not establish convergence. Nonfinite
     selected data or guess, and nonpositive spacing, return (nan, nan).
-    With only two finite values the *expected_order* is used directly.
+    If either absolute difference is at most float64 epsilon times the
+    larger magnitude in its pair, the finest value and *expected_order*
+    are returned. With two finite values the *expected_order* is used directly.
     """
+    def result(estimate: float, order: float, info: RichardsonDiagnostics):
+        if return_diagnostics:
+            return estimate, order, info
+        return estimate, order
+
     values = np.asarray(values, dtype=np.float64)
     dx_values = np.asarray(dx_values, dtype=np.float64)
     if len(values) < 2:
@@ -86,7 +197,7 @@ def richardson_extrapolation(
     if (not np.all(np.isfinite(h[-3:]))
             or not np.all(np.isfinite(f[-3:]))
             or not np.isfinite(expected_order) or h[-1] <= 0):
-        return float("nan"), float("nan")
+        return result(float("nan"), float("nan"), _INVALID)
 
     if len(f) >= 3:
         h1, h2, h3 = h[-3], h[-2], h[-1]
@@ -95,50 +206,25 @@ def richardson_extrapolation(
         diff21 = f2 - f1
         diff32 = f3 - f2
 
-        if abs(diff21) < 1e-30 or abs(diff32) < 1e-30:
-            return float(f[-1]), expected_order
+        eps = np.finfo(np.float64).eps
+        if (abs(diff21) <= eps * max(abs(f1), abs(f2))
+                or abs(diff32) <= eps * max(abs(f2), abs(f3))):
+            return result(float(f[-1]), expected_order, RichardsonDiagnostics("roundoff", None, False))
 
-        ratio = diff32 / diff21
-        lower_order, upper_order = 0.5, 10.0
-        p = float(np.clip(expected_order, lower_order, upper_order))
-        if h1 > h2 > h3:
-            log21 = np.log(h2 / h1)
-            log32 = np.log(h3 / h2)
-
-            def log_difference_ratio(order):
-                """Evaluate the spacing-power ratio without dimensional powers."""
-                return (order * log21 + np.log(-np.expm1(order * log32))
-                        - np.log(-np.expm1(order * log21)))
-
-            if ratio <= 0:
-                p = upper_order
-            else:
-                log_ratio = np.log(ratio)
-                if log_ratio >= log_difference_ratio(lower_order):
-                    p = lower_order
-                elif log_ratio <= log_difference_ratio(upper_order):
-                    p = upper_order
-                else:
-                    for _ in range(50):
-                        residual = log_difference_ratio(p) - log_ratio
-                        if residual == 0:
-                            break
-                        if residual > 0:
-                            lower_order = p
-                        else:
-                            upper_order = p
-                        p = (lower_order + upper_order) / 2
-
+        p, info = _richardson_order(h1, h2, h3, diff21, diff32, expected_order)
         r = (h3 / h2) ** p
         extrapolated = float((f3 - r * f2) / (1.0 - r))
+        if info.order_source in ("fit", "bound") and not math.isfinite(extrapolated):
+            info = _INVALID
     else:
         h1, h2 = h[0], h[1]
         f1, f2 = f[0], f[1]
         p = expected_order
         r = (h2 / h1) ** p
         extrapolated = float((f2 - r * f1) / (1.0 - r))
+        info = RichardsonDiagnostics("two_point", None, False)
 
-    return extrapolated, float(p)
+    return result(extrapolated, float(p), info)
 
 
 @dataclass

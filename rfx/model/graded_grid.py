@@ -14,7 +14,7 @@ from typing import TYPE_CHECKING, NamedTuple
 if TYPE_CHECKING:
     from numpy.typing import DTypeLike
 
-from rfx.boundaries.depths import resolve_face_depths
+from rfx.boundaries.depths import FACES, FaceDepth, Kind, resolve_face_depths
 
 import jax
 import jax.numpy as jnp
@@ -87,14 +87,17 @@ class NonUniformGrid(NamedTuple):
     traced_cells: dict[str, tuple[int, int]] | None = None
     periodic_axes: str = ""
     domain: tuple[float, float, float] | None = None
+    pec_faces: frozenset[str] = frozenset()
+    pmc_faces: frozenset[str] = frozenset()
+    boundary_depths: tuple[FaceDepth, ...] | None = None
 
     @property
-    def shape(self):
+    def shape(self) -> tuple[int, int, int]:
         """Grid shape (nx, ny, nz) — duck-typing compatible with Grid."""
         return (self.nx, self.ny, self.nz)
 
     @property
-    def axis_pads(self):
+    def axis_pads(self) -> tuple[int, int, int]:
         """Leading (``lo``) per-axis pad — the number coordinate-offset
         callers subtract from array indices to recover user coords."""
         return (self.pad_x_lo, self.pad_y_lo, self.pad_z_lo)
@@ -117,7 +120,7 @@ class NonUniformGrid(NamedTuple):
         return (self.dx_arr_f64, self.dy_arr_f64,
                 self.dz_f64)[_normalize_axis(axis)]
 
-    def is_traced(self, axis) -> bool:
+    def is_traced(self, axis: str | int | np.integer) -> bool:
         """Whether ``axis``'s cell widths are a JAX tracer (decision 6).
 
         True on the mesh-as-design-variable path, where the profile is a
@@ -127,7 +130,7 @@ class NonUniformGrid(NamedTuple):
         """
         return bool(is_tracer(self._axis_store(axis)))
 
-    def cells(self, axis) -> np.ndarray:
+    def cells(self, axis: str | int | np.integer) -> np.ndarray | jax.Array:
         """PRIMAL cell widths along ``axis``, full padded length ``n``.
 
         float64 on the host for a concrete axis -- the float64 spine, which
@@ -182,7 +185,7 @@ class NonUniformGrid(NamedTuple):
             return np.asarray(store, dtype=np.float64)
         return np.asarray(exact, dtype=np.float64)
 
-    def duals(self, axis) -> np.ndarray:
+    def duals(self, axis: str | int | np.integer) -> np.ndarray | jax.Array:
         """DUAL (E-node) spacings along ``axis``.
 
         ``dual[0] = d[0]``, ``dual[k] = (d[k-1]+d[k])/2`` -- the control
@@ -200,7 +203,7 @@ class NonUniformGrid(NamedTuple):
             return e_node_dual_spacings(d)
         return _dual_spacings_from_cells(d)
 
-    def index_of(self, axis, x: float) -> int:
+    def index_of(self, axis: str | int | np.integer, x: float) -> int:
         """Padded index of the node nearest physical coordinate ``x``.
 
         Refuses on a traced axis (decision 6, closes G9). The existing
@@ -288,7 +291,7 @@ class NonUniformGrid(NamedTuple):
         nodes = _axis_node_positions(d, pad_lo)[pad_lo:n - pad_hi]
         return nodes, interior_cells(d, pad_lo, pad_hi, periodic=_axis_name(ax) in self.periodic_axes)
 
-    def node_of(self, axis, i: int):
+    def node_of(self, axis: str | int | np.integer, i: int) -> float | jax.Array:
         """Physical coordinate of the E node at padded index ``i``.
 
         Origin at the first interior node, so ``node_of(axis, pad_lo) ==
@@ -324,7 +327,7 @@ class NonUniformGrid(NamedTuple):
         from rfx.geometry.rasterize_grid import _axis_node_positions
         return float(_axis_node_positions(d, pad_lo)[idx])
 
-    def boundary_cell(self, axis, side: str):
+    def boundary_cell(self, axis: str | int | np.integer, side: str) -> float | jax.Array:
         """The cell width at the ``"lo"`` or ``"hi"`` face of ``axis``.
 
         The number a CPML profile is entitled to calibrate against, per face.
@@ -341,7 +344,7 @@ class NonUniformGrid(NamedTuple):
         entry = d[0] if side == "lo" else d[-1]
         return entry if is_tracer(d) else float(entry)
 
-    def is_constant(self, axis) -> bool:
+    def is_constant(self, axis: str | int | np.integer) -> bool:
         """Whether every cell on ``axis`` has the same width.
 
         The predicate decision 4 selects the uniform kernel on, instead of
@@ -827,12 +830,25 @@ def make_nonuniform_grid(
             and not is_tracer(dz_profile) and snap != "declared"):
         from rfx.model.graded_admission import judge_declared_z
         judge_declared_z(float(domain[2]), float(np.sum(dz_profile)))
-    _pec = pec_faces or set()
-    _pmc = pmc_faces or set()
+    _pec = frozenset(pec_faces or ())
+    _pmc = frozenset(pmc_faces or ())
+    if (_pec | _pmc) - set(FACES):
+        raise ValueError("unknown PEC or PMC face")
+    if _pec & _pmc:
+        raise ValueError("PEC and PMC faces overlap")
+    if any(face[0] in periodic_axes for face in _pec | _pmc):
+        raise ValueError("PEC or PMC face on a periodic axis")
     boundary_depths = boundary_depths if boundary_depths is not None else resolve_face_depths(
         budget=cpml_layers, absorbing_axes="".join(a for a in cpml_axes if a not in periodic_axes),
         pec_faces=_pec, pmc_faces=_pmc, face_layers=face_layers, periodic_axes=periodic_axes,
     )
+    boundary_depths = tuple(boundary_depths)
+    pec_from_depths = frozenset(r.name for r in boundary_depths if r.kind == Kind.PEC)
+    pmc_from_depths = frozenset(r.name for r in boundary_depths if r.kind == Kind.PMC)
+    if pec_faces is not None and _pec != pec_from_depths:
+        raise ValueError("PEC faces contradict boundary depths")
+    if pmc_faces is not None and _pmc != pmc_from_depths:
+        raise ValueError("PMC faces contradict boundary depths")
     (pad_x_lo, pad_x_hi, pad_y_lo, pad_y_hi, pad_z_lo, pad_z_hi) = (
         record.realized for record in boundary_depths
     )
@@ -945,6 +961,7 @@ def make_nonuniform_grid(
                          z_lo=pad_z_lo, z_hi=pad_z_hi),
         nominal_cells=nominal_cells,
         traced_cells=traced_cells, periodic_axes=periodic_axes, domain=domain,
+        pec_faces=pec_from_depths, pmc_faces=pmc_from_depths, boundary_depths=boundary_depths,
     )
 
 

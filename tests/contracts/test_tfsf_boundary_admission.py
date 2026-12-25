@@ -444,3 +444,16 @@ def test_oblique_invariant_slab_smoothing_admission(entry, skip, smoothing, pola
         "off-diagonal node coupling (node_smoothing): the off-diagonal node coupling "
         "does not apply the Bloch phase, so the fields would be wrong. "
         "Use normal incidence, or no off-diagonal node coupling.")
+
+
+def test_pole_axis_is_not_a_spatial_axis_for_invariance():
+    from rfx.boundaries.tfsf import invariant
+
+    shape = (4, 3, 2)
+    poles = np.arange(4, dtype=float)[:, None, None, None]
+    invariant_coefficients = np.broadcast_to(poles, (4, *shape)).copy()
+    assert invariant({"ade": invariant_coefficients}, 0, shape)[0] is True
+    changed = invariant_coefficients.copy()
+    changed[:, 2, :, :] += 1
+    assert invariant({"ade": changed}, 0, shape)[0] is False
+    assert invariant({"ade": poles}, 0, shape)[0] is True

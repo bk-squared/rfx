@@ -50,6 +50,43 @@ def admit_wall_loss(sim, lane, *, smoothing=False, conformal=False):
         refuse_wall_loss(sim, lane, "traced mesh has no concrete face set")
 
 
+def band_centre_diagnostics(sim, freqs, s_params):
+    """Rs is frozen at f0: state, per entry, the model's Rs over the true Rs at the read band's ends."""
+    entries = getattr(sim, "_wall_losses", ())
+    if not entries or s_params is None or freqs is None:
+        return ()
+    from rfx.core.jax_utils import is_tracer
+    from rfx.diagnostic_records import Diagnostic
+    if is_tracer(freqs):
+        return ()
+    f = np.asarray(freqs, dtype=np.float64)
+    f = f[f > 0]
+    if not f.size:
+        return ()
+    lo, hi = float(f.min()), float(f.max())
+    out = []
+    for i, entry in enumerate(entries):
+        subject = f"add_wall_loss[{i}]"
+        if is_tracer(entry.f0):
+            out.append(Diagnostic(
+                code="wall_loss_band_centre_rs", severity="info", subject=subject,
+                message=(f"{subject}: Rs is frozen at a traced f0; the model's Rs is sqrt(f0/f) times the "
+                         "conductor's at each bin; the surface reactance is not modelled"),
+                values={"f_lo_hz": lo, "f_hi_hz": hi}))
+            continue
+        f0 = float(entry.f0)
+        at_lo, at_hi = float(np.sqrt(f0 / lo)), float(np.sqrt(f0 / hi))
+        out.append(Diagnostic(
+            code="wall_loss_band_centre_rs", severity="info", subject=subject,
+            message=(f"{subject}: Rs is frozen at f0 = {f0:.6g} Hz; over the read band "
+                     f"{lo:.6g}-{hi:.6g} Hz the model's Rs is sqrt(f0/f) times the conductor's, "
+                     f"{at_lo:.4g} at the low end and {at_hi:.4g} at the high end; conductor loss "
+                     "scales with Rs; the surface reactance is not modelled"),
+            values={"f0_hz": f0, "f_lo_hz": lo, "f_hi_hz": hi,
+                    "rs_ratio_at_f_lo": at_lo, "rs_ratio_at_f_hi": at_hi}))
+    return tuple(out)
+
+
 def _empty(shape):
     return tuple(np.zeros(shape, dtype=bool) for _ in range(3))
 
@@ -108,7 +145,6 @@ def build_wall_operator(sim, root, film, *, lane):
                     b = 3 - a - c
                     plus = own | _shift(own, b, periodic, +1, xp=np)
                     minus = _shift(plus, a, periodic, +1, xp=np)
-                    # On exactly one side of a field-facing solid boundary.
                     face_edges[c] = np.asarray(own_edges[c]) & np.asarray(body[c]) & (plus ^ minus)
                     for d in range(3):
                         if not periodic[d]:

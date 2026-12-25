@@ -154,9 +154,9 @@ def test_t1_every_parameter_and_value_field_has_exactly_one_state():
         fn = getattr(Simulation, owner.split(".")[1])
         assert names == tuple(p.name for p in _parameters(fn, drop_first=True))
     counts = Counter(rows.get((o, p), rows.get((o, "*")))[0].split(":", 1)[0] for o, p in covered)
-    assert len(covered) == 636
-    assert counts["static"] == 86
-    assert counts["undecided"] == 460
+    assert len(covered) == 652
+    assert counts["static"] == 92
+    assert counts["undecided"] == 464
     assert state_counts() == {state: counts[state] for state in (
         "traceable", "value_only", "static", "undecided", "no_number", "forwards")}
 
@@ -216,6 +216,12 @@ def test_t7_dispatch_reaches_delegate_admission(monkeypatch):
 
 
 STATIC_CASES = (
+    ('Simulation.add_coaxial_port', 'freq_min', 'scalar', 'Simulation.add_coaxial_port(freq_min='),
+    ('Simulation.add_coaxial_port', 'layout_tolerance', 'scalar', 'Simulation.add_coaxial_port(layout_tolerance='),
+    ('Simulation.compute_coaxial_line_reflection', 'layout_tolerance', 'scalar', 'Simulation.compute_coaxial_line_reflection(layout_tolerance='),
+    ('Simulation.compute_coaxial_two_port', 'layout_tolerance', 'scalar', 'Simulation.compute_coaxial_two_port(layout_tolerance='),
+    ('Simulation.compute_coax_msl_transition', 'layout_tolerance', 'scalar', 'Simulation.compute_coax_msl_transition(layout_tolerance='),
+
     ('Simulation.add_coaxial_port', 'pin_length', 'scalar', 'Simulation.add_coaxial_port(pin_length='),
     ('Simulation.add_coaxial_port', 'pin_radius', 'scalar', 'Simulation.add_coaxial_port(pin_radius='),
     ('Simulation.add_coaxial_port', 'outer_radius', 'scalar', 'Simulation.add_coaxial_port(outer_radius='),
@@ -224,6 +230,7 @@ STATIC_CASES = (
     ('Simulation.add_current_moment_monitor', 'corner_lo', 'tuple', 'Simulation.add_current_moment_monitor(corner_lo='),
     ('Simulation.add_current_moment_monitor', 'corner_hi', 'tuple', 'Simulation.add_current_moment_monitor(corner_hi='),
     ('Simulation.add_current_moment_monitor', 'block_size', 'scalar', 'Simulation.add_current_moment_monitor(block_size='),
+    ('Simulation.add_current_moment_monitor', 'freqs', 'scalar', 'Simulation.add_current_moment_monitor(freqs='),
     ('Simulation.add_dft_plane_probe', 'coordinate', 'scalar', 'Simulation.add_dft_plane_probe(coordinate='),
     ('Simulation.add_dft_plane_probe', 'n_freqs', 'scalar', 'Simulation.add_dft_plane_probe(n_freqs='),
     ('Simulation.add_dft_plane_probe', 'region', 'region', 'Simulation.add_dft_plane_probe(region='),

@@ -67,6 +67,22 @@ def test_not_completed_poles_keep_nan_gradient(monkeypatch):
     assert np.isnan(grad), f'precondition pole gradient must be NaN, got {grad}'
 
 
+def test_not_completed_s_params_keep_nan_gradient(monkeypatch):
+    monkeypatch.setattr(rd, '_refuse_stencil_order', lambda sim, caller: None)
+    sim = _box('uniform', stencil_order=4)
+    eps = jnp.full(sim._build_grid().shape, 2.2, jnp.float32)
+
+    def loss(x):
+        result = sim.forward(n_steps=600, port_s11_freqs=FREQS, eps_override=eps * x,
+                             ringdown=rd.RingdownSpec(), skip_preflight=True).ringdown
+        return jnp.sum(jnp.abs(result.s_params)**2), result
+
+    (value, result), grad = jax.value_and_grad(loss, has_aux=True)(1.)
+    assert np.all(np.asarray(result._status) == rj.STATUS_PRECONDITION)
+    assert np.isnan(value)
+    assert np.isnan(grad)
+
+
 @pytest.mark.parametrize('frequencies,masks,reason', [
     ([10., 30.], [1, 1], None),
     ([30.], [1], 'none within delta'),
@@ -121,15 +137,17 @@ def test_returned_poles_equal_host_and_fail_with_identification(lane, monkeypatc
         sim = _box(lane, cells=3)
         models = []
         original = rd.identify
+        original_callback = rd._identify_completion_poles
 
         def capture(*args, **kw):
-            model = original(*args, **kw)
+            result = original_callback(*args, **kw)
+            model = original(*args, **{k: v for k, v in kw.items() if k != 'n_record'})
             COMPLETION_START_INDEX = 0
             if args[2] == COMPLETION_START_INDEX:
                 models.append(model)
-            return model
+            return result
 
-        monkeypatch.setattr(rd, 'identify', capture)
+        monkeypatch.setattr(rd, '_identify_completion_poles', capture)
         out = sim.forward(n_steps=600, port_s11_freqs=FREQS,
                           ringdown=rd.RingdownSpec(), skip_preflight=True).ringdown
         jax.block_until_ready(out.poles)
@@ -150,6 +168,7 @@ def test_returned_poles_equal_host_and_fail_with_identification(lane, monkeypatc
             raise ValueError('forced synthetic closed-box identification failure')
 
         monkeypatch.setattr(rd, 'identify', fail)
+        monkeypatch.setattr(rd, '_identify_completion_poles', fail)
         eps = jnp.full(out._ctx.grid.shape, 2.2, dtype=jnp.float32)
 
         def loss(x):

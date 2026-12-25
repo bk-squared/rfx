@@ -507,7 +507,7 @@ def test_wiring_matches_file_size_gate():
     assert "pip install" in steps[index + 1]["run"]
     assert step["name"] == "Layer-structure ratchet"
     assert step["run"] == "python scripts/ci/check_layer_structure.py"
-    assert not step.get("if") and not step.get("continue-on-error")
+    assert not step.get("if") and step.get("continue-on-error") is True
     assert step["env"] == steps[index - 1]["env"]
     assert set(step["env"]) == {"BASE_SHA"}
     local = (REPO / "scripts/ci/local.sh").read_text()

@@ -133,17 +133,17 @@ def test_lorentz_energy_bounded():
     state = state._replace(ez=jnp.array(ez_init, dtype=jnp.float32))
     initial_energy = _total_energy(state, dx)
 
+    n_steps = 500
     max_energy = initial_energy
-    for step in range(500):
+    for step in range(n_steps):
         state = update_h(state, materials, dt, dx, high_wall=(False, False, False))
         state, lstate = update_e_lorentz(state, coeffs, lstate, dt, dx)
         state = apply_pec(state)
 
-        if step % 100 == 0:
-            e = _total_energy(state, dx)
-            max_energy = max(max_energy, e)
-
-    final_energy = _total_energy(state, dx)
+        if step % 100 == 0 or step == n_steps - 1:
+            final_energy = _total_energy(state, dx)
+            assert np.isfinite(final_energy), f"Nonfinite energy at step {step}"
+            max_energy = max(max_energy, final_energy)
 
     print("\nLorentz energy stability:")
     print(f"  Initial: {initial_energy:.4e}, Max: {max_energy:.4e}, Final: {final_energy:.4e}")

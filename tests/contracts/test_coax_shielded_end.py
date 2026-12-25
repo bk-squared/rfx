@@ -12,8 +12,8 @@ from tests.contracts.test_coax_port_model_and_drive import capture
                         for face in ('top', 'bottom')])
 def shielded(request, monkeypatch):
     dx, face = request.param
-    reference = .002 if face == 'top' else .038
-    sim = Simulation(freq_max=11e9, domain=(.012, .012, .040), dx=dx,
+    reference = .002 if face == 'top' else .098
+    sim = Simulation(freq_max=11e9, domain=(.012, .012, .100), dx=dx,
                      boundary='cpml', cpml_layers=4, snap='declared')
     sim.add(Box((0., 0., reference), (.012, .012, reference)), material='pec')
     sim.add_coaxial_port((.006, .006, reference), face=face, pin_length=0.)
@@ -82,22 +82,19 @@ def test_cap(shielded):
     assert np.all(np.asarray(root.pec_cells)[:, :, cap][radius <= port.outer_radius])
 
 
-def test_layout_keeps_old_offsets_and_planes(shielded):
+def test_layout_uses_physical_planes_and_exact_source(shielded):
     grid, port, root, layout, direction, cap, gap, indices, radius, captured = shielded
     ref = int(grid.position_to_index(port.position)[2])
     far = grid.shape[2] - grid.pad_z_hi - 2 if direction == 1 else grid.pad_z_lo + 1
-    distance = direction * (far - ref)
-    nominal = ref + distance - 3
-    old = int(round(((nominal-grid.pad_z_lo)*grid.dx-grid.dx/2)
-                    /float(np.asarray(grid.cells(2))[0]))) + grid.pad_z_lo
-    old_source = ref + direction * (old-ref)
-    old_feed = far-direction
-    old_pin = far if direction == 1 else far-1
-    pin_end = cap-direction*(gap+1)
-    assert layout.source_index == old_source-direction*(gap+1)
-    assert layout.feed_index == old_feed-direction*(gap+1)
-    assert layout.feed_index-layout.source_index == old_feed-old_source
-    assert pin_end-layout.feed_index == old_pin-old_feed
-    assert layout.plane_indices == tuple(ref+direction*(8+4*k) for k in range(12))
+    n = far - 3 - grid.pad_z_lo if direction == 1 else far + 3 - grid.pad_z_lo
+    expected_source = grid.pad_z_lo + n - direction * (n % 2) - direction * (gap + 1)
+    assert layout.source_index == expected_source
+    assert layout.feed_index == far - direction * (gap + 2)
+    beta_top = 2 * np.pi * 11e9 * np.sqrt(2.1) / 299792458.
+    spacing = int(np.ceil(.54 / beta_top / grid.dx - 1e-9))
+    offsets = direction * (np.asarray(layout.plane_indices) - ref)
+    np.testing.assert_array_equal(np.diff(offsets), np.full(11, spacing))
+    assert offsets[0] > 8
+    assert direction * (layout.source_index - layout.plane_indices[-1]) > 0
     assert layout.reference_index == ref
-    assert cap == (far if direction == 1 else far-1)
+    assert cap == (far if direction == 1 else far - 1)

@@ -110,9 +110,6 @@ def _build_sim(
         sim.add(Box(lo, hi), material=name)
 
     if pec_short_x is not None:
-        assert isinstance(SHORT_CELLS, int) and SHORT_CELLS >= 1, (
-            'The PEC short needs whole cells because a sub-cell Box volume is refused.'
-        )
         grid = sim.freeze_mesh()
         d = float(grid.dx)
         k_lo = int(round(pec_short_x / d))
@@ -124,9 +121,6 @@ def _build_sim(
             material="pec",
         )
         sim._pec_short_faces_m = (x_lo, x_hi)
-        assert RIGHT_PORT_CLEARANCE_CELLS > 3, (
-            "The three-cell reflection offset must leave the right-port plane on the port side of the short's far face."
-        )
         right_x = (k_lo + SHORT_CELLS + RIGHT_PORT_CLEARANCE_CELLS) * d
     else:
         right_x = PORT_RIGHT_X
@@ -156,6 +150,10 @@ def _build_sim(
         n_modes=n_modes,
         name="right",
     )
+    if pec_short_x is not None:
+        from rfx.model.waveguide_planes import entry_planes
+        _, reflection_x = entry_planes(sim._waveguide_ports[-1], grid)
+        assert reflection_x > sim._pec_short_faces_m[1], "The realized right-port reflection plane must clear the short's far face."
     return sim
 
 
@@ -182,6 +180,7 @@ def test_matched_load_s11_empty_waveguide():
 
     s11 = np.abs(s[port_idx["left"], port_idx["left"], :])
     s22 = np.abs(s[port_idx["right"], port_idx["right"], :])
+    assert np.all(np.isfinite([s11, s22]))
     max_refl = float(max(s11.max(), s22.max()))
     min_absorbed = float(min((1.0 - s11**2).min(), (1.0 - s22**2).min()))
 
@@ -203,10 +202,11 @@ def test_matched_load_s11_empty_waveguide():
 
     sim_bad = _build_sim(freqs, solved_domain=True, cpml_layers=4, waveform="modulated_gaussian")
     s_bad, _, idx_bad = _s_matrix(sim_bad, num_periods=40, normalize=False)
-    bad_refl = float(max(
-        np.abs(s_bad[idx_bad["left"], idx_bad["left"], :]).max(),
-        np.abs(s_bad[idx_bad["right"], idx_bad["right"], :]).max(),
-    ))
+    bad_refl = float(np.max([
+        np.abs(s_bad[idx_bad["left"], idx_bad["left"], :]),
+        np.abs(s_bad[idx_bad["right"], idx_bad["right"], :]),
+    ]))
+    assert np.isfinite(bad_refl)
     print(f"[matched-load] crippled 4-layer CPML max reflection = {bad_refl:.4f} "
           f"(must exceed 0.08 to prove non-vacuity)")
     assert bad_refl > 0.08, (
@@ -430,8 +430,10 @@ def test_source_directionality_early_time():
         cpml_layers=10,
         dx=dx,
     )
+    source_amplitude = 1.0
     sim.add_waveguide_port(
         port_x,
+        amplitude=source_amplitude,
         direction="+x",
         mode=(1, 0),
         mode_type="TE",
@@ -475,11 +477,12 @@ def test_source_directionality_early_time():
     time_series = np.asarray(result.time_series)
     max_backward = float(np.max(np.abs(time_series[early_mask, BACKWARD_PROBE_INDEX])))
     max_forward = float(np.max(np.abs(time_series[early_mask, FORWARD_PROBE_INDEX])))
-    directionality = max_backward / max(max_forward, 1e-30)
+    assert np.isfinite(max_forward) and max_forward > source_amplitude * np.finfo(np.float32).eps
+    directionality = max_backward / max_forward
 
     max_bwd_full = float(np.max(np.abs(time_series[:, BACKWARD_PROBE_INDEX])))
     max_fwd_full = float(np.max(np.abs(time_series[:, FORWARD_PROBE_INDEX])))
-    dir_full = max_bwd_full / max(max_fwd_full, 1e-30)
+    dir_full = max_bwd_full / max_fwd_full
 
     print(f"\n[source-dir] v_g(f0={f0/1e9:.2f}GHz) = {v_g:.3e} m/s")
     print(f"[source-dir] nearest CPML edge = {nearest_cpml_m*1e3:.1f} mm; "

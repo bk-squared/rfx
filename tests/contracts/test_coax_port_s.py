@@ -73,14 +73,12 @@ def a1_results():
     with pytest.MonkeyPatch.context() as patch:
         expected_model = capture(patch, scene(), 'calculator')
     with pytest.MonkeyPatch.context() as patch:
-        open_end(patch)
         actual_model = capture(patch, scene(), 'run')
     identity(actual_model, expected_model, 'A1 identity',
              ('materials', 'pec_edge_masks', 'sources', 'mag_sources'))
     expected = scene().compute_coaxial_line_reflection(
         termination='open', n_steps=STEPS, freqs=BINS)
     with pytest.MonkeyPatch.context() as patch:
-        open_end(patch)
         stand_in = scene().run(n_steps=STEPS, s_param_freqs=BINS, skip_preflight=True)
     return stand_in, expected
 
@@ -94,7 +92,7 @@ def open_results(a1_results):
 def short_scene(legacy=False):
     dx = .0005
     sim = scene() if legacy else Simulation(
-        freq_max=10e9, domain=(.012, .012, .040), dx=dx,
+        freq_max=10e9, domain=(.012, .012, .052), dx=dx,
         boundary='cpml', cpml_layers=4, snap='declared')
     disc = Cylinder(center=(.006, .006, .002 - dx / 2),
                     radius=.0035, height=dx, axis='z')
@@ -237,7 +235,7 @@ def test_wave_metadata(open_results):
         np.testing.assert_allclose(left, right, rtol=0, atol=1e-4 * np.max(np.abs(left)))
     for data in metadata:
         positions = np.asarray(data['plane_positions_m'], dtype=np.float64)
-        np.testing.assert_allclose(positions, .004 + .002 * np.arange(12), rtol=1e-6)
+        np.testing.assert_allclose(positions, .0125 + .002 * np.arange(12), rtol=1e-6)
         voltages = np.asarray(data['plane_voltages'], dtype=np.complex128)
         middle = voltages[1:-1]
         recurrence = np.sum((voltages[:-2] + voltages[2:]) * middle.conj(), axis=0)
@@ -303,28 +301,56 @@ def test_occupancy_gradient(monkeypatch):
     assert abs(float(gradient)) > 0
 
 
-def test_short_cells_and_native(monkeypatch):
-    from rfx.geometry import Box
+def _drawn_short(monkeypatch):
+    from rfx.geometry.port_termination import resolve_terminates
+    from rfx.sources.coaxial_port import stamp_coaxial_short_plane
     from tests.contracts.test_coax_port_model_and_drive import Captured
     sim = scene()
-    sim.add(Box((.0035, .0035, .002), (.0085, .0085, .002)), material='pec')
+    disc = Cylinder(center=(.00625, .00625, .00175), radius=.003055,
+                    height=.0005, axis='z')
+    sim.add(disc, material='pec')
+    port = sim._coaxial_ports[0]
+    sim._coaxial_ports[0] = port._replace(
+        pin_length=.0005, terminates=resolve_terminates(sim, disc, port='B2 short contact'))
     with monkeypatch.context() as patch:
         actual = capture(patch, sim, 'run')
     root = actual['conductors']
-    ref = root.coax_bore_release.layout.reference_index
+    drawn_cells = np.asarray(root.assembly_entries[0][1])
+    drawn_layers = np.flatnonzero(drawn_cells.any(axis=(0, 1)))
+    assert drawn_layers.size == 1
+    drawn_layer = int(drawn_layers[0])
     recorded = {}
+    def stamp(*args, **kwargs):
+        recorded['short_layer'] = int(kwargs['z_index'])
+        return stamp_coaxial_short_plane(*args, **kwargs)
     def kernel(*args, **kwargs):
         recorded['cells'] = np.asarray(kwargs['conductors'].pec_cells)
         raise Captured
     with monkeypatch.context() as patch:
+        patch.setattr('rfx.sources.coaxial_port.stamp_coaxial_short_plane', stamp)
         patch.setattr('rfx.sparams._coax_oneport_record.run_reflection_record', kernel)
         with pytest.raises(Captured):
             scene().compute_coaxial_line_reflection(termination='short', n_steps=3, freqs=BINS)
-    difference = np.asarray(root.pec_cells)[:, :, ref] ^ recorded['cells'][:, :, ref]
+    short_layer = recorded['short_layer']
+    assert drawn_layer == short_layer - 1, f'drawn short on layer {drawn_layer}, calculator short on layer {short_layer}: both must touch the reference node from either side'
+    actual_cells = np.asarray(root.pec_cells)[:, :, drawn_layer]
+    expected_cells = recorded['cells'][:, :, short_layer]
+    report('B2 short compared layers', dict(run=drawn_layer, calculator=short_layer,
+           run_cells=int(actual_cells.sum()), calculator_cells=int(expected_cells.sum())))
+    difference = actual_cells ^ expected_cells
     report('B2 short realized cell difference', np.argwhere(difference).tolist())
-    if difference.any():
-        pytest.skip(f'short geometries differ at {np.count_nonzero(difference)} cells; no spectral judgement')
+    assert not difference.any(), f'short geometries differ at {np.count_nonzero(difference)} cells'
     assert actual['sources']
+    return sim
+
+
+def test_short_cells(monkeypatch):
+    _drawn_short(monkeypatch)
+
+
+@pytest.mark.xfail(strict=True, raises=AssertionError, reason="#3264: run() reads a short drawn against the reference plane one cell behind it and the line calculator one cell in front, so native Γ differ by 0.24-0.36 at 4-6 GHz")
+def test_short_native(monkeypatch):
+    sim = _drawn_short(monkeypatch)
     result = sim.run(n_steps=STEPS, s_param_freqs=BINS, skip_preflight=True)
     expected = scene().compute_coaxial_line_reflection(termination='short', n_steps=STEPS, freqs=BINS)
     check_native(result, expected)

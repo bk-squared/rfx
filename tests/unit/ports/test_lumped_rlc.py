@@ -324,3 +324,15 @@ class TestExComponent:
         sim.add_probe((0.005, 0.005, 0.005), "ey")
         result = sim.run(n_steps=200, compute_s_params=False)
         assert result is not None
+
+
+@pytest.mark.parametrize("component,axis", [("ex", 0), ("ey", 1), ("ez", 2)])
+def test_rlc_meta_uses_component_axis_primal_length(component, axis):
+    from rfx.lumped import LumpedRLCSpec, build_rlc_meta
+    from tests.unit.ports.test_port_metric_dual_face_nu import _graded_node, _mats
+
+    grid, position, index = _graded_node(component, 3)
+    spec = LumpedRLCSpec(position=position, component=component, L=1e-9)
+    meta = build_rlc_meta(grid, spec, _mats(grid))
+    profiles = (grid.dx_arr, grid.dy_arr, grid.dz)
+    assert meta.dx == pytest.approx(float(profiles[axis][index[axis]]), rel=1e-6)

@@ -36,9 +36,11 @@ import numpy as np
 from rfx.grid import Grid, C0  # noqa: F401
 from rfx.geometry.csg import Box, Shape  # noqa: F401
 from rfx.nonuniform import NonUniformGrid  # noqa: F401
-from rfx.sources.sources import GaussianPulse, ModulatedGaussian
+from rfx.sources.sources import GaussianPulse
 from rfx.sources import tfsf_discrete_plane_wave as _discrete_plane_wave
+from rfx._declarations import simulation_state as _simulation_state
 from rfx.realized_geometry import realized_geometry as _realized_geometry_fn, RealizedGeometry
+from rfx.model import port_terminal_readback as _port_terminal_readback
 from rfx.fidelity import fidelity_report as _fidelity_report
 from rfx.sources.coaxial_port import CoaxialPort
 from rfx.materials.debye import DebyePole
@@ -227,6 +229,9 @@ class Simulation(
         ``"mixed"`` supports only the uniform single-device lane. Distributed
         and subgridded lanes refuse both values with ``NotImplementedError``.
         Preflight warns for ``"mixed"`` on a graded mesh.
+        ``"float32"`` promises float32 field storage only: with 64-bit mode
+        on, records, accumulators and the TF/SF incident line follow JAX's
+        default dtype (float64 or complex128).
 
         ACCURACY CAVEAT for ``"mixed"`` with a CPML boundary:
         float16 field storage is fine for transient and field-shape work
@@ -506,9 +511,19 @@ class Simulation(
         Parameters
         ----------
         chi3 : float
-            Third-order (Kerr) susceptibility in m^2/V^2.  When
-            non-zero, an ADE correction is applied after each E-field
-            update inside the scan body.
+            Third-order (Kerr) susceptibility in m^2/V^2: the material
+            follows D = eps0 (eps_r + chi3 |E|^2) E, solved for E in every
+            cell at every step. A positive value is solved at any field
+            strength. With a negative one the time step is stable inside the
+            material up to |E|^2 = (eps_r - 0.981) / (3 |chi3|), and up to
+            less on a surface facing a lower permittivity. Past the limit the
+            field can grow to NaN, and a run that ends sooner can be finite
+            and wrong.
+            Next to a CPML face it continues into the absorber, which
+            reflects more as 3|chi3| |E|^2 / eps_r grows (2 % at 0.5).
+            Conductivity (also a port's or resistor's), an impedance sheet
+            and a solved lumped element act as in a linear material of
+            eps_r; an oblique Bloch plane wave is refused.
         """
         self._materials[name] = MaterialSpec(
             eps_r=eps_r, sigma=sigma, mu_r=mu_r,
@@ -564,6 +579,8 @@ class Simulation(
             shape=shape, material_name=material))
         return self
 
+    __getstate__ = _simulation_state
+
     def realized_geometry(self) -> RealizedGeometry:
         """Return the immutable host record of this configuration's built geometry.
 
@@ -616,7 +633,7 @@ class Simulation(
               ``dV`` = local cell volume). Resolution-independent injected
               power; Meep's convention; the declaration default.
             - ``'field'``: the amplitude is a raw E-field increment per
-              step, ``E += w(t)`` on every path and boundary.
+              step, ``E += w(t)`` on every path (Kerr: eps_r w(t) of D).
 
             Cell-volume convention: ``dV = dx * dy * dz`` at the source
             cell; a 2D grid is treated as ONE CELL DEEP (``dz`` one cell,
@@ -666,7 +683,7 @@ class Simulation(
         position: tuple[float, float, float],
         *,
         polarization: str | tuple = "ez",
-        waveform: GaussianPulse | ModulatedGaussian | None = None,
+        waveform: Callable[[float], float] | Callable[[jax.Array], jax.Array] | None = None,
         amplitude_kind: str | None = None,
     ) -> "Simulation":
         """Add a polarized point source.
@@ -676,13 +693,20 @@ class Simulation(
         position : (x, y, z) in metres
         polarization : str or tuple
             - "ez", "ex", "ey" — linear single-component
-            - "circular" or "rhcp" — accepted complex-component shortcut;
-              time-domain quadrature is not independently verified
-            - "lhcp" — accepted complex-component shortcut; same limitation
-            - (Ex, Ey) tuple — normalized component weights; real tuples are
-              the documented linear-polarization scope
             - "slant45" — 45° linear (Ex = Ey)
-        waveform : excitation pulse (default: GaussianPulse)
+            - "rhcp" (or "circular"), "lhcp" — circular. The name is the IEEE
+              hand of the wave that leaves toward +z, as
+              ``polarization_sense`` reads it; the wave toward -z has the other
+            - (Ex, Ey) tuple — component weights, normalized. The phase of a
+              complex weight advances that component's carrier, so (1, -1j) is
+              "rhcp"
+        waveform : excitation pulse
+            Drives each component, times its weight. A complex weight needs a
+            carrier: a ModulatedGaussian or a CWSource. With a
+            ModulatedGaussian of bandwidth B, "rhcp" and "lhcp" keep an axial
+            ratio below 0.1 dB above about ``1.3 * B**2 * f0``. Default, at
+            ``freq_max / 2``: a GaussianPulse of bandwidth 0.8, or for complex
+            weights a ModulatedGaussian of bandwidth 0.5
         amplitude_kind : 'field' | 'current' | None
             Threaded through to every internal :meth:`add_source` call —
             see ``add_source`` for the semantics. ``None`` resolves to
@@ -690,69 +714,10 @@ class Simulation(
             to silence the warning.
         """
         _admit_declaration("Simulation.add_polarized_source", locals())
-        if waveform is None:
-            waveform = GaussianPulse(f0=self._freq_max / 2, bandwidth=0.8)
+        from rfx.sources.polarized import polarized_components
 
-        if isinstance(polarization, str):
-            if polarization in ("ex", "ey", "ez"):
-                self.add_source(position, polarization, waveform=waveform,
-                                amplitude_kind=amplitude_kind)
-                return self
-            pol_map = {
-                "circular": (1.0, 1j),
-                "rhcp": (1.0, 1j),
-                "lhcp": (1.0, -1j),
-                "slant45": (1.0, 1.0),
-            }
-            if polarization not in pol_map:
-                raise ValueError(f"Unknown polarization: {polarization!r}")
-            jones = pol_map[polarization]
-        else:
-            jones = tuple(polarization)
-
-        import numpy as _np
-        norm = _np.sqrt(abs(jones[0])**2 + abs(jones[1])**2)
-        if norm < 1e-30:
-            raise ValueError("Jones vector magnitude is zero")
-        jx, jy = jones[0] / norm, jones[1] / norm
-
-        if _np.isreal(jx) and _np.isreal(jy):
-            if abs(float(jx.real)) > 1e-10:
-                from rfx.sources.sources import GaussianPulse as GP
-                wx = GP(f0=waveform.f0, bandwidth=waveform.bandwidth,
-                        amplitude=waveform.amplitude * float(jx.real),
-                        cutoff=getattr(waveform, 'cutoff', 3.0))
-                self.add_source(position, "ex", waveform=wx,
-                                amplitude_kind=amplitude_kind)
-            if abs(float(jy.real)) > 1e-10:
-                from rfx.sources.sources import GaussianPulse as GP
-                wy = GP(f0=waveform.f0, bandwidth=waveform.bandwidth,
-                        amplitude=waveform.amplitude * float(jy.real),
-                        cutoff=getattr(waveform, 'cutoff', 3.0))
-                self.add_source(position, "ey", waveform=wy,
-                                amplitude_kind=amplitude_kind)
-        else:
-            from rfx.sources.sources import ModulatedGaussian as MG
-            if abs(jx) > 1e-10:
-                wx = MG(f0=waveform.f0, bandwidth=waveform.bandwidth,
-                        amplitude=waveform.amplitude * float(abs(jx)))
-                self.add_source(position, "ex", waveform=wx,
-                                amplitude_kind=amplitude_kind)
-            if abs(jy) > 1e-10:
-                import cmath
-                phase = cmath.phase(jy) - cmath.phase(jx) if abs(jx) > 1e-10 else 0
-                from rfx.sources.sources import CustomWaveform
-                import jax.numpy as _jnp
-                tau = 1.0 / (waveform.f0 * waveform.bandwidth * 3.14159)
-                t0 = 3.0 * tau
-                amp_y = waveform.amplitude * float(abs(jy))
-                def _ey_func(t):
-                    envelope = _jnp.exp(-((t - t0) / tau)**2)
-                    carrier = _jnp.cos(2.0 * _jnp.pi * waveform.f0 * t + float(phase))
-                    return amp_y * carrier * envelope
-                self.add_source(position, "ey", waveform=CustomWaveform(func=_ey_func),
-                                amplitude_kind=amplitude_kind)
-
+        for component, drive in polarized_components(polarization, waveform, self._freq_max / 2):
+            self.add_source(position, component, waveform=drive, amplitude_kind=amplitude_kind)
         return self
 
 
@@ -766,7 +731,7 @@ class Simulation(
         outer_radius: float = 2.055e-3,
         impedance: float = 50.0,
         waveform: Callable[[float], float] | Callable[[jax.Array], jax.Array] | None = None,
-        terminates: object = None,
+        terminates: object = None, freq_min: float | None = None, layout_tolerance: float = 1e-2,
     ) -> "Simulation":
         """Add an SMA-style coaxial probe port.
 
@@ -783,15 +748,14 @@ class Simulation(
         _admit_declaration("Simulation.add_coaxial_port", locals())
         if waveform is None:
             waveform = GaussianPulse(f0=self._freq_max / 2, bandwidth=0.8)
+        CoaxialPort.validate_layout(freq_min, self._freq_max, layout_tolerance)
         from rfx.geometry.port_termination import resolve_terminates
         terminated = resolve_terminates(
             self, terminates, port=f"add_coaxial_port at {position}")
 
         self._coaxial_ports.append(CoaxialPort(
-            position=position,
-            face=face,
-            pin_length=pin_length,
-            pin_radius=pin_radius,
+            position=position, face=face, freq_min=freq_min, layout_tolerance=layout_tolerance,
+            pin_length=pin_length, pin_radius=pin_radius,
             outer_radius=outer_radius,
             impedance=impedance,
             excitation=waveform,
@@ -942,7 +906,7 @@ class Simulation(
         changes the model rather than the thickness. Measured on an MSL thru at
         dx = 84.67 µm: one cell gives Re(Z0) = 44.1 Ω and two cells 41.9 Ω.
         Reproduce with
-        ``scripts/diagnostics/thin_conductor_cell_thickness_probe.py``.
+        the thin conductor cell thickness probe investigation.
 
         Note this pair does not *prove* the model change on its own. The
         ordering is the ordinary one (thicker → lower Z0) and the 2.25 Ω step
@@ -1831,6 +1795,27 @@ class Simulation(
         from rfx.measurement import register_plane
         return register_plane(self, axis, coordinate, component, freqs, n_freqs, name, region)
 
+    def add_energy_windows(self, name: str, windows: Sequence[tuple[int, int, Any]], loss: Sequence[str] = ()) -> "Simulation":
+        """Accumulate weighted stored energy and Ohmic loss in a single scan.
+
+        Each window is (start, stop, weights) with 0 <= start < stop <= n_steps.
+        Weights are a finite real vector of length stop - start, or None for
+        ones. Windows may overlap each other and the drive. In both run() and
+        forward(), energy_windows[name].stored holds one sum per window in
+        joules. Each loss[label] holds one row of Ex, Ey, Ez sums in watts.
+        Use a placed material name or thin_conductor[i] for the zero-based
+        index of a DC film in declaration order. Omit loss for energy alone.
+
+        W is sampled at nΔt using the two adjacent H half steps. P is sampled
+        at (n+1/2)Δt using E averaged across the step after source injection.
+        In a closed cavity with no drive in the window and all losses counted,
+        W^{stop} − W^{start} = −Δt·ΣP for unit weights. An absorbing boundary
+        also carries power out of the measured interior.
+        """
+        from rfx.measurement import declare_energy_windows
+        _admit_declaration("Simulation.add_energy_windows", locals())
+        return declare_energy_windows(self, name, windows, loss)
+
     def add_flux_monitor(
         self,
         *,
@@ -2099,6 +2084,8 @@ class Simulation(
             f"  solver={self._solver!r},\n"
             f")"
         )
+
+    port_terminal_readback = _port_terminal_readback
 
     auto = classmethod(simulation_auto)
 

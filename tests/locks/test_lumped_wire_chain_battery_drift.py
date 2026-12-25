@@ -34,7 +34,7 @@ LOCK_PROVENANCE = {
     "pinned_until": "2027-03-23",
 }
 FAMILY = "lumped / wire internal TEM coax"
-DRIVER = "scripts/diagnostics/lumped_wire_chain_battery_measure.py"
+DRIVER = "the original chain battery measurement"
 WIRE_XFAIL = pytest.mark.xfail(
     strict=True, raises=AssertionError,
     reason="#1614 wire load-plane reflection misses the bar on the 2*Zc and matched loads at 25 um; cause undetermined")

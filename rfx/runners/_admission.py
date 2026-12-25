@@ -24,36 +24,35 @@ own specific refusals, so those keep their
 messages and admission answers only for what they do not name. The lane
 checked is the lane that runs; unsupported multi-device sources are refused
 before any step.
+
+Owner-only magnetic-field writers supply the right Hx ghost consumed by NTFF.
 """
 
 from __future__ import annotations
 
-from rfx.errors import ConfigurationWarning, RfxRefusal, RfxUnsupported
-
 import functools
 import inspect
 import threading
+from collections.abc import Callable
 from dataclasses import fields, is_dataclass, replace
 from types import SimpleNamespace
-from typing import Callable
 
 import jax
 import numpy as np
 
 from rfx.core.jax_utils import is_tracer
+from rfx.errors import ConfigurationWarning, RfxRefusal, RfxUnsupported
+from rfx.runners._smoothing_admission import refuse_forward_smoothing  # noqa: F401
 
 Row = tuple[str, str]
 
-LANES = (
-    "run_uniform", "run_nonuniform", "run_subgridded",
-    "run_distributed", "run_distributed_nu", "fwd_distributed", "fwd_uniform", "fwd_nonuniform", "fwd_distributed_nu",
-)
+LANES = ("run_uniform", "run_nonuniform", "run_subgridded", "run_distributed", "run_distributed_nu",
+         "fwd_distributed", "fwd_uniform", "fwd_nonuniform", "fwd_distributed_nu")
 
 CALCULATORS = (
     "s_matrix_scan", "mixed_s_matrix", "topology_optimize",
     "waveguide_s_matrix", "coaxial_line_reflection", "coaxial_two_port",
-    "coax_msl_transition", "vmap_sweep_batched",
-    "material_fit",
+    "coax_msl_transition", "vmap_sweep_batched", "material_fit",
 )
 
 CALCULATOR_WORDS = {
@@ -80,12 +79,8 @@ LANE_WORDS = {
     "fwd_distributed_nu": "forward(distributed=True)",
 }
 
-_PEC_SIGMA = 1e6   # Simulation._PEC_SIGMA_THRESHOLD
+_PEC_SIGMA = 1e6
 
-# An owner-only H writer must supply the right Hx ghost consumed by NTFF.
-# Extend this inventory when admitting one (including a magnetic source or
-# lumped element); the adjacent admission tests require a collected invariant
-# witness for every name. Curl/CPML-H already update the ghost like its owner.
 SLAB_OWNER_ONLY_H_WRITERS = ("closed_box_tfsf",)
 
 
@@ -110,9 +105,8 @@ def slab_tfsf_refusal(entry) -> str | None:
     return kind
 
 
-# ----------------------------------------------------------------- helpers
 
-@functools.lru_cache(maxsize=None)
+@functools.cache
 def _defaults() -> dict:
     """The defaults of rfx's own ``Simulation`` constructor, read once. Not
     ``type(sim)``'s: a subclass may take ``**kwargs``."""
@@ -160,8 +154,11 @@ def _wire_lattice(sim):
     """The grid the lanes build, with the node axes and cell sizes the
     assembler classifies a wire against, or None when the mesh is traced."""
     from rfx.geometry.rasterize_grid import (
-        cell_sizes_from_nonuniform_grid, cell_sizes_from_uniform_grid,
-        coords_from_nonuniform_grid, coords_from_uniform_grid)
+        cell_sizes_from_nonuniform_grid,
+        cell_sizes_from_uniform_grid,
+        coords_from_nonuniform_grid,
+        coords_from_uniform_grid,
+    )
     grid = sim._build_realized_grid()
     if hasattr(grid, "dx_arr"):
         coords, sizes = coords_from_nonuniform_grid(grid), cell_sizes_from_nonuniform_grid(grid)
@@ -194,7 +191,7 @@ def _pec_kind(sim, shape, lattice) -> str:
     grid, axes, sizes = lattice
     solved = continued_conductor_shape(sim, grid, shape, unextendable=[])
     if getattr(solved, "points", None) is None or getattr(solved, "radius", None) is None:
-        return "pec_volume"   # continued into a shape the assembler takes as a volume
+        return "pec_volume"
     filament = wire_filament_nodes(solved.points, solved.radius, axes, sizes, grid=grid)
     return "pec_wire" if filament is not None else "pec_volume"
 
@@ -229,8 +226,13 @@ def _soft(port) -> bool:
     return is_soft_source(port)
 
 
+def _declared_drive_groups(sim):
+    from rfx._declarations import drive_groups
+    return dict(drive_groups(sim, include_passive=True))
+
+
 def _ports(sim, *, extent: bool | None = None, excite: bool | None = None):
-    return [p for p in sim._ports if not _soft(p)
+    return [p for p in _declared_drive_groups(sim)["_ports"] if not _soft(p)
             and (extent is None or (p.extent is not None) == extent)
             and (excite is None or bool(p.excite) == excite)]
 
@@ -265,8 +267,11 @@ def _guarded_lid(sim, grid) -> bool:
     if refinement is None or sim._uses_nonuniform_mesh:
         return False
     from rfx.subgridding.validation import (
-        _guarded_boundary_production_allowed, _one_sided_physical_z_boundary,
-        _slab_overlaps_absorber, build_subgrid_region)
+        _guarded_boundary_production_allowed,
+        _one_sided_physical_z_boundary,
+        _slab_overlaps_absorber,
+        build_subgrid_region,
+    )
     grid = sim._build_grid() if grid is None else grid
     region = build_subgrid_region(sim, grid)
     if region is None:
@@ -277,8 +282,6 @@ def _guarded_lid(sim, grid) -> bool:
             and not _slab_overlaps_absorber(sim, region, grid))
 
 
-# Inputs that production subgrid validation refuses and 'research'/'off'
-# run with the input dropped.
 _RELAXED_DROPS = (("_materials", "debye"), ("_materials", "lorentz"),
                   ("_materials", "drude"), ("_materials", "kerr"),
                   ("_lumped_rlc", "R"), ("_lumped_rlc", "series_RL"))
@@ -297,10 +300,8 @@ def _s_matrix_ports(sim) -> bool:
     return bool(_ports(sim, extent=False)) or len(_ports(sim, extent=True)) >= 2
 
 
-# --------------------------------------------------------------- detectors
 
 DETECTORS: dict[Row, Callable] = {
-    # settings: a value other than the constructor's default
     ("_freq_max", ""): lambda sim: True,
     ("_domain", ""): lambda sim: True,
     ("_dx", ""): _setting("_dx", "dx"),
@@ -311,7 +312,6 @@ DETECTORS: dict[Row, Callable] = {
     ("_solver", ""): _setting("_solver", "solver"),
     ("_stencil_order", ""): _setting("_stencil_order", "stencil_order"),
     ("_mode", ""): _setting("_mode", "mode"),
-    # materials the geometry places
     ("_materials", "eps"): lambda sim: any(_differs(m.eps_r, 1.0) for m in _placed(sim)),
     ("_materials", "sigma"): lambda sim: any(_differs(m.sigma, 0.0) for m in _placed(sim)),
     ("_materials", "mu"): lambda sim: any(_differs(m.mu_r, 1.0) for m in _placed(sim)),
@@ -321,7 +321,6 @@ DETECTORS: dict[Row, Callable] = {
     ("_materials", "drude"): lambda sim: any(
         _lorentz_like(p, drude=True) for m in _placed(sim) for p in (m.lorentz_poles or ())),
     ("_materials", "kerr"): lambda sim: any(_differs(m.chi3, 0.0) for m in _placed(sim)),
-    # PEC geometry
     ("_geometry", "pec_volume"): _pec("pec_volume"),
     ("_geometry", "pec_sheet"): _pec("pec_sheet"),
     ("_geometry", "pec_wire"): _pec("pec_wire"),
@@ -332,30 +331,28 @@ DETECTORS: dict[Row, Callable] = {
     ("_thin_conductors", "surface_impedance"): lambda sim: any(
         _thin(c) == "surface_impedance" for c in sim._thin_conductors),
     ("_pinned_sheets", "pec_sheet"): lambda sim: bool(sim._pinned_sheets),
-    # ports and sources
-    ("_ports", "source"): lambda sim: any(_soft(p) for p in sim._ports),
+    ("_ports", "source"): lambda sim: any(_soft(p) for p in _declared_drive_groups(sim)["_ports"]),
     ("_ports", "amplitude_kind"): lambda sim: any(
-        _soft(p) and p.amplitude_kind == "current" for p in sim._ports),
+        _soft(p) and p.amplitude_kind == "current" for p in _declared_drive_groups(sim)["_ports"]),
     ("_ports", "lumped_port"): lambda sim: bool(_ports(sim, extent=False, excite=True)),
     ("_ports", "passive_port"): lambda sim: bool(_ports(sim, excite=False)),
     ("_ports", "wire_port"): lambda sim: bool(_ports(sim, extent=True)),
-    ("_msl_ports", "msl_port"): lambda sim: bool(sim._msl_ports),
-    ("_waveguide_ports", "waveguide_port"): lambda sim: bool(sim._waveguide_ports),
+    ("_msl_ports", "msl_port"): lambda sim: bool(_declared_drive_groups(sim)["_msl_ports"]),
+    ("_waveguide_ports", "waveguide_port"): lambda sim: bool(_declared_drive_groups(sim)["_waveguide_ports"]),
     ("_waveguide_ports", "n_modes"): lambda sim: any(
-        p.n_modes > 1 for p in sim._waveguide_ports),
-    ("_coaxial_ports", "coax_port"): lambda sim: bool(sim._coaxial_ports),
-    ("_floquet_ports", "floquet_port"): lambda sim: bool(sim._floquet_ports),
+        p.n_modes > 1 for p in _declared_drive_groups(sim)["_waveguide_ports"]),
+    ("_coaxial_ports", "coax_port"): lambda sim: bool(_declared_drive_groups(sim)["_coaxial_ports"]),
+    ("_floquet_ports", "floquet_port"): lambda sim: bool(_declared_drive_groups(sim)["_floquet_ports"]),
     ("_floquet_ports", "scan_angle"): lambda sim: any(
-        _differs(p.scan_theta, 0.0) for p in sim._floquet_ports),
+        _differs(p.scan_theta, 0.0) for p in _declared_drive_groups(sim)["_floquet_ports"]),
     ("_lumped_rlc", "R"): lambda sim: any(
         not _series_with_inductor(e) for e in sim._lumped_rlc),
     ("_lumped_rlc", "series_RL"): lambda sim: any(
         _series_with_inductor(e) for e in sim._lumped_rlc),
-    ("_tfsf", "plane_wave"): lambda sim: sim._tfsf is not None and not sim._tfsf.closed_box,
-    ("_tfsf", "closed_box"): lambda sim: sim._tfsf is not None and sim._tfsf.closed_box,
+    ("_tfsf", "plane_wave"): lambda sim: bool(_declared_drive_groups(sim)["_tfsf"]) and not sim._tfsf.closed_box,
+    ("_tfsf", "closed_box"): lambda sim: bool(_declared_drive_groups(sim)["_tfsf"]) and sim._tfsf.closed_box,
     ("_refinement", "slab"): lambda sim: sim._refinement is not None,
     ("_refinement", "relaxed_validation"): _relaxed_validation,
-    # boundaries
     ("_boundary", "cpml"): lambda sim: sim._boundary == "cpml" and _absorber(sim),
     ("_boundary", "upml"): lambda sim: sim._boundary == "upml" and _absorber(sim),
     ("_pec_faces", "pec_face"): lambda sim: bool(sim._pec_faces) and _absorber(sim),
@@ -369,19 +366,17 @@ DETECTORS: dict[Row, Callable] = {
     ("_cpml_kappa_max", "kappa"): lambda sim: _absorber(sim) and _differs(
         sim._cpml_kappa_max, _defaults()["cpml_kappa_max"]),
     ("_interface_eps", "dual_average"): _setting("_interface_eps", "interface_eps"),
-    # mesh profiles, as declared
     ("_dx_profile", "graded"): lambda sim: sim._dx_profile is not None,
     ("_dy_profile", "graded"): lambda sim: sim._dy_profile is not None,
     ("_dz_profile", "graded"): lambda sim: sim._dz_profile is not None,
-    # observers
     ("_probes", "probe"): lambda sim: bool(sim._probes),
     ("_dft_planes", "dft_plane"): lambda sim: bool(sim._dft_planes),
+    ("_energy_windows", "energy"): lambda sim: bool(getattr(sim, "_energy_windows", ())),
     ("_flux_monitors", "flux"): lambda sim: bool(sim._flux_monitors),
     ("_ntff", "ntff_box"): lambda sim: sim._ntff is not None,
     ("_current_moments", "block_moments"): lambda sim: sim._current_moments is not None,
 }
 
-# What the error message calls each input.
 ROW_WORDS: dict[Row, str] = {
     ("_freq_max", ""): "freq_max",
     ("_domain", ""): "the domain",
@@ -442,24 +437,21 @@ ROW_WORDS: dict[Row, str] = {
     ("_dz_profile", "graded"): "a dz_profile (graded z mesh)",
     ("_probes", "probe"): "a point probe",
     ("_dft_planes", "dft_plane"): "a DFT plane probe",
+    ("_energy_windows", "energy"): "energy_windows",
     ("_flux_monitors", "flux"): "a flux monitor",
     ("_ntff", "ntff_box"): "an NTFF box",
     ("_current_moments", "block_moments"): "a current-moment monitor",
 }
 
 
-# ------------------------------------------------------------------ admits
-# Per input row, the lanes that admit it: those whose cell in the table is
-# ``carries`` or ``ignorable``. ADMITS below is the same list read by lane.
 
 _DISTRIBUTED_NU = frozenset({"run_distributed_nu", "fwd_distributed_nu"})
 _ALL = frozenset(LANES)
 _OTHER_RUNNERS = _ALL - _DISTRIBUTED_NU
 _GRADED = frozenset({"run_nonuniform", "fwd_nonuniform"}) | _DISTRIBUTED_NU
 _UNIFORM_YEE = frozenset({"run_uniform", "fwd_uniform"})
-_MESH_PINNED = _GRADED   # the lanes a dx/dy/dz profile reaches
+_MESH_PINNED = _GRADED
 _NO_SHEETS = _OTHER_RUNNERS - {"run_subgridded", "run_distributed"}
-# PEC edges are carried by both graded entries and uniform distributed runs.
 _PEC_EDGES = _NO_SHEETS | {"run_distributed"} | _DISTRIBUTED_NU
 
 _ADMITTED_ON: dict[Row, frozenset] = {
@@ -494,8 +486,6 @@ _ADMITTED_ON: dict[Row, frozenset] = {
     ("_ports", "wire_port"): _OTHER_RUNNERS,
     ("_msl_ports", "msl_port"): _NO_SHEETS | {"run_distributed"},
     ("_waveguide_ports", "waveguide_port"): _NO_SHEETS - {"fwd_distributed"},
-    # One configuration per port is all the single-run assembly takes; the
-    # per-mode list is driven only by compute_waveguide_s_matrix().
     ("_waveguide_ports", "n_modes"): frozenset(),
     ("_coaxial_ports", "coax_port"): frozenset({"run_uniform", "fwd_uniform"}),
     ("_floquet_ports", "floquet_port"): _UNIFORM_YEE,
@@ -522,17 +512,14 @@ _ADMITTED_ON: dict[Row, frozenset] = {
     ("_dz_profile", "graded"): _MESH_PINNED - _DISTRIBUTED_NU,
     ("_probes", "probe"): _OTHER_RUNNERS,
     ("_dft_planes", "dft_plane"): _NO_SHEETS | {"run_distributed"},
-    ("_flux_monitors", "flux"): frozenset({"run_uniform", "run_nonuniform", "fwd_uniform",
-                                          "fwd_nonuniform", "run_distributed"}),
-    ("_ntff", "ntff_box"): _OTHER_RUNNERS - {"run_subgridded"},  # Its x and y faces are always PEC (only a z lid may absorb).
+    ("_energy_windows", "energy"): _NO_SHEETS | (frozenset(CALCULATORS) - {"topology_optimize"}),
+    ("_flux_monitors", "flux"): _NO_SHEETS | {"run_distributed"},
+    ("_ntff", "ntff_box"): _OTHER_RUNNERS - {"run_subgridded"},
     ("_current_moments", "block_moments"): _NO_SHEETS | {"run_distributed"},
 }
 
-# Both public entries use distributed_nu.run_nonuniform_distributed_pec.
-# Define that runner's carried rows once; neither entry inherits uniform v2.
 _DISTRIBUTED_NU_ROWS = frozenset({
     ("_msl_ports", "msl_port"),
-    # Both graded entries carry folded R and stateful series RL elements.
     ('_lumped_rlc', 'R'),
     ('_lumped_rlc', 'series_RL'),
     ('_dft_planes', 'dft_plane'),
@@ -575,14 +562,8 @@ for _row in _DISTRIBUTED_NU_ROWS:
     _ADMITTED_ON[_row] = _ADMITTED_ON[_row] | _DISTRIBUTED_NU
 
 
-# Calculator memberships are independent of every shared lane set. A new
-# lane capability therefore never silently expands a calculator's contract.
-# waveguide_s_matrix drops NTFF with the warning; material_fit drops it
-# without a warning (pre-existing behaviour, reported for its owner).
 NTFF_UNFORMED_LANES = frozenset({"waveguide_s_matrix", "material_fit"})
 
-# The waveguide extractor assembles these materials and PEC operators and
-# passes them to its device scans; its graded branch uses run_nonuniform_path.
 for _row in (
     ("_freq_max", ""), ("_domain", ""), ("_dx", ""),
     ("_precision", ""), ("_mode", ""),
@@ -597,7 +578,6 @@ for _row in (
     ("_boundary_spec", "absorbing_lid"),
     ("_cpml_layers", "layers"), ("_cpml_kappa_max", "kappa"),
     ("_dx_profile", "graded"), ("_dy_profile", "graded"), ("_dz_profile", "graded"),
-    # Preserve observer handling: the calculator warns for NTFF.
     ("_probes", "probe"), ("_dft_planes", "dft_plane"),
     ("_flux_monitors", "flux"), ("_ntff", "ntff_box"),
     ("_current_moments", "block_moments"),
@@ -605,7 +585,6 @@ for _row in (
     _ADMITTED_ON[_row] = _ADMITTED_ON[_row] | {"waveguide_s_matrix"}
 
 
-# Explicit memberships for calculators that assemble or step their own model.
 _CALCULATOR_ROWS = {
     's_matrix_scan': (
         ('_freq_max', ''),
@@ -649,11 +628,9 @@ _CALCULATOR_ROWS = {
         ('_periodic_axes', 'periodic'),
         ('_cpml_layers', 'layers'),
         ('_cpml_kappa_max', 'kappa'),
-        ('_probes', 'probe'),
-        ('_dft_planes', 'dft_plane'),
-        ('_flux_monitors', 'flux'),
-        ('_ntff', 'ntff_box'),
-        ('_current_moments', 'block_moments'),
+        ('_dx_profile', 'graded'), ('_dy_profile', 'graded'), ('_dz_profile', 'graded'),
+        ('_probes', 'probe'), ('_dft_planes', 'dft_plane'), ('_flux_monitors', 'flux'),
+        ('_ntff', 'ntff_box'), ('_current_moments', 'block_moments'),
     ),
     'mixed_s_matrix': (
         ('_freq_max', ''),
@@ -842,7 +819,6 @@ for _calculator, _rows in _CALCULATOR_ROWS.items():
     for _row in _rows:
         _ADMITTED_ON[_row] = _ADMITTED_ON[_row] | {_calculator}
 
-# Canonical normal-incidence rows use the runner's own refusal classification.
 for _kind in ("plane_wave", "closed_box"):
     _entry = SimpleNamespace(closed_box=_kind == "closed_box", angle_deg=0.,
                              theta_deg=0., phi_deg=0., face_record=None)
@@ -850,7 +826,6 @@ for _kind in ("plane_wave", "closed_box"):
         _row = ("_tfsf", _kind)
         _ADMITTED_ON[_row] = _ADMITTED_ON[_row] | {"run_distributed"}
 
-# Both uniform distributed entries reach the same runner and admission.
 for _row, _lanes in _ADMITTED_ON.items():
     _ADMITTED_ON[_row] = (_lanes - {"fwd_distributed"}) | (
         {"fwd_distributed"} if "run_distributed" in _lanes else set())
@@ -861,19 +836,23 @@ ADMITS: dict[str, frozenset] = {
 }
 
 
-# The call decides whether a declared conformal model requests an S-matrix.
-# Explicit staircase overrides and models without PEC ask for no conformal
-# operands. The floor rule remains confined to its existing run lanes.
 FLOOR_VALUE = "cut_cell_floor"
-# Run-level operand declaration: uniform Yee device and waveguide reference scans.
 FLOOR_LANES = frozenset({"run_uniform", "waveguide_s_matrix"})
 
 
 def admit_conformal_floor(sim, lane, conformal=None, *, smoothing=False, grid=None):
     """Keep a uniform pin and its operand declaration together on every entry."""
     floor = conformal == FLOOR_VALUE
-    uniform_pin = not sim._uses_nonuniform_mesh and sim._dt_pin is not None
-    if floor and (lane not in FLOOR_LANES or sim._uses_nonuniform_mesh
+    if grid is not None:
+        from rfx.model.graded_grid import NonUniformGrid
+        graded = isinstance(grid, NonUniformGrid)
+    else:
+        mesh = sim.__dict__.get("_frozen_mesh") or sim._declared_mesh
+        graded = (any(mesh[name] is not None for name in
+                      ("_dx_profile", "_dy_profile", "_dz_profile"))
+                  if mesh["_dx"] is not None else sim._uses_nonuniform_mesh)
+    uniform_pin = not graded and sim._dt_pin is not None
+    if floor and (lane not in FLOOR_LANES or graded
                   or sim._solver != "yee" or sim._refinement is not None
                   or smoothing in ("kottke_pec", "full_tensor") or sim._stencil_order != 2):
         raise RfxUnsupported(
@@ -895,12 +874,6 @@ def admit_conformal_floor(sim, lane, conformal=None, *, smoothing=False, grid=No
 
 
 def resolve_run_conformal(sim, conformal_pec, devices, smoothing):
-    # ---- Stage 1 conformal PEC auto-routing ----
-    # When the user passes ``conformal_pec=None`` (default), derive
-    # it from ``BoundarySpec.conformal_faces()``: any axis declared
-    # ``Boundary(conformal=True)`` flips conformal_pec on. Explicit
-    # True/False from the caller is preserved as a power-user
-    # override (e.g. for A/B regression diagnosis).
     if conformal_pec is None:
         conformal_pec = bool(sim._boundary_spec.conformal_faces())
     lane = ("run_distributed" if devices is not None and len(devices) > 1 else
@@ -928,16 +901,8 @@ CALL_GATES: dict[Row, Callable] = {
 }
 
 
-# Rows a lane admits for some declarations only, decided by that lane's own
-# check. The subgridded lane's production validation accepts one absorbing z
-# face, a lid opposite the PEC z face its refined slab touches, with closed
-# PEC x/y faces; there the lane reads a CPML absorber, its thickness and
-# kappa_max. Every validation mode gets exactly that
-# envelope: 'research' and 'off' do not widen it. A UPML lid is not gated: the
-# lane runs CPML in its place, bit for bit (measured), so it stays refused.
 
 
-# tests/contracts/path_disposition.py lists the same gates as LANE_GATES.
 _LID_ROWS = (("_boundary", "cpml"), ("_pec_faces", "pec_face"),
              ("_cpml_layers", "layers"), ("_cpml_kappa_max", "kappa"))
 
@@ -962,7 +927,7 @@ def _coax_grid_condition(sim, grid, args):
         return True
     pads = tuple(getattr(grid, f'pad_{axis}_{side}') for axis in 'xyz' for side in ('lo', 'hi'))
     try:
-        coax_port_layout(grid, sim._coaxial_ports[0], absorber_pads=pads, ntff=sim._ntff)
+        coax_port_layout(grid, sim._coaxial_ports[0], absorber_pads=pads, ntff=sim._ntff, freq_max=sim._freq_max)
     except RfxUnsupported as error:
         return str(error)
     return True
@@ -995,9 +960,9 @@ LANE_GATES: dict[str, dict[Row, Callable | dict]] = {
                 for a in 'xyz')),
         'no TF/SF': lambda sim, grid, args: sim._tfsf is None,
         'exactly one coax port': lambda sim, grid, args: len(sim._coaxial_ports) == 1,
-        "face='top' or 'bottom'": lambda sim, grid, args: all(p.face in ('top', 'bottom') for p in sim._coaxial_ports),
+        "face='top' or 'bottom'": lambda sim, grid, args: all(p.face in ('top', 'bottom') for p in _declared_drive_groups(sim)["_coaxial_ports"]),
         'no other S-port family': lambda sim, grid, args: not (
-            sim._msl_ports or sim._waveguide_ports or sim._floquet_ports or any(p.impedance > 0 for p in sim._ports)),
+            sim._msl_ports or sim._waveguide_ports or sim._floquet_ports or any(p.impedance > 0 for p in _declared_drive_groups(sim)["_ports"])),
         'no conformal_pec': lambda sim, grid, args: not (args.get('conformal_pec') or sim._boundary_spec.conformal_faces()),
         'no subpixel_smoothing': lambda sim, grid, args: not args.get('subpixel_smoothing'),
         'no eps_override': lambda sim, grid, args: args.get('eps_override') is None,
@@ -1017,7 +982,6 @@ LANE_GATES: dict[str, dict[Row, Callable | dict]] = {
 }
 
 
-# ---------------------------------------------------------------- admission
 
 def active(sim, run_args=None) -> list[Row]:
     """The input rows this declaration switches on, in table order, for a
@@ -1050,8 +1014,6 @@ def refused(sim, lane: str, run_args=None, grid=None) -> list[Row]:
     return out
 
 
-# The rows that choose the lane: each is admitted only by its own family, so
-# a lane that carries everything else is still named as an alternative.
 LANE_SELECTORS = frozenset({("_solver", ""), ("_dx_profile", "graded"), ("_dy_profile", "graded"),
                             ("_dz_profile", "graded"), ("_refinement", "slab"), ("_dt_pin", ""),
                             ("_dt_min_cell", "")})
@@ -1074,7 +1036,6 @@ def message(lane: str, rows, sim, run_args=None, grid=None) -> str:
     if lane == "run_subgridded" and ("_refinement", "slab") in rows:
         from rfx.subgridding._notice import SUBGRID_NOTICE
         return SUBGRID_NOTICE
-    # Both conformal rows describe one input; display its more specific refusal.
     message_rows = [row for row in rows if row != ("_boundary_spec", "conformal")
                     or ("_boundary_spec", "conformal_s_matrix") not in rows]
     if lane in CALCULATORS:
@@ -1087,8 +1048,6 @@ def message(lane: str, rows, sim, run_args=None, grid=None) -> str:
             if sim._uses_nonuniform_mesh:
                 lines.append("  - subgridding on a non-uniform mesh is not supported.")
         if lane == "material_fit":
-            # Keep input names and remedies in the refusal; admission membership owns
-            # the decision.
             names = {
                 ("_ports", "wire_port"): "add_port(..., extent=...) (wire port)",
                 ("_ports", "source"): "add_source() (plain source)",
@@ -1124,8 +1083,6 @@ def message(lane: str, rows, sim, run_args=None, grid=None) -> str:
                 + "\nUse run() / forward() on a model those paths support.")
     lines = [f"  - {ROW_WORDS[row]} is not carried by the {LANE_WORDS[lane]} lane."
              for row in message_rows]
-    # The subgridded lane is unstable and unverified: it is not
-    # offered as a carrier unless the model already opts in to it.
     carriers = [LANE_WORDS[other] for other in LANES if other != lane
                 and (other != "run_subgridded" or _subgrid_opted_in(sim))
                 and not set(refused(sim, other, run_args)) - LANE_SELECTORS]
@@ -1212,8 +1169,6 @@ def refuse_slab_tfsf(entry, lane="uniform multi-device"):
         raise RfxUnsupported(f"{kind} is not supported on {lane}; use one device")
 
 
-#: Closed-box TF/SF validation covers three seams, a padded last slab, a box face
-#: on a seam, probe and far-field parity, and PEC sphere backscatter vs Mie.
 SLAB_TFSF_MAX_DEVICES = 4
 
 
@@ -1268,8 +1223,27 @@ def admit_coax_declaration(sim, entry, args):
         raise RfxUnsupported(f'{lane}: {ROW_WORDS[row]} requires {failure}')
 
 
+def _refuse_ntff_traced_lane(sim, *, distributed=False):
+    """Only the single-device graded face-centre solve carries mesh tangents."""
+    profiles = (sim._dx_profile, sim._dy_profile, sim._dz_profile)
+    if (sim._ntff is not None and (distributed or sim._refinement is not None)
+            and any(is_tracer(x) for x in jax.tree_util.tree_leaves(profiles))):
+        from rfx._traced_refusal import TracedStructureRefusal
+        raise TracedStructureRefusal('ntff:traced-graded-axis: traced NTFF requires one device without subgridding')
+
+
 def admit_forward_entry(sim, args) -> None:
     """Keep the forward entry checks while admitting the coax model lanes."""
+    from rfx.snapshots import validate_snapshot_spec
+    snapshot = args.get('snapshot')
+    if snapshot is not None:
+        validate_snapshot_spec(snapshot, args.get('n_steps'))
+        if args.get('gradient') == 'adjoint':
+            raise NotImplementedError("SnapshotSpec.start_step recording does not support gradient='adjoint'")
+        if args.get('ringdown') is not None:
+            raise NotImplementedError("SnapshotSpec.start_step recording does not support forward(ringdown=...)")
+    _refuse_ntff_traced_lane(sim, distributed=bool(args.get('distributed'))
+                            or len(args.get('devices') or ()) > 1)
     refuse_forward_reference_planes(sim)
     admit_conformal_floor(sim, "fwd_uniform")
 
@@ -1284,12 +1258,10 @@ def admit(sim, lane: str, *, run_args=None, grid=None, diagnostics=None) -> None
         from rfx.materials.pole_map import refuse_maps
         refuse_maps([p for m in _placed(sim) for p in (m.lorentz_poles or ())], lane)
     if sim._precision == "float64":
-        # UPML replaces the whole-grid update with float32 arithmetic.
         if sim._boundary == "upml":
             raise RfxUnsupported(
                 "precision='float64' with UPML would compute a float32 UPML update. "
                 "Declare precision='float32' or use boundary='cpml' for float64.")
-        # Oblique Bloch steps complex64 fields; Method B remains real-valued.
         from rfx.sources.tfsf import is_oblique
         tfsf = sim._tfsf
         if tfsf is not None and is_oblique(tfsf.angle_deg) and tfsf.method == "bloch":
@@ -1361,7 +1333,7 @@ def default_run_forms_s(sim, *, devices=None):
         return not sim._uses_nonuniform_mesh and sim._refinement is None and (devices is None or len(devices) == 1)
     ports = [p for p in sim._ports if p.is_port]
     if (not ports or sim._refinement is not None
-            or any(p.is_soft_source for p in sim._ports)):
+            or any(p.is_soft_source for p in _declared_drive_groups(sim)["_ports"])):
         return False
     if devices is not None and len(devices) > 1:
         if sim._uses_nonuniform_mesh and any(not p.excite for p in ports):
@@ -1390,7 +1362,7 @@ def s_drive_inventory(sim):
 
 def refuse_foreign_s_drives(sim):
     """A non-impedance drive fires in every column of a lumped/wire scan."""
-    if not any(p.is_port for p in sim._ports):
+    if not any(p.is_port for p in _declared_drive_groups(sim)["_ports"]):
         return
     foreign = [(kind, label) for kind, label in s_drive_inventory(sim)
                if kind not in {"lumped", "wire"}]
@@ -1405,7 +1377,6 @@ def refuse_foreign_s_drives(sim):
 
 def require_isolated_s_drive(sim, *, implicit=False, fields_only=False):
     """Admit S from one record, or omit implicit S when drives are mixed."""
-    # Keep the driven-waveguide refusal ahead of the drive inventory check.
     from rfx.measurement.waveguide_power import driven_waveguide_indices
 
     driven = driven_waveguide_indices(sim._waveguide_ports)
@@ -1416,7 +1387,7 @@ def require_isolated_s_drive(sim, *, implicit=False, fields_only=False):
             f"driven ports: {names}. Set amplitude 0.0 on all but one, or use "
             "compute_waveguide_s_matrix() for the full matrix, with every port's amplitude nonzero."
         )
-    if not sim._waveguide_ports and not any(p.is_port for p in sim._ports):
+    if not sim._waveguide_ports and not any(p.is_port for p in _declared_drive_groups(sim)["_ports"]):
         return True
     excited = s_drive_inventory(sim)
     family = {"waveguide"} if sim._waveguide_ports else {"lumped", "wire"}
@@ -1451,7 +1422,7 @@ def graded_lumped_default_s(sim):
     """
     ports = [p for p in sim._ports if p.is_port]
     if (not ports or any(p.extent is not None for p in ports)
-            or any(p.is_soft_source for p in sim._ports) or sim._periodic_axes
+            or any(p.is_soft_source for p in _declared_drive_groups(sim)["_ports"]) or sim._periodic_axes
             or not any(p.excite for p in ports)):
         return False
     isolated = require_isolated_s_drive(sim, implicit=True)
@@ -1471,11 +1442,14 @@ def refuse_plain_sources_s_matrix(sim, *, main_record=False, implicit=False):
     """
     ports = [p for p in sim._ports if p.is_port]
     if main_record and ports:
-        from rfx.measurement.port_s_contract import record_ports, require_driven_record_s
+        from rfx.measurement.port_s_contract import (
+            record_ports,
+            require_driven_record_s,
+        )
         if not require_driven_record_s(
                 (p.excite for p in record_ports(sim, default=implicit)), implicit=implicit):
             return False
-    if not ports or not any(p.is_soft_source for p in sim._ports):
+    if not ports or not any(p.is_soft_source for p in _declared_drive_groups(sim)["_ports"]):
         return True
     reason = (
         "Lumped/wire S-matrix requests do not support plain sources / "
@@ -1496,9 +1470,6 @@ def resolve_plain_source_s_request(sim, compute_s_params, *, requested, devices=
     """run()'s S request after the plain-source rule: an explicit request with a
     plain source or 0-ohm port is refused; the default request warns and
     resolves to False (fields, S=None), as graded run() does."""
-    # Subgridded runs opt into S explicitly; uniform/graded runs resolve
-    # None from lumped/wire ports, graded lumped ports only when one is driven.
-    # Passive single-wire main records warn and keep raw spectra with S disabled.
     default_requested = (
         compute_s_params is None
         and sim._refinement is None
@@ -1510,13 +1481,11 @@ def resolve_plain_source_s_request(sim, compute_s_params, *, requested, devices=
     if compute_s_params is False or not (requested or default_requested):
         return compute_s_params
     _one_device = devices is None or len(devices) <= 1
-    # S read from the main run's own record: the single-wire fast path on
-    # either mesh (no scan, _s_matrix_ports False).
     _main_record = (
         _one_device and sim._refinement is None
         and not _s_matrix_ports(sim))
     if (not _one_device and sim._uses_nonuniform_mesh
-            and any(p.is_port and not getattr(p, "excite", True) for p in sim._ports)):
+            and any(p.is_port and not getattr(p, "excite", True) for p in _declared_drive_groups(sim)["_ports"])):
         reason = ("A passive port's S column needs a drive of its own: graded run() drives each "
                   "port in turn on one device; on several devices it reads S from one record. ")
         if compute_s_params is None and not requested:
@@ -1532,15 +1501,15 @@ def resolve_plain_source_s_request(sim, compute_s_params, *, requested, devices=
 
 
 _S_REQUEST_FAMILIES = (
-    ("_coaxial_ports", "add_coaxial_port(...): S11 on uniform single-device run() and forward(); "
-     "the coaxial line calculators remain available"),
-    ("_msl_ports", "add_msl_port(...): MSL ports use compute_msl_s_matrix(); "
-     "run(compute_s_params=True) does not include MSL ports in Result.s_params"),
-    ("_waveguide_ports", "add_waveguide_port(...) uses compute_waveguide_s_matrix() "
+    ("_coaxial_ports", ("add_coaxial_port(...): S11 on uniform single-device run() and forward(); "
+     "the coaxial line calculators remain available")),
+    ("_msl_ports", ("add_msl_port(...): MSL ports use compute_msl_s_matrix(); "
+     "run(compute_s_params=True) does not include MSL ports in Result.s_params")),
+    ("_waveguide_ports", ("add_waveguide_port(...) uses compute_waveguide_s_matrix() "
      "for the full S-matrix; run() may return per-port result.waveguide_sparams "
-     "but not Result.s_params"),
-    ("_floquet_ports", "add_floquet_port(...): Floquet ports are experimental and "
-     "have no forward S11 path or claims-bearing run(compute_s_params=True) S-matrix path"),
+     "but not Result.s_params")),
+    ("_floquet_ports", ("add_floquet_port(...): Floquet ports are experimental and "
+     "have no forward S11 path or claims-bearing run(compute_s_params=True) S-matrix path")),
     ("_tfsf", "add_tfsf_source(...): TFSF is a plane-wave source, not a port"),
 )
 
@@ -1581,12 +1550,10 @@ def admit_s_request(sim, caller, *, details=()):
 def admit_forward_s_matrix(sim):
     """Check explicit forward S requests before dispatch or stepping."""
     from rfx.preflight._msl_probe_rules import admit_msl_auto_probes
-    # MSL automatic probe counts from the full declaration.
     admit_msl_auto_probes(sim)
     from rfx.measurement import admit_waveguide_entries
     admit_waveguide_entries(sim)
     refuse_plain_sources_s_matrix(sim, main_record=True)
-    # forward(port_s11_freqs=) forms S11 only for add_port ports; the following family check refuses every other declared family.
     if not _s_request_family_messages(sim):
         require_isolated_s_drive(sim)
 
@@ -1595,13 +1562,12 @@ def admit_run_s_matrix(sim, *, compute_s_params=None, conformal_pec=None,
                        distributed=False, subpixel_smoothing=False):
     """Check the requested scan extraction before run() starts its field solve."""
     uses_scan = (False if distributed and sim._uses_nonuniform_mesh else
-                 any(p.is_port for p in sim._ports) if distributed else _s_matrix_ports(sim))
+                 any(p.is_port for p in _declared_drive_groups(sim)["_ports"]) if distributed else _s_matrix_ports(sim))
     if compute_s_params is not False:
-        # Without the scan, S is read from the main run's own record.
         refuse_plain_sources_s_matrix(sim, main_record=not uses_scan)
         if uses_scan:
             refuse_foreign_s_drives(sim)
-        elif any(p.is_port for p in sim._ports):
+        elif any(p.is_port for p in _declared_drive_groups(sim)["_ports"]):
             require_isolated_s_drive(sim)
     if compute_s_params is False or not uses_scan:
         return
@@ -1631,9 +1597,9 @@ def _under_external_jax_transform() -> bool:
     try:
         from jax.extend.core import get_opaque_trace_state
     except ImportError:
-        try:  # JAX 0.6 export layout.
+        try:
             from jax.core import get_opaque_trace_state
-        except ImportError:  # The JAX 0.4.20 export layout.
+        except ImportError:
             from jax.core import trace_state_clean
             return not trace_state_clean()
     return get_opaque_trace_state() != _eager_trace_state(get_opaque_trace_state)
@@ -1728,6 +1694,7 @@ def guard_shape_tangents(sim, conformal=None):
 
 def admit_traced_run(sim, until_decay=None, decay_max_steps=None, radiated_flux_box=None, conformal=None):
     """Refuse an unused flux stop and preserve source/shape fences before dispatch."""
+    _refuse_ntff_traced_lane(sim)
     from rfx.measurement.decay import refuse_radiated_flux_stop
     refuse_radiated_flux_stop(radiated_flux_box, until_decay, sim._boundary)
     _refuse_transformed_extended_tfsf(sim._tfsf, until_decay, decay_max_steps)
@@ -1749,7 +1716,6 @@ def refuse_smoothing_overrides(*, subpixel_smoothing, eps_override=None,
             "they supply a second inverse-permittivity operator.")
 
 
-from rfx.runners._smoothing_admission import refuse_forward_smoothing
 
 
 def _refuse_conformal_boundary(self, path_name: str, *, entry: str,
@@ -1809,15 +1775,6 @@ def _reject_upml_on_nonuniform(self, lane: str) -> None:
     )
 
 
-# ---------------------------------------------------------------------------
-# Pre-move ``__qualname__``, restored explicitly (as rfx/preflight/sources.py
-# does). The functions above were ``def``s in ``_ExecuteMixin``'s body, so their
-# qualnames read ``_ExecuteMixin.<name>``; ``rfx/api/__init__.py``
-# rewrites exactly ``<mixin>.<name>`` -> ``Simulation.<name>`` at class
-# composition and skips a bare name, so without these lines a TypeError would no
-# longer name ``Simulation.<name>()``.
-# ``tests/contracts/test_execute_split_qualnames.py`` pins them.
-# ---------------------------------------------------------------------------
 _refuse_conformal_boundary.__qualname__ = "_ExecuteMixin._refuse_conformal_boundary"
 _reject_upml_on_nonuniform.__qualname__ = "_ExecuteMixin._reject_upml_on_nonuniform"
 

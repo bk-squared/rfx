@@ -386,6 +386,27 @@ def test_mixed_precision_refuses_oversized_current_before_stepping(boundary, lan
     assert np.max(np.abs(result.time_series)) > 0
 
 
+def test_field_past_the_float16_range_warns_with_that_cause():
+    def run(precision, amplitude):
+        sim = Simulation(freq_max=20e9, domain=(0.012, 0.008, 0.008), dx=1e-3, boundary="pec", precision=precision)
+        sim.add_source((0.004, 0.004, 0.004), "ez", amplitude_kind="current",
+                       waveform=GaussianPulse(f0=10e9, amplitude=amplitude))
+        sim.add_probe((0.004, 0.004, 0.004), "ez")
+        with warnings.catch_warnings(record=True) as caught:
+            warnings.simplefilter("always")
+            series = np.asarray(sim.run(n_steps=300, skip_preflight=True).time_series, float)
+        return series, [str(w.message) for w in caught if "non-finite" in str(w.message)]
+
+    unit = np.abs(run("float32", 1.0)[0]).max()
+    series, told = run("float32", 1e5 / unit)
+    assert np.isfinite(series).all() and not told
+    series, told = run("mixed", 1e5 / unit)
+    assert not np.isfinite(series).all()
+    assert len(told) == 1 and "65,504 V/m" in told[0] and "precision='float32'" in told[0]
+    series, told = run("mixed", 1e4 / unit)
+    assert np.isfinite(series).all() and not told
+
+
 def test_vmap_mixed_forward_field_source():
     import jax
     import jax.numpy as jnp
@@ -418,3 +439,16 @@ def test_oversized_field_remedy_only_suggests_scaling():
     with pytest.raises(ValueError, match="scale the waveform") as caught:
         guard_float16_source_increment(np.array([1e5]), np.float16, "field")
     assert "declare" not in str(caught.value)
+
+
+def test_material_assembly_retains_float32_for_mixed_fields():
+    from rfx import Box, Simulation
+
+    sim = Simulation(freq_max=10e9, domain=(.006, .006, .006), dx=.001,
+                     boundary="pec", precision="mixed")
+    sim.add_material("lossy", eps_r=2.3, sigma=.12)
+    sim.add(Box((.001, .001, .001), (.005, .005, .005)), material="lossy")
+    materials = sim._assemble_materials(sim._build_grid())[0]
+    for value in (materials.eps_r, materials.sigma, materials.mu_r):
+        assert value.dtype == jnp.float32
+    assert float(materials.sigma.max()) == pytest.approx(.12)

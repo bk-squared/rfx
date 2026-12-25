@@ -268,6 +268,25 @@ def test_solve_counter(m, mode, expected, jit):
     assert counts == expected
 
 
+@pytest.mark.parametrize("m,mode,expected", [
+    (0, "rev", {"forward": 1, "reverse": 1, "forward_mode": 0}),
+    (1, "rev", {"forward": 1, "reverse": 2, "forward_mode": 0}),
+    (1, "fwd", {"forward": 0, "reverse": 0, "forward_mode": 2}),
+])
+def test_solve_counter_includes_nonfinite_evaluation(m, mode, expected):
+    def fun(x):
+        value = jnp.sqrt(x[0]) + jnp.sum(x)
+        return value if m == 0 else jnp.stack([value, jnp.sum(x)])
+
+    with pytest.warns(AccuracyWarning, match="non-finite"):
+        _, history, _, counts = _run_optimizer(
+            _RecordingOptimizer(), fun, jnp.array([-1.0, 0.0]), None,
+            n_iters=2, m=m, jacobian=mode, jit=False,
+        )
+    assert history == []
+    assert counts == expected
+
+
 @pytest.mark.parametrize("jit", [False, True])
 def test_vector_jacobians_match_hand_derivative(jit):
     x0 = jnp.array([0.2, -0.4, 0.7], dtype=jnp.float32)
@@ -308,6 +327,9 @@ def test_vector_first_call_host_read_falls_back_once(mode):
         else:
             result = _run_optimizer(opt, fun, jnp.ones(3, dtype=jnp.float32), None,
                                     n_iters=3, m=1, jacobian=mode, jit=jit)
+        expected = ({"forward": 3, "reverse": 6, "forward_mode": 0}
+                    if mode == "rev" else {"forward": 0, "reverse": 0, "forward_mode": 9})
+        assert result[3] == expected
         results.append(result)
     np.testing.assert_array_equal(results[0][0], results[1][0])
     np.testing.assert_array_equal(results[0][1], results[1][1])

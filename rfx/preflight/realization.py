@@ -64,6 +64,7 @@ edge here reds most of the corpus rather than one line of one report.
 
 from __future__ import annotations
 
+from rfx._declarations import release_inspection as release_inspection
 from rfx.preflight._not_judged import is_tracer_error, not_judged
 
 from contextlib import contextmanager
@@ -79,6 +80,8 @@ from rfx.geometry.rasterize_grid import GridCoords
 import jax
 import jax.numpy as jnp
 import numpy as np
+
+from rfx.boundaries.pec import SheetFootprint, SparsePlaneMask, sheet_sparse_edge_masks
 
 from rfx.core.jax_utils import is_tracer
 from rfx.geometry.csg import Box
@@ -147,7 +150,8 @@ def _wall_nodes_on_plane(edges, axis: int, k: int, periodic) -> np.ndarray:
     tangential = [c for c in range(3) if c != axis]
     out = None
     for pos, t in enumerate(tangential):
-        m = np.asarray(np.take(edges[t], k, axis=axis), dtype=bool)
+        m = (edges[t].plane_2d(axis, k) if isinstance(edges[t], SparsePlaneMask)
+             else np.asarray(np.take(edges[t], k, axis=axis), dtype=bool))
         hit = m | _shift_back_np(m, pos, bool(periodic[t]))
         out = hit if out is None else (out | hit)
     return out
@@ -250,14 +254,17 @@ class _EntryRealization:
                 self._edges = _realized_edges_np(
                     self.cells, (), (), periodic, shape)
             elif self.kind == "sheet":
-                self._edges = _realized_edges_np(
-                    None, [self.sheet], (), periodic, shape)
+                concrete = (isinstance(self.sheet.footprint, SheetFootprint)
+                            and (self.sheet.unwrapped_footprint is None or
+                                 isinstance(self.sheet.unwrapped_footprint, SheetFootprint))
+                            and isinstance(self.sheet.plane, (int, np.integer)))
+                self._edges = (sheet_sparse_edge_masks(self.sheet, tuple(shape), periodic) if concrete
+                               else _realized_edges_np(None, [self.sheet], (), periodic, shape))
             elif self.kind == "wire":
                 self._edges = _realized_edges_np(
                     None, (), [self.wire], periodic, shape)
             else:
-                self._edges = tuple(np.zeros(tuple(shape), dtype=bool)
-                                    for _ in range(3))
+                self._edges = tuple(SparsePlaneMask.empty(tuple(shape)) for _ in range(3))
         return self._edges
 
     def wall_planes(self, axis: int, periodic, shape) -> list:
@@ -277,9 +284,8 @@ class _EntryRealization:
         that leaves the node range, an emptied volume)."""
         from rfx.geometry.rasterize_grid import (
             GridCoords, cell_centres_from_nodes, pec_volume_cell_mask,
-            sheet_spec_from_shape, interior_lattice_mask,
+            sheet_spec_from_shape, interior_lattice_mask, interior_sheet_spec,
         )
-        from dataclasses import replace
         nodes = [np.asarray(ctx.coords.x), np.asarray(ctx.coords.y),
                  np.asarray(ctx.coords.z)]
         nodes[axis] = nodes[axis] + np.float64(shift_m)
@@ -299,8 +305,13 @@ class _EntryRealization:
                 sp = sheet_spec_from_shape(
                     self.solved_shape, coords, ctx.cell_sizes,
                     normal_axis=int(self.sheet.normal_axis), name=self.name, grid=ctx.grid)
-                sp = replace(sp, footprint=interior_lattice_mask(sp.footprint, ctx.grid))
-                edges = _realized_edges_np(None, [sp], (), ctx.periodic, shape)
+                sp = interior_sheet_spec(sp, ctx.grid)
+                edges = (sheet_sparse_edge_masks(sp, shape, ctx.periodic)
+                         if (isinstance(sp.footprint, SheetFootprint)
+                             and (sp.unwrapped_footprint is None
+                                  or isinstance(sp.unwrapped_footprint, SheetFootprint))
+                             and isinstance(sp.plane, (int, np.integer))) else
+                         _realized_edges_np(None, [sp], (), ctx.periodic, shape))
             else:
                 return None
         except (ValueError, TypeError, IndexError) as _traced_exc:
@@ -380,8 +391,7 @@ class _CampaignStaticsContext:
     def _build(self) -> None:
         sim = self.sim
         profiles = (sim._dx_profile, sim._dy_profile, sim._dz_profile)
-        if is_tracer(sim._dx) or any(
-                p is not None and is_tracer(p) for p in profiles):
+        if is_tracer(sim._dx):
             self.error = "traced-mesh"
             return
         from rfx.geometry.rasterize_grid import (
@@ -394,6 +404,9 @@ class _CampaignStaticsContext:
             if any(p is not None for p in profiles):
                 self.lane = "nonuniform"
                 grid = sim._build_nonuniform_grid()
+                if any(p is not None and is_tracer(p) for p in profiles):
+                    from rfx._traced_inputs import nominal_geometry_grid
+                    grid = nominal_geometry_grid(grid)
                 self.coords = coords_from_nonuniform_grid(grid)
                 self.centres = centres_from_nonuniform_grid(grid, self.coords)
                 self.cell_sizes = cell_sizes_from_nonuniform_grid(grid)
@@ -424,6 +437,10 @@ class _CampaignStaticsContext:
                              else periodic_flags_from_axes(
                                  getattr(sim, "_periodic_axes", "")))
         except self._NARROW_EXCS as exc:
+            from rfx._traced_inputs import NotJudgedTraced
+            if isinstance(exc, NotJudgedTraced):
+                self.error = "traced-mesh"
+                return
             self.error = f"{type(exc).__name__}: {exc}"
             self._assembly_exception = exc
 
@@ -695,7 +712,7 @@ class _CampaignStaticsContext:
         """
         import copy
         from dataclasses import replace
-        from rfx.geometry.rasterize_grid import interior_lattice_mask
+        from rfx.geometry.rasterize_grid import interior_lattice_mask, interior_sheet_spec
 
         if hasattr(self, "_interior_entries"):
             return self._interior_entries
@@ -707,8 +724,7 @@ class _CampaignStaticsContext:
                 e.cells = interior_lattice_mask(
                     e.cells, self.grid, cell_axes=(True, True, True))
             if e.sheet is not None:
-                e.sheet = replace(e.sheet, footprint=interior_lattice_mask(
-                    e.sheet.footprint, self.grid))
+                e.sheet = interior_sheet_spec(e.sheet, self.grid)
             if e.wire is not None:
                 e.wire = replace(e.wire, edges=tuple(
                     interior_lattice_mask(mask, self.grid,
@@ -829,13 +845,6 @@ def _port_pec_mask(self, grid):
 def context_from_conductors(sim, conductors):
     from rfx.model.realization_context import context_from_conductors as prepared_context
     return prepared_context(sim, conductors)
-
-
-def release_inspection(sim):
-    """Release the model-owned inspection products."""
-    sim._pf_campaign_ctx = None
-    sim._realized_geometry_record = None
-    sim._coax_geometry = None
 
 
 def clear_inspection_cache(self) -> None:

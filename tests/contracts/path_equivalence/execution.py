@@ -192,10 +192,10 @@ def _kernel_materials(capture):
             for field in chunks[0][1]._fields}
 
 OBSERVERS = {
-    '_dft_planes': 'dft_planes', '_flux_monitors': 'flux_monitors',
+    '_energy_windows': 'energy_windows', '_dft_planes': 'dft_planes', '_flux_monitors': 'flux_monitors',
     '_ntff': 'ntff_data', '_current_moments': 'current_moment_data',
 }
-RECORDS = ('time_series', 'sparam_time_records', 'dft_planes', 'flux_monitors',
+RECORDS = ('energy_windows', 'time_series', 'sparam_time_records', 'dft_planes', 'flux_monitors',
            'ntff_data', 'current_moment_data', 'lumped_port_sparams', 'wire_port_sparams', 's_params')
 
 

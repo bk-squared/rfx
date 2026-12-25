@@ -64,14 +64,16 @@ class IdentificationMemoryRefused(RfxRefusal):
     def __reduce__(self):
         dimensions = {name: getattr(self, name) for name in ("n_win", "Nd", "C", "L", "M", "k", "r")}
         return (_restore_memory_refusal, (self.stage, self.needed_bytes, self.bound_bytes,
-                                         dimensions, self.unresolved, self.cause, self.block))
+                                         dimensions, self.unresolved, self.cause, self.block, self.args))
 
 
 def _restore_memory_refusal(stage, needed_bytes, bound_bytes, dimensions,
-                            unresolved=False, cause="count", block=None):
+                            unresolved=False, cause="count", block=None, args=None):
     refusal = IdentificationMemoryRefused(stage, needed_bytes, bound_bytes, **dimensions)
     if unresolved:
         refusal._mark_unresolved(cause, block)
+    if args is not None:
+        refusal.args = args
     return refusal
 
 
@@ -87,8 +89,9 @@ def _validate_memory_bound(bound):
         raise ValueError("rfx.ringdown.IDENTIFY_MEMORY_BOUND_BYTES must be a positive finite number or math.inf")
 
 
-def _check_identification_memory(n_win, shape, *, r=None, bound, pencil_parameter):
-    """Refuse before the pencil or original-rate residue fits allocate."""
+def _check_identification_memory(n_win, shape, *, r=None, bound, pencil_parameter,
+                                 factors=()):
+    """Keep the pre-run pencil law; charge retained fits at actual rank only."""
     _validate_memory_bound(bound)
     Nd, C = shape
     L = int(_harminv._pencil_columns(Nd, pencil_parameter))
@@ -96,11 +99,13 @@ def _check_identification_memory(n_win, shape, *, r=None, bound, pencil_paramete
     k = min(M, L * C)
     stage = 1 if r is None else 2
     needed = (_STAGE1_FACTOR * 16 * (3*M*L*C + M*k + 2*k*L*C + 4*k*k)
-              if r is None else _residue_memory_bytes(n_win, r, C))
+              if r is None else _residue_memory_bytes(Nd if factors else n_win, r, C))
     if needed > bound:
         raise IdentificationMemoryRefused(
             stage, needed, bound,
             n_win=n_win, Nd=Nd, C=C, L=L, M=M, k=k, r=r)
+    if factors:
+        return needed
 
 
 def _check_run_identification_memory(plan):

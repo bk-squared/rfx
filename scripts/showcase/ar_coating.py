@@ -8,9 +8,7 @@ the Adam settings are those of ``examples/inverse_design/multilayer_ar_coating.p
 imported by path (its builders and constants, never copied, never edited).  The
 transfer-matrix method (TMM) gives the same cost in closed form.
 
-What is recorded, per the pre-declaration
-(``docs/design_notes/20260927_showcase_predeclaration.md``, section "AR
-coating"): every iterate's three eps_r, FDTD cost, FDTD R(f) on the FFT band
+What is recorded: every iterate's three eps_r, FDTD cost, FDTD R(f) on the FFT band
 bins, gradient, and TMM R(f) at the same eps_r; the TMM optimum; the geometric
 ladder; wall time per iteration; autodiff against central differences at the
 start point; FDTD against TMM R(f) at the final iterate.  The example's own
@@ -256,21 +254,23 @@ def main(argv=None) -> int:
            "n_steps": {"1.0x": w.n_steps, "1.5x": w.n_steps_long}, "tol": WITNESS_TOL,
            "ad": {"1.0x": g1, "1.5x": g15}, "rel_change": rel.tolist(),
            "passed": [bool(r <= WITNESS_TOL) for r in rel],
-           "helper_norm_rel_change": float(w.worst), "helper_cosine": float(w.cosine_by_bin[0]),
+           "helper_norm_rel_change": float(w.rel_by_bin[0]), "helper_verdict": float(w.worst),
+           "helper_verdict_form": w.worst_form, "helper_cosine": float(w.cosine_by_bin[0]),
            "helper_passed": bool(w.passed),
            "cost": {"1.0x": float(np.real(w.value[0])), "1.5x": float(np.real(w.value_long[0]))},
            "how": "objective(eps, n) = the example's cost from an n-step record, both arms "
                   f"zero-padded to one {nfft_w}-point FFT so only the record length differs"}
     _save_json(out / "record_length_witness.json", wit)
     _log(f"record-length witness (nfft {nfft_w}, {w.n_steps} vs {w.n_steps_long} steps): "
-         f"|g_1.5 - g_1.0| / |g_1.5| = {np.round(rel, 6)}, helper norm {w.worst:.3e}")
+         f"|g_1.5 - g_1.0| / |g_1.5| = {np.round(rel, 6)}, helper norm {w.rel_by_bin[0]:.3e}, "
+         f"helper verdict {w.worst:.3e} ({w.worst_form})")
     witness_claims = [
         _record.claim(f"record-length witness: |g_1.5x - g_1.0x| / |g_1.5x|, d cost / d eps_r{i + 1}, "
                       "start point", float(rel[i]), "1", "record_length_witness.json",
                       threshold=WITNESS_TOL, rule="Amendment 1")
         for i in range(ex.N_LAYERS)]
     witness_claims.append(_record.claim(
-        "record-length witness, helper norm ||g_1.5x - g_1.0x|| / ||g_1.5x||", float(w.worst), "1",
+        "record-length witness, helper norm ||g_1.5x - g_1.0x|| / ||g_1.5x||", float(w.rel_by_bin[0]), "1",
         "record_length_witness.json", note=f"helper passed at tol 0.05: {bool(w.passed)}"))
     if not all(wit["passed"]):
         # Amendment 1: a failed witness stops the case; the record is not lengthened

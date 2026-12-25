@@ -78,11 +78,48 @@ def test_historical_alias_header_without_writer(tmp_path, layout, n_ports, versi
     np.testing.assert_array_equal(read_touchstone(path)[0], expected)
 
 
+@pytest.mark.parametrize("markers,match", (
+    (("standard", "legacy"), "Conflicting rfx layout"),
+    (("column-major", "row-major"), "Conflicting rfx layout"),
+    (("typo", "standard"), "Unknown rfx layout"),
+))
+def test_ambiguous_markers_require_explicit_order(tmp_path, markers, match):
+    path = tmp_path / "ambiguous.s3p"
+    header = "".join(f"! rfx layout: {marker}\n" for marker in markers)
+    path.write_text(header + "# GHz S RI R 50\n1 0 0 1 0 0 0\n  0 0 0 0 0 0\n  0 0 0 0 0 0\n")
+    for reader in (read_touchstone, read_touchstone_full):
+        with pytest.raises(ValueError, match=match):
+            reader(path)
+    expected = np.zeros((3, 3, 1), dtype=complex)
+    expected[0, 1, 0] = 1
+    np.testing.assert_array_equal(read_touchstone(path, layout="standard")[0], expected)
+    np.testing.assert_array_equal(read_touchstone_full(path, layout="standard").s_params, expected)
+
+
+def test_compatible_layout_comments_preserve_alias_and_information(tmp_path):
+    path = tmp_path / "compatible.s3p"
+    values = np.arange(9).reshape(3, 3, 1) + 1j
+    comment = "  RFX layout:  LEGACY  "
+    info = "! rfx layout: standard"
+    write_touchstone(path, values, np.array([1e9]), version="2.0", layout="column-major",
+                     comments=[comment], information=[info])
+    text = path.read_text()
+    assert "! rfx layout: column-major\n" in text
+    assert f"! {comment}\n" in text
+    data = read_touchstone_full(path)
+    assert data.layout == "legacy-rfx"
+    assert data.information == (info,)
+    np.testing.assert_array_equal(data.s_params, values)
+
+
 @pytest.mark.parametrize("n_freqs", (0, 1))
 @pytest.mark.parametrize("existing", (False, True))
 @pytest.mark.parametrize("kwargs,match", (
     ({"fmt": "invalid"}, "Unknown format"),
     ({"layout": "invalid"}, "layout must"),
+    ({"comments": ["rfx layout: legacy"]}, "Conflicting rfx layout"),
+    ({"comments": ["note\n  !  RFX layout:  legacy "]}, "Conflicting rfx layout"),
+    ({"comments": ["note\r! rfx layout: typo"]}, "Unknown rfx layout"),
     ({"two_port_order": "invalid"}, "two_port_order must"),
     ({"matrix_format": "Lower"}, "matrix_format"),
     ({"version": "3.0"}, "version must"),
@@ -181,3 +218,30 @@ def test_invalid_explicit_reader_layout_lists_accepted_names(tmp_path, n_ports):
         read_touchstone_full(path, layout="invalid")
     for name in (*LAYOUTS, "auto"):
         assert repr(name) in str(error.value)
+
+
+@pytest.mark.parametrize("reader", [read_touchstone, read_touchstone_full])
+@pytest.mark.parametrize("version_two", [False, True])
+@pytest.mark.parametrize("options, token", [("THz S RI R 75", "THz"), ("Hz S RX R 75", "RX")])
+def test_unknown_option_cannot_select_a_default(tmp_path, reader, version_two, options, token):
+    path = tmp_path / "input.s1p"
+    lines = ["[Version] 2.0"] if version_two else []
+    lines.append(f"# {options}")
+    if version_two:
+        lines.extend(["[Number of Ports] 1", "[Number of Frequencies] 1", "[Network Data]"])
+    lines.append("1 0.3 0.4")
+    if version_two:
+        lines.append("[End]")
+    path.write_text("\n".join(lines) + "\n")
+
+    with pytest.raises(ValueError, match=token):
+        reader(path)
+
+
+def test_omitted_unit_and_commented_tokens_keep_defaults(tmp_path):
+    path = tmp_path / "input.s1p"
+    path.write_text("# s rI R 75 ! THz RX\n1 0.3 0.4\n")
+    s, freqs, z0 = read_touchstone(path)
+    np.testing.assert_array_equal(freqs, [1e9])
+    np.testing.assert_array_equal(s, [[[0.3 + 0.4j]]])
+    assert z0 == 75

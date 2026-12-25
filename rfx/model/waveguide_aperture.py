@@ -41,6 +41,8 @@ def validate_graded_waveguide_ports(grid, ports, pec_faces=None, pmc_faces=None)
     from types import SimpleNamespace
     from rfx.boundaries.pec import resolve_wall_faces
 
+    pec_faces = getattr(grid, "pec_faces", None) if pec_faces is None else pec_faces
+    pmc_faces = getattr(grid, "pmc_faces", None) if pmc_faces is None else pmc_faces
     walls = SimpleNamespace(
         pec_faces=set(pec_faces or ()), pmc_faces=set(pmc_faces or ()), shape=grid.shape,
     )

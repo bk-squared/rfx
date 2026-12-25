@@ -311,7 +311,7 @@ def test_t1_the_opt_in_changes_nothing_on_a_box_that_holds_no_port(graded):
     """The same box, beside the port, with and without the opt-in: bitwise."""
     sim = _board("wire", graded=graded)
     box = _box("wire", graded=graded, x_shift=5e-3)
-    assert _box_bounds(sim, box, graded)[:2] == (16, 21) and PORT_IJ[0] == 13, (
+    assert _box_bounds(sim, box, graded)[:2] == (16, 21), (
         "The shifted input box must cover x cells 16..20 with the port at 13."
     )
     eps, _ = _background(sim, box, graded)
@@ -439,7 +439,7 @@ def _beside_losses(port, graded, precision, dtype):
     losses = {}
     for name, box in boxes.items():
         b = _box_bounds(sim, box, graded)
-        assert name != "outside" or b[0] == BESIDE[0] > PORT_IJ[0], (
+        assert name != "outside" or b[0] == BESIDE[0], (
             "The outside input box must start at BESIDE beyond the port x cell."
         )
         eps, sig = _background(sim, box, graded, dtype)

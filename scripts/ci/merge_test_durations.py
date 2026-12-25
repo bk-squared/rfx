@@ -4,6 +4,7 @@
 Usage: python scripts/ci/merge_test_durations.py OUT_PATH SHARD_JSON [SHARD_JSON ...]
 
 Every input is a {nodeid: seconds} map written by ``pytest --store-durations``.
+Seconds must be nonnegative numbers, finite before and after rounding.
 The output holds exactly the union of the measured nodeids (later inputs win on
 duplicates), sorted, so the committed file lists what the lanes actually run
 and nothing that no longer exists. Prices are rounded to two significant figures
@@ -15,12 +16,20 @@ session time its job log reports (the ``= ... in Ns =`` line): a shard well shor
 a phase, most often a setup or teardown over 600 s, which ``--store-durations`` does not store.
 """
 import json
+import math
 import sys
 
 
 def round_price(seconds: float) -> float:
     """Two significant figures; a positive price stays positive."""
-    return float(f"{seconds:.2g}")
+    if isinstance(seconds, bool) or not isinstance(seconds, (int, float)):
+        raise ValueError("seconds must be a number")
+    if seconds < 0 or not math.isfinite(seconds):
+        raise ValueError("seconds must be finite and nonnegative")
+    price = float(f"{seconds:.2g}")
+    if not math.isfinite(price):
+        raise ValueError("rounded seconds overflow")
+    return price
 
 
 def main(argv: list[str]) -> int:
@@ -34,7 +43,11 @@ def main(argv: list[str]) -> int:
             part = json.load(f)
         if not isinstance(part, dict):
             raise SystemExit(f"{path}: not a nodeid->seconds map")
-        merged.update({k: round_price(float(v)) for k, v in part.items()})
+        for nodeid, seconds in part.items():
+            try:
+                merged[nodeid] = round_price(seconds)
+            except (ValueError, OverflowError) as exc:
+                raise SystemExit(f"{path}: invalid seconds for {nodeid!r}: {exc}") from None
         print(f"{path}: {len(part)} tests, {sum(part.values()):.1f} s")
     with open(out, "w") as f:
         json.dump(dict(sorted(merged.items())), f, indent=4, sort_keys=True)

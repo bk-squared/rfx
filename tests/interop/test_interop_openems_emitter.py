@@ -542,7 +542,7 @@ def test_header_states_the_measured_port_convention_gap():
     gap = [n for n in plan.approximations if "0.20" in n]
     assert len(gap) == 1
     note = gap[0]
-    assert "build_wire_openems_broad_envelope.py:12-16" in note
+    assert "The recorded wire-port comparison" in note
     assert "FLOOR on any agreement claim" in note
     assert "0.13" in note and "0.25" in note
     assert "NOT evidence that the port models" in note
@@ -940,3 +940,96 @@ def test_off_node_wall_mesh_matches_realized_grid():
     plan = plan_openems_projection(design_to_dict(sim))
     assert plan.grid_shape == (38, 30, 8)
     assert plan.grid_shape == sim._build_grid().shape
+
+
+def test_conductivity_pec_boundary_selects_emitted_material():
+    sim = _cavity()
+    threshold = Simulation._PEC_SIGMA_THRESHOLD
+    for name, sigma in (("below", np.nextafter(threshold, 0.0)),
+                        ("at", threshold),
+                        ("above", np.nextafter(threshold, np.inf))):
+        sim.add_material(name, eps_r=2.0, sigma=float(sigma))
+        sim.add(Box((0.005, 0.005, 0.005), (0.01, 0.01, 0.005)), material=name)
+    script = emit_openems_script(design_to_dict(sim))
+    assert "csx.AddMaterial('mat_below'" in script
+    assert "csx.AddMetal('metal_at')" in script
+    assert "csx.AddMetal('metal_above')" in script
+
+
+@pytest.mark.parametrize("factor,reported", [(0.5, False), (2.0, True)])
+def test_port_snap_reporting_on_both_sides_of_line_tolerance(factor, reported):
+    sim = _cavity()
+    doc = design_to_dict(sim)
+    dx = _CAVITY_DX
+    doc["excitations"]["lumped_ports"][0]["position"][0] = 2 * dx + factor * 1e-9 * dx
+    plan = plan_openems_projection(doc)
+    assert plan.ports[0].start_mm[0] == pytest.approx(2 * dx / UNIT_M)
+    assert any("lumped_ports[0].position[0]:" in n for n in plan.approximations) is reported
+
+
+def test_emitted_box_preserves_sheet_thickness():
+    sim = _cavity()
+    sim.add(Box((0.005, 0.005, 0.005), (0.020, 0.015, 0.005)), material="pec")
+    sheet, = plan_openems_projection(design_to_dict(sim)).geometry
+    assert sheet.start_mm == pytest.approx((5, 5, 5))
+    assert sheet.stop_mm == pytest.approx((20, 15, 5))
+
+
+@pytest.mark.parametrize("port", ["lumped", "msl"])
+def test_corners_on_mesh_lines_equal_them_exactly(port):
+    """At this dx the lumped port's end (line 10) and the MSL port's end (line 13) round off ``index * dx``."""
+    dx = 0.26e-3
+    sim = Simulation(freq_max=10e9, domain=(60 * dx, 60 * dx, 60 * dx), dx=dx,
+                     boundary="pec", cpml_layers=0)
+    for k in range(1, 59):
+        z = round(0.26 * k, 2) * 1e-3
+        sim.add(Box((3.38e-3, 1.3e-3, z), (13.0e-3, 13.0e-3, z)), material="pec")
+    sim.add(Cylinder(center=(7.02e-3, 7.02e-3, 7.02e-3), radius=0.6e-3, height=0.52e-3, axis="z"),
+            material="pec")
+    sim.add(Box((0.1e-3, 0.1e-3, 0.1e-3), (7.1e-3, 7.1e-3, 7.1e-3)), material="pec")
+    if port == "lumped":
+        sim.add_port(position=(30 * dx, 30 * dx, 9 * dx), component="ez", impedance=50.0, waveform=_PULSE)
+    else:
+        sim.add_msl_port((7 * dx, 30 * dx, 0.0), width=4 * dx, height=5 * dx, direction="+x", waveform=_PULSE)
+    plan = plan_openems_projection(design_to_dict(sim), msl_port_w_cells=6)
+    *aligned, off = plan.geometry
+    for shape in (*aligned, *plan.ports):
+        for corner in (shape.start_mm, shape.stop_mm):
+            for axis, value in zip("xyz", corner):
+                assert value in plan.mesh_lines_mm[axis], f"{shape} {axis}={value!r}"
+    assert [len(plan.mesh_lines_mm[axis]) for axis in "xyz"] == [61, 61, 61]
+    assert off.start_mm == pytest.approx((0.1, 0.1, 0.1), rel=1e-12)
+    assert off.stop_mm == pytest.approx((7.1, 7.1, 7.1), rel=1e-12)
+
+
+@pytest.mark.parametrize("axis,start,stop", [
+    ("x", (4, 7, 6), (6, 7, 6)),
+    ("y", (5, 6, 6), (5, 8, 6)),
+    ("z", (5, 7, 5), (5, 7, 7)),
+])
+def test_emitted_cylinder_axis_endpoints(axis, start, stop):
+    sim = _cavity()
+    sim.add(Cylinder(center=(0.005, 0.007, 0.006), radius=0.0006,
+                     height=0.002, axis=axis), material="pec")
+    cylinder, = plan_openems_projection(design_to_dict(sim)).geometry
+    assert cylinder.start_mm == pytest.approx(start)
+    assert cylinder.stop_mm == pytest.approx(stop)
+    assert cylinder.radius_mm == pytest.approx(0.6)
+
+
+def test_emitted_single_cell_port_spans_excitation_axis():
+    port = plan_openems_projection(_cavity_doc()).ports[0]
+    assert port.start_mm == pytest.approx((10, 10, 5))
+    assert port.stop_mm == pytest.approx((10, 10, 10))
+    assert port.exc_dir == 2
+
+
+def test_msl_width_parameter_changes_only_propagation_span():
+    doc = design_to_dict(_thru(msl=True))
+    narrow = plan_openems_projection(doc, msl_port_w_cells=5).ports
+    wide = plan_openems_projection(doc, msl_port_w_cells=7).ports
+    for sign, a, b in zip((1, -1), narrow, wide):
+        assert a.stop_mm[0] - a.start_mm[0] == pytest.approx(sign * 5 * _THRU_DX / UNIT_M)
+        assert b.stop_mm[0] - b.start_mm[0] == pytest.approx(sign * 7 * _THRU_DX / UNIT_M)
+        assert a.start_mm[1:] == b.start_mm[1:]
+        assert a.stop_mm[1:] == b.stop_mm[1:]

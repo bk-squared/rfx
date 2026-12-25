@@ -41,8 +41,8 @@ change: raising the permittivity near the axis raises the boresight
 directivity, and raising it toward the corners lowers it.
 
 <figure data-rfx="media">
-  <img src="/rfx/showcase/assets/grin-lens/start.png" loading="lazy" alt="Left: a vertical cut through the uniform start block above the dipole and the ground plate, each lens pixel coloured by the gradient. Right: the layer nearest the feed seen from above. Red pixels near the axis would raise boresight directivity if their permittivity rose; blue pixels toward the corners would lower it." />
-  <figcaption>The uniform start block (εr = 1.85), cut through the dipole and seen from above in the layer nearest the feed. Each pixel's colour is the change of the boresight directivity, in dB averaged over 9.5, 10 and 10.5 GHz, per unit increase of εr in that pixel and its three mirror images together, at the start of the design on the 1.0 mm mesh.</figcaption>
+  <img src="/rfx/showcase/assets/grin-lens/start.png" loading="lazy" alt="Left: the uniform block over the dipole and its ground plate. Middle: a map of the layer nearest the feed, red near the axis and blue toward the corners. Right: the boresight directivity rising over 150 iterations." />
+  <figcaption>Where the design starts. (a) Section through the model in the plane of the dipole, to scale. (b) Change of the boresight directivity, in dB averaged over 9.5, 10 and 10.5 GHz, per unit rise of the permittivity in the layer nearest the feed, before the first step, on the 1.0 mm mesh. Each value is for a pixel and its three mirror images. At this start, raising a red pixel raises the directivity and raising a blue one lowers it. (c) Boresight directivity during the design, averaged over 9.5, 10 and 10.5 GHz, on the 1.0 mm mesh.</figcaption>
 </figure>
 
 The descent follows that gradient. On the 1.0 mm mesh, in the first 10
@@ -58,8 +58,8 @@ permittivity around it, and the layer nearest the feed has a second,
 high-permittivity ring outside that.
 
 <figure data-rfx="media">
-  <img src="/rfx/showcase/assets/grin-lens/final.png" loading="lazy" alt="Ten small squares, one per 3 mm layer of the designed lens, numbered from the layer nearest the feed. Each shows a dark central region of high permittivity and light corners; most show a light ring around the centre, and the first layer has a second dark ring outside it." />
-  <figcaption>The designed lens, layer by layer from the feed side (layer 1 spans 0–3 mm above the lens's lower face); in each 90 × 90 mm map x runs along the dipole and y across it. Colour is εr from 1.0 to 2.7.</figcaption>
+  <img src="/rfx/showcase/assets/grin-lens/final.png" loading="lazy" alt="Ten maps, one per layer of the lens. Each has high permittivity in the middle and low permittivity in the corners." />
+  <figcaption>Relative permittivity of the designed lens in its ten 3 mm layers. The height above the lens's lower face is given over each map. The dipole lies along x.</figcaption>
 </figure>
 
 ## The result on three meshes
@@ -83,11 +83,12 @@ every layer. The best uniform block is the best of three uniform blocks (εr 1,
 1.85 and 2.7) by the same averaged directivity on the 1.0 mm mesh; it is
 εr 2.7. Over 9 to 11 GHz on the 0.5 mm mesh the designed lens gives 1.4 to
 2.1 dB more than the textbook lens and 2.1 to 5.8 dB more than the best uniform
-block.
+block. On the 1.0 and 0.75 mm meshes every curve lies within 0.1 dB of its 0.5 mm
+value, except the uniform block on the 1.0 mm mesh above 10.7 GHz (0.2 dB at 11 GHz).
 
 <figure data-rfx="media">
-  <img src="/rfx/showcase/assets/grin-lens/boresight-band.png" loading="lazy" alt="Left: boresight directivity from 9 to 11 GHz of the designed lens (about 17.6 to 19.2 dBi), the textbook GRIN lens (about 16.2 to 17.2 dBi), the best uniform block (about 13.2 to 16.1 dBi) and the feed alone (about 7.2 to 7.5 dBi), each on three meshes, under the aperture bound. Right: each curve's difference from its 0.5 mm value, within 0.1 dB except the uniform block on the 1.0 mm mesh near 11 GHz." />
-  <figcaption>Boresight directivity D(0°) over 9–11 GHz on the 1.0, 0.75 and 0.5 mm meshes (left), and each curve's difference from the 0.5 mm mesh (right). The line above the curves is the uniform-aperture bound 4πA/λ².</figcaption>
+  <img src="/rfx/showcase/assets/grin-lens/boresight-band.png" loading="lazy" alt="Boresight directivity from 9 to 11 GHz: the designed lens highest at about 18 to 19 dBi, then the textbook lens, the uniform block and the feed alone, all under the dashed aperture line." />
+  <figcaption>Boresight directivity of the designed lens, a textbook graded-index lens, the best uniform block and the feed alone, on the 0.5 mm mesh. The dashed line is the directivity 4πA/λ² of a uniformly lit 90 × 90 mm aperture.</figcaption>
 </figure>
 
 ## How it was checked
@@ -111,22 +112,18 @@ these directivities.
 - **Three meshes**: with d₁ the change from 1.0 to 0.75 mm and d₂ the change
   from 0.75 to 0.5 mm, a value converges at a frequency when |d₂| is at most
   0.01 dB, or when d₁ and d₂ have the same sign and |d₂| is at most
-  1.41 |d₁| + 0.01 dB and at most 0.3 dB. For a beamwidth the two limits are
-  0.01° and 1°; for the fan design's largest directivity far from boresight
-  (below) the second limit is 1 dB. An error that falls as any positive power of
+  1.41 |d₁| + 0.01 dB and at most 0.3 dB. An error that falls as any positive power of
   the cell size gives d₁ and d₂ the same sign and |d₂| ≤ 1.41 |d₁| on these
   meshes, so a sign change or a larger ratio is not convergence. All four
-  boresight curves and the fan design's four quantities below converge at all
-  21 frequencies. The curves on all three meshes are in the downloaded
+  boresight curves converge at all 21 frequencies. The curves on all three meshes are in the downloaded
   `lens-page-values.json`, so each verdict can be recomputed from it.
-- **Gradient against central differences**, at the start of each design, with a
+- **Gradient against central differences**, at the start of the design, with a
   step of 0.05 in the εr of one pixel and its three mirror images: the relative
-  difference is at most 1.1×10⁻³ on the two pixels judged for the boresight
-  design and 2.1×10⁻⁴ on the three judged for the fan design (the limit is
-  5×10⁻²).
+  difference is at most 1.1×10⁻³ on the two pixels judged (the limit
+  is 5×10⁻²).
 - **Gradient against a 1.5× longer record**: the relative difference of the
-  whole gradient is 5.2×10⁻⁷ at the start and 7.7×10⁻⁵ at the final boresight
-  design, and 1.2×10⁻⁶ and 5.3×10⁻⁶ for the fan design (the limit is 5×10⁻²).
+  whole gradient is 5.2×10⁻⁷ at the start and 7.7×10⁻⁵ at the final design
+  (the limit is 5×10⁻²).
 
 An earlier version of this page used a uniform mesh, on which the plate was
 solved at 30.70 mm instead of 30.00 mm. Solved on both meshes at 1.0 mm, the
@@ -134,51 +131,14 @@ earlier designs give 0.038 to 0.056 dB less boresight directivity on the graded
 mesh, and the feed alone 0.071 to 0.075 dB less. How much of that comes from the
 mesh and how much from the plate size was not separated.
 
-## A second goal: a fan beam
-
-The same block, feed and permittivity range can serve another pattern. The
-second design asks for a fan beam: wide in the plane perpendicular to the dipole
-and narrow in the plane that contains it. The strip is the 73 far-field
-directions up to 30° from boresight whose azimuth lies within 5° of the wide
-plane. The descent lowers the spread of the directivity over the strip (largest
-minus smallest, in dB) minus its smallest value, averaged over 9.5, 10 and
-10.5 GHz. The largest and smallest values in this objective are smooth
-estimates (log-sum-exp over a 0.2 dB scale), so every direction in the strip
-carries a gradient. 150 iterations start from the same uniform block.
-
-<figure data-rfx="media">
-  <img src="/rfx/showcase/assets/grin-lens/fan.png" loading="lazy" alt="Left: the ten layers of the fan-beam lens, each with dark bands of high permittivity across the middle and light regions between them. Right: directivity against angle from boresight at 10 GHz in the two planes; the wide-plane curve stays between about 10 and 11 dBi across the ±30° strip, just under or on a dashed line at 11.0 dBi, while the narrow-plane curve has one main lobe at boresight." />
-  <figcaption>The fan-beam lens layer by layer (left, colour εr from 1.0 to 2.7; x along the dipole, y across it) and its directivity D at 10 GHz on the 0.5 mm mesh in the wide and the narrow plane (right). The shaded band is the ±30° strip; the dashed line is the 11.0 dBi target.</figcaption>
-</figure>
-
-On the 0.5 mm mesh at 9.5 / 10 / 10.5 GHz the directivity over the strip lies
-between 9.7 / 10.3 / 10.4 dBi and 10.9 / 11.0 / 11.2 dBi, a spread of
-1.2 / 0.8 / 0.7 dB. The half-power beamwidth in the narrow plane is
-27.8° / 27.0° / 25.3°, and the largest directivity 60° or more from boresight
-is 5.6 / 7.4 / 8.8 dBi. The smallest and largest strip values, the beamwidth and
-the largest value far from boresight each converge over the three meshes at all
-21 frequencies. The targets set before the design were a spread of at most
-2 dB, a smallest strip value of at least 11.0 dBi and a narrow-plane beamwidth
-of at most 23°. The design meets the spread target at the three design
-frequencies. Its smallest strip value is 0.6 to 1.3 dB below 11.0 dBi, and its
-narrow-plane beam is 2.3 to 4.8° wider than 23°. Over 9 to 11 GHz the spread
-stays below 2 dB except at 9.0 GHz (2.06 dB).
-
-<figure data-rfx="media">
-  <img src="/rfx/showcase/assets/grin-lens/fan-band.png" loading="lazy" alt="Three panels against frequency from 9 to 11 GHz on three meshes: the smallest and largest directivity over the strip (about 9.6 to 10.5 dBi and 10.8 to 11.6 dBi) with the 11.0 dBi target, the narrow-plane half-power beamwidth (about 25 to 28 degrees) above the 23 degree target, and the largest directivity 60 degrees or more from boresight (about 4.3 to 9.7 dBi)." />
-  <figcaption>The fan-beam lens over 9–11 GHz on the 1.0, 0.75 and 0.5 mm meshes: the smallest and largest directivity over the strip, the narrow-plane half-power beamwidth (HPBW), and the largest directivity 60° or more from boresight (θ is the angle from boresight), with the 11.0 dBi and 23° targets as dashed lines.</figcaption>
-</figure>
-
 <p data-rfx="note">Computed with rfx 2.3.0.dev0. The feed is a soft source, a current impressed on the grid with no feed line, so these are directivities, not realized gains; the lens is a lossless dielectric.</p>
 
 ## Downloads
 
 <ul data-rfx="downloads">
-  <li><a href="https://remilab.cnu.ac.kr/share/cd6e343367e3/grin-lens/result.json">boresight design: result.json</a></li>
-  <li><a href="https://remilab.cnu.ac.kr/share/cd6e343367e3/grin-lens/iterations.npz">boresight design: iterations.npz</a></li>
-  <li><a href="https://remilab.cnu.ac.kr/share/cd6e343367e3/grin-lens/lens-page-values.json">lens-page-values.json</a> (every value over 9–11 GHz on the three meshes for both designs, and the checks; the layer maps and the descent are in the two <code>iterations.npz</code> files)</li>
-  <li><a href="https://remilab.cnu.ac.kr/share/cd6e343367e3/grin-lens-fan/result.json">fan design: result.json</a></li>
-  <li><a href="https://remilab.cnu.ac.kr/share/cd6e343367e3/grin-lens-fan/iterations.npz">fan design: iterations.npz</a></li>
+  <li><a href="https://remilab.cnu.ac.kr/share/cd6e343367e3/grin-lens/result.json">result.json</a></li>
+  <li><a href="https://remilab.cnu.ac.kr/share/cd6e343367e3/grin-lens/iterations.npz">iterations.npz</a></li>
+  <li><a href="https://remilab.cnu.ac.kr/share/cd6e343367e3/grin-lens/lens-page-values.json">lens-page-values.json</a> (every value over 9–11 GHz on the three meshes and the checks; the layer maps and the descent are in <code>iterations.npz</code>)</li>
 </ul>
 
 ## Run it
@@ -203,10 +163,7 @@ two lens pixels the permittivity of the pixel that holds its centre; on the
 graded mesh every stage but `describe` refuses to run without a `--boundary`
 choice. `trial` and `main` run on the 1.0 mm mesh. `trial` runs 30 iterations
 of the descent, and `main` refuses to start unless they raised the boresight
-directivity averaged over 9.5, 10 and 10.5 GHz by at least 2 dB (for the fan
-beam: lowered its objective by at least 3 dB). `resolve` solves the final
+directivity averaged over 9.5, 10 and 10.5 GHz by at least 2 dB. `resolve` solves the final
 design, the feed alone, the textbook lens and the best uniform block again on
 the three meshes over 9–11 GHz in 0.1 GHz steps; the second `resolve` solves
-the best uniform block alone with a record twice as long. Add `--objective fan`
-to the first three stages for the fan beam; its `resolve` solves the fan design
-alone.
+the best uniform block alone with a record twice as long.

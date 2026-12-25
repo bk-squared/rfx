@@ -188,9 +188,7 @@ common case: 32 of the 60 most recently merged PRs would earn two or more. The
 body's `Lane:` line is what names the primary one, and it stays required on every
 PR for exactly that reason.
 
-Not every path is owned. `rfx/` core, much of `scripts/diagnostics/` (files
-matching the waveguide, `msl` and coaxial globs in `.github/labeler.yml`, about a
-third of them, and `gpu_throughput_bench.py` do have lanes), `validation/research/` and most of `tests/unit/` map to no lane; a PR confined to
+Not every path is owned. `rfx/` core and most of `tests/unit/` map to no lane; a PR confined to
 them gets no label and carries the `Lane:` line itself. `changelog.d/` is
 deliberately unowned — every PR adds a fragment there, and owning it would put a
 second label on every pull request. `lane:plan` has no paths at all: it marks
@@ -317,21 +315,9 @@ the classifier.
 
 ## GPU validation
 
-`scripts/vessl_gpu_suite.yaml` is THE maintained harness — runs `pytest -m "gpu and not crossval_ladder" -q -ra`
-on gpu-rtx4090:
-
-```
-vessl run create -f scripts/vessl_gpu_suite.yaml
-```
-
-**What it tests: `origin/main`, exported with `git archive` into a scratch dir** — NOT
-the HEAD of the pod's primary checkout, and it never touches that checkout. Override
-the ref with `RFX_GPU_SUITE_REF=<sha|branch>` in the run's `env` when validating a
-branch. (Before 2026-09-15 the harness ran the primary checkout's HEAD as it stood;
-a "post-merge" run then silently tested code 6 commits behind main — VESSL run
-369367261080. The provenance block prints both the suite ref and the primary HEAD so
-the log itself says what was tested.) Artifacts still land under the primary
-checkout's `.omx/gpu-suite/<utc>-<short sha>/` on the shared volume.
+The GPU suite (`pytest -m "gpu and not crossval_ladder" -q -ra`) runs on the lab cluster as a
+merge-train job: it tests a `git archive` of the commit it is given, never a working checkout,
+and prints that commit in its log. It is not started by hand.
 
 **Cadence**: the GPU suite runs per release tag and after GPU-touching merges.
 Full cross-validation ladders run in the monthly `crossval-ladder` lane and
@@ -340,9 +326,6 @@ counts in tracked release notes or a committed validation artifact suitable
 for the claim.
 
 **Before a release**, the `crossval-ladder` kind in the merge train's runner (the `crossval_ladder` cases this suite excludes, monthly and on request on remi `gpu-24gb`; results to the maintainers, records in the lab's CI record folder) must be green on the commit being released.
-
-One-off investigation YAMLs live in `scripts/archive/`. Do not resurrect them — write a
-new YAML off the gpu_suite template.
 
 The `distributed` pytest marker is declared but has zero tests; distributed coverage runs
 in the fast suite via in-file XLA host-device sentinels.
@@ -353,8 +336,7 @@ Neither CI nor the repository runs an external solver: the weekly
 `crossval-external` Meep job left `validation.yml` on 2026-09-21 with the last
 scheduled case, and the on-demand openEMS lane left with the WR-90
 waveguide-port case. A cross-validation case now compares rfx against frozen
-reference data committed under `tests/fixtures/`; see
-`docs/design_notes/20260921_crossval_role_redesign.md`.
+reference data committed under `tests/fixtures/`.
 
 Historical environment notes and green-baseline logs that are absent from a
 public clone are non-authoritative here. Treat the tracked harness, current

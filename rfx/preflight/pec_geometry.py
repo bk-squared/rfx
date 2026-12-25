@@ -411,7 +411,7 @@ def _validate_cfg_pec_realization(self, _w, ctx) -> None:
         text = (
             f"{e.label} '{e.name}' cannot be realized on this lattice "
             f"and run()/forward() will raise: {msg} (lattice ownership "
-            "contract in docs/design_notes/20260906_plan_realign_lattice_ownership.md; preflight reports it here so the whole "
+            "contract, docs/public/model/conductors.mdx; preflight reports it here so the whole "
             "configuration is audited before the raise).")
         if "thinner than one cell" in msg:
             _w.warn(PreflightWarning(
@@ -461,7 +461,7 @@ def _validate_cfg_pec_realization(self, _w, ctx) -> None:
             f"{len(one_cell)} PEC volume(s) are exactly ONE cell thick "
             f"along some axis and are realized as a filled slab with "
             f"walls on BOTH faces (every E edge between the two faces "
-            f"is shorted; lattice ownership contract in docs/design_notes/20260906_plan_realign_lattice_ownership.md): "
+            f"is shorted; lattice ownership contract, docs/public/model/conductors.mdx): "
             + "; ".join(desc)
             + ". If this is foil (a ground plane, patch or trace), "
             "declare it as a SHEET — add_thin_conductor(shape), or a "
@@ -515,7 +515,7 @@ def _validate_cfg_pec_realization(self, _w, ctx) -> None:
     if rows:
         _w.warn(PreflightWarning(
           f"{len(sheets)} PEC sheet(s) realized (lattice ownership "
-          f"contract in docs/design_notes/20260906_plan_realign_lattice_ownership.md: one node plane each, closed footprint, "
+          f"contract, docs/public/model/conductors.mdx: one node plane each, closed footprint, "
           f"normal E through the plane live), {n_off} of them off their "
           f"declared mid-plane; worst first: {sheet_desc}. A sheet snaps to the "
           "node plane nearest its declared mid-plane (an exact half-cell "
@@ -593,7 +593,9 @@ def _validate_cfg_sheet_slot_vacuum(self, _w, ctx) -> None:
         k = int(sp.plane)
         if k - 1 < 0 or k + 1 >= eps.shape[a]:
             continue
-        foot = np.any(np.asarray(sp.footprint, dtype=bool), axis=a)
+        from rfx.boundaries.pec import SheetFootprint
+        foot = (sp.footprint.mask if isinstance(sp.footprint, SheetFootprint)
+                else np.any(np.asarray(sp.footprint, dtype=bool), axis=a))
         on = np.take(eps, k, axis=a)
         below = np.take(eps, k - 1, axis=a)
         above = np.take(eps, k + 1, axis=a)
@@ -629,7 +631,7 @@ def _validate_cfg_sheet_slot_vacuum(self, _w, ctx) -> None:
         "dielectric above starts at its top face), the node sampler "
         "is half-open [lo, hi) so neither box reaches the sheet's node "
         "plane, and a sheet owns no cell and writes no material "
-        "(lattice ownership contract in docs/design_notes/20260906_plan_realign_lattice_ownership.md) — so the one cell "
+        "(lattice ownership contract, docs/public/model/conductors.mdx) — so the one cell "
         "whose normal edge reads that node is vacuum in series with "
         "the cavity (a sheet-bounded 127um dielectric stack measured a "
         "17% excess in sum(d/eps), the series-capacitance electrical thickness). "
@@ -715,7 +717,7 @@ def _validate_cfg_pec_face_short_of_domain_wall(self, _w, ctx) -> None:
         "of cells (snap='declared' accepts one more than 1 % off), so the "
         "wall stands where the mesh puts it, not at the declared "
         "number; a volume's face rounds to the NEAREST node (lattice "
-        "ownership contract in docs/design_notes/20260906_plan_realign_lattice_ownership.md), so a body drawn to the "
+        "ownership contract), so a body drawn to the "
         "DECLARED cross-section realizes short of the realized wall. "
         "The vacuum cell left between them is a parallel-plate line "
         "along that wall, open at both ends (measured on the WR-90 PEC-short "
@@ -1341,7 +1343,7 @@ def _validate_cfg_sheet_cavity_thickness(self, _w, ctx) -> None:
             "resolved for you; a vacuum cell is fixed by extending the "
             "dielectric to the sheet plane. Nothing else is a defect: "
             "a plane-to-plane cavity that equals the declared stack is "
-            "what the contract in docs/design_notes/20260906_plan_realign_lattice_ownership.md promises. COVERAGE: examined "
+            "what the contract promises. COVERAGE: examined "
             f"{n_pairs} adjacent plane pair(s) from {len(entries)} "
             f"conductor(s) on the {ctx.lane} lane (a sheet's normal plane, "
             "a volume's two faces per axis; coplanar sheet rims are not "
@@ -1371,8 +1373,10 @@ def _sheet_solved_spans(ctx, boxes):
     domain = tuple(float(v) for v in getattr(ctx.sim, "_domain", (0.0,) * 3))
     sheets = [e for e in boxes if e.kind == "sheet"]
     fps = [interior_lattice_mask(e.sheet.footprint, ctx.grid) for e in sheets]
-    union, volume_edges = sheet_continuation_masks(
-        ctx.interior_pec_entries() + ctx.impedance_sheet_entries(), ctx.periodic, ctx.grid.shape)
+    union = volume_edges = None
+    if any(not hasattr(e.sheet, 'solved_spans') for e in sheets):
+        union, volume_edges = sheet_continuation_masks(
+            ctx.interior_pec_entries() + ctx.impedance_sheet_entries(), ctx.periodic, ctx.grid.shape)
     from rfx.model.conductors import port_fed_nodes, f0_uses_solved_span
     f0_specs = dict(zip((f'thin_conductor[{i}]' for i, tc in enumerate(ctx.sim._thin_conductors)
                         if tc.surface_impedance_f0 is not None),
@@ -1409,7 +1413,7 @@ def _sheet_solved_spans(ctx, boxes):
 def _warn_sheet_effective_size(_w, ctx, boxes, *, include_impedance_sheets=True) -> None:
     """A PEC or PEC-like f0 sheet is solved about ``EDGE_OFFSET`` of a cell LONGER at each
     in-plane end than the nodes it covers (measured:
-    ``scripts/diagnostics/pec_sheet_edge_offset.py``), so the size the solve
+    the sheet-edge offset measurement), so the size the solve
     sees is ``covered node span + EDGE_OFFSET * (cell beyond each end)``.
     Reported in input units against the drawn size; an end that lies on the
     domain wall is a wall, not an edge, and adds nothing. At non-free ends,
@@ -1417,19 +1421,39 @@ def _warn_sheet_effective_size(_w, ctx, boxes, *, include_impedance_sheets=True)
     sheet drawn exactly ON the lattice too -- that sheet is 0.7 cell long."""
     if legacy_table_ready(ctx):
         replay_legacy_findings(_w, ctx, "sheet_effective_size")
+        replay_legacy_findings(_w, ctx, "sheet_size_unjudged")
+        replay_legacy_findings(_w, ctx, "volume_sheet_edge_mismatch")
         return
+    from rfx.geometry.coverage import realized_sheet_size_metrics, sheet_area_finding
     from rfx.mesh_edges import EDGE_OFFSET
-    boxes = list(boxes)
+
+    entries = list(boxes)
     if include_impedance_sheets:
-        boxes += [e for e in ctx.impedance_sheet_entries() if isinstance(e.shape, Box)]
+        entries += ctx.impedance_sheet_entries()
+    from rfx.preflight.volume_sheet import warn_volume_sheet_edge_mismatch
+    warn_volume_sheet_edge_mismatch(_w, ctx, entries)
+    source = "_validate_cfg_off_lattice_design_edges"
+    for e in entries:
+        if e.kind != "sheet" or isinstance(e.shape, Box):
+            continue
+        metrics = realized_sheet_size_metrics(
+            e.shape, e.sheet, ctx.grid, normal_axis=e.sheet.normal_axis)
+        verdict = sheet_area_finding(metrics, ctx.sim._snap, _SHEET_EFFECTIVE_SIZE_TOL)
+        if verdict is not None:
+            code, level, detail = verdict
+            _w.warn(PreflightWarning(
+                f"{e.label} '{e.name}': {detail}",
+                **(finding_subjects(ctx, objects=(e,)) if code != "sheet_size_unjudged" else {}),
+                code=code, severity=level, source=source))
+    rectangles = [e for e in entries if isinstance(e.shape, Box)]
     rows = []
-    for e, a, span in _sheet_solved_spans(ctx, boxes):
-        if not (span.free_lo or span.free_hi):
+    for e, a, span in _sheet_solved_spans(ctx, rectangles):
+        metrics = realized_sheet_size_metrics(
+            e.shape, e.sheet, ctx.grid, normal_axis=e.sheet.normal_axis,
+            solved_spans=((a, span),))
+        if not metrics.axis_misses:
             continue
-        drawn_lo, drawn_hi = span.comparison_bounds(e.lo[a], e.hi[a], ctx.sim._domain[a])
-        ext = drawn_hi - drawn_lo
-        if ext <= 0.0:
-            continue
+        _, ext, eff = metrics.axis_misses[0]
         nodes = np.asarray(ctx.nodes[a], dtype=float)
         if span.i1 == nodes.size:
             nodes = np.append(nodes, float(ctx.sim._domain[a]))
@@ -1487,13 +1511,12 @@ def _validate_cfg_off_lattice_design_edges(self, _w, ctx) -> None:
     aggregated advisory above ``_OFF_LATTICE_EDGE_TOL``, worst
     offenders first.
     """
-    boxes = [e for e in ctx.interior_pec_entries()
+    entries = ctx.interior_pec_entries()
+    boxes = [e for e in entries
              if e.kind in ("volume", "sheet") and isinstance(e.shape, Box)]
-    others = [e for e in ctx.interior_pec_entries()
-              if not (e.kind in ("volume", "sheet")
-                      and isinstance(e.shape, Box))]
+    others = [e for e in entries if not isinstance(e.shape, Box)]
     if not boxes:
-        _warn_sheet_effective_size(_w, ctx, boxes)
+        _warn_sheet_effective_size(_w, ctx, entries)
         return
     offenders = []
     n_axes = 0
@@ -1525,7 +1548,7 @@ def _validate_cfg_off_lattice_design_edges(self, _w, ctx) -> None:
             rel = res / ext
             if rel > _OFF_LATTICE_EDGE_TOL:
                 offenders.append((rel, e, a, ext, res))
-    _warn_sheet_effective_size(_w, ctx, boxes)
+    _warn_sheet_effective_size(_w, ctx, entries)
     if not offenders:
         return
     offenders.sort(key=lambda t: -t[0])
@@ -1543,7 +1566,7 @@ def _validate_cfg_off_lattice_design_edges(self, _w, ctx) -> None:
         "to its nearest E-node on this run's own node coordinates; a "
         "PEC volume's face realizes on the nearest node plane and a "
         "sheet footprint on the nodes it covers (lattice ownership "
-        "contract in docs/design_notes/20260906_plan_realign_lattice_ownership.md). Reported residuals describe "
+        "contract, docs/public/model/conductors.mdx). Reported residuals describe "
         "declared-face alignment only. A sheet's extent can change "
         "by more than this nearest-node residual, and an extent "
         "change involves both faces. Read the realized bounds from "

@@ -49,12 +49,12 @@ pattern_db = radiation_pattern(ff)   # (n_freqs, n_theta, n_phi), peak = 0 dB
 
 <figure data-rfx="media">
   <img src="/rfx/measure/assets/far-field-and-rcs/structure.png" loading="lazy" alt="Section through a point source and a probe inside a square far-field box, which stays clear of the surrounding absorber." />
-  <figcaption>The model as built, cut at y = 100 mm: on each axis the box was requested from 45 to 155 mm and is built from 44 to 156 mm. The source and the probe are Ez samples, which sit half a cell above the grid node at z = 100 mm, so at z = 102 mm.</figcaption>
+  <figcaption>Model as built, cut at y = 100 mm. Blue dashes: the far-field surface, requested from 45 to 155 mm and built from 44 to 156 mm. Dimensions are in millimeters.</figcaption>
 </figure>
 
 <figure data-rfx="media">
-  <img src="/rfx/measure/assets/far-field-and-rcs/pattern.png" loading="lazy" alt="Two polar plots of the far field: two lobes with nulls along z in the x-z plane, and a circle in the x-y plane." />
-  <figcaption>The pattern this run returns at 3 GHz in two planes, in dB relative to its peak, on a radial scale that ends at −20 dB at the centre. It comes from one 4 mm mesh.</figcaption>
+  <img src="/rfx/measure/assets/far-field-and-rcs/pattern.png" loading="lazy" alt="Two polar plots. In the plane of the source the pattern has two lobes on the closed-form curve; in the plane across it the pattern is a circle." />
+  <figcaption>Far field at 3 GHz over the closed form of a short dipole, in dB below the peak; the center is −20 dB. (a) x-z plane, angle θ from z. (b) x-y plane, angle φ. One 4 mm mesh.</figcaption>
 </figure>
 
 `compute_far_field` returns a `FarFieldResult` with `E_theta`, `E_phi`,
@@ -70,7 +70,11 @@ probe where the field is live but not on the source cell.
 ### Placing the box
 
 - Put every face between the radiator and the absorber, with clearance from
-  both. Preflight's `ntff_near_field` check warns when a face is closer than
+  both. Everything that is not vacuum must end inside the box, a dielectric
+  board too: a face that passes through a board leaves the outer part of it out
+  of the pattern, and no message says so (see
+  [Known limitations](/rfx/support/known-limitations/)).
+- Preflight's `ntff_near_field` check warns when a face is closer than
   λ/2 to a source, port or tangentially overlapping geometry, and more
   strongly below λ/4. `absorber_overlap` fires when the box reaches the
   absorber.
@@ -111,6 +115,55 @@ bound memory; the result is the same. For a directivity objective use
 `maximize_directivity(theta_target, phi_target, log_ratio=True)`, so the
 gradient sees changes in total radiated power. See
 [Inverse Design](/rfx/design/optimization/).
+
+## Realized gain and efficiency
+
+For a single driven antenna, use the source's available power for realized
+gain. Use the power accepted at the feed for radiation efficiency. Both
+arrays are in watts with the same time-sum convention as `compute_far_field`,
+and both describe the one port you select, not an array of driven ports.
+
+```python
+import numpy as np
+import rfx
+
+sim = rfx.Simulation(freq_max=5e9, domain=(.20,) * 3, dx=.004,
+                     boundary="cpml", cpml_layers=8)
+for lo, hi in [(.080, .096), (.104, .120)]:
+    sim.add(rfx.PolylineWire(((.10, .10, lo), (.10, .10, hi)), radius=0.), material="pec")
+sim.add_port((.10, .10, .096), "ez", extent=.008, impedance=50.,
+             waveform=rfx.GaussianPulse(f0=3e9, bandwidth=.5))
+sim.add_probe((.12, .10, .10), "ez")
+sim.add_ntff_box((.024,) * 3, (.176,) * 3, freqs=np.array([3e9]))
+meter = rfx.port_power(sim, port=0)
+result = sim.run(n_steps=1000, compute_s_params=False)
+theta = np.linspace(0, np.pi, 91)
+phi = np.linspace(0, 2 * np.pi, 72, endpoint=False)
+ff = rfx.compute_far_field(result.ntff_data, result.ntff_box, result.grid, theta, phi)
+p = meter(result, ff.freqs)
+gain = rfx.antenna_gain(ff, input_power=p.available)
+efficiency = rfx.antenna_efficiency(ff, p.accepted)
+```
+
+Attach the meter last, before `run()` or `forward()`. It appends one E probe
+per live lumped or wire port cell after your `time_series` columns and sums
+the power of those cells. A model without probes first gets one at each
+declared port and source, the columns `forward()` records by default. The
+example declares a probe away from the feed so that `settling_db` judges the
+ring-down there; a record at the feed alone is marked source-dominated. Keep the
+structure, mesh, ports and probes fixed: the meter refuses a result when they
+changed, or when metal passed to the run covers a cell of a wire port. With
+`excite=False`, available power is zero and accepted power is negative
+when the port resistor absorbs energy from the structure.
+
+Realized gain contains the mismatch at the feed. A wire port without a
+`radius` acts as a wire whose radius is about a fifth of a cell, so its reactance
+grows each time you refine the mesh, and realized gain drifts with it. Give the port its
+real wire radius (`add_port(..., radius=...)`, at most 0.2 cell) before you
+compare meshes, and draw the arms as `Box` bars of their real cross-section, at least
+two cells wide and with their faces on nodes of every mesh: filament arms, as in the
+example above, get thinner with every refinement. Radiation efficiency and gain on
+accepted power leave the mismatch out.
 
 ## Radar cross section
 
@@ -252,6 +305,49 @@ Both helpers return a matplotlib figure for one frequency and one φ cut. See
 [Visualization & Result Analysis](/rfx/measure/plots-and-export/)
 for the other helpers.
 
+## Accuracy
+
+A current element short against the wavelength has an exact far field. A
+current I over a length l radiates the power P = η(kIl)²/(12π), in the
+pattern sin²θ: nothing along its own axis, most broadside. Every far-field
+number rfx gives, a gain, an efficiency or an RCS, is read from the same DFT
+box. The power below checks the level of the fields on that box; the pattern
+and the directivity check the shape of the transform. An RCS also rests on the
+transform's absolute level, which the comparison with Mie on this page checks.
+
+Two elements in vacuum, each driven by a current pulse, were checked against
+the closed form for a uniform current segment of the same length and moment,
+and against Meep on the same cells. The power is read as the outward flux
+through a closed box of DFT planes. The moment is the one the run actually
+carried, read back from the fields, not the one requested.
+
+- A 3 mm filament of three 1 mm edges at 9–11 GHz, in float32: within 0.61 %
+  of the closed form at all 21 frequencies, and within 0.21 % of Meep.
+- A one-cell edge element of λ/24 at 2.28–2.52 GHz, in float64: within 0.88 %
+  of the closed form at all 9 frequencies, and within 0.29 % of Meep.
+
+Both solvers read slightly above the closed form: rfx by 0.41–0.61 % and
+0.72–0.88 %, Meep by 0.28–0.41 % and 0.48–0.58 %.
+
+<figure data-rfx="media">
+  <img src="/rfx/measure/assets/far-field-and-rcs/element-structure-power.png" loading="lazy" alt="Left: the 3 mm current element inside the box of recording planes. Right: radiated power from 9 to 11 GHz, with rfx and Meep on the closed-form curve." />
+  <figcaption>The 3 mm current element. (a) Section through the element, with dimensions in millimeters. (b) Radiated power computed with the closed form, Meep, and rfx.</figcaption>
+</figure>
+
+The filament's pattern at 10 GHz, from rfx's far-field transform, follows the
+closed form for a uniform segment, sin²θ·[sin(½kl·cosθ)/(½kl·cosθ)]², to
+0.30 % of the peak. At this length that closed form differs from sin²θ by
+0.99 % of the peak. The directivity rfx integrates from its own pattern is
+1.811 dBi, against 1.789 dBi from the closed form.
+
+<figure data-rfx="media">
+  <img src="/rfx/measure/assets/far-field-and-rcs/element-pattern.png" loading="lazy" alt="Polar plot with two lobes, zero along the element and largest broadside. rfx's points lie on the closed-form curve." />
+  <figcaption>E-plane pattern of the 3 mm element at 10 GHz, normalized to its peak.</figcaption>
+</figure>
+
+Each case uses one mesh, and both were measured with scripts that are not
+part of this repository.
+
 ## Limits
 
 - **Pattern changes when you run longer** → the record was cut. The
@@ -285,8 +381,10 @@ for the other helpers.
   20 cells per wavelength and 0.09 rad at 40, falling as the square of the
   cell size. Keep the box close to the scatterer, refine until the forward
   phase converges, or multiply by exp(+j(k_num − k)·L).
-- **RCS of a new target** → only the monostatic sphere case is checked
-  against Mie. Run your own convergence study and compare with a reference.
+- **RCS of a new target** → the checks against Mie here cover one staircased
+  PEC sphere and one polarization, backscatter and the two principal cuts; a conformal PEC sphere off the mesh nodes is on the
+  [Conductors](/rfx/model/conductors/#accuracy) page. Run your own
+  convergence study and compare with a reference.
 - **Oblique incidence refuses your setup** → it needs `polarization="ez"`, a
   uniform grid, a z-invariant target and `ntff_offset <= tfsf_margin - 2`.
 - **Reporting an RCS** → state the incident direction, polarization,

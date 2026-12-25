@@ -102,7 +102,7 @@ for dx in (2e-3, 1e-3, 0.5e-3):
 
 <figure data-rfx="media">
   <img src="/rfx/guide/assets/validation/structure.png" loading="lazy" alt="The same cavity cross-section on three successively finer grids, each with the source at lower left and the probe at upper right." />
-  <figcaption>The cavity on the 2, 1 and 0.5 mm meshes of the loop, each cut at the height of its Ez samples (z = 5, 5.5 and 5.25 mm). On each mesh the source and the probe, requested at (x, y) = (7.2, 7) and (15.6, 12) mm, move to the grid points shown, by at most 1.3 mm in this plane.</figcaption>
+  <figcaption>Cavity of 24 × 20 mm on the three meshes of the loop. Red crosses: the requested source and probe positions. Symbols: the grid points used. The source moves by 1.3 mm on 2 mm cells and by 0.2 mm on the finer two. Thick lines are metal (PEC) walls.</figcaption>
 </figure>
 
 On a CPU this prints errors of about −0.13 %, −0.03 % and −0.01 %. Each
@@ -110,6 +110,31 @@ halving of the cell cuts the error by about four, the second-order convergence
 the Yee scheme should show. Your own study works the same way. Pick one number
 you care about, refine the mesh, and check that the number settles toward a
 limit.
+
+TM110 is the box's lowest mode. Its Ez follows sin(πx/a)·sin(πy/b): largest
+at the centre, zero on the four side walls, and the same along the short side
+d. Its frequency depends only on the box's size and the speed of light, so
+the error the loop prints is the error of the grid's wave speed. Every
+resonance and electrical length you read from rfx carries that error too.
+
+<figure data-rfx="media">
+  <img src="/rfx/guide/assets/validation/tm110-structure.png" loading="lazy" alt="The 24 by 20 by 10 mm metal box with the point source at the lower left and the probe at the upper right." />
+  <figcaption>PEC box with a point source and a probe. Dimensions are in millimeters.</figcaption>
+</figure>
+
+<figure data-rfx="media">
+  <img src="/rfx/guide/assets/validation/tm110-agreement.png" loading="lazy" alt="Left: Ez along the middle of the box, rfx on the closed form's half sine. Right: the resonance frequency on three meshes rising toward the closed form's line." />
+  <figcaption>TM110 mode of the box. (a) Ez along the line y = b/2. (b) Resonance frequency on three meshes.</figcaption>
+</figure>
+
+On 2, 1 and 0.5 mm cells the loop reads 9.7431, 9.7528 and 9.7553 GHz against
+9.7561 GHz. The remaining gap shrinks about fourfold per halving of the cell,
+the second-order convergence of the Yee scheme.
+
+<figure data-rfx="media">
+  <img src="/rfx/guide/assets/validation/tm110-field.png" loading="lazy" alt="Map of the size of Ez at mid-height, largest at the center and zero at the walls, with dashed contours of the closed form on it." />
+  <figcaption>Normalized magnitude of Ez at midheight computed with rfx, with contours of the closed form (dashed). The bright cell is the source.</figcaption>
+</figure>
 
 The box is lossless, so its modes never decay and the record never settles.
 `until_decay` would run it to `decay_max_steps`, so it uses a fixed `n_steps`, the
@@ -129,11 +154,11 @@ for a convergence study. They are not a substitute for one.
 |---|---|---|
 | Lumped or wire port, one-port `S11` | about 60 cells per wavelength at the highest frequency | no current test measures the accuracy at that resolution; a mesh series decides it ([Is the mesh fine enough?](/rfx/check/mesh-convergence/)) |
 | Microstrip line, `compute_msl_s_matrix` | at least 4 cells through the substrate (preflight warns below that) | the substrate thickness sets the cell size, not the wavelength |
-| Coaxial line | at least 4 cells across the annulus | refining shortens the probe span the phase fit uses, so give the probe array enough physical length |
+| Coaxial line | at least 4 cells across the annulus | leave `probe_start_cells` and `probe_spacing_cells` unset, so that the calculator places its planes from the band and the realized grid, and leave room for them on every mesh |
 
 The microstrip row's cross-check, an open-stub notch filter against the
-openEMS tutorial (`tests/crossval/msl_notch_filter/`), has not been repeated
-under the current settling check, and no agreement figure is given.
+openEMS tutorial (`tests/crossval/msl_notch_filter/`), places the notch within
+0.059 % of openEMS on the finest mesh; see [Benchmarks](/rfx/guide/benchmarks/).
 
 ## Where to look it up
 

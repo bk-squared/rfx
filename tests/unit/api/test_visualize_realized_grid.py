@@ -41,6 +41,49 @@ def test_geometry_slice_draws_realized_cell_widths(graded_axis):
         plt.close(fig)
 
 
+def test_rasterized_slice_and_stack_exclude_bounding_nodes():
+    from rfx.visualize import plot_rasterized_slice, plot_stack_profile
+
+    sim = _graded_sim("x")
+    grid = sim._build_realized_grid()
+    fig = plot_rasterized_slice(sim, axis=1, index=1)
+    try:
+        mesh = fig.axes[0].collections[0]
+        coords = mesh.get_coordinates()
+        assert coords.shape[:2] == (grid.nz, grid.nx)
+        assert np.asarray(mesh.get_array()).size == (grid.nz - 1) * (grid.nx - 1)
+        np.testing.assert_allclose(coords[0, :, 0], [0, 0.5, 2, 3.5, 4], atol=1e-6)
+    finally:
+        plt.close(fig)
+
+    fig = plot_stack_profile(sim, axis=0, at=(0.001, 0.001))
+    try:
+        cells = [p for p in fig.axes[0].patches
+                 if p.get_x() == 1.15 and p.get_fill() and p.get_alpha() is None]
+        assert len(cells) == 4
+        np.testing.assert_allclose([p.get_height() for p in cells],
+                                   [0.5, 1.5, 1.5, 0.5], atol=1e-6)
+    finally:
+        plt.close(fig)
+
+
+def test_radiation_pattern_clips_and_shifts_decibels():
+    from rfx.measurement.farfield import FarFieldResult
+    from rfx.visualize import plot_radiation_pattern
+
+    threshold_db = -40.0
+    power = 10.0 ** (np.array([-41.0, -40.0, -39.0, 0.0]) / 10.0)
+    field = np.sqrt(power).reshape(1, -1, 1)
+    ff = FarFieldResult(field, np.zeros_like(field), np.arange(4.0),
+                        np.array([0.0]), np.array([1e9]))
+    fig = plot_radiation_pattern(ff)
+    try:
+        np.testing.assert_allclose(fig.axes[0].lines[0].get_ydata(),
+                                   [0.0, 0.0, 1.0, -threshold_db], atol=1e-10)
+    finally:
+        plt.close(fig)
+
+
 @pytest.mark.parametrize("three_dimensional", [True, False])
 def test_screenshot_uses_nonuniform_physical_coordinates(monkeypatch, tmp_path, three_dimensional):
     import rfx.visualize3d as visual

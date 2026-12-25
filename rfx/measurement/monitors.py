@@ -6,18 +6,19 @@ E_prev reads the saved state, not the current field. Geometry weights are the
 realized monitor's volume/displacement weights derived from grid.cells.
 """
 
-from rfx.model.graded_admission import host_cells
-from itertools import product
-from functools import lru_cache
 from contextlib import nullcontext
 from copy import copy
 from dataclasses import replace
+from functools import lru_cache
+from itertools import product
 
 import jax
 import jax.numpy as jnp
 import numpy as np
 
-from .plan import Channel, NodeArrays, Owner, _COMPONENTS, _phase_values, _traced
+from rfx.model.graded_admission import host_cells
+
+from .plan import _COMPONENTS, Channel, NodeArrays, Owner, _phase_values, _traced
 
 
 def default_frequency_grid(freq_max, n_freqs, *, host=False):
@@ -91,10 +92,9 @@ def ntff_owner(grid, box, *, channels_only=False):
 def ntff_channels(grid, box):
     """Rebuild at most one face channel at a time for validation."""
     bounds = ((box.i_lo, box.i_hi), (box.j_lo, box.j_hi), (box.k_lo, box.k_hi))
-    from rfx.model.graded_admission import refuse_window_cells
-    for a in range(3):
-        refuse_window_cells(grid, a, slice(None), "waveguide ports NTFF owner")
-    cells = [np.asarray(host_cells(grid, a)) for a in range(3)]
+    traced = any(getattr(grid, 'is_traced', lambda a: False)(a) for a in range(3))
+    xp = jnp if traced else np
+    cells = [grid.cells(a) if traced else np.asarray(host_cells(grid, a)) for a in range(3)]
     for axis, side in product(range(3), range(2)):
         face = 'xyz'[axis] + ('_lo', '_hi')[side]
         plane = bounds[axis][side]
@@ -118,9 +118,9 @@ def ntff_channels(grid, box):
             i, j, k = indices
             nodes = NodeArrays(component=np.full(len(u)*repeats, _COMPONENTS.index(component), np.int8),
                                i=i, j=j, k=k,
-                               weight=np.tile([float(normal*transverse)
-                                               for (_, normal), (_, transverse) in stencil], len(u)),
-                               area=np.repeat(areas, repeats))
+                               weight=xp.tile(xp.stack([xp.asarray(normal*transverse)
+                                               for (_, normal), (_, transverse) in stencil]), len(u)),
+                               area=xp.repeat(areas, repeats))
             yield Channel(face+':'+component, kind, nodes, e_time_offset=0., h_time_offset=0.)
             del nodes
 
@@ -151,7 +151,7 @@ def current_moment_channels(m, coef):
     boundaries = np.searchsorted(segments[order], np.arange(m.n_blocks+1))
     for c, weights in enumerate((m.w_ex, m.w_ey, m.w_ez)):
         weights = np.asarray(weights)
-        _, ni, nj, nk = weights.shape
+        _, _ni, nj, nk = weights.shape
         for block in range(m.n_blocks):
             xy = order[boundaries[block]:boundaries[block+1]]
             local = (np.repeat(xy // nj, nk).astype(np.int32),

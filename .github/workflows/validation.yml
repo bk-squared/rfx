@@ -6,7 +6,7 @@ on:
   workflow_dispatch:  # Manual trigger
     inputs:
       only_latest_jax:
-        # The latest-jax job alone (its timing runs), without the 16 slow shards or the tracking issue.
+        # The latest-jax job alone (its timing runs), without the 26 slow shards or the tracking issue.
         description: "Run only the Python 3.12 / newest jax 0.11 job"
         type: boolean
         default: false
@@ -77,7 +77,7 @@ jobs:
   # (measured / priced per shard 0.64-1.27 on that run). Replayed with pytest-split on that
   # run's own per-test times, 16 contiguous groups hold at most 76.6 min of tests, 1.78x of
   # which plus setup fits the 153-min budget; 14 do not. The contract test bounds the largest group
-  # on recorded prices (it passes from 12, as it cannot see stale prices); a contract pins 16.
+  # on recorded prices; the refreshed prices require 26 shards (scripts/ci/DURATIONS.md).
   slow-tests:
     if: ${{ !inputs.only_latest_jax }}
     runs-on: ubuntu-latest
@@ -110,7 +110,7 @@ jobs:
       # report all of its failures.
       fail-fast: false
       matrix:
-        group: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16]
+        group: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26]
 
     steps:
       - name: Check out repository
@@ -173,7 +173,7 @@ jobs:
       # "not docs_consistency": for the same reason this -m would re-include the
       # tests that compare documentation prose. Those run in docs-consistency.yml;
       # a documentation mismatch must not turn this physics lane red.
-      - name: Run slow suite — shard ${{ matrix.group }} of 16
+      - name: Run slow suite — shard ${{ matrix.group }} of 26
         env:
           RFX_WEEKLY_RSS: "1"
           RFX_S0_FULL: "1"
@@ -188,8 +188,8 @@ jobs:
           mkdir -p durations &&
           cp .test_durations_weekly durations/weekly_${{ matrix.group }}.json &&
           pytest -v -ra -s
-          -m "not gpu and not highmem and not docs_consistency"
-          --splits 16 --group ${{ matrix.group }}
+          -m "not gpu and not highmem and not docs_consistency and not weekly_field_duplicate"
+          --splits 26 --group ${{ matrix.group }}
           --store-durations --durations-path durations/weekly_${{ matrix.group }}.json
 
       - name: Shard time against the job limit
@@ -403,17 +403,154 @@ jobs:
           echo "three-device job: $(( used / 60 )) min of a 75 min limit"
           test "$used" -le $(( 75 * 60 * 85 / 100 ))
 
+  device-coverage:
+    name: CPU coverage (${{ matrix.selection }})
+    if: ${{ !inputs.only_latest_jax }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 75
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - selection: uniform-step
+            devices: 3
+            files: tests/unit/runners/test_distributed_uniform_step_order.py
+            keyword: "not d2-g2"
+          - selection: cpml-admission
+            devices: 8
+            files: tests/unit/runners/test_distributed_cpml_admission.py
+            keyword: "_3- or _4- or _5- or _6- or _8- or exact_depth-3 or unequal_x_depths-4"
+          - selection: sheets
+            devices: 3
+            files: >-
+              tests/contracts/test_multidevice_f0_sheets.py
+              tests/contracts/test_multidevice_sheets_wires.py
+            keyword: >-
+              three_slabs or
+              (3 and (v1_sheet_parity or lumped_port_s_and_spectra_parity or point_source_spectra_parity))
+          - selection: measurement
+            devices: 3
+            files: >-
+              tests/contracts/test_closed_box_line_length.py::test_bar1_slab_line_length_independent_of_record
+              tests/contracts/test_measurement_plan_multidevice.py
+              tests/unit/materials/test_occupancy_stage.py
+            keyword: >-
+              bar1_slab or 3-multi-device or
+              (3 and (slab_owned_rows_match or slab_published_ghosts))
+          - selection: graded
+            devices: 3
+            files: >-
+              tests/unit/runners/test_distributed_drive_table.py::test_t2_single_device_series
+              tests/unit/runners/test_distributed_graded_run.py::test_graded_run_matches_single_device
+              tests/unit/runners/test_distributed_nu_whole_grid_materials.py::test_host_products_release_input_layout_copies
+              tests/unit/runners/test_distributed_nu_whole_grid_materials.py::test_every_product_matches_per_slab
+              tests/unit/runners/test_distributed_nu_whole_grid_materials.py::test_owned_components_match_one_device
+              tests/unit/runners/test_distributed_nu_whole_grid_materials.py::test_owned_components_take_the_high_wall
+              tests/unit/runners/test_distributed_nu_whole_grid_materials.py::test_non_addressable_input_keeps_slab_views
+            keyword: "3"
+          - selection: interior-rank
+            devices: 3
+            files: >-
+              tests/contracts/test_multidevice_wire_radius.py::test_probe_records[uniform-cpml-R4]
+              tests/contracts/test_multidevice_wire_radius.py::test_probe_records[graded-cpml-R4]
+              tests/contracts/test_multidevice_wire_radius.py::test_port_s[uniform-cpml-R4]
+              tests/unit/runners/test_distributed_nu_kernel.py::test_distributed_cpml_internal_seam_is_noop
+          - selection: dispersive-ports
+            devices: 3
+            files: >-
+              tests/unit/runners/test_distributed_dispersive_cpml_ports.py::test_debye_cpml_lumped_port_s
+              tests/unit/runners/test_distributed_dispersive_cpml_ports.py::test_run_lumped_s_equals_forward
+              tests/unit/runners/test_distributed_dispersive_cpml_gradient.py
+              tests/unit/runners/test_distributed_mixed_pole_override.py
+              tests/unit/runners/test_distributed_mixed_override_cpml.py
+          - selection: dispersive-boxes
+            devices: 3
+            files: >-
+              tests/unit/runners/test_distributed_dispersive_cpml_debye.py
+              tests/unit/runners/test_distributed_dispersive_cpml_lorentz.py
+              tests/unit/runners/test_distributed_dispersive_cpml_mixed.py
+          - selection: dispersive-full
+            devices: 3
+            files: tests/unit/runners/test_distributed_dispersive_cpml_full_weekly.py
+          - selection: dispersive-800
+            devices: 3
+            files: >-
+              tests/unit/runners/test_distributed_dispersive_cpml_debye_800_weekly.py
+              tests/unit/runners/test_distributed_dispersive_cpml_lorentz_800_weekly.py
+              tests/unit/runners/test_distributed_dispersive_cpml_mixed_800_weekly.py
+          - selection: dispersive-1600
+            devices: 3
+            files: >-
+              tests/unit/runners/test_distributed_dispersive_cpml_debye_1600_weekly.py
+              tests/unit/runners/test_distributed_dispersive_cpml_lorentz_1600_weekly.py
+              tests/unit/runners/test_distributed_dispersive_cpml_mixed_1600_weekly.py
+          - selection: microstrip-ports
+            devices: 3
+            files: tests/unit/runners/test_distributed_msl_ports.py::test_msl_fields_and_planes
+            keyword: "n3 and not (T1L and laplace and 1050)"
+          - selection: microstrip-matrix
+            devices: 3
+            files: tests/unit/runners/test_distributed_msl_s_matrix.py::test_msl_s_matrix
+            keyword: "n3 and not (T1A and 1050)"
+          - selection: microstrip-forward-short
+            devices: 3
+            files: tests/unit/runners/test_distributed_msl_forward.py
+            keyword: "(n3 and L1050) or (3 and (microstrip_vmap or occupancy_fields))"
+          - selection: microstrip-forward-medium
+            devices: 3
+            files: tests/unit/runners/test_distributed_msl_forward.py
+            keyword: "n3 and L1400"
+          - selection: microstrip-forward-long
+            devices: 3
+            files: tests/unit/runners/test_distributed_msl_forward.py
+            keyword: "n3 and L2100"
+    steps:
+      - name: Record job start time
+        run: echo "JOB_T0=$(date +%s)" >> "$GITHUB_ENV"
+      - uses: actions/checkout@v4
+      - name: Raise the memory-mapping limit for the test process
+        run: sudo sysctl -w vm.max_map_count=262144
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Install package with dev dependencies
+        run: pip install -e ".[dev]" "jax==0.10.2" "jaxlib==0.10.2"
+      - name: Run device-specific cases
+        env:
+          JAX_PLATFORMS: cpu
+          XLA_FLAGS: "--xla_force_host_platform_device_count=${{ matrix.devices }}"
+          RFX_CLEAR_JAX_CACHES_PER_MODULE: "1"
+          FILES: ${{ matrix.files }}
+          KEYWORD: ${{ matrix.keyword }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          read -ra paths <<< "$FILES"
+          pytest -v -ra -p no:cacheprovider -o addopts="" "${paths[@]}" -k "$KEYWORD" | tee results.log
+          if grep -q '^SKIPPED ' results.log; then
+            exit 1
+          else
+            test "$?" -eq 1
+          fi
+      - name: Job time against the job limit
+        if: always()
+        run: |
+          used=$(( $(date +%s) - JOB_T0 ))
+          echo "CPU coverage job: $(( used / 60 )) min of a 75 min limit"
+          test "$used" -le $(( 75 * 60 * 85 / 100 ))
+
   # Python 3.12 with the newest jax release, no upper bound: jax 0.11 renamed scan parameters and
   # estimate_ad_memory raised KeyError for every Python 3.12 user while all other lanes ran 3.11 with jax 0.10.2.
   # Gradients and the contracts only; weekly, never a PR check.
-  # Six shards balanced on .test_durations (recorded 3.11/jax 0.10.2: about 189 min single-process).
+  # Ten shards balanced on .test_durations. Run 48809089969 (jax 0.12.1, 2026-12-11) took about 467 min single-process
+  # with installs; six shards ran 35-120 min, and two hit the 90 min limit before their summary.
   latest-jax:
     runs-on: ubuntu-latest
     timeout-minutes: 90
     strategy:
       fail-fast: false
       matrix:
-        group: [1, 2, 3, 4, 5, 6]
+        group: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
     steps:
       - name: Check out repository
         uses: actions/checkout@v4
@@ -443,9 +580,9 @@ jobs:
       - name: Install the newest jax over the cap
         run: |
           pip install -U "jax>=0.11" "jaxlib>=0.11"
-          pip check > pip-check.txt || true
-          cat pip-check.txt
-          if grep -vE '^(No broken requirements found\.|rfx-fdtd [^ ]+ has requirement (jax|jaxlib)[<>=!~][^ ]*, but you have (jax|jaxlib) [^ ]+)$' pip-check.txt; then echo 'pip check: broken requirements above'; exit 1; fi
+          status=0
+          pip check > pip-check.txt || status=$?
+          python scripts/ci/check_latest_jax.py "$status"
 
       - name: Record the resolved Python/JAX/numpy versions
         run: python -c "import sys, jax, jaxlib, numpy; print('python', sys.version.split()[0], 'jax', jax.__version__, 'jaxlib', jaxlib.__version__, 'numpy', numpy.__version__)"
@@ -478,14 +615,14 @@ jobs:
           env -u XLA_FLAGS python -c 'import os; f = os.environ["XLA_FLAGS"]; assert f == "--xla_cpu_max_isa=AVX2", f'
           XLA_FLAGS=--xla_force_host_platform_device_count=2 python -c 'import os; f = os.environ["XLA_FLAGS"]; assert f == "--xla_force_host_platform_device_count=2 --xla_cpu_max_isa=AVX2", f'
 
-      - name: Gradients and contracts on Python 3.12 / jax 0.11 — shard ${{ matrix.group }} of 6
+      - name: Gradients and contracts on Python 3.12 / newest jax — shard ${{ matrix.group }} of 10
         env:
           JAX_PLATFORMS: cpu
           RFX_CLEAR_JAX_CACHES_PER_MODULE: "1"
         run: >
           pytest tests/unit/autodiff tests/contracts -v -ra -p no:cacheprovider
           -m "not gpu and not slow and not slow_physics and not docs_consistency"
-          --splits 6 --group ${{ matrix.group }}
+          --splits 10 --group ${{ matrix.group }}
 
       - name: Shard wall time
         if: always()
@@ -495,7 +632,7 @@ jobs:
   # The weekly external-solver job (crossval-external: Meep legs of the scheduled
   # cross-validation cases) was removed on 2026-09-21 with the last scheduled case.
   # CI does not run external solvers: a cross-validation case compares rfx with
-  # FROZEN reference data (docs/design_notes/20260921_crossval_role_redesign.md).
+  # FROZEN reference data.
 
   # ---------------------------------------------------------------------------
   docs-blocks:
@@ -564,7 +701,7 @@ jobs:
   # `skipped` also counts as not-green (issue #717 review, 2026-09-13). No job
   # in this workflow is supposed to skip on either trigger. The one job-level `if:`
   # is the dispatch switch only_latest_jax, which skips slow-tests, three-device,
-  # docs-blocks and this job together, so that run writes no verdict. So a skip here means the
+  # device-coverage, docs-blocks and this job together, so that run writes no verdict. A skip here means the
   # lane quietly stopped covering something — the exact silent-gap class #717
   # exists to close — and the notifier must say so instead of printing "all
   # green". tests/contracts/test_validation_workflow_signal.py pins both halves
@@ -579,7 +716,7 @@ jobs:
   # that must at least show up as an annotation on the run. `core.error` cannot
   # red the job on its own, so the "never red the run" rule still holds.
   notify:
-    needs: [slow-tests, three-device, latest-jax, docs-blocks]
+    needs: [slow-tests, three-device, device-coverage, latest-jax, docs-blocks]
     if: ${{ always() && !inputs.only_latest_jax }}
     runs-on: ubuntu-latest
     timeout-minutes: 10

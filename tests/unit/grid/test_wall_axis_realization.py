@@ -285,3 +285,28 @@ def test_guide_admission_records_only_the_final_fitted_grid(monkeypatch):
         grid = model(None, guide=True)._build_realized_grid()
     assert seen == [grid]
     assert hasattr(grid, '_waveguide_admission')
+
+
+def test_unprofiled_wall_axis_has_uniform_interior_widths():
+    from rfx.model.graded_grid import interior_cells
+
+    with pytest.warns(UserWarning, match="wall axis 'y'"):
+        grid = model(.0015, graded=True, snap='declared')._build_realized_grid()
+    widths = interior_cells(grid.dy_arr_f64, grid.pad_y_lo, grid.pad_y_hi)
+    np.testing.assert_allclose(widths, np.full(15, .0015), rtol=0, atol=1e-12)
+
+
+@pytest.mark.parametrize("entry", ["Mg", "Lg", "Su", "Sg"])
+def test_wall_axis_refused_for_s_measurements(entry, before_step):
+    """S requests must judge the wall spacing on an unprofiled transverse axis."""
+    from tests.admission import measure
+
+    profile = {"dz_profile": np.full(10, .001)} if entry.endswith("g") else {}
+    sim = Simulation(10e9, (.020, .0103, .010), dx=.001, boundary="pec", **profile)
+    if entry == "Mg":
+        sim.add_msl_port((.004, .005, 0.), width=.002, height=.001,
+                         n_probe_offset=3, n_probe_spacing=2, n_probes=3)
+    else:
+        sim.add_port((.004, .005, .004), "ez")
+    with pytest.raises(ValueError, match="wall axis 'y'.*nearest dx"):
+        measure(sim, entry)

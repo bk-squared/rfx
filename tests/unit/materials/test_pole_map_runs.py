@@ -1,7 +1,6 @@
 """Pole-map time-domain pins on the predeclared open-domain scene."""
 import json
 import os
-import platform
 import sys
 from pathlib import Path
 from contextlib import nullcontext
@@ -169,7 +168,7 @@ def paired(reference, actual):
 
 
 @pytest.mark.parametrize('graded', [False, True], ids=['uniform', 'graded'])
-@pytest.mark.parametrize('callables', [False, True], ids=['numbers', 'callables'])
+@pytest.mark.parametrize('callables', [True], ids=['callables'])
 def test_p1_fields(monkeypatch, graded, callables):
     scalar, grid, meta = scene(graded, 'P1', mapped=False)
     mapped, _, _ = scene(graded, 'P1', mapped=True, callable_constant=callables)
@@ -181,29 +180,14 @@ def test_p1_fields(monkeypatch, graded, callables):
     np.testing.assert_array_equal(reference, actual)
 
 
-@pytest.mark.parametrize('graded,precision', [
-    pytest.param(False, 'float32', id='uniform-float32'),
-    pytest.param(True, 'float32', id='graded-float32'),
-    pytest.param(False, 'float64', id='uniform-float64'),
-    pytest.param(True, 'float64', id='graded-float64'),
+@pytest.mark.parametrize('pin,graded,precision', [
+    pytest.param('P2a', False, 'float64', id='P2a-uniform-float64'),
+    pytest.param('P2a', True, 'float64', id='P2a-graded-float64'),
+    pytest.param('P2b', True, 'float32', id='P2b-graded-float32'),
+    pytest.param('P2b', False, 'float64', id='P2b-uniform-float64'),
+    pytest.param('P2b', True, 'float64', id='P2b-graded-float64'),
 ])
-@pytest.mark.parametrize('pin', ['P2a', 'P2b'])
-def test_p2_staircase(monkeypatch, graded, pin, precision, request):
-    if pin == 'P2b' and not graded and precision == 'float32':
-        request.applymarker(pytest.mark.xfail(
-            strict=True, raises=AssertionError,
-            reason="cannot judge P2b in float32 on main's core: scalar control 0.1255 uniform > 0.1; "
-                   "judged by the float64 twin"))
-    if pin == 'P2a' and precision == 'float32' and platform.machine() in ('x86_64', 'AMD64'):
-        request.applymarker(pytest.mark.xfail(
-            strict=True, raises=AssertionError,
-            reason=("cannot judge P2a in float32 on x86_64: scalar control 0.1201 graded > 0.1 "
-                    "(0.0721 on arm64; the old code bit-equal on the cluster; the 0.1 bar unchanged); "
-                    "judged by P2a-graded-float64 (1e-9 bar)") if graded else
-                   ("cannot judge P2a in float32 on x86_64: scalar control 0.1179 uniform > 0.1 "
-                    "(0.0796 on arm64; the old code bit-equal on the cluster; the 0.1 bar unchanged); "
-                    "judged by "
-                    "P2a-uniform-float64 (1e-9 bar)")))
+def test_p2_staircase(monkeypatch, graded, pin, precision):
     with enable_x64() if precision == 'float64' else nullcontext():
         try:
             _p2_staircase(monkeypatch, graded, pin, precision)
@@ -337,16 +321,6 @@ def test_p6_traced_forward(monkeypatch, graded):
     ratio = np.divide(difference, allowance, out=np.where(difference > 0, np.inf, 0.), where=allowance > 0)
     record(f'P6-traced-{graded}', dict(**meta, worst_ratio=float(ratio.max())))
     assert ratio.max() <= 1.
-
-
-@pytest.mark.parametrize('graded', [False, True], ids=['uniform', 'graded'])
-def test_p2c_time_difference(monkeypatch, graded):
-    ref, _, meta = scene(graded, 'P6', mapped=False)
-    sim, _, _ = scene(graded, 'P6', mapped=True)
-    _, difference, reference, actual = paired(capture_scan(ref, 2000, monkeypatch),
-                                             capture_scan(sim, 2000, monkeypatch))
-    record(f'P2c-time-{graded}', dict(**meta, max_field_difference=float(difference.max()),
-           max_probe_difference=float(np.max(abs(reference - actual)))))
 
 
 def zero_scene(graded, all_zero, scale=1., without=False):

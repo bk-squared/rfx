@@ -139,7 +139,7 @@ def test_grid_build_failure_preflight_without_campaign_grid(monkeypatch):
      "its fields are absorber-attenuated."),
 ], ids=["probe", "source", "lumped", "wire_endpoint"])
 @pytest.mark.parametrize("allow", [False, True])
-def test_located_pad_refusal(lane, kind, subject, message, allow):
+def test_located_pad_refusal(lane, kind, subject, message, allow, before_step):
     sim = scene(lane)
     if kind == "wire":
         sim.add_port((.005,) * 3, extent=.006, allow_in_absorber=allow)
@@ -154,6 +154,9 @@ def test_located_pad_refusal(lane, kind, subject, message, allow):
         assert finding.severity == "error"
         assert finding.subjects == (subject,)
         assert str(finding) == message
+        with pytest.raises(ValueError) as caught:
+            sim.preflight(strict=True)
+        assert message in str(caught.value)
     assert not report.by_code("assembly_refusal")
 
 
@@ -178,12 +181,13 @@ def test_located_pad_refusal_names_every_object_and_skips_internal_probes():
 @pytest.mark.parametrize("kind", ["probe", "source", "lumped", "wire"])
 @pytest.mark.parametrize("outside", [False, True], ids=["pad1", "beyond_grid"])
 @pytest.mark.parametrize("allow", [False, True])
-def test_point_placement(lane, kind, outside, allow):
+def test_point_placement(lane, kind, outside, allow, request):
     """Mesh resolution is deferred, so preflight and skip-preflight solves must give the same refusal."""
     sim = scene(lane)
     x = -.010 if outside else -.001
     add(sim, kind, x, allow)
     if outside or not allow:
+        request.getfixturevalue("before_step")
         depth = "10 cells" if outside else "1 cell"
         message = rf"{depth} into the x-lo CPML pad.*allow_in_absorber=True"
         with pytest.raises(ValueError, match=message):
@@ -229,11 +233,10 @@ def test_opt_in_is_per_object_and_wire_end_is_checked(lane):
 
 
 @pytest.mark.parametrize("kind", ["probe", "source", "lumped", "wire"])
-@pytest.mark.parametrize("lane", ["uniform", "graded", "distributed", "distributed_nu", "subgridded"])
-@pytest.mark.parametrize("operation", ["run", "forward"])
+@pytest.mark.parametrize("operation,lane", [
+    (operation, lane) for lane in ("uniform", "graded", "distributed", "distributed_nu", "subgridded")
+    for operation in ("run", "forward") if (operation, lane) != ("forward", "subgridded")])
 def test_every_solve_lane_refuses_before_stepping(lane, operation, kind):
-    if lane == "subgridded" and operation == "forward":
-        pytest.skip("forward has no subgridded solve")
     sim = scene("graded" if lane in ("graded", "distributed_nu") else "uniform")
     add(sim, kind, -.001, False)
     if lane == "subgridded":
@@ -298,6 +301,28 @@ def test_subgridded_absorbing_lid_placement(kind, allow):
                "1 cell into the z-hi CPML pad.*allow_in_absorber=True")
     with pytest.raises(ValueError, match=message):
         sim.run(n_steps=1, compute_s_params=False, skip_preflight=True)
+
+
+def test_subgridded_absorbing_lid_permeability_stays_bounded():
+    from rfx import Box
+    from rfx.boundaries.spec import Boundary, BoundarySpec
+
+    boundary = BoundarySpec(x=Boundary(lo="pec", hi="pec"),
+                            y=Boundary(lo="pec", hi="pec"),
+                            z=Boundary(lo="pec", hi="cpml"))
+    sim = Simulation(freq_max=25e9, domain=(.012, .012, .016), dx=.001,
+                     cpml_layers=8, boundary=boundary)
+    sim.add_refinement((0., .010), ratio=2, validation="off")
+    sim.add_material("lid", mu_r=4.)
+    sim.add(Box((0., 0., .011), (.012, .012, .030)), material="lid")
+    sim.add_source((.005, .005, .006), "ex", amplitude_kind="field")
+    sim.add_probe((.005, .005, .008), "ex")
+    record = np.asarray(sim.run(n_steps=600, compute_s_params=False).time_series,
+                        dtype=np.float64).reshape(600)
+    assert np.isfinite(record).all()
+    peak = np.max(np.abs(record))
+    assert peak > 0.
+    assert np.sum(record[300:600] ** 2) < 1e-2 * peak ** 2 * 300
 
 
 @pytest.mark.parametrize("lane", ["vmap_sweep", "material_fit"])

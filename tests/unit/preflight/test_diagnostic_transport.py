@@ -14,15 +14,12 @@ def test_actual_forward_jit_grad_vmap(graded):
     sim = structure(graded)
     sim.add_probe((16 * U, 6 * U, U), 'ez')
     def forward(scale):
-        # The traced override is a field input; geometry and metadata stay concrete.
         shape = sim._build_realized_grid().shape
         result = sim.forward(
             eps_override=jnp.ones(shape) * scale,
             n_steps=2,
             checkpoint=False,
         )
-        # Grid is host metadata on the existing uniform ForwardResult. The
-        # differentiable wrapper returns the measured leaf and new metadata.
         return result.time_series, result.diagnostics
     result = jax.jit(forward)(jnp.array(3.66))
     assert any(d.code == "msl.normal_resolution" for d in result[1])
@@ -36,8 +33,6 @@ def test_actual_forward_jit_grad_vmap(graded):
 
 
 def test_msl_calculator_unions_every_drive_without_duplicates(monkeypatch):
-    # Manufactured spectra isolate the public calculator's nested-run transport.
-    # Real field evolution is covered by the forward and run tests above.
     from tests.unit.autodiff.test_msl_forward_identity import _build_planted_sim, FREQS
     sim, _ = _build_planted_sim(monkeypatch, 1.)
     backend = Simulation.run

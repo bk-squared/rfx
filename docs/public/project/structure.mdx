@@ -10,7 +10,7 @@ result: contributors, and users who want to know which part of the code a
 setting reaches. You do not need it to use rfx.
 
 <div style="background:#fff;padding:16px;border-radius:8px;">
-<img src="/rfx/project/assets/structure.png" alt="rfx 2.0 structure: a Simulation declaration is assembled into a realized model, advanced by one shared time-step order with measurements recorded at hook points, and turned into S-parameters and far field after the run. On several devices, DFT planes, flux and far field are recorded in slab records." style="width:100%;height:auto;display:block;" />
+<img src="/rfx/project/assets/structure.png" alt="Block diagram from the declared model through the built grid and the time step to the measurements and the result." style="width:100%;height:auto;display:block;" />
 </div>
 
 ## The stages
@@ -46,7 +46,7 @@ setting reaches. You do not need it to use rfx.
 On several devices, the probe and port samples come through the shared step,
 but DFT planes, flux, current moments, far field and snapshots are recorded
 in the slab code (`rfx/runners/_distributed_records.py`), not from the
-measurement plan. The figure marks this in colour. The recorded quantities are
+measurement plan. The dashed part of the figure marks this. The recorded quantities are
 the same; the code that records them is not yet shared.
 
 Paths the figure leaves out:

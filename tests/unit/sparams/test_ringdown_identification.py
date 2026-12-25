@@ -52,6 +52,14 @@ def test_identification_channels_reach_both_pencils_and_preserve_ports(lane, mon
         return model
 
     monkeypatch.setattr(rd, "identify", identify)
+    original_callback = rd._identify_completion_poles
+
+    def observe_callback(series, *args, **kwargs):
+        result = original_callback(series, *args, **kwargs)
+        seen.append(np.asarray(series).copy())
+        return result
+
+    monkeypatch.setattr(rd, "_identify_completion_poles", observe_callback)
     sim = _box(lane)
     dt = float(sim._build_realized_grid().dt)
     required = 2.05 * 2 * np.linalg.norm([.012, .011, .005]) * np.sqrt(2.2) / 299792458.0 / dt

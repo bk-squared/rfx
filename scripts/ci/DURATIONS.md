@@ -9,6 +9,97 @@ moves that week's pull request forward; it never adds a second one. Prices are r
 significant figures when merged, so a refresh rewrites only the prices that moved. Before this
 rule, four re-pricings in two weeks changed about 144,000 lines.
 
+2026-12-07: weekly prices refreshed. Weekly run
+[47896248516](https://github.com/bk-squared/rfx/actions/runs/47896248516) at main `2bd284532`,
+raw runner seconds. All 16 shards completed and stored their durations. The run is red only
+because of `test_o3_mean_s21_drift_lock` in shard 15 and the budget step; a completed shard's
+prices are valid whatever its assertions. Shards 6 and 13 used 160.5 and about 155 min of their
+180-min job limit, while the previous refresh predicted 53.9-67.2 min per group on its collection.
+Merge order: fast fallback only for weekly-collected tests with neither an old weekly price nor
+a fresh measurement; the previous weekly file; `weekly_1.json` to `weekly_16.json` in numeric
+order. Every input is pruned to the weekly collection at this change's base
+(`RFX_S0_FULL=1`, `--collect-only -q`, `-m "not gpu and not highmem and not docs_consistency"`); `merge_test_durations.py` rounds to two significant
+figures and sorts nodeids. 29,144 → **37,801 entries**: **37,801 fresh artifact prices,
+0 carried, 0 fast fallback**; 1,144 old entries dropped. The artifacts contain only values
+differing from the run's recorded file: `weekly_shard_budget.py --prune` writes
+`{k: v for k, v in measured.items() if recorded.get(k) != v}`. An omitted entry can
+therefore retain its old weekly price. Here all 28,000 old weekly entries in the current
+collection also have fresh artifact prices, so fresh values override every eligible old price.
+Of the 39,662 collected tests, the **1,861 without fresh prices have 0 old weekly prices,
+0 fast-file prices (0 in both), and 1,861 in neither file**. Applying fallback → old weekly
+→ fresh artifacts thus leaves exactly 1,861 unpriced; no permitted price is discarded.
+All 1,861 are in test files added (1,781) or changed (80) after the measured commit `2bd284532`, mostly `tests/contracts/test_sparse_sheet_inspection.py` (1,315) and the `test_port_accumulator_*` files; the next weekly run prices them. pytest-split prices them meanwhile at the collected priced tests' mean.
+
+Rule from this refresh on: a weekly refresh needs a run whose shards all completed and stored their durations, not a green run. A run that is red only from assertions or from its own budget step has valid prices; requiring green would keep a lane that is red for being over budget from re-pricing itself.
+
+Artifact sums are whole-session measured test times for this run: nothing was pruned as unchanged.
+The comparison below uses the original artifacts and each log's `= ... in Ns =` session time.
+Shortfall is `(session - artifact) / session`.
+
+| Shard | Artifact sum (s) | Session (s) | Shortfall |
+|---|---:|---:|---:|
+| 1 | 5968.24 | 6063.00 | 1.56% |
+| 2 | 5045.44 | 5190.54 | 2.80% |
+| 3 | 6918.12 | 7056.17 | 1.96% |
+| 4 | 3981.41 | 4088.09 | 2.61% |
+| 5 | 3190.56 | 3318.78 | 3.86% |
+| 6 | 8098.81 | 9595.99 | 15.60% |
+| 7 | 4141.73 | 4276.00 | 3.14% |
+| 8 | 5465.13 | 5619.34 | 2.74% |
+| 9 | 4825.03 | 5031.11 | 4.10% |
+| 10 | 6128.93 | 6233.97 | 1.68% |
+| 11 | 5519.84 | 5650.01 | 2.30% |
+| 12 | 5854.90 | 5962.46 | 1.80% |
+| 13 | 9237.11 | 9303.80 | 0.72% |
+| 14 | 6695.56 | 6807.05 | 1.64% |
+| 15 | 4943.97 | 5072.21 | 2.53% |
+| 16 | 5376.05 | 5511.18 | 2.45% |
+
+Only shard 6 is more than 5% short. Two tests there ran a phase longer than 600 s, which
+pytest-split drops, so their artifacts hold about 0.003 s each. They are priced from the job log,
+from their own verbose line to the next (the 2026-10-20 timestamp method), and these prices are
+**log approximations**. Together they account for 1,373 s of the shard's 1,497 s shortfall; the
+rest is the usual 1-4 %. The 619.6 s gap after `test_interop_value_validation.py::...[lo1-hi1]`
+belongs to the next test, `tests/locks/test_coax_chain_battery_drift.py::test_the_coarsest_mesh_still_solves_to_its_stored_s[thru]`, whose artifact already holds it,
+so that test keeps its artifact price.
+
+| Test | Artifact (s) | Log approximation (s) | Stored price (s) |
+|---|---:|---:|---:|
+| `tests/locks/test_patch_edgefed_resonance_harminv.py::test_ringdowns_are_settled` | 0.002396 | 682.614797 | 680 |
+| `tests/locks/test_patch_edgefed_resonance_harminv.py::test_patch_mode_is_in_the_patch_band_and_dominates_the_feed_band` | 0.003712 | 690.431738 | 690 |
+
+The lane uses **26 shards**. The lane splits with pytest-split's default `duration_based_chunks`,
+which keeps collection order (module-level memoized fixtures rely on a file's tests staying
+together), so the collection-order projection is the one that binds. Both projections use the
+contract's formula, largest group ×1.78 + 600 s, against 9,180 s (85 % of 180 min), with the
+1,861 unpriced tests at the mean price in the collection-order column (the sorted contract splits the priced tests only):
+
+| Shards | Collection order (s) | Contract, sorted order (s) |
+|---|---:|---:|
+| 22 | 10232.1 | 9084.8 |
+| 23 | 8885.9 | 9664.4 |
+| 24 | 9654.8 | 9086.5 |
+| 25 | 8337.8 | 8134.1 |
+| 26 | 7743.9 | 8667.3 |
+| 27 | 8148.3 | 7566.0 |
+| 28 | 7680.2 | 7104.3 |
+
+The projection is not monotone in the shard count: a chunk boundary that moves by one large test
+changes the largest group by minutes. 25 is the smallest count that fits both; 26 is taken
+because its neighbours 25 and 27 fit too, so tests added before the next refresh that shift a
+boundary keep the lane in budget. At 26, collection order projects 7,743.9 s (1,436 s inside the
+budget), and the 26 groups are predicted at 30.8-66.9 min of test time (25 of them 62.2-66.9 min,
+the last 30.8). The headroom contract projects on a sorted order, not the lane's collection
+order, so it can pass where the lane does not (24 above); that is a separate fix. These are
+predictions, not observed wall times.
+
+Validation: `python -m pytest -q -p no:cacheprovider tests/contracts
+-k "duration or headroom or shard or validation or workflow"`:
+
+```text
+375 passed, 69 skipped, 21157 deselected, 5 warnings in 30.32s
+```
+
 2026-11-24: fast prices re-priced. `regen-durations` run
 [45225898938](https://github.com/bk-squared/rfx/actions/runs/45225898938) (`lanes=fast`, main
 `d1b6a03403`), normalised to the EPYC 7763 with the unchanged 2026-10-29 factors below. All 20 jobs
@@ -57,7 +148,7 @@ Newly priced files: `tests/unit/materials/test_pole_map_gradients.py`,
 `tests/unit/materials/test_pole_map_runs.py`, and `tests/contracts/test_measurement_plan_ringdown.py`.
 `.test_durations_weekly` unchanged: the 11-09 validation run was red, the method requires a green
 weekly run, and the 11-16 run feeds the next refresh. Inputs, scripts, readings and file-price details:
-the refresh record.
+the refresh record. See the 2026-12-07 rule above for completed red runs.
 
 2026-11-12: from this date the fast suite runs in 20 groups.
 `.test_durations` is unchanged; pytest-split recomputes the groups from it. The fast
@@ -81,7 +172,7 @@ normalised actual / new-price prediction median 0.988, p10 0.821, p90 1.142,
 range 0.749-1.510; all CPUs have existing factors, with no exclusions or refit.
 `.test_durations_weekly` unchanged: the 11-09 validation run was red, the method requires a green
 weekly run, and the 11-16 run feeds the next refresh. Inputs, scripts, readings and the growth
-breakdown: the record repository.
+breakdown: the record repository. See the 2026-12-07 rule above for completed red runs.
 
 2026-11-05: both files re-priced. Fast prices: `regen-durations` run
 [41949007467](https://github.com/bk-squared/rfx/actions/runs/41949007467) (`lanes=fast`, main
@@ -509,9 +600,9 @@ raw runner seconds, without the fast lane's cached-compile normalisation.
 | `weekly_4.json` | 3,964 | 3,964 | 3,964 |
 | `weekly_6.json` | 2,002 | 2,002 | 2,002 |
 
-### Weekly balance: sixteen groups (2026-10-25)
+### Weekly balance: sixteen groups (2026-10-25), twenty-six from 2026-12-07
 
-Sixteen groups since 2026-10-25, in both `validation.yml` slow-tests and `regen-durations.yml` slow
+Twenty-six groups since the 2026-12-07 refresh (previously sixteen since 2026-10-25), in both `validation.yml` slow-tests and `regen-durations.yml` slow
 (the regeneration splits as the lane does). Replay: `duration_based_chunks` on run 40083662779's
 measured per-test times, with the f0c70c556 prices. At 8 groups the replay matches that run's
 shards within 4 min.

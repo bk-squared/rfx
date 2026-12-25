@@ -11,16 +11,16 @@ on:
   workflow_dispatch:
     inputs:
       lanes:
-        description: "fast, slow or both: which lanes to measure (the slow lane takes up to 6 h per shard)"
+        description: "fast, slow, both duration lanes or contract readers: which lanes to measure (the slow lane takes up to 6 h per shard)"
         required: false
         default: both
         type: choice
-        options: [both, fast, slow]
+        options: [both, fast, slow, readers]
 
 jobs:
   fast:
     # Durations are keyed by test, so changing the split count needs no file conversion.
-    if: inputs.lanes != 'slow'
+    if: inputs.lanes == 'both' || inputs.lanes == 'fast'
     runs-on: ubuntu-latest
     timeout-minutes: 120
     strategy:
@@ -57,20 +57,25 @@ jobs:
         # durations path splits by test count instead: on 2026-10-28 job 10 held the heavy
         # distributed tests together, priced several at about half their fast-suite time, and
         # hit the 120-min limit. --clean-durations uploads only this job's measurements.
-        run: >
-          mkdir -p durations &&
-          cp .test_durations durations/fast_${{ matrix.group }}.json &&
-          cp .test_durations "$RUNNER_TEMP/fast-seed" &&
-          pytest -v -ra -p no:cacheprovider
-          --splits 20 --group ${{ matrix.group }}
-          --store-durations --clean-durations --durations-path durations/fast_${{ matrix.group }}.json
-          || true
+        run: |
+          mkdir -p durations
+          cp .test_durations durations/fast_${{ matrix.group }}.json
+          cp .test_durations "$RUNNER_TEMP/fast-seed"
+          pytest -v -ra -p no:cacheprovider \
+            --splits 20 --group ${{ matrix.group }} \
+            --store-durations --clean-durations --durations-path durations/fast_${{ matrix.group }}.json || true
       # pytest-split writes the file only when the session ends: a killed session leaves the seed,
       # which must not be uploaded as a measurement.
       - name: Refuse an unmeasured price file
         run: |
           if cmp -s durations/fast_${{ matrix.group }}.json "$RUNNER_TEMP/fast-seed"; then
             echo "durations file unchanged from its seed: the session did not finish"; exit 1
+          else
+            comparison=$?
+            if [ "$comparison" -ne 1 ]; then
+              echo "could not compare durations with the seed" >&2
+              exit "$comparison"
+            fi
           fi
       - uses: actions/upload-artifact@v4
         with:
@@ -79,7 +84,7 @@ jobs:
           if-no-files-found: error
 
   slow:
-    if: inputs.lanes != 'fast'
+    if: inputs.lanes == 'both' || inputs.lanes == 'slow'
     runs-on: ubuntu-latest
     # Seed from weekly prices; --clean-durations uploads only fresh measurements.
     # 360, the hosted maximum, was 180. Historically, without prices this split by count, so one
@@ -89,7 +94,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        group: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16]
+        group: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26]
     steps:
       - uses: actions/checkout@v4
       - name: Raise the memory-mapping limit for the test process
@@ -108,7 +113,7 @@ jobs:
       # shards run: no cad extra (tests/unit/geometry/test_mesh_import.py killed slow (3) here on
       # 2026-09-16 and 2026-09-21 and does not run in that lane) and no docs_consistency tests.
       - run: pip install -e ".[dev]" "jax==0.10.2" "jaxlib==0.10.2"
-      - name: Slow selection, shard ${{ matrix.group }} of 16, store durations
+      - name: Slow selection, shard ${{ matrix.group }} of 26, store durations
         env:
           RFX_WEEKLY_RSS: "1"
           # As in validation.yml: without it the 457 weekly-only cells of the
@@ -116,23 +121,79 @@ jobs:
           RFX_S0_FULL: "1"
           # As in validation.yml, so the prices are measured as the shards run.
           RFX_CLEAR_JAX_CACHES_PER_MODULE: "1"
-        run: >
-          cp .test_durations_weekly "$RUNNER_TEMP/weekly-seed" &&
-          pytest -v -ra -p no:cacheprovider
-          -m "not gpu and not highmem and not docs_consistency"
-          --splits 16 --group ${{ matrix.group }}
-          --store-durations --clean-durations --durations-path .test_durations_weekly
-          || true
+        run: |
+          cp .test_durations_weekly "$RUNNER_TEMP/weekly-seed"
+          pytest -v -ra -p no:cacheprovider \
+            -m "not gpu and not highmem and not docs_consistency and not weekly_field_duplicate" \
+            --splits 26 --group ${{ matrix.group }} \
+            --store-durations --clean-durations --durations-path .test_durations_weekly || true
       # pytest-split writes the file only when the session ends: a killed session leaves the seed,
       # which must not be uploaded as a measurement (review P2).
       - name: Refuse an unmeasured price file
         run: |
           if cmp -s .test_durations_weekly "$RUNNER_TEMP/weekly-seed"; then
             echo "durations file unchanged from its seed: the session did not finish"; exit 1
+          else
+            comparison=$?
+            if [ "$comparison" -ne 1 ]; then
+              echo "could not compare durations with the seed" >&2
+              exit "$comparison"
+            fi
           fi
       - uses: actions/upload-artifact@v4
         with:
           name: durations-slow-${{ matrix.group }}
           path: .test_durations_weekly
+          include-hidden-files: true
+          if-no-files-found: error
+
+  readers:
+    if: inputs.lanes == 'readers'
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        group: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20]
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo sysctl -w vm.max_map_count=262144
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - run: pip install -e ".[dev,cad]" "jax==0.10.2" "jaxlib==0.10.2"
+      - name: Measure contract readers
+        env:
+          RFX_READER_DIR: ${{ runner.temp }}/reads
+          SHARD_GROUP: ${{ matrix.group }}
+        run: |
+          python -m pytest tests/contracts -q -ra -p no:cacheprovider -p scripts.ci.contract_reader_map.plugin -o addopts="" -m "not gpu and not slow and not slow_physics and not docs_consistency" --strict-markers --splits 20 --group "$SHARD_GROUP"
+          python -m scripts.ci.contract_reader_map "$RFX_READER_DIR" --shard-output "reads-$SHARD_GROUP.json"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: reads-${{ matrix.group }}
+          path: reads-${{ matrix.group }}.json
+          if-no-files-found: error
+
+  merge-readers:
+    needs: readers
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: reads-*
+          path: reads
+          merge-multiple: true
+      - run: |
+          for group in {1..20}; do test -s "reads/reads-$group.json"; done
+          python -m scripts.ci.contract_reader_map reads
+      - uses: actions/upload-artifact@v4
+        with:
+          name: contract-readers
+          path: .contract_readers.json
           include-hidden-files: true
           if-no-files-found: error

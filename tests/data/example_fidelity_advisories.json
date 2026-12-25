@@ -22,6 +22,24 @@
   {
    "anchor": [
     [
+     "The demo exports the native rfx scene, mesh/preflight metadata, legacy",
+     "\"\"\""
+    ],
+    [
+     "sim.add_material(\"substrate\", eps_r=3.55, sigma=0.0027)",
+     "sim.add_probe((10e-3, 5e-3, 1e-3), \"ez\")"
+    ]
+   ],
+   "code": "lumped.terminal_contact_unavailable",
+   "disposition": "intended",
+   "reason": "The build-only artifact-bundle demo intentionally places a single-cell lumped port touching a lossy substrate (sigma=0.0027 S/m) with no PEC conductors and never runs FDTD. Local terminal contact readback is intentionally unavailable on V_minus, and V_plus is uncontacted.",
+   "ref": "examples/tutorials/artifact_report_demo.py:9-13,37-40",
+   "rows": 1,
+   "variant": "examples/tutorials/artifact_report_demo.py::build_demo_simulation::default"
+  },
+  {
+   "anchor": [
+    [
      "def make_sim() -> Simulation:",
      "sim.add_probe((0.010, 0.008, 0.008), component=\"ez\")"
     ]
@@ -110,24 +128,6 @@
   {
    "anchor": [
     [
-     "def build_coaxial_port() -> Simulation:",
-     "\"\"\"Build a coax declaration for the line calculators."
-    ],
-    [
-     "coaxial = build_coaxial_port()",
-     "print(f\"Coax build-only advisory observed: {expected_build_only_advisory}\")"
-    ]
-   ],
-   "code": "no_sources",
-   "disposition": "intended",
-   "reason": "The coax model is a build-only declaration for the line calculators: build_coaxial_port() declares the coax port and no generic run source, so general preflight reports no_sources. main() reads that row as expected_build_only_advisory = bool(coaxial_report.by_code('no_sources')) and prints it. A missing row here would be the defect.",
-   "ref": "examples/tutorials/ports_and_sparams_101.py:217-218,278-282",
-   "rows": 1,
-   "variant": "examples/tutorials/ports_and_sparams_101.py::build_coaxial_port::default"
-  },
-  {
-   "anchor": [
-    [
      "transfer-matrix result is available as a sanity witness. The measured mean",
      "a lossless slab is what matches the lossless analytic Fresnel reference."
     ]
@@ -152,458 +152,6 @@
    "ref": "examples/tutorials/slab_rt_flux_monitor.py:21-26",
    "rows": 3,
    "variant": "examples/tutorials/slab_rt_flux_monitor.py::build_sim::with_slab=True"
-  },
-  {
-   "anchor": [
-    [
-     "Decision quantity: rho(f) = +v_dft/i_dft at the driven wire port's mid cell,",
-     "are pre-declared in the protocol; this script only evaluates them."
-    ],
-    [
-     "def build(nu: bool, r_load: float | None, boundary: str = \"pec\"):",
-     "return sim"
-    ]
-   ],
-   "code": "mesh_resolution",
-   "disposition": "intended",
-   "reason": "The 2 mm gap the advisory measures is the fixture's defining dimension: two PEC bars at z = 5 mm and z = 7 mm with the driven wire port in between, and the build-time check asserts exactly those wall planes ([3, 4, 5, 7, 8, 9] mm). The decision quantity is rho(f) = v/i at the driven cell against a known external load, which is a circuit-law measurement on that gap, not a propagation measurement that needs cells per wavelength.",
-   "ref": "validation/research/issue683_sampling_order_decision.py:19-21,91-113",
-   "rows": 1,
-   "variant": "validation/research/issue683_sampling_order_decision.py::build::nu-matched"
-  },
-  {
-   "anchor": [
-    [
-     "Two arms on bit-identical geometry:",
-     "POST = NU lane, uniform-valued dz_profile, run()   (samples AFTER injection)"
-    ],
-    [
-     "def build(nu: bool, r_load: float | None, boundary: str = \"pec\"):",
-     "return sim"
-    ]
-   ],
-   "code": "wire_port_dead_cell_classification_unavailable",
-   "disposition": "intended",
-   "reason": "The variant IS the NU arm: 'POST = NU lane, uniform-valued dz_profile, run()' is one of the two arms the experiment compares, so dz_profile is set by construction. The advisory reports an rfx limitation (the shared wire-port primitive covers the uniform path only, issue #544), not a property of this fixture, and the fixture answers it directly: RC.assert_wall_planes checks the realized live/dead terminals the advisory asks the reader to inspect.",
-   "ref": "validation/research/issue683_sampling_order_decision.py:6-8,91-113",
-   "rows": 2,
-   "variant": "validation/research/issue683_sampling_order_decision.py::build::nu-matched"
-  },
-  {
-   "anchor": [
-    [
-     "def build_fix_a(load: str | float, *, dx=DX_A, nz=NZ_A, extent=EXTENT_A):",
-     "return sim"
-    ]
-   ],
-   "code": "assembly_refusal",
-   "disposition": "defect-open",
-   "issue": 737,
-   "reason": "run() refuses this variant: the four one-cell PEC columns of the 'short' load short the wire port's only extent cell (ez edge at (0.005, 0.005, 0.0035)-(0.004) m), so the port has no live cell to terminate or drive (#318). The fixture predates that admission rule; preflight used to print a clean pass for a model run() raises on, and now reports the same refusal as an error. The variant has to be redrawn (port moved off the shorting columns) or removed by whoever owns the falsifier script.",
-   "ref": "validation/research/issue764_wireport_norm_falsifiers.py:72-130",
-   "rows": 1,
-   "variant": "validation/research/issue764_wireport_norm_falsifiers.py::build_fix_a::short"
-  },
-  {
-   "anchor": [
-    [
-     "Pre-declaration (binding, committed BEFORE this file existed):",
-     "docs/design_notes/issue764_wireport_norm_predeclaration.md"
-    ],
-    [
-     "def build_fix_a(load: str | float, *, dx=DX_A, nz=NZ_A, extent=EXTENT_A):",
-     "return sim"
-    ]
-   ],
-   "code": "mesh_resolution",
-   "disposition": "intended",
-   "reason": "Every row is a deliberate feature of the FIX-A falsifier fixture. The 'short' load is four 1-cell PEC columns bridging the 1 mm gap between two electrode plates ('pec' x/y-extent 500 um = 1.0 cells), and the gap rows (1000 um = 2 cells along z, 500 um = 1 cell along x/y, and the 0-cell gaps where the columns touch the plates) are the terminals the experiment measures rho(f) across. The pre-declaration binds this geometry; the build asserts the realized wall planes rather than trusting a thickness convention.",
-   "ref": "validation/research/issue764_wireport_norm_falsifiers.py:3-4,72-130",
-   "rows": 13,
-   "variant": "validation/research/issue764_wireport_norm_falsifiers.py::build_fix_a::short"
-  },
-  {
-   "anchor": [
-    [
-     "#",
-     "material=\"pec\")"
-    ]
-   ],
-   "code": "pec_box_one_cell",
-   "disposition": "intended",
-   "reason": "The four one-cell PEC volumes named by the advisory ARE the shorting columns of the 'short' load. 'Realized as a filled slab with walls on BOTH faces' is what a short across the gap has to be, and the script's own comment makes that the point: 'a volume realizes walls at BOTH its faces and shorts every normal edge between them at ANY thickness, so the gap faces at z = 3.5 mm and z = 4.5 mm are terminals by construction'.",
-   "ref": "validation/research/issue764_wireport_norm_falsifiers.py:93-112",
-   "rows": 1,
-   "variant": "validation/research/issue764_wireport_norm_falsifiers.py::build_fix_a::short"
-  },
-  {
-   "anchor": [
-    [
-     "NU lane only (POST-injection ordering, measured correct per #683). Every",
-     "named."
-    ],
-    [
-     "# Build-time (no solve): the declared terminals ARE the realized wall",
-     "label=\"FIX-A electrode plates\", tol_m=1e-12)"
-    ]
-   ],
-   "code": "wire_port_dead_cell_classification_unavailable",
-   "disposition": "intended",
-   "reason": "Same as issue683: the battery is declared 'NU lane only (POST-injection ordering, measured correct per #683)' and runs with an explicit dz_profile, so the uniform-only dead-cell classifier (#544) cannot speak. The fixture replaces it with an explicit build-time terminal assertion.",
-   "ref": "validation/research/issue764_wireport_norm_falsifiers.py:6-9,120-129",
-   "rows": 1,
-   "variant": "validation/research/issue764_wireport_norm_falsifiers.py::build_fix_a::short"
-  },
-  {
-   "anchor": [
-    [
-     "def build_fix_t(*, nu: bool, drive: int | None, pulse=None):",
-     "def build_fix_t(*, nu: bool, drive: int | None, pulse=None):"
-    ]
-   ],
-   "code": "off_lattice_design_edges",
-   "disposition": "intended",
-   "reason": "#1138: the builder explicitly uses snap=\"declared\" to retain the existing geometry for the closed investigation. The off-lattice row reports the displacement of each solved sheet face from the drawing. 2 conductor-Box design edge(s) sit off-lattice by more than 0.5% of their extent (worst 2 listed): geometry[0] 'pec' (sheet) y: extent 5mm, worst face residual 175\u00b5m (3.50% of the extent); geometry[0] 'pec' (sheet) x: extent 17mm, worst face residual 175\u00b5m (1.03% of the extent).  The mesh and numerical targets are retained, with this residual visible to the user.",
-   "ref": "validation/research/issue770_offdiag_adjudication.py:94 | https://github.com/bk-squared/rfx/issues/1138",
-   "rows": 1,
-   "variant": "validation/research/issue770_offdiag_adjudication.py::build_fix_t::nu-drive0"
-  },
-  {
-   "anchor": [
-    [
-     "# Canonical THRU battery geometry, verbatim constants",
-     "DX = 0.5e-3"
-    ],
-    [
-     "def build_fix_t(*, nu: bool, drive: int | None, pulse=None):",
-     "return sim"
-    ],
-    [
-     "def preflight_verbatim(sim, label):",
-     "return codes, issues"
-    ]
-   ],
-   "code": "pec_faces_finite_pec",
-   "disposition": "intended",
-   "reason": "FIX-T is the canonical two-port THRU battery fixture, verbatim: a microstrip trace over a z_lo PEC ground (boundary z=Boundary(lo='pec', hi='cpml')). Infinite ground + finite trace is the microstrip model. The harness prints every preflight row verbatim per arm (preflight_verbatim()).",
-   "ref": "validation/research/issue770_offdiag_adjudication.py:39-41,94-122,125-131",
-   "rows": 1,
-   "variant": "validation/research/issue770_offdiag_adjudication.py::build_fix_t::nu-drive0"
-  },
-  {
-   "anchor": [
-    [
-     "def build_fix_t(*, nu: bool, drive: int | None, pulse=None):",
-     "def build_fix_t(*, nu: bool, drive: int | None, pulse=None):"
-    ]
-   ],
-   "code": "sheet_effective_size",
-   "disposition": "intended",
-   "reason": "#1138: the builder explicitly uses snap=\"declared\" to retain the existing geometry for the closed investigation. The sheet-size row reports the solved in-plane extent, including the free-edge offset. 2 conductor sheet dimension(s) are solved more than 1% off their drawn size (worst 2 listed): geometry[0] 'pec' y: drawn 5mm, nodes cover 5mm, solved as 5.35mm (+7.00%); geometry[0] 'pec' x: drawn 17mm, nodes cover 17mm, solved as 17.35mm (+2.06%).  The mesh and numerical targets are retained, with this residual visible to the user.",
-   "ref": "validation/research/issue770_offdiag_adjudication.py:94 | https://github.com/bk-squared/rfx/issues/1138",
-   "rows": 1,
-   "variant": "validation/research/issue770_offdiag_adjudication.py::build_fix_t::nu-drive0"
-  },
-  {
-   "anchor": [
-    [
-     "def build_fix_t(*, nu: bool, drive: int | None, pulse=None):",
-     "cpml_layers=CPML_LAYERS, **kw)"
-    ]
-   ],
-   "code": "wire_port_dead_cell_classification_unavailable",
-   "disposition": "intended",
-   "reason": "The nu-drive0 variant is the NU arm of the adjudication (nu=True sets a uniform-valued dz_profile so the NU lane runs the same geometry); the advisory is the uniform-only-classifier limitation (#544), one row per wire port.",
-   "ref": "validation/research/issue770_offdiag_adjudication.py:94-103",
-   "rows": 2,
-   "variant": "validation/research/issue770_offdiag_adjudication.py::build_fix_t::nu-drive0"
-  },
-  {
-   "anchor": [
-    [
-     "def build_fix_t(*, nu: bool, drive: int | None, pulse=None):",
-     "def build_fix_t(*, nu: bool, drive: int | None, pulse=None):"
-    ]
-   ],
-   "code": "off_lattice_design_edges",
-   "disposition": "intended",
-   "reason": "#1138: the builder explicitly uses snap=\"declared\" to retain the existing geometry for the closed investigation. The off-lattice row reports the displacement of each solved sheet face from the drawing. 2 conductor-Box design edge(s) sit off-lattice by more than 0.5% of their extent (worst 2 listed): geometry[0] 'pec' (sheet) y: extent 5mm, worst face residual 175\u00b5m (3.50% of the extent); geometry[0] 'pec' (sheet) x: extent 17mm, worst face residual 175\u00b5m (1.03% of the extent).  The mesh and numerical targets are retained, with this residual visible to the user.",
-   "ref": "validation/research/issue770_offdiag_adjudication.py:94 | https://github.com/bk-squared/rfx/issues/1138",
-   "rows": 1,
-   "variant": "validation/research/issue770_offdiag_adjudication.py::build_fix_t::uniform-both"
-  },
-  {
-   "anchor": [
-    [
-     "def build_fix_t(*, nu: bool, drive: int | None, pulse=None):",
-     "return sim"
-    ]
-   ],
-   "code": "pec_faces_finite_pec",
-   "disposition": "intended",
-   "reason": "Same fixture on the uniform lane (nu=False): microstrip ground on the z_lo PEC face, finite PEC trace.",
-   "ref": "validation/research/issue770_offdiag_adjudication.py:94-122",
-   "rows": 1,
-   "variant": "validation/research/issue770_offdiag_adjudication.py::build_fix_t::uniform-both"
-  },
-  {
-   "anchor": [
-    [
-     "def build_fix_t(*, nu: bool, drive: int | None, pulse=None):",
-     "def build_fix_t(*, nu: bool, drive: int | None, pulse=None):"
-    ]
-   ],
-   "code": "sheet_effective_size",
-   "disposition": "intended",
-   "reason": "#1138: the builder explicitly uses snap=\"declared\" to retain the existing geometry for the closed investigation. The sheet-size row reports the solved in-plane extent, including the free-edge offset. 2 conductor sheet dimension(s) are solved more than 1% off their drawn size (worst 2 listed): geometry[0] 'pec' y: drawn 5mm, nodes cover 5mm, solved as 5.35mm (+7.00%); geometry[0] 'pec' x: drawn 17mm, nodes cover 17mm, solved as 17.35mm (+2.06%).  The mesh and numerical targets are retained, with this residual visible to the user.",
-   "ref": "validation/research/issue770_offdiag_adjudication.py:94 | https://github.com/bk-squared/rfx/issues/1138",
-   "rows": 1,
-   "variant": "validation/research/issue770_offdiag_adjudication.py::build_fix_t::uniform-both"
-  },
-  {
-   "anchor": [],
-   "code": "line_stub_behind_port",
-   "disposition": "intended",
-   "reason": "The existing graded validation geometry is retained under #1512: its through-line extends from x=0 to 24 mm behind ports at x=2 and 22 mm. Each realized tail is 2.032 mm, with eps_eff=2.869386, an open-end extension of 0.105 mm and quarter-wave frequency 20.6997 GHz on the effective length, outside the refusal interval for the 0..7 GHz band. Both findings are tolerated to preserve the geometry underlying the historical readings; they refer to through-line tails, not the intentional mid-line notch branch.",
-   "ref": "https://github.com/bk-squared/rfx/issues/1512",
-   "rows": 2,
-   "variant": "validation/research/multiband_nu/msl_notch_graded.py::build_graded::A_off"
-  },
-  {
-   "anchor": [
-    [
-     "EPS_R_SUBSTRATE = 3.66",
-     "CPML_LAYERS = 8"
-    ]
-   ],
-   "code": "lossless_q",
-   "disposition": "intended",
-   "reason": "The substrate is declared lossless because both frozen records are: the openEMS tutorial and the Palace run solve eps_r 3.66 with no tan_delta, and this arm is compared with them. The arm quotes a notch FREQUENCY and an |S21| magnitude, never a Q, and it carries the case's own ring-down witness (-40 dB) to show the record ended after the lossless stub stopped ringing.",
-   "ref": "tests/crossval/msl_notch_filter/test_msl_notch_filter.py:117-123",
-   "rows": 1,
-   "variant": "validation/research/multiband_nu/msl_notch_graded.py::build_graded::A_off"
-  },
-  {
-   "anchor": [
-    [
-     "\"\"\"The MSL open-stub notch filter on a three-axis band-graded mesh.",
-     "The board, the estimator, the comparison and every threshold come from the case"
-    ]
-   ],
-   "code": "pec_faces_finite_pec",
-   "disposition": "intended",
-   "reason": "The board IS a microstrip: its ground is the z_lo PEC face and its line and stub are finite PEC sheets on the substrate top, which is the configuration this advisory describes. The crossval case this arm extends declares the same boundary (BoundarySpec z lo='pec') and both external records -- openEMS's own MSL_NotchFilter tutorial and the Palace FEM run -- are taken on an infinite ground plane, so a finite one would be the wrong board, not a safer one.",
-   "ref": "validation/research/multiband_nu/msl_notch_graded.py:1-12",
-   "rows": 1,
-   "variant": "validation/research/multiband_nu/msl_notch_graded.py::build_graded::A_off"
-  },
-  {
-   "anchor": [
-    [
-     "\"\"\"W4 \u2014 supraconvergence of the P-C microstrip-type resonator (F-S4)",
-     "\"\"\""
-    ]
-   ],
-   "code": "mesh_resolution",
-   "disposition": "intended",
-   "reason": "The study IS a mesh-refinement study: 'Arms: multiband P-C at s in {1, 1.5, 2, 3}; uniform-fine control at the same scales; reference = uniform-fine at s=2/3.' The audited variant is the s = 1.5 arm, so a coarse-cell advisory on the substrate (10.7 cells/lambda_eff) and the superstrate (15.0, exactly at the bar) is the arm doing its job -- supraconvergence is measured BY running under-resolved arms against a fine reference. Silencing it would delete the observable.",
-   "ref": "validation/research/multiband_nu/w4_supraconvergence.py:1-11",
-   "rows": 4,
-   "variant": "validation/research/multiband_nu/w4_supraconvergence.py::build_sim::s1.5_multiband"
-  },
-  {
-   "anchor": [
-    [
-     "\"\"\"W4 REDESIGN (W4R) \u2014 supraconvergence of the P-C resonator observed",
-     "2. Knife-edge-free drawing (the actual root cause, found once the port"
-    ]
-   ],
-   "code": "mesh_resolution",
-   "disposition": "intended",
-   "reason": "The study IS a mesh-refinement study: 'Arms: multiband P-C at s in {1, 1.5, 2, 3}; uniform-fine control at the same scales; reference = uniform-fine at s=2/3.' The audited variant is the s = 1.5 arm, so a coarse-cell advisory on the substrate (10.7 cells/lambda_eff) and the superstrate (15.0, exactly at the bar) is the arm doing its job -- supraconvergence is measured BY running under-resolved arms against a fine reference. Silencing it would delete the observable.",
-   "ref": "validation/research/multiband_nu/w4r_port_supraconvergence.py:1-11",
-   "rows": 4,
-   "variant": "validation/research/multiband_nu/w4r_port_supraconvergence.py::build_sim::s1.5_multiband"
-  },
-  {
-   "anchor": [
-    [
-     "2. a centered homogeneous dielectric cavity is rejected by production",
-     "validation with precise fail-closed reasons,"
-    ]
-   ],
-   "code": "mesh_resolution",
-   "disposition": "intended",
-   "reason": "This variant exists to be REJECTED: the script demonstrates that 'a centered homogeneous dielectric cavity is rejected by production validation with precise fail-closed reasons'. The advisory reads 'dielectric on x: 12.5 cells per lambda_eff ... Need >=15'; the coarse mesh is the case under test, and no observable is claimed from this arm.",
-   "ref": "validation/research/subgrid/13_subgrid_material_validation.py:11-12",
-   "rows": 3,
-   "variant": "validation/research/subgrid/13_subgrid_material_validation.py::build_dielectric_subgrid::dielectric_centered"
-  },
-  {
-   "anchor": [
-    [
-     "3. the same dielectric cavity is solved on the uniform reference lane and",
-     "not a promoted production case."
-    ]
-   ],
-   "code": "mesh_resolution",
-   "disposition": "intended",
-   "reason": "The uniform arm deliberately reuses the rejected case's mesh so the two are comparable: it 'is solved on the uniform reference lane and checked against the analytic TM110 resonance, proving that the material setup is physically meaningful even though that centered subgrid case is [rejected]'. Its claim is checked against a closed form, which is what makes 12.5 cells/lambda_eff acceptable to state.",
-   "ref": "validation/research/subgrid/13_subgrid_material_validation.py:13-16",
-   "rows": 3,
-   "variant": "validation/research/subgrid/13_subgrid_material_validation.py::build_uniform_reference::uniform_reference"
-  },
-  {
-   "anchor": [
-    [
-     "def build_thru(pulse: GaussianPulse,",
-     "def build_thru(pulse: GaussianPulse,"
-    ]
-   ],
-   "code": "off_lattice_design_edges",
-   "disposition": "intended",
-   "reason": "#1138: the builder explicitly uses snap=\"declared\" to retain the existing geometry for the closed investigation. The off-lattice row reports the displacement of each solved sheet face from the drawing. 2 conductor-Box design edge(s) sit off-lattice by more than 0.5% of their extent (worst 2 listed): geometry[0] 'pec' (sheet) y: extent 5mm, worst face residual 175\u00b5m (3.50% of the extent); geometry[0] 'pec' (sheet) x: extent 17mm, worst face residual 175\u00b5m (1.03% of the extent).  The mesh and numerical targets are retained, with this residual visible to the user.",
-   "ref": "validation/research/thru_feedpost_deembed.py:76 | https://github.com/bk-squared/rfx/issues/1138",
-   "rows": 1,
-   "variant": "validation/research/thru_feedpost_deembed.py::build_thru::band-pulse"
-  },
-  {
-   "anchor": [
-    [
-     "sim = Simulation(snap=\"declared\",",
-     ")"
-    ],
-    [
-     "THRU_CODES = [\"mesh_resolution\", \"pec_faces_finite_pec\", \"uncoded\"]",
-     "THRU_CODES = [\"mesh_resolution\", \"pec_faces_finite_pec\", \"uncoded\"]"
-    ]
-   ],
-   "code": "pec_faces_finite_pec",
-   "disposition": "intended",
-   "reason": "The battery-verbatim THRU: a foil microstrip trace (zero-thickness PEC Box) over a z_lo PEC ground face. Infinite ground + finite trace is the microstrip model. The consumer harness pins this code in its own expected-code list (THRU_CODES) so a change in the fixture's emissions fails there too.",
-   "ref": "validation/research/thru_feedpost_deembed.py:86-103 | validation/research/thru_feedpost_twoseg_extraction.py:323",
-   "rows": 1,
-   "variant": "validation/research/thru_feedpost_deembed.py::build_thru::band-pulse"
-  },
-  {
-   "anchor": [
-    [
-     "def build_thru(pulse: GaussianPulse,",
-     "def build_thru(pulse: GaussianPulse,"
-    ]
-   ],
-   "code": "sheet_effective_size",
-   "disposition": "intended",
-   "reason": "#1138: the builder explicitly uses snap=\"declared\" to retain the existing geometry for the closed investigation. The sheet-size row reports the solved in-plane extent, including the free-edge offset. 2 conductor sheet dimension(s) are solved more than 1% off their drawn size (worst 2 listed): geometry[0] 'pec' y: drawn 5mm, nodes cover 5mm, solved as 5.35mm (+7.00%); geometry[0] 'pec' x: drawn 17mm, nodes cover 17mm, solved as 17.35mm (+2.06%).  The mesh and numerical targets are retained, with this residual visible to the user.",
-   "ref": "validation/research/thru_feedpost_deembed.py:76 | https://github.com/bk-squared/rfx/issues/1138",
-   "rows": 1,
-   "variant": "validation/research/thru_feedpost_deembed.py::build_thru::band-pulse"
-  },
-  {
-   "anchor": [
-    [
-     "def build_thru(pulse: GaussianPulse,",
-     "def build_thru(pulse: GaussianPulse,"
-    ]
-   ],
-   "code": "off_lattice_design_edges",
-   "disposition": "intended",
-   "reason": "#1138: the builder explicitly uses snap=\"declared\" to retain the existing geometry for the closed investigation. The off-lattice row reports the displacement of each solved sheet face from the drawing. 2 conductor-Box design edge(s) sit off-lattice by more than 0.5% of their extent (worst 2 listed): geometry[0] 'pec' (sheet) y: extent 5mm, worst face residual 175\u00b5m (3.50% of the extent); geometry[0] 'pec' (sheet) x: extent 17mm, worst face residual 175\u00b5m (1.03% of the extent).  The mesh and numerical targets are retained, with this residual visible to the user.",
-   "ref": "validation/research/thru_feedpost_deembed.py:76 | https://github.com/bk-squared/rfx/issues/1138",
-   "rows": 1,
-   "variant": "validation/research/thru_feedpost_deembed.py::build_thru::insitu-refplane"
-  },
-  {
-   "anchor": [
-    [
-     "sim = Simulation(snap=\"declared\",",
-     ")"
-    ],
-    [
-     "THRU_CODES = [\"mesh_resolution\", \"pec_faces_finite_pec\", \"uncoded\"]",
-     "THRU_CODES = [\"mesh_resolution\", \"pec_faces_finite_pec\", \"uncoded\"]"
-    ]
-   ],
-   "code": "pec_faces_finite_pec",
-   "disposition": "intended",
-   "reason": "The battery-verbatim THRU: a foil microstrip trace (zero-thickness PEC Box) over a z_lo PEC ground face. Infinite ground + finite trace is the microstrip model. The consumer harness pins this code in its own expected-code list (THRU_CODES) so a change in the fixture's emissions fails there too.",
-   "ref": "validation/research/thru_feedpost_deembed.py:86-103 | validation/research/thru_feedpost_twoseg_extraction.py:323",
-   "rows": 1,
-   "variant": "validation/research/thru_feedpost_deembed.py::build_thru::insitu-refplane"
-  },
-  {
-   "anchor": [
-    [
-     "def build_thru(pulse: GaussianPulse,",
-     "def build_thru(pulse: GaussianPulse,"
-    ]
-   ],
-   "code": "sheet_effective_size",
-   "disposition": "intended",
-   "reason": "#1138: the builder explicitly uses snap=\"declared\" to retain the existing geometry for the closed investigation. The sheet-size row reports the solved in-plane extent, including the free-edge offset. 2 conductor sheet dimension(s) are solved more than 1% off their drawn size (worst 2 listed): geometry[0] 'pec' y: drawn 5mm, nodes cover 5mm, solved as 5.35mm (+7.00%); geometry[0] 'pec' x: drawn 17mm, nodes cover 17mm, solved as 17.35mm (+2.06%).  The mesh and numerical targets are retained, with this residual visible to the user.",
-   "ref": "validation/research/thru_feedpost_deembed.py:76 | https://github.com/bk-squared/rfx/issues/1138",
-   "rows": 1,
-   "variant": "validation/research/thru_feedpost_deembed.py::build_thru::insitu-refplane"
-  },
-  {
-   "anchor": [
-    [
-     "def build_singlepost(pulse: GaussianPulse,",
-     "def build_singlepost(pulse: GaussianPulse,"
-    ]
-   ],
-   "code": "off_lattice_design_edges",
-   "disposition": "intended",
-   "reason": "#1138: the builder explicitly uses snap=\"declared\" to retain the existing geometry for the closed investigation. The off-lattice row reports the displacement of each solved sheet face from the drawing. 2 conductor-Box design edge(s) sit off-lattice by more than 0.5% of their extent (worst 2 listed): geometry[0] 'pec' (sheet) y: extent 5mm, worst face residual 175\u00b5m (3.50% of the extent); geometry[0] 'pec' (sheet) x: extent 21mm, worst face residual 175\u00b5m (0.83% of the extent).  The mesh and numerical targets are retained, with this residual visible to the user.",
-   "ref": "validation/research/thru_feedpost_twoseg_extraction.py:217 | https://github.com/bk-squared/rfx/issues/1138",
-   "rows": 1,
-   "variant": "validation/research/thru_feedpost_twoseg_extraction.py::build_singlepost::refplane-n10"
-  },
-  {
-   "anchor": [
-    [
-     "def build_singlepost(pulse: GaussianPulse,",
-     "return sim"
-    ],
-    [
-     "SINGLEPOST_CODES = [\"mesh_resolution\", \"pec_faces_finite_pec\",",
-     "\"refplane_partial_optin\", \"uncoded\"]"
-    ]
-   ],
-   "code": "pec_faces_finite_pec",
-   "disposition": "intended",
-   "reason": "Same microstrip line as build_thru, single-post arm: z_lo PEC ground, finite PEC trace. Pinned in SINGLEPOST_CODES.",
-   "ref": "validation/research/thru_feedpost_twoseg_extraction.py:217-254,327-328",
-   "rows": 1,
-   "variant": "validation/research/thru_feedpost_twoseg_extraction.py::build_singlepost::refplane-n10"
-  },
-  {
-   "anchor": [
-    [
-     "# refplane_partial_optin is the DELIBERATE design: only the driven port",
-     "\"refplane_partial_optin\", \"uncoded\"]"
-    ]
-   ],
-   "code": "refplane_partial_optin",
-   "disposition": "intended",
-   "reason": "Stated as deliberate in the script, next to the code list that pins it: 'refplane_partial_optin is the DELIBERATE design: only the driven port opts into the plane instrument (the passive far termination stays on the default path; the harness consumes raw plane accumulators only).' The advisory's failure mode (off-diagonal S entries silently on the legacy path) cannot bite a harness that reads the raw plane accumulators of the driven port and never asks for an off-diagonal S entry.",
-   "ref": "validation/research/thru_feedpost_twoseg_extraction.py:324-328",
-   "rows": 1,
-   "variant": "validation/research/thru_feedpost_twoseg_extraction.py::build_singlepost::refplane-n10"
-  },
-  {
-   "anchor": [
-    [
-     "def build_singlepost(pulse: GaussianPulse,",
-     "def build_singlepost(pulse: GaussianPulse,"
-    ]
-   ],
-   "code": "sheet_effective_size",
-   "disposition": "intended",
-   "reason": "#1138: the builder explicitly uses snap=\"declared\" to retain the existing geometry for the closed investigation. The sheet-size row reports the solved in-plane extent, including the free-edge offset. 2 conductor sheet dimension(s) are solved more than 1% off their drawn size (worst 2 listed): geometry[0] 'pec' y: drawn 5mm, nodes cover 5mm, solved as 5.35mm (+7.00%); geometry[0] 'pec' x: drawn 21mm, nodes cover 21mm, solved as 21.35mm (+1.67%).  The mesh and numerical targets are retained, with this residual visible to the user.",
-   "ref": "validation/research/thru_feedpost_twoseg_extraction.py:217 | https://github.com/bk-squared/rfx/issues/1138",
-   "rows": 1,
-   "variant": "validation/research/thru_feedpost_twoseg_extraction.py::build_singlepost::refplane-n10"
   },
   {
    "anchor": [
@@ -713,60 +261,6 @@
    "ref": "validation/tmtt_paper/msl_stub_notch_tuning.py:240-280",
    "rows": 1,
    "variant": "validation/tmtt_paper/msl_stub_notch_tuning.py::build_sim::f_target"
-  },
-  {
-   "anchor": [
-    [
-     "What is measured",
-     "derivative of it would move too."
-    ],
-    [
-     "import json",
-     "import numpy as np"
-    ]
-   ],
-   "code": "mesh_resolution",
-   "disposition": "intended",
-   "reason": "The 0.5 mm cell is the fixture, not a choice this script is free to make: the number it measures is the published central-difference slope of the SAME board at the SAME mesh, and refining the cell would compare a different antenna against it. The coarse-mesh staircase offset is what the published ladder already quantified; this script measures the DERIVATIVE at that mesh, and its own convergence witnesses are the h ladder and the 2x record, not a finer cell.",
-   "ref": "validation/research/metal_edge/m6_wire_port_ad.py:10-28,63-68",
-   "rows": 3,
-   "variant": "validation/research/metal_edge/m6_wire_port_ad.py::build::delta_half_cell"
-  },
-  {
-   "anchor": [
-    [
-     "resonant length is made longer by STRETCHING the x cells between its two node",
-     "never moves off the lattice, and there is no metal inside a cell anywhere."
-    ],
-    [
-     "J_LO = int(round((CTR - FIXTURE[\"patch_y\"] / 2) / DX))   # 13",
-     "J_HI = int(round((CTR + FIXTURE[\"patch_y\"] / 2) / DX))   # 23"
-    ]
-   ],
-   "code": "nu_grading_reaches_absorber",
-   "disposition": "intended",
-   "reason": "The deformation IS the experiment: eight cells inside the patch's +x node line stretch and the eight just outside shrink, and those eight end four cells short of the x_hi absorber runway, so the grading reaches it by construction. The window is the published one, kept so the slope is comparable; the end-of-run energy witness the script records (-116 dB of peak at the record used, -122 dB at twice it) is what says the absorber is not returning the transition's reflection into the band.",
-   "ref": "validation/research/metal_edge/m6_wire_port_ad.py:5-8,97-98",
-   "rows": 1,
-   "variant": "validation/research/metal_edge/m6_wire_port_ad.py::build::delta_half_cell"
-  },
-  {
-   "anchor": [
-    [
-     "d = d.at[np.asarray(OUT_CELLS)].add(-delta / len(OUT_CELLS))",
-     "err.append(f\"L realizes {row['realized_L_m']:.9g} against a declared \""
-    ],
-    [
-     "boundary=\"cpml\", cpml_layers=c[\"cpml\"],",
-     "z_g, z_p = K_GND * DX, K_PATCH * DX"
-    ]
-   ],
-   "code": "wire_port_dead_cell_classification_unavailable",
-   "disposition": "intended",
-   "reason": "The non-uniform mesh is the design variable here, so dx_profile is set by construction and the shared dead-cell primitive (uniform-grid only, issue #544) cannot run. The advisory names an rfx limitation rather than a property of this feed: the port spans the three substrate cells between the ground and patch node planes, both conductors are declared by node index, and the script asserts the realized feed node and the realized patch length on every mesh before any resonance is read off it.",
-   "ref": "validation/research/metal_edge/m6_wire_port_ad.py:139-174,203-205",
-   "rows": 1,
-   "variant": "validation/research/metal_edge/m6_wire_port_ad.py::build::delta_half_cell"
   },
   {
    "anchor": [
@@ -882,6 +376,20 @@
    "anchor": [
     [
      "def build_generic_port_demo(*, add_component: bool) -> Simulation:",
+     "return sim"
+    ]
+   ],
+   "code": "lumped.terminal_missing_contact",
+   "disposition": "intended",
+   "reason": "build_generic_port_demo intentionally builds a minimal free-space single-cell lumped-port S11 example with no PEC leads so the tutorial can demonstrate the bare generic port before introducing guided structures.",
+   "ref": "examples/tutorials/ports_and_sparams_101.py:41-67",
+   "rows": 1,
+   "variant": "examples/tutorials/ports_and_sparams_101.py::build_generic_port_demo::add_component=False"
+  },
+  {
+   "anchor": [
+    [
+     "def build_generic_port_demo(*, add_component: bool) -> Simulation:",
      "impedance=50.0,"
     ]
    ],
@@ -891,6 +399,20 @@
    "ref": "examples/tutorials/ports_and_sparams_101.py:41-56 | https://github.com/bk-squared/rfx/issues/1272",
    "rows": 1,
    "variant": "examples/tutorials/ports_and_sparams_101.py::build_generic_port_demo::add_component=False"
+  },
+  {
+   "anchor": [
+    [
+     "def build_generic_port_demo(*, add_component: bool) -> Simulation:",
+     "return sim"
+    ]
+   ],
+   "code": "lumped.terminal_missing_contact",
+   "disposition": "intended",
+   "reason": "build_generic_port_demo intentionally builds a minimal free-space single-cell lumped-port S11 example with no PEC leads so the tutorial can demonstrate the bare generic port before introducing guided structures. The added series RLC element sits one cell over, parallel to the feed, and has no PEC leads either.",
+   "ref": "examples/tutorials/ports_and_sparams_101.py:41-67",
+   "rows": 1,
+   "variant": "examples/tutorials/ports_and_sparams_101.py::build_generic_port_demo::add_component=True"
   },
   {
    "anchor": [
@@ -947,20 +469,6 @@
    "ref": "examples/tutorials/run_control_and_fields.py:47-59 | https://github.com/bk-squared/rfx/issues/1272",
    "rows": 1,
    "variant": "examples/tutorials/run_control_and_fields.py::build_simulation::default"
-  },
-  {
-   "anchor": [
-    [
-     "def build(delta, *, pin_dt=True):",
-     "sigma = (2 * np.pi * c[\"f0\"] * 8.8541878128e-12 * c[\"eps_r\"]"
-    ]
-   ],
-   "code": "thin_absorber",
-   "disposition": "intended",
-   "reason": "The built grid has these declared absorbing faces and realized layer counts: x_lo=6, x_hi=6, y_lo=6, y_hi=6, z_lo=6, z_hi=6. Issue #1272 intentionally adds a depth advisory for this unchanged construction. The row records the expected diagnostic; it makes no claim that the example's absorber meets a reflection-accuracy target.",
-   "ref": "validation/research/metal_edge/m6_wire_port_ad.py:194-206 | https://github.com/bk-squared/rfx/issues/1272",
-   "rows": 1,
-   "variant": "validation/research/metal_edge/m6_wire_port_ad.py::build::delta_half_cell"
   },
   {
    "anchor": [
@@ -1034,162 +542,14 @@
   {
    "anchor": [
     [
-     "\"\"\"Issue #683 decision experiment: wire-port V/I sampling order.",
-     "Two arms on bit-identical geometry:"
-    ],
-    [
-     "sim.add_port(position=(X_DRV, PORT_Y, PORT_Z), component=\"ez\",",
-     "direction=\"+x\")"
-    ]
-   ],
-   "code": "wire_port_no_radius",
-   "disposition": "intended",
-   "reason": "This variant declares a wire port with extent= and no radius=, the shipped default filament, so the advisory is a true statement about it. Intended: the script is a frozen research record of the default port and is not changed by this PR (whether its own conclusion depends on the port's mesh-dependent reactance was not re-checked here).",
-   "ref": "validation/research/issue683_sampling_order_decision.py:1-6,97-105",
-   "rows": 1,
-   "variant": "validation/research/issue683_sampling_order_decision.py::build::nu-matched"
-  },
-  {
-   "anchor": [
-    [
-     "\"\"\"Issue #764 falsifier battery: whole-port driven-diagonal normalization.",
-     "NU lane only (POST-injection ordering, measured correct per #683). Every"
-    ],
-    [
-     "sim.add_port(position=(DRV_XY[0], DRV_XY[1], GAP_Z0), component=\"ez\",",
-     "impedance=z_col, extent=extent, excite=False)"
-    ]
-   ],
-   "code": "wire_port_no_radius",
-   "disposition": "intended",
-   "reason": "This variant declares a wire port with extent= and no radius=, the shipped default filament, so the advisory is a true statement about it. Intended: the script is a frozen research record of the default port and is not changed by this PR (whether its own conclusion depends on the port's mesh-dependent reactance was not re-checked here).",
-   "ref": "validation/research/issue764_wireport_norm_falsifiers.py:1-6,107-119",
-   "rows": 1,
-   "variant": "validation/research/issue764_wireport_norm_falsifiers.py::build_fix_a::short"
-  },
-  {
-   "anchor": [
-    [
-     "\"\"\"Issue #770 adjudication harness: off-diagonal receive channel vs external physics.",
-     "Measurement-only (F-A6): spy capture + offline algebra; no shipped"
-    ],
-    [
-     "for idx, (x, d) in enumerate(((X1, \"-x\"), (X2, \"+x\"))):",
-     "waveform=(pulse if exc else None), direction=d)"
-    ]
-   ],
-   "code": "wire_port_no_radius",
-   "disposition": "intended",
-   "reason": "This variant declares a wire port with extent= and no radius=, the shipped default filament, so the advisory is a true statement about it. Intended: the script is a frozen research record of the default port and is not changed by this PR (whether its own conclusion depends on the port's mesh-dependent reactance was not re-checked here).",
-   "ref": "validation/research/issue770_offdiag_adjudication.py:1-6,112-116",
-   "rows": 1,
-   "variant": "validation/research/issue770_offdiag_adjudication.py::build_fix_t::nu-drive0"
-  },
-  {
-   "anchor": [
-    [
-     "\"\"\"Issue #770 adjudication harness: off-diagonal receive channel vs external physics.",
-     "Measurement-only (F-A6): spy capture + offline algebra; no shipped"
-    ],
-    [
-     "for idx, (x, d) in enumerate(((X1, \"-x\"), (X2, \"+x\"))):",
-     "waveform=(pulse if exc else None), direction=d)"
-    ]
-   ],
-   "code": "wire_port_no_radius",
-   "disposition": "intended",
-   "reason": "This variant declares a wire port with extent= and no radius=, the shipped default filament, so the advisory is a true statement about it. Intended: the script is a frozen research record of the default port and is not changed by this PR (whether its own conclusion depends on the port's mesh-dependent reactance was not re-checked here).",
-   "ref": "validation/research/issue770_offdiag_adjudication.py:1-6,112-116",
-   "rows": 1,
-   "variant": "validation/research/issue770_offdiag_adjudication.py::build_fix_t::uniform-both"
-  },
-  {
-   "anchor": [
-    [
-     "\"\"\"M6: the resonance moves with the patch length, and AD knows how fast.",
-     "lines: the 8 cells inside the +x edge each grow by ``delta/8`` and the 8 just"
-    ],
-    [
-     "sim.add_port(position=(I_PORT * DX, CTR, z_g), component=\"ez\",",
-     "waveform=GaussianPulse(f0=c[\"f0\"], bandwidth=0.9))"
-    ]
-   ],
-   "code": "wire_port_no_radius",
-   "disposition": "intended",
-   "reason": "This variant declares a wire port with extent= and no radius=, the shipped default filament, so the advisory is a true statement about it. Intended: the script is a frozen research record of the default port and is not changed by this PR (whether its own conclusion depends on the port's mesh-dependent reactance was not re-checked here).",
-   "ref": "validation/research/metal_edge/m6_wire_port_ad.py:1-6,216-218",
-   "rows": 1,
-   "variant": "validation/research/metal_edge/m6_wire_port_ad.py::build::delta_half_cell"
-  },
-  {
-   "anchor": [
-    [
-     "\"\"\"THRU feed-post de-embedding harness (disposition (b) on the held #683 gate).",
-     "extractor is edited. Every gate below is evaluated verbatim from the"
-    ],
-    [
-     "sim.add_port(position=(X1, Y_MID, 0.0), component=\"ez\", impedance=Z0,",
-     "extent=H, waveform=pulse, direction=\"+x\", **kw)"
-    ]
-   ],
-   "code": "wire_port_no_radius",
-   "disposition": "intended",
-   "reason": "This variant declares a wire port with extent= and no radius=, the shipped default filament, so the advisory is a true statement about it. Intended: the script is a frozen research record of the default port and is not changed by this PR (whether its own conclusion depends on the port's mesh-dependent reactance was not re-checked here).",
-   "ref": "validation/research/thru_feedpost_deembed.py:1-7,106-109",
-   "rows": 1,
-   "variant": "validation/research/thru_feedpost_deembed.py::build_thru::band-pulse"
-  },
-  {
-   "anchor": [
-    [
-     "\"\"\"THRU feed-post de-embedding harness (disposition (b) on the held #683 gate).",
-     "extractor is edited. Every gate below is evaluated verbatim from the"
-    ],
-    [
-     "sim.add_port(position=(X1, Y_MID, 0.0), component=\"ez\", impedance=Z0,",
-     "extent=H, waveform=pulse, direction=\"+x\", **kw)"
-    ]
-   ],
-   "code": "wire_port_no_radius",
-   "disposition": "intended",
-   "reason": "This variant declares a wire port with extent= and no radius=, the shipped default filament, so the advisory is a true statement about it. Intended: the script is a frozen research record of the default port and is not changed by this PR (whether its own conclusion depends on the port's mesh-dependent reactance was not re-checked here).",
-   "ref": "validation/research/thru_feedpost_deembed.py:1-7,106-109",
-   "rows": 1,
-   "variant": "validation/research/thru_feedpost_deembed.py::build_thru::insitu-refplane"
-  },
-  {
-   "anchor": [
-    [
-     "\"\"\"THRU feed-post two-segment extraction \u2014 attempt 3 harness.",
-     "Measurement-only: battery-verbatim thru fixture (imported byte-shared"
-    ],
-    [
-     "sim.add_port(position=(X1, Y_MID, 0.0), component=\"ez\", impedance=Z0,",
-     "impedance=Z0, extent=H, excite=False, direction=\"+x\")"
-    ]
-   ],
-   "code": "wire_port_no_radius",
-   "disposition": "intended",
-   "reason": "This variant declares a wire port with extent= and no radius=, the shipped default filament, so the advisory is a true statement about it. Intended: the script is a frozen research record of the default port and is not changed by this PR (whether its own conclusion depends on the port's mesh-dependent reactance was not re-checked here).",
-   "ref": "validation/research/thru_feedpost_twoseg_extraction.py:1-6,249-252",
-   "rows": 1,
-   "variant": "validation/research/thru_feedpost_twoseg_extraction.py::build_singlepost::refplane-n10"
-  },
-  {
-   "anchor": [
-    [
      "\"\"\"Lumped voltage-current (V-I) port S-parameter gradient check.",
      "Run (CPU, about 20 minutes, most of it the float64 finite differences):"
-    ],
-    [
-     "def build_sim(kind: str, dut: str, dx: float, *, drive: str = DEFAULT_DRIVE,",
-     "return sim"
     ]
    ],
    "code": "source_decoupled",
    "disposition": "intended",
    "reason": "The scene is the one-cell parallel-plate TEM channel of the lumped/wire port battery: PEC plates on z, PMC side walls on y one cell apart, so the lumped port's Ez edge necessarily lies on the y_lo magnetic-wall plane. The advisory itself states that the Yee magnetic image keeps tangential E on that face coupled to the interior and that a lumped port there describes the full symmetric object; the check's G1 gate confirms the port couples (mean |S11|^2 = 0.25).",
-   "ref": "validation/tmtt_paper/lumped_port_gradient_check.py:1-63 | scripts/diagnostics/lumped_wire_chain_battery_measure.py:559-591",
+   "ref": "validation/tmtt_paper/lumped_port_gradient_check.py:1-62",
    "rows": 1,
    "variant": "validation/tmtt_paper/lumped_port_gradient_check.py::build::default"
   },
@@ -1314,20 +674,6 @@
   {
    "anchor": [
     [
-     "z_g, z_p = K_GND * DX, K_PATCH * DX",
-     "material=\"sub\")"
-    ]
-   ],
-   "code": "realization",
-   "disposition": "intended",
-   "reason": "the variant lengthens the patch by half a cell by growing the 8 cells inside its +x edge (m6_wire_port_ad.py:1-14, 133-138); the substrate drawn 10 mm is then solved 10.125 mm.",
-   "ref": "validation/research/metal_edge/m6_wire_port_ad.py:205-213",
-   "rows": 1,
-   "variant": "validation/research/metal_edge/m6_wire_port_ad.py::build::delta_half_cell"
-  },
-  {
-   "anchor": [
-    [
      "sim.add(Box((0, 0, 0), (LX, LY, H_SUB)), material=\"ro4350b\")",
      "material=\"pec\")"
     ]
@@ -1352,6 +698,62 @@
    "ref": "examples/tutorials/rcs_scattering.py:62-81",
    "rows": 1,
    "variant": "examples/tutorials/rcs_scattering.py::build_preflight_model::default"
+  },
+  {
+   "anchor": [
+    [
+     "edges on every mesh. The prong and feed ends that butt into the patch body are seams",
+     "do not apply to the joined conductor."
+    ],
+    [
+     "xi = XP0 + D",
+     "]"
+    ]
+   ],
+   "code": "realization",
+   "disposition": "defect-open",
+   "issue": 3637,
+   "reason": "The three rows are the two inset prongs and the feed (thin_conductor[1], [2] and [3]), whose x-hi ends butt into the patch body at x = XP0 + D; the docstring calls these seams inside one conductor. rfx joins touching sheets, so on this mesh every Ex edge across each seam is metal, and the area check already treats those ends as not free. The centroid check still measures each joined end against the drawn seam and reads -0.32, -0.32 and -0.31 cell. A strip drawn as one box and as two butted boxes on one mesh solves identical edges and fields, with this warning on the two-box drawing only, so the row should not be emitted; the issue tracks the fix.",
+   "ref": "https://github.com/bk-squared/rfx/issues/3637|validation/crossval/patch_xband/rfx_tier1_shielded.py:10-12,41-47",
+   "rows": 3,
+   "variant": "validation/crossval/patch_xband/rfx_tier1_shielded.py::build::n4"
+  },
+  {
+   "anchor": [
+    [
+     "xi = XP0 + D",
+     "]"
+    ]
+   ],
+   "code": "off_lattice_design_edges",
+   "disposition": "defect-open",
+   "issue": 3637,
+   "reason": "The advisory lists the two prongs and the feed, each with a worst face residual of 119.5 um: the distance from the drawn seam at x = XP0 + D to the sheet's solved end, its last node before the patch body. Those ends are joined to the body, so they are not edges of the solved conductor, while the free edges placed by edge_aware_profiles are not listed. The advisory compares a joined end with its drawing in the same way as the centroid check, and the same issue tracks both.",
+   "ref": "https://github.com/bk-squared/rfx/issues/3637|validation/crossval/patch_xband/rfx_tier1_shielded.py:41-47",
+   "rows": 1,
+   "variant": "validation/crossval/patch_xband/rfx_tier1_shielded.py::build::n4"
+  },
+  {
+   "anchor": [
+    [
+     "The structure of docs/crossval/patch_xband_4solver.md, section 1, in the all-PEC box",
+     "of section 2: lossless RO4003C, zero-thickness PEC sheets, the feed shorted to the"
+    ],
+    [
+     "for sheet in metal:",
+     "sim.add_thin_conductor(sheet)"
+    ],
+    [
+     "# --- metal (zero-thickness surfaces at z = H_SUB) ---",
+     "rflank = occ.addRectangle(X_EDGE, YN_HI, H_SUB, INSET_D, YP_HI - YN_HI)"
+    ]
+   ],
+   "code": "thin_conductor_thickness_unmodelled",
+   "disposition": "intended",
+   "reason": "The script solves the copper as zero-thickness PEC sheets, as its docstring states, because the record's Tier-1 references model the metal the same way: Palace meshes the patch, feed and flanks as zero-thickness surfaces (its mesh script), openEMS used sheet or one-cell metal, and CST alone used t = 35 um. The four rows report that the API's default 35 um on the 0.787 mm substrate (t/h 4.45 %) is not in the model and that a microstrip would read about +0.45 % electrically long. That is true of a real board and is the known limitation 'Conductor thickness is not solved'; the comparison here is sheet against sheet.",
+   "ref": "validation/crossval/patch_xband/rfx_tier1_shielded.py:3-4,68-69|validation/crossval/palace/mesh_patch.py:107-114",
+   "rows": 4,
+   "variant": "validation/crossval/patch_xband/rfx_tier1_shielded.py::build::n4"
   }
  ]
 }

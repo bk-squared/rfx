@@ -24,6 +24,7 @@ import jax.numpy as jnp
 from rfx.core.drives import StepDrives, drive_layout
 from rfx.measurement import AUTO_END, finish_decay, make_decay_stop, one_step_xs
 from rfx.model.source_coefficients import drive_table
+from rfx.model.terminal_readback import active_terminal_preparation
 from rfx.model import with_edge_keep
 import numpy as np
 from rfx.boundaries.axes import drop_periodic_axes, resolve_cpml_axes
@@ -314,6 +315,15 @@ def _build_step_setup(
     with its own driver-specific ``_StepContext`` fields before constructing
     the context.
     """
+    if getattr(grid, "dz", None) is not None:
+        from rfx.errors import RfxUnsupported
+        raise RfxUnsupported(
+            "the uniform Yee loop (rfx.run, rfx.run_until_decay and the low-level "
+            "waveguide extractors) steps a uniform Grid only; it was given a "
+            f"{type(grid).__name__}, whose cells it would step with the scalar "
+            "dx. Step a non-uniform grid with rfx.run_nonuniform for a fixed number of "
+            "steps or rfx.nonuniform.run_nonuniform_until_decay to stop on decay, or "
+            "declare it on a Simulation, which dispatches to the graded update.")
     dt = grid.dt
     dx = grid.dx
     periodic = resolve_periodic(grid, periodic)
@@ -340,10 +350,9 @@ def _build_step_setup(
     aniso_inv_eps_smooth = tensor.inv_eps_smooth if tensor else False
     from rfx.sources.wire_radius import require_radius_update
     require_radius_update(
-        materials, lane="uniform Yee with UPML/tensor or design-box updates",
+        materials, lane="uniform Yee with UPML, Kerr, higher-order or design-box updates",
         debye=debye, lorentz=lorentz,
         unsupported=(boundary == "upml"
-                     or aniso_eps is not None or aniso_inv_eps is not None
                      or stencil_order != 2 or design_box is not None
                      or design_occupancy is not None or kerr_chi3 is not None))
     cpml_axes = drop_periodic_axes(cpml_axes, periodic)
@@ -412,7 +421,7 @@ def _build_step_setup(
                                  subpixel_smoothing=subpixel_smoothing,
                                  node_smoothing=tensor is not None and tensor.node_smoothing is not None,
                                  pec_present=use_pec_edges or use_pec_occupancy,
-                                 use_upml=use_upml)
+                                 use_upml=use_upml, use_kerr=use_kerr)
 
     from rfx.boundaries.tfsf import admit_setup
     waveguide_ports = admit_setup(grid=grid, tfsf=tfsf, materials=materials, waveguide_ports=waveguide_ports,
@@ -475,6 +484,17 @@ def _build_step_setup(
     _field_dtype = field_dtype if field_dtype is not None else jnp.float32
     if _oblique_bloch:
         _field_dtype = jnp.complex64
+    _terminal_preparation = active_terminal_preparation()
+    if _terminal_preparation is not None:
+        materials = with_edge_keep(materials, pec_occupancy, dtype=_field_dtype,
+            periodic=periodic, sheet_edge_masks=pec_static_edge_masks)
+        from rfx.model.pole_stability import refuse_subluminal_cells
+        refuse_subluminal_cells(materials, grid, dt, periodic=periodic,
+            design_box=design_box, stencil_order=stencil_order,
+            conservative='conformal' if getattr(grid, '_courant_conformal_floor', False) else None)
+        _admit_lumped_rlc(materials, pec_edge_masks, use_conformal, use_aniso_inv,
+            aniso_inv_eps_smooth, getattr(lumped_rlc, 'admission', None))
+        _terminal_preparation.complete(grid, materials, pec_edge_masks, _pec_faces_frozen)
     fdtd = init_state(grid.shape, field_dtype=_field_dtype)
     materials = with_edge_keep(materials, pec_occupancy, dtype=fdtd.ex.dtype,
         periodic=periodic, sheet_edge_masks=pec_static_edge_masks)
@@ -488,6 +508,9 @@ def _build_step_setup(
         cpml_params = field_operands(cpml_params, _field_dtype)
         carry_init["cpml"] = cpml_state
     elif use_upml:
+        if use_kerr:
+            from rfx.boundaries.setup import refuse_kerr_in_upml
+            refuse_kerr_in_upml(kerr_chi3, grid, cpml_axes)
         from rfx.boundaries.upml import init_upml
         from rfx.boundaries.upml import apply_upml_e, apply_upml_h
         upml_coeffs = init_upml(grid, materials, axes=cpml_axes,
@@ -568,6 +591,7 @@ def _build_step_setup(
             )
             for wp in wire_port_sparams
         )
+        carry_init["_wire_sparam_comp"] = jax.tree.map(jnp.zeros_like, carry_init["wire_sparam_accs"])
         wire_sparam_meta = tuple(wire_port_sparams)
 
     wire_refplane_meta: tuple = ()
@@ -580,6 +604,7 @@ def _build_step_setup(
             )
             for rp in wire_refplane_sparams
         )
+        carry_init["_wire_refplane_comp"] = jax.tree.map(jnp.zeros_like, carry_init["wire_refplane_accs"])
         wire_refplane_meta = tuple(wire_refplane_sparams)
 
     lumped_sparam_meta: tuple = ()
@@ -592,6 +617,7 @@ def _build_step_setup(
             )
             for lp in lumped_port_sparams
         )
+        carry_init["_lumped_sparam_comp"] = jax.tree.map(jnp.zeros_like, carry_init["lumped_sparam_accs"])
         lumped_sparam_meta = tuple(lumped_port_sparams)
 
     flux_meta_8: tuple = ()

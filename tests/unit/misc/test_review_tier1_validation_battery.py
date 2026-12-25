@@ -128,7 +128,7 @@ def test_geoc1_kerr_ade_selfconsistent_solve():
     displacement linearly and recovers E from the cubic::
 
         D_target/ε0 = ε_r·E_lin + χ³·|E^n|²·E^n
-        solve  ε_r·E^{n+1} + χ³·|E^{n+1}|²·E^{n+1} = D_target      (fixed-point)
+        solve  ε_r·E^{n+1} + χ³·|E^{n+1}|²·E^{n+1} = D_target
 
     This is the rigorous reactive Kerr; the earlier increment scaling
     E^n + (E_lin-E^n)/(1+factor) UNDERESTIMATES the SPM (~2.8×; #446). This pins the
@@ -142,10 +142,7 @@ def test_geoc1_kerr_ade_selfconsistent_solve():
     chi3 = float(np.asarray(chi3_arr)[0, 0, 0])
     eps_r = float(np.asarray(eps_r_arr)[0, 0, 0])
     D_target = eps_r * E_lin + chi3 * E0 ** 3
-    E = E_lin
-    for _ in range(4):
-        E = D_target / (eps_r + chi3 * E ** 2)
-    assert got == pytest.approx(E, rel=1e-3)
+    assert eps_r * got + chi3 * got ** 3 == pytest.approx(D_target, rel=1e-6)
     increment = E0 + (E_lin - E0) / (1.0 + factor)
     assert abs(got - increment) > 0.01 * E_lin
 
@@ -155,7 +152,6 @@ def test_probec1_flux_area_is_axis_aware():
     Five stored nodes bound four cells on each non-periodic axis.
     """
     DX, DY, DZ = 1.0e-3, 2.0e-3, 4.0e-3
-    assert DY * DZ != DX * DX, "Non-cubic cells must distinguish tangential face area from dx squared"
     grid_shape = (5, 5, 5)
     freqs = jnp.array([1.0e9])
 
@@ -249,3 +245,19 @@ def test_optc1_falsifier_yee_matches_corrected_analytic():
         f"Yee peak {f_peak/1e9:.4f} GHz sits within 5% of the OLD N*dx "
         f"analytic {f_biased/1e9:.4f} GHz — the pre-#338 comparator would "
         "have been right after all; re-adjudicate the convention")
+
+
+def test_flux_monitor_uses_both_normal_magnetic_plane_weights():
+    from rfx.core.yee import init_state
+    from rfx.measurement.probes import update_flux_monitor
+
+    shape = (3, 3, 3)
+    mon = init_flux_monitor(2, 1, jnp.array([0.]), shape, 1., 1.,
+                            normal_h_weights=(.2, .8))
+    state = init_state(shape)
+    state = state._replace(hx=state.hx.at[:, :, 0].set(2.).at[:, :, 1].set(7.),
+                           hy=state.hy.at[:, :, 0].set(3.).at[:, :, 1].set(11.),
+                           step=jnp.int32(1))
+    got = update_flux_monitor(mon, state, 1.)
+    np.testing.assert_allclose(np.asarray(got.h1_dft), 6., rtol=1e-6)
+    np.testing.assert_allclose(np.asarray(got.h2_dft), 9.4, rtol=1e-6)

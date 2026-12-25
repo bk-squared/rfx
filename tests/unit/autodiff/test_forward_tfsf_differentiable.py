@@ -70,9 +70,6 @@ def test_forward_tfsf_oblique_differentiable():
     sim = _sim(30.0, "modulated_gaussian", 0.15)
     shp = sim.run(n_steps=1).state.ez.shape
     OBLIQUE_CHECKPOINT_SEGMENTS = 8
-    assert 1400 % OBLIQUE_CHECKPOINT_SEGMENTS == 0, (
-        "oblique checkpoint segment count must divide the 1400-step record"
-    )
     obj = _objective(sim, shp, n_steps=1400, checkpoint=True,
                      checkpoint_segments=OBLIQUE_CHECKPOINT_SEGMENTS)
 

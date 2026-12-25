@@ -131,7 +131,7 @@ def _validate_coax_msl_registration(
 
 def _prepare_coax_msl_stub_layout(
     grid, msl_cross_section_span, msl_port_base, port, probe_count, probe_spacing_cells, probe_start_cells,
-    *, extra_flux_monitors=None, domain=None,
+    *, extra_flux_monitors=None, domain=None, freq_max, layout_tolerance,
 ):
     from rfx.geometry.rasterize_grid import (
         _local_cell, _nearest_plane, coords_from_uniform_grid,
@@ -148,30 +148,16 @@ def _prepare_coax_msl_stub_layout(
             "compute_coax_msl_transition(): the realized coax junction is "
             "above the MSL ground plane; make both registrations refer "
             "to the same physical ground layer.")
+    from rfx.sparams._coax_calculator_layout import calculator_end
+    from rfx.sparams._coax_flux import refuse_feed_region_flux
     z_stub_lo = int(grid.pad_z_lo) + 2
-    z_feed = z_stub_lo + 1
-    from rfx.sparams._coax_flux import refuse_open_feed_flux
-    refuse_open_feed_flux(extra_flux_monitors, grid, domain, 'compute_coax_msl_transition', low=z_feed)
-    z_src = z_stub_lo + 3
+    end = calculator_end(grid, port, face='bottom', cap=z_stub_lo,
+        opposite=z_junction_idx, freq_max=freq_max, layout_tolerance=layout_tolerance,
+        probe_count=probe_count, probe_start_cells=probe_start_cells,
+        probe_spacing_cells=probe_spacing_cells)
+    z_feed, z_src, probes_coax = end.feed, end.source, list(end.planes)
     z_stub_hi = z_junction_idx - 1
-    if z_stub_hi <= z_src:
-        raise ValueError(
-            "compute_coax_msl_transition(): domain too short between "
-            "the low-z CPML and the junction height for the coax "
-            "stub's source/feed/probe layout; increase the z domain or "
-            "lower position[2]."
-        )
-    probes_coax = sorted(
-        z_src + int(probe_start_cells) + int(probe_spacing_cells) * k
-        for k in range(int(probe_count))
-    )
-    if probes_coax[-1] >= z_stub_hi:
-        raise ValueError(
-            "compute_coax_msl_transition(): the coax probe array "
-            f"reaches index {probes_coax[-1]}, at or past the junction "
-            f"({z_stub_hi}); increase the z domain or reduce "
-            "probe_count/probe_start_cells/probe_spacing_cells."
-        )
+    refuse_feed_region_flux(extra_flux_monitors, grid, domain, 'compute_coax_msl_transition', low=z_feed)
     return z_junction_idx, z_stub_lo, z_feed, z_src, z_stub_hi, probes_coax
 
 
@@ -181,12 +167,12 @@ def _prepare_coax_msl_ladder(
 ):
     """Return the MSL probe x positions in increasing x for either port direction, as
     ``coaxial_line_reflection_from_plane_voltages`` requires."""
-    _msl_probe_count = int(probe_count if msl_probe_count is None else msl_probe_count)
+    _msl_probe_count = int((8 if probe_count is None else probe_count) if msl_probe_count is None else msl_probe_count)
     _msl_probe_start_cells = int(
-        probe_start_cells if msl_probe_start_cells is None else msl_probe_start_cells
+        (6 if probe_start_cells is None else probe_start_cells) if msl_probe_start_cells is None else msl_probe_start_cells
     )
     _msl_probe_spacing_cells = int(
-        probe_spacing_cells if msl_probe_spacing_cells is None else msl_probe_spacing_cells
+        (3 if probe_spacing_cells is None else probe_spacing_cells) if msl_probe_spacing_cells is None else msl_probe_spacing_cells
     )
     probe_xs = msl_probe_x_coords_n(
         grid, msl_port_base, n_probes=_msl_probe_count,

@@ -1,8 +1,7 @@
 """Live AD1 gradient on the band-builder mesh, with the declared fast profile.
 
 The two largest non-tied cells are compared with central finite differences
-at the unchanged 15 % tolerance and 40-step budget. The declaration is in
-``docs/design_notes/20260907_nu_band_accuracy_ad_predeclaration.md``.
+at the unchanged 15 % tolerance and 40-step budget.
 """
 
 from __future__ import annotations
@@ -13,7 +12,7 @@ import jax.numpy as jnp
 
 from tests._fd_minimum import assert_same_minimum_cells
 
-from validation.research.multiband_nu import w7_accuracy_ad as w7
+from tests.unit.nonuniform._multiband import band_accuracy as w7
 
 LIVE_AD_N_STEPS = 40
 LIVE_AD_TOL = 0.15

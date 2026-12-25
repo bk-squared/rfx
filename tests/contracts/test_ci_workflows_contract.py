@@ -18,11 +18,14 @@ Friday.
 from __future__ import annotations
 
 import importlib.util
+import json
 import os
 import re
 import shlex
+import shutil
 import subprocess
 import sys
+import tomllib
 from pathlib import Path
 
 import pytest
@@ -190,6 +193,43 @@ def test_duration_regeneration_splits_with_the_prices_the_fast_suite_splits_with
     assert "--clean-durations" in words, "regen fast would upload the seeded prices as measurements"
 
 
+@pytest.mark.parametrize("lane", ["fast", "slow"])
+def test_duration_upload_requires_a_successful_seed_and_a_real_change(tmp_path, lane):
+    steps = load(WORKFLOW_DIR / "regen-durations.yml")["jobs"][lane]["steps"]
+    measure, compare, upload = steps[-3:]
+    seed = ".test_durations" if lane == "fast" else ".test_durations_weekly"
+    (tmp_path / seed).write_text('{"case": 1}')
+    candidate = tmp_path / upload["with"]["path"].replace("${{ matrix.group }}", "1")
+    runner = tmp_path / "runner"
+    env = {"PATH": os.environ["PATH"], "RUNNER_TEMP": str(runner)}
+
+    def run(step, setup=""):
+        command = step["run"].replace("${{ matrix.group }}", "1")
+        return subprocess.run(["bash", "-e", "-c", setup + command], cwd=tmp_path, env=env).returncode
+
+    unchanged = "pytest() { return 1; }\n"
+    assert run(measure, unchanged) != 0
+    runner.mkdir()
+    assert run(measure, unchanged) == 0
+    assert run(compare) != 0
+    changed = """pytest() {
+        while [ "$#" -gt 1 ]; do
+            if [ "$1" = --durations-path ]; then
+                echo '{"case": 2}' > "$2"
+                return 1
+            fi
+            shift
+        done
+        return 1
+    }
+    """
+    assert run(measure, changed) == 0
+    assert candidate.read_text().strip() == '{"case": 2}'
+    assert run(compare) == 0
+    runner.rename(tmp_path / "unavailable")
+    assert run(compare) != 0
+
+
 def test_the_fast_suite_uses_only_python_311_on_both_events() -> None:
     matrix = load(PR_TESTS)["jobs"]["fast-suite"]["strategy"]["matrix"]
     assert matrix == {"python-version": ["3.11"], "group": list(range(1, 21))}
@@ -264,7 +304,53 @@ def test_weekly_docs_blocks_are_strict_and_reported() -> None:
     assert "--strict" in runner[0]
 
 
-def test_the_weekly_latest_jax_job_runs_python_312_on_jax_011() -> None:
+def _check_latest_jax_install(step: str, tmp_path: Path) -> None:
+    (tmp_path / "scripts").symlink_to(REPO / "scripts", target_is_directory=True)
+    (tmp_path / "pyproject.toml").symlink_to(REPO / "pyproject.toml")
+    stub = """
+    pip() {
+        if [[ $1 == install ]]; then return 0; fi
+        [[ $* == check ]] || return 2
+        printf '%s' "$REPORT"
+        if [[ $UNREADABLE == yes ]]; then mv pip-check.txt saved-report; fi
+        return "$STATUS"
+    }
+    """
+    clean = "No broken requirements found.\n"
+    project = tomllib.loads((REPO / "pyproject.toml").read_text())["project"]
+    dist = f"{project['name']} {project['version']}"
+    jax = f"{dist} has requirement jax<0.11.2,>=0.10.2, but you have jax 0.12.1.\n"
+    jaxlib = jax.replace("jax", "jaxlib")
+    other = "jax 0.12.1 has requirement ml_dtypes>=0.6, but you have ml_dtypes 0.5.0.\n"
+    for status, report, unreadable, accepted in (
+        (0, clean, False, True),
+        (1, jax, False, True),
+        (1, jaxlib, False, True),
+        (1, jax + jaxlib, False, True),
+        (1, other, False, False),
+        (1, jax + other, False, False),
+        (1, jax + jax, False, False),
+        (1, jax.replace("0.11.2", "0.11.1"), False, False),
+        (1, f"{dist} has requirement numpy<3, but you have numpy 3.0.0.\n", False, False),
+        (1, f"{dist} requires h5py, which is not installed.\n", False, False),
+        (1, jax.replace("0.12.1", "0.9.0"), False, False),
+        (1, jax.replace("have jax", "have jaxlib"), False, False),
+        (1, "", False, False),
+        (0, "", False, False),
+        (2, jax, False, False),
+        (1, clean, False, False),
+        (0, jax, False, False),
+        (0, clean, True, False),
+    ):
+        result = subprocess.run(
+            ["bash", "-e", "-c", stub + step], cwd=tmp_path, text=True, capture_output=True,
+            env={**os.environ, "PATH": f"{Path(sys.executable).parent}:{os.environ['PATH']}",
+                 "STATUS": str(status), "REPORT": report, "UNREADABLE": "yes" if unreadable else "no"},
+        )
+        assert (result.returncode == 0) == accepted, (status, report, unreadable, result)
+
+
+def test_the_weekly_latest_jax_job_runs_python_312_on_jax_011(tmp_path: Path) -> None:
     """jax 0.11 broke estimate_ad_memory on Python 3.12 while every other lane ran 3.11/jax 0.10.2.
 
     The weekly job installs the newest release of both wheels, with no upper bound, on 3.12, records what it got, runs the
@@ -280,22 +366,11 @@ def test_the_weekly_latest_jax_job_runs_python_312_on_jax_011() -> None:
     installs = [step["run"] for step in steps if "pip install" in step.get("run", "")]
     assert len(installs) == 2, installs
     assert shlex.split(installs[0], comments=True) == ["pip", "install", "-e", ".[dev]"], installs[0]
-    over, *check = installs[1].strip().splitlines()
-    over = shlex.split(over)
+    over = shlex.split(installs[1].splitlines()[0])
     assert over[:3] == ["pip", "install", "-U"] and "--no-deps" not in over, installs[1]
     pins = {r.name: str(r.specifier) for r in map(Requirement, over[3:])}
     assert pins == {"jax": ">=0.11", "jaxlib": ">=0.11"}, installs[1]
-    assert check[0].startswith("pip check > pip-check.txt"), installs[1]
-    fail = re.search(r"if grep -vE '([^']+)' pip-check.txt; then [^;]*; exit 1; fi", installs[1])
-    assert fail, installs[1]
-    allowed = re.compile(fail.group(1))
-    dist = re.search(r'^name = "([^"]+)"$', (REPO / "pyproject.toml").read_text(), re.M).group(1)
-    assert allowed.match(f"{dist} 1.9.0 has requirement jax<0.11.2,>=0.10.2, but you have jax 0.11.3.")
-    assert allowed.match("No broken requirements found.")
-    for broken in ("jax 0.11.3 has requirement ml_dtypes>=0.6, but you have ml_dtypes 0.5.0.",
-                   f"{dist} 1.9.0 has requirement numpy<3, but you have numpy 3.0.0.",
-                   f"{dist} 1.9.0 requires h5py, which is not installed."):
-        assert not allowed.match(broken), broken
+    _check_latest_jax_install(installs[1], tmp_path)
     records = [s for s in steps if s.get("name", "").startswith("Record the resolved")]
     assert len(records) == 1 and "if" not in records[0]
     for package in ("jax", "jaxlib", "numpy"):
@@ -354,6 +429,8 @@ def test_the_heavy_jobs_wait_for_the_verdict(job: str) -> None:
 
 
 WORK_IF = "needs.changes.outputs.code_changed != 'false'"
+FAST_IF = WORK_IF + " && (needs.changes.outputs.code_changed != 'true' || needs.changes.outputs.test_only != 'true')"
+TEST_ONLY_IF = "needs.changes.outputs.code_changed == 'true' && needs.changes.outputs.test_only == 'true'"
 SKIP_IF = "needs.changes.outputs.code_changed == 'false'"
 
 
@@ -365,7 +442,7 @@ def _fast_suite_test_steps(fast: dict) -> list[dict]:
 
 
 def _physics_suite_step(fast: dict) -> dict:
-    steps = [step for step in _fast_suite_test_steps(fast) if step.get("if") == WORK_IF]
+    steps = [step for step in _fast_suite_test_steps(fast) if step.get("if") == FAST_IF]
     assert len(steps) == 1, steps
     return steps[0]
 
@@ -426,7 +503,7 @@ def test_every_step_after_checkout_is_gated_on_the_verdict(job: str) -> None:  #
     steps and no reason, and an ungated step that runs the fast suite would spend
     the half hour the gate exists to save.
 
-    In fast-suite exactly two test steps have complementary gates; every other
+    In fast-suite three test steps select not-code, test-only or full work; every other
     step is shared by both branches. The other job keeps its setup exceptions.
 
     The `steps[1:]` slice is only meaningful if step 0 really is the checkout, so
@@ -440,12 +517,12 @@ def test_every_step_after_checkout_is_gated_on_the_verdict(job: str) -> None:  #
     )
     if job == "fast-suite":
         test_steps = _fast_suite_test_steps({"steps": steps})
-        assert len(test_steps) == 2, test_steps
+        assert len(test_steps) == 3, test_steps
         contracts = [step for step in test_steps if "pytest tests/contracts " in step["run"]]
         assert len(contracts) == 1, contracts
         assert contracts[0].get("if") == SKIP_IF
-        physics = [step for step in test_steps if step is not contracts[0]]
-        assert physics[0].get("if") == WORK_IF
+        physics = [step for step in test_steps if step.get("if") != TEST_ONLY_IF and step is not contracts[0]]
+        assert physics[0].get("if") == FAST_IF
         for step in steps[1:]:
             if step not in test_steps and not _is_diagnostic_upload(step):
                 assert "if" not in step, step
@@ -478,7 +555,7 @@ def test_work_steps_skip_only_on_the_one_known_value(job: str) -> None:
         (step.get("name", "?"), step["if"])
         for step in steps
         if str(step.get("if", "")).strip()
-        and str(step["if"]).strip() not in (WORK_IF, SKIP_IF)
+        and str(step["if"]).strip() not in (WORK_IF, SKIP_IF, FAST_IF, TEST_ONLY_IF)
         and not _is_diagnostic_upload(step)
         and not (job == "guards-and-preflight" and (
             "scripts/ci/check_data_budget.py" in step.get("run", "")
@@ -500,8 +577,16 @@ def test_a_skipped_job_says_why_in_its_log(job: str) -> None:
     assert "scripts/ci/changed_paths.py" in str(explainers[0].get("run", ""))
 
 
-GATE_PYTEST_FLAGS = ('-o addopts=""', '-m "not gpu and not docs_consistency"',
-                     "--strict-markers")
+GUARD_PYTEST_FLAGS = (
+    '-o addopts=""',
+    '-m "not gpu and not docs_consistency"',
+    "--strict-markers",
+)
+CONTRACT_PYTEST_FLAGS = (
+    '-o addopts=""',
+    '-m "not gpu and not slow and not slow_physics and not docs_consistency"',
+    "--strict-markers",
+)
 
 
 _NODE_ID = re.compile(r'"[^"]*/[^"]*::[^"]*"')
@@ -531,27 +616,24 @@ def test_both_branches_have_a_gate_that_runs_pytest() -> None:
     assert conditions == {WORK_IF, SKIP_IF}, conditions
 
 
-@pytest.mark.parametrize("flag", GATE_PYTEST_FLAGS)
-def test_every_required_gate_overrides_the_marker_filter(flag: str) -> None:
-    """Both executing gates, not only the one that happened to be written first.
-
-    The contract-test step was added later and omitted these, so a future `slow`
-    mark inside `tests/contracts` would have deselected itself out of the ONLY
-    test run on a docs-only PR while the check stayed green.
-    A documentation mismatch never holds a merge, so docs_consistency tests run only in the non-required docs-consistency workflow.
-    """
-    guards = [step for step in _gate_pytest_steps() if step.get("if") == WORK_IF]
-    contracts = [
-        step for step in _fast_suite_test_steps(load(PR_TESTS)["jobs"]["fast-suite"])
-        if "pytest tests/contracts " in step["run"]
-    ]
-    assert len(guards) == len(contracts) == 1
-    missing = [
-        step.get("name", "?")
-        for step in [*guards, *contracts]
-        if flag not in str(step.get("run", ""))
-    ]
-    assert not missing, f"{flag} missing from required gate step(s): {missing}"
+@pytest.mark.parametrize(
+    "condition,flags", [(WORK_IF, GUARD_PYTEST_FLAGS), (SKIP_IF, CONTRACT_PYTEST_FLAGS)],
+    ids=["guard-suite", "contract-shards"],
+)
+def test_every_required_gate_overrides_the_marker_filter(
+    condition: str, flags: tuple[str, ...]
+) -> None:
+    """The unit guard suite and contract shards pin their own collection flags."""
+    steps = (
+        _gate_pytest_steps()
+        if condition == WORK_IF
+        else _fast_suite_test_steps(load(PR_TESTS)["jobs"]["fast-suite"])
+    )
+    gates = [step for step in steps if step.get("if") == condition]
+    assert len(gates) == 1, gates
+    gate = gates[0]
+    missing = [flag for flag in flags if flag not in gate["run"]]
+    assert not missing, f"{gate['name']}: missing required pytest flags {missing}"
 
 
 def test_every_required_gate_has_a_collect_count_floor() -> None:
@@ -566,6 +648,40 @@ def test_every_required_gate_has_a_collect_count_floor() -> None:
         assert re.search(r'-lt\s+"?\d+', run), (
             f"{step.get('name')!r} counts but never compares the count: {run}"
         )
+
+
+def test_collection_floors_count_only_successfully_collected_items(tmp_path):
+    docs = load(WORKFLOW_DIR / "docs-consistency.yml")["jobs"]["docs-consistency"]
+    steps = _gate_pytest_steps() + [s for s in docs["steps"] if "--collect-only" in s.get("run", "")]
+    assert len(steps) == 3
+    commands = r"""
+    python() {
+        if [ "$1" != -m ]; then "$PYTHON" "$@"; return; fi
+        if [[ "$*" != *--collect-only* ]]; then echo second-run; return 0; fi
+        for ((i=0; i<COUNT; i++)); do echo "tests/demo.py::test_$i"; done
+        echo 'warning from tests/other.py::test_case'
+        if [ -f "$RUNNER_TEMP/nodes" ]; then
+            cp "$RUNNER_TEMP/nodes" "$RFX_GATE_COLLECTION_DIR/1.json"
+        fi
+        return "$STATUS"
+    }
+    """
+    for step in steps:
+        floor = {WORK_IF: 100, SKIP_IF: 500, None: 50}[step.get("if")]
+        for count, status, expected in [(floor, 0, 0), (floor - 1, 0, 1), (floor, 2, 2), (0, 0, 1)]:
+            directory = tmp_path / f"{floor}-{count}-{status}"
+            directory.mkdir()
+            if count:
+                nodes = [f"tests/demo.py::test_{i}" for i in range(count)]
+                (directory / "nodes").write_text(json.dumps(nodes), encoding="utf-8")
+            result = subprocess.run(
+                ["bash", "-e", "-c", commands + step["run"]], cwd=REPO,
+                env=dict(os.environ, RUNNER_TEMP=str(directory), COUNT=str(count),
+                         STATUS=str(status), PYTHON=sys.executable),
+                capture_output=True, text=True,
+            )
+            assert result.returncode == expected, (floor, count, status, result)
+            assert ("second-run" in result.stdout) == (expected == 0 and floor != 500)
 
 
 def test_the_contract_tests_run_when_the_diff_is_not_code() -> None:
@@ -585,6 +701,7 @@ def test_the_contract_tests_run_when_the_diff_is_not_code() -> None:
         if step.get("if") == SKIP_IF
     ]
     assert len(contracts) == 1, contracts
+    assert contracts[0]["env"]["NOTCODE_CONTRACTS"] == "${{ needs.changes.outputs.notcode_contracts }}"
     suite = contracts[0]["run"]
     assert "pytest tests/contracts " in suite
     contract_call = next(line for line in suite.splitlines() if "pytest tests/contracts " in line)
@@ -602,11 +719,62 @@ def test_the_contract_tests_run_when_the_diff_is_not_code() -> None:
     floor = floors[0]["run"]
     collect_calls = [line for line in floor.splitlines() if "python -m pytest" in line]
     assert len(collect_calls) == 1, collect_calls
-    for required in ("--collect-only", "tests/contracts", *GATE_PYTEST_FLAGS[:2]):
+    for required in ("--collect-only", "tests/contracts", *CONTRACT_PYTEST_FLAGS[:2]):
         assert required in collect_calls[0], collect_calls[0]
     assert re.search(r'if \[ "\$collected" -lt 500 \]; then\s+.*?\bexit 1\s+fi',
                      floor, re.DOTALL), floor
     assert "pytest tests/contracts" not in floor
+
+
+def test_notcode_contract_filter_matches_code_fast_suite_addopts() -> None:
+    """Every not-code contract gate uses the same marker filter as the code fast suite."""
+    with (REPO / "pyproject.toml").open("rb") as config:
+        addopts = tomllib.load(config)["tool"]["pytest"]["ini_options"]["addopts"]
+    default_args = shlex.split(addopts)
+    assert default_args.count("-m") == 1, default_args
+    default_filter = default_args[default_args.index("-m") + 1].split()
+
+    workflow = load(PR_TESTS)
+    fast = workflow["jobs"]["fast-suite"]
+    code_step = _physics_suite_step(fast)
+    code_args = shlex.split(code_step["run"].replace("\\\n", ""))
+    overrides = [
+        arg for arg in code_args
+        if arg.startswith(("-m", "-o", "-c", "-k")) or arg.split("=", 1)[0] in {
+            "--override-ini", "--override_ini", "--config-file", "PYTEST_ADDOPTS",
+        }
+    ]
+    for scope, config in (("workflow", workflow), ("job", fast), ("step", code_step)):
+        if "PYTEST_ADDOPTS" in config.get("env", {}):
+            overrides.append(f"{scope} env PYTEST_ADDOPTS")
+    assert not overrides, overrides
+
+    sources = {
+        "contract collect-count floor": [
+            step["run"] for step in _gate_pytest_steps() if step.get("if") == SKIP_IF
+        ],
+        "contract shards": [
+            step["run"] for step in _fast_suite_test_steps(fast) if step.get("if") == SKIP_IF
+        ],
+        "measurement": [
+            block for block in run_blocks(load(WORKFLOW_DIR / "regen-durations.yml")["jobs"]["readers"])
+            if "pytest tests/contracts" in block
+        ],
+        "local contract gate": [LOCAL_SH.read_text(encoding="utf-8")],
+    }
+    for gate, scripts in sources.items():
+        assert len(scripts) == 1, (gate, scripts)
+        calls = [
+            line.split("pytest ", 1)[1]
+            for line in scripts[0].replace("\\\n", "").splitlines()
+            if "pytest " in line and "tests/contracts" in line
+            and not line.lstrip().startswith("#")
+        ]
+        assert len(calls) == 1, (gate, calls)
+        args = shlex.split(calls[0])
+        assert args.count("-m") == 1, (gate, args)
+        marker = args[args.index("-m") + 1]
+        assert marker.split() == default_filter, (gate, marker, " ".join(default_filter))
 
 
 def test_the_contract_tests_run_when_the_diff_is_code() -> None:
@@ -708,20 +876,20 @@ def test_the_data_budget_reads_both_shas_through_env_and_labels_live() -> None:
     assert "labels.*.name" not in str(step), "labels taken from the event payload"
 
 
-def test_the_data_budget_cannot_be_made_advisory() -> None:
-    """A red data budget must fail its required job, and nothing may soften it.
+def test_the_data_budget_reports_and_its_job_still_gates() -> None:
+    """A red data budget shows red on its step and leaves the required job to the tests (2026-12-10).
 
-    `continue-on-error` on the step or the job turns a red step into a green
-    job; `|| true` after the python call does the same inside the shell; and a
-    `|| echo '["data-budget-exception"]'` fallback on the label read grants the
-    exception whenever the API call fails. The python call is the step's last
-    command, so its exit status is the step's.
+    The step alone carries `continue-on-error`; on the job it would turn every
+    red guard test green. `|| true` after the python call would hide the red
+    step itself, and a `|| echo '["data-budget-exception"]'` fallback on the
+    label read grants the exception whenever the API call fails. The python
+    call is the step's last command, so its exit status is the step's.
     A job-level conditional that skips the job reports Success to a required context.
     """
     job = load(PR_TESTS)["jobs"]["guards-and-preflight"]
     step = _data_budget_steps("guards-and-preflight")[0]
     assert "continue-on-error" not in job, job.get("continue-on-error")
-    assert "continue-on-error" not in step, step.get("continue-on-error")
+    assert step.get("continue-on-error") is True, step.get("continue-on-error")
     assert "if" not in job, job.get("if")
     run = str(step.get("run", ""))
     assert "||" not in run, run
@@ -755,6 +923,26 @@ def test_the_ci_scripts_exist_and_are_executable(script: str) -> None:
     path = REPO / "scripts" / "ci" / script
     assert path.is_file(), f"missing {path}"
     assert os.access(path, os.X_OK), f"{path} is not executable (chmod +x)"
+
+
+@pytest.mark.parametrize(
+    ("missing", "label"),
+    [("docs/agent", "docs/agent/"), ("examples", "rfx/ and examples/")],
+)
+def test_docs_hygiene_rejects_incomplete_scan(tmp_path, missing, label):
+    script = Path("scripts/ci/docs_hygiene.sh")
+    (tmp_path / script.parent).mkdir(parents=True)
+    shutil.copy(REPO / script, tmp_path / script)
+    for folder in ("docs/agent", "rfx", "examples"):
+        if folder != missing:
+            (tmp_path / folder).mkdir(parents=True)
+
+    result = subprocess.run(
+        ["bash", str(script)], cwd=tmp_path, capture_output=True, text=True,
+    )
+    assert result.returncode != 0
+    assert missing in result.stderr
+    assert f"{label} clean" not in result.stdout
 
 
 def test_the_lint_workflow_calls_the_scripts_rather_than_inlining_them() -> None:
@@ -922,6 +1110,7 @@ def test_a_nested_conftest_or_durations_file_counts() -> None:
     BASENAME_CONFTEST_PATH = "gallery-deploy/conftest.py"
     assert not any(BASENAME_CONFTEST_PATH.startswith(directory) for directory in changed_paths.CODE_DIRECTORIES), 'The basename witness must be outside the code directories.'
     assert changed_paths.code_changed([BASENAME_CONFTEST_PATH]) is True
+    assert changed_paths.code_changed([".contract_readers.json"]) is True
     assert changed_paths.code_changed(["gallery-deploy/.test_durations"]) is True
     assert changed_paths.code_changed(["gallery-deploy/.test_durations_weekly"]) is True
 
@@ -1206,7 +1395,7 @@ def test_merge_group_runs_everything_even_for_empty_or_unknown_diff(tmp_path, ba
 @pytest.mark.parametrize("workflow,jobs", [
     (PR_TESTS, ("guards-and-preflight", "fast-suite")),
     (WORKFLOW_DIR / "validation.yml", ("slow-tests", "three-device", "latest-jax")),
-    (WORKFLOW_DIR / "regen-durations.yml", ("fast", "slow")),
+    (WORKFLOW_DIR / "regen-durations.yml", ("fast", "slow", "readers")),
 ])
 def test_test_jobs_raise_the_mapping_limit_before_pytest(workflow, jobs) -> None:
     """A pytest process must not start under the default 65,530 mappings.
@@ -1224,3 +1413,11 @@ def test_test_jobs_raise_the_mapping_limit_before_pytest(workflow, jobs) -> None
         assert raise_at is not None and raise_at < first_pytest, job
         value = int(runs[raise_at].split("vm.max_map_count=")[1].split()[0])
         assert value >= 262144, value
+
+
+def test_classifier_head_ref_and_test_only_outputs_are_wired():
+    changes = load(PR_TESTS)["jobs"]["changes"]
+    classify = next(step for step in changes["steps"] if step.get("id") == "classify")
+    assert classify["env"]["GITHUB_HEAD_REF"] == "${{ github.head_ref }}"
+    for name in ("test_only", "selected_tests", "notcode_contracts"):
+        assert changes["outputs"][name] == "${{ steps.classify.outputs." + name + " }}"

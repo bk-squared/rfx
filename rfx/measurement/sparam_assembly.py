@@ -85,7 +85,7 @@ def msl_modal_voltage(ez_plane, *, j_centre: int, k_lo: int, k_hi: int,
     The BISECTING mesh (dx = 80 µm, the mesh class this span anchoring
     actually changes behaviour on) has since been measured too, on a
     properly terminated two-port fixture (
-    ``scripts/diagnostics/msl_vi_flux_oracle.py`` + its committed JSON):
+    the V/I-versus-flux oracle + its committed JSON):
     HELD, ratio 1.0105-1.0118, 30/30 admissible cells. An earlier
     unterminated single-port reading of this same identity on the
     bisecting mesh read low (0.54-0.69) for two compounding,
@@ -243,7 +243,7 @@ def _assemble_mixed_power_wave_s(
        single-ratio rule the pure-MSL lane replaced with the multi-drive
        solve ``S = B·A⁻¹``. That much is still true of the code below.
 
-       ``scripts/diagnostics/i517_mixed_solve_vs_ratio_measurement.py`` and its JSON refute the claim that the
+       the i517 mixed solve vs ratio measurement investigation and its JSON refute the claim that the
        passive port's echo contaminates the driven-MSL diagonal and propagates into the DEFAULT flux channel via
        ``P_inc = P_net / (1 - |S_jj|^2)``. The mixed lane's passive side is a
        lumped/wire port CELL, and that cell is structurally one-phasor: its
@@ -526,10 +526,9 @@ def _assemble_coaxial_two_port_from_voltages(
     :meth:`compute_coaxial_two_port` builds, where each port's own feed sits
     exterior of its own probe array — on the scattered-only side of that
     drive's own TFSF boundary, so ``load_below`` evaluates False for the top
-    array and True for the bottom array. The derivation (global "A-branch
-    travels -z / B-branch travels +z" convention, applied per port's own
-    "into/out of the network" direction) is in ``docs/design_notes/
-    i489_stage2_two_port_fdtd_predeclaration.md``. This is NOT a general
+    array and True for the bottom array. The global convention is A-branch
+    travels -z / B-branch travels +z, applied per port's own
+    "into/out of the network" direction. This is NOT a general
     fact of the extractor — a different feed placement would need a
     different mapping.
 
@@ -712,6 +711,9 @@ def _ladder_split_witness(planes_m, v_by_drive, ref_m):
         >= 3 planes for the matrix pencil) or when a half's ``|Gamma|`` is zero
         or non-finite. NaN means "no witness", never "a small number".
 
+    Each half is fitted with ``lossy=True``: the propagation check does not
+    apply, because a corrupt half's evanescent fit is what the witness reports.
+
     REPORT-ONLY. No gate, no refusal, no tolerance. The coax stub's own ladder
     reads ``gamma_dev`` 0.11-0.34 on every run of this family -- the already
     known 1 mm-span alpha-identification limit -- so a bar tight enough
@@ -735,9 +737,9 @@ def _ladder_split_witness(planes_m, v_by_drive, ref_m):
         for fi in range(n_f):
             try:
                 out_a = coaxial_line_reflection_from_plane_voltages(
-                    planes[lo], v[di, lo, fi], reference_plane_m=float(ref_m))
+                    planes[lo], v[di, lo, fi], reference_plane_m=float(ref_m), lossy=True)
                 out_b = coaxial_line_reflection_from_plane_voltages(
-                    planes[hi], v[di, hi, fi], reference_plane_m=float(ref_m))
+                    planes[hi], v[di, hi, fi], reference_plane_m=float(ref_m), lossy=True)
             except (ValueError, np.linalg.LinAlgError):
                 continue
             g_a, g_b = complex(out_a.gamma), complex(out_b.gamma)
@@ -954,6 +956,8 @@ def _assemble_coax_msl_transition_from_voltages(
 
     cond_a_equilibrated = np.full(n_f, np.nan, dtype=np.float64)
     for fi in range(n_f):
+        if not np.all(np.isfinite(a_inc[:, :, fi])):
+            continue
         col_norms = np.linalg.norm(a_inc[:, :, fi], axis=0)
         safe_norms = np.where(col_norms > 0.0, col_norms, 1.0)
         a_eq = a_inc[:, :, fi] / safe_norms[None, :]

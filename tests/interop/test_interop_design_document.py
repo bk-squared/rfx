@@ -22,6 +22,7 @@ The equivalence check skips _boundary_scalar_spec because it is read only with a
 
 from __future__ import annotations
 
+import copy
 import dataclasses
 import json
 import math
@@ -611,7 +612,7 @@ def test_every_builder_method_is_covered_by_the_document():
         for name in dir(Simulation)
         if name == "add" or name.startswith("add_")
     }
-    refused = {"add_wall_loss": "_wall_losses"}
+    refused = {"add_wall_loss": "_wall_losses", "add_energy_windows": "_energy_windows"}
     assert all(REFUSED_SIMULATION_ATTRS[attr] == "refused" for attr in refused.values())
     desugaring = {
         "add_polarized_source",
@@ -1046,7 +1047,7 @@ def test_refuses_user_defined_shape():
         def bounding_box(self):
             return ((0.0, 0.0, 0.0), (0.01, 0.01, 0.01))
 
-        def mask(self, grid):  # pragma: no cover - never reached
+        def mask(self, grid):  # pragma: no cover
             raise NotImplementedError
 
         def mask_on_coords(self, *args, **kwargs):  # pragma: no cover
@@ -1557,7 +1558,7 @@ def test_non_portable_annotation_cannot_be_stripped():
 
 SCHEMA_PATH = (
     Path(__file__).resolve().parents[2]
-    / "docs/design_notes/schemas/rfx-design-ir-v2.schema.json"
+    / "tests/data/rfx-design-ir-v2.schema.json"
 )
 
 
@@ -1614,6 +1615,8 @@ def test_schema_entry_fields_match_the_emitter_registry(
     optional = {"radius"} if path == "excitations.lumped_ports" else set()
     if path in {"excitations.soft_sources", "excitations.lumped_ports", "observables.probes"}:
         optional.add("allow_in_absorber")
+    if path == "excitations.coaxial_ports":
+        optional.update({"freq_min", "layout_tolerance"})
     if path == "observables.dft_planes":
         optional.add("region")
     assert set(node["required"]) == set(registry) - optional, (
@@ -2191,3 +2194,100 @@ def test_absorber_opt_in_survives_design_round_trip(kind):
     rebuilt = simulation_from_design(design_to_dict(sim))
     entry = (rebuilt._probes if kind == "probe" else rebuilt._ports)[0]
     assert entry.allow_in_absorber is True
+
+
+@pytest.mark.parametrize("array_type,container", [(np.asarray, "numpy"), (jnp.asarray, "jax")])
+def test_float32_profile_round_trip_keeps_domain_and_array_namespace(array_type, container):
+    profile = array_type([0.001] * 11, dtype=np.float32)
+    sim = Simulation(freq_max=1e9, domain=(0.02, 0.02, 0), dx=0.001,
+                     dz_profile=profile, boundary="pec", cpml_layers=0)
+    document = design_to_dict(sim)
+    recorded = document["mesh"]["dz_profile"]
+    assert recorded["container"] == container
+    assert recorded["dtype"] == "float32"
+    rebuilt = simulation_from_design(document)
+    assert isinstance(rebuilt._dz_profile, np.ndarray if container == "numpy" else jax.Array)
+    assert rebuilt._dz_profile.dtype == np.dtype("float32")
+    expected_extent = float(np.sum(np.asarray(profile)))
+    assert rebuilt._domain[2] == expected_extent
+    assert np.array_equal(np.asarray(rebuilt._dz_profile), np.asarray(profile))
+
+
+def test_via_and_paint_materials_round_trip_separately():
+    from rfx.geometry.via import Via
+
+    sim = Simulation(freq_max=1e9, domain=(0.02, 0.02, 0.02), dx=0.001,
+                     boundary="pec", cpml_layers=0)
+    sim.add_material("substrate", eps_r=4.0)
+    sim.add(Via(center=(0.01, 0.01), drill_radius=0.001, pad_radius=0.002,
+                layers=[(0.005, 0.015)], material="pec"), material="substrate")
+    document = design_to_dict(sim)
+    entry, = document["geometry"]
+    assert entry["material_name"] == "substrate"
+    assert entry["shape"]["params"]["material"] == "pec"
+    rebuilt = simulation_from_design(document)
+    entry, = rebuilt._geometry
+    assert entry.material_name == "substrate"
+    assert entry.shape.material == "pec"
+
+
+@pytest.mark.parametrize("frequency", [None, 8.5e9])
+def test_thin_conductor_fit_frequency_round_trips(frequency):
+    sim = Simulation(freq_max=10e9, domain=(0.02, 0.02, 0.02), dx=0.001,
+                     boundary="pec", cpml_layers=0)
+    sim.add_thin_conductor(Box((0.004, 0.004, 0.005), (0.016, 0.016, 0.005)),
+                           sigma_bulk=5.8e7, surface_impedance_f0=frequency)
+    document = design_to_dict(sim)
+    assert document["thin_conductors"][0]["surface_impedance_f0"] == frequency
+    rebuilt = simulation_from_design(document)
+    assert rebuilt._thin_conductors[0].surface_impedance_f0 == frequency
+
+
+@pytest.mark.parametrize("margin,expected", [(2, (2, 2, 2)), ((1, 2, 3), (1, 2, 3))])
+def test_current_moment_scalar_and_triple_margin_export(margin, expected):
+    sim = Simulation(freq_max=12e9, domain=(0.024, 0.024, 0.024), dx=0.001,
+                     boundary="cpml", cpml_layers=6)
+    sim.add_current_moment_monitor((0.006, 0.006, 0.010), (0.018, 0.018, 0.014),
+                                   block_size=0.004, freqs=[5e9, 7e9],
+                                   margin_cells=margin)
+    doc = design_to_dict(sim)
+    assert doc["observables"]["current_moments"]["margin_cells"] == list(expected)
+    rebuilt = simulation_from_design(doc)
+    assert rebuilt._current_moments[5]["margin_cells"] == expected
+
+
+@pytest.mark.parametrize("interface_eps", ["sampled", "dual_average"])
+def test_pinned_timestep_and_interface_rule_round_trip(interface_eps):
+    sim = Simulation(freq_max=1e9, domain=(0.01, 0.01, 0.01), dx=0.001,
+                     boundary="pec", cpml_layers=0, dt=1e-12,
+                     dt_min_cell=0.0008, interface_eps=interface_eps)
+    doc = design_to_dict(sim)
+    assert doc["solver"]["dt_pin"] == 1e-12
+    assert doc["solver"]["dt_min_cell"] == 0.0008
+    assert doc["solver"]["interface_eps"] == interface_eps
+    rebuilt = simulation_from_design(doc)
+    assert rebuilt._dt_pin == 1e-12
+    assert rebuilt._dt_min_cell == 0.0008
+    assert rebuilt._interface_eps == interface_eps
+
+
+@pytest.mark.parametrize("omitted", [("freq_min",), ("layout_tolerance",),
+                                      ("freq_min", "layout_tolerance")])
+def test_coax_layout_declarations_roundtrip_and_legacy_defaults(omitted):
+    """Either omitted coax declaration rebuilds at its default without input edits."""
+    sim=Simulation(freq_max=4.5e9,domain=(.024,.024,.2),dx=.001,boundary='cpml')
+    sim.add_coaxial_port((.012,.012,.004),pin_length=0.,pin_radius=.001,outer_radius=.006,
+        freq_min=1.5e9,layout_tolerance=1e-3)
+    document=design_to_dict(sim)
+    entry=document['excitations']['coaxial_ports'][0]
+    assert entry['freq_min']==1.5e9
+    assert entry['layout_tolerance']==1e-3
+    port=simulation_from_design(document)._coaxial_ports[0]
+    assert port.freq_min==1.5e9 and port.layout_tolerance==1e-3
+    for field in omitted:
+        entry.pop(field)
+    before=copy.deepcopy(document)
+    legacy=simulation_from_design(document)._coaxial_ports[0]
+    assert legacy.freq_min==(None if 'freq_min' in omitted else 1.5e9)
+    assert legacy.layout_tolerance==(1e-2 if 'layout_tolerance' in omitted else 1e-3)
+    assert document==before

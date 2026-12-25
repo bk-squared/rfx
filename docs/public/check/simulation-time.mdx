@@ -64,12 +64,12 @@ for n in (200, 300, 400):
 
 <figure data-rfx="media">
   <img src="/rfx/check/assets/simulation-time/structure.png" loading="lazy" alt="Section through a domain surrounded by absorber: a square slab in the middle, the port to its left and the probe to its right." />
-  <figcaption>The model of <code>build()</code>, cut at y = 24 mm, the node plane of the Ez samples requested at y = 25 mm: 30 × 25 × 20 cells of 2 mm, with eight absorber cells on every face. The port and the probe are at x = 18 and 44 mm, z = 21 mm, on each side of the slab.</figcaption>
+  <figcaption>Model of <code>build()</code>, cut at y = 24 mm, the node plane of the Ez samples requested at y = 25 mm. Dimensions are in millimeters.</figcaption>
 </figure>
 
 <figure data-rfx="media">
-  <img src="/rfx/check/assets/simulation-time/s11.png" loading="lazy" alt="S11 magnitudes at eleven frequencies from 2 to 4 GHz, one marker per run at each, for the 300-step and the 400-step runs: all 22 lie at 1.0 on an axis from 0 to 1.1, and the markers of the two runs coincide." />
-  <figcaption>|S11| of the 300- and 400-step runs, whose settling checks each returned pass; the 200-step run, whose check returned undetermined, is not drawn. The two runs give the same eleven values, from 0.99991 to 0.99999.</figcaption>
+  <img src="/rfx/check/assets/simulation-time/s11.png" loading="lazy" alt="Three plots: the probe's field with the ends of the three runs marked, the largest field still to come falling with time, and the spectra of the three records, with the 200-step one slightly off." />
+  <figcaption>When the run is long enough. (a) Field at the probe, with the ends of the 200, 300 and 400-step runs. (b) Largest field still to come after each instant, relative to the peak. (c) Spectrum of the probe record. The 200-step run stops while 9 % of the peak is still to come and its spectrum is up to 2 % off that of a 1200-step run, which the code above does not include; the 300-step run lies on the 1200-step curve.</figcaption>
 </figure>
 
 At 200 steps the source pulse has not ended inside the run, so the check

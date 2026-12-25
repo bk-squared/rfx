@@ -169,14 +169,10 @@ REVIEWED = {
 
     "scripts/memory_reduction_planning_artifact.py":
         (1, "argparse default for --output, a write target"),
-    "validation/research/subgrid/13_subgrid_material_validation.py":
-        (1, "ARTIFACT_PATH write target, built segment by segment, never tracked"),
 
 
     "examples/inverse_design/multilayer_ar_coating.py":
         (1, "load_meep_reference returns None when the file is absent"),
-    "scripts/diagnostics/build_msl_openems_sparameter_comparison.py":
-        (1, "argparse default for an external reference that was never tracked"),
 }
 
 

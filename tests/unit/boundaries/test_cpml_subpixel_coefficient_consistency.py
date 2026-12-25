@@ -130,7 +130,7 @@ def amplification_rho(n_layers, dx, dt, eps_a, eps_b, n=24, absorber=True):
     lossless slice, which is the model's own comparator.
 
     This is the ONE copy of this model.
-    ``scripts/diagnostics/cpml_subpixel_stability/amplification.py`` imports it
+    the amplification investigation imports it
     rather than keeping a second; two hand-maintained copies of one derivation
     is how the repo's grep-map drifted.
     """
@@ -310,7 +310,7 @@ def test_the_coefficient_is_threaded_exactly_when_the_e_update_is_anisotropic(
     holds ``materials.eps_r = 12`` against ``aniso_eps = 1``, so its numbers
     move by design. cv01 Run 1 goes 0.9195301017439319 -> 0.9166511849380675;
     the measurement lives in
-    `scripts/diagnostics/cpml_subpixel_stability/cv01_control.py`, removed
+    the cv01 control investigation, removed
     with cv01 on 2026-09-21 and kept at commit 66ed61c2.)
 
     A handful of steps leaves "no field energy was recorded" on the record, which makes a passing spy test look like it measured nothing.

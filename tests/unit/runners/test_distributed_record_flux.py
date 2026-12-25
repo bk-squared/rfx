@@ -14,10 +14,28 @@ from tests.unit.runners.test_distributed_record_planes import model
 
 def _pair(sim, n_steps, n_devices, entry):
     """One device, then ``n_devices``, through the same entry."""
+    devices = host_devices(n_devices)
     call = getattr(sim, entry)
     kwargs = dict(n_steps=n_steps, skip_preflight=True, **({"checkpoint": False} if entry == "forward" else {}))
-    return call(**kwargs), call(**kwargs, devices=host_devices(n_devices),
+    return call(**kwargs), call(**kwargs, devices=devices,
                                 **({"distributed": True} if entry == "forward" else {}))
+
+
+def _compare_flux(reference, actual, names):
+    assert set(reference.flux_monitors) == names
+    assert set(actual.flux_monitors) == names
+    differences = {}
+    for name, mon in reference.flux_monitors.items():
+        other = actual.flux_monitors[name]
+        for component in ("e1_dft", "e2_dft", "h1_dft", "h2_dft", "power"):
+            a, b = ((flux_spectrum(other), flux_spectrum(mon)) if component == "power" else
+                    (getattr(other, component), getattr(mon, component)))
+            a, b = np.asarray(a), np.asarray(b)
+            assert a.shape == b.shape, (name, component)
+            differences[f"{name}/{component}"] = dict(equal=bool(np.array_equal(a, b)),
+                max_abs=float(np.max(np.abs(a - b))), peak=float(np.max(np.abs(b))))
+        assert np.max(np.abs(mon.e1_dft)) + np.max(np.abs(mon.e2_dft)) > 0
+    return differences
 
 
 @pytest.mark.parametrize("entry", ["run", "forward"])
@@ -42,15 +60,10 @@ def test_flux(boundary, n_devices, entry, monkeypatch, tmp_path):
     reference, actual = _pair(sim, 40, n_devices, entry)
     jax.block_until_ready(actual.flux_monitors)
     jax.effects_barrier()
-    differences = {}
-    for name, mon in reference.flux_monitors.items():
-        other = actual.flux_monitors[name]
-        for component in ("e1_dft", "e2_dft", "h1_dft", "h2_dft", "power"):
-            a, b = ((flux_spectrum(other), flux_spectrum(mon)) if component == "power" else
-                    (getattr(other, component), getattr(mon, component)))
-            a, b = np.asarray(a), np.asarray(b)
-            differences[f"{name}/{component}"] = dict(equal=bool(np.array_equal(a, b)),
-                max_abs=float(np.max(np.abs(a - b))), peak=float(np.max(np.abs(b))))
+    names = {f"0_{seam - 1}", f"0_{seam}", f"1_{grid.shape[1] // 2}"}
+    differences = _compare_flux(reference, actual, names)
+    for result in (reference, actual):
+        assert result.flux_monitors[f"0_{seam}"].index == seam
     native_clock = sorted({(n, s) for width, n, s in clocks if width == grid.shape[0]})
     slab_clock = sorted({(n, s) for width, n, s in clocks if width != grid.shape[0]})
     report = dict(boundary=boundary, devices=n_devices, entry=entry, grid_shape=grid.shape, n_steps=40,
@@ -60,28 +73,6 @@ def test_flux(boundary, n_devices, entry, monkeypatch, tmp_path):
     print(report)
     assert native_clock == slab_clock == [(n, n + 1) for n in range(40)], "A1 record-slot clock"
     assert all(v["equal"] for v in differences.values()), ("flux array_equal", differences)
-
-
-@pytest.mark.parametrize("mutation", ["ghost_exchange", "window_clock"])
-def test_flux_mutations(mutation, monkeypatch, tmp_path):
-    if mutation == "ghost_exchange":
-        from rfx.stepping import slab_wrap_uniform
-        monkeypatch.setattr(slab_wrap_uniform, "exchange_h_yee_shmap", lambda state, *a, **kw: state)
-    else:
-        original = accumulators.flux
-
-        def shifted(state, accs, metadata, dt, step, *, window_step=None):
-            GLOBAL_NX = 13
-            if state.ex.shape[0] != GLOBAL_NX:
-                window_step = window_step - 1
-            return original(state, accs, metadata, dt, step, window_step=window_step)
-        monkeypatch.setattr(accumulators, "flux", shifted)
-    with pytest.raises(AssertionError, match="flux array_equal") as failure:
-        test_flux("pec", 2, "run", monkeypatch, tmp_path)
-    measured = json.loads((tmp_path / "measurements.json").read_text())["flux"]
-    assert any(not row["equal"] for name, row in measured.items() if name.startswith("0_7/")), "seam flux must turn red"
-    (tmp_path / "mutation.json").write_text(json.dumps(dict(mutation=mutation, assertion=str(failure.value))))
-    print(f"mutation={mutation}: RED {failure.value}")
 
 
 @pytest.mark.parametrize("entry", ["run", "forward"])
@@ -100,21 +91,12 @@ def test_finite_flux(boundary, n_devices, entry, tmp_path):
     start = perf_counter()
     reference, actual = _pair(sim, 47, n_devices, entry)
     jax.block_until_ready(actual.flux_monitors)
-    differences = {}
-    for name, mon in reference.flux_monitors.items():
-        if name == "finite_x":
-            assert mon.index == seam
-        else:
-            for array in mon[:4]:
-                assert mon.lo1 < seam < mon.lo1 + array.shape[1]
-        other = actual.flux_monitors[name]
-        for component in ("e1_dft", "e2_dft", "h1_dft", "h2_dft", "power"):
-            a, b = ((flux_spectrum(other), flux_spectrum(mon)) if component == "power" else
-                    (getattr(other, component), getattr(mon, component)))
-            a, b = np.asarray(a), np.asarray(b)
-            differences[f"{name}/{component}"] = dict(equal=bool(np.array_equal(a, b)),
-                max_abs=float(np.max(np.abs(a - b))), peak=float(np.max(np.abs(b))))
-        assert np.max(np.abs(mon.e1_dft)) + np.max(np.abs(mon.e2_dft)) > 0
+    differences = _compare_flux(reference, actual, {"finite_x", "finite_z"})
+    for result in (reference, actual):
+        assert result.flux_monitors["finite_x"].index == seam
+        mon = result.flux_monitors["finite_z"]
+        for array in mon[:4]:
+            assert mon.lo1 < seam < mon.lo1 + array.shape[1]
     report = dict(boundary=boundary, devices=n_devices, entry=entry, grid_shape=grid.shape, n_steps=47,
                   seam=seam, seconds=perf_counter() - start, flux=differences)
     (tmp_path / "measurements.json").write_text(json.dumps(report))

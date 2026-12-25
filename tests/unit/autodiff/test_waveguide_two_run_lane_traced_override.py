@@ -8,8 +8,7 @@ extractor ``extract_waveguide_s_params_normalized`` in
 (``np.array(b_ref_i)``) and the device-run outgoing waves
 (``np.array(b_recv_dev)``). A design variable passed as a traced
 ``eps_override`` / ``sigma_override`` therefore cannot flow through this
-lane. The v1.8 chain-closure plan (``docs/design_notes/v18_waveguide_s_chain_plan.md``,
-WP1) asked for two things, in order:
+lane. The v1.8 chain-closure plan asked for two things, in order:
 
 1. a committed record of what the lane actually did under a tracer —
    which of the three sites raised, with the exception type and the

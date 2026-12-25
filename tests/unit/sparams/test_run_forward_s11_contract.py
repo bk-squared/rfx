@@ -88,8 +88,7 @@ def test_run_forward_s11_agree_on_well_conditioned_cpml():
 def test_run_s11_is_passive_both_boundaries():
     """run() is the trustworthy estimator: |S11| <= 1 for a passive 1-port.
 
-    RESTORED 2026-08-29 (issue #683 x #764 flip, written provenance —
-    docs/design_notes/issue683_decomposer_flip_predeclaration.md): the
+    RESTORED 2026-08-29 (issue #683 x #764 flip): the
     uniform lane now samples the physical V/I/V_port POST-injection, so
     the #764 whole-port driven diagonal
     S_kk = (V_port - Z0*I)/(V_port + Z0*I) is the validated terminal pair

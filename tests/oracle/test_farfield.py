@@ -146,7 +146,9 @@ def test_dipole_e_phi_small():
     E_th_max = np.max(np.abs(ff.E_theta[0, :, 0]))
     E_ph_max = np.max(np.abs(ff.E_phi[0, :, 0]))
 
-    ratio = E_ph_max / E_th_max if E_th_max > 0 else 0
+    assert np.isfinite(E_th_max) and E_th_max > 0
+    assert np.isfinite(E_ph_max)
+    ratio = E_ph_max / E_th_max
     assert ratio < 0.3, \
         f"|E_phi|/|E_theta| = {ratio:.2f} in E-plane (expected < 0.3)"
     print(f"\nE-plane cross-pol ratio: {ratio:.4f}")

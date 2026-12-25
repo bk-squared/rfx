@@ -57,16 +57,6 @@ print(s1.shape, float(np.max(np.abs(s1 - s2))))
 (1, 1, 50) 0.0
 ```
 
-<figure data-rfx="media">
-  <img src="/rfx/run/assets/multi-device/structure.png" loading="lazy" alt="Section through a domain surrounded by absorber: a square slab in the middle, the port to its left and the probe to its right." />
-  <figcaption>The model of <code>build()</code>, cut at y = 24 mm, the node plane of the Ez samples requested at y = 25 mm. The port and the probe are at x = 18 and 44 mm, z = 21 mm, on each side of the slab.</figcaption>
-</figure>
-
-<figure data-rfx="media">
-  <img src="/rfx/run/assets/multi-device/records.png" loading="lazy" alt="Two probe Ez records against time up to 1.14 ns, solid and dashed: one pulse with a few oscillations that dies out by about 0.9 ns, and the two curves lie on top of each other." />
-  <figcaption>The probe's Ez from the one-device run (solid) and from the run that requests two CPU devices (dashed), over 300 steps that end at 1.14 ns. The script printed 2 for the device count and 0.0 for the largest difference relative to the largest |Ez| of the one-device run.</figcaption>
-</figure>
-
 Split over two CPU devices, this run's probe signal and S11 are identical to the
 one-device run. A difference at float32 rounding level on another CPU is not a
 different model.
@@ -139,7 +129,10 @@ step. These are refused:
 |---|---|---|
 | a periodic axis, a Floquet port | all multi-device | one device |
 | a coaxial port | all multi-device | one device |
-| a microstrip port | `forward(distributed=True)` | `run(devices=...)`, or one device |
+| a microstrip port with `mode="eigenmode"` | all multi-device | the default `mode="laplace"`, or one device |
+| a surface-impedance sheet with a TF/SF source or `exchange_interval` other than 1 | uniform mesh | no TF/SF source and `exchange_interval=1`, or one device |
+| a surface-impedance sheet with a PMC face | graded mesh | no PMC face, or one device |
+| a surface-impedance sheet with `pec_occupancy_override` (a design region) | graded `forward(distributed=True)` | one device |
 | a passive port (`excite=False`) | uniform mesh | a graded mesh, or one device |
 | a wire port with `reference_plane_cells` | all multi-device | one device |
 | a PMC face with a wire port or lumped-port S, or, on a graded mesh, with any port or frequency-domain record | all multi-device | one device |
@@ -147,7 +140,7 @@ step. These are refused:
 | a closed-box plane wave at oblique incidence (`theta_deg` or `phi_deg` not 0), or on 5 or more devices | uniform mesh | normal incidence on 2 to 4 devices, or one device |
 | any plane wave | graded mesh | one device |
 | a waveguide port | all multi-device | one device |
-| a Kerr material, a surface-impedance sheet, `add_refinement` | all multi-device | one device |
+| a Kerr material, `add_refinement` | all multi-device | one device |
 | `precision` other than float32, `stencil_order=4`, UPML | all multi-device | float32, second order, CPML |
 | conformal PEC (`conformal_pec=True`, or a `Boundary(..., conformal=True)` face) | all multi-device | one device on a uniform mesh |
 | `until_decay`, `checkpoint`, `subpixel_smoothing`, `ringdown` | `run(devices=...)` | a fixed `n_steps`; one device for the rest |
@@ -161,6 +154,17 @@ step. These are refused:
 
 [Refused inputs](/rfx/check/refusals/) explains how refusals read; the
 [support page](/rfx/support/) lists them per solver path.
+
+## Features admitted on several devices
+
+These three declarations run on several devices on both meshes. The
+restrictions in the table above (combinations, ports, precision) still apply.
+
+| Feature | `run(devices=...)`, uniform mesh | `forward(distributed=True)`, uniform mesh | `run(devices=...)`, graded mesh | `forward(distributed=True)`, graded mesh |
+|---|---|---|---|---|
+| `surface_impedance_f0` | admitted | admitted | admitted | admitted |
+| `add_msl_port` | admitted | admitted | admitted | admitted |
+| `add_lumped_rlc` (R and series RL) | admitted | admitted | admitted | admitted |
 
 ## Accuracy
 

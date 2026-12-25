@@ -35,7 +35,7 @@ KERNEL_CALLERS = {
         "internal to fwd_uniform, fwd_nonuniform, fwd_distributed, fwd_distributed_nu",
     "rfx/runners/uniform_forward.py:_forward_from_materials":
         "internal to fwd_uniform, s_matrix_scan, mixed_s_matrix, topology_optimize",
-    "rfx/api/_execute.py:_ExecuteMixin._forward_nonuniform_from_materials": "internal to fwd_nonuniform",
+    "rfx/runners/graded_forward.py:_forward_nonuniform_from_materials": "internal to fwd_nonuniform",
     "rfx/runners/_distributed_nu_execute.py:forward_from_materials":
         "internal to fwd_distributed_nu",
     "rfx/runners/_distributed_nu_execute.py:execute_from_materials":

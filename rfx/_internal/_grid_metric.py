@@ -1,8 +1,6 @@
 """The one metric contract both grid classes answer to.
 
-Step 0a of the NU grid core change; design note
-``docs/design_notes/20260922_nu_grid_core_predeclaration.md``, decision 3
-("two metrics, one table"). Nothing here is imported by the solver kernels —
+Step 0a of the NU grid core change: two metrics, one table. Nothing here is imported by the solver kernels —
 this module is the place the CONVENTION is written down once, plus the two
 small pure helpers the accessors on :class:`rfx.grid.Grid` and
 :class:`rfx.nonuniform.NonUniformGrid` share.

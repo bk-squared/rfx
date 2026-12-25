@@ -45,7 +45,7 @@ Times
     count in :attr:`SnapshotAxes.steps`.
 
 Uniform-grid runs, including multi-device runs, record snapshots. Graded
-multi-device runs also record snapshots. Single-device non-uniform, subgridded
+multi-device runs also record snapshots. Single-device graded runs record fixed-length snapshots. Subgridded
 lanes do not record snapshots.
 """
 
@@ -109,8 +109,8 @@ class SnapshotAxes:
     n_steps : int
         Time steps the run completed.
     steps : ndarray of int64
-        Steps completed when each frame was taken: ``interval, 2*interval,
-        ..., (n_steps // interval) * interval``.
+        Steps completed when each frame was taken: global multiples of
+        ``interval`` greater than ``SnapshotSpec.start_step`` through ``n_steps``.
     times_s : ndarray of float64
         Time in seconds of each frame: ``steps * dt`` for E components,
         ``(steps - 1/2) * dt`` for H components.
@@ -153,13 +153,22 @@ def _check_snapshot_grid(grid) -> None:
             f"snapshot sample positions require Grid or NonUniformGrid, got {type(grid).__name__}")
 
 
-def validate_snapshot_spec(snapshot) -> int:
+def validate_snapshot_spec(snapshot, n_steps: int | None = None) -> int:
     """Refuse a malformed ``SnapshotSpec`` and return its interval.
 
     ``interval`` must be an integer >= 1 (``bool`` refused), every component
     one of ``ex, ey, ez, hx, hy, hz``, ``slice_axis`` one of ``None, 0, 1, 2``
-    and ``slice_index`` ``None`` or an integer.
+    and ``slice_index`` ``None`` or an integer. ``start_step`` must be a
+    non-negative integer (bool refused), less than ``n_steps`` when given.
     """
+    start = snapshot.start_step
+    if (isinstance(start, bool) or not isinstance(start, (int, np.integer))
+            or start < 0):
+        raise ValueError(
+            f"SnapshotSpec.start_step must be an integer >= 0 (bool refused), got {start!r}")
+    if n_steps is not None and start >= n_steps:
+        raise ValueError(
+            f"SnapshotSpec.start_step must be < n_steps={n_steps}, got {start}")
     interval = snapshot.interval
     if (isinstance(interval, bool)
             or not isinstance(interval, (int, np.integer))
@@ -185,16 +194,21 @@ def validate_snapshot_spec(snapshot) -> int:
     return int(interval)
 
 
-def snapshot_frame_steps(n_steps: int, interval: int) -> np.ndarray:
-    """Steps completed at each recorded frame: ``interval, 2*interval, ...``.
+def snapshot_frame_steps(n_steps: int, interval: int, start_step: int = 0) -> np.ndarray:
+    """Global interval multiples in ``(start_step, n_steps]``.
 
-    ``n_steps // interval`` frames; a run whose length is not a multiple of
-    ``interval`` records no frame for its last ``n_steps % interval`` steps.
+    Keeps ``n_steps // interval - start_step // interval`` frames.
+    A valid window with no interval multiple returns an empty array.
     """
     n_steps, interval = int(n_steps), int(interval)
     if interval < 1:
         raise ValueError(f"interval must be >= 1, got {interval}")
-    return np.arange(interval, n_steps + 1, interval, dtype=np.int64)
+    if (isinstance(start_step, bool)
+            or not isinstance(start_step, (int, np.integer)) or start_step < 0
+            or start_step >= n_steps):
+        raise ValueError("SnapshotSpec.start_step must be an integer >= 0 and < n_steps (bool refused)")
+    return np.arange((int(start_step) // interval + 1) * interval,
+                     n_steps + 1, interval, dtype=np.int64)
 
 
 def field_sample_coords(grid, component: str) -> dict[str, np.ndarray]:
@@ -240,13 +254,13 @@ def snapshot_axes(grid, snapshot, n_steps: int, *,
     records the full field, as it always has; its axes say so
     (``slice_axis is None``).
     """
-    interval = validate_snapshot_spec(snapshot)
+    interval = validate_snapshot_spec(snapshot, n_steps)
     _check_snapshot_grid(grid)
     n_steps = int(n_steps)
     if n_steps < 0:
         raise ValueError(f"n_steps must be >= 0, got {n_steps}")
     dt = float(grid.dt if dt is None else dt)
-    steps = snapshot_frame_steps(n_steps, interval)
+    steps = snapshot_frame_steps(n_steps, interval, snapshot.start_step)
     sliced = snapshot.slice_axis is not None and snapshot.slice_index is not None
     axis = int(snapshot.slice_axis) if sliced else None
     index = None
@@ -401,3 +415,48 @@ def snapshot_extractor(snapshot):
         return snaps
 
     return take
+
+
+def admit_graded_snapshot(snapshot, n_steps, **options):
+    """Admit fixed-length graded snapshots before any stepping."""
+    if snapshot is None:
+        return
+    validate_snapshot_spec(snapshot, n_steps)
+    unsupported = [name for name, value in options.items()
+                   if value is not None and value is not False and value != 0]
+    if unsupported:
+        raise NotImplementedError(
+            "SnapshotSpec.start_step recording on the graded path does not support "
+            + ', '.join(unsupported))
+
+
+def admit_uniform_snapshot(snapshot, n_steps, *, checkpoint_segments=None,
+                           stop_fn=None, gradient='autodiff'):
+    """Admit a uniform schedule and name unsupported late-window compositions."""
+    interval = validate_snapshot_spec(snapshot, n_steps)
+    if snapshot.start_step > 0:
+        unsupported = ('checkpoint_segments' if checkpoint_segments is not None
+                       else 'stop_fn' if stop_fn is not None
+                       else "gradient='adjoint'" if gradient == 'adjoint' else None)
+        if unsupported:
+            raise NotImplementedError(
+                f"SnapshotSpec.start_step > 0 is not supported with {unsupported}")
+    return interval
+
+
+def refuse_bloch_snapshot(snapshot, tfsf):
+    """Bloch envelopes cannot be presented as physical snapshot frames."""
+    from rfx.sources.tfsf import is_tfsf_2d
+    if snapshot is not None and tfsf is not None and is_tfsf_2d(tfsf):
+        raise NotImplementedError(
+            "snapshot / SnapshotSpec.start_step recording is not supported on the complex Bloch TFSF path; read the final state or probes")
+
+
+def admit_run_snapshot(snapshot, n_steps, *, refinement=None):
+    """Validate public run requests before dispatch to an unsupported lane."""
+    if snapshot is None:
+        return
+    validate_snapshot_spec(snapshot, n_steps)
+    if snapshot.start_step > 0 and refinement is not None:
+        raise NotImplementedError(
+            "SnapshotSpec.start_step > 0 is not supported on the subgridded path")

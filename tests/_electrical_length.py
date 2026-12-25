@@ -10,7 +10,7 @@ of ``unwrap(angle(S21))`` against frequency over the bins where ``|S21|`` is
 above -20 dB, measured between the planes the extractor references S to, and it
 has to be within 1 % of the reference's slope over the same bins. A one-port
 reads its reflection phase the same way, over the bins where it reflects. The
-phase at a single bin is not judged (``docs/design_notes/chain_closure_contract.md``).
+phase at a single bin is not judged.
 
 The batteries hold a stored S to its closed form with this; the drift locks in
 ``tests/locks/`` hold a live S to the stored one.

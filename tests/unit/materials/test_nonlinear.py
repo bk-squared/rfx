@@ -117,11 +117,8 @@ def test_kerr_reactive_selfconsistent_solve():
 
     state = init_state(shape)._replace(ex=jnp.full(shape, E_lin, jnp.float32))
     out = apply_kerr_ade(state, e_prev, chi3_arr, eps_r_arr)
-    D_target = eps_r * E_lin + chi3_val * E0 ** 3
-    E = E_lin
-    for _ in range(4):
-        E = D_target / (eps_r + chi3_val * E ** 2)
-    np.testing.assert_allclose(float(out.ex[3, 3, 3]), E, rtol=1e-3)
+    got = float(out.ex[3, 3, 3])
+    np.testing.assert_allclose(eps_r * got + chi3_val * got ** 3, eps_r * E_lin + chi3_val * E0 ** 3, rtol=1e-6)
     assert E0 < float(out.ex[3, 3, 3]) < E_lin
 
 

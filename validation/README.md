@@ -23,11 +23,8 @@ an applicable comparison.
 
 ## Other validation directories
 
-- `research/subgrid/12_subgrid_disjoint_prototype.py` is a short-duration
-  research check for a topology that is not long-time energy-stable.
-- `research/subgrid/13_subgrid_material_validation.py` demonstrates the guarded
-  subgrid boundary and checks the same material setup on a uniform mesh.
-  SBP-SAT/subgridding is not a supported feature.
+- `crossval/` retains comparison helpers, a frozen phase-identity record and
+  Palace setups; see `crossval/README.md`.
 - `tmtt_paper/` contains paper-support scripts. Values identified there as
   targets are experiment goals, not measured results. See
   `tmtt_paper/README.md` for the status of each script.

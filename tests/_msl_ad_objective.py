@@ -44,8 +44,8 @@ UNMEASURED; a sign witness in the gate's own fixture pointed elsewhere, at
 the wave-split's FROZEN Hammerstad-Jensen Z0 reference rather than a
 beta-driven standing-wave shift, which would have no particular sign
 preference. **RESOLVED, issue #560, 2026-08-06**: the decisive probe
-(``scripts/diagnostics/msl_ad_z0_anchor_probe.py``, full run log
-``scripts/diagnostics/msl_ad_z0_anchor_probe_run_20260806.md``) re-ran
+(the Z0 anchor measurement, full run log
+the Z0 anchor run log) re-ran
 ``jax.grad`` of this exact objective on the gate's own fixture with the
 wave split's frozen analytic ``z0_hj`` anchor swapped for a FROZEN
 per-port FITTED z0 (measured at alpha=1, held constant): ``|g_ad|``

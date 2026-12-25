@@ -40,7 +40,7 @@ GRADED = ("run_nonuniform", "run_distributed_nu", "fwd_nonuniform", "fwd_distrib
 WAVEFORM = GaussianPulse(f0=5e9, bandwidth=0.8)
 _KERNEL_MODULES = ("rfx/stepping/uniform_loop.py", "rfx/stepping/uniform_setup.py", "rfx/nonuniform.py", "rfx/stepping/graded_setup.py", "rfx/stepping/graded_loop.py", "rfx/runners/", "rfx/stepping/slab_",
                    "rfx/subgridding/", "rfx/stepping/subgrid_jit.py", "rfx/stepping/vmap_scan.py",
-                   "rfx/stepping/progress_scan.py")
+                   "rfx/stepping/progress_scan.py", "rfx/stepping/scan.py", "rfx/stepping/remat.py")
 
 
 def mm(*v):
@@ -368,8 +368,8 @@ FEATURES: dict[tuple[str, str], Feature] = {
     ("_boundary_spec", "conformal_s_matrix"): Feature(
         _sphere(ports=True), read=_s_params,
         run_kwargs=lambda lane: (dict(compute_s_params=True, s_param_freqs=np.array([4e9, 5e9, 6e9]))
-                                 if lane == "run_uniform" else
-                                 dict(port_s11_freqs=np.array([4e9, 5e9, 6e9])) if lane == "fwd_uniform" else {})),
+                                 if lane.startswith("run_") and lane != "run_subgridded" else
+                                 dict(port_s11_freqs=np.array([4e9, 5e9, 6e9])) if lane.startswith("fwd_") else {})),
     ("_boundary_spec", "absorbing_lid"): Feature(_lid, steps=lambda lane: LID_STEPS),
     ("_periodic_axes", "periodic"): _boundary({"boundary": _PERIODIC_Y}, boundary={
         "run_uniform": ("periodic-xy", "run"), "fwd_uniform": ("periodic-xy", "forward")}),
@@ -384,6 +384,8 @@ FEATURES: dict[tuple[str, str], Feature] = {
     ("_probes", "probe"): Feature(_added(lambda s, _: None), observer="time_series", off="base"),
     ("_dft_planes", "dft_plane"): _observer(
         lambda s, _: s.add_dft_plane_probe(axis="x", coordinate=6e-3, n_freqs=3), "dft_planes"),
+    ("_energy_windows", "energy"): _observer(
+        lambda s, _: s.add_energy_windows("w", [(1, 5, None)]), "energy_windows"),
     ("_flux_monitors", "flux"): _observer(
         lambda s, _: s.add_flux_monitor(axis="x", coordinate=6e-3, n_freqs=3), "flux_monitors"),
     ("_ntff", "ntff_box"): _observer(
@@ -479,7 +481,9 @@ def relative(a, b):
 
 @contextlib.contextmanager
 def _watch_kernel_scans():
-    """Record every lax.scan a time-stepping module starts."""
+    """Record every lax.scan a time-stepping module starts, including the
+    slab driver's scan, which ``run_steps`` binds at import."""
+    from rfx.stepping import slab_wrap
     real = jax.lax.scan
     started = []
 
@@ -489,7 +493,8 @@ def _watch_kernel_scans():
             started.append(caller)
         return real(*args, **kwargs)
 
-    with patch.object(jax.lax, "scan", scan):
+    with patch.object(jax.lax, "scan", scan), \
+            patch.dict(slab_wrap.run_steps.__kwdefaults__, {"scan_loop": scan}):
         yield started
 
 
@@ -515,11 +520,36 @@ def _assert_refused(name, feature, lane, c):
         exc = _refusal(name, feature, lane, _build(feature, lane, True))
         assert exc is not None, f"{name} ran on {lane}; the table says it is refused ({c.note})"
     message = str(exc.value if hasattr(exc, "value") else exc)
+    if name == "_boundary_spec/conformal_s_matrix" and lane != "run_subgridded":
+        assert "conformal_pec" in message, message
     assert c.raises in message, (
         f"{name} on {lane} was refused, but not by the refusal the table names "
         f"({c.raises!r}): {message[:300]}")
 
 
+
+
+@pytest.mark.parametrize("attr,feature,path", [
+    ("_materials", "kerr", "uniform"),
+    ("_mode", "", "uniform"),
+    ("_thin_conductors", "surface_impedance", "uniform"),
+    ("_thin_conductors", "surface_impedance", "nonuniform"),
+    ("_cpml_kappa_max", "kappa", "uniform"),
+    ("_cpml_kappa_max", "kappa", "distributed"),
+    *(("_lumped_rlc", "R", path) for path in
+      ("uniform", "nonuniform", "distributed", "distributed_nu")),
+])
+def test_run_forward_probe_steps(attr, feature, path):
+    """Compare the two entries on the same mesh and device count."""
+    from tests.contracts.path_equivalence.comparison import compare
+
+    name = f"{attr}/{feature}"
+    spec = FEATURES[attr, feature]
+    run = _with(name, spec, f"run_{path}")
+    forward = _with(name, spec, f"fwd_{path}")
+    assert run.shape == forward.shape == (N_STEPS, 1)
+    assert np.any(run) and np.any(forward)
+    compare(run, forward, record=f"{name}/{path}", kind="step", measurements=[])
 
 
 def _observed(name, feature, lane):
