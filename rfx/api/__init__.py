@@ -1159,8 +1159,9 @@ class Simulation(
         impedance : float
             Target Z0 in ohms (default 50). Used for the σ distribution.
         waveform : GaussianPulse or callable, optional
-            Excitation waveform. Defaults to a band-limited Gaussian
-            centred at ``freq_max/2``. Ignored when ``excite=False``.
+            Excitation waveform. Defaults to
+            ``GaussianPulse(f0=freq_max/2, bandwidth=0.8)``, whose spectrum
+            peaks near ``0.28*freq_max``. Ignored when ``excite=False``.
         excite : bool
             ``True`` → resistive termination + active source; ``False``
             → passive matched termination only.
