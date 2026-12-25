@@ -215,7 +215,8 @@ class FloquetPort:
     n_freqs : int
         Number of frequencies if freqs is None.
     f0 : float or None
-        Source center frequency. If None, uses freq_max / 2.
+        ``f0`` of the ``GaussianPulse`` (Hz), which sets its width; the
+        spectrum peaks at ``f0 * bandwidth / sqrt(2)``. If None, uses freq_max / 2.
     bandwidth : float
         Source bandwidth. Default 0.5.
     amplitude : float

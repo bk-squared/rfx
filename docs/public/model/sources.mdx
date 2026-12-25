@@ -163,8 +163,13 @@ transmitted power at θ(f). Subtract the same run without the slab with
 | `CWSource` | a sine at `f0`, switched on over `ramp_steps` cycles of `f0` (not time steps) | `f0`, `amplitude=1.0`, `ramp_steps=50` |
 | `CustomWaveform` | your function of time, `func(t)` with t in seconds ([when it acts](#when-the-waveform-acts)) | `func` |
 
-`bandwidth` is a fraction of `f0`; the pulse peaks `cutoff` envelope widths
-after t = 0. A `bandwidth` given in Hz makes a pulse about 10⁻²⁰ s long that
+`bandwidth` is a fraction of `f0`, and the envelope is centred `cutoff` envelope
+widths after t = 0. For a `GaussianPulse`, `f0` and `bandwidth` only set the
+pulse width. Its spectrum peaks at `f0 * bandwidth / √2`, not at `f0`: at 0.35
+`f0` for a bandwidth of 0.5, where `f0` itself is 21 dB below the peak, and at
+0.57 `f0` for 0.8 (4 dB below). To drive a band centred on one frequency, use
+`ModulatedGaussian` with that frequency as `f0` (for a plane wave,
+`waveform="modulated_gaussian"`). A `bandwidth` given in Hz makes a pulse about 10⁻²⁰ s long that
 drives nothing, and the run refuses it. `add_source` and `add_port` use
 `GaussianPulse(f0=freq_max/2, bandwidth=0.8)` when you give no waveform.
 

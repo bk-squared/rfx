@@ -28,8 +28,8 @@ ports take `f0` and `bandwidth` only.
 | `CWSource` | `CWSource(f0, amplitude=1.0, ramp_steps=50)` | single frequency, ramped on over `ramp_steps` cycles of `f0` (not time steps), for steady-state fields |
 | `CustomWaveform` | `CustomWaveform(func)` | your own `func(t) -> amplitude`, with `t` in seconds |
 
-`bandwidth` is a fraction of `f0`. If you omit `waveform`, rfx uses a
-`GaussianPulse` at `freq_max / 2`. For `add_polarized_source` with complex weights,
+`bandwidth` is a fraction of `f0`. If you omit `waveform`, rfx uses
+`GaussianPulse(f0=freq_max/2, bandwidth=0.8)`. For `add_polarized_source` with complex weights,
 including the circular presets, the default is
 `ModulatedGaussian(f0=freq_max/2, bandwidth=0.5)`.
 
@@ -470,8 +470,7 @@ print(np.abs(refl.s11))
 - `dx = 0.35 mm` puts about 4 cells across the 1.42 mm annulus. Keep at least
   4. `status` reads `"under_resolved"` below about 3.5 and `"contaminated"`
   when the field is not a clean single TEM mode at some frequency. Check that it reads `"passed"`.
-- The result does not pass through the shared passivity check. Inspect
-  `status`, `recurrence_residual` and `s11` yourself.
+- rfx warns when |S11| is above 1.01. Below that, inspect `status`, `recurrence_residual` and `s11` yourself.
 
 ## Limits
 

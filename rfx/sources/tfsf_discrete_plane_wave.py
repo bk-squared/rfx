@@ -599,8 +599,8 @@ def add_tfsf_source(
         the waveform unset, or use ``method="methodB"`` for an open domain.
 
         ``differentiated_gaussian`` (legacy rfx): baseband
-        pulse with no carrier, DC-free, spectrum peaks near
-        ``f0·bandwidth``. Good for broadband measurements but
+        pulse with no carrier, DC-free, spectrum peaks at
+        ``f0·bandwidth/√2``. Good for broadband measurements but
         spectrum extends well below ``f0``.
 
         ``continuous_wave``: a single-frequency sinusoid at ``f0`` with a
