@@ -448,11 +448,6 @@
     },
     {
       "file": "rfx/geometry/rasterize_grid.py",
-      "function": "_node_tie_band",
-      "kind": "roll/diff"
-    },
-    {
-      "file": "rfx/geometry/rasterize_grid.py",
       "function": "axis_cell_sizes",
       "kind": "roll/diff"
     },
@@ -464,6 +459,11 @@
     {
       "file": "rfx/geometry/rasterize_grid.py",
       "function": "sheet_footprint_traced",
+      "kind": "roll/diff"
+    },
+    {
+      "file": "rfx/geometry/sheet_width.py",
+      "function": "_axis_weights",
       "kind": "roll/diff"
     },
     {
@@ -577,6 +577,21 @@
       "file": "rfx/measurement/probes.py",
       "function": "extract_s_matrix_wire",
       "kind": "boundary"
+    },
+    {
+      "file": "rfx/measurement/sheet_current.py",
+      "function": "_widths",
+      "kind": "roll/diff"
+    },
+    {
+      "file": "rfx/measurement/slab.py",
+      "function": "_air_phase",
+      "kind": "roll/diff"
+    },
+    {
+      "file": "rfx/measurement/slab.py",
+      "function": "slab_coefficients",
+      "kind": "roll/diff"
     },
     {
       "file": "rfx/mesh_edges.py",

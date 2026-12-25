@@ -1009,14 +1009,14 @@ def _validate_cfg_nonuniform_limitations(
                 raise PreflightConfigError(
                     "TFSF z-directed incidence is not yet supported on "
                     "a nonuniform mesh. Axis-aligned incidence along x "
-                    "(direction='+x' or '-x') is supported only when x is uniform.",
+                    "(direction='+x' or '-x') is supported, with x uniform or graded.",
                     code="nonuniform_tfsf",
                     source="_validate_cfg_nonuniform_limitations",
                 )
             if is_oblique(self._tfsf.angle_deg):
                 raise PreflightConfigError(
                     "TFSF oblique incidence is not yet supported on "
-                    "a nonuniform mesh. Use angle_deg=0 with a uniform x axis.",
+                    "a nonuniform mesh. Use angle_deg=0, or a uniform mesh.",
                     code="nonuniform_tfsf",
                     source="_validate_cfg_nonuniform_limitations",
                 )

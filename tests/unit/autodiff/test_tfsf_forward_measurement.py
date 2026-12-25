@@ -38,10 +38,10 @@ def test_graded_plane_wave_matches_run(slab):
 
 @pytest.mark.parametrize("angle,direction,body", [
     (20, "+x", "TFSF oblique incidence is not yet supported on a nonuniform mesh. "
-     "Use angle_deg=0 with a uniform x axis."),
+     "Use angle_deg=0, or a uniform mesh."),
     (0, "+z", "TFSF z-directed incidence is not yet supported on a nonuniform mesh. "
-     "Axis-aligned incidence along x (direction='+x' or '-x') is supported only "
-     "when x is uniform."),
+     "Axis-aligned incidence along x (direction='+x' or '-x') is supported, "
+     "with x uniform or graded."),
 ], ids=["oblique", "z-incidence"])
 def test_graded_plane_wave_refusals_match_run(angle, direction, body):
     """Public registration refuses z-directed incidence."""

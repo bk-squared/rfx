@@ -214,7 +214,7 @@ the solver path checks that it implements every face (refusals, below).
 | `"pmc"` face | subgridded | refused | a uniform or graded mesh, on one device or several |
 | `"pmc"` face with a wire port or lumped-port S (on a graded mesh, with any port or frequency-domain record) | several devices, either mesh | refused | run on one device |
 | `"periodic"` axis | multi-device, subgridded | refused | run on one device |
-| on a periodic axis: a graded cell profile along it, a plane wave, `interface_eps="dual_average"` or Bloch phases | graded mesh | refused | keep the cell size constant along the axis; run plane waves on a periodic cell on a uniform mesh |
+| on a periodic axis: a graded cell profile along it, a plane wave with only one of y and z periodic, `interface_eps="dual_average"` or Bloch phases | graded mesh | refused | keep the cell size constant along the axis; for a plane wave at normal incidence declare both y and z periodic |
 | `extract_s_matrix` or `extract_s_matrix_wire` on a model with a periodic axis | all | refused: they solved six PEC walls | `run(compute_s_params=True)` |
 | a far-field box (`add_ntff_box`) with a PEC, PMC or zero-depth absorbing face | all | refused | a finite ground plane drawn as geometry, every face absorbing |
 | `"upml"` | graded mesh, multi-device, subgridded | refused | use `"cpml"` |

@@ -3,6 +3,13 @@ from .port_time import PortTimeRecord
 from .projector import port_owners
 
 
+def _without_v_ref(records):
+    """Select the graded settling channels without changing published records."""
+    from dataclasses import replace
+    return tuple(replace(r, channels=r.channels[:-1], samples=r.samples[..., :-1])
+                 if r.channels[-1:] == ('V_ref',) else r for r in records)
+
+
 def uniform_specs(ctx):
     if ctx.port_record_specs is not None:
         return ctx.port_record_specs

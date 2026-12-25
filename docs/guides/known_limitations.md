@@ -199,8 +199,15 @@ A lossy film (`add_thin_conductor` below 1e6 S/m) is now placed where it is draw
 fills the whole cross-section converges at second order to the resistive-sheet closed form (absorbed fraction 4/9 at
 377 Ω/sq, error 6e-4 / 1.5e-4 / 4.5e-5 at 1 / 0.5 / 0.25 mm). A finite curved film does not yet converge that way: a 377 Ω/sq
 disc of radius 3 mm in a 40 × 15 × 30 mm metal cavity changed the cavity's decay rate by −1 % from 1 to 0.5 mm and by −16 %
-from 0.5 to 0.25 mm, with its realized area right to 1 % on both meshes. The change comes from the staircased rim; its
-mechanism is not measured. Check a curved film's loss on three meshes before using it as a converged number.
+from 0.5 to 0.25 mm, with its realized area right to 1 % on both meshes. The change comes from the staircased rim: the
+loss is too high there, about in proportion to the cell. Measured on a disc of 4 mm radius alone in a closed box at 2.1 GHz,
+at two places of the mesh, against the closed form: 43 to 59 % too high with 6 cells per radius, 20 to 23 % with 12 and 8 to
+10 % with 24 at 150 ohm per square; 23 to 31 % with 6 and 13 to 15 % with 12 at 1000 ohm per square. Check a curved film's
+loss on three meshes before using it as a converged number.
+Preflight prints the mean over the film's place on the mesh (`film_edge_loss`, `tests/contracts/test_film_edge_loss.py`; `tests/oracle/test_film_edge_loss_closed_form.py` solves
+both discs with 6 cells per radius). One place can give more or less. The value rests on round discs alone in vacuum. The line gives no
+number for a film with a hole, a narrow one, one that touches a conductor or another film, one that conducts very well and
+one of fewer than 6 cells. It is silent below about 10 % and for a film whose outline runs mostly along the mesh lines.
 
 ### A surface-impedance sheet one cell in front of a PEC face gives no loss to a field whose E is normal to it
 
@@ -235,6 +242,12 @@ Against solid copper foils of 17.5 and 35 µm, the strip alone loses 1.9 and 2.1
 0.508 mm (10 GHz), 1.6 and 1.7 times at 0.4 mm on 0.05 mm (20 GHz), and 2.4 and 3.0 times at 0.1 mm on 0.2 mm (20 GHz),
 all calculated from the cross-section at relative permittivity 3.5. Half the resistance does not correct it: between 15 %
 too little and 61 % too much is left.
+The mesh adds its own error to a metal strip, whose current crowds into the outermost row of grid edges and reads one
+value there. Against the converged loss of the same sheet, calculated from the grid equations for gold on 100 µm of
+relative permittivity 12.9 at 20 GHz, the loss reads 0.7 to 15.8 % too low with 16 and 32 cells across on an
+`edge_aware_profiles` mesh. With the edge on a mesh line it moves by -2.8 to +10.6 % when the first cell outside is half
+to twice as wide as the strip's own. In a run at 22.4 GHz with 8 cells across 70 µm, the edges on the lines of a uniform
+mesh, it read 17 % too high.
 Read the loss of a strip declared this way as an upper estimate, and take the loss of a line from a closed form or a
 measurement. On a ground plane with the field on one side, the resistance of one face is the right one.
 
@@ -251,31 +264,6 @@ worse. At a fixed resistance the error grows towards low frequency.
 Keep the cells normal to the wall three skin depths or larger, and take the loss of a strip from a closed form or a
 measurement. Neither affects a lossy face of the domain (`faces=...`); the inside walls of a cavity cut into a solid see
 only the second.
-
-### A surface-impedance strip conducts over another width than drawn when its edge or the cell outside it does not fit the mesh
-
-Tracker: #3677
-
-The outermost row of an `add_thin_conductor(..., surface_impedance_f0=...)` strip carries the sheet's conductance over
-half of its grid cell when the row lies on the drawn edge, and over the whole cell when the drawn edge lies beyond it.
-Neither follows the drawing in general, the loss follows the difference, and no message says so.
-
-Where the drawn edge lies beyond the last mesh line, as `edge_aware_profiles` places it (0.35 cell), a strip with 8
-cells between its outermost lines conducts over 9 cells wherever its edges lie between two lines. Against the closed
-form of a parallel-plate line, a resistive strip is 12 % wider than drawn at 0.005 cell, 3.5 % wider at 0.35 cell and
-6.2 % narrower at 0.8 cell. On metal the current crowds in that row: the loss of a gold strip reads 22 % too low at 8
-cells across 70 µm and 20 % too low at 16 cells across 350 µm, against the converged loss of the same sheet (100 µm of
-relative permittivity 12.9, 22.4 GHz). With the drawn edges on the same mesh lines it reads 24 % and 8 % too high. So
-drawing a strip slightly wider, past a mesh line, can lower its loss by a third with no change of its grid edges. The
-size check does not catch this for a strip of about 70 or more cells across, nor for a sheet above 3.77 ohm per square.
-
-Where the drawn edge lies on a mesh line, the first cell outside must be as wide as the strip's own. With 8 cells across
-a resistive strip, an outside cell of half a strip cell gives a strip 3.1 % narrower than drawn, and one of two strip
-cells a strip 6.2 % wider. The attenuation of a microstrip with 16 cells across moves by +13.2 % and -10.6 %.
-
-The impedance of a strip on the edge-aware mesh is not affected. Take the loss of a line from a closed form or a
-measurement; if you compare losses in rfx, keep the mesh and the strip's place on it the same. A strip drawn on mesh
-lines with equal cells on both sides of its edge conducts over its drawn width.
 
 ### Conductors join by drawn extents pair by pair: three cases a gap can still close
 
@@ -1136,17 +1124,6 @@ read a narrow resonance of a closed structure, run the same model without loss a
 radiates, so check the same port and mesh on a closed lossless box instead. S11 of a coax port on a fine mesh from 2.3.0
 or earlier must be computed again.
 
-### `add_coaxial_port` builds its pin and shell half a cell off the given position, toward +x and +y.
-
-Tracker: #3683
-
-A coupling that depends on where the pin stands is wrong by it, and no message says so. In an air-filled metal box two
-probes that mirror each other, 5 mm from the left and from the right wall, read a coupling Q of 31.6 and 36.0 on 0.5
-mm cells. The offset alone changed that Q by 6.0, 3.2 and 1.7 % on 0.5, 0.25 and 0.125 mm cells. The impedance of the
-line does not depend on it. Where the pin position matters, use cells of 0.125 mm or less. Or give the position half a
-cell lower in x and in y; the pin and the shell then take other cells, and the line impedance moves with them, from
-43.1 to 48.4 ohm on 0.25 mm cells and from 45.2 to 46.0 ohm on 0.125 mm for a line drawn with 48.6 ohm.
-
 ### `coaxial_tem_reference_plane_vi_from_cartesian_plane` can lose the field samples on the conductors.
 
 Tracker: #3745
@@ -1157,18 +1134,6 @@ mm. Pass `radial_positions_m`, the distances of the nodes from the inner to the 
 match then read 0.007 and 0.001. `extract_coaxial_plane_vi_from_dft` has the same fault and does not take that
 argument. Call the first function with the same field planes instead, with `current_sign=-1` for a port on the top
 face: without it S11 comes out as 1/S11. The coaxial port calculators are not affected.
-
-### The load inside a coax port reflects, so a Q read from ringing changes with the drawn line length.
-
-Tracker: #3680
-
-`add_coaxial_port()` in `run()` and `forward()` ends its line in a ring resistor in front of a metal cap, and that load sends
-part of the wave back. An air-filled metal box of 20 x 15 x 5 mm, fed near 12.2 GHz by the default line on 0.5 mm cells,
-gives Q = 37, 42 and 83 from `find_resonances` with lines of 33.5, 35.5 and 37.5 mm. A load that returns 0.34 of the
-wave (-9.3 dB) explains all three; on 0.25 mm cells it returns 0.23 (-12.6 dB). Behind the resistor the pin ends open,
-which acts as a capacitor across it. A finer mesh helps only down to about 0.14 of the wave at 12 GHz. S11 is not
-affected, since the port separates the two waves. What to do: read the coupling or the bandwidth of a coax-fed
-resonator from S11, not from its decay (near a narrow resonance, see #3054), and give the run longer to settle.
 
 ### `polarization_sense()` gives a linearly polarized field a hand set by rounding.
 
@@ -2184,9 +2149,9 @@ The graded mesh keeps its transverse absorbers under a plane wave (no wrap) but
 applies the same rule: a laterally invariant structure runs, and on a graded profile with the uniform mesh's cells
 its probe record equals the uniform mesh's within 2×10⁻⁶ of its peak
 (`tests/contracts/test_plane_wave_admission_both_meshes.py`). Traced overrides keep the existing graded operator
-with the same warning. A finite scatterer or an array, also one given to `forward()` as an override or a design
-box, is refused there with the uniform mesh named as the remedy, since a closed box and a plane wave with periodic axes are
-refused on the graded mesh (an operator that admits them is not planned for 2.0).
+with the same warning. A structure that varies along an absorbing or wall axis, also one given to `forward()` as an
+override or a design box, is refused there. An array runs when y and z are both declared periodic and both x faces are
+`cpml`; a finite scatterer needs `closed_box=True`, which runs on the uniform mesh only.
 
 ### With no declared side faces, a plane wave solves periodic side faces on the uniform mesh and absorbing ones on the graded mesh.
 
@@ -2197,7 +2162,7 @@ solve as two models: the uniform mesh makes the transverse faces periodic, the g
 the laterally invariant structures a plane wave admits, both give the same field: on a graded profile with the uniform
 mesh's cells the probe record equals the uniform mesh's within 2×10⁻⁶ of its peak
 (`tests/contracts/test_plane_wave_admission_both_meshes.py`). A declaration of the side faces gives one model per
-request, solved as declared or refused: periodic faces run on the uniform mesh only; CPML or the wall pair that suits
+request, solved as declared or refused: periodic faces run on both meshes, on the graded one with y and z both periodic; CPML or the wall pair that suits
 the polarization runs on the graded mesh, and on the uniform mesh only on an axis it does not wrap (Method B's y). One transverse operator for both meshes is planned after 2.0.
 
 ### The open oblique plane wave (`add_tfsf_source(method="methodB")`) is not uniform at negative angles.

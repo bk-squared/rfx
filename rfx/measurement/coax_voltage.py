@@ -24,7 +24,7 @@ def coax_voltage_weights(grid, *, center_xy, pec_cell_mask, plane_index):
         edges = realized_pec_edge_masks(cells[:, :, k-1:k+1], periodic=tuple(
             a in getattr(grid, 'periodic_axes', '') for a in 'xy') + (False,))
         metal = np.asarray(edges[0])[:, int(j), 1]
-        if not metal[int(i0)]:
+        if not metal[max(int(i0) - 1, 0):int(i0) + 1].any():
             raise ValueError('coax voltage ray has no realized centre pin')
         free = np.flatnonzero(~metal[int(i0):])
         if not free.size:

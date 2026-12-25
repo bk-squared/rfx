@@ -140,6 +140,7 @@ ASSEMBLY_ROWS = (
     ('P-lumped', 'multi-device-uniform'),
     ('P-wire-driven', 'multi-device-uniform'),
     ('P-wire', 'multi-device-uniform'),
+    ('P-coax', 'graded'),
     ('P-coax', 'uniform'),
     ('C-conformal', 'uniform'),
     ('P-conformal', 'uniform'),
@@ -253,6 +254,7 @@ ASSEMBLY_ROWS = (
 )
 
 FIELD_ROWS = (
+    ('P-coax', 'graded'),
     ('P-coax', 'uniform'),
     ('C-conformal', 'uniform'),
     ('P-conformal', 'uniform'),
@@ -393,6 +395,7 @@ FIELD_ROWS = (
 )
 
 ADMISSION_ROWS = (
+    ('P-coax', 'graded'),
     ('P-coax', 'uniform'),
     ('O-cm', 'multi-device-graded'),
     ('O-dft', 'multi-device-graded'),
@@ -460,7 +463,6 @@ BOTH_REFUSE_ROWS = tuple((declaration, path)
     ('B-upml', 'multi-device-uniform'),
     ('C-smooth', 'multi-device-graded'),
     ('C-smooth', 'multi-device-uniform'),
-    ('P-coax', 'graded'),
     ('P-coax', 'multi-device-graded'),
     ('P-coax', 'multi-device-uniform'),
     ('P-floquet', 'multi-device-uniform'),
@@ -685,10 +687,9 @@ def test_assembly(declaration, path, direction):
                 ran = pair['run']['value'].get(section, {}).get('wire_ports') or ()
                 fwd = pair['forward']['value'].get(section, {}).get('wire_ports') or ()
                 assert len(ran) == len(fwd)
-                assert [port.pop('record_s', None) for port in ran] == (
-                    [False] * len(ran) if direction == 'a' and declaration == 'P-lumped2'
-                    else [None] * len(ran))
-                assert all('record_s' not in port for port in fwd)
+                expected = False if direction == 'a' and declaration == 'P-lumped2' else None
+                for ports in (ran, fwd):
+                    assert all(port.get('record_s') is expected for port in ports)
         if level == 'a' and capture_path == 'graded':
             continue
         comparison_path = path if level == 'a' else capture_path
@@ -726,7 +727,32 @@ def check_fields(declaration, path, direction=None):
     if port_s:
         for value in values.values():
             value['arrays'].pop('s_params', None)
-        if declaration == 'P-lumped2':
+        if declaration == 'P-lumped2' and path == 'graded':
+            from rfx.measurement.time_records import _without_v_ref
+            from tests.contracts.run_forward_census import SOURCE, base_scene
+            reverse = base_scene(path, source=False)
+            reverse.add_port(SOURCE, 'ez', impedance=50., excite=False)
+            reverse.add_port((.022, .009, .0055), 'ez', impedance=50.)
+            declared = BUILDERS[declaration](path)._ports
+            assert [p.position for p in reverse._ports] == [p.position for p in declared]
+            assert [p.excite for p in reverse._ports] == [not p.excite for p in declared]
+            control = reverse.run(n_steps=pair['run']['result'].time_series.shape[0],
+                                  compute_s_params=False, skip_preflight=True)
+            drives = pair['forward']['result'].sparam_read_ids.drives
+            for column, (reference, evidence) in enumerate(zip(
+                    (pair['run']['result'], control), drives, strict=True)):
+                records, metadata, _, echo = evidence
+                prefix = f'sparam_read_ids/drives/{column}'
+                for k, (expected, actual) in enumerate(zip(
+                        _without_v_ref(reference.sparam_time_records), records, strict=True)):
+                    assert (expected.id, expected.channels) == (actual.id, actual.channels)
+                    assert metadata[actual.id] == (50., 1, k == column)
+                    values['run']['arrays'][f'{prefix}/0/{k}/samples'] = freeze(expected.samples)
+                for key in echo or {}:
+                    leaf = f'{prefix}/3/{key}'
+                    if leaf in values['forward']['arrays']:
+                        values['run']['arrays'][leaf] = freeze(reference.settling_echo_bound[key])
+        elif declaration == 'P-lumped2':
             leaves = port_drive_witness_leaves(BUILDERS[declaration](path),
                                                pair['run']['result'], pair['forward']['result'])
             assert len(leaves) == 8
@@ -750,6 +776,7 @@ ALWAYS_ON_FIELDS = tuple(row for row in FIELD_ROWS if row[0] in ('B-cpml', 'C-co
     ('P-wire-driven', 'multi-device-uniform'),
     ('P-wire-radius-smooth', 'graded'),
     ('P-wire-radius-smooth', 'uniform'),
+    ('P-coax', 'graded'),
     ('P-coax', 'uniform'),
     ('O-dft', 'uniform'), ('O-ntff', 'uniform'), ('O-cm', 'uniform'), ('P-msl', 'uniform'),
     ('B-closed', 'uniform'), ('P-lumped', 'multi-device-uniform'), ('P-lumped2', 'uniform')) or any(

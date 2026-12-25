@@ -417,6 +417,9 @@ def _setup_msl_ports_nu(sim, grid, materials, materials_drive, sources,
         from dataclasses import replace
         conductors = replace(kernel_conductors(sim, grid, materials, None,
             periodic=tuple(a in grid.periodic_axes for a in "xyz"), sheet_specs=sheet_specs), pec_edges=pec_edge_masks)
+    from rfx.model.line_port_mesh import line_port_layout_grid
+    source_grid = grid if source_grid is None else source_grid
+    grid = line_port_layout_grid(sim, grid, feature="MSL")
     original_edges = pec_edge_masks if geometry_edge_masks is None else geometry_edge_masks
     for _msl_port_index, pe in enumerate(sim._msl_ports):
         mp = msl_port_from_entry(pe)
@@ -448,7 +451,8 @@ def _setup_msl_ports_nu(sim, grid, materials, materials_drive, sources,
             else:
                 _fixture_eps = (materials_drive.eps_r if drawn_eps_r is None
                                 else drawn_eps_r)
-                eps_r_sub = float(np.asarray(_fixture_eps[eps_cell]))
+                from rfx.model.msl_mesh import msl_fixture_permittivity
+                eps_r_sub = msl_fixture_permittivity(sim, _fixture_eps, eps_cell)
             mode_profile = compute_msl_mode_profile(grid, mp, eps_r_sub)
 
         materials = setup_msl_port(grid, mp, materials, mode_profile=mode_profile)
@@ -456,7 +460,7 @@ def _setup_msl_ports_nu(sim, grid, materials, materials_drive, sources,
             grid, mp, materials_drive, mode_profile=mode_profile)
         if pe.excite and pe.waveform is not None:
             sources.defer(make_msl_port_sources,
-                grid if source_grid is None else source_grid, mp, n_steps=n_steps, mode_profile=mode_profile, dtype=resolve_coefficient_dtype(sim._precision),
+                source_grid, mp, n_steps=n_steps, mode_profile=mode_profile, dtype=resolve_coefficient_dtype(sim._precision),
             )
         conductors = clear_conductor_edges(
             conductors, list(_msl_yz_cells(grid, mp)),
@@ -493,7 +497,7 @@ def run_nonuniform_path(sim, *, diagnostics=(), n_steps, compute_s_params=None, 
                         stop_fn=None,
                         stop_interval: int = 250,
                         conformal_pec=None,
-                        _drive_scan: bool = False):
+                        _drive_scan: bool = False, _matrix_main: bool = False):
     """Run simulation on non-uniform grid with graded dz.
 
     Parameters
@@ -605,7 +609,7 @@ def run_nonuniform_path(sim, *, diagnostics=(), n_steps, compute_s_params=None, 
                 implicit=passive_diagnostic and compute_s_params is None and s_param_freqs is None):
             compute_s_params = False
 
-    if not scan and (compute_s_params is not False
+    if not scan and not _matrix_main and (compute_s_params is not False
             and any(p.impedance > 0 and (p.extent is not None or compute_s_params is True or s_param_freqs is not None) for p in sim._ports)):
         from rfx.runners._admission import require_isolated_s_drive
         if not require_isolated_s_drive(
@@ -714,6 +718,22 @@ def run_nonuniform_path(sim, *, diagnostics=(), n_steps, compute_s_params=None, 
     _pec_wires = tuple(_pec_wires)
     conductors = kernel_conductors(sim, grid, materials, pec_mask,
         _pec_sheets, _pec_wires, periodic=tuple(a in grid.periodic_axes for a in "xyz"), sheet_specs=_sheet_specs, root=conductors)
+    from rfx.sources.port_drive import PortSourceQueue
+    preparation = getattr(sim, "_terminal_preparation", None)
+    sources = PortSourceQueue(preparation=preparation)
+    mag_sources: list = []
+    if sim._coaxial_ports:
+        from rfx.model.coax_port import assemble_coax_port
+        from rfx.model.coax_admission import refuse_design_box
+        materials, conductors, pec_occupancy_override = assemble_coax_port(
+            sim, grid, materials, conductors, sources, mag_sources,
+            n_steps=sizing_n, occupancy=pec_occupancy_override)
+        refuse_design_box(design_box, conductors)
+        pec_mask = conductors.pec_cells
+        materials_drive = materials
+        if lane == 'run_nonuniform' and compute_s_params is not False and s_param_freqs is None:
+            s_param_freqs = jnp.linspace(sim._coaxial_ports[0].freq_min or sim._freq_max / 10,
+                                         sim._freq_max, 50, dtype=jnp.float32)
     pec_edge_masks = conductors.pec_edges
     _msl_geometry_edges = pec_edge_masks
     from rfx.measurement.prepared import attach_measurement
@@ -776,7 +796,6 @@ def run_nonuniform_path(sim, *, diagnostics=(), n_steps, compute_s_params=None, 
         from rfx.geometry.rasterize_grid import unpadded_high_walls
         aniso_eps = assemble_interface_eps_nu(sim, grid, materials, pec_mask=pec_mask, high_wall=unpadded_high_walls(grid))
 
-    preparation = getattr(sim, "_terminal_preparation", None)
     if sim._lumped_rlc:
         from rfx.lumped import setup_rlc_materials
         for _terminal_rlc_index, spec in enumerate(sim._lumped_rlc):
@@ -785,8 +804,6 @@ def run_nonuniform_path(sim, *, diagnostics=(), n_steps, compute_s_params=None, 
                    if preparation is not None else {}))
             materials_drive = setup_rlc_materials(grid, spec, materials_drive)
 
-    from rfx.sources.port_drive import PortSourceQueue
-    sources = PortSourceQueue(preparation=preparation)
     source_grid = grid._replace(dt=field_grid(grid, field_dtype).dt)
     probes = []
     from rfx.model.graded_ports import assemble_graded_ports
@@ -802,7 +819,7 @@ def run_nonuniform_path(sim, *, diagnostics=(), n_steps, compute_s_params=None, 
         ports.materials, ports.materials_drive, ports.conductors)
     pec_edge_masks = conductors.pec_edges
     wire_port_specs = ports.port_specs
-    if scan:
+    if scan or _matrix_main:
         for spec in wire_port_specs:
             spec['record_s'] = False
     drives_by_port = {}
@@ -855,7 +872,7 @@ def run_nonuniform_path(sim, *, diagnostics=(), n_steps, compute_s_params=None, 
 
     flux_monitor_objs = build_flux_monitor_cfgs_nu(sim, grid, sizing_n)
 
-    sp_freqs = None
+    sp_freqs = s_param_freqs if sim._coaxial_ports and compute_s_params is not False else None
     if any(not p.get("record_only", False) for p in wire_port_specs) and (
         s_param_freqs is not None if lane == "fwd_nonuniform"
         else compute_s_params is None or compute_s_params or passive_diagnostic
@@ -1025,6 +1042,7 @@ def run_nonuniform_path(sim, *, diagnostics=(), n_steps, compute_s_params=None, 
         pec_occupancy=pec_occupancy_override,
         pinned_sheet_layout=pinned_sheet_layout,
         sources=sources,
+        mag_sources=mag_sources,
         probes=probes,
         wire_ports=wire_port_specs if wire_port_specs else None,
         s_param_freqs=sp_freqs,
@@ -1091,7 +1109,7 @@ def run_nonuniform_path(sim, *, diagnostics=(), n_steps, compute_s_params=None, 
     elif until_decay is not None:
         from rfx.measurement.decay import advisory_inputs
         from rfx.measurement.record_end import drive_end
-        n_end = (drive_end(source_grid, decay_max_steps, sources=sources, tfsf=tfsf_pair,
+        n_end = (drive_end(source_grid, decay_max_steps, sources=sources, mag_sources=mag_sources, tfsf=tfsf_pair,
                            waveguide_ports=waveguide_port_cfgs)
                  if until_decay > 0 else None)
         r = prepared_step.advance(stepping_product, run_nonuniform_until_decay,
@@ -1149,17 +1167,31 @@ def run_nonuniform_path(sim, *, diagnostics=(), n_steps, compute_s_params=None, 
 
     s_params = r.get("s_params")
     freqs_out = r.get("s_param_freqs")
-    if lane == "fwd_nonuniform":
+    coax_metadata = None
+    if sim._coaxial_ports and sp_freqs is not None:
+        from rfx.measurement.coax_port import port_result
+        from rfx.sparams._record_selection import SReadPorts
+        s_params, freqs_out, coax_metadata = port_result(sim, stepping_product, r)
+        r["sparam_read_ids"] = SReadPorts(('coax_port:0:mode:0',))
+    if lane == "fwd_nonuniform" and not (_drive_scan or _matrix_main):
         from rfx.sparams.passivity_warning import warn_if_singular_value_exceeds_one
         warn_if_singular_value_exceeds_one(s_params, freqs_out, extractor="forward(graded)")
     s_settling = None
+    fields = [] if ntff_box is not None and lane == "run_nonuniform" and not _drive_scan else None
     if scan:
         from rfx.probes.sparam_driver import compute_lumped_wire_s_matrix_via_scan
         from rfx.measurement.decay import drive_steps
         s_params, _, s_settling = compute_lumped_wire_s_matrix_via_scan(
             sim, freqs_out, n_steps=drive_steps(r, n_steps, until_decay=until_decay, decay_max_steps=decay_max_steps),
-            conformal_pec=conformal_pec, return_settling=True,
+            conformal_pec=conformal_pec, return_settling=True, _drive_fields=fields,
             skip_preflight=True, subpixel_smoothing=subpixel_smoothing)
+    elif fields is not None and s_params is not None and not sim._coaxial_ports:
+        from types import SimpleNamespace
+        from rfx.measurement.decay import drive_steps
+        from rfx.measurement.drive_fields import main_drive_field
+        steps = drive_steps(r, n_steps, until_decay=until_decay, decay_max_steps=decay_max_steps)
+        fields.append(main_drive_field(
+            sim, SimpleNamespace(**r), r["ntff_data"], ntff_box, grid.dt, steps, freqs_out))
 
     from rfx.measurement import package_declared_measurements
     declared_measurements = package_declared_measurements(
@@ -1200,9 +1232,10 @@ def run_nonuniform_path(sim, *, diagnostics=(), n_steps, compute_s_params=None, 
         snapshots=r.get("snapshots"), snapshot_axes=r.get("snapshot_axes"),
         time_series=r["time_series"],
         s_params=s_params,
+        coax_port_metadata=coax_metadata,
         freqs=freqs_out,
         **({} if s_settling is None else dict(settling_db=s_settling["db"], settling_witness=s_settling)),
-        ntff_data=r.get("ntff_data"),
+        ntff_data=r.get("ntff_data"), drive_fields=tuple(fields or ()),
         ntff_box=ntff_box,
         current_moment_data=r.get("current_moment_data"),
         current_moment_monitor=current_moments,

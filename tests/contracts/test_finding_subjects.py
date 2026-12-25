@@ -74,9 +74,9 @@ def test_code_completeness():
     found = {code for _, _, code in sites} - OUTSIDE_GENERAL.keys()
     assert found <= CODE_SCOPE.keys(), sorted(found - CODE_SCOPE.keys())
     assert CODE_SCOPE.keys() <= found, sorted(CODE_SCOPE.keys() - found)
-    assert len(CODE_SCOPE) == 107
+    assert len(CODE_SCOPE) == 108
     assert {scope: list(CODE_SCOPE.values()).count(scope) for scope in set(CODE_SCOPE.values())} == {
-        'object': 77, 'place': 2, 'model': 26, 'mixed': 2}
+        'object': 78, 'place': 2, 'model': 26, 'mixed': 2}
 
 
 def check_report(sim, report, *, unavailable_labels=None):
@@ -245,6 +245,16 @@ def test_volume_sheet_edge_mismatch_subjects():
     findings = report.by_code('volume_sheet_edge_mismatch')
     assert len(findings) == 2
     assert all(i.subjects == ('geometry[0]', 'thin_conductor[0]') for i in findings)
+
+
+def test_film_edge_loss_subjects():
+    from rfx import Cylinder, Simulation
+    sim = Simulation(4e9, (.020, .020, .010), dx=.0005, boundary='pec', snap='declared')
+    sim.add_thin_conductor(Cylinder((.010, .010, .005), .004, 0.), sigma_bulk=1 / (150 * 1e-5), thickness=1e-5)
+    report = sim.preflight(check_ntff=False, check_resolution=False)
+    check_report(sim, report)
+    finding, = report.by_code('film_edge_loss')
+    assert finding.subjects == ('thin_conductor[0]',)
 
 
 def test_thin_absorber_region_one_face():

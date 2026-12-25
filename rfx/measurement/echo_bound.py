@@ -62,6 +62,9 @@ def realized_echo_bound(grid, materials, *, freqs=(), debye=None, lorentz=None,
     Lorentz M_p reads zero, both band ends and its own in-band peak.
 
     Capacitor records and wire contour corrections do not describe echo paths.
+    The magnetic wall behind a coaxial feed resistor is not entered either.
+    The matching layer in front of that resistor is entered, so the bound of a
+    PTFE line is 11 % longer than its fill alone gives.
     Smoothing includes every dielectric shape's eps, never an occupied inverse.
     Concrete pole maxima are evaluated in host float64; traced poles use
     float32 with relative margin eps32*(1+w0/(2*delta))
@@ -92,12 +95,12 @@ def realized_echo_bound(grid, materials, *, freqs=(), debye=None, lorentz=None,
     cannot exceed the returned requirement; its margin is these stated
     errors plus the one-ULP n_max increment.
     """
-    from rfx.core.yee import CellComponents, permittivity_without_lumped
+    from rfx.core.yee import CellComponents, entered_permeability, permittivity_without_lumped
     cells = permittivity_without_lumped(materials)
     eps = jax.lax.stop_gradient(jnp.asarray(cells, jnp.float32))
     if isinstance(cells, CellComponents):
         eps = jnp.max(jnp.abs(eps), axis=0)
-    mu = jax.lax.stop_gradient(jnp.asarray(materials.mu_r, jnp.float32))
+    mu = jax.lax.stop_gradient(jnp.asarray(entered_permeability(materials), jnp.float32))
     if design_box is not None:
         b = design_box.bounds
         window = tuple(slice(b[2*d], b[2*d+1]) for d in range(3))
@@ -277,9 +280,9 @@ def declared_echo_inputs(sim, grid):
 
 def sweep_echo_bounds(grid, materials):
     """One volume reduction over all cells for every actual sweep member."""
-    from rfx.core.yee import permittivity_without_lumped
+    from rfx.core.yee import entered_permeability, permittivity_without_lumped
     eps = permittivity_without_lumped(materials)
-    n = _up(jnp.maximum(1., jnp.max(jnp.sqrt(jnp.abs(eps * materials.mu_r)),
+    n = _up(jnp.maximum(1., jnp.max(jnp.sqrt(jnp.abs(eps * entered_permeability(materials))),
                                   axis=tuple(range(1, eps.ndim)))))
     bound = bound_on_grid(grid, n)
     return tuple(dict(D=bound['D'], g=bound['g'], n_max=bound['n_max'][i],

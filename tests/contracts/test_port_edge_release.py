@@ -283,11 +283,11 @@ def test_c5_result_gradient(lane,kind):
 
 
 def test_c6_coax_refusal(monkeypatch):
-    sim=Simulation(freq_max=10e9,domain=(.016,.016,.012),dx=.001,boundary='cpml',cpml_layers=4)
+    sim=Simulation(freq_max=10e9,domain=(.016,.016,.012),dx=.0005,boundary='cpml',cpml_layers=4)
     sim.add_coaxial_port((.008,.008,0.),face='bottom',pin_length=.005)
     import rfx.simulation as kernel
     monkeypatch.setattr(kernel,'run',lambda *a,**k:pytest.fail('stepped'))
-    with pytest.raises(NotImplementedError,match=r'add_coaxial_port\(\): domain too short; needs at least 50 line cells; lengthen the line by'):
+    with pytest.raises(NotImplementedError,match=r'add_coaxial_port\(\): domain too short; needs at least \d+ line cells; lengthen the line by'):
         sim.forward(pec_occupancy_override=jnp.zeros(sim._build_grid().shape),n_steps=2,skip_preflight=True)
 
 

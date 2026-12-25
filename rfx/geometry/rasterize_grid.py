@@ -594,69 +594,16 @@ def sheet_spec_from_shape(shape, coords: GridCoords, cell_sizes=None, *,
             f"grid{(' (' + lane + ' lane)') if lane else ''} at plane "
             f"{'xyz'[a]}={plane}; it would silently vanish. "
             "Widen the footprint to reach a node line or refine the mesh.")
-    end_rows = sheet_end_rows(shape, coords, a, grid=grid)
     unwrapped = None
     if shape_3 != tuple(coords.shape):
         from rfx.boundaries.pec import _fold_sheet_nodes
         unwrapped = fp
         fp = _fold_sheet_nodes(fp, coords.shape, xp=np)
     return SheetSpec(normal_axis=a, plane=plane, footprint=fp,
-                     name=name, unwrapped_footprint=unwrapped, end_rows=end_rows,
+                     name=name, unwrapped_footprint=unwrapped,
                      edge_u=coverage.edge_u, edge_v=coverage.edge_v,
                      join_by_bounds=isinstance(shape, Box),
                      drawn=_sheet_drawn_bounds(lo, hi, a, cell_sizes, grid=grid))
-
-
-def sheet_end_rows(shape, coords: GridCoords, normal_axis: int, *, grid=None):
-    """Node rows that lie ON a drawn face of a sheet, per in-plane axis.
-
-    The one marking of a finite-R_s sheet's END ROWS, for every shape and for
-    concrete and traced node lines alike. Entry ``t`` is a boolean vector over
-    the nodes of axis ``t``: True where a node coincides with the low or the
-    high DRAWN face of the shape on that axis -- the faces of its axis-aligned
-    bounding box (``sheet_bounds``) -- within the node tie band. ``None`` on
-    the normal axis, for a shape that declares no bounds, and where the two
-    faces coincide.
-
-    A face drawn BETWEEN two nodes matches no node. On a non-periodic axis
-    the first and the last node of the lattice line are a wall (or the end of
-    the absorber continuation), never an end row; on a periodic axis the seam
-    node is an ordinary node and a face on either image of it marks it.
-    Whether a marked row really is a free edge of the footprint is decided
-    from the footprint itself by the sheet operator
-    (``rfx.materials.thin_conductor.sheet_end_row_masks``), so a curved or
-    rotated outline, whose bounding-box face touches it in a point, gets no
-    end row from here.
-    """
-    from rfx.materials.thin_conductor import sheet_bounds
-    lo, hi = sheet_bounds(shape)
-    out = [None, None, None]
-    if lo is None or hi is None:
-        return tuple(out)
-    for t, nodes in enumerate((coords.x, coords.y, coords.z)):
-        if t == int(normal_axis) or float(hi[t]) == float(lo[t]):
-            continue
-        traced = is_tracer(nodes)
-        xp = jnp if traced else np
-        c = jnp.asarray(nodes) if traced else np.asarray(nodes, dtype=np.float64)
-        if c.size < 2:
-            continue
-        band = _node_tie_band(c, xp)
-        period = (float(grid.domain[t])
-                  if 'xyz'[t] in getattr(grid, 'periodic_axes', '') else None)
-        row = None
-        for face in (float(lo[t]), float(hi[t])):
-            gap = xp.abs(c - face)
-            if period:
-                gap = xp.minimum(gap % period, period - gap % period)
-            hit = gap <= band(max(abs(face), period or 0.0))
-            row = hit if row is None else row | hit
-        if not period:
-            keep = np.ones((c.size,), dtype=bool)
-            keep[[0, -1]] = False
-            row = row & keep
-        out[t] = row
-    return tuple(out)
 
 
 def refuse_vaporized_sheets(sheets, *, lane: str = "",
@@ -715,17 +662,21 @@ def _sheet_drawn_bounds(lo, hi, normal, cell_sizes, *, grid=None, xp=np):
     Summing the stored cells spans one complete index cycle, including pad
     and any closing wall node. Uniform axes therefore wrap at shape[t]*dx;
     on declared periodic grids this is exactly the physical domain length.
-    Traced graded footprints deliberately retain only three entries.
+    Traced periodic joins also need the physical length of the period.
     """
     import math
     if xp is np:
         lo, hi = tuple(min(a, b) for a, b in zip(lo, hi)), tuple(max(a, b) for a, b in zip(lo, hi))
-    return tuple(
-        None if t == normal else
-        (lo[t], hi[t], 1e-6 * (float(np.min(cell_sizes[t])) if xp is np else jnp.min(jnp.asarray(cell_sizes[t]))))
-        + (((float(grid.domain[t]) if 'xyz'[t] in getattr(grid, 'periodic_axes', '')
-             else math.fsum(cell_sizes[t])),) if xp is np else ())
-        for t in range(3))
+    def bounds(t):
+        if t == normal:
+            return None
+        width = float(np.min(cell_sizes[t])) if xp is np else jnp.min(jnp.asarray(cell_sizes[t]))
+        entry = (lo[t], hi[t], 1e-6 * width)
+        if 'xyz'[t] in getattr(grid, 'periodic_axes', ''):
+            return (*entry, float(grid.domain[t]))
+        return (*entry, math.fsum(cell_sizes[t])) if xp is np else entry
+
+    return tuple(bounds(t) for t in range(3))
 
 
 def sheet_footprint_traced(shape, coords: GridCoords, normal_axis: int, cell_sizes=None, *,
@@ -743,17 +694,24 @@ def sheet_footprint_traced(shape, coords: GridCoords, normal_axis: int, cell_siz
     sizes = cell_sizes if cell_sizes is not None else tuple(
         jnp.diff(c) if len(c) > 1 else jnp.ones(1) for c in coords[:3])
     drawn = None if lo is None else _sheet_drawn_bounds(
-        lo, hi, normal_axis, sizes, xp=jnp)
+        lo, hi, normal_axis, sizes, grid=grid, xp=jnp)
     a = int(normal_axis)
     nodes = jnp.asarray(coords[a])
     mid = 0.5 * (lo[a] + hi[a])
+    if 'xyz'[a] in getattr(grid, 'periodic_axes', '') and not (is_tracer(mid) or is_tracer(coords[a])):
+        from rfx._internal._periodic import plane_coordinate
+        mid = plane_coordinate(grid, a, mid)
     k = jnp.clip(jnp.searchsorted(nodes, mid, side="right") - 1,
                  0, max(nodes.size - 2, 0))
     width = nodes[k + 1] - nodes[k] if nodes.size > 1 else 1.0
     plane = nearest_node_index(nodes, mid, width, xp=jnp)
+    axes = list(coords[:3])
+    for t in range(3):
+        if t != a and 'xyz'[t] in getattr(grid, 'periodic_axes', ''):
+            axes[t] = jnp.append(axes[t], grid.domain[t])
     coverage = sheet_edge_coverage(
-        shape, None, normal_axis=a, plane=nodes[plane],
-        coords=coords[:3], cell_sizes=sizes)
+        shape, grid, normal_axis=a, plane=nodes[plane],
+        coords=axes, cell_sizes=sizes)
     def require_occupied(occupied):
         """Refuse an empty sheet even when its carrier coordinates are traced."""
         if not bool(occupied):
@@ -766,23 +724,14 @@ def sheet_footprint_traced(shape, coords: GridCoords, normal_axis: int, cell_siz
     view[a] = len(nodes)
     mask = (jnp.expand_dims(coverage.footprint, a)
             & (jnp.arange(len(nodes)) == plane).reshape(view))
+    unwrapped = None
+    if mask.shape != tuple(coords.shape):
+        from rfx.boundaries.pec import _fold_sheet_nodes
+        unwrapped = mask
+        mask = _fold_sheet_nodes(mask, coords.shape)
     if with_edges:
-        return mask, drawn, coverage.edge_u, coverage.edge_v
+        return mask, drawn, coverage.edge_u, coverage.edge_v, unwrapped
     return (mask, drawn) if with_drawn else mask
-
-
-def _node_tie_band(c, xp):
-    """``face -> tolerance per node`` for "this node is ON that drawn face".
-
-    Use the smaller adjacent cell and the line's dtype in the shared band.
-    Both concrete and traced lines include solver-width rounding.
-    """
-    if c.size < 2:
-        return lambda face: 0.0
-    gaps = xp.diff(c)
-    cell = xp.minimum(xp.concatenate((gaps[:1], gaps)),
-                      xp.concatenate((gaps, gaps[-1:])))
-    return lambda face: node_tie_tol(face, cell, c.dtype)
 
 
 class TracedShapeDimensionError(TracedStructureRefusal, jax.errors.ConcretizationTypeError):

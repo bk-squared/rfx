@@ -177,7 +177,7 @@ rule, with the index conventions, is in
 | discrete feed, lumped component terminals | `add_port(...)` (lumped; `extent=` makes a wire port) | `run(compute_s_params=True)` or `forward(port_s11_freqs=...)` |
 | microstrip line | `add_msl_port(...)` | `compute_msl_s_matrix()` |
 | rectangular waveguide | `add_waveguide_port(...)` | `compute_waveguide_s_matrix()` |
-| coaxial line | `add_coaxial_port(...)` | `compute_coaxial_line_reflection()`, `compute_coaxial_two_port()`; experimental: S11 from `run(compute_s_params=True)` or `forward(port_s11_freqs=...)` on a uniform mesh on one device |
+| coaxial line | `add_coaxial_port(...)` | `compute_coaxial_line_reflection()`, `compute_coaxial_two_port()`; experimental: S11 from `run(compute_s_params=True)` or `forward(port_s11_freqs=...)` on one device, with uniform cells throughout the feed |
 
 Probes, flux monitors and DFT planes record fields. They do not define a
 reference impedance or a reference plane, so they cannot produce S-parameters.

@@ -2,7 +2,7 @@
 import numpy as np
 
 from rfx.core.jax_utils import is_tracer
-from rfx.errors import RfxUnsupported
+from rfx.errors import RfxRefusal, RfxUnsupported
 
 
 def admit_graded_periodic(sim):
@@ -14,10 +14,16 @@ def admit_graded_periodic(sim):
         raise NotImplementedError(
             f"interface_eps='dual_average' with graded periodic axes {axes!r} "
             "is not implemented; use the default interface_eps on a periodic axis")
-    if sim._tfsf is not None:
+    if sim._tfsf is not None and set(axes) != {"y", "z"}:
         raise NotImplementedError(
-            f"A plane wave with periodic axes {axes!r} on the graded mesh "
-            "is not implemented; use the uniform mesh")
+            f"A plane wave with only {axes!r} periodic on the graded mesh is not "
+            "implemented; declare both y and z periodic")
+    ends = sim._boundary_spec.x
+    if sim._tfsf is not None and (ends.lo, ends.hi) != ("cpml", "cpml"):
+        raise RfxRefusal(
+            f"A plane wave with x faces {ends.lo!r} and {ends.hi!r}: the incident wave ends before the face, so "
+            "the face would act on the scattered field alone. Declare x='cpml' and draw a ground plane as a "
+            "zero-thickness PEC sheet, Box((x0, 0, 0), (x0, Ly, Lz)), between the source's injection planes")
     for axis in axes:
         profile = getattr(sim, f"_d{axis}_profile")
         if profile is not None and (is_tracer(profile) or not np.all(

@@ -46,7 +46,7 @@ PATHS = [("uniform_forward", False, True), ("uniform_forward", False, False),
          ("graded_forward", True, True), ("graded_forward", True, False)]
 
 
-@pytest.mark.parametrize("path,graded,wire", PATHS)
+@pytest.mark.parametrize("path,graded,wire", [row for row in PATHS if not row[1]])
 def test_several_excited_ports_refused_before_step(monkeypatch, path, graded, wire):
     sim = _model(graded, True, wire)
 
@@ -81,12 +81,18 @@ def test_graded_forward_ringdown_without_bins_refused_before_step(monkeypatch):
 
 @pytest.mark.parametrize("path,graded,wire", PATHS)
 def test_one_drive_and_passive_receiver_forms_s(path, graded, wire):
-    """The passive receiver's column is NaN because it is never measured."""
+    """The graded scan measures even the passive port. Uniform forward reads one drive."""
     result = _call(_model(graded, False, wire), path)
     assert result.s_params is not None
     S = np.asarray(result.s_params)
     assert S.shape == (2, 2, len(FREQS))
-    assert np.all(np.isfinite(S[:, 0])) and np.all(np.isnan(S[:, 1]))
+    assert np.all(np.isfinite(S[:, 0]))
+    if graded:
+        expected = _call(_model(True, False, wire), "graded_run")
+        assert np.isfinite(S).all()
+        np.testing.assert_array_equal(S, expected.s_params)
+    else:
+        assert np.isnan(S[:, 1]).all()
 
 
 def test_graded_forward_implicit_s_omitted_once():

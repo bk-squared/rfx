@@ -26,10 +26,7 @@ class WallOperator:
     mask_ez: object
     sigma_sheet: object
     wall_faces: frozenset
-    end_ex: object = None
-    end_ey: object = None
-    end_ez: object = None
-    component_sigma: bool = True
+    footprint: object = None
 
 
 def refuse_wall_loss(sim, lane, reason="the wall operator is not joined to this lane"):
@@ -184,15 +181,14 @@ def build_wall_operator(sim, root, film, *, lane):
                 occupied = realized_pec_edge_masks(np.asarray(pole_mask) != 0, periodic=periodic)
                 if any(np.any(m & np.asarray(p)) for m, p in zip(masks, occupied)):
                     refuse_wall_loss(sim, lane, "dispersive Debye/Lorentz/Drude overlap at a lossy face")
-    ends = (None, None, None)
     if film is not None:
-        ends = (film.end_ex, film.end_ey, film.end_ez)
         for c, m in enumerate((film.mask_ex, film.mask_ey, film.mask_ez)):
             masks[c] |= np.asarray(m)
-            sigma[c] = sigma[c] + jnp.where(m, film.sigma_sheet, 0)
+            if film.sigma_sheet[c] is not None:
+                sigma[c] = sigma[c] + film.sigma_sheet[c]
     return WallOperator(mask_ex=jnp.asarray(masks[0]), mask_ey=jnp.asarray(masks[1]),
                         mask_ez=jnp.asarray(masks[2]), sigma_sheet=jnp.stack(sigma),
-                        wall_faces=faces, end_ex=ends[0], end_ey=ends[1], end_ez=ends[2])
+                        wall_faces=faces, footprint=None if film is None else film.footprint)
 
 
 def refuse_wall_and_f0_sheets(sim, lane):

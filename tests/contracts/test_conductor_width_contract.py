@@ -1,6 +1,6 @@
 """One conductor owner, stage-specific context, and the admitted width cells."""
 import ast
-from dataclasses import fields, replace
+from dataclasses import replace
 from pathlib import Path
 
 import numpy as np
@@ -31,12 +31,7 @@ def test_periodic_override_preserves_sheet_arrays():
             np.array(v, copy=True) for v in values)):
         final, _ = at_kernel(sim, root, lane='fwd_uniform', pec_edges=root.pec_edges,
                              sheet_operator=expected)
-    for field in fields(expected):
-        a, b = getattr(expected, field.name), getattr(final.sheet_operator, field.name)
-        if a is None:
-            assert b is None
-        else:
-            np.testing.assert_array_equal(a, b)
+    _assert_context_equal(final.sheet_operator, expected)
 
 
 def _monitor_fixture():
@@ -88,6 +83,13 @@ _RECORD_LANES = ['run_uniform', 'run_nonuniform', 'fwd_uniform', 'fwd_nonuniform
                  'msl_validator', 'current_moments']
 
 
+def _assert_strip_conductivity(ctx):
+    """On equal cells with both faces on nodes, only the two rim rows conduct half a cell."""
+    assert np.count_nonzero(ctx.mask_ex) == 30
+    sigma = np.asarray(ctx.sigma_sheet[0])[np.asarray(ctx.mask_ex)]
+    np.testing.assert_allclose(np.sort(sigma) * ETA0 * DX, [.5] * 10 + [1.] * 20, rtol=1e-6)
+
+
 @pytest.mark.parametrize('lane', _RECORD_LANES)
 @pytest.mark.parametrize('model', ['pec', 'dc', 'f0'])
 def test_record_and_context_cells(monkeypatch, lane, model):
@@ -105,8 +107,7 @@ def test_record_and_context_cells(monkeypatch, lane, model):
     root = rec.conductors
     ctx = root.sheet_context(root.pec_edges)
     if model == 'f0':
-        assert np.count_nonzero(ctx.mask_ex) == 30
-        assert np.count_nonzero(ctx.end_ex) == 10
+        _assert_strip_conductivity(ctx)
     else:
         assert ctx is None
     if lane in ('s_matrix_scan', 'waveguide_s_matrix', 'msl_validator', 'current_moments'):
@@ -124,8 +125,7 @@ def test_refused_cells_and_distributed_dc_record(lane, model):
         assert record.entities[0].axes[1].extent_m == pytest.approx((5.7 if model == 'pec' else 5)*DX, rel=1e-9)
         ctx = record.conductors.sheet_context(record.conductors.pec_edges)
         if model == 'f0':
-            assert np.count_nonzero(ctx.mask_ex) == 30
-            assert np.count_nonzero(ctx.end_ex) == 10
+            _assert_strip_conductivity(ctx)
         else:
             assert ctx is None
     else:
@@ -185,7 +185,9 @@ def test_monitor_reads_excluded_sheet_context_without_reassembly(monkeypatch):
     assert monitor is not None and len(seen) == 1
     ctx = seen[0]
     assert [np.count_nonzero(getattr(ctx, 'mask_e'+a)) for a in 'xy'] == [24, 24]
-    assert [np.count_nonzero(getattr(ctx, 'end_e'+a)) for a in 'xy'] == [8, 8]
+    for mask, sigma in zip((ctx.mask_ex, ctx.mask_ey), ctx.sigma_sheet[:2], strict=True):
+        values = np.asarray(sigma)[np.asarray(mask)]
+        np.testing.assert_allclose(np.sort(values) / values.max(), [.5] * 8 + [1.] * 16)
     for mask, hard in zip((ctx.mask_ex, ctx.mask_ey, ctx.mask_ez), root.pec_edges):
         assert not np.any(np.asarray(mask) & np.asarray(hard))
 
@@ -268,16 +270,10 @@ def test_graded_periodic_declaration_keeps_grid_axis_width(span):
 
 
 def _assert_context_equal(actual, expected):
-    if expected is None:
-        assert actual is None
-        return
-    assert actual is not None
-    for field in fields(expected):
-        left, right = getattr(actual, field.name), getattr(expected, field.name)
-        if right is None:
-            assert left is None
-        else:
-            np.testing.assert_array_equal(left, right)
+    import jax
+    assert jax.tree.structure(actual) == jax.tree.structure(expected)
+    for left, right in zip(jax.tree.leaves(actual), jax.tree.leaves(expected), strict=True):
+        np.testing.assert_array_equal(left, right)
 
 
 def _extractor_context_cell(monkeypatch, lane, model):

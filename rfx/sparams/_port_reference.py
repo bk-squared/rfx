@@ -172,19 +172,14 @@ def coax_two_port_line_waves(S, grid, eps_scale, z_tem, *, center_xy,
         if np.all(z_tem == z_tem[0]):
             return S, z_tem.copy()
         return S * (root[None, :, None] / root[:, None, None]), z_tem.copy()
-    from rfx.geometry.csg import Cylinder
-    span = 2.0 * float(np.sum(grid.cells(2)))
-    centre = (float(center_xy[0]), float(center_xy[1]), 0.0)
-    annulus = np.asarray(
-        Cylinder(center=centre, radius=float(outer_radius), height=span,
-                 axis="z").mask(grid)
-        & ~Cylinder(center=centre, radius=float(pin_radius), height=span,
-                    axis="z").mask(grid))
+    from rfx.model.coax_stamp import coax_cross_section
+    annulus = (coax_cross_section(grid, center_xy, outer_radius)
+               & ~coax_cross_section(grid, center_xy, pin_radius))
     scale = jnp.broadcast_to(jnp.asarray(eps_scale), grid.shape)
     z_line = []
     for i, zs in enumerate(ladders):
         zs = np.asarray(zs, dtype=int)
-        cells = scale[:, :, zs][annulus[:, :, zs]]
+        cells = scale[:, :, zs][annulus]
         concrete = _concrete(cells)
         if concrete is None:
             z_line.append(float(z_tem[i]) / jnp.sqrt(jnp.mean(cells)))

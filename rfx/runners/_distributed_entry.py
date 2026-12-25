@@ -62,9 +62,10 @@ def execute_distributed(self, *, plan, _solve_assembly, _diagnostics,
             from rfx.runners._admission import graded_lumped_default_s
             compute_s_params = any(pe.is_port and pe.extent is not None
                                    for pe in self._ports)
-            if not compute_s_params and graded_lumped_default_s(self):
+            if not compute_s_params:
+                compute_s_params = graded_lumped_default_s(self)
+            if compute_s_params and s_param_freqs is None:
                 from rfx.measurement.monitors import default_frequency_grid
-                compute_s_params = True
                 s_param_freqs = default_frequency_grid(self._freq_max, 50, host=True)
         else:
             compute_s_params = any(pe.is_port for pe in self._ports)
@@ -92,13 +93,15 @@ def execute_distributed(self, *, plan, _solve_assembly, _diagnostics,
             "probe records, call run() directly, or run on one device (omit devices=).")
     _dist_ports = [pe for pe in self._ports if pe.is_port]
     _single_wire = len(_dist_ports) == 1 and _dist_ports[0].extent is not None
+    graded_matrix = _graded and compute_s_params and len(_dist_ports) > 1
     if _graded or (compute_s_params and _single_wire):
         if _single_wire:
             path = f"{'graded' if _graded else 'uniform'} single-wire-port S-parameter"
             reason = "this lane reads S11 from the main run's wire-port record"
         else:
             path = "graded multi-device S-parameter"
-            reason = "this lane reads S-parameters from the main run's port record of length n_steps"
+            reason = ("each isolated port drive uses n_steps" if graded_matrix else
+                      "this lane reads S-parameters from the main run's port record of length n_steps")
         self._refuse_unsupported_run_kwargs(
             path, {"s_param_n_steps": self._s_param_n_steps_off_record(
                 s_param_n_steps, n_steps, until_decay)},
@@ -122,8 +125,9 @@ def execute_distributed(self, *, plan, _solve_assembly, _diagnostics,
     from rfx.runners._admission import admit_run_s_matrix
     admit_run_s_matrix(self, compute_s_params=compute_s_params,
                        conformal_pec=conformal_pec, distributed=True)
+    fields = [] if self._ntff is not None and not _forward_port_s11 else None
     if _graded:
-        if (compute_s_params is not False
+        if (not graded_matrix and compute_s_params is not False
                 and any(p.impedance > 0 for p in self._ports)):
             from rfx.runners._admission import require_isolated_s_drive
             require_isolated_s_drive(self, fields_only=True)
@@ -146,6 +150,7 @@ def execute_distributed(self, *, plan, _solve_assembly, _diagnostics,
             diagnostics=_diagnostics,
             s_param_freqs=s_param_freqs,
             compute_s_params=compute_s_params,
+            _matrix_main=graded_matrix,
         )
         _res = Result(
             settling_echo_bound=result['settling_echo_bound'],
@@ -166,6 +171,14 @@ def execute_distributed(self, *, plan, _solve_assembly, _diagnostics,
                 "ntff_data", "ntff_box", "current_moment_data", "current_moment_monitor",
                 "snapshots", "snapshot_axes")},
         )
+        if graded_matrix:
+            from rfx.probes.sparam_driver import compute_lumped_wire_s_matrix_via_scan
+            matrix, _, settling = compute_lumped_wire_s_matrix_via_scan(
+                self, _res.freqs, n_steps=n_steps, devices=devices,
+                skip_preflight=True, return_settling=True, _exchange_interval=exchange_interval,
+                _drive_fields=fields)
+            _res = _res._replace(s_params=matrix, settling_db=settling["db"],
+                                settling_witness=settling)
     else:
         from rfx.runners.distributed_v2 import run_distributed
         _res = run_distributed(
@@ -197,11 +210,17 @@ def execute_distributed(self, *, plan, _solve_assembly, _diagnostics,
             _s_params, _ = compute_lumped_wire_s_matrix_via_scan(
                 self, s_param_freqs, skip_preflight=True,
                 n_steps=s_param_n_steps if s_param_n_steps is not None else n_steps,
-                devices=devices,
+                devices=devices, _drive_fields=fields,
                 **({"_main_wire_record": True} if _single_wire else {}),
                 **({"_forward_port_s11": True} if _forward_port_s11 else {}),
             )
             _res = _res._replace(s_params=_s_params, freqs=np.asarray(s_param_freqs))
+    if fields is not None and _res.s_params is not None:
+        if not fields:
+            from rfx.measurement.drive_fields import main_drive_field
+            fields.append(main_drive_field(
+                self, _res, _res.ntff_data, _res.ntff_box, _res.dt, n_steps, _res.freqs))
+        _res = _res._replace(drive_fields=tuple(fields))
     _res = self._attach_run_settling_witness(
         _res, n_steps=n_steps, num_periods=num_periods, context=entry)
     import jax

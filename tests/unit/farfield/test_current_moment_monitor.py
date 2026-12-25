@@ -1257,8 +1257,8 @@ def _runner_mutations(kind):
         snap, acc, rlc = _SNAP_NU, _ACC_NU, _RLC_NU
         before_sources = [
             (acc, ""),
-            ("    attachments = {", "    def moved_current_moments(frame):\n"
-             + acc + "\n    attachments = {"),
+            ("    attachments: dict[HookPoint, tuple] = {", "    def moved_current_moments(frame):\n"
+             + acc + "\n    attachments: dict[HookPoint, tuple] = {"),
             ("    attachments[HookPoint.AFTER_SOURCES] = () if slab else (after_sources,)",
              "    attachments[HookPoint.AFTER_SOURCES] = () if slab else (after_sources,)\n"
              "    attachments[HookPoint.BEFORE_SOURCES] = (moved_current_moments,)"),

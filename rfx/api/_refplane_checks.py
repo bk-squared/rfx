@@ -1,6 +1,5 @@
 """Admission and geometry checks for wire reference planes."""
 import jax
-import jax.numpy as jnp
 
 from rfx.errors import RfxRefusal
 
@@ -32,7 +31,7 @@ def _refplane_conductor_mask(pec_mask, sheet_ctx, pec_sheets=()):
     cells of the PEC VOLUMES union the footprints of the SHEETS.  Neither
     an f0 sheet nor a PEC sheet contributes to ``pec_mask``
     or to ``materials.sigma``, so a bare ``pec_mask`` makes a sheet-traced transmission line look like an empty
-    cross-section.  ``sheet_ctx.sigma_sheet`` is ``> 0`` exactly on the f0
+    cross-section.  ``sheet_ctx.footprint`` marks the f0
     sheet cells; PEC sheets arrive as ``SheetSpec``s.
 
     Returns ``pec_mask`` unchanged when there is nothing to add, or when
@@ -45,13 +44,11 @@ def _refplane_conductor_mask(pec_mask, sheet_ctx, pec_sheets=()):
     masks = []
     if pec_mask is not None and is_tracer(pec_mask):
         return pec_mask
-    if sheet_ctx is not None:
-        sig = getattr(sheet_ctx, "sigma_sheet", None)
-        if sig is not None:
-            if is_tracer(sig):
-                return pec_mask
-            with jax.ensure_compile_time_eval():
-                masks.append(jnp.asarray(sig) > 0.0)
+    footprint = getattr(sheet_ctx, "footprint", None)
+    if footprint is not None:
+        if is_tracer(footprint):
+            return pec_mask
+        masks.append(footprint)
     for sp in (pec_sheets or ()):
         masks.append(sp.footprint)
     if not masks:

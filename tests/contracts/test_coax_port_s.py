@@ -116,8 +116,8 @@ def closure(side, sim, captured):
     cells = np.asarray(root.pec_cells)
     shell = next(e for e in root.stamped_entities if e.entity_id.endswith('/shell'))
     outer = float(shell.declared_radii_m[1])
-    x = (np.arange(grid.shape[0]) - grid.pad_x_lo) * grid.dx - .006
-    y = (np.arange(grid.shape[1]) - grid.pad_y_lo) * grid.dx - .006
+    x = (np.arange(grid.shape[0]) - grid.pad_x_lo + 0.5) * grid.dx - .006
+    y = (np.arange(grid.shape[1]) - grid.pad_y_lo + 0.5) * grid.dx - .006
     radius = np.hypot(x[:, None], y[None, :])
     high, low, disc_low = layout.plane_indices[0], grid.pad_z_lo, grid.pad_z_lo + 3
     seeds = np.argwhere((radius > port.pin_radius) & (radius <= port.outer_radius)
@@ -306,7 +306,7 @@ def _drawn_short(monkeypatch):
     from rfx.sources.coaxial_port import stamp_coaxial_short_plane
     from tests.contracts.test_coax_port_model_and_drive import Captured
     sim = scene()
-    disc = Cylinder(center=(.00625, .00625, .00175), radius=.003055,
+    disc = Cylinder(center=(.006, .006, .00175), radius=.003055,
                     height=.0005, axis='z')
     sim.add(disc, material='pec')
     port = sim._coaxial_ports[0]
