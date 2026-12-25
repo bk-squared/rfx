@@ -61,7 +61,7 @@ print(result.time_series.shape)
 {/* rfx-hello-world:end */}
 
 The model is a 20 mm vacuum cube with perfectly conducting (PEC) walls and 2 mm
-cells. Positions and dimensions are in metres. The waveform's centre frequency
+cells. Positions and dimensions are in metres. The waveform's `f0`
 is in hertz. With `amplitude_kind="current"`, the waveform amplitude is a current moment in A·m (a current times the length it flows along).
 
 `result.time_series` has shape `(120, 1)`: one row per time step, one column per
@@ -111,7 +111,7 @@ sim = Simulation(
 - `freq_max` sets the defaults that depend on frequency: the cell size when
   you give no `dx` (a twentieth of the free-space wavelength at `freq_max`),
   the run length when you give no `n_steps` (`num_periods` periods of
-  `freq_max`) and the centre frequency of the default pulse (`freq_max/2`).
+  `freq_max`) and the `f0` of the default pulse (`freq_max/2`).
   Preflight uses it to judge whether the mesh is fine enough. The time step
   follows from the cell size.
 - The CPML absorber is added **outside** the `domain` you give, so `domain`

@@ -1673,7 +1673,9 @@ class Simulation(
         n_freqs : int
             Number of frequency points when ``freqs`` is None.
         f0 : float or None
-            Source center frequency. Default: ``freq_max / 2``.
+            ``f0`` of the ``GaussianPulse`` (Hz), which sets its width; the
+            spectrum peaks at ``f0 * bandwidth / sqrt(2)``.
+            Default: ``freq_max / 2``.
         bandwidth : float
             Source fractional bandwidth. Default 0.5.
         amplitude : float
