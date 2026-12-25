@@ -70,9 +70,7 @@ def test_waveguide_two_run_normalization_is_refused_by_name():
         jax.jvp(lambda t: guide(t, True).s_params, (.3,), (1.,))
 
 
-@pytest.mark.parametrize("half_wavelengths", [
-    2.3, pytest.param(3., marks=pytest.mark.xfail(strict=True, reason="bk-squared/rfx#3759")),
-], ids=["ordinary", "orthogonal-probes"])
+@pytest.mark.parametrize("half_wavelengths", [2.3, 3.], ids=["ordinary", "orthogonal-probes"])
 def test_coaxial_wave_fit(half_wavelengths):
     """Exact voltages of a slightly lossy 50 ohm line that ends in 75 ohm, permittivity e."""
     z = 2 * MM * np.arange(1, 13)

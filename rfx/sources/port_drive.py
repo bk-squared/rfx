@@ -1,5 +1,7 @@
 """Stamped-load source-voltage drive for ports."""
 
+import dataclasses
+
 import jax
 import jax.numpy as jnp
 
@@ -22,6 +24,33 @@ def stamped_drive(port, cell):
             "load: the port's setup (setup_lumped_port / setup_wire_port / "
             "setup_msl_port) must stamp its conductance before its drive is "
             "built") from None
+
+
+def drive_samples(excitation, dt, n_steps, dtype):
+    """The port's open-circuit source voltage ``w(n dt)``, as the run applies it."""
+    with concrete_waveform_eval(excitation, dt):
+        times = jnp.arange(n_steps, dtype=jnp.promote_types(dtype, jnp.float32)) * dt
+        return jax.vmap(excitation)(times)
+
+
+@dataclasses.dataclass(frozen=True, eq=False)
+class DriveRecipe:
+    """What :func:`drive_samples` needs; plain fields, so a saved run can identify it.
+
+    The first ``n_warmup`` samples carry no reverse-mode derivative, like the
+    fields of those steps.
+    """
+
+    excitation: object
+    dt: object
+    n_steps: int
+    dtype: object
+    n_warmup: int = 0
+
+    def samples(self):
+        w = drive_samples(self.excitation, self.dt, self.n_steps, self.dtype)
+        n = self.n_warmup
+        return jnp.concatenate((jax.lax.stop_gradient(w[:n]), w[n:])) if n else w
 
 
 def port_drive_waveform(grid, cell, component, excitation, n_steps, materials,
@@ -52,9 +81,7 @@ def port_drive_waveform(grid, cell, component, excitation, n_steps, materials,
     if n_steps is None:
         samples = excitation(time)
     else:
-        with concrete_waveform_eval(excitation, grid.dt):
-            times = jnp.arange(n_steps, dtype=jnp.promote_types(dtype, jnp.float32)) * grid.dt
-            samples = jax.vmap(excitation)(times)
+        samples = drive_samples(excitation, grid.dt, n_steps, dtype)
     from rfx.model.host_assembly import assembly_device, coefficient_device
     from rfx.stepping.slab import place
     if assembly_device() is not None:

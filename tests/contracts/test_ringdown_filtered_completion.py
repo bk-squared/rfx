@@ -707,7 +707,7 @@ def test_filtered_status_reaches_reports(monkeypatch, probe, window, code):
 
     n, dt, bins = 120, .01, np.array([0.])
     grid = SimpleNamespace(dt=dt)
-    Meta = namedtuple('Meta', 'freqs accs')
+    Meta = namedtuple('Meta', 'freqs accs impedance excite source', defaults=(50., True, None))
     meta = Meta(bins, None)
     spec = SimpleNamespace(guard=.9, sv_rel=1e-7, unit_tol=1e-8, witness_tol=1e-4,
                            window_start=.5, split=.75, source_off_tol=1e-4,
@@ -746,7 +746,7 @@ def test_filtered_status_reaches_reports(monkeypatch, probe, window, code):
     monkeypatch.setattr(rd, 'report_context', lambda *args: ctx)
     monkeypatch.setattr(fc, 'report_context', lambda *args: ctx)
     monkeypatch.setattr(rd, '_port_vi', lambda lane, pm, unused, e, *h: (e[0], e[0], .5*e[0]))
-    monkeypatch.setattr(rd, '_assemble_core', lambda lane, pms, vp, ii, freqs, step: vp[0])
+    monkeypatch.setattr(rd, '_assemble_core', lambda lane, pms, vp, freqs, step: vp[0])
     monkeypatch.setattr(port_s, 'observed_port_s', lambda value, pairs: value)
     seen = []
 
@@ -814,7 +814,7 @@ def test_filtered_early_only_user_path(monkeypatch, probe, code):
 
     n, dt, bins = 120, .01, np.array([0.])
     grid = SimpleNamespace(dt=dt)
-    Meta = namedtuple('Meta', 'freqs accs')
+    Meta = namedtuple('Meta', 'freqs accs impedance excite source', defaults=(50., True, None))
     meta = Meta(bins, None)
     spec = SimpleNamespace(guard=.9, sv_rel=1e-7, unit_tol=1e-8, witness_tol=1e-4,
                            window_start=.5, split=.75, source_off_tol=1e-4,
@@ -855,7 +855,7 @@ def test_filtered_early_only_user_path(monkeypatch, probe, code):
     monkeypatch.setattr(rd, 'report_context', lambda *args: ctx)
     monkeypatch.setattr(fc, 'report_context', lambda *args: ctx)
     monkeypatch.setattr(rd, '_port_vi', lambda lane, pm, unused, e, *h: (e[0], e[0], .5*e[0]))
-    monkeypatch.setattr(rd, '_assemble_core', lambda lane, pms, vp, ii, freqs, step: vp[0])
+    monkeypatch.setattr(rd, '_assemble_core', lambda lane, pms, vp, freqs, step: vp[0])
     monkeypatch.setattr(port_s, 'observed_port_s', lambda value, pairs: value)
 
     def poles(identify, raw, k, step, freqs, *, guard=False):

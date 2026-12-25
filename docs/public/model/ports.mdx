@@ -217,8 +217,12 @@ Touchstone export.
   the highest frequency you care about. No current test measures the accuracy
   at that resolution; a mesh series decides it
   ([Is the mesh fine enough?](/rfx/check/mesh-convergence/)).
-- **Know the reference plane.** A one-cell port reads its voltage at the port
-  node and its current half a cell toward the line.
+- **Know the reference plane.** A lumped or wire port is a resistor of `impedance` ohm in series with its
+  source, across the port's gap. S11 is the reflection of everything else that
+  is connected to that gap, seen from the resistor. That includes the
+  capacitance of the port's own cells and any element drawn on the port's edge.
+  The cell's capacitance is of the order of the permittivity times the cell size
+  and falls as you refine.
 - **Refine where curved metal meets a port at a point.** An edge that touches
   the port tangentially, such as the bottom of an upright disc, meets it at one
   grid node. The port's current then crosses a contact one cell wide, which adds
@@ -312,8 +316,10 @@ trace under them.
 `add_lumped_rlc` puts a resistor, inductor, capacitor or RLC combination on
 one grid edge. It is **not a port**: it has no reference impedance. To measure
 the reflection it presents, drive the line with `add_port(...)` and put the RLC
-element on the line as the load, a cell or more from the port cell: on the port
-cell it sits in parallel with the source, and S11 does not see it.
+element on the line as the load. On the port's own edge it is counted too, in
+parallel with the port. Keep an inductor or a series combination a cell or more
+from a driven port: on its edge the fields are wrong
+([known limitation](https://github.com/bk-squared/rfx/issues/3697)).
 
 ```python
 sim.add_lumped_rlc((0.03, 0.02, 0.01), "ez", R=50.0, C=0.2e-12)
@@ -439,10 +445,11 @@ behind its source through its reference plane, must hold one homogeneous, isotro
 medium: an empty guide, or a fill that spans it wall to wall, whose cutoff,
 propagation constant and impedance the port then uses. Anything else there
 (a partial or lossy fill, metal, a sheet, a lumped element, a design region)
-is refused; start it beyond the reference plane. With `normalize="flux"` a loss
-before the probe plane, 10 cells inside the port by default, is reported as
-reflection: start a lossy device beyond that plane too, or set `probe_offset`
-equal to `ref_offset`.
+is refused; start it beyond the reference plane, and leave room for evanescent
+fields to decay before that plane. With `normalize="flux"` each port reads power
+and phase at the reference plane, so a loss anywhere beyond it counts as loss.
+`probe_offset` places only the second sample of a single port's through
+measurement.
 
 Compute the matrix with `guide.compute_waveguide_s_matrix(normalize=...)`.
 `waveform="differentiated_gaussian"` is refused on waveguide ports. The port

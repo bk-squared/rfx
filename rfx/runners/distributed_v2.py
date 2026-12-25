@@ -466,7 +466,15 @@ def run_distributed(sim, *, diagnostics=(), n_steps, devices=None, exchange_inte
     probes = []
     port_idx = -1
     wire_edges = None
-    port_entries, port_specs = [], []
+    port_entries, port_specs, port_sources = [], [], []
+
+    source_dtype = materials.eps_r.dtype
+
+    def port_source(driven, waveform):
+        from rfx.sources.port_drive import drive_samples
+        return (drive_samples(waveform, grid.dt, n_steps, source_dtype)
+                if driven and compute_s_params and preparation is None else None)
+
     msl_geometry_edges = conductors.pec_edges if sim._msl_ports else None
     from rfx.model.conductors import lumped_port_stage, publish_port_release
     for _port_index, pe in enumerate(sim._ports):
@@ -486,7 +494,9 @@ def run_distributed(sim, *, diagnostics=(), n_steps, devices=None, exchange_inte
                 **({"_terminal_preparation": preparation, "_terminal_owner": f"port[{_port_index}]"}
                    if preparation is not None else {}))
             conductors = lumped_port_stage(conductors, pe, f"port[{_port_index}]")
-            if _source_port_indices is None or port_idx in _source_port_indices:
+            driven = _source_port_indices is None or port_idx in _source_port_indices
+            port_sources.append(port_source(driven, pe.waveform))
+            if driven:
                 sources.defer(make_port_source, grid, lp, n_steps=n_steps)
         elif pe.impedance > 0.0 and pe.extent is not None:
             from rfx.sources.sources import wire_port_from_entry, setup_wire_port
@@ -506,7 +516,9 @@ def run_distributed(sim, *, diagnostics=(), n_steps, devices=None, exchange_inte
                                         radius_sim=sim, radius_port=f"port[{_port_index}]",
                 **({"_terminal_preparation": preparation, "_terminal_owner": f"port[{_port_index}]"}
                    if preparation is not None else {}))
-            if _source_port_indices is None or port_idx in _source_port_indices:
+            driven = _source_port_indices is None or port_idx in _source_port_indices
+            port_sources.append(port_source(driven, wp.excitation))
+            if driven:
                 sources.defer(make_wire_port_sources,
                               grid, wp, n_steps=n_steps, pec_edge_masks=wire_edges)
         elif pe.is_soft_source:
@@ -550,7 +562,7 @@ def run_distributed(sim, *, diagnostics=(), n_steps, devices=None, exchange_inte
     port_args = (grid, [port_entries[k] for k in order], [port_specs[k] for k in order],
                  CurlBoundary(_pec_faces_frozen, _pmc_faces_frozen, sim._periodic_flags()))
     port_freqs = s_param_freqs if compute_s_params else None
-    ports = UniformPortPlan(*port_args, jnp.float32, port_freqs)
+    ports = UniformPortPlan(*port_args, jnp.float32, port_freqs, [port_sources[k] for k in order])
     if sim._tfsf is not None or exchange_interval != 1:
         from rfx.materials.thin_conductor import refuse_f0_sheets
         refuse_f0_sheets(sim._thin_conductors, "uniform multi-device TF/SF step")

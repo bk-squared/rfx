@@ -61,6 +61,7 @@ def manufactured(monkeypatch):
     monkeypatch.setattr(ws, "_modal_net_power", lambda cfg: Scaled(np.full(4, 4. if float(cfg.v_ref_t[0]) == .5 else 1.), np.zeros(4, int)))
     monkeypatch.setattr(pec, "resolve_wall_faces", lambda *a: ((), ()))
     monkeypatch.setattr(measurement, "grid_flux_monitor", lambda *a, **kw: Record(
+        index=kw["index"],
         **{k: jnp.zeros(4, complex) for k in ("e1_dft", "e2_dft", "h1_dft", "h2_dft")}))
     monkeypatch.setattr(flux_weights, "scaled_flux", lambda mon: Scaled(
         mon.e1_dft, jnp.zeros(4, int)))
@@ -99,6 +100,34 @@ def test_matrix_assemblers(lane, manufactured):
                 zj = np.sqrt(1.25663706212e-6 / (8.8541878128e-12 * cfgs[j].medium.eps_r)) / np.sqrt(1-(cfgs[j].f_cutoff/f)**2)
                 expected *= np.sqrt(zj/zi)
             np.testing.assert_allclose(got[i, j, defined], expected, rtol=2e-6)
+
+
+def test_flux_transmission_excludes_power_dissipated_before_the_receiver(manufactured, monkeypatch):
+    """Four units enter, one reflects, one transmits, and two heat the load."""
+    import rfx.stepping.uniform_loop as loop
+
+    def run(grid, materials, n_steps, *, waveguide_ports, flux_monitors, **kw):
+        sign = 1 if waveguide_ports[0].src_amp else -1
+        if materials == "reference":
+            power = {2: 4., 5: 4., 7: 4.}
+        elif sign == 1:
+            power = {2: 3., 5: 1., 7: 1.}
+        else:
+            power = {2: 1., 5: 3., 7: 3.}
+        monitors = [m._replace(e1_dft=jnp.full(4, sign * power[m.index])) for m in flux_monitors]
+        cfgs = [c._replace(v_ref_t=jnp.full(4, -1. if c.src_amp else 1.)) for c in waveguide_ports]
+        return Record(waveguide_ports=cfgs, flux_monitors=monitors)
+
+    monkeypatch.setattr(loop, "run", run)
+    cfgs = [
+        record(4e9, x_index=1, ref_x=2, probe_x=5),
+        record(4e9, x_index=8, ref_x=7, probe_x=5, direction="-x"),
+    ]
+    got = ws.extract_waveguide_s_matrix_flux(
+        Record(shape=(10, 4, 4)), "device", "reference", cfgs, 4, cpml_axes="x",
+    )
+    expected = np.array([[-.5, .5], [.5, -.5]])
+    np.testing.assert_allclose(got, np.repeat(expected[:, :, None], 4, axis=2), atol=2e-6)
 
 
 @pytest.mark.parametrize("lane", ["pair", "s11", "s21", "overlap"])

@@ -68,9 +68,8 @@ by step, and checks that the rebuilt series, accumulated the way the run
 accumulates them, reproduce the run's own accumulators to within
 ``W0_REL_BAR`` of each array's peak (W0; the same differences in ULPs are
 reported as information). It then completes the spectra and assembles the
-S-matrix with the lane's own assembly (the graded lane's
-``rfx.nonuniform._assemble_nu_result``, the uniform lane's
-``rfx.probes.probes.driven_port_reflection``). When W0, W1 or the pole
+S-matrix with the assembly the run itself uses
+(``rfx.measurement.port_s.port_s_from_record``). When W0, W1 or the pole
 identification fails, the run is returned as it is, uncompleted, with the
 failed check in ``Result.ringdown.report`` and a warning.
 Main-completion memory refusals raise :class:`IdentificationMemoryRefused`.
@@ -1260,9 +1259,7 @@ class RingdownRun:
                 rel[f"port{p}/{name}"] = _relative_at_peak(a, b)
         freqs32 = pms[0].freqs
         S_run = np.asarray(result.s_params)
-        S_check = _assemble(self.lane, pms, [pm.accs[2] for pm in pms],
-                            [pm.accs[1] for pm in pms], freqs32, dt,
-                            v_mid=[pm.accs[0] for pm in pms])
+        S_check = _assemble(self.lane, pms, [pm.accs[2] for pm in pms], freqs32, dt)
         for j in range(S_run.shape[0]):
             for k in [p for p, pm in enumerate(pms) if pm.excite]:
                 ulps[f"S[{j},{k}]"] = _ulps(S_check[j, k], S_run[j, k])
@@ -2293,6 +2290,8 @@ class RingdownForward(RingdownRun):
                 else np.asarray(result.freqs, dtype=np.float64))
         ctx = report_context(self, result, bins)
         cells = tuple(getattr(result.grid, store) for _axis, store in ctx.traced_axes)
+        from rfx.ringdown._forward_context import drive_sources
+        sources = drive_sources(meta for meta, _ in (result.wire_port_sparams or ()))
         status_fail = jnp.asarray([rj.STATUS_PRECONDITION, rj.STATUS_PRECONDITION],
                                   dtype=jnp.int32)
         try:
@@ -2311,7 +2310,7 @@ class RingdownForward(RingdownRun):
                                          jnp.full(2, -1, jnp.int32), jnp.zeros(2, jnp.int32), ctx,
                                          poles=pole_nan, poles_long=pole_nan,
                                          pole_mask=empty_mask, pole_mask_long=empty_mask,
-                                         cells=cells)
+                                         cells=cells, sources=sources)
         pms = [pm._replace(accs=None) for pm in pms]
         host_pms = pms
         if self.lane == "graded":
@@ -2357,18 +2356,17 @@ class RingdownForward(RingdownRun):
             return _identify_completion_poles(
                 Yw, dt, 0, Yw.shape[0], n_record=n_record, **_identify_kwargs(spec, ref_hz))
 
+        from rfx.measurement.dft import phase
+        stamp = phase(0, f_bins, dt, 'E', dtype=cdt) / dt
         half = jnp.asarray(np.asarray(half_step_current_phase(f_bins, dt))
                            .astype(np.complex128), dtype=cdt)
 
         def to_s(spectra):
-            vp = [spectra[:, 2 * p].astype(acc_dtype) for p in range(len(pms))]
-            ii = [(spectra[:, 2 * p + 1] * half).astype(acc_dtype) for p in range(len(pms))]
-            return _assemble_core(lane, pms, vp, ii, pms[0].freqs, dt)
+            vp = [(spectra[:, 2 * p] * stamp).astype(acc_dtype) for p in range(len(pms))]
+            return _assemble_core(lane, pms, vp, pms[0].freqs, dt)
 
         from rfx.measurement.ringdown_tail_jax import plain_dft
         plain = plain_dft(Y, dt, f_bins)
-        from rfx.measurement.dft import phase
-        stamp = phase(0, f_bins, dt, 'E', dtype=cdt) / dt
         worst = []
         for p in range(len(pms)):
             for ours, theirs in ((plain[:, 2 * p] * stamp, accs[p][3]),
@@ -2412,7 +2410,7 @@ class RingdownForward(RingdownRun):
                                      jnp.stack(pole_counts), jnp.asarray(pole_budgets), _DerivativeReportContext(ctx),
                                      poles=poles[0], poles_long=poles[1],
                                      pole_mask=masks[0], pole_mask_long=masks[1],
-                                     cells=cells, echo_index=result.settling_echo_bound,
+                                     cells=cells, sources=sources, echo_index=result.settling_echo_bound,
                                      coefficient_records=rj._WindowRecords(records, jnp.stack(derivative_status)))._with_window_digests(digests)
 
 

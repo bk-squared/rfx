@@ -96,6 +96,31 @@ def test_replay_accepts_positive_out_current_convention():
     np.testing.assert_allclose(replayed.s_params, production, rtol=1e-12, atol=1e-12)
 
 
+def test_power_wave_dump_replays_through_the_file(tmp_path):
+    """A gap voltage and a source voltage give S = 2c V/W sqrt(Rj/Ri) - delta, with no use of the current."""
+    freqs, z0, production, _, currents = _synthetic_two_port_dump()
+    dt = 2e-12
+    average = np.cos(np.pi * freqs * dt)
+    drives = np.stack([np.exp(1j * freqs / 1e9), 2 * np.exp(-1j * freqs / 2e9)])
+    root = np.sqrt(z0)
+    delta = np.eye(2)[:, :, None]
+    voltages = np.einsum('ijf,i,j,jf->jif', production + delta, root, 1 / root, drives / (2 * average))
+    fields = dict(freqs=freqs, port_impedances=z0, diagonal_frame='power_wave',
+                  drive_source_voltages=drives, dt_s=dt)
+    direct = replay_smatrix_from_vi_dump(voltages, currents, **fields)
+    np.testing.assert_allclose(direct.s_params, production, rtol=1e-12, atol=1e-12)
+    np.testing.assert_array_equal(
+        replay_smatrix_from_vi_dump(voltages, 0 * currents, **fields).s_params, direct.s_params)
+    path = tmp_path / 'dump.npz'
+    save_port_vi_dump_npz(path, voltages=voltages, currents=currents, freqs=freqs, port_impedances=z0,
+                          drive_source_voltages=drives,
+                          metadata={'diagonal_frame': 'power_wave', 'dt_s': dt})
+    loaded = replay_smatrix_from_port_vi_dump(load_port_vi_dump_npz(path))
+    np.testing.assert_allclose(loaded.s_params, production, rtol=1e-12, atol=1e-12)
+    with pytest.raises(ValueError, match='power_wave dump needs'):
+        replay_smatrix_from_vi_dump(voltages, currents, **{**fields, 'drive_source_voltages': None})
+
+
 def test_a_dump_written_before_the_driven_diagonal_still_replays():
     """A lumped dump from the old extractor replays to its own recorded S.
 

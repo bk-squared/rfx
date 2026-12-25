@@ -274,6 +274,11 @@ def _forward_from_materials(
             _drive_waveform = GaussianPulse(
                 f0=self._freq_max / 2, bandwidth=0.8)
 
+        _drive_source = None
+        if _drive_this_port and _s11_freqs_arr is not None and preparation is None:
+            from rfx.sources.port_drive import drive_samples
+            _drive_source = drive_samples(_drive_waveform, grid.dt, n_steps, materials.eps_r.dtype)
+
         if pe.extent is not None:
             axis_map = {"ex": 0, "ey": 1, "ez": 2}
             axis = axis_map[pe.component]
@@ -308,7 +313,8 @@ def _forward_from_materials(
                               if _l]
             conductors, pec_mask_local, pec_edge_masks_local = _conductors.forward_port_stage(conductors, _wp_live_cells, pe.component, f"port[{_port_index}]", port_kind="wire", release_edges=False)
             register_wire(port_record_specs, wire_port_sparam_specs, pe.component,
-                          wp_cells, wp_live_flags, _s11_freqs_arr, pe.impedance, _drive_this_port, _port_index)
+                          wp_cells, wp_live_flags, _s11_freqs_arr, pe.impedance, _drive_this_port, _port_index,
+                          _drive_source)
             if (pe.reference_plane_cells is not None
                     and _s11_freqs_arr is not None
                     and _sparam_drive_idx is not None
@@ -380,7 +386,7 @@ def _forward_from_materials(
         idx = _grid_metric.field_index(grid, pe.position, pe.component)
         conductors, pec_mask_local, pec_edge_masks_local = _conductors.forward_lumped_port_stage(conductors, pe, f"port[{_port_index}]")
         register_lumped(port_record_specs, lumped_port_sparam_specs, pe.component,
-                        idx, _s11_freqs_arr, pe.impedance, _drive_this_port, _port_index)
+                        idx, _s11_freqs_arr, pe.impedance, _drive_this_port, _port_index, _drive_source)
 
     if self._msl_ports:
         from rfx.sources.msl_port import (
@@ -700,7 +706,8 @@ def _forward_from_materials(
         from rfx.measurement import port_s_from_record
         metas, channels = zip(*pairs)
         s_params_out = port_s_from_record(
-            channels, metas, wire_mode=pairs is result.wire_port_sparams)
+            channels, metas, wire_mode=pairs is result.wire_port_sparams,
+            dt=getattr(result, "dt", grid.dt))
         freqs_out = metas[0].freqs
 
     if s_params_out is not None and (

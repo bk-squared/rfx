@@ -203,7 +203,7 @@ def execute_from_materials(
         eps_override=eps_override, sigma_override=sigma_override, pec_mask_override=pec_mask_override,
         pec_occupancy_override=pec_occupancy_override, debye_spec=debye_spec, lorentz_spec=lorentz_spec, n_steps=n_steps, lane=lane,
         gather=gather_final_state, diagnostics=diagnostics, s_param_freqs=s_param_freqs, mesh=mesh,
-        compute_s_params=compute_s_params)
+        compute_s_params=compute_s_params, n_warmup=n_warmup)
     if _matrix_main and not _drive_scan:
         for spec in port_specs:
             spec["record_s"] = False

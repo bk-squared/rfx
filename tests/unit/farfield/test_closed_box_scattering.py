@@ -228,7 +228,7 @@ def test_a_component_without_launch_weight_is_read_at_x0(m):
     assert np.max(abs(np.angle(near * partner / ex ** 2))) < 1e-4
 
 
-@pytest.mark.parametrize('reason', ['source', 'closed_box', 'ntff', 'placement', 'graded', 'refinement',
+@pytest.mark.parametrize('reason', ['source', 'second', 'closed_box', 'ntff', 'placement', 'graded', 'refinement',
                                     '2d', 'multi-device', 'kerr', 'node', 'inside', 'frequency', 'zero', 'nonfinite'])
 def test_scattering_refuses_unsupported_requests_by_name(reason):
     sim, x0 = scene(body=False)
@@ -237,11 +237,13 @@ def test_scattering_refuses_unsupported_requests_by_name(reason):
     box = NTFFBox.from_grid(grid, i_lo=3, i_hi=13, j_lo=3, j_hi=13, k_lo=3, k_hi=13, freqs=jnp.array([FREQ]))
     result = SimpleNamespace(grid=grid, ntff_box=box, ntff_data=init_ntff_data(box), time_series=jnp.empty((STEPS, 0)))
     kwargs = {}
-    match = {'source': 'TF/SF', 'closed_box': 'closed_box', 'ntff': 'NTFF', 'placement': 'NTFF',
+    match = {'source': 'TF/SF', 'second': 'second source',
+             'closed_box': 'closed_box', 'ntff': 'NTFF', 'placement': 'NTFF',
              'graded': 'graded', 'refinement': 'refinement', '2d': '2-D', 'multi-device': 'multi-device', 'kerr': 'Kerr',
              'node': 'primal grid node', 'inside': 'strictly inside', 'frequency': 'NTFF bin',
              'zero': 'incident spectrum', 'nonfinite': 'incident spectrum'}[reason]
     if reason == 'source': sim._tfsf = None
+    elif reason == 'second': sim.add_source(x0, 'ez')
     elif reason == 'closed_box': sim._tfsf = replace(sim._tfsf, closed_box=False)
     elif reason == 'ntff': result.ntff_box = None
     elif reason == 'placement': result.ntff_box = box._replace(i_lo=7)

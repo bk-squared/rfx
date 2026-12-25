@@ -626,5 +626,5 @@ def test_ringdown_request_uses_shared_graded_result():
     pms = [SimpleNamespace(meta=meta, owner=SimpleNamespace(kind=record.kind))
            for (meta, _), record in zip(pairs, result.sparam_time_records)]
     actual = _assemble_core('graded', pms, [a[3] for _, a in pairs],
-        [a[1] for _, a in pairs], BINS, result.grid.dt, v_mid=[a[0] for _, a in pairs])
+        BINS, result.grid.dt)
     assert measure(result.s_params, actual)['bit_equal']

@@ -872,7 +872,7 @@ def run_until_decay(
     final_wire_sparams, final_lumped_sparams = pack_port_records(
         ('wire',) * len(wire_sparam_meta) + ('lumped',) * len(lumped_sparam_meta),
         carry.get("wire_sparam_accs", ()) + carry.get("lumped_sparam_accs", ()),
-        wire_sparam_meta + lumped_sparam_meta)
+        wire_sparam_meta + lumped_sparam_meta, n_steps=actual_steps)
 
     final_flux_monitors = None
     if use_flux_monitors:

@@ -618,21 +618,15 @@ def minimize_s11_at_freq_wave_decomp(
     target_freq: float,
     port_idx: int = 0,
 ) -> Callable:
-    """Single-frequency |S11|² objective via V/I wave decomposition.
+    """Single-frequency |S11|² objective.
 
     Reads ``result.s_params`` populated by
     ``Simulation.forward(port_s11_freqs=...)`` (which uses the
     JIT-integrated lumped port DFT path) and returns ``|S11(f)|²`` at the
-    nearest stored frequency.  The wave decomposition
-
-        a = (V_port + Z0·I) / (2·√Z0)    # incident at the driven port
-        b = (V_port - Z0·I) / (2·√Z0)    # outgoing at the receive port
-        S11 = b / a
-
-    is exact: there is no source-pulse-vs-reflection separability
-    assumption, so it works for short-round-trip antennas (DRA,
-    thin-substrate patches) where the legacy
-    the removed time-gating objective was biased.
+    nearest stored frequency.  S11 comes from the port's gap voltage and
+    its source voltage (``rfx.measurement.port_waves``), with no time
+    gating, so it also works where the echo overlaps the pulse (DRA,
+    thin-substrate patches).
 
     Parameters
     ----------

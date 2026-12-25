@@ -83,7 +83,8 @@ def run_prepared(setup, layout, mesh, invariants, carry, waves, advance, *,
     from rfx.measurement.port_s import assemble_graded_ports_result
     final = sum_partials(final, mesh, mesh_ranks(mesh))
     port_result = assemble_graded_ports_result(final.get('wire_sparams'),
-        setup.step_fn_inv.context.wp_meta, final.get('sparam_time_records', ()), setup.step_fn_inv)
+        setup.step_fn_inv.context.wp_meta, final.get('sparam_time_records', ()), setup.step_fn_inv,
+        dt=setup.step_fn_inv.context.dt)
     measurements = (slab_records.assemble(final['records'],
         multi_process=any(d.process_index != jax.process_index() for d in mesh.devices.flat))
         if 'records' in final else {})

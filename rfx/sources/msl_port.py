@@ -37,7 +37,7 @@ import numpy as np
 from rfx.sources._laplace import _solve_laplace_2d
 from rfx.sources.msl_current import msl_loop_current as msl_loop_current
 from rfx.sources.msl_half_strip import msl_half_strip, msl_solved_width
-from rfx.sources.msl_half_strip import msl_half_widths as msl_half_widths
+from rfx.sources.msl_half_strip import msl_node_widths as msl_node_widths
 
 from rfx.core.yee import EPS_0, MU_0
 from rfx.sources.sources import stamp_lumped_sigma as _stamp_lumped_sigma

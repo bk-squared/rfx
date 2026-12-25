@@ -185,9 +185,11 @@ to get the series circuit.
 update, but it is not a reflection-referenced port: it fixes no reference
 impedance, so it gives no Z0-referenced S11. To measure what a load
 does to a line, drive with `add_port(..., impedance=Z0)` and place the
-`add_lumped_rlc` element **a cell or more away from the port cell**, as the
-example above does (it has no line, so it shows only the placement). An element on the port cell sits in parallel with the source,
-and S11 does not see it.
+`add_lumped_rlc` element on the line, as the
+example above does (it has no line, so it shows only the placement). An element on the port's own edge is
+counted in S11, in parallel with the port. Keep an inductor or a series
+combination a cell or more from a driven port: on its edge the fields are wrong
+([known limitation](https://github.com/bk-squared/rfx/issues/3697)).
 
 For gradients with respect to R, L or C, pass
 `forward(rlc_values_override={index: {"R": R, "L": L, "C": C}})` on the
@@ -499,8 +501,10 @@ print(np.abs(refl.s11))
   measures the accuracy at that resolution; a mesh series decides it
   ([Is the mesh fine enough?](/rfx/check/mesh-convergence/)). Coax: at least 4 cells across the annulus. Microstrip: at least 4 cells
   through the substrate (preflight warns below that).
-- **Port reference plane.** A one-cell lumped or wire port reads V at its node
-  and I half a cell toward the line.
+- **Port reference plane.** A lumped or wire port is a resistor of `impedance` ohm in series with its
+  source, across the port's gap. S11 is the reflection of everything else that
+  is connected to that gap, seen from the resistor. That includes the
+  capacitance of the port's own cells and any element drawn on the port's edge.
 - **End lines at their ports, not in the CPML.** CPML terminates a guided
   line much less well than a plane wave. Let the ports terminate the line.
 - **Coax results from before the three-axis absorber** (`cpml_axes="z"`, now

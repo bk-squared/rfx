@@ -21,5 +21,6 @@ def pack_port_result(result):
         return result
     metas, channels = zip(*pairs)
     return result._replace(
-        s_params=port_s_from_record(channels, metas, wire_mode=pairs is result.wire_port_sparams),
+        s_params=port_s_from_record(channels, metas, wire_mode=pairs is result.wire_port_sparams,
+                                    dt=result.dt),
         freqs=metas[0].freqs, sparam_read_ids=read_ids(result.sparam_time_records))

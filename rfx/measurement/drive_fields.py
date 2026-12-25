@@ -50,17 +50,13 @@ class DriveField(NamedTuple):
 
 def drive_field(*, port_id, column, ntff_data, ntff_box, dt, n_steps, freqs,
                 pair, wire, step_start=0):
-    """Read the post-injection gap and oriented current on their own Yee clocks."""
+    """Express the driven port's own source voltage as its incident wave."""
+    from rfx.measurement.port_waves import incident_wave, port_metadata
     meta, channels = pair
-    if hasattr(meta, "impedance"):
-        impedance, driven = meta.impedance, meta.excite
-    else:
-        impedance, driven = meta[4], meta[7]
-    if not driven:
+    if not port_metadata(meta)[1]:
         raise ValueError(f"NTFF drive {port_id} has no driven port record")
-    z = jnp.asarray(impedance)
-    voltage, current = channels[3 if wire else 0], channels[1]
-    a = (voltage + z * current) / (2 * jnp.sqrt(z))
+    dtype = jnp.asarray(channels[3 if wire else 0]).dtype
+    a = incident_wave(meta, freqs, dt, dtype)
     return DriveField(port_id, column, NTFFData(*ntff_data[:6]), ntff_box, dt,
                       n_steps, step_start, freqs, a)
 

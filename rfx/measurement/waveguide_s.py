@@ -757,21 +757,13 @@ def extract_waveguide_s_matrix_flux(
     Each reference retains the declared guide medium, which need not be
     vacuum. Without per-port materials, every drive uses ``ref_materials``.
 
-    NOT passive-by-construction (verified, compact 3-port T-junction):
-    the per-port straight-guide reference is NECESSARY but NOT SUFFICIENT — it
-    fixes |S11| (1.86→0.49, physical) and roughly halves the blow-up (max|S|
-    9.8→3.9), yet does NOT achieve passivity on a compact junction (residual
-    max|S|≈3.9, per-drive energy sum 2-6×). Additional multi-port de-embedding
-    (probe-plane placement, higher-order-mode filtering, larger port-to-junction
-    separation) is still required. See the skipped ``test_api.py`` T-junction
-    reciprocity test.
+    A matched reference alone cannot guarantee a passive compact junction.
+    Leave room for evanescent modes to decay before the measurement section.
 
-    For each driven port ``i``:
-
-      1. Reference run (empty guide, port ``i`` driven) → incident
-         Poynting flux ``P_inc`` at the driven port probe plane.
-      2. Device run (port ``i`` driven) → Poynting flux at every port
-         probe plane.
+    Both runs sample Poynting flux at each port's measured modal reference
+    (ref_x). The reference run supplies incident power at the driven port.
+    The device run supplies net power at the driven and receiving ports.
+    The auxiliary probe can lie beyond a load and miss its dissipation.
 
     Magnitudes are assembled from power ratios::
 
@@ -801,8 +793,7 @@ def extract_waveguide_s_matrix_flux(
     from rfx.stepping.uniform_loop import run as run_simulation
     from rfx.measurement.flux_weights import scaled_flux
     from rfx.measurement import grid_flux_monitor
-
-    _AXIS_IDX = {"x": 0, "y": 1, "z": 2}
+    from rfx.measurement.waveguide_planes import waveguide_flux_aperture
 
     template_cfgs = tuple(port_cfgs)
     warn_power_waves(template_cfgs)
@@ -828,13 +819,8 @@ def extract_waveguide_s_matrix_flux(
         from rfx.boundaries.pec import resolve_wall_faces
         monitors = [
             grid_flux_monitor(
-                grid, axis=_AXIS_IDX[cfg.normal_axis],
-                index=cfg.probe_x,
-                freqs=freqs,
-                dft_total_steps=n_steps,
-                periodic=periodic,
-                lo1=cfg.u_lo, hi1=cfg.u_hi,
-                lo2=cfg.v_lo, hi2=cfg.v_hi,
+                grid, freqs=freqs, dft_total_steps=n_steps, periodic=periodic,
+                **waveguide_flux_aperture(cfg),
                 pmc_faces=resolve_wall_faces(grid, periodic or (False, False, False))[1],
             )
             for cfg in template_cfgs

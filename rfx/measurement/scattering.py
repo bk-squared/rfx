@@ -77,6 +77,13 @@ def scattering_response(
     if sim._mode != "3d" or grid.is_2d:
         raise RfxUnsupported("scattering_response refuses 2-D mode")
     from rfx.runners._admission import DETECTORS
+    from rfx._declarations import drive_groups
+    others = [name.strip("_") for name, entries in drive_groups(sim) if entries and name != "_tfsf"]
+    if others:
+        raise RfxUnsupported(
+            "scattering_response refuses a second source beside the plane wave (declared: " + ", ".join(others) + "): "
+            "the far field holds the field of both, and only the plane wave's part belongs to F. Repeat the solve with "
+            "the plane wave alone")
     if DETECTORS[("_materials", "kerr")](sim):
         raise RfxUnsupported("scattering_response refuses a Kerr χ³ material: F is linear scattering")
     for leaf in jax.tree_util.tree_leaves(result.ntff_data):

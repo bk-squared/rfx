@@ -10,6 +10,17 @@ if TYPE_CHECKING:
     from rfx.ringdown import RingdownReport
 
 
+def drive_sources(metas):
+    """Each port's source voltage per step: the arrays a result carries as children."""
+    from rfx.measurement.port_waves import port_metadata
+    return tuple(port_metadata(meta)[2] for meta in metas)
+
+
+def _with_sources(metas, sources):
+    return tuple(meta._replace(source=source) if hasattr(meta, "impedance") else (*meta[:15], source)
+                 for meta, source in zip(metas, sources, strict=True))
+
+
 def report_context(plan, result, bins):
     """End the plan's ownership of the realized traced mesh.
 
@@ -22,7 +33,8 @@ def report_context(plan, result, bins):
     traced. The caller passes the live arrays ``getattr(result.grid, store)``
     of those axes to the result as the child ``cells``; after the transform
     they are the realized widths of that design step, and the report
-    rebuilds the realized grid and metas from them.
+    rebuilds the realized grid and metas from them. The metas are kept without
+    their source voltages, which are the result's child ``sources``.
 
     ``host_nominal_grid`` supplies the nominal positions and widths only; the
     inverse metrics of each traced axis are rebuilt here from those widths,
@@ -33,6 +45,7 @@ def report_context(plan, result, bins):
 
     grid = result.grid
     metas = tuple(meta for meta, _ in (result.wire_port_sparams or ()))
+    metas = _with_sources(metas, (None,) * len(metas))
     traced_axes: tuple[tuple[str, str], ...] = ()
     ports: tuple[dict, ...] = ()
     meta_traced = None
@@ -168,6 +181,7 @@ class _ForwardReportContext:
         if plan.probe_mode:
             from rfx.ringdown._probe_channels import forward_probe_report
             return forward_probe_report(SimpleNamespace(plan=plan, grid=grid, step=self.step), res)
+        metas = _with_sources(metas, res._sources)
         s_plain = np.asarray(res._s_plain)
         if plan.lane == "uniform":
             s_plain = s_plain.reshape(1, 1, -1).astype(np.complex64)

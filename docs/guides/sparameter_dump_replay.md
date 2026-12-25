@@ -22,6 +22,7 @@ Use `rfx.PortDumpMetadata` plus `save_port_vi_dump_npz(...)` to write a compact
 | `production_smatrix` | recommended | Production output to compare against, shape `(n_ports, n_ports, n_freqs)` |
 | `reference_plane_offsets_m` | optional | Per-port raw-plane to reported-reference-plane offset |
 | `propagation_constants` | optional | Per-port/frequency propagation constants used for reference-plane shifts |
+| `drive_source_voltages` | with `diagonal_frame="power_wave"` | Source voltage W of each drive in the sign of `voltages`, shape `(n_driven, n_freqs)` |
 
 The S-matrix convention is always:
 
@@ -31,8 +32,24 @@ S[receiver_port, driven_port, frequency_index]
 
 ## Lumped/wire replay formula
 
-The independent replay uses the power-wave split, role-selected per port to
-match the production lumped decomposer (issue #308):
+rfx's lumped and wire S-matrix is formed from the voltage over each port's
+whole gap and the source voltage of the driven port. A dump of it records
+`diagonal_frame="power_wave"`, `drive_source_voltages` and `dt_s`:
+
+```text
+c = cos(pi f dt_s)
+S[i, j, f] = 2 c (V_i / W_j) sqrt(Z_j / Z_i) - delta_ij
+```
+
+`dump.voltages` and `drive_source_voltages` carry the same sign, so the
+convention drops out. The loop currents stay in the dump and are not read:
+they leave out the port cell's displacement current and the current of an
+element on the port's edge.
+
+## Frames of older dumps
+
+A dump written before that frame existed replays as it was recorded, with the
+power-wave split on V and I, role-selected per port (issue #308):
 
 ```text
 a      = (V + Z0 I) / (2 sqrt(Z0))     # incident, at the driven port
@@ -50,10 +67,10 @@ is pinned empirically by the DC falsifier on the canonical 2-port thru
 ### The driven diagonal, and `diagonal_frame`
 
 The `b/a` above is the standard reflection for a pair that really is (voltage
-into the DUT, current into the DUT). rfx's own LUMPED dump is not quite that
+into the DUT, current into the DUT). rfx's own older LUMPED dump is not quite that
 pair: it stores `-V_fdtd` as its into-DUT voltage, which is right at a passive
-receive port and inconsistent at the driven one. Since 2026-09-21 a driven
-lumped port's production diagonal is the terminal reflection
+receive port and inconsistent at the driven one. From 2026-09-21 until the
+power-wave frame a driven lumped port's production diagonal was the terminal reflection
 
 ```text
 S[driven, driven, f] = (V_fdtd - Z0 I) / (V_fdtd + Z0 I)    with V_fdtd = -V

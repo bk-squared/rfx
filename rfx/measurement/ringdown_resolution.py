@@ -189,3 +189,19 @@ def growth_log_bound(rate, edge, z, H, dt, offset, c, denominator):
     bound = log_dt + start + log_sum + log_c - log_den
     scale = (abs(log_dt) + np.abs(start) + np.abs(log_sum) + np.abs(log_c) + np.abs(log_den))
     return bound + np.where(np.isfinite(scale), 4 * np.finfo(float).eps * scale, 0.)
+
+
+def entries_with_ended_columns(reader, bins, dt, spectra, aligned_tails, sigma):
+    """The reader's entries, after its ``sources`` have entered the three column tables.
+
+    A source ended inside the record, so its column has a spectrum but no tail and no rounding floor.
+    """
+    from rfx.measurement.dft import host_stamp
+
+    for name, raw in reader.get('sources', {}).items():
+        kind, factor = reader['sampling'][name]
+        spectra[name] = factor * host_stamp(bins, dt, (kind,))[:, 0] * plain_dft(np.asarray(raw), dt, bins)
+        aligned_tails[name] = (np.zeros(bins.size, complex),) * 2
+        sigma[name] = 0.
+    entries = reader['entries']
+    return entries(bins, dt) if callable(entries) else entries

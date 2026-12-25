@@ -122,9 +122,9 @@ This limitation was measured on Linux. macOS, Windows and GPU backends were not 
 
 Tracker: #1373
 
-Graded `run()` and `forward(port_s11_freqs=...)` use the uniform lumped wave
-decomposition for all-lumped records, with at most one driven port, and for
-equal bins and step counts return the same driven S column and lumped spectra. `run()` with no
+Graded `run()` and `forward(port_s11_freqs=...)` form S with the power waves of
+the uniform mesh, with at most one driven port, and for equal bins and step
+counts return the same driven S column and lumped spectra. `run()` with no
 S argument forms lumped S on the 50 default bins, as on a uniform mesh, when the
 ports are all lumped with exactly one driven port and no plain source or 0-ohm
 port, periodic axes included; with a plain source or 0-ohm port it warns and returns
@@ -137,10 +137,7 @@ port in turn, so a passive port still gets its S column.
 with every port passive, refuse an explicit S request or warn and return no S
 for a default request; the per-port V, I and V_ref spectra stay in
 `lumped_port_sparams` / `wire_port_sparams` through `run(compute_s_params=False)`.
-Records containing
-any wire port, including mixed wire/lumped records, retain the wire
-decomposition and the wire default: the remaining exception to one wave
-definition per port kind. On one device `run()` and `forward()` form this S
+On one device `run()` and `forward()` form this S
 for periodic declarations too.
 
 ### A passive lumped port on a graded mesh split across devices
@@ -637,17 +634,6 @@ A `jax.jit`-traced ε or μr on several devices, or on a backend without host ca
 
 ## Ports and extraction
 
-### A finite coax reflection can have an incorrect automatic derivative.
-
-Tracker: #3491
-
-The traced coax voltage fit uses complex `arccosh` to determine the propagation constant.
-On CPU with JAX 0.10.2 and x64 enabled, a complex recurrence input with a negative real part
-can give the opposite derivative sign for this operation. Rounding near the imaginary axis
-can move a bin into the affected region. The reflection itself can still look correct.
-Before using a coax reflection gradient for optimization, check the fit derivative on the
-same plane voltages against an independent derivative. Exclude bins whose derivatives disagree.
-
 ### The staircased coax line can be 40–44 ohm for a drawn 48.6-ohm line.
 
 Tracker: #1958
@@ -751,17 +737,14 @@ the arms: a thick bar in place of a thin wire settles too, but to the impedance 
 example). A result with filament arms belongs to its cell size. A drift that remains with solid arms has another
 cause, such as the number of cells per wavelength.
 
-### S11 of a wire port depends on which way the antenna is drawn when its gap has an even number of cells.
+### 1 − |S11|² of a wire port with a long gap is more than the power fed into the structure.
 
 Tracker: #3730
 
-S11 uses the voltage of the whole gap and the current at one cell, for an even count the upper one of the two middle
-cells. A wire with a gap of 4 mm and unequal arms, turned end for end, reads S11 up to 0.03 apart on cells of 1 mm
-(1.7 degrees, 0.3 dB) and up to 0.015 apart on cells of 0.5 mm. Fields and fed power are the same. With an odd number
-of cells the difference is gone. In a long gap, with an odd number too, 1 − |S11|² is more than the power fed into the
-structure: 4 to 6 % more where the gap is 0.15 wavelengths long and 16 to 24 % at 0.3. Give the gap an odd number of
-cells on every mesh of a series (halving the cell makes it even), keep it short against the wavelength, and read the
-fed power from `port_power`.
+S11 refers to the voltage of the whole gap. Where the field changes along the gap, the resistors in its cells also
+take power among themselves, and 1 − |S11|² counts it. For a 15 mm gap in a 39 mm wire the excess was 0.2 to 5 % from
+3 to 14 GHz on cells of 1/3 mm, up to 8 % on 0.6 mm and up to 14 % on 1 mm. Read the fed power from `port_power`, and
+keep the gap short against the wavelength.
 
 ### Wire reference planes read a wrong voltage when a conductor lies at the lower end of the port's gap.
 
@@ -803,25 +786,6 @@ error. For a strongly reflecting load run once more with a clearly different `re
 complex S11, not its magnitude. Planes at 14 and 28 mm moved the affected frequency from 3.0 to 3.9 GHz. The jump in
 phase moves with the planes, the right phase does not: where the two runs differ, do not use the one whose phase jumps
 there.
-
-### A resistor, capacitor or inductor on the edge of a lumped port is missing from that port's S-parameters.
-
-Tracker: #3733
-
-S11 of the port, and the transmission from or into it, come back as if the element were not there: a 50 ohm resistor
-on the edge of a 50 ohm port still reads |S11| = 1 where the port is matched. With one port no message says so. The
-fields in the model are right: the element takes its power there. Put the element at least one cell from the port,
-between the same two conductors; there it is counted.
-
-### S21 and S12 between unlike lumped or wire ports differ on a reciprocal structure.
-
-Tracker: #3720
-
-It happens between single-edge ports of different impedance across a narrow gap, by up to 0.8 dB and 18 degrees in one
-example, and between wire ports whose gaps have different lengths, by 1.2 dB. The wave that arrives at the port that
-is not driven is taken as zero, and it is not when the gap has a noticeable capacitance or several cells. Do not read
-a direction from such a pair. Equal ports hide the difference and do not make the values exact. Read the power that a
-port takes from `port_power`.
 
 ### `compute_mixed_s_matrix` with two microstrip ports counts the echo of the second line as reflection.
 
@@ -922,17 +886,6 @@ run again. In another closed box (same coax, resonance at 4.76 GHz) 2.3.1 read |
 read a narrow resonance of a closed structure, run the same model without loss and check that |S11| is 1. An antenna
 radiates, so check the same port and mesh on a closed lossless box instead. S11 of a coax port on a fine mesh from 2.3.0
 or earlier must be computed again.
-
-### `coaxial_tem_reference_plane_vi_from_cartesian_plane` can lose the field samples on the conductors.
-
-Tracker: #3745
-
-Rounding decides whether the nodes on the two conductor surfaces count for the voltage, so the same line reads another
-voltage when it is moved by one cell. A perfect match read |S11| of up to 0.24 on 0.5 mm cells and up to 0.11 on 0.25
-mm. Pass `radial_positions_m`, the distances of the nodes from the inner to the outer conductor, both included: a
-match then read 0.007 and 0.001. `extract_coaxial_plane_vi_from_dft` has the same fault and does not take that
-argument. Call the first function with the same field planes instead, with `current_sign=-1` for a port on the top
-face: without it S11 comes out as 1/S11. The coaxial port calculators are not affected.
 
 ### `compute_coaxial_line_reflection` with `feed_impedance` alone also changes the matched load at the far end.
 
@@ -1215,18 +1168,6 @@ Tracker: none — accepted limitation (warns at default: tests/unit/autodiff/tes
 (a) On the stored thru at the default first-probe distance of 5h (h is substrate thickness), the peak of C=|S11|²+|S21|² rises from 1.0202 to 1.0222 to 1.0243 as cell size decreases from 50.8 to 42.33 to 36.29 µm; the band minimum falls, and changes in solved strip width and physical CPML thickness prevent a fixed-geometry convergence claim.
 (b) Provisional, on one wider-clearance fixture and one 50.8 µm mesh: placing both first V/I probes at 12h or 16h keeps C within 0.3% of one at all 81 frequencies from 20 to 40 GHz.
 (c) For current calculations, set n_probe_offset so the first V/I plane is at least 12 substrate heights from each feed, and check |S11|²+|S21|² against one on a lossless line; this first-column check does not establish full-network passivity.
-
-### `normalize="flux"` counts a loss in front of a waveguide port's power probe as reflection.
-
-Tracker: #3734
-
-With single-mode ports, `compute_waveguide_s_matrix(normalize="flux")` reads the power at the probe plane, by default
-10 cells inside the port, and the phase at 3 cells. Power lost between the two is added to |S11| and is missing from
-the transmission into that port. An absorber in front of a metal plate that takes 92 to 99 % of the power reads as a
-perfect mirror, and no message names the loss. A long lossy filling reads |S11| 0.461 to 0.495 instead of 0.143 to
-0.185. It is not enough that the device starts beyond the reference plane. Give both offsets the same value on every
-port, for example `ref_offset=4, probe_offset=4`, and start the device at least 5 cells from the port, or keep the
-first `probe_offset` cells free of loss and of side openings. `reference_plane=` does not move the power reading.
 
 ### With `normalize="flux"` a waveguide S11 has no slope at an exact match.
 
@@ -1669,14 +1610,6 @@ time. rfx warns when the pulse level at f_c is above −60 dB of its level at f0
 (`rfx/api/__init__.py`, `Simulation.add_tfsf_source`); the warning names the angle,
 bandwidth, f_c and level. Narrow the bandwidth, or taper the tail of the time series
 before the DFT.
-
-### `scattering_response` counts the field of a second source as scattering.
-
-Tracker: #3739
-
-It divides the whole far field by the incident plane wave. With an `add_source` in the same run the result depends on
-the strength of the plane wave: an empty box read -51.9 dBsm, and -57.9 dBsm with twice the plane wave, where the
-plane wave alone gives -157. Run the plane wave alone for a cross-section.
 
 ### In single precision `topology_optimize` loses a small conductivity beside a large one, and small densities.
 

@@ -38,11 +38,11 @@ def _before_step(*args, **kwargs):
 
 
 def test_low_level_all_passive_record_refuses():
-    spec = SimpleNamespace(impedance=50., excite=False)
+    spec = SimpleNamespace(impedance=50., excite=False, source=None)
     for wire in (False, True):
         channels = [(jnp.ones(3, dtype=jnp.complex64),) * (5 if wire else 3)]
         with pytest.raises(ValueError, match=REFUSAL):
-            port_s_from_record(channels, [spec], wire_mode=wire)
+            port_s_from_record(channels, [spec], wire_mode=wire, dt=1e-12)
 
 
 def test_plain_source_refused_before_stepping(monkeypatch):

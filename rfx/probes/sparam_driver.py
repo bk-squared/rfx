@@ -8,11 +8,9 @@ loops in ``rfx.probes.probes`` (``extract_s_matrix`` /
 
 It drives one sparam-eligible port at a time via the
 ``_sparam_drive_idx`` / ``_return_raw_port_sparams`` hook on
-``_forward_from_materials``, collects the all-port ``(v_dft, i_dft)``
-accumulators, and feeds them to the *shared* pure wave decomposers
-(``decompose_lumped_s_matrix`` / ``decompose_wire_s_matrix`` in
-``rfx.probes.probes``) — the same decomposition the eager path now uses, so
-the driver and the eager extractor agree by construction.
+``_forward_from_materials``, collects the all-port gap-voltage accumulators
+and the drive's own source voltage, and forms S with the power waves every
+entry shares (``rfx.measurement.port_waves``).
 
 Stage 1 is a PURE ADD: nothing here reroutes ``forward()`` / ``run()``; the
 eager loops are untouched (their removal is Stage 3).
@@ -34,8 +32,6 @@ import jax.numpy as jnp
 from rfx.probes.probes import (
     PortVIReplayBundle,
     WirePortVIReplayBundle,
-    decompose_lumped_s_matrix,
-    decompose_wire_s_matrix,
 )
 
 
@@ -73,7 +69,7 @@ def compute_lumped_wire_s_matrix_via_scan(
     """Full lumped/wire N-port S-matrix via the production scan.
 
     Drives each sparam-eligible lumped/wire port in turn through the
-    production JIT scan, then applies the shared pure decomposers. The
+    production JIT scan, then forms the shared power waves. The
     record-end reader classifies each port record as wire or lumped from its
     metadata, because the uniform mixed scan can hold lumped specs in the wire
     list.
@@ -266,6 +262,8 @@ def compute_lumped_wire_s_matrix_via_scan(
     if devices is not None and wire_mode:
         del _pec_edge_masks
 
+    source_all = np.zeros((n_ports, n_freqs), dtype=np.complex128)
+    average = None
     v_all = np.zeros((n_ports, n_ports, n_freqs), dtype=np.complex128)
     i_all = np.zeros((n_ports, n_ports, n_freqs), dtype=np.complex128)
     vp_all = (np.zeros((n_ports, n_ports, n_freqs), dtype=np.complex128)
@@ -366,6 +364,11 @@ def compute_lumped_wire_s_matrix_via_scan(
                 ntff_data=raw["ntff_data"], ntff_box=raw["ntff_box"], dt=raw["dt"],
                 n_steps=n_steps, freqs=accs[j][0].freqs, pair=accs[j], wire=wire_mode))
 
+        from rfx.measurement.port_waves import mid_step_average, source_spectrum
+        drive_spec, drive_channels = accs[j]
+        source_all[j] = np.asarray(source_spectrum(
+            drive_spec.source, drive_spec.freqs, raw["dt"], jnp.asarray(drive_channels[0]).dtype))
+        average = mid_step_average(drive_spec.freqs, raw["dt"])
         result_dtype = np.result_type(
             accs[0][1][0].dtype if sim._precision == "float64" else np.complex64,
             np.complex64)
@@ -442,18 +445,10 @@ def compute_lumped_wire_s_matrix_via_scan(
                 **worst[1], "db": worst[0], "per_drive": [d for _, d in settling_runs]}
         return _forward_columns(np.asarray(out, dtype=result_dtype)), freqs
 
+    from rfx.measurement.port_waves import power_wave_matrix
+    S = np.asarray(power_wave_matrix(vp_all if wire_mode else v_all, source_all, z0, average),
+                   dtype=result_dtype)
     if wire_mode:
-        if _main_wire_record:
-            from rfx.probes.probes import driven_port_reflection
-            S = np.asarray(driven_port_reflection(
-                jnp.asarray(vp_all[0, 0]), jnp.asarray(i_all[0, 0]), z0[0]),
-                dtype=result_dtype)[None, None, :]
-        else:
-            S = np.asarray(
-                decompose_wire_s_matrix(v_all, i_all, z0, port_cell_counts,
-                                        v_port=vp_all, v_ref=vref_all),
-                dtype=result_dtype,
-            )
         if return_vi_dump:
             return WirePortVIReplayBundle(
                 s_params=S,
@@ -466,12 +461,10 @@ def compute_lumped_wire_s_matrix_via_scan(
                 driven_port_indices=tuple(range(n_ports)),
                 raw_port_voltages_fdt=vp_all,
                 raw_drive_ref_voltages_fdt=vref_all,
+                drive_source_voltages=source_all,
+                dt=float(raw["dt"]),
             )
     else:
-        S = np.asarray(
-            decompose_lumped_s_matrix(v_all, i_all, z0, v_ref=vref_all),
-            dtype=result_dtype,
-        )
         if return_vi_dump:
             return PortVIReplayBundle(
                 s_params=S,
@@ -481,6 +474,8 @@ def compute_lumped_wire_s_matrix_via_scan(
                 port_impedances=z0,
                 port_names=tuple(f"port_{idx}" for idx in range(n_ports)),
                 driven_port_indices=tuple(range(n_ports)),
+                drive_source_voltages=-source_all,
+                dt=float(raw["dt"]),
             )
 
     if return_refplane_diagnostics:

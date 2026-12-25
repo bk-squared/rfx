@@ -17,7 +17,7 @@ from rfx.model.terminal_readback import refuse_terminal_source_preparation
 def assemble(sim, grid, materials, conductors, cells, sheets, wires, *,
              eps_override, sigma_override, pec_mask_override, pec_occupancy_override, debye_spec,
              lorentz_spec, n_steps, lane, gather, diagnostics, s_param_freqs, mesh,
-             compute_s_params=False):
+             compute_s_params=False, n_warmup=0):
     """Apply overrides, stamp loads, release edges, then resolve ordered drives."""
     from rfx.api._source_semantics import needs_scale
     from rfx.model.source_coefficients import make_current_source, current_source_samples, current_source_volume
@@ -67,7 +67,7 @@ def assemble(sim, grid, materials, conductors, cells, sheets, wires, *,
     ports = assemble_graded_ports(sim, grid, materials, materials, conductors,
         pec_edge_masks=conductors.pec_edges, sizing_n=n_steps,
         lane='fwd_nonuniform' if lane == 'fwd_distributed_nu' else 'run_nonuniform',
-        s_param_freqs=s_param_freqs, msl=True, msl_drawn_eps=drawn_eps)
+        s_param_freqs=s_param_freqs, msl=True, msl_drawn_eps=drawn_eps, n_warmup=n_warmup)
     materials, conductors = ports.materials, ports.conductors
     from rfx.model.materials import with_sheet_law
     sheet = conductors.sheet_context(conductors.pec_edges)

@@ -142,7 +142,9 @@ def compute_waveguide_s_matrix(
 
         ``"flux"`` — hybrid power-flux extraction.  Magnitude from
         Poynting-vector DFT (|S|² = P_flux / P_inc), phase from
-        modal V/I.  Corrects both the Z_TE impedance-mismatch error
+        modal V/I. Both use the section at ref_offset. The reporting
+        shift changes phase after sampling. The auxiliary probe_offset
+        plane does not set the matrix power. Corrects the Z_TE impedance-mismatch error
         in S11 and the round-trip dispersion error in the
         ``normalize=True`` diagonal formula.  Costs 2 × N_ports
         FDTD runs (same as ``normalize=True``).  On the
@@ -227,18 +229,20 @@ def compute_waveguide_s_matrix(
 
         **Far-port discipline (required for a physical S-matrix).** This
         plumbing is NECESSARY but NOT SUFFICIENT. A physical junction
-        S-matrix additionally requires: (1) each port's probe plane placed
+        S-matrix additionally requires: (1) each port's measured reference plane placed
         >= 5 evanescent decay lengths of the next higher mode away from the
         junction; (2) at least 8 graded
         absorber cells on each port's propagation axis; (3) a converged mesh. On far-port geometry (arms 90/90/70 mm,
-        48 mm CPML, dx 1.0/0.667 mm) the matched-reference flux path reaches
+        48 mm CPML, dx 1.0/0.667 mm) the earlier probe-plane reader gave
         passivity 1.006/1.002, reciprocity 0.001, mesh-convergence 0.0297
         and 0.087 vs MEEP (r2000, cross-device). With compact port-to-junction
-        clearance, matched straight-guide references are not sufficient:
-        the matrix stays non-passive.
-        ``tests/unit/sparams/test_waveguide_port_reference_sims.py::test_port_reference_sims_compact_junction_necessary_not_sufficient``
-        asserts ``max|S| > 1.05`` and requires the passivity warning to fire.
-        The in-method probe-clearance and absorber-depth advisories warn
+        clearance a power balance near 1 does not show that S is accurate.
+        Near and above the cutoff of the next mode of an arm the single-mode
+        matrix of a compact junction does not balance, and a short record
+        makes it worse.
+        ``tests/unit/sparams/test_waveguide_port_reference_sims.py::test_compact_junction_balances_power_with_matched_references``
+        checks the balance below that cutoff.
+        The in-method reference clearance and absorber-depth advisories warn
         when the far-port discipline is not met.
 
         The absorber half of that discipline is checked on every uniform

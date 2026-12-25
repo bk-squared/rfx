@@ -251,8 +251,8 @@ resolution; a mesh series decides it
 ([Is the mesh fine enough?](/rfx/check/mesh-convergence/)). A wire port also needs
 its radius (`add_port(..., radius=a)`, at most 0.2 of the transverse cell);
 without it, preflight warns that S changes with every mesh refinement and
-does not converge. A one-cell port reads its
-voltage at its node and its current half a cell toward the line.
+does not converge. S11 is the reflection seen from the port's resistor: the
+capacitance of the port's own cells belongs to the structure.
 
 ### Completing a record that was cut short
 

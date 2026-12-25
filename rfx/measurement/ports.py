@@ -147,7 +147,7 @@ def msl_owner(grid, *, port_id, direction, voltage_indices, span, trace_planes,
     The transverse current frame uses the right-handed orders ``(y, z)`` about +x and ``(z, x)`` about +y.
     On a magnetic wall the contour is that of the whole strip, as in ``msl_loop_current``.
     """
-    from rfx.sources.msl_port import msl_half_widths
+    from rfx.sources.msl_port import msl_node_widths
     from rfx.model.graded_admission import refuse_window_cells
     for a in range(3):
         refuse_window_cells(grid, a, slice(None), "waveguide ports MSL owner")
@@ -174,13 +174,13 @@ def msl_owner(grid, *, port_id, direction, voltage_indices, span, trace_planes,
         for comp, fixed_axis, fixed, varying_axis, start, stop, s in (
                 (a, b, blo-1, a, alo, ahi, 1), (a, b, bhi, a, alo, ahi, -1),
                 (b, a, ahi, b, blo, bhi, 1), (b, a, alo-1, b, blo, bhi, -1)):
-            lengths = cells[comp][start:stop+1]
+            lengths = msl_node_widths(cells[comp], start, stop)
             if half is not None and fixed_axis == width:
                 if fixed == (span['w_lo'] - 1 if half == 'lo' else span['w_hi']):
                     continue
                 lengths = 2.0 * lengths
             elif half is not None:
-                lengths = msl_half_widths(cells[comp], start, stop, half)
+                lengths = msl_node_widths(cells[comp], start, stop, half)
             for q, length in zip(range(start, stop+1), lengths):
                 idx = [0, 0, 0]
                 idx[prop], idx[fixed_axis], idx[varying_axis] = int(p), fixed, q

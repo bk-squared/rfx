@@ -1018,13 +1018,13 @@ def _warn_junction_probe_clearance(
     grid, cfgs, device_sigma, ref_sigmas, freqs, *,
     device_pec_edges=None, ref_pec_edges=None,
 ):
-    """Advisory: probe-plane clearance from a junction (pure NumPy, no FDTD).
+    """Check modal reference clearance from a junction (pure NumPy, no FDTD).
 
     For each driven port, the junction is where the device materials differ
     from that port's straight-guide reference. We reduce the ``sigma`` and
     componentwise realized PEC edge differences over the two transverse axes
     to a 1-D profile along the port normal axis, find the nearest difference
-    to the port's probe plane, and compare that clearance to evanescent decay
+    to the measured modal reference, and compare its distance to evanescent decay
     lengths of the next higher mode (TE20, cutoff ``fc2 = C0 / a``).
     ``alpha = 2*pi*sqrt(fc2^2 -
     f^2)/C0`` is evaluated at the band-CENTRE frequency — the validated
@@ -1064,8 +1064,8 @@ def _warn_junction_probe_clearance(
         differing = np.nonzero(diff_profile)[0]
         if differing.size == 0:
             continue
-        probe = int(cfg.probe_x)
-        clearance_m = min(node_distance(grid, ax, probe, int(node))
+        plane = int(cfg.ref_x)
+        clearance_m = min(node_distance(grid, ax, plane, int(node))
                           for node in differing)
         alpha = 2.0 * np.pi * np.sqrt(max(fc2 ** 2 - f_cen ** 2, 0.0)) / _C0_SPARAMS
         if alpha <= 0.0:
@@ -1075,14 +1075,14 @@ def _warn_junction_probe_clearance(
         if clearance_m < minimum_m:
             warnings.warn(PreflightWarning(
                 f"port_reference_sims: port index {i} ({cfg.normal_axis}-normal) "
-                f"probe plane is only {clearance_m * 1e3:.1f} mm from the "
+                f"measured reference plane is only {clearance_m * 1e3:.1f} mm from the "
                 f"junction — below {minimum_m * 1e3:.1f} mm (3 mid-band "
                 f"evanescent decay lengths of the next higher mode, the floor "
                 f"of the validated far-port envelope); recommend "
                 f">= {recommended_m * 1e3:.1f} mm (5 decay lengths). Compact "
                 f"port-to-junction clearance can leave the matrix non-passive "
                 f"even with matched straight-guide references — move "
-                f"the probe plane farther from the junction.",
+                f"the port and its measured section farther from the junction.",
                 code="port_junction_probe_clearance",
                 loc=f"port:{i}", source="_warn_junction_probe_clearance",
             ),

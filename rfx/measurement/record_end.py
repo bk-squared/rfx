@@ -555,8 +555,8 @@ def _plane_reach(axis, coordinate):
 
 from dataclasses import dataclass
 from typing import Callable, NamedTuple
-from rfx.measurement.ringdown_resolution import (_group_growing_poles, _group_undamped_poles, in_window_shares, pole_classes,
-                                                  undamped_rows)
+from rfx.measurement.ringdown_resolution import (_group_growing_poles, _group_undamped_poles, entries_with_ended_columns,
+                                                  in_window_shares, pole_classes, undamped_rows)
 
 _ROUNDING_ONLY_EPS_MULTIPLE = 2e4
 _ROUNDING_TAIL_EPS_MULTIPLE = 2.4e3
@@ -1016,6 +1016,9 @@ def record_end_error(records, dt, source_end, freqs, *, identification: Identifi
     operand maps column names to weights. Identification and its channel
     diagnostics retain the original denominators, independently of the reader.
     Returned tails use the whole-record plain DFT origin, including exp(-iwNdt).
+    ``reader['sources']`` are known columns that ended inside the record: they
+    enter the operands without a tail or a rounding floor. ``entries`` may be a
+    function of (freqs, dt).
     A reader aligns each tail with the shared host physical-clock stamp,
     preserving the host record's double precision without another E/H phase
     formula or a float32 conversion at a ratio's null.
@@ -1064,7 +1067,7 @@ def _record_end_attempt(records, dt, source_end, freqs, *, identification, freq_
     if reader.get('reason'):
         return result._replace(status='undetermined', db=float('nan'), reason=reader['reason'])
     if (is_tracer(freqs) or is_tracer(dt) or dt is None
-            or any(is_tracer(raw) for _, raw in records)):
+            or any(is_tracer(raw) for _, raw in (*records, *reader.get('sources', {}).items()))):
         return result
     bins = np.asarray(freqs, dtype=float).reshape(-1)
     if not bins.size or not windows:
@@ -1091,17 +1094,17 @@ def _record_end_attempt(records, dt, source_end, freqs, *, identification, freq_
         stamp = factor * host_stamp(bins, dt, (kind,))[:, 0]
         spectra[name] = stamp * plain_dft(y, dt, bins)
         residual[name] = abs(stamp) * screen.amount.get(name, 0.)
-        pair = tails.get(name, (np.zeros(bins.size, complex),) * 2)
-        aligned_tails[name] = tuple(stamp * t for t in pair)
+        aligned_tails[name] = tuple(stamp * t for t in tails.get(name, (np.zeros(bins.size, complex),) * 2))
         eps = np.finfo(y.real.dtype).eps
         nw = len(y) - windows[len(y)][0]
         sigma[name] = factor * _ROUNDING_TAIL_EPS_MULTIPLE * eps * largest[groups[name]] * dt * np.sqrt(nw)
+    known = reader.get('sources', {})
     errors, second_errors, kappas, floors, statuses = {}, {}, {}, {}, {}
     drive = np.asarray(result.drive_share_per_bin)
     if not drive.size:
         drive = np.zeros(bins.size)
     reasons = []
-    for entry, operands in reader['entries'].items():
+    for entry, operands in entries_with_ended_columns(reader, bins, dt, spectra, aligned_tails, sigma).items():
         error, other, kappa, floor = (np.zeros(bins.size) for _ in range(4))
         extra: dict[str, np.ndarray] = {}
         for weights in operands:
@@ -1135,7 +1138,7 @@ def _record_end_attempt(records, dt, source_end, freqs, *, identification, freq_
         else:
             status = 'fail' if np.any(error > 1e-2) else 'pass'
         if all(np.all(columns[name] == 0) for name, weight in operands[0].items()
-               if np.any(np.asarray(weight) != 0)):
+               if name not in known and np.any(np.asarray(weight) != 0)):
             entry_reason = ('no field recorded at the receiving port over the whole record; '
                             'the record cannot tell an isolated port from a wave that has not arrived')
         if entry_reason:
@@ -1157,5 +1160,5 @@ def _record_end_attempt(records, dt, source_end, freqs, *, identification, freq_
         record_end_floor_per_bin=np.maximum.reduce(list(floors.values())),
         record_end_error_per_entry=errors, status_per_entry=statuses,
         record_end_error_second_per_entry=second_errors,
-        tails_per_channel={k: v[0] for k, v in aligned_tails.items()},
-        second_tails_per_channel={k: v[1] for k, v in aligned_tails.items()})
+        tails_per_channel={k: v[0] for k, v in aligned_tails.items() if k not in known},
+        second_tails_per_channel={k: v[1] for k, v in aligned_tails.items() if k not in known})

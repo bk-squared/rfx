@@ -329,6 +329,14 @@ def run_uniform(
         from rfx.runners._admission import refuse_plain_sources_s_matrix
         compute_s_params = refuse_plain_sources_s_matrix(
             sim, main_record=True, implicit=True)
+    from rfx.sources.port_drive import drive_samples
+
+    source_dtype = materials.eps_r.dtype
+
+    def port_source(waveform):
+        return (drive_samples(waveform, grid.dt, sizing_n, source_dtype)
+                if preparation is None else None)
+
     lumped_sparam_specs = []
     if lumped_ports and (compute_s_params is None or compute_s_params or passive_diagnostic):
         from rfx.measurement import register_lumped, default_frequency_grid
@@ -338,7 +346,8 @@ def run_uniform(
             if kind == 'lumped':
                 pe = sim._ports[port_id]
                 register_lumped([], lumped_sparam_specs, component, mid,
-                                sp_freqs, pe.impedance, pe.excite, port_id)
+                                sp_freqs, pe.impedance, pe.excite, port_id,
+                                port_source(pe.waveform) if pe.excite else None)
 
     wire_sparam_specs = []
     if wire_ports and (compute_s_params is None or compute_s_params or passive_diagnostic):
@@ -355,6 +364,7 @@ def run_uniform(
                 impedance=wp.impedance,
                 live_cells=live_cells,
                 excite=wp_excite,
+                source=port_source(wp.excitation) if wp_excite else None,
             ))
 
     if getattr(sim, "_msl_ports", None):

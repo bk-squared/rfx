@@ -148,7 +148,7 @@ read only what `forward()` provides:
 |---|---|---|
 | `minimize_reflected_energy(port_probe_idx=0, late_fraction=0.5)` | probe time series | late-time energy / early-time energy at the port probe (an S11 proxy) |
 | `maximize_transmitted_energy(output_probe_idx=-1)` | probe time series | negated energy at an output probe (an S21 proxy) |
-| `minimize_s11_at_freq_wave_decomp(target_freq, port_idx=0)` | `forward(port_s11_freqs=...)` | exact \|S11\|² of a lumped port from its V/I waves |
+| `minimize_s11_at_freq_wave_decomp(target_freq, port_idx=0)` | `forward(port_s11_freqs=...)` | \|S11\|² of a lumped port, as in `s_params` |
 | `maximize_directivity(theta_target, phi_target)` | NTFF box data | directivity toward one direction |
 
 `minimize_s11_at_freq_wave_decomp` lives in `rfx.optimize_objectives`. Pass
@@ -307,10 +307,11 @@ Scalar component values enter the gradient through `rlc_values_override`, keyed
 by the 0-based order of the `add_lumped_rlc` calls. Keys you leave out keep the
 registered value. This works on the uniform, single-device `forward()` path.
 
-**Put the element one cell away from the port, not on the port cell.** A port
-reads S11 from the voltage and current at its own cell. An element inside that
-cell is in parallel with the source, not in the network the port measures, so
-S11 barely sees it and its gradient is numerical noise.
+**Put an inductor or a series element at least one cell away from the port.** On
+the edge of a driven port its fields are wrong
+([known limitation](https://github.com/bk-squared/rfx/issues/3697)), and so are
+S11 and the gradient. A lone resistor or capacitor may stand on the port's edge.
+S11 counts it in parallel with the port.
 
 ```python
 dx = 1.5e-3

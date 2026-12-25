@@ -1912,6 +1912,8 @@
         "diagonal_frame",
         "reference_plane_offsets_m",
         "propagation_constants",
+        "drive_source_voltages",
+        "dt_s",
         "source"
       ]
     },
@@ -2188,7 +2190,8 @@
         "driven_port_indices",
         "production_smatrix",
         "reference_plane_offsets_m",
-        "propagation_constants"
+        "propagation_constants",
+        "drive_source_voltages"
       ]
     },
     "save_screenshot": {

@@ -218,6 +218,77 @@ def test_coaxial_tem_reference_plane_cartesian_adapter_recovers_tem_fields():
     np.testing.assert_allclose(s11, gamma, rtol=2e-3, atol=2e-3)
 
 
+def _tem_plane(x, y, inner, outer):
+    """E (V/m) and H of a 1 V wave in an air line, zero inside the two conductors."""
+    import numpy as np
+
+    r2 = x[:, None] ** 2 + y[None, :] ** 2
+    inside = (r2 > inner**2 * (1 - 1e-9)) & (r2 < outer**2 * (1 + 1e-9))
+    e = np.where(inside, 1.0 / np.maximum(r2, 1e-30) / np.log(outer / inner), 0.0)
+    return e * x[:, None], e * y[None, :]
+
+
+@pytest.mark.parametrize("cells", [2, 4])
+def test_cartesian_plane_vi_keeps_the_samples_on_the_conductors_at_every_place(cells):
+    import numpy as np
+
+    eta, inner, outer, d = 376.730313668, 1e-3, 4e-3, 1e-3 / cells
+    half = 5 * cells
+    voltages, matches = [], []
+    for shift in range(20):
+        middle = half + 1 + shift
+        axis = np.arange(middle + half + 1) * d
+        y = np.arange(-half, half + 1) * d
+        eu, ev = _tem_plane((np.arange(axis.size) - middle) * d, y, inner, outer)
+        got = coaxial_tem_reference_plane_vi_from_cartesian_plane(
+            axis, y, eu, ev, -ev / eta, eu / eta, center_u_m=axis[middle], center_v_m=0.0,
+            inner_radius=inner, outer_radius=outer, eps_r=1.0)
+        assert got.radial_positions_m.size == 3 * cells + 1
+        voltages.append(abs(got.vi.voltage))
+        matches.append(abs(coaxial_tem_reference_plane_s11(
+            got.vi.voltage, got.vi.current, eta * np.log(outer / inner) / (2 * np.pi))))
+    assert np.ptp(voltages) < 1e-9
+    assert max(matches) < {2: 1e-2, 4: 2e-3}[cells]
+
+
+def test_cartesian_plane_vi_covers_the_gap_when_no_node_lies_on_a_conductor():
+    import numpy as np
+
+    eta, inner, outer, d = 376.730313668, 1.1e-3, 4.15e-3, 0.25e-3
+    axis = np.arange(-20, 21) * d
+    eu, ev = _tem_plane(axis, axis, inner, outer)
+    got = coaxial_tem_reference_plane_vi_from_cartesian_plane(
+        axis, axis, eu, ev, -ev / eta, eu / eta, center_u_m=0.0, center_v_m=0.0,
+        inner_radius=inner, outer_radius=outer, eps_r=1.0)
+    assert abs(got.vi.voltage) == pytest.approx(1.0, abs=5e-3)
+
+
+def test_solver_planes_are_read_at_the_places_of_their_components():
+    import numpy as np
+
+    from rfx.grid import Grid
+    from rfx.sources.coaxial_port import extract_coaxial_plane_vi_from_dft
+
+    eta, inner, outer = 376.730313668, 1e-3, 4e-3
+    z0 = eta * np.log(outer / inner) / (2 * np.pi)
+    reflections = []
+    for cells in (2, 4, 8):
+        d = 1e-3 / cells
+        middle = 5 * cells
+        grid = Grid(freq_max=1e9, domain=(2 * middle * d, 2 * middle * d, 4 * d), dx=d, cpml_layers=0)
+        node = (np.arange(grid.nx) - grid.pad_x_lo - middle) * d
+        port = CoaxialPort(position=(middle * d, middle * d, 0.0), face="bottom", pin_length=d,
+                           pin_radius=inner, outer_radius=outer, impedance=z0, excitation=None)
+        ex, hy = _tem_plane(node + d / 2, node, inner, outer)[0], _tem_plane(node + d / 2, node, inner, outer)[0] / eta
+        ey = _tem_plane(node, node + d / 2, inner, outer)[1]
+        got = extract_coaxial_plane_vi_from_dft(
+            grid=grid, port=port, plane_axial_index=1, ex_dft=ex, ey_dft=ey, hx_dft=-ey / eta,
+            hy_dft=hy, eps_r=1.0)
+        reflections.append(abs(coaxial_tem_reference_plane_s11(got.vi.voltage, got.vi.current, z0)))
+    assert reflections[0] < 5e-3
+    assert reflections[1] < reflections[0] / 2.5 and reflections[2] < reflections[1] / 2.5
+
+
 def test_coaxial_tem_reference_plane_vi_validates_sampling_geometry():
     import numpy as np
 

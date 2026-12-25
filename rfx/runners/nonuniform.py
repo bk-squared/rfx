@@ -821,7 +821,7 @@ def run_nonuniform_path(sim, *, diagnostics=(), n_steps, compute_s_params=None, 
     ports = assemble_graded_ports(
         sim, grid, materials, materials_drive, conductors,
         pec_edge_masks=pec_edge_masks, sizing_n=sizing_n, lane=lane,
-        s_param_freqs=s_param_freqs,
+        s_param_freqs=s_param_freqs, n_warmup=n_warmup,
         compute_s_params=(True if lane == "run_nonuniform" and compute_s_params is None
                           and s_param_freqs is None and graded_lumped_default_s(sim)
                           else compute_s_params))
@@ -951,17 +951,12 @@ def run_nonuniform_path(sim, *, diagnostics=(), n_steps, compute_s_params=None, 
     if attach_waveguide_flux and waveguide_port_cfgs:
         from rfx.measurement.flux_weights import grid_flux_monitor
         from rfx.boundaries.pmc import magnetic_image_faces
-        _axis_idx = {"x": 0, "y": 1, "z": 2}
+        from rfx.measurement.waveguide_planes import waveguide_flux_aperture
         for cfg in waveguide_port_cfgs:
-            ax = _axis_idx[cfg.normal_axis]
             wg_flux_monitors.append(
                 grid_flux_monitor(
-                    grid, axis=ax,
-                    index=cfg.probe_x,
-                    freqs=cfg.freqs,
-                    dft_total_steps=sizing_n,
-                    lo1=cfg.u_lo, hi1=cfg.u_hi,
-                    lo2=cfg.v_lo, hi2=cfg.v_hi,
+                    grid, freqs=cfg.freqs, dft_total_steps=sizing_n,
+                    **waveguide_flux_aperture(cfg),
                     pmc_faces=magnetic_image_faces(sim._boundary_spec.pmc_faces(),
                                                    (grid.nx, grid.ny, grid.nz)), staggered_area=True,
                 )

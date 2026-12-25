@@ -84,11 +84,10 @@ class WirePortSParamSpec(NamedTuple):
         the whole-port gap-voltage accumulator
         V_port = sum over live cells of -E_c*dx.  Empty tuple = degenerate
         fallback to the single midpoint cell (constructors without live-cell metadata).
-    excite: whether this port is genuinely driven in THIS pass.  The
-        whole-port driven-diagonal formula
-        S_kk = (V_port - Z0*I)/(V_port + Z0*I) applies ONLY when True;
-        a passive port's diagonal keeps the legacy per-cell convention
-        (a load-independent port-cell diagnostic, not S_jj).
+    excite: whether this port is genuinely driven in THIS pass.
+    source: the driven port's open-circuit source voltage at each step of the
+        record; None for an undriven port. S is formed from it and V_port
+        (rfx.measurement.port_waves).
     """
     mid_i: int
     mid_j: int
@@ -98,6 +97,7 @@ class WirePortSParamSpec(NamedTuple):
     impedance: float
     live_cells: tuple = ()
     excite: bool = True
+    source: object = None
 
 
 class LumpedPortSParamSpec(NamedTuple):
@@ -118,12 +118,11 @@ class LumpedPortSParamSpec(NamedTuple):
     impedance : float
         Port reference impedance Z0 (ohms).
     excite : bool
-        Whether this port is genuinely driven in THIS pass.  A driven port
-        reads its diagonal from the terminal V/I pair
-        (:func:`rfx.probes.probes.driven_port_reflection`); a passive one
-        keeps the load-independent port-branch reading
-        (:func:`rfx.probes.probes.extract_lumped_s11`).  Mirrors
-        :class:`WireSParamSpec.excite`.
+        Whether this port is genuinely driven in THIS pass.
+    source : array or None
+        The driven port's open-circuit source voltage at each step of the
+        record; None for an undriven port. S is formed from it and V
+        (rfx.measurement.port_waves).
 
     Notes
     -----
@@ -139,6 +138,7 @@ class LumpedPortSParamSpec(NamedTuple):
     freqs: jnp.ndarray
     impedance: float
     excite: bool = True
+    source: object = None
 
 
 class DesignBoxSpec(NamedTuple):

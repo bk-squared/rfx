@@ -8,16 +8,16 @@ This tutorial runs two very small single-cell-port S11 calculations, then
 builds representative microstrip, rectangular-waveguide, and coaxial models
 and checks each setup without running the larger calculations.
 
-One honest limitation applies to strongly reflecting devices.  In a
-single-run reflection measurement, voltage and current can both pass through
-a standing-wave null at the port at some frequencies.  The extractor marks
-those bins unreliable and warns.  Do not read ``|S11| > 1`` there as physics.
+S11 of a lumped port is the reflection of everything connected to its gap,
+seen from the port's resistor.  The capacitance of the port's own cell and a
+component drawn on the port's edge are part of it.  ``|S11| > 1`` on a passive
+structure is never physics: look for a record that is too short.
 
 Run as::
 
     python examples/tutorials/ports_and_sparams_101.py
 
-The lumped R+C sits one cell from the feed because a component inside the feed cell is in parallel with the source, which changes the drive level but not S11.
+The series R+C sits one cell from the feed: on the edge of a driven port the fields of a series component are wrong (known limitation, rfx#3697).
 """
 
 from __future__ import annotations

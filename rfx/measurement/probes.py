@@ -319,6 +319,10 @@ class PortVIReplayBundle(NamedTuple):
     ``rfx.port_vi_dump`` replay convention: voltage is positive into the DUT,
     current is positive into the DUT, and
     ``S[receiver_port, driven_port, frequency_index]``.
+
+    ``drive_source_voltages`` ``(n_driven, n_freqs)`` are the drives' source
+    voltages, positive into the DUT like ``voltages``. S follows from the two
+    and the time step ``dt`` alone (``rfx.measurement.port_waves``).
     """
 
     s_params: jnp.ndarray
@@ -328,19 +332,19 @@ class PortVIReplayBundle(NamedTuple):
     port_impedances: object
     port_names: tuple[str, ...]
     driven_port_indices: tuple[int, ...]
+    drive_source_voltages: object = None
+    dt: object = None
 
 
 class WirePortVIReplayBundle(NamedTuple):
     """Raw wire-port V/I phasors captured with a production S-matrix.
 
-    the production wire S-matrix is the whole-port wave
-    frame on every genuinely driven column (diagonal AND off-diagonal —
-    the per-cell off-diagonal frame survives only on the legacy
-    ``v_port=None`` decomposer path).  The raw fields are stored in the
-    FDTD-sign convention consumed by the independent wire replay
-    diagnostic, not the generic ``rfx.port_vi_dump`` convention; the dump
-    metadata's ``offdiag_frame`` tag tells the replay which off-diagonal
-    frame the recorded production S used (absent = legacy per-cell).
+    The production S follows from ``raw_port_voltages_fdt``, the whole-gap
+    voltages, ``drive_source_voltages`` ``(n_driven, n_freqs)`` and the time
+    step ``dt`` (``rfx.measurement.port_waves``).
+    All voltages are in the FDTD sign ``-E d``, not the generic
+    ``rfx.port_vi_dump`` convention. The midpoint currents are the loop
+    readings; they leave out the port cell's displacement current.
     """
 
     s_params: jnp.ndarray
@@ -353,6 +357,8 @@ class WirePortVIReplayBundle(NamedTuple):
     driven_port_indices: tuple[int, ...]
     raw_port_voltages_fdt: object = None
     raw_drive_ref_voltages_fdt: object = None
+    drive_source_voltages: object = None
+    dt: object = None
 
 
 def init_sparam_probe(
@@ -538,6 +544,11 @@ def extract_s11(probe: SParamProbe, z0: float = 50.0) -> jnp.ndarray:
     class — on a pre-injection sample, and measured |S11| 0.714 / 1.248 /
     4.757 where the closed form is 0.333 / 0 / 0.333.  The passive reading
     survives as :func:`extract_lumped_s11` for undriven ports.
+
+    The loop current leaves out the port cell's displacement current and an
+    element on the port's edge. ``run()`` and ``forward()`` count both: they
+    use the drive's source voltage instead of the current
+    (:mod:`rfx.measurement.port_waves`).
 
     Parameters
     ----------
@@ -1474,6 +1485,18 @@ def decompose_wire_s_matrix(v, i, z0, port_cell_counts, v_port=None,
     return S
 
 
+def _eager_drives(ports, freqs, dt, n_steps, dtype):
+    """Each port's source spectrum ``(n_ports, n_freqs)`` and the bins' mid-step average."""
+    import numpy as np
+    from rfx.measurement.port_waves import mid_step_average, source_spectrum
+    from rfx.sources.port_drive import drive_samples
+    acc_dtype = jnp.result_type(jnp.complex64, jnp.float64)
+    sources = [source_spectrum(drive_samples(port.excitation, dt, n_steps, dtype), freqs, dt, acc_dtype)
+               for port in ports]
+    return (np.asarray(sources, dtype=np.complex128).reshape(len(ports), -1),
+            np.asarray(mid_step_average(freqs, dt)))
+
+
 def extract_s_matrix(
     grid,
     materials,
@@ -1599,9 +1622,9 @@ def extract_s_matrix(
                 raw_i[j, i, :] = np.asarray(sprobes[i].i_dft, dtype=np.complex128)
 
     z0_arr = np.asarray([p.impedance for p in ports], dtype=np.float64)
-    S = np.asarray(
-        decompose_lumped_s_matrix(v_all, i_all, z0_arr, v_ref=vref_all),
-        dtype=np.complex64)
+    source_all, average = _eager_drives(ports, freqs, dt, n_steps, mats.eps_r.dtype)
+    from rfx.measurement.port_waves import power_wave_matrix
+    S = np.asarray(power_wave_matrix(v_all, source_all, z0_arr, average), dtype=np.complex64)
 
     if return_vi_dump:
         return PortVIReplayBundle(
@@ -1612,6 +1635,8 @@ def extract_s_matrix(
             port_impedances=np.asarray([p.impedance for p in ports], dtype=np.float64),
             port_names=tuple(f"port_{idx}" for idx in range(n_ports)),
             driven_port_indices=tuple(range(n_ports)),
+            drive_source_voltages=-source_all,
+            dt=float(dt),
         )
 
     return S
@@ -1823,10 +1848,9 @@ def extract_s_matrix_wire(
                 raw_i[j, i, :] = np.asarray(sprobes[i].i_dft, dtype=np.complex128)
 
     z0_arr = np.asarray([p.impedance for p in ports], dtype=np.float64)
-    S = np.asarray(
-        decompose_wire_s_matrix(v_all, i_all, z0_arr, port_cell_counts,
-                                v_port=vp_all, v_ref=vref_all),
-        dtype=np.complex64)
+    source_all, average = _eager_drives(ports, freqs, dt, n_steps, mats.eps_r.dtype)
+    from rfx.measurement.port_waves import power_wave_matrix
+    S = np.asarray(power_wave_matrix(vp_all, source_all, z0_arr, average), dtype=np.complex64)
 
     if return_vi_dump:
         return WirePortVIReplayBundle(
@@ -1840,6 +1864,8 @@ def extract_s_matrix_wire(
             driven_port_indices=tuple(range(n_ports)),
             raw_port_voltages_fdt=vp_all,
             raw_drive_ref_voltages_fdt=vref_all,
+            drive_source_voltages=source_all,
+            dt=float(dt),
         )
 
     return S

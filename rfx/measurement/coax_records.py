@@ -183,8 +183,10 @@ def coaxial_tem_reference_plane_vi_from_cartesian_plane(
     radial_positions_m:
         Optional radial integration points.  By default, all available
         positive-``u`` grid coordinates that lie inside ``[inner, outer]`` are
-        used.  The caller may pass a denser grid for synthetic or interpolated
-        data.
+        used, the nodes on the two conductors included, and the part of the
+        gap between a conductor and the node nearest to it is added with the
+        ``1/r`` law of the TEM field.  The caller may pass a denser grid for
+        synthetic or interpolated data.
     h_sample_radius_m:
         Optional radius for the azimuthal H-loop.  Defaults to the geometric
         mean of the inner and outer conductor radii.
@@ -218,11 +220,24 @@ def coaxial_tem_reference_plane_vi_from_cartesian_plane(
             f"{e_u.shape}, {e_v.shape}, {h_u.shape}, {h_v.shape}"
         )
 
+    return _coaxial_plane_vi(
+        (e_u, u_coords, v_coords), (h_u, u_coords, v_coords), (h_v, u_coords, v_coords),
+        center_u=center_u, center_v=center_v, inner_radius=inner_radius, outer_radius=outer_radius,
+        eps_r=eps_r, radial_positions_m=radial_positions_m, h_sample_radius_m=h_sample_radius_m,
+        azimuthal_angles_rad=azimuthal_angles_rad, voltage_sign=voltage_sign, current_sign=current_sign)
+
+
+def _coaxial_plane_vi(e_u, h_u, h_v, *, center_u, center_v, inner_radius, outer_radius, eps_r,
+                      radial_positions_m=None, h_sample_radius_m=None, azimuthal_angles_rad=None,
+                      voltage_sign=1.0, current_sign=1.0) -> CoaxialTEMCartesianPlaneVI:
+    """V/I of field planes given as (samples, u coordinates, v coordinates), each at its own places."""
+    u_coords = e_u[1]
     if radial_positions_m is None:
         radial_positions = u_coords - center_u
-        radial_positions = radial_positions[
-            (radial_positions >= inner_radius) & (radial_positions <= outer_radius)
-        ]
+        rounding = 1e-6 * float(np.min(np.diff(u_coords)))
+        radial_positions = np.clip(radial_positions[
+            (radial_positions >= inner_radius - rounding) & (radial_positions <= outer_radius + rounding)
+        ], inner_radius, outer_radius)
         if radial_positions.size < 2:
             radial_positions = np.linspace(inner_radius, outer_radius, 33)
     else:
@@ -242,17 +257,15 @@ def coaxial_tem_reference_plane_vi_from_cartesian_plane(
             raise ValueError("azimuthal_angles_rad must be finite")
 
     e_radial = _interp_bilinear_plane(
-        e_u,
-        u_coords,
-        v_coords,
+        *e_u,
         center_u + radial_positions,
         np.full_like(radial_positions, center_v),
     )
 
     loop_u = center_u + h_radius * np.cos(angles)
     loop_v = center_v + h_radius * np.sin(angles)
-    h_u_loop = _interp_bilinear_plane(h_u, u_coords, v_coords, loop_u, loop_v)
-    h_v_loop = _interp_bilinear_plane(h_v, u_coords, v_coords, loop_u, loop_v)
+    h_u_loop = _interp_bilinear_plane(*h_u, loop_u, loop_v)
+    h_v_loop = _interp_bilinear_plane(*h_v, loop_u, loop_v)
     h_phi = -h_u_loop * np.sin(angles) + h_v_loop * np.cos(angles)
 
     vi = coaxial_tem_reference_plane_vi(
@@ -266,6 +279,11 @@ def coaxial_tem_reference_plane_vi_from_cartesian_plane(
         voltage_sign=voltage_sign,
         current_sign=current_sign,
     )
+    if radial_positions_m is None:
+        first, last = radial_positions[0], radial_positions[-1]
+        vi = vi._replace(voltage=vi.voltage + float(voltage_sign) * (
+            e_radial[..., 0] * first * np.log(first / inner_radius)
+            + e_radial[..., -1] * last * np.log(outer_radius / last)))
     return CoaxialTEMCartesianPlaneVI(
         vi=vi,
         radial_positions_m=radial_positions,
@@ -405,11 +423,13 @@ def extract_coaxial_plane_vi_from_dft(
 ) -> CoaxialTEMCartesianPlaneVI:
     """Pull V/I phasors from DFT plane probes at the coaxial reference plane.
 
-    A convenience wrapper: it takes the DFT-plane outputs (one per
-    Ex/Ey/Hx/Hy component) and delegates to
-    :func:`coaxial_tem_reference_plane_vi_from_cartesian_plane`, which
-    already implements the radial line-integral / azimuthal loop-integral
-    extraction with bilinear interpolation.
+    It takes the DFT-plane outputs as the solver stores them (one per
+    Ex/Ey/Hx/Hy component), reads each component at its own place in the
+    cell (Ex and Hy half a cell up in x, Ey and Hx half a cell up in y) and
+    forms the radial line integral and the azimuthal loop integral of
+    :func:`coaxial_tem_reference_plane_vi_from_cartesian_plane`. The two H
+    planes stand half a cell above the E planes of the same index, so the
+    current belongs to that height.
 
     The plane probes must be on the same cross-section that
     :func:`build_coaxial_tem_plane_source_specs` injected on, i.e.
@@ -431,24 +451,26 @@ def extract_coaxial_plane_vi_from_dft(
     _, direction, _, _, _, _ = _coaxial_port_geometry(grid, port)
     current_sign = float(direction)
 
-    u_coords = (np.arange(grid.nx, dtype=np.float64) - grid.pad_x_lo) * grid.dx
-    v_coords = (np.arange(grid.ny, dtype=np.float64) - grid.pad_y_lo) * grid.dx
-    return coaxial_tem_reference_plane_vi_from_cartesian_plane(
-        u_coords,
-        v_coords,
-        np.asarray(ex_dft, dtype=np.complex128),
-        np.asarray(ey_dft, dtype=np.complex128),
-        np.asarray(hx_dft, dtype=np.complex128),
-        np.asarray(hy_dft, dtype=np.complex128),
-        center_u_m=float(port.position[0]),
-        center_v_m=float(port.position[1]),
+    _validate_coaxial_tem_geometry(port.pin_radius, port.outer_radius, eps_r=eps_r)
+    u_nodes = (np.arange(grid.nx, dtype=np.float64) - grid.pad_x_lo) * grid.dx
+    v_nodes = (np.arange(grid.ny, dtype=np.float64) - grid.pad_y_lo) * grid.dx
+    half = 0.5 * grid.dx
+
+    def plane(samples, u, v, name):
+        return _validate_plane_field(samples, u, v, name=name), u, v
+
+    plane(ey_dft, u_nodes, v_nodes + half, "ey_dft")
+    return _coaxial_plane_vi(
+        plane(ex_dft, u_nodes + half, v_nodes, "ex_dft"),
+        plane(hx_dft, u_nodes, v_nodes + half, "hx_dft"),
+        plane(hy_dft, u_nodes + half, v_nodes, "hy_dft"),
+        center_u=float(port.position[0]),
+        center_v=float(port.position[1]),
         inner_radius=float(port.pin_radius),
         outer_radius=float(port.outer_radius),
         eps_r=float(eps_r),
         current_sign=current_sign,
     )
-
-
 
 
 STATUS_OK = 0
@@ -513,6 +535,20 @@ def coaxial_line_plane_voltage_jnp(
     return jnp.sum(ex[..., i, j] * jnp.asarray(length, dtype=ex.real.dtype), axis=-1)
 
 
+@jax.custom_jvp
+def _coax_acosh(h):
+    """Use the same complex branch for the coax fit and its derivative."""
+    return jnp.arccosh(h)
+
+
+@_coax_acosh.defjvp
+def _coax_acosh_jvp(primals, tangents):
+    """Differentiate cosh(a) = h on the branch selected by the primal."""
+    (h,), (dh,) = primals, tangents
+    a = _coax_acosh(h)
+    return a, dh / jnp.sinh(a)
+
+
 def _coaxial_line_reflection_jnp(
     z, plane_voltages, *, reference_plane_m, D, z0, load_below, lossy=False, _bin_ok=True
 ) -> CoaxialLineReflection:
@@ -525,7 +561,10 @@ def _coaxial_line_reflection_jnp(
     points (all-zero field, zero incident wave) use double-``where`` so the
     gradient stays finite at a perfect match / null.
     """
+    from .two_wave_fit import power_of_two_scale, two_wave_amplitudes
     V = jnp.asarray(plane_voltages)
+    scale = power_of_two_scale(V)
+    V = V / scale
     Vm, Vc, Vp = V[:-2], V[1:-1], V[2:]
     den = jnp.sum(jnp.abs(Vc) ** 2)
     safe_den = jnp.where(den > 0.0, den, 1.0)
@@ -533,7 +572,7 @@ def _coaxial_line_reflection_jnp(
     h = p / 2.0 + 0j
     prop_ok = (jnp.asarray(True) if lossy else (den > 0.0) & (jnp.abs(jnp.real(h)) <= 1.0)) & _bin_ok
     safe_h = jnp.where(prop_ok, h, 0.0 + 0j)
-    gamma = jnp.arccosh(safe_h) / D
+    gamma = _coax_acosh(safe_h) / D
     gamma = jnp.where(jnp.imag(gamma) < 0.0, jnp.conj(gamma), gamma)
     rec_arg = jnp.sum(jnp.abs((Vm + Vp) - p * Vc) ** 2) / (jnp.abs(p) ** 2 * den + 1e-300)
     rec_ok = rec_arg > 0.0
@@ -541,7 +580,7 @@ def _coaxial_line_reflection_jnp(
 
     zc = jnp.asarray(z) - z0
     Phi = jnp.stack([jnp.exp(+gamma * zc), jnp.exp(-gamma * zc)], axis=1)
-    AB, *_ = jnp.linalg.lstsq(Phi, V, rcond=None)
+    AB = two_wave_amplitudes(Phi, V)
     A, B = AB[0], AB[1]
     resid = jnp.matmul(Phi, AB, precision=HIGHEST) - V
     fit_sq = jnp.sum(jnp.abs(resid) ** 2)
@@ -565,8 +604,8 @@ def _coaxial_line_reflection_jnp(
         reflection=reflection,
         recurrence_residual=rec_resid,
         fit_residual=jnp.where(prop_ok, fit_resid, jnp.nan),
-        forward_amp=jnp.where(prop_ok, v_inc, jnp.nan + 1j * jnp.nan),
-        backward_amp=jnp.where(prop_ok, v_ref, jnp.nan + 1j * jnp.nan),
+        forward_amp=jnp.where(prop_ok, v_inc * scale, jnp.nan + 1j * jnp.nan),
+        backward_amp=jnp.where(prop_ok, v_ref * scale, jnp.nan + 1j * jnp.nan),
         propagating_ok=prop_ok,
         status_code=jnp.asarray(STATUS_NOT_APPLICABLE_LOSSY) if lossy else jnp.where(prop_ok, STATUS_OK, STATUS_NOT_PROPAGATING),
     )

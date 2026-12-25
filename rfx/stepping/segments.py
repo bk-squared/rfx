@@ -468,8 +468,10 @@ def scan_uniform(
 
             def _after_chunk(done, carry, chunk_outputs):
                 def peek():
+                    from rfx.measurement.port_records import recorded_drive
                     (series,) = concat_chunks(chunk_outputs)
-                    wps = (tuple(zip(wire_sparam_meta, carry["wire_sparam_accs"]))
+                    wps = (tuple((recorded_drive(m, int(done)), a) for m, a in
+                                 zip(wire_sparam_meta, carry["wire_sparam_accs"]))
                            if use_wire_sparams else None)
                     return SimpleNamespace(time_series=series,
                                            wire_port_sparams=wps,
@@ -618,7 +620,8 @@ def assemble_uniform(
     final_wire_sparams, final_lumped_sparams = pack_port_records(
         ('wire',) * len(wire_sparam_meta) + ('lumped',) * len(lumped_sparam_meta),
         final_carry.get("wire_sparam_accs", ()) + final_carry.get("lumped_sparam_accs", ()),
-        wire_sparam_meta + lumped_sparam_meta)
+        wire_sparam_meta + lumped_sparam_meta,
+        n_steps=int(final_carry["fdtd"].step) if stop_fn is not None else None)
 
     final_wire_refplanes = None
     if use_wire_refplanes:
