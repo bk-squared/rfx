@@ -112,31 +112,33 @@ def _snapshot_frequencies(values):
     return jax.tree.map(lambda x: x.copy() if isinstance(x, np.ndarray) else x, values)
 
 
-def _frequency_values(values):
-    return jnp.asarray(values, dtype=jnp.float64 if jax.config.x64_enabled else jnp.float32)
-
-
-def _frequency_labels(values, samples):
-    labels = _frequency_values(values)
+def _frequency_axis(values, samples, *queries):
+    """Compare host frequencies in float64 even when JAX x64 is disabled."""
+    device = any(isinstance(x, (jax.Array, jax.core.Tracer))
+                 for x in jax.tree.leaves((values, queries)))
+    xp = jnp if device else np
+    dtype = xp.float32 if device and not jax.config.x64_enabled else xp.float64
+    labels = xp.asarray(values, dtype=dtype)
     if labels.ndim != 1 or labels.shape != samples.shape:
         raise ValueError(
             f"Expected result.freqs of shape {samples.shape} for the S-parameter "
             f"samples, got {labels.shape}."
         )
-    return labels
+    return xp, labels
 
 
 def _find_freq_indices(result_freqs, target_freqs, samples) -> jnp.ndarray:
-    """Find nearest indices in *result_freqs* for each entry in *target_freqs*.
+    """Select the first nearest bin for each target."""
+    xp, labels = _frequency_axis(result_freqs, samples, target_freqs)
+    targets = xp.asarray(target_freqs, dtype=labels.dtype)
+    diffs = xp.abs(targets[:, None] - labels[None, :])
+    return jnp.asarray(xp.argmin(diffs, axis=1))
 
-    Uses pure JAX operations so the index lookup is differentiable-friendly
-    (the indices themselves are integer, but the downstream gather is
-    stop-gradient safe because we only use them for indexing).
-    """
-    labels = _frequency_labels(result_freqs, samples)
-    targets = _frequency_values(target_freqs)
-    diffs = jnp.abs(targets[:, None] - labels[None, :])
-    return jnp.argmin(diffs, axis=1)
+
+def _check_reference_impedance(z0):
+    value = np.asarray(z0)
+    if not (value.ndim == 0 and value.dtype.kind in "iuf" and np.isfinite(value) and value > 0):
+        raise ValueError(f"target_impedance z0 must be a positive and finite real scalar, got {z0}")
 
 
 def _first_port_reference(result, n_ports: int, z0):
@@ -277,9 +279,8 @@ def target_impedance(
     callable(Result) -> scalar (JAX-differentiable)
     """
     freq_arr = _snapshot_frequencies([freq])
-    if z0 is not None and not isinstance(z0, jax.core.Tracer):
-        if not (np.isreal(z0) and np.isfinite(z0) and z0 > 0):
-            raise ValueError(f"target_impedance z0 must be positive and finite, got {z0}")
+    if z0 is not None:
+        traced_check("target_impedance", "z0", _check_reference_impedance, z0)
 
     def objective(result) -> jnp.ndarray:
         s_params = result.s_params
@@ -349,13 +350,13 @@ def maximize_bandwidth(
                 "minimize_reflected_energy() as a time-domain proxy objective."
             )
         s11 = _port_s(s_params, "maximize_bandwidth", 0, 0)
-        result_freqs = _frequency_labels(result.freqs, s11)
+        xp, result_freqs = _frequency_axis(result.freqs, s11, center, width)
         if any(isinstance(x, (jax.Array, jax.core.Tracer)) for x in (center, width)):
-            midpoint, span = _frequency_values(center), _frequency_values(width)
+            midpoint, span = (xp.asarray(x, dtype=result_freqs.dtype) for x in (center, width))
         else:
-            midpoint, span = center, width
-        f_lo = _frequency_values(midpoint - span / 2.0)
-        f_hi = _frequency_values(midpoint + span / 2.0)
+            midpoint, span = np.float64(center), np.float64(width)
+        f_lo = xp.asarray(midpoint - span / 2.0, dtype=result_freqs.dtype)
+        f_hi = xp.asarray(midpoint + span / 2.0, dtype=result_freqs.dtype)
 
         mask = (result_freqs >= f_lo) & (result_freqs <= f_hi)
         selected = jnp.where(mask, s11, jnp.ones_like(s11))
@@ -534,6 +535,17 @@ def maximize_directivity_logratio(
     )
 
 
+def _energy_ratio(signal, reference):
+    """Scale both windows by the reference peak before squaring."""
+    peak = jax.lax.stop_gradient(jnp.max(jnp.abs(reference), initial=0.))
+    valid = jnp.isfinite(peak) & (peak > 0)
+    scale = jnp.where(valid, peak, 1.0)
+    energy = jnp.sum((jnp.where(valid, reference, 0.0) / scale) ** 2)
+    norm = jnp.sqrt(jnp.where(valid, energy, 1.0))
+    ratio = jnp.sum(((jnp.where(valid, signal, 0.0) / scale) / norm) ** 2)
+    return jnp.where(valid, ratio, jnp.full_like(ratio, jnp.nan))
+
+
 def minimize_reflected_energy(
     port_probe_idx: int = 0,
     *,
@@ -544,7 +556,8 @@ def minimize_reflected_energy(
     Computes the ratio of energy in the second half of the probe time
     series (dominated by reflections) to energy in the first half
     (dominated by the incident pulse).  Minimizing this ratio drives
-    the optimizer toward better impedance matching.
+    the optimizer toward better impedance matching. An empty, silent or
+    nonfinite incident window gives NaN.
 
     This objective works with ``optimize()`` and ``topology_optimize()``
     because it uses only ``result.time_series`` (no S-parameters needed).
@@ -588,9 +601,7 @@ def minimize_reflected_energy(
         ts = _probe_window(result.time_series, index)
         n = ts.shape[0]
         split = int(n * (1.0 - late_fraction))
-        early_energy = jnp.sum(ts[:split] ** 2) + 1e-30
-        late_energy = jnp.sum(ts[split:] ** 2)
-        return late_energy / early_energy
+        return _energy_ratio(ts[split:], ts[:split])
 
     return objective
 
@@ -745,14 +756,6 @@ def steer_probe_array(
         start = int(n * (1.0 - late_fraction))
         t = _probe_window(ts, target, start)
         s = _probe_window(ts, suppress, start)
-        if s.size == 0:
-            return jnp.asarray(jnp.nan, dtype=s.dtype)
-        peak = jax.lax.stop_gradient(jnp.max(jnp.abs(s)))
-        valid = jnp.isfinite(peak) & (peak > 0)
-        scale = jnp.where(valid, peak, 1.0)
-        energy = jnp.sum((jnp.where(valid, s, 0.0) / scale) ** 2)
-        norm = jnp.sqrt(jnp.where(valid, energy, 1.0))
-        ratio = jnp.sum(((jnp.where(valid, t, 0.0) / scale) / norm) ** 2)
-        return jnp.where(valid, -ratio, jnp.full_like(ratio, jnp.nan))
+        return -_energy_ratio(t, s)
 
     return objective

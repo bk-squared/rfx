@@ -71,6 +71,23 @@ def test_nearest_query_and_labels_keep_x64_precision_and_first_tie(reverse):
             _check(slopes, np.where(upper, [0.5, 0.5, 800, 0.5], 0))
 
 
+def test_host_labels_resolve_near_ties_and_closed_band_without_jax_x64():
+    labels = np.array([4e9, 6e9])
+
+    def losses(p):
+        result = _network(p, labels)
+        return jnp.concatenate([
+            _nearest(result, 5e9 + 100),
+            jnp.array([maximize_bandwidth(5e9 - 100, 2e9)(result)]),
+        ])
+
+    with jax.enable_x64(False):
+        for run in (_values_and_slopes(losses), jax.jit(_values_and_slopes(losses))):
+            slopes, values = run(1.0)
+            _check(values, [0.4, -0.5, 2000, 0.5, 0])
+            _check(slopes, [0.5, 0.5, 800, 0.5, 0])
+
+
 def test_host_targets_preserve_their_original_values_until_evaluation():
     with jax.enable_x64(False):
         q = 5e9 + 100
@@ -290,6 +307,28 @@ def test_half_precision_gradients_and_odd_nondefault_split():
     odd = jnp.array([[256, 0]] * 3 + [[128, 64]] * 2, dtype=jnp.float16)
     for run in (_energies, jax.jit(_energies, static_argnums=1)):
         _check(run(odd, 0.4), [1 / 6, -8192, -0.25])
+
+
+@pytest.mark.parametrize("x64", [False, True])
+def test_reflection_is_invariant_to_drive_in_forward_and_reverse_mode(x64):
+    objective = minimize_reflected_energy()
+
+    def loss(r, drive):
+        return objective(SimpleNamespace(time_series=drive * jnp.array([[1.], [r]])))
+
+    def evaluate(drive):
+        value, tangent = jax.jvp(lambda r: loss(r, drive), (.5,), (1.,))
+        return value, tangent, jax.grad(loss)(.5, drive)
+
+    with jax.enable_x64(x64):
+        drives = jnp.array([1., 1e-16, 1e-20, 1e20])
+        for run in (jax.vmap(evaluate), jax.jit(jax.vmap(evaluate))):
+            values, tangents, slopes = run(drives)
+            _check(values, .25)
+            _check(tangents, 1.)
+            _check(slopes, 1.)
+        for incident in (0., np.nan, np.inf):
+            assert np.isnan(objective(SimpleNamespace(time_series=jnp.array([[incident], [1.]]))))
 
 
 @pytest.mark.parametrize("x64", [False, True])

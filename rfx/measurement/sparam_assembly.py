@@ -1005,6 +1005,9 @@ def _msl_power_wave_scales(reference_impedances, dtype):
     scalar, which cancels from S and cond(A). Equal-reference records keep
     exactly unit scales, while unequal ports use the same power metric.
     """
+    if any(map(is_tracer, reference_impedances)):
+        roots = jnp.sqrt(jnp.asarray(reference_impedances))
+        return (roots[0] / roots).astype(np.finfo(np.dtype(dtype)).dtype)
     refs = np.asarray(reference_impedances)
     if (refs.ndim != 1 or refs.size == 0 or np.iscomplexobj(refs)
             or not np.all(np.isfinite(refs)) or not np.all(refs > 0)):

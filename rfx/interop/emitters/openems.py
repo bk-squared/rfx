@@ -23,7 +23,7 @@ Refused, with the reason attached to each raise
     conformal PEC faces; ``mode != "3d"``; probes, DFT-plane probes, flux
     monitors and NTFF boxes; soft (impedance-0) sources; ``Sphere`` /
     ``PolylineWire`` / ``Via`` / ``CurvedPatch``; non-Gaussian waveforms;
-    dispersive or magnetic dielectrics; and, by its path in the document, every
+    dispersive or Kerr materials, magnetic dielectrics; and, by its path in the document, every
     entry that this module neither reads nor names in ``_RESTATED`` or
     ``_NOT_CARRIED`` (``rfx/interop/_read_ledger.py``).
 
@@ -387,38 +387,17 @@ def _plan_materials(document: dict) -> dict[str, _MaterialPlan]:
         debye = _get(payload, "debye_poles", f"materials.{name}")
         lorentz = _get(payload, "lorentz_poles", f"materials.{name}")
 
+        if chi3 != 0.0:
+            raise _refuse(f"material {name!r} with chi3={chi3!r}",
+                          "this emitter cannot represent the Kerr response")
+        if debye or lorentz:
+            kind = "Debye" if debye else "Lorentz"
+            raise _refuse(f"material {name!r} with {kind} poles",
+                          "this emitter cannot represent frequency-dependent susceptibility")
         is_metal = sigma >= PEC_SIGMA_THRESHOLD
-        if not is_metal:
-            if debye:
-                raise _refuse(
-                    f"material {name!r} with Debye poles",
-                    "openEMS has no Debye/Lorentz dispersion primitive reachable "
-                    "through the path this emitter targets, and no script in "
-                    "this repository has ever exercised one; flattening the "
-                    "poles to a single eps_r would silently change the material",
-                )
-            if lorentz:
-                raise _refuse(
-                    f"material {name!r} with Lorentz poles (including RelativeStrength)",
-                    "same as Debye: no reachable openEMS counterpart, and "
-                    "flattening to a single eps_r would change the material",
-                )
-            if chi3 != 0.0:
-                raise _refuse(
-                    f"material {name!r} with chi3={chi3!r}",
-                    "the Kerr nonlinearity has no openEMS counterpart on this "
-                    "path; dropping it would turn a nonlinear design into a "
-                    "linear one under the same name",
-                )
-            if mu_r != 1.0:
-                raise _refuse(
-                    f"material {name!r} with mu_r={mu_r!r}",
-                    "openEMS exposes SetMaterialProperty(mue=...), but no script "
-                    "in this repository has ever exercised it, so the mapping is "
-                    "unverified. An unproven primitive translation is exactly "
-                    "the comparator-divergence failure class this project treats "
-                    "as dominant — prove it with a reproduce-gated script first",
-                )
+        if not is_metal and mu_r != 1.0:
+            raise _refuse(f"material {name!r} with mu_r={mu_r!r}",
+                          "the mapping to openEMS SetMaterialProperty(mue=...) is unverified")
         plans[name] = _MaterialPlan(
             name=name,
             ident=_ident("metal" if is_metal else "mat", name, used),
@@ -699,7 +678,7 @@ def _plan_ports(
     msl_port_w_cells: int,
 ) -> tuple[tuple[_PortPlan, ...], list[str]]:
     """Lumped / wire / MSL ports on the edges rfx drives, with their notes."""
-    from rfx.sources.msl_port import msl_half_strip, msl_port_from_entry
+    from rfx.sources.msl_port import msl_cross_section_span, msl_port_from_entry
 
     notes: list[str] = []
     plans: list[_PortPlan] = []
@@ -716,13 +695,6 @@ def _plan_ports(
                 f"({(node_m - value_m) / cell:+.3f} cells)"
             )
         return node_m
-
-    def snap(value_m: float, label: str, axis: int) -> float:
-        try:
-            index = grid.index_of(axis, value_m)
-        except ValueError as exc:
-            raise _refuse(label, str(exc)) from exc
-        return placed(label, axis, value_m, nodes[axis][index])
 
     for index, entry in enumerate(lumped):
         payload = _require_mapping(entry, f"excitations.lumped_ports[{index}]")
@@ -761,10 +733,11 @@ def _plan_ports(
             start, stop = driven_edges(grid, payload)
         except ValueError as exc:
             raise _refuse(what, str(exc)) from exc
+        origin, tip = (stop, start) if extent is not None and extent < 0 else (start, stop)
         for i, v in enumerate(position):
-            placed(f"{what}.position[{i}]", i, float(v), start[i])
+            placed(f"{what}.position[{i}]", i, float(v), origin[i])
         if extent is not None:
-            placed(f"{what}.position+extent", axis_index, float(position[axis_index]) + float(extent), stop[axis_index])
+            placed(f"{what}.position+extent", axis_index, float(position[axis_index]) + float(extent), tip[axis_index])
         f0 = fc = None
         if excite:
             waveform = _get(payload, "waveform", what)
@@ -804,7 +777,7 @@ def _plan_ports(
         payload = _require_mapping(entry, f"excitations.msl_ports[{index}]")
         what = f"excitations.msl_ports[{index}]"
         name = str(_get(payload, "name", what))
-        position = list(_get(payload, "position", what))
+        position = _get(payload, "position", what)
         width = float(_get(payload, "width", what))
         height = float(_get(payload, "height", what))
         direction = str(_get(payload, "direction", what))
@@ -830,19 +803,18 @@ def _plan_ports(
                 "and has no equivalent knob, so the launched profiles differ."
             )
         try:
-            half = msl_half_strip(grid, msl_port_from_entry(sim._msl_ports[index]))
+            port = msl_port_from_entry(sim._msl_ports[index])
+            span = msl_cross_section_span(grid, port)
         except ValueError as exc:
             raise _refuse(what, str(exc)) from exc
-        if half is not None:
-            raise half_strip(what, f"y-{half}")
-        sign = 1 if direction == "+x" else -1
-        x_feed = snap(float(position[0]), f"{what}.position[0]", 0)
-        y_centre = float(position[1])
-        z_lo = snap(float(position[2]), f"{what}.position[2]", 2)
-        y_lo = snap(y_centre - width / 2.0, f"{what}.trace_y_lo", 1)
-        y_hi = snap(y_centre + width / 2.0, f"{what}.trace_y_hi", 1)
-        z_hi = snap(z_lo + height, f"{what}.trace_plane", 2)
-        end = grid.index_of(0, x_feed) + sign * msl_port_w_cells
+        if span["half"] is not None:
+            raise half_strip(what, f"y-{span['half']}")
+        x_feed = placed(f"{what}.position[0]", 0, float(position[0]), nodes[0][span["i_feed"]])
+        y_lo = placed(f"{what}.trace_y_lo", 1, port.y_lo, nodes[1][span["w_lo"]])
+        y_hi = placed(f"{what}.trace_y_hi", 1, port.y_hi, nodes[1][span["w_hi"]])
+        z_lo = placed(f"{what}.position[2]", 2, port.z_lo, nodes[2][span["n_lo"]])
+        z_hi = placed(f"{what}.trace_plane", 2, port.z_hi, nodes[2][span["n_hi"]])
+        end = span["i_feed"] + int(span["sign"]) * msl_port_w_cells
         if not 0 <= end < grid.shape[0]:
             raise _refuse(what, "the MSL span leaves the mesh")
         x_end = nodes[0][end]
@@ -1322,13 +1294,7 @@ def plan_openems_projection(
             "propagation direction of its span",
         )
 
-    metal = NotCarried("rfx takes a conductor this good as a perfect one and reads nothing else of it")
-    notes.extend(ledger.close({
-        f"{section}.{name}.{kind}": metal
-        for section in ("materials", "material_library")
-        for name, material in materials.items() if material.is_metal
-        for kind in ("debye_poles", "lorentz_poles")
-    }))
+    notes.extend(ledger.close())
 
     return OpenEMSPlan(
         rfx_version=rfx_version,

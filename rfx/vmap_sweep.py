@@ -821,9 +821,9 @@ def _refuse_other_durations(sim, param_name: str, param_values: np.ndarray, num_
     if any(steps != n_steps for steps in needed):
         each = ", ".join(f"{float(value):g}: {steps}" for value, steps in zip(param_values, needed))
         raise RfxUnsupported(
-            f"vmap_material_sweep(num_periods={num_periods:g}): every value of {param_name} would run the declared "
-            f"model's {n_steps} steps, but without dx= each value gets its own mesh and time step and needs its own "
-            f"count ({each}), so the values would cover different durations. Pass Simulation(dx=...) to give every "
+            f"vmap_material_sweep(num_periods={num_periods:g}): without dx= each value of {param_name} gets its "
+            f"own mesh and time step. At least one required step count ({each}) differs from the declared model's "
+            f"{n_steps} steps. Pass Simulation(dx=...) to give every "
             "value the same mesh, or n_steps= to run that many steps of each value's own time step "
             "(VmapSweepResult.dt).")
 

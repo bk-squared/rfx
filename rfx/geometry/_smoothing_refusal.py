@@ -7,7 +7,7 @@ from rfx.errors import RfxUnsupported
 from rfx.geometry.smoothing import _get_sdf_fn
 
 
-def refuse_unsmoothable_dielectrics(pairs, sim, grid):
+def refuse_unsmoothable_dielectrics(pairs, sim, grid, *, mu_r_override=None):
     """Refuse a declared dielectric that subpixel smoothing cannot place.
 
     Called where a ``Simulation``'s declarations become smoothing operands. A
@@ -24,6 +24,10 @@ def refuse_unsmoothable_dielectrics(pairs, sim, grid):
                 "staircase would sit half a cell off on each E component. Use "
                 "subpixel_smoothing=False for this scene, or declare the body as a Box, Sphere "
                 "or Cylinder; see docs/guides/support_matrix.md, \"Refused inputs\".")
+    if mu_r_override is not None and not is_tracer(mu_r_override):
+        mu = np.asarray(mu_r_override)
+        if mu.shape == grid.shape and np.all(mu == 1.):
+            return
     _refuse_magnetic_cuts(sim, grid)
 
 

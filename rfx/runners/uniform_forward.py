@@ -169,6 +169,7 @@ def _forward_from_materials(
 
     aniso_eps, aniso_inv_eps, conformal_weights, unextendable, conformal_areas = form_tensor_operands(
         self, grid, materials, subpixel_smoothing=subpixel_smoothing,
+        mu_r_override=(monitor_overrides or {}).get("mu_r"),
         conformal=_conformal, conformal_min_weight=conformal_min_weight, pec_shapes=pec_shapes)
     if conformal_weights is not None:
         pec_mask = None
@@ -407,7 +408,7 @@ def _forward_from_materials(
                 span = msl_cross_section_span(grid, mp)
                 k_mid = (span["n_lo"] + span["n_hi"]) // 2
                 eps_cell = msl_cell(pe.direction, span["i_feed"],
-                                    span["w_centre"], k_mid)
+                                    span["w_substrate"], k_mid)
                 if pe.eps_r_sub is not None:
                     eps_r_sub = float(pe.eps_r_sub)
                 else:

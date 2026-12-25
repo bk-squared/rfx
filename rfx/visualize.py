@@ -919,6 +919,10 @@ def _cut_and_opposite(phi, phi_idx):
     return [phi_idx, opposite] if miss[opposite] < 1e-5 else [phi_idx]
 
 
+def _polar_radius(relative_db):
+    return np.maximum(relative_db, _RADIATION_PATTERN_MIN_DB) + _RADIATION_PATTERN_DB_SHIFT
+
+
 def _plot_polar_cuts(ax, theta, phi, cuts, values, **style):
     """Draw each cut on its own half of the circle and name it."""
     for column, (cut, angle) in enumerate(zip(cuts, (theta, 2 * np.pi - theta))):
@@ -966,9 +970,7 @@ def plot_radiation_pattern(
         power_norm = power
 
     if db:
-        r = 10 * np.log10(np.maximum(power_norm, 1e-10))
-        r = np.maximum(r, _RADIATION_PATTERN_MIN_DB)
-        r = r + _RADIATION_PATTERN_DB_SHIFT
+        r = _polar_radius(10 * np.log10(np.maximum(power_norm, 1e-10)))
     else:
         r = power_norm
 
@@ -1068,8 +1070,7 @@ def plot_rcs(
         fig, ax = plt.subplots(figsize=(6, 6), subplot_kw={"projection": "polar"})
         cuts = _cut_and_opposite(rcs_result.phi, phi_idx)
         rcs_display = np.asarray(rcs_result.rcs_dbsm)[freq_idx][:, cuts]
-        rcs_display = np.maximum(rcs_display, np.max(rcs_display) - 40)
-        rcs_display = rcs_display - np.min(rcs_display)
+        rcs_display = _polar_radius(rcs_display - np.max(rcs_display))
         _plot_polar_cuts(ax, np.asarray(theta), rcs_result.phi, cuts, rcs_display, linewidth=1.5)
         ax.set_title(plot_title)
     else:

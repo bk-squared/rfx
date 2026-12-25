@@ -575,9 +575,9 @@ class Result(NamedTuple):
     dft_time_records: object = None
     settling_echo_bound: object = None
     energy_windows: dict | None = None
-    source_end_index: int | None = None
     diagnostics: tuple[Diagnostic, ...] = ()
     drive_fields: tuple = ()
+    source_end_index: int | None = None
 
     def find_resonances(self, freq_range=None, probe_idx=0,
                          source_decay_time=None, bandpass=None,
@@ -642,12 +642,13 @@ class Result(NamedTuple):
                 DeprecationWarning, stacklevel=2,
             )
 
+        first_sample = 0
         if source_decay_time is None:
             source_decay_time = _auto_source_decay_time(fr, waveform)
             if waveform is None and self.source_end_index is not None:
-                source_decay_time = max(source_decay_time, self.source_end_index * self.dt)
+                first_sample = self.source_end_index
 
-        return _ring_down_modes(ts, self.dt, fr[0], fr[1], source_decay_time)
+        return _ring_down_modes(ts, self.dt, fr[0], fr[1], source_decay_time, first_sample=first_sample)
 
     def assert_finite(self, *, raise_on_nonfinite: bool = False) -> bool:
         """Check that the result's observables contain no NaN/Inf.

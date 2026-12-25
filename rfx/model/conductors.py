@@ -879,7 +879,7 @@ def preview_port_stages(sim, conductors):
                 if getattr(entry, "mode", "laplace") != "uniform":
                     from rfx.sources.msl_port import compute_msl_mode_profile, msl_cross_section_span, msl_cell
                     span = msl_cross_section_span(grid, port)
-                    centre = msl_cell(entry.direction, span["i_feed"], span["w_centre"],
+                    centre = msl_cell(entry.direction, span["i_feed"], span["w_substrate"],
                                       (span["n_lo"] + span["n_hi"]) // 2)
                     from rfx.model.msl_mesh import msl_fixture_permittivity
                     eps = (entry.eps_r_sub if entry.eps_r_sub is not None else

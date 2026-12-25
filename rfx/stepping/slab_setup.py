@@ -600,12 +600,9 @@ def build_setup(grid, materials, layout, mesh, n_steps, sources, probes, *,
                        if occupancy is not None and occupancy.ndim == 4 else occupancy), pec_static_edge_masks=None, cpml_inv_eps_r=inverse, e_loss=loss,
         debye_coeffs=None if debye is None else debye[0], lorentz_coeffs=None if lorentz is None else lorentz[0],
         aniso_eps=None, sheet_impedance=sheet_impedance, sheet_coeffs=sheet_coeffs, design_box_coeffs=None)
-    from rfx.stepping.slab_lumped import initial
+    from rfx.stepping.slab_lumped import _replicate_denominators, initial
     if rlc_metas:
-        replicated = NamedSharding(mesh, P())
-        rlc_metas = tuple(
-            m._replace(D0=place(m.D0, replicated)) if isinstance(m.D0, jax.core.Tracer) else m
-            for m in rlc_metas)
+        rlc_metas = _replicate_denominators(rlc_metas, mesh)
         carry['rlc_states'] = initial(rlc_metas, layout, mesh, zeros.dtype)
     ctx = GradedStepContext(use_lumped_rlc=bool(rlc_metas), rlc_metas=rlc_metas, use_current_moments=False,
         _slab_e_snapshot=None, current_moments=None, dt=grid.dt, inv_dy_h=grid.inv_dy_h,

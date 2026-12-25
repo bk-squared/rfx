@@ -10,20 +10,6 @@ from tests.contracts.path_equivalence.comparison import compare
 from tests.unit.sparams.test_ringdown_probe_channels import box, spec
 
 
-def same_to_rounding(trace, plain, field_peak):
-    """The accumulated law for two programs whose constants XLA groups differently.
-
-    A differentiated run and a plain run round the constant factors of one
-    update apart, so their difference grows with the record. It stays below
-    1.2e-7 of the running sum of the largest field and 1e-4 of the record.
-    """
-    trace, plain = (np.asarray(a, dtype=np.float64)[:, 0] for a in (trace, plain))
-    assert trace.shape == plain.shape == field_peak.shape
-    difference = np.abs(trace - plain)
-    assert np.all(difference <= 1.2e-7 * np.cumsum(field_peak))
-    assert difference.max() <= 1e-4 * np.abs(plain).max()
-
-
 def test_uniform_tensor_cpml_conductivity_gradient():
     """The last 12 samples depend on currents propagated through earlier checkpoints."""
     sim = Simulation(freq_max=10e9, domain=(.012, .010, .010), dx=.001,
@@ -45,17 +31,15 @@ def test_uniform_tensor_cpml_conductivity_gradient():
     assert np.any(np.asarray(concrete[-12:]) != 0.)
     _, segmented = objective(sigma, checkpoint_segments=9)
     compare(concrete, segmented, record="concrete Ez", kind="step", measurements=[])
-    frames = sim.forward(n_steps=108, subpixel_smoothing="full_tensor", sigma_override=sigma,
-                         snapshot=SnapshotSpec(interval=1, components=("ex", "ey", "ez"))).snapshots
-    field_peak = np.max([np.abs(np.asarray(frames[name], dtype=np.float64)).max(axis=(1, 2, 3))
-                         for name in ("ex", "ey", "ez")], axis=0)
     reverse = jax.value_and_grad(objective, has_aux=True)
     (energy, history), gradient = reverse(sigma, checkpoint_segments=9)
-    same_to_rounding(history, concrete, field_peak)
+    compare(concrete, history, record="segmented Ez", kind="step", measurements=[])
+    (_, uncheckpointed), _ = reverse(sigma, checkpoint=False)
+    compare(concrete, uncheckpointed, record="uncheckpointed Ez", kind="step", measurements=[])
     assert gradient.shape == sigma.shape and np.max(np.abs(gradient)) > 0.
     for chunk, checkpoint in ((7, True), ((48, 7), False)):
         (value, trace), grad = reverse(sigma, checkpoint_every=chunk, checkpoint=checkpoint)
-        same_to_rounding(trace, concrete, field_peak)
+        compare(concrete, trace, record=f"Ez {chunk}", kind="step", measurements=[])
         compare(energy, value, record=f"energy {chunk}", kind="accumulated", measurements=[])
         compare(gradient, grad, record=f"d/dsigma {chunk}", kind="accumulated", measurements=[])
 

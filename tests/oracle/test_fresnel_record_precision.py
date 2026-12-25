@@ -14,6 +14,26 @@ F0 = 5e9
 DT = 1/(32*F0)
 
 
+def test_long_record_phase_and_slope_at_one_tenth_turn_per_sample():
+    n = 131072
+    unit = np.exp(-2j * np.pi * ((n - 1) % 10) / 10)
+
+    def read(series, amplitude):
+        total = series.at[-1, 0].set(amplitude)
+        return fresnel_reflection_coefficient(
+            total, series, f0=F0, dt=1/(10*F0), probe_distances=[0.],
+        )
+
+    with jax.enable_x64(False):
+        series = jnp.zeros((n, 1), jnp.float32).at[0, 0].set(1.)
+        for run in (read, jax.jit(read), jax.checkpoint(read)):
+            value = run(series, .5)
+            primal, slope = jax.jvp(lambda x: run(series, x), (.5,), (1.,))
+            grad = jax.grad(lambda x: run(series, x).real)(.5)
+            np.testing.assert_allclose([value, primal, slope, grad],
+                                       [.5*unit, .5*unit, unit, unit.real], rtol=1e-4)
+
+
 @pytest.mark.parametrize("mode", ["normal", "oblique", "magnitude"])
 @pytest.mark.parametrize("cycles", [6, 12, 24])
 def test_glass_value_and_derivatives(mode, cycles):

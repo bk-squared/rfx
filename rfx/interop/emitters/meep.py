@@ -369,15 +369,19 @@ def _plan_media(document: dict, used: set[str], unit_m: float) -> tuple[dict[str
         payload = _keys(registered.get(name, library.get(name)), what,
                         ("eps_r", "sigma", "mu_r", "chi3", "debye_poles", "lorentz_poles"))
         sigma = _num(payload["sigma"], f"{what}.sigma")
-        if sigma >= PEC_SIGMA_THRESHOLD:
-            media[name] = _Medium(name, _ident("metal", name, idents), True)
-            continue
-        eps_r, mu_r = _num(payload["eps_r"], f"{what}.eps_r"), _num(payload["mu_r"], f"{what}.mu_r")
         chi3 = _num(payload["chi3"], f"{what}.chi3")
         if payload["debye_poles"]:
             raise _refuse(f"material {name!r} with Debye poles",
                           "Meep has no exact susceptibility for a Debye relaxation")
         poles = _list(payload["lorentz_poles"] or [], f"{what}.lorentz_poles")
+        if sigma >= PEC_SIGMA_THRESHOLD:
+            if poles or chi3 != 0.0:
+                setting = f"chi3={chi3!r}" if chi3 != 0.0 else "Lorentz or Drude poles"
+                raise _refuse(f"material {name!r} with {setting}",
+                              "mp.metal cannot carry the material's susceptibility")
+            media[name] = _Medium(name, _ident("metal", name, idents), True)
+            continue
+        eps_r, mu_r = _num(payload["eps_r"], f"{what}.eps_r"), _num(payload["mu_r"], f"{what}.mu_r")
         if sigma != 0.0 and (poles or chi3 != 0.0):
             raise _refuse(f"material {name!r} with sigma={sigma!r} and poles or chi3",
                           "Meep's D_conductivity would also multiply the pole or Kerr response")

@@ -7,7 +7,7 @@ from types import ModuleType
 import numpy as np
 import pytest
 
-from rfx import GaussianPulse, Simulation
+from rfx import Box, GaussianPulse, Simulation
 from rfx.boundaries.spec import Boundary, BoundarySpec
 from rfx.interop import design_to_dict, emit_openems_script
 
@@ -89,6 +89,8 @@ class _Stub:
 
 def _script(ohms, *, strips, driven=(1, 2)):
     sim = Simulation(freq_max=6e9, domain=(0.084, 0.018, 0.008), dx=0.001, boundary="pec")
+    if strips:
+        sim.add(Box((FEEDS_M[0], .007, .002), (FEEDS_M[1], .011, .002)), material="pec")
     for number, (x, ohm) in enumerate(zip(FEEDS_M, ohms), 1):
         kwargs = dict(impedance=ohm, waveform=PULSE, excite=number in driven)
         if strips:

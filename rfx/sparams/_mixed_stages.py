@@ -187,7 +187,7 @@ def _prepare_mixed_indices(
         port_idx_meta.append(dict(
             i_feed=span["i_feed"], j_lo=span["w_lo"], j_hi=span["w_hi"],
             k_lo=span["n_lo"], k_hi=span["n_hi"],
-            j_centre=span["w_centre"], k_top=span["n_hi"], half=span["half"],
+            j_centre=span["w_centre"], j_substrate=span["w_substrate"], k_top=span["n_hi"], half=span["half"],
         ))
     return dy_arr, dz_arr, port_idx_meta
 
@@ -210,7 +210,7 @@ def _prepare_mixed_anchors(
             k_mid = (meta["k_lo"] + meta["k_hi"]) // 2
             i_feed_p = _msl_yz_cells(grid, msl_ports[p_idx])[0][0]
             eps_r_ref = float(np.asarray(
-                materials.eps_r[i_feed_p, meta["j_centre"], k_mid]
+                materials.eps_r[i_feed_p, meta["j_substrate"], k_mid]
             ))
         eps_r_ref_per_port.append(eps_r_ref)
         z0_hj, eps_eff_hj = hammerstad_jensen_z0_eps_eff(

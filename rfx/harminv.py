@@ -263,7 +263,7 @@ def _auto_source_decay_time(fr, waveform=None) -> float:
     return 2.0 * float(getattr(waveform, "t0", 3.0 * tau))
 
 
-def _ring_down_modes(series, dt, f_min, f_max, source_decay_time, **matrix_pencil_kwargs):
+def _ring_down_modes(series, dt, f_min, f_max, source_decay_time, *, first_sample=0, **matrix_pencil_kwargs):
     """Require 20 post-decay samples, then fit a mean-free truncated ring-down."""
     series = np.asarray(series).ravel()
     if np.isfinite(source_decay_time) and source_decay_time < 0:
@@ -271,7 +271,7 @@ def _ring_down_modes(series, dt, f_min, f_max, source_decay_time, **matrix_penci
             "matrix_pencil_from_probe: source_decay_time must be nonnegative; "
             f"got {source_decay_time}."
         )
-    start = int(np.ceil(source_decay_time / dt))
+    start = max(first_sample, int(np.ceil(source_decay_time / dt)))
     n_post = len(series) - start
     if n_post < 20:
         raise ValueError(

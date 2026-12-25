@@ -204,23 +204,17 @@ def _plan_materials(rd: Reader, doc: dict, used: set[str], notes: Notes) -> dict
         chi3 = rd.number(payload, "chi3", what)
         debye = rd.get(payload, "debye_poles", what)
         lorentz = rd.get(payload, "lorentz_poles", what)
+        if chi3 != 0.0:
+            raise rd.refuse(f"material {name!r} with chi3={chi3!r}",
+                            "this emitter cannot represent the Kerr response")
+        if debye:
+            raise rd.refuse(f"material {name!r} with Debye poles",
+                            "this emitter cannot represent Debye relaxation")
         is_pec = sigma >= PEC_SIGMA_THRESHOLD
-        drude = None
-        if not is_pec:
-            if debye:
-                raise rd.refuse(
-                    f"material {name!r} with Debye poles",
-                    "rfx's Debye relaxation has no tool model confirmed to be the "
-                    "same form here, and flattening it to one eps_r changes the material",
-                )
-            if chi3 != 0.0:
-                raise rd.refuse(
-                    f"material {name!r} with chi3={chi3!r}",
-                    "the Kerr term would be dropped, turning a nonlinear design "
-                    "into a linear one under the same name",
-                )
-            if lorentz:
-                drude = _drude(rd, name, lorentz)
+        if is_pec and lorentz:
+            raise rd.refuse(f"material {name!r} with Lorentz or Drude poles",
+                            "a perfect conductor cannot carry the dispersive response")
+        drude = _drude(rd, name, lorentz) if lorentz else None
         plans[name] = MaterialPlan(
             name=name, ident=ident("rfx", name, taken), is_pec=is_pec,
             eps_r=eps_r, mu_r=mu_r, sigma=sigma, drude=drude,

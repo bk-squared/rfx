@@ -45,7 +45,7 @@ def realize_msl_ports(sim, grid, materials, conductors, *, eps_source,
         profile = None
         if mode == "laplace":
             span = msl_cross_section_span(grid, port)
-            cell = msl_cell(entry.direction, span['i_feed'], span['w_centre'],
+            cell = msl_cell(entry.direction, span['i_feed'], span['w_substrate'],
                             (span['n_lo'] + span['n_hi']) // 2)
             from rfx.model.msl_mesh import msl_launch_permittivity
             eps = (float(entry.eps_r_sub) if entry.eps_r_sub is not None

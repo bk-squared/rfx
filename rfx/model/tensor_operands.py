@@ -133,7 +133,7 @@ def full_tensor_eps(sim, grid, materials, shape_eps_pairs):
 
 def form_tensor_operands(sim, grid, materials, *, subpixel_smoothing,
                          conformal, conformal_min_weight, pec_shapes,
-                         zero_inverse_on=None):
+                         zero_inverse_on=None, mu_r_override=None):
     """Form geometry operands; finish eps after final source/material setup.
 
     The caller retains its warning policy and PEC-mask handling. Only the
@@ -153,7 +153,7 @@ def form_tensor_operands(sim, grid, materials, *, subpixel_smoothing,
             compute_inv_eps_tensor_diag, smoothed_shape_pairs, warn_curved_high_contrast,
         )
         shape_eps_pairs, _unextendable = smoothed_shape_pairs(sim, grid)
-        refuse_unsmoothable_dielectrics(shape_eps_pairs, sim, grid)
+        refuse_unsmoothable_dielectrics(shape_eps_pairs, sim, grid, mu_r_override=mu_r_override)
         begin(sim, grid, shapes=shape_eps_pairs)
         warn_curved_high_contrast(shape_eps_pairs, sim=sim)
         aniso_inv_eps = compute_inv_eps_tensor_diag(
@@ -175,7 +175,7 @@ def form_tensor_operands(sim, grid, materials, *, subpixel_smoothing,
             smoothed_shape_pairs, warn_curved_high_contrast,
         )
         shape_eps_pairs, _unextendable = smoothed_shape_pairs(sim, grid)
-        refuse_unsmoothable_dielectrics(shape_eps_pairs, sim, grid)
+        refuse_unsmoothable_dielectrics(shape_eps_pairs, sim, grid, mu_r_override=mu_r_override)
         begin(sim, grid, shapes=shape_eps_pairs)
         if subpixel_smoothing != "full_tensor":
             warn_curved_high_contrast(shape_eps_pairs, sim=sim)

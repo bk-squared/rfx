@@ -20,8 +20,11 @@ def test_a_phase_with_an_imaginary_part_is_refused(degrees):
 
 
 def test_a_traced_complex_phase_is_refused():
-    with pytest.raises(NotImplementedError, match="traced complex value"):
-        jax.jit(lambda phase: apply_bloch_periodic_x(_state(), phase).ez)(np.complex64(1.))
+    wrap = jax.jit(lambda phase: apply_bloch_periodic_x(_state(), phase).ez)
+    for phase in (1., -1.):
+        with pytest.raises(NotImplementedError, match="traced complex value.*real.*dtype"):
+            wrap(np.complex64(phase))
+        np.testing.assert_array_equal(wrap(np.float32(phase))[0], phase)
 
 
 @pytest.mark.parametrize("dtype", [np.complex64, np.complex128])

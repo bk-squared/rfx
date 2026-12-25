@@ -223,6 +223,9 @@ def prepare_uniform(grid, materials, pec_edges, sources, probes, layout, mesh,
     local_materials = kernel_materials(local_materials,
         electric=debye is None and lorentz is None)
     pec_faces, pmc_faces = resolve_wall_faces(grid, (False,) * 3, None)
+    if rlc_metas:
+        from rfx.stepping.slab_lumped import _replicate_denominators
+        rlc_metas = _replicate_denominators(rlc_metas, mesh)
     metadata = tuple(m._replace(freqs=place(m.freqs, replicated)) for m in port_plan.metadata)
     wires = tuple(m for m, s in zip(metadata, port_plan.specs) if s[2] == 'wire')
     lumped = tuple(m for m, s in zip(metadata, port_plan.specs) if s[2] == 'lumped')

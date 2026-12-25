@@ -140,9 +140,9 @@ mesh falls back to running the cases one by one through `run()`, with a
 or more than one waveguide port, is refused after the warning.
 
 `vmap_material_sweep` also takes `num_periods=` in place of `n_steps=`. Without
-`dx=`, a model that falls back gets its own mesh and time step for each value; if
-the values then need different step counts, `num_periods=` is refused with the
-count of each value. Pass `Simulation(dx=...)`, or an `n_steps=` and read each
+`dx=`, the fallback builds a mesh and time step for each value. If any value needs
+a different step count from the declared model, even in a one-value sweep,
+the call refuses `num_periods=` and reports each count. Pass `Simulation(dx=...)`, or an `n_steps=` and read each
 value's time step in `vsweep.dt`.
 
 A model that takes the fast path is refused, not run one by one, when it holds

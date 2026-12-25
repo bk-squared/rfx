@@ -74,6 +74,18 @@ def test_run_with_two_ports_uses_the_first_ports_impedance():
         assert abs(loss - abs(z - TARGET) ** 2) <= 1e-4 * (abs(z) + TARGET) ** 2
 
 
+def test_traced_reference_requires_a_positive_finite_real_scalar():
+    def loss(z):
+        return target_impedance(6e9, 50., z0=z)(_load(50., 50., record=False))
+
+    np.testing.assert_allclose(jax.jit(jax.value_and_grad(loss))(75.), [625., 50.])
+    compiled = jax.jit(loss)
+    for z in (-50., 0., np.inf, np.nan, 50. + 0j, jnp.array([50.])):
+        for run in (loss, compiled):
+            with pytest.raises((ValueError, RuntimeError), match="positive and finite"):
+                run(z).block_until_ready()
+
+
 def test_an_unknown_or_repeated_reference_is_refused():
     with pytest.raises(ValueError, match="holds no record of that port.*z0="):
         target_impedance(6e9, TARGET)(_load(100.0, 100.0, record=False))

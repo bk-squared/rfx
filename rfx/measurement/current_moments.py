@@ -1164,7 +1164,7 @@ def _msl_port_edges(grid, pe, eps_r):
         eps_r_sub = float(pe.eps_r_sub)
     else:
         span = msl_cross_section_span(grid, port)
-        centre = msl_cell(pe.direction, span["i_feed"], span["w_centre"],
+        centre = msl_cell(pe.direction, span["i_feed"], span["w_substrate"],
                           (span["n_lo"] + span["n_hi"]) // 2)
         eps_r_sub = float(np.asarray(eps_r)[centre])
     prof = compute_msl_mode_profile(grid, port, eps_r_sub)

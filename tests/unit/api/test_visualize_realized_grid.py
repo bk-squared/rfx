@@ -107,11 +107,15 @@ def test_polar_plot_draws_the_opposite_cut_or_leaves_it_empty(kind):
         plt.close(fig)
         return out
 
-    for phi_idx, opposite in ((0, 2), (3, 1)):
+    for phi_idx, expected_near, expected_far in (
+        (0, [37, 39, 40], [20, 25, 28]), (3, [40, 40, 19], [40, 40, 40]),
+    ):
         (a, near), (b, far) = curves([0, 1, 2, 3], phi_idx)
         np.testing.assert_allclose(a, [30, 60, 90])
         np.testing.assert_allclose(b, [330, 300, 270])
-        np.testing.assert_allclose(near - far, level[:, phi_idx] - level[:, opposite], atol=1e-9)
+        np.testing.assert_allclose(near, expected_near, atol=1e-9)
+        np.testing.assert_allclose(far, expected_far, atol=1e-9)
+    np.testing.assert_allclose(curves([1], 0)[0][1], 40)
     assert len(curves([0, 1], 0)) == 1
 
 

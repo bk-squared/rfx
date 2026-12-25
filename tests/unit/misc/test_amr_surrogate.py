@@ -110,12 +110,15 @@ class TestExportGeometrySDF:
         np.testing.assert_array_equal(np.flatnonzero(occupied.any(axis=(0, 1))), [2])
         assert occupied[2, 2, 2]
 
-    @pytest.mark.parametrize("filling", ["vacuum", "air", "gas"])
+    @pytest.mark.parametrize("filling", ["vacuum", "air", "gas", 1.0006, np.float32(1.0006)])
     def test_sdf_follows_the_paint_order(self, filling):
         """A vacuum shape is a hole in the dielectric before it, never in metal or in a later shape."""
         mm = 1e-3
         sim = Simulation(freq_max=5e9, domain=(18 * mm, 18 * mm, 9 * mm), boundary="pec")
         sim.add_material("ceramic", eps_r=6.0)
+        if not isinstance(filling, str):
+            sim.add_material("custom_air", eps_r=filling)
+            filling = "custom_air"
         sim.add_material("gas", eps_r=1.0)
         sim.add(Box((0, 0, 0), (18 * mm, 18 * mm, 9 * mm)), material=filling)
         sim.add(Box((2.1 * mm, 2.1 * mm, 1.6 * mm), (15.9 * mm, 15.9 * mm, 7.4 * mm)), material="ceramic")

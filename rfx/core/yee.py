@@ -1051,17 +1051,18 @@ def _ca_cb_eps_r_units(eps_r, sigma, dt, inverse=False):
 
 
 def _e_update_coeffs_si(eps_r, sigma, dt):
+    """Divide once so linearization cannot round dt/eps before applying the loss."""
     eps = eps_r * EPS_0
     sigma_dt_2eps = sigma * dt / (2.0 * eps)
     ca = (1.0 - sigma_dt_2eps) / (1.0 + sigma_dt_2eps)
-    cb = (dt / eps) / (1.0 + sigma_dt_2eps)
+    cb = dt / (eps * (1.0 + sigma_dt_2eps))
     return ca, cb
 
 
 def e_update_coeffs(eps_r, sigma, dt):
     """``(Ca, Cb)`` of the lossy E update for a permittivity and conductivity.
 
-    Ca = (1 - σ·dt/(2ε)) / (1 + σ·dt/(2ε)),  Cb = (dt/ε) / (1 + σ·dt/(2ε)).
+    Ca = (1 - σ·dt/(2ε)) / (1 + σ·dt/(2ε)),  Cb = dt / (ε (1 + σ·dt/(2ε))).
 
     One spelling, shared by :func:`update_e` — which builds the pair over the
     whole grid from ``materials`` — and :func:`update_e_box`, which builds it

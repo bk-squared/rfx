@@ -38,7 +38,7 @@ def apply_bloch_periodic_x(
             raise NotImplementedError(
                 f"apply_bloch_periodic_x(phase_x={given}): the fields are real, so the imaginary part of the Bloch "
                 "phase would be dropped and the wrapped field scaled by cos(kx*Lx) instead of rotated. Pass a real "
-                "factor (+1 or -1). For an oblique wave on a periodic cell use Simulation.add_tfsf_source("
+                "factor (+1 or -1) with a real dtype under tracing. For an oblique wave on a periodic cell use Simulation.add_tfsf_source("
                 "angle_deg=...), which steps complex fields.")
     phase_re = jnp.real(phase_x)
 

@@ -16,16 +16,16 @@ def _field(family, m, n, ny, nz, a, b):
     return field / np.linalg.norm(field)
 
 
-@pytest.mark.parametrize("a,b,cells", [
-    (39.905e-3, 23e-3, 20), (39.905e-3, 23e-3, 40), (39.905e-3, 23e-3, 80),
-    (22.86e-3, 10.16e-3, 20), (50e-3, 17.6e-3, 20)])
-def test_names_near_cutoff_coincidences(a, b, cells):
-    """TE20 and the 11 pair, or TE30 and the 11 or 21 pair, lie within the grid's own cutoff error."""
+@pytest.mark.parametrize("a,b,cells,count,mu", [
+    (39.905e-3, 23e-3, 20, 10, 2.), (39.905e-3, 23e-3, 40, 10, 2.),
+    (39.905e-3, 23e-3, 80, 10, 2.), (22.86e-3, 10.16e-3, 20, 10, 2.),
+    (50e-3, 17.6e-3, 20, 10, 2.), (.020, .020*(1-4e-10), 20, 2, 1.)])
+def test_names_near_cutoff_coincidences(a, b, cells, count, mu):
     ny, nz = cells, round(b / a * cells)
-    modes = solve_waveguide_modes(a, b, a / cells, np.array([3e9]), n_modes=10,
-                                  eps_cross=np.full((ny, nz), 4.), mu_cross=np.full((ny, nz), 2.))
+    modes = solve_waveguide_modes(a, b, a / cells, np.array([3e9]), n_modes=count,
+                                  eps_cross=np.full((ny, nz), 4.), mu_cross=np.full((ny, nz), mu))
     names = [(mode.mode_type, mode.mode_indices) for mode in modes]
-    assert len(set(names)) == len(names)
+    assert len(set(names)) == count
     for mode in modes:
         held = np.stack([mode.ey_profile, mode.ez_profile])
         overlap = abs(np.sum(held * _field(mode.mode_type, *mode.mode_indices, ny, nz, a, b)))

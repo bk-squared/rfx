@@ -35,9 +35,13 @@ from rfx.interop import UnsupportedDesignFeature, design_to_dict
 from rfx.interop.emitters import (
     OPENEMS_EMITTER_VERSION,
     emit_openems_script,
+    plan_cst_projection,
+    plan_hfss_projection,
     plan_openems_projection,
 )
 from rfx.interop.emitters.openems import PEC_SIGMA_THRESHOLD, UNIT_M
+from rfx.materials.debye import DebyePole
+from rfx.materials.lorentz import LorentzPole, drude_pole
 from rfx.sources.sources import GaussianPulse
 
 
@@ -440,6 +444,24 @@ def test_num_periods_and_n_timesteps_are_mutually_exclusive():
         emit_openems_script(_cavity_doc(), n_timesteps=100, num_periods=10.0)
 
 
+def test_msl_launch_meets_both_independently_snapped_planes():
+    sim = Simulation(freq_max=6e9, domain=(.084, .018, .008), dx=.001, snap="declared", boundary="pec")
+    for z in (.0014, .0038):
+        sim.add(Box((.012, .007, z), (.072, .011, z)), material="pec")
+    sim.add_msl_port((.012, .009, .0014), width=.004, height=.0024, waveform=_PULSE)
+    plan = plan_openems_projection(design_to_dict(sim))
+    port, = plan.ports
+    assert [g.start_mm[2] for g in plan.geometry] == pytest.approx([1, 4])
+    assert (port.stop_mm[2], port.start_mm[2]) == pytest.approx((1, 4))
+
+
+def test_msl_launch_requires_an_attached_trace():
+    sim = Simulation(freq_max=6e9, domain=(.084, .018, .008), dx=.001, boundary="pec")
+    sim.add_msl_port((.012, .009, 0), width=.004, height=.002, waveform=_PULSE)
+    with _refuses(r"msl_ports\[0\].*trace.*no longitudinal conductor"):
+        emit_openems_script(design_to_dict(sim))
+
+
 def test_msl_port_span_and_direction():
     """msl_port_w_cells has no rfx counterpart, so it must surface in the header as an assumption the reader is accepting."""
     plan = plan_openems_projection(design_to_dict(_thru(msl=True)),
@@ -516,6 +538,17 @@ def test_msl_span_extends_along_the_rfx_propagation_direction():
     assert len(sense) == 1
     assert "NO negation" in sense[0]
     assert "msl_port_w_cells" not in sense[0], "the two facts stay separable"
+
+
+@pytest.mark.parametrize("z, extent", [(.002, .002), (.004, -.002)])
+def test_wire_voltage_follows_the_positive_component(z, extent):
+    sim = Simulation(freq_max=6e9, domain=(.016, .010, .008), dx=.001, boundary="pec")
+    sim.add_port((.003, .005, .002), "ez", impedance=50., extent=.002, waveform=_PULSE)
+    sim.add_port((.012, .005, z), "ez", impedance=50., extent=extent, excite=False)
+    plan = plan_openems_projection(design_to_dict(sim))
+    assert not any("position+extent" in note for note in plan.approximations)
+    for port in plan.ports:
+        assert (port.start_mm[2], port.stop_mm[2]) == pytest.approx((2, 4))
 
 
 def test_wire_port_direction_is_reported_as_not_carried():
@@ -747,11 +780,25 @@ def test_refuses_dispersive_and_magnetic_materials():
             emit_openems_script(doc)
 
 
+@pytest.mark.parametrize("project", [plan_openems_projection, plan_hfss_projection, plan_cst_projection])
+@pytest.mark.parametrize("properties, setting", [
+    (dict(chi3=1e-20), "chi3"),
+    (dict(debye_poles=[DebyePole(delta_eps=1., tau=1e-11)]), "Debye"),
+    (dict(lorentz_poles=[LorentzPole(omega_0=3e10, delta=1e8, kappa=1e20)]), "Lorentz"),
+    (dict(lorentz_poles=[drude_pole(3e10, 1e8)]), "Lorentz|Drude"),
+])
+def test_conducting_sheet_cannot_lose_material_response(project, properties, setting):
+    sim = _cavity()
+    sim.add_material("foil", eps_r=1., sigma=5.8e7, **properties)
+    sim.add(Box((.005, .005, .005), (.025, .015, .005)), material="foil")
+    with _refuses(f"foil.*({setting})"):
+        project(design_to_dict(sim))
+
+
 def test_pec_material_is_not_refused_for_its_unused_fields():
-    """rfx ignores eps_r / mu_r / poles on a PEC material, so the emitter must too."""
     doc = _cavity_doc()
     doc["materials"]["weird_pec"] = {
-        "eps_r": 4.0, "sigma": 1e10, "mu_r": 7.0, "chi3": 1e-20,
+        "eps_r": 4.0, "sigma": 1e10, "mu_r": 7.0, "chi3": 0.0,
         "debye_poles": None, "lorentz_poles": None,
     }
     emit_openems_script(doc)
@@ -987,6 +1034,8 @@ def test_corners_on_mesh_lines_equal_them_exactly(port):
     for k in range(1, 59):
         z = round(0.26 * k, 2) * 1e-3
         sim.add(Box((3.38e-3, 1.3e-3, z), (13.0e-3, 13.0e-3, z)), material="pec")
+    if port == "msl":
+        sim.add(Box((7 * dx, 28 * dx, 5 * dx), (13 * dx, 32 * dx, 5 * dx)), material="pec")
     sim.add(Cylinder(center=(7.02e-3, 7.02e-3, 7.02e-3), radius=0.6e-3, height=0.52e-3, axis="z"),
             material="pec")
     sim.add(Box((0.1e-3, 0.1e-3, 0.1e-3), (7.1e-3, 7.1e-3, 7.1e-3)), material="pec")

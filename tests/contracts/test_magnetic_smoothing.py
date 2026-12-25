@@ -107,3 +107,18 @@ def test_periodic_slab_refuses_a_fixed_fractional_magnetic_cut(pitch_mm, mode, e
     sim.add_probe((14 * MM, w / 2, w / 2), "ez")
     with pytest.raises(RfxUnsupported, match="slab.*mu_r.*subpixel_smoothing=False"):
         sim.run(n_steps=4, subpixel_smoothing=mode)
+
+
+@pytest.mark.parametrize("mode", [True, "full_tensor", "kottke_pec"])
+def test_uniform_mu_override_removes_the_magnetic_cut(mode):
+    import jax.numpy as jnp
+
+    def record(name, **options):
+        sim = _scene()
+        sim.add(_slab(8.4), material=name)
+        return sim.forward(n_steps=20, subpixel_smoothing=mode, **options).time_series
+
+    mu = jnp.ones(_scene()._build_grid().shape)
+    np.testing.assert_array_equal(record("matched", mu_r_override=mu), record("dielectric"))
+    with pytest.raises(RfxUnsupported, match="matched.*mu_r"):
+        record("matched", mu_r_override=mu.at[:, :, :8].set(3.))

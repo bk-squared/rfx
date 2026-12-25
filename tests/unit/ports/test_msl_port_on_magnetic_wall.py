@@ -59,7 +59,7 @@ def _line(wall, along="x", graded=False, port=None, wire=False, mode="laplace", 
     ends = ((2, "+"),) if wire else ((2, "+"), (length - 2, "-"))
     for p, sign in ends:
         sim.add_msl_port(at(p, offset, 0.0), width=width * MM, height=height * MM, direction=sign + along,
-                         impedance=50, waveform=pulse, eps_r_sub=4.4, mode=mode,
+                         impedance=50, waveform=pulse, mode=mode,
                          n_probes=3, **probes)
     if wire:
         sim.add_port(at(14, 0.0, 0.0), "ez", impedance=50, extent=1 * MM, waveform=pulse)
@@ -118,12 +118,13 @@ def test_the_port_loads_and_drives_the_half_like_the_whole(wall, mode):
     np.testing.assert_allclose(half, whole, rtol=0, atol=1e-5 * np.abs(whole).max())
 
 
-def test_the_mixed_matrix_of_a_strip_and_a_wire_port_on_the_wall():
+@pytest.mark.parametrize("wall", ["lo", "hi"])
+def test_the_mixed_matrix_of_a_strip_and_a_wire_port_on_the_wall(wall):
     half, whole = (_quiet(lambda: _line(side, wire=True).compute_mixed_s_matrix(
-        n_steps=500, freqs=FREQS, magnitude_channel="wave")) for side in ("lo", None))
+        n_steps=500, freqs=FREQS, magnitude_channel="wave")) for side in (wall, None))
     np.testing.assert_allclose(np.asarray(half.S), np.asarray(whole.S), rtol=0, atol=2e-5)
     with pytest.raises(RfxRefusal, match="centred on a magnetic face"):
-        _quiet(lambda: _line("lo", wire=True).compute_mixed_s_matrix(
+        _quiet(lambda: _line(wall, wire=True).compute_mixed_s_matrix(
             n_steps=20, freqs=FREQS, magnitude_channel="flux"))
 
 

@@ -76,3 +76,27 @@ def test_local_rl_gradient_matches_first_arrival_and_sharded(count, override, re
     np.testing.assert_allclose(actual, gradient, rtol=0, atol=tol)
     np.testing.assert_allclose(other, gradient, rtol=0, atol=tol)
     np.testing.assert_allclose(actual, other, rtol=0, atol=tol)
+
+
+@pytest.mark.distributed
+@pytest.mark.parametrize("override", ["eps_override", "sigma_override"])
+def test_uniform_rl_gradient_returns_to_input_device(override):
+    devices = host_devices(2)
+    sim = Simulation(domain=(.012, .008, .008), dx=.001, boundary="pec", freq_max=8e9)
+    sim.add_source((.004,) * 3, "ez", amplitude_kind="current",
+                   waveform=CustomWaveform(lambda t: jnp.where(t == 0, 1e-9, 0.)))
+    load = (.005, .004, .004)
+    sim.add_lumped_rlc(load, "ez", R=15., L=30e-12, topology="series")
+    sim.add_probe(load, "ez")
+    x = jnp.full(sim._build_grid().shape, 2. if override == "eps_override" else 0.)
+
+    def probe(x, **options):
+        return sim.forward(n_steps=4, checkpoint=False, **{override: x}, **options).time_series[-1, 0]
+
+    gradient = jax.grad(probe)
+    expected = gradient(x)
+    actual = gradient(x, distributed=True, devices=devices)
+    assert actual.sharding == x.sharding
+    peak = np.max(np.abs(expected))
+    assert peak > 0
+    np.testing.assert_allclose(actual, expected, rtol=0, atol=9 * np.spacing(np.float32(peak)))

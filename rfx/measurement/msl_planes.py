@@ -123,6 +123,18 @@ def kirschning_jansen_eps_eff(eps_eff0: float, width: float, height: float,
     return er - (er - float(eps_eff0)) / (1.0 + p)
 
 
+def _line_z0_eps_eff(width, height, eps_r):
+    er = jnp.asarray(eps_r)
+    u = float(width) / float(height)
+    eps_eff0 = (er + 1.0) / 2.0 + (er - 1.0) / 2.0 * (1.0 + 12.0 / u) ** -0.5
+    if u <= 1.0:
+        z0 = (60.0 / jnp.sqrt(eps_eff0)) * np.log(8.0 / u + u / 4.0)
+    else:
+        z0 = 120.0 * np.pi / (
+            jnp.sqrt(eps_eff0) * (u + 1.393 + 0.667 * np.log(u + 1.444)))
+    return z0, eps_eff0
+
+
 def msl_line_beta_z0(width: float, height: float, eps_r, freqs):
     """Closed-form ``(beta(f), Z0)`` of a microstrip line, traceable in ``eps_r``.
 
@@ -135,12 +147,7 @@ def msl_line_beta_z0(width: float, height: float, eps_r, freqs):
     from rfx.grid import C0 as c0
     er = jnp.asarray(eps_r)
     u = float(width) / float(height)
-    eps_eff0 = (er + 1.0) / 2.0 + (er - 1.0) / 2.0 * (1.0 + 12.0 / u) ** -0.5
-    if u <= 1.0:
-        z0 = (60.0 / jnp.sqrt(eps_eff0)) * np.log(8.0 / u + u / 4.0)
-    else:
-        z0 = 120.0 * np.pi / (
-            jnp.sqrt(eps_eff0) * (u + 1.393 + 0.667 * np.log(u + 1.444)))
+    z0, eps_eff0 = _line_z0_eps_eff(width, height, er)
     f = np.asarray(freqs, dtype=np.float64)
     fn = (f * 1e-9) * (float(height) * 1e3)
     p1 = (0.27488 + (0.6315 + 0.525 / (1.0 + 0.0157 * fn) ** 20) * u
@@ -251,7 +258,8 @@ def msl_line_permittivity(eps_override, *, port_name: str, direction: str,
                           j_centre: int, k_lo: int, k_hi: int, drawn: bool = False):
     """The permittivity the solve used under a port line, for the plane shift.
 
-    Reads ``eps_override`` on the trace-centre column, every substrate cell
+    ``j_centre`` indexes the interior substrate cell beside the centre node.
+    Reads ``eps_override`` on that column, every substrate cell
     ``k_lo <= k < k_hi``, from the feed cell to the probe-0 cell inclusive.
     The shift applies ONE closed-form line over that length, so a
     permittivity that varies there is refused by name rather than read at
@@ -386,10 +394,13 @@ def resolve_msl_planes(grid, ports, n_probe_offsets, probe0_coordinates,
         msl_feed_to_probe0_distance(grid, port, off, x0)
         for port, off, x0 in zip(ports, n_probe_offsets, probe0_coordinates)
     ], dtype=np.float64)
-    beta = np.stack([
-        msl_closed_form_beta(w, h, er, freqs)
-        for w, h, er in zip(widths, heights, eps_r)
-    ])
+    from rfx.core.jax_utils import is_tracer
+    if any(map(is_tracer, eps_r)):
+        beta = jnp.stack([msl_line_beta_z0(w, h, er, freqs)[0]
+                          for w, h, er in zip(widths, heights, eps_r)])
+    else:
+        beta = np.stack([msl_closed_form_beta(w, h, er, freqs)
+                         for w, h, er in zip(widths, heights, eps_r)])
     return MSLPlaneShift(offsets_m=offsets, shift_beta=beta)
 
 

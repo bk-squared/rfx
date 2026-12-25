@@ -494,8 +494,7 @@ def _identify_mode_indices(kc_sq: float, a: float, b: float, ny: int, nz: int,
     A sine or cosine sampled at the cell centres is an exact eigenvector of
     the five-point operator, with
     kc^2 = (2 sin(m pi / 2 ny) / dy)^2 + (2 sin(n pi / 2 nz) / dz)^2.
-    TM needs m, n >= 1. TE allows one zero index. Modes whose eigenvalues
-    agree within 1e-9 all get the lowest indices of their group.
+    TM needs m, n >= 1. TE allows one zero index.
     """
     first = 1 if mode_type == "TM" else 0
     m = np.arange(first, ny + first)
@@ -505,7 +504,7 @@ def _identify_mode_indices(kc_sq: float, a: float, b: float, ny: int, nz: int,
     distance = np.abs(table - kc_sq)
     if not first:
         distance[0, 0] = np.inf
-    row, column = np.argwhere(distance <= distance.min() + 1e-9 * kc_sq)[0]
+    row, column = np.unravel_index(np.argmin(distance), distance.shape)
     return int(m[row]), int(n[column])
 
 

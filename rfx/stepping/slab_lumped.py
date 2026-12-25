@@ -42,6 +42,15 @@ def metadata(sim, grid, materials, *, debye_spec=None, pec_edges=None, uniform=F
     return metas
 
 
+def _replicate_denominators(metas, mesh):
+    """The load and slab updates must return cotangents on the same mesh."""
+    from rfx.stepping.slab import place
+
+    replicated = NamedSharding(mesh, P())
+    return tuple(m._replace(D0=place(m.D0, replicated)) if isinstance(m.D0, jax.core.Tracer) else m
+                 for m in metas)
+
+
 def initial(metas, layout, mesh, dtype=jnp.float32):
     states = tuple(init_rlc_state(dtype=rlc_carry_dtype(metas, dtype)) for _ in metas)
     return jax.tree.map(lambda a: jax.device_put(jnp.broadcast_to(a, (layout.n_devices,)),

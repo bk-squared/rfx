@@ -9,7 +9,7 @@ from rfx._traced_inputs import admit_traced_inputs
 
 from rfx.sparams import _msl_stages
 
-from rfx.errors import AccuracyWarning, ConfigurationWarning, RfxRefusal, RfxUnsupported
+from rfx.errors import AccuracyWarning, RfxRefusal, RfxUnsupported
 
 from rfx._declarations import declaration_variant
 from rfx._internal._precision import resolve_field_dtype
@@ -210,7 +210,7 @@ def compute_msl_s_matrix(
     strict_extractor: bool = False,
     eps_override: "jnp.ndarray | None" = None,
     devices: list | None = None,
-    checkpoint_every: int | None = None,
+    checkpoint_every: int | tuple[int, ...] | None = None,
     checkpoint_segments: int | None = None,
     enforce_passivity: bool = False,
     report_every: int | None = None,
@@ -399,36 +399,24 @@ def compute_msl_s_matrix(
         for what each setting costs and which channels the projection can
         reach.
     checkpoint_segments : int or None
-        Gradient-checkpointing segment count for the reverse-mode AD tape on
-        the **uniform** mesh (the standard MSL path), forwarded to
-        :meth:`forward` (only active on the differentiable ``eps_override``
-        channel). Must DIVIDE the auto-computed ``n_steps`` exactly — padding
-        is rejected because it would shift the DFT accumulator windows.
-        Choose the divisor nearest ``sqrt(n_steps)`` so backward memory scales
-        ~``sqrt(n_steps)*carry`` instead of ``n_steps*carry`` — required for
-        converged ``num_periods>=20`` AD that otherwise OOMs (G-AD-CHECKPOINT).
-        Default ``None`` leaves forward-only runs and small-period AD unchanged.
+        On a uniform mesh, divide the record into this many equal segments.
+        The count must divide the number of steps exactly. Either checkpoint
+        option routes each drive through ``forward()``, including when a
+        material is traced without ``eps_override``.
     devices : list or None
         Devices for each per-drive run, as in ``run(devices=...)``. S and the
         settling witness equal one device's. Refused together with
         ``eps_override`` because a gradient through compute_msl_s_matrix with
         devices has no parity bar. ``checkpoint_every`` and
         ``checkpoint_segments`` are also refused with devices.
-    checkpoint_every : int or None
-        Non-uniform-mesh counterpart of ``checkpoint_segments`` (chunk size,
-        not segment count). Forwarded to :meth:`forward`; raises
-        ``NotImplementedError`` on the uniform path — use
-        ``checkpoint_segments`` there.
+    checkpoint_every : int or tuple of int or None
+        Checkpoint block length or decreasing tuple of nested lengths on
+        one device. A final block may be shorter. Use only one of
+        ``checkpoint_every`` and ``checkpoint_segments``.
     report_every : int or None
-        Progress reporting for long solves. Forwarded to
-        each per-drive :meth:`run` call, tagged ``MSL drive pI/N`` so
-        the drives are distinguishable in a log. ``None`` (default) is
-        OFF and leaves the solve byte-identical. The measured case this
-        exists for: a 42.15 M-cell / 225,000-step call whose last log
-        line was written at second 0 and was still the last line 4 h
-        10 min later, with no way to tell slow from wedged. Ignored
-        (with a warning) on the differentiable ``eps_override``
-        channel, which routes through the traced :meth:`forward`.
+        Report progress per drive in ``run()``. This is refused with
+        ``eps_override``, a moving mesh or checkpoint options because
+        ``forward()`` has no host progress reporting.
 
     Returns
     -------
@@ -462,6 +450,7 @@ def compute_msl_s_matrix(
         ):
             if value is not None:
                 raise RfxUnsupported(f"compute_msl_s_matrix({name}=..., devices=...): {reason}")
+    checkpointed = checkpoint_every is not None or checkpoint_segments is not None
     resolve_field_dtype(self._precision)
     _diagnostics = ()
     from rfx.probes.msl_wave_decomp import extract_msl_nprobe
@@ -491,6 +480,11 @@ def compute_msl_s_matrix(
     from rfx.model.msl_mesh import msl_layout_declaration
     layout = msl_layout_declaration(self)
     moving = layout is not self
+    use_forward = eps_override is not None or moving or checkpointed
+    if use_forward and report_every is not None:
+        raise RfxUnsupported(
+            "compute_msl_s_matrix: report_every is unavailable in forward(). "
+            "Omit report_every with eps_override, traced mesh widths or checkpoints.")
     if moving and devices is not None:
         raise RfxUnsupported("compute_msl_s_matrix on a traced mesh needs a single device.")
     if moving and raw_3probe_dump_path is not None:
@@ -514,7 +508,7 @@ def compute_msl_s_matrix(
         dz_arr, port_idx_meta, beta0_per_port, z0_hj_per_port, eps_r_ref_per_port, line_eps_per_port, declared_refs, trace_k_per_port = _msl_stages._prepare_msl_geometry(
             _msl_cell_profile, entries, eps_override, freqs_arr, grid, hammerstad_jensen_z0_eps_eff, is_nonuniform,
             jax, msl_ampere_pair, msl_cell, msl_cross_section_span, msl_ports, n_ports,
-            layout,
+            layout, devices=devices,
         )
 
     if moving:
@@ -537,18 +531,7 @@ def compute_msl_s_matrix(
                 self, trace_k_per_port,
             )
 
-        if eps_override is not None or moving:
-            if report_every is not None:
-                import warnings as _w667
-                _w667.warn(
-                    "report_every is ignored on the "
-                    "compute_msl_s_matrix differentiable channel: "
-                    "that channel routes through forward(), which is "
-                    "the differentiable (traced) path, and host-side "
-                    "wall-clock progress reporting cannot run under a "
-                    "trace.",
-                    ConfigurationWarning, stacklevel=2,
-                )
+        if use_forward:
             fwd_result = variant.forward(
                 eps_override=eps_override,
                 n_steps=n_steps,
@@ -640,14 +623,14 @@ def compute_msl_s_matrix(
     if is_tracer(jax.lax.stop_gradient(S)):
         from rfx._traced_check import traced_check
 
-        def check_extraction(reflection, impedance):
+        def check_extraction(reflection, impedance, references):
             _msl_stages._check_msl_extraction(
                 RfxRefusal, reflection, _diagnostics, diagnostic_refusal, entries, freqs_arr,
                 jax, n_ports, probe_clearance, impedance, reliable, strict_extractor,
-                z0_hj_per_port,
+                references,
             )
 
-        traced_check("compute_msl_s_matrix", "MSL extraction", check_extraction, S, raw_z0)
+        traced_check("compute_msl_s_matrix", "MSL extraction", check_extraction, S, raw_z0, z0_hj_per_port)
     else:
         _msl_stages._check_msl_extraction(
             RfxRefusal, S, _diagnostics, diagnostic_refusal, entries, freqs_arr,

@@ -239,7 +239,7 @@ def _sheets(rd: Reader, where: str, mesh: Mesh, axis: int, at: Sequence[int], ce
         n = sh.normal
         lo_m = [v / MM_PER_M for v in sh.lo]
         hi_m = [v / MM_PER_M for v in sh.hi]
-        plane = mesh.sheet_plane(n, .5 * (lo_m[n] + hi_m[n]), where)
+        plane = mesh.index(n, .5 * (lo_m[n] + hi_m[n]), where)
         if n == axis:
             if i_lo < plane < i_hi and all(_holds(mesh, a, at[a], lo_m[a], hi_m[a]) for a in range(3) if a != n):
                 raise rd.refuse(where, (
@@ -350,9 +350,9 @@ def _films(rd: Reader, where: str, mesh: Mesh, axis: int, at: Sequence[int], cel
         if sh.resistance_ohm is None:
             continue
         n = sh.normal
-        plane = mesh.sheet_plane(n, .5 * (sh.lo[n] + sh.hi[n]) / MM_PER_M, where)
+        plane = mesh.index(n, .5 * (sh.lo[n] + sh.hi[n]) / MM_PER_M, where)
         single = [s.dc_film and s.normal == n
-                  and mesh.sheet_plane(n, .5 * (s.lo[n] + s.hi[n]) / MM_PER_M, where) == plane
+                  and mesh.index(n, .5 * (s.lo[n] + s.hi[n]) / MM_PER_M, where) == plane
                   for s in sheets].count(True) == 1
         name = f"{'lossy film' if sh.dc_film else 'Leontovich sheet'} {sh.source}"
         u, v = [a for a in range(3) if a != n]
@@ -838,6 +838,32 @@ def _waveguide(rd: Reader, raw: Any, k: int, number: int, mesh: Mesh, domain, fa
     return port, values
 
 
+def _check_magnetic_walls(rd: Reader, doc: dict) -> None:
+    from rfx.boundaries.pmc import magnetic_image_faces, refuse_waveguide_pmc
+    from rfx.boundaries.wall_ports import _impedance_port_walls, _microstrip_walls, drive_beside_a_port_wall
+    from rfx.interop._design import simulation_from_design
+
+    try:
+        sim = simulation_from_design(doc)
+        refuse_waveguide_pmc(sim)
+        mixed = drive_beside_a_port_wall(sim)
+        grid = sim._build_realized_grid()
+        faces = magnetic_image_faces(sim._boundary_spec.pmc_faces(), grid.shape, sim._periodic_flags())
+        ports = [(f"lumped_ports[{i}]", _impedance_port_walls(grid, faces, entry))
+                 for i, entry in enumerate(sim._ports) if entry.is_port]
+        ports.extend((f"msl_ports[{i}]", _microstrip_walls(grid, entry))
+                     for i, entry in enumerate(sim._msl_ports))
+    except (ValueError, NotImplementedError) as exc:
+        raise rd.refuse("ports with PMC boundaries", str(exc)) from exc
+    if mixed:
+        raise rd.refuse("ports on and off a PMC wall", mixed)
+    for label, walls in ports:
+        if walls:
+            raise rd.refuse(f"excitations.{label} on PMC face {', '.join(sorted(walls))}",
+                            "rfx includes the mirrored current. This exporter cannot represent the "
+                            "partial port and its impedance. Model the full structure")
+
+
 def plan_ports(rd: Reader, doc: dict, mesh: Mesh, domain, faces: dict[str, str],
                solids: Sequence[SolidPlan], sheets: Sequence[SheetPlan],
                walls: dict[int, tuple[float, float]], freq_max: float, notes: Notes,
@@ -873,6 +899,8 @@ def plan_ports(rd: Reader, doc: dict, mesh: Mesh, domain, faces: dict[str, str],
             "each port's nodes and the conductors meeting it on the coarse grid and does not rebuild "
             "the fine grid, so the port rfx realizes is not determined",
         )
+    if families and "pmc" in faces.values():
+        _check_magnetic_walls(rd, doc)
     planned: list[tuple[PortPlan, tuple[float, float] | None]] = []
     for k, raw in enumerate(lumped):
         planned.append(_lumped(rd, raw, k, len(planned) + 1, mesh, domain, faces, solids, sheets,

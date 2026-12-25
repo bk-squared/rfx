@@ -106,6 +106,8 @@ def make_uniform_step(
     simulation runner's signature. Under a pad, attached hooks receive the
     padded state and must address physical cells only, as the adjoint's plane
     hooks do.
+    Full-tensor curls use a spacing operand so the differentiated loop and
+    the plain loop both divide without folding a rounded reciprocal.
     """
     from rfx.boundaries import pec as pec_walls
     from rfx.core import drives as core_drives
@@ -140,6 +142,8 @@ def make_uniform_step(
     if slab:
         high_wall = (False, *high_wall[1:])
     tensor = materials.components.tensor
+    if tensor is not None and tensor.node_smoothing is not None:
+        curl_dx = jax.lax.optimization_barrier(jnp.asarray(dx))
     aniso_eps, aniso_inv_eps = (tensor.eps, tensor.inv_eps) if tensor else (None, None)
     cpml_inv_eps_r = invariants["cpml_inv_eps_r"]
     _sheet_coeffs = invariants["sheet_coeffs"]

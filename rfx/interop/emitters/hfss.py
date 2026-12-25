@@ -295,7 +295,8 @@ def emit_hfss_script(
                          "renormalized to their impedance; waveguide: modal power waves)",
         },
     })
-    low = sweep["freqs_hz"][0] if sweep["kind"] == "discrete" else sweep["frequency_range_hz"][0]
+    explicit = "freqs_hz" in sweep
+    low = sweep["freqs_hz"][0] if explicit else sweep["frequency_range_hz"][0]
     scope = [
         ("meshing", f"HFSS adaptive tetrahedral mesh refined at {adapt!r} Hz until max |dS| <= "
                     f"{max_delta_s!r} or {int(max_passes)} passes; rfx's grid is not carried."),
@@ -314,12 +315,12 @@ def emit_hfss_script(
                                 f"snap={common.solver.get('snap')!r}, "
                                 f"pec_occupancy_model={common.solver.get('pec_occupancy_model')!r}."),
     ]
-    if sweep["kind"] == "discrete":
+    if explicit:
         sweep_text = f"S sweep '{sweep['name']}': discrete, solved at each of {sweep['freqs_hz']} Hz"
     else:
+        method = "solves each point" if sweep["kind"] == "discrete" else "fits S between solved points"
         sweep_text = (f"S sweep '{sweep['name']}': {sweep['sweep_type']} over {sweep['frequency_range_hz']} Hz, "
-                      f"{sweep['points']} points ({sweep['points_basis']}; an interpolating or fast sweep "
-                      "fits S between solved points, a discrete sweep from freqs_hz solves each point)")
+                      f"{sweep['points']} points ({sweep['points_basis']}). HFSS {method}.")
     settings = [
         sweep_text,
         f"Touchstone: s_parameters.s{len(common.ports)}p, RI, port order "
@@ -459,7 +460,7 @@ def _setup(app):
     _check(app.create_setup(name=SETUP["name"], setup_type="HFSSDriven",
                             Frequency=repr(SETUP["frequency_ghz"]) + "GHz",
                             MaximumPasses=SETUP["max_passes"], MaxDeltaS=SETUP["max_delta_s"]), SETUP["name"])
-    if SWEEP["kind"] == "discrete":
+    if "freqs_hz" in SWEEP:
         made = app.create_single_point_sweep(setup=SETUP["name"], unit="GHz", freq=SWEEP["freqs_ghz"],
                                              name=SWEEP["name"], save_single_field=False, save_fields=False)
     else:

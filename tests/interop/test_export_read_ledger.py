@@ -3,8 +3,8 @@ import pytest
 
 from rfx.api import Simulation
 from rfx.geometry import Box
-from rfx.interop import UnsupportedDesignFeature, design_to_dict
-from rfx.interop.emitters import emit_openems_script, openems, plan_openems_projection
+from rfx.interop import UnsupportedDesignFeature, design_to_dict, simulation_from_design
+from rfx.interop.emitters import emit_openems_script, plan_openems_projection
 from rfx.sources.sources import GaussianPulse
 
 
@@ -36,20 +36,12 @@ def test_an_entry_rfx_does_not_know_is_refused_by_name(section, where):
         emit_openems_script(doc)
 
 
-@pytest.mark.parametrize("statement, section, key, path", [
-    ("solver.snap", lambda doc: doc["solver"], "snap", "solver.snap='declared'"),
-    ("excitations.lumped_ports[].terminates", lambda doc: doc["excitations"]["lumped_ports"][1], "terminates",
-     "excitations.lumped_ports[1].terminates=[['_geometry', 0]]"),
-])
-def test_an_entry_the_exporter_neither_reads_nor_states_is_refused_by_its_path(
-        monkeypatch, statement, section, key, path):
-    """The state after rfx gains an entry that the exporter does not know yet."""
-    monkeypatch.delitem(openems._NOT_CARRIED, statement)
+def test_ledger_refuses_a_valid_explicit_port_order_it_does_not_read():
     doc = design_to_dict(_cavity())
-    section(doc)[key] = "declared" if key == "snap" else [["_geometry", 0]]
-    with pytest.raises(UnsupportedDesignFeature) as caught:
+    doc["excitations"]["port_and_source_order"] = ["lumped_ports", "lumped_ports"]
+    simulation_from_design(doc)
+    with pytest.raises(UnsupportedDesignFeature, match=r"cannot project excitations\.port_and_source_order=.*does not read"):
         emit_openems_script(doc)
-    assert f"cannot project {path}: " in str(caught.value)
 
 
 def test_a_sheet_reaches_the_script_and_its_thickness_is_named():

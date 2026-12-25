@@ -65,7 +65,7 @@ def _reflection_phasors(total_series, incident_series, f0, dt, n_gate, *, obliqu
     One scale for both histories and all probes leaves the ratios unchanged.
     """
     from jax import lax
-    from rfx.measurement.dft import transform
+    from rfx.measurement.dft import _traced, transform
 
     total = jnp.asarray(total_series)
     inc = jnp.asarray(incident_series)
@@ -78,7 +78,6 @@ def _reflection_phasors(total_series, incident_series, f0, dt, n_gate, *, obliqu
     if not 0 < ns <= total.shape[0]:
         raise ValueError("n_gate must select a nonempty prefix of the records")
     dtype = jnp.result_type(total, inc, f0, dt, jnp.float32)
-    real = jnp.finfo(dtype).dtype
     total = total[:ns].astype(dtype)
     inc = inc[:ns].astype(dtype)
     pair = jnp.stack((total - inc, inc), axis=1)
@@ -90,7 +89,11 @@ def _reflection_phasors(total_series, incident_series, f0, dt, n_gate, *, obliqu
         pair = lax.complex(pair.real / scale, pair.imag / scale)
     else:
         pair = pair / scale
-    turns = jnp.asarray(f0, real) * jnp.asarray(dt, real)
+    if _traced(f0, dt):
+        real = jnp.finfo(dtype).dtype
+        turns = jnp.asarray(f0, real) * jnp.asarray(dt, real)
+    else:
+        turns = np.asarray(f0, np.float64) * np.asarray(dt, np.float64)
     signed = -turns if oblique else turns
     reflected, incident = transform(pair, signed, 1., time_shift=-1.)[0]
     return reflected, incident

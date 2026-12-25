@@ -942,6 +942,7 @@ def test_vmap_auto_mesh_refuses_a_duration_its_values_would_not_share(declared, 
         vmap_material_sweep(_auto_mesh_sweep_model(declared), "diel.eps_r", values, num_periods=2.)
     message = str(caught.value)
     assert "num_periods=2" in message and "dx=" in message and "n_steps=" in message
+    assert "differs from the declared model" in message
     assert all(f"{value:g}: {steps}" in message for value, steps in zip(values, needed)), (message, needed)
 
 

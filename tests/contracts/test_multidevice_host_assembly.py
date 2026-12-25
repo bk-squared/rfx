@@ -901,3 +901,29 @@ def test_uniform_traced_override_keeps_host_assembly_closed(monkeypatch):
         sim, n_steps=16, devices=jax.devices('cpu')[:2], eps_override=x).time_series ** 2))(eps)
     assert [host for _, host in seen] == [None]
     assert np.isfinite(slope).all() and np.any(slope)
+
+
+def test_msl_preparation_and_drive_assemble_on_host():
+    from rfx.model.host_assembly import assembly_device
+    from tests._multi_device_scene import host_devices
+    from tests.contracts.test_msl_live_substrate import _model, FREQS
+
+    host, first, second = host_devices(3)
+    placements = []
+
+    def observe(frame, event, result):
+        if event == "return" and frame.f_code.co_name == "_assemble_materials" and result is not None:
+            placements.append((assembly_device(), result[0].eps_r.sharding.device_set))
+
+    with jax.default_device(first):
+        sim = _model(2.2, precision="float32")
+        old = sys.getprofile()
+        try:
+            sys.setprofile(observe)
+            sim.compute_msl_s_matrix(freqs=FREQS, n_steps=50, devices=[first, second])
+        finally:
+            sys.setprofile(old)
+        assert jax.config.jax_default_device == first
+        assert assembly_device() is None
+    assert len(placements) >= 2
+    assert all(pair == (host, {host}) for pair in placements), placements

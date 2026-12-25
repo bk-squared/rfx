@@ -315,3 +315,27 @@ def test_default_resonance_window_refuses_a_drive_that_does_not_end():
     assert result.source_end_index == len(result.time_series)
     with pytest.raises(ValueError, match="longer record"):
         result.find_resonances()
+
+
+def test_exact_twenty_samples_after_measured_drive():
+    from rfx import CustomWaveform, Simulation
+
+    sim = Simulation(freq_max=15e9, domain=(.006,) * 3, dx=.001, boundary="pec")
+    dt = sim._build_grid().dt
+    point = (.003,) * 3
+    sim.add_source(point, "ez", amplitude_kind="field",
+                   waveform=CustomWaveform(lambda t: (t < 244.5 * dt) * 1.))
+    sim.add_probe(point, "ez")
+    result = sim.run(n_steps=265)
+    assert result.source_end_index == 245
+    result.find_resonances(freq_range=(5e9, 15e9))
+    with pytest.raises(ValueError, match="n_post=19"):
+        result._replace(time_series=result.time_series[:-1]).find_resonances(freq_range=(5e9, 15e9))
+
+
+def test_previous_positional_result_keeps_diagnostics_and_drives():
+    saved = (None,) * 30 + (("warning",), ("field",))
+    restored = Result(*saved)
+    assert restored.diagnostics == ("warning",)
+    assert restored.drive_fields == ("field",)
+    assert restored.source_end_index is None

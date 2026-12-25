@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from rfx.measurement.calculator_drive import calculator_drive
+from rfx.model.host_assembly import admit, entry_scope, solve_placement
 
 import numpy as np
 
@@ -82,12 +83,23 @@ def _prepare_msl_probes(
     return msl_ports, n_probes_per_port, probe_xs, h_stencils, probe_clearance
 
 
+@entry_scope
 def _prepare_msl_geometry(
     _msl_cell_profile, entries, eps_override, freqs_arr, grid, hammerstad_jensen_z0_eps_eff, is_nonuniform,
     jax, msl_ampere_pair, msl_cell, msl_cross_section_span, msl_ports, n_ports,
-    self,
+    self, *, devices=None,
 ):
+    admit(self, devices)
+    with solve_placement():
+        return _msl_geometry(
+            _msl_cell_profile, entries, eps_override, freqs_arr, grid, hammerstad_jensen_z0_eps_eff,
+            is_nonuniform, jax, msl_ampere_pair, msl_cell, msl_cross_section_span, msl_ports, n_ports, self)
 
+
+def _msl_geometry(
+    _msl_cell_profile, entries, eps_override, freqs_arr, grid, hammerstad_jensen_z0_eps_eff, is_nonuniform,
+    jax, msl_ampere_pair, msl_cell, msl_cross_section_span, msl_ports, n_ports, self,
+):
     """In port metadata, ``j_*`` indexes trace width and ``k_*`` indexes the substrate-normal z axis."""
     _axis_n = {"x": grid.nx, "y": grid.ny, "z": grid.nz}
 
@@ -103,7 +115,7 @@ def _prepare_msl_geometry(
         port_idx_meta.append(dict(
             j_lo=span["w_lo"], j_hi=span["w_hi"],
             k_lo=span["n_lo"], k_hi=span["n_hi"],
-            j_centre=span["w_centre"], k_top=span["n_hi"],
+            j_centre=span["w_centre"], j_substrate=span["w_substrate"], k_top=span["n_hi"],
             height=mp.z_hi - mp.z_lo,
             i_feed=span["i_feed"],
             prop_axis=span["prop_axis"], width_axis=span["width_axis"],
@@ -142,21 +154,20 @@ def _prepare_msl_geometry(
                 _msl_assembled[3], sheets=tuple(_msl_pec_sheets),
                 wires=tuple(_msl_pec_wires),
                 periodic=self._periodic_flags())
-    beta0_per_port: list[np.ndarray] = []
-    z0_hj_per_port: list[float] = []
-    eps_r_ref_per_port: list[float] = []
+    beta0_per_port = []
+    z0_hj_per_port = []
+    eps_r_ref_per_port = []
     from rfx.core.jax_utils import is_tracer
-    from rfx.measurement.msl_planes import msl_line_permittivity, readable_values
+    from rfx.measurement.msl_planes import _line_z0_eps_eff, msl_line_permittivity
 
     def _line_permittivity(eps, p, drawn=False):
         pe, meta = entries[p], port_idx_meta[p]
         return msl_line_permittivity(
             eps, port_name=pe.name, direction=pe.direction,
             i_feed=meta["i_feed"], sign=int(meta["sign"]),
-            n_probe_offset=int(pe.n_probe_offset), j_centre=meta["j_centre"],
+            n_probe_offset=int(pe.n_probe_offset), j_centre=meta["j_substrate"],
             k_lo=meta["k_lo"], k_hi=meta["k_hi"], drawn=drawn)
 
-    drawn_line_eps: dict = {}
     for p_idx, pe in enumerate(entries):
         meta = port_idx_meta[p_idx]
         if pe.eps_r_sub is not None:
@@ -164,29 +175,26 @@ def _prepare_msl_geometry(
         else:
             k_mid = (meta["k_lo"] + meta["k_hi"]) // 2
             eps_cell = msl_cell(
-                pe.direction, meta["i_feed"], meta["j_centre"], k_mid
+                pe.direction, meta["i_feed"], meta["j_substrate"], k_mid
             )
             eps_r_ref = _msl_materials.eps_r[eps_cell]
             if is_tracer(eps_r_ref):
-                drawn_line_eps[p_idx] = _line_permittivity(
-                    _msl_materials.eps_r, p_idx, drawn=True)
-                eps_r_ref = np.ravel(readable_values(eps_r_ref))[0]
-            eps_r_ref = float(eps_r_ref)
+                eps_r_ref = _line_permittivity(_msl_materials.eps_r, p_idx, drawn=True)
+            else:
+                eps_r_ref = float(eps_r_ref)
         eps_r_ref_per_port.append(eps_r_ref)
-        z0_hj, eps_eff_hj = hammerstad_jensen_z0_eps_eff(
-            pe.width, pe.height, eps_r_ref
-        )
-        beta0_per_port.append(
-            2.0 * np.pi * freqs_arr * float(np.sqrt(eps_eff_hj)) / _C0_MSL
-        )
-        z0_hj_per_port.append(float(z0_hj))
+        if is_tracer(eps_r_ref):
+            z0_hj, eps_eff_hj = _line_z0_eps_eff(pe.width, pe.height, eps_r_ref)
+            index = jax.numpy.sqrt(eps_eff_hj)
+        else:
+            z0_hj, eps_eff_hj = hammerstad_jensen_z0_eps_eff(pe.width, pe.height, eps_r_ref)
+            index = float(np.sqrt(eps_eff_hj))
+        beta0_per_port.append(2.0 * np.pi * freqs_arr * index / _C0_MSL)
+        z0_hj_per_port.append(z0_hj)
     line_eps_per_port = None
     if eps_override is not None:
         line_eps_per_port = [
             _line_permittivity(eps_override, p) for p in range(len(entries))]
-    elif drawn_line_eps:
-        line_eps_per_port = [
-            drawn_line_eps.get(p, eps_r_ref_per_port[p]) for p in range(len(entries))]
     declared_refs = np.asarray(
         [float(pe.impedance) for pe in entries], dtype=np.float64)
 
@@ -508,7 +516,7 @@ def _check_msl_extraction(
     _Z0_TOL = 0.10
     for driven in range(n_ports):
         pe = entries[driven]
-        z0_hj = z0_hj_per_port[driven]
+        z0_hj = float(jax.lax.stop_gradient(z0_hj_per_port[driven]))
         s11_abs = np.abs(np.asarray(jax.lax.stop_gradient(S[driven, driven, :])))
         k_s = int(np.argmax(s11_abs))
         s11_max = float(s11_abs[k_s])
@@ -753,7 +761,9 @@ def _shift_msl_reference_planes(
         S = _apply_feed_plane_shift(
             S, msl_planes.offsets_m, line_beta,
         ).astype(_complex_dtype)
-        msl_planes = type(msl_planes)(
-            offsets_m=msl_planes.offsets_m,
-            shift_beta=_reported(line_beta, line_beta.shape))
+        msl_planes = type(msl_planes)(msl_planes.offsets_m, line_beta)
+    if not isinstance(msl_planes.shift_beta, np.ndarray):
+        s_line_refs = jnp.asarray(s_line_refs)
+        beta = msl_planes.shift_beta
+        msl_planes = type(msl_planes)(msl_planes.offsets_m, _reported(beta, beta.shape))
     return S, msl_planes, s_line_refs

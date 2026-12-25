@@ -83,7 +83,7 @@ def driven_edges(grid, payload):
     start = [float(grid.node_of(a, i)) for a, i in enumerate(first)]
     stop = start.copy()
     stop[axis] = float(grid.node_of(axis, last[axis] + 1))
-    return (stop, start) if extent is not None and extent < 0 else (start, stop)
+    return start, stop
 
 
 def _sheet_plans(sim, materials, base):
@@ -113,17 +113,30 @@ def _conductor_faces(grid, solved, lines):
 
 def continued_geometry(sim, grid, geometry, materials, metal_base, lines):
     """Use the pad owner for dielectrics, and the solved shape and sheet plane for each conductor."""
-    if not (geometry or sim._thin_conductors):
+    if not (geometry or sim._thin_conductors or sim._msl_ports):
         return geometry, []
+    from rfx.model.graded_grid import NonUniformGrid
     from rfx.model.materials import assemble_cells
     from rfx.model.realization_integrals import quantities
+    from rfx.sources.msl_port import msl_port_from_entry, validate_msl_port_geometry
 
-    records: list[tuple] = []
+    subject = "geometry on the rfx mesh"
     try:
-        assemble_cells(sim, grid, geometry_masks=[], assembly_entries=records,
-                       pec_sheets=[], pec_wires=[])
+        if sim._msl_ports:
+            realized = sim._assemble_realized(grid, nonuniform=isinstance(grid, NonUniformGrid))
+            records = realized.assembly_entries
+            for index, entry in enumerate(sim._msl_ports):
+                subject = f"excitations.msl_ports[{index}] conductor planes"
+                validate_msl_port_geometry(
+                    grid, msl_port_from_entry(entry), pec_edge_masks=realized.edges,
+                    conductors=realized, periodic=realized.periodic,
+                    pec_faces=sim._boundary_spec.pec_faces(), name=entry.name)
+        else:
+            records = []
+            assemble_cells(sim, grid, geometry_masks=[], assembly_entries=records,
+                           pec_sheets=[], pec_wires=[])
     except (ValueError, NotImplementedError) as exc:
-        raise _refuse("geometry on the rfx mesh", str(exc)) from exc
+        raise _refuse(subject, str(exc)) from exc
     owners = quantities(grid).get("continued", {})
     conductors = {key: (sheet, solved) for key, _, sheet, _, solved in records}
     plans = (*geometry, *_sheet_plans(sim, materials, metal_base))
