@@ -245,7 +245,9 @@ below these bounds (`tests/unit/boundaries/test_cpml_reflection_coefficient.py`)
 
 At 45° incidence with 8 layers, the reflection at 10 GHz is below −60 dB (same
 file). The bounds are test limits set above the measured values, not the
-measured values themselves.
+measured values themselves. Below about 300 MHz the layers absorb much less, on cells
+of any size: at normal incidence 16 layers return 6 % or more of a wave at 100 MHz (see
+[Known limitations](/rfx/support/known-limitations/)). Raise `cpml_layers` there.
 
 ## See also
 

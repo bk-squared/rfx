@@ -154,7 +154,7 @@ for a convergence study. They are not a substitute for one.
 |---|---|---|
 | Lumped or wire port, one-port `S11` | about 60 cells per wavelength at the highest frequency | no current test measures the accuracy at that resolution; a mesh series decides it ([Is the mesh fine enough?](/rfx/check/mesh-convergence/)) |
 | Microstrip line, `compute_msl_s_matrix` | at least 4 cells through the substrate (preflight warns below that) | the substrate thickness sets the cell size, not the wavelength |
-| Coaxial line | at least 4 cells across the annulus | refining shortens the probe span the phase fit uses, so give the probe array enough physical length |
+| Coaxial line | at least 4 cells across the annulus | leave `probe_start_cells` and `probe_spacing_cells` unset, so that the calculator places its planes from the band and the realized grid, and leave room for them on every mesh |
 
 The microstrip row's cross-check, an open-stub notch filter against the
 openEMS tutorial (`tests/crossval/msl_notch_filter/`), places the notch within

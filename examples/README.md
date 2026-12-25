@@ -14,7 +14,7 @@ New to rfx? Run these in order; each teaches one decision a real design needs.
 | 4 | `tutorials/nonuniform_patch_demo.py` | graded z-mesh for thin substrates + verifying where your layers actually landed; the fine band carries the substrate only, because the foils are sheets |
 | 5 | `tutorials/materials_and_dispersion.py` | library + custom materials, why loss matters (the infinite-Q trap), Debye/Lorentz dispersion |
 | 6 | `tutorials/run_control_and_fields.py` | `n_steps` vs `num_periods` vs `until_decay`, reading the truncation warning, extracting field slices |
-| 7 | `tutorials/ports_and_sparams_101.py` | which port for which structure (all five), S11 basics, real-world pitfalls |
+| 7 | `tutorials/ports_and_sparams_101.py` | which port for which structure, S11 basics, real-world pitfalls |
 | 8 | `tutorials/resonance_harminv.py` | ring-down resonance extraction, picking modes by physics (not loudness), record-length vs resolution |
 | 9 | `tutorials/antenna_farfield_pattern.py` | far-field boxes done right (half-wavelength rule), directivity vs the textbook dipole; writes an E-plane CSV to its output directory |
 | 10 | `tutorials/patch_antenna_demo.py` | a real antenna end to end: mesh-registered stack with the ground and patch declared as sheets, picking the radiating mode by its far field (not loudness), settling witness, error budget vs openEMS |

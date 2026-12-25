@@ -30,7 +30,7 @@ soft: it adds to the field there and leaves the field free to pass through.
 | `"current"` | a current moment I·l in A·m, the strength of a short current element | you want the radiated field to stay the same when you change the mesh |
 | `"field"` | an increment of E added at the cell every time step | you need a raw field kick |
 
-Inside a Kerr material (`chi3`) either increment goes through the Kerr law, so
+Inside a Kerr material (`chi3`), both source kinds contribute before the nonlinear field solve, so
 with a positive `chi3` E rises by less than it would in a linear material.
 
 Leaving `amplitude_kind` out means `"current"` and gives one
@@ -71,7 +71,7 @@ field 0.00196 0.00109 0.0004805
 
 <figure data-rfx="media">
   <img src="/rfx/model/assets/sources/records.png" loading="lazy" alt="Left: the field record 18 mm from the source on the closed-form curve. Right: the peak against the cell size, level for current and falling with the square of the cell for field." />
-  <figcaption>Ez 18 mm from the source. (a) <code>{'"current"'}</code> with 1 mm cells over the closed form of a short current element. (b) Peak at the probe against the cell size. <code>{'"current"'}</code> approaches the closed form (1.026, 1.014 and 1.006 times it at 2, 1.5 and 1 mm); <code>{'"field"'}</code> falls with the square of the cell.</figcaption>
+  <figcaption>Ez 18 mm from the source. (a) `"current"` with 1 mm cells over the closed form of a short current element. (b) Peak at the probe against the cell size. `"current"` approaches the closed form (1.026, 1.014 and 1.006 times it at 2, 1.5 and 1 mm); `"field"` falls with the square of the cell.</figcaption>
 </figure>
 
 With `"current"`, the peak field at the probe 18 mm away moves by 1.1 % from
@@ -248,7 +248,7 @@ A soft source beside a slab plane wave still breaks transverse invariance.
 | `waveform="continuous_wave"` at an angle | all | refused | a pulse waveform |
 | an explicit `waveform="differentiated_gaussian"` at an angle with `method="bloch"`, in Python or in a saved interop document | all | refused | `"modulated_gaussian"` or no `waveform`; for one scatterer in an open domain, `method="methodB"` takes the differentiated Gaussian |
 | a `CustomWaveform` plane wave at an angle or in 2-D | all | refused | normal incidence in 3-D |
-| `closed_box=True` with `angle_deg`, in 2-D, with a face that is not CPML, on cells that are not cubic, or in a run with no fixed step count | uniform mesh | refused | `theta_deg`/`phi_deg` for the angle, CPML on all six faces, `dx=dy=dz`, `n_steps` |
+| `closed_box=True` with `angle_deg`, in 2-D, with a face that is not CPML, on cells that are not cubic, or in a run with no fixed step count | uniform mesh | refused | `theta_deg`/`phi_deg` for the angle, CPML on all six faces, `dx=dy=dz`, `n_steps`. Keep all objects inside the box and clear of its planes, and leave the scattered-field margin and the CPML in vacuum |
 | `method="methodB"` at normal incidence, with `"ey"`, along `"-x"`, or with a waveform other than the two Gaussians | all | refused | `method="bloch"` |
 | a structure that is not uniform across the faces across the beam (`closed_box=False`) | uniform and graded mesh | refused | declare those faces periodic for an array; `closed_box=True` on a uniform mesh for one object |
 | anything other than vacuum on or next to an injection plane: a dielectric (even a near-vacuum one), a dispersive or Kerr medium, a PEC volume, a sheet, a wire, a lumped element or a design region | uniform and graded mesh, `run()` and `forward()` | refused before the first step | move the structure clear of the planes |

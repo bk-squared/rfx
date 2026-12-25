@@ -166,9 +166,10 @@ analytic result or a measurement. See
   usually set by the substrate thickness. Coax needs at least 4 cells across
   the annulus. See
   [Probes and S-Parameters](/rfx/measure/s-parameters/).
-- **Coaxial probes are placed in cells.** A coaxial port's probes are spaced
-  in cells, so refining the mesh shortens the physical span they cover. Give
-  the probe array enough span at the finest mesh.
+- **Coaxial probes.** Leave `probe_start_cells` and `probe_spacing_cells` unset.
+  The coaxial calculators then place twelve planes from the declared band,
+  `layout_tolerance` and the realized grid. Leave room for the array on every
+  mesh.
 - **Domain and absorber.** A fine mesh does not fix an absorber that is too
   close. Vary the air margin and `cpml_layers` as a separate check.
 

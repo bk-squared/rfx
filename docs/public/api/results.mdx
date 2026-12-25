@@ -60,7 +60,8 @@ print(result.snapshots["ez"].shape, axes.dims, axes.times_s[:2])
   frequency. For transmission, divide by the same monitor in a reference run
   without the structure; `subtract_flux_monitors(sample, ref)` removes the
   incident field at field level, so `flux_spectrum` of the result is the
-  scattered power.
+  scattered power. On fine cells or with a weak source pass `exact_f64=True` (see
+  [S-parameters](/rfx/measure/s-parameters/)).
 - A snapshot's `slice_index` counts grid cells including the absorber pad.
   Read positions and times from `result.snapshot_axes[component]` (`coords`,
   `times_s`, `steps`) rather than working them out. Frames are `interval` steps

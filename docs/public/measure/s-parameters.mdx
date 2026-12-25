@@ -71,11 +71,12 @@ the fields have not rung down when the run stops, the spectrum is wrong. See
 
 `add_flux_monitor` accumulates the Poynting flux through a plane, per
 frequency. `flux_spectrum(monitor)` returns the net power through it, positive
-along `+axis`. If it returns exact zeros at every frequency while the fields are
-clearly nonzero, the float32 `E × H*` products underflowed; outside `jit`/`grad`
-rfx warns when it detects this. That is not a physical null: pass
-`flux_spectrum(monitor, exact_f64=True)` to recompute the sum in float64, or
-increase the source amplitude.
+along `+axis`. It forms the `E × H*` products in float32. On fine cells or with a weak
+source they can fall below the smallest number, cell by cell, and the power is then too
+low at some frequencies or exactly zero. rfx warns only when every frequency is zero. Pass
+`exact_f64=True`, as in the example below, to form them in float64. Under `jit` or `grad`,
+where that is not available, increase the source amplitude; without Kerr materials R and
+T do not depend on it.
 
 To get reflection and transmission of a slab or scatterer, run twice: once
 without the object (the **reference run**, which measures the incident power)
@@ -112,11 +113,11 @@ def slab_run(with_slab):
 ref = slab_run(with_slab=False)
 dut = slab_run(with_slab=True)
 
-incident = np.asarray(flux_spectrum(ref.flux_monitors["trans"]))
-T = np.asarray(flux_spectrum(dut.flux_monitors["trans"])) / incident
+incident = flux_spectrum(ref.flux_monitors["trans"], exact_f64=True)
+T = flux_spectrum(dut.flux_monitors["trans"], exact_f64=True) / incident
 scattered = subtract_flux_monitors(dut.flux_monitors["refl"],
                                    ref.flux_monitors["refl"])
-R = -np.asarray(flux_spectrum(scattered)) / incident   # reflected power flows -x
+R = -flux_spectrum(scattered, exact_f64=True) / incident   # reflected power flows -x
 print(np.round(R + T, 3))
 ```
 
@@ -230,6 +231,8 @@ the record of the run itself (for a lumped port, only when `s_param_n_steps`
 does not ask for another length). Otherwise it runs one further simulation
 per port, driving each in turn, passive ports (`excite=False`) included, so
 every column is filled. Use `s_param_freqs=` to choose the frequencies.
+On a graded mesh over several devices, set `n_steps` to the length you want and
+omit `s_param_n_steps`, or set both equal; another length is refused.
 
 `forward(port_s11_freqs=...)` reads only the one record it runs, so it fills
 only the column of the port driven in it; the other columns are NaN, and a
@@ -554,7 +557,7 @@ fixture:
 | Function | Removes |
 |---|---|
 | `deembed_port_extension(S, freqs, port_lengths, eps_eff=)` | the phase of a matched feed line at each port (reference plane moves inward) |
-| `deembed_thru(S, S_thru)` | a symmetric two-port fixture measured as a thru |
+| `deembed_thru(S, S_thru)` | two equal launches measured as a thru; if the right one is mirrored, the launch must read the same from both ends (S11 = S22) |
 | `deembed_series_impedance(S, freqs, series_z)` / `deembed_series_inductance(S, freqs, inductances)` | a known series element at each port of a 2-port |
 | `deembed_line_segment(S, freqs, segments)` | a short lossless line segment at each port of a 2-port |
 

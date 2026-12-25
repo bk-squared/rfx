@@ -70,7 +70,11 @@ probe where the field is live but not on the source cell.
 ### Placing the box
 
 - Put every face between the radiator and the absorber, with clearance from
-  both. Preflight's `ntff_near_field` check warns when a face is closer than
+  both. Everything that is not vacuum must end inside the box, a dielectric
+  board too: a face that passes through a board leaves the outer part of it out
+  of the pattern, and no message says so (see
+  [Known limitations](/rfx/support/known-limitations/)).
+- Preflight's `ntff_near_field` check warns when a face is closer than
   λ/2 to a source, port or tangentially overlapping geometry, and more
   strongly below λ/4. `absorber_overlap` fires when the box reaches the
   absorber.
@@ -156,7 +160,10 @@ Realized gain contains the mismatch at the feed. A wire port without a
 `radius` acts as a wire whose radius is about a fifth of a cell, so its reactance
 grows each time you refine the mesh, and realized gain drifts with it. Give the port its
 real wire radius (`add_port(..., radius=...)`, at most 0.2 cell) before you
-compare meshes. Radiation efficiency and gain on accepted power leave the mismatch out.
+compare meshes, and draw the arms as `Box` bars of their real cross-section, at least
+two cells wide and with their faces on nodes of every mesh: filament arms, as in the
+example above, get thinner with every refinement. Radiation efficiency and gain on
+accepted power leave the mismatch out.
 
 ## Radar cross section
 
