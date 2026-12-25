@@ -20,13 +20,15 @@ def test_pole_target_refuses_longer_record():
 
 
 def test_returned_mask_preserves_unresolved_pole(monkeypatch):
-    def host_poles(identify_window, window, k_max, dt, freqs):
+    def host_poles(identify_window, window, k_max, dt, freqs, *, guard=False):
         _, cdt = rj.working_dtypes()
         poles = jnp.asarray([-1e7 + 2j * np.pi * 5e9,
                              -1e7 + 2j * np.pi * 12.4e9,
                              np.log(rj.INERT_LAMBDA) / dt], cdt)
-        return (poles, jnp.asarray([1, 2, 0], jnp.int32), jnp.int32(rj.STATUS_OK),
+        out = (poles, jnp.asarray([1, 2, 0], jnp.int32), jnp.int32(rj.STATUS_OK),
                 jnp.zeros((len(freqs), 3), cdt), jnp.int32(2))
+        return (*out, jnp.full_like(poles, poles[-1]), jnp.zeros_like(out[1]),
+                jnp.int32(0), jnp.bool_(False)) if guard else out
 
     def completion(y, dt, freqs, n0, s0, mask, tail_arg, plain=None, **kw):
         return plain, {"s": s0 + 0 * jnp.sum(y)}

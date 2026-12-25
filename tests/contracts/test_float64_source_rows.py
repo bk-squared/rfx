@@ -42,7 +42,7 @@ def test_e1_empty_tables(realized, label):
     """The two empty electric builders use the same run carrier even when no
     source declaration calls for a column."""
     rows = realized(label)
-    tables = [local['mag_src_waveforms'] for name in ('run', 'run_until_decay')
+    tables = [local['mag_src_waveforms'] for name in ('prepare_uniform', 'run_until_decay')
               for local, _ in rows[name] if 'mag_src_waveforms' in local]
     assert tables
     for table in tables:
@@ -57,7 +57,7 @@ def test_e1_empty_tables(realized, label):
 
 
 def test_e1_closed_empty_electric_table(realized):
-    rows = realized('closed')['run']
+    rows = realized('closed')['prepare_uniform']
     tables = [local['xs'][1] for local, _ in rows if 'xs' in local]
     assert tables
     for table in tables:

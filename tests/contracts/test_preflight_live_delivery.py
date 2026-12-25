@@ -544,6 +544,7 @@ CENSUS_ALLOWANCES = (
     ('rfx/optimizers.py', '_GCMMA.tell', 1, 'non-preflight runtime warning'),
     ('rfx/probes/flux_region.py', 'resolve_flux_region', 1, 'non-preflight runtime warning'),
     ('rfx/probes/refplane.py', 'decompose_wire_s_matrix_with_reference_planes', 1, 'non-preflight runtime warning'),
+    ('rfx/resumable/storage.py', 'save_segment', 1, 'RuntimeWarning when obsolete payload cleanup fails after manifest commit'),
     ('rfx/ringdown/__init__.py', 'RingdownRun._finish', 2, 'non-preflight runtime warning'),
     ('rfx/ringdown/_jax.py', '_first_order_only_jvp', 1, 'non-preflight runtime warning'),
     ('rfx/ringdown/_probe_channels.py', 'finish_probe_run', 2, 'non-preflight runtime warning'),

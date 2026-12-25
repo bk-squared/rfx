@@ -238,6 +238,9 @@ def _read_snapshot_axes(grp):
 
 def save_materials(path: str | Path, materials: MaterialArrays) -> None:
     """Save material arrays to an HDF5 file."""
+    if materials.eps_r_cells_xyz is not None or materials.sigma_cells_xyz is not None:
+        raise ValueError("save_materials cannot store CellComponents. Save the override arrays "
+                         "separately and supply them again to forward().")
     _require_h5py()
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -279,5 +282,6 @@ def load_materials(path: str | Path) -> MaterialArrays:
             eps_r=jnp.array(grp["eps_r"][:]),
             sigma=jnp.array(grp["sigma"][:]),
             mu_r=jnp.array(grp["mu_r"][:]),
-            **records,
+            sigma_lumped=records["sigma_lumped"], eps_r_lumped=records["eps_r_lumped"],
+            sigma_film=records["sigma_film"], mu_r_wire=records["mu_r_wire"],
         )

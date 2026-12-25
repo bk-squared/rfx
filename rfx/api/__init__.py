@@ -1411,6 +1411,7 @@ class Simulation(
         n_modes: int = 1,
         waveform: str = "modulated_gaussian",
         mode_profile: str = "discrete",
+        incident_table_tol: float | None = None,
     ) -> "Simulation":
         """Add a rectangular waveguide port.
 
@@ -1433,14 +1434,19 @@ class Simulation(
         result metadata reports those actual measurement planes explicitly.
 
         ``waveform`` selects the source pulse shape. Default
-        ``"modulated_gaussian"`` is the Meep-style bandpass pulse — no
-        sub-cutoff DC content, so the in-band TFSF filter collapses to
-        identity, reducing directional leakage in the H+E injection pair.
+        ``"modulated_gaussian"`` is a truncated bandpass pulse.
+        Omitting ``incident_table_tol`` preserves the original samples and
+        the 1e-5 stop rule. A static value in (0, 1e-5], including 1e-5,
+        removes the sampled DC area before forming both incident tables.
+        Tail and change must each be within this fraction of peak H and
+        the discarded half within twice it. See ``incident_dc`` on the
+        port result for the correction to the unit pulse.
         ``"differentiated_gaussian"`` is refused on waveguide ports: its
         zero-phase incident filter wraps the precursor to the record end
         and re-injects there. Use ``"modulated_gaussian"``
         (the default).
         """
+        _admit_declaration("Simulation.add_waveguide_port", locals())
         scalar_checks = [
             ("x_position", x_position, False),
             ("bandwidth", bandwidth, True),
@@ -1574,6 +1580,8 @@ class Simulation(
         else:
             from rfx.model import admit_waveguide_freqs
             freqs_arr = admit_waveguide_freqs(freqs)
+        from rfx.model import admit_incident_table_tol
+        incident_table_tol = admit_incident_table_tol(incident_table_tol)
 
         if name is None:
             name = f"waveguide_{len(self._waveguide_ports)}"
@@ -1600,6 +1608,7 @@ class Simulation(
             n_modes=n_modes,
             waveform=waveform,
             mode_profile=mode_profile,
+            incident_table_tol=incident_table_tol,
         ))
         return self
 

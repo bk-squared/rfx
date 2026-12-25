@@ -306,6 +306,7 @@ def _build_step_setup(
     sheet_impedance: "object | None" = None,
     design_box: "DesignBoxSpec | None" = None,
     design_occupancy: "DesignOccupancySpec | None" = None,
+    gradient: str = "autodiff",
     current_moments: "object | None" = None,
     measurement=None,
 ) -> "_SimSetup":
@@ -335,9 +336,16 @@ def _build_step_setup(
     from rfx.model.materials import with_components
     from rfx.model.tensor_operands import TensorOperands, step_tensor
     from rfx.geometry.rasterize_grid import unpadded_high_walls
+    from rfx.model.overrides import admit_component_step
+    tensor = step_tensor(materials, TensorOperands.of(
+        aniso_eps, aniso_inv_eps, conformal_weights, aniso_inv_eps_smooth))
+    admit_component_step(materials, tensor=tensor, design_box=design_box, tfsf=tfsf,
+                         waveguide_ports=waveguide_ports, current_moments=current_moments,
+                         sheet_impedance=sheet_impedance, measurement=measurement, boundary=boundary,
+                         kerr_chi3=kerr_chi3, subpixel_smoothing=subpixel_smoothing,
+                         design_occupancy=design_occupancy, gradient=gradient)
     materials = with_components(materials, grid, periodic=periodic,
-        high_wall=unpadded_high_walls(grid), tensor=step_tensor(materials,
-        TensorOperands.of(aniso_eps, aniso_inv_eps, conformal_weights, aniso_inv_eps_smooth)))
+        high_wall=unpadded_high_walls(grid), tensor=tensor)
     tensor = materials.components.tensor
     if tensor is not None and (debye is not None or lorentz is not None):
         from rfx.errors import RfxUnsupported
