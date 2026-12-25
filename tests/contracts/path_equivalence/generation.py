@@ -22,9 +22,10 @@ def untraced(row, lane):
 
     Uniform multi-device forward takes no override or design argument; graded
     multi-device forward takes no ``design_box``, which the current-moment
-    monitor needs. Their records come from a plain forward() on both lanes.
+    monitor needs. A model with a coaxial port takes no whole-grid override on
+    any lane. Their records come from a plain forward() on both lanes.
     """
-    return row[0] == '_energy_windows' or lane == 'fwd_distributed' or (lane == 'fwd_distributed_nu' and row[0] == '_current_moments')
+    return row[0] in ('_energy_windows', '_coaxial_ports') or lane == 'fwd_distributed' or (lane == 'fwd_distributed_nu' and row[0] == '_current_moments')
 
 
 @dataclass(frozen=True)
