@@ -178,15 +178,25 @@ def _projection_weights(rho, beta, eta=0.5):
     divided by sinh(beta) * cosh(beta*(rho-eta)). Factoring out the
     largest exponential keeps the exponents nonpositive. Reflecting rho
     and eta gives the background fraction even when the other rounds to 1.
+    Works in at least single precision. A sharpness near zero uses the
+    series of the quotient, whose limit is the identity.
     """
+    kind = jnp.result_type(rho, beta, eta, jnp.float32)
+    rho, beta, eta = (jnp.asarray(a, dtype=kind) for a in (rho, beta, eta))
     beta = jnp.abs(beta)
+    gentle = beta < 1e-4
+    steep = jnp.where(gentle, 1, beta)
     x = beta * (rho - eta)
     left = x <= 0
     tail = jnp.exp(2 * jnp.where(left, x, -x))
-    span = jnp.expm1(-2 * beta)
+    span = jnp.expm1(-2 * steep)
+
+    def series(argument):
+        return 1 + argument / 2 * (1 + argument / 3 * (1 + argument / 4))
 
     def weight(distance, threshold, factor):
-        fraction = jnp.expm1(-2 * (beta * distance)) / span
+        fraction = jnp.where(gentle, distance * series(-2 * (beta * distance)) / series(-2 * beta),
+                             jnp.expm1(-2 * (steep * distance)) / span)
         ratio = (1 + jnp.exp(-2 * (beta * threshold))) / (1 + tail)
         return fraction * ratio * factor
 
@@ -247,7 +257,8 @@ def density_to_material_fields(
     non-conducting material properties and emits a relaxed conductor
     occupancy field for the solver-level PEC operator.
 
-    Filtering uses at least float32 and preserves float64 densities.
+    The arithmetic uses at least float32 whatever the type of the density and
+    the endpoints, and preserves float64 densities.
     """
     rho_f = rho
     if filter_radius_cells is not None and filter_radius_cells >= 0.5:
@@ -270,6 +281,8 @@ def density_to_material_fields(
         return TopologyMaterialFields(eps=eps, sigma=sigma, pec_occupancy=rho_bg)
 
     def interpolate(bg, fg):
+        kind = jnp.result_type(rho_p, bg, fg)
+        bg, fg = jnp.asarray(bg, dtype=kind), jnp.asarray(fg, dtype=kind)
         contrast = fg - bg
         return jnp.where(
             rho_p <= 0.5, bg + rho_p * contrast, fg - rho_bg * contrast,
@@ -632,7 +645,7 @@ def topology_optimize(
                 f"beta = {beta:.1f}  binarization = {binarization:.3f}"
             )
 
-    final_rho = jax.nn.sigmoid(logit)
+    final_rho = jax.nn.sigmoid(logit) if history else init_density
     final_fields = density_to_material_fields(
         final_rho,
         eps_bg,

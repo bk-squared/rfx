@@ -28,6 +28,7 @@ from rfx.model.waveguide_modes import (
     _compute_beta,
     _compute_mode_impedance,
 )
+from rfx.core.scale import Scaled, over_power_of_two
 from rfx.measurement.waveguide_power import (
     power_wave_pair, finite_wave_ratio, mask_power_wave, power_wave_ratio, warn_power_waves,
 )
@@ -951,11 +952,7 @@ def extract_waveguide_s_matrix_flux(
             P_num = scaled_flux(dev_final_mons[recv_idx])
             if recv_idx == drive_idx:
                 P_num = P_inc.minus(P_num)
-            p_ratio = P_num.over(P_inc, defined)
-            p_ok = p_ratio > 0.0
-            mag = jnp.where(
-                p_ok, jnp.sqrt(jnp.where(p_ok, p_ratio, jnp.ones_like(p_ratio))), 0.0
-            )
+            mag = P_num.root_over(P_inc)
 
             col_entries.append(mask_power_wave(mag * jnp.exp(1j * phase), defined))
 
@@ -1379,8 +1376,8 @@ def extract_multimode_s_matrix(
     return commit_like(jnp.asarray(s_matrix), port_mode_cfgs), mode_map
 
 
-def _modal_net_power(cfg: WaveguidePortConfig) -> np.ndarray:
-    """Per-mode net real power through the reference plane.
+def _modal_net_power(cfg: WaveguidePortConfig) -> Scaled:
+    """Per-mode net real power through the reference plane, with its own scale.
 
     P_m(f) = 0.5 · Re(V_m(f) · conj(I_m(f)))
 
@@ -1395,7 +1392,9 @@ def _modal_net_power(cfg: WaveguidePortConfig) -> np.ndarray:
     """
     v_dft = np.array(_rect_dft(cfg.v_ref_t, cfg.freqs, cfg.dt, cfg.n_steps_recorded), dtype=np.complex128)
     i_dft = np.array(_rect_dft(cfg.i_ref_t, cfg.freqs, cfg.dt, cfg.n_steps_recorded, 'H'), dtype=np.complex128)
-    return 0.5 * np.real(v_dft * np.conj(i_dft))
+    (v_dft,), volts = over_power_of_two(v_dft, axis=(), xp=np)
+    (i_dft,), amperes = over_power_of_two(i_dft, axis=(), xp=np)
+    return Scaled(0.5 * np.real(v_dft * np.conj(i_dft)), volts + amperes)
 
 
 def extract_multimode_s_matrix_flux(
@@ -1544,7 +1543,7 @@ def extract_multimode_s_matrix_flux(
             raise RuntimeError("multimode flux extraction expected one final config per channel")
 
         F_ref = [_modal_net_power(cfg) for cfg in ref_final_cfgs]
-        P_inc = np.abs(F_ref[drive_flat_idx])
+        P_inc = F_ref[drive_flat_idx]
         a_inc_ref, _ = _s_matrix_port_waves(
             ref_final_cfgs[drive_flat_idx],
             ref_shift=flat_ref_shifts[drive_flat_idx],
@@ -1589,11 +1588,9 @@ def extract_multimode_s_matrix_flux(
             phase = np.angle(finite_wave_ratio(np.array(b_recv_dev), a_inc_ref, defined, xp=np))
 
             if recv_idx == drive_flat_idx:
-                P_refl = np.abs(F_ref[recv_idx] - F_dev[recv_idx])
-                mag = np.sqrt(finite_wave_ratio(P_refl, P_inc, defined, xp=np))
+                mag = F_ref[recv_idx].minus(F_dev[recv_idx], xp=np).root_over(P_inc, xp=np)
             else:
-                P_out = np.abs(F_dev[recv_idx])
-                mag = np.sqrt(finite_wave_ratio(P_out, P_inc, defined, xp=np))
+                mag = F_dev[recv_idx].root_over(P_inc, xp=np)
 
             s_matrix[recv_idx, drive_flat_idx, :] = mask_power_wave(mag * np.exp(1j * phase), defined, xp=np)
 

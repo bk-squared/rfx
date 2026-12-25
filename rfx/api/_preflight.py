@@ -106,7 +106,7 @@ from rfx.preflight.waveguide import (
     resolve_waveguide_port_freqs,
 )
 
-from rfx.preflight.mesh import _local_cell
+from rfx.preflight._cell_spans import _local_cell
 
 
 from rfx.preflight.realization import (

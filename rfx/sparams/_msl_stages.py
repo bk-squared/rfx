@@ -342,7 +342,7 @@ def _score_msl_record(
             from rfx.measurement.record_end import injection_end
             from rfx.sources.waveguide_port import settling_db_from_named_records
             _source_end = injection_end(
-                _ts_np.shape[0], getattr(_ts_result, "dt", None) or grid.dt,
+                _ts_np.shape[0], _ts_result.dt,
                 records=variant._probes[_witness_base:_witness_base + _witness_total],
                 grid=grid, sim=variant)
             from rfx.sparams._tail_witness import msl_time_channels
@@ -359,7 +359,7 @@ def _score_msl_record(
             _groups.update((f"probe{i}", "ez") for i in range(_ts_np.shape[1]))
             settling_db_runs[driven], settling_details[driven] = settling_db_from_named_records(
                 _channels, source_end_index=_source_end,
-                dt=getattr(_ts_result, "dt", None) or grid.dt,
+                dt=_ts_result.dt,
                 freqs=freqs_arr, freq_max=self._freq_max, return_detail=True,
                 scale_groups=_groups, _channel_labels=_labels,
                 echo_bound=_ts_result.settling_echo_bound)
@@ -595,7 +595,7 @@ def _check_msl_extraction(
 
 def _dump_msl_record(
     S, Z0_per_run, _reported, beta_first, declared_refs, entries, freqs_arr,
-    grid, h_stencils, msl_assembly, msl_planes, n_ports, n_probes_per_port, n_steps,
+    grid, h_stencils, msl_assembly, single_ratio_bins, msl_planes, n_ports, n_probes_per_port, n_steps,
     num_periods, raw_3probe_dump_path, raw_i1, raw_i1_left, raw_i1_same_index, raw_q,
     raw_v, raw_z0, s_line_refs, self, raw_fit_span_phase, raw_fit_amplification,
 ):
@@ -604,6 +604,7 @@ def _dump_msl_record(
         from pathlib import Path
 
         from rfx.io import _save_npz
+        from rfx.stepping.step_count import uniform_step_dt
 
         path = Path(raw_3probe_dump_path)
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -635,6 +636,7 @@ def _dump_msl_record(
             "production_smatrix_assembly": (
                 "unknown" if msl_assembly is None else msl_assembly
             ),
+            "single_ratio_frequency_indices": single_ratio_bins,
             "raw_v_shape": "(n_driven, n_ports, n_probes_max, n_freqs)",
             "raw_i1_shape": "(n_driven, n_ports, n_freqs)",
             "n_probes_per_port": [int(n) for n in n_probes_per_port],
@@ -675,7 +677,7 @@ def _dump_msl_record(
             },
             "grid": {
                 "dx_m": float(grid.dx),
-                "dt_s": float(grid.dt),
+                "dt_s": float(uniform_step_dt(grid, self._stencil_order)),
                 "nx": int(grid.nx),
                 "ny": int(grid.ny),
                 "nz": int(grid.nz),

@@ -89,7 +89,10 @@ def test_census_equal_values_and_conservative_requirement(name, path, direction,
             group = min(group, float(np.sqrt(1 - (float(cfg.f_cutoff) / min(propagating))**2)))
     required = 2.05 * 2 * np.linalg.norm(lengths) * expected / (299792458. * group)
     got = 2.05 * float(bounds[0]['tau_max'])
-    assert required <= got <= required * (1 + 10*np.finfo(np.float32).eps), (name, got, required)
+    if name == 'M-drude':
+        assert np.isposinf(got)
+    else:
+        assert required <= got <= required * (1 + 10*np.finfo(np.float32).eps), (name, got, required)
     with capsys.disabled():
         print(f'20 census {name}/{path}/{direction}: round17_host={old_host!r}; n_max={actual!r}; '
               f'host_required={required!r}; required={got!r}', file=sys.stderr, flush=True)
@@ -198,19 +201,24 @@ def test_rounding_is_one_float32_ulp(eps):
 
 
 @pytest.mark.parametrize('path', ['distributed_v2', 'distributed_nu', 'distributed_forward'])
-def test_sharded_max_reads_the_high_index_shard(path):
+@pytest.mark.parametrize('plasma', [False, True])
+def test_sharded_max_reads_the_high_index_shard(path, plasma):
+    from rfx import drude_pole
     devices = jax.devices('cpu')[:2]
     assert len(devices) == 2
     options = {} if path == 'distributed_v2' else {'dx_profile': np.full(15, .001)}
     sim = Simulation(freq_max=15e9, domain=(.015, .007, .007), dx=.001,
                      boundary='pec', **options)
-    sim.add_material('high', eps_r=9.)
+    poles = [drude_pole(2 * np.pi * 5e9, 1e9)] if plasma else []
+    sim.add_material('high', eps_r=9., lorentz_poles=poles)
     sim.add(Box((.011, .002, .002), (.014, .005, .005)), material='high')
     sim.add_probe((.006, .003, .003), 'ez')
     result = (sim.forward(n_steps=2, devices=devices, distributed=True, skip_preflight=True)
               if path == 'distributed_forward' else
               sim.run(n_steps=2, devices=devices, skip_preflight=True))
     assert result.settling_echo_bound['n_max'] == np.nextafter(np.float32(3.), np.float32(np.inf))
+    tau = float(result.settling_echo_bound['tau_max'])
+    assert np.isposinf(tau) if plasma else np.isfinite(tau)
 
 
 @pytest.mark.parametrize('scene,entry', [

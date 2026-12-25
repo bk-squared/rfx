@@ -7,6 +7,7 @@ import jax.numpy as jnp
 import numpy as np
 import pytest
 
+from rfx.core.scale import Scaled
 from rfx.measurement import waveguide_s as ws, waveguide_modal as wm
 from rfx.measurement.waveguide_power import WaveguideCutoffWarning
 from rfx.model.waveguide_modes import PortMedium
@@ -57,11 +58,11 @@ def manufactured(monkeypatch):
     monkeypatch.setattr(loop, "run", run)
     monkeypatch.setattr(ws, "resolve_cpml_axes", lambda grid, axes: axes)
     monkeypatch.setattr(ws, "_s_matrix_port_waves", lambda cfg, **kw: (jnp.full(4, 2.), cfg.v_ref_t))
-    monkeypatch.setattr(ws, "_modal_net_power", lambda cfg: np.full(4, 4. if float(cfg.v_ref_t[0]) == .5 else 1.))
+    monkeypatch.setattr(ws, "_modal_net_power", lambda cfg: Scaled(np.full(4, 4. if float(cfg.v_ref_t[0]) == .5 else 1.), np.zeros(4, int)))
     monkeypatch.setattr(pec, "resolve_wall_faces", lambda *a: ((), ()))
     monkeypatch.setattr(measurement, "grid_flux_monitor", lambda *a, **kw: Record(
         **{k: jnp.zeros(4, complex) for k in ("e1_dft", "e2_dft", "h1_dft", "h2_dft")}))
-    monkeypatch.setattr(flux_weights, "scaled_flux", lambda mon: flux_weights.ScaledPower(
+    monkeypatch.setattr(flux_weights, "scaled_flux", lambda mon: Scaled(
         mon.e1_dft, jnp.zeros(4, int)))
     return [record(), record(7e9)]
 
@@ -133,7 +134,7 @@ def test_traced_cutoff_notice_without_host_callbacks(lane, policy, monkeypatch):
                      boundary={"x": "cpml", "y": "pec", "z": "pec"}, cpml_layers=8)
     sim.add_waveguide_port(.02, direction="+x", name="launch", f0=9e9,
                           freqs=np.array([5e9, 8e9, 10e9]), ref_offset=3, probe_offset=10)
-    cfg = sim.forward(n_steps=2, skip_preflight=True).waveguide_ports["launch"]
+    cfg = sim.forward(n_steps=200, skip_preflight=True).waveguide_ports["launch"]
     extract = (lambda c: ws.extract_waveguide_sparams(c)[0]) if lane == "pair" else ws.extract_waveguide_s11
     below = np.asarray(cfg.freqs) <= cfg.f_cutoff
     assert below.any() and (~below).any()
@@ -212,7 +213,6 @@ def test_nonuniform_assemblers(normalize, manufactured, monkeypatch):
     monkeypatch.setattr(facade, "settling_db_from_port_records", lambda *a, **kw: (-60., {}))
     monkeypatch.setattr("rfx.sparams._tail_witness.combine_witness_details", lambda *a: {})
     monkeypatch.setattr(facade, "extract_waveguide_port_waves", lambda cfg, **kw: (jnp.full(4, 2.), cfg.v_ref_t))
-    from rfx.measurement.flux_weights import ScaledPower
     calls = []
 
     def run(*a, **kw):
@@ -226,7 +226,7 @@ def test_nonuniform_assemblers(normalize, manufactured, monkeypatch):
         echo_bound = runner_echo_bound(sim, grid, materials, debye=debye, lorentz=lorentz,
                                        waveguide_ports=cfgs)
         return Record(grid=grid, waveguide_ports=cfgs, settling_echo_bound=echo_bound,
-                      waveguide_port_flux=[ScaledPower(jnp.full(4, 4. if ref else 1.), jnp.zeros(4, int))]*2)
+                      waveguide_port_flux=[Scaled(jnp.full(4, 4. if ref else 1.), jnp.zeros(4, int))]*2)
 
     monkeypatch.setattr(runner, "run_nonuniform_path", run)
     with warnings.catch_warnings(record=True) as caught:

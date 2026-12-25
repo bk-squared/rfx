@@ -21,6 +21,7 @@ eager loops are untouched (their removal is Stage 3).
 from __future__ import annotations
 
 from rfx.measurement.calculator_drive import calculator_drive
+from rfx.stepping.step_count import uniform_steps_for_periods
 
 from rfx.errors import RfxUnsupported
 
@@ -88,9 +89,7 @@ def compute_lumped_wire_s_matrix_via_scan(
     skip_preflight : bool
         Skip advisories only when True; realization refusals still apply. Default False.
     n_steps : int or None
-        Number of FDTD steps per drive.  Defaults to
-        ``grid.num_timesteps(num_periods=30)`` (matching the eager
-        extractors' default).
+        Number of FDTD steps per drive. Defaults to 30 periods at freq_max.
     return_vi_dump : bool
         When True, return the SAME replay bundle type the eager extractor
         produces (:class:`~rfx.probes.probes.PortVIReplayBundle` for an
@@ -211,7 +210,7 @@ def compute_lumped_wire_s_matrix_via_scan(
         _sheet_ctx = conductors.sheet_context(_pec_edge_masks)
 
     if n_steps is None:
-        n_steps = grid.num_timesteps(num_periods=30)
+        n_steps = uniform_steps_for_periods(grid, sim._stencil_order, 30)
 
     eligible_ids = [i for i, pe in enumerate(sim._ports) if pe.is_port]
     eligible = [sim._ports[i] for i in eligible_ids]
@@ -333,7 +332,7 @@ def compute_lumped_wire_s_matrix_via_scan(
                 plane_counts[port_id] = plane + 1
                 receivers_by_id[f"{port_id}/plane{plane}"] = replace(pe, position=tuple(position))
             receivers = [receivers_by_id[record.id] for record in raw.get("sparam_time_records", ())]
-            end = injection_end(n_steps, grid.dt, records=receivers, grid=grid, sim=driven_sim)
+            end = injection_end(n_steps, raw["dt"], records=receivers, grid=grid, sim=driven_sim)
             from rfx.measurement.record_readers import port_s_reader, realized_port_metadata
             time_records = raw.get("sparam_time_records", ())
             pairs = []
@@ -347,7 +346,7 @@ def compute_lumped_wire_s_matrix_via_scan(
                 drive_id=f'port:{eligible_ids[j]}:mode:0',
                 whole_port=None))
             settling_runs.append(port_record_witness(
-                time_records, raw.get("dt", grid.dt),
+                time_records, raw["dt"],
                 end, freqs, freq_max=sim._freq_max, reader=reader,
                 echo_bound=raw['settling_echo_bound']))
         accs = raw["wire"] if wire_mode else raw["lumped"]
@@ -429,7 +428,7 @@ def compute_lumped_wire_s_matrix_via_scan(
             plane_offsets=plane_offsets,
             outboard_signs=plane_outboard,
             freqs=freqs,
-            dt=float(grid.dt),
+            dt=float(raw["dt"]),
             dx=float(grid.cells('x')[0]),
             return_line_diagnostics=return_refplane_diagnostics, _drive_fields=_drive_fields,
         )

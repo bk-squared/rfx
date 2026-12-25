@@ -1220,3 +1220,11 @@ def test_joined_sheet_end_is_not_judged_against_its_drawing(pieces, solved_as_dr
     text = " ".join(str(issue) for issue in sim.preflight())
     for wording in ("centroid shift exceeds", "sit off-lattice"):
         assert (wording not in text) == solved_as_drawn, text
+
+
+def test_joined_sheet_end_in_a_2d_section():
+    sim = Simulation(domain=(.020, .010, .004), dx=.001, freq_max=10e9,
+                     mode="2d_tez", boundary="pec", snap="declared")
+    for lo, hi in ((.00365, .0099), (.0099, .01635)):
+        sim.add(Box((lo, .00265, 0.), (hi, .00735, 0.)), material="pec")
+    assert not [issue for issue in sim.preflight() if "centroid shift exceeds" in str(issue)]

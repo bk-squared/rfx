@@ -15,7 +15,7 @@ import jax
 import jax.numpy as jnp
 
 from rfx.core.dft_utils import dft_window_weight as _dft_window_weight
-from rfx.core.scale import wave_ratio
+from rfx.core.scale import Scaled, quotient, scaled_sums, wave_ratio
 from rfx.measurement.dft import phase as _dft_phase, accumulate as _accumulate, compensated_add
 from rfx.measurement.plan import field_channel
 from rfx.grid import Grid
@@ -512,12 +512,14 @@ def driven_port_reflection(v, i, z0):
     ``v`` is the port's gap voltage in the sense the driven circuit law
     uses — for a wire port the whole-gap line integral, for a
     one-cell lumped port the single cell, which IS its whole gap.  Where
-    the incident wave is exactly zero the result is 0 rather than NaN.
+    the incident wave is zero nothing was measured and the result is NaN; a 0
+    there would read as a perfect match.
 
     This is the one spelling of the driven diagonal; the lumped and wire
     lanes were two verbatim copies of it.
     """
-    return wave_ratio(v - z0 * i, v + z0 * i)
+    reflected, incident = scaled_sums(v, i, factor=z0)
+    return reflected.over(incident)
 
 
 def extract_s11(probe: SParamProbe, z0: float = 50.0) -> jnp.ndarray:
@@ -1448,15 +1450,15 @@ def decompose_wire_s_matrix(v, i, z0, port_cell_counts, v_port=None,
                     i[j, j],
                     jnp.ones_like(i[j, j]) * 1e-30,
                 )
-                z_in_j = -v_ref[j, j] / safe_i
+                z_in_j = quotient(-v_ref[j, j], safe_i)
                 S = S.at[ri, j, :].set(
-                    ((z_in_j - z0_i) / (z_in_j + z0_i)).astype(S.dtype))
+                    quotient(z_in_j - z0_i, z_in_j + z0_i).astype(S.dtype))
             elif v_port is not None:
-                b_i = (v_port[j, ri] - z0_i * i[j, ri]) / (
-                    2.0 * jnp.sqrt(z0_i))
-                a_j = (v_port[j, j] + z0_j * i[j, j]) / (
-                    2.0 * jnp.sqrt(z0_j))
-                S = S.at[ri, j, :].set(wave_ratio(b_i, a_j).astype(S.dtype))
+                b_i, _ = scaled_sums(v_port[j, ri], i[j, ri], factor=z0_i)
+                _, a_j = scaled_sums(v_port[j, j], i[j, j], factor=z0_j)
+                b_i = Scaled(b_i.value / (2.0 * jnp.sqrt(z0_i)), b_i.exponent)
+                a_j = Scaled(a_j.value / (2.0 * jnp.sqrt(z0_j)), a_j.exponent)
+                S = S.at[ri, j, :].set(b_i.over(a_j).astype(S.dtype))
             else:
                 n_cells_i = max(int(port_cell_counts[ri]), 1)
                 z0_cell_i = z0_i / n_cells_i
@@ -1466,7 +1468,8 @@ def decompose_wire_s_matrix(v, i, z0, port_cell_counts, v_port=None,
                 z0_cell_j = z0_j / n_cells_j
                 a_j = (-v_ref[j, j] + z0_cell_j * i[j, j]) / (
                     2.0 * jnp.sqrt(z0_cell_j))
-                S = S.at[ri, j, :].set(wave_ratio(b_i, a_j).astype(S.dtype))
+                safe_a = jnp.where(jnp.abs(a_j) > 0, a_j, jnp.ones_like(a_j))
+                S = S.at[ri, j, :].set(quotient(b_i, safe_a).astype(S.dtype))
     return S
 
 
@@ -1651,9 +1654,8 @@ def extract_lumped_s11(
     -------
     s11 : (n_freqs,) complex
     """
-    denom = v_dft - z0 * i_dft
-    safe_denom = jnp.where(jnp.abs(denom) > 0.0, denom, jnp.ones_like(denom))
-    return (v_dft + z0 * i_dft) / safe_denom
+    incident, reflected = scaled_sums(v_dft, i_dft, factor=z0)
+    return reflected.over(incident)
 
 
 from rfx.sparams.passivity_warning import warn_if_nonpassive_lumped_s11

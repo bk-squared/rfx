@@ -506,8 +506,7 @@ def run_until_decay(
        **The stop criterion depends on the boundary.**
 
        * **Absorbing boundaries (``cpml`` / ``upml``)** — the stop reads the
-         leapfrog-conserved interior energy
-         ``W = sum((eps E^n.E^n + (mu0/eps0) mu H^(n-1/2).H^(n+1/2)) dV)``
+         interior energy of the Yee fields, polarization and lumped loads
          at checks from ``n_end`` on, against the running maximum of W over
          those checks: the drive's near field never enters the reference.
          It stops after ``decay_energy_consecutive`` consecutive checks with
@@ -733,12 +732,13 @@ def run_until_decay(
 
     refuse_radiated_flux_stop(radiated_flux_box, decay_by, boundary)
     use_flux_stop = radiated_flux_box is not None
-    from rfx.measurement import flux_box_bounds, radiated_power
     if use_flux_stop:
-        _bl = flux_box_bounds(grid, radiated_flux_box)
+        from rfx.measurement.radiated_flux import make_radiated_power
+        flux_power = vector_pad.physical_reader(make_radiated_power(grid, radiated_flux_box), _pad)
 
     energy_stop, energy = make_decay_stop(
         grid, _setup.ctx_kwargs["materials"], dt=_setup.dt, thr=decay_by, min_steps=min_steps,
+        rlc_metas=_setup.rlc_meta,
         interval=check_interval, consecutive=decay_energy_consecutive, n_end=n_end,
         criterion=not use_flux_stop, echo_bound=echo_bound, debye=debye, lorentz=lorentz, max_steps=max_steps, sources=sources,
         absorbing=bool(boundary in ("cpml", "upml") and grid.cpml_layers > 0
@@ -823,9 +823,7 @@ def run_until_decay(
             _reporter.report(actual_steps)
 
         if use_flux_stop:
-            stopped = stop_rule.check(
-                actual_steps, lambda: vector_pad.physical_reader(
-                    lambda st: radiated_power(st, _bl, grid.shape), _pad)(carry["fdtd"]))
+            stopped = stop_rule.check(actual_steps, lambda: flux_power(carry["fdtd"]))
         else:
             stopped = stop_rule.check(actual_steps, lambda: energy(carry, actual_steps))
         if stopped is not None:

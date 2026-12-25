@@ -34,8 +34,8 @@ def power_wave_pair(receiving, driving):
 
 
 def finite_wave_ratio(numerator, denominator, defined, *, xp=jnp):
-    """Divide where a power wave is defined; elsewhere, and without an incident wave, 0."""
-    return wave_ratio(xp.where(defined, numerator, 0), xp.where(defined, denominator, 0), xp=xp)
+    """Divide where a power wave is defined; 0 elsewhere, NaN without an incident wave."""
+    return wave_ratio(xp.where(defined, numerator, 0), xp.where(defined, denominator, 1), xp=xp)
 
 
 def mask_power_wave(value, defined, *, xp=jnp):

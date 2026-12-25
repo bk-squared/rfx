@@ -1444,9 +1444,10 @@ class MSLSMatrixResult(MSLFeedPlaneFields):
     assembly : str, optional
         Which rule produced ``S`` — ``"multi_drive_solve"`` (normal:
         ``S = B·A⁻¹`` over all drives) or
-        ``"single_ratio_fallback"``. The fallback is taken when the solve
-        returns non-finite entries on a degenerate drive system; it is the
-        SUPERSEDED per-column rule ``S[j, d] = b_j / a_d``, which reports a
+        ``"single_ratio_fallback"``. The fallback is taken at each frequency
+        where the drives are degenerate and the solve has no finite answer;
+        ``cond_a`` is at least 1e300 there, and the other frequencies keep the
+        solve. It is the SUPERSEDED per-column rule ``S[j, d] = b_j / a_d``, which reports a
         passive port's echo as the driven port's own reflection whenever
         that port is not matched. Read the Returns section of
         :func:`rfx.sparams.msl.compute_msl_s_matrix` before trusting a

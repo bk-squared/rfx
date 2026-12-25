@@ -554,7 +554,9 @@ def _build_measurement_plan(sim, grid, *, n_steps, path, frequencies,
             from rfx.boundaries.pec import clear_edges
             edges = clear_edges(edges, list(live), component=entry.component)
     from .ports import waveguide_owners
-    owners.extend(waveguide_owners(sim, grid, n_steps, nu))
+    from rfx.stepping.step_count import uniform_drive_grid
+    drive_grid = uniform_drive_grid(grid, sim._stencil_order)
+    owners.extend(waveguide_owners(sim, drive_grid, n_steps, nu))
     supplied = {owner.id: owner for owner in calculator_owners}
     if sim._coaxial_ports and path in ('run_uniform', 'fwd_uniform', 'run_nonuniform', 'fwd_nonuniform') and conductors is not None:
         from .coax_port import port_owner
@@ -579,7 +581,7 @@ def _build_measurement_plan(sim, grid, *, n_steps, path, frequencies,
     ids = [o.id for o in owners]
     if len(ids) != len(set(ids)):
         raise ValueError('duplicate measurement owner id')
-    return MeasurementPlan(path, TimeBase(grid.dt, int(n_steps)), tuple(owners),
+    return MeasurementPlan(path, TimeBase(drive_grid.dt, int(n_steps)), tuple(owners),
                            known_differences=KERNEL_KNOWN_DIFFERENCES)
 
 

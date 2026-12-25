@@ -1035,10 +1035,15 @@ def directivity(ff: FarFieldResult) -> np.ndarray:
     Returns (n_freqs,) array.
     """
     from rfx.core.jax_utils import is_tracer
-    xp = jnp if is_tracer(ff.E_theta) or is_tracer(ff.E_phi) else np
-    if ff.array_lobes is not None:
-        P_rad = ff.array_lobes.power
-        peak = ff.array_lobes.intensity.max(axis=1, initial=0.0)
+    lobes = ff.array_lobes
+    read = (ff.E_theta, ff.E_phi) if lobes is None else (lobes.E_theta, lobes.E_phi, lobes.solid_angle)
+    xp = jnp if any(map(is_tracer, read)) else np
+    if lobes is not None:
+        leaves = xp.asarray(lobes.solid_angle) > 0
+        fields, _ = over_power_of_two(*(xp.where(leaves, field, 0) for field in read[:2]), axis=1, xp=xp)
+        lobes = lobes._replace(E_theta=fields[0], E_phi=fields[1])
+        P_rad = lobes.power
+        peak = lobes.intensity.max(axis=1, initial=0.0)
         return 10 * xp.log10(xp.maximum(4 * np.pi * peak / xp.where(P_rad > 0, P_rad, 1.0), 1e-10))
     E_theta, E_phi, _ = _in_normal_range(ff, xp)
     power = xp.abs(E_theta) ** 2 + xp.abs(E_phi) ** 2

@@ -8,6 +8,7 @@ import jax.numpy as jnp
 import numpy as np
 
 from rfx.geometry import smoothing as smooth
+from rfx.geometry._smoothing_support import CellSupport, edge_supports, node_support, normal_support
 
 
 @jax.tree_util.register_dataclass
@@ -57,51 +58,54 @@ def uniform_cell(grid):
 
 
 def node_metrics(grid):
-    """Node-local (minus, plus) cell lengths and per-axis dual extents."""
+    """Node-local (minus, plus) cell lengths and the dual cell they form."""
     from rfx.geometry.rasterize_grid import cell_sizes_from_nonuniform_grid
 
     sizes = cell_sizes_from_nonuniform_grid(grid)
     xp = np if smooth._host_path(*sizes) else jnp
     lengths = smooth._cell_width_pairs(xp, sizes, grid.periodic_axes)
-    return lengths, tuple((minus + plus) / 2 for minus, plus in lengths)
+    return lengths, node_support(lengths)
 
 
-def _union(xp, grid, shapes, coords, *, distance=False, fill_length=None,
-           normal_source=False, record=None, contact_fn=None):
+def _union(xp, grid, shapes, coords, *, distance=False, cell=None,
+           normal_source=False, record=None, contact_fn=None, solids=None):
     from rfx._internal._periodic import periodic_sdf
-
+    from rfx.geometry._smoothing_solid import capture_solid
     from rfx.model.realization_integrals import host_owner
-    union = nearest = normal = owner = None
+    union = normal = owner = None
+    cell = uniform_cell(grid) if cell is None else cell
     for shape_index, shape in enumerate(shapes):
-        sdf, ns, image = periodic_sdf(
-            grid, shape, coords, smooth._get_sdf_fn(shape), xp=xp,
-            normal_fn=smooth._grid_normal_fn(grid, shape), return_image=True,
-            contact_fn=contact_fn)
+        normal_fn = smooth._grid_normal_fn(grid, shape)
+        read = partial(periodic_sdf, grid, shape, coords, smooth._get_sdf_fn(shape), xp=xp,
+                       normal_fn=normal_fn, return_image=True)
+        sdf, ns, image = (read(contact_fn=contact_fn) if solids is None else solids.distance(
+            xp, lambda lookup: read(contact_fn=lookup), shape_index, coords, cell, contact_fn, normal_fn))
         if union is None or normal is None:
             owner = host_owner(sdf) if distance else None
-            union, nearest, normal = sdf, xp.abs(sdf), ns
-            best_s = sdf
+            union, normal = sdf, ns
             source = xp.asarray(shape_index, dtype=xp.int32)
             source_image = image
         else:
             owner = host_owner(sdf, shape_index, owner, union) if distance else None
-            closer = xp.abs(sdf) < nearest
-            best_s = xp.where(closer, sdf, best_s)
+            closer = sdf < union
             source = xp.where(closer, shape_index, source)
             source_image = tuple(xp.where(closer, k, old)
                                  for k, old in zip(image, source_image))
             normal = tuple(xp.where(closer, n, old) for n, old in zip(ns, normal))
-            nearest = xp.minimum(nearest, xp.abs(sdf))
             union = xp.minimum(union, sdf)
-    h = (uniform_cell(grid) if fill_length is None else
-         smooth._normal_cell_length(xp, fill_length, normal))
-    result = (xp.clip(0.5 - union / h, 0.0, 1.0), normal)
+    support = normal_support(xp, cell, normal)
+    result = (support.fill(xp, union), normal)
     if distance:
         from rfx.model.realization_integrals import capture
-        (capture if record is None else record)(grid, shapes, result[0], owner, 3)
+        record = capture if record is None else record
+        if solids is None:
+            record(grid, shapes, result[0], owner, 3)
+        else:
+            capture_solid(grid, solids.stacks.lattice, record, solids.stacks.groups, solids.key, shapes, result[0],
+                          owner, coords, normal, 3)
         distance_result = result + (union,)
-        return distance_result + (source, source_image, best_s) if normal_source else distance_result
-    return result + (source, source_image, best_s) if normal_source else result
+        return distance_result + (source, source_image) if normal_source else distance_result
+    return result + (source, source_image) if normal_source else result
 
 
 def _next(xp, a, axis, periodic):
@@ -112,9 +116,9 @@ def _next(xp, a, axis, periodic):
 
 class _NodeInputs(NamedTuple):
     lengths: tuple | None
-    fill_length: tuple | None
+    node_cell: CellSupport | None
     samples: dict
-    mid_length: dict | None
+    edge_cells: dict | None
     pad: np.ndarray
 
 
@@ -132,13 +136,13 @@ def compute_node_tensor_eps(grid, shapes, background_eps=1.0, *, field_dtype=Non
     from rfx.geometry._smoothing_slabs import slab_width
     from rfx.model.graded_grid import NonUniformGrid
     from rfx.geometry.box_content import box_scope
-    from rfx._internal._periodic import seamless_pairs
+    from rfx.geometry._smoothing_solid import solver_pairs
 
     graded = isinstance(grid, NonUniformGrid)
     coords = coords_from_nonuniform_grid(grid) if graded else coords_from_uniform_grid(grid)
-    shapes = seamless_pairs(grid, shapes)
-    lengths, fill_length = node_metrics(grid) if graded else (None, None)
-    cell_lengths = fill_length if fill_length is not None else (uniform_cell(grid),)
+    shapes = solver_pairs(grid, shapes)
+    lengths, node_cell = node_metrics(grid) if graded else (None, None)
+    cell_lengths = node_cell.widths if node_cell is not None else (uniform_cell(grid),)
     masks = smooth._fallback_masks([s for s, _ in shapes], lambda s: smooth._material_fallback_mask(s, grid))
     host = smooth._host_path(*coords[:3], *cell_lengths, background_eps,
                             *(e for _, e in shapes),
@@ -160,10 +164,10 @@ def compute_node_tensor_eps(grid, shapes, background_eps=1.0, *, field_dtype=Non
                       for axis, a in enumerate(centres[:3])]
         samples = {name: tuple(centres_1d[b] if b == a else nodes_1d[b] for b in range(3))
                    for a, name in enumerate(('ex', 'ey', 'ez'))}
-        mid_length = smooth._yee_cell_extents(lengths)
+        edge_cells = edge_supports(lengths)
     else:
         samples = smooth._uniform_sample_coords(xp, coords, uniform_cell(grid))
-        mid_length = None
+        edge_cells = None
     pad = np.zeros(grid.shape, dtype=bool)
     for axis, a in enumerate('xyz'):
         for side in ('lo', 'hi'):
@@ -178,33 +182,37 @@ def compute_node_tensor_eps(grid, shapes, background_eps=1.0, *, field_dtype=Non
                        acc_dtype, graded)
     periodic = tuple(a in grid.periodic_axes or (a == 'z' and getattr(grid, 'is_2d', False))
                      for a in 'xyz')
-    data = _NodeInputs(lengths, fill_length, samples, mid_length, pad)
+    data = _NodeInputs(lengths, node_cell, samples, edge_cells, pad)
     if split:
         return _host_nodes(grid, shapes, coords, data, background_eps, masks, field_dtype,
                            width, evaluate, periodic, contact_grid)
 
+    lattice = contact_grid()
+
     def assemble(contacts):
-        return _assemble_edges(xp, periodic, lengths, pad, *evaluate(contacts, coords, data, scope),
+        return _assemble_edges(xp, periodic, lengths, pad, *evaluate(contacts, coords, data, scope, lattice=lattice),
                                field_dtype=field_dtype)
 
-    return contact_grid().evaluate(xp, shapes, nominal_h_max, assemble, nodes=True)
+    return lattice.evaluate(xp, groups.declared, nominal_h_max, assemble, nodes=True)
 
 
 def _node_region(xp, grid, groups, masks, background_eps, nominal_h_max, acc_dtype,
-                 graded, contacts, coords, data, scope, *, region=None, owned=None,
+                 graded, contacts, coords, data, scope, *, lattice, region=None, owned=None,
                  record=None):
     from rfx.geometry.triplet_tensor import build_triplets, matrices
     from rfx.geometry.box_content import apply_box_scope
+    from rfx.geometry._smoothing_solid import mirror_wall_nodes
+    from rfx.geometry._smoothing_stack import Solids
 
     from rfx.model.realization_integrals import capture
 
-    lengths, fill_length, samples, mid_length, pad = data
+    lengths, node_cell, samples, edge_cells, pad = data
     region_shape = pad.shape
     background = smooth._background_arrays(xp, region_shape, background_eps, acc_dtype)
     midpoint = smooth._kottke_region(
-        xp, groups, samples, mid_length if graded else grid.dx,
+        xp, groups, samples, edge_cells if graded else grid.dx,
         background, masks, grid, nominal_h_max, capture if record is None else record,
-        contacts, region)
+        contacts, region, lattice=lattice)
     x, y, z = (xp.asarray(a, dtype=acc_dtype) for a in coords[:3])
     nodes = (x[:, None, None], y[None, :, None], z[None, None, :])
     xi = [xp.full(region_shape, 1.0 / background_eps, dtype=acc_dtype) for _ in range(3)]
@@ -228,20 +236,22 @@ def _node_region(xp, grid, groups, masks, background_eps, nominal_h_max, acc_dty
         supported = [s for s in group if smooth._has_sdf(s)]
         if not supported:
             continue
-        f, ns, signed_distance, source, source_image, best_s = _union(
-            xp, grid, supported, nodes, distance=True, fill_length=fill_length,
-            normal_source=True, record=record,
+        positions = [i for i, owner_key in enumerate(groups.declaration_groups) if owner_key == key
+                     and i not in groups.images and smooth._has_sdf(groups.declared[i][0])]
+        solids = Solids(groups.stacks.on(lattice), key, None, positions, {})
+        f, ns, signed_distance, source, source_image = _union(
+            xp, grid, supported, nodes, distance=True, cell=node_cell,
+            normal_source=True, record=record, solids=solids,
             contact_fn=None if contacts is None else partial(contacts.contact, None))
         interface = (f > 0) & (f < 1)
-        length = (smooth._normal_cell_length(xp, fill_length, ns) if graded
-                  else uniform_cell(grid))
+        support = normal_support(xp, node_cell if graded else uniform_cell(grid), ns)
         pieces = smooth._outside_pieces(
-            xp, groups, key, nodes, signed_distance, ns, length,
+            xp, groups, key, nodes, signed_distance, ns, support,
             background_eps, masks, grid, normal_source=source,
-            normal_image=source_image, best_s=best_s, nominal_h_max=nominal_h_max,
-            contacts=contacts)
+            normal_image=source_image, nominal_h_max=nominal_h_max,
+            contacts=contacts, readers=solids.found)
         content, series = smooth._support_content(
-            xp, pieces, pieces.face, length / 2, mixture=(f, eps, None))
+            xp, pieces, pieces.face, support.outer, mixture=(f, eps, None))
         outside = content.eps
         inv_perp = xp.where(content.single,
                             f / eps + (1.0 - f) / (outside + 1e-30),
@@ -268,10 +278,11 @@ def _node_region(xp, grid, groups, masks, background_eps, nominal_h_max, acc_dty
         bulk = xp.where(f > 0, ~interface, bulk)
         for axis, sample in enumerate(samples.values()):
             fm, _ = _union(xp, grid, supported, sample,
-                           fill_length=mid_length[('ex', 'ey', 'ez')[axis]] if graded else None,
+                           cell=edge_cells[('ex', 'ey', 'ez')[axis]] if graded else None,
+                           solids=solids._replace(component=axis, found={}),
                            contact_fn=None if contacts is None else partial(contacts.contact, axis))
             mid_bulk[axis] = xp.where(fm > 0, fm >= 1, mid_bulk[axis])
-    triplets = apply_box_scope(triplets, scope)
+    triplets = mirror_wall_nodes(xp, grid, apply_box_scope(triplets, scope), region)
     return xi, triplets, guard_count, mid_bulk, midpoint
 
 
@@ -342,9 +353,10 @@ def _host_nodes(grid, shapes, coords, data, background_eps, masks, field_dtype,
         lines = tuple(a[s] for a, s in zip(coords[:3], region))
         part = cut(data, region)
         scope = box_scope(grid, shapes, lines, part.lengths, background_eps, masks, host=True)
+        lattice = contact_grid(region=region)
         local = _assemble_edges(
             np, periodic, part.lengths, part.pad,
-            *evaluate(contact_grid(region=region), lines, part, scope, region=region, owned=n, record=record))
+            *evaluate(lattice, lines, part, scope, lattice=lattice, region=region, owned=n, record=record))
         nodes = local.nodes
         guards += nodes.guard_count
         for targets, values in ((diagonal, local.diagonal), (xi, nodes.xi),

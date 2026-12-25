@@ -9,7 +9,7 @@ try:
 except ImportError:
     from jax.experimental import enable_x64 as _enable_x64
 from rfx.core.jax_utils import complex_solve, is_tracer
-from rfx.core.scale import wave_ratio
+from rfx.core.scale import over_power_of_two, wave_ratio
 from rfx.measurement.phasors import exp_j
 from rfx.model.graded_grid import NonUniformGrid
 
@@ -122,7 +122,9 @@ def msl_solve_s_from_waves(wave_a, wave_b):
 
     Returns ``(S, cond_a)`` with ``S`` shaped ``(n_ports, n_ports, n_freqs)``
     indexed ``[receiver, driven, freq]``, and ``cond_a`` the per-frequency
-    condition number of ``A`` (``None`` under tracing).
+    condition number of ``A`` (``None`` under tracing). A frequency whose drives
+    were not measured or are dependent is NaN in ``S`` and at least 1e300 in
+    ``cond_a``, and leaves the other frequencies and their slopes alone.
 
     the superseded rule ``S[j, d] = b_j / a_d`` is the ``d``-th
     column of this only when ``a_j = 0`` at every passive port.  It is not —
@@ -154,16 +156,28 @@ def msl_solve_s_from_waves(wave_a, wave_b):
         jnp.stack([wave_b[d][j] for d in range(n_ports)], axis=-1)
         for j in range(n_ports)
     ], axis=-2)
-    S_solved = jnp.swapaxes(
-        complex_solve(jnp.swapaxes(A, -1, -2), jnp.swapaxes(B, -1, -2)),
-        -1, -2,
-    )
+    (A, B), _ = over_power_of_two(A, B, axis=(-2, -1))
+
+    def solve(drives, received):
+        return jnp.swapaxes(
+            complex_solve(jnp.swapaxes(drives, -1, -2), jnp.swapaxes(received, -1, -2)), -1, -2)
+
+    def finite(matrix):
+        return jnp.isfinite(matrix).all(axis=(-2, -1), keepdims=True)
+
+    fixed_a, fixed_b = jax.lax.stop_gradient((A, B))
+    solvable = finite(fixed_a) & finite(fixed_b)
+    solvable &= finite(solve(jnp.where(solvable, fixed_a, jnp.eye(n_ports, dtype=A.dtype)),
+                             jnp.where(solvable, fixed_b, 0)))
+    A = jnp.where(solvable, A, jnp.eye(n_ports, dtype=A.dtype))
+    S_solved = jnp.where(solvable, solve(A, jnp.where(solvable, B, 0)), jnp.nan)
     cond_a = None
     if not is_tracer(A):
         _sv = np.linalg.svd(
             np.asarray(jax.lax.stop_gradient(A)), compute_uv=False
         ).astype(np.float64)
-        cond_a = np.asarray(_sv[..., 0] / np.maximum(_sv[..., -1], 1e-300))
+        cond_a = np.where(np.asarray(solvable)[..., 0, 0],
+                          _sv[..., 0] / np.maximum(_sv[..., -1], 1e-300), 1e300)
     return jnp.moveaxis(S_solved, 0, -1), cond_a
 
 
@@ -416,7 +430,7 @@ def _mixed_flux_magnitude_override(
         neg_power[col, :] |= p_net < 0.0
         p_inc = np.clip(p_net, 0.0, None) / np.clip(one_minus, ill_cond_floor, None)
         safe_pinc = (np.full_like(p_inc, np.nan) if col in refused_columns
-                     else np.where(p_inc > 0.0, p_inc, np.inf))
+                     else np.where(p_inc > 0.0, p_inc, np.where(p_net == 0.0, np.nan, np.inf)))
         for i in range(n_tot):
             if i == col:
                 continue

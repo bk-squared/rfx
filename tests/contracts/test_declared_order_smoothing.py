@@ -108,8 +108,8 @@ def test_join_uses_latest_member_and_unknown_bounds():
     shapes = [a, d, c, unknown, a]
     groups = smoothing._medium_groups(shapes, grid)
     assert list(groups) == [(0, 4.), (1, 10.2), (2, 2.), (3, 4.)]
-    assert [[shapes.index((s, eps)) for s in group] for eps, group in groups.values()] == [
-        [0, 2], [1], [3], [0]]
+    drawn = [(eps, groups.pieces.get(key, group)) for key, (eps, group) in groups.items()]
+    assert [[shapes.index((s, eps)) for s in group] for eps, group in drawn] == [[0, 2], [1], [3], [0]]
 
 
 def test_periodic_images_and_axis_lengths():

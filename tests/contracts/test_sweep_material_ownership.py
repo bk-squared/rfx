@@ -420,22 +420,27 @@ def test_port_double_sweep_keeps_the_one_edge_phase_slope():
         np.testing.assert_allclose(observed, slope, rtol=1e-5)
 
 
-@pytest.mark.parametrize("function", ["parametric", "vmap"])
+@pytest.mark.parametrize("function", ["parametric", "vmap", "graded"])
 def test_a_finished_sweep_keeps_its_own_values(function):
     from rfx import Box, Simulation, parametric_sweep, vmap_material_sweep
 
     def box(eps):
-        sim = Simulation(domain=(6e-3,) * 3, dx=1e-3, freq_max=9e9, boundary="pec")
+        profile = np.full(6, .001) if function == "graded" else None
+        sim = Simulation(domain=(6e-3,) * 3, dx=1e-3, freq_max=9e9, boundary="pec", dx_profile=profile)
         sim.add_material("filling", eps_r=float(eps))
         sim.add(Box((0, 0, 0), (6e-3,) * 3), material="filling")
         sim.add_source((3e-3,) * 3, "ez")
         sim.add_probe((4e-3, 3e-3, 3e-3), "ez")
         return sim
 
-    values = np.array([2, 4, 8], np.float32)
+    expected = [2., 4., 8.00000001] if function == "graded" else [2., 4., 8.]
+    values = np.array(expected, np.float64 if function == "graded" else np.float32)
     if function == "parametric":
         result = parametric_sweep(box, "eps", values, n_steps=3)
+    elif function == "graded":
+        with pytest.warns(UserWarning, match="Falling back to sequential"):
+            result = vmap_material_sweep(box(2), "filling.eps_r", values, n_steps=3)
     else:
         result = vmap_material_sweep(box(2), "filling.eps_r", values, n_steps=3)
     values[:] = values[::-1].copy()
-    np.testing.assert_array_equal(result.param_values, [2, 4, 8])
+    np.testing.assert_array_equal(result.param_values, expected)

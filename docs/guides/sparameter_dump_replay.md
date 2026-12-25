@@ -91,7 +91,10 @@ resistance and fitted Z0 cannot fill missing references in historical dumps.
 
 MSL v3 uses voltage waves and v4 uses positive-real-reference power waves.
 Replay solves the full recorded system `B = S A` for `multi_drive_solve`,
-or reproduces the declared `single_ratio_fallback`. It keeps native MSL
+or reproduces the declared `single_ratio_fallback`. A record that lists
+`single_ratio_frequency_indices` used the fallback at those frequencies only;
+an older record used it at all of them, with a floor of 1e-30 in the
+denominator. Replay keeps native MSL
 current orientation, without the lumped receiving-role transformation above.
 No reference-plane shifts are inferred. See the
 [MSL power contract](msl_power_contract.md) for formulas, compatibility,

@@ -7,8 +7,9 @@ program contains any of it.
 
 * ``drive_end`` (``rfx.measurement.record_end``): the step at which every
   built drive has ended, the source-end rule at distance zero.
-* ``boundary_energy``: the leapfrog-conserved field energy
-  ``W_c = sum((eps E^c . E^c + (mu0/eps0) mu H^(c-1/2) . H^(c+1/2)) dV)``.
+* ``boundary_energy``: the leapfrog field energy
+  ``sum((eps E^c . E^c + (mu0/eps0) mu H^(c-1/2) . H^(c+1/2)) dV)``
+  plus the stored energy of polarization and lumped circuit states.
   ``H^(c+1/2)`` comes from one side step of the loop's own chunk program on
   the boundary state (scan length 1); that step's output is discarded except
   its H fields, so the measure reads whatever the step does (UPML, PEC
@@ -40,6 +41,7 @@ import jax.numpy as jnp
 import numpy as np
 
 from rfx.core.yee import EPS_0, MU_0
+from rfx.measurement.reactive_energy import circuit_energy, dot as _dot, pole_energy, wide as _wide
 from rfx.measurement.record_end import drive_end
 
 AUTO_END = object()
@@ -154,16 +156,6 @@ def field_axes(grid):
     return (0, 1, 2), (0, 1, 2)
 
 
-def _wide(x):
-    """At least float32 (a float16 field of precision='mixed' squared overflows)."""
-    x = jnp.asarray(x)
-    return x.astype(jnp.promote_types(x.dtype, jnp.float32))
-
-
-def _dot(a, b):
-    return a * b if not jnp.iscomplexobj(a) else jnp.real(jnp.conj(a) * b)
-
-
 def conserved_energy(state, next_h, eps, mu, volume, region, *, axes=((0, 1, 2), (0, 1, 2))):
     """``sum((eps E.E + (mu0/eps0) mu H.H') dV)`` over ``region``.
 
@@ -202,7 +194,7 @@ def yee_volumes(grid, region):
 
 
 def boundary_energy(grid, materials, side_step, *, dx=None, absorbing=True,
-                    periodic=(False, False, False), dispersive=False):
+                    periodic=(False, False, False), debye=None, lorentz=None, rlc_metas=()):
     """``measure(carry, count) -> float``: W at the chunk boundary ``count``.
 
     ``side_step = (program, xs_of, extra)``: ``program(carry, xs, extra)`` is
@@ -231,7 +223,7 @@ def boundary_energy(grid, materials, side_step, *, dx=None, absorbing=True,
     region = tuple(slice(lo, hi) for lo, hi in bounds)
     axes = field_axes(grid)
     from rfx.model.materials import kernel_materials
-    eps = edge_permittivity(materials, dispersive=dispersive)
+    eps = edge_permittivity(materials, dispersive=debye is not None or lorentz is not None)
     arrays, rebuild = split_loop_invariants(dict(materials=kernel_materials(materials, epsilon=False), eps=eps),
                                             (grid.nx, grid.ny, grid.nz))
     if graded:
@@ -239,7 +231,7 @@ def boundary_energy(grid, materials, side_step, *, dx=None, absorbing=True,
         rebuild_inner = rebuild
         rebuild = lambda a: rebuild_inner(a["arrays"])
 
-    def energy(state, next_h, arrays):
+    def energy(carry, next_h, arrays, debye_coeffs, lorentz_coeffs):
         operands = rebuild(arrays)
         m, eps = operands["materials"], operands["eps"]
         sigma, mu = m.components.sigma_update, m.components.mu_update
@@ -248,18 +240,30 @@ def boundary_energy(grid, materials, side_step, *, dx=None, absorbing=True,
             eps, _ = _realized.electric(m, eps, sigma, "yee.E", periodic=periodic)
             mu = _realized.magnetic(m, mu, "yee.H", **kw)
         volume = arrays["volumes"] if graded else dx ** 3
-        return conserved_energy(state, next_h, eps, mu, volume, region, axes=axes)
+        w = conserved_energy(carry["fdtd"], next_h, eps, mu, volume, region, axes=axes)
+        if debye_coeffs is not None or lorentz_coeffs is not None:
+            w += pole_energy(carry, debye_coeffs, lorentz_coeffs, region, volume, axes[0])
+        if rlc_metas:
+            w += circuit_energy(carry["rlc_states"], rlc_metas, region, axes[0])
+        return w
 
     program, xs_of, extra = side_step
+    coeffs = tuple(pair[0] if pair is not None else None for pair in (debye, lorentz))
+    reactive = debye is not None or lorentz is not None or any(
+        m.has_inductor or m.is_series for m in rlc_metas)
 
     @jax.jit
-    def stepped_energy(carry, xs, extra, arrays):
-        return energy(carry["fdtd"], program(carry, xs, extra)["fdtd"], arrays)
+    def stepped_energy(carry, xs, extra, arrays, coeffs):
+        return energy(carry, program(carry, xs, extra)["fdtd"], arrays, *coeffs)
 
     def measure(carry, count):
-        return float(stepped_energy(carry, xs_of(count), extra, arrays))
+        w = float(stepped_energy(carry, xs_of(count), extra, arrays, coeffs))
+        if reactive and (not math.isfinite(w) or w < 0):
+            raise RfxRefusal("until_decay: invalid total stored energy on a reactive grid. "
+                             "Check the material and load parameters or use fixed n_steps.")
+        return w
 
-    measure.lower = lambda carry, count: stepped_energy.lower(carry, xs_of(count), extra, arrays)
+    measure.lower = lambda carry, count: stepped_energy.lower(carry, xs_of(count), extra, arrays, coeffs)
     return measure
 
 
@@ -377,7 +381,12 @@ class FluxStop:
     def check(self, count, power):
         if count % self.interval:
             return self.stop
-        self.history.append(abs(float(power())))
+        sample = abs(float(power()))
+        if not math.isfinite(sample) or not math.isfinite(self.peak):
+            raise RfxRefusal(
+                f"until_decay: radiated flux or peak is nonfinite at step {count}. "
+                "Cannot judge decay. Check field magnitudes and precision.")
+        self.history.append(sample)
         env = max(self.history[-self.env_checks:])
         self.peak = max(self.peak, env)
         if (self.n_end is not None and count >= max(self.min_steps, self.n_end, self.n_d)
@@ -440,6 +449,7 @@ def make_field_decay_stop(grid, *, thr, min_steps, interval, max_steps,
 
 def make_decay_stop(grid, materials, *, thr, min_steps, interval, consecutive,
                     criterion, max_steps, side_step, n_end=AUTO_END, rows=False, dx=None, absorbing=True,
+                    rlc_metas=(),
                     sources=(), mag_sources=(), tfsf=None, waveguide_ports=(),
                     periodic=(False, False, False),
                     echo_bound: Mapping[str, float | str | None] | None = None,
@@ -471,7 +481,7 @@ def make_decay_stop(grid, materials, *, thr, min_steps, interval, consecutive,
         rule.dt = float(grid.dt if dt is None else dt)
     measure = (boundary_energy(grid, materials, side_step, dx=dx,
                                absorbing=absorbing, periodic=periodic,
-                               dispersive=debye is not None or lorentz is not None)
+                               debye=debye, lorentz=lorentz, rlc_metas=rlc_metas)
                if n_end is not None else None)
     return rule, measure
 

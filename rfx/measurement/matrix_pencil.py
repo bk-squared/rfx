@@ -22,9 +22,16 @@ def _pencil_columns(n_samples: int, pencil_parameter: float) -> int:
     return max(4, min(int(n_samples * pencil_parameter), n_samples - 2))
 
 
+def _pencil_capacity(n_samples, pencil_parameter, *, project_dc=False):
+    """Projecting along the longer side only costs rank for a square pencil."""
+    columns = _pencil_columns(n_samples, pencil_parameter)
+    rows = n_samples - columns
+    return min(rows, columns) - int(project_dc and rows == columns)
+
+
 def _decimation_plan(n_samples: int, dt: float, f_max: float,
                      decimate: str | bool, *, pencil_parameter: float = 0.33,
-                     max_modes: int = 50) -> tuple[tuple[int, ...], int]:
+                     max_modes: int = 50, project_dc=False) -> tuple[tuple[int, ...], int]:
     """Preserve requested pencil capacity as well as finite FIR support.
 
     A K-pole pencil needs at least K rows and columns. Leave one additional
@@ -37,16 +44,15 @@ def _decimation_plan(n_samples: int, dt: float, f_max: float,
         raise ValueError("decimate must be 'auto' or False")
     if n_samples < _MIN_PENCIL_SAMPLES:
         return (), n_samples
-    columns = _pencil_columns(n_samples, pencil_parameter)
-    capacity = min(max_modes + 1, columns, n_samples - columns)
+    capacity = min(max_modes + 1, _pencil_capacity(
+        n_samples, pencil_parameter, project_dc=project_dc))
     factors = []
     if decimate == "auto" and 1.0 / dt > DECIMATION_GUARD * f_max:
         target = int(1.0 / dt / (4.0 * f_max))
         for factor in _decimation_factors(target):
             kept = (n_samples + factor - 1) // factor - 2 * _FIR_HALF_OUTPUT_SAMPLES
-            columns = _pencil_columns(kept, pencil_parameter)
             if (kept < _MIN_PENCIL_SAMPLES
-                    or min(columns, kept - columns) < capacity):
+                    or _pencil_capacity(kept, pencil_parameter, project_dc=project_dc) < capacity):
                 break
             factors.append(factor)
             n_samples = kept
@@ -275,15 +281,22 @@ def _channel_divisors(Yd: np.ndarray, rms: np.ndarray, columns: int,
 
 
 def _pencil(Yd: np.ndarray, sv_rel: float, unit_tol: float, *,
-            pencil_parameter: float, max_rank=None, svd="full", fits=None, leak: float = 0.0):
+            pencil_parameter: float, max_rank=None, svd="full", fits=None, leak: float = 0.0,
+            project_dc=False):
     """Side-by-side stacked matrix pencil on ``Yd (Nd, C)``.
 
     ``leak`` is the norm below which a singular value cannot be told from
     content folded into the band; with nothing above it no pole is returned.
+    For a probe, project the constant vector out of the longer factor
+    of both Hankel blocks. Each oscillatory outer product still differs
+    between blocks by exactly its pole, even on a fractional cycle. The
+    projection cannot raise a norm, so ``leak`` still bounds the folded part.
     """
     from numpy.lib.stride_tricks import sliding_window_view
 
     Nd, C = Yd.shape
+    if project_dc and (C != 1 or svd != "full"):
+        raise ValueError("DC projection requires a single channel and full SVD")
     L = int(_pencil_columns(Nd, pencil_parameter))
     M = Nd - L
     if M < 1 or L < 1:
@@ -312,6 +325,10 @@ def _pencil(Yd: np.ndarray, sv_rel: float, unit_tol: float, *,
             b1.append(sliding_window_view(y[1:], L)[:M])
         Y0 = np.concatenate(b0, axis=1)
         Y1 = np.concatenate(b1, axis=1)
+        if project_dc:
+            axis = 0 if M >= L else 1
+            Y0 -= Y0.mean(axis=axis, keepdims=True)
+            Y1 -= Y1.mean(axis=axis, keepdims=True)
         U, sv, Vh = np.linalg.svd(Y0, full_matrices=False)
     if not sv[0] > 0:
         raise ValueError("the stacked Hankel matrix of the window is zero")
@@ -320,6 +337,8 @@ def _pencil(Yd: np.ndarray, sv_rel: float, unit_tol: float, *,
         none = np.zeros(0, dtype=np.complex128)
         return none, 0, none, 0, sv
     rank = max(rank, 1)
+    if project_dc:
+        rank = min(rank, _pencil_capacity(Nd, pencil_parameter, project_dc=True))
     if max_rank is not None:
         rank = min(rank, max_rank)
     Ur, sr, Vr = U[:, :rank], sv[:rank], Vh[:rank].conj().T

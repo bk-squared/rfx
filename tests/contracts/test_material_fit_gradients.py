@@ -6,7 +6,9 @@ import numpy as np
 import pytest
 
 import rfx
-from rfx.differentiable_material_fit import _loss_has_plateaued, _normalize_probe_spectra
+from rfx.differentiable_material_fit import (_frequencies_without_reference, _loss_has_plateaued,
+                                             _normalize_probe_spectra)
+from rfx.errors import RfxRefusal
 from rfx.material_fit import DebyeFitResult
 
 
@@ -75,10 +77,12 @@ def test_reference_phase_sensitivity_and_weak_spectra():
     _close(tangent, (-11 + 2j) / 25)
     _close(jax.grad(lambda p: response(p).real)(2.), -11 / 25)
     samples = 1e-30 * jnp.array([[1., 1., 1., 0.], [.5j, 1j, 2j, 0.]])
-    _close(ratio(samples), [-2j, -1j, -.5j, 0.])
+    _close(ratio(samples)[:3], [-2j, -1j, -.5j])
+    assert np.isnan(ratio(samples)[3])
     raw = 1e-30 * jnp.array([[0., 0.], [.5, -.5], [2., -2.]], dtype=jnp.complex64)
     result = _normalize_probe_spectra(raw, 3, (3, 3, 2))
-    _close(result[jnp.arange(3), jnp.arange(3)], [[0., 0.], [1., -1.], [1., -1.]])
+    _close(result[jnp.arange(1, 3), jnp.arange(1, 3)], [[1., -1.], [1., -1.]])
+    assert np.isnan(result[0, 0]).all()
 
 
 def test_silent_channel_preserves_a_finite_fit_update():
@@ -154,3 +158,31 @@ def test_balanced_probe_pair_converges_at_zero_loss():
     )
     assert fit.loss_history == [0.] * 5
     assert fit.converged
+
+
+def test_a_fit_without_a_reference_is_refused():
+    """The reference probe reads the field along a metal wall, which is zero at every step."""
+    def fixture(eps, debye, lorentz):
+        h = .002
+        size = (4 * h, 2 * h, h)
+        sim = rfx.Simulation(domain=size, dx=h, boundary="pec", freq_max=8e9)
+        sim.add_material("fill", eps_r=eps, sigma=1.5)
+        sim.add(rfx.Box((0.,) * 3, size), material="fill")
+        sim.add_port((h, h, 0.), "ez", impedance=50., waveform=rfx.ModulatedGaussian(5e9, .7))
+        sim.add_probe((3 * h, h, 0.), "ez")
+        sim.add_probe((2 * h, h, 0.), "ex")
+        return sim
+
+    with pytest.raises(RfxRefusal, match="recorded nothing"):
+        rfx.differentiable_material_fit(
+            fixture, np.zeros((1, 1, 1), complex), np.array([5e9]), n_debye_poles=0, n_iterations=5,
+            normalization="reference_probe", reference_probe=1, verbose=False)
+
+
+def test_the_bins_without_a_reference_are_named():
+    s = np.zeros((2, 2, 3), complex)
+    s[[0, 1], [0, 1], 1] = np.nan
+    np.testing.assert_array_equal(_frequencies_without_reference(s, np.array([1e9, 2e9, 3e9]), "reference_probe"), [2e9])
+    s[1, 1] = np.nan
+    with pytest.raises(RfxRefusal, match=r"port\(s\) \[1\]"):
+        _frequencies_without_reference(s, np.array([1e9, 2e9, 3e9]), "reference_probe")

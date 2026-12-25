@@ -5,7 +5,18 @@ its precision although each field is well inside it. The derivative of a
 quotient holds the square of the denominator and fails earlier still. The
 readers of normalized results therefore scale by a power of two first. That
 adds no rounding, so a result that was in range keeps its bits.
+
+A reference that was not measured has no ratio. It reads NaN, never 0: a zero
+reflection is a perfect match.
+
+Range. A quotient holds for every normal number of the precision. A slope in
+reverse mode with respect to a field of size A is of size 1/A, which single
+precision holds from about 1e-37 to 1e37; beyond that use forward mode or double
+precision. A reader that adds two fields before it divides needs their sum in range.
+Subnormal numbers count as zero on every backend, as XLA treats them.
 """
+
+from typing import Any, NamedTuple
 
 import jax
 import jax.numpy as jnp
@@ -53,23 +64,100 @@ def over_power_of_two(*fields, axis, xp=jnp):
     return tuple(_divided(field, exponent, xp) for field in fields), exponent
 
 
-def wave_ratio(numerator, denominator, *, missing=0., xp=jnp):
+def times_power_of_two(values, exponent, xp=jnp):
+    """``values * 2**exponent``, also where ``2**exponent`` itself is out of range."""
+    exponent = xp.asarray(exponent)
+    real = np.finfo(values.dtype).dtype
+    limits = np.finfo(real)
+    half = exponent // 2
+    one = xp.ones(exponent.shape, dtype=real)
+    for part in (half, exponent - half):
+        values = values * xp.ldexp(one, xp.clip(part, limits.minexp, limits.maxexp - 1))
+    return values
+
+
+def _absent_or_undefined(ratio, numerator, denominator, missing, xp):
+    finite = xp.isfinite(numerator) & xp.isfinite(denominator)
+    kind = complex if xp.iscomplexobj(ratio) else float
+    undefined = complex(np.nan, np.nan) if kind is complex else np.nan
+    absent = undefined if np.isnan(missing) else missing
+    return xp.where(finite, xp.asarray(absent, ratio.dtype), xp.asarray(undefined, ratio.dtype))
+
+
+def wave_ratio(numerator, denominator, *, missing=np.nan, xp=jnp):
     """``numerator / denominator`` at any strength the precision can hold.
 
-    No floor enters the quotient. An element whose denominator is zero or
-    subnormal gives ``missing``, one with a nonfinite operand gives NaN, and
+    No floor enters the quotient. An element with a nonfinite operand gives
+    NaN, one whose denominator is zero or subnormal gives ``missing``, and
     neither reaches the derivative of the others.
     """
     numerator, denominator = xp.broadcast_arrays(*working(numerator, denominator, xp=xp))
     size = _largest_part(denominator, xp)
-    present = ~(size < np.finfo(size.dtype).tiny)
-    usable = present & xp.isfinite(numerator) & xp.isfinite(denominator)
+    usable = ~(size < np.finfo(size.dtype).tiny) & xp.isfinite(numerator) & xp.isfinite(denominator)
     above = xp.where(usable, numerator, 0)
     below = xp.where(usable, denominator, 1)
     exponent = _exponent(_largest_part(below, xp), xp)
     ratio = _divided(above, exponent, xp) / _divided(below, exponent, xp)
-    absent, undefined = missing, np.nan
-    if xp.iscomplexobj(ratio):
-        undefined = complex(np.nan, np.nan)
-        absent = undefined if np.isnan(missing) else missing
-    return xp.where(usable, ratio, xp.where(present, undefined, absent).astype(ratio.dtype))
+    return xp.where(usable, ratio, _absent_or_undefined(ratio, numerator, denominator, missing, xp))
+
+
+class Scaled(NamedTuple):
+    """``value * 2**exponent``: a number whose size need not fit its precision.
+
+    The power of a weak drive in watts lies below the smallest normal number.
+    The ratio of two powers does not, nor does its square root, so both are
+    formed from these. Works on NumPy and JAX arrays; ``xp`` names the library.
+    """
+    value: Any
+    exponent: Any
+
+    def minus(self, other, *, xp=jnp):
+        """The difference on the larger of the two scales, where only a negligible term can be lost."""
+        mine = xp.where(self.value == 0, other.exponent, self.exponent)
+        theirs = xp.where(other.value == 0, mine, other.exponent)
+        common = xp.maximum(mine, theirs)
+        return Scaled(times_power_of_two(self.value, mine - common, xp)
+                      - times_power_of_two(other.value, theirs - common, xp), common)
+
+    def over(self, other, *, missing=np.nan, xp=jnp):
+        """The quotient."""
+        return times_power_of_two(wave_ratio(self.value, other.value, missing=missing, xp=xp),
+                                  self.exponent - other.exponent, xp)
+
+    def root_over(self, other, *, xp=jnp):
+        """The square root of the quotient of the magnitudes; 0 for no numerator, NaN for no denominator.
+
+        Half the exponent leaves the root, so a ratio of powers that is itself out of range has a root in range.
+        """
+        ratio = wave_ratio(xp.abs(self.value), xp.abs(other.value), xp=xp)
+        shift = self.exponent - other.exponent
+        odd = shift % 2
+        ratio = times_power_of_two(ratio, odd, xp)
+        some = ratio > 0
+        root = times_power_of_two(xp.sqrt(xp.where(some, ratio, 1)), (shift - odd) // 2, xp)
+        return xp.where(some, root, xp.where(ratio == 0, 0, xp.nan).astype(root.dtype))
+
+
+def scaled_sums(first, second, *, factor, xp=jnp):
+    """``first - factor * second`` and ``first + factor * second`` per element, each as :class:`Scaled`.
+
+    The two waves of a voltage and a current. The fields are scaled together
+    before the sum, so the sum of two fields near the largest number is finite.
+    """
+    first, second = xp.broadcast_arrays(*working(first, second, xp=xp))
+    top = xp.maximum(_largest_part(first, xp), _largest_part(second, xp))
+    exponent = _exponent(xp.where(xp.isfinite(top), top, 1), xp)
+    first, second = _divided(first, exponent, xp), factor * _divided(second, exponent, xp)
+    return Scaled(first - second, exponent), Scaled(first + second, exponent)
+
+
+@jax.custom_jvp
+def quotient(numerator, denominator):
+    """``numerator / denominator`` with every bit of the plain division, and a slope without the squared denominator."""
+    return numerator / denominator
+
+
+@quotient.defjvp
+def _quotient_jvp(primals, tangents):
+    ratio = primals[0] / primals[1]
+    return ratio, (tangents[0] - ratio * tangents[1]) / primals[1]

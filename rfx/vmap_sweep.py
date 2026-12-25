@@ -7,7 +7,7 @@ classification require fresh assembly for each member.
 This is dramatically faster than sequential sweeps for moderate batch sizes
 (typically 5--50 values) because:
 
-1. Grid construction happens **once**.
+1. Cases with the same mesh share a scan.
 2. Source waveforms and probe specs are shared.
 3. The ``jax.lax.scan`` body is vmapped over a leading batch axis in the
    material arrays, so all simulations run in parallel.
@@ -495,8 +495,8 @@ def vmap_material_sweep(
 ) -> VmapSweepResult:
     """Batch-evaluate multiple material parameter values using ``jax.vmap``.
 
-    Only works for material parameters (``eps_r``, ``sigma``, ``mu_r``)
-    where the grid shape stays constant.  For geometry sweeps, use
+    Only works for material parameters (``eps_r``, ``sigma``, ``mu_r``).
+    Different meshes run sequentially. For geometry sweeps, use
     ``parametric_sweep()``.
 
     Parameters
@@ -603,30 +603,21 @@ def vmap_material_sweep(
 
     targets, field, changes_pec = _sweep_targets(sim, param_name, sigma_values=param_values)
 
-    if sim._uses_nonuniform_mesh:
-        if n_steps is None:
-            n_steps = sim._nu_n_steps(num_periods)
-            _refuse_other_durations(sim, param_name, param_values, num_periods, n_steps)
+    grid = None if sim._uses_nonuniform_mesh else sim._build_grid()
+    by_period = n_steps is None
+    n_steps, shared = _sweep_meshes(sim, grid, param_name, param_values, num_periods, n_steps)
+    if grid is None:
         import warnings
         warnings.warn("Resolved non-uniform mesh: Falling back to sequential execution.",
                       ConfigurationWarning, stacklevel=2)
         return _sequential_fallback(sim, param_name, param_values, n_steps=n_steps)
 
-    grid = sim._build_grid()
-    caller_n_steps = n_steps
-    if n_steps is None:
-        from rfx.stepping.step_count import uniform_steps_for_periods
-        n_steps = uniform_steps_for_periods(grid, sim._stencil_order, num_periods)
-        fallback_n_steps = n_steps * int(sim._refinement["ratio"]) if sim._refinement else n_steps
-    else:
-        fallback_n_steps = n_steps
+    fallback_n_steps = n_steps * int(sim._refinement["ratio"]) if by_period and sim._refinement else n_steps
 
     def rebuild_conductors():
         import warnings
         from rfx.model.wall_loss import refuse_wall_loss
         refuse_wall_loss(sim, "vmap_sweep batched kernel")
-        if caller_n_steps is None:
-            _refuse_other_durations(sim, param_name, param_values, num_periods, n_steps)
         warnings.warn(
             "The conductivity sweep cannot share the base PEC classification "
             "in float32. Falling back to sequential execution with per-case assembly.",
@@ -635,6 +626,10 @@ def vmap_material_sweep(
 
     if changes_pec:
         return rebuild_conductors()
+    if not shared:
+        from rfx.model.wall_loss import refuse_wall_loss
+        refuse_wall_loss(sim, "vmap_sweep batched kernel")
+        return _sequential_fallback(sim, param_name, param_values, n_steps=fallback_n_steps)
 
     _sweep_pec_sheets: list = []
     _sweep_pec_wires: list = []
@@ -734,23 +729,38 @@ def vmap_material_sweep(
             "support.", ConfigurationWarning,
             stacklevel=2,
         )
-        if caller_n_steps is None:
-            _refuse_other_durations(sim, param_name, param_values, num_periods, n_steps)
         return _sequential_fallback(
             sim, param_name, param_values, n_steps=fallback_n_steps,
         )
 
 
-def _refuse_other_durations(sim, param_name: str, param_values: np.ndarray, num_periods: float, n_steps: int) -> None:
-    """Refuse *num_periods* when a value's own mesh needs a step count other than the shared *n_steps*."""
+def _sweep_meshes(sim, grid, param_name, param_values, num_periods, n_steps):
+    """Resolve record length and whether every member can use the base grid."""
     from rfx.errors import RfxUnsupported
     from rfx.stepping.step_count import uniform_steps_for_periods
 
+    def count(model, mesh):
+        if mesh is None:
+            return model._nu_n_steps(num_periods)
+        return uniform_steps_for_periods(mesh, model._stencil_order, num_periods)
+
+    by_period = n_steps is None
+    if by_period:
+        n_steps = count(sim, grid)
+    if sim._declared_mesh["_dx"] is not None:
+        return n_steps, grid is not None
+
+    shared = grid is not None
     needed = []
     for value in param_values:
         member = _with_value(sim, param_name, value)
-        needed.append(member._nu_n_steps(num_periods) if member._uses_nonuniform_mesh
-                      else uniform_steps_for_periods(member._build_grid(), sim._stencil_order, num_periods))
+        mesh = None if member._uses_nonuniform_mesh else member._build_grid()
+        if by_period:
+            needed.append(count(member, mesh))
+        if mesh is None or grid is None or (mesh.shape, mesh.dx, mesh.dt) != (grid.shape, grid.dx, grid.dt):
+            shared = False
+            if not by_period:
+                break
     if any(steps != n_steps for steps in needed):
         each = ", ".join(f"{float(value):g}: {steps}" for value, steps in zip(param_values, needed))
         raise RfxUnsupported(
@@ -759,6 +769,7 @@ def _refuse_other_durations(sim, param_name: str, param_values: np.ndarray, num_
             f"{n_steps} steps. Pass Simulation(dx=...) to give every "
             "value the same mesh, or n_steps= to run that many steps of each value's own time step "
             "(VmapSweepResult.dt).")
+    return n_steps, shared
 
 
 def _with_value(sim, param_name: str, value):

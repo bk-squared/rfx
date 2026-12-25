@@ -145,21 +145,23 @@ def _assemble_msl_plane_records(records, *, entries, freqs_arr, grid, msl_ports,
 
     msl_assembly: str | None = None
     msl_cond_a = None
+    single_ratio_bins: list[int] = []
     if all(wave_a[d][j] is not None
            for d in range(n_ports) for j in range(n_ports)):
         import warnings as _w507
         S_solved, cond_a = msl_solve_s_from_waves(wave_a, wave_b)
         _bad = False
         if cond_a is not None:
-            _bad = bool(np.any(~np.isfinite(
-                np.asarray(jax.lax.stop_gradient(S_solved))
-            )))
+            _bins = ~np.isfinite(np.asarray(S_solved)).all(axis=(0, 1))
+            _bad = bool(_bins.any())
+            single_ratio_bins = np.flatnonzero(_bins).tolist()
             if _bad:
                 _w507.warn(
                     "compute_msl_s_matrix: the multi-drive S solve"
-                    f" produced non-finite entries with "
-                    f"cond(A) up to {float(np.max(cond_a)):.3g}; "
-                    "keeping the single-ratio S for this run, which "
+                    f" has no solution at {int(_bins.sum())} of {_bins.size} frequencies "
+                    f"(bins {single_ratio_bins}); "
+                    "keeping the single-ratio S there, which is NaN "
+                    "where the drive launched no wave and otherwise "
                     "carries the far port's echo in S11 (so expect "
                     "|S11|^2+|S21|^2 above 1). The drive matrix is "
                     "degenerate — check that each drive actually "
@@ -178,8 +180,8 @@ def _assemble_msl_plane_records(records, *, entries, freqs_arr, grid, msl_ports,
                     "Check port isolation and settling_db.", AccuracyWarning,
                     stacklevel=2,
                 )
-        if not _bad:
-            S = S_solved.astype(_complex_dtype)
+        _solved = jnp.isfinite(S_solved).all(axis=(0, 1))
+        S = jnp.where(_solved, S_solved, S).astype(_complex_dtype)
         msl_assembly = (
             None if cond_a is None
             else ("single_ratio_fallback" if _bad
@@ -198,7 +200,7 @@ def _assemble_msl_plane_records(records, *, entries, freqs_arr, grid, msl_ports,
         grid, jnp, line_eps_per_port, msl_ports, probe_xs, renormalize_power_waves, z0_hj_per_port,
     )
 
-    return (S, Z0_per_run, beta_first, raw_v, raw_i1, raw_i1_left, raw_i1_same_index, raw_z0, raw_q, raw_beta_railed, msl_assembly, msl_cond_a, msl_planes, raw_fit_span_phase, raw_fit_amplification, s_line_refs)
+    return (S, Z0_per_run, beta_first, raw_v, raw_i1, raw_i1_left, raw_i1_same_index, raw_z0, raw_q, raw_beta_railed, msl_assembly, msl_cond_a, single_ratio_bins, msl_planes, raw_fit_span_phase, raw_fit_amplification, s_line_refs)
 
 
 def compute_msl_s_matrix(
@@ -570,7 +572,7 @@ def compute_msl_s_matrix(
 
         plane_records.append((variant, ez_probe_names, h_probe_names, planes))
 
-    (S, Z0_per_run, beta_first, raw_v, raw_i1, raw_i1_left, raw_i1_same_index, raw_z0, raw_q, raw_beta_railed, msl_assembly, msl_cond_a, msl_planes, raw_fit_span_phase, raw_fit_amplification, s_line_refs) = _assemble_msl_plane_records(
+    (S, Z0_per_run, beta_first, raw_v, raw_i1, raw_i1_left, raw_i1_same_index, raw_z0, raw_q, raw_beta_railed, msl_assembly, msl_cond_a, single_ratio_bins, msl_planes, raw_fit_span_phase, raw_fit_amplification, s_line_refs) = _assemble_msl_plane_records(
         plane_records, entries=entries, freqs_arr=freqs_arr, grid=grid, msl_ports=msl_ports,
         n_probes_per_port=n_probes_per_port, probe_xs=probe_xs, h_stencils=h_stencils,
         dz_arr=dz_arr, port_idx_meta=port_idx_meta, beta0_per_port=beta0_per_port,
@@ -643,7 +645,7 @@ def compute_msl_s_matrix(
 
     _msl_stages._dump_msl_record(
         S, Z0_per_run, _reported, beta_first, declared_refs, entries, freqs_arr,
-        grid, h_stencils, msl_assembly, msl_planes, n_ports, n_probes_per_port, n_steps,
+        grid, h_stencils, msl_assembly, single_ratio_bins, msl_planes, n_ports, n_probes_per_port, n_steps,
         num_periods, raw_3probe_dump_path, raw_i1, raw_i1_left, raw_i1_same_index, raw_q,
         raw_v, raw_z0, s_line_refs, self,
         raw_fit_span_phase, raw_fit_amplification,

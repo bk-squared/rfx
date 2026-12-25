@@ -337,11 +337,12 @@ def attach_run_settling_witness(sim, result, *, n_steps=None,
             )
         elif status in {'undetermined', 'absent'}:
             import warnings
+            detail = ("The echo check withheld a settling pass." if row.get("echo_bound_refused")
+                      else "settling_db is None, which is not a pass.")
             warnings.warn(
                 f"no ring-down settling witness on this {operation}: "
                 f"{row['reason']}. This {operation} requests {names}, "
-                "so its truncation is unguarded; "
-                "settling_db is None, which is not a pass." + sentence, AccuracyWarning,
+                f"so its truncation is unguarded. {detail}{sentence}", AccuracyWarning,
                 stacklevel=user_stacklevel(),
             )
         elif row.get("source_dominated"):

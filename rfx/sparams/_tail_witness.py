@@ -14,7 +14,8 @@ from rfx.ringdown import (_identify, judge_growing_poles, _static_pole,
                           _fit_residues, _fit_host_residue_domain, RingdownPole)
 from rfx.measurement.record_end import (IdentificationOps, TailShareWitness,
                                          _pole_contributions as _record_pole_contributions,
-                                         _rounding_only_records, merge_growing_poles, record_end_error)
+                                         _rounding_only_records, record_end_error)
+from rfx.measurement.ringdown_resolution import merge_growing_poles
 from rfx.measurement.ringdown_resolution import merge_undamped_poles
 
 def _witness_memory_bound():
@@ -48,7 +49,11 @@ def tail_share_witness(records, dt, source_end, freqs, *, freq_max, rounding_gro
 
 
 def result_read_bins(result):
-    """Collect the frequency bins stored by a result's spectral channels."""
+    """Collect the frequency bins stored by a result's spectral channels.
+
+    Each frequency once: in the order of ``result.freqs`` when no other output
+    reads a further one, ascending otherwise.
+    """
     from rfx.core.jax_utils import is_tracer
 
     values = []
@@ -66,7 +71,12 @@ def result_read_bins(result):
     for field in ('wire_port_sparams', 'lumped_port_sparams'):
         for meta, _ in (getattr(result, field, None) or ()):
             add(getattr(meta, 'freqs', None))
-    return np.unique(values)
+    ascending = np.unique(values)
+    declared = getattr(result, 'freqs', None)
+    if declared is None or is_tracer(declared):
+        return ascending
+    ordered = np.array(list(dict.fromkeys(np.asarray(declared, dtype=float).reshape(-1).tolist())))
+    return ordered if ordered.size == ascending.size else ascending
 
 
 class SettlingChannels(NamedTuple):

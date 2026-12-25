@@ -53,6 +53,24 @@ def delayed(series, dt, delay):
     return np.fft.irfft(np.fft.rfft(series, n)*np.exp(-2j*np.pi*f*delay), n)[:len(series)]
 
 
+@pytest.mark.parametrize("entry", ["run", "forward"])
+@pytest.mark.parametrize("graded", [False, True])
+def test_mirrored_plane_wave_at_centre(entry, graded):
+    profile = np.array([1, 1, .8, .8, 1] + [1]*20 + [1, .8, .8, 1, 1]) * .001 if graded else None
+    length = .0292 if graded else .030
+    sides = dict(y="pmc", z="pec") if graded else dict(y="periodic", z="periodic")
+    records = []
+    for direction in ("+x", "-x"):
+        sim = Simulation(15e9, (length, .006, .006), dx=.001, cpml_layers=8, dx_profile=profile,
+                         boundary=BoundarySpec(x="cpml", **sides))
+        sim.add_tfsf_source(f0=8e9, bandwidth=.8, margin=3, direction=direction)
+        sim.add_probe((length / 2, .003, .003), "ez")
+        records.append(np.asarray(getattr(sim, entry)(n_steps=220).time_series))
+    peak = np.float32(np.max(np.abs(records[0])))
+    assert peak > 0
+    np.testing.assert_allclose(records[1], records[0], atol=9 * np.spacing(peak), rtol=0)
+
+
 def closed_form_error(h, wall):
     """Largest difference from the incident record plus its image, over the incident peak."""
     probe = .015

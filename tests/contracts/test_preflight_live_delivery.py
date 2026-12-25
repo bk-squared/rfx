@@ -504,6 +504,7 @@ CENSUS_ALLOWANCES = (
     ('rfx/harminv.py', 'harminv', 1, 'non-preflight runtime warning'),
     ('rfx/harminv.py', 'harminv_from_probe', 1, 'non-preflight runtime warning'),
     ('rfx/harminv.py', 'harminv_record_duration', 1, 'non-preflight runtime warning'),
+    ('rfx/differentiable_material_fit.py', 'differentiable_material_fit', 1, 'non-preflight runtime warning'),
     ('rfx/material_fit.py', '_warn_fit_bounds', 1, 'non-preflight runtime warning'),
     ('rfx/materials/thin_conductor.py', 'warn_sheet_planes_inside_dielectric', 1, 'non-preflight runtime warning'),
     ('rfx/measurement/coax_records.py', 'solve_two_port_from_wave_amplitudes', 1, 'non-preflight runtime warning'),

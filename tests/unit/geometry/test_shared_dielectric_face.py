@@ -20,7 +20,7 @@ from rfx.geometry.smoothing import (
     if r == t or (p in ('nodes', 'graded_nodes') and not t)
 ])
 def test_shared_face_operands(path, traced, reverse):
-    """The 2e-5 traced-float32 bound covers an earlier observed 7.5e-6 relative error from subtracting the +/-0.1 m box corners."""
+    """Each medium counts by the part of the edge's cell it fills, on unequal cells too. The 2e-5 traced-float32 bound covers an earlier observed 7.5e-6 relative error from subtracting the +/-0.1 m box corners."""
     graded = path.startswith('graded')
     profiles = dict(dx_profile=np.full(8, .0005), dy_profile=np.full(8, .0005),
                     dz_profile=np.r_[np.full(4, .0004), np.full(4, .0006)]) if graded else {}
@@ -54,7 +54,7 @@ def test_shared_face_operands(path, traced, reverse):
             position = nodes[4] + (widths[4]/2 if axis == 2 and not is_node else 0.)
             length = (widths[4] if axis == 2 and not is_node else
                       (widths[3]+widths[4])/2)
-            f = np.clip(.5+(position-face)/length, 0., 1.)
+            f = np.clip((position+widths[4]/2-face)/length, 0., 1.)
             expected = 1/(f/10.2+(1-f)/3.38) if axis == 2 else f*10.2+(1-f)*3.38
             if is_node:
                 expected = 1/expected
@@ -153,6 +153,7 @@ def test_cell_holding_both_walls_reads_content(traced):
 
 
 def test_traced_width_outside_content_keeps_remote_and_periodic_media():
+    from rfx.geometry._smoothing_support import normal_support
     from rfx.geometry.outside_content import _outside_pieces, _segment_content
     from rfx.model.graded_grid import make_nonuniform_grid
 
@@ -178,10 +179,9 @@ def test_traced_width_outside_content_keeps_remote_and_periodic_media():
         coords = tuple(jnp.asarray(x) for x in point)
         direction = tuple(jnp.asarray(x) for x in normal)
         pieces = _outside_pieces(jnp, groups, 0, coords, jnp.asarray(0.), direction,
-                                 jnp.asarray(length), jnp.asarray(1.), {}, traced_grid,
+                                 normal_support(jnp, length, direction), jnp.asarray(1.), {}, traced_grid,
                                  normal_source=jnp.asarray(0),
-                                 normal_image=(0, 0, 0), best_s=jnp.asarray(0.),
-                                 nominal_h_max=mm)
+                                 normal_image=(0, 0, 0), nominal_h_max=mm)
         return _segment_content(jnp, pieces, pieces.face, jnp.asarray(length / 2)).eps
 
     remote = jax.jit(lambda d: evaluate(d, False))(jnp.float32(0.))
@@ -190,7 +190,9 @@ def test_traced_width_outside_content_keeps_remote_and_periodic_media():
     np.testing.assert_allclose(periodic, 1 + 3 * (.4 / .5), rtol=2e-5)
 
 
-def test_overlapping_source_exit_requires_union_signed_distance():
+def test_overlapping_source_exit_is_the_face_of_the_union():
+    """Of two overlapping bodies of one medium, the one that holds the sample deepest supplies the face."""
+    from rfx.geometry._smoothing_support import normal_support
     from rfx.geometry.outside_content import _outside_pieces
     from rfx.grid import Grid
 
@@ -201,17 +203,17 @@ def test_overlapping_source_exit_requires_union_signed_distance():
     point = tuple(np.asarray(v) for v in (.0008, .002, .002))
     normal = tuple(np.asarray(v) for v in (1., 0., 0.))
 
-    def face(distance):
-        return _outside_pieces(np, groups, 0, point, np.asarray(distance), normal,
-                               np.asarray(.001), np.asarray(1.), {}, grid,
-                               normal_source=np.asarray(0), normal_image=(0, 0, 0),
-                               best_s=np.asarray(-.0002)).face
-
-    np.testing.assert_allclose(face(-.0002), .0002, atol=1e-15)
-    np.testing.assert_allclose(face(-.0006), .0006, atol=1e-15)
+    pieces = _outside_pieces(np, groups, 0, point, np.asarray(-.0006), normal, normal_support(np, .001, normal),
+                             np.asarray(1.), {}, grid, normal_source=np.asarray(1), normal_image=(0, 0, 0))
+    np.testing.assert_allclose(pieces.face, .0006, atol=1e-15)
+    alone, both = (compute_smoothed_eps(grid, [(s, 4.) for s in shapes], dtype='float32')
+                   for shapes in ([overlap], [source, overlap]))
+    for a, b in zip(both, alone):
+        np.testing.assert_array_equal(a, b)
 
 
 def test_clipped_and_empty_source_intervals_use_signed_distance_face():
+    from rfx.geometry._smoothing_support import normal_support
     from rfx.geometry.outside_content import _outside_pieces
     from rfx.grid import Grid
 
@@ -224,7 +226,7 @@ def test_clipped_and_empty_source_intervals_use_signed_distance_face():
     for shape, direction in cases:
         normal = tuple(np.asarray(v) for v in direction)
         pieces = _outside_pieces(np, {0: (4., [shape])}, 0, point,
-                                 np.asarray(-.0003), normal, np.asarray(.001),
+                                 np.asarray(-.0003), normal, normal_support(np, .001, normal),
                                  np.asarray(1.), {}, grid, normal_source=np.asarray(0),
-                                 normal_image=(0, 0, 0), best_s=np.asarray(-.0003))
+                                 normal_image=(0, 0, 0))
         np.testing.assert_allclose(pieces.face, .0003, atol=1e-15)

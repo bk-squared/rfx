@@ -32,7 +32,7 @@ def test_w0_metrics_and_weights(periodic):
     profile = np.array([1., 1.5, 2.25, 1.5, 1.]) / 1024
     profiles = [np.full(5, profile[0]) if a in periodic else profile for a in 'xyz']
     grid = graded_grid(profiles, periodic)
-    lengths, fill = node_metrics(grid)
+    lengths, cell = node_metrics(grid)
     expected = []
     for axis, (name, profile) in enumerate(zip('xyz', profiles)):
         plus = profile if name in periodic else np.r_[profile, profile[-1]]
@@ -47,7 +47,7 @@ def test_w0_metrics_and_weights(periodic):
         inverse = getattr(grid, f'inv_d{name}')
         np.testing.assert_array_equal(inverse, (1 / dual).astype(np.float32))
     duals = [(m + p) / 2 for m, p in expected]
-    for actual, reference in zip(fill, duals):
+    for actual, reference in zip(cell.widths, duals):
         np.testing.assert_array_equal(actual, reference)
     weights = triplet_weights(np, lengths)
     maximum = 0.

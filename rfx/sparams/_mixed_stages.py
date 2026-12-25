@@ -470,14 +470,10 @@ def _run_mixed_drive(
         for p, faces in enumerate(flux_faces_lw):
             acc = np.zeros(n_freqs_used)
             for nm, sgn in faces:
-                acc = acc + sgn * np.asarray(
-                    flux_spectrum(fmon[nm]), dtype=np.float64
-                )
+                acc = acc + sgn * flux_spectrum(fmon[nm], exact_f64=True)
             box_lw[run_idx, p, :] = acc
         for p, nm in enumerate(flux_names_msl):
-            plane_msl[run_idx, p, :] = np.asarray(
-                flux_spectrum(fmon[nm]), dtype=np.float64
-            )
+            plane_msl[run_idx, p, :] = flux_spectrum(fmon[nm], exact_f64=True)
     return _diagnostics, raw, planes, v_lw, i_lw, vref_lw, box_lw, plane_msl
 
 
@@ -496,7 +492,7 @@ def _score_mixed_record(
             from rfx.measurement.record_end import injection_end
             from rfx.sources.waveguide_port import settling_db_from_named_records
             _source_end = injection_end(
-                _ts_np.shape[0], raw.get("dt", grid.dt),
+                _ts_np.shape[0], raw["dt"],
                 records=variant._probes[_witness_base:_witness_base + _witness_total],
                 grid=grid, sim=variant)
             from rfx.measurement.port_time import recorded_values
@@ -523,7 +519,7 @@ def _score_mixed_record(
                                for channel, key in zip(record.channels, _port_groups[record.id]))
             _groups.update((f"probe{i}", "ez") for i in range(_ts_np.shape[1]))
             settling_db_runs[run_idx], settling_details[run_idx] = settling_db_from_named_records(
-                _channels, source_end_index=_source_end, dt=raw.get("dt", grid.dt),
+                _channels, source_end_index=_source_end, dt=raw["dt"],
                 freqs=freqs_arr, freq_max=self._freq_max, return_detail=True,
                 scale_groups=_groups, _channel_labels=_labels,
                 echo_bound=raw['settling_echo_bound'])

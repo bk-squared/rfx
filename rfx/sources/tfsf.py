@@ -342,7 +342,8 @@ def init_tfsf(
     x_cells : array-like | None
         Host-owned realized x cell widths for normal incidence. Equal cells
         use a Python float; otherwise the line stores primal and dual arrays.
-        None uses the uniform width dx.
+        None uses the uniform width dx. The high E correction needs two
+        exterior cells. Keep two on each side before extending the end widths.
     ny : int | None
         Number of cells in y (3D grid).  Required for oblique incidence
         with ez polarization (2D TMz auxiliary grid).  Ignored for
@@ -492,13 +493,13 @@ def init_tfsf(
     n_1d = n_cpml_1d + n_margin + n_tfsf + n_margin + n_cpml_1d
 
     i0 = n_cpml_1d + n_margin
-    if direction == "+x":
-        src_idx = n_cpml_1d + AUX_SRC_OFFSET_1D
-    else:
-        src_idx = n_1d - n_cpml_1d - AUX_SRC_OFFSET_1D - 2
+    src_idx = n_cpml_1d + AUX_SRC_OFFSET_1D
+    if direction == "-x":
+        i0 = n_1d - 1 - (i0 + x_hi - x_lo)
+        src_idx = n_1d - 1 - src_idx
 
     cells = np.full(nx, dx) if x_cells is None else np.asarray(x_cells, dtype=float)
-    first = max(x_lo - 1, 0)
+    first = max(x_lo - 2, 0)
     before = i0 - (x_lo - first)
     mapped = cells[first:x_hi + 2]
     primal_widths = np.pad(mapped, (before, n_1d - before - len(mapped)), mode="edge")

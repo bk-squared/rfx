@@ -548,6 +548,7 @@ def _build_record(sim, ctx, *, compact=False):
         from rfx.model.coax import stamped_geometry_entities
         entities.extend(stamped_geometry_entities(assembled, nodes, sizes, compact=compact))
     from rfx.realized_placement import cells_per_wavelength, placement_rows
+    from rfx.stepping.step_count import uniform_step_dt
     sources, probes = placement_rows(sim, ctx)
     scale = cells_per_wavelength(sim, sizes, domain, assembled.materials, assembled.pec_mask)
     record = RealizedGeometry(tuple(entities), _ports(sim, ctx, assembled), tuple(domain),
@@ -559,7 +560,7 @@ def _build_record(sim, ctx, *, compact=False):
                             tuple(refused.items()), tuple(refused_tc.items()),
                             tuple(tuple(row.items()) for row in pad_findings), ctx.lane,
                             snap=sim._snap, sources=sources, probes=probes,
-                            dt=float(ctx.grid.dt), cells_per_wavelength=scale)
+                            dt=float(uniform_step_dt(ctx.grid, sim._stencil_order)), cells_per_wavelength=scale)
     return record if compact else _conductor_view(record, assembled)
 
 

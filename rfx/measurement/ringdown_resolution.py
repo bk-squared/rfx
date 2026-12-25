@@ -76,6 +76,48 @@ def undamped_rows(model, record_s, channel_names, tail_bound, static_pole):
     return rows
 
 
+def _group_growing_poles(poles):
+    """Group physical poles across windows, channels and conjugate members.
+
+    Absolute frequencies must agree within 1e-4 of their larger value and
+    growth per step within 1e-2 of its larger value. The largest-share
+    member supplies the nonnegative frequency; the largest growth supplies
+    growth and reciprocal e-folding time. Any discarded member makes the
+    group's rule discarded growing. Groups are ordered by descending growth.
+    """
+    groups: list[list[dict]] = []
+    for pole in poles:
+        matches = []
+        for index, group in enumerate(groups):
+            for member in group:
+                f1, f2 = abs(pole['frequency_hz']), abs(member['frequency_hz'])
+                g1, g2 = pole['growth_per_step'], member['growth_per_step']
+                if (abs(f1 - f2) <= 1e-4 * max(f1, f2)
+                        and abs(g1 - g2) <= 1e-2 * max(g1, g2)):
+                    matches.append(index)
+                    break
+        members = [pole]
+        for index in reversed(matches):
+            members.extend(groups.pop(index))
+        groups.append(members)
+    grouped = []
+    for members in groups:
+        largest_share = max(members, key=lambda row: row['max_share'])
+        growth = max(row['growth_per_step'] for row in members)
+        grouped.append(dict(
+            frequency_hz=abs(largest_share['frequency_hz']),
+            growth_per_step=growth, e_folding_steps=1 / growth,
+            max_share=largest_share['max_share'],
+            rule=('discarded growing' if any(row['rule'] == 'discarded growing' for row in members)
+                  else 'kept non-static growing')))
+    return tuple(sorted(grouped, key=lambda row: row['growth_per_step'], reverse=True))
+
+
+def merge_growing_poles(*groups):
+    """Merge the growing-pole records of several runs by the grouping one run uses."""
+    return _group_growing_poles(tuple(pole for group in groups for pole in group))
+
+
 def _group_undamped_poles(poles):
     """Group undamped-within-resolution poles whose |f| agree within 1e-4.
 

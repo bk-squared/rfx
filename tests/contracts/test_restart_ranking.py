@@ -75,3 +75,20 @@ def test_impulse_replay_selects_lower_final_error():
     actual = fit(2)
     assert replay(actual) == pytest.approx(replay(best), abs=1e-10)
     np.testing.assert_allclose(actual.loss_history, best.loss_history, rtol=1e-4)
+
+
+def test_float64_restarts_stay_inside_a_narrow_interval():
+    with jax.enable_x64(True):
+        point = (.006,) * 3
+        sim = rfx.Simulation(domain=(.012,) * 3, dx=.002, freq_max=5e9,
+                             boundary="pec", precision="float64")
+        pulse = rfx.CustomWaveform(lambda t: jnp.where(t == 0, 1e-9, 0.))
+        sim.add_source(point, "ez", amplitude_kind="current", waveform=pulse)
+        sim.add_probe(point, "ez")
+        bounds = (2.00000001, 2.00000002)
+        region = rfx.DesignRegion(point, point, eps_range=bounds)
+        result = rfx.optimize(sim, region, lambda r: -r.time_series[0, 0],
+                              init_latent=jnp.zeros((1, 1, 1), dtype=jnp.float64),
+                              n_steps=2, n_starts=2, seed=0, n_iters=1, lr=.1, verbose=False)
+        assert bounds[0] <= result.eps_design.item() <= bounds[1]
+        assert result.eps_design.dtype == result.latent.dtype == jnp.float64

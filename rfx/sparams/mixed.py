@@ -230,7 +230,8 @@ def compute_mixed_s_matrix(
         freqs_arr = np.asarray(freqs)
     n_freqs_used = int(freqs_arr.shape[0])
     if n_steps is None:
-        n_steps = grid.num_timesteps(num_periods=num_periods)
+        from rfx.stepping.step_count import uniform_steps_for_periods
+        n_steps = uniform_steps_for_periods(grid, self._stencil_order, num_periods)
 
     entries, n_msl, msl_ports, probe_xs, h_stencils, probe_clearance = _mixed_stages._prepare_mixed_probes(
         grid, msl_h_plane_stencil, msl_probe_x_coords_n, self,

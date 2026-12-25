@@ -568,9 +568,10 @@ def run_uniform(
         refuse_partial_wire_reference_planes(sim._port_sparameter_entries())
     admit_run_s_matrix(sim, compute_s_params=compute_s_params,
                        conformal_pec=conformal_pec, subpixel_smoothing=subpixel_smoothing)
-    from rfx.measurement.echo_bound import runner_echo_bound, with_resolved_ports
+    from rfx.measurement.echo_bound import runner_echo_and_decay_bounds, with_resolved_ports
     from rfx.measurement.read_bins import declared_read_bins
-    echo_bound = runner_echo_bound(sim, grid, materials,
+    echo_bound, decay_bound = runner_echo_and_decay_bounds(sim, grid, materials,
+        energy_stop=until_decay is not None and until_decay > 0 and radiated_flux_box is None,
         freqs=declared_read_bins(sim, s_param_freqs if (lumped_sparam_specs or wire_sparam_specs or sim._coaxial_ports) and compute_s_params is not False else None, port_freqs=[spec.freqs for spec in (*lumped_sparam_specs, *wire_sparam_specs)], waveguide_ports=waveguide_ports),
         debye=debye_spec, lorentz=lorentz_spec, smoothing=subpixel_smoothing,
         waveguide_ports=waveguide_ports)
@@ -619,7 +620,7 @@ def run_uniform(
         sim_result = prepared_step.advance(stepping_product, _simulation.run_until_decay,
             grid, None,
             decay_by=until_decay,
-            echo_bound=partial(with_resolved_ports, echo_bound, waveguide_ports),
+            echo_bound=partial(with_resolved_ports, decay_bound, waveguide_ports),
             n_end=n_end,
             advisory=advisory_inputs(sim, dt=drive_grid.dt, n_table=decay_max_steps),
             check_interval=decay_check_interval,

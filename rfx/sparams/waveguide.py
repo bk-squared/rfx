@@ -916,15 +916,7 @@ def _compute_waveguide_s_matrix_nu(
                     jnp.where(ratio_ok, ratio, jnp.ones_like(ratio))
                 )
                 P_num = P_inc.minus(F_dev[drive_idx]) if recv_idx == drive_idx else F_dev[recv_idx]
-                p_ratio = P_num.over(P_inc, defined)
-                p_ok = p_ratio > 0.0
-                mag = jnp.where(
-                    p_ok,
-                    jnp.sqrt(
-                        jnp.where(p_ok, p_ratio, jnp.ones_like(p_ratio))
-                    ),
-                    0.0,
-                )
+                mag = P_num.root_over(P_inc)
                 recv_col.append(mask_power_wave(mag * exp_j(phase, xp=jnp), defined))
             s_columns.append(recv_col)
             continue

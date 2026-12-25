@@ -239,3 +239,45 @@ def test_empty_history_is_initial_design():
     for beta in (0., -1., np.inf, np.nan, 1e-50):
         with pytest.raises(ValueError, match="projection beta"):
             _fit(sim, _field, beta=beta, steps=0)
+
+
+def test_a_half_precision_density_is_projected_in_single_precision():
+    def sigma(rho):
+        return density_to_eps(rho, 1., 2., beta=64., sigma_bg=0., sigma_fg=750000.)[1]
+
+    weight, slope = _projection_reference(float(np.float16(.36)), 64.)
+    for run in (jax.value_and_grad(sigma), jax.jit(jax.value_and_grad(sigma))):
+        value, derivative = run(jnp.float16(.36))
+        np.testing.assert_allclose([value, derivative], [750000 * weight, 750000 * slope], rtol=1e-3)
+
+
+def test_integer_endpoints_are_read_as_numbers():
+    weight, _ = _projection_reference(.75, 1.)
+    eps, _ = density_to_eps(jnp.float32(.75), jnp.uint8(10), jnp.uint8(2), beta=1.)
+    np.testing.assert_allclose(eps, 10 - 8 * weight, rtol=1e-6)
+
+
+@pytest.mark.parametrize("beta, rounding", [(1e-23, 1e-6), (1e-6, 1e-6), (9e-5, 1e-5), (1.1e-4, 1e-3)])
+def test_a_projection_without_sharpness_is_the_density(beta, rounding):
+    """At eta = 1/2 the projection leaves the density with the square of beta, so the slope in beta starts at zero."""
+    for run in (jax.grad, jax.jacfwd):
+        assert abs(float(run(rfx.apply_projection, argnums=1)(jnp.float32(.25), jnp.float32(beta)))) < rounding
+        assert float(run(rfx.apply_projection)(jnp.float32(.25), jnp.float32(beta))) == pytest.approx(1., rel=1e-5)
+    assert float(rfx.apply_projection(jnp.float32(.25), jnp.float32(beta))) == pytest.approx(.25, rel=1e-6)
+
+
+@pytest.mark.parametrize("iterations", [0, 1])
+def test_untouched_density_keeps_pure_background(iterations):
+    sim = _cube()
+    sim.add_material("background", eps_r=2.)
+    sim.add_material("foreground", eps_r=65536., sigma=750000.)
+    point = (.002,) * 3
+    region = rfx.TopologyDesignRegion(point, point, material_bg="background",
+                                      material_fg="foreground", beta_projection=1.)
+    initial = jnp.zeros((1, 1, 1))
+    fit = rfx.topology_optimize(sim, region, lambda r: _field(r) * jnp.nan,
+                                init_density=initial, n_iterations=iterations, verbose=False)
+    assert fit.history == []
+    np.testing.assert_array_equal(fit.density, initial)
+    np.testing.assert_array_equal(fit.density_projected, 0.)
+    np.testing.assert_array_equal(fit.eps_design, 2.)

@@ -63,13 +63,12 @@ def test_fourth_order_refuses_unimaged_far_neighbors(entry, skip):
 @pytest.mark.parametrize("graded", [False, True])
 @pytest.mark.parametrize("end", [0., -.00025, .00025])
 @pytest.mark.parametrize("high", [False, True])
-def test_smoothing_refuses_normal_interface_near_face(graded, end, high):
-    sim = model(graded, high=high)
-    sim.add_material("dielectric", eps_r=3.)
+def test_smoothing_refuses_conductor_surface_near_face(graded, end, high):
+    sim = model(graded, high=high, snap="declared")
     low, upper = ((.004, .012-end) if high else (end, .008))
-    sim.add(Box((low, .002, .002), (upper, .007, .005)), material="dielectric")
+    sim.add(Box((low, .002, .002), (upper, .007, .005)), material="pec")
     face = "x_hi" if high else "x_lo"
-    with pytest.raises(NotImplementedError, match=f"subpixel smoothing.*{face}.*half a cell"):
+    with pytest.raises(NotImplementedError, match=f"subpixel smoothing.*{face}.*conductor.*half a cell"):
         sim.run(n_steps=2, skip_preflight=True, compute_s_params=False,
                 subpixel_smoothing=True)
 

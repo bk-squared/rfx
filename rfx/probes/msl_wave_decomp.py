@@ -33,6 +33,7 @@ from dataclasses import dataclass
 import jax
 import jax.numpy as jnp
 
+from rfx.core.scale import Scaled, over_power_of_two, times_power_of_two, wave_ratio
 from rfx.measurement.msl_waves import _lstsq_alpha_gamma, _msl_fit_conditioning
 from rfx.measurement.phasors import exp_j
 
@@ -547,7 +548,7 @@ def extract_msl_nprobe(
     -------
     dict with keys
         ``s11``   : (n_freqs,) complex — γ/α at the probe-0 reference plane.
-        ``z0``    : (n_freqs,) complex — (α − γ)/I1.
+        ``z0``    : (n_freqs,) complex — (α − γ)/I1; NaN where no current was measured.
         ``alpha`` : (n_freqs,) complex — forward wave amplitude at x=0.
         ``gamma`` : (n_freqs,) complex — backward wave amplitude at x=0.
         ``beta``  : (n_freqs,) complex — fitted propagation constant.
@@ -579,13 +580,15 @@ def extract_msl_nprobe(
     referenced to probe 0 — identical to the 3-probe extractor's
     convention.
     """
-    eps = 1e-30
-    v = jnp.asarray(v, dtype=jnp.complex64)
+    v = jnp.asarray(v)
     if v.ndim == 1:
         v = v[None, :]
+    (v,), volts = over_power_of_two(v, axis=1)
+    v = v.astype(jnp.complex64)
     x = jnp.asarray(x, dtype=jnp.float32)
     x = x - x[0]
-    i1 = jnp.asarray(i1, dtype=jnp.complex64)
+    (i1,), amperes = over_power_of_two(jnp.asarray(i1), axis=())
+    i1 = i1.astype(jnp.complex64)
     beta0 = jnp.asarray(beta0)
     if beta0.ndim == 0:
         beta0 = jnp.broadcast_to(beta0, (v.shape[0],))
@@ -598,8 +601,10 @@ def extract_msl_nprobe(
     alpha, gamma, beta, residual, beta_railed = jax.vmap(_per_freq)(v, beta0)
     fit_span_phase, fit_amplification = _msl_fit_conditioning(x, beta, alpha, gamma)
 
-    z0 = (alpha - gamma) / (i1 + eps)
-    s11 = gamma / (alpha + eps)
+    volts = volts[:, 0]
+    z0 = Scaled(alpha - gamma, volts).over(Scaled(i1, amperes))
+    s11 = wave_ratio(gamma, alpha)
+    alpha, gamma, residual = (times_power_of_two(a, volts) for a in (alpha, gamma, residual))
     delta = x[1] - x[0]
     q = exp_j(beta, delta.astype(jnp.complex64), unit=-1j, xp=jnp)
 

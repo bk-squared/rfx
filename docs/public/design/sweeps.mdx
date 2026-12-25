@@ -115,17 +115,18 @@ dataset.to_csv("sweep_metrics.csv")
 
 ## Material values in one batched run
 
-When only material values change, the grid is the same for every case, and
-`vmap_material_sweep` runs all of them as one batched simulation with
-`jax.vmap`. On a GPU this is much faster than a loop. Name the parameter as
+When material values share a mesh, `vmap_material_sweep` can run them
+as one batch with `jax.vmap`. On a GPU this can be much faster than a loop.
+Name the parameter as
 `"<material>.<property>"`, or just `"eps_r"`, `"sigma"` or `"mu_r"`.
 
 The last dielectric placed in an overlap owns that volume. A named sweep
 changes only the selected material's remaining volume. A bare property
 changes every placed dielectric except exact vacuum, including library
 materials and initially lossless dielectrics. Adding a flux monitor keeps
-the same selection. To cross the PEC conductivity threshold, build and
-run the cases separately.
+the same selection. If any conductivity changes which material is PEC,
+even through float32 rounding, the sweep automatically rebuilds and runs
+each case in turn. This takes longer because the cases cannot share a scan.
 
 ```python
 from rfx import vmap_material_sweep
@@ -147,7 +148,8 @@ mesh falls back to running the cases one by one through `run()`, with a
 or more than one waveguide port, is refused after the warning.
 
 `vmap_material_sweep` also takes `num_periods=` in place of `n_steps=`. Without
-`dx=`, the fallback builds a mesh and time step for each value. If any value needs
+`dx=`, the sweep checks each value's mesh and time step before batching.
+If the mesh changes, the cases run one at a time. If any value needs
 a different step count from the declared model, even in a one-value sweep,
 the call refuses `num_periods=` and reports each count. Pass `Simulation(dx=...)`, or an `n_steps=` and read each
 value's time step in `vsweep.dt`.

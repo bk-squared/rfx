@@ -1,13 +1,10 @@
 """Flux quadrature on realized nodes, including full-plane storage conventions."""
 
-from typing import NamedTuple
-
 import jax
 import jax.numpy as jnp
 import numpy as np
 
-from rfx.core.scale import over_power_of_two
-from rfx.measurement.waveguide_power import finite_wave_ratio
+from rfx.core.scale import Scaled, over_power_of_two
 from rfx.model.graded_admission import host_cells, refuse_window_cells
 from rfx.model.host_assembly import commit_to_device, single_committed_device
 
@@ -64,35 +61,11 @@ def _scaled_pair(first, second):
     return first, second, power[..., 0, 0]
 
 
-def _power_of_two(exponent, dtype):
-    limits = jnp.finfo(dtype)
-    return jnp.ldexp(jnp.ones(exponent.shape, dtype=dtype), jnp.clip(exponent, limits.minexp, limits.maxexp - 1))
-
-
-class ScaledPower(NamedTuple):
-    """Power per frequency as ``value * 2**exponent``.
-
-    In watts the power of a weak drive lies below the smallest normal number of
-    its precision. The ratio of two powers does not, so it is formed from these.
-    """
-    value: jax.Array
-    exponent: jax.Array
-
-    def minus(self, other):
-        shift = _power_of_two(other.exponent - self.exponent, other.value.dtype)
-        return ScaledPower(self.value - other.value * shift, self.exponent)
-
-    def over(self, other, defined):
-        """The ratio of the two magnitudes where ``defined``; elsewhere, and over no power, 0."""
-        shift = _power_of_two(self.exponent - other.exponent, self.value.dtype)
-        return finite_wave_ratio(jnp.abs(self.value), jnp.abs(other.value), defined) * shift
-
-
 def scaled_flux(monitor):
     """The power of :func:`flux_integral` through a flux monitor, before it is put in watts."""
     (e1, e2), electric = over_power_of_two(monitor.e1_dft, monitor.e2_dft, axis=(-2, -1))
     (h1, h2), magnetic = over_power_of_two(monitor.h1_dft, monitor.h2_dft, axis=(-2, -1))
-    return ScaledPower(_power(e1, e2, h1, h2, monitor.dA, monitor.dA2), (electric + magnetic)[..., 0, 0])
+    return Scaled(_power(e1, e2, h1, h2, monitor.dA, monitor.dA2), (electric + magnetic)[..., 0, 0])
 
 
 @jax.custom_jvp

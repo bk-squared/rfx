@@ -583,11 +583,12 @@ def optimize(
             f"region does not lie entirely within the CPML boundary."
         )
 
-    if init_latent is None:
-        init_latent = jnp.zeros(design_shape, dtype=jnp.float32)
-
-    eps_min, eps_max = region.eps_range
     base_eps_r = base_materials.eps_r
+    dtype = base_eps_r.dtype if init_latent is None else jnp.result_type(base_eps_r, init_latent)
+    init_latent = (jnp.zeros(design_shape, dtype=dtype) if init_latent is None
+                   else jnp.asarray(init_latent, dtype=dtype))
+    base_eps_r = base_eps_r.astype(dtype)
+    eps_min, eps_max = jnp.asarray(region.eps_range, dtype=dtype)
     _n_steps = n_steps if n_steps is not None else _n_steps_auto
 
     it_count = [0]
@@ -627,7 +628,7 @@ def optimize(
     if n_starts > 1:
         keys = jax.random.split(jax.random.PRNGKey(seed), n_starts - 1)
         latent_inits.extend(
-            jax.random.normal(k, design_shape, dtype=jnp.float32) for k in keys
+            jax.random.normal(k, design_shape, dtype=dtype) for k in keys
         )
 
     best_latent, loss_history, _all_histories, _best_start = _adam_multistart(
@@ -916,9 +917,6 @@ def progressive_optimize(
             stage_init = transfer_latent(
                 stage_results[-1].latent, previous_centres, centres, stage_shape, interp_method,
             )
-        if stage_init is not None:
-            stage_init = stage_init.astype(jnp.float32)
-
         stage_result = optimize(
             sim, region, objective,
             n_iters=stage.n_iters,

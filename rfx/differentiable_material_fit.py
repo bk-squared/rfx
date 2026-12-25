@@ -70,18 +70,19 @@ if TYPE_CHECKING:
 from rfx._internal._grid_metric import field_index
 from dataclasses import dataclass, field
 from typing import Callable, cast
+import warnings
 
 import jax
 import jax.numpy as jnp
 
-from rfx.core.scale import wave_ratio
+from rfx.core.scale import over_power_of_two, wave_ratio
 from rfx.measurement import dft
 import numpy as np
 
 from rfx.materials.debye import DebyePole, init_debye
 from rfx.materials.lorentz import LorentzPole, init_lorentz
 from rfx.optimize import _adam_update
-from rfx.errors import RfxRefusal
+from rfx.errors import AccuracyWarning, RfxRefusal
 from rfx.material_fit import _EPS_INF_FLOOR, _warn_fit_bounds
 
 
@@ -100,7 +101,8 @@ class MaterialFitResult:
     loss_history : list[float]
         Loss value at each iteration.
     final_s_params : np.ndarray or None
-        S-parameters from the final simulation.
+        S-parameters from the final simulation. NaN at a frequency where the
+        reference recorded nothing; the fit leaves it out.
     freqs : np.ndarray
         Frequency array in Hz.
     converged : bool
@@ -308,10 +310,13 @@ def _normalize_probe_spectra(
     designated reference probe's spectrum — preserves relative and
     response-vs-reference magnitude and phase; invariant to the shared
     drive amplitude.
+
+    A frequency where the reference recorded nothing is NaN: it has no ratio.
     """
     n_probes = s_raw.shape[0]
     s_sim = jnp.zeros(target_shape, dtype=jnp.result_type(s_raw, jnp.complex64))
     if normalization == "per_probe_max":
+        (s_raw,), _ = over_power_of_two(s_raw, axis=1)
         if n_probes >= n_ports:
             for i in range(min(n_ports, n_probes)):
                 mag = jnp.abs(s_raw[i])
@@ -329,6 +334,19 @@ def _normalize_probe_spectra(
         f"normalization must be 'per_probe_max' or 'reference_probe', "
         f"got {normalization!r}"
     )
+
+
+def _frequencies_without_reference(s_sim, freqs, normalization):
+    """The frequencies that no port can be read at; a fit that has no other is refused."""
+    diagonal = np.isfinite(np.asarray(s_sim))[np.arange(s_sim.shape[0]), np.arange(s_sim.shape[1])]
+    if not diagonal.any(axis=1).all():
+        ports = np.flatnonzero(~diagonal.any(axis=1)).tolist()
+        what = "the reference probe" if normalization == "reference_probe" else "the probe itself"
+        raise RfxRefusal(
+            f"differentiable_material_fit: {what} recorded nothing, or no finite value, at every frequency for "
+            f"port(s) {ports}, so there is no measurement to fit. Move the probe off the metal and out of a field "
+            "null, or choose frequencies the source excites.")
+    return np.asarray(freqs)[~diagonal.all(axis=0)]
 
 
 def _require_supported_fixture(sim) -> None:
@@ -590,10 +608,11 @@ def differentiable_material_fit(
             normalization=normalization, reference_probe=reference_probe,
         )
 
+        measured = jnp.isfinite(s_sim)
         loss = sparam_loss(
-            s_sim, s_meas_jnp,
+            jnp.where(measured, s_sim, 1), jnp.where(measured, s_meas_jnp, 1),
             weight_mag=weight_mag, weight_phase=weight_phase,
-        )
+        ) * (measured.size / jnp.maximum(measured.sum(), 1))
         return loss, s_sim
 
     forward(params, _fixture=dummy_sim, _validate_only=True)
@@ -648,6 +667,12 @@ def differentiable_material_fit(
 
     for it in range(n_iterations):
         (loss_val, s_sim_aux), grad = grad_fn(params)
+        unread = _frequencies_without_reference(s_sim_aux, freqs, normalization)
+        if unread.size and it == 0:
+            warnings.warn(
+                f"differentiable_material_fit: the reference recorded nothing at {unread.size} of {np.size(freqs)} "
+                f"frequencies ({unread.tolist()} Hz); the fit leaves them out and final_s_params is NaN there.",
+                AccuracyWarning, stacklevel=2)
         loss_val = float(loss_val)
         loss_history.append(loss_val)
         last_s_sim = s_sim_aux

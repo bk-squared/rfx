@@ -17,6 +17,8 @@ from typing import Any, Mapping
 
 import numpy as np
 
+from rfx.core.scale import wave_ratio
+
 
 @dataclass(frozen=True)
 class PortSMatrixObservable:
@@ -933,9 +935,19 @@ def _replay_msl_port_vi_dump(dump):
     if expected == "power":
         a, b = a / np.sqrt(z.real), b / np.sqrt(z.real)
     assembly = metadata.get("production_smatrix_assembly")
+    single = metadata.get("single_ratio_frequency_indices")
+
+    def solved(k):
+        return np.linalg.solve(a[:, :, k], b[:, :, k]).T
+
     if assembly == "multi_drive_solve":
-        s = np.stack([np.linalg.solve(a[:, :, k], b[:, :, k]).T
-                      for k in range(n_freqs)], axis=-1)
+        s = np.stack([solved(k) for k in range(n_freqs)], axis=-1)
+    elif assembly == "single_ratio_fallback" and single is not None:
+        s = np.empty((n_ports, n_ports, n_freqs), dtype=np.complex128)
+        for record, driven in enumerate(dump.driven_port_indices):
+            s[:, driven, :] = wave_ratio(b[record], a[record, driven], xp=np)
+        for k in sorted(set(range(n_freqs)) - set(single)):
+            s[..., k] = solved(k)
     elif assembly == "single_ratio_fallback":
         if expected == "power":
             scales = np.sqrt(refs.real[0]) / np.sqrt(refs.real)

@@ -61,7 +61,7 @@ from rfx.errors import AccuracyWarning
 from rfx.model.graded_admission import host_cells
 from rfx.model.terminal_readback import refuse_terminal_source_preparation
 
-from rfx.stepping.step_count import steps_for_periods
+from rfx.stepping.step_count import steps_for_periods, uniform_drive_grid, uniform_step_dt
 import math
 
 import jax.numpy as jnp
@@ -414,7 +414,7 @@ def _preflight_entry_config(sim, entry, *, grid=None):
             from rfx.runners.nonuniform import _build_waveguide_port_config_nu
             cfg = _build_waveguide_port_config_nu(sim, entry, grid, freqs, 1)
         else:
-            cfg = sim._build_waveguide_port_config(entry, grid, freqs, 1)
+            cfg = sim._build_waveguide_port_config(entry, uniform_drive_grid(grid, sim._stencil_order), freqs, 1)
     resolved = resolve_preflight_port_configs(sim, grid, [cfg])[0]
     return resolved[0] if isinstance(resolved, list) else resolved
 
@@ -1227,7 +1227,8 @@ def _waveguide_setup_planes(self, _w, freqs, num_periods, n_steps):
         grid = self._build_nonuniform_grid() if nonuniform else self._build_grid()
         if traced_skip(grid.dt, "_waveguide_setup_planes"):
             return None
-        dt = float(grid.dt)
+        drive_grid = uniform_drive_grid(grid, self._stencil_order)
+        dt = float(drive_grid.dt)
         freq_max = float(getattr(grid, "freq_max", None) or self._freq_max)
         if n_steps is None:
             n_steps = steps_for_periods(dt, freq_max, num_periods)
@@ -1242,7 +1243,7 @@ def _waveguide_setup_planes(self, _w, freqs, num_periods, n_steps):
                 for e in entries
             ]
         else:
-            cfgs = [self._build_waveguide_port_config(e, grid, f,
+            cfgs = [self._build_waveguide_port_config(e, drive_grid, f,
                                                       int(n_steps))
                     for e in entries]
         cfgs = resolve_preflight_port_configs(self, grid, cfgs)
@@ -1424,7 +1425,7 @@ def _validate_cfg_record_vs_far_boundary(
     else:
         if traced_skip(grid.dt, "_validate_cfg_record_vs_far_boundary"):
             return
-        dt = float(grid.dt)
+        dt = float(uniform_step_dt(grid, self._stencil_order))
         freq_max = float(getattr(grid, "freq_max", None) or self._freq_max)
         if n_steps is None:
             n_steps = steps_for_periods(dt, freq_max, num_periods)

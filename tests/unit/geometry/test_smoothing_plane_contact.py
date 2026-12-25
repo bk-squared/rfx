@@ -202,7 +202,7 @@ def test_concrete_jax_radius_off_plane():
 
 @pytest.mark.parametrize('z, height', [(3.65, 5.38), (3.625, 5.25)], ids=['off', 'cap'])
 def test_off_plane_cylinder_radius_jit(z, height):
-    """Keep the radius JVP of 4df0169b0 even when the other cylinder touches."""
+    """The radius derivative, compiled and batched, is the uncompiled one even when the other cylinder touches."""
     h = 2.**-11
     grid = Grid(3e9, (8*h,)*3, dx=h, cpml_layers=0)
     cut = Cylinder((4.32*h, 3.823*h, z*h), .733*h, height*h, axis='z')
@@ -218,9 +218,7 @@ def test_off_plane_cylinder_radius_jit(z, height):
     with jax.enable_x64(False):
         args = jnp.float32([1.901, 1.842])*h, jnp.float32([5.32, 5.32])
         batches = jax.jit(jax.vmap(derivative))(*args), jax.vmap(compiled)(*args)
-        witnesses = ((1.901, 32025.328125, 32025.34375),
-                     (1.842, 22958.392578125, 22958.392578125))
-        for i, (radius, direct_ex, compiled_ex) in enumerate(witnesses):
+        for i, (radius, direct_ex) in enumerate(((1.901, 32025.328125), (1.842, 22958.392578125))):
             direct = derivative(radius*h, 5.32)
             assert_bytes(np.asarray([2.795055866241455, direct_ex], np.float32),
                          np.asarray([direct[0][1][5, 3, 2], direct[1][0][3, 3, 5]]))
@@ -229,8 +227,6 @@ def test_off_plane_cylinder_radius_jit(z, height):
                 for actual, expected in zip(jax.tree.leaves((value, tangent)), jax.tree.leaves(direct)):
                     ulp = np.spacing(np.max(np.abs(np.asarray(expected))))
                     np.testing.assert_allclose(actual, expected, rtol=0, atol=9*ulp)
-                assert_bytes(np.asarray([2.795056104660034, compiled_ex], np.float32),
-                             np.asarray([value[1][5, 3, 2], tangent[0][3, 3, 5]]))
 
 
 def test_traced_radius_off_plane():
@@ -264,9 +260,9 @@ def test_traced_graded_bound_off_plane(dtype):
         node = coords_from_nonuniform_grid(grid).z[4]
         z = jnp.asarray(node, dtype=dtype)
         value, tangent = jax.jvp(sample, (z,), (jnp.ones_like(z),))
-        expected = [6.7900004, 6.79, 6.79] if dtype == np.float32 else [6.79]*3
+        expected = (.0004*3.38 + .0006*10.2) / .001
         np.testing.assert_array_max_ulp(np.asarray([sample(z), value, jax.jit(sample)(z)]),
-                                        np.asarray(expected, dtype=dtype), maxulp=9)
+                                        np.asarray([expected]*3, dtype=dtype), maxulp=9)
         step = 1e-6
         slope = (sample(dtype(node+step)) - sample(dtype(node-step))) / (2*step)
         np.testing.assert_allclose(tangent, slope, rtol=1e-3 if dtype == np.float32 else 1e-9)
@@ -314,7 +310,7 @@ def test_isolated_graded_face_limits(full):
         np.testing.assert_allclose(slope, -8., rtol=1e-9)
         for cap in ([False, True] if full else [False]):
             center = sample(0., cap)
-            np.testing.assert_allclose(center, 7. if full else 6., atol=1e-12, rtol=0)
+            np.testing.assert_allclose(center, (.75*2. + 1.25*10.)/2, atol=1e-12, rtol=0)
             np.testing.assert_allclose(value, center, atol=1e-12, rtol=0)
             for delta in (-2.**-18, 2.**-18):
                 side = sample(delta, cap)
@@ -474,30 +470,21 @@ def _exposed_layer(h, case, cut, eps):
         (Box((0., 0., z*h), (3.75*h, 8*h, 8*h)), eps)]
 
 
-@pytest.mark.parametrize("case,yee,tensor", [
-    ("z", (2., 1.), (2.5, 1.171875)),
-    ("x-lower-first", (2.5, 1.171875), (2.5, 1.171875)),
-    ("x-upper-first", (2., 1.), (2.5, 1.171875)),
-    ("x-three", (2.5, 1.171875), (2.5, 1.171875)),
-    ("cylinder", (2., 1.), (2.2222222222222223, 1.0802469135802468)),
-    ("cylinder-three", (2., 1.), (2.2222222222222223, 1.0802469135802468)),
-    ("three-box-y", (2., 1.), (2.5, 1.171875)),
-    ("three-box-z", (2., 1.), (2.5, 1.171875)),
-])
+@pytest.mark.parametrize("case", ["z", "x-lower-first", "x-upper-first", "x-three", "cylinder", "cylinder-three",
+                                  "three-box-y", "three-box-z"])
 @pytest.mark.parametrize("full", [False, True])
-def test_exposed_partition_limits(case, yee, tensor, full):
-    """Preserve the existing seam approximation and both one-sided slopes.
+def test_exposed_partition_limits(case, full):
+    """A layer cut inside one medium reads as the layer in one: 3/4 of a cell of it in series with the background.
 
-    At a longitudinal tie the union minimum averages opposing tangents,
-    while the outside interval uses the first normal's endpoint. Check
-    that contact JVP separately from the two displaced JVPs.
+    Moving the cut changes nothing, on either side of the sample's plane and on it, and nor does its derivative.
     """
     h = 2.**-10
     grid = Grid(1e9, (8*h,)*3, dx=h, cpml_layers=0)
     index = (3, 1 if case.startswith("three-box") else 3, 3)
     plane = 3.5 if case.startswith("x") else 3.
     step = 2.**-18
-    expected, slope = tensor if full else yee
+    expected = 1/(.75/2 + .25/10)
+    slope = expected**2 * .75/2**2
 
     def sample(cut, eps):
         pairs = _exposed_layer(h, case, cut, eps)
@@ -506,27 +493,16 @@ def test_exposed_partition_limits(case, yee, tensor, full):
         return compute_smoothed_eps(grid, pairs, background_eps=10., dtype=np.float64)[0][index]
 
     with jax.enable_x64():
-        positions = (plane-step, plane, plane+step)
-        values = [float(sample(t, 2.)) for t in positions]
-        np.testing.assert_allclose(values, expected, rtol=0, atol=1e-12)
-        sides = np.diff(values) / step
-        np.testing.assert_allclose(sides, 0., atol=1e-9)
-        if case == "z":
-            np.testing.assert_allclose(sample(3.01, 2.), expected, rtol=0, atol=1e-12)
+        positions = (plane-step, plane, plane+step, 3.01)
+        np.testing.assert_allclose([float(sample(t, 2.)) for t in positions], expected, rtol=0, atol=1e-12)
         if full and not case.startswith("cylinder"):
             slopes = [(sample(t, 2.+step) - sample(t, 2.-step))/(2*step) for t in positions]
             np.testing.assert_allclose(slopes, slope, rtol=1e-9)
             return
-        tangents = []
-        for t in positions:
+        for t in positions[:3]:
             value, push = jax.linearize(sample, t, 2.)
             np.testing.assert_allclose([value, push(0., 1.)], [expected, slope], rtol=1e-9)
-            tangents.append(float(push(1., 0.)))
-        np.testing.assert_allclose(tangents[::2], sides, atol=1e-9)
-        if not full and case in ("x-lower-first", "x-three"):
-            np.testing.assert_allclose(tangents[1], 1.25, rtol=1e-9)
-        else:
-            np.testing.assert_allclose(tangents[1], sides, atol=1e-9)
+            np.testing.assert_allclose(push(1., 0.), 0., atol=1e-9)
 
 
 def test_exposed_partition_independent_permittivities():
@@ -538,10 +514,10 @@ def test_exposed_partition_independent_permittivities():
         return compute_smoothed_eps(grid, pairs, background_eps=10., dtype=np.float32)
 
     host = sample(2., 2.)
-    np.testing.assert_allclose(host[0][3, 3, 3], 2.)
+    np.testing.assert_allclose(host[0][3, 3, 3], 1/(.75/2 + .25/10))
     args = (jnp.float32(2.), jnp.float32(2.))
     primal, tangent = jax.jvp(sample, args, (jnp.float32(1.), jnp.float32(1.)))
-    np.testing.assert_allclose(tangent[0][3, 3, 3], 1.)
+    np.testing.assert_allclose(tangent[0][3, 3, 3], 2.5**2 * .75/2**2, rtol=1e-6)
     for result in (primal, jax.jit(sample)(*args)):
         for actual, expected in zip(result, host):
             ulp = np.spacing(np.max(np.abs(np.asarray(expected))))

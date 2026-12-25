@@ -1076,9 +1076,10 @@ def run_nonuniform_path(sim, *, diagnostics=(), n_steps, compute_s_params=None, 
         tfsf=tfsf_pair, _feature_tfsf=True,
         emit_time_series=emit_time_series,
     )
-    from rfx.measurement.echo_bound import runner_echo_bound, with_resolved_ports
+    from rfx.measurement.echo_bound import runner_echo_and_decay_bounds, with_resolved_ports
     from rfx.measurement.read_bins import declared_read_bins
-    echo_bound = runner_echo_bound(sim, grid, materials,
+    echo_bound, decay_bound = runner_echo_and_decay_bounds(sim, grid, materials,
+        energy_stop=until_decay is not None and until_decay > 0 and radiated_flux_box is None,
         freqs=declared_read_bins(sim, None if sp_freqs is None else jnp.asarray(sp_freqs, jnp.float32), waveguide_ports=waveguide_port_cfgs),
         debye=debye_spec, lorentz=lorentz_spec, smoothing=subpixel_smoothing,
         waveguide_ports=waveguide_port_cfgs)
@@ -1126,7 +1127,7 @@ def run_nonuniform_path(sim, *, diagnostics=(), n_steps, compute_s_params=None, 
         r = prepared_step.advance(stepping_product, run_nonuniform_until_decay,
             grid, None,
             decay_by=until_decay,
-            echo_bound=partial(with_resolved_ports, echo_bound, waveguide_port_cfgs),
+            echo_bound=partial(with_resolved_ports, decay_bound, waveguide_port_cfgs),
             n_end=n_end,
             advisory=advisory_inputs(sim, dt=grid.dt, n_table=decay_max_steps),
             check_interval=decay_check_interval,

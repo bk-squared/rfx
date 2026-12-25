@@ -41,7 +41,8 @@ def test_reference_normalization_divides_small_spectra_and_preserves_phase():
             raw, 1, (1, 1, 4), normalization="reference_probe", reference_probe=1
         )
         assert result.dtype == jnp.complex64
-        np.testing.assert_allclose(np.asarray(result)[0, 0], [2, -0.5j, 1 - 1j, 0], rtol=1e-6)
+        np.testing.assert_allclose(np.asarray(result)[0, 0, :3], [2, -0.5j, 1 - 1j], rtol=1e-6)
+        assert np.isnan(np.asarray(result)[0, 0, 3])
 
 
 def _synthetic_raw(seed=7, n_probes=3, n_freqs=8):

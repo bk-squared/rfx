@@ -1158,6 +1158,7 @@ def save_experiment_report(path: str | Path, sim: Simulation, result: Result | O
     from rfx.boundaries.serialization import face_label
     boundary, faces = face_label(sim)
     grid = _result_field(result, "grid")
+    dt = _result_field(result, "dt") if grid else None
 
     report: dict[str, object] = {
         "timestamp": time.strftime("%Y-%m-%dT%H:%M:%S"),
@@ -1173,7 +1174,7 @@ def save_experiment_report(path: str | Path, sim: Simulation, result: Result | O
         "grid": {
             "shape": list(grid.shape) if grid else None,
             "dx": float(grid.dx) if grid else None,
-            "dt": float(grid.dt) if grid else None,
+            "dt": float(grid.dt if dt is None else dt),
         } if grid else None,
         "result_type": type(result).__name__,
     }

@@ -136,9 +136,7 @@ insertion_phase_delay = -np.unwrap(np.angle(c.transmission))   # radians
 - Both are averages over the plane: the zeroth diffraction order of a periodic
   panel. Record the whole plane, not a crop.
 - Normal incidence with air on both sides, on a uniform mesh or on one graded along the
-  wave with y and z declared periodic. With `subpixel_smoothing=True`, start the grading at
-  least one cell away from each face: a face between unequal cells converges at first order
-  only. The function reads
+  wave with y and z declared periodic. The function reads
   the reference run and refuses it unless it is one plane wave travelling from the
   first plane to the second. A returning wave below about 2 % of the incident one
   passes. It refuses a mesh graded across the wave, a plane inside the slab, and two planes close to

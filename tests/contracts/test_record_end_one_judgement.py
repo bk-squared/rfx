@@ -67,8 +67,8 @@ def _hand_tfsf_geometry(cfg, grid, inside=False):
         cells = np.asarray(grid.cells("x"), dtype=float)
         nodes = np.array([grid.node_of("x", int(i)) for i in indices[:, 0]])
         if cfg.direction == "+x":
-            paths = ((cfg.i0 - cfg.src_idx) * cells[cfg.x_lo - 1]
-                     + nodes - grid.node_of("x", cfg.x_lo))
+            paths = ((cfg.i0 - cfg.src_idx - 1) * cells[cfg.x_lo - 2]
+                     + nodes - grid.node_of("x", cfg.x_lo - 1))
         else:
             paths = (grid.node_of("x", cfg.x_hi + 1) - nodes
                      + (cfg.src_idx - cfg.i0 - cfg.x_hi + cfg.x_lo - 1) * cells[cfg.x_hi + 1])
@@ -91,13 +91,14 @@ def _hand_tfsf_samples(cfg, grid, n):
 
 
 GRADED_X = {"-graded": (.002, np.array([.002] * 5 + [.001] * 20 + [.002] * 5)),
+            "-graded-entry": (.001, np.array([1, 1, .9, .9, 1.2] + [1]*30 + [1.2, .9, .9, 1, 1]) * .001),
             "-graded-wide": (.001, np.array([.001] * 10 + [.002] * 10 + [.001] * 10))}
 
 
 def _s2b_tfsf(kind):
     """The default pulse leaves a near-DC field."""
     from rfx import Simulation
-    suffix = next((g for g in ("-graded-wide", "-graded") if kind.endswith(g)), "")
+    suffix = next((g for g in GRADED_X if kind.endswith(g)), "")
     dx, profile = GRADED_X.get(suffix, (.002, None))
     assert profile is None or (profile[0] == dx and profile[-1] == dx), "Graded x end cells must equal dx for CPML."
     sim = Simulation(freq_max=10e9, domain=(.040, .024, .024), dx=dx, boundary="cpml",
@@ -117,7 +118,7 @@ TF_KINDS = ("slab+x", "slab-x", "slab+x-graded", "slab-x-graded", "slab+x-graded
             "closed-oblique", "bloch", "methodB")
 
 
-@pytest.mark.parametrize("kind", TF_KINDS)
+@pytest.mark.parametrize("kind", (*TF_KINDS, "slab+x-graded-entry", "slab-x-graded-entry"))
 def test_s2b_r1_tfsf_hand_reach(kind):
     from rfx.measurement.record_end import injection_end
     from rfx.sources.tfsf import tfsf_from_declaration

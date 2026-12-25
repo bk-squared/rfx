@@ -26,7 +26,7 @@ from scipy.signal import decimate as scipy_decimate
 
 from rfx.measurement.matrix_pencil import (
     DECIMATION_GUARD, _MAX_DECIMATION_STAGE, _FIR_HALF_OUTPUT_SAMPLES,
-    _MIN_PENCIL_SAMPLES, _pencil_columns, _decimation_factors, _decimation_plan,
+    _MIN_PENCIL_SAMPLES, _pencil_columns, _pencil_capacity, _decimation_factors, _decimation_plan,
     _band_decimate, _band_leak, _decimate, _pencil, _to_original_rate, _fit_residues,
 )
 
@@ -170,13 +170,26 @@ def matrix_pencil(
         twice; pass the real part. Check each mode's ``error``: weak
         neighbouring poles with a large error may be fitting artefacts.
     """
+    return _matrix_pencil(signal, dt, f_min, f_max, project_dc=False,
+                          pencil_parameter=pencil_parameter, min_Q=min_Q,
+                          max_modes=max_modes, sv_threshold=sv_threshold, decimate=decimate)
+
+
+def _matrix_pencil(signal, dt, f_min, f_max, *, project_dc, pencil_parameter=0.33,
+                   min_Q=1.0, max_modes=50, sv_threshold=1e-3, decimate="auto"):
+    """Fit one signal, optionally treating a probe offset as a nuisance constant.
+
+    Referencing to one sample before filtering limits the dynamic range of
+    large offsets. Projection removes the remaining constant in the pencil,
+    and a separate intercept absorbs it in the original-rate amplitude fit.
+    """
     y = np.asarray(signal, dtype=np.complex128).ravel()
+    if project_dc:
+        y = y - y[-1]
     real_signal = not np.any(y.imag)
-    amplitude_signal = y
-    amplitude_dt = dt
     factors, _ = _decimation_plan(len(y), dt, f_max, decimate,
                                  pencil_parameter=pencil_parameter,
-                                 max_modes=max_modes)
+                                 max_modes=max_modes, project_dc=project_dc)
     Yd = _decimate(y[:, None], factors, decimate_fn=_band_decimate)
     if len(Yd) < _MIN_PENCIL_SAMPLES:
         return []
@@ -184,10 +197,11 @@ def matrix_pencil(
     try:
         kept, _, growing, _, _ = _pencil(
             Yd, sv_threshold, 0, pencil_parameter=pencil_parameter,
-            max_rank=max_modes, leak=_band_leak(y, factors, pencil_parameter))
+            max_rank=max_modes, leak=_band_leak(y, factors, pencil_parameter), project_dc=project_dc)
         poles, _, eigenvalues = _to_original_rate(
             np.concatenate([kept, growing]), D, dt, 0.9)
-        amplitudes = _fit_mode_amplitudes(amplitude_signal, poles, amplitude_dt)
+        basis = np.append(poles, 0j) if project_dc else poles
+        amplitudes = _fit_mode_amplitudes(y, basis, dt)[:len(poles)]
     except (ValueError, np.linalg.LinAlgError):
         return []
 
@@ -264,7 +278,7 @@ def _auto_source_decay_time(fr, waveform=None) -> float:
 
 
 def _ring_down_modes(series, dt, f_min, f_max, source_decay_time, *, first_sample=0, **matrix_pencil_kwargs):
-    """Require 20 post-decay samples, then fit a mean-free truncated ring-down."""
+    """Select the early post-drive record before estimating its offset and poles."""
     series = np.asarray(series).ravel()
     if np.isfinite(source_decay_time) and source_decay_time < 0:
         raise ValueError(
@@ -282,8 +296,8 @@ def _ring_down_modes(series, dt, f_min, f_max, source_decay_time, *, first_sampl
     windowed = series[start:]
     if not len(windowed):
         return []
-    windowed = windowed - np.mean(windowed)
     plan_kwargs = {
+        "project_dc": True,
         "decimate": matrix_pencil_kwargs.get("decimate", "auto"),
         "pencil_parameter": matrix_pencil_kwargs.get("pencil_parameter", 0.33),
         "max_modes": matrix_pencil_kwargs.get("max_modes", 50),
@@ -292,8 +306,8 @@ def _ring_down_modes(series, dt, f_min, f_max, source_decay_time, *, first_sampl
     n_keep = len(windowed)
 
     def capacity(n):
-        columns = _pencil_columns(n, plan_kwargs["pencil_parameter"])
-        return min(plan_kwargs["max_modes"] + 1, columns, n - columns)
+        return min(plan_kwargs["max_modes"] + 1, _pencil_capacity(
+            n, plan_kwargs["pencil_parameter"], project_dc=True))
 
     while kept > 10_000:
         candidate = 10_000
@@ -309,7 +323,8 @@ def _ring_down_modes(series, dt, f_min, f_max, source_decay_time, *, first_sampl
                 high = middle
         n_keep = max(candidate, low)
         factors, kept = _decimation_plan(n_keep, dt, f_max, **plan_kwargs)
-    return matrix_pencil(windowed[:n_keep], dt, f_min, f_max, **matrix_pencil_kwargs)
+    return _matrix_pencil(windowed[:n_keep], dt, f_min, f_max, project_dc=True,
+                          **matrix_pencil_kwargs)
 
 
 def matrix_pencil_from_probe(
@@ -326,7 +341,9 @@ def matrix_pencil_from_probe(
     Estimate the Parameters of a Sum of Complex Exponentials", IEEE AP Magazine.
 
     Automatically windows the signal to use only the ring-down
-    portion (after source has decayed).
+    portion (after source has decayed). A constant offset is projected
+    out before selecting the oscillatory rank and fitted jointly with
+    the mode amplitudes. Pass the original samples without demeaning.
 
     .. warning::
 
@@ -350,7 +367,7 @@ def matrix_pencil_from_probe(
     ------
     ValueError
         If source_decay_time is negative or fewer than 20 samples remain
-        from the requested start, before centering, decimation or fitting.
+        from the requested start, before decimation or fitting.
         Use a longer record or an earlier source_decay_time.
     """
     if "max_samples" in kwargs:

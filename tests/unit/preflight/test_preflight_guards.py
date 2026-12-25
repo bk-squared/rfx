@@ -449,12 +449,13 @@ def test_pec_volume_partial_in_all_axes_still_warns():
     )
 
 
+@pytest.mark.parametrize("dtype", [float, np.float32])
 @pytest.mark.parametrize("cells, warned", [(3, True), (5, False)])
-def test_pec_volume_advice_is_the_same_at_every_place(cells, warned):
+def test_pec_volume_advice_is_the_same_at_every_place(cells, warned, dtype):
     """The subtraction of two drawn corners rounds, and the count of cells must not follow it."""
     found = []
     for start in range(1, 14):
-        lo, hi = float(f"{start}e-3"), float(f"{start + cells}e-3")
+        lo, hi = dtype(f"{start}e-3"), dtype(f"{start + cells}e-3")
         sim = Simulation(freq_max=10e9, domain=(.020, .020, .020), dx=1e-3, boundary="pec", cpml_layers=0)
         sim.add(Box((.004, lo, .004), (.014, hi, .014)), material="pec")
         found.append(_has(_issues(sim), "volume under-resolved"))

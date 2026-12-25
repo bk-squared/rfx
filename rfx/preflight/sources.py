@@ -202,10 +202,8 @@ def _validate_cfg_unresolved_pulse(self, _w, dx: float) -> None:
     misses by ~9 orders of magnitude), so this fires regardless of
     ``until_decay`` — a sub-dt spike is always broken.
 
-    ``dt`` is that of the realized grid an existing campaign context holds
-    (uniform or graded; preflight builds it before this check), else the
-    uniform-lane Courant estimate from the preflight ``dx``; the check never
-    builds either.
+    Use the campaign grid when available. Fourth-order admission also
+    needs the realized spacing when advisory preflight was skipped.
 
     Every excited drive is judged -- sources and lumped, wire
     and MSL ports by their waveform, coaxial ports by their excitation,
@@ -220,8 +218,11 @@ def _validate_cfg_unresolved_pulse(self, _w, dx: float) -> None:
         dt = float(self._dt_pin)
     cached = getattr(self, "_pf_campaign_ctx", None)
     grid = getattr(cached[1], "grid", None) if cached is not None else None
+    if grid is None and self._stencil_order == 4:
+        grid = self._build_grid()
     if grid is not None:
-        dt = float(grid.dt)
+        from rfx.stepping.step_count import uniform_step_dt
+        dt = float(uniform_step_dt(grid, self._stencil_order))
     from rfx.sources.sources import GaussianPulse, ModulatedGaussian
 
     def _class_pulse(entry, waveform, *, waveguide=False):

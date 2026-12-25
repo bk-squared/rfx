@@ -412,21 +412,10 @@ Tracker: #2441
 The full-tensor build gave each node one plane, the nearest face. At a box edge on a grid node, or on the bisector of a box edge, rounding chose the face and the model jumped: on main 5150ed340 a face moved by 1e-12 m changed the 20-step probe loss of an eps_r 10 box by 15 %.
 Fixed for axis-aligned Boxes, also overlapping ones: a node within 1.25 times the reach of its edge supports (1.53 cells on a uniform mesh, from the realized cell sizes on a graded one) of a Box takes, on each support, the exact content of the Boxes that meet it, painted in declared order as the assembled model paints them. On the on-node and the bisector box scenes a face moved by 1e-12 m changes no diagonal value by more than one float32 step. Every node farther from all Boxes keeps the one-plane values bit for bit.
 Next to a non-Box shape the exact and the one-plane triplets are blended over one cell, with the weight rising from 0 at the reach from the shape's bounding box to 1 one cell farther; within the reach the one-plane rule stays, with its jumps where a box face plane ties. Measured on an eps_r 10 box beside an eps_r 10 sphere of radius 1.5 mm whose bounding box sits at the reach, half a cell and one cell beyond it, the sphere moved by 2e-9 m: no diagonal value changes by more than the one-plane build changes it plus 1.7e-6 of the value (uniform and 1.0 / 0.8 mm graded meshes); 26 to 50 nodes are blended; the 20-step loss does not change in float32.
-Within that reach the jump is large. A 12 mm PEC box with εr 10 shapes was measured on 1 mm cells (record kept with the project), uniform and graded in z (1.0 / 0.8 mm). Moving a shape coordinate by 1e-12 m changed the 20-step probe loss by 0.39 % to 39 % at a Cylinder rim on grid nodes, whether the cap was translated or the radius changed, along x, y or z. At a Box edge on a node with a sphere 1 cell away it changed by 10.7 % (uniform) and 24 % (graded); at a Box edge with nodes on its bisector, with those nodes 1.4 mm from the sphere's bounding box, by 7.6 % and 12 %. There the jump is the one-plane face flip at the bisector nodes; the nodes next to it, whose normal comes from the sphere and reaches the Box within one cell, count the Box's content along that normal, and that corrected model responds more to the same flip (measured: main's model with this fix's values at only those nodes gives this fix's losses exactly, on both meshes). The diagonal jumped by up to 6.5×10⁶ float32 steps in 20 to 56 cells. A gradient or a sweep through such a coordinate sees a step. Until one content rule covers every shape, use `subpixel_smoothing=True` near cylinders and spheres (measured for cylinder coordinates and for a Box face beside a sphere; a sphere's own coordinates were not moved). On the same scenes and meshes, `True` was measured continuous: at ±1e-12 m no cell moved by a float32 step and the loss did not change, and from 1e-9 to 1e-6 m its changes grow with the move. Its slope can differ on the two sides of a face that lies on a node (a kink, not a step). Its accuracy against `"full_tensor"` near curved shapes was not measured. A non-Box body thinner than a cell keeps the one-plane rule too: a `Cylinder` disc (εr 4) 0.3 of a cell thick reads a diagonal Ez of 1.951 where the series average is 1.290, on uniform and graded meshes, while `True` reads 1.290 there. `OrientedBox` is not reachable under `"full_tensor"`: it raises `NotImplementedError` by name.
+Within that reach the jump is large. A 12 mm PEC box with εr 10 shapes was measured on 1 mm cells (record kept with the project), uniform and graded in z (1.0 / 0.8 mm). Moving a shape coordinate by 1e-12 m changed the 20-step probe loss by 0.39 % to 39 % at a Cylinder rim on grid nodes, whether the cap was translated or the radius changed, along x, y or z. At a Box edge on a node with a sphere 1 cell away it changed by 10.7 % (uniform) and 24 % (graded); at a Box edge with nodes on its bisector, with those nodes 1.4 mm from the sphere's bounding box, by 7.6 % and 12 %. There the jump is the one-plane face flip at the bisector nodes; the nodes next to it, whose normal comes from the sphere and reaches the Box within one cell, count the Box's content along that normal, and that corrected model responds more to the same flip (measured: main's model with this fix's values at only those nodes gives this fix's losses exactly, on both meshes). The diagonal jumped by up to 6.5×10⁶ float32 steps in 20 to 56 cells. A gradient or a sweep through such a coordinate sees a step. Until one content rule covers every shape, use `subpixel_smoothing=True` near cylinders and spheres (measured for cylinder coordinates and for a Box face beside a sphere; a sphere's own coordinates were not moved). On the same scenes and meshes, `True` was measured continuous: at ±1e-12 m no cell moved by a float32 step and the loss did not change, and from 1e-9 to 1e-6 m its changes grow with the move. Its slope can differ on the two sides of a face that lies on a node (a kink, not a step). Its accuracy against `"full_tensor"` near curved shapes was not measured. Two bodies of one permittivity less than two cells apart are read there as one plane as well: midway between two εr 4 rods 0.4 of a cell apart an edge reads up to 0.57 off the value it has when their permittivities differ in the last digit. Two cylinders of different permittivities end to end keep the rule at the rim of their interface: with εr 7 and the next larger double, radius 2.3 cells, 50 to 62 diagonal values differ from the cylinder in one, by 1.6 to 3.9. `True` reads both drawings the same. A non-Box body thinner than a cell keeps the one-plane rule too: a `Cylinder` disc (εr 4) 0.3 of a cell thick reads a diagonal Ez of 1.951 where the series average is 1.290, on uniform and graded meshes, while `True` reads 1.290 there. `OrientedBox` is not reachable under `"full_tensor"`: it raises `NotImplementedError` by name.
 Where a later Box of one permittivity sits inside an earlier Box of another, the triplets carry the later Box's value. A later shape whose permittivity repeats an earlier one is painted in declared order with `True`, `"kottke_pec"` and `"full_tensor"` alike: in an εr 4 Box nested in an εr 10.2 Box after another εr 4 shape, every mode reads 4.0 inside the nested Box.
 A traced permittivity with `"full_tensor"` is refused by name in any scene. With a Box in the scene a traced shape coordinate or mesh profile is also refused by name: the scope of the exact content is decided on concrete coordinates and realized cell sizes, and under a trace the build runs in float32 (plain and `jax.jit` losses 9.7×10⁻⁴ apart with a traced sphere radius beside a concrete εr 2 box, 8.8×10⁻³ with a traced permittivity on an εr 4 box). This is a capability change: main admitted a traced Box coordinate, and its build equalled the host build in shared-face scenes and moved a plain-versus-jit loss by up to 9.65×10⁻⁴ elsewhere (a traced sphere radius beside a Box); restoring it with the exact content formed on traced coordinates is #2473. More than eight boxes meeting one edge support are refused by name. Use `subpixel_smoothing=True` or `"kottke_pec"` for a gradient over `eps_r`.
 → [#2473](https://github.com/bk-squared/rfx/issues/2473)
-
-### Next to a magnetic wall, subpixel smoothing is wrong in two cases that it does not refuse.
-
-Tracker: #3707, #3708
-
-- `subpixel_smoothing="full_tensor"` with a dielectric less than one cell from the wall. With a sphere 0.55 cells from
-  the wall the field was off by 1.7 % of its peak, against a model that has the mirrored half in place of the wall.
-  From 1.05 cells on the two agree within 1e-6. Keep a gap of two cells, or use `True`, which agreed at every gap.
-- A shape drawn outside the first period of a periodic axis. rfx refuses a shape that ends on a magnetic wall, but not
-  when it is drawn one period further. The permittivity on the wall is then the mean with vacuum, 4.5 in place of 8.
-  Draw shapes inside the first period, and let them run at least one cell beyond the magnetic wall.
 
 ### Subpixel smoothing refuses a magnetic body whose faces are not on mesh lines.
 
@@ -1035,20 +1024,26 @@ comparing S11 at the frequencies you read. A shorted end is not affected at this
 `compute_coax_msl_transition` (deprecated) build their lines with the same builder and stamps and
 were read only.
 
-### The record-tail witness can report a record settled while a slow mode above `freq_max` holds the tail.
+### A slow mode above the identification band can affect settling
 
 Tracker: #2977
 → [#2977](https://github.com/bk-squared/rfx/issues/2977)
 
-The witness identifies poles after decimating each record toward 4 × `freq_max` sampling. When a
-structure keeps a long-lived mode above `freq_max`, as a closed or lightly loaded line or cavity
-can, the anti-alias filter passes a small image of it. Once the in-band ringing has decayed, the
-witness reads that image as an in-band pole and evaluates the mode's tail at the folded frequency.
-In a synthetic reproduction, the witness read a largest share of 1.4e-4 and passed. An
-identification that holds the mode read 1.02e-2, above the 1e-2 bar. The per-channel share also
-grows just above a channel's DFT null, so the largest share is set by the bin nearest some
-channel's null. Until this is fixed, check a settling verdict on such a structure against a run
-with a longer record.
+After decimation, both windows can identify the same filtered image of a slow mode.
+Before accepting a record, the settling check screens the last tenth of each
+identification window for unexplained high-frequency content at the original
+sampling rate. If that content could change a pass, it tries a wider identification
+once. The retry targets frequencies that contribute most to the estimated
+residual at the read bins. A memory refusal can leave the result undetermined
+after the run. If a residual remains after a successful fit, only the affected
+passing entries lose their verdict. In a synthetic case the retry recovered a 32.5 GHz
+line and a 1.021% share at 7.15 GHz, above the 1% limit.
+
+The finite residual spectrum is a diagnostic. It cannot bound every missing mode.
+Weak images can still bias small reported shares. Near a channel null, a small
+in-record DFT still amplifies the share whenever the channel is just above its
+group's 1% cutoff. If you expect slow ringing above
+the specified band, check a longer record and a band that includes the slow modes.
 
 ### The microstrip S-matrix can come back non-passive, and says so.
 
@@ -1443,20 +1438,19 @@ Filtering only the fitted data without accounting for the same filter on the exp
 A settling pass or a completion needs 2.05 longest round trips in its identification window, the round trip bounded from the realized domain diagonal, the largest phase index and a waveguide port's group factor; a return outside that bound can still arrive after the record ends and be missed.
 The echo-delay bound does not cover a return whose path exceeds the domain diagonal, such as a meander, a slow-wave structure or several bounces.
 On dispersive media the echo bound covers the phase index; the group delay near a resonance can exceed it: below a Lorentz pole at 8 GHz (eps_inf 4, κ = ω0², δ = 0.1·ω0) read over 2–4 GHz the group index at 4 GHz is 2.479 against the bound's 2.307, and below a pole at 9 GHz with ω0/δ = 57 (eps_inf 2, mu_r 1.5) over 0–12 GHz it reaches 47.9 at 8.78 GHz against 6.74.
-Just above a cutoff frequency fc the group speed is c·√(1 − (fc/f)²), which is zero at fc. A record can pass once it holds 4.1 round trips of the domain at c over the largest index, or 2.05 round trips after the source ends if that is later. A slower return can then be missed: in a plasma, or in a hollow guide driven without a waveguide port, within about 3 % above the plasma frequency or the cutoff for a short pulse at the start of the record, and within up to about 15 % when the pulse comes late.
-A plane wave on a plasma slab 3 m thick (plasma frequency 10 GHz, read at 10.3 GHz) got `pass` while 19 to 21 % of the value was missing, on cells of 1.5, 1 and 0.75 mm; the return came 84 ns after the pulse. In a hollow guide 15 m long, read 0.32 % above its cutoff on the mesh, in double precision, records of 491 and 982 ns both got `pass` and agreed within 0.03 %, while a record of 2.14 µs, which holds the first return, changed the value by 68 %, on cells of 3.75 and 2.5 mm; the return came 1.18 µs after the pulse.
+Just above a cutoff frequency fc the group speed is c·√(1 − (fc/f)²), which is zero at fc. A record can pass once it holds 4.1 round trips of the domain at c over the largest index, or 2.05 round trips after the source ends if that is later. A slower return can then be missed: in a hollow guide driven without a waveguide port, within about 3 % above the cutoff for a short pulse at the start of the record, and within up to about 15 % when the pulse comes late. A model with a Drude medium does not pass this check: its delay has no finite bound, so the status is `undetermined`.
+In a hollow guide 15 m long, read 0.32 % above its cutoff on the mesh, in double precision, records of 491 and 982 ns both got `pass` and agreed within 0.03 %, while a record of 2.14 µs, which holds the first return, changed the value by 68 %, on cells of 3.75 and 2.5 mm; the return came 1.18 µs after the pulse.
 What to do: on such a structure, estimate the slowest return at the frequencies you read: 2L over the group speed, with L the full length of the slow section along the path that the wave takes (unfolded for a meander). Above a cutoff, use the read frequency closest to it, and do this for every cutoff below a frequency you read, since each mode of a guide has its own; in a filled guide divide c by the index of the filling. The mesh lowers a cutoff a little: by up to 1.2 % with 6 cells per half wave of the mode across the guide, by up to 0.3 % with 12. TE10 has one half wave across the width, TE20 has two. So treat a read frequency that close below fc as lying just above it. Near a Lorentz pole use the group index there. At fc itself no record is long enough. Run past the slowest return, counted from the end of the pulse. Then keep doubling the record until the complex result, and separately its derivative, stop changing. Without `ringdown=` that comparison does not depend on the pole fit. If the delay is unknown, two records that agree do not show that the result has settled.
 
-Tracker: #2846, #3765
+Tracker: #2846
 
-### The pre-run echo-delay helper can return a shorter bound than the run judges with.
+### The pre-run echo-delay helper does not cover values traced through a compiled run.
 
-`echo_delay_bound(grid, sim=sim)` rebuilds the bound's inputs from the declaration, while `run()` and `forward()` form them after stamping ports and lumped elements and with their own read bins, smoothing and compiled form; with waveguide or coaxial ports, a lumped port beside a Lorentz medium, smoothing over separate dielectric and magnetic blocks, or a large lumped capacitor, the helper's τ_max was measured up to 3.5 times below the run's; a compiled run on a traced cell-width profile, or over any traced value a shape reads, decides with x64 off which cells a shape covers in float32 where the declaration decides in float64, and can realize other cells (#3426): a Box face near a cell centre, or two mu_r 4 cells at the rim of a Sphere whose radius is traced, which doubled that run's τ_max against the helper's and an eager run's (0.600 against 0.300 ns).
-A record sized from it is refused by the run's own record-end check; passed as `echo_bound=` to a judgement, it can pass a record before the last echo returns.
-A scene with a PEC sheet or wire and any port, lumped RLC element, dispersive medium, or a smoothing shape (not a PEC conductor) whose eps_r is not a positive number, is refused by name; one without them gets a bound at or above every run on the same grid, the smoothing term included. Only a traced material value keeps a run inside that declaration: a `forward()` material override, a design box, a traced cell width, or any traced value a shape reads (a dimension, position, exponent or other parameter) is a run input outside it. With `sim=` the helper is refused inside `jax.jit`.
-What to do: for such scenes size the record from the run's `settling_echo_bound`, and do not pass the helper's bound as `echo_bound=`.
+`echo_delay_bound(grid, sim=sim)` sizes a record from the declaration. Its bound is at or above the one every run of that declaration on the same grid judges with, the smoothing term included. Where a run builds inputs that the declaration does not hold, it is refused by name: a waveguide, coaxial, microstrip or Floquet port, a lumped RLC element, a dispersive medium, an impedance port beside a PEC sheet or wire, or a smoothing shape (not a PEC conductor) whose eps_r is not a positive number. With `sim=` it is refused inside `jax.jit`.
+What stays: only a traced material value keeps a run inside the declaration. A `forward()` material override, a design box, a traced cell width, or any traced value a shape reads (a dimension, position, exponent or other parameter) is a run input outside it. With x64 off a compiled run then decides in float32 which cells a shape covers, and can realize other cells (#3426): a Box face near a cell centre, or two mu_r 4 cells at the rim of a Sphere whose radius is traced, which doubled that run's τ_max against the helper's and an eager run's (0.600 against 0.300 ns).
+What to do: for such a run, and for a refused scene, size the record from the `settling_echo_bound` that the run attaches; a run of a few steps already holds it. Do not pass the helper's bound as `echo_bound=` there.
 
-Tracker: #3418, #3426
+Tracker: #3426
 
 ### A completed forward ring-down value can have a failed lazy report without warning.
 
@@ -1555,34 +1549,6 @@ What to do: do not read a `settling_db` difference between versions or hosts as 
 `settling_witness["error_per_bin"]` beside it, or compare at a longer record. For a gradient at a weakly coupled resonance, pass
 `identification_probes`.
 
-### The `radiated_flux_box` stop ends too early in two kinds of model.
-
-Tracker: #3692, #3694
-
-`run(until_decay=..., radiated_flux_box=...)` stops when the power through the box has fallen to the given share of
-its peak. That share is wrong in two cases:
-
-- On a graded mesh every cell face counts alike, whatever its area. With cells of 0.5, 1 and 2 mm on the three axes, a
-  run that asked for 1e-4 stopped at 1.6e-4.
-- With `precision="mixed"` a strong field can overflow the sum. The share then reads 0 and the run stops at once: a
-  periodic sheet of 9 by 9 cells stopped at step 410, one of 8 by 8 cells at step 720.
-
-In these cases call `run(n_steps=...)` without `until_decay` and `radiated_flux_box`, and repeat the run with 1.5 to 2
-times as many steps to see that the result stays.
-
-### `until_decay` can stop while the energy sits in a lumped inductor or in a dispersive material.
-
-Tracker: #3753
-
-The stop reads the energy of E and H every `decay_check_interval` steps (50) and ends the run after two readings below
-the threshold. Energy that swings between the electric field and the current of a lumped inductor, or the polarization
-current of a Drude or Lorentz material, is absent from E and H at every zero of the voltage. When the time between two
-readings is close to a whole number of half periods, both fall on such zeros, and the run ends with the threshold
-reported as reached. A tank of 1 pF, 0.9 nH and 3 kohm, tuned to such a frequency (5.2 GHz), stopped too early with
-`until_decay=1e-3` in all 24 runs on cells of 3, 2 and 1 mm; in 19 of them 1 % to 44 % of the energy was still there.
-With such elements or materials give a fixed `n_steps`, without `until_decay`, and check the result, and any gradient,
-on a longer record.
-
 ### An open plane-wave scene can run `until_decay` far past its drive end.
 
 Tracker: #1839
@@ -1646,11 +1612,11 @@ Subgridded paths refuse magnetic faces (the `pmc_face` row of
 `tests/contracts/test_distributed_graded_pmc_records.py`).
 Waveguide-port execution also refuses magnetic faces: its aperture mode solver
 implements PEC walls only. The fourth-order stencil refuses them because
-its far neighbors have no magnetic image. Subpixel smoothing refuses a material surface within half
-an adjacent cell of a magnetic face when the smoother would need the
-material's even extension; extending the material at least a cell beyond
-the face is supported. No issue plans these kernels or the smoothing
-extension for 2.0; they stay refusals.
+its far neighbors have no magnetic image. Subpixel smoothing reads a dielectric with its mirror image,
+so it may end on a magnetic face or at any distance from it. A conductor has no such image: its surface
+within half an adjacent cell of the face is refused, and extending it at least a cell beyond the face is
+supported. A sphere, or a cylinder that is round across the face, is refused when its centre lies behind the
+face and the body reaches inside. No issue plans these kernels or the conductor's image; they stay refusals.
 
 ### Separating plane-wave orders on a transverse crop
 

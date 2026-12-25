@@ -158,7 +158,8 @@ def realization_table(prepared) -> RealizationTable:
                     section_bounds = _shape_bounds(section)
                     if section_bounds is not None:
                         axes = tuple(_axis(a.axis, (section_bounds[0][i], section_bounds[1][i]),
-                                           a.bounds_m, a.cell_size_m) if i < 2 else a
+                                           a.bounds_m, a.cell_size_m, entity.axes[i].comparison_bounds_m)
+                                     if i < 2 else a
                                      for i, a in enumerate(axes))
                 try:
                     declared_bounds = tuple(tuple(float(v) for v in side)
@@ -376,8 +377,9 @@ def finish_table(sim, conductors, *, lane, realization_options=None):
     if conductors.refinements:
         object.__setattr__(table, "rows", _refined_rows(table, conductors.refinements, sim).rows)
     from rfx.core.jax_utils import is_tracer
-    record = replace(record, lane=lane,
-                     dt=record.dt if is_tracer(conductors.grid.dt) else float(conductors.grid.dt))
+    from rfx.stepping.step_count import uniform_step_dt
+    dt = uniform_step_dt(conductors.grid, sim._stencil_order)
+    record = replace(record, lane=lane, dt=record.dt if is_tracer(dt) else float(dt))
     if lane == "run_subgridded" and not conductors.refinements and conductors.kernel_context is None:
         record = replace(record, limitations=("refined region not represented",))
     if lane != "coax" and not table_wide(table.rows):
