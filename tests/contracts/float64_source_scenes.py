@@ -84,7 +84,7 @@ def observe():
              'compute_inv_eps_tensor_diag', 'select_occupancy_operator',
              'kottke_inv_eps_from_occupancy', 'uniform_source_table',
              'port_drive_waveform', 'make_msl_port_sources_jm', 'drive_columns',
-             'drive_table', 'run', 'run_until_decay', 'occupancy_from_design',
+             'drive_table', 'prepare_uniform', 'run_until_decay', 'occupancy_from_design',
              'topology_optimize', 'build_cell_table', 'union_at',
              'conformal_fractions_from_table', 'default_conformal_weights'}
     previous = sys.getprofile()
