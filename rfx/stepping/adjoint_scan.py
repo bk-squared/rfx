@@ -6,6 +6,7 @@ from dataclasses import replace
 import jax
 import jax.numpy as jnp
 from rfx._internal._precision import HIGHEST
+from rfx.measurement.dft import compensated_add
 from rfx.measurement.wavelet import _wavelet_basis, _wavelet_coefficients
 from rfx.measurement.adjoint_targets import ntff_target_spectra
 from rfx.stepping.adjoint_monitors import monitor_frequencies, magnetic_wavelet_hook
@@ -20,6 +21,11 @@ def _plane_slice(meta, shape):
     out = [slice(region[0], region[1]), slice(region[2], region[3])]
     out.insert(axis, index)
     return tuple(out)
+
+
+def _add_design_terms(pairs, terms):
+    return tuple(compensated_add(total, correction, term)
+                 for (total, correction), term in zip(pairs, terms, strict=True))
 
 
 def design_adjoint_scan(ctx, initial, xs):
@@ -78,12 +84,12 @@ def design_adjoint_scan(ctx, initial, xs):
     step_base = base if ctx.pad_plan is None else invariants["ctx"]
     nf = len(freqs)
     cdtype = jnp.complex128 if dtype == jnp.float64 else jnp.complex64
-    z = tuple(jnp.zeros((nf,) + a.shape, cdtype) for a in ab[0])
     steps = len(xs[0])
     tail_steps = min(steps, int(np.ceil(1 / (min(freqs_host) * ctx.dt))))
     wavelet_length = min(steps, max(16, steps // 4))
 
     def run(coeffs, targets=None, recording=False):
+        zeros = tuple((jnp.zeros((nf,) + a.shape, cdtype),) * 2 for a in coeffs[0]) if recording else ()
         local = replace(step_base, design_box=base.design_box._replace(ca=coeffs[0], cb=coeffs[1]))
         if targets is not None:
             local = replace(local, drives=None,
@@ -129,18 +135,19 @@ def design_adjoint_scan(ctx, initial, xs):
                 if targets is not None:
                     e = tuple(getattr(state["fdtd"], c)[sl] for c in ("ex", "ey", "ez"))
                 phase = (jnp.exp(-2j*jnp.pi*freqs*(row[0]+1)*ctx.dt)*ctx.dt).astype(cdtype)
-                acc_e = tuple(a + phase[:, None, None, None]*v for a, v in zip(acc_e, e))
+                weight = phase[:, None, None, None]
+                acc_e = _add_design_terms(acc_e, (weight*v for v in e))
                 if targets is None:
-                    acc_h = tuple(a + phase[:, None, None, None]*v for a, v in zip(acc_h, h))
+                    acc_h = _add_design_terms(acc_h, (weight*v for v in h))
             return (state, acc_e, acc_h, peak, last_e, tail), (probes,) if targets is None else None
         start = initial if targets is None else {k: v for k, v in initial.items() if k not in ("dft_planes", "ntff")}
         (last, e, h, peak, last_e, tail), outputs = recorded_scan(
-            step, (start, z, z, jnp.zeros((), dtype), jnp.zeros((), dtype),
-                   jnp.zeros((), dtype)), xs)
+            step, (start, zeros, zeros if targets is None else (),
+                   jnp.zeros((), dtype), jnp.zeros((), dtype), jnp.zeros((), dtype)), xs)
         if targets is None:
             last = {**last, "adjoint_settling": jax.lax.stop_gradient(
                 jnp.where(peak > 0, tail / peak, jnp.nan))}
-        return (last, e, h), outputs
+        return (last, tuple(a for a, _ in e), tuple(a for a, _ in h)), outputs
 
     @jax.custom_vjp
     def scan(coeffs):

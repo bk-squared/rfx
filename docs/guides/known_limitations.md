@@ -1892,13 +1892,18 @@ when working in complex64.
   directly. The simulation drivers do not call these helpers.
 - Eager lumped and wire probe updates and their drive references, `extract_s_matrix`, `extract_s_matrix_wire`,
   `probe_loop` and `UniformSlabPorts.update` use direct sums. See the [support matrix](support_matrix.md).
-- The adjoint scan sums the local design-region E and H terms directly. Compensation on the ordinary monitor
-  planes does not extend to those local sums. The resulting gradient error on long records is unknown.
 
 NTFF time samples already use compensation. The later JAX far-field transform sums spatial blocks.
 The ring-down tail routines reduce saved records offline, with complex128 chunk products on the host.
 Neither operation is a per-step port accumulator. If a passive port appears to return more power than it
 receives, check the power balance before interpreting the result.
+
+The reciprocity adjoint compensates its local E and curl(H) sums. In float32 it still computes phase
+directly from the step index. Plane monitors use a fixed-point phase for concrete frequencies and time
+steps. On a synthetic CPU record at 36,500, 73,000 and 146,000 steps, the largest local spectrum errors
+against a float64 phase and complex128 sum were 5.46e-5, 7.73e-5 and 8.66e-5 of the component peak.
+Using the monitor phase on those same samples gave errors below 1e-7 at each length. These figures
+measure spectra. Check the gradient separately with a longer record.
 
 ## Ring-down completion and the early stop
 
