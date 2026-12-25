@@ -17,7 +17,7 @@ from rfx.model import admit_host_assembly
 from rfx.core.yee import CellComponents
 from rfx.errors import AccuracyWarning, ConfigurationWarning, RfxUnsupported
 
-from rfx.stepping import steps_for_periods
+from rfx.stepping import steps_for_periods, uniform_steps_for_periods
 from rfx.preflight.line_stub import line_stub_admission as _line_stub_admit
 from rfx.api._removed_kwargs import _reject_removed_forward_kwargs
 from rfx.api._forward_result import pack_nu_forward_result
@@ -1505,7 +1505,7 @@ class _ExecuteMixin:
         pec_mask = merge_forward_pec_mask(self, pec_mask, pec_mask_override)
 
         if n_steps is None:
-            n_steps = grid.num_timesteps(num_periods=num_periods)
+            n_steps = uniform_steps_for_periods(grid, self._stencil_order, num_periods)
 
         _fwd_sheet_ctx = _conductors.forward_sheet_context(conductors, pec_mask)
         if _fwd_sheet_ctx is not None and self._boundary == "upml":

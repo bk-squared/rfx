@@ -45,7 +45,7 @@ def check_warning(caught, ports=2):
 def manufactured(monkeypatch):
     import rfx.stepping.uniform_loop as loop
     import rfx.measurement as measurement
-    import rfx.probes.probes as probes
+    import rfx.measurement.flux_weights as flux_weights
     import rfx.boundaries.pec as pec
 
     def run(grid, materials, n_steps, *, waveguide_ports, **kw):
@@ -61,7 +61,8 @@ def manufactured(monkeypatch):
     monkeypatch.setattr(pec, "resolve_wall_faces", lambda *a: ((), ()))
     monkeypatch.setattr(measurement, "grid_flux_monitor", lambda *a, **kw: Record(
         **{k: jnp.zeros(4, complex) for k in ("e1_dft", "e2_dft", "h1_dft", "h2_dft")}))
-    monkeypatch.setattr(probes, "flux_spectrum", lambda mon: mon.e1_dft)
+    monkeypatch.setattr(flux_weights, "scaled_flux", lambda mon: flux_weights.ScaledPower(
+        mon.e1_dft, jnp.zeros(4, int)))
     return [record(), record(7e9)]
 
 
@@ -211,6 +212,7 @@ def test_nonuniform_assemblers(normalize, manufactured, monkeypatch):
     monkeypatch.setattr(facade, "settling_db_from_port_records", lambda *a, **kw: (-60., {}))
     monkeypatch.setattr("rfx.sparams._tail_witness.combine_witness_details", lambda *a: {})
     monkeypatch.setattr(facade, "extract_waveguide_port_waves", lambda cfg, **kw: (jnp.full(4, 2.), cfg.v_ref_t))
+    from rfx.measurement.flux_weights import ScaledPower
     calls = []
 
     def run(*a, **kw):
@@ -224,7 +226,7 @@ def test_nonuniform_assemblers(normalize, manufactured, monkeypatch):
         echo_bound = runner_echo_bound(sim, grid, materials, debye=debye, lorentz=lorentz,
                                        waveguide_ports=cfgs)
         return Record(grid=grid, waveguide_ports=cfgs, settling_echo_bound=echo_bound,
-                      waveguide_port_flux=[jnp.full(4, 4. if ref else 1.)]*2)
+                      waveguide_port_flux=[ScaledPower(jnp.full(4, 4. if ref else 1.), jnp.zeros(4, int))]*2)
 
     monkeypatch.setattr(runner, "run_nonuniform_path", run)
     with warnings.catch_warnings(record=True) as caught:

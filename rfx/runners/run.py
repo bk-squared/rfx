@@ -16,7 +16,7 @@ from rfx.runners._admission import resolve_run_conformal, refuse_tfsf_decay_with
 from rfx.runners._exchange_interval import validate_exchange_interval
 from rfx.runners.nonuniform import bind_solve_call
 from rfx.simulation import SnapshotSpec
-from rfx.stepping import steps_for_periods
+from rfx.stepping.step_count import uniform_step_dt, uniform_steps_for_periods
 
 
 @_declaration_setup_at_trace_time(run=True)
@@ -268,11 +268,11 @@ def run_after_admission(
         return attach_record(_res, geometry_record)
 
     if n_steps is None:
-        n_steps = grid.num_timesteps(num_periods=num_periods)
+        n_steps = uniform_steps_for_periods(grid, self._stencil_order, num_periods)
 
     if until_decay is not None:
         from rfx.measurement import warn_dc_floor
-        warn_dc_floor(self, dt=grid.dt, n_table=decay_max_steps)
+        warn_dc_floor(self, dt=uniform_step_dt(grid, self._stencil_order), n_table=decay_max_steps)
 
     from rfx.runners.uniform import run_uniform
     _field_dtype = self._resolve_field_dtype()

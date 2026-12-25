@@ -27,6 +27,7 @@ import jax.numpy as jnp
 import numpy as np
 
 from rfx._internal._precision import HIGHEST
+from rfx.core.scale import over_power_of_two
 from rfx.core.yee import EPS_0, MU_0
 from rfx.errors import RfxRefusal
 from rfx.grid import C0, Grid
@@ -1013,14 +1014,8 @@ def _in_normal_range(ff: FarFieldResult, xp):
     sum over the angles, can fall below the smallest number of the dtype. A power of two adds no rounding, and the
     factor is a constant of the derivative. A frequency without field stays zero.
     """
-    fields = ff.E_theta, ff.E_phi
-    peak = xp.max(xp.stack([xp.abs(part) for field in fields for part in (field.real, field.imag)]), axis=(0, 2, 3))
-    if xp is jnp:
-        peak = jax.lax.stop_gradient(peak)
-    limits = np.finfo(peak.dtype)
-    exponent = xp.clip(-xp.frexp(peak)[1], limits.minexp, limits.maxexp - 1)
-    scale = xp.ldexp(xp.ones_like(peak), exponent)[:, None, None]
-    return *(field * scale for field in fields), exponent
+    fields, exponent = over_power_of_two(ff.E_theta, ff.E_phi, axis=(1, 2), xp=xp)
+    return *fields, -exponent[:, 0, 0]
 
 
 def directivity(ff: FarFieldResult) -> np.ndarray:

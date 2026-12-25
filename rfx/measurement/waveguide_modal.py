@@ -320,12 +320,9 @@ def extract_waveguide_sparams_overlap(
         step_sign,
     )
 
-    safe_ref = jnp.where(
-        jnp.abs(a_inc_ref) > 0, a_inc_ref, jnp.ones_like(a_inc_ref)
-    )
     warn_power_waves([cfg])
-    s11 = power_wave_ratio(a_out_ref, safe_ref, cfg, cfg)
-    s21 = power_wave_ratio(a_inc_probe, safe_ref, cfg, cfg)
+    s11 = power_wave_ratio(a_out_ref, a_inc_ref, cfg, cfg)
+    s21 = power_wave_ratio(a_inc_probe, a_inc_ref, cfg, cfg)
 
     return s11, s21
 

@@ -52,7 +52,9 @@ for your combination.
 
 `plan_ad_memory(n_steps, available_memory_gb)` estimates the memory of full
 reverse-mode AD and, if that does not fit, picks a checkpointing option that
-does. It does not run FDTD. The model below is tiny; the budget is set to
+does. It does not run FDTD. A Kerr (`chi3`) material keeps 4 to 6 times more per step
+than a linear one unless each step is recomputed, and the estimate counts that.
+The model below is tiny; the budget is set to
 0.1 GB so the planner has to choose checkpointing:
 
 ```python

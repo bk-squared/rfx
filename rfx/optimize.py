@@ -25,7 +25,7 @@ if TYPE_CHECKING:
     from rfx.api import Simulation
 
 from rfx.errors import AccuracyWarning, ConfigurationWarning
-from rfx.stepping.step_count import steps_for_periods
+from rfx.stepping.step_count import steps_for_periods, uniform_steps_for_periods
 from rfx._internal._precision import resolve_field_dtype
 from rfx._traced_refusal import TracedStructureRefusal
 from rfx._traced_inputs import NotJudgedTraced
@@ -99,18 +99,27 @@ def _value_and_grad_with_fallback(fn: Callable, jit: bool, caller: str):
     return _jit_with_fallback(jax.value_and_grad(fn), jit, caller)
 
 
-def _jit_with_fallback(eager: Callable, jit: bool, caller: str):
+@dataclass
+class _TraceFallback:
+    """One host-read decision for gradient and endpoint evaluations."""
+    use_eager: bool = False
+
+
+def _jit_with_fallback(eager: Callable, jit: bool, caller: str, *, fallback=None):
     """Use the same first-call host-read fallback for either AD transform."""
     if not jit:
         return eager
+    if fallback is None:
+        fallback = _TraceFallback()
     compiled = jax.jit(eager)
     first_call = True
-    active = compiled
 
     def evaluate(*args, **kwargs):
-        nonlocal first_call, active
+        nonlocal first_call
+        if fallback.use_eager:
+            return eager(*args, **kwargs)
         if not first_call:
-            return active(*args, **kwargs)
+            return compiled(*args, **kwargs)
         first_call = False
         try:
             return compiled(*args, **kwargs)
@@ -120,7 +129,7 @@ def _jit_with_fallback(eager: Callable, jit: bool, caller: str):
                 jax.errors.TracerArrayConversionError,
                 jax.errors.TracerBoolConversionError,
                 jax.errors.TracerIntegerConversionError) as exc:
-            active = eager
+            fallback.use_eager = True
             warnings.warn(
                 f"{caller}: {type(exc).__name__}: {str(exc).splitlines()[0]}; "
                 "the objective reads a traced value on the host; "
@@ -327,16 +336,20 @@ def _adam_multistart(
     Raises
     ------
     RuntimeError
-        Only for MULTI-start (``len(latent_inits) > 1``) when EVERY start
-        produced a non-finite loss at every iterate — fail-closed rather
-        than returning a NaN optimum.  A single start preserves the legacy
+        Only for multiple starts when no eligible design has finite loss.
+        A single start preserves the legacy
         fail-soft contract (warn + return the last finite design).
     """
     if step_clamp is not None and step_clamp <= 0:
         raise ValueError(f"optimize: step_clamp must be > 0, got {step_clamp}")
 
+    fallback = _TraceFallback()
+    endpoint = None
+    if len(latent_inits) > 1 and not best_iterate:
+        endpoint = _jit_with_fallback(cost_fn, jit, "optimize", fallback=fallback)
     cost_fn = _PreparedScalarObjective(
-        cost_fn, _value_and_grad_with_fallback(cost_fn, jit, "optimize"),
+        cost_fn, _jit_with_fallback(jax.value_and_grad(cost_fn), jit, "optimize",
+                                   fallback=fallback),
     )
 
     def _run_one(init_lat):
@@ -351,6 +364,9 @@ def _adam_multistart(
                 best_i = int(np.argmin(np.asarray(loss_history)))
                 ret_latent = latents[best_i]
                 score = loss_history[best_i]
+            elif endpoint is not None:
+                ret_latent = latent
+                score = float(endpoint(latent)) if bool(jnp.all(jnp.isfinite(latent))) else None
             else:
                 ret_latent = latent
                 score = loss_history[-1]
@@ -378,6 +394,8 @@ def _adam_multistart(
     if len(latent_inits) == 1:
         lh, rl, _sc = results[0]
         return rl, lh, all_histories, 0
+    if any(all_histories):
+        raise RuntimeError("optimize multi-start: no finite final design and loss.")
     raise RuntimeError(
         f"optimize multi-start: all {len(latent_inits)} starts produced a "
         "non-finite loss at every iterate; no usable optimum."
@@ -472,9 +490,9 @@ def optimize(
         ``n_starts=1`` is byte-identical to before this parameter existed);
         starts 1..N-1 draw i.i.d. standard-normal latents from ``seed``.
         The best restart by final loss (or best-visited loss when
-        ``best_iterate=True``) is returned.  Promoted from the MSL
-        open-stub multimodal example; the surface must be
-        multimodal for extra starts to help.
+        ``best_iterate=True``) is returned. With multiple starts, scoring
+        final designs adds one forward per eligible start and can compile
+        a separate value-only function. Scores stay out of loss_history.
     best_iterate : bool
         If True, return the lowest-loss iterate visited during the run
         rather than the final iterate (default False = final iterate =
@@ -554,7 +572,7 @@ def optimize(
         _opt_wires: list = []
         base_materials, _, _, base_pec_mask, _, _, _ = sim._assemble_materials(
             grid, pec_sheets=_opt_sheets, pec_wires=_opt_wires)
-        _n_steps_auto = grid.num_timesteps(num_periods=num_periods)
+        _n_steps_auto = uniform_steps_for_periods(grid, sim._stencil_order, num_periods)
 
     pads_lo = (grid.pad_x_lo, grid.pad_y_lo, grid.pad_z_lo)
     pads_hi = (grid.pad_x_hi, grid.pad_y_hi, grid.pad_z_hi)

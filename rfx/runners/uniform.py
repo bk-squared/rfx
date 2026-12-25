@@ -183,6 +183,8 @@ def run_uniform(
                                     conformal_weights=conformal_weights)
 
     from rfx.sources.port_drive import PortSourceQueue
+    from rfx.stepping.step_count import uniform_drive_grid
+    drive_grid = uniform_drive_grid(grid, sim._stencil_order)
     sources = PortSourceQueue(preparation=preparation)
     mag_sources = []
     probes = []
@@ -208,7 +210,7 @@ def run_uniform(
 
         refuse_terminal_source_preparation(sim, "TF/SF source preparation")
         tfsf = tfsf_from_declaration(
-            sim._tfsf, grid, sim._freq_max, n_steps=n_steps,
+            sim._tfsf, drive_grid, sim._freq_max, n_steps=n_steps,
             line_steps=decay_max_steps if until_decay is not None else n_steps,
         dtype=resolve_coefficient_dtype(sim._precision))
         from rfx.boundaries.tfsf import boundary_flags as tfsf_boundary_flags
@@ -226,7 +228,7 @@ def run_uniform(
     conductors = stepped_conductors(conductors, conformal_operands=conformal_weights)
     from rfx.model.coax_port import assemble_coax_port
     materials, conductors, _ = assemble_coax_port(
-        sim, grid, materials, conductors, sources, mag_sources, n_steps=sizing_n)
+        sim, drive_grid, materials, conductors, sources, mag_sources, n_steps=sizing_n)
     pec_mask = conductors.pec_cells
     pec_edge_masks = conductors.pec_edges
     from rfx.measurement.port_s_contract import passive_record_diagnostic
@@ -256,7 +258,7 @@ def run_uniform(
     for _port_index, pe in enumerate(sim._ports):
         if pe.is_soft_source:
             from rfx.sources.port_drive import defer_soft_source
-            defer_soft_source(sources, grid, pe, sizing_n, field_dtype=field_dtype)
+            defer_soft_source(sources, drive_grid, pe, sizing_n, field_dtype=field_dtype)
             if pe.amplitude_kind != "field":
                 from rfx._internal._grid_metric import field_index as _field_index
                 frozen_drive_requests.append((
@@ -291,7 +293,7 @@ def run_uniform(
                    if preparation is not None else {}))
             if pe.excite:
                 sources.defer(_simulation.make_wire_port_sources,
-                    grid, wp, n_steps=sizing_n,
+                    drive_grid, wp, n_steps=sizing_n,
                     pec_edge_masks=pec_edge_masks)
                 frozen_drive_requests.append((
                     f"Wire port _ports[{_port_index}]", pe.position, pe.component,
@@ -307,7 +309,7 @@ def run_uniform(
                 **({"_terminal_preparation": preparation, "_terminal_owner": f"port[{_port_index}]"}
                    if preparation is not None else {}))
             if pe.excite:
-                sources.defer(_simulation.make_port_source, grid, lp, n_steps=sizing_n)
+                sources.defer(_simulation.make_port_source, drive_grid, lp, n_steps=sizing_n)
                 frozen_drive_requests.append((
                     f"Lumped port _ports[{_port_index}]", pe.position, pe.component,
                     tuple(lp._drive_stamps)))
@@ -411,13 +413,13 @@ def run_uniform(
                     f"msl_port[{_msl_port_index}]", pe.position, "ez",
                     tuple(mp._drive_stamps)))
                 if eigenmode_data is not None:
-                    sources.defer(deferred_msl_sources_jm, grid, mp,
+                    sources.defer(deferred_msl_sources_jm, drive_grid, mp,
                                   n_steps=sizing_n, eigenmode_data=eigenmode_data,
                                   magnetic_sources=mag_sources,
                                   dtype=resolve_coefficient_dtype(sim._precision))
                 else:
                     sources.defer(make_msl_port_sources,
-                        grid, mp, n_steps=sizing_n,
+                        drive_grid, mp, n_steps=sizing_n,
                         mode_profile=mode_profile, dtype=resolve_coefficient_dtype(sim._precision))
             conductors = clear_conductor_edges(
                 conductors, list(_msl_yz_cells(grid, mp)),
@@ -444,7 +446,7 @@ def run_uniform(
         for pe in sim._waveguide_ports:
             freqs_arr = resolve_waveguide_port_freqs(sim, pe)
             refuse_terminal_source_preparation(sim, "waveguide source preparation")
-            waveguide_ports.append(sim._build_waveguide_port_config(pe, grid, freqs_arr, sizing_n))
+            waveguide_ports.append(sim._build_waveguide_port_config(pe, drive_grid, freqs_arr, sizing_n))
 
     if sim._tfsf is not None:
         if not sim._tfsf.closed_box:
@@ -496,7 +498,7 @@ def run_uniform(
 
         from rfx.floquet import floquet_port_source
         refuse_terminal_source_preparation(sim, "Floquet source preparation")
-        sources.append(floquet_port_source(grid, fpe, sim._freq_max, sim._domain, sizing_n, dtype=resolve_coefficient_dtype(sim._precision))[1])
+        sources.append(floquet_port_source(drive_grid, fpe, sim._freq_max, sim._domain, sizing_n, dtype=resolve_coefficient_dtype(sim._precision))[1])
 
     from rfx.model.materials import with_components
     from rfx.geometry.rasterize_grid import unpadded_high_walls
@@ -535,7 +537,7 @@ def run_uniform(
     rlc_metas = None
     if sim._lumped_rlc:
         _rlc_periodic = _simulation.resolve_periodic(grid, periodic)
-        rlc_metas = [build_rlc_meta(grid, spec, drive_materials(materials, sim, grid, sheet_ctx),
+        rlc_metas = [build_rlc_meta(drive_grid, spec, drive_materials(materials, sim, grid, sheet_ctx),
                                     periodic=_rlc_periodic)
                      for spec in sim._lumped_rlc]
         from rfx.lumped import refuse_stacked_solved_elements
@@ -611,7 +613,7 @@ def run_uniform(
     if until_decay is not None:
         from rfx.measurement.decay import advisory_inputs
         from rfx.measurement.record_end import drive_end
-        n_end = (drive_end(grid, decay_max_steps, sources=sources, mag_sources=mag_sources,
+        n_end = (drive_end(drive_grid, decay_max_steps, sources=sources, mag_sources=mag_sources,
                            tfsf=tfsf, waveguide_ports=waveguide_ports)
                  if until_decay > 0 else None)
         sim_result = prepared_step.advance(stepping_product, _simulation.run_until_decay,
@@ -619,7 +621,7 @@ def run_uniform(
             decay_by=until_decay,
             echo_bound=echo_bound,
             n_end=n_end,
-            advisory=advisory_inputs(sim, dt=grid.dt, n_table=decay_max_steps),
+            advisory=advisory_inputs(sim, dt=drive_grid.dt, n_table=decay_max_steps),
             check_interval=decay_check_interval,
             min_steps=decay_min_steps,
             max_steps=decay_max_steps,

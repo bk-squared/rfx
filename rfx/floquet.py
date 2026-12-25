@@ -31,11 +31,11 @@ import math
 from dataclasses import dataclass
 from typing import NamedTuple
 
-from jax import lax
 import jax.numpy as jnp
 import numpy as np
 
 from rfx.grid import C0
+from rfx.core.scale import wave_ratio
 from rfx.core.yee import FDTDState, EPS_0, MU_0
 
 
@@ -124,24 +124,6 @@ def _specular_te_waves(acc, theta_deg):
     return a_te, b_te
 
 
-def _floquet_ratio(numerator, forward):
-    """Divide each modal pair in common units, isolating undefined bins."""
-    valid = (jnp.isfinite(numerator) & jnp.isfinite(forward)
-             & ((forward.real != 0) | (forward.imag != 0)))
-    n = jnp.where(valid, numerator, 0)
-    d = jnp.where(valid, forward, 1)
-    scale = lax.stop_gradient(jnp.maximum(jnp.abs(d.real), jnp.abs(d.imag)))
-
-    def scaled(z):
-        if jnp.iscomplexobj(z):
-            return lax.complex(z.real / scale, z.imag / scale)
-        return z / scale
-
-    ratio = scaled(n) / scaled(d)
-    missing = complex(np.nan, np.nan) if jnp.iscomplexobj(ratio) else np.nan
-    return jnp.where(valid, ratio, missing)
-
-
 def extract_floquet_modes(
     acc: FloquetDFTAccumulator,
     dx: float,
@@ -193,7 +175,7 @@ def extract_floquet_modes(
 
     a_te, b_te = _specular_te_waves(acc, theta_deg)
     modes_list = [(0, 0)]
-    S_00 = _floquet_ratio(b_te, a_te)
+    S_00 = wave_ratio(b_te, a_te, missing=np.nan)
 
     result = {
         'S': S_00[None, :],
@@ -361,7 +343,7 @@ def compute_floquet_s_params(
     if acc_trans is not None:
         incident, _ = _specular_te_waves(acc_inc, theta_deg)
         transmitted, _ = _specular_te_waves(acc_trans, theta_deg)
-        result['S21'] = _floquet_ratio(transmitted, incident)
+        result['S21'] = wave_ratio(transmitted, incident, missing=np.nan)
 
     result['tail_status'] = 'cannot judge'
     result['tail_reason'] = FLOQUET_TAIL_REASON

@@ -47,6 +47,7 @@ from pathlib import Path
 
 import numpy as np
 
+from rfx.core.scale import working
 from rfx.measurement.phasors import exp_j
 
 _MAX_PAIRS_PER_LINE = 4
@@ -784,7 +785,7 @@ def network_quality_metrics(
     host-side diagnostics for reports and interop gates; they do not alter any
     solver path.
     """
-    s = np.asarray(s_params)
+    s, = working(s_params, xp=np)
     if s.ndim != 3 or s.shape[0] != s.shape[1]:
         raise ValueError("s_params must have shape (n_ports, n_ports, n_freqs)")
 

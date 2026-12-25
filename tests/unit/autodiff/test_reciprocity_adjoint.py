@@ -419,12 +419,19 @@ def test_adjoint_settling(precision, steps, record_property):
                 design_eps_override=e, n_steps=steps, gradient="adjoint",
                 skip_preflight=True)
             return jnp.sum(jnp.abs(result.dft_planes["out"].accumulator)**2), result.adjoint_settling
-        (_, witness), grad = jax.jit(jax.value_and_grad(measure, has_aux=True))(eps)
+        gradient = jax.jit(jax.value_and_grad(measure, has_aux=True))
+        witness = jax.jit(measure)(eps)[1]
         record_property("measurement", f"SETTLING {precision=} {steps=} ratio={float(witness):.17g}")
-        np.testing.assert_array_equal(jax.jit(measure)(eps)[1], witness)
         assert witness.shape == ()
-        assert np.all(np.isfinite(grad))
-        assert witness < 1e-5 if steps == STEPS else witness > 1e-1
+        if steps == STEPS:
+            (_, same), grad = gradient(eps)
+            np.testing.assert_array_equal(same, witness)
+            assert np.all(np.isfinite(grad))
+            assert witness < 1e-5
+        else:
+            assert witness > 1e-1
+            with pytest.raises(jax.errors.JaxRuntimeError, match="target spectrum"):
+                jax.block_until_ready(gradient(eps))
 
 
 def test_clearing_drives_suppresses_electric_and_magnetic_sources(monkeypatch):

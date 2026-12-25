@@ -421,12 +421,58 @@ def test_cut_cube_across_periodic_seam_matches_interior(axis):
     grid = RectGrid(shape=(6, 6, 6))
     grid.periodic_axes = "xyz"[axis]
     areas = [np.ones(grid.shape) for _ in range(3)]
-    areas[(axis + 1) % 3][2, 2, 2] = .22
+    gap = [2, 2, 2]
+    gap[(axis + 1) % 3] = slice(None)
+    areas[(axis + 1) % 3][tuple(gap)] = .4
     original = [np.ones(grid.shape) for _ in range(3)]
     lengths = sc_clamp(original, areas)
     moved = [np.roll(a, 3, axis=axis) for a in lengths]
     limit_cut_cells(lengths, areas, grid)
     limit_cut_cells(moved, [np.roll(a, 3, axis=axis) for a in areas], grid)
-    assert 0 < lengths[axis][2, 2, 2] < .44
+    assert 0 < lengths[axis][2, 2, 2] < .7
     for a, b in zip(lengths, moved):
         np.testing.assert_allclose(np.roll(a, 3, axis=axis), b, rtol=1e-12, atol=0)
+
+
+@pytest.mark.parametrize("mode", ["2d_tez", "3d"])
+@pytest.mark.parametrize("part", [.3, .6, .7, .9])
+def test_single_block_keeps_sc_weights_and_a_stable_step(mode, part):
+    """The curl of a block that ends inside a cell stays below the empty lattice's, so nothing is limited."""
+    from scipy.sparse import coo_matrix
+    from scipy.sparse.linalg import svds
+
+    from rfx.geometry.cell_table import build_cell_table
+
+    mm, plane = 1e-3, mode == "2d_tez"
+    sim = Simulation(domain=(9 * mm,) * 3, dx=mm, freq_max=15e9, boundary="pec",
+                     snap="declared", mode=mode)
+    end = (3 + part) * mm
+    block = Box((3 * mm, 3 * mm, -mm if plane else 3 * mm), (3 * mm + end, 3 * mm + end, mm if plane else 3 * mm + end))
+    sim.add(block, material="pec")
+    grid = sim.freeze_mesh()
+    table = build_cell_table(grid, [block])
+    lengths, areas = (tuple(a[table.sc_lattice_slice] for a in arrays)
+                      for arrays in (table.lengths, table.areas))
+    clamped = [a[table.sc_physical_slice] for a in sc_clamp(lengths, areas)]
+    faces = [a[table.sc_physical_slice] for a in areas]
+    actual, _ = compute_conformal_fractions(grid, [block], field_dtype=np.float32)
+    assert any(np.any((a > 0) & (a < 1)) for a in faces)
+    for weight, old in zip(actual, clamped):
+        np.testing.assert_array_equal(weight, old.astype(np.float32))
+
+    shape = faces[0].shape
+    index = np.arange(np.prod(shape)).reshape(shape)
+    rows, columns, values = [], [], []
+    for normal in ((2,) if plane else (0, 1, 2)):
+        u, v = (normal + 1) % 3, (normal + 2) % 3
+        for site in np.argwhere(faces[normal] > 0):
+            for axis, shift, sign in ((u, None, 1), (u, v, -1), (v, None, -1), (v, u, 1)):
+                edge = site.copy()
+                if shift is not None:
+                    edge[shift] += 1
+                if np.all(edge < shape):
+                    rows.append(normal * index.size + index[tuple(site)])
+                    columns.append(axis * index.size + index[tuple(edge)])
+                    values.append(sign * np.sqrt(clamped[axis][tuple(edge)] / faces[normal][tuple(site)]))
+    curl = coo_matrix((values, (rows, columns)), shape=(3 * index.size,) * 2).tocsr()
+    assert svds(curl, k=1, return_singular_vectors=False)[0] ** 2 < (8 if plane else 12)

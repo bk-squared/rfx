@@ -15,6 +15,7 @@ import jax
 import jax.numpy as jnp
 
 from rfx.core.dft_utils import dft_window_weight as _dft_window_weight
+from rfx.core.scale import wave_ratio
 from rfx.measurement.dft import phase as _dft_phase, accumulate as _accumulate, compensated_add
 from rfx.measurement.plan import field_channel
 from rfx.grid import Grid
@@ -510,15 +511,13 @@ def driven_port_reflection(v, i, z0):
 
     ``v`` is the port's gap voltage in the sense the driven circuit law
     uses — for a wire port the whole-gap line integral, for a
-    one-cell lumped port the single cell, which IS its whole gap.  The
-    safe denominator returns 0 rather than NaN where the wave vanishes.
+    one-cell lumped port the single cell, which IS its whole gap.  Where
+    the incident wave is exactly zero the result is 0 rather than NaN.
 
     This is the one spelling of the driven diagonal; the lumped and wire
     lanes were two verbatim copies of it.
     """
-    denom = v + z0 * i
-    safe_denom = jnp.where(jnp.abs(denom) > 0, denom, jnp.ones_like(denom))
-    return (v - z0 * i) / safe_denom
+    return wave_ratio(v - z0 * i, v + z0 * i)
 
 
 def extract_s11(probe: SParamProbe, z0: float = 50.0) -> jnp.ndarray:
@@ -1438,18 +1437,18 @@ def decompose_wire_s_matrix(v, i, z0, port_cell_counts, v_port=None,
     S = jnp.zeros((n_ports, n_ports, n_freqs), dtype=jnp.result_type(v, i, jnp.complex64))
     for j in range(n_ports):
         z0_j = z0[j]
-        safe_i = jnp.where(
-            jnp.abs(i[j, j]) > 0,
-            i[j, j],
-            jnp.ones_like(i[j, j]) * 1e-30,
-        )
-        if v_port is None:
-            z_in_j = -v_ref[j, j] / safe_i
-        else:
-            z_in_j = v_port[j, j] / safe_i
         for ri in range(n_ports):
             z0_i = z0[ri]
-            if ri == j:
+            if ri == j and v_port is not None:
+                S = S.at[ri, j, :].set(
+                    driven_port_reflection(v_port[j, j], i[j, j], z0_i).astype(S.dtype))
+            elif ri == j:
+                safe_i = jnp.where(
+                    jnp.abs(i[j, j]) > 0,
+                    i[j, j],
+                    jnp.ones_like(i[j, j]) * 1e-30,
+                )
+                z_in_j = -v_ref[j, j] / safe_i
                 S = S.at[ri, j, :].set(
                     ((z_in_j - z0_i) / (z_in_j + z0_i)).astype(S.dtype))
             elif v_port is not None:
@@ -1457,8 +1456,7 @@ def decompose_wire_s_matrix(v, i, z0, port_cell_counts, v_port=None,
                     2.0 * jnp.sqrt(z0_i))
                 a_j = (v_port[j, j] + z0_j * i[j, j]) / (
                     2.0 * jnp.sqrt(z0_j))
-                safe_a = jnp.where(jnp.abs(a_j) > 0, a_j, jnp.ones_like(a_j))
-                S = S.at[ri, j, :].set((b_i / safe_a).astype(S.dtype))
+                S = S.at[ri, j, :].set(wave_ratio(b_i, a_j).astype(S.dtype))
             else:
                 n_cells_i = max(int(port_cell_counts[ri]), 1)
                 z0_cell_i = z0_i / n_cells_i
@@ -1468,8 +1466,7 @@ def decompose_wire_s_matrix(v, i, z0, port_cell_counts, v_port=None,
                 z0_cell_j = z0_j / n_cells_j
                 a_j = (-v_ref[j, j] + z0_cell_j * i[j, j]) / (
                     2.0 * jnp.sqrt(z0_cell_j))
-                safe_a = jnp.where(jnp.abs(a_j) > 0, a_j, jnp.ones_like(a_j))
-                S = S.at[ri, j, :].set((b_i / safe_a).astype(S.dtype))
+                S = S.at[ri, j, :].set(wave_ratio(b_i, a_j).astype(S.dtype))
     return S
 
 
@@ -1684,9 +1681,7 @@ def extract_s11_normalised(probe: SParamProbe, z0: float = 50.0) -> jnp.ndarray:
     s11 : (n_freqs,) complex array
     """
     v_ref = 2.0 * probe.v_inc_dft
-    safe_ref = jnp.where(jnp.abs(v_ref) > 0.0, v_ref, jnp.ones_like(v_ref))
-    s11 = -(probe.v_dft + z0 * probe.i_dft) / safe_ref
-    return s11
+    return wave_ratio(-(probe.v_dft + z0 * probe.i_dft), v_ref)
 
 
 def extract_s_matrix_wire(

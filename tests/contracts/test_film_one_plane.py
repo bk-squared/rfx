@@ -424,8 +424,8 @@ SIGMA_READS = {
     ('rfx/topology.py', 'topology_optimize.forward', 'fields'): (1, 'TopologyMaterialFields from density_to_material_fields; definition and producer in this file'),
     ('rfx/visualize.py', 'plot_geometry_2d_slice', '_geo_mats'): (1, 'threshold / conductor overlay'),
     ('rfx/vmap_sweep.py', '_apply_batched_thin_conductors._one', 'mats'): (1, 'passing on: folded sigma returned per batch'),
-    ('rfx/vmap_sweep.py', '_build_batched_materials', 'base_materials'): (1, 'slicing/passing on; global non-zero mask and batch replacement'),
-    ('rfx/vmap_sweep.py', '_build_batched_materials', 'pre_materials'): (1, 'slicing/passing on; global non-zero mask and batch replacement'),
+    ('rfx/vmap_sweep.py', '_sweep_targets', 'mat'): (1, 'declared conductivity for vacuum and PEC classification'),
+    ('rfx/vmap_sweep.py', '_build_batched_materials', 'pre_materials'): (1, 'batch replacement on volume cells before film application'),
     ('rfx/vmap_sweep.py', 'vmap_material_sweep', 'batched_materials'): (2, 'slicing/passing on: batch slice / batched scan argument'),
 }
 

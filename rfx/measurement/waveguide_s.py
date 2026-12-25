@@ -455,11 +455,10 @@ def _extract_waveguide_sparams(
         )
     a_ref, b_ref = _shift_modal_waves(a_ref, b_ref, beta, ref_shift, step_sign)
     a_probe, b_probe = _shift_modal_waves(a_probe, b_probe, beta, probe_shift, step_sign)
-    safe_ref = jnp.where(jnp.abs(a_ref) > 0, a_ref, jnp.ones_like(a_ref))
     if warn_cutoff:
         warn_power_waves([cfg])
-    s11 = power_wave_ratio(b_ref, safe_ref, cfg, cfg)
-    s21 = power_wave_ratio(a_probe, safe_ref, cfg, cfg)
+    s11 = power_wave_ratio(b_ref, a_ref, cfg, cfg)
+    s21 = power_wave_ratio(a_probe, a_ref, cfg, cfg)
     return s11, s21
 
 
@@ -483,8 +482,7 @@ def extract_waveguide_s11(cfg: WaveguidePortConfig,
     """Extract S11 from backward/forward modal amplitudes with optional de-embedding."""
     a_ref, b_ref = extract_waveguide_port_waves(cfg, ref_shift=ref_shift)
     warn_power_waves([cfg])
-    safe_ref = jnp.where(jnp.abs(a_ref) > 0, a_ref, jnp.ones_like(a_ref))
-    return power_wave_ratio(b_ref, safe_ref, cfg, cfg)
+    return power_wave_ratio(b_ref, a_ref, cfg, cfg)
 
 
 def extract_waveguide_port_waves(
@@ -533,7 +531,6 @@ def extract_waveguide_s_column(configs, drive_idx, ref_shifts):
         configs[drive_idx],
         ref_shift=ref_shifts[drive_idx],
     )
-    safe_a = jnp.where(jnp.abs(a_drive) > 0, a_drive, jnp.ones_like(a_drive))
     col_slices: list[jnp.ndarray] = []
     for recv_idx, cfg in enumerate(configs):
         _a_recv, b_recv = _s_matrix_port_waves(
@@ -542,7 +539,7 @@ def extract_waveguide_s_column(configs, drive_idx, ref_shifts):
         )
         drive_cfg = configs[drive_idx]
         defined = power_wave_pair(cfg, drive_cfg)
-        ratio = finite_wave_ratio(b_recv, safe_a, defined)
+        ratio = finite_wave_ratio(b_recv, a_drive, defined)
         if cfg.medium != drive_cfg.medium:
             zi = _compute_mode_impedance(cfg.freqs, cfg.f_cutoff, cfg.mode_type,
                                          medium=cfg.medium, dt=cfg.dt, dx=cfg.dx)
@@ -800,7 +797,7 @@ def extract_waveguide_s_matrix_flux(
         raise ValueError("ref_shifts must match the number of waveguide ports when provided")
 
     from rfx.stepping.uniform_loop import run as run_simulation
-    from rfx.probes.probes import flux_spectrum
+    from rfx.measurement.flux_weights import scaled_flux
     from rfx.measurement import grid_flux_monitor
 
     _AXIS_IDX = {"x": 0, "y": 1, "z": 2}
@@ -890,9 +887,7 @@ def extract_waveguide_s_matrix_flux(
         if len(ref_final_cfgs) != n_ports:
             raise RuntimeError("waveguide S-matrix extraction expected one final config per port")
 
-        F_ref_drive = flux_spectrum(ref_final_mons[drive_idx])
-        P_inc = jnp.abs(F_ref_drive)
-        safe_P_inc = jnp.where(P_inc > 1e-60, P_inc, jnp.ones_like(P_inc))
+        P_inc = scaled_flux(ref_final_mons[drive_idx])
 
         a_inc_ref, _ = _s_matrix_port_waves(
             ref_final_cfgs[drive_idx], ref_shift=ref_shifts[drive_idx]
@@ -940,24 +935,20 @@ def extract_waveguide_s_matrix_flux(
                 from rfx.sparams._tail_witness import combine_witness_details
                 settling_details.append(combine_witness_details(_detail_dev, _detail_ref))
 
-        F_dev_drive = flux_spectrum(dev_final_mons[drive_idx])
-
         col_entries = []
         for recv_idx, dev_cfg in enumerate(dev_final_cfgs):
             _, b_recv_dev = _s_matrix_port_waves(
                 dev_cfg, ref_shift=ref_shifts[recv_idx]
             )
-            safe_a = jnp.where(jnp.abs(a_inc_ref) > 1e-60, a_inc_ref, jnp.ones_like(a_inc_ref))
             defined = power_wave_pair(dev_cfg, ref_final_cfgs[drive_idx])
-            ratio = finite_wave_ratio(b_recv_dev, safe_a, defined)
+            ratio = finite_wave_ratio(b_recv_dev, a_inc_ref, defined)
             ratio_ok = jnp.abs(ratio) > 0.0
             phase = jnp.angle(jnp.where(ratio_ok, ratio, jnp.ones_like(ratio)))
 
+            P_num = scaled_flux(dev_final_mons[recv_idx])
             if recv_idx == drive_idx:
-                P_num = jnp.abs(F_ref_drive - F_dev_drive)
-            else:
-                P_num = jnp.abs(flux_spectrum(dev_final_mons[recv_idx]))
-            p_ratio = finite_wave_ratio(P_num, safe_P_inc, defined)
+                P_num = P_inc.minus(P_num)
+            p_ratio = P_num.over(P_inc, defined)
             p_ok = p_ratio > 0.0
             mag = jnp.where(
                 p_ok, jnp.sqrt(jnp.where(p_ok, p_ratio, jnp.ones_like(p_ratio))), 0.0
@@ -974,7 +965,7 @@ def extract_waveguide_s_matrix_flux(
 
 
 def assemble_normalized_waveguide_column(
-    b_dev, b_ref, a_inc_ref, drive_idx, *, port_cfgs, diagonal_floor, transmission_floor, xp,
+    b_dev, b_ref, a_inc_ref, drive_idx, *, port_cfgs, xp,
 ):
     """Assemble one column at the declared planes using reference incidence.
 
@@ -982,16 +973,10 @@ def assemble_normalized_waveguide_column(
     outgoing reference wave is subtracted; both ratios use its incident wave.
     ``xp`` supplies NumPy-compatible operations without host conversion.
     """
-    safe_diagonal = xp.where(
-        xp.abs(a_inc_ref) > diagonal_floor, a_inc_ref, xp.ones_like(a_inc_ref),
-    )
-    safe_transmission = xp.where(
-        xp.abs(a_inc_ref) > transmission_floor, a_inc_ref, xp.ones_like(a_inc_ref),
-    )
     return xp.stack([
         power_wave_ratio(
             b_dev[i] - b_ref[i] if i == drive_idx else b_dev[i],
-            safe_diagonal if i == drive_idx else safe_transmission,
+            a_inc_ref,
             port_cfgs[i], port_cfgs[drive_idx], xp=xp,
         )
         for i in range(len(b_dev))
@@ -1231,7 +1216,7 @@ def extract_waveguide_s_params_normalized(
             b_out_dev.append(np.array(b_recv_dev))
         s_matrix[:, drive_idx, :] = assemble_normalized_waveguide_column(
             b_out_dev, b_out_ref, a_inc_ref_np, drive_idx,
-            port_cfgs=dev_final_cfgs, diagonal_floor=1e-30, transmission_floor=1e-30, xp=np,
+            port_cfgs=dev_final_cfgs, xp=np,
         )
 
     if return_settling:
@@ -1378,7 +1363,6 @@ def extract_multimode_s_matrix(
             final_cfgs[drive_flat_idx],
             ref_shift=flat_ref_shifts[drive_flat_idx],
         )
-        safe_a = jnp.where(jnp.abs(a_drive) > 0, a_drive, jnp.ones_like(a_drive))
 
         for recv_idx, cfg in enumerate(final_cfgs):
             _, b_recv = _s_matrix_port_waves(
@@ -1386,7 +1370,7 @@ def extract_multimode_s_matrix(
                 ref_shift=flat_ref_shifts[recv_idx],
             )
             s_matrix[recv_idx, drive_flat_idx, :] = np.array(power_wave_ratio(
-                b_recv, safe_a, cfg, final_cfgs[drive_flat_idx],
+                b_recv, a_drive, cfg, final_cfgs[drive_flat_idx],
             ))
 
     return commit_like(jnp.asarray(s_matrix), port_mode_cfgs), mode_map
@@ -1406,8 +1390,8 @@ def _modal_net_power(cfg: WaveguidePortConfig) -> np.ndarray:
     ``normalize=True`` cross-mode normalization. Sign follows the port's
     recorded V/I convention; callers use magnitudes / signed differences.
     """
-    v_dft = np.array(_rect_dft(cfg.v_ref_t, cfg.freqs, cfg.dt, cfg.n_steps_recorded))
-    i_dft = np.array(_rect_dft(cfg.i_ref_t, cfg.freqs, cfg.dt, cfg.n_steps_recorded, 'H'))
+    v_dft = np.array(_rect_dft(cfg.v_ref_t, cfg.freqs, cfg.dt, cfg.n_steps_recorded), dtype=np.complex128)
+    i_dft = np.array(_rect_dft(cfg.i_ref_t, cfg.freqs, cfg.dt, cfg.n_steps_recorded, 'H'), dtype=np.complex128)
     return 0.5 * np.real(v_dft * np.conj(i_dft))
 
 
@@ -1558,13 +1542,11 @@ def extract_multimode_s_matrix_flux(
 
         F_ref = [_modal_net_power(cfg) for cfg in ref_final_cfgs]
         P_inc = np.abs(F_ref[drive_flat_idx])
-        safe_P_inc = np.where(P_inc > 1e-60, P_inc, np.ones_like(P_inc))
         a_inc_ref, _ = _s_matrix_port_waves(
             ref_final_cfgs[drive_flat_idx],
             ref_shift=flat_ref_shifts[drive_flat_idx],
         )
         a_inc_ref = np.array(a_inc_ref)
-        safe_a_inc = np.where(np.abs(a_inc_ref) > 1e-60, a_inc_ref, np.ones_like(a_inc_ref))
 
         dev_cfgs = [
             _reset_cfg(cfg, drive_enabled=(idx == drive_flat_idx))
@@ -1601,14 +1583,14 @@ def extract_multimode_s_matrix_flux(
                 dev_cfg, ref_shift=flat_ref_shifts[recv_idx]
             )
             defined = power_wave_pair(dev_cfg, ref_final_cfgs[drive_flat_idx])
-            phase = np.angle(finite_wave_ratio(np.array(b_recv_dev), safe_a_inc, defined, xp=np))
+            phase = np.angle(finite_wave_ratio(np.array(b_recv_dev), a_inc_ref, defined, xp=np))
 
             if recv_idx == drive_flat_idx:
                 P_refl = np.abs(F_ref[recv_idx] - F_dev[recv_idx])
-                mag = np.sqrt(finite_wave_ratio(P_refl, safe_P_inc, defined, xp=np))
+                mag = np.sqrt(finite_wave_ratio(P_refl, P_inc, defined, xp=np))
             else:
                 P_out = np.abs(F_dev[recv_idx])
-                mag = np.sqrt(finite_wave_ratio(P_out, safe_P_inc, defined, xp=np))
+                mag = np.sqrt(finite_wave_ratio(P_out, P_inc, defined, xp=np))
 
             s_matrix[recv_idx, drive_flat_idx, :] = mask_power_wave(mag * np.exp(1j * phase), defined, xp=np)
 

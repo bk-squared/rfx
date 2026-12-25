@@ -118,7 +118,14 @@ dataset.to_csv("sweep_metrics.csv")
 When only material values change, the grid is the same for every case, and
 `vmap_material_sweep` runs all of them as one batched simulation with
 `jax.vmap`. On a GPU this is much faster than a loop. Name the parameter as
-`"<material>.<property>"`, or just `"eps_r"`, `"sigma"` or `"mu_r"`:
+`"<material>.<property>"`, or just `"eps_r"`, `"sigma"` or `"mu_r"`.
+
+The last dielectric placed in an overlap owns that volume. A named sweep
+changes only the selected material's remaining volume. A bare property
+changes every placed dielectric except exact vacuum, including library
+materials and initially lossless dielectrics. Adding a flux monitor keeps
+the same selection. To cross the PEC conductivity threshold, build and
+run the cases separately.
 
 ```python
 from rfx import vmap_material_sweep

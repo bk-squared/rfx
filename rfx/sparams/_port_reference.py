@@ -18,6 +18,8 @@ import jax
 import jax.numpy as jnp
 import numpy as np
 
+from rfx.core.scale import working
+
 
 def renormalize_power_waves(S, z_from, z_to):
     """Refer a power-wave S-matrix from one real reference per port to another.
@@ -52,7 +54,7 @@ def renormalize_power_waves(S, z_from, z_to):
     zf, zt = _concrete(z_from), _concrete(z_to)
     if zf is None or zt is None:
         xp = jnp
-        zf, zt = jnp.asarray(z_from), jnp.asarray(z_to)
+        zf, zt = working(z_from, z_to)
         if zf.shape != (n,) or zt.shape != (n,):
             raise ValueError(
                 f"renormalize_power_waves: z_from and z_to must be ({n},), "
@@ -76,6 +78,8 @@ def renormalize_power_waves(S, z_from, z_to):
         m = np.flatnonzero(zf != zt)
         k = np.flatnonzero(zf == zt)
 
+    if isinstance(zf, np.ndarray):
+        zf, zt = working(zf, zt, xp=np)
     out_dtype = xp.result_type(S.dtype, xp.complex64)
     r = (zt - zf) / (zt + zf)
     c = (zf + zt) / (2.0 * (np if isinstance(zf, np.ndarray) else jnp).sqrt(zf * zt))

@@ -74,6 +74,7 @@ from typing import Callable, cast
 import jax
 import jax.numpy as jnp
 
+from rfx.core.scale import wave_ratio
 from rfx.measurement import dft
 import numpy as np
 
@@ -103,7 +104,8 @@ class MaterialFitResult:
     freqs : np.ndarray
         Frequency array in Hz.
     converged : bool
-        Whether the optimizer converged (loss plateau).
+        True if the last five recorded losses are all zero, or all finite
+        with a range below 1% of the first loss in that window.
     """
 
     eps_inf: float
@@ -113,6 +115,15 @@ class MaterialFitResult:
     final_s_params: np.ndarray | None = None
     freqs: np.ndarray | None = None
     converged: bool = False
+
+
+def _loss_has_plateaued(loss_history: list[float]) -> bool:
+    recent = loss_history[-5:]
+    if len(recent) < 5 or not np.isfinite(recent).all():
+        return False
+    if recent[0] <= 0:
+        return all(loss == 0 for loss in recent)
+    return (max(recent) - min(recent)) / recent[0] < 0.01
 
 
 def _poles_to_params(
@@ -202,7 +213,8 @@ def sparam_loss(
     weight_mag : float
         Weight on magnitude error.
     weight_phase : float
-        Weight on phase error (wrapped to [-pi, pi]).
+        Weight on phase error (wrapped to [-pi, pi]). Zero disables phase
+        even at a spectral null, where the phase derivative is undefined.
 
     Returns
     -------
@@ -212,8 +224,10 @@ def sparam_loss(
     mag_meas = jnp.abs(s_meas)
     mag_loss = jnp.mean((mag_sim - mag_meas) ** 2)
 
-    phase_sim = jnp.angle(s_sim)
-    phase_meas = jnp.angle(s_meas)
+    if isinstance(weight_phase, (int, float)) and weight_phase == 0:
+        return weight_mag * mag_loss
+    phase_sim = jnp.angle(jnp.where(weight_phase == 0, jnp.ones_like(s_sim), s_sim))
+    phase_meas = jnp.angle(jnp.where(weight_phase == 0, jnp.ones_like(s_meas), s_meas))
     phase_diff = phase_sim - phase_meas
     phase_diff = jnp.arctan2(jnp.sin(phase_diff), jnp.cos(phase_diff))
     phase_loss = jnp.mean(phase_diff ** 2)
@@ -296,24 +310,20 @@ def _normalize_probe_spectra(
     drive amplitude.
     """
     n_probes = s_raw.shape[0]
-    s_sim = jnp.zeros(target_shape, dtype=jnp.complex64)
+    s_sim = jnp.zeros(target_shape, dtype=jnp.result_type(s_raw, jnp.complex64))
     if normalization == "per_probe_max":
         if n_probes >= n_ports:
             for i in range(min(n_ports, n_probes)):
                 mag = jnp.abs(s_raw[i])
-                safe_max = jnp.maximum(jnp.max(mag), 1e-30)
-                s_sim = s_sim.at[i, i, :].set(s_raw[i] / safe_max)
+                s_sim = s_sim.at[i, i, :].set(wave_ratio(s_raw[i], jnp.max(mag)))
         else:
             mag = jnp.abs(s_raw[0])
-            safe_max = jnp.maximum(jnp.max(mag), 1e-30)
-            s_sim = (s_raw[0] / safe_max).reshape(target_shape)
+            s_sim = wave_ratio(s_raw[0], jnp.max(mag)).reshape(target_shape)
         return s_sim
     if normalization == "reference_probe":
         ref = s_raw[reference_probe]
-        ref_safe = jnp.where(jnp.abs(ref) > 1e-30, ref,
-                             jnp.asarray(1e-30, dtype=ref.dtype))
         for i in range(min(n_ports, n_probes)):
-            s_sim = s_sim.at[i, i, :].set(s_raw[i] / ref_safe)
+            s_sim = s_sim.at[i, i, :].set(wave_ratio(s_raw[i], ref))
         return s_sim
     raise ValueError(
         f"normalization must be 'per_probe_max' or 'reference_probe', "
@@ -665,13 +675,6 @@ def differentiable_material_fit(
         for p in final_lorentz
     ]
 
-    converged = False
-    if len(loss_history) >= 5:
-        recent = loss_history[-5:]
-        if recent[0] > 0:
-            rel_change = abs(recent[0] - recent[-1]) / abs(recent[0])
-            converged = rel_change < 0.01
-
     return MaterialFitResult(
         eps_inf=eps_inf_out,
         debye_poles=debye_out,
@@ -680,5 +683,5 @@ def differentiable_material_fit(
         final_s_params=(None if last_s_sim is None
                         else np.asarray(last_s_sim)),
         freqs=freqs,
-        converged=converged,
+        converged=_loss_has_plateaued(loss_history),
     )

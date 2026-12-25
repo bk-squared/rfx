@@ -13,6 +13,7 @@ from rfx.errors import AccuracyWarning, RfxRefusal, RfxUnsupported
 
 from rfx._declarations import declaration_variant
 from rfx._internal._precision import resolve_field_dtype
+from rfx.core.scale import wave_ratio
 from rfx.preflight.realization import release_inspection
 
 from rfx.preflight.line_stub import line_stub_admission as _line_stub_admit
@@ -117,7 +118,7 @@ def _assemble_msl_plane_records(records, *, entries, freqs_arr, grid, msl_ports,
                 z0hj_d = z0_hj_per_port[driven]
                 a_fwd_d = 0.5 * (v0_d + z0hj_d * i_f)
                 b_ref_d = 0.5 * (v0_d - z0hj_d * i_f)
-                S = S.at[driven, driven, :].set(jnp.asarray(b_ref_d / (a_fwd_d + 1e-30), dtype=_complex_dtype))
+                S = S.at[driven, driven, :].set(wave_ratio(b_ref_d, a_fwd_d).astype(_complex_dtype))
                 Z0_per_run = Z0_per_run.at[driven, :].set(z0_fit)
                 alpha_d = a_fwd_d * power_scales[driven]
                 if driven == 0:
@@ -130,7 +131,8 @@ def _assemble_msl_plane_records(records, *, entries, freqs_arr, grid, msl_ports,
             b_out_p = 0.5 * (
                 v0_p - z0_hj_per_port[j] * i_first_per_port[j]
             ) * power_scales[j]
-            S = S.at[j, driven, :].set(jnp.asarray(b_out_p, dtype=_complex_dtype) / (jnp.asarray(alpha_d, dtype=_complex_dtype) + 1e-30))
+            S = S.at[j, driven, :].set(wave_ratio(
+                jnp.asarray(b_out_p, dtype=_complex_dtype), jnp.asarray(alpha_d, dtype=_complex_dtype)))
 
         for j in range(n_ports):
             v0_j = v_per_port[j][0]

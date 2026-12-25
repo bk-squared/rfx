@@ -59,6 +59,7 @@ from rfx._internal._precision import HIGHEST
 from rfx.optimize import _value_and_grad_with_fallback
 from rfx.optimizers import _Adam
 from rfx.preflight.realization import release_inspection
+from rfx.stepping.step_count import uniform_steps_for_periods
 
 
 @dataclass(frozen=True)
@@ -170,6 +171,31 @@ def apply_density_filter(rho: jnp.ndarray, radius_cells: float, *, dtype=jnp.flo
     return (convolve(layouts) / support).reshape(rho.shape)
 
 
+def _projection_weights(rho, beta, eta=0.5):
+    """Return both sides of the normalized tanh projection.
+
+    The foreground fraction is sinh(beta*rho) * cosh(beta*(1-eta))
+    divided by sinh(beta) * cosh(beta*(rho-eta)). Factoring out the
+    largest exponential keeps the exponents nonpositive. Reflecting rho
+    and eta gives the background fraction even when the other rounds to 1.
+    """
+    beta = jnp.abs(beta)
+    x = beta * (rho - eta)
+    left = x <= 0
+    tail = jnp.exp(2 * jnp.where(left, x, -x))
+    span = jnp.expm1(-2 * beta)
+
+    def weight(distance, threshold, factor):
+        fraction = jnp.expm1(-2 * (beta * distance)) / span
+        ratio = (1 + jnp.exp(-2 * (beta * threshold))) / (1 + tail)
+        return fraction * ratio * factor
+
+    fg = weight(rho, 1 - eta, jnp.where(left, tail, 1))
+    bg = weight(1 - rho, eta, jnp.where(left, 1, tail))
+    lower = fg <= bg
+    return jnp.where(lower, fg, 1 - bg), jnp.where(lower, 1 - fg, bg)
+
+
 def apply_projection(rho: jnp.ndarray, beta: float, eta: float = 0.5) -> jnp.ndarray:
     """Smooth Heaviside projection for binarization.
 
@@ -195,9 +221,7 @@ def apply_projection(rho: jnp.ndarray, beta: float, eta: float = 0.5) -> jnp.nda
     Wang, F., Lazarov, B. S., & Sigmund, O. (2011). On projection methods,
     convergence and robust formulations in topology optimization.
     """
-    num = jnp.tanh(beta * eta) + jnp.tanh(beta * (rho - eta))
-    den = jnp.tanh(beta * eta) + jnp.tanh(beta * (1.0 - eta))
-    return num / den
+    return _projection_weights(rho, beta, eta)[0]
 
 
 def density_to_material_fields(
@@ -215,7 +239,10 @@ def density_to_material_fields(
 ) -> TopologyMaterialFields:
     """Convert density to differentiable material fields.
 
-    For finite materials, this interpolates ``eps`` and ``sigma`` directly.
+    For finite materials, linear interpolation starts at the nearer
+    endpoint so rounding the contrast cannot erase a small endpoint value.
+    Each weight is computed directly when small. In particular, a rounded
+    foreground fraction of one may coexist with a small background weight.
     When one side of the interpolation is PEC, it instead keeps the
     non-conducting material properties and emits a relaxed conductor
     occupancy field for the solver-level PEC operator.
@@ -225,7 +252,7 @@ def density_to_material_fields(
     rho_f = rho
     if filter_radius_cells is not None and filter_radius_cells >= 0.5:
         rho_f = apply_density_filter(rho, filter_radius_cells, dtype=dtype)
-    rho_p = apply_projection(rho_f, beta)
+    rho_p, rho_bg = _projection_weights(rho_f, beta)
 
     if pec_bg and pec_fg:
         eps = jnp.full_like(rho_p, eps_bg)
@@ -240,10 +267,16 @@ def density_to_material_fields(
     if pec_bg and not pec_fg:
         eps = jnp.full_like(rho_p, eps_fg)
         sigma = jnp.full_like(rho_p, sigma_fg)
-        return TopologyMaterialFields(eps=eps, sigma=sigma, pec_occupancy=1.0 - rho_p)
+        return TopologyMaterialFields(eps=eps, sigma=sigma, pec_occupancy=rho_bg)
 
-    eps = eps_bg + rho_p * (eps_fg - eps_bg)
-    sigma = sigma_bg + rho_p * (sigma_fg - sigma_bg)
+    def interpolate(bg, fg):
+        contrast = fg - bg
+        return jnp.where(
+            rho_p <= 0.5, bg + rho_p * contrast, fg - rho_bg * contrast,
+        )
+
+    eps = interpolate(eps_bg, eps_fg)
+    sigma = interpolate(sigma_bg, sigma_fg)
     return TopologyMaterialFields(eps=eps, sigma=sigma, pec_occupancy=None)
 
 
@@ -288,7 +321,7 @@ class TopologyResult:
     history : list of float
         Objective value at each iteration.
     beta_history : list of float
-        Projection sharpness at each iteration.
+        Projection sharpness at each attempt, including a failed last attempt.
     final_result : object or None
         ``None`` when returned by ``topology_optimize``. Simulation results
         remain inside the differentiated objective and are not retained;
@@ -314,6 +347,17 @@ _DEFAULT_BETA_SCHEDULE: list[tuple[int, float]] = [
     (60, 16.0),
     (80, 64.0),
 ]
+
+
+def _projection_schedule(initial, schedule):
+    """Keep only increases after the region's initial projection."""
+    if schedule is not None:
+        if not schedule:
+            raise ValueError("beta_schedule must contain at least one entry")
+        return schedule
+    return [(0, initial)] + [
+        (it, beta) for it, beta in _DEFAULT_BETA_SCHEDULE[1:] if beta > initial
+    ]
 
 
 def _get_beta(iteration: int, schedule: list[tuple[int, float]]) -> float:
@@ -387,8 +431,9 @@ def topology_optimize(
     learning_rate : float
         Learning rate for Adam optimizer.
     beta_schedule : list of (iteration, beta) or None
-        Schedule for increasing projection sharpness.
-        Default: [(0, 1), (30, 4), (60, 16), (80, 64)]
+        An explicit schedule takes precedence over the region's sharpness.
+        Otherwise start at beta_projection and increase to 4, 16 and 64
+        at iterations 30, 60 and 80, skipping values already reached.
     init_density : array or None
         Initial density field.  If None, initialized to 0.5 everywhere
         (uniform mixture of bg and fg materials). For an active cone
@@ -463,8 +508,10 @@ def topology_optimize(
     from rfx.model.thin_conductors import refuse_design_films
     refuse_design_films(sim, grid, tuple(v for a, b in zip(lo_idx, hi_idx) for v in (a, b + 1)))
 
-    if beta_schedule is None:
-        beta_schedule = _DEFAULT_BETA_SCHEDULE
+    beta_schedule = _projection_schedule(design_region.beta_projection, beta_schedule)
+    applied_beta = jnp.asarray(_get_beta(0, beta_schedule), dtype=dtype)
+    if not bool(jnp.isfinite(applied_beta) & (jnp.tanh(applied_beta * 0.5) > 0)):
+        raise ValueError("Initial projection beta must be finite and positive in the field precision")
 
     try:
         mat_bg = sim._resolve_material(design_region.material_bg)
@@ -504,7 +551,7 @@ def topology_optimize(
     history = []
     beta_history: list[float] = []
 
-    n_steps = grid.num_timesteps(num_periods=20.0)
+    n_steps = uniform_steps_for_periods(grid, sim._stencil_order, 20.0)
 
     def forward(logit_param, beta):
         """Forward pass: logit -> material fields -> simulation -> objective."""
@@ -553,7 +600,7 @@ def topology_optimize(
         return objective(result)
 
     grad_fn = _value_and_grad_with_fallback(forward, jit, "topology_optimize")
-    last_good = logit
+    last_good = (logit, applied_beta)
     for it in range(n_iterations):
         beta = _get_beta(it, beta_schedule)
         if beta_history and beta != beta_history[-1]:
@@ -562,22 +609,22 @@ def topology_optimize(
 
         req = opt.ask(state)
         logit = req.x
-        loss, grad = grad_fn(req.x, jnp.asarray(beta, dtype=dtype))
+        applied_beta = jnp.asarray(beta, dtype=dtype)
+        loss, grad = grad_fn(req.x, applied_beta)
 
         if not (bool(jnp.isfinite(loss)) and bool(jnp.all(jnp.isfinite(grad)))):
             import warnings as _w
+            recovery = ("returning the last finite design at its evaluated beta"
+                        if history else "no finite iterate, returning the initial design")
             _w.warn(
                 f"topology_optimize: non-finite loss/gradient (NaN or Inf) at "
-                f"iteration {it} — the FDTD forward almost certainly diverged "
-                f"(dt above CFL, conformal=True at fine dx, PEC inside CPML, or "
-                f"a sub-cell PEC feature). Stopping early and returning the last "
-                f"finite design (from before iteration {it}).", AccuracyWarning,
+                f"iteration {it}. Stopping early, {recovery}.", AccuracyWarning,
                 stacklevel=2,
             )
-            logit = last_good
+            logit, applied_beta = last_good
             break
 
-        last_good = logit
+        last_good = (req.x, applied_beta)
         loss_val = float(loss)
         history.append(loss_val)
 
@@ -599,7 +646,7 @@ def topology_optimize(
         eps_bg,
         eps_fg,
         filter_radius_cells=filter_radius_cells,
-        beta=_get_beta(n_iterations - 1, beta_schedule),
+        beta=applied_beta,
         sigma_bg=sigma_bg,
         sigma_fg=sigma_fg,
         pec_bg=bg_is_pec,
@@ -611,9 +658,7 @@ def topology_optimize(
     rho_filtered = final_rho
     if filter_radius_cells is not None and filter_radius_cells >= 0.5:
         rho_filtered = apply_density_filter(final_rho, filter_radius_cells, dtype=dtype)
-    rho_projected = apply_projection(
-        rho_filtered, _get_beta(n_iterations - 1, beta_schedule),
-    )
+    rho_projected = apply_projection(rho_filtered, applied_beta)
 
     release_inspection(sim)
     return TopologyResult(

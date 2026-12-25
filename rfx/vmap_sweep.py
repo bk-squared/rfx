@@ -1,8 +1,8 @@
 """Batched material-parameter sweep using ``jax.vmap``.
 
-For material-only sweeps (``eps_r``, ``sigma``, ``mu_r``) the grid geometry
-is identical across all parameter values, so ``jax.vmap`` can batch the
-full FDTD time loop and execute all simulations in a single GPU kernel.
+For material-only sweeps (``eps_r``, ``sigma``, ``mu_r``) with fixed conductor
+geometry, ``jax.vmap`` can batch the full FDTD time loop. Changes in PEC
+classification require fresh assembly for each member.
 
 This is dramatically faster than sequential sweeps for moderate batch sizes
 (typically 5--50 values) because:
@@ -43,7 +43,7 @@ from rfx.errors import ConfigurationWarning
 from rfx._internal._precision import resolve_field_dtype
 from rfx.stepping.vmap_scan import _build_vmap_scan_fn
 
-from rfx._internal._grid_metric import field_index, plane_index
+from rfx._internal._grid_metric import field_index
 from dataclasses import dataclass, replace
 
 import jax
@@ -53,13 +53,9 @@ from rfx.core.drives import drive_layout, StepDrives, inject_drives
 import numpy as np
 
 from rfx.core.yee import MaterialArrays, init_state
-from rfx.geometry.rasterize_grid import (
-    _material_cell_mask, centres_from_uniform_grid, coords_from_uniform_grid,
-    extend_cpml_pad_materials, unpadded_high_walls,
-)
+from rfx.geometry.rasterize_grid import extend_cpml_pad_materials
 from rfx.materials.thin_conductor import apply_thin_conductor
-from rfx.measurement.accumulators import plane_metadata
-from rfx.probes.probes import DFTPlaneProbe, init_dft_plane_probe
+from rfx.measurement.setup import build_planes
 from rfx.simulation import (
     SourceSpec,
     ProbeSpec,
@@ -91,10 +87,10 @@ class VmapSweepResult:
         DFT plane accumulators, keyed by the ``add_dft_plane_probe`` name,
         each shaped ``(n_batch, n_freqs, n1, n2)`` complex — a leading
         batch axis over the same accumulator ``Result.dft_planes[name]``
-        exposes for a single run. Populated on BOTH the vmap fast
-        path and the sequential fallback (the fallback stacks each
-        swept-value ``Result.dft_planes[name].accumulator``), so the field
-        is uniform regardless of which path a given ``Simulation`` takes.
+        exposes for a single run. The two spatial dimensions follow the
+        named half-open region, or the full plane when no region is set.
+        The sequential fallback stacks each case's accumulator in the
+        same layout as the batched scan.
         ``None`` if no ``add_dft_plane_probe`` was registered. Appended
         AFTER ``final_fields`` (not inserted before it) to preserve the
         positional-construction meaning of this publicly exported
@@ -138,6 +134,29 @@ def _parse_param_name(param_name: str) -> tuple[str | None, str]:
             f"got {field!r} (from {param_name!r})"
         )
     return mat_name, field
+
+
+def _sweep_targets(sim, param_name: str, *, sigma_values=None) -> tuple[frozenset[str], str, bool]:
+    """Resolve original targets and detect a change to their PEC classification."""
+    mat_name, field = _parse_param_name(param_name)
+    names = ((mat_name,) if mat_name is not None else
+             dict.fromkeys(entry.material_name for entry in sim._geometry))
+    threshold = sim._PEC_SIGMA_THRESHOLD
+    targets = set()
+    changes_pec = False
+    for name in names:
+        mat = sim._resolve_material(name)
+        sigma = mat.sigma
+        pec = sigma >= threshold
+        if mat_name is None:
+            vacuum = (mat.eps_r == 1.0 and sigma == 0.0 and mat.mu_r == 1.0
+                      and not mat.debye_poles and not mat.lorentz_poles and mat.chi3 == 0.0)
+            if pec or vacuum:
+                continue
+        if field == "sigma" and sigma_values is not None and np.any((sigma_values >= threshold) != pec):
+            changes_pec = True
+        targets.add(name)
+    return frozenset(targets), field, changes_pec
 
 
 def _extend_batched_cpml_pad(
@@ -269,138 +288,43 @@ def _build_batched_materials(
     param_name: str,
     param_values: jnp.ndarray,
 ) -> MaterialArrays:
-    """Create batched material arrays with shape (n_batch, Nx, Ny, Nz).
+    """Sweep the last volume writer in each cell, then extend pads and fold films."""
+    from rfx.model.materials import assemble_cells
 
-    For a global sweep (e.g. ``"eps_r"``), the parameter is applied to
-    **all non-vacuum cells** that have the swept property differing from 1.0
-    (for eps_r/mu_r) or 0.0 (for sigma). This already reaches the CPML
-    padding without special-casing: ``base_materials`` replicates each
-    material's actual (non-vacuum) value into its padding
-    (``_assemble_materials``), so the ``!= 1.0`` / ``!= 0.0`` test is True
-    there too and the global sweep overwrites those pad cells along with
-    the interior ones (verified by
-    ``test_global_sweep_pad_cells_still_correct`` in
-    ``tests/unit/runners/test_vmap_sweep_dft_planes.py``).
-
-    For a material-specific sweep (e.g. ``"substrate.eps_r"``), the parameter
-    is applied only to cells occupied by that named material — geometry
-    cells only, via ``Shape.mask``. Unlike the global case, ``mask`` is
-    False everywhere in the CPML padding (padding cells sit outside the
-    physical domain ``Shape.mask`` tests against), so the padding is
-    handled separately below via ``_extend_batched_cpml_pad``: without it, every swept
-    batch element would run against a pad matched to the BASE material
-    instead of its own.
-
-    **Thin conductors and pipeline ORDER.**
-    ``_assemble_materials`` extends the pad and only THEN applies thin
-    conductors, so ``run()``'s padding carries the background material,
-    never the conductor. ``base_materials`` is the finished, post-conductor
-    array; re-extending it would copy the conductor's own ``eps_r`` /
-    ``sigma`` outward into the pad. The extension rule cannot correct
-    an input that already includes the conductor. So when the
-    simulation declares thin conductors, the material-named branch below
-    re-derives the PRE-conductor arrays from the same assembler
-    (``include_thin_conductors=False``), builds the sweep and the pad from
-    those, and re-applies the same shared ``apply_thin_conductor``
-    afterwards — reproducing ``run()``'s order rather than approximating
-    its output. That also fixes a second consequence of the old order: a
-    conductor overlapping the swept material's cells is overwritten by the
-    swept value under the old code, whereas ``run()`` lets the conductor
-    win (it is applied last).
-    """
-    mat_name, field = _parse_param_name(param_name)
+    targets, field, _ = _sweep_targets(sim, param_name)
     n_batch = len(param_values)
+    if not targets:
+        return jax.tree.map(lambda a: jnp.broadcast_to(a, (n_batch,) + a.shape), base_materials)
 
-    eps_r = base_materials.eps_r
-    sigma = base_materials.sigma
-    mu_r = base_materials.mu_r
+    selected = jnp.zeros(grid.shape, dtype=jnp.bool_)
 
-    if mat_name is not None:
-        pre_materials, _pre_debye, _pre_lorentz, *_ = sim._assemble_materials(
-            grid, include_thin_conductors=False,
-            include_cpml_pad_extension=False,
-            pec_sheets=[], pec_wires=[])
-        eps_r = pre_materials.eps_r
-        sigma = pre_materials.sigma
-        mu_r = pre_materials.mu_r
+    def stamp(name, mask):
+        nonlocal selected
+        selected = jnp.where(mask, name in targets, selected)
 
-        _pole_mask_any = None
-        for _spec in (_pre_debye, _pre_lorentz):
-            if _spec is not None:
-                for _pmask in _spec[1]:
-                    _pole_mask_any = (_pmask if _pole_mask_any is None
-                                      else (_pole_mask_any | _pmask))
-
-        sim._resolve_material(mat_name)
-        mask = jnp.zeros(grid.shape, dtype=jnp.bool_)
-        coords = coords_from_uniform_grid(grid)
-        centres = centres_from_uniform_grid(grid)
-        from rfx.model.materials import assembled_as_pec
-        from rfx.geometry.cross_section import section_entries
-        for entry in section_entries(sim, grid):
-            if entry.material_name == mat_name:
-                mask = mask | _material_cell_mask(entry.shape, coords, centres, grid=grid, name=entry.material_name,
-                                                  size_rule=not assembled_as_pec(sim, entry))
-
-        batch_eps = jnp.broadcast_to(eps_r[None], (n_batch,) + eps_r.shape)
-        batch_sigma = jnp.broadcast_to(sigma[None], (n_batch,) + sigma.shape)
-        batch_mu = jnp.broadcast_to(mu_r[None], (n_batch,) + mu_r.shape)
-        swept = param_values[:, None, None, None]
-        if field == "eps_r":
-            batch_eps = jnp.where(mask[None], swept, eps_r[None])
-        elif field == "sigma":
-            batch_sigma = jnp.where(mask[None], swept, sigma[None])
-        else:
-            batch_mu = jnp.where(mask[None], swept, mu_r[None])
-
-        batch_eps, batch_sigma, batch_mu = _extend_batched_cpml_pad(
-            batch_eps, batch_sigma, batch_mu, grid,
-            dispersion_pole_mask=_pole_mask_any,
-        )
-
-        batch_eps, batch_sigma, batch_mu, batch_film = _apply_batched_thin_conductors(
-            sim, grid, batch_eps, batch_sigma, batch_mu,
-        )
-    else:
-        from rfx.core.yee import map_lumped
-        batch_film = map_lumped(base_materials.sigma_film,
-            lambda a: jnp.broadcast_to(a[None], (n_batch,) + a.shape))
-        if field == "eps_r":
-            non_vac = eps_r != 1.0
-            batch_eps = jnp.where(
-                non_vac[None],
-                param_values[:, None, None, None],
-                eps_r[None],
-            )
-            batch_sigma = jnp.broadcast_to(sigma[None], (n_batch,) + sigma.shape)
-            batch_mu = jnp.broadcast_to(mu_r[None], (n_batch,) + mu_r.shape)
-        elif field == "sigma":
-            non_zero = sigma != 0.0
-            batch_eps = jnp.broadcast_to(eps_r[None], (n_batch,) + eps_r.shape)
-            batch_sigma = jnp.where(
-                non_zero[None],
-                param_values[:, None, None, None],
-                sigma[None],
-            )
-            batch_mu = jnp.broadcast_to(mu_r[None], (n_batch,) + mu_r.shape)
-        else:
-            non_vac = mu_r != 1.0
-            batch_eps = jnp.broadcast_to(eps_r[None], (n_batch,) + eps_r.shape)
-            batch_sigma = jnp.broadcast_to(sigma[None], (n_batch,) + sigma.shape)
-            batch_mu = jnp.where(
-                non_vac[None],
-                param_values[:, None, None, None],
-                mu_r[None],
-            )
-
-    return MaterialArrays(
-        eps_r=batch_eps,
-        sigma=batch_sigma,
-        mu_r=batch_mu,
-        sigma_film=batch_film,
+    pre_materials, debye, lorentz, *_ = assemble_cells(
+        sim, grid, include_thin_conductors=False, include_cpml_pad_extension=False,
+        pec_sheets=[], pec_wires=[], on_volume_stamp=stamp,
     )
+    pole_mask = None
+    for spec in (debye, lorentz):
+        if spec is not None:
+            for mask in spec[1]:
+                pole_mask = mask if pole_mask is None else pole_mask | mask
 
+    def batch(name, cells):
+        if name == field:
+            return jnp.where(selected[None], param_values[:, None, None, None], cells[None])
+        return jnp.broadcast_to(cells, (n_batch,) + cells.shape)
 
+    eps_r, sigma, mu_r = _extend_batched_cpml_pad(
+        batch("eps_r", pre_materials.eps_r),
+        batch("sigma", pre_materials.sigma),
+        batch("mu_r", pre_materials.mu_r),
+        grid, dispersion_pole_mask=pole_mask,
+    )
+    eps_r, sigma, mu_r, film = _apply_batched_thin_conductors(sim, grid, eps_r, sigma, mu_r)
+    return MaterialArrays(eps_r=eps_r, sigma=sigma, mu_r=mu_r, sigma_film=film)
 
 
 def _build_full_scan_fn(
@@ -476,29 +400,8 @@ def _build_full_scan_fn(
     for pe in sim._probes:
         probes.append(make_probe(grid, pe.position, pe.component))
 
-    axis_to_index = {"x": 0, "y": 1, "z": 2}
-    dft_probes: list[DFTPlaneProbe] = []
-    dft_names: list[str] = []
-    for pe in getattr(sim, "_dft_planes", []) or []:
-        axis_idx = axis_to_index[pe.axis]
-        grid_index = plane_index(grid, axis_idx, pe.coordinate, pe.component)
-        from rfx.measurement import default_frequency_grid
-        freqs_arr = (
-            pe.freqs
-            if pe.freqs is not None
-            else default_frequency_grid(sim._freq_max, pe.n_freqs)
-        )
-        dft_probes.append(
-            init_dft_plane_probe(
-                axis=axis_idx,
-                index=grid_index,
-                component=pe.component,
-                freqs=freqs_arr,
-                grid_shape=grid.shape,
-                dft_total_steps=n_steps,
-            )
-        )
-        dft_names.append(pe.name)
+    dft_probes = build_planes(sim, grid, n_steps)
+    dft_names = [entry.name for entry in sim._dft_planes]
 
     if dft_probes:
         _expected_dtype = (
@@ -603,8 +506,19 @@ def vmap_material_sweep(
     param_name : str
         Material parameter to sweep: ``"eps_r"``, ``"sigma"``, ``"mu_r"``,
         or a material-specific name like ``"substrate.eps_r"``.
+        A bare property varies every non-PEC volume material placed in the
+        original model except exact vacuum (unit permittivity and permeability,
+        zero conductivity, no poles or Kerr response). This includes library
+        materials and lossless dielectrics even when sweeping conductivity.
+        Use a qualified name to vary just one material. Where volumes overlap,
+        the last dielectric placed owns the cell.
     param_values : array-like, shape (n_batch,)
-        Values to evaluate.
+        Values to evaluate. The sweep copies them before selecting a path
+        so the caller can reuse the input array after the sweep.
+        The float32 batch requires fixed PEC geometry.
+        If any conductivity would change a target's PEC classification,
+        including through rounding, the whole sweep runs sequentially.
+        Sequential runs use the requested values before float32 conversion.
     n_steps : int or None
         Timesteps.  If None, auto-computed from *num_periods*.
     num_periods : float
@@ -683,11 +597,11 @@ def vmap_material_sweep(
             "snapshot, or parametric_sweep() for full per-value Result "
             "objects."
         )
-    param_values = np.asarray(param_values, dtype=np.float32).ravel()
+    param_values = np.array(param_values, dtype=np.float64, copy=True, order="C").ravel()
     if len(param_values) == 0:
         raise ValueError("param_values must not be empty")
 
-    _parse_param_name(param_name)
+    targets, field, changes_pec = _sweep_targets(sim, param_name, sigma_values=param_values)
 
     if sim._uses_nonuniform_mesh:
         if n_steps is None:
@@ -699,15 +613,33 @@ def vmap_material_sweep(
         return _sequential_fallback(sim, param_name, param_values, n_steps=n_steps)
 
     grid = sim._build_grid()
+    caller_n_steps = n_steps
+    if n_steps is None:
+        from rfx.stepping.step_count import uniform_steps_for_periods
+        n_steps = uniform_steps_for_periods(grid, sim._stencil_order, num_periods)
+        fallback_n_steps = n_steps * int(sim._refinement["ratio"]) if sim._refinement else n_steps
+    else:
+        fallback_n_steps = n_steps
+
+    def rebuild_conductors():
+        import warnings
+        from rfx.model.wall_loss import refuse_wall_loss
+        refuse_wall_loss(sim, "vmap_sweep batched kernel")
+        if caller_n_steps is None:
+            _refuse_other_durations(sim, param_name, param_values, num_periods, n_steps)
+        warnings.warn(
+            "The conductivity sweep cannot share the base PEC classification "
+            "in float32. Falling back to sequential execution with per-case assembly.",
+            ConfigurationWarning, stacklevel=3)
+        return _sequential_fallback(sim, param_name, param_values, n_steps=fallback_n_steps)
+
+    if changes_pec:
+        return rebuild_conductors()
+
     _sweep_pec_sheets: list = []
     _sweep_pec_wires: list = []
     base_materials, debye_spec, lorentz_spec, pec_mask, *_ = sim._assemble_materials(
         grid, pec_sheets=_sweep_pec_sheets, pec_wires=_sweep_pec_wires)
-
-    caller_n_steps = n_steps
-    if n_steps is None:
-        n_steps = grid.num_timesteps(num_periods=num_periods)
-
     run_one_fn, dft_names = _build_full_scan_fn(
         sim, grid, base_materials, n_steps,
         debye_spec=debye_spec,
@@ -717,14 +649,17 @@ def vmap_material_sweep(
         pec_wires=tuple(_sweep_pec_wires),
     )
 
-    jax_param_values = jnp.asarray(param_values)
-
     if run_one_fn is not None:
         from rfx.runners._admission import admit
         admit(sim, "vmap_sweep_batched")
         sim._require_no_refinement_without_a_subgrid("vmap_material_sweep()")
+        batch_values = param_values.astype(np.float32)
+        if field == "sigma" and targets:
+            threshold = sim._PEC_SIGMA_THRESHOLD
+            if np.any((batch_values >= threshold) != (param_values >= threshold)):
+                return rebuild_conductors()
         batched_materials = _build_batched_materials(
-            sim, grid, base_materials, param_name, jax_param_values,
+            sim, grid, base_materials, param_name, jnp.asarray(batch_values),
         )
 
         from rfx.model.source_coefficients import uniform_source_table
@@ -785,7 +720,7 @@ def vmap_material_sweep(
         return VmapSweepResult(
             time_series=time_series_np,
             param_name=param_name,
-            param_values=param_values,
+            param_values=batch_values,
             dft_planes=dft_planes_out, settling_db=dbs,
             settling_witness=witnesses, dt=np.full(len(param_values), grid.dt),
         )
@@ -801,9 +736,6 @@ def vmap_material_sweep(
         )
         if caller_n_steps is None:
             _refuse_other_durations(sim, param_name, param_values, num_periods, n_steps)
-        fallback_n_steps = n_steps
-        if caller_n_steps is None and sim._refinement is not None:
-            fallback_n_steps = n_steps * int(sim._refinement["ratio"])
         return _sequential_fallback(
             sim, param_name, param_values, n_steps=fallback_n_steps,
         )
@@ -812,12 +744,13 @@ def vmap_material_sweep(
 def _refuse_other_durations(sim, param_name: str, param_values: np.ndarray, num_periods: float, n_steps: int) -> None:
     """Refuse *num_periods* when a value's own mesh needs a step count other than the shared *n_steps*."""
     from rfx.errors import RfxUnsupported
+    from rfx.stepping.step_count import uniform_steps_for_periods
 
     needed = []
     for value in param_values:
         member = _with_value(sim, param_name, value)
         needed.append(member._nu_n_steps(num_periods) if member._uses_nonuniform_mesh
-                      else member._build_grid().num_timesteps(num_periods=num_periods))
+                      else uniform_steps_for_periods(member._build_grid(), sim._stencil_order, num_periods))
     if any(steps != n_steps for steps in needed):
         each = ", ".join(f"{float(value):g}: {steps}" for value, steps in zip(param_values, needed))
         raise RfxUnsupported(
@@ -832,14 +765,11 @@ def _with_value(sim, param_name: str, value):
     """A copy of *sim* with one swept value in place."""
     import copy
 
-    mat_name, field = _parse_param_name(param_name)
+    targets, field, _ = _sweep_targets(sim, param_name)
     member = copy.deepcopy(sim)
     member._energy_windows = []
-    if mat_name is not None:
-        member._materials[mat_name] = replace(member._resolve_material(mat_name), **{field: float(value)})
-    else:
-        for name, mat in list(member._materials.items()):
-            member._materials[name] = replace(mat, **{field: float(value)})
+    for name in targets:
+        member._materials[name] = replace(member._resolve_material(name), **{field: float(value)})
     return member
 
 
@@ -861,10 +791,12 @@ def _sequential_fallback(
     ``vmap_material_sweep()`` instead of only being reachable via
     ``parametric_sweep()``.
     """
+    _, _, changes_pec = _sweep_targets(sim, param_name, sigma_values=param_values)
+
     all_ts, all_db, all_witness, all_dt = [], [], [], []
     dft_acc_lists: dict[str, list] = {}
     for _i, val in enumerate(param_values):
-        result = _with_value(sim, param_name, val).run(n_steps=n_steps, skip_preflight=_i > 0)
+        result = _with_value(sim, param_name, val).run(n_steps=n_steps, skip_preflight=_i > 0 and not changes_pec)
         all_ts.append(np.asarray(result.time_series))
         all_db.append(result.settling_db)
         all_witness.append(result.settling_witness)

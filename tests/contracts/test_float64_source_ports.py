@@ -57,7 +57,7 @@ def test_e14_internal_sample_helpers():
 
 def test_e17_waveguide_conformal():
     from tests.contracts.float64_value_reference import (
-        assert_spacings, clamp_reference, conformal_reference, cube_bound_reference,
+        assert_spacings, clamp_reference, conformal_reference,
     )
     with jax.enable_x64():
         rows = capture('conformal-guide')
@@ -70,9 +70,7 @@ def test_e17_waveguide_conformal():
             lengths = tuple(a[table.sc_lattice_slice] for a in lengths)
             areas = tuple(a[table.sc_lattice_slice] for a in areas)
             physical = table.sc_physical_slice
-            expected = cube_bound_reference(
-                tuple(a[physical] for a in clamp_reference(lengths, areas)),
-                tuple(a[physical] for a in areas))
+            expected = tuple(a[physical] for a in clamp_reference(lengths, areas))
             for actual, raw, reference in zip(actual_lengths, lengths, expected):
                 bound = reference < raw[physical]
                 assert_spacings(np.asarray(actual)[~bound], reference[~bound], 8)

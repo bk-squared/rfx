@@ -66,7 +66,7 @@ def assemble_cells(
     sim, grid, *, include_thin_conductors=True, include_cpml_pad_extension=True,
     sheet_specs=None, pec_sheets=None, pec_wires=None, pad_fill_findings=None,
     check_declared_span=True,
-    geometry_masks=None, assembly_entries=None, n_devices=1,
+    geometry_masks=None, assembly_entries=None, n_devices=1, on_volume_stamp=None,
 ):
     """Build material arrays plus per-pole dispersion masks.
 
@@ -90,6 +90,10 @@ def assemble_cells(
         Out-parameters for the geometry masks and conductor classification
         records consumed by the realized-conductor object. Entries retain
         the original declaration's identity through conductor continuation.
+    on_volume_stamp : callable or None
+        Observe each background write in order as ``(material_name, mask)``.
+        PEC leaves the background untouched. A sweep can therefore track
+        the last writer without retaining a full grid for every shape.
     pec_sheets, pec_wires : list or None
         Out-parameters (same pattern as ``sheet_specs``) so the
         positional return tuple stays unchanged.  Sheets and wires are
@@ -234,6 +238,8 @@ def assemble_cells(
             eps_r = jnp.where(mask, mat.eps_r, eps_r)
             sigma = jnp.where(mask, mat.sigma, sigma)
             mu_r = jnp.where(mask, mat.mu_r, mu_r)
+            if on_volume_stamp is not None:
+                on_volume_stamp(entry.material_name, mask)
             if has_kerr:
                 chi3_arr = jnp.where(mask, 0.0, chi3_arr)
             _clear_pole_masks(debye_masks_by_pole, mask)

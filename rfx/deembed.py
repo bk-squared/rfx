@@ -146,18 +146,28 @@ def deembed_thru(
     s_dut = np.empty_like(s_measured)
 
     for fi in range(n_freqs):
-        t_meas = _s_to_t(s_measured[:, :, fi])
         t_thru = _s_to_t(s_thru[:, :, fi])
 
         t_fix_half = _matrix_sqrt_2x2(t_thru)
 
         t_fix_inv = np.linalg.inv(t_fix_half)
 
-        t_dut = t_fix_inv @ t_meas @ t_fix_inv
-
-        s_dut[:, :, fi] = _t_to_s(t_dut)
+        s_dut[:, :, fi] = _between(s_measured[:, :, fi], t_fix_inv, t_fix_inv)
 
     return s_dut
+
+
+def _between(s: np.ndarray, left: np.ndarray, right: np.ndarray) -> np.ndarray:
+    """S of ``left . T(s) . right`` without dividing by the S21 of ``s``.
+
+    With ``T(s) = M / S21`` and ``N = left . M . right``, S21 divides out of
+    three entries, and ``det M = S12 S21`` removes it from the fourth. A
+    device that transmits nothing from port 1 to port 2 keeps its S.
+    """
+    m = np.array([[s[0, 1] * s[1, 0] - s[0, 0] * s[1, 1], s[0, 0]], [-s[1, 1], 1.0]], dtype=np.complex128)
+    n = left @ m @ right
+    det = np.linalg.det(left) * np.linalg.det(right)
+    return np.array([[n[0, 1], det * s[0, 1]], [s[1, 0], -n[1, 0]]], dtype=np.complex128) / n[1, 1]
 
 
 def _s_to_t(s: np.ndarray) -> np.ndarray:
@@ -281,8 +291,6 @@ def deembed_series_impedance(
 
     s_dut = np.empty_like(s_matrix)
     for fi in range(n_freqs):
-        t_meas = _s_to_t(s_matrix[:, :, fi])
-        t_dut = t_meas
         inv_posts = []
         for p in range(2):
             z = series_z[p, fi]
@@ -291,8 +299,7 @@ def deembed_series_impedance(
                 [[z / denom, 2.0 * z0 / denom],
                  [2.0 * z0 / denom, z / denom]], dtype=np.complex128)
             inv_posts.append(np.linalg.inv(_s_to_t(s_post)))
-        t_dut = inv_posts[0] @ t_meas @ inv_posts[1]
-        s_dut[:, :, fi] = _t_to_s(t_dut)
+        s_dut[:, :, fi] = _between(s_matrix[:, :, fi], *inv_posts)
     return s_dut
 
 
@@ -389,7 +396,6 @@ def deembed_line_segment(
     s_dut = np.empty_like(s_matrix)
     omega = 2.0 * np.pi * freqs
     for fi in range(n_freqs):
-        t_meas = _s_to_t(s_matrix[:, :, fi])
         inv_segs = []
         for p in range(2):
             zc_seg, tau_seg = segs[p]
@@ -403,6 +409,5 @@ def deembed_line_segment(
                  [2.0 / delta, (-a + b / z0 - c * z0 + a) / delta]],
                 dtype=np.complex128)
             inv_segs.append(np.linalg.inv(_s_to_t(s_seg)))
-        t_dut = inv_segs[0] @ t_meas @ inv_segs[1]
-        s_dut[:, :, fi] = _t_to_s(t_dut)
+        s_dut[:, :, fi] = _between(s_matrix[:, :, fi], *inv_segs)
     return s_dut

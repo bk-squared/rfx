@@ -60,7 +60,9 @@ def ntff_sweep(sim, freqs, *, batch_size: int | None = None,
     Returns
     -------
     (NTFFData, np.ndarray)
-        Concatenated NTFFData plus the original freqs array.
+        Concatenated NTFFData plus the frequencies it was integrated at.
+        The recording box holds them in single precision, so they can
+        differ from the requested ones by up to 512 Hz at 9 GHz.
 
     Notes
     -----
@@ -89,6 +91,7 @@ def ntff_sweep(sim, freqs, *, batch_size: int | None = None,
     ]
     _sp_explicit = "skip_preflight" in run_kwargs
     per_batch_data: list[NTFFData] = []
+    integrated: list[np.ndarray] = []
     try:
         for _i, batch in enumerate(batches):
             sim._ntff = (corner_lo, corner_hi, batch)
@@ -100,8 +103,9 @@ def ntff_sweep(sim, freqs, *, batch_size: int | None = None,
                     "check that the NTFF box is valid."
                 )
             per_batch_data.append(result.ntff_data)
+            integrated.append(np.asarray(result.ntff_box.freqs, dtype=np.float64))
     finally:
         sim._ntff = (corner_lo, corner_hi, orig_freqs)
 
     combined = _concat_faces(per_batch_data)
-    return combined, freqs
+    return combined, np.concatenate(integrated)

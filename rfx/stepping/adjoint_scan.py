@@ -5,10 +5,9 @@ from __future__ import annotations
 from dataclasses import replace
 import jax
 import jax.numpy as jnp
-from rfx._internal._precision import HIGHEST
-from rfx.measurement.wavelet import _wavelet_basis, _wavelet_coefficients
+from rfx.measurement.wavelet import _wavelet_basis, _wavelet_sample
 from rfx.measurement.adjoint_targets import ntff_target_spectra
-from rfx.stepping.adjoint_monitors import monitor_frequencies, magnetic_wavelet_hook
+from rfx.stepping.adjoint_monitors import monitor_frequencies, adjoint_wavelet_sources
 from rfx.stepping.sequence import HookPoint
 
 
@@ -69,7 +68,8 @@ def design_adjoint_scan(ctx, initial, xs):
         raise NotImplementedError("gradient='adjoint' requires float32/float64 and stencil_order=2")
     common = monitor_frequencies(ctx)
     freqs_host = common.tolist()
-    freqs = jnp.asarray(common, dtype=dtype)
+    with jax.ensure_compile_time_eval():
+        freqs = jnp.asarray(common, dtype=dtype)
     bounds = ctx.design_box.bounds
     sl = tuple(slice(bounds[2*d], bounds[2*d+1]) for d in range(3))
     ab = (ctx.design_box.ca, ctx.design_box.cb)
@@ -93,10 +93,8 @@ def design_adjoint_scan(ctx, initial, xs):
                              high_wall=unpadded_high_walls(ctx.grid))[1])
             monitor_cb = [a.at[sl].set(b) for a, b in zip(monitor_cb, coeffs[1])]
             electric, magnetic = targets
-            weights = [(c, slot, _wavelet_coefficients(freqs, ctx.dt,
-                                                     wavelet_length, t))
-                       for c, slot, t in electric]
-            h_hook = magnetic_wavelet_hook(ctx, magnetic, freqs, wavelet_length, dtype)
+            weights, h_hook = adjoint_wavelet_sources(
+                ctx, electric, magnetic, freqs, wavelet_length, dtype)
 
         def hook(prev, state):
             e = tuple(getattr(prev, c)[sl] for c in ("ex", "ey", "ez"))
@@ -106,7 +104,7 @@ def design_adjoint_scan(ctx, initial, xs):
                 n = prev.step
                 for c, slot, w in weights:
                     basis = _wavelet_basis(freqs, ctx.dt, wavelet_length, n.astype(dtype))
-                    value = 2 * jnp.real(jnp.einsum('f,f...->...', basis, w, precision=HIGHEST))
+                    value = _wavelet_sample(basis, w)
                     cb = monitor_cb[("ex", "ey", "ez").index(c)][slot]
                     state = state._replace(**{c: getattr(state, c).at[slot].add((cb*value).astype(dtype))})
             return state, (e, curl)

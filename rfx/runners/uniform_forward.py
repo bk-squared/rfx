@@ -179,6 +179,8 @@ def _forward_from_materials(
         warn_unextendable_shapes([u for u in unextendable if not u.conductor])
 
     from rfx.sources.port_drive import PortSourceQueue
+    from rfx.stepping.step_count import uniform_drive_grid
+    drive_grid = uniform_drive_grid(grid, self._stencil_order)
     sources = PortSourceQueue(preparation=preparation)
     mag_sources: list = []
     probes = []
@@ -193,7 +195,7 @@ def _forward_from_materials(
         from rfx.snapshots import refuse_bloch_snapshot
         refuse_terminal_source_preparation(self, "TF/SF source preparation")
         tfsf_run = tfsf_from_declaration(
-            self._tfsf, grid, self._freq_max, n_steps=n_steps,
+            self._tfsf, drive_grid, self._freq_max, n_steps=n_steps,
         dtype=resolve_coefficient_dtype(self._precision))
         refuse_bloch_snapshot(snapshot, tfsf_run[0])
         if tfsf_angle_override is not None:
@@ -221,7 +223,7 @@ def _forward_from_materials(
     if self._coaxial_ports:
         from rfx.model.coax_port import assemble_coax_port
         materials, conductors, pec_occupancy_local = assemble_coax_port(
-            self, grid, materials, conductors, sources, mag_sources, n_steps=n_steps,
+            self, drive_grid, materials, conductors, sources, mag_sources, n_steps=n_steps,
             occupancy=pec_occupancy_local)
         from rfx.model.coax_admission import refuse_design_box
         refuse_design_box(design_box, conductors)
@@ -256,7 +258,7 @@ def _forward_from_materials(
     for _port_index, pe in enumerate(self._ports):
         if pe.is_soft_source:
             from rfx.sources.port_drive import defer_soft_source
-            defer_soft_source(sources, grid, pe, n_steps,
+            defer_soft_source(sources, drive_grid, pe, n_steps,
                               field_dtype=self._resolve_field_dtype())
             if pe.amplitude_kind != "field":
                 frozen_drive_requests.append((
@@ -293,7 +295,7 @@ def _forward_from_materials(
                    if preparation is not None else {}))
             if _drive_this_port:
                 sources.defer(make_wire_port_sources,
-                    grid, wp, n_steps=n_steps,
+                    drive_grid, wp, n_steps=n_steps,
                     pec_edge_masks=pec_edge_masks_local)
                 frozen_drive_requests.append((
                     f"Wire port _ports[{_port_index}]", pe.position, pe.component,
@@ -371,7 +373,7 @@ def _forward_from_materials(
                 **({"_terminal_preparation": preparation, "_terminal_owner": f"port[{_port_index}]"}
                    if preparation is not None else {}))
         if _drive_this_port:
-            sources.defer(make_port_source, grid, lp, n_steps=n_steps)
+            sources.defer(make_port_source, drive_grid, lp, n_steps=n_steps)
             frozen_drive_requests.append((
                 f"Lumped port _ports[{_port_index}]", pe.position, pe.component,
                 tuple(lp._drive_stamps)))
@@ -433,7 +435,7 @@ def _forward_from_materials(
                     f"msl_port[{_msl_port_index}]", pe.position, "ez",
                     tuple(mp._drive_stamps)))
                 sources.defer(make_msl_port_sources,
-                    grid, mp, n_steps=n_steps,
+                    drive_grid, mp, n_steps=n_steps,
                     mode_profile=mode_profile, dtype=resolve_coefficient_dtype(self._precision),
                 )
             _msl_cells = list(_msl_yz_cells(grid, mp))
@@ -497,7 +499,7 @@ def _forward_from_materials(
         for pe in self._waveguide_ports:
             refuse_terminal_source_preparation(self, "waveguide source preparation")
             waveguide_ports.append(
-                self._build_waveguide_port_config(pe, grid, wg_freqs, n_steps))
+                self._build_waveguide_port_config(pe, drive_grid, wg_freqs, n_steps))
 
     conductors, pec_occupancy_local = _conductors.prepare_port_occupancy(conductors, waveguide_ports, pec_occupancy_local, design_occupancy, sim=self, sheet_operator=sheet_impedance)
 
@@ -522,7 +524,7 @@ def _forward_from_materials(
         from rfx.floquet import floquet_port_source
         for fpe in self._floquet_ports:
             refuse_terminal_source_preparation(self, "Floquet source preparation")
-            sources.append(floquet_port_source(grid, fpe, self._freq_max, self._domain, n_steps, dtype=resolve_coefficient_dtype(self._precision))[1])
+            sources.append(floquet_port_source(drive_grid, fpe, self._freq_max, self._domain, n_steps, dtype=resolve_coefficient_dtype(self._precision))[1])
 
     if self._lumped_rlc:
         from rfx.lumped import build_rlc_meta
@@ -533,7 +535,7 @@ def _forward_from_materials(
         for _rlc_idx, _rlc_spec in enumerate(self._lumped_rlc):
             _v = _rlc_ov.get(_rlc_idx, {})
             rlc_metas.append(build_rlc_meta(
-                grid, _rlc_spec, drive_materials(materials, self, grid, drive_sheet),
+                drive_grid, _rlc_spec, drive_materials(materials, self, grid, drive_sheet),
                 r_val=_v.get("R"), l_val=_v.get("L"), c_val=_v.get("C"),
                 periodic=_rlc_periodic,
             ))

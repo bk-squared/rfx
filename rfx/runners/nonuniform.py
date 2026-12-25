@@ -1221,11 +1221,11 @@ def run_nonuniform_path(sim, *, diagnostics=(), n_steps, compute_s_params=None, 
 
     waveguide_port_flux_result = None
     if attach_waveguide_flux and wg_flux_monitors and "flux_monitors" in r:
-        from rfx.probes.probes import flux_spectrum
+        from rfx.measurement.flux_weights import scaled_flux
         n_sim_flux = len(flux_monitor_objs)
         wg_final = r["flux_monitors"][n_sim_flux:]
         waveguide_port_flux_result = tuple(
-            flux_spectrum(m) for m in wg_final
+            scaled_flux(m) for m in wg_final
         )
 
     _stop = r.get("decay_stop")

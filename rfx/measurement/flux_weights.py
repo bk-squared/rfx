@@ -1,9 +1,13 @@
 """Flux quadrature on realized nodes, including full-plane storage conventions."""
 
+from typing import NamedTuple
+
 import jax
 import jax.numpy as jnp
 import numpy as np
 
+from rfx.core.scale import over_power_of_two
+from rfx.measurement.waveguide_power import finite_wave_ratio
 from rfx.model.graded_admission import host_cells, refuse_window_cells
 from rfx.model.host_assembly import commit_to_device, single_committed_device
 
@@ -53,19 +57,42 @@ def _power(e1, e2, h1, h2, area1, area2):
                     - jnp.sum(e2 * jnp.conj(h1) * area2, axis=(-2, -1)))
 
 
-def _over_power_of_two(first, second):
-    """Both fields over one power of two per frequency, and that power.
+def _scaled_pair(first, second):
+    """Both fields over one power of two per frequency, and that power."""
+    (first, second), exponent = over_power_of_two(first, second, axis=(-2, -1))
+    power = jnp.ldexp(jnp.ones(exponent.shape, dtype=first.real.dtype), exponent)
+    return first, second, power[..., 0, 0]
 
-    It is at least the largest part of the two fields. A power of two does not round,
-    so a sum whose products did not underflow keeps every bit.
+
+def _power_of_two(exponent, dtype):
+    limits = jnp.finfo(dtype)
+    return jnp.ldexp(jnp.ones(exponent.shape, dtype=dtype), jnp.clip(exponent, limits.minexp, limits.maxexp - 1))
+
+
+class ScaledPower(NamedTuple):
+    """Power per frequency as ``value * 2**exponent``.
+
+    In watts the power of a weak drive lies below the smallest normal number of
+    its precision. The ratio of two powers does not, so it is formed from these.
     """
-    top = jnp.zeros((), dtype=first.real.dtype)
-    for field in (first, second):
-        size = jnp.maximum(jnp.abs(jnp.real(field)), jnp.abs(jnp.imag(field)))
-        top = jnp.maximum(top, jnp.max(size, axis=(-2, -1), keepdims=True))
-    _, exponent = jnp.frexp(jax.lax.stop_gradient(top))
-    scale = jnp.ldexp(jnp.ones_like(top), exponent)
-    return first / scale, second / scale, scale[..., 0, 0]
+    value: jax.Array
+    exponent: jax.Array
+
+    def minus(self, other):
+        shift = _power_of_two(other.exponent - self.exponent, other.value.dtype)
+        return ScaledPower(self.value - other.value * shift, self.exponent)
+
+    def over(self, other, defined):
+        """The ratio of the two magnitudes where ``defined``; elsewhere, and over no power, 0."""
+        shift = _power_of_two(self.exponent - other.exponent, self.value.dtype)
+        return finite_wave_ratio(jnp.abs(self.value), jnp.abs(other.value), defined) * shift
+
+
+def scaled_flux(monitor):
+    """The power of :func:`flux_integral` through a flux monitor, before it is put in watts."""
+    (e1, e2), electric = over_power_of_two(monitor.e1_dft, monitor.e2_dft, axis=(-2, -1))
+    (h1, h2), magnetic = over_power_of_two(monitor.h1_dft, monitor.h2_dft, axis=(-2, -1))
+    return ScaledPower(_power(e1, e2, h1, h2, monitor.dA, monitor.dA2), (electric + magnetic)[..., 0, 0])
 
 
 @jax.custom_jvp
@@ -75,8 +102,8 @@ def flux_integral(e1, e2, h1, h2, area1, area2):
     The products of weak fields lie below the smallest normal number of their precision.
     They are therefore formed from scaled fields, in the value and in its derivative.
     """
-    e1, e2, e_scale = _over_power_of_two(e1, e2)
-    h1, h2, h_scale = _over_power_of_two(h1, h2)
+    e1, e2, e_scale = _scaled_pair(e1, e2)
+    h1, h2, h_scale = _scaled_pair(h1, h2)
     return _power(e1, e2, h1, h2, area1, area2) * e_scale * h_scale
 
 
@@ -84,8 +111,8 @@ def flux_integral(e1, e2, h1, h2, area1, area2):
 def _flux_integral_jvp(primals, tangents):
     e1, e2, h1, h2, area1, area2 = primals
     de1, de2, dh1, dh2, d_area1, d_area2 = tangents
-    e1, e2, e_scale = _over_power_of_two(e1, e2)
-    h1, h2, h_scale = _over_power_of_two(h1, h2)
+    e1, e2, e_scale = _scaled_pair(e1, e2)
+    h1, h2, h_scale = _scaled_pair(h1, h2)
     value = _power(e1, e2, h1, h2, area1, area2) * e_scale * h_scale
     change = (_power(de1, de2, h1, h2, area1, area2) * h_scale
               + _power(e1, e2, dh1, dh2, area1, area2) * e_scale

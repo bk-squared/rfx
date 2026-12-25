@@ -9,6 +9,7 @@ try:
 except ImportError:
     from jax.experimental import enable_x64 as _enable_x64
 from rfx.core.jax_utils import complex_solve, is_tracer
+from rfx.core.scale import wave_ratio
 from rfx.measurement.phasors import exp_j
 from rfx.model.graded_grid import NonUniformGrid
 
@@ -355,14 +356,13 @@ def _assemble_mixed_power_wave_s(
             a = (v0_msl[run, loc] + z0_hj_msl[loc] * i_msl[run, loc]) / (
                 2.0 * sq_msl[loc]
             )
-            safe_a = jnp.where(jnp.abs(a) > 0, a, jnp.ones_like(a))
             for ri in range(n_lw):
                 S = S.at[ri, col, :].set(
-                    (_b_lw_passive(run, ri) / safe_a).astype(cdt)
+                    wave_ratio(_b_lw_passive(run, ri), a).astype(cdt)
                 )
             for p in range(n_msl):
                 S = S.at[n_lw + p, col, :].set(
-                    (_b_msl(run, p) / safe_a).astype(cdt)
+                    wave_ratio(_b_msl(run, p), a).astype(cdt)
                 )
     return S, s21_power
 

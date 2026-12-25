@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 from rfx._internal._precision import resolve_coefficient_dtype
+from rfx.core.jax_utils import is_tracer
 
 import math
 
@@ -73,7 +74,7 @@ def tape_accounting(sim, accounting, *, design_box, design, checkpoint, segmente
                                for d in range(3))
     else:
         shape = tuple(grid.shape) if grid is not None else ()
-    from rfx.api._ad_carry import load_step_bytes, read_carry
+    from rfx.api._ad_carry import pullback_step_bytes, read_carry
     replay_tables = []
     saved, excluded, carry_warnings = read_carry(sim, grid, n_steps, design_box=design_box, design=design,
         shape=shape, checkpoint=checkpoint, checkpoint_every=checkpoint_every,
@@ -83,11 +84,14 @@ def tape_accounting(sim, accounting, *, design_box, design, checkpoint, segmente
         checkpoint_every=checkpoint_every, checkpoint_segments=checkpoint_segments, n_warmup=n_warmup)
     tape = carry if window is None else (6 if design == "permittivity" else 3) * window * 4
     kind = "box" if window is not None else "whole-grid"
+    recomputed = checkpoint and not segmented
+    kerr = not recomputed and any(is_tracer(m.chi3) or m.chi3 != 0 for m in sim._materials.values())
+    step = (pullback_step_bytes(sim, design=design, design_box=design_box, shape=shape)
+            if design == "loads" or kerr else 0)
     if design == "loads":
-        step = load_step_bytes(sim)
         if step < accounting["cells"]:
             kind = "loads"
-            if segmented or not checkpoint:
+            if not recomputed:
                 tape = step
     if window is None and kind != "loads" and not resident and not (checkpoint and not segmented):
         tape -= carried_closed_box_line_bytes(sim, grid, n_steps, saved)
@@ -98,6 +102,10 @@ def tape_accounting(sim, accounting, *, design_box, design, checkpoint, segmente
         tape += box_observation_residual_bytes(excluded)
         if not resident:
             resident += carried_closed_box_line_bytes(sim, grid, n_steps, saved)
+    fixed = AD_MEMORY_C0_PER_CELL[kind] * accounting["cells"]
+    if kerr:
+        tape = max(tape, step)
+        fixed += max(step - carry, 0)
     return dict(saved=saved, excluded_linear=excluded, carry_warnings=carry_warnings,
                 replay_table_bytes=sum(size for _, size in replay_tables),
                 replay_table_bytes_by_kind=tuple(replay_tables),
@@ -106,7 +114,7 @@ def tape_accounting(sim, accounting, *, design_box, design, checkpoint, segmente
                 resident_bytes=resident,
                 tape_step_bytes=tape, tape_window_cells=window,
                 design_box_bounds=bounds, tape_is_bound=bounded,
-                c0_bytes=AD_MEMORY_C0_PER_CELL[kind] * accounting["cells"])
+                c0_bytes=fixed)
 
 
 def carried_closed_box_line_bytes(sim, grid, n_steps, saved):

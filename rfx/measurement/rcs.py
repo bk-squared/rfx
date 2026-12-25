@@ -472,7 +472,7 @@ def compute_rcs(
     E_phi = np.asarray(ff.E_phi, dtype=np.complex128)
 
     power_scat = np.abs(E_theta) ** 2 + np.abs(E_phi) ** 2
-    power_inc = np.abs(E_inc_spectrum) ** 2
+    power_inc = np.abs(np.asarray(E_inc_spectrum, dtype=np.complex128)) ** 2
 
     safe_power_inc = np.where(power_inc > 0, power_inc, 1e-30)
 

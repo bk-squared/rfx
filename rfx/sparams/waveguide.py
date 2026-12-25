@@ -22,7 +22,6 @@ from rfx.model.thin_conductors import conductivity_envelope
 from rfx.sparams._waveguide_planes import resolve_reported_planes
 from rfx._declarations import declaration_at_dx, declaration_variant, reset_device_declarations
 
-import jax
 import jax.numpy as jnp
 import numpy as np
 
@@ -75,20 +74,6 @@ def _refused_waveguide_positions(cfgs):
     """Entry refusals from modal cutoffs, never from numerical NaNs in S."""
     defined = jnp.stack([power_wave_defined(cfg) for cfg in cfgs])
     return ~(defined[:, None, :] & defined[None, :, :])
-
-
-@jax.custom_jvp
-def _flux_power_ratio(numerator, denominator):
-    """Keep the primal division; avoid squaring tiny reference powers in AD."""
-    return numerator / denominator
-
-
-@_flux_power_ratio.defjvp
-def _flux_power_ratio_jvp(primals, tangents):
-    numerator, denominator = primals
-    d_numerator, d_denominator = tangents
-    ratio = _flux_power_ratio(numerator, denominator)
-    return ratio, (d_numerator - ratio * d_denominator) / denominator
 
 
 @flux_mesh_entry
@@ -913,11 +898,6 @@ def _compute_waveguide_s_matrix_nu(
         a_inc_ref, _ = extract_waveguide_port_waves(
             ref_wg[drive_name], ref_shift=ref_shifts[drive_idx],
         )
-        safe_a_inc = jnp.where(
-            jnp.abs(a_inc_ref) > 1e-30,
-            a_inc_ref,
-            jnp.ones_like(a_inc_ref),
-        )
 
         if _flux_mode:
             F_ref = ref_result.waveguide_port_flux
@@ -928,10 +908,7 @@ def _compute_waveguide_s_matrix_nu(
                     "per-port flux spectra; run_nonuniform_path did "
                     "not return waveguide_port_flux."
                 )
-            P_inc = jnp.abs(F_ref[drive_idx])
-            safe_P_inc = jnp.where(
-                P_inc > 1e-60, P_inc, jnp.ones_like(P_inc)
-            )
+            P_inc = F_ref[drive_idx]
             recv_col = []
             for recv_idx in range(n_ports):
                 recv_name = original_entries[recv_idx].name
@@ -939,18 +916,13 @@ def _compute_waveguide_s_matrix_nu(
                     dev_wg[recv_name], ref_shift=ref_shifts[recv_idx],
                 )
                 defined = power_wave_pair(dev_wg[recv_name], ref_wg[drive_name])
-                ratio = finite_wave_ratio(b_recv_dev, safe_a_inc, defined)
+                ratio = finite_wave_ratio(b_recv_dev, a_inc_ref, defined)
                 ratio_ok = jnp.abs(ratio) > 0.0
                 phase = jnp.angle(
                     jnp.where(ratio_ok, ratio, jnp.ones_like(ratio))
                 )
-                if recv_idx == drive_idx:
-                    P_num = jnp.abs(F_ref[drive_idx] - F_dev[drive_idx])
-                else:
-                    P_num = jnp.abs(F_dev[recv_idx])
-                p_ratio = _flux_power_ratio(
-                    jnp.where(defined, P_num, 0), jnp.where(defined, safe_P_inc, 1),
-                )
+                P_num = P_inc.minus(F_dev[drive_idx]) if recv_idx == drive_idx else F_dev[recv_idx]
+                p_ratio = P_num.over(P_inc, defined)
                 p_ok = p_ratio > 0.0
                 mag = jnp.where(
                     p_ok,
@@ -977,7 +949,7 @@ def _compute_waveguide_s_matrix_nu(
         s_columns.append(assemble_normalized_waveguide_column(
             b_out_dev, b_out_ref, a_inc_ref, drive_idx,
             port_cfgs=[dev_wg[e.name] for e in original_entries],
-            diagonal_floor=1e-30, transmission_floor=1e-60, xp=jnp,
+            xp=jnp,
         ))
 
 

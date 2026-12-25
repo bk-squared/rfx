@@ -10,6 +10,7 @@ from rfx._traced_check import require_host_callbacks, traced_check
 from rfx._warning_origin import user_stacklevel
 from rfx.errors import RfxWarning
 from rfx.core.jax_utils import is_tracer
+from rfx.core.scale import wave_ratio
 
 
 def driven_waveguide_indices(ports, *, amplitude_field="amplitude"):
@@ -33,8 +34,8 @@ def power_wave_pair(receiving, driving):
 
 
 def finite_wave_ratio(numerator, denominator, defined, *, xp=jnp):
-    """Guard both division operands, including the inactive AD branch."""
-    return xp.where(defined, numerator, 0) / xp.where(defined, denominator, 1)
+    """Divide where a power wave is defined; elsewhere, and without an incident wave, 0."""
+    return wave_ratio(xp.where(defined, numerator, 0), xp.where(defined, denominator, 0), xp=xp)
 
 
 def mask_power_wave(value, defined, *, xp=jnp):

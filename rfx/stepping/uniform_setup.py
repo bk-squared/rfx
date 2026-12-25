@@ -9,7 +9,6 @@ from rfx._internal._uniform_specs import (
     SimResult,
     SnapshotSpec,
     SourceSpec,
-    _ORDER4_CFL_FACTOR,
     _StepContext,
     _nearest_divisor,
     resolve_periodic,
@@ -32,6 +31,7 @@ import numpy as np
 from rfx.boundaries.axes import drop_periodic_axes, resolve_cpml_axes
 from rfx.grid import Grid
 from rfx.stepping.scan import recorded_scan
+from rfx.stepping.step_count import uniform_step_dt
 from rfx.core.yee import FDTDState, MaterialArrays, init_state, curl_h, CurlBoundary, precompute_coeffs
 from rfx.stepping.yee import update_e, update_e_aniso, update_e_aniso_inv
 from rfx.boundaries.pec import resolve_wall_faces, kottke_fenced_edge_masks, realized_pec_edge_masks
@@ -339,7 +339,7 @@ def _build_step_setup(
             "dx. Step a non-uniform grid with rfx.run_nonuniform for a fixed number of "
             "steps or rfx.nonuniform.run_nonuniform_until_decay to stop on decay, or "
             "declare it on a Simulation, which dispatches to the graded update.")
-    dt = grid.dt
+    dt = uniform_step_dt(grid, stencil_order)
     dx = grid.dx
     periodic = resolve_periodic(grid, periodic)
     from rfx.model.pole_stability import judge_prebuilt_poles
@@ -487,7 +487,6 @@ def _build_step_setup(
                 "Unsupported feature(s) present: " + ", ".join(_unsupported)
                 + ". Use stencil_order=2 (the default) for these."
             )
-        dt = dt * _ORDER4_CFL_FACTOR
 
     apply_cpml_h = apply_cpml_e = None
     apply_upml_h = apply_upml_e = None
