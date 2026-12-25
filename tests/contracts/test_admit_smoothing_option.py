@@ -37,6 +37,7 @@ ADMIT_CALLS = {
     ("rfx/sparams/coax.py", "compute_coaxial_two_port"): ("no option", 1),
     ("rfx/sparams/coax.py", "compute_coax_msl_transition"): ("no option", 1),
     ("rfx/sparams/mixed.py", "compute_mixed_s_matrix"): ("no option", 1),
+    ("rfx/sparams/_msl_stages.py", "_prepare_msl_geometry"): ("no option", 1),
     ("rfx/topology.py", "topology_optimize"): ("no option", 1),
     ("rfx/vmap_sweep.py", "vmap_material_sweep"): ("no option", 1),
     ("rfx/differentiable_material_fit.py", "_require_supported_fixture"): ("no option", 1),

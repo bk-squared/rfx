@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from rfx.model.graded_admission import host_cells
 
+from collections import Counter
 from hashlib import sha256
 from typing import NamedTuple
 from rfx.model.host_assembly import commit_like, commit_to_device, single_committed_device
@@ -1092,7 +1093,7 @@ def on_cut_rows(cfg, conformal_weights):
         return cfg
     plane = [slice(cfg.u_lo, cfg.u_hi), slice(cfg.v_lo, cfg.v_hi)]
     plane.insert("xyz".index(cfg.normal_axis), cfg.x_index)
-    share_u, share_v = (np.asarray(conformal_weights["xyz".index(c[1])])[tuple(plane)].astype(np.float64)
+    share_u, share_v = (np.asarray(conformal_weights["xyz".index(c[1])])[tuple(plane)].astype(np.float64) + 0.0
                         for c in (cfg.e_u_component, cfg.e_v_component))
     walls = sha256(share_u.tobytes() + share_v.tobytes()).hexdigest()
     if cfg.cut_rows:
@@ -1125,11 +1126,12 @@ def ports_on_cut_rows(ports, conformal_weights):
     if any(isinstance(p, list) for p in ports):
         return [ports_on_cut_rows(p, conformal_weights) if isinstance(p, list)
                 else ports_on_cut_rows([p], conformal_weights)[0] for p in ports]
-    apertures = {}
+    apertures, seen = {}, Counter()
     for number, cfg in enumerate(ports):
-        key = ((cfg.normal_axis, cfg.x_index, cfg.u_lo, cfg.u_hi, cfg.v_lo, cfg.v_hi, cfg.direction)
-               if cfg.multimode else number)
-        apertures.setdefault(key, []).append(number)
+        key = (cfg.normal_axis, cfg.x_index, cfg.u_lo, cfg.u_hi, cfg.v_lo, cfg.v_hi, cfg.direction)
+        mode = (*key, cfg.mode_type, tuple(cfg.mode_indices))
+        apertures.setdefault((*key, seen[mode]), []).append(number)
+        seen[mode] += 1
     out = list(ports)
     with jax.ensure_compile_time_eval():
         for numbers in apertures.values():

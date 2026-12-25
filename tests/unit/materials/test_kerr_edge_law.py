@@ -195,6 +195,18 @@ def test_the_step_returns_the_field_whose_displacement_it_is_given(largest, with
             np.testing.assert_allclose(np.asarray(a) + np.asarray(part), d, rtol=0, atol=1e-12)
 
 
+@pytest.mark.parametrize("rows,largest,within", [((1, .1, .1, .1), -.95, 2e-2), ((1, .9934, .475, .585), -.6, 1e-4)])
+def test_a_field_that_changes_from_edge_to_edge_is_solved_below_the_limit(rows, largest, within, x64):
+    """Four Ex edges around every cell, two rows of period 2 each way: every cell has the same mean square, so every
+    edge has the same index."""
+    shape, zero = (2, 2, 2), jnp.zeros((2, 2, 2))
+    field = np.broadcast_to(np.reshape(rows, (1, 2, 2)), shape)
+    chi3 = largest / 3 / np.mean(np.square(rows))
+    got, _ = kerr_step(init_state(shape)._replace(ex=jnp.asarray(field * (1 + largest / 3))), [zero] * 3, zero + chi3, (1.0,) * 3,
+                       periodic=(True,) * 3, high_wall=(False,) * 3, shape=shape, falling=(jnp.ones(shape, bool),) * 3)
+    np.testing.assert_allclose(np.asarray(got.ex), field, rtol=0, atol=within)
+
+
 @pytest.mark.parametrize("chi3,within", [(-3, 1e-3), (-2, 1e-6), (-2.0, 1e-6), (3, 1e-3)])
 def test_one_step_of_a_periodic_medium_solves_the_law_and_its_slope(chi3, within, x64):
     """A drive ``1 + chi3 / 10`` on every Ex edge leaves E = 1 at eps_r 10, whatever type chi3 has, and dE is

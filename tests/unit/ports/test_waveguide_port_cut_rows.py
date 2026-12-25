@@ -113,14 +113,18 @@ def test_the_modes_of_each_port_beside_a_cut_wall_stay_orthogonal_in_any_order()
         assert [c.mode_indices for c in of_one] == [(1, 0), (0, 1), (1, 1), (1, 1)]
         np.testing.assert_allclose(_overlaps(of_one), -np.eye(4), rtol=0, atol=1e-6)
     assert all(a is b for a, b in zip(ports_on_cut_rows(ports, shares), ports))
-    alone = [ports_on_cut_rows([mode], shares)[0] for mode in modes]
+    alone = [ports_on_cut_rows([mode._replace(multimode=False)], shares)[0] for mode in modes]
     np.testing.assert_allclose(_overlaps(ports_on_cut_rows(alone, shares)), -np.eye(4), rtol=0, atol=1e-6)
+    twice = ports_on_cut_rows([alone[2], alone[2]], shares)
+    assert all(cfg is alone[2] for cfg in twice)
 
 
 def test_a_port_from_the_result_of_other_walls_is_refused():
     _, port, shares = _cut(_guide(18 * MM, 1, 37.8 * MM))
     fitted = on_cut_rows(port, shares)
     closed = (shares[0].at[fitted.u_hi - 1, fitted.x_index, 2].set(0.0), *shares[1:])
+    beside = on_cut_rows(port, closed)
+    assert on_cut_rows(beside, tuple(jnp.where(s == 0, -0.0, s) for s in closed)) is beside
     for walls in (_cut(_guide(18 * MM, 1, 38.4 * MM))[2], closed, None):
         with pytest.raises(RfxRefusal, match="other|another"):
             on_cut_rows(fitted, walls)

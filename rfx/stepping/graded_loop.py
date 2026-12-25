@@ -478,7 +478,7 @@ def run_nonuniform_until_decay(
         measurement=measurement, field_dtype=field_dtype,
     )
     waveguide_ports = list(setup.waveguide_meta)
-    if callable(echo_bound):
+    if callable(echo_bound) and not isinstance(echo_bound, Mapping):
         echo_bound = echo_bound(setup.waveguide_meta)
     carry = setup.carry_init
     init_plane_records(carry, dft_planes, record_dft, max_steps)

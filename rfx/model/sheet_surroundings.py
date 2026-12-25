@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import numpy as np
 
+from rfx.backend import backend_class
 from rfx.core.jax_utils import is_tracer
 from rfx.mesh_edges import EDGE_OFFSET, EdgeOffset, judged_edge_offset
 
@@ -24,7 +25,7 @@ TRACED_MATERIAL = ("the material beside the edge is traced, so a dielectric "
 def _host_block(array, picks):
     """Read only the cells asked for, as float64 on the host."""
     if not isinstance(array, np.ndarray) and all(
-            device.platform == "cpu" for device in array.devices()):
+            backend_class(device.platform).name == "cpu" for device in array.devices()):
         array = np.asarray(array)
     window = tuple(slice(min(pick), max(pick) + 1) for pick in picks)
     block = np.asarray(array[window], dtype=np.float64)

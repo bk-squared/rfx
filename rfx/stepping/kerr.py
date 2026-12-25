@@ -34,7 +34,7 @@ import numpy as np
 
 
 PASSES = 2
-FALLING_PASSES = 8
+FALLING_PASSES = 11
 
 
 def _index_strength(drive):
@@ -189,12 +189,13 @@ def _own_cubic(share, own, index):
 
 def _series_limit(first, second, third):
     """The limit of a series whose steps shrink by one factor, from three terms in a row. The terms are indices, which
-    act through ``1 + u``: a step below the rounding of 1 is the end of the series.
+    act through ``1 + u``: a step below the rounding of 1 is the end of the series. In cells below the largest field
+    of the law no index is under -1/3, so an estimate stops there.
     """
     step, last = second - first, third - second
     moves = jnp.abs(step) > jnp.finfo(step.dtype).eps
     ratio = jnp.clip(jnp.where(moves, last / jnp.where(moves, step, 1.0), 0.0), 0.0, 0.9)
-    return third + last * ratio / (1.0 - ratio)
+    return jnp.maximum(third + last * ratio / (1.0 - ratio), jnp.minimum(third, -1.0 / 3.0))
 
 
 def kerr_step(state, stored, chi3, strength, *, falling=None, **geometry):

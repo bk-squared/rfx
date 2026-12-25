@@ -618,7 +618,7 @@ def run_until_decay(
     dx = _setup.dx
     waveguide_meta = _setup.waveguide_meta
     waveguide_ports = list(waveguide_meta)
-    if callable(echo_bound):
+    if callable(echo_bound) and not isinstance(echo_bound, Mapping):
         echo_bound = echo_bound(waveguide_meta)
     wire_sparam_meta = _setup.wire_sparam_meta
     lumped_sparam_meta = _setup.lumped_sparam_meta

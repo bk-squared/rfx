@@ -145,6 +145,8 @@ NOT_A_TRACED_EPS_COEFFICIENT = {
     ("rfx/sources/tfsf_discrete_plane_wave.py", "_tables"): _VACUUM,
     ("rfx/sources/tfsf_discrete_plane_wave.py", "_line_damping"):
         _C0 + "; the closed-box line's lossy ends are host float64 factors, no traced permittivity",
+    ("rfx/stepping/kerr.py", "edge_strength"):
+        "EPS_0/dt multiplies the Cb of the run's own coefficient, which is a routed builder's",
     ("rfx/stepping/tfsf.py", "apply_tfsf_e"): _VACUUM,
     ("rfx/sources/tfsf.py", "update_tfsf_1d_e"): _VACUUM + " (the 1-D auxiliary line)",
     ("rfx/stepping/tfsf_2d.py", "_update_e_tez"): _VACUUM + " (the 1-D auxiliary line)",
@@ -158,7 +160,7 @@ NOT_A_TRACED_EPS_COEFFICIENT = {
         "port medium is a concrete resolved scalar; traced section permittivity is refused",
     ("rfx/measurement/sparam_advisories.py", "_resolve_msl_auto_offsets"): _C0,
     ("rfx/sparams/_mixed_stages.py", "_prepare_mixed_anchors"): _C0,
-    ("rfx/sparams/_msl_stages.py", "_prepare_msl_geometry"): _C0,
+    ("rfx/sparams/_msl_stages.py", "_msl_geometry"): _C0,
     ("rfx/subgridding/disjoint_3d.py", "compute_disjoint_energy_3d"): _ENERGY,
     ("rfx/stepping/subgrid_coupling.py", "_z_slab_material_coupling_e_3d.face_coeffs"):
         _SUBGRID,
