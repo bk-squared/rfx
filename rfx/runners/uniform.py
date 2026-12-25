@@ -135,13 +135,6 @@ def run_uniform(
     from rfx.model.wall_loss import admit_wall_loss
     admit_wall_loss(sim, "run_uniform", smoothing=subpixel_smoothing, conformal=conformal_pec)
     if sheet_specs:
-        if sim._boundary == "upml":
-            raise ValueError(
-                "surface-impedance (surface_impedance_f0) sheets are not "
-                "supported with boundary='upml': UPML replaces "
-                "the whole E update with its split-field form, which the "
-                "sheet operator would silently override at its edges. Use "
-                "boundary='cpml' or 'pec'.")
         if subpixel_smoothing or conformal_pec:
             raise ValueError(
                 "surface-impedance (surface_impedance_f0) sheets are not "
@@ -517,8 +510,9 @@ def run_uniform(
     refuse_frozen_drive_edges(run_tensor, frozen_drive_requests)
     sheet_ctx = conductors.sheet_context(pec_edge_masks)
     sheet_ctx = assemble_wall_loss(sim, conductors, sheet_ctx, lane="run_uniform")
-    from rfx.model.source_coefficients import resolve_run_sources, drive_materials
-    sources = resolve_run_sources(sources, materials, sim, grid, sheet_ctx)
+    from rfx.model.materials import with_sheet_law
+    from rfx.model.source_coefficients import resolve_run_sources
+    sources = resolve_run_sources(sources, materials, sheet_ctx)
 
     _, debye, lorentz = sim._init_dispersion(
         materials, grid.dt, debye_spec, lorentz_spec,
@@ -537,7 +531,7 @@ def run_uniform(
     rlc_metas = None
     if sim._lumped_rlc:
         _rlc_periodic = _simulation.resolve_periodic(grid, periodic)
-        rlc_metas = [build_rlc_meta(drive_grid, spec, drive_materials(materials, sim, grid, sheet_ctx),
+        rlc_metas = [build_rlc_meta(drive_grid, spec, with_sheet_law(materials, sheet_ctx),
                                     periodic=_rlc_periodic)
                      for spec in sim._lumped_rlc]
         from rfx.lumped import refuse_stacked_solved_elements

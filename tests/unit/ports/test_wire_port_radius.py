@@ -232,15 +232,14 @@ def test_radius_refuses_dispersive_stencil_before_step(lane, kind, monkeypatch):
         sim.run(n_steps=1, skip_preflight=True)
 
 
-@pytest.mark.parametrize("entry", [  "subgridded",
-                                   "upml"])
+@pytest.mark.parametrize("entry", ["subgridded"])
 def test_unsupported_radius_path_refuses_before_first_step(entry, monkeypatch):
     from rfx.runners.distributed_v2 import run_distributed
     options = {}
     if entry == "distributed_nu":
         options["dx_profile"] = np.full(12, .0005)
     sim = Simulation(freq_max=30e9, domain=(.006,)*3, dx=.0005,
-                     boundary="upml" if entry == "upml" else "pec", **options)
+                     boundary="pec", **options)
     sim.add_port((.003, .003, .001), "ez", extent=.003, radius=.00005)
     if entry == "subgridded":
         sim.add_refinement(z_range=(.001, .004), ratio=2)

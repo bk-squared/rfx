@@ -376,3 +376,29 @@ def test_export_reads_one_state_and_propagates_component_failure(tmp_path):
     assert caught.value is failure
     assert reads == ["state"]
     assert not path.exists()
+
+
+@pytest.mark.parametrize("graded", [False, True])
+def test_state_and_snapshots_keep_the_mesh_of_the_run(tmp_path, graded):
+    from rfx import SnapshotSpec, load_snapshots
+
+    widths = np.repeat([.0009, .0011], 6) if graded else None
+    sim = Simulation(domain=(.012,) * 3, freq_max=4e9, dx=.001, boundary="pec", dz_profile=widths)
+    sim.add_source((.006,) * 3, "ez", amplitude_kind="field")
+    ran = sim.run(n_steps=8, snapshot=SnapshotSpec(interval=2, components=("ez", "hy")))
+    save_state(tmp_path / "state.h5", ran.state, grid=ran.grid)
+    save_snapshots(tmp_path / "frames.h5", ran.snapshots, grid=ran.grid, dt=ran.dt, axes=ran.snapshot_axes)
+    state, mesh = load_state(tmp_path / "state.h5")
+    frames, saved = load_snapshots(tmp_path / "frames.h5")
+    for name in ("ex", "ey", "ez", "hx", "hy", "hz"):
+        np.testing.assert_array_equal(getattr(state, name), getattr(ran.state, name))
+    for name, values in ran.snapshots.items():
+        np.testing.assert_array_equal(frames[name], values)
+        np.testing.assert_array_equal(saved["axes"][name].times_s, ran.snapshot_axes[name].times_s)
+    for metadata in (mesh, saved):
+        assert metadata["shape"] == ran.grid.shape
+        assert metadata["dt"] == pytest.approx(ran.dt)
+        if graded:
+            np.testing.assert_allclose(metadata["cells_z"][:12], widths, rtol=1e-6)
+        else:
+            assert metadata["freq_max"] == 4e9 and "cells_z" not in metadata

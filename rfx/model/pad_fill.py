@@ -6,7 +6,7 @@ from rfx.geometry.rasterize_grid import assert_declared_span_is_filled
 def check_pad_fill(sim, grid, geometry_masks, *, record=None, conductors=None):
     """Use the same projected hi-face rule on uniform and graded grids."""
     from rfx.preflight._not_judged import not_judged
-    if sim._boundary not in ("cpml", "upml") or sim._cpml_layers <= 0:
+    if sim._boundary != "cpml" or sim._cpml_layers <= 0:
         return
     from rfx.geometry.cross_section import section_entries
     sections = section_entries(sim, grid)

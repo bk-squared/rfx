@@ -19,13 +19,13 @@ def test_source_first_e_update(case):
     boundary = (
         BoundarySpec(x="periodic", y="pec", z="pec")
         if case == "seam"
-        else ("upml" if case.startswith("upml") else "cpml")
+        else "cpml"
     )
     s = Simulation(
         freq_max=8e9,
         domain=(0.008,) * 3,
         dx=0.001,
-        cpml_layers=2 if case.startswith("upml") else 0,
+        cpml_layers=0,
         boundary=boundary,
     )
     extra = (
@@ -48,7 +48,7 @@ def test_source_first_e_update(case):
         material="slab",
     )
     pos = (
-        0.0 if case == "seam" else -0.001 if case == "upml_pad" else 0.004,
+        0.0 if case == "seam" else 0.004,
         0.004,
         0.004,
     )
@@ -102,13 +102,6 @@ def test_source_first_e_update(case):
     if case == "inverse":
         inv = float(c.tensor.inv_eps[2][idx])
         cb = dt * inv / EPS / (1 + sig * dt * inv / (2 * EPS))
-    if case.startswith("upml"):
-        from rfx.boundaries.upml import _axis_sigma_E_H
-
-        sx = _axis_sigma_E_H(g, "x")[0]
-        sy = _axis_sigma_E_H(g, "y")[0]
-        sp = float((sx + sy)[idx])
-        cb = (dt / (eps * EPS)) / (1 + sp * dt / (2 * EPS) + sig * dt / (2 * eps * EPS))
     j = 1 / 0.001**3 if soft else (1 / (50 * 0.001)) / 0.001
     measured = float(np.asarray(r.time_series).reshape(-1)[0])
     ref = cb * j

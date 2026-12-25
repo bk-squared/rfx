@@ -20,7 +20,7 @@ def refuse_distributed_options(self, *, entry="run", subpixel_smoothing=False, *
                         "(no dx/dy/dz profile)")
         _dist_instead = {"*": _one_device,
                          "conformal_pec": _one_uniform}
-        if self._boundary not in ("cpml", "upml"):
+        if self._boundary != "cpml":
             _dist_instead["until_decay"] = _one_uniform
     self._refuse_unsupported_run_kwargs("distributed multi-device", {
         "subpixel_smoothing": subpixel_smoothing, **options,

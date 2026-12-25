@@ -77,8 +77,8 @@ class MaterialArrays(NamedTuple):
 
     Every RLC element's ``D0`` (series and parallel) reads its own edge
     through ``rfx.lumped.edge_update_denominator`` -> ``cell_component_e_materials``.
-    UPML uses the same finished electric edges. Slab bookkeeping that needs
-    cell-owned values uses :func:`cell_owned_component_materials` to exclude
+    Slab bookkeeping that needs cell-owned values uses
+    :func:`cell_owned_component_materials` to exclude
     the other components' stamps. The dispersive Debye/Lorentz coefficients
     take :func:`component_e_materials` per component like the plain update.
     ``sigma`` is measured in siemens per metre.
@@ -558,7 +558,7 @@ def curl_h(hx, hy, hz, dx: float | None, periodic: tuple,
 
     ``scale_after`` preserves ADE's subtraction-before-division arithmetic;
     ``dx=None`` preserves baked coefficients (which already contain 1/dx).
-    UPML passes its broadcast inverse metrics via ``inv_spacing``. These
+    ``inv_spacing`` takes broadcast inverse metrics. These
     forms preserve the pre-B3a floating-point operation order, not different
     boundary stencils. H is cast to the caller's compute dtype beforehand.
     """

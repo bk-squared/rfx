@@ -331,17 +331,6 @@ The former 2.2-times advice was exceeded by the measured 16-output row (2.25 tim
 Since rfx 2.0, on a single-device graded run on a GPU, `estimate_ad_memory(..., compiled=True)` compiles the gradient program without running it and returns its device peak in `compiled_total_bytes`: 0.992 to 1.000 of the measured peak on four graded rows on two GPU models, for one compile of 9 to 31 s.
 It refuses wherever it was not measured: uniform, multi-device and subgridded runs, other backends, a preallocated GPU memory pool (`XLA_PYTHON_CLIENT_PREALLOCATE` must be "false"), design boxes, float64, warmup steps, plans that do not segment the run, and outputs other than probe and waveguide-port records.
 
-### With `boundary="upml"`, the domain faces return up to 38 % of the wave, on every mesh.
-
-Tracker: #3671
-
-The low z face returns 18 % of a normally incident wave in vacuum, 20 % in a medium of eps_r 2 and 23 % at eps_r 4 (12 layers, worst of 2 to 10 GHz; the same on 1, 0.5 and 0.25 mm cells). The low x and y layers use the same loss profile.
-The high face returns 0.04 % or less there, and `boundary="cpml"` 0.01 % or less on both.
-At 45 degrees the high face returns 17 %, and the low face 1 to 2 % or 33 to 34 % depending on the polarization. At 50 degrees the low face reaches 38 %. CPML returns 0.01 % or less at both angles (one mode between two metal walls, the same three meshes).
-There are two causes. The low layers carry their magnetic loss one cell too deep, and in every layer the field component along the face's normal is not stretched. The wave impedance is then mismatched in every cell of the layer.
-More layers help only slowly: a one-dimensional model that matches these runs gives 27, 18 and 9 % at normal incidence with 8, 12 and 24 layers. No warning is given.
-Use `boundary="cpml"`, the default.
-
 ### jax 0.11.2 and 0.12.0 run the time step slower than jax 0.10.2, on CPU at every measured size and on GPU on a large grid
 
 Tracker: #2125
@@ -390,7 +379,7 @@ Grid-aligned faces are not affected. Judge such resonances by at least three ref
 `subpixel_smoothing="full_tensor"` uses full anisotropic averaging (Farjadpour 2006; Oskooi 2009;
 Werner–Bauer–Cary 2013 node form) on single-device Yee meshes, uniform or graded. Extinction cross section on a synthetic eps-4
 sphere measured second-order convergence over three meshes. This is not a convergence-order claim for high-contrast rods.
-Multiple devices, subgrids, UPML and the waveguide S driver refuse this option.
+Multiple devices, subgrids and the waveguide S driver refuse this option.
 Kerr and declared-shape gradients remain refused for every smoothing option.
 The full_tensor diagonal can jump where an interface enters an absorber pad (triplet interior, Kottke midpoint pad); oblique TFSF refuses a noninvariant padded periodic axis; use a closed box (#1632).
 Tracker: #1632
@@ -577,7 +566,7 @@ of that cell is 4.8e-7 for 1 pF on 1 mm cells, 3.9e-4 for 1 nF on 1 mm cells, 0.
 of the float spacing at s. Its effect on an S-parameter has not been measured.
 What to do: use `precision="float64"` inside a `with jax.enable_x64():` block for nF capacitors on sub-millimetre
 cells; the 10 nF case on 0.1 mm cells then errs by 9.3e-11. Float64 is refused on multi-device and subgridded runs,
-with `boundary="upml"`, with an oblique Bloch plane wave and on the Apple `mps` backend; there the error stays.
+with an oblique Bloch plane wave and on the Apple `mps` backend; there the error stays.
 
 ### Under a caller's `jax.jit`, a multi-device run holds more whole-domain setup arrays on every device for dispersive materials and graded meshes
 
@@ -1642,7 +1631,7 @@ that suits the polarization, or both periodic (`rfx/boundaries/tfsf.py::replacem
 A wall that does not suit the polarization is refused (for E along z, PEC on y or
 PMC on z), and so is a pair that mixes a PMC face with an absorbing one. A wall
 pair admits only an invariant model; finite transverse
-structure with those walls is refused. UPML remains unsupported for TF/SF.
+structure with those walls is refused.
 The uniform plane-wave path solves y and z (Method B: z) periodic, including their pads, when no
 boundary or `boundary='cpml'` is given, and reports the affected faces in preflight. Its grid and period do not
 change. On the uniform mesh it refuses absorbing or wall faces declared explicitly on those axes (a `BoundarySpec`,

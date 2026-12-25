@@ -738,8 +738,8 @@ class _PreflightMixin:
         Stage 1b refactor: the original ~592-line body was
         decomposed into per-check ``_validate_cfg_*`` helpers. This method
         keeps its signature and remains the public entry point; its body
-        computes the shared local state (``dx``, CPML thicknesses,
-        ``absorber_label``) and then calls each helper IN THE SAME ORDER
+        computes the shared local state (``dx``, CPML thicknesses)
+        and then calls each helper IN THE SAME ORDER
         as the original checks. No logic, ordering, or warning text
         changed — pure readability decomposition.
 
@@ -757,12 +757,11 @@ class _PreflightMixin:
         import warnings as _w
 
         dx = self._dx or C0 / self._freq_max / 20.0
-        cpml_thickness = self._cpml_layers * dx if self._boundary in ("cpml", "upml") else 0
+        cpml_thickness = self._cpml_layers * dx if self._boundary == "cpml" else 0
 
         cpml_thick_lo, cpml_thick_hi, _pmc_faces_set = (
             self._validate_cfg_compute_cpml_thickness(cpml_thickness)
         )
-        absorber_label = "UPML" if self._boundary == "upml" else "CPML"
 
         run_config_checks(self, ConfigCheckContext(
             warn=_w,
@@ -771,7 +770,6 @@ class _PreflightMixin:
             cpml_thick_lo=cpml_thick_lo,
             cpml_thick_hi=cpml_thick_hi,
             pmc_faces=_pmc_faces_set,
-            absorber_label=absorber_label,
         ))
 
     def _validate_cfg_precision_x64(self, _w) -> None:
@@ -825,8 +823,6 @@ class _PreflightMixin:
         _validate_cfg_absorber_budget_vs_grid,
         _preflight_face_layers,
         _validate_cfg_pec_faces_with_finite_pec,
-        _validate_cfg_upml_refinement,
-        _validate_cfg_upml_nonuniform_lane,
         _validate_cfg_dielectric_at_absorber_seam,
         _validate_cfg_port_conductor_continues,
         _validate_cfg_conductor_in_thin_absorber,

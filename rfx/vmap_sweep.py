@@ -359,8 +359,6 @@ def _build_full_scan_fn(
     has_floquet_ports = bool(groups["_floquet_ports"])
     has_coaxial_ports = bool(groups["_coaxial_ports"])
 
-    if boundary == "upml":
-        return None, None
     from rfx.model.wall_loss import refuse_wall_loss
     refuse_wall_loss(sim, "vmap_sweep batched kernel")
     from rfx.materials.thin_conductor import has_f0_sheets

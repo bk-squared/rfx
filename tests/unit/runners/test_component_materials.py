@@ -253,19 +253,6 @@ def test_two_dimensional_forward_resolves_realization_periodic_flags(mode):
     jax.clear_caches()
 
 
-def test_upml_reuses_explicit_kernel_periodic_flags():
-    from rfx.boundaries.upml import init_upml
-    sim = Simulation(freq_max=8e9, domain=(.006, .005, .007), dx=.001,
-                     boundary="upml", cpml_layers=2)
-    grid = sim._build_grid()
-    periodic = (True, False, False)
-    materials = model.with_components(sim._assemble_materials(grid)[0], grid,
-                                     periodic=periodic)
-    coeffs = init_upml(grid, materials, periodic=periodic)
-    jax.block_until_ready(coeffs)
-    jax.clear_caches()
-
-
 @pytest.mark.parametrize("family", ["debye", "lorentz"])
 @pytest.mark.parametrize("mismatch", ["dt", "pole"])
 def test_cached_pole_coefficients_reject_stale_parameters(family, mismatch):

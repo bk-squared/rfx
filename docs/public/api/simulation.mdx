@@ -41,7 +41,7 @@ sim = Simulation(
 | `freq_max` | Highest frequency you care about, in Hz. It sets the default `dx` and the mesh checks in preflight. The time step follows from the smallest cell (the Courant limit), so `freq_max` sets it only through the default `dx`. |
 | `domain` | `(Lx, Ly, Lz)` in metres. On a graded axis, pass `0` for that axis and the size comes from the profile's sum. |
 | `dx` | Cell size in metres. If omitted, rfx uses a twentieth of the shortest wavelength, `c / freq_max / 20`, on a uniform mesh; for a mesh planned from your geometry see [Non-Uniform Mesh](/rfx/model/domain-mesh/). A graded x or y profile needs an explicit `dx` (the cell next to the boundary). |
-| `boundary` | `"cpml"` (default), `"pec"`, `"upml"`, or a `BoundarySpec` for per-face control, including `"pmc"` and `"periodic"`. See [Core Concepts](/rfx/start/concepts/#boundaries). |
+| `boundary` | `"cpml"` (default; `"upml"` is another name for it), `"pec"`, or a `BoundarySpec` for per-face control, including `"pmc"` and `"periodic"`. See [Core Concepts](/rfx/start/concepts/#boundaries). |
 | `cpml_layers` | Absorber thickness in cells (default 16). rfx adds the absorber **outside** `domain` on each CPML face, so the whole domain is interior. Keep sources and structures a few cells from its edge. |
 | `dx_profile`, `dy_profile`, `dz_profile` | Cell sizes along an axis, for a graded mesh. See [Non-Uniform Mesh](/rfx/model/domain-mesh/). |
 | `mode` | `"3d"` (default), `"2d_tmz"` (Ez, Hx, Hy) or `"2d_tez"` (Hz, Ex, Ey). |
@@ -166,8 +166,8 @@ around the radiator and clear of the CPML, makes `until_decay` watch the power
 flowing out through that box instead: the run stops once the drive has ended
 and the largest |power| of the last `flux_env_checks` checks has stayed below
 `until_decay` times its largest value since the run began for
-`decay_energy_consecutive` checks in a row. The box needs `boundary="cpml"`
-or `"upml"`. Without it, `until_decay` watches the total interior field
+`decay_energy_consecutive` checks in a row. The box needs `boundary="cpml"`.
+Without it, `until_decay` watches the total interior field
 energy relative to its largest value after the drive ends. That energy takes one
 permittivity per edge: it leaves out the off-diagonal terms of
 `subpixel_smoothing="full_tensor"` and what `chi3` adds. The energy rule
@@ -186,7 +186,7 @@ study, give the same physical record length on every mesh: the same `num_periods
 | `snapshot=SnapshotSpec(interval=10, components=("ez",), slice_axis=None, slice_index=None, start_step=0)` | Record global interval frames after `start_step`, with memory sized to the kept frames. See [Visualization & Result Analysis](/rfx/measure/plots-and-export/). |
 | `report_every=N` | Print progress (steps, rate, ETA) every N steps. Does not change the result. |
 | `subpixel_smoothing=True` | Smoothed permittivity at dielectric interfaces. Only the diagonal of the averaged tensor is kept, so a curved interface converges first order (measured: on graded meshes the three lowest modes of an εr 4 sphere in a PEC box converge at slopes 0.99–1.01, and an εr 38 cylinder's TE01δ resonance reads about 1 % high at 0.5 mm cells; records kept with the project). |
-| `subpixel_smoothing="full_tensor"` | The full averaged tensor, off-diagonal terms included: second order at a curved dielectric interface (measured on the same εr 4 sphere; not measured on high-contrast rods), on uniform and graded meshes, one device. It refuses some inputs that `True` runs on a uniform mesh (`boundary="upml"`, `compute_waveguide_s_matrix`, conformal PEC, a traced `eps_r`); see [Support](/rfx/support/). |
+| `subpixel_smoothing="full_tensor"` | The full averaged tensor, off-diagonal terms included: second order at a curved dielectric interface (measured on the same εr 4 sphere; not measured on high-contrast rods), on uniform and graded meshes, one device. It refuses some inputs that `True` runs on a uniform mesh (`compute_waveguide_s_matrix`, conformal PEC, a traced `eps_r`); see [Support](/rfx/support/). |
 | `subpixel_smoothing="kottke_pec"` | Experimental. Also smooths metal faces, but it is not recommended for metal: on every measured case with a metal face off the grid it was farther from the reference than the staircase. A run that uses it with a PEC volume warns. It requires a uniform mesh, also for lumped and wire S scans. For curved metal use `conformal_pec=True`. |
 | `conformal_pec=True` | Cut-cell updates at curved metal: each cut edge and face uses its PEC-free length and area. On a PEC sphere it is closer to Mie than the staircase, but the error falls only first order with the cell size, and every run with it warns. Judge a curved body by a mesh series. |
 | `ringdown=RingdownSpec(...)` | Complete a wire port's S-parameters, or the spectra of field probes, when the record was cut while the structure still rings. See below. |
@@ -340,7 +340,7 @@ compares it with the gradient of a longer record (see
 [Gradients](/rfx/design/gradients/)). Refused by name: a graded mesh,
 `distributed=True`, `ringdown=`; every port, lumped RLC element and
 `port_s11_freqs`; a plane-wave source; Debye, Lorentz and Kerr media and
-anisotropic tensors; UPML, Bloch or periodic axes and PMC faces; conformal PEC,
+anisotropic tensors; Bloch or periodic axes and PMC faces; conformal PEC,
 PEC and design occupancy and surface-impedance sheets; flux and current-moment
 monitors; a non-Yee solver, `stencil_order=4` and `precision="mixed"`;
 `design_sigma_override` and every other override (permittivity, conductivity,
@@ -410,7 +410,7 @@ results); `conductor_mask`.
 
 ## Limits
 
-- A graded mesh accepts fewer features than a uniform one. UPML and Floquet
+- A graded mesh accepts fewer features than a uniform one. Floquet
   ports require a uniform mesh and one device. A coaxial port requires one device
   and uniform cells throughout its feed. See [Support](/rfx/support/).
 - `add_refinement` is refused by default (`validation="production"`); with

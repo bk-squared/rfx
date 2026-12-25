@@ -17,7 +17,7 @@ LANE_ROWS = ["optimize-uniform", "optimize-graded", "gradient-check", "topology"
              "coax-msl", "mixed-msl-junction", "ad-memory", "distributed-v2", "distributed-entry-run",
              "distributed-entry-forward", "distributed-nu-forward", "distributed-dispatch-run", "distributed-dispatch-forward",
              "subgrid-dispatch", "subgrid-run", "waveguide-and-multimode", "distributed-lumped-scan",
-             "current-moments", "upml", "kottke", "kottke-forward", "conformal", "traced-mesh", "solid-cpml-pad",
+             "current-moments", "kottke", "kottke-forward", "conformal", "traced-mesh", "solid-cpml-pad",
              "debye-overlap", "lorentz-overlap", "drude-overlap", "shape-sheet", "face-cpml-pad"]
 
 
@@ -112,9 +112,7 @@ def lane_call(row, monkeypatch):
         return lambda: monitor_for_simulation(sim, None)
     if row == "kottke-forward":
         return lambda: sim.forward(n_steps=1, skip_preflight=True, subpixel_smoothing=True)
-    if row in ("upml", "kottke", "conformal"):
-        if row == "upml":
-            sim._boundary = "upml"
+    if row in ("kottke", "conformal"):
         return lambda: sim.run(n_steps=1, compute_s_params=False, skip_preflight=True,
                                subpixel_smoothing=row=="kottke", conformal_pec=True if row=="conformal" else None)
     if row == "traced-mesh":

@@ -106,7 +106,6 @@ def resolve_design_box(
     materials,
     dt,
     use_cpml: bool,
-    use_upml: bool,
     cpml_axes: str,
     use_debye: bool,
     use_lorentz: bool,
@@ -123,7 +122,7 @@ def resolve_design_box(
     from rfx.model.materials import _design_box_edge_coeffs
     return _resolve_design_box(
         spec, grid=grid, materials=materials, dt=dt, use_cpml=use_cpml,
-        use_upml=use_upml, cpml_axes=cpml_axes, use_debye=use_debye,
+        cpml_axes=cpml_axes, use_debye=use_debye,
         use_lorentz=use_lorentz, use_kerr=use_kerr, aniso_eps=aniso_eps,
         aniso_inv_eps=aniso_inv_eps, stencil_order=stencil_order, bloch=bloch,
         sheet_impedance=sheet_impedance, cell_metas=cell_metas, periodic=periodic,
@@ -137,7 +136,6 @@ def _resolve_small_loss_design_box(
     materials,
     dt,
     use_cpml: bool,
-    use_upml: bool,
     cpml_axes: str,
     use_debye: bool,
     use_lorentz: bool,
@@ -154,7 +152,7 @@ def _resolve_small_loss_design_box(
     from rfx.model.materials import _design_box_small_loss_coeffs
     return _resolve_design_box(
         spec, grid=grid, materials=materials, dt=dt, use_cpml=use_cpml,
-        use_upml=use_upml, cpml_axes=cpml_axes, use_debye=use_debye,
+        cpml_axes=cpml_axes, use_debye=use_debye,
         use_lorentz=use_lorentz, use_kerr=use_kerr, aniso_eps=aniso_eps,
         aniso_inv_eps=aniso_inv_eps, stencil_order=stencil_order, bloch=bloch,
         sheet_impedance=sheet_impedance, cell_metas=cell_metas, periodic=periodic,
@@ -168,7 +166,6 @@ def _resolve_design_box(
     materials,
     dt,
     use_cpml: bool,
-    use_upml: bool,
     cpml_axes: str,
     use_debye: bool,
     use_lorentz: bool,
@@ -193,7 +190,7 @@ def _resolve_design_box(
     a dropped design variable is a zero gradient that looks like a converged
     optimisation.
 
-    Raises for: UPML, Debye/Lorentz dispersion, anisotropic / subpixel
+    Raises for: Debye/Lorentz dispersion, anisotropic / subpixel
     permittivity, Kerr, ``stencil_order=4``, the oblique-periodic Bloch path,
     a box that reaches into the CPML absorber, and a box holding a source,
     port, RLC element or surface-impedance sheet edge -- except a lumped or
@@ -204,8 +201,6 @@ def _resolve_design_box(
     source or port cell is accepted only with its component, on a held edge.
     """
     unsupported = []
-    if use_upml:
-        unsupported.append("boundary='upml'")
     if use_debye:
         unsupported.append("debye dispersion")
     if use_lorentz:
@@ -249,7 +244,7 @@ def _resolve_design_box(
                 f"the box off the {_name} faces, or use eps_override (the "
                 f"whole-grid traced permittivity), which wraps correctly.")
 
-    if use_cpml or use_upml:
+    if use_cpml:
         from rfx.boundaries.cpml import _axis_buffer_depths
         depths = _axis_buffer_depths(grid, grid.cpml_layers)
         grid_axes = getattr(grid, "cpml_axes", cpml_axes)

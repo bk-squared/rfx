@@ -645,6 +645,7 @@ def _msl_ports_with_resolved_offsets(sim: Any) -> list[Any]:
 
 from rfx.boundaries.serialization import (
     predict_legacy_spec as _predict_legacy_spec, export_spec, restore_legacy_boundary, design_constructor_boundary,
+    with_declared_names,
 )
 
 
@@ -728,7 +729,7 @@ def _plan_boundary(payload: dict, *, has_floquet: bool, open_tfsf: bool = False)
     common = {"cpml_kappa_max": kappa}
 
     derived_scalar = spec.absorber_type or "pec"
-    derived_layers = cpml_layers if derived_scalar in ("cpml", "upml") else 0
+    derived_layers = cpml_layers if derived_scalar == "cpml" else 0
     spec_periodic = spec.periodic_axes()
     periodic_ok = spec_periodic == periodic or (has_floquet and spec_periodic == "")
     if (
@@ -891,7 +892,7 @@ def _non_portable(document: dict[str, Any]) -> list[dict[str, str]]:
         f"{axis}_{side}"
         for axis, faces in boundary_spec.items()
         for side in ("lo", "hi")
-        if faces.get(side) in ("cpml", "upml")
+        if faces.get(side) == "cpml"
     )
     if absorbing_faces or document["boundary"]["legacy"]["cpml_layers"] > 0:
         note(
@@ -1358,7 +1359,7 @@ def simulation_from_design(document: Any) -> Any:
         )
     _require_exact_keys(document, _TOP_LEVEL_KEYS, what="design document")
     import copy
-    document = copy.deepcopy(document)
+    document = with_declared_names(copy.deepcopy(document))
 
     schema = check_text(document["schema"], what="schema")
     if schema != DESIGN_SCHEMA_VERSION:

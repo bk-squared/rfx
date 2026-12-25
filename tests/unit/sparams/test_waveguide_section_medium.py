@@ -30,7 +30,8 @@ def execute(sim, route="run", **kw):
         warnings.simplefilter("ignore")
         if route == "compute_waveguide_s_matrix" and sim._uses_nonuniform_mesh:
             kw.setdefault("normalize", "flux")
-        return getattr(sim, route)(n_steps=2, skip_preflight=True, **kw)
+        kw.setdefault("n_steps", 2)
+        return getattr(sim, route)(skip_preflight=True, **kw)
 
 
 def fill(sim, lo, hi, material="fill", **props):
@@ -399,6 +400,7 @@ def test_probe_medium_refuses_s21_only(graded):
         cfg = sim._build_waveguide_port_config(entry, grid, entry.freqs, 2)
     cfg = resolve_preflight_port_configs(sim, grid, [cfg])[0]
     assert not cfg.probe_medium_matches
+    cfg = cfg._replace(v_ref_t=jnp.ones_like(cfg.v_ref_t), n_steps_recorded=cfg.v_ref_t.shape[0])
     assert np.all(np.isfinite(extract_waveguide_s11(cfg)))
     with pytest.raises(ValueError, match='probe plane'):
         extract_waveguide_s21(cfg)
@@ -626,7 +628,7 @@ def test_power_wave_entries_below_either_cutoff_are_nan():
     freqs = np.array([5e9, 8e9])
     sim.add_waveguide_port(.02, direction="+x", name="launch", f0=8e9, freqs=freqs)
     sim.add_waveguide_port(.10, direction="-x", name="receive", f0=8e9, freqs=freqs)
-    s = np.asarray(execute(sim, "compute_waveguide_s_matrix", normalize=False).s_params)
+    s = np.asarray(execute(sim, "compute_waveguide_s_matrix", normalize=False, n_steps=400).s_params)
     assert np.all(np.isnan(s[1, 0, 0])) and np.all(np.isnan(s[0, 1, 0])), "transmission below the vacuum cutoff"
     assert np.all(np.isfinite(s[:, :, 1])), "both ports propagate at 8 GHz"
     assert np.isnan(s[0, 0, 0]), "the vacuum port has no power wave at 5 GHz, including reflection"

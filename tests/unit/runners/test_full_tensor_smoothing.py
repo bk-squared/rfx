@@ -22,7 +22,7 @@ def test_full_tensor_run_forward_and_diagonal_differ():
 
 
 @pytest.mark.parametrize('entry', ['run', 'forward'])
-@pytest.mark.parametrize('lane', ['distributed', 'distributed_graded', 'subgridded', 'upml'])
+@pytest.mark.parametrize('lane', ['distributed', 'distributed_graded', 'subgridded'])
 def test_full_tensor_refused(entry, lane, before_step):
     sim = sphere_sim(graded=lane == 'distributed_graded', solver='yee')
     options = {}
@@ -32,8 +32,6 @@ def test_full_tensor_refused(entry, lane, before_step):
         options = dict(devices=devices) if entry == 'run' else dict(distributed=True, devices=devices)
     if lane == 'subgridded':
         sim.add_refinement(z_range=(.004, .008), ratio=2)
-    if lane == 'upml':
-        sim._boundary = 'upml'
     with pytest.raises(NotImplementedError, match=re.escape(FULL_TENSOR_MESSAGE)) as info:
         getattr(sim, entry)(n_steps=1, skip_preflight=True, subpixel_smoothing='full_tensor', **options)
     assert str(info.value) == FULL_TENSOR_MESSAGE

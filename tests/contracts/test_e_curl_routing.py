@@ -13,7 +13,6 @@ from rfx.grid import Grid
 
 from rfx.core import yee
 import rfx.stepping.yee as stepping_yee
-from rfx.boundaries import upml
 import rfx.measurement.graded_wire as graded_wire
 from tests.contracts.curl_cases import model
 
@@ -40,19 +39,13 @@ def _max_relative_error(actual, expected):
     return float(np.max(relative))
 
 
-@pytest.mark.parametrize("branch", ["plain", "aniso", "inverse", "fast_e", "fast_he", "box", "upml"])
+@pytest.mark.parametrize("branch", ["plain", "aniso", "inverse", "fast_e", "fast_he", "box"])
 def test_e_kernels_match_plain_pmc_update(branch):
     """The kernel-family bar allows arithmetic order differences between adapters."""
     state, mats, boundary = kernel_inputs()
     assert all(np.all(np.asarray(getattr(state, component)) == 0) for component in ("ex", "ey", "ez")), "Initial E must be zero for the unchanged H half-step"
     dt, dx = 1e-12, 1e-3
     high_wall = (False, False, False)
-    if branch == "upml":
-        grid = Grid(freq_max=20e9, domain=(4e-3, 3e-3, 2e-3), dx=dx,
-                    cpml_layers=0, cpml_axes="", pec_faces=boundary.pec_faces,
-                    pmc_faces=boundary.pmc_faces)
-        assert grid.shape == state.ex.shape
-        dt = grid.dt
     expected = stepping_yee.update_e(state, mats, dt, dx, boundary=boundary, high_wall=high_wall)
     plain_wall = stepping_yee.update_e(state, mats, dt, dx,
                                      boundary=yee.CurlBoundary(), high_wall=high_wall)
@@ -73,8 +66,6 @@ def test_e_kernels_match_plain_pmc_update(branch):
         "box": lambda: stepping_yee.update_e_box(expected, state, (0, 5, 0, 4, 0, 3),
             ca, cb, dx, boundary=boundary),
     }
-    if branch == "upml":
-        calls[branch] = lambda: upml.apply_upml_e(state, upml.init_upml(grid, mats), boundary=boundary)
     actual = calls[branch]()
     for component in ("ex", "ey", "ez", "hx", "hy", "hz"):
         got, want = np.asarray(getattr(actual, component)), np.asarray(getattr(expected, component))

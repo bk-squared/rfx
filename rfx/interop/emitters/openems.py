@@ -5,7 +5,7 @@ port and writes the S-matrix to JSON. Projection can assemble the rfx
 geometry and mesh without stepping the fields.
 
 Generable
-    uniform or graded mesh; ``pec`` / ``pmc`` / ``cpml`` / ``upml`` faces;
+    uniform or graded mesh; ``pec`` / ``pmc`` / ``cpml`` faces;
     ``add_material(eps_r=, sigma=)``; PEC-by-sigma materials; ``Box`` and
     ``Cylinder`` geometry in paint order; PEC Box thin conductors;
     ``add_port`` (single-cell lumped and ``extent=`` wire); ``add_msl_port``; ``GaussianPulse`` excitation.
@@ -118,6 +118,7 @@ Status: **provisional**.
 
 from __future__ import annotations
 
+from rfx.boundaries.serialization import with_declared_names
 from rfx.stepping.step_count import steps_for_periods
 import math
 import textwrap
@@ -144,7 +145,6 @@ OPENEMS_EMITTER_VERSION = "rfx-openems-emitter/v1"
 
 PEC_SIGMA_THRESHOLD = 1.0e6
 
-_ABSORBING = ("cpml", "upml")
 
 _AXES = ("x", "y", "z")
 _COMPONENT_AXIS = {"ex": 0, "ey": 1, "ez": 2}
@@ -289,8 +289,8 @@ def _ident(prefix: str, name: str, used: set[str]) -> str:
 
 def _face_plan(
     boundary_spec: dict, cpml_layers: int, periodic_axes: str
-) -> tuple[dict[str, int], dict[str, str], list[str]]:
-    """Per-face absorber pad (cells), openEMS boundary string, and UPML faces.
+) -> tuple[dict[str, int], dict[str, str]]:
+    """Per-face absorber pad (cells) and openEMS boundary string.
 
     Reads the boundary depth record used by rfx's grid builders. Only the
     direction of the absorber differs in this translation (D1).
@@ -298,7 +298,6 @@ def _face_plan(
     from rfx.boundaries.depths import resolve_face_depths
 
     strings: dict[str, str] = {}
-    upml_faces: list[str] = []
     for axis in _AXES:
         axis_payload = _require_mapping(
             _get(boundary_spec, axis, "boundary.spec"), f"boundary.spec.{axis}"
@@ -330,7 +329,7 @@ def _face_plan(
                 strings[face] = "PEC"
             elif token == "pmc":
                 strings[face] = "PMC"
-            elif token in _ABSORBING:
+            elif token == "cpml":
                 layers = next(record.realized for record in resolve_face_depths(
                     boundary_spec, budget=cpml_layers) if record.name == face)
                 if layers <= 0:
@@ -349,13 +348,11 @@ def _face_plan(
                         "describe different absorbers",
                     )
                 strings[face] = f"PML_{layers}"
-                if token == "upml":
-                    upml_faces.append(face)
             else:
                 raise _refuse(f"boundary token {token!r} on face {face}", "unknown token")
     pads = {record.name: record.realized
             for record in resolve_face_depths(boundary_spec, budget=cpml_layers)}
-    return pads, strings, upml_faces
+    return pads, strings
 
 
 
@@ -963,7 +960,7 @@ def plan_openems_projection(
     Separated from text generation so the arithmetic that matters (above all
     the D1 absorber span) is assertable directly.
     """
-    declared = _require_mapping(document, "document")
+    declared = with_declared_names(_require_mapping(document, "document"))
     ledger = ReadLedger(declared, target="openEMS emitter", restated=_RESTATED, not_carried=_NOT_CARRIED)
     document = ledger.document
     schema = str(_get(document, "schema", "document"))
@@ -1045,7 +1042,7 @@ def plan_openems_projection(
     legacy = _require_mapping(_get(boundary, "legacy", "boundary"), "boundary.legacy")
     cpml_layers = int(_get(legacy, "cpml_layers", "boundary.legacy"))
     periodic_axes = str(_get(legacy, "periodic_axes", "boundary.legacy"))
-    pads, strings, upml_faces = _face_plan(spec, cpml_layers, periodic_axes)
+    pads, strings = _face_plan(spec, cpml_layers, periodic_axes)
 
     _require_list(_get(document, "thin_conductors", "document"), "thin_conductors")
     if document.get("pinned_sheets"):
@@ -1140,14 +1137,6 @@ def plan_openems_projection(
     notes.append(
         f"[D2] The clear mesh spans {clear_extent} m for the requested {tuple(float(v) for v in extent)} m."
     )
-    if upml_faces:
-        notes.append(
-            "[D3] rfx UPML faces (" + ", ".join(upml_faces) + ") are emitted as "
-            "PML_<N>, the same string a cpml face gets: openEMS has exactly one "
-            "absorber, so rfx's two distinct formulations collapse onto it. The "
-            "layer count survives; the absorber does not. Do not read a UPML-vs-"
-            "PML comparison as testing rfx's UPML implementation."
-        )
     if len({s for s in strings.values() if s.startswith("PML_")}) > 1:
         notes.append(
             "[D3] per-face PML depths differ across faces "

@@ -474,7 +474,6 @@ def _validate_cfg_ntff_absorber_overlap(
     cpml_thickness: float,
     cpml_thick_lo: list[float],
     cpml_thick_hi: list[float],
-    absorber_label: str,
 ) -> None:
     """P1.4: NTFF box overlap with absorber.
 
@@ -496,7 +495,7 @@ def _validate_cfg_ntff_absorber_overlap(
             ):
                 _w.warn(
                     PreflightWarning(
-                        f"NTFF box extends into {absorber_label} region along "
+                        f"NTFF box extends into CPML region along "
                         f"{'xyz'[ax]}-axis. Far-field results will be "
                         f"corrupted. Shrink NTFF box to interior.",
                         **finding_subjects(self, objects=("ntff",), region=(corner_lo, corner_hi)),

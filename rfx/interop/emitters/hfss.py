@@ -20,7 +20,7 @@ Mapped one to one
     as a discrete sweep.
 
 Approximated, each listed in the script's header
-    CPML/UPML faces as a radiation boundary (first-order ABC) on the same
+    CPML faces as a radiation boundary (first-order ABC) on the same
     faces; waveguide and microstrip ports as wave ports on the domain face
     behind them, de-embedded to rfx's reference plane; the NTFF box as an
     infinite sphere at the requested frequencies; rfx's grid and solver
@@ -303,7 +303,7 @@ def emit_hfss_script(
         ("port model", _port_model(common)),
         ("absorber", "HFSS radiation boundary on the faces rfx absorbs ("
                      + (", ".join(common.absorbing_faces()) or "none")
-                     + "); rfx uses CPML/UPML layers outside the same faces. Clearance from the "
+                     + "); rfx uses CPML layers outside the same faces. Clearance from the "
                      "structure's bounding box: " + ("; ".join(clearance_lines(common, low)) or "no open face")
                      + ". rfx's absorber pads continue the outermost cells' material, so a structure "
                      "reaching an open face runs on into rfx's absorber; HFSS's first-order radiation "

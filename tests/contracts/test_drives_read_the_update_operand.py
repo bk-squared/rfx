@@ -4,9 +4,8 @@ Physics. At every E edge the step applies one coefficient
 ``Cb = dt/(eps0*eps_B) / (1 + sigma*dt/(2*eps0*eps_B))`` where ``eps_B`` is the
 operand of the branch that steps the edge: the tensor diagonal ``tensor.eps``
 (smoothed, full tensor, conformal ``eps/w``), the Stage-2 inverse
-``u = tensor.inv_eps`` (``Cb = (dt*u/eps0) / (1 + sigma*dt*u/(2*eps0))``), or the
-UPML form (the float32 tensor diagonal or the finished edge permittivity,
-and the finished edge conductivity). A port drive and a soft
+``u = tensor.inv_eps`` (``Cb = (dt*u/eps0) / (1 + sigma*dt*u/(2*eps0))``).
+A port drive and a soft
 current source are currents in Ampere's law at their edge; a lumped RLC
 element's implicit solve uses the edge's denominator ``D0 = 1/Cb``
 (``eps0*eps/dt + sigma/2``, inverse form ``eps0/(dt*u) + sigma/2``). Both enter
@@ -22,7 +21,7 @@ Row form (the realized-operator rows of
 one public ``run()`` or ``forward()`` to its first E update; the value a builder
 received is compared with a numpy float64 expression of the operand captured
 where the step reads it (``core_step_invariants`` on the uniform lane, the
-graded kernel's arguments, ``init_upml``'s ``cb`` under UPML), within relative
+graded kernel's arguments), within relative
 1e-6; the kernel's own increment for a unit curl at the judged edge is checked
 against the same expression (kernel self-check); then the operand alone is
 scaled 1.7x at the attach, and the builder must follow ("follows" step).
@@ -31,7 +30,6 @@ Expected values never call the code's coefficient helpers.
 
 from __future__ import annotations
 
-import re
 import sys
 
 import jax
@@ -70,17 +68,15 @@ def _simulation_with(**override):
     return make
 
 
-def _scene(operator, branch, *, graded=False, upml=False, radius=None, sigma=None):
+def _scene(operator, branch, *, graded=False, radius=None, sigma=None):
     """O2's scene for ``operator``; a soft current source replaces O2's lumped port.
 
     ``sigma`` gives O2's eps_r 4 sphere that conductivity (S/m).
     """
-    o2_branch = 'smooth' if branch in ('kottke', 'upml', 'upml_plain') else branch
+    o2_branch = 'smooth' if branch == 'kottke' else branch
     override = {}
     if graded:
         override['dx_profile'] = _GRADED_X_PROFILE
-    if upml:
-        override['boundary'] = 'upml'
     with pytest.MonkeyPatch.context() as patch:
         if override:
             patch.setattr(rfx, 'Simulation', _simulation_with(**override))
@@ -101,9 +97,7 @@ def _scene(operator, branch, *, graded=False, upml=False, radius=None, sigma=Non
 def _entry_options(branch, entry, extra=None):
     if branch == 'kottke':
         options = dict(subpixel_smoothing='kottke_pec')
-    elif branch == 'upml':
-        options = dict(subpixel_smoothing=True)
-    elif branch in ('occupancy', 'upml_plain'):
+    elif branch == 'occupancy':
         options = {}
     else:
         options = dict(_o2_options(branch))
@@ -120,14 +114,8 @@ def _inverse(branch):
     return branch in ('kottke', 'occupancy')
 
 
-def _upml(branch):
-    return branch in ('upml', 'upml_plain')
-
-
 def _operand(components, branch, axis):
-    """Return the stepped inverse, finished scalar edge or tensor diagonal."""
-    if branch == 'upml_plain':
-        return np.asarray(components.eps_update[axis], dtype=np.float64)
+    """Return the stepped inverse or tensor diagonal."""
     tensor = components.tensor
     return np.asarray(tensor.inv_eps[axis] if _inverse(branch) else tensor.eps[axis],
                       dtype=np.float64)
@@ -151,8 +139,6 @@ def _judge(seen, kind, branch, change):
 
 def _step_cb(seen, branch, axis, edge):
     """The step's Cb at the edge, in numpy float64 from the captured operand."""
-    if _upml(branch):
-        return float(np.asarray(getattr(seen['upml_coeffs'], 'cb_' + AXES[axis]))[edge])
     materials, dt = seen['materials'], seen['dt']
     if _inverse(branch):
         u = _operand(materials.components, branch, axis)[edge]
@@ -166,8 +152,6 @@ def _reference(seen, branch, call):
     axis, edge = call['axis'], call['edge']
     if call['kind'] != 'rlc':
         return _step_cb(seen, branch, axis, edge) * call['multiplier']
-    if _upml(branch):
-        return 1. / _step_cb(seen, branch, axis, edge)
     materials, dt = seen['materials'], seen['dt']
     s = float(np.asarray(materials.components.sigma_update[axis], np.float64)[edge])
     if _inverse(branch):
@@ -178,11 +162,7 @@ def _reference(seen, branch, call):
 
 
 def _scale_on_attach(patch, branch, change, seen):
-    """Scale only the step's operand at the judged edge, once, when it is attached.
-
-    Under UPML without a tensor the operand is ``eps_update``, scaled when the
-    components first form.
-    """
+    """Scale only the step's operand at the judged edge, once, when it is attached."""
     from dataclasses import replace
     from rfx.model import materials as model
     original = model.with_components
@@ -191,14 +171,7 @@ def _scale_on_attach(patch, branch, change, seen):
         previous = materials.components
         result = original(materials, grid, *args, **kwargs)
         tensor = result.components.tensor
-        if change is not None and branch == 'upml_plain' and previous is None:
-            axis, edge = change
-            moved = list(result.components.eps_update)
-            moved[axis] = jnp.asarray(moved[axis]).at[edge].multiply(1.7)
-            result = result._replace(components=replace(
-                result.components, eps_update=tuple(moved)))
-            seen['scaled'] = True
-        elif (change is not None and tensor is not None
+        if (change is not None and tensor is not None
                 and (previous is None or previous.tensor is None)):
             axis, edge = change
             name = 'inv_eps' if _inverse(branch) else 'eps'
@@ -218,7 +191,6 @@ def _measure(make_scene, entry, branch, kind, *, lane='uniform', change=None, ex
     from rfx.model import materials as model
     from rfx.stepping import uniform_setup, uniform_loop
     from rfx.stepping import yee as kernels
-    from rfx.boundaries import upml as upml_module
     import rfx.lumped as lumped
     import rfx.model as model_package
     import rfx.runners.nonuniform as nu_runner
@@ -234,7 +206,6 @@ def _measure(make_scene, entry, branch, kind, *, lane='uniform', change=None, ex
     original_kernel = uniform_loop._update_e_with_optional_dispersion
     original_graded_kernel = kernels.update_e_nu_aniso
     original_kernel_materials = model.kernel_materials
-    original_upml_e = upml_module.apply_upml_e
 
     def drive(grid, cell, component, excitation, n_steps, materials, **kwargs):
         value = original_drive(grid, cell, component, excitation, n_steps, materials, **kwargs)
@@ -297,16 +268,6 @@ def _measure(make_scene, entry, branch, kind, *, lane='uniform', change=None, ex
         seen['increment'] = float(getattr(result, AXES[axis])[edge])
         raise _O2ReferenceCaptured
 
-    def upml_e(state, coeffs, **kwargs):
-        seen['upml_coeffs'] = coeffs
-        axis, edge = judged()
-        state, curls = unit_curl(state, axis, edge)
-        with pytest.MonkeyPatch.context() as curl_patch:
-            curl_patch.setattr(upml_module, 'curl_h', lambda *a, **k: curls)
-            result = original_upml_e(state, coeffs, **kwargs)
-        seen['increment'] = float(getattr(result, AXES[axis])[edge])
-        raise _O2ReferenceCaptured
-
     def graded_kernel(state, materials, eps_ex, eps_ey, eps_ez, dt, *args, **kwargs):
         seen['dt'] = float(dt)
         seen['kernel_eps'] = (eps_ex, eps_ey, eps_ez)
@@ -333,7 +294,6 @@ def _measure(make_scene, entry, branch, kind, *, lane='uniform', change=None, ex
         patch.setattr(uniform_loop, '_update_e_with_optional_dispersion', kernel)
         patch.setattr(kernels, 'update_e_nu_aniso', graded_kernel)
         patch.setattr(model, 'kernel_materials', kernel_materials)
-        patch.setattr(upml_module, 'apply_upml_e', upml_e)
         with pytest.raises(_O2ReferenceCaptured):
             getattr(sim, entry)(**_entry_options(branch, entry, extra))
     assert ('kernel_eps' in seen) == (lane == 'graded'), (lane, sorted(seen))
@@ -344,13 +304,11 @@ def _measure(make_scene, entry, branch, kind, *, lane='uniform', change=None, ex
     c = seen['materials'].components
     return dict(kind=kind, branch=branch, entry=entry, axis=axis, edge=edge,
                 sigma_mean=float(np.asarray(c.sigma_update[axis], np.float64)[edge]),
-                sigma_cell=(float(np.asarray(c.cells_view.sigma, np.float64)[edge])
-                            if _upml(branch) else None),
+                sigma_cell=float(np.asarray(c.cells_view.sigma, np.float64)[edge]),
                 value=call['value'], ref=ref, rel=abs(call['value'] - ref) / abs(ref),
                 increment=seen['increment'], step_cb=cb,
                 operand=float(_operand(seen['materials'].components, branch, axis)[edge]),
-                control=float(np.asarray(
-                    (c.eps if branch == 'upml_plain' else c.eps_update)[axis], np.float64)[edge]),
+                control=float(np.asarray(c.eps_update[axis], np.float64)[edge]),
                 scaled=seen.get('scaled', False))
 
 
@@ -420,83 +378,18 @@ def test_kottke_drives_read_the_inverse_operand(entry, operator, kind):
 
 
 
-@pytest.mark.parametrize('branch', ('upml', 'upml_plain'),
-                         ids=('smoothing_on', 'smoothing_off'))
 @pytest.mark.parametrize('entry', ('run', 'forward'))
-@pytest.mark.parametrize('operator,kind', (('lumped', 'port'), ('soft', 'soft'), ('rlc', 'rlc')))
-def test_upml_drives_read_the_upml_coefficient(entry, operator, kind, branch):
-    """Lumped Cb, soft Cb and RLC D0 under UPML, smoothing on and off.
-
-    With smoothing, use the attached tensor's float32 diagonal.
-    Without it, the corner ez(6, 6, 6) has one cell at 4 and three
-    at 1, giving 1.75 before stamps. Both arms use edge conductivity.
-    Reference: ``ctx.upml_coeffs.cb_<c>[edge]`` (formed once by ``init_upml``)
-    and ``1/that`` for D0. Kernel self-check: ``apply_upml_e``'s increment for a
-    unit curl. Follows: the operand (``components.tensor.eps`` at the attach, or
-    ``components.eps_update`` where the components form) scaled 1.7x at the
-    judged edge, before ``init_upml``. Equal on both sides: scene (O2's smooth
-    scene with ``boundary='upml'``), interior edge, dt. Sign: Cb, D0 > 0.
-    """
-    _judge_row(lambda: _scene(operator, branch, upml=True), entry, branch, kind)
-
-
-@pytest.mark.parametrize('entry', ('run', 'forward'))
-def test_upml_rlc_reads_the_edge_conductivity(entry):
-    """RLC D0 under UPML with smoothing on, on a lossy edge.
+def test_rlc_reads_the_edge_conductivity(entry):
+    """RLC D0 with smoothing on, on a lossy edge.
 
     The sphere occupies one of four incident cells at ez(6, 6, 6).
     Its 0.5 S/m gives 0.125 S/m at the edge. Using the full value
     would raise the denominator by 0.1875 S/m.
     """
-    row = _judge_row(lambda: _scene('rlc', 'upml', upml=True, sigma=.5), entry, 'upml', 'rlc')
+    row = _judge_row(lambda: _scene('rlc', 'smooth', sigma=.5), entry, 'smooth', 'rlc')
     assert row['edge'] == (6, 6, 6), row
     np.testing.assert_allclose(row['sigma_cell'], .5, rtol=1e-6)
     np.testing.assert_allclose(row['sigma_mean'], .125, rtol=1e-6)
-
-
-def _upml_pad_rlc_scene(side):
-    """O2's plain UPML rlc scene with the element moved onto an x pad edge.
-
-    Returns the scene and the edge the element must realize: one cell inside
-    the x-lo pad at x = -1 mm, or the first x-hi pad cell, whose position is
-    computed from the grid's shape and pad counts.
-    """
-    sim = _scene('rlc', 'upml_plain', upml=True)
-    spec = sim._lumped_rlc.pop()
-    grid = sim._build_grid()
-    _, j, k = (round(v / grid.dx) + pad for v, pad in
-               zip(spec.position, (grid.pad_x_lo, grid.pad_y_lo, grid.pad_z_lo)))
-    if side == 'x_lo':
-        i = grid.pad_x_lo - 1
-    else:
-        i = grid.shape[0] - grid.pad_x_hi
-    x = (i - grid.pad_x_lo) * grid.dx
-    sim.add_lumped_rlc((x, spec.position[1], spec.position[2]), spec.component,
-                       R=spec.R, L=spec.L, C=spec.C, topology=spec.topology)
-    return sim, (i, j, k)
-
-
-@pytest.mark.parametrize('entry', ('run', 'forward'))
-@pytest.mark.parametrize('side', ('x_lo', 'x_hi'))
-def test_upml_rlc_on_an_absorber_pad_edge_is_refused(entry, side):
-    """A lumped RLC element on a UPML absorber pad edge is refused before any step.
-
-    On a pad edge the UPML step's Cb includes the perpendicular absorber
-    conductivity, while the element's D0 is the interior 1/Cb. Scene: O2's
-    smooth scene with ``boundary='upml'``, no smoothing, the series element
-    ez moved to x = -1 mm (edge (1, 6, 6), inside the two-cell x-lo pad) or
-    to the first x-hi pad cell. The interior element stays admitted (the
-    ``smoothing_off`` rows of ``test_upml_drives_read_the_upml_coefficient``).
-    """
-    from rfx.errors import RfxRefusal
-    sim, edge = _upml_pad_rlc_scene(side)
-    if side == 'x_lo':
-        assert edge == (1, 6, 6), edge
-    with pytest.raises(RfxRefusal, match=(
-            re.escape(f'realizes edge {edge}, which lies inside a UPML absorber pad')
-            + '.*' + re.escape('Place the element inside the physical domain, '
-                               'or enlarge the domain.'))):
-        getattr(sim, entry)(**_entry_options('upml_plain', entry))
 
 
 @pytest.mark.parametrize('entry', ('run', 'forward'))
@@ -775,7 +668,7 @@ def _b2_record(kind, edge_name):
     def invariants(ctx, *args, **kwargs):
         assert 'ctx' not in saved, 'more than one physical record in this run'
         saved['ctx'] = ctx
-        assert ctx.stencil_order == 2 and not ctx.use_cpml and not ctx.use_upml
+        assert ctx.stencil_order == 2 and not ctx.use_cpml
         c = ctx.materials.components
         assert c.tensor is not None and c.tensor.eps is not None
         assert c.tensor.node_smoothing is None

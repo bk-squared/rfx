@@ -184,13 +184,10 @@ def make_uniform_step(
     def h_update(frame: UniformFrame):
         """Advance H to n+1/2 using the lane magnetic curl."""
         if not ctx.use_fast_he:
-            if ctx.use_upml:
-                frame.st = ctx.apply_upml_h(frame.st, ctx.upml_coeffs, periodic=periodic)
-            else:
-                frame.st = update_h(frame.st, materials, dt, curl_dx, periodic=periodic,
-                    high_wall=high_wall, stencil_order=ctx.stencil_order, **bloch_args,
-                    magnetic_factors=invariants["magnetic_factors"],
-                    h_row_factors=invariants["h_row_factors"])
+            frame.st = update_h(frame.st, materials, dt, curl_dx, periodic=periodic,
+                high_wall=high_wall, stencil_order=ctx.stencil_order, **bloch_args,
+                magnetic_factors=invariants["magnetic_factors"],
+                h_row_factors=invariants["h_row_factors"])
 
     def h_boundary(frame: UniformFrame):
         """Correct incident H, absorb outgoing H, and damp conductor cells."""
@@ -243,29 +240,22 @@ def make_uniform_step(
                 (frame.st.ex, frame.st.ey, frame.st.ez) if ctx.use_sheet_impedance else None)
             frame.st_prev_design = frame.st if ctx.use_design_box else None
 
-            if ctx.use_upml:
-                if ctx.use_debye or ctx.use_lorentz:
-                    raise ValueError("boundary='upml' does not yet support dispersion")
-                frame.st = ctx.apply_upml_e(frame.st, ctx.upml_coeffs, periodic=periodic,
-                                      boundary=ctx.curl_boundary)
-                frame.lorentz_new = None
-            else:
-                frame.st, _, frame.lorentz_new = _update_e_with_optional_dispersion(
-                    frame.st,
-                    materials,
-                    dt,
-                    curl_dx,
-                    debye=(ctx.debye_coeffs, frame.carry["debye"]) if ctx.use_debye else None,
-                    lorentz=(ctx.lorentz_coeffs, frame.carry["lorentz"]) if ctx.use_lorentz else None,
-                    periodic=periodic,
-                    high_wall=high_wall,
-                    aniso_eps=aniso_eps,
-                    aniso_inv_eps=aniso_inv_eps,
-                    stencil_order=ctx.stencil_order,
-                    **bloch_args,
-                    boundary=ctx.curl_boundary,
-                    **face_args,
-                )
+            frame.st, _, frame.lorentz_new = _update_e_with_optional_dispersion(
+                frame.st,
+                materials,
+                dt,
+                curl_dx,
+                debye=(ctx.debye_coeffs, frame.carry["debye"]) if ctx.use_debye else None,
+                lorentz=(ctx.lorentz_coeffs, frame.carry["lorentz"]) if ctx.use_lorentz else None,
+                periodic=periodic,
+                high_wall=high_wall,
+                aniso_eps=aniso_eps,
+                aniso_inv_eps=aniso_inv_eps,
+                stencil_order=ctx.stencil_order,
+                **bloch_args,
+                boundary=ctx.curl_boundary,
+                **face_args,
+            )
 
             if ctx.use_design_box:
                 frame.st = _update_e_box_small_loss(

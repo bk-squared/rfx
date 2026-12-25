@@ -343,8 +343,6 @@ def run_distributed(sim, *, diagnostics=(), n_steps, devices=None, exchange_inte
     validate_exchange_interval(exchange_interval)
     from rfx.model.wall_loss import refuse_wall_loss
     refuse_wall_loss(sim, "distributed (v2) runner")
-    if sim._boundary == "upml":
-        raise ValueError("boundary='upml' does not support distributed execution")
 
     refuse_unsupported_distributed_features(
         sim,

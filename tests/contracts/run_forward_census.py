@@ -81,10 +81,6 @@ def build_b_periodic(path):
     return base_scene(path, boundary=BoundarySpec(x='cpml', y='periodic', z='cpml'))
 
 
-def build_b_upml(path):
-    return base_scene(path, boundary='upml')
-
-
 def build_b_asym(path):
     return base_scene(path, boundary=BoundarySpec(x=Boundary(lo='cpml', hi='pec'), y='cpml', z='pec'))
 
@@ -391,7 +387,7 @@ def build_o_cm(path):
 BUILDERS = {
     'B-cpml': build_b_cpml, 'B-pecsides': build_b_pecsides,
     'B-pmcpair': build_b_pmcpair, 'B-pmcone': build_b_pmcone,
-    'B-periodic': build_b_periodic, 'B-upml': build_b_upml,
+    'B-periodic': build_b_periodic,
     'B-asym': build_b_asym, 'B-closed': build_b_closed,
     'S-field': build_s_field, 'S-polarized': build_s_polarized,
     'PW-A': build_pw_a, 'PW-B': build_pw_b, 'PW-oblique': build_pw_oblique,

@@ -1,5 +1,18 @@
 """Preserve whether the caller declared a boundary when rebuilding a model."""
-from rfx.boundaries.spec import Boundary, BoundarySpec
+from rfx.boundaries.spec import Boundary, BoundarySpec, declared_name
+
+
+def with_declared_names(document):
+    """``document`` with the names in its boundary section read as the declaration reads them.
+
+    The exporters project a design document without building a ``BoundarySpec`` from it.
+    """
+    def read(value):
+        return {key: read(item) for key, item in value.items()} if isinstance(value, dict) else declared_name(value)
+
+    if not isinstance(document, dict) or "boundary" not in document:
+        return document
+    return {**document, "boundary": read(document["boundary"])}
 
 
 def constructor_boundary(sim):
@@ -21,7 +34,7 @@ def resolved_guide_spec(sim):
     payload = sim._boundary_spec.to_dict()
     for face in sim._build_grid()._waveguide_admission[0]:
         axis, side = face.split("_")
-        if payload[axis][side] in ("cpml", "upml"):
+        if payload[axis][side] == "cpml":
             payload[axis][side] = "pec"
             payload[axis].pop(side + "_thickness", None)
     return BoundarySpec.from_dict(payload)
@@ -79,7 +92,7 @@ def design_constructor_boundary(spec, scalar, pec_faces, *, keeps_shorthand):
     periodic axes later). Rebuilding this scalar as an explicit spec would
     invent a declaration of absorbing lateral faces.
     """
-    if (keeps_shorthand and scalar in ("cpml", "upml") and not pec_faces
+    if (keeps_shorthand and scalar == "cpml" and not pec_faces
             and predict_legacy_spec(scalar, pec_faces, "") == spec):
         return scalar
     return spec
@@ -94,7 +107,7 @@ def legacy_spec(sim):
     """
     sim._boundary = str(sim._boundary)
     spec = predict_legacy_spec(sim._boundary, sim._pec_faces, sim._periodic_axes)
-    sim._boundary_scalar_spec = (sim._boundary, spec) if sim._boundary in ("cpml", "upml") else None
+    sim._boundary_scalar_spec = (sim._boundary, spec) if sim._boundary == "cpml" else None
     return spec
 
 

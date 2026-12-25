@@ -286,12 +286,7 @@ def compute_msl_s_matrix(
     the sheet is realized node-thin by the per-step operator inside the
     ``run()``/``forward()`` device dispatches — no lane-level ctx is
     built here. Combination refusals fire downstream at whichever lane
-    entry the call actually reaches, and the two channels carry their
-    OWN copies: on ``run()`` the dispersive-substrate and
-    ``boundary='upml'`` refusals come from ``run_uniform`` with run-lane
-    wording, while the ``forward()`` / ``eps_override`` channel never
-    enters ``run_uniform`` and raises instead from the forward-lane
-    entry in ``rfx/api/_execute.py``, naming that lane. The subgridded and distributed lanes
+    entry the call actually reaches. The subgridded and distributed lanes
     carry their own call sites at whichever entry reaches them —
     ``FENCE_REGISTRY`` in ``tests/unit/materials/test_sheet_impedance.py`` is the
     authoritative per-lane list, AST-guarded against drift.

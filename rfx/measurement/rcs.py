@@ -5,6 +5,7 @@ from __future__ import annotations
 import jax.numpy as jnp
 import numpy as np
 
+from rfx.boundaries.spec import declared_name
 from rfx.core.yee import MaterialArrays
 from rfx.errors import RfxRefusal
 from rfx.farfield import FarFieldResult, NTFFBox, _ntff_face_pads
@@ -228,6 +229,7 @@ def compute_rcs(
 
     This route is float32 only: it has no run-precision argument.
     """
+    boundary = declared_name(boundary)
     if getattr(grid, "dz", None) is not None:
         raise NotImplementedError(
             "compute_rcs is not supported on non-uniform grids, at normal or "
@@ -336,7 +338,7 @@ def compute_rcs(
     from rfx.boundaries.depths import FACES, grid_face_depths
     from rfx.boundaries.features import refuse_ntff_reflecting_faces
     walls = (tuple(face for face in FACES if not (_oblique and face.startswith("z_")))
-             if boundary not in ("cpml", "upml") else None)
+             if boundary != "cpml" else None)
     faces = grid_face_depths(grid, pec_faces=walls)
     if _oblique:
         faces = tuple(face for face in faces if not face.name.startswith("z_"))

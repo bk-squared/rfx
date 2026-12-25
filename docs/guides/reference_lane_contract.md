@@ -5,7 +5,7 @@ This document defines the current **claims-bearing reference lane** for rfx:
 
 - uniform Cartesian Yee
 - RF / microwave workflows
-- `pec`, `cpml`, or bounded `upml` boundaries
+- `pec` or `cpml` boundaries (`upml` is another name for `cpml`)
 - point/current sources, lumped/wire ports, specialized microstrip-line ports,
   waveguide ports
 - probes, flux monitors, Harminv resonance, benchmarked NTFF/far-field, and

@@ -149,7 +149,7 @@ def warn_postrun_energy_witness(
             isinstance(getattr(source, "waveform", None), GaussianPulse)
             for source in (*sim._ports, *sim._msl_ports)
         )
-        open_boundary = sim._boundary_spec.absorber_type in ("cpml", "upml")
+        open_boundary = sim._boundary_spec.absorber_type == "cpml"
         has_s = (getattr(result, 's_params', None) is not None
                  or bool(getattr(result, 'waveguide_sparams', None)))
         if (open_boundary and pulsed and fixed_num_periods and until_decay is None

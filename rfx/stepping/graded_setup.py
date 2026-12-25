@@ -491,7 +491,6 @@ def _build_nu_scan(
             materials=materials,
             dt=dt,
             use_cpml=use_cpml,
-            use_upml=False,
             cpml_axes=cpml_axes_eff,
             use_debye=use_debye,
             use_lorentz=use_lorentz,

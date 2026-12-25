@@ -219,14 +219,6 @@ def test_cell_courant_limit_refuses_before_export():
         emit_meep_script(design_to_dict(_painted({"fast": dict(eps_r=.5)})))
 
 
-def test_kerr_in_upml_refuses_before_export():
-    sim = _cavity(boundary="upml", cpml_layers=8)
-    sim.add_material("kerr", eps_r=1., chi3=1.e-12)
-    sim.add(Box((.020, .004, .003), (.030, .008, .007)), material="kerr")
-    with _refuses("UPML absorber"):
-        emit_meep_script(design_to_dict(sim))
-
-
 def test_chi3_maps_to_e_chi3():
     assert "E_chi3=1e-18" in emit_meep_script(design_to_dict(_painted({"kerr": dict(eps_r=2.0, chi3=1.0e-18)})))
 

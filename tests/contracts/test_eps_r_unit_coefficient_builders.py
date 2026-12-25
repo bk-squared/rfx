@@ -17,8 +17,7 @@ Discovery: every function in ``rfx/`` whose own body reads ``EPS_0`` (or an
 import alias of it) must be a SPELLING -- a function handed to the helper, or
 one such a function calls in its module -- or a
 ``NOT_A_TRACED_EPS_COEFFICIENT`` row. A new builder written in SI units fails
-here until someone routes it or says why it is not one (UPML's ``_e_coeffs``
-was missed this way before discovery existed). A routed builder may not read
+here until someone routes it or says why it is not one. A routed builder may not read
 ``EPS_0`` in its own body, so a builder that routes one coefficient and
 leaves another in SI is found too. Module-level code runs at import and cannot
 see a traced value, so it is not counted.
@@ -60,8 +59,6 @@ BUILDERS = {
         "Stage-2 inverse-eps Ca/Cb (kottke_pec)",
     ("rfx/boundaries/cpml.py", "apply_cpml_e"):
         "the CPML psi coefficient dt/eps",
-    ("rfx/boundaries/upml.py", "init_upml"):
-        "UPML's Ca/Cb (_e_coeffs)",
 
 
 
@@ -119,9 +116,6 @@ NOT_A_TRACED_EPS_COEFFICIENT = {
         "the CPML profile: sigma_max and b = exp(-(sigma/kappa + alpha)*dt/EPS_0)",
     ("rfx/boundaries/cpml.py", "apply_cpml_e._face"):
         "the vacuum dt/EPS_0 used when no materials are given",
-    ("rfx/boundaries/upml.py", "_sigma_profile_1d"): _C0,
-    ("rfx/boundaries/upml.py", "init_upml._h_coeffs"):
-        "UPML's H coefficients: the PML loss sigma_perp*dt/(2*EPS_0)",
     ("rfx/measurement/current_moments.py", "accumulate_current_moments"):
         "EPS_0/dt multiplies a field difference (displacement current)",
     ("rfx/measurement/current_moments.py", "end_of_record_moments"): _HOST,

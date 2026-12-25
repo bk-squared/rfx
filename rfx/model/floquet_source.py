@@ -67,7 +67,6 @@ def plane_columns(sources, shape, keep=None):
 def admit_planes(sources, grid, periodic, faces, hard, keep, inverse, conformal):
     """Refuse a plane that cannot launch the same field on each of its edges."""
     from rfx.boundaries.pec import PEC_INV_THRESHOLD
-    from rfx.model.source_coefficients import edge_in_absorber_pad
 
     def require_clear(blocked):
         if bool(blocked):
@@ -80,10 +79,13 @@ def admit_planes(sources, grid, periodic, faces, hard, keep, inverse, conformal)
         axis = src.plane_axis
         if not all(periodic[a] for a in range(3) if a != axis):
             raise RfxRefusal("A Floquet port needs both axes along its plane to be periodic.")
-        if edge_in_absorber_pad(grid, (src.i, src.j, src.k), src.component):
+        name = "xyz"[axis]
+        if name in getattr(grid, "cpml_axes", "xyz") and not (
+                getattr(grid, f"pad_{name}_lo", 0) <= src.normal_index
+                < grid.shape[axis] - getattr(grid, f"pad_{name}_hi", 0)):
             raise RfxRefusal("The plane of the Floquet port lies inside the absorber. Move it into the domain.")
         for side, index in (("lo", 0), ("hi", grid.shape[axis] - 1)):
-            if src.normal_index == index and f"{'xyz'[axis]}_{side}" in faces:
+            if src.normal_index == index and f"{name}_{side}" in faces:
                 raise RfxRefusal("The plane of the Floquet port lies on a PEC wall. Move it into the domain.")
         c = ("ex", "ey", "ez").index(src.component)
         section = src.section()

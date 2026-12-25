@@ -29,6 +29,7 @@ from rfx.model.terminal_readback import active_terminal_preparation
 from rfx.model import with_edge_keep
 import numpy as np
 from rfx.boundaries.axes import drop_periodic_axes, resolve_cpml_axes
+from rfx.boundaries.spec import refuse_unresolved_name
 from rfx.grid import Grid
 from rfx.stepping.scan import recorded_scan
 from rfx.stepping.step_count import uniform_step_dt
@@ -340,6 +341,7 @@ def _build_step_setup(
             "dx. Step a non-uniform grid with rfx.run_nonuniform for a fixed number of "
             "steps or rfx.nonuniform.run_nonuniform_until_decay to stop on decay, or "
             "declare it on a Simulation, which dispatches to the graded update.")
+    refuse_unresolved_name(boundary, "the uniform step setup")
     dt = uniform_step_dt(grid, stencil_order)
     dx = grid.dx
     periodic = resolve_periodic(grid, periodic)
@@ -356,7 +358,7 @@ def _build_step_setup(
         aniso_eps, aniso_inv_eps, conformal_weights, aniso_inv_eps_smooth))
     admit_component_step(materials, tensor=tensor, design_box=design_box, tfsf=tfsf,
                          waveguide_ports=waveguide_ports, current_moments=current_moments,
-                         sheet_impedance=sheet_impedance, measurement=measurement, boundary=boundary,
+                         sheet_impedance=sheet_impedance, measurement=measurement,
                          kerr_chi3=kerr_chi3, subpixel_smoothing=subpixel_smoothing,
                          design_occupancy=design_occupancy, gradient=gradient)
     materials = with_components(materials, grid, periodic=periodic,
@@ -375,10 +377,9 @@ def _build_step_setup(
     aniso_inv_eps_smooth = tensor.inv_eps_smooth if tensor else False
     from rfx.sources.wire_radius import require_radius_update
     require_radius_update(
-        materials, lane="uniform Yee with UPML, Kerr, higher-order or design-box updates",
+        materials, lane="uniform Yee with Kerr, higher-order or design-box updates",
         debye=debye, lorentz=lorentz,
-        unsupported=(boundary == "upml"
-                     or stencil_order != 2 or design_box is not None
+        unsupported=(stencil_order != 2 or design_box is not None
                      or design_occupancy is not None or kerr_chi3 is not None))
     cpml_axes = drop_periodic_axes(cpml_axes, periodic)
     _pec_faces_frozen, _pmc_faces_frozen = resolve_wall_faces(
@@ -390,7 +391,6 @@ def _build_step_setup(
         if f"{a}_lo" in _pec_faces_frozen and f"{a}_hi" in _pec_faces_frozen)
 
     use_cpml = boundary == "cpml" and grid.cpml_layers > 0
-    use_upml = boundary == "upml" and grid.cpml_layers > 0
     use_debye = debye is not None
     use_lorentz = lorentz is not None
     use_tfsf = tfsf is not None
@@ -445,7 +445,7 @@ def _build_step_setup(
                                  subpixel_smoothing=subpixel_smoothing,
                                  node_smoothing=tensor is not None and tensor.node_smoothing is not None,
                                  pec_present=use_pec_edges or use_pec_occupancy,
-                                 use_upml=use_upml, use_kerr=use_kerr)
+                                 use_kerr=use_kerr)
 
     from rfx.boundaries.tfsf import admit_setup
     waveguide_ports = admit_setup(grid=grid, tfsf=tfsf, materials=materials, waveguide_ports=waveguide_ports,
@@ -466,8 +466,6 @@ def _build_step_setup(
         _unsupported = []
         if use_cpml:
             _unsupported.append("boundary='cpml'")
-        if use_upml:
-            _unsupported.append("boundary='upml'")
         if use_debye:
             _unsupported.append("debye dispersion")
         if use_lorentz:
@@ -490,9 +488,7 @@ def _build_step_setup(
             )
 
     apply_cpml_h = apply_cpml_e = None
-    apply_upml_h = apply_upml_e = None
     cpml_params = None
-    upml_coeffs = None
     apply_tfsf_h = apply_tfsf_e = None
     update_tfsf_1d_h = update_tfsf_1d_e = None
     update_tfsf_2d_h = update_tfsf_2d_e = None
@@ -530,14 +526,6 @@ def _build_step_setup(
         from rfx.stepping.graded_precision import field_operands
         cpml_params = field_operands(cpml_params, _field_dtype)
         carry_init["cpml"] = cpml_state
-    elif use_upml:
-        if use_kerr:
-            from rfx.boundaries.setup import refuse_kerr_in_upml
-            refuse_kerr_in_upml(kerr_chi3, grid, cpml_axes)
-        from rfx.boundaries.upml import init_upml
-        from rfx.boundaries.upml import apply_upml_e, apply_upml_h
-        upml_coeffs = init_upml(grid, materials, axes=cpml_axes,
-                                aniso_eps=aniso_eps, periodic=periodic)
 
     if use_debye:
         debye_coeffs, debye_state = debye
@@ -683,9 +671,7 @@ def _build_step_setup(
             from rfx.materials.thin_conductor import sheet_edge_coeffs
             kerr_sheet = sheet_edge_coeffs(sheet_impedance, materials.components, dt)
         kerr_scale = free_edge_scale(conformal_weights)
-        kerr_materials = materials if not use_upml else materials._replace(
-            components=replace(materials.components, source_upml=True))
-        kerr_strength = edge_strength(kerr_materials, dt, grid=grid, periodic=periodic, dtype=kerr_chi3.dtype,
+        kerr_strength = edge_strength(materials, dt, grid=grid, periodic=periodic, dtype=kerr_chi3.dtype,
                                       scale=kerr_scale, sheet=sheet_impedance, sheet_coeffs=kerr_sheet)
         if rlc_meta:
             refuse_solved_elements(edge_chi3(jnp.abs(kerr_chi3), grid=grid, periodic=periodic), rlc_meta)
@@ -718,7 +704,6 @@ def _build_step_setup(
             dt=dt,
             periodic=periodic,
             use_cpml=use_cpml,
-            use_upml=use_upml,
             cpml_axes=cpml_axes,
             use_debye=use_debye,
             use_lorentz=use_lorentz,
@@ -766,7 +751,6 @@ def _build_step_setup(
         periodic=periodic,
         pec_axes=pec_axes,
         stencil_order=stencil_order,
-        use_upml=use_upml,
         use_cpml=use_cpml,
         use_tfsf=use_tfsf,
         use_debye=use_debye,
@@ -797,7 +781,6 @@ def _build_step_setup(
         design_occupancy=design_occupancy_keep,
         cpml_params=cpml_params,
         cpml_axes=cpml_axes,
-        upml_coeffs=upml_coeffs,
         tfsf_cfg=tfsf_cfg,
         tfsf_is_2d=_tfsf_is_2d,
         bloch=_bloch,
@@ -823,8 +806,6 @@ def _build_step_setup(
         rlc_meta=rlc_meta,
         apply_cpml_h=apply_cpml_h,
         apply_cpml_e=apply_cpml_e,
-        apply_upml_h=apply_upml_h,
-        apply_upml_e=apply_upml_e,
         apply_tfsf_h=apply_tfsf_h,
         apply_tfsf_e=apply_tfsf_e,
         update_tfsf_1d_h=update_tfsf_1d_h,

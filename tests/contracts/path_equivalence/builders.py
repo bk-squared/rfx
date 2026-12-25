@@ -131,7 +131,6 @@ BUILDERS = {
     ('_refinement', 'slab'): _add('add_refinement', z_range=(0., 4*DX), ratio=2),
     ('_refinement', 'relaxed_validation'): _add('add_refinement', z_range=(0., 4*DX), ratio=2, validation='research'),
     ('_boundary', 'cpml'): ({}, _nothing),
-    ('_boundary', 'upml'): ({'boundary': BoundarySpec(x=Boundary(lo='upml', hi='upml', lo_thickness=1, hi_thickness=2), y='upml', z='upml')}, _nothing),
     ('_pec_faces', 'pec_face'): ({'boundary': BoundarySpec(x=Boundary(lo='pec', hi='cpml'), y='cpml', z='cpml')}, _nothing),
     ('_boundary_spec', 'pmc_face'): ({'boundary': BoundarySpec(x=Boundary(lo='pmc', hi='cpml'), y='cpml', z='cpml')}, _nothing),
     ('_boundary_spec', 'conformal'): ({'boundary': BoundarySpec(x=Boundary(lo='pec', hi='pec', conformal=True), y='cpml', z='cpml')}, _nothing),

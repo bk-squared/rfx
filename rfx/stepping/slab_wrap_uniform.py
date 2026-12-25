@@ -232,7 +232,7 @@ def prepare_uniform(grid, materials, pec_edges, sources, probes, layout, mesh,
     ctx = _StepContext(grid=grid, materials=None, dt=grid.dt, dx=grid.dx,
         periodic=(False,) * 3, pec_axes=''.join(a for a in 'xyz'
             if {a + '_lo', a + '_hi'} <= pec_faces), stencil_order=2,
-        use_fast_he=False, use_upml=False, use_cpml=use_cpml, use_tfsf=False,
+        use_fast_he=False, use_cpml=use_cpml, use_tfsf=False,
         use_debye=debye is not None, use_lorentz=lorentz is not None,
         use_ntff=False, use_dft_planes=False, use_flux_monitors=False,
         use_waveguide_ports=False, use_pec_faces=bool(pec_faces),

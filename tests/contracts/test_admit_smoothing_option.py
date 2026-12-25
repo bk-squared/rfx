@@ -15,9 +15,7 @@ import pytest
 
 from rfx import GaussianPulse, Simulation, Sphere
 from rfx.errors import RfxUnsupported
-from rfx.model.smoothing_admission import FULL_TENSOR_MESSAGE
 from rfx.probes.sparam_driver import compute_lumped_wire_s_matrix_via_scan
-from rfx.runners import run_uniform
 
 
 ADMIT_CALLS = {
@@ -99,14 +97,6 @@ def _fail_before_step(*args, **kwargs):
     pytest.fail("unsupported smoothing reached _forward_from_materials")
 
 
-def test_direct_scan_upml_full_tensor_refuses_before_step(monkeypatch):
-    monkeypatch.setattr(Simulation, "_forward_from_materials", _fail_before_step)
-    with pytest.raises(NotImplementedError) as error:
-        compute_lumped_wire_s_matrix_via_scan(
-            _scene("upml"), FREQS, n_steps=N_STEPS, subpixel_smoothing="full_tensor")
-    assert str(error.value) == FULL_TENSOR_MESSAGE
-
-
 def test_direct_scan_traced_full_tensor_refuses_before_step(monkeypatch):
     monkeypatch.setattr(Simulation, "_forward_from_materials", _fail_before_step)
 
@@ -119,19 +109,7 @@ def test_direct_scan_traced_full_tensor_refuses_before_step(monkeypatch):
         jax.jit(scan)(4.0)
 
 
-def test_direct_run_uniform_upml_full_tensor_refuses():
-    sim = _scene("upml")
-    grid = sim._build_grid()
-    materials, debye, lorentz, pec, shapes, _, kerr = sim._assemble_materials(grid)
-    with pytest.raises(NotImplementedError) as error:
-        run_uniform(sim, n_steps=N_STEPS, grid=grid, base_materials=materials,
-                    debye_spec=debye, lorentz_spec=lorentz, pec_mask=pec,
-                    pec_shapes=shapes, kerr_chi3=kerr, compute_s_params=False,
-                    subpixel_smoothing="full_tensor")
-    assert str(error.value) == FULL_TENSOR_MESSAGE
-
-
-@pytest.mark.parametrize("boundary,smoothing", [("cpml", "full_tensor"), ("upml", True)])
+@pytest.mark.parametrize("boundary,smoothing", [("cpml", "full_tensor"), ("cpml", True)])
 def test_supported_direct_scan_is_finite(boundary, smoothing):
     s_matrix, freqs = compute_lumped_wire_s_matrix_via_scan(
         _scene(boundary), FREQS, n_steps=N_STEPS, subpixel_smoothing=smoothing)

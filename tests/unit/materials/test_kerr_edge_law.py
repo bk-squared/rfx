@@ -59,6 +59,17 @@ def test_both_magnetic_walls_of_a_kerr_line_reflect_alike(axis, entry, x64):
     np.testing.assert_allclose(got[:, 0::2], got[:, 1::2], rtol=0, atol=1e-12 * peak)
 
 
+def test_a_point_source_sends_the_same_field_to_both_sides_of_a_uniform_medium(x64):
+    """An Ez edge lies in the planes x and y that mirror the medium onto itself, and x and y are alike."""
+    sim = _medium((12 * H,) * 3, ("periodic",) * 3, 2.25, 1.0)
+    centre = np.full(3, 6 * H)
+    sim.add_source(tuple(centre), "ez", waveform=GaussianPulse(f0=8e9, bandwidth=0.6), amplitude_kind="field")
+    for step in ((3, 0, 0), (-3, 0, 0), (0, 3, 0), (0, -3, 0)):
+        sim.add_probe(tuple(centre + np.array(step) * H), "ez")
+    sides = np.asarray(sim.run(n_steps=80, skip_preflight=True).time_series)
+    np.testing.assert_allclose(sides, sides[:, :1] * np.ones(4), rtol=0, atol=1e-10 * np.abs(sides).max())
+
+
 def _tone(series, dt, f0, periods):
     k = np.arange(len(series) - round(periods / f0 / dt), len(series))
     w = 2 * np.pi * f0 * dt
@@ -277,10 +288,10 @@ def test_the_law_divides_by_all_that_the_edge_holds(hold, x64):
 
 
 @pytest.mark.parametrize("x", (12e-3, 4e-3))
-def test_both_faces_of_a_kerr_body_beside_the_upml_hold_half_of_each_material(x):
+def test_both_faces_of_a_kerr_body_beside_an_absorber_hold_half_of_each_material(x):
     """The edge's permittivity is 1.5. Two of its four cells hold chi3, and in each the edge is one of four:
     ``1.5 E + E^3 / 8 = 1.5 * 2``."""
-    sim = Simulation(freq_max=15e9, domain=(16e-3,) * 3, dx=H, cpml_layers=4, boundary="upml")
+    sim = Simulation(freq_max=15e9, domain=(16e-3,) * 3, dx=H, cpml_layers=4, boundary="cpml")
     sim.add_material("medium", eps_r=2.0, chi3=1.0)
     sim.add(Box((4e-3,) * 3, (12e-3,) * 3), material="medium")
     sim.add_source((x, 8e-3, 8e-3), "ez", amplitude_kind="field", waveform=lambda t: jnp.where(t == 0, 2.0, 0.0))

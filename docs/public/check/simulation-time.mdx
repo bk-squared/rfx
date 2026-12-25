@@ -138,7 +138,7 @@ On absorbing boundaries, `run(until_decay=..., radiated_flux_box=((x0, y0, z0),
 structure instead of the energy inside. Like the energy stop it starts reading
 only after the drive has ended. Field that does not radiate does not hold it
 back. `radiated_flux_box` needs a positive `until_decay` and an absorbing
-boundary (`cpml` or `upml`); otherwise `run()` raises `ValueError`. The default pulse leaves no static charge at a current source,
+boundary (`cpml`); otherwise `run()` raises `ValueError`. The default pulse leaves no static charge at a current source,
 so its field does not hold back either stop.
 
 ## Tail extrapolation by matrix pencil
@@ -244,7 +244,7 @@ error bound.
 | Input | Solver path | What happens | Instead |
 |---|---|---|---|
 | `until_decay` | multi-device (`devices=`), subgridded | refused before the first step: these paths run exactly `n_steps` | set `n_steps` or `num_periods` |
-| `radiated_flux_box` without a positive `until_decay`, or on a closed boundary | all | `ValueError`: the box only selects the radiated-flux stop | a positive `until_decay` with `cpml` or `upml`; for a fixed-length measurement, `add_flux_monitor()` |
+| `radiated_flux_box` without a positive `until_decay`, or on a closed boundary | all | `ValueError`: the box only selects the radiated-flux stop | a positive `until_decay` with `cpml`; for a fixed-length measurement, `add_flux_monitor()` |
 | `until_decay` with a plane-wave source driven by a `CustomWaveform` | all | refused: the waveform has no time at which it is off | set `n_steps` |
 | `until_decay` | graded mesh with closed boundaries | refused by public `run()`; the low-level graded energy loop is available | set `n_steps`, or use absorbing boundaries |
 | a flux monitor with `dft_window="hann"` or `"tukey"`, with `until_decay` | uniform and graded mesh | refused: a window needs the run's length in advance | the default `dft_window="rect"`, or `n_steps` |

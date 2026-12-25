@@ -49,7 +49,7 @@ def design_adjoint_scan(ctx, initial, xs):
     from rfx.core.yee import curl_h, e_component_coeffs
     from rfx.stepping.uniform_setup import make_core_step, core_step_invariants
 
-    unsupported = ("use_debye", "use_lorentz", "use_kerr", "use_upml",
+    unsupported = ("use_debye", "use_lorentz", "use_kerr",
                    "use_design_occupancy", "use_current_moments",
                    "use_sheet_impedance", "use_tfsf", "use_waveguide_ports",
                    "use_lumped_rlc", "use_wire_sparams", "use_lumped_sparams",

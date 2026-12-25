@@ -761,7 +761,6 @@ def test_legacy_spec_mirror_matches_the_builder():
     cases = [
         ("cpml", set(), ""),
         ("pec", set(), ""),
-        ("upml", set(), ""),
         ("cpml", {"z_lo"}, ""),
         ("cpml", {"x_lo", "y_hi"}, ""),
         ("cpml", set(), "xy"),
@@ -1283,7 +1282,7 @@ def test_refuses_a_document_the_builders_cannot_reproduce():
 
 def test_refuses_inconsistent_boundary_sections():
     document = design_to_dict(_graded_microstrip())
-    document["boundary"]["legacy"]["boundary"] = "upml"
+    document["boundary"]["legacy"]["boundary"] = "pec"
 
     with pytest.raises(UnsupportedDesignFeature, match="cannot both be reproduced"):
         simulation_from_design(document)

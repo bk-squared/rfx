@@ -70,7 +70,7 @@ def _reported_absorber_layers(output: str) -> set[tuple[str, int]]:
     return {
         (face, int(depth))
         for face, depth in re.findall(
-            r"face ([xyz]_(?:lo|hi)) is declared (?:cpml|upml) with (\d+) layers",
+            r"face ([xyz]_(?:lo|hi)) is declared cpml with (\d+) layers",
             output,
         )
     }

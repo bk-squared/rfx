@@ -246,7 +246,7 @@ def run_until_decay_reference(
         snap_interval = validate_snapshot_spec(snapshot)
         _take_snapshot = snapshot_extractor(snapshot)
         snap_frames: list = []
-    use_absorbing = boundary in ("cpml", "upml")
+    use_absorbing = boundary == "cpml"
     _ix0, _ix1 = (grid.pad_x_lo, grid.nx - grid.pad_x_hi)
     _iy0, _iy1 = (grid.pad_y_lo, grid.ny - grid.pad_y_hi)
     if grid.is_2d:

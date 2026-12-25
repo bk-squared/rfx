@@ -54,6 +54,7 @@ import math
 from dataclasses import dataclass
 from typing import Any, Sequence
 
+from rfx.boundaries.serialization import with_declared_names
 from rfx.core.yee import EPS_0, MU_0
 from rfx.grid import C0
 from rfx.interop.emitters._meep_edges import _Medium, _Object, combine_terms, realize_yee, susceptibility
@@ -85,7 +86,6 @@ DEFAULT_NUM_PERIODS = 60.0
 _TOL = 1.0e-9
 _AXES = ("x", "y", "z")
 _SIDES = ("lo", "hi")
-_ABSORBING = ("cpml", "upml")
 _E_AXIS = {"ex": 0, "ey": 1, "ez": 2}
 _H_AXIS = {"hx": 0, "hy": 1, "hz": 2}
 _TOP_KEYS = (
@@ -295,7 +295,7 @@ def _plan_boundary(document: dict, extent: Sequence[float], dx_m: float, freq_ma
                               "Meep's cell walls are metallic or Bloch-periodic; a magnetic wall exists only as "
                               "an odd mirror symmetry through the cell centre with a source and structure "
                               "symmetric about it, which this emitter does not establish")
-            if token not in ("pec", "periodic", *_ABSORBING):
+            if token not in ("pec", "periodic", "cpml"):
                 raise _refuse(f"boundary token {token!r} on face {axis}_{side}", "unknown token")
             tokens[f"{axis}_{side}"] = token
         if (tokens[f"{axis}_lo"] == "periodic") != (tokens[f"{axis}_hi"] == "periodic"):
@@ -310,7 +310,6 @@ def _plan_boundary(document: dict, extent: Sequence[float], dx_m: float, freq_ma
     if not legacy_pec <= pec:
         raise _refuse(f"boundary.legacy.pec_faces={sorted(legacy_pec)}",
                       f"boundary.spec makes only {sorted(pec)} PEC; the legacy view names a face it does not")
-    absorbers = sorted({token for token in tokens.values() if token in _ABSORBING})
     if not isinstance(legacy["boundary"], str):
         raise _refuse("boundary.legacy.boundary", f"expected a token string, got {legacy['boundary']!r}")
     cpml_layers = int(_num(legacy["cpml_layers"], "boundary.legacy.cpml_layers"))
@@ -318,11 +317,11 @@ def _plan_boundary(document: dict, extent: Sequence[float], dx_m: float, freq_ma
     records = resolve_face_depths(spec, budget=cpml_layers, periodic_axes=periodic)
     pads = {record.name: int(record.realized) for record in records}
     for face, token in tokens.items():
-        if token in _ABSORBING and pads[face] <= 0:
+        if token == "cpml" and pads[face] <= 0:
             raise _refuse(f"the absorbing face {face} with {pads[face]} layers",
                           "a zero-thickness absorber has no mp.PML counterpart, and a metallic wall would close an "
                           "open face")
-        if periodic and face[0] not in periodic and token not in _ABSORBING:
+        if periodic and face[0] not in periodic and token != "cpml":
             raise _refuse(f"the {token} face {face} beside the periodic axes {periodic!r}",
                           "once k_point is set Meep makes every wall that carries no PML Bloch-periodic, so a "
                           "wall on a non-periodic axis cannot be expressed")
@@ -331,14 +330,14 @@ def _plan_boundary(document: dict, extent: Sequence[float], dx_m: float, freq_ma
                          periodic=periodic)
     notes = [f"[boundary] boundary.spec sets every face; boundary.legacy.boundary={legacy['boundary']!r} is the "
              "constructor's scalar view, and the legacy pec_faces and periodic_axes agree with the spec."]
-    if absorbers:
+    if "cpml" in tokens.values():
         notes.append(
-            f"[absorber] rfx {'/'.join(absorbers).upper()} faces become mp.PML layers of thickness pad*dx over the "
+            "[absorber] rfx CPML faces become mp.PML layers of thickness pad*dx over the "
             "same pad cells rfx adds outside the domain (pads " + ", ".join(
-                f"{face}={pads[face]}" for face in sorted(pads) if tokens[face] in _ABSORBING)
+                f"{face}={pads[face]}" for face in sorted(pads) if tokens[face] == "cpml")
             + "). The absorber is not the same: rfx's grading, sigma_max and alpha are hard-coded in rfx, "
             "Meep's PML is its quadratic profile with R_asymptotic=1e-15, and cpml_kappa_max="
-            f"{kappa_max!r} is not carried (Meep's mean_stretch stays 1). UPML and CPML both become mp.PML.")
+            f"{kappa_max!r} is not carried (Meep's mean_stretch stays 1).")
     if pec:
         notes.append("[walls] PEC faces " + ", ".join(sorted(pec)) + " are Meep's metallic cell walls, with "
                      "tangential E zero on the boundary node plane as in rfx.")
@@ -346,7 +345,7 @@ def _plan_boundary(document: dict, extent: Sequence[float], dx_m: float, freq_ma
         notes.append(f"[periodic] axes {periodic!r} are periodic with zero Bloch phase: k_point=Vector3(0,0,0) "
                      "and a period of n_cells*dx on each. The geometry includes images on those axes only, "
                      "with full-period Blocks extended past the seam and ensure_periodicity=False.")
-    continue_conductors = legacy["boundary"] in _ABSORBING and cpml_layers > 0
+    continue_conductors = legacy["boundary"] == "cpml" and cpml_layers > 0
     return tokens, pads, n_cells, periodic, notes, grid, continue_conductors
 
 
@@ -467,7 +466,7 @@ def _clear_of_faces(kind: str, lo: Sequence[float], hi: Sequence[float], what: s
                 raise _refuse(f"{what} crossing the periodic face {face}",
                               f"rfx samples this {kind}'s periodic images at its own sample points (periodic_mask), "
                               "and the images are mapped exactly only for a Box, whose cells are one run per axis")
-            if tokens[face] in _ABSORBING and ((lo[i] < dx_m) if side == "lo" else (hi[i] > (n_cells[i] - 1) * dx_m)):
+            if tokens[face] == "cpml" and ((lo[i] < dx_m) if side == "lo" else (hi[i] > (n_cells[i] - 1) * dx_m)):
                 raise _refuse(f"{what} {kind} near the absorbing face {face}",
                               "rfx copies the outermost interior layer through the absorber pad, and the "
                               "extrusion of this shape's boundary cross-section is no Meep primitive")
@@ -698,6 +697,7 @@ def plan_meep_projection(
     """
     if not isinstance(document, dict):
         raise _refuse("document", f"expected a mapping, got {type(document).__name__}")
+    document = with_declared_names(document)
     schema = document.get("schema")
     if schema != "rfx-design-ir/v2":
         raise _refuse(f"design document schema {schema!r}",
@@ -827,7 +827,7 @@ def plan_meep_projection(
     emitted, geometry, block_count = realize_yee(model, objects, declared, unit, FIELD_UNIT_V_PER_M)
 
     layers = tuple((face[0], face[2:], pads[face] * dx_m / unit) for face in sorted(pads)
-                   if tokens[face] in _ABSORBING)
+                   if tokens[face] == "cpml")
     notes = [
         f"[units] a = {unit!r} m = {resolution} * dx, chosen as {unit_rule}; resolution = a/dx = {resolution}, so "
         f"a Meep pixel is rfx's dx = {dx_m!r} m. Lengths are metres/a, frequencies f*a/c in c/a, times t*c/a in "
@@ -944,7 +944,7 @@ def emit_meep_script(
         For every construct without a one-to-one Meep counterpart, naming it
         and the reason, and for a design that rfx's ``run()`` refuses when it
         builds the grid, prepares the solve or admits its dispatch. Export
-        also applies rfx's cell Courant check and its limits under UPML.
+        also applies rfx's cell Courant check.
     """
     plan = plan_meep_projection(document, n_timesteps=n_timesteps, num_periods=num_periods, unit_m=unit_m)
     return render_meep_script(plan, MEEP_EMITTER_VERSION)

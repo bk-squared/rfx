@@ -390,7 +390,6 @@ class _StepContext:
     stencil_order: int
 
     use_fast_he: bool
-    use_upml: bool
     use_cpml: bool
     use_tfsf: bool
     use_debye: bool
@@ -421,7 +420,6 @@ class _StepContext:
     cpml_spacings: Any = None
     x_face_frame: Any = None
     cpml_axes: str = ""
-    upml_coeffs: Any = None
     tfsf_cfg: Any = None
     tfsf_is_2d: bool = False
     bloch: Any = None
@@ -467,8 +465,6 @@ class _StepContext:
 
     apply_cpml_h: Callable | None = None
     apply_cpml_e: Callable | None = None
-    apply_upml_h: Callable | None = None
-    apply_upml_e: Callable | None = None
     apply_tfsf_h: Callable | None = None
     apply_tfsf_e: Callable | None = None
     update_tfsf_1d_h: Callable | None = None

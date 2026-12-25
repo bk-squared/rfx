@@ -146,10 +146,8 @@ def test_h_builder_carries_component_record(path):
 
 
 @pytest.mark.parametrize("path", ["split", "shard", "distributed_h_shard",
-                                   "subgridded", "subgridded_reference", "sat_h", "sat_e", "upml"])
+                                   "subgridded", "subgridded_reference", "sat_h", "sat_e"])
 def test_unimplemented_carrier_refuses_non_none_record(path):
-    from rfx import Simulation
-    from rfx.boundaries.upml import init_upml
     from rfx.runners.distributed_nu import run_nonuniform_distributed_pec
     from rfx.runners.distributed_v2 import _shard_materials
     from rfx.subgridding import jit_runner as sg
@@ -174,8 +172,6 @@ def test_unimplemented_carrier_refuses_non_none_record(path):
         elif path in ("sat_h", "sat_e"):
             fn = getattr(sg, f"_z_slab_material_coupling_{path[-1]}_3d")
             fn(None, None, marked, marked, None)
-        elif path == "upml":
-            init_upml(grid, marked)
         else:
             pass
 
@@ -184,12 +180,12 @@ def test_unimplemented_carrier_refuses_non_none_record(path):
 def test_h_builder_inventory_reads_the_shared_owner():
     """Structural backstop for the vacuum-only and refusing coefficient sites."""
     pass
-    from rfx.boundaries import cpml, upml
+    from rfx.boundaries import cpml
     from rfx.runners import distributed_nu
     from rfx.subgridding import jit_runner as sg, sbp_sat_1d, sbp_sat_2d, disjoint_3d
     from rfx.sources import tfsf, tfsf_2d, waveguide_port, msl_port, coaxial_port
     from rfx.stepping import tfsf_2d as step_tfsf_2d, tfsf_oblique
-    sites = [stepping_yee.update_h, stepping_yee.update_h_nu, yee.precompute_coeffs, dc._update_h_local, dc._update_h_local_nu, cpml.apply_cpml_h, upml.init_upml, sg._z_slab_material_coupling_h_3d, sg._z_slab_material_coupling_e_3d, sbp_sat_1d._update_h_1d, sbp_sat_2d._update_hx_2d, sbp_sat_2d._update_hy_2d, tfsf.update_tfsf_1d_h, step_tfsf.apply_tfsf_h, step_tfsf_2d._update_h_tmz, step_tfsf_2d._update_h_tez, tfsf_2d.apply_tfsf_2d_h, tfsf_oblique.apply_methodB_h, waveguide_port.apply_waveguide_port_h, msl_port.make_msl_port_sources_jm, coaxial_port.build_coaxial_tem_plane_source_specs, disjoint_3d]
+    sites = [stepping_yee.update_h, stepping_yee.update_h_nu, yee.precompute_coeffs, dc._update_h_local, dc._update_h_local_nu, cpml.apply_cpml_h, sg._z_slab_material_coupling_h_3d, sg._z_slab_material_coupling_e_3d, sbp_sat_1d._update_h_1d, sbp_sat_2d._update_hx_2d, sbp_sat_2d._update_hy_2d, tfsf.update_tfsf_1d_h, step_tfsf.apply_tfsf_h, step_tfsf_2d._update_h_tmz, step_tfsf_2d._update_h_tez, tfsf_2d.apply_tfsf_2d_h, tfsf_oblique.apply_methodB_h, waveguide_port.apply_waveguide_port_h, msl_port.make_msl_port_sources_jm, coaxial_port.build_coaxial_tem_plane_source_specs, disjoint_3d]
     from rfx.model.materials import h_components, sat_face_mu
     assert "component_h_materials(" in inspect.getsource(h_components)
     assert "h_components(" in inspect.getsource(sat_face_mu)

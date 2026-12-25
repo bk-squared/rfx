@@ -27,7 +27,7 @@ NU (any boundary)     ``Cb/dV`` (current)   ``amplitude_kind='current'``, wavefo
                                             unchanged
 uniform + pec         ``1`` (field)         ``amplitude_kind='field'``, waveform
                                             unchanged
-uniform + cpml/upml   ``Cb`` (NEITHER —     ``amplitude_kind='current'`` with the
+uniform + cpml        ``Cb`` (NEITHER —     ``amplitude_kind='current'`` with the
                       third contract)       waveform amplitude multiplied by dV
                                             (``Cb*(w*dV)/dV == Cb*w``; exact up to
                                             one float multiply/divide pair)

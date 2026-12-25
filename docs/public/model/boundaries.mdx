@@ -18,10 +18,11 @@ face by face, and the rules that ports and plane waves put on them.
 ## How to use it
 
 `Simulation(boundary=...)` takes one word for all six faces: `"cpml"` (the
-default), `"upml"` or `"pec"`. For different faces, pass a `BoundarySpec` with
+default) or `"pec"`. For different faces, pass a `BoundarySpec` with
 one entry per axis; an entry is a word for both faces of that axis, or a
 `Boundary(lo=..., hi=...)` for two different faces. The words for a face are
-`"cpml"`, `"upml"`, `"pec"`, `"pmc"` and `"periodic"`.
+`"cpml"`, `"pec"`, `"pmc"` and `"periodic"`. `"upml"` is accepted as another
+name for `"cpml"` and builds the same absorber.
 
 A board over a ground plane, open on top and at the sides, with a thinner
 absorber on top:
@@ -70,7 +71,6 @@ The rules the spec enforces when you build it:
   that face's layer count and may not exceed `cpml_layers` (preflight refuses it), which is the
   largest depth rfx allocates; a face without its own thickness gets
   `cpml_layers`.
-- CPML and UPML cannot be mixed in one model.
 - `Boundary(lo="pec", hi="pec", conformal=True)` adds the Dey–Mittra conformal
   correction at the two walls. The axis is still a wall axis, so the cell-count
   rule below applies to it: under the default `snap="strict"` a length more
@@ -103,10 +103,6 @@ What an absorber needs from the model:
   (`nu_grading_reaches_absorber`). A substrate that runs into the absorber on
   purpose (a line meant to look infinitely long) is reported too; read the
   warning and decide.
-- **CPML for most uses.** UPML is accepted on a uniform mesh on one device
-  only, is refused with a plane wave, and does
-  not read `cpml_kappa_max`. Its faces also return a large part of a wave that
-  should leave, up to 38 % measured, on any mesh, so use CPML for every open domain.
 
 ### How the domain becomes cells
 
@@ -223,7 +219,7 @@ array) is not set on the boundary itself but by the source that needs it:
 ## How rfx checks it
 
 When the spec is built: the face words, a periodic axis on both faces,
-thickness only on absorbing faces, and no CPML–UPML mix. A thickness above
+and thickness only on absorbing faces. A thickness above
 `cpml_layers` is refused by preflight and when the grid is built. Before the
 run, preflight checks the absorber depth, the room
 around the structure and the mesh next to each absorbing face (warnings), and
@@ -241,9 +237,6 @@ the solver path checks that it implements every face (refusals, below).
 | on a periodic axis: a graded cell profile along it, a plane wave with only one of y and z periodic, `interface_eps="dual_average"` or Bloch phases | graded mesh | refused | keep the cell size constant along the axis; for a plane wave at normal incidence declare both y and z periodic |
 | `extract_s_matrix` or `extract_s_matrix_wire` on a model with a periodic axis | all | refused: they solved six PEC walls | `run(compute_s_params=True)` |
 | a far-field box (`add_ntff_box`) with a PEC, PMC or zero-depth absorbing face | all | refused | a finite ground plane drawn as geometry, every face absorbing |
-| `"upml"` | graded mesh, multi-device, subgridded | refused | use `"cpml"` |
-| `"upml"` with a plane wave (`add_tfsf_source`) | all | refused | use `"cpml"` |
-| UPML with `cpml_kappa_max` other than 1 | all | refused: UPML does not read it | use `"cpml"` |
 | a waveguide port with no CPML face | all | refused when the port is added | use CPML |
 | a Floquet port scanned off normal | all | refused | normal incidence only |
 | a slab plane wave with a mixed pair of side faces, or (at normal incidence) a structure not uniform along a side axis that is not periodic | all | refused | declare that axis `"periodic"`, or use `closed_box=True` |

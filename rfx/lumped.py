@@ -247,19 +247,11 @@ def edge_update_denominator(materials, cell, component, dt,
     gradient.
 
     With an attached tensor the edge's operand is the one the step reads
-    (:func:`rfx.model.materials.tensor_operand_at`): the diagonal, the
-    UPML form (float32 diagonal, edge conductivity), or the Stage-2
-    inverse ``inv``, for which ``D0 = EPS_0/(dt*inv) + sigma/2`` is formed
+    (:func:`rfx.model.materials.tensor_operand_at`): the diagonal, or the
+    Stage-2 inverse ``inv``, for which ``D0 = EPS_0/(dt*inv) + sigma/2`` is formed
     in the inverse form, never from a re-inverted permittivity. A frozen
     edge (``inv = 0``) has no finite ``D0``; an element there is refused
     before the first step, and its host value is ``inf`` until then.
-
-    Under UPML (``components.source_upml``) the drive and element share
-    :func:`rfx.model.materials.e_update_material_at`. Without a tensor
-    ``D0 = 1/Cb`` uses UPML's float32 coefficient. With a tensor,
-    ``D0 = EPS_0*eps_r/dt + sigma/2`` uses the float32 diagonal and the
-    finished edge conductivity. Absorber pad edges remain subject to
-    :func:`refuse_rlc_in_absorber_pad`.
 
     On an edge that an impedance sheet steps ``D0`` is ``1/B``, ``B`` the
     sheet's own curl coefficient.
@@ -268,7 +260,7 @@ def edge_update_denominator(materials, cell, component, dt,
     (:func:`rfx.model.materials.debye_share_at`).
     """
     from rfx.model.materials import (
-        debye_share_at, e_update_material_at, sheet_law_of, tensor_operand_at, upml_update_cb)
+        debye_share_at, e_update_material_at, sheet_law_of, tensor_operand_at)
     on, b, bare = sheet_law_of(materials, cell, component, dt, periodic, grid)
     if bare is not None:
         if on is True:
@@ -276,17 +268,6 @@ def edge_update_denominator(materials, cell, component, dt,
         plain = edge_update_denominator(bare, cell, component, dt, periodic, as_float=as_float, grid=grid)
         return plain if on is False else jnp.where(on, 1.0 / b, plain)
     operand = tensor_operand_at(materials, cell, component)
-    if getattr(getattr(materials, "components", None), "source_upml", False):
-        eps_r, sigma = e_update_material_at(materials, cell, component)
-        if operand is None:
-            cb = upml_update_cb(eps_r, sigma, dt)
-            if as_float and not is_tracer(cb):
-                return 1.0 / float(cb)
-            return 1.0 / cb
-        if as_float and not (is_tracer(eps_r) or is_tracer(sigma)):
-            return _denominator_si(float(eps_r), float(sigma), dt)
-        return si_value_eps_r_grad(_denominator_si, _denominator_eps_r,
-                                   eps_r, sigma, dt)
     if operand is not None and operand[0] == "inv":
         axis = {"ex": 0, "ey": 1, "ez": 2}[str(component).lower()]
         inv = operand[1]
@@ -412,28 +393,6 @@ def setup_rlc_materials(grid, spec: LumpedRLCSpec, materials, *,
     return materials
 
 
-def refuse_rlc_in_absorber_pad(grid, spec, cell, materials):
-    """Refuse an element whose realized edge lies in a UPML absorber pad.
-
-    Under UPML the step's ``Cb`` on such an edge includes the absorber's
-    perpendicular conductivity; the element's ``D0`` is the interior
-    ``1/Cb`` (:func:`edge_update_denominator`), so the element would solve
-    its current against a different update than the one that steps the
-    edge. Same predicate as the drives
-    (:func:`rfx.model.source_coefficients.edge_in_absorber_pad`).
-    """
-    if not getattr(getattr(materials, "components", None), "source_upml", False):
-        return
-    from rfx.model.source_coefficients import edge_in_absorber_pad
-    if edge_in_absorber_pad(grid, cell, spec.component):
-        raise RfxRefusal(
-            f"lumped RLC element at {tuple(spec.position)} ({spec.component}, "
-            f"R={spec.R}, L={spec.L}, C={spec.C}, {spec.topology}) realizes edge "
-            f"{tuple(int(v) for v in cell)}, which lies inside a UPML absorber pad; "
-            "its update denominator does not include the absorber operator. "
-            "Place the element inside the physical domain, or enlarge the domain.")
-
-
 def build_rlc_meta(grid, spec: LumpedRLCSpec, materials, *,
                    r_val=None, l_val=None, c_val=None,
                    periodic=(False, False, False)) -> RLCCellMeta:
@@ -446,15 +405,10 @@ def build_rlc_meta(grid, spec: LumpedRLCSpec, materials, *,
     run's periodic flags for that lookup. Topology uses the static spec;
     optional R/L/C overrides supply numeric values. Concrete inputs keep
     host arithmetic and traced inputs retain array arithmetic.
-
-    Under UPML (``materials.components.source_upml``) an element whose
-    realized edge lies in an absorber pad is refused
-    (:func:`refuse_rlc_in_absorber_pad`).
     """
     from rfx.sources.sources import port_d_parallel as _d_par
     from rfx.sources.sources import port_dual_transverse as _dual_t
     idx = field_index(grid, spec.position, spec.component)
-    refuse_rlc_in_absorber_pad(grid, spec, idx, materials)
     i, j, k = idx
     d_par = _d_par(grid, idx, spec.component)
     _b, _c = _dual_t(grid, idx, spec.component)

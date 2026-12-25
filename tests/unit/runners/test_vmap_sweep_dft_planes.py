@@ -556,7 +556,6 @@ _BYTE_IDENTITY_MATRIX = [
                            cpml_layers=0)),
     ("pec", dict(shape_lo=(0.0, 0.0, 0.0), shape_hi=_D, boundary="pec",
                  cpml_layers=None)),
-    ("upml", dict(shape_lo=(0.0, 0.0, 0.0), shape_hi=_D, boundary="upml")),
     ("periodic_x_cpml_yz", dict(
         shape_lo=(0.0, 0.0, 0.0), shape_hi=_D,
         boundary_spec=BoundarySpec(
@@ -580,7 +579,7 @@ class TestVmapBatchedPadByteIdentity:
     to what ``Simulation._assemble_materials`` builds for a simulation
     carrying that swept value -- all three material arrays, every cell,
     across the geometry/boundary matrix #637 used (single face, all six
-    faces, corner, inset, ``cpml_layers=0``, pec, upml, periodic, two
+    faces, corner, inset, ``cpml_layers=0``, pec, periodic, two
     materials, asymmetric per-face pads) PLUS the exact-hi-face-touching
     case #643 is about.
 
@@ -905,25 +904,30 @@ class TestVmapDftPlaneFallbackCarries:
     """#578: the sequential fallback must ALSO populate ``.dft_planes`` —
     no path asymmetry (design v2 PR B.1)."""
 
-    def test_upml_fallback_carries_dft_planes(self):
-        """UPML (not fast-path eligible) + a registered DFT plane: the
+    def test_lumped_rlc_fallback_carries_dft_planes(self):
+        """A lumped RLC element (not fast-path eligible) + a registered DFT plane: the
         fallback must return the SAME accumulator run() would (exact
         match expected -- the fallback literally calls sim.run() per
         swept value, so this is not a numerical-tolerance comparator, it
         is the same call twice)."""
+        def loaded(eps_r):
+            sim = _dft_sim("cpml", eps_r=eps_r)
+            sim.add_lumped_rlc((0.015, 0.01, 0.01), "ez", R=50.0)
+            return sim
+
         eps_values = np.array([2.0, 6.0])
         n_steps = 20
 
         with pytest.warns(UserWarning, match=_FALLBACK_MATCH):
             res = vmap_material_sweep(
-                _dft_sim("upml", eps_r=4.0), "substrate.eps_r", eps_values,
+                loaded(4.0), "substrate.eps_r", eps_values,
                 n_steps=n_steps,
             )
         assert res.dft_planes is not None
         assert res.dft_planes["p1"].shape[0] == len(eps_values)
 
         for idx, ev in enumerate(eps_values):
-            ref = _dft_sim("upml", eps_r=float(ev)).run(n_steps=n_steps)
+            ref = loaded(float(ev)).run(n_steps=n_steps)
             npt.assert_allclose(
                 res.dft_planes["p1"][idx],
                 np.asarray(ref.dft_planes["p1"].accumulator),
@@ -941,7 +945,7 @@ class TestVmapPortFamilyEligibility:
     consumed by plain run() at all). These pins belong here rather than
     ``test_vmap_sweep_eligibility.py`` because they combine port families
     with a registered DFT plane to also exercise the fallback-carries-DFT
-    path for a non-UPML fallback reason."""
+    path."""
 
     def test_floquet_port_takes_sequential_fallback(self):
         """The patch is a foil on the substrate top face, so it is a sheet."""

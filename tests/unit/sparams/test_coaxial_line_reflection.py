@@ -172,10 +172,9 @@ def test_refinement_is_rejected_before_coaxial_line_run():
     "boundary_kw",
     [
         {"boundary": "pec"},
-        {"boundary": "upml"},
         {"boundary": "cpml", "cpml_layers": 0},
     ],
-    ids=("pec", "upml", "zero_cpml_layers"),
+    ids=("pec", "zero_cpml_layers"),
 )
 def test_nonabsorbing_boundary_is_rejected_before_coaxial_line_run(boundary_kw):
     sim = Simulation(

@@ -73,9 +73,9 @@ def test_code_completeness():
     found = {code for _, _, code in sites} - OUTSIDE_GENERAL.keys()
     assert found <= CODE_SCOPE.keys(), sorted(found - CODE_SCOPE.keys())
     assert CODE_SCOPE.keys() <= found, sorted(CODE_SCOPE.keys() - found)
-    assert len(CODE_SCOPE) == 111
+    assert len(CODE_SCOPE) == 109
     assert {scope: list(CODE_SCOPE.values()).count(scope) for scope in set(CODE_SCOPE.values())} == {
-        'object': 81, 'place': 2, 'model': 26, 'mixed': 2}
+        'object': 81, 'place': 2, 'model': 24, 'mixed': 2}
 
 
 def check_report(sim, report, *, unavailable_labels=None):
@@ -134,7 +134,6 @@ SCENES = {
     'guards_no_sources': {},
     'guards_under_resolved_dielectric': {'mesh_resolution': [('geometry[0]',)] * 3,
                                         'realization': [('geometry[0]',)]},
-    'guards_upml_refinement': {},
     'nu_source_on_graded_node': {'source_on_graded_node': [('port[0]',)]},
     'nu_thin_conductor_graded_node': {'thin_conductor_graded_node': [('thin_conductor[0]',)],
                                       'sheet_effective_size': [('thin_conductor[0]',)]},
@@ -144,7 +143,6 @@ SCENES = {
     'nu_grading_reaches_absorber': {},
     'nu_cpml_thin': {},
     'nu_tfsf_oblique': {},
-    'upml_nonuniform_lane': {},
     'absorber_budget_over_axis': {},
     'floquet_nonuniform_automesh': {},
     'subgrid_unsupported_feature': {},

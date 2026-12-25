@@ -980,7 +980,7 @@ def apply_cpml_h(
 
     Accepts either legacy ``CPMLParams`` or ``CPMLAxisParams``.
     When *materials* is provided, uses local mu_r for impedance-matched
-    guided-mode absorption (equivalent to UPML).
+    guided-mode absorption.
 
     Magnetic derivatives lie at half-cell coordinates relative to electric nodes.
     """

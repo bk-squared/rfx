@@ -143,7 +143,7 @@ def run_after_admission(
             "s_param_n_steps": self._s_param_n_steps_off_record(
                 s_param_n_steps, n_steps, until_decay),
         }
-        if self._boundary not in ("cpml", "upml"):
+        if self._boundary != "cpml":
             _nu_refused["until_decay"] = until_decay
         _uniform = "run on a uniform mesh (no dx/dy/dz profile)"
         self._refuse_unsupported_run_kwargs(
@@ -154,7 +154,7 @@ def run_after_admission(
             reason_overrides={
                 "until_decay":
                     "the interior-energy decay stop needs absorbing "
-                    "boundaries (cpml/upml); a closed non-uniform "
+                    "boundaries (cpml); a closed non-uniform "
                     "domain's energy does not decay, and the "
                     "non-uniform lane has no point-field fallback"
                     "",

@@ -256,7 +256,7 @@ A soft source beside a slab plane wave still breaks transverse invariance.
 | Input | Solver path | What happens | Instead |
 |---|---|---|---|
 | a plane wave with a lumped or wire port (`add_port`), in either declaration order | all | refused | drive the port alone, or use a probe for the response |
-| a plane wave with `boundary="upml"`, or in a closed (all-metal) domain | all | refused | `boundary="cpml"` |
+| a plane wave in a closed (all-metal) domain | all | refused | `boundary="cpml"` |
 | `waveform="continuous_wave"` at an angle | all | refused | a pulse waveform |
 | an explicit `waveform="differentiated_gaussian"` at an angle with `method="bloch"`, in Python or in a saved interop document | all | refused | `"modulated_gaussian"` or no `waveform`; for one scatterer in an open domain, `method="methodB"` takes the differentiated Gaussian |
 | a `CustomWaveform` plane wave at an angle or in 2-D | all | refused | normal incidence in 3-D |

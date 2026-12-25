@@ -10,9 +10,9 @@ from rfx.boundaries.spec import Boundary, BoundarySpec
 FIELDS = ('ex', 'ey', 'ez', 'hx', 'hy', 'hz')
 
 
-def scene(*, axis='x', cpml=False, graded=False, absorber='cpml'):
+def scene(*, axis='x', cpml=False, graded=False):
     """Boundary cells retain dx, with the extra declared length inside."""
-    boundary = dict.fromkeys('xyz', absorber if cpml else 'pec')
+    boundary = dict.fromkeys('xyz', 'cpml' if cpml else 'pec')
     boundary[axis] = Boundary('pec', 'pmc')
     profiles = {'dx_profile': np.array([.001] * 8 + [.0013] + [.001] * 8)} if graded else {}
     sim = Simulation(freq_max=12e9, domain=(.0173, .0081, .0072), dx=.001,
@@ -118,12 +118,6 @@ def test_closed_box_tfsf_refuses_pmc(graded):
     reason = 'require a uniform, 3D second-order Yee' if graded else 'requires CPML on all six domain faces'
     with pytest.raises(NotImplementedError, match=reason):
         sim.add_tfsf_source(f0=5e9, bandwidth=.8, closed_box=True, margin=2)
-
-
-@pytest.mark.parametrize('axis', tuple('xyz'))
-def test_pmc_high_ghost_with_transverse_upml(axis):
-    check_ghosts(record(scene(axis=axis, cpml=True, absorber='upml'), 1), axis, 'upml')
-    jax.clear_caches()
 
 
 def seeded_run(monkeypatch, graded, devices):

@@ -101,8 +101,6 @@ CODE_SCOPE = {
     'uncoded': 'mixed',
     'undriven_pulse': 'object',
     'unresolved_pulse': 'object',
-    'upml_nonuniform_lane_unsupported': 'model',
-    'upml_refinement': 'model',
     'wall_axis_off_node': 'model',
     'waveguide_port_obstacle_before_reference': 'object',
     'waveguide_reference_plane': 'object',

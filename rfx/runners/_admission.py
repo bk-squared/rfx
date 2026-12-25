@@ -252,7 +252,7 @@ def _absorbing_lid(sim) -> bool:
     faces = _faces(sim)
     z = {faces["z_lo"], faces["z_hi"]}
     return (_absorber(sim) and all(faces[f] == "pec" for f in ("x_lo", "x_hi", "y_lo", "y_hi"))
-            and "pec" in z and len(z & {"cpml", "upml"}) == 1)
+            and "pec" in z and "cpml" in z)
 
 
 def _guarded_lid(sim, grid) -> bool:
@@ -349,7 +349,6 @@ DETECTORS: dict[Row, Callable] = {
     ("_refinement", "slab"): lambda sim: sim._refinement is not None,
     ("_refinement", "relaxed_validation"): _relaxed_validation,
     ("_boundary", "cpml"): lambda sim: sim._boundary == "cpml" and _absorber(sim),
-    ("_boundary", "upml"): lambda sim: sim._boundary == "upml" and _absorber(sim),
     ("_pec_faces", "pec_face"): lambda sim: bool(sim._pec_faces) and _absorber(sim),
     ("_boundary_spec", "pmc_face"): lambda sim: bool(sim._boundary_spec.pmc_faces()),
     ("_boundary_spec", "conformal"): lambda sim: bool(sim._boundary_spec.conformal_faces()),
@@ -416,7 +415,6 @@ ROW_WORDS: dict[Row, str] = {
     ("_refinement", "relaxed_validation"): (
         "validation='research'/'off' with a dispersive pole, Kerr χ³ or a lumped RLC element"),
     ("_boundary", "cpml"): "a CPML absorber",
-    ("_boundary", "upml"): "a UPML absorber",
     ("_pec_faces", "pec_face"): "PEC faces on an absorbing box",
     ("_boundary_spec", "pmc_face"): "a PMC (magnetic wall) face",
     ("_boundary_spec", "conformal"): "Boundary(conformal=True) or conformal_pec=True",
@@ -492,7 +490,6 @@ _ADMITTED_ON: dict[Row, frozenset] = {
     ("_refinement", "slab"): frozenset(),
     ("_refinement", "relaxed_validation"): frozenset(),
     ("_boundary", "cpml"): _OTHER_RUNNERS - {"run_subgridded"},
-    ("_boundary", "upml"): _UNIFORM_YEE,
     ("_pec_faces", "pec_face"): _OTHER_RUNNERS - {"run_subgridded"},
     ("_boundary_spec", "pmc_face"): _OTHER_RUNNERS - {"run_subgridded"},
     ("_boundary_spec", "conformal"): _UNIFORM_YEE,
@@ -614,7 +611,6 @@ _CALCULATOR_ROWS = {
         ('_tfsf', 'plane_wave'),
         ('_tfsf', 'closed_box'),
         ('_boundary', 'cpml'),
-        ('_boundary', 'upml'),
         ('_pec_faces', 'pec_face'),
         ('_boundary_spec', 'pmc_face'),
         ('_boundary_spec', 'conformal'),
@@ -653,7 +649,6 @@ _CALCULATOR_ROWS = {
         ('_lumped_rlc', 'R'),
         ('_lumped_rlc', 'series_RL'),
         ('_boundary', 'cpml'),
-        ('_boundary', 'upml'),
         ('_pec_faces', 'pec_face'),
         ('_boundary_spec', 'pmc_face'),
         ('_boundary_spec', 'absorbing_lid'),
@@ -699,7 +694,6 @@ _CALCULATOR_ROWS = {
         ('_tfsf', 'plane_wave'),
         ('_tfsf', 'closed_box'),
         ('_boundary', 'cpml'),
-        ('_boundary', 'upml'),
         ('_pec_faces', 'pec_face'),
         ('_boundary_spec', 'pmc_face'),
         ('_boundary_spec', 'absorbing_lid'),
@@ -796,7 +790,6 @@ _CALCULATOR_ROWS = {
         ('_pinned_sheets', 'pec_sheet'),
         ('_ports', 'lumped_port'),
         ('_boundary', 'cpml'),
-        ('_boundary', 'upml'),
         ('_pec_faces', 'pec_face'),
         ('_boundary_spec', 'pmc_face'),
         ('_boundary_spec', 'absorbing_lid'),
@@ -1256,10 +1249,6 @@ def admit(sim, lane: str, *, run_args=None, grid=None, diagnostics=None) -> None
         from rfx.materials.pole_map import refuse_maps
         refuse_maps([p for m in _placed(sim) for p in (m.lorentz_poles or ())], lane)
     if sim._precision == "float64":
-        if sim._boundary == "upml":
-            raise RfxUnsupported(
-                "precision='float64' with UPML would compute a float32 UPML update. "
-                "Declare precision='float32' or use boundary='cpml' for float64.")
         from rfx.sources.tfsf import is_oblique
         tfsf = sim._tfsf
         if tfsf is not None and is_oblique(tfsf.angle_deg) and tfsf.method == "bloch":
@@ -1744,40 +1733,7 @@ def _refuse_conformal_boundary(self, path_name: str, *, entry: str,
     )
 
 
-def _reject_upml_on_nonuniform(self, lane: str) -> None:
-    """Refuse ``boundary='upml'`` on a non-uniform lane.
-
-        ``rfx/nonuniform.py`` has no UPML implementation at all: its
-        absorber dispatch is ``use_cpml = grid.cpml_layers > 0``, which
-        keys on the layer COUNT and never reads ``sim._boundary``. So a
-        non-uniform run asked for UPML silently got CPML instead —
-        measured on a 4x4x3 mm ez-dipole domain, otherwise identical
-        configs: ``apply_upml_e`` called 1x on the uniform lane and 0x on
-        the NU lane, with ``sim._boundary`` still reading ``'upml'``
-        afterwards, so even a post-hoc audit reported the wrong absorber.
-
-        Refuse at lane entry, in the style of the sibling distributed
-        guard, rather than substituting: the two absorbers have different
-        reflection and different material-in-pad semantics, and a silently
-        swapped one is exactly the class that made a "UPML + non-uniform"
-        regression test pass while never touching UPML.
-        """
-    if self._boundary != "upml" or self._cpml_layers <= 0:
-        return
-    raise ValueError(
-        f"boundary='upml' does not support the {lane} lane: the "
-        "non-uniform runner implements CPML only (rfx/nonuniform.py "
-        "dispatches on cpml_layers > 0 and never reads the boundary "
-        "type), so this configuration used to run CPML while "
-        "sim._boundary kept reporting 'upml'. Pass "
-        "boundary='cpml' to run the absorber that is actually "
-        "implemented here, or drop the mesh profile(s) to use the "
-        "uniform lane, which does implement UPML."
-    )
-
-
 _refuse_conformal_boundary.__qualname__ = "_ExecuteMixin._refuse_conformal_boundary"
-_reject_upml_on_nonuniform.__qualname__ = "_ExecuteMixin._reject_upml_on_nonuniform"
 
 
 def admit_sheet_layout_lane(sim, *, distributed):

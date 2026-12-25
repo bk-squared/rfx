@@ -82,11 +82,11 @@ def assert_same_wave(trace, z_faces):
     np.testing.assert_allclose(trace, expected, rtol=0, atol=1e-6 * float(np.max(np.abs(expected))))
 
 
-@pytest.mark.parametrize("row", ["periodic", "default", "z_pec", "cpml", "upml"])
+@pytest.mark.parametrize("row", ["periodic", "default", "z_pec", "cpml"])
 @pytest.mark.parametrize("entry", ["run", "forward"])
 def test_the_port_drives_its_periodic_plane(row, entry):
     with jax.enable_x64(False):
-        sim = scene(None if row == "default" else row if row in ("cpml", "upml") else
+        sim = scene(None if row == "default" else row if row == "cpml" else
                     BoundarySpec(x="periodic", y="periodic",
                                  z="pec" if row == "z_pec" else "cpml"))
         port(sim)
@@ -96,11 +96,11 @@ def test_the_port_drives_its_periodic_plane(row, entry):
         trace = np.asarray(result.time_series)
         assert trace.shape == (64, 1)
         assert trace.dtype == np.float32
-        assert_same_wave(trace, {"z_pec": "pec", "upml": "upml"}.get(row, "cpml"))
+        assert_same_wave(trace, "pec" if row == "z_pec" else "cpml")
 
 
 @pytest.mark.parametrize("axis,transverse", [("x", "yz"), ("y", "xz"), ("z", "xy")])
-@pytest.mark.parametrize("kind", ["pec", "pmc", "cpml", "upml"])
+@pytest.mark.parametrize("kind", ["pec", "pmc", "cpml"])
 def test_all_normals_and_nonperiodic_tokens(axis, transverse, kind):
     spec = BoundarySpec(**{a: kind if a in transverse else "pec" for a in "xyz"})
     with pytest.raises(ValueError) as error:
@@ -126,7 +126,7 @@ def test_scalar_pmc_is_refused_by_constructor():
         scene("pmc")
 
 
-@pytest.mark.parametrize("boundary", [None, "cpml", "upml"], ids=["default", "cpml", "upml"])
+@pytest.mark.parametrize("boundary", [None, "cpml"], ids=["default", "cpml"])
 def test_scalar_absorber_design_round_trip_preserves_probe_bits(boundary):
     import json
     from rfx.interop import design_to_dict, simulation_from_design
@@ -145,7 +145,7 @@ def test_scalar_absorber_design_round_trip_preserves_probe_bits(boundary):
         np.testing.assert_array_equal(after.view(np.uint32), before.view(np.uint32))
 
 
-@pytest.mark.parametrize("initial", [None, "cpml", "upml"])
+@pytest.mark.parametrize("initial", [None, "cpml"])
 @pytest.mark.parametrize("before_port", [False, True])
 def test_equal_cpml_replacement_is_a_new_declaration(initial, before_port):
     sim = scene(initial)
@@ -190,33 +190,31 @@ def test_rebuild_checks_before_omitted_boundary_is_recreated():
         constructor_boundary(sim)
 
 
-@pytest.mark.parametrize("kind", ["cpml", "upml"])
-def test_scalar_absorber_rebuild_preserves_shorthand(kind):
+def test_scalar_absorber_rebuild_preserves_shorthand():
     from rfx.boundaries.serialization import constructor_boundary
-    sim = scene(kind)
+    sim = scene("cpml")
     port(sim)
     rebuilt = scene(constructor_boundary(sim))
     port(rebuilt)
     assert rebuilt._periodic_axes == "xy"
 
 
-@pytest.mark.parametrize("kind", ["pec", "pmc", "cpml", "upml"])
+@pytest.mark.parametrize("kind", ["pec", "pmc", "cpml"])
 def test_dict_faces_are_explicit(kind):
     with pytest.raises(ValueError, match=f"x_lo='{kind}'"):
         port(scene({"x": kind, "y": kind, "z": "pec"}))
 
 
 @pytest.mark.parametrize("registered", [False, True])
-@pytest.mark.parametrize("kind", ["cpml", "upml"])
-def test_scalar_provenance_survives_deepcopy(kind, registered):
+def test_scalar_provenance_survives_deepcopy(registered):
     from copy import deepcopy
-    sim = scene(kind)
+    sim = scene("cpml")
     if registered:
         port(sim)
     cloned = deepcopy(sim)
     if not registered:
         port(cloned)
     cloned.preflight()
-    cloned._boundary_spec = BoundarySpec.uniform(kind)
-    with pytest.raises(ValueError, match=f"x_lo='{kind}'"):
+    cloned._boundary_spec = BoundarySpec.uniform("cpml")
+    with pytest.raises(ValueError, match="x_lo='cpml'"):
         cloned.preflight()

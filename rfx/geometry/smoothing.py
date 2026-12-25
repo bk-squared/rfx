@@ -453,7 +453,7 @@ def warn_unextendable_shapes(unextendable, *, stacklevel: int = 3) -> None:
         for u in unextendable)
     _w.warn(
         "subpixel smoothing: "
-        f"{len(unextendable)} declared face(s) reach a CPML/UPML pad and "
+        f"{len(unextendable)} declared face(s) reach a CPML pad and "
         f"were NOT continued into it -- {faces}. Those pads are solved at "
         "eps_r = 1.0, so each structure is terminated by an end facet at the "
         "interior/pad seam and the guided/standing field sees a reflector "
@@ -808,7 +808,7 @@ def continued_conductor_shape(sim, grid, shape, *, entry=None, unextendable=None
     from rfx.geometry.rasterize_grid import (
         coords_from_nonuniform_grid, coords_from_uniform_grid)
 
-    if (getattr(sim, "_boundary", None) not in ("cpml", "upml")
+    if (getattr(sim, "_boundary", None) != "cpml"
             or int(getattr(sim, "_cpml_layers", 0)) <= 0):
         return shape
     coords = (coords_from_nonuniform_grid(grid) if hasattr(grid, "dx_arr")
@@ -971,7 +971,7 @@ def smoothed_shape_pairs(sim, grid):
     the pad-continuation rules from drifting between assemblers.
 
     The continuation is applied when the run has absorbing pads at all
-    (``sim._boundary`` in ``cpml``/``upml`` with ``_cpml_layers > 0``) --
+    (``sim._boundary`` is ``cpml`` with ``_cpml_layers > 0``) --
     the same gate ``_assemble_materials`` uses for
     ``extend_cpml_pad_materials``, MINUS its ``include_cpml_pad_extension``
     keyword, which is a private ``_assemble_materials`` argument with one
@@ -992,7 +992,7 @@ def smoothed_shape_pairs(sim, grid):
     from rfx.model.materials import assembled_as_pec
     from rfx.geometry.cross_section import section_entries
 
-    if (getattr(sim, "_boundary", None) not in ("cpml", "upml")
+    if (getattr(sim, "_boundary", None) != "cpml"
             or int(getattr(sim, "_cpml_layers", 0)) <= 0):
         pairs = [(entry.shape, sim._resolve_material(entry.material_name).eps_r)
                  for entry in section_entries(sim, grid) if not assembled_as_pec(sim, entry)]

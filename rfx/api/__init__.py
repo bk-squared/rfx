@@ -113,6 +113,7 @@ from rfx.api._validators import (  # noqa: E402
     _positive_divisors,
     _preflight_json_safe,
     _validate_constructor_choices,
+    _validated_scalar_boundary,
     _validate_residual_context,
 )
 
@@ -172,8 +173,8 @@ class Simulation(
         Maximum simulation frequency (Hz).
     domain : (Lx, Ly, Lz) in metres
         Physical domain size.  For 2D modes Lz is ignored.
-    boundary : "pec", "cpml", or "upml"
-        Boundary condition. Default "cpml".
+    boundary : "pec" or "cpml"
+        Boundary condition. Default "cpml"; "upml" is another name for it.
     cpml_layers : int
         Number of CPML layers per face. Default 16 (ignored for "pec").
     dx : float or None
@@ -256,7 +257,7 @@ class Simulation(
         (default, the standard (2,2) scheme — BYTE-IDENTICAL to prior
         releases) or ``4`` (the (2,4) fourth-order-in-space stencil). Order
         4 is supported ONLY on the plain uniform Cartesian vacuum/dielectric
-        path: boundary ``pec``/``periodic`` (NOT cpml/upml), default ``yee``
+        path: boundary ``pec``/``periodic`` (NOT cpml), default ``yee``
         solver, uniform mesh (no dz/dx/dy profile), no dispersive
         materials, no anisotropic/subpixel eps, no conformal PEC, no Kerr,
         not distributed. Any unsupported combination with
@@ -312,11 +313,7 @@ class Simulation(
         if _explicit_spec:
             spec = normalize_boundary(boundary)
         else:
-            if boundary not in ("pec", "cpml", "upml"):
-                raise ValueError(
-                    f"boundary must be 'pec', 'cpml', or 'upml', got {boundary!r}"
-                )
-            spec = None
+            boundary, spec = _validated_scalar_boundary(boundary), None
         if freq_max <= 0:
             raise ValueError(f"freq_max must be positive, got {freq_max}")
         if precision not in ("float32", "mixed", "float64"):
@@ -349,7 +346,7 @@ class Simulation(
         self._freq_max = freq_max
         self._domain = domain
         self._boundary = boundary
-        self._cpml_layers = cpml_layers if boundary in ("cpml", "upml") else 0
+        self._cpml_layers = cpml_layers if boundary == "cpml" else 0
         self._cpml_kappa_max = cpml_kappa_max
         self._dx = dx
         self._mode = mode
@@ -463,12 +460,12 @@ class Simulation(
                 "topology must be one of 'overlap_z_slab' or "
                 "'stage2_disjoint_3d'"
             )
-        if self._boundary in ("cpml", "upml") and self._cpml_layers > 0:
+        if self._boundary == "cpml" and self._cpml_layers > 0:
             import warnings
             z_lo_kind = self._boundary_spec.z.lo if self._boundary_spec else self._boundary
             z_hi_kind = self._boundary_spec.z.hi if self._boundary_spec else self._boundary
-            zlo_absorbing = z_lo_kind in ("cpml", "upml")
-            zhi_absorbing = z_hi_kind in ("cpml", "upml")
+            zlo_absorbing = z_lo_kind == "cpml"
+            zhi_absorbing = z_hi_kind == "cpml"
             domain_z = self._domain[2] if len(self._domain) > 2 else 0
             z_lo, z_hi = z_range
             if (zlo_absorbing and z_lo <= 0.0) or (
@@ -823,7 +820,7 @@ class Simulation(
             and on a graded one the E-node DUAL spacing ``(d[k-1]+d[k])/2``. Both the uniform and
             the non-uniform (``dz_profile``)
             ``run()``/S-parameter lanes apply the operator; lanes that do
-            not (subgridded, UPML, dispersive-overlap,
+            not (subgridded, dispersive-overlap,
             multimode-waveguide, MSL-junction/mixed, optimize/topology
             drivers) refuse f0 sheets loudly rather than silently dropping
             them; ``compute_msl_s_matrix`` applies the sheet through its
@@ -1670,7 +1667,7 @@ class Simulation(
 
         The Floquet port injects a plane wave at the given scan angle
         and extracts Floquet mode amplitudes (S-parameters) from the
-        unit cell response. Scalar CPML/UPML (including the default) absorbs
+        unit cell response. Scalar CPML (including the default) absorbs
         along the port axis and makes the transverse axes periodic.
 
         Parameters

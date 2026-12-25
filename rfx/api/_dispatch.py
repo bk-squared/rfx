@@ -180,8 +180,6 @@ def _dispatch_plan(
     if not multi_device and not is_nonuniform and self._refinement is None:
         from rfx.runners._smoothing_admission import warn_kottke_pec_volume
         warn_kottke_pec_volume(self, subpixel_smoothing)
-    if multi_device and self._boundary == "upml":
-        raise ValueError("boundary='upml' does not support distributed execution")
 
     if mode == "forward":
         def _admit_forward_plan(plan: _DispatchPlan) -> _DispatchPlan:
@@ -208,15 +206,12 @@ def _dispatch_plan(
                 _reject_lane_precision("run_distributed")
                 release_inspection(self)
                 return _admit_forward_plan(_DispatchPlan(lane="fwd_distributed", n_steps=_n))
-            self._reject_upml_on_nonuniform(
-                "distributed non-uniform forward()")
             _n = n_steps if n_steps is not None else _fwd_nu_n_steps()
             _reject_lane_precision("fwd_distributed_nu")
             release_inspection(self)
             return _admit_forward_plan(_DispatchPlan(lane="fwd_distributed_nu", n_steps=_n))
 
         if is_nonuniform:
-            self._reject_upml_on_nonuniform("non-uniform forward()")
             _n = n_steps if n_steps is not None else _fwd_nu_n_steps()
             _reject_lane_precision("fwd_nonuniform")
             release_inspection(self)
@@ -262,7 +257,6 @@ def _dispatch_plan(
         return _DispatchPlan(lane="run_distributed_nu" if is_nonuniform else "run_distributed", n_steps=_n)
 
     if is_nonuniform:
-        self._reject_upml_on_nonuniform("non-uniform run()")
         _n = n_steps
         if _n is None:
             _n = self._nu_n_steps(num_periods)

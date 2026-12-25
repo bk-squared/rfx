@@ -927,8 +927,8 @@ CHOICES = {
     "interface_eps": ("sampled", "dual_average"),
     "pec_occupancy_model": ("edge_keep", "kottke"),
     "precision": ("float32", "mixed"),
-    "lo": ("pec", "cpml", "pmc", "upml"),
-    "hi": ("pec", "cpml", "pmc", "upml"),
+    "lo": ("pec", "cpml", "pmc"),
+    "hi": ("pec", "cpml", "pmc"),
 }
 
 

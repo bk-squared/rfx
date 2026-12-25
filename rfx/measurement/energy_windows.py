@@ -142,8 +142,6 @@ def admit_energy_windows(sim, options):
         refuse("multiple devices")
     if options.get("gradient") == "adjoint":
         refuse("gradient='adjoint'")
-    if sim._boundary == "upml":
-        refuse("boundary='upml'")
     if sim._boundary_spec.pmc_faces():
         refuse("PMC domain faces")
     if sim._boundary_spec.conformal_faces():

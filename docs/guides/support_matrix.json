@@ -6,8 +6,7 @@
       "status": "supported",
       "boundaries": [
         "pec",
-        "cpml",
-        "upml"
+        "cpml"
       ],
       "sources": [
         "point_current",
@@ -50,10 +49,6 @@
         "floquet": {
           "status": "unsupported",
           "limits": "hard_fail"
-        },
-        "upml_absorber": {
-          "status": "unsupported",
-          "limits": "hard_fail — the non-uniform runner implements CPML only; boundary='upml' used to be accepted and silently run CPML (issue #680)"
         },
         "ntff": {
           "status": "limited",

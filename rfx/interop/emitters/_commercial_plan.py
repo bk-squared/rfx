@@ -23,6 +23,7 @@ import math
 from dataclasses import dataclass
 from typing import Any
 
+from rfx.boundaries.serialization import with_declared_names
 from rfx.interop._read_ledger import ReadLedger
 from rfx.interop.emitters._commercial import (
     AXES,
@@ -49,7 +50,6 @@ from rfx.interop.emitters._commercial import (
 )
 from rfx.interop.emitters._commercial_ports import plan_ports
 
-_ABSORBING = ("cpml", "upml")
 _RESTATED = {
     "boundary.legacy.boundary": "boundary.spec names the kind of every face",
     "non_portable": "remarks derived from the other sections, and the plan repeats them",
@@ -126,7 +126,7 @@ def _plan_faces(rd: Reader, doc: dict, notes: Notes) -> dict[str, str]:
                 faces[face] = "pec"
             elif token == "pmc":
                 faces[face] = "pmc"
-            elif token in _ABSORBING:
+            elif token == "cpml":
                 layers = depths.get(f"{name}_{key}", 0)
                 if layers <= 0:
                     raise rd.refuse(
@@ -624,8 +624,8 @@ def _clearance(domain, solids, sheets) -> dict[str, float]:
 def plan_document(document: Any, tool: str) -> CommercialPlan:
     """Read *document* into the tool-neutral plan, refusing in *tool*'s name."""
     rd = Reader(tool)
-    ledger = ReadLedger(rd.mapping(document, "document"), target=f"{tool} emitter", restated=_RESTATED,
-                        not_carried={})
+    ledger = ReadLedger(with_declared_names(rd.mapping(document, "document")), target=f"{tool} emitter",
+                        restated=_RESTATED, not_carried={})
     doc = ledger.document
     notes = Notes()
     schema = rd.text(doc, "schema", "document")

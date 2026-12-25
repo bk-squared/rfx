@@ -4,7 +4,7 @@
 def oblique_bloch(tfsf, *, use_ntff,
                   aniso_eps=None, aniso_inv_eps=None, conformal_weights=None,
                   aniso_inv_eps_smooth=False, subpixel_smoothing=False,
-                  node_smoothing=False, pec_present=False, use_upml=False, use_kerr=False):
+                  node_smoothing=False, pec_present=False, use_kerr=False):
     """On the oblique Bloch path, physical fields are ``Re(P * exp(-j * k_t * u))`` with ``u`` the transverse coordinate."""
     use_tfsf = tfsf is not None
     _oblique_bloch = False
@@ -19,9 +19,6 @@ def oblique_bloch(tfsf, *, use_ntff,
                 "combined with a Kerr material (chi3 != 0): this run carries one complex Bloch phase, and "
                 "|E|^2 E does not keep it, so the fields would be wrong. Use normal incidence, or chi3=0.")
         clauses, routes = [], []
-        if use_upml:
-            clauses.append("the UPML absorber")
-            routes.append(", or the CPML absorber")
         if node_smoothing:
             clauses.append("off-diagonal node coupling (node_smoothing)")
             routes.append(", or no off-diagonal node coupling")
@@ -97,23 +94,3 @@ def nonuniform_boundaries(grid, cpml_axes, pec_faces, pmc_faces, *, field_dtype=
 
     return (use_cpml, cpml_params, cpml_state_init, cpml_grid, cpml_axes_eff,
             curl_boundary, _pec_faces_frozen, _pmc_faces_frozen, use_pmc_faces)
-
-
-def refuse_kerr_in_upml(chi3, grid, axes="xyz"):
-    """The UPML keeps its loss in the curl coefficients, where the Kerr solve cannot see it."""
-    import numpy as np
-
-    from rfx.core.jax_utils import is_tracer
-    from rfx.errors import RfxUnsupported
-    if is_tracer(chi3):
-        raise RfxUnsupported(
-            "A traced chi3 with the UPML absorber is not supported: whether the Kerr material reaches the absorber, "
-            "which that update cannot solve, is unknown while it is traced. Use boundary='cpml', or a concrete chi3.")
-    in_pads = np.asarray(chi3) != 0
-    pad = lambda a, side: getattr(grid, f"pad_{a}_{side}", 0) if a in axes else 0
-    in_pads[tuple(slice(pad(a, "lo"), n - pad(a, "hi")) for a, n in zip("xyz", in_pads.shape))] = False
-    if in_pads.any():
-        raise RfxUnsupported(
-            "A Kerr material (chi3 != 0) inside the UPML absorber is not supported: that update does not carry the "
-            "nonlinear displacement. A material that ends on a domain face continues into the absorber. "
-            "Use boundary='cpml', or end the material before the face.")

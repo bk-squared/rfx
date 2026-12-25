@@ -1471,7 +1471,7 @@ def extend_cpml_pad_materials(
     chi3: jnp.ndarray | None = None,
 ):
     """Extend eps_r/sigma/mu_r into the CPML padding so guided modes see an
-    impedance-matched absorber, equivalent to UPML. Each CPML face copies
+    impedance-matched absorber. Each CPML face copies
     the interior-edge slice outward, as if the geometry continued beyond
     the domain.
 

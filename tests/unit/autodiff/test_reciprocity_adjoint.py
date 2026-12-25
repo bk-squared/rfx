@@ -192,7 +192,7 @@ def test_g5_default(precision, record_property):
 
 
 @pytest.mark.parametrize("path", ["graded", "distributed", "ringdown", "ports",
-    "debye", "lorentz", "kerr", "upml", "occupancy", "whole_grid", "missing_box",
+    "debye", "lorentz", "kerr", "occupancy", "whole_grid", "missing_box",
     "tfsf", "precision", "invalid", "sheet", "current_moments", "stencil",
     "ntff", "no_bins", "boundary_plane", "duplicate", "dc", "nyquist",
     "different_bins", "time_domain"])
@@ -217,9 +217,6 @@ def test_g5_refusals(path):
             else {"chi3": 1e-20})
         sim.add_material("disp", eps_r=3., **extra)
         sim.add(Box(BOX_LO, BOX_HI), material="disp")
-    elif path == "upml":
-        sim = _sim(boundary="upml")
-        match = "upml"
     elif path == "occupancy":
         options["design_occupancy_override"] = jnp.zeros_like(eps)
     elif path == "whole_grid":
@@ -285,7 +282,7 @@ def test_wavelet_targets(precision, record_property):
         assert dc < (1e-12 if precision == "float64" else 2e-5)
 
 
-@pytest.mark.parametrize("flag", ["use_debye", "use_lorentz", "use_kerr", "use_upml",
+@pytest.mark.parametrize("flag", ["use_debye", "use_lorentz", "use_kerr",
     "use_design_occupancy", "use_current_moments", "use_sheet_impedance", "use_tfsf",
     "use_waveguide_ports", "use_lumped_rlc", "use_wire_sparams", "use_lumped_sparams",
     "use_flux_monitors", "use_aniso_inv", "use_conformal",

@@ -1338,17 +1338,16 @@ def test_s4_b8_realized_transit_window(s4_spg_records):
         assert witness['window_starts'][n][0] == max(round(n/2), expected)
 
 
-def test_s4_spg_s11_lengthening_reduces_error(s4_spg_records):
-    short = s4_spg_records[30][0].settling_witness[0]
-    long = s4_spg_records[99][0].settling_witness[0]
-    assert short['status_per_entry']['S11'] == 'fail', short
-    e30 = short['record_end_error_per_entry']['S11'][-1]
-    e99 = long['record_end_error_per_entry']['S11'][-1]
-    assert e30 > 1e-2
-    assert e99 < e30
+def test_s4_spg_s11_is_judged_by_the_longer_record(s4_spg_records):
+    """Thirty periods read S11 within their own error estimate, but end before a second round trip."""
+    (short_run, _, _), (long_run, _, _) = (s4_spg_records[periods] for periods in (30, 99))
+    short, long = (run.settling_witness[0] for run in (short_run, long_run))
+    assert short['status_per_entry']['S11'] == 'undetermined', short
+    assert 'cannot judge: the record ends less than' in short['reason'], short
     assert long['status_per_entry']['S11'] == 'pass', long
-    assert e99 <= 1e-2
-    print(f'SP-g S11 at 8 GHz: P30 e_Q={e30:.12g}, P99 e_Q={e99:.12g}', file=sys.stderr)
+    assert max(long['record_end_error_per_entry']['S11']) <= 1e-2
+    before, after = (np.asarray(run.s_params)[0, 0, -1] for run in (short_run, long_run))
+    assert abs(before - after) <= short['record_end_error_per_entry']['S11'][-1] * abs(after)
 
 
 def test_s4_spg_short_record_does_not_judge_s22(s4_spg_records):

@@ -515,7 +515,7 @@ def run_nonuniform_path(sim, *, diagnostics=(), n_steps, compute_s_params=None, 
         replaced by the chunked host loop that stops when the
         dV-weighted interior energy has decayed to this fraction of
         peak. The routing layer only sends this on absorbing
-        (cpml/upml) boundaries. ``checkpoint`` (the jax.checkpoint grad
+        (cpml) boundaries. ``checkpoint`` (the jax.checkpoint grad
         tape flag) is accepted-and-ignored on the decay path — it is a
         forward-only host loop (mirrors the uniform run_until_decay);
         ``checkpoint_every`` / ``n_warmup`` raise NotImplementedError

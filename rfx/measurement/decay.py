@@ -12,7 +12,7 @@ program contains any of it.
   plus the stored energy of polarization and lumped circuit states.
   ``H^(c+1/2)`` comes from one side step of the loop's own chunk program on
   the boundary state (scan length 1); that step's output is discarded except
-  its H fields, so the measure reads whatever the step does (UPML, PEC
+  its H fields, so the measure reads whatever the step does (absorber, PEC
   damping, cut-face stages) and the run's trajectory is untouched.
 * ``DecayStop``: reference = running max of W over boundaries at or after
   the drive end; a boundary is below when ``W_c < max(thr * ref,
@@ -350,12 +350,12 @@ def refuse_radiated_flux_stop(box, until_decay, boundary):
     if until_decay is None or not until_decay > 0:
         raise RfxRefusal(
             "radiated_flux_box selects the radiated-flux until_decay stop; use a positive "
-            "until_decay with cpml/upml, or omit the box and use add_flux_monitor() "
+            "until_decay with cpml, or omit the box and use add_flux_monitor() "
             "for a fixed n_steps measurement")
-    if boundary not in ("cpml", "upml"):
+    if boundary != "cpml":
         raise RfxRefusal(
             "radiated_flux_box selects the radiated-flux until_decay stop and requires "
-            "cpml/upml; use an absorbing boundary, or omit the box to use the "
+            "cpml; use an absorbing boundary, or omit the box to use the "
             "after-drive energy stop")
 
 

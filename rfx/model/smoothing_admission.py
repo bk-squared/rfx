@@ -42,7 +42,7 @@ def admit_full_tensor(sim, value, *, distributed=False, devices=None, unsupporte
         return
     if (unsupported or distributed or (devices is not None and len(devices) > 1)
             or sim._solver != "yee"
-            or sim._refinement is not None or sim._boundary == "upml"):
+            or sim._refinement is not None):
         raise NotImplementedError(FULL_TENSOR_MESSAGE)
     traced = _traced_permittivities(sim)
     if traced:

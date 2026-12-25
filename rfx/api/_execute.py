@@ -90,7 +90,7 @@ class _ExecuteMixin:
         order=4 is implemented ONLY in the plain uniform-Cartesian core_step
         kernel (``rfx.simulation.update_e``/``update_h``). The nonuniform,
         distributed and distributed-NU lanes are SEPARATE runners that
-        do not flow through that kernel; CPML/UPML boundaries pull the E/H
+        do not flow through that kernel; CPML boundaries pull the E/H
         update onto the absorber path. None of those honour ``stencil_order``,
         so a 4th-order request there would silently fall back to 2nd order —
         a CRITICAL correctness failure. This single guard, called at the top
@@ -124,7 +124,7 @@ class _ExecuteMixin:
         _spec = getattr(self, "_boundary_spec", None)
         if _spec is not None:
             _absorber = _spec.absorber_type
-        if _absorber in ("cpml", "upml") or self._boundary in ("cpml", "upml"):
+        if _absorber == "cpml" or self._boundary == "cpml":
             unsupported.append(
                 f"boundary='{_absorber or self._boundary}'"
             )
@@ -413,7 +413,7 @@ class _ExecuteMixin:
             "until_decay":
                 "this lane runs exactly n_steps; the decay stop exists on "
                 "the uniform lane and on the non-uniform lane with "
-                "cpml/upml boundaries",
+                "cpml boundaries",
             "conformal_pec":
                 "the Dey-Mittra conformal weights are wired only into the "
                 "uniform Yee lane, so PEC would be staircased",
@@ -511,7 +511,6 @@ class _ExecuteMixin:
 
         return [pe for pe in self._ports if pe.impedance > 0.0]
 
-    from rfx.runners._admission import _reject_upml_on_nonuniform
 
     def _auto_preflight(
         self, *, skip: bool = False, context: str = "forward",
@@ -882,7 +881,7 @@ class _ExecuteMixin:
             Declare the largest |angle| used: the cutoff warning grows with |angle|.
         subpixel_smoothing : bool or str
             False: staircase (the default); True: diagonal only, first order on curved interfaces (an eps-38 cylinder about 1 % high at 0.5 mm).
-            "full_tensor": full anisotropic averaging, second order on uniform and graded one-device meshes; refusals (UPML, conformal PEC, traced eps_r, ...): support matrix.
+            "full_tensor": full anisotropic averaging, second order on uniform and graded one-device meshes; refusals (conformal PEC, traced eps_r, ...): support matrix.
             Farjadpour 2006; Oskooi 2009; Werner-Bauer-Cary 2013 node form. "kottke_pec": unified PEC inverse tensor.
         gradient : {"autodiff", "adjoint"}
             Opt-in settled-spectrum reciprocity design eps adjoint.
@@ -961,7 +960,7 @@ class _ExecuteMixin:
 
             Fenced, not degraded — for a design PERMITTIVITY
             (*design_eps_override*): ``distributed=True``,
-            ``boundary='upml'``, Debye/Lorentz
+            Debye/Lorentz
             dispersion, Kerr, subpixel/anisotropic permittivity,
             ``pec_occupancy_override``, ``stencil_order=4``, the oblique
             Bloch path, combining with ``eps_override`` / ``sigma_override``
@@ -1509,14 +1508,6 @@ class _ExecuteMixin:
             n_steps = uniform_steps_for_periods(grid, self._stencil_order, num_periods)
 
         _fwd_sheet_ctx = _conductors.forward_sheet_context(conductors, pec_mask)
-        if _fwd_sheet_ctx is not None and self._boundary == "upml":
-            raise ValueError(
-                "surface-impedance (surface_impedance_f0) sheets are not "
-                "supported with boundary='upml' on the uniform forward() / "
-                "eps_override lane: UPML replaces the whole E "
-                "update with its split-field form, which the sheet operator "
-                "would silently override at its edges. Use boundary='cpml' "
-                "or 'pec'.")
 
         _design_spec = None
         _design_occ_spec = None
@@ -1694,7 +1685,7 @@ class _ExecuteMixin:
             Field snapshot schedule and selection; None disables snapshots.
         subpixel_smoothing : bool or str
             False: staircase (the default); True: diagonal only, first order on curved interfaces (an eps-38 cylinder about 1 % high at 0.5 mm).
-            "full_tensor": full anisotropic averaging, second order on uniform and graded one-device meshes; refusals (UPML, conformal PEC, traced eps_r, ...): support matrix.
+            "full_tensor": full anisotropic averaging, second order on uniform and graded one-device meshes; refusals (conformal PEC, traced eps_r, ...): support matrix.
             Farjadpour 2006; Oskooi 2009; Werner-Bauer-Cary 2013 node form. "kottke_pec": unified PEC occupancy rule.
         skip_preflight : bool
             Skip advisories only; realization refusals and runtime admission still apply.

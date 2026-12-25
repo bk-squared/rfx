@@ -21,6 +21,7 @@ from rfx.measurement.plan import field_channel
 from rfx.grid import Grid
 from rfx.stepping.probe_loop import resolve_extractor_axes
 from rfx.boundaries.cpml import apply_cpml_e, apply_cpml_h, init_cpml
+from rfx.boundaries.spec import declared_name
 from rfx.sources.sources import LumpedPort, _wire_port_live_cells, _wire_port_cells, WirePort
 
 if TYPE_CHECKING:
@@ -1538,7 +1539,7 @@ def extract_s_matrix(
         n_steps = grid.num_timesteps(num_periods=30)
 
     dt = grid.dt
-    use_cpml = boundary == "cpml" and grid.cpml_layers > 0
+    use_cpml = declared_name(boundary) == "cpml" and grid.cpml_layers > 0
 
     if use_cpml:
         cpml_params, cpml_state_init = init_cpml(grid)
@@ -1748,7 +1749,7 @@ def extract_s_matrix_wire(
         n_steps = grid.num_timesteps(num_periods=30)
 
     dt = grid.dt
-    use_cpml = boundary == "cpml" and grid.cpml_layers > 0
+    use_cpml = declared_name(boundary) == "cpml" and grid.cpml_layers > 0
 
     if use_cpml:
         cpml_params, cpml_state_init = init_cpml(grid)

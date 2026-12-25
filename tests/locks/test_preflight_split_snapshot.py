@@ -87,6 +87,10 @@ numbers parsed from their text lose 20260906 (61 issues), 636 and 808 (one each)
 and pec_box_subcell loses 1.5, a section number of the removed note.
 No other field moves; regenerated with RFX_PREFLIGHT_SNAPSHOT_UPDATE=1.
 
+SNAPSHOT CHANGE, 2026-12-26 (#3671). "upml" is another name for the CPML, so the two checks that refused it on a
+refined and on a graded mesh are deleted, and with them guards_upml_refinement.json and upml_nonuniform_lane.json.
+nu_grading_reaches_absorber.json still covers the grading codes of the second.
+
 Update with RFX_PREFLIGHT_SNAPSHOT_UPDATE=1 only after an intentional change
 to those structured observables; each updated case skips visibly.
 
@@ -273,10 +277,8 @@ or 48 of the 48 fixtures called each -- while two of them emitted nothing at
 all. ``_validate_cfg_absorber_budget_vs_grid`` is reachable only through a
 per-face ``BoundarySpec`` (a scalar ``boundary='cpml'`` pads every axis by
 ``2*cpml_layers``, so the budget cannot exceed an axis extent) and no fixture
-had one; ``_validate_cfg_upml_nonuniform_lane`` needs ``upml`` AND a mesh
-profile AND ``cpml_layers > 0``, and every non-uniform fixture in the corpus
-was CPML. ``absorber_budget_over_axis`` and ``upml_nonuniform_lane`` close
-both. So the census is worth running per leg in both directions: leg 3's hole
+had one, which ``absorber_budget_over_axis`` closes; the other body has since
+been deleted. So the census is worth running per leg in both directions: leg 3's hole
 was a body no fixture entered, leg 4's was a body every fixture entered and
 none made speak.
 
@@ -455,7 +457,6 @@ LOCK_PROVENANCE = {
         "tests/unit/geometry/test_fidelity_topology_findings.py,"
         "tests/unit/geometry/test_subpixel_pec.py,"
         "tests/unit/materials/test_thin_conductor_honesty.py,"
-        "tests/unit/nonuniform/test_nonuniform_upml_guard.py,"
         "tests/unit/nonuniform/test_nu_port_sigma_dual_spacing.py,"
         "tests/unit/ports/test_msl_realized_port_contract.py,"
         "tests/unit/preflight/test_flux_region_preflight.py,"
@@ -873,34 +874,6 @@ def _absorber_budget_over_axis_sim():
     return mod._cube_sim(16, hi_thickness=2)
 
 
-def _upml_nonuniform_lane_sim():
-    """#680's graded-mesh ez dipole asking for ``boundary='upml'``.
-
-    ``tests/unit/nonuniform/test_nonuniform_upml_guard.py:31``'s ``_sim``
-    driven exactly as ``test_preflight_warns_before_the_lane_guard_raises``
-    (L121) drives it -- ``_sim("upml", dz_profile=DZ)`` with
-    ``strict=False`` -- so the snapshot pins the report that test asserts a
-    single code out of. ``DZ`` is read off that module rather than retyped.
-
-    ``_validate_cfg_upml_nonuniform_lane`` was the second leg-4 body the call
-    census found executed on 47 fixtures and emitting on none: its predicate
-    is ``boundary == 'upml'`` AND a mesh profile AND ``cpml_layers > 0``, and
-    the corpus's two non-uniform fixtures are both CPML while every UPML path
-    in it is uniform.
-
-    It carries one bonus witness. The same sim's absolute-Hz
-    ``bandwidth=5e9`` on a 10 GHz ``GaussianPulse`` fires ``unresolved_pulse``
-    (issue #386), which this module's docstring listed among the 28 codes no
-    fixture reached. That is a side effect of the owning test's geometry, not
-    a reason this fixture is here, and it is left alone rather than tuned
-    away: the point of importing the behavioural builder is that the snapshot
-    shows what that test actually configures.
-    """
-    import tests.unit.nonuniform.test_nonuniform_upml_guard as mod
-
-    return mod._sim("upml", dz_profile=mod.DZ)
-
-
 def _thin_conductor_graded_node_sim():
     """A LOSSY sheet landing exactly on the 0.5 / 1.5 mm grading step.
 
@@ -1044,7 +1017,7 @@ def _nonuniform_tfsf_oblique_sim():
     ``_validate_simulation_config`` before the CPML-thickness advisory below
     it in the same body is reached, so one fixture cannot witness both codes.
     The truncated report that follows is designed behaviour (a config error is
-    blocking), the same shape ``guards_upml_refinement`` has.
+    blocking).
     """
     from rfx import Simulation
 
@@ -1066,10 +1039,8 @@ def _subgrid_unsupported_feature_sim():
     ``_validate_cfg_subgrid_limitations`` refuses.
 
     Nothing in the repo combined the two before: every ``add_refinement``
-    call site in ``tests/`` builds a plain source/probe sim, and the one
-    fixture in this corpus that carries a refinement region
-    (``guards_upml_refinement``) raises in the absorber family long before
-    the subgrid check is reached -- which is exactly why the census counted
+    call site in ``tests/`` builds a plain source/probe sim -- which is
+    exactly why the census counted
     ``_validate_cfg_subgrid_limitations`` at 49 calls and zero emissions.
     """
     from rfx import Simulation
@@ -1394,8 +1365,6 @@ _FIXTURES = (
     ("guards_box_alumina", lambda: _guards("_box_sim", "alumina"), {}, None),
     ("guards_msl_sheet_probe",
      lambda: _guards("_msl_sim_with_probe", "hy"), {}, None),
-    ("guards_upml_refinement",
-     lambda: _guards("_bad_sim_upml_refinement"), {}, None),
     ("guards_under_resolved_dielectric",
      lambda: _guards("_bad_sim_under_resolved_dielectric"), {}, None),
     ("waveguide_setup_thru", _waveguide_thru_sim, {}, "waveguide"),
@@ -1441,8 +1410,6 @@ _FIXTURES = (
      _waveguide_layout_near_cutoff_sim, {}, "waveguide"),
     ("absorber_budget_over_axis",
      _absorber_budget_over_axis_sim, {}, None),
-    ("upml_nonuniform_lane",
-     _upml_nonuniform_lane_sim, {"strict": False}, None),
     ("nu_thin_conductor_graded_node",
      _thin_conductor_graded_node_sim, {}, None),
     ("nu_source_on_graded_node", _source_on_graded_node_sim, {}, None),

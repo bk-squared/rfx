@@ -290,13 +290,13 @@ def _mode(lane, on, ref=False):
     return sim
 
 
-def _lid(lane, on, ref=False, *, lid="cpml", validation="research", z_top=10.0, kappa=1.0):
+def _lid(lane, on, ref=False, *, validation="research", z_top=10.0, kappa=1.0):
     """A closed 12 x 12 x 16 mm PEC box with an absorbing lid on z_hi (on) or
     a PEC one (off), the base source and probe at z = 6 mm. On the subgridded
     lane the refined slab covers z = 0 to ``z_top`` mm and touches the PEC
     floor. #1465: opt in to the experimental lane for the boundary checks."""
     spec = BoundarySpec(x=Boundary(lo="pec", hi="pec"), y=Boundary(lo="pec", hi="pec"),
-                        z=Boundary(lo="pec", hi=lid if on else "pec"))
+                        z=Boundary(lo="pec", hi="cpml" if on else "pec"))
     sim = _simulation(lane, (12, 12, 16), ref=ref, boundary=spec, cpml_kappa_max=kappa)
     sim.add_source(mm(4, 6, 6), "ez", waveform=WAVEFORM, amplitude_kind="field")
     sim.add_probe(mm(8, 6, 6), "ez")
@@ -357,7 +357,6 @@ FEATURES: dict[tuple[str, str], Feature] = {
     ("_tfsf", "closed_box"): Feature(lambda lane, on, ref=False: _plane_wave(lane, on, ref, closed=True)),
     ("_refinement", "slab"): Feature(_refinement, parity=False),
     ("_boundary", "cpml"): _boundary({"boundary": "cpml"}),
-    ("_boundary", "upml"): _boundary({"boundary": "upml"}),
     ("_pec_faces", "pec_face"): _boundary(
         {"boundary": BoundarySpec(x="cpml", y="cpml", z=Boundary(lo="pec", hi="cpml"))},
         cpml_off=True),
@@ -716,28 +715,26 @@ def test_relaxed_subgrid_validation_refuses_or_carries(mode, name):
 
 
 @pytest.mark.parametrize("mode", ["research", "off"])
-@pytest.mark.parametrize("absorber,words", [("cpml", "a CPML absorber"), ("upml", "a UPML absorber")])
-def test_relaxed_subgrid_validation_refuses_an_absorbing_box(mode, absorber, words):
+def test_relaxed_subgrid_validation_refuses_an_absorbing_box(mode):
     """validation='research' and 'off' ran a subgridded model in an absorbing
     box, unvalidated. What the lane carries there has not been measured, so
     lane admission refuses the absorber in every validation mode, before any
     step, as production validation does."""
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
-        sim = _base("run_subgridded", refine=False, boundary=absorber)
+        sim = _base("run_subgridded", refine=False, boundary="cpml")
         sim.add_refinement(z_range=(0.0, 14e-3), ratio=2, validation=mode)
     with _watch_kernel_scans() as started, pytest.raises(NotImplementedError) as exc:
         _run(sim, "run_subgridded", Feature(lambda lane, on, ref=False: None))
     assert not started, started
-    assert f"{words} is not carried by the subgridded run() lane" in str(exc.value)
+    assert "a CPML absorber is not carried by the subgridded run() lane" in str(exc.value)
 
 
 @pytest.mark.parametrize("validation", ["production", "research", "off"])
 def test_the_guarded_lid_requires_experimental_validation(validation):
     """A CPML lid on a closed PEC box, the refined slab on the PEC floor:
     formerly production validation's guarded envelope. Production now refuses
-    (#1465); in research/off the lid moves the record against a PEC lid.
-    A UPML lid, which this lane runs as CPML, remains refused."""
+    (#1465); in research/off the lid moves the record against a PEC lid."""
     if validation == "production":
         with pytest.raises(NotImplementedError, match="unstable and unverified"):
             _lid("run_subgridded", True, validation=validation).run(n_steps=2, skip_preflight=True)
@@ -754,13 +751,6 @@ def test_the_guarded_lid_requires_experimental_validation(validation):
         stretched = _probe(_run(_lid("run_subgridded", True, validation=validation, kappa=5.0),
                                 "run_subgridded", spec))
     assert np.all(np.isfinite(stretched)) and stretched.shape == lid.shape
-    with warnings.catch_warnings():
-        warnings.simplefilter("ignore")
-        upml = _lid("run_subgridded", True, lid="upml", validation=validation)
-    with _watch_kernel_scans() as started, pytest.raises(NotImplementedError) as exc:
-        _run(upml, "run_subgridded", spec)
-    assert not started, started
-    assert "a UPML absorber is not carried by the subgridded run() lane" in str(exc.value)
 
 
 @pytest.mark.parametrize("validation", ["production", "research", "off"])

@@ -193,7 +193,7 @@ def assemble_cells(
     _pec_wires = pec_wires if pec_wires is not None else []
 
     _check_pad_fill = (check_declared_span and not nonuniform and include_cpml_pad_extension
-                       and sim._boundary in ("cpml", "upml")
+                       and sim._boundary == "cpml"
                        and sim._cpml_layers > 0)
     from rfx.geometry.smoothing import UnextendableShape, continued_conductor_shape, warn_unextendable_shapes
     conductor_findings: list[UnextendableShape] = []
@@ -432,8 +432,8 @@ class ComponentMaterials:
 
     ``eps``/``sigma``/``mu`` hold volume values. ``*_update`` include only
     the corresponding component's lumped/wire stamp, already added once.
-    UPML uses the same finished edge values. A prescribed tensor supplies
-    the permittivity where applicable. Design windows remain separate.
+    A prescribed tensor supplies the permittivity where applicable. Design
+    windows remain separate.
     """
 
     eps: tuple
@@ -450,7 +450,6 @@ class ComponentMaterials:
     cells_view: MaterialArrays
     periodic: tuple = field(metadata={"static": True})
     grid_key: tuple = field(metadata={"static": True})
-    source_upml: bool = field(default=False, metadata={"static": True})
     tensor: TensorOperands | None = None
     pole_sets_judged: bool = field(default=False, metadata={"static": True})
     sheet: Any = None
@@ -554,8 +553,6 @@ def tensor_operand_at(materials, cell, component):
     no tensor), so the caller keeps the plain path. ``kind`` names the
     update that steps the edge:
 
-    - ``"upml"``: the UPML E update, which reads the float32 tensor diagonal
-      (``init_upml(aniso_eps=...)``) with the finished edge conductivity.
     - ``"inv"``: the Stage-2 inverse ``tensor.inv_eps`` (``update_e_aniso_inv``);
     - ``"eps"``: the diagonal ``tensor.eps`` (smoothed, full tensor or
       conformal ``eps/w``; ``update_e_aniso``, ``update_e_nu_aniso``).
@@ -567,25 +564,11 @@ def tensor_operand_at(materials, cell, component):
         return None
     axis = {"ex": 0, "ey": 1, "ez": 2}[str(component).lower()]
     cell = tuple(cell)
-    if getattr(c, "source_upml", False):
-        if tensor.eps is None:
-            return None
-        return "upml", jnp.asarray(tensor.eps[axis][cell]).astype(jnp.float32)
     if tensor.inv_eps is not None:
         return "inv", tensor.inv_eps[axis][cell]
     if tensor.eps is not None:
         return "eps", tensor.eps[axis][cell]
     return None
-
-
-def upml_update_cb(eps, sigma, dt):
-    """UPML's interior E coefficient ``Cb`` (``sigma_perp = 0``) from one
-    edge's operands, in the float32 arithmetic ``init_upml`` uses."""
-    from rfx.boundaries.upml import _upml_e_coeffs_si, _upml_e_coeffs_eps_r
-    from rfx.core.yee import si_value_eps_r_grad
-    return si_value_eps_r_grad(
-        _upml_e_coeffs_si, _upml_e_coeffs_eps_r, jnp.float32(0), eps,
-        jnp.asarray(sigma).astype(jnp.float32), jnp.float32(dt))[1]
 
 
 def with_sheet_law(materials, context, grid=None):
@@ -672,9 +655,8 @@ def e_update_coefficient_at(materials, cell, component, dt,
     ``host`` selects the graded current source's eps_r-units formula
     on plain edges. All dispersive coefficients use the kernel's algebra.
     With an attached tensor the coefficient is formed from the operand the
-    step reads at the edge (:func:`tensor_operand_at`): the diagonal, the
-    UPML form, or the inverse form through the wrapper ``update_e_aniso_inv``
-    uses. On an edge that an impedance sheet steps (:func:`with_sheet_law`)
+    step reads at the edge (:func:`tensor_operand_at`): the diagonal, or the
+    inverse form through the wrapper ``update_e_aniso_inv`` uses. On an edge that an impedance sheet steps (:func:`with_sheet_law`)
     it is the sheet's own ``B``.
     """
     c = getattr(materials, "components", None)
@@ -710,9 +692,6 @@ def e_update_coefficient_at(materials, cell, component, dt,
         if terms[0] is not None or terms[1] is not None:
             return _ade_cb(eps, sigma, dt, axis, *terms)
         return _plain_drive_cb(eps, sigma, dt, host)
-    if c is not None and c.source_upml:
-        eps, sigma = e_update_material_at(materials, cell, component)
-        return upml_update_cb(eps, sigma, dt)
     operand = None if c is None else tensor_operand_at(materials, cell, component)
     if c is not None and operand is not None and operand[0] == "inv":
         from rfx.core.yee import (si_value_eps_r_grad, _e_update_coeffs_inv_si,
@@ -1027,8 +1006,8 @@ def kernel_context(ctx):
     tensor = ctx.materials.components.tensor
     return replace(ctx, materials=kernel_materials(
         ctx.materials,
-        electric=not (ctx.use_debye or ctx.use_lorentz or ctx.use_upml or ctx.use_fast_he),
-        magnetic=not (ctx.use_upml or ctx.use_fast_he),
+        electric=not (ctx.use_debye or ctx.use_lorentz or ctx.use_fast_he),
+        magnetic=not ctx.use_fast_he,
         epsilon=tensor is None or (tensor.eps is None and tensor.inv_eps is None)))
 
 

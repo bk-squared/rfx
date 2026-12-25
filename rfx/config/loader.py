@@ -114,7 +114,7 @@ def _build_simulation_kwargs(cfg: dict) -> dict:
         if not isinstance(boundary, str):
             raise NotImplementedError(
                 "config 'boundary' supports only the scalar strings "
-                "'pec', 'cpml', or 'upml'; BoundarySpec / per-face boundaries "
+                "'pec' or 'cpml'; BoundarySpec / per-face boundaries "
                 "must be built via the Python API."
             )
         kwargs["boundary"] = boundary

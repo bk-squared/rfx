@@ -96,8 +96,6 @@ def admit_wall_loss(sim, lane, *, smoothing=False, conformal=False):
     if not getattr(sim, "_wall_losses", ()):
         return
     from rfx.core.jax_utils import is_tracer
-    if sim._boundary == "upml":
-        refuse_wall_loss(sim, lane, "UPML replaces the E update")
     if smoothing or conformal or sim._boundary_spec.conformal_faces():
         refuse_wall_loss(sim, lane, "Kottke / conformal_pec realized solids are unsupported")
     if any(is_tracer(getattr(sim, key, None)) for key in ("_dx", "_dx_profile", "_dy_profile", "_dz_profile")):

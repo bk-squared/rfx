@@ -25,8 +25,8 @@ def _model(lane, wire=False):
     graded = lane == "graded"
     dz = np.array([.001] * 5 + [.0012, .0014, .0016])
     s = Simulation(freq_max=30e9, domain=(.010, .009, float(dz.sum()) if graded else .010),
-                   dx=.001, boundary="upml" if lane == "upml" else "pec",
-                   cpml_layers=2 if lane == "upml" else 0,
+                   dx=.001, boundary="cpml" if lane == "absorber" else "pec",
+                   cpml_layers=2 if lane == "absorber" else 0,
                    **({"dz_profile": dz} if graded else {}))
     s.add_material("block", eps_r=2., sigma=.01, mu_r=1.25)
     s.add(Box((.002, .002, .002), (.008, .007, .007)), material="block")
@@ -53,7 +53,7 @@ def _components(sim, kwargs):
     raise AssertionError("component consumer was not reached")
 
 
-@pytest.mark.parametrize("lane,field", [(lane, field) for lane in ("uniform", "graded", "upml")
+@pytest.mark.parametrize("lane,field", [(lane, field) for lane in ("uniform", "graded", "absorber")
                                        for field in ("eps_r", "sigma", "mu_r")
                                        if not (lane == "graded" and field == "mu_r")])
 @pytest.mark.parametrize("batched", [False, True])

@@ -33,6 +33,7 @@ from typing import TYPE_CHECKING, NamedTuple
 
 import numpy as np
 
+from rfx.boundaries.spec import declared_name
 from rfx.core.yee import EPS_0
 
 if TYPE_CHECKING:
@@ -420,6 +421,7 @@ def auto_configure(
     """
     if materials is None:
         materials = {}
+    boundary = declared_name(boundary)
 
     f_min, f_max = freq_range
     if f_min <= 0 or f_max <= f_min:

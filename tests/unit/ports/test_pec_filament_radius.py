@@ -85,7 +85,7 @@ def test_filament_without_radius_port_refuses_on_dispersive_board(lane, kind, mo
         sim.run(n_steps=1, skip_preflight=True)
 
 
-@pytest.mark.parametrize("entry", ["subgridded", "distributed_v2", "upml",
+@pytest.mark.parametrize("entry", ["subgridded", "distributed_v2",
                                    "R2u", "F2u", "R2g", "F2g"])
 def test_other_filament_paths_refuse_before_scan(entry, before_step):
     """Every two-device solve must refuse an unresolved positive PEC radius by name."""
@@ -96,7 +96,7 @@ def test_other_filament_paths_refuse_before_scan(entry, before_step):
     if entry in ("R2g", "F2g"):
         opts["dx_profile"] = np.full(12, .0005)
     sim = Simulation(freq_max=30e9, domain=(.006,)*3, dx=.0005,
-                     boundary="upml" if entry == "upml" else "pec", **opts)
+                     boundary="pec", **opts)
     sim.add(PolylineWire(((.003, .003, .001), (.003, .003, .004)), radius=RADIUS),
             material="pec")
     if entry == "subgridded":

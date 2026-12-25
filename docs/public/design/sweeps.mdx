@@ -142,7 +142,7 @@ choose it. The fast path takes a uniform mesh with PEC, CPML or periodic walls,
 materials without poles, PEC shapes, sheets and wires, soft sources, point
 probes and DFT plane probes. A model with a port of any kind, a plane wave
 (TFSF), Debye, Lorentz or Drude poles, a lumped RLC element, a surface-impedance
-sheet (`surface_impedance_f0=`), a flux monitor, an NTFF box, UPML or a graded
+sheet (`surface_impedance_f0=`), a flux monitor, an NTFF box or a graded
 mesh falls back to running the cases one by one through `run()`, with a
 `ConfigurationWarning`. `run()` then applies its own refusals: a coaxial port,
 or more than one waveguide port, is refused after the warning.

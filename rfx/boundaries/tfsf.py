@@ -98,9 +98,7 @@ def without_attached_tensor(materials):
 
 
 def validate_source_boundary(sim, *, closed_box):
-    """Addendum 5c does not admit the previously unsupported UPML source."""
-    if any(token == "upml" for _, _, token in sim._boundary_spec.faces()):
-        raise ValueError("TFSF plane-wave source refuses boundary='upml'")
+    """A closed-box plane wave needs the absorber on the model's faces."""
     if closed_box and sim._boundary != "cpml":
         raise ValueError("Closed-box TFSF requires boundary='cpml'")
 
@@ -161,11 +159,7 @@ def _volume_operand(name):
     if not name.startswith("update.materials."):
         return False
     raw = name.removeprefix("update.materials.").removeprefix("components.cells_view.")
-    if raw in ("eps_r", "sigma", "mu_r"):
-        return True
-    family, _, component = raw.rpartition(".")
-    return (family in ("components.upml_eps", "components.upml_sigma")
-            and component in ("0", "1", "2"))
+    return raw in ("eps_r", "sigma", "mu_r")
 
 
 def invariant(value, axis, shape, *, periodic=(False, False, False), volume=None):

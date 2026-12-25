@@ -25,10 +25,10 @@ ALL_FACES = frozenset(f'{a}_{s}' for a in 'xyz' for s in ('lo', 'hi'))
 MONITOR_EXCLUSIONS = ('prb_meta', 'dft_meta', 'flux_meta', 'waveguide_meta',
                       'wire_sparam_meta', 'wire_refplane_meta', 'lumped_sparam_meta')
 BOUNDARY_INPUTS = ('periodic', 'pec_axes', 'pec_faces_frozen', 'pmc_faces_frozen',
-                  'curl_boundary', 'cpml_axes', 'cpml_params', 'upml_coeffs',
+                  'curl_boundary', 'cpml_axes', 'cpml_params',
                   'pec_edge_masks', 'pec_static_edge_masks',
                   'conformal_weights', 'sheet_impedance', 'bloch', 'tfsf_cfg',
-                  'use_cpml', 'use_upml', 'use_pec_faces', 'use_pmc_faces',
+                  'use_cpml', 'use_pec_faces', 'use_pmc_faces',
                   'use_pec_edges', 'use_pec_occupancy', 'use_sheet_impedance')
 
 

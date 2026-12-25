@@ -113,7 +113,7 @@ def cases():
         "_boundary": kw("boundary", "pec"),
         "_boundary_spec": kw("boundary", BoundarySpec(x="cpml", y="cpml", z=Boundary(lo="cpml", hi="cpml", lo_thickness=4))),
         "_boundary_explicit": kw("boundary", "cpml"),
-        "_boundary_scalar_spec": kw("boundary", "upml"),
+        "_boundary_scalar_spec": kw("boundary", "pec"),
         "_pec_faces": kw("boundary", BoundarySpec(x="cpml", y="cpml", z=Boundary(lo="pec", hi="cpml"))),
         "_periodic_axes": kw("boundary", BoundarySpec(x="periodic", y="cpml", z="cpml")),
         "_cpml_layers": kw("cpml_layers", 12),

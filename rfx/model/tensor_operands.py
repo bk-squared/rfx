@@ -346,21 +346,6 @@ def refuse_tensor_conflicts(sim, grid, *, subpixel_smoothing, conformal_pec,
                     "eps correction, so PEC would be staircased",
             })
 
-    if sim._boundary == "upml" and grid.cpml_layers > 0:
-        sim._refuse_unsupported_run_kwargs(
-            "uniform mesh with boundary='upml'", {
-                "subpixel_smoothing": (subpixel_smoothing
-                                       if subpixel_smoothing == "kottke_pec"
-                                       else False),
-            },
-            instead="use boundary='cpml'",
-            reason_overrides={"subpixel_smoothing":
-                "the UPML E update never reads the Stage-2 inverse-"
-                "permittivity tensor, so dielectric interfaces would get "
-                "unsmoothed eps and PEC the staircase mask"},
-            remedy_overrides={"subpixel_smoothing":
-                "use subpixel_smoothing=True (Stage 1, which UPML reads)"})
-
     use_kottke_pec = (subpixel_smoothing == "kottke_pec")
     if use_kottke_pec:
         from rfx.current_moments import refuse_h_side_conductor

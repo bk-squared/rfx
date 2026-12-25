@@ -54,7 +54,7 @@ The boundary decides what happens at the edge of the domain.
 | `"pec"` | closed problems: cavities, shielded boxes | energy cannot leave, so resonances ring indefinitely |
 | `"pmc"` (via `BoundarySpec`) | a symmetry plane, which halves the problem | only where the fields really are symmetric |
 | `"periodic"` (via `BoundarySpec`) | infinite arrays and unit cells | the paired faces go together |
-| `"upml"` | legacy absorber | reflects noticeably more than CPML; prefer CPML |
+| `"upml"` | another name for `"cpml"` | builds the same absorber |
 
 A single string (`"cpml"`, `"pec"` or `"upml"`) applies to all six faces. To
 set each face separately, or to use `"pmc"` or `"periodic"`, pass a

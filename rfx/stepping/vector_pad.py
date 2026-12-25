@@ -185,7 +185,6 @@ def uniform_unsupported(ctx_kwargs, *, stencil_order, field_dtype):
     from rfx._internal import _realized
     tensor = ctx_kwargs["materials"].components.tensor
     named = (
-        ("UPML", ctx_kwargs["use_upml"]),
         ("stencil_order=4", stencil_order != 2),
         ("TFSF plane-wave source", ctx_kwargs["use_tfsf"]),
         ("Bloch phase", ctx_kwargs["bloch"] is not None),
@@ -475,7 +474,7 @@ def pad_invariants(invariants, plan):
 
 def pad_context(ctx, plan):
     """The step context with its per-cell operands padded and the plan attached."""
-    for name in ("fast_coeffs", "upml_coeffs", "tfsf_cfg", "design_occupancy",
+    for name in ("fast_coeffs", "tfsf_cfg", "design_occupancy",
                  "sheet_impedance", "bloch"):
         if getattr(ctx, name) is not None:
             raise NotImplementedError(f"vector padding: uniform step with {name} not padded yet")

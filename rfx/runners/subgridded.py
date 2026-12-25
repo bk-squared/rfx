@@ -428,7 +428,7 @@ def _run_subgridded_once(
             materials=mats_f)
     sources_f, sources_c = subgrid_source_tables(
         source_requests, fine_grid, mats_f, n_steps, high_wall=high_wall,
-        native="cb" if sim._boundary in ("cpml", "upml") else "raw",
+        native="cb" if sim._boundary == "cpml" else "raw",
         fine_scale=fine_source_scale, volume=dx_f ** 3,
         shadow_entries=(_coarse_shadow_source_entries
                         if inject_sources_on_coarse_shadow else None))

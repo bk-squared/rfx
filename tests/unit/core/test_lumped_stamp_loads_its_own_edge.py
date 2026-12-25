@@ -206,34 +206,6 @@ def test_the_distributed_slab_update_loads_the_own_edge_only():
                                    err_msg=comp)
 
 
-@pytest.mark.parametrize("component", COMPONENTS)
-def test_the_upml_coefficients_load_the_own_edge_only(component):
-    """``boundary="upml"`` replaces the whole E update with ``init_upml``'s
-    coefficients on the finished edges. A 50 ohm stamp on one component must
-    change that component's Ca/Cb at its node and leave the other two
-    bit-identical to the unstamped build."""
-    from rfx.boundaries.upml import init_upml
-    from rfx.core.yee import init_materials
-    from rfx.grid import Grid
-
-    grid = Grid(freq_max=1e10, domain=(8e-3, 8e-3, 8e-3), dx=1e-3,
-                cpml_layers=4)
-    cell = tuple(n // 2 for n in grid.shape)
-    base = init_materials(grid.shape)._replace(
-        eps_r=jnp.full(grid.shape, 2.2, jnp.float32))
-    mats = stamp_lumped_sigma(base, cell, 1.0 / (50.0 * DX), component)
-    c0, c1 = init_upml(grid, base), init_upml(grid, mats)
-    axis = COMPONENTS.index(component)
-    for c, comp in enumerate(COMPONENTS):
-        for name in ("ca", "cb"):
-            a0 = np.asarray(getattr(c0, f"{name}_{comp}"))
-            a1 = np.asarray(getattr(c1, f"{name}_{comp}"))
-            changed = [tuple(int(v) for v in x) for x in np.argwhere(a0 != a1)]
-            assert changed == ([cell] if c == axis else []), (
-                f"UPML {name}_{comp}: a stamp on {component} at {cell} "
-                f"changed {changed}")
-
-
 def test_save_and_load_materials_keep_the_per_component_records(tmp_path):
     """A reloaded MaterialArrays must carry its lumped records per component:
     without them the port load is averaged over four cells (quartered)."""

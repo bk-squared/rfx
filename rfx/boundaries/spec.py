@@ -19,8 +19,22 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Union
 
+from rfx.errors import RfxRefusal
+
 BOUNDARY_TOKENS = ("cpml", "upml", "pec", "pmc", "periodic")
-ABSORBING_TOKENS = ("cpml", "upml")
+
+
+def declared_name(name):
+    """The boundary a declared ``name`` is built with: ``"upml"`` is another name for ``"cpml"``."""
+    return "cpml" if isinstance(name, str) and name == "upml" else name
+
+
+def refuse_unresolved_name(name, where):
+    """Below the declaration only ``"cpml"`` selects the absorber, so an unread ``"upml"`` would run without one."""
+    if declared_name(name) != name:
+        raise RfxRefusal(
+            f"{where} takes the built boundary name, and {name!r} is only a declared one. "
+            "Pass 'cpml', which is what it is built with.")
 
 
 def _normalise_token(value: str | "Boundary") -> str:
@@ -39,18 +53,19 @@ def _normalise_token(value: str | "Boundary") -> str:
             f"unknown boundary token {value!r}; valid tokens are "
             f"{BOUNDARY_TOKENS}"
         )
-    return token
+    return declared_name(token)
 
 
 @dataclass(frozen=True)
 class Boundary:
     """Per-face boundary specification for one axis.
 
-    ``lo`` and ``hi`` carry one of the tokens ``cpml``, ``upml``, ``pec``,
-    ``pmc``, ``periodic``.  A ``periodic`` axis must be symmetric: both
-    faces must be ``periodic`` or neither.
+    ``lo`` and ``hi`` carry one of the tokens ``cpml``, ``pec``, ``pmc``,
+    ``periodic``; ``upml`` is another name for ``cpml`` and is stored as
+    ``cpml``.  A ``periodic`` axis must be symmetric: both faces must be
+    ``periodic`` or neither.
 
-    Optional ``lo_thickness`` / ``hi_thickness`` (CPML/UPML only) override
+    Optional ``lo_thickness`` / ``hi_thickness`` (CPML only) override
     the global ``cpml_layers`` scalar for that face. A ``None`` value
     (default) defers to the scalar.
 
@@ -79,16 +94,16 @@ class Boundary:
                 f"lo={self.lo!r} hi={self.hi!r}. Use Boundary(lo='periodic', "
                 f"hi='periodic') or rename the asymmetric side."
             )
-        if self.lo_thickness is not None and self.lo not in ABSORBING_TOKENS:
+        if self.lo_thickness is not None and self.lo != "cpml":
             raise ValueError(
                 f"lo_thickness is only meaningful for absorbing faces "
-                f"(cpml, upml); got lo={self.lo!r} with thickness="
+                f"(cpml); got lo={self.lo!r} with thickness="
                 f"{self.lo_thickness}."
             )
-        if self.hi_thickness is not None and self.hi not in ABSORBING_TOKENS:
+        if self.hi_thickness is not None and self.hi != "cpml":
             raise ValueError(
                 f"hi_thickness is only meaningful for absorbing faces "
-                f"(cpml, upml); got hi={self.hi!r} with thickness="
+                f"(cpml); got hi={self.hi!r} with thickness="
                 f"{self.hi_thickness}."
             )
         for name, val in (("lo_thickness", self.lo_thickness),
@@ -171,22 +186,6 @@ class BoundarySpec:
         object.__setattr__(self, "x", _coerce_axis(x))
         object.__setattr__(self, "y", _coerce_axis(y))
         object.__setattr__(self, "z", _coerce_axis(z))
-        self._validate_absorber_consistency()
-
-    def _validate_absorber_consistency(self) -> None:
-        tokens = {
-            self.x.lo, self.x.hi,
-            self.y.lo, self.y.hi,
-            self.z.lo, self.z.hi,
-        }
-        absorbing = tokens & set(ABSORBING_TOKENS)
-        if len(absorbing) > 1:
-            raise ValueError(
-                "cannot mix CPML and UPML on different faces of the same "
-                "simulation; the update stencils differ and no absorber "
-                f"interface layer is implemented. Got absorbing tokens: "
-                f"{sorted(absorbing)}."
-            )
 
     @classmethod
     def uniform(cls, token: str) -> "BoundarySpec":
@@ -204,13 +203,8 @@ class BoundarySpec:
 
     @property
     def absorber_type(self) -> str | None:
-        """Return the unique absorbing-face token ('cpml' or 'upml'), or
-        None if no face uses an absorbing boundary. Used by the runners
-        and preflight to pick the absorber update path."""
-        for _axis, _side, tok in self.faces():
-            if tok in ABSORBING_TOKENS:
-                return tok
-        return None
+        """``"cpml"`` when a face absorbs, else None."""
+        return "cpml" if self._faces_with_token("cpml") else None
 
     def periodic_axes(self) -> str:
         """Return the concatenated string of axis names with

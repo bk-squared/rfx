@@ -1,4 +1,4 @@
-"""Run-specific source coefficient selection and absorber admission.
+"""Run-specific source coefficient selection.
 
 Standalone calls of ``make_current_source`` keep float32 sampling; run
 callers pass their dtype.
@@ -12,11 +12,6 @@ if TYPE_CHECKING:
     from collections.abc import Callable
     from rfx.core.yee import MaterialArrays
     from collections.abc import Sequence
-
-from rfx.errors import RfxRefusal
-
-from rfx._internal._grid_metric import field_index
-from dataclasses import replace
 
 import jax
 import jax.numpy as jnp
@@ -384,88 +379,14 @@ def subgrid_source_tables(requests, grid, materials, n_steps, *, high_wall, nati
     return fine, coarse
 
 
-def edge_in_absorber_pad(grid, cell, component=None):
-    """Whether the UPML update on this edge carries an absorber conductivity.
+def resolve_run_sources(queue, materials, sheet=None):
+    """Resolve after all stamps, and after the run's tensor operands and sheet operator are known.
 
-    The UPML E update of a component uses only the conductivities of the
-    axes perpendicular to it, so an edge inside the pad of its own axis
-    alone keeps the interior coefficient. ``component=None`` asks about any
-    pad (a launch that drives more than one component).
-    """
-    axes = getattr(grid, "cpml_axes", "xyz")
-    own = component[-1] if component else None
-    return any(axis in axes and axis != own and (
-        cell[a] < getattr(grid, f"pad_{axis}_lo", 0) or
-        cell[a] >= grid.shape[a] - getattr(grid, f"pad_{axis}_hi", 0))
-        for a, axis in enumerate("xyz"))
-
-
-def _refuse_pad_edge(grid, cell, label, component=None):
-    if edge_in_absorber_pad(grid, cell, component):
-        raise RfxRefusal(
-            f"{label} edge {tuple(cell)} lies inside a UPML absorber pad; "
-            "its source coefficient does not include the absorber operator. "
-            "Move the source/port edge into the interior.")
-
-
-def upml_active(sim, grid):
-    """Whether the run's E update is the UPML one on the whole grid."""
-    return sim._boundary == "upml" and grid.cpml_layers > 0
-
-
-def drive_materials(materials, sim, grid, sheet=None):
-    """The materials a drive or element reads its edge coefficient from.
-
-    Under UPML the step's E coefficient is the UPML form on every edge, so
-    the readers take that branch (``source_upml``), with the attached
-    tensor's float32 diagonal when there is one. ``sheet`` is the run's
-    impedance-sheet operator: its edges are stepped by the sheet's law, and
-    the readers take the coefficient from there. Elsewhere the materials are
-    returned unchanged.
+    ``sheet`` is the run's impedance-sheet operator: its edges are stepped by
+    the sheet's law, and a drive there takes its coefficient from it.
     """
     from rfx.model.materials import with_sheet_law
-    materials = with_sheet_law(materials, sheet)
-    if not upml_active(sim, grid):
-        return materials
-    return materials._replace(components=replace(
-        materials.components, source_upml=True))
-
-
-def resolve_run_sources(queue, materials, sim, grid, sheet=None):
-    """Resolve after all stamps, and after the run's tensor operands and sheet operator are known."""
-    upml = upml_active(sim, grid)
-    undriven = set()
-    if upml:
-        from rfx.sources.sources import _wire_port_cells, wire_port_from_entry
-        from rfx.sources.msl_port import _msl_yz_cells, msl_port_from_entry
-        for n, port in enumerate(sim._ports):
-            cells = (_wire_port_cells(grid, wire_port_from_entry(port))
-                     if port.extent is not None else
-                     [field_index(grid, port.position, port.component)])
-            prescribed = (port.is_soft_source
-                          and port.amplitude_kind == "field")
-            if prescribed or not getattr(port, "excite", True):
-                undriven.update((tuple(int(c) for c in cell), port.component)
-                                for cell in cells)
-                continue
-            for cell in cells:
-                _refuse_pad_edge(grid, cell, f"source/port[{n}]", port.component)
-        for n, port in enumerate(sim._msl_ports):
-            for cell in _msl_yz_cells(grid, msl_port_from_entry(port)):
-                _refuse_pad_edge(grid, cell, f"msl_port[{n}]")
-        for n, port in enumerate(sim._floquet_ports):
-            position = [length / 2 for length in sim._domain]
-            position["xyz".index(port.axis)] = port.position
-            _refuse_pad_edge(grid, grid.position_to_index(tuple(position)),
-                             f"floquet_port[{n}]")
-    sources = queue.resolve(drive_materials(materials, sim, grid, sheet))
-    if upml:
-        for source in sources:
-            cell = (int(source.i), int(source.j), int(source.k))
-            if (cell, source.component) not in undriven:
-                _refuse_pad_edge(grid, cell, f"{source.component} source",
-                                 source.component)
-    return sources
+    return queue.resolve(with_sheet_law(materials, sheet))
 
 
 def dispersive_drive_model(materials, debye_spec, lorentz_spec, grid=None, *,
@@ -503,7 +424,7 @@ def debye_pole_term(drive_model, cell, component, dt):
         return 2.0 * float(debye[1][axis].sum()) / float(dt)
 
 
-def tensor_replaced_edges(materials, *, aniso_eps=None, aniso_inv_eps=None, upml=False):
+def tensor_replaced_edges(materials, *, aniso_eps=None, aniso_inv_eps=None):
     """Audit predicate: edges whose tensor epsilon differs from the plain edge.
 
     This observes finished kernel operands, including the same final stamps.

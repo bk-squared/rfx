@@ -114,24 +114,6 @@ def test_c4_permittivity(graded):
         sim._assemble_materials(sim._build_realized_grid())
 
 
-def test_c5_upml_operands():
-    from rfx.boundaries.upml import init_upml
-
-    sim, widths = model()
-    grid = sim._build_realized_grid()
-    mats = sim._assemble_materials(grid)[0]
-    kernel = init_upml(grid, mats, axes="")
-    dual = (widths[8] + widths[9]) / 2
-    for axis in "xyz":
-        conductivity = np.zeros(grid.shape[0])
-        if axis != "x":
-            conductivity[9] = G / dual
-        expected = 1 / (8.8541878128e-12 / grid.dt + conductivity / 2)
-        cb = np.asarray(getattr(kernel, "cb_e" + axis))[:, 2:-2, 2:-2]
-        np.testing.assert_allclose(cb, np.broadcast_to(expected[:, None, None], cb.shape),
-                                   rtol=3e-7, atol=0.)
-
-
 def test_c2_film_shape_and_identity():
     from rfx.model.materials import with_components, validate_components
     mats = init_materials((3, 4, 5))
@@ -358,7 +340,6 @@ SIGMA_READS = {
     ('rfx/interop/emitters/_meep_edges.py', '_samples', 'materials'): (1, 'uniform volume conductivity averaged on each free edge with the Yee four-cell rule; films and lumped elements are refused'),
     ('rfx/measurement/energy_loss.py', '_volume_sigma', 'material'): (2, 'declared material returned by _resolve_material: the declared conductivity of the loss label, replayed on its owned cells, weights |E|^2 in the Ohmic loss, and the vacuum test of the pad continuation reads it; not assembled cells'),
     ('rfx/measurement/energy_loss.py', '_volume_sigma', 'product.materials'): (2, 'shape of the replayed label cells and a comparison that refuses a label cell whose assembled conductivity differs from the declared value; the loss weight is the replayed value, and a film label is folded from its own record'),
-    ('rfx/measurement/energy_loss.py', 'sheet_storage', 'materials'): (1, 'crop of the assembled cells handed to sheet_update_coeffs, the step coefficients of the same sheet edges; no second conductivity rule'),
     ('rfx/measurement/energy_windows.py', '_validate_label', 'material'): (2, 'declared material returned by _resolve_material: PEC-threshold and zero-conductivity refusal of a loss label; not assembled cells'),
     ('rfx/measurement/decay.py', 'array_lossy', 'materials'): (1, 'names lossy cells in the until_decay cap advisory for direct loop calls (text only); a film sheet loss is not named'),
     ('rfx/model/pole_stability.py', 'refuse_unstable_cells', 'materials'): (1, 'refusal only: one component\'s cell conductivity passed to pole_set_extremes per axis'),

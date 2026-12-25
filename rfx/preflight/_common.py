@@ -128,7 +128,7 @@ def _absorber_boundary_for_axis(
     domain_extent: float, ct_lo: float, ct_hi: float,
 ) -> tuple[float | None, float | None]:
     """The single canonical frame for "is/how-far a coordinate from the
-    CPML/UPML absorber" on one axis.
+    CPML absorber" on one axis.
 
     Ground truth (proved in ``tests/unit/preflight/test_preflight_absorber.py`` for
     both the uniform (``rfx/grid.py`` ``Grid.__init__``: ``nx =
@@ -347,8 +347,8 @@ class PreflightErrorWarning(PreflightWarning):
 class PreflightConfigError(RfxRefusal):
     """A structurally-impossible-config raise carrying a check-site ``code``.
 
-    The structurally-impossible config validators (``upml``+refinement,
-    Floquet+non-uniform-z, ...) raise this so ``preflight()`` can record the
+    The structurally-impossible config validators
+    (Floquet+non-uniform-z, ...) raise this so ``preflight()`` can record the
     error-severity :class:`PreflightIssue` with the slug set at the check site
     instead of inferring it from the message. It subclasses ``ValueError`` so
     every existing ``except ValueError`` / ``pytest.raises(ValueError)`` site

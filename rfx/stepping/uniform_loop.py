@@ -35,6 +35,7 @@ from rfx.measurement import AUTO_END, finish_decay, make_decay_stop, one_step_xs
 from rfx.model.host_assembly import commit_scan_rows
 from rfx.model.source_coefficients import drive_table
 from rfx.boundaries.axes import drop_periodic_axes, padded_axes, resolve_cpml_axes
+from rfx.boundaries.spec import declared_name
 from rfx.grid import Grid
 from rfx.stepping.scan import recorded_scan
 from rfx.core.yee import MaterialArrays
@@ -129,7 +130,7 @@ def run(
         Adjoint requires a uniform real-valued design box. It stores local
         DFTs instead of checkpoints; checkpoint options are unused.
         See the module docstring of ``rfx.adjoint``.
-    boundary : "pec", "cpml", or "upml"
+    boundary : "pec" or "cpml" ("upml" is another name for "cpml")
     cpml_axes : str or None: the grid's absorbing axes when omitted; subsets accepted
     pec_axes : axes string or None
         Axes on which to enforce PEC after each update. If None, uses
@@ -228,7 +229,7 @@ def run(
         ones. ``None`` (default) is the unchanged path.
 
         ``resolve_design_box`` rejects, from what this function resolves:
-        UPML, Debye/Lorentz, anisotropic eps, Kerr, ``stencil_order=4``, the
+        Debye/Lorentz, anisotropic eps, Kerr, ``stencil_order=4``, the
         Bloch path, a box reaching into the CPML absorber, and a box holding
         a source, magnetic source, lumped/wire S-param port or RLC cell or a
         surface-impedance sheet edge. It does NOT carry the checks that need
@@ -331,7 +332,7 @@ def prepare_loop(
     """Build the uniform step, observations and source rows without scanning."""
     loop = segments.prepare_uniform(
         _build_step_setup, make_core_step, drive_layout, recorded_scan,
-        grid, materials, n_steps, boundary=boundary, cpml_axes=cpml_axes, pec_axes=pec_axes,
+        grid, materials, n_steps, boundary=declared_name(boundary), cpml_axes=cpml_axes, pec_axes=pec_axes,
         periodic=periodic, debye=debye, lorentz=lorentz, tfsf=tfsf,
         _feature_tfsf=_feature_tfsf, sources=sources, probes=probes, dft_planes=dft_planes,
         flux_monitors=flux_monitors, waveguide_ports=waveguide_ports, ntff=ntff,
@@ -505,7 +506,7 @@ def run_until_decay(
 
        **The stop criterion depends on the boundary.**
 
-       * **Absorbing boundaries (``cpml`` / ``upml``)** — the stop reads the
+       * **Absorbing boundaries (``cpml``)** — the stop reads the
          interior energy of the Yee fields, polarization and lumped loads
          at checks from ``n_end`` on, against the running maximum of W over
          those checks: the drive's near field never enters the reference.
@@ -540,6 +541,7 @@ def run_until_decay(
     SimResult
     """
     check_map_count()
+    boundary = declared_name(boundary)
     warn_unused_decay_monitor(monitor_component, monitor_position)
     cpml_axes = resolve_cpml_axes(grid, cpml_axes)
     if checkpoint_segments is not None:
@@ -741,7 +743,7 @@ def run_until_decay(
         rlc_metas=_setup.rlc_meta,
         interval=check_interval, consecutive=decay_energy_consecutive, n_end=n_end,
         criterion=not use_flux_stop, echo_bound=echo_bound, debye=debye, lorentz=lorentz, max_steps=max_steps, sources=sources,
-        absorbing=bool(boundary in ("cpml", "upml") and grid.cpml_layers > 0
+        absorbing=bool(boundary == "cpml" and grid.cpml_layers > 0
                        and padded_axes(grid, drop_periodic_axes(cpml_axes, _setup.periodic))),
         mag_sources=mag_sources, tfsf=tfsf, waveguide_ports=waveguide_ports, dx=dx,
         periodic=_setup.periodic, side_step=(lambda c, xs, inv: jax.lax.scan(lambda cc, x: step_fn(

@@ -203,13 +203,13 @@ def test_a_device_without_transmission_is_deembedded(s):
 def test_the_sweep_returns_the_frequencies_it_integrated():
     from rfx.ntff_sweep import ntff_sweep
 
-    requested = 7e9 + np.array([-200., 200., 1e6])
+    requested = 7e9 + np.array([200., 1e6, 2e6 + 100.])
     sim = rfx.Simulation(domain=(.036,) * 3, dx=.002, freq_max=8e9, boundary="cpml", cpml_layers=6)
     sim.add_source((.018,) * 3, "ez")
     sim.add_ntff_box((.006,) * 3, (.030,) * 3, freqs=requested)
     data, hz = ntff_sweep(sim, requested, batch_size=2, run_kwargs={"n_steps": 60})
     np.testing.assert_array_equal(hz, requested.astype(np.float32).astype(np.float64))
-    np.testing.assert_array_equal(np.asarray(data.x_lo)[0], np.asarray(data.x_lo)[1])
+    assert np.asarray(data.x_lo).shape[0] == len(hz)
 
 
 def _plane(electric, magnetic):

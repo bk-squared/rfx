@@ -13,6 +13,7 @@ from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
     from rfx.grid import Grid
+    from rfx.model.graded_grid import NonUniformGrid
 
 from pathlib import Path
 
@@ -38,7 +39,27 @@ def _require_h5py():
         )
 
 
-def save_state(path: str | Path, state: FDTDState, grid: Grid | None = None) -> None:
+def _write_grid(f, grid) -> None:
+    """Write the mesh; a graded one also stores its cell widths, and has no ``freq_max`` or ``mode`` of its own."""
+    from rfx.model.graded_grid import NonUniformGrid
+
+    g = f.create_group("grid")
+    g.attrs["shape"] = list(grid.shape)
+    for name in ("dx", "dt", "freq_max", "mode", "cpml_layers"):
+        if hasattr(grid, name):
+            g.attrs[name] = getattr(grid, name)
+    if isinstance(grid, NonUniformGrid):
+        for axis in "xyz":
+            g.create_dataset(f"cells_{axis}", data=np.asarray(grid.cells(axis)))
+
+
+def _read_grid(g) -> dict:
+    metadata = {**g.attrs, **{name: g[name][:] for name in g}}
+    metadata["shape"] = tuple(metadata["shape"])
+    return metadata
+
+
+def save_state(path: str | Path, state: FDTDState, grid: Grid | NonUniformGrid | None = None) -> None:
     """Save FDTD state to an HDF5 file.
 
     Parameters
@@ -47,8 +68,8 @@ def save_state(path: str | Path, state: FDTDState, grid: Grid | None = None) -> 
         Output file path (.h5).
     state : FDTDState
         Field state to save.
-    grid : Grid or None
-        If provided, grid metadata is stored as attributes.
+    grid : Grid, NonUniformGrid or None
+        If provided, the mesh is stored too: ``result.grid`` of any run.
     """
     _require_h5py()
     path = Path(path)
@@ -61,13 +82,7 @@ def save_state(path: str | Path, state: FDTDState, grid: Grid | None = None) -> 
         grp.attrs["step"] = int(state.step)
 
         if grid is not None:
-            g = f.create_group("grid")
-            g.attrs["shape"] = list(grid.shape)
-            g.attrs["dx"] = grid.dx
-            g.attrs["dt"] = grid.dt
-            g.attrs["freq_max"] = grid.freq_max
-            g.attrs["mode"] = grid.mode
-            g.attrs["cpml_layers"] = grid.cpml_layers
+            _write_grid(f, grid)
 
 
 def _read_checkpoint_array(dataset):
@@ -93,7 +108,8 @@ def load_state(path: str | Path) -> tuple[FDTDState, dict]:
     -------
     state : FDTDState
     metadata : dict
-        Grid metadata if it was saved, otherwise empty dict.
+        Grid metadata if it was saved, otherwise empty dict. A graded mesh
+        gives its cell widths in m as ``cells_x``, ``cells_y`` and ``cells_z``.
     """
     _require_h5py()
     path = Path(path)
@@ -111,10 +127,7 @@ def load_state(path: str | Path) -> tuple[FDTDState, dict]:
 
         metadata = {}
         if "grid" in f:
-            g = f["grid"]
-            metadata = {k: g.attrs[k] for k in g.attrs}
-            if "shape" in metadata:
-                metadata["shape"] = tuple(metadata["shape"])
+            metadata = _read_grid(f["grid"])
 
     return state, metadata
 
@@ -132,7 +145,7 @@ def save_snapshots(
     ----------
     path : str or Path
     snapshots : dict mapping component name to (n_frames, ...) array
-    grid : Grid or None
+    grid : Grid, NonUniformGrid or None
     dt : float or None
         Timestep for time-axis metadata. Also writes the attribute
         ``n_steps``, which (its historical name notwithstanding) is the
@@ -165,12 +178,7 @@ def save_snapshots(
                 _write_snapshot_axes(agrp.create_group(comp), ax)
 
         if grid is not None:
-            g = f.create_group("grid")
-            g.attrs["shape"] = list(grid.shape)
-            g.attrs["dx"] = grid.dx
-            g.attrs["dt"] = grid.dt
-            g.attrs["freq_max"] = grid.freq_max
-            g.attrs["mode"] = grid.mode
+            _write_grid(f, grid)
 
 
 def load_snapshots(path: str | Path) -> tuple[dict[str, np.ndarray], dict]:
@@ -181,7 +189,8 @@ def load_snapshots(path: str | Path) -> tuple[dict[str, np.ndarray], dict]:
     snapshots : dict mapping component name to numpy array
     metadata : dict
         The saved snapshot interval takes precedence over the grid step
-        in ``metadata["dt"]``. The optional ``metadata["axes"]`` holds the
+        in ``metadata["dt"]``. A graded mesh gives its cell widths as
+        ``cells_x``, ``cells_y`` and ``cells_z``. The optional ``metadata["axes"]`` holds the
         ``{component: SnapshotAxes}`` saved with ``axes=``, when there are
         any.
     """
@@ -194,11 +203,7 @@ def load_snapshots(path: str | Path) -> tuple[dict[str, np.ndarray], dict]:
         metadata = dict(grp.attrs)
 
         if "grid" in f:
-            g = f["grid"]
-            for key, value in g.attrs.items():
-                metadata.setdefault(key, value)
-            if "shape" in metadata:
-                metadata["shape"] = tuple(metadata["shape"])
+            metadata = {**_read_grid(f["grid"]), **metadata}
 
         if "axes" in f:
             metadata["axes"] = {
