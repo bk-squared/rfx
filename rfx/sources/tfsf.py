@@ -74,6 +74,19 @@ def is_oblique(angle_deg):
     return abs(angle_deg) > 0.01
 
 
+def slab_electric_component(polarization):
+    """Tangential electric component at the x faces of a plane-wave slab."""
+    return "ey" if polarization == "p" else polarization
+
+
+def validate_slab_tm(angle_deg, method, phi_deg):
+    """Keep an unsupported tilt from falling through to the Ey line."""
+    if method != "bloch" or phi_deg != 0:
+        raise RfxUnsupported("Slab polarization='p' requires method='bloch' and phi_deg=0 (xy incidence).")
+    if not np.isfinite(angle_deg) or (angle_deg != 0 and not is_oblique(angle_deg)):
+        raise ValueError("Slab polarization='p' needs angle_deg=0 or 0.01 < |angle_deg| < 90.")
+
+
 def resolve_waveform(waveform, angle_deg, method):
     """Resolve the declared default, preserving CustomWaveform identity."""
     bloch = is_oblique(angle_deg) and method == "bloch"
@@ -327,8 +340,8 @@ def init_tfsf(
         ``modulated_gaussian`` (Meep-equivalent) ``bandwidth`` is the
         fractional frequency width: ``fwidth = f0·bandwidth``, and
         ``tau = 1/(π·fwidth)``.
-    polarization : "ez" or "ey"
-        Electric-field polarization for the incident plane wave.
+    polarization : "ez", "ey" or "p"
+        On a Bloch slab, "p" launches xy TM with tangential Ey.
     direction : "+x" or "-x"
         Propagation direction along the x-axis.
     angle_deg : float
@@ -404,6 +417,10 @@ def init_tfsf(
             polarization=polarization, direction=direction, theta_deg=theta_deg,
             phi_deg=phi_deg, direction_tol_deg=direction_tol_deg,
             max_component=max_component, waveform=waveform, n_steps=n_steps, dtype=dtype)
+    if polarization == "p":
+        validate_slab_tm(angle_deg, method, phi_deg)
+        if angle_deg == 0:
+            polarization = slab_electric_component(polarization)
     if waveform == "continuous_wave" and is_oblique(angle_deg):
         raise ValueError(
             "waveform='continuous_wave' is only supported at normal incidence "
@@ -641,6 +658,10 @@ def tfsf_from_declaration(entry, grid, freq_max, *, n_steps=None, line_steps=Non
     if bounds_only and entry.closed_box:
         from rfx.sources.tfsf_discrete_plane_wave import box_bounds
         return box_bounds(grid.shape, grid.cpml_layers, entry.margin, face_pads=pads), None
+    if not entry.closed_box and entry.polarization == "p":
+        from rfx.grid import Grid
+        if not isinstance(grid, Grid) or grid.mode != "3d":
+            raise RfxUnsupported("Slab polarization='p' requires a uniform 3D grid.")
     refuse_graded_propagation_axis(entry, grid)
     pair = init_tfsf(
         grid.nx, float(grid.cells("x")[0]), grid.dt, cpml_layers=grid.cpml_layers,

@@ -239,7 +239,8 @@ def replacement_axes(cfg, grid, *, requirements=(), records=None, nonuniform=Fal
     from rfx.sources.tfsf import is_oblique
     if getattr(cfg, "closed_box", False):
         return ()
-    electric = getattr(cfg, "electric_component", getattr(cfg, "polarization", "ez"))[-1]
+    from rfx.sources.tfsf import slab_electric_component
+    electric = slab_electric_component(getattr(cfg, "electric_component", getattr(cfg, "polarization", "ez")))[-1]
     magnetic = "y" if electric == "z" else "z"
     records = {face.name: face for face in (grid_face_depths(grid) if records is None else records)}
     result = []

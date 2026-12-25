@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from typing import NamedTuple
 import jax.numpy as jnp
+from rfx.core.jax_utils import is_tracer
 from rfx.model.waveguide_modes import (
     WaveguidePortConfig,
     component_areas,
@@ -55,47 +56,44 @@ def modal_current(state, cfg: WaveguidePortConfig, x_idx: int,
 
 
 def mode_self_overlap(cfg: WaveguidePortConfig, dx: float) -> float:
-    """Mode self-overlap: C = ∫∫ (e_mode × h*_mode) · n̂ dA.
+    """Mode self-overlap: C = ∫∫ (e_mode × h_mode) · n̂ dA, positive for each guide axis.
 
-    For x-normal: (e_mode × h_mode) · x̂ = ey*hz - ez*hy.
-    Returns a positive real scalar for a properly defined mode.
+    The two transverse axes of the profiles and the guide axis are
+    right-handed for guides along x and z and left-handed along y.
     """
     area_u, area_v = component_areas(cfg)
-    return float(jnp.sum(cfg.ey_profile * cfg.hz_profile * area_u - cfg.ez_profile * cfg.hy_profile * area_v))
+    turn = -1. if cfg.normal_axis == "y" else 1.
+    return turn * float(jnp.sum(
+        cfg.ey_profile * cfg.hz_profile * area_u - cfg.ez_profile * cfg.hy_profile * area_v))
 
 
 def overlap_modal_amplitude(
-    state, cfg: WaveguidePortConfig, x_idx: int, dx: float,
+    state, cfg: WaveguidePortConfig, x_idx: int, dx: float, *, freq: float | None = None,
 ) -> tuple[jnp.ndarray, jnp.ndarray]:
-    """Forward/backward modal amplitudes via overlap integral.
+    """Modal voltages at one instant of the waves that travel up and down the guide axis.
 
-    Uses the Lorentz reciprocity overlap:
-      P1 = ∫∫ (E_sim × H*_mode) · n̂ dA
-      P2 = ∫∫ (E*_mode × H_sim) · n̂ dA
-      a_forward  = (P1 + P2) / (2 * C_mode)
-      a_backward = (P1 - P2) / (2 * C_mode)
+    With V = ∫ E · e_mode dA, I = ∫ H · h_mode dA and the wave impedance Z of
+    the mode on this mesh:
 
-    For x-normal port with n̂ = x̂:
-      (E × H_mode) · x̂ = Ey_sim * Hz_mode - Ez_sim * Hy_mode
-      (E_mode × H) · x̂ = Ey_mode * Hz_sim - Ez_mode * Hy_sim
+      a_forward  = (V + Z I) / (2 C_mode)
+      a_backward = (V - Z I) / (2 C_mode)
 
-    Returns (a_forward, a_backward) as scalars.
+    One instant holds no frequency, so Z is taken at ``freq`` in Hz, by
+    default the centre frequency of the port's drive. The split is exact for a
+    wave of that frequency.
     """
-    e_u_sim = _plane_field(getattr(state, cfg.e_u_component), cfg, x_idx)
-    e_v_sim = _plane_field(getattr(state, cfg.e_v_component), cfg, x_idx)
-    h_u_sim = _plane_h_field(getattr(state, cfg.h_u_component), cfg, x_idx)
-    h_v_sim = _plane_h_field(getattr(state, cfg.h_v_component), cfg, x_idx)
-
-    area_u, area_v = component_areas(cfg)
-    p1 = jnp.sum(e_u_sim * cfg.hz_profile * area_u - e_v_sim * cfg.hy_profile * area_v)
-    p2 = jnp.sum(cfg.ey_profile * h_v_sim * area_u - cfg.ez_profile * h_u_sim * area_v)
-
-    c_mode = mode_self_overlap(cfg, dx)
-    safe_c = max(abs(c_mode), 1e-30)
-
-    a_fwd = (p1 + p2) / (2.0 * safe_c)
-    a_bwd = (p1 - p2) / (2.0 * safe_c)
-    return a_fwd, a_bwd
+    freq = cfg.src_fcen if freq is None else freq
+    if not is_tracer(freq) and not is_tracer(cfg.f_cutoff) and freq <= cfg.f_cutoff:
+        raise ValueError(
+            f"overlap_modal_amplitude: freq={float(freq):g} Hz is not above the mode's cutoff of "
+            f"{float(cfg.f_cutoff):g} Hz, so no wave of this mode travels.")
+    at = dict(medium=cfg.medium, dt=cfg.dt, dx=cfg.dx)
+    half = jnp.real(_compute_beta(jnp.asarray([freq]), cfg.f_cutoff, **at)[0]) * cfg.dx / 2
+    z_mode = jnp.real(_compute_mode_impedance(jnp.asarray([freq]), cfg.f_cutoff, cfg.mode_type, **at)[0])
+    voltage = modal_voltage(state, cfg, x_idx, dx)
+    current = z_mode / jnp.cos(half) * modal_current(state, cfg, x_idx, dx)
+    scale = 2.0 * mode_self_overlap(cfg, dx)
+    return (voltage + current) / scale, (voltage - current) / scale
 
 
 def update_waveguide_port_probe(cfg: WaveguidePortConfig, state,

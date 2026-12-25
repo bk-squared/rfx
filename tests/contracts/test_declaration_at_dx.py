@@ -416,14 +416,15 @@ def test_t6_reported_planes_keep_factor_one_metres(factor, direction, preset):
     if preset in {"reference", "both"}:
         options["reference_plane"] = .030
     if preset == "both":
-        options["probe_plane"] = .040
+        options.update(zip(("reference_plane", "probe_plane"), (.030, .040) if direction == "+x" else (.040, .030)))
     sim = plane_guide(direction, **options)
     entry = sim._waveguide_ports[0]
     key = declarations.declaration_key(sim)
     original = built_reported(sim)
     literal = {("+x", "default"): (.01016, .02286), ("+x", "measured"): (.01397, .02286),
                ("-x", "default"): (.05080, .03810), ("-x", "measured"): (.04699, .03810)}
-    expected = literal.get((direction, preset), (.030, .040 if preset == "both" else .02286 if direction == "+x" else .03810))
+    expected = literal.get((direction, preset), (options.get("reference_plane"), options.get(
+        "probe_plane", .02286 if direction == "+x" else .03810)))
     assert original[:2] == pytest.approx(expected, abs=1e-12, rel=0)
     variant = declarations.declaration_at_dx(sim, factor, caller="contract")
     actual = built_reported(variant)

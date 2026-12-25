@@ -62,6 +62,22 @@ uniform wave along its axis in both directions. `amplitude` is the field added
 to each edge. Both axes along the plane are periodic. A plane that touches
 metal, a PEC wall or the absorber is refused, and so is a scan angle.
 
+**TM illumination on a periodic cell.** On a uniform 3-D grid with x CPML
+and periodic y and z, use
+`add_tfsf_source(f0=10e9, bandwidth=.14, polarization="p", angle_deg=30)`.
+This drives Ex, Ey and Hz in the xy plane. At positive angles energy travels
+toward +y for `direction="+x"` and toward −y for `"-x"`. An oblique run
+fixes transverse momentum. At frequency f the sine of the angle is
+`sin(angle_deg × π/180) × f0/f` where the incident order propagates.
+Use point probes with `run()` or `forward()`. For reflection or transmission
+take an empty-cell reference with the same drive. Floquet-port TM extraction
+remains unavailable.
+
+Use zero degrees for the normal Ey source (default differentiated Gaussian).
+For oblique TM use a magnitude above 0.01° and below 90°.
+The modulated Gaussian drives a magnetic sheet with peak increment
+`amplitude` divided by the vacuum impedance, signed by the x direction.
+
 **`amplitude_kind`.** The default is `"current"`: the waveform amplitude is
 a current moment I in A·m, injected as the current density I/dV over the
 source cell (dV is the cell's volume), so E gains `Cb * I / dV` each step,

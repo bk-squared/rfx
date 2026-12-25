@@ -216,7 +216,8 @@ def collect_requirements(sim, *, rcs: bool = False) -> tuple[Requirement, ...]:
     tfsf = sim._tfsf
     if tfsf is not None:
         requirements.append(Requirement("TFSF", ("x_lo", "x_hi"), (Kind.ABSORBER,)))
-        electric_axis = tfsf.polarization[-1]
+        from rfx.sources.tfsf import slab_electric_component
+        electric_axis = slab_electric_component(tfsf.polarization)[-1]
         magnetic_axis = "y" if electric_axis == "z" else "z"
         oblique = is_oblique(tfsf.angle_deg)
         for axis, wall in ((electric_axis, Kind.PEC), (magnetic_axis, Kind.PMC)):

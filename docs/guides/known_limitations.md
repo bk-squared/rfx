@@ -1242,18 +1242,6 @@ phase of an S11 that is as small as the port's own reflection is not that of the
 the empty guide with `False` on a uniform mesh to see that level; it was 0.003 to 0.004 on 1 mm cells and about 0.001
 on 0.5 mm.
 
-### `overlap_modal_amplitude` does not separate forward and backward waves, and its sign is reversed in a guide along y.
-
-Tracker: #3735
-
-The function adds an electric moment and a magnetic moment that lacks the wave impedance, so a wave that only travels
-forward reads as almost equal forward and backward amplitudes. In a guide along y both have the wrong sign, and
-`mode_self_overlap` is negative. Only code that calls these functions itself is affected; no S-parameter calculation
-of rfx uses the split. Take S from `compute_waveguide_s_matrix`, or the waves from
-`extract_waveguide_port_waves(result.waveguide_ports["name"])` after `run()`. It returns two spectra at the port's
-`freqs`: the wave that enters at the port, then the wave that leaves through it. For a port with direction `"-x"`,
-`"-y"` or `"-z"` the entering wave travels backward along the axis.
-
 ### Weak waveguide reflections depend on the DFT summation order
 
 Tracker: #3358

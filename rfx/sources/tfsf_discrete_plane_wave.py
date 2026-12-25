@@ -573,10 +573,11 @@ def add_tfsf_source(
     Nonzero theta requires s or p polarization. direction_tol_deg is a
     refusal threshold; max_component bounds the exhaustive integer search.
 
-    The slab (``closed_box=False``) keeps a narrow scope: x-directed
-    propagation, ``ez``/``ey`` polarization, 3D mode and CPML along x;
-    ``angle_deg`` tilts it only in the transverse plane implied by the
-    chosen polarization.
+    For a Bloch slab, ``angle_deg`` tilts the carrier in xy for ``ez``
+    (TE) or ``p`` (TM), and in xz for ``ey`` (TE). The 3D uniform
+    xy TM wave has Ex, Ey and Hz. At zero angle ``p`` uses the ordinary
+    Ey line and its default differentiated Gaussian. At oblique incidence
+    amplitude scales the magnetic sheet in vacuum impedance units.
 
     Parameters
     ----------
@@ -662,6 +663,11 @@ def add_tfsf_source(
         raise ValueError(
             f"TFSF plane-wave source requires mode='3d', '2d_tmz', or '2d_tez', got {self._mode!r}"
         )
+    if not closed_box and polarization == "p":
+        from rfx.sources.tfsf import validate_slab_tm
+        validate_slab_tm(angle_deg, method, phi_deg)
+        if self._mode != "3d":
+            raise RfxUnsupported("Slab polarization='p' requires a uniform 3D grid.")
     transverse = "" if closed_box else (
         "z" if method == "methodB" and is_oblique(angle_deg) else "yz")
     if any(axis not in transverse for axis in self._periodic_axes):
@@ -675,8 +681,8 @@ def add_tfsf_source(
         raise ValueError(f"bandwidth must be positive, got {bandwidth}")
     if margin < 1:
         raise ValueError(f"margin must be >= 1, got {margin}")
-    if polarization not in (("ez", "ey", "s", "p") if closed_box else ("ez", "ey")):
-        raise ValueError(f"polarization must be 'ez' or 'ey', got {polarization!r}")
+    if polarization not in (("ez", "ey", "s", "p") if closed_box else ("ez", "ey", "p")):
+        raise ValueError(f"Expected 'ez', 'ey' or 'p' on the slab, got polarization={polarization!r}")
     if direction not in ("+x", "-x"):
         raise ValueError(f"direction must be '+x' or '-x', got {direction!r}")
     if abs(angle_deg) >= 90.0:

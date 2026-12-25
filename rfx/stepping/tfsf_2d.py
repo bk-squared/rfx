@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from rfx.core.jax_utils import is_tracer
 from rfx.core.yee import EPS_0
 from rfx.core.yee import MU_0
 from rfx.core.yee import MaterialArrays
@@ -10,7 +11,10 @@ from rfx.sources.tfsf_2d import TFSF2DConfig
 from rfx.sources.tfsf_2d import TFSF2DState
 from rfx.sources.tfsf_2d import update_tfsf_2d_e
 from rfx.sources.tfsf_2d import update_tfsf_2d_h
+from rfx.stepping import pairs
+from jax import lax
 import jax.numpy as jnp
+import numpy as np
 
 
 def update_tfsf_2d(cfg: TFSF2DConfig, st: TFSF2DState,
@@ -19,6 +23,82 @@ def update_tfsf_2d(cfg: TFSF2DConfig, st: TFSF2DState,
     st = update_tfsf_2d_h(cfg, st, dx, dt)
     st = update_tfsf_2d_e(cfg, st, dx, dt, t)
     return st
+
+
+def _tmxy_pairs(st):
+    """Fields and absorber memories as pairs of real arrays with (re, im) last."""
+    from rfx.sources.tfsf_2d import _AUX_CARRY_FIELDS
+    real = lambda x: jnp.stack([jnp.real(x), jnp.imag(x)], axis=-1)
+    return [(real(getattr(st, name)), real(rest))
+            for name, rest in zip(_AUX_CARRY_FIELDS, st.remainder)]
+
+
+def _tmxy_state(st, values):
+    """Store pairs in the order of the carried fields."""
+    from rfx.sources.tfsf_2d import _AUX_CARRY_FIELDS
+    whole = [tuple(lax.complex(x[..., 0], x[..., 1]) for x in pair) for pair in values]
+    return st._replace(remainder=tuple(rest for _, rest in whole),
+                       **{name: head for name, (head, _) in zip(_AUX_CARRY_FIELDS, whole)})
+
+
+def _tmxy_rotate(a, cfg, dx, sign):
+    """Multiply by exp(sign * 1j * k_transverse * dx)."""
+    xp = jnp if is_tracer(cfg.k_transverse) else np
+    angle = cfg.k_transverse * dx
+    turned = tuple(jnp.stack([-x[..., 1], x[..., 0]], axis=-1) for x in a)
+    return pairs.add(pairs.mul(a, pairs.constant(xp.cos(angle))),
+                     pairs.mul(turned, pairs.constant(sign * xp.sin(angle))))
+
+
+def _tmxy_absorb(slope, memories, profiles, n):
+    """Advance both absorber memories and correct the x difference in each absorber."""
+    kept = []
+    corrected = slope
+    ends = ((slice(None, n), 1), (slice(-n, None), -1))
+    for memory, (where, order), profile in zip(memories, ends, profiles):
+        b, c, kappa = (_host(x)[::order, None, None] for x in (profile.b, profile.c, profile.kappa))
+        b, c, stretch = (pairs.constant(x) for x in (b, c, 1.0 / kappa - 1.0))
+        part = tuple(x[where] for x in slope)
+        memory = pairs.add(pairs.mul(memory, b), pairs.mul(part, c))
+        total = pairs.add(pairs.add(part, memory), pairs.mul(part, stretch))
+        corrected = tuple(x.at[where].set(y) for x, y in zip(corrected, total))
+        kept.append(memory)
+    return corrected, kept
+
+
+def _host(x):
+    return x if is_tracer(x) else np.asarray(x, np.float64)
+
+
+def _update_h_tmxy(cfg, st, dx, dt):
+    """Advance Hz and inject a magnetic sheet without driving electric charge.
+
+    The line keeps the rounding remainder of every field. In plain float32 the
+    rounding leaves a slow field at the faces after the pulse, near 1e-6 of
+    the peak at 60 degrees, and a finite record is then never source-free.
+    """
+    ey, ex, hz, *electric, lo, hi = _tmxy_pairs(st)
+    dey = pairs.sub(tuple(jnp.pad(x[1:], ((0, 1), (0, 0), (0, 0))) for x in ey), ey)
+    dex = pairs.sub(_tmxy_rotate(ex, cfg, dx, -1), ex)
+    dey, (lo, hi) = _tmxy_absorb(dey, (lo, hi), (cfg.magnetic_lo, cfg.magnetic_hi), cfg.n_cpml)
+    hz = pairs.add(hz, pairs.mul(pairs.sub(dex, dey), pairs.constant(dt / MU_0 / dx)))
+    drive = cfg.sheet[jnp.minimum(st.step, len(cfg.sheet) - 1)]
+    sheet = jnp.zeros_like(hz[0]).at[cfg.src_x].set(jnp.stack([drive.real, drive.imag]))
+    hz = pairs.add(hz, (sheet, jnp.zeros_like(sheet)))
+    return _tmxy_state(st, [ey, ex, hz, *electric, lo, hi])
+
+
+def _update_e_tmxy(cfg, st, dx, dt):
+    """Advance Ex and Ey from the same half-step Hz. Only Ey sees x CPML."""
+    ey, ex, hz, lo, hi, *magnetic = _tmxy_pairs(st)
+    dhz_dy = pairs.sub(hz, _tmxy_rotate(hz, cfg, dx, 1))
+    dhz_dx = pairs.sub(hz, tuple(jnp.pad(x[:-1], ((1, 0), (0, 0), (0, 0))) for x in hz))
+    electric = cfg.magnetic_lo._replace(b=cfg.b_cpml, c=cfg.c_cpml, kappa=cfg.kappa_cpml)
+    dhz_dx, (lo, hi) = _tmxy_absorb(dhz_dx, (lo, hi), (electric, electric), cfg.n_cpml)
+    coeff = pairs.constant(dt / EPS_0 / dx)
+    ex = pairs.add(ex, pairs.mul(dhz_dy, coeff))
+    ey = pairs.sub(ey, pairs.mul(dhz_dx, coeff))
+    return _tmxy_state(st, [ey, ex, hz, lo, hi, *magnetic])._replace(step=st.step + 1)
 
 
 def _update_e_tez(cfg, st, dx, dt, t):
@@ -200,3 +280,12 @@ def _apply_cpml_e(cfg, st, dhy_dx, ez, coeff_e):
     ez = ez.at[-n:, :].add(coeff_e * (1.0 / k_hi - 1.0) * dhy_dx[-n:, :])
 
     return ez, psi_ez_xlo, psi_ez_xhi
+
+
+def _magnetic_sheet(cfg, dt):
+    """Magnetic drive at the half steps, evaluated in float64 and rounded once."""
+    last = int(np.ceil((cfg.src_t0 + 12.0 * cfg.src_tau) / dt))
+    delay = (np.arange(last + 1) + 0.5) * dt - cfg.src_t0
+    pulse = np.exp(-2j * np.pi * cfg.src_fcen * delay - (delay / cfg.src_tau) ** 2)
+    pulse[-1] = 0.0
+    return jnp.asarray(cfg.direction_sign * cfg.src_amp * (EPS_0 / MU_0) ** 0.5 * pulse, jnp.complex64)
