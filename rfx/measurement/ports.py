@@ -103,37 +103,19 @@ def waveguide_owners(sim, grid, n_steps, nu):
 
 
 def waveguide_owner(grid, cfg, *, port_id=0, mode_id=0):
-    """Copy the config's mode reference and expand its H co-location stencil."""
+    """Copy the config's mode reference."""
+    from rfx.model.waveguide_modes import component_areas
     axis = 'xyz'.index(cfg.normal_axis)
     axes = [a for a in range(3) if a != axis]
-    area = np.asarray(cfg.aperture_dA)
-    if not area.size:
-        area = np.asarray(cfg.u_widths)[:, None] * np.asarray(cfg.v_widths)[None, :]
+    area_u, area_v = (np.asarray(area) for area in component_areas(cfg))
     channels = []
     for label, plane in (('probe', cfg.probe_x), ('ref', cfg.ref_x)):
-        for kind, components, profiles in (
-                ('E', (cfg.e_u_component, cfg.e_v_component), (cfg.ey_profile, cfg.ez_profile)),
-                ('H', (cfg.h_u_component, cfg.h_v_component), (cfg.hy_profile, cfg.hz_profile))):
+        for kind, components, profiles, areas in (
+                ('E', (cfg.e_u_component, cfg.e_v_component), (cfg.ey_profile, cfg.ez_profile), (area_u, area_v)),
+                ('H', (cfg.h_u_component, cfg.h_v_component), (cfg.hy_profile, cfg.hz_profile), (area_v, area_u))):
             nodes = []
-            for component, profile in zip(components, profiles):
+            for component, profile, area in zip(components, profiles, areas):
                 weighted = np.asarray(profile) * area
-                if kind == 'H':
-                    for a, offset in reversed(tuple(enumerate(cfg.h_offset))):
-                        if offset == 0:
-                            continue
-                        if offset != .5:
-                            raise ValueError('unsupported waveguide H offset')
-                        bar = .25 * weighted
-                        expanded = 2.0 * bar
-                        low, high = [slice(None)]*2, [slice(None)]*2
-                        low[a], high[a] = 0, -1
-                        expanded[tuple(high)] += bar[tuple(high)]
-                        left, right = [slice(None)]*2, [slice(None)]*2
-                        left[a], right[a] = slice(None, -1), slice(1, None)
-                        expanded[tuple(right)] += bar[tuple(left)]
-                        expanded[tuple(left)] += bar[tuple(right)]
-                        expanded[tuple(low)] += bar[tuple(low)]
-                        weighted = expanded
                 for u, v in np.ndindex(weighted.shape):
                     for p, factor in (((plane, 1.0),) if kind == 'E' else
                                       ((plane-1, .5), (plane, .5))):
@@ -150,7 +132,7 @@ def waveguide_owner(grid, cfg, *, port_id=0, mode_id=0):
         ('probe', cfg.probe_x, cfg.probe_x_m)))
     return Owner(f'waveguide_port:{port_id}:mode:{mode_id}', 'waveguide', tuple(channels),
                  _phase_values(cfg.freqs), refs, tuple(cfg.mode_indices),
-                 f'{cfg.mode_type}{tuple(cfg.mode_indices)}: config transverse profiles times aperture_dA',
+                 f'{cfg.mode_type}{tuple(cfg.mode_indices)}: config transverse profiles times their component areas',
                  ('every completed step n is written at slot n-1 with its physical leapfrog stamp',))
 
 

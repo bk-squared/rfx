@@ -63,8 +63,7 @@ def update_coax(carry, state, step, dt, table, freqs):
     total, comp = compensated_add(acc, carry['_coax_sparam_comp'],
                                   _coax_dft_term(volts, phase))
     return dict(coax_sparam_accs=total, _coax_sparam_comp=comp,
-                coax_time_records=jax.lax.stop_gradient(
-                    carry['coax_time_records'].at[step].set(volts)))
+                coax_time_records=carry['coax_time_records'].at[step].set(volts))
 
 
 def coax_records(carry, plan, n_steps=None):
@@ -144,8 +143,9 @@ def declared_drive(sim, grid, port):
 
 
 def record_witness(records, dt, source_end, freqs, freq_max):
+    from .port_time import recorded_values
     from .settling import settling_db_from_named_records
-    channels = [(f'{r.id}/{name}', np.asarray(r.samples[:, i]))
+    channels = [(f'{r.id}/{name}', np.asarray(recorded_values(r.samples)[:, i]))
                 for r in records for i, name in enumerate(r.channels)]
     db, detail = settling_db_from_named_records(channels, dt=dt, freqs=freqs,
         source_end_index=source_end, freq_max=freq_max,

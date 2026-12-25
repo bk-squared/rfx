@@ -111,7 +111,7 @@ def make_uniform_step(
     """
     from rfx.boundaries import pec as pec_walls
     from rfx.core import drives as core_drives
-    from rfx.stepping.yee import update_h, update_e_box
+    from rfx.stepping.yee import update_h, _update_e_box_small_loss
     from rfx.stepping.uniform_loop import _update_e_with_optional_dispersion
     drives = None if ctx.drives is None else ctx.drives.electric
     mag_drives = None if ctx.drives is None else ctx.drives.magnetic
@@ -268,9 +268,9 @@ def make_uniform_step(
                 )
 
             if ctx.use_design_box:
-                frame.st = update_e_box(
+                frame.st = _update_e_box_small_loss(
                     frame.st, frame.st_prev_design, ctx.design_box.bounds,
-                    ctx.design_box.ca, ctx.design_box.cb, dx,
+                    ctx.design_box.a, ctx.design_box.cb, dx,
                     periodic=periodic,
                     stencil_order=ctx.stencil_order,
                     bloch=ctx.bloch,
@@ -545,7 +545,7 @@ def make_uniform_step(
         if "sparam_time_records" in frame.carry:
             assert len(frame.carry["sparam_time_records"]) == len(frame.port_samples)
             new_carry["sparam_time_records"] = tuple(
-                jax.lax.stop_gradient(record.at[frame.step_idx].set(sample))
+                record.at[frame.step_idx].set(sample)
                 for record, sample in zip(frame.carry["sparam_time_records"], frame.port_samples))
         if 'coax_table' in invariants:
             from rfx.measurement.coax_port import update_coax

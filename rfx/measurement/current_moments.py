@@ -1048,6 +1048,18 @@ def refuse_current_the_monitor_cannot_see(sim, grid, monitor, *,
             materials = materials._replace(
                 **{k: jnp.asarray(v) for k, v in replace.items()})
 
+        traced = [name for name in ("eps_r", "sigma", "mu_r")
+                  if is_tracer(getattr(materials, name))]
+        if is_tracer(kerr):
+            traced.append("chi3")
+        if traced:
+            raise RfxUnsupported(
+                "the current-moment monitor needs to know where the model "
+                f"carries current, and a traced {', '.join(traced)} of a "
+                "declared material or shape does not say which cells do. Hand "
+                "the design variable in through forward(design_box=..., "
+                "design_eps_override=...) instead: the box is checked "
+                "against the slab.")
         mu = np.asarray(materials.mu_r)
         if np.any(mu != 1.0):
             idx = tuple(int(v[0]) for v in np.nonzero(mu != 1.0))

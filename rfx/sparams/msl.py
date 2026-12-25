@@ -221,7 +221,8 @@ def compute_msl_s_matrix(
 
     ``devices`` selects the devices for every drive run on uniform or graded
     meshes. With ``eps_override`` it is refused: a gradient through
-    compute_msl_s_matrix with devices has no parity bar. Per-step settling records retain stop_gradient.
+    compute_msl_s_matrix with devices has no parity bar. The settling check reads the values of the
+    per-step records, not their derivative.
 
     On a graded mesh, differentiate a remote window of cell widths on one
     device. Supply nominal_profiles with interior, fixed-total traced_cells,

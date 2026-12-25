@@ -1210,7 +1210,6 @@
         "waveform",
         "mode_profile",
         "grid",
-        "h_offset",
         "field_dtype"
       ]
     },
@@ -1230,7 +1229,6 @@
         "waveform",
         "mode_profile",
         "grid",
-        "h_offset",
         "field_dtype",
         "medium"
       ]

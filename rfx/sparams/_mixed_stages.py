@@ -499,6 +499,7 @@ def _score_mixed_record(
                 _ts_np.shape[0], raw.get("dt", grid.dt),
                 records=variant._probes[_witness_base:_witness_base + _witness_total],
                 grid=grid, sim=variant)
+            from rfx.measurement.port_time import recorded_values
             from rfx.sparams._tail_witness import msl_time_channels
             _plane_records = raw.get("dft_time_records")
             _channels = msl_time_channels(
@@ -509,7 +510,7 @@ def _score_mixed_record(
                 [{**meta, "dy_arr": dy_arr} for meta in port_idx_meta],
                 trace_k_per_port, dz_arr, [port.direction for port in msl_ports],
             ) if _plane_records else []
-            _channels.extend((f"{record.id}/{channel}", record[channel])
+            _channels.extend((f"{record.id}/{channel}", recorded_values(record[channel]))
                              for record in raw.get("sparam_time_records") or ()
                              for channel in record.channels)
             _channels.extend((f"probe{i}", _ts_np[:, i])

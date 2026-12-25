@@ -6,7 +6,7 @@ from typing import NamedTuple
 import jax.numpy as jnp
 from rfx.model.waveguide_modes import (
     WaveguidePortConfig,
-    _aperture_dA,
+    component_areas,
     _compute_beta,
     _compute_mode_impedance,
 )
@@ -32,47 +32,13 @@ def _plane_h_field(field, cfg: WaveguidePortConfig, plane_index: int):
     )
 
 
-def _plane_h_field_at_dual(
-    field,
-    cfg: WaveguidePortConfig,
-    plane_index: int,
-    h_offset: tuple[float, float],
-):
-    """Extract H on the normal-averaged plane and optional transverse dual mesh."""
-    base = _plane_h_field(field, cfg, plane_index)
-    if h_offset == (0.0, 0.0):
-        return base
-    out = base
-    for axis, offset in enumerate(h_offset):
-        if offset == 0.0:
-            continue
-        if offset != 0.5:
-            raise ValueError(
-                "h_offset currently supports only 0.0 or 0.5 per axis, "
-                f"got {h_offset!r}"
-            )
-        n = out.shape[axis]
-        plus = jnp.concatenate(
-            [jnp.take(out, jnp.array([0]), axis=axis),
-             jnp.take(out, jnp.arange(n - 1), axis=axis)],
-            axis=axis,
-        )
-        minus = jnp.concatenate(
-            [jnp.take(out, jnp.arange(1, n), axis=axis),
-             jnp.take(out, jnp.array([n - 1]), axis=axis)],
-            axis=axis,
-        )
-        out = 0.25 * (plus + 2.0 * out + minus)
-    return out
-
-
 def modal_voltage(state, cfg: WaveguidePortConfig, x_idx: int,
                   dx: float) -> jnp.ndarray:
     """Modal voltage: V = integral E_t . e_mode dA."""
     e_u_sim = _plane_field(getattr(state, cfg.e_u_component), cfg, x_idx)
     e_v_sim = _plane_field(getattr(state, cfg.e_v_component), cfg, x_idx)
-    dA = _aperture_dA(cfg)
-    return jnp.sum((e_u_sim * cfg.ey_profile + e_v_sim * cfg.ez_profile) * dA)
+    area_u, area_v = component_areas(cfg)
+    return jnp.sum(e_u_sim * cfg.ey_profile * area_u + e_v_sim * cfg.ez_profile * area_v)
 
 
 def modal_current(state, cfg: WaveguidePortConfig, x_idx: int,
@@ -82,14 +48,10 @@ def modal_current(state, cfg: WaveguidePortConfig, x_idx: int,
     H is averaged between x_idx-1 and x_idx to co-locate with E
     on the Yee grid (H sits at x+1/2, E sits at x).
     """
-    h_u_sim = _plane_h_field_at_dual(
-        getattr(state, cfg.h_u_component), cfg, x_idx, cfg.h_offset,
-    )
-    h_v_sim = _plane_h_field_at_dual(
-        getattr(state, cfg.h_v_component), cfg, x_idx, cfg.h_offset,
-    )
-    dA = _aperture_dA(cfg)
-    return jnp.sum((h_u_sim * cfg.hy_profile + h_v_sim * cfg.hz_profile) * dA)
+    h_u_sim = _plane_h_field(getattr(state, cfg.h_u_component), cfg, x_idx)
+    h_v_sim = _plane_h_field(getattr(state, cfg.h_v_component), cfg, x_idx)
+    area_u, area_v = component_areas(cfg)
+    return jnp.sum(h_u_sim * cfg.hy_profile * area_v + h_v_sim * cfg.hz_profile * area_u)
 
 
 def mode_self_overlap(cfg: WaveguidePortConfig, dx: float) -> float:
@@ -98,10 +60,8 @@ def mode_self_overlap(cfg: WaveguidePortConfig, dx: float) -> float:
     For x-normal: (e_mode × h_mode) · x̂ = ey*hz - ez*hy.
     Returns a positive real scalar for a properly defined mode.
     """
-    cross = (cfg.ey_profile * cfg.hz_profile
-             - cfg.ez_profile * cfg.hy_profile)
-    dA = _aperture_dA(cfg)
-    return float(jnp.sum(cross * dA))
+    area_u, area_v = component_areas(cfg)
+    return float(jnp.sum(cfg.ey_profile * cfg.hz_profile * area_u - cfg.ez_profile * cfg.hy_profile * area_v))
 
 
 def overlap_modal_amplitude(
@@ -123,16 +83,12 @@ def overlap_modal_amplitude(
     """
     e_u_sim = _plane_field(getattr(state, cfg.e_u_component), cfg, x_idx)
     e_v_sim = _plane_field(getattr(state, cfg.e_v_component), cfg, x_idx)
-    h_u_sim = _plane_h_field_at_dual(
-        getattr(state, cfg.h_u_component), cfg, x_idx, cfg.h_offset,
-    )
-    h_v_sim = _plane_h_field_at_dual(
-        getattr(state, cfg.h_v_component), cfg, x_idx, cfg.h_offset,
-    )
+    h_u_sim = _plane_h_field(getattr(state, cfg.h_u_component), cfg, x_idx)
+    h_v_sim = _plane_h_field(getattr(state, cfg.h_v_component), cfg, x_idx)
 
-    dA = _aperture_dA(cfg)
-    p1 = jnp.sum((e_u_sim * cfg.hz_profile - e_v_sim * cfg.hy_profile) * dA)
-    p2 = jnp.sum((cfg.ey_profile * h_v_sim - cfg.ez_profile * h_u_sim) * dA)
+    area_u, area_v = component_areas(cfg)
+    p1 = jnp.sum(e_u_sim * cfg.hz_profile * area_u - e_v_sim * cfg.hy_profile * area_v)
+    p2 = jnp.sum(cfg.ey_profile * h_v_sim * area_u - cfg.ez_profile * h_u_sim * area_v)
 
     c_mode = mode_self_overlap(cfg, dx)
     safe_c = max(abs(c_mode), 1e-30)
@@ -185,18 +141,14 @@ def _overlap_cross_products(
 
     Returns (P1, P2) as scalars.
     """
-    dA = _aperture_dA(cfg)
+    area_u, area_v = component_areas(cfg)
     e_u_sim = _plane_field(getattr(state, cfg.e_u_component), cfg, x_idx)
     e_v_sim = _plane_field(getattr(state, cfg.e_v_component), cfg, x_idx)
-    h_u_sim = _plane_h_field_at_dual(
-        getattr(state, cfg.h_u_component), cfg, x_idx, cfg.h_offset,
-    )
-    h_v_sim = _plane_h_field_at_dual(
-        getattr(state, cfg.h_v_component), cfg, x_idx, cfg.h_offset,
-    )
+    h_u_sim = _plane_h_field(getattr(state, cfg.h_u_component), cfg, x_idx)
+    h_v_sim = _plane_h_field(getattr(state, cfg.h_v_component), cfg, x_idx)
 
-    p1 = jnp.sum((e_u_sim * cfg.ey_profile + e_v_sim * cfg.ez_profile) * dA)
-    p2 = jnp.sum((h_u_sim * cfg.hy_profile + h_v_sim * cfg.hz_profile) * dA)
+    p1 = jnp.sum(e_u_sim * cfg.ey_profile * area_u + e_v_sim * cfg.ez_profile * area_v)
+    p2 = jnp.sum(h_u_sim * cfg.hy_profile * area_v + h_v_sim * cfg.hz_profile * area_u)
 
     return p1, p2
 

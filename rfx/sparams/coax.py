@@ -1401,6 +1401,7 @@ def compute_coax_msl_transition(
             from rfx.sources.waveguide_port import settling_db_from_named_records
             source_end = injection_end(len(ts), grid.dt, records=witness_probes, grid=grid,
                                        sources=sources, mag_sources=mag_sources)
+            from rfx.measurement.port_time import recorded_values
             _plane_records = getattr(result, "dft_time_records", None)
             if _plane_records and len(_plane_records) == len(xs_sorted):
                 _plane_records = (None,) * n_coax_planes + tuple(_plane_records)
@@ -1409,7 +1410,7 @@ def compute_coax_msl_transition(
                          for pi in range(len(probes_coax))] if voltages is not None else []
             if _plane_records:
                 _channels.extend((f"msl/plane{pi}/V", np.asarray(msl_modal_voltage(
-                    _plane_records[n_coax_planes+pi], j_centre=j_centre_msl,
+                    recorded_values(_plane_records[n_coax_planes+pi]), j_centre=j_centre_msl,
                     k_lo=k_lo_msl, k_hi=k_trace_lo, dz_arr=dz_arr, dtype=_complex_dtype)))
                     for pi in range(len(xs_sorted)))
             if _channels:

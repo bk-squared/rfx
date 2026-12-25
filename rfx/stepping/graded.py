@@ -251,10 +251,10 @@ def make_graded_step(
                              boundary=ctx.curl_boundary, high_wall=high_wall)
 
         if ctx.use_design_box:
-            from rfx.stepping.yee import update_e_box
-            frame.st = update_e_box(
+            from rfx.stepping.yee import _update_e_box_small_loss
+            frame.st = _update_e_box_small_loss(
                 frame.st, frame.st_prev_design, frame.design_box_coeffs.bounds,
-                frame.design_box_coeffs.ca, frame.design_box_coeffs.cb, ctx.grid.dx,
+                frame.design_box_coeffs.a, frame.design_box_coeffs.cb, ctx.grid.dx,
                 inv_d=(frame.invariants["inv_dx"], ctx.inv_dy, ctx.inv_dz), boundary=ctx.curl_boundary,
             )
 
@@ -420,7 +420,7 @@ def make_graded_step(
         if "sparam_time_records" in frame.carry:
             assert len(frame.carry["sparam_time_records"]) == len(frame.port_samples)
             new_carry["sparam_time_records"] = tuple(
-                jax.lax.stop_gradient(record.at[frame.step_idx].set(sample))
+                record.at[frame.step_idx].set(sample)
                 for record, sample in zip(frame.carry["sparam_time_records"], frame.port_samples))
         if ctx.use_cpml:
             new_carry["cpml"] = frame.cpml_new

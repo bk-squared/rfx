@@ -162,9 +162,8 @@ def _port_transverse_spans(self, entry, grid, realized=None):
       profile helpers are handed, which on
       ``mode_profile="analytic"`` IS the cutoff via
       ``cutoff_frequency(port.a, port.b, m, n)``, but on the API
-      default ``"discrete"`` only selects which eigenvalue of the
-      REALIZED cell widths is taken — ``f_c`` itself comes from that
-      eigenvalue. ``rasterized`` below is the realized number;
+      default ``"discrete"`` does not enter the mode: ``f_c`` comes
+      from the REALIZED cell widths alone. ``rasterized`` below is the realized number;
       :func:`_waveguide_port_cutoff_reading` is what resolves the two
       into a statement about a given port. ``None`` when the range
       does not resolve to a valid slice at all
@@ -618,15 +617,8 @@ def _waveguide_cutoff_clause(reading, axis_name, rec, mode_profile) -> str:
     the REALIZED aperture; ``"analytic"`` names the width
     :meth:`_range_to_slice` reports.
 
-    The discrete clause says "eigenvalues from the realized cells; the
-    declared widths pick which eigenvalue" because both halves are true:
-    ``_discrete_te_mode_profiles`` solves on the realized cell widths, then
-    selects among the resulting eigenvectors by overlap with the ANALYTIC
-    ``cos(m*pi*u/a)cos(n*pi*v/b)`` built from the declared ``port.a`` /
-    ``port.b`` (and, with an aperture mask, by nearest ``target_kc2`` from
-    the same two). That selection can decide the answer on near-degenerate
-    modes -- the TE30/TE21 case its own comment names -- so "built from the
-    realized aperture" alone would overstate it.
+    The discrete solve reads the declared widths nowhere: mode (m, n) is the
+    product of the m-th and the n-th eigenvector of the realized cells.
     """
     n_cells = reading["cells"][axis_name]
     realized_mm = rec["rasterized"] * 1e3
@@ -656,9 +648,8 @@ def _waveguide_cutoff_clause(reading, axis_name, rec, mode_profile) -> str:
         source = (f"with mode_profile='discrete' (the default) the solve "
                   f"builds its {label} mode template and cutoff from the "
                   f"REALIZED aperture, {n_cells} cells = "
-                  f"{realized_mm:.4f} mm on this axis (eigenvalues from the "
-                  f"realized cells; the declared widths pick which "
-                  f"eigenvalue)")
+                  f"{realized_mm:.4f} mm on this axis (the declared "
+                  f"width does not enter it)")
 
     analytic_realized = (
         f"{reading['realized_hz'] / 1e9:.6f} GHz, analytic (realized "

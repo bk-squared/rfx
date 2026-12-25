@@ -476,3 +476,53 @@ def test_single_block_keeps_sc_weights_and_a_stable_step(mode, part):
                     values.append(sign * np.sqrt(clamped[axis][tuple(edge)] / faces[normal][tuple(site)]))
     curl = coo_matrix((values, (rows, columns)), shape=(3 * index.size,) * 2).tocsr()
     assert svds(curl, k=1, return_singular_vectors=False)[0] ** 2 < (8 if plane else 12)
+
+
+POSTS = {"2d_tez": (((0., 4.), .97), ((2., 2.), 1.80)), "3d": (((0., 2.34), .86), ((2.78, .41), 2.16))}
+
+
+@pytest.mark.parametrize("mode", ["2d_tez", "3d"])
+@pytest.mark.parametrize("side", ["lo", "hi"])
+def test_metal_beside_a_magnetic_wall_is_limited_as_its_mirrored_pair(mode, side):
+    """A magnetic wall is the symmetry plane of a domain twice as wide, so both share the weight of every edge."""
+    mm, n = 1e-3, 10
+    plane = mode == "2d_tez"
+
+    def weights(posts, cells, wall):
+        sim = Simulation(domain=(cells * mm, cells * mm, 4 * mm), dx=mm, freq_max=15e9, mode=mode, snap="declared",
+                         boundary=BoundarySpec(x=wall, y=wall, z="pec"))
+        shapes = [Cylinder((x * mm, y * mm, 2 * mm), r * mm, 8 * mm, "z") for x, y, r in posts]
+        grid = sim.freeze_mesh()
+        free, _ = compute_conformal_fractions(grid, shapes, clamp=False, field_dtype=np.float32)
+        limited, areas = compute_conformal_fractions(grid, shapes, field_dtype=np.float32)
+        return [np.asarray(a) for a in limited], sc_clamp([np.asarray(a) for a in free], [np.asarray(a) for a in areas])
+
+    def place(x):
+        return x if side == "lo" else n - x
+
+    half, clamped = weights([(place(x), place(y), r) for (x, y), r in POSTS[mode]], n,
+                            Boundary("pmc", "pec") if side == "lo" else Boundary("pec", "pmc"))
+    both = [(n + i * x, n + j * y, r) for (x, y), r in POSTS[mode] for i in (-1, 1) for j in (-1, 1)]
+    pair, _ = weights(both, 2 * n, "pec")
+    cut = slice(n, 2 * n + 1) if side == "lo" else slice(0, n + 1)
+    changed = 0
+    for axis in (0, 1) if plane else (0, 1, 2):
+        real = [slice(None)] * 3
+        if side == "hi" and axis < 2:
+            real[axis] = slice(0, n)
+        one, two, before = half[axis][tuple(real)], pair[axis][cut, cut][tuple(real)], clamped[axis][tuple(real)]
+        np.testing.assert_allclose(one, two, rtol=1e-5, atol=1e-7)
+        changed += np.count_nonzero(np.abs(one - before) > 1e-4)
+    assert changed
+
+
+def test_metal_beside_a_magnetic_wall_rings_without_growing():
+    mm = 1e-3
+    sim = Simulation(domain=(10 * mm,) * 3, dx=mm, freq_max=15e9, mode="2d_tez", snap="declared",
+                     boundary=BoundarySpec(x="pmc", y="pmc", z="pec"))
+    for (x, y), radius in POSTS["2d_tez"]:
+        sim.add(Cylinder((x * mm, y * mm, 5 * mm), radius * mm, 20 * mm, "z"), material="pec")
+    sim.add_source((2 * mm, 5 * mm, 0), "ex", amplitude_kind="current", waveform=GaussianPulse(f0=10e9, bandwidth=.8))
+    sim.add_probe((1.5 * mm, 5 * mm, 0), "ex")
+    trace = np.abs(np.asarray(sim.run(n_steps=600, conformal_pec=True, skip_preflight=True).time_series))
+    assert 0 < trace.max() < 3 * trace[:200].max()

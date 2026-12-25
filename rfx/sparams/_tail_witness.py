@@ -91,12 +91,13 @@ def port_record_witness(records, dt, source_end, freqs, *, freq_max, reader=None
     Drive witnesses are host reports: their bound retains scalar values,
     including the exact float32 values returned by the realized reduction.
     """
+    from rfx.measurement.port_time import recorded_values
     from rfx.sparams._settling_groups import port_column_groups
 
     records = tuple(records)
     groups, labels = port_column_groups(records)
     channels = SettlingChannels(
-        tuple((record.id, record.samples) for record in records),
+        tuple((record.id, recorded_values(record.samples)) for record in records),
         dt, source_end, freqs, freq_max)
     result = channels.witness(scale_groups=groups, _channel_labels=labels, reader=reader)
     from rfx.measurement.record_end import with_echo_bound
@@ -123,10 +124,12 @@ def msl_time_channels(plane_records, voltage_names, current_names, stencils,
     """Project recorded planes onto the MSL voltage ladders and loop currents."""
     from types import SimpleNamespace
 
+    from rfx.measurement.port_time import recorded_values
     from rfx.sparams._common import _collocated_msl_h, msl_modal_voltage
     from rfx.sources.msl_port import msl_loop_current
 
     regions = regions or {}
+    plane_records = {name: recorded_values(value) for name, value in plane_records.items()}
     planes = {name: SimpleNamespace(accumulator=value) for name, value in plane_records.items()}
     records = []
     for p, meta in enumerate(metas):

@@ -574,7 +574,6 @@ CENSUS_ALLOWANCES = (
     ('rfx/sparams/dispatch.py', 'compute_s_matrix', 1, 'non-preflight runtime warning'),
     ('rfx/sparams/mixed.py', 'compute_mixed_s_matrix', 3, 'non-preflight runtime warning'),
     ('rfx/sparams/msl.py', '_assemble_msl_plane_records', 2, 'non-preflight runtime warning'),
-    ('rfx/sparams/msl.py', 'compute_msl_s_matrix', 1, 'non-preflight runtime warning'),
     ('rfx/sparams/passivity_warning.py', 'warn_if_singular_value_exceeds_one', 1, 'non-preflight runtime warning'),
     ('rfx/sparams/passivity_warning.py', 'warn_if_nonpassive_lumped_s11', 1, 'non-preflight runtime warning'),
     ('rfx/sparams/waveguide.py', 'compute_waveguide_s_matrix', 2, 'non-preflight runtime warning'),
@@ -583,5 +582,6 @@ CENSUS_ALLOWANCES = (
     ('rfx/topology.py', 'topology_optimize', 1, 'non-preflight runtime warning'),
     ('rfx/visualize.py', '_warn_if_refined', 1, 'non-preflight runtime warning'),
     ('rfx/vmap_sweep.py', 'vmap_material_sweep', 2, 'non-preflight runtime warning'),
+    ('rfx/vmap_sweep.py', 'vmap_material_sweep.rebuild_conductors', 1, 'non-preflight runtime warning'),
     ('rfx/preflight/_live.py', 'warn', 1, 'shared live-delivery policy'),
 )

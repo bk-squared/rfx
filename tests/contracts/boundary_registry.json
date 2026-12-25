@@ -94,6 +94,10 @@
     },
     {
       "file": "rfx/stepping/slab_update.py",
+      "function": "_update_e_local_nu_small_loss"
+    },
+    {
+      "file": "rfx/stepping/slab_update.py",
       "function": "_update_e_local_with_dispersion"
     },
     {
@@ -740,8 +744,13 @@
     },
     {
       "file": "rfx/model/waveguide_mode_solver.py",
-      "function": "_cell_centred_gradient",
-      "kind": "difference"
+      "function": "_node_derivative",
+      "kind": "roll/diff"
+    },
+    {
+      "file": "rfx/model/waveguide_modes.py",
+      "function": "_discrete_tm_mode_profiles",
+      "kind": "roll/diff"
     },
     {
       "file": "rfx/model/wire_mask.py",
@@ -922,6 +931,23 @@
     {
       "file": "rfx/stepping/slab_update.py",
       "function": "_update_e_local_nu.backward",
+      "kind": "neighbour"
+    },
+    {
+      "file": "rfx/stepping/slab_update.py",
+      "function": "_update_e_local_nu_small_loss",
+      "kind": "difference",
+      "count": 6
+    },
+    {
+      "file": "rfx/stepping/slab_update.py",
+      "function": "_update_e_local_nu_small_loss",
+      "kind": "neighbour",
+      "count": 6
+    },
+    {
+      "file": "rfx/stepping/slab_update.py",
+      "function": "_update_e_local_nu_small_loss.backward",
       "kind": "neighbour"
     },
     {

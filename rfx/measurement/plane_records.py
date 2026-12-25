@@ -32,7 +32,7 @@ def update_plane_records(records, samples, step):
     """Write each retained record from its corresponding plane sample."""
     if len(records) != len(samples):
         raise ValueError("DFT time record slots do not match plane samples")
-    return tuple(jax.lax.stop_gradient(record.at[step].set(samples[i]))
+    return tuple(record.at[step].set(samples[i])
                  if record is not None else None for i, record in enumerate(records))
 
 

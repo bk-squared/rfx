@@ -34,6 +34,7 @@ import rfx.stepping.yee as stepping_yee
 import rfx.boundaries.cpml
 import rfx.boundaries.upml
 import rfx.core.yee
+import rfx.core.small_loss
 import rfx.stepping.yee
 import rfx.lumped
 import rfx.materials.thin_conductor
@@ -281,7 +282,7 @@ def test_builder_vjp_is_finite_at_any_cotangent_scale(name):
     assert float(np.max(np.abs(g_small * 2.0 ** 100 - g_big))) <= REL_TOL * peak
 
 
-_IMPORTERS = (rfx.core.yee, rfx.stepping.yee, rfx.boundaries.cpml, rfx.boundaries.upml,
+_IMPORTERS = (rfx.core.yee, rfx.core.small_loss, rfx.boundaries.cpml, rfx.boundaries.upml,
               rfx.materials.thin_conductor, rfx.lumped,
               rfx.model.dispersive_poles)
 

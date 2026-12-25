@@ -105,7 +105,7 @@ class UniformSlabPorts(UniformPortPlan):
             physical = project(st, self.local_table(data))
             recorded_refs = references if self.record_vref else tuple(jnp.zeros_like(a) for a in references)
             samples = stack_samples(physical, self.specs, recorded_refs)
-            result = {'sparam_time_records': tuple(record.at[index].set(jax.lax.stop_gradient(sample))
+            result = {'sparam_time_records': tuple(record.at[index].set(sample)
                       for record, sample in zip(values['sparam_time_records'], samples, strict=True))}
             offsets = dict(wire=0, lumped=0)
             channel = 0
