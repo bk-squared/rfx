@@ -126,6 +126,49 @@ grid nodes including the absorber; convert a coordinate with
 `result.grid.position_to_index(position)[axis]`. `result.state` holds the
 fields at the end of the run.
 
+### Surface current on a metal sheet
+
+`rfx.sheet_current` reads the current that flows on a zero-thickness PEC sheet or
+on a PEC domain face: an antenna patch, a strip, a ground plane.
+
+```python
+import numpy as np
+import rfx
+from rfx import Box, GaussianPulse, Simulation
+
+sim = Simulation(freq_max=6e9, domain=(0.05, 0.05, 0.03), dx=1e-3, boundary="cpml")
+sim.add(Box((0.01565, 0.02065, 0.015), (0.03435, 0.02935, 0.015)), material="pec")
+sim.add_source((0.025, 0.025, 0.020), "ex",
+               waveform=GaussianPulse(f0=4e9, bandwidth=0.8), amplitude_kind="current")
+
+reader = rfx.sheet_current(sim, "geometry[0]", freqs=np.array([4e9]))   # before the run
+current = reader(sim.run(n_steps=900, compute_s_params=False))
+jx, jy = current.density                        # (n_freqs, nu, nv), per unit width
+along_x = current.current[0][0].sum(axis=-1)    # total x current at each section
+snapshot = current.at_phase(0.0)                # the real map at one phase
+```
+
+- Name the sheet by its label in `sim.realized_geometry()`, by its number in
+  `add_thin_conductor` order, or name a PEC face such as `"z_lo"`.
+- The values are sums over time, like DFT planes: A·s/m for `density` and A·s for
+  `current`. Divide by a source or port spectrum taken the same way.
+- The reader works with `run()` and `forward()`, on uniform and graded meshes. It
+  is tested on one device.
+- It refuses a resistive or surface-impedance sheet, a face with `add_wall_loss`, a
+  solid conductor, a sheet in the absorber, a pinned sheet whose metal
+  `forward(pinned_sheet_layout=...)` switched, a subgridded model and `stencil_order=4`.
+
+**How far to trust it.** On an endless sheet under a plane wave at normal
+incidence, the current is within 0.07, 0.02 and 0.005 dB of twice the incident H
+on 1, 0.5 and 0.25 mm cells.
+
+**Three things that are not errors of the reader.** The density at an outer edge of
+the metal grows as the mesh is refined, because the true current is singular there:
+compare the current summed across a section, or the density away from the edges. The current of a strip equals the
+port current only at the port: a mismatched line carries a standing wave. A ground
+plane shows only what flows inside the domain: part of the return current of a strip
+flows outside a narrow one.
+
 ### What runs where
 
 | Output | `run()` | `forward()` | Not available on |
@@ -133,6 +176,7 @@ fields at the end of the run.
 | point probes | yes | yes | — |
 | DFT planes | yes | yes | subgridded, a plane wave at `angle_deg` |
 | flux monitors | yes | yes | subgridded, a plane wave at `angle_deg` |
+| `sheet_current` | yes | yes | subgridded, `stencil_order=4`, a plane wave at `angle_deg` |
 | snapshots | yes | no | graded mesh on one device, subgridded, a plane wave at `angle_deg` |
 | final fields (`state`) | yes | no | — |
 

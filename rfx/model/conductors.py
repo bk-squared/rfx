@@ -57,49 +57,72 @@ def f0_uses_solved_span(spec):
 def f0_edge_note(spec):
     if f0_uses_solved_span(spec):
         return 'edge measured at σ 5.8e7 S/m; PEC-like regime up to 1e-2·η0 by rule, not measured between'
+    if any(rim is not None for rim in spec.rim_rows):
+        return 'conducting width from weighted sheet edges'
     return 'edge not measured'
 
 
-def _f0_solved_bounds(mask, axis, nodes, sizes, end_rows, pad_lo, pad_hi, periodic):
-    """Resistive f0 node span; no unmeasured physical edge offset.
+def _f0_solved_bounds(spec, mask, axis, nodes, sizes, periodic):
+    """Invert the transverse conducting lengths on the two outer rows.
 
-    Retain the operator's explicit end-row-weight perturbation for its width
-    control test. At the production weight 0.5 both ends stay on their nodes,
-    including graded cells and faces not coincident with a node row.
+    Each rim edge carries the interval from the midpoint of the adjacent
+    interior cell to the drawn face. A single row carries the entire interval.
+    On a periodic axis, keep the two faces in the same image as the drawing.
     """
-    from rfx.core.jax_utils import is_tracer
-    from rfx.materials.thin_conductor import END_ROW_WEIGHT
+    from rfx.mesh_edges import SolvedSheetSpan
+
     n = len(sizes)
     rows = np.flatnonzero(mask.any(axis=tuple(b for b in range(mask.ndim) if b != axis)))
-    marked = (np.zeros(n, dtype=bool) if end_rows is None or is_tracer(end_rows)
-              else np.asarray(end_rows, dtype=bool))
+    if not rows.size:
+        return None
     i0, i1 = int(rows[0]), int(rows[-1])
-    free_lo, free_hi = i0 > pad_lo, i1 < n - pad_hi - 1
+    rim = spec.rim_rows[axis]
+    period = float(nodes[n - 1] + sizes[n - 1] - nodes[0]) if periodic else 0.
     if periodic:
-        occupied = np.zeros(n, dtype=bool)
-        occupied[rows % n] = True
-        if occupied.all():
-            return 0, n, float(nodes[0]), float(nodes[n])
-        rising = np.flatnonzero(np.diff(occupied.astype(np.int8)) == 1) + 1
-        if rising.size + int(occupied[0] and not occupied[-1]) == 1:
-            i0 = int(rising[0]) if rising.size else 0
-            i1 = i0 + int(occupied.sum()) - 1
-        free_lo = free_hi = True
+        if rim is not None and np.any(rim[0]) and np.any(rim[1]):
+            i0 = int(np.flatnonzero(rim[0])[0])
+            i1 = int(np.flatnonzero(rim[1])[0])
+            if i1 < i0:
+                i1 += n
+        elif rows.size == n:
+            return SolvedSheetSpan(0, n, float(nodes[0]), float(nodes[0]) + period, False, False)
+        else:
+            gaps = np.flatnonzero(np.diff(rows) > 1)
+            if gaps.size == 1 and i0 == 0 and i1 == n - 1:
+                i0, i1 = int(rows[gaps[0] + 1]), int(rows[gaps[0]]) + n
+    lo, hi = float(nodes[i0]), float(nodes[i1 % n])
+    if i1 >= n:
+        hi += period
+    if rim is None:
+        return SolvedSheetSpan(i0, i1, lo, hi, False, False)
+    free_lo, free_hi = bool(rim[0][i0]), bool(rim[1][i1 % n])
 
-    def at(i):
-        return float(nodes[i % n]) + (i // n) * float(nodes[n] - nodes[0])
+    def below(i):
+        return float(sizes[(i - 1) % n]) if periodic or i > 0 else 0.
 
-    lo, hi = at(i0), at(i1)
-    if free_lo and marked[i0 % n]:
-        lo -= (END_ROW_WEIGHT - 0.5) * 0.5 * float(sizes[(i0 - 1) % n] + sizes[i0 % n])
-    if free_hi and marked[i1 % n]:
-        hi += (END_ROW_WEIGHT - 0.5) * 0.5 * float(sizes[(i1 - 1) % n] + sizes[i1 % n])
-    return i0, i1, lo, hi
+    def above(i):
+        return float(sizes[i % n]) if periodic or i < n - 1 else 0.
+
+    def covered(i):
+        return float(spec.row_weights[axis][i % n]) * 0.5 * (below(i) + above(i))
+
+    if i0 == i1 and free_lo and free_hi:
+        lo = float(spec.drawn[axis][0])
+        hi = lo + covered(i0)
+    else:
+        if free_lo:
+            lo -= covered(i0) - 0.5 * above(i0)
+        if free_hi:
+            hi += covered(i1) - 0.5 * below(i1)
+        if periodic and free_lo:
+            shift = round((float(spec.drawn[axis][0]) - lo) / period) * period
+            lo, hi = lo + shift, hi + shift
+    return SolvedSheetSpan(i0, i1, lo, hi, free_lo, free_hi)
 
 
 def conductor_width_axes(root, sim, mask, *, kind, sheet, node_based,
                          f0_spec, bounds, sizes, nodes, interior, wire_edges=()):
-    """One record product: PEC-like solved spans, resistive f0 nodes or DC cells.
+    """One record product: PEC-like solved spans, the conducting width of other f0 sheets, DC cells.
 
     A wire component mask indexes edge starts and its solved span includes the edge end nodes.
     """
@@ -130,20 +153,19 @@ def conductor_width_axes(root, sim, mask, *, kind, sheet, node_based,
             last_edge = int(np.where(wire_edges[a])[a].max())
             hi = float(nodes[a][max(i1, last_edge + 1)])
         comparison = free_ends = None
+        span = None
         if sheet is None and f0_spec is not None and a != int(f0_spec.normal_axis):
-            i0, i1, lo, hi = _f0_solved_bounds(
-                mask, a, nodes[a], sizes[a], f0_spec.end_rows[a],
-                int(getattr(root.grid, f"pad_{'xyz'[a]}_lo")),
-                int(getattr(root.grid, f"pad_{'xyz'[a]}_hi")), periodic)
-        if sheet is not None and a != int(sheet.normal_axis) and bounds is not None:
+            span = _f0_solved_bounds(f0_spec, mask, a, nodes[a], sizes[a], periodic)
+        elif sheet is not None and a != int(sheet.normal_axis) and bounds is not None:
             span = (sheet.solved_spans[a] if hasattr(sheet, 'solved_spans') else
                     solved_sheet_span(mask, a, nodes[a], float(bounds[0][a]),
                         float(bounds[1][a]), float(sim._domain[a]), union=union,
                         volume_edges=volume_edges, periodic=periodic, fed=fed, normal_axis=sheet.normal_axis))
-            if span is not None:
-                lo, hi = span.lo, span.hi
-                if f0_spec is not None:
-                    i0, i1 = span.i0, span.i1
+        if span is not None:
+            lo, hi = span.lo, span.hi
+            if f0_spec is not None:
+                i0, i1 = span.i0, span.i1
+            if bounds is not None and (sheet is not None or f0_spec.rim_rows[a] is not None):
                 comparison = span.comparison_bounds(bounds[0][a], bounds[1][a], sim._domain[a])
                 free_ends = (span.free_lo, span.free_hi)
         result.append(ConductorWidthAxis(i0, i1, cell_range, lo, hi, comparison, free_ends))
@@ -251,9 +273,14 @@ def coax_declared_conductors(sim, grid):
 
 def coax_metal_union(root, cells, edges):
     """Union the staged coax cells and edges with the realized root metal."""
+    from rfx.core.jax_utils import is_tracer
+
+    def union(stamp, metal):
+        return metal.astype(bool) | stamp if is_tracer(metal) else np.asarray(stamp) | np.asarray(metal)
+
     if root.pec_edges is not None:
-        edges = tuple(np.asarray(e) | np.asarray(m) for e, m in zip(edges, root.pec_edges))
-    cells = cells if root.pec_cells is None else np.asarray(root.pec_cells) | cells
+        edges = tuple(union(e, m) for e, m in zip(edges, root.pec_edges))
+    cells = cells if root.pec_cells is None else union(cells, root.pec_cells)
     return cells, edges
 
 
@@ -274,7 +301,8 @@ def coax_kernel_conductors(sim, grid, materials, cells, edges, entities, *, root
     from rfx.model.source_admission import refuse_shorted_lumped_rlc
     refuse_shorted_lumped_rlc(sim, root)
     release_declaration_caches(sim)
-    if not _traced_product(root):
+    if not _traced_product(root) and not (
+            hasattr(grid, "is_traced") and any(grid.is_traced(a) for a in "xyz")):
         from rfx.model.coax import stamp_check_findings
         ctx = None
         try:
@@ -830,6 +858,8 @@ def preview_port_stages(sim, conductors):
             else:
                 conductors = lumped_port_stage(conductors, port, label)
     if sim._msl_ports:
+        from rfx.model.line_port_mesh import line_port_layout_grid
+        grid = line_port_layout_grid(sim, grid, feature="MSL")
         from rfx.sources.msl_port import (
             msl_port_from_entry, _msl_yz_cells, msl_normal_component)
         for i, entry in enumerate(sim._msl_ports):
@@ -842,7 +872,9 @@ def preview_port_stages(sim, conductors):
                     span = msl_cross_section_span(grid, port)
                     centre = msl_cell(entry.direction, span["i_feed"], span["w_centre"],
                                       (span["n_lo"] + span["n_hi"]) // 2)
-                    eps = entry.eps_r_sub if entry.eps_r_sub is not None else float(conductors.materials.eps_r[centre])
+                    from rfx.model.msl_mesh import msl_fixture_permittivity
+                    eps = (entry.eps_r_sub if entry.eps_r_sub is not None else
+                           msl_fixture_permittivity(sim, conductors.materials.eps_r, centre))
                     support = compute_msl_mode_profile(grid, port, eps)["cell_indices"]
                 conductors = clear_conductor_edges(conductors, _msl_yz_cells(grid, port),
                     component=msl_normal_component(port), entity_id=label, port_kind="microstrip", released_edges=support)
@@ -879,6 +911,8 @@ def port_fed_nodes(sim, conductors):
             edges.extend((component, edge) for entity, kind, component, edge, _
                          in staged._released_port_details if entity == label and kind == 'lumped')
     if getattr(sim, '_msl_ports', ()):
+        from rfx.model.line_port_mesh import line_port_layout_grid
+        grid = line_port_layout_grid(sim, grid, feature="MSL")
         from rfx.sources.msl_port import msl_port_from_entry, _msl_yz_cells, msl_normal_component
         for entry in sim._msl_ports:
             port = msl_port_from_entry(entry)
@@ -1154,10 +1188,10 @@ def refuse_layout_metal_consumers(layout, sim, grid):
         index, sheet, _ = layout[0]
         raise RfxRefusal(
             f"pinned_sheet_layout sheet {index} ({sheet.name!r}): the TF/SF invariance "
-            "admission reads the static metal, so it cannot judge a switched sheet, and an "
-            "open plane wave on the graded mesh admits no finite scatterer, drawn or switched; "
-            "excite the switched layout with a port, or draw each layout and run it on the "
-            "uniform mesh (closed_box=True)")
+            "admission reads the static metal, so it cannot judge a switched sheet; excite the "
+            "switched layout with a port, or draw each layout and run it without "
+            "pinned_sheet_layout: an array with y and z periodic, a finite scatterer on the "
+            "uniform mesh with closed_box=True")
     from rfx.sources.msl_port import msl_cross_section_span, msl_port_from_entry
     spans = [msl_cross_section_span(grid, msl_port_from_entry(port))
              for port in sim._msl_ports]

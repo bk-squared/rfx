@@ -48,9 +48,9 @@ def _setup(monkeypatch, widths, branch='ordinary', probes=((2, 2, 2, 'ez'), (3, 
     elif branch == 'anisotropic':
         options['aniso_eps'] = tuple(jnp.full(grid.shape, value) for value in (1.5, 2., 2.5))
 
-    def capture(ctx):
+    def capture(ctx, **options):
         contexts.append(ctx)
-        return make_step(ctx)
+        return make_step(ctx, **options)
 
     with monkeypatch.context() as patch:
         patch.setattr(graded, 'make_graded_step', capture)

@@ -25,15 +25,45 @@ def refuse_traced_materials(materials):
             raise RfxUnsupported(f'add_coaxial_port(): traced material {name} is unsupported, including material assembly under jax.jit; use concrete material inputs')
 
 
-def refuse_bore_materials(sim, root, materials, bore, edge_bore):
+def refuse_traced_materials_off_the_mesh(materials):
+    """On a traced mesh eps_r, sigma and mu_r follow the cells; every other field must be concrete."""
+    refuse_traced_materials(materials._replace(eps_r=None, sigma=None, mu_r=None))
+
+
+def _drawn_cells(shape, grid):
+    """The cells a drawn volume fills, by the cell centres the assembly reads."""
+    import jax
+    from rfx.geometry.rasterize_grid import (
+        centres_from_nonuniform_grid, centres_from_uniform_grid,
+        coords_from_nonuniform_grid, coords_from_uniform_grid, _material_cell_mask,
+    )
+    graded = hasattr(grid, 'dx_arr')
+    with jax.ensure_compile_time_eval():
+        coords = (coords_from_nonuniform_grid if graded else coords_from_uniform_grid)(grid)
+        centres = (centres_from_nonuniform_grid if graded else centres_from_uniform_grid)(grid)
+        return np.asarray(_material_cell_mask(shape, coords, centres, grid=grid, refuse_empty=False), dtype=bool)
+
+
+def refuse_bore_materials(sim, root, materials, bore, edge_bore, layout_grid=None):
+    """``layout_grid`` holds the host widths the feed is placed on; the bore's cells are the same on it."""
+    import jax
     from rfx.core.yee import lumped_components
     from rfx.core.jax_utils import is_tracer
     from rfx._internal._grid_metric import field_index
     from rfx.model.design_admission import sheet_edges
-    refuse_traced_materials(materials)
+    from rfx._traced_check import traced_check
+    on_traced_mesh = layout_grid is not None and hasattr(root.grid, 'is_traced') and any(
+        root.grid.is_traced(a) for a in 'xyz')
+    (refuse_traced_materials_off_the_mesh if on_traced_mesh else refuse_traced_materials)(materials)
+    grid = root.grid if layout_grid is None else layout_grid
+    if layout_grid is not None and any(
+            is_tracer(part) for sheet in root.sheet_impedance for part in jax.tree_util.tree_leaves(vars(sheet))):
+        raise RfxUnsupported('add_coaxial_port(): a surface_impedance_f0 sheet on a traced mesh is unsupported; use concrete cell widths or a PEC sheet')
     for entry in sim._geometry:
         material = sim._resolve_material(entry.material_name)
-        if (material.debye_poles or material.lorentz_poles or material.chi3) and np.any(np.asarray(entry.shape.mask(root.grid)) & bore):
+        if on_traced_mesh and any(is_tracer(getattr(material, name)) for name in ('eps_r', 'sigma', 'mu_r')):
+            raise RfxUnsupported(f"add_coaxial_port(): traced material '{entry.material_name}' is unsupported; use concrete material inputs")
+        if (material.debye_poles or material.lorentz_poles or material.chi3) and np.any(_drawn_cells(entry.shape, grid) & bore):
             drude = [not is_tracer(p.omega_0) and float(p.omega_0) == 0.
                      for p in material.lorentz_poles or ()]
             kinds = [(material.debye_poles, 'a Debye pole'),
@@ -42,10 +72,14 @@ def refuse_bore_materials(sim, root, materials, bore, edge_bore):
                      (material.chi3, 'a Kerr χ³ material (chi3 != 0)')]
             words = ', '.join(word for present, word in kinds if present)
             raise RfxUnsupported(f"add_coaxial_port(): dispersive or Kerr material inside the bore: material '{entry.material_name}' has {words}")
-    magnetic = np.asarray(materials.mu_r)
-    hits = (magnetic != 1) & bore
-    if np.any(hits):
-        raise RfxUnsupported(f'add_coaxial_port(): mu_r != 1 inside the bore ({np.count_nonzero(hits)} cells, values {np.unique(magnetic[hits]).tolist()})')
+
+    def check_magnetic(mu_r):
+        magnetic = np.asarray(mu_r)
+        hits = (magnetic != 1) & bore
+        if np.any(hits):
+            raise RfxUnsupported(f'add_coaxial_port(): mu_r != 1 inside the bore ({np.count_nonzero(hits)} cells, values {np.unique(magnetic[hits]).tolist()})')
+
+    traced_check('add_coaxial_port()', 'mu_r inside the bore', check_magnetic, materials.mu_r)
     for i, part in enumerate(lumped_components(materials.sigma_film)):
         if part is not None and np.any((np.asarray(part) != 0) & edge_bore[i]):
             raise RfxUnsupported(f'add_coaxial_port(): sigma_film component {i} inside the bore')
@@ -53,7 +87,7 @@ def refuse_bore_materials(sim, root, materials, bore, edge_bore):
         if len(edges) and np.any(edge_bore['xyz'.index(component[-1])][tuple(edges.T)]):
             raise RfxUnsupported(f'add_coaxial_port(): surface_impedance_f0 sheet {index} intersects the bore or reference aperture ({component})')
     for index, spec in enumerate(sim._lumped_rlc):
-        edge = field_index(root.grid, spec.position, spec.component)
+        edge = field_index(grid, spec.position, spec.component)
         if edge_bore['xyz'.index(spec.component[-1])][edge]:
             raise RfxUnsupported(f'add_coaxial_port(): lumped RLC stamp {index} inside the bore at {edge}')
 

@@ -117,6 +117,61 @@ so `until_decay` runs to `decay_max_steps`; the graded-mesh `run()` refuses
 convergence study, give the same physical record length on every mesh: the same `num_periods`, or an
 `n_steps` scaled to each mesh's time step.
 
+### Save a long run and continue it later
+
+A run of many hours can be stopped by a time limit or a restart of the
+computer. `rfx.resumable` solves a fixed number of steps in intervals and saves
+each one to a folder. Start the same script again and it continues after the
+last saved interval:
+
+```python
+from pathlib import Path
+
+import rfx.resumable as rs
+from rfx import Box, GaussianPulse, Simulation
+
+sim = Simulation(freq_max=5e9, domain=(0.06, 0.04, 0.03), dx=2e-3, boundary="cpml", cpml_layers=16)
+sim.add_material("slab", eps_r=4.0, sigma=0.01)
+sim.add(Box((0.02, 0.0, 0.0), (0.04, 0.04, 0.01)), material="slab")
+sim.add_source((0.01, 0.02, 0.02), "ez", waveform=GaussianPulse(f0=3e9, bandwidth=0.8), amplitude_kind="current")
+sim.add_probe((0.05, 0.02, 0.02), "ez")
+
+STEPS, INTERVAL, FOLDER = 6_000, 1_000, Path("run_a")
+
+job = rs.prepare(sim, entry="run", total_steps=STEPS)
+if (FOLDER / "manifest.json").exists():
+    state = rs.load_segment(FOLDER, job).continuation
+else:
+    state = rs.initialize(job)
+while state.step < STEPS:
+    state, chunk = rs.advance(job, None, state, INTERVAL)
+    rs.save_segment(FOLDER, job, state, chunk)
+    print("saved up to step", state.step, flush=True)
+result = rs.finalize(job, state, FOLDER).result
+print(result.time_series.shape)
+```
+
+The result is the ordinary one: on the CPU it equals `sim.run(n_steps=STEPS)`
+bit for bit. In a new process the script above was killed after step 3000 and
+started again, and its probe record was equal to the record of one
+uninterrupted run.
+
+- `prepare` takes `entry="run"` or `entry="forward"` and the same options as
+  that call. For `forward()`, put the arrays you override in `parameters`.
+- Every interval of the history is kept. `save_segment(...,
+  keep_latest_carry=True)` keeps the restart state of the last interval only.
+- Forward-mode derivatives (`jax.jvp`) continue across saved intervals.
+  `jax.grad` through them is refused.
+- Continue on the same kind of computer: another CPU model, another version of
+  rfx, JAX or NumPy, or a changed model is refused by name.
+
+It covers the CPU, one device, a uniform mesh or one graded along z, PEC or
+CPML on all faces, point sources and lumped or wire ports along z. `prepare`
+refuses everything else before the first step, waveguide and coaxial ports and
+GPUs included. The
+[support matrix](https://github.com/bk-squared/rfx/blob/main/docs/guides/support_matrix.md)
+has the full list.
+
 ### Precision
 
 `Simulation(precision=...)` takes `"float32"` (the default), `"mixed"` (fields

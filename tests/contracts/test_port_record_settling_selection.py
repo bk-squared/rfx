@@ -83,6 +83,7 @@ def _lumped_then_wire(graded):
     (True, None, set()),
 ], ids=['uniform-lumped-S', 'graded-both-S', 'graded-no-S-records-only'])
 def test_real_forward_scores_exactly_the_records_behind_its_s(monkeypatch, graded, freqs, read_kinds):
+    """Graded S comes from one solve per port, so there the main solve's own records are skipped."""
     import warnings
     import rfx.sparams._tail_witness as witness
     seen, score = [], witness.port_record_witness
@@ -96,7 +97,11 @@ def test_real_forward_scores_exactly_the_records_behind_its_s(monkeypatch, grade
     assert (result.s_params is not None) == bool(read_kinds) and {r.kind for r in records} == {'lumped', 'wire'}
     expected = {r.id for r in records if r.kind in read_kinds}
     assert {r.id for r in seen} == expected
-    assert {s['id'] for s in result.settling_witness['skipped_port_records']} == {r.id for r in records} - expected
+    judged, per_port = result.settling_witness, graded and bool(read_kinds)
+    assert [set(d['scored_port_record_ids']) for d in judged.get('per_drive', ())] == [expected] * 2 * per_port
+    main_read = set() if per_port else expected
+    assert set(judged['scored_port_record_ids']) == main_read
+    assert {s['id'] for s in judged['skipped_port_records']} == {r.id for r in records} - main_read
 
 
 def test_port_and_probe_transit_use_their_own_positions(monkeypatch):

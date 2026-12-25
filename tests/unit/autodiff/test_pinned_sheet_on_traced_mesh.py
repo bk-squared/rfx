@@ -198,6 +198,7 @@ def test_drawn_sheet_matches_pinned_bitwise(kind, joint):
 
 
 def test_T3_traced_sheet_spec_equals_concrete_nominal():
+    """The pinned PEC edges stay on the nominal nodes as f0 weights follow the live mesh."""
     from rfx.geometry.rasterize_grid import (
         cell_sizes_from_nonuniform_grid, coords_from_nonuniform_grid, sheet_spec_from_shape)
     _assert_nominal_differs_from_fallback(True)
@@ -223,8 +224,8 @@ def test_T3_traced_sheet_spec_equals_concrete_nominal():
         assert np.asarray(concrete.footprint).dtype == np.asarray(traced.footprint).dtype
         assert np.asarray(concrete.footprint).tobytes() == np.asarray(traced.footprint).tobytes()
         assert concrete.drawn == traced.drawn
-        for a, b in zip(concrete.end_rows, traced.end_rows, strict=True):
-            np.testing.assert_array_equal(a, b)
+        np.testing.assert_array_equal(concrete.edge_u, traced.edge_u)
+        np.testing.assert_array_equal(concrete.edge_v, traced.edge_v)
 
 
 def test_T4_drawn_sheet_refuses_traced_normal():

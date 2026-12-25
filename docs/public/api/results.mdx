@@ -81,6 +81,15 @@ box. The same function accepts `run()` and `forward()` results; differentiate
 Requested frequencies must be stored NTFF bins. The response reports the
 realized incidence vectors and cross-polar residual.
 
+`slab_coefficients(sample, reference, transmitted=..., reflected=..., faces=(x0, x1))`
+returns the complex insertion `transmission` and the `reflection` at the front
+face of a slab under normal incidence, from a run with the slab and a run
+without it, both on one mesh, which may be graded along the wave. With
+`subpixel_smoothing=True`, keep the cells on the two sides of each face equal: across
+unequal ones the error falls at first order only. `transmitted` and `reflected` name DFT planes
+of the incident E component, one behind the slab and one before it, and `faces`
+holds the coordinates of its two faces. It accepts `run()` and `forward()` results.
+
 ## `Result`
 
 `run()` returns a `Result` (a named tuple).
@@ -103,12 +112,44 @@ is a separately normalized visualization, not the stored probe value.
 | `ringdown` | ring-down completion, when `run(ringdown=...)` was used |
 | `dft_planes` | `{name: DFTPlaneProbe}` |
 | `flux_monitors` | `{name: FluxMonitor}` |
-| `ntff_data`, `ntff_box` | far-field accumulation and its box |
+| `ntff_data`, `ntff_box` | far-field accumulation and its box for the declared excitations |
+| `drive_fields` | completed NTFF faces and incident waves in S column order for lumped and wire port scans, empty without a box or port S |
 | `waveguide_ports`, `waveguide_sparams`, `waveguide_port_flux` | per-port waveguide data from `run()`; for the full matrix use `compute_waveguide_s_matrix()` |
 | `snapshots`, `snapshot_axes` | `{component: frames}` and their coordinates and times |
 | `grid` | the grid the run used |
 | `freq_range` | the analysis range used by `find_resonances()` |
 | `state` | final field state, for inspection or `save_state` |
+
+### Far field of each feed
+
+With a registered box, `run(compute_s_params=True)` retains the tangential
+fields from each isolated lumped or wire port drive. Leave every load in
+place. For a port with `excite=False`, the main record still treats it as
+a load. The scan drives it for its own column. For example, after registering
+a box and ports, use the same frequencies for the box and S.
+
+```python
+from rfx.measurement.drive_fields import normalized_far_fields
+
+result = sim.run(n_steps=steps, compute_s_params=True, s_param_freqs=freqs)
+patterns = normalized_far_fields(result.drive_fields, result.grid, theta, phi)
+for drive, pattern in zip(result.drive_fields, patterns):
+    print(drive.port_id, drive.column, drive.n_steps, pattern.E_theta)
+```
+
+`drive.column` is zero-based. On graded meshes the matrix lists wires
+before lumped ports. `port_id` uses the declaration index. Use
+`compute_far_field(drive.ntff_data, drive.ntff_box, result.grid, theta, phi)`
+for the raw drive. The host helper above gives complex fields per unit
+incident power wave, in V/√W with the distance factor omitted. It matches
+box bins to unique realized S frequencies and uses the full incident matrix
+for coupled wire reference planes. Missing or ambiguous bins, zero incident
+waves at whole gaps or a singular plane basis prevent normalization.
+The raw faces remain available. Check settling and source strength separately.
+
+Each additional surface stores eight complex values per frequency per
+cell summed over the three distinct face orientations. Compensation buffers
+are omitted. These records cannot resume a run. No extra field solve is used.
 
 Helpers on `Result`:
 

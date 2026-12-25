@@ -247,9 +247,13 @@ bound, and `until_identified=True` is refused with it
 `forward()` runs the same physics with only the outputs a loss function needs,
 so it can sit inside `jax.grad`, `jax.value_and_grad` or `jax.jit`. It
 returns a `ForwardResult` with `time_series`, `s_params`/`freqs` (with `port_s11_freqs=`,
-the lumped/wire S-matrix of shape (ports, ports, frequencies), with the driven
-port's column filled and the others NaN), `ntff_data`, `dft_planes`, `grid`
-and `dt`.
+the lumped/wire S-matrix of shape (ports, ports, frequencies)), `ntff_data`,
+`dft_planes`, `grid` and `dt`. On a graded mesh, an explicit multi-port
+request without ringdown drives each port separately, including those with
+`excite=False`. Both matrix axes list wire ports first, then lumped ports,
+in declaration order within each family. The main record keeps the original
+drive flags. Uniform forward fills the driven column and leaves the other
+columns NaN.
 
 ```text
 forward(*, eps_override=None, sigma_override=None, mu_r_override=None,
@@ -400,8 +404,9 @@ results); `conductor_mask`.
 
 ## Limits
 
-- A graded mesh accepts fewer features than a uniform one. Coaxial ports,
-  UPML and Floquet ports require a uniform mesh and one device. See [Support](/rfx/support/).
+- A graded mesh accepts fewer features than a uniform one. UPML and Floquet
+  ports require a uniform mesh and one device. A coaxial port requires one device
+  and uniform cells throughout its feed. See [Support](/rfx/support/).
 - `add_refinement` is refused by default (`validation="production"`); with
   `validation="research"` only `run()` on a uniform mesh accepts it, with a
   warning. `forward()`, `optimize()` and `topology_optimize()` refuse a refined

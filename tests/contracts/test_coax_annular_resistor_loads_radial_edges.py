@@ -12,6 +12,7 @@ import jax.numpy as jnp
 import numpy as np
 import pytest
 
+from rfx.boundaries.pec import realized_pec_edge_masks
 from rfx.core.yee import (
     cell_owned_component_materials,
     component_e_materials,
@@ -47,10 +48,15 @@ def test_annular_resistor_loads_only_ex_and_ey_on_its_node_plane(reader, host_ep
 
     x = (np.arange(grid.nx) - grid.pad_x_lo) * grid.dx - center[0]
     y = (np.arange(grid.ny) - grid.pad_y_lo) * grid.dx - center[1]
-    radius = np.hypot(x[:, None], y[None, :])
-    annulus = ((radius >= SMA_PIN_RADIUS) & (radius <= shell_inner)
-               & ~np.asarray(pec)[:, :, z])
-    assert annulus.any()
+    half = 0.5 * grid.dx
+    shorted = realized_pec_edge_masks(np.asarray(pec))
+    annulus = [
+        (np.hypot(x[:, None] + dx, y[None, :] + dy) <= shell_inner)
+        & ~np.asarray(dead)[:, :, z]
+        for dead, dx, dy in zip(shorted, (half, 0.0), (0.0, half))]
+    middle = np.hypot(x[:, None] + half, y[None, :])
+    assert (middle[annulus[0]] > SMA_PIN_RADIUS - half).all()
+    assert annulus[0].any() and np.array_equal(annulus[0], annulus[1].T)
     assert shell_inner == SMA_OUTER_RADIUS
     sigma_load = np.log(2.055e-3 / 0.635e-3) / (
         2 * np.pi * 0.4e-3 * resistance)
@@ -63,13 +69,13 @@ def test_annular_resistor_loads_only_ex_and_ey_on_its_node_plane(reader, host_ep
         actual = np.asarray(after[axis])
         own = np.zeros(grid.shape, dtype=bool)
         if axis < 2:
-            own[:, :, z] = annulus
+            own[:, :, z] = annulus[axis]
             np.testing.assert_allclose(actual[own], sigma_load, rtol=1e-6)
         assert actual[~own].tobytes() == original[~own].tobytes()
         for plane in (z - 1, z + 1):
             assert actual[:, :, plane].tobytes() == original[:, :, plane].tobytes()
     own = np.zeros(grid.shape, dtype=bool)
-    own[:, :, z] = annulus
+    own[:, :, z] = annulus[0] | annulus[1]
     expected_eps = np.asarray(base.eps_r)
     actual_eps = np.asarray(loaded.eps_r)
     print(f"host_eps={host_eps:g}; loaded_eps={np.unique(actual_eps[own])}; "

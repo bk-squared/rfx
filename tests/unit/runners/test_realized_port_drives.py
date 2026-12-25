@@ -568,9 +568,10 @@ def _o2_measure_impl(operator, branch, entry, change, mixed_section, seen):
         return value
 
     def sheet(sigma_sheet, materials, dt):
+        """Read the weighted Ez operands, including edges along the drawn rim."""
         result = original_sheet(sigma_sheet, materials, dt)
-        seen['sheet_a'] = np.asarray(result[0] if isinstance(result, tuple) else result.a)
-        seen['sheet_sigma'] = np.asarray(sigma_sheet)
+        seen['sheet_a'] = np.asarray(result[0][2])
+        seen['sheet_sigma'] = np.asarray(sigma_sheet[2])
         return result
 
     def invariants(ctx, **kwargs):
@@ -621,9 +622,6 @@ def _o2_measure_impl(operator, branch, entry, change, mixed_section, seen):
         eps, sigma = _o2_operands(materials, branch, axis)
         if operator == 'sheet':
             eligible = np.asarray(seen['ctx'].sheet_impedance.mask_ez).copy()
-            end = seen['ctx'].sheet_impedance.end_ez
-            if end is not None:
-                eligible &= ~np.asarray(end)
         elif operator == 'kerr':
             eligible = seen['chi3'] != 0
         else:

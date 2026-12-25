@@ -106,6 +106,68 @@ T = slab_trans_flux / ref_trans_flux      # transmittance
 R = -scat_refl_flux / ref_trans_flux      # reflectance (sign: reflection is −x)
 ```
 
+## Complex T and R (insertion phase)
+
+A radome or a lens needs the phase the slab adds, not only the power. Put a DFT
+plane of the incident E component at the two monitor positions of both runs, and
+give the two results to `slab_coefficients`:
+
+```python
+import rfx
+
+# in build_sim, beside the flux monitors
+for name, x in (("before", refl_x), ("behind", trans_x)):
+    sim.add_dft_plane_probe(axis="x", coordinate=x, component="ez",
+                            freqs=freqs_rt, name=name)
+
+# after the two runs
+c = rfx.slab_coefficients(res_slab, res_ref, reflected="before",
+                          transmitted="behind", faces=(slab_x_lo, slab_x_hi))
+insertion_phase_delay = -np.unwrap(np.angle(c.transmission))   # radians
+```
+
+- `c.transmission` is the field behind the slab over the field at the same place
+  without it. For the coefficient from face to face, multiply it by
+  exp(−j k0 d), with d the slab's thickness. The time convention is e^{+jωt}.
+- `np.unwrap` joins the frequencies, but the whole curve is known only up to a
+  multiple of 2π. When (n − 1) k0 d is more than about π, add the turns that bring
+  the curve closest to it.
+- `c.reflection` refers to the face that the wave meets first.
+- Both are averages over the plane: the zeroth diffraction order of a periodic
+  panel. Record the whole plane, not a crop.
+- Normal incidence with air on both sides, on a uniform mesh or on one graded along the
+  wave with y and z declared periodic. With `subpixel_smoothing=True`, start the grading at
+  least one cell away from each face: a face between unequal cells converges at first order
+  only. The function reads
+  the reference run and refuses it unless it is one plane wave travelling from the
+  first plane to the second. A returning wave below about 2 % of the incident one
+  passes. It refuses a mesh graded across the wave, a plane inside the slab, and two planes close to
+  a multiple of half a wavelength apart at every frequency asked, because they cannot
+  show a returning wave. For a single frequency, a quarter wavelength more or less
+  between the planes settles that.
+- It accepts results of `run()` and of `forward()`. Through
+  `forward(eps_override=...)` both coefficients are differentiable with respect
+  to the slab's permittivity.
+
+Measured on a lossy slab (εr 2.2, 1e-3 S/m, 10 mm thick, both faces on nodes,
+7.4 to 14 GHz) against its complex Airy solution. Largest error over the band:
+
+| Cell | Cells per wavelength in the slab at 14 GHz | T | R | Insertion phase | Group delay |
+|---|---|---|---|---|---|
+| 1 mm | 14 | 0.018 | 0.012 | 1.1° | 1.8 % |
+| 0.5 mm | 29 | 0.0043 | 0.0029 | 0.26° | 0.44 % |
+| 0.25 mm | 58 | 0.0010 | 0.0007 | 0.06° | 0.11 % |
+
+The error falls four times per halving of the cell. How many cells the group delay
+needs depends on the slab: a thicker one, or one with a higher εr, needs more than
+this one. Halve the cell once and compare before you rely on it.
+
+Put both faces on nodes, or run with `subpixel_smoothing=True`. Without it a face
+between two nodes is solved on a node. The same slab moved by 0.1 mm kept the right
+magnitudes, but the phase of R was up to 3.3° off on all three meshes: a finer cell
+does not help until it puts the faces on nodes. With smoothing its largest errors
+were 0.018, 0.0043 and 0.0011 for T, and 0.012, 0.0026 and 0.0007 for R.
+
 ## Critical details
 
 ### (a) Field-level subtraction is required

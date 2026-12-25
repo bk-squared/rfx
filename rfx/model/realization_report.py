@@ -72,8 +72,8 @@ def _integrals(sim, root, table, smoothing, conformal=None):
 
 
 def preview_coax_port(sim, root, lane):
-    """Assemble uniform diagnostic ports without publishing calculator caches."""
-    if sim._coaxial_ports and lane in ('run_uniform', 'fwd_uniform'):
+    """Assemble diagnostic ports without publishing calculator caches."""
+    if sim._coaxial_ports and lane in ('run_uniform', 'fwd_uniform', 'run_nonuniform', 'fwd_nonuniform', 'nonuniform'):
         import copy
         from rfx.model.coax_port import assemble_coax_port
         from rfx.sources.port_drive import PortSourceQueue

@@ -38,6 +38,7 @@ import jax
 import jax.numpy as jnp
 import numpy as np
 
+from rfx._internal._periodic import seamless, seamless_pairs
 from rfx.grid import Grid
 from rfx.geometry.csg import Shape
 from rfx.geometry._smoothing_contact import ContactGrid
@@ -1464,6 +1465,7 @@ def compute_smoothed_eps_nonuniform(
     coords = coords_from_nonuniform_grid(nu_grid)
     centres = centres_from_nonuniform_grid(nu_grid, coords)
     cell_sizes = cell_sizes_from_nonuniform_grid(nu_grid)
+    shapes = seamless_pairs(nu_grid, shapes)
 
     masks = {}
     for shape, _ in shapes:
@@ -1548,6 +1550,7 @@ def compute_smoothed_eps(
     from rfx.geometry.rasterize_grid import coords_from_uniform_grid
 
     coords = coords_from_uniform_grid(grid)
+    shapes = seamless_pairs(grid, shapes)
     masks = _fallback_masks([s for s, _ in shapes], lambda s: _material_fallback_mask(s, grid))
     host = _host_path(*coords[:3], grid.dx, background_eps,
                       *(e for _, e in shapes),
@@ -1671,11 +1674,10 @@ def compute_inv_eps_tensor_diag(
         shape ``grid.shape``, dtype ``float32``. Feed directly into
         ``update_e_aniso_inv`` (Stage 2 Step 2).
     """
-    if dielectric_shapes is None:
-        dielectric_shapes = []
     from rfx.geometry.rasterize_grid import coords_from_uniform_grid
     from rfx.model.wire_mask import is_filament
-    pec_shapes = [s for s in pec_shapes or () if not is_filament(s)]
+    pec_shapes = seamless(grid, [s for s in pec_shapes or () if not is_filament(s)])
+    dielectric_shapes = seamless_pairs(grid, dielectric_shapes or [])
 
     coords = coords_from_uniform_grid(grid)
     diel_masks = _fallback_masks([s for s, _ in dielectric_shapes], lambda s: _material_fallback_mask(s, grid))

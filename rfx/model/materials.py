@@ -19,7 +19,7 @@ from rfx.model.tensor_operands import TensorOperands
 from rfx.core.jax_utils import is_tracer
 from rfx.core.yee import (
     MaterialArrays, add_film, add_lumped_eps, cell_owned_component_materials,
-    component_h_materials, edge_averaged_materials, edge_mean_components,
+    component_h_materials, edge_averaged_materials, edge_mean_components, entered_permeability,
     lumped_components, permittivity_without_lumped, volume_cells, CellComponents,
 )
 from rfx.geometry.csg import Box, _grid_coords
@@ -31,7 +31,7 @@ from rfx.geometry.rasterize_grid import (
     centres_from_nonuniform_grid, centres_from_uniform_grid,
     classify_pec_entry, coords_from_nonuniform_grid, extend_cpml_pad_materials,
     fine_high_walls, unpadded_high_walls,
-    refuse_vaporized_sheets, sheet_end_rows, sheet_footprint_traced, sheet_spec_from_shape,
+    refuse_vaporized_sheets, sheet_footprint_traced, sheet_spec_from_shape,
 )
 from rfx.geometry.smoothing import continued_conductor_shape
 from rfx.materials.debye import DebyePole
@@ -1168,7 +1168,7 @@ def electric_materials_traced(materials):
 
 def volume_eps_mu(materials):
     """Cell eps_r * mu_r of the volume medium (a lumped capacitor stamp is not a medium)."""
-    eps = permittivity_without_lumped(materials)
+    eps, mu = permittivity_without_lumped(materials), entered_permeability(materials)
     if isinstance(eps, CellComponents):
-        return jnp.maximum(jnp.maximum(eps.x, eps.y), eps.z) * materials.mu_r
-    return eps * materials.mu_r
+        return jnp.maximum(jnp.maximum(eps.x, eps.y), eps.z) * mu
+    return eps * mu

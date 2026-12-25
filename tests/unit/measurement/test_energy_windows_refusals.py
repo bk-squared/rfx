@@ -90,11 +90,11 @@ def test_loss_continues_into_pad():
         sim.add_energy_windows("a", WINDOW, ("a",)).run(n_steps=2, skip_preflight=True)
 
 
-@pytest.mark.parametrize("loss", [(), (LABEL,)])
-def test_sheet_impedance(loss):
-    sim = scene().add_thin_conductor(FILM, surface_impedance_f0=5e9)
-    with pytest.raises(ValueError, match="surface_impedance_f0"):
-        sim.add_energy_windows("a", WINDOW, loss).forward(n_steps=2, skip_preflight=True)
+def test_impedance_sheet_continues_into_pad():
+    through = Box((.006, 0., .001), (.006, .008, .005))
+    sim = scene("cpml").add_thin_conductor(through, sigma_bulk=.08, surface_impedance_f0=5e9)
+    with pytest.raises(ValueError, match="absorber pad"):
+        sim.add_energy_windows("a", WINDOW, (LABEL,)).forward(n_steps=2, skip_preflight=True)
 
 
 @pytest.mark.parametrize("entry, options, reason", [

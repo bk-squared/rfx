@@ -171,6 +171,10 @@ NOT_A_TRACED_EPS_COEFFICIENT = {
     ("rfx/subgridding/sbp_sat_2d.py", "_update_ez_interior_2d"): _VACUUM,
     ("rfx/subgridding/sbp_sat_2d.py", "compute_energy_2d"): _ENERGY,
     ("rfx/subgridding/sbp_sat_3d.py", "compute_energy_3d"): _ENERGY,
+    ("rfx/measurement/energy_loss.py", "sheet_storage"):
+        "the stored energy read out of A and B; EPS_0 only scales the result",
+    ("rfx/preflight/film_edge_loss.py", "_judge"):
+        "the loss estimate of a film's stepped edge, a warning text on the host",
 }
 
 ALLOWLIST_CEILING = 52
