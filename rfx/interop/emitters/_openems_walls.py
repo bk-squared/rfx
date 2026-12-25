@@ -12,6 +12,7 @@ import math
 from dataclasses import replace
 from typing import Any
 
+from rfx.boundaries.wall_ports import drive_beside_a_port_wall
 from rfx.interop._errors import _refuse
 from rfx.interop.emitters._openems_mesh import LINE_TOL_REL
 
@@ -44,10 +45,6 @@ def _geometry(item: Any, axis: int, side: int, wall: tuple[float, float, float],
     half = abs(first - face)
     name = f"{_AXES[axis]}-{'hi' if side else 'lo'}"
     if item.kind == "cylinder" and item.start_mm[axis] == item.stop_mm[axis]:
-        if item.is_metal and abs(depth[0]) <= tol and item.radius_mm < half - tol:
-            raise _refuse(f"geometry[{item.index}] on the magnetic wall {name}",
-                          "the metal is thinner than half a cell there, and openEMS has no mesh line "
-                          "on the wall that could carry it. Model both halves of the structure")
         return item
     if item.is_metal and max(depth) >= -tol and min(depth) <= tol and max(depth) < half - tol:
         raise _refuse(f"geometry[{item.index}] on the magnetic wall {name}",
@@ -61,17 +58,21 @@ def _geometry(item: Any, axis: int, side: int, wall: tuple[float, float, float],
     return item
 
 
-def _port(port: Any, axis: int, side: int, wall: tuple[float, float, float], tol: float) -> tuple[Any, int]:
+def half_strip(label: str, wall: str) -> Exception:
+    return _refuse(f"{label} on the magnetic wall {wall}",
+                   "openEMS's MSLPort integrates over the whole strip, and no exported half of a "
+                   "strip has been checked. Model both halves of the line")
+
+
+def _port(port: Any, axis: int, side: int, wall: tuple[float, float, float], tol: float) -> Any:
     face, first, _ = wall
     inward = -1. if side else 1.
     depth = [inward * (corner[axis] - face) for corner in (port.start_mm, port.stop_mm)]
     if min(depth) > tol:
-        return port, 1
+        return port
     name = f"{_AXES[axis]}-{'hi' if side else 'lo'}"
     if port.family == "msl":
-        raise _refuse(f"{port.label} on the magnetic wall {name}",
-                      "openEMS's MSLPort integrates over the whole strip, and no exported half of a "
-                      "strip has been checked. Model both halves of the line")
+        raise half_strip(port.label, name)
     if port.exc_dir == axis:
         raise _refuse(f"{port.label} on the magnetic wall {name}",
                       "the port drives the field normal to the wall, which is zero on it. "
@@ -79,14 +80,14 @@ def _port(port: Any, axis: int, side: int, wall: tuple[float, float, float], tol
     corners = [list(port.start_mm), list(port.stop_mm)]
     corners[0][axis] = corners[1][axis] = first
     return replace(port, impedance=2 * port.impedance,
-                   start_mm=tuple(corners[0]), stop_mm=tuple(corners[1])), 2
+                   start_mm=tuple(corners[0]), stop_mm=tuple(corners[1]))
 
 
 def _smallest_step(lines: dict[str, tuple[float, ...]]) -> float:
     return 1 / math.sqrt(sum(1 / min(b - a for a, b in zip(line, line[1:])) ** 2 for line in lines.values()))
 
 
-def magnetic_walls(lines, strings, geometry, ports):
+def magnetic_walls(sim, lines, strings, geometry, ports):
     """Return the mesh, geometry and ports with every magnetic wall on its rfx face.
 
     The fourth value is the factor by which the smaller cells shorten the time
@@ -96,29 +97,27 @@ def magnetic_walls(lines, strings, geometry, ports):
              for axis in _AXES}
     if not any(sides.values()):
         return lines, geometry, ports, 1., []
-    counts = [1] * len(ports)
+    if drive_beside_a_port_wall(sim) is not None:
+        raise _refuse("ports on and off a magnetic wall in one design",
+                      "a port on a wall is the whole symmetric port, and a port beside that wall is one of two "
+                      "that are driven together. S between them is not that of the whole structure. "
+                      "Model the structure without the wall")
     for a, axis in enumerate(_AXES):
         tol = LINE_TOL_REL * abs(lines[axis][1] - lines[axis][0])
         for side in sides[axis]:
             wall = _wall(lines[axis], side)
             geometry = tuple(_geometry(item, a, side, wall, tol) for item in geometry)
-            moved = [_port(port, a, side, wall, tol) for port in ports]
-            ports = tuple(port for port, _ in moved)
-            counts = [count * factor for count, (_, factor) in zip(counts, moved)]
-    if len(set(counts)) > 1:
-        raise _refuse("ports on and off a magnetic wall in one design",
-                      "a port on the wall stands for the whole symmetric port in rfx, but openEMS drives "
-                      "half of it. The transmission to a port off the wall would differ by the square "
-                      "root of two. Model both halves of the structure")
+            ports = tuple(_port(port, a, side, wall, tol) for port in ports)
     straddled = {axis: _straddled(lines[axis], sides[axis]) for axis in _AXES}
     faces = ", ".join(f"{axis}-{('lo', 'hi')[side]}" for axis in _AXES for side in sides[axis])
     notes = [f"[D17] Magnetic wall at {faces}: openEMS puts it halfway between the two outermost mesh "
              "lines, so the outermost line is replaced by two lines half a cell to either side of the "
              "face. What touches the face is drawn to the new end of the mesh. The half cells shorten "
              "openEMS's time step."]
-    if counts and counts[0] > 1:
+    share = round(ports[0].impedance / ports[0].declared_ohm)
+    if share > 1:
         notes.append(f"[D17] The ports lie on a magnetic wall. rfx's port there describes the whole "
-                     f"symmetric port, and this script holds 1/{counts[0]} of it, so the port sits half a "
-                     f"cell inside the face with {counts[0]} times the declared impedance. "
+                     f"symmetric port, and this script holds 1/{share} of it, so the port sits half a "
+                     f"cell inside the face with {share} times the declared impedance. "
                      "The S-parameters keep their meaning.")
     return straddled, geometry, ports, _smallest_step(lines) / _smallest_step(straddled), notes

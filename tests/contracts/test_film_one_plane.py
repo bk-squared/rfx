@@ -115,13 +115,21 @@ def test_c4_permittivity(graded):
 
 
 def test_c5_upml_operands():
+    from rfx.boundaries.upml import init_upml
+
     sim, widths = model()
     grid = sim._build_realized_grid()
     mats = sim._assemble_materials(grid)[0]
-    c = realize_components(mats, grid, periodic=(False,) * 3)
-    assert_expected(c.upml_sigma, c.upml_eps, widths, 9)
-    for a, b in zip(c.upml_sigma, c.sigma_update):
-        np.testing.assert_array_equal(a, b)
+    kernel = init_upml(grid, mats, axes="")
+    dual = (widths[8] + widths[9]) / 2
+    for axis in "xyz":
+        conductivity = np.zeros(grid.shape[0])
+        if axis != "x":
+            conductivity[9] = G / dual
+        expected = 1 / (8.8541878128e-12 / grid.dt + conductivity / 2)
+        cb = np.asarray(getattr(kernel, "cb_e" + axis))[:, 2:-2, 2:-2]
+        np.testing.assert_allclose(cb, np.broadcast_to(expected[:, None, None], cb.shape),
+                                   rtol=3e-7, atol=0.)
 
 
 def test_c2_film_shape_and_identity():

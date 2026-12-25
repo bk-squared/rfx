@@ -82,6 +82,7 @@ def run(
     checkpoint: bool = False,
     gradient: str = "autodiff",
     checkpoint_segments: int | None = None,
+    checkpoint_every: int | tuple[int, ...] | None = None,
     aniso_eps: tuple | None = None,
     aniso_inv_eps: tuple | None = None,
     aniso_inv_eps_smooth: bool = False,
@@ -178,6 +179,10 @@ def run(
         If True, wrap the unsegmented step body with ``jax.checkpoint`` to
         trade compute for memory during reverse-mode AD. With segments,
         each segment is rematerialised regardless of ``checkpoint``.
+    checkpoint_every : int, tuple of decreasing lengths, or None
+        Segment lengths in steps, outermost first. A partial segment runs
+        for its actual length. Requires autodiff without snapshots, progress,
+        early stopping or ``checkpoint_segments``.
     return_state : bool
         If False, do not expose the final FDTD state in the result.
         This shrinks the differentiable output surface for optimisation.
@@ -204,7 +209,7 @@ def run(
 
         Forward-only: it reads the host wall clock, so it raises under
         ``jax.jit``/``grad``/``vmap`` and is rejected together with
-        ``checkpoint_segments``. The trace check inspects the carry, the
+        ``checkpoint_segments`` or ``checkpoint_every``. The trace check inspects the carry, the
         per-step ``xs`` and the material / geometry arrays — the routes
         ``forward()`` and ``optimize()`` actually trace through — rather
         than asking JAX whether a trace is active, which its current API
@@ -256,7 +261,7 @@ def run(
         returns them), ``grid`` and ``dt``. A true return ends the run
         there, and every output is the one a run of ``steps_done`` steps
         returns (the chunked scan is a continuation of the single one).
-        Refused with a snapshot or ``checkpoint_segments``. ``None``
+        Refused with a snapshot, ``checkpoint_segments`` or ``checkpoint_every``. ``None``
         (default) is the unchanged path.
     stop_interval : int
         Chunk length of the ``stop_fn`` loop (default 250). Ignored when
@@ -272,7 +277,8 @@ def run(
         _feature_tfsf=_feature_tfsf, sources=sources, probes=probes, dft_planes=dft_planes,
         flux_monitors=flux_monitors, waveguide_ports=waveguide_ports, ntff=ntff,
         current_moments=current_moments, snapshot=snapshot, checkpoint=checkpoint,
-        gradient=gradient, checkpoint_segments=checkpoint_segments, aniso_eps=aniso_eps,
+        gradient=gradient, checkpoint_segments=checkpoint_segments, checkpoint_every=checkpoint_every,
+        aniso_eps=aniso_eps,
         aniso_inv_eps=aniso_inv_eps, aniso_inv_eps_smooth=aniso_inv_eps_smooth,
         subpixel_smoothing=subpixel_smoothing, pec_mask=pec_mask, pec_sheets=pec_sheets,
         pec_wires=pec_wires, pec_edge_masks=pec_edge_masks, pec_occupancy=pec_occupancy,
@@ -304,7 +310,8 @@ def prepare_loop(
     waveguide_ports: list | None = None, ntff: object | None = None,
     current_moments: object | None = None, snapshot: SnapshotSpec | None = None,
     checkpoint: bool = False, gradient: str = "autodiff",
-    checkpoint_segments: int | None = None, aniso_eps: tuple | None = None,
+    checkpoint_segments: int | None = None, checkpoint_every: int | tuple[int, ...] | None = None,
+    aniso_eps: tuple | None = None,
     aniso_inv_eps: tuple | None = None, aniso_inv_eps_smooth: bool = False,
     subpixel_smoothing: object = False, pec_mask: object | None = None, pec_sheets: object = (),
     pec_wires: object = (), pec_edge_masks: object | None = None,
@@ -328,7 +335,8 @@ def prepare_loop(
         _feature_tfsf=_feature_tfsf, sources=sources, probes=probes, dft_planes=dft_planes,
         flux_monitors=flux_monitors, waveguide_ports=waveguide_ports, ntff=ntff,
         current_moments=current_moments, snapshot=snapshot, checkpoint=checkpoint,
-        gradient=gradient, checkpoint_segments=checkpoint_segments, aniso_eps=aniso_eps,
+        gradient=gradient, checkpoint_segments=checkpoint_segments, checkpoint_every=checkpoint_every,
+        aniso_eps=aniso_eps,
         aniso_inv_eps=aniso_inv_eps, aniso_inv_eps_smooth=aniso_inv_eps_smooth,
         subpixel_smoothing=subpixel_smoothing, pec_mask=pec_mask, pec_sheets=pec_sheets,
         pec_wires=pec_wires, pec_edge_masks=pec_edge_masks, pec_occupancy=pec_occupancy,

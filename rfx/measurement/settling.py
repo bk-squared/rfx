@@ -185,6 +185,15 @@ def warn_postrun_energy_witness(
 
 
 
+def drive_end_index(sim, result):
+    """Record sample after the last drive; the record's length when a drive goes on, None when unknown."""
+    from rfx.api._settling import settling_source_end
+    end, _, rows = settling_source_end(sim, result, return_detail=True)
+    if end is None and any(kind == "still_on" for _, kind, _ in rows):
+        end = result.time_series.shape[0]
+    return end
+
+
 def attach_run_settling_witness(sim, result, *, n_steps=None,
                                  num_periods=None, context="run"):
     """Attach the value witness and warn for requested spectral outputs."""
@@ -226,6 +235,8 @@ def attach_run_settling_witness(sim, result, *, n_steps=None,
             settling_probe_source_end_index=probe_end)
         if is_tracer(result.time_series) or is_tracer(bound.get('tau_max')):
             return result
+    else:
+        result = result._replace(source_end_index=drive_end_index(sim, result))
     from types import SimpleNamespace
     from rfx.sparams._record_selection import field_outputs_read
 

@@ -248,24 +248,18 @@ def edge_update_denominator(materials, cell, component, dt,
 
     With an attached tensor the edge's operand is the one the step reads
     (:func:`rfx.model.materials.tensor_operand_at`): the diagonal, the
-    UPML form (float32 diagonal, cell-owned conductivity), or the Stage-2
+    UPML form (float32 diagonal, edge conductivity), or the Stage-2
     inverse ``inv``, for which ``D0 = EPS_0/(dt*inv) + sigma/2`` is formed
     in the inverse form, never from a re-inverted permittivity. A frozen
     edge (``inv = 0``) has no finite ``D0``; an element there is refused
     before the first step, and its host value is ``inf`` until then.
 
-    Under UPML (``components.source_upml``) the step's E coefficient is
-    formed from cell-owned operands, never the edge mean, and ``D0`` reads
-    them through :func:`rfx.model.materials.upml_operands_at`, the reader
-    the drive coefficient uses. With no tensor ``D0 = 1/Cb``, ``Cb`` formed
-    in UPML's float32 arithmetic (:func:`rfx.model.materials.upml_update_cb`),
-    so the element and the step agree to the rounding of one division; on an
-    eps 1|4 corner edge the edge mean is 1.75 and the owner cell 4.0, so
-    reading the mean scaled the element's D0 by 1.75/4.0. With a tensor the
-    float32 diagonal and the cell-owned conductivity enter
-    ``eps/dt + sigma/2`` as before. ``D0 = 1/Cb`` holds on interior edges;
-    an element on an absorber pad edge is refused before it is built
-    (:func:`refuse_rlc_in_absorber_pad`).
+    Under UPML (``components.source_upml``) the drive and element share
+    :func:`rfx.model.materials.e_update_material_at`. Without a tensor
+    ``D0 = 1/Cb`` uses UPML's float32 coefficient. With a tensor,
+    ``D0 = EPS_0*eps_r/dt + sigma/2`` uses the float32 diagonal and the
+    finished edge conductivity. Absorber pad edges remain subject to
+    :func:`refuse_rlc_in_absorber_pad`.
 
     On an edge that an impedance sheet steps ``D0`` is ``1/B``, ``B`` the
     sheet's own curl coefficient.
@@ -274,7 +268,7 @@ def edge_update_denominator(materials, cell, component, dt,
     (:func:`rfx.model.materials.debye_share_at`).
     """
     from rfx.model.materials import (
-        debye_share_at, e_update_material_at, sheet_law_of, tensor_operand_at, upml_operands_at, upml_update_cb)
+        debye_share_at, e_update_material_at, sheet_law_of, tensor_operand_at, upml_update_cb)
     on, b, bare = sheet_law_of(materials, cell, component, dt, periodic, grid)
     if bare is not None:
         if on is True:
@@ -283,7 +277,7 @@ def edge_update_denominator(materials, cell, component, dt,
         return plain if on is False else jnp.where(on, 1.0 / b, plain)
     operand = tensor_operand_at(materials, cell, component)
     if getattr(getattr(materials, "components", None), "source_upml", False):
-        eps_r, sigma = upml_operands_at(materials, cell, component)
+        eps_r, sigma = e_update_material_at(materials, cell, component)
         if operand is None:
             cb = upml_update_cb(eps_r, sigma, dt)
             if as_float and not is_tracer(cb):

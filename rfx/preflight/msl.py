@@ -242,7 +242,7 @@ from rfx.preflight._msl_probe_rules import (
 )
 
 
-from rfx.preflight.msl_reflector import msl_nearest_downstream_reflector  # noqa: E402,F401
+from rfx.preflight.msl_reflector import msl_nearest_downstream_reflector, scanned_strip  # noqa: E402,F401
 
 
 def msl_probe_clearance_for_port(sim, pe, grid, *, probe_coordinates=None):
@@ -285,15 +285,10 @@ def msl_probe_clearance_for_port(sim, pe, grid, *, probe_coordinates=None):
         return unavailable(f"realized probe coordinates are unavailable: {type(exc).__name__}")
     feed = float(pe.position[_MSL_AXIS_INDEX[axis]])
     try:
-        centre = float(pe.position[_MSL_AXIS_INDEX[width_axis]])
-        half_width = float(pe.width) / 2
         distance, label, unevaluated = msl_nearest_downstream_reflector(
             getattr(sim, "_geometry", ()), x_probe=feed, x_feed=feed,
-            y_feed=float(pe.position[_MSL_AXIS_INDEX[width_axis]]),
-            w_trace=float(pe.width),
+            **scanned_strip(grid, pe),
             dx=local_cell(grid, axis, feed),
-            width_cell=min(local_cell(grid, width_axis, centre - half_width),
-                           local_cell(grid, width_axis, centre + half_width)),
             domain_y=float(sim._domain[_MSL_AXIS_INDEX[width_axis]]),
             direction=pe.direction, port_position=pe.position, grid=grid,
             resolve_material=getattr(sim, "_resolve_material", None),

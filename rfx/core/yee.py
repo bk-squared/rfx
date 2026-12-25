@@ -77,8 +77,8 @@ class MaterialArrays(NamedTuple):
 
     Every RLC element's ``D0`` (series and parallel) reads its own edge
     through ``rfx.lumped.edge_update_denominator`` -> ``cell_component_e_materials``.
-    The lanes whose volume is still CELL-owned (the distributed slab update,
-    UPML) take :func:`cell_owned_component_materials`: the cell total minus
+    UPML uses the same finished electric edges. Slab bookkeeping that needs
+    cell-owned values uses :func:`cell_owned_component_materials` to exclude
     the other components' stamps. The dispersive Debye/Lorentz coefficients
     take :func:`component_e_materials` per component like the plain update.
     ``sigma`` is measured in siemens per metre.
@@ -278,9 +278,9 @@ def add_film(sigma_components, materials):
 def cell_owned_component_materials(materials):
     """Per-component ``(eps_r, sigma)`` for a CELL-OWNED lane.
 
-    A lane that takes every coefficient from the cell that owns the edge (the
-    distributed slab update, UPML's ``init_upml``) reads ``materials.sigma`` for all three
-    components, so a stamp in that total loads all three edges at its node.
+    A cell-owned reader such as the slab halo builder reads
+    ``materials.sigma`` for all three components, so a stamp in that total
+    would load all three edges at its node.
     This returns, per component ``c``, the cell total minus the stamps that
     belong to the OTHER two components: the volume stays cell-owned (that lane's rule) and each lumped element loads its
     own edge only. With no record it returns ``(eps_r,)*3, (sigma,)*3``.

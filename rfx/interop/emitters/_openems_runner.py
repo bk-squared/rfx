@@ -3,17 +3,13 @@
 
 def reference_header(ports):
     """Name each port's reference before the user runs openEMS."""
-    complete = all(port.excite for port in ports)
-    lines = ["S-PARAMETER REFERENCES", "  Power waves use the real part of each reference impedance."]
+    lines = ["S-PARAMETER REFERENCES",
+             "  S holds power waves at each port's declared impedance, on its feed plane."]
     for port in ports:
-        if port.family == "msl" and not complete:
-            source = "openEMS line impedance at each frequency"
-        else:
-            source = f"declared impedance {port.impedance:g} ohm"
-        lines.append(f"  Port {port.number} uses the {source}.")
-    if complete and any(port.family == "msl" for port in ports):
-        lines.append("  The complete MSL matrix is renormalized at each frequency.")
-    lines.append("  See port_references in the JSON for the values from each run.")
+        drawn = "" if port.impedance == port.declared_ohm else (
+            f" It is drawn as {port.impedance:g} ohm, because this script holds a part of the structure.")
+        lines.append(f"  Port {port.number} uses the declared impedance {port.declared_ohm:g} ohm.{drawn}")
+    lines.append("  port_references in the JSON holds both, and the impedance openEMS measured in each run.")
     return lines
 
 
@@ -33,16 +29,25 @@ def _impedance_json(z):
     return {"z_ref_real_ohm": z.real.tolist(), "z_ref_imag_ohm": z.imag.tolist()}
 
 
-def _renormalize(s, line):
-    """Convert each drive to declared power waves, then solve B = S A."""
-    target = np.asarray(DECLARED_OHM)[:, None]
-    incident = np.eye(len(target))
-    root = np.sqrt(line.real)
-    voltage = root * (incident + s)
-    current = root * (incident - s) / line
-    a = (voltage + target * current) / (2 * np.sqrt(target))
-    b = (voltage - target * current) / (2 * np.sqrt(target))
-    return np.linalg.solve(a.swapaxes(1, 2), b.swapaxes(1, 2)).swapaxes(1, 2)
+def _waves(port):
+    """Waves into and out of the structure at the port's impedance, on its feed plane."""
+    line = _reference(port)
+    inward, outward = np.asarray(port.uf_inc), np.asarray(port.uf_ref)
+    if port.number in MSL_PORTS:
+        turn = np.exp(1j * np.real(port.beta) * port.measplane_shift * UNIT)
+        inward, outward = inward * turn, outward / turn
+    voltage = inward + outward
+    current = (inward - outward) / line
+    resistor = EXPORTED_OHM[port.number - 1]
+    return ((voltage + resistor * current) / (2 * np.sqrt(resistor)),
+            (voltage - resistor * current) / (2 * np.sqrt(resistor)))
+
+
+def _scattering(a, b):
+    """S = B A^-1 over all drives. A partial set takes its undriven ports as matched."""
+    if len(DRIVEN_PORTS) == len(DECLARED_OHM):
+        return np.linalg.solve(a.swapaxes(1, 2), b.swapaxes(1, 2)).swapaxes(1, 2)
+    return np.stack([b[:, :, i] / a[:, driven - 1, i, None] for i, driven in enumerate(DRIVEN_PORTS)], axis=-1)
 
 
 def _run_one(driven_number, sim_root, threads):
@@ -96,10 +101,8 @@ def _run_one(driven_number, sim_root, threads):
         )
 
     z_ref = np.column_stack([_reference(port) for port in ports])
-    received = np.column_stack([port.uf_ref for port in ports])
-    driver = z_ref[:, driven_number - 1].real
-    column = received / incident[:, None] * np.sqrt(driver[:, None] / z_ref.real)
-    return column, peak, trace_peak, z_ref
+    waves = [_waves(port) for port in ports]
+    return [np.column_stack(side) for side in zip(*waves)], peak, trace_peak, z_ref
 
 
 def main(argv=None):
@@ -113,22 +116,15 @@ def main(argv=None):
     args = parser.parse_args(argv)
 
     sim_root = os.path.abspath(args.sim_dir)
-    complete = len(DRIVEN_PORTS) == len(DECLARED_OHM)
     references = {
-        str(number): {
-            "s_reference": "line" if number in MSL_PORTS and not complete else "declared",
-            "declared_ohm": impedance,
-            "openems_by_drive": {},
-        }
-        for number, impedance in enumerate(DECLARED_OHM, 1)
+        str(number): {"declared_ohm": declared, "exported_ohm": exported, "openems_by_drive": {}}
+        for number, (declared, exported) in enumerate(zip(DECLARED_OHM, EXPORTED_OHM), 1)
     }
-    columns = []
-    impedances = []
+    waves = []
     diagnostics = {}
     for driven in DRIVEN_PORTS:
-        column, peak, trace_peak, z_ref = _run_one(driven, sim_root, args.threads)
-        columns.append(column)
-        impedances.append(z_ref)
+        pair, peak, trace_peak, z_ref = _run_one(driven, sim_root, args.threads)
+        waves.append(pair)
         for number, z in enumerate(z_ref.T, 1):
             references[str(number)]["openems_by_drive"][str(driven)] = _impedance_json(z)
         diagnostics[str(driven)] = {
@@ -137,17 +133,15 @@ def main(argv=None):
             **_impedance_json(z_ref[:, driven - 1]),
         }
 
-    s = np.stack(columns, axis=-1)
-    if MSL_PORTS and complete:
-        s = _renormalize(s, np.stack(impedances, axis=-1))
+    s = _scattering(*(np.stack(side, axis=-1) for side in zip(*waves)))
     if not np.isfinite(s).all():
         raise RuntimeError("Nonfinite S-parameters. Check the incident wave at each frequency.")
     s_matrix = {}
+    key = "S%d%d" if len(DECLARED_OHM) < 10 else "S%d_%d"
     max_abs = float(np.max(np.abs(s)))
     for index, driven in enumerate(DRIVEN_PORTS):
         for received, values in enumerate(s[:, :, index].T, 1):
-            key = "S%d%d" % (received, driven)
-            s_matrix[key] = [[float(v.real), float(v.imag)] for v in values]
+            s_matrix[key % (received, driven)] = [[float(v.real), float(v.imag)] for v in values]
 
     payload = {
         "schema": "rfx-openems-emitted-sparams/v1",

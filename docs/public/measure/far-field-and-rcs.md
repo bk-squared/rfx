@@ -354,7 +354,9 @@ plot_rcs(rcs, freq_idx=0, polar=True)                # polar cut, phi_idx = 0
 plot_rcs(rcs, freq_idx=0, polar=False)               # dBsm vs angle
 ```
 
-Both helpers return a matplotlib figure for one frequency and one φ cut. See
+Both helpers return a matplotlib figure for one frequency and one φ cut. A
+polar plot shows the cut at φ + 180 degrees on its other half when the result
+holds that angle; otherwise that half stays empty. See
 [Visualization & Result Analysis](/rfx/measure/plots-and-export/)
 for the other helpers.
 

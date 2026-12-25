@@ -76,7 +76,7 @@ def judge(plan, actual, row, nu):
     owners = {o.id: o for o in plan.owners}
     expected = {f'probe:{i}' for i in range(len(actual['probes']))}
     for i, spec in enumerate(actual['probes']):
-        a, b, c, component = spec
+        a, b, c, component = spec[:4]
         assert node_map(owners[f'probe:{i}'].channels[0]) == {(component, a, b, c): 1.0}
     for i, cfg in enumerate(actual.get('dft_planes') or ()):
         key = f'dft_plane:{i}'

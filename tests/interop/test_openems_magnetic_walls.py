@@ -94,14 +94,43 @@ def test_run_length_covers_the_same_time_with_the_half_cells():
     assert steps[1] / steps[0] == pytest.approx(np.sqrt(6 / 3), rel=.01)
 
 
-@pytest.mark.parametrize("add", [
-    lambda s: s.add(Box((.002, 0, .001), (.006, 0, .004)), material="pec"),
-    lambda s: s.add(Cylinder((.004, 0, .003), radius=.0003, height=.004, axis="z"), material="pec"),
-    lambda s: s.add_port((.009, 0, .003), "ey", impedance=60., waveform=PULSE),
-], ids=["sheet", "wire", "normal port"])
-def test_what_openems_cannot_hold_on_the_wall_is_refused(add):
+def _walled(first, second, **walls):
+    sim = Simulation(freq_max=9e9, domain=(.012, .010, .008), dx=.001,
+                     boundary=BoundarySpec(**{"x": "pec", "y": "pec", "z": "pec", **walls}))
+    for position in (first, second):
+        sim.add_port(position, "ez", impedance=60., waveform=PULSE)
+    return sim
+
+
+def test_ports_must_stand_on_the_same_walls():
+    """Driving a port beside the other's wall drives its mirror image too, which doubles S21."""
+    half = Boundary(lo="pmc", hi="pec")
+    with pytest.raises(UnsupportedDesignFeature, match="on and off a magnetic wall"):
+        _plan(_walled((.004, 0, .003), (0, .005, .003), x=half, y=half))
+    opposite = _plan(_walled((.004, 0, .003), (.008, .010, .003), y="pmc"))
+    assert [port.impedance for port in opposite.ports] == [120, 120]
+    assert any("holds 1/2 of it" in note for note in opposite.approximations)
+
+
+@pytest.mark.parametrize("graded", [False, True])
+def test_half_a_microstrip_is_refused_by_name(graded):
+    sim = _box(.001, "pmc", "pec", graded)
+    sim.add(Box((0, 0, .001), (.016, .001, .001)), material="pec")
+    sim.add_msl_port((.003, 0, 0), width=.002, height=.001, direction="+x", impedance=50., waveform=PULSE)
+    with pytest.raises(UnsupportedDesignFeature, match="on the magnetic wall y-lo"):
+        _plan(sim)
+
+
+@pytest.mark.parametrize("add, reason", [
+    (lambda s: s.add(Box((.002, 0, .001), (.006, 0, .004)), material="pec"), "magnetic wall y-lo"),
+    (lambda s: s.add(Box((.002, .0004, .001), (.006, .0004, .004)), material="pec"), "magnetic wall y-lo"),
+    (lambda s: s.add(Cylinder((.004, 0, .003), radius=.0003, height=.004, axis="z"), material="pec"),
+     "thinner than one cell"),
+    (lambda s: s.add_port((.009, 0, .003), "ey", impedance=60., waveform=PULSE), "magnetic wall y-lo"),
+], ids=["sheet", "sheet snapped onto the wall", "wire", "normal port"])
+def test_what_openems_cannot_hold_on_the_wall_is_refused(add, reason):
     sim = _box(.001, "pmc", "pec")
     sim.add_port((.006, .008, .002), "ez", impedance=60., waveform=PULSE)
     add(sim)
-    with pytest.raises(UnsupportedDesignFeature, match="magnetic wall y-lo"):
+    with pytest.raises(UnsupportedDesignFeature, match=reason):
         _plan(sim)

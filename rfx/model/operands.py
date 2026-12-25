@@ -84,8 +84,6 @@ OPERANDS = {
         ("eps_update", 1, "component permittivity", (OperandKind.EPS,)),
         ("sigma_update", 0, "component conductivity", (OperandKind.SIGMA,)),
         ("mu_update", 1, "component permeability", (OperandKind.MU,)),
-        ("upml_eps", 1, "component permittivity", (OperandKind.EPS,)),
-        ("upml_sigma", 0, "component conductivity", (OperandKind.SIGMA,)),
         ("sheet", None, "surface-impedance sheet, checked through sheet_impedance", ()))},
     **{f"materials.components.lorentz.coefficients.{index}":
        (1, "Drude/Lorentz pole medium", frozenset({OperandKind.LORENTZ, OperandKind.DRUDE}))
@@ -125,7 +123,7 @@ COMPONENTS = {
             "sigma_lumped", "eps_r_lumped", "edge_keep", "sigma_film")),
         *(f"materials.components.{name}" for name in (
             "eps", "sigma", "eps_update", "sigma_update",
-            "eps_lumped", "sigma_lumped", "upml_eps", "upml_sigma")),
+            "eps_lumped", "sigma_lumped")),
         *(f"materials.components.tensor.{name}" for name in (
             "eps", "inv_eps", "conformal_weights")),
         *(f"materials.components.tensor.node_smoothing.{name}" for name in (

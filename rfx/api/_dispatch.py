@@ -47,6 +47,15 @@ class _DispatchPlan(NamedTuple):
 
 
 
+def admit_forward_checkpoints(sim, options):
+    """Check uniform rematerialization before the adjoint and snapshot admissions."""
+    every = options["checkpoint_every"]
+    if every is not None and not options["distributed"] and not sim._uses_nonuniform_mesh:
+        from rfx.stepping.segments import admit_uniform_checkpoint_every
+        admit_uniform_checkpoint_every(every, checkpoint_segments=options["checkpoint_segments"],
+                                       gradient=options["gradient"], snapshot=options["snapshot"])
+
+
 def _admitted_dispatch(select):
     @functools.wraps(select)
     def dispatch(self, **kwargs):
@@ -77,7 +86,7 @@ def _dispatch_plan(
     port_s11_freqs: object | None = None,
     checkpoint_segments: int | None = None,
     emit_time_series: bool = True,
-    checkpoint_every: int | None = None,
+    checkpoint_every: int | tuple[int, ...] | None = None,
     n_warmup: int = 0,
     devices: list | None = None,
     exchange_interval: int = 1,
@@ -181,7 +190,7 @@ def _dispatch_plan(
             return plan
 
         if isinstance(checkpoint_segments, tuple):
-            raise ValueError("forward checkpoint_segments must be an int; use checkpoint_every for levels on the graded path")
+            raise ValueError("forward checkpoint_segments must be an int. Use checkpoint_every for levels on one device.")
         def _fwd_nu_n_steps() -> int:
             return self._nu_n_steps(num_periods)
 
@@ -219,12 +228,6 @@ def _dispatch_plan(
                 "non-uniform forward path. Frequency-domain objectives "
                 "(NTFF, S-params) on uniform meshes still emit time series."
             )
-        if checkpoint_every is not None:
-            raise NotImplementedError(
-                "checkpoint_every (segmented remat) is currently only "
-                "supported on the non-uniform forward path. For the "
-                "uniform path, use checkpoint_segments instead."
-            )
         if n_warmup > 0:
             raise NotImplementedError(
                 "n_warmup is currently only supported on the "
@@ -234,7 +237,7 @@ def _dispatch_plan(
                 "silently ignored (measured bit-identical "
                 "gradient at n_warmup=0 vs n_warmup=60), which is worse "
                 "than an error. For reverse-mode memory relief on the "
-                "uniform lane use checkpoint_segments instead "
+                "uniform lane use checkpoint_segments or checkpoint_every "
                 "— it is EXACT (no gradient approximation), unlike "
                 "n_warmup which trades memory/compute for a truncated, "
                 "increasingly biased gradient as n_warmup approaches the "

@@ -100,8 +100,6 @@ def test_device_material_arrays_match_base(lane, monkeypatch):
                         "eps_update",
                         "sigma_update",
                         "mu_update",
-                        "upml_eps",
-                        "upml_sigma",
                     )
                     for a in range(3)
                 }

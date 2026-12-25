@@ -7,7 +7,7 @@ import pytest
 
 from rfx import Box, Cylinder, GaussianPulse, Simulation
 from rfx.boundaries.spec import Boundary, BoundarySpec
-from rfx.interop import UnsupportedDesignFeature, design_to_dict, emit_openems_script
+from rfx.interop import UnsupportedDesignFeature, design_to_dict, emit_openems_script, plan_openems_projection
 
 
 def _scene(graded=False):
@@ -113,3 +113,79 @@ def test_lossy_film_cannot_be_replaced_by_pec():
     _feed(sim)
     with pytest.raises(UnsupportedDesignFeature, match="sheet loss"):
         emit_openems_script(design_to_dict(sim))
+
+
+FINE_ENDS = [.0005] * 4 + [.001] * 2 + [.0005] * 4
+FINE_MIDDLE = [.001] * 2 + [.0005] * 4 + [.001] * 2
+
+
+@pytest.mark.parametrize("faces, profile, boxes", [
+    (("cpml", "cpml", "pmc", "cpml", "cpml", "pmc"), None,
+     [("a", (0, 2, 0), (6, 7, 5.7)), ("void", (.3, 0, 0), (8, 7, 4.7))]),
+    (("cpml", "cpml", "cpml", "cpml", "pmc", "pec"), None,
+     [("b", (2, .3, 0), (8, 6, 1)), ("void", (0, 1, 0), (8, 4.7, 6))]),
+    (("cpml", "cpml", "pmc", "cpml", "cpml", "pmc"), FINE_ENDS,
+     [("lossy", (0, .3, 0), (2.7, 7, 6)), ("void", (0, 0, 2), (5, 7, 6)), ("b", (0, .3, 3), (7.3, 7, 6))]),
+    (("cpml", "cpml", "cpml", "pmc", "cpml", "pec"), FINE_MIDDLE,
+     [("lossy", (3.3, 0, 0), (8, 7, 6)), ("void", (0, 0, 0), (8, 7, 3.3)), ("lossy", (4.7, 0, 0), (8, 4.3, 4.3))]),
+    (("pmc", "cpml", "pmc", "cpml", "pmc", "cpml"), FINE_ENDS,
+     [("a", (.7, 0, 1), (8, 7, 6)), ("void", (3, 0, 0), (7, 6.3, 1.7)), ("void", (0, 0, 2.3), (8, 7, 6))]),
+])
+def test_boxes_and_the_holes_cut_in_them_fill_the_cells_rfx_fills(faces, profile, boxes):
+    """Read every exported box at the centre of every rfx cell, absorbers and their corners included."""
+    x, y, z = (Boundary(lo=faces[i], hi=faces[i + 1]) for i in (0, 2, 4))
+    sim = Simulation(freq_max=9e9, domain=(.008, .007, .006), dx=.001, boundary=BoundarySpec(x=x, y=y, z=z),
+                     cpml_layers=3, dz_profile=None if profile is None else np.array(profile))
+    for name, eps, sigma in (("void", 1., 0.), ("a", 2.5, 0.), ("b", 4., 0.), ("lossy", 6.5, .3)):
+        sim.add_material(name, eps_r=eps, sigma=sigma)
+    for material, lo, hi in boxes:
+        sim.add(Box(tuple(1e-3 * v for v in lo), tuple(1e-3 * v for v in hi)), material=material)
+    sim.add_port((.004, .003, .002), "ez", impedance=50., waveform=GaussianPulse(f0=5e9, bandwidth=.7))
+    grid = sim._build_realized_grid()
+    solved, *_ = sim._assemble_materials(grid, pec_sheets=[], pec_wires=[])
+    plan = plan_openems_projection(design_to_dict(sim))
+    values = {material.ident: material for material in plan.materials}
+    nodes = [1e3 * np.array([grid.node_of(a, i) for i in range(n)]) for a, n in enumerate(grid.shape)]
+    centres = np.meshgrid(*((line[1:] + line[:-1]) / 2 for line in nodes), indexing="ij")
+    eps, sigma = np.ones(centres[0].shape), np.zeros(centres[0].shape)
+    for box in sorted(plan.geometry, key=lambda box: box.priority):
+        inside = np.logical_and.reduce([(lo <= c) & (c <= hi) for lo, c, hi in zip(box.start_mm, centres, box.stop_mm)])
+        eps[inside], sigma[inside] = values[box.material_ident].epsilon, values[box.material_ident].kappa
+    np.testing.assert_allclose(eps, np.asarray(solved.eps_r)[:-1, :-1, :-1], rtol=1e-6)
+    np.testing.assert_allclose(sigma, np.asarray(solved.sigma)[:-1, :-1, :-1], rtol=1e-6)
+
+
+def test_a_drilled_hole_goes_on_through_both_absorbers():
+    sim = _scene()
+    sim.add_material("void", eps_r=1.)
+    sim.add(Box((0., 0., 0.), (.016, .012, .014)), material="ceramic")
+    sim.add(Cylinder((.006, .006, .007), radius=.002, height=.014, axis="z"), material="void")
+    _feed(sim)
+    hole, = _corners(emit_openems_script(design_to_dict(sim)), "AddCylinder")
+    np.testing.assert_allclose(hole, [[6, 6, -3], [6, 6, 19]])
+
+
+@pytest.mark.parametrize("profile", [None, [.0005] * 4 + [.001] * 6])
+@pytest.mark.parametrize("height", [.00301, .0033, .0037])
+def test_a_sheet_drawn_off_the_mesh_lies_on_the_plane_rfx_solves(profile, height):
+    """openEMS gives a sheet between two mesh lines no metal at all."""
+    sim = Simulation(freq_max=5e9, domain=(.012, .010, .008), dx=.001, boundary="pec",
+                     dz_profile=None if profile is None else np.array(profile))
+    sim.add(Box((0, 0, height), (.012, .010, height)), material="pec")
+    sim.add_port((.004, .005, .001), "ez", impedance=50., waveform=GaussianPulse(f0=2.7e9, bandwidth=.7))
+    solved = []
+    grid = sim._build_realized_grid()
+    sim._assemble_materials(grid, pec_sheets=solved, pec_wires=[])
+    plan = plan_openems_projection(design_to_dict(sim))
+    sheet, = plan.geometry
+    assert sheet.start_mm[2] == sheet.stop_mm[2] == pytest.approx(1e3 * grid.node_of(2, solved[0].plane))
+    assert sheet.start_mm[2] in plan.mesh_lines_mm["z"]
+
+
+def test_a_port_on_the_last_node_drives_the_last_edge_inside_the_mesh():
+    sim = Simulation(freq_max=5e9, domain=(.012, .010, .008), dx=.001, boundary="pec")
+    sim.add_port((.004, .005, .008), "ez", impedance=50., waveform=GaussianPulse(f0=2.7e9, bandwidth=.7))
+    plan = plan_openems_projection(design_to_dict(sim))
+    assert (plan.ports[0].start_mm[2], plan.ports[0].stop_mm[2]) == pytest.approx((7, 8))
+    assert plan.mesh_lines_mm["z"] == pytest.approx(range(9))
+    assert any("-1.000 cells" in note for note in plan.approximations)

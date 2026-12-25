@@ -84,6 +84,37 @@ def test_radiation_pattern_clips_and_shifts_decibels():
         plt.close(fig)
 
 
+@pytest.mark.parametrize("kind", ["pattern", "rcs"])
+def test_polar_plot_draws_the_opposite_cut_or_leaves_it_empty(kind):
+    from rfx.measurement.farfield import FarFieldResult
+    from rfx.rcs import RCSResult
+    from rfx.visualize import plot_radiation_pattern, plot_rcs
+
+    theta = np.radians([30.0, 60.0, 90.0])
+    phi = np.radians([0.0, 90.0, 180.0, 270.0])
+    level = np.array([[-3.0, -9.0, -20.0, -9.0], [-1.0, -9.0, -15.0, -9.0], [0.0, -9.0, -12.0, -30.0]])
+
+    def curves(columns, phi_idx):
+        power = 10 ** (level[None][:, :, columns] / 10)
+        if kind == "pattern":
+            fig = plot_radiation_pattern(FarFieldResult(
+                np.sqrt(power) + 0j, 0j * power, theta, phi[columns], np.array([1e9])), phi_idx=phi_idx)
+        else:
+            fig = plot_rcs(RCSResult(
+                freqs=np.array([1e9]), theta=theta, phi=phi[columns], rcs_dbsm=10 * np.log10(power),
+                rcs_linear=power, monostatic_rcs=np.array([0.0])), phi_idx=phi_idx)
+        out = [(np.degrees(line.get_xdata()), line.get_ydata()) for line in fig.axes[0].lines]
+        plt.close(fig)
+        return out
+
+    for phi_idx, opposite in ((0, 2), (3, 1)):
+        (a, near), (b, far) = curves([0, 1, 2, 3], phi_idx)
+        np.testing.assert_allclose(a, [30, 60, 90])
+        np.testing.assert_allclose(b, [330, 300, 270])
+        np.testing.assert_allclose(near - far, level[:, phi_idx] - level[:, opposite], atol=1e-9)
+    assert len(curves([0, 1], 0)) == 1
+
+
 @pytest.mark.parametrize("three_dimensional", [True, False])
 def test_screenshot_uses_nonuniform_physical_coordinates(monkeypatch, tmp_path, three_dimensional):
     import rfx.visualize3d as visual

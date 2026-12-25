@@ -34,22 +34,19 @@ def mm3(values_m: Sequence[float]) -> tuple[float, float, float]:
     return (mm(values_m[0]), mm(values_m[1]), mm(values_m[2]))
 
 
-def projection_grid(document, profiles, absorbing):
-    """Rebuild the design only where projection needs its grid or its paint order."""
+def projection_grid(document):
+    """Rebuild the design and the grid on which rfx solves it."""
     from rfx.geometry.csg import Box
     from rfx.interop._design import simulation_from_design
 
     thin = document["thin_conductors"]
-    if document.get("pinned_sheets"):
-        raise _refuse("add_pinned_sheet", "the emitter cannot project node-indexed sheets")
-    if not (profiles or thin or (absorbing and document["geometry"])):
-        return None, None
     try:
         sim = simulation_from_design(document)
         grid = sim._build_realized_grid()
     except (ValueError, NotImplementedError) as exc:
+        profiles = [key for key in ("dx_profile", "dy_profile", "dz_profile") if document["mesh"][key] is not None]
         subject = ("non-uniform mesh profile " + ", ".join(profiles) if profiles
-                   else "add_thin_conductor" if thin else "absorber geometry")
+                   else "add_thin_conductor" if thin else "the design on the rfx mesh")
         raise _refuse(subject, str(exc)) from exc
     for i, tc in enumerate(sim._thin_conductors):
         if not tc.is_pec or not isinstance(tc.shape, Box):
@@ -59,14 +56,11 @@ def projection_grid(document, profiles, absorbing):
     return sim, grid
 
 
-def graded_lines(grid):
-    from rfx.geometry.rasterize_grid import coords_from_nonuniform_grid
-
-    coords = coords_from_nonuniform_grid(grid)
-    return {axis: tuple(map(mm, line)) for axis, line in zip("xyz", coords[:3])}
+def mesh_lines(grid):
+    return {axis: tuple(mm(grid.node_of(a, i)) for i in range(grid.shape[a])) for a, axis in enumerate("xyz")}
 
 
-def graded_port(grid, payload):
+def driven_edges(grid, payload):
     """Use rfx's driven edges, including the local width of a single edge."""
     from rfx._internal._grid_metric import field_index
     from rfx.model.lumped_stamp import _wire_port_cells
@@ -118,8 +112,8 @@ def _conductor_faces(grid, solved, lines):
 
 
 def continued_geometry(sim, grid, geometry, materials, metal_base, lines):
-    """Use the pad owner for dielectrics and the solved shape for each conductor."""
-    if sim is None or not (geometry or sim._thin_conductors):
+    """Use the pad owner for dielectrics, and the solved shape and sheet plane for each conductor."""
+    if not (geometry or sim._thin_conductors):
         return geometry, []
     from rfx.model.materials import assemble_cells
     from rfx.model.realization_integrals import quantities
@@ -147,7 +141,7 @@ def continued_geometry(sim, grid, geometry, materials, metal_base, lines):
             ):
                 notes.append(f"geometry[{plan.index}] is a metal cylinder. "
                              "Both rfx and the script leave its curved side unchanged.")
-            if plan.index >= len(geometry):
+            if sheet is not None:
                 a = sheet.normal_axis
                 corners[0][a] = corners[1][a] = lines["xyz"[a]][sheet.plane]
                 faces = [face for face in faces if face // 2 != a]

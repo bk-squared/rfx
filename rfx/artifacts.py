@@ -415,6 +415,8 @@ def build_scene_artifact(sim: Any, *, include_private: bool = False) -> dict[str
             "tfsf": _jsonable(getattr(sim, "_tfsf", None), array_values=True),
         },
     }
+    from rfx.interop._design_record import design_record
+    scene.update(design_record(sim))
     if include_private:
         scene["private_summary"] = {
             "thin_conductors": _sequence_summary(getattr(sim, "_thin_conductors", None)),
@@ -688,8 +690,8 @@ def build_runtime_report(
             "No CAD import or external CAD parser is implemented in this feature",
             "No GUI/AppCSXCAD equivalent is implemented",
             "No body-fitted meshing or solver-loop rewrite is implemented",
-            "The scene summary leaves out lumped R, L and C parts, thin conductors, dispersive pole values and "
-            "the stencil order; a bundle holds them in design.json",
+            "The hand-written fields of the scene leave out lumped R, L and C parts, thin conductors, dispersive "
+            "pole values and the stencil order; its design entry holds them, or design_missing gives the reason",
             "Artifacts are provenance/report bundles and do not provide deterministic replay in v1",
         ],
     }
@@ -928,16 +930,13 @@ def export_artifact_bundle(
         export_geometry_json(geometry_path, sim)
         declared_files.append({"path": "geometry.json", "role": "legacy-geometry-json"})
 
-    from rfx.interop import UnsupportedDesignFeature, design_to_json
-
-    try:
-        design = design_to_json(sim)
-    except UnsupportedDesignFeature as refusal:
+    design = report["scene"]["design"]
+    if design is None:
         report["limitations"].append(
             "design.json was not written, so this record does not hold every input of the model: "
-            f"{refusal}")
+            f"{report['scene']['design_missing']}")
     else:
-        _write_text(root / "design.json", design + "\n")
+        _write_json(root / "design.json", design)
         declared_files.append({"path": "design.json", "role": "design-document"})
 
     if include_field_vtk:

@@ -456,7 +456,7 @@ def _numerical_modes(a: float, b: float, dx: float,
                 beta=_compute_beta_numpy(freqs, fc, eps_r, mu_r),
                 f_cutoff=fc,
                 mode_type=family,
-                mode_indices=_identify_mode_indices(eps_r * eigenvalue, a, b),
+                mode_indices=_identify_mode_indices(eps_r * eigenvalue, a, b, ny, nz, family),
             ))
 
     return _order_numerical_modes(all_modes)[:n_modes]
@@ -487,27 +487,26 @@ def _order_numerical_modes(modes: list[WaveguideMode]) -> list[WaveguideMode]:
     return ordered
 
 
-def _identify_mode_indices(kc_sq: float, a: float, b: float,
-                           ) -> tuple[int, int]:
-    """Best-effort identification of (m, n) from numerical kc^2.
+def _identify_mode_indices(kc_sq: float, a: float, b: float, ny: int, nz: int,
+                           mode_type: str) -> tuple[int, int]:
+    """(m, n) whose eigenvalue on this grid is nearest ``kc_sq``.
 
-    Compares against analytical kc^2 = (m*pi/a)^2 + (n*pi/b)^2 for
-    small mode indices. Returns (0, 0) if no good match is found.
+    A sine or cosine sampled at the cell centres is an exact eigenvector of
+    the five-point operator, with
+    kc^2 = (2 sin(m pi / 2 ny) / dy)^2 + (2 sin(n pi / 2 nz) / dz)^2.
+    TM needs m, n >= 1. TE allows one zero index. Modes whose eigenvalues
+    agree within 1e-9 all get the lowest indices of their group.
     """
-    best_err = float('inf')
-    best_mn = (0, 0)
-    for m in range(0, 8):
-        for n in range(0, 8):
-            if m == 0 and n == 0:
-                continue
-            kc_sq_analytical = (m * np.pi / a) ** 2 + (n * np.pi / b) ** 2
-            err = abs(kc_sq - kc_sq_analytical) / max(kc_sq_analytical, 1e-30)
-            if err < best_err:
-                best_err = err
-                best_mn = (m, n)
-    if best_err < 0.1:
-        return best_mn
-    return (0, 0)
+    first = 1 if mode_type == "TM" else 0
+    m = np.arange(first, ny + first)
+    n = np.arange(first, nz + first)
+    table = ((2 * ny / a * np.sin(m * np.pi / (2 * ny)))[:, None]**2
+             + (2 * nz / b * np.sin(n * np.pi / (2 * nz)))[None, :]**2)
+    distance = np.abs(table - kc_sq)
+    if not first:
+        distance[0, 0] = np.inf
+    row, column = np.argwhere(distance <= distance.min() + 1e-9 * kc_sq)[0]
+    return int(m[row]), int(n[column])
 
 
 def solve_waveguide_modes(

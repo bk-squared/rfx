@@ -72,9 +72,10 @@ The ideas from adjoint design still apply:
 - The result is the exact gradient of the discrete simulation you set up, not
   proof that your loss is the right RF metric.
 - By default `forward` uses `checkpoint=True`, which recomputes each step in
-  the backward pass to limit memory. For long runs, segmented checkpointing
-  (`checkpoint_segments` on a uniform mesh, `checkpoint_every` on a non-uniform
-  one) cuts memory to roughly `sqrt(n_steps)`. See
+  the backward pass to limit memory. On one device, use `checkpoint_every`
+  for a chunk length or a tuple of decreasing lengths on a uniform or
+  graded mesh. On a uniform mesh, `checkpoint_segments` accepts a segment
+  count that divides the record length. See
   [Reduce Memory Use](/rfx/run/memory-and-speed/).
 - Keep design variables out of the CPML. Gradients through absorber cells are
   not meaningful design information.

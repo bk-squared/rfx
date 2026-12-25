@@ -5,8 +5,8 @@ Physics. At every E edge the step applies one coefficient
 operand of the branch that steps the edge: the tensor diagonal ``tensor.eps``
 (smoothed, full tensor, conformal ``eps/w``), the Stage-2 inverse
 ``u = tensor.inv_eps`` (``Cb = (dt*u/eps0) / (1 + sigma*dt*u/(2*eps0))``), or the
-UPML form (cell-owned operands: the float32 diagonal with a tensor, else
-``upml_eps``; the cell-owned conductivity ``upml_sigma``). A port drive and a soft
+UPML form (the float32 tensor diagonal or the finished edge permittivity,
+and the finished edge conductivity). A port drive and a soft
 current source are currents in Ampere's law at their edge; a lumped RLC
 element's implicit solve uses the edge's denominator ``D0 = 1/Cb``
 (``eps0*eps/dt + sigma/2``, inverse form ``eps0/(dt*u) + sigma/2``). Both enter
@@ -125,10 +125,9 @@ def _upml(branch):
 
 
 def _operand(components, branch, axis):
-    """The step's operand array: the inverse on Stage-2 lanes, UPML's cell-owned
-    ``upml_eps`` under UPML without a tensor, else the diagonal."""
+    """Return the stepped inverse, finished scalar edge or tensor diagonal."""
     if branch == 'upml_plain':
-        return np.asarray(components.upml_eps[axis], dtype=np.float64)
+        return np.asarray(components.eps_update[axis], dtype=np.float64)
     tensor = components.tensor
     return np.asarray(tensor.inv_eps[axis] if _inverse(branch) else tensor.eps[axis],
                       dtype=np.float64)
@@ -181,7 +180,7 @@ def _reference(seen, branch, call):
 def _scale_on_attach(patch, branch, change, seen):
     """Scale only the step's operand at the judged edge, once, when it is attached.
 
-    Under UPML without a tensor the operand is ``upml_eps``, scaled when the
+    Under UPML without a tensor the operand is ``eps_update``, scaled when the
     components first form.
     """
     from dataclasses import replace
@@ -194,10 +193,10 @@ def _scale_on_attach(patch, branch, change, seen):
         tensor = result.components.tensor
         if change is not None and branch == 'upml_plain' and previous is None:
             axis, edge = change
-            moved = list(result.components.upml_eps)
+            moved = list(result.components.eps_update)
             moved[axis] = jnp.asarray(moved[axis]).at[edge].multiply(1.7)
             result = result._replace(components=replace(
-                result.components, upml_eps=tuple(moved)))
+                result.components, eps_update=tuple(moved)))
             seen['scaled'] = True
         elif (change is not None and tensor is not None
                 and (previous is None or previous.tensor is None)):
@@ -345,13 +344,13 @@ def _measure(make_scene, entry, branch, kind, *, lane='uniform', change=None, ex
     c = seen['materials'].components
     return dict(kind=kind, branch=branch, entry=entry, axis=axis, edge=edge,
                 sigma_mean=float(np.asarray(c.sigma_update[axis], np.float64)[edge]),
-                sigma_owner=(float(np.asarray(c.upml_sigma[axis], np.float64)[edge])
-                             if _upml(branch) else None),
+                sigma_cell=(float(np.asarray(c.cells_view.sigma, np.float64)[edge])
+                            if _upml(branch) else None),
                 value=call['value'], ref=ref, rel=abs(call['value'] - ref) / abs(ref),
                 increment=seen['increment'], step_cb=cb,
                 operand=float(_operand(seen['materials'].components, branch, axis)[edge]),
-                plain=float(np.asarray(seen['materials'].components.eps_update[axis],
-                                       np.float64)[edge]),
+                control=float(np.asarray(
+                    (c.eps if branch == 'upml_plain' else c.eps_update)[axis], np.float64)[edge]),
                 scaled=seen.get('scaled', False))
 
 
@@ -366,7 +365,7 @@ def _judge_row(make_scene, entry, branch, kind, *, lane='uniform', extra=None):
                       change=(row['axis'], row['edge']))
     assert follow['scaled'], ('the operand was never attached', follow)
     np.testing.assert_allclose(follow['operand'], 1.7 * row['operand'], rtol=_O2_RTOL)
-    assert follow['plain'] == row['plain']
+    assert follow['control'] == row['control']
     assert follow['ref'] != row['ref']
     np.testing.assert_allclose(follow['increment'], follow['step_cb'], rtol=_O2_RTOL, atol=0.,
                                err_msg=f'kernel self-check {follow}')
@@ -428,15 +427,13 @@ def test_kottke_drives_read_the_inverse_operand(entry, operator, kind):
 def test_upml_drives_read_the_upml_coefficient(entry, operator, kind, branch):
     """Lumped Cb, soft Cb and RLC D0 under UPML, smoothing on and off.
 
-    Smoothing on (``subpixel_smoothing=True``): ``init_upml`` forms Cb from the
-    attached tensor's float32 diagonal. Smoothing off: from the cell-owned
-    ``components.upml_eps``, not the four-cell edge mean; on O2's judged edge
-    ez(6, 6, 6) the owner cell is eps 4 and the mean 1.75. Both arms use the
-    cell-owned conductivity ``upml_sigma``.
+    With smoothing, use the attached tensor's float32 diagonal.
+    Without it, the corner ez(6, 6, 6) has one cell at 4 and three
+    at 1, giving 1.75 before stamps. Both arms use edge conductivity.
     Reference: ``ctx.upml_coeffs.cb_<c>[edge]`` (formed once by ``init_upml``)
     and ``1/that`` for D0. Kernel self-check: ``apply_upml_e``'s increment for a
     unit curl. Follows: the operand (``components.tensor.eps`` at the attach, or
-    ``components.upml_eps`` where the components form) scaled 1.7x at the
+    ``components.eps_update`` where the components form) scaled 1.7x at the
     judged edge, before ``init_upml``. Equal on both sides: scene (O2's smooth
     scene with ``boundary='upml'``), interior edge, dt. Sign: Cb, D0 > 0.
     """
@@ -444,18 +441,16 @@ def test_upml_drives_read_the_upml_coefficient(entry, operator, kind, branch):
 
 
 @pytest.mark.parametrize('entry', ('run', 'forward'))
-def test_upml_rlc_reads_the_cell_owned_conductivity(entry):
+def test_upml_rlc_reads_the_edge_conductivity(entry):
     """RLC D0 under UPML with smoothing on, on a lossy edge.
 
-    O2's sphere carries 0.5 S/m, so at the judged edge ez(6, 6, 6) the owner
-    cell's ``upml_sigma`` is 0.5 S/m and the four-cell mean ``sigma_update``
-    0.125 S/m (one of the four cells is in the sphere). D0 must be ``1/Cb`` of
-    ``init_upml``, which reads the owner cell's conductivity: the edge mean
-    would move D0 by 0.1875 S/m, about 1e-2 of D0.
+    The sphere occupies one of four incident cells at ez(6, 6, 6).
+    Its 0.5 S/m gives 0.125 S/m at the edge. Using the full value
+    would raise the denominator by 0.1875 S/m.
     """
     row = _judge_row(lambda: _scene('rlc', 'upml', upml=True, sigma=.5), entry, 'upml', 'rlc')
     assert row['edge'] == (6, 6, 6), row
-    np.testing.assert_allclose(row['sigma_owner'], .5, rtol=1e-6)
+    np.testing.assert_allclose(row['sigma_cell'], .5, rtol=1e-6)
     np.testing.assert_allclose(row['sigma_mean'], .125, rtol=1e-6)
 
 

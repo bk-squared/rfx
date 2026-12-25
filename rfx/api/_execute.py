@@ -891,8 +891,8 @@ class _ExecuteMixin:
             ``ForwardResult.adjoint_settling`` reads the primal design-edge max|E| over the last period of the lowest bin, capped at the record length, divided by the record maximum.
             Above about 1e-2 means unsettled; small proves nothing: it follows the strongest field and says nothing about the adjoint record.
             Use ``gradient_record_length_witness`` to witness an adjoint gradient.
-            Uniform Yee design_box only; unsupported paths raise. Checkpoint
-            options are unused by the adjoint (its storage does not depend on them).
+            Uniform Yee design_box only. The adjoint ignores ``checkpoint``
+            and ``checkpoint_segments`` and refuses ``checkpoint_every``.
         eps_override : jnp.ndarray or rfx.CellComponents or None
             Relative permittivity at cells. Use one array of shape ``grid.shape``
             or ``rfx.CellComponents(x, y, z)`` of three such arrays on a
@@ -1072,13 +1072,20 @@ class _ExecuteMixin:
             ``NotImplementedError`` (frequency-domain objectives such as NTFF
             and S-params still emit the series there).
         checkpoint_every : int, tuple of decreasing lengths, or None
-            Non-uniform-mesh counterpart of *checkpoint_segments* (a chunk
-            size, not a segment count).  When set to a positive
-            integer ``K``, the non-uniform scan is run as a scan-of-scan that
-            remats every ``K`` steps for ≈sqrt(n_steps) memory.  Currently
-            only supported on the non-uniform forward path; on the uniform
-            path it raises ``NotImplementedError`` (use *checkpoint_segments*
-            there).  ``None`` (default) leaves forward-only runs unchanged.
+            Checkpoint lengths in steps on a uniform or graded mesh on
+            one device. Pass a positive integer for one level or a strictly
+            decreasing tuple of positive integers, outermost first. For
+            example, ``(48, 7)`` splits each 48-step block into six 7-step
+            segments and six more steps. Partial blocks split again using
+            the same rule. No steps are added or dropped.
+
+            Within each block, a length at least as large as the block is
+            skipped. Other lengths are limited to half the block size
+            rounded down. Each active level recomputes its segments during
+            reverse mode regardless of ``checkpoint``. Leave this option
+            unset to keep the existing per-step or ``checkpoint_segments``
+            behavior. On uniform meshes this option requires autodiff and
+            excludes ``checkpoint_segments``, snapshots and distributed runs.
         n_warmup : int
             Number of leading timesteps to run with the carry
             ``stop_gradient``'d so reverse-mode AD builds no tape for the
@@ -1143,7 +1150,7 @@ class _ExecuteMixin:
             only supported on the non-uniform / distributed-non-uniform
             forward paths; on the uniform single-device lane it raises
             ``NotImplementedError``.  Use
-            *checkpoint_segments* for uniform-lane reverse-mode memory
+            *checkpoint_segments* or *checkpoint_every* for uniform-lane reverse-mode memory
             relief instead — it is exact regardless of placement, at the
             cost of recompute rather than gradient accuracy.
         skip_preflight : bool
@@ -1280,6 +1287,8 @@ class _ExecuteMixin:
             pec_occupancy=pec_occupancy_override, design_occupancy=design_occupancy_override)
         if gradient not in ("autodiff", "adjoint"):
             raise ValueError("gradient must be 'autodiff' or 'adjoint'")
+        from rfx.api._dispatch import admit_forward_checkpoints
+        admit_forward_checkpoints(self, _call_args)
         if gradient == "adjoint":
             from rfx.adjoint import admit_forward_adjoint
             admit_forward_adjoint(
@@ -1538,6 +1547,7 @@ class _ExecuteMixin:
             n_steps=n_steps,
             checkpoint=checkpoint,
             checkpoint_segments=checkpoint_segments,
+            checkpoint_every=checkpoint_every,
             snapshot=snapshot,
             pec_mask=pec_mask, pec_shapes=pec_shapes,
             pec_sheets=tuple(_fwd_pec_sheets),

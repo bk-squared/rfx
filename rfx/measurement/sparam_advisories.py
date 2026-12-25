@@ -318,7 +318,7 @@ def _resolve_msl_auto_offsets(sim, entries, grid):
     from rfx.preflight._msl_probe_rules import (
         msl_min_probe_clearance,
     )
-    from rfx.preflight.msl_reflector import msl_nearest_downstream_reflector
+    from rfx.preflight.msl_reflector import msl_nearest_downstream_reflector, scanned_strip
     from rfx.preflight._common import _fmt_len, local_cell
     from rfx.preflight.msl import (
         msl_auto_probe_ladder,
@@ -440,11 +440,8 @@ def _resolve_msl_auto_offsets(sim, entries, grid):
             getattr(sim, "_geometry", []),
             x_probe=float(pe.position[_ip]),
             x_feed=float(pe.position[_ip]),
-            y_feed=float(pe.position[_iw]),
-            w_trace=float(pe.width),
+            **scanned_strip(grid, pe),
             dx=local_cell(grid, _ip, float(pe.position[_ip])),
-            width_cell=min(local_cell(grid, _iw, float(pe.position[_iw]) - float(pe.width) / 2),
-                           local_cell(grid, _iw, float(pe.position[_iw]) + float(pe.width) / 2)),
             domain_y=float(sim._domain[_iw]),
             direction=pe.direction, port_position=pe.position,
             resolve_material=sim._resolve_material,

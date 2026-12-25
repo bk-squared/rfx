@@ -20,8 +20,8 @@ def _solve_witness(sim, lane):
 
 @pytest.mark.parametrize('lane', ['run', 'forward'])
 @pytest.mark.parametrize('soft', [False, True])
-def test_upml_interior_cell_owned_coefficient(lane, soft):
-    """The UPML interior coefficient is cell-owned (eps=4), rather than the four-cell Yee interface mean 2.5."""
+def test_upml_interior_interface_coefficient(lane, soft):
+    """Two of the four cells carry eps_r=4. A port loads its full edge."""
     sim = _upml_sim()
     sim.add_material('slab', eps_r=4.)
     sim.add(Box((.004, 0, 0), (.008,) * 3), material='slab')
@@ -34,7 +34,7 @@ def test_upml_interior_cell_owned_coefficient(lane, soft):
     result = _solve_witness(sim, lane)
     dt = sim._build_grid().dt
     sigma, current = (0., 1e9) if soft else (20., 20000.)
-    reference = (dt / (4 * EPS0)) / (1 + sigma * dt / (2 * 4 * EPS0)) * current
+    reference = dt * current / (2.5 * EPS0 + sigma * dt / 2)
     np.testing.assert_allclose(np.asarray(result.time_series).reshape(-1)[0],
                                reference, rtol=3e-7)
 

@@ -85,10 +85,10 @@ the first unless you pass `probe_idx=`, and returns a list of
   Pass `waveform=` with a `GaussianPulse` or `ModulatedGaussian` (as above)
   and rfx skips twice the pulse's peak time `t0`; another waveform object
   falls back to the estimate below. Pass
-  `source_decay_time=` in seconds to set it yourself. With neither, rfx
-  assumes a `GaussianPulse` with fractional bandwidth 0.8 centred in
-  `freq_range`; it does not look at your source, so a longer pulse is fitted
-  while it is still driving.
+  `source_decay_time=` in seconds to set it yourself. With neither, the
+  window starts at the end of the last drive of the run
+  (`Result.source_end_index`), and not before the end of a `GaussianPulse`
+  of fractional bandwidth 0.8 centred in `freq_range`.
   The window starts at `ceil(source_decay_time / dt)` and must contain at
   least 20 samples before centering or resampling. Zero selects the whole
   record and still requires 20 samples. An insufficient record raises

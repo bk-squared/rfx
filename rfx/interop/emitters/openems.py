@@ -18,12 +18,14 @@ Refused, with the reason attached to each raise
     condition"); ``add_waveguide_port`` (``AddRectWaveGuidePort`` exists but has
     zero in-repo precedent, and its rfx side carries cell-count extraction
     planes); ``add_tfsf_source``; ``add_lumped_rlc``; lossy or non-Box thin conductors;
-    pinned sheets; ``refinement``; rfx-only solver controls
+    ``add_pinned_sheet``; ``refinement``; rfx-only solver controls
     (``solver != "yee"``, ``precision != "float32"``, ``stencil_order != 2``);
     conformal PEC faces; ``mode != "3d"``; probes, DFT-plane probes, flux
     monitors and NTFF boxes; soft (impedance-0) sources; ``Sphere`` /
     ``PolylineWire`` / ``Via`` / ``CurvedPatch``; non-Gaussian waveforms;
-    dispersive or magnetic dielectrics.
+    dispersive or magnetic dielectrics; and, by its path in the document, every
+    entry that this module neither reads nor names in ``_RESTATED`` or
+    ``_NOT_CARRIED`` (``rfx/interop/_read_ledger.py``).
 
 Several of those are refusals *for now* rather than verdicts — the reason
 string says which.  The ones that are verdicts are the ones where a
@@ -63,8 +65,8 @@ and defined inline below:
 ``D5``  Off-grid ports are silently dropped by openEMS ("Unused primitive",
         ``uf_inc == 0``, all-NaN S).  Port coordinates are snapped exactly the
         way rfx places them on the uniform or graded mesh, so they
-        land on mesh lines by construction; the emitter then *verifies* it and
-        the generated script carries the runtime excitation guard.
+        land on mesh lines by construction, and the generated script carries
+        the runtime excitation guard.
 ``D6``  ``priority`` has no rfx counterpart and is synthesised from paint
         order — see ``_plan_geometry`` for the derivation, which is stronger
         than the scripts' de-facto ladder.
@@ -102,7 +104,7 @@ and defined inline below:
         restores the CWD in a ``finally``.
 ``D15`` The numpy-2.x alias shim must precede the openEMS import — the local
         numpy is 2.x and ``openEMS.ports.MSLPort`` itself uses ``np.int``.
-``D16`` PEC thin conductors occupy the sheet plane selected by rfx.
+``D16`` PEC sheets occupy the mesh plane selected by rfx.
         A volume stays a volume and a sheet stays a sheet.
 ``D17`` PMC-face wall position. rfx's magnetic wall lies on the outermost
         E-node plane, openEMS's halfway to the next line. The mesh lines, and
@@ -124,12 +126,12 @@ from typing import Any, Sequence
 
 from rfx.interop._errors import (
     UnsupportedDesignFeature as UnsupportedDesignFeature, _refuse, refuse_openems_floor)
+from rfx.interop._read_ledger import NotCarried, ReadLedger
 from rfx.interop.emitters._openems_geometry import (
-    _GeometryPlan, _MaterialPlan, continued_geometry, graded_lines, graded_port, mm3 as _mm3, projection_grid)
+    _GeometryPlan, _MaterialPlan, continued_geometry, driven_edges, mesh_lines, mm3 as _mm3, projection_grid)
 from rfx.interop.emitters._openems_runner import RUNNER, reference_header
-from rfx.interop.emitters._openems_mesh import (
-    LINE_TOL_REL, UNIT_M, axis_lines_mm, mm as _mm, on_mesh_lines, pin)
-from rfx.interop.emitters._openems_walls import magnetic_walls
+from rfx.interop.emitters._openems_mesh import LINE_TOL_REL, UNIT_M, mm as _mm, on_mesh_lines
+from rfx.interop.emitters._openems_walls import half_strip, magnetic_walls
 
 __all__ = [
     "OPENEMS_EMITTER_VERSION",
@@ -148,6 +150,49 @@ _AXES = ("x", "y", "z")
 _COMPONENT_AXIS = {"ex": 0, "ey": 1, "ez": 2}
 _SUPPORTED_SHAPE_KINDS = ("box", "cylinder")
 
+_RESTATED = {
+    "boundary.legacy.boundary": "boundary.spec names the kind of every face",
+    "boundary.legacy.pec_faces": "boundary.spec names the kind of every face",
+    "non_portable": "remarks derived from the other sections",
+    "mesh.dx_profile": "the nodes of the solved grid are the mesh lines of the script",
+    "mesh.dy_profile": "the nodes of the solved grid are the mesh lines of the script",
+    "mesh.dz_profile": "the nodes of the solved grid are the mesh lines of the script",
+    "thin_conductors[].shape": "the solved sheet gives the box of the script",
+    "thin_conductors[].sigma_bulk": "a sheet that rfx does not solve as a perfect conductor is refused",
+}
+
+_LINE_FIT = NotCarried(
+    "[D7] the cells of rfx's own line fit; openEMS MSLPort measures inside its own span")
+_TERMINATES = NotCarried(
+    "the conductors rfx checks the port against; the script holds those conductors themselves")
+_PASSIVE_WAVEFORM = NotCarried("the port is not driven, so no pulse is launched from it")
+
+_NOT_CARRIED = {
+    "boundary.legacy.cpml_kappa_max": NotCarried(
+        "[D3] the grading of rfx's absorber; openEMS PML_<N> has its own and no such setting", 1.0),
+    "solver.snap": NotCarried(
+        "[D2] rfx keeps a size that is off its mesh and warns; the script uses the cell counts rfx realizes",
+        "strict"),
+    "solver.pec_occupancy_model": NotCarried(
+        "it applies to a relaxed metal passed to forward(); the script holds the declared metal", "edge_keep"),
+    "solver.dt_min_cell": NotCarried(
+        "[D12] a bound on rfx's own time step; openEMS derives its step from its mesh"),
+    "thin_conductors[].thickness": NotCarried(
+        "rfx solves a perfectly conducting sheet without thickness, and the script draws it that way"),
+    "thin_conductors[].eps_r": NotCarried("rfx takes no other value on a perfectly conducting sheet", 1.0),
+    "excitations.lumped_ports[].allow_in_absorber": NotCarried(
+        "a permission rfx asks for; the script holds the port where it was declared"),
+    "excitations.lumped_ports[].terminates": _TERMINATES,
+    "excitations.lumped_ports[].waveform": _PASSIVE_WAVEFORM,
+    "excitations.msl_ports[].eps_r_sub": NotCarried(
+        "[D7] seeds rfx's own port field; openEMS MSLPort launches its own line mode"),
+    "excitations.msl_ports[].n_probe_offset": _LINE_FIT,
+    "excitations.msl_ports[].n_probe_spacing": _LINE_FIT,
+    "excitations.msl_ports[].n_probes": _LINE_FIT,
+    "excitations.msl_ports[].terminates": _TERMINATES,
+    "excitations.msl_ports[].waveform": _PASSIVE_WAVEFORM,
+}
+
 
 
 @dataclass(frozen=True)
@@ -164,6 +209,7 @@ class _PortPlan:
     prop_dir: int | None = None
     f0_hz: float | None = None
     fc_hz: float | None = None
+    declared_ohm: float = 0.
 
 
 @dataclass(frozen=True)
@@ -534,22 +580,8 @@ def _gauss_from_waveform(payload: Any, what: str) -> tuple[float, float, list[st
     return f0, bandwidth * f0, notes
 
 
-def _plan_ports(
-    document: dict,
-    *,
-    dx_m: float,
-    graded_grid,
-    port_priority: int,
-    msl_port_w_cells: int,
-    high_walls: tuple[int | None, ...],
-) -> tuple[tuple[_PortPlan, ...], list[str], list[tuple[str, float]]]:
-    """Lumped / wire / MSL ports; everything else in ``excitations`` refuses.
-
-    ``high_walls`` holds, per axis, the node of a high wall that ends the mesh, else None.
-
-    Returns the port plans, the approximation notes they generated, and the
-    ``(axis, coordinate_m)`` pairs that must land on mesh lines (D5).
-    """
+def _port_entries(document: dict) -> tuple[list, list]:
+    """The lumped or wire and the MSL entries. Everything else in ``excitations`` refuses."""
     excitations = _require_mapping(
         _get(document, "excitations", "document"), "excitations"
     )
@@ -654,25 +686,43 @@ def _plan_ports(
             "two different port models into one S-matrix",
         )
 
+    return lumped, msl
+
+
+def _plan_ports(
+    lumped: list,
+    msl: list,
+    sim,
+    grid,
+    *,
+    port_priority: int,
+    msl_port_w_cells: int,
+) -> tuple[tuple[_PortPlan, ...], list[str]]:
+    """Lumped / wire / MSL ports on the edges rfx drives, with their notes."""
+    from rfx.sources.msl_port import msl_half_strip, msl_port_from_entry
+
     notes: list[str] = []
-    required_lines: list[tuple[str, float]] = []
     plans: list[_PortPlan] = []
     snap_shifts: list[str] = []
     direction_drops: list[str] = []
 
-    def snap(value_m: float, label: str, axis: int) -> float:
-        from rfx._internal._grid_metric import nearest_uniform_index
-        if graded_grid is not None:
-            index = graded_grid.index_of(axis, value_m)
-            return float(graded_grid.node_of(axis, index))
-        cells = nearest_uniform_index(value_m / dx_m)
-        snapped = cells * dx_m
-        if abs(snapped - value_m) > LINE_TOL_REL * dx_m:
+    nodes = [[float(grid.node_of(a, i)) for i in range(grid.shape[a])] for a in range(3)]
+
+    def placed(label: str, axis: int, value_m: float, node_m: float) -> float:
+        cell = min(abs(node - node_m) for node in nodes[axis] if node != node_m)
+        if abs(node_m - value_m) > LINE_TOL_REL * cell:
             snap_shifts.append(
-                f"{label}: {value_m!r} m → {snapped!r} m "
-                f"({(snapped - value_m) / dx_m:+.3f} cells)"
+                f"{label}: {value_m!r} m → {node_m!r} m "
+                f"({(node_m - value_m) / cell:+.3f} cells)"
             )
-        return snapped
+        return node_m
+
+    def snap(value_m: float, label: str, axis: int) -> float:
+        try:
+            index = grid.index_of(axis, value_m)
+        except ValueError as exc:
+            raise _refuse(label, str(exc)) from exc
+        return placed(label, axis, value_m, nodes[axis][index])
 
     for index, entry in enumerate(lumped):
         payload = _require_mapping(entry, f"excitations.lumped_ports[{index}]")
@@ -706,30 +756,15 @@ def _plan_ports(
                 "plane would compare two different measurement planes",
             )
 
-        if graded_grid is not None:
-            family = "lumped" if extent is None else "wire"
-            start, stop = graded_port(graded_grid, payload)
-        else:
-            start = [snap(float(v), f"{what}.position[{i}]", i) for i, v in enumerate(position)]
-            stop = list(start)
-            if extent is None:
-                wall = high_walls[axis_index]
-                if wall is not None and start[axis_index] > (wall - 0.5) * dx_m:
-                    start[axis_index] = (wall - 1) * dx_m
-                    snap_shifts.append(f"{what}: no edge starts on the {_AXES[axis_index]}_hi wall, "
-                                       "so the port drives the last cell before it, as in rfx")
-                stop[axis_index] = start[axis_index] + dx_m
-                family = "lumped"
-            else:
-                end_m = float(position[axis_index]) + float(extent)
-                stop[axis_index] = snap(end_m, f"{what}.position+extent", axis_index)
-                family = "wire"
-                if stop[axis_index] == start[axis_index]:
-                    raise _refuse(
-                        f"{what} extent={extent!r}",
-                        "the wire port rasterises to zero cells at this dx, and "
-                        "openEMS asserts start != stop in the excitation direction",
-                    )
+        family = "lumped" if extent is None else "wire"
+        try:
+            start, stop = driven_edges(grid, payload)
+        except ValueError as exc:
+            raise _refuse(what, str(exc)) from exc
+        for i, v in enumerate(position):
+            placed(f"{what}.position[{i}]", i, float(v), start[i])
+        if extent is not None:
+            placed(f"{what}.position+extent", axis_index, float(position[axis_index]) + float(extent), stop[axis_index])
         f0 = fc = None
         if excite:
             waveform = _get(payload, "waveform", what)
@@ -748,10 +783,6 @@ def _plan_ports(
             direction_drops.append(f"{what}.direction={rfx_direction!r}")
 
         number = len(plans) + 1
-        for axis_name, coordinate in zip(_AXES, start):
-            required_lines.append((axis_name, coordinate))
-        for axis_name, coordinate in zip(_AXES, stop):
-            required_lines.append((axis_name, coordinate))
         plans.append(
             _PortPlan(
                 number=number,
@@ -765,6 +796,7 @@ def _plan_ports(
                 exc_dir=axis_index,
                 f0_hz=f0,
                 fc_hz=fc,
+                declared_ohm=impedance,
             )
         )
 
@@ -797,6 +829,12 @@ def _plan_ports(
                 "seed for the port; openEMS MSLPort launches its own line mode "
                 "and has no equivalent knob, so the launched profiles differ."
             )
+        try:
+            half = msl_half_strip(grid, msl_port_from_entry(sim._msl_ports[index]))
+        except ValueError as exc:
+            raise _refuse(what, str(exc)) from exc
+        if half is not None:
+            raise half_strip(what, f"y-{half}")
         sign = 1 if direction == "+x" else -1
         x_feed = snap(float(position[0]), f"{what}.position[0]", 0)
         y_centre = float(position[1])
@@ -804,13 +842,10 @@ def _plan_ports(
         y_lo = snap(y_centre - width / 2.0, f"{what}.trace_y_lo", 1)
         y_hi = snap(y_centre + width / 2.0, f"{what}.trace_y_hi", 1)
         z_hi = snap(z_lo + height, f"{what}.trace_plane", 2)
-        if graded_grid is None:
-            x_end = x_feed + sign * msl_port_w_cells * dx_m
-        else:
-            end = graded_grid.index_of(0, x_feed) + sign * msl_port_w_cells
-            if not 0 <= end < graded_grid.shape[0]:
-                raise _refuse(what, "the MSL span leaves the graded mesh")
-            x_end = float(graded_grid.node_of(0, end))
+        end = grid.index_of(0, x_feed) + sign * msl_port_w_cells
+        if not 0 <= end < grid.shape[0]:
+            raise _refuse(what, "the MSL span leaves the mesh")
+        x_end = nodes[0][end]
         if y_hi == y_lo or z_hi == z_lo:
             raise _refuse(
                 f"{what} cross-section",
@@ -832,12 +867,6 @@ def _plan_ports(
             notes.extend(wf_notes)
 
         number = len(plans) + 1
-        for coordinate in (x_feed, x_end):
-            required_lines.append(("x", coordinate))
-        for coordinate in (y_lo, y_hi):
-            required_lines.append(("y", coordinate))
-        for coordinate in (z_lo, z_hi):
-            required_lines.append(("z", coordinate))
         plans.append(
             _PortPlan(
                 number=number,
@@ -852,22 +881,24 @@ def _plan_ports(
                 prop_dir=0,
                 f0_hz=f0,
                 fc_hz=fc,
+                declared_ohm=impedance,
             )
         )
 
     if any(p.family == "msl" for p in plans):
         if not all(p.excite for p in plans):
             notes.append(
-                "A partial MSL matrix keeps each port's openEMS line impedance "
-                "at each frequency. Drive every port to refer S to impedance=."
+                "A partial MSL matrix takes each undriven port as matched by its "
+                "resistor at the feed plane. A strip that goes on behind that feed "
+                "sends some of the wave back. Drive every port to remove the assumption."
             )
         notes.append(
             f"[D7] MSL ports: msl_port_w_cells={msl_port_w_cells} sets the "
             "MSLPort span along the propagation axis. YOU ARE ACCEPTING THIS "
             "AS AN ASSUMPTION: the span has NO rfx counterpart at all. rfx's "
             "port is a feed plane plus an N-probe spatial fit downstream of "
-            "it, while MSLPort launches and de-embeds INSIDE its own span, so "
-            "the two measure at different planes; 6 cells is inherited from "
+            "it, while MSLPort launches and measures INSIDE its own span; the "
+            "script moves its waves back to the feed plane; 6 cells is inherited from "
             "upstream's MSL_NotchFilter.py and no committed comparison in this "
             "repository pins it. openEMS may also log 'Unused primitive ... "
             "msl_feed_N' when the design's own trace already covers the port "
@@ -922,11 +953,11 @@ def _plan_ports(
     if snap_shifts:
         notes.append(
             "port coordinates were snapped to the mesh the way "
-            "Grid.position_to_index snaps them (nearest_uniform_index(pos/dx)), so the emitted "
+            "rfx places them (the nearest node, and the edge it drives), so the emitted "
             "port sits where rfx rasterises it, not at the metres the user "
             "typed: " + "; ".join(snap_shifts)
         )
-    return tuple(plans), notes, required_lines
+    return tuple(plans), notes
 
 
 
@@ -960,7 +991,9 @@ def plan_openems_projection(
     Separated from text generation so the arithmetic that matters (above all
     the D1 absorber span) is assertable directly.
     """
-    document = _require_mapping(document, "document")
+    declared = _require_mapping(document, "document")
+    ledger = ReadLedger(declared, target="openEMS emitter", restated=_RESTATED, not_carried=_NOT_CARRIED)
+    document = ledger.document
     schema = str(_get(document, "schema", "document"))
     if schema != "rfx-design-ir/v2":
         raise _refuse(
@@ -1043,6 +1076,14 @@ def plan_openems_projection(
     pads, strings, upml_faces = _face_plan(spec, cpml_layers, periodic_axes)
 
     _require_list(_get(document, "thin_conductors", "document"), "thin_conductors")
+    if document.get("pinned_sheets"):
+        raise _refuse(
+            "add_pinned_sheet(...)",
+            "a perfect conductor given by node indices of the rfx mesh; no script "
+            "in this repository has written one for openEMS, and leaving it out "
+            "would drop a conductor from the structure",
+        )
+
     observables = _require_mapping(
         _get(document, "observables", "document"), "observables"
     )
@@ -1092,36 +1133,18 @@ def plan_openems_projection(
 
     materials = _plan_materials(document)
     geometry, port_priority, metal_base = _plan_geometry(document, materials)
-    sim, grid = projection_grid(document, profiles, any(pads.values()))
+    lumped, msl = _port_entries(document)
+    sim, grid = projection_grid(declared)
+    ports, port_notes = _plan_ports(
+        lumped, msl, sim, grid,
+        port_priority=port_priority,
+        msl_port_w_cells=msl_port_w_cells,
+    )
 
     pad_lo = tuple(pads[f"{ax}_lo"] for ax in _AXES)
     pad_hi = tuple(pads[f"{ax}_hi"] for ax in _AXES)
-    if profiles:
-        lines = graded_lines(grid)
-        n_cells = tuple(len(lines[ax]) - 1 - pad_lo[i] - pad_hi[i] for i, ax in enumerate(_AXES))
-    else:
-        from rfx.boundaries.depths import resolve_face_depths
-        from rfx.grid import domain_cells
-        n_cells = domain_cells(extent, dx_m, resolve_face_depths(
-            spec, budget=cpml_layers, periodic_axes=periodic_axes))
-        lines = {ax: axis_lines_mm(n_cells[i], pad_lo[i], pad_hi[i], dx_m)
-                 for i, ax in enumerate(_AXES)}
-    ports, port_notes, required_lines = _plan_ports(
-        document,
-        dx_m=dx_m,
-        graded_grid=grid if profiles else None,
-        port_priority=port_priority,
-        msl_port_w_cells=msl_port_w_cells,
-        high_walls=tuple(n if pad == 0 else None for n, pad in zip(n_cells, pad_hi)),
-    )
-
-    inserted: list[str] = []
-    for axis_name, coordinate_m in required_lines:
-        lines[axis_name], did_insert = pin(
-            lines[axis_name], _mm(coordinate_m), dx_m
-        )
-        if did_insert:
-            inserted.append(f"{axis_name}={_mm(coordinate_m)!r} mm")
+    lines = mesh_lines(grid)
+    n_cells = tuple(len(lines[ax]) - 1 - pad_lo[i] - pad_hi[i] for i, ax in enumerate(_AXES))
     geometry, notes = continued_geometry(sim, grid, geometry, materials, metal_base, lines)
     geometry, ports = (tuple(on_mesh_lines(item, lines, dx_m) for item in items) for items in (geometry, ports))
 
@@ -1140,7 +1163,7 @@ def plan_openems_projection(
         "rfx CPML and openEMS PML are different absorber "
         "formulations, so the same layer count does not mean the same absorber."
     )
-    lines, geometry, ports, step_factor, wall_notes = magnetic_walls(lines, strings, geometry, ports)
+    lines, geometry, ports, step_factor, wall_notes = magnetic_walls(sim, lines, strings, geometry, ports)
     notes.extend(wall_notes)
     notes.append(
         f"[D2] The clear mesh spans {clear_extent} m for the requested {tuple(float(v) for v in extent)} m."
@@ -1177,8 +1200,8 @@ def plan_openems_projection(
     )
     if any(p.family == "msl" for p in ports):
         notes.append(
-            "[D7/D8] The MSL measurement planes differ. Compare phase and "
-            "group delay only after moving both results to the same planes."
+            "[D7/D8] S refers to the feed planes, as in rfx. openEMS measures inside "
+            "the port span; the script moves the waves back with the line constant it measured."
         )
     else:
         notes.append(
@@ -1207,13 +1230,6 @@ def plan_openems_projection(
         "[D5] Port edges are snapped to the rfx mesh. An off-grid port can be "
         "dropped by openEMS. Geometry faces do not add mesh lines."
     )
-    if inserted:
-        notes.append(
-            "[D5] WARNING — mesh lines had to be INSERTED at "
-            + ", ".join(inserted)
-            + ". The mesh is therefore no longer the mesh rfx used, and "
-            "this run is not comparable to the rfx design cell-for-cell."
-        )
     notes.extend(port_notes)
 
     if freqs_hz is None:
@@ -1295,8 +1311,8 @@ def plan_openems_projection(
         "DFT resolves the peak."
     )
     notes.append(
-        "[D16] A zero-thickness PEC Box stays a sheet. A one-cell Box stays "
-        "a slab. PEC thin conductors use the sheet plane selected by rfx."
+        "[D16] A zero-thickness PEC Box and a PEC thin conductor are sheets on "
+        "the mesh plane rfx solves them on. A one-cell Box stays a slab."
     )
 
     if msl_port_w_cells < 5 and any(p.family == "msl" for p in ports):
@@ -1305,6 +1321,14 @@ def plan_openems_projection(
             "openEMS MSLPort asserts at least 5 mesh lines along the "
             "propagation direction of its span",
         )
+
+    metal = NotCarried("rfx takes a conductor this good as a perfect one and reads nothing else of it")
+    notes.extend(ledger.close({
+        f"{section}.{name}.{kind}": metal
+        for section in ("materials", "material_library")
+        for name, material in materials.items() if material.is_metal
+        for kind in ("debye_poles", "lorentz_poles")
+    }))
 
     return OpenEMSPlan(
         rfx_version=rfx_version,
@@ -1521,9 +1545,8 @@ def emit_openems_script(
     str
         A self-contained Python script. Generation can build the rfx mesh
         and material arrays. Only the exported script needs openEMS.
-        The JSON lists power waves and each port's reference impedance.
-        A full microstrip matrix uses the declared impedances. Partial
-        results use the openEMS line impedance at each frequency.
+        The JSON lists the S-parameters at each port's declared impedance
+        (``S21``, and ``S2_1`` in a design of more than nine ports).
 
     Raises
     ------
@@ -1573,7 +1596,8 @@ def emit_openems_script(
     body.append(f"NRTS = {plan.n_timesteps!r}")
     body.append(f"END_CRITERIA = {plan.end_criteria!r}")
     body.append(f"DRIVEN_PORTS = {list(plan.driven_port_numbers)!r}")
-    body.append(f"DECLARED_OHM = {[port.impedance for port in plan.ports]!r}")
+    body.append(f"DECLARED_OHM = {[port.declared_ohm for port in plan.ports]!r}")
+    body.append(f"EXPORTED_OHM = {[port.impedance for port in plan.ports]!r}")
     body.append(f"MSL_PORTS = {[port.number for port in plan.ports if port.family == 'msl']!r}")
     body.append("")
     for axis in _AXES:

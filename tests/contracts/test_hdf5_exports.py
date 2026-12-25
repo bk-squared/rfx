@@ -53,8 +53,7 @@ def _simulation():
 
 
 def _far_field():
-    return SimpleNamespace(E_theta=[3j], E_phi=[4.0], theta=[0.0], phi=[0.0], freqs=[1e9],
-                           array_lobes=None)
+    return SimpleNamespace(E_theta=[3j], E_phi=[4.0], theta=[0.0], phi=[0.0], freqs=[1e9])
 
 
 @pytest.mark.parametrize("existing", [True, False], ids=["overwrite", "new"])

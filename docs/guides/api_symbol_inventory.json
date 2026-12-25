@@ -1950,6 +1950,7 @@
         "checkpoint",
         "gradient",
         "checkpoint_segments",
+        "checkpoint_every",
         "aniso_eps",
         "aniso_inv_eps",
         "aniso_inv_eps_smooth",

@@ -504,7 +504,7 @@ def tensor_replaced_edges(materials, *, aniso_eps=None, aniso_inv_eps=None, upml
     It does not refuse sources or change smoothing. Compare inverse values
     for Stage 2 so a frozen PEC edge (inverse=0) remains representable.
     """
-    baseline = materials.components.upml_eps if upml else materials.components.eps_update
+    baseline = materials.components.eps_update
     if aniso_inv_eps is not None:
         return tuple(tensor != 1.0 / plain for tensor, plain in
                      zip(aniso_inv_eps, baseline))

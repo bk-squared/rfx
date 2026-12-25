@@ -235,7 +235,7 @@ def init_upml(
     components = with_components(materials, grid,
         periodic=resolve_periodic(grid, periodic)).components
     mu_abs = tuple(m * jnp.float32(MU_0) for m in components.mu_update)
-    eps_r_c, sigma_c = components.upml_eps, components.upml_sigma
+    eps_r_c, sigma_c = components.eps_update, components.sigma_update
     sigma_mat_c = tuple(s_.astype(jnp.float32) for s_ in sigma_c)
     dt = jnp.float32(grid.dt)
 

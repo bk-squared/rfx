@@ -540,6 +540,9 @@ class Result(NamedTuple):
         Completed NTFF surfaces and incident waves from each lumped or wire S
         column in matrix order, empty without a box or port S. The main
         ``ntff_data`` continues to use the declared excitations.
+    source_end_index : int or None
+        Record sample after which every drive has ended at the farthest probe;
+        the record's length when a drive has not ended, None when unknown.
     In ``snapshot_axes`` and ``state``, E samples are at integer steps of ``dt`` and H samples are half a step behind.
     """
     state: object
@@ -572,6 +575,7 @@ class Result(NamedTuple):
     dft_time_records: object = None
     settling_echo_bound: object = None
     energy_windows: dict | None = None
+    source_end_index: int | None = None
     diagnostics: tuple[Diagnostic, ...] = ()
     drive_fields: tuple = ()
 
@@ -585,9 +589,9 @@ class Result(NamedTuple):
         freq_range : (f_min, f_max) in Hz, or None to use stored range
         probe_idx : which probe to analyze
         source_decay_time : float or None
-            Time (s) after which source has decayed. If None, auto-
-            computed as 2×(3/π/f_center/bandwidth) — skips the Gaussian
-            excitation region for clean ring-down analysis.
+            Time (s) after which source has decayed. If None, the window
+            starts at 2×(3/π/f_center/bandwidth) or at ``source_end_index``,
+            whichever is later, so a drive of small bandwidth is skipped too.
             Explicit times must be nonnegative. The window starts at
             ``ceil(source_decay_time / dt)``; zero uses the whole record.
         bandpass : bool or None
@@ -598,9 +602,8 @@ class Result(NamedTuple):
             waveform exposes ``t0`` (``GaussianPulse`` /
             ``ModulatedGaussian``: ``t0 = cutoff*tau``), the auto window
             starts at ``2*t0`` so a longer-onset pulse (e.g.
-            ``cutoff=4.5`` → ``9*tau``) is fully skipped. Without a
-            waveform the historical cutoff=3 envelope (``2*(3*tau)``) is
-            used, bitwise-identical to the previous hardcode.
+            ``cutoff=4.5`` → ``9*tau``) is fully skipped. With a waveform
+            ``source_end_index`` is not read.
 
         Returns
         -------
@@ -641,6 +644,8 @@ class Result(NamedTuple):
 
         if source_decay_time is None:
             source_decay_time = _auto_source_decay_time(fr, waveform)
+            if waveform is None and self.source_end_index is not None:
+                source_decay_time = max(source_decay_time, self.source_end_index * self.dt)
 
         return _ring_down_modes(ts, self.dt, fr[0], fr[1], source_decay_time)
 

@@ -342,15 +342,6 @@ There are two causes. The low layers carry their magnetic loss one cell too deep
 More layers help only slowly: a one-dimensional model that matches these runs gives 27, 18 and 9 % at normal incidence with 8, 12 and 24 layers. No warning is given.
 Use `boundary="cpml"`, the default.
 
-### With `boundary="upml"` a flat surface inside the box acts half a cell away from where it is drawn.
-
-Tracker: #3741
-
-A field component along the surface takes the permittivity and the conductivity of one of the two cells beside it, not
-their mean, everywhere in the box. Two fields that mirror each other across a lossy layer then differ: the first
-return read 0.0577 V/m on one side and 0.0681 V/m on the other, where both should read 0.0627. Use `boundary="cpml"`,
-the default, which gives 0.0627 on both sides.
-
 ### jax 0.11.2 and 0.12.0 run the time step slower than jax 0.10.2, on CPU at every measured size and on GPU on a large grid
 
 Tracker: #2125
@@ -981,17 +972,6 @@ the middle of the plane. In an empty cell of 12 mm two receivers 3 mm apart, at 
 0.259 and 0.052 V/m. For a uniform wave along the axis of the port, declare the two other axes `"periodic"` and put
 one `add_source` on every grid node of the plane, but none at the upper end of a periodic axis: that node is the one
 at 0 again and would be driven twice. Both receivers then read the same.
-
-### The polar plots of a pattern and of an RCS draw one half of the circle as a copy.
-
-Tracker: #3784
-
-`plot_radiation_pattern` and `plot_rcs(polar=True)` draw the chosen cut from 0 to 180 degrees and the same values
-again from 180 to 360 degrees. The second half is the direction phi + 180 degrees, and the figure does not say that
-the field there was not read. A front-to-back ratio or a backscatter level read from that half is wrong. Compute the
-far field at phi and at phi + 180 degrees and compare the two cuts in the arrays (`E_theta` and `E_phi`, or
-`rcs_dbsm`). Do not compare two polar figures: each is drawn relative to its own cut. `plot_rcs(polar=False)` shows
-absolute levels. The arrays and `monostatic_rcs` are not affected by this.
 
 ### `compute_coaxial_line_reflection` with `feed_impedance` alone also changes the matched load at the far end.
 
@@ -1964,17 +1944,6 @@ this source.
 Tracker: #3049
 
 On uniform and graded meshes, `forward(distributed=True)` takes `eps_override`, `sigma_override`, `pec_mask_override` and `pec_occupancy_override`. The Boolean mask adds PEC cells. The other three inputs support gradients of probe signals. Use the default `edge_keep` occupancy model on several devices. Use one device for design boxes and a uniform mesh on one device for `mu_r_override` or `rlc_values_override`. Uniform multi-device forward still refuses checkpointing and gradients through port S.
-
-### On a graded mesh split across devices, a series RL load breaks the gradient of a material array.
-
-Tracker: #3743
-
-`forward(distributed=True)` takes a whole-grid `eps_override` or `sigma_override` that lies on one device, and its
-value is right. With a series RL element in the model, `jax.grad` of it raises an error about incompatible devices.
-Place the array first, with `p = sim.shard_distributed_override(array, devices)`, outside `jax.grad` and `jax.jit` and
-with the same `devices` as in `forward`, and differentiate with respect to `p`. Along x, `p` and its gradient are
-filled up to a multiple of the number of devices; the added entries have gradient 0, so of a gradient `g` use
-`g[:array.shape[0]]`.
 
 ### Port V/I and DFT plane time records (`sparam_time_records`, `dft_time_records`) carry no gradient, and nothing refuses or warns
 

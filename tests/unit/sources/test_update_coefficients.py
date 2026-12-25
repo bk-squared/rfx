@@ -107,10 +107,8 @@ def test_source_first_e_update(case):
 
         sx = _axis_sigma_E_H(g, "x")[0]
         sy = _axis_sigma_E_H(g, "y")[0]
-        ep = float(c.upml_eps[2][idx])
-        sg = float(c.upml_sigma[2][idx])
         sp = float((sx + sy)[idx])
-        cb = (dt / (ep * EPS)) / (1 + sp * dt / (2 * EPS) + sg * dt / (2 * ep * EPS))
+        cb = (dt / (eps * EPS)) / (1 + sp * dt / (2 * EPS) + sig * dt / (2 * eps * EPS))
     j = 1 / 0.001**3 if soft else (1 / (50 * 0.001)) / 0.001
     measured = float(np.asarray(r.time_series).reshape(-1)[0])
     ref = cb * j

@@ -61,8 +61,6 @@ def test_forward_and_vmap_override_values_and_derivatives(lane, field, batched):
     sim, grid = _model(lane)
     keyword = {"eps_r": "eps_override", "sigma": "sigma_override", "mu_r": "mu_r_override"}[field]
     operand = {"eps_r": "eps_update", "sigma": "sigma_update", "mu_r": "mu_update"}[field]
-    if lane == "upml" and field != "mu_r":
-        operand = "upml_eps" if field == "eps_r" else "upml_sigma"
     widths = []
     for axis in range(3):
         d = np.asarray(grid.cells(axis))
@@ -73,13 +71,8 @@ def test_forward_and_vmap_override_values_and_derivatives(lane, field, batched):
     values = (np.indices(grid.shape).sum(axis=0) % 3 + 8).astype(np.float32) / 4
     def consume(a):
         return getattr(_components(sim, {keyword: a}), operand)[2][point]
-    if lane == "upml" and field != "mu_r":
-        expected = float(values[point])
-        grad = np.zeros_like(values)
-        grad[point] = 1
-    else:
-        oracle = _face_reference if field == "mu_r" else reference
-        expected, grad = oracle(values, widths, 2, point, (False,) * 3)
+    oracle = _face_reference if field == "mu_r" else reference
+    expected, grad = oracle(values, widths, 2, point, (False,) * 3)
     if field == "eps_r":
         expected += .2e-12 / (8.8541878128e-12 * .001)
     elif field == "sigma":
@@ -166,13 +159,13 @@ _WIRE_MAIN = {'eps_override': {'eps_update': [[1.84375, 1.90625, 1.875, 1.875, 1
                                      0.010000534355640411,
                                      0.009999999776482582,
                                      0.010000534355640411]],
-                   'mu_update': [[2.932037591934204,
+                   'mu_update': [[3.033318519592285,
                                   1.6851850748062134,
                                   1.559999942779541,
-                                  2.9863739013671875,
+                                  2.929318904876709,
                                   1.6851850748062134],
-                                 [2.876652956008911,
-                                  3.151479721069336,
+                                 [2.929318904876709,
+                                  3.033318519592285,
                                   1.6851850748062134,
                                   1.6851850748062134,
                                   1.615384578704834],
@@ -187,6 +180,7 @@ _WIRE_MAIN = {'eps_override': {'eps_update': [[1.84375, 1.90625, 1.875, 1.875, 1
                                           ("sigma_override", "sigma"),
                                           ("mu_r_override", "mu_r")])
 def test_wire_radius_background_dependence_matches_main(keyword, field):
+    """Around the wire, mu is the harmonic value of the face times the factor of the uniform background."""
     sim, grid = _model("uniform", wire=True)
     cells = sim._assemble_materials(grid, pec_sheets=[], pec_wires=[])[0]
     idx = np.indices(grid.shape)
@@ -197,8 +191,6 @@ def test_wire_radius_background_dependence_matches_main(keyword, field):
     for name, expected in _WIRE_MAIN[keyword].items():
         actual = np.asarray([[v[p] for p in points] for v in getattr(realized, name)])
         np.testing.assert_array_equal(actual, np.asarray(expected, np.float32))
-
-
 
 
 @pytest.mark.parametrize("keyword,operand", [("eps_override", "eps_update"),

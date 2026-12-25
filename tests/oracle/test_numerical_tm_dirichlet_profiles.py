@@ -99,7 +99,7 @@ def test_continuum_wall_mesh_trend(a, b, families, route):
             if a == b and cells == 8:
                 assert mode.mode_indices == (1, 1)
                 kc_squared = (2 * np.pi * mode.f_cutoff / LIGHT_SPEED)**2
-                assert _identify_mode_indices(kc_squared, a, b) == (1, 1)
+                assert _identify_mode_indices(kc_squared, a, b, ny, nz, "TM") == (1, 1)
         if a == b:
             pair = [mode for mode in modes if mode.mode_type == "TE"][:2]
             basis = np.column_stack([_electric(mode).ravel() for mode in pair])

@@ -205,7 +205,7 @@ def test_b2_points_and_planes(graded):
     sim._dft_plane_regions = {sim._dft_planes[0].name: (2, 5, 2, 4)}
     grid = sim._build_realized_grid()
     plan = plan_for(sim, grid)
-    expected_probes = setup(sim)['probes']
+    expected_probes = [tuple(p[:4]) for p in setup(sim)['probes']]
     for owner, entry in zip((o for o in plan.owners if o.kind == 'probe'), sim._probes):
         from rfx._internal._grid_metric import field_index
         index = field_index(grid, entry.position, entry.component)

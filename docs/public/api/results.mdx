@@ -107,6 +107,7 @@ is a separately normalized visualization, not the stored probe value.
 | `settling_db` | worst share, over the frequencies the run's spectral results read, of the value that still rings past the record's end, in dB, from poles fitted after the source ends. At or below −40 dB passes (when the identification window also holds at least 2.05 longest round trips of the realized domain and materials). `nan` or `None` when it could not be judged; read the status. |
 | `settling_witness` | `status` (`pass`, `fail`, `undetermined`, `absent`; only `pass` is a pass), `reason`, and the per-frequency shares behind `settling_db` |
 | `settling_echo_bound` | device-computed float32 echo-bound terms (`D`, `g`, `n_max`, `tau_max`) used to check that the identification window holds at least 2.05 longest round trips |
+| `source_end_index` | record sample after which every drive has ended at the farthest probe; the record's length when a drive has not ended, `None` when unknown. `find_resonances()` starts there |
 | `s_params`, `freqs` | lumped/wire port S-matrix `[receiver, driven, freq]` and its frequencies (Hz) |
 | `wire_port_sparams` | wire-port details |
 | `ringdown` | ring-down completion, when `run(ringdown=...)` was used |

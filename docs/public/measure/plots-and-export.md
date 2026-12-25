@@ -88,13 +88,15 @@ field evolves, record snapshots (below).
 from rfx import compute_far_field, plot_radiation_pattern
 
 theta = np.linspace(0.0, np.pi, 181)      # radians
-phi = np.array([0.0])
+phi = np.array([0.0, np.pi])               # the cut and its other half
 ff = compute_far_field(result.ntff_data, result.ntff_box, result.grid, theta, phi)
 fig = plot_radiation_pattern(ff, freq_idx=0)
 ```
 
 `plot_rcs(rcs_result, freq_idx=0, polar=True)` plots the `RCSResult` from
-`compute_rcs`. Both are covered on [Far-Field & Radar Cross Section](/rfx/measure/far-field-and-rcs/).
+`compute_rcs`. Both polar plots draw the cut `phi_idx` from 0 to 180 degrees and
+the cut at φ + 180 degrees on the other half; that half stays empty when the
+result does not hold this angle. Both are covered on [Far-Field & Radar Cross Section](/rfx/measure/far-field-and-rcs/).
 
 ## Field snapshots
 
@@ -235,7 +237,7 @@ can rebuild the simulation.
 | `rfx.interop.design_to_json(sim)` (or `design_to_dict`) | the design document `rfx-design-ir/v2`: the constructor parameters of every shape, material, source and port, as canonical JSON | yes: `rfx.interop.simulation_from_design(document)` | keeping or sharing a design; comparing two designs |
 | `rfx.interop.emit_openems_script(document)` | an openEMS script projected from a design document | no | a cross-check against openEMS |
 | `rfx.interop.emit_meep_script(document)` | a Meep script of the same mesh, absorber thickness and time step | no | a cross-check against Meep |
-| `rfx.export_geometry_json(path, sim)` | a geometry index: the shape class and bounding box of each entry, scalar material values | no | indexing a dataset; a quick review |
+| `rfx.export_geometry_json(path, sim)` | a geometry index: the shape class and bounding box of each entry, scalar material values, and the design document | from its `design` entry | indexing a dataset; a quick review |
 | `rfx.export_artifact_bundle(path, sim, result)` | a folder with `report.json`, `report.md`, the scene summary, the geometry index, the design document `design.json` and, on request, a field VTK file | from `design.json` | a record of one run: setup, versions, results |
 | `rfx.export_geometry_sdf(sim, resolution=...)` | a NumPy array: the signed distance to the nearest shape boundary on a regular grid, negative inside | no | input to a geometry-conditioned neural network |
 
@@ -252,9 +254,13 @@ can rebuild the simulation.
 - `export_artifact_bundle` writes no `design.json` for a model that the design
   document cannot describe, such as one with a waveform of your own. `limitations`
   in `report.json` then names the reason.
-- `export_geometry_json` keeps bounding boxes only: a cylinder and a box with
-  the same bounds look the same, and dispersive poles are dropped. Do not
-  drive another solver from it.
+- `export_geometry_json`, `save_experiment_report` and `save_simulation_dataset`
+  also hold the design document as `design` (in the data set as JSON text in
+  `input/design`). The bundle holds it under `scene` too, beside `design.json`.
+  If the document cannot hold the model, `design_missing` gives the reason instead.
+- The other entries of `export_geometry_json` keep bounding boxes only: a
+  cylinder and a box with the same bounds look the same, and dispersive poles
+  are dropped. Do not drive another solver from them.
 - The artifact bundle is a review record, not a CAD export.
 - `export_geometry_sdf` approximates the distance from the sampled shapes. A
   shape that covers no sample point raises `ValueError`; use a finer

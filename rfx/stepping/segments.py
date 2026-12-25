@@ -24,6 +24,7 @@ from rfx.model.source_coefficients import drive_table
 from rfx.model.waveguide_aperture import validate_uniform_waveguide_ports
 from rfx.snapshots import admit_uniform_snapshot, plan_snapshot_pieces, snapshot_axes, snapshot_extractor
 
+from .remat import active_levels, checkpoint_lengths, segmented_scan
 from .scan import recorded_scan
 
 if TYPE_CHECKING:
@@ -74,6 +75,26 @@ class UniformLoop(NamedTuple):
     ntff: object
     current_moments: object
     energy_plan: EnergyPlan | None
+    checkpoint_every: int | tuple[int, ...] | None = None
+
+
+def admit_uniform_checkpoint_every(every, *, checkpoint_segments, gradient, snapshot,
+                                   report_every=None, stop_fn=None):
+    """Validate the uniform segment lengths before planning records or taking a step."""
+    if every is None:
+        return None
+    if checkpoint_segments is not None:
+        raise ValueError("checkpoint_every and checkpoint_segments are mutually exclusive")
+    try:
+        lengths = checkpoint_lengths(every if isinstance(every, tuple) else (every,))
+    except ValueError as exc:
+        raise ValueError(f"Invalid checkpoint_every: {exc}") from exc
+    if gradient == "adjoint":
+        raise NotImplementedError("checkpoint_every is incompatible with gradient='adjoint'")
+    for name, value in (("snapshot", snapshot), ("report_every", report_every), ("stop_fn", stop_fn)):
+        if value is not None:
+            raise NotImplementedError(f"Uniform checkpoint_every does not support {name}")
+    return lengths
 
 
 def prepare_uniform(
@@ -101,6 +122,7 @@ def prepare_uniform(
     checkpoint: bool = False,
     gradient: str = "autodiff",
     checkpoint_segments: int | None = None,
+    checkpoint_every: int | tuple[int, ...] | None = None,
     aniso_eps: tuple | None = None,
     aniso_inv_eps: tuple | None = None,
     aniso_inv_eps_smooth: bool = False,
@@ -133,6 +155,9 @@ def prepare_uniform(
     measurement: object | None = None,
 ) -> UniformLoop:
     """Build the uniform step, observations and source rows without scanning."""
+    lengths = admit_uniform_checkpoint_every(
+        checkpoint_every, checkpoint_segments=checkpoint_segments, gradient=gradient,
+        snapshot=snapshot, report_every=report_every, stop_fn=stop_fn)
     cpml_axes = resolve_cpml_axes(grid, cpml_axes)
     sources = sources or []
     probes = probes or []
@@ -388,6 +413,7 @@ def prepare_uniform(
         trace_probes=(_step_ctx.materials, pec_mask, pec_edge_masks, pec_occupancy,
                       kerr_chi3, debye, lorentz, tfsf),
         gradient=gradient, checkpoint=checkpoint, checkpoint_segments=checkpoint_segments,
+        checkpoint_every=checkpoint_every if lengths and active_levels(n_steps, lengths) else None,
         report_every=report_every, report_label=report_label,
         stop_fn=stop_fn, stop_interval=stop_interval,
         snapshot=snapshot, snap_interval=snap_interval, snap_components=snap_components,
@@ -425,6 +451,8 @@ def scan_uniform(
             "a snapshot's frame axes and checkpoint_segments' segment lengths "
             "are fixed from n_steps before it.")
 
+    if loop.checkpoint_every is not None:
+        return segmented_scan(step_fn, carry_init, xs, loop.checkpoint_every, scan=recorded_scan)
     if gradient == "adjoint":
         if snapshot is not None or stop_fn is not None or report_every is not None:
             raise NotImplementedError(
@@ -483,7 +511,7 @@ def scan_uniform(
                 "memory-limited gradient solve."
             )
         if isinstance(checkpoint_segments, tuple):
-            raise ValueError("uniform_loop checkpoint_segments must be an int; use checkpoint_every for levels on the graded path")
+            raise ValueError("uniform_loop checkpoint_segments must be an int. Use checkpoint_every for levels.")
         K = int(checkpoint_segments)
         if K < 1:
             raise ValueError(

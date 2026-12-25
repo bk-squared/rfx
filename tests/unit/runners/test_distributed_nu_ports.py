@@ -114,6 +114,13 @@ def test_port_records_and_s(case, n, entry):
     sim = scene(case, len(devices))
     one, raw_one = evaluate_with_raw_spectra(sim, entry, n)
     multi, raw_multi = evaluate_with_raw_spectra(sim, entry, n, devices)
+    if case == 'C3' and entry == 'forward':
+        for result in (one, multi):
+            s = np.asarray(result.s_params)
+            assert s.shape == (2, 2, len(BINS))
+            np.testing.assert_array_equal(result.freqs, BINS)
+            assert np.isfinite(s[:, 0]).all(), s
+            assert np.isnan(s[:, 1]).all(), s
     row = dict(case=case, devices=len(devices), entry=entry, n=n, records={}, accumulators={}, S=None)
     if entry == 'run':
         row['final_fields'] = {field: measure(getattr(one.state, field), getattr(multi.state, field))
@@ -148,6 +155,25 @@ def test_port_records_and_s(case, n, entry):
             assert row['S']['bit_equal'], row['S']
 
 
+def _wire_gradient(sim, eps, n, devices, *, compiled=False):
+    """A single driven wire has no unmeasured columns to mask during comparison."""
+    def objective(e):
+        result = evaluate(sim, 'forward', n, devices, e)
+        s = result.s_params
+        return jnp.sum(jnp.abs(s[:, 0]) ** 2), (s, result.freqs)
+
+    differentiate = jax.value_and_grad(objective, has_aux=True)
+    if compiled:
+        differentiate = jax.jit(differentiate)
+    (value, (s, freqs)), gradient = differentiate(eps)
+    np.testing.assert_array_equal(freqs, BINS)
+    assert value.shape == () and s.shape == (1, 1, len(BINS))
+    assert gradient.shape == eps.shape
+    for name, array in (('S', s), ('objective', value), ('gradient', gradient)):
+        assert np.isfinite(np.asarray(array)).all(), (name, n, 1 if devices is None else len(devices), compiled)
+    return s, gradient
+
+
 @pytest.mark.parametrize('n', [288])
 def test_c5_gradient(n):
     devices = jax.devices('cpu')
@@ -155,11 +181,8 @@ def test_c5_gradient(n):
         pytest.skip('requires multiple devices')
     sim = scene('C5', len(devices))
     eps = jnp.full(sim._build_nonuniform_grid().shape, 1.7, jnp.float32)
-    def objective(e, selected):
-        result = evaluate(sim, 'forward', n, selected, e)
-        return jnp.sum(jnp.abs(result.s_params[:, 0]) ** 2), result.s_params
-    (_, one), g_one = jax.value_and_grad(lambda e: objective(e, None), has_aux=True)(eps)
-    (_, multi), g_multi = jax.value_and_grad(lambda e: objective(e, devices), has_aux=True)(eps)
+    one, g_one = _wire_gradient(sim, eps, n, None)
+    multi, g_multi = _wire_gradient(sim, eps, n, devices)
     row = dict(case='C5', devices=len(devices), entry='forward', n=n,
                S=measure(one, multi), gradient=measure(g_one, g_multi))
     record(row)
@@ -190,11 +213,8 @@ def test_c5_gradient_under_user_jit():
         pytest.skip('requires multiple devices')
     sim = scene('C5', len(devices))
     eps = jnp.full(sim._build_nonuniform_grid().shape, 1.7, jnp.float32)
-    def objective(e, selected):
-        result = evaluate(sim, 'forward', 128, selected, e)
-        return jnp.sum(jnp.abs(result.s_params[:, 0]) ** 2), result.s_params
-    (_, one), g_one = jax.value_and_grad(lambda e: objective(e, None), has_aux=True)(eps)
-    (_, multi), g_multi = jax.jit(jax.value_and_grad(lambda e: objective(e, devices), has_aux=True))(eps)
+    one, g_one = _wire_gradient(sim, eps, 128, None)
+    multi, g_multi = _wire_gradient(sim, eps, 128, devices, compiled=True)
     row = dict(case='C5-jit', devices=len(devices), entry='forward', n=128,
                S=measure(one, multi), gradient=measure(g_one, g_multi))
     record(row)

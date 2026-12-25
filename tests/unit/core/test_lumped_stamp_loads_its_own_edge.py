@@ -209,7 +209,7 @@ def test_the_distributed_slab_update_loads_the_own_edge_only():
 @pytest.mark.parametrize("component", COMPONENTS)
 def test_the_upml_coefficients_load_the_own_edge_only(component):
     """``boundary="upml"`` replaces the whole E update with ``init_upml``'s
-    coefficients (cell-owned volume). A 50 ohm stamp on one component must
+    coefficients on the finished edges. A 50 ohm stamp on one component must
     change that component's Ca/Cb at its node and leave the other two
     bit-identical to the unstamped build."""
     from rfx.boundaries.upml import init_upml

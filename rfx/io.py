@@ -1005,8 +1005,9 @@ def save_far_field(path: str | Path, ff_result: FarFieldResult, metadata: Mappin
         f.create_dataset("theta", data=np.asarray(ff_result.theta))
         f.create_dataset("phi", data=np.asarray(ff_result.phi))
         f.create_dataset("freqs", data=np.asarray(ff_result.freqs))
-        if ff_result.array_lobes is not None:
-            for name, values in ff_result.array_lobes._asdict().items():
+        lobes = getattr(ff_result, "array_lobes", None)
+        if lobes is not None:
+            for name, values in lobes._asdict().items():
                 f.create_dataset(f"array_lobes_{name}", data=np.asarray(values))
 
         E_th = np.asarray(ff_result.E_theta)
@@ -1082,11 +1083,13 @@ def export_geometry_json(path: str | Path, sim: Simulation) -> None:
     Bounds are read once per entry. A missing method gives a null box.
     Errors reading or calling a declared method propagate before writing.
 
-    This output therefore **cannot round-trip** and is not a design description:
-    do not drive an external solver from it. For a round-trip-complete design
+    These entries **cannot round-trip** and are not a design description:
+    do not drive an external solver from them. For a round-trip-complete design
     document use :func:`rfx.interop.design_to_dict` /
     :func:`rfx.interop.design_to_json`, which record constructor parameters and
-    refuse rather than degrade what they cannot represent.
+    refuse rather than degrade what they cannot represent. The ``design`` entry
+    of this file holds that document, or null with the reason in
+    ``design_missing``.
 
     Parameters
     ----------
@@ -1127,7 +1130,8 @@ def export_geometry_json(path: str | Path, sim: Simulation) -> None:
         ],
     }
 
-    _write_json_output(path, geo)
+    from rfx.interop._design_record import design_record
+    _write_json_output(path, {**geo, **design_record(sim)})
 
 
 def save_experiment_report(path: str | Path, sim: Simulation, result: Result | OptimizeResult | TopologyResult, extra: Mapping[str, object] | None = None) -> None:
@@ -1187,7 +1191,8 @@ def save_experiment_report(path: str | Path, sim: Simulation, result: Result | O
     if extra:
         report["extra"] = extra
 
-    _write_json_output(path, report)
+    from rfx.interop._design_record import design_record
+    _write_json_output(path, {**report, **design_record(sim)})
 
 
 def save_simulation_dataset(path: str | Path, sim: Simulation, result: Result, *,
@@ -1240,6 +1245,9 @@ def save_simulation_dataset(path: str | Path, sim: Simulation, result: Result, *
                 inp.attrs["grid_shape"] = grid.shape
                 dt = _result_field(result, "dt")
                 inp.attrs["dt"] = float(grid.dt if dt is None else dt)
+
+            from rfx.interop._design_record import write_design
+            write_design(inp, sim)
 
         out = f.create_group("output")
 

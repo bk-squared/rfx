@@ -50,7 +50,6 @@ def test_realized_volume_stamps_poles_and_metric(periodic, graded):
         cells, periodic, cell_sizes=widths, high_wall=unpadded_high_walls(grid)))
     assert_tree_equal(result.eps, yee.edge_mean_components(cells.eps_r - stamp, periodic, cell_sizes=e_widths, high_wall=unpadded_high_walls(grid)))
     assert_tree_equal(result.sigma, yee.edge_mean_components(cells.sigma - 2 * stamp, periodic, cell_sizes=e_widths, high_wall=unpadded_high_walls(grid)))
-    assert_tree_equal((result.upml_eps, result.upml_sigma), yee.cell_owned_component_materials(cells))
     dw = (yee.edge_mean_components((a > 20).astype(jnp.float32), periodic, cell_sizes=e_widths, high_wall=unpadded_high_walls(grid)),)
     lw = (yee.edge_mean_components((a < 30).astype(jnp.float32), periodic, cell_sizes=e_widths, high_wall=unpadded_high_walls(grid)),)
     if graded:

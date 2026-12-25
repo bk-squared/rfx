@@ -49,6 +49,7 @@ def _forward_from_materials(
     checkpoint: bool = True,
     gradient: str = "autodiff",
     checkpoint_segments: int | None = None,
+    checkpoint_every: int | tuple[int, ...] | None = None,
     pec_mask: jnp.ndarray | None = None,
     pec_sheets: object = (),
     pec_wires: object = (),
@@ -200,7 +201,7 @@ def _forward_from_materials(
         from dataclasses import replace
         from rfx.api._ad_memory_model import face_record_pays
         if face_record_pays(tfsf_run[0], n_steps, checkpoint=checkpoint,
-                            checkpoint_segments=checkpoint_segments):
+                            checkpoint_segments=checkpoint_segments, checkpoint_every=checkpoint_every):
             tfsf_run = (replace(tfsf_run[0], record_faces=True), tfsf_run[1])
         from rfx.boundaries.tfsf import boundary_flags as tfsf_boundary_flags
         periodic_bool, cpml_axes_run = tfsf_boundary_flags(tfsf_run[0], grid)
@@ -604,6 +605,7 @@ def _forward_from_materials(
         current_moments=current_moments_fwd,
         checkpoint=checkpoint,
         checkpoint_segments=checkpoint_segments,
+        checkpoint_every=checkpoint_every,
         snapshot=snapshot,
         pec_mask=pec_mask_local,
         pec_edge_masks=pec_edge_masks_local,

@@ -300,7 +300,7 @@ def test_cylinder_becomes_axis_endpoints_plus_radius():
         freq_max=10e9, domain=(0.010, 0.010, 0.010), dx=1.0e-3,
         boundary="pec", cpml_layers=0,
     )
-    sim.add(Cylinder(center=(0.005, 0.005, 0.004), radius=6.0e-4,
+    sim.add(Cylinder(center=(0.005, 0.005, 0.004), radius=8.0e-4,
                      height=2.0e-3, axis="z"), material="pec")
     sim.add_port(position=(0.005, 0.005, 0.008), component="ez",
                  impedance=50.0, waveform=_PULSE)
@@ -310,7 +310,7 @@ def test_cylinder_becomes_axis_endpoints_plus_radius():
     assert cylinder.kind == "cylinder"
     assert cylinder.start_mm == pytest.approx((5.0, 5.0, 3.0))
     assert cylinder.stop_mm == pytest.approx((5.0, 5.0, 5.0))
-    assert cylinder.radius_mm == pytest.approx(0.6)
+    assert cylinder.radius_mm == pytest.approx(0.8)
 
 
 
@@ -333,11 +333,12 @@ def test_every_port_edge_lands_exactly_on_a_mesh_line(build):
             assert hi in lines, f"{port.label} {axis}-stop {hi} off-grid"
 
 
-def test_off_grid_port_position_is_snapped_and_reported():
+@pytest.mark.parametrize("profile", [None, [1.0e-3] * 6 + [0.5e-3] * 4 + [1.0e-3] * 2])
+def test_off_grid_port_position_is_snapped_and_reported(profile):
     """A position between lines is moved onto the grid, and the shift is itemised."""
     sim = Simulation(
         freq_max=10e9, domain=(0.010, 0.010, 0.010), dx=1.0e-3,
-        boundary="pec", cpml_layers=0,
+        boundary="pec", cpml_layers=0, dx_profile=None if profile is None else np.array(profile),
     )
     sim.add_port(position=(0.0053, 0.005, 0.005), component="ez",
                  impedance=50.0, waveform=_PULSE)
@@ -767,10 +768,11 @@ def test_refuses_non_gaussian_waveform():
 
 
 def test_refuses_reference_plane_cells():
-    doc = _cavity_doc()
-    doc["excitations"]["lumped_ports"][0]["reference_plane_cells"] = 4
+    sim = Simulation(freq_max=10e9, domain=_THRU_DOMAIN, dx=_THRU_DX, boundary="pec")
+    sim.add_port((_THRU_X1, 0.010, 0.0), "ez", impedance=50.0, extent=_THRU_H, waveform=_PULSE,
+                 direction="-x", reference_plane_cells=4)
     with _refuses("reference_plane_cells=4"):
-        emit_openems_script(doc)
+        emit_openems_script(design_to_dict(sim))
 
 
 def test_refuses_mixed_port_families_and_undriveable_designs():
@@ -950,7 +952,7 @@ def test_conductivity_pec_boundary_selects_emitted_material():
                         ("at", threshold),
                         ("above", np.nextafter(threshold, np.inf))):
         sim.add_material(name, eps_r=2.0, sigma=float(sigma))
-        sim.add(Box((0.005, 0.005, 0.005), (0.01, 0.01, 0.005)), material=name)
+        sim.add(Box((0.005, 0.005, 0.005), (0.01, 0.01, 0.010)), material=name)
     script = emit_openems_script(design_to_dict(sim))
     assert "csx.AddMaterial('mat_below'" in script
     assert "csx.AddMetal('metal_at')" in script
@@ -1004,18 +1006,18 @@ def test_corners_on_mesh_lines_equal_them_exactly(port):
 
 
 @pytest.mark.parametrize("axis,start,stop", [
-    ("x", (4, 7, 6), (6, 7, 6)),
-    ("y", (5, 6, 6), (5, 8, 6)),
-    ("z", (5, 7, 5), (5, 7, 7)),
+    ("x", (2, 7, 6), (8, 7, 6)),
+    ("y", (5, 4, 6), (5, 10, 6)),
+    ("z", (5, 7, 3), (5, 7, 9)),
 ])
 def test_emitted_cylinder_axis_endpoints(axis, start, stop):
     sim = _cavity()
-    sim.add(Cylinder(center=(0.005, 0.007, 0.006), radius=0.0006,
-                     height=0.002, axis=axis), material="pec")
+    sim.add(Cylinder(center=(0.005, 0.007, 0.006), radius=0.004,
+                     height=0.006, axis=axis), material="pec")
     cylinder, = plan_openems_projection(design_to_dict(sim)).geometry
     assert cylinder.start_mm == pytest.approx(start)
     assert cylinder.stop_mm == pytest.approx(stop)
-    assert cylinder.radius_mm == pytest.approx(0.6)
+    assert cylinder.radius_mm == pytest.approx(4)
 
 
 def test_emitted_single_cell_port_spans_excitation_axis():
