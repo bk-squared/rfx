@@ -227,14 +227,17 @@ def _prepare_waveguide_conductors(
 
 
 def _prepare_waveguide_references(
-    grid, port_reference_sims,
+    grid, port_reference_sims, subpixel_smoothing,
 ):
+    """Each reference guide's materials, metal edges and smoothed permittivity, all from its own shapes."""
     ref_materials_per_port = None
     ref_pec_edge_masks_per_port = None
+    ref_tensors_per_port = None
     ref_pec_masks = []
     if port_reference_sims is not None:
         ref_materials_per_port = []
         ref_pec_edge_masks_per_port = []
+        ref_tensors_per_port = [] if subpixel_smoothing else None
         for _i, _ref_sim in enumerate(port_reference_sims):
             _ref_sim._require_no_refinement_without_a_subgrid(
                 f"compute_waveguide_s_matrix(port_reference_sims[{_i}])")
@@ -258,7 +261,7 @@ def _prepare_waveguide_references(
             from rfx.model.conductors import solve_conductors, assembled_materials
             from rfx.model.realization_table import finish_table
             reference = solve_conductors(_ref_sim, _ref_grid)
-            _ref_base, _ref_debye, _ref_lorentz, _ref_pec_mask, _, _, _ = assembled_materials(
+            _ref_base, _ref_debye, _ref_lorentz, _ref_pec_mask, _ref_pec_shapes, _, _ = assembled_materials(
                 reference, pec_sheets=_ref_pec_sheets,
                 pec_wires=_ref_pec_wires, sheet_specs=_ref_sheet_specs)
             if _ref_sheet_specs:
@@ -282,9 +285,20 @@ def _prepare_waveguide_references(
                 _ref_edges_i = realized_pec_edge_masks(
                     _ref_pec_mask, sheets=tuple(_ref_pec_sheets),
                     wires=tuple(_ref_pec_wires))
+            if subpixel_smoothing:
+                from rfx.model.tensor_operands import (
+                    finish_tensor_operands, form_tensor_operands, thin_metal_in_tensor,
+                )
+                _ref_eps, _ref_inv, _, _, _ = form_tensor_operands(
+                    _ref_sim, _ref_grid, _ref_base, subpixel_smoothing=subpixel_smoothing, conformal=False,
+                    conformal_min_weight=0.1, pec_shapes=_ref_pec_shapes, zero_inverse_on=_ref_pec_mask)
+                if subpixel_smoothing == "kottke_pec":
+                    _, _ref_inv = thin_metal_in_tensor(
+                        _ref_edges_i, _ref_inv, tuple(_ref_pec_sheets), tuple(_ref_pec_wires))
+                ref_tensors_per_port.append((finish_tensor_operands(_ref_base, _ref_eps, None), _ref_inv))
             finish_table(_ref_sim, reference, lane="waveguide_s_matrix_reference")
             ref_pec_edge_masks_per_port.append(_ref_edges_i)
-    return ref_materials_per_port, ref_pec_edge_masks_per_port, ref_pec_masks
+    return ref_materials_per_port, ref_pec_edge_masks_per_port, ref_pec_masks, ref_tensors_per_port
 
 
 def _prepare_waveguide_configs(
@@ -306,38 +320,6 @@ def _prepare_waveguide_configs(
     return has_multimode, raw_cfgs, reference_medium
 
 
-def _admit_waveguide_reference_tensor(
-    RfxUnsupported, ref_materials_per_port, ref_pec_masks,
-    reference_medium, subpixel_smoothing,
-):
-    """Refuse reference dielectrics absent from the shared Kottke tensor."""
-    if subpixel_smoothing != "kottke_pec":
-        return
-    import numpy as np
-
-    port_eps = float(reference_medium.eps_r)
-    for index, reference in enumerate(ref_materials_per_port or ()):
-        reference_eps = np.asarray(reference.eps_r)
-        different_medium = reference_eps != port_eps
-        if ref_pec_masks[index] is not None:
-            different_medium &= ~np.asarray(ref_pec_masks[index], dtype=bool)
-        if np.any(different_medium):
-            found_eps = np.unique(reference_eps[different_medium]).tolist()
-            raise RfxUnsupported(
-                f"port_reference_sims[{index}] with subpixel_smoothing='kottke_pec' "
-                f"contains eps_r={found_eps!r} outside PEC, but the shared reference "
-                f"tensor represents port medium eps_r={port_eps:g}. "
-                "Per-port reference dielectrics outside that shared medium are unsupported. "
-                "Use a matched straight reference guide in each device port medium. "
-                "For a homogeneous straight guide with that same port medium, "
-                "omit port_reference_sims to use its homogeneous default reference; "
-                "this is not a junction remedy. subpixel_smoothing=False requires "
-                "each reference port section to match its device port medium and "
-                "is not a validated remedy: the measured smoothing-off comparison "
-                "was non-passive with an undetermined settling witness."
-            )
-
-
 def _extract_waveguide_multimode(
     _homogeneous_reference_materials, _wg_pec_edge_masks, aniso_eps, aniso_inv_eps, conformal_weights, debye, entries,
     extract_multimode_s_matrix, extract_multimode_s_matrix_flux, grid, lorentz, materials, n_steps, normalize,
@@ -347,7 +329,9 @@ def _extract_waveguide_multimode(
     """Returned reference planes are absolute de-embedding target coordinates."""
     from rfx.measurement.echo_bound import runner_echo_bound
     from rfx.measurement.read_bins import declared_read_bins
+    from rfx.model.waveguide_modes import ports_on_cut_rows
     configs = [cfg for raw in raw_cfgs for cfg in (raw if isinstance(raw, list) else [raw])]
+    configs = ports_on_cut_rows(configs, conformal_weights)
     echo_bound = runner_echo_bound(self, grid, materials, freqs=declared_read_bins(self, waveguide_ports=configs, include_monitors=False), debye=debye_spec,
         lorentz=lorentz_spec, smoothing=subpixel_smoothing, waveguide_ports=configs)
     settling_details_mm = []

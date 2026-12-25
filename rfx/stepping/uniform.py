@@ -56,7 +56,7 @@ class UniformFrame:
     cm_new: Any = None
     cpml_new: Any = None
     design_record: Any = None
-    e_prev_kerr: Any = None
+    kerr_new: Any = None
     e_prev_sheet: Any = None
     e_added: Any = None
     e_prev_slab: Any = None
@@ -239,7 +239,6 @@ def make_uniform_step(
     def e_update(frame: UniformFrame):
         """Advance E to n+1, including dispersive and design-box updates."""
         if not ctx.use_fast_he:
-            frame.e_prev_kerr = (frame.st.ex, frame.st.ey, frame.st.ez) if ctx.use_kerr else None
             frame.e_prev_sheet = (
                 (frame.st.ex, frame.st.ey, frame.st.ez) if ctx.use_sheet_impedance else None)
             frame.st_prev_design = frame.st if ctx.use_design_box else None
@@ -285,7 +284,7 @@ def make_uniform_step(
             frame.st, frame.design_record = design_hook(frame.st_prev_design, frame.st)
 
     def e_boundary(frame: UniformFrame):
-        """Apply incident E and the electric absorber, then solve the Kerr law for their sum."""
+        """Apply incident E and the electric absorber."""
         if not ctx.use_fast_he:
             updated = frame.st
             if ctx.use_tfsf:
@@ -306,8 +305,15 @@ def make_uniform_step(
                     boundary=ctx.curl_boundary)
             if _sheet_takes_added:
                 frame.e_added = _added_e(updated, frame.st)
-            if ctx.use_kerr:
-                frame.st = ctx.apply_kerr_ade(frame.st, frame.e_prev_kerr, ctx.kerr_chi3, materials.eps_r)
+
+    def partly_metal(st):
+        """``st`` with E scaled by the free share that the conductor occupancy leaves on each edge."""
+        given = st
+        if ctx.use_pec_occupancy:
+            st = apply_edge_keep(st, materials.edge_keep)
+        if ctx.use_design_occupancy:
+            st = apply_pec_occupancy_box(st, given, ctx.design_occupancy.write, ctx.design_occupancy.keep)
+        return st
 
     def pec(frame: UniformFrame):
         """Enforce frozen cells, realized edges and occupancy before sheets."""
@@ -326,15 +332,7 @@ def make_uniform_step(
             if ctx.use_pec_edges:
                 frame.st = pec_walls.apply_pec_edges(frame.st, ctx.pec_edge_masks)
 
-            st_prev_occ = frame.st if ctx.use_design_occupancy else None
-
-            if ctx.use_pec_occupancy:
-                frame.st = apply_edge_keep(frame.st, materials.edge_keep)
-
-            if ctx.use_design_occupancy:
-                frame.st = apply_pec_occupancy_box(
-                    frame.st, st_prev_occ, ctx.design_occupancy.write,
-                    ctx.design_occupancy.keep)
+            frame.st = partly_metal(frame.st)
 
     def constitutive(frame: UniformFrame):
         """Apply sheets, then domain faces."""
@@ -361,7 +359,8 @@ def make_uniform_step(
 
     def before_sources(frame: UniformFrame):
         """Sample drive references before electric source injection."""
-        refs = pre_injection_samples(view(frame.st), port_specs, lambda component, mid: dx,
+        st = frame.st if not (ctx.use_kerr and port_specs) else kerr(frame)[0]
+        refs = pre_injection_samples(view(st), port_specs, lambda component, mid: dx,
                                      table=invariants.get('port_table'))
         frame.wire_ref_samples = [ref for spec, ref in zip(port_specs, refs) if spec[2] == 'wire']
         frame.lumped_ref_samples = [ref for spec, ref in zip(port_specs, refs) if spec[2] == 'lumped']
@@ -381,24 +380,32 @@ def make_uniform_step(
                 frame.new_lumped_refs.append(_ref_dft_update_compensated(
                     accs[2], comps[2], v_ref_l, frame.step_idx, lp_meta.freqs, dt))
 
-    kerr_drive_nodes = None
-    if ctx.use_kerr and drives is not None and drives.nodes:
-        from rfx.stepping.kerr import apply_at_nodes, drive_nodes
-        kerr_drive_nodes = drive_nodes(drives)
+    if ctx.use_kerr:
+        from rfx.stepping.kerr import kerr_step
+        kerr_geometry = dict(periodic=periodic, high_wall=high_wall, shape=grid.shape, scale=ctx.kerr_scale,
+                             falling=ctx.kerr_falling)
+
+    def kerr(frame: UniformFrame):
+        """The Kerr law for the field as it stands, with the displacement of the last step. An edge that is partly metal
+        loses the same share of both."""
+        stored = frame.carry["kerr"]
+        if ctx.use_pec_occupancy or ctx.use_design_occupancy:
+            scaled = partly_metal(frame.st._replace(ex=stored[0], ey=stored[1], ez=stored[2]))
+            stored = (scaled.ex, scaled.ey, scaled.ez)
+        return kerr_step(frame.st, stored, ctx.kerr_chi3, ctx.kerr_strength, **kerr_geometry)
 
     def sources(frame: UniformFrame):
-        """Inject the electric drives into E, through the Kerr law where the node has one, then solve the lumped
-        elements: an element's voltage holds the field that the step ends with, its edge's own drive included."""
+        """Inject the electric drives into E, then solve the lumped elements: an element's voltage holds the field
+        that the step ends with, its edge's own drive included. The Kerr law comes last, for the sum of all that
+        entered E."""
         if drives is not None:
             inject = ctx.electric_injector or core_drives.inject_drives
-            before = frame.st
             frame.st = inject(frame.st, drives, frame.src_vals)
-            if kerr_drive_nodes is not None:
-                frame.st = apply_at_nodes(ctx.apply_kerr_ade, frame.st, before, ctx.kerr_chi3,
-                                          materials.eps_r, kerr_drive_nodes)
         if ctx.use_lumped_rlc:
             frame.st, frame.new_rlc_states = ctx.update_rlc_elements(
                 frame.st, frame.carry["rlc_states"], ctx.rlc_meta, frame.rlc_e_prev)
+        if ctx.use_kerr:
+            frame.st, frame.kerr_new = kerr(frame)
 
     from rfx.measurement.projector import port_table, project
     from rfx.measurement.time_records import uniform_specs
@@ -551,6 +558,8 @@ def make_uniform_step(
                 ctx.debye_coeffs, frame.carry["debye"], frame.carry["fdtd"], frame.st)
         if ctx.use_lorentz:
             new_carry["lorentz"] = frame.lorentz_new
+        if ctx.use_kerr:
+            new_carry["kerr"] = frame.kerr_new
         if ctx.use_tfsf:
             new_carry["tfsf"] = frame.tfsf_new
         if ctx.use_ntff:

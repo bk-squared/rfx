@@ -18,6 +18,11 @@ def is_tracer(x: object) -> bool:
     return isinstance(x, jax.core.Tracer)
 
 
+def traced_or_nonzero(x) -> bool:
+    """Whether a declared strength takes part in a model: a traced zero does, since its derivative is asked for."""
+    return is_tracer(x) or bool(x != 0)
+
+
 
 
 class _Region:

@@ -24,6 +24,7 @@ RULES = {
     'cpml': ('padded', ''),
     'debye': ('padded', ''),
     'lorentz': ('padded', ''),
+    'kerr': ('padded', ''),
     'ntff': ('pass', ''),
     'current_moments': ('pass', ''),
     'dft_planes': ('pass', ''),

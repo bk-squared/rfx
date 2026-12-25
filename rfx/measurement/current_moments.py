@@ -1098,6 +1098,10 @@ def refuse_current_the_monitor_cannot_see(sim, grid, monitor, *,
             for mask in (poles[1] if poles is not None else ()):
                 check(_cells_to_edges(np.asarray(mask) != 0, periodic, high_wall=high_wall),
                       "a dispersive (Debye/Lorentz) material")
+        if is_tracer(kerr):
+            raise RfxUnsupported(
+                "the current-moment monitor needs a concrete chi3: while it is traced, rfx cannot tell whether the Kerr "
+                "material lies inside the monitor's slab.")
         if kerr is not None and np.any(np.asarray(kerr) != 0):
             check(_cells_to_edges(np.asarray(kerr) != 0, periodic, high_wall=high_wall),
                   "a Kerr material")

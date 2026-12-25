@@ -6,8 +6,7 @@ _NONFINITE_CAUSE_HINT = (
     "the FDTD likely diverged. Common causes: dt above CFL, conformal=True "
     "at fine dx (a known NaN), "
     "PEC inside the CPML region, a sub-cell PEC feature, or a Kerr material "
-    "with negative chi3 driven past |E|^2 = (eps_r - 0.981) / (3 |chi3|), "
-    "or past less at its surface."
+    "with negative chi3 driven past |E|^2 = (eps_r - 0.981) / (3 |chi3|)."
 )
 
 

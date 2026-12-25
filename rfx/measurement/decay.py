@@ -202,7 +202,7 @@ def yee_volumes(grid, region):
 
 
 def boundary_energy(grid, materials, side_step, *, dx=None, absorbing=True,
-                    periodic=(False, False, False)):
+                    periodic=(False, False, False), dispersive=False):
     """``measure(carry, count) -> float``: W at the chunk boundary ``count``.
 
     ``side_step = (program, xs_of, extra)``: ``program(carry, xs, extra)`` is
@@ -219,7 +219,7 @@ def boundary_energy(grid, materials, side_step, *, dx=None, absorbing=True,
     """
     from rfx._internal import _realized
     from rfx.core.jax_utils import split_loop_invariants
-    from rfx.model.materials import with_components
+    from rfx.model.materials import edge_permittivity, with_components
 
     graded = hasattr(grid, "dx_arr")
     if not graded and dx is None:
@@ -231,17 +231,18 @@ def boundary_energy(grid, materials, side_step, *, dx=None, absorbing=True,
     region = tuple(slice(lo, hi) for lo, hi in bounds)
     axes = field_axes(grid)
     from rfx.model.materials import kernel_materials
-    materials = kernel_materials(materials)
-    arrays, rebuild = split_loop_invariants(dict(materials=materials), (grid.nx, grid.ny, grid.nz))
+    eps = edge_permittivity(materials, dispersive=dispersive)
+    arrays, rebuild = split_loop_invariants(dict(materials=kernel_materials(materials, epsilon=False), eps=eps),
+                                            (grid.nx, grid.ny, grid.nz))
     if graded:
         arrays = dict(arrays=arrays, volumes=yee_volumes(grid, region))
         rebuild_inner = rebuild
         rebuild = lambda a: rebuild_inner(a["arrays"])
 
     def energy(state, next_h, arrays):
-        m = rebuild(arrays)["materials"]
-        eps, sigma, mu = (m.components.eps_update, m.components.sigma_update,
-                          m.components.mu_update)
+        operands = rebuild(arrays)
+        m, eps = operands["materials"], operands["eps"]
+        sigma, mu = m.components.sigma_update, m.components.mu_update
         if _realized.ACTIVE is not None:
             kw = dict(cell_sizes=sizes, periodic=periodic) if graded else dict(periodic=periodic)
             eps, _ = _realized.electric(m, eps, sigma, "yee.E", periodic=periodic)
@@ -422,7 +423,7 @@ def make_field_decay_stop(grid, *, thr, min_steps, interval, max_steps,
     drives = dict(sources=sources, mag_sources=mag_sources, tfsf=tfsf,
                   waveguide_ports=waveguide_ports)
     if n_end is AUTO_END:
-        n_end = drive_end(grid, max_steps, **drives) if thr > 0 else None
+        n_end = drive_end(grid, max_steps, dt=dt, **drives) if thr > 0 else None
     n_d = known_drive_ready_step(waveguide_ports, interval) if thr > 0 else 0
     common = dict(thr=thr, min_steps=min_steps, interval=interval, n_end=n_end, n_d=n_d)
     rule = FluxStop(**common, consecutive=consecutive, env_checks=env_checks)
@@ -432,7 +433,7 @@ def make_field_decay_stop(grid, *, thr, min_steps, interval, max_steps,
     if n_end is None and thr > 0:
         from rfx.measurement.record_end import injection_end
         _, rule.drive_reason, _ = injection_end(
-            max_steps, grid.dt, grid=grid, **dict(drives, tfsf=None if tfsf is None else tfsf[0]),
+            max_steps, grid.dt if dt is None else dt, grid=grid, **dict(drives, tfsf=None if tfsf is None else tfsf[0]),
             return_detail=True)
     return rule
 
@@ -458,7 +459,7 @@ def make_decay_stop(grid, materials, *, thr, min_steps, interval, consecutive,
     elif n_end is AUTO_END:
         try:
             n_end = drive_end(grid, max_steps, sources=sources, mag_sources=mag_sources,
-                              tfsf=tfsf, waveguide_ports=waveguide_ports)
+                              tfsf=tfsf, waveguide_ports=waveguide_ports, dt=dt)
         except ValueError:
             if enabled:
                 raise
@@ -469,7 +470,8 @@ def make_decay_stop(grid, materials, *, thr, min_steps, interval, consecutive,
         rule.echo_bound = _decay_echo_bound(grid, materials, waveguide_ports, echo_bound, debye, lorentz)
         rule.dt = float(grid.dt if dt is None else dt)
     measure = (boundary_energy(grid, materials, side_step, dx=dx,
-                               absorbing=absorbing, periodic=periodic)
+                               absorbing=absorbing, periodic=periodic,
+                               dispersive=debye is not None or lorentz is not None)
                if n_end is not None else None)
     return rule, measure
 

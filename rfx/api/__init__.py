@@ -45,6 +45,7 @@ from rfx.fidelity import fidelity_report as _fidelity_report
 from rfx.sources.coaxial_port import CoaxialPort
 from rfx.materials.debye import DebyePole
 from rfx.materials.lorentz import LorentzPole, LorentzPoleMap
+from rfx.materials.nonlinear import refuse_complex_chi3
 from rfx.lumped import LumpedRLCSpec
 from rfx.materials.thin_conductor import (  # noqa: F401
     _PEC_SIGMA_THRESHOLD,
@@ -515,17 +516,17 @@ class Simulation(
             Third-order (Kerr) susceptibility in m^2/V^2: the material
             follows D = eps0 (eps_r + chi3 |E|^2) E, solved for E in every
             cell at every step. A positive value is solved at any field
-            strength. With a negative one the time step is stable inside the
-            material up to |E|^2 = (eps_r - 0.981) / (3 |chi3|), and up to
-            less on a surface facing a lower permittivity. Past the limit the
-            field can grow to NaN, and a run that ends sooner can be finite
-            and wrong.
+            strength. With a negative one the time step is stable up to
+            |E|^2 = (eps_r - 0.981) / (3 |chi3|). Past the limit the field
+            can grow to NaN, and a run that ends sooner can be finite and
+            wrong.
             Next to a CPML face it continues into the absorber, which
             reflects more as 3|chi3| |E|^2 / eps_r grows (2 % at 0.5).
-            Conductivity (also a port's or resistor's), an impedance sheet
-            and a solved lumped element act as in a linear material of
-            eps_r; an oblique Bloch plane wave is refused.
+            Conductivity, poles, a port, a resistor and an impedance
+            sheet are part of the law on their edge. A series lumped
+            element, an inductor and an oblique Bloch plane wave are refused.
         """
+        refuse_complex_chi3(chi3)
         self._materials[name] = MaterialSpec(
             eps_r=eps_r, sigma=sigma, mu_r=mu_r,
             debye_poles=debye_poles, lorentz_poles=lorentz_poles,
@@ -635,7 +636,7 @@ class Simulation(
               ``dV`` = local cell volume). Resolution-independent injected
               power; Meep's convention; the declaration default.
             - ``'field'``: the amplitude is a raw E-field increment per
-              step, ``E += w(t)`` on every path (Kerr: eps_r w(t) of D).
+              step, ``E += w(t)`` on every path (Kerr: before its law).
 
             Cell-volume convention: ``dV = dx * dy * dz`` at the source
             cell; a 2D grid is treated as ONE CELL DEEP (``dz`` one cell,

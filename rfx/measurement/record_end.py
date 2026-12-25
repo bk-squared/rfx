@@ -415,7 +415,7 @@ def injection_end(n_steps, dt, *, records=None, grid=None, sim=None,
 
 
 def drive_end(grid, max_steps, *, sources=(), mag_sources=(), tfsf=None,
-              waveguide_ports=()):
+              waveguide_ports=(), dt=None):
     """The until_decay reader: incident TF/SF transit, zero for other drives.
 
     Point, port and Floquet drives (``sources``, ``mag_sources``) and a
@@ -427,7 +427,7 @@ def drive_end(grid, max_steps, *, sources=(), mag_sources=(), tfsf=None,
     ValueError naming a drive whose end cannot be computed before the loop.
     """
     _, _, rows = injection_end(
-        max_steps, grid.dt, grid=grid, sources=sources, mag_sources=mag_sources,
+        max_steps, grid.dt if dt is None else dt, grid=grid, sources=sources, mag_sources=mag_sources,
         tfsf=None if tfsf is None else tfsf[0], waveguide_ports=waveguide_ports,
         return_detail=True)
     end = 0

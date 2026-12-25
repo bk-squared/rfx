@@ -224,11 +224,10 @@ def _port_transverse_spans(self, entry, grid, realized=None):
     which side of a half-cell the endpoints fall (see the round-up
     case in ``tests/unit/ports/test_port_aperture_rasterization.py``).
 
-    On a conformal (Dey-Mittra) axis the wall sits at the exact
-    declared coordinate via a fractional-cell eps_correction
-    (``tests/unit/geometry/test_subpixel_pec.py``, "Stage 1 step 3"), not the
-    ``(n-1)*dx`` staircase — disclosed, unmeasured non-regression:
-    a conformal closed axis keeps the declared domain extent.
+    A conformal high wall inside the last cell stands at the declared
+    coordinate, not at ``(n-1)*dx``: ``rasterized`` and ``guide`` end there,
+    and so do the port's templates and cutoff
+    (``tests/unit/ports/test_waveguide_port_cut_rows.py``).
     """
     normal = entry.direction[1]
     axes = [a for a in "xyz" if a != normal]
@@ -257,6 +256,7 @@ def _port_transverse_spans(self, entry, grid, realized=None):
             "guide_source": "aperture",
             "error": None,
             "explicit": value_range is not None,
+            "cut": 0.0,
         }
         try:
             slc, aperture = self._range_to_slice(
@@ -268,7 +268,11 @@ def _port_transverse_spans(self, entry, grid, realized=None):
             out[axis_name] = rec
             continue
         rec["aperture"] = float(aperture)
-        rec["rasterized"] = float((slc[1] - slc[0] - 1) * d_axis)
+        interior = n_axis - 1 - grid.face_pads[2 * axis_idx] - grid.face_pads[2 * axis_idx + 1]
+        cut = max(0.0, interior * d_axis - float(self._domain[axis_idx])) if f"{axis_name}_hi" in conformal else 0.0
+        reaches_wall = slc[1] - 1 >= n_axis - 1 - grid.face_pads[2 * axis_idx + 1]
+        rec["rasterized"] = float((slc[1] - slc[0] - 1) * d_axis) - (cut if reaches_wall else 0.0)
+        rec["cut"] = cut
         rec["guide"] = rec["rasterized"]
         slices[axis_name] = (int(slc[0]), int(slc[1]))
         out[axis_name] = rec
@@ -299,8 +303,6 @@ def _port_transverse_spans(self, entry, grid, realized=None):
         interior_hi = n_axis - pad_hi - 1
         axis_closed = (f"{axis_name}_lo" in closed
                        and f"{axis_name}_hi" in closed)
-        axis_conformal = (f"{axis_name}_lo" in conformal
-                          and f"{axis_name}_hi" in conformal)
 
         wall_lo = wall_hi = None
         if realized is not None and plane_idx is not None:
@@ -328,10 +330,7 @@ def _port_transverse_spans(self, entry, grid, realized=None):
             rec["guide"] = float((wall_hi - wall_lo) * d_axis)
             rec["guide_source"] = "pec_walls"
         elif axis_closed:
-            if axis_conformal:
-                rec["guide"] = float(self._domain[axis_idx])
-            else:
-                rec["guide"] = float((interior_hi - interior_lo) * d_axis)
+            rec["guide"] = float((interior_hi - interior_lo) * d_axis) - rec["cut"]
             rec["guide_source"] = "domain_faces"
     return out
 
@@ -350,6 +349,7 @@ def resolve_preflight_port_configs(sim, grid, cfgs, *, eps_override=None, sigma_
     from rfx.model.pole_stability import courant_budget
     from rfx._internal._precision import resolve_field_dtype
     from rfx.boundaries.pec import realized_pec_edge_masks
+    from rfx.boundaries.waveguide_edges import default_conformal_weights
     from rfx.nonuniform import NonUniformGrid
     call_values = getattr(sim, "_waveguide_call_overrides", (None, None, None))
     eps_override = call_values[0] if eps_override is None else eps_override
@@ -399,9 +399,8 @@ def resolve_preflight_port_configs(sim, grid, cfgs, *, eps_override=None, sigma_
                     values.append(float(array.flat[0]))
                 media.append(PortMedium(*values))
             return media
-        return resolve_waveguide_section_medium(cfgs, grid, materials,
-                                                dict(debye=debye, lorentz=lorentz, pec_mask=pec,
-                                                     pec_edge_masks=edges), ())
+        return resolve_waveguide_section_medium(cfgs, grid, materials, dict(
+            debye=debye, lorentz=lorentz, pec_mask=pec, pec_edge_masks=edges, conformal_weights=default_conformal_weights(sim, grid)), ())
 
 
 def _preflight_entry_config(sim, entry, *, grid=None):

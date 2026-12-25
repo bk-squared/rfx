@@ -1104,6 +1104,11 @@
     },
     {
       "file": "rfx/stepping/uniform.py",
+      "function": "make_uniform_step.partly_metal",
+      "kind": "boundary"
+    },
+    {
+      "file": "rfx/stepping/uniform.py",
       "function": "make_uniform_step.pec",
       "kind": "boundary"
     },

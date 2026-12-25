@@ -593,9 +593,9 @@ def resolve_waveguide_section_medium(waveguide_ports, grid, materials, updates,
     from rfx._traced_check import traced_check
     from rfx.model.operands import _leaves, _record, realized_operands
     from rfx.model.design_box import design_box_window
-    from rfx.model.waveguide_modes import PortMedium, with_port_medium
+    from rfx.model.waveguide_modes import PortMedium, ports_on_cut_rows, with_port_medium
     from rfx.measurement.waveguide_power import driven_waveguide_indices
-    from rfx.boundaries.pec import wall_edge_masks, resolve_wall_faces
+    from rfx.boundaries.pec import PEC_INV_THRESHOLD, wall_edge_masks, resolve_wall_faces
 
     wall_masks = wall_edge_masks(grid.shape, resolve_wall_faces(
         grid, tuple(a in getattr(grid, "periodic_axes", "") for a in "xyz"))[0])
@@ -648,6 +648,17 @@ def resolve_waveguide_section_medium(waveguide_ports, grid, materials, updates,
                     slices[start+axis] = span
         return array[tuple(slices)], start, offsets
 
+    def wall_edges(value, component, bounds, cfg, name):
+        """Domain walls, and metal of a smoothed inverse tensor on the four sides of the section."""
+        pinned = np.array(section(wall_masks[component], bounds, cfg, name)[0])
+        if name.startswith("aniso_inv_eps"):
+            for axis in range(3):
+                if axis not in (component, "xyz".index(cfg.normal_axis)):
+                    for side in (0, -1):
+                        plane = (slice(None),) * axis + (side,)
+                        pinned[plane] |= value[plane] < PEC_INV_THRESHOLD
+        return pinned
+
     def resolve(cfg, multimode):
         bounds = waveguide_segment_cells(cfg, grid)
         prefix = f"Waveguide port {cfg.port_name!r}: section cells {bounds}: "
@@ -684,8 +695,7 @@ def resolve_waveguide_section_medium(waveguide_ports, grid, materials, updates,
                     bad = ~np.isclose(host, target, rtol=2e-7, atol=0)
                     component = name.rsplit(".", 1)[-1]
                     if component in ("0", "1", "2") and host.ndim == 3:
-                        pinned = np.asarray(section(wall_masks[int(component)], bounds, cfg, name)[0])
-                        bad &= ~pinned
+                        bad &= ~wall_edges(host, int(component), bounds, cfg, name)
                 if np.any(bad):
                     first = tuple(np.argwhere(bad)[0])
                     index = (tuple(int(first[start+a] + offsets[start+a]) for a in range(3))
@@ -719,7 +729,7 @@ def resolve_waveguide_section_medium(waveguide_ports, grid, materials, updates,
                 bad = ~np.isclose(value, target, rtol=2e-7, atol=0)
                 component = name.rsplit(".", 1)[-1]
                 if vacuum is None and component in ("0", "1", "2") and value.ndim == 3:
-                    bad &= ~np.asarray(section(wall_masks[int(component)], probe_bounds, cfg, name)[0])
+                    bad &= ~wall_edges(value, int(component), probe_bounds, cfg, name)
                 if value.size == 0 or np.any(bad):
                     matches = False
                     descriptions.append(f"{label} ({name})={np.unique(value).tolist()}")
@@ -743,5 +753,6 @@ def resolve_waveguide_section_medium(waveguide_ports, grid, materials, updates,
         matches, description = probe_medium(medium, *probe_arrays)
         return cfg._replace(probe_medium_matches=matches, probe_medium_description=description)
 
-    return [[resolve(cfg, True) for cfg in group] if isinstance(group, list)
-            else resolve(group, False) for group in waveguide_ports]
+    return ports_on_cut_rows([[resolve(cfg, True) for cfg in group] if isinstance(group, list)
+                              else resolve(group, False) for group in waveguide_ports],
+                             updates.get("conformal_weights"))

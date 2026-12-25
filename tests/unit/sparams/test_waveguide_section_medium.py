@@ -96,6 +96,17 @@ def test_filled_guide_admitted(graded, route):
         assert result.waveguide_ports["launch"].medium.eps_r == pytest.approx(2.2)
 
 
+@pytest.mark.parametrize("route,graded", [("run", False), ("forward", False), ("run", True)])
+def test_the_longest_echo_is_timed_with_the_cutoff_of_the_filled_guide(route, graded):
+    """TE10 at 8 GHz in a guide 24 mm wide: the cutoff is 4.2 GHz with eps_r 2.2, and 6.2 GHz in the empty guide."""
+    sim = guide(graded)
+    fill(sim, 0, L)
+    bound = execute(sim, route).settling_echo_bound
+    speed = np.sqrt(1 - (299792458.0 / (2 * A * np.sqrt(2.2)) / 8e9) ** 2)
+    assert float(bound["g"]) == pytest.approx(speed, rel=.005)
+    assert float(bound["tau_max"]) == pytest.approx(2 * float(bound["D"]) * np.sqrt(2.2) / (299792458.0 * speed), rel=.005)
+
+
 @pytest.mark.parametrize("graded", [False, True])
 @pytest.mark.parametrize("placement", ["h", "declared", "pec"])
 def test_segment_extents(graded, placement):

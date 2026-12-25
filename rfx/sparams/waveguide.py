@@ -413,9 +413,8 @@ def compute_waveguide_s_matrix(
     materials = apply_material_overrides(base_materials, eps_override=eps_override,
                                          sigma_override=sigma_override, keep_lumped=True)
 
-    ref_materials_per_port, ref_pec_edge_masks_per_port, ref_pec_masks = _waveguide_stages._prepare_waveguide_references(
-        grid, port_reference_sims,
-    )
+    ref_materials_per_port, ref_pec_edge_masks_per_port, ref_pec_masks, ref_tensors_per_port = (
+        _waveguide_stages._prepare_waveguide_references(grid, port_reference_sims, subpixel_smoothing))
 
     if n_steps is None:
         n_steps = grid.num_timesteps(num_periods=num_periods)
@@ -428,11 +427,6 @@ def compute_waveguide_s_matrix(
     has_multimode, raw_cfgs, reference_medium = _waveguide_stages._prepare_waveguide_configs(
         _reference_medium, debye, entries, freqs, grid, lorentz, materials,
         n_steps, normalize, pec_mask_wg, ref_materials_per_port, ref_pec_masks, self,
-    )
-
-    _waveguide_stages._admit_waveguide_reference_tensor(
-        RfxUnsupported, ref_materials_per_port, ref_pec_masks,
-        reference_medium, subpixel_smoothing,
     )
 
     def _flatten_cfgs(cfgs):
@@ -458,16 +452,6 @@ def compute_waveguide_s_matrix(
             for cfg in raw_cfgs
         ]
 
-    _warn_thin_absorber_vs_guide_wavelength(
-        grid, raw_cfgs, freqs, self._cpml_layers, self._boundary_spec,
-    )
-
-    from rfx.preflight import _live as _wg_warnings
-    self._preflight_waveguide_setup(
-        _wg_warnings.for_call(skip_info=skip_preflight), freqs=freqs, num_periods=num_periods,
-        grid=grid, cfgs=raw_cfgs, n_steps=int(n_steps),
-    )
-
     if subpixel_smoothing:
         from rfx.geometry.smoothing import refuse_pmc_smoothing
         refuse_pmc_smoothing(self, grid)
@@ -485,6 +469,16 @@ def compute_waveguide_s_matrix(
     if conformal_weights is not None:
         from rfx.model.materials import with_components
         materials = with_components(materials, grid, periodic=resolve_periodic(grid, None))
+    from rfx.model.waveguide_modes import ports_on_cut_rows
+    device_cfgs = ports_on_cut_rows(raw_cfgs, conformal_weights)
+    _warn_thin_absorber_vs_guide_wavelength(
+        grid, device_cfgs, freqs, self._cpml_layers, self._boundary_spec,
+    )
+    from rfx.preflight import _live as _wg_warnings
+    self._preflight_waveguide_setup(
+        _wg_warnings.for_call(skip_info=skip_preflight), freqs=freqs, num_periods=num_periods,
+        grid=grid, cfgs=device_cfgs, n_steps=int(n_steps),
+    )
     materials = finish_conformal_mu(materials, conformal_areas)
     aniso_eps = finish_tensor_operands(materials, aniso_eps, conformal_weights)
     _wg_pec_edge_masks, _wg_geometry_pec_edges, _wg_sheet_ctx, aniso_inv_eps = _waveguide_stages._prepare_waveguide_conductors(
@@ -530,7 +524,7 @@ def compute_waveguide_s_matrix(
         )
         completed = _finalize_sparam_result(
             _res_mm,
-            refused_positions=_refused_waveguide_positions(_flatten_cfgs(raw_cfgs)),
+            refused_positions=_refused_waveguide_positions(_flatten_cfgs(device_cfgs)),
             extractor="compute_waveguide_s_matrix",
             strict=strict_passivity,
             check_reciprocity=True,
@@ -560,7 +554,7 @@ def compute_waveguide_s_matrix(
 
     from rfx.measurement.echo_bound import runner_echo_bound
     from rfx.measurement.read_bins import declared_read_bins
-    echo_bound = runner_echo_bound(self, grid, materials, freqs=declared_read_bins(self, waveguide_ports=cfgs, include_monitors=False), waveguide_ports=cfgs,
+    echo_bound = runner_echo_bound(self, grid, materials, freqs=declared_read_bins(self, waveguide_ports=cfgs, include_monitors=False), waveguide_ports=device_cfgs,
         debye=debye_spec, lorentz=lorentz_spec, smoothing=subpixel_smoothing)
     settling_details = []
     if normalize == "flux":
@@ -585,7 +579,7 @@ def compute_waveguide_s_matrix(
             conformal_weights=conformal_weights,
             aniso_inv_eps=aniso_inv_eps,
             ref_aniso_inv_eps=ref_aniso_inv_eps,
-            ref_materials_per_port=ref_materials_per_port,
+            ref_materials_per_port=ref_materials_per_port, ref_tensors_per_port=ref_tensors_per_port,
             pec_edge_masks=_wg_pec_edge_masks,
             ref_pec_edge_masks_per_port=ref_pec_edge_masks_per_port,
             checkpoint_segments=checkpoint_segments,
@@ -657,7 +651,7 @@ def compute_waveguide_s_matrix(
         settling_db, _port_names, num_periods=float(num_periods), witnesses=settling_details,
     )
     _ph_rms, _ph_meta = _waveguide_s21_phase_residual(
-        s_params, freqs, reference_planes, cfgs, normalize=normalize,
+        s_params, freqs, reference_planes, device_cfgs, normalize=normalize,
     )
     _res_sm = realization_result(
         realized_geometry=realization_record,
@@ -673,7 +667,7 @@ def compute_waveguide_s_matrix(
     )
     completed = _finalize_sparam_result(
         _res_sm,
-        refused_positions=_refused_waveguide_positions(cfgs),
+        refused_positions=_refused_waveguide_positions(device_cfgs),
         extractor="compute_waveguide_s_matrix",
         strict=strict_passivity,
         check_reciprocity=True,

@@ -585,7 +585,7 @@ def _forward_from_materials(
     conductors, pec_edge_masks_local, sheet_impedance = _conductors.forward_kernel_inputs(
         self, conductors, lane or "fwd_uniform", pec_edge_masks_local, sheet_impedance,
         realization_options=(subpixel_smoothing, _conformal))
-    from rfx.measurement.echo_bound import runner_echo_bound
+    from rfx.measurement.echo_bound import runner_echo_bound, with_resolved_ports
     from rfx.measurement.read_bins import declared_read_bins
     echo_bound = None
     if design_box is not None:
@@ -641,6 +641,7 @@ def _forward_from_materials(
         field_dtype=self._resolve_field_dtype(),
         _observe_energy=not _return_raw_port_sparams,
     )
+    echo_bound = with_resolved_ports(echo_bound, waveguide_ports, result.waveguide_ports)
 
     from rfx.measurement import reconstruct_oblique_physical
     from rfx.sources.tfsf import is_tfsf_2d

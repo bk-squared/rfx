@@ -842,9 +842,8 @@ def plan_meep_projection(
         "uniform 3-D step.",
         *notes,
         *media_notes,
-        "[materials] E uses the four-cell means of eps_r and sigma, the occupied fraction of each pole, and "
-        "chi3 of the cell at the edge index times that mean over the cell's own eps_r, which is the Kerr law rfx "
-        "solves there. H uses the harmonic mean of the two mu_r values. "
+        "[materials] E uses the four-cell means of eps_r, sigma and chi3, and the occupied fraction of each pole. "
+        "H uses the harmonic mean of the two mu_r values. "
         "eps_r -> epsilon, mu_r -> mu, chi3 -> E_chi3 in the field unit above, "
         "sigma -> D_conductivity = sigma*a/(c*eps0*eps_r), sigma >= the PEC threshold -> mp.metal, "
         "Lorentz pole -> LorentzianSusceptibility("

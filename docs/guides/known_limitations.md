@@ -1239,45 +1239,6 @@ Tracker: none — accepted limitation (warns at default: tests/unit/autodiff/tes
 (b) Provisional, on one wider-clearance fixture and one 50.8 µm mesh: placing both first V/I probes at 12h or 16h keeps C within 0.3% of one at all 81 frequencies from 20 to 40 GHz.
 (c) For current calculations, set n_probe_offset so the first V/I plane is at least 12 substrate heights from each feed, and check |S11|²+|S21|² against one on a lossless line; this first-column check does not establish full-network passivity.
 
-### A source on a smoothed or conformal edge is injected with a coefficient that differs from the field update's.
-
-Tracker: #1373
-
-The field increment a source adds on its edge is the update's coefficient times the drive. A rectangular-waveguide port and a plane-wave source still compute that coefficient apart from the update; so do lumped, wire and MSL port drives on smoothed and conformal edges (next entry).
-
-- A waveguide port beside a conformal PEC wall (`Boundary(..., conformal=True)`): where the wall cuts a driven aperture edge (the wall-to-wall length rounds up to the next whole cell), the port drives that edge with its own coefficient, 1.5 times the field update's on that edge. On a 40 × 20 mm guide (TE10, 5 to 7 GHz, `snap='declared'`) the launched wave, and with it every absolute field and probe amplitude, reads 2.5 % high with 3 mm cells, 1.0 % with 1.2 mm cells and 0.63 % with 0.75 mm cells; the excess is proportional to the cell size, 0.83 % per millimetre of cell. |S11| and |S21| moved by at most 3e-4 at 1.2 and 0.75 mm, because the port measures its incident wave at its own planes. In general, where the wall leaves a fraction w of a driven edge inside the guide, the port drives that row with 1/w times the update's coefficient; the three cases above have w = 2/3. On an empty guide of broad-wall width a, meshed with a/20 to a/30 cells, with w from 0.55 to 0.9 and `snap='declared'`, |S11| and |S21| changed by at most 8×10⁻⁴ and the phase of S21 by at most 6×10⁻⁴ rad, flat in frequency, growing as w falls and falling as the guide holds more rows. Under the default `snap='strict'` a cut row exists only for w at or above about 0.89 (a guide about 10 cells high), where the change is 4×10⁻⁵ (measured; record kept with the project). With the walls on mesh nodes nothing changes.
-- A waveguide port with `subpixel_smoothing` is refused when smoothing changes the permittivity in the port section.
-- A plane-wave source (`add_tfsf_source`) refuses a smoothed or conformal edge on its injection planes, on every path (`tests/contracts/test_tfsf_vacuum_planes.py::test_treated_edges_on_injection_planes`).
-
-Until a fix lands, read absolute amplitudes from a port beside a conformal wall as high by these amounts, or put the walls on mesh nodes. Measured 2026-11-03 on the cut-cell conformal model; record kept with the project.
-
-### The Kerr term reads a different permittivity on its edge than the field update.
-
-Tracker: #1961
-
-The field update divides the curl on each electric-field edge by one permittivity: on a plain edge, the mean of the four
-cells around the edge; on a smoothed edge (`subpixel_smoothing=True` or `"full_tensor"`), the smoothed value; on an edge
-that conformal PEC cuts (`conformal_pec=True` or `Boundary(conformal=True)`), the permittivity divided by the edge's
-conformal weight (its free length, limited by the cut faces around it). The operators below act on the same edge every
-step but form their own quantity from another permittivity, so they drive, load or correct the field as if the edge held
-another material. Each number is |a − b| / |b|, where a is the operator's quantity and b is the same quantity formed
-from the update's permittivity, on one edge of one test scene (an εr 4 sphere or a PEC sphere, 1 mm cells, uniform mesh,
-one device; `run()` and `forward()` give the same value).
-
-- The Kerr term (`add_material(..., chi3=...)`) reads the permittivity of one cell; no option is needed for this. On an
-  edge with one εr 4 cell and three εr 1 cells around it, it reads 4 where the update reads 1.75, 2.29 times the
-  update's permittivity (difference 1.29). In a Kerr medium on an edge next to a conformal cut, whose conformal weight a
-  cut face beside it limits to 0.93, the Kerr term reads 4 where the update reads 4.30 (difference 0.069). The Kerr term
-  with smoothing is refused. In a slab of εr 2.25, 10 mm thick, at 5 GHz, the phase that a weak χ³ adds in transmission
-  is 9.1, 5.1 and 2.7 % too small on 5, 10 and 20 cells through the slab.
-- A rectangular-waveguide port on a conformal edge has the same fault; the entry above gives its measured effect.
-
-Lumped, wire and MSL port drives and lumped RLC elements (`add_port`, `add_msl_port`, `add_lumped_rlc`) read the
-update's own coefficient on every edge: plain, smoothed and conformally cut. A surface-impedance sheet
-(`add_thin_conductor(..., surface_impedance_f0=...)`) reads the update's permittivity and conductivity on every plain
-edge; with smoothing or conformal PEC it is refused. The Kerr term reads the update's permittivity on a plain edge where
-the four cells around the edge hold one material. Measured 2026-11-15 and 2026-12-25; record kept with the project.
-
 ### A waveguide port with `direction="-x"`, `"-y"` or `"-z"`, or a coaxial port on the top face, sends part of its wave backwards.
 
 Tracker: #3725

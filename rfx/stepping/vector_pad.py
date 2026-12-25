@@ -381,7 +381,7 @@ def pad_carry(carry, plan):
             out[key] = pad_state(value, plan)
         elif key == "cpml":
             out[key] = pad_cpml_state(value, plan)
-        elif key in ("debye", "lorentz"):
+        elif key in ("debye", "lorentz", "kerr"):
             out[key] = pad_pole_tree(value, plan)
         elif key in _CARRY_PASS:
             out[key] = value
@@ -397,7 +397,7 @@ def unpad_carry(carry, plan):
         out["fdtd"] = unpad_state(out["fdtd"], plan)
     if "cpml" in out:
         out["cpml"] = unpad_cpml_state(out["cpml"], plan)
-    for key in ("debye", "lorentz"):
+    for key in ("debye", "lorentz", "kerr"):
         if key in out:
             out[key] = unpad_pole_tree(out[key], plan)
     return out
@@ -486,5 +486,8 @@ def pad_context(ctx, plan):
         debye_coeffs=poles[0],
         lorentz_coeffs=poles[1],
         pec_edge_masks=_cells(ctx.pec_edge_masks, plan, False),
-        kerr_chi3=pad_cells(ctx.kerr_chi3, plan, 0.0),
+        kerr_chi3=None if ctx.kerr_chi3 is None else pad_cells(ctx.kerr_chi3, plan, 0.0),
+        kerr_strength=_cells(ctx.kerr_strength, plan, 0.0),
+        kerr_scale=_cells(ctx.kerr_scale, plan, 1.0),
+        kerr_falling=_cells(ctx.kerr_falling, plan, False),
         pad_plan=plan)

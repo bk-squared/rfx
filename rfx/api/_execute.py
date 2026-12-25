@@ -27,6 +27,7 @@ from rfx.preflight._impl import auto_preflight, run_preflight_gate, user_stackle
 import functools
 
 from rfx._internal import _realized, _grid_metric
+from rfx.core.jax_utils import traced_or_nonzero
 from rfx.model import apply_material_overrides, conductors as _conductors, design_box_window
 
 import jax
@@ -713,8 +714,8 @@ class _ExecuteMixin:
         if kerr_chi3 is not None:
             raise NotImplementedError(
                 "forward(design_box=...) does not support Kerr chi3 "
-                "materials: the reactive Kerr correction rescales "
-                "the E increment using the background eps_r. Use "
+                "materials: the Kerr law reads each edge's linear "
+                "coefficient, and the box replaces it inside. Use "
                 "eps_override.")
         if pec_occupancy_override is not None:
             raise NotImplementedError(
@@ -1401,7 +1402,7 @@ class _ExecuteMixin:
             refuse_unapplied_rlc_override(self._lumped_rlc, rlc_values_override)
 
         if (plan.lane != "fwd_uniform"
-                and any(getattr(m, "chi3", 0.0) != 0.0 for m in self._materials.values())):
+                and any(traced_or_nonzero(getattr(m, "chi3", 0.0)) for m in self._materials.values())):
             raise NotImplementedError(
                 "forward() supports Kerr χ³ (nonlinear) materials only on the uniform "
                 f"single-device lane, not {plan.lane!r} (which discards chi3 → silent "

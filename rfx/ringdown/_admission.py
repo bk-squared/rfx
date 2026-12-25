@@ -2,6 +2,7 @@
 
 import numpy as np
 
+from rfx.core.jax_utils import traced_or_nonzero
 from rfx.errors import RfxRefusal, RfxUnsupported
 from rfx.ringdown import RingdownSpec
 
@@ -50,8 +51,7 @@ def refuse_run_request(sim, spec, *, devices, until_decay, compute_s_params,
             "wire-port S-parameters there.")
     if groups["_tfsf"]:
         _refuse_plane_wave(sim, spec, caller)
-    if any(float(getattr(m, "chi3", 0.0) or 0.0) != 0.0
-           for m in getattr(sim, "_materials", {}).values()):
+    if any(traced_or_nonzero(getattr(m, "chi3", 0.0)) for m in getattr(sim, "_materials", {}).values()):
         raise RfxUnsupported(
             f"{caller}(ringdown=...) is not supported with a Kerr (chi3) material: "
             "after the pulse the update is not linear, so the record is not a "

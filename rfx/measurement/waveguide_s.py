@@ -708,6 +708,7 @@ def extract_waveguide_s_matrix_flux(
     sheet_impedance: object | None = None,
     pec_edge_masks: tuple | None = None,
     ref_pec_edge_masks_per_port: "list | None" = None,
+    ref_tensors_per_port: "list | None" = None,
     checkpoint_segments: int | None = None,
     return_settling: bool = False,
     settling_details: list | None = None,
@@ -868,13 +869,15 @@ def extract_waveguide_s_matrix_flux(
         ref_mat = reference_conformal_materials(
             grid, ref_mat_drive, ref_conformal, periodic)
         ref_mat = _commit_run_materials(ref_mat, ref_mat_drive, materials, ref_cfgs)
+        ref_eps, ref_inv_eps = ((ref_aniso_eps, ref_aniso_inv_eps) if ref_tensors_per_port is None
+                                else ref_tensors_per_port[drive_idx])
         ref_result = run_simulation(
             grid, ref_mat, n_steps,
             debye=ref_debye, lorentz=ref_lorentz,
             waveguide_ports=ref_cfgs,
             flux_monitors=_make_flux_monitors(),
-            aniso_eps=ref_aniso_eps,
-            aniso_inv_eps=ref_aniso_inv_eps,
+            aniso_eps=ref_eps,
+            aniso_inv_eps=ref_inv_eps,
             conformal_weights=None if ref_conformal is None else ref_conformal[0],
             pec_edge_masks=_ref_edges,
             checkpoint=_flux_checkpoint,

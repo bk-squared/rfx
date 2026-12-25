@@ -17,7 +17,7 @@ import numpy as np
 
 from rfx._internal._precision import resolve_field_dtype
 from rfx.model.tensor_operands import TensorOperands
-from rfx.core.jax_utils import is_tracer
+from rfx.core.jax_utils import is_tracer, traced_or_nonzero
 from rfx.core.yee import (
     MaterialArrays, add_film, add_lumped_eps,
     component_h_materials, edge_averaged_materials, edge_mean_components, entered_permeability,
@@ -248,7 +248,7 @@ def assemble_cells(
         if geometry_masks is not None and mat.sigma < sim._PEC_SIGMA_THRESHOLD:
             geometry_masks.append((id(declared_entry), mask))
 
-        if mat.chi3 != 0.0:
+        if traced_or_nonzero(mat.chi3):
             from rfx.boundaries.pec import SheetFootprint
             if isinstance(mask, SheetFootprint):
                 index = mask.plane_index
@@ -977,18 +977,44 @@ def validate_components(materials, *, periodic, grid=None, view=None):
         raise ValueError("realized material grid differs from the kernel")
 
 
-def kernel_materials(materials, *, keep_eps=False, electric=True, magnetic=True, epsilon=True):
+def _edge_tensor(materials, dispersive):
+    tensor = None if dispersive else materials.components.tensor
+    return (None, None) if tensor is None else (tensor.eps, tensor.inv_eps)
+
+
+def edge_inverse_permittivity(materials, *, dispersive):
+    """``1/eps_r`` on every edge, one array per E component, as the E update of this run has it.
+
+    A tensor (smoothed or conformal volumes, lumped capacitors included) steps the edge where there is one, the
+    mean of the cells around it otherwise. The update of a medium with poles reads no tensor. Metal is 0.
+    """
+    eps, inverse = _edge_tensor(materials, dispersive)
+    if inverse is not None:
+        return inverse
+    return tuple(1.0 / e for e in (materials.components.eps_update if eps is None else eps))
+
+
+def edge_permittivity(materials, *, dispersive):
+    """The reciprocal of :func:`edge_inverse_permittivity`; metal, where E is zero, reads 1."""
+    from rfx.boundaries.pec import PEC_INV_THRESHOLD
+    eps, inverse = _edge_tensor(materials, dispersive)
+    if inverse is not None:
+        return tuple(1.0 / jnp.where(i < PEC_INV_THRESHOLD, 1.0, i) for i in inverse)
+    return materials.components.eps_update if eps is None else eps
+
+
+def kernel_materials(materials, *, electric=True, magnetic=True, epsilon=True):
     """Drop assembly-only leaves before a scan/jitted step sees materials.
 
-    Diagnostic captures explicitly observe cell arrays too. Kerr reads cell
-    epsilon; all other step operands come from the realized components.
+    Diagnostic captures explicitly observe cell arrays too. The step's
+    operands come from the realized components.
     """
     from rfx._internal import _realized
     if _realized.ACTIVE is not None:
         return materials
     c = materials.components
     return MaterialArrays(
-        materials.eps_r if keep_eps else jnp.zeros((), materials.eps_r.dtype), None, None,
+        jnp.zeros((), materials.eps_r.dtype), None, None,
         mu_r_wire=True if materials.mu_r_wire is not None else None,
         edge_keep=materials.edge_keep,
         components=KernelComponents(c.eps_update if electric and epsilon else (),
@@ -1000,7 +1026,7 @@ def kernel_context(ctx):
     """Select only the operands of the enabled uniform update branches."""
     tensor = ctx.materials.components.tensor
     return replace(ctx, materials=kernel_materials(
-        ctx.materials, keep_eps=ctx.use_kerr,
+        ctx.materials,
         electric=not (ctx.use_debye or ctx.use_lorentz or ctx.use_upml or ctx.use_fast_he),
         magnetic=not (ctx.use_upml or ctx.use_fast_he),
         epsilon=tensor is None or (tensor.eps is None and tensor.inv_eps is None)))

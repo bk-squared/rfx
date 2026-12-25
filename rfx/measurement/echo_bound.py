@@ -193,6 +193,20 @@ def bound_on_grid(grid, n, configs=(), *, group=None):
     return commit_to_device(bound, target)
 
 
+def with_resolved_ports(bound, built, resolved):
+    """``bound``, formed with the ports as ``built``, for the same ports as the step setup ``resolved`` them.
+
+    The medium of a port's section and a wall that cuts its cells move its cutoff, and with it the group speed.
+    """
+    if not bound or bound.get('tau_max') is None or not resolved:
+        return bound
+    if [float(c.f_cutoff) for c in built] == [float(c.f_cutoff) for c in resolved]:
+        return bound
+    from rfx.measurement.record_end import echo_group_factor
+    group = _outward_leaf(echo_group_factor(resolved), lower=True)
+    return dict(bound, g=group, tau_max=_up(2 * bound['D'] * bound['n_max'] / (299792458.0 * group), 4))
+
+
 def runner_echo_bound(sim, grid, materials, *, freqs=None, debye=None, lorentz=None,
                       smoothing=False, waveguide_ports=(), valid=None, design_box=None):
     """Use precisely the smoothing shape reader and physical pole specs."""

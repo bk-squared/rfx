@@ -1,10 +1,40 @@
-"""Instantaneous reactive Kerr correction for the E-field step."""
+"""The instantaneous Kerr law on the edges of the Yee grid.
+
+A Kerr medium stores ``D = eps0 (eps_r + chi3 |E|^2) E``. The components of E lie on different edges, so ``|E|^2`` is
+formed in the cell, where chi3 is given: for each component the mean square of its four edges in the cell. An edge
+takes the mean of ``chi3 |E|^2`` over its four cells, as it takes the mean of their permittivity. The two means are
+each other's transpose, so this D is the derivative of one energy, ``eps0 chi3 |E|^4 / 4`` summed over the cells, and
+the leapfrog step keeps the energy of a box without loss. With ``|E|^2`` averaged from the neighbours edge by edge
+there is no such energy, and a strong field grows.
+
+The step's equation on an edge is ``d E + <chi3 |E|^2> E = d y``. ``d = dt / (eps0 Cb)`` holds all that the edge's
+linear update divides by: the mean permittivity of its cells, half a step of conductivity, a port's or a folded
+element's conductance, a sheet, the share of its poles. ``y`` is the field that the linear update would give, plus the
+nonlinear displacement of the last step over ``d``. That displacement, the part of ``y`` above E, is the state that a
+step hands to the next.
+
+The cells couple the edges. A pass takes ``|E|^2`` of the cells from the last pass and solves each edge's own cubic
+exactly in the edge's own field, which makes a quarter of its component's part. For a negative chi3 the passes come up
+to the field from below, so an edge has a solution in every pass if the step has one. They come up slowly near the
+largest field that the law has, so the edges of such cells take more passes, and three times the limit of the last
+three is taken as that of a geometric series. For a positive chi3 the first pass lets the field around the edge grow
+in the same proportion instead, which is exact for a field that is even over two cells.
+
+On an edge that conformal metal cuts, the stored E is the mean over the whole edge and the field in the free part
+is ``E / w``, with ``w`` the free share that the linear update divides the permittivity by. The law holds for the
+field in the free part: ``|E|^2`` is formed from ``E / w``, and the edge's share is divided by ``w`` as the
+permittivity is.
+"""
 
 from __future__ import annotations
 
 import jax
 import jax.numpy as jnp
 import numpy as np
+
+
+PASSES = 2
+FALLING_PASSES = 8
 
 
 def _index_strength(drive):
@@ -29,97 +59,188 @@ def _index_strength(drive):
     return u
 
 
+def free_edge_scale(weights):
+    """``1 / w`` for each E component, the field in an edge's free part over the stored one; None without a cut."""
+    return None if weights is None else tuple(1.0 / jnp.where(w > 0, w, 1.0) for w in weights)
+
+
+def edge_strength(materials, dt, *, grid, periodic, dtype, scale=None, sheet=None, sheet_coeffs=None):
+    """``1 / d`` for each E component, over the free share of a cut edge.
+
+    ``Cb`` is read from the run's own coefficient, so ``d`` is what the linear update of the same edge divides by.
+    An edge that a sheet steps takes the coefficient of the sheet's law.
+    """
+    from rfx.core.yee import EPS_0
+    from rfx.model.materials import e_update_coefficient_at
+    masks = (None,) * 3 if sheet is None else (sheet.mask_ex, sheet.mask_ey, sheet.mask_ez)
+    out = []
+    for axis, component in enumerate(("ex", "ey", "ez")):
+        cb = e_update_coefficient_at(materials, (slice(None),) * 3, component, dt, periodic, grid=grid)
+        if sheet_coeffs is not None and sheet_coeffs[axis] is not None:
+            cb = jnp.where(masks[axis], sheet_coeffs[axis][1], cb)
+        part = cb * (EPS_0 / dt)
+        out.append((part if scale is None else part * scale[axis]).astype(dtype))
+    return tuple(out)
+
+
+def edge_chi3(chi3, *, grid, periodic):
+    """The mean chi3 of the four cells around each edge."""
+    from rfx.core.yee import edge_mean_components
+    from rfx.geometry.rasterize_grid import unpadded_high_walls
+    return edge_mean_components(chi3, periodic, high_wall=unpadded_high_walls(grid))
+
+
+def falling_edges(chi3, *, grid, periodic):
+    """The edges that touch a cell of negative chi3, for each E component; None where the run is known to have none."""
+    from rfx.core.jax_utils import is_tracer
+    if not is_tracer(chi3) and not np.any(np.asarray(chi3) < 0):
+        return None
+    return tuple(v < 0 for v in edge_chi3(jnp.minimum(chi3, 0.0), grid=grid, periodic=periodic))
+
+
+def refuse_solved_elements(edges, metas):
+    """A series element or an inductor is solved with a field that is linear in its current."""
+    from rfx.core.jax_utils import is_tracer
+    from rfx.errors import RfxUnsupported
+    for m in metas:
+        if not (m.is_series or m.has_inductor):
+            continue
+        value = edges["xyz".index(m.component[1])][m.i, m.j, m.k]
+        if is_tracer(value) or float(value) != 0.0:
+            raise RfxUnsupported(
+                f"A lumped element that is solved with its edge (a series one, or one with an inductor) on the "
+                f"{m.component} edge of cell {(int(m.i), int(m.j), int(m.k))} of a Kerr material is not supported: its solve takes the "
+                "field as linear in its current. Put the element on an edge without chi3, or use a resistor or a "
+                "capacitor alone." + (" While chi3 is traced (jax.jit, jax.grad), rfx cannot tell which edges it "
+                                      "reaches, so any such element in the model is refused."
+                                      if is_tracer(value) else ""))
+
+
+def _rows(axis, part):
+    return tuple(part if b == axis else slice(None) for b in range(3))
+
+
+def _reach_down(q, axis, *, periodic, high_wall, shape):
+    """``q`` plus its lower neighbour on one axis, for a cell value on the edges around it. The cells beyond a wall
+    that is not periodic are the mirror image of the first and the last cell. ``shape`` is the number of rows that
+    belong to the model on each axis; rows behind them are padding.
+    """
+    n = shape[axis]
+    if high_wall[axis] and not periodic[axis]:
+        q = q.at[_rows(axis, n - 1)].set(q[_rows(axis, n - 2)])
+    first = q[_rows(axis, slice(n - 1, n) if periodic[axis] else slice(0, 1))]
+    return q + jnp.concatenate([first, q[_rows(axis, slice(0, -1))]], axis=axis)
+
+
+def _reach_up(q, axis, *, periodic, high_wall, shape):
+    """``q`` plus its upper neighbour on one axis, for a value on the edges in the cell between them."""
+    n = shape[axis]
+    upper = jnp.concatenate([q[_rows(axis, slice(1, None))], q[_rows(axis, slice(-1, None))]], axis=axis)
+    if periodic[axis] or n < q.shape[axis]:
+        upper = upper.at[_rows(axis, n - 1)].set(q[_rows(axis, 0 if periodic[axis] else n - 1)])
+    return q + upper
+
+
+def cell_intensity(fields, *, scale=None, **geometry):
+    """``|E|^2`` of each cell: for each component the mean square of its four edges in the cell."""
+    total = 0.0
+    for axis, field in enumerate(fields):
+        square = field * field if scale is None else (field * scale[axis]) ** 2
+        for t in range(3):
+            if t != axis:
+                square = _reach_up(square, t, **geometry)
+        total = total + 0.25 * square
+    return total
+
+
+def edge_index(fields, chi3, strength, *, scale=None, **geometry):
+    """The nonlinear share ``chi3 |E|^2 E / (d E)`` of each edge: the mean of ``chi3 |E|^2`` over its four cells."""
+    return _edge_shares(chi3 * cell_intensity(fields, scale=scale, **geometry), strength, **geometry)
+
+
+def _edge_shares(cells, strength, **geometry):
+    out = []
+    for axis, part in enumerate(strength):
+        share = cells
+        for t in range(3):
+            if t != axis:
+                share = _reach_down(share, t, **geometry)
+        out.append(0.25 * share * part)
+    return out
+
+
+def _own_shares(fields, chi3, strength, *, scale=None, **geometry):
+    """The part of :func:`edge_index` that each edge's own field makes: it is one of four edges in each of its cells."""
+    weights = _edge_shares(0.25 * chi3, strength, **geometry)
+    return tuple(w * (e if scale is None else e * scale[axis]) ** 2 for axis, (w, e) in enumerate(zip(weights, fields)))
+
+
+def _own_cubic(share, own, index):
+    """The index ``u`` of an edge from the ``share`` of the last pass, whose own part was ``own / (1 + index)^2``.
+
+    Solves ``u = own / (1 + u)^2 + rest``. NaN where ``rest`` alone takes the permittivity below zero.
+    """
+    rest = share - own / (1.0 + index) ** 2
+    held = 1.0 + rest
+    solvable = held > 0
+    held = jnp.where(solvable, held, 1.0)
+    return jnp.where(solvable, rest + held * _index_strength(own / held ** 3), jnp.nan)
+
+
+def _series_limit(first, second, third):
+    """The limit of a series whose steps shrink by one factor, from three terms in a row. The terms are indices, which
+    act through ``1 + u``: a step below the rounding of 1 is the end of the series.
+    """
+    step, last = second - first, third - second
+    moves = jnp.abs(step) > jnp.finfo(step.dtype).eps
+    ratio = jnp.clip(jnp.where(moves, last / jnp.where(moves, step, 1.0), 0.0), 0.0, 0.9)
+    return third + last * ratio / (1.0 - ratio)
+
+
+def kerr_step(state, stored, chi3, strength, *, falling=None, **geometry):
+    """``(state, stored)`` after the Kerr law: ``state`` holds the linear update of E, all drives included.
+
+    ``stored`` is the nonlinear part of the last step for each component, zero before the first. ``falling`` marks the
+    edges that :func:`falling_edges` finds. An edge without chi3 keeps its bits.
+    """
+    wide = jnp.promote_types(state.ex.dtype, jnp.float32)
+    given = (state.ex, state.ey, state.ez)
+    total = tuple(e.astype(wide) + s for e, s in zip(given, stored))
+    own = _own_shares(total, chi3, strength, **geometry)
+    index = tuple(jnp.where(v < 0, _own_cubic(v, a, 0.0), _index_strength(jnp.where(v < 0, 0.0, v)))
+                  for v, a in zip(edge_index(total, chi3, strength, **geometry), own))
+
+    def once(index):
+        share = edge_index(tuple(y / (1.0 + u) for y, u in zip(total, index)), chi3, strength, **geometry)
+        return tuple(_own_cubic(v, a, u) for v, a, u in zip(share, own, index))
+
+    terms = [index]
+    for _ in range(PASSES - 1):
+        index = once(index)
+        terms.append(index)
+    if falling is not None:
+        for left in reversed(range(FALLING_PASSES - PASSES)):
+            following = tuple(jnp.where(f, new, old) for f, new, old in zip(falling, once(index), index))
+            terms.append(following)
+            if len(terms) == 3 and left:
+                following = tuple(jnp.where(f, _series_limit(*t), t[2]) for f, t in zip(falling, zip(*terms)))
+                terms = [following]
+            index = following
+    fields = tuple((y / (1.0 + u)).astype(e.dtype) for y, u, e in zip(total, index, given))
+    return (state._replace(ex=fields[0], ey=fields[1], ez=fields[2]),
+            tuple((e * u).astype(s.dtype) for e, u, s in zip(fields, index, stored)))
+
+
 def apply_kerr_ade(state, e_prev, chi3_arr, eps_r_arr):
-    """Apply the instantaneous **reactive** Kerr correction to the E-field.
+    """The Kerr law for three components that lie at one point, without loss.
 
-    A Kerr χ³ nonlinearity is a REACTIVE, intensity-dependent permittivity
-    (LOSSLESS — it changes the phase velocity, not the amplitude):
-
-        D = ε0·(ε_r + χ³·|E|²)·E     ⇔     P_NL = ε0·χ³·|E|²·E
-
-    This solves that constitutive relation SELF-CONSISTENTLY (the "D-based" update),
-    which is the rigorous reactive Kerr.  The displacement is reconstructed from the
-    pre-update field and advanced linearly, then E is recovered by solving the cubic::
-
-        D_target/ε0 = ε_r·E_lin + χ³·|E^n|²·E^n           (advance D linearly)
-        solve  ε_r·E^{n+1} + χ³·|E^{n+1}|²·E^{n+1} = D_target   (its real root, to rounding)
-
-    where ``E_lin`` is the linear (ε_r) E-update the scan already produced.  This is
-    STATELESS — D^n is exactly reconstructable from E^n since E^n itself solved the
-    constitutive relation — so no auxiliary D-field is carried.
-
-    **Why the self-consistent solve, not the earlier increment scaling** (``E^n +
-    ΔE/(1+χ³|E^n|²/ε_r)``): the increment form applies ε_eff to the E-update increment
-    ``ΔE ∝ ∂ₓH``, which is 90° out of phase with E, so the χ³ correction hits the
-    increment where it is smallest ⇒ it UNDERESTIMATES the self-phase-modulation index
-    shift. The true-CW absolute oracle (tests/oracle/test_kerr_spm_absolute_oracle.py, using
-    ``waveform='continuous_wave'`` so ⟨E²⟩=A²/2 is unambiguous) pins the D-based operator at
-    ratio ≈0.95 of the (3/8)χ³A² textbook (residual ~5% = Yee dispersion), while the increment
-    form scores ~0.33 there — the gate cleanly discriminates them. (An earlier pulsed-source
-    3D estimate read the pair as ~0.21× increment vs ~0.59× D-based — a comparator-independent
-    2.8× relative gain, but its absolute scale was biased low by the pulsed-⟨E²⟩ ambiguity that the CW oracle resolves.)
-    The scaling form ``E → E/(1+factor)`` was worse still — a nonlinear
-    ABSORBER (phase-neutral to first order). χ³=0 ⇒ D_target=ε_r·E_lin, denom=ε_r ⇒
-    E=E_lin (byte-identical).
-
-    **Range.** For χ³ ≥ 0 the cubic has one real root at every field strength and this returns it.
-    For χ³ < 0 the medium has a largest displacement, reached at |E|² = ε_r/(3|χ³|); a step that asks for
-    more has no solution and the cell becomes NaN. The time step can give out earlier. A small change along
-    the field sees the permittivity ε_r + 3χ³|E|², and a step of 0.99 of the vacuum limit is stable while
-    that is at least 0.99² = 0.9801, so inside the material up to |E|² = (ε_r − 0.981)/(3|χ³|). On a surface
-    facing a lower permittivity the limit is lower: the linear update divides by the mean ε_e of the four
-    cells around the edge, this solve by the ε_r of one cell, and a small change sees ε_e(1 + 3χ³|E|²/ε_r).
-
-    **Place in the step.** An incident wave, a waveguide port and the absorber add to E after the curl, each as
-    a change of displacement over ε_r, so the time step calls this once they have. The law keeps no state, so
-    two solves in a row equal one with the summed displacement: the sources come later and are solved again at
-    their own nodes (:func:`apply_at_nodes`). A surface-impedance sheet and a solved lumped element (a series
-    one, or a parallel one with an inductor) still act on E through the linear permittivity, and conductivity
-    is divided out before the solve as if the cell were linear.
-
-    Parameters
-    ----------
-    state : FDTDState
-        State **after** every linear contribution to E (contains ``E_lin``).
-    e_prev : tuple(jnp.ndarray, jnp.ndarray, jnp.ndarray)
-        The E-field components (ex, ey, ez) **before** those contributions: ``E^n`` for the whole grid, the
-        field just before injection at the drive nodes. Used to reconstruct D and form the co-located intensity.
-    chi3_arr : jnp.ndarray, shape (Nx, Ny, Nz)
-        Third-order susceptibility at each cell (m^2/V^2). Zero where linear ⇒ the
-        cubic reduces to E=E_lin (byte-identical).
-    eps_r_arr : jnp.ndarray, shape (Nx, Ny, Nz)
-        Relative permittivity per cell (ε_r ≥ 1).
-
-    Returns
-    -------
-    FDTDState with the reactive-Kerr-corrected E-field components.
+    ``state`` holds the field after the linear update and ``e_prev`` the field before it. Returns ``state`` with the E
+    that satisfies ``eps_r E + chi3 |E|^2 E = eps_r E_lin + chi3 |E^n|^2 E^n``. For chi3 >= 0 there is one such field at
+    every strength; for chi3 < 0 the displacement has a largest value, at |E|^2 = eps_r / (3 |chi3|), and NaN comes
+    back above it. A run uses :func:`kerr_step`, which gives each component its own edge.
     """
-    ex_p, ey_p, ez_p = e_prev
-    e_sq_p = ex_p ** 2 + ey_p ** 2 + ez_p ** 2
-    dtx = eps_r_arr * state.ex + chi3_arr * e_sq_p * ex_p
-    dty = eps_r_arr * state.ey + chi3_arr * e_sq_p * ey_p
-    dtz = eps_r_arr * state.ez + chi3_arr * e_sq_p * ez_p
-    drive = chi3_arr * ((dtx / eps_r_arr) ** 2 + (dty / eps_r_arr) ** 2 + (dtz / eps_r_arr) ** 2) / eps_r_arr
-    denom = eps_r_arr * (1.0 + _index_strength(drive))
-
-    return state._replace(ex=dtx / denom, ey=dty / denom, ez=dtz / denom)
-
-
-def drive_nodes(drives):
-    """Each node that an electric drive writes, once, as one index array per axis."""
-    return tuple(np.unique(np.concatenate([np.stack(n) for n in drives.nodes.values()], axis=1), axis=1))
-
-
-def apply_at_nodes(solve, state, before, chi3_arr, eps_r_arr, nodes):
-    """Solve the Kerr law again at ``nodes``, for what was added to E since ``before``.
-
-    All three components of a node change, because the law couples them through |E|². A node without χ³ keeps
-    its bits.
-    """
-    chi3 = chi3_arr[nodes]
-    added = state._replace(ex=state.ex[nodes], ey=state.ey[nodes], ez=state.ez[nodes])
-    solved = solve(added, (before.ex[nodes], before.ey[nodes], before.ez[nodes]), chi3, eps_r_arr[nodes])
-    keep = lambda new, old: jnp.where(chi3 != 0, new, old).astype(old.dtype)
-    return state._replace(ex=state.ex.at[nodes].set(keep(solved.ex, added.ex)),
-                          ey=state.ey.at[nodes].set(keep(solved.ey, added.ey)),
-                          ez=state.ez.at[nodes].set(keep(solved.ez, added.ez)))
+    kappa = chi3_arr / eps_r_arr
+    before = kappa * (e_prev[0] ** 2 + e_prev[1] ** 2 + e_prev[2] ** 2)
+    total = tuple(e + before * p for e, p in zip((state.ex, state.ey, state.ez), e_prev))
+    index = 1.0 + _index_strength(kappa * (total[0] ** 2 + total[1] ** 2 + total[2] ** 2))
+    return state._replace(ex=total[0] / index, ey=total[1] / index, ez=total[2] / index)

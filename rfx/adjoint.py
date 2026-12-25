@@ -67,6 +67,7 @@ edges × components × bins, plus monitor bins and ordinary field carries.
 
 
 """
+from rfx.core.jax_utils import traced_or_nonzero
 from rfx.errors import RfxUnsupported
 from rfx.measurement.wavelet import _wavelet_basis, _wavelet_coefficients
 
@@ -103,7 +104,7 @@ def admit_forward_adjoint(sim, *, distributed, ringdown, design_box, design_eps,
         reason = "TFSF sources"
     elif any(m.debye_poles or m.lorentz_poles for m in sim._materials.values()):
         reason = "Debye/Lorentz materials"
-    elif any(m.chi3 != 0 for m in sim._materials.values()):
+    elif any(traced_or_nonzero(m.chi3) for m in sim._materials.values()):
         reason = "Kerr materials"
     elif sim._current_moments is not None:
         reason = "current moments"

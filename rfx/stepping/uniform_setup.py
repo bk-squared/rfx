@@ -500,7 +500,6 @@ def _build_step_setup(
     _bloch = None
     measurement_phase = None
     init_ntff_data_fn = accumulate_ntff_fn = None
-    apply_kerr_ade = None
     update_rlc_elements: Any = None
     debye_coeffs = lorentz_coeffs = None
 
@@ -671,8 +670,26 @@ def _build_step_setup(
         src_carried = coupled_drive_columns(sources, materials, dt, periodic=periodic, grid=grid,
                                     boundary=CurlBoundary(_pec_faces_frozen, _pmc_faces_frozen, periodic))
 
+    kerr_strength = kerr_scale = kerr_falling = None
     if use_kerr:
-        from rfx.stepping.kerr import apply_kerr_ade
+        from rfx.materials.nonlinear import refuse_complex_chi3
+        from rfx.stepping.kerr import edge_chi3, edge_strength, falling_edges, free_edge_scale, refuse_solved_elements
+        refuse_complex_chi3(kerr_chi3, "kerr_chi3")
+        if not jnp.issubdtype(jnp.result_type(kerr_chi3), jnp.floating):
+            kerr_chi3 = jnp.asarray(kerr_chi3, dtype=_field_dtype)
+        kerr_sheet = None
+        if sheet_impedance is not None:
+            from rfx.materials.thin_conductor import sheet_edge_coeffs
+            kerr_sheet = sheet_edge_coeffs(sheet_impedance, materials.components, dt)
+        kerr_scale = free_edge_scale(conformal_weights)
+        kerr_materials = materials if not use_upml else materials._replace(
+            components=replace(materials.components, source_upml=True))
+        kerr_strength = edge_strength(kerr_materials, dt, grid=grid, periodic=periodic, dtype=kerr_chi3.dtype,
+                                      scale=kerr_scale, sheet=sheet_impedance, sheet_coeffs=kerr_sheet)
+        if rlc_meta:
+            refuse_solved_elements(edge_chi3(jnp.abs(kerr_chi3), grid=grid, periodic=periodic), rlc_meta)
+        kerr_falling = falling_edges(kerr_chi3, grid=grid, periodic=periodic)
+        carry_init["kerr"] = tuple(jnp.zeros(grid.shape, _field_dtype) for _ in range(3))
 
     src_meta = [(s.i, s.j, s.k, s.component) for s in sources]
     mag_src_meta = [(s.i, s.j, s.k, s.component) for s in mag_sources]
@@ -783,7 +800,10 @@ def _build_step_setup(
         lorentz_coeffs=lorentz_coeffs,
         pec_edge_masks=pec_edge_masks,
         pec_static_edge_masks=pec_static_edge_masks,
-        kerr_chi3=kerr_chi3,
+        kerr_chi3=kerr_chi3 if use_kerr else None,
+        kerr_strength=kerr_strength,
+        kerr_scale=kerr_scale,
+        kerr_falling=kerr_falling,
         ntff=ntff,
         pec_faces_frozen=_pec_faces_frozen - getattr(sheet_impedance, "wall_faces", frozenset()),
         wall_loss_faces=getattr(sheet_impedance, "wall_faces", frozenset()),
@@ -809,7 +829,6 @@ def _build_step_setup(
         init_ntff_data=init_ntff_data_fn,
         accumulate_ntff=accumulate_ntff_fn,
         accumulate_current_moments=accumulate_current_moments_fn,
-        apply_kerr_ade=apply_kerr_ade if use_kerr else None,
         update_rlc_elements=partial(update_rlc_elements, columns=rlc_columns) if use_lumped_rlc else None,
     )
 
@@ -889,13 +908,9 @@ def core_step_invariants(ctx: _StepContext, *, measurement=None, dtype=None,
     _admit_lumped_rlc(materials, ctx.pec_edge_masks, ctx.use_conformal,
                       ctx.use_aniso_inv, ctx.aniso_inv_eps_smooth, lumped_rlc_admission)
 
-    _aniso_is_live = not (ctx.use_debye or ctx.use_lorentz)
-    if _aniso_is_live and aniso_inv_eps is not None:
-        cpml_inv_eps_r = aniso_inv_eps
-    elif _aniso_is_live and aniso_eps is not None:
-        cpml_inv_eps_r = tuple(1.0 / e for e in aniso_eps)
-    else:
-        cpml_inv_eps_r = tuple(1.0 / e for e in materials.components.eps_update)
+    from rfx.model.materials import edge_inverse_permittivity
+    dispersive = ctx.use_debye or ctx.use_lorentz
+    cpml_inv_eps_r = edge_inverse_permittivity(materials, dispersive=dispersive) if ctx.use_cpml else None
 
     _sheet_coeffs = None
     if ctx.use_sheet_impedance:
@@ -912,7 +927,7 @@ def core_step_invariants(ctx: _StepContext, *, measurement=None, dtype=None,
     ctx, e_loss = cpml_context(ctx)
     from rfx.boundaries.pmc import high_face_row_factors, magnetic_update_factors
     magnetic_factors = magnetic_update_factors(ctx.pmc_faces_frozen, ctx.grid.shape, ctx.periodic)
-    invariants = {"magnetic_factors": magnetic_factors, "ctx": ctx, "cpml_inv_eps_r": cpml_inv_eps_r if ctx.use_cpml else None,
+    invariants = {"magnetic_factors": magnetic_factors, "ctx": ctx, "cpml_inv_eps_r": cpml_inv_eps_r,
                   "sheet_coeffs": _sheet_coeffs, "e_loss": e_loss,
                   "conformal_zero_masks": conformal_zero_masks}
     invariants["h_row_factors"] = high_face_row_factors(ctx.grid.shape, ctx.periodic)

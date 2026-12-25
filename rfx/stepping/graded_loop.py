@@ -341,7 +341,7 @@ def run_nonuniform_until_decay(
     cpml_axes: str | None = None,
     decay_by: float = 1e-3,
     n_end: int | None = AUTO_END,
-    echo_bound: Mapping[str, float | str | None] | None = None,
+    echo_bound: Mapping[str, float | str | None] | Callable | None = None,
     check_interval: int = 50,
     min_steps: int = 100,
     max_steps: int = 50_000,
@@ -477,6 +477,9 @@ def run_nonuniform_until_decay(
         design_box=design_box,
         measurement=measurement, field_dtype=field_dtype,
     )
+    waveguide_ports = list(setup.waveguide_meta)
+    if callable(echo_bound):
+        echo_bound = echo_bound(setup.waveguide_meta)
     carry = setup.carry_init
     init_plane_records(carry, dft_planes, record_dft, max_steps)
     init_graded_records(carry, max_steps, setup)

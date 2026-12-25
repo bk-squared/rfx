@@ -1076,7 +1076,7 @@ def run_nonuniform_path(sim, *, diagnostics=(), n_steps, compute_s_params=None, 
         tfsf=tfsf_pair, _feature_tfsf=True,
         emit_time_series=emit_time_series,
     )
-    from rfx.measurement.echo_bound import runner_echo_bound
+    from rfx.measurement.echo_bound import runner_echo_bound, with_resolved_ports
     from rfx.measurement.read_bins import declared_read_bins
     echo_bound = runner_echo_bound(sim, grid, materials,
         freqs=declared_read_bins(sim, None if sp_freqs is None else jnp.asarray(sp_freqs, jnp.float32), waveguide_ports=waveguide_port_cfgs),
@@ -1118,15 +1118,15 @@ def run_nonuniform_path(sim, *, diagnostics=(), n_steps, compute_s_params=None, 
             **_shared_run_kwargs,
         )
     elif until_decay is not None:
-        from rfx.measurement.decay import advisory_inputs
+        from functools import partial
+        from rfx.measurement.decay import AUTO_END, advisory_inputs
         from rfx.measurement.record_end import drive_end
-        n_end = (drive_end(source_grid, decay_max_steps, sources=sources, mag_sources=mag_sources, tfsf=tfsf_pair,
-                           waveguide_ports=waveguide_port_cfgs)
-                 if until_decay > 0 else None)
+        n_end = None if until_decay <= 0 else AUTO_END if waveguide_port_cfgs else drive_end(
+            source_grid, decay_max_steps, sources=sources, mag_sources=mag_sources, tfsf=tfsf_pair)
         r = prepared_step.advance(stepping_product, run_nonuniform_until_decay,
             grid, None,
             decay_by=until_decay,
-            echo_bound=echo_bound,
+            echo_bound=partial(with_resolved_ports, echo_bound, waveguide_port_cfgs),
             n_end=n_end,
             advisory=advisory_inputs(sim, dt=grid.dt, n_table=decay_max_steps),
             check_interval=decay_check_interval,
@@ -1233,7 +1233,7 @@ def run_nonuniform_path(sim, *, diagnostics=(), n_steps, compute_s_params=None, 
     from rfx.model.realization_transport import publish_forward_geometry as _forward_geometry
     from rfx.model.wall_loss import band_centre_diagnostics
     return with_design_diagnostics(Result(
-        settling_echo_bound=echo_bound,
+        settling_echo_bound=with_resolved_ports(echo_bound, waveguide_port_cfgs, r.get("waveguide_ports")),
         diagnostics=(tuple(diagnostics) + ((_stop,) if _stop is not None else ())
                      + band_centre_diagnostics(sim, freqs_out, s_params)),
         realized_geometry=(_forward_geometry(grid, geometry_record)

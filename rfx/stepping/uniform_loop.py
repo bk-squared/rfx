@@ -369,7 +369,7 @@ def run_until_decay(
     *,
     decay_by: float = 1e-3,
     n_end: int | None = AUTO_END,
-    echo_bound: Mapping[str, float | str | None] | None = None,
+    echo_bound: Mapping[str, float | str | None] | Callable | None = None,
     check_interval: int = 50,
     min_steps: int = 100,
     max_steps: int = 50_000,
@@ -440,6 +440,9 @@ def run_until_decay(
     n_end : int or None
         Step at which every drive has ended (None: still on at ``max_steps``,
         no energy stop). Default: computed from this call's drive tables.
+    echo_bound : mapping, callable or None
+        ``tau_max`` of the longest echo, or a function that gives it from the
+        waveguide ports as the setup resolved them. Default: from this call.
     advisory : dict or None
         ``rfx.measurement.decay.advisory_inputs`` (soft drives' DC, lossy
         materials) for the cap advisory; None: this call's tables and arrays.
@@ -614,6 +617,9 @@ def run_until_decay(
         carry = vector_pad.pad_carry(carry, _pad)
     dx = _setup.dx
     waveguide_meta = _setup.waveguide_meta
+    waveguide_ports = list(waveguide_meta)
+    if callable(echo_bound):
+        echo_bound = echo_bound(waveguide_meta)
     wire_sparam_meta = _setup.wire_sparam_meta
     lumped_sparam_meta = _setup.lumped_sparam_meta
     flux_meta_decay = _setup.flux_meta_8

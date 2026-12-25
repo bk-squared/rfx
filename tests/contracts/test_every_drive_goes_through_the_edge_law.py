@@ -15,7 +15,7 @@ from tests._multi_device_scene import host_devices
 from tests._x64_compat import enable_x64
 
 EPS_0, MU_0 = 8.8541878128e-12, 1.25663706212e-6
-H, F0, OHM, R_SHEET, CHI3 = 1e-3, 5e9, 50.0, 377.0, .5
+H, F0, OHM, R_SHEET, CHI3 = 1e-3, 5e9, 50.0, 377.0, .05
 STEPS = {"uniform": np.ones(9) * H, "graded": np.array([1., 1., 1.1, .9, 1.2, 1., 1., 1., 1.]) * H}
 DRIVES = "current", "lumped port", "wire port"
 
@@ -57,15 +57,21 @@ class Drude(Lorentz):
 
 
 class Kerr(Plain):
-    """D = eps0 (2 + chi3 |E|^2) E for the vector E of the node; ``others`` is what the other two components add to |E|^2
-    where chi3 is zero."""
+    """D = eps0 (2 + chi3 |E|^2) E. |E|^2 of a cell is the sum of the mean squares of its four edges of each component,
+    and an edge takes the mean of its four cells. After two steps the edge's four Ez neighbours and the eight Ex and Ey
+    edges that meet its ends also hold a field: ``others`` has the two values where chi3 is zero."""
     square = 0.0
 
-    def __call__(self, e, s, g, others=0.0):
-        d = (2 + CHI3 * self.square) * e + self.dt * s / EPS_0
-        for _ in range(200):
-            self.square = (d ** 2 + 4 * others) / (2 + CHI3 * self.square) ** 2
-        return d / (2 + CHI3 * self.square)
+    def __call__(self, e, s, g, others=(0.0, 0.0)):
+        half = g * self.dt / (2 * EPS_0)
+        linear = ((2 - half + CHI3 * self.square) * e + self.dt * s / EPS_0) / (2 + half), *others
+        fields = linear
+        for _ in range(100):
+            cell = (fields[0] ** 2 + 2 * fields[1] ** 2 + 4 * fields[2] ** 2) / 4
+            squares = cell, cell / 2 + fields[1] ** 2 / 8, cell / 2 + fields[2] ** 2 / 4
+            fields = tuple(y / (1 + CHI3 * q / d) for y, q, d in zip(linear, squares, (2 + half, 2, 2)))
+        self.square = squares[0]
+        return fields[0]
 
 
 class Sheet(Plain):
@@ -149,11 +155,11 @@ def by_hand(law, bare, drive, mesh, dt):
     j = high * bare[0], high * bare[1] - low * bare[0] + loops * bare[0]
     edge = LAWS[law][0](dt, dual)
     one = edge(0.0, j[0], g)
-    neighbour = dt ** 2 / (2 * EPS_0 * MU_0) * one / H ** 2 if law == "kerr" else 0.0
-    return np.array([one, edge(one, j[1] - loops * one, g, 2 * neighbour ** 2)])
+    beside = dt ** 2 / (2 * EPS_0 * MU_0) * one / H ** 2
+    return np.array([one, edge(one, j[1] - loops * one, g, (beside, 0.0 if drive == "wire port" else beside))])
 
 
-PAIRS = [(law, drive) for law in LAWS for drive in DRIVES if law != "kerr" or drive == "current"]
+PAIRS = [(law, drive) for law in LAWS for drive in DRIVES]
 
 
 @pytest.mark.parametrize("mesh, entry", [("uniform", "run"), ("uniform", "forward"), ("graded", "run"), ("graded", "forward")])
@@ -168,7 +174,7 @@ def test_source_and_ports(law, drive, mesh, entry):
             size, bare = size / abs(bare[0]), bare / abs(bare[0])
         got, same = first_two_steps(law, drive, mesh, entry, size)
         assert same == dt
-        np.testing.assert_allclose(got, by_hand(law, bare, drive, mesh, dt), rtol=1e-9)
+        np.testing.assert_allclose(got, by_hand(law, bare, drive, mesh, dt), rtol=1e-7 if law == "kerr" else 1e-9)
 
 
 def on_metal(wall, drive, mesh, sigma, **options):

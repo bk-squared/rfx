@@ -430,6 +430,9 @@ class _StepContext:
     pec_edge_masks: Any = None
     pec_static_edge_masks: Any = None
     kerr_chi3: Any = None
+    kerr_strength: Any = None
+    kerr_scale: Any = None
+    kerr_falling: Any = None
     ntff: Any = None
     use_current_moments: bool = False
     current_moments: Any = None
@@ -475,7 +478,6 @@ class _StepContext:
     init_ntff_data: Callable | None = None
     accumulate_ntff: Callable | None = None
     accumulate_current_moments: Callable | None = None
-    apply_kerr_ade: Callable | None = None
     update_rlc_elements: Callable | None = None
 
     pad_plan: Any = None

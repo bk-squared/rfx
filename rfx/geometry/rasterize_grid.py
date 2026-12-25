@@ -17,7 +17,7 @@ import numpy as np
 import jax
 import jax.numpy as jnp
 
-from rfx.core.jax_utils import is_tracer
+from rfx.core.jax_utils import is_tracer, traced_or_nonzero
 from rfx._traced_refusal import TracedStructureRefusal
 from rfx._internal._grid_metric import NODE_TIE_REL, node_tie_tol
 from rfx.core.yee import MaterialArrays
@@ -1222,7 +1222,7 @@ def rasterize_geometry(
                               else pole_geometry_entries[entry_index])
             geometry_masks.append((id(declared_entry), mask))
 
-        if mat.chi3 != 0.0:
+        if traced_or_nonzero(mat.chi3):
             chi3_arr = jnp.where(mask, mat.chi3, chi3_arr)
             has_kerr = True
 

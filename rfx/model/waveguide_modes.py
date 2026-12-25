@@ -4,9 +4,11 @@ from __future__ import annotations
 
 from rfx.model.graded_admission import host_cells
 
+from hashlib import sha256
 from typing import NamedTuple
 from rfx.model.host_assembly import commit_like, commit_to_device, single_committed_device
 import warnings
+import jax
 import jax.numpy as jnp
 import numpy as np
 from rfx.core.yee import EPS_0, MU_0
@@ -195,6 +197,7 @@ class WaveguidePortConfig(NamedTuple):
     multimode: bool = False
     incident_table_tol: float | None = None
     incident_dc: IncidentDC | None = None
+    cut_rows: str = ""
 
 
 def _te_mode_profiles(a: float, b: float, m: int, n: int,
@@ -1054,7 +1057,10 @@ def with_port_medium(cfg, medium):
     """Resolve the cutoff and source tables without rebuilding geometric profiles."""
     if cfg.medium == medium:
         return cfg
-    f_c = cfg.f_cutoff * port_light_speed(medium) / port_light_speed(cfg)
+    return _with_cutoff(cfg, cfg.f_cutoff * port_light_speed(medium) / port_light_speed(cfg), medium)
+
+
+def _with_cutoff(cfg, f_c, medium):
     e, h, dc = _incident_source(
         f_c=f_c, medium=medium, dt=cfg.dt, dx=cfg.dx,
         dft_total_steps=cfg.dft_total_steps, t0=cfg.src_t0, tau=cfg.src_tau,
@@ -1065,6 +1071,73 @@ def with_port_medium(cfg, medium):
         cfg._replace(medium=medium, f_cutoff=float(f_c), e_inc_table=e, h_inc_table=h,
                      incident_dc=dc),
         single_committed_device(cfg))
+
+
+_OTHER_WALLS = ("This waveguide port was fitted to the conformal walls of another run (it came back in that run's result). "
+                "Build the port again for these walls.")
+
+
+def on_cut_rows(cfg, conformal_weights):
+    """The profiles of an aperture whose conformal walls run inside its outer cells.
+
+    ``conformal_weights`` is the free share of every E edge. The E array of a cut edge holds the field times its
+    share, so ``E . e_mode`` over whole cells is already the integral over the free part. H is held as it is: its
+    profile takes the share of the edge it drives and is paired with. Both profiles are then scaled to unit power
+    over the free part. The cutoff, solved on whole cells, moves by the closed-form ratio to the free width and height.
+    A port that has been through here keeps its profiles, and is refused beside other walls.
+    """
+    if conformal_weights is None:
+        if cfg.cut_rows:
+            raise RfxRefusal(_OTHER_WALLS)
+        return cfg
+    plane = [slice(cfg.u_lo, cfg.u_hi), slice(cfg.v_lo, cfg.v_hi)]
+    plane.insert("xyz".index(cfg.normal_axis), cfg.x_index)
+    share_u, share_v = (np.asarray(conformal_weights["xyz".index(c[1])])[tuple(plane)].astype(np.float64)
+                        for c in (cfg.e_u_component, cfg.e_v_component))
+    walls = sha256(share_u.tobytes() + share_v.tobytes()).hexdigest()
+    if cfg.cut_rows:
+        if cfg.cut_rows != walls:
+            raise RfxRefusal(_OTHER_WALLS)
+        return cfg
+    open_u, open_v = share_u.max(axis=1), share_v.max(axis=0)
+    share_u, share_v, open_u, open_v = (np.where(s > 0, s, 1.0) for s in (share_u, share_v, open_u, open_v))
+    if np.all(share_u == 1) and np.all(share_v == 1):
+        return cfg
+    area = np.asarray(_aperture_dA(cfg), dtype=np.float64)
+    ey, ez = (np.asarray(p, dtype=np.float64) for p in (cfg.ey_profile, cfg.ez_profile))
+    scale = np.sqrt(np.sum((ey ** 2 + ez ** 2) * area) / np.sum((ey ** 2 * share_u + ez ** 2 * share_v) * area))
+    scaled = lambda profile, share=1.0: jnp.asarray(np.asarray(profile) * share * scale, dtype=profile.dtype)
+    cfg = cfg._replace(ey_profile=scaled(cfg.ey_profile), ez_profile=scaled(cfg.ez_profile),
+                       hy_profile=scaled(cfg.hy_profile, share_v), hz_profile=scaled(cfg.hz_profile, share_u),
+                       cut_rows=walls)
+    if cfg.mode_profile != "discrete":
+        return cfg
+    cells = [np.asarray(widths, dtype=np.float64) for widths in (cfg.u_widths, cfg.v_widths)]
+    free = [np.sum(widths * share) for widths, share in zip(cells, (open_u, open_v))]
+    ratio = cutoff_frequency(*free, *cfg.mode_indices) / cutoff_frequency(*map(np.sum, cells), *cfg.mode_indices)
+    return cfg if ratio == 1 else _with_cutoff(cfg, cfg.f_cutoff * ratio, cfg.medium)
+
+
+def ports_on_cut_rows(ports, conformal_weights):
+    """:func:`on_cut_rows` for every port. The modes of one port, in a list of their own or among the other ports, are
+    made orthogonal over the free part of its aperture again.
+    """
+    if any(isinstance(p, list) for p in ports):
+        return [ports_on_cut_rows(p, conformal_weights) if isinstance(p, list)
+                else ports_on_cut_rows([p], conformal_weights)[0] for p in ports]
+    apertures = {}
+    for number, cfg in enumerate(ports):
+        key = ((cfg.normal_axis, cfg.x_index, cfg.u_lo, cfg.u_hi, cfg.v_lo, cfg.v_hi, cfg.direction)
+               if cfg.multimode else number)
+        apertures.setdefault(key, []).append(number)
+    out = list(ports)
+    with jax.ensure_compile_time_eval():
+        for numbers in apertures.values():
+            after = [on_cut_rows(ports[n], conformal_weights) for n in numbers]
+            if any(cfg is not ports[n] for cfg, n in zip(after, numbers)) or _modes_cross(after):
+                for n, cfg in zip(numbers, _gram_schmidt_modes(after)):
+                    out[n] = cfg
+    return out
 
 
 def _aperture_dA(cfg: WaveguidePortConfig) -> jnp.ndarray:
@@ -1310,6 +1383,15 @@ def init_multimode_waveguide_port(
     return commit_like(_gram_schmidt_modes(cfgs), freqs)
 
 
+def _modes_cross(cfgs):
+    """Whether the E profile of a mode carries power with the H profile of another one, beyond single precision."""
+    area = np.asarray(_aperture_dA(cfgs[0]), dtype=np.float64)
+    parts = [[np.asarray(p, dtype=np.float64) for p in (c.ey_profile, c.ez_profile, c.hy_profile, c.hz_profile)]
+             for c in cfgs if c.cut_rows]
+    power = np.array([[np.sum((e[0] * h[3] - e[1] * h[2]) * area) for h in parts] for e in parts])
+    return len(parts) > 1 and bool(np.max(np.abs(power - np.diag(np.diag(power)))) > 1e-6)
+
+
 def _gram_schmidt_modes(
     cfgs: list[WaveguidePortConfig],
 ) -> list[WaveguidePortConfig]:
@@ -1332,11 +1414,12 @@ def _gram_schmidt_modes(
             c_prev = float(np.sum((pey * phz - pez * phy) * dA))
             if abs(c_prev) <= 1e-30:
                 continue
-            proj = float(np.sum((ey * phz - ez * phy) * dA)) / c_prev
-            ey -= proj * pey
-            ez -= proj * pez
-            hy -= proj * phy
-            hz -= proj * phz
+            in_e = float(np.sum((ey * phz - ez * phy) * dA)) / c_prev
+            in_h = float(np.sum((pey * hz - pez * hy) * dA)) / c_prev
+            ey -= in_e * pey
+            ez -= in_e * pez
+            hy -= in_h * phy
+            hz -= in_h * phz
 
         c_self = float(np.sum((ey * hz - ez * hy) * dA))
         if abs(c_self) <= 1e-30:

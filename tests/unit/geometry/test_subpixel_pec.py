@@ -266,12 +266,12 @@ def test_run_conformal_auto_routes_from_boundaryspec():
         n_steps=n, conformal_pec=True,
     )
 
-    ey_off = np.asarray(r_off.state.ey)
-    ey_on = np.asarray(r_on.state.ey)
-    ey_on_e = np.asarray(r_on_explicit.state.ey)
+    ez_off = np.asarray(r_off.state.ez)
+    ez_on = np.asarray(r_on.state.ez)
+    ez_on_e = np.asarray(r_on_explicit.state.ez)
 
-    diff_vs_baseline = float(np.max(np.abs(ey_off - ey_on)))
-    assert diff_vs_baseline > 1e-9, (
+    diff_vs_baseline = float(np.max(np.abs(ez_off - ez_on)))
+    assert diff_vs_baseline > 1e-3 * np.abs(ez_off).max(), (
         "auto-routing failed: conformal=True produced bit-identical "
         f"fields to conformal=False (max|diff|={diff_vs_baseline:g}). "
         "BoundarySpec.conformal_faces() is non-empty but "
@@ -279,10 +279,11 @@ def test_run_conformal_auto_routes_from_boundaryspec():
     )
 
     np.testing.assert_allclose(
-        ey_on, ey_on_e, atol=1e-12, rtol=0,
+        ez_on, ez_on_e, atol=1e-12, rtol=0,
         err_msg="auto-routed conformal differs from explicit "
         "conformal_pec=True — they should be the same path.",
     )
+    assert np.abs(np.asarray(r_on.state.ey)).max() < 1e-5 * np.abs(ez_on).max(), "a TE10 wave has no Ey"
 
 
 def test_run_explicit_false_overrides_conformal_boundary():
@@ -297,8 +298,8 @@ def test_run_explicit_false_overrides_conformal_boundary():
     )
 
     np.testing.assert_array_equal(
-        np.asarray(r_off.state.ey),
-        np.asarray(r_forced.state.ey),
+        np.asarray(r_off.state.ez),
+        np.asarray(r_forced.state.ez),
         err_msg="explicit conformal_pec=False did not override the "
         "BoundarySpec.conformal_faces() auto-route.",
     )
@@ -425,9 +426,8 @@ def test_run_battery_geometry_auto_routes():
     n = 30
     r_off = _wr90_battery_sim(conformal=False).run(n_steps=n)
     r_on = _wr90_battery_sim(conformal=True).run(n_steps=n)
-    diff = float(np.max(np.abs(np.asarray(r_off.state.ey)
-                                - np.asarray(r_on.state.ey))))
-    assert diff > 1e-9, (
+    ez_off, ez_on = np.asarray(r_off.state.ez), np.asarray(r_on.state.ez)
+    assert np.abs(ez_off - ez_on).max() > 1e-3 * np.abs(ez_off).max(), (
         "battery-geometry conformal=True still bit-identical to "
         "baseline — Stage 1 step 3 did not close the silent no-op."
     )

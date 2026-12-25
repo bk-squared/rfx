@@ -14,8 +14,8 @@ Two named, boundary- and mesh-INDEPENDENT amplitude kinds:
     ``E += w(t)`` on every path and boundary. This is the uniform-PEC
     path's native convention.
 
-On a node of a Kerr material (``chi3 != 0``) either increment is a change of displacement: ``eps_r`` times it
-is added to D / eps0, and E follows from the Kerr law, so E rises by less than the increment for chi3 > 0.
+On an edge of a Kerr material (``chi3 != 0``) either increment enters the linear part of the edge's equation, and
+E follows from the Kerr law, so E rises by less than the increment for chi3 > 0.
 
 Declarations resolve ``None`` to ``current``. Low-level helpers retain their
 native ``None`` contracts for internal callers:
