@@ -52,13 +52,27 @@ def msl_geometry_edges(sim, grid, edges, periodic):
             nonuniform=True, periodic=periodic).pec_edges
 
 
-def msl_fixture_permittivity(sim, eps, cell):
+def msl_launch_permittivity(entry, value):
+    """The feed permittivity that shapes a launch solved on the host."""
+    from rfx.core.jax_utils import is_tracer
+    if is_tracer(value):
+        raise TracedStructureRefusal(
+            f"MSL port {entry.name!r}: mode={entry.mode!r} shapes the launch with a "
+            "field solve on the host, and the permittivity at the feed is traced "
+            "(one traced material makes the whole permittivity array traced). The "
+            "derivative of that field solve is not implemented. Use mode='uniform', "
+            "or pass eps_r_sub=, which holds the launch and the line that S is "
+            "referred to at that value.")
+    return float(value)
+
+
+def msl_fixture_permittivity(sim, eps, cell, entry):
     """Use the same drawn cell as the concrete launch and check it on every call."""
     from rfx._traced_check import traced_check
     from rfx.core.jax_utils import is_tracer
     value = eps[cell]
     if not is_tracer(value) or not traced_line_axes(sim):
-        return float(value)
+        return msl_launch_permittivity(entry, value)
     with jax.ensure_compile_time_eval():
         fixed = msl_layout_declaration(sim)._msl_assemble_once()
         if fixed is None or is_tracer(fixed[1].eps_r):

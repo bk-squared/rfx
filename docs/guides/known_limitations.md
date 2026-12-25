@@ -1678,16 +1678,6 @@ What to do: do not read a `settling_db` difference between versions or hosts as 
 `settling_witness["error_per_bin"]` beside it, or compare at a longer record. For a gradient at a weakly coupled resonance, pass
 `identification_probes`.
 
-### With an automatic mesh, `vmap_material_sweep`'s sequential fallback runs every swept value for the first value's step count.
-
-Tracker: #1293
-
-Without `dx=`, the fallback meshes each swept value on its own grid but runs every value for the first grid's step
-count. Measured with `num_periods=2`: eps_r = 2 covers 200 ps and eps_r = 10 covers 80 ps, stacked on one time axis.
-Each value's `settling_db`, `settling_witness` and `dt` come back per value and judge that value's own record.
-What to do: pass `dx=` so every value shares one grid and time step; or use `parametric_sweep()`, which returns each
-value's full `Result`.
-
 ### The `radiated_flux_box` stop ends too early or not at all in three kinds of model.
 
 Tracker: #3692, #3693, #3694

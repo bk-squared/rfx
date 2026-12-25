@@ -346,8 +346,10 @@ def compute_msl_s_matrix(
     β and that Z0 come from the permittivity the override sets under the
     port line (traced, so the gradient carries the plane term), the shift
     is applied in that line's reference, and S is then referred to
-    ``impedance=``; an override that varies between a feed plane and its
-    probe 0 is refused by name, as is a call under ``jax.jit``, where its
+    ``impedance=``. A traced material does the same for a port that does
+    not pass ``eps_r_sub=``; a passed value stays fixed. A permittivity that
+    varies between a feed plane and its probe 0 is refused by name, as is a
+    call under ``jax.jit``, where its
     values cannot be checked. The two bracketing H planes are linearly
     interpolated to the E-node using their physical coordinates, then
     the leapfrog temporal offset is corrected. Comparing different
@@ -635,7 +637,7 @@ def compute_msl_s_matrix(
         fit_span_phase = None
         fit_amplification = None
 
-    if moving and is_tracer(jax.lax.stop_gradient(S)):
+    if is_tracer(jax.lax.stop_gradient(S)):
         from rfx._traced_check import traced_check
 
         def check_extraction(reflection, impedance):

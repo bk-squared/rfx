@@ -2,8 +2,6 @@
 
 from typing import Any, NamedTuple
 
-import numpy as np
-
 from rfx._internal._precision import resolve_coefficient_dtype
 
 
@@ -49,7 +47,9 @@ def realize_msl_ports(sim, grid, materials, conductors, *, eps_source,
             span = msl_cross_section_span(grid, port)
             cell = msl_cell(entry.direction, span['i_feed'], span['w_centre'],
                             (span['n_lo'] + span['n_hi']) // 2)
-            eps = float(entry.eps_r_sub) if entry.eps_r_sub is not None else float(np.asarray(eps_source[cell]))
+            from rfx.model.msl_mesh import msl_launch_permittivity
+            eps = (float(entry.eps_r_sub) if entry.eps_r_sub is not None
+                   else msl_launch_permittivity(entry, eps_source[cell]))
             profile = compute_msl_mode_profile(grid, port, eps)
         elif mode != "uniform":
             raise ValueError(f"Unsupported microstrip mode: {mode!r}")

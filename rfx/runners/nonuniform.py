@@ -452,7 +452,7 @@ def _setup_msl_ports_nu(sim, grid, materials, materials_drive, sources,
                 _fixture_eps = (materials_drive.eps_r if drawn_eps_r is None
                                 else drawn_eps_r)
                 from rfx.model.msl_mesh import msl_fixture_permittivity
-                eps_r_sub = msl_fixture_permittivity(sim, _fixture_eps, eps_cell)
+                eps_r_sub = msl_fixture_permittivity(sim, _fixture_eps, eps_cell, pe)
             mode_profile = compute_msl_mode_profile(grid, mp, eps_r_sub)
 
         materials = setup_msl_port(grid, mp, materials, mode_profile=mode_profile)

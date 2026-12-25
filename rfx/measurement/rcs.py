@@ -92,7 +92,8 @@ def compute_rcs(
     Parameters
     ----------
     grid : Grid
-        Simulation grid (must already include CPML padding).
+        Uniform simulation grid (must already include CPML padding). A
+        non-uniform grid is refused at every incidence.
     materials : MaterialArrays
         Material arrays with the scatterer defined (e.g., PEC regions
         with very high conductivity or high eps_r).
@@ -225,6 +226,13 @@ def compute_rcs(
 
     This route is float32 only: it has no run-precision argument.
     """
+    if getattr(grid, "dz", None) is not None:
+        raise NotImplementedError(
+            "compute_rcs is not supported on non-uniform grids, at normal or "
+            "oblique incidence: it steps the uniform Yee loop, not the graded "
+            "update, and on a graded grid with a conductor that run diverges. "
+            "Use a uniform Grid."
+        )
     if theta_obs is None:
         theta_obs = np.linspace(0.01, np.pi - 0.01, 37)
     else:
@@ -286,12 +294,6 @@ def compute_rcs(
                 f"compute_rcs(theta_inc={theta_inc}, polarization={polarization!r}) "
                 "— oblique RCS is supported for polarization='ez' only (the "
                 "open-domain Method-B TFSF is ez / transverse-y); 'ey' is future work."
-            )
-        if getattr(grid, "dz", None) is not None:
-            raise NotImplementedError(
-                "compute_rcs oblique incidence is not supported on non-uniform "
-                "grids (Method B requires a uniform single-device grid). "
-                "Use a uniform Grid or theta_inc=0.0."
             )
         for _mname in ("eps_r", "sigma", "mu_r"):
             _marr = np.asarray(getattr(materials, _mname))

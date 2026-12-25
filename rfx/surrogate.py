@@ -187,6 +187,7 @@ def _sheet_footprint_on_samples(shape, x, y, z, *, name):
 def _paint_kind(sim, entry) -> str:
     """How the solver paints a shape: metal joins, any other material replaces, vacuum clears."""
     from rfx.core.jax_utils import is_tracer
+    from rfx.materials.library import MATERIAL_LIBRARY
     from rfx.model.materials import assembled_as_pec
 
     if assembled_as_pec(sim, entry):
@@ -195,7 +196,9 @@ def _paint_kind(sim, entry) -> str:
     values = (mat.eps_r, mat.mu_r, mat.sigma, mat.chi3)
     if mat.debye_poles or mat.lorentz_poles or any(map(is_tracer, values)):
         return "body"
-    return "vacuum" if tuple(map(float, values)) == (1., 1., 0., 0.) else "body"
+    air = MATERIAL_LIBRARY["air"]
+    vacuums = ((1., 1., 0., 0.), (air["eps_r"], 1., air["sigma"], 0.))
+    return "vacuum" if tuple(map(float, values)) in vacuums else "body"
 
 
 def _painted(masks, shape) -> np.ndarray:

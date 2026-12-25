@@ -608,7 +608,9 @@ def vmap_material_sweep(
     n_steps : int or None
         Timesteps.  If None, auto-computed from *num_periods*.
     num_periods : float
-        Periods at freq_max for auto timestep count (default 20).
+        Periods at freq_max for auto timestep count (default 20). Refused when a
+        value needs another count than the declared model, as it can without
+        ``dx=``: each value then gets its own mesh and time step.
     return_fields : bool
         Must be False (the default). Passing ``True`` raises
         ``ValueError``; ``VmapSweepResult.final_fields`` is never populated. Use
@@ -690,6 +692,7 @@ def vmap_material_sweep(
     if sim._uses_nonuniform_mesh:
         if n_steps is None:
             n_steps = sim._nu_n_steps(num_periods)
+            _refuse_other_durations(sim, param_name, param_values, num_periods, n_steps)
         import warnings
         warnings.warn("Resolved non-uniform mesh: Falling back to sequential execution.",
                       ConfigurationWarning, stacklevel=2)
@@ -796,12 +799,48 @@ def vmap_material_sweep(
             "support.", ConfigurationWarning,
             stacklevel=2,
         )
+        if caller_n_steps is None:
+            _refuse_other_durations(sim, param_name, param_values, num_periods, n_steps)
         fallback_n_steps = n_steps
         if caller_n_steps is None and sim._refinement is not None:
             fallback_n_steps = n_steps * int(sim._refinement["ratio"])
         return _sequential_fallback(
             sim, param_name, param_values, n_steps=fallback_n_steps,
         )
+
+
+def _refuse_other_durations(sim, param_name: str, param_values: np.ndarray, num_periods: float, n_steps: int) -> None:
+    """Refuse *num_periods* when a value's own mesh needs a step count other than the shared *n_steps*."""
+    from rfx.errors import RfxUnsupported
+
+    needed = []
+    for value in param_values:
+        member = _with_value(sim, param_name, value)
+        needed.append(member._nu_n_steps(num_periods) if member._uses_nonuniform_mesh
+                      else member._build_grid().num_timesteps(num_periods=num_periods))
+    if any(steps != n_steps for steps in needed):
+        each = ", ".join(f"{float(value):g}: {steps}" for value, steps in zip(param_values, needed))
+        raise RfxUnsupported(
+            f"vmap_material_sweep(num_periods={num_periods:g}): every value of {param_name} would run the declared "
+            f"model's {n_steps} steps, but without dx= each value gets its own mesh and time step and needs its own "
+            f"count ({each}), so the values would cover different durations. Pass Simulation(dx=...) to give every "
+            "value the same mesh, or n_steps= to run that many steps of each value's own time step "
+            "(VmapSweepResult.dt).")
+
+
+def _with_value(sim, param_name: str, value):
+    """A copy of *sim* with one swept value in place."""
+    import copy
+
+    mat_name, field = _parse_param_name(param_name)
+    member = copy.deepcopy(sim)
+    member._energy_windows = []
+    if mat_name is not None:
+        member._materials[mat_name] = replace(member._resolve_material(mat_name), **{field: float(value)})
+    else:
+        for name, mat in list(member._materials.items()):
+            member._materials[name] = replace(mat, **{field: float(value)})
+    return member
 
 
 def _sequential_fallback(
@@ -822,24 +861,10 @@ def _sequential_fallback(
     ``vmap_material_sweep()`` instead of only being reachable via
     ``parametric_sweep()``.
     """
-    mat_name, field = _parse_param_name(param_name)
-
     all_ts, all_db, all_witness, all_dt = [], [], [], []
     dft_acc_lists: dict[str, list] = {}
     for _i, val in enumerate(param_values):
-        import copy
-        sim_copy = copy.deepcopy(sim)
-        sim_copy._energy_windows = []
-        if mat_name is not None:
-            mat = sim_copy._resolve_material(mat_name)
-            sim_copy._materials[mat_name] = replace(
-                mat, **{field: float(val)})
-        else:
-            for name, mat in list(sim_copy._materials.items()):
-                sim_copy._materials[name] = replace(
-                    mat, **{field: float(val)})
-
-        result = sim_copy.run(n_steps=n_steps, skip_preflight=_i > 0)
+        result = _with_value(sim, param_name, val).run(n_steps=n_steps, skip_preflight=_i > 0)
         all_ts.append(np.asarray(result.time_series))
         all_db.append(result.settling_db)
         all_witness.append(result.settling_witness)

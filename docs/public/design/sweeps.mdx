@@ -139,6 +139,12 @@ mesh falls back to running the cases one by one through `run()`, with a
 `ConfigurationWarning`. `run()` then applies its own refusals: a coaxial port,
 or more than one waveguide port, is refused after the warning.
 
+`vmap_material_sweep` also takes `num_periods=` in place of `n_steps=`. Without
+`dx=`, a model that falls back gets its own mesh and time step for each value; if
+the values then need different step counts, `num_periods=` is refused with the
+count of each value. Pass `Simulation(dx=...)`, or an `n_steps=` and read each
+value's time step in `vsweep.dt`.
+
 A model that takes the fast path is refused, not run one by one, when it holds
 an input the fast path does not carry: among them a Kerr material, a PMC face,
 conformal PEC, a refined region (`add_refinement`), `stencil_order=4` and a

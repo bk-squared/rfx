@@ -988,7 +988,7 @@ CALCULATOR_CELLS = {
         'coaxial_line_reflection': carries('rfx/sparams/coax.py: compute_coaxial_line_reflection stamped grid and TEM run'),
         'coaxial_two_port': carries('rfx/sparams/coax.py: compute_coaxial_two_port stamped grid and TEM runs'),
         'coax_msl_transition': carries('rfx/sparams/coax.py: compute_coax_msl_transition registered geometry assembly and TEM/MSL runs'),
-        'vmap_sweep_batched': carries('rfx/vmap_sweep.py: _build_full_scan_fn and rfx/stepping/vmap_scan.py: _build_vmap_scan_fn', wrong="#1293"),
+        'vmap_sweep_batched': carries('rfx/vmap_sweep.py: _build_full_scan_fn and rfx/stepping/vmap_scan.py: _build_vmap_scan_fn; num_periods is refused when the values would mesh to different step counts'),
         'material_fit': carries('rfx/differentiable_material_fit.py: factory assembly, sim_run and probe-spectrum loss'),
     },
     ('_dt_pin', ''): {

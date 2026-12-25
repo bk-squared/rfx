@@ -411,9 +411,8 @@ def _forward_from_materials(
                 if pe.eps_r_sub is not None:
                     eps_r_sub = float(pe.eps_r_sub)
                 else:
-                    eps_r_sub = float(np.asarray(
-                        _static_eps_483[eps_cell]
-                    ))
+                    from rfx.model.msl_mesh import msl_launch_permittivity
+                    eps_r_sub = msl_launch_permittivity(pe, _static_eps_483[eps_cell])
                 mode_profile = compute_msl_mode_profile(grid, mp, eps_r_sub)
             elif port_mode == "eigenmode":
                 raise NotImplementedError(

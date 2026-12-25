@@ -145,6 +145,18 @@ def _prepare_msl_geometry(
     beta0_per_port: list[np.ndarray] = []
     z0_hj_per_port: list[float] = []
     eps_r_ref_per_port: list[float] = []
+    from rfx.core.jax_utils import is_tracer
+    from rfx.measurement.msl_planes import msl_line_permittivity, readable_values
+
+    def _line_permittivity(eps, p, drawn=False):
+        pe, meta = entries[p], port_idx_meta[p]
+        return msl_line_permittivity(
+            eps, port_name=pe.name, direction=pe.direction,
+            i_feed=meta["i_feed"], sign=int(meta["sign"]),
+            n_probe_offset=int(pe.n_probe_offset), j_centre=meta["j_centre"],
+            k_lo=meta["k_lo"], k_hi=meta["k_hi"], drawn=drawn)
+
+    drawn_line_eps: dict = {}
     for p_idx, pe in enumerate(entries):
         meta = port_idx_meta[p_idx]
         if pe.eps_r_sub is not None:
@@ -154,7 +166,12 @@ def _prepare_msl_geometry(
             eps_cell = msl_cell(
                 pe.direction, meta["i_feed"], meta["j_centre"], k_mid
             )
-            eps_r_ref = float(np.asarray(_msl_materials.eps_r[eps_cell]))
+            eps_r_ref = _msl_materials.eps_r[eps_cell]
+            if is_tracer(eps_r_ref):
+                drawn_line_eps[p_idx] = _line_permittivity(
+                    _msl_materials.eps_r, p_idx, drawn=True)
+                eps_r_ref = np.ravel(readable_values(eps_r_ref))[0]
+            eps_r_ref = float(eps_r_ref)
         eps_r_ref_per_port.append(eps_r_ref)
         z0_hj, eps_eff_hj = hammerstad_jensen_z0_eps_eff(
             pe.width, pe.height, eps_r_ref
@@ -165,17 +182,11 @@ def _prepare_msl_geometry(
         z0_hj_per_port.append(float(z0_hj))
     line_eps_per_port = None
     if eps_override is not None:
-        from rfx.measurement.msl_planes import msl_line_permittivity
         line_eps_per_port = [
-            msl_line_permittivity(
-                eps_override, port_name=pe.name, direction=pe.direction,
-                i_feed=port_idx_meta[p]["i_feed"],
-                sign=int(port_idx_meta[p]["sign"]),
-                n_probe_offset=int(pe.n_probe_offset),
-                j_centre=port_idx_meta[p]["j_centre"],
-                k_lo=port_idx_meta[p]["k_lo"], k_hi=port_idx_meta[p]["k_hi"])
-            for p, pe in enumerate(entries)
-        ]
+            _line_permittivity(eps_override, p) for p in range(len(entries))]
+    elif drawn_line_eps:
+        line_eps_per_port = [
+            drawn_line_eps.get(p, eps_r_ref_per_port[p]) for p in range(len(entries))]
     declared_refs = np.asarray(
         [float(pe.impedance) for pe in entries], dtype=np.float64)
 

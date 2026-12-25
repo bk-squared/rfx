@@ -881,7 +881,7 @@ def preview_port_stages(sim, conductors):
                                       (span["n_lo"] + span["n_hi"]) // 2)
                     from rfx.model.msl_mesh import msl_fixture_permittivity
                     eps = (entry.eps_r_sub if entry.eps_r_sub is not None else
-                           msl_fixture_permittivity(sim, conductors.materials.eps_r, centre))
+                           msl_fixture_permittivity(sim, conductors.materials.eps_r, centre, entry))
                     support = compute_msl_mode_profile(grid, port, eps)["cell_indices"]
                 conductors = clear_conductor_edges(conductors, _msl_yz_cells(grid, port),
                     component=msl_normal_component(port), entity_id=label, port_kind="microstrip", released_edges=support)

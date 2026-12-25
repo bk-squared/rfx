@@ -393,7 +393,8 @@ def run_uniform(
                 if pe.eps_r_sub is not None:
                     eps_r_sub = float(pe.eps_r_sub)
                 else:
-                    eps_r_sub = float(np.asarray(materials.eps_r[eps_cell]))
+                    from rfx.model.msl_mesh import msl_launch_permittivity
+                    eps_r_sub = msl_launch_permittivity(pe, materials.eps_r[eps_cell])
             if port_mode == "eigenmode":
                 from rfx.sources.msl_eigenmode import compute_msl_eigenmode_profile
                 freqs_for_em = np.linspace(

@@ -2,35 +2,44 @@
 
 from __future__ import annotations
 
-from rfx.core.yee import FDTDState
+import jax
 import jax.numpy as jnp
+import numpy as np
+
+from rfx.core.yee import FDTDState
 
 
 def apply_bloch_periodic_x(
     state: FDTDState,
     phase_x: jnp.ndarray,
 ) -> FDTDState:
-    """Apply Bloch-periodic BC on x-axis boundaries.
+    """Copy each field from one x face to the other, times a real phase factor.
 
-    For real-valued FDTD with complex Bloch phase, we split into
-    real and imaginary parts. However, since standard FDTD operates
-    on real fields, we use the split-field technique: the actual
-    fields carry the spatially-varying phase factor.
-
-    For broadside (phase_x = 1), this reduces to standard periodic BC
-    (copy field from one side to the other).
+    The fields are real, so only a real factor can be applied: +1 for a
+    periodic boundary, -1 for a half-wave phase shift per cell. A factor with an
+    imaginary part needs complex fields and is refused, and so is a traced
+    complex factor, whose imaginary part cannot be read.
 
     Parameters
     ----------
     state : FDTDState
         Current field state.
-    phase_x : complex scalar
+    phase_x : scalar
         Bloch phase factor exp(j * kx * Lx).
 
     Returns
     -------
-    Updated FDTDState with Bloch-periodic x boundaries.
+    Updated FDTDState with periodic x boundaries.
     """
+    if jnp.iscomplexobj(phase_x):
+        traced = isinstance(phase_x, jax.core.Tracer)
+        if traced or np.any(np.abs(np.imag(phase_x)) > 4 * np.finfo(np.asarray(phase_x).dtype).eps * np.abs(phase_x)):
+            given = "a traced complex value" if traced else f"{complex(phase_x):.6g}"
+            raise NotImplementedError(
+                f"apply_bloch_periodic_x(phase_x={given}): the fields are real, so the imaginary part of the Bloch "
+                "phase would be dropped and the wrapped field scaled by cos(kx*Lx) instead of rotated. Pass a real "
+                "factor (+1 or -1). For an oblique wave on a periodic cell use Simulation.add_tfsf_source("
+                "angle_deg=...), which steps complex fields.")
     phase_re = jnp.real(phase_x)
 
     def _wrap(f):

@@ -329,7 +329,7 @@ FEATURES: dict[tuple[str, str], Feature] = {
     ("_geometry", "pec_wire"): _plus(lambda s, _: s.add(
         PolylineWire((mm(6, 6, 3), mm(6, 6, 9)), radius=0.0), material="pec")),
     ("_thin_conductors", "lossy_sheet"): _plus(lambda s, _: s.add_thin_conductor(
-        Box(mm(6, 3, 3), mm(6, 9, 9)), sigma_bulk=1e3, thickness=1e-4)),
+        Box(mm(6, 3 - .35, 3 - .35), mm(6, 9 + .35, 9 + .35)), sigma_bulk=1e3, thickness=1e-4)),
     ("_thin_conductors", "pec_sheet"): _plus(lambda s, _: s.add_thin_conductor(
         Box(mm(6, 3 - .35, 3 - .35), mm(6, 9 + .35, 9 + .35)))),
     ("_thin_conductors", "surface_impedance"): _plus(lambda s, _: s.add_thin_conductor(
@@ -922,26 +922,39 @@ def test_calculator_declaration_admission_cell(attr, feature, calculator, monkey
         assert row not in refused, (calculator, row, refused)
 
 
-@pytest.mark.xfail(strict=True, raises=AssertionError,
-                   reason="#1293: vmap's auto-mesh fallback holds the step count while dt changes")
-def test_vmap_auto_mesh_cell_covers_the_requested_time_for_each_value():
-    """The _dx calculator cell remains a carry with a measured duration defect."""
+def _auto_mesh_sweep_model(eps, **mesh):
+    sim = Simulation(freq_max=10e9, domain=mm(12, 12, 12), boundary="pec", **mesh)
+    sim.add_material("diel", eps_r=eps)
+    sim.add(Box(mm(0, 0, 0), mm(12, 12, 4)), material="diel")
+    sim.add_port(mm(4, 6, 6), "ez", impedance=50., waveform=WAVEFORM)
+    sim.add_probe(mm(8, 6, 6), "ez")
+    return sim
+
+
+@pytest.mark.parametrize("declared,values", [(2., (2., 3.)), (2., (10.,))])
+def test_vmap_auto_mesh_refuses_a_duration_its_values_would_not_share(declared, values, monkeypatch):
+    from rfx.errors import RfxUnsupported
     from rfx.vmap_sweep import vmap_material_sweep
 
-    def model(eps):
-        sim = Simulation(freq_max=10e9, domain=mm(12, 12, 12), boundary="pec")
-        sim.add_material("diel", eps_r=eps)
-        sim.add(Box(mm(0, 0, 0), mm(12, 12, 4)), material="diel")
-        sim.add_port(mm(4, 6, 6), "ez", impedance=50., waveform=WAVEFORM)
-        sim.add_probe(mm(8, 6, 6), "ez")
-        return sim
+    monkeypatch.setattr(Simulation, "run", lambda *a, **k: pytest.fail("the sweep ran before it judged the duration"))
+    needed = [_auto_mesh_sweep_model(value)._build_grid().num_timesteps(num_periods=2.) for value in values]
+    with pytest.raises(RfxUnsupported) as caught:
+        vmap_material_sweep(_auto_mesh_sweep_model(declared), "diel.eps_r", values, num_periods=2.)
+    message = str(caught.value)
+    assert "num_periods=2" in message and "dx=" in message and "n_steps=" in message
+    assert all(f"{value:g}: {steps}" in message for value, steps in zip(values, needed)), (message, needed)
 
-    values = (2., 3.)
-    swept = vmap_material_sweep(model(values[0]), "diel.eps_r", values, num_periods=2.)
-    grids = [model(value)._build_grid() for value in values]
-    covered = np.array([swept.time_series.shape[1] * float(grid.dt) for grid in grids])
-    requested = 2. / 10e9
-    assert np.all(covered >= requested), (covered, requested)
+
+def test_vmap_covers_the_requested_time_when_the_values_share_a_mesh_or_the_caller_counts_steps():
+    from rfx.vmap_sweep import vmap_material_sweep
+
+    shared = vmap_material_sweep(_auto_mesh_sweep_model(2., dx=2e-3), "diel.eps_r", (2., 3.), num_periods=2.)
+    assert np.all(shared.time_series.shape[1] * shared.dt >= 2. / 10e9)
+    counted = vmap_material_sweep(_auto_mesh_sweep_model(2.), "diel.eps_r", (2., 3.), n_steps=4)
+    alone = [_auto_mesh_sweep_model(value).run(n_steps=4) for value in (2., 3.)]
+    for member, run in enumerate(alone):
+        np.testing.assert_array_equal(counted.time_series[member], np.asarray(run.time_series))
+        assert counted.dt[member] == float(run.dt)
 
 
 @pytest.mark.parametrize("mode,name", [(m, n) for m, n in (p.values for p in _relaxed_params())])

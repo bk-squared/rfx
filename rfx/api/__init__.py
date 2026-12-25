@@ -1259,14 +1259,17 @@ class Simulation(
                 "xfail. Use mode='laplace' (the default) for a y-directed " "port."
             )
         from rfx.preflight._msl_probe_rules import msl_auto_probe_declaration
-        (_, _near_field_m, span_total, _eps_eff_hj,
-         _auto_offset, _auto_spacing) = msl_auto_probe_declaration(
-            self, position=position, width=width, height=height,
-            n_probes=n_probes, eps_r_sub=eps_r_sub)
         _offset_is_auto = n_probe_offset is None
+        _spacing_is_auto = n_probe_spacing is None
+        _estimate = msl_auto_probe_declaration(
+            self, position=position, width=width, height=height,
+            n_probes=n_probes, eps_r_sub=eps_r_sub, name=name,
+            automatic=_offset_is_auto or _spacing_is_auto)
+        if _estimate is not None:
+            (_, _near_field_m, span_total, _eps_eff_hj,
+             _auto_offset, _auto_spacing) = _estimate
         if _offset_is_auto:
             n_probe_offset = _auto_offset
-        _spacing_is_auto = n_probe_spacing is None
         if _spacing_is_auto:
             n_probe_spacing = _auto_spacing
         if n_probe_offset < 3:
@@ -1295,8 +1298,9 @@ class Simulation(
             self._msl_auto_offset_min[name] = int(n_probe_offset)
         if _spacing_is_auto:
             self._msl_auto_probe_spacing[name] = float(_eps_eff_hj)
-        self._msl_auto_probe_lengths[name] = (
-            float(_near_field_m), float(span_total))
+        if _estimate is not None:
+            self._msl_auto_probe_lengths[name] = (
+                float(_near_field_m), float(span_total))
 
         from rfx.geometry.port_termination import resolve_terminates
         terminated = (None if terminates is None else resolve_terminates(
@@ -1772,7 +1776,7 @@ class Simulation(
         """Validate a builder coordinate without resolving unfinished geometry."""
         axis_idx = {"x": 0, "y": 1, "z": 2}[axis]
         extent = self._declared_mesh["_domain"][axis_idx]
-        if coordinate < 0 or coordinate > extent:
+        if not -1e-9 * extent <= coordinate <= (1 + 1e-9) * extent:
             raise ValueError(
                 f"coordinate {coordinate} m is outside the {axis}-domain [0, {extent}]"
             )

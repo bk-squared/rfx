@@ -9,14 +9,14 @@ MM = 1e-3
 FREQS = np.array([3.0, 5.0, 7.0]) * 1e9
 STEPS = 160
 UNIFORM = (np.full(16, 1.5), np.full(12, 1.5), np.full(9, 1.5))
-GRADED = (np.repeat([1.0, 1.5, 1.0], [4, 8, 4]), np.repeat([1.5, 1.0, 1.5], [3, 6, 3]), np.repeat([1.5, 1.0, 1.5], [3, 3, 3]))
-GRIDS = {"uniform": UNIFORM, "graded": GRADED}
+GRADED = (np.repeat([1.5, 1.0, 1.5], [4, 8, 4]), np.repeat([1.5, 1.0, 1.5], [3, 6, 3]), np.repeat([1.5, 1.0, 1.5], [3, 3, 3]))
+GRIDS = {"uniform": UNIFORM, "graded": GRADED, "graded across x": (UNIFORM[0], *GRADED[1:])}
 CELLS = {"x": 16, "y": 12, "z": 9}
 
 
 def _record(kind, entry, planes, points=(), boundary="pec"):
     nodes = [np.concatenate(([0.0], np.cumsum(cells))) * MM for cells in GRIDS[kind]]
-    profiles = {} if kind == "uniform" else {f"d{a}_profile": cells * MM for a, cells in zip("xyz", GRADED)}
+    profiles = {} if kind == "uniform" else {f"d{a}_profile": cells * MM for a, cells in zip("xyz", GRIDS[kind])}
     sim = Simulation(domain=tuple(n[-1] for n in nodes), dx=1.5 * MM, freq_max=10e9, boundary=boundary, **profiles)
     sim.add_source((nodes[0][8], nodes[1][6], nodes[2][4]), "ez", amplitude_kind="current",
                    waveform=GaussianPulse(f0=5e9, bandwidth=0.8))
@@ -32,7 +32,7 @@ def _record(kind, entry, planes, points=(), boundary="pec"):
 
 
 @pytest.mark.parametrize("entry", ["run", "forward"])
-@pytest.mark.parametrize("kind", list(GRIDS))
+@pytest.mark.parametrize("kind", ["uniform", "graded"])
 def test_opposite_walls_of_a_symmetric_box_mirror_each_other(kind, entry):
     """A centred z current: tangential H changes sign between opposite side walls, normal E keeps it between the end walls."""
     walls = [("x", "hy", -1), ("y", "hx", -1), ("z", "ez", 1)]
@@ -46,8 +46,8 @@ def test_opposite_walls_of_a_symmetric_box_mirror_each_other(kind, entry):
     np.testing.assert_array_equal(field["crop"], field["x1"][:, 5:7, 2:6])
 
 
-@pytest.mark.parametrize("boundary", ["pec", "periodic along x"])
-@pytest.mark.parametrize("kind", list(GRIDS))
+@pytest.mark.parametrize("kind, boundary", [("uniform", "pec"), ("graded", "pec"),
+                                            ("uniform", "periodic along x"), ("graded across x", "periodic along x")])
 def test_a_plane_holds_the_point_probe_at_its_coordinate(kind, boundary):
     """At both walls and inside, for the six components on each axis."""
     if boundary != "pec":

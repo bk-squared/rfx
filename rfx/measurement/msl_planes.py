@@ -248,7 +248,7 @@ def warn_msl_line_materials(calculator, entries, spans, materials, debye_spec,
 
 def msl_line_permittivity(eps_override, *, port_name: str, direction: str,
                           i_feed: int, sign: int, n_probe_offset: int,
-                          j_centre: int, k_lo: int, k_hi: int):
+                          j_centre: int, k_lo: int, k_hi: int, drawn: bool = False):
     """The permittivity the solve used under a port line, for the plane shift.
 
     Reads ``eps_override`` on the trace-centre column, every substrate cell
@@ -257,8 +257,13 @@ def msl_line_permittivity(eps_override, *, port_name: str, direction: str,
     permittivity that varies there is refused by name rather than read at
     one cell (per batch member under ``vmap``). Returns the value at
     ``(i_feed, j_centre, (k_lo + k_hi) // 2)`` -- the cell the calculator
-    samples without an override -- traced.
+    samples without an override -- traced. ``drawn`` says the array is the
+    assembled permittivity of a traced material, not an override.
     """
+    call = ("compute_msl_s_matrix with a traced material" if drawn
+            else "compute_msl_s_matrix(eps_override=...)")
+    row = (("Simulation.add_material", "eps_r") if drawn
+           else ("Simulation.compute_msl_s_matrix", "eps_override"))
     from rfx._traced_inputs import NotJudgedTraced, host_read
     from rfx._traced_refusal import TracedStructureRefusal
     from rfx.sources.msl_port import msl_cell
@@ -274,27 +279,27 @@ def msl_line_permittivity(eps_override, *, port_name: str, direction: str,
         lo, hi = np.asarray(lo), np.asarray(hi)
         if np.any(hi - lo > 1e-6 * np.maximum(np.abs(hi), 1.0)):
             raise NotImplementedError(
-                f"compute_msl_s_matrix(eps_override=...): MSL port {port_name!r} "
+                f"{call}: MSL port {port_name!r} "
                 f"sees a permittivity from {float(np.min(lo)):.6g} to "
                 f"{float(np.max(hi)):.6g} under its line between the feed plane "
                 f"and probe 0 ({len(i_range)} cells along the line, substrate "
                 "cells under the trace centre). The plane shift moves S along "
                 "that length with one closed-form line, which a varying "
-                "permittivity does not have. Keep the override uniform under each "
+                "permittivity does not have. Keep it uniform under each "
                 "port line from the feed to probe 0, or move the probes with "
                 "n_probe_offset.")
 
     extrema = (jnp.min(line), jnp.max(line))
     try:
-        lo, hi = host_read([("Simulation.compute_msl_s_matrix", "eps_override")], extrema)
+        lo, hi = host_read([row], extrema)
     except NotJudgedTraced:
         lo, hi = (readable_values(value) for value in extrema)
         if lo is None or hi is None:
             raise TracedStructureRefusal(
-                f"compute_msl_s_matrix(eps_override=...): MSL port {port_name!r} "
+                f"{call}: MSL port {port_name!r} "
                 "refers S from probe 0 to its feed plane with one line formed from "
                 "the permittivity under the line, and must check that it is "
-                "uniform there; under jax.jit the override has no value to check. "
+                "uniform there; under jax.jit it has no value to check. "
                 "Call it outside jax.jit (jax.grad and jax.jacfwd work).")
         check(lo, hi)
     else:

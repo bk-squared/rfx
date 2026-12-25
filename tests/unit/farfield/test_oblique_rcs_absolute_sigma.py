@@ -229,19 +229,26 @@ def test_simulation_lane_vacuum_guard_fires_on_y_plane():
 
 
 
-def test_oblique_nu_grid_fence_fails_loud_on_ez():
-    """compute_rcs(theta_inc != 0) on a NonUniformGrid must raise the
-    non-uniform NotImplementedError even for the SUPPORTED ez polarization
-    (both prior fence tests asserted only the ey rejection, which fires
-    earlier and never reaches the grid check)."""
+@pytest.mark.parametrize("theta_inc", [0.0, 20.0])
+def test_a_graded_grid_is_refused_at_every_incidence(theta_inc, monkeypatch):
+    """compute_rcs steps the uniform Yee loop; on a z-graded grid with a
+    conductor that run diverged (+84 dBsm at 400 steps where the flat profile
+    gives -47 dBsm), so a NonUniformGrid is refused before any field step, also
+    without a declared domain, where it used to fail formatting its context."""
     from rfx.nonuniform import make_nonuniform_grid
+    import rfx.measurement.rcs as rcs_module
 
-    grid = make_nonuniform_grid((0.04, 0.04), np.full(6, DX), DX,
-                                cpml_layers=4)
+    def no_run(*args, **kwargs):
+        raise AssertionError("compute_rcs stepped a non-uniform grid")
+
+    monkeypatch.setattr(rcs_module, "run", no_run)
+    dz = np.full(6, DX)
+    dz[:2] = DX / 2
+    grid = make_nonuniform_grid((0.04, 0.04), dz, DX, cpml_layers=4)
     mats = init_materials(grid.shape)
-    with pytest.raises(NotImplementedError, match="non-uniform"):
+    with pytest.raises(NotImplementedError, match="non-uniform grids, at normal or oblique"):
         compute_rcs(grid, mats, n_steps=8, f0=F0, bandwidth=0.5,
-                    theta_inc=20.0, polarization="ez", theta_obs=TH_OBS,
+                    theta_inc=theta_inc, polarization="ez", theta_obs=TH_OBS,
                     phi_obs=np.array([np.pi]), freqs=np.array([F0]))
 
 
