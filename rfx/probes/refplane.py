@@ -78,6 +78,10 @@ _AXIS_OF_NAME = {"x": 0, "y": 1, "z": 2}
 
 _ZC_IM_RE_WARN_RATIO = 0.03
 
+# Relative size, against the larger squared voltage (current) at the two
+# planes, below which a two-plane Zc difference is treated as 0/0 noise.
+_ZC_SINGULAR_REL = 0.05
+
 _BETA_WRAP_GUARD_FRACTION = 0.9
 
 
@@ -411,15 +415,41 @@ def refplane_zc_two_plane(v1, i1, v2, i2):
     ``V^2 - Zc^2 I^2 = 4 f b`` is x-invariant on a uniform line for ANY
     load, so ``Zc^2 = (V1^2 - V2^2)/(I1^2 - I2^2)`` — parameter-free, no
     fit.  Root sign fixed to Re(Zc) >= 0.
+
+    The quotient is 0/0 when the two planes sit symmetrically about a
+    zero or a maximum of a total reflection (V1^2 = V2^2 and I1^2 = I2^2
+    together), where any departure from two ideal waves decides the
+    value.  A bin is therefore flagged when either difference is below
+    ``_ZC_SINGULAR_REL`` of the larger squared voltage (or current) at
+    the two planes: its Zc is returned as NaN and an AccuracyWarning
+    names the bins.
     """
     v1 = np.asarray(v1, dtype=np.complex128)
     v2 = np.asarray(v2, dtype=np.complex128)
     i1 = np.asarray(i1, dtype=np.complex128)
     i2 = np.asarray(i2, dtype=np.complex128)
-    den = i1 ** 2 - i2 ** 2
-    den = np.where(np.abs(den) > 0.0, den, np.ones_like(den))
-    zc = np.sqrt((v1 ** 2 - v2 ** 2) / den)
-    return np.where(zc.real < 0.0, -zc, zc)
+    dv = v1 ** 2 - v2 ** 2
+    di = i1 ** 2 - i2 ** 2
+    v_scale = np.maximum(np.abs(v1) ** 2, np.abs(v2) ** 2)
+    i_scale = np.maximum(np.abs(i1) ** 2, np.abs(i2) ** 2)
+    singular = ((np.abs(di) <= _ZC_SINGULAR_REL * i_scale)
+                | (np.abs(dv) <= _ZC_SINGULAR_REL * v_scale))
+    den = np.where(singular, np.ones_like(di), di)
+    zc = np.sqrt(np.where(singular, np.ones_like(dv), dv) / den)
+    zc = np.where(zc.real < 0.0, -zc, zc)
+    if np.any(singular):
+        bins = np.flatnonzero(np.atleast_1d(singular))
+        warnings.warn(
+            f"reference-plane two-plane Zc is undefined at {bins.size} "
+            "frequency bin(s) where the two planes sit symmetrically about "
+            "a zero or a maximum of a total reflection (both V1^2-V2^2 and "
+            "I1^2-I2^2 are near zero relative to the voltages and currents); "
+            "Zc and the S-parameters at those bins are returned as NaN. "
+            "Run again with another reference_plane_cells: the phase of "
+            "S11 is only valid where the reference is well defined.",
+            AccuracyWarning, stacklevel=user_stacklevel())
+        zc = np.where(singular, np.nan + 0j, zc)
+    return zc
 
 
 def refplane_split(v, i_corr, zc, outboard_sign):
@@ -534,8 +564,9 @@ def decompose_wire_s_matrix_with_reference_planes(
             v2 = np.asarray(plane_v[p, p, 1], dtype=np.complex128)
             zc[p] = refplane_zc_two_plane(v1, i1, v2, i2)
             _re = np.abs(zc[p].real)
-            _im_re = float(np.max(
-                np.abs(zc[p].imag) / np.where(_re > 0.0, _re, 1.0)))
+            _fin = np.isfinite(zc[p])
+            _ratio = np.abs(zc[p].imag) / np.where(_re > 0.0, _re, 1.0)
+            _im_re = float(np.max(_ratio[_fin])) if np.any(_fin) else 0.0
             if _im_re > _ZC_IM_RE_WARN_RATIO:
                 warnings.warn(
                     f"reference-plane port {p}: measured line impedance has "
@@ -560,8 +591,8 @@ def decompose_wire_s_matrix_with_reference_planes(
                     f"reference-plane port {p}: the measured per-bin beta "
                     "is non-positive or too close to the +-pi phase-wrap "
                     "limit of the two-plane measurement "
-                    f"(min beta = {float(np.min(beta[p])):.4g} rad/m, "
-                    f"max |beta|*N*dx = {float(np.max(_bd)):.4g} rad vs "
+                    f"(min beta = {float(np.nanmin(beta[p])):.4g} rad/m, "
+                    f"max |beta|*N*dx = {float(np.nanmax(_bd)):.4g} rad vs "
                     f"guard {_BETA_WRAP_GUARD_FRACTION}*pi = "
                     f"{_BETA_WRAP_GUARD_FRACTION * np.pi:.4g} rad over the "
                     f"plane separation N*dx = {d_sep:.4g} m). Reduce "
