@@ -112,8 +112,15 @@ Compare the `Version` from pip with the version Python prints between the
 interpreter and the imported file. Both should match the release or checkout
 you chose. For a regular PyPI or GitHub tag install, expect
 `site-packages/rfx/__init__.py` in that environment. For an editable install,
-expect `rfx/__init__.py` under your checkout. The file path alone cannot tell a
-PyPI install from a regular Git install.
+expect `rfx/__init__.py` under your checkout.
+
+The file path alone cannot tell a PyPI install from a regular Git install.
+`python -I -m pip freeze` can: it lists a Git install as
+`rfx-fdtd @ git+https://...` and a PyPI install as `rfx-fdtd==<version>`.
+
+`-I` ignores `PYTHONPATH` and packages installed with `pip install --user`. If
+you installed that way and a command reports a missing module, repeat it
+without `-I` from the same empty directory.
 
 Restart Python or your notebook kernel. In your own script or notebook, check
 the interpreter, installed version, imported version and file again.
@@ -129,8 +136,9 @@ print(sys.executable, version("rfx-fdtd"), rfx.__version__, rfx.__file__)
 
 If the interpreter differs, select the environment you installed into. If the
 file differs, check the script directory, working directory and `PYTHONPATH`
-for another copy of rfx. Restart after correcting the path. Compare the version
-and file with the `import rfx` line in the diagnostic report when available.
+for another copy of rfx. Restart after correcting the path. If `rfx-diagnose`
+printed a report, its `import rfx` line should show the same version and file
+as your script.
 
 If rfx cannot import, `rfx-diagnose` reports the failure and exits with status 1.
 For optax, streamlit, pandas and pillow, an absent package is INFO, and a failed
