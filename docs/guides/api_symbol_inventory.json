@@ -759,7 +759,8 @@
       "kind": "function",
       "params": [
         "s_measured",
-        "s_thru"
+        "s_thru",
+        "s_launch"
       ]
     },
     "density_to_eps": {

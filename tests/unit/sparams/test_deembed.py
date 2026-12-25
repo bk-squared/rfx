@@ -467,3 +467,28 @@ class TestDeembedLineSegment:
         with pytest.raises(ValueError):
             deembed_line_segment(s, freqs, [(-95.0, 4e-12),
                                             (95.0, 4e-12)])
+
+
+@pytest.mark.parametrize("device", ["series", "line"])
+@pytest.mark.parametrize("right", ["mirrored", "other"])
+def test_thru_with_one_launch_removes_unequal_halves(device, right):
+    """A launch that reads differently from its two ends, against S of the device from its own ABCD matrix."""
+    ten = np.array([2., 6., 10., 14.]) / 10
+
+    def line(z, degrees):
+        p = np.deg2rad(degrees) * ten
+        return np.moveaxis(np.array([[np.cos(p), 1j * z * np.sin(p)], [1j * np.sin(p) / z, np.cos(p)]], complex), 2, 0)
+
+    def scatter(m, z=50.):
+        a, b, c, d = m[:, 0, 0], m[:, 0, 1] / z, m[:, 1, 0] * z, m[:, 1, 1]
+        n = a + b + c + d
+        return np.array([[(a + b - c - d) / n, 2 / n], [2 / n, (b + d - a - c) / n]])
+
+    launch = line(35, 20) @ line(80, 25)
+    end = line(80, 25) @ line(35, 20) if right == "mirrored" else line(60, 40) @ line(30, 10)
+    dut = np.tile(np.array([[1, 100.], [0, 1]], complex), (4, 1, 1)) if device == "series" else line(50, 90)
+    whole, thru = scatter(launch @ dut @ end), scatter(launch @ end)
+    np.testing.assert_allclose(deembed_thru(whole, thru, scatter(launch)), scatter(dut), atol=1e-12)
+    assert np.abs(deembed_thru(whole, thru) - scatter(dut)).max() > .1
+    with pytest.raises(ValueError, match="s_launch"):
+        deembed_thru(whole, thru, scatter(launch)[..., :2])

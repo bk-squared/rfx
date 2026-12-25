@@ -1523,7 +1523,7 @@ def _validate_cfg_off_lattice_design_edges(self, _w, ctx) -> None:
     nearest-node residual measures alignment; the realized extent
     depends on both faces and on the conductor's sampling rule.
     Frequency sensitivity requires a model of the affected dimension
-    and mode. A sheet's NORMAL axis has no extent to compare
+    and mode. A sheet's end that joins other metal has no residual. A sheet's NORMAL axis has no extent to compare
     against and is reported by ``sheet_plane_realized`` instead. One
     aggregated advisory above ``_OFF_LATTICE_EDGE_TOL``, worst
     offenders first.
@@ -1555,6 +1555,7 @@ def _validate_cfg_off_lattice_design_edges(self, _w, ctx) -> None:
             if span is not None:
                 d_lo = min(max(float(lo[a]), 0.0), float(domain[a]))
                 d_hi = min(max(float(hi[a]), 0.0), float(domain[a]))
+                d_lo, d_hi = span.comparison_bounds(d_lo, d_hi, float(domain[a]))
                 res = max(abs(span.lo - d_lo), abs(span.hi - d_hi))
             else:
                 nodes = ctx.nodes[a]

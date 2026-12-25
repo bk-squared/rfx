@@ -598,6 +598,7 @@ fixture:
 |---|---|
 | `deembed_port_extension(S, freqs, port_lengths, eps_eff=)` | the phase of a matched feed line at each port (reference plane moves inward) |
 | `deembed_thru(S, S_thru)` | two equal launches measured as a thru; if the right one is mirrored, the launch must read the same from both ends (S11 = S22) |
+| `deembed_thru(S, S_thru, S_launch)` | any two launches: the thru and the left launch alone, its port 2 towards the device |
 | `deembed_series_impedance(S, freqs, series_z)` / `deembed_series_inductance(S, freqs, inductances)` | a known series element at each port of a 2-port |
 | `deembed_line_segment(S, freqs, segments)` | a short lossless line segment at each port of a 2-port |
 

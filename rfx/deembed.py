@@ -93,13 +93,16 @@ def deembed_port_extension(
 def deembed_thru(
     s_measured: np.ndarray,
     s_thru: np.ndarray,
+    s_launch: np.ndarray | None = None,
 ) -> np.ndarray:
     """De-embed a DUT using a thru-line measurement (TRL-lite).
 
-    Assumes a symmetric two-port fixture: the thru standard captures the
-    combined effect of both fixture halves in cascade.  The fixture
-    half-network is extracted from the thru, inverted, and removed from
-    each side of the measured DUT.
+    The thru standard is both fixture halves in cascade. Alone it fixes one
+    launch only when the right half repeats the left one, or mirrors a launch
+    that reads the same from both ends (S11 = S22): the fixture half is then
+    the matrix root of the thru. A mirrored launch that reads differently
+    from its two ends, or two different launches, need ``s_launch``, the
+    left launch by itself. The right half follows from it and the thru.
 
     This is a simplified single-thru calibration; for full TRL accuracy,
     reflect and line standards would also be needed.
@@ -112,12 +115,18 @@ def deembed_thru(
     4. Cascade: T_dut = T_fix_inv @ T_meas @ T_fix_inv.
     5. Convert back to S-parameters.
 
+    With ``s_launch`` the root is not taken: T_left is the launch and
+    T_right = T_left^-1 @ T_thru.
+
     Parameters
     ----------
     s_measured : ndarray, shape (2, 2, n_freqs)
         Measured S-parameters of the DUT including fixture.
     s_thru : ndarray, shape (2, 2, n_freqs)
         Measured S-parameters of the thru standard (fixture back-to-back).
+    s_launch : ndarray, shape (2, 2, n_freqs), optional
+        S-parameters of the left launch alone, port 2 towards the DUT, with
+        the same reference impedance as the other two.
 
     Returns
     -------
@@ -144,15 +153,19 @@ def deembed_thru(
 
     n_freqs = s_measured.shape[2]
     s_dut = np.empty_like(s_measured)
+    if s_launch is not None:
+        s_launch = np.asarray(s_launch, dtype=np.complex128)
+        if s_launch.shape != s_thru.shape:
+            raise ValueError(f"s_launch must have the shape of s_thru, {s_thru.shape}, not {s_launch.shape}")
 
     for fi in range(n_freqs):
         t_thru = _s_to_t(s_thru[:, :, fi])
-
-        t_fix_half = _matrix_sqrt_2x2(t_thru)
-
-        t_fix_inv = np.linalg.inv(t_fix_half)
-
-        s_dut[:, :, fi] = _between(s_measured[:, :, fi], t_fix_inv, t_fix_inv)
+        if s_launch is None:
+            left = right = np.linalg.inv(_matrix_sqrt_2x2(t_thru))
+        else:
+            t_left = _s_to_t(s_launch[:, :, fi])
+            left, right = np.linalg.inv(t_left), np.linalg.solve(t_thru, t_left)
+        s_dut[:, :, fi] = _between(s_measured[:, :, fi], left, right)
 
     return s_dut
 

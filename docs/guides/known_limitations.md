@@ -1231,19 +1231,6 @@ the elements: all probes of a port must lie between its feed and the first one. 
 and `n_probe_spacing` (in cells) in `add_msl_port` by hand. The first probe needs at least five substrate heights, and
 twelve where you read small losses or reflections: lengthen a shorter feed.
 
-### `deembed_thru` returns a wrong device behind a launch and its mirror image.
-
-Tracker: #3780
-
-There is no message, and the thru removed from itself still gives a perfect connection. The function is right only
-when the right side repeats the left one without mirroring it. A mirrored right side does that only if the launch
-reads the same from both ends (S11 = S22 of one launch). Two different launches are not removed correctly either.
-Behind a mirrored launch every impedance of the device is multiplied by a ratio that belongs to the launch and changes
-with frequency. In these cases simulate or measure the launch of each side by itself, with the same reference
-impedance, and remove it with transfer matrices: T_device = inv(T_left) · T_whole · inv(T_right). rfx has no public
-function for this. For a mirrored launch, T_right belongs to the left launch with ports 1 and 2 exchanged; the same
-matrix on both sides is wrong.
-
 ### Microstrip first-probe distance at the default 5h offset
 
 Tracker: none — accepted limitation (warns at default: tests/unit/autodiff/test_msl_forward_identity.py::test_the_raw_path_warning_has_a_rounding_floor)
@@ -1355,21 +1342,6 @@ of rfx uses the split. Take S from `compute_waveguide_s_matrix`, or the waves fr
 `freqs`: the wave that enters at the port, then the wave that leaves through it. For a port with direction `"-x"`,
 `"-y"` or `"-z"` the entering wave travels backward along the axis. A port along y launches its wave with the opposite
 sign (#3716); correct that before you add waves of ports on different axes.
-
-### `deembed_thru` returns NaN where the device transmits nothing from port 1 to port 2.
-
-Tracker: #3714
-
-An ideal isolator turned round, or two shorts, are lost in all four entries. Leave out the frequencies with S21 = 0.
-Do not replace the zero by a small number.
-
-### S-matrices and impedances in a short integer type wrap around.
-
-Tracker: #3713
-
-`network_quality_metrics` can call an active network passive when S is an array of a type such as `int8`, and
-`renormalize_power_waves` under `jax.jit` returns a wrong matrix when the impedances have a type such as `uint8`. Pass
-S as `complex128` and the impedances as floating point.
 
 ### The minor components of `scattering_response(...).incident_vector` can be one node off in phase.
 

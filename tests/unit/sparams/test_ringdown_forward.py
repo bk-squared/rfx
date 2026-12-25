@@ -752,9 +752,10 @@ def _loss(S):
 @pytest.mark.slow
 def test_plain_and_jitted_gradients_agree_on_a_witness_passing_record():
     """On a record both witnesses pass, jax.grad and jax.jit(jax.grad) agree (#2485).
-    Witnesses come first: at 800 steps report.ok holds while the gradient witness fails.
+    Witnesses come first: at 1000 steps report.ok holds while the gradient witness,
+    which leaves out the last quarter of the record, still reads 1.9e-2.
     """
-    n = 1000
+    n = 1300
     sim = _box("uniform")
     eps = jnp.full(tuple(sim._build_grid().shape), 2.2, jnp.float32)
 

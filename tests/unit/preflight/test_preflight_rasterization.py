@@ -1197,3 +1197,26 @@ def test_congruence_parity_one_edge_tolerance(second_hole, expected_counts):
     assert counts == expected_counts
     assert bool(sim.preflight().by_code(CONGRUENCE_CODE)) == (
         abs(expected_counts[0] - expected_counts[1]) > 1)
+
+
+@pytest.mark.parametrize("pieces,solved_as_drawn", [
+    (((4, 16),), True), (((4, 9.9), (9.9, 16)), True), (((4.2, 16),), False)])
+def test_joined_sheet_end_is_not_judged_against_its_drawing(pieces, solved_as_drawn):
+    """Two strips that share a drawn edge solve as one strip; a free edge moved 0.4 cell still warns (#3637)."""
+    from rfx.mesh_edges import edge_aware_profiles
+
+    mm = 1e-3
+    domain = (20 * mm, 10 * mm, 6 * mm)
+
+    def strip(lo, hi):
+        return Box((lo * mm, 3 * mm, 2 * mm), (hi * mm, 7 * mm, 2 * mm))
+
+    sim = Simulation(domain=domain, dx=.5 * mm, freq_max=10e9, boundary="pec", cpml_layers=0, snap="declared",
+                     **edge_aware_profiles(domain, .5 * mm, sheets=[strip(4, 16)], axes="xyz"))
+    for piece in pieces:
+        sim.add(strip(*piece), material="pec")
+    sim.add_source((8 * mm, 5 * mm, 1 * mm), "ez")
+    sim.add_probe((12 * mm, 5 * mm, 1 * mm), "ez")
+    text = " ".join(str(issue) for issue in sim.preflight())
+    for wording in ("centroid shift exceeds", "sit off-lattice"):
+        assert (wording not in text) == solved_as_drawn, text

@@ -114,7 +114,8 @@ class PreparedRealization:
     record: object
 
 
-def _axis(axis, declared, realized, cell):
+def _axis(axis, declared, realized, cell, judged=None):
+    """``judged`` replaces the drawing where an end joins other metal: that end has no position of its own."""
     span = float(realized[1] - realized[0])
     drawn = None if declared is None else float(declared[1] - declared[0])
     miss = None if drawn is None else span - drawn
@@ -122,7 +123,7 @@ def _axis(axis, declared, realized, cell):
         axis, declared, realized, drawn, span, cell,
         None if miss is None else miss / cell,
         None if not drawn or miss is None else 100 * miss / drawn,
-        None if declared is None else (sum(realized) - sum(declared)) / (2 * cell))
+        None if declared is None else (sum(realized) - sum(judged or declared)) / (2 * cell))
 
 
 def realization_table(prepared) -> RealizationTable:
@@ -136,7 +137,7 @@ def realization_table(prepared) -> RealizationTable:
         active_axes=tuple("xyz"[a] for a, n in enumerate(prepared.conductors.grid.shape) if n > 1))
     rows = []
     for entity in record.entities:
-        axes = tuple(_axis(a.axis, a.declared_bounds_m, a.bounds_m, a.cell_size_m)
+        axes = tuple(_axis(a.axis, a.declared_bounds_m, a.bounds_m, a.cell_size_m, a.comparison_bounds_m)
                      for a in entity.axes)
         declared, realized = entity.declared_footprint_area_m2, entity.realized_footprint_area_m2
         model = "mask"
