@@ -1040,20 +1040,26 @@ comparing S11 at the frequencies you read. A shorted end is not affected at this
 `compute_coax_msl_transition` (deprecated) build their lines with the same builder and stamps and
 were read only.
 
-### The record-tail witness can report a record settled while a slow mode above `freq_max` holds the tail.
+### A slow mode above the identification band can affect settling
 
 Tracker: #2977
 → [#2977](https://github.com/bk-squared/rfx/issues/2977)
 
-The witness identifies poles after decimating each record toward 4 × `freq_max` sampling. When a
-structure keeps a long-lived mode above `freq_max`, as a closed or lightly loaded line or cavity
-can, the anti-alias filter passes a small image of it. Once the in-band ringing has decayed, the
-witness reads that image as an in-band pole and evaluates the mode's tail at the folded frequency.
-In a synthetic reproduction, the witness read a largest share of 1.4e-4 and passed. An
-identification that holds the mode read 1.02e-2, above the 1e-2 bar. The per-channel share also
-grows just above a channel's DFT null, so the largest share is set by the bin nearest some
-channel's null. Until this is fixed, check a settling verdict on such a structure against a run
-with a longer record.
+After decimation, both windows can identify the same filtered image of a slow mode.
+Before accepting a record, the settling check screens the last tenth of each
+identification window for unexplained high-frequency content at the original
+sampling rate. If that content could change a pass, it tries a wider identification
+once. The retry targets frequencies that contribute most to the estimated
+residual at the read bins. A memory refusal can leave the result undetermined
+after the run. If a residual remains after a successful fit, only the affected
+passing entries lose their verdict. In a synthetic case the retry recovered a 32.5 GHz
+line and a 1.021% share at 7.15 GHz, above the 1% limit.
+
+The finite residual spectrum is a diagnostic. It cannot bound every missing mode.
+Weak images can still bias small reported shares. Near a channel null, a small
+in-record DFT still amplifies the share whenever the channel is just above its
+group's 1% cutoff. If you expect slow ringing above
+the specified band, check a longer record and a band that includes the slow modes.
 
 ### The microstrip S-matrix can come back non-passive, and says so.
 
