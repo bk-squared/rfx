@@ -136,6 +136,8 @@ def realization_table(prepared) -> RealizationTable:
         sim, record, getattr(record, "_quantity_grid", prepared.conductors.grid),
         active_axes=tuple("xyz"[a] for a, n in enumerate(prepared.conductors.grid.shape) if n > 1))
     rows = []
+    from rfx.geometry.composite import entry_labels
+    labels = entry_labels(sim)
     for entity in record.entities:
         axes = tuple(_axis(a.axis, a.declared_bounds_m, a.bounds_m, a.cell_size_m, a.comparison_bounds_m)
                      for a in entity.axes)
@@ -145,7 +147,8 @@ def realization_table(prepared) -> RealizationTable:
         declared_bounds = entity.declared_bounds_m
         for prefix, entries in (("geometry[", sim._geometry), ("thin_conductor[", sim._thin_conductors)):
             if entity.label.startswith(prefix):
-                index = int(entity.label[len(prefix):-1])
+                index = (labels.index(entity.label) if prefix == "geometry["
+                         else int(entity.label[len(prefix):-1]))
                 declaration = entries[index].shape
                 shape = type(declaration).__name__
                 if prefix == "geometry[" and getattr(prepared.conductors.grid, "is_2d", False):
@@ -169,7 +172,7 @@ def realization_table(prepared) -> RealizationTable:
             model = "material sampler"
             if entity.label.startswith("geometry["):
                 from rfx.geometry.cross_section import section_entries
-                sampled = section_entries(sim, quantity_grid)[int(entity.label[9:-1])].shape
+                sampled = section_entries(sim, quantity_grid)[labels.index(entity.label)].shape
                 model = sampler.get("material_sampling", {}).get(id(sampled), model)
         elif entity.kind == "wire":
             model = "lattice edge envelope"
@@ -263,9 +266,10 @@ def _traced_table(prepared):
     from rfx.model.realization_reference import traced_inputs
     inputs = traced_inputs(sim, prepared.conductors.grid, prepared.conductors)
     status = "not evaluated: traced" if inputs else "not represented: no readable per-object kernel record"
-    rows = [RealizationRow(f"geometry[{i}]", type(e.shape).__name__,
+    from rfx.geometry.composite import entry_labels
+    rows = [RealizationRow(label, type(e.shape).__name__,
                           status=status, traced_inputs=inputs)
-            for i, e in enumerate(sim._geometry)]
+            for label, e in zip(entry_labels(sim), sim._geometry)]
     rows.extend(RealizationRow(f"thin_conductor[{i}]", "thin conductor",
                               status=status, traced_inputs=inputs)
                 for i, _ in enumerate(sim._thin_conductors))

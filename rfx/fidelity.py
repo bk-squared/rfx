@@ -48,13 +48,11 @@ from rfx.realized_geometry import _node_arrays
 
 def _entity_mask(entry, sim, grid, nonuniform, *, pec_volume: bool = False, record=None):
     """Read an entity mask from the public diagnostic record."""
-    collection = sim._thin_conductors if hasattr(entry, "sigma_bulk") else sim._geometry
-    prefix = "thin_conductor" if hasattr(entry, "sigma_bulk") else "geometry"
-    index = next(i for i, candidate in enumerate(collection) if candidate is entry)
+    from rfx.geometry.composite import labels_by_id
+    label = labels_by_id(sim)[id(entry)]
     if record is None:
         record = sim.realized_geometry()
-    row = next(row for row in record.entities
-               if row.label == f"{prefix}[{index}]")
+    row = next(row for row in record.entities if row.label == label)
     if row.mask_error is not None:
         raise ValueError(row.mask_error)
     return vars(row)['mask']
@@ -102,7 +100,7 @@ def _contract_refusals(sim, grid, nonuniform):
             continue
         try:
             classify_pec_entry(entry.shape, coords, centres, sizes,
-                               name=entry.material_name, grid=grid)
+                               name=entry.material_name, part=getattr(entry, "part", None), grid=grid)
         except ValueError as exc:
             out[i] = str(exc)
     return out
@@ -422,6 +420,8 @@ def fidelity_report(sim, print_report: bool = True):
     pads = (int(grid.pad_x_lo), int(grid.pad_y_lo), int(grid.pad_z_lo))
     nodes = tuple(n - n[p] for n, p in zip(nodes, pads))
 
+    from rfx.geometry.composite import entry_labels
+    geometry_labels = entry_labels(sim)
     entries = [("geometry", i, e) for i, e in enumerate(sim._geometry)]
     for j, tc in enumerate(getattr(sim, "_thin_conductors", ()) or ()):
         entries.append(("thin_conductor", j, tc))
@@ -443,7 +443,7 @@ def fidelity_report(sim, print_report: bool = True):
     pec_faces_by_entity: dict = {}
 
     for kind_src, i, entry in entries:
-        label = f"{kind_src}[{i}]"
+        label = geometry_labels[i] if kind_src == "geometry" else f"{kind_src}[{i}]"
         row = table_rows[label]
         if row.status.startswith("not represented:"):
             report.append(dict(entity=label, findings=[dict(
@@ -457,7 +457,7 @@ def fidelity_report(sim, print_report: bool = True):
             name = (f"thin_conductor[{i}] sigma_bulk={sig:.3g} S/m"
                     f" -> {mat_name}")
         else:
-            name = f"geometry[{i}] '{entry.material_name}'"
+            name = f"{label} '{entry.material_name}'"
             mat_name = entry.material_name
         bounds = row.declared_bounds_m
         if bounds is None:
@@ -608,7 +608,7 @@ def fidelity_report(sim, print_report: bool = True):
             if n_ov > 0:
                 contributors.sort()
                 who = ", ".join(
-                    f"geometry[{m}] '{sim._geometry[m].material_name}' "
+                    f"{geometry_labels[m]} '{sim._geometry[m].material_name}' "
                     f"({n_m} "
                     f"{'faces' if m in pec_faces_by_entity else 'cells'})"
                     for m, n_m in contributors)

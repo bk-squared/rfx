@@ -3,6 +3,7 @@
 import numpy as np
 
 from rfx._internal._grid_metric import node_tie_tol
+from rfx.geometry.composite import entry_labels
 from rfx.geometry.coverage import box_axis_volume
 from rfx.geometry.csg import Box
 from rfx.preflight._common import PreflightWarning
@@ -11,8 +12,8 @@ from rfx.preflight._subjects import finding_subjects
 
 def warn_volume_sheet_edge_mismatch(warnings, ctx, sheets):
     """Warn on equal drawn spans whose realized node spans differ."""
-    volumes = [(f"geometry[{i}] ({entry.material_name})", entry)
-               for i, entry in enumerate(ctx.sim._geometry)
+    volumes = [(f"{label} ({entry.material_name})", entry)
+               for label, entry in zip(entry_labels(ctx.sim), ctx.sim._geometry)
                if isinstance(entry.shape, Box) and
                all(h > l for l, h in zip(entry.shape.corner_lo, entry.shape.corner_hi))]
     for sheet in sheets:

@@ -15,8 +15,9 @@ def disjoint_rows(sim, rows, contract):
                 for a, index in enumerate(mapping.fine_index))
             row = replace(row, axes=axes, status="evaluated", model="disjoint fine field node")
         result.append(row)
-    for prefix, entries in (("geometry", sim._geometry), ("thin_conductor", sim._thin_conductors)):
-        result.extend(RealizationRow(f"{prefix}[{i}]", type(e.shape).__name__,
-            status="not represented: disjoint vacuum stepper has no material operands")
-            for i, e in enumerate(entries))
+    from rfx.geometry.composite import labels_by_id
+    labels = labels_by_id(sim)
+    result.extend(RealizationRow(labels[id(e)], type(e.shape).__name__,
+        status="not represented: disjoint vacuum stepper has no material operands")
+        for e in (*sim._geometry, *sim._thin_conductors))
     return tuple(result)

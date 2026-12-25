@@ -764,12 +764,14 @@ def _refuse_other_durations(sim, param_name: str, param_values: np.ndarray, num_
 def _with_value(sim, param_name: str, value):
     """A copy of *sim* with one swept value in place."""
     import copy
+    from rfx.geometry.composite import rebuild_pieces
 
     targets, field, _ = _sweep_targets(sim, param_name)
     member = copy.deepcopy(sim)
     member._energy_windows = []
     for name in targets:
         member._materials[name] = replace(member._resolve_material(name), **{field: float(value)})
+    rebuild_pieces(member)
     return member
 
 

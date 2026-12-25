@@ -18,9 +18,8 @@ The tool's end moves to the declared face of the one conductor in contact
 where the port line reaches it within half a cell; every other conductor near
 the node, and any on the port's own cells, is refused. So is a PEC sheet the
 port line crosses at an interior node (rfx keeps an edge normal to a sheet
-live) or one along the line on the port's edges or inside its span, and any
-via within a cell of the port's cells: rfx samples a via whole, its pads on the
-grid's whole centre line, which the cells sampled here are not. A resistive
+live) or one along the line on the port's edges or inside its span. A metal via
+is read as the boxes rfx solves it as, a barrel and its pad sheets. A resistive
 sheet on an end node moves the end as a PEC sheet does where rfx's in-plane
 rule and the declared sheet both join it to the port, and is refused where
 only one of them does, on an interior node, or along the line (``_films``). A
@@ -189,36 +188,6 @@ def _fate(single: bool) -> str:
         return ("rfx releases the port's one driven edge from it again "
                 "(rfx.model.conductors.lumped_port_stage) and drives the port there")
     return "rfx runs the port on its live cells (rfx.model.lumped_stamp)"
-
-
-def _vias(rd: Reader, where: str, mesh: Mesh, axis: int, at: Sequence[int], cells: tuple[int, int],
-          items: Sequence[SolidPlan | SheetPlan]) -> None:
-    """Refuse a via that comes within a cell of the cells around the port.
-
-    rfx realizes a via whole on its cell centres (``rfx.geometry.via.Via``):
-    a pad, or a barrel about one cell wide, takes the one cell layer whose
-    centre is nearest it on the grid's whole centre line, a tie to the lower
-    (the thin branch of ``rfx.geometry.csg.Box``). The few cells sampled
-    around a port are not that line, so a via there is not decided.
-    """
-    from rfx.geometry.via import Via
-
-    reach: list[tuple[float, float]] = []
-    for a in range(3):
-        first, last = (cells[0] - 2, cells[1] + 2) if a == axis else (at[a] - 2, at[a] + 2)
-        nodes = _line(mesh, a, first, last)[1]
-        reach.append((mm(nodes[0]), mm(nodes[-1])))
-    for item in items:
-        if not isinstance(item.shape, Via):
-            continue
-        lo, hi = (mm3(corner) for corner in item.shape.bounding_box())
-        if all(lo[a] <= reach[a][1] + TOL_MM and hi[a] >= reach[a][0] - TOL_MM for a in range(3)):
-            raise rd.refuse(where, (
-                f"{item.source} is part of a via that comes within a cell of the cells around the port; "
-                "rfx realizes a via whole on its cell centres, a pad, or a barrel about one cell wide, "
-                "as the one cell layer nearest it on the grid's whole centre line, a tie to the lower "
-                "(rfx.geometry.via.Via, rfx.geometry.csg.Box), which this emitter does not sample, so "
-                "whether the via meets the port or covers a port cell is not determined"))
 
 
 def _sheets(rd: Reader, where: str, mesh: Mesh, axis: int, at: Sequence[int], cells: tuple[int, int],
@@ -563,8 +532,6 @@ def _lumped(rd: Reader, raw: Any, k: int, number: int, mesh: Mesh, domain, faces
     start_mm, stop_mm = mm3(start), mm3(stop)
     if not (inside(start_mm, start_mm, domain) and inside(stop_mm, stop_mm, domain)):
         raise rd.refuse(f"{what} endpoints {start_mm}..{stop_mm} mm", "the port leaves the domain")
-    from rfx.geometry.via import Via
-
     label = f"lumped port {number} ({what})"
     at = [mesh.index(a, position[a], what) for a in range(3)]
     for a in range(3):
@@ -575,10 +542,9 @@ def _lumped(rd: Reader, raw: Any, k: int, number: int, mesh: Mesh, domain, faces
                     "where rfx continues its grid into the absorber pad, whose cells can hold the conductors "
                     "drawn to that face, and ends an axis that is not a whole number of cells with a "
                     "partial cell (rfx.geometry.coverage.box_axis_volume); this emitter samples no cell there"))
-    _vias(rd, label, mesh, axis, at, (i_lo, i_hi), [*solids, *sheets])
     sampled = _rfx_cells(mesh, axis, at, i_lo - 1, i_hi)
     pec = [(s, _line_interval(s, axis, start_mm), _rfx_hits(s, sampled, axis))
-           for s in solids if s.is_pec and s.shape is not None and not isinstance(s.shape, Via)]
+           for s in solids if s.is_pec and s.shape is not None]
     _span(rd, label, mesh, axis, (i_lo, i_hi), (start_mm[axis], stop_mm[axis]), pec, extent is None)
     _sheets(rd, label, mesh, axis, at, (i_lo, i_hi), (start_mm, stop_mm), sheets, extent is None)
     planes = [(sh.lo[axis], f"PEC sheet {sh.source}") for sh in sheets if sh.resistance_ohm is None

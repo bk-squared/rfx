@@ -46,14 +46,15 @@ def context_from_conductors(sim, conductors, *, grid=None, include_pinned_sheets
             return None
         return cells, sheet, wire
 
-    from rfx.geometry.composite import drawn_entry
+    from rfx.geometry.composite import drawn_entry, entry_labels
     from rfx.geometry.cross_section import section_entries
     sections = section_entries(sim, ctx.grid)
     products = {key: (cells, sheet, wire, shape)
                 for key, cells, sheet, wire, shape in conductors.assembly_entries}
+    labels = entry_labels(sim)
     for collection, prefix in ((sim._geometry, 'geometry'), (sim._thin_conductors, 'thin_conductor')):
         for i, entry in enumerate(collection):
-            label = f'{prefix}[{i}]'
+            label = labels[i] if prefix == 'geometry' else f'{prefix}[{i}]'
             cells, sheet, wire, shape = products.get(id(entry), (None, None, None, entry.shape))
             if id(entry) not in products and prefix == 'geometry':
                 continue

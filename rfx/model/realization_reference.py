@@ -61,11 +61,12 @@ def table_traced_inputs(sim, grid):
     for axis, name in zip("xyz", ("dx_arr", "dy_arr", "dz")):
         if is_tracer(getattr(grid, name, None)):
             result.append(f"mesh.{axis}")
-    for i, entry in enumerate(sim._geometry):
+    from rfx.geometry.composite import entry_labels
+    for label, entry in zip(entry_labels(sim), sim._geometry):
         shape = entry.shape
         for f in fields(shape) if is_dataclass(shape) else ():
             if any(is_tracer(v) for v in jax.tree.leaves(getattr(shape, f.name))):
-                result.append(f"geometry[{i}].{f.name}")
+                result.append(f"{label}.{f.name}")
     return tuple(result)
 
 
@@ -119,8 +120,9 @@ def declaration_traced_inputs(sim):
     result = []
     for name, material in sim._materials.items():
         result.extend(names(f"material['{name}']", material))
-    for i, entry in enumerate(sim._geometry):
-        result.extend(names(f"geometry[{i}]", entry.shape))
+    from rfx.geometry.composite import entry_labels
+    for label, entry in zip(entry_labels(sim), sim._geometry):
+        result.extend(names(label, entry.shape))
     for collection, prefix in ((sim._thin_conductors, "thin_conductor"),
                                (sim._lumped_rlc, "lumped")):
         for i, entry in enumerate(collection):

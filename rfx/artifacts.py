@@ -348,9 +348,10 @@ def build_scene_artifact(sim: Any, *, include_private: bool = False) -> dict[str
         str(name): _material_summary(material)
         for name, material in getattr(sim, "_materials", {}).items()
     }
+    from rfx.geometry.composite import drawn_entries
     geometry = [
         _entry_summary(entry, kind="geometry", index=i)
-        for i, entry in enumerate(getattr(sim, "_geometry", []) or [])
+        for i, entry in enumerate(drawn_entries(sim))
     ]
 
     raw_ports = list(getattr(sim, "_ports", []) or [])

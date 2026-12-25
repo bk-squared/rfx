@@ -1,4 +1,4 @@
-### Fixed — ten small repairs of ports, modes, objectives, reports and written files (#PR)
+### Fixed — eleven small repairs of ports, modes, objectives, reports and written files (#PR)
 
 - Mesh plans report the absorber thickness that is built on each face, `physical_thickness_by_face`; a graded end cell read the nominal spacing.
 - `ConvergenceResult` shows no extrapolated value when the three finest meshes show no trend, and gives the reason; `diagnostics` holds how the order was chosen.
@@ -10,3 +10,4 @@
 - A resistive sheet on a board's surface reads the edge's own permittivity: on εr 4.4 with 377 ohm the frequency of no reflection was 6.3, 3.2 and 1.6 % off on 6, 12 and 24 cells.
 - With raw arrays, `make_source(amplitude_kind="current")`, `make_j_source` (default or current) and `make_port_source` read both sides of a periodic cut. Between permittivities 1 and 9 the drive was 5 times too strong.
 - `gradient_record_length_witness` with `floor_frac=0` lists a response that vanishes in the longer record as infinite, not as 0.
+- `preflight()` compares the 3 and 5 cells of its advice on a metal volume (`mesh_resolution`) with a tolerance. On 1 mm cells a block of 5 cells was warned at 5 of 13 places and one of 3 cells at 9 of 13; now none and all. No solved number changes.

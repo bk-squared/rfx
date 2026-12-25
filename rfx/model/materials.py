@@ -214,8 +214,8 @@ def assemble_cells(
                 sim, grid, entry.shape, entry=entry, unextendable=conductor_findings)
             cells, sheet, wire = classify_pec_entry(
                 solved_shape, _coords, _centres, _cell_sizes,
-                name=entry.material_name, grid=sampling_grid, domain_faces=domain_faces,
-                nominal_grid=grid)
+                name=entry.material_name, part=getattr(entry, "part", None), grid=sampling_grid,
+                domain_faces=domain_faces, nominal_grid=grid)
             if assembly_entries is not None:
                 assembly_entries.append((id(declared_entry), cells, sheet, wire, solved_shape))
             if cells is not None:

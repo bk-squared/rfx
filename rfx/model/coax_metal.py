@@ -50,9 +50,8 @@ def coax_port_metal(sim, root):
                                         periodic=root.periodic)
     shell = line.pec_cells & ~radial_mask(root.grid, port, port.outer_radius)[:, :, None]
     shell_edges = realized_pec_edge_masks(shell, periodic=root.periodic)
-    names = {id(entry): f'{label}[{i}]' for collection, label in
-             (('_geometry', 'geometry'), ('_thin_conductors', 'thin_conductor'))
-             for i, entry in enumerate(getattr(sim, collection))}
+    from rfx.geometry.composite import labels_by_id
+    names = labels_by_id(sim)
     shorts = []
     for key, owned_cells, sheet, wire, shape in root.assembly_entries:
         if not any(key == id(ref.entry) for ref in port.terminates):

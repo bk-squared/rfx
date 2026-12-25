@@ -599,18 +599,17 @@ class _CampaignStaticsContext:
                     return mid, (k, k + 1)
             return mid, None
 
-        from rfx.geometry.composite import drawn_entry
+        from rfx.geometry.composite import drawn_entry, entry_labels
         from rfx.geometry.cross_section import section_entries
         sections = section_entries(sim, self.grid)
-        for i, entry in enumerate(sim._geometry):
-            section = sections[i].shape
+        for label, entry, sectioned in zip(entry_labels(sim), sim._geometry, sections):
+            section = sectioned.shape
             try:
                 mat = sim._resolve_material(entry.material_name)
             except KeyError:
                 continue
             if mat.sigma < sim._PEC_SIGMA_THRESHOLD:
                 continue
-            label = f"geometry[{i}]"
             lo, hi = _bounds(section)
             try:
                 if id(entry) in products:
@@ -620,7 +619,7 @@ class _CampaignStaticsContext:
                         sim, self.grid, section, entry=entry)
                     cells, sheet, wire = classify_pec_entry(
                         solved, cast(GridCoords, self.coords), cast(GridCoords, self.centres), self.cell_sizes,
-                        name=entry.material_name, grid=self.grid)
+                        name=entry.material_name, part=getattr(entry, "part", None), grid=self.grid)
             except self._NARROW_EXCS as exc:
                 from rfx.model.conductor_planes import merged_plane_remedy
                 merge_text = merged_plane_remedy(label, (lo, hi) if lo is not None else None,
@@ -958,7 +957,8 @@ _validate_cfg_assembly.__qualname__ = "_PreflightMixin._validate_cfg_assembly"
 
 def realization_node_inputs(sim, record, grid, *, active_axes):
     """Retain the declared bounds and interior node lines for the judge."""
-    declarations = {f'geometry[{i}]': e.shape for i, e in enumerate(sim._geometry)}
+    from rfx.geometry.composite import entry_labels
+    declarations = {label: e.shape for label, e in zip(entry_labels(sim), sim._geometry)}
     declarations.update({f'thin_conductor[{i}]': e.shape for i, e in enumerate(sim._thin_conductors)})
     bounds = {label: (None if (b := _shape_bounds(shape)) is None else
                       tuple(tuple(float(v) for v in side) for side in b[:2]))

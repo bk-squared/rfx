@@ -98,7 +98,7 @@ from rfx.api._spec import (  # noqa: E402
     MSLSMatrixResult,
     MixedSMatrixResult,
 )
-from rfx.geometry.composite import drawn_groups, geometry_entries  # noqa: E402
+from rfx.geometry.composite import drawn_groups, geometry_entries, rebuild_pieces  # noqa: E402
 from rfx.mesh_planner import MeshPlan, mesh_intelligence_report, plan_simulation_mesh  # noqa: E402,F401
 from rfx.auto_config import simulation_auto  # noqa: E402
 
@@ -529,9 +529,8 @@ class Simulation(
         refuse_complex_chi3(chi3)
         self._materials[name] = MaterialSpec(
             eps_r=eps_r, sigma=sigma, mu_r=mu_r,
-            debye_poles=debye_poles, lorentz_poles=lorentz_poles,
-            chi3=chi3,
-        )
+            debye_poles=debye_poles, lorentz_poles=lorentz_poles, chi3=chi3)
+        rebuild_pieces(self)
         return self
 
     def _resolve_material(self, name: str) -> MaterialSpec:

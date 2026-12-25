@@ -186,12 +186,14 @@ def capture(grid, shapes, fraction, owner, component, *, face=False):
 
 def read_rows(rows, grid, sim):
     from dataclasses import replace
+    from rfx.geometry.composite import entry_labels
     geometry = getattr(sim, "_geometry", ())
+    labels = entry_labels(sim)
     store = quantities(grid) or {}
     result = []
     for row in rows:
         if row.label.startswith("geometry["):
-            index = int(row.label[9:-1])
+            index = labels.index(row.label)
             if row.family == "material" and "continued" in store:
                 row = replace(row, continued_faces=tuple(
                     f"{'xyz'[face//2]}-{'hi' if face%2 else 'lo'}"

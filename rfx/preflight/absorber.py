@@ -82,6 +82,7 @@ import numpy as np
 from rfx._internal._grid_metric import NODE_TIE_REL, node_tie_tol
 from rfx.core.jax_utils import is_tracer
 from rfx.errors import RfxRefusal
+from rfx.geometry.composite import add_numbers, entry_labels
 from rfx.geometry.csg import Box
 from rfx.model.point_placement import admit_point
 from rfx.preflight._common import (
@@ -286,8 +287,9 @@ def _validate_cfg_dispersive_pole_at_absorber_face(
             "background and the rasterizer's dropped boundary node is "
             "left unrepaired"
         )
+    numbers = add_numbers(self)
     msg = (
-        f"Dispersive material '{worst[1]}' (geometry entry #{worst[0]}, "
+        f"Dispersive material '{worst[1]}' (geometry entry #{numbers[worst[0]]}, "
         f"{worst[3]}) touches absorbing face(s) {worst[2]}. The realized "
         f"absorber there matches no declared material: a lo-face pad "
         f"replicates the material's STATIC eps/sigma/mu without its "
@@ -327,7 +329,7 @@ def _validate_cfg_dispersive_pole_at_absorber_face(
             **finding_subjects(self, objects=(("_geometry", h[0]) for h in hits)),
             code="dispersive_pole_at_absorber_face",
             loc="geometry[" + ",".join(
-                f"#{h[0]} {h[2]} {h[3]}" for h in hits) + "]",
+                f"#{numbers[h[0]]} {h[2]} {h[3]}" for h in hits) + "]",
             source="_validate_cfg_dispersive_pole_at_absorber_face",
         ),
         stacklevel=2,
@@ -532,8 +534,8 @@ def _validate_cfg_pec_faces_with_finite_pec(self, _w) -> None:
     if self._pec_faces and self._geometry:
         from rfx.model.materials import assembled_as_pec
         closing = _pec_walls_closing_a_guide(self)
-        finite_pec_objects = [entry for i, entry in enumerate(self._geometry) if
-            assembled_as_pec(self, entry) and f"geometry[{i}]" not in closing
+        finite_pec_objects = [entry for label, entry in zip(entry_labels(self), self._geometry) if
+            assembled_as_pec(self, entry) and label not in closing
         ]
         has_finite_pec = bool(finite_pec_objects)
         if has_finite_pec:
@@ -898,12 +900,13 @@ def _validate_cfg_geometry_in_cpml(
                         not_judged(None, "_validate_cfg_geometry_in_cpml")
                     pass
 
+        numbers = add_numbers(self)
         for ax in sorted(per_axis):
             recs = per_axis[ax]
             axis = "xyz"[ax]
             over, idx, mat, kind, side, coord, bound = max(recs, key=lambda r: r[0])
             msg = (
-                f"Material '{mat}' (geometry entry #{idx}, {kind}) extends "
+                f"Material '{mat}' (geometry entry #{numbers[idx]}, {kind}) extends "
                 f"into {absorber_label} region along {axis}-axis: bbox {side} face at "
                 f"{_fmt_len(coord)} is {_fmt_len(over)} past the "
                 f"{axis}-{side} absorber boundary at {_fmt_len(bound)}."
@@ -929,7 +932,7 @@ def _validate_cfg_geometry_in_cpml(
                     **finding_subjects(self, objects=(("_geometry", r[1]) for r in recs)),
                     code="geometry_in_absorber",
                     loc="geometry[" + ",".join(
-                        f"#{r[1]} {r[4]} {_fmt_len(r[0])}" for r in recs
+                        f"#{numbers[r[1]]} {r[4]} {_fmt_len(r[0])}" for r in recs
                     ) + "]",
                     source="_validate_cfg_geometry_in_cpml",
                 ),
@@ -987,18 +990,19 @@ def _validate_cfg_body_flush_on_absorber(
                     -width + tie < offset <= width / 2):
                 per_face.setdefault((ax, side), []).append(
                     (extents[ax], idx, type(entry.shape).__name__, entry.material_name))
+    numbers = add_numbers(self)
     for (ax, side), entries in sorted(per_face.items()):
         _, idx, kind, material = min(entries)
         face = f"{'xyz'[ax]}-{side}"
         _w.warn(PreflightWarning(
             f"{len(entries)} geometry entries lie flush on the {face} "
-            f"{absorber_label} face; thinnest is geometry entry #{idx}, "
+            f"{absorber_label} face; thinnest is geometry entry #{numbers[idx]}, "
             f"{kind}, material '{material}': the absorber continues this body's "
             "material into its layers, so the run models a half-space of it "
             "beyond the face; leave free space between the body and the face, "
             "or declare that half-space on purpose",
             **finding_subjects(self, objects=tuple(("_geometry", row[1]) for row in entries)),
-            code="body_flush_on_absorber", loc=f"geometry[{idx}] {face}",
+            code="body_flush_on_absorber", loc=f"geometry[{numbers[idx]}] {face}",
             source="_validate_cfg_body_flush_on_absorber"), stacklevel=3)
 
 
@@ -1066,18 +1070,20 @@ def _validate_cfg_dielectric_at_absorber_seam(self, _w) -> None:
     if not unextendable:
         return
 
+    numbers = add_numbers(self)
     for u in unextendable:
         idx, mat_name = u.entry_index, u.material_name
+        number = idx if u.collection == "thin_conductor" else numbers[idx]
         axis_name = "xyz"[u.axis]
         if u.conductor:
             message = (
-                f"Conductor '{mat_name}' ({u.collection} entry #{idx}, "
+                f"Conductor '{mat_name}' ({u.collection} entry #{number}, "
                 f"{type(u.shape).__name__}) reaches the {axis_name}-{u.side} "
                 f"absorber seam, and {u.reason}. No continuation is applied "
                 "across this face.")
         else:
             message = (
-                f"Material '{mat_name}' (geometry entry #{idx}, "
+                f"Material '{mat_name}' (geometry entry #{number}, "
                 f"{type(u.shape).__name__}) reaches the {axis_name}-{u.side} "
                 f"absorber seam, and {u.reason}. With subpixel smoothing the "
                 f"pad there is not continued: it holds eps_r = 1.0, or only "
@@ -1091,7 +1097,7 @@ def _validate_cfg_dielectric_at_absorber_seam(self, _w) -> None:
                 message,
                 **finding_subjects(self, objects=(("_thin_conductors" if u.collection == "thin_conductor" else "_geometry", idx),)),
                 code="dielectric_at_absorber_seam",
-                loc=f"{u.collection}[#{idx}] {axis_name}-{u.side}",
+                loc=f"{u.collection}[#{number}] {axis_name}-{u.side}",
                 source="_validate_cfg_dielectric_at_absorber_seam",
             ),
             stacklevel=3,
@@ -1151,7 +1157,8 @@ def _validate_cfg_port_conductor_continues(self, _w) -> None:
             face_text = ", ".join("xyz"[a]+"-"+side for a in range(3)
                                   for side in ("lo", "hi") if (a, side) in faces)
             contact_objects.append(entry)
-            contacts.append(f"'{name}' ({label} {entry_index}) under its terminal "
+            number = add_numbers(self)[entry_index] if ref.collection == "_geometry" else entry_index
+            contacts.append(f"'{name}' ({label} {number}) under its terminal "
                             f"continues into the {face_text} absorber")
         if contacts:
             _w.warn(
@@ -1307,10 +1314,11 @@ def _validate_cfg_conductor_in_thin_absorber(self, _w, dx, absorber_label) -> No
 
     """
     findings = _conductor_in_thin_absorber_findings(self, dx)
+    numbers = add_numbers(self)
     for idx, mat_name, shape_name, axis_name, side, layers, cells, distance in findings:
         _w.warn(
             PreflightWarning(
-                f"Conductor '{mat_name}' (geometry entry #{idx}, {shape_name}) "
+                f"Conductor '{mat_name}' (geometry entry #{numbers[idx]}, {shape_name}) "
                 f"realizes {cells} cell(s) of clearance from the {axis_name}-{side} "
                 f"{absorber_label} face (declared {_fmt_len(abs(distance))} "
                 f"{'past' if distance < 0 else 'from'} it), and that face has "
@@ -1328,7 +1336,7 @@ def _validate_cfg_conductor_in_thin_absorber(self, _w, dx, absorber_label) -> No
                 f"this may over-warn on an unpadded domain.",
                 **finding_subjects(self, objects=(("_geometry", idx),)),
                 code="conductor_in_thin_absorber",
-                loc=f"geometry[#{idx}] {axis_name}-{side}",
+                loc=f"geometry[#{numbers[idx]}] {axis_name}-{side}",
                 source="_validate_cfg_conductor_in_thin_absorber",
             ),
             stacklevel=3,

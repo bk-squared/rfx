@@ -325,12 +325,8 @@ def _via(rd: Reader, what: str, e: _Entry, mat: MaterialPlan, domain, names: set
     center_m = rd.vector(e.params, "center", where, 2)
     drill_m = rd.number(e.params, "drill_radius", where)
     pad_m = rd.number(e.params, "pad_radius", where)
-    cx, cy = (mm(v) for v in center_m)
-    drill = mm(drill_m)
-    pad = mm(pad_m)
     layers_m = [rd.vector({"layer": layer}, "layer", f"{where}.layers", 2)
                 for layer in rd.listing(rd.get(e.params, "layers", where), f"{where}.layers")]
-    layers = [tuple(mm(z) for z in pair) for pair in layers_m]
     own = rd.text(e.params, "material", where)
     if own != e.material:
         raise rd.refuse(
@@ -338,7 +334,7 @@ def _via(rd: Reader, what: str, e: _Entry, mat: MaterialPlan, domain, names: set
             "rfx paints the via with the geometry entry's material while the via "
             "records another, so which one the design means is ambiguous",
         )
-    if not mat.is_pec or not layers:
+    if not mat.is_pec or not layers_m:
         raise rd.refuse(
             f"{what} via of material {e.material!r}",
             "the via's pads are zero-thickness boxes, which rfx realizes only as PEC sheets",
@@ -348,17 +344,15 @@ def _via(rd: Reader, what: str, e: _Entry, mat: MaterialPlan, domain, names: set
                   layers=[(z0, z1) for z0, z1 in layers_m], material=own)
     except ValueError as exc:
         raise rd.refuse(f"{what} via", f"rfx rejects it: {exc}") from exc
-    z_min = min(z for z, _ in layers)
-    z_max = max(z for _, z in layers)
-    _box(rd, what, e.index, mat, (cx - drill, cy - drill, z_min), (cx + drill, cy + drill, z_max),
-         domain, names, solids, sheets, notes, via)
-    for z in sorted({z for pair in layers for z in pair}):
-        _box(rd, f"{what} pad at z={z!r} mm", e.index, mat, (cx - pad, cy - pad, z),
-             (cx + pad, cy + pad, z), domain, names, solids, sheets, notes, via)
+    (barrel, _), *pads = via.to_shapes()
+    pieces = [(what, barrel), *((f"{what} pad at z={mm(pad.corner_lo[2])!r} mm", pad) for pad, _ in pads)]
+    for label, piece in pieces:
+        _box(rd, label, e.index, mat, mm3(piece.corner_lo), mm3(piece.corner_hi), domain, names,
+             solids, sheets, notes, piece)
     notes.approx.append(
-        f"{what}: built from rfx's own decomposition (Via.to_shapes): a square "
-        "barrel of side 2*drill_radius and a square PEC pad of side 2*pad_radius "
-        "at each layer boundary; rfx rasterizes their union on its cell centres"
+        f"{what}: built as the boxes rfx solves a metal via as (Via.to_shapes): a square "
+        "barrel of side 2*drill_radius, a volume, and at each layer boundary a square "
+        "zero-thickness PEC pad of side 2*pad_radius, a sheet"
     )
 
 

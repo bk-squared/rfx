@@ -1,6 +1,6 @@
 """Declared port terminations and exact contact diagnostics."""
 from rfx._internal._grid_metric import field_index
-from rfx.geometry.composite import drawn_entry
+from rfx.geometry.composite import add_numbers, drawn_entries, drawn_entry, is_shape_of, labels_by_id
 from dataclasses import dataclass
 from numbers import Integral
 from types import SimpleNamespace
@@ -26,7 +26,8 @@ def conductor_entries(sim):
 def resolve_terminates(sim, value, *, port):
     """Resolve explicit names at registration, identity before equality.
 
-    A shape that is solved as its pieces names all of them.
+    An integer is the number of an ``add()`` call, counted from 0. A shape that
+    is solved as its pieces names all of them; fewer than all are refused.
     """
     if value is None:
         return ()
@@ -34,21 +35,17 @@ def resolve_terminates(sim, value, *, port):
     resolved = []
     for item in value if isinstance(value, (list, tuple)) else [value]:
         reference = None
-        pieces = [ref for ref, entry in candidates
-                  if drawn_entry(entry) is not entry and drawn_entry(entry).shape is item]
-        if pieces:
-            reference = pieces[0]
-        elif isinstance(item, ConductorReference):
+        if isinstance(item, ConductorReference):
             reference = next((ref for ref, entry in candidates
                               if ref.collection == item.collection and entry is item.entry), None)
         elif isinstance(item, Integral) and not isinstance(item, bool):
-            reference = next((ref for ref, _ in candidates
-                              if ref.collection == "_geometry" and 0 <= item < len(sim._geometry)
-                              and ref.entry is sim._geometry[item]), None)
+            drawn = drawn_entries(sim)
+            reference = next((ref for ref, entry in candidates
+                              if 0 <= item < len(drawn) and drawn_entry(entry) is drawn[item]), None)
         else:
-            reference = next((ref for ref, entry in candidates if entry.shape is item), None)
+            reference = next((ref for ref, entry in candidates if is_shape_of(entry, item)), None)
             if reference is None:
-                for ref, entry in candidates:
+                for ref, entry in sorted(candidates, key=lambda pair: drawn_entry(pair[1]) is not pair[1]):
                     try:
                         equal = bool(entry.shape == item)
                     except (TypeError, ValueError):
@@ -58,9 +55,19 @@ def resolve_terminates(sim, value, *, port):
                         break
         if reference is None:
             raise ValueError(f"{port}: unknown conductor in terminates={item!r}")
-        for named in pieces or [reference]:
-            if not any(ref.entry is named.entry for ref in resolved):
+        whole = isinstance(item, Integral) or is_shape_of(reference.entry, item)
+        for named, entry in candidates:
+            if ((entry is reference.entry or whole and drawn_entry(entry) is drawn_entry(reference.entry))
+                    and not any(ref.entry is entry for ref in resolved)):
                 resolved.append(named)
+    held = {id(ref.entry) for ref in resolved}
+    for ref in resolved:
+        if any(drawn_entry(entry) is drawn_entry(ref.entry) and id(entry) not in held for _, entry in candidates):
+            number = next(n for n, entry in zip(add_numbers(sim), sim._geometry) if entry is ref.entry)
+            raise ValueError(
+                f"{port}: terminates names {labels_by_id(sim)[id(ref.entry)]}, one piece of a Via, and the "
+                f"pieces are one conductor. Name the whole Via, by its shape or by {number}, the number of "
+                "its add() call.")
     return tuple(resolved)
 
 

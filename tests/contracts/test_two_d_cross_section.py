@@ -461,8 +461,8 @@ def test_conductor_message_names_declared_shape(kind, mode):
     sim.add(shape, material="pec")
     findings = sim.preflight().by_code("pec_box_one_cell")
     assert len(findings) == 1
-    declared_name = "Sphere" if kind == "sphere" else "Via"
-    assert f"geometry[0] 'pec' ({declared_name})" in str(findings[0])
+    declared_name = "geometry[0] 'pec' (Sphere)" if kind == "sphere" else "geometry[0].barrel 'pec' (Via)"
+    assert declared_name in str(findings[0])
 
 
 @pytest.mark.parametrize("mode", ["2d_tez", "2d_tmz"])

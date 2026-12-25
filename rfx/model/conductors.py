@@ -379,10 +379,10 @@ def realized_conductors(sim, grid, *, nonuniform=False, assembly=None,
     if cells is not None or pec_sheets or pec_wires:
         edges = realized_pec_edge_masks(cells, sheets=pec_sheets,
                                        wires=pec_wires, periodic=periodic)
-    labels = tuple(f'{prefix}[{i}]' for collection, prefix in
-                   ((sim._geometry, 'geometry'), (sim._thin_conductors, 'thin_conductor'),
-                    (getattr(sim, '_pinned_sheets', ()), 'pinned_sheet'))
-                   for i, _ in enumerate(collection))
+    from rfx.geometry.composite import entry_labels
+    labels = (*entry_labels(sim), *(f'{prefix}[{i}]' for collection, prefix in
+              ((sim._thin_conductors, 'thin_conductor'), (getattr(sim, '_pinned_sheets', ()), 'pinned_sheet'))
+              for i, _ in enumerate(collection)))
     result = RealizedConductors(
         'nonuniform' if nonuniform else 'uniform', grid, assembly[0], cells,
         edges, tuple(pec_sheets), tuple(sheet_specs), tuple(pec_wires), periodic,
@@ -793,13 +793,15 @@ def _with_sheet_spans(sim, conductors):
     ctx = object.__new__(_CampaignStaticsContext)
     ctx.grid, ctx.periodic, ctx._entries = grid, conductors.periodic, []
     owners = {}
-    for collection, prefix in ((sim._geometry, 'geometry'), (sim._thin_conductors, 'thin_conductor')):
-        for i, entry in enumerate(collection):
+    from rfx.geometry.composite import labels_by_id
+    labels = labels_by_id(sim)
+    for collection in (sim._geometry, sim._thin_conductors):
+        for entry in collection:
             product = products.get(id(entry))
             if product is None:
                 continue
             cells, sheet, wire, shape = product
-            label = f'{prefix}[{i}]'
+            label = labels[id(entry)]
             kind = 'volume' if cells is not None else 'sheet' if sheet is not None else 'wire' if wire is not None else 'lossy'
             ctx._entries.append(_EntryRealization(label=label, name=label, shape=entry.shape,
                 kind=kind, cells=cells, sheet=sheet, wire=wire, solved_shape=shape))

@@ -797,8 +797,8 @@ def test_reporter_refuses_rows_that_changed_at_call_time(monkeypatch):
     key = declaration_key(sim)
     original_axis = tables._axis
 
-    def changed_rule(axis, declared, realized, cell):
-        return original_axis(axis, declared, (realized[0], realized[1] + cell), cell)
+    def changed_rule(axis, declared, realized, cell, *compared):
+        return original_axis(axis, declared, (realized[0], realized[1] + cell), cell, *compared)
 
     monkeypatch.setattr(tables, '_axis', changed_rule)
     assert declaration_key(sim) == key

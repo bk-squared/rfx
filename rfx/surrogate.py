@@ -320,7 +320,8 @@ def export_geometry_sdf(
     size = (nx, ny, nz)
     samplers, masks = [], []
 
-    for gi, entry in enumerate(sim._geometry):
+    from rfx.geometry.composite import entry_labels
+    for label, entry in zip(entry_labels(sim), sim._geometry):
         shape = entry.shape
         kind = _paint_kind(sim, entry)
         lo_b = getattr(shape, "corner_lo", None)
@@ -330,7 +331,7 @@ def export_geometry_sdf(
                     if float(hi_b[i]) - float(lo_b[i]) == 0.0]
             if len(zero) == 1:
                 samplers.append((kind, partial(
-                    _sheet_footprint_on_samples, shape, name=f"geometry[{gi}] 'pec'")))
+                    _sheet_footprint_on_samples, shape, name=f"{label} 'pec'")))
                 masks.append((kind, samplers[-1][1](x, y, z)))
                 continue
         try:
@@ -342,13 +343,13 @@ def export_geometry_sdf(
             raise
         except Exception as exc:
             raise ValueError(
-                f"geometry[{gi}] ({type(shape).__name__}) cannot be "
+                f"{label} ({type(shape).__name__}) cannot be "
                 "evaluated on the SDF samples; it would be missing "
                 "from the exported geometry"
             ) from exc
         if not np.any(mask):
             raise ValueError(
-                f"geometry[{gi}] ({type(shape).__name__}) realizes no SDF "
+                f"{label} ({type(shape).__name__}) realizes no SDF "
                 f"sample at resolution={resolution} m; it would be missing "
                 "— refine resolution"
             )

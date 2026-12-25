@@ -11,6 +11,8 @@ def check_pad_fill(sim, grid, geometry_masks, *, record=None, conductors=None):
     from rfx.geometry.cross_section import section_entries
     sections = section_entries(sim, grid)
     masks = dict(geometry_masks)
+    from rfx.geometry.composite import entry_labels
+    labels = entry_labels(sim)
     for i, entry in enumerate(sim._geometry):
         mask = masks.get(id(entry))
         if is_tracer(mask):
@@ -21,7 +23,7 @@ def check_pad_fill(sim, grid, geometry_masks, *, record=None, conductors=None):
                 entry.material_name, sections[i].shape, mask, grid,
                 sim._unresolved_domain, record=record)
             for row in (() if record is None else record[before:]):
-                row["subject"] = f"geometry[{i}]"
+                row["subject"] = labels[i]
     for entity in getattr(conductors, 'stamped_entities', ()):
         if entity.kind == 'material':
             before = len(record) if record is not None else 0
