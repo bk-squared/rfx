@@ -199,7 +199,8 @@ class TestOpenStub:
 
     @pytest.mark.parametrize("change, match", [
         ({"length": 0.0}, "length must be positive"), ({"through_width": 0.0}, "through_width must be positive"),
-        ({"count": 0}, "count must be at least 1"), ({"eps_r": 80.0}, "eps_r = 80 is outside 1 to 20"),
+        ({"height": 0.0}, "height must be positive"), ({"count": 0}, "count must be at least 1"),
+        ({"eps_r": 80.0}, "eps_r = 80 is outside 1 to 20"),
         ({"width": 2e-6}, "width / height = 0.007874 is outside"),
         ({"through_width": 2e-6}, "through_width / height = 0.007874 is outside"),
         ({"width": 25.4e-3}, "no longer a stub"), ({**THICK, "count": 2}, "order 3 at .* first higher mode"),

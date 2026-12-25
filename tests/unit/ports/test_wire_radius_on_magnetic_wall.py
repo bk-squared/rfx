@@ -45,10 +45,10 @@ def s11(cell, walls, radius=0.1, graded=False):
 @pytest.mark.parametrize("cell", [1.0, 0.5])
 def test_half_and_quarter_give_the_whole(cell):
     with enable_x64():
-        whole = s11(cell, ())
+        whole = s11(cell, (), radius=0.1 * cell)
         assert np.abs(whole - s11(cell, (), radius=None)).max() > 0.05
         for walls in (("x_lo",), ("x_hi",), ("y_lo",), ("y_hi",), ("x_lo", "y_lo"), ("x_hi", "y_lo"), ("x_hi", "y_hi")):
-            np.testing.assert_allclose(s11(cell, walls), whole, rtol=0, atol=1e-9, err_msg=str(walls))
+            np.testing.assert_allclose(s11(cell, walls, radius=0.1 * cell), whole, rtol=0, atol=1e-9, err_msg=str(walls))
 
 
 @pytest.mark.parametrize("walls", [("y_lo",), ("y_hi",)])

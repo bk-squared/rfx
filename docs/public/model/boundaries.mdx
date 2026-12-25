@@ -164,9 +164,12 @@ S of the whole. Declare the port as in the whole model:
 
 A port that stands beside the wall has a mirror image, and driving it drives
 both. When another port stands on that wall, rfx refuses such a drive: the S
-column would add the responses to the two images. Drive the port on the wall
-only: `forward(port_s11_freqs=...)` returns S11 and S21 of the whole structure.
-S21 into a port beside the wall is that into one of the two images.
+column would add the responses to the two images. Then solve the whole
+structure. With `add_port` ports on a uniform mesh the half model still gives
+the column of the port on the wall: declare `excite=False` on the others, and
+`forward(port_s11_freqs=...)` returns S11, and S21 into one of the two images.
+With every port beside the wall, S is that of the pairs driven in phase, not of
+one port of the whole structure.
 
 ### Periodic walls and a phase across the cell
 

@@ -301,9 +301,10 @@ def open_stub_resonances(length: float, width: float, height: float, eps_r: floa
         raise ValueError(f"through_width must be positive (metres), got {through_width!r}")
     if count < 1:
         raise ValueError(f"count must be at least 1, got {count!r}")
+    _validate_geometry(height, eps_r, width=width)
     dispersion = "the dispersion formula of Kirschning and Jansen"
-    for name, strip in (("width / height", width), ("through_width / height", through_width)):
-        _require_range(name, strip / height, 0.1, 100.0, dispersion)
+    _require_range("width / height", width / height, 0.1, 100.0, dispersion)
+    _require_range("through_width / height", through_width / height, 0.1, 100.0, "this estimate")
     _require_range("eps_r", eps_r, 1.0, 20.0, dispersion)
     z_stub, eps_static = microstrip_impedance(width, height, eps_r)
     z_line, eps_line = microstrip_impedance(through_width, height, eps_r)

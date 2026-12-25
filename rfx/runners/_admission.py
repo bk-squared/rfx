@@ -1444,7 +1444,7 @@ def refuse_plain_sources_s_matrix(sim, *, main_record=False, implicit=False):
         if not require_driven_record_s((p.excite for p in record_ports(sim, default=implicit)), implicit=implicit):
             return False
     from rfx.boundaries.wall_ports import drive_beside_a_port_wall
-    if beside := drive_beside_a_port_wall(sim, driven_only=main_record):
+    if beside := drive_beside_a_port_wall(sim, strips=False, driven_only=main_record):
         if implicit:
             _warn_implicit_s(beside + " Pass compute_s_params=False for fields only; returning no S-parameters.")
             return False

@@ -52,7 +52,7 @@ def _validate_msl_family(
             "subgridding."
         ), _diagnostics)
     from rfx.boundaries.wall_ports import drive_beside_a_port_wall
-    beside = drive_beside_a_port_wall(self)
+    beside = drive_beside_a_port_wall(self, pins=False)
     if beside:
         raise diagnostic_refusal(RfxUnsupported("compute_msl_s_matrix(): " + beside), _diagnostics)
     return is_nonuniform
