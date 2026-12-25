@@ -22,6 +22,8 @@ def incident_vector(cfg, state, n_steps, freqs, dt, node):
     Therefore its displacement back to the primal node is -proj_c line
     nodes. The principal complex power of the adjacent-node DFT ratio
     supplies the measured per-node propagation, including record effects.
+    A component that the launch weights with zero is small but travels with
+    the same wave, so it takes the ratio of the strongest component.
     """
     from rfx.measurement.dft import transform
     from rfx.stepping.incident_line import record_incident_components
@@ -33,9 +35,9 @@ def incident_vector(cfg, state, n_steps, freqs, dt, node):
     record = record_incident_components(cfg, state, n_steps, dt, indices)
     spectra = transform(record, freqs, dt, kind="E")
     first, second = spectra[..., 0], spectra[..., 1]
-    active = jnp.asarray(cfg.incidence["e_hat"]) != 0
-    safe_first = jnp.where(active, first, 1)
-    ratio = jnp.where(active, second / safe_first, 1)
+    weights = np.abs(np.asarray(cfg.incidence["e_hat"]))
+    source = np.where(weights != 0, np.arange(3), np.argmax(weights))
+    ratio = second[..., source] / first[..., source]
     phase = ratio.astype(jnp.result_type(ratio, 1j)) ** (-jnp.asarray(cfg.projections[:3]))
     return first * phase
 

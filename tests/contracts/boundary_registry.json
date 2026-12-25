@@ -147,6 +147,16 @@
   ],
   "sites": [
     {
+      "file": "rfx/_internal/_axis_frame.py",
+      "function": "circular_run",
+      "kind": "roll/diff"
+    },
+    {
+      "file": "rfx/_internal/_axis_frame.py",
+      "function": "drawn_run",
+      "kind": "roll/diff"
+    },
+    {
       "file": "rfx/antenna.py",
       "function": "antenna_bandwidth",
       "kind": "roll/diff"
@@ -665,11 +675,6 @@
     {
       "file": "rfx/model/conductor_planes.py",
       "function": "conductor_node_miss",
-      "kind": "roll/diff"
-    },
-    {
-      "file": "rfx/model/conductors.py",
-      "function": "_f0_solved_bounds",
       "kind": "roll/diff"
     },
     {

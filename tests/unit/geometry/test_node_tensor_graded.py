@@ -142,26 +142,14 @@ def record_e_fields(monkeypatch, *, peak_only=False):
     monkeypatch.setattr(uniform, 'make_uniform_step', observe(uniform.make_uniform_step))
 
 
-def test_w2_constant_profile_400_steps(monkeypatch, tmp_path):
+def test_w2_constant_profile_400_steps(monkeypatch):
+    """Equal cells given as a profile and as one number are the same mesh, to 9 float32 digits of the record's peak."""
     record_e_fields(monkeypatch)
-    runs = {}
     for smoothing in (True, 'full_tensor'):
-        for graded in (False, True):
-            result = sphere_scene(graded).run(
-                n_steps=400, skip_preflight=True, subpixel_smoothing=smoothing)
-            runs[smoothing, graded] = np.asarray(result.time_series)
-    diagonal = np.max(np.abs(runs[True, True] - runs[True, False]), axis=1)
-    difference = np.max(np.abs(runs['full_tensor', True] - runs['full_tensor', False]), axis=1)
-    peak = np.maximum(np.max(np.abs(runs['full_tensor', True]), axis=1),
-                      np.max(np.abs(runs['full_tensor', False]), axis=1))
-    bar = np.maximum(2 * diagonal, 9 * np.spacing(peak))
-    trace = tmp_path / 'w2-per-step.csv'
-    np.savetxt(trace, np.column_stack((np.arange(1, 401), difference, diagonal, peak, bar)),
-               delimiter=',', header='step,full_difference,diagonal_difference,peak,bar')
-    print(f'W2 max difference={difference.max()}, max difference/bar='
-          f'{np.max(difference / np.maximum(bar, np.finfo(np.float32).tiny))}, trace={trace}')
-    assert np.all(np.isfinite(difference))
-    assert np.all(difference <= bar), f'W2 failed steps={np.flatnonzero(difference > bar) + 1}; {trace}'
+        plain, profile = (np.asarray(sphere_scene(graded).run(
+            n_steps=400, skip_preflight=True, subpixel_smoothing=smoothing).time_series) for graded in (False, True))
+        assert np.abs(plain).max() > 0
+        np.testing.assert_allclose(profile, plain, rtol=0, atol=9 * np.spacing(np.abs(plain).max()))
 
 
 def weighted_operator():

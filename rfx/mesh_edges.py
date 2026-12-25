@@ -1070,12 +1070,15 @@ def solved_sheet_span(footprint, axis: int, nodes, declared_lo: float,
     ``footprint`` is the sheet's node mask restricted to the domain interior
     (``interior_lattice_mask``), ``nodes`` the axis node coordinates in domain
     metres, indexed like the mask (extra trailing entries are ignored).
-    On a periodic axis, an interval ending at L keeps the endpoint at index
-    N even though the closed footprint stores that node at index 0.
+    On a periodic axis the span follows the drawing: ``i1`` runs on past the
+    stored line where the sheet reaches or crosses the seam, and ``lo`` and
+    ``hi`` lie in the period of the drawing. A drawing of a period or more
+    spans the domain once.
     Legacy callers may still supply a node mask as ``union``; it retains
     index-declared continuation semantics. Report callers supply edge tuples.
     Returns ``None`` when the footprint is empty.
     """
+    from rfx._internal._axis_frame import drawn_run, line_coordinate
     from rfx.boundaries.pec import SheetFootprint, SparsePlaneMask
     sparse = isinstance(footprint, (SheetFootprint, SparsePlaneMask))
     if sparse and footprint.normal_axis is None:
@@ -1098,11 +1101,13 @@ def solved_sheet_span(footprint, axis: int, nodes, declared_lo: float,
         return None
     nodes = np.asarray(nodes, dtype=float)[:fp.shape[axis]]
     tol = 1e-9 * max(float(domain_hi), 1e-12)
-    if (periodic and abs(float(declared_hi) - float(domain_hi)) <= tol
-            and float(declared_lo) >= -tol and idx[0] == 0):
-        idx = np.append(idx[1:] if float(declared_lo) > tol else idx, fp.shape[axis])
-        nodes = np.append(nodes, float(domain_hi))
-    i0, i1 = int(idx[0]), int(idx[-1])
+    i0, i1, image = int(idx[0]), int(idx[-1]), 0
+    if periodic:
+        i0, i1, image = drawn_run(idx, nodes, float(declared_lo), float(declared_hi), float(domain_hi))
+
+    def position(index):
+        return (line_coordinate(nodes, index + image * nodes.size, nodes.size, float(domain_hi)) if periodic
+                else float(nodes[index]))
 
     if normal_axis is None:
         if sparse:
@@ -1212,16 +1217,12 @@ def solved_sheet_span(footprint, axis: int, nodes, declared_lo: float,
     free_hi = bool((periodic or i1 + 1 < nodes.size)
                    and (periodic or float(declared_hi) < float(domain_hi) - tol)
                    and not _joined(i1, i1 + 1))
-    lo = float(nodes[i0])
-    hi = float(nodes[i1])
+    lo, hi = position(i0), position(i1)
     offset_lo = _offset(i0, -1) if free_lo else None
     offset_hi = _offset(i1, 1) if free_hi else None
     default = EDGE_OFFSET if edge_offset is None else edge_offset
     if free_lo:
-        previous = nodes[i0 - 1] if i0 > 0 else nodes[fp.shape[axis] - 1] - float(domain_hi)
-        lo -= (default if offset_lo is None else offset_lo.cells) * float(nodes[i0] - previous)
+        lo -= (default if offset_lo is None else offset_lo.cells) * (position(i0) - position(i0 - 1))
     if free_hi:
-        following = (nodes[i1 + 1] if i1 + 1 < nodes.size
-                     else nodes[(i1 + 1) % fp.shape[axis]] + float(domain_hi))
-        hi += (default if offset_hi is None else offset_hi.cells) * float(following - nodes[i1])
+        hi += (default if offset_hi is None else offset_hi.cells) * (position(i1 + 1) - position(i1))
     return SolvedSheetSpan(i0, i1, lo, hi, free_lo, free_hi, offset_lo, offset_hi)

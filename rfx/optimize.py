@@ -549,8 +549,6 @@ def optimize(
     )
     if is_nonuniform:
         grid = sim._build_nonuniform_grid()
-        from rfx._internal._periodic import interval_indices
-        lo_idx, hi_idx = map(list, interval_indices(grid, region.corner_lo, region.corner_hi))
         from rfx.materials.thin_conductor import refuse_f0_sheets as _refuse_f0
         from rfx.model.wall_loss import refuse_wall_loss
         refuse_wall_loss(sim, "optimize() non-uniform design")
@@ -562,8 +560,6 @@ def optimize(
         _n_steps_auto = steps_for_periods(grid.dt, sim._freq_max, num_periods)
     else:
         grid = sim._build_grid()
-        from rfx._internal._periodic import interval_indices
-        lo_idx, hi_idx = map(list, interval_indices(grid, region.corner_lo, region.corner_hi))
         from rfx.materials.thin_conductor import refuse_f0_sheets as _refuse_f0
         from rfx.model.wall_loss import refuse_wall_loss
         refuse_wall_loss(sim, "optimize() design")
@@ -574,17 +570,13 @@ def optimize(
             grid, pec_sheets=_opt_sheets, pec_wires=_opt_wires)
         _n_steps_auto = uniform_steps_for_periods(grid, sim._stencil_order, num_periods)
 
-    pads_lo = (grid.pad_x_lo, grid.pad_y_lo, grid.pad_z_lo)
-    pads_hi = (grid.pad_x_hi, grid.pad_y_hi, grid.pad_z_hi)
-    dims = (grid.nx, grid.ny, grid.nz)
-    for d in range(3):
-        lo_idx[d] = max(lo_idx[d], pads_lo[d])
-        hi_idx[d] = min(hi_idx[d], dims[d] - 1 - pads_hi[d])
-    lo_idx = tuple(lo_idx)
-    hi_idx = tuple(hi_idx)
-
-    design_shape = tuple(hi_idx[d] - lo_idx[d] + 1 for d in range(3))
-    if any(s <= 0 for s in design_shape):
+    from rfx._internal._axis_frame import box_index, solved_nodes
+    from rfx._internal._periodic import interval_indices
+    lo_idx, hi_idx = interval_indices(grid, region.corner_lo, region.corner_hi)
+    region_nodes = solved_nodes(grid, lo_idx, hi_idx)
+    design_window = box_index(region_nodes, grid.shape)
+    design_shape = tuple(map(len, region_nodes))
+    if not all(design_shape):
         raise ValueError(
             f"Design region is empty after clamping to interior "
             f"(lo_idx={lo_idx}, hi_idx={hi_idx}). Ensure the design "
@@ -604,9 +596,7 @@ def optimize(
         """Forward pass: latent -> eps_override -> sim.forward() -> objective."""
         eps_design = _latent_to_eps(lat, eps_min, eps_max)
 
-        si, sj, sk = lo_idx
-        ei, ej, ek = hi_idx
-        eps_override = base_eps_r.at[si:ei+1, sj:ej+1, sk:ek+1].set(eps_design)
+        eps_override = base_eps_r.at[design_window].set(eps_design)
 
         if verbose and it_count[0] == 0:
             cells = grid.nx * grid.ny * grid.nz
@@ -907,27 +897,17 @@ def progressive_optimize(
         grid = (sim._build_nonuniform_grid()
                 if is_nonuniform else sim._build_grid())
 
-        if is_nonuniform:
-            from rfx._internal._periodic import interval_indices
-            lo_idx, hi_idx = map(list, interval_indices(grid, region.corner_lo, region.corner_hi))
-        else:
-            from rfx._internal._periodic import interval_indices
-            lo_idx, hi_idx = map(list, interval_indices(grid, region.corner_lo, region.corner_hi))
-
-        pads_lo = (grid.pad_x_lo, grid.pad_y_lo, grid.pad_z_lo)
-        pads_hi = (grid.pad_x_hi, grid.pad_y_hi, grid.pad_z_hi)
-        dims = (grid.nx, grid.ny, grid.nz)
-        for d in range(3):
-            lo_idx[d] = max(lo_idx[d], pads_lo[d])
-            hi_idx[d] = min(hi_idx[d], dims[d] - 1 - pads_hi[d])
-        stage_shape = tuple(hi_idx[d] - lo_idx[d] + 1 for d in range(3))
-        if any(s <= 0 for s in stage_shape):
+        from rfx._internal._axis_frame import solved_nodes
+        from rfx._internal._periodic import interval_indices
+        region_nodes = solved_nodes(grid, *interval_indices(grid, region.corner_lo, region.corner_hi))
+        stage_shape = tuple(map(len, region_nodes))
+        if not all(stage_shape):
             raise ValueError(
                 f"progressive_optimize stage {stage_idx}: design region "
                 f"collapses after CPML clamping at dx={stage.dx}"
             )
 
-        centres = design_centres(grid, lo_idx, stage_shape) if len(schedule) > 1 else None
+        centres = design_centres(grid, [r.start for r in region_nodes], stage_shape) if len(schedule) > 1 else None
         if previous_centres is None:
             stage_init = init_latent
             if stage_init is not None and stage_init.shape != stage_shape:

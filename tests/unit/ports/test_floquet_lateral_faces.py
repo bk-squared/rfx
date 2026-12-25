@@ -1,46 +1,11 @@
-"""Declared Floquet lateral faces; synthetic 15 x 15 x 60 mm vacuum cell.
-The pinned MAIN_* arrays are CPU float32 Ex probe bits measured earlier for both run and forward over 64 steps with dx=1.5 mm, 8 CPML layers, a 10 GHz TE z port at 15 mm and the probe at (7.5, 7.5, 36) mm, including a separate scalar-UPML measurement.
-"""
+"""Declared Floquet lateral faces; synthetic 15 x 15 x 60 mm vacuum cell."""
 import jax
 import numpy as np
 import pytest
 
 from rfx import Simulation
 from rfx.boundaries.spec import Boundary, BoundarySpec
-
-MAIN_CPML = np.array([
-    0, 0, 0, 0, 0, 0, 0, 0,
-    0, 0, 0, 0, 0, 0, 0, 748890022,
-    767298918, 795890815, 812488502, 832219240, 847393554, 861215280, 873473702, 883961344,
-    893514388, 901722968, 908964492, 915482350, 920837588, 925480771, 930474390, 934235948,
-    938999940, 942333664, 946033928, 949246599, 952084916, 955515278, 957914626, 960254466,
-    962979656, 965411414, 967235604, 969339953, 971772038, 973823948, 975422001, 977246125,
-    979320164, 981562262, 982859808, 984294521, 985878251, 987611905, 989501041, 990702022,
-    991805530, 992987452, 994240894, 995561286, 996942274, 998309278, 999046146, 999796972,
-], dtype=np.uint32)
-
-MAIN_PEC = np.array([
-    0, 0, 0, 0, 0, 0, 0, 0,
-    0, 0, 0, 0, 0, 0, 0, 748890022,
-    767298918, 795890815, 812488502, 832219240, 847393554, 861215280, 873473702, 883961344,
-    893514388, 901722968, 908964492, 915482350, 920837588, 925480771, 930474390, 934235948,
-    938999940, 942333664, 946033928, 949246599, 952084916, 955515278, 957914626, 960254466,
-    962979656, 965411414, 967235604, 969339953, 971772038, 973823948, 975422001, 977246125,
-    979320163, 981562260, 982859806, 984294513, 985878230, 987611848, 989500904, 990701867,
-    991805180, 992986721, 994239414, 995558414, 996936950, 998304536, 999038045, 999783704,
-], dtype=np.uint32)
-
-MAIN_UPML = np.array([
-    0, 0, 0, 0, 0, 0, 0, 0,
-    0, 0, 0, 0, 0, 0, 0, 748890022,
-    767298918, 795890815, 812488502, 832219240, 847393554, 861215280, 873473702, 883961344,
-    893514388, 901722968, 908964492, 915482350, 920837588, 925480771, 930474390, 934235948,
-    938999940, 942333664, 946033928, 949246599, 952084916, 955515278, 957914626, 960254466,
-    962979656, 965411414, 967235604, 969339953, 971772038, 973823948, 975422001, 977246125,
-    979320164, 981562262, 982859808, 984294521, 985878252, 987611906, 989501043, 990702024,
-    991805533, 992987461, 994240917, 995561330, 996942367, 998309370, 999046321, 999797290,
-], dtype=np.uint32)
-
+from rfx.sources.sources import GaussianPulse
 
 def scene(boundary=None):
     kwargs = {} if boundary is None else {"boundary": boundary}
@@ -100,17 +65,26 @@ def test_refuses_before_stepping(kind, placement, order, entry, monkeypatch):
     assert "a Floquet port's modes need periodic lateral faces" in message
 
 
-def assert_matches_main(trace, main_bits):
-    """Main's trace was recorded as float32 bits on macOS; the Linux gate's float32
-    differs in the last bits, so compare values within 1e-5 of the trace peak."""
-    expected = np.asarray(main_bits, dtype=np.uint32).view(np.float32)
-    np.testing.assert_allclose(trace.ravel(), expected, rtol=0,
-                               atol=1e-5 * float(np.max(np.abs(expected))))
+def explicit_plane(z_faces):
+    """The same launch and probe with periodic sides declared and one field source on every node."""
+    sim = scene(BoundarySpec(x="periodic", y="periodic", z=z_faces))
+    pulse = GaussianPulse(f0=10e9, bandwidth=.5, amplitude=1.)
+    for i in range(10):
+        for j in range(10):
+            sim.add_source((i * .0015, j * .0015, .015), "ex", waveform=pulse, amplitude_kind="field")
+    sim.add_probe((.0075, .0075, .036), component="ex")
+    return np.asarray(sim.run(n_steps=64).time_series)
+
+
+def assert_same_wave(trace, z_faces):
+    expected = explicit_plane(z_faces)
+    assert np.max(np.abs(expected)) > 0
+    np.testing.assert_allclose(trace, expected, rtol=0, atol=1e-6 * float(np.max(np.abs(expected))))
 
 
 @pytest.mark.parametrize("row", ["periodic", "default", "z_pec", "cpml", "upml"])
 @pytest.mark.parametrize("entry", ["run", "forward"])
-def test_main_probe_bits_unchanged(row, entry):
+def test_the_port_drives_its_periodic_plane(row, entry):
     with jax.enable_x64(False):
         sim = scene(None if row == "default" else row if row in ("cpml", "upml") else
                     BoundarySpec(x="periodic", y="periodic",
@@ -122,8 +96,7 @@ def test_main_probe_bits_unchanged(row, entry):
         trace = np.asarray(result.time_series)
         assert trace.shape == (64, 1)
         assert trace.dtype == np.float32
-        assert_matches_main(trace, MAIN_PEC if row == "z_pec" else
-                            MAIN_UPML if row == "upml" else MAIN_CPML)
+        assert_same_wave(trace, {"z_pec": "pec", "upml": "upml"}.get(row, "cpml"))
 
 
 @pytest.mark.parametrize("axis,transverse", [("x", "yz"), ("y", "xz"), ("z", "xy")])
@@ -168,7 +141,7 @@ def test_scalar_absorber_design_round_trip_preserves_probe_bits(boundary):
         after = np.asarray(restored.run(n_steps=64).time_series)
         assert before.dtype == after.dtype == np.float32
         assert before.shape == after.shape == (64, 1)
-        assert_matches_main(before, MAIN_UPML if boundary == "upml" else MAIN_CPML)
+        assert_same_wave(before, boundary or "cpml")
         np.testing.assert_array_equal(after.view(np.uint32), before.view(np.uint32))
 
 

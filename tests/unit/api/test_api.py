@@ -749,7 +749,7 @@ def test_waveguide_port_rejects_invalid_reporting_plane():
         sim.add_waveguide_port(0.01, reference_plane=-0.001)
     with pytest.raises(ValueError, match="probe_plane .* outside the x-domain"):
         sim.add_waveguide_port(0.01, probe_plane=0.121)
-    with pytest.raises(ValueError, match="probe_plane must be >?= reference_plane"):
+    with pytest.raises(ValueError, match="lies behind reference_plane"):
         sim.add_waveguide_port(0.01, reference_plane=0.03, probe_plane=0.02)
     with pytest.raises(ValueError, match="calibration_preset must be one of"):
         sim.add_waveguide_port(0.01, calibration_preset="bad")

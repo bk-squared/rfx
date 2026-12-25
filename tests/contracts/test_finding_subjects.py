@@ -19,7 +19,6 @@ OUTSIDE_GENERAL = {
     'record_far_boundary_band_below_cutoff': 'S-parameter record audit only',
     'record_shorter_than_far_boundary_round_trip': 'S-parameter record audit only',
     'port_index_mirror_asymmetry': 'S-parameter mirror audit only',
-    'port_index_mirror_known_e_plane_offset': 'S-parameter mirror audit only',
     'port_junction_probe_clearance': 'S-parameter runtime junction audit only',
     'dc_film_traced_pair': 'runtime JAX callback, outside preflight capture',
     'waveguide_aperture_size_unchecked': 'low-level initializer warning, outside preflight capture',
@@ -74,9 +73,9 @@ def test_code_completeness():
     found = {code for _, _, code in sites} - OUTSIDE_GENERAL.keys()
     assert found <= CODE_SCOPE.keys(), sorted(found - CODE_SCOPE.keys())
     assert CODE_SCOPE.keys() <= found, sorted(CODE_SCOPE.keys() - found)
-    assert len(CODE_SCOPE) == 110
+    assert len(CODE_SCOPE) == 111
     assert {scope: list(CODE_SCOPE.values()).count(scope) for scope in set(CODE_SCOPE.values())} == {
-        'object': 80, 'place': 2, 'model': 26, 'mixed': 2}
+        'object': 81, 'place': 2, 'model': 26, 'mixed': 2}
 
 
 def check_report(sim, report, *, unavailable_labels=None):
@@ -246,6 +245,16 @@ def test_volume_sheet_edge_mismatch_subjects():
     findings = report.by_code('volume_sheet_edge_mismatch')
     assert len(findings) == 2
     assert all(i.subjects == ('geometry[0]', 'thin_conductor[0]') for i in findings)
+
+
+def test_sheet_open_at_period_subjects():
+    from tests.contracts.test_axis_extent import Plate, sheet_scene
+    sim = sheet_scene((.002, .008), "none")
+    sim.add_thin_conductor(Plate(False))
+    report = sim.preflight(check_ntff=False, check_resolution=False)
+    check_report(sim, report)
+    finding, = report.by_code('sheet_open_at_period')
+    assert finding.subjects == ('thin_conductor[0]',)
 
 
 def test_film_edge_loss_subjects():

@@ -1572,6 +1572,7 @@ class Simulation(
             raise ValueError(
                 "calibration_preset cannot be combined with explicit reference_plane/probe_plane"
             )
+        from rfx._internal._axis_frame import Direction
         axis_domain = self._domain[axis_idx]
         if reference_plane is not None and not (0.0 <= reference_plane <= axis_domain):
             raise ValueError(
@@ -1584,9 +1585,12 @@ class Simulation(
         if (
             reference_plane is not None
             and probe_plane is not None
-            and probe_plane < reference_plane
+            and Direction.parse(direction).ahead(reference_plane, probe_plane) < 0
         ):
-            raise ValueError("probe_plane must be >= reference_plane when both are provided")
+            raise ValueError(
+                f"probe_plane {probe_plane} m lies behind reference_plane {reference_plane} m for a port that "
+                f"launches towards {direction}; the wave must reach reference_plane first"
+            )
         if freqs is None:
             if not isinstance(n_freqs, Integral):
                 raise RfxRefusal(f"n_freqs must be a positive integer, got {n_freqs!r}")

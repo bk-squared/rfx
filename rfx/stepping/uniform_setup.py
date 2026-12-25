@@ -692,6 +692,10 @@ def _build_step_setup(
         kerr_falling = falling_edges(kerr_chi3, grid=grid, periodic=periodic)
         carry_init["kerr"] = tuple(jnp.zeros(grid.shape, _field_dtype) for _ in range(3))
 
+    from rfx.model.floquet_source import admit_planes, driven_edges, plane_columns
+    admit_planes(sources, grid, periodic, _pec_faces_frozen, pec_edge_masks,
+                 materials.edge_keep, aniso_inv_eps, conformal_weights)
+    src_carried += plane_columns(sources, grid.shape, materials.edge_keep)
     src_meta = [(s.i, s.j, s.k, s.component) for s in sources]
     mag_src_meta = [(s.i, s.j, s.k, s.component) for s in mag_sources]
     prb_meta = [(p.i, p.j, p.k, p.component) for p in probes]
@@ -725,7 +729,7 @@ def _build_step_setup(
             bloch=_bloch,
             sheet_impedance=sheet_impedance,
             cell_metas=(
-                ("source", [(s.i, s.j, s.k, s.component) for s in sources]),
+                ("source", driven_edges(sources, grid.shape)),
                 ("magnetic source", [(s.i, s.j, s.k) for s in mag_sources]),
                 ("lumped port", [(p.i, p.j, p.k, p.component)
                                  for p in lumped_sparam_meta]),

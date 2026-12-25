@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import jax.numpy as jnp
+from rfx._internal._axis_frame import Direction
 from rfx.core.yee import EPS_0, MU_0
 from rfx.model.waveguide_modes import (
     WaveguidePortConfig,
@@ -83,12 +84,9 @@ def apply_waveguide_port_h(state, cfg: WaveguidePortConfig,
     mu_abs = component_h_materials(MaterialArrays(None, None, cfg.medium.mu_r), high_wall=(False, False, False))[0] * MU_0
     coeff = dt / (mu_abs * dx)
 
-    if cfg.direction.startswith("+"):
-        h_plane_index = cfg.x_index - 1
-        sign = -1.0
-    else:
-        h_plane_index = cfg.x_index
-        sign = +1.0
+    direction = Direction.parse(cfg.direction)
+    _, h_plane_index = direction.launch_planes(cfg.x_index)
+    sign = -float(direction.sign * direction.handedness)
 
     indexer_h = _plane_indexer(cfg, h_plane_index)
 
@@ -116,6 +114,9 @@ def apply_waveguide_port_e(state, cfg: WaveguidePortConfig,
 
     Same pattern as ``apply_tfsf_e`` in ``rfx/sources/tfsf.py``. Call AFTER
     ``update_e``, along with the paired ``apply_waveguide_port_h``.
+
+    The magnetic templates are stored for power along the positive axis, so
+    along y both corrections carry the handedness of the transverse order.
     """
     coeff = dt / (EPS_0 * cfg.medium.eps_r * dx)
 
@@ -129,12 +130,9 @@ def apply_waveguide_port_e(state, cfg: WaveguidePortConfig,
     safe_step = jnp.clip(jnp.asarray(step, dtype=jnp.int32), 0, table_size - 1)
     h_inc_scalar = cfg.src_amp * table[safe_step]
 
-    if cfg.direction.startswith("+"):
-        e_plane_index = cfg.x_index
-        sign = -1.0
-    else:
-        e_plane_index = cfg.x_index + 1
-        sign = -1.0
+    direction = Direction.parse(cfg.direction)
+    e_plane_index, _ = direction.launch_planes(cfg.x_index)
+    sign = -float(direction.handedness)
 
     indexer_e = _plane_indexer(cfg, e_plane_index)
 

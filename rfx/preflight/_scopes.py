@@ -83,6 +83,7 @@ CODE_SCOPE = {
     'sheet_cavity_spacing': 'object',
     'sheet_effective_size': 'object',
     'sheet_plane_realized': 'object',
+    'sheet_open_at_period': 'object',
     'sheet_size_unjudged': 'model',
     'volume_sheet_edge_mismatch': 'object',
     'sheet_slot_vacuum': 'object',

@@ -12,6 +12,7 @@ from rfx.grid import C0, Grid
 from rfx.measurement.farfield import _face_sample_offsets, compute_far_field
 from rfx.measurement.incident import measure_normal_incident_spectrum
 from rfx.rcs import RCSResult, ScatteringResponse
+from rfx.sources._tfsf_bounds import grid_pads
 from rfx.sources.tfsf import init_tfsf, is_oblique
 from rfx.stepping import run_uniform_loop as run
 
@@ -150,7 +151,8 @@ def compute_rcs(
     boundary : str
         Boundary condition type ("cpml" or "pec").
     cpml_layers : int
-        Number of CPML layers (must match grid.cpml_layers).
+        Grid allocation. Each injected axis uses its two realized pad depths.
+        The phase-reference path still requires matching symmetric depths.
     tfsf_margin : int
         Cells between CPML edge and TFSF boundary. A target that reaches
         out of the total field, where there is no incident wave, is refused.
@@ -319,6 +321,7 @@ def compute_rcs(
         dx=dx,
         dt=dt,
         cpml_layers=cpml_layers,
+        face_pads=grid_pads(grid),
         tfsf_margin=tfsf_margin,
         f0=f0,
         bandwidth=bandwidth,

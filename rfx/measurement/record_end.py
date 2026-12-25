@@ -481,9 +481,9 @@ def _declared_drives(sim, n_steps, grid, have_configs, drives, refuse, tfsf_angl
         import jax
         from rfx.floquet import floquet_port_source
         with jax.ensure_compile_time_eval():
-            center, spec = floquet_port_source(grid, pe, sim._freq_max, sim._domain, n_steps, dtype=resolve_coefficient_dtype(sim._precision))
+            _, spec = floquet_port_source(grid, pe, sim._freq_max, sim._domain, n_steps, dtype=resolve_coefficient_dtype(sim._precision))
             table = np.asarray(spec.waveform)
-        drives.append((name, table, _points_reach([np.asarray(center)])))
+        drives.append((name, table, _node_reach(grid, spec)))
     tf = next(iter(groups["_tfsf"]), None)
     if tf is not None:
         if is_tracer(tfsf_angle_deg):
@@ -538,6 +538,10 @@ def _node(grid, entry):
 
 
 def _node_reach(grid, src):
+    from rfx.model.floquet_source import FloquetSheet
+    if isinstance(src, FloquetSheet):
+        return _plane_reach(src.plane_axis, grid.node_of(src.plane_axis, src.normal_index))
+
     def reach(points):
         start = (_node(grid, src) if hasattr(src, "i")
                  else np.array([grid.node_of(axis, src[n]) for n, axis in enumerate("xyz")]))

@@ -137,7 +137,7 @@ outside is the structure's response alone.
 | `closed_box` | `False` | `True`: a finite box with six faces around the structure, for a single scatterer; `False`: two planes across the domain |
 | `f0`, `bandwidth`, `amplitude` | `freq_max/2`, 0.5, 1 | the pulse |
 | `waveform` | `"differentiated_gaussian"` at normal incidence, in a closed box and with `method="methodB"`; `"modulated_gaussian"` at an angle with `method="bloch"` | also `"continuous_wave"` (normal incidence) or a `CustomWaveform` (normal incidence, 3-D). An explicit `"differentiated_gaussian"` at an angle with `method="bloch"` is refused: that method carries one transverse wavenumber, which only a pulse around `f0` matches |
-| `margin` | 3 | cells between the injection planes and the absorber |
+| `margin` | 3 | physical cells from each realized pad edge to the inclusive total-field bound on that side |
 
 The injection planes must lie in vacuum. With `closed_box=False` the planes
 span the domain. On the uniform mesh the faces across the beam are solved as

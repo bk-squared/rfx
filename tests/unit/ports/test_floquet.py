@@ -841,7 +841,7 @@ def test_specular_mode_averages_plane_and_splits_waves():
     np.testing.assert_allclose(result["backward_amplitude"], [0.0, 3.0], atol=1e-6)
 
 
-def test_the_field_source_of_a_port_sets_its_own_edge_only():
+def test_the_field_source_of_a_port_sets_its_own_component_only():
     """On a tilted dielectric face the full tensor couples a current to Ey and Ez; the port drives a field."""
     from rfx import Sphere
     from tests._x64_compat import enable_x64

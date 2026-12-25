@@ -1416,6 +1416,36 @@ def _sheet_solved_spans(ctx, boxes):
     return out
 
 
+def _warn_sheet_open_at_period(_w, ctx, entry, root) -> None:
+    """A sheet without a drawn area has metal on both sides of a periodic seam and no metal across it.
+
+    A custom mask that reads the image of its first node row as outside leaves such a slot, one cell wide. A drawn Box
+    is judged by its size instead, anywhere in the period.
+    """
+    normal = int(entry.sheet.normal_axis)
+    nodes = np.asarray(entry.sheet.footprint, dtype=bool).any(axis=normal)
+    tangents = [a for a in range(3) if a != normal]
+    for position, a in enumerate(tangents):
+        if not ctx.periodic[a] or ctx.grid.shape[a] < 3:
+            continue
+        ends = np.take(nodes, 0, axis=position) & np.take(nodes, -1, axis=position)
+        metal = root.pec_edges[a] if root is not None and root.pec_edges is not None else None
+        own = np.asarray(entry.edges(ctx.periodic, ctx.grid.shape)[a] if metal is None else metal, dtype=bool)
+        seam = np.take(np.take(own, entry.sheet.plane, axis=normal), -1, axis=position)
+        missing = int(np.count_nonzero(ends & ~seam))
+        if not missing:
+            continue
+        name = "xyz"[a]
+        _w.warn(PreflightWarning(
+            f"{entry.label} '{entry.name}' is open at the end of the period along {name}: the sheet has metal in the first and "
+            f"the last node row, and {missing} E{name} edge(s) between them, across {name} = "
+            f"{_fmt_len(float(ctx.sim._domain[a]))}, are not metal. The solve has a slot one cell wide in every period. "
+            f"To close it, let the shape's mask include its points at {name} = {_fmt_len(float(ctx.sim._domain[a]))}, "
+            "or draw the sheet as a Box over the whole period. Ignore this if the slot is meant.",
+            **finding_subjects(ctx, objects=(entry,)), code="sheet_open_at_period", severity="warning",
+            loc=entry.label, source="_warn_sheet_open_at_period"))
+
+
 def _warn_sheet_effective_size(_w, ctx, boxes, *, include_impedance_sheets=True) -> None:
     """A PEC sheet, a PEC-like f0 sheet or a film of low sheet resistance is
     solved a fraction of a cell LONGER at each free in-plane end than the nodes
@@ -1432,7 +1462,9 @@ def _warn_sheet_effective_size(_w, ctx, boxes, *, include_impedance_sheets=True)
         replay_legacy_findings(_w, ctx, "sheet_effective_size")
         replay_legacy_findings(_w, ctx, "sheet_size_unjudged")
         replay_legacy_findings(_w, ctx, "volume_sheet_edge_mismatch")
+        replay_legacy_findings(_w, ctx, "sheet_open_at_period")
         return
+    from rfx._internal._axis_frame import line_coordinate
     from rfx.geometry.coverage import realized_sheet_size_metrics, sheet_area_finding
     from rfx.model.film_edges import film_size_entries
     from rfx.model.sheet_surroundings import SheetSurroundings
@@ -1452,6 +1484,8 @@ def _warn_sheet_effective_size(_w, ctx, boxes, *, include_impedance_sheets=True)
             continue
         metrics = realized_sheet_size_metrics(
             e.shape, e.sheet, ctx.grid, normal_axis=e.sheet.normal_axis, surroundings=around)
+        if metrics.declared_area is None:
+            _warn_sheet_open_at_period(_w, ctx, e, root)
         verdict = sheet_area_finding(metrics, ctx.sim._snap, _SHEET_EFFECTIVE_SIZE_TOL)
         if verdict is not None:
             code, level, detail = verdict
@@ -1468,10 +1502,8 @@ def _warn_sheet_effective_size(_w, ctx, boxes, *, include_impedance_sheets=True)
         if not metrics.axis_misses:
             continue
         _, ext, eff = metrics.axis_misses[0]
-        nodes = np.asarray(ctx.nodes[a], dtype=float)
-        if span.i1 == nodes.size:
-            nodes = np.append(nodes, float(ctx.sim._domain[a]))
-        covered = float(nodes[span.i1] - nodes[span.i0])
+        nodes, count, period = np.asarray(ctx.nodes[a], dtype=float), ctx.grid.shape[a], ctx.sim._domain[a]
+        covered = line_coordinate(nodes, span.i1, count, period) - line_coordinate(nodes, span.i0, count, period)
         eff = span.hi - span.lo
         rel = (eff - ext) / ext
         if legacy_mismatch(rel, _SHEET_EFFECTIVE_SIZE_TOL):
@@ -1553,15 +1585,19 @@ def _validate_cfg_off_lattice_design_edges(self, _w, ctx) -> None:
             n_axes += 1
             span = solved.get((id(e), a)) if e.kind == "sheet" else None
             if span is not None:
-                d_lo = min(max(float(lo[a]), 0.0), float(domain[a]))
-                d_hi = min(max(float(hi[a]), 0.0), float(domain[a]))
-                d_lo, d_hi = span.comparison_bounds(d_lo, d_hi, float(domain[a]))
+                d_lo, d_hi = span.comparison_bounds(lo[a], hi[a], domain[a])
                 res = max(abs(span.lo - d_lo), abs(span.hi - d_hi))
             else:
-                nodes = ctx.nodes[a]
+                nodes = np.asarray(ctx.nodes[a], dtype=float)
+                faces = float(lo[a]), float(hi[a])
+                if "xyz"[a] in (getattr(ctx.grid, "periodic_axes", "") or ""):
+                    if ext >= domain[a] * (1 - 1e-9):
+                        continue
+                    nodes = np.append(nodes[:ctx.grid.shape[a]], domain[a])
+                    faces = faces[0] % domain[a], faces[1] % domain[a]
                 res = max(
-                    float(np.min(np.abs(nodes - float(lo[a])))),
-                    float(np.min(np.abs(nodes - float(hi[a])))),
+                    float(np.min(np.abs(nodes - faces[0]))),
+                    float(np.min(np.abs(nodes - faces[1]))),
                 )
             rel = res / ext
             if rel > _OFF_LATTICE_EDGE_TOL:

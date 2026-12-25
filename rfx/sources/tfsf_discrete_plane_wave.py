@@ -19,6 +19,7 @@ import jax.numpy as jnp
 from jax import lax, tree_util
 
 from rfx.core.yee import EPS_0, MU_0, FDTDState, e_update_coeffs
+from rfx.sources._tfsf_bounds import axis_nodes, grid_pads
 
 if TYPE_CHECKING:
     from rfx.api import Simulation
@@ -202,7 +203,7 @@ def init_plane_wave(nx, dx, dt, *, ny, nz, cpml_layers=0, tfsf_margin=3,
                     f0=5e9, bandwidth=.5, amplitude=1., polarization="ez", direction="+x",
                     theta_deg=0., phi_deg=0., direction_tol_deg=.1, max_component=100,
                     waveform="differentiated_gaussian", n_steps=None, _zero_absorber=False,
-                    _absorber_nodes=None, dtype):
+                    _absorber_nodes=None, face_pads=None, dtype):
     """Bound every read by a clean margin and a matched graded lossy layer."""
     from rfx.sources.sources import CustomWaveform
     from rfx.sources.tfsf import AUX_N_MARGIN_1D, AUX_SRC_OFFSET_1D
@@ -216,7 +217,7 @@ def init_plane_wave(nx, dx, dt, *, ny, nz, cpml_layers=0, tfsf_margin=3,
     if norm != 1.:
         amplitude *= norm
     shape = (nx, ny, nz)
-    bounds = box_bounds(shape, cpml_layers, tfsf_margin)
+    bounds = box_bounds(shape, cpml_layers, tfsf_margin, face_pads=face_pads)
     projections = YEE_OFFSETS @ m
     fractions = projections % 1
     tables_e = _tables(shape, bounds, m, projections, dt, dx, False, dtype=dtype)
@@ -378,7 +379,7 @@ def tfsf_box_indices(sim) -> dict[str, tuple[int, int]]:
     if sim._tfsf is None:
         raise ValueError("No TFSF source registered")
     from rfx.sources.tfsf import tfsf_from_declaration, tfsf_injection_planes
-    grid = sim._build_grid()
+    grid = sim._build_realized_grid()
     cfg, _ = tfsf_from_declaration(sim._tfsf, grid, sim._freq_max, bounds_only=True, dtype=resolve_coefficient_dtype(sim._precision))
     return tfsf_injection_planes(cfg)
 
@@ -492,9 +493,9 @@ def tfsf_incidence(self) -> dict[str, object]:
                      entry.direction_tol_deg, entry.max_component)
 
 
-def box_bounds(shape, cpml_layers, margin):
-    lo = cpml_layers + margin
-    bounds = {a: (lo, n - lo - 1) for a, n in zip("xyz", shape)}
+def box_bounds(shape, cpml_layers, margin, *, face_pads=None):
+    bounds = {a: axis_nodes(a, n, margin, cpml_layers, face_pads)
+              for a, n in zip("xyz", shape)}
     if any(low <= 0 or low >= high or high >= n - 1
            for (low, high), n in zip(bounds.values(), shape)):
         raise ValueError(f"TFSF margin/cpml_layers are too large for the closed box: shape={shape}")
@@ -520,7 +521,7 @@ def validate_declaration(sim, theta, phi, tol, cap, pol, direction, angle, wavef
     cell = float(np.asarray(grid.cells("x"))[0])
     if any(not np.all(np.asarray(grid.cells(a)) == cell) for a in "xyz"):
         raise NotImplementedError("closed_box requires a cubic uniform grid (dx=dy=dz)")
-    cfg = box_bounds(grid.shape, grid.cpml_layers, margin)
+    cfg = box_bounds(grid.shape, grid.cpml_layers, margin, face_pads=grid_pads(grid))
     materials, debye, lorentz, pec, _, _, kerr = sim._assemble_materials(
         grid, pec_sheets=[], pec_wires=[])
     masks = [v for v in (pec, kerr) if v is not None]

@@ -346,6 +346,7 @@ def build_coaxial_tem_plane_source_specs(
         extractor.
     """
 
+    from rfx._internal._axis_frame import Direction
     from rfx._internal._uniform_specs import MagneticSourceSpec, SourceSpec
 
     axis, direction, _component, pin_center, _pin_tip, _gap_idx = (
@@ -357,23 +358,15 @@ def build_coaxial_tem_plane_source_specs(
             "default z-axis coaxial port (face='top'/'bottom')."
         )
 
-    forward_sign = float(direction)
-
     plane_index = (int(grid.position_to_index(pin_center)[2])
                    if plane_axial_index is None else int(plane_axial_index)) + int(
         reference_plane_axial_index_offset
     )
 
-    if forward_sign > 0:
-        h_plane_idx = plane_index - 1
-        e_plane_idx = plane_index
-        h_sign = -1.0
-        e_sign = -1.0
-    else:
-        h_plane_idx = plane_index
-        e_plane_idx = plane_index + 1
-        h_sign = +1.0
-        e_sign = -1.0
+    launch = Direction("xyz".index(axis), 1 if direction > 0 else -1)
+    e_plane_idx, h_plane_idx = launch.launch_planes(plane_index)
+    h_sign = -float(launch.sign)
+    e_sign = -1.0
 
     z_med = float(np.sqrt(MU_0 / (float(eps_r) * EPS_0)))
 

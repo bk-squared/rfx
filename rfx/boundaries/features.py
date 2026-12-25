@@ -7,6 +7,7 @@ Admission never changes mesh metrics.
 from __future__ import annotations
 
 from rfx.errors import RfxRefusal, RfxWarning
+from rfx._internal._axis_frame import Direction
 from rfx._warning_origin import user_stacklevel
 from rfx.model.graded_admission import host_cells
 
@@ -413,7 +414,7 @@ def waveguide_segment_cells(cfg, grid):
     import numpy as np
     from rfx.geometry.rasterize_grid import _axis_node_positions
     axis = "xyz".index(cfg.normal_axis)
-    h = cfg.x_index - 1 if cfg.direction.startswith("+") else cfg.x_index
+    _, h = Direction.parse(cfg.direction).launch_planes(cfg.x_index)
     endpoints = [h, cfg.x_index, cfg.ref_x]
     if cfg.segment_planes:
         nodes = np.asarray(_axis_node_positions(
@@ -485,7 +486,7 @@ def _refuse_waveguide_section_thin_elements(cfg, bounds, records, wall_masks, gr
     from rfx.model.waveguide_mesh import host_index
     nodes.extend(host_index(grid, cfg.normal_axis, p) for p in cfg.segment_planes)
     pec_nodes = (min(nodes), max(nodes) + 1)
-    behind = cfg.x_index - 1 if cfg.direction.startswith("+") else cfg.x_index + 1
+    behind = cfg.x_index - Direction.parse(cfg.direction).sign
     edges = {r.component: r.array for r in records
              if r.name.startswith("pec_edge_masks.") and r.array.ndim == 3}
     full_edges = tuple(edges[c] for c in "xyz") if len(edges) == 3 else ()

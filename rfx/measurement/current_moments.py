@@ -1122,9 +1122,10 @@ def refuse_current_the_monitor_cannot_see(sim, grid, monitor, *,
                           ("design_region", "a topology design region")):
             box = ov.get(key)
             if box is not None:
-                i0, i1, j0, j1, k0, k1 = (int(v) for v in box.bounds)
                 region = np.zeros(tuple(int(v) for v in grid.shape), bool)
-                region[i0:i1, j0:j1, k0:k1] = True
+                for bounds in getattr(box, "pieces", None) or (box.bounds,):
+                    i0, i1, j0, j1, k0, k1 = (int(v) for v in bounds)
+                    region[i0:i1, j0:j1, k0:k1] = True
                 check(_cells_to_edges(region, periodic, high_wall=high_wall), what)
 
     from rfx.sources.sources import _wire_port_cells, wire_port_from_entry

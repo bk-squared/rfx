@@ -51,6 +51,7 @@ import numpy as np
 
 from rfx.boundaries.cpml import CPMLParams, _cpml_profile
 from rfx.core.yee import EPS_0, MU_0, MaterialArrays, component_h_materials
+from rfx.sources._tfsf_bounds import axis_nodes
 
 
 AUX_N_CPML = 200
@@ -127,6 +128,7 @@ def init_tfsf_2d(
     *,
     nz: int | None = None,
     cpml_layers: int = 0,
+    face_pads=None,
     tfsf_margin: int = 3,
     f0: float = 5e9,
     bandwidth: float = 0.5,
@@ -175,7 +177,8 @@ def init_tfsf_2d(
         mode = "TEz"
 
 
-    x_lo, x_hi = slab_bounds(nx, cpml_layers + tfsf_margin, far_wall)
+    inner = axis_nodes("x", nx, tfsf_margin, cpml_layers, face_pads)
+    x_lo, x_hi = slab_bounds(nx, inner, far_wall)
 
     if mode == "TMz":
         n2y = ny
@@ -254,7 +257,7 @@ def init_tfsf_2d(
         b_cpml=jnp.asarray(b_prof, dtype=jnp.float32),
         c_cpml=jnp.asarray(c_prof, dtype=jnp.float32),
         kappa_cpml=jnp.asarray(kappa_prof, dtype=jnp.float32),
-        grid_pad=cpml_layers,
+        grid_pad=inner[0] - tfsf_margin,
         angle_deg=float(theta_deg),
         dx_1d=float(dx),
         mode=mode,

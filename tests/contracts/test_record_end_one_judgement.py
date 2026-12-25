@@ -594,9 +594,7 @@ def _expected(kind, sim, grid, call):
             probed += [None if o is None else o + _transit(reach, dt) for o in whole]
     if kind == "floquet":
         (entry,) = sim._floquet_ports
-        center = np.asarray(sim._domain, dtype=float) / 2
-        center["xyz".index(entry.axis)] = entry.position
-        reach = max(np.linalg.norm(center - p) for p in probes)
+        reach = max(abs(p["xyz".index(entry.axis)] - entry.position) for p in probes)
         probed = [o + _transit(reach, dt) for o in whole]
     for cfg in kw.get("waveguide_ports") or ():
         off = _off(cfg.e_inc_table, edge=True)

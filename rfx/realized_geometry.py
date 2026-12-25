@@ -27,6 +27,8 @@ class AxisGeometry:
     None at an end that is not free: how far past its last node that edge is solved, and whether
     the edge rule, an estimate by it or the fixed 0.35 cell was used.
     ``declared_bounds_m`` and ``face_residual_m`` retain the original drawing.
+    On a periodic axis ``bounds_m`` lies in the period of the drawing, and ``node_range`` and ``cell_range`` run on past
+    the last stored index where the entity crosses the seam: take an index modulo the number of stored nodes.
     """
 
     axis: str

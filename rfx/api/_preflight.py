@@ -421,9 +421,8 @@ class _PreflightMixin:
             audits (:meth:`_validate_cfg_record_vs_far_boundary`,
             :meth:`_validate_cfg_port_index_mirror_covariance` and
             :meth:`_validate_cfg_layout_from_band_low_edge`), which report
-            advisory and informational findings on a perfectly valid routing —
-            a healthy two-port guide always carries at least the known
-            E-plane-offset note. Those audits are evaluated at
+            advisory and informational findings on a perfectly valid routing.
+            Those audits are evaluated at
             ``compute_waveguide_s_matrix``'s own default ``num_periods``
             (:data:`WAVEGUIDE_DEFAULT_NUM_PERIODS`); the record-length message
             names the ``num_periods`` that clears the threshold, which does not

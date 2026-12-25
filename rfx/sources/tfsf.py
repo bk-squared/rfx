@@ -43,6 +43,7 @@ import numpy as np
 
 from rfx.boundaries.cpml import CPMLParams, _cpml_profile
 from rfx.core.yee import EPS_0, MU_0, MaterialArrays, component_h_materials
+from rfx.sources._tfsf_bounds import axis_nodes, grid_pads
 from rfx.sources.sources import CustomWaveform
 
 
@@ -135,14 +136,14 @@ def declared_far_wall(entry, grid) -> str:
     return face if face in walls else ""
 
 
-def slab_bounds(nx, offset, far_wall) -> tuple[int, int]:
-    """Inclusive total-field node bounds of an open slab along x."""
-    lo = 0 if far_wall == "x_lo" else offset
-    hi = nx - 1 if far_wall == "x_hi" else nx - offset - 1
+def slab_bounds(nx, inner, far_wall) -> tuple[int, int]:
+    """Inclusive total-field node bounds of an open slab along x: ``inner``, or the wall that ends the slab."""
+    lo = 0 if far_wall == "x_lo" else inner[0]
+    hi = nx - 1 if far_wall == "x_hi" else inner[1]
     if (far_wall != "x_lo" and lo <= 0) or (far_wall != "x_hi" and hi >= nx - 1) or lo >= hi:
         raise ValueError(
             "TFSF margin/cpml_layers are too large for the grid: "
-            f"nx={nx}, slab bounds {lo} to {hi} with an offset of {offset} cells")
+            f"nx={nx}, slab bounds {lo} to {hi}")
     return lo, hi
 
 
@@ -301,6 +302,7 @@ def init_tfsf(
     direction_tol_deg: float = 0.1, max_component: int = 100,
     x_cells=None,
     far_wall: str = "",
+    face_pads=None,
     dtype,
 ) -> tuple:
     """Initialize TFSF source.
@@ -314,7 +316,9 @@ def init_tfsf(
     dx, dt : float
         Cell size and timestep.
     cpml_layers : int
-        Number of 3D CPML layers (TFSF box is inset from these).
+        Symmetric pad count for dimension-only calls.
+    face_pads : dict or None
+        Realized depths by face when building from a grid.
     tfsf_margin : int
         Extra cells between CPML edge and TFSF boundary.
     f0, bandwidth, amplitude : float
@@ -394,6 +398,7 @@ def init_tfsf(
         if ny is None or nz is None:
             raise ValueError("closed_box=True requires ny and nz")
         return init_plane_wave(nx, dx, dt, ny=ny, nz=nz, cpml_layers=cpml_layers,
+            face_pads=face_pads,
             tfsf_margin=tfsf_margin, f0=f0, bandwidth=bandwidth, amplitude=amplitude,
             polarization=polarization, direction=direction, theta_deg=theta_deg,
             phi_deg=phi_deg, direction_tol_deg=direction_tol_deg,
@@ -427,6 +432,7 @@ def init_tfsf(
             nx, ny, dx, dt,
             nz=nz,
             cpml_layers=cpml_layers,
+            face_pads=face_pads,
             tfsf_margin=tfsf_margin,
             f0=f0,
             bandwidth=bandwidth,
@@ -444,6 +450,7 @@ def init_tfsf(
             nx, ny, dx, dt,
             nz=nz,
             cpml_layers=cpml_layers,
+            face_pads=face_pads,
             tfsf_margin=tfsf_margin,
             f0=f0,
             bandwidth=bandwidth,
@@ -477,7 +484,8 @@ def init_tfsf(
 
     dx_1d = dx
 
-    x_lo, x_hi = slab_bounds(nx, cpml_layers + tfsf_margin, far_wall)
+    inner = axis_nodes("x", nx, tfsf_margin, cpml_layers, face_pads)
+    x_lo, x_hi = slab_bounds(nx, inner, far_wall)
     n_cpml_1d = AUX_N_CPML_1D if aux_n_cpml is None else int(aux_n_cpml)
     n_tfsf = x_hi - x_lo + 2
     n_margin = AUX_N_MARGIN_1D
@@ -557,7 +565,7 @@ def init_tfsf(
         angle_deg=float(angle_deg),
         cos_theta=cos_theta,
         sin_theta=sin_theta,
-        grid_pad=cpml_layers,
+        grid_pad=inner[0] - tfsf_margin,
         transverse_axis=transverse_axis,
         dx_1d=float(dx_1d),
         magnetic_lo=magnetic_lo,
@@ -628,13 +636,14 @@ def tfsf_from_declaration(entry, grid, freq_max, *, n_steps=None, line_steps=Non
     """
     if n_steps is not None:
         validate_custom_tfsf_waveform(entry.waveform, grid.dt, n_steps)
+    pads = grid_pads(grid)
     if bounds_only and entry.closed_box:
         from rfx.sources.tfsf_discrete_plane_wave import box_bounds
-        return box_bounds(grid.shape, grid.cpml_layers, entry.margin), None
+        return box_bounds(grid.shape, grid.cpml_layers, entry.margin, face_pads=pads), None
     refuse_graded_propagation_axis(entry, grid)
     pair = init_tfsf(
         grid.nx, float(grid.cells("x")[0]), grid.dt, cpml_layers=grid.cpml_layers,
-        tfsf_margin=entry.margin,
+        tfsf_margin=entry.margin, face_pads=pads,
         f0=entry.f0 if entry.f0 is not None else freq_max / 2,
         bandwidth=entry.bandwidth, amplitude=entry.amplitude,
         polarization=entry.polarization, direction=entry.direction,

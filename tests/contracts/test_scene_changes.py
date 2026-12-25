@@ -76,11 +76,11 @@ def graded_scene():
     return sim
 
 
-def guide_scene(domain=(.040, .016, .008), direction="+x"):
+def guide_scene(domain=(.040, .016, .008), direction="+x", position=.010):
     """One TE10 port in an empty guide along x."""
     sim = Simulation(freq_max=17e9, domain=domain, dx=1e-3, cpml_layers=8,
                      boundary=BoundarySpec(x="cpml", y="pec", z="pec"))
-    sim.add_waveguide_port(.010, direction=direction, mode=(1, 0), mode_type="TE", f0=14e9, bandwidth=.4,
+    sim.add_waveguide_port(position, direction=direction, mode=(1, 0), mode_type="TE", f0=14e9, bandwidth=.4,
                            freqs=np.array([13e9, 15e9]))
     sim.add_probe((.024, .006, .003), "ez")
     return sim
@@ -95,6 +95,18 @@ def plane_wave_scene(slab=True):
         sim.add(Box((.013, 0, 0), (.017, .002, .004)), material="slab")
     sim.add_tfsf_source(f0=8e9, bandwidth=.8, polarization="ez", direction="+x", margin=3)
     sim.add_probe((.010, .001, .002), "ez")
+    return sim
+
+
+def floquet_scene():
+    """A Floquet port along z over a periodic cell with a dielectric block off centre."""
+    sim = Simulation(freq_max=15e9, domain=(.008, .006, .020), dx=1e-3, cpml_layers=8,
+                     boundary=BoundarySpec(x="periodic", y="periodic", z="cpml"))
+    sim.add_material("block", eps_r=4.)
+    sim.add(Box((.001, .001, .010), (.004, .003, .013)), material="block")
+    sim.add_floquet_port(.005, axis="z", f0=8e9, bandwidth=.8)
+    sim.add_probe((.005, .004, .008), "ex")
+    sim.add_probe((.002, .004, .015), "hy")
     return sim
 
 
@@ -270,6 +282,12 @@ def test_a_plane_wave_scene_reads_the_same(change):
     assert_same(run_pair(plane_wave_scene(), change, n_steps=300))
 
 
+@pytest.mark.parametrize("change", named([turn("zxy"), turn("xzy"), mirror("x"), mirror("y"), mirror("z"),
+                                         shift("x", 5), shift("y", -4)]))
+def test_a_floquet_port_scene_reads_the_same(change):
+    assert_same(run_pair(floquet_scene(), change, n_steps=300))
+
+
 @pytest.mark.parametrize("change", named([turn("yzx"), turn("xzy"), mirror("z")]))
 def test_lumped_port_reflection_maps_back(change):
     found = assert_same(run_pair(box_scene(port=True), change, n_steps=300, compute_s_params=True,
@@ -294,16 +312,32 @@ def test_a_changed_box_moves_the_record():
                  "record.e", at_least=1e-2)
 
 
-@pytest.mark.xfail(strict=True, raises=AssertionError,
-                   reason="#3716: a waveguide port along y launches with the opposite sign to x and z")
-def test_a_guide_along_y_reads_as_along_x():
-    assert_same(run_pair(guide_scene(), turn("yxz"), n_steps=300, compute_s_params=False))
+@pytest.mark.parametrize("change", named([*TURNS, *MIRRORS]))
+@pytest.mark.parametrize("direction", ["+x", "-x"])
+def test_a_waveguide_port_launches_the_same_in_every_direction(direction, change):
+    sim = guide_scene(direction=direction, position=.020)
+    sim.add_probe((.012, .006, .003), "ez")
+    assert_same(run_pair(sim, change, n_steps=300, compute_s_params=False))
 
 
-@pytest.mark.xfail(strict=True, raises=AssertionError,
-                   reason="#3725: a waveguide port towards -x sends part of its wave backwards")
-def test_a_port_towards_minus_x_reads_as_towards_plus_x():
-    assert_same(run_pair(guide_scene(), mirror("x"), n_steps=300, compute_s_params=False))
+@pytest.mark.parametrize("change", named([turn("yxz"), turn("zxy"), mirror("x")]))
+def test_a_waveguide_s_matrix_maps_back(change):
+    sim = guide_scene()
+    sim.add_waveguide_port(.032, direction="-x", mode=(1, 0), mode_type="TE", f0=14e9, bandwidth=.4,
+                           freqs=np.array([13e9, 15e9]))
+    sim.add_material("block", eps_r=3.)
+    sim.add(Box((.018, .004, 0), (.022, .012, .008)), material="block")
+    pair = run_pair(sim, change, run=lambda s: s.compute_waveguide_s_matrix(n_steps=600, normalize=False))
+    assert "s_params" in assert_same(pair)
+
+
+@pytest.mark.parametrize("change", named([mirror("z"), mirror("x")]))
+def test_a_coaxial_port_launches_the_same_from_both_faces(change):
+    sim = Simulation(freq_max=18e9, domain=(.012, .012, .042), dx=1e-3 / 3, cpml_layers=8)
+    sim.add_coaxial_port((.006, .006, .006), face="top", pin_length=2e-3)
+    for z in (.003, .012):
+        sim.add_probe((.0075, .006, z), "ex")
+    assert "s_params" in assert_same(run_pair(sim, change, n_steps=400, s_param_freqs=np.array([8e9, 16e9])))
 
 
 def test_a_wall_at_the_far_end_reflects_a_plane_wave():

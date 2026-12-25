@@ -177,7 +177,7 @@ def _report_domain_axes(
 
 
 def _report_entity_axes(
-    area_sheet, boxlike, domain, geometry, hi, item, lo, sheet_fp, table_rows,
+    area_sheet, boxlike, domain, geometry, hi, item, lo, sheet_fp, table_rows, periodic,
 ):
     axes = []
     clipped_axes = []
@@ -185,7 +185,8 @@ def _report_entity_axes(
         r_lo, r_hi = comparison.bounds_m
         d_lo, d_hi = float(lo[a]), float(hi[a])
         dom_hi = float(domain[a]) if a < len(domain) else 0.0
-        if dom_hi > 0 and (d_lo < -1e-12 or d_hi > dom_hi + 1e-12):
+        moved = _axis_names()[a] in periodic and d_hi - d_lo < dom_hi * (1 - 1e-9)
+        if dom_hi > 0 and not moved and (d_lo < -1e-12 or d_hi > dom_hi + 1e-12):
             clipped_axes.append(_axis_names()[a])
             d_lo, d_hi = max(d_lo, 0.0), min(d_hi, dom_hi)
         cell_m = comparison.cell_size_m
@@ -693,7 +694,8 @@ def fidelity_report(sim, print_report: bool = True):
                        "domain so the absorber stays empty"))
 
         item = _report_entity_axes(
-            area_sheet, boxlike, domain, geometry, hi, item, lo, sheet_fp, table_rows)
+            area_sheet, boxlike, domain, geometry, hi, item, lo, sheet_fp, table_rows,
+            getattr(grid, "periodic_axes", "") or "")
 
         if kind_src == "geometry" and i in refused:
             item["realization"] = "REFUSED by the lattice ownership contract (docs/public/model/conductors.mdx)"

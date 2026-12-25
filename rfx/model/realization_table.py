@@ -114,8 +114,8 @@ class PreparedRealization:
     record: object
 
 
-def _axis(axis, declared, realized, cell, judged=None):
-    """``judged`` replaces the drawing where an end joins other metal: that end has no position of its own."""
+def _axis(axis, declared, realized, cell, compared=None):
+    compared = declared if compared is None else compared
     span = float(realized[1] - realized[0])
     drawn = None if declared is None else float(declared[1] - declared[0])
     miss = None if drawn is None else span - drawn
@@ -123,7 +123,7 @@ def _axis(axis, declared, realized, cell, judged=None):
         axis, declared, realized, drawn, span, cell,
         None if miss is None else miss / cell,
         None if not drawn or miss is None else 100 * miss / drawn,
-        None if declared is None else (sum(realized) - sum(judged or declared)) / (2 * cell))
+        None if compared is None else (sum(realized) - sum(compared)) / (2 * cell))
 
 
 def realization_table(prepared) -> RealizationTable:

@@ -7,6 +7,7 @@ this module evaluates that footprint and introduces no volume-edge model.
 import numpy as np
 
 from rfx.geometry.coverage import box_axis_sheet_nodes
+from rfx._internal._axis_frame import line_coordinate
 from rfx.mesh_edges import edge_offsets_text, solved_sheet_span
 from rfx.model.sheet_surroundings import SheetSurroundings
 from rfx.preflight._common import profile_boundary_cell, report_tracer_error
@@ -76,13 +77,20 @@ def clearance_span(grid, nodes, axis, lo, hi, centre, domain_hi, *, offset_at=No
         return lo, hi, ""
     if offset_at is None:
         return span.lo, span.hi, ""
-    line = np.asarray(nodes, dtype=float)
+    line, count = np.asarray(nodes, dtype=float), len(footprint)
+    periodic = axis in getattr(grid, "periodic_axes", "")
+
+    def position(index):
+        return line_coordinate(line, index, count, domain_hi) if periodic else float(line[index])
+
     solved = [span.lo, span.hi]
     used: list = [None, None]
     for end, (node, side, free) in enumerate(((span.i0, -1, span.free_lo), (span.i1, 1, span.free_hi))):
-        if free and 0 <= node + side < len(line):
+        if free and (periodic or 0 <= node + side < len(line)):
             offset = used[end] = offset_at(node, side, span.i1 - span.i0)
-            solved[end] = float(line[node] + offset.cells * (line[node + side] - line[node]))
+            at = position(node)
+            image = round((solved[end] - at) / domain_hi) * domain_hi if periodic else 0.
+            solved[end] = image + at + offset.cells * (position(node + side) - at)
     return solved[0], solved[1], edge_offsets_text(*used)
 
 

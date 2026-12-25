@@ -420,6 +420,15 @@ physical plane layout, so the fixture's ground sits 200 cells up (20 mm) instead
 of 25: the MSL port geometry advisory reads ground 20 mm and trace 20.3 mm, the
 mesh-resolution rows report the taller realized solids, and one of them is gone.
 The advisories' sources and the other cases are unchanged.
+
+SNAPSHOT CHANGE, 2026-12-26 (#3575, #3637). A sheet end that is joined to other metal, a port or a wall is no edge of the
+sheet, so its place adds no centroid shift and no off-lattice residual. guards_msl_sheet_probe: the strip's x shift goes
+from +0.13 cell to 0. wire_port_dead_cell_nu: the strip's x shift goes from -0.24 cell to 0 and its off-lattice row for x
+(0.52 %) goes away. Both strips keep their warnings, which come from the free edges in y (+0.31 and +0.28 cell).
+
+SNAPSHOT CHANGE, 2026-12-26. A waveguide port that launches towards the negative axis has its electric sheet on the
+declared node, so waveguide_setup_thru and waveguide_layout_near_cutoff lose the note
+``port_index_mirror_known_e_plane_offset`` and nothing else.
 """
 
 from __future__ import annotations

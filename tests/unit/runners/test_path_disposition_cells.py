@@ -226,7 +226,7 @@ def _floquet_cell(scan_theta):
                           **({}))
         if on or scan_theta:
             sim.add_floquet_port(4e-3, axis="z", f0=5e9, scan_theta=scan_theta if on else 0.0)
-        sim.add_probe(mm(3, 3, 14), "ez")
+        sim.add_probe(mm(3, 3, 14), "ex")
         if lane == "run_subgridded" and not ref:
             sim.add_refinement(z_range=(0.0, 3e-3), ratio=2, validation="research")
         return sim

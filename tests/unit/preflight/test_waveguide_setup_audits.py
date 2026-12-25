@@ -189,45 +189,35 @@ def test_unreadable_launch_direction_is_skipped_with_a_note():
 def _runner_plane_sums(grid, cfgs):
     """The four index sums, from the runner's own plane arithmetic.
 
-    ``apply_waveguide_port_e`` puts the ``-`` port's E correction at
-    ``x_index + 1`` and ``apply_waveguide_port_h`` puts the ``+`` port's H
+    ``apply_waveguide_port_e`` puts the E correction of either port at
+    ``x_index`` and ``apply_waveguide_port_h`` puts the ``+`` port's H
     correction at ``x_index - 1``; ``ref_x`` / ``probe_x`` come off the config
     already signed by direction.
     """
     plus = next(c for c in cfgs if str(c.direction).startswith("+"))
     minus = next(c for c in cfgs if str(c.direction).startswith("-"))
     return {
-        "source E plane": int(plus.x_index) + (int(minus.x_index) + 1),
+        "source E plane": int(plus.x_index) + int(minus.x_index),
         "source H plane": (int(plus.x_index) - 1) + int(minus.x_index),
         "reference probe plane": int(plus.ref_x) + int(minus.ref_x),
         "measurement probe plane": int(plus.probe_x) + int(minus.probe_x),
     }
 
 
-def test_mirror_audit_reports_only_the_known_e_plane_offset():
+def test_mirror_audit_is_silent_on_a_mirrored_pair():
     """A dual node at (j+0.5)*d mirrors to j' = n_axis - 2 - j."""
     sim, grid, cfgs, n_steps = _built()
     n_axis = int(grid.shape[0])
     sums = _runner_plane_sums(grid, cfgs)
 
-    assert sums["source E plane"] == n_axis
+    assert sums["source E plane"] == n_axis - 1
     assert sums["source H plane"] == n_axis - 2
     assert sums["reference probe plane"] == n_axis - 1
     assert sums["measurement probe plane"] == n_axis - 1
 
     msgs = _collect(sim, "_validate_cfg_port_index_mirror_covariance",
                     freqs=F.FREQS, grid=grid, cfgs=cfgs, n_steps=n_steps)
-    codes = _codes(msgs)
-    assert "port_index_mirror_asymmetry" not in codes, [str(m) for m in msgs]
-    info = [m for m in msgs
-            if m.code == "port_index_mirror_known_e_plane_offset"]
-    assert len(info) == 1
-    assert info[0].severity == "info"
-    text = str(info[0])
-    assert "source E plane" in text
-    assert f"sum = {n_axis} on n_axis = {n_axis}" in text
-    assert f"covariant sum for a primal plane is {n_axis - 1}" in text
-    assert "x_index + 1" in text
+    assert msgs == [], [str(m) for m in msgs]
 
 
 def test_one_port_moved_one_cell_fires_the_asymmetry_warning():
@@ -288,11 +278,9 @@ def test_preflight_sparameters_waveguide_carries_the_audits():
     report = sim.preflight_sparameters(calculator="waveguide")
     codes = [i.code for i in report]
     assert "record_shorter_than_far_boundary_round_trip" in codes
-    assert "port_index_mirror_known_e_plane_offset" in codes
     assert report.ok and not report.errors
     assert len(report.errors) + len(report.warnings) + len(report.infos) == len(report)
-    assert [i.code for i in report.infos] == [
-        "port_index_mirror_known_e_plane_offset"]
+    assert not report.infos
     assert all(i.code == "record_shorter_than_far_boundary_round_trip"
                for i in report.warnings)
     grid = sim._build_grid()
@@ -306,14 +294,13 @@ def test_preflight_sparameters_waveguide_carries_the_audits():
 def test_strict_does_not_raise_on_a_healthy_two_port_guide():
     """The falsifier for the review's HIGH finding.
 
-    Every healthy two-port guide carries the informational E-plane note, so a
-    strict gate keyed on emptiness would raise on every correct waveguide
-    setup. This one has advisories and an info note and no error.
+    A strict gate keyed on emptiness would raise on a correct waveguide
+    setup that carries an advisory. This one has advisories and no error.
     """
     sim = F.build_simulation("thru", F.DX_LADDER[0])
     report = sim.preflight_sparameters(calculator="waveguide", strict=True)
     assert not report.errors
-    assert report.warnings and report.infos
+    assert report.warnings
     assert report.ok
 
 
@@ -329,8 +316,6 @@ def test_strict_raises_when_an_error_severity_finding_is_present():
     text = str(excinfo.value)
     assert "error-severity issue(s)" in text
     assert "record ends BEFORE the far-boundary round trip" in text
-    assert "advisory/informational finding(s)" in text
-    assert "port_index_mirror_known_e_plane_offset" not in text
 
 
 

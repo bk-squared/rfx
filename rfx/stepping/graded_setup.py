@@ -10,6 +10,7 @@ import jax.numpy as jnp
 
 from rfx.measurement.accumulators import plane_carry, flux_carry
 from rfx._internal import _realized
+from rfx._internal._axis_frame import Direction
 from rfx.boundaries.axes import resolve_cpml_axes
 from rfx.core.drives import drive_layout
 from rfx.core.jax_utils import is_tracer
@@ -76,9 +77,7 @@ def _waveguide_port_axis_metrics(grid, cfg):
     grid with ``make_nonuniform_grid`` and neither happens.
     """
     axis = cfg.direction[-1].lower()
-    forward = cfg.direction.startswith("+")
-    h_plane = cfg.x_index - 1 if forward else cfg.x_index
-    e_plane = cfg.x_index if forward else cfg.x_index + 1
+    e_plane, h_plane = Direction.parse(cfg.direction).launch_planes(cfg.x_index)
 
     n = int((grid.nx, grid.ny, grid.nz)[("x", "y", "z").index(axis)])
     h_plane = max(0, min(int(h_plane), n - 1))

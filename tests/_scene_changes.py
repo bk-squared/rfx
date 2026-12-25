@@ -641,8 +641,8 @@ class _MovedDocument:
         self._point(entry, where)
 
     def _floquet_ports(self, entry, where):
-        _known(entry, {"name", "polarization", "n_modes", "freqs", "n_freqs", "f0", "bandwidth", "amplitude"},
-               {"position", "axis", "scan_theta", "scan_phi"}, where)
+        _known(entry, {"name", "polarization", "n_modes", "freqs", "n_freqs", "f0", "bandwidth"},
+               {"position", "axis", "scan_theta", "scan_phi", "amplitude"}, where)
         motion, normal = self.motion, AXES.index(entry["axis"])
         if entry["scan_theta"] != 0:
             raise Unmapped(f"{where}.scan_theta: only a broadside port is mapped")
@@ -652,8 +652,7 @@ class _MovedDocument:
             raise Unmapped(f"{where}.polarization: a port on {motion.axis(entry['axis'])} launches "
                            f"{launched[motion.axis(entry['axis'])]}, not the turned "
                            f"{motion.component(launched[entry['axis']])}")
-        if (motion.moved and motion.moved[0] != normal) or motion.flipped not in (None, normal):
-            raise Unmapped(f"{where}: the port drives one edge at the cell centre, and no entry can move it")
+        entry["amplitude"] *= motion.sign(launched[entry["axis"]])
         entry["position"] = self._x(normal, entry["position"], f"{where}.position")
         entry["axis"] = motion.axis(entry["axis"])
 

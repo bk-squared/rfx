@@ -18,8 +18,7 @@ def tfsf_corner_paths(cfg, grid, *, inset=0):
     if hasattr(cfg, "source_p"):
         paths = (indices @ np.asarray(cfg.m) - cfg.source_p) * cfg.dx_1d / np.linalg.norm(cfg.m)
     elif hasattr(cfg, "d_aux"):
-        origin = np.asarray([grid.node_of(a, 0) for a in "xy"])
-        paths = (corners[:, :2] - origin) @ np.asarray([cfg.cos_theta, cfg.sin_theta])
+        paths = cfg.launch_distance(indices[:, 0], indices[:, 1], float(grid.cells("x")[0]))
     elif hasattr(cfg, "i0_x"):
         paths = (cfg.direction_sign * (cfg.i0_x + indices[:, 0] - cfg.x_lo - cfg.src_x)
                  * cfg.dx_1d / cfg.cos_theta)

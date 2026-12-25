@@ -236,15 +236,15 @@ class FloquetPort:
 
 
 def floquet_port_source(grid, entry, freq_max, domain, n_steps, *, dtype):
-    """The soft source a Floquet port declaration drives: ``(center, SourceSpec)``.
+    """The field source a Floquet port declaration drives: ``(center, FloquetSheet)``.
 
-    A GaussianPulse at the centre of the port plane, on the first (TE) or
+    A GaussianPulse on every edge of the port plane, on the first (TE) or
     second (TM) tangential E component. The uniform run() and forward()
     runners inject it; the source-end collector reads its table.
     """
     from rfx.model.source_coefficients import uniform_source_table
     from rfx._internal._grid_metric import field_index
-    from rfx._internal._uniform_specs import FieldSourceSpec
+    from rfx.model.floquet_source import FloquetSheet
     from rfx.sources.sources import GaussianPulse
 
     f0 = entry.f0 if entry.f0 is not None else freq_max / 2
@@ -257,8 +257,7 @@ def floquet_port_source(grid, entry, freq_max, domain, n_steps, *, dtype):
         component = {"z": "ey", "x": "ez", "y": "ez"}[entry.axis]
     cell = field_index(grid, tuple(center), component)
     table = uniform_source_table(grid, cell, component, waveform, n_steps, None, dtype=dtype)
-    return tuple(center), FieldSourceSpec(i=cell[0], j=cell[1], k=cell[2],
-                                          component=component, waveform=table)
+    return tuple(center), FloquetSheet(cell[0], cell[1], cell[2], component, table, "xyz".index(entry.axis))
 
 
 FLOQUET_TAIL_REASON = (

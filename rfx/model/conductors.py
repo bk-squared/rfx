@@ -70,6 +70,7 @@ def _f0_solved_bounds(spec, mask, axis, nodes, sizes, periodic):
     interior cell to the drawn face. A single row carries the entire interval.
     On a periodic axis, keep the two faces in the same image as the drawing.
     """
+    from rfx._internal._axis_frame import circular_run
     from rfx.mesh_edges import SolvedSheetSpan
 
     n = len(sizes)
@@ -88,9 +89,8 @@ def _f0_solved_bounds(spec, mask, axis, nodes, sizes, periodic):
         elif rows.size == n:
             return SolvedSheetSpan(0, n, float(nodes[0]), float(nodes[0]) + period, False, False)
         else:
-            gaps = np.flatnonzero(np.diff(rows) > 1)
-            if gaps.size == 1 and i0 == 0 and i1 == n - 1:
-                i0, i1 = int(rows[gaps[0] + 1]), int(rows[gaps[0]]) + n
+            run = circular_run(rows, n)
+            i0, i1 = int(run[0]), int(run[-1])
     lo, hi = float(nodes[i0]), float(nodes[i1 % n])
     if i1 >= n:
         hi += period
@@ -127,6 +127,7 @@ def conductor_width_axes(root, sim, mask, *, kind, sheet, node_based,
 
     A wire component mask indexes edge starts and its solved span includes the edge end nodes.
     """
+    from rfx._internal._axis_frame import circular_run, line_coordinate
     from rfx.mesh_edges import solved_sheet_span, sheet_continuation_masks
     from rfx.model.sheet_surroundings import SheetSurroundings
     if sheet is None and f0_spec is not None and f0_uses_solved_span(f0_spec):
@@ -149,9 +150,18 @@ def conductor_width_axes(root, sim, mask, *, kind, sheet, node_based,
     for a in range(3):
         periodic = 'xyz'[a] in getattr(root.grid, 'periodic_axes', '')
         i0, i1 = ranges[a]
+        count, period = root.grid.shape[a], float(sim._domain[a]) if periodic else 0.
+        if periodic and kind not in ('sheet', 'wire') and i0 == 0 and i1 == count - 1:
+            covered = source.any(axis=tuple(b for b in range(3) if b != a))
+            run = circular_run(np.flatnonzero(np.asarray(covered)), count)
+            i0, i1 = int(run[0]), int(run[-1])
         cell_range = None if kind in ('sheet', 'wire') or node_based else (i0, i1 + 1)
-        lo = float(nodes[a][i0])
-        hi = float(nodes[a][i1 if cell_range is None else i1 + 1])
+        last = i1 if cell_range is None else i1 + 1
+        lo, hi = float(nodes[a][i0]), float(nodes[a][last]) if last <= count else line_coordinate(
+            nodes[a], last, count, period)
+        if periodic and kind != 'wire' and bounds is not None and bounds[1][a] - bounds[0][a] < period * (1 - 1e-9):
+            image = round((0.5 * float(bounds[0][a] + bounds[1][a]) - 0.5 * (lo + hi)) / period) * period
+            lo, hi = lo + image, hi + image
         if kind == 'wire' and np.any(wire_edges[a]):
             last_edge = int(np.where(wire_edges[a])[a].max())
             hi = float(nodes[a][max(i1, last_edge + 1)])
@@ -362,7 +372,8 @@ def realized_conductors(sim, grid, *, nonuniform=False, assembly=None,
         from rfx.model.pad_fill import check_pad_fill
         check_pad_fill(sim, grid, geometry_masks,
                        record=pad_fill_findings if mode == "audit" else None)
-    periodic = tuple(sim._periodic_flags() if periodic is None else periodic)
+    from rfx.boundaries.tfsf import run_periodic_flags
+    periodic = tuple(run_periodic_flags(sim) if periodic is None else periodic)
     cells = assembly[3]
     edges = None
     if cells is not None or pec_sheets or pec_wires:

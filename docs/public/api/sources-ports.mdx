@@ -54,7 +54,13 @@ sim.add_polarized_source((0.010, 0.020, 0.015), polarization="slant45",
 | `add_source` | `add_source(position, component="ez", *, waveform=None, amplitude_kind=None)` | soft source on one E component at one grid edge; no load, so it suits resonance work (`find_resonances`) |
 | `add_polarized_source` | `add_polarized_source(position, *, polarization="ez", waveform=None, amplitude_kind=None)` | `"ex"`, `"ey"`, `"ez"`, `"slant45"`, `"rhcp"` (or `"circular"`), `"lhcp"`, or an `(Ex, Ey)` tuple of weights. Each component gets the waveform times its weight; a complex weight needs a `ModulatedGaussian` or a `CWSource` |
 | `add_tfsf_source` | `add_tfsf_source(*, f0=None, bandwidth=0.5, amplitude=1.0, margin=3, polarization="ez", direction="+x", angle_deg=0.0, waveform=None, method="bloch", closed_box=False, theta_deg=0.0, phi_deg=0.0, direction_tol_deg=0.1, max_component=100)` | plane wave travelling along x, for scattering, with CPML along x. Runs in a 3-D or a 2-D simulation (`Simulation(mode="2d_tmz")` or `"2d_tez"`); a closed box and a `CustomWaveform` need 3-D. `angle_deg` tilts the two-plane wave (`closed_box=False`) away from x, toward +y for `"ez"` and toward +z for `"ey"` (toward −y or −z with `direction="-x"`); `theta_deg` and `phi_deg` give a closed box's direction |
-| `add_floquet_port` | see the [generated reference](/rfx/api/generated/) | experimental; no documented S-parameter API. In `run()` and `forward()` it drives one edge of its plane (see [Known limitations](/rfx/support/known-limitations/)) |
+| `add_floquet_port` | see the [generated reference](/rfx/api/generated/) | experimental TE field excitation at normal incidence on a uniform mesh; no documented S-parameter API |
+
+`add_floquet_port` in `run()` and `forward()` adds the same Gaussian field to
+every edge of one tangential component on the port's plane, so it launches a
+uniform wave along its axis in both directions. `amplitude` is the field added
+to each edge. Both axes along the plane are periodic. A plane that touches
+metal, a PEC wall or the absorber is refused, and so is a scan angle.
 
 **`amplitude_kind`.** The default is `"current"`: the waveform amplitude is
 a current moment I in A·m, injected as the current density I/dV over the
@@ -412,9 +418,7 @@ For waveguides it also audits the setup:
   `record_far_boundary_band_below_cutoff` means the lowest frequency is below
   the port's cutoff, so the check could not be made.
 - `port_index_mirror_asymmetry`: an opposite-facing port pair is not placed
-  symmetrically. A healthy two-port guide always shows the informational
-  `port_index_mirror_known_e_plane_offset` note, so a non-empty report is not a
-  failure.
+  symmetrically.
 - `layout_measured_from_band_low_edge` (information): the band's lowest bin is
   less than 6 % above the port's cutoff, where the guide wavelength changes
   fast with frequency. Size the distance to the far wall and the absorber from

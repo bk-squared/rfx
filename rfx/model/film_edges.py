@@ -17,6 +17,7 @@ from typing import NamedTuple
 
 import numpy as np
 
+from rfx._internal._axis_frame import circular_run, line_coordinate
 from rfx.core.jax_utils import is_tracer
 from rfx.geometry.csg import Box
 from rfx.mesh_edges import CHECKED_FILM_OHMS, EdgeOffset, SolvedSheetSpan
@@ -50,8 +51,10 @@ def _is_film(conductor):
 
 
 def _node_range(cells, count, periodic):
-    """First and last node of one run of covered cells, or None."""
+    """First and last node of one run of covered cells, or None. A run over a periodic seam ends past ``count``."""
     index = np.flatnonzero(cells)
+    if periodic:
+        index = circular_run(index, count)
     if not index.size or index[-1] - index[0] + 1 != index.size:
         return None
     last = int(index[-1]) + 1
@@ -83,10 +86,13 @@ def solved_area_fits(shape, grid, mask, normal, tolerance):
         if ends is None:
             return False
         if periodic[a]:
-            line = np.append(line, line[0] + float(grid.domain[a]))
-        lo = max(float(shape.corner_lo[a]), float(line[0]))
-        hi = min(float(shape.corner_hi[a]), float(line[-1]))
-        size = float(line[ends[1]] - line[ends[0]])
+            period = float(grid.domain[a])
+            lo, hi = 0., min(float(shape.corner_hi[a]) - float(shape.corner_lo[a]), period)
+            size = line_coordinate(line, ends[1], len(line), period) - line_coordinate(line, ends[0], len(line), period)
+        else:
+            lo = max(float(shape.corner_lo[a]), float(line[0]))
+            hi = min(float(shape.corner_hi[a]), float(line[-1]))
+            size = float(line[ends[1]] - line[ends[0]])
         solved = size
         rows = np.ones(grid.shape[3 - a - normal], dtype=bool)
         for node, side in zip(ends, (-1, 1)):
@@ -122,9 +128,7 @@ def _film_spec(ctx, conductor, mask, name):
         ends = _node_range(cells, len(line), periodic)
         if ends is None:
             return None
-        if periodic:
-            line = np.append(line, line[0] + float(grid.domain[a]))
-        lo[a], hi[a] = float(line[ends[0]]), float(line[ends[1]])
+        lo[a], hi[a] = (line_coordinate(line, end, len(line), float(grid.domain[a])) for end in ends)
     lo[normal] = hi[normal] = float(ctx.nodes[normal][int(plane)])
     spec = sheet_spec_from_shape(Box((lo[0], lo[1], lo[2]), (hi[0], hi[1], hi[2])), ctx.coords, ctx.cell_sizes,
                                  normal_axis=normal, name=name, lane=ctx.lane or "", grid=grid)
@@ -143,10 +147,13 @@ def _span(ctx, spec, conductor, axis, union, volume_edges, fed, around):
 
 def _covered(span, nodes, domain_hi, reason):
     """The same ends without an offset: the film's covered size."""
-    line = np.append(np.asarray(nodes, dtype=float), float(domain_hi))
+    line, period = np.asarray(nodes, dtype=float), float(domain_hi)
+    image = round((0.5 * (span.lo + span.hi) - 0.5 * sum(
+        line_coordinate(line, i, len(line), period) for i in (span.i0, span.i1))) / period) * period
     none = EdgeOffset(0.0, "covered", reason)
     return SolvedSheetSpan(
-        span.i0, span.i1, float(line[span.i0]), float(line[span.i1]), span.free_lo, span.free_hi,
+        span.i0, span.i1, image + line_coordinate(line, span.i0, len(line), period),
+        image + line_coordinate(line, span.i1, len(line), period), span.free_lo, span.free_hi,
         none if span.free_lo else None, none if span.free_hi else None)
 
 
@@ -204,7 +211,7 @@ def film_sheets(ctx) -> tuple:
             reason = (NOT_CHECKED if ohms > CHECKED_FILM_OHMS * (1 + 1e-9) else
                       "" if across is not None and across.free_lo and across.free_hi else CURRENT_ALONG)
             result[a] = (span if not reason else
-                         _covered(span, ctx.nodes[a], ctx.sim._domain[a], reason))
+                         _covered(span, ctx.nodes[a][:ctx.grid.shape[a]], ctx.sim._domain[a], reason))
         sheet = RealizedSheet(**{f.name: getattr(spec, f.name) for f in fields(spec)},
                               entity_id=f"thin_conductor[{i}]", solved_spans=tuple(result))
         out.append(FilmSheet(i, sheet, ohms))

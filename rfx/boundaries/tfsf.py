@@ -145,8 +145,31 @@ def _without_duplicated_end_edge(name, host, axis, index):
     return host
 
 
-def invariant(value, axis, shape, *, periodic=(False, False, False)):
-    """Exact equality over each full spatial array, pads included.
+def _graded_volume_slices(grid, axes, records):
+    """Discard only outside volume centres at resolved transverse walls."""
+    from rfx.geometry.rasterize_grid import unpadded_high_walls
+    kinds = {face.name: face.kind for face in records}
+    return tuple(
+        slice(None, grid.shape[i] - 1) if wall and axis in axes and grid.shape[i] > 1
+        and kinds[f"{axis}_hi"] in (Kind.PEC, Kind.PMC) else slice(None)
+        for i, (axis, wall) in enumerate(zip("xyz", unpadded_high_walls(grid)))
+    )
+
+
+def _volume_operand(name):
+    """Raw material views before the wall-aware means on the graded lane."""
+    if not name.startswith("update.materials."):
+        return False
+    raw = name.removeprefix("update.materials.").removeprefix("components.cells_view.")
+    if raw in ("eps_r", "sigma", "mu_r"):
+        return True
+    family, _, component = raw.rpartition(".")
+    return (family in ("components.upml_eps", "components.upml_sigma")
+            and component in ("0", "1", "2"))
+
+
+def invariant(value, axis, shape, *, periodic=(False, False, False), volume=None):
+    """Exact equality on the active span of each spatial array, pads included.
 
     Unknown traced inputs return None; Addendum 5c(5) preserves their legacy
     operator and reports that invariance was not judged.
@@ -174,6 +197,8 @@ def invariant(value, axis, shape, *, periodic=(False, False, False)):
         except (TimeoutError,): raise
         except Exception as exc:  # noqa: BLE001
             return False, f"{name} ({type(exc).__name__}: invariance unavailable)"
+        if volume is not None and _volume_operand(name):
+            host = host[(Ellipsis,) + volume]
         host = _without_duplicated_end_edge(name, host, axis, index)
         first = np.take(host, [0], axis=index)
         if not np.array_equal(host, np.broadcast_to(first, host.shape)):
@@ -249,10 +274,13 @@ def replacement_axes(cfg, grid, *, requirements=(), records=None, nonuniform=Fal
 def check_arrays(cfg, grid, values, *, localized=(), requirements=(), records=None,
                  active_axes=None, nonuniform=False):
     from rfx.sources.tfsf import is_oblique
+    if records is None:
+        records = grid_face_depths(grid)
     axes = replacement_axes(cfg, grid, requirements=requirements, records=records,
                             nonuniform=nonuniform)
     if active_axes is not None:
         axes = tuple(axis for axis in axes if axis in active_axes)
+    volume = _graded_volume_slices(grid, axes, records) if nonuniform and axes else None
     for axis in axes:
         if isinstance(values, dict):
             for name in ("design_box", "design_occupancy"):
@@ -268,7 +296,7 @@ def check_arrays(cfg, grid, values, *, localized=(), requirements=(), records=No
         for name, updates in localized:
             if updates is not None and len(updates):
                 _refuse(axis, name, cfg=cfg, grid=grid, nonuniform=nonuniform)
-        okay, feature = invariant(values, "xyz".index(axis), grid.shape,
+        okay, feature = invariant(values, "xyz".index(axis), grid.shape, volume=volume,
                                   periodic=tuple(a in getattr(grid, "periodic_axes", "") for a in "xyz"))
         if okay is None:
             operator = "existing graded" if nonuniform else "legacy periodic"

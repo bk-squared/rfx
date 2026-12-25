@@ -953,16 +953,6 @@ match then read 0.007 and 0.001. `extract_coaxial_plane_vi_from_dft` has the sam
 argument. Call the first function with the same field planes instead, with `current_sign=-1` for a port on the top
 face: without it S11 comes out as 1/S11. The coaxial port calculators are not affected.
 
-### A Floquet port in `run()` or `forward()` drives one edge of its plane.
-
-Tracker: #3686
-
-`add_floquet_port` should launch a wave that is uniform over the periodic cell. In time stepping it drives one edge in
-the middle of the plane. In an empty cell of 12 mm two receivers 3 mm apart, at the same distance from the plane, read
-0.259 and 0.052 V/m. For a uniform wave along the axis of the port, declare the two other axes `"periodic"` and put
-one `add_source` on every grid node of the plane, but none at the upper end of a periodic axis: that node is the one
-at 0 again and would be driven twice. Both receivers then read the same.
-
 ### `compute_coaxial_line_reflection` with `feed_impedance` alone also changes the matched load at the far end.
 
 Tracker: #3721
@@ -1239,25 +1229,6 @@ Tracker: none — accepted limitation (warns at default: tests/unit/autodiff/tes
 (b) Provisional, on one wider-clearance fixture and one 50.8 µm mesh: placing both first V/I probes at 12h or 16h keeps C within 0.3% of one at all 81 frequencies from 20 to 40 GHz.
 (c) For current calculations, set n_probe_offset so the first V/I plane is at least 12 substrate heights from each feed, and check |S11|²+|S21|² against one on a lossless line; this first-column check does not establish full-network passivity.
 
-### A waveguide port with `direction="-x"`, `"-y"` or `"-z"`, or a coaxial port on the top face, sends part of its wave backwards.
-
-Tracker: #3725
-
-In an empty TE10 guide at 7 GHz with cells of 2 mm the backward part is 10 % of the wanted wave, and the wanted wave
-is 6 degrees late. Both halve on cells of 1 mm. A coaxial port on the top face is 2 to 6 degrees off against the
-bottom face at 8 to 16 GHz on cells of 1/3 mm. Absolute fields change: a field map behind the port, or two ports
-driven together. S-parameters hardly do: no entry moved by more than 0.0002 in an empty guide and in one with a slab.
-For absolute fields, mirror the whole model with its sources so that the driven port launches towards the positive
-axis (`face="bottom"` for a coaxial port). Two ports that face each other cannot both do that: refine the cells there.
-
-### A waveguide port with `direction="+y"` or `"-y"` launches the opposite sign to one along x or z.
-
-Tracker: #3716
-
-S-parameters are right. A field map, a time record or the sum of coherent ports on different axes is not. Where such
-fields are combined, change the sign of the `amplitude` of the port along y, and remove that change once the defect is
-fixed.
-
 ### `normalize="flux"` counts a loss in front of a waveguide port's power probe as reflection.
 
 Tracker: #3734
@@ -1284,13 +1255,6 @@ phase of an S11 that is as small as the port's own reflection is not that of the
 the empty guide with `False` on a uniform mesh to see that level; it was 0.003 to 0.004 on 1 mm cells and about 0.001
 on 0.5 mm.
 
-### A waveguide port with `direction="-x"`, `"-y"` or `"-z"` refuses `reference_plane` and `probe_plane` in the right order.
-
-Tracker: #3715
-
-The check compares coordinates and not the direction of the wave, so it also accepts the wrong order there. Give only
-`reference_plane`.
-
 ### `overlap_modal_amplitude` does not separate forward and backward waves, and its sign is reversed in a guide along y.
 
 Tracker: #3735
@@ -1301,17 +1265,7 @@ forward reads as almost equal forward and backward amplitudes. In a guide along 
 of rfx uses the split. Take S from `compute_waveguide_s_matrix`, or the waves from
 `extract_waveguide_port_waves(result.waveguide_ports["name"])` after `run()`. It returns two spectra at the port's
 `freqs`: the wave that enters at the port, then the wave that leaves through it. For a port with direction `"-x"`,
-`"-y"` or `"-z"` the entering wave travels backward along the axis. A port along y launches its wave with the opposite
-sign (#3716); correct that before you add waves of ports on different axes.
-
-### The minor components of `scattering_response(...).incident_vector` can be one node off in phase.
-
-Tracker: #3723
-
-With a closed-box plane wave at a general angle, a component that the launch weights with zero, such as Ex for s
-polarization, keeps the phase of its staggered position. In the example of the tracker it is 0.08 % of the main
-component, and the main component and the radar cross-section are right. Do not use the small components for the drive
-of a receiver.
+`"-y"` or `"-z"` the entering wave travels backward along the axis.
 
 ### Weak waveguide reflections depend on the DFT summation order
 
@@ -1601,16 +1555,15 @@ What to do: do not read a `settling_db` difference between versions or hosts as 
 `settling_witness["error_per_bin"]` beside it, or compare at a longer record. For a gradient at a weakly coupled resonance, pass
 `identification_probes`.
 
-### The `radiated_flux_box` stop ends too early or not at all in three kinds of model.
+### The `radiated_flux_box` stop ends too early in two kinds of model.
 
-Tracker: #3692, #3693, #3694
+Tracker: #3692, #3694
 
 `run(until_decay=..., radiated_flux_box=...)` stops when the power through the box has fallen to the given share of
-its peak. That share is wrong in three cases:
+its peak. That share is wrong in two cases:
 
 - On a graded mesh every cell face counts alike, whatever its area. With cells of 0.5, 1 and 2 mm on the three axes, a
   run that asked for 1e-4 stopped at 1.6e-4.
-- In a 2-D model the share is NaN, so the run goes on to `decay_max_steps`.
 - With `precision="mixed"` a strong field can overflow the sum. The share then reads 0 and the run stops at once: a
   periodic sheet of 9 by 9 cells stopped at step 410, one of 8 by 8 cells at step 720.
 
@@ -1750,31 +1703,6 @@ mesh's cells the probe record equals the uniform mesh's within 2×10⁻⁶ of it
 request, solved as declared or refused: periodic faces run on both meshes, on the graded one with y and z both periodic; CPML or the wall pair that suits
 the polarization runs on the graded mesh, and on the uniform mesh only on an axis it does not wrap (Method B's y). One transverse operator for both meshes is planned after 2.0.
 
-### The open oblique plane wave (`add_tfsf_source(method="methodB")`) is not uniform at negative angles.
-
-Tracker: #3699
-
-At -30 degrees the incident amplitude varies by 15 dB across the wave front in an empty domain, at +30 degrees by
-0.001 dB. The auxiliary line of the source starts too late for a negative angle. `compute_rcs` with a negative
-`theta_inc` uses the same source. Use the positive angle and mirror the model instead.
-
-### A plane-wave source moves inwards when `cpml_layers` is larger than the layers of its faces.
-
-Tracker: #3705
-
-With explicit `lo_thickness` and `hi_thickness`, `cpml_layers` is only a budget, but the planes of the source are
-placed with it: with 8 layers on each face and `cpml_layers=24` they stand 19 mm from the ends instead of 3 mm on 1 mm
-cells. A body outside them is not lit, and a probe outside them reads the scattered field only. Set `cpml_layers` to
-the number of layers on the two faces along the wave. If these differ, no value fits both: read the planes from
-`sim.tfsf_box_indices()`, where `sim.freeze_mesh().node_of("x", i)` gives the position of node `i`.
-
-### A graded-mesh plane wave refuses a slab that ends exactly on the walls beside it.
-
-Tracker: #3706
-
-A slab that fills the whole cross-section is refused when it is drawn up to the high walls, because the check also
-reads the row of cells outside them. Draw it at least one cell past both high walls.
-
 ### Sampling an oblique reflection along x
 
 The incident phase fit needs at least two distinct locations and a nonzero
@@ -1803,17 +1731,6 @@ Tracker: #3739
 It divides the whole far field by the incident plane wave. With an `add_source` in the same run the result depends on
 the strength of the plane wave: an empty box read -51.9 dBsm, and -57.9 dBsm with twice the plane wave, where the
 plane wave alone gives -157. Run the plane wave alone for a cross-section.
-
-### A design region that ends at the end of a period loses one layer of cells.
-
-Tracker: #3778
-
-This holds for `optimize`, `topology_optimize` and `progressive_optimize` when the upper corner of the region lies on
-the end of a periodic axis. The layer at index 0 keeps the background material, and there is no message. Place the
-design so that its upper corner lies at least one cell before the end of the period, and move the source, the probe
-and the rest of the structure with it. Then check the shape of `eps_design` or `density`: along each axis it must be
-the length of the region over the cell, plus one (8 mm on 2 mm cells gives 5, not 4). A region that covers the whole
-period is not affected.
 
 ### In single precision `topology_optimize` loses a small conductivity beside a large one, and small densities.
 

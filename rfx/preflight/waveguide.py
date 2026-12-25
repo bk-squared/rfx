@@ -54,6 +54,7 @@ the path, and a pure code-motion leg touches one fewer file.
 
 from __future__ import annotations
 
+from rfx._internal._axis_frame import Direction
 from rfx.preflight._subjects import finding_subjects
 
 from rfx.errors import AccuracyWarning
@@ -1517,19 +1518,14 @@ def _validate_cfg_port_index_mirror_covariance(
 ) -> None:
     """Mirror covariance of every plane index an opposite-direction port pair uses.
 
-    The static audit that found the shipped E-plane offset without running
-    FDTD. Two ports facing each other on one axis are mirror images when
+    Two ports facing each other on one axis are mirror images when
     each plane's two indices sum to the covariant value for that plane's
     lattice — ``n_axis - 1`` on the primal (E-node) lattice and
     ``n_axis - 2`` on the dual (H) lattice, since a dual node at
     ``(j+0.5)*d`` mirrors to ``j' = n_axis - 2 - j``.
 
-    ``apply_waveguide_port_e`` puts the ``-`` port's E correction at
-    ``x_index + 1`` (``rfx/sources/waveguide_port.py``), a KNOWN shipped
-    constant, so the E-plane sum of a mirror-symmetric layout is
-    ``n_axis`` rather than ``n_axis - 1``. That is reported as information
-    with the offset divided out; anything left over after dividing it out
-    is the setup's own asymmetry and is reported as a warning.
+    The source planes come from ``Direction.launch_planes``, as the time step takes them. A pair that misses a sum is
+    not placed symmetrically and is reported as a warning.
     ``ref_x`` and ``probe_x`` of a built port config are absolute grid indices, already signed by the port's direction.
     """
     built = None
@@ -1569,47 +1565,27 @@ def _validate_cfg_port_index_mirror_covariance(
         for ip in plus:
             for im in minus:
                 cp, cm = cfgs[ip], cfgs[im]
+                (e_plus, h_plus), (e_minus, h_minus) = (
+                    Direction.parse(c.direction).launch_planes(int(c.x_index)) for c in (cp, cm))
                 planes = [
-                    ("source E plane", "primal", primal_target,
-                     int(cp.x_index), int(cm.x_index) + 1, 1),
-                    ("source H plane", "dual", dual_target,
-                     int(cp.x_index) - 1, int(cm.x_index), 0),
+                    ("source E plane", "primal", primal_target, e_plus, e_minus),
+                    ("source H plane", "dual", dual_target, h_plus, h_minus),
                     ("reference probe plane", "primal", primal_target,
-                     int(cp.ref_x), int(cm.ref_x), 0),
+                     int(cp.ref_x), int(cm.ref_x)),
                     ("measurement probe plane", "primal", primal_target,
-                     int(cp.probe_x), int(cm.probe_x), 0),
+                     int(cp.probe_x), int(cm.probe_x)),
                 ]
                 loc = f"waveguide_port[{ip}]/waveguide_port[{im}] on {axis}"
-                for (name, lattice, target, i_plus, i_minus, shipped) in planes:
+                for (name, lattice, target, i_plus, i_minus) in planes:
                     total = i_plus + i_minus
-                    if total - shipped == target:
-                        if shipped:
-                            _w.warn(PreflightWarning(
-                                f"waveguide port index mirror audit, {name} "
-                                f"({axis}-axis): i(+) = {i_plus}, "
-                                f"i(-) = {i_minus}, sum = {total} on "
-                                f"n_axis = {n_axis}; the covariant sum for a "
-                                f"{lattice} plane is {target}. The "
-                                f"+{shipped} difference is the KNOWN shipped "
-                                f"offset — apply_waveguide_port_e places the "
-                                f"'-' port's E correction at x_index + 1 — "
-                                f"not an asymmetry in this setup. Reported "
-                                f"as information.",
-                                code="port_index_mirror_known_e_plane_offset",
-                                severity="info",
-                                loc=loc,
-                                source="_validate_cfg_port_index_mirror_covariance",
-                            ), stacklevel=3)
+                    if total == target:
                         continue
                     _w.warn(PreflightWarning(
                         f"waveguide port index mirror audit, {name} "
                         f"({axis}-axis): i(+) = {i_plus}, i(-) = {i_minus}, "
                         f"sum = {total}, but the covariant sum is "
-                        f"{target + shipped} on n_axis = {n_axis} "
-                        f"({lattice} lattice"
-                        + (f", including the known +{shipped} shipped "
-                           f"E-plane offset" if shipped else "")
-                        + "). The two ports are not mirror images on "
+                        f"{target} on n_axis = {n_axis} "
+                        f"({lattice} lattice). The two ports are not mirror images on "
                         "this plane; check x_position, ref_offset / "
                         "probe_offset and reference_plane.",
                         code="port_index_mirror_asymmetry",

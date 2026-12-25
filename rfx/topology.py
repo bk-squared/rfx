@@ -467,19 +467,11 @@ def topology_optimize(
 
     grid = sim._build_grid()
     from rfx._internal._periodic import interval_indices
-    lo_idx, hi_idx = map(list, interval_indices(grid, design_region.corner_lo, design_region.corner_hi))
-
-    pads_lo = (grid.pad_x_lo, grid.pad_y_lo, grid.pad_z_lo)
-    pads_hi = (grid.pad_x_hi, grid.pad_y_hi, grid.pad_z_hi)
-    dims = (grid.nx, grid.ny, grid.nz)
-    for d in range(3):
-        lo_idx[d] = max(lo_idx[d], pads_lo[d])
-        hi_idx[d] = min(hi_idx[d], dims[d] - 1 - pads_hi[d])
-    lo_idx = tuple(lo_idx)
-    hi_idx = tuple(hi_idx)
-
-    design_shape = tuple(hi_idx[d] - lo_idx[d] + 1 for d in range(3))
-    if any(s <= 0 for s in design_shape):
+    from rfx._internal._axis_frame import box_index, box_pieces, solved_nodes
+    lo_idx, hi_idx = interval_indices(grid, design_region.corner_lo, design_region.corner_hi)
+    region_nodes = solved_nodes(grid, lo_idx, hi_idx)
+    design_shape = tuple(map(len, region_nodes))
+    if not all(design_shape):
         raise ValueError(
             f"Design region is empty after clamping to interior "
             f"(lo_idx={lo_idx}, hi_idx={hi_idx}). Ensure the design "
@@ -490,23 +482,23 @@ def topology_optimize(
     filter_radius_cells = None if filt_r is None else filt_r / grid.dx
     if filter_radius_cells is not None and filter_radius_cells >= 0.5:
         from rfx.model.design_transfer import material_shape
-        design_shape = material_shape(grid, lo_idx, design_shape)
-        hi_idx = [start + count - 1 for start, count in zip(lo_idx, design_shape)]
+        design_shape = material_shape(grid, [r.start for r in region_nodes], design_shape)
+        region_nodes = tuple(r[:count] for r, count in zip(region_nodes, design_shape))
         if init_density is not None and jnp.shape(init_density) != design_shape:
             raise ValueError(
                 f"init_density must match the filtered design shape {design_shape}, "
                 f"got {jnp.shape(init_density)}. Supply one value per material cell."
             )
 
-    design_region_cells = SimpleNamespace(bounds=(
-        lo_idx[0], hi_idx[0] + 1, lo_idx[1], hi_idx[1] + 1,
-        lo_idx[2], hi_idx[2] + 1))
+    region_bounds = box_pieces(region_nodes, grid.shape)
+    design_region_cells = SimpleNamespace(pieces=region_bounds)
     from rfx.current_moments import monitor_for_simulation
     monitor_for_simulation(sim, grid, sim._periodic_flags(),
                            overrides={"design_region": design_region_cells})
 
     from rfx.model.thin_conductors import refuse_design_films
-    refuse_design_films(sim, grid, tuple(v for a, b in zip(lo_idx, hi_idx) for v in (a, b + 1)))
+    for bounds in region_bounds:
+        refuse_design_films(sim, grid, bounds)
 
     beta_schedule = _projection_schedule(design_region.beta_projection, beta_schedule)
     applied_beta = jnp.asarray(_get_beta(0, beta_schedule), dtype=dtype)
@@ -535,7 +527,7 @@ def topology_optimize(
     base_materials, debye_spec, lorentz_spec, base_pec_mask, *_ = sim._assemble_materials(
         grid, pec_sheets=_topo_pec_sheets, pec_wires=_topo_pec_wires)
     from rfx.geometry._pole_keying import spec_without_cells
-    window = tuple(slice(lo, hi + 1) for lo, hi in zip(lo_idx, hi_idx))
+    window = box_index(region_nodes, grid.shape)
     base_mu_r = base_materials.mu_r.at[window].set(region_mu_r)
     debye_spec, lorentz_spec = (spec_without_cells(spec, window) for spec in (debye_spec, lorentz_spec))
 

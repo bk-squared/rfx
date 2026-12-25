@@ -5,11 +5,10 @@ import jax.numpy as jnp
 
 def flux_box_bounds(grid, box):
     """Resolve closed normal planes and half-open tangential cell windows."""
+    from rfx._internal._axis_frame import AxisExtent
     from rfx._internal._periodic import interval_indices
     lo, hi = interval_indices(grid, *box)
-    return (min(lo[0], hi[0]), max(lo[0], hi[0]),
-            min(lo[1], hi[1]), max(lo[1], hi[1]),
-            min(lo[2], hi[2]), max(lo[2], hi[2]))
+    return tuple(v for a in range(3) for v in AxisExtent.of(grid, a).cells(lo[a], hi[a]))
 
 
 def radiated_power(state, bounds, shape) -> float:

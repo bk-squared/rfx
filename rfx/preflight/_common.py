@@ -420,8 +420,7 @@ class PreflightIssue(str):
     ``"warning"`` for advisories, and ``"info"`` for a finding that is a
     RECORD rather than a problem — a known, shipped constant of the
     implementation that a reader of the report should see but that nobody is
-    being asked to fix (the waveguide E-plane offset,
-    ``port_index_mirror_known_e_plane_offset``, is the first of these).
+    being asked to fix (``layout_measured_from_band_low_edge`` is one).
     Only ``"error"`` gates: :attr:`PreflightReport.ok`,
     :meth:`PreflightReport.raise_for_failure` and
     ``preflight(strict=True)``'s sibling ``preflight_sparameters(strict=True)``

@@ -38,10 +38,10 @@ class Site:
 SITES = {
     'waveguide_graded': Site('rfx/sparams/waveguide.py', 'compute_waveguide_s_matrix', 1,
         'compute_waveguide_s_matrix (graded)',
-        'rfx/preflight/waveguide.py:1601,1379: info audits delivered through the live sink'),
+        'rfx/preflight/waveguide.py:_validate_cfg_layout_from_band_low_edge: info audit delivered through the live sink'),
     'waveguide_uniform': Site('rfx/sparams/waveguide.py', 'compute_waveguide_s_matrix', 1,
         'compute_waveguide_s_matrix (uniform)',
-        'rfx/preflight/waveguide.py:1601,1379: info audits delivered through the live sink'),
+        'rfx/preflight/waveguide.py:_validate_cfg_layout_from_band_low_edge: info audit delivered through the live sink'),
     'gate': Site('rfx/preflight/_impl.py', 'run_preflight_gate', 1, 'run',
         'rfx/preflight/_impl.py:303: issues.warnings excludes info'),
     'junction': Site('rfx/measurement/sparam_advisories.py', '_warn_junction_probe_clearance', 1,
@@ -70,9 +70,8 @@ SITES = {
 }
 WAVEGUIDE_ROWS = ('waveguide_uniform', 'waveguide_graded')
 INFO_CODES = {
-    'mirror': ('port_index_mirror_known_e_plane_offset',),
-    'near_cutoff': ('port_index_mirror_known_e_plane_offset',
-                    'layout_measured_from_band_low_edge', 'layout_measured_from_band_low_edge'),
+    'mirror': (),
+    'near_cutoff': ('layout_measured_from_band_low_edge', 'layout_measured_from_band_low_edge'),
 }
 
 
