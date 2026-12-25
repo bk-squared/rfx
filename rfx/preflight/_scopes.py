@@ -25,6 +25,7 @@ CODE_SCOPE = {
     'dielectric_at_absorber_seam': 'object',
     'dispersive_pole_at_absorber_face': 'object',
     'f0_sheet_backed_gap': 'object',
+    'film_edge_loss': 'object',
     'floating_port': 'object',
     'floquet_nonuniform': 'model',
     'flux_region_clamped': 'object',

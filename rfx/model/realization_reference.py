@@ -160,6 +160,9 @@ def nominal_record(sim, conductors, lane, *, compact):
         try:
             root = realized_conductors(reference, grid, nonuniform=True)
             root = preview_port_stages(reference, root)
+            if reference._coaxial_ports:
+                from .realization_report import preview_coax_port
+                root = preview_coax_port(reference, root, lane)
         except RfxRefusal:
             return None
         from rfx.model.realization_integrals import quantities

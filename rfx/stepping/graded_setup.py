@@ -308,6 +308,7 @@ def _build_nu_scan(
     pec_occupancy=None,
     pinned_sheet_layout=None,
     sources: list | None = None,
+    mag_sources: list | None = None,
     probes: list | None = None,
     wire_ports: list | None = None,
     s_param_freqs=None,
@@ -429,6 +430,8 @@ def _build_nu_scan(
         from rfx.materials.thin_conductor import sheet_update_coeffs
         sheet_coeffs = sheet_update_coeffs(
             sheet_impedance.sigma_sheet, materials, dt)
+        from rfx.stepping.conductors import sheet_step_masks
+        sheet_impedance = sheet_step_masks(sheet_impedance)
 
     _terminal_preparation = active_terminal_preparation()
     if _terminal_preparation is not None:
@@ -599,6 +602,11 @@ def _build_nu_scan(
         "sheet_coeffs": sheet_coeffs if use_sheet_impedance else None,
         "design_box_coeffs": design_box_coeffs,
     }
+    if mag_sources:
+        mag_meta = [(s.i, s.j, s.k, s.component) for s in mag_sources]
+        invariants["mag_drives"] = drive_layout(mag_meta, src_waveforms.dtype)
+        waves = jnp.stack([s.waveform for s in mag_sources], axis=-1)
+        src_waveforms = jnp.concatenate((src_waveforms, waves), axis=-1)
     if use_waveguide_ports:
         from rfx.measurement.waveguide_records import compile_waveguide_table
         with jax.ensure_compile_time_eval():
@@ -614,6 +622,10 @@ def _build_nu_scan(
                 flux_monitors=flux_monitors, allow_flux_tail=True)
             tables = plan_tables(measurement, n_probes=len(prb_meta),
                                  port_specs=graded_specs(wire_ports), dtype=state.ex.dtype)
+        if tables["coax_table"].n_channels:
+            from rfx.measurement.coax_port import init_coax_records
+            init_coax_records(carry_init, measurement, n_steps)
+            invariants.update(coax_table=tables["coax_table"], coax_freqs=tables["coax_freqs"])
         invariants["probe_table"] = tables["probe_table"]
         if wire_ports:
             invariants["port_table"] = tables["port_table"]
@@ -667,7 +679,9 @@ def _build_nu_scan(
         _accumulate_cm=_accumulate_cm if use_current_moments else None,
         emit_time_series=emit_time_series,
     )
-    step: Any = make_graded_step(ctx)
+    step: Any = make_graded_step(ctx, magnetic_count=len(mag_sources or ()))
+    if 'coax_table' in invariants:
+        step.coax_plan = measurement
     if plan_owners is not None:
         step.port_owners = plan_owners
 

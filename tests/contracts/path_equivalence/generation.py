@@ -88,6 +88,7 @@ def generate(builders):
 PR_CHOICES = {
     "_boundary": "_boundary:cpml:run_uniform:run_nonuniform:constant:12",
     "_boundary_spec": "_boundary_spec:absorbing_lid:run_uniform:run_nonuniform:constant:12",
+    "_coaxial_ports": "_coaxial_ports:coax_port:run_uniform:run_nonuniform:constant:12",
     "_cpml_kappa_max": "_cpml_kappa_max:kappa:run_uniform:run_distributed:constant:12",
     "_cpml_layers": "_cpml_layers:layers:run_uniform:run_nonuniform:constant:12",
     "_current_moments": "_current_moments:block_moments:run_uniform:run_nonuniform:constant:12",

@@ -536,6 +536,10 @@ class Result(NamedTuple):
     settling_witness : dict or None
         Status, reason, per-bin tail shares and identification errors, and
         selected-record provenance for the value witness.
+    drive_fields : tuple
+        Completed NTFF surfaces and incident waves from each lumped or wire S
+        column in matrix order, empty without a box or port S. The main
+        ``ntff_data`` continues to use the declared excitations.
     In ``snapshot_axes`` and ``state``, E samples are at integer steps of ``dt`` and H samples are half a step behind.
     """
     state: object
@@ -569,6 +573,7 @@ class Result(NamedTuple):
     settling_echo_bound: object = None
     energy_windows: dict | None = None
     diagnostics: tuple[Diagnostic, ...] = ()
+    drive_fields: tuple = ()
 
     def find_resonances(self, freq_range=None, probe_idx=0,
                          source_decay_time=None, bandpass=None,

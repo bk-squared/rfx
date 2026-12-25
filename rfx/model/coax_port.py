@@ -1,15 +1,21 @@
-"""Uniform coax port assembly, bore ownership and deferred TEM injection."""
+"""Locally uniform coax port assembly, bore ownership and deferred TEM injection."""
 from dataclasses import dataclass, replace
 
 import numpy as np
 
 from rfx.errors import RfxUnsupported
 from rfx.model.coax_line import build_coax_port_line, coax_port_layout, coax_pin_cells
+from .coax_mesh import feed_mesh
+from rfx.model.coax_stamp import coax_cross_section, coax_interior_edges
 
 
 @dataclass(frozen=True)
 class CoaxBoreRelease:
-    """User metal removed before the port adds its own pin and shell."""
+    """User metal removed before the port adds its own pin and shell.
+
+    ``cells`` and the three ``edges`` are None when the metal is traced: the
+    removed set is then an array of the compiled program, not a host list.
+    """
 
     cells: object
     edges: tuple
@@ -20,17 +26,25 @@ class CoaxBoreRelease:
 
 
 def radial_mask(grid, port, radius):
-    x = (np.arange(grid.shape[0]) - grid.pad_x_lo) * float(grid.dx)
-    y = (np.arange(grid.shape[1]) - grid.pad_y_lo) * float(grid.dx)
-    return ((x[:, None] - port.position[0]) ** 2
-            + (y[None, :] - port.position[1]) ** 2) < radius ** 2
+    return coax_cross_section(feed_mesh(grid, port), port.position[:2], radius)
+
+
+def _traced_metal(root):
+    from rfx.core.jax_utils import is_tracer
+    return any(is_tracer(a) for a in (root.pec_cells, *(root.pec_edges or ())))
 
 
 def clear_coax_bore(root, bore, layout, *, edge_bore=None):
     """Clear user cells and already realized edges before the stamp's union."""
+    edge_bore = (bore,) * 3 if edge_bore is None else edge_bore
+    if _traced_metal(root):
+        return replace(root,
+            pec_cells=None if root.pec_cells is None else root.pec_cells.astype(bool) & ~bore,
+            pec_edges=None if root.pec_edges is None else tuple(
+                e.astype(bool) & ~mask for e, mask in zip(root.pec_edges, edge_bore)),
+            coax_bore_release=CoaxBoreRelease(None, (None,) * 3, np.argwhere(bore), layout))
     cells = np.zeros(root.grid.shape, bool) if root.pec_cells is None else np.asarray(root.pec_cells)
     edges = root.edges
-    edge_bore = (bore,) * 3 if edge_bore is None else edge_bore
     cleared = CoaxBoreRelease(np.argwhere(cells & bore),
         tuple(np.argwhere(np.asarray(e) & mask) for e, mask in zip(edges, edge_bore)), np.argwhere(bore), layout)
     root = replace(root, pec_cells=cells & ~bore,
@@ -40,11 +54,12 @@ def clear_coax_bore(root, bore, layout, *, edge_bore=None):
 
 
 def _pin_tip_node(grid, port, layout):
-    return layout.reference_index + (-1 if port.face == 'top' else 1) * coax_pin_cells(port.pin_length, grid.dx)
+    return layout.reference_index + (-1 if port.face == 'top' else 1) * coax_pin_cells(port.pin_length, feed_mesh(grid, port).dx)
 
 
 def stamp_coax_pin(grid, port, layout):
     """Only the pin continues in front; cell faces terminate at the tip node."""
+    grid = feed_mesh(grid, port)
     direction = -1 if port.face == 'top' else 1
     tip = _pin_tip_node(grid, port, layout)
     low, high = grid.pad_z_lo + 1, grid.shape[2] - 2 - grid.pad_z_hi
@@ -57,32 +72,53 @@ def stamp_coax_pin(grid, port, layout):
     return cells
 
 
-def _refuse_front_pec(sim, root, port, layout):
+def refuse_front_metal(grid, root, port, layout):
     """In front of the reference node the port owns only the pin's span to its tip node; metal there shorts the pin unnamed or covers the aperture, and metal beyond the tip is the device's load."""
+    from rfx._traced_check import traced_check
     from rfx.boundaries.pec import realized_pec_edge_masks
-    front = np.zeros(root.grid.shape, bool)
+    named = []
+    for key, cells, sheet, wire, shape in root.assembly_entries:
+        if any(key == id(ref.entry) for ref in port.terminates):
+            named.append((cells, realized_pec_edge_masks(cells, sheets=() if sheet is None else (sheet,),
+                wires=() if wire is None else (wire,), periodic=root.periodic)))
+    grid = feed_mesh(grid, port)
+    shape, periodic = root.grid.shape, root.periodic
+
+    def check(cells, edges, named):
+        _refuse_front_pec(grid, port, layout, shape, periodic, cells, edges, named)
+
+    traced_check("add_coaxial_port()", "metal in front of the reference plane", check,
+                 root.pec_cells, root.pec_edges, named)
+
+
+def _refuse_front_pec(grid, port, layout, shape, periodic, pec_cells, pec_edges, named):
+    """Judge realized masks; ``named`` holds the terminates= entries' cells and edges."""
+    from rfx.boundaries.pec import realized_pec_edge_masks
+    front = np.zeros(shape, bool)
     ref = layout.reference_index
-    tip = _pin_tip_node(root.grid, port, layout)
+    tip = _pin_tip_node(grid, port, layout)
     window = slice(tip - 1, ref) if port.face == 'top' else slice(ref, tip + 1)
-    front[:, :, window] = radial_mask(root.grid, port, port.outer_radius)[:, :, None]
-    front_edges = [front.copy() for _ in range(3)]
+    cross = radial_mask(grid, port, port.outer_radius)
+    front[:, :, window] = cross[:, :, None]
+    front_edges = [np.zeros(shape, bool) for _ in range(3)]
+    for mask, inside in zip(front_edges, coax_interior_edges(cross)):
+        mask[:, :, window] = inside[:, :, None]
     if port.face == 'bottom':
         for mask in front_edges[:2]:
             mask[:, :, ref] = False
-    allowed_cells = np.zeros(root.grid.shape, bool)
-    allowed_edges = [np.zeros(root.grid.shape, bool) for _ in range(3)]
-    pin = stamp_coax_pin(root.grid, port, layout)
-    pin_edges = realized_pec_edge_masks(pin, periodic=root.periodic)
-    for key, cells, sheet, wire, shape in root.assembly_entries:
-        if any(key == id(ref.entry) for ref in port.terminates):
-            owned = realized_pec_edge_masks(cells, sheets=() if sheet is None else (sheet,),
-                wires=() if wire is None else (wire,), periodic=root.periodic)
-            if any(np.any(e & p) for e, p in zip(owned, pin_edges)):
-                if cells is not None:
-                    allowed_cells |= np.asarray(cells)
-                allowed_edges = [a | e for a, e in zip(allowed_edges, owned)]
-    if ((root.pec_cells is not None and np.any(np.asarray(root.pec_cells) & front & ~allowed_cells))
-            or any(np.any(np.asarray(e) & mask & ~a) for e, mask, a in zip(root.edges, front_edges, allowed_edges))):
+    allowed_cells = np.zeros(shape, bool)
+    allowed_edges = [np.zeros(shape, bool) for _ in range(3)]
+    pin = stamp_coax_pin(grid, port, layout)
+    pin_edges = [np.asarray(e) for e in realized_pec_edge_masks(pin, periodic=periodic)]
+    for cells, owned in named:
+        owned = [np.asarray(e, dtype=bool) for e in owned]
+        if any(np.any(e & p) for e, p in zip(owned, pin_edges)):
+            if cells is not None:
+                allowed_cells |= np.asarray(cells, dtype=bool)
+            allowed_edges = [a | e for a, e in zip(allowed_edges, owned)]
+    if ((pec_cells is not None and np.any(np.asarray(pec_cells, dtype=bool) & front & ~allowed_cells))
+            or any(np.any(np.asarray(e, dtype=bool) & mask & ~a)
+                   for e, mask, a in zip(pec_edges or (), front_edges, allowed_edges))):
         raise RfxUnsupported(f"add_coaxial_port(): user PEC in front of the reference plane inside the bore, between the reference node {ref} and the pin's tip node {tip}; name the pin contact in terminates=; a named entry that also reaches the outer conductor terminates the line in a short at the reference plane")
 
 
@@ -90,6 +126,39 @@ def deferred_coax_sources(*, spec, magnetic_sources, materials):
     """Resolve both drive families at the same queue seam as other ports."""
     magnetic_sources.extend(spec.magnetic_sources)
     return list(spec.electric_sources)
+
+
+def _build_line_on(grid, materials, port, **options):
+    """Build the port's line, laying its stamp over materials that follow a traced mesh.
+
+    The stamp is made on two host scenes that differ in every value. A cell
+    equal in both is written by the port and takes the stamp. Elsewhere the
+    port can only add, as its load does on edges of cells outside the bore,
+    and what it adds goes on top of the live value.
+    """
+    from rfx.core.jax_utils import is_tracer
+    fields = ('eps_r', 'sigma', 'mu_r')
+    if not any(is_tracer(getattr(materials, name)) for name in fields):
+        return build_coax_port_line(grid, materials, port, **options)
+    import jax
+    import jax.numpy as jnp
+
+    def host(eps_r, sigma, mu_r):
+        with jax.ensure_compile_time_eval():
+            return materials._replace(**{name: jnp.full(grid.shape, value, getattr(materials, name).dtype)
+                                         for name, value in zip(fields, (eps_r, sigma, mu_r))})
+
+    empty = host(1., 0., 1.)
+    with jax.ensure_compile_time_eval():
+        layout, line = build_coax_port_line(grid, empty, port, **options)
+        _, other = build_coax_port_line(grid, host(3., 1., 2.), port, **options)
+    laid = {}
+    for name in fields:
+        stamp, base = np.asarray(getattr(line.materials, name)), np.asarray(getattr(empty, name))
+        owned = stamp == np.asarray(getattr(other.materials, name))
+        live = getattr(materials, name)
+        laid[name] = jnp.where(owned, stamp, live + (stamp - base))
+    return layout, line._replace(materials=line.materials._replace(**laid))
 
 
 def coax_port_stage(sim, grid, materials, root, *, n_steps):
@@ -111,20 +180,25 @@ def coax_port_stage(sim, grid, materials, root, *, n_steps):
     """
     from rfx.boundaries.pec import realized_pec_edge_masks
     port = sim._coaxial_ports[0]
+    grid = feed_mesh(grid, port, sim)
     pads = tuple(getattr(grid, f'pad_{a}_{s}') for a in 'xyz' for s in ('lo', 'hi'))
     layout = coax_port_layout(grid, port, absorber_pads=pads, ntff=sim._ntff, freq_max=sim._freq_max)
+    cross = radial_mask(grid, port, port.outer_radius)
+    line_cells = slice(layout.z_lo_index, layout.z_hi_index + 1)
+    line_nodes = slice(layout.z_lo_index, layout.z_hi_index + 2)
     bore = np.zeros(grid.shape, bool)
-    bore[:, :, layout.z_lo_index:layout.z_hi_index + 1] = radial_mask(grid, port, port.outer_radius)[:, :, None]
-    edge_bore = [bore.copy() for _ in range(3)]
-    for mask in edge_bore[:2]:
-        mask[:, :, layout.z_hi_index + 1] = radial_mask(grid, port, port.outer_radius)
+    bore[:, :, line_cells] = cross[:, :, None]
+    edge_bore = [np.zeros(grid.shape, bool) for _ in range(3)]
+    for mask, inside, span in zip(edge_bore, coax_interior_edges(cross),
+                                  (line_nodes, line_nodes, line_cells)):
+        mask[:, :, span] = inside[:, :, None]
     from rfx.model.coax_admission import refuse_bore_materials
-    refuse_bore_materials(sim, root, materials, bore, edge_bore)
-    _refuse_front_pec(sim, root, port, layout)
+    refuse_bore_materials(sim, root, materials, bore, edge_bore, getattr(grid, 'grid', None))
+    refuse_front_metal(grid, root, port, layout)
     root = clear_coax_bore(root, bore, layout, edge_bore=edge_bore)
     from rfx.model.terminal_readback import refuse_terminal_source_preparation
     refuse_terminal_source_preparation(sim, "coax annular-load and source preparation")
-    layout, line = build_coax_port_line(grid, materials, port, absorber_pads=pads,
+    layout, line = _build_line_on(grid, materials, port, absorber_pads=pads,
         ntff=sim._ntff, freq_max=sim._freq_max, n_steps=n_steps)
     pin = stamp_coax_pin(grid, port, layout)
     if pin.any():
@@ -135,7 +209,8 @@ def coax_port_stage(sim, grid, materials, root, *, n_steps):
         line.conductor_entities.append(StampedEntity('coaxial_port[0]/pin_extension',
             'coaxial_port[0]', 'volume', pin,
             Cylinder(tuple(center), port.pin_radius, port.pin_length, axis='z'),
-            (0., port.pin_radius), (0., port.pin_radius)))
+            (0., float(np.sqrt(pin.any(axis=2).sum() * float(grid.dx) ** 2 / np.pi))),
+            (0., port.pin_radius)))
     cells = line.pec_cells | pin
     edges = realized_pec_edge_masks(cells, periodic=root.periodic)
     return root, layout, line, bore, edge_bore, cells, edges

@@ -30,6 +30,8 @@ def _forward_nonuniform_from_materials(
     emit_time_series: bool = True,
     checkpoint_every: int | tuple[int, ...] | None = None,
     n_warmup: int = 0,
+    _matrix_main: bool = False,
+    _drive_scan: bool = False,
 ) -> ForwardResult:
     """Differentiable forward on the non-uniform mesh path.
 
@@ -86,7 +88,7 @@ def _forward_nonuniform_from_materials(
         emit_time_series=emit_time_series,
         checkpoint_every=checkpoint_every,
         n_warmup=n_warmup,
-        lane="fwd_nonuniform",
+        lane="fwd_nonuniform", _matrix_main=_matrix_main, _drive_scan=_drive_scan,
     )
     return self._pack_nu_forward_result(
         energy_windows=result.energy_windows,
@@ -97,6 +99,7 @@ def _forward_nonuniform_from_materials(
         ntff_box=result.ntff_box,
         grid=result.grid,
         s_params=getattr(result, "s_params", None),
+        coax_port_metadata=getattr(result, "coax_port_metadata", None),
         freqs=getattr(result, "freqs", None),
         dft_planes=getattr(result, "dft_planes", None),
         flux_monitors=result.flux_monitors,

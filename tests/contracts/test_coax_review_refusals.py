@@ -324,9 +324,13 @@ def test_bore_report(monkeypatch):
     record = sim.realized_geometry()
     grid = captured['grid']
     xy = [(i, j) for i in range(grid.shape[0]) for j in range(grid.shape[1])
-          if ((i-4)*.0005-.006)**2 + ((j-4)*.0005-.006)**2 < .002055**2]
+          if ((i-3.5)*.0005-.006)**2 + ((j-3.5)*.0005-.006)**2 < .002055**2]
     cells = {(i, j, k) for i, j in xy for k in (24, 25)}
-    edges = tuple({(i, j, k) for i, j in xy for k in ((24, 25, 26) if a < 2 else (24, 25))} for a in range(3))
+    inside = set(xy)
+    around = (lambda i, j: {(i, j), (i, j-1)}, lambda i, j: {(i, j), (i-1, j)},
+              lambda i, j: {(i, j), (i-1, j), (i, j-1), (i-1, j-1)})
+    edges = tuple({(i, j, k) for i, j in xy if near(i, j) <= inside
+                   for k in ((24, 25, 26) if a < 2 else (24, 25))} for a, near in enumerate(around))
     check_report(record.ports[0], cells, edges)
 
 
@@ -370,8 +374,8 @@ def check_enclosed_line(captured, error, sim, top):
     grid = captured['grid']
     port = sim._coaxial_ports[0]
     tip = grid.position_to_index((.006, .006, .052))[2]
-    x = (np.arange(grid.shape[0]) - grid.pad_x_lo) * grid.dx - port.position[0]
-    y = (np.arange(grid.shape[1]) - grid.pad_y_lo) * grid.dx - port.position[1]
+    x = (np.arange(grid.shape[0]) - grid.pad_x_lo + 0.5) * grid.dx - port.position[0]
+    y = (np.arange(grid.shape[1]) - grid.pad_y_lo + 0.5) * grid.dx - port.position[1]
     radial = x[:, None] ** 2 + y[None, :] ** 2 < port.outer_radius ** 2
     cells = np.asarray(top.mask(grid))
     beyond = cells[:, :, tip + 1:] & radial[:, :, None]

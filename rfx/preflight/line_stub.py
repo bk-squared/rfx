@@ -140,6 +140,13 @@ def line_stub_findings(sim, grid=None, uninspectable=None) -> list[LineStubFindi
     ``terminates=()`` is respected through production conductor continuation;
     a tail continued into the absorber is not an internal open end.
     """
+    if sim._msl_ports and not sim._coaxial_ports and grid is None:
+        from rfx.model.msl_mesh import msl_layout_declaration
+        layout = msl_layout_declaration(sim)
+        if layout is not sim:
+            import jax
+            with jax.ensure_compile_time_eval():
+                return line_stub_findings(layout, uninspectable=uninspectable)
     from rfx.geometry.rasterize_grid import (
         coords_from_nonuniform_grid, coords_from_uniform_grid)
     from rfx.sources.coaxial_port import _FACE_CONFIG
@@ -151,6 +158,10 @@ def line_stub_findings(sim, grid=None, uninspectable=None) -> list[LineStubFindi
     if not entries and not getattr(sim, "_pinned_sheets", ()):
         return []
     grid = sim._build_realized_grid() if grid is None else grid
+    if (sim._coaxial_ports and not sim._msl_ports and hasattr(grid, "dx_arr")
+            and any(grid.is_traced(a) for a in "xyz")):
+        from rfx.model.line_port_mesh import line_port_layout_grid
+        grid = line_port_layout_grid(sim, grid, feature="add_coaxial_port()")
     coords = (coords_from_nonuniform_grid(grid) if hasattr(grid, "dx_arr")
               else coords_from_uniform_grid(grid))
     from rfx.geometry.smoothing import continued_conductor_shape
@@ -419,12 +430,17 @@ def require_no_resonant_line_stub(sim, freqs=None):
 
 
 def refuse_traced_line_port_mesh(sim):
-    """Refuse a line port whose declared cell-width profiles are traced."""
+    """Require a fixed port footprint before any host-side stub check."""
     from rfx._traced_refusal import TracedStructureRefusal
     from rfx.core.jax_utils import is_tracer
 
     profiles = (("x", sim._dx_profile), ("y", sim._dy_profile), ("z", sim._dz_profile))
     traced = [axis for axis, profile in profiles if profile is not None and is_tracer(profile)]
+    if (traced and sim._msl_ports and not sim._coaxial_ports and sim._dt_pin is not None
+            and not sim._msl_auto_offset_min and not sim._msl_auto_probe_spacing):
+        from rfx.model.msl_mesh import admit_msl_mesh
+        admit_msl_mesh(sim)
+        return
     if traced:
         raise TracedStructureRefusal(
             "MSL and coaxial ports on a traced mesh: the line-port admission "
@@ -432,19 +448,23 @@ def refuse_traced_line_port_mesh(sim):
             f"widths on axis {', '.join(traced)} are traced (dx_profile, "
             "dy_profile or dz_profile under jax.jit, jax.grad or jax.vmap). "
             "Keep the cell-width profiles concrete in a model with an MSL or "
-            "coaxial port."
+            "coaxial port. For a remote MSL window pin dt= and dt_min_cell= "
+            "and set n_probe_offset and n_probe_spacing explicitly."
         )
 
 
 def line_stub_admission(sim, freqs=None):
     """Store the returned scope in the entry body; never wrap a warning emitter.
 
-    A model with an MSL or coaxial port on a traced mesh is refused by name
-    here, before any host read of the mesh.
+    Validate traced line-port windows before inspecting conductor stubs.
     """
     if not (sim._msl_ports or sim._coaxial_ports):
         return None
-    refuse_traced_line_port_mesh(sim)
+    if sim._coaxial_ports and not sim._msl_ports:
+        from rfx.model.coax_mesh import admit_traced_coax
+        admit_traced_coax(sim)
+    else:
+        refuse_traced_line_port_mesh(sim)
     band = read_band(sim, freqs)
     if _active_band(sim) is None:
         require_no_resonant_line_stub(sim, band)

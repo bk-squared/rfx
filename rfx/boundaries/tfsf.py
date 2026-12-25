@@ -205,9 +205,9 @@ def _refuse(axis, feature, *, cfg=None, grid=None, nonuniform=False):
     if nonuniform:
         raise RfxRefusal(
             f"TF/SF {axis}_lo, {axis}_hi: {feature} prevents an invariant periodic "
-            "replacement; on the graded mesh a finite scatterer or an array under "
-            "a plane wave is not available: run it on the uniform mesh "
-            f"(closed_box=True, or {axis}='periodic')")
+            "replacement; declare boundary with y='periodic' and z='periodic' to "
+            "solve an array, or use closed_box=True on the uniform mesh for a "
+            "finite scatterer.")
     remedy = _finite_scatterer_remedy(cfg, mode=getattr(grid, "mode", "3d"))
     raise RfxRefusal(
         f"TF/SF {axis}_lo, {axis}_hi: {feature} prevents an invariant periodic "

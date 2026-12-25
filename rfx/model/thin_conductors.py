@@ -14,7 +14,7 @@ from rfx.core.jax_utils import is_tracer
 from rfx.geometry.csg import Box, _grid_coords
 from rfx.geometry.rasterize_grid import (
     GridCoords, cell_sizes_from_nonuniform_grid, cell_sizes_from_uniform_grid,
-    footprint_sample_coords, sheet_end_rows, sheet_footprint_traced, sheet_spec_from_shape,
+    footprint_sample_coords, sheet_footprint_traced, sheet_spec_from_shape,
 )
 from rfx.materials.thin_conductor import (
     _PEC_SIGMA_THRESHOLD, ThinConductor,
@@ -583,10 +583,9 @@ def fold_thin_conductor(grid, conductor, materials, pec_mask=None, *,
             normal = sheet_normal_axis(lo, hi)
         traced = any(is_tracer(c) for c in coords[:3])
         if f0 is not None and traced:
-            mask, drawn, edge_u, edge_v = sheet_footprint_traced(
+            mask, drawn, edge_u, edge_v, unwrapped = sheet_footprint_traced(
                 conductor.shape, coords, normal, sizes, with_edges=True, grid=grid)
-            plane, unwrapped = None, None
-            end_rows = sheet_end_rows(conductor.shape, coords, normal)
+            plane = None
         else:
             spec = sheet_spec_from_shape(
                 conductor.shape, coords, sizes, name='thin_conductor',
@@ -615,7 +614,6 @@ def fold_thin_conductor(grid, conductor, materials, pec_mask=None, *,
                     "or add_wall_loss(shape=...).")
             unwrapped = (None if spec.unwrapped_footprint is None
                          else np.asarray(spec.unwrapped_footprint))
-            end_rows = spec.end_rows
             drawn = spec.drawn
             edge_u, edge_v = spec.edge_u, spec.edge_v
         check_sheet_occupancy(mask, normal, lane=lane)
@@ -660,10 +658,12 @@ def fold_thin_conductor(grid, conductor, materials, pec_mask=None, *,
             if nonuniform:
                 density = density * jnp.ones_like(materials.sigma)
             sigma_sheet = jnp.where(mask, density, 0.0)
+            from rfx.geometry.sheet_width import sheet_row_weights
+            weights, rims = sheet_row_weights(conductor.shape, normal, coords, sizes, mask, grid)
             sheet_specs.append(SheetImpedanceSpec(
                 mask=mask, normal_axis=normal, g_sheet=conductance,
                 sigma_sheet=sigma_sheet, plane=plane,
-                unwrapped_footprint=unwrapped, end_rows=end_rows, drawn=drawn,
+                unwrapped_footprint=unwrapped, row_weights=weights, rim_rows=rims, drawn=drawn,
                 edge_u=edge_u, edge_v=edge_v,
                 join_by_bounds=isinstance(conductor.shape, Box)))
         return materials, pec_mask

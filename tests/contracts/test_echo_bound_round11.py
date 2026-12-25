@@ -131,6 +131,7 @@ def test_default_guide_band_stops_after_echo_ready(capsys):
 
 
 def test_coax_two_port_bound_reads_the_stamped_fill(monkeypatch, capsys):
+    """The layer in front of each feed resistor has permeability 1 + 0.5/2.1 on its fill of 2.1."""
     from tests.unit.sparams.test_coax_two_port_smatrix import _sim, BAND
     import rfx.measurement.record_end as record_end
     original = record_end.echo_delay_bound
@@ -144,12 +145,13 @@ def test_coax_two_port_bound_reads_the_stamped_fill(monkeypatch, capsys):
     monkeypatch.setattr(record_end, 'echo_delay_bound', observe)
     result = _sim().compute_coaxial_two_port(n_steps=6000, freqs=BAND)
     assert bounds and np.isfinite(result.s_params).all()
-    expected = np.nextafter(np.sqrt(np.float32(2.1)), np.float32(np.inf))
+    matched = np.float32(2.1) * np.float32(1 + .5 / 2.1)
+    expected = np.nextafter(np.sqrt(matched), np.float32(np.inf))
     assert all(bound['n_max'] == expected for bound in bounds)
-    assert 0 <= expected - np.sqrt(2.1) <= 2 * np.spacing(np.float32(np.sqrt(2.1)))
+    assert 0 <= expected - np.sqrt(2.6) <= 2 * np.spacing(np.float32(np.sqrt(2.6)))
     with capsys.disabled():
         print(f'12q.4: stamped n_max={bounds[0]["n_max"]:.17g}; '
-              f'sqrt(2.1)={np.sqrt(2.1):.17g}', file=sys.stderr)
+              f'sqrt(2.6)={np.sqrt(2.6):.17g}', file=sys.stderr)
 
 
 def test_order_four_decay_window_counts_realized_solver_steps(capsys):

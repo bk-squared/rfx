@@ -148,10 +148,10 @@ def _line_interval(xp, shape, points, normal, reach, contact=None):
 def _outside_images(grid, shape, h_max):
     """Images in reach of the outside support, including the SDF images."""
     from itertools import product
-    from rfx._internal._periodic import _fill_image_range
+    from rfx._internal._periodic import _fill_image_range, host_cells
 
     padding = h_max if h_max is not None else max(float(grid.domain[a]) for a in range(3))
-    images = [_fill_image_range(grid, shape, a, padding=.5 * float(grid.cells(a)[0]) + padding)
+    images = [_fill_image_range(grid, shape, a, padding=.5 * float(host_cells(grid, a)[0]) + padding)
               if 'xyz'[a] in grid.periodic_axes else (0,) for a in range(3)]
     return product(*images)
 

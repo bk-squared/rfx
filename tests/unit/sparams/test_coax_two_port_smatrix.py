@@ -761,7 +761,7 @@ def test_matched_through_line_transmits_reciprocally(monkeypatch):
     import warnings
     with warnings.catch_warnings(record=True) as caught:
         warnings.simplefilter("always")
-        res = sim.compute_coaxial_two_port(n_steps=6000, freqs=BAND)
+        res = sim.compute_coaxial_two_port(n_steps=6220, freqs=BAND)
     assert [str(w.message) for w in caught] == []
 
     assert res.status == "passed"

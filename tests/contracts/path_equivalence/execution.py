@@ -78,7 +78,7 @@ def solve(row, lane, graded, steps, dt, traced=True, precision=None):
                 result = run(**kwargs)
             jax.block_until_ready(result.time_series)
     assert capture.lane == lane, f're-routed: requested {lane}, observed {capture.lane}'
-    assert result.time_series.shape == (steps, 2), f'probe record shape: {result.time_series.shape}'
+    assert result.time_series.shape == (steps, len(sim._probes)), f'probe record shape: {result.time_series.shape}'
     assert result.time_series.dtype == np.dtype(precision or 'float32'), f'probe dtype: {result.time_series.dtype}'
     return dict(grid=grid, geometry=geometry, result=result, capture=capture,
                 objective=objective, gradient=gradient, elapsed=time.perf_counter()-started)
