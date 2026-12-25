@@ -178,11 +178,11 @@ class _PreflightMixin:
             )
         return compute_s_params
 
-    def _validate_forward_sparameter_request(self) -> None:
+    def _validate_forward_sparameter_request(self, *, isolated=True) -> None:
         """Reject ``forward(port_s11_freqs=...)`` outside its narrow path."""
 
         from rfx.runners._admission import admit_forward_s_matrix, admit_s_request
-        admit_forward_s_matrix(self)
+        admit_forward_s_matrix(self, isolated=isolated)
         messages: list[str] = []
         if self._msl_ports:
             for pe in self._msl_ports:
@@ -476,17 +476,6 @@ class _PreflightMixin:
                 )
             elif key == "forward":
                 self._validate_forward_sparameter_request()
-                is_nonuniform = (
-                    self._dz_profile is not None
-                    or self._dx_profile is not None
-                    or self._dy_profile is not None
-                )
-                if is_nonuniform:
-                    raise NotImplementedError(
-                        "forward(port_s11_freqs=...) is currently wired only "
-                        "on the uniform single-device forward path. Drop "
-                        "port_s11_freqs or use a uniform mesh."
-                    )
             elif key == "msl":
                 self._validate_msl_sparameter_request_for_preflight()
             elif key == "waveguide":

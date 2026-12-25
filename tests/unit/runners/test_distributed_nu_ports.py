@@ -16,7 +16,7 @@ pytestmark = pytest.mark.distributed
 BINS = np.array([3e9, 7e9, 13e9], np.float32)
 
 
-def scene(case, devices, boundary='pec'):
+def scene(case, devices, boundary='pec', *, excite=True):
     if case.startswith('C4'):
         boundary = 'cpml'
         case = 'C2' if case == 'C4-wire' else 'C1-mid'
@@ -39,7 +39,7 @@ def scene(case, devices, boundary='pec'):
     extent = None
     if component == 'ex':
         extent = _axis_node_position(grid, 0, seam + 3) - pos[0]
-    sim.add_port(pos, component, impedance=50., extent=extent,
+    sim.add_port(pos, component, impedance=50., extent=extent, excite=excite,
         waveform=GaussianPulse(f0=20e9, bandwidth=.9))
     if case == 'C3':
         receiver = (x + 1, cell[1] + 1, cell[2])
@@ -274,32 +274,44 @@ def test_override_pole_edge_refuses_before_staging(kind, monkeypatch):
         evaluate(sim, 'forward', 8, jax.devices(), jnp.ones(sim._build_nonuniform_grid().shape))
 
 
-def test_two_excited_wire_ports_refuse_run_s_before_staging(monkeypatch):
-    """Several devices read one record, so two excited ports cannot supply isolated drives."""
-    from rfx.model import electric_metrics
-    from tests.admission import forbid_steps, two_devices
+@pytest.mark.parametrize('case,excited', [
+    ('C2', (True, False)), ('C2', (True, True)), ('C2', (False, False)),
+    ('C3', (True, False)), ('C1-mid', (True, False)),
+])
+def test_graded_multi_device_scan_matches_single_device(case, excited):
+    """A passive or concurrent main drive cannot supply isolated S columns."""
+    from tests.admission import two_devices
 
     devices = two_devices()
-
-    def two_excited():
-        sim = scene('C2', len(devices))
+    sim = scene(case, len(devices), excite=excited[0])
+    if case != 'C3':
         grid = sim._build_nonuniform_grid()
         cell = (4, grid.ny // 2 - 1, grid.nz // 2 - 1)
         pos = tuple(_axis_node_position(grid, a, i) for a, i in enumerate(cell))
-        sim.add_port(pos, 'ex', impedance=50., extent=_axis_node_position(grid, 0, 7) - pos[0],
-            waveform=GaussianPulse(f0=20e9, bandwidth=.9))
-        return sim
-    s = two_excited().run(n_steps=8, compute_s_params=True, s_param_freqs=BINS,
-                          skip_preflight=True).s_params
-    assert np.isfinite(np.asarray(s)).all()
-    def staging(*args, **kwargs):
-        pytest.fail('refusal reached material staging')
-    monkeypatch.setattr(electric_metrics, 'stage_forward_materials', staging)
-    forbid_steps(monkeypatch)
-    sim = two_excited()
-    with pytest.raises(ValueError, match='isolated drive'):
-        sim.run(n_steps=8, devices=devices, compute_s_params=True,
-                s_param_freqs=BINS, skip_preflight=True)
+        sim.add_port(pos, 'ex', impedance=65., extent=_axis_node_position(grid, 0, 7) - pos[0],
+                     excite=excited[1], waveform=GaussianPulse(f0=20e9, bandwidth=.9))
+    options = dict(n_steps=128, skip_preflight=True)
+    scan = dict(options, compute_s_params=True, s_param_freqs=BINS)
+    reference = sim.run(**scan)
+    multi = sim.run(**scan, devices=devices)
+    forward = sim.forward(**options, distributed=True, devices=devices, port_s11_freqs=BINS)
+    for result in (multi, forward):
+        np.testing.assert_array_equal(result.freqs, BINS)
+        assert result.s_params.shape == (2, 2, len(BINS))
+        assert np.isfinite(result.s_params).all()
+        assert measure(reference.s_params, result.s_params)['relative'] <= 1e-4
+        assert len(result.sparam_time_records) == 2
+        for expected, observed in zip(reference.sparam_time_records, result.sparam_time_records, strict=True):
+            assert (observed.id, observed.channels) == (expected.id, expected.channels)
+            if any(excited):
+                assert measure(expected.samples, observed.samples)['ulp_peak'] <= 9
+            else:
+                np.testing.assert_array_equal(observed.samples, 0.)
+        witness = result.settling_witness
+        drives, = (row['per_drive'] for row in witness.get('runs', (witness,)) if 'per_drive' in row)
+        assert len(drives) == 2
+    np.testing.assert_array_equal(multi.time_series, forward.time_series)
+    assert tuple(p.excite for p in sim._ports) == excited
 
 
 @pytest.mark.parametrize('case,n,entry', [

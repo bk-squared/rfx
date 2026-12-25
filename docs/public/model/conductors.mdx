@@ -140,13 +140,12 @@ times that of a 17.5 or 35 µm copper foil on three microstrips calculated at 10
 and 20 GHz. Take its loss as an upper estimate. On a ground plane with the field
 on one side, Rs is right.
 
-The strip's loss also depends on where its drawn edge lies on the mesh, because
-the outermost row of grid edges conducts over half of its cell or over all of
-it, not over the drawn width. On an `edge_aware_profiles` mesh the loss of gold
-strips with 8 and 16 cells across read 20 to 22 % too low against the converged
-loss of the same sheet; with the drawn edges on the mesh lines it read 8 to 24 %
-too high. The strip's impedance on the edge-aware mesh is not affected. Take the
-loss of a line from a closed form or a measurement.
+The strip conducts over its drawn width wherever its edges lie on the mesh. The
+loss of a metal strip still depends on the mesh, because its current crowds into
+the outermost row of grid edges: against the converged loss of the same sheet it
+is 1 to 16 % too low with 16 and 32 cells across a gold strip on an
+`edge_aware_profiles` mesh. Take the loss of a line from a closed form or a
+measurement.
 
 A lossy film covers the squares the grid draws in its node plane (the cell
 faces in that plane) whose centres lie inside its drawing. A film whose
@@ -157,7 +156,11 @@ ends at an edge, as on a resistive patch, a film of low sheet resistance acts
 about 0.4 cell longer than drawn, as a metal sheet does, and no message says
 so: the reflection dip of a square film of 10 or 35 ohm per square reads about
 7 % low with 12 cells across it, 3.5 % with 24 and 1.8 % with 48. Refine the
-in-plane mesh until the result settles. A gap drawn between two lossy films on one plane stays open
+in-plane mesh until the result settles. A round or slanted edge of such a film
+is solved as steps of whole cells, and there it is the loss that comes out too
+high, about in proportion to the cell. Preflight says so (`film_edge_loss`) and
+gives an upper value for a film that is compact and alone in its plane.
+A gap drawn between two lossy films on one plane stays open
 at any width, as between metal sheets: where both films reach the same row of
 cells along the gap, the film that covers less of that row gives it up, so the
 gap is solved at least one cell wide. When the cell widths or the film
@@ -378,6 +381,7 @@ Preflight checks every conductor against the grid before the first step:
 | `sheet_effective_size` | error, or warning with `snap="declared"` | a sheet solved more than 1 % off its drawn size; see [Check the model on the grid](/rfx/check/model-on-grid/) |
 | `sheet_cavity_spacing` | error, or warning with `snap="declared"` | a cavity between parallel PEC faces solved more than 1 % off its drawn spacing; see [Check the model on the grid](/rfx/check/model-on-grid/) |
 | `mesh_resolution` | warning | a gap between `material="pec"` volumes under three cells |
+| `film_edge_loss` | warning | a resistive film whose round or slanted edge can make its loss more than about 10 % too high; the message gives an upper value, or says why it gives none |
 | `thin_conductor_leontovich_thin_film` | warning | a surface-impedance sheet thinner than about three skin depths |
 
 `sim.fidelity_report()` prints every conductor's drawn and realized extent;
@@ -464,7 +468,9 @@ within 0.10 % and 0.08 % on λ/40 cells. The outermost edge cells, where the
 current falls, differ by at most 0.22 % and 0.07 %. That is two meshes, and
 the agreement improves with the cell. Both solvers have the same staircased
 rim, so this checks the sheet itself, not how well the rim stands for a circle:
-check the absorption of a curved film on three meshes. It was measured with
+check the absorption of a curved film on three meshes. Preflight's upper value
+(`film_edge_loss`) holds only while the film is small against the wavelength,
+which this disk is not. It was measured with
 scripts that are not part of this repository.
 
 <figure data-rfx="media">

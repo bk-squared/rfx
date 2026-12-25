@@ -391,7 +391,8 @@ class _CampaignStaticsContext:
     def _build(self) -> None:
         sim = self.sim
         profiles = (sim._dx_profile, sim._dy_profile, sim._dz_profile)
-        if is_tracer(sim._dx):
+        if is_tracer(sim._dx) or (sim._coaxial_ports and not sim._msl_ports
+                                  and any(is_tracer(p) for p in profiles)):
             self.error = "traced-mesh"
             return
         from rfx.geometry.rasterize_grid import (
@@ -405,6 +406,12 @@ class _CampaignStaticsContext:
                 self.lane = "nonuniform"
                 grid = sim._build_nonuniform_grid()
                 if any(p is not None and is_tracer(p) for p in profiles):
+                    if getattr(sim, "_msl_ports", ()) and any(
+                        grid.is_traced(axis) and axis in (grid.traced_cells or {})
+                        for axis in "xyz"
+                    ):
+                        self.error = "traced-mesh"
+                        return
                     from rfx._traced_inputs import nominal_geometry_grid
                     grid = nominal_geometry_grid(grid)
                 self.coords = coords_from_nonuniform_grid(grid)
@@ -482,7 +489,7 @@ class _CampaignStaticsContext:
     def metal(self):
         """Build metal once per context without writing the simulation or root.
 
-        Return the product for no coax port, a nonuniform lane, no root,
+        Return the product for no coax port, no root,
         an existing coax stamp, traced cell or edge arrays, or RfxRefusal
         from the stage. Catch only RfxRefusal; other exceptions propagate.
         """
@@ -492,7 +499,7 @@ class _CampaignStaticsContext:
         from rfx.model.coax_metal import coax_port_metal
         root = self.realized()
         metal = root
-        if (self.sim._coaxial_ports and self.lane == "uniform" and root is not None
+        if (self.sim._coaxial_ports and self.lane in ("uniform", "nonuniform") and root is not None
                 and not any(stage.stage == 'coax stamp' for stage in root.provenance)
                 and not any(is_tracer(array) for array in
                             jax.tree_util.tree_leaves((root.pec_cells, root.pec_edges)))):

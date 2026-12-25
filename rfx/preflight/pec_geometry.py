@@ -362,6 +362,8 @@ def _validate_cfg_campaign_statics(self, _w) -> None:
         return
     self._validate_cfg_sheet_slot_vacuum(_w, ctx)
     self._validate_cfg_sheet_cavity_thickness(_w, ctx)
+    from rfx.preflight.film_edge_loss import warn_film_edge_loss
+    warn_film_edge_loss(_w, ctx, realized)
 
 
 def _validate_cfg_pec_realization(self, _w, ctx) -> None:

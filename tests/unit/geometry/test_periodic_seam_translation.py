@@ -5,7 +5,7 @@ from tests._off_node import is_off_node
 import numpy as np
 import pytest
 
-from rfx import Box, Sphere
+from rfx import Box, Cylinder, Sphere
 from rfx._internal import _periodic
 from rfx.geometry.box_content import _images
 from rfx.geometry.cell_table import build_cell_table
@@ -204,3 +204,122 @@ def test_anisotropic_normal_reach(monkeypatch, radius, reader):
         else:
             for a, b in zip(actual, expected):
                 np.testing.assert_allclose(a, b, rtol=0, atol=1e-12)
+
+
+def _spanning(kind, lo, hi):
+    """A body along periodic x with one face inside a z cell and, for a Box, another on a y node."""
+    if kind == 'box':
+        return Box((lo, .003, .0021), (hi, .009, .00775))
+    return Cylinder(((lo + hi) / 2, .0061, .0062), .0027, hi - lo, axis='x')
+
+
+@pytest.mark.parametrize('mode', ['diagonal', 'graded', 'nodes', 'inverse'])
+@pytest.mark.parametrize('kind', ['box', 'cylinder'])
+@pytest.mark.parametrize('lo,hi', [
+    (0., .012), (0., .012 * (1 - 1e-12)), (-.001, .013), (.006, .018), (-1., 1.)],
+    ids=['exact', 'summed-cells', 'one-cell-over', 'half-a-period-on', 'wide'])
+def test_a_body_spanning_the_period_is_uniform_along_it(mode, kind, lo, hi):
+    """The seam between a body's own images is no surface: every row along the period is one row."""
+    from rfx.geometry.node_tensor import compute_node_tensor_eps
+    from rfx.geometry.smoothing import (
+        compute_inv_eps_tensor_diag, compute_smoothed_eps, compute_smoothed_eps_nonuniform)
+
+    pairs = [(_spanning(kind, lo, hi), 11.6964)]
+    if mode == 'graded':
+        cells = .001 * np.array([1., 1.2, 1., .8, 1., 1., 1.25, .75, 1., 1., 1., 1.])
+        grid = make_nonuniform_grid((.012, .012), cells, .001, cpml_layers=0, dx_profile=np.full(12, .001),
+                                    dy_profile=np.full(12, .001), periodic_axes='x',
+                                    domain=(.012, .012, float(np.sum(cells))))
+        rows = compute_smoothed_eps_nonuniform(grid, pairs, dtype=np.float32)
+    elif mode == 'nodes':
+        rows = compute_node_tensor_eps(_uniform(), pairs).diagonal
+    elif mode == 'inverse':
+        rows = compute_inv_eps_tensor_diag(_uniform(), dielectric_shapes=pairs, dtype=np.float32)
+    else:
+        rows = compute_smoothed_eps(_uniform(), pairs, dtype=np.float32)
+    for component in map(np.asarray, rows):
+        assert np.unique(component).size > 2
+        np.testing.assert_array_equal(component[:12], np.broadcast_to(component[5], component[:12].shape))
+
+
+@pytest.mark.parametrize('nominal', [True, False], ids=['nominal', 'declared-length'])
+@pytest.mark.parametrize('trace', ['derivative', 'jit', 'full_tensor'])
+def test_a_traced_mesh_keeps_the_seam_closed(trace, nominal):
+    """A slab over a periodic y and z cell, with the cells along x traced at their nominal widths."""
+    import jax
+
+    from rfx.errors import RfxUnsupported
+    from rfx.geometry.node_tensor import compute_node_tensor_eps
+    from rfx.geometry.smoothing import compute_smoothed_eps_nonuniform
+
+    cells = .001 * np.array([1., 1.2, 1., .8, 1., 1., 1.25, .75, 1., 1., 1., 1.])
+    across = np.full(4, .0011)
+    slab = [(Box((.0031, 0., 0.), (.00775, .0044, .0044)), 11.6964)]
+
+    def build(profile):
+        grid = make_nonuniform_grid(
+            (float(np.sum(cells)), .0044), across, .001, cpml_layers=0, dx_profile=profile, dy_profile=across,
+            periodic_axes='yz', domain=(float(np.sum(cells)), .0044, .0044),
+            **({'nominal_profiles': {'x': cells}} if nominal and isinstance(profile, jax.core.Tracer) else {}))
+        if trace == 'full_tensor':
+            return tuple(compute_node_tensor_eps(grid, slab, nominal_h_max=.00125))
+        return compute_smoothed_eps_nonuniform(grid, slab, dtype=np.float32, nominal_h_max=.00125)
+
+    if trace == 'full_tensor':
+        with pytest.raises(RfxUnsupported, match='traced shape coordinate or mesh'):
+            jax.jit(build)(cells)
+        return
+    values = jax.jit(build)(cells) if trace == 'jit' else jax.jvp(build, (cells,), (np.zeros_like(cells),))[0]
+    for traced, plain in zip(values, build(cells), strict=True):
+        np.testing.assert_allclose(traced, plain, rtol=0, atol=2e-4)
+        np.testing.assert_array_equal(plain[:, :4, :4], np.broadcast_to(plain[:, 1:2, 1:2], plain[:, :4, :4].shape))
+
+
+def test_a_wide_body_needs_one_image():
+    """A 2 m Box over 0.75 mm periods would otherwise be drawn 2,668 times on each periodic axis."""
+    grid = Grid(20e9, (.00075, .00075, .012), dx=.00025, cpml_layers=0, periodic_axes='xy')
+    ranges = _periodic._sdf_image_ranges(grid, Box((-1., -1., .004), (1., 1., .006)))
+    assert [tuple(r) for r in ranges] == [(0,), (0,), (0,)]
+
+
+def test_a_sphere_wider_than_the_period_keeps_every_image():
+    """Its bounds cover the cell from one image, its sections do not."""
+    grid = Grid(20e9, (.004, .016, .016), dx=.001, cpml_layers=0, periodic_axes='x')
+    centres = [np.asarray(grid.cells(a)).cumsum() - .0005 for a in range(3)]
+    mask = np.asarray(_periodic.periodic_mask(grid, Sphere((.0035, .008, .008), .007), centres))
+    x, y, z = np.meshgrid(*centres, indexing='ij')
+    nearest = np.min([(x - .0035 + k * .004)**2 for k in range(-3, 4)], axis=0)
+    np.testing.assert_array_equal(mask, nearest + (y - .008)**2 + (z - .008)**2 < .007**2)
+
+
+def test_a_rod_through_the_period_has_no_end_when_its_centre_is_traced():
+    """Moving the rod along itself changes nothing, and its radius acts the same at the seam as inside."""
+    import jax
+
+    from rfx.geometry.smoothing import compute_smoothed_eps
+
+    def epsilon(centre, radius):
+        rod = Cylinder((centre, .0065, .006), radius, .012, axis='x')
+        return compute_smoothed_eps(_uniform(), [(rod, 4.)], dtype=np.float32)[1]
+
+    values, slope = jax.jvp(epsilon, (.00605, .0023), (0., 1.))
+    np.testing.assert_allclose(values, epsilon(.00605, .0023), rtol=0, atol=2e-5)
+    assert float(values[0, 6, 8]) == pytest.approx(3.4, abs=1e-3)
+    assert float(slope[0, 6, 8]) == pytest.approx(3000., rel=1e-3)
+    np.testing.assert_allclose(slope[:12], np.broadcast_to(slope[5], slope[:12].shape), rtol=0, atol=.5)
+    along = jax.jvp(epsilon, (.00605, .0023), (1., 0.))[1]
+    np.testing.assert_array_equal(along, 0.)
+
+
+def test_a_sheet_drawn_at_the_far_end_of_a_period_lies_on_the_seam():
+    """The traced footprint reader places it on node 0, as the concrete one does."""
+    from rfx.geometry.rasterize_grid import coords_from_uniform_grid, sheet_footprint_traced, sheet_spec_from_shape
+
+    grid = _uniform()
+    sheet = Box((.012, .003, .003), (.012, .008, .008))
+    coords = coords_from_uniform_grid(grid)
+    sizes = tuple(np.asarray(grid.cells(a)) for a in range(3))
+    traced = np.asarray(sheet_footprint_traced(sheet, coords, 0, sizes, grid=grid))
+    concrete = sheet_spec_from_shape(sheet, coords, sizes, name='sheet', lane='uniform', grid=grid)
+    np.testing.assert_array_equal(np.flatnonzero(traced.any(axis=(1, 2))), [concrete.plane])
+    assert concrete.plane == 0

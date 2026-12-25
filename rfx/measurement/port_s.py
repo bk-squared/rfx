@@ -130,6 +130,7 @@ def assemble_graded_ports_result(wire_sparams, wp_meta, records, request):
         result['s_params'] = (port_s_from_record(
             wire_sparams, wp_meta, wire_mode=any(kind == 'wire' for kind in kinds))
             if any(meta[7] for meta in wp_meta)
+            and getattr(context, '_record_port_s', True)
             and all(p.get('record_s', True) for p in getattr(context, 'wire_ports', ())) else None)
         result['wire_port_sparams'], result['lumped_port_sparams'] = pack_port_records(
             kinds, wire_sparams, wp_meta, graded=True, freqs=context.sp_freqs)

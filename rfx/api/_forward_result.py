@@ -27,6 +27,7 @@ def pack_nu_forward_result(
     current_moment_monitor=None,
     realized_geometry=None,
     settling_echo_bound=None,
+    coax_port_metadata=None,
 ):
     """Assemble the minimal ``ForwardResult`` for both NU forward lanes.
 
@@ -68,6 +69,7 @@ def pack_nu_forward_result(
         lumped_port_sparams=lumped_port_sparams,
         sparam_time_records=sparam_time_records,
         sparam_read_ids=sparam_read_ids,
+        coax_port_metadata=coax_port_metadata,
         dft_time_records=dft_time_records,
         dt=dt,
         current_moment_data=current_moment_data,

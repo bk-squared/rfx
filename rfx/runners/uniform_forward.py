@@ -647,6 +647,7 @@ def _forward_from_materials(
             "dft_time_records": named_plane_records(self, result.dft_time_records),
             "wire_refplane": result.wire_refplane_sparams,
             "freqs": _raw_freqs,
+            "ntff_data": result.ntff_data, "ntff_box": ntff_box,
             "dft_planes": (
                 {
                     entry.name: probe

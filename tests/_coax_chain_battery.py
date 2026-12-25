@@ -262,8 +262,8 @@ def wall_thickness(grid, center_xy, b: float) -> dict:
     }
 
 def cross_section_masks(grid, center_xy, a: float, b: float) -> dict:
-    """Radial masks in the x-y plane, on the same node convention the stamps
-    use (``x = (i - pad_x_lo) * dx``).
+    """Radial masks in the x-y plane, on the cell centres the stamps use
+    (``x = (i - pad_x_lo + 0.5) * dx``).
 
     The annulus is ``(a, b]`` as drawn: since PR #1169 the outer conductor's
     INNER face sits at the declared outer radius and the wall grows outward,
@@ -273,8 +273,8 @@ def cross_section_masks(grid, center_xy, a: float, b: float) -> dict:
     dx = float(grid.dx)
     i = np.arange(int(grid.shape[0]))
     j = np.arange(int(grid.shape[1]))
-    x = (i - int(grid.pad_x_lo)) * dx - float(center_xy[0])
-    y = (j - int(grid.pad_y_lo)) * dx - float(center_xy[1])
+    x = (i - int(grid.pad_x_lo) + 0.5) * dx - float(center_xy[0])
+    y = (j - int(grid.pad_y_lo) + 0.5) * dx - float(center_xy[1])
     r = np.hypot(x[:, None], y[None, :])
     wall = wall_thickness(grid, center_xy, b)
     shell_outer = b + wall["thickness_m"]

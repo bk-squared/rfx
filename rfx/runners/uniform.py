@@ -745,8 +745,15 @@ def run_uniform(
         s_param_freqs=s_param_freqs,
         off_record=sim._s_param_n_steps_off_record(s_param_n_steps, n_steps, until_decay))
     sparam_read_ids = SReadPorts()
+    fields = [] if ntff_box is not None else None
     if main_s is not None:
         s_params, freqs_out, sparam_read_ids = main_s
+        if fields is not None:
+            from rfx.measurement.drive_fields import main_drive_field
+            steps = drive_steps(sim_result, n_steps, until_decay=until_decay,
+                                decay_max_steps=decay_max_steps)
+            fields.append(main_drive_field(
+                sim, sim_result, sim_result.ntff_data, ntff_box, grid.dt, steps, freqs_out))
     elif compute_s_params and (lumped_ports or wire_ports):
         if s_param_freqs is None:
             s_param_freqs = jnp.linspace(
@@ -763,7 +770,7 @@ def run_uniform(
         s_params, _, s_settling = compute_lumped_wire_s_matrix_via_scan(
             sim, s_param_freqs, n_steps=sp_n_steps,
             conformal_pec=conformal_pec, conformal_min_weight=conformal_min_weight,
-            return_settling=True,
+            return_settling=True, _drive_fields=fields,
             skip_preflight=True,
             subpixel_smoothing=subpixel_smoothing,
         )
@@ -797,7 +804,7 @@ def run_uniform(
         s_params=s_params,
         coax_port_metadata=coax_metadata,
         freqs=freqs_out,
-        ntff_data=sim_result.ntff_data,
+        ntff_data=sim_result.ntff_data, drive_fields=tuple(fields or ()),
         ntff_box=ntff_box,
         current_moment_data=sim_result.current_moment_data,
         current_moment_monitor=current_moments,

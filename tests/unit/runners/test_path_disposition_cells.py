@@ -166,13 +166,14 @@ def _interface_eps(lane, on, ref=False):
 
 
 def _coax(lane, on, ref=False):
-    if lane not in ('run_uniform', 'fwd_uniform'):
+    """The axis passes through a cell centre, so the pin fills one 1 mm cell."""
+    if lane not in ('run_uniform', 'fwd_uniform', 'run_nonuniform', 'fwd_nonuniform'):
         return _plus(lambda s, _: s.add_coaxial_port(
             mm(6, 6, 0), face='bottom', pin_length=3e-3)).build(lane, on, ref)
     sim = _simulation(lane, (12, 12, 80), ref=ref, boundary='cpml')
-    sim.add_probe(mm(7, 6, 70), 'ex')
+    sim.add_probe(mm(7.5, 6, 70), 'ex')
     if on:
-        sim.add_coaxial_port(mm(6, 6, 4), face='top', pin_length=0., waveform=WAVEFORM)
+        sim.add_coaxial_port(mm(6.5, 6.5, 4), face='top', pin_length=0., waveform=WAVEFORM)
     return sim
 
 

@@ -212,6 +212,19 @@ def permittivity_without_lumped(materials):
     return volume_cells(materials, "eps_r")
 
 
+MAGNETIC_WALL_MU_R = 1e12
+
+
+def entered_permeability(materials):
+    """Relative permeability of the cells a wave enters.
+
+    A cell at ``MAGNETIC_WALL_MU_R`` holds no magnetic field. It is a wall, so
+    it reads 1 wherever the permeability stands for a wave speed.
+    """
+    mu = materials.mu_r
+    return jnp.where(jnp.abs(mu) < 0.5 * MAGNETIC_WALL_MU_R, mu, 1.0)
+
+
 def add_lumped_eps(eps_components, record, *, inverse=False):
     """Add each capacitor to its own E edge after volume averaging.
 

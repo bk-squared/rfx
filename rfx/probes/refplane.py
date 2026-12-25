@@ -467,6 +467,7 @@ def decompose_wire_s_matrix_with_reference_planes(
     dt,
     dx,
     return_line_diagnostics: bool = False,
+    _drive_fields=None,
     v_ref=None,
 ):
     """Shared plane-aware wire S-matrix decomposition (driver + eager entry).
@@ -591,6 +592,9 @@ def decompose_wire_s_matrix_with_reference_planes(
                         out_i / in_i * exp_j(beta[i], 2 * d_i))
         block = np.linalg.solve(A.swapaxes(-1, -2), B.swapaxes(-1, -2))
         S[np.ix_(opted, opted, np.arange(S.shape[2]))] = block.transpose(2, 1, 0)
+        if _drive_fields is not None:
+            from rfx.measurement.drive_fields import reference_plane_fields
+            _drive_fields[:] = reference_plane_fields(_drive_fields, A, opted)
     if return_line_diagnostics:
         return S, diagnostics
     return S

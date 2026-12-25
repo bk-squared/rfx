@@ -1,4 +1,4 @@
-"""Only PEC-like f0 sheets claim the measured free-edge span."""
+"""A PEC-like f0 sheet claims the measured free-edge span, a more resistive one its conducting width."""
 import numpy as np
 import pytest
 
@@ -24,17 +24,18 @@ def test_f0_record_width_regime(ratio):
     assert entity.axes[1].bounds_m == pytest.approx(expected, rel=1e-9)
     assert entity.axes[1].extent_m == pytest.approx(expected[1] - expected[0], rel=1e-9)
     note = ('edge measured at σ 5.8e7 S/m; PEC-like regime up to 1e-2·η0 by rule, not measured between'
-            if ratio < 1 else 'edge not measured')
+            if ratio < 1 else 'conducting width from weighted sheet edges')
     assert entity.edge_note == note
     row = record.realization_table.row('thin_conductor[0]')
     assert row.edge_note == note
-    assert row.model == ('solved sheet edges' if ratio < 1 else 'node span')
+    assert row.model == 'solved sheet edges'
 
 
 @pytest.mark.parametrize('snap', ['strict', 'declared'])
 @pytest.mark.parametrize('graded', [False, True], ids=['uniform', 'graded'])
 @pytest.mark.parametrize('path', ['preflight', 'run', 'skip_preflight'])
-def test_above_threshold_extent_warns_without_refusal(snap, graded, path):
+def test_above_threshold_width_includes_fractional_cells(snap, graded, path):
+    """The two 0.85-cell overhangs are part of the measured width on both meshes."""
     import warnings
 
     from rfx.model.realization_verdict import judge_realization
@@ -48,12 +49,7 @@ def test_above_threshold_extent_warns_without_refusal(snap, graded, path):
                                (7.85 * dx, 8.85 * dx, 5 * dx)),
                            sigma_bulk=np.pi * f0 * MU_0 / resistance**2,
                            thickness=35e-6, surface_impedance_f0=f0)
-    grid = sim._build_nonuniform_grid() if graded else sim._build_grid()
-    cells = np.asarray(grid.cells(1), dtype=float)
-    nodes = np.r_[0., np.cumsum(cells)]
-    occupied = nodes[(nodes >= 3.15 * dx) & (nodes <= 8.85 * dx)]
-    expected = occupied[-1] - occupied[0]
-    assert abs(expected / ((8.85 - 3.15) * dx) - 1) > .01
+    expected = (8.85 - 3.15) * dx
     with warnings.catch_warnings(record=True) as caught:
         warnings.simplefilter('always')
         if path == 'preflight':
@@ -69,9 +65,24 @@ def test_above_threshold_extent_warns_without_refusal(snap, graded, path):
                         if getattr(w.message, 'code', None) == 'realization']
     row = table.row('thin_conductor[0]')
     assert row.axes[1].realized_span_m == pytest.approx(expected)
-    assert row.status == 'not judged: edge not measured'
-    assert len(findings) == 1
-    assert findings[0].severity == 'warning'
-    assert 'edge not measured' in str(findings[0])
+    assert row.status == 'evaluated'
+    assert not findings
     assert not any(f.severity == 'error' for f in table.findings)
     assert judge_realization(table, snap) == ()
+
+
+@pytest.mark.parametrize('span,indices', [((.35, 10.), (1, 10)), ((4.8, 5.4), (5, 5))])
+def test_periodic_weighted_width_distinguishes_all_nodes_from_a_full_period(span, indices):
+    """The last node of a period may be the rim, and one node may carry both rims."""
+    dx = 1e-3
+    sim = Simulation(freq_max=10e9, domain=(10 * dx,) * 3, dx=dx,
+                     boundary={'x': 'pec', 'y': 'periodic', 'z': 'pec'}, snap='strict')
+    lo, hi = span
+    sim.add_thin_conductor(Box((2 * dx, lo * dx, 5 * dx), (7 * dx, hi * dx, 5 * dx)),
+                           sigma_bulk=1e2, thickness=35e-6, surface_impedance_f0=9e9)
+    geometry = sim.realized_geometry()
+    axis = geometry.entities[0].axes[1]
+    assert axis.node_range == indices
+    assert axis.bounds_m == pytest.approx((lo * dx, hi * dx))
+    assert geometry.realization_table.row('thin_conductor[0]').axes[1].realized_span_m == pytest.approx(
+        (hi - lo) * dx)

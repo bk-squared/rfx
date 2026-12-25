@@ -200,11 +200,10 @@ def build_p_wire_refplane(path):
 
 
 def build_p_coax(path):
-    """Uniform entries carry the coax line; graded and distributed entries refuse it."""
-    if path == 'uniform':
-        return base_scene(path, domain=(.030, .020, .080), source=False).add_coaxial_port(
-            (.006, .006, .004), face='top', pin_length=0.)
-    return base_scene(path, source=False).add_coaxial_port((.006, .006, .008), face='bottom', pin_length=.004)
+    """The axis passes through a cell centre, so the pin fills one 1 mm cell. Several devices refuse the port."""
+    mesh = {'dx_profile': 1e-3 * np.r_[np.ones(20), np.full(4, 1.25), np.ones(5)]} if 'graded' in path else {}
+    return base_scene(domain=(.030, .020, .080), source=False, **mesh).add_coaxial_port(
+        (.0065, .0065, .004), face='top', pin_length=0.)
 
 
 def build_p_msl(path):
@@ -951,15 +950,11 @@ def port_drive_witness_leaves(sim, run, forward):
 
 def port_s_pair(declaration, path, *, n_steps=150, entry_options=None):
     """Equal bin requests; run is the independent reference for measured columns.
-    Independent drive solves make columns of non-excited ports run-only."""
+    Only uniform forward leaves passive columns unmeasured."""
     options = dict(entry_options or {})
     sim = BUILDERS[declaration](path)
     RUN_ONLY_PORT_COLUMNS = tuple(k for k, port in enumerate(
         pe for pe in sim._ports if pe.impedance != 0) if not port.excite)
-    if path == 'multi-device-graded' and RUN_ONLY_PORT_COLUMNS:
-        with pytest.raises(NotImplementedError, match='needs a drive of its own'):
-            invoke(sim, 'run', path, n_steps, dict(options, compute_s_params=True))
-        return {'run': {'outcome': 'refused'}, 'forward': {'outcome': 'not compared'}}
     run = invoke(sim, 'run', path, n_steps, options)
     if run.s_params is None:
         freqs = np.array([2e9, 5e9, 8e9])
@@ -975,10 +970,14 @@ def port_s_pair(declaration, path, *, n_steps=150, entry_options=None):
     expected, actual = np.asarray(run.s_params), np.asarray(forward.s_params)
     assert actual.shape == expected.shape
     np.testing.assert_array_equal(forward.freqs, run.freqs)
-    np.testing.assert_allclose(actual[:, 0], expected[:, 0], rtol=0,
-                               atol=1e-4 * np.max(np.abs(expected)))
-    for column in RUN_ONLY_PORT_COLUMNS:
-        assert np.isnan(actual[:, column]).all()
+    if 'graded' in path:
+        assert np.isfinite(expected).all() and np.isfinite(actual).all()
+        np.testing.assert_allclose(actual, expected, rtol=0, atol=1e-4 * np.max(np.abs(expected)))
+    else:
+        np.testing.assert_allclose(actual[:, 0], expected[:, 0], rtol=0,
+                                   atol=1e-4 * np.max(np.abs(expected)))
+        for column in RUN_ONLY_PORT_COLUMNS:
+            assert np.isnan(actual[:, column]).all()
     return {'run': {'outcome': 'admitted', 'result': run},
             'forward': {'outcome': 'admitted', 'result': forward}}
 

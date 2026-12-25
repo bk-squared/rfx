@@ -154,6 +154,23 @@ cell next to it. A flux monitor cannot form its area weights from traced cell
 widths and is refused on such a mesh, and so is a graded multi-device solve
 with a traced mesh: read probes on such a mesh, and run it on one device.
 
+For a microstrip line on one device, `compute_msl_s_matrix` can differentiate
+the widths in an interior window beyond the last probe plane. The line
+itself may run on through the window. Pin `dt` and `dt_min_cell`. Give each
+port an explicit `n_probe_offset` and `n_probe_spacing`. Keep the launch, any
+rear stub, the line to the last probe and the neighbouring cells used to
+measure current outside the window. Declare `traced_cells` on each moving
+axis and preserve each window's total length, including in the derivative
+direction. For example, vary two adjacent widths as `h + delta` and
+`h - delta`. The nominal mesh locates the fixed planes. The field update uses
+the varying widths.
+
+A coaxial port on such a mesh gives S11 of `forward(port_s11_freqs=...)` and its
+derivative under the same rules: the moving window stays clear of the pin, the
+shield, the line and the voltage planes, and keeps its total length. The port's
+own position is not a variable. Metal and dielectric edges that sit on a moving node
+move with it. A magnetic material (`mu_r` other than 1) in the port's bore is refused.
+
 `forward(pinned_sheet_layout=...)` switches a pinned sheet's metal edge by edge
 without compiling again. It is a switch for searching layouts, not a
 sensitivity: it cannot be differentiated (see
