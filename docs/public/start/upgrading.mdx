@@ -28,12 +28,9 @@ page lists them by what you see. The full list of changes is the
   If jaxlib is below 0.11.1, see the
   [CPU limitation for traced full-tensor builds](https://github.com/bk-squared/rfx/blob/main/docs/guides/known_limitations.md#traced-full-tensor-cpu-builds-on-older-jaxlib-issue-pieces-serially).
   To stay on rfx 1.x, pin `"rfx-fdtd<2"`.
-- If `python -m pip show rfx-fdtd` already lists version 2.3.1 for your editable
-  install, pip can keep that checkout even with `--upgrade`.
-  From an empty directory outside the checkout,
-  [check the version and file path](/rfx/start/install/#check-the-install).
-  If the path points to `rfx/__init__.py` directly under the checkout root,
-  Python still imports your local source.
+- Switching installation sources or changing tags in an editable checkout?
+  Follow [Check the install](/rfx/start/install/#check-the-install) before
+  running your script.
 - Run your script once and read the preflight output before you compare any
   number with a 1.x result. Most of what follows shows up there first, with
   the input, the reason and what to do instead.
