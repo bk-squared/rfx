@@ -86,7 +86,8 @@ X_LOWER_BOUND = "lower bound of that minimum: record time * min(sigma) / (eps0 *
 
 def conductivity_gradient_record(design_sigma, sigma_override, design_eps, n_steps, dt) -> tuple[Diagnostic, ...]:
     """Describe the supplied conductivity's record time, without a verdict."""
-    if design_sigma is None and not is_tracer(sigma_override):
+    leaves = sigma_override if isinstance(sigma_override, tuple) else (sigma_override,)
+    if design_sigma is None and not any(is_tracer(v) for v in leaves):
         return ()
     sigma = design_sigma if design_sigma is not None else sigma_override
     components = sigma if isinstance(sigma, tuple) else (sigma,)

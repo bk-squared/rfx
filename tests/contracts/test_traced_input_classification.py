@@ -34,7 +34,7 @@ VALUE_CLASSES = {
         "Box", "OrientedBox", "Cylinder", "Sphere", "PolylineWire", "CurvedPatch",
         "MeshShape", "Via", "GaussianPulse", "ModulatedGaussian", "CWSource",
         "CustomWaveform", "DebyePole", "LorentzPole", "LorentzPoleMap",
-        "RelativeStrength", "SnapshotSpec", "Grid", "NonUniformGrid",
+        "RelativeStrength", "SnapshotSpec", "Grid", "NonUniformGrid", "CellComponents",
     )
 }
 for name, module in (
@@ -154,8 +154,8 @@ def test_t1_every_parameter_and_value_field_has_exactly_one_state():
         fn = getattr(Simulation, owner.split(".")[1])
         assert names == tuple(p.name for p in _parameters(fn, drop_first=True))
     counts = Counter(rows.get((o, p), rows.get((o, "*")))[0].split(":", 1)[0] for o, p in covered)
-    assert len(covered) == 652
-    assert counts["static"] == 92
+    assert len(covered) == 656
+    assert counts["static"] == 93
     assert counts["undecided"] == 464
     assert state_counts() == {state: counts[state] for state in (
         "traceable", "value_only", "static", "undecided", "no_number", "forwards")}
@@ -249,6 +249,7 @@ STATIC_CASES = (
     ('Simulation.add_port', 'reference_plane_cells', 'scalar', 'Simulation.add_port(reference_plane_cells='),
     ('Simulation.add_probe', 'position', 'tuple', 'Simulation.add_probe(position='),
     ('Simulation.add_source', 'position', 'tuple', 'Simulation.add_source(position='),
+    ('Simulation.add_waveguide_port', 'incident_table_tol', 'scalar', 'Simulation.add_waveguide_port(incident_table_tol='),
     ('Simulation.add_vector_probe', 'position', 'tuple', 'Simulation.add_vector_probe(position='),
     ('Simulation.add_tfsf_source', 'margin', 'scalar', 'Simulation.add_tfsf_source(margin='),
     ('Simulation.add_tfsf_source', 'direction_tol_deg', 'scalar', 'Simulation.add_tfsf_source(direction_tol_deg='),

@@ -628,6 +628,7 @@ class IdentificationOps:
     _fit_residues: Callable
     RingdownPole: Callable
     _fit_residue_domain: Callable | None = None
+    memory_bound: Callable | None = None
 
 
 def _pole_contributions(model, series, bins, denominator, record_s, *, identification: IdentificationOps, growth=None, growing_poles=None):
@@ -779,6 +780,7 @@ def _channel_tail_witness(records, dt, source_end, freqs, *, identification: Ide
 
     from rfx.core.jax_utils import is_tracer
     from rfx.measurement.ringdown_tail import plain_dft, tail_dft
+    from rfx.measurement.record_storage import record_copies_refusal
     from rfx.sparams._settling_groups import column_metadata
 
     identify = identification.identify
@@ -786,7 +788,8 @@ def _channel_tail_witness(records, dt, source_end, freqs, *, identification: Ide
     _static_pole = identification._static_pole
 
     records = tuple(records)
-    skipped = _rounding_only_records(records, rounding_groups or {})
+    refusal = record_copies_refusal(records, identification)
+    skipped = () if refusal is not None else _rounding_only_records(records, rounding_groups or {})
     skipped_names = {row['name'] for row in skipped}
     if _record_results is not None:
         _record_results.update((name, float('nan')) for name in skipped_names)
@@ -836,6 +839,10 @@ def _channel_tail_witness(records, dt, source_end, freqs, *, identification: Ide
             return unavailable('undetermined', 'non-finite known drive tail or zero in-record DFT')
     if source_end is None or is_tracer(source_end):
         return unavailable('undetermined', 'source end is unavailable')
+    if refusal is not None:
+        if _record_results is not None:
+            _record_results.update((name, float('nan')) for name, _ in records)
+        return unavailable('undetermined', refusal)
     reasons = []
     zero_reasons = []
     groups = {}
@@ -856,7 +863,8 @@ def _channel_tail_witness(records, dt, source_end, freqs, *, identification: Ide
         except (ValueError, FloatingPointError) as exc:
             reasons.append(f"{name}: {exc}")
 
-    for n, group in sorted(groups.items()):
+    for n in sorted(groups):
+        group = groups.pop(n)
         label = ", ".join(name for name, _ in group)
         n_reasons = len(reasons)
         try:
@@ -881,6 +889,7 @@ def _channel_tail_witness(records, dt, source_end, freqs, *, identification: Ide
                 filtered.append((name, array[:, active]))
                 keys.extend(key for key, keep in zip(column_keys, active) if keep)
                 channel_names.extend(value for value, keep in zip(names, active) if keep)
+            del array
             group = filtered
             y = np.concatenate([array for _, array in group], axis=1)
             if y.shape[1] == 0:

@@ -62,6 +62,72 @@ def test_hole_crossing_slab(offset):
         assert full[2][8, 8, 6] == 1.
 
 
+def ulp_steps(value, steps):
+    for _ in range(abs(steps)):
+        value = np.nextafter(value, np.inf if steps > 0 else -np.inf)
+    return float(value)
+
+
+def slab_with_hole(h, low, high):
+    slab = Box((4*h, 4*h, low), (16*h, 16*h, high))
+    hole = Cylinder((10*h, 10*h, (low+high)/2), 2.3*h, high-low+4*h)
+    return [(slab, 11.7), (hole, 1.)]
+
+
+def assert_same_realization(grid, shapes, reference, total, indices):
+    yee = compute_smoothed_eps(grid, shapes, dtype=np.float32)
+    full = compute_node_tensor_eps(grid, shapes)
+    check_mirror(yee, full, 2, total, indices)
+    expected = (compute_smoothed_eps(grid, reference, dtype=np.float32), compute_node_tensor_eps(grid, reference))
+    for actual, wanted in zip((yee, full), expected):
+        for a, b in zip(actual, wanted):
+            np.testing.assert_allclose(np.asarray(a), np.asarray(b), rtol=0, atol=1e-6)
+
+
+@pytest.mark.parametrize('steps', [(-1, 0), (0, 1), (1, -1), (-2, 2)],
+                         ids=['lower-below', 'upper-above', 'both-inside', 'both-outside-two'])
+def test_faces_within_rounding_of_nodes(steps):
+    h = 1.5e-5
+    grid, exact = drawing(0.)
+    z = coords_from_uniform_grid(grid).z
+    shapes = slab_with_hole(h, ulp_steps(z[7], steps[0]), ulp_steps(z[13], steps[1]))
+    assert_same_realization(grid, shapes, exact, 20, np.arange(5, 16))
+
+
+def test_cell_written_as_a_product():
+    h = 15.0*1e-6
+    grid = Grid(1e12, (20*h, 20*h, 40*h), dx=h, cpml_layers=0)
+    z = coords_from_uniform_grid(grid).z
+    assert z[7] != 105e-6 and z[15] == 225e-6
+    assert_same_realization(grid, slab_with_hole(h, 105e-6, 225e-6), slab_with_hole(h, z[7], z[15]),
+                            22, np.arange(5, 18))
+
+
+@pytest.mark.parametrize('steps', [(-1, 0), (0, 1), (1, -1)], ids=['lower-below', 'upper-above', 'both-inside'])
+def test_faces_within_rounding_of_centres(steps):
+    h = 1.5e-5
+    grid, exact = drawing(.5)
+    z = coords_from_uniform_grid(grid).z
+    shapes = slab_with_hole(h, ulp_steps(z[7] + .5*h, steps[0]), ulp_steps(z[13] + .5*h, steps[1]))
+    assert_same_realization(grid, shapes, exact, 21, np.arange(5, 17))
+
+
+def test_traced_faces_within_rounding_of_nodes():
+    h = 1.5e-5
+    grid, exact = drawing(0.)
+    z = coords_from_uniform_grid(grid).z
+    expected = compute_smoothed_eps(grid, exact, dtype=np.float32)
+
+    def sample(low, high):
+        return compute_smoothed_eps(grid, slab_with_hole(h, low, high), dtype=np.float32)
+
+    with jax.enable_x64():
+        traced = jax.jit(sample)(jnp.asarray(ulp_steps(z[7], -1)), jnp.asarray(ulp_steps(z[13], 1)))
+    for actual, wanted in zip(traced, expected):
+        np.testing.assert_allclose(np.asarray(actual), np.asarray(wanted), rtol=0,
+                                   atol=9*np.spacing(np.float32(11.7)))
+
+
 @pytest.mark.parametrize('upper', [False, True])
 def test_ordinary_face_derivative(upper):
     h = 2.**-10

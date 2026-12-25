@@ -1,4 +1,10 @@
-"""Exact plane identities for dielectric smoothing, before field conversion.
+"""Plane identities for dielectric smoothing, before field conversion.
+
+A float64 bound is on a line when the two differ by at most 2**-46 of the
+larger of them, with the smallest cell on that axis as the floor, so a drawing
+that reaches a uniform-axis line through different arithmetic still touches it.
+A graded axis sums its cells, so its far lines can round beyond this band.
+Float32 bounds, traced ones without x64 included, round beyond it too.
 
 Uniform equality uses the smoother's node + dx/2, not the rasterizer's
 (i + 1/2)*dx. Graded equality uses the realized node and centre lines.
@@ -24,6 +30,18 @@ def _batch_hit(hit):
 @_batch_hit.def_vmap
 def _batch_hit_vmap(axis_size, in_batched, hit):
     return _batch_hit(jnp.any(hit)), False
+
+
+_ROUNDING = 2.0 ** -46
+
+
+def _near(xp, a, b, *scales):
+    """Equal, or finite and within float64 rounding of the largest operand or scale."""
+    size = xp.maximum(xp.abs(a), xp.abs(b))
+    for scale in scales:
+        size = xp.maximum(size, xp.abs(scale))
+    gap = a - b
+    return (a == b) | (xp.isfinite(gap) & (xp.abs(gap) <= _ROUNDING * size))
 
 
 def _coordinate(value):
@@ -108,6 +126,13 @@ class ContactGrid:
         shape = ((-1, 1, 1), (1, -1, 1), (1, 1, -1))[a]
         return values.reshape(-1)[self.region[a]].reshape(shape)
 
+    def floor(self, a):
+        """The smallest cell on an axis, the rounding floor near its origin."""
+        widths = [jnp.asarray(w, dtype=jnp.float64) if is_tracer(w) else np.asarray(w, dtype=np.float64)
+                  for w in self.widths[a]]
+        xp = jnp if any(map(is_tracer, widths)) else np
+        return xp.min(xp.stack([xp.min(w) for w in widths]))
+
     def widths_at(self, component, a):
         minus, plus = self.widths[a]
         return self._local(a, plus if component == a else minus), self._local(a, plus)
@@ -127,11 +152,12 @@ class ContactGrid:
                      xp.concatenate((seam[-1:], other[:-1])))
         valid = (xp.arange(len(p)) != (len(p) - 1 if centre else 0)) | periodic
         before, after = (other, neighbour) if centre else (neighbour, other)
+        floor = self.floor(a)
         hits = []
         for line in (p, before, after):
             for bound in (low, high):
-                ops = jnp if is_tracer(bound) else xp
-                hit = ops.asarray(line, dtype=np.float64) == _coordinate(bound)
+                ops = jnp if is_tracer(bound) or is_tracer(floor) else xp
+                hit = _near(ops, ops.asarray(line, dtype=np.float64), _coordinate(bound), floor)
                 if line is neighbour:
                     hit = hit & valid
                 hits.append(self._local(a, hit))
@@ -194,7 +220,7 @@ class ContactGrid:
 
     @jax.enable_x64()
     def _build(self, component, shape, image):
-        """Compare represented coordinates before subtraction, squaring or rounding."""
+        """Plane bounds within rounding of a line; cylinder walls exactly, before squaring."""
         planes = {}
         wall = None
         if isinstance(shape, Box):

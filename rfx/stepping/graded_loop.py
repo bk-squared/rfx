@@ -5,10 +5,11 @@ from __future__ import annotations
 from collections.abc import Mapping
 from rfx.model.waveguide_aperture import validate_graded_waveguide_ports
 
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Callable, NamedTuple
 from rfx._host_limits import check_map_count
 
 if TYPE_CHECKING:
+    from rfx.stepping.graded_setup import _NUScanSetup
     from numpy.typing import ArrayLike, DTypeLike
     from rfx.current_moments import CurrentMomentMonitor
     from rfx._internal._uniform_specs import DesignBoxSpec, SnapshotSpec
@@ -120,7 +121,87 @@ def run_nonuniform(
     ``n_warmup`` counts leading steps excluded from reverse-mode differentiation.
     """
     _refuse_uniform_grid(grid, "rfx.run_nonuniform")
-    from rfx.snapshots import admit_graded_snapshot, snapshot_axes
+    loop = prepare_loop(
+        grid, materials, n_steps, snapshot=snapshot, cpml_axes=cpml_axes, pec_mask=pec_mask,
+        pec_sheets=pec_sheets, pec_wires=pec_wires, pec_edge_masks=pec_edge_masks,
+        pec_occupancy=pec_occupancy, pinned_sheet_layout=pinned_sheet_layout, sources=sources,
+        probes=probes, wire_ports=wire_ports, s_param_freqs=s_param_freqs, debye=debye,
+        lorentz=lorentz, pec_faces=pec_faces, pmc_faces=pmc_faces, dft_planes=dft_planes,
+        rlc_metas=rlc_metas, rlc_states=rlc_states, ntff_box=ntff_box, ntff_data=ntff_data,
+        current_moments=current_moments, waveguide_ports=waveguide_ports, tfsf=tfsf,
+        _feature_tfsf=_feature_tfsf, flux_monitors=flux_monitors, checkpoint=checkpoint,
+        emit_time_series=emit_time_series, checkpoint_every=checkpoint_every,
+        n_warmup=n_warmup, aniso_eps=aniso_eps, sheet_impedance=sheet_impedance,
+        design_box=design_box, record_dft=record_dft, energy_plan=energy_plan,
+        measurement=measurement, field_dtype=field_dtype,
+    )
+    del materials
+    final, time_series, snapshots = scan_loop(loop, progress=progress)
+    return assemble_loop(loop, final, time_series, snapshots)
+
+
+class GradedLoop(NamedTuple):
+    """The graded scan operands and result metadata after material setup."""
+
+    grid: NonUniformGrid
+    n_steps: int
+    setup: _NUScanSetup
+    step_fn: Callable
+    carry_init: dict
+    xs: tuple
+    n_warmup: int
+    checkpoint: bool
+    checkpoint_every: int | tuple[int, ...] | None
+    snapshot: SnapshotSpec | None
+    energy_plan: EnergyPlan | None
+    pad: None = None
+
+
+def prepare_loop(
+    grid: NonUniformGrid,
+    materials: MaterialArrays,
+    n_steps: int,
+    *,
+    snapshot: SnapshotSpec | None = None,
+    cpml_axes: str | None = None,
+    pec_mask: jax.Array | np.ndarray | None = None,
+    pec_sheets: Sequence[SheetSpec] = (),
+    pec_wires: Sequence[WireSpec] = (),
+    pec_edge_masks: Sequence[jax.Array | np.ndarray] | None = None,
+    pec_occupancy: jax.Array | None = None,
+    pinned_sheet_layout: tuple[tuple[int, PinnedSheet, tuple[jax.Array, jax.Array]], ...] | None = None,
+    sources: list | None = None,
+    probes: list | None = None,
+    wire_ports: list | None = None,
+    s_param_freqs: ArrayLike | None = None,
+    debye: tuple | None = None,
+    lorentz: tuple | None = None,
+    pec_faces: set[str] | None = None,
+    pmc_faces: set[str] | None = None,
+    dft_planes: list | None = None,
+    rlc_metas: tuple = (),
+    rlc_states: tuple = (),
+    ntff_box: NTFFBox | None = None,
+    ntff_data: NTFFData | None = None,
+    current_moments: CurrentMomentMonitor | None = None,
+    waveguide_ports: list | None = None,
+    tfsf: tuple | None = None,
+    _feature_tfsf: bool = False,
+    flux_monitors: list | None = None,
+    checkpoint: bool = False,
+    emit_time_series: bool = True,
+    checkpoint_every: int | tuple[int, ...] | None = None,
+    n_warmup: int = 0,
+    aniso_eps: tuple | None = None,
+    sheet_impedance: SheetImpedanceCtx | None = None,
+    design_box: DesignBoxSpec | None = None,
+    record_dft: bool | tuple[bool, ...] = False,
+    energy_plan: EnergyPlan | None = None,
+    measurement: object | None = None,
+    field_dtype: DTypeLike | None = None,
+) -> GradedLoop:
+    """Prepare a fixed-length graded scan without advancing the fields."""
+    from rfx.snapshots import admit_graded_snapshot
     admit_graded_snapshot(snapshot, n_steps, checkpoint_every=checkpoint_every,
                           n_warmup=n_warmup)
     if isinstance(materials, list):
@@ -168,6 +249,21 @@ def run_nonuniform(
     xs = (jnp.arange(n_steps, dtype=jnp.int32), src_waveforms)
     if energy_plan is not None:
         step_fn, xs = energy_plan.attach(step_fn, carry_init, xs, setup.invariants["materials"].components)
+    return GradedLoop(
+        grid=grid, n_steps=n_steps, setup=setup, step_fn=step_fn,
+        carry_init=carry_init, xs=xs, n_warmup=n_warmup, checkpoint=checkpoint,
+        checkpoint_every=checkpoint_every, snapshot=snapshot,
+        energy_plan=energy_plan,
+    )
+
+
+def scan_loop(loop: GradedLoop, *, progress: tuple[int, str] | None = None,
+              ) -> tuple[dict, jax.Array, dict | None]:
+    """Advance through the warmup and optimization intervals."""
+    step_fn, carry_init, xs = loop.step_fn, loop.carry_init, loop.xs
+    n_steps, n_warmup = loop.n_steps, loop.n_warmup
+    checkpoint, checkpoint_every = loop.checkpoint, loop.checkpoint_every
+    snapshot = loop.snapshot
 
     if n_warmup > 0:
         if n_warmup >= n_steps:
@@ -212,10 +308,22 @@ def run_nonuniform(
         time_series = jnp.concatenate([warmup_ys, opt_ys], axis=0)
     else:
         time_series = opt_ys
+    return final, time_series, snapshots
 
+
+def assemble_loop(
+    loop: GradedLoop,
+    final: dict,
+    time_series: jax.Array,
+    snapshots: dict | None = None,
+) -> dict:
+    """Package the graded carry and observations on their physical axes."""
+    from rfx.snapshots import snapshot_axes
+    setup, grid = loop.setup, loop.grid
+    snapshot, n_steps = loop.snapshot, loop.n_steps
     result = _assemble_nu_result(setup, final, time_series)
-    if energy_plan is not None:
-        result["energy_windows"] = energy_plan.result(final)
+    if loop.energy_plan is not None:
+        result["energy_windows"] = loop.energy_plan.result(final)
     if snapshot is not None:
         result.update(snapshots=snapshots, snapshot_axes=snapshot_axes(
             grid, snapshot, n_steps, dt=grid.dt))
