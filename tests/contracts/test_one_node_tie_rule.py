@@ -148,7 +148,6 @@ def test_declared_half_node_is_lower_and_colocated(kind, lane, monkeypatch):
         assert lookup((.010, .009, .0035))[2] == 3
         if kind == "dft_sheet":
             from rfx.probes import probes
-            from rfx.runners import uniform
             sim.add_source((.010, .009, .001), component="ez", amplitude_kind="current")
             captured = []
 
@@ -160,7 +159,6 @@ def test_declared_half_node_is_lower_and_colocated(kind, lane, monkeypatch):
                 raise Captured
 
             monkeypatch.setattr(probes, "init_dft_plane_probe", capture)
-            monkeypatch.setattr(uniform, "init_dft_plane_probe", capture)
             with pytest.raises(Captured):
                 sim.run(n_steps=1, skip_preflight=True)
             assert captured == [3]

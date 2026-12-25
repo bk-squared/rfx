@@ -159,7 +159,7 @@ def msl_time_channels(plane_records, voltage_names, current_names, stencils,
             da, db = meta['a_arr'][n0:n1], meta['b_arr'][w0:w1]
         channels.append(np.asarray(msl_loop_current(
             ha, hb, j_lo=j0, j_hi=j1, k_trace_lo=k0, k_trace_hi=k1,
-            dy_arr=da, dz_arr=db, direction=directions[p])))
+            dy_arr=da, dz_arr=db, direction=directions[p], half=meta.get('half'))))
         records.append((f'msl{p}/V_I', np.column_stack(channels)))
     return records
 

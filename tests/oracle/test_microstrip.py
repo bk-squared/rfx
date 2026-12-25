@@ -12,7 +12,9 @@ import pytest
 from rfx.microstrip import (
     microstrip_impedance,
     microstrip_eps_eff,
+    microstrip_open_end_extension,
     microstrip_width,
+    open_stub_resonances,
 )
 
 
@@ -156,3 +158,59 @@ class TestSynthesisRobustness:
         with pytest.warns(UserWarning, match="validated range"):
             w = microstrip_width(200.0, 1.6e-3, 9.8)
         assert math.isfinite(w) and w > 0.0
+
+
+class TestOpenStub:
+    """openEMS and rfx solve the 12 mm stub of the notch-filter benchmark to 3.6744 and 3.6722 GHz."""
+
+    BENCHMARK = dict(length=12e-3, width=0.6e-3, height=0.254e-3, eps_r=3.66, through_width=0.6e-3)
+    THICK = dict(length=6.4e-3, width=5.568e-3, height=3.2e-3, eps_r=3.55, through_width=5.568e-3)
+
+    def test_benchmark_notch(self):
+        notch, = open_stub_resonances(**self.BENCHMARK)
+        assert notch.frequency == pytest.approx(3.6733e9, rel=0.002)
+
+    def test_thick_board_notch(self):
+        """rfx solves 5.33 to 5.38 GHz. Without the open end or the junction the estimate is 5 to 26 % higher."""
+        notch, = open_stub_resonances(**self.THICK)
+        assert notch.frequency == pytest.approx(5.355e9, rel=0.02)
+
+    @pytest.mark.parametrize("u", [0.5, 1.0, 2.4, 6.0])
+    @pytest.mark.parametrize("eps_r", [2.2, 3.66, 10.2])
+    def test_open_end_agrees_with_hammerstads_later_formula(self, u, eps_r):
+        """Qucs technical documentation, eq. 11.191. The two published fits differ by up to 8 % here."""
+        later = 0.102 * (u + 0.106) / (u + 0.264) * (1.166 + (eps_r + 1) / eps_r * (0.9 + math.log(u + 2.475)))
+        assert microstrip_open_end_extension(u * 1e-3, 1e-3, eps_r) == pytest.approx(later * 1e-3, rel=0.09)
+
+    def test_junction_of_equal_strips(self):
+        """Equal impedances leave d = D (0.45 - 0.7 exp(-1.6) - 0.25 (f / f_p)**2) in Hammerstad's junction."""
+        notch, = open_stub_resonances(**self.THICK)
+        z0, eps_eff = microstrip_impedance(5.568e-3, 3.2e-3, 3.55)
+        plate = 376.7303 * 3.2e-3 / (z0 * eps_eff ** 0.5)
+        plane = plate * (0.45 - 0.7 * 0.2018965 - 0.25 * (notch.frequency * 2.5e-6 * 3.2e-3 / z0) ** 2)
+        assert notch.junction == pytest.approx(5.568e-3 / 2 - plane, rel=1e-3)
+        assert notch.junction > 0.5e-3
+
+    def test_next_notch_is_an_odd_multiple_lowered_by_dispersion(self):
+        first, third = open_stub_resonances(**self.BENCHMARK, count=2)
+        assert (first.order, third.order) == (1, 3)
+        assert third.eps_eff > first.eps_eff
+        assert 2.8 * first.frequency < third.frequency < 3 * first.frequency
+
+    @pytest.mark.parametrize("change, match", [
+        ({"length": 0.0}, "length must be positive"), ({"through_width": 0.0}, "through_width must be positive"),
+        ({"count": 0}, "count must be at least 1"), ({"eps_r": 80.0}, "eps_r = 80 is outside 1 to 20"),
+        ({"width": 2e-6}, "width / height = 0.007874 is outside"),
+        ({"through_width": 2e-6}, "through_width / height = 0.007874 is outside"),
+        ({"width": 25.4e-3}, "no longer a stub"), ({**THICK, "count": 2}, "order 3 at .* first higher mode"),
+        ({"length": 1e-3, "width": 1.6e-3, "through_width": 0.32e-3, "height": 3.2e-3, "eps_r": 1.0},
+         "Run the structure instead"),
+    ])
+    def test_inputs_without_a_basis_are_refused(self, change, match):
+        with pytest.raises(ValueError, match=match):
+            open_stub_resonances(**{**self.BENCHMARK, **change})
+
+    @pytest.mark.parametrize("width, eps_r", [(5e-6, 3.0), (1e-3, 60.0)])
+    def test_open_end_outside_its_range_is_refused(self, width, eps_r):
+        with pytest.raises(ValueError, match="open-end formula"):
+            microstrip_open_end_extension(width, 1e-3, eps_r)

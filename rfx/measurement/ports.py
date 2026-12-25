@@ -163,7 +163,9 @@ def msl_owner(grid, *, port_id, direction, voltage_indices, span, trace_planes,
     frame as msl_cross_section_span. No measurement convention is changed.
 
     The transverse current frame uses the right-handed orders ``(y, z)`` about +x and ``(z, x)`` about +y.
+    On a magnetic wall the contour is that of the whole strip, as in ``msl_loop_current``.
     """
+    from rfx.sources.msl_port import msl_half_widths
     from rfx.model.graded_admission import refuse_window_cells
     for a in range(3):
         refuse_window_cells(grid, a, slice(None), "waveguide ports MSL owner")
@@ -184,16 +186,24 @@ def msl_owner(grid, *, port_id, direction, voltage_indices, span, trace_planes,
     alo, ahi, blo, bhi = ((span['w_lo'], span['w_hi'], *trace_planes) if prop == 0
                           else (*trace_planes, span['w_lo'], span['w_hi']))
     sign = -1.0 if direction[0] == '+' else 1.0
+    half = span.get('half')
     nodes = []
     for p, interpolation in zip(h_stencil['h_indices'], h_stencil['weights']):
         for comp, fixed_axis, fixed, varying_axis, start, stop, s in (
                 (a, b, blo-1, a, alo, ahi, 1), (a, b, bhi, a, alo, ahi, -1),
                 (b, a, ahi, b, blo, bhi, 1), (b, a, alo-1, b, blo, bhi, -1)):
-            for q in range(start, stop+1):
+            lengths = cells[comp][start:stop+1]
+            if half is not None and fixed_axis == width:
+                if fixed == (span['w_lo'] - 1 if half == 'lo' else span['w_hi']):
+                    continue
+                lengths = 2.0 * lengths
+            elif half is not None:
+                lengths = msl_half_widths(cells[comp], start, stop, half)
+            for q, length in zip(range(start, stop+1), lengths):
                 idx = [0, 0, 0]
                 idx[prop], idx[fixed_axis], idx[varying_axis] = int(p), fixed, q
                 nodes.append(Node('h'+'xyz'[comp], *idx,
-                                  float(sign*s*interpolation*cells[comp][q])))
+                                  float(sign*s*interpolation*length)))
     channels.append(Channel('I', 'H', tuple(nodes), e_time_offset=offset,
                             h_time_offset=offset))
     refs = [ReferencePlane(f'probe:{i}', prop, int(p), float(grid.node_of(prop, int(p))))
@@ -246,7 +256,7 @@ def build_msl_owners(sim, grid, *, frequencies, pec_edges=_UNSET):
     """
     from rfx.sources.msl_port import (
         msl_port_from_entry, msl_cross_section_span, msl_probe_x_coords_n,
-        msl_h_plane_stencil, msl_physical_point, _msl_position_to_index,
+        msl_h_plane_stencil, msl_physical_point, msl_solved_width, _msl_position_to_index,
     )
     from rfx.probes.msl_wave_decomp import realized_trace_planes_on_column
     from rfx.model.graded_grid import NonUniformGrid
@@ -268,7 +278,7 @@ def build_msl_owners(sim, grid, *, frequencies, pec_edges=_UNSET):
         if trace[0] is None:
             raise ValueError(f'MSL port {i} has no realized PEC trace for measurement')
         indices = tuple(int(_msl_position_to_index(grid, msl_physical_point(
-            port.direction, p, port.y_lo, port.z_lo))[span['prop_idx']]) for p in positions)
+            port.direction, p, msl_solved_width(grid, port)[0], port.z_lo))[span['prop_idx']]) for p in positions)
         result.append(msl_owner(grid, port_id=i, direction=port.direction,
                                 voltage_indices=indices, span=span, trace_planes=trace,
                                 h_stencil=stencil, frequencies=frequencies,

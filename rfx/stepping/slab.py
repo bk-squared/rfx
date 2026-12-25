@@ -163,7 +163,11 @@ def forward_sharding(arr):
 
 
 def place(array, sharding):
-    """Place a logical array, allowing batching to insert unpartitioned axes."""
+    """Place a logical array, allowing batching to insert unpartitioned axes.
+
+    Eager reverse mode adds the drive and field derivatives at the source
+    array. Give device_put that placement for the return trip.
+    """
     pending, seen = [array], set()
     while pending:
         value = pending.pop()
@@ -173,7 +177,11 @@ def place(array, sharding):
         if getattr(value, 'batch_dim', None) is not None:
             return _placement_map(sharding)(array)
         pending.extend(getattr(value, attr, None) for attr in ('primal', 'tangent'))
-    return jax.device_put(array, sharding)
+    primal = array
+    while isinstance(primal, jax.core.Tracer) and hasattr(primal, 'primal'):
+        primal = primal.primal
+    source = getattr(primal, 'sharding', None) if primal is not array else None
+    return jax.device_put(array, sharding, src=source)
 
 
 @lru_cache(maxsize=128)

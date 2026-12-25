@@ -41,6 +41,7 @@ def register_plane(sim, axis, coordinate, component, freqs, n_freqs, name, regio
 def build_planes(sim, grid, n_steps, *, dft_window='rect'):
     from rfx.measurement import default_frequency_grid
     from rfx.probes.probes import init_dft_plane_probe
+    from rfx._internal._grid_metric import image_offset
     from rfx.measurement.plan import _index
     probes = []
     for entry in sim._dft_planes:
@@ -54,5 +55,6 @@ def build_planes(sim, grid, n_steps, *, dft_window='rect'):
             axis=axis, index=_index(grid, tuple(position))[axis], component=entry.component,
             freqs=bins, grid_shape=grid.shape, dft_total_steps=n_steps,
             dft_window=dft_window,
-            region=getattr(sim, '_dft_plane_regions', {}).get(entry.name)))
+            region=getattr(sim, '_dft_plane_regions', {}).get(entry.name),
+            image=image_offset(grid, axis, entry.coordinate)))
     return probes

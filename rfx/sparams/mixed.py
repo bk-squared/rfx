@@ -347,7 +347,7 @@ def compute_mixed_s_matrix(
                 j_lo=meta["j_lo"], j_hi=meta["j_hi"],
                 k_trace_lo=k_tr_lo, k_trace_hi=k_tr_hi,
                 dy_arr=dy_arr, dz_arr=dz_arr,
-                direction=msl_ports[p_idx].direction,
+                direction=msl_ports[p_idx].direction, half=meta["half"],
             )
             v0_msl[run_idx, p_idx, :] = np.asarray(v_f)
             i_msl[run_idx, p_idx, :] = np.asarray(i_f)

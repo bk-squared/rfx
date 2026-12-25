@@ -102,7 +102,7 @@ def test_oblique_reconstruction_hand_computation():
         [[1+2j, 3+4j], [-2+5j, 6-7j]], dtype=jnp.complex64))
     cfg = SimpleNamespace(k_transverse=np.pi / 2, transverse_axis="y")
     grid = SimpleNamespace(shape=(1, 2, 1), cells=lambda axis: np.ones(2))
-    probes = [SimpleNamespace(j=0), SimpleNamespace(j=1)]
+    probes = [SimpleNamespace(i=0, j=j, k=0, image=(0, 0, 0)) for j in (0, 1)]
     actual = reconstruct_oblique_physical(result, cfg, grid, probes)
     np.testing.assert_allclose(actual.time_series, [[1., 4.], [-2., -7.]],
                                rtol=0., atol=1e-6)

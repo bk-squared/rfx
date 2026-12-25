@@ -151,7 +151,7 @@ def seamless(grid, shapes):
                 if ends is not None:
                     lo[axis], hi[axis] = ends
             changed = tuple(lo) != tuple(shape.corner_lo) or tuple(hi) != tuple(shape.corner_hi)
-            return replace(shape, corner_lo=tuple(lo), corner_hi=tuple(hi)) if changed else shape
+            return replace(shape, corner_lo=(lo[0], lo[1], lo[2]), corner_hi=(hi[0], hi[1], hi[2])) if changed else shape
         if type(shape) is Cylinder and not is_tracer(shape.height):
             axis = "xyz".index(shape.axis)
             centre = shape.center[axis]
@@ -162,7 +162,7 @@ def seamless(grid, shapes):
             if ends is not None:
                 centres = list(shape.center)
                 centres[axis] = (ends[0] + ends[1]) / 2
-                return replace(shape, center=tuple(centres), height=ends[1] - ends[0])
+                return replace(shape, center=(centres[0], centres[1], centres[2]), height=ends[1] - ends[0])
         return shape
 
     result = [extended(shape) for shape in shapes]

@@ -1010,6 +1010,10 @@ def wire_port_radius_findings(sim, grid=None) -> list[dict]:
         d = {"xyz"[t]: float(widths[t][mid[t]]) for t in range(3)
              if t != axis}
         f0 = getattr(pe.waveform, "f0", None) if pe.excite else None
+        if is_tracer(f0):
+            name = getattr(pe, "name", None) or f"port {index} ({pe.component}) at {pe.position}"
+            not_judged(None, f"preflight_wire_port_radius for {name}")
+            continue
         if f0 is not None:
             f_c, f_c_from = float(f0), "the port's pulse centre f0"
         else:

@@ -6,7 +6,7 @@ this module evaluates that footprint and introduces no volume-edge model.
 
 from rfx.geometry.coverage import box_axis_sheet_nodes
 from rfx.mesh_edges import solved_sheet_span
-from rfx.preflight._common import profile_boundary_cell
+from rfx.preflight._common import profile_boundary_cell, report_tracer_error
 from rfx.preflight.msl_codes import msl_join, msl_text
 
 
@@ -67,3 +67,15 @@ def clearance_span(grid, nodes, axis, lo, hi, centre, domain_hi):
         periodic=axis in getattr(grid, "periodic_axes", ""),
     )
     return (span.lo, span.hi) if span is not None else (lo, hi)
+
+
+def strip_wall_end(grid, entry):
+    """The end of the width axis whose magnetic wall halves the declared strip, or None."""
+    if grid is None:
+        return None
+    from rfx.sources.msl_port import msl_half_strip, msl_port_from_entry
+    try:
+        return msl_half_strip(grid, msl_port_from_entry(entry))
+    except (ValueError, TypeError, NotImplementedError) as exc:
+        report_tracer_error(exc, "_check_msl_port_geometry")
+        return None

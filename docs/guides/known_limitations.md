@@ -22,6 +22,28 @@ not an accuracy guarantee, and a preflight pass is not a convergence study.
 
 ## General constraints
 
+### A traced port waveform leaves the drive end unknown
+
+Tracker: none — accepted limitation (warns at default: tests/contracts/test_traced_port_waveform.py::test_traced_settling_reason)
+
+`jax.grad`, `jax.jvp`, `jax.vjp` and `jax.jit` can trace these fields of
+`waveform=` through `forward()`: `amplitude`, `f0` and `bandwidth` of
+`GaussianPulse` and `ModulatedGaussian`, and the fields of a JAX-compatible
+callable, such as delay and phase. Keep `cutoff` concrete: its lower limit is
+not checked for a traced value. This is tested on one device for lumped and
+wire ports on uniform and graded meshes and for a coaxial port on a uniform
+mesh. Use field probes for gradients. The stored port time records stop
+gradients, and S of a linear structure does not depend on the amplitude.
+On a graded mesh keep `n_warmup=0`: the derivative leaves out whatever is
+injected during the warm-up.
+
+The settling witness warns once and names the first traced waveform in
+`result.settling_witness["reason"]`, for a source of any kind. It cannot tell
+when injection ends.
+Wire-port `forward(ringdown=...)` refuses the drive because it must verify
+that the source is off throughout the identification window. Repeat the
+solve with concrete waveform values to judge settling or complete ring-down.
+
 ### Small conductivity losses can give biased decay and Q in float32
 
 Tracker: #3184
@@ -96,16 +118,16 @@ shapes. The measured mapping count stayed below 23,000 when cleared every 50 sha
 rfx warns once per process (`MapCountWarning`) when the limit is below 262,144 on Linux.
 This limitation was measured on Linux. macOS, Windows and GPU backends were not measured.
 
-### Graded lumped S: mixed records, periodic run requests and the run() default
+### Graded lumped S: mixed records and the run() default
 
 Tracker: #1373
 
 Graded `run()` and `forward(port_s11_freqs=...)` use the uniform lumped wave
 decomposition for all-lumped records, with at most one driven port, and for
-equal bins and step counts return the same S and lumped spectra. `run()` with no
+equal bins and step counts return the same driven S column and lumped spectra. `run()` with no
 S argument forms lumped S on the 50 default bins, as on a uniform mesh, when the
-ports are all lumped with exactly one driven port, no plain source or 0-ohm port
-and no periodic axis; with a plain source or 0-ohm port it warns and returns
+ports are all lumped with exactly one driven port and no plain source or 0-ohm
+port, periodic axes included; with a plain source or 0-ohm port it warns and returns
 fields and S=None, as a uniform `run()` does. One row still differs from a
 uniform `run()` with no S argument: with two driven lumped ports the graded run
 returns fields and S=None with the isolated-drive warning (uniform drives each
@@ -118,8 +140,8 @@ for a default request; the per-port V, I and V_ref spectra stay in
 Records containing
 any wire port, including mixed wire/lumped records, retain the wire
 decomposition and the wire default: the remaining exception to one wave
-definition per port kind. The periodic `run()` S refusal remains; graded
-`forward()` may return S for the same periodic declaration.
+definition per port kind. On one device `run()` and `forward()` form this S
+for periodic declarations too.
 
 ### A passive lumped port on a graded mesh split across devices
 
@@ -248,22 +270,18 @@ relative permittivity 12.9 at 20 GHz, the loss reads 0.7 to 15.8 % too low with 
 `edge_aware_profiles` mesh. With the edge on a mesh line it moves by -2.8 to +10.6 % when the first cell outside is half
 to twice as wide as the strip's own. In a run at 22.4 GHz with 8 cells across 70 µm, the edges on the lines of a uniform
 mesh, it read 17 % too high.
-Read the loss of a strip declared this way as an upper estimate, and take the loss of a line from a closed form or a
-measurement. On a ground plane with the field on one side, the resistance of one face is the right one.
+Read the loss of a strip declared this way as an upper estimate. For the loss of a line, draw the strip as a PEC solid
+with `add_wall_loss(shape=...)`. On a ground plane with the field on one side, the resistance of one face is the right one.
 
-### `add_wall_loss` on a metal solid gives too little loss, at its outer edges and on cells near the skin depth.
+### `add_wall_loss` on round or slanted metal gives about a fifth too much loss on any mesh
 
-Tracker: #3682, #3695
+Tracker: #3827
 
-Two causes, both of `add_wall_loss(shape=...)`. First, a mesh row on an outer edge of the solid is counted for each of
-its two faces, so the edge shows half its resistance. A microstrip's current is largest there, and the strip's loss
-reads 20 to 34 % too low: 0.66 to 0.69, 0.73 to 0.77 and 0.77 to 0.80 of the reference with 3, 6 and 9 cells through the
-substrate. Second, the first cell of the solid stores magnetic field. With a cell of size d normal to the wall and a
-skin depth s, the wall shows 0.50, 0.80, 0.94 and 0.97 of its resistance at d/s of 0.5, 1, 2 and 3, and refining makes it
-worse. At a fixed resistance the error grows towards low frequency.
-Keep the cells normal to the wall three skin depths or larger, and take the loss of a strip from a closed form or a
-measurement. Neither affects a lossy face of the domain (`faces=...`); the inside walls of a cavity cut into a solid see
-only the second.
+The lossy surface is the stairs the mesh makes of the metal. The field crowds at their outer corners at every scale and
+their outline does not shorten to the drawn one, so the loss does not converge to the drawn surface's. A round wire in a
+square shield, with the current along it, loses 1.21, 1.21 and 1.16 times the closed form with 4, 8 and 16 cells per
+radius. Other shapes, angles and current directions give other ratios (up to 1.26 seen). Metal whose faces lie along the
+mesh is not affected. Read such a loss as an estimate, or draw the metal with flat faces where its loss decides.
 
 ### Conductors join by drawn extents pair by pair: three cases a gap can still close
 
@@ -1141,19 +1159,6 @@ Tracker: #3698
 
 Where the answer is 0 it can read +1 or -1, and change from one frequency to the next. Read the hand only where
 `axial_ratio_dB` is clearly below its upper limit of 60 dB.
-
-### In a model with periodic faces, gain and efficiency use the far field of one cell alone.
-
-Tracker: #3740
-
-`compute_far_field` radiates the currents of one cell into free space, while `port_power` gives the power that the
-cell accepts inside the infinite array. `antenna_efficiency(ff, p.accepted)` and `antenna_gain(ff, input_power=...)`
-divide the two. A lossless array of short feeds read an efficiency of 0.38, 1.04 and 2.05 at a pitch of 0.3, 0.5 and
-0.7 wavelengths. No message names it. The accepted power is right. For the efficiency, put a flux monitor across the
-whole cell on each open side, between the structure and the absorber. The radiated power is half of `flux_spectrum` at
-the high side minus half of it at the low side, since the flux counts positive along the axis. Divide it by the
-accepted power. Do not read the gain of the array from `antenna_gain`, with or without `input_power`: the pattern is
-that of one cell with its currents in the array.
 
 ### A Floquet port in `run()` or `forward()` drives one edge of its plane.
 
@@ -2221,16 +2226,6 @@ time. rfx warns when the pulse level at f_c is above −60 dB of its level at f0
 bandwidth, f_c and level. Narrow the bandwidth, or taper the tail of the time series
 before the DFT.
 
-### A probe on the upper face of a periodic axis reads the wrong phase under an oblique Bloch plane wave.
-
-Tracker: #3729
-
-With `add_tfsf_source(angle_deg=..., method="bloch")` such a probe returns the record of the lower face, without the
-phase across the period. Where that phase is half a turn the sign is wrong, and a derivative of the difference with
-respect to the angle reads zero. A probe less than half a cell below the face does the same. Probes further inside are
-right. For the field at the upper face, declare two periods along that axis and draw the structure in both: the face
-is then an inner plane.
-
 ### `scattering_response` counts the field of a second source as scattering.
 
 Tracker: #3739
@@ -2308,6 +2303,20 @@ good start but does not find the minimum. Changing to `"projected_adam"` is no r
 hardly moves, from 7.30 to 7.34 mm in 50 steps. `"mma"` can also jump uphill for some steps at any scale; there it
 came back.
 
+### An oblique Bloch plane wave is read by flux monitors and DFT planes only on a uniform mesh with one device, and never by an NTFF box.
+
+Tracker: none — accepted limitation (refused at default: tests/contracts/test_oblique_bloch_flux_planes.py::test_ntff_still_refused)
+
+On a uniform mesh with one device, `run()` and `forward()` accept
+`add_flux_monitor` and `add_dft_plane_probe` with oblique Bloch incidence.
+Both accumulate the physical field. The source fixes the transverse
+wavenumber, so each propagating bin sees `sin θ(f) = sin θ₀ · f₀ / f`.
+For a periodic slab, subtract the empty-cell monitor with
+`subtract_flux_monitors` before computing reflected power. Use the same
+fixed `n_steps` in both runs. NTFF and `until_decay` remain unavailable
+on this path. Graded meshes, distributed runs and the adjoint scan refuse
+this source.
+
 ## Gradients and optimization
 
 ### The gradient of a Drude or Lorentz pole map is wrong where the density is zero.
@@ -2319,11 +2328,11 @@ map is empty, and uses the damping of the strongest cell of the map where only t
 optimization that starts from an empty profile then sees no direction to go. Start from a small density, for example
 1e-7 of the reference: there the derivative is right. The scalar declaration `drude_pole(..., density=)` is right at zero.
 
-### A multi-device `forward()` on a uniform mesh takes no override or design argument
+### Multi-device forward supports four whole-grid overrides
 
-Tracker: #1373
+Tracker: #3049
 
-`forward(distributed=True)` on a uniform mesh runs the same solve as `run(devices=...)` and returns its probe records. It refuses `eps_override`, `sigma_override`, `mu_r_override`, the PEC overrides, `design_box` and `rlc_values_override`. It runs inside a user `jax.jit`, where port S-parameters are refused by name. For a gradient with those arguments, run on one device, or use a graded mesh, where `forward(distributed=True)` takes traced permittivity, conductivity and PEC overrides.
+On uniform and graded meshes, `forward(distributed=True)` takes `eps_override`, `sigma_override`, `pec_mask_override` and `pec_occupancy_override`. The Boolean mask adds PEC cells. The other three inputs support gradients of probe signals. Use the default `edge_keep` occupancy model on several devices. Use one device for design boxes and a uniform mesh on one device for `mu_r_override` or `rlc_values_override`. Uniform multi-device forward still refuses checkpointing and gradients through port S.
 
 ### On a graded mesh split across devices, a series RL load breaks the gradient of a material array.
 

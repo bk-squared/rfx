@@ -44,6 +44,10 @@ class NTFFBox(NamedTuple):
     computational domain and outside any PEC or source regions.
 
     For the per-face padding fields, ``None`` means unspecified and zero is a physical padding value.
+
+    ``whole_period`` marks the axes on which the box spans a whole period of a
+    periodic model (faces at index 0 and n, one plane of the array). ``f_top``
+    is the highest of ``freqs`` in Hz, kept outside any trace.
     """
     i_lo: int
     i_hi: int
@@ -65,6 +69,8 @@ class NTFFBox(NamedTuple):
     w_y_hi: float = 0.5
     w_z_lo: float = 0.5
     w_z_hi: float = 0.5
+    whole_period: tuple = (False, False, False)
+    f_top: float | None = None
 
     @property
     def collocation(self) -> str:
@@ -83,7 +89,13 @@ class NTFFBox(NamedTuple):
         second-order layout); pass ``collocation="node"`` to reproduce the
         pre-second-order geometry."""
         faces = _ntff_face_pads(grid)
+        periodic = getattr(grid, "periodic_axes", "") or ""
         box = cls(
+            whole_period=tuple(
+                name in periodic and lo == 0 and hi == grid.shape[axis]
+                for axis, (name, lo, hi) in enumerate(zip(
+                    _AXIS_NAMES, (i_lo, j_lo, k_lo), (i_hi, j_hi, k_hi)))),
+            f_top=_highest(freqs),
             i_lo=i_lo, i_hi=i_hi, j_lo=j_lo, j_hi=j_hi, k_lo=k_lo, k_hi=k_hi,
             freqs=freqs,
             cpml_lo_x=int(faces["x_lo"]),
@@ -123,6 +135,41 @@ class NTFFData(NamedTuple):
     c_z_hi: jnp.ndarray = None
 
 
+class ArrayLobes(NamedTuple):
+    """Where one cell of an infinite array sends its power, all cells in phase.
+
+    A model with periodic faces is one cell of such an array. The cells add up
+    only toward broadside and the grating lobes, so the power of a cell is a sum
+    over these directions, not an integral over the sphere.
+
+    E_theta, E_phi : (n_freqs, n_lobes) complex
+        Far field of the one cell in each direction, in the units of ``FarFieldResult``.
+    direction : (n_freqs, n_lobes, 3)
+        Unit vectors.
+    solid_angle : (n_freqs, n_lobes) steradians
+        ``wavelength**2 / (cell area * cos(angle from the array normal))`` with two
+        periodic axes. With one, each lobe is a cone, sampled around the axis:
+        ``wavelength / period`` times the step in angle. Zero for an order that
+        does not leave the array.
+    """
+    E_theta: np.ndarray
+    E_phi: np.ndarray
+    direction: np.ndarray
+    solid_angle: np.ndarray
+
+    @property
+    def intensity(self):
+        """``|E|**2`` of each lobe, zero for an order that does not leave the array."""
+        xp = np if isinstance(self.E_theta, np.ndarray) else jnp
+        power = xp.abs(self.E_theta) ** 2 + xp.abs(self.E_phi) ** 2
+        return xp.where(self.solid_angle > 0, power, 0.0)
+
+    @property
+    def power(self):
+        """``|E|**2`` summed over the solid angle of the lobes, per frequency."""
+        return (self.intensity * self.solid_angle).sum(axis=1)
+
+
 class FarFieldResult(NamedTuple):
     """Far-field radiation result.
 
@@ -131,13 +178,26 @@ class FarFieldResult(NamedTuple):
     theta : (n_theta,) radians
     phi : (n_phi,) radians
     freqs : (n_freqs,) Hz
+    array_lobes : ArrayLobes or None
+        In a model with periodic faces, what one cell radiates inside the infinite
+        array. ``E_theta`` and ``E_phi`` are then the pattern of that one cell.
     """
     E_theta: np.ndarray
     E_phi: np.ndarray
     theta: np.ndarray
     phi: np.ndarray
     freqs: np.ndarray
+    array_lobes: ArrayLobes | None = None
 
+
+def _highest(freqs):
+    """The highest frequency as a float, or None where the frequencies are traced."""
+    from rfx.core.jax_utils import is_tracer
+    if freqs is None or is_tracer(freqs) or not np.size(freqs):
+        return None
+    if isinstance(freqs, (list, tuple)) and any(map(is_tracer, freqs)):
+        return None
+    return float(np.max(np.asarray(freqs, dtype=np.float64)))
 
 
 def _refuse_traced_ntff_grid(grid):
@@ -270,6 +330,8 @@ def _face_centre_margin_failures(box: NTFFBox, counts):
     bounds = ((box.i_lo, box.i_hi), (box.j_lo, box.j_hi), (box.k_lo, box.k_hi))
     bad = []
     for axis, ((lo, hi), n) in enumerate(zip(bounds, counts)):
+        if box.whole_period[axis] and lo == 0 and hi == n:
+            continue
         if lo < 1 or hi > n - 1 or hi <= lo:
             bad.append((axis, int(lo), int(hi), int(n)))
     return bad
@@ -328,18 +390,15 @@ def with_face_centre_collocation(box: NTFFBox, grid) -> NTFFBox:
     counts = _grid_axis_counts(grid)
     if counts is not None:
         _raise_face_centre_margin(box, counts, grid)
-    wx = _cell_widths(grid, 0)
-    wy = _cell_widths(grid, 1)
-    wz = _cell_widths(grid, 2)
-    return box._replace(
-        face_centre=True,
-        w_x_lo=_normal_weight(wx, box.i_lo),
-        w_x_hi=_normal_weight(wx, box.i_hi),
-        w_y_lo=_normal_weight(wy, box.j_lo),
-        w_y_hi=_normal_weight(wy, box.j_hi),
-        w_z_lo=_normal_weight(wz, box.k_lo),
-        w_z_hi=_normal_weight(wz, box.k_hi),
-    )
+    weights: dict = {}
+    for axis, faces in enumerate(((box.i_lo, box.i_hi), (box.j_lo, box.j_hi), (box.k_lo, box.k_hi))):
+        widths = _cell_widths(grid, axis)
+        if box.whole_period[axis] and widths is not None:
+            seam = jnp.asarray(widths)[jnp.array([-1, 0])] if not isinstance(widths, np.ndarray) else widths[[-1, 0]]
+            widths, faces = seam, (1, 1)
+        for side, face in zip(("lo", "hi"), faces):
+            weights[f"w_{_AXIS_NAMES[axis]}_{side}"] = _normal_weight(widths, face)
+    return box._replace(face_centre=True, **weights)
 
 
 def make_ntff_box(
@@ -354,11 +413,19 @@ def make_ntff_box(
 
     The box is built for face-centre collocation (the second-order layout);
     pass ``collocation="node"`` for the pre-second-order geometry.
+
+    On a periodic axis the box lies inside the cell, a cell or more from both
+    ends, or spans the whole period from 0 to its end.
     """
     from rfx._internal._periodic import interval_indices
     lo, hi = interval_indices(grid, corner_lo, corner_hi)
-    if any(hi[a] == grid.shape[a] for a in range(3)):
-        raise ValueError("NTFF box requires an interior plane with a sampling margin; move its high face inside the period")
+    for a in range(3):
+        if hi[a] == grid.shape[a] and lo[a] != 0:
+            raise ValueError(
+                f"NTFF box: the high {_AXIS_NAMES[a]} face lies on the end of the period and the low "
+                "face does not lie on its start. Span the whole period (corner 0 to its end), or "
+                "move the high face inside the period.")
+    f_top = _highest(freqs)
     return NTFFBox.from_grid(
         grid,
         i_lo=lo[0], i_hi=hi[0],
@@ -366,7 +433,7 @@ def make_ntff_box(
         k_lo=lo[2], k_hi=hi[2],
         freqs=jnp.asarray(freqs, dtype=jnp.float32),
         collocation=collocation,
-    )
+    )._replace(f_top=f_top)
 
 
 def ntff_accum_dtype(field_dtype=jnp.float32):
@@ -674,6 +741,14 @@ def accumulate_ntff(
     if face_centre and owned_x is None:
         _require_face_centre_margin(box, state.ex.shape)
 
+    def _ahead(field, index, axis):
+        """The samples of ``field[index]`` one cell further along ``axis``; a whole period ends at its start."""
+        if box.whole_period[axis]:
+            plane = sum(isinstance(s, slice) for s in index[:axis])
+            return jnp.roll(field[index], -1, axis=plane)
+        moved = slice(index[axis].start + 1, index[axis].stop + 1)
+        return field[index[:axis] + (moved,) + index[axis + 1:]]
+
     def _x_face(idx, w_lo):
         if not face_centre:
             return jnp.stack([
@@ -683,18 +758,13 @@ def accumulate_ntff(
                 state.hz[idx, j0:j1, k0:k1],
             ], axis=-1)
         below = idx - 1
-        ey = 0.5 * (state.ey[idx, j0:j1, k0:k1]
-                    + state.ey[idx, j0:j1, k0 + 1:k1 + 1])
-        ez = 0.5 * (state.ez[idx, j0:j1, k0:k1]
-                    + state.ez[idx, j0 + 1:j1 + 1, k0:k1])
-        hy_lo = 0.5 * (state.hy[below, j0:j1, k0:k1]
-                       + state.hy[below, j0 + 1:j1 + 1, k0:k1])
-        hy_hi = 0.5 * (state.hy[idx, j0:j1, k0:k1]
-                        + state.hy[idx, j0 + 1:j1 + 1, k0:k1])
-        hz_lo = 0.5 * (state.hz[below, j0:j1, k0:k1]
-                       + state.hz[below, j0:j1, k0 + 1:k1 + 1])
-        hz_hi = 0.5 * (state.hz[idx, j0:j1, k0:k1]
-                        + state.hz[idx, j0:j1, k0 + 1:k1 + 1])
+        at, under = np.s_[idx, j0:j1, k0:k1], np.s_[below, j0:j1, k0:k1]
+        ey = 0.5 * (state.ey[at] + _ahead(state.ey, at, 2))
+        ez = 0.5 * (state.ez[at] + _ahead(state.ez, at, 1))
+        hy_lo = 0.5 * (state.hy[under] + _ahead(state.hy, under, 1))
+        hy_hi = 0.5 * (state.hy[at] + _ahead(state.hy, at, 1))
+        hz_lo = 0.5 * (state.hz[under] + _ahead(state.hz, under, 2))
+        hz_hi = 0.5 * (state.hz[at] + _ahead(state.hz, at, 2))
         return jnp.stack([
             ey, ez,
             w_lo * hy_lo + (1.0 - w_lo) * hy_hi,
@@ -710,18 +780,13 @@ def accumulate_ntff(
                 state.hz[i0:i1, idx, k0:k1],
             ], axis=-1)
         below = idx - 1
-        ex = 0.5 * (state.ex[i0:i1, idx, k0:k1]
-                    + state.ex[i0:i1, idx, k0 + 1:k1 + 1])
-        ez = 0.5 * (state.ez[i0:i1, idx, k0:k1]
-                    + state.ez[i0 + 1:i1 + 1, idx, k0:k1])
-        hx_lo = 0.5 * (state.hx[i0:i1, below, k0:k1]
-                       + state.hx[i0 + 1:i1 + 1, below, k0:k1])
-        hx_hi = 0.5 * (state.hx[i0:i1, idx, k0:k1]
-                        + state.hx[i0 + 1:i1 + 1, idx, k0:k1])
-        hz_lo = 0.5 * (state.hz[i0:i1, below, k0:k1]
-                       + state.hz[i0:i1, below, k0 + 1:k1 + 1])
-        hz_hi = 0.5 * (state.hz[i0:i1, idx, k0:k1]
-                        + state.hz[i0:i1, idx, k0 + 1:k1 + 1])
+        at, under = np.s_[i0:i1, idx, k0:k1], np.s_[i0:i1, below, k0:k1]
+        ex = 0.5 * (state.ex[at] + _ahead(state.ex, at, 2))
+        ez = 0.5 * (state.ez[at] + _ahead(state.ez, at, 0))
+        hx_lo = 0.5 * (state.hx[under] + _ahead(state.hx, under, 0))
+        hx_hi = 0.5 * (state.hx[at] + _ahead(state.hx, at, 0))
+        hz_lo = 0.5 * (state.hz[under] + _ahead(state.hz, under, 2))
+        hz_hi = 0.5 * (state.hz[at] + _ahead(state.hz, at, 2))
         return jnp.stack([
             ex, ez,
             w_lo * hx_lo + (1.0 - w_lo) * hx_hi,
@@ -737,18 +802,13 @@ def accumulate_ntff(
                 state.hy[i0:i1, j0:j1, idx],
             ], axis=-1)
         below = idx - 1
-        ex = 0.5 * (state.ex[i0:i1, j0:j1, idx]
-                    + state.ex[i0:i1, j0 + 1:j1 + 1, idx])
-        ey = 0.5 * (state.ey[i0:i1, j0:j1, idx]
-                    + state.ey[i0 + 1:i1 + 1, j0:j1, idx])
-        hx_lo = 0.5 * (state.hx[i0:i1, j0:j1, below]
-                       + state.hx[i0 + 1:i1 + 1, j0:j1, below])
-        hx_hi = 0.5 * (state.hx[i0:i1, j0:j1, idx]
-                        + state.hx[i0 + 1:i1 + 1, j0:j1, idx])
-        hy_lo = 0.5 * (state.hy[i0:i1, j0:j1, below]
-                       + state.hy[i0:i1, j0 + 1:j1 + 1, below])
-        hy_hi = 0.5 * (state.hy[i0:i1, j0:j1, idx]
-                        + state.hy[i0:i1, j0 + 1:j1 + 1, idx])
+        at, under = np.s_[i0:i1, j0:j1, idx], np.s_[i0:i1, j0:j1, below]
+        ex = 0.5 * (state.ex[at] + _ahead(state.ex, at, 1))
+        ey = 0.5 * (state.ey[at] + _ahead(state.ey, at, 0))
+        hx_lo = 0.5 * (state.hx[under] + _ahead(state.hx, under, 0))
+        hx_hi = 0.5 * (state.hx[at] + _ahead(state.hx, at, 0))
+        hy_lo = 0.5 * (state.hy[under] + _ahead(state.hy, under, 1))
+        hy_hi = 0.5 * (state.hy[at] + _ahead(state.hy, at, 1))
         return jnp.stack([
             ex, ey,
             w_lo * hx_lo + (1.0 - w_lo) * hx_hi,
@@ -762,14 +822,16 @@ def accumulate_ntff(
         new_c = (t - s) - y
         return t, new_c
 
+    x_top, y_top, z_top = (lo if whole else hi for whole, lo, hi in zip(
+        box.whole_period, (box.i_lo, j0, k0), (box.i_hi, j1, k1)))
     xl_val = (ph * _x_face(box.i_lo - x_offset, box.w_x_lo)[None]
               if owned_x_faces[0] else jnp.zeros_like(ntff_data.x_lo))
-    xh_val = (ph * _x_face(box.i_hi - x_offset, box.w_x_hi)[None]
+    xh_val = (ph * _x_face(x_top - x_offset, box.w_x_hi)[None]
               if owned_x_faces[1] else jnp.zeros_like(ntff_data.x_hi))
     yl_val = ph * _y_face(j0, box.w_y_lo)[None]
-    yh_val = ph * _y_face(j1, box.w_y_hi)[None]
+    yh_val = ph * _y_face(y_top, box.w_y_hi)[None]
     zl_val = ph * _z_face(k0, box.w_z_lo)[None]
-    zh_val = ph * _z_face(k1, box.w_z_hi)[None]
+    zh_val = ph * _z_face(z_top, box.w_z_hi)[None]
 
     c_xl = ntff_data.c_x_lo if ntff_data.c_x_lo is not None else jnp.zeros_like(ntff_data.x_lo)
     c_xh = ntff_data.c_x_hi if ntff_data.c_x_hi is not None else jnp.zeros_like(ntff_data.x_hi)
@@ -922,6 +984,8 @@ def radiation_pattern(ff: FarFieldResult) -> np.ndarray:
     """Normalized radiation pattern in dB.
 
     Returns (n_freqs, n_theta, n_phi) array.
+
+    For a periodic cell this is the pattern of one cell with its currents in the array, not of the array.
     """
     _require_numpy_far_field(ff, "radiation_pattern")
     power = np.abs(ff.E_theta) ** 2 + np.abs(ff.E_phi) ** 2
@@ -939,10 +1003,17 @@ def directivity(ff: FarFieldResult) -> np.ndarray:
     and computes D = 4π U_max / P_rad. Requires full-sphere coverage;
     a single phi cut assumes an axisymmetric pattern.
 
+    In a model with periodic faces it is the directivity per cell of the
+    infinite array toward its strongest lobe; any angles will do.
+
     Returns (n_freqs,) array.
     """
     from rfx.core.jax_utils import is_tracer
     xp = jnp if is_tracer(ff.E_theta) or is_tracer(ff.E_phi) else np
+    if ff.array_lobes is not None:
+        P_rad = ff.array_lobes.power
+        peak = ff.array_lobes.intensity.max(axis=1, initial=0.0)
+        return 10 * xp.log10(xp.maximum(4 * np.pi * peak / xp.where(P_rad > 0, P_rad, 1.0), 1e-10))
     power = xp.abs(ff.E_theta) ** 2 + xp.abs(ff.E_phi) ** 2
     P_rad = integrate_radiated_power(power, ff.theta, ff.phi)
 
@@ -1074,6 +1145,8 @@ def compute_far_field(
     Returns
     -------
     FarFieldResult
+        With periodic faces it also holds ``array_lobes``, what one cell
+        radiates inside the infinite array.
     """
     import jax
 
@@ -1224,7 +1297,118 @@ def compute_far_field(
         theta=theta,
         phi=phi,
         freqs=freqs,
+        array_lobes=jax.tree.map(np.asarray, _array_lobes(ntff_data, box, grid)),
     )
+
+
+def _angles(direction, xp):
+    """The unit vectors of increasing theta and phi at each unit vector."""
+    x, y, z = (direction[..., axis] for axis in range(3))
+    phi = xp.arctan2(y, x)
+    theta = xp.arctan2(xp.hypot(x, y), z)
+    zero = xp.zeros_like(z)
+    return (xp.stack([xp.cos(theta) * xp.cos(phi), xp.cos(theta) * xp.sin(phi), -xp.sin(theta)], axis=-1),
+            xp.stack([-xp.sin(phi), xp.cos(phi), zero], axis=-1))
+
+
+def _lobe_directions(box, grid, rdtype):
+    """Unit vectors and solid angles of the broadside and grating lobes of one cell.
+
+    With every cell in phase the field of the array is that of one cell times a
+    sum of phases, which is nonzero only where the wavenumber along each periodic
+    axis is a multiple of 2 pi / period.
+    """
+    from rfx._internal._periodic import host_cells
+    from rfx._traced_refusal import TracedStructureRefusal
+    from rfx.core.jax_utils import is_tracer
+    from rfx.model.graded_admission import nominal_cells
+
+    periodic = [a for a in range(3) if _AXIS_NAMES[a] in grid.periodic_axes]
+    opened = [a for a in range(3) if a not in periodic]
+    freqs = jnp.asarray(box.freqs, dtype=rdtype)
+    if not opened:
+        empty = jnp.zeros((freqs.size, 0, 3), dtype=rdtype)
+        return empty, empty[..., 0]
+    f_top = _highest(box.freqs) if box.f_top is None else float(box.f_top)
+    if f_top is None:
+        raise TracedStructureRefusal(
+            "ntff:traced-frequencies: the number of grating lobes of a periodic cell needs "
+            "concrete far-field frequencies")
+    k_top = 2 * np.pi * f_top / C0
+    lengths, bounds = [], []
+    for axis in range(3):
+        cells = host_cells(grid, axis)
+        if is_tracer(cells):
+            nominal = nominal_cells(grid, axis, padded=True)
+            if nominal is None:
+                raise TracedStructureRefusal(
+                    "ntff:traced-period: the number of grating lobes of a cell with traced widths needs "
+                    f"nominal widths along {_AXIS_NAMES[axis]}")
+            bounds.append(2 * float(np.sum(nominal)))
+        else:
+            bounds.append(float(np.sum(cells)))
+        lengths.append(jnp.sum(jnp.asarray(cells, dtype=rdtype)))
+    orders = [np.arange(-n, n + 1) for n in (int(k_top * bounds[a] / (2 * np.pi)) for a in periodic)]
+    wavelength = (C0 / freqs)[:, None]
+    grids = [o.ravel() for o in np.meshgrid(*orders, indexing="ij")]
+    along = [jnp.asarray(o, dtype=rdtype) * wavelength / lengths[a] for a, o in zip(periodic, grids)]
+    rest = 1 - sum(u ** 2 for u in along)
+    leaves = rest > 1e-6
+    normal = jnp.sqrt(jnp.where(leaves, rest, 1))
+    if len(opened) == 1:
+        turns: list[tuple] = [(1.0,), (-1.0,)]
+        area = lengths[periodic[0]] * lengths[periodic[1]]
+        weight = wavelength ** 2 / (area * normal)
+    else:
+        reach = np.hypot(*(bounds[a] for a in opened))
+        n = 2 * int(k_top * reach) + 32
+        turn = 2 * np.pi * np.arange(n) / n
+        turns = list(zip(np.cos(turn), np.sin(turn)))
+        weight = jnp.broadcast_to(wavelength / lengths[periodic[0]] * (2 * np.pi / n), normal.shape)
+    parts = [None] * 3
+    for axis, u in zip(periodic, along):
+        parts[axis] = jnp.concatenate([jnp.where(leaves, u, 0)] * len(turns), axis=1)
+    for i, axis in enumerate(opened):
+        parts[axis] = jnp.concatenate([normal * turn[i] for turn in turns], axis=1)
+    return (jnp.stack(parts, axis=-1).astype(rdtype),
+            jnp.concatenate([jnp.where(leaves, weight, 0)] * len(turns), axis=1).astype(rdtype))
+
+
+def _array_lobes(ntff_data, box, grid, *, max_phase_bytes=2.5e8):
+    """What one cell radiates inside the infinite array, or None without periodic faces.
+
+    The transform of the whole box is taken in the directions of the lobes. On an
+    axis the box spans, its two faces are the same plane of neighbouring cells and
+    cancel there, so material that runs through the periodic faces is counted.
+    """
+    if not getattr(grid, "periodic_axes", ""):
+        return None
+    faces = [face for name in ("x_lo", "x_hi", "y_lo", "y_hi", "z_lo", "z_hi")
+             if (face := getattr(ntff_data, name, None)) is not None]
+    cdtype = jnp.result_type(*(jnp.asarray(f).dtype for f in faces), 1j)
+    rdtype = jnp.finfo(cdtype).dtype
+    direction, solid_angle = _lobe_directions(box, grid, rdtype)
+    nf, nd = solid_angle.shape
+    k = 2 * jnp.pi * jnp.asarray(box.freqs, dtype=rdtype) / C0
+    stacked = _stacked_face_inputs(ntff_data, box, grid, rdtype)
+    if stacked is None or nd == 0:
+        zero = jnp.zeros((nf, nd), dtype=cdtype)
+        return ArrayLobes(zero, zero, direction, solid_angle)
+    J, M, pos, w = stacked
+    th_hat, ph_hat = _angles(direction, jnp)
+
+    @jax.checkpoint
+    def field(index):
+        f, d = index // nd, index % nd
+        phase = w * jnp.exp(1j * k[f] * jnp.matmul(pos, direction[f, d], precision=HIGHEST))
+        N, L = (jnp.einsum("ac,acj->j", phase, currents[:, f], precision=HIGHEST) for currents in (J, M))
+        scale = 1j * k[f] / (4 * jnp.pi)
+        th, ph = th_hat[f, d], ph_hat[f, d]
+        return -scale * (L @ ph + ETA_0 * (N @ th)), scale * (L @ th - ETA_0 * (N @ ph))
+
+    batch = max(1, min(nf * nd, int(max_phase_bytes // (16 * w.size))))
+    e_theta, e_phi = jax.lax.map(field, jnp.arange(nf * nd), batch_size=batch)
+    return ArrayLobes(e_theta.reshape(nf, nd), e_phi.reshape(nf, nd), direction, solid_angle)
 
 
 def compute_far_field_jax(
@@ -1344,6 +1528,7 @@ def compute_far_field_jax(
         theta=static_theta,
         phi=static_phi,
         freqs=freqs,
+        array_lobes=_array_lobes(ntff_data, box, grid),
     )
 
 

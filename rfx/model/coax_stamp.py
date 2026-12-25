@@ -232,6 +232,20 @@ def _coaxial_tem_edge_profile(grid, port, e_plane_idx, shell_inner_radius,
     return ex, ey
 
 
+def _tem_incident_tables(excitation, n_steps, dt_step, dz, eps_r, z_med):
+    """Sample both incident fields before the float32 per-edge stamps."""
+    from rfx.grid import C0
+    from rfx.sources._sampling import concrete_waveform_eval
+
+    delta_t = 0.5 * dt_step + 0.5 * dz * float(np.sqrt(eps_r)) / float(C0)
+    with concrete_waveform_eval(excitation, dt_step, delta_t):
+        times_e = jnp.arange(int(n_steps), dtype=jnp.float32) * jnp.float32(dt_step)
+        times_h = times_e + jnp.float32(delta_t)
+        e_inc_table = jax.vmap(excitation)(times_e)
+        h_samples = jax.vmap(excitation)(times_h)
+    return e_inc_table, h_samples / jnp.float32(z_med)
+
+
 def build_coaxial_tem_plane_source_specs(
     *,
     grid: "Grid",
@@ -333,9 +347,6 @@ def build_coaxial_tem_plane_source_specs(
     """
 
     from rfx._internal._uniform_specs import MagneticSourceSpec, SourceSpec
-    from rfx.grid import C0 as _C0
-    import jax
-    import jax.numpy as jnp
 
     axis, direction, _component, pin_center, _pin_tip, _gap_idx = (
         _coaxial_port_geometry(grid, port)
@@ -368,15 +379,8 @@ def build_coaxial_tem_plane_source_specs(
 
     dz = float(grid.dx)
     dt_step = float(grid.dt)
-    delta_t = 0.5 * dt_step + 0.5 * dz * float(np.sqrt(eps_r)) / float(_C0)
-
-    from rfx.sources._sampling import concrete_waveform_eval
-    with concrete_waveform_eval(port.excitation, dt_step, delta_t):
-        times_e = jnp.arange(int(n_steps), dtype=jnp.float32) * jnp.float32(dt_step)
-        times_h = times_e + jnp.float32(delta_t)
-        e_inc_table = jax.vmap(port.excitation)(times_e)
-        h_samples = jax.vmap(port.excitation)(times_h)
-    h_inc_table = h_samples / jnp.float32(z_med)
+    e_inc_table, h_inc_table = _tem_incident_tables(
+        port.excitation, n_steps, dt_step, dz, eps_r, z_med)
 
     from rfx.core.yee import MaterialArrays, component_h_materials
     mu_abs = component_h_materials(MaterialArrays(None, None, 1.0), high_wall=(False, False, False))[0] * MU_0

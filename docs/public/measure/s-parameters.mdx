@@ -395,6 +395,46 @@ End lines at their ports, as here, rather than running them into the
 absorber. CPML is a much poorer termination for a two-conductor line than for
 a plane wave.
 
+#### Where an open stub notches, before a run
+
+`open_stub_resonances(...)` estimates the notch of an open stub on a straight
+microstrip line from a closed form:
+
+```python
+from rfx import open_stub_resonances
+
+notch, = open_stub_resonances(12e-3, 0.6e-3, 0.254e-3, 3.66, through_width=0.6e-3)
+print(f"{notch.frequency / 1e9:.3f} GHz")   # 3.669 GHz
+```
+
+The first four arguments are the stub length from the edge of the line to the
+open end, the stub width, the substrate thickness and its permittivity. The
+stub is a quarter wave long over its metal length plus two corrections, both
+in the returned object: the fringing field at the open end (`open_end`,
+0.111 mm here) and the shift of the reference plane inside the junction
+(`junction`, −0.064 mm here). This is the stub of the
+[notch filter benchmark](/rfx/guide/benchmarks/#microstrip-open-stub-notch-filter),
+which rfx solves to 3.6722 GHz and openEMS to 3.6744 GHz.
+
+On a thick board the dip is shallow, and it has no single frequency: it moves
+with the place where you read it and with the load of the line. For a 6.4 mm
+stub on 3.2 mm of εr 3.55, solved on 0.32 mm cells:
+
+| Stub and line width | Estimate | Solved dip | Depth |
+|---|---|---|---|
+| 5.568 mm | 5.29 GHz | 5.33 to 5.38 GHz | 10 to 11 dB |
+| 1.6 mm | 7.05 GHz | 6.69 to 6.84 GHz | 15 to 17 dB |
+
+The estimate is 3 to 5 % too high for the narrow stub.
+
+Use it to choose a first length or the band to read, not in place of the run.
+It assumes a lossless board without a cover, metal of zero thickness and one
+stub. The call refuses, with the reason, where the formulas have no basis: a
+strip narrower than 0.1 or wider than 100 substrate thicknesses, a permittivity
+above 20, a board thicker than 0.13 wavelengths, a notch above `junction_limit`
+(the first higher mode of the junction model), and a strip so wide or short that
+the junction term exceeds a quarter of its length.
+
 #### The `reliable` mask
 
 `msl.reliable` is a boolean array `(n_ports, n_freqs)`. `reliable[p, k]` is

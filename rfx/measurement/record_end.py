@@ -37,6 +37,7 @@ from rfx._internal._precision import resolve_coefficient_dtype
 import numpy as np
 
 TRACED = "cannot judge: traced"
+TRACED_WAVEFORM = "cannot judge: traced waveform"
 STILL_ON = "cannot judge: {source} still injecting at the record end"
 _COMPONENT_AXIS = {"ex": 0, "ey": 1, "ez": 2}
 
@@ -231,6 +232,20 @@ def plane_wave_face_level(i_h, i_e) -> np.ndarray:
     return terms[0] if len(terms) == 1 else np.maximum(terms[0], terms[1])
 
 
+def _drive_samples(waveform, n_steps, dt):
+    import jax
+    import jax.numpy as jnp
+    from rfx.core.jax_utils import is_tracer
+
+    if not callable(waveform):
+        return waveform
+    if dt is None or is_tracer(dt) or not np.isfinite(dt) or dt <= 0:
+        return None
+    with jax.ensure_compile_time_eval():
+        times = jnp.arange(n_steps, dtype=jnp.float32) * dt
+        return jax.vmap(waveform)(times)
+
+
 def source_end_step(drives, n_steps, dt, *, tolerance=1e-6,
                     return_detail=False):
     """Last active drive sample + 1 + free-space transit, or no source end.
@@ -243,25 +258,16 @@ def source_end_step(drives, n_steps, dt, *, tolerance=1e-6,
     those checks intentionally retain their configurable tolerance and no
     transit delay. An all-zero drive ends at step zero.
     """
-    import jax
-    import jax.numpy as jnp
     from rfx.core.jax_utils import is_tracer
     from rfx.grid import C0
 
     if dt is None or is_tracer(dt) or not np.isfinite(dt) or dt <= 0:
         return (None, [None for _ in drives]) if return_detail else None
-    times = None
     rows = []
     end = 0
     available = True
     for waveform, distance in drives:
-        if callable(waveform):
-            with jax.ensure_compile_time_eval():
-                if times is None:
-                    times = jnp.arange(n_steps, dtype=jnp.float32) * dt
-                samples = jax.vmap(waveform)(times)
-        else:
-            samples = waveform
+        samples = _drive_samples(waveform, n_steps, dt)
         if samples is None or is_tracer(samples):
             rows.append(None)
             available = False
@@ -372,14 +378,16 @@ def injection_end(n_steps, dt, *, records=None, grid=None, sim=None,
     elif records is not None and not points:
         reasons.append("cannot judge: a record has no position")
     end = 0
-    for name, samples, reach in drives:
-        if samples is None and isinstance(reach, tuple):
+    traced_waveform = None
+    for name, waveform, reach in drives:
+        if waveform is None and isinstance(reach, tuple):
             rows.append((name, reach[0], None))
             reasons.append(reach[1])
             continue
         distance = (reach if not callable(reach) else
                     (reach(None) if name == "TF/SF source" else 0.0)
                     if points is None else reach(points) if points else None)
+        samples = _drive_samples(waveform, n_steps, dt)
         value, detail = source_end_step([(samples, distance)], n_steps, dt, return_detail=True)
         if value is not None:
             rows.append((name, "ok", value))
@@ -388,6 +396,9 @@ def injection_end(n_steps, dt, *, records=None, grid=None, sim=None,
             if (detail and detail[0] is not None and detail[0][1] > 0 and detail[0][2] >= len(detail[0][0])
                     and np.isfinite(detail[0][0]).all()):
                 kind, why = "still_on", STILL_ON.format(source=name)
+            elif callable(waveform) and is_tracer(samples):
+                kind, why = "traced", f"{TRACED_WAVEFORM} {type(waveform).__name__} for {name}"
+                traced_waveform = traced_waveform or why
             elif is_tracer(dt) or is_tracer(samples):
                 kind, why = "traced", TRACED
             else:
@@ -399,7 +410,7 @@ def injection_end(n_steps, dt, *, records=None, grid=None, sim=None,
     if not rows:
         reasons.append("cannot judge: no drive")
     step = None if reasons else end
-    reason = reasons[0] if reasons else ""
+    reason = traced_waveform or (reasons[0] if reasons else "")
     return (step, reason, rows) if return_detail else step
 
 

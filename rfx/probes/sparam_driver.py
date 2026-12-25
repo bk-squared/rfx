@@ -49,10 +49,8 @@ def refuse_distributed_lumped_s_pmc(sim, *, entry="run"):
     if faces and any(pe.is_port and pe.extent is not None for pe in sim._ports):
         raise RfxUnsupported(
             f"Wire ports with magnetic (PMC) face(s) {', '.join(faces)} "
-            f"are not supported with {option}; the multi-device main run "
-            "zeroes tangential E on a declared PMC face, so nearby wire loads "
-            "and drives would be wrong even with compute_s_params=False"
-            f". Use one device (omit {option})."
+            f"are not supported with {option}, also with compute_s_params=False; "
+            f"use one device (omit {option})."
         )
     if faces and any(pe.is_port for pe in sim._ports):
         raise RfxUnsupported(

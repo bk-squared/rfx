@@ -420,7 +420,7 @@ def _host_arrays(value):
 
 
 class SlabRecords:
-    def __init__(self, sim, grid, nx_per, mesh, field_dtype, n_steps, snapshot=None):
+    def __init__(self, sim, grid, nx_per, mesh, field_dtype, n_steps, snapshot=None, *, overrides=None):
         from rfx.measurement.setup import build_planes
         from rfx.measurement.flux_weights import build_flux_monitor_cfgs
         from rfx.current_moments import monitor_for_simulation
@@ -433,7 +433,7 @@ class SlabRecords:
             self.layouts["ntff"] = SlabNTFF(self.ntff_box, grid.shape, nx_per, mesh, field_dtype)
         planes = build_planes(sim, grid, n_steps)
         flux = build_flux_monitor_cfgs(sim, grid, n_steps)
-        monitor = monitor_for_simulation(sim, grid, sim._periodic_flags())
+        monitor = monitor_for_simulation(sim, grid, sim._periodic_flags(), overrides=overrides)
         for what, template in (("a DFT plane probe", planes), ("a flux monitor", flux),
                                ("a current-moment monitor", monitor)):
             if any(isinstance(leaf, jax.core.Tracer) for leaf in jax.tree.leaves(template)):

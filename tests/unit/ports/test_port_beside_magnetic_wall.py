@@ -1,0 +1,73 @@
+"""A port on a magnetic wall is the whole port; one beside it is one of two images.
+
+Driving the wall port gives the whole structure's S. Driving the other one also
+drives its image, so its column is refused instead of returned with both responses.
+"""
+import numpy as np
+import pytest
+
+from rfx import Box, GaussianPulse, Simulation
+from rfx.boundaries.spec import Boundary, BoundarySpec
+from rfx.errors import RfxUnsupported
+
+MM = 1e-3
+FREQS = np.linspace(4e9, 12e9, 5)
+
+
+def _divider(wall, driven, graded=False):
+    """A plate over a ground plane, a pin at its centre and one 3 mm to each side of it."""
+    centre, size = (0.0, 6.0) if wall else (6.0, 12.0)
+    lo = Boundary(lo="pmc", hi="cpml") if wall else "cpml"
+    mesh = {"dy_profile": np.full(round(size), MM)} if graded else {}
+    sim = Simulation(domain=(16 * MM, size * MM, 4 * MM), dx=MM, freq_max=12e9, cpml_layers=6, snap="declared",
+                     boundary=BoundarySpec(x="cpml", y=lo, z=Boundary(lo="pec", hi="cpml")), **mesh)
+    sim.add(Box((4 * MM, max(0.0, centre - 4) * MM, MM), (12 * MM, (centre + 4) * MM, MM)), material="pec")
+    for name, offset in (("centre", 0.0), ("side", 3.0), ("image", -3.0)):
+        if centre + offset >= 0:
+            sim.add_port((8 * MM, (centre + offset) * MM, 0.0), "ez", extent=MM, impedance=50.0,
+                         excite=name == driven, waveform=GaussianPulse(f0=8e9, bandwidth=0.9))
+    return sim
+
+
+def test_the_wall_port_drives_the_whole_structure():
+    half, whole = (np.asarray(_divider(wall, "centre").forward(
+        n_steps=400, port_s11_freqs=FREQS, skip_preflight=True).s_params) for wall in (True, False))
+    assert np.abs(whole[1, 0]).max() > 0.05
+    np.testing.assert_allclose(half[:, 0], whole[:2, 0], rtol=0, atol=1e-4)
+
+
+@pytest.mark.parametrize("graded", [False, True], ids=["uniform", "graded"])
+def test_a_drive_beside_the_wall_is_refused(graded):
+    beside = r"port at \(0.008, 0.003, 0\) m is driven beside the magnetic wall y_lo"
+    with pytest.raises(RfxUnsupported, match=beside):
+        _divider(True, "side", graded).run(n_steps=4, compute_s_params=True, skip_preflight=True)
+    with pytest.raises(RfxUnsupported, match=beside):
+        _divider(True, "side", graded).forward(n_steps=4, port_s11_freqs=FREQS, skip_preflight=True)
+
+
+def test_fields_without_s_keep_running():
+    sim = _divider(True, "side")
+    sim.add_probe((8 * MM, 4 * MM, 0.0), "ez")
+    with pytest.warns(UserWarning, match="is driven beside the magnetic wall"):
+        assert sim.run(n_steps=4, skip_preflight=True).s_params is None
+    assert sim.run(n_steps=4, compute_s_params=False, skip_preflight=True).time_series.shape[0] == 4
+
+
+@pytest.mark.parametrize("second", ["strip", "pin"])
+def test_microstrip_calculators_refuse_the_same(second):
+    sim = Simulation(domain=(16 * MM, 12 * MM, 5 * MM), dx=0.5 * MM, freq_max=10e9, cpml_layers=6, snap="declared",
+                     boundary=BoundarySpec(x="cpml", y=Boundary(lo="pmc", hi="cpml"), z=Boundary(lo="pec", hi="cpml")))
+    sim.add_material("board", eps_r=4.4)
+    sim.add(Box((0, 0, 0), (16 * MM, 12 * MM, MM)), material="board")
+    sim.add(Box((2 * MM, 0, MM), (14 * MM, MM, MM)), material="pec")
+    sim.add(Box((2 * MM, 5 * MM, MM), (14 * MM, 7 * MM, MM)), material="pec")
+    port = dict(width=2 * MM, height=MM, impedance=50, eps_r_sub=4.4, n_probe_offset=4, n_probe_spacing=2, n_probes=3)
+    sim.add_msl_port((2 * MM, 0.0, 0.0), direction="+x", **port)
+    if second == "strip":
+        sim.add_msl_port((14 * MM, 6 * MM, 0.0), direction="-x", **port)
+        with pytest.raises(RfxUnsupported, match="is driven beside the magnetic wall y_lo on which the MSL port"):
+            sim.compute_msl_s_matrix(n_steps=4, freqs=FREQS)
+    else:
+        sim.add_port((14 * MM, 6 * MM, 0.0), "ez", impedance=50, extent=MM)
+        with pytest.raises(RfxUnsupported, match="is driven beside the magnetic wall y_lo on which the MSL port"):
+            sim.compute_mixed_s_matrix(n_steps=4, freqs=FREQS, magnitude_channel="wave")

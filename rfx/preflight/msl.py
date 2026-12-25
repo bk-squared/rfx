@@ -64,7 +64,7 @@ from rfx.preflight.msl_codes import msl_text, msl_diagnostic, msl_join, msl_valu
 from rfx._internal._grid_metric import is_one_cell_size
 from rfx.preflight._subjects import finding_subjects
 from rfx.preflight._msl_subjects import conductor_owners, _msl_realized_substrate
-from rfx.preflight._msl_clearance import clearance_face, clearance_rule, clearance_span
+from rfx.preflight._msl_clearance import clearance_face, clearance_rule, clearance_span, strip_wall_end
 from rfx.core.jax_utils import is_tracer
 from rfx.preflight._common import (
     _fmt_len, report_tracer_error,
@@ -656,12 +656,15 @@ def _check_msl_port_geometry(
                                                 cpml_thick_hi[_iw], _width_ax, _iw, "hi", getattr(self, f"_d{_width_ax}_profile"))
         clearance_lo = trace_y_lo - y_abs_lo
         clearance_hi = y_abs_hi - trace_y_hi
+        _half = strip_wall_end(_msl_grid, pe)
         for side, c, thick, cell, end in (
             (msl_text("width_low_side", width_axis=_width_ax, side=f"−{_width_ax}"), clearance_lo,
              cpml_thick_lo[_iw], _width_cell_lo, "lo"),
             (msl_text("width_high_side", width_axis=_width_ax, side=f"+{_width_ax}"), clearance_hi,
              cpml_thick_hi[_iw], _width_cell_hi, "hi"),
         ):
+            if end == _half:
+                continue
             recommended, evidence = clearance_rule(_clearance_nodes is not None, self._boundary_spec,
                                                    _width_ax, end, h_sub, thick, cell, 2.2)
             if c < recommended:

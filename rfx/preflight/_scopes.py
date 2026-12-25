@@ -49,6 +49,7 @@ CODE_SCOPE = {
     'nonuniform_cpml_thin': 'model',
     'nonuniform_refinement': 'model',
     'nonuniform_tfsf': 'model',
+    'ntff_cell_cut': 'object',
     'ntff_near_field': 'object',
     'ntff_pec_overlap': 'object',
     'ntff_small_ground_plane': 'object',

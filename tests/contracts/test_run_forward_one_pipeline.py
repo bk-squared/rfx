@@ -19,7 +19,7 @@ import numpy as np
 from tests.contracts.run_forward_census import (
     BUILDERS, SEAMS, FrozenArray, capture, compare, compare_l2, equal_request_pair, freeze,
     l2_differences, normalize_inputs, observables, run_l2, port_s_pair, port_drive_witness_leaves,
-    build_p_msl_s, msl_noop_eps_override,
+    build_p_msl_s, msl_noop_eps_override, invoke,
 )
 
 KNOWN_ROWS = ()
@@ -1189,3 +1189,38 @@ def test_coax_requested_bins_reach_measurement(monkeypatch, entry):
     options = {'s_param_freqs': requested} if entry == 'run' else {'port_s11_freqs': requested}
     with pytest.raises(Captured):
         getattr(scene(), entry)(n_steps=3, skip_preflight=True, **options)
+
+
+def _periodic_ports(path, driven):
+    from rfx.boundaries.spec import BoundarySpec
+    from tests.contracts.run_forward_census import base_scene
+    sim = base_scene(path, source=False, boundary=BoundarySpec(x='cpml', y='periodic', z='cpml'))
+    for k, x in enumerate(driven):
+        sim.add_port((.011 + .011 * k, 0., .0055), 'ez', impedance=50., extent=.003, excite=x)
+    return sim
+
+
+@pytest.mark.parametrize('path', ('uniform', 'graded'))
+def test_periodic_seam_port_s_equal_requests(path):
+    run = invoke(_periodic_ports(path, (True,)), 'run', path, 150)
+    forward = invoke(_periodic_ports(path, (True,)), 'forward', path, 150,
+                     dict(port_s11_freqs=np.asarray(run.freqs)))
+    sim = _periodic_ports(path, (True,))
+    if path == 'graded':
+        from rfx.nonuniform import position_to_index
+        assert position_to_index(sim._build_nonuniform_grid(), sim._ports[0].position)[1] == 0
+    else:
+        assert sim._build_grid().position_to_index(sim._ports[0].position)[1] == 0
+    np.testing.assert_array_equal(np.asarray(forward.s_params), np.asarray(run.s_params))
+
+
+@pytest.mark.parametrize('path', ('uniform', 'graded'))
+def test_periodic_seam_two_port_run_s_equals_one_drive_per_column(path):
+    freqs = np.array([4e9, 8e9, 12e9])
+    run = np.asarray(invoke(_periodic_ports(path, (True, False)), 'run', path, 150,
+                            dict(compute_s_params=True, s_param_freqs=freqs)).s_params)
+    columns = [np.asarray(invoke(_periodic_ports(path, tuple(k == j for k in range(2))), 'forward', path, 150,
+                                 dict(port_s11_freqs=freqs)).s_params)[:, j] for j in range(2)]
+    expected = np.stack(columns, axis=1)
+    assert run.shape == expected.shape == (2, 2, 3)
+    np.testing.assert_allclose(run, expected, rtol=0, atol=1e-4 * np.max(np.abs(expected)))

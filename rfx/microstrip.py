@@ -37,6 +37,7 @@ tool — not a substitute for a full-wave solve. All lengths are in metres.
 from __future__ import annotations
 
 from rfx.errors import AccuracyWarning
+from dataclasses import dataclass
 import math
 import warnings
 
@@ -184,3 +185,165 @@ def microstrip_width(z0: float, height: float, eps_r: float) -> float:
         )
 
     return u * height
+
+
+def _require_range(name: str, value: float, low: float, high: float, of: str) -> None:
+    if not (low <= value <= high):
+        raise ValueError(f"{name} = {value:.4g} is outside {low:g} to {high:g}, the range of {of}")
+
+
+def microstrip_open_end_extension(width: float, height: float, eps_r: float) -> float:
+    """Length in metres by which the fringing field extends an open strip end.
+
+    A strip that ends open behaves as if it were this much longer than its
+    metal. Closed form of Kirschning, Jansen and Koster (Electronics Letters
+    17(3), 1981), with the coefficients as the Qucs technical documentation
+    gives them, eqs. 11.184-11.190, and the quasi-static
+    :func:`microstrip_eps_eff`. Its stated error is 2.5 % for ``width / height``
+    from 0.01 to 100 and ``eps_r`` from 1 to 50; other inputs raise
+    ``ValueError``. ``width`` and ``height`` in metres.
+    """
+    e = microstrip_eps_eff(width, height, eps_r)
+    u = width / height
+    model = "the open-end formula of Kirschning, Jansen and Koster"
+    _require_range("width / height", u, 0.01, 100.0, model)
+    _require_range("eps_r", eps_r, 1.0, 50.0, model)
+    q1 = (0.434907 * (e ** 0.81 + 0.26) / (e ** 0.81 - 0.189)
+          * (u ** 0.8544 + 0.236) / (u ** 0.8544 + 0.87))
+    q2 = 1.0 + u ** 0.371 / (2.358 * eps_r + 1.0)
+    q3 = 1.0 + 0.5274 * math.atan(0.084 * u ** (1.9413 / q2)) / e ** 0.9236
+    q4 = 1.0 + 0.0377 * (6.0 - 5.0 * math.exp(0.036 * (1.0 - eps_r))) * math.atan(0.067 * u ** 1.456)
+    q5 = 1.0 - 0.218 * math.exp(-7.5 * u)
+    return height * q1 * q3 * q5 / q4
+
+
+@dataclass(frozen=True)
+class OpenStubResonance:
+    """One notch of an open shunt stub, with the parts of its estimate.
+
+    ``frequency`` in Hz is where the stub is an odd number of quarter waves
+    long: ``order * c / (4 * effective_length * sqrt(eps_eff))`` with
+    ``order`` 1, 3, 5, ... The lengths are in metres:
+    ``effective_length = length + open_end + junction``. ``junction`` is how
+    far the point where the stub meets the line lies inside the edge of the
+    through line, and is negative when it lies outside. ``eps_eff`` and
+    ``junction`` are taken at ``frequency``. ``junction_limit`` in Hz is the
+    first higher mode of the junction model, above which no notch is returned.
+    """
+
+    frequency: float
+    order: int
+    effective_length: float
+    length: float
+    open_end: float
+    junction: float
+    eps_eff: float
+    junction_limit: float
+
+
+def open_stub_resonances(length: float, width: float, height: float, eps_r: float, *,
+                         through_width: float, count: int = 1) -> tuple[OpenStubResonance, ...]:
+    """Estimate where an open stub on a microstrip line notches the transmission.
+
+    No simulation runs. The stub leaves a straight through line at a right
+    angle and ends open; ``S21`` has a notch where it is a quarter wave long,
+    and again at three quarters, five quarters and so on.
+
+    Parameters
+    ----------
+    length : float
+        Stub length in metres, from the edge of the through line to the open
+        end of the metal.
+    width, height, eps_r : float
+        Stub width and substrate thickness in metres, relative permittivity
+        of the substrate.
+    through_width : float
+        Width of the through line in metres.
+    count : int
+        How many notches to return, lowest first.
+
+    Returns
+    -------
+    tuple of OpenStubResonance
+
+    Notes
+    -----
+    The electrical length is the metal, plus the fringing field at the open
+    end (:func:`microstrip_open_end_extension`), plus the junction term
+    ``through_width / 2 - d``, where ``d`` is the distance of the stub's
+    reference plane from the centre of the through line in Hammerstad's
+    T-junction model (E. Hammerstad, IEEE MTT-S Digest 1981, pp. 54-56, with
+    the coefficients as the Qucs technical documentation gives them, eqs.
+    11.207-11.216)::
+
+        d = D * (0.5 - r * (0.05 + 0.7 exp(-1.6 r) + 0.25 r q - 0.17 ln r))
+
+    with ``D = eta_0 h / (Z sqrt(eps_eff))`` the parallel-plate width of the
+    through line, ``Z`` its impedance, ``r`` its impedance over that of the
+    stub, ``q = (f / f_p)**2`` and ``f_p = Z / (2.5e-6 h)``. The permittivity
+    of the stub is that of Kirschning and Jansen at the notch frequency.
+
+    Zero metal thickness, no loss, no cover, one stub on one side of the
+    line. Two stubs opposite each other, a bent stub, or a neighbour closer
+    than a few substrate thicknesses are not in the model.
+
+    ``ValueError`` where the estimate has no basis: ``width / height`` of
+    either strip outside 0.1 to 100, ``eps_r`` outside 1 to 20 or a substrate
+    thicker than 0.13 free-space wavelengths at the notch (the range of
+    Kirschning and Jansen), a notch above ``junction_limit``, or a junction
+    term above a quarter of ``length``, where the strip is no longer a stub.
+    """
+    from rfx.measurement.msl_planes import kirschning_jansen_eps_eff
+
+    if not (length > 0.0):
+        raise ValueError(f"length must be positive (metres), got {length!r}")
+    if not (through_width > 0.0):
+        raise ValueError(f"through_width must be positive (metres), got {through_width!r}")
+    if count < 1:
+        raise ValueError(f"count must be at least 1, got {count!r}")
+    dispersion = "the dispersion formula of Kirschning and Jansen"
+    for name, strip in (("width / height", width), ("through_width / height", through_width)):
+        _require_range(name, strip / height, 0.1, 100.0, dispersion)
+    _require_range("eps_r", eps_r, 1.0, 20.0, dispersion)
+    z_stub, eps_static = microstrip_impedance(width, height, eps_r)
+    z_line, eps_line = microstrip_impedance(through_width, height, eps_r)
+    open_end = microstrip_open_end_extension(width, height, eps_r)
+    ratio = z_line / z_stub
+    plate = _ETA_0 * height / (z_line * math.sqrt(eps_line))
+    limit = z_line / (2.5e-6 * height)
+
+    def at(frequency):
+        plane = plate * (0.5 - ratio * (
+            0.05 + 0.7 * math.exp(-1.6 * ratio)
+            + 0.25 * ratio * (frequency / limit) ** 2 - 0.17 * math.log(ratio)))
+        eps = float(kirschning_jansen_eps_eff(eps_static, width, height, eps_r, frequency))
+        return through_width / 2.0 - plane, eps
+
+    def quarter_waves(frequency):
+        junction, eps = at(frequency)
+        return 4.0 * frequency * (length + open_end + junction) * math.sqrt(eps) / 299792458.0
+
+    found = []
+    for order in range(1, 2 * count, 2):
+        high = limit
+        while quarter_waves(high) < order:
+            high *= 2.0
+        low = 0.0
+        while high - low > 1e-12 * high:
+            middle = 0.5 * (low + high)
+            low, high = (middle, high) if quarter_waves(middle) < order else (low, middle)
+        junction, eps = at(high)
+        notch = f"open_stub_resonances: the notch of order {order} at {high / 1e9:.3g} GHz"
+        if high > limit:
+            raise ValueError(f"{notch} lies above {limit / 1e9:.3g} GHz, the first higher mode of the "
+                             "junction model on this substrate. Run the structure instead.")
+        if high * height > 0.13 * 299792458.0:
+            raise ValueError(f"{notch}: the substrate is {high * height / 299792458.0:.3g} free-space "
+                             f"wavelengths thick, above 0.13, the limit of {dispersion}. Run the structure instead.")
+        if abs(junction) > length / 4.0:
+            raise ValueError(f"{notch}: the junction shifts the end of the stub by {junction * 1e3:.3g} mm, more "
+                             f"than a quarter of its {length * 1e3:.3g} mm. It is no longer a stub. "
+                             "Run the structure instead.")
+        found.append(OpenStubResonance(
+            high, order, length + open_end + junction, length, open_end, junction, eps, limit))
+    return tuple(found)

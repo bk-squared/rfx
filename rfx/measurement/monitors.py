@@ -115,6 +115,9 @@ def ntff_channels(grid, box):
             indices[tangents[0]] = np.repeat(u, repeats)
             indices[tangents[1]] = np.repeat(v, repeats)
             indices[shift_axis] += np.tile([shift for _, (shift, _) in stencil], len(u))
+            for a in range(3):
+                if box.whole_period[a]:
+                    indices[a] %= grid.shape[a]
             i, j, k = indices
             nodes = NodeArrays(component=np.full(len(u)*repeats, _COMPONENTS.index(component), np.int8),
                                i=i, j=j, k=k,
