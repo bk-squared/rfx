@@ -263,7 +263,7 @@ add_waveguide_port(x_position, *, x_range=None, y_range=None, z_range=None,
                    probe_offset=10, ref_offset=3, calibration_preset=None,
                    reference_plane=None, probe_plane=None, name=None,
                    n_modes=1, waveform="modulated_gaussian",
-                   mode_profile="discrete") -> Simulation
+                   mode_profile="discrete", incident_table_tol=None) -> Simulation
 ```
 
 `x_position` is the port plane's coordinate along the axis named by
@@ -275,6 +275,34 @@ x-directed port); on a uniform mesh `boundary="cpml"` on every face is refused. 
 smaller aperture needs a conductor on every edge: draw PEC walls there, or a bare
 edge is refused on both meshes. Waveguide ports
 need a 3-D simulation (`Simulation(mode="3d")`, the default), and cannot share a simulation with a lumped or wire port, or a soft source (`add_source`).
+
+Omit `incident_table_tol` to keep the original sampled pulse and the
+1e-5 stopping tolerance. An explicit static value in (0, 1e-5], including
+1e-5, removes the DC area of the truncated modulated Gaussian. Below TE
+cutoff the admittance grows as 1/f near DC, so even a small pulse area
+can leave a persistent H offset. The builder subtracts the sampled Gaussian
+envelope scaled by the ratio of the pulse sum to the envelope sum before
+forming both E and H. If the correction would exceed exp(−12.5) of peak E,
+the port refuses before stepping. Narrow the pulse bandwidth or omit
+`incident_table_tol` to keep the original pulse.
+
+For a tolerance t, the last sixteenth of the retained H table and the change
+from the previous build (when available) must each be within t of peak H.
+The discarded half must be within 2t. At FFT length 2²⁴ a failure names
+the tolerance and failing checks. In an air-filled TE10 example with
+f0 near 1.53 times cutoff and relative bandwidth 0.40759, the
+discarded fraction was about 4–5e-7 on a 1 mm grid. Rounding the bandwidth
+to 0.41 changes the phase at the cut and can push this fraction above 2e-6.
+That floor depends on the pulse and sampling.
+
+Read `result.waveguide_ports[name].incident_dc` or
+`result.waveguide_sparams[name].incident_dc` for the unit pulse.
+`area_s` is the signed removed area (dt times the original sum),
+`fraction_l1` is the absolute sum divided by the sum of absolute values,
+and `peak_shift` is the largest absolute E correction divided by the
+original peak. These describe the float64 source before field storage.
+`compute_waveguide_s_matrix()` reports `incident_dc` in `port_names` order.
+An uncorrected port has value `None`, as does a matrix with no corrections.
 
 A port measures at `freqs`, or at `n_freqs` points from `freq_max/10` to
 `freq_max` when `freqs` is not given (50 by default), on every path.

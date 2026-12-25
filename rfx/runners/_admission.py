@@ -43,6 +43,7 @@ import numpy as np
 from rfx.core.jax_utils import is_tracer
 from rfx.errors import ConfigurationWarning, RfxRefusal, RfxUnsupported
 from rfx.runners._smoothing_admission import refuse_forward_smoothing  # noqa: F401
+from rfx.runners._component_admission import admit_component_cells
 
 Row = tuple[str, str]
 
@@ -154,11 +155,8 @@ def _wire_lattice(sim):
     """The grid the lanes build, with the node axes and cell sizes the
     assembler classifies a wire against, or None when the mesh is traced."""
     from rfx.geometry.rasterize_grid import (
-        cell_sizes_from_nonuniform_grid,
-        cell_sizes_from_uniform_grid,
-        coords_from_nonuniform_grid,
-        coords_from_uniform_grid,
-    )
+        cell_sizes_from_nonuniform_grid, cell_sizes_from_uniform_grid,
+        coords_from_nonuniform_grid, coords_from_uniform_grid)
     grid = sim._build_realized_grid()
     if hasattr(grid, "dx_arr"):
         coords, sizes = coords_from_nonuniform_grid(grid), cell_sizes_from_nonuniform_grid(grid)
@@ -267,11 +265,8 @@ def _guarded_lid(sim, grid) -> bool:
     if refinement is None or sim._uses_nonuniform_mesh:
         return False
     from rfx.subgridding.validation import (
-        _guarded_boundary_production_allowed,
-        _one_sided_physical_z_boundary,
-        _slab_overlaps_absorber,
-        build_subgrid_region,
-    )
+        _guarded_boundary_production_allowed, _one_sided_physical_z_boundary,
+        _slab_overlaps_absorber, build_subgrid_region)
     grid = sim._build_grid() if grid is None else grid
     region = build_subgrid_region(sim, grid)
     if region is None:
@@ -1196,6 +1191,8 @@ def admit_coax_declaration(sim, entry, args):
     """Refuse declared coax incompatibilities before any mesh inspection."""
     if not sim._coaxial_ports:
         return
+    if entry == "forward":
+        admit_component_cells(sim, args)
     prefix = 'run' if entry == 'run' else 'fwd'
     mesh = sim.__dict__.get('_frozen_mesh') or sim._declared_mesh
     graded = any(mesh[name] is not None for name in ('_dx_profile', '_dy_profile', '_dz_profile'))
@@ -1234,6 +1231,7 @@ def _refuse_ntff_traced_lane(sim, *, distributed=False):
 
 def admit_forward_entry(sim, args) -> None:
     """Keep the forward entry checks while admitting the coax model lanes."""
+    admit_component_cells(sim, args)
     from rfx.snapshots import validate_snapshot_spec
     snapshot = args.get('snapshot')
     if snapshot is not None:
@@ -1696,26 +1694,18 @@ def admit_traced_run(sim, until_decay=None, decay_max_steps=None, radiated_flux_
     """Refuse an unused flux stop and preserve source/shape fences before dispatch."""
     _refuse_ntff_traced_lane(sim)
     from rfx.measurement.decay import refuse_radiated_flux_stop
+    if sim._waveguide_ports and any(
+            is_tracer(p) for p in (sim._dx_profile, sim._dy_profile, sim._dz_profile)):
+        from rfx._traced_refusal import TracedStructureRefusal
+        from rfx.boundaries.features import refuse_traced_guide_mesh
+        refuse_traced_guide_mesh(sim, "Simulation.run")
+        names = ", ".join(repr(port.name) for port in sim._waveguide_ports)
+        raise TracedStructureRefusal(
+            f"run() requires concrete mesh widths for the energy check of waveguide port(s) {names}. "
+            "Use forward(n_steps=...) without until_decay for transverse translation.")
     refuse_radiated_flux_stop(radiated_flux_box, until_decay, sim._boundary)
     _refuse_transformed_extended_tfsf(sim._tfsf, until_decay, decay_max_steps)
     guard_shape_tangents(sim, conformal)
-
-
-def refuse_smoothing_overrides(*, subpixel_smoothing, eps_override=None,
-                               pec_occupancy=None, design_occupancy=None):
-    """A geometry tensor cannot be combined with another eps operator."""
-    if not subpixel_smoothing:
-        return
-    if eps_override is not None:
-        raise RfxUnsupported(
-            "subpixel_smoothing builds the permittivity tensor from declared shapes; "
-            "eps_override would not reach the solve. Omit smoothing or eps_override.")
-    if pec_occupancy is not None or design_occupancy is not None:
-        raise RfxUnsupported(
-            "subpixel_smoothing cannot combine with pec_occupancy / design_occupancy: "
-            "they supply a second inverse-permittivity operator.")
-
-
 
 
 def _refuse_conformal_boundary(self, path_name: str, *, entry: str,

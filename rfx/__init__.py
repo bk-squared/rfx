@@ -17,6 +17,7 @@ _check_runtime_floor(_sys.version_info, _jax.__version__, _jaxlib.__version__)
 
 from rfx.errors import AccuracyWarning, ConfigurationWarning, EdgeAwareProfileRefusal, RfxError, RfxRefusal, RfxUnsupported, RfxWarning
 from rfx.diagnostic_records import Diagnostic
+from rfx.core.yee import CellComponents
 from rfx.grid import Grid
 from rfx.simulation import run, run_until_decay, make_source, make_probe, make_port_source, SimResult
 from rfx.api import (
@@ -244,7 +245,7 @@ __all__ = [
     "RfxError", "RfxRefusal", "RfxUnsupported", "EdgeAwareProfileRefusal",
     "RfxWarning", "AccuracyWarning", "ConfigurationWarning",
     "Diagnostic",
-    "Grid", "NonUniformGrid", "make_nonuniform_grid",
+    "CellComponents", "Grid", "NonUniformGrid", "make_nonuniform_grid",
     "make_band_profile",
     "Simulation", "run", "run_until_decay", "run_nonuniform",
     "make_source", "make_probe", "make_port_source", "make_current_source",

@@ -1617,6 +1617,8 @@ def test_schema_entry_fields_match_the_emitter_registry(
         optional.add("allow_in_absorber")
     if path == "excitations.coaxial_ports":
         optional.update({"freq_min", "layout_tolerance"})
+    if path == "excitations.waveguide_ports":
+        optional.add("incident_table_tol")
     if path == "observables.dft_planes":
         optional.add("region")
     assert set(node["required"]) == set(registry) - optional, (

@@ -128,7 +128,8 @@ def _refit_jvp(plan, primals, tangents):
     return _refit(*primals, plan), dc * mask[:, None]
 
 
-def fit_window(y, s0, dt, mask, *, pole_step, constant_poles=False, factors=(), return_bounded=False):
+def fit_window(y, s0, dt, mask, *, pole_step, constant_poles=False, factors=(),
+               return_bounded=False, guard=None):
     """Return poles, residues, initial residues and the zero pole step for one window.
 
     The private byte target is read while tracing; existing jitted functions
@@ -137,11 +138,12 @@ def fit_window(y, s0, dt, mask, *, pole_step, constant_poles=False, factors=(), 
     window is one block. QR and products share that plan. No M by K basis survives a scan iteration.
     ``pole_step(q2, ghat, weights, mask)`` is the caller's frozen pole step,
     applied to the compressed window ``Q2^H Y`` and the frozen ``Ghat``.
+    Opting into guard data for D>1 pairs the usual result with a separate
+    derivative status.
     """
     if factors:
-        if return_bounded:
-            return _filtered_fit(y, s0, dt, mask, factors, pole_step, constant_poles, return_bounded=True)
-        return _filtered_fit(y, s0, dt, mask, factors, pole_step, constant_poles)
+        return _filtered_fit(y, s0, dt, mask, factors, pole_step, constant_poles,
+                             return_bounded=return_bounded, guard=guard)
     frozen_y, frozen_s = jax.lax.stop_gradient(y), jax.lax.stop_gradient(s0)
     plan = _block_plan(y.shape[0], 2 * s0.size + y.shape[1], s0.dtype)
     blocks = jax.tree_util.tree_map(jax.lax.stop_gradient, _factor(frozen_y, frozen_s, dt, mask, plan))
@@ -385,7 +387,7 @@ def _filtered_compress(b, s, dt, mask, geometry, blocks, c0, weights, ra, plan):
     return _tri(ra, h[:, None], adjoint=True)
 
 
-def _filtered_solve(b, s0, dt, mask, geometry, pole_step, constant_poles=False):
+def _filtered_step(b, s0, dt, mask, geometry, pole_step, constant_poles):
     """Frozen retained-space solve, with separate basis and stacked ranks.
 
     Safe placeholders prevent zero active columns from manufacturing
@@ -426,16 +428,65 @@ def _filtered_solve(b, s0, dt, mask, geometry, pole_step, constant_poles=False):
     compression_finite = jnp.all(jnp.isfinite(freeze(raw_z)))
     z = _filtered_safe(raw_z)
     ds = jnp.zeros_like(s0) if constant_poles else pole_step(z, ra, jnp.ones(1, s.dtype), mask)
-    moved = s0+ds
-    c = _filtered_refit(b, moved, s, dt, mask, geometry, blocks, c0, plan)
     finite = normalization_finite & factor_finite & coefficient_finite & stacked_finite & compression_finite
     status = jnp.where(~finite, STATUS_TRACED_FIT_NONFINITE,
                       jnp.where(~basis_ok, STATUS_TRACED_FIT_RANK,
                                 jnp.where(~stacked_ok, STATUS_TRACED_POLE_STEP_RANK, 0)))
-    return moved, c, c0, ds, status.astype(jnp.int32)
+    return ds, blocks, c0, plan, status.astype(jnp.int32)
 
 
-def _filtered_fit(y, s0, dt, mask, factors, pole_step, constant_poles, *, return_bounded=False):
+@jax.custom_jvp
+def _guarded_step(original, selected, refused):
+    """Keep the original zero step in value, even on a derivative refusal."""
+    return original
+
+
+@_guarded_step.defjvp
+def _guarded_step_jvp(primals, tangents):
+    original, selected, refused = primals
+    factor = jnp.where(refused, jnp.nan, 1.).astype(original.real.dtype)
+    return _guarded_step(original, selected, refused), tangents[1]*factor
+
+
+def _filtered_solve(b, s0, dt, mask, geometry, pole_step, constant_poles=False, *,
+                    guard=None, length=None, factors=()):
+    """Refit with the original blocks, moving only the original joint poles."""
+    from rfx.ringdown._jax import (
+        STATUS_GUARD_CAPACITY, STATUS_GUARD_NONFINITE, STATUS_GUARD_RANK,
+        STATUS_OK, STATUS_TRACED_FIT_NONFINITE,
+    )
+
+    s = jax.lax.stop_gradient(s0)
+    ds, blocks, c0, plan, status = _filtered_step(b, s0, dt, mask, geometry, pole_step, constant_poles)
+    if guard is not None:
+        s_guard, guard_mask, guard_count, overflow = guard
+
+        def augmented():
+            poles = jax.lax.stop_gradient(jnp.where(guard_mask > 0, s_guard, s))
+            active = ((mask > 0) | (guard_mask > 0)).astype(mask.dtype)
+            safe = _filtered_safe(poles)
+            raw = _filtered_geometry(safe, dt, length, factors)
+            finite = (jnp.all(jnp.isfinite(poles)) & jnp.all(jnp.isfinite(raw[0]))
+                      & jnp.all(jnp.isfinite(raw[1])))
+            geom = (_filtered_safe(raw[0]), _filtered_safe(raw[1]), *raw[2:])
+            step, _, _, _, code = _filtered_step(b, safe, dt, active, geom, pole_step, constant_poles)
+            bad = ~finite | ~jnp.all(jnp.isfinite(step)) | (code == STATUS_TRACED_FIT_NONFINITE)
+            reason = jnp.where(code != STATUS_OK, STATUS_GUARD_RANK, STATUS_OK)
+            reason = jnp.where(bad, STATUS_GUARD_NONFINITE, reason)
+            reason = jnp.where(overflow, STATUS_GUARD_CAPACITY, reason)
+            return jnp.where(mask > 0, step, 0), reason.astype(jnp.int32)
+
+        selected, derivative_status = jax.lax.cond(
+            guard_count > 0, augmented, lambda: (ds, jnp.int32(STATUS_OK)))
+        ds = _guarded_step(ds, selected, derivative_status != STATUS_OK)
+    moved = s0+ds
+    c = _filtered_refit(b, moved, s, dt, mask, geometry, blocks, c0, plan)
+    result = moved, c, c0, ds, status
+    return result if guard is None else (result, derivative_status)
+
+
+def _filtered_fit(y, s0, dt, mask, factors, pole_step, constant_poles, *,
+                  return_bounded=False, guard=None):
     """Common F(y), F(V), F(tV) objective at the original window reference.
 
     The pole step is zero in value. Its first derivative is the frozen
@@ -456,7 +507,11 @@ def _filtered_fit(y, s0, dt, mask, factors, pole_step, constant_poles, *, return
     raw_geometry = _filtered_geometry(safe_s, dt, len(y), factors)
     gain_finite = jnp.all(jnp.isfinite(raw_geometry[0])) & jnp.all(jnp.isfinite(raw_geometry[1]))
     geometry = (_filtered_safe(raw_geometry[0]), _filtered_safe(raw_geometry[1]), *raw_geometry[2:])
-    moved, c, c0, ds, status = _filtered_solve(b, safe_s, dt, mask, geometry, pole_step, constant_poles)
+    options = {} if guard is None else dict(guard=guard, length=len(y), factors=factors)
+    result = _filtered_solve(b, safe_s, dt, mask, geometry, pole_step, constant_poles, **options)
+    if guard is not None:
+        result, derivative_status = result
+    moved, c, c0, ds, status = result
     bounded = c
     reference = geometry[5]
     c, c0 = c*jnp.exp(-moved*reference)[:, None], c0*jnp.exp(-safe_s*reference)[:, None]
@@ -464,4 +519,5 @@ def _filtered_fit(y, s0, dt, mask, factors, pole_step, constant_poles, *, return
     finite = input_finite & filtered_finite & gain_finite & transport_finite
     status = jnp.where(finite, status, STATUS_TRACED_FIT_NONFINITE).astype(jnp.int32)
     values = tuple(jnp.where(status == 0, v, jnp.asarray(jnp.nan, v.dtype)) for v in (moved, c, c0, ds))
-    return (*values, status, jnp.where(status == 0, bounded, jnp.nan)) if return_bounded else (*values, status)
+    result = (*values, status, jnp.where(status == 0, bounded, jnp.nan)) if return_bounded else (*values, status)
+    return result if guard is None else (result, derivative_status)

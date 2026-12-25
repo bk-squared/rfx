@@ -1,6 +1,7 @@
-"""Admission of fixed-plane window deformations for the flux S-matrix entry."""
+"""Admission of waveguide mesh deformations on fixed measurement cells."""
 from contextvars import ContextVar
 from functools import wraps
+from typing import NoReturn
 
 import numpy as np
 
@@ -8,7 +9,7 @@ from rfx._traced_refusal import TracedStructureRefusal
 from rfx.core.jax_utils import is_tracer
 from rfx.model.graded_admission import host_cells, traced_cell_mask
 
-_flux_entry = ContextVar("waveguide_flux_mesh_entry", default=False)
+_flux_entry: ContextVar[bool | None] = ContextVar("waveguide_flux_mesh_entry", default=None)
 
 
 def flux_mesh_entry(function):
@@ -24,14 +25,16 @@ def flux_mesh_entry(function):
 
 
 def admit_traced_window(sim, traced, prefix):
-    """Return only for x-normal flux S on a fixed, isolated x window."""
-    def refuse(reason):
+    """Separate run/forward (None) from flux (True) and other calculators (False)."""
+    def refuse(reason: str) -> NoReturn:
         raise TracedStructureRefusal(f"{prefix}: {reason}; declare nominal_profiles= "
                                     "with a fixed-total interior x window.")
 
+    if _flux_entry.get() is None:
+        return _admit_translation(sim, traced, prefix)
     if not _flux_entry.get():
         refuse("traced waveguide meshes require compute_waveguide_s_matrix(normalize='flux'); "
-               "run()/forward() and normalize=True/False remain refused")
+               "normalize=True/False remain refused")
     if traced != ["x"] or any(e.direction[1] != "x" for e in sim._waveguide_ports):
         refuse("only port-normal x cell widths may be traced; transverse y/z and scalar dx are refused")
     grid = sim._build_nonuniform_grid()
@@ -61,6 +64,45 @@ def admit_traced_window(sim, traced, prefix):
     from rfx.model.graded_grid import _assert_traced_window_total
     _assert_traced_window_total(sim._dx_profile, grid.nominal_cells["x"],
                                 grid.traced_cells["x"], "x")
+
+
+def _admit_translation(sim, traced, prefix):
+    """Translate every guide between two windows with fixed combined length.
+
+    The check constrains primals. Supply equal and opposite total tangents
+    to move the aperture without stretching the domain.
+    """
+    from rfx.model.graded_grid import _assert_traced_window_total
+    from rfx.model.waveguide_modes import _node_span_to_cell_span
+    from rfx.runners.nonuniform import _range_to_slice_nu
+
+    def refuse(reason: str) -> NoReturn:
+        raise TracedStructureRefusal(f"{prefix}: run()/forward() {reason}")
+
+    if len(traced) != 1 or traced[0] == "dx":
+        refuse("require one traced transverse profile and concrete scalar dx")
+    axis = traced[0]
+    if any(e.direction[1] == axis for e in sim._waveguide_ports):
+        refuse("require motion transverse to every port, not along its normal")
+    grid = sim._build_nonuniform_grid()
+    if is_tracer(grid.dt):
+        refuse("require a fixed time step with dt= and dt_min_cell=")
+    windows = (grid.traced_cells or {}).get(axis)
+    if not windows or len(windows) != 2 or not isinstance(windows[0], tuple):
+        refuse("require nominal_profiles= with two transverse traced_cells windows")
+    left, right = sorted(windows)
+    widths = grid.nominal_cells[axis]
+    if left[0] == 0 or right[1] == len(widths):
+        refuse("cannot move an interior end copied into CPML pads")
+    pad = getattr(grid, f"pad_{axis}_lo")
+    for entry in sim._waveguide_ports:
+        span, _ = _range_to_slice_nu(grid, axis, getattr(entry, f"{axis}_range"))
+        lo, hi = _node_span_to_cell_span(span)
+        if left[1] + pad >= lo or right[0] + pad <= hi:
+            refuse(f"require windows straddling the aperture of {entry.name!r} "
+                   "with at least one fixed cell on each side at source, reference and probe")
+    _assert_traced_window_total(getattr(sim, f"_d{axis}_profile"), widths,
+                                windows, axis, combined=True)
 
 
 def host_index(grid, axis, position):

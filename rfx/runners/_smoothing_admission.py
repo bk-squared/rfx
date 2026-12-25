@@ -64,10 +64,27 @@ def _require_nonuniform_mode(mode):
         "Use False, True or 'full_tensor', or drop the dx/dy/dz profile.")
 
 
+def refuse_smoothing_overrides(*, subpixel_smoothing, eps_override=None,
+                               pec_occupancy=None, design_occupancy=None):
+    """A geometry tensor cannot be combined with another eps operator."""
+    if not subpixel_smoothing:
+        return
+    if eps_override is not None:
+        raise RfxUnsupported(
+            "subpixel_smoothing builds the permittivity tensor from declared shapes; "
+            "eps_override would not reach the solve. Omit smoothing or eps_override.")
+    if pec_occupancy is not None or design_occupancy is not None:
+        raise RfxUnsupported(
+            "subpixel_smoothing cannot combine with pec_occupancy / design_occupancy: "
+            "they supply a second inverse-permittivity operator.")
+
+
 def refuse_forward_smoothing(sim, *, subpixel_smoothing,
                              eps_override, pec_occupancy, design_occupancy):
     """Admit smoothing only on forward lanes that carry the tensor."""
-    from rfx.runners._admission import refuse_smoothing_overrides
+    if subpixel_smoothing and isinstance(eps_override, (tuple, list)):
+        raise RfxUnsupported("subpixel_smoothing cannot take CellComponents or a sequence for "
+                             "eps_override. Omit smoothing and use rfx.CellComponents.")
     admit_full_tensor(sim, subpixel_smoothing)
     from rfx.model.tensor_operands import refuse_full_tensor_conformal
     faces = sim._boundary_spec.conformal_faces()
@@ -83,7 +100,6 @@ def refuse_forward_smoothing(sim, *, subpixel_smoothing,
 
 def refuse_nonuniform_smoothing(sim, **options):
     """Apply the shared tensor admission and material-override fences."""
-    from rfx.runners._admission import refuse_smoothing_overrides
     _require_nonuniform_mode(options['subpixel_smoothing'])
     admit_full_tensor(sim, options['subpixel_smoothing'])
     refuse_smoothing_overrides(**options)

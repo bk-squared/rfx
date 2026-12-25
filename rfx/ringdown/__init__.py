@@ -1966,10 +1966,11 @@ def gradient_witness(grad, grad_other, *, against: str = "early_start",
       when neither completion failed (a failed one is NaN in value and
       gradient). When it is not formed, the returned witness is not judged,
       its value is NaN, and its note gives the reason and the fallback. In
-      the two-cotangent pattern below a failed long window makes the MAIN
-      gradient NaN too: the failed window's zero cotangent times its NaN
-      multiplier reaches the port channels both windows share. An objective
-      built on ``s_params`` alone keeps its gradient;
+      the two-cotangent pattern below a failed long window, or one whose
+      derivative is refused, makes the MAIN gradient NaN too: that window's
+      zero cotangent times its NaN multiplier reaches the port channels both
+      windows share. An objective built on ``s_params`` alone keeps its
+      gradient;
     * ``against="longer_record"`` (the fallback): ``ringdown.s_params`` of the
       same model on a record 1.5-2x longer.
 
@@ -1993,6 +1994,8 @@ def gradient_witness(grad, grad_other, *, against: str = "early_start",
     A scalar objective's gradient is already per objective. Near a stationary
     point its reference maximum can be tiny, making this relative comparison
     misleading; inspect the gradient magnitude too. NaNs fail the check.
+    A concrete result reporting a refused guard derivative cannot be
+    judged. Its traced witness note also names the affected window.
 
     One forward pass serves both gradients of the early-start form::
 
@@ -2031,6 +2034,11 @@ def gradient_witness(grad, grad_other, *, against: str = "early_start",
     record_note = ""
     if against == "longer_record" and ringdown is not None:
         records = _read_witness_records(ringdown)
+        reasons = [f"{label}: {reason}" for label, result in zip(("grad", "grad_other"), records)
+                   if (reason := _derivative_reason(result, main_only=True))]
+        if reasons:
+            return RingdownWitness(name, math.nan, float(bar), False, rule,
+                                   "cannot judge: " + "; ".join(reasons), judged=False)
     if against == "early_start":
         if not isinstance(ringdown, RingdownForwardResult):
             raise TypeError(
@@ -2043,6 +2051,10 @@ def gradient_witness(grad, grad_other, *, against: str = "early_start",
         from rfx.ringdown import _jax as rj
         from rfx.core.jax_utils import is_tracer
         status = ringdown._status
+        reason = _derivative_reason(ringdown)
+        if reason:
+            return RingdownWitness(name, math.nan, float(bar), False, rule,
+                                   "cannot judge: " + reason, judged=False)
         if pole_target is not None and not any(is_tracer(a) for a in
                 (status, ringdown.poles, ringdown.poles_long)):
             reasons = [f"{window}: {reason}" for window, poles, mask, code in (
@@ -2127,11 +2139,17 @@ def gradient_witness(grad, grad_other, *, against: str = "early_start",
 
 
 def _status_reason(code: int, consistency=None, *, kept_count, pole_budget) -> str:
-    """Why a traced completion is NaN, from its status code."""
+    """Why a traced completion or its derivative was refused."""
     from rfx.ringdown import _jax as rj
     code = int(code)
     if code == rj.STATUS_FAILED:
         return "the host identification failed"
+    if code == rj.STATUS_GUARD_CAPACITY:
+        return "derivative refused: guard poles exceed the available pole slots"
+    if code == rj.STATUS_GUARD_RANK:
+        return "derivative refused: guard poles make the augmented fit rank deficient"
+    if code == rj.STATUS_GUARD_NONFINITE:
+        return "derivative refused: guard poles give a non-finite augmented fit"
     if code == rj.STATUS_TRACED_FIT_RANK:
         return "the traced filtered residue basis is numerically rank deficient at the working precision"
     if code == rj.STATUS_TRACED_POLE_STEP_RANK:
@@ -2158,6 +2176,41 @@ def _status_reason(code: int, consistency=None, *, kept_count, pole_budget) -> s
 
 from rfx.ringdown._forward_context import _ForwardReportContext, report_context
 
+
+def _derivative_reason(result, *, main_only=False):
+    """Read guard failures independently of window completion and pole selection."""
+    from rfx.core.jax_utils import is_tracer
+
+    codes = getattr(result._coefficient_records, "derivative_status", None)
+    if codes is None or is_tracer(codes) or is_tracer(result._status):
+        return ""
+    codes = np.asarray(codes).reshape(-1, 2)
+    status = np.asarray(result._status).reshape(-1, 2)
+    windows = ("main",) if main_only else ("main", "long")
+    return "; ".join(
+        f"{window}: {_status_reason(code, kept_count=-1, pole_budget=-1)}"
+        for i, window in enumerate(windows)
+        for code in sorted({int(c) for c, s in zip(codes[:, i], status[:, i]) if int(c) and not int(s)}))
+
+
+class _DerivativeReportContext(_ForwardReportContext):
+    """Keep the value witness and add the derivative reason to its note."""
+
+    def __init__(self, ctx):
+        super().__init__(ctx.plan, ctx.metas, ctx.grid, ctx.bins, ctx.step,
+                         traced_axes=ctx.traced_axes, ports=ctx.ports, meta_traced=ctx.meta_traced)
+        self.identification_recipe = ctx.identification_recipe
+        self.identification_failure = ctx.identification_failure
+
+    def report(self, res):
+        report = super().report(res)
+        reason = _derivative_reason(res)
+        if not reason:
+            return report
+        witnesses = tuple(
+            w._replace(note="; ".join(filter(None, (w.note, reason)))) if w.name == "traced" else w
+            for w in report.witnesses)
+        return _dc_replace(report, witnesses=witnesses)
 
 
 def _rdt_nan(result):
@@ -2307,16 +2360,18 @@ class RingdownForward(RingdownRun):
         consistency = jax.lax.stop_gradient(jnp.max(jnp.stack(worst)))
         consistent = consistency <= CONSISTENCY_BAR
         out, status, pole_counts, pole_budgets = [], [], [], []
-        poles, masks, records, digests = [], [], [], []
+        poles, masks, records, digests, derivative_status = [], [], [], [], []
         for n0 in (self.n_start, self.n_long):
             factors, _retained = _identification_plan(n - n0, dt, ref_hz, Y.shape[1])
             k_max = min(static_pole_bound(n - n0, Y.shape[1], dt, ref_hz),
                         TRACED_POLE_BUDGET)
-            s0, mask, st, tail_arg, count, digest = rj._host_poles_with_digest(
+            s0, mask, st, tail_arg, count, *guard, digest = rj._host_poles_with_digest(
                 identify_window if n0 == self.n_start else _witness_identification(identify_window),
-                raw[n0:], k_max, dt, f_bins)
+                raw[n0:], k_max, dt, f_bins, guard=True)
             spectra, aux = rj.completion(Y, dt, f_bins, n0, s0, mask.astype(rdt),
-                                         tail_arg, plain=plain, return_aux=True, factors=factors)
+                                         tail_arg, plain=plain, return_aux=True, factors=factors,
+                                         guard=guard)
+            derivative_status.append(aux.get("derivative_status", jnp.int32(rj.STATUS_OK)))
             st = jnp.where(st == rj.STATUS_OK, aux.get('fit_status', rj.STATUS_OK), st)
             S = to_s(spectra)
             st = jnp.where(consistent, st, rj.STATUS_INCONSISTENT)
@@ -2333,11 +2388,11 @@ class RingdownForward(RingdownRun):
         out = [value * closing for value in out]
         return RingdownForwardResult(out[0], out[1], result.freqs, channels, accs,
                                      result.s_params, jnp.stack(status), consistency,
-                                     jnp.stack(pole_counts), jnp.asarray(pole_budgets), ctx,
+                                     jnp.stack(pole_counts), jnp.asarray(pole_budgets), _DerivativeReportContext(ctx),
                                      poles=poles[0], poles_long=poles[1],
                                      pole_mask=masks[0], pole_mask_long=masks[1],
                                      cells=cells, echo_index=result.settling_echo_bound,
-                                     coefficient_records=tuple(records))._with_window_digests(digests)
+                                     coefficient_records=rj._WindowRecords(records, jnp.stack(derivative_status)))._with_window_digests(digests)
 
 
 _LAZY_EXPORTS = {

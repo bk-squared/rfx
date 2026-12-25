@@ -9,6 +9,7 @@ from collections.abc import Mapping
 from functools import partial
 from typing import NamedTuple
 
+import rfx.ringdown as _ringdown
 from rfx.ringdown import (_identify, judge_growing_poles, _static_pole,
                           _fit_residues, _fit_host_residue_domain, RingdownPole)
 from rfx.measurement.record_end import (IdentificationOps, TailShareWitness,
@@ -16,9 +17,18 @@ from rfx.measurement.record_end import (IdentificationOps, TailShareWitness,
                                          _rounding_only_records, merge_growing_poles, record_end_error)
 from rfx.measurement.ringdown_resolution import merge_undamped_poles
 
+def _witness_memory_bound():
+    """The identification bound read at call time, validated as identification validates it."""
+    from rfx.ringdown._pencil import _validate_memory_bound
+
+    bound = _ringdown.IDENTIFY_MEMORY_BOUND_BYTES
+    _validate_memory_bound(bound)
+    return bound
+
+
 _IDENTIFICATION = IdentificationOps(
     partial(_identify, svd="partial"), judge_growing_poles, _static_pole, _fit_residues,
-    RingdownPole, _fit_host_residue_domain)
+    RingdownPole, _fit_host_residue_domain, _witness_memory_bound)
 _pole_contributions = partial(_record_pole_contributions, identification=_IDENTIFICATION)
 
 

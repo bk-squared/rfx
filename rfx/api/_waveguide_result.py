@@ -6,6 +6,7 @@ from typing import NamedTuple
 import numpy as np
 
 from rfx.model.realization_transport import with_forward_geometry
+from rfx.model.waveguide_modes import IncidentDC
 
 
 @with_forward_geometry
@@ -56,6 +57,7 @@ class WaveguideSMatrixResult(NamedTuple):
     s21_phase_residual_deg_rms: float | None = None
     s21_phase_residual_meta: dict | None = None
     settling_witness: tuple | None = None
+    incident_dc: tuple[IncidentDC | None, ...] | None = None
 
 
 class WaveguideSParamResult(NamedTuple):
@@ -78,6 +80,7 @@ class WaveguideSParamResult(NamedTuple):
     probe_plane: float
     driven_port: str | None = None
     s_driven: np.ndarray | None = None
+    incident_dc: IncidentDC | None = None
 
 
 WaveguideSParamResult.driven_port.__doc__ = (
