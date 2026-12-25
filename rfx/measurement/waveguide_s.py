@@ -17,6 +17,7 @@ if TYPE_CHECKING:
     from rfx.grid import Grid
     from rfx.core.yee import MaterialArrays
 
+from rfx.model.host_assembly import commit_like, commit_to_device, single_committed_device
 import jax.numpy as jnp
 import numpy as np
 from rfx.boundaries.axes import resolve_cpml_axes
@@ -48,6 +49,11 @@ class _BoundaryKw(TypedDict):
     cpml_axes: str | None
     pec_axes: str | None
     periodic: tuple[bool, bool, bool] | None
+
+
+def _commit_run_materials(materials, *sources):
+    from rfx.model.host_assembly import assembly_device
+    return commit_like(materials, *sources) if assembly_device() is None else materials
 
 
 def s21_phase_residual_deg_rms(
@@ -621,15 +627,15 @@ def extract_waveguide_s_matrix(
 
     def _reset_cfg(cfg: WaveguidePortConfig, drive_enabled: bool) -> WaveguidePortConfig:
         zeros_t = jnp.zeros_like(cfg.v_probe_t, dtype=record_dtype)
-        return cfg._replace(
+        return commit_to_device(cfg._replace(
             src_amp=calculator_drive(drive_enabled, amplitude=cfg.src_amp),
             v_probe_t=zeros_t,
             v_ref_t=zeros_t,
             i_probe_t=zeros_t,
             i_ref_t=zeros_t,
             v_inc_t=zeros_t,
-            n_steps_recorded=jnp.zeros((), dtype=jnp.int32),
-        )
+            n_steps_recorded=jnp.zeros_like(cfg.n_steps_recorded),
+        ), single_committed_device(cfg))
 
     for drive_idx in range(n_ports):
         driven_cfgs = [
@@ -637,6 +643,7 @@ def extract_waveguide_s_matrix(
             for idx, cfg in enumerate(template_cfgs)
         ]
         _wg_checkpoint = checkpoint_segments is not None
+        materials = _commit_run_materials(materials, materials, driven_cfgs)
         result = run_simulation(
             grid,
             materials,
@@ -808,15 +815,15 @@ def extract_waveguide_s_matrix_flux(
 
     def _reset_cfg(cfg: WaveguidePortConfig, drive_enabled: bool) -> WaveguidePortConfig:
         zeros_t = jnp.zeros_like(cfg.v_probe_t, dtype=record_dtype)
-        return cfg._replace(
+        return commit_to_device(cfg._replace(
             src_amp=calculator_drive(drive_enabled, amplitude=cfg.src_amp),
             v_probe_t=zeros_t,
             v_ref_t=zeros_t,
             i_probe_t=zeros_t,
             i_ref_t=zeros_t,
             v_inc_t=zeros_t,
-            n_steps_recorded=jnp.zeros((), dtype=jnp.int32),
-        )
+            n_steps_recorded=jnp.zeros_like(cfg.n_steps_recorded),
+        ), single_committed_device(cfg))
 
     def _make_flux_monitors():
         from rfx.boundaries.pec import resolve_wall_faces
@@ -833,12 +840,12 @@ def extract_waveguide_s_matrix_flux(
             )
             for cfg in template_cfgs
         ]
-        return [mon._replace(
+        return [commit_to_device(mon._replace(
             e1_dft=mon.e1_dft.astype(complex_dtype),
             e2_dft=mon.e2_dft.astype(complex_dtype),
             h1_dft=mon.h1_dft.astype(complex_dtype),
             h2_dft=mon.h2_dft.astype(complex_dtype),
-        ) for mon in monitors]
+        ), single_committed_device(freqs)) for mon in monitors]
 
     common_run_kw = _BoundaryKw(
         boundary=boundary,
@@ -863,6 +870,7 @@ def extract_waveguide_s_matrix_flux(
         from rfx.model.tensor_operands import reference_conformal_materials
         ref_mat = reference_conformal_materials(
             grid, ref_mat_drive, ref_conformal, periodic)
+        ref_mat = _commit_run_materials(ref_mat, ref_mat_drive, materials, ref_cfgs)
         ref_result = run_simulation(
             grid, ref_mat, n_steps,
             debye=ref_debye, lorentz=ref_lorentz,
@@ -894,6 +902,7 @@ def extract_waveguide_s_matrix_flux(
             _reset_cfg(cfg, drive_enabled=(idx == drive_idx))
             for idx, cfg in enumerate(template_cfgs)
         ]
+        materials = _commit_run_materials(materials, materials, dev_cfgs)
         dev_result = run_simulation(
             grid, materials, n_steps,
             debye=debye, lorentz=lorentz,
@@ -1118,15 +1127,15 @@ def extract_waveguide_s_params_normalized(
 
     def _reset_cfg(cfg: WaveguidePortConfig, drive_enabled: bool) -> WaveguidePortConfig:
         zeros_t = jnp.zeros_like(cfg.v_probe_t, dtype=record_dtype)
-        return cfg._replace(
+        return commit_to_device(cfg._replace(
             src_amp=calculator_drive(drive_enabled, amplitude=cfg.src_amp),
             v_probe_t=zeros_t,
             v_ref_t=zeros_t,
             i_probe_t=zeros_t,
             i_ref_t=zeros_t,
             v_inc_t=zeros_t,
-            n_steps_recorded=jnp.zeros((), dtype=jnp.int32),
-        )
+            n_steps_recorded=jnp.zeros_like(cfg.n_steps_recorded),
+        ), single_committed_device(cfg))
 
     common_run_kw = _BoundaryKw(
         boundary=boundary,
@@ -1145,6 +1154,7 @@ def extract_waveguide_s_params_normalized(
         from rfx.model.tensor_operands import reference_conformal_materials
         ref_mat = reference_conformal_materials(
             grid, ref_materials, ref_conformal, periodic)
+        ref_mat = _commit_run_materials(ref_mat, ref_materials, materials, ref_cfgs)
         ref_result = run_simulation(
             grid, ref_mat, n_steps,
             debye=ref_debye, lorentz=ref_lorentz,
@@ -1181,6 +1191,7 @@ def extract_waveguide_s_params_normalized(
             _reset_cfg(cfg, drive_enabled=(idx == drive_idx))
             for idx, cfg in enumerate(template_cfgs)
         ]
+        materials = _commit_run_materials(materials, materials, dev_cfgs)
         dev_result = run_simulation(
             grid, materials, n_steps,
             debye=debye, lorentz=lorentz,
@@ -1225,8 +1236,8 @@ def extract_waveguide_s_params_normalized(
 
     if return_settling:
         import numpy as _np
-        return jnp.asarray(s_matrix), _np.asarray(settling_runs, dtype=float)
-    return jnp.asarray(s_matrix)
+        return commit_like(jnp.asarray(s_matrix), template_cfgs), _np.asarray(settling_runs, dtype=float)
+    return commit_like(jnp.asarray(s_matrix), template_cfgs)
 
 
 def extract_multimode_s_matrix(
@@ -1315,15 +1326,15 @@ def extract_multimode_s_matrix(
 
     def _reset_cfg(cfg: WaveguidePortConfig, drive_enabled: bool) -> WaveguidePortConfig:
         zeros_t = jnp.zeros_like(cfg.v_probe_t, dtype=record_dtype)
-        return cfg._replace(
+        return commit_to_device(cfg._replace(
             src_amp=calculator_drive(drive_enabled, amplitude=cfg.src_amp),
             v_probe_t=zeros_t,
             v_ref_t=zeros_t,
             i_probe_t=zeros_t,
             i_ref_t=zeros_t,
             v_inc_t=zeros_t,
-            n_steps_recorded=jnp.zeros((), dtype=jnp.int32),
-        )
+            n_steps_recorded=jnp.zeros_like(cfg.n_steps_recorded),
+        ), single_committed_device(cfg))
 
     for drive_flat_idx in range(n_total):
         driven_cfgs = [
@@ -1335,6 +1346,7 @@ def extract_multimode_s_matrix(
             src_amp=orig_amp,
         )
 
+        materials = _commit_run_materials(materials, materials, driven_cfgs)
         result = run_simulation(
             grid, materials, n_steps,
             boundary=boundary,
@@ -1377,7 +1389,7 @@ def extract_multimode_s_matrix(
                 b_recv, safe_a, cfg, final_cfgs[drive_flat_idx],
             ))
 
-    return jnp.asarray(s_matrix), mode_map
+    return commit_like(jnp.asarray(s_matrix), port_mode_cfgs), mode_map
 
 
 def _modal_net_power(cfg: WaveguidePortConfig) -> np.ndarray:
@@ -1502,15 +1514,15 @@ def extract_multimode_s_matrix_flux(
 
     def _reset_cfg(cfg: WaveguidePortConfig, drive_enabled: bool) -> WaveguidePortConfig:
         zeros_t = jnp.zeros_like(cfg.v_probe_t, dtype=record_dtype)
-        return cfg._replace(
+        return commit_to_device(cfg._replace(
             src_amp=calculator_drive(drive_enabled, amplitude=cfg.src_amp),
             v_probe_t=zeros_t,
             v_ref_t=zeros_t,
             i_probe_t=zeros_t,
             i_ref_t=zeros_t,
             v_inc_t=zeros_t,
-            n_steps_recorded=jnp.zeros((), dtype=jnp.int32),
-        )
+            n_steps_recorded=jnp.zeros_like(cfg.n_steps_recorded),
+        ), single_committed_device(cfg))
 
     common_run_kw = _BoundaryKw(
         boundary=boundary,
@@ -1529,6 +1541,7 @@ def extract_multimode_s_matrix_flux(
         from rfx.model.tensor_operands import reference_conformal_materials
         ref_mat = reference_conformal_materials(
             grid, ref_materials, ref_conformal, periodic)
+        ref_mat = _commit_run_materials(ref_mat, ref_materials, materials, ref_cfgs)
         ref_result = run_simulation(
             grid, ref_mat, n_steps,
             debye=ref_debye, lorentz=ref_lorentz,
@@ -1558,6 +1571,7 @@ def extract_multimode_s_matrix_flux(
             for idx, cfg in enumerate(flat_cfgs)
         ]
         dev_cfgs[drive_flat_idx] = dev_cfgs[drive_flat_idx]._replace(src_amp=orig_amp)
+        materials = _commit_run_materials(materials, materials, dev_cfgs)
         dev_result = run_simulation(
             grid, materials, n_steps,
             debye=debye, lorentz=lorentz,
@@ -1598,4 +1612,4 @@ def extract_multimode_s_matrix_flux(
 
             s_matrix[recv_idx, drive_flat_idx, :] = mask_power_wave(mag * np.exp(1j * phase), defined, xp=np)
 
-    return jnp.asarray(s_matrix), mode_map
+    return commit_like(jnp.asarray(s_matrix), port_mode_cfgs), mode_map

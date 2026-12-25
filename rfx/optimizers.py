@@ -174,6 +174,11 @@ def _mma_subproblem(low, upp, alpha, beta, p, q, r, a0, a, c, d,
 
     Return primal variables and the dual/slack witness for (5.9). The constant
     r[0] does not affect the solution; b in section 5 is -r[1:].
+
+    A step goes to 0.99 of the distance to the bounds even when the residual
+    grows. After ten steps in a row that do not get below the smallest
+    residual of this barrier level, the iteration returns to that point and
+    halves the step until the residual falls.
     """
     low, upp, alpha, beta, p, q, r, a, c, d = (
         np.asarray(v, dtype=np.float64)
@@ -211,15 +216,20 @@ def _mma_subproblem(low, upp, alpha, beta, p, q, r, a0, a, c, d,
                                zeta * z - eps, lam * s - eps))
         return res, data
 
-    steps, caps = 0, 0
+    def size(res):
+        return np.einsum('i,i->', res, res)
+
+    steps, caps, tries = 0, 0, 10
     eps = 1.0
     res, data = residual(w, eps)
+    best, since = (w, res, data), 0
     while True:
         if np.max(np.abs(res)) < 0.9 * eps:
             if eps <= barrier_floor:
                 break
             eps = max(barrier_floor, 0.1 * eps)
             res, data = residual(w, eps, data)
+            best, since = (w, res, data), 0
             continue
         if steps >= max_newton:
             caps += 1
@@ -229,6 +239,8 @@ def _mma_subproblem(low, upp, alpha, beta, p, q, r, a0, a, c, d,
                 MMASubproblemCapWarning, stacklevel=2,
             )
             break
+        if since == tries:
+            w, res, data = best
         x, y, z, lam, xi, eta, mu, zeta, s = w
         invu, invl, pl, ql, psi, g = data
         G = p[1:] * invu**2 - q[1:] * invl**2
@@ -273,13 +285,18 @@ def _mma_subproblem(low, upp, alpha, beta, p, q, r, a0, a, c, d,
         for v, dv in zip(w[1:], dw[1:]):
             rate = max(rate, float(np.max(-dv / v, initial=0)))
         t = min(1.0, 0.99 / rate) if rate > 0 else 1.0
-        norm2 = np.einsum('i,i->', res, res)
+        smallest = size(best[1])
         accepted = False
         for halvings in range(max_halvings + 1):
             trial = tuple(v + t * dv for v, dv in zip(w, dw))
             trial_res, trial_data = residual(trial, eps)
-            if np.einsum('i,i->', trial_res, trial_res) < norm2:
+            trial_size = size(trial_res)
+            accepted = trial_size < smallest
+            if accepted or (since < tries and np.isfinite(trial_size)):
                 w, res, data = trial, trial_res, trial_data
+                since = 0 if accepted else since + 1
+                if accepted:
+                    best = trial, trial_res, trial_data
                 accepted = True
                 break
             if halvings < max_halvings:

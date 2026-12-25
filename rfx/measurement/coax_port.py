@@ -38,10 +38,15 @@ def init_coax_records(carry, plan, n_steps):
         return
     owner, = owners
     dtype = carry['fdtd'].ex.dtype
-    carry['coax_sparam_accs'] = jnp.zeros((len(owner.channels), len(owner.frequencies)),
-                                        dtype=jnp.result_type(dtype, jnp.complex64))
-    carry['_coax_sparam_comp'] = jnp.zeros_like(carry['coax_sparam_accs'])
-    carry['coax_time_records'] = jnp.zeros((n_steps, len(owner.channels)), dtype=dtype)
+    from rfx.model.host_assembly import commit_to_device, target_device_scope
+    with target_device_scope(carry) as target:
+        carry['coax_sparam_accs'] = commit_to_device(
+            jnp.zeros((len(owner.channels), len(owner.frequencies)),
+                      dtype=jnp.result_type(dtype, jnp.complex64)), target)
+        carry['_coax_sparam_comp'] = commit_to_device(
+            jnp.zeros_like(carry['coax_sparam_accs']), target)
+        carry['coax_time_records'] = commit_to_device(
+            jnp.zeros((n_steps, len(owner.channels)), dtype=dtype), target)
 
 
 def _coax_dft_term(volts, phase):

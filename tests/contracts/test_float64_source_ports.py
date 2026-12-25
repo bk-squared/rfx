@@ -56,7 +56,9 @@ def test_e14_internal_sample_helpers():
 
 
 def test_e17_waveguide_conformal():
-    from tests.contracts.float64_value_reference import assert_spacings, conformal_reference, clamp_reference
+    from tests.contracts.float64_value_reference import (
+        assert_spacings, clamp_reference, conformal_reference, cube_bound_reference,
+    )
     with jax.enable_x64():
         rows = capture('conformal-guide')
         observed = [value for _, value in rows['default_conformal_weights'] if value is not None]
@@ -67,12 +69,14 @@ def test_e17_waveguide_conformal():
             lengths, areas = conformal_reference(samples)
             lengths = tuple(a[table.sc_lattice_slice] for a in lengths)
             areas = tuple(a[table.sc_lattice_slice] for a in areas)
-            expected = clamp_reference(lengths, areas)
+            physical = table.sc_physical_slice
+            expected = cube_bound_reference(
+                tuple(a[physical] for a in clamp_reference(lengths, areas)),
+                tuple(a[physical] for a in areas))
             for actual, raw, reference in zip(actual_lengths, lengths, expected):
-                physical = table.sc_physical_slice
-                bound = (reference < raw)[physical]
-                assert_spacings(np.asarray(actual)[~bound], reference[physical][~bound], 8)
-                assert_spacings(np.asarray(actual)[bound], reference[physical][bound], 64)
+                bound = reference < raw[physical]
+                assert_spacings(np.asarray(actual)[~bound], reference[~bound], 8)
+                assert_spacings(np.asarray(actual)[bound], reference[bound], 64)
         for arrays in observed:
             assert all(a.dtype == jnp.float64 for a in arrays)
 

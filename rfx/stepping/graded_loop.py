@@ -37,6 +37,7 @@ from rfx.measurement import (
 )
 from rfx.measurement import assemble_graded_result as _assemble_nu_result
 from rfx.model.graded_grid import NonUniformGrid
+from rfx.model.host_assembly import commit_scan_rows
 from rfx.stepping.remat import segmented_scan
 from rfx.stepping.remat import active_levels, checkpoint_lengths
 from rfx.stepping.graded_setup import _build_nu_scan
@@ -251,6 +252,7 @@ def prepare_loop(
     xs = (jnp.arange(n_steps, dtype=jnp.int32), src_waveforms)
     if energy_plan is not None:
         step_fn, xs = energy_plan.attach(step_fn, carry_init, xs, setup.invariants["materials"].components)
+    xs = commit_scan_rows(xs, carry_init)
     return GradedLoop(
         grid=grid, n_steps=n_steps, setup=setup, step_fn=step_fn,
         carry_init=carry_init, xs=xs, n_warmup=n_warmup, checkpoint=checkpoint,
@@ -543,10 +545,10 @@ def run_nonuniform_until_decay(
         this_chunk = min(int(check_interval), max_steps - steps_done)
         if stop_fn is not None and max_steps - steps_done - this_chunk == 1:
             this_chunk += 1
-        xs = (
+        xs = commit_scan_rows((
             jnp.arange(steps_done, steps_done + this_chunk, dtype=jnp.int32),
             src_waveforms[steps_done:steps_done + this_chunk],
-        )
+        ), carry)
         carry, ys = run_chunk(carry, xs)
         ys_chunks.append(ys)
         steps_done += this_chunk

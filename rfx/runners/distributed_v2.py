@@ -29,6 +29,7 @@ retired pmap version so callers retain the same entry-point arguments.
 """
 
 from __future__ import annotations
+from rfx.model.host_assembly import entry_scope as host_assembly_scope, admit as admit_host_assembly
 
 from rfx._declarations import release_declaration_caches
 from rfx.errors import RfxUnsupported
@@ -289,6 +290,7 @@ def refuse_unsupported_distributed_features(sim, *, lane, bloch=None, diagnostic
 
 
 
+@host_assembly_scope
 def run_distributed(sim, *, diagnostics=(), n_steps, devices=None, exchange_interval=1, lane='run_distributed',
                     _source_port_indices=None, _record_probes=None, preflight=None, assembly=None,
                     eps_override=None, sigma_override=None, pec_mask_override=None,
@@ -393,6 +395,9 @@ def run_distributed(sim, *, diagnostics=(), n_steps, devices=None, exchange_inte
     _d_pec_sheets: list = []
     _d_pec_wires: list = []
     _geometry_masks, _assembly_entries = [], []
+    if assembly is None:
+        sim, (eps_override, sigma_override, pec_mask_override, pec_occupancy_override) = admit_host_assembly(
+            sim, devices, overrides=(eps_override, sigma_override, pec_mask_override, pec_occupancy_override))
     if assembly is None:
         grid = sim._build_grid()
         conductors = solve_conductors(sim, grid, n_devices=n_devices)

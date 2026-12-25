@@ -467,6 +467,7 @@ class EdgePoles:
     sheet: Any = None
 
     def at(self, cell, dt):
+        from rfx.stepping.slab import place
         lo = tuple(max(int(i) - 1, 0) for i in cell)
         window = tuple(slice(a, int(i) + 1) for a, i in zip(lo, cell))
         local = (slice(None),) + tuple(int(i) - a for a, i in zip(lo, cell))
@@ -484,7 +485,12 @@ class EdgePoles:
             poles = [replace(p, delta=p.delta[window], kappa=p.kappa[window],
                              centres=tuple(a[w] for a, w in zip(p.centres, window)))
                      if isinstance(p, SampledPoleMap) else p for p in poles]
-            cut = (poles, [m if m is None else m[window] for m in masks])
+            from rfx.model.host_assembly import assembly_device, coefficient_device
+            local_masks = [m if m is None else m[window] for m in masks]
+            if assembly_device() is not None:
+                target = coefficient_device()
+                local_masks = jax.tree.map(lambda a: place(a, target), local_masks)
+            cut = (poles, local_masks)
             widths = electric_cell_sizes(self.grid)
             widths = None if widths is None else tuple(
                 None if d is None else d[w] for d, w in zip(widths, window))
@@ -621,6 +627,10 @@ def e_update_material_at(materials, cell, component, periodic=(False, False, Fal
     has no permittivity to return, and its readers use the inverse form.
     """
     c = getattr(materials, "components", None)
+    from rfx.model._drive_window import WindowedDrive
+    if isinstance(c, WindowedDrive):
+        local_materials, local_cell = c.at(materials, cell)
+        return e_update_material_at(local_materials, local_cell, component, periodic)
     if c is None or isinstance(c, EdgePoles):
         from rfx.core.yee import cell_component_e_materials
         grid = c.grid if isinstance(c, EdgePoles) else grid
@@ -661,17 +671,36 @@ def e_update_coefficient_at(materials, cell, component, dt,
     uses. On an edge that an impedance sheet steps (:func:`with_sheet_law`)
     it is the sheet's own ``B``.
     """
+    c = getattr(materials, "components", None)
+    from rfx.model._drive_window import WindowedDrive
+    if isinstance(c, WindowedDrive):
+        local_materials, local_cell = c.at(materials, cell)
+        return e_update_coefficient_at(local_materials, local_cell, component, dt,
+                                       periodic, host=host)
     on, b, bare = sheet_law_of(materials, cell, component, dt, periodic, grid)
     if bare is not None:
         if on is True:
             return b
         plain = e_update_coefficient_at(bare, cell, component, dt, periodic, host=host, grid=grid)
         return plain if on is False else jnp.where(on, b, plain)
-    c = getattr(materials, "components", None)
     axis = {"ex": 0, "ey": 1, "ez": 2}[str(component).lower()]
+    from rfx.model.host_assembly import assembly_device, coefficient_device
+    from rfx.stepping.slab import place
+    gathered = None
+    if assembly_device() is not None and (c is None or isinstance(c, EdgePoles)):
+        from rfx.core.yee import cell_component_e_materials
+        model_grid = c.grid if isinstance(c, EdgePoles) else grid
+        gathered = cell_component_e_materials(
+            materials, cell, component, periodic,
+            high_wall=unpadded_high_walls(model_grid),
+            cell_sizes=electric_cell_sizes(model_grid),
+            device=coefficient_device())
     if isinstance(c, EdgePoles):
-        eps, sigma = e_update_material_at(materials, cell, component, periodic, grid=grid)
+        eps, sigma = gathered if gathered is not None else e_update_material_at(materials, cell, component, periodic, grid=grid)
         terms = c.at(cell, dt)
+        from rfx.model.host_assembly import assembly_device
+        if assembly_device() is not None:
+            terms = jax.tree.map(lambda a: place(a, eps.sharding), terms)
         if terms[0] is not None or terms[1] is not None:
             return _ade_cb(eps, sigma, dt, axis, *terms)
         return _plain_drive_cb(eps, sigma, dt, host)
@@ -685,7 +714,7 @@ def e_update_coefficient_at(materials, cell, component, dt,
         return si_value_eps_r_grad(
             _e_update_coeffs_inv_si, _ca_cb_inv_eps_r_units,
             operand[1], c.sigma_update[axis][tuple(cell)], dt)[1]
-    eps, sigma = e_update_material_at(materials, cell, component, periodic, grid=grid)
+    eps, sigma = gathered if gathered is not None else e_update_material_at(materials, cell, component, periodic, grid=grid)
     if c is not None and (c.debye is not None or c.lorentz is not None):
         pole_cell = (slice(None),) + tuple(cell)
         dt_terms = lt_terms = None
@@ -694,6 +723,10 @@ def e_update_coefficient_at(materials, cell, component, dt,
             dt_terms = (alpha[pole_cell], tuple(b[pole_cell] for b in beta))
         if c.lorentz is not None:
             lt_terms = jax.tree.map(lambda value: value[pole_cell], c.lorentz.coefficients)
+        from rfx.model.host_assembly import assembly_device
+        if assembly_device() is not None:
+            dt_terms, lt_terms = jax.tree.map(
+                lambda a: place(a, eps.sharding), (dt_terms, lt_terms))
         return _ade_cb(eps, sigma, dt, axis, dt_terms, lt_terms)
     return _plain_drive_cb(eps, sigma, dt, host and operand is None)
 
@@ -839,7 +872,10 @@ def realize_components(cells, grid, *, periodic, view=None, dt=None, budget=None
     sigma_lumped = lumped_components(materials.sigma_lumped)
     sigma_volume = volume_cells(materials, "sigma")
     electric_widths = electric_cell_sizes(grid)
-    if view is not None and electric_widths is not None:
+    from rfx.model._drive_window import DriveWindow
+    if isinstance(view, DriveWindow) and electric_widths is not None:
+        electric_widths = view.widths(electric_widths)
+    elif view is not None and electric_widths is not None:
         electric_widths = (None if electric_widths[0] is None else
                            view.rows(electric_widths[0]),) + tuple(electric_widths[1:])
         electric_widths = (_view_wall_cells(electric_widths[0], grid, view, high_wall), *electric_widths[1:])
@@ -849,7 +885,11 @@ def realize_components(cells, grid, *, periodic, view=None, dt=None, budget=None
         high_wall=high_wall, cell_sizes=electric_widths)
     widths = ((grid.dx_arr, grid.dy_arr, grid.dz)
               if hasattr(grid, "dx_arr") else None)
-    if view is not None and widths is not None:
+    if isinstance(view, DriveWindow) and widths is not None:
+        widths = tuple(jnp.concatenate((d, d[-1:])) if d.shape[0] == n - 1 else d
+                       for d, n in zip(widths, grid.shape))
+        widths = view.widths(widths)
+    elif view is not None and widths is not None:
         x = jnp.asarray(widths[0])
         if x.shape[0] == grid.shape[0] - 1:
             x = jnp.concatenate((x, x[-1:]))
@@ -910,6 +950,9 @@ def _grid_key(grid):
 
 
 def _component_grid_key(grid, view):
+    from rfx.model._drive_window import DriveWindow
+    if isinstance(view, DriveWindow):
+        return (_grid_key(grid), tuple((w.start, w.stop) for w in view.window))
     if view is None:
         return _grid_key(grid)
     return (_grid_key(grid), view.x0, view.x1, view.halo_lo, view.halo_hi)

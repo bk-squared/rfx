@@ -377,8 +377,10 @@ def run_prepared(prepared, records, mesh, *, n_steps):
         return final, samples
 
     ranks = mesh_ranks(mesh)
-    final, samples = run_steps(carry, invariants, waves, ranks, advance,
-        n_steps=n_steps, n_warmup=0, checkpoint_every=None)
+    from rfx.model.host_assembly import stepping_scope
+    with stepping_scope():
+        final, samples = run_steps(carry, invariants, waves, ranks, advance,
+            n_steps=n_steps, n_warmup=0, checkpoint_every=None)
     final = sum_partials(final, mesh, ranks)
     for key in _COMP_CARRY:
         final.pop(key, None)

@@ -229,7 +229,7 @@ the result can be reproduced.
 ## Export the model setup
 
 The functions above save results. To save the model itself (geometry,
-materials, sources, ports), rfx has six exports. Only the design document
+materials, sources, ports), rfx has eight exports. Only the design document
 can rebuild the simulation.
 
 | Function | What it writes | Rebuilds the simulation | Use it for |
@@ -237,6 +237,8 @@ can rebuild the simulation.
 | `rfx.interop.design_to_json(sim)` (or `design_to_dict`) | the design document `rfx-design-ir/v2`: the constructor parameters of every shape, material, source and port, as canonical JSON | yes: `rfx.interop.simulation_from_design(document)` | keeping or sharing a design; comparing two designs |
 | `rfx.interop.emit_openems_script(document)` | an openEMS script projected from a design document | no | a cross-check against openEMS |
 | `rfx.interop.emit_meep_script(document)` | a Meep script of the same mesh, absorber thickness and time step | no | a cross-check against Meep |
+| `rfx.interop.emit_cst_script(document)` | a Python script for CST Studio Suite 2026.0 that builds the model, runs it and exports Touchstone | no | a cross-check against CST |
+| `rfx.interop.emit_hfss_script(document)` | a PyAEDT 1.4.0 script that builds and runs the model in an open AEDT 2026 R1 session | no | a cross-check against HFSS |
 | `rfx.export_geometry_json(path, sim)` | a geometry index: the shape class and bounding box of each entry, scalar material values, and the design document | from its `design` entry | indexing a dataset; a quick review |
 | `rfx.export_artifact_bundle(path, sim, result)` | a folder with `report.json`, `report.md`, the scene summary, the geometry index, the design document `design.json` and, on request, a field VTK file | from `design.json` | a record of one run: setup, versions, results |
 | `rfx.export_geometry_sdf(sim, resolution=...)` | a NumPy array: the signed distance to the nearest shape boundary on a regular grid, negative inside | no | input to a geometry-conditioned neural network |
@@ -246,6 +248,15 @@ can rebuild the simulation.
   built. `simulation_from_design` exports the rebuilt simulation again and
   compares it with the document, and a difference raises
   `UnsupportedDesignFeature` instead of returning a different model.
+- The CST and HFSS scripts carry the model, not rfx's grid: each tool meshes on
+  its own. The header of each script lists what that tool does differently, and a
+  design with a part neither tool can take raises `UnsupportedDesignFeature`.
+  One model has been run in both tools without an edit: a WR-90 guide with two
+  metal fins and two waveguide ports, 8.2 to 12.4 GHz, against mode matching. On
+  the finest of four meshes CST is within 0.005 in |S11| and |S21| and 1.0° in
+  phase, and on the finest of three HFSS is within 0.0051 and 0.5°. At those
+  meshes both agree with rfx within 0.06 dB. Scripts with lumped or microstrip
+  ports, metal sheets or open faces have not been run in either tool.
 - `export_geometry_json`, `save_experiment_report` and
   `save_simulation_dataset` write the kind of every face as `boundary_faces`
   (a JSON object), as the run solves it: the side faces of an open plane wave

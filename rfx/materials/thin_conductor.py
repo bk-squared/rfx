@@ -597,7 +597,7 @@ def build_sheet_impedance_ctx(sheet_specs, pec_edge_masks=None,
                         "f0 sheets of different orientation do not share "
                         "cells (PEC sheets may still cross freely).")
     sheets = [_edge_spec(sp) for sp in specs]
-    masks = realized_pec_edge_masks(None, sheets=sheets, periodic=periodic)
+    masks = realized_pec_edge_masks(_host_cells(specs[0]), sheets=sheets, periodic=periodic)
     if pec_edge_masks is not None:
         masks = tuple(m & ~p for m, p in zip(masks, pec_edge_masks, strict=True))
     sigma = [None, None, None]
@@ -608,6 +608,12 @@ def build_sheet_impedance_ctx(sheet_specs, pec_edge_masks=None,
             if part is not None:
                 sigma[c] = part if sigma[c] is None else sigma[c] + part
     return SheetImpedanceCtx(*masks, tuple(sigma), footprint)
+
+
+def _host_cells(sp):
+    """No solid metal, held where the films are while the grid is assembled on the host."""
+    from rfx.model.host_assembly import assembly_device
+    return jnp.zeros_like(sp.sigma_sheet, dtype=bool) if assembly_device() is not None else None
 
 
 def _edge_spec(sp):
@@ -644,7 +650,8 @@ def sheet_contributions(specs, masks, periodic, sheets=None):
     else:
         if sheets is None:
             sheets = [_edge_spec(sp) for sp in specs]
-        owners = [realized_pec_edge_masks(None, sheets=[s], periodic=periodic) for s in sheets]
+        owners = [realized_pec_edge_masks(_host_cells(sp), sheets=[s], periodic=periodic)
+                  for sp, s in zip(specs, sheets, strict=True)]
         joins = list(masks)
         for own in owners:
             joins = [m & ~o for m, o in zip(joins, own, strict=True)]

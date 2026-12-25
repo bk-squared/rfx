@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from functools import partial
-from typing import Any, Callable, NamedTuple
+from typing import Any, Callable, NamedTuple, cast
 
 import jax
 import jax.numpy as jnp
@@ -19,6 +19,7 @@ from rfx.measurement import (
 )
 from rfx.model import graded_conductor_masks, with_graded_edge_keep
 from rfx.model.graded_grid import NonUniformGrid
+from rfx.model.host_assembly import on_target_device
 from rfx.model.source_coefficients import drive_table
 from rfx.model.terminal_readback import active_terminal_preparation
 from rfx.stepping.lumped import coupled_drive_columns, element_columns
@@ -295,7 +296,22 @@ class _NUScanSetup(NamedTuple):
     use_current_moments: bool = False
     current_moments: object = None
 
+    def with_arrays_moved(self, move):
+        """This setup with the arrays the loop reads moved to its device."""
+        invariants = move(self.invariants)
+        return self._replace(
+            step_fn=partial(cast(Callable, self.step_fn_inv), invariants=invariants),
+            invariants=invariants,
+            carry_init=move(self.carry_init), src_waveforms=move(self.src_waveforms))
 
+
+@on_target_device(
+    'grid', 'materials', 'waveguide_ports', 'flux_monitors', 'sources', 'probes',
+    'wire_ports', 's_param_freqs', 'debye', 'lorentz', 'dft_planes', 'rlc_metas',
+    'rlc_states', 'ntff_box', 'ntff_data', 'current_moments', 'tfsf', 'pec_mask',
+    'pec_sheets', 'pec_wires', 'pec_edge_masks', 'pec_occupancy',
+    'pinned_sheet_layout', 'aniso_eps', 'sheet_impedance', 'design_box',
+    commit=('grid', 'materials'))
 def _build_nu_scan(
     grid: NonUniformGrid,
     materials: MaterialArrays,

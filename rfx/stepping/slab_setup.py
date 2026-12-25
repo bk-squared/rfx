@@ -10,7 +10,6 @@ import jax.numpy as jnp
 import numpy as np
 from jax.sharding import NamedSharding, PartitionSpec as P
 
-from rfx.backend import host_cpu_device
 from rfx.errors import RfxRefusal
 from rfx.core.yee import FDTDState
 from rfx.model.materials import (ComponentCells, realize_components, kernel_materials)
@@ -173,32 +172,23 @@ def _custom_rules_evaluate_concretely():
 def _material_host_device(*inputs, mesh=None):
     """One concreteness/backend decision for both material producers."""
     global _warned_no_cpu
-    leaves = jax.tree.leaves(inputs)
-    if ((mesh is not None and len({d.process_index for d in mesh.devices.flat}) > 1)
-            or any(isinstance(a, jax.Array) and not isinstance(a, jax.core.Tracer)
-                   and not a.is_fully_addressable for a in leaves)):
-        return None, 'multi-process'
-    if any(isinstance(a, jax.core.Tracer) for a in leaves):
-        return None, 'traced inputs'
-    if not _custom_rules_evaluate_concretely():
-        return None, 'batching transform'
-    try:
-        return host_cpu_device(), None
-    except RuntimeError:
-        if not _warned_no_cpu:
-            stacklevel = 2
-            frame = sys._getframe(1)
-            while frame is not None and frame.f_globals.get('__name__', '').startswith('rfx.'):
-                stacklevel += 1
-                frame = frame.f_back
-            del frame
-            warnings.warn(
-                'no CPU backend in this JAX process (JAX_PLATFORMS does not list cpu), '
-                'so the graded multi-device lane forms its material coefficients per slab; '
-                'on a GPU they can differ from a one-device run in the last float32 bit '
-                'at dielectric corner edges (within every accuracy bar)', RuntimeWarning, stacklevel=stacklevel)
-            _warned_no_cpu = True
-        return None, 'no CPU backend'
+    from rfx.model.host_assembly import material_host_device
+    devices = () if mesh is None else tuple(mesh.devices.flat)
+    device, reason = material_host_device(devices, *inputs)
+    if reason == 'no CPU backend' and not _warned_no_cpu:
+        stacklevel = 2
+        frame = sys._getframe(1)
+        while frame is not None and frame.f_globals.get('__name__', '').startswith('rfx.'):
+            stacklevel += 1
+            frame = frame.f_back
+        del frame
+        warnings.warn(
+            'no CPU backend in this JAX process (JAX_PLATFORMS does not list cpu), '
+            'so the graded multi-device lane forms its material coefficients per slab; '
+            'on a GPU they can differ from a one-device run in the last float32 bit '
+            'at dielectric corner edges (within every accuracy bar)', RuntimeWarning, stacklevel=stacklevel)
+        _warned_no_cpu = True
+    return device, reason
 
 
 def _whole_material_rows(value, layout):

@@ -8,7 +8,7 @@ authors:
     email: "byungkwan.kim@cnu.ac.kr"
     affiliation: "REMI Lab, Chungnam National University"
 version: "2.3.1"
-date-released: "2026-12-26"
+date-released: "2026-12-25"
 license: MIT
 repository-code: "https://github.com/bk-squared/rfx"
 url: "https://remilab.ai/rfx/"

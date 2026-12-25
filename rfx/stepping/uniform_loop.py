@@ -32,6 +32,7 @@ import jax.numpy as jnp
 from rfx.core.drives import StepDrives, drive_layout
 from rfx.measurement.decay import make_field_decay_stop, refuse_radiated_flux_stop, warn_unused_decay_monitor
 from rfx.measurement import AUTO_END, finish_decay, make_decay_stop, one_step_xs
+from rfx.model.host_assembly import commit_scan_rows
 from rfx.model.source_coefficients import drive_table
 from rfx.boundaries.axes import drop_periodic_axes, padded_axes, resolve_cpml_axes
 from rfx.grid import Grid
@@ -328,7 +329,7 @@ def prepare_loop(
     measurement: object | None = None,
 ) -> UniformLoop:
     """Build the uniform step, observations and source rows without scanning."""
-    return segments.prepare_uniform(
+    loop = segments.prepare_uniform(
         _build_step_setup, make_core_step, drive_layout, recorded_scan,
         grid, materials, n_steps, boundary=boundary, cpml_axes=cpml_axes, pec_axes=pec_axes,
         periodic=periodic, debye=debye, lorentz=lorentz, tfsf=tfsf,
@@ -349,6 +350,7 @@ def prepare_loop(
         stop_interval=stop_interval, record_dft=record_dft,
         port_record_specs=port_record_specs, energy_plan=energy_plan, measurement=measurement,
     )
+    return loop._replace(xs=commit_scan_rows(loop.xs, loop.carry_init))
 
 
 def scan_loop(loop: UniformLoop) -> tuple[dict, tuple]:
@@ -785,8 +787,10 @@ def run_until_decay(
             if keep_previous:
                 this += 1
             hi = lo + this
-            xs = (jnp.arange(lo, hi, dtype=jnp.int32), src_waveforms[lo:hi],
-                  mag_src_waveforms[lo:hi])
+            xs = commit_scan_rows((
+                jnp.arange(lo, hi, dtype=jnp.int32), src_waveforms[lo:hi],
+                mag_src_waveforms[lo:hi],
+            ), carry)
             chunk_scan = _run_tail_chunk if keep_previous else _run_chunk
             (carry, (probe_out, monitor_vals)), frames = chunk_scan(carry, xs)
             if keep_previous:

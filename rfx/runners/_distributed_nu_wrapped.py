@@ -68,9 +68,11 @@ def run_prepared(setup, layout, mesh, invariants, carry, waves, advance, *,
                 operands=invariants["record_operands"])
             return final, samples
 
-    final, records = run_steps(carry, invariants, waves, mesh_ranks(mesh), advance,
-        n_steps=n_steps, n_warmup=n_warmup, checkpoint_every=checkpoint_every,
-        compile_loop=nu.jax.jit, scan_loop=nu.lax.scan)
+    from rfx.model.host_assembly import stepping_scope
+    with stepping_scope():
+        final, records = run_steps(carry, invariants, waves, mesh_ranks(mesh), advance,
+            n_steps=n_steps, n_warmup=n_warmup, checkpoint_every=checkpoint_every,
+            compile_loop=nu.jax.jit, scan_loop=nu.lax.scan)
     ts, state = reduce(records, final['fdtd'], layout, gather=gather_final_state)
     cpml_state = None
     if cpml:

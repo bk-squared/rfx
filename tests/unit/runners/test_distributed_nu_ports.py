@@ -119,8 +119,7 @@ def test_port_records_and_s(case, n, entry):
             s = np.asarray(result.s_params)
             assert s.shape == (2, 2, len(BINS))
             np.testing.assert_array_equal(result.freqs, BINS)
-            assert np.isfinite(s[:, 0]).all(), s
-            assert np.isnan(s[:, 1]).all(), s
+            assert np.isfinite(s).all(), s
     row = dict(case=case, devices=len(devices), entry=entry, n=n, records={}, accumulators={}, S=None)
     if entry == 'run':
         row['final_fields'] = {field: measure(getattr(one.state, field), getattr(multi.state, field))

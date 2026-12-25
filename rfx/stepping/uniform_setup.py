@@ -24,6 +24,7 @@ import jax
 import jax.numpy as jnp
 from rfx.core.drives import StepDrives, drive_layout
 from rfx.measurement import AUTO_END, finish_decay, make_decay_stop, one_step_xs
+from rfx.model.host_assembly import on_target_device
 from rfx.model.source_coefficients import drive_table
 from rfx.model.terminal_readback import active_terminal_preparation
 from rfx.model import with_edge_keep
@@ -216,6 +217,10 @@ class _SimSetup(NamedTuple):
     pec_axes: str
     pec_faces: frozenset
 
+    def with_arrays_moved(self, move):
+        """This setup with the arrays the loop reads moved to its device."""
+        return self._replace(carry_init=move(self.carry_init), ctx_kwargs=move(self.ctx_kwargs))
+
 
 def _resolve_design_occupancy(
     spec: "DesignOccupancySpec",
@@ -269,6 +274,13 @@ def _admit_lumped_rlc(materials, pec_edge_masks, use_conformal, use_aniso_inv,
                 conformal_zero_masks=conformal_zero_masks, frozen_masks=frozen_masks)
 
 
+@on_target_device(
+    'materials', 'waveguide_ports', 'flux_monitors', 'sources', 'mag_sources', 'probes',
+    'dft_planes', 'debye', 'lorentz', 'tfsf', 'ntff', 'current_moments', 'aniso_eps',
+    'aniso_inv_eps', 'pec_mask', 'pec_sheets', 'pec_wires', 'pec_edge_masks',
+    'pec_occupancy', 'conformal_weights', 'wire_port_sparams', 'lumped_port_sparams',
+    'wire_refplane_sparams', 'lumped_rlc', 'kerr_chi3', 'sheet_impedance',
+    'design_box', 'design_occupancy', commit=('materials',))
 def _build_step_setup(
     grid: "Grid",
     materials: "MaterialArrays",
@@ -852,6 +864,7 @@ def make_core_step(ctx: _StepContext, invariants: dict | None = None,
                              design_hook=design_hook, hooks=hooks)
 
 
+@on_target_device('ctx.materials', 'ctx.waveguide_meta', 'ctx.flux_meta', 'ctx.cpml_params')
 def core_step_invariants(ctx: _StepContext, *, measurement=None, dtype=None,
                          lumped_rlc_admission=None) -> dict:
     """What :func:`make_core_step`'s kernel reads besides its arguments.
