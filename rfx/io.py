@@ -1100,6 +1100,7 @@ def export_geometry_json(path: str | Path, sim: Simulation) -> None:
     from rfx._declarations import refuse_unexported
     refuse_unexported(sim, "export_geometry_json")
     from rfx.boundaries.serialization import face_label
+    from rfx.geometry.composite import drawn_entries
     boundary, faces = face_label(sim)
     geo = {
         "freq_max": sim._freq_max,
@@ -1119,7 +1120,7 @@ def export_geometry_json(path: str | Path, sim: Simulation) -> None:
                 "type": type(e.shape).__name__,
                 "bbox": _geometry_json_bounds(e.shape),
             }
-            for e in sim._geometry
+            for e in drawn_entries(sim)
         ],
         "sources": [
             {"position": list(p.position), "component": p.component}

@@ -599,6 +599,7 @@ class _CampaignStaticsContext:
                     return mid, (k, k + 1)
             return mid, None
 
+        from rfx.geometry.composite import drawn_entry
         from rfx.geometry.cross_section import section_entries
         sections = section_entries(sim, self.grid)
         for i, entry in enumerate(sim._geometry):
@@ -629,24 +630,24 @@ class _CampaignStaticsContext:
                 if merge_text:
                     error += " " + merge_text
                 out.append(_EntryRealization(
-                    label=label, name=entry.material_name, shape=section, declared_shape=entry.shape,
+                    label=label, name=entry.material_name, shape=section, declared_shape=drawn_entry(entry).shape,
                     kind="refused",
                     error=error,
                     lo=lo, hi=hi))
                 continue
             if cells is not None:
                 out.append(_EntryRealization(
-                    label=label, name=entry.material_name, shape=section, declared_shape=entry.shape,
+                    label=label, name=entry.material_name, shape=section, declared_shape=drawn_entry(entry).shape,
                     kind="volume", cells=cells, lo=lo, hi=hi, solved_shape=solved))
             elif sheet is not None:
                 mid, tie = _tie(sheet, lo, hi)
                 out.append(_EntryRealization(
-                    label=label, name=entry.material_name, shape=section, declared_shape=entry.shape,
+                    label=label, name=entry.material_name, shape=section, declared_shape=drawn_entry(entry).shape,
                     kind="sheet", sheet=sheet, lo=lo, hi=hi, solved_shape=solved,
                     declared_mid=mid, tie_planes=tie))
             else:
                 out.append(_EntryRealization(
-                    label=label, name=entry.material_name, shape=section, declared_shape=entry.shape,
+                    label=label, name=entry.material_name, shape=section, declared_shape=drawn_entry(entry).shape,
                     kind="wire", wire=wire, lo=lo, hi=hi))
         for i, tc in enumerate(getattr(sim, "_thin_conductors", ())):
             label = f"thin_conductor[{i}]"

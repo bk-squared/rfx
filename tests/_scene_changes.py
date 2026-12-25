@@ -22,11 +22,13 @@ declared node ``z`` of an ``ez`` probe becomes ``L - z - dz``, a declared half n
 
 Bars, in float32. A probe record may differ by ``RECORD_ULPS`` ULP of the peak for each
 time step, counted over at least ``RECORD_STEPS`` steps because the rounding builds up
-while the pulse passes and then stays. A quantity summed over the record (S-parameter,
-plane, flux, far field, cross-section) may differ by ``SUMMED_BAR`` of its peak. Measured
-on honest scenes of 150 to 600 steps, in the same ULP for each step: an axis exchange
-reaches 3.7, a mirror 3.6 (most records stay bit for bit), a shift 2.1, a drive scaled by
--3 5.1 and a swap 4.1. No summed quantity moves by more than 7e-6.
+while the pulse passes and then stays: the same three changes of a 300-step scene read
+the same 1.1e-4 or less of the peak after 6000 steps. The bar therefore never exceeds
+``RECORD_CAP`` of the peak, however long the record. A quantity summed over the record
+(S-parameter, plane, flux, far field, cross-section) may differ by ``SUMMED_BAR`` of its
+peak. Measured on honest scenes of 150 to 600 steps, in the same ULP for each step: an
+axis exchange reaches 3.7, a mirror 3.6 (most records stay bit for bit), a shift 2.1, a
+drive scaled by -3 5.1 and a swap 4.1. No summed quantity moves by more than 7e-6.
 """
 
 from __future__ import annotations
@@ -53,6 +55,7 @@ AXES = "xyz"
 ULP = 2.0 ** -23
 RECORD_ULPS = 9
 RECORD_STEPS = 300
+RECORD_CAP = 1e-3
 SUMMED_BAR = 1e-4
 ETA_0 = 376.730313668
 MARGIN = 256
@@ -282,6 +285,8 @@ class Motion(Change):
         first, second = np.asarray(first), np.asarray(second)
         if self.crossed(normal):
             second = second.swapaxes(-1, -2)
+        if first.shape != second.shape:
+            return first, second
         for place, a in zip((-2, -1), old):
             if self.moved and self.moved[0] == a:
                 second = np.roll(second, -self.moved[1], place)
@@ -1112,7 +1117,10 @@ def _cross_section(side: Side, unit, reference) -> np.ndarray:
 
 def _plain_arrays(result) -> dict[str, np.ndarray] | None:
     if isinstance(result, dict):
-        return {str(k): np.asarray(v) for k, v in result.items()}
+        arrays = {str(k): np.asarray(v) for k, v in result.items()}
+        if len(arrays) != len(result):
+            raise ValueError(f"result: two of the names {list(result)} read the same")
+        return arrays
     if isinstance(result, RCSResult):
         return {"rcs": np.asarray(result.rcs_linear)}
     if hasattr(result, "shape") or isinstance(result, (int, float, complex, list)):
@@ -1120,96 +1128,132 @@ def _plain_arrays(result) -> dict[str, np.ndarray] | None:
     return None
 
 
-def compare(pair: Pair) -> dict[str, float]:
+class Gaps(dict):
+    """Largest difference of each result over its peak.
+
+    ``codes`` is the number of preflight findings only one of the scenes has. It stays
+    0 for ``leaf`` and ``swap``, which may change the findings.
+    """
+
+    codes = 0
+
+
+def _judged(out: Gaps, name: str, values) -> bool:
+    """Whether both scenes hold this result in one shape. If not, it is infinitely far apart."""
+    if all(value is None for value in values):
+        return False
+    alike = all(value is not None for value in values) and np.shape(values[0]) == np.shape(values[1])
+    if not alike:
+        out[name] = float("inf")
+    return alike
+
+
+def _entries(results, family: str, name: str) -> list:
+    return [(getattr(result, family, None) or {}).get(name) for result in results]
+
+
+def compare(pair: Pair) -> Gaps:
     """Map the changed results back and return each largest difference over its peak.
 
     Keys: ``record.e``, ``record.h`` (probe records), ``s_params``, ``plane.<name>``,
-    ``flux.<name>``, ``far_field``, ``rcs``, and ``preflight``, the number of finding
-    codes only one of the scenes has. All probe records share one peak, the largest of
-    E and 377 ohm times H. A flux is judged by the sum of |E||H| over its plane. Arrays
-    of a custom ``run`` keep their name and are compared as they are. Arrays of
-    different shape are infinitely far apart. A result that is zero in both scenes, or
-    not finite, raises ``ValueError``: such a scene can show nothing.
+    ``flux.<name>``, ``far_field`` and ``rcs``. All probe records share one peak, the
+    largest of E and 377 ohm times H. A flux is judged by the sum of |E||H| over its
+    plane. Arrays of a custom ``run`` keep their name and are compared as they are.
+    Shapes are compared before anything is mapped: a result of another shape, or one that
+    only one of the scenes has, is infinitely far apart. A result that is zero in both
+    scenes, or not finite, raises ``ValueError``: such a scene can show nothing.
     """
     change, first, second = pair
     a, b, document = first.result, second.result, first.document
-    lattice, out = Lattice(document), {}
-    arrays = _plain_arrays(a), _plain_arrays(b)
-    if arrays[0] is not None:
-        out = {name: _gap(name, value, arrays[1][name]) for name, value in arrays[0].items()}
-    records = getattr(a, "time_series", None)
-    if records is not None and np.asarray(records).size:
-        records, others = (np.asarray(r.time_series, dtype=float) for r in (a, b))
-        rows = [(i, factor, ETA_0 if document["observables"]["probes"][i]["component"][0] == "h" else 1.0)
+    lattice, out = Lattice(document), Gaps()
+    arrays = [_plain_arrays(result) or {} for result in (a, b)]
+    for name in {**arrays[0], **arrays[1]}:
+        values = [found.get(name) for found in arrays]
+        if _judged(out, name, values):
+            out[name] = _gap(name, *values)
+    records = [None if r is None or not np.size(r) else np.asarray(r)
+               for r in (getattr(result, "time_series", None) for result in (a, b))]
+    if _judged(out, "record", records):
+        probes = document["observables"]["probes"]
+        if records[0].shape[1:] != (len(probes),):
+            raise Unmapped(f"time_series: shape {records[0].shape} for {len(probes)} probes in the document")
+        rows = [(i, factor, ETA_0 if probes[i]["component"][0] == "h" else 1.0)
                 for i, factor in change.record_factors(document)]
-        scale = max(unit * float(np.abs(records[:, i]).max()) for i, _, unit in rows)
+        here, there = (r.astype(np.result_type(r, np.float64)) for r in records)
+        scale = max(unit * float(np.abs(here[:, i]).max()) for i, _, unit in rows)
         for kind, wanted in (("record.e", 1.0), ("record.h", ETA_0)):
             index, factor = ([row[k] for row in rows if row[2] == wanted] for k in (0, 1))
             if index:
-                out[kind] = _gap(kind, records[:, index] * wanted,
-                                 others[:, index] * np.array(factor) * wanted, scale)
-    if not change.maps_everything:
-        return out
-    s, other = (next((v for v in (getattr(r, "s_params", None), getattr(r, "S", None)) if v is not None), None)
-                for r in (a, b))
-    if s is not None:
-        signs = np.array(change.port_signs(document))
-        if len(signs) != np.shape(s)[0]:
-            raise Unmapped(f"s_params: {np.shape(s)[0]} ports in the result, {len(signs)} in the document")
-        out["s_params"] = _gap("s_params", s, np.asarray(other) * np.outer(signs, signs)[..., None])
+                out[kind] = _gap(kind, here[:, index] * wanted,
+                                 there[:, index] * np.array(factor) * wanted, scale)
+    if change.maps_everything:
+        out.codes = sum(((first.codes - second.codes) + (second.codes - first.codes)).values())
+        _compare_spectra(pair, lattice, out)
+    if not out:
+        raise Unmapped(f"result: nothing to compare in a {type(a).__name__}")
+    return out
+
+
+def _compare_spectra(pair: Pair, lattice: Lattice, out: Gaps) -> None:
+    """Add the results that are summed over the record."""
+    change, first, second = pair
+    results, document = (first.result, second.result), first.document
+    matrices = [next((v for v in (getattr(r, "s_params", None), getattr(r, "S", None)) if v is not None), None)
+                for r in results]
+    if _judged(out, "s_params", matrices):
+        signs, ports = np.array(change.port_signs(document)), np.shape(matrices[0])[:2]
+        if ports != (len(signs),) * 2:
+            raise Unmapped(f"s_params: {ports} ports in the result, {len(signs)} in the document")
+        out["s_params"] = _gap("s_params", matrices[0], np.asarray(matrices[1]) * np.outer(signs, signs)[..., None])
     for entry in document["observables"]["dft_planes"]:
-        planes = [getattr(r, "dft_planes", None) for r in (a, b)]
-        if planes[0]:
-            values = change.plane(entry, *(p[entry["name"]].accumulator for p in planes), lattice)
-            out[f"plane.{entry['name']}"] = _gap(f"plane.{entry['name']}", *values)
+        name, planes = f"plane.{entry['name']}", _entries(results, "dft_planes", entry["name"])
+        if _judged(out, name, [None if p is None else 0 for p in planes]):
+            out[name] = _gap(name, *change.plane(entry, *(p.accumulator for p in planes), lattice))
     for entry in document["observables"]["flux_monitors"]:
-        monitors = [getattr(r, "flux_monitors", None) for r in (a, b)]
-        if monitors[0]:
-            flux = [np.asarray(flux_spectrum(m[entry["name"]], exact_f64=True)) for m in monitors]
-            name = f"flux.{entry['name']}"
-            out[name] = _gap(name, flux[0], flux[1] * change.flux_factor(entry),
-                             _apparent_power(monitors[0][entry["name"]]))
-    if getattr(a, "ntff_data", None) is not None:
-        moved = change.directions(FAR_DIRECTIONS)
-        freqs = np.asarray(a.ntff_box.freqs, dtype=float)
-        out["far_field"] = _gap("far_field", _far_field(first, FAR_DIRECTIONS),
-                                change.far_vectors(_far_field(second, moved), FAR_DIRECTIONS, freqs, lattice))
+        name, monitors = f"flux.{entry['name']}", _entries(results, "flux_monitors", entry["name"])
+        flux = [None if m is None else np.asarray(flux_spectrum(m, exact_f64=True)) for m in monitors]
+        if _judged(out, name, flux):
+            out[name] = _gap(name, flux[0], flux[1] * change.flux_factor(entry), _apparent_power(monitors[0]))
+    moved = change.directions(FAR_DIRECTIONS)
+    fields = [None if getattr(side.result, "ntff_data", None) is None else _far_field(side, unit)
+              for side, unit in ((first, FAR_DIRECTIONS), (second, moved))]
+    if _judged(out, "far_field", fields):
+        freqs = np.asarray(first.result.ntff_box.freqs, dtype=float)
+        out["far_field"] = _gap("far_field", fields[0], change.far_vectors(fields[1], FAR_DIRECTIONS, freqs, lattice))
         if (document["excitations"]["tfsf"] or {}).get("closed_box"):
             centre = [number(lattice.at(i, lattice.count(i) // 2)) for i in range(3)]
             moved_centre = change.point(centre, lattice, Lattice(second.document))
             out["rcs"] = _gap("rcs", _cross_section(first, FAR_DIRECTIONS, centre),
                               _cross_section(second, moved, moved_centre))
-    out["preflight"] = float(sum(((first.codes - second.codes) + (second.codes - first.codes)).values()))
-    if len(out) == 1:
-        raise Unmapped(f"result: nothing to compare in a {type(a).__name__}")
-    return out
 
 
 def assert_same(pair: Pair, *, record_ulps: float = RECORD_ULPS, summed: float = SUMMED_BAR,
-                preflight: bool = True) -> dict[str, float]:
-    """Fail when a mapped result differs. Return the differences.
+                preflight: bool = True) -> Gaps:
+    """Fail when a mapped result, or with ``preflight`` a finding code, differs. Return the differences.
 
     A probe record may differ by ``record_ulps`` float32 ULP of the peak for each time
-    step, a quantity summed over the record by ``summed`` of its peak.
+    step, but never by more than ``RECORD_CAP`` of it. A quantity summed over the record,
+    and every array of a custom ``run``, may differ by ``summed`` of its peak.
     """
     found = compare(pair)
     records = getattr(pair.first.result, "time_series", None)
-    record = record_ulps * ULP * max(0 if records is None else len(records), RECORD_STEPS)
-    bars = {name: record if name.startswith("record.") else summed for name in found}
-    bars["preflight"] = 0 if preflight else float("inf")
-    wrong = {name: gap for name, gap in found.items() if not gap <= bars[name]}
-    codes = {k: (pair.first.codes[k], pair.second.codes[k]) for k in pair.first.codes | pair.second.codes
-             if pair.first.codes[k] != pair.second.codes[k]}
-    assert not wrong, (f"{pair.change.name} changes " + ", ".join(
-        f"{name} by {gap:.3g} of its peak (bar {bars[name]:.3g})" if name != "preflight"
-        else f"the preflight codes (first, changed) {codes}" for name, gap in wrong.items()))
+    record = min(RECORD_CAP, record_ulps * ULP * max(0 if records is None else len(records), RECORD_STEPS))
+    custom = _plain_arrays(pair.first.result) or {}
+    bars = {name: record if name.startswith("record.") and name not in custom else summed for name in found}
+    wrong = [f"{name} by {gap:.3g} of its peak (bar {bars[name]:.3g})"
+             for name, gap in found.items() if not gap <= bars[name]]
+    if preflight and found.codes:
+        codes = {k: (pair.first.codes[k], pair.second.codes[k]) for k in pair.first.codes | pair.second.codes
+                 if pair.first.codes[k] != pair.second.codes[k]}
+        wrong.append(f"the preflight codes (first, changed) {codes}")
+    assert not wrong, f"{pair.change.name} changes " + ", ".join(wrong)
     return found
 
 
-def assert_moved(pair: Pair, *names: str, at_least: float) -> dict[str, float]:
-    """Fail when none of the named results, or of all but the preflight codes, moves."""
+def assert_moved(pair: Pair, *names: str, at_least: float) -> Gaps:
+    """Fail when none of the named results, or of all results, moves."""
     found = compare(pair)
-    read = {name: found[name] for name in names or [n for n in found if n != "preflight"]}
+    read = {name: found[name] for name in names or found}
     assert max(read.values()) >= at_least, (
         f"{pair.change.name} moves no result by {at_least:.3g} of its peak: "
         + ", ".join(f"{name} {gap:.3g}" for name, gap in read.items()))

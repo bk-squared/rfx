@@ -449,6 +449,18 @@ def test_pec_volume_partial_in_all_axes_still_warns():
     )
 
 
+@pytest.mark.parametrize("cells, warned", [(3, True), (5, False)])
+def test_pec_volume_advice_is_the_same_at_every_place(cells, warned):
+    """The subtraction of two drawn corners rounds, and the count of cells must not follow it."""
+    found = []
+    for start in range(1, 14):
+        lo, hi = float(f"{start}e-3"), float(f"{start + cells}e-3")
+        sim = Simulation(freq_max=10e9, domain=(.020, .020, .020), dx=1e-3, boundary="pec", cpml_layers=0)
+        sim.add(Box((.004, lo, .004), (.014, hi, .014)), material="pec")
+        found.append(_has(_issues(sim), "volume under-resolved"))
+    assert found == [warned] * 13
+
+
 def test_full_domain_dielectric_silent_on_cpml_extension():
     """Box((0, 0, 0), (LX, LY, ...)) is the canonical MSL substrate
     pattern — must not trigger the issue #61 CPML-extension warning."""

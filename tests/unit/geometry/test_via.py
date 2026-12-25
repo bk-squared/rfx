@@ -1,8 +1,16 @@
 """Via / through-hole geometry tests."""
 
+import jax
+import numpy as np
 import pytest
-from rfx.geometry.via import Via
+
+from rfx import Simulation
+from rfx.boundaries.spec import BoundarySpec
+from rfx.errors import RfxRefusal
 from rfx.geometry.csg import Box
+from rfx.geometry.via import Via
+from rfx.interop import design_to_dict, simulation_from_design
+from tests._scene_changes import assert_same, mirror, run_pair
 
 
 class TestViaConstruction:
@@ -204,3 +212,77 @@ class TestViaRepr:
         assert "Via(" in r
         assert "drill_radius" in r
         assert "pad_radius" in r
+
+
+SHEET_EDGE = .25 * 2 ** .5
+
+
+def solved_scene(via, *, pieces=False, port=False, **options):
+    """A metal via between a source and a probe, drawn whole or as its pieces."""
+    given = dict(domain=(.020, .020, .010), dx=1e-3, freq_max=15e9, boundary="pec", cpml_layers=0, snap="declared")
+    sim = Simulation(**{**given, **options})
+    for shape in [box for box, _ in via.to_shapes()] if pieces else [via]:
+        sim.add(shape, material="pec")
+    if port:
+        sim.add_port((.010, .010, .005), "ez", impedance=50., extent=.002, terminates=via)
+    sim.add_source((.004, .005, .001), "ez")
+    sim.add_probe((.016, .014, .001), "ez")
+    return sim
+
+
+def metal_via(layers, pad_radius=.004, drill_radius=.001):
+    return Via(center=(.010, .010), drill_radius=drill_radius, pad_radius=pad_radius, layers=layers)
+
+
+@pytest.mark.parametrize("options, run", [
+    pytest.param({}, {}, id="uniform"),
+    pytest.param(dict(domain=(.020, .020, 0), dz_profile=np.array([1e-3] * 5 + [.8e-3] * 5)), {}, id="graded"),
+    pytest.param(dict(boundary=BoundarySpec(x="periodic", y="pec", z="pec")), {}, id="periodic"),
+    pytest.param(dict(boundary="cpml", cpml_layers=6), dict(devices=2), id="two devices"),
+])
+def test_a_metal_via_is_solved_as_its_pieces(options, run):
+    if "devices" in run:
+        run = dict(devices=jax.devices()[:run["devices"]])
+        assert len(run["devices"]) == 2
+    via = metal_via([(.002, .005)])
+    whole, pieces = (solved_scene(via, pieces=p, **options) for p in (False, True))
+    for a, b in zip(whole.realized_geometry().edge_masks, pieces.realized_geometry().edge_masks, strict=True):
+        assert np.any(b)
+        np.testing.assert_array_equal(a, b)
+    first, second = (np.asarray(s.run(n_steps=200, **run).time_series) for s in (whole, pieces))
+    assert np.any(second)
+    np.testing.assert_array_equal(first, second)
+
+
+@pytest.mark.parametrize("layers", [[(0., .003)], [(0., .002), (.002, .005)]], ids=["one layer", "two layers"])
+def test_a_standing_and_a_hanging_via_read_the_same(layers):
+    """A pad has no thickness, so turning the box upside down changes nothing."""
+    assert_same(run_pair(solved_scene(metal_via(layers)), mirror("z"), n_steps=300))
+
+
+def test_strict_mode_judges_each_pad_as_a_sheet():
+    """A sheet is solved a quarter of the cell diagonal past its last node at each free edge."""
+    layers = [(.002, .005)]
+    with pytest.raises(RfxRefusal, match="conductor sheet dimension.*drawn 8mm.*solved as 8.707mm"):
+        solved_scene(metal_via(layers), snap="strict").run(n_steps=2)
+    drawn_as_solved = metal_via(layers, pad_radius=(3 + SHEET_EDGE) * 1e-3)
+    assert np.any(solved_scene(drawn_as_solved, snap="strict").run(n_steps=100).time_series)
+
+
+def test_a_barrel_thinner_than_a_cell_is_refused():
+    with pytest.raises(RfxRefusal, match="thinner than one cell along x"):
+        solved_scene(metal_via([(.002, .005)], drill_radius=.3e-3)).run(n_steps=2)
+
+
+def test_the_design_document_keeps_a_via_whole():
+    via = metal_via([(0., .005)])
+    scene = solved_scene(via, port=True).add(via, material="pec")
+    document = design_to_dict(scene)
+    assert [entry["shape"]["kind"] for entry in document["geometry"]] == ["via", "via"]
+    assert "pec" in document["material_library"]
+    assert [list(ref) for ref in document["excitations"]["lumped_ports"][0]["terminates"]] == [["_geometry", 0]]
+    rebuilt = simulation_from_design(document)
+    assert design_to_dict(rebuilt) == document
+    for a, b in zip(rebuilt.realized_geometry().edge_masks,
+                    solved_scene(via, pieces=True).realized_geometry().edge_masks, strict=True):
+        np.testing.assert_array_equal(a, b)

@@ -133,6 +133,7 @@ from rfx.api._spec import (
 )
 from rfx.boundaries.spec import BoundarySpec
 from rfx.core.jax_utils import is_tracer
+from rfx.geometry.composite import drawn_entries, drawn_groups
 from rfx.interop._design_codec import (
     _ARRAY, _ARRAY_CONTAINERS, _F, _INT, _NUM, _STR,
     _array_from_dict, _array_to_dict, _dump_entry, _integer, _integer_vector,
@@ -334,16 +335,23 @@ _TERMINATES = _F(
 )
 
 
+def _document_entries(sim, collection):
+    """The registered entries behind each entry of the document."""
+    if collection == "_geometry":
+        return drawn_groups(sim)
+    return [[entry] for entry in getattr(sim, collection)]
+
+
 def _termination_inputs(sim, references):
     from rfx.geometry.port_termination import ConductorReference
     if references is None:
         return None
     values = []
     for collection, index in references:
-        entries = getattr(sim, collection)
+        entries = _document_entries(sim, collection)
         if index >= len(entries):
             raise _refuse(f"terminates: unknown {collection} entry {index}")
-        values.append(ConductorReference(collection, entries[index]))
+        values.extend(ConductorReference(collection, entry) for entry in entries[index])
     return values
 
 
@@ -352,9 +360,9 @@ def _ports_with_termination_indices(sim, ports):
     for port in ports:
         references = None if port.terminates is None else []
         for ref in port.terminates or ():
-            index = next((i for i, entry in enumerate(getattr(sim, ref.collection))
-                          if entry is ref.entry), None)
-            if index is not None:
+            index = next((i for i, entries in enumerate(_document_entries(sim, ref.collection))
+                          if any(entry is ref.entry for entry in entries)), None)
+            if index is not None and (ref.collection, index) not in references:
                 references.append((ref.collection, index))
         yield (dataclasses.replace(port, terminates=references)
                if dataclasses.is_dataclass(port) else port._replace(terminates=references))
@@ -996,7 +1004,7 @@ def _dump_material_library(sim: Any) -> dict[str, Any]:
     """
     referenced = {
         entry.material_name
-        for entry in sim._geometry
+        for entry in drawn_entries(sim)
         if isinstance(entry, _GeometryEntry)
     }
     out: dict[str, Any] = {}
@@ -1157,7 +1165,7 @@ def design_to_dict(sim: Any) -> dict[str, Any]:
         "materials": _dump_materials(sim),
         "material_library": _dump_material_library(sim),
         "geometry": _dump_list(
-            sim._geometry, _GEOMETRY_FIELDS, _GeometryEntry, what="_geometry"
+            drawn_entries(sim), _GEOMETRY_FIELDS, _GeometryEntry, what="_geometry"
         ),
         "thin_conductors": _dump_list(
             sim._thin_conductors,

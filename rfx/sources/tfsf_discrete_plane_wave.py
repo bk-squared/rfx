@@ -229,7 +229,7 @@ def init_plane_wave(nx, dx, dt, *, ny, nz, cpml_layers=0, tfsf_margin=3,
     if info["m"] == (1, 0, 0):
         source_p = bounds.x_lo - (AUX_N_MARGIN_1D - AUX_SRC_OFFSET_1D)
     elif info["m"] == (-1, 0, 0):
-        source_p = -(bounds.x_hi + AUX_N_MARGIN_1D - AUX_SRC_OFFSET_1D + 1)
+        source_p = -(bounds.x_hi + AUX_N_MARGIN_1D - AUX_SRC_OFFSET_1D)
     else:
         q1, sigma = launch_window_width(info["m"])
         source_p -= 4 * sigma

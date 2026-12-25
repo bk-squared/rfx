@@ -97,6 +97,7 @@ from rfx.api._spec import (  # noqa: E402
     MSLSMatrixResult,
     MixedSMatrixResult,
 )
+from rfx.geometry.composite import drawn_groups, geometry_entries  # noqa: E402
 from rfx.mesh_planner import MeshPlan, mesh_intelligence_report, plan_simulation_mesh  # noqa: E402,F401
 from rfx.auto_config import simulation_auto  # noqa: E402
 
@@ -572,11 +573,12 @@ class Simulation(
         exactly as :meth:`add_thin_conductor` would realize it. A PEC Box
         thinner than one local cell (but not zero) is refused at
         assembly; so is any PEC shape that rasterizes to zero cells.
-        There is no per-entry realization knob.
+        There is no per-entry realization knob. A PEC ``Via`` is its barrel,
+        a volume, and its pads, sheets: each takes one place in the geometry
+        list and is judged as the ``Box`` it is.
         """
         self._resolve_material(material)
-        self._geometry.append(_GeometryEntry(
-            shape=shape, material_name=material))
+        self._geometry.extend(geometry_entries(self, shape, material))
         return self
 
     __getstate__ = _simulation_state
@@ -2104,7 +2106,7 @@ class Simulation(
             f"  grid={grid},\n"
             f"  boundary={self._boundary!r},\n"
             f"  materials={len(self._materials)} custom + library,\n"
-            f"  geometry={len(self._geometry)} shapes,\n"
+            f"  geometry={len(drawn_groups(self))} shapes,\n"
             f"  ports={len(self._ports)},\n"
             f"  probes={len(self._probes)},\n"
             f"  dft_planes={len(self._dft_planes)},\n"

@@ -467,18 +467,27 @@ def test_conductor_message_names_declared_shape(kind, mode):
 
 @pytest.mark.parametrize("mode", ["2d_tez", "2d_tmz"])
 def test_via_keeps_on_node_pad_sheet(monkeypatch, mode):
+    """The pad is a sheet on the plane, as the same pad drawn alone, and fills no cell."""
     from rfx.geometry.via import Via
     shape = Via(center=(.015, .015), drill_radius=.002,
                 pad_radius=.005, layers=[(0., .002)])
-    sim = _scene(shape, mode)
-    sim._geometry.clear()
-    sim.add(shape, material="pec")
-    product = _prepared(monkeypatch, sim)
-    x, y = _coordinates(product.grid, .5)
-    expected = ((x[:, None] >= .010) & (x[:, None] < .020)
-                & (y[None, :] >= .010) & (y[None, :] < .020))
-    assert np.count_nonzero(expected) == 100
-    np.testing.assert_array_equal(np.asarray(product.pec_cells)[:, :, 0], expected)
+    products = []
+    for shapes in ([shape], [Box((.013, .013, 0.), (.017, .017, .002)),
+                             Box((.010, .010, 0.), (.020, .020, 0.))]):
+        sim = _scene(shape, mode, snap="declared")
+        sim._geometry.clear()
+        for item in shapes:
+            sim.add(item, material="pec")
+        products.append(_prepared(monkeypatch, sim))
+    via, drawn = products
+    x, y = _coordinates(via.grid, .5)
+    barrel = ((x[:, None] >= .013) & (x[:, None] < .017)
+              & (y[None, :] >= .013) & (y[None, :] < .017))
+    assert np.count_nonzero(barrel) == 16
+    np.testing.assert_array_equal(np.asarray(via.pec_cells)[:, :, 0], barrel)
+    for name in ("pec_cells", "pec_edges"):
+        for a, b in zip(jax.tree.leaves(getattr(via, name)), jax.tree.leaves(getattr(drawn, name)), strict=True):
+            np.testing.assert_array_equal(a, b)
 
 
 @pytest.mark.parametrize("mode", ["2d_tez", "2d_tmz"])

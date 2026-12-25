@@ -4,6 +4,7 @@ from typing import Any, Self, TYPE_CHECKING
 from collections.abc import Iterable
 
 import jax
+from rfx.geometry.composite import drawn_entry
 from rfx.geometry.csg import Shape
 
 from rfx.errors import RfxRefusal
@@ -38,7 +39,7 @@ class _WallLossMixin:
                 if np.ndim(value) or not np.isfinite(value) or value <= 0:
                     raise RfxRefusal(f"add_wall_loss requires {name} > 0 and finite")
         if shape is not None:
-            entries = [e for e in self._geometry if e.shape is shape]
+            entries = [e for e in self._geometry if drawn_entry(e).shape is shape]
             if not entries or any(e.material_name != "pec" for e in entries) or "pec" in self._materials:
                 raise RfxRefusal("add_wall_loss shape must be an already added PEC material shape, matched by identity")
         else:

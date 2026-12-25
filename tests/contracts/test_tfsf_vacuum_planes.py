@@ -142,6 +142,12 @@ def test_traced_x_cell_sizes_refused():
 ])
 def test_treated_edges_on_injection_planes(mesh, source, treatment, entry, placement):
     """An x-normal Box face in node 8's subpixel dual cell [7.5, 8.5] snaps to node 8, so the plain check already refuses it."""
+    if source == "methodB" and treatment == "boundary_conformal":
+        for treated in (False, True):
+            sim, kwargs = _treated_edge_scene(mesh, source, treatment, entry, placement, treated)
+            with pytest.raises(ValueError, match="methodB.*y_hi, y_lo.*would not reflect it"):
+                getattr(sim, entry)(n_steps=2, skip_preflight=True, **kwargs)
+        return
     pec_crossing = source != "closed_box" and treatment in ("kottke_pec", "conformal_pec")
     subpixel_crossing = (placement == "crossing" and mesh == "graded"
                          and treatment == "subpixel")

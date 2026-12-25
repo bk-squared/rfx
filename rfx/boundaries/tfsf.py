@@ -410,6 +410,8 @@ def refuse_injection_plane_operands(cfg, grid, materials, updates, localized):
     arrays, metadata = [], []
     for axis, (lo, hi) in bounds.items():
         for index, suffix in zip((lo - 1, lo, hi, hi + 1), ("lo-1", "lo", "hi", "hi+1")):
+            if getattr(cfg, "far_wall", "") == f"{axis}_{suffix[:2]}":
+                continue
             plane = f"{axis}={index}" if closed else f"{axis}_{suffix}"
             spatial_slice = [slice(a - 1, b + 2) for a, b in bounds.values()] if closed else [slice(None)] * 3
             spatial_slice["xyz".index(axis)] = slice(index, index + 1)

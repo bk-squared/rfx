@@ -1,5 +1,6 @@
 """Declared port terminations and exact contact diagnostics."""
 from rfx._internal._grid_metric import field_index
+from rfx.geometry.composite import drawn_entry
 from dataclasses import dataclass
 from numbers import Integral
 from types import SimpleNamespace
@@ -23,14 +24,21 @@ def conductor_entries(sim):
 
 
 def resolve_terminates(sim, value, *, port):
-    """Resolve explicit names at registration, identity before equality."""
+    """Resolve explicit names at registration, identity before equality.
+
+    A shape that is solved as its pieces names all of them.
+    """
     if value is None:
         return ()
     candidates = list(conductor_entries(sim))
     resolved = []
     for item in value if isinstance(value, (list, tuple)) else [value]:
         reference = None
-        if isinstance(item, ConductorReference):
+        pieces = [ref for ref, entry in candidates
+                  if drawn_entry(entry) is not entry and drawn_entry(entry).shape is item]
+        if pieces:
+            reference = pieces[0]
+        elif isinstance(item, ConductorReference):
             reference = next((ref for ref, entry in candidates
                               if ref.collection == item.collection and entry is item.entry), None)
         elif isinstance(item, Integral) and not isinstance(item, bool):
@@ -50,8 +58,9 @@ def resolve_terminates(sim, value, *, port):
                         break
         if reference is None:
             raise ValueError(f"{port}: unknown conductor in terminates={item!r}")
-        if not any(ref.entry is reference.entry for ref in resolved):
-            resolved.append(reference)
+        for named in pieces or [reference]:
+            if not any(ref.entry is named.entry for ref in resolved):
+                resolved.append(named)
     return tuple(resolved)
 
 

@@ -1,5 +1,7 @@
 """The scene-change tool: its rewrites, scenes that pass, and known defects it finds."""
 
+from types import SimpleNamespace
+
 import numpy as np
 import pytest
 
@@ -193,6 +195,39 @@ def test_a_scene_that_reads_nothing_is_no_evidence():
         compare(run_pair(sim, mirror("x"), n_steps=1))
 
 
+def canned(**results):
+    return SimpleNamespace(**{name: np.array(value) for name, value in results.items()})
+
+
+@pytest.mark.parametrize("first, second, name", [
+    pytest.param(canned(s_params=np.ones((2, 2, 1))), canned(s_params=np.ones((1, 1, 1))), "s_params",
+                 id="fewer ports"),
+    pytest.param(canned(time_series=[[1 + 1j, 1.]]), canned(time_series=[[1 - 1j, 1.]]), "record.e",
+                 id="complex record"),
+    pytest.param(canned(time_series=np.ones((1_000_000, 2))), canned(time_series=np.zeros((1_000_000, 2))),
+                 "record.e", id="long record lost"),
+    pytest.param(canned(time_series=np.ones((9, 2)), s_params=np.ones((2, 2, 1))),
+                 canned(time_series=np.ones((9, 2))), "s_params", id="one result missing"),
+    pytest.param({"a": [1.]}, {"a": [1.], "b": [10.]}, "b", id="one array more"),
+    pytest.param({"a": [1.], "preflight": [2.]}, {"a": [1.], "preflight": [50.]}, "preflight",
+                 id="array named preflight"),
+])
+def test_different_results_do_not_pass(first, second, name):
+    sim = Simulation(freq_max=15e9, domain=(.006,) * 3, dx=1e-3, boundary="pec")
+    for x in (.002, .004):
+        sim.add_port((x, .003, .003), "ez", impedance=50., waveform=PULSE)
+        sim.add_probe((x, .002, .003), "ez")
+
+    def pair(*results):
+        left = iter(results)
+        return run_pair(sim, mirror("y"), run=lambda _: next(left))
+
+    assert_same(pair(first, first))
+    assert compare(pair(first, second))[name] >= 1
+    with pytest.raises(AssertionError, match=rf"changes {name} by"):
+        assert_same(pair(first, second))
+
+
 @pytest.mark.parametrize("faces", FACES)
 @pytest.mark.parametrize("change", named([turn("yzx"), turn("yxz"), mirror("x"), mirror("z")]))
 def test_a_box_scene_reads_the_same(faces, change):
@@ -219,17 +254,18 @@ def test_planes_flux_and_far_field_map_back(change):
     assert {"record.e", "record.h", "plane.e", "plane.h", "flux.out", "far_field"} <= set(found)
 
 
-@pytest.mark.parametrize("change", named([turn("xzy"), mirror("y")]))
+@pytest.mark.parametrize("change", named([turn("xzy"), mirror("y"), mirror("x")]))
 def test_the_cross_section_maps_back(change):
     sim = Simulation(freq_max=15e9, domain=(.018,) * 3, dx=1e-3, cpml_layers=6, boundary="cpml")
     sim.add_material("block", eps_r=3.)
     sim.add(Box((.007, .006, .007), (.011, .010, .012)), material="block")
     sim.add_tfsf_source(f0=8e9, bandwidth=.6, polarization="ez", direction="+x", margin=3, closed_box=True)
+    sim.add_probe((.006, .008, .009), "ez")
     sim.add_ntff_box((.001,) * 3, (.017,) * 3, freqs=FREQS)
-    assert "rcs" in assert_same(run_pair(sim, change, n_steps=300))
+    assert {"record.e", "rcs"} <= set(assert_same(run_pair(sim, change, n_steps=300)))
 
 
-@pytest.mark.parametrize("change", named([shift("y", 1), scale_drive(-3.)]))
+@pytest.mark.parametrize("change", named([shift("y", 1), scale_drive(-3.), mirror("x")]))
 def test_a_plane_wave_scene_reads_the_same(change):
     assert_same(run_pair(plane_wave_scene(), change, n_steps=300))
 
@@ -270,8 +306,6 @@ def test_a_port_towards_minus_x_reads_as_towards_plus_x():
     assert_same(run_pair(guide_scene(), mirror("x"), n_steps=300, compute_s_params=False))
 
 
-@pytest.mark.xfail(strict=True, raises=AssertionError,
-                   reason="#3825: a plane wave does not see a PEC wall at the far end of its own axis")
 def test_a_wall_at_the_far_end_reflects_a_plane_wave():
     assert_moved(run_pair(plane_wave_scene(slab=False), leaf("boundary.spec.x.hi"), n_steps=300),
                  "record.e", at_least=.1)

@@ -946,6 +946,7 @@ def classify_pec_entry(shape, coords: GridCoords, centres: GridCoords,
       volume; declare a sheet (a zero-thickness Box or add_thin_conductor)
       or resolve the thickness;
     * PolylineWire with ``0 < radius < half the smallest local cell``;
+    * a ``Via``, which ``Simulation.add`` splits into its pieces;
     * any shape whose centre-sampled volume is empty (concrete only).
 
     A traced wire radius or unavailable static local lattice metrics raises
@@ -954,6 +955,12 @@ def classify_pec_entry(shape, coords: GridCoords, centres: GridCoords,
     """
     from rfx.boundaries.pec import WireSpec, wire_path_edge_masks
     from rfx._internal._periodic import periodic_shape
+    from rfx.geometry.via import Via
+    if isinstance(shape, Via):
+        raise RfxRefusal(
+            f"PEC Via {name!r} reached the mesh in one piece: its barrel is a volume and its "
+            "pads are sheets. Add it with Simulation.add() after its metal is registered, or "
+            "add the shapes of via.to_shapes() one by one.")
     pts = getattr(shape, "points", None)
     radius = getattr(shape, "radius", None)
     if isinstance(shape, Sphere) and is_tracer(radius):

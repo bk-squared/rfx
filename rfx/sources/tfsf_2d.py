@@ -115,6 +115,7 @@ class TFSF2DConfig(NamedTuple):
     mode: str
     magnetic_lo: CPMLParams
     magnetic_hi: CPMLParams
+    far_wall: str = ""
 
 
 
@@ -138,6 +139,7 @@ def init_tfsf_2d(
     aux_cpml_order: int | None = None,
     aux_cpml_kappa_max: float | None = None,
     aux_cpml_r_asymptotic: float | None = None,
+    far_wall: str = "",
 ) -> tuple[TFSF2DConfig, TFSF2DState]:
     """Initialize 2D auxiliary grid for oblique-incidence TFSF.
 
@@ -156,7 +158,7 @@ def init_tfsf_2d(
 
     A positive incidence angle tilts the injected energy flow toward the positive transverse axis for ``direction="+x"`` and toward the negative one for ``"-x"``.
     """
-    from rfx.sources.tfsf import pulse_timing, resolve_waveform
+    from rfx.sources.tfsf import pulse_timing, resolve_waveform, slab_bounds
     resolve_waveform(waveform, theta_deg, "bloch")
     if waveform != "modulated_gaussian":
         raise ValueError('Bloch requires waveform="modulated_gaussian"')
@@ -173,15 +175,7 @@ def init_tfsf_2d(
         mode = "TEz"
 
 
-    offset = cpml_layers + tfsf_margin
-    x_lo = offset
-    x_hi = nx - offset - 1
-
-    if x_lo <= 0 or x_hi >= nx - 1 or x_lo >= x_hi:
-        raise ValueError(
-            "TFSF margin/cpml_layers too large for the grid: "
-            f"nx={nx}, cpml_layers={cpml_layers}, tfsf_margin={tfsf_margin}"
-        )
+    x_lo, x_hi = slab_bounds(nx, cpml_layers + tfsf_margin, far_wall)
 
     if mode == "TMz":
         n2y = ny
@@ -204,7 +198,7 @@ def init_tfsf_2d(
     if direction == "+x":
         src_x = n_cpml_2d + AUX_SRC_OFFSET
     else:
-        src_x = n2x - n_cpml_2d - AUX_SRC_OFFSET - 1
+        src_x = n2x - n_cpml_2d - AUX_SRC_OFFSET - 2
 
     profile_options: dict[str, Any] = dict(
         order=AUX_CPML_ORDER if aux_cpml_order is None else int(aux_cpml_order),
@@ -266,6 +260,7 @@ def init_tfsf_2d(
         mode=mode,
         magnetic_lo=magnetic_lo,
         magnetic_hi=magnetic_hi,
+        far_wall=far_wall,
     )
 
     state = TFSF2DState(
@@ -444,10 +439,12 @@ def apply_tfsf_2d_e(state, cfg: TFSF2DConfig, tfsf_st: TFSF2DState,
         h_hi_3d = jnp.broadcast_to(h_inc_hi[:, None], (ny_3d, nz_3d))
 
     e_field = e_ref
-    e_field = e_field.at[cfg.x_lo, :, :].add(
-        (-cfg.curl_sign * coeff * h_lo_3d).astype(e_ref.dtype))
-    e_field = e_field.at[cfg.x_hi + 1, :, :].add(
-        (cfg.curl_sign * coeff * h_hi_3d).astype(e_ref.dtype))
+    if cfg.far_wall != "x_lo":
+        e_field = e_field.at[cfg.x_lo, :, :].add(
+            (-cfg.curl_sign * coeff * h_lo_3d).astype(e_ref.dtype))
+    if cfg.far_wall != "x_hi":
+        e_field = e_field.at[cfg.x_hi + 1, :, :].add(
+            (cfg.curl_sign * coeff * h_hi_3d).astype(e_ref.dtype))
 
     return state._replace(**{cfg.electric_component: e_field})
 
@@ -484,10 +481,12 @@ def apply_tfsf_2d_h(state, cfg: TFSF2DConfig, tfsf_st: TFSF2DState,
         e_hi_3d = jnp.broadcast_to(e_inc_hi[:, None], (ny_3d, nz_3d))
 
     h_field = h_ref
-    h_field = h_field.at[cfg.x_lo - 1, :, :].add(
-        (-cfg.curl_sign * coeff * e_lo_3d).astype(h_ref.dtype))
-    h_field = h_field.at[cfg.x_hi, :, :].add(
-        (cfg.curl_sign * coeff * e_hi_3d).astype(h_ref.dtype))
+    if cfg.far_wall != "x_lo":
+        h_field = h_field.at[cfg.x_lo - 1, :, :].add(
+            (-cfg.curl_sign * coeff * e_lo_3d).astype(h_ref.dtype))
+    if cfg.far_wall != "x_hi":
+        h_field = h_field.at[cfg.x_hi, :, :].add(
+            (cfg.curl_sign * coeff * e_hi_3d).astype(h_ref.dtype))
 
     return state._replace(**{cfg.magnetic_component: h_field})
 

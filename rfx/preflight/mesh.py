@@ -259,7 +259,8 @@ def _validate_mesh_quality(self) -> None:
             (dim / cell) if cell > 0 else float("inf")
             for dim, cell in zip(dims, cell_sizes)
         ]
-        is_thin_along_some_axis = min(cells_per_axis) < 3.0
+        one, three, five = (count * (1.0 - 1e-9) for count in (1.0, 3.0, 5.0))
+        is_thin_along_some_axis = min(cells_per_axis) < three
 
         for axis, (dim, cell) in enumerate(zip(dims, cell_sizes)):
             mat = self._resolve_material(mat_name)
@@ -283,7 +284,7 @@ def _validate_mesh_quality(self) -> None:
                     ),
                     stacklevel=3,
                 )
-            elif dim < cell * (1.0 - 1e-9):
+            elif dim < cell * one:
                 cells_count = dim / cell
                 hint = (
                     " A PEC shape passed to sim.add() is a VOLUME "
@@ -314,7 +315,7 @@ def _validate_mesh_quality(self) -> None:
             else:
                 cells = dim / cell
                 if is_pec:
-                    if (3.0 <= cells < 5.0
+                    if (three <= cells < five
                             and not is_thin_along_some_axis):
                         _w.warn(
                             PreflightWarning(
