@@ -10,6 +10,10 @@ look right".
 
 This module is that witness for preflight.
 
+SNAPSHOT CHANGE, 2026-12-26 (#1373). ``conformal_fine_dx`` reports a TE10 cutoff of 6.552 GHz, was 6.512 GHz. The
+guide is 22.86 mm wide on 23 cells of 1 mm with conformal walls: the port now takes the cutoff of the free width (6.557
+GHz in closed form) instead of that of 23 whole cells, in the check as in the run. Only that number is regenerated.
+
 SNAPSHOT CHANGE, 2026-10-16 (#1786). Only ad_memory_sane's AD-memory
 numbers are regenerated: whole-grid tape now counts the real per-step scan
 carry (fields, CPML psi and other saved leaves), verified by compiled B1

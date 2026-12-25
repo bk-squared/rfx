@@ -140,10 +140,11 @@ def _far_field_quantities(sim):
         tilt = 1 + t * jnp.cos(jnp.asarray(theta, jnp.float32))[None, :, None]
         return rfx.directivity(far._replace(E_theta=far.E_theta * tilt, E_phi=far.E_phi * tilt))
 
+    minor_over_major = 10 ** (-np.asarray(rfx.axial_ratio_dB(plain)) / 20)
     return {"directivity": jax.jit(level)(0.), "reverse slope": jax.jacrev(level)(.1),
             "forward slope": jax.jacfwd(level)(.1), "gain": rfx.antenna_gain(plain),
-            "minor over major axis": 10 ** (-np.asarray(rfx.axial_ratio_dB(plain)) / 20),
-            "sense": rfx.polarization_sense(plain)}
+            "minor over major axis": minor_over_major,
+            "sense of a wave that is not linear": np.where(minor_over_major > .01, rfx.polarization_sense(plain), 0.)}
 
 
 @pytest.mark.parametrize("drive", DRIVES)

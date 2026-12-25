@@ -99,7 +99,7 @@ def capture(mesh='uniform', entry='run', *, old=False, move_old=False, edit=None
                 name, factory = legacy_factory(module, move_old)
                 stack.enter_context(patch.object(module, name, factory))
         if disable_d3:
-            stack.enter_context(patch.object(compiler, 'check_waveguide_owner', lambda *a: None))
+            stack.enter_context(patch.object(compiler, 'check_waveguide_owner', lambda *a, **k: None))
         if move_compiler:
             stack.enter_context(patch.object(compiler, 'waveguide_owner', moved_owner))
         sim = scene(mesh, battery)

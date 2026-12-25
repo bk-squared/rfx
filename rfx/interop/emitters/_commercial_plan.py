@@ -3,6 +3,8 @@
 ``plan_document(document, tool)`` applies the refusals the CST and HFSS
 emitters share and records, item by item, what it approximates and what rfx
 carries that the tool does not (its grid, absorber depth, solver controls).
+An entry of the document that nothing here reads is refused by its path
+(``rfx.interop._read_ledger``).
 
 Shape ownership follows rfx's painting order (``rfx.model.materials``):
 non-PEC shapes paint in declaration order, a later one overwriting an earlier
@@ -21,6 +23,7 @@ import math
 from dataclasses import dataclass
 from typing import Any
 
+from rfx.interop._read_ledger import ReadLedger
 from rfx.interop.emitters._commercial import (
     AXES,
     PEC_SIGMA_THRESHOLD,
@@ -47,6 +50,10 @@ from rfx.interop.emitters._commercial import (
 from rfx.interop.emitters._commercial_ports import plan_ports
 
 _ABSORBING = ("cpml", "upml")
+_RESTATED = {
+    "boundary.legacy.boundary": "boundary.spec names the kind of every face",
+    "non_portable": "remarks derived from the other sections, and the plan repeats them",
+}
 
 
 @dataclass(frozen=True)
@@ -623,7 +630,9 @@ def _clearance(domain, solids, sheets) -> dict[str, float]:
 def plan_document(document: Any, tool: str) -> CommercialPlan:
     """Read *document* into the tool-neutral plan, refusing in *tool*'s name."""
     rd = Reader(tool)
-    doc = rd.mapping(document, "document")
+    ledger = ReadLedger(rd.mapping(document, "document"), target=f"{tool} emitter", restated=_RESTATED,
+                        not_carried={})
+    doc = ledger.document
     notes = Notes()
     schema = rd.text(doc, "schema", "document")
     if schema != SCHEMA:
@@ -663,8 +672,9 @@ def plan_document(document: Any, tool: str) -> CommercialPlan:
             f"refinement = {refinement!r}: rfx's subgrid; the tool refines its own mesh"
         )
     non_portable = tuple(rd.listing(rd.get(doc, "non_portable", "document"), "non_portable"))
+    notes.not_carried.extend(ledger.close())
     return CommercialPlan(
-        tool=tool, schema=schema, rfx_version=rfx_version, document_sha256=document_sha256(doc),
+        tool=tool, schema=schema, rfx_version=rfx_version, document_sha256=document_sha256(document),
         domain=domain, faces=faces, materials=materials, solids=solids, sheets=tuple(sheets),
         ports=ports, farfield=farfield, band_hz=band, clearance=_clearance(domain, solids, sheets),
         solver=solver, approximations=tuple(notes.approx), not_carried=tuple(notes.not_carried),

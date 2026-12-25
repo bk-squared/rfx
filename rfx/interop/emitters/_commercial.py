@@ -207,6 +207,8 @@ class Reader:
 
     def array(self, value: Any, what: str) -> tuple[float, ...]:
         payload = self.mapping(value, what)
+        for storage in ("container", "dtype"):
+            payload.get(storage)
         values = self.listing(self.get(payload, "values", what), f"{what}.values")
         return tuple(self.finite(v, f"{what}.values") for v in values)
 

@@ -69,13 +69,18 @@ _COMPONENT_AXIS = {"ex": 0, "ey": 1, "ez": 2}
 _DIRECTION = {"+x": (1, 0), "-x": (-1, 0), "+y": (1, 1), "-y": (-1, 1), "+z": (1, 2), "-z": (-1, 2)}
 
 
-def waveform_band(rd: Reader, payload: Any, what: str) -> tuple[float, float] | None:
+def waveform_band(rd: Reader, payload: Any, what: str, notes: Notes) -> tuple[float, float] | None:
     """Gaussian band f0 -/+ bandwidth*f0 in Hz, the low end at least 0.02*f0; None for a CW source."""
     if payload is None:
         return None
     wf = rd.mapping(payload, what)
     kind = rd.text(wf, "kind", what)
     params = rd.mapping(rd.get(wf, "params", what), f"{what}.params")
+    pulse = ", ".join(f"{key}={params[key]!r}" for key in params if key not in ("f0", "bandwidth"))
+    notes.not_carried.append(
+        f"{what}: {pulse} scale and shape rfx's own {kind}; the tool drives the port with its own signal. "
+        "S does not depend on it, a field or a far field scales with it"
+    )
     if kind == "cw_source":
         return None
     if kind not in ("gaussian_pulse", "modulated_gaussian"):
@@ -524,8 +529,11 @@ def _lumped(rd: Reader, raw: Any, k: int, number: int, mesh: Mesh, domain, faces
     direction = rd.get(entry, "direction", what)
     shift = rd.get(entry, "reference_plane_cells", what)
     terminates = rd.get(entry, "terminates", what)
-    rd.flag(entry, "allow_in_absorber", what)
-    band = waveform_band(rd, rd.get(entry, "waveform", what), f"{what}.waveform")
+    if rd.flag(entry, "allow_in_absorber", what):
+        notes.not_carried.append(
+            f"{what}.allow_in_absorber = True: a permission rfx asks for; the tool holds the port where it was declared"
+        )
+    band = waveform_band(rd, rd.get(entry, "waveform", what), f"{what}.waveform", notes)
     if component not in _COMPONENT_AXIS:
         raise rd.refuse(f"{what}.component {component!r}", "expected 'ex', 'ey' or 'ez'")
     if radius is not None:
@@ -639,7 +647,7 @@ def _msl(rd: Reader, raw: Any, k: int, number: int, mesh: Mesh, domain, faces, s
         rd.integer(entry, key, what)
     eps_sub = rd.get(entry, "eps_r_sub", what)
     terminates = rd.get(entry, "terminates", what)
-    band = waveform_band(rd, rd.get(entry, "waveform", what), f"{what}.waveform")
+    band = waveform_band(rd, rd.get(entry, "waveform", what), f"{what}.waveform", notes)
     if direction not in ("+x", "-x", "+y", "-y"):
         raise rd.refuse(f"{what}.direction {direction!r}", "rfx's microstrip port runs along x or y")
     sign, p = _DIRECTION[direction]
@@ -722,9 +730,10 @@ def _waveguide(rd: Reader, raw: Any, k: int, number: int, mesh: Mesh, domain, fa
     waveform = rd.text(entry, "waveform", what)
     notes.not_carried.append(
         f"{what}: amplitude={amplitude!r}, probe_offset={probe_offset!r}, "
-        f"waveform={waveform!r}, f0={f0!r}, bandwidth={bandwidth!r} are rfx's "
-        "source scaling, probe ladder and source pulse; S does not depend on the "
-        "amplitude, and the tool sets its own excitation"
+        f"ref_offset={ref_offset!r}, waveform={waveform!r}, f0={f0!r}, bandwidth={bandwidth!r} are rfx's "
+        "source scaling, measuring planes and source pulse; S does not depend on the "
+        "amplitude, the tool sets its own excitation, and ref_offset moves the "
+        "reported plane only with calibration_preset='measured'"
     )
     if direction not in _DIRECTION:
         raise rd.refuse(f"{what}.direction {direction!r}", "expected one of +x, -x, +y, -y, +z, -z")

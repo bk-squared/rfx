@@ -438,7 +438,7 @@ def test_s2b_r5_sweep_member_witnesses(fallback):
         warnings.simplefilter("ignore")
         sweep = vmap_material_sweep(sim, "slab.eps_r", values, **(
             {"n_steps": 800} if fallback == "spectral" else
-            {"num_periods": 2} if fallback else {"n_steps": 400}))
+            {"n_steps": 105} if fallback else {"n_steps": 400}))
         members = []
         for value in values:
             member = copy.deepcopy(sim)
