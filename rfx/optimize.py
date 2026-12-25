@@ -564,8 +564,7 @@ def optimize(
         from rfx.model.wall_loss import refuse_wall_loss
         refuse_wall_loss(sim, "optimize() design")
         _refuse_f0(sim._thin_conductors, "optimize() design")
-        _opt_sheets: list = []
-        _opt_wires: list = []
+        _opt_sheets, _opt_wires = [], []
         base_materials, _, _, base_pec_mask, _, _, _ = sim._assemble_materials(
             grid, pec_sheets=_opt_sheets, pec_wires=_opt_wires)
         _n_steps_auto = uniform_steps_for_periods(grid, sim._stencil_order, num_periods)

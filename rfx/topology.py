@@ -553,7 +553,7 @@ def topology_optimize(
     state = opt.init(init_logit, bounds=None)
 
     logit = init_logit
-    history = []
+    history: list[float] = []
     beta_history: list[float] = []
 
     n_steps = uniform_steps_for_periods(grid, sim._stencil_order, 20.0)

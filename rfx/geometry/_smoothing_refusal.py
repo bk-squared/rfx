@@ -85,7 +85,7 @@ def _refuse_magnetic_cuts(sim, grid):
     from rfx.geometry.csg import _grid_coords
     from rfx.model.materials import assembled_as_pec
 
-    hosts = []
+    hosts: list = []
     nodes = None
     for entry in section_entries(sim, grid):
         if assembled_as_pec(sim, entry):

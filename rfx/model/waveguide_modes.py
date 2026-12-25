@@ -995,7 +995,8 @@ def ports_on_cut_rows(ports, conformal_weights):
     if any(isinstance(p, list) for p in ports):
         return [ports_on_cut_rows(p, conformal_weights) if isinstance(p, list)
                 else ports_on_cut_rows([p], conformal_weights)[0] for p in ports]
-    apertures, seen = {}, Counter()
+    apertures: dict = {}
+    seen: Counter = Counter()
     for number, cfg in enumerate(ports):
         key = (cfg.normal_axis, cfg.x_index, cfg.u_lo, cfg.u_hi, cfg.v_lo, cfg.v_hi, cfg.direction)
         mode = (*key, cfg.mode_type, tuple(cfg.mode_indices))

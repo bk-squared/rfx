@@ -66,7 +66,9 @@ class _Block:
         span = range(-reach, reach + 1)
         self.limit = 8. if plane else 12.
         self.cells = np.array([c for c in product(span, repeat=3) if not (plane and c[2])])
-        faces, edges, face_share, edge_share = {}, {}, [], []
+        faces: dict = {}
+        edges: dict = {}
+        face_share, edge_share = [], []
         for cell in self.cells:
             sides = [(n, tuple(cell + s * unit[n])) for n in normals for s in ((0,) if plane else (0, 1))]
             rims = [(a, tuple(cell + i * unit[u] + j * unit[v])) for a in axes

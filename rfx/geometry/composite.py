@@ -69,7 +69,7 @@ def rebuild_pieces(sim: Simulation) -> None:
     The ports that end on it end on its new entries.
     """
     entries: list = []
-    moved = {}
+    moved: dict = {}
     for group in drawn_groups(sim):
         drawn = drawn_entry(group[0])
         again = geometry_entries(sim, drawn.shape, drawn.material_name)

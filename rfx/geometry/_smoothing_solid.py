@@ -29,6 +29,7 @@ def _number(value):
 
 def _plain(shape):
     """The shape with every concrete coordinate a Python number; the shape itself where they already are."""
+    old: dict[str, Any]
     if type(shape) is Box:
         old = dict(corner_lo=shape.corner_lo, corner_hi=shape.corner_hi)
     elif type(shape) is Sphere:
@@ -152,7 +153,7 @@ def _mirrored(grid, pairs, wall):
     from rfx.geometry.smoothing import _normal_tie
     tie = _normal_tie(grid)
     out = Bodies()
-    images = set()
+    images: set = set()
     for index, (shape, eps) in enumerate(pairs):
         bodies = [shape]
         if type(shape) in (Box, Cylinder, Sphere):
@@ -371,7 +372,7 @@ def _overlap(grid, lattice, axis, line, ends, low, high):
     """The length of an interval, periodic images included, inside each support that lies in the domain."""
     nodes = lattice.lines[0][axis]
     left, right = line - ends[0], line + ends[1]
-    periods = (0.,)
+    periods: tuple[float, ...] = (0.,)
     if "xyz"[axis] in getattr(grid, "periodic_axes", ""):
         periods = tuple(k * float(grid.domain[axis]) for k in (-2, -1, 0, 1, 2))
     else:
