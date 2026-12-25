@@ -15,11 +15,30 @@ openEMS is the first target because it is the only one whose generated script
 can also be executed in this environment (``/usr/bin/openEMS``, v0.0.35), so
 emitter output can be checked rather than reviewed.
 
-Status: **provisional**.  See ``openems.py`` for the supported/refused fence.
+``cst.py`` emits a CST Studio Suite 2026.0 Python script (VBA history blocks,
+time-domain solver) and ``hfss.py`` a PyAEDT 1.4.0 script for HFSS driven
+modal; both read the document through ``_commercial_plan.py`` (its ports
+through ``_commercial_ports.py``, on the shared records of ``_commercial.py``)
+and list in the script's header what the tool computes differently.
+
+Status: **provisional**.  See ``openems.py``, ``cst.py`` and ``hfss.py`` for
+each supported/refused fence.
 """
 
 from __future__ import annotations
 
+from rfx.interop.emitters.cst import (
+    CST_EMITTER_VERSION,
+    CSTPlan,
+    emit_cst_script,
+    plan_cst_projection,
+)
+from rfx.interop.emitters.hfss import (
+    HFSS_EMITTER_VERSION,
+    HFSSPlan,
+    emit_hfss_script,
+    plan_hfss_projection,
+)
 from rfx.interop.emitters.openems import (
     emit_openems_script,
     OPENEMS_EMITTER_VERSION,
@@ -28,8 +47,16 @@ from rfx.interop.emitters.openems import (
 )
 
 __all__ = [
+    "CST_EMITTER_VERSION",
+    "CSTPlan",
+    "emit_cst_script",
+    "emit_hfss_script",
     "emit_openems_script",
+    "HFSS_EMITTER_VERSION",
+    "HFSSPlan",
     "OPENEMS_EMITTER_VERSION",
     "OpenEMSPlan",
+    "plan_cst_projection",
+    "plan_hfss_projection",
     "plan_openems_projection",
 ]
