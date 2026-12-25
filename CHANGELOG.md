@@ -6,7 +6,7 @@ SemVer — **BREAKING** entries are flagged in upper-case.
 
 ## [Unreleased]
 
-## [2.3.1] - 2026-12-26
+## [2.3.1] - 2026-12-25
 
 ### Changed — the documentation is shorter: one Quick Start, one patch antenna page (#3742)
 
