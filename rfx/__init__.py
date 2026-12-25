@@ -109,9 +109,11 @@ from rfx.measurement.farfield import (
 )
 from rfx.current_moments import current_moment_far_field
 from rfx.measurement.port_power import port_power
+from rfx.measurement.sheet_current import sheet_current
 from rfx.measurement.rcs import compute_rcs
 from rfx.rcs import compute_rcs_jax, RCSResult, ScatteringResponse
 from rfx.measurement.scattering import scattering_response
+from rfx.measurement.slab import SlabCoefficients, slab_coefficients
 from rfx.antenna import (
     antenna_gain, antenna_gain_dB, antenna_efficiency,
     half_power_beamwidth, front_to_back_ratio,
@@ -287,7 +289,7 @@ __all__ = [
     "NTFFBox", "NTFFData", "FarFieldResult", "make_ntff_box",
     "compute_far_field", "compute_far_field_jax", "radiation_pattern", "directivity",
     "axial_ratio", "axial_ratio_dB", "polarization_tilt", "polarization_sense",
-    "antenna_gain", "antenna_gain_dB", "antenna_efficiency", "port_power",
+    "antenna_gain", "antenna_gain_dB", "antenna_efficiency", "port_power", "sheet_current",
     "half_power_beamwidth", "front_to_back_ratio",
     "antenna_bandwidth", "BandwidthResult", "plot_antenna_summary",
     "DesignRegion", "OptimizeResult", "optimize",
@@ -305,6 +307,7 @@ __all__ = [
     "summarize_batch_manifest",
     "wire_port_voltage", "wire_port_current",
     "FluxMonitor", "flux_spectrum", "subtract_flux_monitors",
+    "SlabCoefficients", "slab_coefficients",
     "matrix_pencil", "matrix_pencil_from_probe", "MatrixPencilMode",
     "WaveguideMode", "solve_waveguide_modes",
     "LumpedRLCSpec",

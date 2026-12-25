@@ -873,8 +873,14 @@ def core_step_invariants(ctx: _StepContext, *, measurement=None, dtype=None,
         from rfx.materials.thin_conductor import (
             sheet_update_coeffs as _sheet_update_coeffs,
         )
-        _sheet_coeffs = _sheet_update_coeffs(
-            ctx.sheet_impedance.sigma_sheet, materials, ctx.dt)
+        sigma = ctx.sheet_impedance.sigma_sheet
+        if isinstance(sigma, tuple) and getattr(ctx.grid, "is_2d", False):
+            from rfx.measurement.decay import field_axes
+            electric, _ = field_axes(ctx.grid)
+            sigma = tuple(s if c in electric else None for c, s in enumerate(sigma))
+        _sheet_coeffs = _sheet_update_coeffs(sigma, materials, ctx.dt)
+        from rfx.stepping.conductors import sheet_step_masks
+        ctx = replace(ctx, sheet_impedance=sheet_step_masks(ctx.sheet_impedance))
     from rfx.stepping.absorber import cpml_context
     ctx, e_loss = cpml_context(ctx)
     from rfx.boundaries.pmc import high_face_row_factors, magnetic_update_factors

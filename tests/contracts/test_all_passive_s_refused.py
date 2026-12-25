@@ -63,7 +63,7 @@ def test_explicit_main_record_refuses(mesh, entry, wire, illumination, monkeypat
     monkeypatch.setattr(jax.lax, "scan", _before_step)
     monkeypatch.setattr(jax.lax, "while_loop", _before_step)
     sim = _scene(mesh, wire=wire, illumination=illumination,
-                 single=entry == "run")
+                 single=entry == "run" or mesh == "graded")
     requests = ([{"port_s11_freqs": BINS}] if entry == "forward" else
                 [{"compute_s_params": True}, {"s_param_freqs": BINS}])
     for request in requests:
@@ -99,6 +99,10 @@ def test_all_passive_drive_scan_forms_every_column(mesh, wire):
     assert not any("needs a driven port" in str(w.message) for w in caught)
     pairs = result.wire_port_sparams if wire else result.lumped_port_sparams
     assert len(pairs) == 2
+    if mesh == "graded":
+        forward = _scene(mesh, wire=wire, illumination="none").forward(
+            n_steps=64, skip_preflight=True, port_s11_freqs=BINS)
+        np.testing.assert_array_equal(forward.s_params, result.s_params)
 
 
 def test_graded_all_passive_wire_default_scans_without_refusal():
@@ -186,7 +190,7 @@ def test_graded_multi_device_default_and_explicit(wire, monkeypatch):
         result = _scene("graded", wire=wire).run(
             n_steps=64, skip_preflight=True, devices=devices)
     assert result.s_params is None and result.sparam_time_records
-    assert sum("A passive port's S column needs a drive of its own" in str(w.message)
+    assert sum("do not support plain sources" in str(w.message)
                for w in caught) == int(wire)
     assert not any("Lumped/wire S needs a driven port" in str(w.message) for w in caught)
     monkeypatch.setattr(jax.lax, "scan", _before_step)
@@ -194,9 +198,8 @@ def test_graded_multi_device_default_and_explicit(wire, monkeypatch):
     for entry in ("run", "forward"):
         request = (dict(compute_s_params=True, devices=devices) if entry == "run"
                    else dict(port_s11_freqs=BINS, distributed=True, devices=devices))
-        error, message = ((NotImplementedError, "A passive port's S column needs a drive")
-                          if entry == "run" else (ValueError, REFUSAL))
-        with pytest.raises(error, match=message):
+        from rfx.errors import RfxUnsupported
+        with pytest.raises(RfxUnsupported, match="do not support plain sources"):
             getattr(_scene("graded", wire=wire), entry)(
                 n_steps=64, skip_preflight=True, **request)
 
@@ -241,7 +244,12 @@ def test_driven_and_passive_output_matches_main(mesh):
     result = sim.forward(n_steps=150, skip_preflight=True, port_s11_freqs=run.freqs)
     actual = np.asarray(result.s_params)
     assert actual.dtype == np.complex64
-    assert np.isfinite(actual[:, 0]).all() and np.isnan(actual[:, 1]).all()
+    assert np.isfinite(actual[:, 0]).all()
+    if mesh == "graded":
+        assert np.isfinite(actual).all()
+        np.testing.assert_allclose(actual, run.s_params, rtol=0, atol=1e-4 * np.max(np.abs(run.s_params)))
+    else:
+        assert np.isnan(actual[:, 1]).all()
     main = MAIN_DRIVEN_COLUMN[mesh]
     expected = np.asarray(main["col0_re"]) + 1j * np.asarray(main["col0_im"])
     scale = np.max(np.abs(expected))

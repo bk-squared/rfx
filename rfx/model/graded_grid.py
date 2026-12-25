@@ -341,6 +341,12 @@ class NonUniformGrid(NamedTuple):
         if side not in ("lo", "hi"):
             raise ValueError(f"side must be 'lo' or 'hi', got {side!r}")
         d = self.cells(axis)
+        if is_tracer(d):
+            from rfx.model.graded_admission import nominal_cells, traced_cell_mask
+            window = traced_cell_mask(self, axis)
+            end = 0 if side == "lo" else -1
+            if window is not None and not window[end]:
+                return float(nominal_cells(self, axis, padded=True)[end])
         entry = d[0] if side == "lo" else d[-1]
         return entry if is_tracer(d) else float(entry)
 
@@ -991,8 +997,9 @@ def _assert_traced_cells_match_nominal(profile, nominal, window, axis, *, dtype)
     traced_check("graded mesh", "fixed cells", _check, jnp.any(bad), first, realized[first], nominal_store[first])
 
 
-def _assert_traced_window_total(profile, nominal, window, axis, *, combined=False):
-    """Keep downstream waveguide planes fixed, within the declared D2 bound.
+def _assert_traced_window_total(profile, nominal, window, axis, *, combined=False,
+                                feature="waveguide ports"):
+    """Keep downstream port planes fixed, within the declared D2 bound.
 
     This checks realized values, not tangent directions. Only tangents that
     preserve each window's total (or the combined total for a transverse
@@ -1011,11 +1018,11 @@ def _assert_traced_window_total(profile, nominal, window, axis, *, combined=Fals
         def check(total, target=expected, bound=tolerance):
             if not abs(float(total) - float(target)) <= float(bound):
                 raise ValueError(
-                    f"waveguide ports: nominal_profiles= {axis!r} traced window "
+                    f"{feature}: nominal_profiles= {axis!r} traced window "
                     f"total changed: realized {float(total)!r} m, nominal "
                     f"{float(target)!r} m, tolerance {float(bound)!r} m.")
 
-        traced_check("waveguide ports", "fixed window total", check, realized)
+        traced_check(feature, "fixed window total", check, realized)
 
 
 def _assert_traced_index_matches_realized(

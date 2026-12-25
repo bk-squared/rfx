@@ -1,5 +1,7 @@
 """Per-step conformal PEC and resistive-sheet electric-field operators."""
 
+from dataclasses import replace
+
 import jax.numpy as jnp
 
 
@@ -31,6 +33,11 @@ def apply_conformal_pec(state, pec_mask_ex, pec_mask_ey, pec_mask_ez):
     )
 
 
+def sheet_step_masks(ctx):
+    """Keep only edge ownership after forming the two coefficients per tangent."""
+    return replace(ctx, sigma_sheet=None, footprint=None)
+
+
 def apply_sheet_impedance_e(state, e_prev, curls, ctx, coeffs):
     """Apply the node-thin resistive-sheet E update at tangential edges.
 
@@ -57,20 +64,17 @@ def apply_sheet_impedance_e(state, e_prev, curls, ctx, coeffs):
     coeffs : (A, B) from :func:`sheet_update_coeffs`.
     """
     a, b = coeffs
-    end = getattr(coeffs, "end", None)
-    _fdtype = state.ex.dtype
-    _cdtype = jnp.promote_types(_fdtype, jnp.float32)
+    components = isinstance(a, tuple) or a.ndim == 4
+    dtype = jnp.promote_types(state.ex.dtype, jnp.float32)
 
-    def _component(c, mask, end_mask, field):
-        ac, bc = (a[c], b[c]) if getattr(ctx, "component_sigma", False) else (a, b)
-        new = ac * e_prev[c].astype(_cdtype) + bc * curls[c]
-        if end is not None and end_mask is not None:
-            ae, be = (end[0][c], end[1][c]) if getattr(ctx, "component_sigma", False) else end
-            new = jnp.where(
-                end_mask, ae * e_prev[c].astype(_cdtype) + be * curls[c], new)
-        return jnp.where(mask, new.astype(_fdtype), field)
+    def _component(c, mask, field):
+        ac, bc = (a[c], b[c]) if components else (a, b)
+        if ac is None:
+            return field
+        new = ac * e_prev[c].astype(dtype) + bc * curls[c]
+        return jnp.where(mask, new.astype(field.dtype), field)
 
-    ex = _component(0, ctx.mask_ex, getattr(ctx, "end_ex", None), state.ex)
-    ey = _component(1, ctx.mask_ey, getattr(ctx, "end_ey", None), state.ey)
-    ez = _component(2, ctx.mask_ez, getattr(ctx, "end_ez", None), state.ez)
+    ex = _component(0, ctx.mask_ex, state.ex)
+    ey = _component(1, ctx.mask_ey, state.ey)
+    ez = _component(2, ctx.mask_ez, state.ez)
     return state._replace(ex=ex, ey=ey, ez=ez)

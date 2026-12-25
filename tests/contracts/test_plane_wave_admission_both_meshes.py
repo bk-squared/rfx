@@ -5,6 +5,7 @@ import numpy as np
 import pytest
 
 from rfx import Box, Simulation
+from rfx.boundaries.spec import BoundarySpec
 
 
 UNIFORM_REMEDY = (
@@ -12,9 +13,8 @@ UNIFORM_REMEDY = (
     "or use closed_box=True for a finite scatterer."
 )
 GRADED_REMEDY = (
-    "; on the graded mesh a finite scatterer or an array under a "
-    "plane wave is not available: run it on the uniform mesh (closed_box=True, "
-    "or y='periodic')"
+    "; declare boundary with y='periodic' and z='periodic' to solve an array, "
+    "or use closed_box=True on the uniform mesh for a finite scatterer."
 )
 
 
@@ -23,10 +23,11 @@ def refusal(feature, graded):
             + (GRADED_REMEDY if graded else UNIFORM_REMEDY))
 
 
-def scene(graded, *, finite):
+def scene(graded, *, finite, array=False):
     mesh = {"dz_profile": np.full(16, .001)} if graded else {}
+    sides = BoundarySpec(x="cpml", y="periodic", z="periodic") if array else "cpml"
     sim = Simulation(freq_max=15e9, domain=(.024, .016, .016), dx=.001,
-                     boundary="cpml", cpml_layers=6, **mesh)
+                     boundary=sides, cpml_layers=6, snap="declared" if array else "strict", **mesh)
     sim.add_material("dielectric", eps_r=4)
     corners = ((.009, .005, .005), (.015, .011, .011)) if finite else (
         (.013, 0., 0.), (.016, .016, .016))
@@ -95,3 +96,18 @@ def test_full_span_slab_equal_fields(entry):
         relative = np.max(np.abs(graded[:, probe] - uniform[:, probe])) / peak
         print(f"{entry} probe{probe}: max|graded-uniform|/max|uniform|={relative:.9g}", file=sys.stderr)
         assert relative <= 2e-6
+
+
+@pytest.mark.parametrize("entry", ["run", "forward"])
+def test_periodic_array_equal_fields(entry):
+    """An array of metal strips and dielectric cubes, one per period, gives the same record on both meshes."""
+    records = []
+    for graded in (False, True):
+        sim = scene(graded, finite=True, array=True)
+        sim.add(Box((.009, .012, .002), (.009, .014, .014)), material="pec")
+        records.append(np.asarray(getattr(sim, entry)(n_steps=600, skip_preflight=True).time_series))
+    alone = np.asarray(getattr(scene(True, finite=False, array=True), entry)(n_steps=600, skip_preflight=True).time_series)
+    uniform, graded = records
+    peak = np.max(np.abs(uniform), axis=0)
+    assert np.all(np.max(np.abs(graded - uniform), axis=0) <= 2e-6 * peak)
+    assert np.all(np.max(np.abs(alone - uniform), axis=0) > .05 * peak)

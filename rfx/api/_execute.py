@@ -1181,8 +1181,11 @@ class _ExecuteMixin:
         port_s11_freqs : array-like or None
             Frequencies (Hz) at which each port's voltage and current are
             accumulated inside the differentiable program, so that
-            ``ForwardResult.s_params`` holds the driven port's column of S for
-            lumped and wire ports, the differentiable counterpart of
+            on a graded mesh each lumped or wire port gets an isolated drive,
+            including passive ports. Without ringdown, the full matrix uses
+            wire ports first, then lumped ports, in declaration order within
+            each family. The main probes keep the declared excitations.
+            Uniform forward returns the driven column. Compare with
             ``run(compute_s_params=True)``. Needed by :func:`minimize_s11_at_freq_wave_decomp`.
             Supported on both meshes on one device and with ``distributed=True``
             on a graded mesh; on a uniform mesh with ``distributed=True``, S is
@@ -1322,7 +1325,7 @@ class _ExecuteMixin:
 
         admit_forward_entry(self, _call_args)
         if port_s11_freqs is not None or (ringdown is not None and ringdown.probe_freqs is None):
-            self._validate_forward_sparameter_request()
+            self._validate_forward_sparameter_request(isolated=ringdown is None)
         _line_stub_scope = _line_stub_admit(self, port_s11_freqs)
 
         conformal = bool(self._boundary_spec.conformal_faces())
@@ -1465,7 +1468,8 @@ class _ExecuteMixin:
             )
             _nu_fwd_call, _nu_grid = bind_solve_call(_solve_assembly, _nu_fwd_call)
             if ringdown is None:
-                result = _nu_fwd_call()
+                from rfx.runners._forward_matrix import solve_forward
+                result = solve_forward(self, _nu_fwd_call, lane=plan.lane)
             else:
                 from rfx.ringdown import RingdownForward, host_bins
                 result = RingdownForward(
@@ -1618,7 +1622,10 @@ class _ExecuteMixin:
         checkpoint : bool
             Enable gradient checkpointing for reverse-mode AD.
         compute_s_params : bool or None
-            run() computes the port S-matrix by default where its path supports it (pass compute_s_params=False to skip it; graded lumped ports return none yet); forward() computes it only when port_s11_freqs is given.
+            run() computes the port S-matrix by default where supported. Pass
+            compute_s_params=False to skip it. On a graded mesh, an explicit
+            forward(port_s11_freqs=...) request uses the same isolated drives
+            for a multi-port matrix, including terminals passive in the main record.
         s_param_freqs : array or None
             Frequencies for S-parameters. Default: 50 points from
             freq_max/10 to freq_max.

@@ -132,9 +132,11 @@ def compute_node_tensor_eps(grid, shapes, background_eps=1.0, *, field_dtype=Non
     from rfx.geometry._smoothing_slabs import slab_width
     from rfx.model.graded_grid import NonUniformGrid
     from rfx.geometry.box_content import box_scope
+    from rfx._internal._periodic import seamless_pairs
 
     graded = isinstance(grid, NonUniformGrid)
     coords = coords_from_nonuniform_grid(grid) if graded else coords_from_uniform_grid(grid)
+    shapes = seamless_pairs(grid, shapes)
     lengths, fill_length = node_metrics(grid) if graded else (None, None)
     cell_lengths = fill_length if fill_length is not None else (uniform_cell(grid),)
     masks = smooth._fallback_masks([s for s, _ in shapes], lambda s: smooth._material_fallback_mask(s, grid))

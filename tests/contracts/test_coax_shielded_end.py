@@ -26,8 +26,8 @@ def shielded(request, monkeypatch):
     cap = layout.z_hi_index if direction == 1 else layout.z_lo_index
     gap = max(2, int(np.ceil(port.outer_radius / float(grid.dx))))
     gap_indices = cap - direction * np.arange(1, gap + 1)
-    x = (np.arange(grid.shape[0]) - grid.pad_x_lo) * grid.dx - port.position[0]
-    y = (np.arange(grid.shape[1]) - grid.pad_y_lo) * grid.dx - port.position[1]
+    x = (np.arange(grid.shape[0]) - grid.pad_x_lo + 0.5) * grid.dx - port.position[0]
+    y = (np.arange(grid.shape[1]) - grid.pad_y_lo + 0.5) * grid.dx - port.position[1]
     radius = np.hypot(x[:, None], y[None, :])
     print(f'shield dx={dx * 1e3:g} mm face={face} g={gap} cap={cap} '
           f'pin_end={cap-direction*(gap+1)} feed={layout.feed_index} '

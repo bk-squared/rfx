@@ -217,7 +217,9 @@ def coax_owner(grid, *, port_id, plane_indices, center_xy, pin_radius, outer_rad
     reflection, two-port and transition calculators choose different planes.
     """
     from rfx.model.graded_grid import NonUniformGrid
-    if isinstance(grid, NonUniformGrid) or any(not grid.is_constant(a) for a in range(3)):
+    from rfx.model.coax_mesh import CoaxMesh
+    if not isinstance(grid, CoaxMesh) and (
+            isinstance(grid, NonUniformGrid) or any(not grid.is_constant(a) for a in range(3))):
         raise ValueError('coax calculators require a uniform grid')
     from .coax_voltage import coax_voltage_weights
     channels = tuple(Channel(f'V:{n}', 'E', tuple(Node('ex', i, j, int(p), w)
@@ -232,7 +234,7 @@ def coax_owner(grid, *, port_id, plane_indices, center_xy, pin_radius, outer_rad
     return Owner(f'coax_port:{port_id}:mode:0', 'coax', channels,
                  _phase_values(frequencies), tuple(refs),
                  mode_profile_reference='positive-x ray, whole Yee edges between realized conductor faces',
-                 known_differences=('coax voltage fit; NU refused; no H-current contour',))
+                 known_differences=('coax voltage fit; no H-current contour',))
 
 
 def build_msl_owners(sim, grid, *, frequencies, pec_edges=_UNSET):

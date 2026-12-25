@@ -63,6 +63,8 @@ class EntityGeometry:
     edge_ranges: tuple = ()
     radii_m: tuple[float, float] | None = None
     declared_radii_m: tuple[float, float] | None = None
+    axis_m: tuple[float, float] | None = None
+    declared_axis_m: tuple[float, float] | None = None
     provenance: str | None = None
     port_id: str | None = None
     sampling: str | None = None

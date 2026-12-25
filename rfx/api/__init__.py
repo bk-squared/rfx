@@ -738,7 +738,7 @@ class Simulation(
         Parameters
         ----------
         position : (x, y, z) — center of port on cavity wall (metres)
-        face : "top", "bottom", "front", "back", "left", "right"
+        face : "top" or "bottom"
         pin_length : float — pin protrusion into cavity (default 5mm)
         pin_radius : float — center pin radius (default 0.635mm, SMA)
         outer_radius : float — outer conductor radius (default 2.055mm)
@@ -812,15 +812,16 @@ class Simulation(
             (the thick-conductor surface resistance at ``f0``), realized
             NODE-THIN: a per-step operator applies an exact
             exponential-stepping resistive update ``E = A*E + B*curlH``
-            with sheet conductivity ``sigma_sheet = (1/Rs0)/d_norm`` on
-            exactly the tangential E edges a PEC sheet on the same cells
-            would zero — so toggling ``surface_impedance_f0`` on a metal
-            changes LOSS, never the conductor's surface position. ``d_norm`` is the local
+            on the tangential E edges a PEC sheet would zero. The interior
+            conductivity is ``sigma_sheet = (1/Rs0)/d_norm``. At a rectangular
+            strip's free edge this is scaled by the distance from the last
+            interior cell centre to the drawn edge divided by the local
+            transverse dual width. ``d_norm`` is the local
             spacing normal to the sheet: the cell size on a uniform grid,
             and on a graded one the E-node DUAL spacing ``(d[k-1]+d[k])/2``. Both the uniform and
             the non-uniform (``dz_profile``)
             ``run()``/S-parameter lanes apply the operator; lanes that do
-            not (distributed, subgridded, UPML, dispersive-overlap,
+            not (subgridded, UPML, dispersive-overlap,
             multimode-waveguide, MSL-junction/mixed, optimize/topology
             drivers) refuse f0 sheets loudly rather than silently dropping
             them; ``compute_msl_s_matrix`` applies the sheet through its
@@ -1816,7 +1817,8 @@ class Simulation(
         forward(), energy_windows[name].stored holds one sum per window in
         joules. Each loss[label] holds one row of Ex, Ey, Ez sums in watts.
         Use a placed material name or thin_conductor[i] for the zero-based
-        index of a DC film in declaration order. Omit loss for energy alone.
+        index of a thin conductor in declaration order, a DC film or a
+        surface_impedance_f0 sheet. Omit loss for energy alone.
 
         W is sampled at nΔt using the two adjacent H half steps. P is sampled
         at (n+1/2)Δt using E averaged across the step after source injection.

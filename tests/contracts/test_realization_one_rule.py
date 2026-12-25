@@ -1427,7 +1427,7 @@ def test_wire_span_includes_the_last_stepped_edge(case, monkeypatch):
 
 
 def test_port_built_conductors_leave_user_wire_verdict_intact(monkeypatch):
-    """The shell wall is 1 mm = 4dx: radius 11.75dx, nodes 9..31 span faces 9..32."""
+    """The shell wall is 1 mm = 4dx: radius 11.75dx, cell centres 8.5..31.5 span faces 8..32."""
     import warnings
     from rfx import GaussianPulse
     from rfx.errors import RfxRefusal
@@ -1465,7 +1465,7 @@ def test_port_built_conductors_leave_user_wire_verdict_intact(monkeypatch):
     assert port.axes[2].declared_span_m == pytest.approx(4.38*dx)
     assert port.axes[2].realized_span_m == pytest.approx(5*dx)
     for name, drawn, realized in (("pin", 4.26*dx, PIN_REALIZED_WIDTH_CELLS*dx),
-                                  ("shell", 23.5*dx, 23*dx)):
+                                  ("shell", 23.5*dx, 24*dx)):
         row = tables[1].row(f"coaxial_port[0]/{name}")
         for axis in row.axes[:2]:
             assert axis.declared_span_m == pytest.approx(drawn)

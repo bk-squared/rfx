@@ -178,8 +178,8 @@ _SHEET_OWNS_NO_CELL = "a sheet or wire owns no cell, and this lane applies PEC f
 SUBGRID_SHEETS = refuses(_SHEET_OWNS_NO_CELL, raises="does not realize PEC sheets or wires")
 F0 = "surface_impedance_f0) thin conductors are not supported"
 DIST_FWD_PORTS = carries("shared graded load, voltage drive and wrapped in-loop V/I/S; passive ports carry a load only")
-RUN_COAX = refuses("coax ports require a uniform single-device run()", raises="a coaxial port (add_coaxial_port)")
-FWD_COAX = refuses("coax ports require a uniform single-device forward()", raises="a coaxial port (add_coaxial_port)")
+RUN_COAX = refuses("coax ports require a single-device run()", raises="a coaxial port (add_coaxial_port)")
+FWD_COAX = refuses("coax ports require a single-device forward()", raises="a coaxial port (add_coaxial_port)")
 GRADED_REFINEMENT = refuses("refinement on a graded mesh refused (#1282)",
                             raises="asks for subgridding on a non-uniform mesh")
 
@@ -597,12 +597,12 @@ TABLE: dict[str, dict[str, dict[str, Cell]]] = {
     )},
     "_coaxial_ports": {"coax_port": lanes(
         run_uniform=carries("coax line model, TEM drive and voltage-spectrum S11"),
-        run_nonuniform=RUN_COAX,
+        run_nonuniform=carries("coax TEM drive and S11 with a locally uniform feed"),
         run_subgridded=RUN_COAX,
 
         run_distributed=RUN_COAX,
         fwd_uniform=carries("coax line model, TEM drive and voltage-spectrum S11"),
-        fwd_nonuniform=FWD_COAX,
+        fwd_nonuniform=carries("coax TEM drive and S11 with a locally uniform feed"),
         fwd_distributed_nu=FWD_COAX,
 
     )},
@@ -1622,8 +1622,8 @@ for (_attr, _feature), _cells in CALCULATOR_CELLS.items():
     TABLE[_attr][_feature].update(_cells)
 
 LANE_GATES.update({
-    (lane, ("_coaxial_ports", "coax_port")): "uniform single-device coax conditions and grid layout"
-    for lane in ("run_uniform", "fwd_uniform")
+    (lane, ("_coaxial_ports", "coax_port")): "single-device coax conditions and locally uniform feed"
+    for lane in ("run_uniform", "fwd_uniform", "run_nonuniform", "fwd_nonuniform")
 })
 
 LANE_GATES.update({

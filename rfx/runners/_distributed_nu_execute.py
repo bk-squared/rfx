@@ -43,6 +43,8 @@ def execute_from_materials(
     gather_final_state: bool = False,
     s_param_freqs=None,
     compute_s_params=False,
+    _drive_scan: bool = False,
+    _matrix_main: bool = False,
     snapshot=None,
 ):
     """Stage and execute the graded distributed solve shared by run/forward.
@@ -199,6 +201,9 @@ def execute_from_materials(
         pec_occupancy_override=pec_occupancy_override, debye_spec=debye_spec, lorentz_spec=lorentz_spec, n_steps=n_steps, lane=lane,
         gather=gather_final_state, diagnostics=diagnostics, s_param_freqs=s_param_freqs, mesh=mesh,
         compute_s_params=compute_s_params)
+    if _matrix_main and not _drive_scan:
+        for spec in port_specs:
+            spec["record_s"] = False
     from rfx.stepping import prepared as prepared_step
     from rfx.materials.thin_conductor import sheet_update_coeffs
     sheet_coeffs = (None if sheet_impedance is None else
@@ -315,8 +320,9 @@ def forward_from_materials(
     )
     from rfx.api._forward_result import pack_nu_forward_result
     from rfx.sparams.passivity_warning import warn_if_singular_value_exceeds_one
-    warn_if_singular_value_exceeds_one(
-        result.get('s_params'), result.get('s_param_freqs'), extractor="forward(distributed graded)")
+    if not (kwargs.get("_drive_scan") or kwargs.get("_matrix_main")):
+        warn_if_singular_value_exceeds_one(
+            result.get('s_params'), result.get('s_param_freqs'), extractor="forward(distributed graded)")
     return pack_nu_forward_result(
         settling_echo_bound=result['settling_echo_bound'],
         realized_geometry=geometry_record,
@@ -342,7 +348,9 @@ def dispatch_forward(self, *, plan, _solve_assembly, _call_args):
     from rfx.api._gradient_witness import with_conductivity_record
     from rfx.model.wall_loss import refuse_wall_loss
     refuse_wall_loss(self, "distributed non-uniform forward()")
-    result = self._forward_distributed_nonuniform_from_materials(
+    from functools import partial
+    from rfx.runners._forward_matrix import solve_forward
+    call = partial(self._forward_distributed_nonuniform_from_materials,
         **{name: _call_args[name] for name in (
             "subpixel_smoothing", "eps_override", "sigma_override", "pec_mask_override",
             "pec_occupancy_override", "emit_time_series", "checkpoint_every", "n_warmup",
@@ -353,6 +361,7 @@ def dispatch_forward(self, *, plan, _solve_assembly, _call_args):
         checkpoint=True if _call_args["checkpoint"] is None else _call_args["checkpoint"],
         s_param_freqs=_call_args["port_s11_freqs"],
     )
+    result = solve_forward(self, call, lane=plan.lane)
     _warn_if_nonfinite_result(result, context="forward")
     return with_conductivity_record(self._attach_run_settling_witness(
         result, n_steps=plan.n_steps, num_periods=_call_args["num_periods"], context="forward"),

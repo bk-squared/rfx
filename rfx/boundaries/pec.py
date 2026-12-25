@@ -228,7 +228,6 @@ class SheetSpec:
     footprint: object
     name: str | None = None
     unwrapped_footprint: object | None = None
-    end_rows: tuple = (None, None, None)
     drawn: tuple | None = None
     edge_u: np.ndarray | None = None
     edge_v: np.ndarray | None = None
@@ -790,9 +789,7 @@ def _slab_sheets(sheets, view, end):
             unwrapped_footprint=(None if sheet.unwrapped_footprint is None
                 else sheet.unwrapped_footprint.slab(view.lo, end)
                 if isinstance(sheet.unwrapped_footprint, SheetFootprint)
-                else sheet.unwrapped_footprint[view.lo:end]),
-            end_rows=(None if sheet.end_rows[0] is None
-                      else sheet.end_rows[0][view.lo:end],) + sheet.end_rows[1:]))
+                else sheet.unwrapped_footprint[view.lo:end])))
     return cut
 
 

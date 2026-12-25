@@ -75,8 +75,7 @@ from rfx.preflight._common import (
     PreflightWarning,
     local_cell,
     profile_boundary_cell,
-    profile_cell_at,
-    profile_node_at,
+    profile_cell_at, profile_node_at,
     profile_span_is_uniform,
 )
 
@@ -489,6 +488,9 @@ def _check_msl_port_geometry(
     """
     import warnings as _w
     if not self._msl_ports:
+        return
+    from rfx.model.msl_mesh import checked_on_nominal_mesh
+    if checked_on_nominal_mesh(self, _check_msl_port_geometry, dx, cpml_thick_lo, cpml_thick_hi):
         return
     domain = self._domain
 

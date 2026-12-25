@@ -87,6 +87,7 @@ class GradedStepContext:
     cpml_spacings: tuple | None = None
     wall_loss_faces: frozenset = frozenset()
     slab_rlc: tuple | None = None
+    _record_port_s: bool = True
 
 
 @dataclass
@@ -135,6 +136,7 @@ class GradedFrame:
 def make_graded_step(
     ctx: GradedStepContext,
     *,
+    magnetic_count: int = 0,
     hooks: Mapping[HookPoint, tuple[Callable[[GradedFrame], None], ...]] | None = None,
 ) -> Callable:
     """Bind graded kernels and measurements, then user hooks at each point."""
@@ -217,6 +219,10 @@ def make_graded_step(
         if ctx.use_tfsf:
             from rfx.sources.tfsf import update_tfsf_1d_h
             frame.tfsf_h_state = update_tfsf_1d_h(ctx.tfsf_cfg, frame.carry["tfsf"], ctx.grid.dx, ctx.dt)
+
+    def magnetic_drives(frame: GradedFrame):
+        frame.st = inject_drives(frame.st, frame.invariants["mag_drives"],
+                                 frame.src_vals[-magnetic_count:])
 
     def e_update(frame: GradedFrame):
         frame.e_prev_sheet = (frame.st.ex, frame.st.ey, frame.st.ez) if ctx.use_sheet_impedance else None
@@ -398,6 +404,10 @@ def make_graded_step(
 
     def finish(frame: GradedFrame):
         new_carry = {"fdtd": frame.st}
+        if "coax_table" in frame.invariants:
+            from rfx.measurement.coax_port import update_coax
+            new_carry.update(update_coax(frame.carry, frame.st, frame.step_idx, ctx.dt,
+                frame.invariants["coax_table"], frame.invariants["coax_freqs"]))
         if "dft_time_records" in frame.carry:
             new_carry["dft_time_records"] = update_plane_records(
                 frame.carry["dft_time_records"], frame.plane_samples, frame.step_idx)
@@ -431,7 +441,8 @@ def make_graded_step(
             new_carry["tfsf"] = frame.tfsf_new
         return new_carry, frame.probe_out
 
-    attachments = {point: () for point in HookPoint}
+    attachments: dict[HookPoint, tuple] = {point: () for point in HookPoint}
+    attachments[HookPoint.AFTER_H] = (magnetic_drives,) if magnetic_count else ()
     attachments[HookPoint.BEFORE_SOURCES] = (before_sources,) if port_specs else ()
     slab = ctx.x_face_frame is not None
     attachments[HookPoint.AFTER_SOURCES] = () if slab else (after_sources,)

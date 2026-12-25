@@ -22,8 +22,9 @@ def quiet():
 
 
 def declared_index(name):
+    """The layer in front of a coaxial feed resistor has permeability 1 + 0.5/2.1 on its fill of 2.1."""
     if name == 'P-coax':
-        return np.sqrt(2.1), 1.
+        return np.sqrt(2.1 + .5), 1.
     if name.startswith('P-msl'):
         return np.sqrt(2.2), np.sqrt(2.2)
     if name == 'M-mu':

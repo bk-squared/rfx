@@ -101,9 +101,9 @@ def test_graded_design_box_vacuum_planes(crossing):
             sim.forward(n_steps=120, design_box=box, design_eps_override=eps)
         assert str(caught.value) == (
             "TF/SF y_lo, y_hi: design_box prevents an invariant periodic "
-            "replacement; on the graded mesh a finite scatterer or an array "
-            "under a plane wave is not available: run it on the uniform mesh "
-            "(closed_box=True, or y='periodic')")
+            "replacement; declare boundary with y='periodic' and z='periodic' to "
+            "solve an array, or use closed_box=True on the uniform mesh for a "
+            "finite scatterer.")
 
 
 def test_traced_x_cell_sizes_refused():
