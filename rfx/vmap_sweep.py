@@ -748,16 +748,24 @@ def _sweep_meshes(sim, grid, param_name, param_values, num_periods, n_steps):
     if sim._declared_mesh["_dx"] is not None:
         return n_steps, grid is not None
 
+    def lines(model, mesh):
+        from rfx.geometry.rasterize_grid import coords_from_nonuniform_grid, coords_from_uniform_grid
+        coords = (coords_from_nonuniform_grid(model._build_nonuniform_grid()) if mesh is None
+                  else coords_from_uniform_grid(mesh))
+        return [np.asarray(line) for line in (coords.x, coords.y, coords.z)]
+
     shared = grid is not None
-    needed = []
+    needed, nodes = [], []
     for value in param_values:
         member = _with_value(sim, param_name, value)
         mesh = None if member._uses_nonuniform_mesh else member._build_grid()
         if by_period:
             needed.append(count(member, mesh))
+        if sim._dft_planes:
+            nodes.append(lines(member, mesh))
         if mesh is None or grid is None or (mesh.shape, mesh.dx, mesh.dt) != (grid.shape, grid.dx, grid.dt):
             shared = False
-            if not by_period:
+            if not (by_period or sim._dft_planes):
                 break
     if any(steps != n_steps for steps in needed):
         each = ", ".join(f"{float(value):g}: {steps}" for value, steps in zip(param_values, needed))
@@ -767,6 +775,11 @@ def _sweep_meshes(sim, grid, param_name, param_values, num_periods, n_steps):
             f"{n_steps} steps. Pass Simulation(dx=...) to give every "
             "value the same mesh, or n_steps= to run that many steps of each value's own time step "
             "(VmapSweepResult.dt).")
+    if any(not np.array_equal(a, b) for member in nodes for a, b in zip(member, nodes[0])):
+        raise RfxUnsupported(
+            f"vmap_material_sweep: without dx= the values of {param_name} get meshes with different nodes, so a "
+            "DFT plane probe samples other points for each value and the planes cannot be stacked. Pass "
+            "Simulation(dx=...) to give every value the same mesh, or run each value and read Result.dft_planes.")
     return n_steps, shared
 
 

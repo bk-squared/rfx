@@ -14,6 +14,7 @@ import io
 import json
 import math
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import numpy as np
@@ -23,6 +24,7 @@ from rfx.api._ad_memory import _format_memory_gb
 from rfx.api._ad_memory_types import ADMemoryUnavailable
 from rfx.api._spec import MeshIntelligenceReport
 from rfx.core.jax_utils import is_tracer
+from rfx.stepping.step_count import uniform_step_dt
 
 SCHEMA_VERSION = "mesh-plan/v1"
 
@@ -684,9 +686,8 @@ def plan_simulation_mesh(
     is not free: it builds the grid and solves each waveguide port's mode so
     the setup audits can read the runner's own plane indices and cutoffs. It
     runs no FDTD, but on a fine mesh with several ports it is seconds rather
-    than milliseconds. Those audits also file an informational row per port
-    pair (the known E-plane offset), which is a ``status="info"`` row, not a
-    ``"warn"`` one.
+    than milliseconds. Ports of one axis that are not mirror images file a
+    ``"warn"`` row per plane.
     """
     state = dict(sim._mesh_planner_state())
     report = sim.mesh_intelligence_report(
@@ -728,8 +729,8 @@ def plan_simulation_mesh(
         domain=domain,
         margin=None,
         cfl={
-            "dt": float(state["dt"]),
-            "formula": "Simulation._build_grid().dt",
+            "dt": float(uniform_step_dt(SimpleNamespace(dt=state["dt"]), state["stencil_order"])),
+            "formula": "executed time step of the configured mesh",
             "basis": "configured Simulation mesh",
             "limiting_axis": (
                 limiting_axis

@@ -203,15 +203,18 @@ on periodic axes). Non-Box films retain their existing admission rule. Surface-i
 
 Tracker: #3678
 
-A resistive film (`add_thin_conductor` below 1e6 S/m) covers its drawn area, and its size check compares that area only.
-Where its current ends at an edge, as on a resistive patch, a film of low sheet resistance acts longer than drawn, as a
-metal sheet does. No message says so. A square film of 6 mm, one per 10 mm period, on 2 mm of relative permittivity 3
+Where the current of a resistive film (`add_thin_conductor` below 1e6 S/m) ends at an edge, as on a resistive patch, a film
+of low sheet resistance acts longer than drawn, as a metal sheet does. A square film of 6 mm, one per 10 mm period, on 2 mm of relative permittivity 3
 over a metal plate, with its edges on mesh lines, was solved at normal incidence. At 10 and 35 ohm per square its
 reflection dip near 11.5 GHz reads 6.9 and 6.6 % low with 12 cells across, 3.6 and 3.5 % with 24, and 1.8 % with 48,
 against the value extrapolated to zero cell size. That is 0.42 cell at each edge. At 100 ohm per square the dip is
 another, flatter one, and no offset was drawn from it.
-Refine the in-plane mesh until the result settles; halving the cell halves the error. A film that the current runs
-along conducts over its drawn width when its edges lie on mesh lines.
+The size check now judges a Box film that nothing joins by its solved size, and `run()` refuses one that is more than
+1 % off. `edge_aware_profiles(..., equal_normal_cells=True)` builds a mesh that solves it at its drawn size. This holds up
+to 35 ohm per square with cells up to 1/30 of the free-space wavelength. With a high sheet resistance, coarse cells or a
+high frequency the edge lies closer to its last node: the size is then known to about 0.25 cell at each edge, not to 1 %,
+and the reports say so. Refine the in-plane mesh there until the result settles. A film that the current runs along
+conducts over its drawn width when its edges lie on mesh lines.
 
 ### A curved lossy film's absorption still changes with the mesh at its rim
 

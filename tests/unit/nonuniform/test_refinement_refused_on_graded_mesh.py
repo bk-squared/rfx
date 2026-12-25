@@ -330,6 +330,11 @@ def test_vmap_sequential_fallback_stacks_an_auto_meshed_sweep():
     result = _quiet(lambda: vmap_material_sweep(model(), "eps_r", [2.0, 3.0], n_steps=n_base))
     assert np.asarray(result.time_series).shape == (2, n_base, 1)
     assert result.dt[0] > result.dt[1]
+    sim = model().add_dft_plane_probe(axis="x", coordinate=.006, component="ez", freqs=np.array([5e9]))
+    with pytest.raises(RfxUnsupported, match="DFT plane probe samples other points"):
+        _quiet(lambda: vmap_material_sweep(sim, "eps_r", [2.0, 3.0], n_steps=4))
+    same = _quiet(lambda: vmap_material_sweep(sim, "eps_r", [2.0, 2.0], n_steps=4))
+    assert len(next(iter(same.dft_planes.values()))) == 2
 
 
 def test_lumped_wire_scan_driver_refuses(before_step):

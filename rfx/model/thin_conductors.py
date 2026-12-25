@@ -363,7 +363,7 @@ def _check_dc_area(shape, grid, normal, realized, declared, *, snap, emit, ohms=
     exponent = 'sqrt(A_r/A_d)' if k == 2 else f'(A_r/A_d)^(1/{k})'
     if legacy_mismatch(error, _SHEET_EFFECTIVE_SIZE_TOL):
         if (error is not None and mask is not None and isinstance(shape, Box)
-                and ohms is not None and ohms <= CHECKED_FILM_OHMS * (1 + 1e-9)):
+                and (ohms is None or ohms <= CHECKED_FILM_OHMS * (1 + 1e-9))):
             from rfx.model.film_edges import solved_area_fits
             if solved_area_fits(shape, grid, mask, normal, _SHEET_EFFECTIVE_SIZE_TOL):
                 return
@@ -380,7 +380,10 @@ def _check_dc_area(shape, grid, normal, realized, declared, *, snap, emit, ohms=
                   if error is None else
                   'The in-plane bounding box is clipped by the grid extent; enlarge the '
                   'domain/grid or move the film inside it' if clipped else
-                  'Put the in-plane edges on mesh nodes or refine the in-plane mesh' if box else
+                  'Put the in-plane edges of a film that metal or a port joins on mesh nodes, or '
+                  'refine the in-plane mesh. A film that nothing joins, up to '
+                  f'{CHECKED_FILM_OHMS:g} ohm per square, is solved at its drawn size on the mesh of '
+                  'edge_aware_profiles(..., equal_normal_cells=True)' if box else
                   'Refine the in-plane mesh or draw a Box')
         message = (f'{name} DC film: A_d={declared!r} m^2, A_r={realized:.12g} m^2; '
                    f'{reason}. {remedy}, or use '

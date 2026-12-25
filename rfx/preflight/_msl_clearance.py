@@ -8,7 +8,7 @@ import numpy as np
 
 from rfx.geometry.coverage import box_axis_sheet_nodes
 from rfx._internal._axis_frame import line_coordinate
-from rfx.mesh_edges import edge_offsets_text, solved_sheet_span
+from rfx.mesh_edges import edge_offsets_text, settled_offsets, solved_sheet_span
 from rfx.model.sheet_surroundings import SheetSurroundings
 from rfx.preflight._common import profile_boundary_cell, report_tracer_error
 from rfx.preflight.msl_codes import msl_join, msl_text
@@ -83,14 +83,19 @@ def clearance_span(grid, nodes, axis, lo, hi, centre, domain_hi, *, offset_at=No
     def position(index):
         return line_coordinate(line, index, count, domain_hi) if periodic else float(line[index])
 
-    solved = [span.lo, span.hi]
     used: list = [None, None]
+    outside = [0.0, 0.0]
     for end, (node, side, free) in enumerate(((span.i0, -1, span.free_lo), (span.i1, 1, span.free_hi))):
         if free and (periodic or 0 <= node + side < len(line)):
-            offset = used[end] = offset_at(node, side, span.i1 - span.i0)
+            used[end] = offset_at(node, side, span.i1 - span.i0)
+            outside[end] = abs(position(node + side) - position(node))
+    used = list(settled_offsets(used, outside, hi - lo - (position(span.i1) - position(span.i0))))
+    solved = [span.lo, span.hi]
+    for end, (node, side) in enumerate(((span.i0, -1), (span.i1, 1))):
+        if used[end] is not None:
             at = position(node)
             image = round((solved[end] - at) / domain_hi) * domain_hi if periodic else 0.
-            solved[end] = image + at + offset.cells * (position(node + side) - at)
+            solved[end] = image + at + side * used[end].cells * outside[end]
     return solved[0], solved[1], edge_offsets_text(*used)
 
 

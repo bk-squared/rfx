@@ -40,27 +40,32 @@ def _as_drawn(via: Via) -> Via:
     return kept
 
 
-def geometry_entries(sim: Simulation, shape: Shape, material_name: str) -> list[_GeometryEntry] | list[PieceEntry]:
+def geometry_entries(sim: Simulation, shape: Shape, material_name: str,
+                     given: Shape | None = None) -> list[_GeometryEntry] | list[PieceEntry]:
     """Return the entries one ``add(shape)`` call registers.
 
     A metal ``Via`` registers its barrel and each pad, so every reader of the
     geometry list decides volume or sheet for each of them, as for a drawn
-    ``Box``. A 2-D model keeps the pieces its plane cuts.
+    ``Box``. A 2-D model keeps the pieces its plane cuts. ``given`` is the
+    caller's object where ``shape`` is already a copy of it.
     """
     from rfx.api._spec import _GeometryEntry
     from rfx.model.materials import assembled_as_pec
 
-    given = _GeometryEntry(shape=shape, material_name=material_name)
-    if not isinstance(shape, Via) or not assembled_as_pec(sim, given):
-        return [given]
-    whole = replace(given, shape=_as_drawn(shape))
+    entry = _GeometryEntry(shape=shape, material_name=material_name)
+    if given is not None:
+        object.__setattr__(entry, "_given", given)
+    if not isinstance(shape, Via) or not assembled_as_pec(sim, entry):
+        return [entry]
+    whole = replace(entry, shape=_as_drawn(shape))
     barrel, *pads = (piece for piece, _ in whole.shape.to_shapes())
     pieces = [("barrel", barrel), *((f"pad[{i}]", pad) for i, pad in enumerate(pads))]
     if sim._mode != "3d":
         from rfx.geometry.cross_section import on_plane
         pieces = [(part, piece) for part, piece in pieces
                   if on_plane(piece, 0.0, sim._dx or 2 * shape.drill_radius)]
-    return [PieceEntry(piece, material_name, part, whole, shape) for part, piece in pieces] or [given]
+    source = shape if given is None else given
+    return [PieceEntry(piece, material_name, part, whole, source) for part, piece in pieces] or [entry]
 
 
 def rebuild_pieces(sim: Simulation) -> None:
@@ -72,7 +77,7 @@ def rebuild_pieces(sim: Simulation) -> None:
     moved: dict = {}
     for group in drawn_groups(sim):
         drawn = drawn_entry(group[0])
-        again = geometry_entries(sim, drawn.shape, drawn.material_name)
+        again = geometry_entries(sim, drawn.shape, drawn.material_name, getattr(group[0], "_given", None))
         if isinstance(again[0], PieceEntry) != isinstance(group[0], PieceEntry):
             moved.update((id(entry), again) for entry in group)
             group = again

@@ -349,6 +349,17 @@ def test_a_via_is_drawn_again_when_its_material_changes_class(first, second):
     sim.add_material("post", eps_r=2., sigma=second)
     assert all(any(ref.entry is entry for entry in sim._geometry) for ref in sim._ports[-1].terminates)
     np.testing.assert_array_equal(sim.run(n_steps=100).time_series, expected)
+    np.testing.assert_array_equal(simulation_from_design(design_to_dict(sim)).run(n_steps=100).time_series, expected)
+
+
+def test_a_via_is_named_by_its_object_after_its_material_changed():
+    via = metal_via([(.002, .005)])
+    sim = Simulation(domain=(.020, .020, .010), dx=1e-3, freq_max=15e9, boundary="pec", snap="declared")
+    sim.add_material("post", sigma=1e7).add(via, material="post")
+    sim.add_material("post", sigma=1.).add_material("post", sigma=1e7)
+    for name in (via, 0):
+        sim.add_port((.010, .010, .007), "ez", impedance=50., extent=-.002, terminates=name)
+        assert [ref.entry for ref in sim._ports[-1].terminates] == sim._geometry
 
 
 def test_the_design_document_keeps_a_via_whole():

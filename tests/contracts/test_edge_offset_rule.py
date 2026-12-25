@@ -4,10 +4,13 @@ Bars, fixed before the first run. The offset is ``1/4 sqrt(h_t^2 + h_n^2)`` (``h
 sheet's plane, ``h_n`` normal to the sheet): 0.2577, 0.2795, 0.3536 and 0.5590 cells of ``h_t`` at
 ``h_n/h_t`` = 1/4, 1/2, 1 and 2, within 1e-4. A report on a microstrip of 8 cells across 1.27 mm (Tsalamengas
 and Fikioris, IEEE T-MTT 2003) and on a fin line (Shih and Hoefer, IEEE T-MTT 1980) gives it within 0.002 cell
-per free edge. Where the rule does not apply 0.35 stays and the text says so.
+per free edge. Where the rule does not apply 0.35 stays and the text says so. On a grating of strips the edge
+read from the exact capacitance comes closer to the rule over 32, 64 and 128 cells per strip and lies within
+2e-4 cell of it at 128.
 """
 import warnings
 
+import jax
 import numpy as np
 import pytest
 
@@ -18,6 +21,7 @@ from rfx.mesh_edges import (
     solved_sheet_span,
 )
 from rfx.model.sheet_surroundings import SheetSurroundings
+from tests._scene_changes import assert_same, mirror, run_pair, turn
 
 MM = 1e-3
 STRIP, HEIGHT = 1.27 * MM, 1.27 * MM
@@ -65,6 +69,41 @@ def microstrip(ratio, *, above=1.0, thick=False, snap="declared"):
 def test_the_rule(ratio, cells):
     assert edge_offset_rule(1.0, ratio) == pytest.approx(cells, abs=1e-4)
     assert edge_offset_rule(3e-4, ratio * 3e-4) == pytest.approx(cells, abs=1e-4)
+
+
+def grating_edge(cells, height):
+    """Where the edge of a strip is solved, in cells past its last node.
+
+    An endless row of strips and gaps, each ``cells`` cells wide, at alternating potential. The charge follows from
+    the five-point equations of the two half spaces, whose cells are ``height`` high, and is set against the exact
+    ``C = 4 eps0 K(k)/K(k')``, ``k = sin(pi w / 2p)``, of strips ``w`` wide at a pitch ``p``.
+    """
+    from scipy.optimize import brentq
+    from scipy.special import ellipk
+
+    count = 4 * cells
+    phase = 2 * np.pi * np.arange(count) / count
+    odd = np.arange(count) % 2 == 1
+    s = height * np.sin(phase[odd] / 2)
+    response = np.zeros(count)
+    response[odd] = height / (4 * s * np.sqrt(1 + s * s))
+    kernel = np.fft.ifft(response).real
+    metal = np.arange(cells + 1)
+    charge = np.linalg.solve(kernel[(metal[:, None] - metal[None]) % count], np.ones(cells + 1)).sum() / 2
+
+    def exact(width):
+        k = np.sin(np.pi * width / (4 * cells))
+        return 4 * ellipk(k * k) / ellipk(1 - k * k)
+
+    return (brentq(lambda width: exact(width) - charge, 1e-9, 2 * cells * (1 - 1e-12)) - cells) / 2
+
+
+@pytest.mark.parametrize("ratio", [0.25, 0.5, 1.0, 2.0, 3.8])
+def test_the_rule_is_where_the_edge_of_a_strip_grating_is_solved(ratio):
+    solved = [grating_edge(cells, ratio) for cells in (32, 64, 128)]
+    miss = [abs(edge - edge_offset_rule(1.0, ratio)) for edge in solved]
+    assert miss[0] > miss[1] > miss[2] and miss[2] < 2e-4
+    assert abs(solved[2] - EDGE_OFFSET) > 10 * miss[2]
 
 
 @pytest.mark.parametrize("ratio, cells", [(0.5, 0.2795), (1.0, 0.3536), (2.0, 0.5590)])
@@ -226,13 +265,69 @@ def test_a_gap_of_one_cell_is_never_reported_closed(ratio, cells, words):
     assert right.bounds_m[0] > left.bounds_m[1]
 
 
+def test_the_end_a_narrower_strip_feeds_is_no_gap():
+    """A patch and its feed strip drawn as two sheets that touch, cells twice as high as wide."""
+    domain = (20 * MM, 18 * MM, 16 * MM)
+    sim = Simulation(freq_max=5e9, domain=domain, dx=1 * MM, boundary="pec", snap="declared",
+                     dz_profile=np.full(8, 2 * MM))
+    sim.add(Box((6 * MM, 5 * MM, 8 * MM), (14 * MM, 13 * MM, 8 * MM)), material="pec")
+    sim.add(Box((0, 8 * MM, 8 * MM), (6 * MM, 10 * MM, 8 * MM)), material="pec")
+    fed, open_end = row(sim, "x", "geometry[0]").edge_offsets
+    assert fed.basis == open_end.basis == "rule"
+    assert fed.cells == pytest.approx(0.5590, abs=1e-4)
+
+
+def ground_on_its_board(cells, eps_r=3.0):
+    """A 10 mm ground and its 1.6 mm board that end at one place, with that many cells through the board.
+
+    0 cells puts nodes on the edges of the ground, so that it is solved too large by every offset. "equal" asks
+    for equal cells beside each edge.
+    """
+    domain = (24 * MM, 24 * MM, 12 * MM)
+    ground = Box((7 * MM, 7 * MM, 4 * MM), (17 * MM, 17 * MM, 4 * MM))
+    board = Box((7 * MM, 7 * MM, 4 * MM), (17 * MM, 17 * MM, 5.6 * MM))
+    cell = 0.2 * MM if cells in (0, "equal") else 1.6 * MM / cells
+    if cells == "equal":
+        profiles = edge_aware_profiles(domain, 1 * MM, sheets=[ground], solids=[board], axes="xyz",
+                                       normal_cell=cell, equal_normal_cells=True)
+    else:
+        profiles = {} if cells == 0 else edge_aware_profiles(
+            domain, 1 * MM, sheets=[ground], solids=[board], axes="xy")
+        profiles["dz_profile"] = np.full(round(domain[2] / cell), cell)
+    sim = Simulation(freq_max=5e9, domain=domain, dx=1 * MM, boundary="pec", snap="strict", **profiles)
+    sim.add_material("substrate", eps_r=eps_r)
+    sim.add(board, material="substrate")
+    sim.add(ground, material="pec")
+    sim.add_source((12 * MM, 12 * MM, 8 * MM), "ez", amplitude_kind="current")
+    sim.add_probe((13 * MM, 12 * MM, 8 * MM), "ez")
+    return sim
+
+
+@pytest.mark.parametrize("cells", [4, 8, "equal"])
+def test_a_gradient_over_the_permittivity_runs_where_the_concrete_model_runs(cells):
+    """The dielectric face at the edge, where 0.35 cell holds, is not seen in a traced permittivity."""
+    def signal(eps_r):
+        return ground_on_its_board(cells, eps_r).forward(n_steps=2).time_series.sum()
+
+    quiet(jax.eval_shape, lambda: signal(3.0))
+    quiet(jax.eval_shape, jax.grad(signal), 3.0)
+
+
+def test_a_sheet_that_misses_its_size_with_both_offsets_is_refused_under_a_traced_permittivity():
+    def signal(eps_r):
+        return ground_on_its_board(0, eps_r).forward(n_steps=2).time_series.sum()
+
+    with pytest.raises(ValueError, match="whichever fits the drawn size better: the material beside the edge is traced"):
+        quiet(jax.eval_shape, jax.grad(signal), 3.0)
+
+
 PATCH = (4 * MM, 5 * MM, 5 * MM, 12 * MM, 11 * MM, 5 * MM)
 
 
-def film(ohms, *, snap="strict", profiles=None, join=False, box=PATCH):
+def film(ohms, *, snap="strict", profiles=None, join=False, box=PATCH, freq_max=5e9):
     domain = (16 * MM, 16 * MM, 10 * MM)
-    sim = Simulation(freq_max=5e9, domain=domain, dx=1 * MM, boundary="pec", snap=snap, **(profiles or {}))
-    thickness = 1e-6
+    sim = Simulation(freq_max=freq_max, domain=domain, dx=1 * MM, boundary="pec", snap=snap, **(profiles or {}))
+    thickness = 1e-5
     sim.add_thin_conductor(Box(box[:3], box[3:]), sigma_bulk=1 / (ohms * thickness), thickness=thickness)
     if join:
         for lo, hi in ((0.0, box[0]), (box[3], domain[0])):
@@ -263,6 +358,50 @@ def test_an_edge_aware_mesh_makes_a_resistive_patch_right_under_strict():
     quiet(sim.run, n_steps=2)
 
 
+@pytest.mark.parametrize("normal_cell", [None, 0.5 * MM])
+def test_a_gradient_over_the_sheet_resistance_runs_where_the_concrete_model_runs(normal_cell):
+    profiles = edge_aware_profiles((16 * MM, 16 * MM, 10 * MM), 1 * MM, sheets=[Box(PATCH[:3], PATCH[3:])],
+                                   axes="xyz", normal_cell=normal_cell, equal_normal_cells=True)
+
+    def signal(ohms):
+        sim = film(ohms, profiles=profiles)
+        sim.add_source((8 * MM, 8 * MM, 8 * MM), "ez", amplitude_kind="current")
+        sim.add_probe((9 * MM, 8 * MM, 8 * MM), "ez")
+        return sim.forward(n_steps=2).time_series.sum()
+
+    quiet(jax.eval_shape, lambda: signal(10.0))
+    assert np.isfinite(quiet(jax.grad(signal), 10.0))
+
+
+def pad(width, joint):
+    """A 25 ohm film, 4 mm long and ``width`` mm wide, with nodes on its edges and a narrower ``joint``."""
+    sim = Simulation(freq_max=5e9, domain=(24 * MM, 16 * MM, 8 * MM), dx=1 * MM, boundary="pec")
+    sim.add_thin_conductor(Box((10 * MM, (8 - width / 2) * MM, 4 * MM), (14 * MM, (8 + width / 2) * MM, 4 * MM)),
+                           sigma_bulk=1 / (25.0 * 1e-6), thickness=1e-6)
+    past = 0.35355
+    if joint == "strips":
+        for lo, hi in ((0, 10 + past), (14 - past, 24)):
+            sim.add(Box((lo * MM, (7 - past) * MM, 4 * MM), (hi * MM, (9 + past) * MM, 4 * MM)), material="pec")
+    elif joint == "electrodes":
+        for lo, hi in ((10, 11), (13, 14)):
+            sim.add(Box((lo * MM, 7 * MM, 4 * MM), (hi * MM, 9 * MM, 5 * MM)), material="pec")
+    elif joint == "port":
+        sim.add_port((10 * MM, 8 * MM, 0), "ez", impedance=50.0, extent=4 * MM)
+    return sim
+
+
+@pytest.mark.parametrize("width, joint", [(4, "strips"), (6, "strips"), (4, "electrodes"), (4, "port")])
+def test_a_film_pad_wider_than_what_feeds_it_keeps_its_covered_size(width, joint):
+    sim = pad(width, joint)
+    assert not [f for f in findings(sim, "sheet_effective_size") if "thin_conductor[0]" in str(f)]
+    for name, size in (("x", 4), ("y", width)):
+        axis = sheet_axis(sim, name, "thin_conductor[0]")
+        assert axis["realized_extent_um"] == pytest.approx(1000.0 * size, abs=1e-6)
+        assert "joins part of an end of the film" in axis["solved_edge"]
+    quiet(sim.run, n_steps=2)
+    assert [f.severity for f in findings(pad(width, None), "sheet_effective_size")] == ["error"]
+
+
 def test_a_film_joined_along_its_current_keeps_its_covered_width():
     sim = film(10.0, join=True)
     assert not findings(sim, "sheet_effective_size") or "thin_conductor[0]" not in str(
@@ -272,13 +411,61 @@ def test_a_film_joined_along_its_current_keeps_its_covered_width():
     assert "conducts over the width it covers" in axis["solved_edge"]
 
 
-def test_a_film_above_the_checked_resistance_says_so():
-    sim = film(100.0)
+@pytest.mark.parametrize("ohms, freq_max, widest", [(100.0, 5e9, "2"), (10.0, 10.5e9, "0.952")])
+def test_a_film_outside_the_checked_range_says_so(ohms, freq_max, widest):
+    """The range is 35 ohm per square with cells up to 1/30 of the free-space wavelength; the cells are 1 mm."""
     assert CHECKED_FILM_OHMS == 35.0
+    sim = film(ohms, freq_max=freq_max)
     assert not findings(sim, "sheet_effective_size")
     axis = sheet_axis(sim, "x", "thin_conductor[0]")
     assert axis["realized_extent_um"] == pytest.approx(8000.0, abs=1e-6)
-    assert "is not checked" in axis["solved_edge"]
+    assert f"is not checked above 35 ohm per square, nor with cells above {widest} mm" in axis["solved_edge"]
+    assert "known to about 0.25 cell and not to 1 %" in axis["solved_edge"]
+    assert findings(film(10.0, freq_max=10e9), "sheet_effective_size")
+
+
+def sheets_of_every_kind():
+    """A ground that ends with its board on one side, a patch fed by a narrower strip next to wider cells, a film
+    pad fed on part of one end, and a film that nothing joins. The cells beside them are 0.5 mm high."""
+    sim = Simulation(freq_max=5e9, domain=(23 * MM, 24 * MM, 10 * MM), dx=1 * MM, boundary="pec", snap="declared",
+                     dx_profile=np.r_[np.full(17, 1 * MM), np.full(4, 1.25 * MM), 1 * MM],
+                     dz_profile=np.r_[1 * MM, np.full(16, 0.5 * MM), 1 * MM])
+    sim.add_material("substrate", eps_r=3.0)
+    sim.add(Box((3 * MM, 2 * MM, 2 * MM), (9 * MM, 14 * MM, 4 * MM)), material="substrate")
+    sim.add(Box((5 * MM, 4 * MM, 2 * MM), (9 * MM, 12 * MM, 2 * MM)), material="pec")
+    sim.add(Box((11 * MM, 4 * MM, 6 * MM), (17 * MM, 12 * MM, 6 * MM)), material="pec")
+    sim.add(Box((6 * MM, 7 * MM, 6 * MM), (11 * MM, 9 * MM, 6 * MM)), material="pec")
+    sim.add(Box((5 * MM, 16 * MM, 6 * MM), (11 * MM, 18 * MM, 6 * MM)), material="pec")
+    for ohms, lo, hi in ((25.0, (11, 14, 6), (16, 20, 6)), (10.0, (4, 4, 8), (9, 10, 8))):
+        sim.add_thin_conductor(Box(tuple(v * MM for v in lo), tuple(v * MM for v in hi)),
+                               sigma_bulk=1 / (ohms * 1e-6), thickness=1e-6)
+    return sim
+
+
+BASES = ("covered", "estimate", "fixed", "rule")
+
+
+def reported_sheets(sim):
+    """For each sheet, longer side first: solved size in mm, then offset and basis of its two edges."""
+    out = {}
+    for entity in quiet(sim.realized_geometry).entities:
+        sides = []
+        for axis in entity.axes:
+            if axis.edge_offsets is not None:
+                ends = sorted((0.0, -1) if o is None else (o.cells, BASES.index(o.basis)) for o in axis.edge_offsets)
+                sides.append([axis.extent_m / MM, *ends[0], *ends[1]])
+        if sides:
+            out[entity.label] = np.array(sorted(sides, reverse=True))
+    return out
+
+
+@pytest.mark.parametrize("change", [mirror("x"), mirror("z"), turn("yzx")], ids=lambda change: change.name)
+def test_the_reported_edges_follow_a_model_that_is_mirrored_or_turned(change):
+    pair = run_pair(sheets_of_every_kind(), change, run=reported_sheets)
+    assert_same(pair)
+    assert len(pair.first.result) == 6
+    assert {BASES[int(k)] for sides in pair.first.result.values()
+            for k in sides[:, [2, 4]].ravel() if k >= 0} == set(BASES)
 
 
 class Outline:
@@ -292,7 +479,8 @@ class Outline:
 
     def footprint_area(self, normal_axis):
         a, b, c = np.moveaxis(self._projected_triangles(normal_axis), 1, 0)
-        return float(np.sum(np.abs(np.cross(b - a, c - a))) / 2)
+        u, v = b - a, c - a
+        return float(np.sum(np.abs(u[:, 0] * v[:, 1] - u[:, 1] * v[:, 0])) / 2)
 
 
 def test_a_mesh_outline_along_the_axes_uses_the_rule_and_a_slanted_one_does_not():

@@ -243,7 +243,7 @@ def _report_entity_axes(
                             "the metal with rfx.mesh_edges.edge_aware_profile "
                             "(non-uniform profile for this axis; normal_cell= "
                             "places it by the rule)"
-                            if sheet_fp is not None and solved_edge else
+                            if sheet_fp is not None and solved_edge and "cells it covers" not in solved_edge else
                             "place a mesh node on this face "
                             "(non-uniform profile) or choose the cell "
                             "size / origin commensurate with it")))

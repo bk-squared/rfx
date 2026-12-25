@@ -38,16 +38,28 @@ class EqualCells(NamedTuple):
     def node(self, cell):
         """The node this place needs when its cells are ``cell`` wide.
 
-        A solid that ends among those cells changes the material beside the
-        edge. The rule does not apply there and the size reports use
+        A solid that ends between those cells changes the material beside
+        the edge. The rule does not apply there and the size reports use
         ``EDGE_OFFSET``, so the node lies that far inside.
         """
         if not self.side:
             return self.position
         node = self.position + self.side * cell * edge_offset_rule(cell, self.normal)
-        if any(abs(face - node) < self.half * cell * (1 - 1e-6) for face in self.solids):
-            return self.position + self.side * cell * EDGE_OFFSET
-        return node
+        return self.position + self.side * cell * EDGE_OFFSET if self._ends_beside(node, cell) else node
+
+    def _ends_beside(self, node, cell):
+        """Whether a solid ends between two of the equal cells around ``node``."""
+        return any(abs(face - node) < (self.half - 0.5) * cell for face in self.solids)
+
+    def as_reported(self, cell):
+        """Whether the size reports use at :meth:`node` the offset that placed it.
+
+        The two offsets put the node at two places, and a solid's end can lie
+        among the equal cells of one of them only.
+        """
+        by_rule = self.position + self.side * cell * edge_offset_rule(cell, self.normal)
+        return not self.side or (self._ends_beside(self.node(cell), cell)
+                                 == self._ends_beside(by_rule, cell))
 
 
 def sheet_edge(edge, normal, solids=()):
@@ -83,7 +95,8 @@ def _runs(places, cells, given, faces, lo, hi, dx, cap, pin):
     tol = 1e-9 * dx
     nodes = [place.node(cell) for place, cell in zip(places, cells)]
     for i, (place, cell, node) in enumerate(zip(places, cells, nodes)):
-        if place.side and abs(node - place.position) >= cell * (1 - 1e-6):
+        if place.side and (abs(node - place.position) >= cell * (1 - 1e-6)
+                           or not place.as_reported(cell)):
             return None
         if i and node - nodes[i - 1] < (
                 2 if place.side and places[i - 1].side else 1) * max(cell, cells[i - 1]) - tol:

@@ -396,6 +396,11 @@
       "kind": "roll/diff"
     },
     {
+      "file": "rfx/geometry/_smoothing_cells.py",
+      "function": "_axis_cuts",
+      "kind": "difference"
+    },
+    {
       "file": "rfx/geometry/_smoothing_slabs.py",
       "function": "Slabs._record",
       "kind": "roll/diff"
@@ -661,6 +666,11 @@
       "file": "rfx/model/electric_metrics.py",
       "function": "_slab_x_lo_view",
       "kind": "boundary"
+    },
+    {
+      "file": "rfx/model/film_edges.py",
+      "function": "_fed_in_part",
+      "kind": "roll/diff"
     },
     {
       "file": "rfx/model/graded_grid.py",
@@ -1090,17 +1100,7 @@
     },
     {
       "file": "rfx/stepping/uniform.py",
-      "function": "make_uniform_step.e_update",
-      "kind": "boundary"
-    },
-    {
-      "file": "rfx/stepping/uniform.py",
       "function": "make_uniform_step.h_boundary",
-      "kind": "boundary"
-    },
-    {
-      "file": "rfx/stepping/uniform.py",
-      "function": "make_uniform_step.h_update",
       "kind": "boundary"
     },
     {

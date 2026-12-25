@@ -31,6 +31,18 @@ three answers holds. Each size report prints the one it used.
   one or more cells THICK, whose edge is a face between two corners and has a
   smaller offset, keep 0.35 as well, and the reports say so.
 
+The rule holds for a sheet that is far from other metal. A ground plane closer
+than about two cells of ``h_t`` moves the edge outward: with cells 0.2 of
+``h_t`` high, where the rule gives 0.255 cell, the capacitance and the
+inductance of a wide microstrip line put it at 0.27 to 0.28 cell on a
+substrate 2 cells of ``h_t`` thick, at 0.28 to 0.30 on 1.2, at 0.30 to 0.32 on
+0.8 and at 0.34 to 0.37 on 0.4. The reports do not see this.
+
+Under a traced permittivity the reports cannot see a dielectric face at the
+edge. They then take the rule or 0.35 cell, whichever brings the solved size
+closer to the drawn one, and say so. A run with that permittivity as a plain
+number decides which of the two holds.
+
 An edge drawn ON a node line is therefore solved a fraction of a cell too
 long, and an edge drawn anywhere else is first moved to a node. No choice of
 node removes the scatter: on a thin fin in a 2-D PEC box the uniform grid is
@@ -51,10 +63,12 @@ the lines go; the cells between them come from
 from __future__ import annotations
 
 from rfx._edge_offset import (
-    CHECKED_CELL_RATIOS as CHECKED_CELL_RATIOS, CHECKED_FILM_OHMS as CHECKED_FILM_OHMS,
+    CHECKED_CELL_RATIOS as CHECKED_CELL_RATIOS, CHECKED_FILM_CELLS as CHECKED_FILM_CELLS,
+    CHECKED_FILM_OHMS as CHECKED_FILM_OHMS,
     EDGE_OFFSET as EDGE_OFFSET, EDGE_RULE_TEXT as EDGE_RULE_TEXT, EQUAL_CELLS_TOL as EQUAL_CELLS_TOL,
     EdgeOffset as EdgeOffset, edge_offset_rule as edge_offset_rule,
-    edge_offsets_text as edge_offsets_text, judged_edge_offset as judged_edge_offset)
+    edge_offsets_text as edge_offsets_text, judged_edge_offset as judged_edge_offset,
+    settled_offsets as settled_offsets)
 from rfx.errors import ConfigurationWarning
 import heapq
 import warnings
@@ -1127,7 +1141,8 @@ def solved_sheet_span(footprint, axis: int, nodes, declared_lo: float,
         selection[axis] = index
         return np.asarray(mask[tuple(selection)], dtype=bool)
 
-    def _joined(i_end, i_next):
+    def _contact(i_end, i_next):
+        """The sheet's nodes at one end, and those of them that a conductor joins."""
         edge_index = min(i_end, i_next)
         if periodic:
             i_end, i_next = i_end % fp.shape[axis], i_next % fp.shape[axis]
@@ -1152,7 +1167,7 @@ def solved_sheet_span(footprint, axis: int, nodes, declared_lo: float,
                 joined |= line(volume_edges[axis], edge_index)
             if fed is not None:
                 joined |= line(fed, i_end)
-            return bool(end.any()) and bool(joined[end].all())
+            return end, joined
         end = np.take(fp, i_end, axis=axis)
         joined = np.zeros_like(end)
         if normal_axis is not None and fp.shape[normal_axis] > 1:
@@ -1179,6 +1194,10 @@ def solved_sheet_span(footprint, axis: int, nodes, declared_lo: float,
             joined |= np.take(volume_edges[axis], edge_index, axis=axis)
         if fed is not None:
             joined |= np.take(fed, i_end, axis=axis)
+        return end, joined
+
+    def _joined(i_end, i_next):
+        end, joined = _contact(i_end, i_next)
         return bool(end.any()) and bool(joined[end].all())
 
     def _offset(i_end, side):
@@ -1197,6 +1216,8 @@ def solved_sheet_span(footprint, axis: int, nodes, declared_lo: float,
         else:
             plane = int(np.flatnonzero(fp.any(axis=tuple(i for i in range(fp.ndim) if i != n)))[0])
             rows = np.take(np.take(fp, i_end % count, axis=axis), plane, axis=n - (axis < n))
+        joined = _contact(i_end, i_end + side)[1]
+        facing = rows & ~(joined if sparse else np.take(joined, plane, axis=n - (axis < n)))
         gap = False
         for edges in (union if isinstance(union, (tuple, list)) else None, volume_edges):
             for component in range(3):
@@ -1208,7 +1229,7 @@ def solved_sheet_span(footprint, axis: int, nodes, declared_lo: float,
                 else:
                     metal = np.take(np.take(np.asarray(edges[component], dtype=bool), index, axis=axis),
                                     plane, axis=n - (axis < n))
-                gap = gap or bool(np.any(metal & rows))
+                gap = gap or bool(np.any(metal & facing))
         return surroundings.edge(axis, i_end, side, n, plane, rows,
                                  width=i1 - i0, one_cell_gap=gap)
 
@@ -1218,11 +1239,15 @@ def solved_sheet_span(footprint, axis: int, nodes, declared_lo: float,
                    and (periodic or float(declared_hi) < float(domain_hi) - tol)
                    and not _joined(i1, i1 + 1))
     lo, hi = position(i0), position(i1)
-    offset_lo = _offset(i0, -1) if free_lo else None
-    offset_hi = _offset(i1, 1) if free_hi else None
     default = EDGE_OFFSET if edge_offset is None else edge_offset
+    below = position(i0) - position(i0 - 1) if free_lo else 0.0
+    above = position(i1 + 1) - position(i1) if free_hi else 0.0
+    drawn = (float(declared_hi) if free_hi else hi) - (float(declared_lo) if free_lo else lo)
+    offset_lo, offset_hi = settled_offsets(
+        (_offset(i0, -1) if free_lo else None, _offset(i1, 1) if free_hi else None),
+        (below, above), drawn - (hi - lo))
     if free_lo:
-        lo -= (default if offset_lo is None else offset_lo.cells) * (position(i0) - position(i0 - 1))
+        lo -= (default if offset_lo is None else offset_lo.cells) * below
     if free_hi:
-        hi += (default if offset_hi is None else offset_hi.cells) * (position(i1 + 1) - position(i1))
+        hi += (default if offset_hi is None else offset_hi.cells) * above
     return SolvedSheetSpan(i0, i1, lo, hi, free_lo, free_hi, offset_lo, offset_hi)

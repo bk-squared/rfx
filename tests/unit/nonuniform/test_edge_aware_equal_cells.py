@@ -136,6 +136,28 @@ def test_a_ground_that_ends_on_its_board_is_placed_as_the_report_reads_it():
     assert "dielectric face" in entities[1].axes[0].edge_offsets_text
 
 
+@pytest.mark.parametrize("normal, margins", [
+    (0.2, (0.9, 1.1, 1.3, 1.6)), (0.4, (1.2, 1.4, 1.6)), (1.0, (-1.4, 0.7, 1.5)), (2.0, (-1.6, 0.5, 1.4))])
+def test_a_board_that_ends_near_the_patch_is_meshed_as_the_report_reads_it(normal, margins):
+    """A 10 x 8 mm patch on a board that ends ``margin`` mm past its edges (short of them if negative)."""
+    domain = (24 * MM, 24 * MM, 24 * MM)
+    patch = Box((7 * MM, 8 * MM, 8 * MM), (17 * MM, 16 * MM, 8 * MM))
+    for margin in margins:
+        board = Box(((7 - margin) * MM, (8 - margin) * MM, 4 * MM), ((17 + margin) * MM, (16 + margin) * MM, 8 * MM))
+        profiles = edge_aware_profiles(domain, 1 * MM, sheets=[patch], solids=[board], axes="xy",
+                                       normal_cell=normal * MM)
+        sim = Simulation(freq_max=5e9, domain=domain, dx=1 * MM, boundary="pec", snap="strict",
+                         dz_profile=np.full(round(24 / normal), normal * MM), **profiles)
+        sim.add_material("substrate", eps_r=3.0)
+        sim.add(board, material="substrate")
+        sim.add(patch, material="pec")
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            assert "sheet_effective_size" not in {issue.code for issue in sim.preflight(strict=False)}
+            axes = sim.realized_geometry().entities[1].axes[:2]
+        assert [axis.extent_m for axis in axes] == pytest.approx([10 * MM, 8 * MM], rel=1e-3)
+
+
 def test_normal_cells_that_differ_from_the_given_one_are_named():
     with pytest.warns(UserWarning, match="cells below and above the sheet at z"):
         edge_aware_profiles(DOMAIN, 1 * MM, sheets=[PATCH], solids=[SLAB], axes="xyz", normal_cell=0.9 * MM)

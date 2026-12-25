@@ -74,6 +74,11 @@ wire_port_dead_cell_nu 0.35 becomes 0.335 cell (567.3 to 564.7 um). nu_thin_cond
 sheet_effective_size error: its film, 6 cells wide with its edges on nodes, is solved 5.83 % too wide, which only
 metal sheets were refused for before. Codes, counts and severities of the other cases are unchanged.
 
+SNAPSHOT CHANGE, 2026-12-26, joined ends. The ground of coax_msl_instrument is drawn as four pieces around a hole.
+Three of them touch a neighbour on part of a free end, or at its corners. That end was taken for a gap of one cell
+and its offset marked an estimate. It is now the rule's, with the same 0.354 cell, so each of these three texts gains
+the token of the cell ratio, in both messages.
+
 Structured snapshot policy
 --------------------------
 Pin report codes, locations, counts, severity, source and emission order.

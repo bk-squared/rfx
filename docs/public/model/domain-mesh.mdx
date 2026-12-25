@@ -174,7 +174,12 @@ cells beside the edge are equal, the distance is
 with `h_t` the in-plane cell across the edge and `h_n` the cell normal to the
 sheet. That is 0.354 of the in-plane cell for square cells, 0.280 at
 `h_n/h_t` = 1/2 and 0.559 at 2. A resistive film follows the same rule at an
-edge where its current ends (checked up to 35 ohm per square).
+edge where its current ends, as on a patch that nothing joins. This was checked
+up to 35 ohm per square with cells up to 1/30 of the free-space wavelength.
+With a high sheet resistance, coarse cells or a high frequency the edge lies
+closer to the last node, and the film's size is then known to about 0.25 cell
+at each edge, not to 1 %. A film that metal or a port joins conducts over the
+squares it covers, so put mesh nodes on its edges.
 
 Preflight, `fidelity_report()` and `realized_geometry()` predict each sheet's
 solved size from it and print which of these they used:
@@ -185,6 +190,13 @@ solved size from it and print which of these they used:
 | Equal above and below, other cells along the sheet | the rule with the cell just outside the edge as `h_t`, marked as an estimate |
 | Unequal above and below | 0.35 cell, with the ratio. No single distance holds there, because it depends on the substrate, the mode and the frequency |
 | A sheet that ends on a dielectric face | 0.35 cell; the rule does not apply |
+| A permittivity that `jax.grad` traces | the rule or 0.35 cell, whichever brings the solved size closer to the drawn one, because a dielectric face at the edge is not visible. Run the model once without the gradient to see which holds |
+
+The rule is for a sheet far from other metal. A ground plane closer than about
+two cells of `h_t` moves the edge outward, by about 0.05 cell on a substrate 0.8
+cell thick and 0.1 on one 0.4 cell thick
+([the accuracy notes](/rfx/check/model-on-grid/#accuracy)). Preflight does not
+see this.
 
 Keep the cells above and below a trace equal. `run()`, `forward()` and
 `compute_mixed_s_matrix()` (the experimental calculator for lumped plus
@@ -196,9 +208,9 @@ size. By default it puts each sheet's last node 0.35 cell inside the drawn
 edge, which suits square cells. For other cells pass `normal_cell=`, the cell
 normal to the sheet: every free edge then gets two equal cells on each side,
 and its last node lies where the rule puts it (0.35 cell inside where a solid
-ends within two cells of the edge). `equal_normal_cells=True` also
-makes the cells above and below each sheet equal on the normal axes in
-`axes`. [The accuracy notes](/rfx/check/model-on-grid/#accuracy) say where the
+ends at that node or one cell from it). `equal_normal_cells=True` also makes
+the cells above and below each sheet equal on the normal axes in `axes`.
+[The accuracy notes](/rfx/check/model-on-grid/#accuracy) say where the
 rule was checked. Alternatively, `Simulation(snap="declared")`
 accepts the difference as a warning and records the choice on
 `Simulation.realized_geometry()`; it changes neither the mesh nor the solved

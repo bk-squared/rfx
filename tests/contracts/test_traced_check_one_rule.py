@@ -503,7 +503,7 @@ def test_ringdown_refused_at_forward_admission(monkeypatch, no_callbacks, graded
 
 
 def _forward_scene(feature):
-    kwargs = {"dy_profile": np.full(8, 0.001)} if feature == "graded" else {}
+    kwargs = {"dy_profile": np.full(8, 0.001), "snap": "declared"} if feature == "graded" else {}
     boundary = (
         BoundarySpec(x="periodic", y="pec", z="pec") if feature == "periodic" else "pec"
     )

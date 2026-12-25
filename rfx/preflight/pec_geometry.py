@@ -1528,7 +1528,9 @@ def _warn_sheet_effective_size(_w, ctx, boxes, *, include_impedance_sheets=True)
         "in-plane profiles with rfx.mesh_edges.edge_aware_profiles(domain, "
         "dx, sheets=[...], solids=[...], axes=\"xyz\", equal_normal_cells=True) and pass them as "
         "Simulation(dx_profile=..., dy_profile=..., dz_profile=...); a node ON the edge is "
-        "not the fix. That option makes the cells above and below each sheet equal and "
+        + ("the fix only for a film judged by the cells it covers. "
+           if any("cells it covers" in row[-1] for row in rows) else "not the fix. ") +
+        "That option makes the cells above and below each sheet equal and "
         "places its edges by the rule; without it, a mesh whose cells at the edge are not "
         'square can be refused again. Use Simulation(..., snap="declared") to accept the '
         "declared geometry knowingly without changing the solved geometry. "

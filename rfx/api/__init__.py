@@ -2081,6 +2081,7 @@ class Simulation(
             "dy_profile": self._dy_profile,
             "dz_profile": self._dz_profile,
             "dt": float(grid.dt),
+            "stencil_order": self._stencil_order,
         }
     def plan_mesh(
         self,

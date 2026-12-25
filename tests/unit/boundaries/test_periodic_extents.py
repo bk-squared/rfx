@@ -109,7 +109,7 @@ def test_microstrip_plane_and_substrate_endpoint_at_period():
 
 @pytest.mark.parametrize('kind,snap', [
     ('pec', 'strict'), ('pec', 'declared'),
-    ('surface_impedance', 'strict'), ('dc', 'strict'), ('dc', 'declared'),
+    ('surface_impedance', 'strict'), ('dc', 'strict'),
 ])
 def test_thin_sheet_at_period_has_zero_plane_edges(kind, snap):
     from rfx.boundaries.pec import realized_pec_edge_masks
@@ -123,7 +123,7 @@ def test_thin_sheet_at_period_has_zero_plane_edges(kind, snap):
                                thickness=35e-6, **options)
         sim.add_source((.003, .002, .002), 'ez', amplitude_kind='field')
         sim.add_probe((.005, .003, .002), 'ez')
-        if kind in ("pec", "dc") and snap == "strict":
+        if kind == "pec" and snap == "strict":
             assert sim.preflight().by_code("sheet_effective_size")[0].severity == "error"
             with pytest.raises(ValueError, match="conductor sheet dimension"):
                 sim.run(n_steps=8, compute_s_params=False)

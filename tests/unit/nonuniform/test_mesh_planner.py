@@ -1,4 +1,5 @@
 import json
+import dataclasses
 import numpy as np
 import pytest
 
@@ -141,26 +142,21 @@ def test_plan_simulation_mesh_suppresses_preflight_output_and_captures_sparam_is
     assert all(row["message"] not in payload["warnings"] for row in payload["support_checks"])
 
 
-def test_waveguide_plan_files_the_e_plane_note_as_info_not_warn():
-    """A healthy two-port guide must not show a "warn" row for a record.
-
-    The waveguide setup audits always report the known E-plane offset, and
-    _support_rows used to key row status on the "ERROR:" text prefix alone, so
-    every waveguide mesh plan showed it as something to fix. Severity-aware
-    rows file it as ``status="info"``, a state this schema already uses.
-    """
+def test_waveguide_plan_reports_a_port_pair_only_where_it_is_not_mirrored():
     from tests import _waveguide_chain_battery_fixture as F
 
     sim = F.build_simulation("thru", F.DX_LADDER[0])
-    plan = plan_simulation_mesh(sim, n_steps=4, sparameter_calculator="waveguide")
-    rows = [r for r in plan.support_checks
-            if r["source"] == "sparameter_preflight"]
-    assert rows
-    info_rows = [r for r in rows if "mirror audit" in r["message"]]
-    assert info_rows and all(r["status"] == "info" for r in info_rows), rows
-    assert any(r["status"] == "warn" and "T/tau_far" in r["message"]
-               for r in rows), rows
-    assert not any(r["status"] == "fail" for r in rows), rows
+
+    def rows():
+        plan = plan_simulation_mesh(sim, n_steps=4, sparameter_calculator="waveguide")
+        return [(r["status"], r["message"]) for r in plan.support_checks if r["source"] == "sparameter_preflight"]
+
+    mirrored = rows()
+    assert ["T/tau_far" in message for _, message in mirrored] == [True, True], mirrored
+    port = sim._waveguide_ports[1]
+    sim._waveguide_ports[1] = dataclasses.replace(port, x_position=port.x_position - F.DX_LADDER[0])
+    moved = [status for status, message in rows() if "mirror audit" in message]
+    assert moved == ["warn"] * 4
 
 
 def test_plan_simulation_mesh_propagates_unexpected_sparam_errors(monkeypatch):

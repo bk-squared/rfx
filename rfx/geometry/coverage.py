@@ -265,11 +265,15 @@ def straight_outline(shape, normal_axis) -> bool:
 
 
 def _judged_fringe(faces, along, across, axis, spec, surroundings, walls):
-    """Area past the free edges across ``axis``, each with its own offset."""
+    """Area past the free edges across ``axis``, each with its own offset.
+
+    The least and the most it can be: they differ where a traced material
+    leaves two offsets open.
+    """
     periodic = surroundings.periodic[axis]
     count = faces.shape[1]
     cells = np.arange(count)
-    fringe, used = 0.0, []
+    least, most, used = 0.0, 0.0, []
     for side in (1, -1):
         beyond = np.roll(faces, -side, axis=1)
         second = np.roll(faces, -2 * side, axis=1)
@@ -291,9 +295,12 @@ def _judged_fringe(faces, along, across, axis, spec, surroundings, walls):
                 rows[:surroundings.shape[3 - axis - spec.normal_axis]],
                 width=2 if inner[columns, cell].all() else 1,
                 one_cell_gap=bool(second[columns, cell].any()))
-            fringe += offset.cells * across[(cell + side) % count] * float(along[columns].sum())
+            values = (offset.cells, offset.cells if offset.other is None else offset.other)
+            strip = across[(cell + side) % count] * float(along[columns].sum())
+            least += min(values) * strip
+            most += max(values) * strip
             used.append(offset)
-    return fringe, used
+    return least, most, used
 
 
 def realized_sheet_size_metrics(shape, spec, grid, *, normal_axis, solved_spans=None,
@@ -301,8 +308,10 @@ def realized_sheet_size_metrics(shape, spec, grid, *, normal_axis, solved_spans=
     """Judge Box spans or the effective area of enclosed non-Box faces.
 
     A mesh whose outline runs along the grid axes uses the edge offset that
-    ``surroundings`` finds at each free side. A curved or slanted outline
-    keeps ``EDGE_OFFSET`` on its steps.
+    ``surroundings`` finds at each free side. Where a traced material leaves
+    two offsets open, the area between them that lies closest to the drawn
+    one counts. A curved or slanted outline keeps ``EDGE_OFFSET`` on its
+    steps.
     """
     if isinstance(shape, Box):
         rows = []
@@ -326,13 +335,14 @@ def realized_sheet_size_metrics(shape, spec, grid, *, normal_axis, solved_spans=
     if not area:
         return SheetSizeMetrics(None, drawn)
     if surroundings is not None and straight_outline(shape, normal_axis):
-        fringe = 0.
+        least = most = 0.
         used: list = []
         for f, along, across, axis in ((faces, du, dv, v), (faces.T, dv, du, u)):
             walls = (getattr(grid, f"pad_{'xyz'[axis]}_lo", 0),
                      f.shape[1] - getattr(grid, f"pad_{'xyz'[axis]}_hi", 0))
-            part, offsets = _judged_fringe(f, along, across, axis, spec, surroundings, walls)
-            fringe, used = fringe + part, used + offsets
+            low, high, offsets = _judged_fringe(f, along, across, axis, spec, surroundings, walls)
+            least, most, used = least + low, most + high, used + offsets
+        fringe = least if drawn is None else min(max(drawn - area, least), most)
         return SheetSizeMetrics(area + fringe, drawn, (), tuple(used))
     fringe = 0.
     for f, along, across, axis in ((faces, du, dv, v), (faces.T, dv, du, u)):

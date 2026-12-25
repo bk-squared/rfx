@@ -75,7 +75,7 @@ def test_measurement_times_match_executed_steps(tmp_path):
     result = sim.forward(n_steps=3, skip_preflight=True)
     assert clock.time(0, "E") == result.dt
     assert clock.time(1, "H") == 1.5 * result.dt
-    assert result.realized_geometry.dt == result.dt
+    assert result.realized_geometry.dt == result.dt == sim.plan_mesh(n_steps=3).cfl["dt"]
     report = tmp_path / "report.json"
     save_experiment_report(report, sim, result)
     assert json.loads(report.read_text())["grid"]["dt"] == result.dt

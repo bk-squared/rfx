@@ -28,6 +28,7 @@ def resolve_terminates(sim, value, *, port):
 
     An integer is the number of an ``add()`` call, counted from 0. A shape that
     is solved as its pieces names all of them; fewer than all are refused.
+    A reference keeps its body, also after its material stopped being a metal.
     """
     if value is None:
         return ()
@@ -36,9 +37,12 @@ def resolve_terminates(sim, value, *, port):
     for item in value if isinstance(value, (list, tuple)) else [value]:
         reference = None
         if isinstance(item, ConductorReference):
-            reference = next((ref for ref, entry in candidates
-                              if ref.collection == item.collection and entry is item.entry), None)
-        elif isinstance(item, Integral) and not isinstance(item, bool):
+            if not any(entry is item.entry for entry in getattr(sim, item.collection)):
+                raise ValueError(f"{port}: unknown conductor in terminates={item!r}")
+            if not any(ref.entry is item.entry for ref in resolved):
+                resolved.append(item)
+            continue
+        if isinstance(item, Integral) and not isinstance(item, bool):
             drawn = drawn_entries(sim)
             reference = next((ref for ref, entry in candidates
                               if 0 <= item < len(drawn) and drawn_entry(entry) is drawn[item]), None)

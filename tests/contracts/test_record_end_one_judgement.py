@@ -490,7 +490,7 @@ def test_s2b_realized_accumulator_corners_and_forward_jit(kind):
         far = np.array([6., 9., 18.])
     drive = SimpleNamespace(impedance=0., position=(0., 0., 0.),
                             waveform=lambda t: jnp.where(t < 2., 1., 0.))
-    sim = SimpleNamespace(_ports=[drive], _msl_ports=[], _tfsf=None)
+    sim = SimpleNamespace(_ports=[drive], _msl_ports=[], _tfsf=None, _stencil_order=2)
     coverage = accumulator_coverage(result, sim=sim)
     row, = coverage.rows()
     assert row["end_step"] == 2 + math.ceil(np.linalg.norm(far))

@@ -11,15 +11,16 @@ import numpy as np
 
 from rfx.backend import backend_class
 from rfx.core.jax_utils import is_tracer
-from rfx.mesh_edges import EDGE_OFFSET, EdgeOffset, judged_edge_offset
+from rfx.mesh_edges import EDGE_OFFSET, EDGE_RULE_TEXT, EdgeOffset, judged_edge_offset
 
 DIELECTRIC_FACE = "the sheet ends on a dielectric face"
 THICK_METAL = "the metal is one cell thick or thicker at the edge"
 ONE_CELL_GAP = "the gap beside the edge is one cell wide"
 CLOSED_GAP = "the gap beside the edge is one cell wide and the rule would close it"
 ONE_CELL_METAL = "the metal is one cell wide"
-TRACED_MATERIAL = ("the material beside the edge is traced, so a dielectric "
-                   "face at the edge would not be seen")
+TRACED_MATERIAL = (f"the material beside the edge is traced, so it is not known whether "
+                   f"the sheet ends on a dielectric face, where the rule {EDGE_RULE_TEXT} "
+                   f"gives way to {EDGE_OFFSET:g} cell")
 
 
 def _host_block(array, picks):
@@ -38,14 +39,19 @@ class SheetSurroundings:
     ``nodes`` are the three node lines in metres, ``shape`` the grid shape,
     ``periodic`` the axes that wrap and ``domain`` their periods.
     ``materials`` and ``metal`` are the realized cell materials and the PEC
-    volume cells, or None when the caller has none.
+    volume cells, or None when the caller has none. ``unseen`` says that they
+    exist but cannot be read yet. Then, and with a traced material, an edge
+    where the rule applies may as well end on a dielectric face, and its
+    offset is an ``"either"``.
     """
 
-    def __init__(self, nodes, shape, periodic, domain, *, materials=None, metal=None):
+    def __init__(self, nodes, shape, periodic, domain, *, materials=None, metal=None, unseen=False):
         self.shape = tuple(int(n) for n in shape)
         self.periodic = tuple(bool(p) for p in periodic)
         self.metal = metal
         self.materials = materials
+        self.unseen = unseen or is_tracer(metal) or any(
+            is_tracer(getattr(materials, name, None)) for name in ("eps_r", "sigma", "mu_r"))
         self.cells = []
         for a, n in enumerate(self.shape):
             line = np.asarray(nodes[a], dtype=np.float64)[:n]
@@ -116,12 +122,11 @@ class SheetSurroundings:
         outside = [self.cell(axis, c) for c in out]
         inside = [self.cell(axis, c) for c in into]
         doubt = ONE_CELL_GAP if one_cell_gap else ONE_CELL_METAL if width < 2 else ""
-        if any(is_tracer(getattr(self.materials, name, None))
-               for name in ("eps_r", "sigma", "mu_r")):
-            doubt = doubt or TRACED_MATERIAL
         offset = judged_edge_offset(
             inside, outside, self.cell(normal, plane - 1), self.cell(normal, plane),
             blocked=self._blocked(axis, node, normal, plane, rows), doubt=doubt)
         if offset.basis != "fixed" and offset.cells >= 0.5 and (one_cell_gap or outside[1] is None):
             return EdgeOffset(EDGE_OFFSET, "fixed", CLOSED_GAP)
+        if self.unseen and offset.basis != "fixed":
+            return offset._replace(basis="either", reason=TRACED_MATERIAL, other=EDGE_OFFSET)
         return offset
