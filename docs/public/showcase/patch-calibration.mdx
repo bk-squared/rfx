@@ -19,6 +19,16 @@ without these values. The case shows that the gradient recovers material values 
 model was built with. It does not show how close the model is to a real board.
 
 <figure data-rfx="media">
+  <img src="/rfx/showcase/assets/patch-calibration/structure.png" loading="lazy" alt="Top view of a rectangular patch on a larger substrate with the probe left of its centre, and a section through the thin substrate with the probe from the ground to the patch" />
+  <figcaption>Antenna as rfx 2.0.0 solves it on 0.79 mm cells, to scale. The metal sheets have no thickness and the probe no radius in the model. (a) Top view. The dashed line is the ground under the substrate, and the probe is 8.73 mm from the patch centre. (b) Section A–A′ through the probe. The substrate reaches one cell beyond the ground on two sides. The fit changes the substrate's permittivity and conductivity and nothing else.</figcaption>
+</figure>
+
+<figure data-rfx="media">
+  <img src="/rfx/showcase/assets/patch-calibration/s11.png" loading="lazy" alt="|S11| from 2.15 to 2.50 GHz. The start curve has its dip at 2.335 GHz. The curve after 51 updates lies within 0.4 dB of the reference curve with its dip at 2.285 GHz" />
+  <figcaption>|S11| of the start, of the reference and of the fit after 51 updates. The reference is computed by rfx with εr 2.30 and σ 3.0 mS/m; it is not a measurement.</figcaption>
+</figure>
+
+<figure data-rfx="media">
   <video controls playsInline preload="metadata" poster="https://remilab.cnu.ac.kr/share/f1abd0bff18d/patch-calibration/patch_calibration_film_poster.png" aria-label="A narrated film of the calibration: the patch antenna cut open at its probe, the field of one run, and the model's |S11| curve moving onto the reference curve while the permittivity and loss values move toward the values the reference was computed with">
     <source src="https://remilab.cnu.ac.kr/share/f1abd0bff18d/patch-calibration/patch_calibration_film.mp4" type="video/mp4" />
     <a href="https://remilab.cnu.ac.kr/share/f1abd0bff18d/patch-calibration/patch_calibration_film.mp4">Download the film (MP4, 1920×1080, 77 s)</a>.
@@ -40,7 +50,12 @@ from 4.4×10⁻² to 9.9×10⁻⁶. The permittivity is within 0.1 % of 2.30 aft
 updates. The optimizer's momentum then carries both values past the reference ones,
 the conductivity up to 4.9×10⁻³ S/m, and they swing back around them with a
 shrinking amplitude. The fit ends at its declared limit of 51 updates, while the
-conductivity still moves by up to about 1 % per update.
+conductivity still moves by up to about 1.3 % per update.
+
+<figure data-rfx="media">
+  <img src="/rfx/showcase/assets/patch-calibration/values.png" loading="lazy" alt="Two plots against the update number. The permittivity rises from 2.20, passes 2.30, and swings back around it. The conductivity rises from 0.3 to 4.9 mS/m and swings around 3.0 mS/m" />
+  <figcaption>Path of the two unknowns toward the values the reference was computed with. The fit stops at update 51 with the conductivity 6.4 % above its value. (a) Relative permittivity. (b) Conductivity.</figcaption>
+</figure>
 
 All runs use one mesh, cells of 0.79 mm. Because the reference comes from the same
 model and mesh, the recovered values are those of this mesh's model; on a real

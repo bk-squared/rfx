@@ -170,8 +170,8 @@ print(f"analytic TM110: {f_tm110 / 1e9:.3f} GHz")
 
 `waveform=port_pulse` tells the fit when the drive ends: the fit starts at
 twice the pulse's peak time, 0.48 ns for this port's 5 GHz pulse. Without it,
-rfx assumes a pulse centred in `freq_range` (8 GHz here, bandwidth 0.8) and
-would start the fit at 0.30 ns, while the port is still driving the cavity.
+rfx assumes a pulse with `f0` at the centre of `freq_range` (8 GHz here,
+bandwidth 0.8) and would start the fit at 0.30 ns, while the port is still driving the cavity.
 
 The strongest mode need not sit at the empty-cavity TM110 value: the wire
 port is a metal post with a resistor inside the cavity, so this is no longer

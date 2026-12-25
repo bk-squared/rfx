@@ -300,11 +300,13 @@ jobs:
     # 2026-10-16 stopgap: main's slowest shard measured 55.4-58.2 min over four runs, and the hosted
     # runner's CPU alone spreads a shard by ~1.4x (actual/predicted 0.71-0.85 on EPYC 9V74/9V45,
     # 1.03-1.16 on EPYC 7763), so a correct PR was ~2 min from a false cancel.
-    # 2026-11-12: the limit stays 75. A re-price leaves a run's slowest shard about 1.3x the mean shard (18 runs
+    # 2026-11-12: the limit stayed 75. A re-price leaves a run's slowest shard about 1.3x the mean shard (18 runs
     # after the 2026-11-05 re-price), so the suite total, not the prices, decides when 75 is reached again.
     # 2026-11-12: twenty shards; 75 kept: predicted p90 slowest shard 42 min today, 54 min after two
     # weeks at 12.4 min/day suite growth (60 would leave ~6 min then).
-    timeout-minutes: 75
+    # 2026-12-26: 100. Shard 1 of run 51808481968 was cancelled at 75 min after all its tests had passed
+    # (4416 s on EPYC 7763, 2731 s predicted, 500 of its 3039 tests without a recorded price).
+    timeout-minutes: 100
     strategy:
       fail-fast: false
       matrix:
