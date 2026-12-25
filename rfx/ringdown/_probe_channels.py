@@ -224,7 +224,7 @@ def forward_probe_report(ctx, res):
 
 
 def traced_probe_completion(plan, result, channels):
-    """Complete the raw probe columns; failures poison values and derivatives."""
+    """Complete the raw probe columns, retaining derivative-only guard refusals."""
     import jax.numpy as jnp
     from rfx.ringdown import _jax as rj
     from rfx.ringdown._forward_context import report_context
@@ -265,14 +265,17 @@ def traced_probe_completion(plan, result, channels):
     stamp = jnp.asarray(probe_stamp(plan, dt), dtype=cdt)
     plain = plain_dft(Y, dt, bins)
     out, status, counts, budgets, poles, masks, records, digests = [], [], [], [], [], [], [], []
+    derivative_status = []
     for n0 in (plan.n_start, plan.n_long):
         factors, _retained = rd._identification_plan(n - n0, dt, ref_hz, Y.shape[1])
         k_max = min(rd.static_pole_bound(n - n0, Y.shape[1], dt, ref_hz), rd.TRACED_POLE_BUDGET)
-        s0, mask, st, tail_arg, count, digest = rj._host_poles_with_digest(
+        s0, mask, st, tail_arg, count, *guard, digest = rj._host_poles_with_digest(
             identify_window if n0 == plan.n_start else rd._witness_identification(identify_window),
-            Y[n0:], k_max, dt, bins)
+            Y[n0:], k_max, dt, bins, guard=True)
         spectra, aux = rj.completion(Y, dt, bins, n0, s0, mask.astype(rdt),
-                                     tail_arg, plain=plain, return_aux=True, factors=factors)
+                                     tail_arg, plain=plain, return_aux=True, factors=factors,
+                                     guard=guard)
+        derivative_status.append(aux.get("derivative_status", jnp.int32(rj.STATUS_OK)))
         st = jnp.where(st == rj.STATUS_OK, aux.get('fit_status', rj.STATUS_OK), st)
         factor = jnp.where(st == rj.STATUS_OK, 1.0, jnp.nan).astype(rdt)
         out.append(normalized(plan, spectra * stamp * factor, cdt))
@@ -288,8 +291,9 @@ def traced_probe_completion(plan, result, channels):
     out = [value * closing for value in out]
     return rd.RingdownForwardResult(
         None, None, jnp.asarray(bins, dtype=rdt), channels, (), None,
-        jnp.stack(status), consistency, jnp.stack(counts), jnp.asarray(budgets), ctx,
+        jnp.stack(status), consistency, jnp.stack(counts), jnp.asarray(budgets), rd._DerivativeReportContext(ctx),
         poles=poles[0], poles_long=poles[1], pole_mask=masks[0], pole_mask_long=masks[1],
         probe_spectra=out[0], probe_spectra_long=out[1], cells=cells,
-        echo_index=result.settling_echo_bound, coefficient_records=tuple(records)
+        echo_index=result.settling_echo_bound,
+        coefficient_records=rj._WindowRecords(records, jnp.stack(derivative_status))
     )._with_window_digests(digests)

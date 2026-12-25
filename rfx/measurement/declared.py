@@ -82,6 +82,7 @@ def package_declared_measurements(sim, grid, *, entry, flux_monitors, waveguide_
                 probe_plane=probe_plane,
                 driven_port=driven_port,
                 s_driven=concrete_array(s_driven),
+                incident_dc=getattr(cfg, "incident_dc", None),
             )
         measurements = list(sparams_result.values())
         if measurements and not any(

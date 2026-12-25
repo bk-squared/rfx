@@ -452,6 +452,7 @@ _WAVEGUIDE_PORT_FIELDS: dict[str, _F] = {
     "n_modes": _INT,
     "waveform": _STR,
     "mode_profile": _STR,
+    "incident_table_tol": _opt(_NUM),
 }
 
 _FLOQUET_PORT_FIELDS: dict[str, _F] = {
@@ -1555,6 +1556,7 @@ def simulation_from_design(document: Any) -> Any:
             payload,
             _WAVEGUIDE_PORT_FIELDS,
             what=f"excitations.waveguide_ports[{index}]",
+            defaults={"incident_table_tol": None},
         )
         sim.add_waveguide_port(values.pop("x_position"), **values)
 
@@ -1633,6 +1635,10 @@ def _assert_round_trip(sim: Any, document: dict) -> None:
     document["excitations"]["coaxial_ports"] = [
         {**_COAXIAL_PORT_DEFAULTS, **entry}
         for entry in document["excitations"]["coaxial_ports"]
+    ]
+    document["excitations"]["waveguide_ports"] = [
+        {"incident_table_tol": None, **entry}
+        for entry in document["excitations"]["waveguide_ports"]
     ]
     _normalize_dft_planes(document)
     document = {**document, "solver": {**_OPTIONAL_SOLVER_DEFAULTS, **document["solver"]}}
