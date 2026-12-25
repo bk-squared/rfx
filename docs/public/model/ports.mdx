@@ -66,7 +66,8 @@ including the circular presets, the default is
 
 `GaussianPulse` starts from zero and its time integral is zero, so a soft
 source driven by it leaves no static field behind. Both Gaussian pulses have
-the width τ = 1/(π·f0·bandwidth) and peak at t0 = `cutoff`·τ after the start.
+the width τ = 1/(π·f0·bandwidth) and an envelope centred at t0 = `cutoff`·τ
+after the start.
 For `GaussianPulse`, `cutoff` (default 3) must be at least 2.5; a smaller one
 is refused. `ModulatedGaussian` defaults to `cutoff=5`.
 

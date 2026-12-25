@@ -78,7 +78,14 @@ def charge_free_dg(t, tau, cutoff, *, _arg_timing=None):
 
 @dataclass(frozen=True)
 class GaussianPulse:
-    """Differentiated Gaussian pulse with center frequency f0, starting at t=0.
+    """Differentiated Gaussian pulse without a carrier, starting at t=0.
+
+    f0 and bandwidth act only through the pulse width tau = 1/(pi*f0*bandwidth).
+    The amplitude spectrum of the differentiated Gaussian is proportional to
+    f*exp(-(f/(f0*bandwidth))^2). It peaks at f0*bandwidth/sqrt(2), not at f0:
+    at 0.35*f0 for bandwidth 0.5, where f0 itself is 21 dB below the peak, and
+    at 0.57*f0 for bandwidth 0.8 (4 dB below). To centre the drive on f_c, use
+    ModulatedGaussian(f0=f_c), or choose f0*bandwidth = sqrt(2)*f_c.
 
     s(t) = -2 * x * exp(-x^2) - exp(-c^2) * exp(-u^2) * (2c + (4c^2 - 2) u - 4c u^2 - 4c^2 u^3)
     for t >= 0 and 0 before, with x = (t - t0)/tau, u = t/tau, c = cutoff.
@@ -97,9 +104,10 @@ class GaussianPulse:
     Parameters
     ----------
     f0 : float
-        Center frequency (Hz).
+        Frequency (Hz) that sets the pulse width together with ``bandwidth``.
+        It is not the peak of the spectrum.
     bandwidth : float
-        Fractional bandwidth (0–1). Default 0.5.
+        Dimensionless factor in the pulse width. Default 0.5.
     amplitude : float
         Scale of the pulse (V/m). Default 1.0. The differentiated Gaussian's
         extrema are +/- sqrt(2/e), about 0.858, times it.
