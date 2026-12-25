@@ -289,7 +289,8 @@ def init_tfsf(
         Propagation direction along the x-axis.
     angle_deg : float
         Signed oblique angle in degrees away from the x-axis. Positive
-        angles tilt toward the positive transverse axis. Non-zero angles
+        angles tilt toward the positive transverse axis for ``"+x"`` and
+        toward the negative one for ``"-x"``. Non-zero angles
         dispatch to the 2D-aux grid and produce a **narrowband** (single-f0)
         oblique wave via a Bloch field-transformation; use a small
         fractional ``bandwidth`` (≲0.15) and an open/commensurate transverse

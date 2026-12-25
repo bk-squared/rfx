@@ -77,7 +77,8 @@ print([f"{m.freq / 1e9:.3f} GHz" for m in modes[:3]])
 
 Coordinates are in metres and `freq_max` in hertz; there are no normalized
 units. With no `dx`, rfx picks a cell size from `freq_max`, and with no
-waveform the source is a `GaussianPulse` centred at `freq_max / 2`.
+waveform the source is `GaussianPulse(f0=freq_max/2, bandwidth=0.8)`, whose
+spectrum peaks near 0.28 `freq_max`.
 rfx's `GaussianPulse` is a differentiated Gaussian and Meep's `GaussianSource`
 is a Gaussian-modulated sinusoid, so the two scripts excite the modes with
 different amplitudes: compare the mode frequencies, not the field values.
