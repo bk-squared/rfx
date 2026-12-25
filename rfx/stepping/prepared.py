@@ -3,8 +3,13 @@
 These entries unpack the solve-owned operands. Metadata holds a weak reference
 back to this product; no reporting assembly participates in stepping.
 """
+from collections.abc import Callable
+from contextvars import ContextVar
 from copy import copy
 from dataclasses import fields
+
+
+_STEP_HOOK: ContextVar[Callable | None] = ContextVar("_step_hook", default=None)
 
 
 def stage(product, *, grid=None, materials=None, **updates):
@@ -88,6 +93,9 @@ def advance(product, stepper, *args, _operand_layout="grid", **kwargs):
         operands[:3] = product.grid, product.materials, product.pec_edges
     elif layout == "disjoint":
         operands[1] = product.kernel_context[0]
+    hook = _STEP_HOOK.get()
+    if hook is not None:
+        return hook(stepper, tuple(operands), kwargs)
     if observer is not None:
         with active_terminal_scope(observer):
             return stepper(*operands, **kwargs)

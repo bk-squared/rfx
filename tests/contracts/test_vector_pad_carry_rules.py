@@ -46,7 +46,7 @@ RULES = {
 
 def carry_keys():
     paths = [ROOT / 'rfx/stepping' / name for name in
-             ('uniform.py', 'uniform_loop.py', 'vmap_scan.py')]
+             ('uniform.py', 'uniform_loop.py', 'segments.py', 'vmap_scan.py')]
     paths += sorted((ROOT / 'rfx/measurement').rglob('*.py'))
     trees = [ast.parse(p.read_text()) for p in paths]
     functions = {}

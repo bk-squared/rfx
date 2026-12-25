@@ -1,4 +1,4 @@
-"""The ring-down completion as a JAX map whose derivative is right.
+"""Ring-down completion with a frozen first-order pole derivative.
 
 Physics. After the pulse, every port voltage and current is a finite sum of the
 same damped oscillations, ``y_n = sum_k r_k lambda_k**n``; the completion
@@ -19,11 +19,16 @@ The map, ``y (n, C) -> completed spectra (nf, C)``, is the research lane's E3':
 * DERIVATIVE of the poles: the Gauss-Newton implicit derivative at ``s0`` with
   the Jacobian and the channel weights frozen at their primal values,
   ``s(y) = s0 + Dmat (y - stop_gradient(y))``, ``Dmat dy`` the least-squares
-  solution of ``A ds = W^(1/2) dy`` with ``A = W^(1/2) P_B^perp D`` (variable
+  solution of ``A ds = W^(1/2) P_B^perp F(dy)`` with
+  ``A = W^(1/2) P_B^perp D`` (variable
   projection, Kaufman's Jacobian, ``D[:, ch, k] = F(t exp(s_k t)) c_k,ch``,
-  ``W`` the squared inverse-RMS(F(y)) channel weights) held constant. D1
-  retains its original-window arithmetic. The right-hand side is zero
-  in value, so ``s(y) == s0`` bit for bit.
+  ``W`` the squared inverse-RMS(F(y)) channel weights) held constant. For
+  D>1 the optional guard data restore dropped eigenvalues to B, D and the
+  frozen residue solve for this step only. Only the original joint poles
+  move in the refit. This agrees with model tangents at zero residual
+  in the augmented fit. D1 retains its original-window arithmetic.
+  The original zero step supplies the value even if the guard derivative
+  is refused, so ``s(y) == s0`` bit for bit.
 * RESIDUES re-fitted differentiably at ``s(y)`` (QR of the traced basis).
 * TAIL. ``1 - lambda z = -expm1(s dt + log z)``: near a resonance the two
   imaginary parts, each about ``omega dt``, cancel to about ``alpha dt``, so in
@@ -38,8 +43,8 @@ poles, the real ones first, padded with an inert pole (``lambda = 0.5`` per
 step) and a mask. Every least-squares problem is solved on
 ``[A * mask; diag(1 - mask)]`` against ``[b; 0]``: a padded column is a unit
 vector in its own extra row, so the real columns see exactly their unpadded
-problem, and the solution is multiplied by the mask, so a padded residue and a
-padded pole derivative are exactly 0.0 in value and in derivative.
+problem. Guard poles occupy spare slots only during the derivative solve.
+For an accepted step the padded residues and pole derivatives are zero.
 
 Transport. The window goes to the host as ``uint32`` words of its samples and
 the poles come back as ``uint32`` words of their real and imaginary parts
@@ -74,6 +79,31 @@ STATUS_TRACED_POLE_STEP_RANK = 6
 STATUS_TRACED_FIT_NONFINITE = 7
 STATUS_JOINT_CAPACITY = 8
 STATUS_JOINT_BASIS_RANK = 9
+STATUS_GUARD_CAPACITY = 10
+STATUS_GUARD_RANK = 11
+STATUS_GUARD_NONFINITE = 12
+
+
+@jax.tree_util.register_pytree_node_class
+class _WindowRecords(tuple):
+    """Main and long coefficient records with separate derivative status leaves."""
+
+    derivative_status: object
+
+    def __new__(cls, records, derivative_status):
+        pair = super().__new__(cls, records)
+        pair.derivative_status = derivative_status
+        return pair
+
+    def __getnewargs__(self):
+        return tuple(self), self.derivative_status
+
+    def tree_flatten(self):
+        return (tuple(self), self.derivative_status), None
+
+    @classmethod
+    def tree_unflatten(cls, aux, children):
+        return cls(*children)
 
 
 def working_dtypes():
@@ -94,7 +124,7 @@ def _callback_keywords():
     return {"vectorized": False}
 
 
-def host_poles(identify_window, window, k_max, dt, freqs):
+def host_poles(identify_window, window, k_max, dt, freqs, *, guard=False):
     """``(s, mask, status, tail_arg, count)`` from the host, traced constants.
 
     ``identify_window(w)`` gets the window as a numpy array of the traced
@@ -111,20 +141,23 @@ def host_poles(identify_window, window, k_max, dt, freqs):
     ``freqs`` formed in float64 on the host and then cast (see the module
     docstring, TAIL). ``count`` is the active joint count before padding or budget
     rejection, or -1 if identification raised; it survives an empty failure mask.
+    With ``guard=True``, append the derivative-only poles and mask in unused
+    slots starting at count, the full dropped count and a capacity flag.
+    On overflow no partial guard basis is returned.
     """
-    return _host_poles_callback(identify_window, window, k_max, dt, freqs, with_digest=False)
+    return _host_poles_callback(identify_window, window, k_max, dt, freqs, with_digest=False, guard=guard)
 
 
 _DEFAULT_HOST_POLES = host_poles
 
 
-def _host_poles_with_digest(identify_window, window, k_max, dt, freqs):
+def _host_poles_with_digest(identify_window, window, k_max, dt, freqs, *, guard=False):
     if host_poles is not _DEFAULT_HOST_POLES:
-        return (*host_poles(identify_window, window, k_max, dt, freqs), None)
-    return _host_poles_callback(identify_window, window, k_max, dt, freqs, with_digest=True)
+        return (*host_poles(identify_window, window, k_max, dt, freqs, guard=guard), None)
+    return _host_poles_callback(identify_window, window, k_max, dt, freqs, with_digest=True, guard=guard)
 
 
-def _host_poles_callback(identify_window, window, k_max, dt, freqs, *, with_digest):
+def _host_poles_callback(identify_window, window, k_max, dt, freqs, *, with_digest, guard=False):
     import jax
     import jax.numpy as jnp
 
@@ -156,6 +189,7 @@ def _host_poles_callback(identify_window, window, k_max, dt, freqs, *, with_dige
         s_out = np.full(K, inert, dtype=np.complex128)
         mask = np.zeros(K, dtype=np.int32)
         status = STATUS_OK
+        identified = None
         try:
             identified = identify_window(w)
             if isinstance(identified, tuple) and len(identified) == 3:
@@ -177,27 +211,42 @@ def _host_poles_callback(identify_window, window, k_max, dt, freqs, *, with_dige
         if s.size:
             mask[:s.size] = np.where(np.asarray(role) == 1, 3, np.where(complete, 1, 2))
         arg = s_out[None, :] * dt + logz[:, None]
-        return (words(s_out), mask, np.asarray(status, dtype=np.int32), words(arg),
-                np.asarray(count, dtype=np.int32)) + digest
+        result = (words(s_out), mask, np.asarray(status, dtype=np.int32), words(arg),
+                  np.asarray(count, dtype=np.int32))
+        if not guard:
+            return result + digest
+        dropped = np.asarray(getattr(identified, "s_guard", ()), np.complex128).ravel()
+        overflow = dropped.size > 0 and count + dropped.size > K
+        s_guard = np.full(K, inert, dtype=np.complex128)
+        guard_mask = np.zeros(K, dtype=np.int32)
+        if status == STATUS_OK and not overflow:
+            slots = slice(count, count + dropped.size)
+            s_guard[slots] = dropped
+            guard_mask[slots] = 1
+        return (*result, words(s_guard), guard_mask, np.int32(dropped.size), np.bool_(overflow)) + digest
 
     w_in = jax.lax.bitcast_convert_type(jax.lax.stop_gradient(window), jnp.uint32)
-    shapes: tuple = (
+    shapes: tuple[jax.ShapeDtypeStruct, ...] = (
         jax.ShapeDtypeStruct((K, 2, n_words), jnp.uint32),
         jax.ShapeDtypeStruct((K,), jnp.int32),
         jax.ShapeDtypeStruct((), jnp.int32),
         jax.ShapeDtypeStruct((nf, K, 2, n_words), jnp.uint32),
-        jax.ShapeDtypeStruct((), jnp.int32),
-    )
+        jax.ShapeDtypeStruct((), jnp.int32))
+    if guard:
+        shapes += (shapes[0], shapes[1], shapes[4], jax.ShapeDtypeStruct((), jnp.bool_))
     if with_digest:
         shapes += (jax.ShapeDtypeStruct((8,), jnp.uint32),)
-    s_words, mask_i, status, arg_words, count, *digest = jax.pure_callback(
+    s_words, mask_i, status, arg_words, count, *extra = jax.pure_callback(
         host, shapes, w_in, **_callback_keywords())
 
     def from_words(x):
         parts = jax.lax.bitcast_convert_type(x[..., 0] if n_words == 1 else x, rdt)
         return jax.lax.complex(parts[..., 0], parts[..., 1]).astype(cdt)
 
-    return (from_words(s_words), mask_i, status, from_words(arg_words), count, *digest)
+    result = from_words(s_words), mask_i, status, from_words(arg_words), count
+    if guard:
+        return (*result, from_words(extra[0]), *extra[1:])
+    return (*result, *extra)
 
 
 
@@ -311,7 +360,7 @@ def _pole_step_jvp(primals, tangents):
 
 
 def completion(y, dt, freqs, n_start, s0, mask, tail_arg, *, plain=None,
-               mutation=None, return_aux=False, factors=()):
+               mutation=None, return_aux=False, factors=(), guard=None):
     """Completed spectra of the record ``y (n, C)`` (samples 0..n-1).
 
     ``s0, mask, tail_arg`` come from :func:`host_poles` for the window
@@ -330,8 +379,13 @@ def completion(y, dt, freqs, n_start, s0, mask, tail_arg, *, plain=None,
     ``aux['fit_status']`` is private; callback poles and masks survive a
     residue refusal. D1 executes its existing numerical path without checks.
 
-    Derivatives. First derivatives follow that frozen surrogate, as does every derivative of
-    an objective that reads no completed output. The poles move by a
+    Derivatives. For D>1, ``guard`` is the four extra outputs of
+    ``host_poles(guard=True)``. If any eigenvalues were dropped, the frozen
+    pole derivative jointly fits them with the original columns. The
+    residue refit and tail use only the original columns. Capacity, rank
+    or finiteness failure of the augmented step gives a NaN derivative
+    and a separate ``aux['derivative_status']``, preserving the value.
+    With no drops the original step supplies the derivative. The poles move by a
     first-order step (:func:`_pole_step`), so an entry of a second-order form
     (``jax.hessian``, or ``jax.grad``, ``jax.jvp``, ``jax.jacfwd``,
     ``jax.jacrev`` nested) that needs the completed spectrum's second
@@ -366,7 +420,10 @@ def completion(y, dt, freqs, n_start, s0, mask, tail_arg, *, plain=None,
 
     fit_poles = jnp.where(mask > 0, s0, jnp.log(INERT_LAMBDA)/dt)
     fitted = fit_window(Yw, fit_poles, dt, mask_c, pole_step=_pole_step,
-                        constant_poles=mutation == "poles_constant", factors=factors, return_bounded=bool(factors))
+                        constant_poles=mutation == "poles_constant", factors=factors,
+                        return_bounded=bool(factors), guard=guard)
+    if factors and guard is not None:
+        fitted, derivative_status = fitted
     if factors:
         s, c, c0, ds, fit_status = fitted[:5]
     else:
@@ -403,6 +460,8 @@ def completion(y, dt, freqs, n_start, s0, mask, tail_arg, *, plain=None,
     aux = {"s_pencil": s0, "mask": mask, "delta_s": ds, "s": s, "c": c, "c0": c0,
            "n_real": jnp.sum(mask), "k_max": K, "n_start": n_start, "n_record": n,
            "fit_status": fit_status, "coefficient_record": record}
+    if factors and guard is not None:
+        aux["derivative_status"] = derivative_status
     return spectra, aux
 
 

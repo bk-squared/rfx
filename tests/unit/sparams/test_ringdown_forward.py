@@ -522,11 +522,12 @@ def test_an_x64_run_weights_the_port_dft_in_complex128():
 
 def _stub_identification(monkeypatch):
     """Poles and tail stubbed out: the check reads only the tail-free S."""
-    def poles(identify_window, window, k_max, dt, freqs):
+    def poles(identify_window, window, k_max, dt, freqs, *, guard=False):
         _, cdt = rj.working_dtypes()
-        return (jnp.full(4, np.log(rj.INERT_LAMBDA) / dt, cdt), jnp.zeros(4, jnp.int32),
+        out = (jnp.full(4, np.log(rj.INERT_LAMBDA) / dt, cdt), jnp.zeros(4, jnp.int32),
                 jnp.int32(rj.STATUS_OK),
                 jnp.full((np.size(freqs), 4), np.log(rj.INERT_LAMBDA), cdt), jnp.int32(0))
+        return (*out, out[0], out[1], jnp.int32(0), jnp.bool_(False)) if guard else out
 
     monkeypatch.setattr(rj, "host_poles", poles)
     monkeypatch.setattr(rj, "completion",
@@ -910,9 +911,9 @@ def test_forward_caps_the_pole_count_for_both_long_windows(monkeypatch):
     seen = []
     host_poles = rj.host_poles
 
-    def capture(identify_window, window, k_max, dt, freqs):
+    def capture(identify_window, window, k_max, dt, freqs, *, guard=False):
         seen.append((window.shape[0], k_max))
-        return host_poles(identify_window, window, k_max, dt, freqs)
+        return host_poles(identify_window, window, k_max, dt, freqs, guard=guard)
 
     monkeypatch.setattr(rj, "host_poles", capture)
     jax.eval_shape(lambda p: sim.forward(
@@ -955,9 +956,9 @@ def test_over_budget_reports_the_kept_count_and_each_window_budget(monkeypatch):
     host_poles = rj.host_poles
     kept = rd.TRACED_POLE_BUDGET + 1
 
-    def over_budget(identify_window, window, k_max, dt, freqs):
+    def over_budget(identify_window, window, k_max, dt, freqs, *, guard=False):
         return host_poles(lambda _w: np.full(kept, -1e8 + 1j),
-                          window, k_max, dt, freqs)
+                          window, k_max, dt, freqs, guard=guard)
 
     monkeypatch.setattr(rj, "host_poles", over_budget)
     sim = _box("graded")

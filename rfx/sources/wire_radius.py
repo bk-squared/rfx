@@ -385,8 +385,10 @@ def stamp_wire_radius(grid, materials, component, radius, cells, *, pole_clearan
             "axial grading is not implemented for this model")
 
     h_parts = list(materials.mu_r_wire or (None, None, None))
-    own_eps = lumped_components(materials.eps_r_lumped)[axis]
-    eps = [e_update_material_at(materials, c, component,
+    volume = (materials if materials.eps_r_cells_xyz is None else
+              materials._replace(eps_r_lumped=None, components=None))
+    own_eps = lumped_components(volume.eps_r_lumped)[axis]
+    eps = [e_update_material_at(volume, c, component,
             tuple(a in getattr(grid, "periodic_axes", "") for a in "xyz"), grid=grid)[0]
            - (0 if own_eps is None else own_eps[c]) for c in cells]
     owned = set()

@@ -175,6 +175,7 @@ FRAME_CASES = (
     ("add_port", "rfx/api/__init__.py", 0),
     ("add_lumped_rlc", "rfx/api/__init__.py", 0),
     ("add_floquet_port", "rfx/api/__init__.py", 0),
+    ("add_waveguide_port", "rfx/api/__init__.py", 0),
     ("add_probe", "rfx/api/__init__.py", 0),
     ("add_vector_probe", "rfx/api/__init__.py", 0),
     ("add_dft_plane_probe", "rfx/api/__init__.py", 0),

@@ -216,6 +216,21 @@ def attach_run_settling_witness(sim, result, *, n_steps=None,
             settling_probe_source_end_index=sim._settling_source_end(result))
         if is_tracer(result.time_series) or is_tracer(bound.get('tau_max')):
             return result
+    from types import SimpleNamespace
+    from rfx.sparams._record_selection import field_outputs_read
+
+    has_s = (getattr(result, 's_params', None) is not None
+             or bool(getattr(result, 'waveguide_sparams', None)))
+    declared = field_outputs_read(SimpleNamespace(
+        ntff_box=sim._ntff, dft_planes=sim._dft_planes,
+        flux_monitors=sim._flux_monitors,
+        current_moment_monitor=sim._current_moments))
+    outputs_read = set(declared) | set(field_outputs_read(result))
+    if has_s:
+        outputs_read.add("S-parameters")
+    if (forward_result and not outputs_read
+            and all(row["verdict"] == "covered" for row in coverage.rows())):
+        return result
     from rfx.measurement import decay_stop_first
     settling_db, witness = decay_stop_first(result, *sim._run_settling_witness(result))
     tail_status = witness["status"]
@@ -232,19 +247,8 @@ def attach_run_settling_witness(sim, result, *, n_steps=None,
     if tail_status in {"pass", "absent"} and warn_uncovered(witness):
         return result
 
-    from types import SimpleNamespace
     from rfx.api._sparams import _warn_if_ringdown_truncated
-    from rfx.sparams._record_selection import field_outputs_read
 
-    has_s = (getattr(result, 's_params', None) is not None
-             or bool(getattr(result, 'waveguide_sparams', None)))
-    declared = field_outputs_read(SimpleNamespace(
-        ntff_box=sim._ntff, dft_planes=sim._dft_planes,
-        flux_monitors=sim._flux_monitors,
-        current_moment_monitor=sim._current_moments))
-    outputs_read = set(declared) | set(field_outputs_read(result))
-    if has_s:
-        outputs_read.add("S-parameters")
     if not outputs_read:
         return result
     every_output = (("S-parameters",) if has_s else ()) + tuple(
