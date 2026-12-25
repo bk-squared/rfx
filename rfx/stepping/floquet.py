@@ -81,10 +81,9 @@ def inject_floquet_source(
     step : int
         Current timestep index.
     f0 : float
-        Frequency (Hz) that sets the pulse width with ``bandwidth``; the
-        spectrum peaks at ``f0 * bandwidth / sqrt(2)``.
+        Center frequency (Hz).
     bandwidth : float
-        Dimensionless factor in the pulse width.
+        Fractional bandwidth.
     amplitude : float
         Source amplitude (V/m).
     polarization : str
