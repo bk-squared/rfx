@@ -46,3 +46,32 @@ def test_a_weak_insert_before_a_two_mode_port():
         up, down = reflected(1e-3), reflected(-1e-3)
     np.testing.assert_allclose(up[1, 0], up[0, 1], rtol=.01)
     np.testing.assert_allclose(up, -down, rtol=0, atol=.02 * np.abs(up).max())
+
+
+@pytest.fixture
+def double_precision():
+    with jax.enable_x64():
+        yield
+
+
+@pytest.mark.parametrize("graded", [False, True])
+def test_a_loss_with_a_target_has_one_slope_at_a_match_in_both_directions_of_ad(graded, double_precision):
+    """|S11 - 0.1j|^2 of an empty guide against the contrast of an insert, beside a central difference."""
+    h, n = 2e-3, 30
+    sim = rfx.Simulation(domain=(n * h, .020, .004), dx=h, freq_max=12e9, cpml_layers=8, precision="float64",
+                         boundary=dict(x="cpml", y="pec", z="pec"), **(dict(dx_profile=np.full(n, h)) if graded else {}))
+    for x, way in ((.010, "+x"), (.050, "-x")):
+        sim.add_waveguide_port(x, direction=way, f0=10.5e9, bandwidth=.4, freqs=np.array([10e9, 11e9]),
+                               ref_offset=3, probe_offset=3, name=way)
+    insert = jnp.zeros(sim._build_realized_grid().shape).at[8 + 13:8 + 18].set(1.)
+
+    def loss(contrast):
+        s = sim.compute_waveguide_s_matrix(n_steps=800, eps_override=1 + contrast * insert, normalize="flux",
+                                           skip_preflight=True, checkpoint_segments=20).s_params
+        return jnp.sum(jnp.abs(s[0, 0] - .1j) ** 2)
+
+    _, forward = jax.jvp(loss, (0.,), (1.,))
+    reverse = jax.grad(loss)(0.)
+    difference = (loss(1e-3) - loss(-1e-3)) / 2e-3
+    assert abs(difference) > .01
+    np.testing.assert_allclose([forward, reverse], difference, rtol=5e-3)
