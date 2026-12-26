@@ -119,26 +119,30 @@ uniform `run()` with no S argument: with two driven lumped ports the graded run
 returns fields and S=None with the isolated-drive warning (uniform drives each
 port in its own scan). On one device, the uniform and graded `run()` drive scans drive each
 port in turn, so a passive port still gets its S column.
-The single-port and single-wire paths read one record and,
+Uniform `forward(port_s11_freqs=...)`, the single-port and the single-wire paths read one record and,
 with every port passive, refuse an explicit S request or warn and return no S
 for a default request; the per-port V, I and V_ref spectra stay in
 `lumped_port_sparams` / `wire_port_sparams` through `run(compute_s_params=False)`.
 On one device `run()` and `forward()` form this S
 for periodic declarations too.
 
-### A passive lumped port on a graded mesh split across devices
+### On a uniform mesh `forward()` fills only the driven port's S column
 
 Tracker: #3271
 
-With one driven lumped port and another declared with `excite=False`,
-a single record supplies only the driven column. The passive receiver
-still contributes to that column. An explicit `run(compute_s_params=True,
-devices=...)` refuses the full matrix because the passive port needs its
-own drive. With the default request, `run()` warns and returns
-`s_params=None`. On the same devices, `forward(distributed=True,
-port_s11_freqs=...)` returns the driven column and fills the undriven
-column with NaN. Exclude that column from objectives. To obtain all
-columns, use `run()` on one device if the model fits.
+`forward(port_s11_freqs=...)` on a uniform mesh reads one record. It returns
+the column of the driven lumped or wire port and NaN in the columns of the
+ports declared with `excite=False`; two driven ports are refused. With
+`ringdown=`, which takes wire ports only, the same holds on a graded mesh. Leave the NaN columns out of an
+objective, and make one call per driven port to obtain the others. `run()` on
+one device fills every column, and so does `forward(port_s11_freqs=...)`
+without `ringdown=` on a graded mesh, on one device or several. On several
+devices a uniform mesh refuses a port with `excite=False`.
+
+With lumped and wire ports in one model, uniform `forward()` returns only the
+ports of the driven port's kind, in a smaller matrix and without a message, and
+uniform `run()` refuses to form S. Use a graded mesh, where both calls return
+every port.
 
 ### S-parameters from a run with several excited ports
 
@@ -156,9 +160,11 @@ the reported S11 was 0 dB: an error of 100 % of max |S|.
 Changed in 2.0.0rc1: explicit S requests, including ringdown, on these paths raise
 before stepping when two or more impedance ports have excite=True. Graded
 forward() with neither port_s11_freqs nor ringdown warns once and returns
-s_params=None while the run proceeds.
-Set excite=False on every port but the driven one and run once per driven port,
-or use run(compute_s_params=True) on one device, which drives one port per run
+s_params=None while the run proceeds. After 2.3.1 an explicit request to graded
+run() or forward(port_s11_freqs=...) no longer raises: it drives each port in
+turn. Uniform forward() and forward(ringdown=...) still raise.
+There, set excite=False on every port but the driven one and run once per driven
+port, or use run(compute_s_params=True), which drives one port per run
 on the uniform and the graded mesh. Uniform run(), including its multi-device S
 driver, is unchanged. One excited port with passive receiver ports is unchanged.
 
@@ -695,15 +701,17 @@ A `jax.jit`-traced ε or μr on several devices, or on a backend without host ca
 
 ## Ports and extraction
 
-### The staircased coax line can be 40–44 ohm for a drawn 48.6-ohm line.
+### The staircased coax line can be 32–48 ohm for a drawn 48.6-ohm line.
 
 Tracker: #1958
 
-On these meshes the built coax line is 40–44 ohm for a drawn 48.6 ohm, so the 50-ohm |S11| of a matched coax through-line reads up to about 0.14.
+On these meshes the built coax line is 32.0–48.4 ohm for a drawn 48.6 ohm. One step from 50 ohm to the lowest of them
+reflects |S11| = 0.22, and the two ends of a through-line can add to 0.42.
 The cause is the staircased line, not the port; `line_impedances` reports the built value.
 Setting `impedance=` to that value requests the line's own reference; it does not correct the built geometry.
-A finer mesh changes Z_built non-monotonically: 40.55 / 44.08 / 41.29 ohm at
-0.4 / 0.3 / 0.2 mm on the SMA line (measured; record kept with the project).
+A finer mesh changes Z_built non-monotonically: 44.8 / 32.0 / 45.4 / 48.4 / 45.0 ohm at
+0.5 / 0.4 / 0.3 / 0.25 / 0.2 mm for the default port centred on a mesh node (measured; record kept with the project).
+It also moves with the place of the port on the mesh: half a cell off the node, the 0.4 mm line is 40.5 ohm.
 
 ### A coax-fed patch's S11 does not yet converge over three uniform meshes.
 

@@ -72,7 +72,7 @@
         },
         "lumped_port_sparameters": {
           "status": "limited",
-          "limits": "single-device forward(port_s11_freqs=...) returns the requested bins for lumped and wire ports; not a general full-matrix result; distributed forward refuses explicit port frequencies"
+          "limits": "forward(port_s11_freqs=...) returns the requested bins for lumped and wire ports, every column with one drive per port, on one device or several"
         },
         "msl_s_matrix": {
           "status": "experimental",
