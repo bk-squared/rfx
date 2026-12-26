@@ -61,6 +61,8 @@ import jax
 import jax.numpy as jnp
 import numpy as np
 
+from rfx.core.scale import times_measured
+
 
 @dataclass(kw_only=True)
 class MSLFeedPlaneFields:
@@ -429,7 +431,7 @@ def apply_feed_plane_shift(S, offsets_m, shift_beta):
         d = jnp.exp(-1j * phase).astype(S.dtype)
     else:
         d = jnp.asarray(feed_plane_factors(offsets_m, shift_beta)).astype(S.dtype)
-    return d[:, None, :] * S * d[None, :, :]
+    return times_measured(times_measured(S, d[:, None, :]), d[None, :, :])
 
 
 def full_port_shift(n_ports, msl_port_indices, plane: MSLPlaneShift):

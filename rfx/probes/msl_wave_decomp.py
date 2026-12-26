@@ -491,8 +491,7 @@ def _estimate_beta(
     k_raw = jnp.argmin(resids)
     k = jnp.clip(k_raw, 1, _BETA_SCAN_NODES - 2)
     b_lo, b_mid, _ = grid[k - 1], grid[k], grid[k + 1]
-    r_lo, r_mid, r_hi = (resids[k - 1] ** 2, resids[k] ** 2,
-                         resids[k + 1] ** 2)
+    r_lo, r_mid, r_hi = resids[k - 1], resids[k], resids[k + 1]
     denom = (r_lo - 2.0 * r_mid + r_hi)
     num = 0.5 * (r_lo - r_hi)
     ok = jnp.abs(denom) > 1e-20
@@ -579,6 +578,9 @@ def extract_msl_nprobe(
     its first entry sits at the origin; ``α``/``γ``/``S11`` are therefore
     referenced to probe 0 — identical to the 3-probe extractor's
     convention.
+
+    A frequency whose probes recorded nothing has amplitudes 0, ``s11`` and
+    ``z0`` NaN and ``beta_railed`` True, and gives no other frequency a derivative.
     """
     v = jnp.asarray(v)
     if v.ndim == 1:
@@ -594,9 +596,20 @@ def extract_msl_nprobe(
         beta0 = jnp.broadcast_to(beta0, (v.shape[0],))
 
     def _per_freq(v_row, b0):
+        finite = jnp.isfinite(v_row).all()
+        recorded = finite & (v_row != 0).any()
+        absent = jnp.where(finite, 0., jnp.nan)
+        guess = jnp.real(b0)
+        wave = exp_j(-jax.lax.stop_gradient(guess) * x, xp=jnp).astype(v_row.dtype)
+        v_row = jnp.where(recorded, v_row, wave)
         beta, railed = _estimate_beta(v_row, x, b0)
-        alpha, gamma, residual = _lstsq_alpha_gamma(v_row, x, beta)
-        return alpha, gamma, beta, residual, railed
+        alpha, gamma, squared = _lstsq_alpha_gamma(v_row, x, beta)
+        inexact = squared > 0
+        residual = jnp.where(inexact, jnp.sqrt(jnp.where(inexact, squared, 1)), 0)
+        alpha, gamma, residual = (
+            jnp.where(recorded, a, absent.astype(a.dtype)) for a in (alpha, gamma, residual))
+        beta = jnp.where(recorded, beta, (guess * (1 - _BETA_SCAN_FRAC)).astype(beta.dtype))
+        return alpha, gamma, beta, residual, railed | ~recorded
 
     alpha, gamma, beta, residual, beta_railed = jax.vmap(_per_freq)(v, beta0)
     fit_span_phase, fit_amplification = _msl_fit_conditioning(x, beta, alpha, gamma)

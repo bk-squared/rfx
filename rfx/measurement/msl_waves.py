@@ -8,6 +8,10 @@ from rfx._internal._precision import HIGHEST
 from rfx.measurement.two_wave_fit import two_wave_amplitudes
 
 
+def _sum_of_squares(values):
+    return jnp.sum(values.real ** 2 + values.imag ** 2)
+
+
 def _lstsq_alpha_gamma(
     v: jnp.ndarray, x: jnp.ndarray, beta: jnp.ndarray
 ) -> tuple[jnp.ndarray, jnp.ndarray, jnp.ndarray]:
@@ -28,7 +32,8 @@ def _lstsq_alpha_gamma(
     alpha, gamma : scalar complex
         Forward / backward wave amplitudes at ``x = 0``.
     residual : scalar real
-        L2 norm of ``V − (α e^{−jβx} + γ e^{+jβx})`` — the fit quality.
+        Squared L2 norm of ``V − (α e^{−jβx} + γ e^{+jβx})``. It has a
+        derivative where the fit is exact; its root has none.
     """
     x_c = x.astype(jnp.complex64)
     col_fwd = jnp.exp(-1j * beta * x_c)
@@ -38,8 +43,7 @@ def _lstsq_alpha_gamma(
     alpha = sol[0]
     gamma = sol[1]
     pred = jnp.matmul(a_mat, sol, precision=HIGHEST)
-    residual = jnp.sqrt(jnp.sum(jnp.abs(v - pred) ** 2))
-    return alpha, gamma, residual
+    return alpha, gamma, _sum_of_squares(v - pred)
 
 
 def _msl_fit_conditioning(x, beta, alpha, gamma):

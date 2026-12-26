@@ -311,7 +311,8 @@ def _normalize_probe_spectra(
     response-vs-reference magnitude and phase; invariant to the shared
     drive amplitude.
 
-    A frequency where the reference recorded nothing is NaN: it has no ratio.
+    A frequency where the reference recorded nothing is NaN in the whole
+    matrix, the zeros between the ports included: nothing was measured there.
     """
     n_probes = s_raw.shape[0]
     s_sim = jnp.zeros(target_shape, dtype=jnp.result_type(s_raw, jnp.complex64))
@@ -329,11 +330,20 @@ def _normalize_probe_spectra(
         ref = s_raw[reference_probe]
         for i in range(min(n_ports, n_probes)):
             s_sim = s_sim.at[i, i, :].set(wave_ratio(s_raw[i], ref))
-        return s_sim
+        return jnp.where(jnp.isfinite(wave_ratio(1., ref)), s_sim, jnp.nan)
     raise ValueError(
         f"normalization must be 'per_probe_max' or 'reference_probe', "
         f"got {normalization!r}"
     )
+
+
+def _loss_where_measured(s_sim, s_meas, weight_mag, weight_phase):
+    """:func:`sparam_loss` as a mean over the entries that have a value."""
+    measured = jnp.isfinite(s_sim)
+    return sparam_loss(
+        jnp.where(measured, s_sim, 1), jnp.where(measured, s_meas, 1),
+        weight_mag=weight_mag, weight_phase=weight_phase,
+    ) * (measured.size / jnp.maximum(measured.sum(), 1))
 
 
 def _frequencies_without_reference(s_sim, freqs, normalization):
@@ -608,12 +618,7 @@ def differentiable_material_fit(
             normalization=normalization, reference_probe=reference_probe,
         )
 
-        measured = jnp.isfinite(s_sim)
-        loss = sparam_loss(
-            jnp.where(measured, s_sim, 1), jnp.where(measured, s_meas_jnp, 1),
-            weight_mag=weight_mag, weight_phase=weight_phase,
-        ) * (measured.size / jnp.maximum(measured.sum(), 1))
-        return loss, s_sim
+        return _loss_where_measured(s_sim, s_meas_jnp, weight_mag, weight_phase), s_sim
 
     forward(params, _fixture=dummy_sim, _validate_only=True)
     grid = dummy_sim._build_grid()

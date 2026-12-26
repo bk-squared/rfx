@@ -371,5 +371,129 @@ def test_a_port_without_a_wave_has_no_reflection():
     assert np.isnan(np.asarray(driven_port_reflection(none, none, 50.))).all()
     assert np.isnan(np.asarray(extract_lumped_s11(none, none))).all()
     v = jnp.asarray([[0, 2], [2, 0]], jnp.complex64)[..., None]
-    old = np.asarray(decompose_lumped_s_matrix(v, jnp.zeros_like(v), jnp.ones(2)))[..., 0]
-    np.testing.assert_array_equal(abs(old[[0, 1], [1, 0]]), 1.)
+    assert np.isnan(np.asarray(decompose_lumped_s_matrix(v, jnp.zeros_like(v), jnp.ones(2)))).all()
+
+
+@pytest.mark.parametrize("size", [1., 1e-30])
+def test_a_stored_record_of_an_open_port(size):
+    """V = -A and I = 0 at the driven port reflect all; the other port receives V = A / 2."""
+    from rfx.probes.probes import decompose_lumped_s_matrix
+
+    v = jnp.asarray([[-size, size / 2], [size / 2, -size]], jnp.complex64)[..., None]
+    s = decompose_lumped_s_matrix(v, jnp.zeros_like(v), jnp.ones(2))[..., 0]
+    np.testing.assert_allclose(s, [[1, .5], [.5, 1]], rtol=1e-6)
+
+
+def test_a_device_power_of_zero_keeps_its_slope():
+    """Incident power 1, net power through the device 4 t: the reflected magnitude is sqrt(1 - 4 t)."""
+    from rfx.measurement.flux_weights import scaled_flux
+
+    def magnitude(t):
+        incident = scaled_flux(_plane(1., 1.))
+        return incident.minus(scaled_flux(_plane(4., 4j + t))).root_over(incident)[0]
+
+    assert float(magnitude(0.)) == 1
+    for slope in (jax.grad(magnitude), jax.jacfwd(magnitude), jax.jit(jax.grad(magnitude))):
+        assert float(slope(0.)) == pytest.approx(-2., rel=1e-6)
+
+
+@pytest.mark.parametrize("wrap", [lambda f: f, jax.jit])
+def test_a_missing_frequency_stays_out_of_the_impedance_slope(wrap):
+    """S = 0.2 from z to 50 ohm: r = (50 - z) / (50 + z), S' = (0.2 - r) / (1 - 0.2 r)."""
+    s = jnp.asarray([[[.2, jnp.nan]]], jnp.complex64)
+
+    def read(z):
+        return rfx.renormalize_power_waves(s, z[None], jnp.asarray([50.]))[0, 0]
+
+    r, dr = 5 / 95, -100 / 95 ** 2
+    assert complex(read(jnp.float32(45.))[0]).real == pytest.approx((.2 - r) / (1 - .2 * r), rel=1e-6)
+    assert np.isnan(np.asarray(read(jnp.float32(45.))[1]))
+    slope = wrap(jax.grad(lambda z: read(z)[0].real))(jnp.float32(45.))
+    assert float(slope) == pytest.approx(-(1 - .2 ** 2) / (1 - .2 * r) ** 2 * dr, rel=1e-5)
+
+
+def test_a_missing_column_stays_out_of_the_other_columns():
+    """Only port 0 changes its reference; the column driven at port 1 was refused."""
+    whole = np.array([[.2, .3], [.4, .1]], np.complex64)
+    s = jnp.asarray(whole).at[:, 1].set(jnp.nan)
+    z = [45., 50.], [50., 50.]
+    read = np.asarray(rfx.renormalize_power_waves(s, *z))
+    np.testing.assert_allclose(read[:, 0], rfx.renormalize_power_waves(whole, *z)[:, 0], rtol=1e-6)
+    assert np.isnan(read[:, 1]).all()
+    slope = jax.grad(lambda t: rfx.renormalize_power_waves(t * s, *z)[1, 0].real)(1.)
+    exact = jax.grad(lambda t: rfx.renormalize_power_waves(t * whole, *z)[1, 0].real)(1.)
+    assert float(slope) == pytest.approx(float(exact), rel=1e-6)
+
+
+def test_a_missing_frequency_stays_out_of_the_plane_shift():
+    """S = exp(-2j b L) over a line of 1 m."""
+    from rfx.measurement.msl_planes import apply_feed_plane_shift
+
+    s = jnp.asarray([[[1., jnp.nan]]], jnp.complex64)
+    slope = jax.grad(lambda b: apply_feed_plane_shift(s, np.ones(1), b * jnp.ones((1, 2)))[0, 0, 0].real)(.3)
+    assert float(slope) == pytest.approx(-2 * np.sin(.6), rel=1e-5)
+
+
+@pytest.mark.parametrize("guess", [300., [300., 0.]])
+def test_an_empty_record_stays_out_of_the_microstrip_fit(guess):
+    """The second frequency recorded nothing. The slope of the first is a central difference in double precision."""
+    from rfx.probes.msl_wave_decomp import extract_msl_nprobe
+
+    x = np.arange(6) * 1e-3
+    wave = np.exp(-300j * x) + .25 * np.exp(300j * x)
+
+    def read(t):
+        first = jnp.asarray(wave).at[0].add(t)
+        fit = extract_msl_nprobe(jnp.stack([first, 0 * t * first]), x, jnp.asarray([.015, 0.]), beta0=jnp.asarray(guess))
+        return fit["s11"].real, fit
+
+    s11, fit = read(.1)
+    assert float(s11[0]) == pytest.approx(.24791057, rel=1e-4)
+    assert np.isnan(np.asarray(fit["s11"][1])) and np.isnan(np.asarray(fit["z0"][1]))
+    assert float(abs(fit["alpha"][1])) == 0 and bool(fit["beta_railed"][1]) and not bool(fit["beta_railed"][0])
+    for slope in (jax.grad(lambda t: read(t)[0][0]), jax.jacfwd(lambda t: read(t)[0][0])):
+        assert float(slope(.1)) == pytest.approx(-.21446812, rel=1e-3)
+
+
+def _drives(a, b):
+    from rfx.measurement.sparam_assembly import msl_solve_s_from_waves
+
+    ports = range(len(a))
+    return msl_solve_s_from_waves(*([[jnp.asarray(m[j, d])[None] for j in ports] for d in ports]
+                                    for m in (a.astype(np.complex64), b.astype(np.complex64))))
+
+
+def test_every_drive_has_its_own_strength():
+    """A through line driven 2^140 times harder from one side than from the other."""
+    a = np.array([[1, .25], [.25, 1]]) * [2.**70, 2.**-70]
+    b = np.array([[0, 1], [1, 0]]) @ a
+    s, cond = _drives(a, b)
+    np.testing.assert_allclose(s[..., 0], [[0, 1], [1, 0]], atol=1e-6)
+    assert cond[0] == pytest.approx(5 / 3, rel=1e-5)
+    np.testing.assert_allclose(jax.jit(lambda a, b: _drives(a, b)[0])(a, b)[..., 0], s[..., 0], atol=1e-6)
+
+
+@pytest.mark.parametrize("a", [[[3, 7], [3, 7]], [[.3, .1], [.9, .3]]])
+def test_dependent_drives_have_no_solution(a):
+    a = np.array(a, float)
+    s, cond = _drives(a, a / 2)
+    assert np.isnan(np.asarray(s)).all() and cond[0] >= 1e300
+    assert np.isnan(np.asarray(jax.jit(lambda a: _drives(a, a / 2)[0])(a))).all()
+
+
+@pytest.mark.parametrize("xp", [np, jnp])
+def test_a_flux_magnitude_needs_an_incident_wave(xp):
+    """No incident wave: NaN. No outgoing wave: the magnitude alone. Neither reaches the slope of the first."""
+    from rfx.measurement.waveguide_power import flux_scattering
+
+    defined = np.ones(3, bool)
+
+    def read(t):
+        return flux_scattering(xp.asarray([.5, .5, .5]) * t, xp.asarray([2j, 1., 0.]) * t, xp.asarray([1., 0., 1.]) * t,
+                               defined, xp=xp)
+
+    s = np.asarray(read(1.))
+    np.testing.assert_allclose(s[[0, 2]], [.5j, .5], atol=1e-7)
+    assert np.isnan(s[1])
+    if xp is jnp:
+        assert float(jax.grad(lambda t: read(t)[0].imag)(1.)) == pytest.approx(.5, rel=1e-6)

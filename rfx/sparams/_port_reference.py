@@ -18,7 +18,7 @@ import jax
 import jax.numpy as jnp
 import numpy as np
 
-from rfx.core.scale import working
+from rfx.core.scale import times_measured, working
 
 
 def renormalize_power_waves(S, z_from, z_to):
@@ -44,7 +44,9 @@ def renormalize_power_waves(S, z_from, z_to):
     object, nothing computed). Ports whose reference does not change enter
     the product in block form: the columns driven at a changed port read
     only the columns driven at changed ports, so a NaN column driven at an
-    unchanged port (a refused column) stays confined to itself.
+    unchanged port (a refused column) stays confined to itself. An entry that
+    depends on a missing one is NaN, and gives neither ``S`` nor the
+    impedances a derivative.
     """
     n = int(S.shape[0])
     if S.ndim not in (2, 3) or S.shape[1] != n:
@@ -88,6 +90,11 @@ def renormalize_power_waves(S, z_from, z_to):
     s_f = xp.moveaxis(S if S.ndim == 3 else S[..., None], -1, 0)
     s_mm = s_f[:, m][:, :, m]
     s_km = s_f[:, k][:, :, m]
+    has_mm = xp.isfinite(s_mm).all(axis=(-2, -1), keepdims=True)
+    has_km = xp.isfinite(s_km).all(axis=-1, keepdims=True)
+    s_mm = xp.where(has_mm, s_mm, 0)
+    s_km = xp.where(has_km, s_km, 0)
+    missing = xp.asarray(complex(np.nan, np.nan), dtype=out_dtype)
     eye_m = xp.eye(m.size, dtype=out_dtype)
     kmat = eye_m - rm[:, None] * s_mm
 
@@ -97,14 +104,16 @@ def renormalize_power_waves(S, z_from, z_to):
             -1, -2)
 
     s_mm_minus_r = s_mm - rm[:, None] * eye_m
-    out_mm = cm[:, None] * _right_y(s_mm_minus_r) / cm[None, :]
-    out_km = _right_y(s_km) / cm[None, :]
+    out_mm = xp.where(has_mm, cm[:, None] * _right_y(s_mm_minus_r) / cm[None, :], missing)
+    out_km = xp.where(has_mm & has_km, _right_y(s_km) / cm[None, :], missing)
     if k.size:
         s_mk = s_f[:, m][:, :, k]
         s_kk = s_f[:, k][:, :, k]
+        has_mk = xp.isfinite(s_mk).all(axis=-2, keepdims=True)
+        s_mk = xp.where(has_mk, s_mk, 0)
         x = xp.linalg.solve(kmat, rm[:, None] * s_mk)
-        out_mk = cm[:, None] * (s_mk + s_mm_minus_r @ x)
-        out_kk = s_kk + s_km @ x
+        out_mk = xp.where(has_mm & has_mk, cm[:, None] * (s_mk + s_mm_minus_r @ x), missing)
+        out_kk = xp.where(has_mm & has_km & has_mk, s_kk + s_km @ x, missing)
         top = xp.concatenate([out_mm, out_mk], axis=-1)
         bottom = xp.concatenate([out_km, out_kk], axis=-1)
         blocked = xp.concatenate([top, bottom], axis=-2)
@@ -204,4 +213,4 @@ def coax_two_port_line_waves(S, grid, eps_scale, z_tem, *, center_xy,
     else:
         z_line = jnp.stack([jnp.asarray(z) for z in z_line])
         root = jnp.sqrt(z_line)
-    return S * (root[None, :, None] / root[:, None, None]), z_line
+    return times_measured(S, root[None, :, None] / root[:, None, None]), z_line

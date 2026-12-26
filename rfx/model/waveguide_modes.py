@@ -1053,13 +1053,21 @@ def guided_wave_travels(freqs, f_cutoff, *, medium, dt=0.0, dx=0.0):
     return resolved & (stepped_frequency(np.asarray(freqs, np.float64), float(dt), xp=np) > float(f_cutoff))
 
 
-def guided_group_factor(freqs, f_cutoff, *, medium, dt=0.0, dx=0.0):
-    """Group velocity of travelling bins over the light speed of the section, from the mesh's own dispersion."""
-    freqs = np.asarray(freqs, np.float64)
-    if dt > 0.0 and dx > 0.0:
-        beta = _compute_beta(freqs, f_cutoff, medium=medium, dt=dt, dx=dx, _table=True).real
-        return port_light_speed(medium) * dt / dx * np.sin(beta * dx) / np.sin(2 * np.pi * freqs * dt)
-    return np.sqrt(1 - (f_cutoff / stepped_frequency(freqs, dt, xp=np)) ** 2)
+def slowest_group_factor(cfg):
+    """Least group velocity of the port's travelling bins over the light speed of its section, by the mesh's dispersion.
+
+    1 without such a bin. A traced time step or cell reads the dispersion of the continuum.
+    """
+    stepped = not (is_tracer(cfg.dt) or is_tracer(cfg.dx)) and cfg.dt > 0.0 and cfg.dx > 0.0
+    at = dict(medium=cfg.medium, dt=float(cfg.dt) if stepped else 0.0, dx=float(cfg.dx) if stepped else 0.0)
+    cutoff, freqs = float(cfg.f_cutoff), np.asarray(cfg.freqs, np.float64)
+    freqs = freqs[np.asarray(guided_wave_travels(freqs, cutoff, **at))]
+    if stepped:
+        turn = _compute_beta(freqs, cutoff, _table=True, **at).real * at["dx"]
+        factors = port_light_speed(cfg) * at["dt"] / at["dx"] * np.sin(turn) / np.sin(2 * np.pi * freqs * at["dt"])
+    else:
+        factors = np.sqrt(1 - (cutoff / freqs) ** 2)
+    return min([1.0, *factors[factors > 0].tolist()])
 
 
 def _compute_beta(freqs, f_cutoff, *, medium, dt=0.0, dx=0.0, _table=False):

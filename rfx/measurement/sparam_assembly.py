@@ -122,8 +122,9 @@ def msl_solve_s_from_waves(wave_a, wave_b):
 
     Returns ``(S, cond_a)`` with ``S`` shaped ``(n_ports, n_ports, n_freqs)``
     indexed ``[receiver, driven, freq]``, and ``cond_a`` the per-frequency
-    condition number of ``A`` (``None`` under tracing). A frequency whose drives
-    were not measured or are dependent is NaN in ``S`` and at least 1e300 in
+    condition number of ``A`` with every drive at its own strength
+    (``None`` under tracing). A frequency whose drives were not measured, or are
+    dependent to the rounding of their precision, is NaN in ``S`` and 1e300 in
     ``cond_a``, and leaves the other frequencies and their slopes alone.
 
     the superseded rule ``S[j, d] = b_j / a_d`` is the ``d``-th
@@ -156,7 +157,7 @@ def msl_solve_s_from_waves(wave_a, wave_b):
         jnp.stack([wave_b[d][j] for d in range(n_ports)], axis=-1)
         for j in range(n_ports)
     ], axis=-2)
-    (A, B), _ = over_power_of_two(A, B, axis=(-2, -1))
+    (A, B), _ = over_power_of_two(A, B, axis=-2)
 
     def solve(drives, received):
         return jnp.swapaxes(
@@ -165,11 +166,16 @@ def msl_solve_s_from_waves(wave_a, wave_b):
     def finite(matrix):
         return jnp.isfinite(matrix).all(axis=(-2, -1), keepdims=True)
 
+    def size(matrix):
+        return jnp.sqrt(jnp.sum(matrix.real ** 2 + matrix.imag ** 2, axis=(-2, -1), keepdims=True))
+
     fixed_a, fixed_b = jax.lax.stop_gradient((A, B))
     solvable = finite(fixed_a) & finite(fixed_b)
-    solvable &= finite(solve(jnp.where(solvable, fixed_a, jnp.eye(n_ports, dtype=A.dtype)),
-                             jnp.where(solvable, fixed_b, 0)))
-    A = jnp.where(solvable, A, jnp.eye(n_ports, dtype=A.dtype))
+    one = jnp.eye(n_ports, dtype=A.dtype)
+    fixed_a = jnp.where(solvable, fixed_a, one)
+    condition = size(fixed_a) * size(solve(fixed_a, jnp.broadcast_to(one, fixed_a.shape)))
+    solvable &= condition < 1 / (n_ports * jnp.finfo(A.dtype).eps)
+    A = jnp.where(solvable, A, one)
     S_solved = jnp.where(solvable, solve(A, jnp.where(solvable, B, 0)), jnp.nan)
     cond_a = None
     if not is_tracer(A):

@@ -15,7 +15,7 @@ import jax
 import jax.numpy as jnp
 
 from rfx.core.dft_utils import dft_window_weight as _dft_window_weight
-from rfx.core.scale import Scaled, quotient, scaled_sums, wave_ratio
+from rfx.core.scale import Scaled, scaled_sums, wave_ratio
 from rfx.measurement.dft import phase as _dft_phase, accumulate as _accumulate, compensated_add
 from rfx.measurement.plan import field_channel
 from rfx.grid import Grid
@@ -1236,7 +1236,7 @@ def update_wire_drive_ref_probe(
     Call this after update_e() / apply_pec() but **before**
     apply_wire_port() — the historical sampling slot.  The receive-wave sign and Z0/n_cells normalization are
     calibrated against this sample (see ``decompose_wire_s_matrix``).  It feeds ONLY the off-diagonal
-    incident-wave denominator and the byte-frozen legacy diagonal; the
+    incident-wave denominator and the legacy diagonal; the
     physical V/I/V_port channels are accumulated post-injection by
     ``update_wire_sparam_probe``.
 
@@ -1286,7 +1286,8 @@ def decompose_lumped_s_matrix(v, i, z0, v_ref=None):
     whole-port frame — the incident wave is built on ``v`` — but its presence
     is what distinguishes a caller on the current sampling contract from a
     stored dump without a separate drive reference. ``v_ref=None`` keeps the legacy per-cell
-    algebra byte-for-byte so such a dump replays to its recorded S-matrix.
+    algebra, so such a dump replays to its recorded S-matrix within rounding.
+    Without an incident wave an entry is NaN.
 
     Parameters
     ----------
@@ -1337,10 +1338,10 @@ def decompose_wire_s_matrix(v, i, z0, port_cell_counts, v_port=None,
     passive-sign current direction flips between the port branch and the
     external branch, so the driven relation is ``V_port = +Z_L*I`` (circuit law ``|I| = |V_src|/(Z0+Z_L)``).
 
-    ``v_port=None`` keeps the legacy per-cell decomposition byte-for-byte
+    ``v_port=None`` keeps the legacy per-cell decomposition
     (per-cell diagonal AND per-cell off-diagonal) — used ONLY by (a) the reference-plane decomposer, whose non-plane
     channels are
-    documented byte-frozen legacy, and (b) replay of dumps without whole-port off-diagonal metadata whose
+    documented legacy, and (b) replay of dumps without whole-port off-diagonal metadata whose
     recorded production S-matrix used the per-cell off-diagonal frame
     (dumps without whole-port voltage metadata also use the legacy diagonal).
 
@@ -1379,7 +1380,7 @@ def decompose_wire_s_matrix(v, i, z0, port_cell_counts, v_port=None,
     ledger always called it: a regression-lock frame, now preserved
     only on the legacy path below).
 
-    LEGACY ``v_port=None`` off-diagonal (byte-frozen): the per-cell decomposition against the PRE-injection drive
+    LEGACY ``v_port=None`` off-diagonal: the per-cell decomposition against the PRE-injection drive
     reference,
 
         a_j = (-V_ref[j,j] + Z0c_j·I[j,j]) / (2·√Z0c_j)
@@ -1406,7 +1407,7 @@ def decompose_wire_s_matrix(v, i, z0, port_cell_counts, v_port=None,
     The |S21| deflation (flux-true 0.97-1.0 vs port-cell 0.52-0.67
     on the canonical thru) was a property of the PER-CELL frame; the
     whole-port frame closes it (measured above), so the deflation now
-    lives only on the legacy ``v_port=None`` path and its byte-frozen
+    lives only on the legacy ``v_port=None`` path and its legacy
     consumers.  The opt-in ``add_port(reference_plane_cells=N)`` path
     (``rfx.probes.refplane``) remains the de-embedded line-plane-wave
     alternative and is untouched.
@@ -1425,7 +1426,7 @@ def decompose_wire_s_matrix(v, i, z0, port_cell_counts, v_port=None,
     v_port : (n_ports, n_ports, n_freqs) complex or None
         Whole-port gap-voltage DFT phasors (``v_port[j, i]`` at receive
         port *i* when driving port *j*): the driven diagonal feeds the physical reflection and every entry feeds the
-        whole-port off-diagonal waves.  None selects the byte-frozen
+        whole-port off-diagonal waves.  None selects the
         legacy per-cell decomposition (diagonal AND off-diagonal — see
         above).
     v_ref : (n_ports, n_ports, n_freqs) complex or None
@@ -1457,14 +1458,8 @@ def decompose_wire_s_matrix(v, i, z0, port_cell_counts, v_port=None,
                 S = S.at[ri, j, :].set(
                     driven_port_reflection(v_port[j, j], i[j, j], z0_i).astype(S.dtype))
             elif ri == j:
-                safe_i = jnp.where(
-                    jnp.abs(i[j, j]) > 0,
-                    i[j, j],
-                    jnp.ones_like(i[j, j]) * 1e-30,
-                )
-                z_in_j = quotient(-v_ref[j, j], safe_i)
-                S = S.at[ri, j, :].set(
-                    quotient(z_in_j - z0_i, z_in_j + z0_i).astype(S.dtype))
+                reflected, incident = scaled_sums(-v_ref[j, j], i[j, j], factor=z0_i)
+                S = S.at[ri, j, :].set(reflected.over(incident).astype(S.dtype))
             elif v_port is not None:
                 b_i, _ = scaled_sums(v_port[j, ri], i[j, ri], factor=z0_i)
                 _, a_j = scaled_sums(v_port[j, j], i[j, j], factor=z0_j)
@@ -1474,14 +1469,13 @@ def decompose_wire_s_matrix(v, i, z0, port_cell_counts, v_port=None,
             else:
                 n_cells_i = max(int(port_cell_counts[ri]), 1)
                 z0_cell_i = z0_i / n_cells_i
-                b_i = (v[j, ri] - z0_cell_i * i[j, ri]) / (
-                    2.0 * jnp.sqrt(z0_cell_i))
+                b_i, _ = scaled_sums(v[j, ri], i[j, ri], factor=z0_cell_i)
                 n_cells_j = max(int(port_cell_counts[j]), 1)
                 z0_cell_j = z0_j / n_cells_j
-                a_j = (-v_ref[j, j] + z0_cell_j * i[j, j]) / (
-                    2.0 * jnp.sqrt(z0_cell_j))
-                safe_a = jnp.where(jnp.abs(a_j) > 0, a_j, jnp.ones_like(a_j))
-                S = S.at[ri, j, :].set(quotient(b_i, safe_a).astype(S.dtype))
+                _, a_j = scaled_sums(-v_ref[j, j], i[j, j], factor=z0_cell_j)
+                b_i = Scaled(b_i.value / (2.0 * jnp.sqrt(z0_cell_i)), b_i.exponent)
+                a_j = Scaled(a_j.value / (2.0 * jnp.sqrt(z0_cell_j)), a_j.exponent)
+                S = S.at[ri, j, :].set(b_i.over(a_j).astype(S.dtype))
     return S
 
 

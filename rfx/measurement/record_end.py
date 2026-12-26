@@ -55,17 +55,8 @@ def _echo_bound_unavailable_reason(exc):
 
 def echo_group_factor(configs):
     """Only each guide's travelling read bins carry its delayed echo, at their group velocity on the mesh."""
-    from rfx.core.jax_utils import is_tracer
-    from rfx.model.waveguide_modes import guided_group_factor, guided_wave_travels
-    g = 1.0
-    for cfg in configs:
-        stepped = not (is_tracer(cfg.dt) or is_tracer(cfg.dx))
-        at = dict(medium=cfg.medium, dt=float(cfg.dt) if stepped else 0., dx=float(cfg.dx) if stepped else 0.)
-        read = np.asarray(cfg.freqs, dtype=np.float64)
-        read = read[np.asarray(guided_wave_travels(read, float(cfg.f_cutoff), **at))]
-        factors = guided_group_factor(read, float(cfg.f_cutoff), **at)
-        g = min([g, *factors[factors > 0].tolist()])
-    return g
+    from rfx.model.waveguide_modes import slowest_group_factor
+    return min([1.0, *map(slowest_group_factor, configs)])
 
 
 def echo_delay_bound(grid, *, sim=None, materials=None, freqs=None, waveguide_ports=(),

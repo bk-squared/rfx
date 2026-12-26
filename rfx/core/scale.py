@@ -101,6 +101,16 @@ def wave_ratio(numerator, denominator, *, missing=np.nan, xp=jnp):
     return xp.where(usable, ratio, _absent_or_undefined(ratio, numerator, denominator, missing, xp))
 
 
+def times_measured(values, factor, *, xp=jnp):
+    """``values * factor``. A value that is not finite stays as it is and gives the factor no derivative.
+
+    The derivative of ``nan * factor`` is NaN even where nothing reads the product, and a factor that all
+    frequencies share would carry it to every one of them.
+    """
+    measured = xp.isfinite(values)
+    return xp.where(measured, xp.where(measured, values, 0) * factor, values)
+
+
 class Scaled(NamedTuple):
     """``value * 2**exponent``: a number whose size need not fit its precision.
 
@@ -112,12 +122,14 @@ class Scaled(NamedTuple):
     exponent: Any
 
     def minus(self, other, *, xp=jnp):
-        """The difference on the larger of the two scales, where only a negligible term can be lost."""
+        """The difference on the larger of the two scales, where only a negligible term can be lost.
+
+        A zero has no say in the scale. It keeps its own exponent, because its derivative need not be zero.
+        """
         mine = xp.where(self.value == 0, other.exponent, self.exponent)
-        theirs = xp.where(other.value == 0, mine, other.exponent)
-        common = xp.maximum(mine, theirs)
-        return Scaled(times_power_of_two(self.value, mine - common, xp)
-                      - times_power_of_two(other.value, theirs - common, xp), common)
+        common = xp.maximum(mine, xp.where(other.value == 0, mine, other.exponent))
+        return Scaled(times_power_of_two(self.value, self.exponent - common, xp)
+                      - times_power_of_two(other.value, other.exponent - common, xp), common)
 
     def over(self, other, *, missing=np.nan, xp=jnp):
         """The quotient."""
@@ -149,15 +161,3 @@ def scaled_sums(first, second, *, factor, xp=jnp):
     exponent = _exponent(xp.where(xp.isfinite(top), top, 1), xp)
     first, second = _divided(first, exponent, xp), factor * _divided(second, exponent, xp)
     return Scaled(first - second, exponent), Scaled(first + second, exponent)
-
-
-@jax.custom_jvp
-def quotient(numerator, denominator):
-    """``numerator / denominator`` with every bit of the plain division, and a slope without the squared denominator."""
-    return numerator / denominator
-
-
-@quotient.defjvp
-def _quotient_jvp(primals, tangents):
-    ratio = primals[0] / primals[1]
-    return ratio, (tangents[0] - ratio * tangents[1]) / primals[1]

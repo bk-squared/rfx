@@ -43,6 +43,23 @@ def mask_power_wave(value, defined, *, xp=jnp):
     return xp.where(defined, value, xp.nan)
 
 
+def wave_launched(incident, defined, *, xp=jnp):
+    """Where a power wave is defined and an incident one was measured."""
+    return defined & xp.isfinite(finite_wave_ratio(incident, incident, defined, xp=xp))
+
+
+def flux_scattering(magnitude, outgoing, incident, defined, *, xp=jnp):
+    """A magnitude from power fluxes with the phase of ``outgoing / incident``.
+
+    NaN where no incident wave was measured, on every mesh. An outgoing wave of
+    zero has no phase and takes 0.
+    """
+    ratio = finite_wave_ratio(outgoing, incident, defined, xp=xp)
+    present = wave_launched(incident, defined, xp=xp) & xp.isfinite(ratio) & xp.isfinite(magnitude)
+    phase = xp.angle(xp.where(present & (xp.abs(ratio) > 0), ratio, 1))
+    return mask_power_wave(xp.where(present, magnitude, 0) * xp.exp(1j * phase), present, xp=xp)
+
+
 def power_wave_ratio(numerator, denominator, receiving, driving, *, xp=jnp):
     defined = power_wave_pair(receiving, driving)
     return mask_power_wave(

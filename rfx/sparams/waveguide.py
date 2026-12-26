@@ -26,9 +26,8 @@ import jax.numpy as jnp
 import numpy as np
 
 from rfx.core.jax_utils import is_tracer
-from rfx.measurement.phasors import exp_j
 from rfx.measurement.waveguide_power import (
-    power_wave_defined, power_wave_pair, finite_wave_ratio, mask_power_wave, warn_power_waves,
+    power_wave_defined, power_wave_pair, flux_scattering, warn_power_waves,
 )
 from rfx.measurement.waveguide_s import (
     assemble_normalized_waveguide_column,
@@ -914,14 +913,9 @@ def _compute_waveguide_s_matrix_nu(
                     dev_wg[recv_name], ref_shift=ref_shifts[recv_idx],
                 )
                 defined = power_wave_pair(dev_wg[recv_name], ref_wg[drive_name])
-                ratio = finite_wave_ratio(b_recv_dev, a_inc_ref, defined)
-                ratio_ok = jnp.abs(ratio) > 0.0
-                phase = jnp.angle(
-                    jnp.where(ratio_ok, ratio, jnp.ones_like(ratio))
-                )
                 P_num = P_inc.minus(F_dev[drive_idx]) if recv_idx == drive_idx else F_dev[recv_idx]
                 mag = P_num.root_over(P_inc)
-                recv_col.append(mask_power_wave(mag * exp_j(phase, xp=jnp), defined))
+                recv_col.append(flux_scattering(mag, b_recv_dev, a_inc_ref, defined))
             s_columns.append(recv_col)
             continue
 

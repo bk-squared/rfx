@@ -186,3 +186,25 @@ def test_the_bins_without_a_reference_are_named():
     s[1, 1] = np.nan
     with pytest.raises(RfxRefusal, match=r"port\(s\) \[1\]"):
         _frequencies_without_reference(s, np.array([1e9, 2e9, 3e9]), "reference_probe")
+
+
+def test_a_frequency_without_a_reference_costs_nothing():
+    """Two responses equal to the reference at the first frequency, nothing recorded at the second."""
+    from rfx.differentiable_material_fit import _loss_where_measured, _normalize_probe_spectra
+
+    spectra = jnp.asarray([[1., 0.]] * 3, jnp.complex64)
+    proxy = np.asarray(_normalize_probe_spectra(spectra, 2, (2, 2, 2), normalization="reference_probe",
+                                                reference_probe=2))
+    np.testing.assert_array_equal(proxy[..., 0], np.eye(2))
+    assert np.isnan(proxy[..., 1]).all()
+
+    target = jnp.stack([jnp.eye(2), jnp.ones((2, 2))], axis=-1)
+
+    def loss(gain):
+        read = _normalize_probe_spectra(spectra.at[:2].multiply(gain), 2, (2, 2, 2), normalization="reference_probe",
+                                        reference_probe=2)
+        return _loss_where_measured(read, target, 1., 0.)
+
+    _close(loss(1.), 0.)
+    _close(loss(3.), 2 * 2 ** 2 / 4)
+    _close(jax.grad(loss)(3.), 2 * 2 * 2 / 4)

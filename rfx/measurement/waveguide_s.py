@@ -30,7 +30,8 @@ from rfx.model.waveguide_modes import (
 )
 from rfx.core.scale import Scaled, over_power_of_two
 from rfx.measurement.waveguide_power import (
-    power_wave_defined, power_wave_pair, finite_wave_ratio, mask_power_wave, power_wave_ratio, warn_power_waves,
+    power_wave_defined, power_wave_pair, finite_wave_ratio, flux_scattering, mask_power_wave, power_wave_ratio,
+    warn_power_waves,
 )
 from rfx.measurement.record_end import echo_delay_bound
 from rfx.measurement.settling import (
@@ -941,16 +942,12 @@ def extract_waveguide_s_matrix_flux(
                 dev_cfg, ref_shift=ref_shifts[recv_idx]
             )
             defined = power_wave_pair(dev_cfg, ref_final_cfgs[drive_idx])
-            ratio = finite_wave_ratio(b_recv_dev, a_inc_ref, defined)
-            ratio_ok = jnp.abs(ratio) > 0.0
-            phase = jnp.angle(jnp.where(ratio_ok, ratio, jnp.ones_like(ratio)))
-
             P_num = scaled_flux(dev_final_mons[recv_idx])
             if recv_idx == drive_idx:
                 P_num = P_inc.minus(P_num)
             mag = P_num.root_over(P_inc)
 
-            col_entries.append(mask_power_wave(mag * jnp.exp(1j * phase), defined))
+            col_entries.append(flux_scattering(mag, b_recv_dev, a_inc_ref, defined))
 
         s_columns.append(jnp.stack(col_entries, axis=0))
 
@@ -1581,13 +1578,11 @@ def extract_multimode_s_matrix_flux(
                 dev_cfg, ref_shift=flat_ref_shifts[recv_idx]
             )
             defined = power_wave_pair(dev_cfg, ref_final_cfgs[drive_flat_idx])
-            phase = np.angle(finite_wave_ratio(np.array(b_recv_dev), a_inc_ref, defined, xp=np))
-
             if recv_idx == drive_flat_idx:
                 mag = F_ref[recv_idx].minus(F_dev[recv_idx], xp=np).root_over(P_inc, xp=np)
             else:
                 mag = F_dev[recv_idx].root_over(P_inc, xp=np)
 
-            s_matrix[recv_idx, drive_flat_idx, :] = mask_power_wave(mag * np.exp(1j * phase), defined, xp=np)
+            s_matrix[recv_idx, drive_flat_idx, :] = flux_scattering(mag, np.array(b_recv_dev), a_inc_ref, np.asarray(defined), xp=np)
 
     return commit_like(jnp.asarray(s_matrix), port_mode_cfgs), mode_map
