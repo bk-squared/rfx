@@ -1601,6 +1601,9 @@ def extract_s_matrix(
         if return_vi_dump else None
     )
 
+    from rfx.model.source_coefficients import dispersive_drive_model
+    drive_materials = mats if debye is None and lorentz is None else dispersive_drive_model(
+        mats, debye_spec, lorentz_spec, grid, in_program=False, field_dtype=state.ez.dtype)
     curl_boundary = _port_curl_boundary(grid, (False, False, False))
     for j in range(n_ports):
         sprobes = [init_sparam_probe(grid, p, freqs, dft_total_steps=n_steps) for p in ports]
@@ -1615,7 +1618,7 @@ def extract_s_matrix(
             lorentz_state=lorentz_state, use_cpml=use_cpml,
             cpml_params=cpml_params if use_cpml else None, cpml_axes=cpml_axes,
             debye=debye, lorentz=lorentz, pec_edge_masks=pec_edge_masks,
-            curl_boundary=curl_boundary, wire=False)
+            curl_boundary=curl_boundary, wire=False, drive_materials=drive_materials)
 
         for i in range(n_ports):
             v_all[j, i, :] = np.asarray(sprobes[i].v_dft, dtype=np.complex128)
@@ -1821,6 +1824,9 @@ def extract_s_matrix_wire(
     ]
     port_cell_counts = np.asarray(port_n_live, dtype=np.int64)
 
+    from rfx.model.source_coefficients import dispersive_drive_model
+    drive_materials = mats if debye is None and lorentz is None else dispersive_drive_model(
+        mats, debye_spec, lorentz_spec, grid, in_program=False, field_dtype=state.ez.dtype)
     curl_boundary = _port_curl_boundary(grid, (False, False, False))
     for j in range(n_ports):
         sprobes = [
@@ -1839,7 +1845,7 @@ def extract_s_matrix_wire(
             lorentz_state=lorentz_state, use_cpml=use_cpml,
             cpml_params=cpml_params if use_cpml else None, cpml_axes=cpml_axes,
             debye=debye, lorentz=lorentz, pec_edge_masks=pec_edge_masks,
-            curl_boundary=curl_boundary, wire=True)
+            curl_boundary=curl_boundary, wire=True, drive_materials=drive_materials)
 
         for i in range(n_ports):
             v_all[j, i, :] = np.asarray(sprobes[i].v_dft, dtype=np.complex128)

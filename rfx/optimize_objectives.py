@@ -143,12 +143,9 @@ def _check_reference_impedance(z0):
 
 def _first_port_reference(result, n_ports: int, z0):
     """The impedance S[0, 0] is referred to, from the record of the port it belongs to."""
-    from rfx.measurement.port_records import graded_record_pairs
+    from rfx.measurement.port_records import port_record_pairs
 
-    pairs = graded_record_pairs(result)
-    if len(pairs) != n_ports and pairs:
-        from rfx.measurement.port_s_contract import uniform_record_pairs
-        pairs = uniform_record_pairs(result) or ()
+    pairs = port_record_pairs(result)
     if len(pairs) == n_ports:
         if z0 is not None:
             raise ValueError(

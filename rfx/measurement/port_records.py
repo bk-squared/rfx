@@ -34,8 +34,8 @@ def pack_port_records(kinds, accumulators, metadata, *, graded=False, freqs=None
     return tuple(wire) or None, tuple(lumped) or None
 
 
-def graded_record_pairs(result):
-    """Restore the joint wire-then-lumped order for graded S diagnostics."""
+def port_record_pairs(result):
+    """Every port's ``(meta, channels)`` in the order of S: wires, then lumped ports."""
     return ((getattr(result, 'wire_port_sparams', None) or ())
             + (getattr(result, 'lumped_port_sparams', None) or ()))
 

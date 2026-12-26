@@ -490,7 +490,7 @@ def compute_lumped_wire_s_matrix_via_scan(
 def _graded_scan(sim, freqs, n_steps, devices, exchange_interval, conformal_pec,
                  subpixel_smoothing, return_settling, drive_fields):
     from types import SimpleNamespace
-    from rfx.measurement.port_records import graded_record_pairs
+    from rfx.measurement.port_records import port_record_pairs
     from rfx.measurement.record_readers import port_s_reader
     from rfx.runners._forward_matrix import drive_evidence, graded_drives
     from rfx.runners.nonuniform import run_nonuniform_path
@@ -517,7 +517,7 @@ def _graded_scan(sim, freqs, n_steps, devices, exchange_interval, conformal_pec,
                 port_id=f"port:{selected}:mode:0", column=axis,
                 ntff_data=record.ntff_data, ntff_box=record.ntff_box,
                 dt=record.dt, n_steps=n_steps, freqs=record.freqs,
-                pair=graded_record_pairs(record)[axis], wire=sim._ports[selected].extent is not None))
+                pair=port_record_pairs(record)[axis], wire=sim._ports[selected].extent is not None))
         if return_settling:
             records, metadata, end, echo = drive_evidence(drive, record)
             scores.append(port_record_witness(

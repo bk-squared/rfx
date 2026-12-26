@@ -28,10 +28,9 @@ def read_ids(records, kind=None):
 
 def finish_forward(result):
     """Publish the ids selected by uniform forward's accumulator branch."""
-    from rfx.measurement.port_s_contract import uniform_record_pairs
-    pairs = uniform_record_pairs(result)
-    kind = 'coax' if result.coax_port_metadata else 'wire' if pairs is result.wire_port_sparams else 'lumped'
-    selected = read_ids(result.sparam_time_records, kind) if result.s_params is not None else SReadPorts()
+    kinds = ('coax',) if result.coax_port_metadata else ('wire', 'lumped')
+    selected = (SReadPorts(tuple(r.id for r in result.sparam_time_records or () if r.kind in kinds))
+                if result.s_params is not None else SReadPorts())
     return result._replace(sparam_read_ids=selected)
 
 

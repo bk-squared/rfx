@@ -1189,7 +1189,7 @@ class _ExecuteMixin:
             including passive ports. Without ringdown, the full matrix uses
             wire ports first, then lumped ports, in declaration order within
             each family. The main probes keep the declared excitations.
-            Uniform forward returns the driven column. Compare with
+            Uniform forward returns the driven column in the same port order. Compare with
             ``run(compute_s_params=True)``. Needed by :func:`minimize_s11_at_freq_wave_decomp`.
             Supported on both meshes on one device and with ``distributed=True``
             on a graded mesh; on a uniform mesh with ``distributed=True``, S is

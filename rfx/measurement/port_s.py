@@ -55,6 +55,7 @@ def port_s_from_record(channels, metas, *, wire_mode, dt, freqs=None):
     Uniform metadata are port specs and carry the bins; graded metadata use
     _build_wp_meta's slots and take ``freqs``. Each port gives the voltage
     over its whole gap: channel V_port when the record holds wires, else V.
+    A uniform lumped port's record ends before V_port: its one cell is the gap.
     """
     from rfx.measurement.port_s_contract import require_driven_record_s
     from rfx.measurement.port_waves import (
@@ -70,7 +71,7 @@ def port_s_from_record(channels, metas, *, wire_mode, dt, freqs=None):
     require_driven_record_s(excite for _, excite, _ in ports)
     d, = driven
     bins = metas[0].freqs if freqs is None else freqs
-    voltages = jnp.stack([jnp.asarray(ch[3 if wire_mode else 0]) for ch in channels])
+    voltages = jnp.stack([jnp.asarray(ch[3 if wire_mode and len(ch) > 3 else 0]) for ch in channels])
     voltages = voltages.astype(jnp.result_type(voltages, jnp.complex64))
     column = power_wave_column(
         voltages, source_spectrum(ports[d][2], bins, dt, voltages.dtype),

@@ -859,8 +859,8 @@ The power of a lumped or wire port is the flow through a box that reaches 3 cell
 ground to the port's own length (`extent`) plus 3 cells, wherever the port starts. A port on a metal post can lie
 above the box: |S| from the microstrip to a well coupled port then reads 0. A resistor or another port inside the box
 is counted with it: with a resistor 2 cells away |S| was 1.6 times too large. Do not use |S| into such a port. Read
-the power from `port_power` in a run with the microstrip drive. S driven at the lumped or wire port is not returned
-(NaN, with a message).
+`S_wave`, or set `magnitude_channel="wave"`: it takes the power from the voltage over the port's own gap. S driven at
+the lumped or wire port is not returned (NaN, with a message).
 
 ### A multi-cell wire port's load-plane reflection misses the 2 dB and 0.1 bars on two loads at 25 µm.
 

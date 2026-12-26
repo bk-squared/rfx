@@ -700,13 +700,13 @@ def _forward_from_materials(
     if self._coaxial_ports and port_s11_freqs is not None:
         from rfx.measurement.coax_port import port_result
         s_params_out, freqs_out, coax_metadata = port_result(self, stepping_product, result)
-    from rfx.measurement.port_s_contract import uniform_record_pairs
-    pairs = uniform_record_pairs(result)
+    from rfx.measurement.port_records import port_record_pairs
+    pairs = port_record_pairs(result)
     if pairs:
         from rfx.measurement import port_s_from_record
         metas, channels = zip(*pairs)
         s_params_out = port_s_from_record(
-            channels, metas, wire_mode=pairs is result.wire_port_sparams,
+            channels, metas, wire_mode=bool(result.wire_port_sparams),
             dt=getattr(result, "dt", grid.dt))
         freqs_out = metas[0].freqs
 

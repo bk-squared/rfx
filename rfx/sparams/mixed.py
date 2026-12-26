@@ -28,7 +28,7 @@ from rfx.sources.sources import GaussianPulse
 
 from rfx.api._spec import MixedSMatrixResult
 
-from rfx.sparams._mixed_checks import _mixed_refusal_masks, _warn_refused_mixed_entries
+from rfx.sparams._mixed_checks import _mixed_refusal_mask, _warn_refused_mixed_entries
 from rfx.sparams._port_reference import renormalize_power_waves
 
 from rfx.sparams._common import (
@@ -104,7 +104,9 @@ def compute_mixed_s_matrix(
     correction; no Z0 anchor enters the magnitude. Off-diagonal PHASE
     still comes from the wave channel (see below).
     ``magnitude_channel="wave"`` keeps the raw power-wave magnitudes
-    (diagnostic; carries the near-field deflation at lumped/wire ports).
+    (diagnostic). Into a lumped/wire port it reads the power of the port's own
+    resistor, from the voltage over its whole gap; an element beside the port
+    is not counted with it, as the flux box does.
 
     HONESTY NOTES (read before quoting numbers):
 
@@ -150,12 +152,6 @@ def compute_mixed_s_matrix(
       with a refused (NaN) column, the finite columns are judged as a
       lower bound. A projected ``S`` (``enforce_passivity=True``) is
       clipped to 1 first. Read ``S_raw`` for the measured matrix.
-    * With ``magnitude_channel="wave"``, off-diagonal magnitudes that
-      RECEIVE at a lumped/wire port cell inherit the
-      near-field deflation of the default port-cell waves. The
-      returned ``s21_power_witness`` cross-checks the MSL-receiving
-      direction against a delivered-power normalization; quote it
-      alongside ``|S|``.
     * Cross-family off-diagonal PHASE mixes two reference-plane
       conventions (port cell vs the MSL port's declared feed plane, to
       which the MSL rows/columns are shifted from probe 0) and a
@@ -266,7 +262,7 @@ def compute_mixed_s_matrix(
     _mx_pec_edges_traced = (_mx_pec_edge_masks is not None
                             and any(is_tracer(mask) for mask in _mx_pec_edge_masks))
 
-    z0_hj_per_port, beta0_per_port, eps_r_ref_per_port, trace_k_per_port, n_live_lw = _mixed_stages._prepare_mixed_anchors(
+    z0_hj_per_port, beta0_per_port, eps_r_ref_per_port, trace_k_per_port = _mixed_stages._prepare_mixed_anchors(
         RfxRefusal, _msl_yz_cells, _mx_pec_edge_masks, _mx_pec_edges_traced, _trace_planes_mx, entries, freqs_arr,
         grid, hammerstad_jensen_z0_eps_eff, lw_entries, materials, msl_ports, n_lw, n_msl,
         port_idx_meta, self, wire_mode,
@@ -298,7 +294,6 @@ def compute_mixed_s_matrix(
     )
 
     v_lw = np.zeros((n_runs, n_lw, n_freqs_used), dtype=np.complex128)
-    vref_lw = np.zeros((n_runs, n_lw, n_freqs_used), dtype=np.complex128)
     i_lw = np.zeros((n_runs, n_lw, n_freqs_used), dtype=np.complex128)
     v0_msl = np.zeros((n_runs, n_msl, n_freqs_used), dtype=np.complex128)
     i_msl = np.zeros((n_runs, n_msl, n_freqs_used), dtype=np.complex128)
@@ -318,11 +313,11 @@ def compute_mixed_s_matrix(
             h_stencils, jnp, loc, observers, probe_xs, run_idx, self,
         )
 
-        _diagnostics, raw, planes, v_lw, i_lw, vref_lw, box_lw, plane_msl = _mixed_stages._run_mixed_drive(
+        _diagnostics, raw, planes, v_lw, i_lw, box_lw, plane_msl = _mixed_stages._run_mixed_drive(
             _diagnostics, _mx_pec_sheets, _mx_pec_wires, box_lw, debye_spec, flux_faces_lw, flux_names_msl,
             freqs_arr, grid, i_lw, lorentz_spec, magnitude_channel, materials, merge_diagnostics,
             n_freqs_used, n_lw, n_steps, pec_mask, plane_msl, run_idx,
-            v_lw, variant, vref_lw, wire_mode,
+            v_lw, variant, wire_mode,
         )
 
         settling_db_runs, settling_details = _mixed_stages._score_mixed_record(
@@ -360,12 +355,12 @@ def compute_mixed_s_matrix(
             v0_msl[run_idx, p_idx, :] = np.asarray(v_f)
             i_msl[run_idx, p_idx, :] = np.asarray(i_f)
 
+    from rfx.measurement.port_waves import mid_step_average
     S, s21_power = _assemble_mixed_power_wave_s(
-        v_lw, i_lw, v0_msl, i_msl,
+        v_lw, v0_msl, i_msl,
         np.asarray([pe.impedance for pe in lw_entries]),
-        n_live_lw, np.asarray(z0_hj_per_port),
-        wire_mode, drive_plan,
-        v_ref_lw=vref_lw,
+        np.asarray(z0_hj_per_port), drive_plan,
+        average=mid_step_average(freqs_arr, raw.get("dt", grid.dt)),
     )
     S = jnp.asarray(S, dtype=_complex_dtype)
 
@@ -377,21 +372,19 @@ def compute_mixed_s_matrix(
         beta_railed_msl, freqs_arr,
         tuple(pe.name for pe in entries),
     )
-    refused_flux, refused_wave = _mixed_refusal_masks(
-        n_lw + n_msl, n_lw, n_live_lw, wire_mode, drive_plan)
-    refused_positions = refused_flux if magnitude_channel == "flux" else refused_wave
+    refused_positions = _mixed_refusal_mask(n_lw + n_msl, drive_plan)
     s_wave_full = None
 
     if magnitude_channel == "flux":
         import warnings as _wf
         s_wave_full = np.asarray(jax.lax.stop_gradient(S)).copy()
-        s_wave_full[refused_wave] = np.nan
+        s_wave_full[refused_positions] = np.nan
         msl_away = [
             (+1.0 if pe.direction == "+x" else -1.0) for pe in entries
         ]
         S, _ill_cond, _neg_power = _mixed_flux_magnitude_override(
             S, box_lw, plane_msl, drive_plan, msl_away, n_lw,
-            refused_columns=np.flatnonzero(np.all(refused_flux, axis=0)),
+            refused_columns=np.flatnonzero(np.all(refused_positions, axis=0)),
         )
         S = jnp.asarray(S, dtype=_complex_dtype)
         for col in range(n_lw + n_msl):
@@ -467,7 +460,7 @@ def compute_mixed_s_matrix(
     S = jnp.where(refused_positions[..., None], jnp.nan, S)
     s_raw = None
     passivity_correction = None
-    _warn_refused_mixed_entries(port_names, refused_flux, refused_wave, magnitude_channel)
+    _warn_refused_mixed_entries(port_names, refused_positions)
     if enforce_passivity and not np.any(refused_positions) and not is_tracer(S):
         s_projected, correction = _project_passive(S)
         if bool(np.any(np.asarray(correction) > 0.0)):

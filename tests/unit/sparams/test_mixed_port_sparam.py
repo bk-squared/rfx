@@ -43,11 +43,10 @@ def _synthetic_unit_transfer(z0_lump=50.0, z0_msl=30.0, n_freqs=3):
     Both runs are constructed so the incident wave carries unit power-wave
     amplitude and the far port receives unit power-wave amplitude:
 
-    * run 0 (lumped driven): FDTD-sign V/I with a = (-V + Z0*I)/(2*sqrt(Z0))
-      = 1 and drive-port diagonal b = 0 (matched);
+    * run 0 (lumped driven): refused column;
       MSL receive with (V0 - Z_msl*I)/2 = sqrt(Z_msl) i.e. b_pw = 1.
     * run 1 (MSL driven): a_msl = (V0 + Z_msl*I)/2/sqrt(Z_msl) = 1;
-      lumped receive with (V - Z0*I)/(2*sqrt(Z0)) = 1.
+      lumped receive with V/sqrt(Z0) = 1.
 
     In VOLTAGE pseudo-waves the same data reads b_V/a_V = sqrt(Z_msl/Z0)
     != 1 — exactly the issue-#460 error a non-power-wave mixed lane
@@ -56,18 +55,15 @@ def _synthetic_unit_transfer(z0_lump=50.0, z0_msl=30.0, n_freqs=3):
     s50, s30 = np.sqrt(z0_lump), np.sqrt(z0_msl)
     ones = np.ones(n_freqs, dtype=np.complex128)
     v_lw = np.zeros((2, 1, n_freqs), dtype=np.complex128)
-    i_lw = np.zeros_like(v_lw)
     v0_msl = np.zeros_like(v_lw)
     i_msl = np.zeros_like(v_lw)
     v_lw[0, 0] = -s50 * ones
-    i_lw[0, 0] = ones / s50
     v0_msl[0, 0] = s30 * ones
     i_msl[0, 0] = -ones / s30
     v0_msl[1, 0] = s30 * ones
     i_msl[1, 0] = ones / s30
     v_lw[1, 0] = s50 * ones
-    i_lw[1, 0] = -ones / s50
-    return v_lw, i_lw, v0_msl, i_msl
+    return v_lw, v0_msl, i_msl
 
 
 def test_power_wave_normalization_unequal_z0():
@@ -78,11 +74,11 @@ def test_power_wave_normalization_unequal_z0():
     factors would report that instead.
     """
     z0_lump, z0_msl = 50.0, 30.0
-    v_lw, i_lw, v0_msl, i_msl = _synthetic_unit_transfer(z0_lump, z0_msl)
+    v_lw, v0_msl, i_msl = _synthetic_unit_transfer(z0_lump, z0_msl)
     S, s21_power = _assemble_mixed_power_wave_s(
-        v_lw, i_lw, v0_msl, i_msl,
-        np.asarray([z0_lump]), np.asarray([1]), np.asarray([z0_msl]),
-        wire_mode=False, drive_plan=[("lw", 0), ("msl", 0)],
+        v_lw, v0_msl, i_msl,
+        np.asarray([z0_lump]), np.asarray([z0_msl]),
+        drive_plan=[("lw", 0), ("msl", 0)],
     )
     S = np.asarray(S)
     pseudo_ratio = np.sqrt(z0_msl / z0_lump)
@@ -96,11 +92,11 @@ def test_reciprocity_on_synthetic_transfer():
     """S12 == S21 on the synthetic reciprocal transfer (both = 1).
     Reciprocity cannot compare a refused drive.
     """
-    v_lw, i_lw, v0_msl, i_msl = _synthetic_unit_transfer()
+    v_lw, v0_msl, i_msl = _synthetic_unit_transfer()
     S, _ = _assemble_mixed_power_wave_s(
-        v_lw, i_lw, v0_msl, i_msl,
-        np.asarray([50.0]), np.asarray([1]), np.asarray([30.0]),
-        wire_mode=False, drive_plan=[("lw", 0), ("msl", 0)],
+        v_lw, v0_msl, i_msl,
+        np.asarray([50.0]), np.asarray([30.0]),
+        drive_plan=[("lw", 0), ("msl", 0)],
     )
     S = np.asarray(S)
     assert np.isnan(S[:, 0]).all()
@@ -115,42 +111,25 @@ def test_power_witness_matches_synthetic():
     |b_msl_pw| = 1 (issue #313 triangulation channel).
     The power witness inherits the diagonal refusal through its 1 - |S00|² denominator.
     """
-    v_lw, i_lw, v0_msl, i_msl = _synthetic_unit_transfer()
+    v_lw, v0_msl, i_msl = _synthetic_unit_transfer()
     _, s21_power = _assemble_mixed_power_wave_s(
-        v_lw, i_lw, v0_msl, i_msl,
-        np.asarray([50.0]), np.asarray([1]), np.asarray([30.0]),
-        wire_mode=False, drive_plan=[("lw", 0), ("msl", 0)],
+        v_lw, v0_msl, i_msl,
+        np.asarray([50.0]), np.asarray([30.0]),
+        drive_plan=[("lw", 0), ("msl", 0)],
     )
     assert np.isnan(s21_power[0, 0, :]).all()
 
 
-def test_wire_mode_uses_per_cell_impedance():
-    """Wire off-diagonals normalize by Z0/n_live (issue #318 convention).
-
-    Rebuilding the run-0 synthetic with Z0c = 50/5 in the wave formulas
-    must again read |S21| = 1 under wire_mode with n_live = 5; feeding the
-    LUMPED-convention phasors instead mis-normalizes by sqrt(n_live).
-    Wire drives share the refused per-cell frame, including their off-diagonals.
-    """
-    n_live, z0_lump, z0_msl = 5, 50.0, 30.0
-    z0c = z0_lump / n_live
-    sqc, s30 = np.sqrt(z0c), np.sqrt(z0_msl)
-    ones = np.ones(3, dtype=np.complex128)
-    v_lw = np.zeros((1, 1, 3), dtype=np.complex128)
-    i_lw = np.zeros_like(v_lw)
-    v0_msl = np.zeros_like(v_lw)
-    i_msl = np.zeros_like(v_lw)
-    v_lw[0, 0] = -sqc * ones
-    i_lw[0, 0] = ones / sqc
-    v0_msl[0, 0] = s30 * ones
-    i_msl[0, 0] = -ones / s30
-    S, _ = _assemble_mixed_power_wave_s(
-        v_lw, i_lw, v0_msl, i_msl,
-        np.asarray([z0_lump]), np.asarray([n_live]), np.asarray([z0_msl]),
-        wire_mode=True, drive_plan=[("lw", 0)],
-    )
-    assert np.isnan(np.asarray(S)[:, 0, :]).all()
-
+def test_received_wave_is_the_resistors_own_power():
+    """|b|^2/2 is the power c^2 |V|^2 / 2R of the port's resistor, over c as in every port S."""
+    v = np.zeros((1, 1, 2), dtype=np.complex128)
+    v[0, 0] = 3.0 - 4.0j
+    average = np.asarray([1.0, 0.5])
+    s, _ = _assemble_mixed_power_wave_s(
+        v, np.full((1, 1, 2), np.sqrt(30.0) + 0j), np.full((1, 1, 2), 1 / np.sqrt(30.0) + 0j),
+        np.asarray([50.0]), np.asarray([30.0]), drive_plan=[("msl", 0)], average=average)
+    power = np.abs(average * v[0, 0]) ** 2 / (2 * 50.0)
+    np.testing.assert_allclose(np.abs(np.asarray(s)[0, 1]) ** 2 / 2, power / average, rtol=1e-6)
 
 
 def _base_sim(**kw):

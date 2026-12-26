@@ -327,7 +327,7 @@ def test_unreadable_result_does_not_replace_an_export(tmp_path, writer, existing
         else:
             io.save_simulation_dataset(path, _simulation(), Result())
     assert caught.value is failure
-    assert reads == ["dt" if writer == "dataset" else "loss_history"]
+    assert reads == ["loss_history" if writer == "design" else "dt"]
     if existing:
         assert path.read_bytes() == b"previous export"
     else:

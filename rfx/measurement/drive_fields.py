@@ -63,9 +63,9 @@ def drive_field(*, port_id, column, ntff_data, ntff_box, dt, n_steps, freqs,
 
 def main_drive_field(sim, record, data, box, dt, steps, freqs):
     """The one-port shortcut already measured an isolated drive."""
-    from rfx.measurement.port_records import graded_record_pairs
+    from rfx.measurement.port_records import port_record_pairs
     index, = (i for i, port in enumerate(sim._ports) if port.is_port)
-    pair, = graded_record_pairs(record)
+    pair, = port_record_pairs(record)
     return drive_field(
         port_id=f"port:{index}:mode:0", column=0, ntff_data=data, ntff_box=box,
         dt=dt, n_steps=steps, freqs=getattr(pair[0], "freqs", freqs),

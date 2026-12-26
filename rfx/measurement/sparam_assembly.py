@@ -246,16 +246,15 @@ def _project_passive(S):
 
 
 def _assemble_mixed_power_wave_s(
-    v_lw, i_lw, v0_msl, i_msl,
-    z0_lw, n_live_lw, z0_hj_msl,
-    wire_mode, drive_plan,
-    v_ref_lw=None,
+    v_lw, v0_msl, i_msl,
+    z0_lw, z0_hj_msl,
+    drive_plan,
+    average=1.,
 ):
     """Assemble the mixed-family power-wave S-matrix.
 
     Lumped/wire-driven columns and their power witnesses are refused.
-    MSL-driven waves retain the recorded-phasor algebra below. The caller
-    refuses multi-cell wire receive waves after preserving their flux phase.
+    MSL-driven waves retain the recorded-phasor algebra below.
 
     .. warning::
 
@@ -290,19 +289,13 @@ def _assemble_mixed_power_wave_s(
        genuinely — not another port-cell derivation. Lane remains fenced
        experimental with a running reciprocity witness.
 
-    Wave conventions (each mirrored line-for-line from the validated
-    per-family extractors — do NOT re-derive here):
+    Wave conventions:
 
-    * lumped/wire drive wave  ``a = (-V + Z0c*I) / (2*sqrt(Z0c))`` —
-      ``decompose_s_matrix`` probes.py:913 / ``decompose_wire_s_matrix``
-      probes.py:1018, with ``Z0c = Z0/n_live`` (n_live=1 for lumped).
-    * lumped/wire passive receive ``b = (V - Z0c*I) / (2*sqrt(Z0c))`` —
-      the orthogonal receive channel, DC-falsifier-pinned
-      (probes.py:925 / :1014).
-    * lumped drive-port diagonal ``b = (-V - Z0*I) / (2*sqrt(Z0))`` —
-      byte-frozen ``extract_lumped_s11`` algebra (probes.py:920).
-    * wire drive-port diagonal ``S_ii = (Z_in - Z0)/(Z_in + Z0)`` with
-      ``Z_in = -V/I`` and the FULL Z0 (probes.py:1001-1006).
+    * lumped/wire passive receive ``b = V sqrt(c / R)``: the voltage over the
+      port's whole gap, its full resistance and the mid-step average
+      ``c = cos(pi f dt)`` (:mod:`rfx.measurement.port_waves` with no drive).
+      The port's loop current is not read: it also carries what an element
+      beside the resistor draws.
     * MSL waves ``a = (V0 + Z0_hj*I)/2``, ``b = (V0 - Z0_hj*I)/2`` — the
       OpenEMS-style V*I split at probe 0 (compute_msl_s_matrix stage S1).
 
@@ -324,15 +317,14 @@ def _assemble_mixed_power_wave_s(
 
     Parameters
     ----------
-    v_lw, i_lw : (n_runs, n_lw, n_freqs) complex
-        FDTD-sign V/I DFT phasors at each lumped/wire port per run.
+    v_lw : (n_runs, n_lw, n_freqs) complex
+        Voltage over the whole gap of each lumped/wire port per run.
     v0_msl, i_msl : (n_runs, n_msl, n_freqs) complex
         MSL probe-0 line voltage and closed-Ampere-loop current per run.
     z0_lw : (n_lw,) float — full registered port impedances.
-    n_live_lw : (n_lw,) int — wire live-cell counts (1s for lumped).
     z0_hj_msl : (n_msl,) float — analytic Hammerstad-Jensen Z0 per port.
-    wire_mode : bool — True when the lumped/wire family is wire ports.
     drive_plan : list of ("lw"|"msl", local_idx) — run order.
+    average : (n_freqs,) — the bins' ``cos(pi f dt)``.
 
     Returns
     -------
@@ -340,7 +332,6 @@ def _assemble_mixed_power_wave_s(
     s21_power : (n_msl, n_lw, n_freqs) real — |S21| power witness.
     """
     v_lw = jnp.asarray(v_lw)
-    i_lw = jnp.asarray(i_lw)
     v0_msl = jnp.asarray(v0_msl)
     i_msl = jnp.asarray(i_msl)
     n_lw = int(v_lw.shape[1])
@@ -351,16 +342,12 @@ def _assemble_mixed_power_wave_s(
     S = jnp.zeros((n_tot, n_tot, n_freqs), dtype=cdt)
     s21_power = np.zeros((n_msl, n_lw, n_freqs), dtype=np.float64)
 
-    z0c_lw = np.asarray(z0_lw, dtype=np.float64) / np.maximum(
-        np.asarray(n_live_lw, dtype=np.int64), 1
-    )
-    sq_lw = jnp.sqrt(jnp.asarray(z0c_lw))
+    receive_lw = jnp.sqrt(jnp.asarray(
+        np.asarray(average) / np.asarray(z0_lw, dtype=np.float64)[:, None]))
     sq_msl = jnp.sqrt(jnp.asarray(np.asarray(z0_hj_msl, dtype=np.float64)))
 
     def _b_lw_passive(run, i_port):
-        return (v_lw[run, i_port] - z0c_lw[i_port] * i_lw[run, i_port]) / (
-            2.0 * sq_lw[i_port]
-        )
+        return v_lw[run, i_port] * receive_lw[i_port]
 
     def _b_msl(run, p):
         return (v0_msl[run, p] - z0_hj_msl[p] * i_msl[run, p]) / (

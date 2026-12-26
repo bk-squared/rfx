@@ -41,11 +41,9 @@ def _nonfinite_fields(result) -> list[tuple[str, int]]:
         if is_tracer(arr):
             continue
         try:
-            from rfx.measurement.port_records import graded_record_pairs
+            from rfx.measurement.port_records import port_record_pairs
             graded = hasattr(getattr(result, "grid", None), "dx_arr")
-            pairs = (graded_record_pairs(result) if graded else
-                     (getattr(result, "lumped_port_sparams", None)
-                      or getattr(result, "wire_port_sparams", None)))
+            pairs = port_record_pairs(result)
             if name == "s_params" and pairs:
                 from rfx.api._spec import ForwardResult
                 from rfx.measurement.port_s import observed_port_s
