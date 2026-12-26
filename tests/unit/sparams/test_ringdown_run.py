@@ -605,7 +605,7 @@ def test_the_passivity_witness_reads_the_plain_record_too():
     plain = float(np.max(np.abs(np.asarray(r.s_params)[0, 0])))
     assert plain > 1.0 + 1e-3, plain
     assert f"{plain:.6g}" in w.note and "non-passive without the completion" in w.note
-    completed = float(np.max(np.abs(r.ringdown.s_params[0, 0])))
+    completed = float(np.max(np.abs(r.ringdown.s_params[0, 0].astype(np.complex128))))
     assert w.ok and w.value == pytest.approx(completed, rel=1e-12), (w, completed)
     assert completed <= w.bar, (completed, w.bar)
     assert rep.ok, rep.summary()
@@ -655,7 +655,7 @@ def test_the_passivity_witness_fails_a_non_passive_completion(monkeypatch):
     assert plain <= 1.0 + 1e-3, plain
     assert not w.ok and w.value == pytest.approx(1.010, rel=1e-6), (w.value, w.bar)
     assert w.value == pytest.approx(
-        float(np.max(np.abs(r.ringdown.s_params[0, 0]))), rel=1e-12)
+        float(np.max(np.abs(r.ringdown.s_params[0, 0].astype(np.complex128)))), rel=1e-12)
     assert not rep.ok
     assert f"{plain:.6g}" in w.note
     assert "non-passive without the completion" not in w.note
