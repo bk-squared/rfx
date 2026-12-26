@@ -358,13 +358,19 @@ class _CompileMixin:
         return (lo_idx, hi_idx), actual_span
 
     def _waveguide_axis_slice(self, entry, grid, axis):
+        """Nodes of a port's aperture on one axis, and its width between the walls the run solves."""
         i = "xyz".index(axis)
-        requested = getattr(entry, f"{axis}_range")
-        end = self._domain[i]
-        if requested is None and f"{axis}_hi" in self._boundary_spec.conformal_faces():
-            end = grid.conformal_wall_ends.get(axis, grid.node_of(axis, grid.interior[i].stop - 1))
-        return self._range_to_slice(requested, end, grid.dx, grid.shape[i],
-                                    grid.axis_pads[i], getattr(grid, f"pad_{axis}_hi"))
+        requested, inside = getattr(entry, f"{axis}_range"), grid.interior[i]
+        node = grid.node_of(axis, inside.stop - 1)
+        nodes, width = self._range_to_slice(requested, node, grid.dx, grid.shape[i],
+                                            grid.axis_pads[i], getattr(grid, f"pad_{axis}_hi"))
+        if nodes[1] < inside.stop:
+            return nodes, width
+        wall = grid.conformal_wall_ends.get(axis, node)
+        if requested is None:
+            drawn = self._domain[i]
+            return nodes, drawn if abs(wall - drawn) <= 1e-9 * grid.dx else wall
+        return nodes, width if wall == node else width - (node - wall)
 
     def _default_waveguide_f0(self, freqs) -> float:
         """Default waveguide source center = center of the requested DFT band.

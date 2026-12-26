@@ -102,16 +102,16 @@ def test_cutoff_from_builder(graded, a, b, mode_type, mode, n_modes):
 
 @pytest.mark.parametrize("graded", [False, True], ids=["uniform", "graded"])
 def test_multimode_near_tie_uses_builder_spans(graded):
-    """Cutoff spans follow the domain for a uniform no-range aperture and snapped edges for an explicit graded aperture."""
+    """Cutoff spans follow the solved walls, and snapped edges for an explicit graded aperture."""
     profile = np.array([.0005] + [.00045] * 20 + [.000515] * 20
                        + [.0007, .0009, .0009, .0007, .0005, .0005])
-    a_span = float(sum(profile[:41])) if graded else .0202
+    a_span = float(sum(profile[:41])) if graded else .0205
     b_span = .020
     driven_mode = (0, 1) if graded else (1, 0)
     m, n = driven_mode
     expected = (299792458.0 / 2) * math.sqrt((m / a_span) ** 2 + (n / b_span) ** 2)
     sim = Simulation(
-        freq_max=.85 * expected, domain=(.024 if graded else .0202, .020, .08),
+        freq_max=.85 * expected, domain=(.024 if graded else .0205, .020, .08),
         dx=.0005, dx_profile=profile if graded else None,
         boundary={"x": "pec", "y": "pec", "z": "cpml"}, cpml_layers=4,
     )

@@ -471,10 +471,9 @@ def _preflight_section_medium(sim, entry):
 def _waveguide_port_cutoff_reading(sim, entry, grid, spans):
     """What ONE waveguide port's cutoff is actually built from, measured.
 
-    The solve builds its mode template and cutoff from the declared width
-    only on ``mode_profile="analytic"``, which takes
-    ``cutoff_frequency(port.a, port.b, m, n)`` from the span
-    :meth:`_range_to_slice` REPORTS. On the default ``"discrete"`` profile
+    On ``mode_profile="analytic"`` the solve takes
+    ``cutoff_frequency(port.a, port.b, m, n)`` of the width between the walls
+    it solves. On the default ``"discrete"`` profile
     ``init_waveguide_port`` sets ``f_c = kc_num * C0 / (2*pi)`` from the
     discrete eigenvalue of the aperture's own CELL widths. Measured
     build-only on
@@ -615,8 +614,7 @@ def _waveguide_cutoff_clause(reading, axis_name, rec, mode_profile) -> str:
 
     Written once, for both profiles, so the two can never describe the same
     build differently. ``mode_profile="discrete"`` (the API default) names
-    the REALIZED aperture; ``"analytic"`` names the width
-    :meth:`_range_to_slice` reports.
+    the cells of the REALIZED aperture; ``"analytic"`` names its width.
 
     The discrete solve reads the declared widths nowhere: mode (m, n) is the
     product of the m-th and the n-th eigenvector of the realized cells.
@@ -643,8 +641,8 @@ def _waveguide_cutoff_clause(reading, axis_name, rec, mode_profile) -> str:
     if mode_profile == "analytic":
         source = (f"with mode_profile='analytic' the solve builds its "
                   f"{label} mode template and cutoff from the "
-                  f"{rec['aperture'] * 1e3:.4f} mm width _range_to_slice "
-                  f"reports for this axis")
+                  f"{rec['aperture'] * 1e3:.4f} mm between the walls the "
+                  f"run solves on this axis")
     else:
         source = (f"with mode_profile='discrete' (the default) the solve "
                   f"builds its {label} mode template and cutoff from the "
@@ -755,15 +753,6 @@ def _check_waveguide_port_aperture_snap(self, grid, realized) -> None:
                     if f.code == "port_aperture_snap" and f.loc == f"waveguide_port[{port_index}]"), None)
                 if verdict is None or axis_name not in verdict._realization_axes:
                     verdict = None
-            note = (
-                ""
-                if rec["explicit"] or rec["aperture"] == rasterized else
-                " This axis has no explicit range: the None-range "
-                "branch of _range_to_slice reports the declared domain "
-                "rather than the rasterized span its own explicit "
-                "branch computes (declared/rasterized span mismat"
-                "ch)."
-            )
             if reading is None:
                 reading = _waveguide_port_cutoff_reading(
                     self, entry, grid, spans)
@@ -784,7 +773,7 @@ def _check_waveguide_port_aperture_snap(self, grid, realized) -> None:
                     f"{cutoff_clause}. Cutoffs, |S| "
                     f"references, and any analytic comparison computed "
                     f"from {declared * 1e3:.4f} mm describe a structure "
-                    f"this run does not solve.{note} Choose dx so it "
+                    f"this run does not solve. Choose dx so it "
                     f"divides the declared width, or declare the width "
                     f"the grid can represent.",
                     **finding_subjects(self, objects=(entry,)),

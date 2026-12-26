@@ -92,13 +92,10 @@ def _check_edges(sim, grid, masks, lane):
         spans = {}
         for a in transverse:
             axis = "xyz"[a]
-            requested = getattr(entry, f"{axis}_range")
             if sim._uses_nonuniform_mesh:
-                spans[a], _ = _range_to_slice_nu(grid, axis, requested)
+                spans[a], _ = _range_to_slice_nu(grid, axis, getattr(entry, f"{axis}_range"))
             else:
-                spans[a], _ = sim._range_to_slice(
-                    requested, sim._domain[a], float(host_cells(grid, axis)[0]), grid.shape[a],
-                    getattr(grid, f"pad_{axis}_lo"), getattr(grid, f"pad_{axis}_hi"))
+                spans[a], _ = sim._waveguide_axis_slice(entry, grid, axis)
         bare = []
         for a in transverse:
             axis = "xyz"[a]
