@@ -1,4 +1,4 @@
-"""Independent trial, iterate and accounting witnesses for scalar GCMMA."""
+"""Scalar MMA and GCMMA box solutions, trials and evaluation counts."""
 
 from dataclasses import dataclass, field
 import itertools
@@ -24,6 +24,94 @@ _FLOAT32_ROUNDING_OFFSET = .0328
 def cpu():
     with jax.default_device(jax.devices("cpu")[0]):
         yield
+
+
+@pytest.mark.parametrize("jit", [False, True])
+@pytest.mark.parametrize("x64", [False, True])
+@pytest.mark.parametrize("power", [1e-9, 1.])
+@pytest.mark.parametrize("method", ["mma", "gcmma"])
+def test_matched_load_and_first_step_direction(method, power, x64, jit):
+    def reflected(x):
+        return power * ((x[0] - 50.) / (x[0] + 50.))**2
+
+    def solve(start, n_iters):
+        result = rfx.minimize(reflected, [start], bounds=[(2., 1026.)],
+                              method=method, n_iters=n_iters, jit=jit)
+        assert not result.stopped_nonfinite
+        assert result.subproblem_caps == result.inner_caps == 0
+        return result
+
+    with jax.enable_x64(x64):
+        matched = solve(50., 50)
+        np.testing.assert_array_equal(matched.x_history, np.full((50, 1), 50.))
+        np.testing.assert_array_equal(matched.history, np.zeros(50))
+        assert float(matched.x[0]) == 50. and matched.fun == 0.
+        assert matched.nfev == 50
+
+        for start in (48., 52.):
+            result = solve(start, 2)
+            point = float(result.x[0])
+            gradient = power * 200 * (start - 50) / (start + 50)**3
+            assert gradient * (point - start) < 0
+            if method == "mma" and power == 1.:
+                limit = 2. if start > 50. else start + .45 * 1024.
+                np.testing.assert_allclose(point, limit, rtol=1e-6, atol=0)
+            else:
+                assert reflected([point]) < reflected([start])
+                assert result.history[1] < result.history[0]
+            np.testing.assert_allclose(result.fun, reflected([point]), rtol=1e-6, atol=0)
+
+
+@pytest.mark.parametrize("method", ["mma", "gcmma"])
+@pytest.mark.parametrize("x64", [False, True])
+def test_half_wave_plate_at_one_nanowatt(method, x64):
+    k = 2 * np.pi * 10e9 / 299792458. * 2.
+    match = np.pi / k * 1e3
+
+    def reflected(x):
+        s = .5625 * jnp.sin(k * x[0] * 1e-3)**2
+        return 1e-9 * (s / (1. + s))
+
+    with jax.enable_x64(x64):
+        matched = rfx.minimize(reflected, [match], bounds=[(6., 11.)], method=method, n_iters=50)
+        thinner = rfx.minimize(reflected, [7.3], bounds=[(6., 11.)], method=method, n_iters=2)
+    for result in (matched, thinner):
+        assert not result.stopped_nonfinite
+        assert result.subproblem_caps == result.inner_caps == 0
+    thickness = np.asarray(matched.x_history, dtype=np.float64)[:, 0]
+    np.testing.assert_allclose(thickness, np.full(50, match), rtol=0, atol=1e-5)
+    s = .5625 * np.sin(k * thickness * 1e-3)**2
+    assert np.all(s / (1. + s) < 1e-10)
+    assert np.all(np.asarray(matched.history) / 1e-9 < 1e-10)
+    assert float(thinner.x_history[0, 0]) < float(thinner.x[0]) < match
+    assert thinner.history[1] < thinner.history[0]
+
+
+@pytest.mark.parametrize("method,rho,calls", [("mma", 1e-5, 2), ("gcmma", 1e-6, 3)])
+def test_first_model_with_a_stationary_coordinate_and_active_bounds(method, rho, calls):
+    start = np.array([.0625, .25, .015625, .984375])
+    gradient = np.array([0., 4e-10, 1e-5, -1e-5])
+    p = .25 * (rho + .001 * abs(gradient) + np.maximum(gradient, 0))
+    q = .25 * (rho + .001 * abs(gradient) + np.maximum(-gradient, 0))
+    root = ((start - .5) * np.sqrt(p) + (start + .5) * np.sqrt(q)) / (np.sqrt(p) + np.sqrt(q))
+    expected = np.clip(root, 0., 1.)
+    np.testing.assert_array_equal(expected[2:], [0., 1.])
+    with jax.enable_x64():
+        result = rfx.minimize(lambda x: jnp.dot(x, gradient), start,
+                              bounds=[(0., 1.)] * 4, method=method, n_iters=2)
+    np.testing.assert_allclose(result.x, expected, rtol=1e-14, atol=0)
+    assert float(result.x[0]) == start[0]
+    assert result.subproblem_caps == result.inner_caps == 0
+    assert result.nfev == calls and not result.stopped_nonfinite
+
+
+def test_gcmma_retains_small_cost_in_the_trial_comparison():
+    """The convex reciprocal model bounds this linear cost on the first trial."""
+    with jax.enable_x64():
+        result = rfx.minimize(lambda x: 1e-23 + 1e-16 * (x[0] - .25), [.25],
+                              bounds=[(0., 1.)], method="gcmma", n_iters=2)
+    assert 0 < result.fun < result.history[0]
+    assert result.nfev == 3 and result.inner_caps == 0
 
 
 @dataclass(frozen=True)
@@ -176,10 +264,12 @@ def test_counts_and_solves_history_from_independent_asks(monkeypatch):
 
 
 def test_subproblem_caps_include_inner_solves(monkeypatch):
+    """Force the general Newton solver to exercise its cap accounting."""
     caps, outer = [], []
     solve = optimizers._mma_subproblem
 
     def capped(*args, **kwargs):
+        kwargs.pop("box_linearization")
         kwargs["max_newton"] = 1
         result = solve(*args, **kwargs)
         caps.append(result.caps_hit)

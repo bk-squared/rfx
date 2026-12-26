@@ -85,5 +85,5 @@ def update_open_oblique_h(cfg, st, dx, dt):
 
 
 def _gather(arr1d, base, w0, w1):
-    """Linear-interp gather; base+1 is safe (clipped to n_aux-2 at init)."""
+    """Linear interpolation with both tap positions checked at construction."""
     return arr1d[base] * w0 + arr1d[base + 1] * w1

@@ -1,5 +1,7 @@
 """Stamped-load source-voltage drive for ports."""
 
+import dataclasses
+
 import jax
 import jax.numpy as jnp
 
@@ -22,6 +24,33 @@ def stamped_drive(port, cell):
             "load: the port's setup (setup_lumped_port / setup_wire_port / "
             "setup_msl_port) must stamp its conductance before its drive is "
             "built") from None
+
+
+def drive_samples(excitation, dt, n_steps, dtype):
+    """The port's open-circuit source voltage ``w(n dt)``, as the run applies it."""
+    with concrete_waveform_eval(excitation, dt):
+        times = jnp.arange(n_steps, dtype=jnp.promote_types(dtype, jnp.float32)) * dt
+        return jax.vmap(excitation)(times)
+
+
+@dataclasses.dataclass(frozen=True, eq=False)
+class DriveRecipe:
+    """What :func:`drive_samples` needs; plain fields, so a saved run can identify it.
+
+    The first ``n_warmup`` samples carry no reverse-mode derivative, like the
+    fields of those steps.
+    """
+
+    excitation: object
+    dt: object
+    n_steps: int
+    dtype: object
+    n_warmup: int = 0
+
+    def samples(self):
+        w = drive_samples(self.excitation, self.dt, self.n_steps, self.dtype)
+        n = self.n_warmup
+        return jnp.concatenate((jax.lax.stop_gradient(w[:n]), w[n:])) if n else w
 
 
 def port_drive_waveform(grid, cell, component, excitation, n_steps, materials,
@@ -47,14 +76,18 @@ def port_drive_waveform(grid, cell, component, excitation, n_steps, materials,
     """
     if dtype is None:
         dtype = materials.eps_r.dtype if materials is not None else jnp.float32
-    cb = e_update_coefficient_at(materials, cell, component, grid.dt, **electric_grid_kwargs(grid))
+    from rfx.model.source_coefficients import periodic_flags, source_table
+    cb = e_update_coefficient_at(materials, cell, component, grid.dt, periodic_flags(grid), **electric_grid_kwargs(grid))
     if n_steps is None:
         samples = excitation(time)
     else:
-        with concrete_waveform_eval(excitation, grid.dt):
-            times = jnp.arange(n_steps, dtype=jnp.promote_types(dtype, jnp.float32)) * grid.dt
-            samples = jax.vmap(excitation)(times)
-    from rfx.model.source_coefficients import source_table
+        samples = drive_samples(excitation, grid.dt, n_steps, dtype)
+    from rfx.model.host_assembly import assembly_device, coefficient_device
+    from rfx.stepping.slab import place
+    if assembly_device() is not None:
+        target = coefficient_device()
+        cb, sigma_port, unit_field = jax.tree.map(
+            lambda a: place(a, target), (cb, sigma_port, unit_field))
     return source_table(samples, native="cb", coefficient=cb * sigma_port * unit_field)
 
 
@@ -66,9 +99,10 @@ class PortSourceQueue(list):
     pre-clearing wire masks) are captured at registration time.
     """
 
-    def __init__(self, *, preparation=None):
+    def __init__(self, *, preparation=None, field_dtype=None):
         super().__init__()
         self._preparation = preparation
+        self._field_dtype = field_dtype
 
     def defer(self, builder, *args, **kwargs):
         from functools import partial
@@ -78,13 +112,16 @@ class PortSourceQueue(list):
         if self._preparation is not None:
             return self._preparation.sources(self)
         from functools import partial
+        from rfx.api._source_semantics import guard_float16_drive
         sources = []
         for entry in self:
-            if isinstance(entry, partial):
-                built = entry(materials=materials)
-                sources.extend(built if isinstance(built, list) else [built])
-            else:
+            if not isinstance(entry, partial):
                 sources.append(entry)
+                continue
+            built = entry(materials=materials)
+            built = built if isinstance(built, list) else [built]
+            what = "soft source" if entry.func is soft_source else "lumped, wire or microstrip port"
+            sources.extend(guard_float16_drive(built, self._field_dtype, what))
         return sources
 
 
@@ -100,7 +137,7 @@ def soft_source(grid, position, component, waveform, n_steps, *, materials,
     from rfx.api._source_semantics import (
         SOURCE_AMPLITUDE_KINDS, guard_float16_source_increment)
     from rfx.model.source_coefficients import uniform_source_table
-    from rfx._internal._uniform_specs import SourceSpec
+    from rfx._internal._uniform_specs import FieldSourceSpec, SourceSpec
     if amplitude_kind not in SOURCE_AMPLITUDE_KINDS:
         raise ValueError(
             f"a declared soft source needs amplitude_kind 'field' or 'current' "
@@ -108,9 +145,9 @@ def soft_source(grid, position, component, waveform, n_steps, *, materials,
     cell = field_index(grid, position, component)
     table = uniform_source_table(grid, cell, component, waveform, n_steps,
                                  materials, amplitude_kind, dtype=field_dtype or jnp.float32)
-    return SourceSpec(i=cell[0], j=cell[1], k=cell[2], component=component,
-                      waveform=guard_float16_source_increment(
-                          table, field_dtype, amplitude_kind))
+    kind = FieldSourceSpec if amplitude_kind == "field" else SourceSpec
+    return kind(i=cell[0], j=cell[1], k=cell[2], component=component,
+                waveform=guard_float16_source_increment(table, field_dtype, amplitude_kind))
 
 
 def defer_soft_source(sources, grid, entry, n_steps, *, field_dtype):

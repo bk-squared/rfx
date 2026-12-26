@@ -47,7 +47,7 @@ Subgridding is outside the 2.0 supported scope:
 |---|---|---|
 | Uniform Cartesian Yee grid | **supported** | The baseline. Each source and observable still has its own limits. |
 | `boundary="cpml"` / `"pec"` | **supported** | Use CPML for open domains. Its plane-wave reflection is measured per face, depth and frequency (`tests/unit/boundaries/test_cpml_reflection_coefficient.py`). |
-| `boundary="upml"` | **limited** | With 12 layers its low z face returned 18–23 % of a plane wave at normal incidence and up to 38 % at 50° on the tested meshes. Refused on a graded mesh and on several devices. Prefer CPML. |
+| `boundary="upml"` | **supported** | Another name for `"cpml"`: the same absorber, with the same limits. |
 | `precision="float32"` | **supported** | The default. |
 | `precision="float64"` / `"mixed"` | **limited** | `"float64"`: one device, uniform or graded mesh; refused unless JAX 64-bit mode is on. `"mixed"`: uniform mesh, one device. `"mixed"` stores fields in float16 and raises the CPML reflection floor; do not use it for S-parameters. |
 | Isotropic, conductive and Debye/Lorentz materials | **supported** | Dispersive models within their tested subsets. A Kerr (χ³) material is solved on a single-device uniform mesh only. |
@@ -103,7 +103,6 @@ accurate.
 | Waveguide S-matrix + graded mesh | **experimental** | Single mode, `normalize=True` or `"flux"`. With `boundary` omitted a full-aperture guide is refused; declare the walls. A reference-plane shift across cells of more than one size is refused. |
 | Microstrip S-matrix + graded mesh | **experimental** | `mode="laplace"` / `"uniform"`; regression checks only. `mode="eigenmode"` is refused. |
 | Coaxial port + graded mesh | **experimental** | `run()` and `forward()` on one device, where the cells are uniform throughout the feed. The coaxial calculators need a uniform mesh. |
-| `boundary="upml"` + graded mesh | **refused** | Use CPML. |
 | Periodic axis + graded mesh | **experimental** | One device, `run()` and `forward()`, with one cell size along the periodic axis. A plane wave along x runs at normal incidence with y and z both periodic. A graded profile along a periodic axis, `interface_eps='dual_average'` and Bloch phases are refused. |
 | Floquet port + graded mesh | **refused** | |
 

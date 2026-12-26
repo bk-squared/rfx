@@ -1,6 +1,8 @@
 """One open plane-wave declaration has one invariance admission on both meshes."""
 import sys
 
+import jax
+import jax.numpy as jnp
 import numpy as np
 import pytest
 
@@ -111,3 +113,24 @@ def test_periodic_array_equal_fields(entry):
     peak = np.max(np.abs(uniform), axis=0)
     assert np.all(np.max(np.abs(graded - uniform), axis=0) <= 2e-6 * peak)
     assert np.all(np.max(np.abs(alone - uniform), axis=0) > .05 * peak)
+
+
+def test_a_traced_block_repeats_across_the_default_sides_on_both_meshes():
+    """Undeclared sides close over their pads on a graded mesh as on the uniform one.
+
+    A traced permittivity is not judged for invariance, so the block (permittivity 9, 3 x 8 x 8 mm) runs. With
+    absorbing sides on the graded mesh the two records differed by 3.6 % of the peak.
+    """
+    def record(mesh):
+        sim = Simulation(freq_max=15e9, domain=(.024, .016, .016), dx=.001, cpml_layers=6, **mesh)
+        sim.add_tfsf_source(f0=8e9, polarization="ez", margin=3)
+        sim.add_probe((.0195, .0085, .0085), "ez")
+        grid = sim._build_realized_grid()
+        block = np.ones(grid.shape, np.float32)
+        block[15:18, 10:18, 10:18] = 9.
+        return np.asarray(jax.jit(lambda eps: sim.forward(n_steps=600, eps_override=eps, skip_preflight=True)
+                                  .time_series)(jnp.asarray(block)))[:, 0]
+
+    uniform, graded = record({}), record({"dz_profile": np.full(16, .001)})
+    assert np.abs(uniform).max() > 0
+    np.testing.assert_allclose(graded, uniform, rtol=0, atol=2e-6*np.abs(uniform).max())

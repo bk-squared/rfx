@@ -1,6 +1,6 @@
 """WR-90 chain battery: live cells, plane rotation, AD-vs-FD and shift-sign control.
 
-Live cells use the #1012 CPML half-cell artifact; the shift-sign falsifier
+Live cells use the record of 2026-12-26 (README, "Live cell reference"); the shift-sign falsifier
 uses the enforced schema-4 realized-PEC / forward2 artifact. The live
 AD-vs-FD leg and cross-backend tolerance were moved unchanged from the
 original battery. Historical artifacts and pre-declarations remain in place.
@@ -37,8 +37,8 @@ def _measure_cell(dut: str, rung: str, lane, num_periods: float = F.NUM_PERIODS)
 
 REPO = Path(__file__).resolve().parents[2]
 FIXTURE = REPO / "tests" / "fixtures" / "waveguide_chain_battery" / "fixture_v18_close.json"
-LIVE_CELLS_FIXTURE = FIXTURE.with_name("fixture_1012_cpml_half_cell_run369367264100.json")
-LIVE_CELLS_SHA256 = "90ac2c88a7686baa888f9b7de5f0d145a81e89d3d153a25a235bf45e463ee74b"
+LIVE_CELLS_FIXTURE = FIXTURE.with_name("fixture_live_cells_20261226.json")
+LIVE_CELLS_SHA256 = "eead27526ca936a8c4bd63bc3e969174fca2b38b909b4db6fe6d952365c67cff"
 
 
 @pytest.fixture(scope="module")
@@ -83,7 +83,7 @@ def _live_compare(fx_, rung: str):
 @pytest.mark.slow
 @pytest.mark.parametrize("rung", ["coarse", "mid"])
 def test_live_cells_reproduce_the_fixture_cpu(live_cells_fx, rung):
-    """§5.11 row 1 against the realized-PEC contract-build measurement."""
+    """§5.11 row 1 against the live cell reference."""
     _live_compare(live_cells_fx, rung)
 
 

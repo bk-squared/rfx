@@ -214,6 +214,7 @@ class SheetSizeMetrics(NamedTuple):
     realized_area: float | None
     declared_area: float | None
     axis_misses: tuple = ()
+    edge_offsets: tuple = ()
 
     @property
     def linear_miss(self):
@@ -229,15 +230,89 @@ def sheet_area_finding(metrics, snap, tolerance):
         return ("sheet_size_unjudged", "warning", "sheet size unjudged. "
                 "A positive declared area and at least one enclosed face are required.")
     if abs(miss) > tolerance:
+        used = sorted(set(map(str, metrics.edge_offsets)))
         return ("sheet_effective_size", "error" if snap == "strict" else "warning",
                 f"conductor sheet equivalent linear size miss {miss:+.2%} "
                 f"(limit {tolerance:.0%}), effective area {metrics.realized_area:.6g} m², "
-                f"declared area {metrics.declared_area:.6g} m².")
+                f"declared area {metrics.declared_area:.6g} m²."
+                + (f" Its free edges are solved past their last nodes: {'; '.join(used)}."
+                   if used else ""))
     return None
 
 
-def realized_sheet_size_metrics(shape, spec, grid, *, normal_axis, solved_spans=None):
-    """Judge Box spans or the effective area of enclosed non-Box faces."""
+def straight_outline(shape, normal_axis) -> bool:
+    """Whether a mesh's outline in the sheet plane runs along the grid axes.
+
+    The outline is the set of directed triangle sides that no neighbouring
+    triangle runs back along. A disc or a slanted side makes it False.
+    """
+    triangles = getattr(shape, "_projected_triangles", None)
+    if triangles is None:
+        return False
+    corners = np.asarray(triangles(normal_axis), dtype=float)
+    size = float(np.max(np.ptp(corners.reshape(-1, 2), axis=0), initial=0.0))
+    if size <= 0.0:
+        return False
+    a, b = corners[:, 1] - corners[:, 0], corners[:, 2] - corners[:, 0]
+    area = a[:, 0] * b[:, 1] - a[:, 1] * b[:, 0]
+    flat = np.abs(area) > 1e-12 * size**2
+    corners = np.where((area < 0)[:, None, None], corners[:, ::-1], corners)[flat]
+    points = np.round((corners - corners.reshape(-1, 2).min(axis=0)) / (1e-9 * size)).astype(np.int64)
+    sides = {(tuple(p), tuple(q)) for tri in points.tolist()
+             for p, q in zip(tri, tri[1:] + tri[:1])}
+    outline = [(p, q) for p, q in sides if (q, p) not in sides]
+    return bool(outline) and all(min(abs(p[0] - q[0]), abs(p[1] - q[1])) <= 2 for p, q in outline)
+
+
+def _judged_fringe(faces, along, across, axis, spec, surroundings, walls):
+    """Area past the free edges across ``axis``, each with its own offset.
+
+    The least and the most it can be: they differ where a traced material
+    leaves two offsets open.
+    """
+    periodic = surroundings.periodic[axis]
+    count = faces.shape[1]
+    cells = np.arange(count)
+    least, most, used = 0.0, 0.0, []
+    for side in (1, -1):
+        beyond = np.roll(faces, -side, axis=1)
+        second = np.roll(faces, -2 * side, axis=1)
+        inner = np.roll(faces, side, axis=1)
+        if not periodic:
+            last = cells if side > 0 else cells[::-1]
+            second[:, last[-2:]] = False
+            inner[:, last[0]] = True
+        free = faces & ~beyond
+        for cell in np.flatnonzero(free.any(axis=0)):
+            node = int(cell) + (side > 0)
+            if not periodic and (node in walls or node in (0, count)):
+                continue
+            columns = np.flatnonzero(free[:, cell])
+            rows = np.zeros(len(along) + 1, dtype=bool)
+            rows[columns] = rows[columns + 1] = True
+            offset = surroundings.edge(
+                axis, node, side, spec.normal_axis, int(spec.plane),
+                rows[:surroundings.shape[3 - axis - spec.normal_axis]],
+                width=2 if inner[columns, cell].all() else 1,
+                one_cell_gap=bool(second[columns, cell].any()))
+            values = (offset.cells, offset.cells if offset.other is None else offset.other)
+            strip = across[(cell + side) % count] * float(along[columns].sum())
+            least += min(values) * strip
+            most += max(values) * strip
+            used.append(offset)
+    return least, most, used
+
+
+def realized_sheet_size_metrics(shape, spec, grid, *, normal_axis, solved_spans=None,
+                                surroundings=None):
+    """Judge Box spans or the effective area of enclosed non-Box faces.
+
+    A mesh whose outline runs along the grid axes uses the edge offset that
+    ``surroundings`` finds at each free side. Where a traced material leaves
+    two offsets open, the area between them that lies closest to the drawn
+    one counts. A curved or slanted outline keeps ``EDGE_OFFSET`` on its
+    steps.
+    """
     if isinstance(shape, Box):
         rows = []
         for a, span in solved_spans or ():
@@ -259,6 +334,16 @@ def realized_sheet_size_metrics(shape, spec, grid, *, normal_axis, solved_spans=
     area = float(np.sum(faces * du[:, None] * dv[None, :]))
     if not area:
         return SheetSizeMetrics(None, drawn)
+    if surroundings is not None and straight_outline(shape, normal_axis):
+        least = most = 0.
+        used: list = []
+        for f, along, across, axis in ((faces, du, dv, v), (faces.T, dv, du, u)):
+            walls = (getattr(grid, f"pad_{'xyz'[axis]}_lo", 0),
+                     f.shape[1] - getattr(grid, f"pad_{'xyz'[axis]}_hi", 0))
+            low, high, offsets = _judged_fringe(f, along, across, axis, spec, surroundings, walls)
+            least, most, used = least + low, most + high, used + offsets
+        fringe = least if drawn is None else min(max(drawn - area, least), most)
+        return SheetSizeMetrics(area + fringe, drawn, (), tuple(used))
     fringe = 0.
     for f, along, across, axis in ((faces, du, dv, v), (faces.T, dv, du, u)):
         left, right = f[:, :-1], f[:, 1:]

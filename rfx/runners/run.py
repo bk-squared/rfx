@@ -1,5 +1,6 @@
 """Run dispatch and setup after public admission."""
 from __future__ import annotations
+from rfx.model.host_assembly import entry_scope as host_assembly_scope, admit as admit_host_assembly
 
 import functools
 
@@ -15,10 +16,11 @@ from rfx.runners._admission import resolve_run_conformal, refuse_tfsf_decay_with
 from rfx.runners._exchange_interval import validate_exchange_interval
 from rfx.runners.nonuniform import bind_solve_call
 from rfx.simulation import SnapshotSpec
-from rfx.stepping import steps_for_periods
+from rfx.stepping.step_count import uniform_step_dt, uniform_steps_for_periods
 
 
 @_declaration_setup_at_trace_time(run=True)
+@host_assembly_scope
 def run_after_admission(
     self,
     *,
@@ -67,6 +69,9 @@ def run_after_admission(
         until_identified = refuse_until_identified(
             self, ringdown, until_identified, until_decay=until_decay,
             snapshot=snapshot)
+    if until_identified and devices is not None and len(devices) > 1:
+        from rfx.ringdown._distributed import refuse_until_identified as refuse_distributed_stop
+        refuse_distributed_stop()
     if ringdown is not None:
         from rfx.ringdown import refuse_run_request
         refuse_run_request(self, ringdown, devices=devices,
@@ -89,6 +94,7 @@ def run_after_admission(
     )
     _line_stub_scope = _line_stub_admit(self, s_param_freqs)
 
+    self, _ = admit_host_assembly(self, devices)
     _distributed_run = devices is not None and len(devices) > 1
     _solve_assembly = self._auto_preflight(skip=skip_preflight, context="run", check_ntff="advisory", prepare=True, distributed=_distributed_run, conformal=bool(conformal_pec), realization_options=(subpixel_smoothing, bool(conformal_pec)))
     _diagnostics = _solve_assembly.diagnostics
@@ -131,7 +137,7 @@ def run_after_admission(
             compute_s_params=compute_s_params, s_param_freqs=s_param_freqs,
             s_param_n_steps=s_param_n_steps, conformal_pec=conformal_pec,
             subpixel_smoothing=subpixel_smoothing, checkpoint=checkpoint,
-            snapshot=snapshot, until_decay=until_decay, report_every=report_every)
+            snapshot=snapshot, until_decay=until_decay, report_every=report_every, ringdown=ringdown)
 
     if plan.lane == "run_nonuniform":
         _nu_refused = {
@@ -140,7 +146,7 @@ def run_after_admission(
             "s_param_n_steps": self._s_param_n_steps_off_record(
                 s_param_n_steps, n_steps, until_decay),
         }
-        if self._boundary not in ("cpml", "upml"):
+        if self._boundary != "cpml":
             _nu_refused["until_decay"] = until_decay
         _uniform = "run on a uniform mesh (no dx/dy/dz profile)"
         self._refuse_unsupported_run_kwargs(
@@ -151,7 +157,7 @@ def run_after_admission(
             reason_overrides={
                 "until_decay":
                     "the interior-energy decay stop needs absorbing "
-                    "boundaries (cpml/upml); a closed non-uniform "
+                    "boundaries (cpml); a closed non-uniform "
                     "domain's energy does not decay, and the "
                     "non-uniform lane has no point-field fallback"
                     "",
@@ -265,11 +271,11 @@ def run_after_admission(
         return attach_record(_res, geometry_record)
 
     if n_steps is None:
-        n_steps = grid.num_timesteps(num_periods=num_periods)
+        n_steps = uniform_steps_for_periods(grid, self._stencil_order, num_periods)
 
     if until_decay is not None:
         from rfx.measurement import warn_dc_floor
-        warn_dc_floor(self, dt=grid.dt, n_table=decay_max_steps)
+        warn_dc_floor(self, dt=uniform_step_dt(grid, self._stencil_order), n_table=decay_max_steps)
 
     from rfx.runners.uniform import run_uniform
     _field_dtype = self._resolve_field_dtype()

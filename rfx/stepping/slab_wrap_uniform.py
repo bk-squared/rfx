@@ -172,7 +172,9 @@ def prepare_uniform(grid, materials, pec_edges, sources, probes, layout, mesh,
     from rfx.stepping.slab_wrap import cut, split
     from rfx.stepping.slab import place
     from rfx.stepping.slab_sheets import cut_sheets
-    from rfx.materials.thin_conductor import sheet_update_coeffs
+    from rfx.boundaries.axes import resolve_cpml_axes
+    from rfx.materials.thin_conductor import sheet_edge_coeffs, sheet_meets_absorber
+    from rfx.stepping.conductors import sheet_step_masks
 
     if isinstance(materials, list):
         if pec_edges is not None:
@@ -181,10 +183,10 @@ def prepare_uniform(grid, materials, pec_edges, sources, probes, layout, mesh,
         _, materials, pec_edges = owned
         owned.clear()
         del owned
-    sheet_coeffs = (None if sheet_impedance is None else
-                    sheet_update_coeffs(sheet_impedance.sigma_sheet, materials, grid.dt))
-    sheet_impedance, sheet_coeffs = cut_sheets(
-        sheet_impedance, sheet_coeffs, layout, mesh, uniform=True)
+    use_cpml = boundary == 'cpml' and grid.cpml_layers > 0
+    sheet_absorbed = sheet_impedance is not None and use_cpml and sheet_meets_absorber(
+        sheet_impedance, grid, resolve_cpml_axes(grid))
+    sheet_impedance = cut_sheets(sheet_impedance, layout, mesh, uniform=True)
 
     sharding = NamedSharding(mesh, P('x'))
     replicated = NamedSharding(mesh, P())
@@ -202,7 +204,6 @@ def prepare_uniform(grid, materials, pec_edges, sources, probes, layout, mesh,
                             'debye', uniform=True)
     lorentz = stage_dispersion(pole_materials, grid.dt, lorentz_spec, grid, layout, mesh,
                               'lorentz', debye_spec=debye_spec, uniform=True)
-    use_cpml = boundary == 'cpml' and grid.cpml_layers > 0
     owned_materials = [pole_materials]
     del pole_materials
     local_materials, inverse, loss = realize_materials(
@@ -215,16 +216,23 @@ def prepare_uniform(grid, materials, pec_edges, sources, probes, layout, mesh,
         _terminal_preparation.device_count = layout.n_devices
         _terminal_preparation.complete(grid, local_materials, local_pec_edges, faces,
             layout=layout, inverse=inverse, loss=loss)
+    sheet_coeffs = (None if sheet_impedance is None else
+                    sheet_edge_coeffs(sheet_impedance, local_materials.components, grid.dt,
+                                      added=sheet_absorbed))
+    sheet_impedance = None if sheet_impedance is None else sheet_step_masks(sheet_impedance)
     local_materials = kernel_materials(local_materials,
         electric=debye is None and lorentz is None)
     pec_faces, pmc_faces = resolve_wall_faces(grid, (False,) * 3, None)
+    if rlc_metas:
+        from rfx.stepping.slab_lumped import _replicate_denominators
+        rlc_metas = _replicate_denominators(rlc_metas, mesh)
     metadata = tuple(m._replace(freqs=place(m.freqs, replicated)) for m in port_plan.metadata)
     wires = tuple(m for m, s in zip(metadata, port_plan.specs) if s[2] == 'wire')
     lumped = tuple(m for m, s in zip(metadata, port_plan.specs) if s[2] == 'lumped')
     ctx = _StepContext(grid=grid, materials=None, dt=grid.dt, dx=grid.dx,
         periodic=(False,) * 3, pec_axes=''.join(a for a in 'xyz'
             if {a + '_lo', a + '_hi'} <= pec_faces), stencil_order=2,
-        use_fast_he=False, use_upml=False, use_cpml=use_cpml, use_tfsf=False,
+        use_fast_he=False, use_cpml=use_cpml, use_tfsf=False,
         use_debye=debye is not None, use_lorentz=lorentz is not None,
         use_ntff=False, use_dft_planes=False, use_flux_monitors=False,
         use_waveguide_ports=False, use_pec_faces=bool(pec_faces),
@@ -372,8 +380,10 @@ def run_prepared(prepared, records, mesh, *, n_steps):
         return final, samples
 
     ranks = mesh_ranks(mesh)
-    final, samples = run_steps(carry, invariants, waves, ranks, advance,
-        n_steps=n_steps, n_warmup=0, checkpoint_every=None)
+    from rfx.model.host_assembly import stepping_scope
+    with stepping_scope():
+        final, samples = run_steps(carry, invariants, waves, ranks, advance,
+            n_steps=n_steps, n_warmup=0, checkpoint_every=None)
     final = sum_partials(final, mesh, ranks)
     for key in _COMP_CARRY:
         final.pop(key, None)

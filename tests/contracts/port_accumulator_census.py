@@ -33,7 +33,6 @@ DELEGATED = {
     ('rfx/measurement/port_sampler.py', 'lumped_dft_update'): 2,
 }
 ALGEBRA = {
-    ('rfx/measurement/probes.py', 'extract_lumped_s11'): 1,
     ('rfx/measurement/probes.py', 'extract_s11_normalised'): 1,
     ('rfx/measurement/waveguide_modal.py', '_overlap_to_waves'): 1,
     ('rfx/measurement/waveguide_s.py', '_extract_global_waves'): 1,

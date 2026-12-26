@@ -55,10 +55,12 @@ class RingdownForwardResult:
     """``ForwardResult.ringdown``: the completed S-parameters, traced and differentiable.
 
     ``s_params`` is the completion from the main window
-    ``[window_start T, T]`` and ``s_params_long`` the one from the window that
-    starts twice as early, ``[window_start/2 T, T]`` (the two ``WE``
-    compares); both have the shape and dtype of ``ForwardResult.s_params`` and
-    its bins ``freqs``. Their VALUE is ``run(ringdown=...)``'s completion of
+    ``[window_start T, T]``. ``s_params_long`` is a second completion for
+    :func:`rfx.ringdown.gradient_witness`: the same model from the samples up to
+    ``(1 - window_start/2) T`` only, with the window
+    ``[window_start/2 T, (1 - window_start/2) T]``. Both have the shape and
+    dtype of ``ForwardResult.s_params`` and its bins ``freqs``. The VALUE of
+    ``s_params`` is ``run(ringdown=...)``'s completion of
     the same record, computed in the working precision; their DERIVATIVE is
     that of the infinite-record spectrum (poles by the frozen Gauss-Newton
     implicit derivative, residues re-fitted). When the host identification
@@ -80,7 +82,9 @@ class RingdownForwardResult:
     it is read, from a CONCRETE result (the float64 completion, W0, W1, WE and
     the rest, as ``run()``'s, plus ``traced``: the traced value against the
     float64 one). It is ``None`` while the arrays are traced, like
-    ``ForwardResult.settling_db``, and it never warns.
+    ``ForwardResult.settling_db``. The first concrete read emits an
+    :class:`rfx.errors.AccuracyWarning` if a completed value fails a judged
+    witness. Subsequent reads return the cached report.
 
     ``poles`` and ``poles_long`` are read-only working-complex arrays, with
     int32 ``pole_mask`` and ``pole_mask_long`` (0 padding, 1 completed,
@@ -92,7 +96,8 @@ class RingdownForwardResult:
     spectra at ``freqs`` (working precision), with a leading axis under vmap.
     ``_cells`` holds the cell arrays of the axes traced when the context was
     built, in ``ctx.traced_axes`` order; as children, a transform returns them
-    concrete, the realized cells of that design step.
+    concrete, the realized cells of that design step. ``_sources`` holds each
+    port's source voltage per step in the same way, None for an undriven port.
     A JAX pytree: the arrays are its leaves.
     """
 
@@ -100,12 +105,12 @@ class RingdownForwardResult:
                  "_s_plain", "_status", "_consistency", "_pole_counts", "_pole_budgets",
                  "_ctx", "_report", "_poles", "_poles_long", "_pole_mask", "_pole_mask_long",
                  "probe_spectra", "probe_spectra_long", "_cells", "_echo_index", "_coefficient_records",
-                 "_channel_digest")
+                 "_sources", "_channel_digest")
 
     def __init__(self, s_params, s_params_long, freqs, channels, accs, s_plain,
                  status, consistency, pole_counts, pole_budgets, ctx, *, poles=None, poles_long=None,
                  pole_mask=None, pole_mask_long=None, probe_spectra=None, probe_spectra_long=None,
-                 cells=(), echo_index=None, coefficient_records=None):
+                 cells=(), echo_index=None, coefficient_records=None, sources=()):
         self.probe_spectra = probe_spectra
         self.probe_spectra_long = probe_spectra_long
         self.s_params = s_params
@@ -130,6 +135,7 @@ class RingdownForwardResult:
         self._cells = tuple(cells)
         self._echo_index = echo_index
         self._coefficient_records = coefficient_records
+        self._sources = tuple(sources)
         self._channel_digest = None
 
     def _with_window_digests(self, digests):
@@ -144,7 +150,7 @@ class RingdownForwardResult:
                     self._accs, self._s_plain, self._status, self._consistency,
                     self._pole_counts, self._pole_budgets, self.poles, self.poles_long,
                     self.pole_mask, self.pole_mask_long, self.probe_spectra, self.probe_spectra_long,
-                    self._cells, self._echo_index, self._coefficient_records)
+                    self._cells, self._echo_index, self._coefficient_records, self._sources)
         digest = getattr(self, "_channel_digest", None)
         return (children if digest is None else (*children, digest)), self._ctx
 
@@ -153,9 +159,10 @@ class RingdownForwardResult:
         result = cls(*children[:10], ctx, poles=children[10], poles_long=children[11],
                      pole_mask=children[12], pole_mask_long=children[13],
                      probe_spectra=children[14], probe_spectra_long=children[15],
-                     cells=children[16], echo_index=children[17], coefficient_records=children[18])
-        if len(children) == 20:
-            result._channel_digest = children[19]
+                     cells=children[16], echo_index=children[17], coefficient_records=children[18],
+                     sources=children[19])
+        if len(children) == 21:
+            result._channel_digest = children[20]
         return result
 
     @property
@@ -209,7 +216,7 @@ class RingdownForwardResult:
         from rfx.core.jax_utils import is_tracer
         leaves = jax.tree_util.tree_leaves(
             (self.s_params, self.s_params_long, self._channels, self._accs,
-             self._s_plain, self.probe_spectra, self.probe_spectra_long, self._cells))
+             self._s_plain, self.probe_spectra, self.probe_spectra_long, self._cells, self._sources))
         if any(is_tracer(x) for x in leaves):
             return None
         if np.ndim(self._channels) != 2:
@@ -218,8 +225,11 @@ class RingdownForwardResult:
                 f"(its port channels have shape {tuple(np.shape(self._channels))}, "
                 "one record is (n_steps, channels)), as jax.vmap returns it. Take "
                 "one element first: jax.tree_util.tree_map(lambda a: a[i], result).")
-        self._report = self._ctx.report(self)
-        return self._report
+        report = self._ctx.report(self)
+        field = "probe_spectra" if self.s_params is None else "s_params"
+        report._warn_failed_witnesses("ForwardResult", field)
+        self._report = report
+        return report
 
     def __repr__(self):
         return (f"RingdownForwardResult(s_params={self.s_params!r}, "

@@ -15,6 +15,33 @@ def with_segment_declaration(config, entry):
         port_name=entry.name or "")
 
 
+def for_s_matrix(configs):
+    """The ports of an S-matrix run, which splits the waves at the reference planes only."""
+    if isinstance(configs, (list, tuple)) and not hasattr(configs, "_replace"):
+        return [for_s_matrix(cfg) for cfg in configs]
+    return configs._replace(splits_probe_wave=False)
+
+
+def with_h_weights(configs, cells):
+    """Give the ports the distance weights of the two H samples beside every E node of a graded normal axis.
+
+    A uniform axis needs none: both weights are one half there.
+    """
+    if isinstance(configs, list):
+        return [with_h_weights(cfg, cells) for cfg in configs]
+    cells = np.asarray(cells, dtype=float)
+    if np.all(cells == cells[0]):
+        return configs
+    from rfx.measurement.flux_weights import normal_weights
+    nodes = np.insert(np.cumsum(cells), 0, 0.)
+    return configs._replace(h_weights=tuple(normal_weights(nodes, i) for i in range(len(cells))))
+
+
+def h_weights(cfg, plane):
+    """The weights of the H samples half a cell below and above E node ``plane``."""
+    return cfg.h_weights[plane] if getattr(cfg, "h_weights", ()) else (.5, .5)
+
+
 def offset_plane(source_m, source_index, offset, dx, *, grid=None, axis="x"):
     """Signed cell offset, integrating primal spacing on a graded axis."""
     if grid is None:

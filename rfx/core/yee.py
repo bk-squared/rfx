@@ -77,8 +77,8 @@ class MaterialArrays(NamedTuple):
 
     Every RLC element's ``D0`` (series and parallel) reads its own edge
     through ``rfx.lumped.edge_update_denominator`` -> ``cell_component_e_materials``.
-    The lanes whose volume is still CELL-owned (the distributed slab update,
-    UPML) take :func:`cell_owned_component_materials`: the cell total minus
+    Slab bookkeeping that needs cell-owned values uses
+    :func:`cell_owned_component_materials` to exclude
     the other components' stamps. The dispersive Debye/Lorentz coefficients
     take :func:`component_e_materials` per component like the plain update.
     ``sigma`` is measured in siemens per metre.
@@ -278,9 +278,9 @@ def add_film(sigma_components, materials):
 def cell_owned_component_materials(materials):
     """Per-component ``(eps_r, sigma)`` for a CELL-OWNED lane.
 
-    A lane that takes every coefficient from the cell that owns the edge (the
-    distributed slab update, UPML's ``init_upml``) reads ``materials.sigma`` for all three
-    components, so a stamp in that total loads all three edges at its node.
+    A cell-owned reader such as the slab halo builder reads
+    ``materials.sigma`` for all three components, so a stamp in that total
+    would load all three edges at its node.
     This returns, per component ``c``, the cell total minus the stamps that
     belong to the OTHER two components: the volume stays cell-owned (that lane's rule) and each lumped element loads its
     own edge only. With no record it returns ``(eps_r,)*3, (sigma,)*3``.
@@ -404,13 +404,12 @@ _C4_FAR = -1.0 / 24.0
 
 
 def _ribbon_2nd(d4, d2, axis):
-    """Revert the first TWO and last TWO slices along ``axis`` to the 2nd-order
-    difference. The (2,4) far term f[i+2]-f[i-1] (fwd) / f[i+1]-f[i-2] (bwd)
-    reaches outside the domain for any gap within 2 cells of a non-periodic face;
-    those zero-padded far terms form a malformed stencil, so revert them. Width-2
-    covers every boundary-affected gap for BOTH directions (over-reverts at most
-    one interior-valid cell — negligible in the large domains 4th order targets;
-    for tiny axes it safely degenerates to all-2nd-order)."""
+    """Second-order rows for a bare kernel call that names no walls.
+
+    The first and last two slices revert to the second-order difference.
+    The two staggered curls are not transposes of each other there, so a model
+    with walls passes ``boundary`` and uses ``_pec4_difference``.
+    """
     lead = [slice(None)] * d4.ndim
     lead[axis] = slice(0, 2)
     trail = [slice(None)] * d4.ndim
@@ -420,7 +419,43 @@ def _ribbon_2nd(d4, d2, axis):
     return d4
 
 
-def _diff_fwd_o(arr, axis, periodic, order, bloch=None):
+def _pec_pair(boundary, axis):
+    """Whether metal walls, with or without loss, close both ends of ``axis``."""
+    if boundary is None or boundary.periodic[axis]:
+        return False
+    a = "xyz"[axis]
+    return {f"{a}_lo", f"{a}_hi"} <= boundary.pec_faces
+
+
+def _pec4_difference(field, axis, *, forward):
+    """Fourth-order difference between two metal walls, all rows.
+
+    N cells store N+1 rows. Tangential E sits on nodes 0..N and is odd about its
+    wall value, which is zero on PEC and finite on a wall with loss. Tangential H
+    sits in gaps 0..N-1 and is even about the walls; row N is a stored ghost and
+    is not read. The two differences are exact negative transposes, wall rows
+    included, which keeps the closed box reciprocal and its energy balanced.
+    """
+    rows = jnp.moveaxis(field, axis, 0)
+    if rows.shape[0] < 2:
+        return jnp.zeros_like(field)
+    if forward:
+        inner, low, high = rows, 2 * rows[:1] - rows[1:2], 2 * rows[-1:] - rows[-2:-1]
+    else:
+        inner = rows[:-1]
+        low, high = inner[:1], inner[-1:]
+    extended = jnp.concatenate((low, inner, high), axis=0)
+    values = _C4_NEAR * (inner[1:] - inner[:-1]) + _C4_FAR * (extended[3:] - extended[:-3])
+    if forward:
+        parts = (values, jnp.zeros_like(rows[:1]))
+    else:
+        near = _C4_NEAR + 2 * _C4_FAR
+        parts = (near * extended[1:2] + _C4_FAR * extended[2:3], values,
+                 -(near * extended[-2:-1] + _C4_FAR * extended[-3:-2]))
+    return jnp.moveaxis(jnp.concatenate(parts, axis=0), 0, axis)
+
+
+def _diff_fwd_o(arr, axis, periodic, order, bloch=None, *, boundary=None):
     """Forward staggered first difference (f[i+1]-f[i] family), at i+1/2; the
     caller divides by dx. order=2 is byte-identical to ``_shift_fwd(arr)-arr``
     when ``bloch is None``.
@@ -442,9 +477,16 @@ def _diff_fwd_o(arr, axis, periodic, order, bloch=None):
         near = jnp.roll(arr, -1, axis) - arr
         far = jnp.roll(arr, -2, axis) - jnp.roll(arr, 1, axis)
         return _C4_NEAR * near + _C4_FAR * far
+    if _pec_pair(boundary, axis):
+        return _pec4_difference(arr, axis, forward=True)
     near = _shift_fwd(arr, axis) - arr
     far = _shift_fwd(_shift_fwd(arr, axis), axis) - _shift_bwd(arr, axis)
     return _ribbon_2nd(_C4_NEAR * near + _C4_FAR * far, near, axis)
+
+
+def _require_pmc_stencil(order, boundary):
+    if order != 2 and boundary is not None and boundary.pmc_faces:
+        raise NotImplementedError("PMC magnetic image: far neighbors require stencil_order=2")
 
 
 def _diff_bwd_o(arr, axis, periodic, order, bloch=None, *, boundary=None, frame=None, owned=None):
@@ -457,9 +499,11 @@ def _diff_bwd_o(arr, axis, periodic, order, bloch=None, *, boundary=None, frame=
     the exact discrete adjoint of the forward stagger.  See ``_diff_fwd_o``."""
     if boundary is not None:
         periodic = boundary.periodic
-    if order != 2 and boundary is not None and boundary.pmc_faces:
-        raise NotImplementedError("PMC magnetic image: yee._diff_bwd_o far neighbors "
-                                  "require stencil_order=2")
+    _require_pmc_stencil(order, boundary)
+    if order == 4 and _pec_pair(boundary, axis):
+        if frame is not None or owned is not None:
+            raise NotImplementedError("stencil_order=4 between PEC walls needs the whole axis in one array")
+        return _pec4_difference(arr, axis, forward=False)
     back = h_neighbor(arr, axis, periodic=periodic, boundary=boundary, frame=frame, owned=owned)
     if order == 2:
         if periodic[axis] and bloch is not None:
@@ -476,10 +520,11 @@ def _diff_bwd_o(arr, axis, periodic, order, bloch=None, *, boundary=None, frame=
 
 
 class CurlBoundary(NamedTuple):
-    """Realized terminal walls and periodic axes of an E-update stencil.
+    """Realized terminal walls and periodic axes of the update stencils.
 
     Built from ``resolve_wall_faces`` by each single-device step setup.
     Tangential H is read with an odd image across each magnetic face.
+    With ``stencil_order=4`` both curls read the images of a pair of PEC walls.
     """
 
     pec_faces: frozenset = frozenset()
@@ -558,7 +603,7 @@ def curl_h(hx, hy, hz, dx: float | None, periodic: tuple,
 
     ``scale_after`` preserves ADE's subtraction-before-division arithmetic;
     ``dx=None`` preserves baked coefficients (which already contain 1/dx).
-    UPML passes its broadcast inverse metrics via ``inv_spacing``. These
+    ``inv_spacing`` takes broadcast inverse metrics. These
     forms preserve the pre-B3a floating-point operation order, not different
     boundary stencils. H is cast to the caller's compute dtype beforehand.
     """
@@ -838,7 +883,7 @@ _E_COMPONENT_AXIS = {"ex": 0, "ey": 1, "ez": 2}
 
 
 def cell_component_e_materials(materials, cell, component,
-                               periodic=(False, False, False), *, high_wall: tuple[bool, bool, bool], cell_sizes=None):
+                               periodic=(False, False, False), *, high_wall: tuple[bool, bool, bool], cell_sizes=None, device=None):
     """``(eps_r, sigma)`` the E update uses for ONE component at ONE cell.
 
     :func:`component_e_materials` restricted to a single node, by indexing the
@@ -859,6 +904,9 @@ def cell_component_e_materials(materials, cell, component,
     a cell-centred Cb on a material step transverse to the injected component
     is off by the ratio of the two permittivities (measured: 0.556x the
     declared current on an eps 1|9 step).
+
+    With device=None placement is unchanged; with a device every gathered cell
+    scalar is placed there before any arithmetic.
     """
     axis = _E_COMPONENT_AXIS[str(component).lower()]
     t1, t2 = [a for a in range(3) if a != axis]
@@ -884,18 +932,22 @@ def cell_component_e_materials(materials, cell, component,
     eps_parts = lumped_components(getattr(materials, "eps_r_lumped", None))
     sig_parts = lumped_components(getattr(materials, "sigma_lumped", None))
 
+    def read(arr, idx):
+        value = arr[idx]
+        return value if device is None else jax.device_put(value, device)
+
     def lumped_at(parts, idx):
         total = None
         for part in parts:
             if part is not None:
-                total = part[idx] if total is None else total + part[idx]
+                total = read(part, idx) if total is None else total + read(part, idx)
         return total
 
     def mean4(name, parts):
         cells = electric_cells(materials, name)
         diagonal = isinstance(cells, CellComponents)
         arr = cells[axis] if diagonal else cells
-        v = [arr[i] for i in idxs]
+        v = [read(arr, i) for i in idxs]
         if not diagonal and any(part is not None for part in parts):
             v = [a - lumped_at(parts, i) for a, i in zip(v, idxs)]
         if cell_sizes is not None and any(cell_sizes[t] is not None for t in (t1, t2)):
@@ -906,17 +958,17 @@ def cell_component_e_materials(materials, cell, component,
                 else:
                     d = jnp.asarray(cell_sizes[t], dtype=arr.dtype)
                     hi = cell[t] - int(high_wall[t] and shape[t] > 1 and cell[t] == shape[t] - 1)
-                    fractions.append(_width_fraction(d[back(cell[t], t)], d[hi]))
+                    fractions.append(_width_fraction(read(d, back(cell[t], t)), read(d, hi)))
             hi = _edge_mean_pair(v[2], v[0], fractions[0])
             lo = _edge_mean_pair(v[3], v[1], fractions[0])
             m = _edge_mean_pair(lo, hi, fractions[1])
         else:
             m = _edge_mean_four((v[0], v[2], v[1], v[3]))
         own = parts[axis]
-        return m if own is None else m + own[cell]
+        return m if own is None else m + read(own, cell)
 
     film_at = materials._replace(sigma_film=map_lumped(
-        materials.sigma_film, lambda part: part[cell]))
+        materials.sigma_film, lambda part: read(part, cell)))
     sigma = mean4("sigma", sig_parts)
     return (mean4("eps_r", eps_parts),
             add_film((sigma,) * 3, film_at)[axis])
@@ -1044,23 +1096,23 @@ def _ca_cb_eps_r_units(eps_r, sigma, dt, inverse=False):
 
 
 def _e_update_coeffs_si(eps_r, sigma, dt):
+    """Divide once so linearization cannot round dt/eps before applying the loss."""
     eps = eps_r * EPS_0
     sigma_dt_2eps = sigma * dt / (2.0 * eps)
     ca = (1.0 - sigma_dt_2eps) / (1.0 + sigma_dt_2eps)
-    cb = (dt / eps) / (1.0 + sigma_dt_2eps)
+    cb = dt / (eps * (1.0 + sigma_dt_2eps))
     return ca, cb
 
 
 def e_update_coeffs(eps_r, sigma, dt):
     """``(Ca, Cb)`` of the lossy E update for a permittivity and conductivity.
 
-    Ca = (1 - σ·dt/(2ε)) / (1 + σ·dt/(2ε)),  Cb = (dt/ε) / (1 + σ·dt/(2ε)).
+    Ca = (1 - σ·dt/(2ε)) / (1 + σ·dt/(2ε)),  Cb = dt / (ε (1 + σ·dt/(2ε))).
 
-    One spelling, shared by :func:`update_e` — which builds the pair over the
-    whole grid from ``materials`` — and :func:`update_e_box`, which builds it
-    over one box from arrays that need not come from ``materials``.
-    The arguments are arrays of any shape (or scalars); nothing here is
-    grid-sized by construction.
+    This public pair retains Ca/Cb for explicit-coefficient stepping and
+    current-source Cb consumers. Canonical Yee stepping forms its private
+    a/Cb pair directly from the material loss instead. The arguments here
+    are arrays of any shape (or scalars); nothing is grid-sized by construction.
 
     the values are the SI spelling's bits and the derivative is the
     eps_r spelling's (:func:`si_value_eps_r_grad`). A traced ``eps_r`` or

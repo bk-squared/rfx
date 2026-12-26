@@ -592,6 +592,26 @@ def _ce_from_inv_eps_r(inv, dt):
     return (dt / EPS_0) * inv
 
 
+def _edge_materials(materials, grid, boundary):
+    """The permittivity and conductivity per E component that ``update_e`` steps these materials with."""
+    from rfx.core.yee import component_e_materials
+    from rfx.geometry.rasterize_grid import unpadded_high_walls
+    from rfx.model.materials import electric_cell_sizes
+    if materials.sigma is None:
+        materials = materials._replace(sigma=jnp.zeros_like(materials.eps_r))
+    if materials.components is not None:
+        return materials.components.eps_update, materials.components.sigma_update
+    periodic = (boundary.periodic if boundary is not None
+                else tuple(a in getattr(grid, "periodic_axes", "") for a in "xyz"))
+    return component_e_materials(materials, periodic, high_wall=unpadded_high_walls(grid),
+                                 cell_sizes=electric_cell_sizes(grid))
+
+
+def _curl_operand(field):
+    """Accumulate both neighbour contributions before rounding back to storage."""
+    return field.astype(jnp.promote_types(field.dtype, jnp.float32))
+
+
 def apply_cpml_e(
     state, cpml_params, cpml_state: CPMLState, grid,
     axes: str = "xyz", materials=None,
@@ -623,8 +643,8 @@ def apply_cpml_e(
         subpixel-smoothing paths: ``1/aniso_eps`` for Stage 1
         (``update_e_aniso``) and ``aniso_inv_eps`` as-is for Stage 2
         (``update_e_aniso_inv``, where ``inv = 0`` is a frozen PEC cell and
-        correctly receives no psi correction). ``None`` uses
-        ``materials.eps_r`` for this permittivity factor.
+        correctly receives no psi correction). ``None`` forms the edge
+        values of ``materials`` as ``update_e`` does.
 
         **Why this exists.** The E update in a CPML cell is assembled
         from two halves, and until this parameter they could take their
@@ -656,7 +676,7 @@ def apply_cpml_e(
     Debye/mixed owner's ``e_curl_coeff`` overrides it.
 
     e_loss : tuple of three arrays or None
-        The E update's per-component loss. Defaults to cell material loss.
+        The E update's per-component loss. Defaults to the loss of the material on each edge.
     e_curl_coeff : tuple of three arrays or None
         The E update's dispersive curl coefficient; overrides all other inputs.
     """
@@ -682,8 +702,8 @@ def apply_cpml_e(
 
         _ce_ex, _ce_ey, _ce_ez = (_ce_from_inv(v) for v in inv_eps_r_update)
     elif materials is not None:
-        _ce_ex = _ce_ey = _ce_ez = si_value_eps_r_grad(
-            _ce_si, _ce_eps_r, materials.eps_r, dt)
+        eps_edge, sigma_edge = _edge_materials(materials, grid, boundary)
+        _ce_ex, _ce_ey, _ce_ez = (si_value_eps_r_grad(_ce_si, _ce_eps_r, eps, dt) for eps in eps_edge)
     else:
         _ce_ex = _ce_ey = _ce_ez = None
 
@@ -691,12 +711,11 @@ def apply_cpml_e(
     from rfx.core.yee import e_coeffs_eps_r_units
     if e_loss is None and e_curl_coeff is None and materials is not None:
         if materials.sigma is not None:
-            if inv_eps_r_update is None:
-                loss, _ = e_coeffs_eps_r_units(materials.eps_r, materials.sigma, dt)
-                e_loss = (loss,) * 3
-            else:
-                e_loss = tuple(e_coeffs_eps_r_units(inv, materials.sigma, dt, inverse=True)[0]
-                               for inv in inv_eps_r_update)
+            inverse = inv_eps_r_update is not None
+            if inverse:
+                _, sigma_edge = _edge_materials(materials, grid, boundary)
+            e_loss = tuple(e_coeffs_eps_r_units(eps, sigma, dt, inverse=inverse)[0]
+                           for eps, sigma in zip(inv_eps_r_update if inverse else eps_edge, sigma_edge))
 
     def _face(arr, axis: int, lo: bool):
         """Slice a per-component coefficient to one PML face region."""
@@ -758,6 +777,12 @@ def apply_cpml_e(
 
     _fdtype = state.ex.dtype
     _work = jnp.promote_types(_fdtype, jnp.float32)
+    stored = state
+    state = state._replace(
+        hx=_curl_operand(state.hx),
+        hy=_curl_operand(state.hy),
+        hz=_curl_operand(state.hz),
+    )
     ex = state.ex.astype(_work)
     terms_ex = []
     ey = state.ey.astype(_work)
@@ -917,8 +942,11 @@ def apply_cpml_e(
         new_psi_ey_zhi = cpml_state.psi_ey_zhi
 
 
-    state = state._replace(ex=apply_ordered(ex, terms_ex).astype(_fdtype), ey=apply_ordered(ey, terms_ey).astype(_fdtype),
-                           ez=apply_ordered(ez, terms_ez).astype(_fdtype))
+    state = stored._replace(
+        ex=apply_ordered(ex, terms_ex).astype(_fdtype),
+        ey=apply_ordered(ey, terms_ey).astype(_fdtype),
+        ez=apply_ordered(ez, terms_ez).astype(_fdtype),
+    )
     cpml_state = cpml_state._replace(
         psi_ey_xlo=store_psi(cpml_state.psi_ey_xlo, new_psi_ey_xlo,
             psi_windows["x_lo"], owned.get("x_lo")) if "x_lo" in faces else cpml_state.psi_ey_xlo,
@@ -966,7 +994,7 @@ def apply_cpml_h(
 
     Accepts either legacy ``CPMLParams`` or ``CPMLAxisParams``.
     When *materials* is provided, uses local mu_r for impedance-matched
-    guided-mode absorption (equivalent to UPML).
+    guided-mode absorption.
 
     Magnetic derivatives lie at half-cell coordinates relative to electric nodes.
     """
@@ -1037,6 +1065,12 @@ def apply_cpml_h(
 
     _fdtype = state.hx.dtype
     _work = jnp.promote_types(_fdtype, jnp.float32)
+    stored = state
+    state = state._replace(
+        ex=_curl_operand(state.ex),
+        ey=_curl_operand(state.ey),
+        ez=_curl_operand(state.ez),
+    )
     hx = state.hx.astype(_work)
     terms_hx = []
     hy = state.hy.astype(_work)
@@ -1196,8 +1230,11 @@ def apply_cpml_h(
         new_psi_hy_zhi = cpml_state.psi_hy_zhi
 
 
-    state = state._replace(hx=apply_ordered(hx, terms_hx).astype(_fdtype), hy=apply_ordered(hy, terms_hy).astype(_fdtype),
-                           hz=apply_ordered(hz, terms_hz).astype(_fdtype))
+    state = stored._replace(
+        hx=apply_ordered(hx, terms_hx).astype(_fdtype),
+        hy=apply_ordered(hy, terms_hy).astype(_fdtype),
+        hz=apply_ordered(hz, terms_hz).astype(_fdtype),
+    )
     cpml_state = cpml_state._replace(
         psi_hy_xlo=store_psi(cpml_state.psi_hy_xlo, new_psi_hy_xlo,
             psi_windows["x_lo"], owned.get("x_lo")) if "x_lo" in faces else cpml_state.psi_hy_xlo,

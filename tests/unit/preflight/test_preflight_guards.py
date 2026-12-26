@@ -449,6 +449,19 @@ def test_pec_volume_partial_in_all_axes_still_warns():
     )
 
 
+@pytest.mark.parametrize("dtype", [float, np.float32])
+@pytest.mark.parametrize("cells, warned", [(3, True), (5, False)])
+def test_pec_volume_advice_is_the_same_at_every_place(cells, warned, dtype):
+    """The subtraction of two drawn corners rounds, and the count of cells must not follow it."""
+    found = []
+    for start in range(1, 14):
+        lo, hi = dtype(f"{start}e-3"), dtype(f"{start + cells}e-3")
+        sim = Simulation(freq_max=10e9, domain=(.020, .020, .020), dx=1e-3, boundary="pec", cpml_layers=0)
+        sim.add(Box((.004, lo, .004), (.014, hi, .014)), material="pec")
+        found.append(_has(_issues(sim), "volume under-resolved"))
+    assert found == [warned] * 13
+
+
 def test_full_domain_dielectric_silent_on_cpml_extension():
     """Box((0, 0, 0), (LX, LY, ...)) is the canonical MSL substrate
     pattern — must not trigger the issue #61 CPML-extension warning."""
@@ -790,14 +803,12 @@ def _bad_sim_under_resolved_dielectric():
     return sim
 
 
-def _bad_sim_upml_refinement():
-    from rfx import GaussianPulse
-    sim = Simulation(freq_max=6e9, domain=(0.04, 0.04, 0.02),
-                     boundary="upml", cpml_layers=6, dx=0.002)
-    sim.add_refinement((0.004, 0.008), ratio=2)
-    sim.add_source((0.01, 0.02, 0.01), "ez",
-                   waveform=GaussianPulse(f0=3e9, bandwidth=0.5))
-    sim.add_probe((0.026, 0.02, 0.01), "ez")
+def _bad_sim_oblique_tfsf_on_a_graded_mesh():
+    dz = np.array([0.4e-3] * 4 + [0.5e-3] * 5)
+    sim = Simulation(freq_max=8e9, domain=(0.08, 0.006, float(np.sum(dz))),
+                     boundary="cpml", cpml_layers=8, dx=0.001, dz_profile=dz)
+    sim.add_tfsf_source(f0=4e9, bandwidth=0.5, amplitude=1.0, margin=3,
+                        angle_deg=30.0)
     return sim
 
 
@@ -814,7 +825,7 @@ def test_every_emitted_issue_carries_a_check_site_code():
         _bad_sim_no_sources,
         _bad_sim_lossless_q,
         _bad_sim_under_resolved_dielectric,
-        _bad_sim_upml_refinement,
+        _bad_sim_oblique_tfsf_on_a_graded_mesh,
     )
     total = 0
     for build in builders:
@@ -830,12 +841,12 @@ def test_every_emitted_issue_carries_a_check_site_code():
 
 
 def test_error_severity_config_issue_is_coded():
-    """The structurally-impossible upml+refinement raise surfaces as an
+    """A configuration no lane can run surfaces as an
     error-severity issue with its check-site slug (not 'uncoded')."""
-    report = _bad_sim_upml_refinement().preflight()
+    report = _bad_sim_oblique_tfsf_on_a_graded_mesh().preflight()
     errs = report.errors
-    assert errs, "expected an error-severity issue for upml+refinement"
-    assert any(i.code == "upml_refinement" for i in errs), (
+    assert errs, "expected an error-severity issue for the oblique plane wave"
+    assert any(i.code == "nonuniform_tfsf" for i in errs), (
         f"codes: {[i.code for i in errs]}"
     )
     assert not report.ok
@@ -947,7 +958,7 @@ def test_absorber_overlap_no_false_positive_on_2d_collapsed_z():
     at z=0, so the z-axis proximity check must not fire (issue #166: cv03
     emitted one absorber_overlap line per line-source point)."""
     sim = Simulation(domain=(16e-6, 9e-6, 1e-7), freq_max=7.5e13, dx=1e-7,
-                     boundary="upml", cpml_layers=20, mode="2d_tmz")
+                     boundary="cpml", cpml_layers=20, mode="2d_tmz")
     sim.add_source((8e-6, 4.5e-6, 0), component="ez")
     sim.add_probe((9e-6, 4.5e-6, 0), component="ez")
     report = sim.preflight()
@@ -965,7 +976,7 @@ def test_absorber_overlap_still_fires_on_2d_xy():
     interior-frame bug but is not actually in the absorber.
     """
     sim = Simulation(domain=(16e-6, 9e-6, 1e-7), freq_max=7.5e13, dx=1e-7,
-                     boundary="upml", cpml_layers=20, mode="2d_tmz")
+                     boundary="cpml", cpml_layers=20, mode="2d_tmz")
     sim.add_source((-5e-7, 4.5e-6, 0), component="ez")
     report = sim.preflight()
     overlap = report.by_code("absorber_overlap")
@@ -995,7 +1006,7 @@ def test_mesh_warning_uses_adaptive_units_at_optical_scale():
     """The cv03-class mesh-resolution warning must print THz/µm, not
     0.000mm / five-digit GHz, at optical scale."""
     sim = Simulation(domain=(16e-6, 9e-6, 1e-7), freq_max=7.495e13, dx=1e-7,
-                     boundary="upml", cpml_layers=20, mode="2d_tmz")
+                     boundary="cpml", cpml_layers=20, mode="2d_tmz")
     sim.add_material("wg", eps_r=12.0)
     sim.add(Box((0, 4e-6, 0), (16e-6, 5e-6, 1e-7)), material="wg")
     sim.add_source((8e-6, 4.5e-6, 0), component="ez")

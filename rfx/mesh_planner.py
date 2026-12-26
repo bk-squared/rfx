@@ -14,6 +14,7 @@ import io
 import json
 import math
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import numpy as np
@@ -23,6 +24,7 @@ from rfx.api._ad_memory import _format_memory_gb
 from rfx.api._ad_memory_types import ADMemoryUnavailable
 from rfx.api._spec import MeshIntelligenceReport
 from rfx.core.jax_utils import is_tracer
+from rfx.stepping.step_count import uniform_step_dt
 
 SCHEMA_VERSION = "mesh-plan/v1"
 
@@ -252,6 +254,10 @@ class MeshPlan:
     ``offset`` translates drawn geometry into the planned domain: add each
     shape translated by ``plan.offset``. It is ``None`` for an already
     configured simulation, whose geometry is already placed.
+
+    In ``absorber``, ``physical_thickness_by_face`` reports metres on each
+    side. The numeric ``physical_thickness`` for an axis is the thinnest
+    active side, or zero when both sides are disabled.
     """
 
     schema_version: str
@@ -427,18 +433,32 @@ def _cfl_from_config(config: SimConfig) -> dict[str, Any]:
     }
 
 
-def _absorber_from_config(config: SimConfig) -> dict[str, Any]:
-    thickness = float(config.cpml_layers * config.dx)
+def _absorber_report(boundary: str, layers: int,
+                     by_face: dict[str, float]) -> dict[str, Any]:
+    by_axis = {}
+    for axis in "xyz":
+        widths = (by_face[f"{axis}_lo"], by_face[f"{axis}_hi"])
+        by_axis[axis] = min((width for width in widths if width > 0), default=0.0)
     return {
-        "boundary": config.boundary,
-        "cpml_layers": int(config.cpml_layers),
-        "physical_thickness": {"x": thickness, "y": thickness, "z": thickness},
-        "disabled_faces": (
-            []
-            if config.cpml_layers
-            else ["x_lo", "x_hi", "y_lo", "y_hi", "z_lo", "z_hi"]
-        ),
+        "boundary": boundary,
+        "cpml_layers": layers,
+        "physical_thickness": by_axis,
+        "physical_thickness_by_face": by_face,
+        "disabled_faces": [face for face, width in by_face.items() if width == 0],
     }
+
+
+def _absorber_from_config(config: SimConfig) -> dict[str, Any]:
+    from rfx.boundaries.depths import resolve_face_depths
+    from rfx.preflight._common import profile_boundary_cell
+
+    layers = int(config.cpml_layers)
+    by_face = {}
+    for face in resolve_face_depths(config.boundary, budget=layers):
+        axis, side = face.name.split("_")
+        profile = config.dz_profile if axis == "z" else None
+        by_face[face.name] = face.realized * profile_boundary_cell(config.dx, profile, side)
+    return _absorber_report(config.boundary, layers, by_face)
 
 
 def _resolution_basis_from_config(
@@ -612,15 +632,14 @@ def _plan_cell_sizes_from_state(state: dict[str, Any]) -> dict[str, Any]:
     }
 
 
-def _absorber_from_state(state: dict[str, Any], nominal_dx: float) -> dict[str, Any]:
-    cpml_layers = int(state["cpml_layers"])
-    thickness = float(cpml_layers * nominal_dx)
-    return {
-        "boundary": state["boundary"],
-        "cpml_layers": cpml_layers,
-        "physical_thickness": {"x": thickness, "y": thickness, "z": thickness},
-        "disabled_faces": list(state.get("pec_faces", ())),
+def _absorber_from_state(state: dict[str, Any]) -> dict[str, Any]:
+    lo, hi = state["absorber_thickness"]
+    by_face = {
+        f"{axis}_{side}": float(widths[index])
+        for index, axis in enumerate("xyz")
+        for side, widths in (("lo", lo), ("hi", hi))
     }
+    return _absorber_report(state["boundary"], int(state["cpml_layers"]), by_face)
 
 
 _SUPPORT_STATUS_BY_SEVERITY = {"error": "fail", "warning": "warn", "info": "info"}
@@ -667,9 +686,8 @@ def plan_simulation_mesh(
     is not free: it builds the grid and solves each waveguide port's mode so
     the setup audits can read the runner's own plane indices and cutoffs. It
     runs no FDTD, but on a fine mesh with several ports it is seconds rather
-    than milliseconds. Those audits also file an informational row per port
-    pair (the known E-plane offset), which is a ``status="info"`` row, not a
-    ``"warn"`` one.
+    than milliseconds. Ports of one axis that are not mirror images file a
+    ``"warn"`` row per plane.
     """
     state = dict(sim._mesh_planner_state())
     report = sim.mesh_intelligence_report(
@@ -711,8 +729,8 @@ def plan_simulation_mesh(
         domain=domain,
         margin=None,
         cfl={
-            "dt": float(state["dt"]),
-            "formula": "Simulation._build_grid().dt",
+            "dt": float(uniform_step_dt(SimpleNamespace(dt=state["dt"]), state["stencil_order"])),
+            "formula": "executed time step of the configured mesh",
             "basis": "configured Simulation mesh",
             "limiting_axis": (
                 limiting_axis
@@ -721,7 +739,7 @@ def plan_simulation_mesh(
                 else "uniform"
             ),
         },
-        absorber=_absorber_from_state(state, nominal_dx),
+        absorber=_absorber_from_state(state),
         resolution_basis=[
             {
                 "source": "mesh_intelligence_report",

@@ -88,10 +88,10 @@ def _n_steps() -> int:
     return int(RECORD_T / dt) + 200
 
 
-def _build(boundary: str, layers: int = CPML_LAYERS) -> Simulation:
+def _build(layers: int = CPML_LAYERS) -> Simulation:
     """A point probe gives the ring-down settling witness a record to score."""
     sim = Simulation(freq_max=0.25 * C0 / A, domain=(SX, SY, DX), dx=DX,
-                     boundary=BoundarySpec.uniform(boundary),
+                     boundary=BoundarySpec.uniform("cpml"),
                      cpml_layers=layers, mode="2d_tmz")
     sim.add_material("wg", eps_r=EPS_WG)
     sim.add(Box((0, WG_Y - W_WG / 2, 0), (SX, WG_Y + W_WG / 2, DX)),
@@ -140,8 +140,7 @@ def _centre_row(aniso_eps, grid) -> np.ndarray:
     return np.asarray(eps_ez)[:, jy, 0].astype(float)
 
 
-@pytest.mark.parametrize("boundary", ["cpml", "upml"])
-def test_solved_pad_column_carries_the_guide_material(boundary, monkeypatch):
+def test_solved_pad_column_carries_the_guide_material(monkeypatch):
     """The pad is the guide, and the seam cell is not a half-cell.
 
     Three wrong answers are named explicitly, because each is a plausible
@@ -152,7 +151,7 @@ def test_solved_pad_column_carries_the_guide_material(boundary, monkeypatch):
     gets the pad right and leaves a one-cell film between the guide and its
     own matched pad).
     """
-    sim = _build(boundary)
+    sim = _build()
     result, cap = _run_capturing_update_eps(sim, 10, monkeypatch,
                                             skip_preflight=True)
     grid = result.grid
@@ -164,7 +163,7 @@ def test_solved_pad_column_carries_the_guide_material(boundary, monkeypatch):
     half_cell = 0.5 * (EPS_WG + 1.0)
     for label, cells in (("lo pad", row[:plx]), ("hi pad", row[nx - phx:])):
         assert np.allclose(cells, EPS_WG, rtol=1e-6), (
-            f"{boundary}: the {label} the E update reads is {cells[:4]}, not "
+            f"the {label} the E update reads is {cells[:4]}, not "
             f"the guide's eps_r = {EPS_WG}. Vacuum there terminates the guide "
             f"with a facet at the seam; {half_cell} there is the Kottke "
             "half-cell replicated outward")
@@ -173,7 +172,7 @@ def test_solved_pad_column_carries_the_guide_material(boundary, monkeypatch):
     seam_hi = row[nx - phx - 2:nx - phx + 1]
     for label, seam in (("lo", seam_lo), ("hi", seam_hi)):
         assert np.allclose(seam, EPS_WG, rtol=1e-6), (
-            f"{boundary}: the {label} seam reads {seam}; a cell at "
+            f"the {label} seam reads {seam}; a cell at "
             f"{half_cell} here is a one-cell film between the guide and its "
             "own absorber (the #655 failure mode)")
 
@@ -181,16 +180,16 @@ def test_solved_pad_column_carries_the_guide_material(boundary, monkeypatch):
     _, _, eps_ez = cap["aniso_eps"]
     clad = np.asarray(eps_ez)[:, jy_clad, 0].astype(float)
     assert np.allclose(clad, 1.0, rtol=1e-6), (
-        f"{boundary}: a cladding row reads {clad.min()}..{clad.max()}, so the "
+        f"a cladding row reads {clad.min()}..{clad.max()}, so the "
         "continuation widened the guide instead of extending it")
 
 
-def _measure_round_trip(boundary, layers, monkeypatch, n_steps=None) -> dict:
+def _measure_round_trip(layers, monkeypatch, n_steps=None) -> dict:
     """One long record: stability, settling witness, and the two-wave fit."""
     cmp_mod = _load("slab_te_dispersion", "tests/_slab_te_dispersion.py")
 
     freqs = np.linspace(0.10 * C0 / A, 0.20 * C0 / A, 40)
-    sim = _build(boundary, layers)
+    sim = _build(layers)
     sim.add_dft_plane_probe(axis="y", coordinate=WG_Y, component="ez",
                             freqs=freqs, name="guide_axis_ez")
     n_steps = _n_steps() if n_steps is None else n_steps
@@ -216,9 +215,7 @@ def _measure_round_trip(boundary, layers, monkeypatch, n_steps=None) -> dict:
                 n_eff=float(fit.n_eff))
 
 
-@pytest.mark.parametrize("boundary", ["cpml", "upml"])
-def test_boundary_touching_guide_is_stable_and_has_no_round_trip(
-        boundary, monkeypatch):
+def test_boundary_touching_guide_is_stable_and_has_no_round_trip(monkeypatch):
     """Long record: finite, settled, and no standing wave off the seam.
 
     Stability is asserted first and is not a formality. A dielectric carried
@@ -230,26 +227,26 @@ def test_boundary_touching_guide_is_stable_and_has_no_round_trip(
     is worse than the facet.
     An earlier measured factor 1e21 equals predicted 1/dV (dx=1e-7 m).
     """
-    m = _measure_round_trip(boundary, CPML_LAYERS, monkeypatch, n_steps=7260)
+    m = _measure_round_trip(CPML_LAYERS, monkeypatch, n_steps=7260)
 
     assert m["n_nonfinite"] == 0, (
-        f"{boundary}: {m['n_nonfinite']} non-finite samples in a "
+        f"{m['n_nonfinite']} non-finite samples in a "
         f"{m['n_steps']}-step record -- the run diverged")
     assert m["peak"] < 1e3 * 1e21, (
-        f"{boundary}: peak |Ez| {m['peak']:.3e} on a unit-amplitude source; "
+        f"peak |Ez| {m['peak']:.3e} on a unit-amplitude source; "
         "finite is not the same as bounded")
 
     assert m["settling"] is not None, "no settling witness -- add a point probe"
     assert m["settling"] <= -40.0, (
-        f"{boundary}: settling witness {m['settling']:.1f} dB > -40 dB, so "
+        f"settling witness {m['settling']:.1f} dB > -40 dB, so "
         "the record ends while the guide is still ringing and every DFT "
         "number below is read off an unsettled record")
 
     assert m["rel_residual"] < 0.2, (
-        f"{boundary}: two-wave residual {m['rel_residual']:.3f} -- the "
+        f"two-wave residual {m['rel_residual']:.3f} -- the "
         "estimator's own premise failed, so its |B/A| is not readable")
     assert m["b_over_a"] <= 0.03, (
-        f"{boundary}: |B/A| = {m['b_over_a']:.4f} at the carrier bin "
+        f"|B/A| = {m['b_over_a']:.4f} at the carrier bin "
         f"(n_eff {m['n_eff']:.4f}, residual {m['rel_residual']:.4f}). The "
         "guide is uniform and both ends are absorbers, so a round trip this "
         "size is a reflection off the interior/pad seam, not physics")
@@ -265,8 +262,8 @@ def test_round_trip_falls_with_absorber_depth(monkeypatch):
     a guide that should have shown the opposite. If a future change puts the
     facet back, this test reds even if someone has moved the bar above.
     """
-    shallow = _measure_round_trip("cpml", SHALLOW_LAYERS, monkeypatch)
-    deep = _measure_round_trip("cpml", CPML_LAYERS, monkeypatch)
+    shallow = _measure_round_trip(SHALLOW_LAYERS, monkeypatch)
+    deep = _measure_round_trip(CPML_LAYERS, monkeypatch)
     assert shallow["b_over_a"] < 0.2, (
         f"|B/A| = {shallow['b_over_a']:.4f} at {SHALLOW_LAYERS} cells is the "
         "order the vacuum facet produced (0.53), not the order an absorber's "
@@ -343,7 +340,7 @@ def test_a_face_on_the_boundary_survives_the_float_route():
     from rfx.geometry.cross_section import section_entries
     from rfx.geometry.smoothing import smoothed_shape_pairs
 
-    sim = _build("cpml")
+    sim = _build()
     grid = sim._build_grid()
     section = section_entries(sim, grid)[0].shape
     pairs, _ = smoothed_shape_pairs(sim, grid)

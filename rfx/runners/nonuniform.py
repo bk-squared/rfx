@@ -10,11 +10,10 @@ from rfx._warning_origin import user_stacklevel
 from rfx.errors import ConfigurationWarning, RfxRefusal
 from rfx.model.graded_admission import host_cells
 
-from rfx._internal._grid_metric import field_index
+from rfx._internal._grid_metric import field_index, plane_index
 from rfx.measurement.plane_records import time_recorded_dft_selection, named_plane_records
 
 import warnings
-from dataclasses import replace
 
 import jax
 import numpy as np
@@ -22,7 +21,7 @@ import jax.numpy as jnp
 
 from rfx.grid import C0
 from rfx.core.jax_utils import is_tracer
-from rfx.core.yee import MaterialArrays, add_lumped_eps, permittivity_without_lumped
+from rfx.core.yee import MaterialArrays, permittivity_without_lumped
 from rfx.stepping.graded_precision import field_grid, field_poles, init_graded_dispersion
 from rfx.model.overrides import apply_material_overrides
 from rfx.model.waveguide_modes import _node_span_to_cell_span
@@ -122,6 +121,7 @@ def build_nonuniform_grid(
     automatic: bool | None = None,
     boundary_depths: tuple | None = None,
     snap: str = "strict",
+    wrapped_axes: str = "",
 ) -> NonUniformGrid:
     """Build a NonUniformGrid from per-axis profiles.
 
@@ -176,7 +176,7 @@ def build_nonuniform_grid(
             face_layers=face_layers, boundary_depths=depths,
             dt=dt, dt_min_cell=dt_min_cell, dt_caller=dt_caller,
             nominal_profiles=nominal_profiles, periodic_axes=periodic_axes, domain=tuple(map(float, domain)),
-            snap=snap,
+            snap=snap, wrapped_axes=wrapped_axes,
         )
 
 
@@ -329,9 +329,9 @@ def _build_waveguide_port_config_nu(sim, entry, grid: NonUniformGrid,
         v_slice=v_slice,
         incident_table_tol=entry.incident_table_tol,
     )
-    from rfx.model.waveguide_planes import with_segment_declaration
+    from rfx.model.waveguide_planes import with_h_weights, with_segment_declaration
     if entry.n_modes > 1:
-        return with_segment_declaration(init_multimode_waveguide_port(
+        return with_h_weights(with_segment_declaration(init_multimode_waveguide_port(
             port, grid, freqs,
             n_modes=entry.n_modes,
             f0=sim._resolve_waveguide_f0(entry, freqs),
@@ -343,8 +343,8 @@ def _build_waveguide_port_config_nu(sim, entry, grid: NonUniformGrid,
             dt=float(grid.dt),
             waveform=entry.waveform,
             mode_profile=entry.mode_profile, field_dtype=field_dtype,
-        ), entry)
-    return with_segment_declaration(init_waveguide_port(
+        ), entry), d_axis_np)
+    return with_h_weights(with_segment_declaration(init_waveguide_port(
         port, grid, freqs,
         f0=sim._resolve_waveguide_f0(entry, freqs),
         bandwidth=entry.bandwidth,
@@ -355,7 +355,7 @@ def _build_waveguide_port_config_nu(sim, entry, grid: NonUniformGrid,
         dt=float(grid.dt),
         waveform=entry.waveform,
         mode_profile=entry.mode_profile, field_dtype=field_dtype,
-    ), entry)
+    ), entry), d_axis_np)
 
 
 def _port_drive_source(grid, cell, component, excitation, n_steps, *, materials,
@@ -416,7 +416,7 @@ def _setup_msl_ports_nu(sim, grid, materials, materials_drive, sources,
     if conductors is None:
         from dataclasses import replace
         conductors = replace(kernel_conductors(sim, grid, materials, None,
-            periodic=tuple(a in grid.periodic_axes for a in "xyz"), sheet_specs=sheet_specs), pec_edges=pec_edge_masks)
+            periodic=grid.step_periodic, sheet_specs=sheet_specs), pec_edges=pec_edge_masks)
     from rfx.model.line_port_mesh import line_port_layout_grid
     source_grid = grid if source_grid is None else source_grid
     grid = line_port_layout_grid(sim, grid, feature="MSL")
@@ -438,13 +438,13 @@ def _setup_msl_ports_nu(sim, grid, materials, materials_drive, sources,
         validate_msl_port_geometry(
             grid, mp, pec_edge_masks=original_edges, conductors=conductors,
             pec_faces=sim._boundary_spec.pec_faces(), name=pe.name,
-            periodic=tuple(a in grid.periodic_axes for a in "xyz"))
+            periodic=grid.step_periodic)
         mode_profile = None
         if port_mode == "laplace":
             span = msl_cross_section_span(grid, mp)
             k_mid = (span["n_lo"] + span["n_hi"]) // 2
             eps_cell = msl_cell(
-                pe.direction, span["i_feed"], span["w_centre"], k_mid
+                pe.direction, span["i_feed"], span["w_substrate"], k_mid
             )
             if pe.eps_r_sub is not None:
                 eps_r_sub = float(pe.eps_r_sub)
@@ -452,7 +452,7 @@ def _setup_msl_ports_nu(sim, grid, materials, materials_drive, sources,
                 _fixture_eps = (materials_drive.eps_r if drawn_eps_r is None
                                 else drawn_eps_r)
                 from rfx.model.msl_mesh import msl_fixture_permittivity
-                eps_r_sub = msl_fixture_permittivity(sim, _fixture_eps, eps_cell)
+                eps_r_sub = msl_fixture_permittivity(sim, _fixture_eps, eps_cell, pe)
             mode_profile = compute_msl_mode_profile(grid, mp, eps_r_sub)
 
         materials = setup_msl_port(grid, mp, materials, mode_profile=mode_profile)
@@ -515,7 +515,7 @@ def run_nonuniform_path(sim, *, diagnostics=(), n_steps, compute_s_params=None, 
         replaced by the chunked host loop that stops when the
         dV-weighted interior energy has decayed to this fraction of
         peak. The routing layer only sends this on absorbing
-        (cpml/upml) boundaries. ``checkpoint`` (the jax.checkpoint grad
+        (cpml) boundaries. ``checkpoint`` (the jax.checkpoint grad
         tape flag) is accepted-and-ignored on the decay path — it is a
         forward-only host loop (mirrors the uniform run_until_decay);
         ``checkpoint_every`` / ``n_warmup`` raise NotImplementedError
@@ -577,6 +577,10 @@ def run_nonuniform_path(sim, *, diagnostics=(), n_steps, compute_s_params=None, 
     from rfx.preflight.waveguide import resolve_shared_waveguide_port_freqs
     wg_freqs = resolve_shared_waveguide_port_freqs(
         sim, route="graded forward()" if lane == "fwd_nonuniform" else "graded run()")
+    from rfx.model.host_assembly import assembly_device, commit_like
+    target_overrides = (eps_override, sigma_override, pec_mask_override, pec_occupancy_override, design_box)
+    if wg_freqs is not None and assembly_device() is None:
+        wg_freqs = commit_like(wg_freqs, wg_freqs, target_overrides)
     from rfx.model.occupancy import refuse_graded_occupancy_model
     refuse_graded_occupancy_model(sim, pec_occupancy_override)
     from rfx.measurement.decay import refuse_radiated_flux_stop
@@ -629,7 +633,8 @@ def run_nonuniform_path(sim, *, diagnostics=(), n_steps, compute_s_params=None, 
                                eps_override=eps_override)
     from rfx.runners._smoothing_admission import refuse_nonuniform_smoothing
     refuse_nonuniform_smoothing(sim, subpixel_smoothing=subpixel_smoothing,
-        eps_override=eps_override, pec_occupancy=pec_occupancy_override)
+        eps_override=eps_override, sigma_override=sigma_override,
+        pec_occupancy=pec_occupancy_override)
     from rfx.snapshots import admit_graded_snapshot
     admit_graded_snapshot(snapshot, n_steps, until_decay=until_decay,
                           report_every=report_every, stop_fn=stop_fn,
@@ -679,10 +684,13 @@ def run_nonuniform_path(sim, *, diagnostics=(), n_steps, compute_s_params=None, 
     sizing_n = int(decay_max_steps) if until_decay is not None else n_steps
 
     grid = conductors.grid if conductors is not None else sim._build_nonuniform_grid()
+    if assembly_device() is None:
+        grid = commit_like(grid, grid, wg_freqs, target_overrides)
     _sheet_specs: list = []
-    _pec_sheets: list = []
-    _pec_wires: list = []
-    _geometry_masks, _assembly_entries = ([], []) if lane == "run_nonuniform" else (None, None)
+    _pec_sheets: list | tuple = []
+    _pec_wires: list | tuple = []
+    _geometry_masks: list | None = [] if lane == "run_nonuniform" else None
+    _assembly_entries: list | None = [] if lane == "run_nonuniform" else None
     from rfx.model.conductors import assembled_materials, solve_conductors, kernel_conductors, prepare_port_occupancy, at_kernel
     if conductors is None:
         conductors = solve_conductors(sim, grid, nonuniform=True)
@@ -717,7 +725,7 @@ def run_nonuniform_path(sim, *, diagnostics=(), n_steps, compute_s_params=None, 
     _pec_sheets = tuple(_pec_sheets)
     _pec_wires = tuple(_pec_wires)
     conductors = kernel_conductors(sim, grid, materials, pec_mask,
-        _pec_sheets, _pec_wires, periodic=tuple(a in grid.periodic_axes for a in "xyz"), sheet_specs=_sheet_specs, root=conductors)
+        _pec_sheets, _pec_wires, periodic=grid.step_periodic, sheet_specs=_sheet_specs, root=conductors)
     from rfx.sources.port_drive import PortSourceQueue
     preparation = getattr(sim, "_terminal_preparation", None)
     sources = PortSourceQueue(preparation=preparation)
@@ -736,6 +744,10 @@ def run_nonuniform_path(sim, *, diagnostics=(), n_steps, compute_s_params=None, 
                                          sim._freq_max, 50, dtype=jnp.float32)
     pec_edge_masks = conductors.pec_edges
     _msl_geometry_edges = pec_edge_masks
+    if sim._msl_ports and pec_mask_override is None:
+        from rfx.model.msl_mesh import msl_geometry_edges
+        _msl_geometry_edges = msl_geometry_edges(
+            sim, grid, pec_edge_masks, grid.step_periodic)
     from rfx.measurement.prepared import attach_measurement
     attach_measurement(sim, conductors, n_steps=sizing_n, path=lane,
                        frequencies=(s_param_freqs if lane == 'fwd_nonuniform'
@@ -758,7 +770,6 @@ def run_nonuniform_path(sim, *, diagnostics=(), n_steps, compute_s_params=None, 
 
     aniso_eps = None
     if subpixel_smoothing:
-        from rfx.geometry.smoothing import compute_smoothed_eps_nonuniform
         if debye_spec is not None or lorentz_spec is not None:
             sim._refuse_unsupported_run_kwargs(
                 "non-uniform mesh with Debye/Lorentz materials",
@@ -775,22 +786,16 @@ def run_nonuniform_path(sim, *, diagnostics=(), n_steps, compute_s_params=None, 
                 smoothed_shape_pairs, warn_unextendable_shapes, warn_curved_high_contrast,
             )
             shape_eps_pairs, _unextendable = smoothed_shape_pairs(sim, grid)
-            refuse_unsmoothable_dielectrics(shape_eps_pairs)
+            refuse_unsmoothable_dielectrics(shape_eps_pairs, sim, grid)
             from rfx.model.realization_integrals import begin
             begin(sim, grid, shapes=shape_eps_pairs, smoothing=subpixel_smoothing)
             if subpixel_smoothing != "full_tensor":
                 warn_curved_high_contrast(shape_eps_pairs, sim=sim)
             warn_unextendable_shapes([u for u in _unextendable if not u.conductor])
             if shape_eps_pairs:
-                if subpixel_smoothing == "full_tensor":
-                    from rfx.model.tensor_operands import full_tensor_eps
-                    aniso_eps = full_tensor_eps(sim, grid, materials, shape_eps_pairs)
-                else:
-                    from rfx.model.tensor_operands import smoothing_nominal_h_max
-                    aniso_eps = compute_smoothed_eps_nonuniform(
-                        grid, shape_eps_pairs, background_eps=1.0,
-                        nominal_h_max=smoothing_nominal_h_max(sim, grid),
-                    dtype=resolve_coefficient_dtype(sim._precision))
+                from rfx.model.tensor_operands import smoothed_eps
+                aniso_eps = smoothed_eps(sim, grid, materials, shape_eps_pairs, subpixel_smoothing,
+                                         sigma_given=sigma_override is not None)
 
     if getattr(sim, "_interface_eps", "sampled") == "dual_average":
         from rfx.geometry.rasterize_grid import unpadded_high_walls
@@ -811,7 +816,7 @@ def run_nonuniform_path(sim, *, diagnostics=(), n_steps, compute_s_params=None, 
     ports = assemble_graded_ports(
         sim, grid, materials, materials_drive, conductors,
         pec_edge_masks=pec_edge_masks, sizing_n=sizing_n, lane=lane,
-        s_param_freqs=s_param_freqs,
+        s_param_freqs=s_param_freqs, n_warmup=n_warmup,
         compute_s_params=(True if lane == "run_nonuniform" and compute_s_params is None
                           and s_param_freqs is None and graded_lumped_default_s(sim)
                           else compute_s_params))
@@ -822,7 +827,7 @@ def run_nonuniform_path(sim, *, diagnostics=(), n_steps, compute_s_params=None, 
     if scan or _matrix_main:
         for spec in wire_port_specs:
             spec['record_s'] = False
-    drives_by_port = {}
+    drives_by_port: dict[int, list] = {}
     for port_index, drive in ports.drives:
         drives_by_port.setdefault(port_index, []).append(drive)
     for port_index, pe in enumerate(sim._ports):
@@ -849,9 +854,7 @@ def run_nonuniform_path(sim, *, diagnostics=(), n_steps, compute_s_params=None, 
         axis_to_index = {"x": 0, "y": 1, "z": 2}
         for pe in sim._dft_planes:
             axis_idx = axis_to_index[pe.axis]
-            plane_pos = [0.0, 0.0, 0.0]
-            plane_pos[axis_idx] = pe.coordinate
-            grid_index = pos_to_nu_index(grid, tuple(plane_pos))[axis_idx]
+            grid_index = plane_index(grid, axis_idx, pe.coordinate, pe.component)
             from rfx.measurement import default_frequency_grid
             freqs_arr = (
                 pe.freqs
@@ -871,6 +874,9 @@ def run_nonuniform_path(sim, *, diagnostics=(), n_steps, compute_s_params=None, 
             )
 
     flux_monitor_objs = build_flux_monitor_cfgs_nu(sim, grid, sizing_n)
+    if flux_monitor_objs and assembly_device() is None:
+        flux_monitor_objs = commit_like(
+            flux_monitor_objs, flux_monitor_objs, target_overrides)
 
     sp_freqs = s_param_freqs if sim._coaxial_ports and compute_s_params is not False else None
     if any(not p.get("record_only", False) for p in wire_port_specs) and (
@@ -891,6 +897,9 @@ def run_nonuniform_path(sim, *, diagnostics=(), n_steps, compute_s_params=None, 
                     sim, pe, grid, wg_freqs, sizing_n, field_dtype=field_dtype,
                 )
             )
+        if attach_waveguide_flux:
+            from rfx.model.waveguide_planes import for_s_matrix
+            waveguide_port_cfgs = for_s_matrix(waveguide_port_cfgs)
 
     if getattr(sim, "_msl_ports", None):
         materials, conductors = _setup_msl_ports_nu(
@@ -902,13 +911,25 @@ def run_nonuniform_path(sim, *, diagnostics=(), n_steps, compute_s_params=None, 
         pec_edge_masks = conductors.pec_edges
 
     from rfx.model.materials import with_components
-    materials = with_components(materials, grid, periodic=tuple(a in grid.periodic_axes for a in "xyz"),
+    materials = with_components(materials, grid, periodic=grid.step_periodic,
         debye_spec=debye_spec, lorentz_spec=lorentz_spec, field_dtype=field_dtype)
     materials = field_poles(materials, source_grid, debye_spec, lorentz_spec, field_dtype)
     from rfx.model.tensor_operands import attach_run_tensor, finish_tensor_operands
     aniso_eps = finish_tensor_operands(materials, aniso_eps, None)
     materials = attach_run_tensor(materials, aniso_eps)
-    sources = sources.resolve(materials)
+    sheet_ctx = conductors.sheet_context(pec_edge_masks)
+    if sheet_ctx is not None:
+        if aniso_eps is not None:
+            raise ValueError(
+                "surface-impedance (surface_impedance_f0) sheets combined "
+                "with subpixel_smoothing / anisotropic permittivity are "
+                "not supported: the sheet operator assumes the "
+                "isotropic E update at its edges. Disable "
+                "subpixel_smoothing or drop the f0 sheet.")
+    sheet_ctx = build_wall_operator(sim, conductors, sheet_ctx, lane=lane)
+    from rfx.model.materials import with_sheet_law
+    drive_view = with_sheet_law(materials, sheet_ctx)
+    sources = sources.resolve(drive_view)
 
     rlc_metas: tuple = ()
     rlc_states_init: tuple = ()
@@ -916,7 +937,7 @@ def run_nonuniform_path(sim, *, diagnostics=(), n_steps, compute_s_params=None, 
         from rfx.lumped import (build_rlc_meta, init_rlc_state,
                                 refuse_stacked_solved_elements, rlc_carry_dtype)
         rlc_metas = tuple(
-            build_rlc_meta(grid, spec, materials) for spec in sim._lumped_rlc
+            build_rlc_meta(grid, spec, drive_view) for spec in sim._lumped_rlc
         )
         refuse_stacked_solved_elements(sim._lumped_rlc, rlc_metas)
         rlc_states_init = tuple(init_rlc_state(dtype=rlc_carry_dtype(rlc_metas, field_dtype)) for _ in sim._lumped_rlc)
@@ -928,17 +949,12 @@ def run_nonuniform_path(sim, *, diagnostics=(), n_steps, compute_s_params=None, 
     if attach_waveguide_flux and waveguide_port_cfgs:
         from rfx.measurement.flux_weights import grid_flux_monitor
         from rfx.boundaries.pmc import magnetic_image_faces
-        _axis_idx = {"x": 0, "y": 1, "z": 2}
+        from rfx.measurement.waveguide_planes import waveguide_flux_aperture
         for cfg in waveguide_port_cfgs:
-            ax = _axis_idx[cfg.normal_axis]
             wg_flux_monitors.append(
                 grid_flux_monitor(
-                    grid, axis=ax,
-                    index=cfg.probe_x,
-                    freqs=cfg.freqs,
-                    dft_total_steps=sizing_n,
-                    lo1=cfg.u_lo, hi1=cfg.u_hi,
-                    lo2=cfg.v_lo, hi2=cfg.v_hi,
+                    grid, freqs=cfg.freqs, dft_total_steps=sizing_n,
+                    **waveguide_flux_aperture(cfg),
                     pmc_faces=magnetic_image_faces(sim._boundary_spec.pmc_faces(),
                                                    (grid.nx, grid.ny, grid.nz)), staggered_area=True,
                 )
@@ -988,23 +1004,11 @@ def run_nonuniform_path(sim, *, diagnostics=(), n_steps, compute_s_params=None, 
 
     from rfx.current_moments import monitor_for_simulation as _cm_for_sim
     current_moments = _cm_for_sim(
-        sim, grid, periodic=tuple(a in grid.periodic_axes for a in "xyz"), conductors=conductors,
+        sim, grid, periodic=grid.step_periodic, conductors=conductors,
         overrides={"eps_r": eps_override, "sigma": sigma_override,
                    "pec_mask": pec_mask_override,
                    "pec_occupancy": pec_occupancy_override,
                    "design_box": design_box})
-
-    sheet_ctx = conductors.sheet_context(pec_edge_masks)
-    if sheet_ctx is not None:
-        if aniso_eps is not None:
-            raise ValueError(
-                "surface-impedance (surface_impedance_f0) sheets combined "
-                "with subpixel_smoothing / anisotropic permittivity are "
-                "not supported: the sheet operator assumes the "
-                "isotropic E update at its edges. Disable "
-                "subpixel_smoothing or drop the f0 sheet.")
-
-    sheet_ctx = build_wall_operator(sim, conductors, sheet_ctx, lane=lane)
 
     from rfx.runners._admission import admit
     from rfx.boundaries.graded_periodic import admit_graded_periodic
@@ -1065,13 +1069,14 @@ def run_nonuniform_path(sim, *, diagnostics=(), n_steps, compute_s_params=None, 
         tfsf=tfsf_pair, _feature_tfsf=True,
         emit_time_series=emit_time_series,
     )
-    from rfx.measurement.echo_bound import runner_echo_bound
+    from rfx.measurement.echo_bound import runner_echo_and_decay_bounds, with_resolved_ports
     from rfx.measurement.read_bins import declared_read_bins
-    echo_bound = runner_echo_bound(sim, grid, materials,
+    echo_bound, decay_bound = runner_echo_and_decay_bounds(sim, grid, materials,
+        energy_stop=until_decay is not None and until_decay > 0 and radiated_flux_box is None,
         freqs=declared_read_bins(sim, None if sp_freqs is None else jnp.asarray(sp_freqs, jnp.float32), waveguide_ports=waveguide_port_cfgs),
         debye=debye_spec, lorentz=lorentz_spec, smoothing=subpixel_smoothing,
-        waveguide_ports=waveguide_port_cfgs)
-    del materials, materials_drive, _drawn_eps_r, ports
+        waveguide_ports=waveguide_port_cfgs, design_box=design_box)
+    del materials, drive_view, materials_drive, _drawn_eps_r, ports
     if stop_fn is not None:
         if until_decay is not None or checkpoint_every is not None or n_warmup:
             raise NotImplementedError(
@@ -1107,15 +1112,15 @@ def run_nonuniform_path(sim, *, diagnostics=(), n_steps, compute_s_params=None, 
             **_shared_run_kwargs,
         )
     elif until_decay is not None:
-        from rfx.measurement.decay import advisory_inputs
+        from functools import partial
+        from rfx.measurement.decay import AUTO_END, advisory_inputs
         from rfx.measurement.record_end import drive_end
-        n_end = (drive_end(source_grid, decay_max_steps, sources=sources, mag_sources=mag_sources, tfsf=tfsf_pair,
-                           waveguide_ports=waveguide_port_cfgs)
-                 if until_decay > 0 else None)
+        n_end = None if until_decay <= 0 else AUTO_END if waveguide_port_cfgs else drive_end(
+            source_grid, decay_max_steps, sources=sources, mag_sources=mag_sources, tfsf=tfsf_pair)
         r = prepared_step.advance(stepping_product, run_nonuniform_until_decay,
             grid, None,
             decay_by=until_decay,
-            echo_bound=echo_bound,
+            echo_bound=partial(with_resolved_ports, decay_bound, waveguide_port_cfgs),
             n_end=n_end,
             advisory=advisory_inputs(sim, dt=grid.dt, n_table=decay_max_steps),
             check_interval=decay_check_interval,
@@ -1210,11 +1215,11 @@ def run_nonuniform_path(sim, *, diagnostics=(), n_steps, compute_s_params=None, 
 
     waveguide_port_flux_result = None
     if attach_waveguide_flux and wg_flux_monitors and "flux_monitors" in r:
-        from rfx.probes.probes import flux_spectrum
+        from rfx.measurement.flux_weights import scaled_flux
         n_sim_flux = len(flux_monitor_objs)
         wg_final = r["flux_monitors"][n_sim_flux:]
         waveguide_port_flux_result = tuple(
-            flux_spectrum(m) for m in wg_final
+            scaled_flux(m) for m in wg_final
         )
 
     _stop = r.get("decay_stop")
@@ -1222,7 +1227,7 @@ def run_nonuniform_path(sim, *, diagnostics=(), n_steps, compute_s_params=None, 
     from rfx.model.realization_transport import publish_forward_geometry as _forward_geometry
     from rfx.model.wall_loss import band_centre_diagnostics
     return with_design_diagnostics(Result(
-        settling_echo_bound=echo_bound,
+        settling_echo_bound=with_resolved_ports(echo_bound, waveguide_port_cfgs, r.get("waveguide_ports")),
         diagnostics=(tuple(diagnostics) + ((_stop,) if _stop is not None else ())
                      + band_centre_diagnostics(sim, freqs_out, s_params)),
         realized_geometry=(_forward_geometry(grid, geometry_record)

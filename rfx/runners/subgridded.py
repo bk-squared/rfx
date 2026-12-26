@@ -160,7 +160,23 @@ def _run_subgridded_once(
         diagnostics=diagnostics,
     )
 
+    is_full_xy_region = (
+        config.fi_lo == grid_coarse.pad_x_lo
+        and config.fi_hi == grid_coarse.nx - grid_coarse.pad_x_hi
+        and config.fj_lo == grid_coarse.pad_y_lo
+        and config.fj_hi == grid_coarse.ny - grid_coarse.pad_y_hi
+    )
     topology = ref.get("topology", "overlap_z_slab")
+    from rfx.errors import RfxUnsupported
+    from rfx.runners._admission import _differs
+    reads_tau = topology == "overlap_z_slab" and (
+        not is_full_xy_region or not ref.get("use_material_sat", True)
+        or ref.get("material_sat_normal_e_scale", 0.0) != 0.0)
+    if _differs(tau, 0.5) and not reads_tau:
+        raise RfxUnsupported(
+            f"add_refinement(tau={tau}): this region does not read tau; its faces are coupled without that "
+            "coefficient. Only an inset region (xy_margin=) of topology='overlap_z_slab' reads it. Leave tau at 0.5.")
+
     if topology != "overlap_z_slab":
         from rfx.runners.disjoint import run_disjoint_stage2_path
 
@@ -173,12 +189,6 @@ def _run_subgridded_once(
             _prepare_only=_prepare_only,
         )
 
-    is_full_xy_region = (
-        config.fi_lo == grid_coarse.pad_x_lo
-        and config.fi_hi == grid_coarse.nx - grid_coarse.pad_x_hi
-        and config.fj_lo == grid_coarse.pad_y_lo
-        and config.fj_hi == grid_coarse.ny - grid_coarse.pad_y_hi
-    )
     auto_boundary_terminated_exterior = (
         is_full_xy_region
         and (
@@ -428,7 +438,7 @@ def _run_subgridded_once(
             materials=mats_f)
     sources_f, sources_c = subgrid_source_tables(
         source_requests, fine_grid, mats_f, n_steps, high_wall=high_wall,
-        native="cb" if sim._boundary in ("cpml", "upml") else "raw",
+        native="cb" if sim._boundary == "cpml" else "raw",
         fine_scale=fine_source_scale, volume=dx_f ** 3,
         shadow_entries=(_coarse_shadow_source_entries
                         if inject_sources_on_coarse_shadow else None))

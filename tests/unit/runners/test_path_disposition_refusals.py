@@ -43,7 +43,7 @@ _COVERED_ELSEWHERE = {
     },
     "waveguide_s_matrix": _SETTINGS | {
         "_stencil_order", _KERR, "_ports/source", _MSL, _COAX, _FLOQUET, _SLAB,
-        "_boundary/upml", _PMC,
+        _PMC,
     },
     "material_fit": _SETTINGS | {
         "_precision", "_stencil_order", _KERR, _SHEET, "_ports/source",

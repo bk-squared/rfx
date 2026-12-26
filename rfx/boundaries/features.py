@@ -7,6 +7,7 @@ Admission never changes mesh metrics.
 from __future__ import annotations
 
 from rfx.errors import RfxRefusal, RfxWarning
+from rfx._internal._axis_frame import Direction
 from rfx._warning_origin import user_stacklevel
 from rfx.model.graded_admission import host_cells
 
@@ -134,7 +135,7 @@ def build_grid(sim, *, extra_waveguide_axes=""):
 
 def _build_uniform_grid(sim, axes):
     """Allocate a lattice for the selected axes, without feature admission."""
-    from rfx.grid import C0, Grid, _periodic_resolution, axis_kinds
+    from rfx.grid import C0, Grid, _periodic_resolution, axis_kinds, fitted_walls
     sim._require_uniform_mesh("uniform grid construction")
     periodic = "".join(a for a, yes in zip("xyz", sim._periodic_flags()) if yes)
     dx = sim._dx if sim._dx is not None else C0 / sim._freq_max / 20.0
@@ -156,8 +157,7 @@ def _build_uniform_grid(sim, axes):
     physical = periodic.replace("z", "") if sim._mode.startswith("2d") else periodic
     dx = _periodic_resolution(
         sim._domain, physical, dx, automatic=sim._declared_mesh["_dx"] is None,
-        wall_axes="".join(a for a in "xyz" if kinds[a] == "wall"
-                          and not (a == "z" and sim._mode.startswith("2d"))))
+        wall_axes=fitted_walls(kinds, kwargs["conformal_faces"], sim._mode.startswith("2d")))
     grid = Grid(**kwargs, dx=dx, periodic_axes=periodic, boundary_depths=depths)
     pin = sim._dt_pin
     if pin is not None:
@@ -171,6 +171,25 @@ def _build_uniform_grid(sim, axes):
                 f'on this realized grid; got dt={pin!r}')
         grid.dt = float(pin)
         grid._courant_conformal_floor = True  # type: ignore[attr-defined]
+    return grid
+
+
+def solve_wall_grid(sim, grid, conformal):
+    """Keep the allocated lattice but use its end nodes for an explicit staircase."""
+    if conformal is None or conformal or not getattr(grid, "conformal_wall_ends", None):
+        return grid
+    from copy import copy
+    from rfx.errors import RfxUnsupported
+    from rfx.model.realization_integrals import quantities
+
+    grid = copy(grid)
+    grid.conformal_faces = set()
+    grid.conformal_wall_ends = {}
+    quantities(grid, create=True)["conformal"] = False
+    try:
+        judge_wall_axes(sim, grid)
+    except ValueError as exc:
+        raise RfxUnsupported(f"conformal_pec=False would discard the cut wall. {exc}") from exc
     return grid
 
 
@@ -208,7 +227,7 @@ def judge_wall_axes(sim, grid, *, boundary_depths=None):
             span = grid.interior[index]
             n = span.stop - span.start - 1
             cell = float(host_cells(grid, axis)[span.start])
-            solved = n * cell
+            solved = getattr(grid, "conformal_wall_ends", {}).get(axis, n * cell)
         rel = solved / length - 1
         judged_axes.add(axis)
         if not legacy_mismatch(rel, .01):
@@ -413,7 +432,7 @@ def waveguide_segment_cells(cfg, grid):
     import numpy as np
     from rfx.geometry.rasterize_grid import _axis_node_positions
     axis = "xyz".index(cfg.normal_axis)
-    h = cfg.x_index - 1 if cfg.direction.startswith("+") else cfg.x_index
+    _, h = Direction.parse(cfg.direction).launch_planes(cfg.x_index)
     endpoints = [h, cfg.x_index, cfg.ref_x]
     if cfg.segment_planes:
         nodes = np.asarray(_axis_node_positions(
@@ -485,7 +504,7 @@ def _refuse_waveguide_section_thin_elements(cfg, bounds, records, wall_masks, gr
     from rfx.model.waveguide_mesh import host_index
     nodes.extend(host_index(grid, cfg.normal_axis, p) for p in cfg.segment_planes)
     pec_nodes = (min(nodes), max(nodes) + 1)
-    behind = cfg.x_index - 1 if cfg.direction.startswith("+") else cfg.x_index + 1
+    behind = cfg.x_index - Direction.parse(cfg.direction).sign
     edges = {r.component: r.array for r in records
              if r.name.startswith("pec_edge_masks.") and r.array.ndim == 3}
     full_edges = tuple(edges[c] for c in "xyz") if len(edges) == 3 else ()
@@ -593,9 +612,9 @@ def resolve_waveguide_section_medium(waveguide_ports, grid, materials, updates,
     from rfx._traced_check import traced_check
     from rfx.model.operands import _leaves, _record, realized_operands
     from rfx.model.design_box import design_box_window
-    from rfx.model.waveguide_modes import PortMedium, with_port_medium
+    from rfx.model.waveguide_modes import PortMedium, ports_on_cut_rows, with_port_medium
     from rfx.measurement.waveguide_power import driven_waveguide_indices
-    from rfx.boundaries.pec import wall_edge_masks, resolve_wall_faces
+    from rfx.boundaries.pec import PEC_INV_THRESHOLD, wall_edge_masks, resolve_wall_faces
 
     wall_masks = wall_edge_masks(grid.shape, resolve_wall_faces(
         grid, tuple(a in getattr(grid, "periodic_axes", "") for a in "xyz"))[0])
@@ -648,6 +667,17 @@ def resolve_waveguide_section_medium(waveguide_ports, grid, materials, updates,
                     slices[start+axis] = span
         return array[tuple(slices)], start, offsets
 
+    def wall_edges(value, component, bounds, cfg, name):
+        """Domain walls, and metal of a smoothed inverse tensor on the four sides of the section."""
+        pinned = np.array(section(wall_masks[component], bounds, cfg, name)[0])
+        if name.startswith("aniso_inv_eps"):
+            for axis in range(3):
+                if axis not in (component, "xyz".index(cfg.normal_axis)):
+                    for side in (0, -1):
+                        plane = (slice(None),) * axis + (side,)
+                        pinned[plane] |= value[plane] < PEC_INV_THRESHOLD
+        return pinned
+
     def resolve(cfg, multimode):
         bounds = waveguide_segment_cells(cfg, grid)
         prefix = f"Waveguide port {cfg.port_name!r}: section cells {bounds}: "
@@ -684,8 +714,7 @@ def resolve_waveguide_section_medium(waveguide_ports, grid, materials, updates,
                     bad = ~np.isclose(host, target, rtol=2e-7, atol=0)
                     component = name.rsplit(".", 1)[-1]
                     if component in ("0", "1", "2") and host.ndim == 3:
-                        pinned = np.asarray(section(wall_masks[int(component)], bounds, cfg, name)[0])
-                        bad &= ~pinned
+                        bad &= ~wall_edges(host, int(component), bounds, cfg, name)
                 if np.any(bad):
                     first = tuple(np.argwhere(bad)[0])
                     index = (tuple(int(first[start+a] + offsets[start+a]) for a in range(3))
@@ -719,7 +748,7 @@ def resolve_waveguide_section_medium(waveguide_ports, grid, materials, updates,
                 bad = ~np.isclose(value, target, rtol=2e-7, atol=0)
                 component = name.rsplit(".", 1)[-1]
                 if vacuum is None and component in ("0", "1", "2") and value.ndim == 3:
-                    bad &= ~np.asarray(section(wall_masks[int(component)], probe_bounds, cfg, name)[0])
+                    bad &= ~wall_edges(value, int(component), probe_bounds, cfg, name)
                 if value.size == 0 or np.any(bad):
                     matches = False
                     descriptions.append(f"{label} ({name})={np.unique(value).tolist()}")
@@ -728,7 +757,7 @@ def resolve_waveguide_section_medium(waveguide_ports, grid, materials, updates,
         if traced:
             def judge_traced(*values):
                 medium = judge(*values[:len(arrays)])
-                if not driven_waveguide_indices([cfg], amplitude_field="src_amp"):
+                if not (cfg.splits_probe_wave and driven_waveguide_indices([cfg], amplitude_field="src_amp")):
                     return
                 matches, description = probe_medium(medium, *values[len(arrays):])
                 if not matches:
@@ -743,5 +772,6 @@ def resolve_waveguide_section_medium(waveguide_ports, grid, materials, updates,
         matches, description = probe_medium(medium, *probe_arrays)
         return cfg._replace(probe_medium_matches=matches, probe_medium_description=description)
 
-    return [[resolve(cfg, True) for cfg in group] if isinstance(group, list)
-            else resolve(group, False) for group in waveguide_ports]
+    return ports_on_cut_rows([[resolve(cfg, True) for cfg in group] if isinstance(group, list)
+                              else resolve(group, False) for group in waveguide_ports],
+                             updates.get("conformal_weights"))

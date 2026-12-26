@@ -85,7 +85,8 @@ def refuse_mixed_traced_entry(sim, arguments):
     for name, material in sim._materials.items():
         for field in fields(material):
             check(f"material {name!r} {field.name}", getattr(material, field.name))
-    for index, entry in enumerate(sim._geometry, 1):
+    from rfx.geometry.composite import drawn_entries
+    for index, entry in enumerate(drawn_entries(sim), 1):
         shape = entry.shape
         names = (field.name for field in fields(shape)) if is_dataclass(shape) else (
             name for name in _value_rows(shape).get(type(shape), {}) if hasattr(shape, name)

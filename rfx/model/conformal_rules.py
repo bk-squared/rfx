@@ -3,6 +3,8 @@
 import numpy as np
 import jax.numpy as jnp
 
+from rfx.model.conformal_stability import limit_cut_cells
+
 
 def sc_clamp(lengths, areas):
     """Bound each edge by twice the least of its four incident face areas.
@@ -70,6 +72,9 @@ def conformal_fractions_from_table(table, grid, conformal_pec, *, clamp=True, pe
         if clamp:
             lengths = sc_clamp(lengths, areas)
         physical = table.sc_physical_slice
+        if clamp:
+            limit_cut_cells(tuple(a[physical] for a in lengths),
+                            tuple(a[physical] for a in areas), grid)
     if owner is not None:
         from rfx.model.realization_integrals import capture
         for axis, area in enumerate(areas):

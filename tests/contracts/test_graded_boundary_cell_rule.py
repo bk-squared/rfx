@@ -5,7 +5,7 @@ import jax.numpy as jnp
 import numpy as np
 import pytest
 
-from rfx import Simulation
+from rfx import GaussianPulse, Simulation
 
 
 def _grid(**profiles):
@@ -99,3 +99,52 @@ def test_t7_traced_nominal_x_boundary_can_differ_from_dx():
     first = np.asarray(_jvp_cells(build, profile))
     assert first.dtype == np.dtype("float32")
     assert first == np.float32(2e-3)
+
+
+@pytest.mark.parametrize("wall", ["pmc", "pec"])
+@pytest.mark.parametrize("axis", ["x", "y"])
+def test_t8_cell_at_a_wall_takes_any_width(axis, wall):
+    from rfx.boundaries.spec import Boundary, BoundarySpec
+
+    mm = 1e-3
+    half = np.r_[np.full(4, .2), .25, .3, .35, np.full(16, .4)] * mm
+    depth, n = float(half.sum()), "xy".index(axis)
+    cross = "yx"[n]
+
+    def record(profile, faces, spots):
+        domain = [6*mm, 6*mm, 6*mm]
+        domain[n] = float(profile.sum())
+        sim = Simulation(freq_max=20e9, domain=tuple(domain), dx=.4*mm, cpml_layers=6,
+                         boundary=BoundarySpec(**{axis: faces, cross: "cpml", "z": "cpml"}),
+                         **{f"d{axis}_profile": profile, "dz_profile": np.full(15, .4*mm)})
+        grid = sim._build_nonuniform_grid()
+        assert float(grid.dx if axis == "x" else grid.dy) == .4*mm
+
+        def at(place):
+            point = [2.4*mm, 2.4*mm, 2.4*mm]
+            point[n] = place
+            return tuple(point)
+
+        for place, sign in spots:
+            sim.add_source(at(place), "ez", waveform=GaussianPulse(f0=10e9, bandwidth=.8, amplitude=sign))
+        sim.add_probe(at(spots[0][0] + 1.6*mm), "ez")
+        return np.asarray(sim.run(n_steps=400).time_series)[:, 0], float(grid.dt)
+
+    place = float(half[:3].sum())
+    alone, dt = record(half, Boundary(lo=wall, hi="cpml"), [(place, 1.)])
+    whole, dt_whole = record(np.r_[half[::-1], half], "cpml",
+                             [(depth + place, 1.), (depth - place, 1. if wall == "pmc" else -1.)])
+    assert dt == dt_whole
+    assert np.abs(alone - whole).max() < 2e-5 * np.abs(whole).max()
+
+
+@pytest.mark.parametrize("axis", ["x", "y"])
+def test_t9_absorbing_or_periodic_end_still_matches(axis):
+    from rfx.boundaries.spec import BoundarySpec
+
+    uneven = np.r_[np.full(10, 1e-3), np.full(10, 2e-3)]
+    for faces in ("cpml", "periodic"):
+        with pytest.raises(ValueError, match="must equal boundary dx|must match each other"):
+            Simulation(freq_max=20e9, domain=(30e-3,)*3, dx=1e-3, cpml_layers=4,
+                       boundary=BoundarySpec(**{**dict.fromkeys("xyz", "cpml"), axis: faces}),
+                       **{f"d{axis}_profile": uneven})._build_nonuniform_grid()

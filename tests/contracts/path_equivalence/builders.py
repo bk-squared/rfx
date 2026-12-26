@@ -108,7 +108,8 @@ BUILDERS = {
     ('_geometry', 'pec_volume'): ({}, lambda sim: _metal(sim, volume=True)),
     ('_geometry', 'pec_sheet'): ({}, _metal),
     ('_geometry', 'pec_wire'): ({}, _wire),
-    ('_thin_conductors', 'lossy_sheet'): _add('add_thin_conductor', Box(point(5, 2, 1), point(5, 5, 5)), sigma_bulk=1e3, thickness=DX/10),
+    ('_thin_conductors', 'lossy_sheet'): ({'snap': 'declared'}, _add(
+        'add_thin_conductor', Box(point(5, 2, 1), point(5, 5, 5)), sigma_bulk=1e3, thickness=DX/10)[1]),
     ('_thin_conductors', 'pec_sheet'): ({}, lambda sim: _metal(sim, thin=True)),
     ('_thin_conductors', 'surface_impedance'): ({}, lambda sim: _metal(sim, thin=True, f0=True)),
     ('_pinned_sheets', 'pec_sheet'): _add('add_pinned_sheet', plane_index=6, i_range=(3, 5), j_range=(3, 6), normal_axis=0),
@@ -130,7 +131,6 @@ BUILDERS = {
     ('_refinement', 'slab'): _add('add_refinement', z_range=(0., 4*DX), ratio=2),
     ('_refinement', 'relaxed_validation'): _add('add_refinement', z_range=(0., 4*DX), ratio=2, validation='research'),
     ('_boundary', 'cpml'): ({}, _nothing),
-    ('_boundary', 'upml'): ({'boundary': BoundarySpec(x=Boundary(lo='upml', hi='upml', lo_thickness=1, hi_thickness=2), y='upml', z='upml')}, _nothing),
     ('_pec_faces', 'pec_face'): ({'boundary': BoundarySpec(x=Boundary(lo='pec', hi='cpml'), y='cpml', z='cpml')}, _nothing),
     ('_boundary_spec', 'pmc_face'): ({'boundary': BoundarySpec(x=Boundary(lo='pmc', hi='cpml'), y='cpml', z='cpml')}, _nothing),
     ('_boundary_spec', 'conformal'): ({'boundary': BoundarySpec(x=Boundary(lo='pec', hi='pec', conformal=True), y='cpml', z='cpml')}, _nothing),

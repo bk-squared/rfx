@@ -64,21 +64,6 @@ def _require_nonuniform_mode(mode):
         "Use False, True or 'full_tensor', or drop the dx/dy/dz profile.")
 
 
-def refuse_smoothing_overrides(*, subpixel_smoothing, eps_override=None,
-                               pec_occupancy=None, design_occupancy=None):
-    """A geometry tensor cannot be combined with another eps operator."""
-    if not subpixel_smoothing:
-        return
-    if eps_override is not None:
-        raise RfxUnsupported(
-            "subpixel_smoothing builds the permittivity tensor from declared shapes; "
-            "eps_override would not reach the solve. Omit smoothing or eps_override.")
-    if pec_occupancy is not None or design_occupancy is not None:
-        raise RfxUnsupported(
-            "subpixel_smoothing cannot combine with pec_occupancy / design_occupancy: "
-            "they supply a second inverse-permittivity operator.")
-
-
 def refuse_forward_smoothing(sim, *, subpixel_smoothing,
                              eps_override, pec_occupancy, design_occupancy):
     """Admit smoothing only on forward lanes that carry the tensor."""
@@ -103,3 +88,23 @@ def refuse_nonuniform_smoothing(sim, **options):
     _require_nonuniform_mode(options['subpixel_smoothing'])
     admit_full_tensor(sim, options['subpixel_smoothing'])
     refuse_smoothing_overrides(**options)
+
+
+def refuse_smoothing_overrides(*, subpixel_smoothing, eps_override=None, sigma_override=None,
+                               pec_occupancy=None, design_occupancy=None):
+    """Reject cell overrides that conflict with the smoothed edge materials."""
+    if not subpixel_smoothing:
+        return
+    if eps_override is not None:
+        raise RfxUnsupported(
+            "subpixel_smoothing builds the permittivity tensor from declared shapes; "
+            "eps_override would not reach the solve. Omit smoothing or eps_override.")
+    if subpixel_smoothing == "full_tensor" and sigma_override is not None:
+        raise RfxUnsupported(
+            "subpixel_smoothing='full_tensor' cannot combine with sigma_override: "
+            "a cell array has no material fill fractions. Declare sigma on each material "
+            "or omit full_tensor smoothing.")
+    if pec_occupancy is not None or design_occupancy is not None:
+        raise RfxUnsupported(
+            "subpixel_smoothing cannot combine with pec_occupancy / design_occupancy: "
+            "they supply a second inverse-permittivity operator.")

@@ -95,7 +95,8 @@ def test_junction_distance_direct_helper_uses_nodes():
     dev = np.zeros(grid.shape)
     ref = dev.copy()
     ref[:, :, grid.pad_z_lo + 4] = 1
-    cfg = SimpleNamespace(a=.04, normal_axis="z", probe_x=grid.pad_z_lo)
+    cfg = SimpleNamespace(a=.04, normal_axis="z", ref_x=grid.pad_z_lo, probe_x=grid.pad_z_lo + 4,
+                          medium=PortMedium())
     with warnings.catch_warnings(record=True) as caught:
         warnings.simplefilter("always")
         _warn_junction_probe_clearance(grid, [cfg], dev, [ref], [4.5e9, 6.5e9])
@@ -110,7 +111,8 @@ def test_junction_nearest_difference_is_measured_in_metres():
     ref = dev.copy()
     ref[:, :, grid.pad_z_lo] = 1
     ref[:, :, grid.pad_z_lo + 9] = 1
-    cfg = SimpleNamespace(a=.04, normal_axis="z", probe_x=grid.pad_z_lo + 4)
+    cfg = SimpleNamespace(a=.04, normal_axis="z", ref_x=grid.pad_z_lo + 4, probe_x=grid.pad_z_lo + 9,
+                          medium=PortMedium())
     with pytest.warns(UserWarning) as caught:
         _warn_junction_probe_clearance(grid, [cfg], dev, [ref], [4.5e9, 6.5e9])
     assert "5.0 mm from the junction" in str(caught[0].message)

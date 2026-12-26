@@ -13,7 +13,7 @@ import pytest
 from rfx import Box, GaussianPulse, Simulation
 from rfx.boundaries.pec import realized_pec_edge_masks
 from rfx.boundaries.spec import BoundarySpec
-from rfx.core.yee import EPS_0, component_e_materials, component_h_materials
+from rfx.core.yee import EPS_0, component_e_materials, component_h_materials, edge_mean_components
 from rfx.geometry import Cylinder, OrientedBox, Sphere
 from rfx.geometry.rasterize_grid import unpadded_high_walls
 from rfx.grid import C0
@@ -93,6 +93,7 @@ def _reference(sim):
     cells, _, spec, mask, _, _, chi = sim._assemble_materials(grid)
     eps, sigma = component_e_materials(cells, periodic, high_wall=walls)
     mu = component_h_materials(cells, periodic, high_wall=walls)
+    chi3 = (0.,) * 3 if chi is None else edge_mean_components(chi, periodic, high_wall=walls)
     metal = realized_pec_edge_masks(mask, periodic=periodic) if mask is not None else (False,) * 3
     weights = [(p, pole_component_weights(m, periodic, high_wall=walls, field_dtype=cells.eps_r.dtype))
                for p, m in zip(*spec)] if spec else []
@@ -111,7 +112,7 @@ def _reference(sim):
 
             if electric:
                 yield component, points, dict(eps=at(eps[axis]), sigma=at(sigma[axis]), metal=at(metal[axis]),
-                                              chi=at(chi if chi is not None else 0.) * at(eps[axis]) / at(cells.eps_r),
+                                              chi=at(chi3[axis]),
                                               poles=[(p, at(w[axis])) for p, w in weights])
             else:
                 yield component, points, dict(mu=at(mu[axis]), enclosed=_enclosed(metal, axis, nodes))
@@ -325,22 +326,17 @@ def test_meep_reads_the_assembled_yee_materials(tmp_path, name, dx):
                     np.testing.assert_allclose(1 / data[component + str(f)][free], eps[free], rtol=1e-4)
 
 
-def test_kerr_strength_on_a_surface_follows_the_solved_law():
-    """On the low face of eps_r 4 in air, D = 2.5 E + chi3 (2.5 / 4) |E|^2 E solves rfx's update."""
-    from rfx.stepping.kerr import apply_kerr_ade
+def test_kerr_strength_on_a_surface_is_the_mean_that_rfx_solves():
+    """On the low face of eps_r 4 in air both solvers hold D = 2.5 E + (chi3 / 2) |E|^2 E."""
+    from rfx.stepping.kerr import edge_chi3
 
     sim = _scene("Kerr")
     plan = plan_meep_projection(design_to_dict(sim), n_timesteps=1)
+    grid = sim._build_grid()
+    materials, *_, chi3 = sim._assemble_materials(grid)
+    means, solved = (edge_chi3(cells, grid=grid, periodic=sim._periodic_flags()) for cells in (materials.eps_r, chi3))
+    on_face = {float(c) for e, chi in zip(means, solved) for c in np.unique(np.asarray(chi)[np.asarray(e) == 2.5]) if c}
+    assert on_face == {float(np.float32(1e-12))}
     face = next(m for m in plan.media if m.epsilon == 2.5 and m.e_chi3)
-    chi3, eps, before, drive = 2e-12, 4., 3e5, 1e5
-    zero = np.zeros((1, 1, 1))
-    linear = SimpleNamespace(ex=zero, ey=zero, ez=zero + before + drive / face.epsilon)
-    linear._replace = lambda **new: SimpleNamespace(**new)
-    after = float(apply_kerr_ade(linear, (zero, zero, zero + before), zero + chi3, zero + eps).ez[0, 0, 0])
     inside = next(m for m in plan.media if m.epsilon == 4. and m.e_chi3)
-    strength = face.e_chi3 / inside.e_chi3 * chi3
-
-    def displacement(field):
-        return face.epsilon * field + strength * field**3
-
-    assert displacement(after) - displacement(before) == pytest.approx(drive, rel=1e-4)
+    assert face.e_chi3 / inside.e_chi3 == pytest.approx(.5, rel=1e-6)

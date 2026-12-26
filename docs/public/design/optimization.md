@@ -34,6 +34,29 @@ verification run of the final design.
 The region is a box in metres plus an `eps_range`; the optimizer works on an
 unbounded latent variable that a sigmoid maps into that range.
 
+With a cone radius of at least half a cell, `topology_optimize()` excludes
+the storage plane at an unpadded high wall. For example, a 12 mm wide PEC
+cavity with 1 mm spacing has 12 material cells across its width. A filtered
+region from 0 to 12 mm uses indices 0 through 11. Use that width in
+`init_density` and expect it in the returned arrays. A region confined to
+the wall raises an error. The same rule applies when `min_feature_size`
+sets the diameter. Unfiltered designs keep their previous shape.
+
+`progressive_optimize()` transfers the latent at physical cell centres
+on each axis, including on graded meshes. For example, a region from
+4 to 10 mm includes seven cells at 1 mm spacing and thirteen at 0.5 mm.
+The centres run from 4.5 to 10.5 mm and from 4.25 to 10.25 mm, respectively.
+The first new cell takes the old left endpoint value. The other new cells
+use the chosen interpolation method at their own positions. Linear is the
+default. Nearest selects the higher centre on a tie. Cubic uses Hermite
+interpolation with slopes computed from the neighbouring centres.
+
+The returned arrays keep their inclusive sizes. For the full PEC cavity
+above, refinement from 1 mm to 0.5 mm gives widths of 13 and 25. Only the
+12 old material cells supply values to the 24 new ones. The new wall slot
+copies the nearest inside value. Each stage in a multistage schedule
+must include at least one material cell on every axis.
+
 This toy model puts a dielectric region between a source and a probe and
 maximizes the energy that reaches the probe:
 
@@ -90,7 +113,7 @@ nothing is left.
 | `jit` | default `None`: compile the loss and gradient once and reuse them in every iteration, on one device (`distributed=True` stays uncompiled). Much faster on real models. See the caveats below. |
 | `checkpoint_segments` | segmented checkpointing on a uniform mesh, for about `sqrt(n_steps)` memory at about 2x compute. Must divide `n_steps`. See [Reduce Memory Use](/rfx/run/memory-and-speed/). |
 | `checkpoint_every` | the non-uniform-mesh counterpart (a chunk size in steps). |
-| `n_starts=N`, `seed` | `N` restarts from random latents; returns the best one. Helps only on a multimodal loss. |
+| `n_starts=N`, `seed` | The first start uses your initial latent. The rest use the seed. With multiple starts, the default ranks final designs with one extra forward per eligible start. This can compile a separate function. The scores stay out of `loss_history`. |
 | `best_iterate=True` | return the lowest-loss iterate visited, not the last one. |
 | `step_clamp=value` | cap the L2 norm of each Adam step, to stop overshoot past a sharp minimum. |
 | `port_s11_freqs` | accumulate port S11 inside the loop, for the exact S11 objective below. |
@@ -125,7 +148,7 @@ read only what `forward()` provides:
 |---|---|---|
 | `minimize_reflected_energy(port_probe_idx=0, late_fraction=0.5)` | probe time series | late-time energy / early-time energy at the port probe (an S11 proxy) |
 | `maximize_transmitted_energy(output_probe_idx=-1)` | probe time series | negated energy at an output probe (an S21 proxy) |
-| `minimize_s11_at_freq_wave_decomp(target_freq, port_idx=0)` | `forward(port_s11_freqs=...)` | exact \|S11\|² of a lumped port from its V/I waves |
+| `minimize_s11_at_freq_wave_decomp(target_freq, port_idx=0)` | `forward(port_s11_freqs=...)` | \|S11\|² of a lumped port, as in `s_params` |
 | `maximize_directivity(theta_target, phi_target)` | NTFF box data | directivity toward one direction |
 
 `minimize_s11_at_freq_wave_decomp` lives in `rfx.optimize_objectives`. Pass
@@ -183,6 +206,10 @@ obj_s21 = maximize_s21(freqs=jnp.linspace(4e9, 6e9, 20))
 obj_z = target_impedance(freq=5e9, z_target=50.0)
 obj_bw = maximize_bandwidth(f_center=5e9, f_bw=2e9, s11_threshold=-10)
 ```
+
+`target_impedance` converts S11 with the impedance the first port was declared
+with. A result without port records, such as one from a coaxial port, needs that
+impedance as `z0=`.
 
 An objective is only as good as the S-parameter extraction behind it. Check the
 port's status in the
@@ -250,7 +277,7 @@ print("box gradient shape:", g_box.shape)
 `design_box` also accepts a `DesignRegion`. The box must not reach into the
 CPML or contain a source, port, lumped element or surface-impedance sheet, and
 it does not combine with dispersive (Debye/Lorentz) or Kerr materials,
-subpixel smoothing, UPML, `stencil_order=4`, or the other whole-grid overrides.
+subpixel smoothing, `stencil_order=4`, or the other whole-grid overrides.
 Those cases raise an error; use `eps_override` for them. The one exception is
 a lumped or wire feed port: pass `design_box_holds_ports=True` and the port's
 edges keep the drawn materials and load (their gradient is zero) while the
@@ -280,10 +307,9 @@ Scalar component values enter the gradient through `rlc_values_override`, keyed
 by the 0-based order of the `add_lumped_rlc` calls. Keys you leave out keep the
 registered value. This works on the uniform, single-device `forward()` path.
 
-**Put the element one cell away from the port, not on the port cell.** A port
-reads S11 from the voltage and current at its own cell. An element inside that
-cell is in parallel with the source, not in the network the port measures, so
-S11 barely sees it and its gradient is numerical noise.
+**Where the element stands decides what S11 measures.** On the port's own edge
+the element is counted in S11, in parallel with the port. To make it the load at
+the end of a line, put it there, away from the port's edge.
 
 ```python
 dx = 1.5e-3
@@ -339,6 +365,10 @@ design region.
 - `worst_case=True`, with `method="mma"` only: `fun` returns a vector of
   nonnegative quantities, for example \|S11\|² at several frequencies as linear
   power (not dB), and MMA minimizes its largest entry.
+  Each entry is divided by the largest entry at the starting point.
+  The host solver lowers its barrier to `1e-12` in these units unless it
+  reaches a solver cap. Very deep suppression can still run into this
+  fixed tolerance. Inspect the history and replay the returned point.
 - `n_iters`: the number of iterates at which the gradient is evaluated. There
   is no convergence test; read `history`.
 - `best_iterate=True` returns the finite iterate with the lowest objective

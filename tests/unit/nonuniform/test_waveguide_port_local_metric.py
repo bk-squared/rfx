@@ -217,7 +217,7 @@ def test_each_half_reads_the_plane_it_acts_on():
 
     ``apply_waveguide_port_h`` lands on ``x_index - 1`` for a ``+`` port and
     ``x_index`` for a ``-`` one; ``apply_waveguide_port_e`` lands on
-    ``x_index`` and ``x_index + 1``. Reading both at the port's nominal index
+    ``x_index`` for both. Reading both at the port's nominal index
     would be right only where the neighbourhood is uniform, so this pins the
     offsets on a node where the two neighbours differ.
     """
@@ -232,7 +232,7 @@ def test_each_half_reads_the_plane_it_acts_on():
 
     rev_h, rev_e = _waveguide_port_axis_metrics(grid, _port("-x", edge))
     assert rev_h == float(cells[edge])
-    assert rev_e == float(duals[edge + 1])
+    assert rev_e == float(duals[edge])
 
     assert fwd_h != rev_h, (
         "the fixture's chosen node has equal neighbours, so this test cannot "
@@ -279,9 +279,8 @@ def test_a_port_reads_its_own_propagation_axis():
         cells, duals = grid.cells(axis), grid.duals(axis)
         forward = direction.startswith("+")
         h_plane = idx - 1 if forward else idx
-        e_plane = idx if forward else idx + 1
         assert dx_h == float(cells[max(0, min(h_plane, n - 1))])
-        assert dx_e == float(duals[max(0, min(e_plane, n - 1))])
+        assert dx_e == float(duals[idx])
 
     x_in_band = _waveguide_port_axis_metrics(grid, _port("+x", 47))
     y_same_index = _waveguide_port_axis_metrics(grid, _port("+y", 47))

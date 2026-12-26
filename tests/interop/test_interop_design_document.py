@@ -389,6 +389,16 @@ def _current_moment_monitor_design() -> Simulation:
     return sim
 
 
+def _source_between_ports():
+    """One driven and one passive port, a soft source, then a third port."""
+    sim = Simulation(freq_max=10e9, domain=(0.024, 0.016, 0.012), dx=2e-3, boundary="pec")
+    sim.add_port((0.006, 0.008, 0.006), "ez", impedance=50.0, waveform=GaussianPulse(f0=5e9))
+    sim.add_port((0.018, 0.008, 0.006), "ez", impedance=75.0, excite=False)
+    sim.add_source((0.012, 0.006, 0.006), "ex", waveform=GaussianPulse(f0=4e9), amplitude_kind="current")
+    sim.add_port((0.012, 0.010, 0.006), "ez", impedance=100.0, excite=False)
+    return sim
+
+
 DESIGN_BUILDERS = {
     "graded_microstrip": _graded_microstrip,
     "waveguide_dispersive": _waveguide_with_dispersive_slab,
@@ -407,6 +417,7 @@ DESIGN_BUILDERS = {
     "fourth_order_2d": _fourth_order_2d,
     "pec_sheet_and_volume": _pec_sheet_and_volume,
     "current_moment_monitor": _current_moment_monitor_design,
+    "source_between_ports": _source_between_ports,
 }
 
 
@@ -750,7 +761,6 @@ def test_legacy_spec_mirror_matches_the_builder():
     cases = [
         ("cpml", set(), ""),
         ("pec", set(), ""),
-        ("upml", set(), ""),
         ("cpml", {"z_lo"}, ""),
         ("cpml", {"x_lo", "y_hi"}, ""),
         ("cpml", set(), "xy"),
@@ -927,6 +937,36 @@ def test_source_and_lumped_port_are_separate_sections():
     assert "impedance" not in excitations["soft_sources"][0]
     assert excitations["lumped_ports"][0]["impedance"] == 50.0
 
+
+
+def test_declaration_order_of_ports_and_sources_survives():
+    """``port_power(port=...)`` counts both families in declaration order."""
+    document = json.loads(design_to_json(_source_between_ports()))
+    rebuilt = simulation_from_design(document)
+    assert document["excitations"]["port_and_source_order"] == [
+        "lumped_ports", "lumped_ports", "soft_sources", "lumped_ports"]
+    assert [(p.impedance, p.excite) for p in rebuilt._ports] == [
+        (50.0, True), (75.0, False), (0.0, True), (100.0, False)]
+
+
+def test_a_design_with_its_sources_first_names_no_order():
+    sim = Simulation(freq_max=10e9, domain=(0.02, 0.02, 0.02), dx=1e-3, boundary="pec")
+    sim.add_source((0.005, 0.010, 0.010), "ez")
+    sim.add_port((0.015, 0.010, 0.010), "ez", impedance=50.0)
+    document = design_to_dict(sim)
+    assert "port_and_source_order" not in document["excitations"]
+    document["excitations"]["port_and_source_order"] = ["soft_sources", "lumped_ports"]
+    assert [p.impedance for p in simulation_from_design(document)._ports] == [0.0, 50.0]
+
+
+@pytest.mark.parametrize("order", [
+    ["lumped_ports"], ["lumped_ports", "soft_sources", "lumped_ports"],
+    ["lumped_ports", "lumped_ports", "lumped_ports", "lumped_ports"], ["ports"] * 4, "soft_sources", None])
+def test_an_order_that_does_not_fit_the_entries_is_refused(order):
+    document = design_to_dict(_source_between_ports())
+    document["excitations"]["port_and_source_order"] = order
+    with pytest.raises(UnsupportedDesignFeature, match="port_and_source_order"):
+        simulation_from_design(document)
 
 
 _FORBIDDEN_KEYS = frozenset(
@@ -1242,7 +1282,7 @@ def test_refuses_a_document_the_builders_cannot_reproduce():
 
 def test_refuses_inconsistent_boundary_sections():
     document = design_to_dict(_graded_microstrip())
-    document["boundary"]["legacy"]["boundary"] = "upml"
+    document["boundary"]["legacy"]["boundary"] = "pec"
 
     with pytest.raises(UnsupportedDesignFeature, match="cannot both be reproduced"):
         simulation_from_design(document)

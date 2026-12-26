@@ -31,15 +31,16 @@ domain = (0.04, 0.03, 0.02)
 board = Box((0.005, 0.005, 0.004), (0.035, 0.025, 0.0056))
 ground = Box((0.005, 0.005, 0.004), (0.035, 0.025, 0.004))
 patch = Box((0.012, 0.010, 0.0056), (0.028, 0.020, 0.0056))
-# Last sheet nodes 0.35 cell inside the drawn edges; board z faces on nodes.
+# Sheets solved at their drawn size; board z faces on nodes.
 sim = Simulation(freq_max=5e9, domain=domain, dx=1e-3, boundary="cpml",
                  **edge_aware_profiles(domain, 1e-3, sheets=[ground, patch],
-                                       solids=[board], axes="xyz"))
+                                       solids=[board], axes="xyz",
+                                       equal_normal_cells=True))
 
 sim.add_material("substrate", eps_r=4.3, sigma=0.02)
 sim.add_material("lossy_block", sigma=5.0e5)            # below the PEC threshold
-sim.add_material("water_body", eps_r=4.9,
-                 debye_poles=[DebyePole(delta_eps=74.1, tau=8.3e-12)])
+sim.add_material("water_body", eps_r=5.6,
+                 debye_poles=[DebyePole(delta_eps=74.61, tau=9.36e-12)])
 sim.add_material("resonant", lorentz_poles=[
     lorentz_pole(delta_eps=2.0, omega_0=2 * np.pi * 10e9, delta=1e8)])
 sim.add_material("plasma",                              # 10 GHz plasma frequency
@@ -53,14 +54,15 @@ sim.add_material("plasma",                              # 10 GHz plasma frequenc
 | `mu_r` | relative permeability |
 | `debye_poles` | list of `DebyePole(delta_eps, tau)`: Δε = εs − ε∞, τ in seconds |
 | `lorentz_poles` | list of `LorentzPole`. Build them with `lorentz_pole(delta_eps, omega_0, delta)` or `drude_pole(omega_p, gamma)` (all rates in rad/s) rather than by hand. A pole adds κ / (ω0² − ω² + 2jδω) to ε (time convention exp(+jωt)): `lorentz_pole` sets κ = Δε·ω0², so `delta` is half the damping rate; `drude_pole` sets ω0 = 0, κ = ωp² and δ = γ/2. A pole set above its own time-step limit on the model's cells is refused when the model is assembled (an optical-frequency metal such as gold always is on RF cells). |
-| `chi3` | Kerr (third-order) nonlinearity, D = ε0(ε_r + χ³\|E\|²)E. Positive: solved at any field strength. Negative: stable inside the material up to \|E\|² = (ε_r − 0.981)/(3\|χ³\|), and up to less on a surface facing a lower permittivity; past the limit the field can grow to NaN, and a run that ends sooner can be finite and wrong. An `add_source` source may sit in the material. The material may also run into a CPML absorber, or end on the domain face, where χ³ continues into the absorber as ε_r does. The absorber then reflects 0.4 % of the field at 3χ³\|E\|²/ε_r = 0.1 and 2 % at 0.5 (normal incidence, 12 layers); with `boundary="upml"` a Kerr material that reaches or ends on a UPML face is refused, so use CPML. Conductivity (the material's own, or that of a port or a resistor on it), a surface-impedance sheet and a solved lumped element (a series one, or a parallel one with an inductor) act as in a linear material of ε_r, which is not checked at strong fields. An oblique Bloch plane wave is refused |
+| `chi3` | Kerr (third-order) nonlinearity, D = ε0(ε_r + χ³\|E\|²)E. Positive: solved at any field strength. In a closed box without loss the energy stayed within 1e-4 over 20,000 steps at 3χ³\|E\|²/ε_r up to 0.2 and within about 6 % up to 3; at 7 it grew by 60 %. Negative: stable up to \|E\|² = (ε_r − 0.981)/(3\|χ³\|); past the limit the field can grow to NaN, and a run that ends sooner can be finite and wrong. Each step meets the law to 1e-4 of the largest field at 0.6 of that limit and to 2 % at 0.95, also where the field changes from cell to cell. The gradient is within 0.5 % at 0.6 and 6 % at 0.8; above that it can be wrong by more than half. An `add_source` source may sit in the material. The material may also run into a CPML absorber, or end on the domain face, where χ³ continues into the absorber as ε_r does. The absorber then reflects 0.4 % of the field at 3χ³\|E\|²/ε_r = 0.1 and 2 % at 0.5 (normal incidence, 12 layers). Each electric edge has one law for everything on it: the mean ε_r and the mean χ³\|E\|² of its cells, their conductivity, poles, a port, a resistor, a capacitor and a surface-impedance sheet. A series lumped element or an inductor on an edge with χ³ is refused. An oblique Bloch plane wave is refused |
 
 **Library materials** need no `add_material` call: `"vacuum"`, `"air"`,
 `"fr4"`, `"rogers4003c"`, `"rogers4350b"`, `"rt_duroid_5880"`, `"alumina"`,
 `"silicon"`, `"ptfe"`, `"water_20c"`, `"copper"`, `"aluminum"` and `"pec"`.
-The values are in `rfx.MATERIAL_LIBRARY`. The dielectric losses there are a
-constant conductivity matched at one frequency, so use your laminate's data
-for real designs.
+The values are in `rfx.MATERIAL_LIBRARY`. The `water_body` example above
+matches the one-pole model for pure water at 20 °C in `water_20c`.
+For laminate entries with constant conductivity matched at one frequency,
+use your laminate's data for real designs.
 
 **The conductor threshold.** Any material with `sigma >= 1e6` S/m is treated
 as PEC: tangential E is forced to zero and the conductivity is not used. So
@@ -132,7 +134,7 @@ sim.add(Cylinder((0.010, 0.010, 0.0048), radius=0.001, height=0.0016, axis="z"),
         material="pec")
 sim.add(PolylineWire(((0.028, 0.010, 0.008), (0.028, 0.020, 0.008)),
                      radius=0), material="pec")
-sim.add(Via(center=(0.015, 0.020), drill_radius=0.3e-3, pad_radius=0.6e-3,
+sim.add(Via(center=(0.015, 0.020), drill_radius=1e-3, pad_radius=2e-3,
             layers=[(0.004, 0.0056)]), material="pec")
 ```
 
@@ -142,8 +144,8 @@ sim.add(Via(center=(0.015, 0.020), drill_radius=0.3e-3, pad_radius=0.6e-3,
 | `Sphere` | `Sphere(center, radius)` | |
 | `Cylinder` | `Cylinder(center, radius, height, axis="z")` | `center` is the middle of the cylinder, not its base |
 | `PolylineWire` | `PolylineWire(points, radius)` | a wire through the given vertices; `radius=0` makes a filament on grid edges, and a positive radius makes a volume wire, refused below half the smallest local cell |
-| `Via` | `Via(*, center, drill_radius, pad_radius, layers, material="pec")` | a PCB via with pads; `center` is `(x, y)` and `layers` is a list of `(z_bottom, z_top)` |
-| `CurvedPatch` | `CurvedPatch(*, center, length, width, radius, axis="x")` | a metal sheet bent along `axis` (`"x"` or `"y"`) into a circular arc of the given radius R: `center` is the middle of the sheet at its lowest point, and at distance s from it along `axis` the sheet lies R − √(R² − s²) higher in z, for s from −`length`/2 to +`length`/2; it is built from zero-thickness z-normal segments about one cell long, each a sheet on its own node plane. Add it with `add(..., material="pec")`. Its rise, R − √(R² − (`length`/2)²), is judged like any drawn extent: with the default `snap="strict"` the run is refused when the realized height differs from the rise by more than 1 %. Choose `length` and `radius` so that the rise lands on a node, or pass `snap="declared"` to `Simulation` to turn the miss into a warning |
+| `Via` | `Via(*, center, drill_radius, pad_radius, layers, material="pec")` | a PCB via with pads; `center` is `(x, y)` and `layers` is a list of `(z_bottom, z_top)`. In metal it is solved as its pieces, each judged as the `Box` it is: a barrel, a square volume 2·`drill_radius` wide, and at each layer boundary a pad, a sheet 2·`pad_radius` wide. Messages and `sim.realized_geometry()` name them `geometry[n].barrel` and `geometry[n].pad[k]`, with n the number of the `add(...)` call and k counted from the bottom, both from 0. A barrel thinner than one cell is refused: draw such a via as a `PolylineWire` with `radius=0` and its pads as zero-thickness boxes |
+| `CurvedPatch` | `CurvedPatch(*, center, length, width, radius, axis="x")` | a metal sheet bent along `axis` (`"x"` or `"y"`) into a circular arc of the given radius R: `center` is the middle of the sheet at its lowest point, and at distance s from it along `axis` the sheet lies R − √(R² − s²) higher in z, for s from −`length`/2 to +`length`/2; it is solved as one layer of whole cells that follows the arc in steps, so the metal is one cell thick in z. Add it with `add(..., material="pec")`. Its rise, R − √(R² − (`length`/2)²), is judged like any drawn extent: with the default `snap="strict"` the run is refused when the realized height differs from the rise by more than 1 %. Choose `length` and `radius` so that the rise lands on a node, or pass `snap="declared"` to `Simulation` to turn the miss into a warning |
 | `MeshShape` | `MeshShape.from_file(path, *, scale, translate=(0.0, 0.0, 0.0))` | CAD import, see below |
 
 `sim.fidelity_report()` prints where every shape actually landed next to what
@@ -157,6 +159,25 @@ format needs the `cad` extra (`pip install "rfx-fdtd[cad]"`), which installs
 required: STL, OBJ and PLY have no units, so pass `1e-3` for a file drawn in
 millimetres. STEP files are converted to metres on load, so pass `1.0`. The
 mesh is rasterized on the host, so a CAD shape cannot carry a gradient.
+
+Use consistent face winding within each closed shell. Give solids the same
+orientation to fill their union, including overlaps. Reverse an enclosed
+shell to leave a cavity. Reversing the whole file preserves the mask.
+If opposite-wound surfaces touch or intersect, export a Boolean union or
+load the solids separately with the same material.
+
+In nonperiodic 3D volumes, preflight checks for missed walls and closed slots
+between neighbouring cell centres. A `mesh_import_underresolved` warning names
+the axis and a point inside the missed solid or void. Refine the spacing there
+and inspect the realized mask. This check samples intervals between axis-aligned
+triangle planes. It can miss oblique features, features without a transverse
+sample and features at the domain edge.
+
+For axis-aligned walls and slots, use a local spacing no larger than 0.8 times
+the smallest width. Equal nominal pitch and width can still close a slot.
+For example, exporting a 0.4 mm slot centred at x = 10 mm to binary STL in
+millimetres can round both faces inward, leaving no sample on a 0.4 mm grid.
+For this slot, use 0.32 mm or finer and check the realized mask.
 
 ## Metal sheets
 
@@ -190,15 +211,15 @@ sim.add_thin_conductor(patch, surface_impedance_f0=3e9)
 - `sigma_bulk < 1e6` makes a resistive sheet whose sheet conductance is
   `sigma_bulk * thickness`.
 
-Preflight takes a PEC sheet's in-plane free edge to lie 0.35 cell beyond its
-last node and refuses a sheet predicted more than 1 % off its drawn size. In
-the example above, `edge_aware_profiles` puts the last nodes 0.35 cell inside
-the drawn edges and the board's top and bottom faces on nodes. The board's x
-and y faces lie on the ground's edges, where the edge rule wins, so they land
-on the ground's last nodes, 0.35 cell inside. The ground and patch lie on the
-board's faces, where that offset has not been measured;
-[Check the model on the grid](/rfx/check/model-on-grid/#accuracy) lists where
-it has.
+A PEC sheet's in-plane free edge is solved `1/4 * sqrt(h_t^2 + h_n^2)` beyond
+its last node, with `h_t` the cell across the edge and `h_n` the cell normal to
+the sheet. Preflight refuses a sheet predicted more than 1 % off its drawn
+size. In the example above, `edge_aware_profiles` puts the patch's last nodes
+that far inside the drawn edges and the board's top and bottom faces on nodes,
+with equal cells above and below each sheet. The board's x and y faces lie on
+the ground's edges. They land on the ground's last nodes, and there the rule
+does not apply: preflight and the mesh both use 0.35 cell. [Check the model on the grid](/rfx/check/model-on-grid/#accuracy) says
+where the rule holds.
 
 A metal plate or wall that really is thick is a **volume**:
 `add(Box(...), material="pec")`. A PEC volume has walls at both drawn faces
@@ -207,13 +228,44 @@ at any thickness.
 The removed `two_plane=True` keyword of `add()` raises `TypeError`. Delete it:
 a PEC volume already gets both faces.
 
+### Layer positions on a board
+
+`stack.total_thickness` and `stack.get_layer_z(name, manufactured=True)`
+give the manufactured dimensions, including the copper. `stack.to_shapes()` returns boxes in layer
+order. For an inner foil between two dielectrics, both laminates meet at
+the same sheet. The model omits that foil thickness and centres the stack
+again. Each outer foil stays on its laminate face.
+
+For boards with inner planes, `stack.get_layer_z(name)` now follows the
+model. Use the default for the dielectric spans passed to `Via`. For
+fabrication drawings that need the previous coordinates, set
+`manufactured=True`. Outer foil intervals still have their full width.
+Take a sheet's exact plane from its returned box.
+
+For example, in `Stackup.standard_4layer()` the manufactured board is
+1.54 mm thick. The model's four planes are at −0.70, −0.50, +0.50 and
++0.70 mm before translation. Use those model coordinates for traces,
+via ends and ports. Apply the same translation to every layer.
+
+```python
+from rfx import Stackup, Via
+
+stack = Stackup.standard_4layer()
+boxes = stack.to_shapes()
+planes = {layer.name: box.corner_lo[2]
+          for layer, (box, _) in zip(stack.layers, boxes)
+          if box.corner_lo[2] == box.corner_hi[2]}
+via = Via(center=(0., 0.), drill_radius=0.25e-3, pad_radius=0.5e-3,
+          layers=[stack.get_layer_z("prepreg_top")])
+```
+
 ## Limits
 
 - Metal with `sigma >= 1e6` S/m is lossless. For ohmic loss, use a sheet with
   `surface_impedance_f0` or a below-threshold `sigma`.
 - A dielectric or PEC-volume face between two grid planes snaps to the nearest
   plane, and a sheet to the nearest node plane; a sheet's in-plane edge follows
-  the 0.35-cell rule under [Metal sheets](#metal-sheets). For thin layers,
+  the edge rule under [Metal sheets](#metal-sheets). For thin layers,
   choose `dx` or a graded profile so the faces fall on grid planes, and check
   with `fidelity_report()`.
 - A sheet declared through `add_thin_conductor` lands on one node plane; give

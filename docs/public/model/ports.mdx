@@ -129,15 +129,14 @@ gives any other ellipse. These need a waveform with a carrier; see the
 
 `add_tfsf_source` launches a plane wave inside a total-field region, for
 scattering and RCS. It travels along x (`"+x"` or `"-x"`) with `"ez"` or `"ey"`
-polarization, and needs CPML on the two x faces; UPML is refused. By default
-the plane wave fills the whole y-z cross-section. On the uniform mesh the
-faces across the beam (y, and z in 3-D; only z for an oblique
-`method="methodB"` source) are then solved periodic: with the
-default boundary or `boundary="cpml"`, preflight notes it, and a face declared
-CPML, PMC or PEC on those axes is refused. A structure that is not uniform
+polarization, and needs CPML on the two x faces. By default
+the plane wave fills the whole y-z cross-section. With the default boundary or
+`boundary="cpml"` the faces across the beam (y, and z in 3-D; only z for an
+oblique `method="methodB"` source) are then solved periodic, and preflight notes
+it. A face declared CPML, PMC or PEC on those axes is refused on the uniform mesh
+and solved as declared on a graded mesh. A structure that is not uniform
 across those faces is refused unless you declare them periodic, and it then
-repeats across them as an array. A graded mesh keeps the declared side faces
-and refuses such a structure. `closed_box=True` builds a
+repeats across them as an array. `closed_box=True` builds a
 finite total-field box instead and needs `boundary="cpml"` on all six faces.
 
 ```python
@@ -217,8 +216,12 @@ Touchstone export.
   the highest frequency you care about. No current test measures the accuracy
   at that resolution; a mesh series decides it
   ([Is the mesh fine enough?](/rfx/check/mesh-convergence/)).
-- **Know the reference plane.** A one-cell port reads its voltage at the port
-  node and its current half a cell toward the line.
+- **Know the reference plane.** A lumped or wire port is a resistor of `impedance` ohm in series with its
+  source, across the port's gap. S11 is the reflection of everything else that
+  is connected to that gap, seen from the resistor. That includes the
+  capacitance of the port's own cells and any element drawn on the port's edge.
+  The cell's capacitance is of the order of the permittivity times the cell size
+  and falls as you refine.
 - **Refine where curved metal meets a port at a point.** An edge that touches
   the port tangentially, such as the bottom of an upright disc, meets it at one
   grid node. The port's current then crosses a contact one cell wide, which adds
@@ -287,25 +290,20 @@ domain = (0.04, 0.02, 0.012)
 strip = Box((0.0, 0.009, 0.006), (0.04, 0.011, 0.006))
 line = Simulation(freq_max=6e9, domain=domain, dx=1e-3, boundary="cpml",
                   **edge_aware_profiles(domain, 1e-3, sheets=[strip],
-                                        faces={"x": [0.035], "y": [0.010]}))
+                                        faces={"x": [0.035], "y": [0.010]},
+                                        normal_cell=1e-3))
 line.add_thin_conductor(Box((0.0, 0.0, 0.003), (0.04, 0.02, 0.003)))  # ground
 line.add_thin_conductor(strip)
 line.add_port((0.035, 0.010, 0.003), "ez", extent=3e-3,
               waveform=GaussianPulse(f0=3e9), terminates=strip)
 ```
 
-Preflight takes a free sheet edge to lie 0.35 in-plane cell beyond the sheet's
-last node, so the edge-aware mesh puts the 2 mm strip's last nodes 0.35 cell
-inside its drawn edges. The 0.35 was measured where the cell normal to the
-sheet is as long as the in-plane cell beside its edge. Here the z cell is 1 mm
-and the in-plane cell beside each side edge 0.75 mm, a ratio of 1.33.
-Interpolated between the ratios measured for a free sheet in vacuum (1.18 and
-2, in [the accuracy notes](/rfx/check/model-on-grid/#accuracy)), the edge
-would lie 0.43 cell beyond the last node, and the strip would be 2.12 mm wide
-in vacuum. Three cells above a ground plane, as here, the offset at this ratio
-has not been measured. Preflight uses 0.35 at every ratio, so it accepts this
-strip; on a uniform 1 mm mesh it predicts 2.7 mm, and `run()` refuses the
-strip.
+A free sheet edge is solved a fraction of a cell beyond the sheet's last node.
+`normal_cell=` is the z cell at the strip: with it, the mesh has two equal
+cells on each side of the strip's edges and puts the last nodes where the 2 mm
+strip is solved at its drawn width
+([the accuracy notes](/rfx/check/model-on-grid/#accuracy)). On a uniform 1 mm
+mesh preflight predicts 2.71 mm, and `run()` refuses the strip.
 
 Preflight warns (`port_conductor_continues`) when a port's conductor runs into
 the absorber and no port terminates it. A ground plane should continue; name
@@ -317,8 +315,8 @@ trace under them.
 `add_lumped_rlc` puts a resistor, inductor, capacitor or RLC combination on
 one grid edge. It is **not a port**: it has no reference impedance. To measure
 the reflection it presents, drive the line with `add_port(...)` and put the RLC
-element on the line as the load, a cell or more from the port cell: on the port
-cell it sits in parallel with the source, and S11 does not see it.
+element on the line as the load. On the port's own edge it is counted too, in
+parallel with the port.
 
 ```python
 sim.add_lumped_rlc((0.03, 0.02, 0.01), "ez", R=50.0, C=0.2e-12)
@@ -355,17 +353,9 @@ print(np.abs(msl.S[1, 0]))     # |S21| across the band
   <figcaption>Microstrip line of the drawing above, one mesh. (a) |S21| and |S11| referred to 50 Ω. The line is 82 Ω, so it reflects most where its 12 mm are a quarter wave, at 4.0 GHz. Open markers: the two highest frequencies, where <code>msl.reliable</code> is False. (b) Line impedance fitted from the fields at the probe planes over the closed form (Hammerstad and Jensen) for the drawn 1 mm width, 81.6 Ω; every marker is open here, and the same two frequencies are the unreliable ones.</figcaption>
 </figure>
 
-On this board the edge-aware mesh puts the line's last nodes 0.35 cell inside
-its drawn edges, and the z cell is 0.25 mm. Along the line the in-plane cell
-beside each open end is also 0.25 mm, a ratio of 1, where the offset in the
-committed free-sheet vacuum diagnostic (0.345 to 0.354 cell; 0.35 is what
-preflight uses) applies. Across the line the cell beside each side edge is
-0.2125 mm, a ratio of 1.18. For a free sheet in vacuum the measured value at
-that ratio is 0.39 cell (record kept with the project; see [Check the model on
-the grid](/rfx/check/model-on-grid/#accuracy)), so in vacuum the line would be
-1.015 to 1.018 mm wide (the range covers E perpendicular and parallel to the
-edge). The line lies on the substrate's top face, where the offset has not
-been measured.
+This board's mesh comes from `edge_aware_profiles(..., normal_cell=0.25e-3)`,
+the z cell: every edge of the line has two equal cells on each side, and
+preflight predicts the line at its drawn 18.5 mm by 1 mm.
 
 `position` is `(feed plane, trace centre, substrate bottom)`. `direction` may
 be `"+x"`, `"-x"`, `"+y"` or `"-y"`; the substrate normal is always z. `S` is
@@ -384,6 +374,29 @@ S11 and S21 use the measured V and I, referred to each port's declared
 `msl.fit_span_phase`, `msl.fit_amplification` and `msl.beta_railed` when
 judging the fit: refining the mesh at fixed cell counts shortens the physical
 probe span and can worsen the Z0/β fit conditioning rather than improve it.
+
+The line model used to split the waves and shift S to the feed assumes
+a nonmagnetic substrate with a single real permittivity. Its frequency
+correction describes the line geometry. It omits material dispersion.
+Both `compute_msl_s_matrix()` and `compute_mixed_s_matrix()` warn when
+they find `mu_r` different from 1 or active Debye or Lorentz poles
+(including Drude) under the trace from the feed through the first probe.
+Magnitude and phase can both be wrong. Keep this section uniform,
+nonmagnetic and nondispersive. The check covers the width of the trace
+and cannot rule out effects from fringing fields outside it.
+
+The same line model assumes air above the trace. Both calculators warn
+if a cell directly above the trace between the feed and first probe has
+`eps_r` different from 1. This includes a resolved solder mask or dielectric
+cover. The check only inspects the first layer at the upper trace face.
+A layer separated by an air gap can still affect the line. Changing
+`eps_r_sub` cannot specify the cover.
+
+A constant `eps_r_sub` can approximate a nearly flat dielectric response
+over a narrow band. It cannot supply permeability or a frequency-dependent
+material model. With the default `mode="laplace"`, it also changes the
+feed profile. Check the actual in-band response before relying on this
+approximation.
 
 Getting an accurate microstrip result:
 
@@ -429,10 +442,11 @@ behind its source through its reference plane, must hold one homogeneous, isotro
 medium: an empty guide, or a fill that spans it wall to wall, whose cutoff,
 propagation constant and impedance the port then uses. Anything else there
 (a partial or lossy fill, metal, a sheet, a lumped element, a design region)
-is refused; start it beyond the reference plane. With `normalize="flux"` a loss
-before the probe plane, 10 cells inside the port by default, is reported as
-reflection: start a lossy device beyond that plane too, or set `probe_offset`
-equal to `ref_offset`.
+is refused; start it beyond the reference plane, and leave room for evanescent
+fields to decay before that plane. With `normalize="flux"` each port reads power
+and phase at the reference plane, so a loss anywhere beyond it counts as loss.
+`probe_offset` places only the second sample of a single port's through
+measurement.
 
 Compute the matrix with `guide.compute_waveguide_s_matrix(normalize=...)`.
 `waveform="differentiated_gaussian"` is refused on waveguide ports. The port

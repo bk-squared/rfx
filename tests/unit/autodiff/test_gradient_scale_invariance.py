@@ -32,8 +32,8 @@ import rfx.stepping.yee as stepping_yee
 
 
 import rfx.boundaries.cpml
-import rfx.boundaries.upml
 import rfx.core.yee
+import rfx.core.small_loss
 import rfx.stepping.yee
 import rfx.lumped
 import rfx.materials.thin_conductor
@@ -55,7 +55,6 @@ DX = 1e-3
 REL_TOL = 1e-5
 
 SCALES = {"uniform": (0, 90),
-         "upml": (0, 90),
          "walls": (0, 90),
          "nu": (-40, 40),
          "distributed_nu": (-40, 40)}
@@ -64,8 +63,6 @@ def _model(lane, material):
     kw = {"boundary": "cpml"}
     if lane in ("nu", "distributed_nu"):
         kw["dx_profile"] = np.array([1.0, 0.9, 0.8, 0.9, 1.0, 1.0]) * DX
-    if lane == "upml":
-        kw["boundary"] = "upml"
     if lane == "walls":
         kw["boundary"] = BoundarySpec(x=Boundary(lo="pec", hi="cpml"),
                                       y=Boundary(lo="pmc", hi="cpml"), z="cpml")
@@ -139,7 +136,7 @@ def test_issue_1357_fixture_gradient_is_finite():
     _assert_finite_and_scale_invariant(grads, (0, -40))
 
 
-@pytest.mark.parametrize("lane, material", [("uniform", "sigma"), ("upml", "sigma"), ("walls", "sigma"), ("nu", "sigma"), ("distributed_nu", "sigma"), pytest.param("uniform", "debye", marks=pytest.mark.slow), pytest.param("uniform", "lorentz", marks=pytest.mark.slow), pytest.param("uniform", "debye+lorentz", marks=pytest.mark.slow), pytest.param("nu", "debye+lorentz", marks=pytest.mark.slow), pytest.param("distributed_nu", "debye", marks=pytest.mark.slow), pytest.param("distributed_nu", "lorentz", marks=pytest.mark.slow), pytest.param("distributed_nu", "debye+lorentz", marks=pytest.mark.slow)])
+@pytest.mark.parametrize("lane, material", [("uniform", "sigma"), ("walls", "sigma"), ("nu", "sigma"), ("distributed_nu", "sigma"), pytest.param("uniform", "debye", marks=pytest.mark.slow), pytest.param("uniform", "lorentz", marks=pytest.mark.slow), pytest.param("uniform", "debye+lorentz", marks=pytest.mark.slow), pytest.param("nu", "debye+lorentz", marks=pytest.mark.slow), pytest.param("distributed_nu", "debye", marks=pytest.mark.slow), pytest.param("distributed_nu", "lorentz", marks=pytest.mark.slow), pytest.param("distributed_nu", "debye+lorentz", marks=pytest.mark.slow)])
 def test_gradient_is_scale_invariant(lane, material, request):
     kw = {}
     if lane == "distributed_nu":
@@ -231,9 +228,6 @@ def _builder_cases():
     for shape_ in [(3, 12)] * 4 + [(12, 3)] * 4:
         rng.standard_normal(shape_)
     sheet = jnp.full(shape, 4e4, jnp.float32).at[0].set(0.0)
-    upml_grid = Simulation(freq_max=15e9, domain=(3e-3, 3e-3, 3e-3), dx=DX,
-                           boundary="upml", cpml_layers=3)._build_grid()
-    m3 = _materials(rng, upml_grid.shape)
     return {**{name: (lambda e, fn=fn, sigma=sigma: fn(e, sigma), eps, 1e24)
            for name, (fn, eps, sigma) in _dispersion_cases(jnp.float32).items()},
            "e_update_coeffs": (
@@ -249,17 +243,14 @@ def _builder_cases():
                 st, mats, 1.0 / e, 1.0 / e, 1.0 / e, dt, dx, high_wall=(False, False, False)).ez, mats.eps_r, 1e28),
            "sheet_update_coeffs": (
             lambda e: rfx.materials.thin_conductor.sheet_update_coeffs(
-                sheet, mats._replace(eps_r=e), dt), mats.eps_r, 1e24),
+                sheet, e, mats.sigma, dt), mats.eps_r, 1e24),
            "edge_update_denominator": (
 
             lambda e: rfx.lumped.edge_update_denominator(
-                mats._replace(eps_r=e), (2, 3, 3), "ez", dt, grid=SimpleNamespace()), mats.eps_r, 1e30),
-           "init_upml": (
-            lambda e: rfx.boundaries.upml.init_upml(
-                upml_grid, m3._replace(eps_r=e))[:6], m3.eps_r, 1e24)}
+                mats._replace(eps_r=e), (2, 3, 3), "ez", dt, grid=SimpleNamespace()), mats.eps_r, 1e30)}
 
 
-@pytest.mark.parametrize("name", ["e_update_coeffs", "precompute_coeffs", "update_e_aniso", "update_e_aniso_inv", "sheet_update_coeffs", "edge_update_denominator", "init_upml", *DISPERSION_BUILDERS])
+@pytest.mark.parametrize("name", ["e_update_coeffs", "precompute_coeffs", "update_e_aniso", "update_e_aniso_inv", "sheet_update_coeffs", "edge_update_denominator", *DISPERSION_BUILDERS])
 def test_builder_vjp_is_finite_at_any_cotangent_scale(name):
     """The builder's eps VJP at a cotangent past its SI overflow is finite
     and is exactly ``2**100`` times the VJP at ``2**-100`` of it.
@@ -281,7 +272,7 @@ def test_builder_vjp_is_finite_at_any_cotangent_scale(name):
     assert float(np.max(np.abs(g_small * 2.0 ** 100 - g_big))) <= REL_TOL * peak
 
 
-_IMPORTERS = (rfx.core.yee, rfx.stepping.yee, rfx.boundaries.cpml, rfx.boundaries.upml,
+_IMPORTERS = (rfx.core.yee, rfx.core.small_loss, rfx.boundaries.cpml,
               rfx.materials.thin_conductor, rfx.lumped,
               rfx.model.dispersive_poles)
 
@@ -291,7 +282,7 @@ def _si_only(si_fn, eps_r_fn, *args):
 
 
 @pytest.mark.parametrize("lane", [*(pytest.param(lane, marks=pytest.mark.slow)
-      for lane in ("uniform", "upml", "nu", "distributed_nu"))])
+      for lane in ("uniform", "nu", "distributed_nu"))])
 def test_forward_bits_are_the_si_spelling(lane, monkeypatch, request):
     """Shared checks for the supported solver paths.
     No compiled kernel may carry the helper across the SI comparison."""
@@ -377,9 +368,6 @@ def _jvp_cases(dtype):
     sheet = arr(np.where(rng.uniform(size=shape) > 0.5, 4e4, 0.0))
     sheet_sigma = arr(np.where(rng.uniform(size=shape) > 0.5,
                                rng.uniform(10.0, 40.0, shape), 0.0))
-    upml_grid = Simulation(freq_max=15e9, domain=(3e-3, 3e-3, 3e-3), dx=DX,
-                           boundary="upml", cpml_layers=3)._build_grid()
-    mu = mats(upml_grid.shape)
     cpml_grid = Simulation(freq_max=15e9, domain=(4e-3, 4e-3, 4e-3), dx=DX,
                            cpml_layers=3)._build_grid()
     mc, stc = mats(cpml_grid.shape), fields(cpml_grid.shape)
@@ -412,15 +400,12 @@ def _jvp_cases(dtype):
             mc.eps_r, mc.sigma),
            "sheet_update_coeffs": (
             lambda e, s: rfx.materials.thin_conductor.sheet_update_coeffs(
-                sheet, m._replace(eps_r=e, sigma=s), dt), m.eps_r, sheet_sigma),
+                sheet, e, s, dt), m.eps_r, sheet_sigma),
            "edge_update_denominator": (
 
             lambda e, s: rfx.lumped.edge_update_denominator(
                 m._replace(eps_r=e, sigma=s), (2, 3, 3), "ez", dt, grid=SimpleNamespace()),
-            m.eps_r, m.sigma),
-           "init_upml": (
-            lambda e, s: rfx.boundaries.upml.init_upml(
-                upml_grid, mu._replace(eps_r=e, sigma=s))[:6], mu.eps_r, mu.sigma)}
+            m.eps_r, m.sigma)}
 
 
 def _jvp(name, dtype):
@@ -460,7 +445,7 @@ def si_float64_jvp(monkeypatch):
     return run
 
 
-@pytest.mark.parametrize("name", ["e_update_coeffs", "precompute_coeffs", "update_e_aniso", "update_e_aniso_inv", "apply_cpml_e", "apply_cpml_e[inv_eps_r_update]", "sheet_update_coeffs", "edge_update_denominator", "init_upml", *DISPERSION_BUILDERS])
+@pytest.mark.parametrize("name", ["e_update_coeffs", "precompute_coeffs", "update_e_aniso", "update_e_aniso_inv", "apply_cpml_e", "apply_cpml_e[inv_eps_r_update]", "sheet_update_coeffs", "edge_update_denominator", *DISPERSION_BUILDERS])
 def test_builder_tangent_is_the_si_derivative(name, si_float64_jvp):
     """float32 JVP (eps_r spelling) == float64 JVP of the SI spelling, to
     9 float32 ULP of each output's tangent peak."""

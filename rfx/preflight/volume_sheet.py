@@ -3,6 +3,7 @@
 import numpy as np
 
 from rfx._internal._grid_metric import node_tie_tol
+from rfx.geometry.composite import entry_labels
 from rfx.geometry.coverage import box_axis_volume
 from rfx.geometry.csg import Box
 from rfx.preflight._common import PreflightWarning
@@ -11,8 +12,8 @@ from rfx.preflight._subjects import finding_subjects
 
 def warn_volume_sheet_edge_mismatch(warnings, ctx, sheets):
     """Warn on equal drawn spans whose realized node spans differ."""
-    volumes = [(f"geometry[{i}] ({entry.material_name})", entry)
-               for i, entry in enumerate(ctx.sim._geometry)
+    volumes = [(f"{label} ({entry.material_name})", entry)
+               for label, entry in zip(entry_labels(ctx.sim), ctx.sim._geometry)
                if isinstance(entry.shape, Box) and
                all(h > l for l, h in zip(entry.shape.corner_lo, entry.shape.corner_hi))]
     for sheet in sheets:
@@ -31,10 +32,15 @@ def warn_volume_sheet_edge_mismatch(warnings, ctx, sheets):
                    for a in tangents):
                 continue
             for position, axis in enumerate(tangents):
-                nodes = np.asarray(ctx.nodes[axis])
-                if ('xyz'[axis] in getattr(ctx.grid, 'periodic_axes', '')
-                        and len(nodes) == ctx.grid.shape[axis]):
-                    nodes = np.append(nodes, float(ctx.grid.domain[axis]))
+                nodes, images = np.asarray(ctx.nodes[axis]), 1
+                if 'xyz'[axis] in getattr(ctx.grid, 'periodic_axes', ''):
+                    period = float(ctx.grid.domain[axis])
+                    line = nodes[:ctx.grid.shape[axis]]
+                    first = int(np.floor(max(sheet.lo[axis], -period) / period))
+                    images = int(np.ceil(min(sheet.hi[axis], 2 * period) / period)) - first
+                    images = max(images, 1)
+                    nodes = np.append(np.concatenate([line + (first + m) * period for m in range(images)]),
+                                      line[0] + (first + images) * period)
                 widths = np.diff(nodes)
                 if not len(widths):
                     continue
@@ -47,6 +53,10 @@ def warn_volume_sheet_edge_mismatch(warnings, ctx, sheets):
                     volume.corner_hi[axis], widths))
                 edges = np.asarray(sheet.sheet.edge_u if position == 0 else sheet.sheet.edge_v).any(
                     axis=1 if position == 0 else 0)
+                if 'xyz'[axis] in getattr(ctx.grid, 'periodic_axes', ''):
+                    middle = (nodes[:-1] + nodes[1:]) / 2
+                    edges = np.resize(edges, ctx.grid.shape[axis] * images) & (
+                        middle > sheet.lo[axis] - widths / 2) & (middle < sheet.hi[axis] + widths / 2)
                 indices = np.flatnonzero(edges)
                 if not len(cells) or not len(indices):
                     continue

@@ -179,7 +179,7 @@ def test_z_lo_pec_other_faces_cpml_admits_cpml_source(path):
 
 
 @pytest.mark.parametrize('mode,component', [
-    ('2d_tmz', c) for c in ('ez', 'ex', 'ey', 'hx', 'hy')
+    ('2d_tmz', c) for c in ('ez', 'hx', 'hy')
 ] + [('2d_tez', c) for c in ('ex', 'ey', 'hz')])
 @pytest.mark.parametrize('boundary', ('pec', 'cpml'))
 def test_invariant_axis_sources_admitted(mode, component, boundary):

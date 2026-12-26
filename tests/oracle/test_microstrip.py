@@ -128,7 +128,7 @@ class TestSubstratePresets:
 
     def test_ro4350b_eps_r(self):
         from rfx import MATERIAL_LIBRARY
-        assert MATERIAL_LIBRARY["rogers4350b"]["eps_r"] == pytest.approx(3.48, abs=0.02)
+        assert MATERIAL_LIBRARY["rogers4350b"]["eps_r"] == pytest.approx(3.66, abs=0.02)
         assert MATERIAL_LIBRARY["rogers4350b"]["sigma"] > 0.0
 
     def test_rt_duroid_5880_eps_r(self):
@@ -139,9 +139,21 @@ class TestSubstratePresets:
     def test_presets_resolvable_via_real_api(self):
         from rfx import Simulation
         sim = Simulation(freq_max=10e9, domain=(0.01, 0.01, 0.01))
-        for name, expected in (("rogers4350b", 3.48), ("rt_duroid_5880", 2.20)):
+        for name, expected in (("rogers4350b", 3.66), ("rt_duroid_5880", 2.20)):
             spec = sim._resolve_material(name)
             assert spec.eps_r == pytest.approx(expected, abs=0.02)
+
+    @pytest.mark.parametrize("name, design_dk, loss_tangent", [
+        ("rogers4003c", 3.55, 0.0027),
+        ("rogers4350b", 3.66, 0.0037),
+        ("rt_duroid_5880", 2.20, 0.0009),
+    ])
+    def test_laminates_match_the_data_sheet_at_10_ghz(self, name, design_dk, loss_tangent):
+        from rfx import Simulation
+        spec = Simulation(freq_max=10e9, domain=(0.01, 0.01, 0.01))._resolve_material(name)
+        omega_eps0 = 2 * math.pi * 10e9 * 8.8541878128e-12
+        assert spec.eps_r == pytest.approx(design_dk, rel=1e-6)
+        assert spec.sigma / (omega_eps0 * spec.eps_r) == pytest.approx(loss_tangent, rel=1e-6)
 
     def test_pcb_aliases_resolve(self):
         from rfx.pcb import resolve_pcb_material

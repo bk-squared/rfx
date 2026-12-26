@@ -148,18 +148,47 @@ class _MMASubproblemResult:
     caps_hit: int
 
 
+def _mma_box_minimum(low, upp, alpha, beta, p, q, a0, x, gradient):
+    """Minimize each reciprocal pair without a barrier on the move bounds.
+
+    At the root, sqrt(p)/(upp - y) = sqrt(q)/(y - low). Solve for y - x
+    using the gradient at x, a**2 - b**2, to retain small and zero slopes.
+    """
+    left, right = x - low, upp - x
+    a, b = np.sqrt(p) / right, np.sqrt(q) / left
+    step = -(gradient / (a + b)) / (a / left + b / right)
+    point = np.clip(x + step, alpha, beta)
+    slope = p / (upp - point)**2 - q / (point - low)**2
+    return _MMASubproblemResult(
+        x=point, y=np.empty(0), z=0., lam=np.empty(0),
+        xi=np.where(point == alpha, np.maximum(slope, 0.), 0.),
+        eta=np.where(point == beta, np.maximum(-slope, 0.), 0.),
+        mu=np.empty(0), zeta=a0, s=np.empty(0), epsilon=0., newton_steps=0, caps_hit=0,
+    )
+
+
 def _mma_subproblem(low, upp, alpha, beta, p, q, r, a0, a, c, d,
-                    *, max_halvings=50, max_newton=500, outer_iteration=None):
+                    *, max_halvings=50, max_newton=500, outer_iteration=None,
+                    box_linearization=None, barrier_floor=1e-7):
     """Solve (5.1) in host float64; p/q/r include the objective row.
 
     Return primal variables and the dual/slack witness for (5.9). The constant
     r[0] does not affect the solution; b in section 5 is -r[1:].
+
+    A step goes to 0.99 of the distance to the bounds even when the residual
+    grows. After ten steps in a row that do not get below the smallest
+    residual of this barrier level, the iteration returns to that point and
+    halves the step until the residual falls.
     """
     low, upp, alpha, beta, p, q, r, a, c, d = (
         np.asarray(v, dtype=np.float64)
         for v in (low, upp, alpha, beta, p, q, r, a, c, d)
     )
     n, m = low.size, a.size
+    if m == 0 and box_linearization is not None:
+        return _mma_box_minimum(low, upp, alpha, beta, p[0], q[0], a0, *box_linearization)
+    if not 0 < barrier_floor <= 1:
+        raise ValueError("MMA barrier floor must be in (0, 1]")
     x = (alpha + beta) / 2
     w = (x, np.ones(m), np.ones(1), np.ones(m),
          np.maximum(1, 1 / (x - alpha)), np.maximum(1, 1 / (beta - x)),
@@ -187,15 +216,20 @@ def _mma_subproblem(low, upp, alpha, beta, p, q, r, a0, a, c, d,
                                zeta * z - eps, lam * s - eps))
         return res, data
 
-    steps, caps = 0, 0
+    def size(res):
+        return np.einsum('i,i->', res, res)
+
+    steps, caps, tries = 0, 0, 10
     eps = 1.0
     res, data = residual(w, eps)
+    best, since = (w, res, data), 0
     while True:
         if np.max(np.abs(res)) < 0.9 * eps:
-            if eps <= 1e-7:
+            if eps <= barrier_floor:
                 break
-            eps = max(1e-7, 0.1 * eps)
+            eps = max(barrier_floor, 0.1 * eps)
             res, data = residual(w, eps, data)
+            best, since = (w, res, data), 0
             continue
         if steps >= max_newton:
             caps += 1
@@ -205,6 +239,8 @@ def _mma_subproblem(low, upp, alpha, beta, p, q, r, a0, a, c, d,
                 MMASubproblemCapWarning, stacklevel=2,
             )
             break
+        if since == tries:
+            w, res, data = best
         x, y, z, lam, xi, eta, mu, zeta, s = w
         invu, invl, pl, ql, psi, g = data
         G = p[1:] * invu**2 - q[1:] * invl**2
@@ -249,13 +285,18 @@ def _mma_subproblem(low, upp, alpha, beta, p, q, r, a0, a, c, d,
         for v, dv in zip(w[1:], dw[1:]):
             rate = max(rate, float(np.max(-dv / v, initial=0)))
         t = min(1.0, 0.99 / rate) if rate > 0 else 1.0
-        norm2 = np.einsum('i,i->', res, res)
+        smallest = size(best[1])
         accepted = False
         for halvings in range(max_halvings + 1):
             trial = tuple(v + t * dv for v, dv in zip(w, dw))
             trial_res, trial_data = residual(trial, eps)
-            if np.einsum('i,i->', trial_res, trial_res) < norm2:
+            trial_size = size(trial_res)
+            accepted = trial_size < smallest
+            if accepted or (since < tries and np.isfinite(trial_size)):
                 w, res, data = trial, trial_res, trial_data
+                since = 0 if accepted else since + 1
+                if accepted:
+                    best = trial, trial_res, trial_data
                 accepted = True
                 break
             if halvings < max_halvings:
@@ -305,6 +346,7 @@ class _MMA(_Optimizer[_MMAState]):
     raa0: float = 1e-5
     max_halvings: int = 50
     max_newton: int = 500
+    barrier_floor: float = 1e-7
     native_box = True
 
     def __post_init__(self: _MMA | _GCMMA):
@@ -383,7 +425,8 @@ class _MMA(_Optimizer[_MMAState]):
         result = _mma_subproblem(low, upp, alpha, beta, p, q, r,
                                  self.a0, self.a, self.c, self.d,
                                  max_halvings=self.max_halvings, max_newton=self.max_newton,
-                                 outer_iteration=k)
+                                 outer_iteration=k, barrier_floor=self.barrier_floor,
+                                 box_linearization=(x, derivatives[0]) if self.m == 0 else None)
         point = self._design_point(result.x, request.x.dtype, request.x.shape, state.xmin, state.xmax)
         return _MMAState(point, state.xmin, state.xmax, x.copy(), state.xold1,
                          low, upp, k, result.y, result.z, result.newton_steps,
@@ -500,6 +543,16 @@ class _GCMMA(_Optimizer[_GCMMAState]):
     def _update_rho(rho, delta):
         return np.where(delta > 0, np.minimum(1.1 * (rho + delta), 10 * rho), rho)
 
+    def _approximation(self, state, point):
+        """Evaluate the box model as a change from f(x) to retain tiny costs."""
+        if self.m:
+            return state.r + np.sum(state.p / (state.upp - point) + state.q / (point - state.low), axis=1)
+        x = np.asarray(state.x, dtype=np.float64).ravel()
+        step = point - x
+        curvature = (state.p[0] / (state.upp - x)**2 / (state.upp - point)
+                     + state.q[0] / (x - state.low)**2 / (point - state.low))
+        return state.values + np.sum(step * (state.gradient[0] + step * curvature))
+
     def _accept(self, state, point, approximation, values, *, stall=False, cap=False):
         record = _GCMMAOuter(
             state.k, np.asarray(state.x, dtype=np.float64).ravel().copy(),
@@ -521,7 +574,8 @@ class _GCMMA(_Optimizer[_GCMMAState]):
         result = _mma_subproblem(state.low, state.upp, state.alpha, state.beta, p, q, r,
                                  self.a0, self.a, self.c, self.d,
                                  max_halvings=self.max_halvings, max_newton=self.max_newton,
-                                 outer_iteration=state.k)
+                                 outer_iteration=state.k,
+                                 box_linearization=(x, state.gradient[0]) if self.m == 0 else None)
         point = self._design_point(result.x, state.x.dtype, state.x.shape, state.xmin, state.xmax)
         state = replace(state, p=p, q=q, r=r, y=result.y, z=result.z,
                         newton_steps_last=result.newton_steps, caps_hit=state.caps_hit + result.caps_hit)
@@ -534,7 +588,7 @@ class _GCMMA(_Optimizer[_GCMMAState]):
             point = np.asarray(request.x, dtype=np.float64).ravel()
             values = np.concatenate((np.asarray(value, dtype=np.float64).reshape(1),
                                      np.empty(0) if cons_values is None else np.asarray(cons_values, dtype=np.float64)))
-            approximation = state.r + np.sum(state.p / (state.upp - point) + state.q / (point - state.low), axis=1)
+            approximation = self._approximation(state, point)
             state = replace(state, inner_count=state.inner_count + 1)
             zero = (state.values == 0) & np.all(state.gradient == 0, axis=1) & (values <= 0)
             if np.all(zero | (approximation + state.tol >= values)):

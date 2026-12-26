@@ -759,7 +759,8 @@
       "kind": "function",
       "params": [
         "s_measured",
-        "s_thru"
+        "s_thru",
+        "s_launch"
       ]
     },
     "density_to_eps": {
@@ -1189,7 +1190,8 @@
         "staggered_area",
         "node_coords",
         "periodic_axes",
-        "normal_h_weights"
+        "normal_h_weights",
+        "image"
       ]
     },
     "init_multimode_waveguide_port": {
@@ -1209,7 +1211,6 @@
         "waveform",
         "mode_profile",
         "grid",
-        "h_offset",
         "field_dtype"
       ]
     },
@@ -1229,7 +1230,6 @@
         "waveform",
         "mode_profile",
         "grid",
-        "h_offset",
         "field_dtype",
         "medium"
       ]
@@ -1395,7 +1395,8 @@
         "periodic_axes",
         "domain",
         "boundary_depths",
-        "snap"
+        "snap",
+        "wrapped_axes"
       ]
     },
     "make_ntff_box": {
@@ -1836,7 +1837,8 @@
         "dx_factors",
         "n_steps",
         "until_decay",
-        "run_kwargs"
+        "run_kwargs",
+        "resonance_band"
       ]
     },
     "radiation_pattern": {
@@ -1912,6 +1914,8 @@
         "diagonal_frame",
         "reference_plane_offsets_m",
         "propagation_constants",
+        "drive_source_voltages",
+        "dt_s",
         "source"
       ]
     },
@@ -1949,6 +1953,7 @@
         "checkpoint",
         "gradient",
         "checkpoint_segments",
+        "checkpoint_every",
         "aniso_eps",
         "aniso_inv_eps",
         "aniso_inv_eps_smooth",
@@ -2187,7 +2192,8 @@
         "driven_port_indices",
         "production_smatrix",
         "reference_plane_offsets_m",
-        "propagation_constants"
+        "propagation_constants",
+        "drive_source_voltages"
       ]
     },
     "save_screenshot": {
@@ -2343,7 +2349,8 @@
       "kind": "function",
       "params": [
         "freq",
-        "z_target"
+        "z_target",
+        "z0"
       ]
     },
     "topology_optimize": {

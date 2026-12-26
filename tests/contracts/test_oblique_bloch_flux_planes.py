@@ -136,13 +136,18 @@ def test_the_upper_periodic_face_is_one_period_on(entry):
         sim.add_tfsf_source(f0=F0, bandwidth=BANDWIDTH, polarization="ez", angle_deg=ANGLE)
         for n, y in enumerate(coordinates):
             sim.add_dft_plane_probe(axis="y", coordinate=y, component="ez", freqs=freqs, name=f"p{n}")
+            sim.add_flux_monitor(axis="y", coordinate=y, freqs=freqs, name=f"f{n}")
             sim.add_probe((28e-3, y, 1e-3), "ez")
         out = getattr(sim, entry)(n_steps=900, skip_preflight=True)
         planes_ = [np.asarray(out.dft_planes[f"p{n}"].accumulator) for n in range(len(coordinates))]
-        return planes_, np.asarray(out.time_series)
+        fluxes = [[np.asarray(field) for field in out.flux_monitors[f"f{n}"][:4]] for n in range(len(coordinates))]
+        return planes_, np.asarray(out.time_series), fluxes
 
-    (lower, upper, near), probes = record(1, (0., period, period - .3 * dx))
-    (start, inner), inner_probes = record(2, (0., period))
+    (lower, upper, near), probes, fluxes = record(1, (0., period, period - .3 * dx))
+    (start, inner), inner_probes, inner_fluxes = record(2, (0., period))
+    for flux in fluxes[1:]:
+        for field, reference in zip(flux, inner_fluxes[1]):
+            np.testing.assert_allclose(field, reference, atol=1e-4 * np.abs(reference).max() + 1e-30, rtol=0.)
     peak = np.abs(inner).max()
     np.testing.assert_allclose(lower, start, atol=1e-4 * peak, rtol=0.)
     for plane in (upper, near):

@@ -31,6 +31,12 @@ class SourceSpec(NamedTuple):
     waveform: jnp.ndarray
 
 
+class FieldSourceSpec(SourceSpec):
+    """A source declared as a field on its own edge (``amplitude_kind='field'``), not as a current."""
+
+    __slots__ = ()
+
+
 class MagneticSourceSpec(NamedTuple):
     """Precomputed H-component current source (Schelkunoff M/J magnetic).
 
@@ -78,11 +84,10 @@ class WirePortSParamSpec(NamedTuple):
         the whole-port gap-voltage accumulator
         V_port = sum over live cells of -E_c*dx.  Empty tuple = degenerate
         fallback to the single midpoint cell (constructors without live-cell metadata).
-    excite: whether this port is genuinely driven in THIS pass.  The
-        whole-port driven-diagonal formula
-        S_kk = (V_port - Z0*I)/(V_port + Z0*I) applies ONLY when True;
-        a passive port's diagonal keeps the legacy per-cell convention
-        (a load-independent port-cell diagnostic, not S_jj).
+    excite: whether this port is genuinely driven in THIS pass.
+    source: the driven port's open-circuit source voltage at each step of the
+        record; None for an undriven port. S is formed from it and V_port
+        (rfx.measurement.port_waves).
     """
     mid_i: int
     mid_j: int
@@ -92,6 +97,7 @@ class WirePortSParamSpec(NamedTuple):
     impedance: float
     live_cells: tuple = ()
     excite: bool = True
+    source: object = None
 
 
 class LumpedPortSParamSpec(NamedTuple):
@@ -112,12 +118,11 @@ class LumpedPortSParamSpec(NamedTuple):
     impedance : float
         Port reference impedance Z0 (ohms).
     excite : bool
-        Whether this port is genuinely driven in THIS pass.  A driven port
-        reads its diagonal from the terminal V/I pair
-        (:func:`rfx.probes.probes.driven_port_reflection`); a passive one
-        keeps the load-independent port-branch reading
-        (:func:`rfx.probes.probes.extract_lumped_s11`).  Mirrors
-        :class:`WireSParamSpec.excite`.
+        Whether this port is genuinely driven in THIS pass.
+    source : array or None
+        The driven port's open-circuit source voltage at each step of the
+        record; None for an undriven port. S is formed from it and V
+        (rfx.measurement.port_waves).
 
     Notes
     -----
@@ -133,6 +138,7 @@ class LumpedPortSParamSpec(NamedTuple):
     freqs: jnp.ndarray
     impedance: float
     excite: bool = True
+    source: object = None
 
 
 class DesignBoxSpec(NamedTuple):
@@ -142,8 +148,8 @@ class DesignBoxSpec(NamedTuple):
     differentiated. Handing it here instead of writing it into
     ``materials.eps_r`` keeps the grid-wide update coefficients constant, so
     reverse-mode AD stores box-shaped arrays per timestep instead of
-    grid-shaped ones. The physics is unchanged — ``update_e_box`` recomputes
-    exactly what ``update_e`` would have computed at those cells.
+    grid-shaped ones. The internal box update recomputes the canonical
+    working-precision small-loss recurrence at those cells.
 
     bounds : (i0, i1, j0, j1, k0, k1)
         Half-open cell index bounds of the box, resolved from the declared
@@ -158,7 +164,7 @@ class DesignBoxSpec(NamedTuple):
         A single array is the one conductivity every E component in the box
         sees, exactly as ``materials.sigma`` is read by ``update_e``. A
         3-tuple ``(sigma_x, sigma_y, sigma_z)`` of box-shaped arrays gives
-        each component its OWN conductivity, and therefore its own Ca/Cb.
+        each component its OWN conductivity and electric coefficients.
         What needs it: a conducting SHEET has current only along its two
         in-plane edges, so a design variable per in-plane edge must not
         also load the edge through the sheet. ``(s, s, s)`` reproduces the
@@ -384,7 +390,6 @@ class _StepContext:
     stencil_order: int
 
     use_fast_he: bool
-    use_upml: bool
     use_cpml: bool
     use_tfsf: bool
     use_debye: bool
@@ -415,7 +420,6 @@ class _StepContext:
     cpml_spacings: Any = None
     x_face_frame: Any = None
     cpml_axes: str = ""
-    upml_coeffs: Any = None
     tfsf_cfg: Any = None
     tfsf_is_2d: bool = False
     bloch: Any = None
@@ -424,6 +428,9 @@ class _StepContext:
     pec_edge_masks: Any = None
     pec_static_edge_masks: Any = None
     kerr_chi3: Any = None
+    kerr_strength: Any = None
+    kerr_scale: Any = None
+    kerr_falling: Any = None
     ntff: Any = None
     use_current_moments: bool = False
     current_moments: Any = None
@@ -458,8 +465,6 @@ class _StepContext:
 
     apply_cpml_h: Callable | None = None
     apply_cpml_e: Callable | None = None
-    apply_upml_h: Callable | None = None
-    apply_upml_e: Callable | None = None
     apply_tfsf_h: Callable | None = None
     apply_tfsf_e: Callable | None = None
     update_tfsf_1d_h: Callable | None = None
@@ -469,7 +474,6 @@ class _StepContext:
     init_ntff_data: Callable | None = None
     accumulate_ntff: Callable | None = None
     accumulate_current_moments: Callable | None = None
-    apply_kerr_ade: Callable | None = None
     update_rlc_elements: Callable | None = None
 
     pad_plan: Any = None

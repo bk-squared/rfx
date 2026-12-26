@@ -11,7 +11,7 @@ PERSISTED = frozenset((
     "wire_sparams", "_graded_sparam_comp", "ntff",
 ))
 REFUSED = frozenset((
-    "upml", "current_moments", "waveguide_port_accs",
+    "current_moments", "waveguide_port_accs",
     "tfsf", "rlc_states", "wire_refplane_accs", "_wire_refplane_comp",
     "coax_sparam_accs", "_coax_sparam_comp", "coax_time_records", "adjoint_settling",
 ))

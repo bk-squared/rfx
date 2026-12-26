@@ -13,7 +13,6 @@ from rfx.measurement import port_s_from_record
 from tests.contracts.run_forward_census import (
     BUILDERS, SOURCE, base_scene, build_p_waveguide,
 )
-from tests.contracts.test_graded_port_reference import constant_scene
 from tests.unit.nonuniform.test_nu_wire_port_lane_parity import (
     FREQS, PORT_Y, PORT_Z, _build,
 )
@@ -38,11 +37,11 @@ def _before_step(*args, **kwargs):
 
 
 def test_low_level_all_passive_record_refuses():
-    spec = SimpleNamespace(impedance=50., excite=False)
+    spec = SimpleNamespace(impedance=50., excite=False, source=None)
     for wire in (False, True):
         channels = [(jnp.ones(3, dtype=jnp.complex64),) * (5 if wire else 3)]
         with pytest.raises(ValueError, match=REFUSAL):
-            port_s_from_record(channels, [spec], wire_mode=wire)
+            port_s_from_record(channels, [spec], wire_mode=wire, dt=1e-12)
 
 
 def test_plain_source_refused_before_stepping(monkeypatch):
@@ -255,17 +254,3 @@ def test_driven_and_passive_output_matches_main(mesh):
     scale = np.max(np.abs(expected))
     np.testing.assert_allclose(actual[:, 0], expected.reshape(actual[:, 0].shape),
                                rtol=0, atol=1e-5 * scale)
-
-
-def test_mixed_uniform_record_selects_the_driven_family():
-    sim = constant_scene(False, "wire")
-    sim.add_port((6/1024, 3/1024, 2/1024), "ez", impedance=75., excite=False)
-    result = sim.forward(n_steps=32, skip_preflight=True, port_s11_freqs=BINS)
-    assert result.s_params.shape == (1, 1, 3)
-    assert result.lumped_port_sparams and result.wire_port_sparams
-    assert result.sparam_read_ids.ids == ("port:0:mode:0",)
-    (meta, accs), = result.wire_port_sparams
-    v_port, i = np.asarray(accs[3]), np.asarray(accs[1])
-    expected = (v_port - meta.impedance * i) / (v_port + meta.impedance * i)
-    np.testing.assert_allclose(np.asarray(result.s_params)[0, 0], expected, rtol=1e-5)
-    assert np.all(np.abs(expected) > 0.9)

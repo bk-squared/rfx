@@ -33,7 +33,8 @@ from dataclasses import dataclass
 import jax
 import jax.numpy as jnp
 
-from rfx.measurement.msl_waves import _lstsq_alpha_gamma, _msl_fit_conditioning
+from rfx.core.scale import Scaled, over_power_of_two, times_power_of_two, wave_ratio
+from rfx.measurement.msl_waves import _lstsq_alpha_gamma, _msl_fit_conditioning, two_waves_seen
 from rfx.measurement.phasors import exp_j
 
 
@@ -490,8 +491,7 @@ def _estimate_beta(
     k_raw = jnp.argmin(resids)
     k = jnp.clip(k_raw, 1, _BETA_SCAN_NODES - 2)
     b_lo, b_mid, _ = grid[k - 1], grid[k], grid[k + 1]
-    r_lo, r_mid, r_hi = (resids[k - 1] ** 2, resids[k] ** 2,
-                         resids[k + 1] ** 2)
+    r_lo, r_mid, r_hi = resids[k - 1], resids[k], resids[k + 1]
     denom = (r_lo - 2.0 * r_mid + r_hi)
     num = 0.5 * (r_lo - r_hi)
     ok = jnp.abs(denom) > 1e-20
@@ -509,6 +509,27 @@ def _estimate_beta(
         | (beta_r >= grid[-1] - half)
     )
     return beta, railed
+
+
+def _indistinguishable_samples(v, x, beta=None):
+    """Planes a whole number of half waves apart repeat the first sample up to sign.
+
+    Even planes are judged for any wave number, uneven ones for the ``beta`` that was fitted.
+    """
+    tolerance = 2 * jnp.finfo(v.dtype).eps * jnp.max(jnp.abs(v))
+    round_off = 4 * jnp.finfo(x.dtype).eps * jnp.max(jnp.abs(x))
+    span = x - x[0]
+
+    def repeats(halves, half_wave):
+        return (jnp.all(jnp.abs(span - halves * half_wave) <= round_off)
+                & jnp.all(jnp.abs(v - jnp.where(halves % 2 == 1, -v[0], v[0])) <= tolerance))
+
+    if beta is not None:
+        halves = jnp.round(jnp.real(beta) * span / jnp.pi)
+        return repeats(halves, jnp.sum(halves * span) / jnp.maximum(jnp.sum(halves**2), 1))
+    n = jnp.arange(x.size)
+    step = span[-1] / (x.size - 1)
+    return repeats(n, step) | repeats(2 * n, step / 2)
 
 
 def extract_msl_nprobe(
@@ -546,19 +567,20 @@ def extract_msl_nprobe(
     Returns
     -------
     dict with keys
-        ``s11``   : (n_freqs,) complex — γ/α at the probe-0 reference plane.
-        ``z0``    : (n_freqs,) complex — (α − γ)/I1.
+        ``s11``   : (n_freqs,) complex — γ/α at the probe-0 reference plane. NaN, like ``z0``,
+                     ``alpha`` and ``gamma``, where the probes stand a whole number of half
+                     waves apart: their voltages then hold no split into two directions.
+        ``z0``    : (n_freqs,) complex — (α − γ)/I1; NaN where no current was measured.
         ``alpha`` : (n_freqs,) complex — forward wave amplitude at x=0.
         ``gamma`` : (n_freqs,) complex — backward wave amplitude at x=0.
         ``beta``  : (n_freqs,) complex — fitted propagation constant.
         ``q``     : (n_freqs,) complex — ``exp(-jβΔ)`` for the honesty
                      guard, Δ = x[1] − x[0].  ``|q| < 1`` when healthy.
         ``residual`` : (n_freqs,) real — per-frequency L2 fit residual.
-        ``beta_railed`` : (n_freqs,) bool — True where the β scan failed
-                     to bracket its optimum (raw argmin at a window-edge
-                     node, or refined β within half a grid step of a
-                     window limit).  The returned ``beta``/``z0`` at such
-                     a bin are the scan-window limit, NOT a measurement; do not quote them.
+        ``beta_railed`` : (n_freqs,) bool — True where the waves cannot be split
+                     or the β scan failed to bracket its optimum (raw argmin at
+                     an edge or refined β within half a grid step of a limit).
+                     Do not quote ``beta`` or ``z0`` at such a bin.
         ``fit_span_phase`` : (n_freqs,) real — the line's phase across the
                      probes at that bin, the quantity the known-limitations
                      entry conditions on. Detached from AD.
@@ -578,28 +600,51 @@ def extract_msl_nprobe(
     its first entry sits at the origin; ``α``/``γ``/``S11`` are therefore
     referenced to probe 0 — identical to the 3-probe extractor's
     convention.
+
+    Zero voltage on uniform planes with nonzero current can be a standing-wave
+    node at every probe. A frequency with no voltage or current has amplitudes 0, ``s11`` and
+    ``z0`` NaN and ``beta_railed`` True, and gives no other frequency a derivative.
     """
-    eps = 1e-30
-    v = jnp.asarray(v, dtype=jnp.complex64)
+    v = jnp.asarray(v)
     if v.ndim == 1:
         v = v[None, :]
-    x = jnp.asarray(x, dtype=jnp.float32)
-    x = x - x[0]
-    i1 = jnp.asarray(i1, dtype=jnp.complex64)
+    (v,), volts = over_power_of_two(v, axis=1)
+    v = v.astype(jnp.complex64)
+    positions = jnp.asarray(x, dtype=jnp.float32)
+    x = positions - positions[0]
+    (i1,), amperes = over_power_of_two(jnp.asarray(i1), axis=())
+    i1 = i1.astype(jnp.complex64)
     beta0 = jnp.asarray(beta0)
     if beta0.ndim == 0:
         beta0 = jnp.broadcast_to(beta0, (v.shape[0],))
 
-    def _per_freq(v_row, b0):
+    def _per_freq(v_row, b0, current):
+        finite = jnp.isfinite(v_row).all()
+        recorded = finite & (v_row != 0).any()
+        ambiguous = _indistinguishable_samples(v_row, positions)
+        absent = jnp.where(finite & ((current == 0) | ~ambiguous), 0., jnp.nan)
+        guess = jnp.real(b0)
+        wave = exp_j(-jax.lax.stop_gradient(guess) * x, xp=jnp).astype(v_row.dtype)
+        v_row = jnp.where(recorded, v_row, wave)
         beta, railed = _estimate_beta(v_row, x, b0)
-        alpha, gamma, residual = _lstsq_alpha_gamma(v_row, x, beta)
-        return alpha, gamma, beta, residual, railed
+        alpha, gamma, squared = _lstsq_alpha_gamma(v_row, x, beta)
+        seen = two_waves_seen(x, beta) & ~ambiguous & ~_indistinguishable_samples(v_row, positions, beta)
+        alpha, gamma = (jnp.where(seen, a, jnp.nan) for a in (alpha, gamma))
+        inexact = squared > 0
+        residual = jnp.where(inexact, jnp.sqrt(jnp.where(inexact, squared, 1)), 0)
+        alpha, gamma, residual = (
+            jnp.where(recorded, a, absent.astype(a.dtype)) for a in (alpha, gamma, residual))
+        beta = jnp.where(recorded, beta, (guess * (1 - _BETA_SCAN_FRAC)).astype(beta.dtype))
+        return alpha, gamma, beta, residual, railed | ~recorded | ~seen
 
-    alpha, gamma, beta, residual, beta_railed = jax.vmap(_per_freq)(v, beta0)
+    alpha, gamma, beta, residual, beta_railed = jax.vmap(_per_freq)(
+        v, beta0, jnp.broadcast_to(i1, (v.shape[0],)))
     fit_span_phase, fit_amplification = _msl_fit_conditioning(x, beta, alpha, gamma)
 
-    z0 = (alpha - gamma) / (i1 + eps)
-    s11 = gamma / (alpha + eps)
+    volts = volts[:, 0]
+    z0 = Scaled(alpha - gamma, volts).over(Scaled(i1, amperes))
+    s11 = wave_ratio(gamma, alpha)
+    alpha, gamma, residual = (times_power_of_two(a, volts) for a in (alpha, gamma, residual))
     delta = x[1] - x[0]
     q = exp_j(beta, delta.astype(jnp.complex64), unit=-1j, xp=jnp)
 

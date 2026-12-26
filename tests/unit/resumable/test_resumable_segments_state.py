@@ -585,18 +585,16 @@ def test_supply_refuses_wrong_dispatch(lane, drives, reason):
         package_request(_Dispatch(), "forward", {"drives": drives}, lane, 42)
 
 
-@pytest.mark.parametrize("family", ["upml", "current_moments"])
-def test_untested_carry_and_declaration_refused(family, before_step):
+def test_untested_carry_and_declaration_refused(before_step):
     from rfx import Simulation
 
     sim = Simulation(freq_max=16e9, domain=(24e-3, 22e-3, 20e-3), dx=1e-3,
-                     boundary="upml" if family == "upml" else "cpml", cpml_layers=4)
-    if family == "current_moments":
-        sim.add_current_moment_monitor((4e-3, 4e-3, 5e-3), (16e-3, 12e-3, 7e-3), 2e-3, FREQUENCIES)
-    with pytest.raises(rs.UnsupportedLaneError, match=family):
+                     boundary="cpml", cpml_layers=4)
+    sim.add_current_moment_monitor((4e-3, 4e-3, 5e-3), (16e-3, 12e-3, 7e-3), 2e-3, FREQUENCIES)
+    with pytest.raises(rs.UnsupportedLaneError, match="current_moments"):
         rs.prepare(sim, total_steps=TOTAL_STEPS)
-    with pytest.raises(rs.UnsupportedContinuationLeafError, match=family):
-        split({family: jnp.zeros(())})
+    with pytest.raises(rs.UnsupportedContinuationLeafError, match="current_moments"):
+        split({"current_moments": jnp.zeros(())})
 
 
 @pytest.mark.parametrize("graded,control", [(False, "report_every"), (True, "checkpoint_every")])
@@ -698,7 +696,7 @@ def _changed_source(**changes):
           ("_pec_occupancy_model", "kottke", "pec_occupancy_model"),
           ("_cpml_layers", 7, "cpml_layers"), ("_cpml_kappa_max", 2., "cpml_kappa_max"),
           ("_boundary_spec", BoundarySpec(x="pec", y="cpml", z="pec"), "boundary"),
-          ("_boundary_scalar_spec", ("upml", BoundarySpec.uniform("upml")), "boundary"),
+          ("_boundary_scalar_spec", ("pec", BoundarySpec.uniform("pec")), "boundary"),
           ("_periodic_axes", "x", "periodic_axes"), ("_pec_faces", {"x_lo"}, "PEC faces"),
           ("_dx", None, "automatic mesh"),
           ("_dx_profile", np.full(24, .001), "dx_profile"), ("_dy_profile", np.full(22, .001), "dy_profile"),

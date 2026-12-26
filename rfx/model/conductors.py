@@ -46,6 +46,7 @@ class ConductorWidthAxis:
     hi: float
     comparison: object = None
     free_ends: object = None
+    edge_offsets: object = None
 
 
 def f0_uses_solved_span(spec):
@@ -69,6 +70,7 @@ def _f0_solved_bounds(spec, mask, axis, nodes, sizes, periodic):
     interior cell to the drawn face. A single row carries the entire interval.
     On a periodic axis, keep the two faces in the same image as the drawing.
     """
+    from rfx._internal._axis_frame import circular_run
     from rfx.mesh_edges import SolvedSheetSpan
 
     n = len(sizes)
@@ -87,9 +89,8 @@ def _f0_solved_bounds(spec, mask, axis, nodes, sizes, periodic):
         elif rows.size == n:
             return SolvedSheetSpan(0, n, float(nodes[0]), float(nodes[0]) + period, False, False)
         else:
-            gaps = np.flatnonzero(np.diff(rows) > 1)
-            if gaps.size == 1 and i0 == 0 and i1 == n - 1:
-                i0, i1 = int(rows[gaps[0] + 1]), int(rows[gaps[0]]) + n
+            run = circular_run(rows, n)
+            i0, i1 = int(run[0]), int(run[-1])
     lo, hi = float(nodes[i0]), float(nodes[i1 % n])
     if i1 >= n:
         hi += period
@@ -126,14 +127,17 @@ def conductor_width_axes(root, sim, mask, *, kind, sheet, node_based,
 
     A wire component mask indexes edge starts and its solved span includes the edge end nodes.
     """
+    from rfx._internal._axis_frame import circular_run, line_coordinate
     from rfx.mesh_edges import solved_sheet_span, sheet_continuation_masks
+    from rfx.model.sheet_surroundings import SheetSurroundings
     if sheet is None and f0_spec is not None and f0_uses_solved_span(f0_spec):
         sheet = f0_spec
     from rfx.boundaries.pec import SheetFootprint, SparsePlaneMask
-    union = volume_edges = fed = None
+    union = volume_edges = fed = around = None
     if sheet is not None and bounds is not None and not hasattr(sheet, 'solved_spans'):
         union, volume_edges = sheet_continuation_masks(interior, root.periodic, root.grid.shape)
         fed = port_fed_nodes(sim, root)
+        around = SheetSurroundings.of(root, nodes, sim._domain)
     source = SparsePlaneMask.from_footprint(mask) if isinstance(mask, SheetFootprint) else mask
     if isinstance(source, SparsePlaneMask):
         ranges = source.occupied_ranges()
@@ -146,13 +150,22 @@ def conductor_width_axes(root, sim, mask, *, kind, sheet, node_based,
     for a in range(3):
         periodic = 'xyz'[a] in getattr(root.grid, 'periodic_axes', '')
         i0, i1 = ranges[a]
+        count, period = root.grid.shape[a], float(sim._domain[a]) if periodic else 0.
+        if periodic and kind not in ('sheet', 'wire') and i0 == 0 and i1 == count - 1:
+            covered = source.any(axis=tuple(b for b in range(3) if b != a))
+            run = circular_run(np.flatnonzero(np.asarray(covered)), count)
+            i0, i1 = int(run[0]), int(run[-1])
         cell_range = None if kind in ('sheet', 'wire') or node_based else (i0, i1 + 1)
-        lo = float(nodes[a][i0])
-        hi = float(nodes[a][i1 if cell_range is None else i1 + 1])
+        last = i1 if cell_range is None else i1 + 1
+        lo, hi = float(nodes[a][i0]), float(nodes[a][last]) if last <= count else line_coordinate(
+            nodes[a], last, count, period)
+        if periodic and kind != 'wire' and bounds is not None and bounds[1][a] - bounds[0][a] < period * (1 - 1e-9):
+            image = round((0.5 * float(bounds[0][a] + bounds[1][a]) - 0.5 * (lo + hi)) / period) * period
+            lo, hi = lo + image, hi + image
         if kind == 'wire' and np.any(wire_edges[a]):
             last_edge = int(np.where(wire_edges[a])[a].max())
             hi = float(nodes[a][max(i1, last_edge + 1)])
-        comparison = free_ends = None
+        comparison = free_ends = edge_offsets = None
         span = None
         if sheet is None and f0_spec is not None and a != int(f0_spec.normal_axis):
             span = _f0_solved_bounds(f0_spec, mask, a, nodes[a], sizes[a], periodic)
@@ -160,7 +173,8 @@ def conductor_width_axes(root, sim, mask, *, kind, sheet, node_based,
             span = (sheet.solved_spans[a] if hasattr(sheet, 'solved_spans') else
                     solved_sheet_span(mask, a, nodes[a], float(bounds[0][a]),
                         float(bounds[1][a]), float(sim._domain[a]), union=union,
-                        volume_edges=volume_edges, periodic=periodic, fed=fed, normal_axis=sheet.normal_axis))
+                        volume_edges=volume_edges, periodic=periodic, fed=fed, normal_axis=sheet.normal_axis,
+                        surroundings=around))
         if span is not None:
             lo, hi = span.lo, span.hi
             if f0_spec is not None:
@@ -168,7 +182,8 @@ def conductor_width_axes(root, sim, mask, *, kind, sheet, node_based,
             if bounds is not None and (sheet is not None or f0_spec.rim_rows[a] is not None):
                 comparison = span.comparison_bounds(bounds[0][a], bounds[1][a], sim._domain[a])
                 free_ends = (span.free_lo, span.free_hi)
-        result.append(ConductorWidthAxis(i0, i1, cell_range, lo, hi, comparison, free_ends))
+                edge_offsets = (span.offset_lo, span.offset_hi)
+        result.append(ConductorWidthAxis(i0, i1, cell_range, lo, hi, comparison, free_ends, edge_offsets))
     return tuple(result)
 
 
@@ -357,16 +372,17 @@ def realized_conductors(sim, grid, *, nonuniform=False, assembly=None,
         from rfx.model.pad_fill import check_pad_fill
         check_pad_fill(sim, grid, geometry_masks,
                        record=pad_fill_findings if mode == "audit" else None)
-    periodic = tuple(sim._periodic_flags() if periodic is None else periodic)
+    from rfx.boundaries.tfsf import run_periodic_flags
+    periodic = tuple(run_periodic_flags(sim) if periodic is None else periodic)
     cells = assembly[3]
     edges = None
     if cells is not None or pec_sheets or pec_wires:
         edges = realized_pec_edge_masks(cells, sheets=pec_sheets,
                                        wires=pec_wires, periodic=periodic)
-    labels = tuple(f'{prefix}[{i}]' for collection, prefix in
-                   ((sim._geometry, 'geometry'), (sim._thin_conductors, 'thin_conductor'),
-                    (getattr(sim, '_pinned_sheets', ()), 'pinned_sheet'))
-                   for i, _ in enumerate(collection))
+    from rfx.geometry.composite import entry_labels
+    labels = (*entry_labels(sim), *(f'{prefix}[{i}]' for collection, prefix in
+              ((sim._thin_conductors, 'thin_conductor'), (getattr(sim, '_pinned_sheets', ()), 'pinned_sheet'))
+              for i, _ in enumerate(collection)))
     result = RealizedConductors(
         'nonuniform' if nonuniform else 'uniform', grid, assembly[0], cells,
         edges, tuple(pec_sheets), tuple(sheet_specs), tuple(pec_wires), periodic,
@@ -585,25 +601,27 @@ def _same_grid(a, b):
 def solve_conductors(sim, grid, *, nonuniform=False, preflight=None, n_devices=1, realization_options=None, report_only=False,
                      realization_not_evaluated=None):
     """Assemble once for execution and lend the pre-port object to its checks."""
-    import jax
-    from rfx.model.source_admission import conductor_operator, refuse_dead_soft_sources, refuse_shorted_lumped_rlc
-    with jax.ensure_compile_time_eval():
-        root = realized_conductors(sim, grid, nonuniform=nonuniform, mode="solve", n_devices=n_devices)
-        refuse_dead_soft_sources(sim, root)
-        smoothing, conformal = realization_options or (False, False)
-        refuse_shorted_lumped_rlc(sim, root, operator=conductor_operator(
-            smoothing=smoothing, conformal=conformal))
-    root = replace(root)
-    from rfx.model.realization_table import bind_table
-    bind_table(sim, root, lane=root.lane)
-    from rfx.model.realization_verdict import admit_table
-    object.__setattr__(root.realization_table, "report_only", report_only)
-    object.__setattr__(root.realization_table, "not_evaluated_reason", realization_not_evaluated)
-    if not report_only:
-        admit_table(sim, root, options=realization_options)
-    if preflight is not None:
-        sim._auto_preflight(conductors=root, **preflight)
-    return root
+    from rfx.model.host_assembly import solve_placement, commit_product
+    with solve_placement() as host:
+        import jax
+        from rfx.model.source_admission import conductor_operator, refuse_dead_soft_sources, refuse_shorted_lumped_rlc
+        with jax.ensure_compile_time_eval():
+            root = realized_conductors(sim, grid, nonuniform=nonuniform, mode="solve", n_devices=n_devices)
+            refuse_dead_soft_sources(sim, root)
+            smoothing, conformal = realization_options or (False, False)
+            refuse_shorted_lumped_rlc(sim, root, operator=conductor_operator(
+                smoothing=smoothing, conformal=conformal))
+        root = replace(root)
+        from rfx.model.realization_table import bind_table
+        bind_table(sim, root, lane=root.lane)
+        from rfx.model.realization_verdict import admit_table
+        object.__setattr__(root.realization_table, "report_only", report_only)
+        object.__setattr__(root.realization_table, "not_evaluated_reason", realization_not_evaluated)
+        if not report_only:
+            admit_table(sim, root, options=realization_options)
+        if preflight is not None:
+            sim._auto_preflight(conductors=root, **preflight)
+        return commit_product(root, host)
 
 
 class PreparedSolve:
@@ -632,6 +650,9 @@ class PreparedSolve:
             nonuniform = self.sim._uses_nonuniform_mesh
             grid = (self.sim._build_nonuniform_grid() if nonuniform
                     else self.sim._build_grid())
+            if self.realization_options is not None:
+                from rfx.boundaries.features import solve_wall_grid
+                grid = solve_wall_grid(self.sim, grid, self.realization_options[1])
             self._product = solve_conductors(self.sim, grid, nonuniform=nonuniform, n_devices=n_devices,
                                              realization_options=self.realization_options, report_only=self.report_only)
         return self._product
@@ -764,6 +785,7 @@ def _with_sheet_spans(sim, conductors):
     from rfx.preflight.realization import _CampaignStaticsContext, _EntryRealization, _shape_bounds
     from rfx.realized_geometry import _node_arrays
     from rfx.mesh_edges import sheet_continuation_masks, solved_sheet_span
+    from rfx.model.sheet_surroundings import SheetSurroundings
     from rfx.core.jax_utils import is_tracer
     grid = conductors.grid
     if any(is_tracer(getattr(grid, name, None)) for name in ('dx_arr', 'dy_arr', 'dz')):
@@ -774,13 +796,15 @@ def _with_sheet_spans(sim, conductors):
     ctx = object.__new__(_CampaignStaticsContext)
     ctx.grid, ctx.periodic, ctx._entries = grid, conductors.periodic, []
     owners = {}
-    for collection, prefix in ((sim._geometry, 'geometry'), (sim._thin_conductors, 'thin_conductor')):
-        for i, entry in enumerate(collection):
+    from rfx.geometry.composite import labels_by_id
+    labels = labels_by_id(sim)
+    for collection in (sim._geometry, sim._thin_conductors):
+        for entry in collection:
             product = products.get(id(entry))
             if product is None:
                 continue
             cells, sheet, wire, shape = product
-            label = f'{prefix}[{i}]'
+            label = labels[id(entry)]
             kind = 'volume' if cells is not None else 'sheet' if sheet is not None else 'wire' if wire is not None else 'lossy'
             ctx._entries.append(_EntryRealization(label=label, name=label, shape=entry.shape,
                 kind=kind, cells=cells, sheet=sheet, wire=wire, solved_shape=shape))
@@ -799,6 +823,7 @@ def _with_sheet_spans(sim, conductors):
                           for sheet, mask in zip(pin_specs, pin_masks, strict=True)]
         union = _sheet_edge_masks(report_sheets, grid.shape, ctx.periodic)
     fed = port_fed_nodes(sim, conductors)
+    around = SheetSurroundings.of(conductors, nodes, sim._domain)
     spans = {}
     for entry in interior:
         bounds = _shape_bounds(entry.shape)
@@ -807,7 +832,7 @@ def _with_sheet_spans(sim, conductors):
         spans[entry.label] = tuple(None if a == entry.sheet.normal_axis else solved_sheet_span(
             entry.sheet.footprint, a, nodes[a], float(bounds[0][a]), float(bounds[1][a]),
             float(sim._domain[a]), union=union, volume_edges=volume_edges, fed=fed,
-            normal_axis=entry.sheet.normal_axis,
+            normal_axis=entry.sheet.normal_axis, surroundings=around,
             periodic='xyz'[a] in getattr(grid, 'periodic_axes', '')) for a in range(3))
     if pinned:
         for i, (sheet, footprint) in enumerate(zip(pin_specs, pin_masks, strict=True)):
@@ -826,7 +851,7 @@ def _with_sheet_spans(sim, conductors):
                     footprint, a, nodes[a], float(nodes[a][ranges[a][0]]),
                     float(nodes[a][ranges[a][1]]), float(sim._domain[a]),
                     union=union, volume_edges=volume_edges, fed=fed,
-                    normal_axis=sheet.normal_axis,
+                    normal_axis=sheet.normal_axis, surroundings=around,
                     periodic='xyz'[a] in getattr(grid, 'periodic_axes', '')) for a in range(3))
     replacements = {}
     for sheet in conductors.sheets:
@@ -870,11 +895,11 @@ def preview_port_stages(sim, conductors):
                 if getattr(entry, "mode", "laplace") != "uniform":
                     from rfx.sources.msl_port import compute_msl_mode_profile, msl_cross_section_span, msl_cell
                     span = msl_cross_section_span(grid, port)
-                    centre = msl_cell(entry.direction, span["i_feed"], span["w_centre"],
+                    centre = msl_cell(entry.direction, span["i_feed"], span["w_substrate"],
                                       (span["n_lo"] + span["n_hi"]) // 2)
                     from rfx.model.msl_mesh import msl_fixture_permittivity
                     eps = (entry.eps_r_sub if entry.eps_r_sub is not None else
-                           msl_fixture_permittivity(sim, conductors.materials.eps_r, centre))
+                           msl_fixture_permittivity(sim, conductors.materials.eps_r, centre, entry))
                     support = compute_msl_mode_profile(grid, port, eps)["cell_indices"]
                 conductors = clear_conductor_edges(conductors, _msl_yz_cells(grid, port),
                     component=msl_normal_component(port), entity_id=label, port_kind="microstrip", released_edges=support)

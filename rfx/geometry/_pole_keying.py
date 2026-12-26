@@ -118,3 +118,11 @@ def _spec_from_pole_masks(masks_by_pole: dict):
         return None
     entries = list(masks_by_pole.values())
     return ([p for p, _ in entries], [m for _, m in entries])
+
+
+def spec_without_cells(spec, window):
+    """The ``(poles, masks)`` spec without the poles of the cells in ``window``."""
+    if spec is None:
+        return None
+    entries = {k: (pole, mask.at[window].set(False)) for k, (pole, mask) in enumerate(zip(*spec))}
+    return _spec_from_pole_masks({k: entry for k, entry in entries.items() if bool(entry[1].any())})

@@ -48,7 +48,7 @@ def refuse_bore_materials(sim, root, materials, bore, edge_bore, layout_grid=Non
     """``layout_grid`` holds the host widths the feed is placed on; the bore's cells are the same on it."""
     import jax
     from rfx.core.yee import lumped_components
-    from rfx.core.jax_utils import is_tracer
+    from rfx.core.jax_utils import is_tracer, traced_or_nonzero
     from rfx._internal._grid_metric import field_index
     from rfx.model.design_admission import sheet_edges
     from rfx._traced_check import traced_check
@@ -63,13 +63,13 @@ def refuse_bore_materials(sim, root, materials, bore, edge_bore, layout_grid=Non
         material = sim._resolve_material(entry.material_name)
         if on_traced_mesh and any(is_tracer(getattr(material, name)) for name in ('eps_r', 'sigma', 'mu_r')):
             raise RfxUnsupported(f"add_coaxial_port(): traced material '{entry.material_name}' is unsupported; use concrete material inputs")
-        if (material.debye_poles or material.lorentz_poles or material.chi3) and np.any(_drawn_cells(entry.shape, grid) & bore):
+        if (material.debye_poles or material.lorentz_poles or traced_or_nonzero(material.chi3)) and np.any(_drawn_cells(entry.shape, grid) & bore):
             drude = [not is_tracer(p.omega_0) and float(p.omega_0) == 0.
                      for p in material.lorentz_poles or ()]
             kinds = [(material.debye_poles, 'a Debye pole'),
                      (any(not value for value in drude), 'a Lorentz pole'),
                      (any(drude), 'a Drude pole'),
-                     (material.chi3, 'a Kerr χ³ material (chi3 != 0)')]
+                     (traced_or_nonzero(material.chi3), 'a Kerr χ³ material (chi3 != 0)')]
             words = ', '.join(word for present, word in kinds if present)
             raise RfxUnsupported(f"add_coaxial_port(): dispersive or Kerr material inside the bore: material '{entry.material_name}' has {words}")
 

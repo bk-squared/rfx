@@ -101,7 +101,7 @@ class TestTargetImpedance:
     def test_target_impedance_returns_scalar(self):
         """target_impedance objective must return a 0-d JAX array."""
         result = _make_mock_result(s11_mag=0.2)
-        obj = target_impedance(freq=5e9, z_target=50.0)
+        obj = target_impedance(freq=5e9, z_target=50.0, z0=50.0)
         loss = obj(result)
         assert loss.shape == (), f"Expected scalar, got shape {loss.shape}"
         assert float(loss) >= 0.0
@@ -110,7 +110,7 @@ class TestTargetImpedance:
     def test_target_impedance_matched(self):
         """When S11=0 (perfectly matched to 50 Ohm), Z_in=50 -> loss=0."""
         result = _make_mock_result(s11_mag=0.0)
-        obj = target_impedance(freq=5e9, z_target=50.0)
+        obj = target_impedance(freq=5e9, z_target=50.0, z0=50.0)
         loss = obj(result)
         assert float(loss) < 1e-6, f"Expected ~0, got {float(loss)}"
 
@@ -147,7 +147,7 @@ class TestDifferentiability:
         objectives = {
             "minimize_s11": minimize_s11(target_freqs, target_db=-10),
             "maximize_s21": maximize_s21(target_freqs),
-            "target_impedance": target_impedance(freq=5e9, z_target=50.0),
+            "target_impedance": target_impedance(freq=5e9, z_target=50.0, z0=50.0),
             "maximize_bandwidth": maximize_bandwidth(
                 f_center=5e9, f_bw=4e9, s11_threshold=-10,
             ),

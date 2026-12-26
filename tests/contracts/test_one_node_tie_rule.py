@@ -214,6 +214,30 @@ def test_trace_port_realized_footprint(lane, extent, lo, hi, x, node, footprint,
         assert np.isfinite(sim.run(n_steps=1, skip_preflight=True).time_series).all()
 
 
+@pytest.mark.parametrize("lane", ["uniform", "graded"])
+@pytest.mark.parametrize("normal", [0, 1, 2])
+@pytest.mark.parametrize("short", [None, 0, 1], ids=["inside", "first_tangent", "second_tangent"])
+def test_trace_far_end_reads_each_tangent_axis(lane, normal, short):
+    from rfx.preflight.ports import trace_far_end_findings
+    sim = model(lane)[0]
+    tangent = [a for a in range(3) if a != normal]
+    lo, hi, port = [.003] * 3, [.0115] * 3, [.009] * 3
+    lo[tangent[1]] = .005
+    hi[normal], port[normal] = .003, 0.
+    if short is not None:
+        hi[tangent[short]] = port[tangent[short]] = .0117
+    sim.add(Box(tuple(lo), tuple(hi)), material="pec")
+    sim.add_port(tuple(port), component="e" + "xyz"[normal], extent=.003)
+    findings = trace_far_end_findings(sim)
+    if short is None:
+        assert findings == []
+    else:
+        axis, first = "xyz"[tangent[short]], (3, 5)[short]
+        assert len(findings) == 1
+        assert (f"realized {axis} node 12 is outside the trace footprint nodes {first}..11"
+                in str(findings[0]))
+
+
 def test_off_ties_keep_rounding_and_input_dtype():
     from rfx._internal._grid_metric import nearest_uniform_index
     for dtype in (np.float32, np.float64):

@@ -36,7 +36,7 @@ class CoaxMetal:
 def coax_port_metal(sim, root):
     """Build coax metal and declared pin-to-shell shorts without writing sim or root."""
     from rfx.boundaries.pec import realized_pec_edge_masks
-    from rfx.model.coax_port import coax_port_stage, radial_mask, stamp_coax_pin
+    from rfx.model.coax_port import coax_contact_edges, coax_port_stage, radial_mask
     from rfx.model.conductors import coax_metal_union
 
     staged, layout, line, bore, edge_bore, cells, edges = coax_port_stage(
@@ -46,13 +46,11 @@ def coax_port_metal(sim, root):
     stamped = tuple((entity.port_id, tuple(np.asarray(edge, dtype=bool) for edge in
         realized_pec_edge_masks(entity.cells, periodic=root.periodic)))
         for entity in line.conductor_entities if entity.kind != 'material')
-    pin_edges = realized_pec_edge_masks(stamp_coax_pin(root.grid, port, layout),
-                                        periodic=root.periodic)
+    pin_edges = coax_contact_edges(root.grid, port, layout, periodic=root.periodic)
     shell = line.pec_cells & ~radial_mask(root.grid, port, port.outer_radius)[:, :, None]
     shell_edges = realized_pec_edge_masks(shell, periodic=root.periodic)
-    names = {id(entry): f'{label}[{i}]' for collection, label in
-             (('_geometry', 'geometry'), ('_thin_conductors', 'thin_conductor'))
-             for i, entry in enumerate(getattr(sim, collection))}
+    from rfx.geometry.composite import labels_by_id
+    names = labels_by_id(sim)
     shorts = []
     for key, owned_cells, sheet, wire, shape in root.assembly_entries:
         if not any(key == id(ref.entry) for ref in port.terminates):

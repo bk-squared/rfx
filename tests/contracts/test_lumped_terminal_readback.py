@@ -377,18 +377,6 @@ def test_excited_subgrid_keeps_source_unsampled_before_unavailable_return():
 
 
 @pytest.mark.parametrize('execution', ['run', 'forward'])
-def test_explicit_upml_boundary_spec_names_unavailable_edge_operator(execution):
-    from rfx.boundaries.spec import BoundarySpec
-    sim = Simulation(freq_max=10e9, domain=(.016,) * 3, dx=.002,
-                     boundary=BoundarySpec(x='upml', y='upml', z='upml'), cpml_layers=2)
-    sim.add_port((.008,) * 3, 'ez', impedance=50., waveform=Unsampled())
-    port = sim.port_terminal_readback(execution=execution).ports[0]
-    assert port.load.own_sigma_s_per_m == 10.
-    assert port.edge_state == port.load.application_state == 'unavailable'
-    assert 'UPML final E operator is not attributed' in port.unavailable_reasons
-
-
-@pytest.mark.parametrize('execution', ['run', 'forward'])
 def test_conformal_boundary_does_not_certify_a_staircase_contact(execution):
     from rfx.boundaries.spec import Boundary, BoundarySpec
     sim = Simulation(freq_max=10e9, domain=(.016,) * 3, dx=.002, cpml_layers=0,
@@ -653,15 +641,6 @@ def test_subgrid_unavailable_report_omits_nonfinite_conductance_and_resistance(
         assert load.own_conductance_s is None
     assert load.own_resistance_ohm is None
     json.dumps(asdict(report), allow_nan=False)
-
-
-def test_zero_layer_upml_does_not_replace_the_e_row():
-    sim = Simulation(freq_max=10e9, domain=(.016,) * 3, dx=.002,
-                     boundary='upml', cpml_layers=0)
-    sim.add_port((.008,) * 3, 'ez', excite=False)
-    port = sim.port_terminal_readback().ports[0]
-    assert port.edge_state == 'active'
-    assert port.load.application_state == 'applied'
 
 
 @pytest.mark.parametrize('declaration', ['wall_loss', 'pinned_sheet', 'msl_port'])

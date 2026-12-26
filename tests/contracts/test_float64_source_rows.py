@@ -257,15 +257,15 @@ def test_e12_methodb_interpolation(realized):
 def test_e14_public_time_axes(realized, label):
     """Port rows read the samples before the already-qualified Cb scaling."""
     rows = realized(label)
-    calls = rows['port_drive_waveform' if label == 'port' else 'uniform_source_table']
+    calls = rows['drive_samples' if label == 'port' else 'uniform_source_table']
     assert calls
     for local, actual in calls:
-        assert type(local['grid'].dt) is float
+        dt = local['dt'] if label == 'port' else local['grid'].dt
+        assert type(dt) is float
         waveform = local['excitation' if label == 'port' else 'waveform']
-        times = np.arange(local['n_steps'], dtype=np.float64)*local['grid'].dt
+        times = np.arange(local['n_steps'], dtype=np.float64)*dt
         assert_value(local['times'], times, 0)
-        reference = gaussian(times, waveform)
-        assert_value(local['samples'] if label == 'port' else actual, reference, 307)
+        assert_value(actual, gaussian(times, waveform), 307)
 
 
 @pytest.mark.parametrize('kind', ['uniform', 'graded', 'inverse'])

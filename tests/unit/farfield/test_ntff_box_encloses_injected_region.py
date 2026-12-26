@@ -260,8 +260,8 @@ def test_oblique_source_reports_both_injected_axes():
     planes = tfsf_injection_planes(cfg)
     assert set(planes) == {"x", "y"}
     CPML_PLUS_MARGIN_CELLS = 12
-    assert planes["x"] == (CPML_PLUS_MARGIN_CELLS, nx - CPML_PLUS_MARGIN_CELLS)
-    assert planes["y"] == (CPML_PLUS_MARGIN_CELLS, ny - CPML_PLUS_MARGIN_CELLS)
+    assert planes["x"] == (CPML_PLUS_MARGIN_CELLS, nx - 1 - CPML_PLUS_MARGIN_CELLS)
+    assert planes["y"] == (CPML_PLUS_MARGIN_CELLS, ny - 1 - CPML_PLUS_MARGIN_CELLS)
     assert planes["x"] != planes["y"]
 
     kz = nz // 2
@@ -314,12 +314,10 @@ def test_compute_rcs_oblique_y_faces_follow_the_margin():
     """Method B injects on y too, and compute_rcs insets its y faces from the
     CPML rather than from the injection planes.
 
-    With cpml_layers=6 and tfsf_margin=3 the y planes sit at 9 and ny-9, while
-    the box y faces land at 6+offset and ny-6-offset. So offset 1 clears them,
-    offset 2 puts the high y face on ny-8 = y_hi+1, and offset 3 puts the low
-    y face on 9 = y_lo. The reviewer measured the vacuum monostatic floor
-    rising from -102.8 dBsm at offset 1 to -76.7 / -76.5 dBsm at offsets 2/3;
-    these are those two configurations.
+    With cpml_layers=6 and tfsf_margin=3 the y planes sit at 9 and ny-10, as far
+    from one side as from the other, while the box y faces land at 6+offset and
+    ny-6-offset. So offsets 1 and 2 clear them, and offset 3 puts the low y face
+    on 9 = y_lo.
     """
     grid = Grid(freq_max=30e9, domain=(0.06, 0.06, 0.006), dx=0.002,
                 cpml_layers=6)
@@ -327,11 +325,11 @@ def test_compute_rcs_oblique_y_faces_follow_the_margin():
     kw = dict(f0=10e9, bandwidth=0.5, theta_inc=20.0, polarization="ez",
               theta_obs=np.array([np.pi / 2]), phi_obs=np.array([np.pi]),
               freqs=np.array([1e10]), cpml_layers=6, tfsf_margin=3)
-    compute_rcs(grid, mats, 4, ntff_offset=1, **kw)
-    for offset, face in ((2, "j_hi"), (3, "j_lo")):
-        with pytest.raises(NTFFBoxPlacementError) as exc:
-            compute_rcs(grid, mats, 4, ntff_offset=offset, **kw)
-        assert (exc.value.axis, exc.value.face) == ("y", face)
+    for offset in (1, 2):
+        compute_rcs(grid, mats, 4, ntff_offset=offset, **kw)
+    with pytest.raises(NTFFBoxPlacementError) as exc:
+        compute_rcs(grid, mats, 4, ntff_offset=3, **kw)
+    assert (exc.value.axis, exc.value.face) == ("y", "j_lo")
 
 
 def test_compute_rcs_names_its_own_levers_when_the_box_does_not_enclose():

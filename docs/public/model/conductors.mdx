@@ -55,9 +55,11 @@ along their own axis.
   refused.
 - **Sheets** land on the node plane nearest the shape's mid-plane along its
   normal. An exact half-cell tie goes to the lower plane.
-- **Sheet edges.** Preflight takes a sheet's in-plane free edge to lie 0.35
-  cell beyond its last node. [Thin conductors](#thin-conductors) shows how to
-  mesh for it, and [Accuracy](#accuracy) says where the 0.35 was measured.
+- **Sheet edges.** A sheet's in-plane free edge is solved
+  `1/4 * sqrt(h_t^2 + h_n^2)` beyond its last node, with `h_t` the cell across
+  the edge and `h_n` the cell normal to the sheet (0.354 cell for square
+  cells). [Thin conductors](#thin-conductors) shows how to mesh for it, and
+  [Accuracy](#accuracy) says where the rule holds.
 
 ### What follows
 
@@ -105,22 +107,15 @@ from rfx.mesh_edges import edge_aware_profiles
 domain = (0.05, 0.03, 0.01)
 trace = Box((0.010, 0.014, 0.0016), (0.040, 0.016, 0.0016))
 sim = Simulation(freq_max=10e9, domain=domain, dx=0.5e-3, boundary="cpml",
-                 **edge_aware_profiles(domain, 0.5e-3, sheets=[trace], axes="xyz"))
+                 **edge_aware_profiles(domain, 0.5e-3, sheets=[trace], axes="xyz",
+                                       equal_normal_cells=True))
 sim.add_thin_conductor(trace, sigma_bulk=5.8e7, thickness=35e-6)
 ```
 
-The mesh from `edge_aware_profiles` puts the trace's last nodes 0.35 cell
-inside the edges of its drawn 2 mm width and 30 mm length. The 0.35 was
-measured where the cell normal to the sheet is as long as the in-plane cell
-beside its edge, with the same cell on both sides of the sheet. Here the z
-cells below and above the trace are 0.343 and 0.414 mm and the in-plane cell
-beside each side edge is 0.426 mm, ratios of 0.81 and 0.97; beside each end
-it is 0.494 mm, ratios of 0.69 and 0.84. Interpolated between the
-ratios measured for a free sheet in vacuum (1/2 and 1, in
-[Check the model on the grid](/rfx/check/model-on-grid/#accuracy)), with the
-same cell on both sides, the trace would be 1.983 to 2.005 mm wide and 29.96
-to 29.99 mm long in vacuum. With a different cell on each side, as here, the
-offset has not been measured. On a uniform 0.5 mm mesh
+With `equal_normal_cells=True` the mesh has equal cells above and below the
+trace and two equal cells on each side of its edges, and it puts the trace's
+last nodes as far inside the drawn edges as the edges are solved beyond them.
+The trace is then solved at its drawn 2 mm by 30 mm. On a uniform 0.5 mm mesh
 preflight predicts 2.35 mm, and `run()` refuses the trace (`sheet_effective_size`; see
 [Mesh lines at sheet edges](/rfx/model/domain-mesh/#mesh-lines-at-sheet-edges)).
 
@@ -151,12 +146,17 @@ A lossy film covers the squares the grid draws in its node plane (the cell
 faces in that plane) whose centres lie inside its drawing. A film whose
 squares miss its drawn area by more than 1 % in equivalent length is
 refused (see [Inputs rfx refuses](#inputs-rfx-refuses)) unless
-`snap="declared"`. That check compares the area only. Where the film's current
-ends at an edge, as on a resistive patch, a film of low sheet resistance acts
-about 0.4 cell longer than drawn, as a metal sheet does, and no message says
-so: the reflection dip of a square film of 10 or 35 ohm per square reads about
-7 % low with 12 cells across it, 3.5 % with 24 and 1.8 % with 48. Refine the
-in-plane mesh until the result settles. A round or slanted edge of such a film
+`snap="declared"`. Where the film's current
+ends at an edge, as on a resistive patch that nothing joins, a film of low
+sheet resistance acts longer than drawn, as a metal sheet does: with its edges
+on mesh lines the reflection dip of a square film of 10 or 35 ohm per square
+reads about 7 % low with 12 cells across it, 3.5 % with 24 and 1.8 % with 48.
+Preflight therefore judges such a film by its solved size. `run()` refuses it
+when that size is more than 1 % off, and the mesh of
+[`edge_aware_profiles(..., equal_normal_cells=True)`](/rfx/model/domain-mesh/#mesh-lines-at-sheet-edges)
+solves it at its drawn size. This holds up to 35 ohm per square with cells up
+to 1/30 of the free-space wavelength; beyond that the size of a film is known
+to about 0.25 cell at each edge. A round or slanted edge of such a film
 is solved as steps of whole cells, and there it is the loss that comes out too
 high, about in proportion to the cell. Preflight says so (`film_edge_loss`) and
 gives an upper value for a film that is compact and alone in its plane.
@@ -303,10 +303,10 @@ side by side across a diagonal. It does not check sheets, so read
 Metal on a curved or slanted surface lands as a staircase of cell faces. On a
 uniform mesh on one device, `run(conformal_pec=True)` weights the update at the
 cut cells instead: each cut E edge uses its PEC-free length and each cut H face
-its PEC-free area, and a stability clamp keeps the ordinary time step. Two bodies
-less than a cell apart across the diagonal of a cell can still make the field grow
-without bound. Use the staircase then: `run(conformal_pec=False)`, or a boundary
-without `conformal=True` for `forward()`. Left at
+its PEC-free area. The solver limits each edge and then each cut cell as a whole,
+so the ordinary time step holds. This can shorten edges between two bodies less
+than a cell apart: resolve a narrow gap with a finer mesh before you use the
+field in it. Left at
 its default (`None`), `conformal_pec` turns on when an axis of a
 `BoundarySpec` is declared `Boundary(lo="pec", hi="pec", conformal=True)`.
 Such an axis replaces its two PEC domain faces by PEC half-spaces whose
@@ -329,6 +329,21 @@ together with conformal PEC is refused.
 
 Judge a curved body by a mesh series of at least three refinements; the
 known-limitations list has the numbers and the shapes conformal PEC refuses.
+
+**Wall loss on curves and slopes.** `add_wall_loss(shape=...)` applies the
+surface resistance to the staircase faces, so refinement leaves an error in
+loss and Q. For a round rod of radius R, the staircase perimeter tends to
+8R while the circumference is 2πR, and the field crowds at the outer corners of
+the steps. The loss is about 1.2 times too large for current along or around the
+rod; the known-limitations list has the numbers.
+
+The `wall_loss_staircase` preflight advisory flags a coated shape unless
+it is a `Box` or a grid-aligned `OrientedBox`. This includes imported
+meshes whose alignment is unknown. Explicit domain faces are grid-aligned.
+For a curved or slanted wall, compare loss or Q with an independent reference
+for the same shape and current direction before using the result. A stable
+frequency alone gives no assurance about Q. Conformal PEC cannot be combined
+with this wall-loss model.
 
 A rotated box (`OrientedBox`) has no conformal or smoothed form. A run with
 `conformal_pec=True`, or with a `Boundary(..., conformal=True)` face that turns
@@ -477,7 +492,7 @@ The solver paths refuse what they do not implement:
 | Input | Solver path | Instead |
 |---|---|---|
 | a sheet, a wire, or a lossy film | subgridded | a graded mesh |
-| a surface-impedance sheet (`surface_impedance_f0`) | subgridded, UPML; the calculators `compute_mixed_s_matrix`, `topology_optimize` and `differentiable_material_fit` | uniform or graded mesh, one or several devices, `run()` or `forward()` |
+| a surface-impedance sheet (`surface_impedance_f0`) | subgridded; the calculators `compute_mixed_s_matrix`, `topology_optimize` and `differentiable_material_fit` | uniform or graded mesh, one or several devices, `run()` or `forward()` |
 | a design box that reaches a surface-impedance sheet or a lumped element | uniform and graded mesh | keep the box clear of it; under a whole-domain design occupancy rfx keeps the sheet's edges free of design metal, with a warning |
 | a surface-impedance sheet with `subpixel_smoothing` or `conformal_pec` | all | one or the other |
 | a surface-impedance sheet with a Debye or Lorentz material | uniform and graded mesh, `run()` and `forward()` | a non-dispersive material, or a lossy film |
@@ -493,13 +508,11 @@ The solver paths refuse what they do not implement:
 
 ## Accuracy
 
-- Preflight takes a sheet's free edge to lie 0.35 of a cell beyond its last
-  node. The 0.35 was measured on a thin PEC fin against a fine-mesh reference
-  for both polarizations and two cell sizes, with the cell normal to the sheet
-  as long as the in-plane cell beside its edge
-  (the sheet-edge offset measurement); at other ratios the offset
-  differs, and the cases measured are listed in
-  [Check the model on the grid](/rfx/check/model-on-grid/#accuracy);
+- A sheet's free edge is solved `1/4 * sqrt(h_t^2 + h_n^2)` beyond its last
+  node where the cells above and below the sheet are equal. With unequal
+  cells there no single distance holds; preflight then uses 0.35 cell and says
+  so. [Check the model on the grid](/rfx/check/model-on-grid/#accuracy) lists
+  where the rule was checked;
   the size check built on it is pinned in
   `tests/contracts/test_sheet_solved_edge_reports.py`. An end that lies on
   other metal over its whole width, such as a patch edge on a shorting wall,
@@ -530,14 +543,14 @@ the centre the two sheets are equal edge for edge, and rfx is within 0.14 % of
 openEMS inside the disk and 0.16 % near the rim on λ/20 cells, and within
 0.10 % and 0.08 % on λ/40 cells. The outermost edge cells, where the current
 falls, differ by at most 0.22 % and 0.07 %. That is two meshes, and the
-agreement improves with the cell. Away from the cut the staircased rims differ:
-each solver samples the circle at its own points, so 160 edges per direction
-carry another resistance on λ/40 cells. This checks the current along the cut,
-not the map near the rim and not how well the rim stands for a circle: check
-the absorption of a curved film on three meshes. Preflight's upper value
+agreement improves with the cell. Away from the cut the staircased rims
+differ: each solver samples the circle at its own points, so 160 edges per
+direction carry another resistance on λ/40 cells. This checks the current
+along the cut, not the map near the rim and not how well the rim stands for a
+circle: check the absorption of a curved film on three meshes. It was measured
+with scripts that are not part of this repository. Preflight's upper value
 (`film_edge_loss`) holds only while the film is small against the wavelength,
-which this disk is not. It was measured with
-scripts that are not part of this repository.
+which this disk is not.
 
 <figure data-rfx="media">
   <img src="/rfx/model/assets/conductors/disk-structure.png" loading="lazy" alt="A flat disk of 60 mm radius seen from the front, and from the side with the plane wave arriving at 30 degrees." />

@@ -2,9 +2,6 @@
 
 import numpy as np
 import pytest
-from scipy.sparse.linalg import ArpackError, ArpackNoConvergence
-
-import rfx.eigenmode as eigenmode
 
 from rfx.eigenmode import solve_waveguide_modes
 from rfx.sources.waveguide_port import cutoff_frequency
@@ -24,7 +21,7 @@ class TestEigenmodeTE10MatchesAnalytical:
 
     def test_eigenmode_te10_matches_analytical(self):
         """Uniform eps_r=1: numerical TE10 cutoff matches c/(2a) within 2%.
-        The eigenvector sign is arbitrary."""
+        The profile's sign is free."""
         modes = solve_waveguide_modes(A, B, DX, FREQS, n_modes=1)
         assert len(modes) >= 1
 
@@ -133,39 +130,37 @@ class TestEigenmodeTM11:
         )
 
 
-@pytest.mark.parametrize("family,fail_call,k", [("TE", 1, 6), ("TM", 2, 5)])
-@pytest.mark.parametrize("error_type", [ArpackNoConvergence, ArpackError, ValueError])
-def test_eigenmode_solver_failure(monkeypatch, family, fail_call, k, error_type):
+def _single(mode_type, m, n, a, b, ny, nz):
+    y, z = (np.arange(ny)[:, None] + .5) / ny * np.pi, (np.arange(nz)[None, :] + .5) / nz * np.pi
+    if mode_type == "TE":
+        field = np.stack([-n / b * np.cos(m * y) * np.sin(n * z), m / a * np.sin(m * y) * np.cos(n * z)])
+    else:
+        field = np.stack([m / a * np.cos(m * y) * np.sin(n * z), n / b * np.sin(m * y) * np.cos(n * z)])
+    return field / np.linalg.norm(field)
+
+
+@pytest.mark.parametrize("a,b,shared", [
+    (.02, .02, [("TE", (0, 1)), ("TE", (1, 0))]),
+    (.02, .01, [("TE", (0, 1)), ("TE", (2, 0))]),
+])
+def test_modes_that_share_a_cutoff_are_returned_one_by_one(a, b, shared):
+    """TE10 and TE01 of a square guide, TE20 and TE01 of a 2:1 guide: each returned mode is one of the pair."""
+    ny, nz = round(a / .001), round(b / .001)
+    modes = solve_waveguide_modes(a, b, .001, np.array([2e10]), n_modes=6, eps_cross=np.ones((ny, nz)))
+    named = {(mode.mode_type, mode.mode_indices): mode for mode in modes}
+    assert len(named) == 6
+    first, second = (named[key] for key in shared)
+    assert abs(first.f_cutoff / second.f_cutoff - 1) < 5e-3
+    for (mode_type, indices), mode in named.items():
+        field = np.stack([mode.ey_profile, mode.ez_profile])
+        overlap = np.sum(field / np.linalg.norm(field) * _single(mode_type, *indices, a, b, ny, nz))
+        assert abs(overlap) > .999, (mode_type, indices, overlap)
+
+
+def test_material_arrays_keep_the_sign_of_the_analytic_profiles():
     ny, nz = round(A / DX), round(B / DX)
-    eps_cross = np.ones((ny, nz))
-    if error_type is ArpackNoConvergence:
-        error = error_type("forced", eigenvalues=np.array([]),
-                           eigenvectors=np.zeros((ny * nz, 0)))
-    elif error_type is ArpackError:
-        error = error_type(-1)
-    else:
-        error = error_type("other")
-    real_eigsh = eigenmode.eigsh
-    calls = 0
-
-    def failing_eigsh(*args, **kwargs):
-        nonlocal calls
-        calls += 1
-        if calls == fail_call:
-            raise error
-        return real_eigsh(*args, **kwargs)
-
-    monkeypatch.setattr(eigenmode, "eigsh", failing_eigsh)
-    expected = ValueError if error_type is ValueError else RuntimeError
-    with pytest.raises(expected) as caught:
-        solve_waveguide_modes(A, B, DX, FREQS, n_modes=1, eps_cross=eps_cross)
-    assert calls == fail_call
-    if error_type is ValueError:
-        assert caught.value is error
-    else:
-        message = str(caught.value)
-        assert family in message
-        assert f"{ny} x {nz}" in message
-        assert f"k={k}" in message
-        assert str(error) in message
-        assert caught.value.__cause__ is error
+    filled = solve_waveguide_modes(A, B, DX, FREQS, n_modes=5, eps_cross=np.ones((ny, nz)))
+    analytic = {(m.mode_type, m.mode_indices): m for m in solve_waveguide_modes(A, B, DX, FREQS, n_modes=8)}
+    for mode in filled:
+        other = analytic[mode.mode_type, mode.mode_indices]
+        assert np.sum(mode.ey_profile * other.ey_profile + mode.ez_profile * other.ez_profile) * DX**2 > .999

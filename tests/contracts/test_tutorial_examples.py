@@ -70,7 +70,7 @@ def _reported_absorber_layers(output: str) -> set[tuple[str, int]]:
     return {
         (face, int(depth))
         for face, depth in re.findall(
-            r"face ([xyz]_(?:lo|hi)) is declared (?:cpml|upml) with (\d+) layers",
+            r"face ([xyz]_(?:lo|hi)) is declared cpml with (\d+) layers",
             output,
         )
     }
@@ -150,7 +150,7 @@ def test_ports_and_sparams_101_tutorial_runs():
     ) in output
     assert "Waveguide port setup ready: True" in output
     assert "record_shorter_than_far_boundary_round_trip" in output
-    assert "port_index_mirror_known_e_plane_offset" in output
+    assert "port_index_mirror" not in output
     assert "Coax source detected: True" in output
     assert "Coaxial port setup ready: True" in output
 

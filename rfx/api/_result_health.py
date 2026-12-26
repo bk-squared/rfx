@@ -6,8 +6,7 @@ _NONFINITE_CAUSE_HINT = (
     "the FDTD likely diverged. Common causes: dt above CFL, conformal=True "
     "at fine dx (a known NaN), "
     "PEC inside the CPML region, a sub-cell PEC feature, or a Kerr material "
-    "with negative chi3 driven past |E|^2 = (eps_r - 0.981) / (3 |chi3|), "
-    "or past less at its surface."
+    "with negative chi3 driven past |E|^2 = (eps_r - 0.981) / (3 |chi3|)."
 )
 
 
@@ -42,11 +41,9 @@ def _nonfinite_fields(result) -> list[tuple[str, int]]:
         if is_tracer(arr):
             continue
         try:
-            from rfx.measurement.port_records import graded_record_pairs
+            from rfx.measurement.port_records import port_record_pairs
             graded = hasattr(getattr(result, "grid", None), "dx_arr")
-            pairs = (graded_record_pairs(result) if graded else
-                     (getattr(result, "lumped_port_sparams", None)
-                      or getattr(result, "wire_port_sparams", None)))
+            pairs = port_record_pairs(result)
             if name == "s_params" and pairs:
                 from rfx.api._spec import ForwardResult
                 from rfx.measurement.port_s import observed_port_s

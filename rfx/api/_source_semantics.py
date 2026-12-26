@@ -14,8 +14,8 @@ Two named, boundary- and mesh-INDEPENDENT amplitude kinds:
     ``E += w(t)`` on every path and boundary. This is the uniform-PEC
     path's native convention.
 
-On a node of a Kerr material (``chi3 != 0``) either increment is a change of displacement: ``eps_r`` times it
-is added to D / eps0, and E follows from the Kerr law, so E rises by less than the increment for chi3 > 0.
+On an edge of a Kerr material (``chi3 != 0``) either increment enters the linear part of the edge's equation, and
+E follows from the Kerr law, so E rises by less than the increment for chi3 > 0.
 
 Declarations resolve ``None`` to ``current``. Low-level helpers retain their
 native ``None`` contracts for internal callers:
@@ -27,7 +27,7 @@ NU (any boundary)     ``Cb/dV`` (current)   ``amplitude_kind='current'``, wavefo
                                             unchanged
 uniform + pec         ``1`` (field)         ``amplitude_kind='field'``, waveform
                                             unchanged
-uniform + cpml/upml   ``Cb`` (NEITHER —     ``amplitude_kind='current'`` with the
+uniform + cpml        ``Cb`` (NEITHER —     ``amplitude_kind='current'`` with the
                       third contract)       waveform amplitude multiplied by dV
                                             (``Cb*(w*dV)/dV == Cb*w``; exact up to
                                             one float multiply/divide pair)
@@ -171,3 +171,54 @@ def guard_float16_source_increment(waveform, field_dtype, amplitude_kind=None):
         return waveform + token.astype(waveform.dtype)
     traced_check("float16 soft source", "one-step increment", check, waveform)
     return waveform
+
+
+def guard_float16_drive(specs, field_dtype, what):
+    """Refuse a drive whose every one-step increment rounds to zero in float16 fields, or overflows them.
+
+    ``specs`` are the rows of one declared drive, including all edges of a port.
+    A drive declared with amplitude zero passes.
+    """
+    import numpy as np
+
+    if field_dtype is None or np.dtype(field_dtype) != np.dtype(np.float16) or not specs:
+        return specs
+
+    import jax
+    import jax.numpy as jnp
+
+    rows = [spec.waveform if hasattr(spec, "waveform") else spec[-1] for spec in specs]
+    if not any(isinstance(row, jax.core.Tracer) for row in rows):
+        guard_float16_peak(max(float(np.max(np.abs(np.asarray(row)), initial=0)) for row in rows), what)
+        return specs
+    peak = jnp.max(jnp.stack([jnp.max(jnp.abs(jax.lax.stop_gradient(row)), initial=0) for row in rows]))
+    token = guard_float16_peak(peak, what)
+    first = rows[0] + token.astype(rows[0].dtype)
+    head = specs[0]
+    head = head._replace(waveform=first) if hasattr(head, "waveform") else (*head[:-1], first)
+    return [head, *specs[1:]]
+
+
+def guard_float16_peak(peak, what, *, driven=False):
+    """Check the largest applied increment and return a dependency for traced drives."""
+    import jax
+    import jax.numpy as jnp
+    import numpy as np
+    from rfx._traced_check import traced_check
+
+    limit = float(np.finfo(np.float16).max)
+
+    def check(peak, driven):
+        peak = float(peak)
+        if not np.isfinite(peak) or peak > limit:
+            raise ValueError(
+                f"float16 {what}: the largest one-step field increment {peak:g} exceeds the float16 maximum "
+                f"({limit:g}); scale the waveform down or use precision='float32'.")
+        if (driven or peak > 0) and np.float16(peak) == 0:
+            raise ValueError(
+                f"float16 {what}: the largest one-step field increment {peak:g} rounds to zero in float16 fields, "
+                "so nothing would be driven; scale the waveform up or use precision='float32'.")
+        return np.int32(0)
+
+    return traced_check(f"float16 {what}", "one-step increment", check, jax.lax.stop_gradient(peak),
+                        driven, ordered=False, result_shape=jax.ShapeDtypeStruct((), jnp.int32))

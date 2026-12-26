@@ -21,15 +21,6 @@ EXTERIOR = (
     "with NTFF yet."
 )
 
-UPML = (
-    "boundary='upml' does not support the non-uniform {entry}() lane: the "
-    "non-uniform runner implements CPML only (rfx/nonuniform.py dispatches on "
-    "cpml_layers > 0 and never reads the boundary type), so this configuration "
-    "used to run CPML while sim._boundary kept reporting 'upml'. "
-    "Pass boundary='cpml' to run the absorber that is actually implemented "
-    "here, or drop the mesh profile(s) to use the uniform lane, which does "
-    "implement UPML."
-)
 CLOSED_GRADED = (
     "CustomWaveform and closed_box TFSF require a uniform, "
     "3D second-order Yee run/forward with no subgrids"
@@ -38,14 +29,12 @@ CLOSED_GRADED = (
 
 EXPECTED_TABLE = (
     ("uniform", "cpml", "admitted", None),
-    ("uniform", "upml", "admitted", None),
     ("uniform", "pmc", "refused", EXTERIOR.format(faces="y_lo is pmc")),
     ("uniform", "pec", "refused", EXTERIOR.format(faces="y_lo is pec")),
     ("uniform", "periodic", "admitted", None),
     ("uniform", "zero", "refused", EXTERIOR.format(faces="y_lo is zero-depth absorber")),
     ("uniform", "closed", "admitted", None),
     ("graded", "cpml", "admitted", None),
-    ("graded", "upml", "refused", UPML),
     ("graded", "pmc", "refused", EXTERIOR.format(faces="y_lo is pmc")),
     ("graded", "pec", "refused", EXTERIOR.format(faces="y_lo is pec")),
     ("graded", "periodic", "admitted", None),
@@ -55,7 +44,7 @@ EXPECTED_TABLE = (
 
 
 def scene(mesh, case):
-    boundary = "upml" if case == "upml" else "cpml"
+    boundary = "cpml"
     if case in ("pmc", "pec"):
         boundary = BoundarySpec(x="cpml", y=Boundary(lo=case, hi="cpml"), z="cpml")
     elif case == "zero":
@@ -105,7 +94,7 @@ def test_ntff_boundary_table(mesh, case, outcome, message, entry, monkeypatch):
         assert result.ntff_data is not None
         return
     forbid_field_loops(monkeypatch)
-    if case in ("upml", "periodic"):
+    if case == "periodic":
         expected = message.format(entry=method)
     elif case == "closed":
         expected = message

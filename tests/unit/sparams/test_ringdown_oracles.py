@@ -106,6 +106,17 @@ def test_tail_index_convention_with_the_true_model():
     assert _rel(got3, y_inf) < 1e-11, _rel(got3, y_inf)
 
 
+def test_completion_refuses_other_channels_than_the_model_has():
+    s, r = _true_poles()
+    y = _record()
+    with pytest.raises(ValueError, match="1 channel.* the model 2"):
+        rd.complete_spectra(y[:, 1], DT, FREQS, _model(s, r, 0), N_RECORD)
+    with pytest.raises(ValueError, match="2 channel.* the model 1"):
+        rd.complete_spectra(y, DT, FREQS, _model(s, r[:, :1], 0), N_RECORD)
+    alone = rd.complete_spectra(y[:, 1], DT, FREQS, _model(s, r[:, 1:], 0), N_RECORD)
+    assert _rel(alone, _analytic_infinite_dft()[:, 1]) < 1e-11
+
+
 def test_tail_keeps_its_digits_next_to_a_slow_pole():
     """``1 - lambda z`` is taken as ``-expm1``. For a Q = 1e7 pole on its own bin
     ``1 - lambda z`` is 7e-10, and the naive ``1 - exp(x)`` keeps ~7 digits of

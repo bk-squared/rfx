@@ -54,13 +54,15 @@ the path, and a pure code-motion leg touches one fewer file.
 
 from __future__ import annotations
 
+from rfx._internal._axis_frame import Direction
 from rfx.preflight._subjects import finding_subjects
 
 from rfx.errors import AccuracyWarning
 from rfx.model.graded_admission import host_cells
 from rfx.model.terminal_readback import refuse_terminal_source_preparation
 
-from rfx.stepping.step_count import steps_for_periods
+from rfx.model.waveguide_modes import at_temporal_limit, port_dispersion, port_light_speed
+from rfx.stepping.step_count import steps_for_periods, uniform_drive_grid, uniform_step_dt
 import math
 
 import jax.numpy as jnp
@@ -139,6 +141,11 @@ def _waveguide_source_freqs(sim, entry):
     return np.asarray(resolve_waveguide_port_freqs(sim, entry), dtype=float)
 
 
+def _waveguide_grid(sim):
+    from rfx.boundaries.features import solve_wall_grid
+    return solve_wall_grid(sim, sim._build_realized_grid(), getattr(sim, "_conformal_run_call", None))
+
+
 def _transverse_cell_size(grid, axis_name) -> float:
     """Primal width on the constant transverse axis of the uniform lane.
 
@@ -162,9 +169,8 @@ def _port_transverse_spans(self, entry, grid, realized=None):
       profile helpers are handed, which on
       ``mode_profile="analytic"`` IS the cutoff via
       ``cutoff_frequency(port.a, port.b, m, n)``, but on the API
-      default ``"discrete"`` only selects which eigenvalue of the
-      REALIZED cell widths is taken — ``f_c`` itself comes from that
-      eigenvalue. ``rasterized`` below is the realized number;
+      default ``"discrete"`` does not enter the mode: ``f_c`` comes
+      from the REALIZED cell widths alone. ``rasterized`` below is the realized number;
       :func:`_waveguide_port_cutoff_reading` is what resolves the two
       into a statement about a given port. ``None`` when the range
       does not resolve to a valid slice at all
@@ -224,16 +230,14 @@ def _port_transverse_spans(self, entry, grid, realized=None):
     which side of a half-cell the endpoints fall (see the round-up
     case in ``tests/unit/ports/test_port_aperture_rasterization.py``).
 
-    On a conformal (Dey-Mittra) axis the wall sits at the exact
-    declared coordinate via a fractional-cell eps_correction
-    (``tests/unit/geometry/test_subpixel_pec.py``, "Stage 1 step 3"), not the
-    ``(n-1)*dx`` staircase — disclosed, unmeasured non-regression:
-    a conformal closed axis keeps the declared domain extent.
+    A conformal high wall inside the last cell stands at the declared
+    coordinate, not at ``(n-1)*dx``: ``rasterized`` and ``guide`` end there,
+    and so do the port's templates and cutoff
+    (``tests/unit/ports/test_waveguide_port_cut_rows.py``).
     """
     normal = entry.direction[1]
     axes = [a for a in "xyz" if a != normal]
-    conformal = (self._boundary_spec.conformal_faces()
-                 if self._boundary_spec is not None else set())
+    wall_ends = getattr(grid, "conformal_wall_ends", {})
     closed = set()
     if self._boundary_spec is not None:
         closed = (self._boundary_spec.pec_faces()
@@ -257,18 +261,20 @@ def _port_transverse_spans(self, entry, grid, realized=None):
             "guide_source": "aperture",
             "error": None,
             "explicit": value_range is not None,
+            "cut": 0.0,
         }
         try:
-            slc, aperture = self._range_to_slice(
-                value_range, self._domain[axis_idx], float(host_cells(grid, "x")[0]), n_axis,
-                grid.axis_pads[axis_idx], getattr(grid, f"pad_{'xyz'[axis_idx]}_hi"),
-            )
+            slc, aperture = self._waveguide_axis_slice(entry, grid, axis_name)
         except ValueError as exc:
             rec["error"] = str(exc)
             out[axis_name] = rec
             continue
         rec["aperture"] = float(aperture)
-        rec["rasterized"] = float((slc[1] - slc[0] - 1) * d_axis)
+        interior = n_axis - 1 - grid.face_pads[2 * axis_idx] - grid.face_pads[2 * axis_idx + 1]
+        cut = max(0.0, interior * d_axis - wall_ends.get(axis_name, interior * d_axis))
+        reaches_wall = slc[1] - 1 >= n_axis - 1 - grid.face_pads[2 * axis_idx + 1]
+        rec["rasterized"] = float((slc[1] - slc[0] - 1) * d_axis) - (cut if reaches_wall else 0.0)
+        rec["cut"] = cut
         rec["guide"] = rec["rasterized"]
         slices[axis_name] = (int(slc[0]), int(slc[1]))
         out[axis_name] = rec
@@ -299,8 +305,6 @@ def _port_transverse_spans(self, entry, grid, realized=None):
         interior_hi = n_axis - pad_hi - 1
         axis_closed = (f"{axis_name}_lo" in closed
                        and f"{axis_name}_hi" in closed)
-        axis_conformal = (f"{axis_name}_lo" in conformal
-                          and f"{axis_name}_hi" in conformal)
 
         wall_lo = wall_hi = None
         if realized is not None and plane_idx is not None:
@@ -328,10 +332,7 @@ def _port_transverse_spans(self, entry, grid, realized=None):
             rec["guide"] = float((wall_hi - wall_lo) * d_axis)
             rec["guide_source"] = "pec_walls"
         elif axis_closed:
-            if axis_conformal:
-                rec["guide"] = float(self._domain[axis_idx])
-            else:
-                rec["guide"] = float((interior_hi - interior_lo) * d_axis)
+            rec["guide"] = float((interior_hi - interior_lo) * d_axis) - rec["cut"]
             rec["guide_source"] = "domain_faces"
     return out
 
@@ -350,6 +351,7 @@ def resolve_preflight_port_configs(sim, grid, cfgs, *, eps_override=None, sigma_
     from rfx.model.pole_stability import courant_budget
     from rfx._internal._precision import resolve_field_dtype
     from rfx.boundaries.pec import realized_pec_edge_masks
+    from rfx.boundaries.waveguide_edges import default_conformal_weights
     from rfx.nonuniform import NonUniformGrid
     call_values = getattr(sim, "_waveguide_call_overrides", (None, None, None))
     eps_override = call_values[0] if eps_override is None else eps_override
@@ -399,14 +401,14 @@ def resolve_preflight_port_configs(sim, grid, cfgs, *, eps_override=None, sigma_
                     values.append(float(array.flat[0]))
                 media.append(PortMedium(*values))
             return media
-        return resolve_waveguide_section_medium(cfgs, grid, materials,
-                                                dict(debye=debye, lorentz=lorentz, pec_mask=pec,
-                                                     pec_edge_masks=edges), ())
+        weights = None if getattr(sim, "_conformal_run_call", None) is False else default_conformal_weights(sim, grid)
+        return resolve_waveguide_section_medium(cfgs, grid, materials, dict(
+            debye=debye, lorentz=lorentz, pec_mask=pec, pec_edge_masks=edges, conformal_weights=weights), ())
 
 
 def _preflight_entry_config(sim, entry, *, grid=None):
     import warnings
-    grid = sim._build_realized_grid() if grid is None else grid
+    grid = _waveguide_grid(sim) if grid is None else grid
     freqs = resolve_waveguide_port_freqs(sim, entry)
     refuse_terminal_source_preparation(sim, 'waveguide preflight source preparation')
     with warnings.catch_warnings():
@@ -415,7 +417,7 @@ def _preflight_entry_config(sim, entry, *, grid=None):
             from rfx.runners.nonuniform import _build_waveguide_port_config_nu
             cfg = _build_waveguide_port_config_nu(sim, entry, grid, freqs, 1)
         else:
-            cfg = sim._build_waveguide_port_config(entry, grid, freqs, 1)
+            cfg = sim._build_waveguide_port_config(entry, uniform_drive_grid(grid, sim._stencil_order), freqs, 1)
     resolved = resolve_preflight_port_configs(sim, grid, [cfg])[0]
     return resolved[0] if isinstance(resolved, list) else resolved
 
@@ -430,10 +432,7 @@ def _preflight_aperture_slices(sim, entry, grid):
             from rfx.runners.nonuniform import _range_to_slice_nu
             slc, span = _range_to_slice_nu(grid, axis, value_range)
         else:
-            i = "xyz".index(axis)
-            slc, span = sim._range_to_slice(
-                value_range, sim._domain[i], grid.dx, grid.shape[i],
-                grid.axis_pads[i], getattr(grid, f"pad_{axis}_hi"))
+            slc, span = sim._waveguide_axis_slice(entry, grid, axis)
         slices[axis] = (slc[0], slc[1] - 1)
         spans[axis] = span
     return slices, spans
@@ -454,7 +453,7 @@ def _preflight_section_medium(sim, entry):
     if not sim._geometry and not any(
             v is not None for v in getattr(sim, "_waveguide_call_overrides", ())):
         return PortMedium()
-    grid = sim._build_realized_grid()
+    grid = _waveguide_grid(sim)
     normal = entry.direction[1]
     index = host_index(grid, normal, entry.x_position)
     sign = 1 if entry.direction.startswith("+") else -1
@@ -619,15 +618,8 @@ def _waveguide_cutoff_clause(reading, axis_name, rec, mode_profile) -> str:
     the REALIZED aperture; ``"analytic"`` names the width
     :meth:`_range_to_slice` reports.
 
-    The discrete clause says "eigenvalues from the realized cells; the
-    declared widths pick which eigenvalue" because both halves are true:
-    ``_discrete_te_mode_profiles`` solves on the realized cell widths, then
-    selects among the resulting eigenvectors by overlap with the ANALYTIC
-    ``cos(m*pi*u/a)cos(n*pi*v/b)`` built from the declared ``port.a`` /
-    ``port.b`` (and, with an aperture mask, by nearest ``target_kc2`` from
-    the same two). That selection can decide the answer on near-degenerate
-    modes -- the TE30/TE21 case its own comment names -- so "built from the
-    realized aperture" alone would overstate it.
+    The discrete solve reads the declared widths nowhere: mode (m, n) is the
+    product of the m-th and the n-th eigenvector of the realized cells.
     """
     n_cells = reading["cells"][axis_name]
     realized_mm = rec["rasterized"] * 1e3
@@ -657,9 +649,8 @@ def _waveguide_cutoff_clause(reading, axis_name, rec, mode_profile) -> str:
         source = (f"with mode_profile='discrete' (the default) the solve "
                   f"builds its {label} mode template and cutoff from the "
                   f"REALIZED aperture, {n_cells} cells = "
-                  f"{realized_mm:.4f} mm on this axis (eigenvalues from the "
-                  f"realized cells; the declared widths pick which "
-                  f"eigenvalue)")
+                  f"{realized_mm:.4f} mm on this axis (the declared "
+                  f"width does not enter it)")
 
     analytic_realized = (
         f"{reading['realized_hz'] / 1e9:.6f} GHz, analytic (realized "
@@ -766,7 +757,7 @@ def _check_waveguide_port_aperture_snap(self, grid, realized) -> None:
                     verdict = None
             note = (
                 ""
-                if rec["explicit"] else
+                if rec["explicit"] or rec["aperture"] == rasterized else
                 " This axis has no explicit range: the None-range "
                 "branch of _range_to_slice reports the declared domain "
                 "rather than the rasterized span its own explicit "
@@ -807,7 +798,7 @@ def _check_waveguide_port_aperture_snap(self, grid, realized) -> None:
 
 
 def _emit_waveguide_port_cutoff_findings(
-    self, entry, a_ap, b_ap, a_gd, b_gd, guide_label,
+    self, entry, a_ap, b_ap, a_gd, b_gd, guide_label, *, grid=None,
 ) -> None:
     """The three cutoff findings for one waveguide port.
 
@@ -828,12 +819,13 @@ def _emit_waveguide_port_cutoff_findings(
     import warnings as _w
     from dataclasses import replace
 
-    from rfx.model.waveguide_modes import port_light_speed, solve_rectangular_modes
+    from rfx.model.waveguide_modes import solve_rectangular_modes
     refuse_terminal_source_preparation(self, 'waveguide preflight source preparation')
     m0, n0 = entry.mode
     mode_type = entry.mode_type
     try:
-        grid = self._build_realized_grid()
+        if grid is None:
+            grid = _waveguide_grid(self)
         if entry.n_modes > 1:
             _, spans = _preflight_aperture_slices(self, entry, grid)
             a_span, b_span = (spans[axis] for axis in _WAVEGUIDE_UV_AXES[entry.direction[1]])
@@ -919,16 +911,14 @@ def _emit_waveguide_port_cutoff_findings(
         ),
         default=None,
     )
-    if fc_next is None:
-        return
-
-    if entry.freqs is not None:
-        f_check = float(np.max(np.asarray(entry.freqs)))
-    else:
-        f_check = self._freq_max
-
-    threshold = 0.90 * fc_next
-    if f_check > threshold:
+    f_check = float(f_arr.max())
+    dt = grid.dt if self._uses_nonuniform_mesh else uniform_step_dt(grid, self._stencil_order)
+    if not is_tracer(dt) and at_temporal_limit(f_check, float(dt)):
+        message = (f"Waveguide port '{entry.name}': max measurement frequency "
+                   f"{f_check / 1e9:.6g} GHz reaches or exceeds the temporal Nyquist limit "
+                   f"{.5 / float(dt) / 1e9:.6g} GHz. Only 0 < f dt < 0.5 can carry a power wave.")
+    elif fc_next is not None and f_check > 0.90 * fc_next:
+        threshold = 0.90 * fc_next
         mn_next = min(
             ((m, n) for m in range(0, 4) for n in range(0, 4)
              if not (m == 0 and n == 0) and not (m == m0 and n == n0)
@@ -937,25 +927,23 @@ def _emit_waveguide_port_cutoff_findings(
         )
         next_label = (f"TE{mn_next[0]}{mn_next[1]}"
                       if mn_next[0] is not None else "next")
-        _w.warn(
-            PreflightWarning(
-                f"Waveguide port '{entry.name}': max measurement frequency "
-                f"{f_check / 1e9:.3f} GHz exceeds 0.90 × fc_next="
-                f"{threshold / 1e9:.3f} GHz on the REALIZED guide "
-                f"({guide_label}) "
-                f"(fc_{mode_type}{m0}{n0}={fc_excited_gd / 1e9:.3f} GHz, "
-                f"fc_{next_label}={fc_next / 1e9:.3f} GHz). "
-                f"{'The port drives its lowest-cutoff mode. ' if entry.n_modes > 1 else ''}"
-                f"Evanescent {next_label} contamination may exceed 1 % and "
-                f"registers as |S11| < 1 in a lossless structure. "
-                f"Restrict measurement freqs below {threshold / 1e9:.3f} GHz "
-                f"or increase port-to-obstacle distance.",
-                **finding_subjects(self, objects=(entry,)),
-                code="port_evanescent",
-                source="_check_waveguide_port_evanescent",
-            ),
-            stacklevel=4,
-        )
+        message = (
+            f"Waveguide port '{entry.name}': max measurement frequency "
+            f"{f_check / 1e9:.3f} GHz exceeds 0.90 × fc_next="
+            f"{threshold / 1e9:.3f} GHz on the REALIZED guide "
+            f"({guide_label}) "
+            f"(fc_{mode_type}{m0}{n0}={fc_excited_gd / 1e9:.3f} GHz, "
+            f"fc_{next_label}={fc_next / 1e9:.3f} GHz). "
+            f"{'The port drives its lowest-cutoff mode. ' if entry.n_modes > 1 else ''}"
+            f"Evanescent {next_label} contamination may exceed 1 % and "
+            f"registers as |S11| < 1 in a lossless structure. "
+            f"Restrict measurement freqs below {threshold / 1e9:.3f} GHz "
+            f"or increase port-to-obstacle distance.")
+    else:
+        return
+    _w.warn(PreflightWarning(message, **finding_subjects(self, objects=(entry,)),
+                             code="port_evanescent", source="_check_waveguide_port_evanescent"),
+            stacklevel=4)
 
 def _check_waveguide_port_evanescent_declared_geometry(self) -> None:
     """Builder cutoff and a next-mode margin from the declared guide.
@@ -1034,7 +1022,7 @@ def _check_waveguide_port_evanescent(self) -> None:
         self._check_waveguide_port_evanescent_declared_geometry()
         return
 
-    grid = self._build_grid()
+    grid = _waveguide_grid(self)
     realized = self._port_realized_edges(grid)
     self._check_waveguide_port_aperture_snap(grid, realized)
 
@@ -1060,7 +1048,7 @@ def _check_waveguide_port_evanescent(self) -> None:
             )
         )
         self._emit_waveguide_port_cutoff_findings(
-            entry, a_ap, b_ap, a_gd, b_gd, guide_label)
+            entry, a_ap, b_ap, a_gd, b_gd, guide_label, grid=grid)
 
 
 def _validate_cfg_waveguide_reference_plane(
@@ -1233,10 +1221,11 @@ def _waveguide_setup_planes(self, _w, freqs, num_periods, n_steps):
            for a in ("_dx_profile", "_dy_profile", "_dz_profile")):
         return None
     try:
-        grid = self._build_nonuniform_grid() if nonuniform else self._build_grid()
+        grid = _waveguide_grid(self)
         if traced_skip(grid.dt, "_waveguide_setup_planes"):
             return None
-        dt = float(grid.dt)
+        drive_grid = uniform_drive_grid(grid, self._stencil_order)
+        dt = float(drive_grid.dt)
         freq_max = float(getattr(grid, "freq_max", None) or self._freq_max)
         if n_steps is None:
             n_steps = steps_for_periods(dt, freq_max, num_periods)
@@ -1251,7 +1240,7 @@ def _waveguide_setup_planes(self, _w, freqs, num_periods, n_steps):
                 for e in entries
             ]
         else:
-            cfgs = [self._build_waveguide_port_config(e, grid, f,
+            cfgs = [self._build_waveguide_port_config(e, drive_grid, f,
                                                       int(n_steps))
                     for e in entries]
         cfgs = resolve_preflight_port_configs(self, grid, cfgs)
@@ -1285,8 +1274,8 @@ def _waveguide_far_geometry(self, grid, cfgs):
     distance twice, in two places, is how the two would drift apart.
 
     Returns ``(findings, skipped)`` where each finding is
-    ``(label, direction, axis, side, x_p, pad_m, far_path, f_c, speed)`` in input
-    units (metres, hertz) and ``skipped`` names the ports whose launch
+    ``(label, direction, axis, side, x_p, pad_m, far_path, cfg)`` with lengths
+    in metres and ``skipped`` names the ports whose launch
     direction could not be read.
     """
     axis_map = {"x": 0, "y": 1, "z": 2}
@@ -1308,10 +1297,8 @@ def _waveguide_far_geometry(self, grid, cfgs):
         else:
             side, pad_m = "lo", _axis_pad_thickness_m(grid, ax_i, "lo")
             far_path = x_p + pad_m
-        from rfx.model.waveguide_modes import port_light_speed
-        f_c = float(cfg.f_cutoff)
         findings.append((label, direction, axis, side, x_p, pad_m,
-                         far_path, f_c, port_light_speed(cfg)))
+                         far_path, cfg))
     return findings, skipped
 
 def _validate_cfg_layout_from_band_low_edge(
@@ -1368,7 +1355,8 @@ def _validate_cfg_layout_from_band_low_edge(
         return
     note = _waveguide_skipped_note(skipped)
 
-    for (label, direction, _axis, _side, _x_p, pad_m, far_path, f_c, speed) in findings:
+    for (label, direction, _axis, _side, _x_p, pad_m, far_path, cfg) in findings:
+        f_c, speed = float(cfg.f_cutoff), port_light_speed(cfg)
         if f_c <= 0.0 or f_min <= f_c:
             continue
         ratio = f_min / f_c
@@ -1433,7 +1421,7 @@ def _validate_cfg_record_vs_far_boundary(
     else:
         if traced_skip(grid.dt, "_validate_cfg_record_vs_far_boundary"):
             return
-        dt = float(grid.dt)
+        dt = float(uniform_step_dt(grid, self._stencil_order))
         freq_max = float(getattr(grid, "freq_max", None) or self._freq_max)
         if n_steps is None:
             n_steps = steps_for_periods(dt, freq_max, num_periods)
@@ -1451,14 +1439,29 @@ def _validate_cfg_record_vs_far_boundary(
         return
     note = _waveguide_skipped_note(skipped)
 
-    for (label, direction, axis, side, x_p, pad_m, far_path, f_c, speed) in findings:
+    for (label, direction, axis, side, x_p, pad_m, far_path, cfg) in findings:
+        f_c = float(cfg.f_cutoff)
         geom = (
             f"far_path = {far_path * 1e3:.4g} mm (port plane "
             f"{x_p * 1e3:.4g} mm to the {axis}-{side} outer wall on a "
             f"{float(self._domain[axis_map[axis]]) * 1e3:.4g} mm domain, "
             f"absorber pad {pad_m * 1e3:.4g} mm included)"
         )
-        if f_c > 0.0 and f_min <= f_c:
+        dispersion = port_dispersion(cfg, [f_min], host=True)
+        if dispersion.at_mesh_limit[0]:
+            limit = ("temporal Nyquist limit" if at_temporal_limit(f_min, cfg.dt)
+                     else "mesh propagation limit")
+            _w.warn(PreflightWarning(
+                f"{label} ({direction}): the lowest measured frequency "
+                f"f_min = {f_min / 1e9:.5g} GHz reaches or exceeds the {limit}. "
+                "No wave travels at this frequency and NO T/tau_far ratio is reported. "
+                "Reduce the cell width along the guide or lower the measured frequency.",
+                code="record_far_boundary_band_above_mesh_limit",
+                loc=label,
+                source="_validate_cfg_record_vs_far_boundary",
+            ), stacklevel=3)
+            continue
+        if not dispersion.travels[0]:
             _w.warn(PreflightWarning(
                 f"{label} ({direction}): the lowest measured frequency "
                 f"f_min = {f_min / 1e9:.5g} GHz is at or below this port's "
@@ -1475,7 +1478,7 @@ def _validate_cfg_record_vs_far_boundary(
                 source="_validate_cfg_record_vs_far_boundary",
             ), stacklevel=3)
             continue
-        v_g = speed * math.sqrt(max(0.0, 1.0 - (f_c / f_min) ** 2)) if f_c > 0 else speed
+        v_g = float(dispersion.group_velocity[0])
         if v_g <= 0.0 or far_path <= 0.0:
             continue
         tau_far = 2.0 * far_path / v_g
@@ -1527,19 +1530,14 @@ def _validate_cfg_port_index_mirror_covariance(
 ) -> None:
     """Mirror covariance of every plane index an opposite-direction port pair uses.
 
-    The static audit that found the shipped E-plane offset without running
-    FDTD. Two ports facing each other on one axis are mirror images when
+    Two ports facing each other on one axis are mirror images when
     each plane's two indices sum to the covariant value for that plane's
     lattice — ``n_axis - 1`` on the primal (E-node) lattice and
     ``n_axis - 2`` on the dual (H) lattice, since a dual node at
     ``(j+0.5)*d`` mirrors to ``j' = n_axis - 2 - j``.
 
-    ``apply_waveguide_port_e`` puts the ``-`` port's E correction at
-    ``x_index + 1`` (``rfx/sources/waveguide_port.py``), a KNOWN shipped
-    constant, so the E-plane sum of a mirror-symmetric layout is
-    ``n_axis`` rather than ``n_axis - 1``. That is reported as information
-    with the offset divided out; anything left over after dividing it out
-    is the setup's own asymmetry and is reported as a warning.
+    The source planes come from ``Direction.launch_planes``, as the time step takes them. A pair that misses a sum is
+    not placed symmetrically and is reported as a warning.
     ``ref_x`` and ``probe_x`` of a built port config are absolute grid indices, already signed by the port's direction.
     """
     built = None
@@ -1579,47 +1577,27 @@ def _validate_cfg_port_index_mirror_covariance(
         for ip in plus:
             for im in minus:
                 cp, cm = cfgs[ip], cfgs[im]
+                (e_plus, h_plus), (e_minus, h_minus) = (
+                    Direction.parse(c.direction).launch_planes(int(c.x_index)) for c in (cp, cm))
                 planes = [
-                    ("source E plane", "primal", primal_target,
-                     int(cp.x_index), int(cm.x_index) + 1, 1),
-                    ("source H plane", "dual", dual_target,
-                     int(cp.x_index) - 1, int(cm.x_index), 0),
+                    ("source E plane", "primal", primal_target, e_plus, e_minus),
+                    ("source H plane", "dual", dual_target, h_plus, h_minus),
                     ("reference probe plane", "primal", primal_target,
-                     int(cp.ref_x), int(cm.ref_x), 0),
+                     int(cp.ref_x), int(cm.ref_x)),
                     ("measurement probe plane", "primal", primal_target,
-                     int(cp.probe_x), int(cm.probe_x), 0),
+                     int(cp.probe_x), int(cm.probe_x)),
                 ]
                 loc = f"waveguide_port[{ip}]/waveguide_port[{im}] on {axis}"
-                for (name, lattice, target, i_plus, i_minus, shipped) in planes:
+                for (name, lattice, target, i_plus, i_minus) in planes:
                     total = i_plus + i_minus
-                    if total - shipped == target:
-                        if shipped:
-                            _w.warn(PreflightWarning(
-                                f"waveguide port index mirror audit, {name} "
-                                f"({axis}-axis): i(+) = {i_plus}, "
-                                f"i(-) = {i_minus}, sum = {total} on "
-                                f"n_axis = {n_axis}; the covariant sum for a "
-                                f"{lattice} plane is {target}. The "
-                                f"+{shipped} difference is the KNOWN shipped "
-                                f"offset — apply_waveguide_port_e places the "
-                                f"'-' port's E correction at x_index + 1 — "
-                                f"not an asymmetry in this setup. Reported "
-                                f"as information.",
-                                code="port_index_mirror_known_e_plane_offset",
-                                severity="info",
-                                loc=loc,
-                                source="_validate_cfg_port_index_mirror_covariance",
-                            ), stacklevel=3)
+                    if total == target:
                         continue
                     _w.warn(PreflightWarning(
                         f"waveguide port index mirror audit, {name} "
                         f"({axis}-axis): i(+) = {i_plus}, i(-) = {i_minus}, "
                         f"sum = {total}, but the covariant sum is "
-                        f"{target + shipped} on n_axis = {n_axis} "
-                        f"({lattice} lattice"
-                        + (f", including the known +{shipped} shipped "
-                           f"E-plane offset" if shipped else "")
-                        + "). The two ports are not mirror images on "
+                        f"{target} on n_axis = {n_axis} "
+                        f"({lattice} lattice). The two ports are not mirror images on "
                         "this plane; check x_position, ref_offset / "
                         "probe_offset and reference_plane.",
                         code="port_index_mirror_asymmetry",

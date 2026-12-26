@@ -52,10 +52,13 @@ def refuse_bare_waveguide_edges(sim, grid, *, lane, conformal_weights=_DEFAULT):
         _check_edges(sim, grid, masks, lane)
 
 
-def default_conformal_weights(sim, grid, root):
+def default_conformal_weights(sim, grid, root=None):
     """Weights run() forms when ``conformal_pec`` follows Boundary(conformal=True)."""
     if sim._uses_nonuniform_mesh or not sim._boundary_spec.conformal_faces():
         return None
+    if root is None:
+        from rfx.model.conductors import realized_conductors
+        root = realized_conductors(sim, grid)
     pec_shapes = root.assembly[4]
     if not pec_shapes:
         return None

@@ -27,60 +27,48 @@ def _run(kind, channel):
 def measured(request):
     import rfx.sparams.mixed as mixed
     kind, channel = request.param
-    projection_calls, live_counts = [], []
-    project, assemble = mixed._project_passive, mixed._assemble_mixed_power_wave_s
+    projection_calls = []
+    project = mixed._project_passive
 
     def recording_projection(s):
         projection_calls.append(True)
         return project(s)
 
-    def recording_assembly(*args, **kwargs):
-        live_counts.append(np.asarray(args[5]).copy())
-        return assemble(*args, **kwargs)
-
     with pytest.MonkeyPatch.context() as patch, warnings.catch_warnings(record=True) as seen:
         patch.setattr(mixed, '_project_passive', recording_projection)
-        patch.setattr(mixed, '_assemble_mixed_power_wave_s', recording_assembly)
         warnings.simplefilter('always')
         result, raw = _run(kind, channel)
-    np.testing.assert_array_equal(live_counts, [[3 if kind == 'wire3' else 1]])
     return kind, channel, result, raw, seen, projection_calls
 
 
-def _independent_msl_column(raw, n_live):
+def _independent_msl_column(raw, freqs):
     """Documented b/a, written independently using the run's raw phasors."""
     run = raw['drive_plan'].index(('msl', 0))
     z = raw['z0_hj_msl'][0]
     voltage, current = raw['v0_msl'][run, 0], raw['i_msl'][run, 0]
     incident = (voltage + z * current) / (2 * np.sqrt(z))
     reflected = (voltage - z * current) / (2 * np.sqrt(z))
-    z_cell = 50.0 / n_live
-    receive = (raw['v_lw'][run, 0] - z_cell * raw['i_lw'][run, 0]) / (2 * np.sqrt(z_cell))
+    average = np.cos(np.pi * np.asarray(freqs) * _base_sim()[0]._build_grid().dt)
+    receive = raw['v_lw'][run, 0] * np.sqrt(average / 50.0)
     return np.asarray([receive / incident, reflected / incident])
 
 
 def test_returned_entries_and_witnesses(measured):
     """The oracle is the documented b/a of the raw probe-0 phasors at the line Z0."""
-    kind, channel, result, raw, _, _ = measured
+    _, channel, result, raw, _, _ = measured
     s = np.asarray(probe0_s(result, line_s(result, np.asarray(result.S))))
     assert np.isnan(s[:, 0]).all()
     assert np.isnan(result.s21_power_witness[:, 0]).all()
-    expected = _independent_msl_column(raw, 3 if kind == 'wire3' else 1)
+    expected = _independent_msl_column(raw, result.freqs)
     np.testing.assert_allclose(s[1, 1], expected[1], rtol=1e-6, atol=1e-7)
     if channel == 'wave':
-        if kind == 'wire3':
-            assert np.isnan(s[0, 1]).all()
-        else:
-            np.testing.assert_allclose(s[0, 1], expected[0], rtol=1e-6, atol=1e-7)
+        np.testing.assert_allclose(s[0, 1], expected[0], rtol=1e-6, atol=1e-7)
         assert result.S_wave is None
     else:
         s_wave = np.asarray(probe0_s(result, line_s(result, np.asarray(result.S_wave))))
         assert np.isnan(s_wave[:, 0]).all()
         np.testing.assert_allclose(s_wave[1, 1], expected[1], rtol=1e-6, atol=1e-7)
-        if kind == 'wire3':
-            assert np.isnan(s_wave[0, 1]).all()
-        else:
-            np.testing.assert_allclose(s_wave[0, 1], expected[0], rtol=1e-6, atol=1e-7)
+        np.testing.assert_allclose(s_wave[0, 1], expected[0], rtol=1e-6, atol=1e-7)
         run = raw['drive_plan'].index(('msl', 0))
         net = np.maximum(-raw['plane_msl_flux'][run, 0], 0.0)
         incident_power = net / np.maximum(1 - np.abs(expected[1])**2, 0.05)
@@ -93,7 +81,7 @@ def test_returned_entries_and_witnesses(measured):
 
 
 def test_projection_is_not_formed_and_warning_names_refusal(measured):
-    kind, channel, result, _, seen, calls = measured
+    _, _, result, _, seen, calls = measured
     refusals = [w for w in seen if 'refused lumped/wire-driven columns' in str(w.message)]
     assert not any(issubclass(w.category, PreDecisionLumpedDiagonalWarning) for w in seen)
     assert not calls
@@ -102,17 +90,10 @@ def test_projection_is_not_formed_and_warning_names_refusal(measured):
     assert len(refusals) == 1 and refusals[0].category is AccuracyWarning
     message = str(refusals[0].message)
     assert "S[:,0] (port 'lw0', index 0)" in message
-    assert 'per-cell drive frame' in message and 'whole-port wave later' in message
+    assert "not yet read from the port's own source voltage" in message
     assert 'joint passivity projection is not formed' in message
     assert 'uniform run(compute_s_params=True) S driver on a model without MSL ports' in message
     assert 'or use MSL ports only' in message
-    if kind == 'wire3':
-        matrix = 'S_wave' if channel == 'flux' else 'S'
-        assert f"{matrix}[0,1] ('lw0', index 0 <- 'msl_0', index 1)" in message
-        assert ('a multi-cell wire receive wave is formed per cell and reads 1/n_live '
-                "of the power; use magnitude_channel='flux'") in message
-    else:
-        assert 'Refused receive entries' not in message
     assert not any('nonfinite_sparams' in str(w.message) for w in seen)
 
 
@@ -157,20 +138,16 @@ def test_partial_checks_only_exempt_the_refused_positions():
             _warn_if_nonpassive_smatrix(result, extractor='mixed', refused_positions=mask, strict=True)
 
 
-@pytest.mark.parametrize('wire_mode', [False, True])
-def test_every_driven_column_is_refused(wire_mode):
+def test_every_driven_column_is_refused():
     """Independently chosen Z=4 phasors give a=1, passive b=1, MSL reflection=0."""
     from rfx.sparams._common import _assemble_mixed_power_wave_s, _mixed_flux_magnitude_override
     v = np.full((3, 2, 2), 2.0 + 0j)
-    current = np.full_like(v, -0.5)
-    for k in range(2):
-        v[k, k], current[k, k] = -2.0, 0.5
     vm = np.full((3, 1, 2), 2.0 + 0j)
     im = np.full_like(vm, -0.5)
     im[2] = 0.5
     plan = [('lw', 0), ('lw', 1), ('msl', 0)]
     wave, witness = _assemble_mixed_power_wave_s(
-        v, current, vm, im, [4.0, 4.0], [1, 1], [4.0], wire_mode, plan)
+        v, vm, im, [4.0, 4.0], [4.0], plan)
     expected = np.ones((3, 3, 2), dtype=np.complex64)
     expected[:, :2] = np.nan
     expected[2, 2] = 0.0
@@ -186,14 +163,10 @@ def test_every_driven_column_is_refused(wire_mode):
     assert not ill.any()
 
 
-def test_masks_cover_each_drive_and_only_multi_cell_wire_receivers():
-    from rfx.sparams._mixed_checks import _mixed_refusal_masks
+def test_the_mask_covers_each_lumped_or_wire_drive():
+    from rfx.sparams._mixed_checks import _mixed_refusal_mask
     plan = [('lw', 0), ('lw', 1), ('msl', 0), ('msl', 1)]
-    flux, wave = _mixed_refusal_masks(4, 2, [1, 3], True, plan)
-    np.testing.assert_array_equal(flux, [[1, 1, 0, 0], [1, 1, 0, 0],
-                                       [1, 1, 0, 0], [1, 1, 0, 0]])
-    np.testing.assert_array_equal(wave, [[1, 1, 0, 0], [1, 1, 1, 1],
-                                       [1, 1, 0, 0], [1, 1, 0, 0]])
+    np.testing.assert_array_equal(_mixed_refusal_mask(4, plan), [[1, 1, 0, 0]] * 4)
 
 
 def test_flux_refusal_does_not_change_other_nan_diagonals():
@@ -220,7 +193,7 @@ def test_msl_reference_uses_declared_impedance_once():
         result, raw = sim.compute_mixed_s_matrix(
             freqs=np.array([2e9]), n_steps=16, skip_preflight=True,
             magnitude_channel='wave', return_diagnostics=True)
-    line = _independent_msl_column(raw, 1)
+    line = _independent_msl_column(raw, result.freqs)
     phase = np.exp(-1j * np.asarray(result.shift_beta[1]) * result.reference_plane_offsets_m[1])
     line[0] *= phase
     line[1] *= phase ** 2

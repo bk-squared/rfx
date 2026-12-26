@@ -180,15 +180,17 @@ def test_port_bins(kind, path, ringdown):
             'multi-graded': 'The forward(distributed=True) lane (fwd_distributed_nu): a coaxial port (add_coaxial_port) is not carried',
         }[path]
         _same_refusal(eager, actual, RfxUnsupported, leading)
-    elif ringdown and path.startswith('multi-'):
-        _same_refusal(eager, actual, RfxUnsupported,
-                      'forward(ringdown=...) is not supported with distributed=True')
     elif ringdown and kind != 'wire':
+        caller = 'run/forward' if path.startswith('multi-') else 'forward'
         _same_refusal(eager, actual, RfxUnsupported,
-                      'forward(ringdown=...) completes wire-port S-parameters only;')
+                      f'{caller}(ringdown=...) completes wire-port S-parameters only;')
     elif ringdown:
         concrete = _evaluate(lambda: _call(sim, path, ringdown, REQUEST), compiled=True)
-        if path == 'graded' and eager[1] is not None:
+        if path == 'multi-uniform' and concrete[2]:
+            _success(eager)
+            _refusal(concrete, NotImplementedError,
+                     'forward(distributed=True) on a uniform mesh cannot compute port S-parameters')
+        elif path.endswith('graded') and eager[1] is not None:
             assert type(eager[1]) is ValueError
             assert 'is still on inside the identification window' in str(eager[1])
             _same_refusal(eager, concrete, ValueError, 'forward(ringdown=...):')

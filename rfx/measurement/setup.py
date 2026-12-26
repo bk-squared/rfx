@@ -41,18 +41,15 @@ def register_plane(sim, axis, coordinate, component, freqs, n_freqs, name, regio
 def build_planes(sim, grid, n_steps, *, dft_window='rect'):
     from rfx.measurement import default_frequency_grid
     from rfx.probes.probes import init_dft_plane_probe
-    from rfx._internal._grid_metric import image_offset
-    from rfx.measurement.plan import _index
+    from rfx._internal._grid_metric import image_offset, plane_index
     probes = []
     for entry in sim._dft_planes:
         axis = 'xyz'.index(entry.axis)
-        position = [0., 0., 0.]
-        position[axis] = entry.coordinate
         with jax.ensure_compile_time_eval():
             bins = (entry.freqs if entry.freqs is not None else
                     default_frequency_grid(sim._freq_max, entry.n_freqs))
         probes.append(init_dft_plane_probe(
-            axis=axis, index=_index(grid, tuple(position))[axis], component=entry.component,
+            axis=axis, index=plane_index(grid, axis, entry.coordinate, entry.component), component=entry.component,
             freqs=bins, grid_shape=grid.shape, dft_total_steps=n_steps,
             dft_window=dft_window,
             region=getattr(sim, '_dft_plane_regions', {}).get(entry.name),

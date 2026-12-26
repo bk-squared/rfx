@@ -20,7 +20,7 @@ import pytest
 
 from rfx.api import Simulation
 from rfx.boundaries.spec import Boundary, BoundarySpec
-from rfx.geometry import Box, Cylinder
+from rfx.geometry import Box, Cylinder, Via
 from rfx.interop import (
     CST_EMITTER_VERSION,
     UnsupportedDesignFeature,
@@ -226,6 +226,28 @@ def test_port_end_shortened_to_a_face_inside_its_end_cell():
 def test_port_end_is_refused_where_rfx_and_the_tool_would_differ(arm, match):
     with _refuses(match):
         plan_cst_projection(design_to_dict(_dipole(arm=arm)))
+
+
+@pytest.mark.parametrize("bottom, outcome", [
+    pytest.param(0.082, 82.0, id="pad-on-the-end-node"),
+    pytest.param(0.0815, 81.5, id="pad-inside-the-end-cell"),
+    pytest.param(0.080, r"geometry\[1\] covers rfx's port cell 80\.0", id="barrel-on-the-port-cell"),
+])
+def test_a_port_meets_a_metal_via_as_it_meets_its_boxes(bottom, outcome):
+    via = Via(center=(0.060, 0.060), drill_radius=0.002, pad_radius=0.004, layers=[(bottom, 0.117)])
+    whole, pieces = _dipole(arm=via), _dipole(arm=via.to_shapes()[0][0])
+    for pad, _ in via.to_shapes()[1:]:
+        pieces.add(pad, material="pec")
+    if isinstance(outcome, str):
+        for sim in (whole, pieces):
+            with _refuses(outcome):
+                plan_cst_projection(design_to_dict(sim))
+        return
+    plans = [plan_cst_projection(design_to_dict(sim)) for sim in (whole, pieces)]
+    assert plans[0].common.ports == plans[1].common.ports
+    assert plans[0].common.ports[0].stop == pytest.approx((60.0, 60.0, outcome))
+    note, = (n for n in plans[0].approximations if "Via.to_shapes" in n)
+    assert "a volume" in note and "a sheet" in note
 
 
 def test_lumped_port_near_a_conductor_on_a_conformal_domain_is_refused():
@@ -589,10 +611,6 @@ _DRUDE = {"omega_0": 0.0, "delta": 1.0e9, "kappa": 1.0e20}
                  "periodic boundary", id="periodic-axis-through-the-port-ends"),
     pytest.param("cavity", lambda d: d["boundary"]["spec"].update(x={"lo": "periodic", "hi": "periodic"}),
                  "periodic boundary", id="periodic-axis-across-the-port-cells"),
-    pytest.param("dipole", lambda d: d["geometry"].append(_geometry("via", {
-        "center": [0.060, 0.060], "drill_radius": 0.001, "pad_radius": 0.002, "layers": [[0.082, 0.090]],
-        "material": "pec"}, "pec")), r"geometry\[2\] is part of a via that comes within a cell of the cells "
-        r"around the port", id="via-at-a-port-end"),
     pytest.param("dipole", lambda d: d.update(thin_conductors=[_film((0.058, 0.058, 0.080), (0.062, 0.062, 0.080))]),
                  r"lumped port 1 .*the lossy film thin_conductors\[0\] lies on rfx's node plane z = 80\.0\d* mm, an "
                  r"interior node of the port, and rfx's realized sheet reaches the port line",

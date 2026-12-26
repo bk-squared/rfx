@@ -7,12 +7,14 @@ import pytest
 
 from rfx import Box, Simulation
 
+EDGE = 2**.5 / 4
+
 
 @pytest.mark.parametrize("sigma", [5.8e7, 1e4])
 @pytest.mark.parametrize("aligned", [False, True])
 def test_f0_and_pec_share_solved_spans_and_one_verdict(sigma, aligned):
     dx = .001
-    offset = .35 * dx if aligned else 0.
+    offset = EDGE * dx if aligned else 0.
     shape = Box((4*dx-offset, 4*dx-offset, 6*dx),
                 (10*dx+offset, 12*dx+offset, 6*dx))
     rows = []
@@ -44,11 +46,11 @@ def test_f0_and_pec_share_solved_spans_and_one_verdict(sigma, aligned):
 
         for axis, covered in zip(row.axes[:2], (6, 8), strict=True):
             assert axis.cell_size_m == pytest.approx(dx)
-            assert axis.realized_span_m == pytest.approx((covered + 2*.35)*dx)
+            assert axis.realized_span_m == pytest.approx((covered + 2*EDGE)*dx)
             assert axis.declared_span_m == pytest.approx(covered*dx + 2*offset)
-            assert axis.miss_cells == pytest.approx(0. if aligned else .7, abs=1e-12)
+            assert axis.miss_cells == pytest.approx(0. if aligned else 2*EDGE, abs=1e-12)
             assert axis.miss_percent == pytest.approx(
-                0. if aligned else 100*.7/covered, abs=1e-12)
+                0. if aligned else 100*2*EDGE/covered, abs=1e-12)
         assert row.model == "solved sheet edges"
         rows.append(row)
     assert tuple(a.bounds_m for a in rows[0].axes) == tuple(a.bounds_m for a in rows[1].axes)

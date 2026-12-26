@@ -114,16 +114,6 @@ def test_c4_permittivity(graded):
         sim._assemble_materials(sim._build_realized_grid())
 
 
-def test_c5_upml_operands():
-    sim, widths = model()
-    grid = sim._build_realized_grid()
-    mats = sim._assemble_materials(grid)[0]
-    c = realize_components(mats, grid, periodic=(False,) * 3)
-    assert_expected(c.upml_sigma, c.upml_eps, widths, 9)
-    for a, b in zip(c.upml_sigma, c.sigma_update):
-        np.testing.assert_array_equal(a, b)
-
-
 def test_c2_film_shape_and_identity():
     from rfx.model.materials import with_components, validate_components
     mats = init_materials((3, 4, 5))
@@ -309,7 +299,7 @@ CONSTRUCTOR_EXCEPTIONS = {
     ('rfx/stepping/tfsf_2d.py', '_update_h_tmz'): (1, 'H-only operand: no electric conductivity consumed'),
     ('rfx/sources/tfsf_2d.py', 'apply_tfsf_2d_h'): (1, 'H-only operand: no electric conductivity consumed'),
     ('rfx/stepping/tfsf_oblique.py', 'apply_methodB_h'): (1, 'H-only operand: no electric conductivity consumed'),
-    ('rfx/stepping/waveguide_source.py', 'apply_waveguide_port_h'): (1, 'H-only operand: no electric conductivity consumed'),
+    ('rfx/stepping/waveguide_source.py', '_h_coefficient'): (1, 'H-only operand: no electric conductivity consumed'),
     ('rfx/stepping/slab.py', '_vacuum_dispersion_values'): (1, 'vacuum reference, with sigma explicitly zero'),
     ('rfx/subgridding/disjoint_3d.py', ''): (1, 'H-only operand: no electric conductivity consumed'),
     ('rfx/subgridding/sbp_sat_1d.py', '_update_h_1d'): (1, 'H-only operand: no electric conductivity consumed'),
@@ -344,19 +334,20 @@ SIGMA_READS = {
     ('rfx/interop/_design.py', 'simulation_from_design', 'spec'): (1, 'declared material returned by _resolve_material / specification mapping in this file; not assembled cells'),
     ('rfx/io.py', 'export_geometry_json', 'm'): (1, 'declared material returned by _resolve_material / specification mapping in this file; not assembled cells'),
     ('rfx/materials/__init__.py', 'set_material', 'materials'): (1, 'passing on: where(mask,new_sigma,old_sigma)'),
-    ('rfx/materials/thin_conductor.py', 'sheet_update_coeffs', 'materials'): (1, 'arithmetic: cell sigma + sheet sigma into exponential A/B'),
-    ('rfx/boundaries/cpml.py', 'apply_cpml_e', 'materials'): (3, 'fallback when a caller passes no step loss: the subgridded lanes, which refuse thin conductors; the uniform and graded steps pass the component loss'),
+    ('rfx/boundaries/cpml.py', 'apply_cpml_e', 'materials'): (1, 'tells a material with a conductivity from one without, when a caller passes no step loss'),
+    ('rfx/boundaries/cpml.py', '_edge_materials', 'materials'): (1, 'absent conductivity becomes zeros; the values per edge then come from component_e_materials, for a caller that passes no step loss: the subgridded lanes, which refuse thin conductors'),
     ('rfx/measurement/decay.py', 'advisory_inputs', 'spec'): (2, 'declared material returned by _resolve_material; names lossy materials in the until_decay cap advisory (text only, no result reads it)'),
     ('rfx/interop/emitters/_meep_edges.py', '_samples', 'materials'): (1, 'uniform volume conductivity averaged on each free edge with the Yee four-cell rule; films and lumped elements are refused'),
     ('rfx/measurement/energy_loss.py', '_volume_sigma', 'material'): (2, 'declared material returned by _resolve_material: the declared conductivity of the loss label, replayed on its owned cells, weights |E|^2 in the Ohmic loss, and the vacuum test of the pad continuation reads it; not assembled cells'),
     ('rfx/measurement/energy_loss.py', '_volume_sigma', 'product.materials'): (2, 'shape of the replayed label cells and a comparison that refuses a label cell whose assembled conductivity differs from the declared value; the loss weight is the replayed value, and a film label is folded from its own record'),
-    ('rfx/measurement/energy_loss.py', 'sheet_storage', 'materials'): (1, 'crop of the assembled cells handed to sheet_update_coeffs, the step coefficients of the same sheet edges; no second conductivity rule'),
     ('rfx/measurement/energy_windows.py', '_validate_label', 'material'): (2, 'declared material returned by _resolve_material: PEC-threshold and zero-conductivity refusal of a loss label; not assembled cells'),
     ('rfx/measurement/decay.py', 'array_lossy', 'materials'): (1, 'names lossy cells in the until_decay cap advisory for direct loop calls (text only); a film sheet loss is not named'),
     ('rfx/model/pole_stability.py', 'refuse_unstable_cells', 'materials'): (1, 'refusal only: one component\'s cell conductivity passed to pole_set_extremes per axis'),
     ('rfx/model/pole_stability.py', 'pole_set_extremes', 'materials'): (3, 'refusal only: pole-medium time-step judgement at the cell conductivity extremes; a film on a pole-medium face is not included (not measured; reported to the materials lane)'),
     ('rfx/stepping/slab_graded_legacy_loop.py', 'run_graded_legacy_slab_loop.run_fn', 'invariants[0]'): (1, 'carrier staged or passed alongside volume sigma to the shared edge reader'),
-    ('rfx/model/materials.py', '_design_box_edge_coeffs', 'materials'): (1, 'slicing/passing on to window MaterialArrays'),
+    ('rfx/surrogate.py', '_paint_kind', 'mat'): (1, 'declared material returned by _resolve_material / specification mapping in this file; not assembled cells'),
+    ('rfx/preflight/ntff.py', '_fills_space', 'spec'): (1, 'declared material returned by _resolve_material / specification mapping in this file; not assembled cells'),
+    ('rfx/model/materials.py', '_design_box_diagonal_coeffs', 'materials'): (1, 'slicing/passing on to window MaterialArrays'),
     ('rfx/model/materials.py', '_design_box_constant_ca', 'materials'): (1, 'constant-Ca proof through component_e_materials, including lumped loads and film'),
     ('rfx/model/materials.py', 'assembled_as_pec', 'mat'): (1, 'declared material returned by _resolve_material / specification mapping in this file; not assembled cells'),
     ('rfx/model/materials.py', 'assemble_cells', 'mat'): (6, 'declared material returned by _resolve_material / specification mapping in this file; not assembled cells'),
@@ -392,6 +383,25 @@ SIGMA_READS = {
     ('rfx/runners/_admission.py', '', 'm'): (1, 'explicit sigma operand; see classified constructor and shared realization reach'),
 
     ('rfx/geometry/smoothing.py', 'warn_curved_high_contrast', 'sim._resolve_material(e.material_name)'): (1, 'declared material returned by _resolve_material: PEC-threshold test that skips conductors in the advisory; not assembled cells'),
+    ('rfx/geometry/_smoothing_cells.py', '_read_block', 'sample'): (2, 'smoothed edge sigma: the encoded medium conductivities on the cells of a support that a face cuts beside its line, and how many there are; not assembled cells'),
+    ('rfx/geometry/_smoothing_media.py', 'MidpointEdges.__init__', 'media'): (1, 'smoothed edge sigma: the encoded medium conductivities along which the midpoint rule is differentiated; not assembled cells'),
+    ('rfx/geometry/_smoothing_media.py', 'through_tables', 'table'): (2, 'smoothed edge sigma: the encoded conductivities of one medium table, mapped with the others through one traced geometry; not assembled cells'),
+    ('rfx/geometry/_smoothing_media.py', 'Media.host', 'self'): (1, 'smoothed edge sigma: whether the encoded tables hold host values; not assembled cells'),
+    ('rfx/geometry/smoothing.py', '_kottke_smooth', 'm'): (1, 'smoothed edge sigma: one array to fill per conductivity direction of a medium table; not assembled cells'),
+    ('rfx/geometry/_lossy_edges.py', 'lossy_edges', 'edges'): (3, 'smoothed edge sigma: the first-order edge conductivity of one build, declared, along eps, or along marked media, which names the lossy medium of each edge; not assembled cells'),
+    ('rfx/geometry/_lossy_edges.py', 'lossy_edges', 'joint'): (1, 'full-tensor edge sigma: the first-order conductivity of edges shared by lossy media; not assembled cells'),
+    ('rfx/geometry/node_tensor.py', '_NodeEdges.__init__', 'media'): (1, 'full-tensor edge sigma: the encoded medium conductivities along which the node triplets are differentiated; not assembled cells'),
+    ('rfx/geometry/node_tensor.py', '_NodeEdges.finish', 'self.media'): (1, 'full-tensor edge sigma on exact Box content: the encoded medium conductivities weighted by slice area; not assembled cells'),
+    ('rfx/geometry/node_tensor.py', '_host_nodes', 'table'): (1, 'full-tensor edge sigma: one array to fill per conductivity direction of a medium table; not assembled cells'),
+    ('rfx/geometry/node_tensor.py', 'compute_node_tensor_eps', 'result'): (1, 'full-tensor edge sigma of the one declared direction; not assembled cells'),
+    ('rfx/geometry/node_tensor.py', '_host_nodes', 'local'): (1, 'one x-slab result of the full-tensor build copied into the whole-grid edge sigma; not assembled cells'),
+    ('rfx/model/loss_fade.py', 'cell_conductivity', 'materials'): (1, 'passing on: the assembled cell sigma averaged to the edges that keep the loss of their cells; volume_cells holds no sheet'),
+    ('rfx/model/loss_fade.py', 'law_share', 'materials'): (1, 'mask of the lossy cells around an edge, for the loss tangent that sets the share of the edge law; volume_cells holds no sheet'),
+    ('rfx/model/loss_fade.py', 'law_share', 'edges'): (1, 'smoothed edge sigma: which edges hold each very lossy medium; not assembled cells'),
+    ('rfx/model/tensor_operands.py', 'TensorOperands.of', 'eps'): (1, 'SmoothedEps edge sigma carried as volume_sigma until attach_tensor replaces the component sigma'),
+    ('rfx/model/tensor_operands.py', 'smoothed_eps', 'sim._resolve_material(entry.material_name)'): (1, 'declared material returned by _resolve_material: each smoothed shape sigma handed to the edge builders; not assembled cells'),
+    ('rfx/model/tensor_operands.py', '_edge_conductivity', 'components'): (1, 'passing on: the realized cell-average sigma, kept on edges cut by conformal metal'),
+    ('rfx/model/tensor_operands.py', 'step_tensor', 'materials.components'): (1, 'identity check that the component sigma is the attached full-tensor volume sigma; compared, never assembled into a coefficient'),
     ('rfx/runners/_admission.py', '_pec_shapes', 'sim._resolve_material(entry.material_name)'): (1, 'declared material returned by _resolve_material / specification mapping in this file; not assembled cells'),
     ('rfx/runners/_admission.py', '_refuse_traced_conformal_shapes', 'sim._resolve_material(entry.material_name)'): (1, 'declared material returned by _resolve_material / specification mapping in this file; not assembled cells'),
     ('rfx/runners/_admission.py', '_placed', 'material'): (1, 'declared material returned by _resolve_material / specification mapping in this file; not assembled cells'),
@@ -401,13 +411,14 @@ SIGMA_READS = {
     ('rfx/stepping/slab_update.py', 'update_h_nu_shmap', 'mat'): (1, 'passing on into MaterialArrays for H update'),
     ('rfx/stepping/slab_graded_legacy_loop.py', 'run_graded_legacy_slab_loop._update_e_dispersive_shmap', 'mat'): (1, 'passing on to dispersive E shard-map'),
     ('rfx/runners/distributed_v2.py', '_shard_materials', 'materials'): (1, 'slicing/passing on: device_put into MaterialArrays'),
-    ('rfx/model/design_box.py', 'resolve_design_box', 'materials'): (1, 'slicing/passing on: default box sigma from assembled cells'),
-    ('rfx/model/design_box.py', 'resolve_design_box', 'spec'): (4, 'DesignBox specification from _design_box_spec, not assembled materials'),
+    ('rfx/model/design_box.py', '_resolve_design_box', 'materials'): (1, 'slicing/passing on: default box sigma from assembled cells'),
+    ('rfx/model/design_box.py', '_resolve_design_box', 'spec'): (4, 'DesignBox specification from _design_box_spec, not assembled materials'),
     ('rfx/model/coax_shield.py', 'shield_coax_end', 'materials'): (1, 'arithmetic/write preparation: host copy of cell sigma, zeroed in the pin-less gap'),
     ('rfx/model/coax_stamp.py', 'stamp_coaxial_annular_resistor', 'materials'): (1, 'arithmetic/write preparation: host copy of cell sigma'),
     ('rfx/model/coax_stamp.py', 'stamp_coaxial_line', 'materials'): (1, 'arithmetic/write preparation: host copy of cell sigma'),
     ('rfx/subgridding/validation.py', 'validate_subgrid_setup', 'materials'): (3, 'arithmetic: material plane deltas and interface-clearance test'),
     ('rfx/subgridding/validation.py', 'validate_subgrid_setup', 'spec'): (1, 'resolved declared material in static geometry validation'),
+    ('rfx/topology.py', '_region_permeability', 'spec'): (1, 'MaterialSpec of the design region, from topology_optimize; its sigma against the metal threshold'),
     ('rfx/topology.py', 'density_to_eps', 'fields'): (1, 'TopologyMaterialFields from density_to_material_fields; definition and producer in this file'),
     ('rfx/topology.py', 'topology_optimize', 'mat_bg'): (1, 'resolved design-region MaterialSpec, local _resolve_material assignments at :462/:466'),
     ('rfx/topology.py', 'topology_optimize', 'mat_fg'): (1, 'resolved design-region MaterialSpec, local _resolve_material assignments at :462/:466'),
@@ -415,8 +426,8 @@ SIGMA_READS = {
     ('rfx/topology.py', 'topology_optimize.forward', 'fields'): (1, 'TopologyMaterialFields from density_to_material_fields; definition and producer in this file'),
     ('rfx/visualize.py', 'plot_geometry_2d_slice', '_geo_mats'): (1, 'threshold / conductor overlay'),
     ('rfx/vmap_sweep.py', '_apply_batched_thin_conductors._one', 'mats'): (1, 'passing on: folded sigma returned per batch'),
-    ('rfx/vmap_sweep.py', '_build_batched_materials', 'base_materials'): (1, 'slicing/passing on; global non-zero mask and batch replacement'),
-    ('rfx/vmap_sweep.py', '_build_batched_materials', 'pre_materials'): (1, 'slicing/passing on; global non-zero mask and batch replacement'),
+    ('rfx/vmap_sweep.py', '_sweep_targets', 'mat'): (1, 'declared conductivity for vacuum and PEC classification'),
+    ('rfx/vmap_sweep.py', '_build_batched_materials', 'pre_materials'): (1, 'batch replacement on volume cells before film application'),
     ('rfx/vmap_sweep.py', 'vmap_material_sweep', 'batched_materials'): (2, 'slicing/passing on: batch slice / batched scan argument'),
 }
 

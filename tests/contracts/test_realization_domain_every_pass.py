@@ -32,7 +32,7 @@ def mixed_materials_forward(sim):
                             freqs=jnp.array([2.5e9]), name="domain_contract")
     grid = sim._build_grid()
     materials, debye, lorentz, pec, *_ = sim._assemble_materials(grid)
-    channels = [np.zeros((1, 1, 1), dtype=complex) for _ in range(3)]
+    channels = [np.zeros((1, 1, 1), dtype=complex) for _ in range(2)]
     return _run_mixed_drive(
         _diagnostics=(), _mx_pec_sheets=(), _mx_pec_wires=(), box_lw=None,
         debye_spec=debye, flux_faces_lw=(), flux_names_msl=(),
@@ -40,7 +40,7 @@ def mixed_materials_forward(sim):
         lorentz_spec=lorentz, magnitude_channel="vi", materials=materials,
         merge_diagnostics=merge_diagnostics, n_freqs_used=1, n_lw=1,
         n_steps=2, pec_mask=pec, plane_msl=None, run_idx=0,
-        v_lw=channels[0], variant=sim, vref_lw=channels[2], wire_mode=False,
+        v_lw=channels[0], variant=sim, wire_mode=False,
     )
 
 

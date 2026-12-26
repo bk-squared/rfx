@@ -238,7 +238,7 @@ jobs:
       # classify step that died after its checkout, a future refactor that
       # renames the output — must run everything, not skip everything. Only the
       # one value the classifier is known to emit for "nothing to see" skips.
-      - name: Guard + preflight suite (incl. upml/Floquet regression locks)
+      - name: Guard + preflight suite (incl. Floquet regression locks)
         if: needs.changes.outputs.code_changed != 'false'
         # -o addopts="" overrides the pyproject default marker filter so a
         # future slow/gpu mark inside these files cannot silently deselect

@@ -1,7 +1,8 @@
 """Face-normal ties in issue #2799: traced parity, mirrors, and bisectors.
 
 Geometry and effective-tie counts are evaluated independently in float64.
-The closed forms use declared face normals and one-dimensional fill only.
+The closed form of a cylinder rim uses declared face normals and one-dimensional fill only.
+That of a box edge uses the part of the cell that the box fills on each axis.
 The graded Ey sample (3, 4.5, 3) mm lies 0.6 mm inside both faces with L=3 mm.
 """
 import resource
@@ -162,8 +163,9 @@ def test_bisector_closed_form(scene):
     normal = faces.sum(axis=0)
     normal /= np.linalg.norm(normal)
     n_squared = normal[1] ** 2
-    expected = 1 / (n_squared * (fill / 4 + 1 - fill)
-                    + (1 - n_squared) / (fill * 4 + 1 - fill))
+    beside = fill * 4 + 1 - fill
+    expected = 1 / (fill / beside + 1 - fill) if kind == 'box' else 1 / (
+        n_squared * (fill / 4 + 1 - fill) + (1 - n_squared) / beside)
     lines = _lines(grid, 1)[0]
     index = tuple(int(np.argmin(abs(a - p))) for a, p in zip(lines, point))
     assert all(abs(a[i] - p) <= 1e-12 for a, i, p in zip(lines, index, point))
@@ -375,8 +377,8 @@ def test_needle_coordinate_mirrors(needle, axis):
 
 
 @pytest.mark.parametrize('entry', ['simulation', 'grid'])
-def test_two_dimensional_box_away_from_ties(entry, monkeypatch):
-    """(viii): the main nearest-face result, independently computed off ties."""
+def test_two_dimensional_box_fills_each_cell_by_its_share(entry, monkeypatch):
+    """(viii): beside the faces and at the corners the box counts by its length in the cell on each axis."""
     from rfx.geometry import smoothing
     from rfx.grid import Grid
 
@@ -405,29 +407,14 @@ def test_two_dimensional_box_away_from_ties(entry, monkeypatch):
     for grid, actual in captures:
         assert len(grid.domain) == (3 if entry == 'simulation' else 2)
         assert grid.shape[2] == 1
-        tau = min(16 * np.finfo(np.float32).eps * 2 * max(domain), .01 * h)
-        centre = (np.asarray(box.corner_lo) + np.asarray(box.corner_hi)) / 2
-        half = (np.asarray(box.corner_hi) - np.asarray(box.corner_lo)) / 2
-        counts, errors = [], []
         for component in range(3):
-            points = np.meshgrid(*_lines(grid, component)[0], indexing='ij')
-            delta = np.stack([q - c for q, c in zip(points, centre)])
-            distance = abs(delta) - half[:, None, None, None]
-            top = np.max(distance, axis=0)
-            tied = distance >= top - tau
-            tie = (np.sum(tied, axis=0) > 1) | np.any(tied & (abs(delta) <= tau), axis=0)
-            sdf = np.sqrt(np.sum(np.maximum(distance, 0) ** 2, axis=0)) + np.minimum(top, 0)
-            p = np.clip(.5 - sdf / h, 0., 1.)
-            normal_axis = np.argmax(distance, axis=0)
-            expected = np.where(normal_axis == component, 1 / (p / 4 + 1 - p), p * 4 + 1 - p)
-            mask = ~tie
-            assert np.count_nonzero(mask) > 0
-            np.testing.assert_allclose(actual[component][mask], expected[mask], rtol=1e-6, atol=0)
-            counts.append(int(np.count_nonzero(mask)))
-            errors.append(float(np.max(abs(actual[component][mask] - expected[mask]))))
-        print(f'2d {entry}: domain={grid.domain}, shape={grid.shape}, '
-              f'non-tie samples={counts}, main-rule differences={errors}, '
-              f'epsilon range={actual.min(), actual.max()}')
+            shares = [np.clip(np.minimum(line + h / 2, high) - np.maximum(line - h / 2, low), 0., h) / h
+                      for line, low, high in zip(_lines(grid, component)[0], box.corner_lo, box.corner_hi)]
+            shares = list(np.meshgrid(*shares, indexing='ij'))
+            along = shares.pop(component)
+            beside = 1 + 3 * shares[0] * shares[1]
+            assert np.count_nonzero((along > 0) & (along < 1) & (beside > 1) & (beside < 4)) == (0 if component == 2 else 4)
+            np.testing.assert_allclose(actual[component], 1 / (along / beside + 1 - along), rtol=1e-6, atol=0)
 
 
 def test_box_fallback_normal_requires_one_opposite_pair():

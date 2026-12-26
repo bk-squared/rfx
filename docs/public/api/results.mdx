@@ -18,7 +18,7 @@ result objects of the S-parameter calculators. For worked examples see
 | `add_probe(position, component="ez")` | one field component at one point, every step | `Result.time_series[:, i]` |
 | `add_vector_probe(position)` | all six components at one point | six more columns of `time_series` |
 | `add_dft_plane_probe(*, axis, coordinate, component="ez", freqs=None, n_freqs=50, name=None)` | one component on a whole plane, at chosen frequencies | `Result.dft_planes[name]` |
-| `add_flux_monitor(*, axis, coordinate, freqs=None, n_freqs=50, size=None, center=None, name=None, dft_window="rect", dft_window_alpha=0.25)` | power through a plane (or a `size` rectangle of it) | `Result.flux_monitors[name]` |
+| `add_flux_monitor(*, axis, coordinate, freqs=None, n_freqs=50, size=None, center=None, name=None, dft_window="rect", dft_window_alpha=0.25)` | power through a plane (or a `size` rectangle of it); a `dft_window` other than `"rect"` fits only a drive that is still on when the record ends | `Result.flux_monitors[name]` |
 | `add_ntff_box(corner_lo, corner_hi, freqs=None, n_freqs=50)` | tangential fields on a closed box, for far fields | `Result.ntff_data`, `Result.ntff_box` |
 | `run(snapshot=SnapshotSpec(...))` or `forward(snapshot=SnapshotSpec(...))` | field frames during the run | `Result.snapshots`, `Result.snapshot_axes` |
 
@@ -60,8 +60,7 @@ print(result.snapshots["ez"].shape, axes.dims, axes.times_s[:2])
   frequency. For transmission, divide by the same monitor in a reference run
   without the structure; `subtract_flux_monitors(sample, ref)` removes the
   incident field at field level, so `flux_spectrum` of the result is the
-  scattered power. On fine cells or with a weak source pass `exact_f64=True` (see
-  [S-parameters](/rfx/measure/s-parameters/)).
+  scattered power.
 - A snapshot's `slice_index` counts grid cells including the absorber pad.
   Read positions and times from `result.snapshot_axes[component]` (`coords`,
   `times_s`, `steps`) rather than working them out. Frames are `interval` steps
@@ -85,9 +84,7 @@ realized incidence vectors and cross-polar residual.
 `slab_coefficients(sample, reference, transmitted=..., reflected=..., faces=(x0, x1))`
 returns the complex insertion `transmission` and the `reflection` at the front
 face of a slab under normal incidence, from a run with the slab and a run
-without it, both on one mesh, which may be graded along the wave. With
-`subpixel_smoothing=True`, keep the cells on the two sides of each face equal: across
-unequal ones the error falls at first order only. `transmitted` and `reflected` name DFT planes
+without it, both on one mesh, which may be graded along the wave. `transmitted` and `reflected` name DFT planes
 of the incident E component, one behind the slab and one before it, and `faces`
 holds the coordinates of its two faces. It accepts `run()` and `forward()` results.
 
@@ -106,8 +103,9 @@ is a separately normalized visualization, not the stored probe value.
 | `time_series` | probe records, shape `(n_steps, n_columns)` |
 | `dt` | time step in seconds |
 | `settling_db` | worst share, over the frequencies the run's spectral results read, of the value that still rings past the record's end, in dB, from poles fitted after the source ends. At or below −40 dB passes (when the identification window also holds at least 2.05 longest round trips of the realized domain and materials). `nan` or `None` when it could not be judged; read the status. |
-| `settling_witness` | `status` (`pass`, `fail`, `undetermined`, `absent`; only `pass` is a pass), `reason`, and the per-frequency shares behind `settling_db` |
+| `settling_witness` | `status` (`pass`, `fail`, `undetermined`, `absent`; only `pass` is a pass), `reason`, and the per-frequency shares behind `settling_db`, at the frequencies `freqs_hz` (Hz) in the same order |
 | `settling_echo_bound` | device-computed float32 echo-bound terms (`D`, `g`, `n_max`, `tau_max`) used to check that the identification window holds at least 2.05 longest round trips |
+| `source_end_index` | record sample after which every drive has ended at the farthest probe; the record's length when a drive has not ended, `None` when unknown. `find_resonances()` starts there |
 | `s_params`, `freqs` | lumped/wire port S-matrix `[receiver, driven, freq]` and its frequencies (Hz) |
 | `wire_port_sparams` | wire-port details |
 | `ringdown` | ring-down completion, when `run(ringdown=...)` was used |
@@ -228,7 +226,11 @@ numbers and NumPy arrays) stays as computed during the trace.
 
 - On a graded mesh with traced cell widths and no pinned time step, `dt` and
   `grid.dt` are arrays, the float64 width copies of traced axes are `None`, and
-  host fields come from the declared widths.
+  host fields come from the declared widths. When the conductivity
+  gradient advisory is present and the time step is traced, its
+  `record_time_s` and `x_min` both read `"not evaluated (traced)"`.
+  The step count remains available. To get the duration inside the
+  differentiated function, multiply `n_steps` by `result.dt`.
 - `freqs` is batched by `jax.vmap` when it is a JAX array and stays unbatched
   when the lane returns a NumPy array.
 - Read a vmapped result one element at a time, after
@@ -249,7 +251,8 @@ With `forward(..., ringdown=RingdownSpec())`, `out.ringdown` is a
 `rfx.ringdown.RingdownForwardResult`, a JAX pytree. Beside `s_params`,
 `s_params_long`, `freqs` and `report`, it holds the poles of the fit, traced with
 the same derivative as the completion. The main window is
-`[window_start T, T]`. The long window starts twice as early.
+`[window_start T, T]`. The long window has the same length and starts and ends
+`window_start/2 T` earlier; `s_params_long` is completed from its own end.
 
 | Member | Contents |
 |---|---|

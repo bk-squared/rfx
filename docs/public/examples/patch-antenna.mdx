@@ -159,21 +159,18 @@ Q or efficiency, pass `surface_impedance_f0=f0`. The sheet is then modelled as
 a resistive sheet with copper's surface resistance at `f0`, on the same
 footprint, instead of as PEC.
 
-Preflight takes a metal sheet's free edge to lie 0.35 cell beyond its last
+A metal sheet's free edge is solved a fraction of a cell beyond its last
 node. The in-plane `edge_aware_profiles` mesh therefore puts the last node of
 the ground and of the patch 0.35 cell inside each drawn edge, so preflight
 predicts each sheet at its drawn size. The same mesh puts the feed and the
-probe on grid nodes. The patch is not rounded to a uniform lattice. The 0.35 was measured
-where the cell normal to the sheet is as long as the in-plane cell beside its
-edge. Here the z cells at the sheets are 0.25 to 0.29 mm and the in-plane cell
-beside each edge is 0.95 mm, ratios of 0.26 to 0.31. Near those ratios the
-offset was measured in vacuum only, with the z cell a quarter of the in-plane
-cell: 0.26 cell for a free sheet, extrapolated over three meshes, and 0.31 cell
-for a strip three cells above a ground plane, from one mesh and not checked on
-finer meshes ([the accuracy notes](/rfx/check/model-on-grid/#accuracy)). On
-the substrate face, where these sheets lie, with a different cell on each
-side, it has not been measured, so neither the solved size of this patch nor
-the direction of its error is known. `sim.fidelity_report()` and the preflight findings show the nodes the
+probe on grid nodes. The patch is not rounded to a uniform lattice. Here the z
+cells below and above the patch are 0.25 and 0.29 mm. With unequal cells there
+no single offset holds, so preflight keeps 0.35 and says that the edge rule
+does not apply; the solved size of this patch is not known to better than a
+fraction of a cell. For a number you rely on, make the two z cells equal and
+pass `normal_cell=`
+([Mesh lines at sheet edges](/rfx/model/domain-mesh/#mesh-lines-at-sheet-edges)).
+`sim.fidelity_report()` and the preflight findings show the nodes the
 grid built; neither replaces a mesh-convergence study.
 
 The substrate's x and y faces lie on the ground's edges. There the sheet's rule
@@ -243,24 +240,16 @@ openEMS.
   between neighbours of very different size, derive every z coordinate from
   the final profile: the inserted cells move the fine band. See
   [Non-Uniform Mesh](/rfx/model/domain-mesh/).
-- **Keep the drawn size.** Preflight predicts each sheet's solved size from a
-  0.35-cell edge offset and refuses a patch predicted more than 1 % off its
+- **Keep the drawn size.** Preflight predicts each sheet's solved size and
+  refuses a patch predicted more than 1 % off its
   drawn size. Build the in-plane mesh with `edge_aware_profiles`, as
   Section 2 does, rather than
-  rounding L and W to the grid, because rounding changes the antenna. That
-  mesh puts each sheet's last node 0.35 cell inside its drawn edge. The 0.35
-  was measured where the cell normal to the sheet is as long as the in-plane
-  cell beside its edge.
-  In `patch_antenna_demo.py` the z cells at the sheets are 0.38 to 0.50 mm and
-  the in-plane cells are 1.86 to 2 mm, ratios of 0.19 to 0.27. Near those
-  ratios the offset was measured in vacuum only: 0.26 cell for a free sheet
-  with the z cell a fifth or a quarter of the in-plane cell, extrapolated over
-  three meshes, and 0.31 cell for a strip three cells above a ground plane at a
-  quarter, from one mesh and not checked on finer meshes
-  ([the accuracy notes](/rfx/check/model-on-grid/#accuracy)). On the
-  substrate face, where these sheets lie, with a different cell on each side,
-  it has not been measured, so the solved patch size, and with it the
-  resonance this page reports, carries an error this page does not know. See [Check the model on the grid](/rfx/check/model-on-grid/).
+  rounding L and W to the grid, because rounding changes the antenna.
+  In `patch_antenna_demo.py` the z cells above and below each sheet are 0.38
+  and 0.50 mm. With unequal cells there no single edge offset holds
+  ([the accuracy notes](/rfx/check/model-on-grid/#accuracy)), so preflight
+  uses 0.35 cell and says so, and the solved patch size, with the resonance
+  this page reports, carries an error this page does not know. See [Check the model on the grid](/rfx/check/model-on-grid/).
 
 ## Resonance
 

@@ -19,7 +19,7 @@ import pytest
 
 from rfx.api import Simulation
 from rfx.grid import Grid
-from rfx.probes import oblique_reflection_coefficient, fresnel_r_te
+from rfx.probes import fresnel_r_te, fresnel_reflection_coefficient, oblique_reflection_coefficient
 
 F0, BW = 5e9, 0.15
 DOMAIN = (0.60, 0.12, 0.006)
@@ -31,12 +31,12 @@ EPS_R = 4.0
 
 
 def _synth(gamma_true, kx, idx, iface, f0=F0, n_periods=6, spp=24):
-    """Complex Bloch-envelope two-run series carrying a planted Γ and phase ramp e^{-j k_x x}."""
+    """Envelopes exp(-jωt + j k_x x) towards +x, with Γ planted for the phasor convention exp(+jωt)."""
     dt = 1.0 / (f0 * spp)
     n = n_periods * spp
     env = np.exp(-1j * 2 * np.pi * f0 * np.arange(n) * dt)
-    ip = np.exp(-1j * kx * idx)
-    rp = gamma_true * np.exp(-1j * kx * (2 * iface - idx))
+    ip = np.exp(1j * kx * idx)
+    rp = np.conj(gamma_true) * np.exp(1j * kx * (2 * iface - idx))
     inc = ip[None, :] * env[:, None]
     tot = (ip + rp)[None, :] * env[:, None]
     return jnp.asarray(tot), jnp.asarray(inc), dt
@@ -71,6 +71,91 @@ def test_oblique_phase_recovers_planted_complex_gamma():
     with pytest.raises(ValueError):
         oblique_reflection_coefficient(tot[:, 0], inc[:, 0], f0=F0, dt=dt,
                                        probe_index=idx, interface_index=iface)
+
+
+def test_banked_complex_phase_and_index_shape():
+    idx = np.arange(16).reshape(2, 8).T.ravel()
+    gamma = .25 - .15j
+    total, incident, dt = _synth(gamma, np.pi / 4, idx, 24.)
+    opts = dict(f0=F0, dt=dt, interface_index=24.)
+    got = oblique_reflection_coefficient(total, incident, probe_index=idx, **opts)
+    assert complex(got) == pytest.approx(gamma, rel=1e-4)
+    for bad in (idx[:-1], idx[:, None], np.arange(17)):
+        with pytest.raises(ValueError, match="probe_index"):
+            oblique_reflection_coefficient(total, incident, probe_index=bad, **opts)
+
+
+@pytest.mark.parametrize("n,cycles", [(24, 8), (32, 4), (32, 8), (32, 16), (64, 8)])
+def test_permuted_real_reflection_and_material_gradient(n, cycles):
+    gate = 48 * cycles
+    x = np.arange(2*n) + n//2
+    face = 3*n
+    a = np.cos(np.pi/6)
+    phase = 2*np.pi*a*(x-face)/n
+    t = 2*np.pi*np.arange(gate+7)[:, None]/48
+    incident = jnp.asarray(np.cos(t - phase))
+    back = jnp.asarray(np.cos(t + phase))
+
+    @jax.jit
+    def fit(order):
+        def read(total):
+            return oblique_reflection_coefficient(
+                total[:, order], incident[:, order], f0=F0, dt=1/(48*F0),
+                probe_index=jnp.asarray(x)[order], n_gate=gate, interface_index=float(face),
+            )
+
+        def slab(er):
+            b = jnp.sqrt(er - .25)
+            return read(incident + (a-b)/(a+b)*back)
+
+        gamma, tangent = jax.jvp(slab, (4.,), (1.,))
+        gradient = jax.grad(lambda er: jnp.abs(slab(er) - (.2+.1j))**2)(4.)
+        return read(incident - back), gamma, tangent, gradient
+
+    b = np.sqrt(4. - .25)
+    gamma = (a-b)/(a+b)
+    slope = -a/(b*(a+b)**2)
+    expected = [-1., gamma, slope, 2*(gamma-.2)*slope]
+    ids = np.arange(2*n)
+    for order in (ids, ids[::-1], ids.reshape(2, n).T.ravel(), np.roll(ids, n//2)):
+        got = fit(jnp.asarray(order))
+        np.testing.assert_allclose(np.asarray(got), expected, rtol=1e-4, atol=0.)
+
+
+def _real_records(gamma, kx, x, face, periods=12, spp=32):
+    """Real incident and total waves; phasor of cos(wt - kx (x - face)) is exp(-j kx (x - face))."""
+    t = 2*np.pi*np.arange(periods*spp)[:, None]/spp
+    phase = kx*(x - face)
+    incident = np.cos(t - phase)
+    total = incident + np.abs(gamma)*np.cos(t + phase + np.angle(gamma))
+    return jnp.asarray(total), jnp.asarray(incident), 1/(F0*spp)
+
+
+def test_coated_metal_phase_matches_the_normal_reader():
+    with jax.enable_x64():
+        x, face, dx = np.arange(40, 60), 80, .002
+        k = 2*np.pi*F0/C0
+        n = np.sqrt(2.2)
+        y = -1j*n/np.tan(k*n*.006)
+        exact = (1 - y)/(1 + y)
+        total, incident, dt = _real_records(exact, k*dx, x, face)
+        normal = fresnel_reflection_coefficient(
+            total, incident, f0=F0, dt=dt, probe_distances=(face - x)*dx)
+        oblique = oblique_reflection_coefficient(
+            total, incident, f0=F0, dt=dt, probe_index=x, interface_index=face)
+        np.testing.assert_allclose([normal, oblique], [exact, exact], rtol=0., atol=1e-10)
+
+
+def test_mirror_moved_back_turns_the_phase_negative():
+    with jax.enable_x64():
+        x, face, dx = np.arange(40, 60), 80, .002
+        kx = 2*np.pi*F0/C0*np.cos(np.pi/6)
+        for back in (.002, .004):
+            incident_phase = -2*kx*back
+            total, incident, dt = _real_records(-np.exp(1j*incident_phase), kx*dx, x, face)
+            got = oblique_reflection_coefficient(
+                total, incident, f0=F0, dt=dt, probe_index=x, interface_index=face)
+            np.testing.assert_allclose(np.angle(-got), incident_phase, rtol=0., atol=1e-10)
 
 
 def _build(theta):

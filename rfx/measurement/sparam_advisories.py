@@ -4,6 +4,8 @@ from __future__ import annotations
 from rfx._warning_origin import user_stacklevel
 from rfx.errors import AccuracyWarning, ConfigurationWarning
 from rfx.model.graded_admission import host_cells
+import math
+
 import numpy as np
 from rfx._internal._grid_metric import cells_crossed, distinct_cell_sizes
 from rfx.core.jax_utils import is_tracer
@@ -44,12 +46,11 @@ def _warn_msl_wave_split_unreliable(
 def _warn_msl_beta_scan_railed(
     beta_railed: np.ndarray, freqs: object, port_names: tuple
 ) -> None:
-    """Emit one aggregate warning for β-scan rail-pinned bins.
+    """Emit one aggregate warning for bins without a usable β fit.
 
     ``beta_railed`` is (n_ports, n_freqs) bool, True where a port's
-    own-drive N-probe β scan failed to bracket its optimum — the fitted
-    ``beta``/``Z0`` at that bin are the ±35% scan-window limit, not a
-    measurement.  Mirrors ``_warn_msl_wave_split_unreliable``: silent
+    own-drive N-probe β scan failed to bracket its optimum or the
+    planes cannot distinguish the waves. Mirrors ``_warn_msl_wave_split_unreliable``: silent
     while tracing (caller concretizes), one warning per extraction.
     """
     railed = np.asarray(beta_railed, dtype=bool)
@@ -72,12 +73,10 @@ def _warn_msl_beta_scan_railed(
         for p in np.flatnonzero(np.any(railed, axis=1))
     )
     warnings.warn(
-        "N-probe beta scan pinned at its own window limit: "
+        "N-probe beta scan pinned at its own window limit or waves indistinguishable: "
         f"{affected_freqs.size} bins in [{f1:.4f}, {f2:.4f}] GHz at "
-        f"port(s) {ports} minimized the fit residual at the edge of the "
-        "±35% scan around the analytic Hammerstad-Jensen guess — the "
-        "reported Z0/beta at those bins are the scan limit, NOT a "
-        f"measurement. Railed bins per port: {per_port}. "
+        f"port(s) {ports} have no usable fit. Do not quote Z0/beta there. "
+        f"Railed bins per port: {per_port}. "
         "Fitted Z0/beta are not used in S11/S21, "
         "which use measured V/I and the analytic Z0 anchor; this does not "
         "certify those inputs. S is shifted from probe 0 to the declared "
@@ -318,7 +317,7 @@ def _resolve_msl_auto_offsets(sim, entries, grid):
     from rfx.preflight._msl_probe_rules import (
         msl_min_probe_clearance,
     )
-    from rfx.preflight.msl_reflector import msl_nearest_downstream_reflector
+    from rfx.preflight.msl_reflector import msl_nearest_downstream_reflector, scanned_strip
     from rfx.preflight._common import _fmt_len, local_cell
     from rfx.preflight.msl import (
         msl_auto_probe_ladder,
@@ -440,11 +439,8 @@ def _resolve_msl_auto_offsets(sim, entries, grid):
             getattr(sim, "_geometry", []),
             x_probe=float(pe.position[_ip]),
             x_feed=float(pe.position[_ip]),
-            y_feed=float(pe.position[_iw]),
-            w_trace=float(pe.width),
+            **scanned_strip(grid, pe),
             dx=local_cell(grid, _ip, float(pe.position[_ip])),
-            width_cell=min(local_cell(grid, _iw, float(pe.position[_iw]) - float(pe.width) / 2),
-                           local_cell(grid, _iw, float(pe.position[_iw]) + float(pe.width) / 2)),
             domain_y=float(sim._domain[_iw]),
             direction=pe.direction, port_position=pe.position,
             resolve_material=sim._resolve_material,
@@ -1019,17 +1015,19 @@ _C0_SPARAMS = 299792458.0
 
 def _warn_junction_probe_clearance(
     grid, cfgs, device_sigma, ref_sigmas, freqs, *,
-    device_pec_edges=None, ref_pec_edges=None,
+    device_pec_edges=None, ref_pec_edges=None, device_media=(), ref_media=None,
 ):
-    """Advisory: probe-plane clearance from a junction (pure NumPy, no FDTD).
+    """Check modal reference clearance from a junction (pure NumPy, no FDTD).
 
     For each driven port, the junction is where the device materials differ
-    from that port's straight-guide reference. We reduce the ``sigma`` and
-    componentwise realized PEC edge differences over the two transverse axes
+    from that port's straight-guide reference. We reduce the ``sigma``, the
+    ``device_media`` against each port's ``ref_media`` (permittivity and
+    permeability arrays) and the componentwise realized PEC edge differences over the two transverse axes
     to a 1-D profile along the port normal axis, find the nearest difference
-    to the port's probe plane, and compare that clearance to evanescent decay
-    lengths of the next higher mode (TE20, cutoff ``fc2 = C0 / a``).
-    ``alpha = 2*pi*sqrt(fc2^2 -
+    to the measured modal reference, and compare its distance to evanescent decay
+    lengths of the next higher mode (TE20, cutoff ``fc2 = C0 / (n a)``
+    in a guide filled with a medium of index n).
+    ``alpha = 2*pi*n*sqrt(fc2^2 -
     f^2)/C0`` is evaluated at the band-CENTRE frequency — the validated
     far-port campaign sized its arms in mid-band decay lengths, and a band-max
     evaluation diverges (L -> inf) as the band edge approaches ``fc2``, which
@@ -1050,12 +1048,17 @@ def _warn_junction_probe_clearance(
     f_cen = 0.5 * (float(f_arr.min()) + f_max)
     for i, cfg in enumerate(cfgs):
         a = float(cfg.a)
-        fc2 = _C0_SPARAMS / a
+        speed = _C0_SPARAMS / math.sqrt(cfg.medium.eps_r * cfg.medium.mu_r)
+        fc2 = speed / a
         if f_max >= fc2:
             continue
         ax = axis_idx[cfg.normal_axis]
         other_axes = tuple(j for j in range(3) if j != ax)
         diff_profile = np.any(np.asarray(ref_sigmas[i]) != dev, axis=other_axes)
+        for device_medium, ref_medium in zip(device_media, () if ref_media is None else ref_media[i]):
+            if is_tracer(device_medium):
+                continue
+            diff_profile |= np.any(np.asarray(ref_medium) != np.asarray(device_medium), axis=other_axes)
         ref_edges = None if ref_pec_edges is None else ref_pec_edges[i]
         if device_pec_edges is not None or ref_edges is not None:
             for component in range(3):
@@ -1067,10 +1070,10 @@ def _warn_junction_probe_clearance(
         differing = np.nonzero(diff_profile)[0]
         if differing.size == 0:
             continue
-        probe = int(cfg.probe_x)
-        clearance_m = min(node_distance(grid, ax, probe, int(node))
+        plane = int(cfg.ref_x)
+        clearance_m = min(node_distance(grid, ax, plane, int(node))
                           for node in differing)
-        alpha = 2.0 * np.pi * np.sqrt(max(fc2 ** 2 - f_cen ** 2, 0.0)) / _C0_SPARAMS
+        alpha = 2.0 * np.pi * np.sqrt(max(fc2 ** 2 - f_cen ** 2, 0.0)) / speed
         if alpha <= 0.0:
             continue
         minimum_m = _MINIMUM_EVANESCENT_DECAY_LENGTHS / alpha
@@ -1078,14 +1081,14 @@ def _warn_junction_probe_clearance(
         if clearance_m < minimum_m:
             warnings.warn(PreflightWarning(
                 f"port_reference_sims: port index {i} ({cfg.normal_axis}-normal) "
-                f"probe plane is only {clearance_m * 1e3:.1f} mm from the "
+                f"measured reference plane is only {clearance_m * 1e3:.1f} mm from the "
                 f"junction — below {minimum_m * 1e3:.1f} mm (3 mid-band "
                 f"evanescent decay lengths of the next higher mode, the floor "
                 f"of the validated far-port envelope); recommend "
                 f">= {recommended_m * 1e3:.1f} mm (5 decay lengths). Compact "
                 f"port-to-junction clearance can leave the matrix non-passive "
                 f"even with matched straight-guide references — move "
-                f"the probe plane farther from the junction.",
+                f"the port and its measured section farther from the junction.",
                 code="port_junction_probe_clearance",
                 loc=f"port:{i}", source="_warn_junction_probe_clearance",
             ),

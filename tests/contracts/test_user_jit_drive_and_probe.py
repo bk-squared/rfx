@@ -102,7 +102,7 @@ def _scene(path, kind, *, refusal=False, debye=False):
         mesh = {'dz_profile': DZ_MSL} if graded else {}
     if tfsf:
         domain, dx = (32.3e-3, 30.4e-3, 28.6e-3), 2e-3
-        if path == 'uniform' and kind == 'tfsf-open':
+        if kind == 'tfsf-open':
             domain = (32.3e-3, 32e-3, 30e-3)
         mesh = {'dx_profile': np.r_[np.full(7, 2.), 1.8, 2.2,
                                    2.3, np.full(6, 2.)] * 1e-3} if graded else {}

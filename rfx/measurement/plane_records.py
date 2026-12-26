@@ -21,16 +21,18 @@ def init_plane_records(carry, planes, record_dft, n_steps):
     if len(selection) != len(planes):
         raise ValueError("record_dft must have one selection per DFT plane")
     if any(selection):
-        carry["dft_time_records"] = tuple(
-            jnp.zeros((n_steps,) + plane.accumulator.shape[1:], dtype=carry["fdtd"].ex.dtype)
-            if selection[i] else None for i, plane in enumerate(planes))
+        from rfx.model.host_assembly import commit_to_device, target_device_scope
+        with target_device_scope(carry) as target:
+            carry["dft_time_records"] = commit_to_device(tuple(
+                jnp.zeros((n_steps,) + plane.accumulator.shape[1:], dtype=carry["fdtd"].ex.dtype)
+                if selection[i] else None for i, plane in enumerate(planes)), target)
 
 
 def update_plane_records(records, samples, step):
     """Write each retained record from its corresponding plane sample."""
     if len(records) != len(samples):
         raise ValueError("DFT time record slots do not match plane samples")
-    return tuple(jax.lax.stop_gradient(record.at[step].set(samples[i]))
+    return tuple(record.at[step].set(samples[i])
                  if record is not None else None for i, record in enumerate(records))
 
 

@@ -1,7 +1,7 @@
 """Issue #42: progressive_optimize orchestrator.
 
 Runs optimize() at a sequence of increasing resolutions, upsampling the
-latent between stages via ``jax.image.resize``. Coarse stages produce a
+latent between stages at physical cell centres. Coarse stages produce a
 fast loss-landscape scan; finer stages refine on top.
 """
 

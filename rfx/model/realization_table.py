@@ -63,6 +63,13 @@ class RealizationRow:
     edge_note: str | None = None
     node_check_inputs: tuple = ()
     filled_extents_m: tuple | None = None
+    edge_offsets: tuple = ()
+
+    @property
+    def edge_offsets_text(self) -> str:
+        """Per axis, how far past its last node each free sheet edge is solved."""
+        texts = [(a.axis, getattr(a, "edge_offsets_text", "")) for a in self.record_axes]
+        return "; ".join(f"{axis}: {text}" for axis, text in texts if text)
 
 
 @dataclass(frozen=True)
@@ -107,7 +114,8 @@ class PreparedRealization:
     record: object
 
 
-def _axis(axis, declared, realized, cell):
+def _axis(axis, declared, realized, cell, compared=None):
+    compared = declared if compared is None else compared
     span = float(realized[1] - realized[0])
     drawn = None if declared is None else float(declared[1] - declared[0])
     miss = None if drawn is None else span - drawn
@@ -115,7 +123,7 @@ def _axis(axis, declared, realized, cell):
         axis, declared, realized, drawn, span, cell,
         None if miss is None else miss / cell,
         None if not drawn or miss is None else 100 * miss / drawn,
-        None if declared is None else (sum(realized) - sum(declared)) / (2 * cell))
+        None if compared is None else (sum(realized) - sum(compared)) / (2 * cell))
 
 
 def realization_table(prepared) -> RealizationTable:
@@ -128,8 +136,10 @@ def realization_table(prepared) -> RealizationTable:
         sim, record, getattr(record, "_quantity_grid", prepared.conductors.grid),
         active_axes=tuple("xyz"[a] for a, n in enumerate(prepared.conductors.grid.shape) if n > 1))
     rows = []
+    from rfx.geometry.composite import entry_labels
+    labels = entry_labels(sim)
     for entity in record.entities:
-        axes = tuple(_axis(a.axis, a.declared_bounds_m, a.bounds_m, a.cell_size_m)
+        axes = tuple(_axis(a.axis, a.declared_bounds_m, a.bounds_m, a.cell_size_m, a.comparison_bounds_m)
                      for a in entity.axes)
         declared, realized = entity.declared_footprint_area_m2, entity.realized_footprint_area_m2
         model = "mask"
@@ -137,7 +147,8 @@ def realization_table(prepared) -> RealizationTable:
         declared_bounds = entity.declared_bounds_m
         for prefix, entries in (("geometry[", sim._geometry), ("thin_conductor[", sim._thin_conductors)):
             if entity.label.startswith(prefix):
-                index = int(entity.label[len(prefix):-1])
+                index = (labels.index(entity.label) if prefix == "geometry["
+                         else int(entity.label[len(prefix):-1]))
                 declaration = entries[index].shape
                 shape = type(declaration).__name__
                 if prefix == "geometry[" and getattr(prepared.conductors.grid, "is_2d", False):
@@ -147,7 +158,8 @@ def realization_table(prepared) -> RealizationTable:
                     section_bounds = _shape_bounds(section)
                     if section_bounds is not None:
                         axes = tuple(_axis(a.axis, (section_bounds[0][i], section_bounds[1][i]),
-                                           a.bounds_m, a.cell_size_m) if i < 2 else a
+                                           a.bounds_m, a.cell_size_m, entity.axes[i].comparison_bounds_m)
+                                     if i < 2 else a
                                      for i, a in enumerate(axes))
                 try:
                     declared_bounds = tuple(tuple(float(v) for v in side)
@@ -161,7 +173,7 @@ def realization_table(prepared) -> RealizationTable:
             model = "material sampler"
             if entity.label.startswith("geometry["):
                 from rfx.geometry.cross_section import section_entries
-                sampled = section_entries(sim, quantity_grid)[int(entity.label[9:-1])].shape
+                sampled = section_entries(sim, quantity_grid)[labels.index(entity.label)].shape
                 model = sampler.get("material_sampling", {}).get(id(sampled), model)
         elif entity.kind == "wire":
             model = "lattice edge envelope"
@@ -194,7 +206,7 @@ def realization_table(prepared) -> RealizationTable:
             area_equivalent_length_m=None if realized is None else float(np.sqrt(realized)),
             area_miss_percent=None if not declared or realized is None else
             100 * (float(np.sqrt(realized / declared)) - 1),
-            record_axes=entity.axes,
+            record_axes=entity.axes, edge_offsets=entity.edge_offsets,
             declared_area_equivalent_length_m=None if declared is None else float(np.sqrt(declared)),
             area_miss_cells=None if declared is None or realized is None or not area_cell else
             (float(np.sqrt(realized)) - float(np.sqrt(declared))) / area_cell,
@@ -206,9 +218,11 @@ def realization_table(prepared) -> RealizationTable:
     original_domain = getattr(sim._unresolved_domain, "declared", sim._unresolved_domain)
     rows.append(RealizationRow("domain", "domain", tuple(
         _axis(d.axis, (0., original_domain[a] if a < len(original_domain) and
-                      original_domain[a] > 0 else d.declared_length_m), (0., d.length_m),
+                      original_domain[a] > 0 else d.declared_length_m), (0., d.solved_length_m),
               float(np.mean(record.cell_sizes[a][d.padding[0]:d.padding[0] + max(d.n_cells, 1)])))
-        for a, d in enumerate(record.domain)), model="grid nodes",
+        for a, d in enumerate(record.domain)),
+        model=("grid nodes and conformal domain planes"
+               if any(d.conformal_end_m is not None for d in record.domain) else "grid nodes"),
         domain_geometry=record.domain,
         domain_face_cells_m=tuple((float(record.cell_sizes[a][d.padding[0]]),
             float(record.cell_sizes[a][max(d.padding[0] + d.n_cells - 1, d.padding[0])]))
@@ -255,9 +269,10 @@ def _traced_table(prepared):
     from rfx.model.realization_reference import traced_inputs
     inputs = traced_inputs(sim, prepared.conductors.grid, prepared.conductors)
     status = "not evaluated: traced" if inputs else "not represented: no readable per-object kernel record"
-    rows = [RealizationRow(f"geometry[{i}]", type(e.shape).__name__,
+    from rfx.geometry.composite import entry_labels
+    rows = [RealizationRow(label, type(e.shape).__name__,
                           status=status, traced_inputs=inputs)
-            for i, e in enumerate(sim._geometry)]
+            for label, e in zip(entry_labels(sim), sim._geometry)]
     rows.extend(RealizationRow(f"thin_conductor[{i}]", "thin conductor",
                               status=status, traced_inputs=inputs)
                 for i, _ in enumerate(sim._thin_conductors))
@@ -364,8 +379,9 @@ def finish_table(sim, conductors, *, lane, realization_options=None):
     if conductors.refinements:
         object.__setattr__(table, "rows", _refined_rows(table, conductors.refinements, sim).rows)
     from rfx.core.jax_utils import is_tracer
-    record = replace(record, lane=lane,
-                     dt=record.dt if is_tracer(conductors.grid.dt) else float(conductors.grid.dt))
+    from rfx.stepping.step_count import uniform_step_dt
+    dt = uniform_step_dt(conductors.grid, sim._stencil_order)
+    record = replace(record, lane=lane, dt=record.dt if is_tracer(dt) else float(dt))
     if lane == "run_subgridded" and not conductors.refinements and conductors.kernel_context is None:
         record = replace(record, limitations=("refined region not represented",))
     if lane != "coax" and not table_wide(table.rows):

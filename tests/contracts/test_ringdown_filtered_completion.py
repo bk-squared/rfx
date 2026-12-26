@@ -707,13 +707,13 @@ def test_filtered_status_reaches_reports(monkeypatch, probe, window, code):
 
     n, dt, bins = 120, .01, np.array([0.])
     grid = SimpleNamespace(dt=dt)
-    Meta = namedtuple('Meta', 'freqs accs')
+    Meta = namedtuple('Meta', 'freqs accs impedance excite source', defaults=(50., True, None))
     meta = Meta(bins, None)
     spec = SimpleNamespace(guard=.9, sv_rel=1e-7, unit_tol=1e-8, witness_tol=1e-4,
                            window_start=.5, split=.75, source_off_tol=1e-4,
                            identification_probes=(), probe_normalization=None)
     plan = SimpleNamespace(
-        probe_mode=probe, bins=bins, freq_max=1., n_steps=n, n_start=60, n_long=30,
+        probe_mode=probe, bins=bins, freq_max=1., n_steps=n, n_start=60, n_long=30, n_long_stop=90,
         spec=spec, lane='uniform', probe_keys=(('ey', (0, 0, 0)),),
         identification_keys=(('ey', (0, 0, 0)),),
         _check_solver_step=lambda result: None,
@@ -746,7 +746,7 @@ def test_filtered_status_reaches_reports(monkeypatch, probe, window, code):
     monkeypatch.setattr(rd, 'report_context', lambda *args: ctx)
     monkeypatch.setattr(fc, 'report_context', lambda *args: ctx)
     monkeypatch.setattr(rd, '_port_vi', lambda lane, pm, unused, e, *h: (e[0], e[0], .5*e[0]))
-    monkeypatch.setattr(rd, '_assemble_core', lambda lane, pms, vp, ii, freqs, step: vp[0])
+    monkeypatch.setattr(rd, '_assemble_core', lambda lane, pms, vp, freqs, step: vp[0])
     monkeypatch.setattr(port_s, 'observed_port_s', lambda value, pairs: value)
     seen = []
 
@@ -814,13 +814,13 @@ def test_filtered_early_only_user_path(monkeypatch, probe, code):
 
     n, dt, bins = 120, .01, np.array([0.])
     grid = SimpleNamespace(dt=dt)
-    Meta = namedtuple('Meta', 'freqs accs')
+    Meta = namedtuple('Meta', 'freqs accs impedance excite source', defaults=(50., True, None))
     meta = Meta(bins, None)
     spec = SimpleNamespace(guard=.9, sv_rel=1e-7, unit_tol=1e-8, witness_tol=1e-4,
                            window_start=.5, split=.75, source_off_tol=1e-4,
                            identification_probes=(), probe_normalization=None)
     plan = SimpleNamespace(
-        probe_mode=probe, bins=bins, freq_max=1., n_steps=n, n_start=60, n_long=30,
+        probe_mode=probe, bins=bins, freq_max=1., n_steps=n, n_start=60, n_long=30, n_long_stop=90,
         spec=spec, lane='uniform', probe_keys=(('ey', (0, 0, 0)),),
         identification_keys=(('ey', (0, 0, 0)),),
         _check_solver_step=lambda result: None,
@@ -855,7 +855,7 @@ def test_filtered_early_only_user_path(monkeypatch, probe, code):
     monkeypatch.setattr(rd, 'report_context', lambda *args: ctx)
     monkeypatch.setattr(fc, 'report_context', lambda *args: ctx)
     monkeypatch.setattr(rd, '_port_vi', lambda lane, pm, unused, e, *h: (e[0], e[0], .5*e[0]))
-    monkeypatch.setattr(rd, '_assemble_core', lambda lane, pms, vp, ii, freqs, step: vp[0])
+    monkeypatch.setattr(rd, '_assemble_core', lambda lane, pms, vp, freqs, step: vp[0])
     monkeypatch.setattr(port_s, 'observed_port_s', lambda value, pairs: value)
 
     def poles(identify, raw, k, step, freqs, *, guard=False):
@@ -891,8 +891,8 @@ def test_filtered_early_only_user_path(monkeypatch, probe, code):
     witness = rd.gradient_witness(np.array([1.]), np.array([np.nan]), ringdown=actual)
     assert witness.judged is False and witness.ok is False and np.isnan(witness.value)
     assert witness.note == (
-        'not formed: the completion is NaN on [window_start/2 T, T] '
-        '([window_start/2 T, T]: '+REASONS[code]+'). '
+        'not formed: the completion is NaN on [window_start/2 T, (1 - window_start/2) T] '
+        '([window_start/2 T, (1 - window_start/2) T]: '+REASONS[code]+'). '
         'The witness of this gradient is the same gradient from a record '
         "1.5-2x longer: gradient_witness(g, g_longer, against='longer_record')"), 'exact early-only gradient reason'
 

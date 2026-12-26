@@ -71,7 +71,7 @@ class Slabs:
             region = (slice(start, stop), *self.transverse)
             yield region, partial(self._record, region, count())
 
-    def _record(self, region, positions, grid, shapes, fraction, owner, component):
+    def _record(self, region, positions, grid, shapes, fraction, owner, component, **options):
         position = next(positions)
         if owner is None or not any(id(s) in self.owners for s in shapes):
             return
@@ -80,17 +80,17 @@ class Slabs:
         o = np.where(f != 0, owner[:n].ravel(), 0)
         change = (f[1:] != f[:-1]) | (o[1:] != o[:-1])
         starts = np.r_[0, np.flatnonzero(change) + 1]
-        _, _, runs = self.records.setdefault(position, (shapes, component, []))
+        *_, runs = self.records.setdefault(position, (shapes, component, options, []))
         runs.append((region, np.diff(starts, append=f.size), f[starts], o[starts]))
 
     def finish(self):
         from rfx.model.realization_integrals import capture
-        for shapes, component, runs in self.records.values():
+        for shapes, component, options, runs in self.records.values():
             fraction = np.zeros(self.grid.shape, dtype=runs[0][2].dtype)
             owner = np.zeros(self.grid.shape, dtype=np.int32)
             for region, sizes, fills, ids in runs:
                 shape = fraction[region].shape
                 fraction[region] = np.repeat(fills, sizes).reshape(shape)
                 owner[region] = np.repeat(ids, sizes).reshape(shape)
-            capture(self.grid, shapes, fraction, owner, component)
+            capture(self.grid, shapes, fraction, owner, component, **options)
             del fraction, owner

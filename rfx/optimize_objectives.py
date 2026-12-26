@@ -34,22 +34,58 @@ Typical usage
 
 from __future__ import annotations
 
+import operator
 from typing import Callable
 
 import jax
 import jax.numpy as jnp
 import numpy as np
 
+from rfx._traced_check import traced_check
 
-_S_PARAMETER_REFERENCE_IMPEDANCE_OHMS = 50.0
+
 def _require_time_series(result, objective_name: str) -> None:
-    ts = result.time_series
-    if ts.ndim < 2 or ts.shape[-1] == 0:
+    ts = getattr(result, "time_series", None)
+    if ts is None or ts.ndim < 2 or ts.shape[1] == 0:
         raise ValueError(
             f"{objective_name} requires time-series probe data, but the "
             "forward result has none. Re-run forward() with "
             "emit_time_series=True (the default)."
         )
+
+
+def _channel_index(value, count: int, objective: str, argument: str):
+    """Check against this result's channels before JAX can clamp a gather."""
+    type_error = f"{objective} requires {argument} to be an integer index"
+
+    def validate(index):
+        try:
+            i = operator.index(index)
+        except TypeError as error:
+            raise TypeError(type_error) from error
+        if not -count <= i < count:
+            raise IndexError(
+                f"{objective} received {argument}={i} for {count} channels"
+            )
+        return i + count if i < 0 else i
+
+    if isinstance(value, jax.core.Tracer):
+        if value.ndim != 0 or not jnp.issubdtype(value.dtype, jnp.integer):
+            raise TypeError(type_error)
+        return traced_check(
+            objective, argument, lambda i: np.int32(validate(i)), value,
+            ordered=False, result_shape=jax.ShapeDtypeStruct((), jnp.int32),
+        )
+    if isinstance(value, (bool, np.bool_)) or getattr(value, "dtype", None) == np.bool_:
+        raise TypeError(type_error)
+    return validate(value)
+
+
+def _probe_window(ts, index, start: int = 0):
+    if isinstance(index, jax.core.Tracer):
+        ts = jnp.asarray(ts)
+    window = jnp.asarray(ts[start:, index])
+    return window.astype(jnp.result_type(window, jnp.float32))
 
 
 def _db_to_linear(db: float) -> float:
@@ -68,18 +104,61 @@ def _port_s(s_params, name: str, receive: int, drive: int) -> jnp.ndarray:
         raise ValueError(
             f"{name} reads S[{receive}, {drive}] but result.s_params has shape {shape} "
             f"({shape[0]} port(s)); declare port {max(receive, drive)} to measure it.")
-    return s_params[receive, drive, :]
+    return jnp.asarray(s_params[receive, drive, :])
 
 
-def _find_freq_indices(result_freqs: jnp.ndarray, target_freqs: jnp.ndarray) -> jnp.ndarray:
-    """Find nearest indices in *result_freqs* for each entry in *target_freqs*.
+def _snapshot_frequencies(values):
+    """Keep host precision and copy mutable inputs without materializing tracers."""
+    return jax.tree.map(lambda x: x.copy() if isinstance(x, np.ndarray) else x, values)
 
-    Uses pure JAX operations so the index lookup is differentiable-friendly
-    (the indices themselves are integer, but the downstream gather is
-    stop-gradient safe because we only use them for indexing).
-    """
-    diffs = jnp.abs(target_freqs[:, None] - result_freqs[None, :])
-    return jnp.argmin(diffs, axis=1)
+
+def _frequency_axis(values, samples, *queries):
+    """Compare host frequencies in float64 even when JAX x64 is disabled."""
+    device = any(isinstance(x, (jax.Array, jax.core.Tracer))
+                 for x in jax.tree.leaves((values, queries)))
+    xp = jnp if device else np
+    dtype = xp.float32 if device and not jax.config.x64_enabled else xp.float64
+    labels = xp.asarray(values, dtype=dtype)
+    if labels.ndim != 1 or labels.shape != samples.shape:
+        raise ValueError(
+            f"Expected result.freqs of shape {samples.shape} for the S-parameter "
+            f"samples, got {labels.shape}."
+        )
+    return xp, labels
+
+
+def _find_freq_indices(result_freqs, target_freqs, samples) -> jnp.ndarray:
+    """Select the first nearest bin for each target."""
+    xp, labels = _frequency_axis(result_freqs, samples, target_freqs)
+    targets = xp.asarray(target_freqs, dtype=labels.dtype)
+    diffs = xp.abs(targets[:, None] - labels[None, :])
+    return jnp.asarray(xp.argmin(diffs, axis=1))
+
+
+def _check_reference_impedance(z0):
+    value = np.asarray(z0)
+    if not (value.ndim == 0 and value.dtype.kind in "iuf" and np.isfinite(value) and value > 0):
+        raise ValueError(f"target_impedance z0 must be a positive and finite real scalar, got {z0}")
+
+
+def _first_port_reference(result, n_ports: int, z0):
+    """The impedance S[0, 0] is referred to, from the record of the port it belongs to."""
+    from rfx.measurement.port_records import port_record_pairs
+
+    pairs = port_record_pairs(result)
+    if len(pairs) == n_ports:
+        if z0 is not None:
+            raise ValueError(
+                "target_impedance takes z0 only for a result without port records; "
+                "this result states the impedance its port was declared with. Omit z0.")
+        meta = pairs[0][0]
+        return meta.impedance if hasattr(meta, "impedance") else meta[4]
+    if z0 is None:
+        raise ValueError(
+            "target_impedance needs the impedance S[0, 0] is referred to, and this result "
+            "holds no record of that port. Pass z0= with the impedance the port was "
+            "declared with, for example target_impedance(freq, z_target, z0=50.0).")
+    return z0
 
 
 def minimize_s11(
@@ -103,7 +182,7 @@ def minimize_s11(
     -------
     callable(Result) -> scalar (JAX-differentiable)
     """
-    target_freqs = jnp.asarray(freqs, dtype=jnp.float32)
+    target_freqs = _snapshot_frequencies(freqs)
     threshold_linear = _db_to_linear(target_db)
 
     def objective(result) -> jnp.ndarray:
@@ -120,9 +199,7 @@ def minimize_s11(
         s11 = _port_s(s_params, "minimize_s11", 0, 0)
         mag_sq = jnp.abs(s11) ** 2
 
-        indices = _find_freq_indices(
-            jnp.asarray(result_freqs, dtype=jnp.float32), target_freqs,
-        )
+        indices = _find_freq_indices(result_freqs, target_freqs, s11)
         selected = mag_sq[indices]
         mean_mag_sq = jnp.mean(selected)
 
@@ -148,7 +225,7 @@ def maximize_s21(
     -------
     callable(Result) -> scalar (JAX-differentiable)
     """
-    target_freqs = jnp.asarray(freqs, dtype=jnp.float32)
+    target_freqs = _snapshot_frequencies(freqs)
 
     def objective(result) -> jnp.ndarray:
         s_params = result.s_params
@@ -164,9 +241,7 @@ def maximize_s21(
         s21 = _port_s(s_params, "maximize_s21", 1, 0)
         mag_sq = jnp.abs(s21) ** 2
 
-        indices = _find_freq_indices(
-            jnp.asarray(result_freqs, dtype=jnp.float32), target_freqs,
-        )
+        indices = _find_freq_indices(result_freqs, target_freqs, s21)
         selected = mag_sq[indices]
         return -jnp.mean(selected)
 
@@ -176,11 +251,13 @@ def maximize_s21(
 def target_impedance(
     freq: float,
     z_target: float = 50.0,
+    z0: float | None = None,
 ) -> Callable:
     """Minimize |Z_in − z_target|² at a specific frequency.
 
     Computes input impedance from S11: ``Z_in = Z0 * (1 + S11) / (1 − S11)``
-    where Z0 = 50 Ω (standard reference impedance).
+    where Z0 is the impedance the first port was declared with, read from the
+    port records of the result.
 
     Parameters
     ----------
@@ -188,13 +265,19 @@ def target_impedance(
         Target frequency (Hz).
     z_target : float
         Desired input impedance (Ω).
+    z0 : float or None
+        Reference impedance (Ω) of ``S[0, 0]`` for a result without port
+        records, such as a coaxial port or S-parameters assembled by hand.
+        Without it such a result raises ``ValueError``; a result that has the
+        records refuses it.
 
     Returns
     -------
     callable(Result) -> scalar (JAX-differentiable)
     """
-    freq_arr = jnp.asarray([freq], dtype=jnp.float32)
-    z0 = _S_PARAMETER_REFERENCE_IMPEDANCE_OHMS
+    freq_arr = _snapshot_frequencies([freq])
+    if z0 is not None:
+        traced_check("target_impedance", "z0", _check_reference_impedance, z0)
 
     def objective(result) -> jnp.ndarray:
         s_params = result.s_params
@@ -208,15 +291,14 @@ def target_impedance(
         result_freqs = result.freqs
 
         s11 = _port_s(s_params, "target_impedance", 0, 0)
+        reference = _first_port_reference(result, s_params.shape[0], z0)
 
-        idx = _find_freq_indices(
-            jnp.asarray(result_freqs, dtype=jnp.float32), freq_arr,
-        )
+        idx = _find_freq_indices(result_freqs, freq_arr, s11)
         s11_at_f = s11[idx[0]]
 
         denom = 1.0 - s11_at_f
         denom = jnp.where(jnp.abs(denom) < 1e-12, 1e-12 + 0j, denom)
-        z_in = z0 * (1.0 + s11_at_f) / denom
+        z_in = reference * (1.0 + s11_at_f) / denom
 
         return jnp.abs(z_in - z_target) ** 2
 
@@ -237,6 +319,8 @@ def maximize_bandwidth(
     The loss is computed as the mean of ``max(|S11|²_dB − threshold, 0)``
     across the band, so it drives the optimizer to push all bins below
     threshold simultaneously, effectively maximizing matched bandwidth.
+    Both endpoints count. Check the loss for NaN if the band might contain
+    no samples. Samples outside the band do not affect the loss or gradient.
 
     Parameters
     ----------
@@ -251,8 +335,7 @@ def maximize_bandwidth(
     -------
     callable(Result) -> scalar (JAX-differentiable)
     """
-    f_lo = f_center - f_bw / 2.0
-    f_hi = f_center + f_bw / 2.0
+    center, width = _snapshot_frequencies((f_center, f_bw))
 
     def objective(result) -> jnp.ndarray:
         s_params = result.s_params
@@ -263,19 +346,27 @@ def maximize_bandwidth(
                 "port_s11_freqs=... to the forward pass, or use "
                 "minimize_reflected_energy() as a time-domain proxy objective."
             )
-        result_freqs = jnp.asarray(result.freqs, dtype=jnp.float32)
-
         s11 = _port_s(s_params, "maximize_bandwidth", 0, 0)
-        mag_sq = jnp.abs(s11) ** 2
+        xp, result_freqs = _frequency_axis(result.freqs, s11, center, width)
+        if any(isinstance(x, (jax.Array, jax.core.Tracer)) for x in (center, width)):
+            midpoint, span = (xp.asarray(x, dtype=result_freqs.dtype) for x in (center, width))
+        else:
+            midpoint, span = np.float64(center), np.float64(width)
+        f_lo = xp.asarray(midpoint - span / 2.0, dtype=result_freqs.dtype)
+        f_hi = xp.asarray(midpoint + span / 2.0, dtype=result_freqs.dtype)
 
         mask = (result_freqs >= f_lo) & (result_freqs <= f_hi)
+        selected = jnp.where(mask, s11, jnp.ones_like(s11))
+        mag_sq = jnp.abs(selected) ** 2
         mag_sq_safe = jnp.maximum(mag_sq, 1e-30)
         s11_db = 10.0 * jnp.log10(mag_sq_safe)
 
         excess = jnp.maximum(s11_db - s11_threshold, 0.0)
 
-        n_in_band = jnp.maximum(jnp.sum(mask), 1.0)
-        return jnp.sum(excess * mask) / n_in_band
+        n_in_band = jnp.sum(mask)
+        total = jnp.sum(jnp.where(mask, excess, 0.0))
+        mean = total / jnp.maximum(n_in_band, 1).astype(total.dtype)
+        return jnp.where(n_in_band > 0, mean, jnp.full_like(mean, jnp.nan))
 
     return objective
 
@@ -441,6 +532,17 @@ def maximize_directivity_logratio(
     )
 
 
+def _energy_ratio(signal, reference):
+    """Scale both windows by the reference peak before squaring."""
+    peak = jax.lax.stop_gradient(jnp.max(jnp.abs(reference), initial=0.))
+    valid = jnp.isfinite(peak) & (peak > 0)
+    scale = jnp.where(valid, peak, 1.0)
+    energy = jnp.sum((jnp.where(valid, reference, 0.0) / scale) ** 2)
+    norm = jnp.sqrt(jnp.where(valid, energy, 1.0))
+    ratio = jnp.sum(((jnp.where(valid, signal, 0.0) / scale) / norm) ** 2)
+    return jnp.where(valid, ratio, jnp.full_like(ratio, jnp.nan))
+
+
 def minimize_reflected_energy(
     port_probe_idx: int = 0,
     *,
@@ -451,7 +553,8 @@ def minimize_reflected_energy(
     Computes the ratio of energy in the second half of the probe time
     series (dominated by reflections) to energy in the first half
     (dominated by the incident pulse).  Minimizing this ratio drives
-    the optimizer toward better impedance matching.
+    the optimizer toward better impedance matching. An empty, silent or
+    nonfinite incident window gives NaN.
 
     This objective works with ``optimize()`` and ``topology_optimize()``
     because it uses only ``result.time_series`` (no S-parameters needed).
@@ -488,12 +591,14 @@ def minimize_reflected_energy(
     """
     def objective(result) -> jnp.ndarray:
         _require_time_series(result, "minimize_reflected_energy")
-        ts = result.time_series[:, port_probe_idx]
+        index = _channel_index(
+            port_probe_idx, result.time_series.shape[1],
+            "minimize_reflected_energy", "port_probe_idx",
+        )
+        ts = _probe_window(result.time_series, index)
         n = ts.shape[0]
         split = int(n * (1.0 - late_fraction))
-        early_energy = jnp.sum(ts[:split] ** 2) + 1e-30
-        late_energy = jnp.sum(ts[split:] ** 2)
-        return late_energy / early_energy
+        return _energy_ratio(ts[split:], ts[:split])
 
     return objective
 
@@ -510,21 +615,15 @@ def minimize_s11_at_freq_wave_decomp(
     target_freq: float,
     port_idx: int = 0,
 ) -> Callable:
-    """Single-frequency |S11|² objective via V/I wave decomposition.
+    """Single-frequency |S11|² objective.
 
     Reads ``result.s_params`` populated by
     ``Simulation.forward(port_s11_freqs=...)`` (which uses the
     JIT-integrated lumped port DFT path) and returns ``|S11(f)|²`` at the
-    nearest stored frequency.  The wave decomposition
-
-        a = (V_port + Z0·I) / (2·√Z0)    # incident at the driven port
-        b = (V_port - Z0·I) / (2·√Z0)    # outgoing at the receive port
-        S11 = b / a
-
-    is exact: there is no source-pulse-vs-reflection separability
-    assumption, so it works for short-round-trip antennas (DRA,
-    thin-substrate patches) where the legacy
-    the removed time-gating objective was biased.
+    nearest stored frequency.  S11 comes from the port's gap voltage and
+    its source voltage (``rfx.measurement.port_waves``), with no time
+    gating, so it also works where the echo overlaps the pulse (DRA,
+    thin-substrate patches).
 
     Parameters
     ----------
@@ -537,6 +636,8 @@ def minimize_s11_at_freq_wave_decomp(
     -------
     callable(ForwardResult) -> scalar (JAX-differentiable)
     """
+    freq_arr = _snapshot_frequencies([target_freq])
+
     def objective(result) -> jnp.ndarray:
         s_params = getattr(result, "s_params", None)
         freqs = getattr(result, "freqs", None)
@@ -549,9 +650,12 @@ def minimize_s11_at_freq_wave_decomp(
             )
         if s_params.ndim != 3 or s_params.shape[0] != s_params.shape[1]:
             raise ValueError("expected (n_ports, n_ports, n_freqs) S-parameter shape")
-        s11 = s_params[port_idx, port_idx]
-        idx = jnp.argmin(jnp.abs(freqs - float(target_freq)))
-        s_at = s11[idx]
+        port = _channel_index(
+            port_idx, s_params.shape[0], "minimize_s11_at_freq_wave_decomp", "port_idx",
+        )
+        s11 = jnp.asarray(s_params)[port, port]
+        idx = _find_freq_indices(freqs, freq_arr, s11)
+        s_at = s11[idx[0]]
         return jnp.real(s_at) ** 2 + jnp.imag(s_at) ** 2
 
     return objective
@@ -580,7 +684,11 @@ def maximize_transmitted_energy(
     """
     def objective(result) -> jnp.ndarray:
         _require_time_series(result, "maximize_transmitted_energy")
-        ts = result.time_series[:, output_probe_idx]
+        index = _channel_index(
+            output_probe_idx, result.time_series.shape[1],
+            "maximize_transmitted_energy", "output_probe_idx",
+        )
+        ts = _probe_window(result.time_series, index)
         return -jnp.sum(ts ** 2)
 
     return objective
@@ -600,7 +708,9 @@ def steer_probe_array(
     objective maximizes the power ratio between target and suppressed
     probe.
 
-    This avoids NTFF DFT entirely and works reliably in float32.
+    The ratio is invariant to a common drive scale. Check the loss for NaN
+    before using its gradient. An empty, silent or nonfinite suppressed
+    window gives an undefined ratio.
 
     Setup example::
 
@@ -627,10 +737,16 @@ def steer_probe_array(
     def objective(result) -> jnp.ndarray:
         _require_time_series(result, "steer_probe_array")
         ts = result.time_series
+        target = _channel_index(
+            target_probe_idx, ts.shape[1], "steer_probe_array", "target_probe_idx",
+        )
+        suppress = _channel_index(
+            suppress_probe_idx, ts.shape[1], "steer_probe_array", "suppress_probe_idx",
+        )
         n = ts.shape[0]
         start = int(n * (1.0 - late_fraction))
-        target_energy = jnp.sum(ts[start:, target_probe_idx] ** 2)
-        suppress_energy = jnp.sum(ts[start:, suppress_probe_idx] ** 2)
-        return -(target_energy / (suppress_energy + 1e-12))
+        t = _probe_window(ts, target, start)
+        s = _probe_window(ts, suppress, start)
+        return -_energy_ratio(t, s)
 
     return objective

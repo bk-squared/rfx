@@ -33,8 +33,8 @@ sim.add(Box((0.005, 0.005, 0.005), (0.045, 0.045, 0.005)), material="pec")
 | `vacuum` | 1.0 | 0 | |
 | `air` | 1.0006 | 0 | |
 | `fr4` | 4.4 | 0.025 | lossy PCB laminate |
-| `rogers4003c` | 3.55 | 2.67×10⁻³ | σ from tan δ 0.0027 at 5 GHz |
-| `rogers4350b` | 3.48 | 7.16×10⁻³ | σ from tan δ 0.0037 at 10 GHz |
+| `rogers4003c` | 3.55 | 5.33×10⁻³ | design ε_r; σ from tan δ 0.0027 at 10 GHz |
+| `rogers4350b` | 3.66 | 7.53×10⁻³ | design ε_r; σ from tan δ 0.0037 at 10 GHz |
 | `rt_duroid_5880` | 2.20 | 1.10×10⁻³ | σ from tan δ 0.0009 at 10 GHz |
 | `alumina` | 9.8 | 0 | |
 | `silicon` | 11.9 | 0.01 | lightly doped |
@@ -42,12 +42,17 @@ sim.add(Box((0.005, 0.005, 0.005), (0.045, 0.045, 0.005)), material="pec")
 | `copper` | 1.0 | 5.8×10⁷ | treated as PEC |
 | `aluminum` | 1.0 | 3.5×10⁷ | treated as PEC |
 | `pec` | 1.0 | 1×10¹⁰ | perfect conductor |
-| `water_20c` | 4.9 + one Debye pole | 0 | water at 20 °C |
+| `water_20c` | 5.6 + one Debye pole | 0 | pure water at 20 °C |
 
 The laminate σ values are a constant conductivity that matches the datasheet
 loss tangent at one frequency. Loss away from that frequency scales as 1/f, so
 it is not a frequency-dependent loss model. For a loss tangent that holds over
 a band, use `constant_loss_tangent` (API reference, geometry and materials).
+
+The two Rogers entries hold the data sheet's design permittivity, which is
+measured on a line from 8 to 40 GHz. The sheet's process values, 3.38 for
+RO4003C and 3.48 for RO4350B, come from a clamped stripline and serve to
+control the laminate. To use one, declare it with `add_material`.
 
 When you omit `dx`, rfx picks the mesh from your geometry and materials, and
 `preflight()`, `fidelity_report()` and `run()` all use that same mesh. Adding
@@ -84,11 +89,26 @@ A Debye pole models dipolar relaxation (water, tissue):
 ```python
 from rfx import DebyePole
 
-sim.add_material("water_body", eps_r=4.9,
-                 debye_poles=[DebyePole(delta_eps=74.1, tau=8.3e-12)])
+sim.add_material("water_body", eps_r=5.6,
+                 debye_poles=[DebyePole(delta_eps=74.61, tau=9.36e-12)])
 ```
 
 `delta_eps` is εₛ − ε_∞ and `tau` is the relaxation time in seconds.
+
+The example matches `water_20c`. It uses the nominal pure-water microwave
+fit in [Kaatze, Table III](https://doi.org/10.1021/je00058a001) at 20 °C.
+The static relative permittivity is 80.21. Relaxation produces dielectric
+loss even with zero DC conductivity. Use the fit below 100 GHz. For saline
+water or another temperature, supply a model for those conditions.
+
+Earlier versions used a different pole. To reproduce a calculation that
+used the old entry, declare the old coefficients and use this name and
+the original mesh explicitly.
+
+```python
+sim.add_material("water_legacy", eps_r=4.9,
+                 debye_poles=[DebyePole(delta_eps=74.1, tau=8.3e-12)])
+```
 
 ### Lorentz and Drude poles
 
@@ -269,6 +289,6 @@ examples.
   instead of rounding your design to the grid.
 - **Surface-impedance sheets** run on uniform and graded meshes, including
   multi-device `run()` and `forward()`; S-parameter paths have their own limits. Subgridded,
-  UPML, multimode-waveguide, MSL-junction and optimization paths refuse them.
+  multimode-waveguide, MSL-junction and optimization paths refuse them.
   See the [support matrix](https://github.com/bk-squared/rfx/blob/main/docs/guides/support_matrix.md).
 - **`MeshShape`** is not differentiable.

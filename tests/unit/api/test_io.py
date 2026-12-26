@@ -14,6 +14,7 @@ Validates:
 import tempfile
 import json
 import numpy as np
+import pytest
 from pathlib import Path
 
 from rfx.io import write_touchstone, read_touchstone
@@ -396,3 +397,57 @@ def test_save_experiment_report_legacy_shape_still_present(tmp_path):
     assert data["grid"]["shape"] == list(grid.shape)
     assert data["result_type"] == "SimpleNamespace"
     assert data["extra"] == {"note": "legacy"}
+
+
+_FACES = [f"{axis}_{side}" for axis in "xyz" for side in ("lo", "hi")]
+
+
+@pytest.mark.parametrize("declared, label, faces", [
+    ("pec", "pec", ["pec"] * 6),
+    (dict.fromkeys("xyz", "pmc"), "pmc", ["pmc"] * 6),
+    (dict.fromkeys("xyz", "periodic"), "periodic", ["periodic"] * 6),
+    ("cpml", "cpml", ["cpml"] * 6),
+    (dict(x=dict(lo="pmc", hi="pec"), y="pec", z="pec"), "mixed", ["pmc"] + ["pec"] * 5),
+    (dict(x="cpml", y="cpml", z=dict(lo="pec", hi="cpml")), "mixed", ["cpml"] * 4 + ["pec", "cpml"]),
+])
+def test_saved_records_name_the_wall_of_every_face(tmp_path, declared, label, faces):
+    from types import SimpleNamespace
+
+    import h5py
+
+    from rfx.api import Simulation
+    from rfx.artifacts import build_scene_artifact
+    from rfx.io import export_geometry_json, save_experiment_report, save_simulation_dataset
+
+    sim = Simulation(freq_max=5e9, domain=(0.012,) * 3, boundary=declared, dx=0.001, cpml_layers=4)
+    result = SimpleNamespace(grid=sim._build_grid(), time_series=np.zeros((3, 0)))
+    export_geometry_json(tmp_path / "geometry.json", sim)
+    save_experiment_report(tmp_path / "report.json", sim, result)
+    save_simulation_dataset(tmp_path / "data.h5", sim, result)
+    with h5py.File(tmp_path / "data.h5", "r") as f:
+        stored = dict(f["input"].attrs)
+    geometry = json.loads((tmp_path / "geometry.json").read_text())
+    report = json.loads((tmp_path / "report.json").read_text())["simulation"]
+    expected = dict(zip(_FACES, faces, strict=True))
+    assert (stored["boundary"], json.loads(stored["boundary_faces"])) == (label, expected)
+    assert (geometry["boundary"], geometry["boundary_faces"]) == (label, expected)
+    assert (report["boundary"], report["boundary_faces"]) == (label, expected)
+    assert build_scene_artifact(sim)["boundary"] == label
+
+
+@pytest.mark.parametrize("mode, wave, label, faces", [
+    ("3d", True, "mixed", ["cpml"] * 2 + ["periodic"] * 4),
+    ("2d_tmz", True, "mixed", ["cpml"] * 2 + ["periodic"] * 2 + ["invariant"] * 2),
+    ("2d_tmz", False, "cpml", ["cpml"] * 4 + ["invariant"] * 2),
+])
+def test_saved_faces_are_the_ones_the_run_solves(tmp_path, mode, wave, label, faces):
+    from rfx.api import Simulation
+    from rfx.io import export_geometry_json
+
+    sim = Simulation(freq_max=16e9, domain=(0.08, 0.016, 0.001 if mode != "3d" else 0.016), dx=1e-3, boundary="cpml",
+                     cpml_layers=10, mode=mode)
+    if wave:
+        sim.add_tfsf_source(f0=9e9, bandwidth=0.9, polarization="ez", direction="+x")
+    export_geometry_json(tmp_path / "geometry.json", sim)
+    saved = json.loads((tmp_path / "geometry.json").read_text())
+    assert (saved["boundary"], saved["boundary_faces"]) == (label, dict(zip(_FACES, faces, strict=True)))

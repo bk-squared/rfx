@@ -103,7 +103,7 @@ def test_record_and_context_cells(monkeypatch, lane, model):
     admit(sim, admission)
     rec = sim.realized_geometry()
     axis = rec.entities[0].axes[1]
-    assert axis.extent_m == pytest.approx((5.7 if model == 'pec' else 5)*DX, rel=1e-9)
+    assert axis.extent_m == pytest.approx((5 + .5*np.sqrt(2) if model == 'pec' else 5)*DX, rel=1e-9)
     root = rec.conductors
     ctx = root.sheet_context(root.pec_edges)
     if model == 'f0':
@@ -122,7 +122,7 @@ def test_refused_cells_and_distributed_dc_record(lane, model):
     if lane in ('run_distributed', 'run_distributed_nu', 'fwd_distributed_nu'):
         admit(sim, lane)
         record = sim.realized_geometry()
-        assert record.entities[0].axes[1].extent_m == pytest.approx((5.7 if model == 'pec' else 5)*DX, rel=1e-9)
+        assert record.entities[0].axes[1].extent_m == pytest.approx((5 + .5*np.sqrt(2) if model == 'pec' else 5)*DX, rel=1e-9)
         ctx = record.conductors.sheet_context(record.conductors.pec_edges)
         if model == 'f0':
             _assert_strip_conductivity(ctx)
@@ -164,7 +164,7 @@ def test_record_consumes_owner_width_product(monkeypatch, model):
         return tuple(replace(p, lo=p.lo-DX) for p in original(root, *args, **kwargs))
     monkeypatch.setattr(RealizedConductors, 'width_axes', shifted)
     axis = sim.realized_geometry().entities[0].axes[1]
-    assert axis.extent_m == pytest.approx((6.7 if model == 'pec' else 6)*DX, rel=1e-9)
+    assert axis.extent_m == pytest.approx((6 + .5*np.sqrt(2) if model == 'pec' else 6)*DX, rel=1e-9)
 
 
 def test_monitor_reads_excluded_sheet_context_without_reassembly(monkeypatch):
@@ -264,8 +264,8 @@ def test_graded_periodic_declaration_keeps_grid_axis_width(span):
     if span == (5, 10):
         grid = sim._build_nonuniform_grid()
         nodes = np.r_[0., np.cumsum(np.asarray(grid.cells(1), dtype=float))]
-        expected = nodes[10] - nodes[5] + .35 * (
-            nodes[5] - nodes[4] + nodes[1] - nodes[0])
+        expected = nodes[10] - nodes[5] + .25 * (
+            np.hypot(nodes[5] - nodes[4], 1e-3) + np.hypot(nodes[1] - nodes[0], 1e-3))
     assert axis.extent_m == pytest.approx(expected)
 
 

@@ -119,7 +119,7 @@ def warn_if_nonpassive_lumped_s11(s_params, freqs, *, extractor: str,
         f"{' …' if len(bad_f) == 6 else ''}. A passive one-port cannot have "
         f"|S11|>1; the single-cell extractor is unreliable where the incident "
         f"wave is weak (spectral band edges). Do not trust or optimize against "
-        f"these bins — restrict the band to where the source has energy, or use "
-        f"run() for a passive analysis curve.", AccuracyWarning,
+        f"these bins: restrict the band to where the source has energy, or run "
+        f"longer so that the record holds the whole decay.", AccuracyWarning,
         stacklevel=user_stacklevel(),
     )

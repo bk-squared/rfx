@@ -28,10 +28,9 @@ def read_ids(records, kind=None):
 
 def finish_forward(result):
     """Publish the ids selected by uniform forward's accumulator branch."""
-    from rfx.measurement.port_s_contract import uniform_record_pairs
-    pairs = uniform_record_pairs(result)
-    kind = 'coax' if result.coax_port_metadata else 'wire' if pairs is result.wire_port_sparams else 'lumped'
-    selected = read_ids(result.sparam_time_records, kind) if result.s_params is not None else SReadPorts()
+    kinds = ('coax',) if result.coax_port_metadata else ('wire', 'lumped')
+    selected = (SReadPorts(tuple(r.id for r in result.sparam_time_records or () if r.kind in kinds))
+                if result.s_params is not None else SReadPorts())
     return result._replace(sparam_read_ids=selected)
 
 
@@ -56,7 +55,11 @@ def record_selection_detail(result):
 
 
 def prior_drive_rows(result, bins, prior=None):
-    """Score the isolated drives only on concrete reads, including after jit."""
+    """Score the isolated drives only on concrete reads, including after jit.
+
+    Each drive is judged at ``result.freqs``; its per-frequency values are
+    placed on ``bins`` by frequency, never by position or count.
+    """
     import numpy as np
     from rfx.measurement.record_readers import port_s_reader
     from rfx.sparams._tail_witness import port_record_witness
@@ -72,8 +75,11 @@ def prior_drive_rows(result, bins, prior=None):
         prior = drive_summary(scores)
     rows = []
     if prior:
-        prior_bins = np.asarray(getattr(result, "freqs", None), dtype=float).reshape(-1)
-        if len(prior['share_per_bin']) != bins.size:
+        judged = getattr(result, "freqs", None)
+        prior_bins = bins if judged is None else np.asarray(judged, dtype=float).reshape(-1)
+        if not np.array_equal(prior_bins, bins):
+            index = {value: i for i, value in enumerate(bins.tolist())}
+            places = np.array([index[value] for value in prior_bins.tolist()], dtype=int)
             aligned: dict = {}
             for key in ('share_per_bin', 'error_per_bin', 'drive_share_per_bin',
                         'record_end_error_per_bin', 'kappa_per_bin', 'record_end_floor_per_bin'):
@@ -82,7 +88,7 @@ def prior_drive_rows(result, bins, prior=None):
                     continue
                 values = np.zeros(bins.size)
                 if len(prior.get(key, ())):
-                    np.maximum.at(values, np.searchsorted(bins, prior_bins), prior[key])
+                    np.maximum.at(values, places, prior[key])
                 aligned[key] = values
             for key in ('record_end_error_per_entry', 'record_end_error_second_per_entry',
                         'tails_per_channel', 'second_tails_per_channel'):
@@ -90,7 +96,7 @@ def prior_drive_rows(result, bins, prior=None):
                     aligned[key] = {}
                     for name, samples in prior[key].items():
                         values = np.zeros(bins.size, dtype=np.asarray(samples).dtype)
-                        values[np.searchsorted(bins, prior_bins)] = samples
+                        values[places] = samples
                         aligned[key][name] = values
             prior = {**prior, **aligned}
         rows.append(prior)
@@ -186,7 +192,7 @@ def build_settling_witness(result, *, bins, dt, freq_max, probe_info,
     if not rows:
         return probe_db, {**probe_detail, 'groups': [probe_detail],
                           **record_selection_detail(result)}
-    detail = _combine_rows(rows, bins)
+    detail = {**_combine_rows(rows, bins), 'freqs_hz': bins}
     if len(rows) > 1:
         db = detail['db']
     by_reads: dict[tuple, list] = {}

@@ -15,7 +15,7 @@ from rfx import Box, Simulation
 from rfx.boundaries.spec import Boundary, BoundarySpec
 
 
-def _vacuum(*, graded, token="cpml", depths=(4, 16, 0, 8), z="pec"):
+def _vacuum(*, graded, depths=(4, 16, 0, 8), z="pec"):
     """A declared periodic axis must be a whole number of cells."""
     lz = 0.010 if z in ("pec", "pmc") else 0.009 if z == "periodic" else 0.0091
     return Simulation(
@@ -23,18 +23,17 @@ def _vacuum(*, graded, token="cpml", depths=(4, 16, 0, 8), z="pec"):
         dz_profile=np.linspace(0.0007, 0.00132, 9) if graded else None,
         cpml_layers=16,
         boundary=BoundarySpec(
-            x=Boundary(token, token, depths[0], depths[1]),
-            y=Boundary(token, token, depths[2], depths[3]),
+            x=Boundary("cpml", "cpml", depths[0], depths[1]),
+            y=Boundary("cpml", "cpml", depths[2], depths[3]),
             z=z,
         ),
     )
 
 
 @pytest.mark.parametrize("graded", [False, True], ids=["uniform", "graded"])
-@pytest.mark.parametrize("token", ["cpml", "upml"])
-def test_asymmetric_realized_depths(graded, token):
+def test_asymmetric_realized_depths(graded):
     """The scalar layer budget is deliberately silent so reading it instead of realized pads must fail."""
-    sim = _vacuum(graded=graded, token=token)
+    sim = _vacuum(graded=graded)
     grid = sim._build_realized_grid()
     assert (grid.pad_x_lo, grid.pad_x_hi, grid.pad_y_lo, grid.pad_y_hi) == (4, 16, 0, 8)
     assert sim._cpml_layers == 16
@@ -45,7 +44,7 @@ def test_asymmetric_realized_depths(graded, token):
     assert issue.severity == "warning"
     assert set(issue.loc.split(", ")) == {"x_lo", "y_lo"}
     named = re.findall(r"face ([xyz]_(?:lo|hi)) is declared (\w+) with (\d+) layers", issue)
-    assert named == [("x_lo", token, "4"), ("y_lo", token, "0")]
+    assert named == [("x_lo", "cpml", "4"), ("y_lo", "cpml", "0")]
     assert set(re.findall(r"[xyz]_(?:lo|hi)", issue)) == {"x_lo", "y_lo"}
     assert "0 layers; it is a reflecting edge, not an absorber" in issue
     assert "1 mm cells" in issue
@@ -54,9 +53,8 @@ def test_asymmetric_realized_depths(graded, token):
 
 
 @pytest.mark.parametrize("graded", [False, True], ids=["uniform", "graded"])
-@pytest.mark.parametrize("token", ["cpml", "upml"])
-def test_eight_and_sixteen_layers_are_silent(graded, token):
-    sim = _vacuum(graded=graded, token=token, depths=(8, 16, 16, 8), z=token)
+def test_eight_and_sixteen_layers_are_silent(graded):
+    sim = _vacuum(graded=graded, depths=(8, 16, 16, 8), z="cpml")
     assert sim.preflight().by_code("thin_absorber") == []
 
 

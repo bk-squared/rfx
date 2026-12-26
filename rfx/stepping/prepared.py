@@ -93,10 +93,27 @@ def advance(product, stepper, *args, _operand_layout="grid", **kwargs):
         operands[:3] = product.grid, product.materials, product.pec_edges
     elif layout == "disjoint":
         operands[1] = product.kernel_context[0]
-    hook = _STEP_HOOK.get()
-    if hook is not None:
-        return hook(stepper, tuple(operands), kwargs)
-    if observer is not None:
-        with active_terminal_scope(observer):
-            return stepper(*operands, **kwargs)
-    return stepper(*operands, **kwargs)
+
+    def invoke():
+        hook = _STEP_HOOK.get()
+        if hook is not None:
+            return hook(stepper, tuple(operands), kwargs)
+        if observer is not None:
+            with active_terminal_scope(observer):
+                return stepper(*operands, **kwargs)
+        return stepper(*operands, **kwargs)
+
+    if layout != "grid":
+        return invoke()
+    from rfx.model.host_assembly import commit_to_device, target_device_scope
+    probe_kwargs = {k: v for k, v in kwargs.items() if k != "measurement"}
+    with target_device_scope(operands, probe_kwargs) as target:
+        if target is not None:
+            for idx, value in enumerate(operands):
+                if idx == 1 and isinstance(value, list) and len(value) == 1:
+                    value[0] = commit_to_device(value[0], target)
+                else:
+                    operands[idx] = commit_to_device(value, target)
+            for key in probe_kwargs:
+                kwargs[key] = commit_to_device(kwargs[key], target)
+        return invoke()

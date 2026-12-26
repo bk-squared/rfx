@@ -106,6 +106,31 @@ def test_projected_bounds_convention_and_rounding():
                 assert np.all(history >= pairs[:, 0]) and np.all(history <= pairs[:, 1])
 
 
+@pytest.mark.parametrize("level_db", [70.0, 80.0])
+def test_worst_case_mma_resolves_deep_array_sidelobes(level_db):
+    """Symmetric half-wave array with a unit broadside amplitude."""
+    edge = 2 / np.pi * np.arccos(1 / np.cosh(np.arccosh(10 ** (level_db / 20)) / 7))
+    directions = np.linspace(edge, 1.0, 201)
+    basis = np.cos(np.pi * directions[:, None] * (np.arange(4) + 0.5))
+    with jax.enable_x64():
+        matrix = jnp.asarray(basis)
+
+        def power(weights):
+            return (matrix[:, :-1] @ weights + matrix[:, -1] * (1 - weights.sum())) ** 2
+
+        result = rfx.minimize(
+            power, np.full(3, 0.25), bounds=[(0, 1)] * 3, method="mma",
+            worst_case=True, n_iters=80,
+        )
+        weights = np.asarray(result.x)
+        replay = np.max((basis @ np.append(weights, 1 - weights.sum())) ** 2)
+        assert abs(10 * np.log10(replay) + level_db) < 0.1
+        np.testing.assert_allclose(result.fun, replay, rtol=1e-10, atol=0)
+        assert result.fun == result.history[-1]
+        assert result.setup_forwards == 1 and result.nfev == 80
+        assert result.subproblem_caps == 0 and not result.stopped_nonfinite
+
+
 def test_mma_worst_case_circumcentre():
     with jax.enable_x64():
         vertices = np.array([[0, 0], [1, 0.1], [0.35, 0.9]], dtype=np.float64)
@@ -184,6 +209,7 @@ def test_refusals(case, kwargs, message):
 
 @pytest.mark.parametrize("cap", ["max_newton", "max_halvings"])
 def test_mma_cap_warning_and_count(monkeypatch, cap):
+    """Force Newton to exercise cap reporting for scalar and minimax calls."""
     original = optimizers._mma_subproblem
     counts = []
     outer = []
@@ -191,6 +217,7 @@ def test_mma_cap_warning_and_count(monkeypatch, cap):
 
     def force_cap(*args, **kwargs):
         outer.append(kwargs.get("outer_iteration"))
+        kwargs.pop("box_linearization", None)
         kwargs[cap] = 1 if cap == "max_newton" else 0
         with monkeypatch.context() as patch:
             if cap == "max_halvings":
@@ -310,7 +337,7 @@ def test_box_map_preserves_endpoint_gradient(monkeypatch):
 @pytest.mark.parametrize("jit", [False, True])
 def test_host_reading_objective(method, jit):
     def fun(x):
-        return jnp.sum(x**2) if x[0] > 0 else jnp.sum(x**2) + 1
+        return jnp.sum(x**2) if x[0] >= 0 else jnp.sum(x**2) + 1
 
     options = dict(bounds=[(0, 1)] * 2) if method != "adam" else {}
     with warnings.catch_warnings(record=True) as caught:
@@ -321,6 +348,8 @@ def test_host_reading_objective(method, jit):
     assert result.nfev >= 3 and result.setup_forwards == 0
     assert not result.stopped_nonfinite
     assert result.history[-1] < result.history[0]
+    if method == "mma":
+        assert result.fun == 0.
     np.testing.assert_allclose(result.fun, fun(result.x), rtol=1e-6)
 
 

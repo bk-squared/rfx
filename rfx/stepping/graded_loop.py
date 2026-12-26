@@ -37,6 +37,7 @@ from rfx.measurement import (
 )
 from rfx.measurement import assemble_graded_result as _assemble_nu_result
 from rfx.model.graded_grid import NonUniformGrid
+from rfx.model.host_assembly import commit_scan_rows
 from rfx.stepping.remat import segmented_scan
 from rfx.stepping.remat import active_levels, checkpoint_lengths
 from rfx.stepping.graded_setup import _build_nu_scan
@@ -251,6 +252,7 @@ def prepare_loop(
     xs = (jnp.arange(n_steps, dtype=jnp.int32), src_waveforms)
     if energy_plan is not None:
         step_fn, xs = energy_plan.attach(step_fn, carry_init, xs, setup.invariants["materials"].components)
+    xs = commit_scan_rows(xs, carry_init)
     return GradedLoop(
         grid=grid, n_steps=n_steps, setup=setup, step_fn=step_fn,
         carry_init=carry_init, xs=xs, n_warmup=n_warmup, checkpoint=checkpoint,
@@ -339,7 +341,7 @@ def run_nonuniform_until_decay(
     cpml_axes: str | None = None,
     decay_by: float = 1e-3,
     n_end: int | None = AUTO_END,
-    echo_bound: Mapping[str, float | str | None] | None = None,
+    echo_bound: Mapping[str, float | str | None] | Callable | None = None,
     check_interval: int = 50,
     min_steps: int = 100,
     max_steps: int = 50_000,
@@ -397,8 +399,8 @@ def run_nonuniform_until_decay(
     are identical to a fixed-step run of the same length.
 
     Stop rule: ``rfx.measurement.decay`` (shared with the uniform loop; the
-    leapfrog-conserved interior energy W after the drive end ``n_end``, per-cell
-    dV, the float32 floor ``KAPPA = 1e-12``); ``result["decay_stop"]`` is the
+    interior field, polarization and lumped energy W after the drive end
+    ``n_end``, the float32 floor ``KAPPA = 1e-12``); ``result["decay_stop"]`` is the
     ``until_decay.stop`` Diagnostic of what ended the run. ``decay_by = 0`` runs
     exactly ``max_steps``. On a high-Q structure whose mode reaches the absorber,
     the stop can move by about 170 steps with the check phase while the spectra
@@ -408,8 +410,7 @@ def run_nonuniform_until_decay(
     field is quasi-static (out of band), the record stays correct, and the stop
     record and the cap advisory say what ended the run.
 
-    On a lossless closed domain the energy does not decay, so this reaches
-    ``max_steps``; ``run()`` refuses ``until_decay`` there.
+    A lossless closed domain retains its energy and reaches ``max_steps``.
 
     Forward-only: a host loop, not reachable from ``forward()``/``optimize()``,
     no AD tape contract; ``checkpoint`` / ``checkpoint_every`` / ``n_warmup``
@@ -475,6 +476,9 @@ def run_nonuniform_until_decay(
         design_box=design_box,
         measurement=measurement, field_dtype=field_dtype,
     )
+    waveguide_ports = list(setup.waveguide_meta)
+    if callable(echo_bound) and not isinstance(echo_bound, Mapping):
+        echo_bound = echo_bound(setup.waveguide_meta)
     carry = setup.carry_init
     init_plane_records(carry, dft_planes, record_dft, max_steps)
     init_graded_records(carry, max_steps, setup)
@@ -494,8 +498,10 @@ def run_nonuniform_until_decay(
         return recorded_scan(step_fn, carry_in, xs)
 
     from rfx.core.jax_utils import split_loop_invariants
+    box_coeffs = setup.invariants["design_box_coeffs"]
     inv_args, inv_rebuild = split_loop_invariants(
-        setup.invariants, (grid.nx, grid.ny, grid.nz))
+        setup.invariants, (grid.nx, grid.ny, grid.nz),
+        array_operands=() if box_coeffs is None else box_coeffs.a)
     step_fn_inv = setup.step_fn_inv
 
     @jax.jit
@@ -504,20 +510,22 @@ def run_nonuniform_until_decay(
         return jax.lax.scan(step, carry_in, xs)
 
     use_flux_stop = radiated_flux_box is not None
-    from rfx.measurement import flux_box_bounds, radiated_power
     if use_flux_stop:
-        _bl = flux_box_bounds(grid, radiated_flux_box)
+        from rfx.measurement.radiated_flux import make_power_ahead, make_radiated_power
+        flux_power = make_radiated_power(grid, radiated_flux_box)
 
     from rfx.sources._sampling import field_time_step
     measurement_grid = grid._replace(dt=field_time_step(grid.dt, field_dtype))
+    side_step = (lambda c, xs, inv: _stop_side_step(c, xs, inv)[0], lambda n: one_step_xs(n, src_waveforms), inv_args)
     energy_stop, energy = make_decay_stop(
         measurement_grid, materials, dt=measurement_grid.dt, thr=decay_by, min_steps=min_steps, interval=check_interval,
+        rlc_metas=rlc_metas,
         consecutive=decay_energy_consecutive, n_end=n_end, criterion=not use_flux_stop, echo_bound=echo_bound, debye=debye, lorentz=lorentz,
         rows=True, max_steps=max_steps, sources=sources, mag_sources=mag_sources, tfsf=tfsf, absorbing=bool(absorbing),
-        waveguide_ports=waveguide_ports, side_step=(lambda c, xs, inv: _stop_side_step(c, xs, inv)[0],
-                                                    lambda n: one_step_xs(n, src_waveforms), inv_args))
+        waveguide_ports=waveguide_ports, side_step=side_step)
     stop_rule = energy_stop
     if use_flux_stop:
+        power_ahead = make_power_ahead(flux_power, side_step, check_interval, max_steps)
         stop_rule = make_field_decay_stop(
             measurement_grid, materials=materials, dt=measurement_grid.dt,
             thr=decay_by, min_steps=min_steps, interval=check_interval,
@@ -543,10 +551,10 @@ def run_nonuniform_until_decay(
         this_chunk = min(int(check_interval), max_steps - steps_done)
         if stop_fn is not None and max_steps - steps_done - this_chunk == 1:
             this_chunk += 1
-        xs = (
+        xs = commit_scan_rows((
             jnp.arange(steps_done, steps_done + this_chunk, dtype=jnp.int32),
             src_waveforms[steps_done:steps_done + this_chunk],
-        )
+        ), carry)
         carry, ys = run_chunk(carry, xs)
         ys_chunks.append(ys)
         steps_done += this_chunk
@@ -557,8 +565,8 @@ def run_nonuniform_until_decay(
             reporter.report(steps_done)
 
         if use_flux_stop:
-            stopped = stop_rule.check(
-                steps_done, lambda: radiated_power(carry["fdtd"], _bl, grid.shape))
+            stopped = stop_rule.check(steps_done, lambda: flux_power(carry["fdtd"]),
+                                      lambda: power_ahead(carry, steps_done))
         else:
             stopped = stop_rule.check(steps_done, lambda: energy(carry, steps_done))
         if stopped is not None:

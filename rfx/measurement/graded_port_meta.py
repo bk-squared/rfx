@@ -38,6 +38,8 @@ def _build_wp_meta(wire_ports, grid):
       14    d_par per live cell     (primal width on the component's own
                                      axis at each live cell, same order as
                                      slot 13; z entries traced-safe)
+      15    source                  (the driven port's open-circuit source
+                                     voltage per step; None if undriven)
     Slots 13/14 feed the whole-port gap voltage
     V_port = sum_live(-E_c * d_par,c) — the PRIMAL family, per cell.
     """
@@ -75,5 +77,6 @@ def _build_wp_meta(wire_ports, grid):
             e_node_dual_spacing_at(_dz_m, wp['mid_k']),
             live_cells,
             tuple(_d_par(c, comp) for c in live_cells),
+            wp['source'].samples() if wp.get('source') is not None else None,
         ))
     return meta

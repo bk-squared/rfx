@@ -115,16 +115,15 @@ def test_finding_4_graded_box_uses_inside_half_cells():
         sim.add(Box((4*d,)*3, (9*d, 68*d, 68*d)), material="block")
         return sim
 
-    with pytest.raises(ValueError, match=r"dx_profile\[-1\].*must equal boundary"):
-        _sizes(scene(widths), "full_tensor")
-    table, findings = _sizes(scene(np.r_[widths[:-2], 1.5*d, d]), "full_tensor")
-    assert findings == []
-    np.testing.assert_allclose(table.row("geometry[0]").filled_extents_m,
-                               (5*d, 64*d, 64*d), rtol=1e-6, atol=0)
+    for profile in (widths, np.r_[widths[:-2], 1.5*d, d]):
+        table, findings = _sizes(scene(profile), "full_tensor")
+        assert findings == []
+        np.testing.assert_allclose(table.row("geometry[0]").filled_extents_m,
+                                   (5*d, 64*d, 64*d), rtol=1e-6, atol=0)
 
 
-def test_finding_5_disjoint_boxes_report_x_miss():
-    """Draw 4.9d across a 5d span. Each transverse dual loses 0.0625d at each end."""
+def test_finding_5_disjoint_boxes_are_filled_to_their_drawn_size():
+    """A box of 4.9d on cells of 1.25d: each edge takes the share of its own cells that the box fills."""
     d = 2.**-10
     widths = d*np.r_[np.ones(4), np.full(4, 1.25), np.ones(11)]
     sim = Simulation(freq_max=10e9, domain=(20*d,)*3, dx=d, boundary="pec",
@@ -133,8 +132,8 @@ def test_finding_5_disjoint_boxes_report_x_miss():
     sim.add(Box((4.05*d, 4*d, 4*d), (8.95*d, 16*d, 16*d)), material="block")
     sim.add(Box((12*d, 4*d, 4*d), (16*d, 8*d, 8*d)), material="block")
     table, findings = _sizes(sim, True)
-    assert any("x filled extent miss" in message for message in findings), findings
-    assert table.row("geometry[0]").filled_extents_m[0] < .99 * 4.9*d
+    assert findings == []
+    np.testing.assert_allclose(table.row("geometry[0]").filled_extents_m, (4.9*d, 12*d, 12*d), rtol=1e-6, atol=0)
     assert table.row("geometry[1]").filled_extents_m is not None
 
 
