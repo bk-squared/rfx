@@ -13,7 +13,6 @@ import jax.numpy as jnp
 
 from rfx import simulation as _simulation
 from rfx.sources.sources import LumpedPort, setup_lumped_port, WirePort, setup_wire_port
-from rfx.probes.probes import init_dft_plane_probe
 from rfx.measurement.flux_weights import build_flux_monitor_cfgs
 from rfx.measurement import package_declared_measurements
 from rfx.current_moments import monitor_for_simulation as _cm_for_sim
@@ -429,29 +428,8 @@ def run_uniform(
     for pe in (*sim._probes, *read_ringdown_probes(sim._probes, "runners/uniform.py")):
         probes.append(_simulation.make_probe(grid, pe.position, pe.component))
 
-    axis_to_index = {"x": 0, "y": 1, "z": 2}
-    for pe in sim._dft_planes:
-        axis_idx = axis_to_index[pe.axis]
-        plane_pos = [0.0, 0.0, 0.0]
-        plane_pos[axis_idx] = pe.coordinate
-        grid_index = grid.position_to_index(tuple(plane_pos))[axis_idx]
-        from rfx.measurement import default_frequency_grid
-        freqs_arr = (
-            pe.freqs
-            if pe.freqs is not None
-            else default_frequency_grid(sim._freq_max, pe.n_freqs)
-        )
-        dft_planes.append(
-            init_dft_plane_probe(
-                axis=axis_idx,
-                index=grid_index,
-                component=pe.component,
-                freqs=freqs_arr,
-                grid_shape=grid.shape,
-                dft_total_steps=sizing_n,
-                region=getattr(sim, "_dft_plane_regions", {}).get(pe.name),
-            )
-        )
+    from rfx.measurement.setup import build_planes
+    dft_planes.extend(build_planes(sim, grid, sizing_n))
 
     if sim._waveguide_ports:
         from rfx.preflight.waveguide import resolve_shared_waveguide_port_freqs, resolve_waveguide_port_freqs
@@ -480,8 +458,8 @@ def run_uniform(
                 raise NotImplementedError(
                     "Oblique (angle_deg != 0) TFSF uses the complex Bloch "
                     "path; not yet supported on it: " + "; ".join(_ob_unsup)
-                    + ". Supported: final `state` and `add_probe` time series "
-                    "(returned as physical fields), or `compute_rcs` for "
+                    + ". Supported: final `state`, `add_probe` time series, flux "
+                    "monitors and DFT plane probes (physical fields), or `compute_rcs` for "
                     "open-domain oblique scattering."
                 )
 
@@ -745,7 +723,7 @@ def run_uniform(
         s_param_freqs=s_param_freqs,
         off_record=sim._s_param_n_steps_off_record(s_param_n_steps, n_steps, until_decay))
     sparam_read_ids = SReadPorts()
-    fields = [] if ntff_box is not None else None
+    fields: list | None = [] if ntff_box is not None else None
     if main_s is not None:
         s_params, freqs_out, sparam_read_ids = main_s
         if fields is not None:

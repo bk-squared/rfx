@@ -290,6 +290,23 @@ def test_a_face_with_a_wall_loss_is_refused():
         reader(sim.forward(n_steps=2, skip_preflight=True))
 
 
+@pytest.mark.parametrize("source_first", [True, False])
+def test_a_plane_wave_at_an_angle_is_refused(source_first):
+    sim = Simulation(freq_max=15e9, domain=(30e-3, 8e-3, 8e-3), dx=1e-3, cpml_layers=6,
+                     boundary=BoundarySpec(x="cpml", y="periodic", z="periodic"))
+    sim.add(Box((15e-3, 0, 0), (15e-3, 8e-3, 8e-3)), material="pec")
+    wave = dict(f0=9e9, bandwidth=.5, polarization="ez", direction="+x", angle_deg=20., margin=3)
+    if source_first:
+        sim.add_tfsf_source(**wave)
+        with pytest.raises(ValueError, match="angle_deg"):
+            rfx.sheet_current(sim, "geometry[0]", DIPOLE_FREQS)
+        return
+    reader = rfx.sheet_current(sim, "geometry[0]", DIPOLE_FREQS)
+    sim.add_tfsf_source(**wave)
+    with pytest.raises(ValueError, match="angle_deg"):
+        reader(None)
+
+
 def test_conductors_the_reader_cannot_measure_are_refused():
     sim, (xc, yc, zc) = _dipole()
     sim.add(Box((3e-3, 3e-3, 3e-3), (6e-3, 6e-3, 6e-3)), material="pec")

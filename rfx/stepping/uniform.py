@@ -117,6 +117,7 @@ def make_uniform_step(
     materials = ctx.materials
     dt = ctx.dt
     dx = ctx.dx
+    curl_dx = invariants.get("curl_dx", dx)
     periodic = ctx.periodic
     from rfx.core.jax_utils import is_tracer
     bloch_args = (dict(bloch=None, bloch_operand=ctx.bloch)
@@ -180,7 +181,7 @@ def make_uniform_step(
             if ctx.use_upml:
                 frame.st = ctx.apply_upml_h(frame.st, ctx.upml_coeffs, periodic=periodic)
             else:
-                frame.st = update_h(frame.st, materials, dt, dx, periodic=periodic,
+                frame.st = update_h(frame.st, materials, dt, curl_dx, periodic=periodic,
                     high_wall=high_wall, stencil_order=ctx.stencil_order, **bloch_args,
                     magnetic_factors=invariants["magnetic_factors"],
                     h_row_factors=invariants["h_row_factors"])
@@ -249,7 +250,7 @@ def make_uniform_step(
                     frame.st,
                     materials,
                     dt,
-                    dx,
+                    curl_dx,
                     debye=(ctx.debye_coeffs, frame.carry["debye"]) if ctx.use_debye else None,
                     lorentz=(ctx.lorentz_coeffs, frame.carry["lorentz"]) if ctx.use_lorentz else None,
                     periodic=periodic,

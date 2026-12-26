@@ -67,6 +67,9 @@ for _path in ('uniform', 'graded', 'multi-graded'):
         ROWS.append(_row(_path, _kind, 'forward', eps=True,
                          always=_path == 'multi-graded' and _kind == 'lumped'))
 
+for _kind in ('point', 'msl'):
+    ROWS.append(_row('multi-uniform', _kind, 'forward', eps=True, always=True))
+
 ROWS = [row for row in ROWS if row.id != 'multi-uniform-tfsf-closed-forward']
 
 assert not (XFAILS.keys() - {row.id for row in ROWS}), (
@@ -334,8 +337,6 @@ for _path in ('multi-uniform', 'multi-graded'):
     for _kind, _fragment in (('waveguide', 'waveguide'), ('msl-eigenmode', 'magnetic-source channel')):
         for _entry in ('run', 'forward'):
             REFUSALS.append((_path, _kind, _entry, False, False, NotImplementedError, _fragment))
-REFUSALS.extend(('multi-uniform', kind, 'forward', True, False, NotImplementedError,
-                 'eps_override') for kind in ('point', 'msl'))
 for _entry in ('run', 'forward'):
     REFUSALS.extend([
         ('graded', 'tfsf-oblique', _entry, False, False, ValueError, 'TFSF oblique incidence'),

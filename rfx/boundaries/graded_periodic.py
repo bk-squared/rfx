@@ -31,3 +31,12 @@ def admit_graded_periodic(sim):
             raise RfxUnsupported(
                 f"Graded periodic axis {axis!r} requires a constant profile; "
                 "use a constant spacing along a periodic axis")
+
+
+def admit_periodic_s_lane(sim):
+    """Raise the one-device lane's own periodic refusal before an S request is admitted."""
+    if sim._periodic_axes and sim._refinement is not None:
+        from rfx.runners._admission import admit
+        admit(sim, "run_subgridded")
+    elif sim._uses_nonuniform_mesh:
+        admit_graded_periodic(sim)

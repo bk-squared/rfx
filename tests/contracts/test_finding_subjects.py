@@ -74,9 +74,9 @@ def test_code_completeness():
     found = {code for _, _, code in sites} - OUTSIDE_GENERAL.keys()
     assert found <= CODE_SCOPE.keys(), sorted(found - CODE_SCOPE.keys())
     assert CODE_SCOPE.keys() <= found, sorted(CODE_SCOPE.keys() - found)
-    assert len(CODE_SCOPE) == 108
+    assert len(CODE_SCOPE) == 109
     assert {scope: list(CODE_SCOPE.values()).count(scope) for scope in set(CODE_SCOPE.values())} == {
-        'object': 78, 'place': 2, 'model': 26, 'mixed': 2}
+        'object': 79, 'place': 2, 'model': 26, 'mixed': 2}
 
 
 def check_report(sim, report, *, unavailable_labels=None):
@@ -255,6 +255,20 @@ def test_film_edge_loss_subjects():
     check_report(sim, report)
     finding, = report.by_code('film_edge_loss')
     assert finding.subjects == ('thin_conductor[0]',)
+
+
+def test_periodic_cell_cut_subjects():
+    from rfx import Simulation
+    from rfx.boundaries.spec import BoundarySpec
+    sim = Simulation(10e9, (.018, .018, .030), dx=.0015, cpml_layers=4,
+                     boundary=BoundarySpec(x='periodic', y='periodic', z='cpml'))
+    sim.add_source((.009, .009, .015), 'ex')
+    sim.add_source((.003, .009, .015), 'ex')
+    sim.add_ntff_box((.0045, 0., .009), (.0135, .018, .021), freqs=[10e9])
+    report = sim.preflight(check_resolution=False)
+    check_report(sim, report)
+    finding, = report.by_code('ntff_cell_cut')
+    assert (finding.scope, finding.subjects) == ('object', ('port[1]', 'ntff'))
 
 
 def test_thin_absorber_region_one_face():

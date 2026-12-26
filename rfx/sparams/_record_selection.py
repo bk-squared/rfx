@@ -129,6 +129,9 @@ def forward_settling_witness(result):
     from rfx.measurement.record_end import with_echo_bound
     db, witness = with_coverage(db, witness, result.settling_coverage or AccumulatorCoverage())
     db, witness = with_echo_bound(db, witness, result.settling_echo_bound, result.dt)
+    for diagnostic in result.diagnostics:
+        if diagnostic.code == "settling.traced_waveform":
+            witness = {**witness, "reason": diagnostic.message}
     return db, {key: value for key, value in witness.items() if key != 'groups'}
 
 

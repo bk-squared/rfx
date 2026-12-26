@@ -42,6 +42,13 @@ def refuse_port_on_magnetic_face(sim, caller, *, reason):
                                  grid.shape, sim._periodic_flags())
     if not faces:
         return
+    from rfx.sources.msl_port import msl_half_strip, msl_port_from_entry
+    for entry in sim._msl_ports:
+        if msl_half_strip(grid, msl_port_from_entry(entry)) is not None:
+            raise RfxRefusal(
+                f"{caller}: MSL port {entry.name!r} is centred on a magnetic face. Its "
+                "wave is that of the whole strip while the flux plane integrates only "
+                f"the physical half. {reason} Use magnitude_channel='wave'.")
     edges = None
     if any(p.is_port and p.extent is not None for p in sim._ports):
         edges = _pec_edges(sim, grid)

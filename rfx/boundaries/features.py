@@ -261,7 +261,7 @@ def _warn_caller(message):
 
 
 def admit_ntff(sim, *, lane):
-    """Refuse NTFF on reflecting domain faces; periodic axes are undecided."""
+    """Refuse NTFF on reflecting domain faces; periodic faces make the model one cell of an array."""
     if sim._ntff is None:
         return
     refuse_ntff_reflecting_faces(

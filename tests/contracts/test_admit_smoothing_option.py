@@ -29,6 +29,7 @@ ADMIT_CALLS = {
     ("rfx/runners/nonuniform.py", "run_nonuniform_path"): ("passes", 1),
     ("rfx/sparams/waveguide.py", "compute_waveguide_s_matrix"): ("passes", 2),
     ("rfx/runners/subgridded.py", "_run_subgridded_once"): ("no option", 1),
+    ("rfx/boundaries/graded_periodic.py", "admit_periodic_s_lane"): ("no option", 1),
     ("rfx/subgridding/_notice.py", "require_experimental"): ("no option", 1),
     ("rfx/runners/distributed_v2.py", "run_distributed"): ("no option", 1),
     ("rfx/model/distributed_ports.py", "assemble"): ("no option", 1),

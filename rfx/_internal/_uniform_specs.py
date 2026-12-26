@@ -50,11 +50,16 @@ class MagneticSourceSpec(NamedTuple):
 
 
 class ProbeSpec(NamedTuple):
-    """Point probe that records a field component each timestep."""
+    """Point probe that records a field component each timestep.
+
+    ``image`` holds, per axis, the cells between the declared point and its stored cell: one period on the upper
+    face of a periodic axis, else 0.
+    """
     i: int
     j: int
     k: int
     component: str
+    image: tuple[int, int, int] = (0, 0, 0)
 
 
 class WirePortSParamSpec(NamedTuple):

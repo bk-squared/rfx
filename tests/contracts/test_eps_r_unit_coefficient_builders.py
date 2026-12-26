@@ -175,9 +175,13 @@ NOT_A_TRACED_EPS_COEFFICIENT = {
         "the stored energy read out of A and B; EPS_0 only scales the result",
     ("rfx/preflight/film_edge_loss.py", "_judge"):
         "the loss estimate of a film's stepped edge, a warning text on the host",
+    ("rfx/interop/emitters/_meep_edges.py", "_targets"):
+        "unit conversion of concrete solved coefficients into Meep's conductivity, on the host",
+    ("rfx/interop/emitters/meep.py", "_plan_media"):
+        "unit conversion of a concrete declared conductivity into Meep's D-conductivity, on the host",
 }
 
-ALLOWLIST_CEILING = 52
+ALLOWLIST_CEILING = 54
 
 HELPER = "si_value_eps_r_grad"
 SHARED_ROUTES = {

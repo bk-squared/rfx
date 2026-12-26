@@ -80,14 +80,14 @@ whole grid's fields every step and hides the memory the box saves.
 
 | Argument | Shape and meaning | Differentiable on |
 |---|---|---|
-| `eps_override` | the whole grid's relative permittivity, absorber included (`grid.shape`) | uniform, graded, multi-device graded |
-| `sigma_override` | the whole grid's conductivity in S/m | uniform, graded, multi-device graded |
+| `eps_override` | the whole grid's relative permittivity, absorber included (`grid.shape`) | uniform and graded, on one or several devices |
+| `sigma_override` | the whole grid's conductivity in S/m | uniform and graded, on one or several devices |
 | `mu_r_override` | the whole grid's relative permeability | uniform mesh on one device only |
 | `design_box` with `design_eps_override` | `design_box=(corner_lo, corner_hi)` in metres; the box's relative permittivity, one entry per realized cell | uniform, graded |
 | `design_sigma_override` | the box's conductivity in S/m, one array, or three (x, y, z) for edge conductivities; needs `design_eps_override` | uniform, graded |
 | `design_occupancy_override` | how much of each box cell is metal, 0 to 1 | uniform mesh on one device |
-| `pec_occupancy_override` | the same for the whole grid | uniform, graded, multi-device graded |
-| `pec_mask_override` | a boolean mask added to the declared metal; not differentiable | uniform, graded, multi-device graded |
+| `pec_occupancy_override` | the same for the whole grid | uniform and graded, on one or several devices |
+| `pec_mask_override` | a boolean mask added to the declared metal; not differentiable | uniform and graded, on one or several devices |
 | `rlc_values_override` | `{element_index: {"R": ..., "L": ..., "C": ...}}` in Ω, H, F, replacing the declared values of those lumped elements | uniform mesh on one device |
 
 On a graded mesh a whole-grid array has one entry per node of the padded grid
@@ -188,7 +188,7 @@ run is long enough for it is a separate check
 
 | Input | Solver path | Instead |
 |---|---|---|
-| `forward(distributed=True)` on a uniform mesh with any override or design input (`eps_override`, `sigma_override`, `mu_r_override`, the PEC overrides, `design_box`, `rlc_values_override`) | multi-device | one device, or a graded mesh; without overrides it runs |
+| `design_box` and its arguments | multi-device | one device, or whole-grid arrays with `forward(distributed=True)` |
 | `mu_r_override`, `rlc_values_override`, `design_occupancy_override` | graded mesh, multi-device | a uniform mesh on one device |
 | `design_box` | multi-device | one device |
 | a permittivity box (`design_eps_override`) with a dispersive or Kerr material, anisotropy or subpixel smoothing, UPML, `stencil_order=4`, oblique periodic incidence, `eps_override`, `sigma_override`, `mu_r_override` or `pec_occupancy_override` | all | the box alone, or the whole-grid overrides alone |

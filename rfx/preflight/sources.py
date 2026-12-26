@@ -48,7 +48,7 @@ acyclic. This module moves no module-level name, so
 
 from __future__ import annotations
 
-from rfx.preflight._not_judged import is_tracer_error, not_judged
+from rfx.preflight._not_judged import is_tracer_error, not_judged, traced_skip
 
 from rfx.preflight._subjects import finding_subjects
 
@@ -280,13 +280,18 @@ def _validate_cfg_unresolved_pulse(self, _w, dx: float) -> None:
         loc = f"{kind} {where}: waveform {type(wf).__name__}"
         amp = getattr(wf, "amplitude", None)
         t0 = getattr(wf, "t0", None)
+        if any(traced_skip(v, "_validate_cfg_unresolved_pulse") for v in (amp, t0)):
+            continue
         if amp is not None and t0 is not None and float(amp) != 0.0:
             import jax
             import jax.numpy as jnp
             n_pulse = int(math.ceil((float(t0) + 3.0 * tau) / dt)) + 1
             from rfx.sources._sampling import field_time_step
             times = jnp.arange(n_pulse, dtype=jnp.float32) * field_time_step(dt, self._precision)
-            table = np.abs(np.asarray(jax.vmap(wf)(times), dtype=np.float64))
+            samples = jax.vmap(wf)(times)
+            if traced_skip(samples, "_validate_cfg_unresolved_pulse"):
+                continue
+            table = np.abs(np.asarray(samples, dtype=np.float64))
             if not np.any(table > 1e-6 * abs(float(amp))):
                 raise PreflightConfigError(
                     f"{loc} (component {getattr(entry, 'component', '-')}): "

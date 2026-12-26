@@ -355,3 +355,17 @@ def field_index(grid, position, component, *, allow_in_absorber=None):
                 and index[axis] == grid.shape[axis] - 1):
             index[axis] -= 1
     return tuple(index)
+
+
+def image_offset(grid, axis, coordinate):
+    """Cells between a declared coordinate and its stored index: one period on the upper face of a periodic axis."""
+    from rfx.grid import Grid
+    if not isinstance(grid, Grid) or axis == 2 and grid.is_2d:
+        return 0
+    ratio = coordinate / grid.dx
+    return grid._rounded_index(axis, ratio, wrap=False) - grid._rounded_index(axis, ratio)
+
+
+def image_offsets(grid, position):
+    """:func:`image_offset` of a point along x, y and z."""
+    return tuple(image_offset(grid, axis, position[axis]) for axis in range(3))

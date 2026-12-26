@@ -36,6 +36,7 @@ from __future__ import annotations
 
 from typing import Callable
 
+import jax
 import jax.numpy as jnp
 import numpy as np
 
@@ -300,6 +301,9 @@ def maximize_directivity(
     scale-invariant, so the absolute magnitude of the NTFF spectral integral
     drops out — gradients reflect pattern shape only.
 
+    For a periodic cell the power is that of its lobes, and the target must be
+    broadside or a grating lobe at every frequency of the NTFF box.
+
     Prior versions used absolute ``|E|²`` at the target direction, which
     is ~1e-27 in rfx's spectral NTFF convention and produces zero
     gradients in ``topology_optimize``.
@@ -376,16 +380,40 @@ def maximize_directivity(
         u_target = (jnp.abs(ff_tgt.E_theta[:, 0, 0]) ** 2
                     + jnp.abs(ff_tgt.E_phi[:, 0, 0]) ** 2)
 
-        ff_sphere = compute_far_field(ntff_data, ntff_box, grid, theta_sphere, phi_full)
-        u_sphere = (jnp.abs(ff_sphere.E_theta) ** 2 + jnp.abs(ff_sphere.E_phi) ** 2)
-        p_rad = integrate_radiated_power(
-            u_sphere, theta_sphere, phi_full, jax_trapezoid=True)
+        if ff_tgt.array_lobes is not None:
+            _require_array_lobe(
+                (np.sin(theta_target) * np.cos(phi_target), np.sin(theta_target) * np.sin(phi_target),
+                 np.cos(theta_target)), ntff_box, grid)
+            p_rad = ff_tgt.array_lobes.power
+        else:
+            ff_sphere = compute_far_field(ntff_data, ntff_box, grid, theta_sphere, phi_full)
+            u_sphere = (jnp.abs(ff_sphere.E_theta) ** 2 + jnp.abs(ff_sphere.E_phi) ** 2)
+            p_rad = integrate_radiated_power(
+                u_sphere, theta_sphere, phi_full, jax_trapezoid=True)
 
         log_dir = (jnp.log(jnp.maximum(u_target, eps))
                    - jnp.log(jnp.maximum(p_rad, eps)))
         return -jnp.mean(log_dir)
 
     return objective
+
+
+def _require_array_lobe(target, ntff_box, grid):
+    """Refuse a target direction in which an array of the periodic cell radiates nothing."""
+    from rfx.measurement.farfield import _lobe_directions
+
+    with jax.ensure_compile_time_eval():
+        directions, weights = (np.asarray(v) for v in _lobe_directions(ntff_box, grid, jnp.float32))
+        freqs = np.asarray(ntff_box.freqs)
+    axes = [a for a in range(3) if "xyz"[a] in grid.periodic_axes]
+    miss = np.max(np.abs(directions[..., axes] - np.asarray(target)[axes]), axis=-1)
+    dark = freqs[~np.any((miss < 1e-3) & (weights > 0), axis=1)]
+    if dark.size:
+        raise ValueError(
+            "maximize_directivity: the target direction is neither broadside nor a grating lobe of the periodic cell at "
+            + ", ".join(f"{f / 1e9:.6g}" for f in dark[:4]) + (", ..." if dark.size > 4 else "")
+            + " GHz, so the array radiates nothing there. result.ntff_data gives the lobes through "
+            "compute_far_field(...).array_lobes.direction.")
 
 
 maximize_directivity_ratio = maximize_directivity

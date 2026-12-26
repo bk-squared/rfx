@@ -715,29 +715,41 @@ def test_msl_forward_is_carried(lane):
     np.testing.assert_array_equal(actual, expected)
 
 
-@pytest.mark.parametrize('name', [
-    'eps_override', 'sigma_override', 'pec_mask_override', 'pec_occupancy_override',
-    'design_box', 'checkpoint_every', 'grad', 'jvp', 'vmap',
-])
+@pytest.mark.parametrize("name", ["design_box", "checkpoint_every"])
 def test_msl_uniform_forward_design_refusals(name):
+    from tests.unit.runners._msl_multidevice_scene import build_scene
+    sim = build_scene('T1A', excite_all=True).sim
+    value = ((.004, .003, 0.), (.005, .004, .0006)) if name == 'design_box' else 2
+    with pytest.raises(NotImplementedError, match=name):
+        sim.forward(n_steps=2, distributed=True, devices=_devices(), **{name: value})
+
+
+@pytest.mark.parametrize("transform", ["grad", "jvp", "vmap"])
+def test_msl_uniform_forward_override(transform):
     import jax.numpy as jnp
     from tests.unit.runners._msl_multidevice_scene import build_scene
     sim = build_scene('T1A', excite_all=True).sim
+    sim.add_probe((.002, .004, .0004), 'ez')
     grid = sim._build_realized_grid()
-    eps = jnp.ones(grid.shape, jnp.float32)
-    def solve(eps):
-        return jnp.sum(sim.forward(eps_override=eps, n_steps=2,
-                                  distributed=True, devices=_devices()).time_series)
-    with pytest.raises(NotImplementedError, match='eps_override|sigma_override|pec_mask_override|pec_occupancy_override|design_box|checkpoint_every'):
-        if name == 'grad':
-            jax.grad(solve)(eps)
-        elif name == 'jvp':
-            jax.jvp(solve, (eps,), (eps,))
-        elif name == 'vmap':
-            jax.vmap(solve)(eps[None])
-        else:
-            value = ((.004, .003, 0.), (.005, .004, .0006)) if name == 'design_box' else 2 if name == 'checkpoint_every' else eps
-            sim.forward(n_steps=2, distributed=True, devices=_devices(), **{name: value})
+    eps = sim._assemble_materials(grid, pec_sheets=[], pec_wires=[])[0].eps_r
+    block = (eps > 1).astype(jnp.float32)
+
+    def evaluate(**lane):
+        def solve(p):
+            return sim.forward(eps_override=eps + p * block, n_steps=8,
+                               skip_preflight=True, **lane).time_series
+        if transform == "grad":
+            return jax.grad(lambda p: jnp.sum(solve(p) ** 2))(.2)
+        if transform == "jvp":
+            return jax.jvp(solve, (.2,), (1.,))[1]
+        return jax.vmap(solve)(jnp.array([.2, .4]))
+
+    one = np.asarray(evaluate(checkpoint=False))
+    two = np.asarray(evaluate(distributed=True, devices=_devices()))
+    peak = np.max(np.abs(one))
+    assert np.isfinite(peak) and peak > 0
+    bar = 1e-4 * peak if transform == "grad" else 9 * np.spacing(np.float32(peak))
+    assert np.max(np.abs(two - one)) <= bar
 
 
 @pytest.mark.parametrize('lane', ['uniform', 'graded'])

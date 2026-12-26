@@ -20,7 +20,7 @@ def assert_field_time(name, value):
 
 @contextmanager
 def observe_times():
-    from rfx.measurement.record_end import source_end_step
+    from rfx.measurement.record_end import _drive_samples
     from rfx.preflight.sources import _validate_cfg_unresolved_pulse
     from rfx._internal import _realized
     from rfx.sources.tfsf import line_source_value
@@ -33,7 +33,7 @@ def observe_times():
         if event != 'return':
             return
         code, local = frame.f_code, frame.f_locals
-        slots = {source_end_step.__code__: ('record-end', 'times'),
+        slots = {_drive_samples.__code__: ('record-end', 'times'),
                  _validate_cfg_unresolved_pulse.__code__: ('preflight', 'times'),
                  _realized.sources.__code__: ('realized source', 'times'),
                  line_source_value.__code__: ('TFSF', 't'),

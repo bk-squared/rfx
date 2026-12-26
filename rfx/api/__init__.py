@@ -1133,6 +1133,13 @@ class Simulation(
             ``z`` is the substrate bottom. So a ``"+x"`` port reads it as
             ``(x_feed, y_centre, z_lo)`` and a ``"+y"`` port as
             ``(x_centre, y_feed, z_lo)``.
+
+            A trace centre on a magnetic wall (a PMC face) makes the half
+            model of a line that is symmetric about that wall. Keep ``width``
+            and ``impedance`` of the whole trace: the wall supplies the other
+            half, and S is that of the whole line. A trace that reaches a PMC
+            face without being centred on it is refused, and so is an S request
+            that drives another port beside that wall.
         width : float
             Trace width in metres, spanning the in-board axis that is NOT
             the propagation axis (y for an x-directed port, x for a

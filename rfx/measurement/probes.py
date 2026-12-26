@@ -182,10 +182,10 @@ def _bwd_h(h, idx, axis, periodic=(False, False, False), boundary=None):
       Callers on a periodic lane must pass their run's flags.
 
     The default is the NON-periodic convention, and it is the right default
-    for every shipped caller: preflight ``_validate_run_sparameter_request``
-    (``rfx/api/_preflight.py``) refuses lumped/wire S-parameters under
-    periodic axes (``NotImplementedError``), so no periodic run reaches
-    these extractors today.
+    for every shipped caller: the extractors refuse periodic grids
+    (``rfx/stepping/probe_loop.py::resolve_extractor_axes``), and run() and
+    forward() measure periodic port current through
+    ``rfx/measurement/ports.py::lumped_wire_owner``, which wraps the seam.
     """
     from rfx.core.yee import h_neighbor
     return h_neighbor(h, axis, index=idx, periodic=periodic, boundary=boundary)
@@ -573,6 +573,9 @@ class DFTPlaneProbe(NamedTuple):
     region : tuple[int, int, int, int] or None
         Optional static crop ``(lo1, hi1, lo2, hi2)`` in the two
         transverse plane axes. ``None`` retains the full plane.
+    image : int
+        Cells between the declared coordinate and ``index``: one period on the upper face of a periodic
+        axis, else 0.
     """
     accumulator: jnp.ndarray
     freqs: jnp.ndarray
@@ -584,6 +587,7 @@ class DFTPlaneProbe(NamedTuple):
     window_alpha: float
     region: tuple[int, int, int, int] | None = None
     compensation: jnp.ndarray | None = None
+    image: int = 0
 
 
 def init_dft_plane_probe(
@@ -596,6 +600,7 @@ def init_dft_plane_probe(
     dft_window: str = "rect",
     dft_window_alpha: float = 0.25,
     region: tuple[int, int, int, int] | None = None,
+    image: int = 0,
 ) -> DFTPlaneProbe:
     """Create a DFT plane probe.
 
@@ -612,6 +617,8 @@ def init_dft_plane_probe(
     grid_shape : (nx, ny, nz)
     region : (lo1, hi1, lo2, hi2), optional
         Static half-open crop in the transverse plane axes.
+    image : int
+        Cells between the declared coordinate and ``index``.
     """
     if axis == 0:
         plane_shape = (grid_shape[1], grid_shape[2])
@@ -639,7 +646,7 @@ def init_dft_plane_probe(
         total_steps=int(dft_total_steps),
         window=dft_window,
         window_alpha=float(dft_window_alpha),
-        region=region,
+        region=region, image=int(image),
     )
 
 

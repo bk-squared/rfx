@@ -1177,7 +1177,7 @@ def run_nonuniform_path(sim, *, diagnostics=(), n_steps, compute_s_params=None, 
         from rfx.sparams.passivity_warning import warn_if_singular_value_exceeds_one
         warn_if_singular_value_exceeds_one(s_params, freqs_out, extractor="forward(graded)")
     s_settling = None
-    fields = [] if ntff_box is not None and lane == "run_nonuniform" and not _drive_scan else None
+    fields: list | None = [] if ntff_box is not None and lane == "run_nonuniform" and not _drive_scan else None
     if scan:
         from rfx.probes.sparam_driver import compute_lumped_wire_s_matrix_via_scan
         from rfx.measurement.decay import drive_steps

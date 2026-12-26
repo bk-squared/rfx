@@ -522,6 +522,26 @@
       "kind": "difference"
     },
     {
+      "file": "rfx/measurement/farfield.py",
+      "function": "accumulate_ntff._ahead",
+      "kind": "roll/diff"
+    },
+    {
+      "file": "rfx/measurement/farfield.py",
+      "function": "accumulate_ntff._x_face",
+      "kind": "neighbour"
+    },
+    {
+      "file": "rfx/measurement/farfield.py",
+      "function": "accumulate_ntff._y_face",
+      "kind": "neighbour"
+    },
+    {
+      "file": "rfx/measurement/farfield.py",
+      "function": "accumulate_ntff._z_face",
+      "kind": "neighbour"
+    },
+    {
       "file": "rfx/measurement/flux_weights.py",
       "function": "axis_weights",
       "kind": "roll/diff"
@@ -671,6 +691,16 @@
     {
       "file": "rfx/model/realization_integrals.py",
       "function": "_drawn_union_volume",
+      "kind": "roll/diff"
+    },
+    {
+      "file": "rfx/model/wall_loss.py",
+      "function": "_outer_row_share",
+      "kind": "boundary"
+    },
+    {
+      "file": "rfx/model/wall_loss.py",
+      "function": "_outer_row_share",
       "kind": "roll/diff"
     },
     {

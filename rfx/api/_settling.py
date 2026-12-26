@@ -31,7 +31,7 @@ def run_settling_witness(self, result):
         prior_rows=rows)
     return db, {**detail, 'run_records_scored': True}
 
-def settling_source_end(self, result, records=None):
+def settling_source_end(self, result, records=None, *, return_detail=False):
     from rfx.measurement.record_end import injection_end
 
     series = getattr(result, "time_series", None)
@@ -42,7 +42,7 @@ def settling_source_end(self, result, records=None):
         series = port_records[0].samples
         shape = series.shape
     if not shape:
-        return None
+        return (None, "", []) if return_detail else None
     grid = getattr(result, "grid", None)
     dt = getattr(result, "dt", None)
     if dt is None:
@@ -56,4 +56,4 @@ def settling_source_end(self, result, records=None):
     return injection_end(
         series.shape[0], dt, records=tuple(records), grid=grid, sim=self,
         waveguide_ports=getattr(result, "waveguide_ports", None),
-        tfsf_angle_deg=getattr(result, "tfsf_angle_deg", None))
+        tfsf_angle_deg=getattr(result, "tfsf_angle_deg", None), return_detail=return_detail)
