@@ -65,3 +65,24 @@ def test_hook_reads_leading_integer_parts_of_the_version(monkeypatch):
         monkeypatch.setattr(jax, "__version__", version)
         plugin.pytest_collection_modifyitems(None, [Item()])
     assert versions == [(0, 12, 0, 1), (0, 12, 1), (0, 12), (0, 12, 1)]
+
+
+def test_graded_lumped_jit_runs_normally_again_from_jax_0_12_2():
+    node = (
+        "tests/unit/autodiff/test_forward_jit_contract.py::"
+        "test_jit_with_no_traced_input_equals_the_plain_call[lumped port, cpml/graded]"
+    )
+    assert plugin.reason_for(node, (0, 12, 1)).startswith("#2896 ")
+    assert plugin.reason_for(node, (0, 12, 2)) is None
+    assert plugin.reason_for(node, (0, 13)) is None
+
+
+def test_wire_probe_marks_keep_separate_version_boundaries():
+    probe = "tests/contracts/test_multidevice_wire_radius.py::test_probe_records"
+    r2 = f"{probe}[uniform-pec-R2]"
+    r3 = f"{probe}[uniform-pec-R3]"
+    assert plugin.reason_for(r2, (0, 12, 1, 1)) is None
+    assert plugin.reason_for(r2, (0, 12, 2)).startswith("#3654 ")
+    for version in ((0, 12, 1), (0, 12, 2)):
+        assert plugin.reason_for(r3, version).startswith("#2896 ")
+        assert plugin.reason_for(f"{probe}[graded-cpml-R2]", version) is None
