@@ -194,9 +194,7 @@ impedance, so it gives no Z0-referenced S11. To measure what a load
 does to a line, drive with `add_port(..., impedance=Z0)` and place the
 `add_lumped_rlc` element on the line, as the
 example above does (it has no line, so it shows only the placement). An element on the port's own edge is
-counted in S11, in parallel with the port. Keep an inductor or a series
-combination a cell or more from a driven port: on its edge the fields are wrong
-([known limitation](https://github.com/bk-squared/rfx/issues/3697)).
+counted in S11, in parallel with the port.
 
 For gradients with respect to R, L or C, pass
 `forward(rlc_values_override={index: {"R": R, "L": L, "C": C}})` on the

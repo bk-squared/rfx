@@ -316,9 +316,7 @@ trace under them.
 one grid edge. It is **not a port**: it has no reference impedance. To measure
 the reflection it presents, drive the line with `add_port(...)` and put the RLC
 element on the line as the load. On the port's own edge it is counted too, in
-parallel with the port. Keep an inductor or a series combination a cell or more
-from a driven port: on its edge the fields are wrong
-([known limitation](https://github.com/bk-squared/rfx/issues/3697)).
+parallel with the port.
 
 ```python
 sim.add_lumped_rlc((0.03, 0.02, 0.01), "ez", R=50.0, C=0.2e-12)
