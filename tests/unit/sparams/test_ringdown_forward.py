@@ -662,10 +662,6 @@ def test_the_gradient_witness_is_not_formed_when_the_long_completion_failed(monk
     assert "[window_start T, T]:" not in w.note and "against='longer_record'" in w.note
 
 
-def _case_distributed():
-    return _box("graded"), {"distributed": True}, "distributed=True"
-
-
 def _case_no_time_series():
     return _box("graded"), {"emit_time_series": False}, "emit_time_series=False"
 
@@ -705,7 +701,7 @@ def _case_not_a_spec():
     return _box("uniform"), {"ringdown": {"window_start": 0.5}}, "RingdownSpec"
 
 
-@pytest.mark.parametrize("case", [_case_distributed, _case_no_time_series,
+@pytest.mark.parametrize("case", [_case_no_time_series,
                                   _case_uniform_without_bins, _case_graded_without_bins,
                                   _case_uniform_two_ports,
                                   _case_lumped, _case_source_on, _case_stencil_order_4,

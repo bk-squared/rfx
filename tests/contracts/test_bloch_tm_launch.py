@@ -154,3 +154,75 @@ def test_oblique_bloch_refuses_half_precision_fields():
     sim.add_tfsf_source(polarization="p", angle_deg=30., f0=10e9, bandwidth=.14, margin=6)
     with pytest.raises(RfxUnsupported, match="precision='mixed' with oblique Bloch"):
         sim.run(n_steps=2)
+
+
+def _oblique_slab(angle, f0, freq_max=180e9):
+    sim = Simulation(freq_max=freq_max, dx=.001, cpml_layers=8, domain=(.032, .004, .003),
+                     boundary=dict(x="cpml", y="periodic", z="periodic"))
+    sim.add_tfsf_source(polarization="ez", angle_deg=angle, f0=f0, bandwidth=.1, margin=4)
+    sim.add_probe((.016, .001, .001), "ez")
+    return sim
+
+
+@pytest.mark.parametrize("override", [None, 1.])
+def test_oblique_carrier_below_nyquist_required(override):
+    from rfx.errors import RfxRefusal
+
+    sim = _oblique_slab(1. if override is None else 2., 560e9, 650e9)
+    with pytest.raises(RfxRefusal, match=r"560 GHz.*Nyquist.*262\.25\d* GHz"):
+        if override is None:
+            sim.run(n_steps=32)
+        else:
+            sim.forward(n_steps=32, tfsf_angle_override=override)
+
+
+@pytest.mark.parametrize("skip", [False, True])
+def test_carrier_propagation_uses_only_the_solved_angle(skip):
+    import jax
+
+    sim = _oblique_slab(85., 151e9)
+    expected = _oblique_slab(60., 151e9).forward(n_steps=256, skip_preflight=skip).time_series
+    assert np.max(np.abs(expected)) > .5
+
+    def solve(angle):
+        return sim.forward(n_steps=256, tfsf_angle_override=angle, skip_preflight=skip).time_series
+
+    np.testing.assert_array_equal(solve(60.), expected)
+    traced = jax.jit(solve)(60.)
+    np.testing.assert_allclose(traced, expected, atol=1.e-4 * np.max(np.abs(expected)), rtol=0.)
+
+
+def _low_level_bloch(dtype, decay, steps):
+    import rfx
+    from rfx.core.yee import init_materials
+    from rfx.sources.tfsf import tfsf_from_declaration
+
+    sim = _oblique_slab(30., 10e9)
+    grid = sim.freeze_mesh()
+    wave = tfsf_from_declaration(sim._tfsf, grid, sim._freq_max, dtype=np.float32)
+    options = dict(boundary="cpml", cpml_axes="x", periodic=(False, True, True), tfsf=wave, field_dtype=dtype)
+    materials = init_materials(grid.shape)
+    if decay:
+        return rfx.run_until_decay(grid, materials, max_steps=steps, check_interval=steps, **options)
+    return rfx.run(grid, materials, steps, **options)
+
+
+@pytest.mark.parametrize("decay", [False, True])
+@pytest.mark.parametrize("dtype", ["float16", "float64"])
+def test_low_level_bloch_refuses_incompatible_field_dtype(dtype, decay):
+    import jax
+    import jax.numpy as jnp
+    from rfx.errors import RfxUnsupported
+
+    with jax.enable_x64(dtype == "float64"):
+        with pytest.raises(RfxUnsupported, match=rf"field_dtype.*{dtype}.*complex64"):
+            _low_level_bloch(getattr(jnp, dtype), decay, 2)
+
+
+def test_low_level_bloch_default_and_float32_agree_at_decay_cap():
+    fixed = _low_level_bloch(None, False, 96).state.ez
+    assert fixed.dtype == np.complex64 and np.max(np.abs(fixed)) > 0
+    for dtype in (None, np.float32):
+        capped = _low_level_bloch(dtype, True, 96).state.ez
+        assert capped.dtype == np.complex64
+        np.testing.assert_array_equal(capped, fixed)

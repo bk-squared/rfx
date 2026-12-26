@@ -152,3 +152,23 @@ def test_a_compiled_run_takes_fixed_shares_of_its_edges():
 
     assert abs(float(ahead(1.5))) > 0
     assert float(jax.jit(ahead)(1.5)) == pytest.approx(float(ahead(1.5)), rel=1e-4)
+
+
+def test_analytic_port_uses_the_staircase_when_the_cut_is_disabled():
+    from contextlib import redirect_stdout
+    from io import StringIO
+    from rfx.measurement.waveguide_s import extract_waveguide_s11
+
+    wall = Boundary("pec", "pec", conformal=True)
+    sim = Simulation(freq_max=25e9, domain=(.022, .0164, .008), dx=MM, snap="declared",
+                     boundary=BoundarySpec(x="cpml", y=wall, z="pec"), cpml_layers=5)
+    sim.add_waveguide_port(.005, name="src", mode_profile="analytic", f0=20e9,
+                           freqs=np.array([9e9, 20e9]), probe_offset=8)
+    with redirect_stdout(StringIO()) as log:
+        result = sim.run(n_steps=100, conformal_pec=False)
+    port = result.waveguide_ports["src"]
+    assert port.a == pytest.approx(.017)
+    assert port.f_cutoff == pytest.approx(C0 / .034)
+    assert "fc_TE10=8.817 GHz" in log.getvalue()
+    assert "at or below the TE10 cutoff" not in log.getvalue()
+    np.testing.assert_allclose(extract_waveguide_s11(port)[0], -.614171 + .007533j, atol=1e-4)

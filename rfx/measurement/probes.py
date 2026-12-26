@@ -718,11 +718,11 @@ class FluxMonitor(NamedTuple):
     normal_h_zero: bool = False
     normal_h_weights: tuple[float, float] = (.5, .5)
     normal_periodic: bool = False
-    image: int = 0
     c_e1_dft: jnp.ndarray | None = None
     c_e2_dft: jnp.ndarray | None = None
     c_h1_dft: jnp.ndarray | None = None
     c_h2_dft: jnp.ndarray | None = None
+    image: int = 0
 
 
 _FLUX_COMPONENTS = {

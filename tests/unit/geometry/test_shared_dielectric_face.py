@@ -190,26 +190,24 @@ def test_traced_width_outside_content_keeps_remote_and_periodic_media():
     np.testing.assert_allclose(periodic, 1 + 3 * (.4 / .5), rtol=2e-5)
 
 
-def test_overlapping_source_exit_is_the_face_of_the_union():
-    """Of two overlapping bodies of one medium, the one that holds the sample deepest supplies the face."""
-    from rfx.geometry._smoothing_support import normal_support
-    from rfx.geometry.outside_content import _outside_pieces
+@pytest.mark.parametrize('full', [False, True])
+def test_deepest_of_two_overlapping_bodies_supplies_the_face(full):
+    """The edge lies in two bodies of one medium, .2 of a cell from a face of one and .4 from one of the other.
+
+    Neither body holds the other. Free space fills .3 by .1 of the edge's cell, where both have ended.
+    """
+    from rfx.geometry.node_tensor import compute_node_tensor_eps
     from rfx.grid import Grid
 
-    grid = Grid(domain=(.004, .004, .004), dx=.001, freq_max=10e9, cpml_axes='')
-    source = Box((0., 0., 0.), (.001, .004, .004))
-    overlap = Box((-.001, 0., 0.), (.0014, .004, .004))
-    groups = {0: (4., [source, overlap])}
-    point = tuple(np.asarray(v) for v in (.0008, .002, .002))
-    normal = tuple(np.asarray(v) for v in (1., 0., 0.))
-
-    pieces = _outside_pieces(np, groups, 0, point, np.asarray(-.0006), normal, normal_support(np, .001, normal),
-                             np.asarray(1.), {}, grid, normal_source=np.asarray(1), normal_image=(0, 0, 0))
-    np.testing.assert_allclose(pieces.face, .0006, atol=1e-15)
-    alone, both = (compute_smoothed_eps(grid, [(s, 4.) for s in shapes], dtype='float32')
-                   for shapes in ([overlap], [source, overlap]))
-    for a, b in zip(both, alone):
-        np.testing.assert_array_equal(a, b)
+    h = 2.**-10
+    grid = Grid(1e9, (8*h,)*3, dx=h, cpml_layers=0)
+    beside = Box((h, h, h), (4.2*h, 7*h, 7*h))
+    below = Box((h, h, h), (7*h, 7*h, 4.4*h))
+    for shapes in ([beside, below], [below, beside]):
+        pairs = [(shape, 5.) for shape in shapes]
+        edges = (compute_node_tensor_eps(grid, pairs).diagonal if full
+                 else compute_smoothed_eps(grid, pairs, dtype=np.float32))
+        np.testing.assert_allclose(edges[1][4, 3, 4], 5 - 4*.3*.1, rtol=1e-6)
 
 
 def test_clipped_and_empty_source_intervals_use_signed_distance_face():
@@ -230,3 +228,26 @@ def test_clipped_and_empty_source_intervals_use_signed_distance_face():
                                  np.asarray(1.), {}, grid, normal_source=np.asarray(0),
                                  normal_image=(0, 0, 0))
         np.testing.assert_allclose(pieces.face, .0003, atol=1e-15)
+
+
+def test_graded_overlap_larger_fill_beats_deeper_sample():
+    """Depths .125 and .375 give shares .875 and .625 on opposite sides of unequal cells."""
+    from rfx.geometry.node_tensor import _union, node_metrics
+    from rfx.geometry.rasterize_grid import coords_from_nonuniform_grid
+    from rfx.model.graded_grid import make_nonuniform_grid
+
+    h = 2.**-10
+    widths = h*np.array([1., 1., .5, 1.5, 1., 1.])
+    grid = make_nonuniform_grid((6*h, 6*h), widths, h, dx_profile=widths, cpml_layers=0, cpml_axes="")
+    x, y, z = coords_from_nonuniform_grid(grid)[:3]
+    nodes = x[:, None, None], y[None, :, None], z[None, None, :]
+    across = Box((2.375*h, -h, -h), (7*h,)*3)
+    below = Box((-h,)*3, (7*h, 7*h, 2.875*h))
+    for order in ([across, below], [below, across]):
+        fill, normal = _union(np, grid, order, nodes, cell=node_metrics(grid)[1])
+        np.testing.assert_allclose(fill[3, 3, 3], .875)
+        np.testing.assert_allclose(normal[0][3, 3, 3], -1.)
+        pairs = [(s, 5.) for s in order]
+        full = compute_node_tensor_eps(grid, pairs)
+        edge = compute_smoothed_eps_nonuniform(grid, pairs, dtype=np.float32)[1][3, 3, 3]
+        np.testing.assert_allclose([edge, full.diagonal[1][3, 3, 3]], 5 - 4*.125*.375, rtol=1e-6)

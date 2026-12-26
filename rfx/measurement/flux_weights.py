@@ -159,7 +159,7 @@ def monitor_periodic_flags(sim, grid):
     """Use the graded topology or the uniform stepper's TF/SF override."""
     from rfx.model.graded_grid import NonUniformGrid
     if isinstance(grid, NonUniformGrid):
-        return tuple(a in grid.periodic_axes for a in "xyz")
+        return grid.step_periodic
     from rfx.boundaries.tfsf import run_periodic_flags
     return run_periodic_flags(sim)
 

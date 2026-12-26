@@ -7,6 +7,7 @@ import jax.numpy as jnp
 import numpy as np
 
 from rfx.core.jax_utils import is_tracer
+from rfx.model.waveguide_modes import propagation_pitch
 
 
 def with_segment_declaration(config, entry):
@@ -49,13 +50,13 @@ def h_weights(cfg, plane):
 
 def h_offsets(cfg, plane):
     """The distances of those two H samples from E node ``plane`` in metres."""
-    return cfg.h_offsets[plane] if getattr(cfg, "h_offsets", ()) else (cfg.dx / 2, cfg.dx / 2)
+    return cfg.h_offsets[plane] if getattr(cfg, "h_offsets", ()) else (propagation_pitch(cfg) / 2,) * 2
 
 
 def longest_cell(cfg):
     """The longest cell from the source plane to the planes the waves are split at."""
     if not getattr(cfg, "h_offsets", ()):
-        return cfg.dx
+        return propagation_pitch(cfg)
     planes = [cfg.x_index, cfg.ref_x] + [cfg.probe_x] * bool(cfg.splits_probe_wave)
     halves = [half for pair in cfg.h_offsets[min(planes):max(planes) + 1] for half in pair]
     return 2 * (jnp.max(jnp.stack(halves)) if any(is_tracer(half) for half in halves) else max(halves))

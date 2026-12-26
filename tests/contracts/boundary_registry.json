@@ -406,11 +406,6 @@
       "kind": "roll/diff"
     },
     {
-      "file": "rfx/geometry/_smoothing_cells.py",
-      "function": "_axis_cuts",
-      "kind": "difference"
-    },
-    {
       "file": "rfx/geometry/_smoothing_slabs.py",
       "function": "Slabs._record",
       "kind": "roll/diff"
@@ -760,6 +755,11 @@
     {
       "file": "rfx/preflight/mesh.py",
       "function": "_validate_cfg_graded_box_rasterization",
+      "kind": "roll/diff"
+    },
+    {
+      "file": "rfx/preflight/negative_permittivity.py",
+      "function": "warn_curved_negative_permittivity",
       "kind": "roll/diff"
     },
     {

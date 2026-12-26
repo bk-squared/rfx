@@ -300,8 +300,20 @@ def _preflight_layout_message(sim):
 
 
 def _z0_guard_message(monkeypatch, sim, grid, direction="+x"):
+    """The manufactured planes with the phase of one travelling wave: a constant voltage has no Z0 to judge."""
     import warnings as _w
     _manufactured_backend(monkeypatch, sim, grid, direction)
+    standing = Simulation.run
+
+    def travelling(self, **kwargs):
+        result = standing(self, **kwargs)
+        for name, probe in result.dft_planes.items():
+            place = (probe.index + 0.5 * (probe.component != "ez")) * U
+            phase = np.exp(-2j * np.pi * np.asarray(probe.freqs) * np.sqrt(2.0) * place / 299792458.0)
+            result.dft_planes[name] = probe._replace(accumulator=probe.accumulator * phase[:, None, None])
+        return result
+
+    monkeypatch.setattr(Simulation, "run", travelling)
     with _w.catch_warnings(record=True) as caught:
         _w.simplefilter("always")
         sim.compute_msl_s_matrix(freqs=np.array([0.8e9, 1.2e9]), n_steps=1,

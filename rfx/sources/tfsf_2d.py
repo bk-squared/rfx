@@ -171,6 +171,19 @@ def init_tfsf_2d(
 
     A positive incidence angle tilts the injected energy flow toward the positive transverse axis for ``direction="+x"`` and toward the negative one for ``"-x"``.
     """
+    return _build_bloch(nx, ny, dx, dt, nz=nz, cpml_layers=cpml_layers, face_pads=face_pads,
+                        tfsf_margin=tfsf_margin, f0=f0, bandwidth=bandwidth, amplitude=amplitude,
+                        polarization=polarization, direction=direction, theta_deg=theta_deg,
+                        waveform=waveform, far_wall=far_wall, aux_n_cpml=aux_n_cpml,
+                        aux_cpml_order=aux_cpml_order, aux_cpml_kappa_max=aux_cpml_kappa_max,
+                        aux_cpml_r_asymptotic=aux_cpml_r_asymptotic)
+
+
+def _build_bloch(nx, ny, dx, dt, *, nz, cpml_layers, face_pads, tfsf_margin, f0,
+                 bandwidth, amplitude, polarization, direction, theta_deg, waveform,
+                 far_wall, angle_override=None, aux_n_cpml=None, aux_cpml_order=None,
+                 aux_cpml_kappa_max=None, aux_cpml_r_asymptotic=None):
+    """The declaration selects the auxiliary grid. Only the stepped angle sets propagation."""
     from rfx.sources.tfsf import pulse_timing, resolve_waveform, slab_bounds
     resolve_waveform(waveform, theta_deg, "bloch")
     if waveform != "modulated_gaussian":
@@ -225,7 +238,7 @@ def init_tfsf_2d(
         n_cpml_2d, dt, dx, dtype=jnp.float32, sample_offset=-0.5, **profile_options)
     b_prof, c_prof, kappa_prof = prof.b, prof.c, prof.kappa
 
-    require_travelling_carrier(theta_deg, f0, dx, dt)
+    require_travelling_carrier(theta_deg if angle_override is None else angle_override, f0, dx, dt)
     tau, t0 = pulse_timing(waveform, f0, bandwidth)
 
     if polarization == "ez":
@@ -292,6 +305,8 @@ def init_tfsf_2d(
         state = state._replace(remainder=tuple(
             jnp.zeros_like(getattr(state, name)) for name in _AUX_CARRY_FIELDS))
 
+    if angle_override is not None:
+        config = with_angle(config, angle_override)
     return config, state
 
 
@@ -538,13 +553,24 @@ def oblique_angle_fields(theta_deg, f0, direction_sign, xp):
 
 def require_travelling_carrier(theta_deg, f0, dx, dt):
     """Refuse a carrier for which the mesh has no travelling plane wave at this angle."""
-    c0 = 1.0 / np.sqrt(EPS_0 * MU_0)
-    across = np.pi * f0 * dx * abs(np.sin(np.radians(theta_deg))) / c0
-    along = (dx * np.sin(np.pi * f0 * dt) / (c0 * dt)) ** 2 - np.sin(across) ** 2
-    if across >= np.pi / 2 or not 0.0 < along < 1.0:
+    from rfx._traced_check import traced_check
+
+    if not 0.0 < f0 * dt < 0.5:
         raise RfxRefusal(
-            f"Bloch TF/SF: at {f0 / 1e9:g} GHz and {theta_deg:g} degrees the mesh carries no travelling plane wave "
-            f"({c0 / f0 / dx:.2g} cells per wavelength); use smaller cells or a lower f0")
+            f"Bloch TF/SF: f0={f0 / 1e9:.12g} GHz must be positive and below the temporal Nyquist "
+            f"frequency of {0.5 / dt / 1e9:.12g} GHz for dt={dt:.12g} s. Use smaller cells or a lower f0.")
+    c0 = 1.0 / np.sqrt(EPS_0 * MU_0)
+
+    def check_angle(angle):
+        angle = float(angle)
+        across = np.pi * f0 * dx * abs(np.sin(np.radians(angle))) / c0
+        along = (dx * np.sin(np.pi * f0 * dt) / (c0 * dt)) ** 2 - np.sin(across) ** 2
+        if across >= np.pi / 2 or not 0.0 < along < 1.0:
+            raise RfxRefusal(
+                f"Bloch TF/SF: at {f0 / 1e9:g} GHz and {angle:g} degrees the mesh carries no travelling plane wave "
+                f"({c0 / f0 / dx:.2g} cells per wavelength); use smaller cells or a lower f0")
+
+    traced_check("tfsf_angle_override", "travelling carrier", check_angle, theta_deg)
 
 
 def with_angle(cfg, theta_deg):

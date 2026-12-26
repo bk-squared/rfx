@@ -390,6 +390,8 @@ def run_distributed(sim, *, diagnostics=(), n_steps, devices=None, exchange_inte
             "for a non-uniform grid (shared distributed NU staging).")
     release_declaration_caches(sim)
     from rfx.model.conductors import assembled_materials, solve_conductors, kernel_conductors, at_kernel
+    from rfx.model.smoothing_admission import admit_option_word
+    conformal = admit_option_word("conformal_pec", kwargs.get("conformal_pec"))
     _d_pec_sheets: list = []
     _d_pec_wires: list = []
     _geometry_masks, _assembly_entries = [], []
@@ -397,7 +399,8 @@ def run_distributed(sim, *, diagnostics=(), n_steps, devices=None, exchange_inte
         sim, (eps_override, sigma_override, pec_mask_override, pec_occupancy_override) = admit_host_assembly(
             sim, devices, overrides=(eps_override, sigma_override, pec_mask_override, pec_occupancy_override))
     if assembly is None:
-        grid = sim._build_grid()
+        from rfx.boundaries.features import solve_wall_grid
+        grid = solve_wall_grid(sim, sim._build_grid(), conformal)
         conductors = solve_conductors(sim, grid, n_devices=n_devices)
         if preflight is not None:
             diagnostics = merge_diagnostics(
@@ -439,7 +442,7 @@ def run_distributed(sim, *, diagnostics=(), n_steps, devices=None, exchange_inte
     from rfx.sources.wire_radius import require_radius_update
     require_radius_update(base_materials, lane="distributed_v2", unsupported=True)
     from rfx.runners._admission import admit
-    admit(sim, "run_distributed", run_args={"conformal_pec": kwargs.get("conformal_pec")})
+    admit(sim, "run_distributed", run_args={"conformal_pec": conformal})
     from rfx.stepping import slab_lumped
     materials = slab_lumped.fold(sim, grid, base_materials)
 
@@ -544,6 +547,10 @@ def run_distributed(sim, *, diagnostics=(), n_steps, devices=None, exchange_inte
             probes.append(make_probe(grid, pe.position, pe.component))
     else:
         probes.extend(_record_probes)
+
+    from rfx.measurement.identification import read_ringdown_probes
+    for pe in read_ringdown_probes(sim._probes, "runners/distributed_v2.py"):
+        probes.append(make_probe(grid, pe.position, pe.component))
 
     if pec_occupancy_override is not None:
         from rfx.model.conductors import prepare_port_occupancy

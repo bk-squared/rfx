@@ -138,15 +138,6 @@ def test_early_stop_identification_uses_extra_channels(lane, monkeypatch):
     assert len(r.ringdown.report.identification_channels) == 1
 
 
-@pytest.mark.parametrize("caller", ["run", "forward"])
-def test_distributed_lane_refuses_identification_probes(caller):
-    sim = _box("graded")
-    kw = {"devices": [0, 1]} if caller == "run" else {"distributed": True}
-    with pytest.raises(NotImplementedError, match="distributed"):
-        getattr(sim, caller)(n_steps=600, skip_preflight=True, **kw,
-                             ringdown=rd.RingdownSpec(identification_probes=PROBES))
-
-
 @pytest.mark.parametrize("lane", ["uniform", "graded"])
 def test_absorber_probe_refuses(lane):
     from rfx import Simulation

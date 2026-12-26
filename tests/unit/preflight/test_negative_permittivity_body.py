@@ -26,12 +26,24 @@ def _notices(shape, graded=False, **material):
 def test_plasma_ball_and_rod_are_named_with_cells_in_the_radius(shape, graded):
     notice, = _notices(shape, graded, **PLASMA)
     assert "'m'" in notice and type(shape).__name__ in notice and "= 4.0 cells" in notice
-    assert "from 1.2GHz to 10.98GHz" in notice
+    assert "from 1.2GHz to 10.99GHz" in notice
 
 
 def test_only_the_negative_part_of_the_band_is_named():
-    notice, = _notices(BALL, eps_r=2., lorentz_poles=[lorentz_pole(1., 6 * GHZ, .05 * GHZ)])
-    assert "from 6.06GHz to 7.32GHz" in notice
+    """Without loss 2 + 1 / (1 - (f/f0)^2) is negative from f0 to sqrt(1.5) f0."""
+    notice, = _notices(BALL, eps_r=2., lorentz_poles=[lorentz_pole(1., 6 * GHZ, 1e-6 * GHZ)])
+    assert "negative from 6GHz to 7.348GHz." in notice
+
+
+def test_two_bands_are_named_apart():
+    """Between the two lines the permittivity is positive."""
+    notice, = _notices(BALL, eps_r=2., lorentz_poles=[lorentz_pole(1., f * GHZ, .02 * GHZ) for f in (3, 7)])
+    assert "negative from 3.001GHz to 3.422GHz and from 7GHz to 8.676GHz." in notice
+
+
+def test_a_line_narrower_than_the_sampling_is_named():
+    notice, = _notices(BALL, eps_r=2., lorentz_poles=[lorentz_pole(.01, 6.01 * GHZ, .001 * GHZ)])
+    assert "negative from 6.01GHz to 6.025GHz." in notice
 
 
 @pytest.mark.parametrize("shape,material", [

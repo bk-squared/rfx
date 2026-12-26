@@ -75,6 +75,7 @@ import warnings
 import jax
 import jax.numpy as jnp
 
+from rfx._declarations import declaration_variant
 from rfx.core.scale import over_power_of_two, wave_ratio
 from rfx.measurement import dft
 import numpy as np
@@ -371,6 +372,20 @@ def _require_supported_fixture(sim) -> None:
             "with a custom loss to retain it.")
 
 
+def _on_the_template_mesh(sim, template, mesh):
+    """A copy of a trial model that keeps the starting model's mesh; a trial that declares another mesh is refused."""
+    own, start = ({**model._declared_mesh, **model.__dict__.get("_frozen_mesh", {})} for model in (sim, template))
+    changed = [name[1:] for name in own if not np.array_equal(own[name], start[name])]
+    if changed:
+        raise RfxRefusal(
+            f"differentiable_material_fit(): sim_factory returned a model with another {', '.join(changed)} than "
+            "for the starting material. The fit solves every iteration on one mesh; let sim_factory declare the "
+            "same mesh for every material.")
+    variant = declaration_variant(sim)
+    variant.__dict__["_frozen_mesh"] = mesh
+    return variant
+
+
 def _require_ports_clear_of_pec(sim, grid, pec_mask, pec_sheets, pec_wires) -> None:
     """Refuse point ports needing the PEC-edge clearing done by forward()."""
     if pec_mask is None and not pec_sheets and not pec_wires:
@@ -531,9 +546,7 @@ def differentiable_material_fit(
         lorentz_poles = _params_to_lorentz_poles(p, n_lorentz_poles, lorentz_offset)
 
         sim = (_fixture if _fixture is not None
-               else sim_factory(eps_inf, debye_poles, lorentz_poles))
-        if _fixture is None:
-            sim.__dict__.setdefault("_frozen_mesh", template_mesh)
+               else _on_the_template_mesh(sim_factory(eps_inf, debye_poles, lorentz_poles), dummy_sim, template_mesh))
 
         field_dtype = resolve_field_dtype(sim._precision) or jnp.float32
 
@@ -624,8 +637,9 @@ def differentiable_material_fit(
 
     forward(params, _fixture=dummy_sim, _validate_only=True)
     grid = dummy_sim._build_grid()
-    dummy_sim._freeze_mesh()
-    template_mesh = dummy_sim.__dict__["_frozen_mesh"]
+    template = declaration_variant(dummy_sim)
+    template._freeze_mesh()
+    template_mesh = template.__dict__["_frozen_mesh"]
     dt = grid.dt
     n_steps = grid.num_timesteps(num_periods=20.0)
 

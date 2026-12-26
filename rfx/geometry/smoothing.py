@@ -32,6 +32,7 @@ from rfx._warning_origin import user_stacklevel
 from rfx.errors import AccuracyWarning, ConfigurationWarning, RfxRefusal, RfxUnsupported
 
 from functools import partial
+from itertools import product
 from typing import Any, NamedTuple
 
 import jax
@@ -43,7 +44,8 @@ from rfx.grid import Grid
 from rfx.geometry.csg import Shape
 from rfx.geometry._smoothing_contact import ContactGrid
 from rfx.geometry._smoothing_solid import capture_solid, join_groups, solver_media, solver_pairs
-from rfx.geometry._smoothing_support import edge_supports, normal_support
+from rfx.geometry._smoothing_stack import bound_rounding
+from rfx.geometry._smoothing_support import Surface, edge_supports, normal_support
 
 
 
@@ -353,6 +355,7 @@ def _medium_groups(shapes, grid, *, nominal_h_max=None):
     latest: dict = {}
     group_of: list = []
     groups.images = getattr(shapes, "images", frozenset())  # type: ignore[attr-defined]
+    groups.rounding = getattr(shapes, "rounding", ()) or tuple(bound_rounding(s) for s, _ in shapes)
     for index, (shape, eps_r) in enumerate(shapes):
         medium = medium_key(eps_r)
         target = latest.get(medium)
@@ -1240,15 +1243,15 @@ def _kottke_smooth(xp, shapes, sample_coords, cell_len, eps, masks, *, grid, con
     masks : {id(shape): bool mask or None}
         Pre-evaluated staircase masks for the shapes without an SDF (see
         :func:`_fallback_masks`); ``None`` skips that shape.
-    media : Media, optional
-        Shapes then carry medium codes; with conductivities in the table,
-        ``(eps, sigma)`` triples are returned.
+    media : tuple of Media, optional
+        Shapes then carry medium codes. The geometry is read once and
+        ``(eps, one sigma per direction)`` is returned for every table.
     """
     from rfx.geometry._smoothing_slabs import Slabs, cut, slab_width
     from rfx.model.realization_integrals import capture
 
     groups = _medium_groups(shapes, grid, nominal_h_max=nominal_h_max)
-    width = slab_width(grid.shape) if xp is np and (media is None or media.host) else None
+    width = slab_width(grid.shape) if xp is np and all(m.host for m in media or ()) else None
     if width is None or width >= grid.shape[0]:
         evaluate = partial(_kottke_region, xp, groups, sample_coords, cell_len, eps, masks,
                            grid, nominal_h_max, capture, media=media)
@@ -1256,42 +1259,37 @@ def _kottke_smooth(xp, shapes, sample_coords, cell_len, eps, masks, *, grid, con
         return lattice.evaluate(xp, groups.declared, nominal_h_max, partial(evaluate, lattice=lattice))
     slabs = Slabs(grid, shapes, sample_coords['ex'], width)
     result: Any = None
-    lossy = media is not None and media.sigma is not None
-    start = (*eps, *(np.zeros_like(e) for e in eps)) if lossy else eps
+    start = eps if media is None else [(eps, (tuple(map(np.zeros_like, eps)),) * len(m.sigma)) for m in media]
     for region, record in slabs:
         lattice = contact_grid(region=region)
         local = _kottke_region(np, groups, cut(sample_coords, region), cut(cell_len, region),
                                cut(eps, region), masks, grid, nominal_h_max, record, lattice, region,
                                lattice=lattice, media=media)
-        if lossy:
-            local = (*local[0], *local[1])
         if result is None:
-            result = tuple(a.astype(values.dtype, copy=True) for a, values in zip(start, local))
-        for out, values in zip(result, local):
+            result = jax.tree.map(lambda a, values: a.astype(values.dtype, copy=True), tuple(start), tuple(local))
+        for out, values in zip(jax.tree.leaves(result), jax.tree.leaves(local)):
             out[region] = values
     slabs.finish()
-    return (result[:3], result[3:]) if lossy else result
+    return result
 
 
 def _kottke_region(xp, groups, sample_coords, cell_len, eps, masks, grid,
                    nominal_h_max, capture, contacts, region=None, *, lattice, media=None):
-    """Smooth one region, with the material derivative of encoded media.
+    """Smooth one region: the permittivities, or for each table of encoded media those and their derivatives.
 
     ``lattice`` is the region's :class:`ContactGrid`; ``contacts`` is it where a face touches a line.
     """
-    from rfx.geometry._smoothing_cells import read_cells
-    from rfx.geometry._smoothing_media import MidpointSigma, midpoint_value
+    from rfx.geometry._smoothing_cells import box_support, read_cells
+    from rfx.geometry._smoothing_media import MidpointEdges
     from rfx.geometry._smoothing_stack import Stacks
     if groups.stacks is None:
         groups.stacks = Stacks(grid, groups, lattice)
     stacks = groups.stacks.on(lattice)
     eps = dict(zip(("ex", "ey", "ez"), eps))
-    sigma = MidpointSigma(xp, media, eps)
-    values = sigma.xp
-    background = sigma.background(eps)
+    background = eps if media is None else dict.fromkeys(eps, 0)
+    edges = [MidpointEdges(xp, table, eps) for table in ((None,) if media is None else media)]
 
     for key, (medium, group_shapes) in groups.items():
-        eps_r = sigma.permittivity(medium)
         sdf_shapes = [s for s in group_shapes if _has_sdf(s)]
 
         for shape in group_shapes:
@@ -1302,9 +1300,8 @@ def _kottke_region(xp, groups, sample_coords, cell_len, eps, masks, grid,
                 continue
             if region is not None:
                 mask = np.broadcast_to(mask, grid.shape)[region]
-            for comp in eps:
-                eps[comp] = values.where(mask, eps_r, eps[comp])
-                sigma.paint(comp, mask, medium)
+            for painted, comp in product(edges, eps):
+                painted.paint(comp, mask, medium)
 
         if not sdf_shapes:
             continue
@@ -1314,41 +1311,22 @@ def _kottke_region(xp, groups, sample_coords, cell_len, eps, masks, grid,
         for comp, (Xc, Yc, Zc) in sample_coords.items():
             component = ("ex", "ey", "ez").index(comp)
             contact_fn = None if contacts is None else partial(contacts.contact, component)
-            sdf_union = None
-            best_nx = best_ny = best_nz = None
-
-            from rfx.model.realization_integrals import host_owner
-            owner = None
             cell = cell_len[comp] if isinstance(cell_len, dict) else cell_len
+            surface = Surface(xp, grid, (Xc, Yc, Zc), cell)
             readers = {}
             for shape_index, shape in enumerate(sdf_shapes):
                 from rfx._internal._periodic import periodic_sdf
                 normal_fn = _grid_normal_fn(grid, shape)
                 lookup, carried = stacks.reader(xp, component, positions[shape_index], (Xc, Yc, Zc), cell,
                                                 contact_fn, normal_fn)
-                s, (n_x, n_y, n_z), image = periodic_sdf(
+                s, n, image = periodic_sdf(
                     grid, shape, (Xc, Yc, Zc), _get_sdf_fn(shape), xp=xp,
                     normal_fn=normal_fn, return_image=True, contact_fn=lookup)
                 readers.update({(positions[shape_index], k): reader for k, reader in carried.items()})
+                surface.add(shape_index, shape, s, n, image, carried.values())
 
-                if sdf_union is None:
-                    owner = host_owner(s)
-                    sdf_union = s
-                    best_nx, best_ny, best_nz = n_x, n_y, n_z
-                    normal_source = xp.asarray(shape_index, dtype=xp.int32)
-                    normal_image = image
-                else:
-                    owner = host_owner(s, shape_index, owner, sdf_union)
-                    closer = s < sdf_union
-                    sdf_union = xp.minimum(sdf_union, s)
-                    normal_source = xp.where(closer, shape_index, normal_source)
-                    normal_image = tuple(xp.where(closer, k, old)
-                                         for k, old in zip(image, normal_image))
-                    best_nx = xp.where(closer, n_x, best_nx)
-                    best_ny = xp.where(closer, n_y, best_ny)
-                    best_nz = xp.where(closer, n_z, best_nz)
-
-            normal = (best_nx, best_ny, best_nz)
+            sdf_union, normal, owner = surface.distance, surface.normal, surface.owner
+            normal_source, normal_image = surface.source, surface.image
             support = normal_support(xp, cell, normal)
             f = support.fill(xp, sdf_union)
             pieces = _outside_pieces(
@@ -1359,22 +1337,22 @@ def _kottke_region(xp, groups, sample_coords, cell_len, eps, masks, grid,
                 contacts=contacts, component=component, readers=readers)
             if pieces.own is not None:
                 f = xp.where(pieces.own.thin, pieces.own.fill, f)
-            cells = read_cells(xp, lattice, contacts, component, normal, support, f, medium, background[comp],
-                               pieces, (positions, normal_source, normal_image), readers, media=media)
+            f, corner, boxes = box_support(xp, lattice, component, pieces.bodies, positions, f)
+            cells = None if corner is not None else read_cells(
+                xp, lattice, contacts, component, normal, support, f, medium, background[comp], pieces,
+                (positions, normal_source, normal_image), readers, media=media, boxes=boxes)
             drawn = f if cells is None or owner is None else cells.fill(f)
             capture_solid(grid, lattice, capture, groups, key, sdf_shapes, drawn, owner, (Xc, Yc, Zc), normal, component)
 
             inside = f >= 1.0
             bnd = (f > 0.0) & (f < 1.0)
-            midpoint = partial(midpoint_value, support=support, f=f, normal=normal, axis=component)
-            pieces = sigma.cut(comp, medium, pieces, bnd, inside, midpoint, cells)
-            smooth = midpoint(values, eps_r, pieces)
+            for n, table in enumerate(edges):
+                table.cut(comp, medium, pieces, bnd, inside, (support, f, normal, corner),
+                          None if cells is None else cells._replace(table=n))
             del pieces
-            if cells is not None:
-                smooth = cells.edge(smooth)
-            eps[comp] = values.where(inside, eps_r, values.where(bnd, smooth, eps[comp]))
 
-    return sigma.result(eps)
+    results = [table.result() for table in edges]
+    return results[0] if media is None else results
 
 
 def _uniform_sample_coords(xp, coords, dx):
@@ -1394,16 +1372,19 @@ def _background_arrays(xp, shape, value, dtype):
     return tuple(xp.full(shape, value, dtype=dtype) for _ in range(3))
 
 
-def _smoothed_with_loss(smooth, xp, shapes, sigmas, keys, background_eps, *, dtype):
-    """Cast the smoothed permittivity once, with its conductivity when ``sigmas`` are given."""
+def _smoothed_with_loss(smooth, xp, shapes, samples, keys, background_eps, *, dtype, each, lossy):
+    """Cast the smoothed permittivity once, and with ``samples`` its conductivities; the only sample unless ``each``."""
     cast = partial(_to_jax, host=xp is np, promoted=any(_has_sdf(s) for s, _ in shapes), dtype=dtype)
-    if sigmas is None and keys is None:
+    if samples is None:
         return cast(smooth(shapes))
-    from rfx.geometry._smoothing_media import Media
-    painted, media = Media.encode(xp, shapes, sigmas, background_eps,
+    from rfx.geometry._smoothing_media import Media, through_tables
+    painted, media = Media.encode(xp, shapes, samples, background_eps,
                                   np.float64 if xp is np else jnp.promote_types(jnp.float32, dtype), keys)
-    result = smooth(painted, media=media)
-    return cast(result) if sigmas is None else tuple(map(cast, result))
+    results = [(cast(eps), tuple(map(cast, along))) for eps, along in through_tables(xp, smooth, painted, media)]
+    if each:
+        return results
+    (eps, along), = results
+    return (eps, *along) if lossy else eps
 
 
 def _smoothed_eps_uniform(xp, grid, coords, shapes, background_eps, masks, *,
@@ -1427,7 +1408,8 @@ def compute_smoothed_eps_nonuniform(
     dtype,
     sigmas: tuple | None = None,
     keys: tuple | None = None,
-) -> tuple:
+    samples: Any = None,
+) -> Any:
     """Kottke tensor-averaged ε on a NonUniformGrid (per-component).
 
     Same semantics as :func:`compute_smoothed_eps` but uses per-axis
@@ -1440,8 +1422,9 @@ def compute_smoothed_eps_nonuniform(
     Concrete inputs are evaluated in host float64 and cast once;
     a traced axis (mesh as design variable) keeps traced arithmetic.
 
-    ``sigmas`` and ``keys`` are those of :func:`compute_smoothed_eps`.
+    ``sigmas``, ``keys`` and ``samples`` are those of :func:`compute_smoothed_eps`.
     """
+    from rfx.geometry._smoothing_media import material_samples
     from rfx.geometry.rasterize_grid import (
         cell_sizes_from_nonuniform_grid, centres_from_nonuniform_grid,
         coords_from_nonuniform_grid,
@@ -1450,7 +1433,8 @@ def compute_smoothed_eps_nonuniform(
     coords = coords_from_nonuniform_grid(nu_grid)
     centres = centres_from_nonuniform_grid(nu_grid, coords)
     cell_sizes = cell_sizes_from_nonuniform_grid(nu_grid)
-    shapes, sigmas, keys = solver_media(nu_grid, shapes, sigmas, keys)
+    values, keys = material_samples(shapes, sigmas, keys, samples)
+    shapes, values, keys = solver_media(nu_grid, shapes, values, keys)
 
     masks = {}
     for shape, _ in shapes:
@@ -1472,7 +1456,7 @@ def compute_smoothed_eps_nonuniform(
             ) from exc
 
     host = _host_path(*coords[:3], *centres[:3], *cell_sizes, background_eps,
-                      *(e for _, e in shapes if sigmas is None and keys is None),
+                      *(e for _, e in shapes if values is None),
                       *(p for s, _ in shapes for p in _shape_parameters(s)),
                       *masks.values())
     xp = np if host else jnp
@@ -1481,6 +1465,8 @@ def compute_smoothed_eps_nonuniform(
     centre_x, centre_y, centre_z = (xp.asarray(a) for a in centres[:3])
     lengths = _cell_width_pairs(xp, cell_sizes, nu_grid.periodic_axes)
     extents = edge_supports(lengths)
+    if not host and _host_path(*cell_sizes):
+        lengths = _cell_width_pairs(np, cell_sizes, nu_grid.periodic_axes)
 
     sample = {
         "ex": (centre_x[:, None, None], node_y[None, :, None], node_z[None, None, :]),
@@ -1496,7 +1482,8 @@ def compute_smoothed_eps_nonuniform(
                               contact_grid=partial(ContactGrid, nu_grid, coords, centres, lengths),
                               nominal_h_max=nominal_h_max, media=media)
 
-    return _smoothed_with_loss(smooth, xp, shapes, sigmas, keys, background_eps, dtype=dtype)
+    return _smoothed_with_loss(smooth, xp, shapes, values, keys, background_eps, dtype=dtype,
+                               each=samples is not None, lossy=sigmas is not None)
 
 
 def compute_smoothed_eps(
@@ -1507,7 +1494,8 @@ def compute_smoothed_eps(
     dtype,
     sigmas: tuple | None = None,
     keys: tuple | None = None,
-) -> tuple:
+    samples: Any = None,
+) -> Any:
     """Compute Kottke tensor-averaged permittivity for each E-field component.
 
     At interface voxels, uses the full Kottke inverse-permittivity
@@ -1539,20 +1527,26 @@ def compute_smoothed_eps(
         conductivity are two media.
     keys : tuple, optional
         The medium of each shape, where ``shapes`` hold sampled values of eps_r.
+    samples : sequence of (permittivities, directions), optional
+        Several sets of material values on the same media, instead of the values
+        in ``shapes`` and ``sigmas``. The geometry is read once for all of them.
 
     Returns
     -------
     eps_ex, eps_ey, eps_ez : jnp.ndarray
         Per-component permittivity arrays, each of shape grid.shape.
         With ``sigmas``: ``((eps_ex, eps_ey, eps_ez), (sigma_ex, sigma_ey, sigma_ez))``.
+        With ``samples``: for each one the permittivity and a tuple with the conductivity of each direction.
     """
+    from rfx.geometry._smoothing_media import material_samples
     from rfx.geometry.rasterize_grid import coords_from_uniform_grid
 
     coords = coords_from_uniform_grid(grid)
-    shapes, sigmas, keys = solver_media(grid, shapes, sigmas, keys)
+    values, keys = material_samples(shapes, sigmas, keys, samples)
+    shapes, values, keys = solver_media(grid, shapes, values, keys)
     masks = _fallback_masks([s for s, _ in shapes], lambda s: _material_fallback_mask(s, grid))
     host = _host_path(*coords[:3], grid.dx, background_eps,
-                      *(e for _, e in shapes if sigmas is None and keys is None),
+                      *(e for _, e in shapes if values is None),
                       *(p for s, _ in shapes for p in _shape_parameters(s)),
                       *masks.values())
     xp = np if host else jnp
@@ -1561,7 +1555,8 @@ def compute_smoothed_eps(
         return _smoothed_eps_uniform(xp, grid, coords, painted, background_eps, masks,
                                      nominal_h_max=nominal_h_max, dtype=dtype, media=media)
 
-    return _smoothed_with_loss(smooth, xp, shapes, sigmas, keys, background_eps, dtype=dtype)
+    return _smoothed_with_loss(smooth, xp, shapes, values, keys, background_eps, dtype=dtype,
+                               each=samples is not None, lossy=sigmas is not None)
 
 
 
@@ -1812,12 +1807,16 @@ def refuse_pmc_smoothing(sim, grid):
     The smoothers read a dielectric with its mirror image behind the wall
     (:func:`rfx.geometry._smoothing_solid.solver_pairs`); a conductor's
     surface still has none. A conductor reaching at least a cell through the
-    face has no normal surface in this ribbon and is supported. Test the
-    actual face lattice and the two half-cell samples; tangential surfaces
-    with equal distance on both sides request no normal extension. Every
-    periodic image counts, so a translated drawing is judged as in place.
+    face has no normal surface in this ribbon and is supported. A Box, a
+    Cylinder and a Sphere are judged by their own surfaces, also between the
+    nodes. Any other shape is tested on the actual face lattice and the two
+    half-cell samples; tangential surfaces with equal distance on both sides
+    request no normal extension. Every periodic image counts, so a
+    translated drawing is judged as in place.
     """
+    from rfx.geometry.csg import Box, Cylinder, Sphere
     from rfx._internal._periodic import periodic_sdf
+    from rfx.geometry._smoothing_refusal import surface_at_wall
     from rfx.geometry._smoothing_solid import magnetic_walls
     from rfx.geometry.rasterize_grid import coords_from_nonuniform_grid, coords_from_uniform_grid
     from rfx.model.materials import assembled_as_pec
@@ -1838,8 +1837,12 @@ def refuse_pmc_smoothing(sim, grid):
             def distance(shift):
                 points = [x + shift if a == axis else x for a, x in enumerate(xyz)]
                 return np.asarray(periodic_sdf(grid, entry.shape, points, _get_sdf_fn(entry.shape), xp=np))
-            if np.any((abs(distance(0.)) <= d / 2) &
-                      (abs(distance(-d / 2) - distance(d / 2)) > d * 8 * np.finfo(np.float32).eps)):
+            if type(entry.shape) in (Box, Cylinder, Sphere):
+                near = surface_at_wall(entry.shape, wall, d / 2, nodes, getattr(grid, "periodic_axes", ""))
+            else:
+                near = np.any((abs(distance(0.)) <= d / 2) &
+                              (abs(distance(-d / 2) - distance(d / 2)) > d * 8 * np.finfo(np.float32).eps))
+            if near:
                 raise RfxUnsupported(
                     f"subpixel smoothing at PMC magnetic face {wall.name}: conductor "
                     f"{entry.material_name!r} has a surface within half a cell, and a conductor has no "

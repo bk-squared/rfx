@@ -149,7 +149,7 @@ def warn_power_waves(cfgs, *, port_indices=None):
                 rows.append(f"{label}: bins {bad.tolist()} ({np.asarray(bins)[bad].tolist()} Hz)")
         if rows:
             warnings.warn(
-                "Waveguide S entries set to NaN: below cutoff or on cells too long for the mode, no power wave; " + "; ".join(rows),
+                "Waveguide S entries set to NaN: at or below cutoff or at or above the mesh limit, no power wave; " + "; ".join(rows),
                 WaveguideCutoffWarning, stacklevel=user_stacklevel(),
             )
 
@@ -158,7 +158,7 @@ def warn_power_waves(cfgs, *, port_indices=None):
             require_host_callbacks("waveguide S", "below-cutoff notice")
         except (NotImplementedError, RuntimeError):
             warnings.warn(
-                "Waveguide S: an entry whose mode is at or below its own cutoff is NaN; this backend "
+                "Waveguide S: an entry whose mode is outside its propagation band is NaN; this backend "
                 "cannot list those ports and bins inside compiled code",
                 WaveguideCutoffWarning, stacklevel=user_stacklevel())
             return

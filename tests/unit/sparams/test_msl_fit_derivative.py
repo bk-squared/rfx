@@ -139,3 +139,33 @@ def test_parallel_columns_keep_one_direction_in_value_and_slope():
         slope = jax.jvp(shortest, (0.,), (1.,))[1]
         h = 1e-6
         np.testing.assert_allclose(slope, (shortest(h) - shortest(-h)) / (2 * h), rtol=1e-7)
+
+
+@pytest.mark.parametrize("count,origin", [(3, .025), (6, 0.), (8, .050)])
+def test_uniform_planes_cannot_split_a_constant_or_alternating_record(count, origin):
+    n = np.arange(count)
+    x = origin + 1e-3 * n
+    guess = jnp.array([300., .98 * np.pi / .001, 300.])
+    records = np.array([np.ones(count), (-1.)**n, np.zeros(count)], np.complex64)
+    for noise in (0., 1e-8):
+        v = jnp.asarray(records * (1 + 1j * noise * n), jnp.complex64)
+        for fit in (extract_msl_nprobe, jax.jit(extract_msl_nprobe)):
+            out = fit(v, x, jnp.full(3, .02), guess)
+            for name in ("s11", "z0", "alpha", "gamma"):
+                assert np.isnan(out[name]).all(), name
+            assert np.all(out["beta_railed"])
+
+
+def test_uneven_planes_whole_half_waves_apart_cannot_split_the_record():
+    """At 0, 1, 3, 4 and 6 half waves both directions give the same five voltages; a quarter wave less they do not."""
+    x = 1e-3 * np.array([0, 1, 3, 4, 6])
+    half = np.pi / 1e-3
+    record = np.array([[1, -1, -1, 1, 1]], np.complex64)
+    for guess in (.95, .98, 1., 1.02):
+        for fit in (extract_msl_nprobe, jax.jit(extract_msl_nprobe)):
+            out = fit(jnp.asarray(record), x, jnp.full(1, .02), jnp.full(1, guess * half))
+            assert np.isnan([out[name][0] for name in ("s11", "z0", "alpha", "gamma")]).all(), guess
+            assert out["beta_railed"][0]
+    wave = np.exp(-.5j * half * x) + .3 * np.exp(.5j * half * x)
+    out = extract_msl_nprobe(jnp.asarray(wave[None], jnp.complex64), x, jnp.full(1, .02), jnp.full(1, .49 * half))
+    np.testing.assert_allclose(out["s11"][0], .3, atol=1e-5)

@@ -17,6 +17,7 @@ OUTSIDE_GENERAL = {
     'layout_measured_from_band_low_edge': 'S-parameter layout audit only',
     'waveguide_setup_audit_skipped': 'S-parameter setup audit only',
     'record_far_boundary_band_below_cutoff': 'S-parameter record audit only',
+    'record_far_boundary_band_above_mesh_limit': 'S-parameter record audit only',
     'record_shorter_than_far_boundary_round_trip': 'S-parameter record audit only',
     'port_index_mirror_asymmetry': 'S-parameter mirror audit only',
     'port_junction_probe_clearance': 'S-parameter runtime junction audit only',
@@ -73,9 +74,9 @@ def test_code_completeness():
     found = {code for _, _, code in sites} - OUTSIDE_GENERAL.keys()
     assert found <= CODE_SCOPE.keys(), sorted(found - CODE_SCOPE.keys())
     assert CODE_SCOPE.keys() <= found, sorted(CODE_SCOPE.keys() - found)
-    assert len(CODE_SCOPE) == 110
+    assert len(CODE_SCOPE) == 111
     assert {scope: list(CODE_SCOPE.values()).count(scope) for scope in set(CODE_SCOPE.values())} == {
-        'object': 81, 'place': 2, 'model': 25, 'mixed': 2}
+        'object': 82, 'place': 2, 'model': 25, 'mixed': 2}
 
 
 def check_report(sim, report, *, unavailable_labels=None):
@@ -1015,7 +1016,14 @@ def test_undriven_subjects():
 def test_tfsf_model_scope():
     from tests.contracts.test_tfsf_boundary_admission import plane
     assert_target(plane(), 'tfsf_transverse_periodic', [()])
+    assert_target(plane(dz_profile=np.full(10, .001)), 'tfsf_transverse_periodic', [()])
     assert_target(plane(mode="2d_tez"), 'source_mode_conflict', [()])
+
+
+def test_wall_loss_staircase_subject():
+    from rfx import Cylinder
+    from tests.contracts.test_wall_staircase_notice import CENTER, model
+    assert_target(model(Cylinder(CENTER, .003, .010)), 'wall_loss_staircase', [('geometry[0]',)])
 
 
 def test_precision_model_scope():

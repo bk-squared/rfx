@@ -46,12 +46,11 @@ def _warn_msl_wave_split_unreliable(
 def _warn_msl_beta_scan_railed(
     beta_railed: np.ndarray, freqs: object, port_names: tuple
 ) -> None:
-    """Emit one aggregate warning for β-scan rail-pinned bins.
+    """Emit one aggregate warning for bins without a usable β fit.
 
     ``beta_railed`` is (n_ports, n_freqs) bool, True where a port's
-    own-drive N-probe β scan failed to bracket its optimum — the fitted
-    ``beta``/``Z0`` at that bin are the ±35% scan-window limit, not a
-    measurement.  Mirrors ``_warn_msl_wave_split_unreliable``: silent
+    own-drive N-probe β scan failed to bracket its optimum or the
+    planes cannot distinguish the waves. Mirrors ``_warn_msl_wave_split_unreliable``: silent
     while tracing (caller concretizes), one warning per extraction.
     """
     railed = np.asarray(beta_railed, dtype=bool)
@@ -74,12 +73,10 @@ def _warn_msl_beta_scan_railed(
         for p in np.flatnonzero(np.any(railed, axis=1))
     )
     warnings.warn(
-        "N-probe beta scan pinned at its own window limit: "
+        "N-probe beta scan pinned at its own window limit or waves indistinguishable: "
         f"{affected_freqs.size} bins in [{f1:.4f}, {f2:.4f}] GHz at "
-        f"port(s) {ports} minimized the fit residual at the edge of the "
-        "±35% scan around the analytic Hammerstad-Jensen guess — the "
-        "reported Z0/beta at those bins are the scan limit, NOT a "
-        f"measurement. Railed bins per port: {per_port}. "
+        f"port(s) {ports} have no usable fit. Do not quote Z0/beta there. "
+        f"Railed bins per port: {per_port}. "
         "Fitted Z0/beta are not used in S11/S21, "
         "which use measured V/I and the analytic Z0 anchor; this does not "
         "certify those inputs. S is shifted from probe 0 to the declared "

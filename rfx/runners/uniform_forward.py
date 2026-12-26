@@ -113,9 +113,9 @@ def _forward_from_materials(
     from rfx.model.tensor_operands import (
         refuse_tensor_conflicts, form_tensor_operands, finish_tensor_operands, finish_conformal_mu)
     from rfx.runners._admission import admit_conformal_floor
-    admit_conformal_floor(self, "fwd_uniform", conformal_pec, grid=grid)
-    _conformal = (bool(self._boundary_spec.conformal_faces())
-                  if conformal_pec is None else bool(conformal_pec))
+    from rfx.boundaries.features import solve_wall_grid
+    _conformal = admit_conformal_floor(self, "fwd_uniform", conformal_pec, grid=grid)
+    grid = solve_wall_grid(self, grid, _conformal)
     if (subpixel_smoothing or _conformal) and sheet_impedance is not None:
         raise ValueError(
             "surface-impedance (surface_impedance_f0) sheets are not "
@@ -192,20 +192,13 @@ def _forward_from_materials(
 
     tfsf_run = None
     if self._tfsf is not None:
-        from rfx.sources.tfsf import tfsf_from_declaration
+        from rfx.sources.tfsf import _realize_tfsf
         from rfx.snapshots import refuse_bloch_snapshot
         refuse_terminal_source_preparation(self, "TF/SF source preparation")
-        tfsf_run = tfsf_from_declaration(
+        tfsf_run = _realize_tfsf(
             self._tfsf, drive_grid, self._freq_max, n_steps=n_steps,
-        dtype=resolve_coefficient_dtype(self._precision))
+            angle_override=tfsf_angle_override, dtype=resolve_coefficient_dtype(self._precision))
         refuse_bloch_snapshot(snapshot, tfsf_run[0])
-        if tfsf_angle_override is not None:
-            from rfx._traced_check import traced_check
-            from rfx.sources.tfsf_2d import require_travelling_carrier, with_angle
-            carrier = tfsf_run[0].src_fcen, float(drive_grid.dx), float(drive_grid.dt)
-            traced_check("tfsf_angle_override", "travelling carrier",
-                         lambda theta: require_travelling_carrier(float(theta), *carrier), tfsf_angle_override)
-            tfsf_run = (with_angle(tfsf_run[0], tfsf_angle_override), tfsf_run[1])
         from dataclasses import replace
         from rfx.api._ad_memory_model import face_record_pays
         if face_record_pays(tfsf_run[0], n_steps, checkpoint=checkpoint,

@@ -193,14 +193,8 @@ def finish_probe_run(plan, result, n_user):
             f"ring-down completion not produced -- {nc.name} failed: {nc.message} "
             f"Result.ringdown.probe_spectra is {value_note}; every other output of this run is as without ringdown=.",
             AccuracyWarning, stacklevel=user_stacklevel())
-    elif not report.ok:
-        failed = ", ".join(f"{w.name} {w.value:.3e} (bar {w.bar:.3e})"
-                           + (f" -- {w.note}" if w.note else "")
-                           for w in report.witnesses if w.judged and not w.ok)
-        warnings.warn(
-            f"ring-down completion: witness failed -- {failed}; Result.ringdown.probe_spectra "
-            "is not supported by its own check (see Result.ringdown.report).",
-            AccuracyWarning, stacklevel=user_stacklevel())
+    else:
+        report._warn_failed_witnesses("Result", "probe_spectra")
     return stripped._replace(ringdown=rd.RingdownResult(
         s_params=None, freqs=plan.bins, report=report, probe_spectra=spectra))
 

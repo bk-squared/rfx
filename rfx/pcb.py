@@ -265,7 +265,7 @@ class Stackup:
         ])
 
     def __repr__(self) -> str:
-        lines = [f"Stackup({self.num_layers} layers, total={self.total_thickness*1e3:.3f} mm)"]
+        lines = [f"Stackup({self.num_layers} layers, total={self.total_thickness*1e3:.3f} mm, manufactured heights)"]
         z = -self.total_thickness / 2.0
         for layer in self.layers:
             label = layer.name or layer.material

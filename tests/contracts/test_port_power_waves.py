@@ -208,3 +208,67 @@ def test_the_eager_reader_takes_a_waveform_written_with_math():
 
     np.testing.assert_allclose(reading(lambda t: math.cos(2 * math.pi * 4e9 * float(t))),
                                reading(lambda t: jnp.cos(2 * jnp.pi * 4e9 * t)), atol=1e-4)
+
+
+def test_half_period_impulses_cancel_at_a_traced_frequency():
+    """The same two impulses are a quarter period apart at the usable bin."""
+    from rfx.grid import C0
+
+    dt = 2.**-39
+    h = dt * C0 * np.sqrt(3) / .99
+    sim = rfx.Simulation(domain=(10*h, 8*h, 6*h), dx=h, freq_max=16e9, boundary="pec")
+    sim.add_port((4*h, 4*h, 2*h), "ez", impedance=50.,
+                 waveform=lambda t: jnp.where((t == 0) | (t == 64*dt), 1., 0.))
+
+    def read(freqs):
+        return sim.forward(n_steps=96, port_s11_freqs=freqs, skip_preflight=True).s_params[0, 0]
+
+    for wide in (False, True):
+        with jax.enable_x64(wide):
+            bins = jnp.array([2.**31, 2.**32])
+            for evaluate in (read, jax.jit(read)):
+                s = evaluate(bins)
+                np.testing.assert_allclose(s[0], .999294 - .02949j, atol=2e-6)
+                assert np.isnan(s[1])
+
+
+def test_drive_rounding_scales_with_the_samples():
+    from rfx.measurement.port_waves import source_spectrum
+
+    dt = 2.**-39
+    bins = jnp.array([2.**31, 2.**32])
+
+    def read(samples, freqs):
+        drive = source_spectrum(samples, freqs, dt, jnp.complex64)
+        return power_wave_matrix(jnp.ones((1, 1, 2)) * dt, drive[None], [50.], jnp.ones(2))[0, 0]
+
+    compiled = jax.jit(read)
+    for strength in (1e-12, 1., 1e12):
+        for delta in (2.**-23, 2.**-14):
+            samples = jnp.zeros(96, jnp.float32).at[0].set(strength).at[64].set(strength * (1 + delta))
+            for evaluate in (read, compiled):
+                s = evaluate(samples, bins)
+                assert np.isfinite(s[0])
+                assert bool(jnp.isnan(s[1])) == (delta == 2.**-23)
+
+
+def test_each_soft_source_must_survive_float16():
+    for entry in ("run", "forward"):
+        sim = rfx.Simulation(domain=(.016, .008, .006), dx=.001, freq_max=8e9,
+                             boundary="pec", precision="mixed")
+        sim.add_source((.004, .004, .002), "ez", waveform=lambda t: 1e-10 + 0*t, amplitude_kind="field")
+        sim.add_source((.012, .004, .002), "ez", waveform=lambda t: 1. + 0*t, amplitude_kind="field")
+        with pytest.raises(ValueError, match="rounds to zero in float16"):
+            getattr(sim, entry)(n_steps=4, skip_preflight=True)
+
+
+def test_waveguide_drive_must_survive_float16():
+    """A lost magnetic half alone would send the wave both ways, the one behind the port 1.2 times as strong."""
+    for amplitude, part in ((1e-12, "waveguide port 'src'"), (1.3e-7, "waveguide port 'src' .magnetic field.")):
+        sim = rfx.Simulation(freq_max=25e9, domain=(.022, .016, .008), dx=.001, precision="mixed",
+                             boundary=dict(x="cpml", y="pec", z="pec"), cpml_layers=5)
+        sim.add_waveguide_port(.005, name="src", f0=20e9, freqs=np.array([20e9]), amplitude=amplitude, probe_offset=8)
+        sim.add_probe((.009, .008, .004), "ez")
+        for entry in (sim.run, sim.forward):
+            with pytest.raises(ValueError, match=f"{part}.*rounds to zero in float16"):
+                entry(n_steps=220, skip_preflight=True)

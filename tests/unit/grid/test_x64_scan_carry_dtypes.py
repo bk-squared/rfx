@@ -494,7 +494,7 @@ def test_x64_does_not_move_the_default_precision_dispersive_result():
 @pytest.mark.parametrize("x64", [False, True])
 @pytest.mark.parametrize("field_dtype", [jnp.float16, jnp.float32, jnp.float64])
 def test_oblique_bloch_with_debye_material_steps(monkeypatch, field_dtype, x64):
-    """The complex Debye carry closes under each field and ambient precision.
+    """The complex Debye carry closes in each ambient precision; a field precision the complex wave lacks is refused.
 
     Keep the pole region off the injection planes and execute the real scan.
     Every pole leaf must retain its input dtype in the electric update, and
@@ -525,9 +525,13 @@ def test_oblique_bloch_with_debye_material_steps(monkeypatch, field_dtype, x64):
         poles = init_debye([DebyePole(delta_eps=1.0, tau=1e-10)], mats,
                            grid.dt, mask=[mask], field_dtype=field_dtype,
                            periodic=(False, True, True), high_wall=unpadded_high_walls(grid))
-        result = run(grid, mats, 2, boundary="cpml", cpml_axes="x",
-                     periodic=(False, True, True), tfsf=(cfg, st0), probes=[probe],
-                     debye=poles, field_dtype=field_dtype)
+        options = dict(boundary="cpml", cpml_axes="x", periodic=(False, True, True), tfsf=(cfg, st0),
+                       probes=[probe], debye=poles, field_dtype=field_dtype)
+        if field_dtype != jnp.float32:
+            with pytest.raises(NotImplementedError, match="would compute complex64 fields"):
+                run(grid, mats, 2, **options)
+            return
+        result = run(grid, mats, 2, **options)
     assert np.isfinite(np.asarray(result.time_series)).all()
     assert all(np.isfinite(np.asarray(getattr(result.state, c))).all()
                for c in ("ex", "ey", "ez", "hx", "hy", "hz"))

@@ -60,6 +60,20 @@ def test_fourth_order_refuses_unimaged_far_neighbors(entry, skip):
         getattr(sim, entry)(n_steps=2, skip_preflight=skip)
 
 
+def test_fourth_order_pmc_refused_by_both_half_steps():
+    from rfx.core.yee import init_materials, init_state
+    from rfx.stepping.yee import update_e, update_h
+
+    shape = (6, 1, 1)
+    wall = CurlBoundary(pmc_faces=frozenset({"x_lo", "x_hi"}), periodic=(False, True, True))
+    state = init_state(shape)
+    state = state._replace(ey=state.ey.at[1, 0, 0].set(1.))
+    for update in (update_h, update_e):
+        with pytest.raises(NotImplementedError, match="PMC.*stencil_order=2"):
+            update(state, init_materials(shape), 1.e-12, .001, periodic=wall.periodic,
+                   stencil_order=4, boundary=wall, high_wall=(True, False, False))
+
+
 @pytest.mark.parametrize("graded", [False, True])
 @pytest.mark.parametrize("end", [0., -.00025, .00025])
 @pytest.mark.parametrize("high", [False, True])

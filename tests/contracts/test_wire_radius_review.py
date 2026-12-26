@@ -115,12 +115,11 @@ def test_finding_4_graded_box_uses_inside_half_cells():
         sim.add(Box((4*d,)*3, (9*d, 68*d, 68*d)), material="block")
         return sim
 
-    with pytest.raises(ValueError, match=r"dx_profile\[-1\].*must equal boundary"):
-        _sizes(scene(widths), "full_tensor")
-    table, findings = _sizes(scene(np.r_[widths[:-2], 1.5*d, d]), "full_tensor")
-    assert findings == []
-    np.testing.assert_allclose(table.row("geometry[0]").filled_extents_m,
-                               (5*d, 64*d, 64*d), rtol=1e-6, atol=0)
+    for profile in (widths, np.r_[widths[:-2], 1.5*d, d]):
+        table, findings = _sizes(scene(profile), "full_tensor")
+        assert findings == []
+        np.testing.assert_allclose(table.row("geometry[0]").filled_extents_m,
+                                   (5*d, 64*d, 64*d), rtol=1e-6, atol=0)
 
 
 def test_finding_5_disjoint_boxes_are_filled_to_their_drawn_size():

@@ -101,3 +101,72 @@ def test_independent_absorber_and_periodic_counts():
                  waveform=GaussianPulse(f0=7.e9, bandwidth=.3, amplitude=1.e-6))
     s.add_probe((.007,.002,.006), "ey")
     assert s.run(n_steps=4).grid.shape == (14, 4, 30)
+
+
+def _wall_cavity(*, snap="declared", graded=False, length=.0124, cut=True, ports=False):
+    import jax.numpy as jnp
+    from rfx.sources.sources import CustomWaveform
+
+    mesh = dict(dz_profile=np.full(8, H)) if graded else {}
+    sim = Simulation(domain=(length, .008, .008), dx=H, freq_max=12e9, snap=snap,
+                     boundary=BoundarySpec(x=Boundary("pec", "pec", conformal=cut), y="pec", z="pec"), **mesh)
+    if ports:
+        for x in (.004, .008):
+            sim.add_port((x, .004, .004), "ez", impedance=50., waveform=GaussianPulse(f0=5e9, bandwidth=.8))
+        return sim
+    point = (.006, .004, .004)
+    sim.add_source(point, "ez", amplitude_kind="field",
+                   waveform=CustomWaveform(lambda t: jnp.where(t == 0., 1., 0.)))
+    sim.add_probe(point, "ez")
+    return sim
+
+
+@pytest.mark.parametrize("flag,enabled", [(False, True), (np.False_, np.True_), (0, 1)])
+def test_staircase_override_reports_the_stepped_node(flag, enabled):
+    sim = _wall_cavity()
+    reference = _wall_cavity(length=.013, cut=False).run(n_steps=48)
+    result = sim.run(n_steps=48, conformal_pec=flag)
+    np.testing.assert_array_equal(result.time_series, reference.time_series)
+    for record in (result.realized_geometry, sim.realized_geometry()):
+        assert record.domain[0].solved_length_m == pytest.approx(.013)
+        assert record.realization_table.row("domain").axes[0].realized_span_m == pytest.approx(.013)
+    conformal = sim.run(n_steps=48, conformal_pec=enabled)
+    np.testing.assert_array_equal(sim.run(n_steps=48).time_series, conformal.time_series)
+    assert conformal.realized_geometry.domain[0].solved_length_m == pytest.approx(.0124)
+    assert np.max(np.abs(result.time_series - conformal.time_series)) > .03
+
+
+@pytest.mark.parametrize("graded,distributed", [(False, False), (False, True), (True, False), (True, True)])
+def test_staircase_override_respects_snap_on_each_mesh(graded, distributed):
+    import jax
+
+    devices = jax.devices("cpu")[:2] if distributed else None
+    if distributed and len(devices) < 2:
+        pytest.skip("requires two CPU devices")
+    options = dict(n_steps=48, devices=devices, conformal_pec=np.False_, skip_preflight=True)
+    with pytest.raises(ValueError, match="wall axis 'x'.*solved"):
+        _wall_cavity(snap="strict", graded=graded).run(**options)
+    sim = _wall_cavity(graded=graded)
+    result = sim.run(**options)
+    length = .012 if graded else .013
+    for record in (result.realized_geometry, sim.realized_geometry()):
+        assert record.domain[0].solved_length_m == pytest.approx(length)
+        assert record.realization_table.row("domain").axes[0].realized_span_m == pytest.approx(length)
+    reference = _wall_cavity(graded=graded, length=length, cut=False).run(**options)
+    np.testing.assert_array_equal(result.time_series, reference.time_series)
+
+
+@pytest.mark.parametrize("graded", [False, True])
+def test_distributed_s_matrix_keeps_staircase_for_each_drive(graded):
+    import jax
+
+    devices = jax.devices("cpu")[:2]
+    if len(devices) < 2:
+        pytest.skip("requires two CPU devices")
+    options = dict(n_steps=96, devices=devices, skip_preflight=True, compute_s_params=True,
+                   s_param_freqs=np.array([4e9, 5e9, 6e9]))
+    reference = _wall_cavity(ports=True, graded=graded, length=.012 if graded else .013, cut=False)
+    expected = reference.run(**options).s_params
+    assert np.max(np.abs(expected)) > 0.
+    result = _wall_cavity(ports=True, graded=graded).run(**options, conformal_pec=False)
+    np.testing.assert_array_equal(result.s_params, expected)

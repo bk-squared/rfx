@@ -72,6 +72,7 @@ def run_graded_legacy_slab_loop(
     n_src,
     n_steps,
     n_warmup,
+    ntff,
     nx_local,
     nx_per,
     nx_real,
@@ -553,7 +554,7 @@ def run_graded_legacy_slab_loop(
         if magnetic_cpml_spacings:
             cpml_params = cpml_params._replace(
                 magnetic=cpml_params.magnetic._replace(**magnetic_cpml_spacings))
-        _step_idx, src_vals = xs
+        step_idx, src_vals = xs
         st = carry["fdtd"]
         cs = carry.get("cpml")
         db_st = carry.get("debye")
@@ -608,6 +609,8 @@ def run_graded_legacy_slab_loop(
             probe_out = jnp.zeros(0, dtype=jnp.float32)
 
         new_carry = {"fdtd": st}
+        if ntff is not None:
+            new_carry["ntff"] = ntff.update(carry["ntff"], st, dt, step_idx, ranks=ranks)
         if use_cpml:
             new_carry["cpml"] = cs
         if use_debye:
@@ -621,6 +624,8 @@ def run_graded_legacy_slab_loop(
     xs_full = (step_indices, src_waveforms_rep)
 
     carry_init = {"fdtd": sharded_state}
+    if ntff is not None:
+        carry_init["ntff"] = ntff.initial()
     if use_cpml:
         carry_init["cpml"] = cpml_state
     if use_debye:
@@ -718,4 +723,4 @@ def run_graded_legacy_slab_loop(
     final_debye_sharded = final_carry.get("debye") if use_debye else None
     final_lorentz_sharded = final_carry.get("lorentz") if use_lorentz else None
 
-    return final_cpml_sharded, final_debye_sharded, final_lorentz_sharded, final_state_sharded, probe_ts
+    return final_cpml_sharded, final_debye_sharded, final_lorentz_sharded, final_state_sharded, probe_ts, final_carry.get("ntff")

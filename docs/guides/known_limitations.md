@@ -282,6 +282,15 @@ declarations, by bounding intervals, and across shared faces. Three cases are ou
 - two films whose cells meet only at a diagonal corner node are not separated.
 Draw such gaps as separate declarations that do not touch anywhere along the gap's axis, at least one cell wide.
 
+### With `stencil_order=4` a field passes a metal sheet inside the box
+
+Tracker: #3846
+
+The fourth-order difference takes one sample from behind a metal sheet. A sheet that fills the cross-section of a
+closed box lets 2.4e-2, 8.7e-3 and 5.1e-3 of the peak field through at 2, 1 and 0.5 mm cells, where the default
+`stencil_order=2` gives exactly zero. Metal one cell thick lets about 1e-4 through, two cells nothing. The walls of
+the box are not affected. Where metal separates two regions, use the default order or draw the metal two cells thick.
+
 ### Conductor thickness is not solved: a metal sheet has zero thickness
 
 Tracker: #1523
@@ -480,6 +489,8 @@ The full-tensor build gave each node one plane, the nearest face. At a box edge 
 Fixed for axis-aligned Boxes, also overlapping ones: a node within 1.25 times the reach of its edge supports (1.53 cells on a uniform mesh, from the realized cell sizes on a graded one) of a Box takes, on each support, the exact content of the Boxes that meet it, painted in declared order as the assembled model paints them. On the on-node and the bisector box scenes a face moved by 1e-12 m changes no diagonal value by more than one float32 step. Every node farther from all Boxes keeps the one-plane values bit for bit.
 Next to a non-Box shape the exact and the one-plane triplets are blended over one cell, with the weight rising from 0 at the reach from the shape's bounding box to 1 one cell farther; within the reach the one-plane rule stays, with its jumps where a box face plane ties. Measured on an eps_r 10 box beside an eps_r 10 sphere of radius 1.5 mm whose bounding box sits at the reach, half a cell and one cell beyond it, the sphere moved by 2e-9 m: no diagonal value changes by more than the one-plane build changes it plus 1.7e-6 of the value (uniform and 1.0 / 0.8 mm graded meshes); 26 to 50 nodes are blended; the 20-step loss does not change in float32.
 Within that reach the jump is large. A 12 mm PEC box with εr 10 shapes was measured on 1 mm cells (record kept with the project), uniform and graded in z (1.0 / 0.8 mm). Moving a shape coordinate by 1e-12 m changed the 20-step probe loss by 0.39 % to 39 % at a Cylinder rim on grid nodes, whether the cap was translated or the radius changed, along x, y or z. At a Box edge on a node with a sphere 1 cell away it changed by 10.7 % (uniform) and 24 % (graded); at a Box edge with nodes on its bisector, with those nodes 1.4 mm from the sphere's bounding box, by 7.6 % and 12 %. There the jump is the one-plane face flip at the bisector nodes; the nodes next to it, whose normal comes from the sphere and reaches the Box within one cell, count the Box's content along that normal, and that corrected model responds more to the same flip (measured: main's model with this fix's values at only those nodes gives this fix's losses exactly, on both meshes). The diagonal jumped by up to 6.5×10⁶ float32 steps in 20 to 56 cells. A gradient or a sweep through such a coordinate sees a step. Until one content rule covers every shape, use `subpixel_smoothing=True` near cylinders and spheres (measured for cylinder coordinates and for a Box face beside a sphere; a sphere's own coordinates were not moved). On the same scenes and meshes, `True` was measured continuous: at ±1e-12 m no cell moved by a float32 step and the loss did not change, and from 1e-9 to 1e-6 m its changes grow with the move. Its slope can differ on the two sides of a face that lies on a node (a kink, not a step). Its accuracy against `"full_tensor"` near curved shapes was not measured. Two bodies of one permittivity less than two cells apart are read there as one plane as well: midway between two εr 4 rods 0.4 of a cell apart an edge reads up to 0.57 off the value it has when their permittivities differ in the last digit. Two cylinders of different permittivities end to end keep the rule at the rim of their interface: with εr 7 and the next larger double, radius 2.3 cells, 50 to 62 diagonal values differ from the cylinder in one, by 1.6 to 3.9. `True` reads both drawings the same. A non-Box body thinner than a cell keeps the one-plane rule too: a `Cylinder` disc (εr 4) 0.3 of a cell thick reads a diagonal Ez of 1.951 where the series average is 1.290, on uniform and graded meshes, while `True` reads 1.290 there. `OrientedBox` is not reachable under `"full_tensor"`: it raises `NotImplementedError` by name.
+Beside a magnetic wall this rule shows in a sphere, or a cylinder that is round across the wall, whose surface comes nearer than 0.55 of a cell to the wall or crosses it. At a node on the wall the doubled model takes one plane for both sides, that of the body or that of its image, so it is not symmetric itself, while the half model is. For an εr 8 sphere and cylinder of about 3 cells radius the fields at the wall beside the body differ between the two models by 0.1 to 24 % of the peak in the first 60 steps, and the lowest cavity mode by at most 0.07 %, where the mesh error is 0.4 to 2.1 %. With `True` the two models agree within 2.3×10⁻⁴ of the peak, and within 6×10⁻⁷ in 11 of 12 cases, when the body and its image are one material.
+`True` and `"kottke_pec"` count the content of the cell at the corner of a Box, but still take one face per edge at the rim of a cylinder. So where a cylinder and two other materials meet in one cell, the drawing order can still matter: for an εr 7 cylinder that touches two Boxes of εr 3 and 4, 36 edges differ between the six orders, by up to 1.0. For three Boxes of εr 7, 3 and 4 none differ.
 Where a later Box of one permittivity sits inside an earlier Box of another, the triplets carry the later Box's value. A later shape whose permittivity repeats an earlier one is painted in declared order with `True`, `"kottke_pec"` and `"full_tensor"` alike: in an εr 4 Box nested in an εr 10.2 Box after another εr 4 shape, every mode reads 4.0 inside the nested Box.
 A traced permittivity with `"full_tensor"` is refused by name in any scene. With a Box in the scene a traced shape coordinate or mesh profile is also refused by name: the scope of the exact content is decided on concrete coordinates and realized cell sizes, and under a trace the build runs in float32 (plain and `jax.jit` losses 9.7×10⁻⁴ apart with a traced sphere radius beside a concrete εr 2 box, 8.8×10⁻³ with a traced permittivity on an εr 4 box). This is a capability change: main admitted a traced Box coordinate, and its build equalled the host build in shared-face scenes and moved a plain-versus-jit loss by up to 9.65×10⁻⁴ elsewhere (a traced sphere radius beside a Box); restoring it with the exact content formed on traced coordinates is #2473. More than eight boxes meeting one edge support are refused by name. Use `subpixel_smoothing=True` or `"kottke_pec"` for a gradient over `eps_r`.
 → [#2473](https://github.com/bk-squared/rfx/issues/2473)
@@ -1393,15 +1404,15 @@ What to do: for such a run, and for a refused scene, size the record from the `s
 
 Tracker: #3426
 
-### A completed forward ring-down value can have a failed lazy report without warning.
+### Forward ring-down checks run when you read the report.
 
 Tracker: #1961
 
-A `forward(ringdown=...)` completion whose error witness, passivity or traced
-witness fails returns finite `s_params` and warns nothing; read
-`result.ringdown.report.ok` (the report is `None` while traced) and
-`rfx.ringdown.gradient_witness` before trusting a completed value or its gradient.
-`run(ringdown=...)` warns on the same failures.
+A finite `forward(ringdown=...)` spectrum can fail a check. Read
+`result.ringdown.report.ok` on a concrete result before using the completed
+S-parameters or probe spectra. The first read warns about failed checks on
+a completed value. The report is `None` during tracing. For a gradient, also
+check `rfx.ringdown.gradient_witness`.
 
 ### A pair of modes that no window of the record separates is completed as one mode, and every early-window vs late-window comparison agrees.
 
@@ -1580,28 +1591,16 @@ structure with those walls is refused.
 The uniform plane-wave path solves y and z (Method B: z) periodic, including their pads, when no
 boundary or `boundary='cpml'` is given, and reports the affected faces in preflight. Its grid and period do not
 change. On the uniform mesh it refuses absorbing or wall faces declared explicitly on those axes (a `BoundarySpec`,
-`Boundary` or dict), since it would solve them periodic: declare them periodic or omit them. At normal incidence the graded mesh also keeps the declared side faces. Traced material overrides retain the legacy operator
+`Boundary` or dict), since it would solve them periodic: declare them periodic or omit them. Traced material overrides run
 with a warning when invariance cannot be judged. Open oblique Method B keeps its
 absorbing y faces; its z faces remain periodic.
-The graded mesh keeps its transverse absorbers under a plane wave (no wrap) but
+At normal incidence the graded mesh closes undeclared side faces the same way, and solves declared ones as declared. It
 applies the same rule: a laterally invariant structure runs, and on a graded profile with the uniform mesh's cells
 its probe record equals the uniform mesh's within 2×10⁻⁶ of its peak
-(`tests/contracts/test_plane_wave_admission_both_meshes.py`). Traced overrides keep the existing graded operator
+(`tests/contracts/test_plane_wave_admission_both_meshes.py`). Traced overrides run
 with the same warning. A structure that varies along an absorbing or wall axis, also one given to `forward()` as an
 override or a design box, is refused there. An array runs when y and z are both declared periodic and both x faces are
 `cpml`; a finite scatterer needs `closed_box=True`, which runs on the uniform mesh only.
-
-### With no declared side faces, a plane wave solves periodic side faces on the uniform mesh and absorbing ones on the graded mesh.
-
-Tracker: #1961
-
-`add_tfsf_source` without `closed_box`, with no boundary or `boundary='cpml'`, is one request that the two meshes
-solve as two models: the uniform mesh makes the transverse faces periodic, the graded mesh keeps CPML on them. For
-the laterally invariant structures a plane wave admits, both give the same field: on a graded profile with the uniform
-mesh's cells the probe record equals the uniform mesh's within 2×10⁻⁶ of its peak
-(`tests/contracts/test_plane_wave_admission_both_meshes.py`). A declaration of the side faces gives one model per
-request, solved as declared or refused: periodic faces run on both meshes, on the graded one with y and z both periodic; CPML or the wall pair that suits
-the polarization runs on the graded mesh, and on the uniform mesh only on an axis it does not wrap (Method B's y). One transverse operator for both meshes is planned after 2.0.
 
 ### An oblique Bloch plane wave rings at its cutoff along the source plane, so a value read at f0 depends on the simulation time.
 

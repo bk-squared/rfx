@@ -7,6 +7,7 @@ cell, and a magnetic wall shows its mirror image. ``solver_pairs`` applies them 
 from __future__ import annotations
 
 from dataclasses import replace
+from itertools import product
 from typing import Any, NamedTuple
 
 import jax.numpy as jnp
@@ -16,7 +17,8 @@ from rfx._internal._periodic import _largest_cell, seamless_pairs
 from rfx._traced_check import traced_check
 from rfx.core.jax_utils import is_tracer
 from rfx.errors import RfxUnsupported
-from rfx.geometry._smoothing_stack import span, support_ends, with_span
+from rfx.geometry._smoothing_stack import bound_rounding, support_ends, whole_periods, with_span
+from rfx.geometry._smoothing_support import span
 from rfx.geometry.csg import Box, Cylinder, Sphere
 
 
@@ -45,14 +47,16 @@ def _plain(shape):
     return shape if same else replace(shape, **new)
 
 
-def _carry(grid, old, new):
-    """Report the fill of a redrawn body under the declaration it came from."""
+def _carry(grid, old, new, *, same=False):
+    """Report the fill of a redrawn body under the declaration it came from; ``same`` where only number types differ."""
     from rfx.model.realization_integrals import quantities
     store = quantities(grid)
     owners = store.get("owners", {})
     if new is not old and id(old) in owners:
         owners[id(new)] = owners[id(old)]
         store.setdefault("seamless", []).append(new)
+        if same and id(old) in store.get("exact_boxes", ()):
+            store["exact_boxes"].add(id(new))
     return new
 
 
@@ -63,6 +67,7 @@ class Bodies(list):
     never gives a sample its surface: it takes part in the content around one only.
     """
     images: frozenset = frozenset()
+    rounding: tuple = ()
 
 
 class _Wall(NamedTuple):
@@ -150,44 +155,52 @@ def _mirrored_curve(shape, wall, tie):
 
 
 def _mirrored(grid, pairs, wall):
-    from rfx.geometry.smoothing import _normal_tie
-    tie = _normal_tie(grid)
     out = Bodies()
+    errors = []
     images: set = set()
     for index, (shape, eps) in enumerate(pairs):
         bodies = [shape]
+        rounding = pairs.rounding[index]
         if type(shape) in (Box, Cylinder, Sphere):
+            tie = rounding[int(wall.inward < 0)][wall.axis]
             rule = _mirrored_curve if span(shape, wall.axis) is None else _mirrored_span
             bodies = rule(shape, wall, tie)
         if bodies:
             _carry(grid, shape, bodies[0])
         images.update(range(len(out) + (index not in pairs.images), len(out) + len(bodies)))
         out += [(body, eps) for body in bodies]
+        if bodies:
+            errors.append(rounding)
+        if len(bodies) == 2:
+            errors.append(tuple(_set(side, wall.axis, opposite[wall.axis])
+                                for side, opposite in zip(rounding, reversed(rounding))))
     out.images = frozenset(images)
+    out.rounding = tuple(errors)
     return out
 
 
 def solver_pairs(grid, pairs):
     """The declared (shape, value) pairs as the solver sees them: numbers, periods and mirror images."""
-    bodies = Bodies(seamless_pairs(grid, [(_carry(grid, shape, _plain(shape)), _number(eps))
+    bodies = Bodies(seamless_pairs(grid, [(_carry(grid, shape, _plain(shape), same=True), _number(eps))
                                           for shape, eps in pairs]))
+    bodies.rounding = tuple(bound_rounding(shape) for shape, _ in pairs)
     for wall in magnetic_walls(grid):
         bodies = _mirrored(grid, bodies, wall)
     return bodies
 
 
-def solver_media(grid, pairs, sigmas, keys):
-    """``solver_pairs`` with the conductivity and the medium key of every body, images included."""
-    if sigmas is None and keys is None:
+def solver_media(grid, pairs, samples, keys):
+    """``solver_pairs`` with the material samples and the medium key of every body, images included."""
+    if samples is None:
         return solver_pairs(grid, pairs), None, None
     found = solver_pairs(grid, [(shape, index) for index, (shape, _) in enumerate(pairs)])
     declared = [index for _, index in found]
     bodies = Bodies((shape, _number(pairs[index][1])) for shape, index in found)
-    bodies.images = found.images
+    bodies.images, bodies.rounding = found.images, found.rounding
 
     def each(values):
-        return None if values is None else tuple(values[index] for index in declared)
-    return bodies, each(sigmas), each(keys)
+        return tuple(values[index] for index in declared)
+    return bodies, tuple((tuple(map(_number, each(eps))), tuple(map(each, along))) for eps, along in samples), each(keys)
 
 
 def mirror_wall_nodes(xp, grid, triplets, region=None):
@@ -217,10 +230,10 @@ def mirror_wall_nodes(xp, grid, triplets, region=None):
 class _Pieces:
     """The pieces of one medium as arrays: outer bounds, kind, and what each end lies against."""
 
-    def __init__(self, grid, shapes, tie):
+    def __init__(self, grid, shapes, rounding=None):
         from rfx.geometry.csg import declared_bounds
         self.shapes = shapes
-        self.tie = tie
+        self.errors = np.array([bound_rounding(s) for s in shapes] if rounding is None else rounding, dtype=float)
         bounds = np.asarray([declared_bounds(shape) for shape in shapes], dtype=float)
         self.drawn = bounds
         self.lo, self.hi = bounds[:, 0].copy(), bounds[:, 1].copy()
@@ -238,21 +251,28 @@ class _Pieces:
         middle = (self.lo[:, axis] + self.hi[:, axis]) / 2
         return middle[None, :] - middle[:, None]
 
-    def holds_section(self, axis, tie):
+    def _tolerance(self, axis, side):
+        error = self.errors[:, side, axis]
+        return error[:, None] + error[None, :]
+
+    def holds_section(self, axis):
         """[outer, inner]: the outer body's section across an axis holds the inner one's."""
         others = [b for b in range(3) if b != axis]
         square = np.ones((len(self.shapes),) * 2, dtype=bool)
         corner = centre = 0.
+        tie = np.inf
         for b in others:
             shift = self._images(self._middle_gap(b), b)
             lo, hi = self.lo[None, :, b] - shift, self.hi[None, :, b] - shift
-            square &= (self.lo[:, None, b] <= lo + tie) & (hi - tie <= self.hi[:, None, b])
+            lower, upper = self._tolerance(b, 0), self._tolerance(b, 1)
+            square &= (self.lo[:, None, b] <= lo + lower) & (hi - upper <= self.hi[:, None, b])
+            tie = np.minimum(tie, np.minimum(lower, upper))
             middle = (self.lo[:, None, b] + self.hi[:, None, b]) / 2
-            corner = corner + np.maximum(abs(lo - middle), abs(hi - middle)) ** 2
-            centre = centre + ((lo + hi) / 2 - middle) ** 2
+            corner = corner + np.maximum(0., np.maximum(abs(lo - middle) - lower, abs(hi - middle) - upper)) ** 2
+            centre = centre + np.maximum(0., abs((lo + hi) / 2 - middle) - lower) ** 2
         both_round = (self.axis[None, :] == axis) & (self.axis[:, None] == axis)
-        reach = np.where(both_round, np.sqrt(centre) + self.radius[None, :], np.sqrt(corner))
-        disc = (self.axis[:, None] == axis) & (reach <= self.radius[:, None] + tie)
+        reach = np.where(both_round, np.sqrt(centre) + self.radius[None, :] - tie, np.sqrt(corner))
+        disc = (self.axis[:, None] == axis) & (reach <= self.radius[:, None])
         return np.where(self.axis[:, None] < 0, square, disc)
 
     def planar(self, axis):
@@ -262,29 +282,35 @@ class _Pieces:
         """Carry every body on through the partners against its ends on one axis."""
         lo, hi = self.lo[:, axis], self.hi[:, axis]
         flat = self.planar(axis)
-        partner = allowed & flat[:, None] & flat[None, :] & self.holds_section(axis, self.tie)
+        partner = allowed & flat[:, None] & flat[None, :] & self.holds_section(axis)
         if self.period[axis]:
             partner &= (hi - lo < self.period[axis] * (1 - 1e-9))[None, :]
         first, last = lo.copy(), hi.copy()
+        lower, upper = self.errors[:, 0, axis], self.errors[:, 1, axis]
+        left, right = lower.copy(), upper.copy()
+        tolerance = lower[:, None] + upper[None, :]
         for gap in (self._middle_gap(axis), hi[None, :] - lo[:, None], lo[None, :] - hi[:, None]):
             shift = self._images(gap, axis)
             start, end = lo[:, None] + shift, hi[:, None] + shift
-            meets = partner & (start <= hi[None, :] + self.tie) & (end >= lo[None, :] - self.tie)
-            first = np.minimum(first, np.min(np.where(meets, start, np.inf), axis=0))
-            last = np.maximum(last, np.max(np.where(meets, end, -np.inf), axis=0))
+            meets = partner & (start <= hi[None, :] + tolerance) & (end >= lo[None, :] - tolerance.T)
+            starts, ends = np.where(meets, start, np.inf), np.where(meets, end, -np.inf)
+            low, high = starts.min(axis=0), ends.max(axis=0)
+            left = np.where(low < first, lower[starts.argmin(axis=0)], left)
+            right = np.where(high > last, upper[ends.argmax(axis=0)], right)
+            first, last = np.minimum(first, low), np.maximum(last, high)
         changed = bool(np.any(first < lo) or np.any(last > hi))
         self.lo[:, axis], self.hi[:, axis] = first, last
+        self.errors[:, 0, axis], self.errors[:, 1, axis] = left, right
         return changed
 
     def held(self):
         """[outer, inner]: the outer body holds all of the inner one, up to the rounding of the bounds."""
         result = np.ones((len(self.shapes),) * 2, dtype=bool)
-        rounding = 2.**-46 * (np.max(np.abs(self.drawn)) + np.max(self.period))
         for a in range(3):
             shift = self._images(self._middle_gap(a), a)
-            result &= ((self.lo[:, None, a] <= self.lo[None, :, a] - shift + rounding)
-                       & (self.hi[None, :, a] - shift <= self.hi[:, None, a] + rounding))
-            result &= (self.axis[:, None] != a) | self.holds_section(a, rounding)
+            result &= ((self.lo[:, None, a] <= self.lo[None, :, a] - shift + self._tolerance(a, 0))
+                       & (self.hi[None, :, a] - shift <= self.hi[:, None, a] + self._tolerance(a, 1)))
+            result &= (self.axis[:, None] != a) | self.holds_section(a)
         return result
 
     def shape(self, index):
@@ -296,7 +322,7 @@ class _Pieces:
         return shape
 
 
-def _overpainted(declared, group_of, key, members, tie):
+def _overpainted(declared, group_of, key, members, rounding):
     """The pieces with a foreign body painted before them over an earlier piece of their medium.
 
     Such a piece must not be carried on through the earlier ones: it would paint over that body.
@@ -304,18 +330,20 @@ def _overpainted(declared, group_of, key, members, tie):
     from rfx.geometry.csg import declared_bounds
     from rfx.geometry.smoothing import _host_path
 
-    def bounds(shape):
-        found = declared_bounds(shape)
-        return found if found is not None and _host_path(*found[0], *found[1]) else ((-np.inf,) * 3, (np.inf,) * 3)
+    def bounds(index):
+        found = declared_bounds(declared[index][0])
+        if found is None or not _host_path(*found[0], *found[1]):
+            return ((-np.inf,) * 3, (np.inf,) * 3)
+        return np.subtract(found[0], rounding[index][0]), np.add(found[1], rounding[index][1])
     blocked = {}
     over = False
     for k in range(members[0], members[-1] + 1):
         if group_of[k] == key:
             blocked[k] = over
         elif not over:
-            lo, hi = np.asarray(bounds(declared[k][0]), dtype=float)
-            earlier = np.asarray([bounds(declared[m][0]) for m in members if m < k], dtype=float)
-            over = bool(np.any(np.all((earlier[:, 0] <= hi + tie) & (lo - tie <= earlier[:, 1]), axis=1)))
+            lo, hi = bounds(k)
+            earlier = np.asarray([bounds(m) for m in members if m < k], dtype=float)
+            over = bool(np.any(np.all((earlier[:, 0] <= hi) & (lo <= earlier[:, 1]), axis=1)))
     return blocked
 
 
@@ -323,10 +351,10 @@ def join_groups(grid, groups):
     """The medium groups with every cut body joined; ``pieces`` keeps what was drawn, for the report."""
     from rfx.geometry.smoothing import _has_sdf
     groups.pieces, groups.stacks = {}, None
-    joined = join_pieces(grid, groups.declared, groups.declaration_groups, groups.images)
+    joined = join_pieces(grid, groups.declared, groups.declaration_groups, groups.images, groups.rounding)
     if joined is None:
         return groups
-    groups.declared, groups.declaration_groups, groups.images = joined
+    groups.declared, groups.declaration_groups, groups.images, groups.rounding = joined
     for key, (eps_r, drawn) in groups.items():
         solid = [shape for i, (shape, _) in enumerate(groups.declared)
                  if groups.declaration_groups[i] == key and i not in groups.images]
@@ -336,7 +364,7 @@ def join_groups(grid, groups):
     return groups
 
 
-def join_pieces(grid, declared, group_of, images):
+def join_pieces(grid, declared, group_of, images, rounding):
     """Carry each piece of a cut body on to the real faces of the solid.
 
     A Box face or a Cylinder cap against another piece of the same medium group is inside the solid. The piece
@@ -345,21 +373,21 @@ def join_pieces(grid, declared, group_of, images):
     Returns the joined entries, their group keys and image positions, or None where nothing touches.
     """
     from rfx._internal._periodic import seamless
-    from rfx.geometry.smoothing import _host_path, _normal_tie, _shape_parameters
+    from rfx.geometry.smoothing import _host_path, _shape_parameters
     members: dict = {}
     for index, key in enumerate(group_of):
         shape = declared[index][0]
         if type(shape) in (Box, Cylinder) and _host_path(*_shape_parameters(shape)):
             members.setdefault(key, []).append(index)
     members = {key: ids for key, ids in members.items() if sum(i not in images for i in ids) > 1}
-    tie = _normal_tie(grid) if members else None
-    if tie is None or is_tracer(tie):
+    if not members:
         return None
+    errors = list(rounding)
     bodies = [shape for shape, _ in declared]
     left_out = set()
     for key, ids in members.items():
-        pieces = _Pieces(grid, [bodies[i] for i in ids], float(tie))
-        blocked = _overpainted(declared, group_of, key, ids, float(tie))
+        pieces = _Pieces(grid, [bodies[i] for i in ids], [rounding[i] for i in ids])
+        blocked = _overpainted(declared, group_of, key, ids, rounding)
         order = np.asarray(ids)
         allowed = (order[:, None] != order[None, :]) & np.asarray([i not in images for i in ids])[None, :]
         allowed &= (order[:, None] > order[None, :]) | ~np.asarray([blocked[i] for i in ids])[None, :]
@@ -369,9 +397,10 @@ def join_pieces(grid, declared, group_of, images):
         joined = seamless(grid, [pieces.shape(n) for n in range(len(ids))])
         if all(new is bodies[i] for new, i in zip(joined, ids)) and not np.any(allowed & pieces.held()):
             continue
-        held = _Pieces(grid, joined, float(tie)).held()
+        held = _Pieces(grid, joined, pieces.errors).held()
         for n, i in enumerate(ids):
             bodies[i] = joined[n]
+            errors[i] = pieces.errors[n]
             others = [m for m in range(len(ids)) if m != n and ids[m] not in images and held[m, n]]
             if i not in images and any(not held[n, m] or m < n for m in others):
                 left_out.add(i)
@@ -379,19 +408,17 @@ def join_pieces(grid, declared, group_of, images):
         return None
     keep = [i for i in range(len(declared)) if i not in left_out]
     return (tuple((bodies[i], declared[i][1]) for i in keep), tuple(group_of[i] for i in keep),
-            frozenset(new for new, i in enumerate(keep) if i in images))
+            frozenset(new for new, i in enumerate(keep) if i in images), tuple(errors[i] for i in keep))
 
 
 def _overlap(grid, lattice, axis, line, ends, low, high):
     """The length of an interval, periodic images included, inside each support that lies in the domain."""
     nodes = lattice.lines[0][axis]
     left, right = line - ends[0], line + ends[1]
-    periods: tuple[float, ...] = (0.,)
-    if "xyz"[axis] in getattr(grid, "periodic_axes", ""):
-        periods = tuple(k * float(grid.domain[axis]) for k in (-2, -1, 0, 1, 2))
-    else:
+    if "xyz"[axis] not in getattr(grid, "periodic_axes", ""):
         left, right = np.maximum(left, nodes[0]), np.minimum(right, nodes[-1])
-    total = sum(np.maximum(np.minimum(high + p, right) - np.maximum(low + p, left), 0.) for p in periods)
+    total = sum(np.maximum(np.minimum(high - p, right) - np.maximum(low - p, left), 0.)
+                for p in whole_periods(grid, axis, low, high, _largest_cell(grid)))
     return np.minimum(total, np.maximum(right - left, 0.))
 
 
@@ -400,7 +427,7 @@ def capture_solid(grid, lattice, capture, groups, key, solids, fraction, owner, 
     if owner is not None and groups.images:
         fraction = _fill_inside(grid, lattice, fraction, normal, component)
     if owner is not None and key in groups.pieces:
-        _capture_pieces(grid, lattice, capture, solids, groups.pieces[key], fraction, coords, component)
+        _capture_pieces(grid, lattice, capture, solids, groups.pieces[key], fraction, owner, coords, component)
     else:
         capture(grid, solids, fraction, owner, component)
 
@@ -423,27 +450,78 @@ def _fill_inside(grid, lattice, fraction, normal, component):
     return fraction
 
 
-def _capture_pieces(grid, lattice, capture, solids, pieces, fraction, coords, component):
-    """Report the fill of a joined body under its drawn pieces.
+def _homes(grid, solids, pieces):
+    """The place of the joined Box that holds each drawn Box, or None where some body is no Box or has no home."""
+    if any(type(shape) is not Box for shape in (*solids, *pieces)):
+        return None
+    held = _Pieces(grid, [*solids, *pieces]).held()[:len(solids), len(solids):]
+    return None if not held.any(axis=0).all() else np.argmax(held, axis=0)
 
-    One Box drawn in several gives each piece its part of the fill, and so its size on every axis. Any other
-    solid is divided among the pieces by the nearest one.
+
+def _axis_parts(grid, lattice, members, axis, line, ends, whole):
+    """Disjoint intervals in one period, with their owners and fraction of the solid on this axis."""
+    periodic = "xyz"[axis] in getattr(grid, "periodic_axes", "")
+    spans = []
+    for n, piece in enumerate(members):
+        low, high = span(piece, axis)
+        if periodic:
+            period = float(grid.domain[axis])
+            width = min(high - low, period)
+            low = low % period
+            high = low + width
+            if high > period:
+                spans.append((n, 0., high - period))
+                high = period
+        spans.append((n, low, high))
+    cuts = sorted({v for _, low, high in spans for v in (low, high)})
+    for left, right in zip(cuts, cuts[1:]):
+        owners = {n for n, low, high in spans if low <= left and right <= high}
+        if owners:
+            length = _overlap(grid, lattice, axis, line, ends, left, right)
+            yield owners, np.divide(length, whole, out=np.zeros_like(length), where=whole > 0)
+
+
+def _capture_pieces(grid, lattice, capture, solids, pieces, fraction, owner, coords, component):
+    """Report the fill of joined bodies under their drawn pieces, so that the parts add up to the whole.
+
+    A Box drawn in several gives each piece its part of the fill, an overlap in equal parts to all that share it,
+    and each piece its own size on every axis. Any other solid is divided among the pieces by the nearest one.
     """
+    from rfx.model.realization_integrals import _separate_box
     if is_tracer(fraction):
         return
-    if len(solids) != 1 or any(type(shape) is not Box for shape in (*solids, *pieces)):
+    homes = _homes(grid, solids, pieces)
+    if homes is None:
         capture(grid, pieces, fraction, _piece_owner(grid, pieces, coords), component)
         return
     sample = None if component == 3 else component
-    parts = np.zeros(np.shape(fraction), dtype=np.int32)
+    everywhere = np.zeros(np.shape(fraction), dtype=np.int32)
     ends = [support_ends(lattice, sample, a) for a in range(3)]
-    whole = [_overlap(grid, lattice, a, coords[a], ends[a], *span(solids[0], a)) for a in range(3)]
-    for piece in pieces:
-        share = 1.
-        for a in range(3):
-            own = _overlap(grid, lattice, a, coords[a], ends[a], *span(piece, a))
-            share = share * np.where(whole[a] > 0, own / np.where(whole[a] > 0, whole[a], 1.), 0.)
-        capture(grid, [piece], fraction * share, parts, component)
+    for n, solid in enumerate(solids):
+        members = [piece for piece, home in zip(pieces, homes) if home == n]
+        apart = len(solids) == 1 or not getattr(grid, "periodic_axes", "") and _separate_box(solid, solids)
+        whole = [_overlap(grid, lattice, a, coords[a], ends[a], *span(solid, a)) for a in range(3)]
+        shares = []
+        for piece in members:
+            share = np.where(np.asarray(owner) == n, 1., 0.)
+            for a in range(3):
+                own = _overlap(grid, lattice, a, coords[a], ends[a], *span(piece, a))
+                share = share * np.where(whole[a] > 0, own / np.where(whole[a] > 0, whole[a], 1.), 0.)
+            shares.append(share)
+        divided = shares
+        if len(members) > 1 and np.any(sum(shares) > 1.):
+            divided = [np.zeros_like(share) for share in shares]
+            parts = [_axis_parts(grid, lattice, members, a, coords[a], ends[a], whole[a]) for a in range(3)]
+            for (ix, x), (iy, y), (iz, z) in product(*parts):
+                covering = ix & iy & iz
+                if covering:
+                    part = np.where(owner == n, x * y * z / len(covering), 0.)
+                    for index in covering:
+                        divided[index] += part
+        for piece, share, volume in zip(members, shares, divided):
+            capture(grid, [piece], fraction * volume, everywhere, component, group=pieces, extents=False)
+            if apart:
+                capture(grid, [piece], fraction * share, everywhere, component, group=pieces, volume=False)
 
 
 def _piece_owner(grid, pieces, coords):

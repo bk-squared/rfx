@@ -83,13 +83,16 @@ def nonuniform_boundaries(grid, cpml_axes, pec_faces, pmc_faces, *, field_dtype=
         cpml_grid = grid
         cpml_axes_eff = padded_axes(grid, cpml_axes)
 
+    wrapped = getattr(grid, "wrapped_axes", "")
+    if any(face[0] in wrapped for face in {*(pec_faces or ()), *(pmc_faces or ())}):
+        raise ValueError(f"PEC or PMC face on an axis that wraps ({wrapped!r})")
     from rfx.boundaries.pec import resolve_wall_faces as _resolve_walls
     _pec_faces_frozen, _pmc_faces_frozen = _resolve_walls(
         SimpleNamespace(pec_faces=set(pec_faces or ()), pmc_faces=set(pmc_faces or ()),
                         shape=(grid.nx, grid.ny, grid.nz)),
-        tuple(a in grid.periodic_axes for a in "xyz"), None)
+        grid.step_periodic, None)
     from rfx.core.yee import CurlBoundary
-    curl_boundary = CurlBoundary(_pec_faces_frozen, _pmc_faces_frozen, tuple(a in grid.periodic_axes for a in "xyz"))
+    curl_boundary = CurlBoundary(_pec_faces_frozen, _pmc_faces_frozen, grid.step_periodic)
     use_pmc_faces = bool(_pmc_faces_frozen)
 
     return (use_cpml, cpml_params, cpml_state_init, cpml_grid, cpml_axes_eff,

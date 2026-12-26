@@ -104,9 +104,11 @@ def compute_mixed_s_matrix(
     correction; no Z0 anchor enters the magnitude. Off-diagonal PHASE
     still comes from the wave channel (see below).
     ``magnitude_channel="wave"`` keeps the raw power-wave magnitudes
-    (diagnostic). Into a lumped/wire port it reads the power of the port's own
-    resistor, from the voltage over its whole gap; an element beside the port
-    is not counted with it, as the flux box does.
+    (diagnostic). At a receiving lumped or wire port the wave uses the
+    whole-gap voltage. Its power equals the loss in the port's own resistor
+    only when that voltage divides equally across the edges. The
+    ``port_power`` meter sums power edge by edge. At an undriven port
+    the resistor loss is the negative of its ``accepted`` power.
 
     HONESTY NOTES (read before quoting numbers):
 

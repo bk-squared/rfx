@@ -512,6 +512,9 @@ print(np.abs(refl.s11))
   source, across the port's gap. S11 is the reflection of everything else that
   is connected to that gap, seen from the resistor. That includes the
   capacitance of the port's own cells and any element drawn on the port's edge.
+  The received wave uses the whole-gap voltage. Its power equals the loss in the port's
+  own resistor only when the voltage divides equally among the edges. The `port_power` meter
+  sums power edge by edge. At an undriven port the resistor loss is the negative of its `accepted` power.
 - **End lines at their ports, not in the CPML.** CPML terminates a guided
   line much less well than a plane wave. Let the ports terminate the line.
 - **Coax results from before the three-axis absorber** (`cpml_axes="z"`, now

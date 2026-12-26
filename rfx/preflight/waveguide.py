@@ -61,7 +61,7 @@ from rfx.errors import AccuracyWarning
 from rfx.model.graded_admission import host_cells
 from rfx.model.terminal_readback import refuse_terminal_source_preparation
 
-from rfx.model.waveguide_modes import stepped_frequency
+from rfx.model.waveguide_modes import at_temporal_limit, port_dispersion, port_light_speed
 from rfx.stepping.step_count import steps_for_periods, uniform_drive_grid, uniform_step_dt
 import math
 
@@ -139,6 +139,11 @@ def _waveguide_source_freqs(sim, entry):
         return np.asarray(resolve_shared_waveguide_port_freqs(
             sim, route="graded preflight for run()/forward()"), dtype=float)
     return np.asarray(resolve_waveguide_port_freqs(sim, entry), dtype=float)
+
+
+def _waveguide_grid(sim):
+    from rfx.boundaries.features import solve_wall_grid
+    return solve_wall_grid(sim, sim._build_realized_grid(), getattr(sim, "_conformal_run_call", None))
 
 
 def _transverse_cell_size(grid, axis_name) -> float:
@@ -232,8 +237,7 @@ def _port_transverse_spans(self, entry, grid, realized=None):
     """
     normal = entry.direction[1]
     axes = [a for a in "xyz" if a != normal]
-    conformal = (self._boundary_spec.conformal_faces()
-                 if self._boundary_spec is not None else set())
+    wall_ends = getattr(grid, "conformal_wall_ends", {})
     closed = set()
     if self._boundary_spec is not None:
         closed = (self._boundary_spec.pec_faces()
@@ -260,17 +264,14 @@ def _port_transverse_spans(self, entry, grid, realized=None):
             "cut": 0.0,
         }
         try:
-            slc, aperture = self._range_to_slice(
-                value_range, self._domain[axis_idx], float(host_cells(grid, "x")[0]), n_axis,
-                grid.axis_pads[axis_idx], getattr(grid, f"pad_{'xyz'[axis_idx]}_hi"),
-            )
+            slc, aperture = self._waveguide_axis_slice(entry, grid, axis_name)
         except ValueError as exc:
             rec["error"] = str(exc)
             out[axis_name] = rec
             continue
         rec["aperture"] = float(aperture)
         interior = n_axis - 1 - grid.face_pads[2 * axis_idx] - grid.face_pads[2 * axis_idx + 1]
-        cut = max(0.0, interior * d_axis - float(self._domain[axis_idx])) if f"{axis_name}_hi" in conformal else 0.0
+        cut = max(0.0, interior * d_axis - wall_ends.get(axis_name, interior * d_axis))
         reaches_wall = slc[1] - 1 >= n_axis - 1 - grid.face_pads[2 * axis_idx + 1]
         rec["rasterized"] = float((slc[1] - slc[0] - 1) * d_axis) - (cut if reaches_wall else 0.0)
         rec["cut"] = cut
@@ -400,13 +401,14 @@ def resolve_preflight_port_configs(sim, grid, cfgs, *, eps_override=None, sigma_
                     values.append(float(array.flat[0]))
                 media.append(PortMedium(*values))
             return media
+        weights = None if getattr(sim, "_conformal_run_call", None) is False else default_conformal_weights(sim, grid)
         return resolve_waveguide_section_medium(cfgs, grid, materials, dict(
-            debye=debye, lorentz=lorentz, pec_mask=pec, pec_edge_masks=edges, conformal_weights=default_conformal_weights(sim, grid)), ())
+            debye=debye, lorentz=lorentz, pec_mask=pec, pec_edge_masks=edges, conformal_weights=weights), ())
 
 
 def _preflight_entry_config(sim, entry, *, grid=None):
     import warnings
-    grid = sim._build_realized_grid() if grid is None else grid
+    grid = _waveguide_grid(sim) if grid is None else grid
     freqs = resolve_waveguide_port_freqs(sim, entry)
     refuse_terminal_source_preparation(sim, 'waveguide preflight source preparation')
     with warnings.catch_warnings():
@@ -430,10 +432,7 @@ def _preflight_aperture_slices(sim, entry, grid):
             from rfx.runners.nonuniform import _range_to_slice_nu
             slc, span = _range_to_slice_nu(grid, axis, value_range)
         else:
-            i = "xyz".index(axis)
-            slc, span = sim._range_to_slice(
-                value_range, sim._domain[i], grid.dx, grid.shape[i],
-                grid.axis_pads[i], getattr(grid, f"pad_{axis}_hi"))
+            slc, span = sim._waveguide_axis_slice(entry, grid, axis)
         slices[axis] = (slc[0], slc[1] - 1)
         spans[axis] = span
     return slices, spans
@@ -454,7 +453,7 @@ def _preflight_section_medium(sim, entry):
     if not sim._geometry and not any(
             v is not None for v in getattr(sim, "_waveguide_call_overrides", ())):
         return PortMedium()
-    grid = sim._build_realized_grid()
+    grid = _waveguide_grid(sim)
     normal = entry.direction[1]
     index = host_index(grid, normal, entry.x_position)
     sign = 1 if entry.direction.startswith("+") else -1
@@ -758,7 +757,7 @@ def _check_waveguide_port_aperture_snap(self, grid, realized) -> None:
                     verdict = None
             note = (
                 ""
-                if rec["explicit"] else
+                if rec["explicit"] or rec["aperture"] == rasterized else
                 " This axis has no explicit range: the None-range "
                 "branch of _range_to_slice reports the declared domain "
                 "rather than the rasterized span its own explicit "
@@ -799,7 +798,7 @@ def _check_waveguide_port_aperture_snap(self, grid, realized) -> None:
 
 
 def _emit_waveguide_port_cutoff_findings(
-    self, entry, a_ap, b_ap, a_gd, b_gd, guide_label,
+    self, entry, a_ap, b_ap, a_gd, b_gd, guide_label, *, grid=None,
 ) -> None:
     """The three cutoff findings for one waveguide port.
 
@@ -820,12 +819,13 @@ def _emit_waveguide_port_cutoff_findings(
     import warnings as _w
     from dataclasses import replace
 
-    from rfx.model.waveguide_modes import port_light_speed, solve_rectangular_modes
+    from rfx.model.waveguide_modes import solve_rectangular_modes
     refuse_terminal_source_preparation(self, 'waveguide preflight source preparation')
     m0, n0 = entry.mode
     mode_type = entry.mode_type
     try:
-        grid = self._build_realized_grid()
+        if grid is None:
+            grid = _waveguide_grid(self)
         if entry.n_modes > 1:
             _, spans = _preflight_aperture_slices(self, entry, grid)
             a_span, b_span = (spans[axis] for axis in _WAVEGUIDE_UV_AXES[entry.direction[1]])
@@ -911,16 +911,14 @@ def _emit_waveguide_port_cutoff_findings(
         ),
         default=None,
     )
-    if fc_next is None:
-        return
-
-    if entry.freqs is not None:
-        f_check = float(np.max(np.asarray(entry.freqs)))
-    else:
-        f_check = self._freq_max
-
-    threshold = 0.90 * fc_next
-    if f_check > threshold:
+    f_check = float(f_arr.max())
+    dt = grid.dt if self._uses_nonuniform_mesh else uniform_step_dt(grid, self._stencil_order)
+    if not is_tracer(dt) and at_temporal_limit(f_check, float(dt)):
+        message = (f"Waveguide port '{entry.name}': max measurement frequency "
+                   f"{f_check / 1e9:.6g} GHz reaches or exceeds the temporal Nyquist limit "
+                   f"{.5 / float(dt) / 1e9:.6g} GHz. Only 0 < f dt < 0.5 can carry a power wave.")
+    elif fc_next is not None and f_check > 0.90 * fc_next:
+        threshold = 0.90 * fc_next
         mn_next = min(
             ((m, n) for m in range(0, 4) for n in range(0, 4)
              if not (m == 0 and n == 0) and not (m == m0 and n == n0)
@@ -929,25 +927,23 @@ def _emit_waveguide_port_cutoff_findings(
         )
         next_label = (f"TE{mn_next[0]}{mn_next[1]}"
                       if mn_next[0] is not None else "next")
-        _w.warn(
-            PreflightWarning(
-                f"Waveguide port '{entry.name}': max measurement frequency "
-                f"{f_check / 1e9:.3f} GHz exceeds 0.90 × fc_next="
-                f"{threshold / 1e9:.3f} GHz on the REALIZED guide "
-                f"({guide_label}) "
-                f"(fc_{mode_type}{m0}{n0}={fc_excited_gd / 1e9:.3f} GHz, "
-                f"fc_{next_label}={fc_next / 1e9:.3f} GHz). "
-                f"{'The port drives its lowest-cutoff mode. ' if entry.n_modes > 1 else ''}"
-                f"Evanescent {next_label} contamination may exceed 1 % and "
-                f"registers as |S11| < 1 in a lossless structure. "
-                f"Restrict measurement freqs below {threshold / 1e9:.3f} GHz "
-                f"or increase port-to-obstacle distance.",
-                **finding_subjects(self, objects=(entry,)),
-                code="port_evanescent",
-                source="_check_waveguide_port_evanescent",
-            ),
-            stacklevel=4,
-        )
+        message = (
+            f"Waveguide port '{entry.name}': max measurement frequency "
+            f"{f_check / 1e9:.3f} GHz exceeds 0.90 × fc_next="
+            f"{threshold / 1e9:.3f} GHz on the REALIZED guide "
+            f"({guide_label}) "
+            f"(fc_{mode_type}{m0}{n0}={fc_excited_gd / 1e9:.3f} GHz, "
+            f"fc_{next_label}={fc_next / 1e9:.3f} GHz). "
+            f"{'The port drives its lowest-cutoff mode. ' if entry.n_modes > 1 else ''}"
+            f"Evanescent {next_label} contamination may exceed 1 % and "
+            f"registers as |S11| < 1 in a lossless structure. "
+            f"Restrict measurement freqs below {threshold / 1e9:.3f} GHz "
+            f"or increase port-to-obstacle distance.")
+    else:
+        return
+    _w.warn(PreflightWarning(message, **finding_subjects(self, objects=(entry,)),
+                             code="port_evanescent", source="_check_waveguide_port_evanescent"),
+            stacklevel=4)
 
 def _check_waveguide_port_evanescent_declared_geometry(self) -> None:
     """Builder cutoff and a next-mode margin from the declared guide.
@@ -1026,7 +1022,7 @@ def _check_waveguide_port_evanescent(self) -> None:
         self._check_waveguide_port_evanescent_declared_geometry()
         return
 
-    grid = self._build_grid()
+    grid = _waveguide_grid(self)
     realized = self._port_realized_edges(grid)
     self._check_waveguide_port_aperture_snap(grid, realized)
 
@@ -1052,7 +1048,7 @@ def _check_waveguide_port_evanescent(self) -> None:
             )
         )
         self._emit_waveguide_port_cutoff_findings(
-            entry, a_ap, b_ap, a_gd, b_gd, guide_label)
+            entry, a_ap, b_ap, a_gd, b_gd, guide_label, grid=grid)
 
 
 def _validate_cfg_waveguide_reference_plane(
@@ -1225,7 +1221,7 @@ def _waveguide_setup_planes(self, _w, freqs, num_periods, n_steps):
            for a in ("_dx_profile", "_dy_profile", "_dz_profile")):
         return None
     try:
-        grid = self._build_nonuniform_grid() if nonuniform else self._build_grid()
+        grid = _waveguide_grid(self)
         if traced_skip(grid.dt, "_waveguide_setup_planes"):
             return None
         drive_grid = uniform_drive_grid(grid, self._stencil_order)
@@ -1278,8 +1274,8 @@ def _waveguide_far_geometry(self, grid, cfgs):
     distance twice, in two places, is how the two would drift apart.
 
     Returns ``(findings, skipped)`` where each finding is
-    ``(label, direction, axis, side, x_p, pad_m, far_path, f_c, speed)`` in input
-    units (metres, hertz) and ``skipped`` names the ports whose launch
+    ``(label, direction, axis, side, x_p, pad_m, far_path, cfg)`` with lengths
+    in metres and ``skipped`` names the ports whose launch
     direction could not be read.
     """
     axis_map = {"x": 0, "y": 1, "z": 2}
@@ -1301,10 +1297,8 @@ def _waveguide_far_geometry(self, grid, cfgs):
         else:
             side, pad_m = "lo", _axis_pad_thickness_m(grid, ax_i, "lo")
             far_path = x_p + pad_m
-        from rfx.model.waveguide_modes import port_light_speed
-        f_c = float(cfg.f_cutoff)
         findings.append((label, direction, axis, side, x_p, pad_m,
-                         far_path, f_c, port_light_speed(cfg)))
+                         far_path, cfg))
     return findings, skipped
 
 def _validate_cfg_layout_from_band_low_edge(
@@ -1361,7 +1355,8 @@ def _validate_cfg_layout_from_band_low_edge(
         return
     note = _waveguide_skipped_note(skipped)
 
-    for (label, direction, _axis, _side, _x_p, pad_m, far_path, f_c, speed) in findings:
+    for (label, direction, _axis, _side, _x_p, pad_m, far_path, cfg) in findings:
+        f_c, speed = float(cfg.f_cutoff), port_light_speed(cfg)
         if f_c <= 0.0 or f_min <= f_c:
             continue
         ratio = f_min / f_c
@@ -1444,15 +1439,29 @@ def _validate_cfg_record_vs_far_boundary(
         return
     note = _waveguide_skipped_note(skipped)
 
-    for (label, direction, axis, side, x_p, pad_m, far_path, f_c, speed) in findings:
+    for (label, direction, axis, side, x_p, pad_m, far_path, cfg) in findings:
+        f_c = float(cfg.f_cutoff)
         geom = (
             f"far_path = {far_path * 1e3:.4g} mm (port plane "
             f"{x_p * 1e3:.4g} mm to the {axis}-{side} outer wall on a "
             f"{float(self._domain[axis_map[axis]]) * 1e3:.4g} mm domain, "
             f"absorber pad {pad_m * 1e3:.4g} mm included)"
         )
-        stepped = float(stepped_frequency(f_min, dt, xp=np))
-        if f_c > 0.0 and stepped <= f_c:
+        dispersion = port_dispersion(cfg, [f_min], host=True)
+        if dispersion.at_mesh_limit[0]:
+            limit = ("temporal Nyquist limit" if at_temporal_limit(f_min, cfg.dt)
+                     else "mesh propagation limit")
+            _w.warn(PreflightWarning(
+                f"{label} ({direction}): the lowest measured frequency "
+                f"f_min = {f_min / 1e9:.5g} GHz reaches or exceeds the {limit}. "
+                "No wave travels at this frequency and NO T/tau_far ratio is reported. "
+                "Reduce the cell width along the guide or lower the measured frequency.",
+                code="record_far_boundary_band_above_mesh_limit",
+                loc=label,
+                source="_validate_cfg_record_vs_far_boundary",
+            ), stacklevel=3)
+            continue
+        if not dispersion.travels[0]:
             _w.warn(PreflightWarning(
                 f"{label} ({direction}): the lowest measured frequency "
                 f"f_min = {f_min / 1e9:.5g} GHz is at or below this port's "
@@ -1469,7 +1478,7 @@ def _validate_cfg_record_vs_far_boundary(
                 source="_validate_cfg_record_vs_far_boundary",
             ), stacklevel=3)
             continue
-        v_g = speed * math.sqrt(max(0.0, 1.0 - (f_c / stepped) ** 2)) if f_c > 0 else speed
+        v_g = float(dispersion.group_velocity[0])
         if v_g <= 0.0 or far_path <= 0.0:
             continue
         tau_far = 2.0 * far_path / v_g

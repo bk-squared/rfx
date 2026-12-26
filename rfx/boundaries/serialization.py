@@ -85,6 +85,18 @@ def predict_legacy_spec(boundary, pec_faces, periodic_axes):
     return BoundarySpec(x=axes["x"], y=axes["y"], z=axes["z"])
 
 
+def declared_side_faces(sim) -> dict:
+    """The design entry that tells absorbing faces declared one by one from ``boundary="cpml"``.
+
+    An open plane wave solves its side faces periodic only where none is declared. The two
+    declarations give one face spec, so the document names the first; it is empty otherwise.
+    """
+    open_tfsf = sim._tfsf is not None and not sim._tfsf.closed_box
+    ambiguous = (open_tfsf and sim._boundary_spec is not scalar_spec(sim) and sim._boundary == "cpml"
+                 and predict_legacy_spec("cpml", (), "") == sim._boundary_spec)
+    return {"faces_declared": True} if ambiguous else {}
+
+
 def design_constructor_boundary(spec, scalar, pec_faces, *, keeps_shorthand):
     """Preserve absorber shorthand for Floquet and open TF/SF design documents.
 

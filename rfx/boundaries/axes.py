@@ -18,19 +18,21 @@ def resolve_cpml_axes(grid, cpml_axes: str | None = None) -> str:
     Uniform grids retain their declaration. NonUniformGrid represents it with
     per-face pads, so only axes with an allocated absorbing face are active.
     Legacy grid-like objects without per-face pads expose a whole-axis budget.
-    Apply the grid's own periodic/2-D filtering to explicit values too.
+    Apply the grid's own periodic/2-D filtering to explicit values too: an axis
+    the step wraps over its pads has no absorber either.
     """
     grid_axes = getattr(grid, "cpml_axes", None)
+    wrapped = getattr(grid, "wrapped_axes", "")
     if grid_axes is None:
         def pad(axis, side):
             value = getattr(grid, f"pad_{axis}_{side}", None)
             return grid.cpml_layers if value is None else value
 
         grid_axes = "".join(
-            axis for axis in "xyz" if pad(axis, "lo") + pad(axis, "hi") > 0)
+            axis for axis in "xyz" if axis not in wrapped and pad(axis, "lo") + pad(axis, "hi") > 0)
     if cpml_axes is None:
         return grid_axes
-    ignored = set(getattr(grid, "periodic_axes", ""))
+    ignored = set(getattr(grid, "periodic_axes", "")) | set(wrapped)
     if getattr(grid, "is_2d", False):
         ignored.add("z")
     requested = set(cpml_axes) - ignored

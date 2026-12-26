@@ -45,6 +45,17 @@ def declared_index(name):
     return 1., 1.
 
 
+def mesh_group_factor(cfg):
+    """Slowest d omega / d beta of the port's bins over the light speed of its section, by a complex step on beta."""
+    light = 299792458. / np.sqrt(float(cfg.medium.eps_r) * float(cfg.medium.mu_r))
+    freqs, cutoff = np.asarray(cfg.freqs, np.float64), float(cfg.f_cutoff)
+    dt, dx, step = float(cfg.dt), float(cfg.dx), 1e-20
+    freqs = freqs[np.sin(np.pi * freqs * dt) / (np.pi * dt) > cutoff] + 1j * step
+    stepped = np.sin(np.pi * freqs * dt) / (light * dt / 2)
+    beta = 2 / dx * np.arcsin(dx / 2 * np.sqrt(stepped**2 - (2 * np.pi * cutoff / light)**2))
+    return min([1., *(2 * np.pi * step / beta.imag / light)])
+
+
 @pytest.mark.parametrize('name,path,direction', [
     pytest.param(name, path, direction or 'b', id=f'{name}-{path}-{direction or "fields"}')
     for name in BUILDERS for path in PATHS for direction in directions(name)
@@ -81,12 +92,7 @@ def test_census_equal_values_and_conservative_requirement(name, path, direction,
             cells = cells[:-1]
         lo, hi = getattr(grid, f'pad_{axis}_lo'), getattr(grid, f'pad_{axis}_hi')
         lengths.append(np.sum(cells[lo:len(cells)-hi], dtype=np.float64))
-    group = 1.
-    for cfg in (result.waveguide_ports or {}).values():
-        read = np.asarray(cfg.freqs, np.float64)
-        propagating = read[read > float(cfg.f_cutoff)]
-        if propagating.size:
-            group = min(group, float(np.sqrt(1 - (float(cfg.f_cutoff) / min(propagating))**2)))
+    group = min([1., *map(mesh_group_factor, (result.waveguide_ports or {}).values())])
     required = 2.05 * 2 * np.linalg.norm(lengths) * expected / (299792458. * group)
     got = 2.05 * float(bounds[0]['tau_max'])
     if name == 'M-drude':

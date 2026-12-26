@@ -500,3 +500,14 @@ def test_a_flux_magnitude_needs_an_incident_wave(xp):
     assert np.isnan(s[1])
     if xp is jnp:
         assert float(jax.grad(lambda t: read(t)[0].imag)(1.)) == pytest.approx(.5, rel=1e-6)
+
+
+def test_rescaling_a_drive_preserves_the_through_solution_near_rank_loss():
+    a = np.array([[1., 1.], [.25, .25 + 4.5 * 2.**-23]], np.complex64)
+    compiled = jax.jit(lambda waves: _drives(waves, waves[::-1])[0])
+    for factor in (1., .75):
+        waves = a * np.array([1., factor], np.float32)
+        s, cond = _drives(waves, waves[::-1])
+        for solution in (s, compiled(waves)):
+            np.testing.assert_allclose(solution[..., 0], [[0, 1], [1, 0]], atol=1e-6)
+        assert cond[0] == pytest.approx(3.96129e6, rel=1e-4)

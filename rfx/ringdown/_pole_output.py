@@ -82,7 +82,9 @@ class RingdownForwardResult:
     it is read, from a CONCRETE result (the float64 completion, W0, W1, WE and
     the rest, as ``run()``'s, plus ``traced``: the traced value against the
     float64 one). It is ``None`` while the arrays are traced, like
-    ``ForwardResult.settling_db``, and it never warns.
+    ``ForwardResult.settling_db``. The first concrete read emits an
+    :class:`rfx.errors.AccuracyWarning` if a completed value fails a judged
+    witness. Subsequent reads return the cached report.
 
     ``poles`` and ``poles_long`` are read-only working-complex arrays, with
     int32 ``pole_mask`` and ``pole_mask_long`` (0 padding, 1 completed,
@@ -223,8 +225,11 @@ class RingdownForwardResult:
                 f"(its port channels have shape {tuple(np.shape(self._channels))}, "
                 "one record is (n_steps, channels)), as jax.vmap returns it. Take "
                 "one element first: jax.tree_util.tree_map(lambda a: a[i], result).")
-        self._report = self._ctx.report(self)
-        return self._report
+        report = self._ctx.report(self)
+        field = "probe_spectra" if self.s_params is None else "s_params"
+        report._warn_failed_witnesses("ForwardResult", field)
+        self._report = report
+        return report
 
     def __repr__(self):
         return (f"RingdownForwardResult(s_params={self.s_params!r}, "

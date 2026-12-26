@@ -32,24 +32,27 @@ def drive_columns(eps, sigma, keep, cells, owned, samples, volumes, dt, *, cb=No
     ``sheet`` holds, per source, whether an impedance sheet steps the edge
     and the sheet's own coefficient there.
     A None volume denotes an already resolved field increment.
+    Stamped ports use the same SI value and scaled derivative as port_drive_waveform.
     """
     import jax.numpy as jnp
+    from rfx.core.yee import e_update_coeffs
 
     columns = []
     for n, ((axis, cell), volume) in enumerate(zip(cells, volumes)):
         if volume is None:
             column = jnp.where(owned[n], samples[:, n], 0.)
         else:
+            port = isinstance(volume, tuple) and len(volume) == 4
             if cb is None:
-                e, s = eps[axis][cell], sigma[axis][cell]
                 pole = volume[1] if isinstance(volume, tuple) else 0.
-                coefficient = current_source_cb(jnp.where(owned[n], e, 1.),
-                    jnp.where(owned[n], s + pole, 0.), dt)
+                e = jnp.where(owned[n], eps[axis][cell], 1.)
+                s = jnp.where(owned[n], sigma[axis][cell] + pole, 0.)
+                coefficient = e_update_coeffs(e, s, dt)[1] if port else current_source_cb(e, s, dt)
             else:
                 coefficient = cb[n]
             if sheet is not None:
                 coefficient = jnp.where(sheet[0][n], sheet[1][n], coefficient)
-            if isinstance(volume, tuple) and len(volume) == 4:
+            if port:
                 scale = jnp.where(owned[n], coefficient * volume[2] * volume[3], 0.)
                 column = scale * samples[:, n]
             else:
@@ -239,6 +242,8 @@ def current_source_volume(grid, position_ijk, component):
         if _a == p_axis:
             _w = (jnp.asarray(_profiles[_a])[_idx[_a]] if grid_traced
                   else float(np.asarray(_profiles[_a])[_idx[_a]]))
+        elif _idx[_a] == 0 and "xyz"[_a] in getattr(grid, "wrapped_axes", ""):
+            _w = 0.5 * (_profiles[_a][-1] + _profiles[_a][0])
         elif grid_traced:
             _w = e_node_dual_spacing_at(jnp.asarray(_profiles[_a]), _idx[_a])
         else:
@@ -285,7 +290,7 @@ def make_current_source(grid: NonUniformGrid, position_ijk: Sequence[int], compo
         current_source_samples(grid, waveform_fn, n_steps, dtype=dtype), amplitude_kind,
         native="cb_over_dv", volume=dV,
         coefficient=lambda: e_update_coefficient_at(
-            materials, (i, j, k), component, grid.dt, periodic=tuple(a in grid.periodic_axes for a in "xyz"), host=True, grid=grid))
+            materials, (i, j, k), component, grid.dt, periodic=grid.step_periodic, host=True, grid=grid))
 
     waveform_out = waveform if any_traced or is_tracer(waveform) else np.array(waveform)
     if amplitude_kind == "field":

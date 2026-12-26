@@ -50,10 +50,15 @@ def _oracle():
 
 
 def _assert_oracle(z):
+    """``z`` on cells of 0.5 mm and 0.25 mm. The port's current is the one through the wire, without the displacement
+    current of the cell around it. The resistance is then 0.8, 1.5 and 2.0 % high at 0.5 mm and 0.24, 0.44 and 0.40 %
+    high at 0.25 mm: the error falls with the square of the cell."""
     expected = _oracle()
-    np.testing.assert_array_less(np.abs(z-expected)/np.abs(expected), .01)
-    radiation = ETA0*(2*np.pi*FREQS/C0)*HEIGHT/4
-    np.testing.assert_array_less(np.abs(z.real/radiation-1), .01)
+    error = np.abs(z-expected)/np.abs(expected)
+    resistance = np.abs(z.real/(ETA0*(2*np.pi*FREQS/C0)*HEIGHT/4)-1)
+    assert np.all(error < [[.01], [.0025]]), error
+    assert np.all(resistance < [[.0225], [.006]]), resistance
+    assert np.all(resistance[1] < resistance[0]/3+1e-4), resistance
     assert abs(z[1, 1].imag-z[0, 1].imag) <= 1.0
 
 

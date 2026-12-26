@@ -481,11 +481,9 @@ def _declared_drives(sim, n_steps, grid, have_configs, drives, refuse, tfsf_angl
             refuse("TF/SF source", "unavailable", "cannot judge: TF/SF needs the grid it is built on")
         else:
             from rfx.measurement.settling import tfsf_source_drive
-            from rfx.sources.tfsf import tfsf_from_declaration
-            cfg, _ = tfsf_from_declaration(tf, grid, sim._freq_max, line_steps=n_steps, dtype=resolve_coefficient_dtype(sim._precision))
-            if tfsf_angle_deg is not None:
-                from rfx.sources.tfsf_2d import with_angle
-                cfg = with_angle(cfg, tfsf_angle_deg)
+            from rfx.sources.tfsf import _realize_tfsf
+            cfg, _ = _realize_tfsf(tf, grid, sim._freq_max, line_steps=n_steps,
+                                   angle_override=tfsf_angle_deg, dtype=resolve_coefficient_dtype(sim._precision))
             drives.append(("TF/SF source", *tfsf_source_drive(cfg, grid)))
     for index, port in enumerate(groups["_coaxial_ports"]):
         from .coax_port import declared_drive

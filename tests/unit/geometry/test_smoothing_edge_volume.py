@@ -1,4 +1,5 @@
 """Dielectric smoothing reads the volume an edge stands for, not the way the body was drawn."""
+import itertools
 import math
 
 import jax
@@ -6,7 +7,7 @@ import jax.numpy as jnp
 import numpy as np
 import pytest
 
-from rfx import Box, Cylinder, Simulation
+from rfx import Box, Cylinder, Simulation, Sphere
 from rfx.geometry.node_tensor import compute_node_tensor_eps
 from rfx.geometry.rasterize_grid import coords_from_uniform_grid
 from rfx.geometry.smoothing import compute_smoothed_eps, compute_smoothed_eps_nonuniform
@@ -36,6 +37,11 @@ def assert_same(actual, expected, ulp=9):
     for a, b in zip(actual, expected):
         b = np.asarray(b)
         np.testing.assert_allclose(np.asarray(a), b, rtol=0, atol=ulp*np.spacing(np.abs(b).max()))
+
+
+def cells(low, high):
+    """A box between two corners in cells of a uniform mesh."""
+    return Box(scaled(low), scaled(high))
 
 
 def moved(values, axis, value):
@@ -108,6 +114,152 @@ def test_cut_moved_around_a_period(cut):
     whole = smoothed(grid, [(Box(scaled(low), scaled(high)), 7.)], False)
     pieces = [(box(0, cut, 5.9, start=low, stop=high), 7.), (box(0, 5.9, cut+10, start=low, stop=high), 7.)]
     assert_same(smoothed(grid, pieces, False), whole)
+
+
+@SMOOTHERS
+@pytest.mark.parametrize("periodic", ["x", "y"])
+def test_periodic_axis_beside_graded_cells(periodic, full):
+    """Away from the seam a periodic axis changes nothing, and a drawing may leave the period on both sides."""
+    dz = H*np.array([1., 1., .75, 1.25, 1.25, .75, 1., 1.])
+
+    def grid(axes):
+        return make_nonuniform_grid((8*H, 8*H), dz, H, cpml_layers=0, cpml_axes="", periodic_axes=axes,
+                                    domain=(8*H,)*3)
+    a = "xy".index(periodic)
+
+    def media(low, high):
+        start, stop = moved((1., 1., 1.), a, low), moved((4.25, 7., 4.25), a, high)
+        return [(cells(start, stop), 7.), (cells(moved(start, 2, 4.25), moved(stop, 2, 7.)), 3.)]
+    inner = tuple(slice(1, 7) if axis == a else slice(None) for axis in range(3))
+    for ends in ((1., 4.25), (-9., 17.)):
+        for values, plain in zip(*(smoothed(grid(axes), media(*ends), full) for axes in (periodic, ""))):
+            np.testing.assert_allclose(values[inner], plain[inner], rtol=1e-6)
+
+
+@pytest.mark.parametrize("media,value", [((3., 7.), 3.25), ((7., math.nextafter(7., 8.)), 5.5)])
+def test_two_media_moved_by_whole_periods(media, value):
+    """The upper medium fills a quarter of the cell across the seam, and the free space beside them half of it."""
+    grid = uniform(8, periodic_axes="x")
+    for periods in range(-4, 5):
+        x = 8.*periods
+        drawing = [(cells((x-3, 1, 1), (x+.25, 6.25, 7)), media[0]), (cells((x+.25, 1, 1), (x+3, 6.25, 7)), media[1])]
+        np.testing.assert_allclose(smoothed(grid, drawing, False, background=1.)[2][0, 6, 4], value, rtol=1e-6)
+
+
+def test_order_of_three_touching_media_changes_nothing_at_a_shared_face():
+    """The edge stands for half of the first body, and a quarter of the second and of free space each."""
+    drawing = [(cells((1, 1, 1), (4.25, 4.125, 6.25)), 7.), (cells((4.25, 1, 1), (7, 4.125, 6.25)), 3.),
+               (cells((1, 4.125, 1), (4.25, 7, 6.25)), 4.)]
+    for order in itertools.permutations(drawing):
+        edge = smoothed(uniform(8), list(order), False, background=1.)[1][4, 2, 6]
+        np.testing.assert_allclose(edge, .75*(.75*7 + .25*3) + .25, rtol=1e-6)
+
+
+@pytest.mark.parametrize("dtype", [np.float32, np.float64])
+def test_narrow_gap_between_two_bodies_is_no_contact(dtype):
+    """The vacuum gap acts in series even when the returned coefficient rounds to bulk glass."""
+    with jax.enable_x64(dtype == np.float64):
+        for gap in (2.**-16, 2.**-40, 0.):
+            halves = [(cells((-1, -1, -1), (9, 9, 4)), 100.), (cells((-1, -1, 4+gap), (9, 9, 9)), 100.)]
+            edge = compute_smoothed_eps(uniform(8), halves, dtype=dtype)[2][4, 4, 4]
+            expected = dtype(1/(gap + (1-gap)/100))
+            np.testing.assert_allclose(edge, expected, rtol=0, atol=9*np.spacing(expected))
+
+
+@SMOOTHERS
+@pytest.mark.parametrize("low,high", [(2.35, 3.25), (2.5, 3.2), (2.4, 5.), (1., 3.1), (2.5, 2.8)])
+def test_slab_with_a_face_on_each_side_of_an_unequal_cell(low, high, full):
+    """The node at 2.75 stands for 2.375 to 3.375; the nearer face need not be the one that cuts this cell."""
+    dz = H*np.array([1., 1., .75, 1.25, 1.25, .75, 1., 1.])
+    grid = make_nonuniform_grid((8*H, 8*H), dz, H, cpml_layers=0, cpml_axes="")
+    share = min(high, 3.375) - max(low, 2.375)
+    for component in (0, 1):
+        edge = smoothed(grid, [(cells((-1, -1, low), (9, 9, high)), 9.)], full, background=1.)[component][3, 3, 3]
+        np.testing.assert_allclose(edge, 1 + 8*share, rtol=1e-6)
+
+
+def test_slope_of_a_cell_width_where_the_widths_are_equal():
+    """The lower half of the cell grows by half of the change, of which the slab gains nothing."""
+    def edge(change):
+        dz = H*jnp.stack([1., 1., 1.+change, 1.-change])
+        grid = make_nonuniform_grid((4*H, 4*H), dz, H, cpml_layers=0, cpml_axes="")
+        slab = [(cells((-1, -1, -1), (9, 9, 2.125)), 9.)]
+        return compute_smoothed_eps_nonuniform(grid, slab, nominal_h_max=1.2*H, dtype=jnp.float32)[0][2, 2, 2]
+    value, slope = jax.jvp(edge, (jnp.float32(0.),), (jnp.float32(1.),))
+    step = .01
+    np.testing.assert_allclose(value, 6., rtol=1e-6)
+    np.testing.assert_allclose(slope, -2.5, rtol=1e-5)
+    np.testing.assert_allclose((edge(jnp.float32(step)) - edge(jnp.float32(-step)))/(2*step), slope, rtol=1e-3)
+
+
+def cut_by_a_plane(centre, radius, face, inner, below, component, index):
+    """One edge at a sphere above a flat face, by midpoint quadrature over the cell beside the tangent plane."""
+    steps = (np.arange(40) + .5)/40 - .5
+    offsets = np.stack(np.meshgrid(steps, steps, steps, indexing="ij"), -1).reshape(-1, 3)
+    place = np.array(index, dtype=float)
+    place[component] += .5
+    away = place - centre
+    distance = np.linalg.norm(away)
+    normal = away/distance
+    fill = np.clip(.5 - (distance - radius), 0., 1.)
+    outside = offsets[offsets @ normal > radius - distance]
+    low = place[2] + outside[:, 2] < face
+    if not 0 < fill < 1 or low.all() or not low.any():
+        return None
+    share = low.mean()
+    if component == 2:
+        across = share/below + (1-share)
+        along = share/(fill*inner + (1-fill)*below) + (1-share)/(fill*inner + (1-fill))
+    else:
+        mean = share*below + (1-share)
+        across, along = 1/mean, 1/(fill*inner + (1-fill)*mean)
+    square = normal[component]**2
+    return 1/(square*(fill/inner + (1-fill)*across) + (1-square)*along)
+
+
+@pytest.mark.parametrize("centre,radius,face", [((4.31, 4.57, 4.22), 2.13, 3.4), ((4.8, 4.1, 4.6), 1.71, 4.95)])
+def test_flat_face_beside_a_sphere_counts_by_volume(centre, radius, face):
+    drawing = [(cells((-1, -1, -1), (10, 10, face)), 9.), (Sphere(scaled(centre), radius*H), 3.)]
+    edges = np.stack([np.asarray(a, dtype=float) for a in smoothed(uniform(9), drawing, False, background=1.)])
+    compared = 0
+    for component, *index in np.ndindex(3, 9, 9, 9):
+        expected = cut_by_a_plane(centre, radius, face, 3., 9., component, index)
+        if expected is not None:
+            compared += 1
+            np.testing.assert_allclose(edges[component][tuple(index)], expected, rtol=0, atol=.03)
+    assert compared > 20
+
+
+def test_flat_face_moved_past_a_sphere_makes_no_jump():
+    def edge(face):
+        drawing = [(cells((-1, -1, -1), (9, 9, face)), 9.), (Sphere(scaled((2, 4.5, 3)), 2*H), 3.)]
+        return float(smoothed(uniform(8), drawing, False, background=1.)[1][4, 4, 3])
+    np.testing.assert_allclose([edge(3-1e-4), edge(3.), edge(3+1e-4)], 4., rtol=0, atol=1e-3)
+
+
+def test_traced_face_between_two_others_counts():
+    """Between the edge's own body and the next face, a moving one holds an eighth of the cell."""
+    def edge(move, *more):
+        slabs = [(cells((0, 0, 3.625+move), (8, 8, 3.875)), 9.), (cells((0, 0, 4.125), (8, 8, 4.375)), 9.)]
+        slabs += [(cells((0, 0, low), (8, 8, low+.03125)), 9.) for low in more]
+        own = [(cells((0, 0, 0), (4.25, 8, 8)), 3.)]
+        return smoothed(uniform(8), slabs + own, False, background=1.)[1][4, 4, 4]
+    np.testing.assert_allclose(edge(0.), 3.5, rtol=1e-6)
+    value, slope = jax.jit(lambda move: jax.jvp(edge, (move,), (1.,)))(jnp.float32(0.))
+    np.testing.assert_allclose([value, slope], [3.5, -2.], rtol=1e-5)
+    with pytest.raises(Exception, match="6 flat faces of bodies with traced coordinates"):
+        jax.block_until_ready(jax.jit(lambda move: edge(move, 3.9375))(jnp.float32(0.)))
+        jax.effects_barrier()
+
+
+def test_two_media_that_touch_have_their_own_slopes():
+    """At equal values too, each medium counts by the part of the cell that it fills."""
+    def edge(lower, upper):
+        drawing = [(cells((0, 0, 0), (2.25, 4, 2.25)), lower), (cells((0, 0, 2.25), (2.25, 4, 4)), upper)]
+        return smoothed(uniform(4), drawing, False, background=1.)[1][2, 2, 2]
+    np.testing.assert_allclose(jax.grad(edge, (0, 1))(7., 7.), [.75*.75, .75*.25], rtol=1e-6)
+    pushes = [jax.jvp(edge, (7., 7.), tangent)[1] for tangent in ((1., 0.), (0., 1.))]
+    np.testing.assert_allclose(pushes, [.75*.75, .75*.25], rtol=1e-6)
 
 
 @pytest.mark.parametrize("kind,axis,full", [("box", 0, False), ("rod", 2, False), ("rod", 0, True)])
@@ -217,15 +369,177 @@ def test_layered_cavity_on_unequal_cells_converges_at_second_order(ratio, offset
     assert np.all(np.log2(np.divide(errors[:-1], errors[1:])) > 1.9)
 
 
-@pytest.mark.parametrize("smoothing", [True, "full_tensor"])
-def test_size_report_gives_each_piece_its_own_extents(smoothing):
-    pieces = [box(2, 2., 4.6), box(2, 4.6, 7.3)]
-    sim = Simulation(freq_max=5e9, domain=(10*H,)*3, dx=H, boundary="pec")
+def reported(pieces, smoothing, cells_each_way):
+    """The volume, in cells, and the extents that a run reports for each body of one medium."""
+    sim = Simulation(freq_max=5e9, domain=(cells_each_way*H,)*3, dx=H, boundary="pec")
     sim.add_material("glass", eps_r=4.)
     for piece in pieces:
         sim.add(piece, material="glass")
     result = sim.run(n_steps=1, subpixel_smoothing=smoothing, compute_s_params=False, skip_preflight=True)
-    table = result.realized_geometry.realization_table
-    for index, piece in enumerate(pieces):
-        drawn = np.subtract(piece.corner_hi, piece.corner_lo)
-        np.testing.assert_allclose(table.row(f"geometry[{index}]").filled_extents_m, drawn, rtol=1e-6)
+    rows = [result.realized_geometry.realization_table.row(f"geometry[{n}]") for n in range(len(pieces))]
+    return [row.filled_volume_m3/H**3 for row in rows], [row.filled_extents_m for row in rows]
+
+
+@pytest.mark.parametrize("smoothing", [True, "full_tensor"])
+def test_size_report_gives_each_piece_its_own_extents(smoothing):
+    """Also beside another body of the medium that touches neither."""
+    pieces = [box(2, 2., 4.6), box(2, 4.6, 7.3)]
+    apart = cells((2.3, 7.5, 2.), (7.75, 10.5, 7.3))
+    for drawing in (pieces, [*pieces, apart]):
+        for piece, extents in zip(drawing, reported(drawing, smoothing, 12)[1]):
+            np.testing.assert_allclose(extents, np.subtract(piece.corner_hi, piece.corner_lo), rtol=1e-6)
+
+
+@pytest.mark.parametrize("smoothing", [True, "full_tensor"])
+def test_size_report_counts_an_overlap_once(smoothing):
+    pieces = [cells((1, 1, 1), (7, 7, 5)), cells((1, 1, 3), (7, 7, 7))]
+    split = [cells((1, 1, 1), (7, 7, 4)), cells((1, 1, 4), (7, 7, 7))]
+    overlapping, touching = (reported(drawing, smoothing, 8)[0] for drawing in (pieces, split))
+    np.testing.assert_allclose(sum(overlapping), sum(touching), rtol=1e-6)
+    np.testing.assert_allclose(overlapping[0], overlapping[1], rtol=1e-6)
+
+
+@pytest.mark.parametrize("number", [np.float32, jnp.float32])
+def test_size_report_does_not_depend_on_the_type_of_a_coordinate(number):
+    volume, extents = reported([Box((number(H), H, H), (7*H,)*3)], "full_tensor", 8)
+    np.testing.assert_allclose(volume, 6**3, rtol=1e-6)
+    np.testing.assert_allclose(extents[0], (6*H,)*3, rtol=1e-6)
+
+
+def graded_slab_grid(*, grade_x=False):
+    widths = H*np.array([1., 1., .5, 1.5, 1., 1.])
+    return make_nonuniform_grid((6*H, 6*H), widths, H, cpml_layers=0, cpml_axes="",
+                                dx_profile=widths if grade_x else None)
+
+
+@pytest.mark.parametrize("graded", [False, True])
+def test_six_fixed_faces_allow_traced_permittivity(graded):
+    grid = graded_slab_grid() if graded else uniform(4)
+    films = [(cells((-1, -1, z), (5, 5, z + .0625)), 9.) for z in (1.625, 1.875, 2.125)]
+    side = cells((-1, -1, -1), (2.25, 5, 5))
+
+    def edge(e):
+        return smoothed(grid, [*films, (side, e)], False, background=1.)[1][2, 2, 2]
+
+    value, slope = jax.jit(jax.value_and_grad(edge))(3.)
+    thickness = .75 if graded else 1.
+    np.testing.assert_allclose([value, slope], [.75*3 + .25*(1 + 8*3/16/thickness), .75], rtol=1e-6)
+
+
+def test_box_priority_only_in_actual_overlap():
+    from rfx.geometry.smoothing import compute_inv_eps_tensor_diag
+
+    grid = uniform(6)
+    glass = cells((3.125, 1, 1), (5, 5, 5)), 7.
+    for x in (3.125, 3.25):
+        vacuum = cells((1, 1, 1), (x, 3.0625, 5)), 1.
+        for order, overlap in (([glass, vacuum], (x-3.125)*.5625), ([vacuum, glass], 0.)):
+            expected = 1 + 6*(.375 - overlap)
+            edge = smoothed(grid, order, False, background=1.)[2][3, 3, 3]
+            inverse = compute_inv_eps_tensor_diag(grid, order, dtype=np.float32)[2][3, 3, 3]
+            np.testing.assert_allclose([edge, 1/inverse], expected, rtol=1e-6)
+
+    cap = cells((1, 1, 1), (3.25, 3.0625, 3.25)), 1.
+    along = smoothed(grid, [glass, cap], False, background=1.)[2][3, 3, 3]
+    covered = 3.25 - 6*.125*.5625
+    np.testing.assert_allclose(along, 1/(.25/covered + .75/3.25), rtol=1e-6)
+
+    def moving_edge(y):
+        other = cells((1, 1, 1), (3.125, y, 5)), 1.
+        return smoothed(grid, [glass, other], False, background=1.)[2][3, 3, 3]
+    np.testing.assert_allclose(jax.jit(jax.vmap(moving_edge))(jnp.array([3.0625, 3.25])), 3.25, rtol=1e-6)
+
+
+def test_split_graded_slab_fill_and_material_weights():
+    grid = graded_slab_grid()
+
+    def edge(x, eps, sigmas=None):
+        pieces = [(cells((-1, -1, 2.1875), (x, 7, 3)), 3.), (cells((x, -1, 2.1875), (7, 7, 3)), eps)]
+        result = compute_smoothed_eps_nonuniform(grid, pieces, dtype=np.float32, sigmas=sigmas)
+        return (result if sigmas is None else result[1])[1][3, 3, 3]
+
+    np.testing.assert_allclose(jax.jit(lambda x: edge(x, 3.))(3.125), 2.5, rtol=1e-6)
+    np.testing.assert_allclose(edge(3.125, math.nextafter(3., 4.)), 2.5, rtol=1e-6)
+    value, slope = jax.jit(jax.value_and_grad(lambda e: edge(3.125, e)))(7.)
+    np.testing.assert_allclose([value, slope], [3.625, .75*.375], rtol=1e-6)
+    weights = [edge(3.125, 7., s) for s in ((1., 0.), (0., 1.))]
+    np.testing.assert_allclose(weights, [.75*.625, .75*.375], rtol=1e-6)
+
+
+def test_split_graded_slab_has_the_same_volume_on_each_component():
+    from rfx.model.realization_integrals import quantities
+
+    grid = graded_slab_grid()
+    pieces = [(cells((-1, -1, 2.1875), (3.125, 7, 3)), 3.), (cells((3.125, -1, 2.1875), (7, 7, 3)), 7.)]
+    report = quantities(grid, create=True)
+    report["owners"] = {id(shape): n for n, (shape, _) in enumerate(pieces)}
+    compute_smoothed_eps_nonuniform(grid, pieces, dtype=np.float32)
+    for n, width in enumerate((3.125, 6 - 3.125)):
+        volumes = [report["filled"][n][a]/H**3 for a in range(3)]
+        np.testing.assert_allclose(volumes, width*6*(3 - 2.1875), rtol=1e-6)
+
+
+def test_traced_partner_four_periods_away():
+    from rfx.geometry._smoothing_contact import ContactGrid
+    from rfx.geometry._smoothing_stack import Stacks
+    from rfx.geometry.smoothing import _medium_groups
+
+    grid = uniform(6, periodic_axes="x")
+    lattice = ContactGrid(grid, coords_from_uniform_grid(grid))
+
+    def edge(t):
+        drawing = [(cells((-26, 1, -1), (-23.75, 3.25, 7)), 3.),
+                   (cells((.25, 1, -1), (t, 3.25, 7)), 7.)]
+        stacks = Stacks(grid, _medium_groups(drawing, grid), lattice)
+        for component in range(3):
+            for owner, shift in enumerate((-24*H, 24*H)):
+                assert any(p.shift[0] == shift for p in stacks.found[component, owner][0])
+        return smoothed(grid, drawing, False, background=1.)[2][0, 3, 3]
+
+    np.testing.assert_allclose([edge(2.), jax.jit(edge)(2.)], 1 + .75*(.75*2 + .25*6), rtol=1e-6)
+
+
+@pytest.mark.parametrize("smoothing", [True, "full_tensor"])
+def test_size_report_splits_only_the_common_thickness(smoothing):
+    pieces = [cells((-1, -1, a), (7, 7, b)) for a, b in ((1, 3.25), (3, 5))]
+    volumes, _ = reported(pieces, smoothing, 6)
+    np.testing.assert_allclose(volumes, [36*(2 + .125), 36*(1.75 + .125)], rtol=1e-6)
+
+
+def test_graded_box_corner_uses_both_axial_shares():
+    grid = graded_slab_grid(grade_x=True)
+
+    def edge(x):
+        shape = cells((2.1875, -1, 2.1875), (x, 7, 3))
+        return smoothed(grid, [(shape, 9.)], False, background=1.)[1][3, 3, 3]
+
+    np.testing.assert_allclose([edge(x) for x in (2.9999, 3., 3.0001)], [5.4994, 5.5, 5.5006], rtol=1e-6)
+    np.testing.assert_allclose(jax.grad(edge)(3.), 8*.75, rtol=1e-6)
+
+
+def test_graded_corner_beyond_one_axis_has_zero_volume():
+    grid = graded_slab_grid(grade_x=True)
+    corner = cells((2.4375, .625, 3.), (4., 4., 5.)), 7.
+    other = cells((1., 2.5, 1.), (5., 5., 5.)), 3.
+    for order in ([corner], [corner, other], [other, corner]):
+        edge = smoothed(grid, order, False, background=1.)[1][2, 0, 3]
+        np.testing.assert_allclose(edge, 1., rtol=1e-6)
+
+
+@SMOOTHERS
+def test_cylinder_cap_gap_ignores_transverse_precision(full):
+    gap = 2.**-19
+    for number in (float, np.float32, jnp.float32):
+        lower = Cylinder((number(3*H), 3*H, H), 2*H, 4*H)
+        upper = Cylinder((3*H, 3*H, (5+gap)*H), 2*H, 4*H)
+        edge = smoothed(uniform(6), [(lower, 100.), (upper, 100.)], full, background=1.)[2][3, 3, 3]
+        np.testing.assert_allclose(edge, 1/(gap + (1-gap)/100), rtol=1e-6)
+
+
+def test_distinct_float64_film_faces_beside_a_box():
+    width = 2.**-31
+    film = cells((-1, -1, 3.125), (7, 7, 3.125 + width))
+    side = cells((-1, -1, -1), (3.25, 7, 7))
+    with jax.enable_x64():
+        edge = compute_smoothed_eps(uniform(6), [(film, 100.), (side, 3.)], dtype=np.float64)[1][3, 3, 3]
+        np.testing.assert_allclose(edge, .75*3 + .25*(1 + 99*width), rtol=0, atol=1e-14)

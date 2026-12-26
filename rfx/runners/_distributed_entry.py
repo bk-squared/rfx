@@ -6,6 +6,7 @@ import numpy as np
 
 from rfx.api._spec import Result, _warn_if_nonfinite_result
 from rfx.sparams.passivity_warning import warn_if_singular_value_exceeds_one
+from rfx.sparams._record_selection import SReadPorts
 
 
 def refuse_distributed_options(self, *, entry="run", subpixel_smoothing=False, **options):
@@ -33,10 +34,18 @@ def execute_distributed(self, *, plan, _solve_assembly, _diagnostics,
                         s_param_freqs=None, s_param_n_steps=None,
                         conformal_pec=False, subpixel_smoothing=False,
                         checkpoint=False, snapshot=None, until_decay=None,
-                        report_every=None, _forward_port_s11=False,
+                        report_every=None, _forward_port_s11=False, ringdown=None,
                         eps_override=None, sigma_override=None,
                         pec_mask_override=None, pec_occupancy_override=None):
     """Use the run entry's admission, execution and S-matrix path."""
+    if ringdown is not None:
+        options = dict(locals())
+        from rfx.ringdown._distributed import complete_run
+        options.pop("self")
+        options["ringdown"] = None
+        return complete_run(self, ringdown, plan=plan, assembly=_solve_assembly,
+            bins=s_param_freqs, devices=devices,
+            call=lambda keep_wire_port_sparams=False: execute_distributed(self, **options))
     from rfx.stepping.vector_pad import refuse_if_forced
     refuse_if_forced("distributed non-uniform" if plan.lane.endswith("_nu") else "distributed uniform")
     entry = "forward" if _forward_port_s11 else "run"
@@ -163,8 +172,10 @@ def execute_distributed(self, *, plan, _solve_assembly, _diagnostics,
             freqs=result.get('s_param_freqs'),
             wire_port_sparams=result.get('wire_port_sparams'),
             lumped_port_sparams=result.get('lumped_port_sparams'),
-            sparam_time_records=result.get('sparam_time_records'),
-            sparam_read_ids=result.get('sparam_read_ids'),
+            sparam_time_records=() if result.get('sparam_time_records') is None
+            and plan.lane == "run_distributed_nu" else result.get('sparam_time_records'),
+            sparam_read_ids=SReadPorts() if result.get('s_params') is None and result.get('sparam_read_ids') is None
+            else result.get('sparam_read_ids'),
             grid=grid,
             dt=grid.dt,
             freq_range=(self._freq_max / 10, self._freq_max, self._boundary),
@@ -176,7 +187,7 @@ def execute_distributed(self, *, plan, _solve_assembly, _diagnostics,
         if graded_matrix:
             from rfx.probes.sparam_driver import compute_lumped_wire_s_matrix_via_scan
             matrix, _, settling = compute_lumped_wire_s_matrix_via_scan(
-                self, _res.freqs, n_steps=n_steps, devices=devices,
+                self, _res.freqs, n_steps=n_steps, devices=devices, conformal_pec=conformal_pec,
                 skip_preflight=True, return_settling=True, _exchange_interval=exchange_interval,
                 _drive_fields=fields)
             _res = _res._replace(s_params=matrix, settling_db=settling["db"],
@@ -214,7 +225,7 @@ def execute_distributed(self, *, plan, _solve_assembly, _diagnostics,
             _s_params, _ = compute_lumped_wire_s_matrix_via_scan(
                 self, s_param_freqs, skip_preflight=True,
                 n_steps=s_param_n_steps if s_param_n_steps is not None else n_steps,
-                devices=devices, _drive_fields=fields,
+                devices=devices, _drive_fields=fields, conformal_pec=conformal_pec,
                 **({"_main_wire_record": True} if _single_wire else {}),
                 **({"_forward_port_s11": True} if _forward_port_s11 else {}),
             )
@@ -264,9 +275,22 @@ def forward_distributed(sim, *, plan, assembly, devices, exchange_interval,
                         num_periods, port_s11_freqs, skip_preflight,
                         checkpoint, emit_time_series, n_warmup,
                         design_box_holds_ports, subpixel_smoothing=False, snapshot=None,
-                        eps_override=None, sigma_override=None, pec_mask_override=None,
-                        pec_occupancy_override=None, **overrides):
+                        ringdown=None, eps_override=None, sigma_override=None,
+                        pec_mask_override=None, pec_occupancy_override=None, **overrides):
     """Admit the uniform forward request, execute once, and pack observables."""
+    if ringdown is not None:
+        from rfx.ringdown._distributed import complete_forward
+        return complete_forward(sim, ringdown, plan=plan, assembly=assembly,
+            bins=port_s11_freqs, devices=devices,
+            call=lambda: forward_distributed(sim, plan=plan, assembly=assembly,
+                devices=devices, exchange_interval=exchange_interval, num_periods=num_periods,
+                port_s11_freqs=port_s11_freqs, skip_preflight=skip_preflight,
+                checkpoint=checkpoint, emit_time_series=emit_time_series, n_warmup=n_warmup,
+                design_box_holds_ports=design_box_holds_ports,
+                subpixel_smoothing=subpixel_smoothing, snapshot=snapshot,
+                eps_override=eps_override, sigma_override=sigma_override,
+                pec_mask_override=pec_mask_override,
+                pec_occupancy_override=pec_occupancy_override, **overrides))
     from rfx.stepping.vector_pad import refuse_if_forced
     refuse_if_forced("distributed non-uniform" if plan.lane.endswith("_nu") else "distributed uniform")
     import jax

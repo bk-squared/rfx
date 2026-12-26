@@ -664,6 +664,7 @@ def _b2_record(kind, edge_name):
     import rfx.boundaries.pmc as pmc
     import rfx.stepping.uniform_loop as loop
     import rfx.stepping.uniform_setup as setup
+    import rfx.core.small_loss as small_loss
     import rfx.stepping.yee as yee
 
     sim = _b2_scene(4., precision='float64')
@@ -676,7 +677,7 @@ def _b2_record(kind, edge_name):
 
     saved = {'E': {}, 'H': {}, 'I': {}, 'pairs': {}, 'pair_counts': [0, 0, 0], 'ch_count': 0}
     original_invariants, original_factory = setup.core_step_invariants, loop.make_core_step
-    original_e, original_h = yee.e_update_coeffs, pmc.magnetic_update_coefficients
+    original_e, original_h = small_loss._electric_loss_coeffs, pmc.magnetic_update_coefficients
     traced_axis = [0]
 
     def invariants(ctx, *args, **kwargs):
@@ -715,9 +716,9 @@ def _b2_record(kind, edge_name):
     def electric(eps, sigma, dt):
         axis = traced_axis[0] % 3
         traced_axis[0] += 1
-        ca, cb = original_e(eps, sigma, dt)
-        jax.debug.callback(lambda *v: save_pair(axis, *v), ca, cb, eps, sigma, ordered=True)
-        return ca, cb
+        loss, cb = original_e(eps, sigma, dt)
+        jax.debug.callback(lambda *v: save_pair(axis, *v), 1 - loss, cb, eps, sigma, ordered=True)
+        return loss, cb
 
     def save_ch(*values):
         ch = np.stack([host(x) for x in values])
@@ -765,7 +766,8 @@ def _b2_record(kind, edge_name):
         patch.setattr(setup, 'core_step_invariants', invariants)
         patch.setattr(loop, 'core_step_invariants', invariants)
         patch.setattr(loop, 'make_core_step', factory)
-        patch.setattr(yee, 'e_update_coeffs', electric)
+        for module in (small_loss, yee):
+            patch.setattr(module, '_electric_loss_coeffs', electric)
         patch.setattr(pmc, 'magnetic_update_coefficients', magnetic)
         sim.run(n_steps=400, subpixel_smoothing=True, skip_preflight=True)
         jax.effects_barrier()

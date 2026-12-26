@@ -203,6 +203,13 @@ class WaveguidePortConfig(NamedTuple):
     incident_table_tol: float | None = None
     incident_dc: IncidentDC | None = None
     cut_rows: str = ""
+    normal_pitch: float | None = None
+
+
+def propagation_pitch(cfg):
+    """Older port records used one pitch for the aperture and the guide axis."""
+    pitch = getattr(cfg, "normal_pitch", None)
+    return cfg.dx if pitch is None else pitch
 
 
 def _analytic_profiles(ey, ez, y_coords, z_coords, a, b, u_widths, v_widths, aperture_dA):
@@ -645,13 +652,11 @@ def init_waveguide_port(
     ref_x = port.x_index + step_sign * ref_offset
     probe_x = port.x_index + step_sign * probe_offset
     source_x_m = float(port.x_position) if port.x_position is not None else float(port.x_index * dx)
+    normal_pitch = float(dx)
     if grid_obj is not None:
-        if normal_axis == "x":
-            d_axis = host_cells(grid_obj, "x", store=True)
-        elif normal_axis == "y":
-            d_axis = host_cells(grid_obj, "y", store=True)
-        else:
-            d_axis = host_cells(grid_obj, "z", store=True)
+        d_axis = host_cells(grid_obj, normal_axis, store=True)
+        widths = host_cells(grid_obj, normal_axis) if hasattr(grid_obj, "cells") else d_axis
+        normal_pitch = float(widths[port.x_index])
 
         def _cum_offset(from_idx: int, to_idx: int) -> float:
             if to_idx == from_idx:
@@ -692,7 +697,7 @@ def init_waveguide_port(
 
     tol = admit_incident_table_tol(port.incident_table_tol)
     e_inc_table, h_inc_table, incident_dc = _incident_source(
-        f_c=f_c, medium=medium, dt=dt, dx=dx, dft_total_steps=dft_total_steps,
+        f_c=f_c, medium=medium, dt=dt, dx=normal_pitch, dft_total_steps=dft_total_steps,
         t0=t0, tau=tau, f0=f0, waveform=waveform, mode_profile=mode_profile,
         mode_type=port.mode_type, field_dtype=field_dtype,
         tol=tol)
@@ -721,6 +726,7 @@ def init_waveguide_port(
         f_cutoff=float(f_c),
         a=port.a, b=port.b,
         dx=float(dx),
+        normal_pitch=normal_pitch,
         dt=float(dt),
         u_widths=jnp.asarray(u_widths_np, dtype=field_dtype),
         v_widths=jnp.asarray(v_widths_np, dtype=field_dtype),
@@ -797,8 +803,9 @@ def _incident_table_build(*, length, f_c, medium, dt, dx, t0, tau,
         ratio = np.clip((freqs - f_c) / (0.2 * f_c), 0.0, 1.0)
         e_spec *= 0.5 * (1.0 - np.cos(np.pi * ratio))
     kw = dict(dt=dt if mode_profile == "discrete" else 0.0, dx=dx, _table=True)
-    beta = _compute_beta(freqs, f_c, medium=medium, **kw)
-    impedance = _compute_mode_impedance(freqs, f_c, mode_type, medium=medium, **kw)
+    dispersion = guided_dispersion(freqs, f_c, medium=medium, **kw)
+    beta = dispersion.beta
+    impedance = _compute_mode_impedance(freqs, f_c, mode_type, medium=medium, dispersion=dispersion, **kw)
     if np.any(impedance == 0):
         raise ValueError(
             f"waveguide incident table: a bin of the length-{length} build falls exactly on the "
@@ -857,7 +864,7 @@ def incident_tables_uncut(cfg):
             or getattr(cfg, 'h_inc_table', np.zeros(1)).size <= 1 or not cfg.src_amp):
         return ()
     e, h, _ = _converged_incident_tables(
-        f_c=cfg.f_cutoff, medium=cfg.medium, dt=cfg.dt, dx=cfg.dx,
+        f_c=cfg.f_cutoff, medium=cfg.medium, dt=cfg.dt, dx=propagation_pitch(cfg),
         t0=cfg.src_t0, tau=cfg.src_tau, f0=cfg.src_fcen,
         waveform=cfg.waveform, mode_profile=cfg.mode_profile, mode_type=cfg.mode_type,
         tol=getattr(cfg, "incident_table_tol", None))
@@ -930,7 +937,7 @@ def with_port_medium(cfg, medium):
 
 def _with_cutoff(cfg, f_c, medium):
     e, h, dc = _incident_source(
-        f_c=f_c, medium=medium, dt=cfg.dt, dx=cfg.dx,
+        f_c=f_c, medium=medium, dt=cfg.dt, dx=propagation_pitch(cfg),
         dft_total_steps=cfg.dft_total_steps, t0=cfg.src_t0, tau=cfg.src_tau,
         f0=cfg.src_fcen, waveform=cfg.waveform, mode_profile=cfg.mode_profile,
         mode_type=cfg.mode_type, field_dtype=cfg.e_inc_table.dtype,
@@ -1041,12 +1048,16 @@ def component_areas(cfg: WaveguidePortConfig) -> tuple[jnp.ndarray, jnp.ndarray]
 
 
 def stepped_frequency(freqs, dt, *, xp=jnp):
-    """The frequency the time step realizes, sin(pi f dt)/(pi dt); a guided mode travels where it exceeds the cutoff."""
+    """The frequency the time step realizes, sin(pi f dt)/(pi dt)."""
     return xp.sin(xp.pi * freqs * dt) / (xp.pi * dt) if dt > 0.0 else freqs
 
 
-def guided_wave_travels(freqs, f_cutoff, *, medium, dt=0.0, dx=0.0):
-    """Where a guided mode carries a wave: the stepped frequency lies above the cutoff and below what cells ``dx`` carry.
+def at_temporal_limit(freqs, dt):
+    return freqs * dt >= .5
+
+
+def _inside_the_band(freqs, f_cutoff, *, medium, dt, dx):
+    """Where the stepped frequency lies above the cutoff and below what cells ``dx`` carry.
 
     It must do so by more than the rounding of the field precision; closer to
     the cutoff beta holds no digits. With a concrete cutoff, time step and
@@ -1059,77 +1070,131 @@ def guided_wave_travels(freqs, f_cutoff, *, medium, dt=0.0, dx=0.0):
         high = (f_cutoff ** 2 + (port_light_speed(medium) / (np.pi * dx)) ** 2) ** .5 * (1 - margin)
     if any(is_tracer(value) for value in (f_cutoff, dt, dx)):
         stepped = stepped_frequency(freqs, dt)
-        return (stepped > low) & (stepped < high) if high is not None else stepped > low
+        inside = (freqs > 0.) & (stepped > low) & ~at_temporal_limit(freqs, dt)
+        return inside & (stepped < high) if high is not None else inside
     dt = float(dt)
 
     def unstepped(bound):
         return float(np.arcsin(min(np.pi * bound * dt, 1.0)) / (np.pi * dt)) if dt > 0.0 else float(bound)
 
-    low, high = unstepped(low), np.inf if high is None else unstepped(high)
+    low, high = unstepped(low), unstepped(np.inf if high is None else high)
     if not is_tracer(freqs):
         freqs = np.asarray(freqs, np.float64)
         return (freqs > low) & (freqs < high)
     kind = freqs.dtype.type
     below, above = kind(low), kind(high)
-    return ((freqs > (np.nextafter(below, kind(0)) if below > low else below))
-            & (freqs < (np.nextafter(above, kind(np.inf)) if above < high else above)))
+    return ((freqs > (np.nextafter(below, kind(0)) if float(below) > low else below))
+            & (freqs < (np.nextafter(above, kind(np.inf)) if float(above) < high else above)))
 
 
-def slowest_group_factor(cfg):
-    """Least group velocity of the port's travelling bins over the light speed of its section, by the mesh's dispersion.
+class _GuidedDispersion(NamedTuple):
+    """Evaluate d omega / d beta only for readers that need a transit time."""
+    travels: jnp.ndarray
+    at_mesh_limit: jnp.ndarray
+    beta: jnp.ndarray
+    omega: jnp.ndarray
+    speed: float
+    dt: float
+    pitch: float
 
-    1 without such a bin. A traced time step or cell reads the dispersion of the continuum.
-    """
-    stepped = not (is_tracer(cfg.dt) or is_tracer(cfg.dx)) and cfg.dt > 0.0 and cfg.dx > 0.0
-    at = dict(medium=cfg.medium, dt=float(cfg.dt) if stepped else 0.0, dx=float(cfg.dx) if stepped else 0.0)
-    cutoff, freqs = float(cfg.f_cutoff), np.asarray(cfg.freqs, np.float64)
-    freqs = freqs[np.asarray(guided_wave_travels(freqs, cutoff, **at))]
-    if stepped:
-        turn = _compute_beta(freqs, cutoff, _table=True, **at).real * at["dx"]
-        factors = port_light_speed(cfg) * at["dt"] / at["dx"] * np.sin(turn) / np.sin(2 * np.pi * freqs * at["dt"])
-    else:
-        factors = np.sqrt(1 - (cutoff / freqs) ** 2)
-    return min([1.0, *factors[factors > 0].tolist()])
+    @property
+    def group_velocity(self):
+        xp = np if isinstance(self.omega, np.ndarray) else jnp
+        if self.dt > 0.0 and self.pitch > 0.0:
+            numerator = self.speed**2 * self.dt / self.pitch * xp.sin(self.beta.real * self.pitch)
+            denominator = xp.sin(self.omega * self.dt)
+        else:
+            numerator = self.speed**2 * self.beta.real
+            denominator = self.omega
+        return xp.where(self.travels, numerator / xp.where(self.travels, denominator, 1.), xp.nan)
 
 
-def _compute_beta(freqs, f_cutoff, *, medium, dt=0.0, dx=0.0, _table=False):
-    """Guided beta from the section medium and geometric transverse eigenvalue.
+def guided_dispersion(freqs, f_cutoff, *, medium, dt=0.0, dx=0.0, _table=False):
+    """One propagation band for the port's normal pitch dx, before clipping the phase.
 
-    Source tables use host float64, preserving their historical arithmetic;
-    measurement uses JAX and retains the evanescent branch for diagnostics.
+    Host source tables retain their phase convention and float64 arithmetic.
+    Concrete read bins use float64 for both band limits, including with JAX x64 off.
     """
     xp = np if _table else jnp
     omega = 2 * xp.pi * freqs
     speed = port_light_speed(medium)
     kc = 2 * xp.pi * f_cutoff / speed
-    if dt > 0.0 and dx > 0.0:
+    discrete = dt > 0.0 and dx > 0.0
+    if discrete:
         if _table:
             s_t = xp.sin(omega * 0.5 * dt) / (0.5 * dt)
             s_x_sq = (s_t / speed) ** 2 - kc ** 2
-            arg = xp.sqrt(xp.minimum(xp.maximum(s_x_sq, 0.0) * (0.5 * dx) ** 2, 1.0))
         else:
             s_t_over_c = xp.sin(omega * 0.5 * dt) / (speed * 0.5 * dt)
             s_x_sq = s_t_over_c ** 2 - kc ** 2
+    else:
+        s_x_sq = (omega / speed) ** 2 - kc ** 2
+
+    if _table or any(is_tracer(v) for v in (freqs, f_cutoff, dt, dx)):
+        bins = freqs
+        stepped = stepped_frequency(freqs, dt, xp=xp)
+        axial_sq = s_x_sq
+    else:
+        bins = np.asarray(freqs, np.float64)
+        stepped = stepped_frequency(bins, float(dt), xp=np)
+        axial_sq = (2 * np.pi * stepped / speed) ** 2 - kc ** 2
+    at_mesh_limit = axial_sq * (0.5 * dx) ** 2 >= 1. if discrete else xp.zeros_like(s_x_sq, dtype=bool)
+    if dt > 0.:
+        at_mesh_limit = at_mesh_limit | at_temporal_limit(bins, dt)
+    if _table:
+        travels = (bins > 0.) & (stepped > f_cutoff) & (s_x_sq > 0.) & ~at_mesh_limit
+    else:
+        travels = _inside_the_band(freqs, f_cutoff, medium=medium, dt=dt, dx=dx)
+    if discrete:
+        if _table:
+            arg = xp.sqrt(xp.minimum(xp.maximum(s_x_sq, 0.0) * (0.5 * dx) ** 2, 1.0))
+        else:
             arg = xp.clip(0.5 * dx * xp.sqrt(xp.maximum(s_x_sq, 0.0)),
                           -1.0 + 1e-12, 1.0 - 1e-12)
         prop = (2.0 / dx) * xp.arcsin(arg)
     else:
-        s_x_sq = (omega / speed) ** 2 - kc ** 2
         prop = xp.sqrt(xp.maximum(s_x_sq, 0.0))
-    if _table:
-        alpha = xp.sqrt(xp.maximum(-s_x_sq, 0.0))
-        if dt > 0.0 and dx > 0.0:
-            alpha = (2.0 / dx) * xp.arcsinh(alpha * dx * 0.5)
-        return xp.where(s_x_sq >= 0, prop, -1j * alpha)
-    return xp.where(s_x_sq >= 0, prop, 1j * xp.sqrt(xp.maximum(-s_x_sq, 0.0)))
+    alpha = xp.sqrt(xp.where(s_x_sq < 0, -s_x_sq, 1.0))
+    if _table and discrete:
+        alpha = (2.0 / dx) * xp.arcsinh(alpha * dx * 0.5)
+    beta = xp.where(s_x_sq >= 0, prop, (-1j if _table else 1j) * alpha)
+    return _GuidedDispersion(travels, at_mesh_limit, beta, omega, speed, dt, dx)
+
+
+def guided_wave_travels(freqs, f_cutoff, *, medium, dt=0.0, dx=0.0):
+    return guided_dispersion(freqs, f_cutoff, medium=medium, dt=dt, dx=dx).travels
+
+
+def port_dispersion(cfg, freqs=None, *, host=False):
+    """The port's dispersion at its read bins or a specified frequency vector."""
+    freqs = cfg.freqs if freqs is None else freqs
+    dt, pitch = cfg.dt, propagation_pitch(cfg)
+    if host:
+        freqs = np.asarray(freqs, np.float64)
+        if is_tracer(dt) or is_tracer(pitch):
+            dt = pitch = 0.0
+    return guided_dispersion(freqs, cfg.f_cutoff, medium=cfg.medium, dt=dt, dx=pitch, _table=host)
+
+
+def slowest_group_factor(cfg):
+    """Least group speed relative to the section light speed, or 1 without a travelling bin."""
+    dispersion = port_dispersion(cfg, host=True)
+    factors = dispersion.group_velocity / dispersion.speed
+    return min([1.0, *factors[factors > 0].tolist()])
+
+
+def _compute_beta(freqs, f_cutoff, *, medium, dt=0.0, dx=0.0, _table=False):
+    return guided_dispersion(freqs, f_cutoff, medium=medium, dt=dt, dx=dx, _table=_table).beta
 
 
 def _compute_mode_impedance(freqs, f_cutoff, mode_type, *, medium,
-                            dt=0.0, dx=0.0, _table=False):
+                            dt=0.0, dx=0.0, _table=False, dispersion=None):
     """TE/TM impedance using the same discrete beta as injection and extraction."""
     xp = np if _table else jnp
     omega = 2 * xp.pi * freqs
-    beta = _compute_beta(freqs, f_cutoff, medium=medium, dt=dt, dx=dx, _table=_table)
+    if dispersion is None:
+        dispersion = guided_dispersion(freqs, f_cutoff, medium=medium, dt=dt, dx=dx, _table=_table)
+    beta = dispersion.beta
     mu, eps = MU_0 * medium.mu_r, EPS_0 * medium.eps_r
     if _table:
         if dt > 0.0 and dx > 0.0:
@@ -1157,7 +1222,7 @@ def _compute_mode_impedance(freqs, f_cutoff, mode_type, *, medium,
         else:
             raise ValueError(f"mode_type must be 'TE' or 'TM', got {mode_type!r}")
         sentinel = jnp.asarray(1e30, dtype=jnp.float32) if mode_type == "TE" else 0.0
-        return xp.where(guided_wave_travels(freqs, f_cutoff, medium=medium, dt=dt, dx=dx), z, sentinel)
+        return xp.where(dispersion.travels, z, sentinel)
     if mode_type == "TE":
         z = omega * mu / safe_beta
     elif mode_type == "TM":

@@ -169,7 +169,7 @@ def test_non_field_readers_round_trip():
     assert restored.lorentz_poles[0].kappa == pole.kappa
     with pytest.raises(RfxUnsupported, match="RelativeStrength"):
         _poles_to_params(1., [], [pole])
-    with pytest.raises(UnsupportedDesignFeature, match="RelativeStrength"):
+    with pytest.raises(UnsupportedDesignFeature, match="'relative' with Lorentz poles"):
         _plan_materials({"materials": {"relative": exported}, "material_library": {}})
 
 

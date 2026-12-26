@@ -176,8 +176,8 @@ def guard_float16_source_increment(waveform, field_dtype, amplitude_kind=None):
 def guard_float16_drive(specs, field_dtype, what):
     """Refuse a drive whose every one-step increment rounds to zero in float16 fields, or overflows them.
 
-    ``specs`` are the source rows of one port, or of all soft sources of the run. The fields of such a run
-    stay zero, and a port would read as a perfect short. A drive declared with amplitude zero passes.
+    ``specs`` are the rows of one declared drive, including all edges of a port.
+    A drive declared with amplitude zero passes.
     """
     import numpy as np
 
@@ -187,30 +187,38 @@ def guard_float16_drive(specs, field_dtype, what):
     import jax
     import jax.numpy as jnp
 
+    rows = [spec.waveform if hasattr(spec, "waveform") else spec[-1] for spec in specs]
+    if not any(isinstance(row, jax.core.Tracer) for row in rows):
+        guard_float16_peak(max(float(np.max(np.abs(np.asarray(row)), initial=0)) for row in rows), what)
+        return specs
+    peak = jnp.max(jnp.stack([jnp.max(jnp.abs(jax.lax.stop_gradient(row)), initial=0) for row in rows]))
+    token = guard_float16_peak(peak, what)
+    first = rows[0] + token.astype(rows[0].dtype)
+    head = specs[0]
+    head = head._replace(waveform=first) if hasattr(head, "waveform") else (*head[:-1], first)
+    return [head, *specs[1:]]
+
+
+def guard_float16_peak(peak, what, *, driven=False):
+    """Check the largest applied increment and return a dependency for traced drives."""
+    import jax
+    import jax.numpy as jnp
+    import numpy as np
     from rfx._traced_check import traced_check
 
     limit = float(np.finfo(np.float16).max)
 
-    def check(peak):
+    def check(peak, driven):
         peak = float(peak)
         if not np.isfinite(peak) or peak > limit:
             raise ValueError(
                 f"float16 {what}: the largest one-step field increment {peak:g} exceeds the float16 maximum "
                 f"({limit:g}); scale the waveform down or use precision='float32'.")
-        if peak > 0 and np.float16(peak) == 0:
+        if (driven or peak > 0) and np.float16(peak) == 0:
             raise ValueError(
                 f"float16 {what}: the largest one-step field increment {peak:g} rounds to zero in float16 fields, "
                 "so nothing would be driven; scale the waveform up or use precision='float32'.")
         return np.int32(0)
 
-    rows = [spec.waveform if hasattr(spec, "waveform") else spec[-1] for spec in specs]
-    if not any(isinstance(row, jax.core.Tracer) for row in rows):
-        check(max(float(np.max(np.abs(np.asarray(row)), initial=0)) for row in rows))
-        return specs
-    peak = jnp.max(jnp.stack([jnp.max(jnp.abs(jax.lax.stop_gradient(row)), initial=0) for row in rows]))
-    token = traced_check(f"float16 {what}", "one-step increment", check, peak, ordered=False,
-                         result_shape=jax.ShapeDtypeStruct((), jnp.int32))
-    first = rows[0] + token.astype(rows[0].dtype)
-    head = specs[0]
-    head = head._replace(waveform=first) if hasattr(head, "waveform") else (*head[:-1], first)
-    return [head, *specs[1:]]
+    return traced_check(f"float16 {what}", "one-step increment", check, jax.lax.stop_gradient(peak),
+                        driven, ordered=False, result_shape=jax.ShapeDtypeStruct((), jnp.int32))

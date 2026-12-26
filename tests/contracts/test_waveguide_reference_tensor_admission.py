@@ -96,12 +96,13 @@ def _straight_arm(top):
 @pytest.mark.parametrize("own", (False, True), ids=("default-reference", "own-references"))
 def test_metal_drawn_on_mesh_lines_gives_the_s_matrix_of_no_smoothing(own):
     """The metal of each reference guide is its own. With one tensor for all, the drawn walls of the references were
-    missing and S was off by 0.6. The top arm's own reference ends in a wall, so that case is read before its echo."""
+    missing and S was off by 0.6. The top arm's own reference ends in a wall, so that case is read before its echo:
+    a part of the pulse has then passed the junction, and the largest |S| of the unfinished record is 0.18."""
     references = [_straight_arm(False), _straight_arm(False), _straight_arm(True)] if own else None
     plain, smoothed = (_s(_three_port_guide(), references, how, 300 if own else 1500) for how in (False, "kottke_pec"))
     np.testing.assert_allclose(smoothed, plain, rtol=0, atol=1e-4)
     if own:
-        assert np.abs(plain).max() > 0.1
+        assert np.abs(plain).max() == pytest.approx(0.18, abs=0.02)
     else:
         np.testing.assert_allclose((np.abs(plain) ** 2).sum(axis=0), 1., atol=.01)
 

@@ -579,14 +579,33 @@ def two_waves_differ(h, eps):
     return abs(h * h - 1.0) > 8 * eps
 
 
+@jax.jit
+def _coax_endpoint(v, negative, lossy):
+    """Measure d = ±cosh(γΔ) − 1 from differences before rounding the recurrence.
+
+    Near either endpoint the two large sums in the recurrence agree to
+    a few ulps. Subtract the repeated or alternating sample first, so
+    the rank test on d(d+2) keeps those digits in the sample precision.
+    Within 8 eps of ±1, recover the phase from d = 2 sinh²(z/2)
+    without adding the endpoint back.
+    """
+    centre = v[1:-1]
+    den = jnp.sum(jnp.abs(centre) ** 2)
+    reference = jnp.where(negative, -centre, centre)
+    difference = (v[:-2] - reference) + (v[2:] - reference)
+    d = jnp.sum(difference * jnp.conj(reference)) / jnp.where(den > 0, 2 * den, 1.)
+    propagating = (den > 0) & (lossy | (d.real <= 0))
+    return d, propagating & (jnp.abs(d * (d + 2)) > 8 * jnp.finfo(v.dtype).eps)
+
+
 def _coaxial_line_reflection_jnp(
     z, plane_voltages, *, reference_plane_m, D, z0, load_below, lossy=False, _bin_ok=True
 ) -> CoaxialLineReflection:
     """``jax.numpy`` core of :func:`coaxial_line_reflection_from_plane_voltages`.
 
-    Reached ONLY for *traced* voltages (``jax.grad`` / ``jax.jit``); the concrete
-    path stays in NumPy (float64) so the validated-precision residual gates are
-    byte-identical. ``z`` / ``D`` / ``z0`` / ``load_below`` are static geometry
+    Used for traced voltages and explicit JAX fits. The NumPy fit shares
+    the rank decision at the sample precision.
+    ``z`` / ``D`` / ``z0`` / ``load_below`` are static geometry
     (plain Python / NumPy) — only ``plane_voltages`` carries the tape. Singular
     points (all-zero field, zero incident wave) use double-``where`` so the
     gradient stays finite at a perfect match / null.
@@ -600,12 +619,20 @@ def _coaxial_line_reflection_jnp(
     safe_den = jnp.where(den > 0.0, den, 1.0)
     p = jnp.sum((Vm + Vp) * jnp.conj(Vc)) / safe_den
     h = p / 2.0 + 0j
-    prop_ok = (jnp.asarray(True) if lossy else (den > 0.0) & (jnp.abs(jnp.real(h)) <= 1.0)) & _bin_ok
-    prop_ok = prop_ok & two_waves_differ(h, jnp.finfo(V.dtype).eps)
-    safe_h = jnp.where(prop_ok, h, 0.0 + 0j)
-    gamma = _coax_acosh(safe_h) / D
+    negative = h.real < 0
+    d, prop_ok = _coax_endpoint(V, negative, lossy)
+    prop_ok = prop_ok & _bin_ok
+    near = prop_ok & (jnp.abs(d) <= 8 * jnp.finfo(V.dtype).eps)
+    safe_h = jnp.where(prop_ok & ~near, h, 0.0 + 0j)
+
+    def endpoint_phase(_):
+        small = 2 * jnp.arcsinh(jnp.sqrt(jnp.where(near, d, 1.) * .5 + 0j))
+        return jnp.where(negative, small.real + 1j * (jnp.pi - jnp.abs(small.imag)), small)
+
+    gamma = jax.lax.cond(near, endpoint_phase, _coax_acosh, safe_h) / D
     gamma = jnp.where(jnp.imag(gamma) < 0.0, jnp.conj(gamma), gamma)
-    rec_arg = jnp.sum(jnp.abs((Vm + Vp) - p * Vc) ** 2) / (jnp.abs(p) ** 2 * den + 1e-300)
+    rec_den = jnp.abs(p) ** 2 * den
+    rec_arg = jnp.sum(jnp.abs((Vm + Vp) - p * Vc) ** 2) / jnp.where(rec_den > 0, rec_den, 1.)
     rec_ok = rec_arg > 0.0
     rec_resid = jnp.where(rec_ok, jnp.sqrt(jnp.where(rec_ok, rec_arg, 1.0)), 0.0)
 
@@ -617,7 +644,8 @@ def _coaxial_line_reflection_jnp(
     fit_sq = jnp.sum(jnp.abs(resid) ** 2)
     fit_ok = fit_sq > 0.0
     fit_num = jnp.where(fit_ok, jnp.sqrt(jnp.where(fit_ok, fit_sq, 1.0)), 0.0)
-    fit_resid = fit_num / (jnp.sqrt(jnp.sum(jnp.abs(V) ** 2)) + 1e-300)
+    power = jnp.sum(jnp.abs(V) ** 2)
+    fit_resid = fit_num / jnp.sqrt(jnp.where(power > 0, power, 1.))
 
     zr = reference_plane_m - z0
     a_wave = A * jnp.exp(+gamma * zr)
@@ -633,7 +661,7 @@ def _coaxial_line_reflection_jnp(
     return CoaxialLineReflection(
         gamma=jnp.where(prop_ok, gamma, jnp.nan + 1j * jnp.nan),
         reflection=reflection,
-        recurrence_residual=rec_resid,
+        recurrence_residual=jnp.where(rec_den > 0, rec_resid, jnp.nan),
         fit_residual=jnp.where(prop_ok, fit_resid, jnp.nan),
         forward_amp=jnp.where(prop_ok, v_inc * scale, jnp.nan + 1j * jnp.nan),
         backward_amp=jnp.where(prop_ok, v_ref * scale, jnp.nan + 1j * jnp.nan),
@@ -675,8 +703,8 @@ def coaxial_line_reflection_from_plane_voltages(
     ``Γ`` is differentiable w.r.t. the modal ``plane_voltages``: *traced* inputs
     (``jax.grad`` / ``jax.jit``) run a ``jax.numpy`` core
     (:func:`_coaxial_line_reflection_jnp`), while *concrete* inputs keep the
-    NumPy (float64) path so the validated-precision residual gates stay
-    byte-identical. Plane *positions* are static geometry. This is an
+    NumPy (float64) fit. Both decide rank at the precision of the samples.
+    Plane *positions* are static geometry. This is an
     ``extractor``-level AD property. The enclosing
     ``Simulation.compute_coaxial_line_reflection(..., eps_scale=...)`` method
     uses ``coaxial_line_plane_voltage_jnp`` and is checked end to end by
@@ -710,28 +738,33 @@ def coaxial_line_reflection_from_plane_voltages(
             D=D, z0=z0, load_below=load_below, lossy=lossy, _bin_ok=_bin_ok,
         )
 
-    V = np.asarray(plane_voltages)
-    sample_eps = np.finfo(np.result_type(V.dtype, np.complex64)).eps
-    V = V.astype(np.complex128)
+    samples = np.asarray(plane_voltages)
+    sample_type = np.result_type(samples.dtype, np.complex64)
+    V = samples.astype(np.complex128)
 
     Vm, Vc, Vp = V[:-2], V[1:-1], V[2:]
     den = float(np.sum(np.abs(Vc) ** 2))
     p = np.sum((Vm + Vp) * np.conj(Vc)) / np.where(den > 0.0, den, 1.0)
     h = p / 2.0 + 0j
-    prop_ok = (True if lossy else bool((den > 0.0) & (abs(np.real(h)) <= 1.0))) and bool(_bin_ok)
-    prop_ok = prop_ok and bool(two_waves_differ(h, sample_eps))
+    if sample_type == np.complex64 or jax.config.x64_enabled:
+        from .two_wave_fit import power_of_two_scale
+        with jax.ensure_compile_time_eval():
+            v = jnp.asarray(samples, dtype=sample_type)
+            prop_ok = bool(_coax_endpoint(v / power_of_two_scale(v), h.real < 0, lossy)[1])
+    else:
+        prop_ok = den > 0 and (lossy or abs(h.real) <= 1) and bool(two_waves_differ(h, np.finfo(sample_type).eps))
+    prop_ok = bool(prop_ok and _bin_ok)
     safe_h = np.where(prop_ok, h, 0.0 + 0j)
     gamma = np.arccosh(safe_h) / D
     if np.imag(gamma) < 0.0:
         gamma = np.conj(gamma)
-    rec_resid = float(
-        np.sqrt(np.sum(np.abs((Vm + Vp) - p * Vc) ** 2) / (np.abs(p) ** 2 * den + 1e-300))
-    )
+    rec_den = np.abs(p) ** 2 * den
+    rec_resid = float(np.sqrt(np.sum(np.abs((Vm + Vp) - p * Vc) ** 2) / rec_den)) if rec_den > 0 else np.nan
 
     Phi = np.stack([np.exp(+gamma * (z - z0)), np.exp(-gamma * (z - z0))], axis=1)
     AB, *_ = np.linalg.lstsq(Phi, V, rcond=None)
     A, B = complex(AB[0]), complex(AB[1])
-    fit_resid = float(np.linalg.norm(Phi @ AB - V) / (np.linalg.norm(V) + 1e-300))
+    fit_resid = float(np.linalg.norm(Phi @ AB - V) / np.linalg.norm(V)) if prop_ok else np.nan
 
     zr = float(reference_plane_m) - z0
     a_wave = A * np.exp(+gamma * zr)
@@ -773,8 +806,17 @@ class TwoPortWaveSolve(NamedTuple):
     cond_a: np.ndarray
 
 
+def _independent_drives(a, xp):
+    """For two unit columns the Frobenius condition is 2/|det|. Require it below 1/(2 eps)."""
+    from rfx.core.scale import over_power_of_two
+    (a,), _ = over_power_of_two(a, axis=-2, xp=xp)
+    norms = xp.sqrt(xp.sum(xp.abs(a) ** 2, axis=-2))
+    det = a[..., 0, 0] * a[..., 1, 1] - a[..., 0, 1] * a[..., 1, 0]
+    return xp.abs(det) > 4 * xp.finfo(a.dtype).eps * norms[..., 0] * norms[..., 1]
+
+
 def _solve_two_port_from_wave_amplitudes_jnp(a_inc, b_out) -> TwoPortWaveSolve:
-    """Solve each finite slice, replacing refused A/B before inversion and conditioning.
+    """Solve each full-rank slice, replacing refused A/B before inversion and conditioning.
 
     Refused slices expose complex NaN S and NaN condition numbers. Their
     surrogate identity and zero matrices prevent invalid derivatives.
@@ -793,7 +835,10 @@ def _solve_two_port_from_wave_amplitudes_jnp(a_inc, b_out) -> TwoPortWaveSolve:
     A = jnp.moveaxis(a, -1, 0)
     B = jnp.moveaxis(b, -1, 0)
     bin_ok = jnp.all(jnp.isfinite(A) & jnp.isfinite(B), axis=(-2, -1))
-    safe_a = jnp.where(bin_ok[:, None, None], A, jnp.eye(2, dtype=A.dtype))
+    one = jnp.eye(2, dtype=A.dtype)
+    fixed = jax.lax.stop_gradient(jnp.where(bin_ok[:, None, None], A, one))
+    bin_ok &= _independent_drives(fixed, jnp)
+    safe_a = jnp.where(bin_ok[:, None, None], A, one)
     safe_b = jnp.where(bin_ok[:, None, None], B, 0.0)
     s = jnp.matmul(safe_b, complex_inv(safe_a), precision=HIGHEST)
     s = jnp.where(bin_ok[:, None, None], s, jnp.nan + 1j * jnp.nan)
@@ -818,8 +863,8 @@ def solve_two_port_from_wave_amplitudes(
         both referred to port ``j``'s own reference plane.
     cond_warn : float
         Emit a warning when the incident matrix's condition number exceeds this
-        at any frequency. The solve is still returned — ``cond_a`` carries the
-        per-frequency number so a caller can mask bins itself.
+        at any frequency. The solve is returned unless the drive columns
+        are dependent to sample precision, in which case S is NaN.
 
         **This threshold flags DEGENERACY, not accuracy, and a value below it
         is not a reliability certificate.** The recovered ``S`` inherits the
@@ -900,10 +945,8 @@ def solve_two_port_from_wave_amplitudes(
     ``S`` is differentiable w.r.t. traced wave amplitudes (``jax.grad`` /
     ``jax.jit``): a ``jax.numpy`` core computes ``S = B @ inv(A)`` per
     frequency, batched (:func:`_solve_two_port_from_wave_amplitudes_jnp`),
-    while concrete inputs keep this NumPy path UNCHANGED, byte-for-byte
-    (including the ill-conditioning warning and per-bin NaN handling, which
-    are Python control flow on concrete values with no jnp equivalent under
-    trace). Reached by ``Simulation.compute_coaxial_two_port(...,
+    while concrete inputs use NumPy and warn for ill-conditioned drives.
+    Reached by ``Simulation.compute_coaxial_two_port(...,
     eps_scale=...)`` via :func:`rfx.api._sparams._assemble_coaxial_two_port_from_voltages`.
 
     ``_prefer_jnp`` forces the jnp core even for CONCRETE inputs — used by
@@ -943,7 +986,7 @@ def solve_two_port_from_wave_amplitudes(
             cond[k] = np.nan
             continue
         cond[k] = float(np.linalg.cond(A))
-        if not np.isfinite(cond[k]):
+        if not np.isfinite(cond[k]) or not _independent_drives(np.asarray(a_inc)[:, :, k], np):
             continue
         try:
             s[:, :, k] = B @ np.linalg.inv(A)

@@ -650,6 +650,9 @@ class PreparedSolve:
             nonuniform = self.sim._uses_nonuniform_mesh
             grid = (self.sim._build_nonuniform_grid() if nonuniform
                     else self.sim._build_grid())
+            if self.realization_options is not None:
+                from rfx.boundaries.features import solve_wall_grid
+                grid = solve_wall_grid(self.sim, grid, self.realization_options[1])
             self._product = solve_conductors(self.sim, grid, nonuniform=nonuniform, n_devices=n_devices,
                                              realization_options=self.realization_options, report_only=self.report_only)
         return self._product
